@@ -52,7 +52,7 @@ pub(super) fn emit_dictionary(
 ) {
     let shape = dictionary_shape(entries, &em.ctx.bytecode.dictionary_label_ids);
     let values: Vec<_> = entries.iter().map(|&(_, slot, _)| em.slot(slot)).collect();
-    emit_object(em, OBJ_DICT, 0, shape.raw(), 0, &values);
+    emit_object(em, OBJ_DICT, shape.raw(), &values);
     set_pointer(em, dst);
 }
 

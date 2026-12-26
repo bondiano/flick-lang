@@ -249,10 +249,7 @@ impl FlatHeap {
         } else {
             let aux = word1_aux_id(self.words[ptr as usize + 1]);
             let fields = match self.cold_get_mut(aux) {
-                Some(
-                    ColdObject::LargeTagged { fields, .. }
-                    | ColdObject::LargeAggregate { fields, .. },
-                ) if fields.len() == 3 => fields,
+                Some(ColdObject::LargeAggregate { fields, .. }) if fields.len() == 3 => fields,
                 _ => {
                     if let Some(r) = new_root {
                         let _ = self.drop_val(r);
@@ -292,18 +289,11 @@ impl FlatHeap {
             ))
         } else {
             match self.cold_get(word1_aux_id(w1)) {
-                Some(
-                    ColdObject::LargeTagged {
-                        tag,
-                        ordinary_fields,
-                        fields,
-                    }
-                    | ColdObject::LargeAggregate {
-                        tag,
-                        ordinary_fields,
-                        fields,
-                    },
-                ) if *ordinary_fields == 3 && fields.len() == 3 => {
+                Some(ColdObject::LargeAggregate {
+                    tag,
+                    ordinary_fields,
+                    fields,
+                }) if *ordinary_fields == 3 && fields.len() == 3 => {
                     Ok((*tag, [fields[0], fields[1], fields[2]]))
                 }
                 _ => Err(Error::ExpectedObject),

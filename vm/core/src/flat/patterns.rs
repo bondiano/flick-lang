@@ -9,8 +9,8 @@ use super::cold::ColdObject;
 use super::heap::FlatHeap;
 use super::interners::{FieldId, TAG_LIST, TAG_MATCH, TAG_TUPLE, TagId, intern_field, intern_tag};
 use super::layout::{
-    HEADER_WORDS, OBJ_AGGREGATE, OBJ_FLAG_COLD_PAYLOAD, OBJ_TAGGED, word0_flags, word0_kind,
-    word0_slot_count, word1_aux_id, word1_meta,
+    HEADER_WORDS, OBJ_AGGREGATE, OBJ_FLAG_COLD_PAYLOAD, OBJ_LIST, OBJ_TAGGED, object_slots,
+    word0_flags, word0_kind, word0_slot_count, word1_aux_id, word1_meta,
 };
 pub use super::patterns_checks::update_fields;
 use super::patterns_checks::{check, con_matches, materialize};
@@ -45,7 +45,7 @@ pub fn inspect_constructor_tag(
         .check_ptr(root)
         .map_err(|_| Error::PatternKind("constructor"))?;
     let k = word0_kind(flat.word0(ptr));
-    if k != OBJ_TAGGED && k != OBJ_AGGREGATE {
+    if !matches!(k, OBJ_TAGGED | OBJ_LIST | OBJ_AGGREGATE) {
         return Err(Error::PatternKind("constructor"));
     }
     let (tag, ord, len) = tagged_fields_info(flat, ptr)?;
@@ -406,7 +406,7 @@ pub(super) fn read_slot(
 ) -> Result<FlatVal, Error> {
     use crate::heap::ObjectId;
     if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0 {
-        let sc = word0_slot_count(w0) as usize;
+        let sc = object_slots(w0, flat.word1(ptr));
         if index >= sc {
             return Err(Error::MissingField {
                 object: ObjectId::from_raw(flat.identity as usize, ptr as usize, 0),
@@ -420,9 +420,7 @@ pub(super) fn read_slot(
         let w1 = flat.word1(ptr);
         match flat.cold_get(word1_aux_id(w1)) {
             Some(
-                ColdObject::LargeTagged { fields, .. }
-                | ColdObject::LargeRecord { fields, .. }
-                | ColdObject::LargeAggregate { fields, .. },
+                ColdObject::LargeRecord { fields, .. } | ColdObject::LargeAggregate { fields, .. },
             ) => fields
                 .get(index)
                 .copied()
@@ -473,7 +471,10 @@ pub(super) fn tagged_fields_info(
 ) -> Result<(TagId, usize, usize), Error> {
     let w0 = flat.word0(ptr);
     let w1 = flat.word1(ptr);
-    if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0 {
+    if word0_kind(w0) == OBJ_LIST {
+        let len = object_slots(w0, w1);
+        Ok((TAG_LIST, len, len))
+    } else if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0 {
         Ok((
             TagId::from_raw(word1_aux_id(w1)),
             word1_meta(w1) as usize,
@@ -481,18 +482,11 @@ pub(super) fn tagged_fields_info(
         ))
     } else {
         match flat.cold_get(word1_aux_id(w1)) {
-            Some(
-                ColdObject::LargeTagged {
-                    tag,
-                    ordinary_fields,
-                    fields,
-                }
-                | ColdObject::LargeAggregate {
-                    tag,
-                    ordinary_fields,
-                    fields,
-                },
-            ) => Ok((*tag, *ordinary_fields, fields.len())),
+            Some(ColdObject::LargeAggregate {
+                tag,
+                ordinary_fields,
+                fields,
+            }) => Ok((*tag, *ordinary_fields, fields.len())),
             Some(ColdObject::CStruct(data)) => Ok((
                 data.tag().ok_or(Error::ExpectedObject)?,
                 data.len(),
@@ -511,7 +505,7 @@ pub(super) fn tagged(
 ) -> Result<(TaggedSrc, TagId, usize, usize), Error> {
     let (ptr, tag, ord, len) = tagged_value(flat, actual(flat, root, place)?, kind)?;
     let src = match ptr {
-        Some(ptr) if word0_kind(flat.word0(ptr)) == OBJ_TAGGED => TaggedSrc::Object(ptr),
+        Some(ptr) if word0_kind(flat.word0(ptr)) != OBJ_AGGREGATE => TaggedSrc::Object(ptr),
         _ => TaggedSrc::Agg,
     };
     Ok((src, tag, ord, len))
@@ -535,7 +529,7 @@ pub(super) fn tagged_value(
     }
     let ptr = flat.check_ptr(val).map_err(|_| Error::PatternKind(kind))?;
     let k = word0_kind(flat.word0(ptr));
-    if k != OBJ_TAGGED && k != OBJ_AGGREGATE {
+    if !matches!(k, OBJ_TAGGED | OBJ_LIST | OBJ_AGGREGATE) {
         return Err(Error::PatternKind(kind));
     }
     let (tag, ord, len) = tagged_fields_info(flat, ptr)?;

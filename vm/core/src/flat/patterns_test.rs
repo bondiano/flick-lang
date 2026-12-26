@@ -3,16 +3,14 @@
 //! same fuel.
 
 use super::heap::FlatHeap;
-use super::interners::{TAG_LIST, TAG_TUPLE};
-use super::layout::{OBJ_TAGGED, word0_kind};
-use super::patterns::{
-    CompiledConRep, CompiledFlatPat, read_slot, tagged_fields_info, tagged_value,
-};
+use super::interners::TAG_TUPLE;
+use super::layout::{OBJ_LIST, object_slots, word0_kind};
+use super::patterns::{CompiledConRep, CompiledFlatPat, read_slot, tagged_value};
 use super::patterns_checks::{
     class_matches, con_matches, field_index, layout, literal_matches, record_shape,
 };
 use super::val::FlatVal;
-use crate::heap::{Error, charge_fuel_u64 as charge, tagged_boundary};
+use crate::heap::{Error, charge_fuel_u64 as charge};
 
 #[derive(Clone, Copy)]
 pub(super) enum Subject {
@@ -145,12 +143,8 @@ fn list(
             (id.word_idx, offset, offset + len)
         }
         Subject::Tail { ptr, start, end } => {
-            if word0_kind(flat.word0(ptr)) != OBJ_TAGGED {
-                return Err(Error::PatternKind("list"));
-            }
-            let (tag, ord, len) = tagged_fields_info(flat, ptr)?;
-            tagged_boundary(tag.as_str(), ord, len)?;
-            if tag != TAG_LIST || end > len {
+            let (w0, w1) = (flat.word0(ptr), flat.word1(ptr));
+            if word0_kind(w0) != OBJ_LIST || end > object_slots(w0, w1) {
                 return Err(Error::PatternKind("list"));
             }
             (ptr, start, end)
@@ -177,6 +171,7 @@ mod tests {
     use crate::flat::interners::{intern_field, intern_shape, intern_tag};
     use crate::flat::patterns::{CompiledFlatCon, CompiledFlatLit, select, test_compiled};
 
+    use super::super::interners::TAG_LIST;
     use super::*;
 
     fn int(value: i32) -> CompiledFlatPat {

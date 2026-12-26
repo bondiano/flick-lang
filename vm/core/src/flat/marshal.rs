@@ -14,11 +14,12 @@ use crate::heap::{
 use super::cold::ColdObject;
 use super::dictionaries::DictShapeId;
 use super::heap::{FlatCause, FlatHeap, FlatId};
-use super::interners::{FieldId, ShapeId, TagId};
+use super::interners::{FieldId, ShapeId, TAG_LIST, TagId};
 use super::layout::{
     OBJ_AGGREGATE, OBJ_BOXED_F64, OBJ_CELL, OBJ_CLOSURE, OBJ_DICT, OBJ_FLAG_COLD_PAYLOAD, OBJ_I64,
-    OBJ_LIST_ITER, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_TAGGED, OBJ_U64, OBJ_UTF16, OBJ_VAR_CELL,
-    word0_flags, word0_kind, word0_slot_count, word1_aux_id, word1_meta,
+    OBJ_LIST, OBJ_LIST_ITER, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_TAGGED, OBJ_U64, OBJ_UTF16,
+    OBJ_VAR_CELL, object_slots, word0_flags, word0_kind, word0_slot_count, word1_aux_id,
+    word1_meta,
 };
 use super::marshal_cold::import_cold_object;
 use super::marshal_export::{export_cell, export_cold};
@@ -389,10 +390,15 @@ pub(crate) fn export_ptr(
         return cold.dup(&existing.representation());
     }
     let val = match kind {
+        OBJ_LIST => {
+            let len = object_slots(w0, w1);
+            let out = export_ptr_slots(flat, cold, ptr, len, state)?;
+            alloc_cold_tagged(cold, TAG_LIST.as_str(), len, out)
+        }
         OBJ_TAGGED => {
             if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0 {
                 match flat.cold_get(word1_aux_id(w1)) {
-                    Some(ColdObject::LargeTagged {
+                    Some(ColdObject::LargeAggregate {
                         tag,
                         ordinary_fields,
                         fields,

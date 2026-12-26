@@ -10,9 +10,9 @@ use std::iter;
 use flick_vm_core::flat::native_cells::TAKEN;
 use flick_vm_core::flat::native_objects::state;
 use flick_vm_core::flat::{
-    CELL_BEFORE, CELL_NEXT, CELL_WORDS, FlatHeap, FlatVal, HEADER_WORDS, ITER_END, ITER_ITEMS,
-    ITER_WORDS, OBJ_CELL, OBJ_LIST_ITER, OBJ_TAGGED, OBJ_VAR_CELL, TAG_NONE, TAG_SOME, TAG_TUPLE,
-    pack_word1,
+    CELL_BEFORE, CELL_NEXT, CELL_WORDS, FlatVal, HEADER_WORDS, ITER_END, ITER_ITEMS, ITER_WORDS,
+    OBJ_CELL, OBJ_LIST_ITER, OBJ_TAGGED, OBJ_VAR_CELL, TAG_NONE, TAG_SOME, TAG_TUPLE, block_size,
+    pack_word0, pack_word1,
 };
 use wasm_encoder::{BlockType, Instruction as I, MemArg};
 
@@ -27,7 +27,7 @@ use super::emit::{
     AUX, FIRST_SLOT, SLOTS, bail_if, emit_constant, emit_expect_object, emit_two_ways,
     emit_view_of, set_slot,
 };
-use super::make::{emit_block, emit_constructor, emit_header, push_pointer, set_pointer};
+use super::make::{emit_block, emit_constructor, push_pointer, set_pointer};
 use super::{FN_LOG_CELL, patterns};
 use crate::opcode::{CompiledFunction, Instr, ValueSource};
 use crate::opt_slots::{instr_reads_slot, instr_writes_slot};
@@ -255,8 +255,13 @@ fn emit_make(em: &mut FnEmitter<'_, '_>, kind: u8, dst: usize, src: usize) {
 /// goes to `s_i32_1`.
 fn emit_cell_header(em: &mut FnEmitter<'_, '_>, kind: u8, words: usize, slots: usize) {
     emit_block(em, words - HEADER_WORDS);
-    emit_header(em, kind, 0, slots);
-    let cap = FlatHeap::rounded_words(words);
+    let slots = u16::try_from(slots).expect("the slots of a cell");
+    em.heap_store(&[
+        I::LocalGet(em.s_i32_1),
+        I::I64Const(pack_word0(kind, 0, slots, 1).cast_signed()),
+        I::I64Store(mem0(0, 3)),
+    ]);
+    let cap = block_size(words);
     em.heap_store(&[
         I::LocalGet(em.s_i32_1),
         I::GlobalGet(GL_EXECUTION),
@@ -519,18 +524,10 @@ fn emit_has_next(em: &mut FnEmitter<'_, '_>, iterator: u32) {
 /// Sets the local `item` to the next item, which the list keeps, and moves on the
 /// iterator in the local `iterator`, whose address is `s_i32_1`.
 fn emit_next(em: &mut FnEmitter<'_, '_>, item: u32, iterator: u32) {
-    let (at, kept) = (em.s_i32_1, em.s_i32_3);
-    push_ops(em, &[I::LocalGet(at), I::LocalSet(kept)]);
+    let at = em.s_i32_1;
     emit_unlogged(em, iterator);
     em.push_if(BlockType::Empty);
-    // a list that is too long for the words has no items there
-    em.f.instruction(&I::LocalGet(at));
-    em.f.instruction(&I::I64Load(word(ITER_ITEMS)));
-    emit_expect_object(em, OBJ_TAGGED);
-    push_ops(
-        em,
-        &[I::LocalGet(kept), I::LocalTee(at), I::Call(FN_LOG_CELL)],
-    );
+    push_ops(em, &[I::LocalGet(at), I::Call(FN_LOG_CELL)]);
     em.pop_end();
     push_ops(em, &[I::LocalGet(at), I::I64Load(word(ITER_ITEMS))]);
     em.emit_object_address();
