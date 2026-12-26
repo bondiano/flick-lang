@@ -4,6 +4,7 @@
 #![cfg(feature = "wasm-region-emit")]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
 
 use flick_core::ir::memory::Intrinsic;
 use wasm_encoder::{BlockType, Instruction, ValType};
@@ -13,6 +14,7 @@ use super::emit::{EmitContext, emit_fuel_tick};
 use super::emit_call_ops::{emit_apply, emit_direct_call, emit_self_tail_call, emit_tail_call};
 use super::emit_ops::emit_op_instr;
 use super::heap;
+use super::heap::exits::{Exits, emit_exits};
 use super::heap::linear::{Held, left_over};
 use super::layout::{BAILOUT_GUARD, GL_BAILOUT_CODE, val_unit};
 use crate::opcode::Instr;
@@ -38,6 +40,7 @@ pub(crate) struct FnEmitter<'a, 'b> {
     pub(crate) blocks_count: usize,
     /// What the slots still hold where the function is left.
     pub(crate) left_over: BTreeMap<usize, Held>,
+    pub(super) exits: Exits,
     pub(crate) bb_of_pc: BTreeMap<usize, usize>,
     pub(crate) dispatch_depth: u32,
     pub(crate) has_self_tail: bool,
@@ -85,11 +88,28 @@ impl FnEmitter<'_, '_> {
         self.f.instruction(&Instruction::I32Shl);
     }
 
+    /// Leaves the function without a result: for the interpreter to go on here if
+    /// it can, or else for good.
     pub(crate) fn emit_bail(&mut self, code: i32) {
+        if let Some(label) = self.way_out() {
+            self.f.instruction(&Instruction::Br(label));
+            return;
+        }
         self.f.instruction(&Instruction::I32Const(code));
         self.f.instruction(&Instruction::GlobalSet(GL_BAILOUT_CODE));
         self.f.instruction(&Instruction::I64Const(0));
         self.f.instruction(&Instruction::Return);
+    }
+
+    /// Goes to `target_pc` for a unit of fuel. The instruction is over, so the
+    /// function can always be left there.
+    pub(crate) fn go_to(&mut self, target_pc: usize) {
+        let before = mem::replace(&mut self.exits.pc, target_pc);
+        let was_clean = mem::replace(&mut self.f.is_clean, true);
+        emit_fuel_tick(self);
+        self.exits.pc = before;
+        self.f.is_clean = was_clean;
+        self.jump_to_pc(target_pc);
     }
 
     pub(crate) fn jump_to_pc(&mut self, target_pc: usize) {
@@ -112,6 +132,8 @@ pub(crate) fn emit_function_body(ctx: &mut EmitContext<'_>, code: usize) -> Body
 
     emit_body_blocks(&mut em, &blocks);
     em.f.instruction(&Instruction::I64Const(0));
+    em.f.instruction(&Instruction::Return);
+    emit_exits(&mut em);
     em.f.instruction(&Instruction::End);
     em.f
 }
@@ -152,7 +174,8 @@ fn new_fn_emitter<'a, 'b>(
         (2, ValType::F64),
         (pattern_locals, ValType::I64),
     ];
-    let f = Body::new(func.params.len(), locals);
+    let mut f = Body::new(func.params.len(), locals);
+    f.slots = slots_base..scratch_base;
 
     let cb_locals = has_list_cb.then(|| {
         let cb_i32_base = i32_base + 5;
@@ -187,6 +210,7 @@ fn new_fn_emitter<'a, 'b>(
         cb_locals,
         blocks_count: blocks.len(),
         left_over: left_over(func),
+        exits: Exits::of(func),
         bb_of_pc,
         dispatch_depth: 0,
         has_self_tail,
@@ -335,6 +359,8 @@ fn build_basic_blocks(instructions: &[Instr]) -> (Vec<(usize, usize)>, BTreeMap<
 
 fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize) {
     let instr = em.ctx.bytecode.functions[em.code].instructions[pc].clone();
+    em.exits.pc = pc;
+    em.f.is_clean = true;
     emit_plain(em, pc, instr);
 }
 
@@ -344,19 +370,15 @@ pub(super) fn emit_plain(em: &mut FnEmitter<'_, '_>, pc: usize, instr: Instr) {
     if heap::emit::emit_instr(em, pc, &instr) {
         return;
     }
-    if matches!(
-        instr,
-        Instr::Return { .. } | Instr::ReturnUnit | Instr::TailCall { .. } | Instr::TailApply { .. }
-    ) {
-        heap::loops::emit_drops(em, pc);
-    }
     match instr {
         Instr::Return { value } => {
+            heap::loops::emit_drops(em, pc);
             let s = em.slot(value);
             em.f.instruction(&Instruction::LocalGet(s));
             em.f.instruction(&Instruction::Return);
         }
         Instr::ReturnUnit => {
+            heap::loops::emit_drops(em, pc);
             em.f.instruction(&Instruction::I64Const(val_unit() as i64));
             em.f.instruction(&Instruction::Return);
         }
@@ -364,8 +386,7 @@ pub(super) fn emit_plain(em: &mut FnEmitter<'_, '_>, pc: usize, instr: Instr) {
             em.emit_bail(BAILOUT_GUARD);
         }
         Instr::Jump { target } => {
-            emit_fuel_tick(&mut em.f);
-            em.jump_to_pc(target);
+            em.go_to(target);
         }
         Instr::GuardInlined { miss_pc, .. } => {
             em.jump_to_pc(miss_pc);
@@ -388,11 +409,9 @@ pub(super) fn emit_plain(em: &mut FnEmitter<'_, '_>, pc: usize, instr: Instr) {
             em.f.instruction(&Instruction::LocalGet(s));
             em.f.instruction(&Instruction::I32WrapI64);
             em.push_if(BlockType::Empty);
-            emit_fuel_tick(&mut em.f);
-            em.jump_to_pc(then_pc);
+            em.go_to(then_pc);
             em.push_else();
-            emit_fuel_tick(&mut em.f);
-            em.jump_to_pc(else_pc);
+            em.go_to(else_pc);
             em.pop_end();
         }
         Instr::Call { dst, code, args } => {
@@ -400,9 +419,9 @@ pub(super) fn emit_plain(em: &mut FnEmitter<'_, '_>, pc: usize, instr: Instr) {
         }
         Instr::TailCall { code, args, .. } => {
             if code == em.code && em.has_self_tail {
-                emit_self_tail_call(em, &args);
+                emit_self_tail_call(em, pc, &args);
             } else {
-                emit_tail_call(em, code, &args);
+                emit_tail_call(em, pc, code, &args);
             }
         }
         Instr::Apply {

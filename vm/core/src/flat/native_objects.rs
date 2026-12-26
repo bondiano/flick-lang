@@ -21,6 +21,7 @@
     reason = "addresses in the heap have 32 bits"
 )]
 
+use std::mem;
 use std::ops::Range;
 
 use super::cold::ColdObject;
@@ -73,6 +74,10 @@ pub mod state {
     pub const LOG_ENTRIES: usize = 256;
     pub const WORDS: usize = LOG + LOG_ENTRIES;
 }
+
+/// Two values of a function that native code left: the number of the place and
+/// the bits of both.
+pub type Kept = (u32, [u64; 2]);
 
 /// The words that are ready past the end of the heap when a call starts.
 const HEADROOM: usize = 4096;
@@ -164,6 +169,16 @@ impl FlatHeap {
         (self.native.taken).extend(entries.iter().map(|&entry| word1_aux_id(entry)));
         self.words[at + state::LOG_NEXT] = address(at + state::LOG);
         address(at + state::LOG) as u32
+    }
+
+    /// Keeps values of a function that native code leaves.
+    pub fn keep_values(&mut self, values: Kept) {
+        self.native.kept.push(values);
+    }
+
+    /// Takes what [`Self::keep_values`] kept, the innermost function first.
+    pub fn take_kept_values(&mut self) -> Vec<Kept> {
+        mem::take(&mut self.native.kept)
     }
 
     /// Forgets every new object.

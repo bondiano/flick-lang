@@ -53,7 +53,7 @@ export function loop_drop(id) {
   loopHandles.delete(id);
 }
 
-const IMPORTS = ["field_slot", "closure_code", "grow", "log_full", "method", "text", "number"];
+const IMPORTS = ["field_slot", "closure_code", "grow", "log_full", "method", "text", "number", "keep"];
 
 export function region_instantiate(bytes, memory, vm, globalIds, entryCodes) {
   try {
@@ -68,7 +68,7 @@ export function region_instantiate(bytes, memory, vm, globalIds, entryCodes) {
       reset: ex.__reset_state,
       bailout: ex.__bailout_code,
       unwindLoop: ex.__unwind_loop,
-      evaluated: ex.__evaluated,
+      notes: ex.__notes,
       fuel: ex.__fuel,
       globals: Array.from(globalIds, (at) => ex[`__g_${at}`]),
       entries: Array.from(entryCodes, (code) => ex[`entry_${code}`]),
@@ -111,7 +111,7 @@ export function region_end(id, out) {
   const h = regionHandles.get(id);
   out[0] = h.bailout.value;
   out[1] = h.unwindLoop.value;
-  out[2] = h.evaluated.value;
+  out[2] = h.notes.value;
   return h.fuel.value;
 }
 

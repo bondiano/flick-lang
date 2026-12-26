@@ -6,7 +6,6 @@ use flick_core::ir::BinOp;
 use flick_core::numeric::Num;
 use wasm_encoder::{BlockType, Instruction, ValType};
 
-use super::emit::emit_fuel_tick;
 use super::emit_calls::FnEmitter;
 use super::emit_ops_arith::{
     emit_binary_compute_into, emit_box_bool, emit_box_i32, emit_box_i64, emit_check_both_tag,
@@ -208,11 +207,9 @@ pub(crate) fn emit_compare_branch(
         em.f.instruction(&Instruction::LocalSet(em.s_i64_1));
         emit_i64_cmp_i32(em, op, true);
         em.push_if(BlockType::Empty);
-        emit_fuel_tick(&mut em.f);
-        em.jump_to_pc(then_pc);
+        em.go_to(then_pc);
         em.push_else();
-        emit_fuel_tick(&mut em.f);
-        em.jump_to_pc(else_pc);
+        em.go_to(else_pc);
         em.pop_end();
         return;
     }
@@ -230,11 +227,9 @@ pub(crate) fn emit_compare_branch(
     em.f.instruction(&Instruction::LocalGet(em.s_i64_2));
     em.f.instruction(&Instruction::I32WrapI64);
     em.push_if(BlockType::Empty);
-    emit_fuel_tick(&mut em.f);
-    em.jump_to_pc(then_pc);
+    em.go_to(then_pc);
     em.push_else();
-    emit_fuel_tick(&mut em.f);
-    em.jump_to_pc(else_pc);
+    em.go_to(else_pc);
     em.pop_end();
 }
 

@@ -36,6 +36,8 @@ break programs.
 - The VM keeps a list of any length in one block of its heap, so native code
   works on long lists too. It left those of more than 65,533 items to the
   interpreter.
+- Where native code of the VM cannot go on, the interpreter continues from the
+  same place. It used to run the whole call again.
 - [`Stream.Keyed`](docs/src/content/docs/reference/ui.md) keeps the rows a
   query selects, their count and their totals up to date from changes of
   single rows, without reading the others again. `Atom.keyed` shows such a
@@ -103,6 +105,8 @@ break programs.
   as in `type Nest a = Leaf a | More (Nest (a, a))`.
 - The VM no longer stops on a list of exactly 65,534 items, or overwrites the
   object after it.
+- On the VM, `timeout` stops a task that computes without a pause, also when
+  its code already runs natively. Such a task could hang the program.
 
 - **Breaking:** `Buffer.slice`, `Buffer.Local.fill` and `Buffer.Local.copy`
   say why they refuse a range: they return a `Result` with a

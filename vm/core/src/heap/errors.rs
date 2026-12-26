@@ -1,4 +1,5 @@
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(Debug))]
 pub enum Error {
     InvalidFunction(memory::Error),
     InvalidProgram(memory::Error),
@@ -401,6 +402,14 @@ impl fmt::Display for Error {
             return f.write_str(message);
         }
         self.fmt_dynamic(f)
+    }
+}
+
+/// The derived code would be the largest there is for printing in the browser.
+#[cfg(target_arch = "wasm32")]
+impl fmt::Debug for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
     }
 }
 

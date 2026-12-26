@@ -233,7 +233,10 @@ fn emit_text_or_list(em: &mut FnEmitter<'_, '_>, instr: &Instr) -> bool {
 
 /// Leaves a block for `fields` of them in `s_i32_1`, or returns.
 pub(super) fn emit_block(em: &mut FnEmitter<'_, '_>, fields: usize) {
+    let is_clean = em.f.is_clean;
     push_ops(em, &[push_block_size(fields), I::Call(FN_ALLOC)]);
+    // without a block nothing changed
+    em.f.is_clean = is_clean;
     keep_block(em);
 }
 
@@ -246,9 +249,8 @@ fn push_block_size(fields: usize) -> I<'static> {
 /// Keeps the address on the stack in `s_i32_1`, or returns after a bailout.
 pub(super) fn keep_block(em: &mut FnEmitter<'_, '_>) {
     push_ops(em, &[I::LocalTee(em.s_i32_1), I::I32Eqz]);
-    em.push_if(BlockType::Empty);
-    push_ops(em, &[I::I64Const(0), I::Return]);
-    em.pop_end();
+    bail_if(em);
+    em.f.is_clean = false;
 }
 
 /// Makes an object of the locals `values`, whose address goes to `s_i32_1`.

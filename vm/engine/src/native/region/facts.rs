@@ -1,13 +1,13 @@
 //! Sound intra- and inter-procedural CFG value-fact propagation and curried
 //! application devirtualization for native pure regions.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use flick_core::ir::BinOp;
 use flick_core::ir::memory::{FixedWidthIntrinsic as Fw, Intrinsic, ListIntrinsic};
 use flick_core::numeric::Num;
 
-use super::facts_helpers::{build_cfg_blocks, collect_escaping_closures};
+use super::facts_helpers::{build_cfg_blocks, collect_escaping_closures, specialized};
 use super::select::RegionPlan;
 use super::select_pure::{compute_unboxed_i64, is_unboxed_i64_producer_fw};
 use crate::opcode::{Immediate, Instr, Prepared as EnginePrepared};
@@ -25,6 +25,31 @@ pub(crate) enum ValueFact {
     Tagged { tag: usize, fields: Vec<ValueFact> },
     Record(Vec<(String, ValueFact)>),
     Dict(BTreeMap<usize, (bool, ValueFact)>),
+}
+
+impl ValueFact {
+    /// Forgets what is not so when the interpreter made the value.
+    fn forget_closures(&mut self, specialized: &BTreeSet<usize>) {
+        match self {
+            Self::Closure { code } if specialized.contains(code) => *self = Self::Unknown,
+            Self::Tagged { fields, .. } => {
+                for fact in fields {
+                    fact.forget_closures(specialized);
+                }
+            }
+            Self::Record(fields) => {
+                for (_, fact) in fields {
+                    fact.forget_closures(specialized);
+                }
+            }
+            Self::Dict(entries) => {
+                for (_, fact) in entries.values_mut() {
+                    fact.forget_closures(specialized);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 type FactOpt = Option<ValueFact>;
@@ -47,6 +72,8 @@ pub(crate) struct RegionFacts {
     pub(crate) param_facts: BTreeMap<usize, Vec<FactOpt>>,
     pub(crate) return_facts: BTreeMap<usize, FactOpt>,
     pub(crate) unboxed_i64: BTreeMap<usize, Vec<bool>>,
+    /// The functions whose closures the interpreter gives other code.
+    specialized: BTreeSet<usize>,
 }
 
 impl RegionFacts {
@@ -59,7 +86,10 @@ impl RegionFacts {
     }
 
     pub(crate) fn analyze(bytecode: &EnginePrepared, plan: &RegionPlan) -> Self {
-        let mut facts = Self::default();
+        let mut facts = Self {
+            specialized: specialized(bytecode),
+            ..Self::default()
+        };
         let escaping = collect_escaping_closures(bytecode, plan);
 
         for &code in &plan.pure_funcs {
@@ -347,11 +377,12 @@ fn step_instr(
             });
         }
         Instr::Global { dst, global } => {
-            slots[*dst] = bytecode
-                .globals
-                .get(*global)
+            let init = bytecode.globals.get(*global);
+            let mut fact = init
                 .and_then(|init| facts.return_facts.get(init).cloned().flatten())
-                .or(Some(ValueFact::Unknown));
+                .unwrap_or(ValueFact::Unknown);
+            fact.forget_closures(&facts.specialized);
+            slots[*dst] = Some(fact);
         }
         Instr::Call {
             dst,

@@ -12,8 +12,10 @@ use super::super::emit_call_ops::{emit_stack_enter, emit_stack_leave};
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::push_ops;
 use super::super::layout::BAILOUT_GUARD;
-use super::super::layout::{GL_BAILOUT_CODE, GL_UNWIND_HAS_VAL, GL_UNWIND_LOOP, GL_UNWIND_VAL};
-use super::emit::set_slot;
+use super::super::layout::{
+    GL_BAILOUT_CODE, GL_UNWIND_HAS_VAL, GL_UNWIND_LOOP, GL_UNWIND_VAL, NOTE_TAKEN,
+};
+use super::emit::{emit_note, set_slot};
 use super::loop_entries::emit_pause;
 use super::raise::{emit_check_raised, raises};
 use super::wide::is_number;
@@ -58,8 +60,9 @@ pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr) -
             emit_leave(em, pc);
         }
         Instr::Call { dst, code, args } if leaves(em, *code) => {
-            emit_fuel_tick(&mut em.f);
+            emit_fuel_tick(em);
             let result = em.slot(*dst);
+            emit_stack_enter(em);
             emit_run(em, *code, args, result);
             emit_check_raised(em, pc, result, raises(em, Some(*code)), &[]);
             emit_pass_unwound(em, pc, &[]);
@@ -124,6 +127,9 @@ pub(super) fn emit_pass_unwound(em: &mut FnEmitter<'_, '_>, pc: usize, args: &[u
 
 /// Drops what the slots still hold after the instruction at `pc`.
 pub(in super::super) fn emit_drops(em: &mut FnEmitter<'_, '_>, pc: usize) {
+    if em.exits.is_without_value(pc) {
+        emit_note(em, NOTE_TAKEN);
+    }
     for slot in em.left_over.get(&pc).cloned().unwrap_or_default() {
         if !is_number(em, slot) {
             em.drop_value(em.slot(slot));
@@ -138,9 +144,8 @@ fn emit_leave(em: &mut FnEmitter<'_, '_>, pc: usize) {
 }
 
 /// Sets the local `result` to what the function `code` returns for the slots
-/// `args`.
+/// `args`, after [`emit_stack_enter`].
 fn emit_run(em: &mut FnEmitter<'_, '_>, code: usize, args: &[usize], result: u32) {
-    emit_stack_enter(em);
     for &arg in args {
         em.f.instruction(&I::LocalGet(em.slot(arg)));
     }
@@ -160,7 +165,11 @@ fn emit_loop(
     let result = em.s_i64_0;
     em.push_block(BlockType::Empty);
     em.push_loop(BlockType::Empty);
-    emit_fuel_tick(&mut em.f);
+    // each turn starts with the arguments of the first, so the loop can be left
+    // for one that has the other turns
+    em.f.is_clean = true;
+    emit_fuel_tick(em);
+    emit_stack_enter(em);
     emit_pause(em, args);
     // the next turn gets the same arguments
     for &arg in args {

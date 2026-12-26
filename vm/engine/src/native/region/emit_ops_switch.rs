@@ -6,7 +6,6 @@
 use flick_vm_core::flat::TagId;
 use wasm_encoder::{BlockType, Instruction};
 
-use super::emit::emit_fuel_tick;
 use super::emit_calls::FnEmitter;
 use super::heap;
 use super::layout::BAILOUT_GUARD;
@@ -50,8 +49,7 @@ fn emit_arm_layout_check_and_jump(em: &mut FnEmitter<'_, '_>, arm: &SwitchTagArm
     em.push_if(BlockType::Empty);
     em.emit_bail(BAILOUT_GUARD);
     em.pop_end();
-    emit_fuel_tick(&mut em.f);
-    em.jump_to_pc(arm.target_pc);
+    em.go_to(arm.target_pc);
 }
 
 fn emit_dense_br_table(
@@ -82,8 +80,7 @@ fn emit_dense_br_table(
         emit_arm_layout_check_and_jump(em, arm);
     }
     em.pop_end();
-    emit_fuel_tick(&mut em.f);
-    em.jump_to_pc(default_pc);
+    em.go_to(default_pc);
 }
 
 fn emit_sparse_chain(
@@ -99,6 +96,5 @@ fn emit_sparse_chain(
         emit_arm_layout_check_and_jump(em, arm);
         em.pop_end();
     }
-    emit_fuel_tick(&mut em.f);
-    em.jump_to_pc(default_pc);
+    em.go_to(default_pc);
 }

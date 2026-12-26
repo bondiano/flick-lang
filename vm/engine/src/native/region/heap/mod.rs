@@ -16,6 +16,7 @@ mod dictionaries;
 mod direct;
 pub(super) mod emit;
 mod equality;
+pub(crate) mod exits;
 pub(crate) mod host;
 pub(super) mod linear;
 mod lists;
@@ -37,6 +38,8 @@ pub(super) mod wide;
 
 use std::collections::BTreeSet;
 
+use self::direct::Origins;
+use self::exits::Place;
 use self::host::RegionHost;
 use crate::opcode::CompiledFunction;
 
@@ -48,9 +51,10 @@ const IMP_LOG_FULL: u32 = 3;
 const IMP_METHOD: u32 = 4;
 const IMP_TEXT: u32 = 5;
 const IMP_NUMBER: u32 = 6;
+const IMP_KEEP: u32 = 7;
 
 /// What a closure without code here runs.
-const FN_NO_CODE: u32 = IMP_NUMBER + 1;
+const FN_NO_CODE: u32 = IMP_KEEP + 1;
 /// The order of two strings.
 const FN_ORDER: u32 = FN_NO_CODE + 1;
 /// Whether two values are equal.
@@ -68,6 +72,11 @@ const FN_APPEND: u32 = FN_JOIN + 1;
 const FN_ADD: u32 = FN_APPEND + 1;
 const FN_WIDE: u32 = FN_ADD + 1;
 const FN_LOG_CELL: u32 = FN_WIDE + 1;
+
+/// Whether calling `function` changes nothing a region could notice.
+pub(super) const fn reads_only(function: u32) -> bool {
+    matches!(function, IMP_FIELD_SLOT | IMP_CLOSURE_CODE | IMP_METHOD)
+}
 
 /// The locals `function` needs over the heap besides those it has.
 pub(super) fn locals(function: &CompiledFunction) -> usize {
@@ -93,5 +102,10 @@ pub(crate) struct HeapContext<'a> {
     raising: &'a BTreeSet<usize>,
     /// The stores into the heap emitted so far.
     stores: usize,
+    /// Where the instructions of a function were before its calls were taken, if
+    /// it has any.
+    origins: &'a Origins,
+    /// Where the functions emitted so far can be left.
+    places: Vec<Place>,
     host: RegionHost,
 }
