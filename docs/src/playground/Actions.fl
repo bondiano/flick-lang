@@ -721,6 +721,11 @@ let check_code model =
         "Экспортируйте функцию с сигнатурой из задания."
     else if result == "output" then
       tr m.locale "The output does not match the task." "Вывод не совпадает с заданием."
+    else if result == "tests" then
+      tr
+        m.locale
+        "The output matches, but the tests do not pass. Try other inputs too."
+        "Вывод совпадает, но тесты не проходят. Попробуйте и другие входные данные."
     else if result == "timeout" then
       tr
         m.locale

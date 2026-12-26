@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { evaluateExercise, evaluateTestSuites } from "../src/playground/exercise.ts";
+import { evaluateExercise, evaluateTestSuites, withSuite } from "../src/playground/exercise.ts";
 
 const contract = { export: "length_of", argument_types: ["string"], return_type: "number", output: "5", starter_error: "FLICK-T003" };
 const operations = {
   check: async () => [],
   compile: async () => ({ dts: "export declare const length_of: (text: string) => number;" }),
   run: async () => ({ status: "exit", code: 0, lines: [{ stream: "stdout", text: "5\n" }] }),
+  tests: async (): Promise<never> => { throw new Error("no hidden suite to run"); },
 };
 
 test("hidden suites require actual passing cases, not compilation, skips or empty reports", async () => {
@@ -21,8 +22,18 @@ test("hidden suites require actual passing cases, not compilation, skips or empt
     report([null]), report([{ status: "passed" }]),
     { status: "exit", detail: "0", lines: [] },
   ]) assert.equal(evaluateTestSuites(execution), "tests");
-  assert.equal(await evaluateExercise(contract, { ...operations, tests: async () => report([{ name: "hidden > sum", status: "passed" }]) }), "passed");
-  assert.equal(await evaluateExercise(contract, { ...operations, tests: async () => report([]) }), "tests");
+  const rules = { ...contract, suite: "suite" };
+  const suites: Array<string> = [];
+  assert.equal(await evaluateExercise(rules, { ...operations, tests: async (suite) => { suites.push(suite); return report([{ name: "hidden > sum", status: "passed" }]); } }), "passed");
+  assert.deepEqual(suites, ["suite"]);
+  assert.equal(await evaluateExercise(rules, { ...operations, tests: async () => report([]) }), "tests");
+});
+
+test("a hidden suite's imports join the answer's and its tests follow the code", () => {
+  assert.equal(
+    withSuite("module Main exposing (\n  main,\n)\n\nimport Host\n\nlet main () = ()\n", "import Test exposing (expect, to)\n\nsuite \"hidden\" {\n}\n"),
+    "module Main exposing (\n  main,\n)\n\nimport Test exposing (expect, to)\nimport Host\n\nlet main () = ()\n\nsuite \"hidden\" {\n}\n",
+  );
 });
 test("rules control signature and output, including compilable wrong answers", async () => {
   assert.equal(await evaluateExercise(contract, operations), "passed");

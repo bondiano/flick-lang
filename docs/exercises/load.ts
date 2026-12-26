@@ -1,5 +1,5 @@
 /** Build/CI-only TOML decoding. Only normalized exercise data reaches the browser. */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { parse } from "smol-toml";
 import type { ExerciseCheck } from "../src/playground/exercise.ts";
@@ -78,8 +78,11 @@ export interface Exercise extends ExerciseMetadata {
 export const loadExercise = (id: string): Exercise => {
   if (!/^[a-z-]+\/\d+$/.test(id)) throw new Error(`Invalid exercise ID: ${id}`);
   const dir = path.join(root, id);
+  const metadata = parseExerciseMetadata(readFileSync(path.join(dir, "check.toml"), "utf8"), id);
+  const suite = path.join(dir, "suite.fl");
   return {
-    ...parseExerciseMetadata(readFileSync(path.join(dir, "check.toml"), "utf8"), id),
+    ...metadata,
+    check: { ...metadata.check, ...(existsSync(suite) ? { suite: readFileSync(suite, "utf8") } : {}) },
     starter: readFileSync(path.join(dir, "starter.fl"), "utf8"),
     solution: readFileSync(path.join(dir, "solution.fl"), "utf8"),
   };

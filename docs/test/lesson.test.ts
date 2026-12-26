@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { loadExercise } from "../exercises/load.ts";
-import { evaluateExercise, type ExerciseOperations } from "../src/playground/exercise.ts";
+import { evaluateExercise, withSuite, type ExerciseOperations } from "../src/playground/exercise.ts";
 import { problems } from "./helpers/verify-example.ts";
-import { verifyLocalLesson } from "./helpers/verify-local-lesson.ts";
+import { writeLocalProject } from "./helpers/verify-local-lesson.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.join(here, "../..");
@@ -30,35 +30,35 @@ const nativeOperations = (dir: string, rt = false): ExerciseOperations => ({
     return { dts, declarations, declarationEntry: "Main.d.ts" };
   },
   run: async () => ({ status: "exit", code: 0, lines: [{ stream: "stdout", text: execFileSync("node", [path.join(here, "run-linked.ts"), path.join(dir, "build"), "flick-main.js"], { cwd: here, encoding: "utf8", timeout: 10_000 }) }] }),
+  tests: async (suite) => {
+    const project = path.join(dir, "suite");
+    mkdirSync(path.join(project, "test"), { recursive: true });
+    writeLocalProject(project);
+    writeFileSync(path.join(project, "test/Main.fl"), withSuite(readFileSync(path.join(dir, "Main.fl"), "utf8"), suite));
+    const tested = spawnSync(flick, ["test", "--target", "js", "--runtime", "rt", "--reporter", "json", "--forbid-only"], {
+      cwd: project, encoding: "utf8", timeout: 60_000, env: { ...process.env, FLICK_STD_PATH: path.join(repo, "packages/std") },
+    });
+    if (tested.error) throw tested.error;
+    // a suite that does not run says why here, and is not taken for one that fails
+    assert.match(tested.stdout, /"tests"/, tested.stderr);
+    return { status: "exit", detail: String(tested.status), lines: [{ stream: "stdout", text: tested.stdout }] };
+  },
 });
+/** What the check answers to each file of an exercise; an exercise with a hidden suite has `overfit.fl`. */
+const outcomes = { starter: "fix-errors", solution: "passed", broken: "output", overfit: "tests" } as const;
 for (const id of exerciseIds) {
-  test(`${id}: starter fails, solution passes, compilable broken answer fails`, async () => {
+  test(`${id}: starter fails, solution passes, compilable wrong answers fail`, async () => {
     const exercise = loadExercise(id);
-    for (const name of ["starter", "solution", "broken"]) {
+    assert.equal(existsSync(path.join(repo, "docs/exercises", id, "overfit.fl")), exercise.check.suite !== undefined, "overfit.fl comes with suite.fl");
+    for (const [name, outcome] of Object.entries(outcomes)) {
+      if (name === "overfit" && exercise.check.suite === undefined) continue;
       const dir = path.join(repo, "target/tmp/docs-lesson", id, name);
       rmSync(dir, { recursive: true, force: true });
       mkdirSync(dir, { recursive: true });
       writeFileSync(path.join(dir, "Main.fl"), readFileSync(path.join(repo, "docs/exercises", id, `${name}.fl`)));
       const result = await evaluateExercise(exercise.check, nativeOperations(dir));
-      assert.equal(result, name === "starter" ? "fix-errors" : name === "broken" ? "output" : "passed");
+      assert.equal(result, outcome, name);
     }
-  });
-}
-
-for (const name of ["solution", "broken"]) {
-  test(`testing/01: flick test checks the ${name}'s unchanged cases`, () => {
-    verifyLocalLesson({
-      id: `testing-green-${name}`,
-      chapter: { id: "testing", en: "Testing", ru: "Тестирование" },
-      expect: "local",
-      file: path.join(repo, "docs/exercises/testing/01", `${name}.fl`),
-      local: {
-        command: "test",
-        exit: name === "solution" ? 0 : 1,
-        contains: name === "solution" ? ["2 passed", "0 failed"] : ["0 passed", "2 failed"],
-        flags: ["--forbid-only"],
-      },
-    });
   });
 }
 

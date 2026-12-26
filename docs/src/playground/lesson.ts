@@ -1,7 +1,7 @@
 /** Exercise facts and browser checks; Flick owns the lesson UI and its state. */
-import { evaluateExercise } from "./exercise.ts";
+import { evaluateExercise, withSuite } from "./exercise.ts";
 import { lessonData } from "./dom.ts";
-import { check, compileExercise, runBuilt } from "./compiler.ts";
+import { check, compileExercise, runBuilt, runTestSuites } from "./compiler.ts";
 
 let current: AbortController | undefined;
 
@@ -15,8 +15,13 @@ export const checkLesson = async (source: string, signal: AbortSignal): Promise<
   signal.addEventListener("abort", stop, { once: true });
   let expired = false;
   const expire = (): void => { expired = true; controller.abort(); };
-  // Preparation and execution each have ten seconds; neither can wait indefinitely.
+  // Preparation, execution and a hidden suite each have ten seconds; none can wait indefinitely.
   let timer = setTimeout(expire, 10_000);
+  const restart = (): void => {
+    controller.signal.throwIfAborted();
+    clearTimeout(timer);
+    timer = setTimeout(expire, 10_000);
+  };
   let outcome = "failed";
   try {
     const exercise = lessonData();
@@ -28,11 +33,13 @@ export const checkLesson = async (source: string, signal: AbortSignal): Promise<
       compile,
       run: async () => {
         const { built } = await compile();
-        controller.signal.throwIfAborted();
-        clearTimeout(timer);
-        timer = setTimeout(expire, 10_000);
+        restart();
         const execution = await runBuilt(built, controller.signal);
         return { ...execution, code: Number(execution.detail) };
+      },
+      tests: (suite) => {
+        restart();
+        return runTestSuites(withSuite(source, suite), { reporter: "json", forbidOnly: true }, controller.signal);
       },
     });
   } catch { /* the outcome says how the check ended */ } finally {

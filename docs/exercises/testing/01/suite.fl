@@ -1,0 +1,7 @@
+import Test exposing (expect, to)
+
+suite "hidden" {
+  test "counts one word" { expect (count_words "red") |> to.equal 1 }
+
+  test "counts four words" { expect (count_words "a b c d") |> to.equal 4 }
+}

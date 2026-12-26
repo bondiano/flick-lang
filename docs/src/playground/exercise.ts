@@ -10,6 +10,8 @@ export interface ExerciseCheck {
   readonly runs?: boolean;
   /** The code of the one error the starter has, which the learner is there to fix. */
   readonly starter_error: string;
+  /** Tests the page does not show (`suite.fl`), which run with the answer's own. */
+  readonly suite?: string;
 }
 export interface ExerciseDeclarations {
   readonly dts: string;
@@ -20,8 +22,8 @@ export interface ExerciseOperations {
   check(): Promise<ReadonlyArray<{ readonly severity: string; readonly code: string }>>;
   compile(): Promise<ExerciseDeclarations>;
   run(): Promise<{ readonly status: string; readonly code: number; readonly lines: ReadonlyArray<{ readonly stream: string; readonly text: string }> }>;
-  /** Hidden suites use the shared browser runner with reporter=json and forbidOnly. */
-  tests?(): Promise<TestExecution>;
+  /** Runs the tests of the answer with `suite` added, with reporter=json and forbidOnly. */
+  tests(suite: string): Promise<TestExecution>;
 }
 
 export interface TestExecution {
@@ -29,6 +31,12 @@ export interface TestExecution {
   readonly detail: string;
   readonly lines: ReadonlyArray<{ readonly stream: string; readonly text: string }>;
 }
+
+/** `answer` with the hidden `suite`: its imports join the answer's, its tests follow the code. */
+export const withSuite = (answer: string, suite: string): string => {
+  const tests = suite.search(/^(?!import |$)/m);
+  return `${answer.replace(/^import /m, () => `${suite.slice(0, tests).trimEnd()}\nimport `)}\n${suite.slice(tests)}`;
+};
 
 /** A clean compile or empty/skipped suite is not evidence that an answer passes. */
 export const evaluateTestSuites = (execution: TestExecution): string => {
@@ -78,5 +86,5 @@ export const evaluateExercise = async (rules: ExerciseCheck, operations: Exercis
   const execution = await operations.run();
   const outputMatches = execution.status === "exit" && execution.code === 0 && execution.lines.filter((line) => line.stream === "stdout").map((line) => line.text).join("").trim() === rules.output;
   if (!outputMatches) return "output";
-  return operations.tests === undefined ? "passed" : evaluateTestSuites(await operations.tests());
+  return rules.suite === undefined ? "passed" : evaluateTestSuites(await operations.tests(rules.suite));
 };

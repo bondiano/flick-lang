@@ -4,6 +4,15 @@ Each `<topic>/<number>/` contains `check.toml`, `starter.fl`, `solution.fl`,
 and `broken.fl`. The starter is the original prompt. The broken answer must compile
 and have the requested export, but produce the wrong output.
 
+An optional `suite.fl` holds hidden tests: `import` lines, then a `suite`. After
+the output matches, its imports join the answer's, its suite follows the code,
+and every test of the file must pass, the answer's own among them; otherwise
+the check answers `tests`. An exercise with a suite has one more file,
+`overfit.fl`: an answer that prints the expected output and fails the suite.
+`testing/01` has both: its `overfit.fl` returns 2 or 3 for the two inputs shown.
+The page's data holds the suite, so a learner who looks for it finds it, but
+neither the goal nor the messages quote it.
+
 `check.toml` supplies the exported function name, its TypeScript
 `argument_types` and `return_type`, expected trimmed stdout (`output`), and
 English/Russian `title`, `task`, and hints (Russian keys end in `_ru`): one
@@ -53,12 +62,13 @@ expression hole that shows its inferred type: the goal does not infer holes.
 The evaluator checks the emitted export signature and runs the program's entrypoint,
 then compares stdout. It does not invoke an arbitrary exported API with secret
 arguments: a compilable wrong-output fixture is a rejection regression, not a
-hidden test. Hidden tests, a ban on `todo`, and complex argument/result types
-must be added to the shared loader/evaluator with browser and CI regressions
-when a course actually needs them.
+hidden test, which `suite.fl` holds. Complex argument/result types must be
+added to the shared loader/evaluator with browser and CI regressions when a
+course actually needs them. A `todo` needs no rule of its own: in a signature it
+is an error and in an expression a warning, and the check refuses both.
 
-In the browser, preparing the program and running it have ten seconds each;
-past either the check answers `timeout`. A second press of the button, an edit
+In the browser, preparing the program, running it and running a hidden suite
+have ten seconds each; past any of them the check answers `timeout`. A second press of the button, an edit
 and a newer check stop the running one, and a stopped check never marks the
 exercise done. The program runs in a worker of the learner's own page: the
 rules keep an honest learner honest, and do not guard the answer.
