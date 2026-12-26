@@ -86,7 +86,7 @@ pub fn build_result(
             )?;
         }
         TargetKind::Wasm32 => {
-            append_wasm_link(request, emitted, release, &mut steps)?;
+            append_wasm_link(request, emitted, release, &mut artifacts, &mut steps)?;
         }
     }
 
@@ -180,9 +180,89 @@ fn append_wasm_link(
     request: &BuildRequest,
     emitted: &EmittedModule,
     release: bool,
+    artifacts: &mut Vec<Artifact>,
     steps: &mut Vec<ToolchainStep>,
 ) -> Result<(), Vec<Diagnostic>> {
     let linker_tool = find_tool(request, "wasm-ld")?;
+    let mut link_inputs = vec![InputRef::Artifact("obj".into())];
+    let mut link_objs = vec!["module.o".to_owned()];
+    let mut link_deps = vec!["llvm-llc".to_owned()];
+
+    // Freestanding wasm32 modules that use RC or selective CPS compile only the
+    // freestanding C99 slices (`rc.c`, `cps_frame.c`) with zero libc/WASI imports.
+    if !emitted.runtime_usage.is_empty() {
+        let clang_tool = find_tool(request, "clang")?;
+        let mut header_inputs = Vec::new();
+        let mut c_files: Vec<(String, String)> = Vec::new();
+        for (idx, (rel_path, contents)) in emitted
+            .runtime_usage
+            .selected_files()
+            .into_iter()
+            .enumerate()
+        {
+            if rel_path.ends_with("effects.c")
+                || rel_path.ends_with("arena.c")
+                || rel_path.ends_with("host_posix.c")
+                || rel_path.ends_with("string_utf16.c")
+            {
+                continue;
+            }
+            let art_id = format!("wasm-rt-{idx}");
+            artifacts.push(Artifact {
+                id: art_id.clone(),
+                path: rel_path.into(),
+                kind: ArtifactKind::Source,
+                bytes: contents.as_bytes().to_vec(),
+            });
+            if Path::new(rel_path)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("c"))
+            {
+                c_files.push((art_id, rel_path.to_owned()));
+            } else {
+                header_inputs.push(InputRef::Artifact(art_id));
+            }
+        }
+        for (idx, (art_id, rel_path)) in c_files.into_iter().enumerate() {
+            let step_id = format!("wasm-rt-cc-{idx}");
+            let obj_id = format!("wasm-rt-obj-{idx}");
+            let obj_path = format!("rt_{idx}.o");
+            let mut inputs = vec![InputRef::Artifact(art_id)];
+            inputs.extend(header_inputs.iter().cloned());
+            steps.push(ToolchainStep {
+                id: step_id.clone(),
+                dependencies: Vec::new(),
+                toolchain: clang_tool.clone(),
+                arguments: vec![
+                    "--target=wasm32-unknown-unknown".into(),
+                    "-std=c99".into(),
+                    "-ffreestanding".into(),
+                    "-fno-builtin".into(),
+                    "-Wno-unused-command-line-argument".into(),
+                    if release { "-O2".into() } else { "-O0".into() },
+                    "-Iruntime/include".into(),
+                    "-c".into(),
+                    rel_path,
+                    "-o".into(),
+                    obj_path.clone(),
+                ],
+                environment: vec![OptionValue {
+                    key: "NIX_HARDENING_ENABLE".into(),
+                    value: String::new(),
+                }],
+                inputs,
+                outputs: vec![StepOutput {
+                    id: obj_id.clone(),
+                    path: obj_path.clone(),
+                    kind: ArtifactKind::Object,
+                }],
+            });
+            link_deps.push(step_id);
+            link_inputs.push(InputRef::Artifact(obj_id));
+            link_objs.push(obj_path);
+        }
+    }
+
     let mut args = vec!["--no-entry".into(), "--export-dynamic".into()];
     for exp in &emitted.exports {
         args.push(format!("--export={}", exp.export_name));
@@ -190,17 +270,17 @@ fn append_wasm_link(
     if release {
         args.push("--strip-all".into());
     }
-    args.push("module.o".into());
+    args.extend(link_objs);
     args.push("-o".into());
     args.push("module.wasm".into());
 
     steps.push(ToolchainStep {
         id: "wasm-link".into(),
-        dependencies: vec!["llvm-llc".into()],
+        dependencies: link_deps,
         toolchain: linker_tool,
         arguments: args,
         environment: Vec::new(),
-        inputs: vec![InputRef::Artifact("obj".into())],
+        inputs: link_inputs,
         outputs: vec![StepOutput {
             id: "wasm".into(),
             path: "module.wasm".into(),

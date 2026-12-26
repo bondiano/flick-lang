@@ -14,15 +14,17 @@ const runtimeRoot = resolve(here, "..");
 const includeDir = join(runtimeRoot, "include");
 const srcDir = join(runtimeRoot, "src");
 
-const sources = [
+const runtimeSources = [
   join(srcDir, "numeric.c"),
   join(srcDir, "rc.c"),
   join(srcDir, "string_utf16.c"),
   join(srcDir, "effects.c"),
+  join(srcDir, "cps_frame.c"),
   join(srcDir, "arena.c"),
   join(srcDir, "host_posix.c"),
-  join(here, "c_abi_consumer.c"),
 ];
+const sources = [...runtimeSources, join(here, "c_abi_consumer.c")];
+const cpsSources = [...runtimeSources, join(here, "cps_consumer.c")];
 
 const work = mkdtempSync(join(tmpdir(), "flick-native-rt-"));
 
@@ -59,7 +61,74 @@ try {
     const exec = run(bin, []);
     assert.equal(exec.stdout.trim(), "native-runtime-c99: PASS", `${opt}: unexpected stdout`);
     console.log(`c_abi_consumer (${opt}): PASS`);
+
+    const cpsBin = join(work, `cps_consumer_${opt.slice(1)}`);
+    run(
+      "clang",
+      [
+        "-std=c99",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-Wpedantic",
+        opt,
+        `-I${includeDir}`,
+        ...cpsSources,
+        "-o",
+        cpsBin,
+      ],
+      clangEnv,
+    );
+    const cpsExec = run(cpsBin, []);
+    assert.match(cpsExec.stdout, /cps_consumer: all #2532/, `${opt}: unexpected cps stdout`);
+    console.log(`cps_consumer (${opt}): PASS`);
   }
+
+  // Verify freestanding wasm32 compilation of rc.c + cps_frame.c (zero libc/WASI imports).
+  const wasmRcObj = join(work, "rc_wasm.o");
+  const wasmCpsObj = join(work, "cps_wasm.o");
+  const wasmLinked = join(work, "cps_wasm_check.wasm");
+  for (const [src, out] of [
+    [join(srcDir, "rc.c"), wasmRcObj],
+    [join(srcDir, "cps_frame.c"), wasmCpsObj],
+  ]) {
+    run(
+      "clang",
+      [
+        "--target=wasm32-unknown-unknown",
+        "-std=c99",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-Wno-unused-command-line-argument",
+        "-Wpedantic",
+        "-ffreestanding",
+        "-fno-builtin",
+        "-O2",
+        `-I${includeDir}`,
+        "-c",
+        src,
+        "-o",
+        out,
+      ],
+      clangEnv,
+    );
+  }
+  run(
+    "wasm-ld",
+    [
+      "--no-entry",
+      "--export=flick_cps_frame_alloc",
+      "--export=flick_cps_frame_drive",
+      "--export=flick_cps_frame_drop",
+      wasmRcObj,
+      wasmCpsObj,
+      "-o",
+      wasmLinked,
+    ],
+    clangEnv,
+  );
+  console.log("cps_frame.c + rc.c freestanding wasm32 link (0 libc/WASI imports): PASS");
 
   // Verify portable numeric.c compiles standalone with zero undefined external symbols.
   const numObj = join(work, "numeric.o");

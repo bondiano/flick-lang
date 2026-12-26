@@ -28,6 +28,10 @@ impl RuntimeUsage {
         self.0 |= Self::RC | Self::UTF16;
     }
 
+    pub fn mark_effects(&mut self) {
+        self.0 |= Self::RC | Self::EFFECTS;
+    }
+
     pub fn mark_posix(&mut self) {
         self.0 |= Self::POSIX;
     }
@@ -80,10 +84,16 @@ impl RuntimeUsage {
         if self.is_empty() {
             return Vec::new();
         }
-        let mut files = vec![(
-            "runtime/include/flick_native.h",
-            include_str!("../runtime/include/flick_native.h"),
-        )];
+        let mut files = vec![
+            (
+                "runtime/include/flick_native.h",
+                include_str!("../runtime/include/flick_native.h"),
+            ),
+            (
+                "runtime/include/flick_native_cps.h",
+                include_str!("../runtime/include/flick_native_cps.h"),
+            ),
+        ];
         if self.has_posix() {
             files.push((
                 "runtime/include/flick_native_posix.h",
@@ -105,13 +115,17 @@ impl RuntimeUsage {
                 include_str!("../runtime/src/string_utf16.c"),
             ));
         }
-        if self.has_effects() || self.has_arena() {
+        if self.has_effects() {
+            files.push((
+                "runtime/src/cps_frame.c",
+                include_str!("../runtime/src/cps_frame.c"),
+            ));
+        }
+        if self.has_arena() {
             files.push((
                 "runtime/src/effects.c",
                 include_str!("../runtime/src/effects.c"),
             ));
-        }
-        if self.has_arena() {
             files.push((
                 "runtime/src/arena.c",
                 include_str!("../runtime/src/arena.c"),

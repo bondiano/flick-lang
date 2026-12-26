@@ -288,6 +288,7 @@ impl ModuleWriter {
         self,
         sources: &SourceIndex,
         emit_header_type: bool,
+        emit_cps_type: bool,
         agg_type_defs: &str,
     ) -> String {
         let mut out = String::new();
@@ -297,10 +298,13 @@ impl ModuleWriter {
         if emit_header_type {
             out.push_str("%flick_header = type { i32, i16, i16, i32, i32, ptr }\n");
         }
+        if emit_cps_type {
+            out.push_str("%flick_cps_res = type { i32, i32, i64, ptr }\n");
+        }
         if !agg_type_defs.is_empty() {
             out.push_str(agg_type_defs);
         }
-        if emit_header_type || !agg_type_defs.is_empty() {
+        if emit_header_type || emit_cps_type || !agg_type_defs.is_empty() {
             out.push('\n');
         }
         if !self.globals.is_empty() {
@@ -417,6 +421,17 @@ impl FuncWriter {
             self.buf.push_str("  ");
             self.buf.push_str(line);
             self.buf.push('\n');
+        }
+    }
+
+    /// Emits an `alloca` hoisted to the top of the `entry:` block so loops never
+    /// grow the native or Wasm shadow stack per iteration at `-O0`.
+    pub fn emit_alloca(&mut self, reg: &str, ty: &str) {
+        let inst = format!("  {reg} = alloca {ty}\n");
+        if let Some(pos) = self.buf.find("entry:\n") {
+            self.buf.insert_str(pos + "entry:\n".len(), &inst);
+        } else {
+            self.emit(&format!("{reg} = alloca {ty}"));
         }
     }
 

@@ -4,8 +4,80 @@
  */
 #include "flick_native.h"
 
+#ifdef __wasm__
+/* Freestanding wasm32 bump + freelist allocator (zero WASI/libc imports). */
+extern unsigned char __heap_base;
+typedef struct wasm_free_block {
+    uint32_t size;
+    struct wasm_free_block *next;
+} wasm_free_block_t;
+
+static uintptr_t g_wasm_heap_pos = 0u;
+static wasm_free_block_t *g_wasm_freelist = NULL;
+
+static void wasm_zero(void *dst, size_t n) {
+    unsigned char *p = (unsigned char *)dst;
+    for (size_t i = 0u; i < n; ++i) {
+        p[i] = 0u;
+    }
+}
+
+void *flick_wasm_calloc(size_t count, size_t size) {
+    size_t raw = count * size;
+    size_t alloc_sz = (raw + 15u) & ~(size_t)15u;
+    if (alloc_sz < 16u) {
+        alloc_sz = 16u;
+    }
+    /* First-fit recycle from freelist to keep linear memory O(1) on loops. */
+    wasm_free_block_t **prev = &g_wasm_freelist;
+    for (wasm_free_block_t *cur = g_wasm_freelist; cur != NULL; cur = cur->next) {
+        if ((size_t)cur->size >= alloc_sz && (size_t)cur->size <= alloc_sz * 2u) {
+            *prev = cur->next;
+            unsigned char *payload = ((unsigned char *)cur) + 16u;
+            wasm_zero(payload, raw);
+            return payload;
+        }
+        prev = &cur->next;
+    }
+    if (g_wasm_heap_pos == 0u) {
+        g_wasm_heap_pos = ((uintptr_t)&__heap_base + 15u) & ~(uintptr_t)15u;
+    }
+    size_t total = alloc_sz + 16u;
+    uintptr_t cur_end = (uintptr_t)__builtin_wasm_memory_size(0) * 65536u;
+    if (g_wasm_heap_pos + total > cur_end) {
+        size_t need_pages = ((g_wasm_heap_pos + total - cur_end) + 65535u) / 65536u;
+        if (__builtin_wasm_memory_grow(0, need_pages) == (size_t)-1) {
+            return NULL;
+        }
+    }
+    wasm_free_block_t *blk = (wasm_free_block_t *)g_wasm_heap_pos;
+    g_wasm_heap_pos += total;
+    blk->size = (uint32_t)alloc_sz;
+    blk->next = NULL;
+    unsigned char *payload = ((unsigned char *)blk) + 16u;
+    wasm_zero(payload, raw);
+    return payload;
+}
+
+void flick_wasm_free(void *ptr) {
+    if (ptr == NULL) {
+        return;
+    }
+    wasm_free_block_t *blk = (wasm_free_block_t *)(((unsigned char *)ptr) - 16u);
+    blk->next = g_wasm_freelist;
+    g_wasm_freelist = blk;
+}
+
+#define FLICK_CALLOC(n, sz) flick_wasm_calloc((n), (sz))
+#define FLICK_FREE(p) flick_wasm_free((p))
+#define FLICK_MEMZERO(p, n) wasm_zero((p), (n))
+#else
 #include <stdlib.h>
 #include <string.h>
+#define FLICK_CALLOC(n, sz) calloc((n), (sz))
+#define FLICK_FREE(p) free((p))
+#define FLICK_MEMZERO(p, n) memset((p), 0, (n))
+#endif
 
 static flick_alloc_stats_t g_stats = {0};
 
@@ -18,7 +90,7 @@ flick_alloc_stats_t flick_alloc_stats(void) {
 }
 
 void flick_alloc_stats_reset(void) {
-    memset(&g_stats, 0, sizeof(g_stats));
+    FLICK_MEMZERO(&g_stats, sizeof(g_stats));
 }
 
 static void record_alloc(uint32_t size) {
@@ -49,7 +121,7 @@ flick_header_t *flick_rc_alloc(uint32_t total_size, uint16_t tag, flick_drop_fn 
     if (total_size < (uint32_t)sizeof(flick_header_t)) {
         total_size = (uint32_t)sizeof(flick_header_t);
     }
-    flick_header_t *hdr = (flick_header_t *)calloc(1u, (size_t)total_size);
+    flick_header_t *hdr = (flick_header_t *)FLICK_CALLOC(1u, (size_t)total_size);
     if (hdr == NULL) {
         return NULL;
     }
@@ -104,7 +176,7 @@ void flick_rc_release(flick_header_t *obj) {
         drop(obj);
     }
     record_free(sz);
-    free(obj);
+    FLICK_FREE(obj);
 }
 
 flick_header_t *flick_rc_drop_reuse(flick_header_t *obj) {
@@ -136,7 +208,7 @@ flick_header_t *flick_rc_reuse(
         uint8_t *payload = ((uint8_t *)token) + sizeof(flick_header_t);
         size_t payload_len = (size_t)total_size - sizeof(flick_header_t);
         if (payload_len > 0u) {
-            memset(payload, 0, payload_len);
+            FLICK_MEMZERO(payload, payload_len);
         }
         token->rc = 1u;
         token->tag = tag;
@@ -148,7 +220,7 @@ flick_header_t *flick_rc_reuse(
     if (token != NULL) {
         uint32_t old_size = token->size;
         record_free(old_size);
-        free(token);
+        FLICK_FREE(token);
     }
     return flick_rc_alloc(total_size, tag, drop);
 }
