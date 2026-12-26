@@ -58,10 +58,10 @@ Flick separates those responsibilities over one shared semantic foundation:
   `verify_bytecode`-verified 32-bit integer loops (`IntLoopPlan`, including
   bitwise/shift operations, structured forward branches, and period unrolling)
   and eligible pure regions (including `Int`/`Int64` arithmetic, `ListGetBranch`,
-  and `CompareOrdBranch`) into standalone core WebAssembly importing only from
-  `"flick_vm"`, backed by a 64 MiB linear-memory bump arena with loop and tail
-  watermark compaction. On native hosts, `wasmparser` validates the module and
-  Wasmtime + Cranelift compiles it; in browsers and Node `wasm32`,
+  and `CompareOrdBranch`) into core WebAssembly importing only from
+  `"flick_vm"`. Regions read the objects of the VM heap in place and make new
+  ones there, without a copy. On native hosts, `wasmparser` validates the
+  module and Wasmtime + Cranelift compiles it; in browsers and Node `wasm32`,
   `flick-vm-wasm` instantiates it through the host's synchronous `WebAssembly`
   engine. `flick-vm run` without resource limits or `--stats-json` compiles
   pure regions on a background thread: the program starts on the interpreter
@@ -121,11 +121,11 @@ Flick separates those responsibilities over one shared semantic foundation:
   <text class="arch-sub" x="616" y="207">Core Wasm ("flick_vm" only)</text>
   <text class="arch-sub" x="616" y="225">Native: Wasmtime + Cranelift</text>
   <text class="arch-sub" x="616" y="243">Browser: host WebAssembly</text>
-  <text class="arch-muted" x="616" y="261">64 MiB arena + watermark compact</text>
+  <text class="arch-muted" x="616" y="261">Regions work in the FlatHeap itself</text>
   <rect class="arch-box-sandbox" x="294" y="288" width="552" height="58"/>
   <text class="arch-title" x="308" y="308">Zero-Leak Bailout &amp; Adaptive Backoff</text>
-  <text class="arch-sub" x="308" y="325">Guard miss, trap, 64 MiB cap, fuel/stack limit, or scheduler replays in the Engine</text>
-  <text class="arch-muted" x="308" y="339">Repeated bailouts, &gt; 64 boundary nodes, or low work/copy ratio back off for the run</text>
+  <text class="arch-sub" x="308" y="325">Guard miss, trap, fuel/stack limit, or scheduler replays in the Engine</text>
+  <text class="arch-muted" x="308" y="339">Repeated bailouts or too little work per call back off for the run</text>
   <rect class="arch-box" x="14" y="362" width="832" height="80"/>
   <rect class="arch-bar-cobalt" x="14" y="362" width="4" height="80"/>
   <text class="arch-title" x="26" y="383">Shared VM Core (#![forbid(unsafe_code)], wasm32-clean)</text>
@@ -141,20 +141,18 @@ Flick separates those responsibilities over one shared semantic foundation:
 
 ### Deoptimization and adaptive backoff
 
-Native code runs with unmodified inputs copied or marshaled into a bounded
-linear-memory bump arena (`NATIVE_REGION_ARENA_LIMIT = 64 MiB`). Whenever a
-runtime guard misses, a WebAssembly trap occurs, the arena or stack cap fills,
-a fuel slice expires, or the cooperative scheduler requires attention, the
-native call discards its arena state with zero heap leaks and replays the
-exact call on the interpreted Engine.
+Native code never changes an object that existed before the call. It counts
+references only to the objects it makes, in free blocks and past the end of the
+heap. Whenever a runtime guard misses, a WebAssembly trap occurs, the stack cap
+fills, a fuel slice expires, or the cooperative scheduler requires attention,
+the heap forgets those objects with zero leaks, and the exact call replays on
+the interpreted Engine.
 
-To prevent native boundary crossing from slowing down small or pointer-heavy
-functions, `RegionBackoffTable` (`vm/engine/src/machine_native_region.rs`)
-tracks per-entry bailouts, boundary node counts, and fuel consumed. Entries
-that bail out three times consecutively, exceed a 50% bailout rate after eight
-calls, cross `HEAVY_BOUNDARY_NODES = 64`, copy more boundary nodes than their
-work justifies, or perform too little work per high-frequency call back off to
-the interpreted Engine for the remainder of the run.
+To prevent native calls from slowing down small functions, `RegionBackoffTable`
+(`vm/engine/src/machine_native_region.rs`) tracks per-entry bailouts and fuel
+consumed. Entries that bail out three times consecutively, exceed a 50% bailout
+rate after eight calls, or perform too little work per high-frequency call back
+off to the interpreted Engine for the remainder of the run.
 
 ## What Lean proves and what is checked differentially
 
