@@ -222,10 +222,10 @@ pub(super) fn compute_escaped_loop_exits(
     bytecode: &EnginePrepared,
     pure_funcs: &BTreeSet<usize>,
 ) -> BTreeMap<usize, BTreeSet<usize>> {
-    let mut escaped: BTreeMap<usize, BTreeSet<usize>> = pure_funcs
-        .iter()
-        .map(|&code| (code, BTreeSet::new()))
-        .collect();
+    let mut escaped: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    for &code in pure_funcs {
+        escaped.insert(code, BTreeSet::new());
+    }
     loop {
         let mut changed = false;
         for &code in pure_funcs {
