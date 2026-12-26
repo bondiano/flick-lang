@@ -6,6 +6,9 @@ break programs.
 
 ## Unreleased
 
+- Native code of the VM calls the right function in a loop whose body picks
+  one of several, as in `let apply = if doubles then (* 2) else other`. It
+  could call the first of them on every turn. 0.5.0 has this error too.
 - Native code of the VM works on the
   [objects of its heap](docs/src/content/docs/reference/vm.md) in place, also
   in the browser. It no longer copies arguments and results, and the 64 MiB it
