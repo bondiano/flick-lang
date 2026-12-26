@@ -13,11 +13,10 @@ pub use flick_vm_core::sandbox::SystemWallClock;
 pub use flick_vm_core::sandbox::capabilities;
 pub use flick_vm_core::sandbox::limits;
 pub use flick_vm_core::sandbox::{
-    Capability, CapabilityDeniedError, CapabilitySet, LimitKind, MockWallClock,
-    NATIVE_REGION_ARENA_LIMIT, ResourceLimits, SandboxConfig, WallClock, WallDeadline,
-    default_wall_clock, is_embed_host_module, required_capability_for_effect,
-    required_capability_for_foreign_call, required_capability_for_host_primitive,
-    required_capability_for_host_service,
+    Capability, CapabilityDeniedError, CapabilitySet, LimitKind, MockWallClock, ResourceLimits,
+    SandboxConfig, WallClock, WallDeadline, default_wall_clock, is_embed_host_module,
+    required_capability_for_effect, required_capability_for_foreign_call,
+    required_capability_for_host_primitive, required_capability_for_host_service,
 };
 pub use flick_vm_engine::bytecode_fuzz;
 pub use flick_vm_engine::verify_bytecode::{self, BytecodeVerifyError, verify_bytecode};

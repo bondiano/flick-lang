@@ -238,44 +238,50 @@ fn list_length_is_constant_time_and_zero_alloc_across_reference_engine_and_nativ
         "0 allocs per List.length call (n=100000, engine)"
     );
 
-    // Engine (`--native on`): < 10,000 instructions, 0 bailouts, constant across n=1,000 vs n=100,000,
-    // and 0 heap allocations per call.
+    // Engine (`--native on`): < 10,000 instructions, 0 bailouts, constant across n=1,000 vs n=60,000,
+    // and 0 heap allocations per call. Native code reads lists inside the words of the heap.
     let nat_1k_1 = run_engine_measured(&prog_1k_1, &e1, &r1, true, "1000\n");
     let nat_1k_101 = run_engine_measured(&prog_1k_101, &e2, &r2, true, "101000\n");
-    let nat_100k_1 = run_engine_measured(&prog_100k_1, &e3, &r3, true, "100000\n");
-    let nat_100k_101 = run_engine_measured(&prog_100k_101, &e4, &r4, true, "10100000\n");
+    let [(prog_60k_1, e5, r5), (prog_60k_101, e6, r6)] = [1, 101]
+        .map(|calls| lower_program(&bench_source(60_000, calls), "ListLengthBench", "main"));
+    let nat_60k_1 = run_engine_measured(&prog_60k_1, &e5, &r5, true, "60000\n");
+    let nat_60k_101 = run_engine_measured(&prog_60k_101, &e6, &r6, true, "6060000\n");
     assert!(
-        nat_100k_101.instructions_dispatched < 10_000,
+        nat_60k_101.instructions_dispatched < 10_000,
         "expected < 10,000 instructions on Engine --native on, got {}",
-        nat_100k_101.instructions_dispatched
+        nat_60k_101.instructions_dispatched
     );
     assert_eq!(
-        nat_100k_101.instructions_dispatched, nat_1k_101.instructions_dispatched,
+        nat_60k_101.instructions_dispatched, nat_1k_101.instructions_dispatched,
         "instruction count must be independent of list length on Engine --native on"
     );
-    assert_eq!(nat_100k_101.region_bailouts, 0);
-    assert_eq!(nat_100k_101.loop_bailouts, 0);
+    assert_eq!(nat_60k_101.region_bailouts, 0);
+    assert_eq!(nat_60k_101.loop_bailouts, 0);
     assert_eq!(
         nat_1k_101.allocations - nat_1k_1.allocations,
         0,
         "0 allocs per List.length call (n=1000, native)"
     );
     assert_eq!(
-        nat_100k_101.allocations - nat_100k_1.allocations,
+        nat_60k_101.allocations - nat_60k_1.allocations,
         0,
-        "0 allocs per List.length call (n=100000, native)"
+        "0 allocs per List.length call (n=60000, native)"
     );
     if native::is_native_regions_enabled() {
         assert!(
-            nat_100k_101.region_calls >= 1,
+            nat_60k_101.region_calls >= 1,
             "bench should execute inside a compiled native region"
         );
     }
+
+    // A longer list is outside those words. The interpreter goes on with it at the same cost.
+    let longer = run_engine_measured(&prog_100k_101, &e4, &r4, true, "10100000\n");
+    assert!(longer.instructions_dispatched < 10_000, "{longer:?}");
 }
 
 #[test]
 fn list_length_is_o1_on_list_slices_and_tuples_including_native_regions() {
-    let slice_and_tuple_source = r#"
+    let source = r#"
 module ListLengthBench exposing (main)
 
 import Host
@@ -310,36 +316,42 @@ let measure n =
   acc + tail_len
 
 main : Unit ->{Host.Console} Unit
-let main () = Platform.stdout_line (show (measure 100000))
+let main () = Platform.stdout_line (show (measure COUNT))
 "#;
-    // Expected: 100 * (99_980 + 2 + 3 + 2) + 99_979 = 9_998_700 + 99_979 = 10_098_679.
-    let expected = "10098679\n";
-    let (program, entry, root) = lower_program(slice_and_tuple_source, "ListLengthBench", "main");
+    // Native code reads lists inside the words of the heap, up to 65,533 items. The
+    // interpreter goes on with a longer one at the same cost.
+    for (n, is_in_words) in [(60_000, true), (100_000, false)] {
+        let source = source.replace("COUNT", &n.to_string());
+        let expected = format!("{}\n", 100 * (n - 20 + 2 + 3 + 2) + n - 21);
+        let (program, entry, root) = lower_program(&source, "ListLengthBench", "main");
 
-    run_reference(&program, &entry, &root, 200_000, expected);
-    let eng = run_engine_measured(&program, &entry, &root, false, expected);
-    let nat = run_engine_measured(&program, &entry, &root, true, expected);
+        run_reference(&program, &entry, &root, 200_000, &expected);
+        let eng = run_engine_measured(&program, &entry, &root, false, &expected);
+        let nat = run_engine_measured(&program, &entry, &root, true, &expected);
 
-    assert!(
-        eng.instructions_dispatched < 10_000,
-        "slice/tuple Engine --native off instructions: {}",
-        eng.instructions_dispatched
-    );
-    assert!(
-        nat.instructions_dispatched < 10_000,
-        "slice/tuple Engine --native on instructions: {}",
-        nat.instructions_dispatched
-    );
-    assert_eq!(
-        nat.region_bailouts, 0,
-        "tuples and slices must not bail out of native regions"
-    );
-    assert_eq!(nat.loop_bailouts, 0);
-    if native::is_native_regions_enabled() {
         assert!(
-            nat.region_calls >= 1,
-            "measure should run in a compiled native region"
+            eng.instructions_dispatched < 10_000,
+            "slice/tuple Engine --native off instructions: {}",
+            eng.instructions_dispatched
         );
+        assert!(
+            nat.instructions_dispatched < 10_000,
+            "slice/tuple Engine --native on instructions: {}",
+            nat.instructions_dispatched
+        );
+        if is_in_words {
+            assert_eq!(
+                nat.region_bailouts, 0,
+                "tuples and slices must not bail out of native regions"
+            );
+            assert_eq!(nat.loop_bailouts, 0);
+        }
+        if native::is_native_regions_enabled() {
+            assert!(
+                nat.region_calls >= 1,
+                "measure should run in a compiled native region"
+            );
+        }
     }
 }
 

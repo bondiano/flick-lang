@@ -13,7 +13,10 @@ use flick_core::diagnostics::Diagnostic;
 use flick_core::project::{BackendTags, Project, store};
 use semver::Version;
 
-use super::{OFFICIAL_GO, OFFICIAL_JS, OFFICIAL_WASM, TargetChoice, descriptor_tags, short_name};
+use super::{
+    OFFICIAL_GO, OFFICIAL_JS, OFFICIAL_NATIVE, OFFICIAL_WASM, TargetChoice, descriptor_tags,
+    short_name,
+};
 use crate::backends::official;
 use crate::cache::verified;
 use crate::component;
@@ -191,6 +194,7 @@ pub(super) fn all_known_descriptors(project: Option<&Project>) -> Vec<Descriptor
         (OFFICIAL_JS, "js"),
         (OFFICIAL_GO, "go"),
         (OFFICIAL_WASM, "wasm"),
+        (OFFICIAL_NATIVE, "native"),
     ] {
         let choice = TargetChoice::Official { id, short };
         if let (Some(desc), _) = descriptor_for(&choice, project, false, true) {
@@ -250,7 +254,7 @@ pub(crate) fn project_backend_tags(project: &Project, allow_load: bool) -> Vec<B
     };
     if matches!(
         package.id.as_str(),
-        OFFICIAL_JS | OFFICIAL_GO | OFFICIAL_WASM
+        OFFICIAL_JS | OFFICIAL_GO | OFFICIAL_WASM | OFFICIAL_NATIVE
     ) {
         return Vec::new();
     }

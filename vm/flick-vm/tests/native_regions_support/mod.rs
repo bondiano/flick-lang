@@ -200,7 +200,7 @@ pub fn assert_valid_standalone_wasm(prepared: &native::Prepared) {
     Validator::new()
         .validate_all(bytes)
         .expect("standalone region wasm must validate cleanly");
-    let mut mem_count = 0usize;
+    let mut mem_count = 0;
     for payload in Parser::new(0).parse_all(bytes) {
         match payload.expect("parse wasm payload") {
             Payload::ImportSection(reader) => {
@@ -214,15 +214,7 @@ pub fn assert_valid_standalone_wasm(prepared: &native::Prepared) {
                 }
             }
             Payload::MemorySection(reader) => {
-                for mem in reader {
-                    let mem = mem.expect("memory item");
-                    mem_count += 1;
-                    assert!(
-                        mem.maximum.is_some_and(|m| m <= 1024),
-                        "region arena memory cap must be <= 1024 pages (64 MiB), got {:?}",
-                        mem.maximum
-                    );
-                }
+                mem_count += reader.count();
             }
             _ => {}
         }

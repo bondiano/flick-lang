@@ -18,5 +18,5 @@ let first view = Buffer.get 0 view
 from_flash : Buffer ReadOnlyFlash 64 UInt8 -> Option UInt8
 let from_flash source = first source
 
-window : Frame -> Option Frame
+window : Frame -> Result Buffer.RangeError Frame
 let window source = Buffer.slice 32 32 source

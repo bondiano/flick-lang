@@ -11,8 +11,8 @@ use flick_vm_core::heap::Data;
 use crate::flat_string::part;
 
 /// What the import `text` does with its two operands, texts by their indices
-/// unless told otherwise. One that makes a text answers twice its index, plus
-/// one when it is ASCII, or -1 when there is no room.
+/// unless told otherwise. One that makes a text answers its index four times plus
+/// its `TextKind`, or -1 when there is no room.
 pub(super) mod op {
     /// Makes the literal with this number.
     pub(in super::super) const LITERAL: i32 = 0;
@@ -74,7 +74,7 @@ pub(super) fn run(heap: &mut FlatHeap, literals: &[String], op: i32, a: i64, b: 
     let (first, second) = (a as u32, b as u32);
     let result = match op {
         op::LITERAL => made(heap.new_text(literals[first as usize].clone())),
-        op::JOIN => join(heap, first, second),
+        op::JOIN => made(heap.join_texts(first, second)),
         op::EXTEND => made(heap.extend_text(first, second)),
         op::SHOW => {
             let text = match u8::try_from(b) {
@@ -88,14 +88,7 @@ pub(super) fn run(heap: &mut FlatHeap, literals: &[String], op: i32, a: i64, b: 
         op::NUMBER => {
             number(FlatVal::from_raw(a.cast_unsigned())).and_then(|text| made(heap.new_text(text)))
         }
-        op::LENGTH => (heap.text(first)).map(|text| {
-            let units = if text.is_ascii() {
-                text.len()
-            } else {
-                text.encode_utf16().count()
-            };
-            i32::try_from(units).unwrap_or(i32::MAX)
-        }),
+        op::LENGTH => heap.text_len(first).and_then(|units| units.try_into().ok()),
         op::ORDER => order(heap, first, second).map(|order| order as i32),
         op::IS_LITERAL => (heap.text(first)).map(|text| (text == literals[second as usize]).into()),
         op::STARTS => tell(heap, first, second, |part, text| text.starts_with(part)),
@@ -110,16 +103,8 @@ pub(super) fn run(heap: &mut FlatHeap, literals: &[String], op: i32, a: i64, b: 
 }
 
 fn made(text: Option<NewText>) -> Option<i32> {
-    let (idx, is_ascii) = text?;
-    i32::try_from(idx)
-        .ok()?
-        .checked_mul(2)
-        .map(|idx| idx | i32::from(is_ascii))
-}
-
-fn join(heap: &mut FlatHeap, first: u32, second: u32) -> Option<i32> {
-    let text = [heap.text(first)?, heap.text(second)?].concat();
-    made(heap.new_text(text))
+    let (idx, kind) = text?;
+    (i32::try_from(idx).ok()?.checked_mul(4)).map(|idx| idx | kind as i32)
 }
 
 /// Runs the operations on the UTF-16 units of `text`.
@@ -136,6 +121,7 @@ fn read(heap: &mut FlatHeap, op: i32, text: i64, numbers: i64) -> Option<i32> {
         let part = part(op, [first, second], units.len());
         return match units.slice_to_data(part.start, part.end).0 {
             Data::String(text) => made(heap.new_text(text)),
+            Data::Utf16(units) => made(heap.new_units(units)),
             _ => None,
         };
     }
@@ -149,10 +135,9 @@ fn read(heap: &mut FlatHeap, op: i32, text: i64, numbers: i64) -> Option<i32> {
     match op {
         op::UNIT => units.get(at).map(i32::from),
         op::POINT => units.code_point_at(at),
-        // half of a pair has no text of its own
         _ => {
-            let unit = char::from_u32(units.get(at)?.into())?;
-            made(heap.new_text(unit.to_string()))
+            let unit = units.get(at)?;
+            made(heap.new_units(vec![unit]))
         }
     }
 }
@@ -162,12 +147,14 @@ fn tell(heap: &FlatHeap, a: u32, b: u32, is_so: fn(&str, &str) -> bool) -> Optio
 }
 
 fn order(heap: &FlatHeap, first: u32, second: u32) -> Option<Ordering> {
-    let (a, b) = (heap.text(first)?, heap.text(second)?);
-    Some(if a == b {
-        Ordering::Equal
-    } else {
-        a.encode_utf16().cmp(b.encode_utf16())
-    })
+    if let (Some(a), Some(b)) = (heap.text(first), heap.text(second)) {
+        return Some(if a == b {
+            Ordering::Equal
+        } else {
+            a.encode_utf16().cmp(b.encode_utf16())
+        });
+    }
+    Some(heap.units(first)?.cmp(&heap.units(second)?))
 }
 
 fn number(value: FlatVal) -> Option<String> {

@@ -14,9 +14,8 @@ use flick_vm::image::{ImageError, VmImage, build_static_image};
 use flick_vm::reference::{Error, Heap, HostMode, ProgramOutcome, Value};
 use flick_vm::sandbox::bytecode_fuzz::malformed_bytecode_corpus;
 use flick_vm::sandbox::{
-    Capability, CapabilitySet, NATIVE_REGION_ARENA_LIMIT, SandboxConfig, SandboxError,
-    check_program_capabilities, verify_bytecode, verify_cbor_budget, verify_image,
-    verify_image_bytes,
+    Capability, CapabilitySet, SandboxConfig, SandboxError, check_program_capabilities,
+    verify_bytecode, verify_cbor_budget, verify_image, verify_image_bytes,
 };
 use flick_vm::session::{EvalOutcome, VmSession};
 use flick_vm::stdlib::{HostContext, eval_host_primitive, eval_host_service, eval_intrinsic};
@@ -402,9 +401,7 @@ fn dynamic_capabilities_always_allow_console_and_deny_ungranted_host_ops() {
 }
 
 #[test]
-fn bytecode_and_image_verifiers_enforce_security_boundary_and_constants() {
-    assert_eq!(NATIVE_REGION_ARENA_LIMIT, 64 * 1024 * 1024);
-
+fn bytecode_and_image_verifiers_enforce_security_boundary() {
     let (prog, entry) = int_phrase("Verify.Ok", "main", 123);
     let prepared = engine::prepare(&prog, &entry).expect("prepare");
     verify_bytecode(&prepared).expect("valid bytecode verifies");

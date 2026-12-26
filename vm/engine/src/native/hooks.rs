@@ -37,27 +37,16 @@ impl BailoutKind {
 /// Reason a native compiled pure region bailed out and replayed on the Engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum RegionBailoutKind {
-    /// A runtime type/layout/closure/scheduler/fuel guard failed.
+    /// A runtime type/layout/closure/scheduler/fuel guard failed, or the heap had
+    /// no room.
     Guard,
     /// The compiled Cranelift region trapped at runtime.
     Trap,
-    /// The 64 MiB linear-memory bump arena reached its hard limit.
-    ArenaLimit,
-    /// An input or output value could not be represented in the region ABI.
-    UnrepresentableValue,
-    /// An external `CellHandle` identity check failed or was invalid/foreign.
-    CellIdentity,
 }
 
 impl RegionBailoutKind {
     /// Returns every distinct region bailout kind in deterministic order.
-    pub const ALL: [Self; 5] = [
-        Self::Guard,
-        Self::Trap,
-        Self::ArenaLimit,
-        Self::UnrepresentableValue,
-        Self::CellIdentity,
-    ];
+    pub const ALL: [Self; 2] = [Self::Guard, Self::Trap];
 }
 
 /// Deterministic execution counters collected during a native run.
@@ -77,12 +66,8 @@ pub struct ExecutionCounters {
     pub region_bailouts: u64,
     /// Per-reason breakdown of `region_bailouts`.
     pub region_bailouts_by_kind: BTreeMap<RegionBailoutKind, u64>,
-    /// Heap objects copied into and out of region memory, for calls that then
-    /// bailed out too. An object reached twice is copied twice; scalars and
-    /// cells cost none.
-    pub region_copies: u64,
-    /// Region calls that ran over the heap itself, without copies.
-    pub region_heap_calls: u64,
+    /// Region calls that neither bailed out nor trapped.
+    pub region_completed: u64,
     /// The words the heap took up at the end, those of free blocks included.
     pub heap_words: usize,
     /// The objects a run left in its heap, which should be none.
@@ -133,8 +118,7 @@ impl ExecutionCounters {
         self.instructions_dispatched += other.instructions_dispatched;
         self.region_calls += other.region_calls;
         self.region_bailouts += other.region_bailouts;
-        self.region_copies += other.region_copies;
-        self.region_heap_calls += other.region_heap_calls;
+        self.region_completed += other.region_completed;
         self.heap_words = self.heap_words.max(other.heap_words);
         self.left_objects += other.left_objects;
         self.ffi_calls += other.ffi_calls;
@@ -175,8 +159,4 @@ pub enum RegionBailoutHook {
     ForceWasmTrap,
     /// Force the compiled pure region entry wrapper to trigger a runtime `Guard` bailout inside Wasm.
     ForceWasmGuard,
-    /// Force the 64 MiB linear-memory arena allocator to hit [`RegionBailoutKind::ArenaLimit`].
-    ForceArenaLimit,
-    /// Force nothing, but run every region with an arena and none over the heap.
-    OnlyArena,
 }

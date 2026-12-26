@@ -140,6 +140,7 @@ export const BACKEND_CRATES = new Set([
   "flick-backend-js",
   "flick-backend-go",
   "flick-backend-wasm",
+  "flick-backend-native",
   "flick-backend",
   "flick-test-backend",
   "flick-test-wasm-peer",

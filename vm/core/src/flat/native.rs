@@ -2,8 +2,8 @@
 
 use std::any::Any;
 
-use flick_vm_heap::HeapWords;
-use flick_vm_heap::native::WordHeap;
+#[cfg(all(feature = "wasmtime-heap", not(target_arch = "wasm32")))]
+use flick_vm_heap::{HeapWords, native::WordHeap};
 
 use super::heap::FlatHeap;
 use super::native_strings::NewTexts;
@@ -22,6 +22,7 @@ pub(crate) struct NativeSlot {
     pub(super) texts: NewTexts,
 }
 
+#[cfg(all(feature = "wasmtime-heap", not(target_arch = "wasm32")))]
 impl WordHeap for FlatHeap {
     fn words(&self) -> &HeapWords {
         &self.words
@@ -33,6 +34,12 @@ impl FlatHeap {
     /// `false` when the platform has no address range to give.
     pub fn pin_words(&mut self) -> bool {
         self.words.pin()
+    }
+
+    /// The address of the words, `None` unless they are pinned.
+    #[must_use]
+    pub fn base_address(&self) -> Option<usize> {
+        self.words.base_address()
     }
 
     /// Takes out what [`Self::put_native_instance`] left here.

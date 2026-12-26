@@ -9,6 +9,11 @@ break programs.
 - Native code of the VM calls the right function in a loop whose body picks
   one of several, as in `let apply = if doubles then (* 2) else other`. It
   could call the first of them on every turn. 0.5.0 has this error too.
+- Native code of the VM works on the
+  [objects of its heap](docs/src/content/docs/reference/vm.md) in place, also
+  in the browser. It no longer copies arguments and results, and the 64 MiB it
+  could use before are not a limit any more. `flick_vm::sandbox` therefore has
+  no `NATIVE_REGION_ARENA_LIMIT`.
 - [`Stream.Keyed`](docs/src/content/docs/reference/ui.md) keeps the rows a
   query selects, their count and their totals up to date from changes of
   single rows, without reading the others again. `Atom.keyed` shows such a
@@ -61,6 +66,12 @@ break programs.
   as in `type Nest a = Leaf a | More (Nest (a, a))`.
 - The VM no longer stops on a list of exactly 65,534 items, or overwrites the
   object after it.
+
+- **Breaking:** `Buffer.slice`, `Buffer.Local.fill` and `Buffer.Local.copy`
+  say why they refuse a range: they return a `Result` with a
+  [`Buffer.RangeError`](docs/src/content/docs/reference/buffers.md) instead of
+  an `Option` or a `Bool`. Match on `Ok` and `Err`, or drop the reason with
+  `Result.to_option` and `Result.is_ok`.
 
 ## 0.5.0 — 2026-12-25
 

@@ -4,10 +4,10 @@ use flick_core::ir::memory::{Intrinsic, ListIntrinsic as Op};
 use flick_vm_core::flat::{OBJ_TAGGED, TAG_TUPLE};
 use wasm_encoder::Instruction as I;
 
-use super::super::arena::{GL_FUEL, mem0};
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::{emit_box_i32, push_ops};
 use super::super::layout::TAG_INT;
+use super::super::layout::{GL_FUEL, mem0};
 use super::callbacks::{
     Locals, emit_add, emit_add_all, emit_empty, emit_find, emit_item, emit_times,
 };

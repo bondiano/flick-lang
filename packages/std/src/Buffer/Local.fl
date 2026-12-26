@@ -15,7 +15,7 @@ module Buffer.Local exposing (
   build,
 )
 
-import Buffer exposing (Buffer, Fin, Managed, Size)
+import Buffer exposing (Buffer, Fin, Managed, RangeError(..), Size)
 import List
 
 type alias Prefix = { mut used : Int }
@@ -93,23 +93,30 @@ let write_range slots start item count =
 
 // Validate the whole destination before the first write. The source is
 // immutable, so no earlier write changes a later source element.
-replace : Mutable s Managed n a -> Int -> Int -> (Int -> a)^c ->{mut s} Bool
+replace : Mutable s Managed n a -> Int -> Int -> (Int -> a)^c ->{mut s} Result RangeError Unit
 let replace b start count item =
   match b with
   | Mutable slots p ->
-    if start >= 0 && start <= p.used && count >= 0 && count <= Local.Array.length slots - start then
+    let length = Local.Array.length slots
+    if start < 0 || count < 0 then
+      Err (NegativeRange { start; count })
+    else if start > length || count > length - start then
+      Err (RangeOutOfBounds { start; count; length })
+    else if start > p.used then
+      Err (RangeLeavesGap { start; length = p.used })
+    else
       write_range slots start item count
       if start + count > p.used then p.used = start + count
-      true
-    else
-      false
+      Ok ()
 
-/// Write `count` copies of `x` starting at `start`.
-fill : Mutable s Managed n a -> Int -> Int -> a ->{mut s} Bool
+/// Write `count` copies of `x` starting at `start`, or nothing when the range
+/// is refused.
+fill : Mutable s Managed n a -> Int -> Int -> a ->{mut s} Result RangeError Unit
 let fill b start count x = replace b start count (fun _ -> x)
 
-/// Copy exactly the visible part of `source`, starting at `start` in `b`.
-copy : Mutable s Managed n a -> Int -> Buffer m k a ->{mut s} Bool
+/// Copy exactly the visible part of `source`, starting at `start` in `b`, or
+/// nothing when the range is refused.
+copy : Mutable s Managed n a -> Int -> Buffer m k a ->{mut s} Result RangeError Unit
 let copy b start source =
   replace b start (Buffer.length source) (fun i ->
     match Buffer.get i source with

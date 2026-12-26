@@ -33,9 +33,6 @@ pub struct RunStats {
     pub region_calls: u64,
     pub loop_bailouts: u64,
     pub region_bailouts: u64,
-    /// Heap objects copied into and out of native region memory.
-    #[serde(default)]
-    pub region_copies: u64,
     pub guard_fallbacks: u64,
     /// Native GPU counters and adapter metadata when the program executed GPU operations.
     #[cfg(not(target_arch = "wasm32"))]
@@ -70,7 +67,6 @@ impl RunStats {
             region_calls: counters.region_calls,
             loop_bailouts: counters.loop_bailouts,
             region_bailouts: counters.region_bailouts,
-            region_copies: counters.region_copies,
             guard_fallbacks: vm.guard_fallbacks,
             #[cfg(not(target_arch = "wasm32"))]
             gpu: None,

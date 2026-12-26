@@ -4,24 +4,22 @@
 use flick_core::ir::memory::{Intrinsic, ListIntrinsic};
 use flick_vm_core::flat::{
     FieldId, FlatVal, OBJ_AGGREGATE, OBJ_CLOSURE, OBJ_FLAG_COLD_PAYLOAD, OBJ_LIST_SLICE,
-    OBJ_RECORD, OBJ_TAGGED, TAG_LIST,
+    OBJ_RECORD, OBJ_STRING, OBJ_TAGGED, OBJ_UTF16, TAG_LIST, TAG_TUPLE, TagId,
 };
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
-use super::super::arena::{GL_EXECUTION, mem0};
 use super::super::emit::emit_fuel_tick;
 use super::super::emit_call_ops::emit_global_load;
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::{emit_box_bool, emit_box_i32, push_ops};
 use super::super::layout::{
-    BAILOUT_GUARD, TAG_MASK, TAG_NOMINAL, TAG_PTR, TAG_SHIFT, TAG_STATIC_CLOSURE,
+    BAILOUT_GUARD, GL_EVALUATED, GL_EXECUTION, TAG_MASK, TAG_NOMINAL, TAG_PTR, TAG_SHIFT,
+    TAG_STATIC_CLOSURE, mem0,
 };
 use super::dictionaries::emit_method;
 use super::patterns::emit_match;
 use super::strings::{self, emit_ordering};
-use super::{
-    GL_EVALUATED, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, cells, loops, make, numbers, reads, wide,
-};
+use super::{IMP_CLOSURE_CODE, IMP_FIELD_SLOT, cells, loops, make, numbers, reads, wide};
 use crate::opcode::Instr;
 
 /// The count of slots in a header, the high half of its first four bytes.
@@ -94,7 +92,8 @@ pub(in super::super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr:
         } => {
             let kept = keep_value(em, args[0]);
             em.f.instruction(&I::LocalGet(kept));
-            emit_view_of(em);
+            // a tuple has a length too
+            emit_view(em, &[TAG_LIST, TAG_TUPLE]);
             em.f.instruction(&I::LocalGet(em.s_i32_3));
             emit_box_i32(em);
             set_slot(em, *dst);
@@ -223,6 +222,21 @@ pub(super) fn emit_expect_object(em: &mut FnEmitter<'_, '_>, kind: u8) {
     bail_if(em);
 }
 
+/// Like [`emit_expect_object`] for both kinds of strings.
+pub(super) fn emit_expect_text(em: &mut FnEmitter<'_, '_>) {
+    emit_object_kind(em);
+    push_ops(
+        em,
+        &[
+            I::I32Const(i32::from(OBJ_STRING)),
+            I::I32Sub,
+            I::I32Const(i32::from(OBJ_UTF16 - OBJ_STRING)),
+            I::I32GtU,
+        ],
+    );
+    bail_if(em);
+}
+
 /// Leaves whether the kind in `s_i32_2` is that of no constructor.
 fn emit_no_constructor(em: &mut FnEmitter<'_, '_>) {
     push_ops(
@@ -303,11 +317,17 @@ fn emit_field(em: &mut FnEmitter<'_, '_>, dst: usize, object: usize, field: &str
     if field == strings::NAME_FIELD {
         return strings::emit_name(em, dst, object);
     }
+    emit_field_of(em, object, field);
+    set_copy(em, dst);
+}
+
+/// Leaves `field` of the record in the local `object`. Clobbers `s_i64_2` and all
+/// but the first of the `i32` scratch locals.
+pub(in super::super) fn emit_field_of(em: &mut FnEmitter<'_, '_>, object: u32, field: &str) {
     em.f.instruction(&I::LocalGet(object));
     emit_expect_object(em, OBJ_RECORD);
     emit_field_slot(em, FieldId::intern(field));
     em.f.instruction(&I::I64Load(mem0(FIRST_SLOT, 3)));
-    set_copy(em, dst);
 }
 
 /// Leaves the address of `field` in the record at `s_i32_1`, short of a header.
@@ -336,7 +356,7 @@ pub(super) fn emit_field_slot(em: &mut FnEmitter<'_, '_>, field: FieldId) {
 /// remembers its last answer, and an answer never changes: a shape keeps its
 /// fields, and a module belongs to one image. Clobbers `s_i32_2` and `s_i32_3`.
 pub(super) fn emit_cached(em: &mut FnEmitter<'_, '_>, lookup: impl FnOnce(&mut FnEmitter<'_, '_>)) {
-    let heap = em.ctx.heap.as_mut().expect("a module over the heap");
+    let heap = &mut em.ctx.heap;
     let cache = heap.next_cache;
     heap.next_cache += 1;
     push_ops(
@@ -419,6 +439,11 @@ pub(in super::super) fn emit_tag(em: &mut FnEmitter<'_, '_>, object: u32) {
 /// whose address is `s_i32_1`, `s_i32_2` is the index of the first of them and
 /// `s_i32_3` their count.
 pub(super) fn emit_view_of(em: &mut FnEmitter<'_, '_>) {
+    emit_view(em, &[TAG_LIST]);
+}
+
+/// Like [`emit_view_of`] for constructors with one of `tags`.
+fn emit_view(em: &mut FnEmitter<'_, '_>, tags: &[TagId]) {
     emit_object_kind(em);
     push_ops(em, &[I::I32Const(i32::from(OBJ_LIST_SLICE)), I::I32Eq]);
     em.push_if(BlockType::Empty);
@@ -435,11 +460,11 @@ pub(super) fn emit_view_of(em: &mut FnEmitter<'_, '_>) {
             I::I64Load(mem0(FIRST_SLOT, 3)),
         ],
     );
-    emit_expect_items(em);
+    emit_expect_items(em, tags);
     em.f.instruction(&I::LocalSet(em.s_i32_2));
     em.push_else();
     em.f.instruction(&I::LocalGet(em.s_i64_2));
-    emit_expect_items(em);
+    emit_expect_items(em, tags);
     push_ops(
         em,
         &[
@@ -453,19 +478,23 @@ pub(super) fn emit_view_of(em: &mut FnEmitter<'_, '_>) {
     em.pop_end();
 }
 
-/// Bails out unless the value on the stack is an object with the items of a
-/// list, whose address goes to `s_i32_1`.
-fn emit_expect_items(em: &mut FnEmitter<'_, '_>) {
+/// Bails out unless the value on the stack is a constructor with one of `tags`,
+/// whose address goes to `s_i32_1`.
+fn emit_expect_items(em: &mut FnEmitter<'_, '_>, tags: &[TagId]) {
     emit_expect_object(em, OBJ_TAGGED);
-    push_ops(
-        em,
-        &[
-            I::LocalGet(em.s_i32_1),
-            I::I32Load(mem0(AUX, 2)),
-            I::I32Const(TAG_LIST.raw().cast_signed()),
-            I::I32Ne,
-        ],
-    );
+    em.f.instruction(&I::I32Const(1));
+    for tag in tags {
+        push_ops(
+            em,
+            &[
+                I::LocalGet(em.s_i32_1),
+                I::I32Load(mem0(AUX, 2)),
+                I::I32Const(tag.raw().cast_signed()),
+                I::I32Ne,
+                I::I32And,
+            ],
+        );
+    }
     bail_if(em);
 }
 

@@ -13,8 +13,10 @@ workspace = true
 
 [features]
 pinned-heap = ["flick-vm-heap/pinned"]
-# Native regions whose memory is the heap.
-native-heap = ["pinned-heap", "flick-vm-heap/wasmtime"]
+# Objects that native regions make in the heap.
+native-heap = []
+# Native regions that wasmtime runs over the heap.
+wasmtime-heap = ["native-heap", "pinned-heap", "flick-vm-heap/wasmtime"]
 record-shapes = []
 vm-plugins = []
 

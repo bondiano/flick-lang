@@ -1,7 +1,7 @@
 // The same reader works on full buffers, partial prefixes and subviews.
 module App.Main exposing (main)
 
-import Buffer exposing (Buffer, Fin, Size)
+import Buffer exposing (Buffer, Fin, RangeError(..), Size)
 import Buffer.Local as LocalBuffer
 import Host
 import Platform
@@ -24,21 +24,28 @@ let bounds () =
     && Buffer.with_size 2147483647 (fun n -> Buffer.size (Buffer.next n)) == Some None
     && Buffer.with_size 1073741824 (fun n -> Buffer.size (Buffer.double n)) == Some None
 
+items : Int -> Int -> Buffer m n Int -> Result RangeError (List Int)
+let items start count b = Result.map Buffer.to_list (Buffer.slice start count b)
+
 views : Size n -> Bool
 let views bound =
   match (Buffer.from_list bound [10, 20, 30], Buffer.fin bound 1, Buffer.fin bound 3) with
   | (Some b, Some second, Some last) ->
     match Buffer.slice 1 2 b with
-    | None -> false
-    | Some v ->
+    | Err _ -> false
+    | Ok v ->
       [Buffer.capacity v, Buffer.initialized v, Buffer.offset v, Buffer.length v] == [4, 3, 1, 2]
         && [read_at b second, read_at v second, read_at b last, Buffer.get (-1) v, Buffer.get 2 v]
           == [Some 20, Some 30, None, None, None]
-        && Option.is_none (Buffer.slice 1 2147483647 v)
-        && Option.is_none (Buffer.slice (-1) 1 v)
-        && Option.is_none (Buffer.slice 2 1 v)
-        && Option.map Buffer.to_list (Buffer.slice 2 0 v) == Some []
-        && Option.map Buffer.to_list (Buffer.slice 1 1 v) == Some [30]
+        && [items 1 2147483647 v, items (-1) 1 v, items 0 (-1) v, items 2 1 v, items 3 0 v]
+          == [
+            Err (RangeOutOfBounds { start = 1; count = 2147483647; length = 2 }),
+            Err (NegativeRange { start = -1; count = 1 }),
+            Err (NegativeRange { start = 0; count = -1 }),
+            Err (RangeOutOfBounds { start = 2; count = 1; length = 2 }),
+            Err (RangeOutOfBounds { start = 3; count = 0; length = 2 }),
+          ]
+        && [items 2 0 v, items 1 1 v] == [Ok [], Ok [30]]
   | _ -> false
 
 writes : Unit -> Bool
@@ -49,6 +56,8 @@ let writes () = mut {
     let before = LocalBuffer.freeze b
     let hidden = LocalBuffer.read b last
     let gap = LocalBuffer.write b last 9
+    let skipped = LocalBuffer.fill b 2 1 100
+    let negative = LocalBuffer.fill b 0 (-1) 100
     let filled = LocalBuffer.fill b 1 2 8
     let wrote = LocalBuffer.write alias last 9
     let snapshot = LocalBuffer.freeze b
@@ -59,10 +68,17 @@ let writes () = mut {
     let unchanged = LocalBuffer.freeze alias
     let copied =
       match Buffer.slice 1 2 source with
-      | None -> false
-      | Some view -> LocalBuffer.copy alias 0 view
-    [gap, filled, wrote, overflow, beyond, low, too_many, copied]
-      == [false, true, true, false, false, false, false, true]
+      | Err reason -> Err reason
+      | Ok view -> LocalBuffer.copy alias 0 view
+    [gap, wrote, beyond, low] == [false, true, false, false]
+      && [filled, copied] == [Ok (), Ok ()]
+      && [skipped, negative, overflow, too_many]
+        == [
+          Err (RangeLeavesGap { start = 2; length = 1 }),
+          Err (NegativeRange { start = 0; count = -1 }),
+          Err (RangeOutOfBounds { start = 2; count = 2147483647; length = 4 }),
+          Err (RangeOutOfBounds { start = 1; count = 4; length = 4 }),
+        ]
       && [LocalBuffer.length alias, LocalBuffer.capacity b] == [4, 4]
       && [hidden, LocalBuffer.read b last, LocalBuffer.get b 0] == [None, Some 9, Some 20]
       && [before, snapshot, unchanged, LocalBuffer.freeze b]
@@ -77,7 +93,7 @@ let empty () = mut {
   | Some b ->
     let noop = LocalBuffer.fill b 0 0 3
     let invalid = LocalBuffer.set b 0 1
-    noop && not invalid && LocalBuffer.get b 0 == None && LocalBuffer.freeze b == []
+    noop == Ok () && not invalid && LocalBuffer.get b 0 == None && LocalBuffer.freeze b == []
 }
 
 builder : Int -> Bool

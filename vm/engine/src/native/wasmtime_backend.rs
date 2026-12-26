@@ -2,27 +2,22 @@
 //! (`all(feature = "native-regions", not(target_arch = "wasm32"))`).
 
 #![cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-#![allow(
-    clippy::cast_possible_wrap,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss
-)]
-
-use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use flick_wasmtime_host::{EngineSpec, OptLevel, build_engine};
-use wasmtime::{Caller, Engine, Global, Instance, Linker, Memory, Module, Store, TypedFunc, Val};
+use flick_vm_core::flat::{FlatHeap, FlatVal};
+use flick_vm_heap::native::{HeapInstance, use_heap_memory};
+use flick_wasmtime_host::{EngineSpec, OptLevel, build_engine, build_engine_with};
+use wasmtime::{
+    Caller, Engine, Global, Instance, InstancePre, Linker, Module, Store, TypedFunc, Val,
+};
 
 use super::MAX_INPUTS;
 use super::backend::{
-    ArenaHost, LoopCallResult, LoopInstance, RegionBackend, RegionExecution, RegionHostData,
-    RegionInstantiateSpec, RegionModuleHandle, RegionTables, dispatch_prim_binary,
-    dispatch_prim_intrinsic, dispatch_prim_match, dispatch_prim_record_update,
+    LoopCallResult, LoopInstance, RegionBackend, RegionEnd, RegionExecution, RegionHost,
+    RegionImage, RegionInstance, RegionModule, RegionStart,
 };
 use super::entry_call::EntryCall;
-use super::hooks::RegionBailoutKind;
 
 type LoopParams = (i32, i32, i32, i32, i32, i32, i32, i32, i64, i32);
 type LoopResults = (i32, i32, i32, i32, i32, i32, i32, i32, i32, i64);
@@ -49,16 +44,21 @@ fn shared_loop_engine() -> Result<&'static Engine, String> {
         .map_err(Clone::clone)
 }
 
-fn shared_region_engine() -> Result<&'static Engine, String> {
+/// The engine whose memories are heaps. An engine has one way to make memories,
+/// so the loops need another.
+fn region_engine() -> Result<&'static Engine, String> {
     static ENGINE: OnceLock<Result<Engine, String>> = OnceLock::new();
     ENGINE
         .get_or_init(|| {
-            build_engine(&EngineSpec {
-                opt_level: Some(OptLevel::Speed),
-                multi_value: Some(true),
-                tail_call: Some(true),
-                ..EngineSpec::default()
-            })
+            build_engine_with(
+                &EngineSpec {
+                    opt_level: Some(OptLevel::Speed),
+                    multi_value: Some(true),
+                    tail_call: Some(true),
+                    ..EngineSpec::default()
+                },
+                use_heap_memory,
+            )
         })
         .as_ref()
         .map_err(Clone::clone)
@@ -97,276 +97,167 @@ impl LoopInstance for WasmtimeLoopInstance {
     }
 }
 
-struct WasmtimeHostState {
-    data: RegionHostData,
-    mem: Option<Memory>,
-    alloc_fn: Option<TypedFunc<i32, i32>>,
-    g_bailout: Option<Global>,
-    g_fuel: Option<Global>,
+/// Compiled regions, instantiated once for each heap.
+struct Regions {
+    module: InstancePre<FlatHeap>,
+    entries: Vec<(usize, usize)>,
+    globals: Vec<usize>,
 }
 
-struct WasmtimeCallerArena<'a, 'b> {
-    caller: &'a mut Caller<'b, WasmtimeHostState>,
-    mem: Memory,
-    alloc_fn: TypedFunc<i32, i32>,
-    g_bailout: Global,
-    g_fuel: Global,
-}
-
-impl<'a, 'b> WasmtimeCallerArena<'a, 'b> {
-    fn new(caller: &'a mut Caller<'b, WasmtimeHostState>) -> Option<Self> {
-        let d = caller.data();
-        let mem = d.mem?;
-        let alloc_fn = d.alloc_fn.clone()?;
-        let g_bailout = d.g_bailout?;
-        let g_fuel = d.g_fuel?;
-        Some(Self {
-            caller,
-            mem,
-            alloc_fn,
-            g_bailout,
-            g_fuel,
-        })
-    }
-}
-
-impl ArenaHost for WasmtimeCallerArena<'_, '_> {
-    fn read_u32(&self, off: u32) -> Option<u32> {
-        let s = off as usize;
-        let bytes: [u8; 4] = self
-            .mem
-            .data(&*self.caller)
-            .get(s..s + 4)?
-            .try_into()
-            .ok()?;
-        Some(u32::from_le_bytes(bytes))
-    }
-
-    fn read_u64(&self, off: u32) -> Option<u64> {
-        let s = off as usize;
-        let bytes: [u8; 8] = self
-            .mem
-            .data(&*self.caller)
-            .get(s..s + 8)?
-            .try_into()
-            .ok()?;
-        Some(u64::from_le_bytes(bytes))
-    }
-
-    fn read_bytes_into(&self, off: u32, dst: &mut [u8]) -> bool {
-        let s = off as usize;
-        let Some(src) = self.mem.data(&*self.caller).get(s..s + dst.len()) else {
-            return false;
-        };
-        dst.copy_from_slice(src);
-        true
-    }
-
-    fn write_u32(&mut self, off: u32, val: u32) {
-        let s = off as usize;
-        self.mem.data_mut(&mut *self.caller)[s..s + 4].copy_from_slice(&val.to_le_bytes());
-    }
-
-    fn write_u64(&mut self, off: u32, val: u64) {
-        let s = off as usize;
-        self.mem.data_mut(&mut *self.caller)[s..s + 8].copy_from_slice(&val.to_le_bytes());
-    }
-
-    fn write_bytes(&mut self, off: u32, bytes: &[u8]) {
-        let s = off as usize;
-        self.mem.data_mut(&mut *self.caller)[s..s + bytes.len()].copy_from_slice(bytes);
-    }
-
-    fn alloc(&mut self, size: i32) -> Result<u32, RegionBailoutKind> {
-        let ptr = self
-            .alloc_fn
-            .call(&mut *self.caller, size)
-            .map_err(|_| RegionBailoutKind::Trap)?;
-        if ptr <= 0 {
-            return Err(RegionBailoutKind::ArenaLimit);
-        }
-        Ok(ptr as u32)
-    }
-
-    fn bailout_code(&mut self) -> i32 {
-        match self.g_bailout.get(&mut *self.caller) {
-            Val::I32(c) => c,
-            _ => 0,
-        }
-    }
-
-    fn set_bailout(&mut self, code: i32) {
-        let _ = self.g_bailout.set(&mut *self.caller, Val::I32(code));
-    }
-
-    fn fuel(&mut self) -> i64 {
-        match self.g_fuel.get(&mut *self.caller) {
-            Val::I64(f) => f,
-            _ => 0,
-        }
-    }
-
-    fn set_fuel(&mut self, val: i64) {
-        let _ = self.g_fuel.set(&mut *self.caller, Val::I64(val));
-    }
-
-    fn host_data(&self) -> &RegionHostData {
-        &self.caller.data().data
-    }
-
-    fn host_data_mut(&mut self) -> &mut RegionHostData {
-        &mut self.caller.data_mut().data
-    }
-}
-
-struct RegionStoreState {
-    store: Store<WasmtimeHostState>,
-    mem: Memory,
-    alloc_fn: TypedFunc<i32, i32>,
-    reset_fn: TypedFunc<(i32, i32, i64, i32, i32), ()>,
-    g_bailout: Global,
-    g_unwind_loop: Global,
-    g_fuel: Global,
-    user_global_by_id: BTreeMap<usize, Global>,
-    entry_calls: BTreeMap<usize, EntryCall>,
-    initial_arena_ptr: i32,
-}
-
-impl ArenaHost for RegionStoreState {
-    fn read_u32(&self, off: u32) -> Option<u32> {
-        let s = off as usize;
-        let bytes: [u8; 4] = self.mem.data(&self.store).get(s..s + 4)?.try_into().ok()?;
-        Some(u32::from_le_bytes(bytes))
-    }
-
-    fn read_u64(&self, off: u32) -> Option<u64> {
-        let s = off as usize;
-        let bytes: [u8; 8] = self.mem.data(&self.store).get(s..s + 8)?.try_into().ok()?;
-        Some(u64::from_le_bytes(bytes))
-    }
-
-    fn read_bytes_into(&self, off: u32, dst: &mut [u8]) -> bool {
-        let s = off as usize;
-        let Some(src) = self.mem.data(&self.store).get(s..s + dst.len()) else {
-            return false;
-        };
-        dst.copy_from_slice(src);
-        true
-    }
-
-    fn write_u32(&mut self, off: u32, val: u32) {
-        let s = off as usize;
-        self.mem.data_mut(&mut self.store)[s..s + 4].copy_from_slice(&val.to_le_bytes());
-    }
-
-    fn write_u64(&mut self, off: u32, val: u64) {
-        let s = off as usize;
-        self.mem.data_mut(&mut self.store)[s..s + 8].copy_from_slice(&val.to_le_bytes());
-    }
-
-    fn write_bytes(&mut self, off: u32, bytes: &[u8]) {
-        let s = off as usize;
-        self.mem.data_mut(&mut self.store)[s..s + bytes.len()].copy_from_slice(bytes);
-    }
-
-    fn alloc(&mut self, size: i32) -> Result<u32, RegionBailoutKind> {
-        let ptr = self
-            .alloc_fn
-            .call(&mut self.store, size)
-            .map_err(|_| RegionBailoutKind::Trap)?;
-        if ptr <= 0 {
-            return Err(RegionBailoutKind::ArenaLimit);
-        }
-        Ok(ptr as u32)
-    }
-
-    fn bailout_code(&mut self) -> i32 {
-        match self.g_bailout.get(&mut self.store) {
-            Val::I32(c) => c,
-            _ => 0,
-        }
-    }
-
-    fn set_bailout(&mut self, code: i32) {
-        let _ = self.g_bailout.set(&mut self.store, Val::I32(code));
-    }
-
-    fn fuel(&mut self) -> i64 {
-        match self.g_fuel.get(&mut self.store) {
-            Val::I64(f) => f,
-            _ => 0,
-        }
-    }
-
-    fn set_fuel(&mut self, val: i64) {
-        let _ = self.g_fuel.set(&mut self.store, Val::I64(val));
-    }
-
-    fn host_data(&self) -> &RegionHostData {
-        &self.store.data().data
-    }
-
-    fn host_data_mut(&mut self) -> &mut RegionHostData {
-        &mut self.store.data_mut().data
-    }
-}
-
-impl RegionExecution for RegionStoreState {
-    fn reset_state(&mut self, fuel: i64, hook_flags: i32, stack_budget: i32) -> bool {
-        let end = i32::try_from(self.mem.data_size(&self.store)).unwrap_or(i32::MAX);
-        self.reset_fn
-            .call(
-                &mut self.store,
-                (self.initial_arena_ptr, end, fuel, hook_flags, stack_budget),
-            )
-            .is_ok()
-    }
-
-    fn set_user_global(&mut self, gid: usize, val: u64) {
-        if let Some(g) = self.user_global_by_id.get(&gid) {
-            let _ = g.set(&mut self.store, Val::I64(val as i64));
-        }
-    }
-
-    fn call_entry(&mut self, code: usize, args: &[u64]) -> Option<u64> {
-        let call = self.entry_calls.get(&code)?;
-        call.call(&mut self.store, args.len(), |at| args[at])
-    }
-
-    fn unwind_loop(&mut self) -> i32 {
-        match self.g_unwind_loop.get(&mut self.store) {
-            Val::I32(id) => id,
-            _ => -1,
-        }
-    }
-}
-
-struct WasmtimeRegionHandle {
-    store: Mutex<RegionStoreState>,
-}
-
-impl fmt::Debug for WasmtimeRegionHandle {
+impl fmt::Debug for Regions {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("WasmtimeRegionHandle")
+        f.debug_struct("Regions")
+            .field("entries", &self.entries.len())
             .finish_non_exhaustive()
     }
 }
 
-impl RegionModuleHandle for WasmtimeRegionHandle {
-    fn with_execution(&self, f: &mut dyn FnMut(&mut dyn RegionExecution)) -> bool {
-        let Ok(mut guard) = self.store.lock() else {
-            return false;
-        };
-        f(&mut *guard);
-        true
+struct Exports {
+    reset: TypedFunc<(i32, i32, i64, i32, i32), ()>,
+    bailout: Global,
+    unwind_loop: Global,
+    fuel: Global,
+    evaluated: Global,
+    globals: Vec<Global>,
+    entries: Vec<EntryCall>,
+}
+
+impl RegionModule for Regions {
+    fn instantiate(&self, heap: &mut FlatHeap) -> Option<Box<dyn RegionInstance>> {
+        if !heap.pin_words() {
+            return None;
+        }
+        let mut instance = HeapInstance::new(&self.module, heap).ok()?;
+        let exports = instance.with(heap, |store, instance| self.exports(store, instance))??;
+        Some(Box::new(HeapRegions { instance, exports }))
     }
 }
 
-impl RegionBackend for WasmtimeBackend {
-    fn runs_over_heap(&self) -> bool {
-        true
+impl Regions {
+    fn exports(&self, store: &mut Store<FlatHeap>, instance: &Instance) -> Option<Exports> {
+        let reset = instance.get_typed_func(&mut *store, "__reset_state").ok()?;
+        let mut global = |name: &str| instance.get_global(&mut *store, name);
+        let (bailout, unwind_loop) = (global("__bailout_code")?, global("__unwind_loop")?);
+        let (fuel, evaluated) = (global("__fuel")?, global("__evaluated")?);
+        let globals = (self.globals.iter())
+            .map(|id| global(&format!("__g_{id}")))
+            .collect::<Option<_>>()?;
+        let entries = (self.entries.iter())
+            .map(|&(code, params)| EntryCall::new(&mut *store, instance, code, params))
+            .collect::<Option<_>>()?;
+        Some(Exports {
+            reset,
+            bailout,
+            unwind_loop,
+            fuel,
+            evaluated,
+            globals,
+            entries,
+        })
+    }
+}
+
+struct HeapRegions {
+    instance: HeapInstance<FlatHeap>,
+    exports: Exports,
+}
+
+impl RegionInstance for HeapRegions {
+    fn is_over(&self, heap: &FlatHeap) -> bool {
+        self.instance.is_over(heap)
     }
 
+    fn enter(
+        &mut self,
+        heap: &mut FlatHeap,
+        body: &mut dyn FnMut(&mut dyn RegionExecution),
+    ) -> bool {
+        let exports = &self.exports;
+        (self.instance)
+            .with(heap, |store, _| body(&mut Entered { store, exports }))
+            .is_some()
+    }
+}
+
+struct Entered<'a> {
+    store: &'a mut Store<FlatHeap>,
+    exports: &'a Exports,
+}
+
+impl RegionExecution for Entered<'_> {
+    fn reset(&mut self, start: RegionStart) -> bool {
+        let RegionStart {
+            execution,
+            state,
+            fuel,
+            hook_flags,
+            stack_budget,
+        } = start;
+        let start = (execution, state, fuel, hook_flags, stack_budget);
+        self.exports.reset.call(&mut *self.store, start).is_ok()
+    }
+
+    fn set_global(&mut self, at: usize, value: u64) {
+        (self.exports.globals[at])
+            .set(&mut *self.store, Val::I64(value.cast_signed()))
+            .expect("a mutable i64 global");
+    }
+
+    fn global(&mut self, at: usize) -> u64 {
+        self.exports.globals[at]
+            .get(&mut *self.store)
+            .unwrap_i64()
+            .cast_unsigned()
+    }
+
+    fn call(&mut self, entry: usize, args: &[FlatVal]) -> Option<u64> {
+        self.exports.entries[entry].call(&mut *self.store, args.len(), |at| args[at].raw())
+    }
+
+    fn end(&mut self) -> RegionEnd {
+        let exports = self.exports;
+        let mut read = |global: &Global| global.get(&mut *self.store);
+        RegionEnd {
+            bailout: read(&exports.bailout).unwrap_i32(),
+            unwind_loop: read(&exports.unwind_loop).unwrap_i32(),
+            fuel: read(&exports.fuel).unwrap_i64(),
+            evaluated: read(&exports.evaluated).unwrap_i32(),
+        }
+    }
+}
+
+fn linker(engine: &Engine, host: RegionHost) -> wasmtime::Result<Linker<FlatHeap>> {
+    const MODULE: &str = "flick_vm";
+    type Heap<'a> = Caller<'a, FlatHeap>;
+    let mut linker = Linker::new(engine);
+    linker.func_wrap(MODULE, "field_slot", RegionHost::field_slot)?;
+    linker.func_wrap(MODULE, "grow", |mut heap: Heap<'_>, cap: i32| {
+        RegionHost::grow(heap.data_mut(), cap)
+    })?;
+    linker.func_wrap(MODULE, "log_full", |mut heap: Heap<'_>, _: i32| {
+        RegionHost::log_full(heap.data_mut())
+    })?;
+    let of = &Arc::new(host);
+    let host = Arc::clone(of);
+    linker.func_wrap(MODULE, "closure_code", move |code: i32| {
+        host.closure_code(code)
+    })?;
+    let host = Arc::clone(of);
+    linker.func_wrap(MODULE, "method", move |shape: i32, field: i32| {
+        host.method(shape, field)
+    })?;
+    let host = Arc::clone(of);
+    let text =
+        move |mut heap: Heap<'_>, op: i32, a: i64, b: i64| host.text(heap.data_mut(), op, a, b);
+    linker.func_wrap(MODULE, "text", text)?;
+    let host = Arc::clone(of);
+    let number =
+        move |mut heap: Heap<'_>, op: i32, a: i64, b: i64| host.number(heap.data_mut(), op, a, b);
+    linker.func_wrap(MODULE, "number", number)?;
+    Ok(linker)
+}
+
+impl RegionBackend for WasmtimeBackend {
     fn instantiate_loop(&self, wasm_bytes: &[u8]) -> Result<Box<dyn LoopInstance>, String> {
         let engine = shared_loop_engine()?;
         let module = Module::new(engine, wasm_bytes).map_err(|err| err.to_string())?;
@@ -381,151 +272,18 @@ impl RegionBackend for WasmtimeBackend {
         }))
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "instantiates wasmtime module, links flick_vm imports, and caches export handles"
-    )]
-    fn instantiate_region(
-        &self,
-        wasm_bytes: &[u8],
-        spec: &RegionInstantiateSpec,
-        tables: Arc<RegionTables>,
-    ) -> Result<Box<dyn RegionModuleHandle>, String> {
-        let engine = shared_region_engine()?;
-        let module = Module::new(engine, wasm_bytes).map_err(|err| err.to_string())?;
-        let mut linker = Linker::new(engine);
-        linker
-            .func_wrap(
-                "flick_vm",
-                "prim_binary",
-                |mut caller: Caller<'_, WasmtimeHostState>,
-                 op_idx: i32,
-                 left: i64,
-                 right: i64|
-                 -> i64 {
-                    let Some(mut arena) = WasmtimeCallerArena::new(&mut caller) else {
-                        return 0;
-                    };
-                    dispatch_prim_binary(&mut arena, op_idx, left as u64, right as u64) as i64
-                },
-            )
+    fn compile_regions(&self, image: RegionImage) -> Result<Box<dyn RegionModule>, String> {
+        let engine = region_engine()?;
+        let module = Module::new(engine, image.wasm.as_slice()).map_err(|err| err.to_string())?;
+        // otherwise the first run does this, and takes memory for it
+        (module.initialize_copy_on_write_image()).map_err(|err| err.to_string())?;
+        let module = linker(engine, image.host)
+            .and_then(|linker| linker.instantiate_pre(&module))
             .map_err(|err| err.to_string())?;
-        linker
-            .func_wrap(
-                "flick_vm",
-                "prim_intrinsic",
-                |mut caller: Caller<'_, WasmtimeHostState>, kind_idx: i32, argc: i32| -> i64 {
-                    let Some(mut arena) = WasmtimeCallerArena::new(&mut caller) else {
-                        return 0;
-                    };
-                    dispatch_prim_intrinsic(&mut arena, kind_idx, argc) as i64
-                },
-            )
-            .map_err(|err| err.to_string())?;
-        linker
-            .func_wrap(
-                "flick_vm",
-                "prim_match",
-                |mut caller: Caller<'_, WasmtimeHostState>,
-                 pat_idx: i32,
-                 obj: i64,
-                 flag_only: i32|
-                 -> i64 {
-                    let Some(mut arena) = WasmtimeCallerArena::new(&mut caller) else {
-                        return 0;
-                    };
-                    dispatch_prim_match(&mut arena, pat_idx, obj as u64, flag_only) as i64
-                },
-            )
-            .map_err(|err| err.to_string())?;
-        linker
-            .func_wrap(
-                "flick_vm",
-                "prim_record_update",
-                |mut caller: Caller<'_, WasmtimeHostState>,
-                 uid: i32,
-                 obj: i64,
-                 count: i32|
-                 -> i64 {
-                    let Some(mut arena) = WasmtimeCallerArena::new(&mut caller) else {
-                        return 0;
-                    };
-                    dispatch_prim_record_update(&mut arena, uid, obj as u64, count) as i64
-                },
-            )
-            .map_err(|err| err.to_string())?;
-
-        let mut store = Store::new(
-            engine,
-            WasmtimeHostState {
-                data: RegionHostData::new(tables),
-                mem: None,
-                alloc_fn: None,
-                g_bailout: None,
-                g_fuel: None,
-            },
-        );
-        let instance = linker
-            .instantiate(&mut store, &module)
-            .map_err(|err| err.to_string())?;
-        let mem = instance
-            .get_memory(&mut store, "memory")
-            .ok_or_else(|| "missing memory export".to_owned())?;
-        let alloc_fn = instance
-            .get_typed_func::<i32, i32>(&mut store, "__arena_alloc")
-            .map_err(|err| err.to_string())?;
-        let reset_fn = instance
-            .get_typed_func::<(i32, i32, i64, i32, i32), ()>(&mut store, "__reset_state")
-            .map_err(|err| err.to_string())?;
-        let g_arena_ptr = instance
-            .get_global(&mut store, "__arena_ptr")
-            .ok_or_else(|| "missing __arena_ptr export".to_owned())?;
-        let g_bailout = instance
-            .get_global(&mut store, "__bailout_code")
-            .ok_or_else(|| "missing __bailout_code export".to_owned())?;
-        let g_unwind_loop = instance
-            .get_global(&mut store, "__unwind_loop")
-            .ok_or_else(|| "missing __unwind_loop export".to_owned())?;
-        let g_fuel = instance
-            .get_global(&mut store, "__fuel")
-            .ok_or_else(|| "missing __fuel export".to_owned())?;
-
-        let Val::I32(initial_arena_ptr) = g_arena_ptr.get(&mut store) else {
-            return Err("invalid __arena_ptr export".to_owned());
-        };
-
-        let mut user_global_by_id = BTreeMap::new();
-        for &gid in &spec.referenced_globals {
-            if let Some(g) = instance.get_global(&mut store, &format!("__g_{gid}")) {
-                user_global_by_id.insert(gid, g);
-            }
-        }
-        let mut entry_calls = BTreeMap::new();
-        for &(code, param_count) in &spec.entries {
-            let entry_call = EntryCall::new(&mut store, &instance, code, param_count);
-            if let Some(c) = entry_call {
-                entry_calls.insert(code, c);
-            }
-        }
-
-        store.data_mut().mem = Some(mem);
-        store.data_mut().alloc_fn = Some(alloc_fn.clone());
-        store.data_mut().g_bailout = Some(g_bailout);
-        store.data_mut().g_fuel = Some(g_fuel);
-
-        Ok(Box::new(WasmtimeRegionHandle {
-            store: Mutex::new(RegionStoreState {
-                store,
-                mem,
-                alloc_fn,
-                reset_fn,
-                g_bailout,
-                g_unwind_loop,
-                g_fuel,
-                user_global_by_id,
-                entry_calls,
-                initial_arena_ptr,
-            }),
+        Ok(Box::new(Regions {
+            module,
+            entries: image.entries,
+            globals: image.globals,
         }))
     }
 }

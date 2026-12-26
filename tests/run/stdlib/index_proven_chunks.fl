@@ -24,8 +24,8 @@ let sliced () =
     match Buffer.from_list bound [4, 5, 6, 7] with
     | Some whole ->
       match Buffer.slice 1 2 whole with
-      | Some view -> around_ends (buffer_or _ view)
-      | None -> []
+      | Ok view -> around_ends (buffer_or _ view)
+      | Err _ -> []
     | None -> []
   )
     orelse []

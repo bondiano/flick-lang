@@ -1,28 +1,32 @@
-//! Which functions can run over the heap, and which of them gain from it.
+//! Which functions run as native code.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use flick_core::ir::BinOp;
 use flick_core::ir::memory::{Intrinsic, ListIntrinsic, ValueRep};
 
-use super::super::layout::TAG_MASK;
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+use super::super::hot::HotSet;
 use super::super::select::RegionPlan;
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+use super::super::select::hot_call;
 use super::cells::split;
 use super::dictionaries::getters;
+use super::direct::take_direct_calls;
 use super::linear::is_linear;
 use super::loops::leaving;
 use super::make::{is_nominal, makes_object};
 use super::{numbers, patterns, wide};
-use crate::opcode::{Immediate, Instr, Prepared as EnginePrepared, ValueSource};
+use crate::opcode::{Instr, Prepared as EnginePrepared, ValueSource};
 
-/// The regions of `bytecode` that read or make objects.
-pub(super) struct HeapPlan {
-    pub(super) regions: RegionPlan,
+/// The regions of a program.
+pub(crate) struct HeapPlan {
+    /// The program with its direct calls taken.
+    pub(super) bytecode: Arc<EnginePrepared>,
+    pub(crate) regions: RegionPlan,
     /// The entries whose calls can make objects.
     pub(super) makers: BTreeSet<usize>,
-    /// The entries that neither read nor make objects. They gain only when they
-    /// pass on one, which the arena would copy.
-    pub(super) movers: BTreeSet<usize>,
     /// The functions that can meet new objects: those a maker can run.
     pub(super) counting: BTreeSet<usize>,
     /// The functions that can leave a loop they do not run.
@@ -31,42 +35,62 @@ pub(super) struct HeapPlan {
     pub(super) getters: BTreeSet<usize>,
 }
 
-pub(super) fn plan(bytecode: &EnginePrepared) -> HeapPlan {
-    let mut plan = RegionPlan::analyze_heap(bytecode, |function| {
-        (function.instructions.iter()).all(|instr| admits(bytecode, instr)) && is_linear(function)
-    });
-    let getters = getters(bytecode);
-    let mut needed = BTreeSet::new();
-    let mut makers = BTreeSet::new();
-    let mut movers = BTreeSet::new();
-    let mut counting = BTreeSet::new();
-    for entry in &plan.entries {
-        let reached = reachable(bytecode, &plan.pure_funcs, &getters, entry.code);
-        let any = |test: &dyn Fn(&Instr) -> bool| {
-            (reached.iter()).any(|&code| bytecode.functions[code].instructions.iter().any(test))
+impl HeapPlan {
+    /// The plan without the hot intrinsics of plugins.
+    pub(crate) fn plain(bytecode: &Arc<EnginePrepared>) -> Self {
+        Self::analyze(
+            bytecode,
+            #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+            &[],
+        )
+    }
+
+    pub(crate) fn analyze(
+        program: &Arc<EnginePrepared>,
+        #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))] hot: &HotSet,
+    ) -> Self {
+        let taken = take_direct_calls(program);
+        let bytecode = &*taken;
+        let covers = |instr: &Instr| {
+            #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+            if hot_call(instr, hot).is_some() {
+                return true;
+            }
+            admits(bytecode, instr)
         };
-        let allocates = any(&|instr| makes(bytecode, instr));
-        if allocates {
-            makers.insert(entry.code);
-            counting.extend(reached.iter().copied());
+        let mut regions = RegionPlan::analyze(
+            bytecode,
+            program,
+            |function| function.instructions.iter().all(covers) && is_linear(function),
+            #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+            hot,
+        );
+        let getters = getters(bytecode);
+        let mut needed = BTreeSet::new();
+        let mut makers = BTreeSet::new();
+        let mut counting = BTreeSet::new();
+        for entry in &regions.entries {
+            let reached = reachable(bytecode, &regions.pure_funcs, &getters, entry.code);
+            let allocates = |code: &usize| {
+                let instructions = &bytecode.functions[*code].instructions;
+                instructions.iter().any(|instr| makes(bytecode, instr))
+            };
+            if reached.iter().any(allocates) {
+                makers.insert(entry.code);
+                counting.extend(reached.iter().copied());
+            }
+            needed.extend(reached);
         }
-        if !allocates && !any(&reads_objects) {
-            movers.insert(entry.code);
+        regions.pure_funcs = needed;
+        let leaving = leaving(bytecode, &regions.pure_funcs);
+        Self {
+            bytecode: taken,
+            regions,
+            makers,
+            counting,
+            leaving,
+            getters,
         }
-        needed.extend(reached);
-    }
-    if movers.len() == plan.entries.len() {
-        plan.entries.clear();
-    }
-    plan.pure_funcs = needed;
-    let leaving = leaving(bytecode, &plan.pure_funcs);
-    HeapPlan {
-        regions: plan,
-        leaving,
-        makers,
-        movers,
-        counting,
-        getters,
     }
 }
 
@@ -87,7 +111,7 @@ fn makes(bytecode: &EnginePrepared, instr: &Instr) -> bool {
         )
 }
 
-/// Whether there is code over the heap for `instr`.
+/// Whether there is native code for `instr`.
 fn admits(bytecode: &EnginePrepared, instr: &Instr) -> bool {
     if let Some(split) = split(instr, 0) {
         return admits(bytecode, &split.instr);
@@ -95,6 +119,7 @@ fn admits(bytecode: &EnginePrepared, instr: &Instr) -> bool {
     match instr {
         Instr::Dup { .. }
         | Instr::Move { .. }
+        | Instr::Literal { .. }
         | Instr::Drop { .. }
         | Instr::UnpackOwned { .. }
         | Instr::Not { .. }
@@ -138,7 +163,6 @@ fn admits(bytecode: &EnginePrepared, instr: &Instr) -> bool {
                 | Intrinsic::List(ListIntrinsic::Length | ListIntrinsic::Get),
             ..
         } => true,
-        Instr::Literal { value, .. } => is_immediate(*value),
         Instr::Binary { op, .. } if is_inline_op(*op) => true,
         Instr::Compute {
             op, left, right, ..
@@ -171,19 +195,8 @@ fn admits(bytecode: &EnginePrepared, instr: &Instr) -> bool {
     }
 }
 
-const fn is_immediate(value: Immediate) -> bool {
-    match value {
-        Immediate::Float(float) => (float.to_bits() & TAG_MASK) != TAG_MASK,
-        _ => true,
-    }
-}
-
 const fn is_plain(source: ValueSource) -> bool {
-    match source {
-        ValueSource::Slot(_) => true,
-        ValueSource::Immediate(value) => is_immediate(value),
-        ValueSource::Cell(_) => false,
-    }
+    matches!(source, ValueSource::Slot(_) | ValueSource::Immediate(_))
 }
 
 const fn is_inline_op(op: BinOp) -> bool {
@@ -199,29 +212,6 @@ const fn is_inline_op(op: BinOp) -> bool {
         | BinOp::Gt
         | BinOp::Ge => true,
         _ => numbers::is_number_op(op) || wide::is_covered_op(op),
-    }
-}
-
-/// Whether `instr` reads an object, which the arena would need a copy of.
-fn reads_objects(instr: &Instr) -> bool {
-    match instr {
-        Instr::Project { .. }
-        | Instr::ProjectOwned { .. }
-        | Instr::Field { .. }
-        | Instr::FieldSlot { .. }
-        | Instr::SwitchTag(_)
-        | Instr::ListGetBranch { .. }
-        | Instr::StringCharCodeAtBranch { .. }
-        | Instr::Primitive { .. }
-        | Instr::StringPredicate { .. }
-        | Instr::Method { .. }
-        | Instr::Apply { .. }
-        | Instr::TailApply { .. }
-        | Instr::ListCb { .. } => true,
-        Instr::MatchFlag { pattern, .. } | Instr::MatchBranch { pattern, .. } => {
-            patterns::reads_objects(pattern)
-        }
-        _ => false,
     }
 }
 
