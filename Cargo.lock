@@ -1726,6 +1726,7 @@ dependencies = [
  "ciborium",
  "flick-backend",
  "flick-backend-js",
+ "flick-backend-native",
  "flick-backend-support",
  "flick-core",
  "flick-ir",
@@ -1734,6 +1735,7 @@ dependencies = [
  "serde",
  "serde_json",
  "wasm-bindgen",
+ "wasmtime",
 ]
 
 [[package]]
