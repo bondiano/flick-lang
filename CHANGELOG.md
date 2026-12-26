@@ -48,6 +48,8 @@ break programs.
     | TInt -> (s, { ...r })
     | TStr -> (s, r)
   ```
+- `flick check` no longer hangs on a type whose argument doubles on each level,
+  as in `type Nest a = Leaf a | More (Nest (a, a))`.
 
 ## 0.5.0 — 2026-12-25
 
