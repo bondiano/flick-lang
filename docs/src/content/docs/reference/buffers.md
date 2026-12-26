@@ -22,8 +22,8 @@ let sample bound =
   match (Buffer.from_list bound [10, 20, 30], Buffer.fin bound 1) with
   | (Some b, Some i) ->
     match Buffer.slice 1 2 b with
-    | Some view -> read_at view i
-    | None -> None
+    | Ok view -> read_at view i
+    | Err _ -> None
   | _ -> None
 
 fixed : Option Int
@@ -41,6 +41,14 @@ and initialized length 3. Its offset is 1 and its visible length is 2.
 Indices are relative to the view. Slicing checks the count against the
 remaining length before adding offsets, even for nested views.
 
+A refused range gives a `Buffer.RangeError` with the numbers of the call:
+
+| Error | Why |
+| - | - |
+| `NegativeRange { start; count }` | A number is below zero. |
+| `RangeOutOfBounds { start; count; length }` | The range ends after the `length` elements of the view, or slots of the buffer. |
+| `RangeLeavesGap { start; length }` | A write starts after the first `length` elements, the initialized ones. |
+
 `Buffer.fin` checks `0 <= i < n`, so it never produces a `Fin 0`.
 Even across module boundaries, `Buffer.read` can skip the sign check in
 `Buffer.get` in debug and release. It still checks the visible length.
@@ -55,7 +63,8 @@ construction return `None`.
 Inside `mut`, `LocalBuffer.make four 0 0` reserves four slots with no readable
 elements. Use `write` with a `Fin` or `set` with an integer to overwrite or
 append without gaps. `fill` and `copy` validate the whole destination before
-writing. A copy takes only the visible elements of its source.
+writing. When they refuse it, they return the same `RangeError` and write
+nothing. A copy takes only the visible elements of its source.
 `freeze` returns an independent, shallow list of the initialized prefix.
 `build` confines the writer to its region and returns a fresh managed buffer.
 Here `built` contains two sevens and has room for four elements.

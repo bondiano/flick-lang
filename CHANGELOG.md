@@ -59,6 +59,12 @@ break programs.
 - The VM no longer stops on a list of exactly 65,534 items, or overwrites the
   object after it.
 
+- **Breaking:** `Buffer.slice`, `Buffer.Local.fill` and `Buffer.Local.copy`
+  say why they refuse a range: they return a `Result` with a
+  [`Buffer.RangeError`](docs/src/content/docs/reference/buffers.md) instead of
+  an `Option` or a `Bool`. Match on `Ok` and `Err`, or drop the reason with
+  `Result.to_option` and `Result.is_ok`.
+
 ## 0.5.0 — 2026-12-25
 
 The fifth release: [CHANGELOG-0.5.md](CHANGELOG-0.5.md).

@@ -611,7 +611,7 @@ let overwrite b =
   let make () = LocalBuffer.build Buffer.one 0 0 (fun dest -> ignore (LocalBuffer.set dest 0 4))
   let other = LocalBuffer.build Buffer.one 0 0 (fun dest -> ignore (LocalBuffer.set dest 0 5))
   match (make (), other) with
-  | (Some x, Some y) -> LocalBuffer.copy b 0 x && LocalBuffer.copy b 0 y
+  | (Some x, Some y) -> LocalBuffer.copy b 0 x == Ok () && LocalBuffer.copy b 0 y == Ok ()
   | _ -> false
 ";
     let mut module = lower_text("App", source).expect("well-typed buffer writers");

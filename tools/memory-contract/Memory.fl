@@ -40,8 +40,8 @@ let read_view i bound =
     | None -> -3
     | Some index ->
       match Buffer.slice 1 2 b with
-      | None -> -4
-      | Some view ->
+      | Err _ -> -4
+      | Ok view ->
         if Buffer.size bound == Some (Buffer.capacity view)
           && Buffer.initialized view == 3
           && Buffer.offset view == 1
@@ -65,9 +65,9 @@ let overwrite b =
   let copied =
     match LocalBuffer.build four 0 0 (fun dest -> ignore (LocalBuffer.set dest 0 4)) with
     | None -> false
-    | Some source -> LocalBuffer.copy b 1 source
+    | Some source -> Result.is_ok (LocalBuffer.copy b 1 source)
   let overflow = LocalBuffer.fill b 1 2147483647 8
-  filled && copied && not overflow && LocalBuffer.get b 1 == Some 4
+  Result.is_ok filled && copied && Result.is_err overflow && LocalBuffer.get b 1 == Some 4
 
 // Use distinct digits so a partial write changes the answer. Check both
 // snapshots only after a fill and a copy through the original handle.

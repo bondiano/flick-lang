@@ -8,6 +8,7 @@ module Buffer exposing (
   Twice,
   Fin,
   Buffer,
+  RangeError(..),
   zero,
   one,
   next,
@@ -49,6 +50,15 @@ opaque unboxed type Fin (n : Nat) = Fin Int
 /// Only the initialized prefix has elements in the backing list.
 opaque type Buffer m (n : Nat) a =
   | Buffer { capacity : Int; items : List a; offset : Int; length : Int }
+
+/// Why the range of `count` elements from `start` was refused: a number below
+/// zero, an end past the `length` there is, or a write that would skip elements
+/// after the first `length`, which are the initialized ones.
+type RangeError =
+  | NegativeRange { start : Int; count : Int }
+  | RangeOutOfBounds { start : Int; count : Int; length : Int }
+  | RangeLeavesGap { start : Int; length : Int }
+  deriving Eq, Show
 
 /// The capacity zero.
 zero : Size 0
@@ -151,14 +161,16 @@ let length b =
 
 /// A subview starting at `start` within this view, with `count` elements.
 /// Check the remaining length before computing the new offset.
-slice : Int -> Int -> Buffer m n a -> Option (Buffer m n a)
+slice : Int -> Int -> Buffer m n a -> Result RangeError (Buffer m n a)
 let slice start count b =
   match b with
   | Buffer view ->
-    if start >= 0 && start <= view.length && count >= 0 && count <= view.length - start then
-      Some (Buffer { ...view; offset = view.offset + start; length = count })
+    if start < 0 || count < 0 then
+      Err (NegativeRange { start; count })
+    else if start > view.length || count > view.length - start then
+      Err (RangeOutOfBounds { start; count; length = view.length })
     else
-      None
+      Ok (Buffer { ...view; offset = view.offset + start; length = count })
 
 // Both callers establish the lower bound. Only the accessible length
 // remains to be checked before computing an absolute index.
