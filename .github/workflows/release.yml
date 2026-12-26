@@ -99,7 +99,7 @@ jobs:
         run: cargo build -p flick --release --locked --features wasm-plugins --target ${{ matrix.target }}
       - name: Seed official packages
         if: matrix.part == 'cli'
-        run: node tools/release/seed.mjs --out "target/${{ matrix.target }}/release/seed"
+        run: node tools/release/seed.mjs --out "target/${{ matrix.target }}/release/seed" --flick "target/${{ matrix.target }}/release/flick"
       - name: Package the CLI with its dev VM
         if: matrix.part == 'cli'
         shell: bash
@@ -362,6 +362,18 @@ jobs:
           echo "$printed"
           if [ "$printed" != "flick ${GITHUB_REF_NAME#v}" ]; then
             echo "::error::flick --version printed $printed"
+            exit 1
+          fi
+      - name: Its first run reads the built-in modules of the release
+        shell: bash
+        env:
+          XDG_CACHE_HOME: ${{ runner.temp }}/empty-cache
+        run: |
+          cd "$RUNNER_TEMP"
+          timings=$(flick --timings repl --eval '1 + 1' 2>&1)
+          echo "$timings"
+          if grep -q 'built-in modules checked' <<< "$timings"; then
+            echo "::error::the first run checked the built-in modules"
             exit 1
           fi
       # the checksum and the unpacking are checked by the installer's tests;

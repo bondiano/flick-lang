@@ -34,8 +34,16 @@ const INTERFACES_RECORD: &str = "builtin-interfaces-jsonl-v1";
 const PREFLIGHT_RECORD: &str = "builtin-preflight-cbor-v1";
 const MODULES_RECORD: &str = "builtin-ir-cbor-v1";
 
+/// Their extensions.
+const INTERFACES: &str = "jsonl";
+const PREFLIGHT: &str = "preflight.cbor";
+const MODULES: &str = "ir.cbor";
+
 /// The size past which a saved file is no file of the built-in modules.
 const SAVED_LIMIT: usize = 512 << 20;
+
+/// Where a release keeps the saved files, under the directory of its packages.
+const SEED: &str = "builtins";
 
 /// What the saved file at `path` holds, checked against `kind` and its name.
 fn read_saved(path: &Path, kind: &str) -> Option<Vec<u8>> {
@@ -49,6 +57,44 @@ fn write_saved(path: &Path, kind: &str, bytes: Vec<u8>) {
     if let Some(name) = path.file_name() {
         let _ = verified::write(path, kind, &name.to_string_lossy(), bytes);
     }
+}
+
+/// The record of `kind` for this binary and these implicit packages: the one
+/// an earlier run saved, or else the one the release brings.
+fn stored(stages_by_class: bool, extension: &str, kind: &str) -> Option<Vec<u8>> {
+    let saved = || {
+        let (dir, _, name) = location(stages_by_class)?;
+        read_saved(&dir.join(name).with_extension(extension), kind)
+    };
+    saved().or_else(|| {
+        let name = seed_name(stages_by_class)?.with_extension(extension);
+        (fetch::seed::dirs().iter()).find_map(|dir| read_saved(&dir.join(SEED).join(&name), kind))
+    })
+}
+
+/// Writes the files a release brings for this binary to `dir`, for both ways
+/// to check, so a first run reads the built-in modules instead of checking
+/// them.
+pub fn write_seed(dir: &Path) -> Result<(), String> {
+    for stages_by_class in [false, true] {
+        prepare_to_lower(stages_by_class).map_err(|problem| problem.message)?;
+        build::builtin_bundle_of(stages_by_class);
+        build::builtin_preflight_of(stages_by_class);
+        let name = seed_name(stages_by_class).ok_or("cannot read the executable of flick")?;
+        for (extension, kind) in [
+            (INTERFACES, INTERFACES_RECORD),
+            (PREFLIGHT, PREFLIGHT_RECORD),
+            (MODULES, MODULES_RECORD),
+        ] {
+            let name = name.with_extension(extension);
+            let bytes = stored(stages_by_class, extension, kind)
+                .ok_or_else(|| format!("`{}` was not saved to the cache", name.display()))?;
+            let path = dir.join(&name);
+            verified::write(&path, kind, &name.to_string_lossy(), bytes)
+                .map_err(|e| format!("cannot write `{}`: {e}", path.display()))?;
+        }
+    }
+    Ok(())
 }
 
 mod bundle;
@@ -74,12 +120,9 @@ pub fn prepare() -> Result<(), Diagnostic> {
 /// When that saves nothing, this one checks and says why.
 pub fn validate_fallback() -> Result<(), Diagnostic> {
     roles_fit()?;
-    if let Some((dir, _, name)) = location(false) {
-        let path = dir.join(name);
-        let saved = || read_saved(&path, INTERFACES_RECORD).is_some();
-        if saved() || (prepare_apart() && saved()) {
-            return Ok(());
-        }
+    let saved = || stored(false, INTERFACES, INTERFACES_RECORD).is_some();
+    if saved() || (prepare_apart() && saved()) {
+        return Ok(());
     }
     prepare()
 }
@@ -105,9 +148,22 @@ fn prepare_apart() -> bool {
 /// of its own. Once a process for each: a watching command, the passes of
 /// `--fix` and a build inside `run` ask again.
 pub fn prepare_in(stages_by_class: bool) -> Result<(), Diagnostic> {
+    prepare_with(stages_by_class, types::try_builtins)
+}
+
+/// [`prepare_in`] for a command that goes on to read the IR of the built-in
+/// modules: when they are not saved, the check that lowers them is the only
+/// full one.
+pub fn prepare_to_lower(stages_by_class: bool) -> Result<(), Diagnostic> {
+    prepare_with(stages_by_class, build::try_builtin_bundle)
+}
+
+type Check = fn(bool) -> Result<&'static [Interface], String>;
+
+fn prepare_with(stages_by_class: bool, check: Check) -> Result<(), Diagnostic> {
     static PREPARED: [PerWorld<Result<(), Diagnostic>>; 2] = [PerWorld::new(), PerWorld::new()];
     PREPARED[usize::from(stages_by_class)]
-        .get_or_init(|| roles_fit().and_then(|()| read_or_check(stages_by_class)))
+        .get_or_init(|| roles_fit().and_then(|()| read_or_check(stages_by_class, check)))
         .clone()
 }
 
@@ -155,15 +211,11 @@ fn roles_fit() -> Result<(), Diagnostic> {
     }
 }
 
-fn read_or_check(stages_by_class: bool) -> Result<(), Diagnostic> {
-    let Some((dir, binary, name)) = location(stages_by_class) else {
-        return types::try_builtins(stages_by_class)
-            .map(drop)
-            .map_err(|p| unfit(&p));
-    };
-    let path = dir.join(&name);
+fn read_or_check(stages_by_class: bool, check: Check) -> Result<(), Diagnostic> {
     let started = Instant::now();
-    if let Some(interfaces) = read_saved(&path, INTERFACES_RECORD).and_then(|bytes| saved(&bytes)) {
+    if let Some(interfaces) =
+        stored(stages_by_class, INTERFACES, INTERFACES_RECORD).and_then(|bytes| saved(&bytes))
+    {
         timings::phase(
             "built-in interfaces read from their cache",
             started.elapsed(),
@@ -171,8 +223,11 @@ fn read_or_check(stages_by_class: bool) -> Result<(), Diagnostic> {
         types::install_builtins(stages_by_class, interfaces);
         return Ok(());
     }
-    let checked = types::try_builtins(stages_by_class).map_err(|p| unfit(&p))?;
+    let checked = check(stages_by_class).map_err(|p| unfit(&p))?;
     timings::phase("built-in modules checked", started.elapsed());
+    let Some((dir, binary, name)) = location(stages_by_class) else {
+        return Ok(());
+    };
     let mut json = Vec::new();
     for interface in checked {
         if serde_json::to_writer(&mut json, interface).is_err() {
@@ -183,7 +238,7 @@ fn read_or_check(stages_by_class: bool) -> Result<(), Diagnostic> {
     // other binaries' files are stale once this one runs; its files for
     // other implicit packages serve other projects
     saved::evict_others(&dir, PREFIX, &binary);
-    write_saved(&path, INTERFACES_RECORD, json);
+    write_saved(&dir.join(name), INTERFACES_RECORD, json);
     Ok(())
 }
 
@@ -257,11 +312,11 @@ pub fn keep_modules() {
 /// them: an editor reads this instead of the whole bundle.
 fn preflight_path(stages_by_class: bool) -> Option<PathBuf> {
     let (dir, _, name) = location(stages_by_class)?;
-    Some(dir.join(name).with_extension("preflight.cbor"))
+    Some(dir.join(name).with_extension(PREFLIGHT))
 }
 
 fn saved_preflight(stages_by_class: bool) -> Option<BuiltinPreflight> {
-    let bytes = read_saved(&preflight_path(stages_by_class)?, PREFLIGHT_RECORD)?;
+    let bytes = stored(stages_by_class, PREFLIGHT, PREFLIGHT_RECORD)?;
     flick_ir::from_cbor(&bytes).ok()
 }
 
@@ -278,12 +333,12 @@ fn save_preflight(stages_by_class: bool, preflight: &BuiltinPreflight) {
 
 fn modules_path(stages_by_class: bool) -> Option<PathBuf> {
     let (dir, _, name) = location(stages_by_class)?;
-    Some(dir.join(name).with_extension("ir.cbor"))
+    Some(dir.join(name).with_extension(MODULES))
 }
 
 fn saved_modules(stages_by_class: bool) -> Option<BuiltinModules> {
     let started = Instant::now();
-    let bytes = read_saved(&modules_path(stages_by_class)?, MODULES_RECORD)?;
+    let bytes = stored(stages_by_class, MODULES, MODULES_RECORD)?;
     // a file of another version of the IR is lowered again and replaced
     let bundle = decode_modules(&bytes)?;
     timings::phase("built-in modules read from their cache", started.elapsed());
@@ -317,12 +372,24 @@ fn unfit(problem: &str) -> Diagnostic {
 fn location(stages_by_class: bool) -> Option<(PathBuf, String, String)> {
     let dir = store::cache_dir()?;
     let binary = format!("{PREFIX}{}-", toolchain::fingerprint()?);
-    let mode = if stages_by_class { "-by-class" } else { "" };
-    let name = format!(
-        "{binary}v{IFACE_VERSION}-{}{mode}.jsonl",
-        &implicit_hash()[..16]
-    );
+    let name = format!("{binary}{}", packages_name(stages_by_class));
     Some((dir, binary, name))
+}
+
+/// The name of the interfaces a release brings for this binary.
+fn seed_name(stages_by_class: bool) -> Option<PathBuf> {
+    let release = toolchain::release()?;
+    let packages = packages_name(stages_by_class);
+    Some(PathBuf::from(format!("{PREFIX}{release}-{packages}")))
+}
+
+/// The part of a file name that says which implicit packages it is of.
+fn packages_name(stages_by_class: bool) -> String {
+    let mode = if stages_by_class { "-by-class" } else { "" };
+    format!(
+        "v{IFACE_VERSION}-{}{mode}.{INTERFACES}",
+        &implicit_hash()[..16]
+    )
 }
 
 /// The go binding tables of the run's packages, each a resource of its
