@@ -1,6 +1,7 @@
 //! Expression evaluation dispatch (`lower_expr` / `lower_expr_live`) for `FnLower`.
 
 use std::collections::BTreeSet;
+use std::ptr;
 
 use flick_backend_support::specialize::{SpecExpr, SpecExprKind};
 use flick_ir::{BinOp, IrType, Lang, Lit, StorageOp};
@@ -9,7 +10,7 @@ use super::CodegenError;
 use super::closure::{emit_partial_application, lower_lambda};
 use super::expr::FnLower;
 use super::expr_ctrl::expr_kind_name;
-use super::numeric::{LlvmVal, emit_binary_scalar, emit_neg, emit_not, emit_scalar_lit};
+use super::numeric::{LlvmVal, emit_binary_scalar_proven, emit_neg, emit_not, emit_scalar_lit};
 use super::ownership::{collect_used_locals, emit_release_val, emit_retain_val};
 use super::pattern::aggregate_field_types;
 use super::types::{LlvmType, lang_of, num_of_type};
@@ -103,7 +104,24 @@ impl FnLower<'_> {
                 let l = self.lower_expr_live(lhs, &lhs_live)?;
                 let r = self.lower_expr_live(rhs, live_after)?;
                 let operand_num = lhs.ty.as_ref().and_then(|t| num_of_type(self.program, t));
-                emit_binary_scalar(&mut self.fw, *op, &l, &r, operand_num, expr.span)
+                let node_id = ptr::from_ref(expr) as usize;
+                let (proven_urem, proven_no_wrap) = match &self.active_range_proof {
+                    Some(proof) => (
+                        proof.urem_nodes.contains(&node_id),
+                        proof.no_wrap_nodes.get(&node_id).copied(),
+                    ),
+                    None => (false, None),
+                };
+                emit_binary_scalar_proven(
+                    &mut self.fw,
+                    *op,
+                    &l,
+                    &r,
+                    operand_num,
+                    proven_urem,
+                    proven_no_wrap,
+                    expr.span,
+                )
             }
             SpecExprKind::Neg(num, inner) => {
                 let v = self.lower_expr_live(inner, live_after)?;
