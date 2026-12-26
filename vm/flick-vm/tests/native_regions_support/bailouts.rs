@@ -2,7 +2,9 @@
 //! verifying that the Engine gives the same result and `heap.finish()` finds no leaks.
 
 use std::collections::BTreeMap;
+use std::fmt::Write;
 use std::slice;
+use std::thread;
 
 use flick_core::ir::memory::{
     Block, Exit, Function, Global, Instruction, Name, Operation, Program,
@@ -240,4 +242,65 @@ let counted n =
     assert_eq!(parts.region_calls, parts.region_bailouts + 1);
     let more = parts.instructions_dispatched - whole.instructions_dispatched;
     assert!(more <= 40 * parts.region_bailouts, "{more} instructions");
+}
+
+/// The interpreter gives the closure of a global other code than native code
+/// would, which fits only its own captures.
+#[test]
+fn a_global_closure_of_the_interpreter_keeps_its_code() {
+    if !native::is_native_regions_enabled() {
+        return;
+    }
+    let src = r#"
+module Regions.Given exposing (given)
+import Host
+go : Int -> Int
+let go =
+  let step = fun n -> (n * 2 + 1) % 1009
+  fun x -> step x + step (x + 1)
+use : Int -> Int -> Int
+let rec use n acc = if n <= 0 then acc else use (n - 1) ((acc + go n) % 1000003)
+given : Int ->{IO} (Int, Int)
+let given n =
+  let first = go n
+  Host.raw_stdout_line "run"
+  (first, use n 0)
+"#;
+    let program = lower_source(src, &[Name::new("Regions.Given", "given")]);
+    let case = Case::new(&program, "Regions.Given", "given", 100);
+    // with little fuel the interpreter is the one that makes the closure
+    for fuel in 1..=60 {
+        case.run(&mut Heap::new(), RegionBailoutHook::LimitFuel(fuel));
+    }
+}
+
+/// Each way out stores what is held there, so a function that holds much has
+/// none.
+#[test]
+fn code_does_not_grow_with_the_square_of_what_is_held() {
+    let size = |lets: usize| {
+        let mut src = String::from(
+            "module Regions.Held exposing (held)\nimport Host\n\
+             sum : Int -> Int\nlet sum x0 =\n",
+        );
+        for at in 1..=lets {
+            let _ = writeln!(src, "  let x{at} = (x{} * 3 + {at}) % 1009", at - 1);
+        }
+        let all: Vec<_> = (0..=lets).map(|at| format!("x{at}")).collect();
+        let _ = writeln!(src, "  {}", all.join(" + "));
+        src.push_str(
+            "held : Int ->{IO} Int\nlet held n =\n  Host.raw_stdout_line \"run\"\n  sum n\n",
+        );
+        let entry = Name::new("Regions.Held", "held");
+        // so many lets need more stack than a test has
+        let compile = move || {
+            let program = lower_source(&src, slice::from_ref(&entry));
+            let prepared = native::prepare(&program, &entry).expect("prepare");
+            prepared.region_wasm_bytes().len()
+        };
+        let thread = thread::Builder::new().stack_size(256 << 20).spawn(compile);
+        thread.expect("a thread").join().expect("the size")
+    };
+    let (few, many) = (size(50), size(200));
+    assert!(many < 6 * few, "{few} bytes, then {many}");
 }

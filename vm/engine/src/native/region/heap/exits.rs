@@ -26,6 +26,10 @@ use super::wide::is_number;
 use crate::machine_state::{ColdEnd, End, LoopState};
 use crate::opcode::{CompiledFunction, Instr};
 
+/// The most slots a function can hold where it is left. Each way out has code
+/// for all of them, so without a limit the code grows with their square.
+const MOST_HELD: usize = 64;
+
 /// Where a function can be left.
 #[derive(Debug)]
 pub(crate) struct Place {
@@ -70,7 +74,7 @@ impl Exits {
     pub(in super::super) fn of(function: &CompiledFunction) -> Self {
         Self {
             pc: 0,
-            before: held_before(function),
+            before: held_before(function, MOST_HELD),
             without_value: without_value(function),
             numbers: BTreeMap::new(),
             places: Vec::new(),
@@ -140,6 +144,9 @@ impl FnEmitter<'_, '_> {
             Instr::Loop { args, .. } => (self.left_over.get(&pc).unwrap_or(&nothing), args),
             _ => (self.left_over.get(&pc).unwrap_or(&nothing), &[]),
         };
+        if held.len() + args.len() > MOST_HELD {
+            return None;
+        }
         // a jump can stand for the way around calls that are not taken here
         let next = match instructions[next] {
             Instr::Jump { target } => target,
