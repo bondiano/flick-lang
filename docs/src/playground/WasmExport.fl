@@ -175,16 +175,11 @@ let wasm_ready_view m =
       (
         if wb.exports != [] then
           paragraph
-            (text (tr m.locale "Exports: " "Экспорты: " ++ String.join ", " wb.exports))
+            text (tr m.locale "Exports: " "Экспорты: " ++ String.join ", " wb.exports)
         else
           empty
       )
-      (
-        if wb.run_output != "" then
-          pre { class_name = "fp-output" } (text wb.run_output)
-        else
-          empty
-      )
+      (if wb.run_output != "" then pre { class_name = "fp-output" } (text wb.run_output) else empty)
       (
         if wb.run_error != "" then
           pre { class_name = "fp-failure-detail" } (text wb.run_error)
@@ -196,21 +191,30 @@ let wasm_ready_view m =
 wasm_status_view : Model -> Bool -> Ui
 let wasm_status_view m is_ready =
   let wb = m.wasm_build
-  if wb.status == "" then ui {
+  if wb.status == "" then
+    ui {
       div { class_name = "fp-empty" }
         paragraph
-          (text
+          text
             (tr
               m.locale
               "Click Build Wasm to compile locally in an isolated worker. LLVM assets are never fetched unless requested."
-              "Нажмите «Собрать Wasm» для локальной сборки в изолированном worker. Инструменты LLVM не загружаются без явного запроса."))
-    } else if is_ready then wasm_ready_view m else if wb.status == "cancelled" then ui {
+              "Нажмите «Собрать Wasm» для локальной сборки в изолированном worker. Инструменты LLVM не загружаются без явного запроса.")
+    }
+  else if is_ready then
+    wasm_ready_view m
+  else if wb.status == "cancelled" then
+    ui {
       div { class_name = "fp-empty" }
         paragraph (text (tr m.locale "Build Wasm cancelled." "Сборка Wasm отменена."))
-    } else if wb.error_message != "" then ui {
+    }
+  else if wb.error_message != "" then
+    ui {
       div { class_name = "fp-recovery" }
         pre { class_name = "fp-failure-detail" } (text wb.error_message)
-    } else ui { empty }
+    }
+  else
+    ui { empty }
 
 wasm_pane : Atom.Writable Model -> Model -> Ui
 let wasm_pane model m =

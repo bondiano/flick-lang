@@ -153,7 +153,10 @@ let profile_group model m = ui {
 
 compiler_group : Atom.Writable Model -> Model -> Ui
 let compiler_group model m =
-  if not m.allow_release || m.release_tag == "" then Ui.fragment [] else ui {
+  if not m.allow_release || m.release_tag == "" then
+    Ui.fragment []
+  else
+    ui {
       Ui.with_host
         {
           ...Ui.host
@@ -364,7 +367,7 @@ let gallery_utils model m fmt_disabled = ui {
       open_in_repl model
     )
     labeled_button
-      (tr m.locale "Build Wasm" "Собрать Wasm")
+      tr m.locale "Build Wasm" "Собрать Wasm"
       Icons.download
       (m.wasm_build.status == "building" || m.loading || m.checking || errors m > 0)
       (fun () -> build_wasm model)
@@ -401,7 +404,7 @@ let tour_utils model m fmt_disabled = ui {
       open_in_repl model
     )
     labeled_button
-      (tr m.locale "Build Wasm" "Собрать Wasm")
+      tr m.locale "Build Wasm" "Собрать Wasm"
       Icons.download
       (m.wasm_build.status == "building" || m.loading || m.checking || errors m > 0)
       (fun () -> build_wasm model)
