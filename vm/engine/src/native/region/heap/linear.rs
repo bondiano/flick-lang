@@ -75,7 +75,9 @@ fn walk(function: &CompiledFunction, mut visit: impl FnMut(usize, When, &Held)) 
     let instructions = &function.instructions;
     let starts = collect_branch_targets(instructions);
     let entry: Held = function.params.iter().copied().collect();
-    let mut seen = BTreeMap::from([(0, entry.clone())]);
+    // `from` would add a sort of such pairs to the browser VM
+    let mut seen = BTreeMap::new();
+    seen.insert(0, entry.clone());
     let mut work = vec![(0, entry)];
     while let Some((start, mut held)) = work.pop() {
         for (pc, instr) in instructions.iter().enumerate().skip(start) {

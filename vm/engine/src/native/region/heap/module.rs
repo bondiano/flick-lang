@@ -77,7 +77,8 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
     };
     let first = index(FN_EQUAL + 1, helpers.len());
     let mut types = fixed_types();
-    let mut type_by_arity = BTreeMap::from([(2, TY_APPLY)]);
+    let mut type_by_arity = BTreeMap::new();
+    type_by_arity.insert(2, TY_APPLY);
     let mut type_of = |types: &mut TypeSection, arity: usize| {
         let next = index(TYPES, type_by_arity.len() - 1);
         *type_by_arity.entry(arity).or_insert_with(|| {
