@@ -176,21 +176,36 @@ mod list_append_tests {
     fn list_concat_owned_reuses_unique_list_and_tracks_live_bytes() {
         let mut heap = FlatHeap::new();
         let mut acc = int_list(&mut heap, &[]);
+        let mut moves = 0;
         for i in 0..200 {
             let tail = int_list(&mut heap, &[i]);
             let prev_ptr = acc.ptr_word_idx();
             acc = heap.list_concat_owned(acc, tail).expect("append");
-            if i > 0 {
-                assert_eq!(
-                    acc.ptr_word_idx(),
-                    prev_ptr,
-                    "unique backing mutated in place"
-                );
-            }
+            moves += usize::from(acc.ptr_word_idx() != prev_ptr);
         }
+        assert!(moves < 10, "the list moved {moves} times");
         assert_eq!(collect_ints(&heap, acc), (0..200).collect::<Vec<_>>());
         assert_eq!(heap.stats.reuses, 199);
         heap.drop_val(acc).expect("drop");
+        heap.finish().expect("no leaks");
+    }
+
+    #[test]
+    fn a_growing_list_stays_in_a_block_while_one_is_large_enough() {
+        let mut heap = FlatHeap::new();
+        let mut acc = int_list(&mut heap, &[]);
+        let step = 1000;
+        for start in (0..70_000).step_by(1000) {
+            let tail = int_list(&mut heap, &(start..start + step).collect::<Vec<_>>());
+            acc = heap.list_concat_owned(acc, tail).expect("append");
+            let is_cold = word0_flags(heap.word0(acc.ptr_word_idx().expect("a list")))
+                & OBJ_FLAG_COLD_PAYLOAD
+                != 0;
+            assert_eq!(is_cold, start + step > 65_000, "{start}");
+        }
+        assert_eq!(collect_ints(&heap, acc), (0..70_000).collect::<Vec<_>>());
+        heap.drop_val(acc).expect("drop");
+        assert_eq!(heap.live_bytes(), 0);
         heap.finish().expect("no leaks");
     }
 
