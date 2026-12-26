@@ -2,6 +2,12 @@
 //! native (`x86_64-unknown-linux-gnu`) and freestanding core `wasm32`.
 
 pub mod closure;
+pub mod cps;
+pub mod cps_analyze;
+pub mod cps_handle;
+mod cps_handle_util;
+mod cps_pack;
+mod cps_split;
 mod emit;
 pub mod escape;
 pub mod expr;
@@ -26,6 +32,12 @@ mod unboxed_util;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_cps;
+#[cfg(test)]
+mod tests_cps_abort;
+#[cfg(test)]
+mod tests_cps_fixtures;
+#[cfg(test)]
 mod tests_fixtures;
 #[cfg(test)]
 mod tests_managed;
@@ -42,9 +54,12 @@ use std::{error, fmt, mem, result};
 use flick_backend_support::specialize::{
     SpecExpr, SpecExprKind, SpecializeConfig, SpecializedProgram, SymbolId, ValueRep, specialize,
 };
+use flick_ir::memory::TypedMemoryProgram;
 use flick_ir::{Lit, Program, Span};
 
 use crate::runtime_assets::RuntimeUsage;
+
+use self::cps_analyze::CpsPlan;
 
 use self::emit::{
     emit_definition, emit_host_exports, emit_main_wrapper, emit_scc_trampoline, unwrap_lambda_body,
@@ -128,9 +143,33 @@ pub fn check(
     emit(program, roots, profile, sources, emit_debug).map(drop)
 }
 
+/// Validates with an optional validated `#2526`/`#2529` [`TypedMemoryProgram`] projection.
+pub fn check_with_memory(
+    program: &Program,
+    typed_memory: Option<&TypedMemoryProgram>,
+    roots: &[(String, String)],
+    profile: TargetProfile,
+    sources: &SourceIndex,
+    emit_debug: bool,
+) -> Result<()> {
+    emit_with_memory(program, typed_memory, roots, profile, sources, emit_debug).map(drop)
+}
+
 /// Emits deterministic textual LLVM IR, export metadata, and source mappings.
 pub fn emit(
     program: &Program,
+    roots: &[(String, String)],
+    profile: TargetProfile,
+    sources: &SourceIndex,
+    emit_debug: bool,
+) -> Result<EmittedModule> {
+    emit_with_memory(program, None, roots, profile, sources, emit_debug)
+}
+
+/// Emits deterministic textual LLVM IR using optional `#2529` suspension metadata.
+pub fn emit_with_memory(
+    program: &Program,
+    typed_memory: Option<&TypedMemoryProgram>,
     roots: &[(String, String)],
     profile: TargetProfile,
     sources: &SourceIndex,
@@ -140,10 +179,12 @@ pub fn emit(
     let mut catalog = UnboxedCatalog::build(program, profile);
     let registry = TypeRegistry::build(program, &mut catalog);
     let sigs = build_signatures(program, &specialized, &mut catalog)?;
+    let cps_plan = CpsPlan::build(&specialized, typed_memory);
 
     let bodies: BTreeMap<SymbolId, &SpecExpr> = specialized
         .definitions
         .iter()
+        .filter(|(sym, _)| !cps_plan.fn_may_suspend(sym))
         .map(|(sym, def)| (sym.clone(), unwrap_lambda_body(&def.body)))
         .collect();
     let tail_plan = TailPlan::build(&sigs, &bodies, profile.tail_strategy);
@@ -162,6 +203,7 @@ pub fn emit(
                 &sigs,
                 &tail_plan,
                 &registry,
+                &cps_plan,
                 &mut catalog,
                 &mut mw,
                 &mut rt,
@@ -179,6 +221,7 @@ pub fn emit(
             &sigs,
             &tail_plan,
             &registry,
+            &cps_plan,
             &mut catalog,
             &mut mw,
             &mut rt,
@@ -194,9 +237,10 @@ pub fn emit(
     let has_main_entry = emit_main_wrapper(roots, &specialized, &sigs, profile, &mut mw)?;
 
     let emit_header = rt.usage.needs_header_type();
+    let emit_cps = rt.usage.has_effects();
     let agg_defs = catalog.format_type_defs();
     let source_map = mw.source_map.clone();
-    let llvm_ir = mw.finish(sources, emit_header, &agg_defs);
+    let llvm_ir = mw.finish(sources, emit_header, emit_cps, &agg_defs);
 
     Ok(EmittedModule {
         profile,

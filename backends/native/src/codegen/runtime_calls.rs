@@ -81,6 +81,46 @@ impl RuntimeEmitter {
         );
     }
 
+    pub fn require_cps(&mut self, mw: &mut ModuleWriter) {
+        self.usage.mark_effects();
+        mw.declare_extern(
+            "flick_cps_frame_alloc",
+            "declare ptr @flick_cps_frame_alloc(ptr, i32, i32, ptr)",
+        );
+        mw.declare_extern(
+            "flick_cps_frame_slot_ptr",
+            "declare ptr @flick_cps_frame_slot_ptr(ptr, i32)",
+        );
+        mw.declare_extern(
+            "flick_cps_frame_set_suspend",
+            "declare void @flick_cps_frame_set_suspend(ptr, i64, i32, i64)",
+        );
+        mw.declare_extern(
+            "flick_cps_frame_effect_id",
+            "declare i64 @flick_cps_frame_effect_id(ptr)",
+        );
+        mw.declare_extern(
+            "flick_cps_frame_op_id",
+            "declare i32 @flick_cps_frame_op_id(ptr)",
+        );
+        mw.declare_extern(
+            "flick_cps_frame_arg_bits",
+            "declare i64 @flick_cps_frame_arg_bits(ptr)",
+        );
+        mw.declare_extern(
+            "flick_cps_frame_push_parent",
+            "declare ptr @flick_cps_frame_push_parent(ptr, ptr)",
+        );
+        mw.declare_extern(
+            "flick_cps_frame_drive",
+            "declare i32 @flick_cps_frame_drive(ptr, i64, ptr)",
+        );
+        mw.declare_extern(
+            "flick_cps_frame_drop",
+            "declare void @flick_cps_frame_drop(ptr)",
+        );
+    }
+
     pub fn require_posix(&mut self, mw: &mut ModuleWriter) {
         self.usage.mark_posix();
         let sz = self.profile.usize_ir();

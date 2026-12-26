@@ -6,6 +6,16 @@ break programs.
 
 ## Unreleased
 
+- [`Buffer.Range`](docs/src/content/docs/reference/buffers.md) reads and writes
+  a part of a buffer without copying it. `LocalBuffer.lend`, `Arena.lend` and
+  `BufferPool.lend` lend elements to read, and `BufferPool.lend_writer` lends
+  elements of a leased slot to write. `Buffer.RangeError` has a new case,
+  `RangesOverlap`, so a `match` over all its cases needs one more branch.
+- `flick test` [does not repeat a run that passed](docs/src/content/docs/reference/testing.md)
+  while the tests, their options and what they read stay the same: it shows
+  what that run wrote. `[test] inputs` and `env` in `flick.toml` declare the
+  files and variables the tests read. Tests that reach time, randomness, the
+  network or host code still run each time, and `--no-cache` runs them all.
 - Native code of the VM calls the right function in a loop whose body picks
   one of several, as in `let apply = if doubles then (* 2) else other`. It
   could call the first of them on every turn. 0.5.0 has this error too.
@@ -17,8 +27,12 @@ break programs.
   in the browser. It no longer copies arguments and results, and the 64 MiB it
   could use before are not a limit any more. `flick_vm::sandbox` therefore has
   no `NATIVE_REGION_ARENA_LIMIT`.
-- Functions that raise typed errors or catch them with `try` also run as
-  native code of the VM.
+- Functions that raise typed errors, catch them with `try` or compute with
+  `BigInt` also run as native code of the VM.
+- So do functions that read and write `Ref`, and the loops of functions that
+  perform effects, when the turns of a loop perform none. The
+  [handbook](docs/src/content/docs/handbook/vm-tiers.md) lists what stays
+  interpreted.
 - [`Stream.Keyed`](docs/src/content/docs/reference/ui.md) keeps the rows a
   query selects, their count and their totals up to date from changes of
   single rows, without reading the others again. `Atom.keyed` shows such a
@@ -69,6 +83,10 @@ break programs.
 - A type-level computation over its budget
   ([`FLICK-T100`](docs/src/content/docs/reference/errors/flick-t100.md)) names
   the limit that ran out, and its notes point at the calls that spent it.
+- A program where nothing determines the type of what a loan or a local helper
+  returns, as in `lend buffer 0 1 (fun _ -> [])`, builds for JavaScript, Go and
+  the Rust runtime. They refused it with
+  [`FLICK-P013`](docs/src/content/docs/reference/errors/flick-p013.md).
 - `flick check` no longer hangs on a type whose argument doubles on each level,
   as in `type Nest a = Leaf a | More (Nest (a, a))`.
 - The VM no longer stops on a list of exactly 65,534 items, or overwrites the

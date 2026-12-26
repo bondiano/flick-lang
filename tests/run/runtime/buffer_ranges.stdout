@@ -1,0 +1,15 @@
+Ok 23
+Ok 9
+Err (RangeOutOfBounds { count = 3, length = 3, start = 1 })
+Ok [Ok [7, 9, 7], Ok [9], Ok [], Err (RangeOutOfBounds { count = 2, length = 3, start = 2 }), Err (RangeOutOfBounds { count = 0, length = 3, start = 4 }), Err (NegativeRange { count = 1, start = -1 }), Err (NegativeRange { count = -1, start = 1 }), Err (RangeOutOfBounds { count = 2147483647, length = 3, start = 1 })]
+Ok 28
+Err (RangeOutOfBounds { count = 3, length = 4, start = 2 })
+Ok [Ok [7, 7, 7], Ok [7], Ok [], Err (RangeOutOfBounds { count = 2, length = 3, start = 2 }), Err (RangeOutOfBounds { count = 0, length = 3, start = 4 }), Err (NegativeRange { count = 1, start = -1 }), Err (NegativeRange { count = -1, start = 1 }), Err (RangeOutOfBounds { count = 2147483647, length = 3, start = 1 })]
+Ok "((false, false), Err (RangeOutOfBounds { count = 2, length = 3, start = 2 }), [0, 0, 0], Ok (), [0, 5, 6])"
+[0, 0, 5, 6]
+Ok "(Ok (Ok (), Err (RangesOverlap { shared = 2 }), Err (RangeOutOfBounds { count = 2, length = 2, start = 1 }), 2), Ok (4, 0), Err (RangeOutOfBounds { count = 5, length = 4, start = 0 }), [3, 3, 1, 1])"
+Ok "(Err (RangesOverlap { shared = 1 }), Err (RangesOverlap { shared = 2 }), Ok (), Ok (), [5, 6, 5, 6])"
+Ok []
+Ok 20
+Err (RangeOutOfBounds { count = 2, length = 4, start = 3 })
+Err (RangeOutOfBounds { count = 0, length = 4, start = 5 })

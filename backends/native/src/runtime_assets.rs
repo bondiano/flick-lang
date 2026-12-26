@@ -14,6 +14,7 @@ impl RuntimeUsage {
     const ARENA: u8 = 1 << 3;
     const NUMERIC: u8 = 1 << 4;
     const POSIX: u8 = 1 << 5;
+    const BOUNDARY: u8 = 1 << 6;
 
     #[must_use]
     pub const fn empty() -> Self {
@@ -28,8 +29,16 @@ impl RuntimeUsage {
         self.0 |= Self::RC | Self::UTF16;
     }
 
+    pub fn mark_effects(&mut self) {
+        self.0 |= Self::RC | Self::EFFECTS;
+    }
+
     pub fn mark_posix(&mut self) {
         self.0 |= Self::POSIX;
+    }
+
+    pub fn mark_boundary(&mut self) {
+        self.0 |= Self::RC | Self::BOUNDARY;
     }
 
     #[must_use]
@@ -62,6 +71,11 @@ impl RuntimeUsage {
         (self.0 & Self::POSIX) != 0
     }
 
+    #[must_use]
+    pub const fn has_boundary(self) -> bool {
+        (self.0 & Self::BOUNDARY) != 0
+    }
+
     /// True when the emitted LLVM module needs zero C99 runtime files.
     #[must_use]
     pub const fn is_empty(self) -> bool {
@@ -80,10 +94,26 @@ impl RuntimeUsage {
         if self.is_empty() {
             return Vec::new();
         }
-        let mut files = vec![(
-            "runtime/include/flick_native.h",
-            include_str!("../runtime/include/flick_native.h"),
-        )];
+        let mut files = vec![
+            (
+                "runtime/include/flick_native.h",
+                include_str!("../runtime/include/flick_native.h"),
+            ),
+            (
+                "runtime/include/flick_native_cps.h",
+                include_str!("../runtime/include/flick_native_cps.h"),
+            ),
+            (
+                "runtime/include/flick_native_boundary.h",
+                include_str!("../runtime/include/flick_native_boundary.h"),
+            ),
+        ];
+        if self.has_boundary() {
+            files.push((
+                "runtime/src/boundary.c",
+                include_str!("../runtime/src/boundary.c"),
+            ));
+        }
         if self.has_posix() {
             files.push((
                 "runtime/include/flick_native_posix.h",
@@ -105,16 +135,26 @@ impl RuntimeUsage {
                 include_str!("../runtime/src/string_utf16.c"),
             ));
         }
-        if self.has_effects() || self.has_arena() {
+        if self.has_effects() {
             files.push((
-                "runtime/src/effects.c",
-                include_str!("../runtime/src/effects.c"),
+                "runtime/src/cps_frame.c",
+                include_str!("../runtime/src/cps_frame.c"),
             ));
         }
         if self.has_arena() {
             files.push((
+                "runtime/src/effects.c",
+                include_str!("../runtime/src/effects.c"),
+            ));
+            files.push((
                 "runtime/src/arena.c",
                 include_str!("../runtime/src/arena.c"),
+            ));
+        }
+        if self.has_boundary() {
+            files.push((
+                "runtime/src/boundary.c",
+                include_str!("../runtime/src/boundary.c"),
             ));
         }
         if self.has_posix() {

@@ -161,7 +161,7 @@ impl FnLower<'_> {
         Ok(res)
     }
 
-    fn lower_stmt_live(
+    pub(super) fn lower_stmt_live(
         &mut self,
         stmt: &SpecStmt,
         after_stmt: &BTreeSet<String>,
@@ -194,7 +194,7 @@ impl FnLower<'_> {
                     llvm_type_of_rep_unboxed(self.program, self.catalog, rep, value.ty.as_ref());
                 let coerced = self.coerce(val, ty);
                 let slot = self.fw.fresh_reg(&format!("slot_{name}"));
-                self.fw.emit(&format!("{slot} = alloca {}", ty.ir_name()));
+                self.fw.emit_alloca(&slot, &ty.ir_name());
                 self.fw.emit(&format!(
                     "store {} {}, ptr {slot}",
                     ty.ir_name(),

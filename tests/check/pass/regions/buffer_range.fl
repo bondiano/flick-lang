@@ -1,0 +1,52 @@
+// One reader takes the ranges of every owner. Ranges that are only read may
+// overlap, and what leaves a loan is a copy.
+module App.BufferRangePass exposing (..)
+
+import Arena
+import Buffer exposing (RangeError)
+import Buffer.Local as LocalBuffer
+import Buffer.Range as Range exposing (Range, Writer)
+import BufferPool exposing (Lease, Slot)
+
+first : Range u a ->{mut u} Option a
+let first range = Range.get range 0
+
+both : (Range u a ->{mut u} b) -> Range u a -> Range u a ->{mut u} (b, b)
+let both read x y = (read x, read y)
+
+from_local : LocalBuffer.Mutable s m n a ->{mut s} Result RangeError (Option a)
+let from_local b = LocalBuffer.lend b 0 1 (first _)
+
+from_arena : Arena.Buffer s m n a ->{State, Scope s} Result RangeError (Option a)
+let from_arena b = Arena.lend b 0 1 (first _)
+
+from_slot : Slot u n a ->{mut u} Result RangeError (Result RangeError (Option a, Option a))
+let from_slot slot =
+  BufferPool.lend slot 0 1 (fun x ->
+    match Range.slice 0 1 x with
+    | Ok y -> Ok (both first x y)
+    | Err e -> Err e
+  )
+
+swap_ends : Writer u a -> Int ->{mut u} Result RangeError Unit
+let swap_ends w at =
+  Range.split w at (fun left right ->
+    match (Range.get (Range.view left) 0, Range.get (Range.view right) 0) with
+    | (Some x, Some y) ->
+      ignore (Range.set left 0 y)
+      ignore (Range.set right 0 x)
+    | _ -> ()
+  )
+
+// parts of parts, and a slot that is used again when its loan is over
+quarters : Lease t m 4 UInt8 ->{State} (List UInt8, Lease t m 4 UInt8)
+let quarters lease =
+  let elements =
+    BufferPool.borrow lease (fun slot ->
+      ignore (BufferPool.lend_writer slot 0 4 (fun w ->
+        ignore (Range.split w 2 (fun left right -> (swap_ends left 1, swap_ends right 1)))
+        Range.set w 0 7
+      ))
+      BufferPool.copy_out slot
+    )
+  (elements, lease)

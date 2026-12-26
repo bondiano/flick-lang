@@ -26,9 +26,10 @@ use super::super::select::RegionPlan;
 use super::host::RegionHost;
 use super::select::HeapPlan;
 use super::{
-    FN_ADD, FN_ALLOC, FN_APPEND, FN_EMPTY, FN_EQUAL, FN_JOIN, FN_NO_CODE, FN_RELEASE, FN_REUSE,
-    FN_STRING, FN_UNIQUE, FN_WIDE, HeapContext, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, IMP_GROW,
-    IMP_LOG_FULL, IMP_METHOD, IMP_NUMBER, IMP_TEXT, equality, lists, objects, strings, wide,
+    FN_ADD, FN_ALLOC, FN_APPEND, FN_EMPTY, FN_EQUAL, FN_JOIN, FN_LOG_CELL, FN_NO_CODE, FN_RELEASE,
+    FN_REUSE, FN_STRING, FN_UNIQUE, FN_WIDE, HeapContext, IMP_CLOSURE_CODE, IMP_FIELD_SLOT,
+    IMP_GROW, IMP_LOG_FULL, IMP_METHOD, IMP_NUMBER, IMP_TEXT, cells, equality, lists, objects,
+    strings, wide,
 };
 use crate::native::backend::RegionImage;
 use crate::opcode::Prepared as EnginePrepared;
@@ -138,6 +139,7 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<RegionImage, String> {
             counting: &heap_plan.counting,
             getters: &heap_plan.getters,
             leaving: &heap_plan.leaving,
+            first_loop: heap_plan.first_loop,
             raising: &heap_plan.raising,
             stores: 0,
             host: RegionHost::new(bytecode),
@@ -297,6 +299,7 @@ fn helpers() -> Vec<(u32, u32, Function)> {
         (FN_APPEND, TY_APPLY, lists::append()),
         (FN_ADD, TY_APPLY, lists::add()),
         (FN_WIDE, TY_WIDE, wide::wide()),
+        (FN_LOG_CELL, TY_RELEASE, cells::log()),
     ]
     .map(|(at, ty, body)| (at, ty, body.finish()));
     debug_assert!(

@@ -12,7 +12,7 @@ use super::specialize_tests::run_emitted_go;
 use crate::build::{self, Artifact, Settings};
 use crate::codegen::Labels;
 use crate::diagnostics::Severity;
-use crate::project::config::{Build, Dependency, Kind, official_source};
+use crate::project::config::{Build, Dependency, Kind, TestConfig, official_source};
 use crate::project::{self, Config, Host, Project};
 use crate::source::{FileId, SourceMap, Span};
 use crate::types::Thresholds;
@@ -75,6 +75,7 @@ fn build_stream_go(src: &str, release: bool) -> Vec<Artifact> {
             thresholds: Thresholds::default(),
             plugins: BTreeMap::new(),
             tools: BTreeMap::new(),
+            test: TestConfig::default(),
         },
     };
     let (diags, compilation) = project::compile(&host, &mut sources, Some(&project), &[root]);

@@ -199,8 +199,7 @@ impl FnLower<'_> {
         let res_ty =
             llvm_type_of_rep_unboxed(self.program, self.catalog, &whole.rep, whole.ty.as_ref());
         let res_slot = self.fw.fresh_reg("loop.res");
-        self.fw
-            .emit(&format!("{res_slot} = alloca {}", res_ty.ir_name()));
+        self.fw.emit_alloca(&res_slot, &res_ty.ir_name());
         self.fw.emit(&format!(
             "store {} {}, ptr {res_slot}",
             res_ty.ir_name(),
@@ -441,18 +440,17 @@ impl FnLower<'_> {
         span: Span,
         live_after: &BTreeSet<String>,
     ) -> Result<LlvmVal, CodegenError> {
-        if handler.ret.is_some() || !handler.errors.is_empty() {
-            return Err(CodegenError::at(
-                span,
-                "return/error handler clauses are not yet supported in inline native lowering",
-            ));
+        if handler.ret.is_none()
+            && handler.errors.is_empty()
+            && let Ok(added) = collect_inline_handlers(&handler.effects, span)
+        {
+            let saved = self.inline_handlers.clone();
+            self.inline_handlers.extend(added);
+            let out = self.lower_expr_live(&handler.body, live_after)?;
+            self.inline_handlers = saved;
+            return Ok(out);
         }
-        let added = collect_inline_handlers(&handler.effects, span)?;
-        let saved = self.inline_handlers.clone();
-        self.inline_handlers.extend(added);
-        let out = self.lower_expr_live(&handler.body, live_after)?;
-        self.inline_handlers = saved;
-        Ok(out)
+        super::cps_handle::lower_cps_handle(self, handler, span, live_after)
     }
 }
 

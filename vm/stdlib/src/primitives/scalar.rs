@@ -56,7 +56,7 @@ fn select(kind: Intrinsic, that: &Value, this: &Value) -> Result<Value, Error> {
 }
 
 pub(super) fn bigint_float(text: &str, fuel: Fuel<'_>) -> Result<f64, Error> {
-    let normalized = normalize_bigint(text, |work| charge(fuel, work))?;
+    let normalized = normalize_bigint(text, &mut |work| charge(fuel, work))?;
     let (negative, digits) = normalized
         .strip_prefix('-')
         .map_or((false, normalized.as_str()), |s| (true, s));
@@ -74,7 +74,7 @@ pub(super) fn bigint_float(text: &str, fuel: Fuel<'_>) -> Result<f64, Error> {
 }
 
 pub(super) fn bigint_float32(text: &str, fuel: Fuel<'_>) -> Result<f32, Error> {
-    let normalized = normalize_bigint(text, |work| charge(fuel, work))?;
+    let normalized = normalize_bigint(text, &mut |work| charge(fuel, work))?;
     let (negative, digits) = normalized
         .strip_prefix('-')
         .map_or((false, normalized.as_str()), |s| (true, s));

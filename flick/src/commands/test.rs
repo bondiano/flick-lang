@@ -4,14 +4,17 @@
 //! runner's stdin: every running test closes its scope) and starts the next
 //! one after it.
 
+use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ExitCode};
+use std::process::{Child, Command, ExitCode, ExitStatus};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::artifact::{Artifact, resolve_root, validate_root};
 use flick_backend::Verb;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::project::{self, ModuleCache};
 use flick_core::source::SourceMap;
+use tracing::debug;
 
 use super::build::{BuildPlan, Purpose, artifacts, publish_artifacts, release, target_override};
 use super::check::select;
@@ -26,12 +29,18 @@ use crate::{builtins, cache, child, report, sources, timings, vm};
 use flick_core::build::Extras;
 
 mod cached;
+mod reads;
 mod runner;
+pub(super) mod verdict;
 use cached::cached_prepare;
 use runner::{Runner, runner_command, start};
+use verdict::Build;
 
 /// Where the test build goes, inside the project.
 const OUT_DIR: &str = ".flick/test";
+
+/// The events of what the tests write to stderr.
+const STDERR: &str = "application-stderr";
 
 fn is_vm_test(options: &TestArguments, global: &GlobalArguments) -> bool {
     if vm::is_vm_target(options.target.as_deref(), None) {
@@ -64,12 +73,55 @@ pub fn test(options: &TestArguments, global: &GlobalArguments) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match child::spawn(&mut command, global, "application-stderr").and_then(|r| r.wait(&signals)) {
+    let ended = if options.list {
+        child::spawn(&mut command, global, STDERR).and_then(|r| r.wait(&signals))
+    } else {
+        run(&runner.build, &mut command, options, global, &signals)
+    };
+    match ended {
         Ok(status) => ExitCode::from(child::code(status)),
         Err(err) => {
             eprintln!("error: cannot run `{}`: {err}", runner.display());
             ExitCode::from(2)
         }
+    }
+}
+
+/// Runs the tests, or shows the run that passed with all the same inputs.
+fn run(
+    build: &Build,
+    command: &mut Command,
+    options: &TestArguments,
+    global: &GlobalArguments,
+    signals: &AtomicUsize,
+) -> io::Result<ExitStatus> {
+    let key = match build.key(command, options, global) {
+        Ok(key) => key,
+        Err(why) => {
+            debug!(rerun = %why);
+            return child::spawn(command, global, STDERR)?.wait(signals);
+        }
+    };
+    if !options.no_cache && build.replay(&key, global, mode(options, global)) {
+        return Ok(ExitStatus::default());
+    }
+    let (status, written) = child::record(command, global, STDERR, signals)?;
+    // an input that changed meanwhile may not be the one the tests read
+    let unchanged = build.key(command, options, global).as_ref() == Ok(&key);
+    if status.success() && signals.load(Ordering::Relaxed) == 0 && unchanged {
+        build.passed(&key, &written);
+    } else {
+        build.failed(&key);
+    }
+    Ok(status)
+}
+
+/// How the phases are shown: a JSON report stands alone.
+fn mode(options: &TestArguments, global: &GlobalArguments) -> Mode {
+    if matches!(options.reporter, Reporter::Json) {
+        Mode::Hidden
+    } else {
+        Mode::for_cli(global)
     }
 }
 
@@ -80,11 +132,7 @@ fn prepare(
     global: &GlobalArguments,
     modules: Option<&mut ModuleCache>,
 ) -> Result<Runner, u8> {
-    let progress = Progress::new(if matches!(options.reporter, Reporter::Json) {
-        Mode::Hidden
-    } else {
-        Mode::for_cli(global)
-    });
+    let progress = Progress::new(mode(options, global));
     let mut sources = SourceMap::default();
     let host = FsHost::new();
     let fail = |sources: &SourceMap, diagnostics: Vec<Diagnostic>| {
@@ -218,11 +266,7 @@ fn prepare(
         if errors {
             return Err(report::code(&diagnostics).max(1));
         }
-        Progress::new(if matches!(options.reporter, Reporter::Json) {
-            Mode::Hidden
-        } else {
-            Mode::for_cli(global)
-        })
+        Progress::new(mode(options, global))
     };
     let suites: Vec<String> = compilation
         .modules
@@ -268,11 +312,7 @@ fn prepare(
         }) {
             return Err(report::code(&emitted.diagnostics).max(1));
         }
-        Progress::new(if matches!(options.reporter, Reporter::Json) {
-            Mode::Hidden
-        } else {
-            Mode::for_cli(global)
-        })
+        Progress::new(mode(options, global))
     };
     let read = (&roots[..], &*host.cwd, &sources);
     let store = |artifacts: &[Artifact]| {
@@ -296,7 +336,13 @@ fn prepare(
     };
     store(&emitted.artifacts);
     drop(progress);
-    Ok(Runner::component(out, &backend))
+    let reads = if stages_by_class || choice.short() == "go" {
+        reads::of(&compilation, &output.suites, stages_by_class)
+    } else {
+        Err("this target runs the tests on a host library".to_owned())
+    };
+    let build = Build::compiled(&project, &key, reads, &emitted.artifacts);
+    Ok(Runner::component(out, &backend, build))
 }
 
 /// Stops a run: closing its stdin lets every running test close its scope,

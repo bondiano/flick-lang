@@ -26,9 +26,9 @@ use flick_vm::session::{
 use flick_vm::stdlib::ConsoleSink;
 
 use support::{
-    build_program, closure_capture_program, env_cap_program, fn_body, int_ty, let_,
-    migrate_config_program, migrate_state_record_program, migrated_record_base_program, pure_fun,
-    record_ty, ref_counter_program, swapped_migrated_main_program,
+    build_program, closure_capture_program, endless_program, env_cap_program, fn_body, int_ty,
+    let_, migrate_config_program, migrate_state_record_program, migrated_record_base_program,
+    pure_fun, record_ty, ref_counter_program, swapped_migrated_main_program,
 };
 
 #[derive(Debug, Default)]
@@ -277,11 +277,16 @@ fn warm_image_sandbox_enforces_limits_without_leaks_on_the_engine() {
         limits: heap_limits,
     };
     let mut fuel_limits = ResourceLimits::default();
-    fuel_limits.fuel = Some(1);
-    let tiny_fuel = SandboxConfig {
+    fuel_limits.fuel = Some(1000);
+    let little_fuel = SandboxConfig {
         capabilities: CapabilitySet::all(),
         limits: fuel_limits,
     };
+
+    let mut endless = VmSession::new();
+    endless.load_program(&endless_program());
+    let image = endless.save_image(Some(entry.clone())).expect("save");
+    let endless_image = VmImage::decode(&image.encode().expect("encode")).expect("decode");
 
     for tier in ["engine", "native code"] {
         let mut heap = Heap::new();
@@ -315,22 +320,22 @@ fn warm_image_sandbox_enforces_limits_without_leaks_on_the_engine() {
         let rep = if tier == "engine" {
             execute_sandboxed_image_main_engine_with_sink(
                 &mut heap2,
-                &decoded,
+                &endless_image,
                 &entry,
                 HostMode::Deterministic,
                 Vec::new(),
                 &mut sink2,
-                &tiny_fuel,
+                &little_fuel,
             )
         } else {
             execute_sandboxed_image_main_native_with_sink(
                 &mut heap2,
-                &decoded,
+                &endless_image,
                 &entry,
                 HostMode::Deterministic,
                 Vec::new(),
                 &mut sink2,
-                &tiny_fuel,
+                &little_fuel,
             )
         }
         .expect("fuel limit report");
@@ -345,6 +350,7 @@ fn warm_image_sandbox_enforces_limits_without_leaks_on_the_engine() {
         heap2.finish().expect("zero leaks on fuel exhaustion");
     }
 
+    endless.shutdown().expect("clean session");
     session.shutdown().expect("clean session");
 }
 
