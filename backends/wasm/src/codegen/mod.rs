@@ -2,6 +2,7 @@
 
 mod aggregate;
 mod body;
+mod byte_match;
 mod closure;
 mod convert;
 mod equality;

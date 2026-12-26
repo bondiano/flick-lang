@@ -21,6 +21,9 @@ break programs.
   notification of the file system instead of walking the project every
   200 ms; where none come, they walk it as before. A path dependency added
   to `flick.toml` is [followed without a restart](docs/src/content/docs/reference/cli.md).
+- Direct WebAssembly reads a byte without an allocation when a `match` takes
+  the result of `Bytes.get` apart at once, so such a scan also satisfies
+  [`@no_alloc`](docs/src/content/docs/reference/syntax.md#functions-that-do-not-allocate).
 
 ## 0.5.0 — 2026-12-25
 

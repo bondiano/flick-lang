@@ -428,6 +428,7 @@ fn independently_allocated_records_compare_by_contents() {
     assert_eq!(f.call(&mut store, (-17, 5)).expect("unequal"), 0);
 }
 
+mod byte_match;
 mod heap;
 mod kernels;
 mod managed_values;

@@ -806,8 +806,11 @@ guarantee.
 | stack space | no: `@no_alloc` does not bound the stack |
 | what leads only to a defect, such as building its message | not on the VM, since the function never returns; direct WebAssembly counts it |
 
-So reading with `Bytes.get` allocates its `Some` where `Bytes.get_proven` reads the
-byte alone, and `Buffer.Local.set` writes in place. The demand says nothing about
+So `Bytes.get_proven` reads the byte alone, and `Buffer.Local.set` writes in place,
+where `Bytes.get` allocates its `Some`. Direct WebAssembly builds none when a
+`match` takes the result of `Bytes.get` apart at once, with arms such as
+`Some byte`, `Some 10 | Some 13`, `None` and `_`; a result that has a name, also by
+`as`, or goes to another function is built. The demand says nothing about
 running time, suspension or copying. The optimizer never expands such a function
 at its calls, so the checked code is the code that runs. Every copy
 specialization makes is checked, and a function the program never reaches

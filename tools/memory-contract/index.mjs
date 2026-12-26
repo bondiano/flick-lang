@@ -39,6 +39,9 @@ const steady = [
   ...vectors.filter(([from, , count]) => from === 0 && count >= 0).map(([, length, count]) => ["high", length, count]),
   ...marks.map(row => ["marks", ...row]),
 ];
+// Every prefix `scan` counts, from the formula of the sample.
+const high = end => Array.from({ length: end }, (_, i) => (73 * i + 19) % 256).filter(byte => byte >= 128).length;
+const prefixes = Array.from({ length: 65 }, (_, end) => ["scan", 0, end, high(end)]);
 const answers = rows => rows.map(row => row.at(-1)).join("\n");
 const report = {
   mode, cases, rejections: [], compiler: run(compiler, ["--version"]), node: process.version, go: run("go", ["version"]),
@@ -208,7 +211,9 @@ async function wasm(profile) {
   await coreRun(profile, core, cases);
   // only the setup allocates, and it is the same for every length
   const taken = {};
-  await coreRun(profile, steadyCore, steady, "no-alloc", (name, count) => (taken[name] ??= []).push(count));
+  const note = (name, count) => (taken[name] ??= []).push(count);
+  await coreRun(profile, core, prefixes, "byte-scan", note);
+  await coreRun(profile, steadyCore, steady, "no-alloc", note);
   for (const [name, counts] of Object.entries(taken)) {
     assert.equal(new Set(counts).size, 1, `${name} allocates by its argument: ${counts}`);
   }
