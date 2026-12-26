@@ -1,0 +1,430 @@
+//! Strings. The text of one is outside the words of the heap, so the host works
+//! with it, while native code keeps and counts the object that tells its index.
+
+use flick_core::ir::BinOp;
+use flick_core::ir::memory::Intrinsic;
+use flick_vm_core::flat::interners::{TAG_ORDERING_EQ, TAG_ORDERING_GT, TAG_ORDERING_LT};
+use flick_vm_core::flat::{
+    FlatVal, HEADER_WORDS, OBJ_FLAG_STRING_ASCII, OBJ_STRING, pack_word0, pack_word1,
+};
+use wasm_encoder::{BlockType, Function, Instruction as I, ValType};
+
+use super::super::arena::{GL_BAILOUT_CODE, mem0};
+use super::super::emit_calls::FnEmitter;
+use super::super::emit_ops_arith::{emit_box_bool, emit_box_i32, push_ops};
+use super::super::layout::{TAG_INT, TAG_MASK, TAG_NOMINAL, TAG_PTR, TAG_SHIFT};
+use super::counts::{COUNT, NEW_POINTER, address, drop, is_new, push};
+use super::emit::{AUX, emit_expect_object, set_slot};
+use super::objects::give_up;
+use super::texts::op;
+use super::{FN_ALLOC, FN_JOIN, FN_ORDER, FN_STRING, IMP_TEXT};
+use crate::opcode::{Instr, ValueSource};
+
+/// Whether `instr` makes a string.
+pub(super) const fn makes_string(instr: &Instr) -> bool {
+    matches!(
+        instr,
+        Instr::String { .. }
+            | Instr::HostIntrinsic {
+                kind: Intrinsic::Show,
+                ..
+            }
+            | Instr::Binary {
+                op: BinOp::Concat,
+                ..
+            }
+            | Instr::Compute {
+                op: BinOp::Concat,
+                left: ValueSource::Slot(_),
+                right: ValueSource::Slot(_),
+                ..
+            }
+    )
+}
+
+const EMPTY: BlockType = BlockType::Empty;
+
+/// Gives up unless the local `value` is a string, whose address goes to `object`.
+fn expect_string(f: &mut Function, value: u32, object: u32, result: I<'_>) {
+    let pointer = ((TAG_MASK >> TAG_SHIFT) | TAG_PTR).cast_signed();
+    push(
+        f,
+        &[
+            I::LocalGet(value),
+            I::I64Const(i64::from(TAG_SHIFT)),
+            I::I64ShrU,
+            I::I64Const(pointer),
+            I::I64Ne,
+            I::If(EMPTY),
+        ],
+    );
+    give_up(f, result.clone());
+    f.instruction(&I::End);
+    address(f, value);
+    push(
+        f,
+        &[
+            I::LocalTee(object),
+            I::I32Load8U(mem0(0, 0)),
+            I::I32Const(i32::from(OBJ_STRING)),
+            I::I32Ne,
+            I::If(EMPTY),
+        ],
+    );
+    give_up(f, result);
+    f.instruction(&I::End);
+}
+
+/// Returns a pointer to a new string of the text with this answer. Like the
+/// other functions here, it returns a zero after a bailout.
+pub(super) fn string() -> Function {
+    let (answer, object) = (0, 1);
+    let cap = u16::try_from(HEADER_WORDS).expect("a small block");
+    let mut f = Function::new([(1, ValType::I32)]);
+    push(
+        &mut f,
+        &[I::LocalGet(answer), I::I32Const(-1), I::I32Eq, I::If(EMPTY)],
+    );
+    give_up(&mut f, I::I64Const(0));
+    push(
+        &mut f,
+        &[
+            I::End,
+            I::I32Const(i32::from(cap)),
+            I::Call(FN_ALLOC),
+            I::LocalTee(object),
+            I::I32Eqz,
+            I::If(EMPTY),
+            I::I64Const(0),
+            I::Return,
+            I::End,
+            I::LocalGet(object),
+            I::I64Const(pack_word0(OBJ_STRING, 0, 0, 1).cast_signed()),
+            I::I64Store(mem0(0, 3)),
+        ],
+    );
+    store_flags(&mut f, object, answer);
+    push(
+        &mut f,
+        &[
+            I::LocalGet(object),
+            I::LocalGet(answer),
+            I::I32Const(1),
+            I::I32ShrU,
+            I::I64ExtendI32U,
+            I::I64Const(pack_word1(0, cap, 0).cast_signed()),
+            I::I64Or,
+            I::I64Store(mem0(AUX, 3)),
+            I::LocalGet(object),
+            I::I32Const(3),
+            I::I32ShrU,
+            I::I64ExtendI32U,
+            I::I64Const(NEW_POINTER),
+            I::I64Or,
+            I::End,
+        ],
+    );
+    f
+}
+
+/// Sets the flags of the string at `object`, whose text gave `answer`.
+fn store_flags(f: &mut Function, object: u32, answer: u32) {
+    push(
+        f,
+        &[
+            I::LocalGet(object),
+            I::LocalGet(answer),
+            I::I32Const(1),
+            I::I32And,
+            I::I32Const(i32::from(OBJ_FLAG_STRING_ASCII)),
+            I::I32Mul,
+            I::I32Store8(mem0(1, 0)),
+        ],
+    );
+}
+
+/// The two texts of the strings at `first` and `second`.
+fn push_texts(f: &mut Function, first: u32, second: u32) {
+    push(
+        f,
+        &[
+            I::LocalGet(first),
+            I::I64Load32U(mem0(AUX, 2)),
+            I::LocalGet(second),
+            I::I64Load32U(mem0(AUX, 2)),
+        ],
+    );
+}
+
+/// Takes two strings and returns the first followed by the second. That is the
+/// first itself when it is new and nothing else has it, so building a string
+/// piece by piece does not copy it each time.
+pub(super) fn join() -> Function {
+    let (left, right, first, second, answer, count) = (0, 1, 2, 3, 4, 5);
+    let mut f = Function::new([(4, ValType::I32)]);
+    expect_string(&mut f, left, first, I::I64Const(0));
+    expect_string(&mut f, right, second, I::I64Const(0));
+    is_new(&mut f, left);
+    push(
+        &mut f,
+        &[
+            I::If(BlockType::Result(ValType::I32)),
+            I::LocalGet(first),
+            I::I32Load(mem0(COUNT, 2)),
+            I::Else,
+            I::I32Const(0),
+            I::End,
+            I::I32Const(1),
+            I::I32Eq,
+            I::If(EMPTY),
+            I::I32Const(op::EXTEND),
+        ],
+    );
+    push_texts(&mut f, first, second);
+    push(
+        &mut f,
+        &[
+            I::Call(IMP_TEXT),
+            I::LocalTee(answer),
+            I::I32Const(-1),
+            I::I32Eq,
+            I::If(EMPTY),
+        ],
+    );
+    give_up(&mut f, I::I64Const(0));
+    f.instruction(&I::End);
+    store_flags(&mut f, first, answer);
+    push(&mut f, &[I::Else, I::I32Const(op::JOIN)]);
+    push_texts(&mut f, first, second);
+    push(&mut f, &[I::Call(IMP_TEXT), I::LocalSet(answer)]);
+    drop(&mut f, left, first, count);
+    push(
+        &mut f,
+        &[
+            I::LocalGet(answer),
+            I::Call(FN_STRING),
+            I::LocalSet(left),
+            I::End,
+        ],
+    );
+    drop(&mut f, right, second, count);
+    push(&mut f, &[I::LocalGet(left), I::End]);
+    f
+}
+
+/// Takes two strings and returns their order: -1, 0 or 1. New ones are only
+/// there when the module `makes` objects.
+pub(super) fn order(makes: bool) -> Function {
+    let (left, right, first, second, answer, count) = (0, 1, 2, 3, 4, 5);
+    let mut f = Function::new([(4, ValType::I32)]);
+    expect_string(&mut f, left, first, I::I32Const(0));
+    expect_string(&mut f, right, second, I::I32Const(0));
+    f.instruction(&I::I32Const(op::ORDER));
+    push_texts(&mut f, first, second);
+    push(&mut f, &[I::Call(IMP_TEXT), I::LocalSet(answer)]);
+    if makes {
+        drop(&mut f, left, first, count);
+        drop(&mut f, right, second, count);
+    }
+    push(&mut f, &[I::LocalGet(answer), I::End]);
+    f
+}
+
+/// Frees the text of the object at the local `object` if that is a string.
+pub(super) fn free_text(f: &mut Function, object: u32) {
+    push(
+        f,
+        &[
+            I::LocalGet(object),
+            I::I32Load8U(mem0(0, 0)),
+            I::I32Const(i32::from(OBJ_STRING)),
+            I::I32Eq,
+            I::If(EMPTY),
+            I::I32Const(op::FREE),
+            I::LocalGet(object),
+            I::I64Load32U(mem0(AUX, 2)),
+            I::I64Const(0),
+            I::Call(IMP_TEXT),
+            I::Drop,
+            I::End,
+        ],
+    );
+}
+
+/// Returns when a function that was called gave up.
+fn emit_return_after_bailout(em: &mut FnEmitter<'_, '_>) {
+    em.f.instruction(&I::GlobalGet(GL_BAILOUT_CODE));
+    em.push_if(EMPTY);
+    push_ops(em, &[I::I64Const(0), I::Return]);
+    em.pop_end();
+}
+
+/// The number the host knows the literal `text` by.
+fn number_of(em: &mut FnEmitter<'_, '_>, text: &str) -> i64 {
+    let heap = em.ctx.heap.as_mut().expect("a module over the heap");
+    let known = heap.literals.iter().position(|known| known == text);
+    let at = known.unwrap_or_else(|| {
+        heap.literals.push(text.to_owned());
+        heap.literals.len() - 1
+    });
+    i64::try_from(at).expect("literals fit i64")
+}
+
+/// Sets `dst` to a new string, made by `op` of `operand`.
+fn emit_string(em: &mut FnEmitter<'_, '_>, dst: usize, op: i32, operand: &I<'_>) {
+    push_ops(em, &[I::I32Const(op)]);
+    em.f.instruction(operand);
+    push_ops(em, &[I::I64Const(0), I::Call(IMP_TEXT), I::Call(FN_STRING)]);
+    set_slot(em, dst);
+    emit_return_after_bailout(em);
+}
+
+pub(super) fn emit_literal(em: &mut FnEmitter<'_, '_>, dst: usize, text: &str) {
+    let literal = number_of(em, text);
+    emit_string(em, dst, op::LITERAL, &I::I64Const(literal));
+}
+
+pub(super) fn emit_show(em: &mut FnEmitter<'_, '_>, dst: usize, value: usize) {
+    let value = em.slot(value);
+    emit_string(em, dst, op::SHOW, &I::LocalGet(value));
+}
+
+/// `left ++ right`.
+pub(super) fn emit_join(em: &mut FnEmitter<'_, '_>, dst: usize, left: usize, right: usize) {
+    let (left, right) = (em.slot(left), em.slot(right));
+    push_ops(
+        em,
+        &[I::LocalGet(left), I::LocalGet(right), I::Call(FN_JOIN)],
+    );
+    set_slot(em, dst);
+    emit_return_after_bailout(em);
+}
+
+/// Leaves the answer of `op` for the string in the local `value`.
+fn emit_ask(em: &mut FnEmitter<'_, '_>, op: i32, value: u32, operand: i64) {
+    em.f.instruction(&I::LocalGet(value));
+    emit_expect_object(em, OBJ_STRING);
+    push_ops(
+        em,
+        &[
+            I::I32Const(op),
+            I::LocalGet(em.s_i32_1),
+            I::I64Load32U(mem0(AUX, 2)),
+            I::I64Const(operand),
+            I::Call(IMP_TEXT),
+        ],
+    );
+}
+
+/// Leaves whether the string in the local `value` is the literal `text`.
+pub(super) fn emit_is_literal(em: &mut FnEmitter<'_, '_>, value: u32, text: &str) {
+    let literal = number_of(em, text);
+    emit_ask(em, op::IS_LITERAL, value, literal);
+}
+
+pub(super) fn emit_length(em: &mut FnEmitter<'_, '_>, dst: usize, value: usize) {
+    let (value, kept) = (em.slot(value), em.s_i64_0);
+    push_ops(em, &[I::LocalGet(value), I::LocalSet(kept)]);
+    emit_ask(em, op::LENGTH, kept, 0);
+    emit_box_i32(em);
+    set_slot(em, dst);
+    em.drop_value(kept);
+}
+
+/// Leaves the order of the strings in the locals `left` and `right`.
+pub(in super::super) fn emit_order(em: &mut FnEmitter<'_, '_>, left: u32, right: u32) {
+    let order = em.s_i32_1;
+    push_ops(
+        em,
+        &[
+            I::LocalGet(left),
+            I::LocalGet(right),
+            I::Call(FN_ORDER),
+            I::LocalSet(order),
+        ],
+    );
+    emit_return_after_bailout(em);
+    em.f.instruction(&I::LocalGet(order));
+}
+
+/// Leaves whether both locals are immediates with `tag`.
+fn both_have_tag(em: &mut FnEmitter<'_, '_>, left: u32, right: u32, tag: u64) {
+    let tag = ((TAG_MASK >> TAG_SHIFT) | tag).cast_signed();
+    for value in [left, right] {
+        push_ops(
+            em,
+            &[
+                I::LocalGet(value),
+                I::I64Const(i64::from(TAG_SHIFT)),
+                I::I64ShrU,
+                I::I64Const(tag),
+                I::I64Eq,
+            ],
+        );
+    }
+    em.f.instruction(&I::I32And);
+}
+
+/// The answer of `compare`, for two strings or two `Int`s.
+pub(super) fn emit_ordering(em: &mut FnEmitter<'_, '_>, dst: usize, left: usize, right: usize) {
+    const {
+        assert!(TAG_ORDERING_LT.raw() + 1 == TAG_ORDERING_EQ.raw());
+        assert!(TAG_ORDERING_EQ.raw() + 1 == TAG_ORDERING_GT.raw());
+    }
+    let (left, right) = (em.slot(left), em.slot(right));
+    let numbers = [
+        I::LocalGet(left),
+        I::I32WrapI64,
+        I::LocalGet(right),
+        I::I32WrapI64,
+    ];
+    let equal = FlatVal::nominal(TAG_ORDERING_EQ.raw());
+    both_have_tag(em, left, right, TAG_INT);
+    em.push_if(BlockType::Result(ValType::I32));
+    push_ops(em, &numbers);
+    em.f.instruction(&I::I32GtS);
+    push_ops(em, &numbers);
+    push_ops(em, &[I::I32LtS, I::I32Sub]);
+    em.push_else();
+    emit_order(em, left, right);
+    em.pop_end();
+    push_ops(
+        em,
+        &[
+            I::I64ExtendI32S,
+            I::I64Const(equal.raw().cast_signed()),
+            I::I64Add,
+        ],
+    );
+    set_slot(em, dst);
+}
+
+/// Leaves what the comparison `op` gives for `s_i64_0` and `s_i64_1`, which are
+/// strings or, in an equality, constructors without fields; `None` when it is no
+/// comparison.
+pub(in super::super) fn emit_compare(em: &mut FnEmitter<'_, '_>, op: BinOp) -> Option<()> {
+    let test = match op {
+        BinOp::Eq | BinOp::Same => I::I32Eq,
+        BinOp::NotEq | BinOp::NotSame => I::I32Ne,
+        BinOp::Lt => I::I32LtS,
+        BinOp::Le => I::I32LeS,
+        BinOp::Gt => I::I32GtS,
+        BinOp::Ge => I::I32GeS,
+        _ => return None,
+    };
+    let (left, right) = (em.s_i64_0, em.s_i64_1);
+    let is_equality = matches!(test, I::I32Eq | I::I32Ne);
+    if is_equality {
+        both_have_tag(em, left, right, TAG_NOMINAL);
+        em.push_if(BlockType::Result(ValType::I32));
+        push_ops(em, &[I::LocalGet(left), I::LocalGet(right), I::I64Ne]);
+        em.push_else();
+    }
+    emit_order(em, left, right);
+    if is_equality {
+        em.pop_end();
+    }
+    push_ops(em, &[I::I32Const(0), test]);
+    emit_box_bool(em);
+    Some(())
+}

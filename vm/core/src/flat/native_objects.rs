@@ -21,11 +21,13 @@
 
 use std::ops::Range;
 
+use super::cold::ColdObject;
 use super::heap::{EXACT_FREE_MAX_WORDS, FlatHeap, LARGE_BUCKETS, UNBOUNDED_CLASS};
 #[cfg(debug_assertions)]
 use super::layout::word0_refcount;
 use super::layout::{
-    HEADER_WORDS, OBJ_FREE, pack_word1, word0_kind, word0_slot_count, word1_aux_id, word1_cap_words,
+    HEADER_WORDS, OBJ_FREE, OBJ_STRING, pack_word1, word0_kind, word0_slot_count, word1_aux_id,
+    word1_cap_words,
 };
 use super::val::FlatVal;
 use crate::heap::Error;
@@ -190,6 +192,7 @@ impl FlatHeap {
                 .all(|(&list, &free)| self.words[next + list] == u64::from(free))
         );
         self.forget_own_free();
+        self.abandon_texts();
     }
 
     fn forget_own_free(&mut self) {
@@ -207,6 +210,7 @@ impl FlatHeap {
         let start = self.words.len();
         let tail = self.words[at + state::TAIL] as usize / 8;
         self.take_log();
+        self.adopt_texts();
         if tail > start || !self.native.taken.is_empty() {
             self.words.extend_committed(tail);
             #[cfg(debug_assertions)]
@@ -274,8 +278,14 @@ impl FlatHeap {
         self.stats.allocations += 1;
         self.stats.live_objects += 1;
         self.stats.peak_live_objects = self.stats.peak_live_objects.max(self.stats.live_objects);
-        self.flat_stats.inline_objects_allocated += 1;
-        self.add_live_bytes(word1_cap_words(self.words[ptr + 1]) as usize * 8);
+        let outside = if word0_kind(w0) == OBJ_STRING {
+            self.flat_stats.string_allocations += 1;
+            (self.cold_get(word1_aux_id(self.words[ptr + 1]))).map_or(0, ColdObject::byte_size)
+        } else {
+            self.flat_stats.inline_objects_allocated += 1;
+            0
+        };
+        self.add_live_bytes(word1_cap_words(self.words[ptr + 1]) as usize * 8 + outside);
         true
     }
 
