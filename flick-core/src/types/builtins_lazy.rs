@@ -2,6 +2,9 @@
 //! default-JS lowering, skipping Flick fallback bodies of enabled `@native`
 //! overrides without re-checking the rest of the standard library.
 
+use std::cell::Cell;
+use std::ptr;
+
 use super::{ALLOWED, builtin_sources, builtins_of};
 use crate::diagnostics::{Diagnostic, codes};
 use crate::iface::{Interface, MAKER, SERVER};
@@ -124,6 +127,37 @@ pub(super) fn check_builtin_step(
     interface
 }
 
+/// What a module that comes after the first modules of `all` knows of them.
+struct Known {
+    all: &'static [Interface],
+    learned: usize,
+    builtins: Builtins,
+}
+
+impl Known {
+    /// Of the first `count` modules of `all`; `earlier` serves when it knows
+    /// no more than that.
+    fn of(all: &'static [Interface], count: usize, earlier: Option<Known>) -> Known {
+        let mut known = earlier
+            .filter(|k| ptr::eq(k.all, all) && k.learned <= count)
+            .unwrap_or_else(|| Known {
+                all,
+                learned: 0,
+                builtins: Builtins::default(),
+            });
+        for interface in &all[known.learned..count] {
+            known.builtins.add_borrowed(interface);
+        }
+        known.learned = count;
+        known
+    }
+}
+
+thread_local! {
+    /// Of the module checked last, for a later one.
+    static KNOWN: Cell<Option<Known>> = const { Cell::new(None) };
+}
+
 /// Checks a single pre-validated built-in module at `idx` in `builtin_sources()`
 /// against the interfaces before it and passes it with its typing and exported
 /// interface to `with`.
@@ -136,7 +170,7 @@ pub fn check_one_for_lowering<R>(
     let &(name, text) = sources.get(idx)?;
     let interfaces = builtins_of(stages_by_class);
     let before = &interfaces[..idx];
-    let known = Builtins::borrowing(before);
+    let known = Known::of(interfaces, idx, KNOWN.take());
     let mut out = None;
     let mut with = Some(with);
     let _ = check_builtin_step(
@@ -144,7 +178,7 @@ pub fn check_one_for_lowering<R>(
         text,
         sources,
         before,
-        &known,
+        &known.builtins,
         stages_by_class,
         false,
         false,
@@ -164,5 +198,6 @@ pub fn check_one_for_lowering<R>(
             }
         },
     );
+    KNOWN.set(Some(known));
     out
 }

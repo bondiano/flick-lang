@@ -13,16 +13,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::mem;
 
 use super::Phrase;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::build;
-use crate::build::LoweredBuiltin;
+use crate::build::{self, LoweredBuiltin};
 use crate::iface::{Decl, Interface, Namespace};
 use crate::ir::memory::{self, Name as MemoryName};
 use crate::ir::{Item, ItemKind, Module, Pat};
 use crate::opt::perceus::{self, LowerError};
 use crate::project::{Compilation, Compiled};
-use crate::types::NativeOverrideEnv;
-use reachability::reachable_builtins;
+use crate::types::{self, NativeOverrideEnv};
+use reachability::{CORE_SEED_BUILTINS, reachable_builtins};
 
 impl Phrase {
     /// The globals a declaration phrase gives the VM: its own values, but
@@ -43,11 +41,16 @@ pub struct LoweredProgram {
     pub root: Option<MemoryName>,
 }
 
-/// Checks the built-in interfaces and lowers the built-in modules every
-/// phrase reaches. Both are cached for the process, so a host that calls this
-/// before its first phrase spares that phrase the wait; no session changes.
-pub fn prepare_builtins() {
-    reachable_builtins(&[], &[], &[], &[]);
+/// Lowers module `step` of those every phrase reaches; false past the last.
+/// They are kept for the process and no session changes, so a host that takes
+/// the steps before its first phrase spares that phrase the wait, and may
+/// answer others in between. The modules come in their order: each is checked
+/// with what the ones before it taught.
+pub fn prepare_builtin(step: usize) -> bool {
+    let next = (types::builtin_sources().iter().enumerate())
+        .filter(|(_, (name, _))| CORE_SEED_BUILTINS.contains(name))
+        .nth(step);
+    next.is_some_and(|(idx, _)| build::builtin_module_at(idx, false).is_some())
 }
 
 /// Lowers `entries` (plus `Host.live` when present) from `compilation` to

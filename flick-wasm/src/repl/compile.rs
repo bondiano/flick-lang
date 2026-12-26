@@ -9,7 +9,7 @@ use flick_core::project::Compilation;
 use flick_core::repl::{
     Accepted, DocLink, FixPlan, HandlerStyle, LetBang, Session as CoreSession, TypePrintContext,
     collapse_repeated_notes, format_fix_diff, format_fix_report, lower_compilation,
-    prepare_builtins,
+    prepare_builtin,
 };
 use flick_core::source::SourceMap;
 use flick_core::types::{Elem, Row, Type, show_signature, show_type};
@@ -26,11 +26,11 @@ use super::js_emit::PreparedJs;
 
 #[wasm_bindgen]
 impl ReplSession {
-    /// Checks the built-in interfaces and lowers the built-in modules every
-    /// phrase reaches, so the first phrase answers as fast as later ones.
-    /// They are shared by every session, whose phrases stay as they were.
-    pub fn prepare() {
-        prepare_builtins();
+    /// Lowers built-in module `step` of those every phrase reaches, so the
+    /// first phrase answers as fast as later ones; false past the last. They
+    /// are shared by every session, whose phrases stay as they were.
+    pub fn prepare(step: usize) -> bool {
+        prepare_builtin(step)
     }
 }
 

@@ -87,6 +87,17 @@ const post = (event: VmWorkerEvent): void => {
 
 const yieldTurn = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
+/**
+ * Lowers the built-in modules every phrase reaches, one between two messages:
+ * the worker is ready before that, and a phrase that comes first lowers the rest.
+ */
+const prepareBuiltins = async (): Promise<void> => {
+  let step = 0;
+  do {
+    await yieldTurn();
+  } while (ReplSession.prepare(step++));
+};
+
 const isInterruptFlagSet = (): boolean => {
   if (interruptRequested) return true;
   return interruptView !== undefined && Atomics.load(interruptView, 0) !== 0;
@@ -113,8 +124,7 @@ const ensureInit = async (
   if (compiler === undefined) {
     compiler = new ReplSession();
     if (packages !== undefined) compiler.select_packages([...packages]);
-    // Before "Ready", so the first phrase does not check and lower the standard library.
-    ReplSession.prepare();
+    void prepareBuiltins();
   }
   if (vm === undefined) {
     const cfgJson = config === undefined ? undefined : JSON.stringify(config);

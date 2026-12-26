@@ -13,15 +13,28 @@ use crate::types;
 
 use super::edges::push_template_edges;
 
-const CORE_SEED_BUILTINS: &[&str] = &[
+/// The modules every phrase reaches: those the lowering itself names and
+/// those they reach. The browser build has no `String.Normalize`.
+pub(super) const CORE_SEED_BUILTINS: &[&str] = &[
     "Prelude",
     "Instances",
     "Flick.Defect",
     "Option",
     "Result",
     "List.Core",
+    "List.Search",
+    "List.Slice",
+    "List.Transform",
     "NonEmpty",
+    "NonEmpty.Support",
+    "Numeric",
+    "Proven",
+    "Std.Base",
     "String",
+    "String.Case",
+    "String.CaseData",
+    "String.Normalize",
+    "String.NormalizeData",
     "String.Text",
     "Record",
     "Int",

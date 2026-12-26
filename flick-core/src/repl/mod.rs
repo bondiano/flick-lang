@@ -84,7 +84,7 @@ use let_bang::has_top_let_bang;
 pub use links::{DocLink, DocLinkKind};
 pub use memory_lower::{
     LoweredProgram, lower_compilation, lower_compilation_against_externals,
-    lower_compilation_for_vm_run, prepare_builtins,
+    lower_compilation_for_vm_run, prepare_builtin,
 };
 use phrase_log::classify_declaration_kind;
 pub use phrase_log::{LetBangSnapshot, LoggedPhrase, LostBinding, SessionPhraseKind};

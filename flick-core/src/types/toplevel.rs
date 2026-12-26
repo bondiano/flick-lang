@@ -175,8 +175,11 @@ impl<'a> Checker<'a> {
         self.settle_widened();
         self.settle_ownership();
         self.check_instances(&declared);
-        self.check_proofs(&decls);
-        self.check_laws(&decls);
+        // lowering reads neither: `ir::builtin_laws` checks them when a proof asks
+        if !skip_native {
+            self.check_proofs(&decls);
+            self.check_laws(&decls);
+        }
         self.check_contracts(&decls);
         self.solve_rows();
         self.settle_widened();
