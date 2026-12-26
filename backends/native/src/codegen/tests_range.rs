@@ -89,9 +89,7 @@ fn bounded_int_loop_exhausts_all_65521_seeds_edges_and_long_runs_native_and_wasm
     fs::create_dir_all(&tmp).expect("mkdir");
 
     // Rename exported symbol in plain_mod to `score_plain` so one driver tests both side-by-side.
-    let plain_ir = plain_mod
-        .llvm_ir
-        .replace("@score(", "@score_plain(");
+    let plain_ir = plain_mod.llvm_ir.replace("@score(", "@score_plain(");
     let ll_opt = tmp.join("opt.ll");
     let ll_plain = tmp.join("plain.ll");
     let bc_opt = tmp.join("opt.bc");

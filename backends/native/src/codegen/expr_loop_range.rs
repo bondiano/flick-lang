@@ -18,9 +18,10 @@ use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SpecPat, SpecStm
 pub(super) fn expr_has_loop_exit(expr: &SpecExpr) -> bool {
     match &expr.kind {
         SpecExprKind::LoopExit { .. } => true,
-        SpecExprKind::Binary(_, l, r) | SpecExprKind::App { func: l, arg: r, .. } => {
-            expr_has_loop_exit(l) || expr_has_loop_exit(r)
-        }
+        SpecExprKind::Binary(_, l, r)
+        | SpecExprKind::App {
+            func: l, arg: r, ..
+        } => expr_has_loop_exit(l) || expr_has_loop_exit(r),
         SpecExprKind::Box { expr: e, .. }
         | SpecExprKind::Unbox { expr: e, .. }
         | SpecExprKind::Lift(e, _)
@@ -42,8 +43,7 @@ pub(super) fn expr_has_loop_exit(expr: &SpecExpr) -> bool {
         SpecExprKind::Match(scrut, arms) => {
             expr_has_loop_exit(scrut)
                 || arms.iter().any(|a| {
-                    a.guard.as_ref().is_some_and(expr_has_loop_exit)
-                        || expr_has_loop_exit(&a.body)
+                    a.guard.as_ref().is_some_and(expr_has_loop_exit) || expr_has_loop_exit(&a.body)
                 })
         }
         SpecExprKind::Loop { condition, body } => {
