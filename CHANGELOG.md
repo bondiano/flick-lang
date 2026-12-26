@@ -6,6 +6,10 @@ break programs.
 
 ## Unreleased
 
+- The user cache no longer grows with every build: it keeps the last 256
+  answers of each of the last 8 backends, and all output directories share
+  256 lock files. Each run removes up to 1000 files of a cache that is
+  already large.
 - Native code of the VM calls the right function in a loop whose body picks
   one of several, as in `let apply = if doubles then (* 2) else other`. It
   could call the first of them on every turn. 0.5.0 has this error too.
