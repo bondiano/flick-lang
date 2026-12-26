@@ -228,10 +228,18 @@ fn managed_adt_closure_and_utf16_strings_execute_end_to_end() {
     fs::write(&ll, &emitted.llvm_ir).expect("write ll");
     fs::write(
         &driver,
-        "#include <stdint.h>\n\
+        "#include <stdio.h>\n\
+         #include <stdint.h>\n\
+         #include \"flick_native.h\"\n\
          extern int32_t check_managed(int32_t);\n\
          int main(void) {\n\
-           return check_managed(30) == 44 ? 0 : 1;\n\
+           flick_alloc_stats_reset();\n\
+           int32_t r = check_managed(30);\n\
+           flick_alloc_stats_t st = flick_alloc_stats();\n\
+           if (r != 44) { fprintf(stderr, \"expected 44, got %d\\n\", r); return 1; }\n\
+           if (st.allocations != 1) { fprintf(stderr, \"expected 1 dynamic concat alloc, got %llu\\n\", (unsigned long long)st.allocations); return 2; }\n\
+           if (st.live_allocations != 0) { fprintf(stderr, \"leaked %llu allocs\\n\", (unsigned long long)st.live_allocations); return 3; }\n\
+           return 0;\n\
          }\n",
     )
     .expect("write driver");

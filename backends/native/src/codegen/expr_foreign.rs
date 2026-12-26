@@ -1,22 +1,30 @@
-//! Application (`App`), inline `Perform`, closure invocation, and checked
-//! built-in foreign binding lowering.
+//! Application (`App`), non-escaping closure SROA calls, inline `Perform`,
+//! escaping closure invocation, and checked built-in foreign binding lowering.
+
+use std::collections::BTreeSet;
 
 use flick_backend_support::specialize::{SpecExpr, SpecExprKind};
 use flick_ir::Span;
 
 use super::CodegenError;
-use super::closure::lower_closure_call;
+use super::closure::{emit_partial_application, lower_closure_call, lower_direct_lambda};
 use super::expr::{FnLower, format_call_args};
 use super::numeric::{LlvmVal, emit_shift, emit_unsafe_div_rem};
+use super::ownership::{collect_used_locals, emit_release_val};
 use super::runtime_calls::TAG_ADT;
-use super::types::{LlvmType, llvm_type_of_rep};
+use super::types::{LlvmType, llvm_type_of_rep_unboxed};
+use super::unboxed::emit_construct_unboxed;
 
 impl FnLower<'_> {
     #[expect(
         clippy::too_many_lines,
-        reason = "dispatches saturated direct, constructor, inline perform, foreign, and closure calls"
+        reason = "dispatches direct, SROA closure, immediately-invoked lambda, constructor, inline perform, foreign, and closure calls"
     )]
-    pub(super) fn lower_app(&mut self, expr: &SpecExpr) -> Result<LlvmVal, CodegenError> {
+    pub(super) fn lower_app(
+        &mut self,
+        expr: &SpecExpr,
+        live_after: &BTreeSet<String>,
+    ) -> Result<LlvmVal, CodegenError> {
         let mut args = Vec::new();
         let mut arg_first_flags = Vec::new();
         let mut head = expr;
@@ -36,10 +44,14 @@ impl FnLower<'_> {
 
         match &head.kind {
             SpecExprKind::CallDirect { target, dicts } if dicts.is_empty() => {
-                let sig = self.sigs.get(target).ok_or_else(|| {
-                    CodegenError::at(expr.span, format!("unknown function `{target}`"))
-                })?;
-                if args.len() != sig.params.len() {
+                let sig = self
+                    .sigs
+                    .get(target)
+                    .ok_or_else(|| {
+                        CodegenError::at(expr.span, format!("unknown function `{target}`"))
+                    })?
+                    .clone();
+                if args.len() > sig.params.len() {
                     return Err(CodegenError::at(
                         expr.span,
                         format!(
@@ -49,7 +61,10 @@ impl FnLower<'_> {
                         ),
                     ));
                 }
-                let evaled = self.eval_args(&args, &sig.params)?;
+                let evaled = self.eval_args(&args, &sig.params[..args.len()], live_after)?;
+                if args.len() < sig.params.len() {
+                    return Ok(emit_partial_application(self, &sig, &evaled));
+                }
                 let args_str = format_call_args(&evaled);
                 let res = self.fw.fresh_reg("call");
                 self.fw.emit(&format!(
@@ -58,6 +73,83 @@ impl FnLower<'_> {
                     sig.llvm_name
                 ));
                 Ok(LlvmVal::new(sig.ret, res))
+            }
+            // Non-escaping scalar-replaced local closure (`#2534`): direct register call!
+            SpecExprKind::Local(name)
+                if self
+                    .direct_closures
+                    .get(name)
+                    .is_some_and(|dc| dc.param_tys.len() == args.len()) =>
+            {
+                let dc = self.direct_closures[name].clone();
+                let mut arg_live = vec![BTreeSet::new(); args.len()];
+                let mut acc = live_after.clone();
+                for (cap_name, _) in &dc.captures {
+                    acc.insert(cap_name.clone());
+                }
+                for i in (0..args.len()).rev() {
+                    arg_live[i].clone_from(&acc);
+                    collect_used_locals(args[i], &self.direct_closures, &mut acc);
+                }
+                let mut evaled_args = Vec::with_capacity(args.len());
+                for ((a, &pty), lv) in args.iter().zip(&dc.param_tys).zip(&arg_live) {
+                    let v = self.lower_expr_live(a, lv)?;
+                    evaled_args.push(self.coerce(v, pty));
+                }
+                let mut call_vals = Vec::with_capacity(dc.captures.len() + evaled_args.len());
+                for (idx, (cap_name, cap_ty)) in dc.captures.iter().enumerate() {
+                    let mut cap_live = live_after.clone();
+                    for (later, _) in &dc.captures[idx + 1..] {
+                        cap_live.insert(later.clone());
+                    }
+                    let cv = self.use_local_owned(cap_name, &cap_live, expr.span)?;
+                    call_vals.push(self.coerce(cv, *cap_ty));
+                }
+                call_vals.extend(evaled_args);
+                let args_str = format_call_args(&call_vals);
+                let res = self.fw.fresh_reg("sroa");
+                self.fw.emit(&format!(
+                    "{res} = call {} @{}({args_str})",
+                    dc.ret_ty.ir_name(),
+                    dc.llvm_name
+                ));
+                Ok(LlvmVal::new(dc.ret_ty, res))
+            }
+            // Immediately invoked lambda `(\x -> body)(arg)`: zero heap allocation!
+            SpecExprKind::Lambda { params, body } if params.len() == args.len() => {
+                let dc = lower_direct_lambda(self, params, body, head)?;
+                let mut arg_live = vec![BTreeSet::new(); args.len()];
+                let mut acc = live_after.clone();
+                for (cap_name, _) in &dc.captures {
+                    acc.insert(cap_name.clone());
+                }
+                for i in (0..args.len()).rev() {
+                    arg_live[i].clone_from(&acc);
+                    collect_used_locals(args[i], &self.direct_closures, &mut acc);
+                }
+                let mut evaled_args = Vec::with_capacity(args.len());
+                for ((a, &pty), lv) in args.iter().zip(&dc.param_tys).zip(&arg_live) {
+                    let v = self.lower_expr_live(a, lv)?;
+                    evaled_args.push(self.coerce(v, pty));
+                }
+                let mut call_vals = Vec::with_capacity(dc.captures.len() + evaled_args.len());
+                for (idx, (cap_name, cap_ty)) in dc.captures.iter().enumerate() {
+                    let mut cap_live = live_after.clone();
+                    for (later, _) in &dc.captures[idx + 1..] {
+                        cap_live.insert(later.clone());
+                    }
+                    let cv = self.use_local_owned(cap_name, &cap_live, expr.span)?;
+                    call_vals.push(self.coerce(cv, *cap_ty));
+                }
+                call_vals.extend(evaled_args);
+                let args_str = format_call_args(&call_vals);
+                let res = self.fw.fresh_reg("immcl");
+                self.fw.emit(&format!(
+                    "{res} = call {} @{}({args_str})",
+                    dc.ret_ty.ir_name(),
+                    dc.llvm_name
+                ));
+                Ok(LlvmVal::new(dc.ret_ty, res))
             }
             SpecExprKind::Construct { ctor, .. } => {
                 let info = self
@@ -70,14 +162,47 @@ impl FnLower<'_> {
                             format!("unknown constructor `{}.{}`", ctor.module, ctor.name),
                         )
                     })?;
+                let field_tys =
+                    self.catalog
+                        .resolve_ctor_fields(self.program, ctor, expr.ty.as_ref());
+                let use_tys = if field_tys.len() == args.len() {
+                    field_tys
+                } else {
+                    info.field_types.clone()
+                };
+                let mut arg_live = vec![BTreeSet::new(); args.len()];
+                let mut acc = live_after.clone();
+                for i in (0..args.len()).rev() {
+                    arg_live[i].clone_from(&acc);
+                    collect_used_locals(args[i], &self.direct_closures, &mut acc);
+                }
                 let mut vals = Vec::with_capacity(args.len());
-                for (arg, fty) in args.iter().zip(&info.field_types) {
-                    let v = self.lower_expr(arg)?;
+                for ((arg, fty), lv) in args.iter().zip(&use_tys).zip(&arg_live) {
+                    let v = self.lower_expr_live(arg, lv)?;
                     vals.push(self.coerce(v, *fty));
                 }
-                Ok(self
-                    .rt
-                    .emit_heap_aggregate(self.mw, &mut self.fw, TAG_ADT, info.tag, &vals))
+                let adt_ty = self
+                    .catalog
+                    .resolve_ctor_type(self.program, ctor, expr.ty.as_ref());
+                if let LlvmType::Agg(agg_id) = adt_ty {
+                    return Ok(emit_construct_unboxed(
+                        self.catalog,
+                        &mut self.fw,
+                        agg_id,
+                        info.tag,
+                        &vals,
+                    ));
+                }
+                let reuse_tok = self.pending_reuse.take();
+                Ok(self.rt.emit_heap_aggregate_with_reuse(
+                    self.mw,
+                    &mut self.fw,
+                    self.catalog,
+                    reuse_tok.as_ref(),
+                    TAG_ADT,
+                    &info.tag.to_string(),
+                    &vals,
+                ))
             }
             SpecExprKind::Perform { effect, op, .. } => {
                 let key = (effect.clone(), op.clone());
@@ -93,52 +218,124 @@ impl FnLower<'_> {
                         format!("inline effect `{effect}.{op}` expects 1 argument"),
                     ));
                 }
-                // Evaluate the operation argument strictly once before substituting into arm body.
-                let arg_val = self.lower_expr(args[0])?;
-                let saved = self.locals.clone();
+                let mut body_live = live_after.clone();
+                collect_used_locals(&inline_arm.body, &self.direct_closures, &mut body_live);
+                let arg_val = self.lower_expr_live(args[0], &body_live)?;
+                let saved_locals = self.locals.clone();
                 self.bind_irrefutable_pat(
                     &inline_arm.param_pat,
                     arg_val,
                     args[0].ty.as_ref(),
+                    &body_live,
                     expr.span,
                 )?;
-                let out = self.lower_expr(&inline_arm.body)?;
-                self.locals = saved;
+                let out = self.lower_expr_live(&inline_arm.body, live_after)?;
+                self.locals = saved_locals;
                 Ok(out)
             }
             SpecExprKind::CallForeign { module, name, .. } => {
-                self.lower_foreign_call(module, name, &args, expr.span)
+                self.lower_foreign_call(module, name, &args, expr.span, live_after)
             }
             _ => {
                 let mut evaled_args = Vec::with_capacity(args.len());
-                let cl_val = if arg_first_flags.first().copied().unwrap_or(false) {
-                    for a in &args {
-                        evaled_args.push(self.lower_expr(a)?);
+                let (cl_val, rel_cl) = if arg_first_flags.first().copied().unwrap_or(false) {
+                    let mut arg_live = vec![BTreeSet::new(); args.len()];
+                    let mut acc = live_after.clone();
+                    collect_used_locals(head, &self.direct_closures, &mut acc);
+                    for i in (0..args.len()).rev() {
+                        arg_live[i].clone_from(&acc);
+                        collect_used_locals(args[i], &self.direct_closures, &mut acc);
                     }
-                    self.lower_expr(head)?
+                    for (a, lv) in args.iter().zip(&arg_live) {
+                        evaled_args.push(self.lower_expr_live(a, lv)?);
+                    }
+                    self.borrow_expr(head, live_after)?
                 } else {
-                    let c = self.lower_expr(head)?;
+                    let mut head_live = live_after.clone();
                     for a in &args {
-                        evaled_args.push(self.lower_expr(a)?);
+                        collect_used_locals(a, &self.direct_closures, &mut head_live);
                     }
-                    c
+                    let borrowed = self.borrow_expr(head, &head_live)?;
+                    let mut arg_live = vec![BTreeSet::new(); args.len()];
+                    let mut acc = live_after.clone();
+                    for i in (0..args.len()).rev() {
+                        arg_live[i].clone_from(&acc);
+                        collect_used_locals(args[i], &self.direct_closures, &mut acc);
+                    }
+                    for (a, lv) in args.iter().zip(&arg_live) {
+                        evaled_args.push(self.lower_expr_live(a, lv)?);
+                    }
+                    borrowed
                 };
-                let ret_ty = llvm_type_of_rep(self.program, &expr.rep, expr.ty.as_ref());
-                Ok(lower_closure_call(self, &cl_val, &evaled_args, ret_ty))
+                let ret_ty = llvm_type_of_rep_unboxed(
+                    self.program,
+                    self.catalog,
+                    &expr.rep,
+                    expr.ty.as_ref(),
+                );
+                let out = lower_closure_call(self, &cl_val, &evaled_args, ret_ty);
+                if rel_cl {
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &cl_val);
+                }
+                Ok(out)
             }
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "dispatches built-in foreign intrinsics with borrow-aware lowering"
+    )]
     fn lower_foreign_call(
         &mut self,
         module: &str,
         name: &str,
         args: &[&SpecExpr],
         span: Span,
+        live_after: &BTreeSet<String>,
     ) -> Result<LlvmVal, CodegenError> {
+        // Strictly borrowing string/host foreigns avoid retain+release pairs on live locals.
+        match (module, name) {
+            ("String", "length") if args.len() == 1 => {
+                let (s_val, rel_s) = self.borrow_expr(args[0], live_after)?;
+                let out = self.rt.emit_utf16_len(self.mw, &mut self.fw, &s_val);
+                if rel_s {
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &s_val);
+                }
+                return Ok(out);
+            }
+            ("Host", "raw_stdout_line") | ("Console" | "IO", "println" | "print_line")
+                if args.len() == 1 =>
+            {
+                if !self.rt.profile.supports_posix_host {
+                    return Err(CodegenError::at(
+                        span,
+                        format!(
+                            "POSIX host I/O `{module}.{name}` is not supported on freestanding `{}`",
+                            self.rt.profile.triple
+                        ),
+                    ));
+                }
+                let (s_val, rel_s) = self.borrow_expr(args[0], live_after)?;
+                self.rt
+                    .emit_posix_println_utf16(self.mw, &mut self.fw, &s_val);
+                if rel_s {
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &s_val);
+                }
+                return Ok(LlvmVal::unit());
+            }
+            _ => {}
+        }
+
+        let mut arg_live = vec![BTreeSet::new(); args.len()];
+        let mut acc = live_after.clone();
+        for i in (0..args.len()).rev() {
+            arg_live[i].clone_from(&acc);
+            collect_used_locals(args[i], &self.direct_closures, &mut acc);
+        }
         let mut evaled = Vec::with_capacity(args.len());
-        for a in args {
-            evaled.push(self.lower_expr(a)?);
+        for (a, lv) in args.iter().zip(&arg_live) {
+            evaled.push(self.lower_expr_live(a, lv)?);
         }
         match (module, name) {
             ("Int" | "Int32", "shift_left") if evaled.len() == 2 => Ok(emit_shift(
@@ -186,9 +383,6 @@ impl FnLower<'_> {
                     &evaled[1].repr,
                 ))
             }
-            ("String", "length") if evaled.len() == 1 => {
-                Ok(self.rt.emit_utf16_len(self.mw, &mut self.fw, &evaled[0]))
-            }
             ("Int" | "Int32", "to_string") if evaled.len() == 1 => {
                 self.rt.require_utf16(self.mw);
                 let ext = self.fw.fresh_reg("sext");
@@ -205,22 +399,6 @@ impl FnLower<'_> {
                 self.fw
                     .emit(&format!("{out} = sitofp i32 {} to double", evaled[0].repr));
                 Ok(LlvmVal::new(LlvmType::F64, out))
-            }
-            ("Host", "raw_stdout_line") | ("Console" | "IO", "println" | "print_line")
-                if evaled.len() == 1 =>
-            {
-                if !self.rt.profile.supports_posix_host {
-                    return Err(CodegenError::at(
-                        span,
-                        format!(
-                            "POSIX host I/O `{module}.{name}` is not supported on freestanding `{}`",
-                            self.rt.profile.triple
-                        ),
-                    ));
-                }
-                self.rt
-                    .emit_posix_println_utf16(self.mw, &mut self.fw, &evaled[0]);
-                Ok(LlvmVal::unit())
             }
             _ => Err(CodegenError::at(
                 span,

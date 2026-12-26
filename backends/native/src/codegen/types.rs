@@ -1,11 +1,19 @@
 //! Mapping between Flick checked IR types (`TypeRef` / `Num` / `ValueRep`) and
-//! unboxed LLVM SSA types.
+//! unboxed LLVM SSA types (`I1..F64`, `Ptr`, and `%flick_agg_<id>`).
+
+use std::borrow::Cow;
 
 use flick_backend_support::specialize::ValueRep;
 use flick_ir::{IrType, Lang, Num, NumKind, Program, TypeRef};
 
+use super::unboxed::UnboxedCatalog;
+
+/// Interned identifier for an unboxed `%flick_agg_<id>` LLVM aggregate struct type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AggId(pub u32);
+
 /// Concrete LLVM SSA value type used inside lowered functions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LlvmType {
     I1,
     I8,
@@ -15,21 +23,23 @@ pub enum LlvmType {
     F32,
     F64,
     Ptr,
+    Agg(AggId),
 }
 
 impl LlvmType {
     /// Textual LLVM IR type name.
     #[must_use]
-    pub const fn ir_name(self) -> &'static str {
+    pub fn ir_name(self) -> Cow<'static, str> {
         match self {
-            Self::I1 => "i1",
-            Self::I8 => "i8",
-            Self::I16 => "i16",
-            Self::I32 => "i32",
-            Self::I64 => "i64",
-            Self::F32 => "float",
-            Self::F64 => "double",
-            Self::Ptr => "ptr",
+            Self::I1 => Cow::Borrowed("i1"),
+            Self::I8 => Cow::Borrowed("i8"),
+            Self::I16 => Cow::Borrowed("i16"),
+            Self::I32 => Cow::Borrowed("i32"),
+            Self::I64 => Cow::Borrowed("i64"),
+            Self::F32 => Cow::Borrowed("float"),
+            Self::F64 => Cow::Borrowed("double"),
+            Self::Ptr => Cow::Borrowed("ptr"),
+            Self::Agg(AggId(id)) => Cow::Owned(format!("%flick_agg_{id}")),
         }
     }
 
@@ -41,17 +51,18 @@ impl LlvmType {
             Self::I8 | Self::I16 | Self::I32 | Self::I64 => "0",
             Self::F32 | Self::F64 => "0.0",
             Self::Ptr => "null",
+            Self::Agg(_) => "zeroinitializer",
         }
     }
 
-    /// Byte size of this value when stored in a heap aggregate slot.
+    /// Byte size of this value when stored in a heap aggregate slot (for non-`Agg` types).
     #[must_use]
     pub const fn slot_bytes(self, pointer_bits: u8) -> u32 {
         match self {
             Self::I1 | Self::I8 => 1,
             Self::I16 => 2,
             Self::I32 | Self::F32 => 4,
-            Self::I64 | Self::F64 => 8,
+            Self::I64 | Self::F64 | Self::Agg(_) => 8,
             Self::Ptr => {
                 if pointer_bits == 32 {
                     4
@@ -62,13 +73,37 @@ impl LlvmType {
         }
     }
 
+    /// Whether this value is a primitive scalar (integer, boolean, or float).
+    #[must_use]
+    pub const fn is_scalar(self) -> bool {
+        matches!(
+            self,
+            Self::I1 | Self::I8 | Self::I16 | Self::I32 | Self::I64 | Self::F32 | Self::F64
+        )
+    }
+
     /// Whether this value is a heap-managed opaque pointer.
     #[must_use]
     pub const fn is_ptr(self) -> bool {
         matches!(self, Self::Ptr)
     }
 
-    /// Bit width for integer types (`None` for floats and pointers).
+    /// Whether this value is an unboxed value aggregate `%flick_agg_<id>`.
+    #[must_use]
+    pub const fn is_agg(self) -> bool {
+        matches!(self, Self::Agg(_))
+    }
+
+    /// Returns the aggregate ID if `self` is `LlvmType::Agg`.
+    #[must_use]
+    pub const fn agg_id(self) -> Option<AggId> {
+        match self {
+            Self::Agg(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// Bit width for integer types (`None` for floats, pointers, and aggregates).
     #[must_use]
     pub const fn int_bits(self) -> Option<u32> {
         match self {
@@ -77,7 +112,7 @@ impl LlvmType {
             Self::I16 => Some(16),
             Self::I32 => Some(32),
             Self::I64 => Some(64),
-            Self::F32 | Self::F64 | Self::Ptr => None,
+            Self::F32 | Self::F64 | Self::Ptr | Self::Agg(_) => None,
         }
     }
 }
@@ -106,7 +141,34 @@ pub fn llvm_type_of_num(num: Num) -> Option<LlvmType> {
     }
 }
 
-/// Determines the concrete LLVM SSA type for a monomorphic Flick [`TypeRef`].
+/// Determines the concrete LLVM SSA type for a monomorphic Flick [`TypeRef`],
+/// unboxing eligible small aggregates via `catalog`.
+pub fn llvm_type_of_ref_unboxed(
+    program: &Program,
+    catalog: &mut UnboxedCatalog,
+    ty: &TypeRef,
+) -> LlvmType {
+    catalog.resolve_type(program, ty)
+}
+
+/// Determines the LLVM SSA type for a specialized [`ValueRep`], unboxing small
+/// monomorphic aggregates while preserving `Ptr` for polymorphic/boxed fallback.
+pub fn llvm_type_of_rep_unboxed(
+    program: &Program,
+    catalog: &mut UnboxedCatalog,
+    rep: &ValueRep,
+    fallback_ty: Option<&TypeRef>,
+) -> LlvmType {
+    match rep {
+        ValueRep::Unboxed(ty) => catalog.resolve_type(program, ty),
+        ValueRep::Boxed => {
+            fallback_ty.map_or(LlvmType::Ptr, |ty| catalog.resolve_type(program, ty))
+        }
+    }
+}
+
+/// Determines the scalar/pointer LLVM SSA type for a monomorphic Flick [`TypeRef`]
+/// without unboxing multi-field aggregates (used for boxed fallback layouts).
 #[must_use]
 pub fn llvm_type_of_ref(program: &Program, ty: &TypeRef) -> LlvmType {
     match &**ty {
@@ -138,7 +200,7 @@ pub fn llvm_type_of_ref(program: &Program, ty: &TypeRef) -> LlvmType {
     }
 }
 
-/// Determines the LLVM SSA type for a specialized [`ValueRep`].
+/// Determines the scalar/pointer LLVM SSA type for a specialized [`ValueRep`].
 #[must_use]
 pub fn llvm_type_of_rep(
     program: &Program,

@@ -1,23 +1,22 @@
-//! Shared LLVM IR expression, statement, and tail-call lowering used
-//! identically by both `native/linux-x86_64` and freestanding `native/wasm32`.
+//! Shared LLVM IR expression, statement, Perceus ownership, and tail-call lowering
+//! used identically by both `native/linux-x86_64` and freestanding `native/wasm32`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use flick_backend_support::specialize::{
-    SpecExpr, SpecExprKind, SpecStmt, SpecializedProgram, SymbolId,
-};
-use flick_ir::{BinOp, IrType, Lang, Lit, Program, StorageOp};
+use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SpecializedProgram, SymbolId};
+use flick_ir::{Program, Span, StorageOp};
 
 use super::CodegenError;
-use super::closure::lower_lambda;
-use super::expr_ctrl::expr_kind_name;
+use super::escape::DirectClosure;
 use super::ir_writer::{FuncWriter, ModuleWriter};
-use super::numeric::{LlvmVal, emit_binary_scalar, emit_neg, emit_not, emit_scalar_lit};
-use super::pattern::{InlineOpArm, TypeRegistry, aggregate_field_types};
+use super::numeric::LlvmVal;
+use super::ownership::{collect_used_locals, emit_release_val, emit_retain_val};
+use super::pattern::{InlineOpArm, TypeRegistry};
 use super::runtime_calls::RuntimeEmitter;
 use super::tail_trampoline::{FnSig, TailMode, TailPlan, extract_direct_call};
-use super::types::{LlvmType, lang_of, llvm_type_of_rep, num_of_type};
+use super::types::LlvmType;
+use super::unboxed::{UnboxedCatalog, emit_box_value, emit_unbox_value};
 
 /// Tail-call dispatch context for the function currently being lowered.
 pub enum TailContext {
@@ -44,6 +43,7 @@ pub(super) struct LoopTarget {
     pub exit_lbl: String,
     pub res_slot: String,
     pub res_ty: LlvmType,
+    pub var_scope_depth: usize,
 }
 
 /// Per-function lowering environment shared across expression helper modules.
@@ -53,11 +53,23 @@ pub struct FnLower<'a> {
     pub sigs: &'a BTreeMap<SymbolId, FnSig>,
     pub tail_plan: &'a TailPlan,
     pub registry: &'a TypeRegistry,
+    pub catalog: &'a mut UnboxedCatalog,
     pub mw: &'a mut ModuleWriter,
     pub rt: &'a mut RuntimeEmitter,
     pub fw: FuncWriter,
     pub locals: BTreeMap<String, LlvmVal>,
+    /// Currently live locals holding owned heap references (`Ptr` or `Agg` with `has_ptr`).
+    pub owned: BTreeMap<String, LlvmVal>,
+    /// Scalar-replaced (non-escaping) local closures in scope.
+    pub direct_closures: BTreeMap<String, DirectClosure>,
+    /// Mutable `var` stack slots: `name -> (alloca_ptr, LlvmType)`.
     pub vars: BTreeMap<String, (String, LlvmType)>,
+    /// Lexical stack of `var` names declared per active block for deterministic LIFO drop.
+    pub var_scopes: Vec<Vec<String>>,
+    /// Outer-loop owned local sets (protected from moves/trims inside loop iterations).
+    pub loop_outer_owned: Vec<BTreeSet<String>>,
+    /// Guaranteed-consumed Perceus `DropReuse` token inside a matched heap-ADT arm.
+    pub pending_reuse: Option<LlvmVal>,
     pub tail_ctx: TailContext,
     pub(super) loops: BTreeMap<String, LoopTarget>,
     pub(super) inline_handlers: BTreeMap<(String, String), InlineOpArm>,
@@ -74,6 +86,7 @@ impl<'a> FnLower<'a> {
         sigs: &'a BTreeMap<SymbolId, FnSig>,
         tail_plan: &'a TailPlan,
         registry: &'a TypeRegistry,
+        catalog: &'a mut UnboxedCatalog,
         mw: &'a mut ModuleWriter,
         rt: &'a mut RuntimeEmitter,
         tail_ctx: TailContext,
@@ -84,70 +97,204 @@ impl<'a> FnLower<'a> {
             sigs,
             tail_plan,
             registry,
+            catalog,
             mw,
             rt,
             fw: FuncWriter::new(),
             locals: BTreeMap::new(),
+            owned: BTreeMap::new(),
+            direct_closures: BTreeMap::new(),
             vars: BTreeMap::new(),
+            var_scopes: Vec::new(),
+            loop_outer_owned: Vec::new(),
+            pending_reuse: None,
             tail_ctx,
             loops: BTreeMap::new(),
             inline_handlers: BTreeMap::new(),
         }
     }
 
-    /// Lowers a function body in tail position and emits its `ret` (or tail branch).
+    /// Registers an incoming owned function parameter.
+    pub fn bind_param(&mut self, name: String, val: LlvmVal) {
+        if self.catalog.is_managed(val.ty) {
+            self.owned.insert(name.clone(), val.clone());
+        }
+        self.locals.insert(name, val);
+    }
+
+    /// Whether `name` was declared outside an enclosing loop and must remain intact
+    /// across loop iterations.
+    #[must_use]
+    pub fn is_protected_outer(&self, name: &str) -> bool {
+        self.loop_outer_owned.iter().any(|set| set.contains(name))
+    }
+
+    /// Produces an owned [`LlvmVal`] for local `name`, moving it with zero RC ops
+    /// when this is its proven last use or emitting `flick_rc_retain` otherwise.
+    pub fn use_local_owned(
+        &mut self,
+        name: &str,
+        live_after: &BTreeSet<String>,
+        span: Span,
+    ) -> Result<LlvmVal, CodegenError> {
+        let val = self
+            .locals
+            .get(name)
+            .cloned()
+            .ok_or_else(|| CodegenError::at(span, format!("unresolved local `{name}`")))?;
+        if self.catalog.is_managed(val.ty) {
+            if self.owned.contains_key(name)
+                && !live_after.contains(name)
+                && !self.is_protected_outer(name)
+            {
+                self.owned.remove(name);
+            } else {
+                emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &val);
+            }
+        }
+        Ok(val)
+    }
+
+    /// Releases every owned local not in `keep` and not protected by an enclosing loop.
+    pub fn trim_owned(&mut self, keep: &BTreeSet<String>) {
+        let dead: Vec<(String, LlvmVal)> = self
+            .owned
+            .iter()
+            .filter(|(k, _)| !keep.contains(k.as_str()) && !self.is_protected_outer(k))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        for (name, val) in dead {
+            self.owned.remove(&name);
+            emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &val);
+        }
+    }
+
+    /// Releases all remaining owned locals and all active mutable `var` slots before a
+    /// function return or tail call.
+    pub(super) fn release_all_owned_and_vars(&mut self) {
+        let remaining: Vec<(String, LlvmVal)> = self
+            .owned
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        self.owned.clear();
+        for (_, val) in remaining {
+            emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &val);
+        }
+        let var_names: Vec<String> = self
+            .var_scopes
+            .iter()
+            .rev()
+            .flat_map(|scope| scope.iter().rev().cloned())
+            .collect();
+        for name in var_names {
+            self.emit_release_var_slot(&name);
+        }
+    }
+
+    pub(super) fn emit_release_var_slot(&mut self, name: &str) {
+        let Some((slot, ty)) = self.vars.get(name).cloned() else {
+            return;
+        };
+        if !self.catalog.is_managed(ty) {
+            return;
+        }
+        let cur = self.fw.fresh_reg("vdrop");
+        self.fw
+            .emit(&format!("{cur} = load {}, ptr {slot}", ty.ir_name()));
+        let val = LlvmVal::new(ty, cur);
+        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &val);
+    }
+
+    /// Evaluates `expr` for a strictly borrowing consumer (e.g. `String.length`,
+    /// `flick_utf16_concat`, `FieldOffset`), avoiding a retain/release pair when
+    /// `expr` is a live owned local. Returns `(val, release_after_use)`.
+    pub(super) fn borrow_expr(
+        &mut self,
+        expr: &SpecExpr,
+        live_after: &BTreeSet<String>,
+    ) -> Result<(LlvmVal, bool), CodegenError> {
+        let stripped = strip_noop_lift(expr);
+        if let SpecExprKind::Local(name) = &stripped.kind
+            && let Some(val) = self.locals.get(name).cloned()
+        {
+            if !self.catalog.is_managed(val.ty) {
+                return Ok((val, false));
+            }
+            if self.owned.contains_key(name) {
+                if !live_after.contains(name) && !self.is_protected_outer(name) {
+                    self.owned.remove(name);
+                    return Ok((val, true));
+                }
+                return Ok((val, false));
+            }
+        }
+        let val = self.lower_expr_live(expr, live_after)?;
+        let release = self.catalog.is_managed(val.ty);
+        Ok((val, release))
+    }
+
+    /// Lowers a function body in tail position and emits its `ret` (or tail branch),
+    /// ensuring zero leaked owned locals on every exit path.
     pub fn lower_tail(
         &mut self,
         expr: &SpecExpr,
         expected_ret: LlvmType,
     ) -> Result<(), CodegenError> {
+        let empty = BTreeSet::new();
         match &expr.kind {
             SpecExprKind::Block(stmts, tail) => {
-                let saved = self.locals.clone();
-                for stmt in stmts {
-                    self.lower_stmt(stmt)?;
-                    if self.fw.terminated {
-                        self.locals = saved;
-                        return Ok(());
-                    }
-                }
-                self.lower_tail(tail, expected_ret)?;
-                self.locals = saved;
+                let _ = self.lower_block_impl(stmts, tail, &empty, Some(expected_ret))?;
                 Ok(())
             }
             SpecExprKind::If(cond, then_br, else_br) => {
-                let c = self.lower_expr(cond)?;
+                let mut then_used = BTreeSet::new();
+                let mut else_used = BTreeSet::new();
+                collect_used_locals(then_br, &self.direct_closures, &mut then_used);
+                collect_used_locals(else_br, &self.direct_closures, &mut else_used);
+                let mut cond_live = then_used.clone();
+                cond_live.extend(else_used.iter().cloned());
+
+                let c = self.lower_expr_live(cond, &cond_live)?;
                 let lbl_t = self.fw.fresh_label("if.t");
                 let lbl_e = self.fw.fresh_label("if.e");
                 self.fw
                     .emit_term(&format!("br i1 {}, label %{lbl_t}, label %{lbl_e}", c.repr));
+
+                let saved_owned = self.owned.clone();
                 self.fw.start_block(&lbl_t);
+                self.trim_owned(&then_used);
                 self.lower_tail(then_br, expected_ret)?;
+
+                self.owned = saved_owned;
                 self.fw.start_block(&lbl_e);
+                self.trim_owned(&else_used);
                 self.lower_tail(else_br, expected_ret)?;
                 Ok(())
             }
             SpecExprKind::Storage(StorageOp::AtOnce, args, _) if args.len() == 1 => {
                 self.lower_tail(&args[0], expected_ret)
             }
-            SpecExprKind::Box { expr: inner, .. }
-            | SpecExprKind::Unbox { expr: inner, .. }
-            | SpecExprKind::Lift(inner, _) => self.lower_tail(inner, expected_ret),
+            SpecExprKind::Lift(inner, _) => self.lower_tail(inner, expected_ret),
             SpecExprKind::App { .. } => {
                 if let Some((target, args)) = extract_direct_call(expr, self.sigs)
                     && self.try_emit_tail_call(target, &args, expected_ret)?
                 {
                     return Ok(());
                 }
-                let val = self.lower_expr(expr)?;
-                let coerced = self.coerce(val, expected_ret);
-                self.fw.emit_ret(expected_ret, &coerced.repr);
+                let val = self.lower_expr_live(expr, &empty)?;
+                if !self.fw.terminated {
+                    let coerced = self.coerce(val, expected_ret);
+                    self.release_all_owned_and_vars();
+                    self.fw.emit_ret(expected_ret, &coerced.repr);
+                }
                 Ok(())
             }
             _ => {
-                let val = self.lower_expr(expr)?;
+                let val = self.lower_expr_live(expr, &empty)?;
                 if !self.fw.terminated {
                     let coerced = self.coerce(val, expected_ret);
+                    self.release_all_owned_and_vars();
                     self.fw.emit_ret(expected_ret, &coerced.repr);
                 }
                 Ok(())
@@ -161,13 +308,15 @@ impl<'a> FnLower<'a> {
         args: &[&SpecExpr],
         expected_ret: LlvmType,
     ) -> Result<bool, CodegenError> {
+        let empty = BTreeSet::new();
         match &self.tail_ctx {
             TailContext::MustTail { scc_id } => {
                 if self.tail_plan.mode(target) != (TailMode::MustTail { scc_id: *scc_id }) {
                     return Ok(false);
                 }
                 let sig = &self.sigs[target];
-                let evaled = self.eval_args(args, &sig.params)?;
+                let evaled = self.eval_args(args, &sig.params, &empty)?;
+                self.release_all_owned_and_vars();
                 let callee = format!("@__flick_tail_{}", sig.llvm_name);
                 let res = self.fw.fresh_reg("tcall");
                 let args_str = format_call_args(&evaled);
@@ -189,7 +338,8 @@ impl<'a> FnLower<'a> {
                 let header = header_lbl.clone();
                 let slots = param_slots.clone();
                 let sig = &self.sigs[target];
-                let evaled = self.eval_args(args, &sig.params)?;
+                let evaled = self.eval_args(args, &sig.params, &empty)?;
+                self.release_all_owned_and_vars();
                 for ((slot, ty), val) in slots.iter().zip(evaled) {
                     let c = self.coerce(val, *ty);
                     self.fw
@@ -211,7 +361,8 @@ impl<'a> FnLower<'a> {
                 let tslot = tag_slot.clone();
                 let slots = param_slots.clone();
                 let sig = &self.sigs[target];
-                let evaled = self.eval_args(args, &sig.params)?;
+                let evaled = self.eval_args(args, &sig.params, &empty)?;
+                self.release_all_owned_and_vars();
                 for ((slot, ty), val) in slots.iter().zip(evaled) {
                     let c = self.coerce(val, *ty);
                     self.fw
@@ -229,215 +380,20 @@ impl<'a> FnLower<'a> {
         &mut self,
         args: &[&SpecExpr],
         params: &[(String, LlvmType)],
+        live_after: &BTreeSet<String>,
     ) -> Result<Vec<LlvmVal>, CodegenError> {
+        let mut live_after_arg = vec![BTreeSet::new(); args.len()];
+        let mut acc = live_after.clone();
+        for idx in (0..args.len()).rev() {
+            live_after_arg[idx].clone_from(&acc);
+            collect_used_locals(args[idx], &self.direct_closures, &mut acc);
+        }
         let mut out = Vec::with_capacity(args.len());
-        for (arg, (_, pty)) in args.iter().zip(params) {
-            let v = self.lower_expr(arg)?;
+        for ((arg, (_, pty)), arg_live) in args.iter().zip(params).zip(&live_after_arg) {
+            let v = self.lower_expr_live(arg, arg_live)?;
             out.push(self.coerce(v, *pty));
         }
         Ok(out)
-    }
-
-    /// Lowers an expression to an SSA [`LlvmVal`].
-    #[expect(
-        clippy::too_many_lines,
-        reason = "expression dispatch across Flick specialized IR variants"
-    )]
-    pub fn lower_expr(&mut self, expr: &SpecExpr) -> Result<LlvmVal, CodegenError> {
-        match &expr.kind {
-            SpecExprKind::Lit(Lit::String(s)) => {
-                Ok(self.rt.emit_utf16_literal(self.mw, &mut self.fw, s))
-            }
-            SpecExprKind::Lit(lit) => emit_scalar_lit(lit, expr.span)?
-                .ok_or_else(|| CodegenError::at(expr.span, "unsupported literal on native target")),
-            SpecExprKind::Local(name) => {
-                self.locals.get(name).cloned().ok_or_else(|| {
-                    CodegenError::at(expr.span, format!("unresolved local `{name}`"))
-                })
-            }
-            SpecExprKind::Var(name) => {
-                let Some((slot, ty)) = self.vars.get(name).cloned() else {
-                    return Err(CodegenError::at(
-                        expr.span,
-                        format!("unresolved mutable variable `{name}`"),
-                    ));
-                };
-                let reg = self.fw.fresh_reg("var");
-                self.fw
-                    .emit(&format!("{reg} = load {}, ptr {slot}", ty.ir_name()));
-                Ok(LlvmVal::new(ty, reg))
-            }
-            SpecExprKind::Block(stmts, tail) => {
-                let saved = self.locals.clone();
-                for stmt in stmts {
-                    self.lower_stmt(stmt)?;
-                    if self.fw.terminated {
-                        self.locals = saved;
-                        let ty = llvm_type_of_rep(self.program, &expr.rep, expr.ty.as_ref());
-                        return Ok(LlvmVal::new(ty, ty.zero_lit()));
-                    }
-                }
-                let res = self.lower_expr(tail)?;
-                self.locals = saved;
-                Ok(res)
-            }
-            SpecExprKind::If(cond, then_br, else_br) => self.lower_if(cond, then_br, else_br, expr),
-            SpecExprKind::Binary(BinOp::And, lhs, rhs) => self.lower_short_circuit(lhs, rhs, true),
-            SpecExprKind::Binary(BinOp::Or, lhs, rhs) => self.lower_short_circuit(lhs, rhs, false),
-            SpecExprKind::Binary(BinOp::Concat, lhs, rhs) => {
-                let l = self.lower_expr(lhs)?;
-                let r = self.lower_expr(rhs)?;
-                Ok(self.rt.emit_utf16_concat(self.mw, &mut self.fw, &l, &r))
-            }
-            SpecExprKind::Binary(op, lhs, rhs) => {
-                let l = self.lower_expr(lhs)?;
-                let r = self.lower_expr(rhs)?;
-                if matches!(op, BinOp::Eq | BinOp::NotEq | BinOp::Same | BinOp::NotSame)
-                    && self.is_string_expr(lhs)
-                {
-                    let negate = matches!(op, BinOp::NotEq | BinOp::NotSame);
-                    return Ok(self.rt.emit_utf16_eq(self.mw, &mut self.fw, &l, &r, negate));
-                }
-                let operand_num = lhs.ty.as_ref().and_then(|t| num_of_type(self.program, t));
-                emit_binary_scalar(&mut self.fw, *op, &l, &r, operand_num, expr.span)
-            }
-            SpecExprKind::Neg(num, inner) => {
-                let v = self.lower_expr(inner)?;
-                emit_neg(&mut self.fw, *num, &v, expr.span)
-            }
-            SpecExprKind::Not(inner) => {
-                let v = self.lower_expr(inner)?;
-                Ok(emit_not(&mut self.fw, &v))
-            }
-            SpecExprKind::Ignore(inner) => {
-                let _ = self.lower_expr(inner)?;
-                Ok(LlvmVal::unit())
-            }
-            SpecExprKind::Loop { condition, body } => self.lower_while(condition, body),
-            SpecExprKind::ControlLoop {
-                id,
-                condition,
-                body,
-                ..
-            } => self.lower_control_loop(id, condition.as_deref(), body, expr),
-            SpecExprKind::LoopExit { id, value } => {
-                self.lower_loop_exit(id, value.as_deref(), expr)
-            }
-            SpecExprKind::Match(scrut, arms) => self.lower_match(scrut, arms, expr),
-            SpecExprKind::Tuple(elems) => self.lower_tuple(elems),
-            SpecExprKind::Record { fields, .. } => self.lower_record(fields),
-            SpecExprKind::FieldOffset { record, index, .. } => {
-                let rec = self.lower_expr(record)?;
-                let ftypes =
-                    aggregate_field_types(self.program, record.ty.as_ref()).ok_or_else(|| {
-                        CodegenError::at(expr.span, "cannot resolve record layout for field read")
-                    })?;
-                Ok(self
-                    .rt
-                    .emit_load_aggregate_field(&mut self.fw, &rec, &ftypes, *index))
-            }
-            SpecExprKind::Construct { ctor, .. } => self.lower_nullary_ctor(ctor, expr.span),
-            SpecExprKind::CallDirect { target, dicts } => {
-                if !dicts.is_empty() {
-                    return Err(CodegenError::at(
-                        expr.span,
-                        "runtime dictionary specialization calls are not yet supported on native",
-                    ));
-                }
-                let sig = self.sigs.get(target).ok_or_else(|| {
-                    CodegenError::at(expr.span, format!("unknown direct target `{target}`"))
-                })?;
-                if sig.params.is_empty() {
-                    let reg = self.fw.fresh_reg("call");
-                    self.fw.emit(&format!(
-                        "{reg} = call {} @{}()",
-                        sig.ret.ir_name(),
-                        sig.llvm_name
-                    ));
-                    Ok(LlvmVal::new(sig.ret, reg))
-                } else {
-                    Err(CodegenError::at(
-                        expr.span,
-                        format!("unsaturated first-class reference to `{target}`"),
-                    ))
-                }
-            }
-            SpecExprKind::App { .. } => self.lower_app(expr),
-            SpecExprKind::Lambda { params, body } => lower_lambda(self, params, body, expr),
-            SpecExprKind::Handle(handler) => self.lower_handle(handler, expr.span),
-            SpecExprKind::Storage(StorageOp::AtOnce, args, _) if args.len() == 1 => {
-                self.lower_expr(&args[0])
-            }
-            SpecExprKind::Box { expr: inner, .. }
-            | SpecExprKind::Unbox { expr: inner, .. }
-            | SpecExprKind::Lift(inner, _) => self.lower_expr(inner),
-            _ => Err(CodegenError::at(
-                expr.span,
-                format!(
-                    "expression form `{}` is not yet supported on native target `{}`",
-                    expr_kind_name(&expr.kind),
-                    self.rt.profile.triple
-                ),
-            )),
-        }
-    }
-
-    pub(super) fn lower_stmt(&mut self, stmt: &SpecStmt) -> Result<(), CodegenError> {
-        match stmt {
-            SpecStmt::Let { pat, value, .. } => {
-                let val = self.lower_expr(value)?;
-                self.bind_irrefutable_pat(pat, val, value.ty.as_ref(), value.span)
-            }
-            SpecStmt::Var { name, rep, value } => {
-                let val = self.lower_expr(value)?;
-                let ty = llvm_type_of_rep(self.program, rep, value.ty.as_ref());
-                let coerced = self.coerce(val, ty);
-                let slot = self.fw.fresh_reg(&format!("slot_{name}"));
-                self.fw.emit(&format!("{slot} = alloca {}", ty.ir_name()));
-                self.fw.emit(&format!(
-                    "store {} {}, ptr {slot}",
-                    ty.ir_name(),
-                    coerced.repr
-                ));
-                self.vars.insert(name.clone(), (slot, ty));
-                Ok(())
-            }
-            SpecStmt::Assign(name, value) => {
-                let val = self.lower_expr(value)?;
-                let Some((slot, ty)) = self.vars.get(name).cloned() else {
-                    return Err(CodegenError::at(
-                        value.span,
-                        format!("assignment to unknown mutable variable `{name}`"),
-                    ));
-                };
-                let coerced = self.coerce(val, ty);
-                self.fw.emit(&format!(
-                    "store {} {}, ptr {slot}",
-                    ty.ir_name(),
-                    coerced.repr
-                ));
-                Ok(())
-            }
-            SpecStmt::Expr(expr) => {
-                let _ = self.lower_expr(expr)?;
-                Ok(())
-            }
-            SpecStmt::Fun {
-                name,
-                rec: false,
-                dicts,
-                value,
-                ..
-            } if dicts.is_empty() => {
-                let val = self.lower_expr(value)?;
-                self.locals.insert(name.clone(), val);
-                Ok(())
-            }
-            SpecStmt::Fun { value, .. } => Err(CodegenError::at(
-                value.span,
-                "recursive or polymorphic local function definitions are not yet supported on native",
-            )),
-        }
     }
 
     pub(super) fn coerce(&mut self, val: LlvmVal, target: LlvmType) -> LlvmVal {
@@ -458,22 +414,40 @@ impl<'a> FnLower<'a> {
                 ));
                 LlvmVal::new(b, reg)
             }
+            (_, LlvmType::Ptr) => {
+                emit_box_value(self.catalog, self.mw, self.rt, &mut self.fw, &val)
+            }
+            (LlvmType::Ptr, target) => emit_unbox_value(
+                self.catalog,
+                self.mw,
+                self.rt,
+                &mut self.fw,
+                &val,
+                target,
+                true,
+            ),
             _ => val,
         }
     }
+}
 
-    fn is_string_expr(&self, expr: &SpecExpr) -> bool {
-        if matches!(expr.kind, SpecExprKind::Lit(Lit::String(_))) {
-            return true;
-        }
-        expr.ty.as_ref().is_some_and(|ty| {
-            matches!(
-                &**ty,
-                IrType::Named { module, name, .. }
-                    if lang_of(self.program, module, name) == Some(Lang::String)
-            )
-        })
+fn strip_noop_lift(mut expr: &SpecExpr) -> &SpecExpr {
+    while let SpecExprKind::Lift(inner, _) = &expr.kind {
+        expr = inner;
     }
+    expr
+}
+
+pub(super) fn expand_direct_closure_captures(
+    live: &mut BTreeSet<String>,
+    direct_closures: &BTreeMap<String, DirectClosure>,
+) {
+    let extras: Vec<String> = live
+        .iter()
+        .filter_map(|name| direct_closures.get(name))
+        .flat_map(|dc| dc.captures.iter().map(|(c, _)| c.clone()))
+        .collect();
+    live.extend(extras);
 }
 
 pub fn format_call_args(args: &[LlvmVal]) -> String {

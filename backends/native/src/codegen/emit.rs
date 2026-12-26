@@ -9,13 +9,14 @@ use flick_backend_support::specialize::{
 use flick_ir::Program;
 
 use super::expr::{FnLower, TailContext};
-use super::ir_writer::{ModuleWriter, SourceIndex};
+use super::ir_writer::{FuncWriter, ModuleWriter, SourceIndex};
 use super::numeric::LlvmVal;
 use super::pattern::TypeRegistry;
 use super::runtime_calls::RuntimeEmitter;
 use super::tail_trampoline::{FnSig, TailMode, TailPlan, TailScc};
 use super::target::TargetProfile;
 use super::types::LlvmType;
+use super::unboxed::{UnboxedCatalog, emit_box_value, emit_unbox_value};
 use super::{CodegenError, ExportedSymbol, Result};
 
 pub(super) fn unwrap_lambda_body(expr: &SpecExpr) -> &SpecExpr {
@@ -36,6 +37,7 @@ pub(super) fn emit_definition(
     sigs: &BTreeMap<SymbolId, FnSig>,
     tail_plan: &TailPlan,
     registry: &TypeRegistry,
+    catalog: &mut UnboxedCatalog,
     mw: &mut ModuleWriter,
     rt: &mut RuntimeEmitter,
     sources: &SourceIndex,
@@ -56,19 +58,18 @@ pub(super) fn emit_definition(
                 sigs,
                 tail_plan,
                 registry,
+                catalog,
                 mw,
                 rt,
                 TailContext::None,
             );
             lower.fw.start_block("entry");
             for (idx, (pname, pty)) in sig.params.iter().enumerate() {
-                lower
-                    .locals
-                    .insert(pname.clone(), LlvmVal::new(*pty, format!("%p.{idx}")));
+                lower.bind_param(pname.clone(), LlvmVal::new(*pty, format!("%p.{idx}")));
             }
             lower.lower_tail(body, sig.ret)?;
             let fn_ir = format!(
-                "define {} @{}({param_sig}) {{\n{}}}",
+                "define internal {} @{}({param_sig}) {{\n{}}}",
                 sig.ret.ir_name(),
                 sig.llvm_name,
                 lower.fw.buf
@@ -82,15 +83,14 @@ pub(super) fn emit_definition(
                 sigs,
                 tail_plan,
                 registry,
+                catalog,
                 mw,
                 rt,
                 TailContext::MustTail { scc_id: *scc_id },
             );
             lower.fw.start_block("entry");
             for (idx, (pname, pty)) in sig.params.iter().enumerate() {
-                lower
-                    .locals
-                    .insert(pname.clone(), LlvmVal::new(*pty, format!("%p.{idx}")));
+                lower.bind_param(pname.clone(), LlvmVal::new(*pty, format!("%p.{idx}")));
             }
             lower.lower_tail(body, sig.ret)?;
             let tail_fn = format!(
@@ -103,7 +103,7 @@ pub(super) fn emit_definition(
 
             let fwd = format_forward_args(&sig.params);
             let wrapper = format!(
-                "define {} @{}({param_sig}) {{\nentry:\n  %r = tail call tailcc {} @__flick_tail_{}({fwd})\n  ret {} %r\n}}",
+                "define internal {} @{}({param_sig}) {{\nentry:\n  %r = tail call tailcc {} @__flick_tail_{}({fwd})\n  ret {} %r\n}}",
                 sig.ret.ir_name(),
                 sig.llvm_name,
                 sig.ret.ir_name(),
@@ -122,8 +122,17 @@ pub(super) fn emit_definition(
                 header_lbl: "tail.loop".into(),
                 param_slots: param_slots.clone(),
             };
-            let mut lower =
-                FnLower::new(program, specialized, sigs, tail_plan, registry, mw, rt, ctx);
+            let mut lower = FnLower::new(
+                program,
+                specialized,
+                sigs,
+                tail_plan,
+                registry,
+                catalog,
+                mw,
+                rt,
+                ctx,
+            );
             lower.fw.start_block("entry");
             for (idx, (slot, pty)) in param_slots.iter().enumerate() {
                 lower.fw.emit(&format!("{slot} = alloca {}", pty.ir_name()));
@@ -139,11 +148,11 @@ pub(super) fn emit_definition(
                 lower
                     .fw
                     .emit(&format!("{reg} = load {}, ptr {slot}", pty.ir_name()));
-                lower.locals.insert(pname.clone(), LlvmVal::new(*pty, reg));
+                lower.bind_param(pname.clone(), LlvmVal::new(*pty, reg));
             }
             lower.lower_tail(body, sig.ret)?;
             let fn_ir = format!(
-                "define {} @{}({param_sig}) {{\n{}}}",
+                "define internal {} @{}({param_sig}) {{\n{}}}",
                 sig.ret.ir_name(),
                 sig.llvm_name,
                 lower.fw.buf
@@ -154,7 +163,7 @@ pub(super) fn emit_definition(
             let fwd = format_forward_args(&sig.params);
             let sep = if fwd.is_empty() { "" } else { ", " };
             let wrapper = format!(
-                "define {} @{}({param_sig}) {{\nentry:\n  %r = call {} @__flick_scc_{scc_id}(i32 {tag}{sep}{fwd})\n  ret {} %r\n}}",
+                "define internal {} @{}({param_sig}) {{\nentry:\n  %r = call {} @__flick_scc_{scc_id}(i32 {tag}{sep}{fwd})\n  ret {} %r\n}}",
                 sig.ret.ir_name(),
                 sig.llvm_name,
                 sig.ret.ir_name(),
@@ -176,6 +185,7 @@ pub(super) fn emit_scc_trampoline(
     sigs: &BTreeMap<SymbolId, FnSig>,
     tail_plan: &TailPlan,
     registry: &TypeRegistry,
+    catalog: &mut UnboxedCatalog,
     mw: &mut ModuleWriter,
     rt: &mut RuntimeEmitter,
     scc: &TailScc,
@@ -190,7 +200,17 @@ pub(super) fn emit_scc_trampoline(
         tag_slot: "%scc.tag".into(),
         param_slots: param_slots.clone(),
     };
-    let mut lower = FnLower::new(program, specialized, sigs, tail_plan, registry, mw, rt, ctx);
+    let mut lower = FnLower::new(
+        program,
+        specialized,
+        sigs,
+        tail_plan,
+        registry,
+        catalog,
+        mw,
+        rt,
+        ctx,
+    );
     lower.fw.start_block("entry");
     lower.fw.emit("%scc.tag = alloca i32");
     lower.fw.emit("store i32 %entry.tag, ptr %scc.tag");
@@ -214,13 +234,14 @@ pub(super) fn emit_scc_trampoline(
     for (idx, sym) in scc.members.iter().enumerate() {
         lower.fw.start_block(&format!("scc.fn.{idx}"));
         lower.locals.clear();
+        lower.owned.clear();
         let sig = &sigs[sym];
         for (p_idx, ((pname, pty), (slot, _))) in sig.params.iter().zip(&param_slots).enumerate() {
             let reg = lower.fw.fresh_reg(&format!("m{idx}p{p_idx}"));
             lower
                 .fw
                 .emit(&format!("{reg} = load {}, ptr {slot}", pty.ir_name()));
-            lower.locals.insert(pname.clone(), LlvmVal::new(*pty, reg));
+            lower.bind_param(pname.clone(), LlvmVal::new(*pty, reg));
         }
         let body = unwrap_lambda_body(&specialized.definitions[sym].body);
         lower.lower_tail(body, scc.ret)?;
@@ -247,7 +268,9 @@ pub(super) fn emit_host_exports(
     program: &Program,
     specialized: &SpecializedProgram,
     sigs: &BTreeMap<SymbolId, FnSig>,
+    catalog: &UnboxedCatalog,
     mw: &mut ModuleWriter,
+    rt: &mut RuntimeEmitter,
 ) -> Vec<ExportedSymbol> {
     let mut exports = Vec::new();
     let mut seen_names = BTreeSet::new();
@@ -263,14 +286,15 @@ pub(super) fn emit_host_exports(
             if !seen_names.insert(host_exp.export_name.clone()) {
                 continue;
             }
-            push_export_wrapper(mw, &host_exp.export_name, sig);
+            let (abi_params, abi_ret) =
+                push_export_wrapper(catalog, mw, rt, &host_exp.export_name, sig);
             exports.push(ExportedSymbol {
                 export_name: host_exp.export_name.clone(),
                 flick_module: module.name.clone(),
                 flick_name: host_exp.name.clone(),
                 llvm_symbol: host_exp.export_name.clone(),
-                params: sig.params.iter().map(|(_, t)| t.ir_name().into()).collect(),
-                ret: sig.ret.ir_name().into(),
+                params: abi_params,
+                ret: abi_ret,
             });
         }
     }
@@ -285,36 +309,98 @@ pub(super) fn emit_host_exports(
             if !seen_names.insert(name.clone()) {
                 continue;
             }
-            push_export_wrapper(mw, name, sig);
+            let (abi_params, abi_ret) = push_export_wrapper(catalog, mw, rt, name, sig);
             exports.push(ExportedSymbol {
                 export_name: name.clone(),
                 flick_module: module.clone(),
                 flick_name: name.clone(),
                 llvm_symbol: name.clone(),
-                params: sig.params.iter().map(|(_, t)| t.ir_name().into()).collect(),
-                ret: sig.ret.ir_name().into(),
+                params: abi_params,
+                ret: abi_ret,
             });
         }
     }
     exports
 }
 
-fn push_export_wrapper(mw: &mut ModuleWriter, export_name: &str, sig: &FnSig) {
-    let param_sig = format_param_sig(&sig.params);
-    let fwd = format_forward_args(&sig.params);
-    let ret_attr = if sig.ret == LlvmType::I1 {
+/// Emits a public C / core-Wasm ABI export wrapper, adapting internal unboxed
+/// `%flick_agg_*` aggregates to/from heap `ptr` only where the ABI boundary requires it.
+fn push_export_wrapper(
+    catalog: &UnboxedCatalog,
+    mw: &mut ModuleWriter,
+    rt: &mut RuntimeEmitter,
+    export_name: &str,
+    sig: &FnSig,
+) -> (Vec<String>, String) {
+    let abi_param_tys: Vec<LlvmType> = sig
+        .params
+        .iter()
+        .map(|(_, t)| if t.is_agg() { LlvmType::Ptr } else { *t })
+        .collect();
+    let abi_ret_ty = if sig.ret.is_agg() {
+        LlvmType::Ptr
+    } else {
+        sig.ret
+    };
+
+    let mut fw = FuncWriter::new();
+    fw.start_block("entry");
+    let mut call_args = Vec::with_capacity(sig.params.len());
+    for (idx, ((_, internal_ty), &abi_ty)) in sig.params.iter().zip(&abi_param_tys).enumerate() {
+        let raw = LlvmVal::new(abi_ty, format!("%p.{idx}"));
+        if *internal_ty == abi_ty {
+            call_args.push(raw);
+        } else {
+            let unboxed = emit_unbox_value(catalog, mw, rt, &mut fw, &raw, *internal_ty, false);
+            call_args.push(unboxed);
+        }
+    }
+    let mut fwd = String::new();
+    for (idx, a) in call_args.iter().enumerate() {
+        if idx > 0 {
+            fwd.push_str(", ");
+        }
+        let _ = write!(fwd, "{} {}", a.ty.ir_name(), a.repr);
+    }
+    let res = fw.fresh_reg("r");
+    fw.emit(&format!(
+        "{res} = call {} @{}({fwd})",
+        sig.ret.ir_name(),
+        sig.llvm_name
+    ));
+    let ret_val = LlvmVal::new(sig.ret, res);
+    let final_ret = if sig.ret == abi_ret_ty {
+        ret_val
+    } else {
+        emit_box_value(catalog, mw, rt, &mut fw, &ret_val)
+    };
+    fw.emit_ret(abi_ret_ty, &final_ret.repr);
+
+    let mut param_sig = String::new();
+    for (idx, &pty) in abi_param_tys.iter().enumerate() {
+        if idx > 0 {
+            param_sig.push_str(", ");
+        }
+        let _ = write!(param_sig, "{} %p.{idx}", pty.ir_name());
+    }
+    let ret_attr = if abi_ret_ty == LlvmType::I1 {
         "zeroext "
     } else {
         ""
     };
     let wrapper = format!(
-        "define dso_local {ret_attr}{} @{export_name}({param_sig}) {{\nentry:\n  %r = call {} @{}({fwd})\n  ret {} %r\n}}",
-        sig.ret.ir_name(),
-        sig.ret.ir_name(),
-        sig.llvm_name,
-        sig.ret.ir_name()
+        "define dso_local {ret_attr}{} @{export_name}({param_sig}) {{\n{}}}",
+        abi_ret_ty.ir_name(),
+        fw.buf
     );
     mw.push_function(&wrapper);
+    (
+        abi_param_tys
+            .iter()
+            .map(|t| t.ir_name().into_owned())
+            .collect(),
+        abi_ret_ty.ir_name().into_owned(),
+    )
 }
 
 pub(super) fn emit_main_wrapper(

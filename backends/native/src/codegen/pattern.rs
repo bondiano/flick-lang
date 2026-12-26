@@ -9,7 +9,8 @@ use flick_backend_support::specialize::{
 use flick_ir::{IrType, OpClass, Program, Span, TypeRef};
 
 use super::CodegenError;
-use super::types::{LlvmType, llvm_type_of_ref};
+use super::types::LlvmType;
+use super::unboxed::UnboxedCatalog;
 
 /// Metadata for one nominal ADT constructor.
 #[derive(Debug, Clone)]
@@ -28,7 +29,7 @@ pub struct TypeRegistry {
 impl TypeRegistry {
     /// Indexes every nominal data type constructor across all modules of `program`.
     #[must_use]
-    pub fn build(program: &Program) -> Self {
+    pub fn build(program: &Program, catalog: &mut UnboxedCatalog) -> Self {
         let mut ctors = BTreeMap::new();
         for module in &program.modules {
             for decl in &module.types {
@@ -38,7 +39,7 @@ impl TypeRegistry {
                     let field_types = ctor
                         .fields
                         .iter()
-                        .map(|ty| llvm_type_of_ref(program, ty))
+                        .map(|ty| catalog.resolve_type(program, ty))
                         .collect();
                     let tag = u32::try_from(idx).unwrap_or(0);
                     ctors.insert(
@@ -393,16 +394,29 @@ pub fn simple_param_name(pat: &SpecPat, fallback_idx: usize) -> String {
 
 /// Returns the LLVM type of a tuple or record's fields from its `TypeRef` if monomorphic.
 #[must_use]
-pub fn aggregate_field_types(program: &Program, ty: Option<&TypeRef>) -> Option<Vec<LlvmType>> {
+pub fn aggregate_field_types(
+    program: &Program,
+    catalog: &mut UnboxedCatalog,
+    ty: Option<&TypeRef>,
+) -> Option<Vec<LlvmType>> {
     let ty = ty?;
     match &**ty {
-        IrType::Tuple(elems) => Some(elems.iter().map(|t| llvm_type_of_ref(program, t)).collect()),
-        IrType::Record { fields, .. } => Some(
-            fields
+        IrType::Tuple(elems) => Some(
+            elems
                 .iter()
-                .map(|(_, t)| llvm_type_of_ref(program, t))
+                .map(|t| catalog.resolve_type(program, t))
                 .collect(),
         ),
+        IrType::Record { fields, .. } => {
+            let mut sorted: Vec<(&String, &TypeRef)> = fields.iter().map(|(l, t)| (l, t)).collect();
+            sorted.sort_by(|(a, _), (b, _)| flick_ir::cmp_utf16(a, b));
+            Some(
+                sorted
+                    .into_iter()
+                    .map(|(_, t)| catalog.resolve_type(program, t))
+                    .collect(),
+            )
+        }
         _ => None,
     }
 }
