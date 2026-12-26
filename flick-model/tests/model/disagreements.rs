@@ -617,7 +617,7 @@ let read_local n = scope s {{
 #[test]
 fn a_type_that_grows_on_each_level_is_checked() {
     prints(
-        r#"module App.Main exposing (main)
+        r"module App.Main exposing (main)
 
 import Host
 import Platform
@@ -632,7 +632,7 @@ let is_last twice =
 
 main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line (show (is_last (Next (Last (1, 2)))))
-"#,
+",
         "false\n",
     );
 }
