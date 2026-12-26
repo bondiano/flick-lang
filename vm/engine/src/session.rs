@@ -51,11 +51,9 @@ fn make_prepared_ops(ops: Vec<(String, String)>) -> Vec<PreparedOp> {
 }
 
 fn interner_from_vec<T: Ord + Clone>(values: Vec<T>) -> Interner<T> {
-    let entries = values
-        .iter()
-        .enumerate()
-        .map(|(idx, v)| (v.clone(), idx))
-        .collect();
+    // `collect` sorts first, and each type has a sort of its own in the browser module
+    let mut entries = BTreeMap::new();
+    entries.extend((values.iter().enumerate()).map(|(idx, v)| (v.clone(), idx)));
     Interner { entries, values }
 }
 
