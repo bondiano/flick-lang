@@ -52,12 +52,14 @@ opaque type Buffer m (n : Nat) a =
   | Buffer { capacity : Int; items : List a; offset : Int; length : Int }
 
 /// Why the range of `count` elements from `start` was refused: a number below
-/// zero, an end past the `length` there is, or a write that would skip elements
-/// after the first `length`, which are the initialized ones.
+/// zero, an end past the `length` there is, a write that would skip elements
+/// after the first `length`, which are the initialized ones, or a copy between
+/// two ranges with `shared` elements in both.
 type RangeError =
   | NegativeRange { start : Int; count : Int }
   | RangeOutOfBounds { start : Int; count : Int; length : Int }
   | RangeLeavesGap { start : Int; length : Int }
+  | RangesOverlap { shared : Int }
   deriving Eq, Show
 
 /// The capacity zero.

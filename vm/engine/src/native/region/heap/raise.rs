@@ -6,13 +6,14 @@
 
 use std::collections::BTreeSet;
 
+use flick_core::ir::memory::{DebugIntrinsic, Intrinsic};
 use flick_vm_core::flat::{FlatVal, OBJ_TAGGED, TAG_ERR, TAG_OK};
 use wasm_encoder::{BlockType, Instruction as I};
 
 use super::super::emit_call_ops::emit_indirect_call;
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::push_ops;
-use super::super::layout::{BAILOUT_RAISE, GL_BAILOUT_CODE, mem0};
+use super::super::layout::{BAILOUT_GUARD, BAILOUT_RAISE, GL_BAILOUT_CODE, mem0};
 use super::callbacks::Locals;
 use super::emit::{AUX, FIRST_SLOT, META, SLOTS, bail_if, emit_expect_object, set_slot};
 use super::loops::{emit_drops, emit_pass_unwound};
@@ -68,6 +69,11 @@ pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr) -
             body,
             selector,
         } => emit_try(em, pc, dst, body, selector),
+        // the interpreter says what is wrong
+        Instr::Primitive {
+            kind: Intrinsic::Debug(DebugIntrinsic::Todo | DebugIntrinsic::Assert),
+            ..
+        } => em.emit_bail(BAILOUT_GUARD),
         _ => return false,
     }
     true

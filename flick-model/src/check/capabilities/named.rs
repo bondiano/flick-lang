@@ -20,6 +20,11 @@ use crate::types::{Caps, Kind, Row, Scheme, Type, Var};
 /// each level makes a new type each time.
 const MAX_UNFOLDS: usize = 1024;
 
+/// How many parts the named types of one derivation may have together, as in
+/// flick-core: an argument that doubles on each level outgrows the memory long
+/// before `MAX_UNFOLDS` levels.
+const MAX_PARTS: usize = 1 << 16;
+
 /// The language's types whose values hold no storage at all.
 const PLAIN: [Lang; 17] = [
     Lang::Unit,
@@ -62,6 +67,29 @@ fn spine(t: &Type) -> (&Type, Vec<&Type>) {
     }
     args.reverse();
     (head, args)
+}
+
+/// Counts the parts of `t` and tells whether there are more than `MAX_PARTS`.
+fn outgrows(t: &Type, parts: &mut usize) -> bool {
+    *parts += 1;
+    if *parts > MAX_PARTS {
+        return true;
+    }
+    match t {
+        Type::App(a, b) | Type::Fun(a, _, b) => outgrows(a, parts) || outgrows(b, parts),
+        Type::Tuple(ts) | Type::Dict(_, ts) | Type::Stuck(_, ts) => {
+            ts.iter().any(|t| outgrows(t, parts))
+        }
+        Type::Record(f) => f.fields.values().any(|t| outgrows(t, parts)),
+        Type::Eff(_, _, t)
+        | Type::Ref(t)
+        | Type::Exists(_, _, t)
+        | Type::OpenedExists(_, _, t)
+        | Type::Captured(t, _)
+        | Type::Bounded(t, _) => outgrows(t, parts),
+        Type::Forall(s) => outgrows(&s.body, parts),
+        _ => false,
+    }
 }
 
 /// Whether values of a type of `kind` can reach storage.
@@ -191,7 +219,7 @@ impl Checker<'_> {
             return Verdict::Holds;
         }
         walk.unfolds += 1;
-        if walk.unfolds > MAX_UNFOLDS {
+        if outgrows(t, &mut walk.parts) || walk.unfolds > MAX_UNFOLDS {
             return Verdict::Fails;
         }
         walk.seen.push((t.clone(), class));

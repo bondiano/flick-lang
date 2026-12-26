@@ -357,8 +357,9 @@ let main () =
                 stats.region_bailouts <= 40,
                 "bump_all n={n}: bailouts not bounded: {stats:?}"
             );
+            // each cell is made by one
             assert!(
-                stats.region_calls <= 50,
+                stats.region_calls <= u64::try_from(n + 50).expect("a small count"),
                 "bump_all n={n}: region_calls not bounded: {stats:?}"
             );
         }

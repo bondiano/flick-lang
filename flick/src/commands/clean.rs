@@ -1,7 +1,7 @@
 //! `flick clean`: removes the files the manifest lists as written by
 //! builds, the test build and the generations no process holds; files of
 //! others in a shared output directory stay. `--cache` also removes the
-//! build cache.
+//! build cache and the records of test runs.
 
 use std::fs;
 use std::path::Path;
@@ -11,6 +11,7 @@ use flick_core::project::cache;
 use flick_core::source::SourceMap;
 
 use super::run::{find_project, generations, locked};
+use super::test::verdict;
 use crate::args::{CleanArguments, GlobalArguments};
 use crate::artifact::{resolve_root, validate_root};
 use crate::cache::{inputs_path, remove_recorded};
@@ -31,10 +32,13 @@ pub fn clean(options: &CleanArguments, global: &GlobalArguments) -> Outcome {
     let root = root.as_path();
     // These directories are host-owned even when the manifest is empty.
     // Check all recursive removals before removing any recorded output.
-    for path in ["test", "run"]
-        .into_iter()
-        .chain(options.cache.then_some("cache"))
-    {
+    for path in ["test", "run"].into_iter().chain(
+        options
+            .cache
+            .then_some(["cache", verdict::DIR])
+            .into_iter()
+            .flatten(),
+    ) {
         if let Err(why) = validate_root(&root.join(cache::DIR).join(path)) {
             return Outcome {
                 sources: SourceMap::default(),
@@ -59,7 +63,9 @@ pub fn clean(options: &CleanArguments, global: &GlobalArguments) -> Outcome {
     let _ = fs::remove_dir_all(root.join(cache::DIR).join("test"));
     let kept = clean_generations(root);
     if options.cache {
-        let _ = fs::remove_dir_all(root.join(cache::DIR).join("cache"));
+        for path in ["cache", verdict::DIR] {
+            let _ = fs::remove_dir_all(root.join(cache::DIR).join(path));
+        }
         let _ = fs::remove_file(inputs_path(root));
     }
     let note = if kept > 0 {

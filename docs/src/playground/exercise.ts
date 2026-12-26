@@ -8,6 +8,10 @@ export interface ExerciseCheck {
   readonly output: string;
   /** The export runs (`->{}`): its result comes in an Effect that needs and fails with nothing. */
   readonly runs?: boolean;
+  /** The code of the one error the starter has, which the learner is there to fix. */
+  readonly starter_error: string;
+  /** Tests the page does not show (`suite.fl`), which run with the answer's own. */
+  readonly suite?: string;
 }
 export interface ExerciseDeclarations {
   readonly dts: string;
@@ -15,11 +19,11 @@ export interface ExerciseDeclarations {
   readonly declarationEntry?: string;
 }
 export interface ExerciseOperations {
-  check(): Promise<ReadonlyArray<{ readonly severity: string }>>;
+  check(): Promise<ReadonlyArray<{ readonly severity: string; readonly code: string }>>;
   compile(): Promise<ExerciseDeclarations>;
   run(): Promise<{ readonly status: string; readonly code: number; readonly lines: ReadonlyArray<{ readonly stream: string; readonly text: string }> }>;
-  /** Hidden suites use the shared browser runner with reporter=json and forbidOnly. */
-  tests?(): Promise<TestExecution>;
+  /** Runs the tests of the answer with `suite` added, with reporter=json and forbidOnly. */
+  tests(suite: string): Promise<TestExecution>;
 }
 
 export interface TestExecution {
@@ -27,6 +31,12 @@ export interface TestExecution {
   readonly detail: string;
   readonly lines: ReadonlyArray<{ readonly stream: string; readonly text: string }>;
 }
+
+/** `answer` with the hidden `suite`: its imports join the answer's, its tests follow the code. */
+export const withSuite = (answer: string, suite: string): string => {
+  const tests = suite.search(/^(?!import |$)/m);
+  return `${answer.replace(/^import /m, () => `${suite.slice(0, tests).trimEnd()}\nimport `)}\n${suite.slice(tests)}`;
+};
 
 /** A clean compile or empty/skipped suite is not evidence that an answer passes. */
 export const evaluateTestSuites = (execution: TestExecution): string => {
@@ -42,7 +52,11 @@ export const evaluateTestSuites = (execution: TestExecution): string => {
 };
 
 export const evaluateExercise = async (rules: ExerciseCheck, operations: ExerciseOperations): Promise<string> => {
-  if ((await operations.check()).some((problem) => problem.severity === "error")) return "fix-errors";
+  const problems = await operations.check();
+  const errors = problems.filter((problem) => problem.severity === "error");
+  if (errors.length > 0) return errors.every((error) => error.code === rules.starter_error) ? "fix-errors" : "other-errors";
+  // Other warnings are advice on style, which the compiler's own fixes can leave in a right answer.
+  if (problems.some((problem) => problem.code === "FLICK-T022")) return "todo";
   const generated = await operations.compile();
   const args = rules.argument_types.map((type) => `\\(\\s*[$\\w]+:\\s*${escape(type)}\\s*\\)\\s*=>\\s*`).join("");
   const value = escape(rules.return_type === "void" ? "undefined" : rules.return_type);
@@ -73,5 +87,5 @@ export const evaluateExercise = async (rules: ExerciseCheck, operations: Exercis
   const execution = await operations.run();
   const outputMatches = execution.status === "exit" && execution.code === 0 && execution.lines.filter((line) => line.stream === "stdout").map((line) => line.text).join("").trim() === rules.output;
   if (!outputMatches) return "output";
-  return operations.tests === undefined ? "passed" : evaluateTestSuites(await operations.tests());
+  return rules.suite === undefined ? "passed" : evaluateTestSuites(await operations.tests(rules.suite));
 };

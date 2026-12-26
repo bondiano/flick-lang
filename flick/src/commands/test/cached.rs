@@ -2,6 +2,7 @@
 
 use super::super::build::{BuildPlan, Emission, Purpose, publication_paths, publish_artifacts};
 use super::Runner;
+use super::verdict::Build;
 use crate::backends::options::ResolvedOptions;
 use crate::progress::Progress;
 use crate::{backends::Selected, cache};
@@ -25,6 +26,7 @@ pub(super) fn cached_prepare(
         return None;
     }
     let current = cache::artifacts_current(out, &artifacts);
+    let build = Build::restored(project, key, &artifacts);
     let output = BuildPlan {
         purpose: Purpose::Test,
         backend: backend.clone(),
@@ -44,7 +46,7 @@ pub(super) fn cached_prepare(
     if current {
         cache::record(&project.root, out, publication_paths(&artifacts)).ok()?;
         progress.stage("Reusing test build");
-        return Some(Runner::component(out.to_path_buf(), backend));
+        return Some(Runner::component(out.to_path_buf(), backend, build));
     }
     progress.stage("Restoring cached test artifacts");
     let mut emitted = Emission {
@@ -53,7 +55,7 @@ pub(super) fn cached_prepare(
     };
     publish_artifacts(&output, &mut emitted, progress, Some(&project.root));
     if emitted.diagnostics.is_empty() {
-        Some(Runner::component(out.to_path_buf(), backend))
+        Some(Runner::component(out.to_path_buf(), backend, build))
     } else {
         None
     }

@@ -137,7 +137,7 @@ fn emit_part(em: &mut FnEmitter<'_, '_>, op: Op, args: &[u32]) {
 }
 
 /// Takes fuel for `count` steps.
-fn emit_charge(em: &mut FnEmitter<'_, '_>, count: u32) {
+pub(super) fn emit_charge(em: &mut FnEmitter<'_, '_>, count: u32) {
     let count = [I::GlobalGet(GL_FUEL), I::LocalGet(count), I::I64ExtendI32U];
     push_ops(em, &count);
     em.f.instruction(&I::I64LtS);

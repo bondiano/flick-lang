@@ -14,6 +14,7 @@ impl RuntimeUsage {
     const ARENA: u8 = 1 << 3;
     const NUMERIC: u8 = 1 << 4;
     const POSIX: u8 = 1 << 5;
+    const BOUNDARY: u8 = 1 << 6;
 
     #[must_use]
     pub const fn empty() -> Self {
@@ -34,6 +35,10 @@ impl RuntimeUsage {
 
     pub fn mark_posix(&mut self) {
         self.0 |= Self::POSIX;
+    }
+
+    pub fn mark_boundary(&mut self) {
+        self.0 |= Self::RC | Self::BOUNDARY;
     }
 
     #[must_use]
@@ -66,6 +71,11 @@ impl RuntimeUsage {
         (self.0 & Self::POSIX) != 0
     }
 
+    #[must_use]
+    pub const fn has_boundary(self) -> bool {
+        (self.0 & Self::BOUNDARY) != 0
+    }
+
     /// True when the emitted LLVM module needs zero C99 runtime files.
     #[must_use]
     pub const fn is_empty(self) -> bool {
@@ -93,7 +103,17 @@ impl RuntimeUsage {
                 "runtime/include/flick_native_cps.h",
                 include_str!("../runtime/include/flick_native_cps.h"),
             ),
+            (
+                "runtime/include/flick_native_boundary.h",
+                include_str!("../runtime/include/flick_native_boundary.h"),
+            ),
         ];
+        if self.has_boundary() {
+            files.push((
+                "runtime/src/boundary.c",
+                include_str!("../runtime/src/boundary.c"),
+            ));
+        }
         if self.has_posix() {
             files.push((
                 "runtime/include/flick_native_posix.h",
@@ -129,6 +149,12 @@ impl RuntimeUsage {
             files.push((
                 "runtime/src/arena.c",
                 include_str!("../runtime/src/arena.c"),
+            ));
+        }
+        if self.has_boundary() {
+            files.push((
+                "runtime/src/boundary.c",
+                include_str!("../runtime/src/boundary.c"),
             ));
         }
         if self.has_posix() {

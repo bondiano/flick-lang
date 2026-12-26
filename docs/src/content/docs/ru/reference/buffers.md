@@ -1,6 +1,6 @@
 ---
 title: "Буферы с заданной ёмкостью"
-source_hash: "a0b34d3faa6df614"
+source_hash: "cd94f3aab1c0f254"
 ---
 
 В типе `Buffer m n a` параметр `m` указывает, где хранятся данные, а `n : Nat`
@@ -52,6 +52,7 @@ let built = LocalBuffer.build four 0 0 (fun b -> ignore (LocalBuffer.fill b 0 2 
 | `NegativeRange { start; count }` | Одно из чисел меньше нуля. |
 | `RangeOutOfBounds { start; count; length }` | Диапазон выходит за `length` элементов среза или мест в буфере. |
 | `RangeLeavesGap { start; length }` | Запись начинается дальше первых `length` элементов, то есть инициализированных. |
+| `RangesOverlap { shared }` | `shared` элементов входят и в источник, и в место назначения копии. |
 
 `Buffer.fin` проверяет `0 <= i < n`, поэтому получить `Fin 0` невозможно.
 Даже при импорте из другого модуля `Buffer.read` в профилях debug и release
@@ -73,6 +74,67 @@ let built = LocalBuffer.build four 0 0 (fun b -> ignore (LocalBuffer.fill b 0 2 
 инициализированного начала в виде списка. `build` ограничивает запись
 регионом и возвращает новый буфер с управляемой памятью. В примере
 `built` содержит две семёрки при ёмкости четыре.
+
+## Диапазоны на месте
+
+`Buffer.slice` даёт срез неизменяемого буфера. Срез можно хранить, и вместе
+с ним в памяти остаётся весь исходный буфер. Изменяемая память вместо этого
+одалживает диапазон обратному вызову:
+
+| Функция | Что одалживает |
+| - | - |
+| `LocalBuffer.lend b start count body` | `Range` по инициализированным элементам |
+| `Arena.lend b start count body` | `Range` |
+| `BufferPool.lend slot start count body` | `Range` |
+| `BufferPool.lend_writer slot start count body` | `Writer` |
+
+Все они возвращают `Result RangeError`. Если диапазон недопустим, `body` не
+вызывается. Одна функция над `Range` читает элементы любого владельца, в том
+числе из другого модуля. Для записи одалживается только арендованный слот.
+
+```flick
+import Buffer exposing (Managed, RangeError(..))
+import Buffer.Range as Range exposing (Range, Writer)
+import BufferPool exposing (Lease)
+
+sum : Range u Int ->{mut u} Int
+let sum range =
+  let rec go i total =
+    match Range.get range i with
+    | Some x -> go (i + 1) (total + x)
+    | None -> total
+  go 0 0
+
+frame : Writer u Int ->{mut u} Result RangeError Int
+let frame w =
+  Range.split w 2 (fun header body ->
+    Range.fill body 7
+    ignore (Range.set header 0 1)
+    sum (Range.view body)
+  )
+
+send : Lease t Managed 8 Int ->{State} Result RangeError (Result RangeError Int)
+let send lease =
+  let sent = BufferPool.borrow lease (BufferPool.lend_writer _ 0 8 frame)
+  BufferPool.release lease
+  sent
+```
+
+`Range.slice`, `get` и `to_list` читают. `Range.set`, `fill` и `write_from`
+пишут через `Writer`, а `Range.view` даёт его прочитать. `Range.split`
+одалживает две части `Writer` одному обратному вызову. `Range.read_into`
+копирует между частями одного займа. Если у них есть общие элементы, функция
+ничего не копирует и возвращает `RangesOverlap`.
+
+Диапазон живёт до конца обратного вызова. Остальное отклоняет компилятор:
+
+- диапазон, который покидает свой обратный вызов;
+- `Writer`, пока одолжены его части, а также слот или буфер, пока одолжен их
+  диапазон, под любым именем;
+- повторный заём той же аренды (`FLICK-T135`).
+
+Чтобы сохранить элементы, скопируйте их через `to_list`. Свидетельство
+`Aligned` относится к началу своего буфера, поэтому у диапазона его нет.
 
 ## Двоичные форматы
 

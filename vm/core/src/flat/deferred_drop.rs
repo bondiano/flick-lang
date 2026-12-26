@@ -6,7 +6,9 @@ use std::mem;
 
 use super::cold::ColdObject;
 use super::heap::FlatHeap;
-use super::layout::{HEADER_WORDS, word0_refcount, word0_slot_count, word0_with_refcount};
+use super::layout::{
+    HEADER_WORDS, OBJ_CELL, word0_kind, word0_refcount, word0_slot_count, word0_with_refcount,
+};
 use super::val::FlatVal;
 use crate::heap::{Data, Error};
 
@@ -124,6 +126,7 @@ impl FlatHeap {
         }
         self.clear_layout_flag(ptr, w0);
         self.stats.frees += 1;
+        self.stats.cells_freed += usize::from(word0_kind(w0) == OBJ_CELL);
         self.stats.live_objects -= 1;
         self.sub_live_bytes(bytes);
         self.free_block(ptr, cap_words);
@@ -196,7 +199,6 @@ impl FlatHeap {
     }
 
     fn note_cold_drop(&mut self, obj: &ColdObject) {
-        self.stats.cells_freed += usize::from(matches!(obj, ColdObject::Cell { .. }));
         if Self::is_eager_finalizer_cold(obj) {
             self.live_eager_finalizers = self.live_eager_finalizers.saturating_sub(1);
         }

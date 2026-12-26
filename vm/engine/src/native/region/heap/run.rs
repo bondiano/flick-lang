@@ -17,6 +17,13 @@ use crate::native::backend::{
     RegionBackend, RegionExecution, RegionInstance, RegionModule, RegionStart,
 };
 
+/// The fuel after which the machine gets a loop back, a few milliseconds of it.
+const LOOP_FUEL: i64 = 1_000_000;
+
+/// The bytes a call that makes `Ref`s may add to the heap. Only the machine frees
+/// those that hold themselves, so the interpreter runs a call that needs more.
+const MOST_BYTES_WITH_REFS: u32 = 64 << 20;
+
 /// The compiled regions of one program.
 pub(crate) struct HeapRegions {
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
@@ -34,6 +41,8 @@ pub(crate) struct HeapRegions {
 struct Entry {
     /// Whether a call can make objects.
     makes: bool,
+    /// Whether a call can make a `Ref`.
+    makes_refs: bool,
     /// The places in `HeapRegions::globals` of those the entry reads. A closure it
     /// applies can read more, which an instance adds once one did.
     globals: Vec<usize>,
@@ -51,6 +60,8 @@ impl fmt::Debug for HeapRegions {
 pub(crate) struct Call<'a> {
     pub(crate) execution: usize,
     pub(crate) globals: &'a mut [GlobalState],
+    /// Gets each `Ref` the call made that is still there.
+    pub(crate) refs: &'a mut Vec<FlatVal>,
     /// They stay with the caller.
     pub(crate) args: &'a [FlatVal],
     pub(crate) fuel: i64,
@@ -88,6 +99,7 @@ impl HeapRegions {
         let entries = (plan.regions.entries.iter())
             .map(|entry| Entry {
                 makes: plan.makers.contains(&entry.code),
+                makes_refs: plan.ref_makers.contains(&entry.code),
                 globals: (globals.iter().enumerate())
                     .filter(|(_, id)| entry.referenced_globals.contains(id))
                     .map(|(at, _)| at)
@@ -139,7 +151,11 @@ impl Loaded {
         heap: &mut FlatHeap,
         call: &mut Call<'_>,
     ) -> HeapRun {
-        let Entry { makes, globals } = &mut self.entries[entry];
+        let Entry {
+            makes,
+            makes_refs,
+            globals,
+        } = &mut self.entries[entry];
         // that of a closure takes 16 bits
         let Ok(execution) = u16::try_from(call.execution) else {
             return HeapRun::Bailout;
@@ -152,6 +168,10 @@ impl Loaded {
             let Some(state) = heap.begin_new_objects() else {
                 return HeapRun::Bailout;
             };
+            if *makes_refs {
+                heap.limit_new_objects(MOST_BYTES_WITH_REFS);
+            }
+            heap.pause_loops_below(call.fuel - LOOP_FUEL.min(call.fuel / 2));
             state.cast_signed()
         } else {
             0
@@ -168,6 +188,9 @@ impl Loaded {
         let entered = self.instance.enter(heap, &mut |region| {
             run = enter(region, entry, start, call, ids, globals, &mut evaluated);
         });
+        if *makes && matches!(run, Some(Ended::Completed(..))) && heap.has_taken_cell() {
+            run = Some(Ended::Bailout);
+        }
         let Some(Ended::Completed(result, fuel, is_raised)) = run else {
             if *makes {
                 heap.abandon_new_objects();
@@ -179,7 +202,7 @@ impl Loaded {
             };
         };
         // the region borrowed its arguments, and the result can be in them
-        adopt(heap, *makes, result, &evaluated, call.globals).map_or(HeapRun::Trap, |result| {
+        adopt(heap, *makes, result, &evaluated, call).map_or(HeapRun::Trap, |result| {
             if is_raised {
                 HeapRun::Raised(result, fuel)
             } else {
@@ -247,19 +270,19 @@ fn adopt(
     makes: bool,
     result: FlatVal,
     evaluated: &[(usize, FlatVal)],
-    globals: &mut [GlobalState],
+    call: &mut Call<'_>,
 ) -> Result<FlatVal, Error> {
     if evaluated.is_empty() {
         let mut roots = [result];
-        adopt_roots(heap, makes, &mut roots)?;
+        adopt_roots(heap, makes, &mut roots, call.refs)?;
         return Ok(roots[0]);
     }
     let values = evaluated.iter().map(|&(_, value)| value);
     let mut roots: Vec<_> = iter::once(result).chain(values).collect();
-    adopt_roots(heap, makes, &mut roots)?;
+    adopt_roots(heap, makes, &mut roots, call.refs)?;
     for (&(id, _), &value) in evaluated.iter().zip(&roots[1..]) {
-        if matches!(globals[id], GlobalState::Empty) {
-            globals[id] = GlobalState::Ready(value);
+        if matches!(call.globals[id], GlobalState::Empty) {
+            call.globals[id] = GlobalState::Ready(value);
         } else {
             heap.drop_val(value)?;
         }
@@ -267,9 +290,14 @@ fn adopt(
     Ok(roots[0])
 }
 
-fn adopt_roots(heap: &mut FlatHeap, makes: bool, roots: &mut [FlatVal]) -> Result<(), Error> {
+fn adopt_roots(
+    heap: &mut FlatHeap,
+    makes: bool,
+    roots: &mut [FlatVal],
+    refs: &mut Vec<FlatVal>,
+) -> Result<(), Error> {
     if makes {
-        return heap.adopt_new_objects(roots);
+        return heap.adopt_new_objects(roots, refs);
     }
     for root in roots {
         *root = heap.dup(*root)?;

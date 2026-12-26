@@ -21,7 +21,7 @@ use super::emit::{
 use super::lists::emit_append;
 use super::patterns::{emit_bindings, is_covered};
 use super::strings::{self, emit_join, emit_literal, emit_number, emit_show};
-use super::{FN_ALLOC, FN_REUSE, FN_UNIQUE, MOST_FIELDS, builds, callbacks, reads, wide};
+use super::{FN_ALLOC, FN_REUSE, FN_UNIQUE, MOST_FIELDS, bigs, builds, callbacks, reads, wide};
 use crate::flat_tables::compile_record_names;
 use crate::opcode::{Instr, Prepared as EnginePrepared, ValueSource};
 
@@ -72,7 +72,12 @@ pub(super) fn makes_object(bytecode: &EnginePrepared, instr: &Instr) -> bool {
         Instr::Primitive { kind, .. } if builds::is_covered(*kind) || wide::is_show(*kind) => true,
         Instr::Dictionary { entries, .. } => dictionaries::is_covered(bytecode, entries),
         Instr::Match { pattern, .. } => is_covered(pattern),
-        _ => strings::makes_string(instr) || reads::makes_object(instr) || wide::makes_wide(instr),
+        _ => {
+            strings::makes_string(instr)
+                || reads::makes_object(instr)
+                || wide::makes_wide(instr)
+                || bigs::makes_big(instr)
+        }
     }
 }
 
@@ -225,7 +230,7 @@ fn emit_text_or_list(em: &mut FnEmitter<'_, '_>, instr: &Instr) -> bool {
 }
 
 /// Leaves a block for `fields` of them in `s_i32_1`, or returns.
-fn emit_block(em: &mut FnEmitter<'_, '_>, fields: usize) {
+pub(super) fn emit_block(em: &mut FnEmitter<'_, '_>, fields: usize) {
     let cap = FlatHeap::rounded_words(HEADER_WORDS + fields);
     push_ops(em, &[I::I32Const(i32::from(cap)), I::Call(FN_ALLOC)]);
     keep_block(em);
@@ -259,7 +264,7 @@ pub(super) fn emit_object(
     emit_fields(em, values);
 }
 
-fn emit_header(em: &mut FnEmitter<'_, '_>, kind: u8, flags: u8, fields: usize) {
+pub(super) fn emit_header(em: &mut FnEmitter<'_, '_>, kind: u8, flags: u8, fields: usize) {
     let slots = u16::try_from(fields).expect("fields fit u16");
     em.heap_store(&[
         I::LocalGet(em.s_i32_1),

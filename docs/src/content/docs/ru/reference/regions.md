@@ -1,6 +1,6 @@
 ---
 title: "Регионы и захваты"
-source_hash: "7049e93c2d473086"
+source_hash: "e8cd3857f4a59d2e"
 ---
 
 `scope` освобождает полученные ресурсы, когда его тело завершается.
@@ -478,6 +478,8 @@ let default_and_explicit () = scope {
   одалживает элементы слота обратному вызову, как `borrow_owned` одалживает
   ячейку. `BufferPool.read`, `write`, `fill` и `copy_out` работают со
   `Slot` внутри него, а `BufferPool.capacity` чистая.
+  `BufferPool.lend` и `lend_writer` одалживают часть слота
+  [на месте](../buffers/#диапазоны-на-месте).
 - `BufferPool.slots` чистая. `BufferPool.free` считает свободные слоты и
   требует `State`.
 

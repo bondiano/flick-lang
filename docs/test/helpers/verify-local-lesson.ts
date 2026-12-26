@@ -15,6 +15,12 @@ const officialDependencies = (): string => {
   return `[dependencies]\n${officialPackages.map((p) => `${p} = "${version}"\n`).join("")}`;
 };
 
+/** Writes the manifests of a Flick library in `dir`, which sees every official package. */
+export const writeLocalProject = (dir: string, dependencies?: Readonly<Record<string, string>>): void => {
+  writeFileSync(path.join(dir, "flick.toml"), `schema-version = 1\n[project]\nkind = "lib"\n[tools]\n"flick/go" = ["go"]\n${officialDependencies()}`);
+  writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "@flick-tour/local", private: true, ...(dependencies ? { dependencies } : {}) }) + "\n");
+};
+
 export const verifyLocalLesson = (lesson: Lesson): void => {
   const check = lesson.local;
   assert.ok(check);
@@ -25,12 +31,7 @@ export const verifyLocalLesson = (lesson: Lesson): void => {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/KEY|SECRET|TOKEN|PASSWORD/i.test(key)));
   env.FLICK_STD_PATH = path.join(repo, "packages/std");
   try {
-    writeFileSync(path.join(dir, "flick.toml"), `schema-version = 1\n[project]\nkind = "lib"\n[tools]\n"flick/go" = ["go"]\n${officialDependencies()}`);
-    writeFileSync(path.join(dir, "package.json"), JSON.stringify({
-      name: "@flick-tour/local",
-      private: true,
-      ...(check.adapter ? { dependencies: { "@flick-lang/effect-ts": "workspace:*" } } : {}),
-    }) + "\n");
+    writeLocalProject(dir, check.adapter ? { "@flick-lang/effect-ts": "workspace:*" } : undefined);
     mkdirSync(path.join(dir, "src"), { recursive: true });
     const source = check.source ?? (check.command === "test" ? "test" : check.command === "prove" ? "proofs" : "src");
     mkdirSync(path.join(dir, source), { recursive: true });
