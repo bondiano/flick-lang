@@ -8,22 +8,15 @@
 
 use std::borrow::Cow;
 
+#[cfg(not(target_arch = "wasm32"))]
 use flick_backend_support::suspension::{TailResumeConfig, optimize_typed_memory};
+use flick_core::ir::memory::Program;
+#[cfg(not(target_arch = "wasm32"))]
 use flick_core::ir::memory::{
-    self, Block, Exit, Instruction, Operation, Program, TargetMemoryProfile, TypedMemoryProgram,
+    self, Block, Exit, Instruction, Operation, TargetMemoryProfile, TypedMemoryProgram,
 };
 
-fn target_profile() -> TargetMemoryProfile {
-    #[cfg(target_arch = "wasm32")]
-    {
-        TargetMemoryProfile::target_32()
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        TargetMemoryProfile::target_64()
-    }
-}
-
+#[cfg(not(target_arch = "wasm32"))]
 fn block_has_handle(block: &Block) -> bool {
     for instr in &block.instructions {
         if let Instruction::Let { value, .. } = instr
@@ -38,6 +31,7 @@ fn block_has_handle(block: &Block) -> bool {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn program_has_handle(program: &Program) -> bool {
     program
         .functions
@@ -48,11 +42,16 @@ fn program_has_handle(program: &Program) -> bool {
 /// Runs the shared `#2529`/`#2530` pass over `program` when it contains at least
 /// one `Operation::Handle`, returning a validated rewritten [`Program`] if any
 /// closed pure scalar tail-resume `Perform` sites were eliminated.
+///
+/// On `wasm32` (`flick-vm-wasm`), omits `flick-backend-support` to stay within
+/// the browser VM bundle budget; `opt_scalar_pass` continues to optimize scalar
+/// handlers there.
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn optimize_shared_suspension(program: &Program) -> Cow<'_, Program> {
     if !program_has_handle(program) {
         return Cow::Borrowed(program);
     }
-    let mut typed = TypedMemoryProgram::new(program.clone(), target_profile());
+    let mut typed = TypedMemoryProgram::new(program.clone(), TargetMemoryProfile::target_64());
     let (_report, metrics) = optimize_typed_memory(&mut typed, &TailResumeConfig::default());
     if metrics.rewritten_performs == 0 {
         return Cow::Borrowed(program);
@@ -64,7 +63,12 @@ pub(super) fn optimize_shared_suspension(program: &Program) -> Cow<'_, Program> 
     }
 }
 
-#[cfg(test)]
+#[cfg(target_arch = "wasm32")]
+pub(super) fn optimize_shared_suspension(program: &Program) -> Cow<'_, Program> {
+    Cow::Borrowed(program)
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use std::collections::BTreeMap;
 
@@ -73,7 +77,7 @@ mod tests {
     };
     use flick_core::ir::memory::{
         Block, Exit, Function, Global, HandlerEffect, HandlerOperation, Instruction, Local, Name,
-        Operation, Program, TypedMemoryProgram, ValueRep,
+        Operation, Program, TargetMemoryProfile, TypedMemoryProgram, ValueRep,
     };
     use flick_core::ir::{BinOp, Lit};
     use flick_core::numeric::{Arith, Num};
@@ -81,13 +85,12 @@ mod tests {
     use flick_vm_core::{Heap, ProgramOutcome, Value};
     use flick_vm_stdlib::HostMode;
 
-    use super::target_profile;
     use crate::execute_prepared_outcome;
     use crate::opcode::{Instr, PrepareOpts, Prepared};
     use crate::prepare::{prepare_base, prepare_with_opts};
 
     fn inspect_shared_suspension(program: &Program) -> (SuspensionReport, RewriteMetrics) {
-        let mut typed = TypedMemoryProgram::new(program.clone(), target_profile());
+        let mut typed = TypedMemoryProgram::new(program.clone(), TargetMemoryProfile::target_64());
         optimize_typed_memory(&mut typed, &TailResumeConfig::default())
     }
 
