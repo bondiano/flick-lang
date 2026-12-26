@@ -94,7 +94,7 @@ pub(crate) fn prepare_target(
     if let Some(problem) = project.and_then(|p| backends::check_runtime(p, &backend, &resolved)) {
         return Err((SourceMap::default(), vec![problem]));
     }
-    if let Err(problem) = builtins::prepare_in(stages_by_class) {
+    if let Err(problem) = builtins::prepare_to_lower(stages_by_class) {
         return Err((SourceMap::default(), vec![problem]));
     }
     Ok(PreparedTarget {

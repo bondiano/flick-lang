@@ -105,9 +105,22 @@ fn prepare_apart() -> bool {
 /// of its own. Once a process for each: a watching command, the passes of
 /// `--fix` and a build inside `run` ask again.
 pub fn prepare_in(stages_by_class: bool) -> Result<(), Diagnostic> {
+    prepare_with(stages_by_class, types::try_builtins)
+}
+
+/// [`prepare_in`] for a command that goes on to read the IR of the built-in
+/// modules: when they are not saved, the check that lowers them is the only
+/// full one.
+pub fn prepare_to_lower(stages_by_class: bool) -> Result<(), Diagnostic> {
+    prepare_with(stages_by_class, build::try_builtin_bundle)
+}
+
+type Check = fn(bool) -> Result<&'static [Interface], String>;
+
+fn prepare_with(stages_by_class: bool, check: Check) -> Result<(), Diagnostic> {
     static PREPARED: [PerWorld<Result<(), Diagnostic>>; 2] = [PerWorld::new(), PerWorld::new()];
     PREPARED[usize::from(stages_by_class)]
-        .get_or_init(|| roles_fit().and_then(|()| read_or_check(stages_by_class)))
+        .get_or_init(|| roles_fit().and_then(|()| read_or_check(stages_by_class, check)))
         .clone()
 }
 
@@ -155,11 +168,9 @@ fn roles_fit() -> Result<(), Diagnostic> {
     }
 }
 
-fn read_or_check(stages_by_class: bool) -> Result<(), Diagnostic> {
+fn read_or_check(stages_by_class: bool, check: Check) -> Result<(), Diagnostic> {
     let Some((dir, binary, name)) = location(stages_by_class) else {
-        return types::try_builtins(stages_by_class)
-            .map(drop)
-            .map_err(|p| unfit(&p));
+        return check(stages_by_class).map(drop).map_err(|p| unfit(&p));
     };
     let path = dir.join(&name);
     let started = Instant::now();
@@ -171,7 +182,7 @@ fn read_or_check(stages_by_class: bool) -> Result<(), Diagnostic> {
         types::install_builtins(stages_by_class, interfaces);
         return Ok(());
     }
-    let checked = types::try_builtins(stages_by_class).map_err(|p| unfit(&p))?;
+    let checked = check(stages_by_class).map_err(|p| unfit(&p))?;
     timings::phase("built-in modules checked", started.elapsed());
     let mut json = Vec::new();
     for interface in checked {

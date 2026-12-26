@@ -131,8 +131,13 @@ fn run(args: CommandArguments, raw_argv: &[OsString]) -> ExitCode {
             return report(outcome, &args.global);
         }
     }
+    let prepare = match &args.cmd {
+        // its first phrase runs beside the lowered modules
+        Commands::Repl(_) => builtins::prepare_to_lower,
+        _ => builtins::prepare_in,
+    };
     if needs_upfront_builtins(&args.cmd)
-        && let Err(diagnostic) = builtins::prepare()
+        && let Err(diagnostic) = prepare(false)
     {
         let outcome = Outcome {
             sources: SourceMap::default(),
