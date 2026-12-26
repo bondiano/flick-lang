@@ -256,6 +256,9 @@ pub struct Body {
     /// Pre-order branch/arm byte spans `[start, end]` of `If` and `Match` nodes in `term`.
     #[cfg(not(target_arch = "wasm32"))]
     pub branches: Vec<[u32; 2]>,
+    /// Pre-order byte spans of the `App` nodes in `term`, one for each argument.
+    /// An interface does not keep them.
+    pub calls: Vec<[u32; 2]>,
 }
 
 impl PartialEq for Body {
@@ -279,6 +282,7 @@ impl Body {
     pub fn strip_spans(&mut self) {
         self.at = None;
         self.branches.clear();
+        self.calls.clear();
     }
 
     /// Finds the byte span of the `index`-th branch/arm of `target` inside `self.term`.

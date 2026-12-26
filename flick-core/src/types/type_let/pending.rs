@@ -4,6 +4,8 @@
 use std::mem;
 
 use super::eval::{self, BudgetKind, DiagTrace, EvalBudget, Fuel, Stop};
+#[cfg(not(target_arch = "wasm32"))]
+use super::eval::{CallCost, CostPlace};
 use crate::diagnostics::{Diagnostic, codes};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::source::FileId;
@@ -84,7 +86,52 @@ impl Checker<'_> {
                 diag = diag.with_related(Span::new(file, b.span[0], b.span[1]), b.label);
             }
         }
+        if let Some((kind, limit, calls)) = &trace.spent {
+            for (span, note) in calls
+                .iter()
+                .filter_map(|cost| self.cost_note(*kind, *limit, cost))
+            {
+                diag = diag.with_related(span, note);
+            }
+        }
         diag
+    }
+
+    /// Where a call that spent at least a tenth of `limit` is written, and
+    /// how much it spent.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn cost_note(&self, kind: BudgetKind, limit: u64, cost: &CallCost) -> Option<(Span, String)> {
+        let (span, call, calls) = match &cost.place {
+            CostPlace::Expression => return None,
+            CostPlace::Call { at, .. } => {
+                let call = "this call".to_owned();
+                (Span::new(self.file, at[0], at[1]), call, false)
+            }
+            CostPlace::Body { module, name, at } => {
+                let [start, end] = (*at)?;
+                let span = Span::new(self.defining_file(module)?, start, end);
+                (span, format!("the calls in `{name}`"), true)
+            }
+        };
+        let spent = cost.stats.spent(kind);
+        if spent * 10 < limit {
+            return None;
+        }
+        let (take, make, nest) = if calls {
+            ("take", "make", "nest")
+        } else {
+            ("takes", "makes", "nests")
+        };
+        let did = match kind {
+            BudgetKind::Steps => format!("{take} {spent} of the {limit} steps"),
+            BudgetKind::Depth => format!("{nest} {spent} deep"),
+            BudgetKind::Nodes => format!("{make} {spent} of the {limit} type nodes"),
+            BudgetKind::SymbolBytes => {
+                format!("{make} {spent} of the {limit} UTF-8 symbol bytes")
+            }
+            BudgetKind::IntBits => return None,
+        };
+        Some((span, format!("{call} {did}")))
     }
 
     /// Prefer the underlying reduction error when comparing computed types:
@@ -104,18 +151,19 @@ impl Checker<'_> {
                     .borrowed_head_observing(ty, false, &mut |_, _| true)
                     .into_owned();
                 let mut fuel = Fuel::traced(EvalBudget::COMPILE);
-                let (code, message) = match self.normalize_index(&head, &mut fuel).err()? {
-                    Stop::Domain(why) => (codes::T096, why),
-                    Stop::Limit(why) => (codes::T100, why),
+                let stop = self.normalize_index(&head, &mut fuel).err()?;
+                let (code, message) = match &stop {
+                    Stop::Domain(why) => (codes::T096, why.clone()),
+                    Stop::Limit(why) => (codes::T100, why.clone()),
                     Stop::Budget(kind) => (
                         codes::T100,
-                        self.reduction_over_budget(ty, None, kind, fuel.budget()),
+                        self.reduction_over_budget(ty, None, *kind, fuel.budget()),
                     ),
                     Stop::Stuck | Stop::Cancelled => return None,
                 };
                 Some(self.with_reduction_provenance(
                     Diagnostic::error(code, message, span),
-                    fuel.diag_ref(),
+                    fuel.trace_of(&stop),
                     None,
                 ))
             })
@@ -132,7 +180,7 @@ impl Checker<'_> {
         let shown = written.map_or_else(|| self.show_written(ty), ToOwned::to_owned);
         match kind {
             BudgetKind::Steps => format!(
-                "reducing `{shown}` takes more than {} steps, or nests too deeply: compute less, or in a tail call",
+                "reducing `{shown}` takes more than {} steps: compute less",
                 budget.steps
             ),
             BudgetKind::Depth => format!(
@@ -160,12 +208,15 @@ impl Checker<'_> {
         for (ty, span, written) in mem::take(&mut self.indices.pending) {
             let zonked = self.zonk(&ty);
             let mut fuel = Fuel::traced(EvalBudget::COMPILE);
-            let (code, message) = match self.normalize_index(&zonked, &mut fuel) {
-                Err(Stop::Domain(why)) => (codes::T096, why),
-                Err(Stop::Limit(why)) => (codes::T100, why),
-                Err(Stop::Budget(kind)) => (
+            let Err(stop) = self.normalize_index(&zonked, &mut fuel) else {
+                continue;
+            };
+            let (code, message) = match &stop {
+                Stop::Domain(why) => (codes::T096, why.clone()),
+                Stop::Limit(why) => (codes::T100, why.clone()),
+                Stop::Budget(kind) => (
                     codes::T100,
-                    self.reduction_over_budget(&zonked, written.as_deref(), kind, fuel.budget()),
+                    self.reduction_over_budget(&zonked, written.as_deref(), *kind, fuel.budget()),
                 ),
                 _ => continue,
             };
@@ -176,7 +227,7 @@ impl Checker<'_> {
             {
                 let diag = self.with_reduction_provenance(
                     Diagnostic::error(code, message, span),
-                    fuel.diag_ref(),
+                    fuel.trace_of(&stop),
                     written.as_deref(),
                 );
                 self.diagnostic(diag);
@@ -201,7 +252,8 @@ impl Checker<'_> {
                     .normalize_index(ty, &mut traced)
                     .err()
                     .unwrap_or(Stop::Budget(BudgetKind::Steps));
-                self.reduction_stopped_with(stop, traced.diag.as_deref(), node)
+                let trace = traced.trace_of(&stop);
+                self.reduction_stopped_with(stop, trace, node)
             }
         }
     }
@@ -229,7 +281,7 @@ impl Checker<'_> {
             _ => (
                 codes::T100,
                 format!(
-                    "reducing `{text}` takes more than {} steps, or nests too deeply: compute less, or in a tail call",
+                    "reducing `{text}` takes more than {} steps: compute less",
                     eval::STEPS
                 ),
             ),

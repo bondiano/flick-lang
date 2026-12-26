@@ -14,7 +14,8 @@ use flick_core::project::{self, ModuleCache};
 use flick_core::resolve::module_syntax;
 use flick_core::source::SourceMap;
 use flick_core::types::{
-    EvalBudget, TypeQueryOptions, TypeQueryStatus, builtin_sources, builtins, evaluate_type_query,
+    CostPlace, CostReport, EvalBudget, EvalStats, TypeQueryOptions, TypeQueryStatus,
+    builtin_sources, builtins, evaluate_type_query,
 };
 
 use crate::utf16::Utf16Cursor;
@@ -300,7 +301,11 @@ impl Session {
     }
 
     /// Evaluates a Flick type expression in the current module with explicit
-    /// resource bounds, returning JSON `{ kind, status, ..., stats }`.
+    /// resource bounds, returning JSON `{ kind, status, ..., stats }`. When
+    /// `max_calls` is more than 0, `costs` has as many of the calls that spent
+    /// most of the exhausted resource, or of the steps, and the sum of the
+    /// other calls.
+    #[expect(clippy::too_many_arguments, reason = "one limit each")]
     pub fn eval_type_query(
         &self,
         expr: &str,
@@ -309,6 +314,7 @@ impl Session {
         max_nodes: u32,
         max_symbol_bytes: u32,
         max_int_bits: u32,
+        max_calls: u32,
     ) -> String {
         let Some(file) = self.file() else {
             return "null".to_owned();
@@ -333,6 +339,7 @@ impl Session {
                 max_int_bits,
             },
             cancelled: None,
+            calls: max_calls as usize,
         };
         match evaluate_type_query(
             expr,
@@ -349,7 +356,6 @@ impl Session {
                 format!(r#"{{"status":"error","diagnostics":{codes_json}}}"#)
             }
             Ok(report) => {
-                let s = report.stats;
                 let mut out = String::from(r#"{"kind":"#);
                 let push_j = |buf: &mut String, v: &str| {
                     buf.push_str(&serde_json::to_string(v).unwrap_or_default());
@@ -381,28 +387,76 @@ impl Session {
                         out.push_str(r#"domain","reason":"#);
                         push_j(&mut out, &reason);
                     }
-                    TypeQueryStatus::Exhausted { kind, reason } => {
+                    TypeQueryStatus::Exhausted {
+                        kind,
+                        limit,
+                        reason,
+                    } => {
                         out.push_str(r#"exhausted","budget_kind":""#);
                         out.push_str(kind.label());
-                        out.push_str(r#"","reason":"#);
+                        let _ = write!(out, r#"","limit":{limit},"reason":"#);
                         push_j(&mut out, &reason);
                     }
                     TypeQueryStatus::Cancelled => out.push_str(r#"cancelled""#),
                 }
-                let _ = write!(
-                    out,
-                    r#","stats":{{"steps":{},"max_depth_seen":{},"nodes_materialized":{},"symbol_bytes_allocated":{},"memo_hits":{},"memo_misses":{}}}}}"#,
-                    s.steps,
-                    s.max_depth_seen,
-                    s.nodes_materialized,
-                    s.symbol_bytes_allocated,
-                    s.memo_hits,
-                    s.memo_misses,
-                );
+                out.push_str(r#","stats":"#);
+                push_stats(&mut out, &report.stats);
+                if let Some(costs) = &report.costs {
+                    push_costs(&mut out, costs, &self.sources.get(file).text);
+                }
+                out.push('}');
                 out
             }
         }
     }
+}
+
+fn push_stats(out: &mut String, s: &EvalStats) {
+    let _ = write!(
+        out,
+        r#"{{"steps":{},"max_depth_seen":{},"nodes_materialized":{},"symbol_bytes_allocated":{},"memo_hits":{},"memo_misses":{},"memo_nodes":{},"memo_symbol_bytes":{}}}"#,
+        s.steps,
+        s.max_depth_seen,
+        s.nodes_materialized,
+        s.symbol_bytes_allocated,
+        s.memo_hits,
+        s.memo_misses,
+        s.memo_nodes,
+        s.memo_symbol_bytes,
+    );
+}
+
+/// Appends `"costs"`; the places of calls are UTF-16 offsets in `text`.
+fn push_costs(out: &mut String, costs: &CostReport, text: &str) {
+    let quoted = |name: &str| serde_json::to_string(name).unwrap_or_default();
+    out.push_str(r#","costs":{"calls":["#);
+    for (i, cost) in costs.calls.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let _ = match &cost.place {
+            CostPlace::Expression => write!(out, r#"{{"place":"expression""#),
+            CostPlace::Call { name, at } => write!(
+                out,
+                r#"{{"place":"call","function":{},"from":{},"to":{}"#,
+                quoted(name),
+                utf16_offset(text, at[0]),
+                utf16_offset(text, at[1]),
+            ),
+            CostPlace::Body { module, name, .. } => write!(
+                out,
+                r#"{{"place":"function","module":{},"function":{}"#,
+                quoted(module),
+                quoted(name),
+            ),
+        };
+        out.push_str(r#","stats":"#);
+        push_stats(out, &cost.stats);
+        out.push('}');
+    }
+    out.push_str(r#"],"other":"#);
+    push_stats(out, &costs.other);
+    out.push('}');
 }
 
 fn builtin_preview(module: &str, start: u32) -> (usize, String) {

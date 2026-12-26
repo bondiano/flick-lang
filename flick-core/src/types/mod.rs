@@ -239,7 +239,7 @@ pub use ty::{
     ScopeId, Stage, Type, fun_stage, stage_of,
 };
 pub(crate) use type_let::termination::admits as admits_recursion;
-pub use type_let::{BudgetKind, EvalBudget, EvalStats};
+pub use type_let::{BudgetKind, CallCost, CostPlace, CostReport, EvalBudget, EvalStats, MAX_CALLS};
 pub use typing::{
     AdtCtorLift, Constructor, DataLift, DefaultShape, ForeignInfo, ForeignOwnerNode,
     ForeignOwnerPolicy, GenericInfo, Identity, IndexWorker, InstanceInfo, Lift, Owner,

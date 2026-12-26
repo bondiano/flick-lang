@@ -48,6 +48,9 @@ break programs.
     | TInt -> (s, { ...r })
     | TStr -> (s, r)
   ```
+- A type-level computation over its budget
+  ([`FLICK-T100`](docs/src/content/docs/reference/errors/flick-t100.md)) names
+  the limit that ran out, and its notes point at the calls that spent it.
 
 ## 0.5.0 — 2026-12-25
 

@@ -94,11 +94,15 @@ impl Checker<'_> {
         let mut limit_msg: Option<String> = None;
         for t in [a, b] {
             let mut fuel = Fuel::traced(EvalBudget::COMPILE);
-            match self.normalize_index(t, &mut fuel) {
-                Err(Stop::Budget(kind)) => {
+            let stop = self.normalize_index(t, &mut fuel).err();
+            if let Some(stop) = &stop {
+                fuel.trace_of(stop);
+            }
+            match stop {
+                Some(Stop::Budget(kind)) => {
                     budget_hit.get_or_insert(kind);
                 }
-                Err(Stop::Limit(why)) => {
+                Some(Stop::Limit(why)) => {
                     limit_msg.get_or_insert(why);
                 }
                 _ => {}

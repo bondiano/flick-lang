@@ -3,7 +3,7 @@ use std::sync::atomic::AtomicBool;
 
 use super::convert::TyVar;
 use super::ty::{Index, Type};
-use super::type_let::{BudgetKind, EvalBudget, EvalStats, Fuel, Stop};
+use super::type_let::{BudgetKind, CostReport, EvalBudget, EvalStats, Fuel, Stop};
 use super::{
     Builtins, Checker, ForeignBackendSpec, Kind, Limits, Options, StaticContext, Thresholds,
     Watched, builtin_env, builtins, checker_in, convert,
@@ -36,7 +36,11 @@ pub enum TypeQueryStatus {
     /// Reduction stopped at a primitive domain check.
     Domain { reason: String },
     /// Reduction stopped at an interactive budget or resource limit.
-    Exhausted { kind: BudgetKind, reason: String },
+    Exhausted {
+        kind: BudgetKind,
+        limit: u64,
+        reason: String,
+    },
     /// Reduction observed cancellation and must never be rendered as a computed type.
     Cancelled,
 }
@@ -87,6 +91,8 @@ pub struct TypeQueryReport {
     pub kind_display: String,
     pub status: TypeQueryStatus,
     pub stats: EvalStats,
+    /// Where `stats` were spent, when the query asked.
+    pub costs: Option<CostReport>,
 }
 
 /// Caller context and resource bounds for [`evaluate_type_query`].
@@ -97,6 +103,9 @@ pub struct TypeQueryOptions<'a> {
     pub local_vars: &'a [(String, Kind)],
     pub budget: EvalBudget,
     pub cancelled: Option<&'a AtomicBool>,
+    /// How many of the most expensive calls to report, at most
+    /// [`MAX_CALLS`](super::type_let::MAX_CALLS); 0 records none.
+    pub calls: usize,
 }
 
 impl Default for TypeQueryOptions<'_> {
@@ -106,6 +115,7 @@ impl Default for TypeQueryOptions<'_> {
             local_vars: &[],
             budget: EvalBudget::INTERACTIVE,
             cancelled: None,
+            calls: 0,
         }
     }
 }
@@ -303,12 +313,16 @@ pub fn evaluate_type_query(
     let kind_display = format_kind_scheme(&resolved_kind);
 
     let mut fuel = Fuel::interactive(query_opts.budget, query_opts.cancelled);
+    if query_opts.calls > 0 {
+        fuel = fuel.profiled();
+    }
     if fuel.check_cancelled().is_err() {
         return Ok(TypeQueryReport {
             kind: resolved_kind,
             kind_display,
             status: TypeQueryStatus::Cancelled,
             stats: fuel.stats,
+            costs: None,
         });
     }
 
@@ -319,38 +333,31 @@ pub fn evaluate_type_query(
             kind_display,
             status: TypeQueryStatus::Plain,
             stats: fuel.stats,
+            costs: None,
         });
     }
 
     let status = match checker.normalize_index(&expanded, &mut fuel) {
         Err(Stop::Cancelled) => TypeQueryStatus::Cancelled,
         Err(Stop::Budget(kind)) => {
-            let reason = match kind {
-                BudgetKind::Steps => format!(
-                    "reduction stopped: exceeded interactive budget ({} steps, depth {})",
-                    query_opts.budget.steps, query_opts.budget.depth
-                ),
-                BudgetKind::Depth => format!(
-                    "reduction stopped: exceeded interactive budget (depth {} limit)",
-                    query_opts.budget.depth
-                ),
-                BudgetKind::Nodes => format!(
-                    "reduction stopped: exceeded interactive budget ({} nodes)",
-                    query_opts.budget.max_nodes
-                ),
-                BudgetKind::SymbolBytes => format!(
-                    "reduction stopped: exceeded interactive budget ({} UTF-8 symbol bytes)",
-                    query_opts.budget.max_symbol_bytes
-                ),
-                BudgetKind::IntBits => format!(
-                    "reduction stopped: exceeded interactive budget ({}-bit integer range)",
-                    query_opts.budget.max_int_bits
-                ),
+            let limit = query_opts.budget.limit(kind);
+            let what = match kind {
+                BudgetKind::Steps => format!("{limit} steps"),
+                BudgetKind::Depth => format!("depth {limit}"),
+                BudgetKind::Nodes => format!("{limit} nodes"),
+                BudgetKind::SymbolBytes => format!("{limit} UTF-8 symbol bytes"),
+                BudgetKind::IntBits => format!("{limit}-bit integer range"),
             };
-            TypeQueryStatus::Exhausted { kind, reason }
+            let reason = format!("reduction stopped: exceeded interactive budget ({what})");
+            TypeQueryStatus::Exhausted {
+                kind,
+                limit,
+                reason,
+            }
         }
         Err(Stop::Limit(why)) => TypeQueryStatus::Exhausted {
             kind: BudgetKind::IntBits,
+            limit: i128::BITS.into(),
             reason: format!("reduction stopped: {why}"),
         },
         Err(Stop::Domain(why)) => TypeQueryStatus::Domain {
@@ -375,11 +382,16 @@ pub fn evaluate_type_query(
         }
     };
 
+    let spent = match &status {
+        TypeQueryStatus::Exhausted { kind, .. } => *kind,
+        _ => BudgetKind::Steps,
+    };
     Ok(TypeQueryReport {
         kind: resolved_kind,
         kind_display,
         status,
         stats: fuel.stats,
+        costs: fuel.costs(spent, query_opts.calls),
     })
 }
 

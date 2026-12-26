@@ -3,7 +3,7 @@
 
 use std::sync::atomic::AtomicBool;
 
-use crate::diagnostics::{Severity, codes};
+use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::iface::Interface;
 use crate::resolve::{self, Module};
 use crate::source::{FileId, SourceMap};
@@ -47,7 +47,18 @@ type ReusePair : Nat -> (Symbol, Symbol)
 type let ReusePair n = (JoinMany n "xy", JoinMany n "xy")
 "#;
 
-fn check_module(src: &str) -> (Interface, FileId, resolve::ModuleSyntax) {
+pub(super) fn check_module(src: &str) -> (Interface, FileId, resolve::ModuleSyntax) {
+    let (iface, file, syntax, errors) = check_reporting(src);
+    assert!(errors.is_empty(), "{errors:?}");
+    (iface, file, syntax)
+}
+
+/// The errors of a module that does not check.
+pub(super) fn check_module_reporting(src: &str) -> Vec<Diagnostic> {
+    check_reporting(src).3
+}
+
+fn check_reporting(src: &str) -> (Interface, FileId, resolve::ModuleSyntax, Vec<Diagnostic>) {
     let mut sources = SourceMap::default();
     let file = sources.add("cost.fl", src);
     let parsed = syntax::parse(src, file);
@@ -81,12 +92,11 @@ fn check_module(src: &str) -> (Interface, FileId, resolve::ModuleSyntax) {
         },
         &mut iface,
     ));
-    let errors: Vec<_> = diags
+    let errors = diags
         .into_iter()
         .filter(|d| d.severity == Severity::Error)
         .collect();
-    assert!(errors.is_empty(), "{errors:?}");
-    (iface, file, syntax)
+    (iface, file, syntax, errors)
 }
 
 fn run_query(
@@ -109,6 +119,7 @@ fn run_query(
             local_vars,
             budget,
             cancelled,
+            calls: 0,
         },
     )
     .expect("well-kinded query")
@@ -147,6 +158,7 @@ fn repeat_exact_step_depth_and_node_boundaries() {
             symbol_bytes_allocated: 0,
             memo_hits: 0,
             memo_misses: 4,
+            ..EvalStats::default()
         }
     );
     // Re-running on a fresh query gives bit-identical deterministic counters.
@@ -244,6 +256,7 @@ fn symbol_bytes_and_int_bits_boundaries_fire_before_allocation() {
             symbol_bytes_allocated: 40,
             memo_hits: 0,
             memo_misses: 4,
+            ..EvalStats::default()
         }
     );
 
@@ -431,6 +444,8 @@ fn deep_equality_charges_steps_and_reuse_hits_memo() {
             symbol_bytes_allocated: 2,
             memo_hits: 1,
             memo_misses: 2,
+            memo_nodes: 2,
+            memo_symbol_bytes: 2,
         }
     );
     assert_eq!(
@@ -442,6 +457,8 @@ fn deep_equality_charges_steps_and_reuse_hits_memo() {
             symbol_bytes_allocated: 22,
             memo_hits: 1,
             memo_misses: 12,
+            memo_nodes: 12,
+            memo_symbol_bytes: 22,
         }
     );
 
@@ -463,6 +480,8 @@ fn deep_equality_charges_steps_and_reuse_hits_memo() {
             symbol_bytes_allocated: 34,
             memo_hits: 1,
             memo_misses: 4,
+            memo_nodes: 1,
+            memo_symbol_bytes: 6,
         }
     );
 }
@@ -576,6 +595,7 @@ fn stopped_queries_do_not_poison_memo_and_open_terms_never_cache() {
             symbol_bytes_allocated: 0,
             memo_hits: 0,
             memo_misses: 0,
+            ..EvalStats::default()
         }
     );
 }
