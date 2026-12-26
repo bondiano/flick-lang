@@ -9,6 +9,11 @@ use super::{CLASSES, Runs, Shown, Verdict, Walk, class_name, kind_supports_capab
 /// on every level, as in `Nest (List a)`, makes a new type to unfold each
 /// time, so such a type fails once the budget is spent.
 const MAX_UNFOLDS: usize = 1024;
+
+/// How many parts the named types of one derivation may have together. An
+/// argument that doubles on every level, as in `Nest (a, a)`, grows past any
+/// use of it long before `MAX_UNFOLDS` levels.
+const MAX_PARTS: usize = 1 << 16;
 use crate::iface::{Entity, Namespace};
 use crate::types::Checker;
 use crate::types::classes::Dict;
@@ -114,7 +119,11 @@ impl Checker<'_> {
             return Verdict::Holds;
         }
         walk.unfolds += 1;
-        if walk.unfolds > MAX_UNFOLDS {
+        let outgrown = ty.contains(&mut |_| {
+            walk.parts += 1;
+            walk.parts > MAX_PARTS
+        });
+        if outgrown || walk.unfolds > MAX_UNFOLDS {
             return Verdict::too_large();
         }
         walk.seen.push((ty.clone(), class));

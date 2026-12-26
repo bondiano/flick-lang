@@ -570,8 +570,8 @@ typed `^{s}` or `^c` is never `Send`. Data that keeps functions (`@stores`)
 follows the same rule. A recursive type holds a class when
 every constructor's fields do, assuming the class for the same type while it
 is unfolded. A type whose argument grows on each level, as in
-`Nest (List a)`, unfolds into ever larger types, and the check gives up on
-it. A constructor's own type variables have only the capabilities its
+`Nest (List a)` or `Nest (a, a)`, unfolds into ever larger types, and the
+check gives up on it. A constructor's own type variables have only the capabilities its
 constraints name.
 
 ```flick

@@ -150,6 +150,8 @@ struct Walk {
     seen: Vec<(Type, Lang)>,
     /// How many named types it has unfolded.
     unfolds: usize,
+    /// How many parts those types have together.
+    parts: usize,
     /// How the checked type reaches the current part.
     path: Vec<String>,
     /// The native type whose covering body, not its claims, is checked.
@@ -175,6 +177,7 @@ impl Walk {
             class,
             seen: Vec::new(),
             unfolds: 0,
+            parts: 0,
             path: Vec::new(),
             covering: None,
             reach: None,
