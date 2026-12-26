@@ -88,12 +88,25 @@ pub struct SourceMapEntry {
     pub column: u32,
 }
 
+/// Core WebAssembly import declared by an LLVM IR function (`wasm-import-module` / `wasm-import-name`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WasmImportDecl {
+    pub module: String,
+    pub name: String,
+    pub llvm_symbol: String,
+    pub params: Vec<String>,
+    pub ret: String,
+}
+
 /// Deterministic LLVM IR module assembler.
 pub struct ModuleWriter {
     profile: TargetProfile,
     emit_debug: bool,
     globals: String,
     decls: BTreeMap<String, String>,
+    wasm_import_attrs: Vec<(u32, String, String)>,
+    wasm_import_map: BTreeMap<(String, String), String>,
+    pub wasm_imports: Vec<WasmImportDecl>,
     funcs: String,
     utf16_pool: BTreeMap<Vec<u16>, String>,
     utf8_pool: BTreeMap<Vec<u8>, String>,
@@ -124,6 +137,9 @@ impl ModuleWriter {
             emit_debug,
             globals: String::new(),
             decls: BTreeMap::new(),
+            wasm_import_attrs: Vec::new(),
+            wasm_import_map: BTreeMap::new(),
+            wasm_imports: Vec::new(),
             funcs: String::new(),
             utf16_pool: BTreeMap::new(),
             utf8_pool: BTreeMap::new(),
@@ -131,6 +147,38 @@ impl ModuleWriter {
             debug_locs: Vec::new(),
             source_map: Vec::new(),
         }
+    }
+
+    /// Registers a core WebAssembly function import via LLVM `wasm-import-module`
+    /// and `wasm-import-name` attributes, returning the LLVM symbol name.
+    pub fn declare_wasm_import(
+        &mut self,
+        import_module: &str,
+        import_name: &str,
+        params: &[LlvmType],
+        ret: LlvmType,
+    ) -> String {
+        let key = (import_module.to_owned(), import_name.to_owned());
+        if let Some(sym) = self.wasm_import_map.get(&key) {
+            return sym.clone();
+        }
+        let idx = u32::try_from(self.wasm_import_attrs.len()).unwrap_or(0);
+        let sym = format!("__flick_wit_imp_{idx}");
+        let param_ir: Vec<String> = params.iter().map(|t| t.ir_name().into_owned()).collect();
+        let ret_ir = ret.ir_name().into_owned();
+        let sig = format!("declare {ret_ir} @{sym}({}) #{idx}", param_ir.join(", "));
+        self.decls.insert(sym.clone(), sig);
+        self.wasm_import_attrs
+            .push((idx, import_module.to_owned(), import_name.to_owned()));
+        self.wasm_import_map.insert(key, sym.clone());
+        self.wasm_imports.push(WasmImportDecl {
+            module: import_module.to_owned(),
+            name: import_name.to_owned(),
+            llvm_symbol: sym.clone(),
+            params: param_ir,
+            ret: ret_ir,
+        });
+        sym
     }
 
     /// Declares an external function once, keyed by its LLVM symbol name.
@@ -319,6 +367,17 @@ impl ModuleWriter {
             out.push('\n');
         }
         out.push_str(&self.funcs);
+        for (idx, imp_mod, imp_name) in &self.wasm_import_attrs {
+            let _ = writeln!(
+                out,
+                "attributes #{idx} = {{ \"wasm-import-module\"=\"{}\" \"wasm-import-name\"=\"{}\" }}",
+                escape_meta(imp_mod),
+                escape_meta(imp_name),
+            );
+        }
+        if !self.wasm_import_attrs.is_empty() {
+            out.push('\n');
+        }
         if self.emit_debug && !self.debug_subprograms.is_empty() {
             write_debug_metadata(&mut out, sources, &self.debug_subprograms, &self.debug_locs);
         }

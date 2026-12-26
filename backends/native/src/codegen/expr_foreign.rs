@@ -416,13 +416,7 @@ impl FnLower<'_> {
                     .emit(&format!("{out} = sitofp i32 {} to double", evaled[0].repr));
                 Ok(LlvmVal::new(LlvmType::F64, out))
             }
-            _ => Err(CodegenError::at(
-                span,
-                format!(
-                    "unsupported foreign binding `{module}.{name}` on native target `{}`",
-                    self.rt.profile.triple
-                ),
-            )),
+            _ => self.lower_wit_foreign_call(module, name, &evaled, span),
         }
     }
 }

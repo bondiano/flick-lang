@@ -1267,7 +1267,11 @@ dependencies = [
  "flick-backend-support",
  "flick-ir",
  "serde_json",
+ "wasm-encoder 0.262.0",
+ "wasmparser 0.262.0",
  "wasmtime",
+ "wit-component 0.262.0",
+ "wit-parser 0.262.0",
 ]
 
 [[package]]
