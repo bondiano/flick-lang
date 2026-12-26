@@ -1,0 +1,16 @@
+// Reproducible `#2530` fixture (variant 3/3): direct arithmetic baseline
+// equivalent to `Probe.Control` and `Probe.Tail`. Independent answers:
+//   score 0 s = s
+//   score 1 0 = 13872
+//   score 1048576 12345 = 15158
+module Probe.Direct exposing (score)
+
+score : Int -> Int -> Int
+let score n seed =
+  let mut i = 0
+  let mut x = seed
+  while i < n do
+    let v = (x * 173 + 13849) % 65521
+    x = if v < 16384 then v + 23 else v - 7
+    i = i + 1
+  x

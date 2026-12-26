@@ -38,7 +38,7 @@ crossterm = "0.29"
 flate2 = "1.1.1"
 flick-core = { path = "../flick-core", features = ["ide", "commands"] }
 flick-backend = { path = "../flick-backend", features = ["session"] }
-flick-backend-support = { path = "../flick-backend-support", default-features = false }
+flick-backend-support = { path = "../flick-backend-support", default-features = false, features = ["suspension"] }
 # the official JS backend of these sources answers the editor in process
 flick-backend-js = { path = "../backends/js", features = ["component"] }
 flick-ir = { path = "../flick-ir", features = ["json", "cbor"] }

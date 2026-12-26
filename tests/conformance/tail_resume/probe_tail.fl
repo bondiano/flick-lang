@@ -1,0 +1,21 @@
+// Reproducible `#2530` fixture (variant 2/3): ordinary `tail` operation
+// equivalent to `Probe.Control`. Independent answers:
+//   score 0 s = s
+//   score 1 0 = 13872
+//   score 1048576 12345 = 15158
+module Probe.Tail exposing (score)
+
+effect Policy =
+  tail adjust : Int -> Int
+
+score : Int -> Int -> Int
+let score n seed =
+  try
+    let mut i = 0
+    let mut x = seed
+    while i < n do
+      x = Policy.adjust ((x * 173 + 13849) % 65521)
+      i = i + 1
+    x
+  with
+  | Policy.adjust x -> if x < 16384 then x + 23 else x - 7

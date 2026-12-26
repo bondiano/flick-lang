@@ -36,3 +36,6 @@ pub mod specialize;
 
 #[cfg(feature = "perceus")]
 pub mod perceus;
+
+#[cfg(any(feature = "suspension", test))]
+pub mod suspension;
