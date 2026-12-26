@@ -15,10 +15,12 @@ mod expr_block;
 mod expr_ctrl;
 mod expr_eval;
 mod expr_foreign;
+mod expr_loop_range;
 mod expr_match;
 mod expr_pat;
 pub mod ir_writer;
 pub mod numeric;
+mod numeric_pow;
 pub mod ownership;
 pub mod pattern;
 pub mod runtime_calls;
@@ -41,6 +43,8 @@ mod tests_cps_fixtures;
 mod tests_fixtures;
 #[cfg(test)]
 mod tests_managed;
+#[cfg(test)]
+mod tests_range;
 #[cfg(test)]
 mod tests_rc_fixtures;
 #[cfg(test)]
@@ -143,6 +147,35 @@ pub fn check(
     emit(program, roots, profile, sources, emit_debug).map(drop)
 }
 
+/// Codegen toggles controlling debug metadata and `#2535` bounded `Int` loop proofs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EmitOptions {
+    pub emit_debug: bool,
+    pub range_opt: bool,
+}
+
+impl EmitOptions {
+    #[must_use]
+    pub const fn new(emit_debug: bool, range_opt: bool) -> Self {
+        Self {
+            emit_debug,
+            range_opt,
+        }
+    }
+}
+
+/// Validates with explicit [`EmitOptions`] and optional [`TypedMemoryProgram`].
+pub fn check_with_options(
+    program: &Program,
+    typed_memory: Option<&TypedMemoryProgram>,
+    roots: &[(String, String)],
+    profile: TargetProfile,
+    sources: &SourceIndex,
+    options: EmitOptions,
+) -> Result<()> {
+    emit_with_options(program, typed_memory, roots, profile, sources, options).map(drop)
+}
+
 /// Validates with an optional validated `#2526`/`#2529` [`TypedMemoryProgram`] projection.
 pub fn check_with_memory(
     program: &Program,
@@ -152,7 +185,14 @@ pub fn check_with_memory(
     sources: &SourceIndex,
     emit_debug: bool,
 ) -> Result<()> {
-    emit_with_memory(program, typed_memory, roots, profile, sources, emit_debug).map(drop)
+    check_with_options(
+        program,
+        typed_memory,
+        roots,
+        profile,
+        sources,
+        EmitOptions::new(emit_debug, true),
+    )
 }
 
 /// Emits deterministic textual LLVM IR, export metadata, and source mappings.
@@ -163,7 +203,14 @@ pub fn emit(
     sources: &SourceIndex,
     emit_debug: bool,
 ) -> Result<EmittedModule> {
-    emit_with_memory(program, None, roots, profile, sources, emit_debug)
+    emit_with_options(
+        program,
+        None,
+        roots,
+        profile,
+        sources,
+        EmitOptions::new(emit_debug, true),
+    )
 }
 
 /// Emits deterministic textual LLVM IR using optional `#2529` suspension metadata.
@@ -174,6 +221,25 @@ pub fn emit_with_memory(
     profile: TargetProfile,
     sources: &SourceIndex,
     emit_debug: bool,
+) -> Result<EmittedModule> {
+    emit_with_options(
+        program,
+        typed_memory,
+        roots,
+        profile,
+        sources,
+        EmitOptions::new(emit_debug, true),
+    )
+}
+
+/// Emits deterministic textual LLVM IR with explicit [`EmitOptions`].
+pub fn emit_with_options(
+    program: &Program,
+    typed_memory: Option<&TypedMemoryProgram>,
+    roots: &[(String, String)],
+    profile: TargetProfile,
+    sources: &SourceIndex,
+    options: EmitOptions,
 ) -> Result<EmittedModule> {
     let specialized = specialize_for_target(program, roots, profile)?;
     let mut catalog = UnboxedCatalog::build(program, profile);
@@ -189,7 +255,7 @@ pub fn emit_with_memory(
         .collect();
     let tail_plan = TailPlan::build(&sigs, &bodies, profile.tail_strategy);
 
-    let mut mw = ModuleWriter::new(profile, emit_debug);
+    let mut mw = ModuleWriter::new(profile, options.emit_debug);
     let mut rt = RuntimeEmitter::new(profile);
 
     for scc in &tail_plan.sccs {
@@ -208,6 +274,7 @@ pub fn emit_with_memory(
                 &mut mw,
                 &mut rt,
                 scc,
+                options.range_opt,
             )?;
         }
     }
@@ -230,6 +297,7 @@ pub fn emit_with_memory(
             def,
             sig,
             &mode,
+            options.range_opt,
         )?;
     }
 

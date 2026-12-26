@@ -228,7 +228,7 @@ fn run_source_program(
 ) -> ExitCode {
     let target_overridden = options::resolve_target(options.target.as_deref(), project_ref)
         .is_ok_and(|(_, overridden)| overridden);
-    if let Err(diagnostic) = builtins::prepare_in(false) {
+    if let Err(diagnostic) = builtins::prepare_to_lower(false) {
         report::render(global, sources, &[diagnostic]);
         return ExitCode::from(2);
     }

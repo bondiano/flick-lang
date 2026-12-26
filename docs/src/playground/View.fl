@@ -16,6 +16,7 @@ import Results exposing (current_problems, diagnostic_label, output_pane)
 import State exposing (Model, Tab(..), has_tests, list_key, tr)
 import TestsView
 import Toolbar exposing (choice)
+import WasmExport exposing (wasm_pane)
 import Atom
 import Ui exposing (Ui, plugin ui)
 import Ui.Event
@@ -43,6 +44,7 @@ let result_pane model m =
     | Problems -> ui { div { class_name = "fp-problems-panel" } (current_problems model m) }
     | Js -> generated_pane m
     | Dts -> declarations_pane m
+    | Wasm -> wasm_pane model m
   ui {
     div { class_name = "fp-result" }
       Ui.with_host
@@ -53,6 +55,7 @@ let result_pane model m =
           tab Problems (diagnostic_label m)
           tab Js "JavaScript"
           tab Dts ".d.ts"
+          tab Wasm "Wasm"
       // `compiler.ts` opens a preview here; a tab other than the output hides it, and it keeps running
       Ui.with_host
         {

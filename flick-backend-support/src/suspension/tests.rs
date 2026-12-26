@@ -564,3 +564,69 @@ fn incremental_invalidation_matches_cold_when_transitive_callee_toggles() {
     assert_eq!(p3_inc.suspension_sites, p3_cold.suspension_sites);
     assert_eq!(r3_inc.decisions[&(0, 1)].class, SuspensionClass::Direct);
 }
+
+#[test]
+fn diamond_call_graph_worklist_deduplicates_without_exponential_blowup() {
+    // 24-level diamond DAG: each node calls the next node twice, reaching a
+    // leaf with `Await`. Without worklist deduplication this queues O(2^24) pops.
+    const DEPTH: u32 = 25;
+    let mut fns = vec![(
+        0,
+        fn_ret(
+            vec![],
+            vec![
+                let_op(0, Operation::Literal(Lit::Unit)),
+                let_op(
+                    1,
+                    Operation::Call {
+                        code: 1,
+                        args: vec![0],
+                    },
+                ),
+            ],
+            1,
+        ),
+    )];
+    for i in 1..DEPTH {
+        let next = i + 1;
+        fns.push((
+            i,
+            fn_ret(
+                vec![0],
+                vec![
+                    Instruction::Dup(0),
+                    let_op(
+                        1,
+                        Operation::Call {
+                            code: next,
+                            args: vec![0],
+                        },
+                    ),
+                    Instruction::Drop(1),
+                    let_op(
+                        2,
+                        Operation::Call {
+                            code: next,
+                            args: vec![0],
+                        },
+                    ),
+                ],
+                2,
+            ),
+        ));
+    }
+    fns.push((
+        DEPTH,
+        fn_ret(vec![0], vec![let_op(1, Operation::Await(0))], 1),
+    ));
+    let mut typed = mk_typed(
+        fns,
+        vec![Global {
+            name: Name::new("Diamond", "main"),
+            initializer: 0,
+        }],
+    );
+    let report = analyze(&mut typed, &SuspensionConfig::default());
+    assert!(report.summaries[&0].may_suspend);
+    assert!(report.summaries[&DEPTH].may_suspend);
+}

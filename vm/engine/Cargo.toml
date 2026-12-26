@@ -34,6 +34,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 wasm-encoder = { version = "=0.262.0", default-features = false, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+flick-backend-support = { path = "../../flick-backend-support", default-features = false, features = ["suspension"] }
 flick-vm-heap = { path = "../heap", optional = true }
 flick-wasmtime-host = { path = "../../flick-wasmtime-host", optional = true }
 wasm-encoder = { version = "=0.262.0", default-features = false, features = ["wasmparser"], optional = true }

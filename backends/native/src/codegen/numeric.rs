@@ -5,10 +5,12 @@
 //! `SameValueZero` equality, and total NaN-last floating-point ordering on both
 //! native `x86_64` and freestanding `wasm32`.
 
+use flick_backend_support::specialize::loop_range::NoWrapFlags;
 use flick_ir::{Arith, BinOp, Lit, Num, NumKind, Span};
 
 use super::CodegenError;
 use super::ir_writer::FuncWriter;
+use super::numeric_pow::emit_int_pow;
 use super::types::{LlvmType, llvm_type_of_num};
 
 /// An SSA value paired with its concrete LLVM type.
@@ -115,8 +117,30 @@ pub fn emit_binary_scalar(
     operand_num: Option<Num>,
     span: Span,
 ) -> Result<LlvmVal, CodegenError> {
+    emit_binary_scalar_proven(fw, op, lhs, rhs, operand_num, false, None, span)
+}
+
+/// Emits binary arithmetic with optional `#2535` range-proof certificates (`urem` and
+/// individually justified `nsw`/`nuw` flags). Without proof certificates, emits the
+/// exact wrapping signed/zero-safe fallback.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "binary scalar emission carrying optional per-node urem and no-wrap proofs"
+)]
+pub fn emit_binary_scalar_proven(
+    fw: &mut FuncWriter,
+    op: BinOp,
+    lhs: &LlvmVal,
+    rhs: &LlvmVal,
+    operand_num: Option<Num>,
+    proven_urem: bool,
+    proven_no_wrap: Option<NoWrapFlags>,
+    span: Span,
+) -> Result<LlvmVal, CodegenError> {
     match op {
-        BinOp::Arith(arith, num) => emit_arith(fw, arith, num, lhs, rhs, span),
+        BinOp::Arith(arith, num) => {
+            emit_arith(fw, arith, num, lhs, rhs, proven_urem, proven_no_wrap, span)
+        }
         BinOp::Eq | BinOp::Same => Ok(emit_eq(fw, lhs, rhs, false)),
         BinOp::NotEq | BinOp::NotSame => Ok(emit_eq(fw, lhs, rhs, true)),
         BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
@@ -139,12 +163,18 @@ pub fn emit_binary_scalar(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "arithmetic emission applying proven urem or per-node nsw/nuw flags"
+)]
 fn emit_arith(
     fw: &mut FuncWriter,
     arith: Arith,
     num: Num,
     lhs: &LlvmVal,
     rhs: &LlvmVal,
+    proven_urem: bool,
+    proven_no_wrap: Option<NoWrapFlags>,
     span: Span,
 ) -> Result<LlvmVal, CodegenError> {
     let Some(ty) = llvm_type_of_num(num) else {
@@ -181,12 +211,38 @@ fn emit_arith(
                     Arith::Mul => "mul",
                     _ => unreachable!(),
                 };
+                let flags = match proven_no_wrap {
+                    Some(NoWrapFlags {
+                        nsw: true,
+                        nuw: true,
+                    }) => " nuw nsw",
+                    Some(NoWrapFlags {
+                        nsw: true,
+                        nuw: false,
+                    }) => " nsw",
+                    Some(NoWrapFlags {
+                        nsw: false,
+                        nuw: true,
+                    }) => " nuw",
+                    _ => "",
+                };
                 let out = fw.fresh_reg("iop");
-                fw.emit(&format!("{out} = {inst} {ir} {}, {}", lhs.repr, rhs.repr));
+                fw.emit(&format!(
+                    "{out} = {inst}{flags} {ir} {}, {}",
+                    lhs.repr, rhs.repr
+                ));
                 Ok(LlvmVal::new(ty, out))
             }
             Arith::Div => Ok(emit_safe_div(fw, ty, bits, signed, &lhs.repr, &rhs.repr)),
-            Arith::Rem => Ok(emit_safe_rem(fw, ty, bits, signed, &lhs.repr, &rhs.repr)),
+            Arith::Rem => {
+                if proven_urem && signed && bits == 32 {
+                    let out = fw.fresh_reg("urem.p");
+                    fw.emit(&format!("{out} = urem {ir} {}, {}", lhs.repr, rhs.repr));
+                    Ok(LlvmVal::new(ty, out))
+                } else {
+                    Ok(emit_safe_rem(fw, ty, bits, signed, &lhs.repr, &rhs.repr))
+                }
+            }
             Arith::Pow => Ok(emit_int_pow(fw, ty, signed, &lhs.repr, &rhs.repr)),
         },
         NumKind::Arbitrary => unreachable!(),
@@ -354,95 +410,6 @@ pub fn emit_shift(fw: &mut FuncWriter, ty: LlvmType, inst: &str, lhs: &str, rhs:
     let out = fw.fresh_reg("shres");
     fw.emit(&format!("{masked} = and {ir} {rhs}, {mask_val}"));
     fw.emit(&format!("{out} = {inst} {ir} {lhs}, {masked}"));
-    LlvmVal::new(ty, out)
-}
-
-/// Full-width wrapping binary exponentiation matching `numeric-policy.md`.
-fn emit_int_pow(fw: &mut FuncWriter, ty: LlvmType, signed: bool, lhs: &str, rhs: &str) -> LlvmVal {
-    let ir = ty.ir_name();
-    let acc_slot = fw.fresh_reg("pow.acc");
-    let base_slot = fw.fresh_reg("pow.base");
-    let exp_slot = fw.fresh_reg("pow.exp");
-    fw.emit(&format!("{acc_slot} = alloca {ir}"));
-    fw.emit(&format!("{base_slot} = alloca {ir}"));
-    fw.emit(&format!("{exp_slot} = alloca {ir}"));
-    fw.emit(&format!("store {ir} 1, ptr {acc_slot}"));
-    fw.emit(&format!("store {ir} {lhs}, ptr {base_slot}"));
-    fw.emit(&format!("store {ir} {rhs}, ptr {exp_slot}"));
-
-    let lbl_loop = fw.fresh_label("pow.loop");
-    let lbl_body = fw.fresh_label("pow.body");
-    let lbl_done = fw.fresh_label("pow.done");
-
-    if signed {
-        let is_neg = fw.fresh_reg("pow.neg");
-        let lbl_neg = fw.fresh_label("pow.handle_neg");
-        fw.emit(&format!("{is_neg} = icmp slt {ir} {rhs}, 0"));
-        fw.emit_term(&format!(
-            "br i1 {is_neg}, label %{lbl_neg}, label %{lbl_loop}"
-        ));
-
-        fw.start_block(&lbl_neg);
-        let is_one = fw.fresh_reg("pow.isone");
-        let is_m1 = fw.fresh_reg("pow.ism1");
-        let exp_odd = fw.fresh_reg("pow.odd");
-        let exp_bit = fw.fresh_reg("pow.bit");
-        let m1_val = fw.fresh_reg("pow.m1val");
-        let neg_res1 = fw.fresh_reg("pow.nres1");
-        let neg_res = fw.fresh_reg("pow.nres");
-        fw.emit(&format!("{is_one} = icmp eq {ir} {lhs}, 1"));
-        fw.emit(&format!("{is_m1} = icmp eq {ir} {lhs}, -1"));
-        fw.emit(&format!("{exp_bit} = and {ir} {rhs}, 1"));
-        fw.emit(&format!("{exp_odd} = icmp ne {ir} {exp_bit}, 0"));
-        fw.emit(&format!("{m1_val} = select i1 {exp_odd}, {ir} -1, {ir} 1"));
-        fw.emit(&format!(
-            "{neg_res1} = select i1 {is_m1}, {ir} {m1_val}, {ir} 0"
-        ));
-        fw.emit(&format!(
-            "{neg_res} = select i1 {is_one}, {ir} 1, {ir} {neg_res1}"
-        ));
-        fw.emit(&format!("store {ir} {neg_res}, ptr {acc_slot}"));
-        fw.emit_term(&format!("br label %{lbl_done}"));
-    } else {
-        fw.emit_term(&format!("br label %{lbl_loop}"));
-    }
-
-    fw.start_block(&lbl_loop);
-    let e_cur = fw.fresh_reg("pow.e");
-    let cond = fw.fresh_reg("pow.cond");
-    fw.emit(&format!("{e_cur} = load {ir}, ptr {exp_slot}"));
-    fw.emit(&format!("{cond} = icmp ne {ir} {e_cur}, 0"));
-    fw.emit_term(&format!(
-        "br i1 {cond}, label %{lbl_body}, label %{lbl_done}"
-    ));
-
-    fw.start_block(&lbl_body);
-    let b_cur = fw.fresh_reg("pow.b");
-    let a_cur = fw.fresh_reg("pow.a");
-    let low = fw.fresh_reg("pow.low");
-    let is_odd = fw.fresh_reg("pow.isodd");
-    let a_mul = fw.fresh_reg("pow.amul");
-    let a_next = fw.fresh_reg("pow.anext");
-    let b_next = fw.fresh_reg("pow.bnext");
-    let e_next = fw.fresh_reg("pow.enext");
-    fw.emit(&format!("{b_cur} = load {ir}, ptr {base_slot}"));
-    fw.emit(&format!("{a_cur} = load {ir}, ptr {acc_slot}"));
-    fw.emit(&format!("{low} = and {ir} {e_cur}, 1"));
-    fw.emit(&format!("{is_odd} = icmp ne {ir} {low}, 0"));
-    fw.emit(&format!("{a_mul} = mul {ir} {a_cur}, {b_cur}"));
-    fw.emit(&format!(
-        "{a_next} = select i1 {is_odd}, {ir} {a_mul}, {ir} {a_cur}"
-    ));
-    fw.emit(&format!("{b_next} = mul {ir} {b_cur}, {b_cur}"));
-    fw.emit(&format!("{e_next} = lshr {ir} {e_cur}, 1"));
-    fw.emit(&format!("store {ir} {a_next}, ptr {acc_slot}"));
-    fw.emit(&format!("store {ir} {b_next}, ptr {base_slot}"));
-    fw.emit(&format!("store {ir} {e_next}, ptr {exp_slot}"));
-    fw.emit_term(&format!("br label %{lbl_loop}"));
-
-    fw.start_block(&lbl_done);
-    let out = fw.fresh_reg("pow.out");
-    fw.emit(&format!("{out} = load {ir}, ptr {acc_slot}"));
     LlvmVal::new(ty, out)
 }
 

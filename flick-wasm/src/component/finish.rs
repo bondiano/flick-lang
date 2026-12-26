@@ -191,7 +191,7 @@ pub(crate) fn finish(
     (artifacts, diagnostics)
 }
 
-fn map_backend_diagnostic(
+pub(super) fn map_backend_diagnostic(
     pin: &BackendPin,
     diagnostic: &BackendDiagnostic,
     files: &[FileId],

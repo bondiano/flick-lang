@@ -1637,6 +1637,7 @@ dependencies = [
 name = "flick-vm-engine"
 version = "0.5.0"
 dependencies = [
+ "flick-backend-support",
  "flick-core",
  "flick-vm-core",
  "flick-vm-heap",
@@ -1737,6 +1738,7 @@ dependencies = [
  "ciborium",
  "flick-backend",
  "flick-backend-js",
+ "flick-backend-native",
  "flick-backend-support",
  "flick-core",
  "flick-ir",
@@ -1745,6 +1747,7 @@ dependencies = [
  "serde",
  "serde_json",
  "wasm-bindgen",
+ "wasmtime",
 ]
 
 [[package]]
