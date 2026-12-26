@@ -15,7 +15,8 @@ use super::emit::{
     set_slot,
 };
 use super::make::{emit_constructor, emit_object, push_pointer, set_pointer};
-use super::patterns::{self, emit_slice};
+use super::patterns;
+use super::slices::emit_slice;
 use crate::opcode::{CompiledFunction, Instr, ValueSource};
 use crate::opt_slots::{instr_reads_slot, instr_writes_slot};
 

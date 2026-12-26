@@ -24,6 +24,7 @@ mod objects;
 pub(super) mod patterns;
 pub(crate) mod run;
 pub(super) mod select;
+mod slices;
 pub(super) mod strings;
 mod texts;
 pub(super) mod wide;

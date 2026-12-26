@@ -15,7 +15,7 @@ use super::emit::{
     AUX, FIRST_SLOT, SLOTS, bail_if, emit_expect_object, emit_has_tag, emit_view_of, set_slot,
 };
 use super::make::{emit_constructor, push_pointer};
-use super::patterns::emit_rest;
+use super::slices::emit_rest;
 
 /// Whether there is code for `kind` here.
 pub(super) const fn is_covered(kind: Intrinsic) -> bool {
