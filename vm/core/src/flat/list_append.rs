@@ -4,7 +4,7 @@
 use std::mem;
 
 use super::cold::ColdObject;
-use super::heap::{FlatHeap, FlatId, LARGE_BUCKETS};
+use super::heap::{FlatHeap, FlatId};
 use super::interners::TAG_LIST;
 use super::layout::{
     HEADER_WORDS, OBJ_FLAG_COLD_PAYLOAD, OBJ_FLAG_ORDINARY_TAG, OBJ_LIST_SLICE, OBJ_TAGGED,
@@ -451,10 +451,5 @@ impl FlatHeap {
 fn grown_words(old_len: usize, new_len: usize) -> Option<u16> {
     let needed = HEADER_WORDS + new_len;
     u16::try_from(needed).ok()?;
-    let roomy = needed + old_len;
-    if roomy <= LARGE_BUCKETS[LARGE_BUCKETS.len() - 1] {
-        return Some(FlatHeap::rounded_words(roomy));
-    }
-    // larger free blocks are taken again only at the same size
-    Some(u16::try_from(roomy.next_power_of_two()).unwrap_or(u16::MAX))
+    Some(FlatHeap::rounded_words(needed + old_len))
 }

@@ -373,9 +373,9 @@ fn run(function: &str, n: i32) -> ExecutionCounters {
 }
 
 pub fn is_in_place(counters: &ExecutionCounters) -> bool {
-    counters.region_heap_calls > 0
-        && counters.region_heap_calls == counters.region_calls
-        && (counters.region_copies, counters.region_bailouts) == (0, 0)
+    counters.region_completed > 0
+        && counters.region_completed == counters.region_calls
+        && counters.region_bailouts == 0
 }
 
 #[test]
@@ -407,7 +407,7 @@ fn the_vm_keeps_a_global_a_region_made() {
     }
     let mut heap = Heap::new();
     let counters = run_in(&mut heap, "unknown", 3);
-    assert_eq!(counters.region_heap_calls, 3, "{counters:?}");
+    assert_eq!(counters.region_completed, 3, "{counters:?}");
     // the tree has 88 nodes
     let made = heap.stats().allocations;
     assert!((88..176).contains(&made), "{made} objects");
@@ -423,7 +423,7 @@ fn many_calls_do_not_make_the_heap_larger() {
         let mut heap = Heap::new();
         heap.set_byte_limit(limit);
         let counters = run_in(&mut heap, "often", 3);
-        assert!(counters.region_heap_calls >= 3000, "{counters:?}");
+        assert!(counters.region_completed >= 3000, "{counters:?}");
         assert!(counters.heap_words < 5000, "{limit:?}: {counters:?}");
     }
 }
@@ -435,7 +435,7 @@ fn a_call_uses_all_the_blocks_that_are_free() {
         return;
     }
     let counters = run("replaced", 5000);
-    assert!(counters.region_heap_calls >= 28, "{counters:?}");
+    assert!(counters.region_completed >= 28, "{counters:?}");
     assert!(counters.heap_words < 50_000, "{counters:?}");
 }
 
@@ -510,7 +510,7 @@ fn records_of_every_size_are_made_where_others_were() {
             let counters = run("inside");
             assert!(is_in_place(&counters), "{words} {limit:?}: {counters:?}");
             let counters = run("between");
-            assert!(counters.region_heap_calls >= 2000, "{words}: {counters:?}");
+            assert!(counters.region_completed >= 2000, "{words}: {counters:?}");
             assert!(
                 counters.heap_words < 8000,
                 "{words} {limit:?}: {counters:?}"
@@ -528,7 +528,7 @@ fn a_region_that_gives_up_leaves_the_heap_as_it_was() {
     for function in ["too_deep", "after_too_deep", "after_too_deep"] {
         let counters = run_in(&mut heap, function, 3);
         assert!(
-            counters.region_calls > counters.region_heap_calls,
+            counters.region_calls > counters.region_completed,
             "{function}: {counters:?}"
         );
     }

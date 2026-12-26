@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
 
 use flick_core::ir::memory::{
     Block, Exit, Function, Global, Instruction, Name, Operation, Program,
@@ -17,11 +16,10 @@ use flick_vm_stdlib::HostMode;
 
 use super::CompiledRegionModule;
 use crate::native::backend::{
-    LoopInstance, RegionBackend, RegionInstantiateSpec, RegionModuleHandle, RegionTables,
-    active_region_backend,
+    LoopInstance, RegionBackend, RegionImage, RegionModule, active_region_backend,
 };
 use crate::native::compiled::CompiledLoopTable;
-use crate::native::region::select::RegionPlan;
+use crate::native::region::heap::select::HeapPlan;
 use crate::native::{BailoutHook, RegionBailoutHook};
 use crate::prepare::prepare_base;
 use crate::{Prepared, execute_prepared_native_with_hooks};
@@ -35,22 +33,13 @@ impl RegionBackend for GatedBackend {
         Err("the test has no loops".to_owned())
     }
 
-    fn instantiate_region(
-        &self,
-        wasm: &[u8],
-        spec: &RegionInstantiateSpec,
-        tables: Arc<RegionTables>,
-    ) -> Result<Box<dyn RegionModuleHandle>, String> {
+    fn compile_regions(&self, image: RegionImage) -> Result<Box<dyn RegionModule>, String> {
         let released = self.0.lock().expect("gate").recv();
         released
             .ok()
             .flatten()
             .ok_or("no backend")?
-            .instantiate_region(wasm, spec, tables)
-    }
-
-    fn runs_over_heap(&self) -> bool {
-        true
+            .compile_regions(image)
     }
 }
 
@@ -122,9 +111,8 @@ fn calls_around_release(released: Option<Arc<dyn RegionBackend>>) -> (u64, u64) 
     let bytecode = Arc::new(sum());
     let (release, gate) = mpsc::channel();
     let backend = Arc::new(GatedBackend(Mutex::new(gate)));
-    let plan = RegionPlan::analyze(&bytecode, &[]);
-    let regions =
-        CompiledRegionModule::from_plan(&bytecode, plan, backend, true).expect("encode regions");
+    let plan = HeapPlan::plain(&bytecode);
+    let regions = CompiledRegionModule::from_plan(plan, backend, true).expect("encode regions");
     assert_eq!(regions.compiled_count(), 1);
     assert!(regions.is_compiling());
     let before = region_calls(&bytecode, &regions);
@@ -143,22 +131,4 @@ fn a_program_runs_before_its_regions_compile_and_enters_them_after() {
 #[test]
 fn a_region_module_that_fails_to_compile_leaves_the_program_interpreted() {
     assert_eq!(calls_around_release(None), (0, 0));
-}
-
-/// The backoff of the arena would switch off regions that are worth it over the
-/// heap.
-#[test]
-fn no_region_runs_with_an_arena_before_the_regions_over_the_heap_compile() {
-    let bytecode = Arc::new(sum());
-    let (_release, gate) = mpsc::channel();
-    let backend = Arc::new(GatedBackend(Mutex::new(gate)));
-    let plan = RegionPlan::analyze(&bytecode, &[]);
-    let regions =
-        CompiledRegionModule::from_plan(&bytecode, plan, backend, true).expect("encode regions");
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while regions.heap.get().is_none() && Instant::now() < deadline {
-        thread::yield_now();
-    }
-    assert!(regions.is_compiling());
-    assert!(regions.heap.get().is_some());
 }

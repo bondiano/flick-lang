@@ -24,9 +24,6 @@ pub use limits::{
     default_wall_clock,
 };
 
-/// Maximum executable native-region code arena size (64 MiB).
-pub const NATIVE_REGION_ARENA_LIMIT: usize = 64 * 1024 * 1024;
-
 /// Error returned when static program capability scanning encounters an
 /// operation not granted by the active [`CapabilitySet`].
 #[derive(Debug, Clone, PartialEq, Eq)]

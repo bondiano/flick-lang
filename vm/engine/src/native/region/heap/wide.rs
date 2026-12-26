@@ -8,11 +8,12 @@ use flick_core::ir::BinOp;
 use flick_core::ir::memory::{FixedWidthIntrinsic, Intrinsic};
 use flick_core::numeric::{Arith, Num};
 use flick_vm_core::flat::{OBJ_I64, OBJ_U64, SCALAR64_WORDS, pack_word0};
-use wasm_encoder::{BlockType, Function, Instruction as I, ValType};
+use wasm_encoder::{BlockType, Instruction as I, ValType};
 
-use super::super::arena::mem0;
+use super::super::body::Body;
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::push_ops;
+use super::super::layout::mem0;
 use super::counts::{NEW_POINTER, drop, push};
 use super::emit::{AUX, bail_if, emit_expect_object, emit_object_kind, set_slot};
 use super::numbers::{NumberOp, emit_call};
@@ -81,10 +82,10 @@ const fn is_literal(source: ValueSource) -> bool {
 
 /// Returns a pointer to a new integer with this number and kind, or a zero
 /// after a bailout.
-pub(super) fn wide() -> Function {
+pub(super) fn wide() -> Body {
     let (number, kind, object) = (0, 1, 2);
     let words = i32::try_from(SCALAR64_WORDS).expect("a small block");
-    let mut f = Function::new([(1, ValType::I32)]);
+    let mut f = Body::new(2, [(1, ValType::I32)]);
     push(
         &mut f,
         &[
@@ -209,7 +210,7 @@ pub(super) fn emit_is(em: &mut FnEmitter<'_, '_>, value: u32, kind: u8, number: 
 }
 
 /// Leaves whether the local `kind` is that of a 64-bit integer.
-pub(super) fn is_wide_kind(f: &mut Function, kind: u32) {
+pub(super) fn is_wide_kind(f: &mut Body, kind: u32) {
     const { assert!(OBJ_I64 + 1 == OBJ_U64) }
     push(
         f,
@@ -226,7 +227,7 @@ pub(super) fn is_wide_kind(f: &mut Function, kind: u32) {
 /// Returns the order of `left` and `right`, values in locals, when the first is
 /// a 64-bit integer. Clobbers the next locals, four of `i32` and two of `i64`.
 pub(super) fn return_order(
-    f: &mut Function,
+    f: &mut Body,
     [left, right]: [u32; 2],
     [first, second, kind, count]: [u32; 4],
     [a, b]: [u32; 2],

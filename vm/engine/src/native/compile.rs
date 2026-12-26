@@ -19,13 +19,13 @@ pub fn compile_prepared(bytecode: EnginePrepared) -> Result<Prepared, PrepareErr
 
 /// Like [`compile_prepared`], but compiles the pure regions on another thread,
 /// so a program starts on the Engine at once and enters them when they are
-/// ready. The bytecode and the region module are verified before this returns.
+/// ready. The bytecode is verified before this returns.
 ///
 /// Which calls run natively then depends on timing: use it only for a run
 /// without resource limits and counters.
 ///
 /// # Errors
-/// Returns [`PrepareError`] if bytecode verification, loop compilation or region encoding fails.
+/// Returns [`PrepareError`] if bytecode verification or loop compilation fails.
 pub fn compile_prepared_in_background(bytecode: EnginePrepared) -> Result<Prepared, PrepareError> {
     compile_with(bytecode, CompiledRegionModule::compile_in_background)
 }

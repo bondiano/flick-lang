@@ -6,9 +6,9 @@
 use flick_vm_core::flat::{FlatVal, OBJ_LIST_SLICE, OBJ_VAR_CELL, TAG_NONE, TAG_SOME};
 use wasm_encoder::{BlockType, Instruction as I};
 
-use super::super::arena::{GL_EXECUTION, mem0};
 use super::super::emit_calls::{self, FnEmitter};
 use super::super::emit_ops_arith::push_ops;
+use super::super::layout::{GL_EXECUTION, mem0};
 use super::counts::is_new;
 use super::emit::{
     AUX, FIRST_SLOT, bail_if, emit_constant, emit_expect_object, emit_two_ways, emit_view_of,

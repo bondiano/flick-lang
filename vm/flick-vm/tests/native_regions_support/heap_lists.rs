@@ -53,7 +53,9 @@ let rec rest turns items acc =
 grown : Int ->{IO} (List Int, List Int, Int)
 let grown n =
   Host.raw_stdout_line "run"
-  (grow (n * n * 10) n [], grow 3 1 [n], List.length (grow 2000 1 []))
+  // up to the largest list that fits into a block
+  let long = grow (n * 16_383 + 1) 1 []
+  (grow (n * n * 10) n [], grow 3 1 [n], List.fold_left (fun acc item -> (acc * 3 + item) % 9973) (List.length long) long)
 
 prepended : Int ->{IO} (List Point, List Point)
 let prepended n =

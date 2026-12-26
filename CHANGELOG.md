@@ -6,6 +6,11 @@ break programs.
 
 ## Unreleased
 
+- Native code of the VM works on the
+  [objects of its heap](docs/src/content/docs/reference/vm.md) in place, also
+  in the browser. It no longer copies arguments and results, and the 64 MiB it
+  could use before are not a limit any more. `flick_vm::sandbox` therefore has
+  no `NATIVE_REGION_ARENA_LIMIT`.
 - [`Stream.Keyed`](docs/src/content/docs/reference/ui.md) keeps the rows a
   query selects, their count and their totals up to date from changes of
   single rows, without reading the others again. `Atom.keyed` shows such a

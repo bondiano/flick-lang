@@ -4,10 +4,10 @@ use flick_core::ir::memory::ListCallbackIntrinsic as Op;
 use flick_vm_core::flat::{FlatVal, OBJ_TAGGED, TAG_LIST, TAG_NONE, TAG_SOME, TAG_TUPLE};
 use wasm_encoder::{BlockType, Instruction as I};
 
-use super::super::arena::mem0;
 use super::super::emit_call_ops::emit_indirect_apply;
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::{emit_box_i32, push_ops};
+use super::super::layout::mem0;
 use super::emit::{AUX, FIRST_SLOT, bail_if, emit_expect_object, emit_view_of, set_slot};
 use super::make::{emit_constructor, push_pointer};
 use super::strings::emit_return_after_bailout;

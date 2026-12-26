@@ -254,7 +254,7 @@ feature-check-vm:
     cargo clippy -p flick-vm-heap --all-targets -- -D warnings
     cargo clippy -p flick-vm-heap --all-targets --features wasmtime -- -D warnings
     cargo clippy -p flick-vm-core --all-targets --no-default-features -- -D warnings
-    for feature in record-shapes vm-plugins pinned-heap native-heap; do cargo clippy -p flick-vm-core --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
+    for feature in record-shapes vm-plugins pinned-heap native-heap wasmtime-heap; do cargo clippy -p flick-vm-core --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
     cargo clippy -p flick-vm-stdlib --all-targets --no-default-features -- -D warnings
     for feature in native-host record-shapes ffi; do cargo clippy -p flick-vm-stdlib --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
     cargo clippy -p flick-vm-kernel --all-targets --no-default-features -- -D warnings

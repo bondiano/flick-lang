@@ -1,8 +1,9 @@
-//! Purity analysis, transitive dependency discovery, and region entry selection.
+//! Transitive dependency discovery and region entry selection.
 
 #![cfg(feature = "wasm-region-emit")]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ptr;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use std::sync::Arc;
 
@@ -10,9 +11,7 @@ use flick_core::ir::memory::Name;
 
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use super::hot::{HotFunction, HotSet};
-use super::select_pure::{
-    collect_transitive_deps, entry_applies_impure_closure, is_entry_worthy, is_pure_instr_syntax,
-};
+use super::select_pure::{collect_transitive_deps, entry_applies_impure_closure, is_entry_worthy};
 use super::{RegionEntryKind, RegionEntryMeta};
 use crate::opcode::{CompiledFunction, Instr, Prepared as EnginePrepared};
 
@@ -22,8 +21,6 @@ pub(crate) struct RegionPlan {
     pub(crate) pure_funcs: BTreeSet<usize>,
     pub(crate) entries: Vec<RegionEntryMeta>,
     pub(crate) entry_by_code: BTreeMap<usize, usize>,
-    pub(crate) closure_targets: Vec<usize>,
-    pub(crate) closure_table_index: BTreeMap<usize, usize>,
     pub(crate) referenced_globals: Vec<usize>,
     pub(crate) all_deps: BTreeSet<Name>,
     /// The hot intrinsics the pure functions call, as the region takes them in.
@@ -32,34 +29,15 @@ pub(crate) struct RegionPlan {
 }
 
 impl RegionPlan {
-    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-    pub(crate) fn analyze(bytecode: &EnginePrepared, hot: &HotSet) -> Self {
-        let is_pure = |instr: &Instr| is_pure_instr_syntax(instr) || hot_call(instr, hot).is_some();
-        Self::analyze_inner(bytecode, |func| func.instructions.iter().all(is_pure), hot)
-    }
-
-    /// Plans the functions `keeps` admits.
-    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-    pub(crate) fn analyze_heap(
-        bytecode: &EnginePrepared,
-        keeps: impl Fn(&CompiledFunction) -> bool,
-    ) -> Self {
-        Self::analyze_inner(bytecode, keeps, &[])
-    }
-
-    #[cfg(not(all(feature = "native-regions", not(target_arch = "wasm32"))))]
-    pub(crate) fn analyze_plain(bytecode: &EnginePrepared) -> Self {
-        Self::analyze_inner(bytecode, |func| {
-            func.instructions.iter().all(is_pure_instr_syntax)
-        })
-    }
-
+    /// Plans the functions of `bytecode` that `keeps` admits. It depends on what
+    /// `program` names, from which `bytecode` was made.
     #[expect(
         clippy::too_many_lines,
-        reason = "purity fixed-point, closure table, and dependency plan"
+        reason = "purity fixed-point and dependency plan"
     )]
-    fn analyze_inner(
+    pub(crate) fn analyze(
         bytecode: &EnginePrepared,
+        program: &EnginePrepared,
         keeps: impl Fn(&CompiledFunction) -> bool,
         #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))] hot: &HotSet,
     ) -> Self {
@@ -109,16 +87,8 @@ impl RegionPlan {
         }
 
         let mut all_referenced_globals = BTreeSet::new();
-        let mut closure_targets = Vec::new();
-        let mut closure_table_index = BTreeMap::new();
         for &code in &pure_funcs {
-            let func = &bytecode.functions[code];
-            if func.params.len() == 2 {
-                let tidx = closure_targets.len();
-                closure_targets.push(code);
-                closure_table_index.insert(code, tidx);
-            }
-            for instr in &func.instructions {
+            for instr in &bytecode.functions[code].instructions {
                 if let Instr::Global { global, .. } = instr {
                     all_referenced_globals.insert(*global);
                 }
@@ -136,8 +106,11 @@ impl RegionPlan {
             if !is_entry_worthy(&func.instructions, is_apply) || !escaped_loops[&code].is_empty() {
                 continue;
             }
-            let (deps, referenced_globals) =
-                collect_transitive_deps(bytecode, code, &pure_funcs, &global_by_init);
+            let read = |image| collect_transitive_deps(image, code, &pure_funcs, &global_by_init);
+            let (mut deps, referenced_globals) = read(bytecode);
+            if !ptr::eq(bytecode, program) {
+                deps = read(program).0;
+            }
             all_deps.extend(deps.iter().cloned());
             all_referenced_globals.extend(referenced_globals.iter().copied());
             let kind = if func.params.is_empty() && global_by_init.contains_key(&code) {
@@ -181,8 +154,6 @@ impl RegionPlan {
             pure_funcs,
             entries,
             entry_by_code,
-            closure_targets,
-            closure_table_index,
             referenced_globals: all_referenced_globals.into_iter().collect(),
             all_deps,
             #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]

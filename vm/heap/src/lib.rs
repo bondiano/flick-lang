@@ -5,13 +5,18 @@
 //! reserved up front, after which growth never moves a word: native code can
 //! then address the heap at a fixed base. A heap that outgrows the reservation,
 //! or a platform that cannot reserve, keeps a `Vec`, and code that needs a fixed
-//! base checks [`HeapWords::base_address`].
+//! base checks [`HeapWords::base_address`]. On `wasm32` the base is not fixed:
+//! `browser` says what replaces the range there.
 //!
 //! Every module of this crate forbids `unsafe_code` except `reserve`, the
 //! audited boundary whose invariant its documentation states.
 
 #[cfg(all(feature = "wasmtime", not(target_arch = "wasm32")))]
 pub mod native;
+#[cfg(not(target_arch = "wasm32"))]
+mod reserve;
+#[cfg(target_arch = "wasm32")]
+#[path = "browser.rs"]
 mod reserve;
 
 use std::fmt;
@@ -185,7 +190,8 @@ impl HeapWords {
         }
     }
 
-    /// The fixed address of the first word while the buffer is pinned.
+    /// The address of the first word while the buffer is pinned, fixed but on
+    /// `wasm32`, where [`Self::commit`] and [`Self::resize`] can change it.
     #[must_use]
     pub fn base_address(&self) -> Option<usize> {
         match &self.repr {

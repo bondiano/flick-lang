@@ -1,4 +1,4 @@
-//! Which functions consume every value they hold exactly once.
+//! Which functions take every value they hold at most once.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -7,32 +7,41 @@ use crate::opcode::{CompiledFunction, Instr, ValueSource};
 use crate::opt_short_body::step_linear_op;
 use crate::opt_slots::collect_branch_targets;
 
-type Held = BTreeSet<usize>;
+pub(in super::super) type Held = BTreeSet<usize>;
 
-/// Whether each path through `function` takes what its slots hold exactly once,
-/// as native code runs it. Counting what the instructions copy and drop then
-/// accounts for every pointer, and nothing is left to release at a return.
+/// Whether each path through `function` takes what its slots hold at most once,
+/// as native code runs it. Counting what the instructions copy and drop, and
+/// dropping what is [`left_over`], then accounts for every pointer.
 pub(super) fn is_linear(function: &CompiledFunction) -> bool {
     walk(function, |_, _| {})
 }
 
-/// The slots that still hold something when the instruction at `pc`, which has
-/// taken its operands, leaves the function.
-pub(super) fn held_after(function: &CompiledFunction, pc: usize) -> BTreeSet<usize> {
-    let mut found = Held::new();
-    walk(function, |at, held| {
-        if at == pc {
-            found.clone_from(held);
+/// The slots that still hold something where an instruction, which has taken its
+/// operands, can leave the function, by the place of the instruction.
+pub(in super::super) fn left_over(function: &CompiledFunction) -> BTreeMap<usize, Held> {
+    let mut found = BTreeMap::new();
+    walk(function, |pc, held| {
+        let mut held = held.clone();
+        match &function.instructions[pc] {
+            Instr::Call { dst, .. } | Instr::Loop { dst, .. } => {
+                held.remove(dst);
+            }
+            Instr::Return { .. }
+            | Instr::ReturnUnit
+            | Instr::TailCall { .. }
+            | Instr::TailApply { .. }
+            | Instr::LoopExit { .. } => {}
+            _ => return,
+        }
+        if !held.is_empty() {
+            found.insert(pc, held);
         }
     });
-    if let Instr::Call { dst, .. } | Instr::Loop { dst, .. } = &function.instructions[pc] {
-        found.remove(dst);
-    }
     found
 }
 
 /// Follows each path through a function and tells `visit` what is held after an
-/// instruction. `false` when a value is not taken exactly once.
+/// instruction. `false` when a value is taken twice.
 fn walk(function: &CompiledFunction, mut visit: impl FnMut(usize, &Held)) -> bool {
     let instructions = &function.instructions;
     let starts = collect_branch_targets(instructions);
@@ -142,14 +151,13 @@ fn step_slots(instr: &Instr, slots: usize, held: &mut Held) -> Next {
             }
             return Next::Goes(vec![(*some_pc, held.clone()), (*none_pc, none)]);
         }
-        Instr::Return { value } => return ends(take(&[*value]) && held.is_empty()),
-        Instr::ReturnUnit => return ends(held.is_empty()),
-        Instr::TailCall { args, .. } => return ends(take(args) && held.is_empty()),
+        Instr::Return { value } => return ends(take(&[*value])),
+        Instr::ReturnUnit | Instr::MatchFail => return Next::Ends,
+        Instr::TailCall { args, .. } => return ends(take(args)),
         Instr::TailApply {
             function, argument, ..
-        } => return ends(take(&[*function, *argument]) && held.is_empty()),
+        } => return ends(take(&[*function, *argument])),
         Instr::LoopExit { value, .. } => return ends(value.is_none_or(|value| take(&[value]))),
-        Instr::MatchFail => return Next::Ends,
         // native code always takes the way after these
         Instr::LoadPool { .. } | Instr::UnpackOwned { .. } => return Next::Falls,
         Instr::ClosureSpec(op) if op.hit_pc != 0 => return Next::Falls,
@@ -157,6 +165,8 @@ fn step_slots(instr: &Instr, slots: usize, held: &mut Held) -> Next {
         Instr::ListCb { dst, args, .. } | Instr::Loop { dst, args, .. } => {
             return falls(take(args) && held.insert(*dst));
         }
+        #[cfg(feature = "vm-plugins")]
+        Instr::Plugin { dst, args, .. } => return falls(take(args) && held.insert(*dst)),
         Instr::ReadCell { dst, var } => return falls(held.contains(var) && held.insert(*dst)),
         Instr::WriteCell { var, value } => return falls(take(&[*var, *value])),
         Instr::VarSet { dst, var, value } => {

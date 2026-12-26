@@ -22,12 +22,31 @@ use super::emit_calls::FnEmitter;
 #[cfg(feature = "vm-plugins")]
 use super::emit_ops_arith::emit_box_i32;
 #[cfg(feature = "vm-plugins")]
-use super::emit_ops_data::emit_record_field_into;
+use super::heap::emit::emit_field_of;
 #[cfg(feature = "vm-plugins")]
 use super::layout::{BAILOUT_GUARD, TAG_INT};
 
 /// The hot intrinsics of a run: `(plugin, intrinsic, function)`.
 pub type HotSet = [(String, String, Arc<HotFunction>)];
+
+/// A hot intrinsic in a region module.
+pub(crate) struct HotCall {
+    #[cfg_attr(
+        not(feature = "vm-plugins"),
+        allow(dead_code, reason = "a build without VM plugins links none")
+    )]
+    pub(crate) plugin: String,
+    #[cfg_attr(
+        not(feature = "vm-plugins"),
+        allow(dead_code, reason = "a build without VM plugins links none")
+    )]
+    pub(crate) name: String,
+    pub(crate) function: Arc<HotFunction>,
+    /// Its first type and its first function in the module.
+    pub(crate) bases: (u32, u32),
+    /// The global with the budget of the call.
+    pub(crate) budget: u32,
+}
 
 /// What one call of a hot intrinsic may spend, as many function entries
 /// and loop iterations as a component call has fuel.
@@ -60,6 +79,10 @@ pub struct HotFunction {
     /// How many types the module defines and the type of each function.
     types: u32,
     functions: Vec<u32>,
+    #[cfg_attr(
+        not(feature = "vm-plugins"),
+        allow(dead_code, reason = "a build without VM plugins links none")
+    )]
     export: u32,
     #[cfg_attr(
         not(feature = "vm-plugins"),
@@ -145,6 +168,10 @@ impl HotFunction {
 
     /// Where the intrinsic's function lands when the module's functions
     /// start at `function_base`.
+    #[cfg_attr(
+        not(feature = "vm-plugins"),
+        allow(dead_code, reason = "a build without VM plugins links none")
+    )]
     pub(crate) const fn entry(&self, function_base: u32) -> u32 {
         function_base + self.export
     }
@@ -245,32 +272,32 @@ pub(crate) fn emit_call(
     name: &str,
     args: &[usize],
 ) {
-    let Some(&(_, _, function)) = em.ctx.hot.iter().find(|(p, n, _)| p == plugin && n == name)
-    else {
+    let mut hot = em.ctx.hot.iter();
+    let Some(call) = hot.find(|hot| hot.plugin == plugin && hot.name == name) else {
         em.emit_bail(BAILOUT_GUARD);
         return;
     };
-    let fields = (em.ctx.tables.hot_fields)
-        .get(&(plugin.to_owned(), name.to_owned()))
-        .cloned()
-        .unwrap_or_default();
+    let (function, budget) = (Arc::clone(&call.function), call.budget);
+    let index = function.entry(call.bases.1);
     em.f.instruction(&Instruction::I64Const(BUDGET));
-    em.f.instruction(&Instruction::GlobalSet(em.ctx.hot_budget));
-    for (at, &arg) in args.iter().enumerate() {
+    em.f.instruction(&Instruction::GlobalSet(budget));
+    for (param, &arg) in function.params.iter().zip(args) {
         let slot = em.slot(arg);
-        if let Some(Some(ids)) = fields.get(at) {
-            let value = em.s_i64_2;
-            for &fid in ids {
-                emit_record_field_into(em, slot, fid, value);
-                em.f.instruction(&Instruction::LocalGet(value));
+        match param {
+            HotParam::Int => {
+                em.f.instruction(&Instruction::LocalGet(slot));
                 emit_int_arg(em);
             }
-        } else {
-            em.f.instruction(&Instruction::LocalGet(slot));
-            emit_int_arg(em);
+            HotParam::Record(labels) => {
+                for label in labels {
+                    emit_field_of(em, slot, label);
+                    emit_int_arg(em);
+                }
+                em.drop_value(slot);
+            }
         }
     }
-    em.f.instruction(&Instruction::Call(function));
+    em.f.instruction(&Instruction::Call(index));
     emit_box_i32(em);
     let dst = em.slot(dst);
     em.f.instruction(&Instruction::LocalSet(dst));
