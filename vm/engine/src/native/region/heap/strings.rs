@@ -253,10 +253,10 @@ pub(super) fn emit_return_after_bailout(em: &mut FnEmitter<'_, '_>) {
 /// The number the host knows the literal `text` by.
 fn number_of(em: &mut FnEmitter<'_, '_>, text: &str) -> i64 {
     let heap = em.ctx.heap.as_mut().expect("a module over the heap");
-    let known = heap.literals.iter().position(|known| known == text);
+    let known = heap.tables.literals.iter().position(|known| known == text);
     let at = known.unwrap_or_else(|| {
-        heap.literals.push(text.to_owned());
-        heap.literals.len() - 1
+        heap.tables.literals.push(text.to_owned());
+        heap.tables.literals.len() - 1
     });
     i64::try_from(at).expect("literals fit i64")
 }
@@ -397,8 +397,8 @@ pub(super) fn emit_ordering(em: &mut FnEmitter<'_, '_>, dst: usize, left: usize,
 }
 
 /// Leaves what the comparison `op` gives for `s_i64_0` and `s_i64_1`: any values
-/// in an equality, and strings otherwise. `None` when it is no comparison.
-pub(in super::super) fn emit_compare(em: &mut FnEmitter<'_, '_>, op: BinOp) -> Option<()> {
+/// in an equality, and objects otherwise. `None` when it is no comparison.
+pub(super) fn emit_compare(em: &mut FnEmitter<'_, '_>, op: BinOp) -> Option<()> {
     let (left, right) = (em.s_i64_0, em.s_i64_1);
     let test = match op {
         BinOp::Eq | BinOp::Same => {

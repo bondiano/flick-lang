@@ -1,12 +1,16 @@
 //! `==` on values of any type.
 
-use flick_vm_core::flat::{OBJ_LIST_SLICE, OBJ_RECORD, OBJ_STRING, OBJ_TAGGED, TAG_LIST, TagId};
+use flick_vm_core::flat::{
+    FlatVal, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_STRING, OBJ_TAGGED, TAG_LIST, TagId,
+};
 use wasm_encoder::{BlockType, Function, Instruction as I, ValType};
 
 use super::super::arena::{GL_BAILOUT_CODE, GL_STACK_BUDGET, mem0};
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::push_ops;
-use super::super::layout::{TAG_BOOL, TAG_INT, TAG_MASK, TAG_NOMINAL, TAG_PTR, TAG_SHIFT};
+use super::super::layout::{
+    TAG_BOOL, TAG_INT, TAG_MASK, TAG_NOMINAL, TAG_PTR, TAG_SHIFT, TAG_SMALL_NUM,
+};
 use super::counts::{address, push};
 use super::emit::{AUX, FIRST_SLOT, INLINE_KIND, META, SLOTS};
 use super::objects::give_up;
@@ -270,6 +274,30 @@ fn return_for_immediates(f: &mut Function, left: u32, right: u32) {
             &[I::I32And, I::If(EMPTY), I::I32Const(0), I::Return, I::End],
         );
     }
+    // other sizes: the bits above the number tell which
+    has_tag(f, left, TAG_SMALL_NUM);
+    push(
+        f,
+        &[
+            I::LocalGet(left),
+            I::LocalGet(right),
+            I::I64Xor,
+            I::I64Const(32),
+            I::I64ShrU,
+            I::I64Eqz,
+            I::I32And,
+            I::LocalGet(left),
+            I::I64Const(32),
+            I::I64ShrU,
+            I::I64Const((FlatVal::from_float32(0.0).raw() >> 32).cast_signed()),
+            I::I64Ne,
+            I::I32And,
+            I::If(EMPTY),
+            I::I32Const(0),
+            I::Return,
+            I::End,
+        ],
+    );
     // a constructor without fields and one that has some
     for (constant, pointer) in [(left, right), (right, left)] {
         has_tag(f, constant, TAG_NOMINAL);

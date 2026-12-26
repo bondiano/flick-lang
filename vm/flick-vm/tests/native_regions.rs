@@ -14,6 +14,8 @@ mod heap_equality;
 mod heap_lists;
 #[path = "native_regions_support/heap_loops.rs"]
 mod heap_loops;
+#[path = "native_regions_support/heap_numbers.rs"]
+mod heap_numbers;
 #[path = "native_regions_support/heap_objects.rs"]
 mod heap_objects;
 #[path = "native_regions_support/heap_patterns.rs"]

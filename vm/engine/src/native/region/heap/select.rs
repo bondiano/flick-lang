@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 
 use flick_core::ir::BinOp;
 use flick_core::ir::memory::{Intrinsic, ListIntrinsic, ValueRep};
-use flick_core::numeric::{Arith, Num};
 
 use super::super::layout::TAG_MASK;
 use super::super::select::RegionPlan;
@@ -13,7 +12,7 @@ use super::dictionaries::getters;
 use super::linear::is_linear;
 use super::loops::leaving;
 use super::make::{is_nominal, makes_object};
-use super::patterns;
+use super::{numbers, patterns};
 use crate::opcode::{Immediate, Instr, Prepared as EnginePrepared, ValueSource};
 
 /// The regions of `bytecode` that read or make objects.
@@ -131,13 +130,11 @@ fn admits(bytecode: &EnginePrepared, instr: &Instr) -> bool {
         | Instr::Primitive {
             kind:
                 Intrinsic::StringLength
-                | Intrinsic::NumberToFloat
                 | Intrinsic::PrimitiveCompare
                 | Intrinsic::List(ListIntrinsic::Length | ListIntrinsic::Get),
             ..
         } => true,
         Instr::Literal { value, .. } => is_immediate(*value),
-        Instr::Neg { num, .. } => matches!(num, Num::Int | Num::Float),
         Instr::Binary { op, .. } if is_inline_op(*op) => true,
         Instr::Compute {
             op, left, right, ..
@@ -170,7 +167,7 @@ fn admits(bytecode: &EnginePrepared, instr: &Instr) -> bool {
             layout: None,
             ..
         } if is_nominal(&bytecode.tags[*tag], fields.len() + dicts.len()) => true,
-        _ => makes_object(bytecode, instr),
+        _ => numbers::is_covered(instr) || makes_object(bytecode, instr),
     }
 }
 
@@ -192,10 +189,6 @@ const fn is_plain(source: ValueSource) -> bool {
 
 const fn is_inline_op(op: BinOp) -> bool {
     match op {
-        BinOp::Arith(arith, Num::Int) => !matches!(arith, Arith::Pow),
-        BinOp::Arith(arith, Num::Float) => {
-            matches!(arith, Arith::Add | Arith::Sub | Arith::Mul | Arith::Div)
-        }
         BinOp::And
         | BinOp::Or
         | BinOp::Eq
@@ -206,7 +199,7 @@ const fn is_inline_op(op: BinOp) -> bool {
         | BinOp::Le
         | BinOp::Gt
         | BinOp::Ge => true,
-        _ => false,
+        _ => numbers::is_number_op(op),
     }
 }
 

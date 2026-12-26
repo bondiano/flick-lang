@@ -20,7 +20,7 @@ use super::select::HeapPlan;
 use super::{
     FN_ADD, FN_ALLOC, FN_APPEND, FN_EMPTY, FN_EQUAL, FN_JOIN, FN_NO_CODE, FN_RELEASE, FN_REUSE,
     FN_STRING, FN_UNIQUE, GL_EVALUATED, HeapContext, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, IMP_GROW,
-    IMP_LOG_FULL, IMP_METHOD, IMP_TEXT, equality, lists, objects, strings,
+    IMP_LOG_FULL, IMP_METHOD, IMP_NUMBER, IMP_TEXT, Tables, equality, lists, objects, strings,
 };
 use crate::opcode::Prepared as EnginePrepared;
 
@@ -36,13 +36,13 @@ const TY_UNIQUE: u32 = 7;
 const TY_TEXT: u32 = 8;
 const TY_ORDER: u32 = 9;
 const TY_STRING: u32 = 10;
-const TYPES: u32 = 11;
+const TY_NUMBER_OP: u32 = 11;
+const TYPES: u32 = 12;
 
 /// The heap commits its own pages, so the module may reach all of them.
 const HEAP_PAGES: u64 = 1 << 16;
 
-/// Encodes `plan`, whose `facts` were found. The second result is the literals
-/// the import `text` knows by their numbers.
+/// Encodes `plan`, whose `facts` were found.
 ///
 /// # Errors
 ///
@@ -52,7 +52,7 @@ pub(super) fn encode(
     bytecode: &EnginePrepared,
     heap_plan: &HeapPlan,
     facts: &RegionFacts,
-) -> Result<(Vec<u8>, Vec<String>), String> {
+) -> Result<(Vec<u8>, Tables), String> {
     let plan = &heap_plan.regions;
     let helpers = if heap_plan.makers.is_empty() {
         Vec::new()
@@ -92,7 +92,7 @@ pub(super) fn encode(
     let reset = index(entry_base, plan.entries.len());
     functions.function(TY_RESET);
 
-    let (tables, elements) = closure_table(bytecode, &func_index_by_code);
+    let (table, elements) = closure_table(bytecode, &func_index_by_code);
     let global_slot_by_idx: BTreeMap<usize, u32> = (plan.referenced_globals.iter().enumerate())
         .map(|(at, &global)| (global, index(GL_CACHE_BASE, at)))
         .collect();
@@ -121,7 +121,7 @@ pub(super) fn encode(
             getters: &heap_plan.getters,
             leaving: &heap_plan.leaving,
             stores: 0,
-            literals: Vec::new(),
+            tables: Tables::default(),
         }),
     };
     for &function in &plan.pure_funcs {
@@ -142,7 +142,7 @@ pub(super) fn encode(
         .section(&types)
         .section(&imports())
         .section(&functions)
-        .section(&tables)
+        .section(&table)
         .section(&heap_memory())
         .section(&globals(plan.referenced_globals.len(), heap.next_cache))
         .section(&exports)
@@ -153,7 +153,7 @@ pub(super) fn encode(
         .validate_all(&bytes)
         .map_err(|err| format!("generated heap region is invalid: {err}"))?;
     expect_stores(&bytes, helpers.len() + 3, heap.stores)?;
-    Ok((bytes, heap.literals))
+    Ok((bytes, heap.tables))
 }
 
 fn heap_memory() -> MemorySection {
@@ -171,7 +171,7 @@ fn heap_memory() -> MemorySection {
 fn imports() -> ImportSection {
     debug_assert_eq!((IMP_FIELD_SLOT, IMP_CLOSURE_CODE), (0, 1));
     debug_assert_eq!((IMP_GROW, IMP_LOG_FULL), (2, 3));
-    debug_assert_eq!((IMP_METHOD, IMP_TEXT), (4, 5));
+    debug_assert_eq!((IMP_METHOD, IMP_TEXT, IMP_NUMBER), (4, 5, 6));
     let mut imports = ImportSection::new();
     for (name, ty) in [
         ("field_slot", TY_FIELD_SLOT),
@@ -180,6 +180,7 @@ fn imports() -> ImportSection {
         ("log_full", TY_NUMBER),
         ("method", TY_FIELD_SLOT),
         ("text", TY_TEXT),
+        ("number", TY_NUMBER_OP),
     ] {
         imports.import("flick_vm", name, EntityType::Function(ty));
     }
@@ -219,6 +220,9 @@ fn fixed_types() -> TypeSection {
         .ty()
         .function([ValType::I64, ValType::I64], [ValType::I32]);
     types.ty().function([ValType::I32], [ValType::I64]);
+    types
+        .ty()
+        .function([ValType::I32, ValType::I64, ValType::I64], [ValType::I64]);
     types
 }
 
