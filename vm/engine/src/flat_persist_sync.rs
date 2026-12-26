@@ -368,24 +368,26 @@ impl PersistSync {
             let Some(cid) = cold_rep.object_id() else {
                 continue;
             };
-            if !matches!(word0_kind(flat.word0(ptr)), OBJ_CELL | OBJ_LAZY | OBJ_ARENA) {
+            let kind = word0_kind(flat.word0(ptr));
+            if kind == OBJ_CELL {
+                let new_c = (flat.cell_contents(ptr))
+                    .map(|(_, fv)| export_value(flat, cold, fv, &mut out_st))
+                    .transpose()?;
+                if let Ok(obj) = cold.object_mut(cid)
+                    && let Data::Cell { contents: dst, .. } = &mut obj.data
+                {
+                    if let Some(old) = mem::replace(dst, new_c) {
+                        cold.drop_value(old)?;
+                    }
+                } else if let Some(unused) = new_c {
+                    cold.drop_value(unused)?;
+                }
+                continue;
+            }
+            if !matches!(kind, OBJ_LAZY | OBJ_ARENA) {
                 continue;
             }
             match flat.cold_get(word1_aux_id(flat.word1(ptr))) {
-                Some(ColdObject::Cell { contents, .. }) => {
-                    let new_c = contents
-                        .map(|fv| export_value(flat, cold, fv, &mut out_st))
-                        .transpose()?;
-                    if let Ok(obj) = cold.object_mut(cid)
-                        && let Data::Cell { contents: dst, .. } = &mut obj.data
-                    {
-                        if let Some(old) = mem::replace(dst, new_c) {
-                            cold.drop_value(old)?;
-                        }
-                    } else if let Some(unused) = new_c {
-                        cold.drop_value(unused)?;
-                    }
-                }
                 // the storage of a static area; it holds no other values
                 Some(ColdObject::Arena { block, .. }) => {
                     if let Data::Arena { block: dst, .. } = &mut cold.object_mut(cid)?.data {

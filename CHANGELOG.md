@@ -10,6 +10,16 @@ break programs.
   answers of each of the last 8 backends, and all output directories share
   256 lock files. Each run removes up to 1000 files of a cache that is
   already large.
+- [`Buffer.Range`](docs/src/content/docs/reference/buffers.md) reads and writes
+  a part of a buffer without copying it. `LocalBuffer.lend`, `Arena.lend` and
+  `BufferPool.lend` lend elements to read, and `BufferPool.lend_writer` lends
+  elements of a leased slot to write. `Buffer.RangeError` has a new case,
+  `RangesOverlap`, so a `match` over all its cases needs one more branch.
+- `flick test` [does not repeat a run that passed](docs/src/content/docs/reference/testing.md)
+  while the tests, their options and what they read stay the same: it shows
+  what that run wrote. `[test] inputs` and `env` in `flick.toml` declare the
+  files and variables the tests read. Tests that reach time, randomness, the
+  network or host code still run each time, and `--no-cache` runs them all.
 - Native code of the VM calls the right function in a loop whose body picks
   one of several, as in `let apply = if doubles then (* 2) else other`. It
   could call the first of them on every turn. 0.5.0 has this error too.
@@ -21,8 +31,12 @@ break programs.
   in the browser. It no longer copies arguments and results, and the 64 MiB it
   could use before are not a limit any more. `flick_vm::sandbox` therefore has
   no `NATIVE_REGION_ARENA_LIMIT`.
-- Functions that raise typed errors or catch them with `try` also run as
-  native code of the VM.
+- Functions that raise typed errors, catch them with `try` or compute with
+  `BigInt` also run as native code of the VM.
+- So do functions that read and write `Ref`, and the loops of functions that
+  perform effects, when the turns of a loop perform none. The
+  [handbook](docs/src/content/docs/handbook/vm-tiers.md) lists what stays
+  interpreted.
 - [`Stream.Keyed`](docs/src/content/docs/reference/ui.md) keeps the rows a
   query selects, their count and their totals up to date from changes of
   single rows, without reading the others again. `Atom.keyed` shows such a
@@ -40,6 +54,15 @@ break programs.
 - The playground answers its first check about 10 times sooner: its worker
   loads the checked interfaces of the built-in modules beside the compiler
   instead of checking those modules on every visit.
+- [`flick store gc`](docs/src/content/docs/reference/vm.md#collecting-a-store)
+  removes from a store what none of its pinned programs needs, and
+  `--unpin <root>` gives a program up. It removes nothing while a build or a
+  run uses the store.
+- A release brings the checked built-in modules with it, so the first
+  `flick repl`, `check` or `build` after an install starts as fast as a later
+  one: `flick repl` in 0.08 seconds instead of 0.8. The archive grows by 4 MB.
+- The first command that builds or runs code with a new compiler or a new
+  `std` checks the built-in modules once instead of twice.
 - The browser REPL takes the first phrase at once and prepares the standard
   library behind it, in about half the time.
 - `check`, `build`, `test` and `prove` with `--watch`, and `dev`, start on a

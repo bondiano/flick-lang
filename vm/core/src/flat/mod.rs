@@ -1,14 +1,17 @@
 //! Flat 64-bit NaN-boxed values, compact inline heap, and tag/field interners
 //! used by the Flick bytecode Engine.
 
+pub mod abi_bridge;
 mod arena_views;
 pub mod c_struct;
+mod cells;
 pub mod cold;
 mod compare;
 mod deferred_drop;
 pub mod dictionaries;
 pub mod heap;
 pub mod interners;
+mod iterators;
 pub mod layout;
 pub mod list_append;
 mod list_append_fresh;
@@ -18,6 +21,8 @@ pub mod marshal_export;
 pub mod marshal_export_cold;
 #[cfg(feature = "native-heap")]
 mod native;
+#[cfg(feature = "native-heap")]
+pub mod native_cells;
 #[cfg(feature = "native-heap")]
 pub mod native_objects;
 #[cfg(feature = "native-heap")]
@@ -46,6 +51,8 @@ mod plugin_values;
 mod ref_collection;
 pub mod val;
 
+#[cfg(test)]
+mod abi_bridge_tests;
 #[cfg(test)]
 mod c_struct_tests;
 #[cfg(test)]

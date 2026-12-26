@@ -51,6 +51,8 @@ mod provenance;
 mod sidecar;
 mod store;
 #[cfg(feature = "native-project")]
+mod store_collect;
+#[cfg(feature = "native-project")]
 mod store_directory;
 #[cfg(feature = "native-project")]
 mod store_layered;
@@ -134,6 +136,8 @@ pub use sidecar::{
 pub use store::{
     ContentId, ContentStore, MemoryHost, Mismatch, StoreError, StoreHost, VerifiedObject,
 };
+#[cfg(feature = "native-project")]
+pub use store_collect::{CollectError, Collected, Collector, PROGRAM_OUTPUT, Usage};
 #[cfg(feature = "native-project")]
 pub use store_directory::DirectoryHost;
 #[cfg(feature = "native-project")]
@@ -233,6 +237,9 @@ pub(crate) mod store_conformance;
 
 #[cfg(test)]
 mod store_tests;
+
+#[cfg(all(test, feature = "native-project"))]
+mod store_collect_tests;
 
 #[cfg(all(test, feature = "native-project"))]
 mod store_directory_tests;

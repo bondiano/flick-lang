@@ -110,7 +110,7 @@ fn f64_to_u64_wrapping(x: f64) -> u64 {
 }
 
 fn decimal_bigint_to_u64_wrapping(text: &str, fuel: Fuel<'_>) -> Result<u64, Error> {
-    let normalized = normalize_bigint(text, |work| charge(fuel, work))?;
+    let normalized = normalize_bigint(text, &mut |work| charge(fuel, work))?;
     let (negative, digits) = normalized
         .strip_prefix('-')
         .map_or((false, normalized.as_str()), |s| (true, s));

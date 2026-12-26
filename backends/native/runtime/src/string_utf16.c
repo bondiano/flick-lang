@@ -4,7 +4,31 @@
  */
 #include "flick_native.h"
 
+#ifdef __wasm__
+static void utf16_copy_units(uint16_t *dst, const uint16_t *src, uint32_t len) {
+    for (uint32_t i = 0u; i < len; ++i) {
+        dst[i] = src[i];
+    }
+}
+
+static bool utf16_units_equal(const uint16_t *lhs, const uint16_t *rhs, uint32_t len) {
+    for (uint32_t i = 0u; i < len; ++i) {
+        if (lhs[i] != rhs[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+#else
 #include <string.h>
+static void utf16_copy_units(uint16_t *dst, const uint16_t *src, uint32_t len) {
+    memcpy(dst, src, (size_t)len * sizeof(uint16_t));
+}
+
+static bool utf16_units_equal(const uint16_t *lhs, const uint16_t *rhs, uint32_t len) {
+    return memcmp(lhs, rhs, (size_t)len * sizeof(uint16_t)) == 0;
+}
+#endif
 
 static uint32_t utf16_total_size(uint32_t len) {
     /* Trailing NUL code unit included in units[0..=len]. */
@@ -20,7 +44,7 @@ flick_utf16_t *flick_utf16_from_units(const uint16_t *units, uint32_t len) {
     str->len = len;
     str->reserved = 0u;
     if (len > 0u && units != NULL) {
-        memcpy(str->units, units, (size_t)len * sizeof(uint16_t));
+        utf16_copy_units(str->units, units, len);
     }
     str->units[len] = 0u;
     return str;
@@ -85,10 +109,10 @@ flick_utf16_t *flick_utf16_concat(const flick_utf16_t *lhs, const flick_utf16_t 
     out->len = out_len;
     out->reserved = 0u;
     if (a_len > 0u) {
-        memcpy(out->units, lhs->units, (size_t)a_len * sizeof(uint16_t));
+        utf16_copy_units(out->units, lhs->units, a_len);
     }
     if (b_len > 0u) {
-        memcpy(out->units + a_len, rhs->units, (size_t)b_len * sizeof(uint16_t));
+        utf16_copy_units(out->units + a_len, rhs->units, b_len);
     }
     out->units[out_len] = 0u;
     return out;
@@ -106,7 +130,7 @@ bool flick_utf16_eq(const flick_utf16_t *lhs, const flick_utf16_t *rhs) {
     if (a_len == 0u) {
         return true;
     }
-    return memcmp(lhs->units, rhs->units, (size_t)a_len * sizeof(uint16_t)) == 0;
+    return utf16_units_equal(lhs->units, rhs->units, a_len);
 }
 
 int32_t flick_utf16_cmp(const flick_utf16_t *lhs, const flick_utf16_t *rhs) {

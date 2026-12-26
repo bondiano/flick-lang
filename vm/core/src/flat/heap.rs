@@ -20,9 +20,10 @@ use super::cold::ColdObject;
 #[cfg(debug_assertions)]
 use super::layout::{GEN14_MASK, OBJ_FREE, word0_refcount};
 use super::layout::{
-    HEADER_WORDS, OBJ_AGGREGATE, OBJ_BOXED_AGG, OBJ_BOXED_F64, OBJ_CLOSURE, OBJ_DICT, OBJ_I64,
-    OBJ_LIST_SLICE, OBJ_RECORD, OBJ_REUSE_TOKEN, OBJ_TAGGED, OBJ_U64, OBJ_VAR_CELL, SCALAR64_WORDS,
-    pack_word0, pack_word1, word0_flags, word0_kind, word1_aux_id, word1_cap_words,
+    HEADER_WORDS, OBJ_AGGREGATE, OBJ_BOXED_AGG, OBJ_BOXED_F64, OBJ_CELL, OBJ_CLOSURE, OBJ_DICT,
+    OBJ_I64, OBJ_LIST_ITER, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_REUSE_TOKEN, OBJ_TAGGED, OBJ_U64,
+    OBJ_VAR_CELL, SCALAR64_WORDS, pack_word0, pack_word1, word0_flags, word0_kind, word1_aux_id,
+    word1_cap_words,
 };
 #[cfg(feature = "native-heap")]
 use super::native::NativeSlot;
@@ -414,9 +415,9 @@ impl FlatHeap {
     #[inline]
     pub(crate) fn cold_idx_of_header(w0: u64, w1: u64) -> Option<u32> {
         match word0_kind(w0) {
-            OBJ_I64 | OBJ_U64 | OBJ_BOXED_F64 | OBJ_VAR_CELL | OBJ_LIST_SLICE | OBJ_DICT
-            | OBJ_REUSE_TOKEN => None,
-            OBJ_TAGGED | OBJ_RECORD | OBJ_CLOSURE | OBJ_AGGREGATE => {
+            OBJ_I64 | OBJ_U64 | OBJ_BOXED_F64 | OBJ_VAR_CELL | OBJ_CELL | OBJ_LIST_SLICE
+            | OBJ_DICT | OBJ_REUSE_TOKEN => None,
+            OBJ_TAGGED | OBJ_RECORD | OBJ_CLOSURE | OBJ_AGGREGATE | OBJ_LIST_ITER => {
                 if (word0_flags(w0) & super::layout::OBJ_FLAG_COLD_PAYLOAD) != 0 {
                     Some(word1_aux_id(w1))
                 } else {
@@ -432,7 +433,6 @@ impl FlatHeap {
     }
 
     pub(crate) fn push_cold(&mut self, obj: ColdObject) -> u32 {
-        self.stats.cells_allocated += usize::from(matches!(obj, ColdObject::Cell { .. }));
         if Self::is_eager_finalizer_cold(&obj) {
             self.live_eager_finalizers += 1;
             self.dropped_continuations

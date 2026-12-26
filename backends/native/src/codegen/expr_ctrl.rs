@@ -2,12 +2,14 @@
 //! and aggregate (`Tuple`, `Record`, nullary `Construct`) lowering with Perceus ownership.
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SpecHandler};
 use flick_ir::{Constructor, Span, TypeRef, cmp_utf16};
 
 use super::CodegenError;
 use super::expr::{FnLower, LoopTarget, expand_direct_closure_captures};
+use super::expr_loop_range::expr_has_loop_exit;
 use super::numeric::LlvmVal;
 use super::ownership::{collect_used_locals, emit_release_val};
 use super::pattern::collect_inline_handlers;
@@ -162,6 +164,12 @@ impl FnLower<'_> {
         collect_used_locals(cond, &self.direct_closures, &mut loop_live);
         collect_used_locals(body, &self.direct_closures, &mut loop_live);
 
+        if self.try_lower_range_guarded_while(cond, body, &loop_live)? {
+            self.loop_outer_owned.pop();
+            self.trim_owned(live_after);
+            return Ok(LlvmVal::unit());
+        }
+
         let lbl_cond = self.fw.fresh_label("while.cond");
         let lbl_body = self.fw.fresh_label("while.body");
         let lbl_done = self.fw.fresh_label("while.done");
@@ -224,6 +232,21 @@ impl FnLower<'_> {
             collect_used_locals(c, &self.direct_closures, &mut loop_live);
         }
         collect_used_locals(body, &self.direct_closures, &mut loop_live);
+
+        if let Some(cond_expr) = cond
+            && !expr_has_loop_exit(body)
+            && self.try_lower_range_guarded_while(cond_expr, body, &loop_live)?
+        {
+            self.loops.remove(id);
+            self.loop_outer_owned.pop();
+            self.trim_owned(live_after);
+            let out = self.fw.fresh_reg("cloop.out");
+            self.fw.emit(&format!(
+                "{out} = load {}, ptr {res_slot}",
+                res_ty.ir_name()
+            ));
+            return Ok(LlvmVal::new(res_ty, out));
+        }
 
         self.fw.emit_term(&format!("br label %{lbl_cond}"));
         self.fw.start_block(&lbl_cond);
@@ -445,7 +468,8 @@ impl FnLower<'_> {
             && let Ok(added) = collect_inline_handlers(&handler.effects, span)
         {
             let saved = self.inline_handlers.clone();
-            self.inline_handlers.extend(added);
+            self.inline_handlers
+                .extend(added.into_iter().map(|(k, arm)| (k, Rc::new(arm))));
             let out = self.lower_expr_live(&handler.body, live_after)?;
             self.inline_handlers = saved;
             return Ok(out);

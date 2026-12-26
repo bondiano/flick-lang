@@ -119,6 +119,9 @@ impl Machine<'_> {
     pub(super) fn placed_step(&mut self, p: &Path, op: RegionOp, args: &[Term]) -> Step {
         Ok(Control::Ret(match (op, args) {
             (RegionOp::ArenaCertify, [buffer]) => buffer.clone(),
+            (RegionOp::ArenaLend, [handle, callback]) => {
+                return Ok(Control::Eval(Term::app(callback.clone(), handle.clone())));
+            }
             (RegionOp::ArenaSupport, [code]) => Term::Lit(Lit::String(support(int(code)?).into())),
             (RegionOp::ArenaMakeIn, [code, bytes]) => {
                 let owner = self

@@ -365,6 +365,30 @@ pub fn swapped_migrated_main_program() -> Program {
     )
 }
 
+/// `main` calls a closure that calls itself without an end.
+pub fn endless_program() -> Program {
+    let apply = Operation::Apply {
+        function: 0,
+        argument: 1,
+    };
+    let spin = Operation::Closure {
+        code: 1,
+        captures: vec![],
+    };
+    let main = vec![
+        let_(0, spin),
+        let_(1, Operation::Literal(Lit::Int(0))),
+        let_(2, apply.clone()),
+    ];
+    build_program(
+        vec![
+            (0, fn_body(vec![], main, 2)),
+            (1, fn_body(vec![0, 1], vec![let_(2, apply)], 2)),
+        ],
+        vec![("App", "main", 0)],
+    )
+}
+
 pub fn closure_capture_program() -> Program {
     build_program(
         vec![

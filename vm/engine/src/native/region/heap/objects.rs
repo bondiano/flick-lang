@@ -26,7 +26,7 @@ const FIRST_SLOT: u64 = 16;
 const EMPTY: BlockType = BlockType::Empty;
 
 /// A word of the state block.
-fn of_state(word: usize) -> MemArg {
+pub(super) fn of_state(word: usize) -> MemArg {
     mem0(word as u64 * 8, 2)
 }
 

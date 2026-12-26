@@ -3,7 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::rc::Rc;
 
+use flick_backend_support::specialize::loop_range::LoopRangeProof;
 use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SpecializedProgram, SymbolId};
 use flick_ir::{Program, Span, StorageOp};
 
@@ -77,7 +79,11 @@ pub struct FnLower<'a> {
     pub resume_handles: BTreeMap<String, ResumeHandle>,
     pub tail_ctx: TailContext,
     pub(super) loops: BTreeMap<String, LoopTarget>,
-    pub(super) inline_handlers: BTreeMap<(String, String), InlineOpArm>,
+    pub(super) inline_handlers: BTreeMap<(String, String), Rc<InlineOpArm>>,
+    /// Whether `#2535` bounded `Int` loop range specialization is enabled.
+    pub range_opt_enabled: bool,
+    /// Active `#2535` loop range proof while lowering a guarded fast-path loop body.
+    pub active_range_proof: Option<LoopRangeProof>,
 }
 
 impl<'a> FnLower<'a> {
@@ -119,6 +125,8 @@ impl<'a> FnLower<'a> {
             tail_ctx,
             loops: BTreeMap::new(),
             inline_handlers: BTreeMap::new(),
+            range_opt_enabled: true,
+            active_range_proof: None,
         }
     }
 

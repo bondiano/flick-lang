@@ -1,0 +1,175 @@
+// Ranges of arena buffers, leased slots and local buffers: every refused
+// range changes nothing, and two writers never share an element.
+module App.Main exposing (main)
+
+import Arena
+import Buffer exposing (RangeError(..), Size)
+import Buffer.Local as LocalBuffer
+import Buffer.Range as Range exposing (Range, Writer)
+import BufferPool exposing (Slot)
+import Host
+import Platform
+
+four : Size 4
+let four = Buffer.double (Buffer.double Buffer.one)
+
+// one reader for the ranges of every owner
+sum : Range u Int32 ->{mut u} Int
+let sum range =
+  let rec go i total =
+    match Range.get range i with
+    | Some x -> go (i + 1) (total + x)
+    | None -> total
+  go 0 0
+
+inner : Range u Int32 ->{mut u} List (Result RangeError (List Int32))
+let inner range =
+  let read start count =
+    match Range.slice start count range with
+    | Ok part -> Ok (Range.to_list part)
+    | Err e -> Err e
+  [read 0 3, read 1 1, read 3 0, read 2 2, read 4 0, read (-1) 1, read 1 (-1), read 1 2147483647]
+
+local : Unit -> List String
+let local () = mut {
+  match LocalBuffer.make four 3 7 with
+  | None -> []
+  | Some b ->
+    ignore (LocalBuffer.set b 1 9)
+    [
+      show (LocalBuffer.lend b 0 3 sum),
+      show (LocalBuffer.lend b 1 1 sum),
+      // the fourth slot is not initialized
+      show (LocalBuffer.lend b 1 3 sum),
+      show (LocalBuffer.lend b 0 3 inner),
+    ]
+}
+
+write_all : Writer u Int32 ->{mut u} String
+let write_all w =
+  let outside = (Range.set w (-1) 1, Range.set w 3 1)
+  let refused = Range.write_from w 2 (source ())
+  let before = Range.to_list (Range.view w)
+  let accepted = Range.write_from w 1 (source ())
+  show (outside, refused, before, accepted, Range.to_list (Range.view w))
+
+source : Unit -> Buffer.Buffer Buffer.Managed 4 Int32
+let source () =
+  match Buffer.from_list four [5, 6] with
+  | Some b -> b
+  | None -> Flick.Defect.defect "two elements fit four"
+
+halves : Writer u Int32 ->{mut u} String
+let halves w =
+  let done =
+    Range.split w 2 (fun left right ->
+      Range.fill left 1
+      Range.fill right 2
+      let copied = Range.read_into (Range.view left) right 0
+      Range.fill left 3
+      let itself = Range.read_into (Range.view left) left 0
+      let long = Range.read_into (Range.view right) left 1
+      (copied, itself, long, sum (Range.view right))
+    )
+  let empty =
+    Range.split w 4 (fun left right -> (
+      Range.length (Range.view left),
+      Range.length (Range.view right),
+    ))
+  let past = Range.split w 5 (fun _ _ -> ())
+  show (done, empty, past, Range.to_list (Range.view w))
+
+// parts of one writer that share an element, end to end or in the middle
+moves : Writer u Int32 ->{mut u} String
+let moves w =
+  ignore (Range.write_from w 0 (source ()))
+  let move from_at count to_at =
+    match Range.slice from_at count (Range.view w) with
+    | Ok part -> Range.read_into part w to_at
+    | Err e -> Err e
+  show (move 0 2 1, move 1 3 0, move 0 2 2, move 0 0 4, Range.to_list (Range.view w))
+
+type alias Copy = { from_at : Int; count : Int; to_at : Int }
+
+copies : List Copy
+let copies =
+  List.flat_map
+    (fun from_at ->
+      List.flat_map
+        (fun to_at -> List.map (fun count -> { from_at; count; to_at }) (List.range 0 5))
+        (List.range 0 5)
+    )
+    (List.range 0 5)
+
+// the indices both in the source and in the target, counted one by one
+shared_by : Copy -> Int
+let shared_by c =
+  List.length
+    (List.filter
+      (fun i -> i >= c.to_at && i < c.to_at + c.count)
+      (List.range c.from_at (c.from_at + c.count)))
+
+// the copies inside four elements that are answered wrongly: none
+wrong_copies : Writer u Int32 -> List Copy ->{mut u} List Copy
+let rec wrong_copies w left =
+  match left with
+  | [] -> []
+  | [c, ...rest] ->
+    let fits = c.to_at + c.count <= 4
+    let right =
+      match Range.slice c.from_at c.count (Range.view w) with
+      | Err _ -> c.from_at + c.count > 4
+      | Ok part ->
+        match Range.read_into part w c.to_at with
+        | Ok () -> fits && shared_by c == 0
+        | Err (RangesOverlap e) -> fits && e.shared > 0 && e.shared == shared_by c
+        | Err _ -> not fits
+    let others = wrong_copies w rest
+    if right then others else [c] ++ others
+
+slots : Slot u 4 Int32 ->{mut u} List String
+let slots slot =
+  let written = BufferPool.lend_writer slot 1 3 write_all
+  let around = BufferPool.copy_out slot
+  let split = BufferPool.lend_writer slot 0 4 halves
+  let moved = BufferPool.lend_writer slot 0 4 moves
+  [
+    show written,
+    show around,
+    show split,
+    show moved,
+    show (BufferPool.lend_writer slot 0 4 (wrong_copies _ copies)),
+    show (BufferPool.lend slot 0 4 sum),
+    show (BufferPool.lend slot 3 2 sum),
+    show (BufferPool.lend_writer slot 5 0 (Range.fill _ 9)),
+  ]
+
+run : Unit ->{State} List String
+let run () = scope {
+  match (Arena.allocator Arena.managed_memory, Arena.budget 256) with
+  | (Ok source, Some limit) ->
+    match Arena.make_in source limit with
+    | Err _ -> ["no block"]
+    | Ok arena ->
+      let layout = { element = Arena.i32; align = 4; capacity = four }
+      match (Arena.buffer_in arena layout 7, BufferPool.make_in arena layout 1 0) with
+      | (Ok b, Ok pool) ->
+        let lent = [
+          show (Arena.lend b 0 4 sum),
+          show (Arena.lend b 2 3 sum),
+          show (Arena.lend b 0 3 inner),
+        ]
+        match BufferPool.acquire pool with
+        | Err BufferPool.Exhausted -> ["exhausted"]
+        | Ok lease ->
+          let out = BufferPool.borrow lease slots
+          BufferPool.release lease
+          lent ++ out
+      | _ -> ["no storage"]
+  | _ -> ["no allocator"]
+}
+
+main : Unit ->{State, Host.Console} Unit
+let main () =
+  for line <- local () do Platform.stdout_line line
+  for line <- run () do Platform.stdout_line line

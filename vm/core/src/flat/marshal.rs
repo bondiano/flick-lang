@@ -7,7 +7,8 @@ use std::mem;
 
 use crate::causes::CauseToken;
 use crate::heap::{
-    ArenaView, Data, DictionaryValue, Error, Heap, ObjectId, OwnerHandle, RecordFields, Value,
+    ArenaView, Data, DictionaryValue, Error, Heap, IteratorState, ObjectId, OwnerHandle,
+    RecordFields, Value,
 };
 
 use super::cold::ColdObject;
@@ -16,11 +17,11 @@ use super::heap::{FlatCause, FlatHeap, FlatId};
 use super::interners::{FieldId, ShapeId, TagId};
 use super::layout::{
     OBJ_AGGREGATE, OBJ_BOXED_F64, OBJ_CELL, OBJ_CLOSURE, OBJ_DICT, OBJ_FLAG_COLD_PAYLOAD, OBJ_I64,
-    OBJ_LIST_SLICE, OBJ_RECORD, OBJ_TAGGED, OBJ_U64, OBJ_UTF16, OBJ_VAR_CELL, word0_flags,
-    word0_kind, word0_slot_count, word1_aux_id, word1_meta,
+    OBJ_LIST_ITER, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_TAGGED, OBJ_U64, OBJ_UTF16, OBJ_VAR_CELL,
+    word0_flags, word0_kind, word0_slot_count, word1_aux_id, word1_meta,
 };
 use super::marshal_cold::import_cold_object;
-use super::marshal_export::export_cold;
+use super::marshal_export::{export_cell, export_cold};
 use super::val::FlatVal;
 
 #[derive(Default)]
@@ -138,14 +139,7 @@ pub fn import_value(
             if cold.object(c.id()).is_ok() {
                 import_object_id(cold, flat, c.id(), state)
             } else {
-                Ok(flat.alloc_cold(
-                    OBJ_CELL,
-                    0,
-                    ColdObject::Cell {
-                        execution: usize::MAX,
-                        contents: None,
-                    },
-                ))
+                Ok(flat.alloc_closed_cell())
             }
         }
         Value::Arena(a) => import_object_id(cold, flat, a.id(), state),
@@ -488,6 +482,7 @@ pub(crate) fn export_ptr(
             });
             cold.allocate(Data::Dictionary(entries.collect()))
         }
+        OBJ_CELL => return export_cell(flat, cold, ptr, state),
         OBJ_VAR_CELL => {
             let exec = word1_aux_id(w1) as usize;
             let allocated = cold.allocate(Data::Var {
@@ -502,6 +497,22 @@ pub(crate) fn export_ptr(
                 *contents = Some(inner);
             }
             return Ok(allocated);
+        }
+        OBJ_LIST_ITER if word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD == 0 => {
+            let (items, next, end) = flat.list_iter(ptr);
+            let state = if items == FlatVal::UNIT {
+                IteratorState::Exhausted
+            } else {
+                IteratorState::List {
+                    backing: export_value(flat, cold, items, state)?,
+                    next,
+                    end,
+                }
+            };
+            cold.allocate(Data::Iterator {
+                execution: word1_aux_id(w1) as usize,
+                state,
+            })
         }
         OBJ_LIST_SLICE => {
             let bval = export_value(flat, cold, flat.slot(ptr, 0), state)?;

@@ -7,12 +7,31 @@ use crate::heap::{
     IteratorState, LayerData, LazyState, RecordFields, SeqData, Value,
 };
 
-use super::cold::{
-    ColdObject, FlatIteratorState, FlatLayerData, FlatLazyState, FlatSeqData, FlatStoredReason,
-};
+use super::cold::{ColdObject, FlatLayerData, FlatLazyState, FlatSeqData, FlatStoredReason};
 use super::heap::FlatHeap;
 use super::marshal::{MarshalOutState, alloc_cold_tagged, export_val_slice, export_value};
 use super::marshal_export_cold::{clone_leaf_data, export_cli_spec, export_exit, export_queue};
+
+pub(super) fn export_cell(
+    flat: &FlatHeap,
+    cold: &mut Heap,
+    ptr: u32,
+    state: &mut MarshalOutState,
+) -> Result<Value, Error> {
+    let open = flat.cell_contents(ptr);
+    let (handle, allocated) = cold.allocate_ref(open.map_or(usize::MAX, |(owner, _)| owner), None);
+    let id = allocated.object_id().expect("cell object id");
+    state.seen.insert(ptr, handle.representation());
+    state.reverse_seen.insert(id, flat.ptr_val_at(ptr));
+    state.owned_slots.insert(ptr, allocated);
+    if let Some((_, contents)) = open {
+        let contents = export_value(flat, cold, contents, state)?;
+        if let Data::Cell { contents: dst, .. } = &mut cold.object_mut(id)?.data {
+            *dst = Some(contents);
+        }
+    }
+    Ok(handle)
+}
 
 #[inline(never)]
 #[expect(
@@ -50,23 +69,6 @@ pub(crate) fn export_cold(
                 *dst = out;
             }
             return Ok(allocated);
-        }
-        ColdObject::Cell {
-            execution,
-            contents,
-        } => {
-            let (handle, allocated) = cold.allocate_ref(*execution, None);
-            let id = allocated.object_id().expect("cell object id");
-            state.seen.insert(ptr, handle.representation());
-            state.reverse_seen.insert(id, flat.ptr_val_at(ptr));
-            state.owned_slots.insert(ptr, allocated);
-            if let Some(c) = contents {
-                let cv = export_value(flat, cold, *c, state)?;
-                if let Data::Cell { contents: dst, .. } = &mut cold.object_mut(id)?.data {
-                    *dst = Some(cv);
-                }
-            }
-            return Ok(handle);
         }
         ColdObject::Arena {
             execution,
@@ -133,22 +135,12 @@ pub(crate) fn export_cold(
             }
             return Ok(handle);
         }
-        ColdObject::Iterator {
-            execution,
-            state: ist,
-        } => {
-            let ei = match ist {
-                FlatIteratorState::List { backing, next, end } => IteratorState::List {
-                    backing: export_value(flat, cold, *backing, state)?,
-                    next: *next,
-                    end: *end,
-                },
-                FlatIteratorState::Generator { id } => IteratorState::Generator { id: *id },
-                FlatIteratorState::Exhausted => IteratorState::Exhausted,
-            };
+        ColdObject::Iterator { execution, id } => {
             let out = cold.allocate(Data::Iterator {
                 execution: *execution,
-                state: ei,
+                state: id.map_or(IteratorState::Exhausted, |id| IteratorState::Generator {
+                    id,
+                }),
             });
             if let Some(id) = out.object_id() {
                 state.reverse_seen.insert(id, flat.ptr_val_at(ptr));

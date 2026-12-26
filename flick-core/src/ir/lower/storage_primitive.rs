@@ -243,6 +243,7 @@ mod tests {
             assert_eq!(stages_of(&bare).len(), storage.operands.len(), "{name}");
             seen += 1;
         }
-        assert_eq!(seen, 10, "the primitives `primitive` names");
+        // `Buffer.Range.Core` binds two of the slot's again
+        assert_eq!(seen, 12, "the primitives `primitive` names");
     }
 }

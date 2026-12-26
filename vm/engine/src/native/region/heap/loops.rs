@@ -14,6 +14,7 @@ use super::super::emit_ops_arith::push_ops;
 use super::super::layout::BAILOUT_GUARD;
 use super::super::layout::{GL_BAILOUT_CODE, GL_UNWIND_HAS_VAL, GL_UNWIND_LOOP, GL_UNWIND_VAL};
 use super::emit::set_slot;
+use super::loop_entries::emit_pause;
 use super::raise::{emit_check_raised, raises};
 use super::wide::is_number;
 use crate::opcode::{Instr, Prepared as EnginePrepared};
@@ -160,6 +161,7 @@ fn emit_loop(
     em.push_block(BlockType::Empty);
     em.push_loop(BlockType::Empty);
     emit_fuel_tick(&mut em.f);
+    emit_pause(em, args);
     // the next turn gets the same arguments
     for &arg in args {
         em.dup_value(em.slot(arg));

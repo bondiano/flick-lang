@@ -1,5 +1,6 @@
 //! A test launch and the shared reporting and cancellation arguments.
 
+use super::verdict::Build;
 #[cfg(feature = "wasm-backends")]
 use crate::args::{Color, Reporter};
 use crate::args::{GlobalArguments, TestArguments};
@@ -83,6 +84,7 @@ pub(super) fn runner_command(
             }
         };
     command.args(["--color", if color { "always" } else { "never" }]);
+    runner.build.declare_environment(&mut command);
     Ok(command)
 }
 
@@ -100,16 +102,18 @@ pub(super) struct Runner {
     path: PathBuf,
     #[cfg(feature = "wasm-backends")]
     backend: Option<flick_backend::BackendPin>,
+    pub(super) build: Build,
 }
 
 impl Runner {
-    pub(super) fn component(out: PathBuf, selected: &Selected) -> Self {
+    pub(super) fn component(out: PathBuf, selected: &Selected, build: Build) -> Self {
         #[cfg(not(feature = "wasm-backends"))]
         let _ = selected;
         Self {
             path: out,
             #[cfg(feature = "wasm-backends")]
             backend: selected.pin(),
+            build,
         }
     }
     pub(super) fn display(&self) -> Display<'_> {

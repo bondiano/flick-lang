@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::num::NonZeroU64;
+use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
@@ -63,6 +64,9 @@ pub enum Commands {
     Deps(DepsArguments),
     /// Pack a deterministic Flick source tarball (and any artifact from the selected backend).
     Pack(PackArguments),
+    /// Manage a store of pinned programs.
+    #[command(subcommand)]
+    Store(StoreCommand),
     /// Show the plugins of the project's path, git and url dependencies, where
     /// each comes from, and whether `flick.lock` pins the build of its
     /// component.
@@ -87,7 +91,11 @@ pub enum Commands {
     /// Check the built-in modules and save their interfaces, for a language
     /// server that starts without them.
     #[command(name = PREPARE_COMMAND, hide = true)]
-    PrepareBuiltins,
+    PrepareBuiltins {
+        /// Also write what a release brings of them to this directory.
+        #[arg(long)]
+        seed: Option<PathBuf>,
+    },
     /// Run the language server.
     Lsp(LspArguments),
     /// Start an interactive Flick REPL session.
@@ -418,6 +426,10 @@ pub struct TestArguments {
     /// closed its scopes.
     #[arg(long)]
     pub watch: bool,
+
+    /// Run the tests even if a run with all the same inputs has passed.
+    #[arg(long)]
+    pub no_cache: bool,
 
     /// `debug` or `release`; by default `build.profile` of the project.
     #[arg(long, value_enum)]

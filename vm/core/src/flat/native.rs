@@ -20,6 +20,8 @@ pub(crate) struct NativeSlot {
     /// ones can still be in the log of the state block.
     pub(super) taken: Vec<u32>,
     pub(super) texts: NewTexts,
+    /// The bytes of texts that the running call had the host read.
+    pub(super) read: usize,
 }
 
 #[cfg(all(feature = "wasmtime-heap", not(target_arch = "wasm32")))]

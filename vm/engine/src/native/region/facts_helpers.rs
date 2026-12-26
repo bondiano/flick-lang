@@ -44,6 +44,9 @@ pub(super) fn collect_escaping_closures(
                 }
                 | Instr::VarMake { src: value, .. }
                 | Instr::VarSet { value, .. }
+                | Instr::RefMake { src: value, .. }
+                | Instr::RefSet { value, .. }
+                | Instr::RefModify { func: value, .. }
                 | Instr::WriteCell { value, .. }
                 | Instr::Recovery {
                     selected: Some(value),

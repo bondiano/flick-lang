@@ -484,6 +484,7 @@ fn region_op(module: &str, export: &str) -> Option<RegionOp> {
         ("flick:rt", "arenaWrite") => RegionOp::ArenaWrite,
         ("flick:rt", "arenaElements") => RegionOp::ArenaElements,
         ("flick:rt", "arenaAlignment") => RegionOp::ArenaAlignment,
+        ("flick:rt", "borrowOwned") => RegionOp::ArenaLend,
         ("flick:rt", "bufferPoolMake") => RegionOp::PoolMake,
         ("flick:rt", "bufferPoolFree") => RegionOp::PoolFree,
         ("flick:rt", "bufferPoolAcquire") => RegionOp::PoolAcquire,

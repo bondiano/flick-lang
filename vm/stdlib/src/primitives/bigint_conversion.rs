@@ -104,7 +104,7 @@ fn number(value: f64, fuel: Fuel<'_>) -> Result<String, Error> {
     hexadecimal.push_str(if negative { "-0x" } else { "0x" });
     write!(hexadecimal, "{significand:x}").expect("writing into a String cannot fail");
     hexadecimal.extend(iter::repeat_n('0', zeroes));
-    normalize_bigint(&hexadecimal, |work| charge(fuel, work))
+    normalize_bigint(&hexadecimal, &mut |work| charge(fuel, work))
 }
 
 fn string(value: &str, fuel: Fuel<'_>) -> Result<String, Error> {
@@ -132,7 +132,7 @@ fn string(value: &str, fuel: Fuel<'_>) -> Result<String, Error> {
     }
     // Only decimal allows a sign. '+' is not a literal-normalizer prefix.
     let literal = trimmed.strip_prefix('+').unwrap_or(trimmed);
-    normalize_bigint(literal, |work| charge(fuel, work)).map_err(|error| match error {
+    normalize_bigint(literal, &mut |work| charge(fuel, work)).map_err(|error| match error {
         Error::InvalidBigInt(_) => Error::BigIntInvalidString,
         error => error,
     })

@@ -32,12 +32,16 @@ mod classify;
 mod engine;
 mod ir;
 mod ir_walk;
+pub mod loop_range;
+mod loop_range_interval;
 mod lower;
 pub mod templates;
 mod type_util;
 mod types;
 mod work;
 
+#[cfg(test)]
+mod loop_range_tests;
 #[cfg(test)]
 mod tests;
 
