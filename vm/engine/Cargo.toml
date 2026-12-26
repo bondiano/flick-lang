@@ -26,6 +26,7 @@ native-regions = [
 vm-plugins = ["flick-vm-core/vm-plugins", "flick-vm-kernel/vm-plugins", "flick-vm-stdlib/vm-plugins"]
 
 [dependencies]
+flick-backend-support = { path = "../../flick-backend-support", default-features = false, features = ["suspension"] }
 flick-core = { path = "../../flick-core", default-features = false }
 flick-vm-core = { path = "../core" }
 flick-vm-kernel = { path = "../kernel" }

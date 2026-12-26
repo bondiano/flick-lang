@@ -1,5 +1,6 @@
 //! Entry point and block-level preparation from `flick-ir::memory::Program` to Engine bytecode.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -32,6 +33,7 @@ use super::opt_scalar_pass::optimize_scalar_handlers;
 use super::opt_scalarize_call::optimize_scalarized_calls;
 use super::opt_seq_next::optimize_seq_next;
 use super::opt_short_apply::optimize_short_applies;
+use super::opt_suspension::optimize_shared_suspension;
 use super::opt_switch_tag::optimize_switch_tag;
 use super::opt_synth::MAX_SYNTH_FUNCTIONS;
 use super::opt_tagged_return::optimize_tagged_sum_returns;
@@ -273,6 +275,10 @@ pub(super) fn apply_prepare_opts(prepared: &mut Prepared, opts: PrepareOpts, ses
 
 /// Prepares `entry` under `opts`, with plugin calls when `plugins` are linked
 /// and native C FFI calls when `native_ffi` is enabled.
+#[expect(
+    clippy::too_many_lines,
+    reason = "single end-to-end Engine preparation driver coordinating validation, suspension opt, lowering, and bytecode opts"
+)]
 pub(super) fn prepare_inner(
     program: &Program,
     entry: &Name,
@@ -282,6 +288,12 @@ pub(super) fn prepare_inner(
     native_ffi: bool,
 ) -> Result<Prepared, PrepareError> {
     memory::validate_program(program).map_err(PrepareError::Invalid)?;
+    let effective_program = if opts.shared_tail_resume {
+        optimize_shared_suspension(program)
+    } else {
+        Cow::Borrowed(program)
+    };
+    let program = effective_program.as_ref();
     let initializers: BTreeMap<_, _> = program
         .globals
         .iter()
