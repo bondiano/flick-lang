@@ -5,8 +5,7 @@ effect Accum =
   control step : Int -> Int
 
 maybe_step : Int ->{Accum} Int
-let maybe_step flag =
-  if flag == 0 then 42 else Accum.step 10
+let maybe_step flag = if flag == 0 then 42 else Accum.step 10
 
 run : Int -> Int
 let run n =
