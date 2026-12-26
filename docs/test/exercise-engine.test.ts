@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { evaluateExercise, evaluateTestSuites } from "../src/playground/exercise.ts";
 
-const contract = { export: "length_of", argument_types: ["string"], return_type: "number", output: "5" };
+const contract = { export: "length_of", argument_types: ["string"], return_type: "number", output: "5", starter_error: "FLICK-T003" };
 const operations = {
   check: async () => [],
   compile: async () => ({ dts: "export declare const length_of: (text: string) => number;" }),
@@ -32,7 +32,7 @@ test("rules control signature and output, including compilable wrong answers", a
   assert.equal(await evaluateExercise({ ...contract, argument_types: ["number"] }, operations), "type");
   assert.equal(await evaluateExercise({ ...contract, export: "length.of" }, operations), "type");
   assert.equal(await evaluateExercise(contract, { ...operations, compile: async () => ({ dts: "export declare const other: { length_of: (text: string) => number; };" }) }), "type");
-  assert.equal(await evaluateExercise(contract, { ...operations, check: async () => [{ severity: "error" }] }), "fix-errors");
+  assert.equal(await evaluateExercise(contract, { ...operations, check: async () => [{ severity: "error", code: "FLICK-T003" }] }), "fix-errors");
   assert.equal(await evaluateExercise(contract, { ...operations, run: async () => ({ status: "error", code: 1, lines: [{ stream: "stdout", text: "5" }] }) }), "output");
 });
 
@@ -104,13 +104,23 @@ test("running contracts require successful execution and expected stdout for bot
   }
 });
 
-test("browser diagnostic rules use severity, not an expected diagnostic code", async () => {
-  let compiled = false;
-  assert.equal(await evaluateExercise(contract, {
-    ...operations,
-    check: async () => [{ severity: "error", code: "FLICK-T009" }],
-    compile: async () => { compiled = true; return operations.compile(); },
-  }), "fix-errors");
-  assert.equal(compiled, false);
-  assert.equal(await evaluateExercise(contract, { ...operations, check: async () => [{ severity: "warning" }] }), "passed");
+test("the starter's own error, another error and a warning each have an outcome, and none is compiled", async () => {
+  const expected = { severity: "error", code: "FLICK-T003" };
+  const other = { severity: "error", code: "FLICK-T009" };
+  const warning = { severity: "warning", code: "FLICK-T022" };
+  for (const [problems, outcome] of [
+    [[expected], "fix-errors"],
+    [[expected, expected, warning], "fix-errors"],
+    [[other], "other-errors"],
+    [[expected, other], "other-errors"],
+    [[warning], "warnings"],
+  ] as const) {
+    let compiled = false;
+    assert.equal(await evaluateExercise(contract, {
+      ...operations,
+      check: async () => problems,
+      compile: async () => { compiled = true; return operations.compile(); },
+    }), outcome);
+    assert.equal(compiled, false);
+  }
 });

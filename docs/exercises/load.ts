@@ -13,8 +13,6 @@ export interface ExerciseMetadata {
   /** Shown one at a time, in order; none for an exercise to solve alone. */
   readonly hints: ReadonlyArray<string>;
   readonly hints_ru: ReadonlyArray<string>;
-  /** The one error code the starter has; CI checks it, the browser only asks to fix errors. */
-  readonly starter_error: string;
   /** A question to answer as well, by the index of its right choice. */
   readonly question?: Question;
   /** Pin to `"main"` when the exercise requires unreleased features. */
@@ -65,10 +63,9 @@ export const parseExerciseMetadata = (source: string, id: string): ExerciseMetad
   const compiler = config.compiler;
   if (compiler !== undefined && compiler !== "main") throw new Error(`${id}: invalid compiler`);
   return {
-    check: { export: exported, argument_types: args, return_type: result, output: text("output", true), ...(runs ? { runs } : {}) },
+    check: { export: exported, argument_types: args, return_type: result, output: text("output", true), ...(runs ? { runs } : {}), starter_error: starterError },
     title: text("title"), title_ru: text("title_ru"), task: text("task"), task_ru: text("task_ru"),
     hints, hints_ru: hintsRu,
-    starter_error: starterError,
     ...(question ? { question } : {}),
     ...(compiler ? { compiler } : {}),
   };

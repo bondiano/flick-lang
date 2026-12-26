@@ -178,10 +178,16 @@ foreign from "./drafts.ts"
     arity 1
 }
 
-evaluate_lesson : String ->{Async; JsError} String
-foreign evaluate_lesson from "./lesson.ts" "checkLesson"
-  arity 1
+foreign from "./lesson.ts"
   catch JsError.from_js
+{
+  evaluate_lesson : String ->{Async; JsError} String "checkLesson"
+    arity 1
+    cancel signal
+  cancel_lesson : Unit ->{IO} Unit "cancelLesson"
+    no catch
+    arity 0
+}
 
 update : Atom.Writable Model -> (Model -> Model) ->{Atom.Write} Unit
 let update model f = Atom.update model f
@@ -533,6 +539,7 @@ let switch_compiler model target =
 
 edit : Atom.Writable Model -> String ->{IO, Atom.Write} Unit
 let edit model source =
+  cancel_lesson ()
   update model ({ ..._; source; lesson_result = "" })
   save_draft source (Atom.current model).packages
   notify "fp-compile"
@@ -666,7 +673,10 @@ foreign from "./dom.ts" {
 check_lesson : Atom.Writable Model ->{IO, Async, Atom.Write} Unit
 let check_lesson model =
   let m = Atom.current model
-  if m.lesson_answer >= 0 && m.lesson_choice != m.lesson_answer then
+  // `latest` on the button has stopped the check before this Stop action
+  if m.lesson_checking then
+    update model ({ ..._; lesson_checking = false })
+  else if m.lesson_answer >= 0 && m.lesson_choice != m.lesson_answer then
     let message =
       if m.lesson_choice < 0 then
         tr m.locale "Answer the question first." "Сначала ответьте на вопрос."
@@ -694,6 +704,16 @@ let check_code model =
         "Верно. Сигнатура и вывод совпадают с заданием."
     else if result == "fix-errors" then
       tr m.locale "Fix the compiler errors first." "Сначала исправьте ошибки компилятора."
+    else if result == "other-errors" then
+      tr
+        m.locale
+        "This is not the error the task starts with. Fix the new compiler errors first."
+        "Это не та ошибка, с которой начинается задание. Сначала исправьте новые ошибки компилятора."
+    else if result == "warnings" then
+      tr
+        m.locale
+        "The code compiles. Fix the compiler warnings as well."
+        "Код компилируется. Исправьте и предупреждения компилятора."
     else if result == "type" then
       tr
         m.locale
@@ -701,6 +721,13 @@ let check_code model =
         "Экспортируйте функцию с сигнатурой из задания."
     else if result == "output" then
       tr m.locale "The output does not match the task." "Вывод не совпадает с заданием."
+    else if result == "timeout" then
+      tr
+        m.locale
+        "The check ran out of time. Look for a loop that never ends."
+        "Время проверки вышло. Поищите бесконечный цикл."
+    else if result == "stopped" then
+      ""
     else
       tr
         m.locale

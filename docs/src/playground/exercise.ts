@@ -8,6 +8,8 @@ export interface ExerciseCheck {
   readonly output: string;
   /** The export runs (`->{}`): its result comes in an Effect that needs and fails with nothing. */
   readonly runs?: boolean;
+  /** The code of the one error the starter has, which the learner is there to fix. */
+  readonly starter_error: string;
 }
 export interface ExerciseDeclarations {
   readonly dts: string;
@@ -15,7 +17,7 @@ export interface ExerciseDeclarations {
   readonly declarationEntry?: string;
 }
 export interface ExerciseOperations {
-  check(): Promise<ReadonlyArray<{ readonly severity: string }>>;
+  check(): Promise<ReadonlyArray<{ readonly severity: string; readonly code: string }>>;
   compile(): Promise<ExerciseDeclarations>;
   run(): Promise<{ readonly status: string; readonly code: number; readonly lines: ReadonlyArray<{ readonly stream: string; readonly text: string }> }>;
   /** Hidden suites use the shared browser runner with reporter=json and forbidOnly. */
@@ -42,7 +44,10 @@ export const evaluateTestSuites = (execution: TestExecution): string => {
 };
 
 export const evaluateExercise = async (rules: ExerciseCheck, operations: ExerciseOperations): Promise<string> => {
-  if ((await operations.check()).some((problem) => problem.severity === "error")) return "fix-errors";
+  const problems = await operations.check();
+  const errors = problems.filter((problem) => problem.severity === "error");
+  if (errors.length > 0) return errors.every((error) => error.code === rules.starter_error) ? "fix-errors" : "other-errors";
+  if (problems.some((problem) => problem.severity === "warning")) return "warnings";
   const generated = await operations.compile();
   const args = rules.argument_types.map((type) => `\\(\\s*[$\\w]+:\\s*${escape(type)}\\s*\\)\\s*=>\\s*`).join("");
   const value = escape(rules.return_type === "void" ? "undefined" : rules.return_type);

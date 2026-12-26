@@ -11,7 +11,12 @@ English/Russian `title`, `task`, and hints (Russian keys end in `_ru`): one
 alone. `question`, `choices` and `answer` (the index of the right choice) add
 a question the learner answers before the code is checked.
 `starter_error` names the one error code the starter reports (`FLICK-T003`
-when absent); CI checks it, while the browser only asks to fix the errors.
+when absent). Until it is fixed the answer is `fix-errors`; with any other
+error it is `other-errors`, and the learner reads that this is not the error
+the task starts with. For `signatures/01` the starter gives `fix-errors`, and
+a source that does not parse gives `other-errors`.
+A warning is refused too (`warnings`): a `todo` in an expression compiles with
+T022 and is not an answer, while the solution has no warning.
 `runs = true` asks for an export that runs (`->{}`): its declared result is
 an Effect of the `return_type` that needs and fails with nothing.
 The current checker supports one or more curried primitive string, number, and boolean arguments,
@@ -50,5 +55,10 @@ then compares stdout. It does not invoke an arbitrary exported API with secret
 arguments: a compilable wrong-output fixture is a rejection regression, not a
 hidden test. Hidden tests, a ban on `todo`, and complex argument/result types
 must be added to the shared loader/evaluator with browser and CI regressions
-when a course actually needs them. Browser error checking deliberately uses
-severity only; `starter_error` is the exact expected diagnostic code in CI.
+when a course actually needs them.
+
+In the browser, preparing the program and running it have ten seconds each;
+past either the check answers `timeout`. A second press of the button, an edit
+and a newer check stop the running one, and a stopped check never marks the
+exercise done. The program runs in a worker of the learner's own page: the
+rules keep an honest learner honest, and do not guard the answer.

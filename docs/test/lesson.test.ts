@@ -6,25 +6,22 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { loadExercise } from "../exercises/load.ts";
 import { evaluateExercise, type ExerciseOperations } from "../src/playground/exercise.ts";
-import { errorCodes } from "./helpers/verify-example.ts";
+import { problems } from "./helpers/verify-example.ts";
 import { verifyLocalLesson } from "./helpers/verify-local-lesson.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.join(here, "../..");
 const flick = process.env.FLICK_BIN ?? path.join(repo, "target/debug/flick");
 const exerciseIds = readdirSync(path.join(repo, "docs/exercises"), { recursive: true, encoding: "utf8" }).map((name) => name.replaceAll("\\", "/")).filter((name) => name.endsWith("/check.toml")).map((name) => name.slice(0, -"/check.toml".length)).sort();
-const nativeOperations = (dir: string, starterError = "FLICK-T003", rt = false): ExerciseOperations => ({
+const nativeOperations = (dir: string, rt = false): ExerciseOperations => ({
   check: async () => {
     const checked = spawnSync(flick, ["check", "Main.fl", "--diagnostics", "json"], { cwd: dir, encoding: "utf8" });
     if (checked.error) throw checked.error;
-    if (checked.status !== 0) {
-      assert.deepEqual(errorCodes(checked.stderr), [starterError], checked.stderr);
-      return [{ severity: "error" }];
-    }
-    return [];
+    const found = problems(checked.stderr);
+    assert.equal(checked.status !== 0, found.some((problem) => problem.severity === "error"), checked.stderr);
+    return found;
   },
   compile: async () => {
-    execFileSync(flick, ["check", "Main.fl", "--warnings-as-errors"], { cwd: dir });
     execFileSync(flick, ["build", "Main.fl", "--declarations", "--out-dir", "build", ...(rt ? ["--runtime", "rt"] : [])], { cwd: dir });
     const output = path.join(dir, "build");
     const dts = readFileSync(path.join(output, "Main.d.ts"), "utf8");
@@ -42,7 +39,7 @@ for (const id of exerciseIds) {
       rmSync(dir, { recursive: true, force: true });
       mkdirSync(dir, { recursive: true });
       writeFileSync(path.join(dir, "Main.fl"), readFileSync(path.join(repo, "docs/exercises", id, `${name}.fl`)));
-      const result = await evaluateExercise(exercise.check, nativeOperations(dir, exercise.starter_error));
+      const result = await evaluateExercise(exercise.check, nativeOperations(dir));
       assert.equal(result, name === "starter" ? "fix-errors" : name === "broken" ? "output" : "passed");
     }
   });
@@ -70,20 +67,20 @@ test("native declarations resolve a primitive String re-export", async () => {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   writeFileSync(path.join(dir, "Main.fl"), 'module Main exposing (main, length)\nimport String exposing (length)\nimport Host\nimport Platform\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (length "Flick"))\n');
-  assert.equal(await evaluateExercise({ export: "length", argument_types: ["string"], return_type: "number", output: "5" }, nativeOperations(dir)), "passed");
+  assert.equal(await evaluateExercise({ export: "length", argument_types: ["string"], return_type: "number", output: "5", starter_error: "FLICK-T003" }, nativeOperations(dir)), "passed");
 });
 
 test("an export that runs is declared as an Effect by both emitters", async () => {
   // `->{State}` is the sealed row an export needs to run; no exercise's export needs one
   const source = "module Main exposing (main, letters)\nimport Host\nimport Platform\nimport Ref\nletters : String ->{State} Int\nlet letters text =\n  let seen = Ref.make 0\n  Ref.set seen (String.length text)\n  Ref.get seen\nmain : Unit ->{Host.Console, State} Unit\nlet main () = Platform.stdout_line (show (letters \"Flick\"))\n";
-  const rules = { export: "letters", argument_types: ["string"], return_type: "number", output: "5" };
+  const rules = { export: "letters", argument_types: ["string"], return_type: "number", output: "5", starter_error: "FLICK-T003" };
   for (const rt of [false, true]) {
     const dir = path.join(repo, "target/tmp/docs-lesson-runs", rt ? "rt" : "effect");
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(dir, { recursive: true });
     writeFileSync(path.join(dir, "Main.fl"), source);
-    assert.equal(await evaluateExercise({ ...rules, runs: true }, nativeOperations(dir, undefined, rt)), "passed");
-    assert.equal(await evaluateExercise(rules, nativeOperations(dir, undefined, rt)), "type");
+    assert.equal(await evaluateExercise({ ...rules, runs: true }, nativeOperations(dir, rt)), "passed");
+    assert.equal(await evaluateExercise(rules, nativeOperations(dir, rt)), "type");
   }
 });
 
@@ -95,10 +92,10 @@ test("exercise fixtures pass the same evaluator with the native rt emitter", asy
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(dir, { recursive: true });
     writeFileSync(path.join(dir, "Main.fl"), readFileSync(path.join(repo, "docs/exercises", id, `${name}.fl`)));
-    assert.equal(await evaluateExercise(exercise.check, nativeOperations(dir, exercise.starter_error, true)),
+    assert.equal(await evaluateExercise(exercise.check, nativeOperations(dir, true)),
       name === "starter" ? "fix-errors" : name === "broken" ? "output" : "passed");
     if (name === "starter") {
-      await assert.rejects(() => nativeOperations(dir, "FLICK-T003").check(), /FLICK-E001/);
+      assert.equal(await evaluateExercise({ ...exercise.check, starter_error: "FLICK-T003" }, nativeOperations(dir, true)), "other-errors");
     }
   }
 });
