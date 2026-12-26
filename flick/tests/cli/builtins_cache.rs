@@ -9,6 +9,10 @@ mod backend;
 mod damaged;
 #[path = "builtins_cache/go.rs"]
 mod go;
+#[path = "builtins_cache/one_pass.rs"]
+mod one_pass;
+#[path = "builtins_cache/seed.rs"]
+mod seed;
 
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Output};
