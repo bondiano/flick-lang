@@ -35,7 +35,12 @@ mod enabled {
     use crate::native::backend::{
         LoopCallResult, LoopInstance, RegionBackend, active_region_backend,
     };
+    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    use crate::native::llvm_loop_ir::{LlvmLoopTarget, emit_loop_llvm_ir};
     use crate::native::plan::{IntLoopPlan, LoopInput};
+    use crate::native::plan_descriptor::{
+        RegionSiteId, RegionValueType, ValidatedLoopPlan, active_boundary_descriptor,
+    };
     use crate::native::ref_globals::RefGlobals;
     use crate::native::wasm::{STATUS_FUEL_BAILOUT, STATUS_OK, encode_and_validate};
 
@@ -66,6 +71,7 @@ mod enabled {
         pub(crate) exit: usize,
         pub(crate) inputs: Vec<LoopInput>,
         pub(crate) iter_cost: u64,
+        code: usize,
         plan: IntLoopPlan,
         backend: Option<Arc<dyn RegionBackend>>,
         lazy: bool,
@@ -94,16 +100,23 @@ mod enabled {
     impl CompiledLoopTable {
         /// Analyzes every function in `bytecode` and prepares eligible integer loops once.
         pub fn compile_all(bytecode: &EnginePrepared) -> Result<Self, String> {
-            let backend = active_region_backend();
-            let Some(backend) = backend else {
+            let Some(backend) = active_region_backend() else {
                 return Ok(Self::default());
             };
+            Self::compile_all_with_backend(bytecode, &backend)
+        }
+
+        /// Analyzes every function in `bytecode` and compiles eligible loops via `backend`.
+        pub fn compile_all_with_backend(
+            bytecode: &EnginePrepared,
+            backend: &Arc<dyn RegionBackend>,
+        ) -> Result<Self, String> {
             let ref_globals = RefGlobals::detect(bytecode);
             let mut entries = Vec::with_capacity(bytecode.functions.len());
             let mut compiled_count = 0;
-            for function in &bytecode.functions {
+            for (code, function) in bytecode.functions.iter().enumerate() {
                 if let Some(plan) = IntLoopPlan::analyze(function, &ref_globals) {
-                    let compiled = CompiledLoop::compile(plan, &backend)?;
+                    let compiled = CompiledLoop::compile(code, plan, backend)?;
                     compiled_count += 1;
                     entries.push(Some(compiled));
                 } else {
@@ -129,19 +142,50 @@ mod enabled {
         }
     }
 
+    fn compile_plan_instance(
+        code: usize,
+        plan: &IntLoopPlan,
+        backend: &dyn RegionBackend,
+    ) -> Result<Box<dyn LoopInstance>, String> {
+        let inputs = vec![RegionValueType::Int32; plan.inputs.len()];
+        let outputs = inputs.clone();
+        let emit_wasm = || encode_and_validate(plan);
+        #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+        let emit_llvm_ir = |target: LlvmLoopTarget| emit_loop_llvm_ir(plan, target);
+        let req = ValidatedLoopPlan {
+            site: RegionSiteId {
+                function_code: code,
+                loop_pc: Some(plan.exit),
+                generation: 1,
+            },
+            abi: active_boundary_descriptor(),
+            inputs,
+            outputs,
+            iter_cost: plan.iter_cost,
+            #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+            emit_llvm_ir: &emit_llvm_ir,
+            emit_wasm: &emit_wasm,
+        };
+        backend.compile_loop_plan(&req)
+    }
+
     impl CompiledLoop {
-        fn compile(plan: IntLoopPlan, backend: &Arc<dyn RegionBackend>) -> Result<Self, String> {
+        fn compile(
+            code: usize,
+            plan: IntLoopPlan,
+            backend: &Arc<dyn RegionBackend>,
+        ) -> Result<Self, String> {
             let lazy = backend.prefers_lazy_instantiation();
             let instance = OnceLock::new();
             if !lazy {
-                let wasm = encode_and_validate(&plan)?;
-                let inst = backend.instantiate_loop(&wasm)?;
+                let inst = compile_plan_instance(code, &plan, backend.as_ref())?;
                 let _ = instance.set(Some(inst));
             }
             Ok(Self {
                 exit: plan.exit,
                 inputs: plan.inputs.clone(),
                 iter_cost: plan.iter_cost,
+                code,
                 plan,
                 backend: lazy.then(|| Arc::clone(backend)),
                 lazy,
@@ -170,8 +214,7 @@ mod enabled {
             self.instance
                 .get_or_init(|| {
                     let backend = self.backend.as_ref()?;
-                    let wasm = encode_and_validate(&self.plan).ok()?;
-                    backend.instantiate_loop(&wasm).ok()
+                    compile_plan_instance(self.code, &self.plan, backend.as_ref()).ok()
                 })
                 .as_deref()
         }

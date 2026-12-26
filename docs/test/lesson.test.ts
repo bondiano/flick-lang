@@ -12,7 +12,9 @@ import { writeLocalProject } from "./helpers/verify-local-lesson.ts";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.join(here, "../..");
 const flick = process.env.FLICK_BIN ?? path.join(repo, "target/debug/flick");
-const exerciseIds = readdirSync(path.join(repo, "docs/exercises"), { recursive: true, encoding: "utf8" }).map((name) => name.replaceAll("\\", "/")).filter((name) => name.endsWith("/check.toml")).map((name) => name.slice(0, -"/check.toml".length)).sort();
+const exerciseIds = readdirSync(path.join(repo, "docs/exercises"), { recursive: true, encoding: "utf8" }).map((name) => name.replaceAll("\\", "/")).filter((name) => name.endsWith("/check.toml")).map((name) => name.slice(0, -"/check.toml".length)).sort()
+  // `steps.test.ts` checks the steps of a project
+  .filter((id) => loadExercise(id).project === undefined);
 const nativeOperations = (dir: string, rt = false): ExerciseOperations => ({
   check: async () => {
     const checked = spawnSync(flick, ["check", "Main.fl", "--diagnostics", "json"], { cwd: dir, encoding: "utf8" });

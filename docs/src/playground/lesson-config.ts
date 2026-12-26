@@ -1,7 +1,13 @@
 /** Pure transport projection shared by server rendering and browser hydration. */
-import type { ExerciseMetadata } from "../../exercises/load.ts";
+import type { Exercise, ExerciseMetadata } from "../../exercises/load.ts";
 
-export const lessonConfiguration = (exercise: ExerciseMetadata | undefined) => ({
+/** The files of a step as the editor's tabs show them: the learner's come first. */
+export const tabs = (files: Readonly<Record<string, string>>, edit: ReadonlyArray<string>) =>
+  Object.entries(files)
+    .map(([path, text]) => ({ path, text, edit: edit.includes(path) }))
+    .toSorted((a, b) => Number(b.edit) - Number(a.edit));
+
+export const lessonConfiguration = (exercise: (ExerciseMetadata & Partial<Pick<Exercise, "project">>) | undefined) => ({
   lesson_title: exercise?.title ?? "",
   lesson_title_ru: exercise?.title_ru ?? "",
   lesson_task: exercise?.task ?? "",
@@ -20,4 +26,7 @@ export const lessonConfiguration = (exercise: ExerciseMetadata | undefined) => (
   lesson_returns: exercise?.check.return_type ?? "",
   lesson_runs: exercise?.check.runs ?? false,
   lesson_output: exercise?.check.output ?? "",
+  // a step of a project course, or no files
+  lesson_files: tabs(exercise?.project?.files ?? {}, exercise?.project?.edit ?? []),
+  lesson_local: exercise?.project?.local ?? false,
 });

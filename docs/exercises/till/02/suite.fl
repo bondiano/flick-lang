@@ -1,0 +1,15 @@
+module Suite exposing (tests)
+
+import Price
+import Receipt
+import Test exposing (expect, to)
+
+suite "discounted" {
+  test "takes a part off" { expect (Price.discounted 10 400) |> to.equal 360 }
+
+  test "of nothing off is the sum" { expect (Price.discounted 0 400) |> to.equal 400 }
+}
+
+suite "receipt" {
+  test "says what to pay" { expect (Receipt.line 25 [300, 100]) |> to.equal "To pay: 300" }
+}

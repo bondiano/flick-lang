@@ -4,6 +4,8 @@
 //! ```text
 //! <root>/cas/v1/objects/<first digest byte>/<wire address>
 //! <root>/cas/v1/quarantine/<wire address>-<process>-<n>
+//! <root>/cas/v1/lock
+//! <root>/cas/v1/repair
 //! <root>/actions/v1/<first digest byte>/<action key>
 //! ```
 //!
@@ -27,14 +29,28 @@
 //!
 //! A read that finds other bytes than the object moves the file into
 //! `quarantine`, where it stays a week for inspection, so later reads miss
-//! until a put keeps the object again.
+//! until a put keeps the object again. Whoever moves or replaces bad bytes
+//! holds the file `repair` locked, so a read never moves the object a peer
+//! has just put in their place.
+//!
+//! A reader or a publisher holds a shared lock on the file `lock`
+//! ([`DirectoryHost::leased`]) from its first read of a manifest or its
+//! first put until it has all it needs, and a collector removes objects only
+//! under the exclusive lock ([`DirectoryHost::alone`]). The system ends the
+//! lock of a process that dies, however it dies, so a lease needs no renewal
+//! and no expiry, and one that is held is never taken away. A collector
+//! never waits: it gives up while anyone holds a lease. Where the filesystem
+//! has no locks nobody holds a lease and nothing is ever collected. Every
+//! process of a store must see the locks of the others, so a store on a
+//! network filesystem needs one that passes `flock` or `LockFileEx` on.
 
 #[cfg(test)]
 use std::cell::RefCell;
-use std::fs::{self, File};
+use std::fs::{self, File, TryLockError};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
@@ -61,9 +77,12 @@ static NEXT_STAGING: AtomicU64 = AtomicU64::new(0);
 /// The objects of a directory, in layout `v1`, and the records of actions.
 #[derive(Clone, Debug)]
 pub struct DirectoryHost {
+    cas: PathBuf,
     objects: PathBuf,
     quarantine: PathBuf,
     actions: PathBuf,
+    /// The shared lock of [`DirectoryHost::leased`].
+    lease: Option<Arc<File>>,
 }
 
 impl DirectoryHost {
@@ -80,7 +99,61 @@ impl DirectoryHost {
             objects: cas.join("objects"),
             quarantine: cas.join("quarantine"),
             actions: root.join("actions").join(Self::ACTION_LAYOUT),
+            cas,
+            lease: None,
         }
+    }
+
+    /// Makes the store's directory, so that a publisher into a new store has
+    /// a place for its lease.
+    pub fn create(&self) -> io::Result<()> {
+        fs::create_dir_all(&self.cas)
+    }
+
+    /// This store under a lease: until the last clone is dropped no
+    /// collector removes an object. Waits for a collector at work. A store
+    /// that is not there has nothing to hold.
+    #[must_use]
+    pub fn leased(mut self) -> Self {
+        self.lease = (self.lock_file("lock"))
+            .and_then(|file| file.lock_shared().map(|()| Arc::new(file)))
+            .ok();
+        self
+    }
+
+    /// The right to remove objects, held until the file is dropped, or
+    /// `None` while anyone holds a lease.
+    pub fn alone(&self) -> io::Result<Option<File>> {
+        let file = self.lock_file("lock")?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(file)),
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(error)) => Err(error),
+        }
+    }
+
+    /// The file `name` of an existing store, to lock. A process that may not
+    /// write the store opens the one a writer made.
+    fn lock_file(&self, name: &str) -> io::Result<File> {
+        let path = self.cas.join(name);
+        File::open(&path).or_else(|_| File::options().append(true).create(true).open(&path))
+    }
+
+    /// Waits for the right to move or replace bad bytes.
+    fn repairing(&self) -> io::Result<File> {
+        let file = self.lock_file("repair")?;
+        file.lock()?;
+        Ok(file)
+    }
+
+    /// The files of `objects`, each with the name of its address.
+    pub(super) fn object_files(&self) -> io::Result<Vec<PathBuf>> {
+        files(&self.objects)
+    }
+
+    /// The files of the records of actions.
+    pub(super) fn action_files(&self) -> io::Result<Vec<PathBuf>> {
+        files(&self.actions)
     }
 
     /// Removes the staging files that killed writers left and what reads
@@ -137,6 +210,25 @@ fn file(dir: &Path, wire: [u8; 36]) -> PathBuf {
     }
     // the first digest byte follows the protocol, algorithm, domain and schema
     dir.join(&name[8..10]).join(name)
+}
+
+/// The files of every shard of `dir` but those being written; none when
+/// `dir` is not there.
+fn files(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let shards = match fs::read_dir(dir) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        shards => shards?,
+    };
+    let mut files = Vec::new();
+    for shard in shards {
+        for entry in fs::read_dir(shard?.path())? {
+            let entry = entry?;
+            if !(entry.file_name().as_encoded_bytes()).starts_with(STAGING.as_bytes()) {
+                files.push(entry.path());
+            }
+        }
+    }
+    Ok(files)
 }
 
 /// Whether the file at `path` holds exactly `bytes`.
@@ -200,34 +292,35 @@ impl StoreHost for DirectoryHost {
     }
 
     fn write(&self, id: ContentId, bytes: &[u8]) -> io::Result<()> {
-        publish(&self.path(id), bytes)
+        let path = self.path(id);
+        if holds(&path, bytes)? {
+            return Ok(());
+        }
+        // only bad bytes are ever replaced; without file locks the put goes on
+        let _repairing = (path.try_exists()?).then(|| self.repairing().ok());
+        publish(&path, bytes)
     }
 
-    /// Moves the file into `quarantine`, then compares: a peer's
-    /// replacement caught between the read and the move goes back, so a
-    /// valid object never stays there, and nothing is tried twice.
+    /// Moves the file into `quarantine` while it still holds `bad`. Nobody
+    /// replaces it between the look and the move.
     fn quarantine(&self, id: ContentId, bad: &[u8]) -> io::Result<()> {
         let path = self.path(id);
+        let _repairing = self.repairing()?;
+        // another reader set it aside first, or a put replaced it
+        if !holds(&path, bad)? {
+            return Ok(());
+        }
         let name = path.file_name().expect("an object has a name");
         let n = NEXT_STAGING.fetch_add(1, Ordering::Relaxed);
         let held = (self.quarantine).join(format!("{}-{}-{n}", name.display(), process::id()));
         fs::create_dir_all(&self.quarantine)?;
-        match fs::rename(&path, &held) {
-            // another reader set it aside first
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            moved => moved?,
-        }
-        if holds(&held, bad)? {
-            // the stay counts from now, not from when the bytes were written
-            let now = SystemTime::now();
-            let _ = File::options()
-                .write(true)
-                .open(&held)
-                .and_then(|f| f.set_modified(now));
-            return Ok(());
-        }
-        publish(&path, &fs::read(&held)?)?;
-        fs::remove_file(&held)
+        fs::rename(&path, &held)?;
+        // the stay counts from now, not from when the bytes were written
+        let _ = File::options()
+            .write(true)
+            .open(&held)
+            .and_then(|f| f.set_modified(SystemTime::now()));
+        Ok(())
     }
 }
 
