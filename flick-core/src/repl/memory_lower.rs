@@ -4,6 +4,9 @@ mod edges;
 mod reachability;
 #[cfg(test)]
 mod tests;
+mod typed;
+
+pub use typed::{LoweredTypedProgram, lower_compilation_typed};
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};

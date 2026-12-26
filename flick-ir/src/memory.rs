@@ -32,7 +32,14 @@ mod debug_info;
 mod value_rep;
 pub use value_rep::{CField, CStructField, CStructForm, CStructLayout, CellLayout, ValueRep};
 mod evidence;
+mod typed;
 pub use debug_info::{DebugFunction, DebugFunctionKind, DebugInfo, DebugLocal, DebugSite};
+pub use typed::{
+    CodeIdentity, GlobalType, LocalFact, SuspensionClass, SuspensionFact, TYPED_MEMORY_IR_SCHEMA,
+    TYPED_MEMORY_IR_VERSION, TYPED_MEMORY_LAYOUT_VERSION, TargetMemoryProfile, TypedFunctionSig,
+    TypedMemoryError, TypedMemoryProgram, TypedParam, validate_typed_memory_program,
+    validate_typed_memory_program_with_externals,
+};
 
 pub type Local = u32;
 pub type CodeId = u32;

@@ -46,6 +46,9 @@ mod interface_tests;
 mod interfaces;
 mod javascript;
 mod javascript_facts;
+mod memory_ir;
+#[cfg(test)]
+mod memory_ir_tests;
 mod plugin_effects;
 #[cfg(test)]
 mod plugin_projection_tests;
@@ -311,6 +314,7 @@ impl Prepared {
         {
             self.generic_foreign_bindings(compilation, &value_abi.abi);
         }
+        self.attach_memory_ir_projection(compilation, output, descriptor);
         self.attach_plugin_projections(compilation, descriptor);
         Ok(())
     }

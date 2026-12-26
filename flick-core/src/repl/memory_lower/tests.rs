@@ -217,3 +217,95 @@ fn a_plain_phrase_reaches_only_prepared_builtins() {
     let missing: Vec<&String> = reached.iter().filter(|n| !prepared.contains(n)).collect();
     assert!(missing.is_empty(), "not prepared: {missing:?}");
 }
+
+#[test]
+fn typed_memory_lowering_matches_vm_program_and_preserves_signatures() {
+    let mut session = Session::new();
+    let accepted = session
+        .enter(
+            r"add : Int -> Int -> Int
+let add x y = x + y
+
+choose : Bool -> Int -> Option Int
+let choose flag v = if flag then Some v else None
+
+make_adder : Int -> (Int -> Int)
+let make_adder k = fun x -> x * x + k
+",
+        )
+        .expect("typed functions check");
+    let entries = accepted.phrase.value_globals();
+    assert_eq!(entries.len(), 3);
+
+    let vm_lowered =
+        lower_compilation(&accepted.compilation, &entries, false).expect("VM lowering");
+    let typed_64 = lower_compilation_typed(
+        &accepted.compilation,
+        &entries,
+        false,
+        memory::TargetMemoryProfile::target_64(),
+    )
+    .expect("typed 64-bit lowering");
+    let typed_32 = lower_compilation_typed(
+        &accepted.compilation,
+        &entries,
+        false,
+        memory::TargetMemoryProfile::target_32(),
+    )
+    .expect("typed 32-bit lowering");
+
+    // Pre-target Memory IR is identical across VM and component views.
+    assert_eq!(typed_64.typed.program, vm_lowered.program);
+    assert_eq!(typed_32.typed.program, vm_lowered.program);
+    assert_eq!(
+        memory::validate_typed_memory_program(&typed_64.typed),
+        Ok(())
+    );
+    assert_eq!(
+        memory::validate_typed_memory_program(&typed_32.typed),
+        Ok(())
+    );
+
+    let add_name = entries
+        .iter()
+        .find(|n| n.name == "add")
+        .expect("add global");
+    let add_ty = typed_64
+        .typed
+        .global_type(add_name)
+        .expect("checked signature for add");
+    assert_eq!(
+        add_ty.to_string(),
+        "Prelude.Int -> Prelude.Int -> Prelude.Int"
+    );
+
+    let add_entry_code = typed_64
+        .typed
+        .code_identities
+        .iter()
+        .find(|(_, id)| id.owner == *add_name && id.kind == memory::DebugFunctionKind::Entry)
+        .map(|(&code, _)| code)
+        .expect("entry CodeId for add");
+    let entry_sig = typed_64
+        .typed
+        .signatures
+        .get(&add_entry_code)
+        .expect("signature for add entry code");
+    assert_eq!(entry_sig.params.len(), 2);
+    assert_eq!(
+        entry_sig.params[1]
+            .ty
+            .as_ref()
+            .map(ToString::to_string)
+            .as_deref(),
+        Some("Prelude.Int")
+    );
+    assert_eq!(
+        entry_sig
+            .result
+            .as_ref()
+            .map(ToString::to_string)
+            .as_deref(),
+        Some("Prelude.Int -> Prelude.Int")
+    );
+}
