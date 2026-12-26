@@ -27,6 +27,27 @@ break programs.
 - Direct WebAssembly reads a byte without an allocation when a `match` takes
   the result of `Bytes.get` apart at once, so such a scan also satisfies
   [`@no_alloc`](docs/src/content/docs/reference/syntax.md#functions-that-do-not-allocate).
+- A type-level call over the index of a GADT reduces in each arm of a
+  `match`, so `append : Vec n a -> Vec m a -> Vec (Add n m) a` checks as
+  written.
+- Some programs that were accepted wrongly are now rejected. When a record
+  spread, an index or `await` stood in an arm of a `match` on a GADT, what
+  that arm learned also decided constraints from outside it. This needs
+  `Show a =>` now (`FLICK-C001`), as it did without the spread:
+
+  ```flick
+  type Ty a =
+    | TInt : Ty Int
+    | TStr : Ty String
+
+  describe : forall a. Ty a -> a -> (String, { q : Int })
+  let describe t x =
+    let r = { q = 1 }
+    let s = show x
+    match t with
+    | TInt -> (s, { ...r })
+    | TStr -> (s, r)
+  ```
 
 ## 0.5.0 — 2026-12-25
 

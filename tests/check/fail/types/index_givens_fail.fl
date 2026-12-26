@@ -1,0 +1,83 @@
+module App.IndexGivensFail exposing (..)
+
+type Vec (n : Nat) a =
+  | VNil : Vec 0 a
+  | VCons a (Vec k a) : Vec (Succ k) a
+
+type Add : Nat -> Nat -> Nat
+type let rec Add n m =
+  match n with
+  | 0 -> m
+  | Succ k -> Succ (Add k m)
+
+type Down : Nat -> Nat
+type let rec Down n =
+  match n with
+  | 0 -> 0
+  | Succ k -> Down k
+
+too_long : forall m a. Vec m a -> Vec (Add 1 m) a
+let too_long ys = ys
+//                ^^ FLICK-T008 so it cannot be `Succ m`
+
+// `Down n` is 0 for every number, which no computation shows
+all_down : forall n a. Vec (Down n) a -> Vec 0 a
+let all_down xs = xs
+//                ^^ FLICK-T101 whether `Down n` is `0`
+
+// equal results say nothing of the arguments
+type Same (n : Nat) (m : Nat) =
+  | Same : Same n n
+
+cancel : forall n m a. Same (Down n) (Down m) -> Vec n a -> Vec m a
+let cancel same xs =
+  match same with
+  | Same -> xs
+//  ^^^^ FLICK-T057 the type of the matched value is not known here
+//          ^^ FLICK-T008 so it cannot be `n`
+
+// each arm has its own facts: this is right only for `VNil`
+unrelated : forall n m a. Vec n a -> Vec m a -> Vec (Add n m) a
+let unrelated xs ys =
+  match xs with
+  | VNil -> ys
+  | VCons _ _ -> ys
+//               ^^ FLICK-T008 so it cannot be `Succ (Add k m)`
+
+// and none is left after the `match`
+after : forall n m a. Vec n a -> Vec m a -> Vec (Add n m) a
+let after xs ys =
+  let _ =
+    match xs with
+    | VNil -> 0
+    | VCons _ _ -> 1
+  ys
+//~ FLICK-T101 @50:3-54:5 whether `m` is `Add n m`
+
+// what follows a shorter list is not the list
+rest_of : forall n a. Vec n a -> Vec n a
+let rest_of xs =
+  match xs with
+  | VNil -> xs
+  | VCons _ rest -> rest
+//                  ^^^^ FLICK-T008 so it cannot be `Succ k`
+
+// an unknown from outside the arms never becomes a length one of them hides
+append : forall n m a. Vec n a -> Vec m a -> Vec (Add n m) a
+let rec append xs ys =
+  match xs with
+  | VNil -> ys
+  | VCons x rest -> VCons x (append rest ys)
+
+count : forall j m. Vec (Add j m) Int -> Vec m Int -> Int
+let count _ _ = 0
+
+escapes : forall n m. Vec n Int -> Vec m Int -> Int
+let escapes xs ys =
+  count
+    (match xs with
+      | VNil -> ys
+//              ^^ FLICK-T101 whether `m` is `Add _ m`
+      | VCons _ rest -> append rest ys)
+//                      ^^^^^^^^^^^^^^ FLICK-T101 whether `Add k m` is `Add _ m`
+    ys

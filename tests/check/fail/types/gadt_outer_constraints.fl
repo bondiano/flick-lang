@@ -1,0 +1,39 @@
+module App.GadtOuterConstraints exposing (..)
+
+// A record spread solves the constraints that wait. One written before the
+// `match` holds for every constructor, so what an arm learned decides
+// nothing about it.
+type Ty a =
+  | TInt : Ty Int
+  | TStr : Ty String
+
+describe : forall a. Ty a -> a -> (String, { q : Int })
+let describe t x =
+  let r = { q = 1 }
+  let s = show x
+  //      ^^^^ FLICK-C001 cannot deduce `Show a`
+  match t with
+  | TInt -> (s, { ...r })
+  | TStr -> (s, r)
+
+type Vec (n : Nat) a =
+  | VNil : Vec 0 a
+  | VCons a (Vec k a) : Vec (Succ k) a
+
+type Add : Nat -> Nat -> Nat
+type let rec Add n m =
+  match n with
+  | 0 -> m
+  | Succ k -> Succ (Add k m)
+
+expect : forall n m a. Vec n a -> Vec m a -> Vec (Add n m) a -> Vec (Add n m) a
+let expect _ _ zs = zs
+
+relabel : forall n m a. Vec n a -> Vec m a -> (Vec (Add n m) a, { q : Int })
+let relabel xs ys =
+  let r = { q = 1 }
+  let out = expect xs ys ys
+  //        ^^^^^^^^^^^^^^^ FLICK-T101 waits for a type that stays unknown
+  match xs with
+  | VNil -> (out, { ...r })
+  | VCons _ _ -> (out, r)

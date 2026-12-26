@@ -1,0 +1,114 @@
+module App.IndexGivens exposing (..)
+
+type Vec (n : Nat) a =
+  | VNil : Vec 0 a
+  | VCons a (Vec k a) : Vec (Succ k) a
+
+type Add : Nat -> Nat -> Nat
+type let rec Add n m =
+  match n with
+  | 0 -> m
+  | Succ k -> Succ (Add k m)
+
+// without a branch, only what is written computes
+nil : Vec m a -> Vec (Add 0 m) a
+let nil ys = ys
+
+cons : Vec (Succ (Add k m)) a -> Vec (Add (Succ k) m) a
+let cons xs = xs
+
+// each arm says which case of `Add` runs
+append : forall n m a. Vec n a -> Vec m a -> Vec (Add n m) a
+let rec append xs ys =
+  match xs with
+  | VNil -> ys
+  | VCons x rest -> VCons x (append rest ys)
+
+append_cons_first : forall n m a. Vec n a -> Vec m a -> Vec (Add n m) a
+let rec append_cons_first xs ys =
+  match xs with
+  | VCons x rest -> VCons x (append_cons_first rest ys)
+  | VNil -> ys
+
+// an inner arm computes with what the outer one learned
+append_three : forall n m o a. Vec n a -> Vec m a -> Vec o a -> Vec (Add n (Add m o)) a
+let rec append_three xs ys zs =
+  match xs with
+  | VNil ->
+    match ys with
+    | VNil -> zs
+    | VCons y rest -> VCons y (append rest zs)
+  | VCons x rest -> VCons x (append_three rest ys zs)
+
+// only the outer arm tells which constructor the inner value may have
+first_added : Vec n a -> Vec (Add n 1) a -> a
+let first_added xs added =
+  match xs with
+  | VNil ->
+    match added with
+    | VCons first _ -> first
+  | VCons _ _ ->
+    match added with
+    | VCons first _ -> first
+
+// the lengths are known only from the last arguments, after the first
+// equality arose
+sized : Vec (Add i j) a -> Vec i a -> Vec j a -> Vec (Add i j) a
+let sized out _ _ = out
+
+append_late : forall n m a. Vec n a -> Vec m a -> Vec (Add n m) a
+let rec append_late xs ys =
+  match xs with
+  | VNil -> sized ys xs ys
+  | VCons x rest -> sized (VCons x (append_late rest ys)) xs ys
+
+// the lengths are known only after the `match`: each equality is decided
+// then by what its own arm learned
+measured : Vec (Add i j) Int -> Vec i Int -> Vec j Int -> Int
+let measured _ _ _ = 0
+
+appended_in_place : Vec n Int -> Vec m Int -> Int
+let appended_in_place xs ys =
+  measured
+    (
+      match xs with
+      | VNil -> ys
+      | VCons x rest -> VCons x (append rest ys)
+    )
+    xs
+    ys
+
+// the argument of a waiting call may itself mention what the arm learned
+type Length : Type -> Nat
+type let Length t =
+  match t with
+  | Vec n _ -> n
+  | other -> 0
+
+as_long_as : Vec (Length t) a -> t -> Vec (Length t) a
+let as_long_as xs _ = xs
+
+rebuilt : Vec n a -> Vec n a
+let rebuilt xs =
+  match xs with
+  | VNil -> as_long_as VNil xs
+  | VCons _ _ -> xs
+
+// two fields share a hidden length, which either of them may tell
+type Halves a =
+  | Halves (Vec n a) (Vec n a) (Vec (Add n n) a) : Halves a
+
+none_left : Vec 0 a -> Int
+let none_left _ = 0
+
+first_tells : Halves a -> Int
+let first_tells halves =
+  match halves with
+  | Halves VNil _ both -> none_left both
+  | Halves (VCons _ _) _ _ -> 1
+
+second_tells : Halves a -> Int
+let second_tells halves =
+  match halves with
+  | Halves _ (VCons _ _) _ -> 1
+  | Halves _ VNil both -> none_left both
