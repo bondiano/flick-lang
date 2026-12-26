@@ -7,7 +7,7 @@
 //! The whole call is forgotten then, and the interpreter starts it again.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::mem;
+use std::{mem, slice};
 
 use flick_vm_core::Error;
 use flick_vm_core::flat::native_objects::Kept;
@@ -23,6 +23,7 @@ use super::IMP_KEEP;
 use super::cells::without_value;
 use super::linear::{Held, held_before};
 use super::wide::is_number;
+use crate::flat_list::take_items;
 use crate::machine_state::{ColdEnd, End, LoopState};
 use crate::opcode::{CompiledFunction, Instr};
 
@@ -34,7 +35,8 @@ pub(crate) struct Place {
     pc: usize,
     waits: Waits,
     /// The slots that hold something, and whether that is the number of an
-    /// `Int64`. The arguments of a loop come after the others.
+    /// `Int64`. The arguments of a loop, or the list of a generator, come after
+    /// the others.
     slots: Vec<(usize, bool)>,
 }
 
@@ -50,6 +52,9 @@ enum Waits {
         id: usize,
         code: usize,
         args: usize,
+    },
+    Items {
+        dst: usize,
     },
 }
 
@@ -110,6 +115,7 @@ impl FnEmitter<'_, '_> {
                 code,
                 args: args.len(),
             },
+            Instr::GenerateStrict { dst, .. } => Waits::Items { dst },
             _ => return None,
         };
         self.label(pc, pc + 1, waits)
@@ -138,6 +144,10 @@ impl FnEmitter<'_, '_> {
         let (held, args): (_, &[usize]) = match &instructions[pc] {
             _ if waits == Waits::Nothing => (self.exits.before.get(&pc)?, &[]),
             Instr::Loop { args, .. } => (self.left_over.get(&pc).unwrap_or(&nothing), args),
+            Instr::GenerateStrict { dst, .. } => (
+                self.left_over.get(&pc).unwrap_or(&nothing),
+                slice::from_ref(dst),
+            ),
             _ => (self.left_over.get(&pc).unwrap_or(&nothing), &[]),
         };
         // a jump can stand for the way around calls that are not taken here
@@ -299,6 +309,14 @@ impl<'a> Left<'a> {
                         dst,
                     };
                     Some(End::cold(ColdEnd::Loop(state)))
+                }
+                Waits::Items { dst } => {
+                    let (_, list) = frame.slots.pop().expect("the list");
+                    Some(End::cold(ColdEnd::GenerateStrict {
+                        items: take_items(heap, list)?,
+                        remaining: None,
+                        dst,
+                    }))
                 }
             };
             frames.push(frame);

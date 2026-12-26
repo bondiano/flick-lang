@@ -376,6 +376,11 @@ fn step_instr(
             code: target,
             args,
             ..
+        }
+        | Instr::GenerateStrict {
+            dst,
+            code: target,
+            args,
         } => {
             let arg_facts: Vec<FactOpt> = args.iter().map(|&s| slots[s].clone()).collect();
             changed |= merge_param_facts(facts, *target, &arg_facts);

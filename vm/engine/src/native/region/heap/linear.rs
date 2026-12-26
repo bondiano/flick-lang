@@ -39,6 +39,7 @@ pub(in super::super) fn left_over(function: &CompiledFunction) -> BTreeMap<usize
         match &function.instructions[pc] {
             Instr::Call { dst, .. }
             | Instr::Loop { dst, .. }
+            | Instr::GenerateStrict { dst, .. }
             | Instr::Apply { dst, .. }
             | Instr::Try { dst, .. }
             | Instr::FromResult { dst, .. } => {
@@ -189,7 +190,9 @@ fn step_slots(instr: &Instr, slots: usize, held: &mut Held) -> Next {
         Instr::LoadPool { .. } | Instr::UnpackOwned { .. } => return Next::Falls,
         Instr::ClosureSpec(op) if op.hit_pc != 0 => return Next::Falls,
         Instr::Global { dst, .. } => return falls(held.insert(*dst)),
-        Instr::ListCb { dst, args, .. } | Instr::Loop { dst, args, .. } => {
+        Instr::ListCb { dst, args, .. }
+        | Instr::Loop { dst, args, .. }
+        | Instr::GenerateStrict { dst, args, .. } => {
             return falls(take(args) && held.insert(*dst));
         }
         #[cfg(feature = "vm-plugins")]
@@ -246,7 +249,8 @@ fn step_slots(instr: &Instr, slots: usize, held: &mut Held) -> Next {
         | Instr::RefMake { dst, src }
         | Instr::RefGet { dst, cell: src }
         | Instr::SeqOpen { dst, source: src }
-        | Instr::SeqNext { dst, iterator: src } => {
+        | Instr::SeqNext { dst, iterator: src }
+        | Instr::Yield { dst, value: src } => {
             return falls(take(&[*src]) && held.insert(*dst));
         }
         _ => return falls(step_linear_op(instr, slots, held)),
