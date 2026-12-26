@@ -63,6 +63,9 @@ pub enum Commands {
     Deps(DepsArguments),
     /// Pack a deterministic Flick source tarball (and any artifact from the selected backend).
     Pack(PackArguments),
+    /// Manage a store of pinned programs.
+    #[command(subcommand)]
+    Store(StoreCommand),
     /// Show the plugins of the project's path, git and url dependencies, where
     /// each comes from, and whether `flick.lock` pins the build of its
     /// component.
