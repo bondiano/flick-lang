@@ -10,7 +10,7 @@ use super::native_regions_support::lower_source;
 const MODULE: &str = "Regions.Refs";
 
 const SRC: &str = r#"
-module Regions.Refs exposing (counted, pushed, aliased, made, tied, modified, raised, outside, taken, undone)
+module Regions.Refs exposing (counted, pushed, aliased, made, tied, modified, raised, outside, taken, undone, knotted, passing)
 
 import Std.Base exposing (into)
 import BigInt
@@ -210,6 +210,40 @@ let undone n =
   Host.raw_stdout_line "again"
   let two = undo digits items total (n + 1)
   (one, two, Ref.get items)
+
+type Knot = Knot String (Ref (Option Knot))
+
+// cells that hold themselves, which only the machine can free
+knot : String -> Int -> Int ->{State} Int
+let rec knot text n acc =
+  if n <= 0 then
+    acc
+  else
+    let next = Ref.make None
+    let own = text ++ "."
+    Ref.set next (Some (Knot own next))
+    knot text (n - 1) (acc + String.length own)
+
+knotted : Int ->{IO, State} Int
+let knotted n =
+  let text = String.repeat 10000 "a"
+  Host.raw_stdout_line "run"
+  knot text (n * 1000) 0
+
+// cells that are gone at the end of a turn
+pass : String -> Int -> Int ->{State} Int
+let rec pass text n acc =
+  if n <= 0 then
+    acc
+  else
+    let own = Ref.make (text ++ ".")
+    pass text (n - 1) (acc + String.length (Ref.get own))
+
+passing : Int ->{IO, State} Int
+let passing n =
+  let text = String.repeat 10000 "a"
+  Host.raw_stdout_line "run"
+  pass text (n * 1000) 0
 "#;
 
 #[test]
@@ -240,4 +274,17 @@ fn writes_to_older_cells_are_undone() {
         let counters = run_program(&program, MODULE, &mut Heap::new(), "undone", n);
         assert!(counters.region_bailouts > 0, "{n}: {counters:?}");
     }
+}
+
+#[test]
+fn cells_in_cycles_do_not_fill_the_memory() {
+    if !native::is_native_regions_enabled() {
+        return;
+    }
+    let entries = ["knotted", "passing"].map(|it| Name::new(MODULE, it));
+    let program = lower_source(SRC, &entries);
+    let counters = run_program(&program, MODULE, &mut Heap::new(), "knotted", 10);
+    assert!(counters.region_bailouts > 0, "{counters:?}");
+    let counters = run_program(&program, MODULE, &mut Heap::new(), "passing", 10);
+    assert!(is_in_place(&counters), "{counters:?}");
 }

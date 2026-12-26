@@ -1,5 +1,7 @@
 //! Regions over the heap compute with `BigInt`.
 
+use std::slice;
+
 use flick_core::ir::memory::Name;
 use flick_vm::engine::native::{self, RegionBailoutHook, RegionBailoutKind};
 use flick_vm::reference::{Heap, HostMode, ProgramOutcome, Value};
@@ -8,13 +10,14 @@ use super::heap_objects::{is_in_place, run_program};
 use super::native_regions_support::lower_source;
 
 const SRC: &str = r#"
-module Regions.Bigs exposing (computed, ordered, matched, kept, shown, dropped, parsed, worked, written, huge)
+module Regions.Bigs exposing (computed, ordered, matched, kept, shown, dropped, parsed, worked, written, texted, huge)
 
 import Std.Base exposing (into)
 import BigInt
 import Host
 import Int64
 import List
+import String
 import UInt64
 
 type Entry = Entry BigInt Int
@@ -135,6 +138,17 @@ let written n =
   Host.raw_stdout_line "run"
   masks n [0o17n]
 
+lengths : Int -> BigInt -> Int -> Int
+let rec lengths n x acc =
+  if n <= 0 then acc
+  else lengths (n - 1) x (acc + String.length (BigInt.to_string x))
+
+texted : Int ->{IO} Int
+let texted n =
+  let x = 7n ** 400n
+  Host.raw_stdout_line "run"
+  lengths n x 0
+
 huge : Int ->{IO} BigInt
 let huge n =
   Host.raw_stdout_line "run"
@@ -171,10 +185,11 @@ fn long_work_goes_back_to_the_interpreter() {
     assert!(counters.region_bailouts > 0, "{counters:?}");
 }
 
-/// Runs `worked` with this much fuel and tells how it ended.
-fn ends(fuel: u64, hook: RegionBailoutHook) -> (bool, u64) {
-    let program = lower_source(SRC, &[Name::new(MODULE, "worked")]);
-    let prepared = native::prepare(&program, &Name::new(MODULE, "worked")).expect("prepare");
+/// Runs `function` with this much fuel and tells how it ended.
+fn ends(function: &str, fuel: u64, hook: RegionBailoutHook) -> (bool, u64) {
+    let entry = Name::new(MODULE, function);
+    let program = lower_source(SRC, slice::from_ref(&entry));
+    let prepared = native::prepare(&program, &entry).expect("prepare");
     let args = vec![Value::Int(300)];
     let mode = HostMode::Deterministic;
     let mut heap = Heap::new();
@@ -190,11 +205,14 @@ fn the_work_of_big_integers_takes_fuel() {
         return;
     }
     let interpreted = RegionBailoutHook::ForceBeforeCall(RegionBailoutKind::Guard);
-    let mut fuel = 1000;
-    while !ends(fuel, interpreted).0 {
-        fuel *= 2;
+    for function in ["worked", "texted"] {
+        let mut fuel = 1000;
+        while !ends(function, fuel, interpreted).0 {
+            fuel *= 2;
+        }
+        assert!(fuel > 100_000, "{function} {fuel}");
+        let native = RegionBailoutHook::None;
+        assert_eq!(ends(function, fuel, native), (true, 1), "{function}");
+        assert!(!ends(function, fuel / 4, native).0, "{function}");
     }
-    assert!(fuel > 100_000, "{fuel}");
-    assert_eq!(ends(fuel, RegionBailoutHook::None), (true, 1));
-    assert!(!ends(fuel / 4, RegionBailoutHook::None).0);
 }

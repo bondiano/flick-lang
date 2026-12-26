@@ -172,12 +172,14 @@ pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr) -
             push_ops(em, &[I::I64ExtendI32U, I::LocalTee(more), I::I32WrapI64]);
             em.push_if(BlockType::Empty);
             emit_next(em, item, kept);
+            if dst.is_some() {
+                em.dup_value(item);
+            }
             em.pop_end();
             em.drop_value(kept);
             push_ops(em, &[I::LocalGet(more), I::I32WrapI64]);
             if let Some(dst) = dst {
                 em.push_if(BlockType::Empty);
-                em.dup_value(item);
                 em.f.instruction(&I::LocalGet(item));
                 set_slot(em, dst);
                 em.pop_end();

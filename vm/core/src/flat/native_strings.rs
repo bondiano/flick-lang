@@ -29,6 +29,9 @@ pub enum TextKind {
     Digits = 3,
 }
 
+/// The bytes a loop may read before it pauses, a few milliseconds of it.
+const MOST_READ: usize = 16 << 20;
+
 /// The index of a new text and its kind.
 pub type NewText = (u32, TextKind);
 
@@ -171,6 +174,18 @@ impl FlatHeap {
         let bytes = self.words[left] + object.byte_size() as u64;
         self.words[left] = bytes.min(u32::MAX.into());
         true
+    }
+
+    /// Counts the bytes of the texts `idx` that an import reads. That takes time
+    /// but no fuel, so a loop pauses before its next turn after too many.
+    pub fn count_native_reads(&mut self, idx: &[u32]) {
+        let sizes = idx.iter().filter_map(|&idx| self.cold_get(idx));
+        let read: usize = sizes.map(ColdObject::byte_size).sum();
+        self.native.read = self.native.read.saturating_add(read);
+        // a call that makes nothing may have no state
+        if self.native.read > MOST_READ && self.native.state != 0 {
+            self.pause_loops_below(i64::MAX);
+        }
     }
 
     /// Leaves for native code what the call of an import used up.

@@ -149,10 +149,17 @@ impl FlatHeap {
         self.words[at + state::LOG_END] = log + address(state::LOG_ENTRIES);
         self.words[at + state::LEFT] = u32::try_from(left).unwrap_or(u32::MAX).into();
         self.words[at + state::WRITTEN] = NO_CELL;
+        self.native.read = 0;
         for (&list, &free) in LIST_OF_CLASS.iter().zip(&self.free) {
             self.words[at + state::HEAP_FREE + list] = free.into();
         }
         u32::try_from(address(at)).ok()
+    }
+
+    /// Lets new objects take no more than `bytes` from the heap.
+    pub fn limit_new_objects(&mut self, bytes: u32) {
+        let left = &mut self.words[self.native.state + state::LEFT];
+        *left = (*left).min(bytes.into());
     }
 
     /// Sets the fuel below which a loop that native code entered pauses.

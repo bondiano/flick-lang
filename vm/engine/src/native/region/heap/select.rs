@@ -32,6 +32,8 @@ pub(crate) struct HeapPlan {
     pub(super) first_loop: usize,
     /// The entries whose calls can make objects.
     pub(super) makers: BTreeSet<usize>,
+    /// The entries whose calls can make a `Ref`.
+    pub(super) ref_makers: BTreeSet<usize>,
     /// The functions that can meet new objects: those a maker can run.
     pub(super) counting: BTreeSet<usize>,
     /// The functions that can leave a loop they do not run.
@@ -77,17 +79,23 @@ impl HeapPlan {
         let getters = getters(bytecode);
         let mut needed = BTreeSet::new();
         let mut makers = BTreeSet::new();
+        let mut ref_makers = BTreeSet::new();
         let mut counting = BTreeSet::new();
         for entry in &regions.entries {
             let reached = reachable(bytecode, &regions.pure_funcs, &getters, entry.code);
-            let allocates = |code: &usize| {
-                let instructions = &bytecode.functions[*code].instructions;
-                instructions.iter().any(|instr| makes(bytecode, instr))
+            let has = |is_wanted: &dyn Fn(&Instr) -> bool| {
+                (reached.iter()).any(|&code| {
+                    let instructions = &bytecode.functions[code].instructions;
+                    instructions.iter().any(is_wanted)
+                })
             };
             // the state of a call also has the share of the fuel a loop may take
-            if entry.code >= first_loop || reached.iter().any(allocates) {
+            if entry.code >= first_loop || has(&|instr| makes(bytecode, instr)) {
                 makers.insert(entry.code);
                 counting.extend(reached.iter().copied());
+            }
+            if has(&|instr| matches!(instr, Instr::RefMake { .. })) {
+                ref_makers.insert(entry.code);
             }
             needed.extend(reached);
         }
@@ -100,6 +108,7 @@ impl HeapPlan {
             loops,
             first_loop,
             makers,
+            ref_makers,
             counting,
             leaving,
             raising,
@@ -125,6 +134,7 @@ fn makes(bytecode: &EnginePrepared, instr: &Instr) -> bool {
                 | Instr::RefModify { .. }
                 | Instr::SeqOpen { .. }
                 | Instr::SeqNext { .. }
+                | Instr::SeqNextBranch { .. }
                 | Instr::Primitive {
                     kind: Intrinsic::List(ListIntrinsic::Get),
                     ..

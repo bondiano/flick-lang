@@ -84,6 +84,11 @@ pub(super) fn run(heap: &mut FlatHeap, literals: &[String], op: i32, a: i64, b: 
         reason = "native code passes indices"
     )]
     let (first, second) = (a as u32, b as u32);
+    match op {
+        op::JOIN | op::ORDER | op::STARTS | op::IS_IN => heap.count_native_reads(&[first, second]),
+        op::LENGTH | op::IS_BIG => heap.count_native_reads(&[first]),
+        _ => {}
+    }
     let result = match op {
         op::LITERAL => made(heap.new_text(literals[first as usize].clone())),
         op::JOIN => made(heap.join_texts(first, second)),

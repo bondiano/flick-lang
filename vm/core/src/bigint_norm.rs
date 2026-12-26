@@ -20,6 +20,15 @@ pub fn is_plain(text: &str) -> bool {
         && (text == "0" || !digits.is_empty() && !digits.starts_with('0'))
 }
 
+/// The work of [`normalize_bigint`] on a text that [`is_plain`].
+#[must_use]
+pub fn plain_work(text: &str) -> usize {
+    let digits = text.strip_prefix('-').unwrap_or(text).len();
+    (digits.saturating_mul(digits - 1) / 2)
+        .saturating_add(3 * digits)
+        .saturating_add(text.len())
+}
+
 /// [`bigint_text`], which most texts are already.
 pub fn plain_text(text: &str) -> Result<Cow<'_, str>, Error> {
     if is_plain(text) {
@@ -111,5 +120,25 @@ pub fn bigint_order(left: &str, right: &str) -> Ordering {
         (Some(_), None) => Ordering::Less,
         (None, Some(_)) => Ordering::Greater,
         (None, None) => left.len().cmp(&right.len()).then_with(|| left.cmp(right)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{bigint_text, is_plain, normalize_bigint, plain_work};
+
+    #[test]
+    fn the_work_of_a_plain_text_is_known() {
+        let long = "9".repeat(300);
+        for text in ["0", "7", "10", "-1", "-9007199254740993", "1000000", &long] {
+            let mut work = 0;
+            let counted = normalize_bigint(text, &mut |more| {
+                work += more;
+                Ok(())
+            });
+            assert_eq!(counted, bigint_text(text));
+            assert!(is_plain(text), "{text}");
+            assert_eq!(plain_work(text), work, "{text}");
+        }
     }
 }

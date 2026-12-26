@@ -6,7 +6,9 @@ use std::cmp::Ordering;
 use flick_core::ir::BinOp;
 use flick_core::ir::memory::{BigIntIntrinsic, FixedWidthIntrinsic, Intrinsic};
 use flick_core::numeric::{Arith, Num};
-use flick_vm_core::bigint_norm::{bigint_order, bigint_text, plain_text};
+use flick_vm_core::bigint_norm::{
+    bigint_order, bigint_text, is_plain, normalize_bigint, plain_text, plain_work,
+};
 use flick_vm_core::flat::native_objects::state;
 use flick_vm_core::flat::native_strings::NewText;
 use flick_vm_core::flat::{FlatHeap, FlatVal, OBJ_BIGINT};
@@ -151,7 +153,8 @@ pub(super) fn run(heap: &mut FlatHeap, op: i32, first: u32, second: u32) -> Opti
         Ok(())
     };
     let made = match op {
-        op::BIG_SHOW => plain_text(digits).map(Cow::into_owned),
+        op::BIG_SHOW if is_plain(digits) => count(plain_work(digits)).map(|()| digits.to_owned()),
+        op::BIG_SHOW => normalize_bigint(digits, count),
         op::BIG_NEGATE => bigint_arithmetic(Arith::Sub, "0", digits, count),
         _ => {
             let arith = OPERATORS.get(usize::try_from(op - op::BIG_ARITH).ok()?)?;

@@ -1,9 +1,13 @@
 //! The loops of functions without native code run in regions of their own.
 
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
 use flick_core::ir::memory::{Name, Program};
 use flick_vm::engine::native::{self, RegionBailoutHook};
 use flick_vm::reference::{Heap, HostMode, ProgramOutcome, Value};
 use flick_vm::session::render_value;
+use flick_vm::stdlib::with_host_interrupt;
 
 use super::heap_objects::{is_in_place, run_program};
 use super::native_regions_support::lower_source;
@@ -11,7 +15,7 @@ use super::native_regions_support::lower_source;
 const MODULE: &str = "Regions.Loops";
 
 const SRC: &str = r#"
-module Regions.Loops exposing (chosen, counted, listed, left, nested, failed, long, mixed, endless)
+module Regions.Loops exposing (chosen, counted, listed, left, nested, failed, long, mixed, endless, ordered, interrupted)
 
 import Std.Base exposing (into)
 import BigInt
@@ -135,6 +139,36 @@ let endless n =
   while List.length last > 0 do
     last = [List.length last + n]
   List.length last
+
+// each turn reads all of two long texts
+ordered : Int ->{IO} Int
+let ordered n =
+  Host.raw_stdout_line "run"
+  let one = String.repeat 1000000 "a"
+  let other = String.repeat 1000000 "a" ++ "b"
+  let mut less = 0
+  let mut at = 0
+  while at < n do
+    at += 1
+    if one < other then less += 1
+  less
+
+// the child is interrupted before it runs, so it does not get to the second line
+interrupted : Int ->{IO, Async, Alloc} Int
+let interrupted n =
+  scope owner {
+    let child = Fiber.spawn owner (fun _ -> ()) (task {
+      Host.raw_stdout_line "run"
+      let mut last = [n]
+      let mut turns = 0
+      while turns < 3000000 do
+        last = [List.length last + n]
+        turns += 1
+      Host.raw_stdout_line (Int.to_string (List.length last))
+    })
+    Fiber.interrupt child
+  }
+  n
 "#;
 
 fn program(functions: &[&str]) -> Program {
@@ -221,4 +255,35 @@ fn a_loop_without_an_end_runs_out_of_fuel() {
     let (outcome, completed) = run("endless", 3, 20_000_000);
     assert!(outcome.contains("OutOfFuel"), "{outcome}");
     assert!(completed > 1, "{completed}");
+}
+
+#[test]
+fn a_host_interruption_ends_a_loop() {
+    if !native::is_native_regions_enabled() {
+        return;
+    }
+    let raised = Arc::new(AtomicBool::new(true));
+    // fuel for some seconds, should the loop not notice
+    let (outcome, completed) = with_host_interrupt(raised, || run("endless", 3, 1_000_000_000));
+    assert!(outcome.starts_with("Failed"), "{outcome}");
+    assert!(completed > 0, "{completed}");
+}
+
+#[test]
+fn a_child_is_interrupted_in_its_first_loop() {
+    if !native::is_native_regions_enabled() {
+        return;
+    }
+    let program = program(&["interrupted"]);
+    run_program(&program, MODULE, &mut Heap::new(), "interrupted", 3);
+}
+
+#[test]
+fn a_loop_that_reads_long_texts_pauses_more_often() {
+    if !native::is_native_regions_enabled() {
+        return;
+    }
+    let (less, completed) = run("ordered", 500, u64::MAX);
+    assert_eq!(less, "500");
+    assert!(completed > 10, "{completed}");
 }

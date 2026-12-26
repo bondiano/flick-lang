@@ -20,6 +20,10 @@ use crate::native::backend::{
 /// The fuel after which the machine gets a loop back, a few milliseconds of it.
 const LOOP_FUEL: i64 = 1_000_000;
 
+/// The bytes a call that makes `Ref`s may add to the heap. Only the machine frees
+/// those that hold themselves, so the interpreter runs a call that needs more.
+const MOST_BYTES_WITH_REFS: u32 = 64 << 20;
+
 /// The compiled regions of one program.
 pub(crate) struct HeapRegions {
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
@@ -37,6 +41,8 @@ pub(crate) struct HeapRegions {
 struct Entry {
     /// Whether a call can make objects.
     makes: bool,
+    /// Whether a call can make a `Ref`.
+    makes_refs: bool,
     /// The places in `HeapRegions::globals` of those the entry reads. A closure it
     /// applies can read more, which an instance adds once one did.
     globals: Vec<usize>,
@@ -93,6 +99,7 @@ impl HeapRegions {
         let entries = (plan.regions.entries.iter())
             .map(|entry| Entry {
                 makes: plan.makers.contains(&entry.code),
+                makes_refs: plan.ref_makers.contains(&entry.code),
                 globals: (globals.iter().enumerate())
                     .filter(|(_, id)| entry.referenced_globals.contains(id))
                     .map(|(at, _)| at)
@@ -144,7 +151,11 @@ impl Loaded {
         heap: &mut FlatHeap,
         call: &mut Call<'_>,
     ) -> HeapRun {
-        let Entry { makes, globals } = &mut self.entries[entry];
+        let Entry {
+            makes,
+            makes_refs,
+            globals,
+        } = &mut self.entries[entry];
         // that of a closure takes 16 bits
         let Ok(execution) = u16::try_from(call.execution) else {
             return HeapRun::Bailout;
@@ -157,6 +168,9 @@ impl Loaded {
             let Some(state) = heap.begin_new_objects() else {
                 return HeapRun::Bailout;
             };
+            if *makes_refs {
+                heap.limit_new_objects(MOST_BYTES_WITH_REFS);
+            }
             heap.pause_loops_below(call.fuel - LOOP_FUEL.min(call.fuel / 2));
             state.cast_signed()
         } else {
