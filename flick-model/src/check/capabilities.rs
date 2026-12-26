@@ -60,6 +60,8 @@ struct Walk {
     /// finite, so a recursive occurrence reaches only smaller ones.
     seen: Vec<(Type, Class)>,
     unfolds: usize,
+    /// How many parts those types have together.
+    parts: usize,
 }
 
 impl Walk {
@@ -71,6 +73,7 @@ impl Walk {
             bounded,
             seen: Vec::new(),
             unfolds: 0,
+            parts: 0,
         }
     }
 
