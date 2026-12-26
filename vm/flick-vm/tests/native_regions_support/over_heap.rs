@@ -16,7 +16,7 @@ use super::native_regions_support::{
 
 const SRC: &str = r#"
 module Regions.OverHeap exposing (
-  fields, returns_field, shapes, variants, lists, closures, enums, loops, floats, wide, equal, elsewhere, equal_text, allocates, often
+  fields, returns_field, shapes, variants, lists, closures, enums, loops, floats, wide, equal, elsewhere, equal_text, allocates, grown, often
 )
 
 import Host
@@ -222,6 +222,23 @@ let rec repeat times p acc =
     if times == 5 then Host.raw_stdout_line "run"
     repeat (times - 1) p (acc % 1000 + sum_point 8 p)
 
+// the Engine makes the list, because a region has no output
+grow : Int -> List Int ->{IO} List Int
+let rec grow n items =
+  Host.raw_stdout_line "run"
+  if n <= 0 then items else grow (n - 1) (items ++ [n])
+
+last_of : List Int -> Int -> Int
+let rec last_of items last =
+  match items with
+  | [] -> last
+  | [item, ...rest] -> last_of rest (item + last % 10)
+
+grown : Int ->{IO} (Int, Int)
+let grown n =
+  Host.raw_stdout_line "run"
+  (last_of (grow 40 [n]) 0, last_of (grow 3 []) n)
+
 allocates : Int ->{IO} (Int, Int)
 let allocates n =
   let p = { x = n; y = 1; name = "q" }
@@ -229,7 +246,7 @@ let allocates n =
   ((doubled 3 p).x, sum_point 3 (doubled 3 p))
 "#;
 
-const IN_PLACE: [&str; 12] = [
+const IN_PLACE: [&str; 13] = [
     "fields",
     "returns_field",
     "shapes",
@@ -242,6 +259,7 @@ const IN_PLACE: [&str; 12] = [
     "wide",
     "equal",
     "allocates",
+    "grown",
 ];
 
 const FUEL: u64 = 20_000_000;

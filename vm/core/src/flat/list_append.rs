@@ -4,7 +4,7 @@
 use std::mem;
 
 use super::cold::ColdObject;
-use super::heap::{FlatHeap, FlatId};
+use super::heap::{FlatHeap, FlatId, LARGE_BUCKETS};
 use super::interners::TAG_LIST;
 use super::layout::{
     HEADER_WORDS, OBJ_FLAG_COLD_PAYLOAD, OBJ_FLAG_ORDINARY_TAG, OBJ_LIST_SLICE, OBJ_TAGGED,
@@ -288,7 +288,10 @@ impl FlatHeap {
         {
             0
         } else if !target_is_cold {
-            24usize.saturating_add(new_len.saturating_mul(8))
+            grown_words(old_len, new_len).map_or_else(
+                || 24usize.saturating_add(new_len.saturating_mul(8)),
+                |words| usize::from(words) * 8,
+            )
         } else {
             let dead_tail = prefix_slice.map_or(0, |(_, tail)| tail);
             right_len.saturating_sub(dead_tail).saturating_mul(8)
@@ -331,34 +334,40 @@ impl FlatHeap {
 
     fn extend_unique_flat_backing(
         &mut self,
-        target_ptr: u32,
+        mut target_ptr: u32,
         old_len: usize,
         tail_vals: Vec<FlatVal>,
-        result_val: FlatVal,
+        mut result_val: FlatVal,
     ) -> Result<FlatVal, Error> {
         let new_len = old_len + tail_vals.len();
         let w0 = self.word0(target_ptr);
         let w1 = self.word1(target_ptr);
-        let cap_words = word1_cap_words(w1) as usize;
         if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0 {
-            if HEADER_WORDS + new_len <= cap_words
-                && let (Ok(sc), Ok(ord)) = (u16::try_from(new_len), u16::try_from(new_len))
-                && sc < u16::MAX
+            let mut words = word1_cap_words(w1);
+            if HEADER_WORDS + new_len > usize::from(words)
+                && let Some(larger) = grown_words(old_len, new_len)
             {
+                target_ptr = self.move_to_larger_block(target_ptr, HEADER_WORDS + old_len, larger);
+                let gen14 = self.stamp_gen(target_ptr);
+                result_val = FlatVal::ptr(target_ptr, gen14);
+                words = larger;
+            }
+            if HEADER_WORDS + new_len <= usize::from(words) {
+                #[expect(clippy::cast_possible_truncation, reason = "less than `words`")]
+                let len = new_len as u16;
                 let base = target_ptr as usize + HEADER_WORDS + old_len;
                 for (i, v) in tail_vals.into_iter().enumerate() {
                     self.words[base + i] = v.raw();
                 }
                 self.words[target_ptr as usize] =
-                    pack_word0(OBJ_TAGGED, OBJ_FLAG_ORDINARY_TAG, sc, word0_refcount(w0));
-                self.words[target_ptr as usize + 1] =
-                    pack_word1(TAG_LIST.raw(), word1_cap_words(w1), ord);
+                    pack_word0(OBJ_TAGGED, OBJ_FLAG_ORDINARY_TAG, len, word0_refcount(w0));
+                self.words[target_ptr as usize + 1] = pack_word1(TAG_LIST.raw(), words, len);
                 self.stats.reuses += 1;
                 return Ok(result_val);
             }
 
-            // Promote inline block in-place to ColdObject::LargeTagged so future
-            // appends grow Vec<FlatVal> geometrically in amortized O(1) time.
+            // No block has that many words: the items move to a Vec, which
+            // grows geometrically too.
             let mut fields = Vec::new();
             if fields.try_reserve(new_len).is_err() {
                 self.drop_values(tail_vals)?;
@@ -423,4 +432,29 @@ impl FlatHeap {
         self.stats.reuses += 1;
         Ok(result_val)
     }
+
+    /// Moves the first `len` words of the object at `ptr`, which has one owner,
+    /// to a block of `words`, and frees its own.
+    fn move_to_larger_block(&mut self, ptr: u32, len: usize, words: u16) -> u32 {
+        let (from, cap) = (ptr as usize, word1_cap_words(self.word1(ptr)));
+        let larger = self.alloc_block(words);
+        self.words.copy_within(from..from + len, larger as usize);
+        self.free_block(ptr, cap);
+        self.add_live_bytes(usize::from(words - cap) * 8);
+        larger
+    }
+}
+
+/// The words of a block for a list that grows from `old_len` items to `new_len`,
+/// with room for as many again; `None` when no block is that large. Native
+/// regions read only lists in blocks.
+fn grown_words(old_len: usize, new_len: usize) -> Option<u16> {
+    let needed = HEADER_WORDS + new_len;
+    u16::try_from(needed).ok()?;
+    let roomy = needed + old_len;
+    if roomy <= LARGE_BUCKETS[LARGE_BUCKETS.len() - 1] {
+        return Some(FlatHeap::rounded_words(roomy));
+    }
+    // larger free blocks are taken again only at the same size
+    Some(u16::try_from(roomy.next_power_of_two()).unwrap_or(u16::MAX))
 }
