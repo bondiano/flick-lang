@@ -36,3 +36,15 @@ type Shape = @optimize(size) Circle | Square
 half : Int -> Int
 let half x = x / 2
 //~ FLICK-T147 @35:1-35:16 `half` already has `@optimize`: keep one mode
+
+@optimize(speed)
+type Color = Red | Green
+//~ FLICK-T147 @40:1-40:17 `@optimize` belongs before a Flick function with a body, not a type
+
+class Sized a =
+  size : a -> Int
+
+@optimize(none)
+instance Sized Int =
+  let size n = n
+//~ FLICK-T147 @47:1-47:16 `@optimize` belongs before a Flick function with a body, not an instance

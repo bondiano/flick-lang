@@ -138,3 +138,55 @@ fn optimize_none_keeps_the_body_while_siblings_are_folded() {
         assert!(has_six(&optimized), "{name}");
     }
 }
+
+/// An overwritten local and a foldable expression make distinct optional
+/// rewrites visible in the IR even though neither changes the result.
+#[test]
+fn optimize_none_preserves_overwritten_stores_and_arithmetic() {
+    use super::tests::{builtin_arity, builtin_generic};
+    use crate::ir::tests::lower_text;
+    use flick_ir::{Arith, BinOp, ExprKind, ItemKind, Lit, Num, Stmt};
+
+    let source = "module App exposing (store)
+
+@optimize(none)
+store : Int -> Int
+let store n =
+  let mut v = n
+  v = 1
+  v = 2
+  v + (3 * 4)
+";
+    let mut module = lower_text("App", source).expect("lowered");
+    super::optimize(&mut module, &|_| true, &builtin_generic, &builtin_arity);
+    let ItemKind::Value { body, .. } = &module.items[0].kind else {
+        panic!("expected store");
+    };
+    let ExprKind::Lambda { body, .. } = &body.kind else {
+        panic!("expected function");
+    };
+    let ExprKind::Block(stmts, result) = &body.kind else {
+        panic!("expected assignments");
+    };
+    let [
+        Stmt::Var { name, value, .. },
+        Stmt::Assign(a, first),
+        Stmt::Assign(b, last),
+    ] = stmts.as_slice()
+    else {
+        panic!("expected initialization and both writes: {stmts:?}");
+    };
+    assert!(matches!(value.kind, ExprKind::Local(_)));
+    assert_eq!((a, b), (name, name));
+    assert!(matches!(first.kind, ExprKind::Lit(Lit::Int(1))));
+    assert!(matches!(last.kind, ExprKind::Lit(Lit::Int(2))));
+    let ExprKind::Binary(BinOp::Arith(Arith::Add, Num::Int), read, product) = &result.kind else {
+        panic!("expected addition");
+    };
+    assert!(matches!(&read.kind, ExprKind::Var(v) if v == name));
+    let ExprKind::Binary(BinOp::Arith(Arith::Mul, Num::Int), lhs, rhs) = &product.kind else {
+        panic!("expected multiplication");
+    };
+    assert!(matches!(lhs.kind, ExprKind::Lit(Lit::Int(3))));
+    assert!(matches!(rhs.kind, ExprKind::Lit(Lit::Int(4))));
+}

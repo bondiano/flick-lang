@@ -23,3 +23,7 @@ rec {
   @optimize size
   let odd n = if n == 0 then false else even (n - 1)
 }
+
+@optimize(none)
+deferred : Int -> Eff {} none Int
+let deferred n = task { n + 1 }
