@@ -611,3 +611,28 @@ let read_local n = scope s {{
     .expect("flick-core rejects local signature inside scope s");
     assert!(err.contains("FLICK-G003"), "{err}");
 }
+
+/// The argument of `Twice` doubles on each level, so a derivation of a
+/// capability has to stop before the types fill the memory.
+#[test]
+fn a_type_that_grows_on_each_level_is_checked() {
+    prints(
+        r#"module App.Main exposing (main)
+
+import Host
+import Platform
+
+type Twice a = Last a | Next (Twice (a, a))
+
+is_last : Twice a -> Bool
+let is_last twice =
+  match twice with
+  | Last _ -> true
+  | Next _ -> false
+
+main : Unit ->{Host.Console} Unit
+let main () = Platform.stdout_line (show (is_last (Next (Last (1, 2)))))
+"#,
+        "false\n",
+    );
+}
