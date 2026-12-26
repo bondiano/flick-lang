@@ -163,6 +163,7 @@ impl Ide<'_> {
             local_vars: &local_vars,
             budget,
             cancelled,
+            calls: 0,
         };
         let report = evaluate_type_query(
             expr_src,

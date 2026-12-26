@@ -20,6 +20,7 @@ fn plain_report(kind: Kind) -> TypeQueryReport {
         kind_display,
         status: TypeQueryStatus::Plain,
         stats: EvalStats::default(),
+        costs: None,
     }
 }
 
@@ -46,6 +47,7 @@ pub(super) fn inspect_bare_name(checker: &mut Checker<'_>, node: &Node) -> Optio
             kind: builtin_kind,
             status: TypeQueryStatus::Plain,
             stats: EvalStats::default(),
+            costs: None,
         });
     }
 
@@ -84,6 +86,7 @@ pub(super) fn inspect_bare_name(checker: &mut Checker<'_>, node: &Node) -> Optio
                 kind_display,
                 status: TypeQueryStatus::Plain,
                 stats: EvalStats::default(),
+                costs: None,
             })
         }
         Form::TypeLet { params, body, .. } => {

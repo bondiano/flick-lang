@@ -17,6 +17,7 @@ fn to_box(module: &str, ty: &str, helper: &str) -> Arc<Body> {
         at: None,
         #[cfg(not(target_arch = "wasm32"))]
         branches: Vec::new(),
+        calls: Vec::new(),
     })
 }
 

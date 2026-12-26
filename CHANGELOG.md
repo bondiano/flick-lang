@@ -51,6 +51,9 @@ break programs.
     | TInt -> (s, { ...r })
     | TStr -> (s, r)
   ```
+- A type-level computation over its budget
+  ([`FLICK-T100`](docs/src/content/docs/reference/errors/flick-t100.md)) names
+  the limit that ran out, and its notes point at the calls that spent it.
 - `flick check` no longer hangs on a type whose argument doubles on each level,
   as in `type Nest a = Leaf a | More (Nest (a, a))`.
 - The VM no longer stops on a list of exactly 65,534 items, or overwrites the

@@ -20,4 +20,4 @@ let warm t = t
 keep : Tag (Pick No 0 (Down 99998)) -> Tag 0
 let keep t = t
 
-//~ FLICK-T100 @20:13-20:35 reducing `Pick No 0 (Down 99998)` takes more than 100000 steps, or nests too deeply: compute less, or in a tail call
+//~ FLICK-T100 @20:13-20:35 reducing `Pick No 0 (Down 99998)` takes more than 100000 steps: compute less

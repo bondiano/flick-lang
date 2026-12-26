@@ -920,7 +920,9 @@ slot        = { attr } (["mut" | "atomic"] field | field "?") ":" type
   and a `type let` of another module reduces from the body its interface
   carries. An exposed `type let` may name, in its kind and in what it
   reduces to, only what its module exposes, and may not see through an
-  opaque alias of its module (`FLICK-T105`). A reduction has a budget of steps (`FLICK-T100`); a primitive
+  opaque alias of its module (`FLICK-T105`). A reduction has a budget of
+  steps, nesting and size, and the error names the limit that ran out and
+  the calls that spent it (`FLICK-T100`); a primitive
   outside its domain, such as a division by zero, or an operation that
   rejects its input is `FLICK-T096`.
 - `type let rec F …` may call itself, and the checker keeps its body only

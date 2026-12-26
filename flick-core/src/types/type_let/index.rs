@@ -47,9 +47,41 @@ pub(super) struct Elab {
     /// Pre-order branch/arm byte spans `[start, end]` of `IfType` and `MatchType`.
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) branches: Vec<[u32; 2]>,
+    /// Pre-order byte spans of the applications, one for each argument.
+    pub(super) calls: Vec<[u32; 2]>,
+}
+
+/// How many places of branches and calls [`Elab`] has.
+#[derive(Clone, Copy)]
+pub(super) struct Noted {
+    #[cfg(not(target_arch = "wasm32"))]
+    branches: usize,
+    calls: usize,
 }
 
 impl Elab {
+    pub(super) fn noted(&self) -> Noted {
+        Noted {
+            #[cfg(not(target_arch = "wasm32"))]
+            branches: self.branches.len(),
+            calls: self.calls.len(),
+        }
+    }
+
+    /// Drops the places noted since `mark`, whose terms are not kept.
+    pub(super) fn forget_since(&mut self, mark: Noted) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.branches.truncate(mark.branches);
+        self.calls.truncate(mark.calls);
+    }
+
+    /// Puts the places noted since `middle` before those from `start` to it.
+    pub(super) fn swap_noted(&mut self, start: Noted, middle: Noted) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.branches[start.branches..].rotate_left(middle.branches - start.branches);
+        self.calls[start.calls..].rotate_left(middle.calls - start.calls);
+    }
+
     /// The de Bruijn index of the local at `position`.
     pub(self) fn index_of(&self, position: usize) -> u32 {
         u32::try_from(self.locals.len() - 1 - position).expect("few locals")
@@ -188,11 +220,9 @@ impl Checker<'_> {
         let mut bound: Vec<(Pat, Term)> = Vec::new();
         for item in lets {
             if item.kind != K::TypeLet {
-                #[cfg(not(target_arch = "wasm32"))]
-                let bmark = cx.branches.len();
+                let mark = cx.noted();
                 self.infer_index(item, cx);
-                #[cfg(not(target_arch = "wasm32"))]
-                cx.branches.truncate(bmark);
+                cx.forget_since(mark);
                 continue;
             }
             let parts: Vec<&Node> = item.nodes().collect();
@@ -280,16 +310,16 @@ impl Checker<'_> {
         let Some((head, args)) = children.split_first() else {
             return reported();
         };
-        #[cfg(not(target_arch = "wasm32"))]
-        let bmark = cx.branches.len();
+        let mark = cx.noted();
+        cx.calls
+            .extend(args.iter().map(|_| [node.range().0, node.range().1]));
         let (mut term, mut kind) = self.infer_index(head, cx);
         for arg in args {
             let (from, to) = match self.kinds.resolve(&kind) {
                 Kind::Arrow(from, to) | Kind::Fun(from, to) => (*from, *to),
                 Kind::Meta(_) => self.arrow_of(&kind, head),
                 other => {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    cx.branches.truncate(bmark);
+                    cx.forget_since(mark);
                     let text = self.text_of(head);
                     self.error(
                         codes::T002,
