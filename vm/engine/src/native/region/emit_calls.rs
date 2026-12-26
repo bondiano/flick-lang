@@ -1,5 +1,5 @@
-//! Function framing, CFG `br_table` lowering, calls, closures, tail-call loops,
-//! `Instr::Loop`/`LoopExit` watermark compaction, and globals for native regions.
+//! Function framing, CFG `br_table` lowering, calls and tail-call loops of native
+//! regions.
 
 #![cfg(feature = "wasm-region-emit")]
 
@@ -8,18 +8,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use flick_core::ir::memory::Intrinsic;
 use wasm_encoder::{BlockType, Function, Instruction, ValType};
 
-use super::arena::{
-    GL_ARENA_PTR, GL_BAILOUT_CODE, GL_UNWIND_HAS_VAL, GL_UNWIND_LOOP, GL_UNWIND_VAL,
-};
 use super::emit::{EmitContext, emit_fuel_tick};
-use super::emit_call_ops::{
-    emit_apply, emit_closure, emit_direct_call, emit_global_load, emit_loop, emit_self_tail_call,
-    emit_tail_call,
-};
+use super::emit_call_ops::{emit_apply, emit_direct_call, emit_self_tail_call, emit_tail_call};
 use super::emit_ops::emit_op_instr;
-#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use super::heap;
-use super::layout::{BAILOUT_GUARD, val_unit};
+use super::heap::linear::{Held, left_over};
+use super::layout::{BAILOUT_GUARD, GL_BAILOUT_CODE, val_unit};
 use crate::opcode::Instr;
 
 pub(crate) struct FnEmitter<'a, 'b> {
@@ -36,15 +30,13 @@ pub(crate) struct FnEmitter<'a, 'b> {
     pub(crate) s_i32_3: u32,
     pub(crate) s_f64_0: u32,
     pub(crate) s_f64_1: u32,
-    /// The first of the locals for patterns over the heap.
-    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+    /// The first of the locals for patterns.
     pub(crate) pattern_locals: u32,
     pub(crate) cb_locals: Option<[u32; 8]>,
     pub(crate) pc_local: u32,
-    pub(crate) mark_local: u32,
-    pub(crate) loop_marks: Vec<u32>,
-    pub(crate) next_loop_idx: usize,
     pub(crate) blocks_count: usize,
+    /// What the slots still hold where the function is left.
+    pub(crate) left_over: BTreeMap<usize, Held>,
     pub(crate) bb_of_pc: BTreeMap<usize, usize>,
     pub(crate) dispatch_depth: u32,
     pub(crate) has_self_tail: bool,
@@ -87,11 +79,9 @@ impl FnEmitter<'_, '_> {
     /// Turns the pointer on the stack into the address of its object.
     pub(crate) fn emit_object_address(&mut self) {
         self.f.instruction(&Instruction::I32WrapI64);
-        if self.ctx.reads_heap() {
-            // a pointer of the heap counts words
-            self.f.instruction(&Instruction::I32Const(3));
-            self.f.instruction(&Instruction::I32Shl);
-        }
+        // a pointer counts words
+        self.f.instruction(&Instruction::I32Const(3));
+        self.f.instruction(&Instruction::I32Shl);
     }
 
     pub(crate) fn emit_bail(&mut self, code: i32) {
@@ -99,23 +89,6 @@ impl FnEmitter<'_, '_> {
         self.f.instruction(&Instruction::GlobalSet(GL_BAILOUT_CODE));
         self.f.instruction(&Instruction::I64Const(0));
         self.f.instruction(&Instruction::Return);
-    }
-
-    pub(crate) fn emit_check_bail_or_unwind(&mut self) {
-        #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-        if self.ctx.reads_heap() {
-            heap::loops::emit_check_call(self);
-            return;
-        }
-        self.f.instruction(&Instruction::GlobalGet(GL_BAILOUT_CODE));
-        self.f.instruction(&Instruction::GlobalGet(GL_UNWIND_LOOP));
-        self.f.instruction(&Instruction::I32Const(0));
-        self.f.instruction(&Instruction::I32GeS);
-        self.f.instruction(&Instruction::I32Or);
-        self.push_if(BlockType::Empty);
-        self.f.instruction(&Instruction::I64Const(0));
-        self.f.instruction(&Instruction::Return);
-        self.pop_end();
     }
 
     pub(crate) fn jump_to_pc(&mut self, target_pc: usize) {
@@ -130,11 +103,6 @@ impl FnEmitter<'_, '_> {
 
 pub(crate) fn emit_function_body(ctx: &mut EmitContext<'_>, code: usize) -> Function {
     let (blocks, mut em) = new_fn_emitter(ctx, code);
-    if em.has_self_tail {
-        em.f.instruction(&Instruction::GlobalGet(GL_ARENA_PTR));
-        em.f.instruction(&Instruction::LocalSet(em.mark_local));
-    }
-
     let params = em.ctx.bytecode.functions[code].params.clone();
     for (pidx, slot) in params.iter().enumerate() {
         em.f.instruction(&Instruction::LocalGet(u32::try_from(pidx).expect("pidx")));
@@ -156,12 +124,6 @@ fn new_fn_emitter<'a, 'b>(
     let slots_base = param_count;
     let scratch_base = slots_base + u32::try_from(func.slots).expect("slots fits u32");
 
-    let loop_count = func
-        .instructions
-        .iter()
-        .filter(|i| matches!(i, Instr::Loop { .. }))
-        .count();
-
     let (blocks, bb_of_pc) = build_basic_blocks(&func.instructions);
     let has_self_tail = func.instructions.iter().enumerate().any(|(pc, instr)| {
         matches!(instr, Instr::TailCall { code: t, .. } if *t == code)
@@ -178,16 +140,8 @@ fn new_fn_emitter<'a, 'b>(
     let extra_i32: u32 = if has_list_cb { 4 } else { 0 };
     let i64_scratches = 3 + extra_i64;
     let i32_base = scratch_base + i64_scratches;
-    let lc = u32::try_from(loop_count).expect("loop_count fits u32");
-    let i32_locals = 6 + lc + extra_i32;
-    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-    let pattern_locals = if ctx.reads_heap() {
-        u32::try_from(heap::locals(func)).expect("locals fit u32")
-    } else {
-        0
-    };
-    #[cfg(not(all(feature = "native-regions", not(target_arch = "wasm32"))))]
-    let pattern_locals = 0;
+    let i32_locals = 5 + extra_i32;
+    let pattern_locals = u32::try_from(heap::locals(func)).expect("locals fit u32");
     let f = Function::new([
         (
             u32::try_from(func.slots).expect("slots") + i64_scratches,
@@ -198,11 +152,8 @@ fn new_fn_emitter<'a, 'b>(
         (pattern_locals, ValType::I64),
     ]);
 
-    let loop_marks = (0..loop_count)
-        .map(|i| i32_base + 6 + u32::try_from(i).expect("loop idx"))
-        .collect();
     let cb_locals = has_list_cb.then(|| {
-        let cb_i32_base = i32_base + 6 + lc;
+        let cb_i32_base = i32_base + 5;
         [
             scratch_base + 3,
             scratch_base + 4,
@@ -228,15 +179,12 @@ fn new_fn_emitter<'a, 'b>(
         s_i32_2: i32_base + 2,
         s_i32_3: i32_base + 3,
         pc_local: i32_base + 4,
-        mark_local: i32_base + 5,
-        loop_marks,
-        next_loop_idx: 0,
         s_f64_0: i32_base + i32_locals,
         s_f64_1: i32_base + i32_locals + 1,
-        #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
         pattern_locals: i32_base + i32_locals + 2,
         cb_locals,
         blocks_count: blocks.len(),
+        left_over: left_over(func),
         bb_of_pc,
         dispatch_depth: 0,
         has_self_tail,
@@ -391,9 +339,14 @@ fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize) {
 /// Emits `instr` in the place of the one at `pc`.
 #[allow(clippy::too_many_lines)]
 pub(super) fn emit_plain(em: &mut FnEmitter<'_, '_>, pc: usize, instr: Instr) {
-    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-    if em.ctx.reads_heap() && heap::emit::emit_instr(em, pc, &instr) {
+    if heap::emit::emit_instr(em, pc, &instr) {
         return;
+    }
+    if matches!(
+        instr,
+        Instr::Return { .. } | Instr::ReturnUnit | Instr::TailCall { .. } | Instr::TailApply { .. }
+    ) {
+        heap::loops::emit_drops(em, pc);
     }
     match instr {
         Instr::Return { value } => {
@@ -450,16 +403,6 @@ pub(super) fn emit_plain(em: &mut FnEmitter<'_, '_>, pc: usize, instr: Instr) {
                 emit_tail_call(em, code, &args);
             }
         }
-        Instr::Closure {
-            dst,
-            code,
-            captures,
-        } => {
-            emit_closure(em, dst, code, &captures);
-        }
-        Instr::ClosureSpec(op) => {
-            emit_closure(em, op.dst, op.base_code, &op.captures);
-        }
         Instr::Apply {
             dst,
             function,
@@ -474,35 +417,6 @@ pub(super) fn emit_plain(em: &mut FnEmitter<'_, '_>, pc: usize, instr: Instr) {
         } => {
             emit_apply(em, pc, dst, function, argument, true);
         }
-        Instr::Global { dst, global } => {
-            emit_global_load(em, dst, global);
-        }
-        Instr::Loop {
-            dst,
-            id,
-            code,
-            args,
-        } => {
-            emit_loop(em, dst, id, code, &args);
-        }
-        Instr::LoopExit { id, value } => {
-            em.f.instruction(&Instruction::I32Const(
-                i32::try_from(id).expect("loop id fits i32"),
-            ));
-            em.f.instruction(&Instruction::GlobalSet(GL_UNWIND_LOOP));
-            if let Some(slot) = value {
-                em.f.instruction(&Instruction::I32Const(1));
-                em.f.instruction(&Instruction::GlobalSet(GL_UNWIND_HAS_VAL));
-                let s = em.slot(slot);
-                em.f.instruction(&Instruction::LocalGet(s));
-                em.f.instruction(&Instruction::GlobalSet(GL_UNWIND_VAL));
-            } else {
-                em.f.instruction(&Instruction::I32Const(0));
-                em.f.instruction(&Instruction::GlobalSet(GL_UNWIND_HAS_VAL));
-            }
-            em.f.instruction(&Instruction::I64Const(0));
-            em.f.instruction(&Instruction::Return);
-        }
-        other => emit_op_instr(em, pc, &other),
+        other => emit_op_instr(em, &other),
     }
 }

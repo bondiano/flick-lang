@@ -7,14 +7,13 @@ use std::collections::BTreeSet;
 
 use wasm_encoder::{BlockType, Instruction as I};
 
-use super::super::arena::{GL_BAILOUT_CODE, GL_UNWIND_HAS_VAL, GL_UNWIND_LOOP, GL_UNWIND_VAL};
 use super::super::emit::emit_fuel_tick;
 use super::super::emit_call_ops::{emit_stack_enter, emit_stack_leave};
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::push_ops;
 use super::super::layout::BAILOUT_GUARD;
+use super::super::layout::{GL_BAILOUT_CODE, GL_UNWIND_HAS_VAL, GL_UNWIND_LOOP, GL_UNWIND_VAL};
 use super::emit::set_slot;
-use super::linear::held_after;
 use super::wide::is_number;
 use crate::opcode::{Instr, Prepared as EnginePrepared};
 
@@ -75,19 +74,14 @@ fn loop_id(id: usize) -> i32 {
 }
 
 fn leaves(em: &FnEmitter<'_, '_>, code: usize) -> bool {
-    (em.ctx.heap.as_ref()).is_some_and(|heap| heap.leaving.contains(&code))
+    em.ctx.heap.leaving.contains(&code)
 }
 
 /// Returns from the function when the call before it did because of a bailout.
 /// A loop is left only through direct calls, which look for that themselves.
 pub(in super::super) fn emit_check_call(em: &mut FnEmitter<'_, '_>) {
     emit_return_on_bailout(em);
-    if em
-        .ctx
-        .heap
-        .as_ref()
-        .is_some_and(|heap| !heap.leaving.is_empty())
-    {
+    if !em.ctx.heap.leaving.is_empty() {
         emit_unwinding(em);
         em.push_if(BlockType::Empty);
         push_ops(em, &[I::I32Const(NO_LOOP), I::GlobalSet(GL_UNWIND_LOOP)]);
@@ -111,13 +105,18 @@ fn emit_unwinding(em: &mut FnEmitter<'_, '_>) {
     );
 }
 
-/// Drops what the slots still hold after the instruction at `pc`, and returns.
-fn emit_leave(em: &mut FnEmitter<'_, '_>, pc: usize) {
-    for slot in held_after(&em.ctx.bytecode.functions[em.code], pc) {
+/// Drops what the slots still hold after the instruction at `pc`.
+pub(in super::super) fn emit_drops(em: &mut FnEmitter<'_, '_>, pc: usize) {
+    for slot in em.left_over.get(&pc).cloned().unwrap_or_default() {
         if !is_number(em, slot) {
             em.drop_value(em.slot(slot));
         }
     }
+}
+
+/// Returns from the function without a value.
+fn emit_leave(em: &mut FnEmitter<'_, '_>, pc: usize) {
+    emit_drops(em, pc);
     push_ops(em, &[I::I64Const(0), I::Return]);
 }
 

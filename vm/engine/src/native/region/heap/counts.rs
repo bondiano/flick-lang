@@ -5,8 +5,8 @@ use flick_vm_core::flat::FlatVal;
 use flick_vm_core::flat::native_objects::NEW_OBJECT_GEN;
 use wasm_encoder::{BlockType, Function, Instruction as I};
 
-use super::super::arena::mem0;
 use super::super::emit_calls::FnEmitter;
+use super::super::layout::mem0;
 use super::FN_RELEASE;
 
 /// The count of an object, the high half of its first word.
@@ -97,13 +97,12 @@ impl FnEmitter<'_, '_> {
     }
 
     fn note_stores(&mut self, count: usize) {
-        let heap = self.ctx.heap.as_mut().expect("a module over the heap");
-        heap.stores += count;
+        self.ctx.heap.stores += count;
     }
 
     /// Whether this function can meet new objects.
     pub(super) fn counts(&self) -> bool {
-        (self.ctx.heap.as_ref()).is_some_and(|heap| heap.counting.contains(&self.code))
+        self.ctx.heap.counting.contains(&self.code)
     }
 
     /// Counts one more pointer like the one in the local `value`. Clobbers

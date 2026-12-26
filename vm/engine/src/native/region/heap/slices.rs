@@ -3,9 +3,9 @@
 use flick_vm_core::flat::{LIST_SLICE_WORDS, OBJ_LIST_SLICE, TAG_LIST, pack_word0, pack_word1};
 use wasm_encoder::{BlockType, Instruction as I};
 
-use super::super::arena::mem0;
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::push_ops;
+use super::super::layout::mem0;
 use super::FN_ALLOC;
 use super::emit::{AUX, FIRST_SLOT};
 use super::make::{emit_constructor, keep_block, push_pointer};

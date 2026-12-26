@@ -260,13 +260,7 @@ pub(super) fn emit_number(em: &mut FnEmitter<'_, '_>, op: NumberOp, left: u32, r
 
 /// Leaves what the import answers.
 pub(super) fn emit_call(em: &mut FnEmitter<'_, '_>, op: NumberOp, left: u32, right: u32) {
-    let ops = &mut em
-        .ctx
-        .heap
-        .as_mut()
-        .expect("a module over the heap")
-        .tables
-        .ops;
+    let ops = &mut em.ctx.heap.host.ops;
     let at = ops
         .iter()
         .position(|known| *known == op)

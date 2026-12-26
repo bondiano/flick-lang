@@ -1,27 +1,15 @@
-//! NaN-boxed `Val64` representation, 1-word `TAG_NOMINAL` packing, linear-memory
-//! object headers, and interned region metadata tables.
+//! What every region module has: the globals its code keeps its state in, the
+//! codes it answers with, and the parts of the heap layout its emitters name.
 
-use std::collections::{BTreeMap, BTreeSet};
+#![cfg(feature = "wasm-region-emit")]
 
-use flick_core::ir::memory::Intrinsic;
-use flick_core::ir::{BinOp, Pat};
-use flick_core::numeric::Num;
-use flick_vm_core::record_shapes::sort_strings_utf16;
+use wasm_encoder::MemArg;
 
-#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-use super::hot::HotParam;
-use super::select::RegionPlan;
-use crate::opcode::{Instr, Prepared as EnginePrepared, StringReadKind};
-
-/// Top 14 bits `0xFFFC` (sign=1, exp=all 1s, qNaN=1, tag-space=1) distinguish
-/// all tagged `Val64`s from hardware IEEE 754 `f64` NaNs (`0x7FF8` / `0xFFF8`),
-/// shared identically with `flick_vm_core::flat::layout`.
+/// The value layout is that of the heap.
 pub(crate) use flick_vm_core::flat::layout::{
-    self as flat_layout, TAG_BOOL, TAG_EXTERNAL_CELL, TAG_INT, TAG_MASK, TAG_NOMINAL, TAG_PTR,
-    TAG_SHIFT, TAG_SMALL_NUM, TAG_STATIC_CLOSURE, TAG_UNIT, UNKNOWN_TABLE_IDX, is_tagged,
-    nominal_inner_tag, nominal_tag_id, val_bool, val_external_cell, val_initializing, val_int,
-    val_nominal, val_payload32, val_ptr, val_reuse_null, val_small_num, val_static_closure,
-    val_tag, val_uninit, val_unit,
+    self as flat_layout, TAG_BOOL, TAG_INT, TAG_MASK, TAG_NOMINAL, TAG_PTR, TAG_SHIFT,
+    TAG_SMALL_NUM, TAG_STATIC_CLOSURE, TAG_UNIT, UNKNOWN_TABLE_IDX, val_bool, val_initializing,
+    val_int, val_small_num, val_uninit, val_unit,
 };
 
 pub(crate) const SMALL_INT8: u32 = flat_layout::SMALL_INT8 as u32;
@@ -31,287 +19,37 @@ pub(crate) const SMALL_UINT16: u32 = flat_layout::SMALL_UINT16 as u32;
 pub(crate) const SMALL_UINT32: u32 = flat_layout::SMALL_UINT32 as u32;
 pub(crate) const SMALL_FLOAT32: u32 = flat_layout::SMALL_FLOAT32 as u32;
 
-pub(crate) const MAX_NOMINAL_TAG_ID: u32 = 1023;
-
-pub(crate) const OBJ_STRING: u32 = flat_layout::OBJ_STRING as u32;
-pub(crate) const OBJ_UTF16: u32 = flat_layout::OBJ_UTF16 as u32;
-pub(crate) const OBJ_TAGGED: u32 = flat_layout::OBJ_TAGGED as u32;
-pub(crate) const OBJ_RECORD: u32 = flat_layout::OBJ_RECORD as u32;
-pub(crate) const OBJ_CLOSURE: u32 = flat_layout::OBJ_CLOSURE as u32;
-pub(crate) const OBJ_DICT: u32 = flat_layout::OBJ_DICT as u32;
-pub(crate) const OBJ_VAR_CELL: u32 = flat_layout::OBJ_VAR_CELL as u32;
-pub(crate) const OBJ_BOXED_AGG: u32 = flat_layout::OBJ_BOXED_AGG as u32;
-pub(crate) const OBJ_LIST_SLICE: u32 = flat_layout::OBJ_LIST_SLICE as u32;
 pub(crate) const OBJ_I64: u32 = flat_layout::OBJ_I64 as u32;
 pub(crate) const OBJ_U64: u32 = flat_layout::OBJ_U64 as u32;
 pub(crate) const OBJ_BOXED_F64: u32 = flat_layout::OBJ_BOXED_F64 as u32;
-pub(crate) const OBJ_LIST_ITER: u32 = flat_layout::OBJ_LIST_ITER as u32;
-
 pub(crate) const OBJ_KIND_MASK: u32 = 0xFF;
-pub(crate) const OBJ_FLAG_AGGREGATE: u32 = 1 << 8;
-pub(crate) const OBJ_FLAG_STRING_ASCII: u32 = 1 << 9;
-pub(crate) const OBJ_FLAG_FORWARDED: u32 = 1 << 31;
-
-/// Fixed scratch buffer below `ARENA_START` (`0x1000`) for multi-arg `"flick_vm"` calls.
-pub(crate) const SCRATCH_ARGS_ADDR: i32 = 0x0000;
-/// Arena bump allocation start offset inside linear memory.
-pub(crate) const ARENA_START: i32 = 0x1000;
-/// Initial linear memory size in 64 KiB Wasm pages (1 MiB).
-pub(crate) const ARENA_INITIAL_PAGES: u32 = 16;
-/// Hard linear memory cap in 64 KiB Wasm pages (64 MiB).
-pub(crate) const ARENA_MAX_PAGES: u32 = 1024;
 
 pub(crate) const BAILOUT_GUARD: i32 = 1;
-pub(crate) const BAILOUT_TRAP: i32 = 2;
-pub(crate) const BAILOUT_ARENA_LIMIT: i32 = 3;
-pub(crate) const BAILOUT_UNREPRESENTABLE: i32 = 4;
-pub(crate) const BAILOUT_CELL_IDENTITY: i32 = 5;
 
 pub(crate) const HOOK_FORCE_TRAP: i32 = 1 << 0;
-pub(crate) const HOOK_FORCE_ARENA_LIMIT: i32 = 1 << 1;
-pub(crate) const HOOK_FORCE_GUARD: i32 = 1 << 2;
+pub(crate) const HOOK_FORCE_GUARD: i32 = 1 << 1;
 
-#[must_use]
-pub(crate) const fn try_pack_nominal(tag_id: u32, inner: u64) -> Option<u64> {
-    if tag_id > MAX_NOMINAL_TAG_ID || !is_tagged(inner) {
-        return None;
-    }
-    let itag = val_tag(inner);
-    match itag {
-        TAG_UNIT | TAG_BOOL | TAG_INT | TAG_PTR | TAG_EXTERNAL_CELL => {
-            Some(val_nominal(itag, tag_id, val_payload32(inner)))
-        }
-        _ => None,
-    }
-}
+/// The execution that closures have to belong to.
+pub(crate) const GL_EXECUTION: u32 = 0;
+/// The address of the block native code keeps its state in.
+pub(crate) const GL_STATE: u32 = 1;
+pub(crate) const GL_BAILOUT_CODE: u32 = 2;
+pub(crate) const GL_FUEL: u32 = 3;
+/// What a test forces at the entry. After that, whether the code evaluated a VM
+/// global itself.
+pub(crate) const GL_HOOK_FLAGS: u32 = 4;
+pub(crate) const GL_EVALUATED: u32 = GL_HOOK_FLAGS;
+pub(crate) const GL_UNWIND_LOOP: u32 = 5;
+pub(crate) const GL_UNWIND_HAS_VAL: u32 = 6;
+pub(crate) const GL_UNWIND_VAL: u32 = 7;
+pub(crate) const GL_STACK_BUDGET: u32 = 8;
+/// The globals of the program, then the caches.
+pub(crate) const GL_CACHE_BASE: u32 = 9;
 
-/// Interned tables shared between the emitted Wasm module and `"flick_vm"` host helpers.
-#[derive(Debug, Default)]
-pub struct RegionTables {
-    pub(crate) tags: Vec<String>,
-    pub(crate) tag_ids: BTreeMap<String, usize>,
-    pub(crate) record_fields: Vec<String>,
-    pub(crate) record_field_ids: BTreeMap<String, usize>,
-    /// The field ids of each record argument of a hot intrinsic, `None`
-    /// for an `Int`, by plugin and intrinsic.
-    #[cfg_attr(
-        not(all(
-            feature = "vm-plugins",
-            feature = "native-regions",
-            not(target_arch = "wasm32")
-        )),
-        allow(
-            dead_code,
-            reason = "only native builds with VM plugins link hot intrinsics"
-        )
-    )]
-    pub(crate) hot_fields: BTreeMap<(String, String), Vec<Option<Vec<usize>>>>,
-    pub(crate) dict_fields: Vec<String>,
-    pub(crate) bin_ops: Vec<BinOp>,
-    pub(crate) intrinsics: Vec<RegionIntrinsic>,
-    pub(crate) patterns: Vec<Pat>,
-    pub(crate) record_updates: Vec<Vec<usize>>,
-    pub(crate) strings: Vec<String>,
-    pub(crate) string_offsets: Vec<u32>,
-    pub(crate) closure_table_index: BTreeMap<usize, usize>,
-    pub(crate) code_to_table: Vec<u32>,
-}
-
-/// Pure host-assisted intrinsic descriptor indexed by `RegionTables::intrinsics`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum RegionIntrinsic {
-    Intrinsic(Intrinsic),
-    Neg(Num),
-    FieldTag,
-    StringReadRaw(StringReadKind),
-}
-
-impl RegionTables {
-    pub(crate) fn build(bytecode: &EnginePrepared, plan: &RegionPlan) -> Self {
-        let mut tables = Self {
-            dict_fields: bytecode.dictionary_fields.clone(),
-            closure_table_index: plan.closure_table_index.clone(),
-            ..Self::default()
-        };
-        tables.code_to_table = vec![UNKNOWN_TABLE_IDX; bytecode.functions.len()];
-        for (&code, &tidx) in &plan.closure_table_index {
-            if let Some(slot) = tables.code_to_table.get_mut(code) {
-                *slot = u32::try_from(tidx).unwrap_or(UNKNOWN_TABLE_IDX);
-            }
-        }
-        for core_tag in [
-            "$list",
-            "$tuple",
-            "$match",
-            "Prelude.Option.Some",
-            "Prelude.Option.None",
-            "Prelude.Result.Ok",
-            "Prelude.Result.Err",
-            "Prelude.Ordering.LT",
-            "Prelude.Ordering.EQ",
-            "Prelude.Ordering.GT",
-        ] {
-            tables.intern_tag(core_tag);
-        }
-        for tag in &bytecode.tags {
-            tables.intern_tag(tag);
-        }
-
-        let mut string_set = BTreeSet::new();
-        let mut rec_field_set = BTreeSet::new();
-        for &code in &plan.pure_funcs {
-            for instr in &bytecode.functions[code].instructions {
-                match instr {
-                    Instr::String { value, .. } => {
-                        string_set.insert(value.clone());
-                    }
-                    Instr::Record { fields, .. } | Instr::ReuseRecord { fields, .. } => {
-                        for (name, _) in fields {
-                            rec_field_set.insert(name.clone());
-                        }
-                    }
-                    Instr::Field { field, .. } | Instr::FieldSlot { field, .. } => {
-                        rec_field_set.insert(field.clone());
-                    }
-                    Instr::Update { labels, .. } => {
-                        for name in labels {
-                            rec_field_set.insert(name.clone());
-                        }
-                    }
-                    Instr::Match { pattern, .. }
-                    | Instr::MatchFlag { pattern, .. }
-                    | Instr::MatchBranch { pattern, .. } => {
-                        collect_pattern_metadata(pattern, &mut tables, &mut rec_field_set);
-                    }
-                    _ => {}
-                }
-            }
-        }
-        // a hot intrinsic reads the fields of its record arguments
-        #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-        for (_, _, function) in &plan.hot {
-            for param in &function.params {
-                if let HotParam::Record(labels) = param {
-                    rec_field_set.extend(labels.iter().cloned());
-                }
-            }
-        }
-        let mut sorted_fields: Vec<String> = rec_field_set.into_iter().collect();
-        sort_strings_utf16(&mut sorted_fields);
-        for field in sorted_fields {
-            let id = tables.record_fields.len();
-            tables.record_field_ids.insert(field.clone(), id);
-            tables.record_fields.push(field);
-        }
-        #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-        for (plugin, name, function) in &plan.hot {
-            let fields = (function.params.iter())
-                .map(|param| match param {
-                    HotParam::Int => None,
-                    HotParam::Record(labels) => {
-                        Some(labels.iter().map(|l| tables.record_field_ids[l]).collect())
-                    }
-                })
-                .collect();
-            tables
-                .hot_fields
-                .insert((plugin.clone(), name.clone()), fields);
-        }
-        tables.strings = string_set.into_iter().collect();
-        tables
-    }
-
-    pub(crate) fn intern_tag(&mut self, tag: &str) -> usize {
-        if let Some(&id) = self.tag_ids.get(tag) {
-            return id;
-        }
-        let id = self.tags.len();
-        self.tag_ids.insert(tag.to_owned(), id);
-        self.tags.push(tag.to_owned());
-        id
-    }
-
-    pub(crate) fn intern_bin_op(&mut self, op: BinOp) -> i32 {
-        if let Some(pos) = self.bin_ops.iter().position(|&x| x == op) {
-            return i32::try_from(pos).expect("bin_op index fits i32");
-        }
-        let id = self.bin_ops.len();
-        self.bin_ops.push(op);
-        i32::try_from(id).expect("bin_op index fits i32")
-    }
-
-    pub(crate) fn intern_intrinsic(&mut self, op: RegionIntrinsic) -> i32 {
-        if let Some(pos) = self.intrinsics.iter().position(|x| x == &op) {
-            return i32::try_from(pos).expect("intrinsic index fits i32");
-        }
-        let id = self.intrinsics.len();
-        self.intrinsics.push(op);
-        i32::try_from(id).expect("intrinsic index fits i32")
-    }
-
-    pub(crate) fn intern_pattern(&mut self, pat: &Pat) -> i32 {
-        if let Some(pos) = self.patterns.iter().position(|x| x == pat) {
-            return i32::try_from(pos).expect("pattern index fits i32");
-        }
-        let id = self.patterns.len();
-        self.patterns.push(pat.clone());
-        i32::try_from(id).expect("pattern index fits i32")
-    }
-
-    pub(crate) fn intern_record_update(&mut self, labels: &[String]) -> i32 {
-        let ids: Vec<usize> = labels.iter().map(|l| self.record_field_ids[l]).collect();
-        if let Some(pos) = self.record_updates.iter().position(|x| x == &ids) {
-            return i32::try_from(pos).expect("record_update index fits i32");
-        }
-        let id = self.record_updates.len();
-        self.record_updates.push(ids);
-        i32::try_from(id).expect("record_update index fits i32")
-    }
-
-    pub(crate) fn string_index(&self, s: &str) -> Option<usize> {
-        self.strings
-            .binary_search_by(|probe| probe.as_str().cmp(s))
-            .ok()
-    }
-}
-
-fn collect_pattern_metadata(
-    pat: &Pat,
-    tables: &mut RegionTables,
-    rec_fields: &mut BTreeSet<String>,
-) {
-    match pat {
-        Pat::Tuple(items) => {
-            for p in items {
-                collect_pattern_metadata(p, tables, rec_fields);
-            }
-        }
-        Pat::List(items, rest) => {
-            for p in items {
-                collect_pattern_metadata(p, tables, rec_fields);
-            }
-            if let Some(r) = rest {
-                collect_pattern_metadata(r, tables, rec_fields);
-            }
-        }
-        Pat::Record(fields) => {
-            for (name, p) in fields {
-                rec_fields.insert(name.clone());
-                collect_pattern_metadata(p, tables, rec_fields);
-            }
-        }
-        Pat::Con(con, items) => {
-            tables.intern_tag(&format!("{}.{}.{}", con.module, con.ty, con.name));
-            for p in items {
-                collect_pattern_metadata(p, tables, rec_fields);
-            }
-        }
-        Pat::Or(alts) => {
-            for p in alts {
-                collect_pattern_metadata(p, tables, rec_fields);
-            }
-        }
-        Pat::As(inner, _) => collect_pattern_metadata(inner, tables, rec_fields),
-        Pat::Wild | Pat::Bind(_) | Pat::Lit(_) => {}
+pub(crate) const fn mem0(offset: u64, align: u32) -> MemArg {
+    MemArg {
+        offset,
+        align,
+        memory_index: 0,
     }
 }

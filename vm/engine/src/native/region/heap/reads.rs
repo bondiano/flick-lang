@@ -4,10 +4,10 @@ use flick_core::ir::memory::{Intrinsic, StringIntrinsic};
 use flick_vm_core::flat::{FlatVal, OBJ_STRING, TAG_NONE, TAG_SOME};
 use wasm_encoder::{BlockType, Instruction as I};
 
-use super::super::arena::mem0;
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::{emit_box_i32, push_ops};
 use super::super::layout::TAG_INT;
+use super::super::layout::mem0;
 use super::counts::is_new;
 use super::emit::{AUX, bail_if, emit_expect_object, emit_has_tag, emit_two_ways, set_slot};
 use super::make::{emit_constructor, push_pointer};

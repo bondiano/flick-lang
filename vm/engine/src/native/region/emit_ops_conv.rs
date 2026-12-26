@@ -5,17 +5,15 @@
 use flick_core::ir::memory::FixedWidthIntrinsic;
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
-use super::arena::mem0;
 use super::emit_calls::FnEmitter;
 use super::emit_ops_arith::{
-    emit_box_i32, emit_box_i64, emit_box_small_num, emit_box_u64, emit_box_word_obj, emit_taken,
-    push_ops,
+    emit_box_float, emit_box_i32, emit_box_i64, emit_box_small_num, emit_box_u64, push_ops,
 };
 use super::emit_ops_bits::emit_int_bit_into;
 use super::layout::{
     BAILOUT_GUARD, OBJ_BOXED_F64, OBJ_I64, OBJ_KIND_MASK, OBJ_U64, SMALL_FLOAT32, SMALL_INT8,
     SMALL_INT16, SMALL_UINT8, SMALL_UINT16, SMALL_UINT32, TAG_INT, TAG_MASK, TAG_PTR, TAG_SHIFT,
-    TAG_SMALL_NUM,
+    TAG_SMALL_NUM, mem0,
 };
 use crate::opcode::{BitOp, ValueSource};
 
@@ -127,12 +125,9 @@ pub(crate) fn emit_fixed_width_intrinsic(
     em.f.instruction(&I::LocalSet(d));
 }
 
-/// Boxes a number of 8 or 16 bits. The heap keeps only those `bits`, and the
-/// arena all 32.
+/// Boxes a number that keeps only its `bits`, 8 or 16 of them.
 fn emit_box_signed(em: &mut FnEmitter<'_, '_>, subtag: u32, bits: i32) {
-    if em.ctx.reads_heap() {
-        push_ops(em, &[I::I32Const(bits), I::I32And]);
-    }
+    push_ops(em, &[I::I32Const(bits), I::I32And]);
     emit_box_small_num(em, subtag);
 }
 
@@ -257,7 +252,7 @@ fn emit_to_float(em: &mut FnEmitter<'_, '_>, src: usize, wide: bool) {
     em.pop_end();
     em.pop_end();
 
-    emit_taken(em, s);
+    em.drop_value(s);
     if wide {
         emit_box_f64_bits(em);
     } else {
@@ -317,22 +312,8 @@ fn emit_ptr_to_float(em: &mut FnEmitter<'_, '_>, res_vt: ValType, wide: bool) {
 }
 
 fn emit_box_f64_bits(em: &mut FnEmitter<'_, '_>) {
-    push_ops(
-        em,
-        &[
-            I::LocalTee(em.s_i64_2),
-            I::I64Const(TAG_MASK as i64),
-            I::I64And,
-            I::I64Const(TAG_MASK as i64),
-            I::I64Eq,
-        ],
-    );
-    em.push_if(BlockType::Result(ValType::I64));
-    em.f.instruction(&I::LocalGet(em.s_i64_2));
-    emit_box_word_obj(em, OBJ_BOXED_F64);
-    em.push_else();
-    em.f.instruction(&I::LocalGet(em.s_i64_2));
-    em.pop_end();
+    em.f.instruction(&I::F64ReinterpretI64);
+    emit_box_float(em);
 }
 
 /// Converts IEEE 754 `f64` bit pattern on stack to `u64` bits modulo `2^64`,
@@ -461,7 +442,7 @@ fn emit_to_u64_bits(em: &mut FnEmitter<'_, '_>, src: usize) {
     emit_tagged_small_or_int_to_i64(em);
     em.pop_end();
     em.pop_end();
-    emit_taken(em, s);
+    em.drop_value(s);
 }
 
 /// Reads `TAG_INT` or `TAG_SMALL_NUM` (`s_i64_0`, `s_i32_0`) into `i64` bits.

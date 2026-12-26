@@ -5,9 +5,9 @@ use flick_vm_core::flat::{
 };
 use wasm_encoder::{BlockType, Function, Instruction as I, ValType};
 
-use super::super::arena::{GL_BAILOUT_CODE, GL_STACK_BUDGET, mem0};
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::push_ops;
+use super::super::layout::{GL_BAILOUT_CODE, GL_STACK_BUDGET, mem0};
 use super::super::layout::{
     TAG_BOOL, TAG_INT, TAG_MASK, TAG_NOMINAL, TAG_PTR, TAG_SHIFT, TAG_SMALL_NUM,
 };

@@ -9,9 +9,9 @@ use flick_vm_core::flat::{
 };
 use wasm_encoder::{BlockType, Function, Instruction as I, ValType};
 
-use super::super::arena::{GL_BAILOUT_CODE, mem0};
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::{emit_box_bool, emit_box_i32, push_ops};
+use super::super::layout::{GL_BAILOUT_CODE, mem0};
 use super::super::layout::{TAG_INT, TAG_MASK, TAG_PTR, TAG_SHIFT};
 use super::counts::{COUNT, NEW_POINTER, drop, is_new, push};
 use super::emit::{AUX, emit_expect_object, emit_has_tag, emit_tag, set_slot};
@@ -261,11 +261,11 @@ pub(super) fn emit_return_after_bailout(em: &mut FnEmitter<'_, '_>) {
 
 /// The number the host knows the literal `text` by.
 fn number_of(em: &mut FnEmitter<'_, '_>, text: &str) -> i64 {
-    let heap = em.ctx.heap.as_mut().expect("a module over the heap");
-    let known = heap.tables.literals.iter().position(|known| known == text);
+    let literals = &mut em.ctx.heap.host.literals;
+    let known = literals.iter().position(|known| known == text);
     let at = known.unwrap_or_else(|| {
-        heap.tables.literals.push(text.to_owned());
-        heap.tables.literals.len() - 1
+        literals.push(text.to_owned());
+        literals.len() - 1
     });
     i64::try_from(at).expect("literals fit i64")
 }

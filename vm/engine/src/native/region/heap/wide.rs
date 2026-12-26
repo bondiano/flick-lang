@@ -10,9 +10,9 @@ use flick_core::numeric::{Arith, Num};
 use flick_vm_core::flat::{OBJ_I64, OBJ_U64, SCALAR64_WORDS, pack_word0};
 use wasm_encoder::{BlockType, Function, Instruction as I, ValType};
 
-use super::super::arena::mem0;
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::push_ops;
+use super::super::layout::mem0;
 use super::counts::{NEW_POINTER, drop, push};
 use super::emit::{AUX, bail_if, emit_expect_object, emit_object_kind, set_slot};
 use super::numbers::{NumberOp, emit_call};

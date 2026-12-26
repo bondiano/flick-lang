@@ -1,13 +1,13 @@
 //! Regression tests for native pure regions:
-//! - Lazy `GL_CACHE_BASE` globals across loop compaction (`probe_while`);
-//! - Nested loop/callee lazy global compaction, untaken diverging globals,
-//!   and compaction `ArenaLimit` replay with live lazy globals;
+//! - Lazy `GL_CACHE_BASE` globals in loops (`probe_while`);
+//! - Lazy globals of nested loops and callees, untaken diverging globals, and
+//!   large live data beside a lazy global;
 //! - `Neg(Num::Float)` output `TAG_MASK` canonicalization for exotic NaN payloads.
 
 use std::slice;
 
 use flick_core::ir::memory::Name;
-use flick_vm::engine::native::{self, RegionBailoutHook, RegionBailoutKind};
+use flick_vm::engine::native::{self, RegionBailoutHook};
 use flick_vm::reference::Value;
 
 use super::native_regions_support::{
@@ -74,7 +74,7 @@ const NESTED_AND_LAZY_GLOBALS_SRC: &str = r#"
 module Regions.LazyGlobals exposing (
   nested_callee_loop,
   choose_safe,
-  arena_limit_with_lazy_global,
+  large_with_lazy_global,
 )
 
 import Int
@@ -129,8 +129,8 @@ let g_pad =
   let p5 = p4 ++ p4 ++ p4 ++ p4
   p5 ++ p5 ++ p5 ++ p5
 
-arena_limit_with_lazy_global : Int -> Int
-let arena_limit_with_lazy_global count =
+large_with_lazy_global : Int -> Int
+let large_with_lazy_global count =
   let mut i = 0
   let mut live = Nil
   while i < count do
@@ -143,10 +143,10 @@ let arena_limit_with_lazy_global count =
 "#;
 
 #[test]
-fn nested_loop_callee_lazy_global_unused_diverging_and_arena_limit() {
+fn nested_loop_callee_lazy_global_unused_diverging_and_large_data() {
     let e_nested = Name::new("Regions.LazyGlobals", "nested_callee_loop");
     let e_safe = Name::new("Regions.LazyGlobals", "choose_safe");
-    let e_limit = Name::new("Regions.LazyGlobals", "arena_limit_with_lazy_global");
+    let e_limit = Name::new("Regions.LazyGlobals", "large_with_lazy_global");
     let program = lower_source(
         NESTED_AND_LAZY_GLOBALS_SRC,
         &[e_nested.clone(), e_safe.clone(), e_limit.clone()],
@@ -155,21 +155,18 @@ fn nested_loop_callee_lazy_global_unused_diverging_and_arena_limit() {
     assert_diff_rendered(&program, &e_nested, &[|| vec![Value::Int(5)]], true);
     assert_diff_rendered(&program, &e_safe, &[|| vec![Value::Bool(true)]], true);
 
-    let prep_limit =
-        native::prepare(&program, &e_limit).expect("prepare arena_limit_with_lazy_global");
+    let prep_limit = native::prepare(&program, &e_limit).expect("prepare large_with_lazy_global");
     let (t0, _) = run_reference_rendered(&program, &e_limit, vec![Value::Int(350)], 50_000_000);
     let (t2, _, counters) = run_native_prepared_rendered(
         &prep_limit,
         vec![Value::Int(350)],
         50_000_000,
-        RegionBailoutHook::OnlyArena,
+        RegionBailoutHook::None,
     );
     assert_eq!(t2, t0);
     if native::is_native_regions_enabled() {
-        assert!(
-            counters.region_bailouts_of(RegionBailoutKind::ArenaLimit) >= 1,
-            "expected ArenaLimit bailout with live lazy global, got {counters:?}"
-        );
+        assert!(counters.region_completed >= 1, "{counters:?}");
+        assert_eq!(counters.region_bailouts, 0, "{counters:?}");
     }
 }
 

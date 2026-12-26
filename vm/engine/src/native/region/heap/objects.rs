@@ -6,12 +6,13 @@ use flick_vm_core::flat::{
 };
 use wasm_encoder::{BlockType, Function, Instruction as I, MemArg, ValType};
 
-use super::super::arena::{GL_BAILOUT_CODE, mem0};
-use super::super::layout::{BAILOUT_GUARD, TAG_MASK, TAG_PTR, TAG_SHIFT};
+use super::super::layout::{
+    BAILOUT_GUARD, GL_BAILOUT_CODE, GL_STATE, TAG_MASK, TAG_PTR, TAG_SHIFT, mem0,
+};
 use super::counts::{COUNT, address, drop, dup, is_new, push};
 use super::strings::free_text;
 use super::wide::is_wide_kind;
-use super::{FN_ALLOC, FN_EMPTY, FN_RELEASE, GL_STATE, IMP_GROW, IMP_LOG_FULL};
+use super::{FN_ALLOC, FN_EMPTY, FN_RELEASE, IMP_GROW, IMP_LOG_FULL};
 
 /// The count of slots, in the first word.
 const SLOTS: u64 = 2;

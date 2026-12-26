@@ -8,20 +8,18 @@ use flick_vm_core::flat::{
 };
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
-use super::super::arena::{GL_EXECUTION, mem0};
 use super::super::emit::emit_fuel_tick;
 use super::super::emit_call_ops::emit_global_load;
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::{emit_box_bool, emit_box_i32, push_ops};
 use super::super::layout::{
-    BAILOUT_GUARD, TAG_MASK, TAG_NOMINAL, TAG_PTR, TAG_SHIFT, TAG_STATIC_CLOSURE,
+    BAILOUT_GUARD, GL_EVALUATED, GL_EXECUTION, TAG_MASK, TAG_NOMINAL, TAG_PTR, TAG_SHIFT,
+    TAG_STATIC_CLOSURE, mem0,
 };
 use super::dictionaries::emit_method;
 use super::patterns::emit_match;
 use super::strings::{self, emit_ordering};
-use super::{
-    GL_EVALUATED, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, cells, loops, make, numbers, reads, wide,
-};
+use super::{IMP_CLOSURE_CODE, IMP_FIELD_SLOT, cells, loops, make, numbers, reads, wide};
 use crate::opcode::Instr;
 
 /// The count of slots in a header, the high half of its first four bytes.
@@ -303,11 +301,17 @@ fn emit_field(em: &mut FnEmitter<'_, '_>, dst: usize, object: usize, field: &str
     if field == strings::NAME_FIELD {
         return strings::emit_name(em, dst, object);
     }
+    emit_field_of(em, object, field);
+    set_copy(em, dst);
+}
+
+/// Leaves `field` of the record in the local `object`. Clobbers `s_i64_2` and all
+/// but the first of the `i32` scratch locals.
+pub(in super::super) fn emit_field_of(em: &mut FnEmitter<'_, '_>, object: u32, field: &str) {
     em.f.instruction(&I::LocalGet(object));
     emit_expect_object(em, OBJ_RECORD);
     emit_field_slot(em, FieldId::intern(field));
     em.f.instruction(&I::I64Load(mem0(FIRST_SLOT, 3)));
-    set_copy(em, dst);
 }
 
 /// Leaves the address of `field` in the record at `s_i32_1`, short of a header.
@@ -336,7 +340,7 @@ pub(super) fn emit_field_slot(em: &mut FnEmitter<'_, '_>, field: FieldId) {
 /// remembers its last answer, and an answer never changes: a shape keeps its
 /// fields, and a module belongs to one image. Clobbers `s_i32_2` and `s_i32_3`.
 pub(super) fn emit_cached(em: &mut FnEmitter<'_, '_>, lookup: impl FnOnce(&mut FnEmitter<'_, '_>)) {
-    let heap = em.ctx.heap.as_mut().expect("a module over the heap");
+    let heap = &mut em.ctx.heap;
     let cache = heap.next_cache;
     heap.next_cache += 1;
     push_ops(

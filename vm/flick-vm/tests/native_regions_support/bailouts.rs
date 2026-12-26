@@ -115,8 +115,8 @@ fn forced_and_natural_bailouts_cover_all_region_bailout_kinds_with_zero_leaks() 
     let (expected, _) = run_reference_rendered(&program, &entry, make_args(), 100_000);
     assert_eq!(expected, "45");
 
-    // Verify all 5 `RegionBailoutKind` variants via `ForceBeforeCall` plus real `ForceWasmTrap`
-    // and `ForceArenaLimit` hooks, asserting unmodified replay and zero leaks.
+    // Verify every `RegionBailoutKind` via `ForceBeforeCall` plus real `ForceWasmTrap`
+    // and `ForceWasmGuard` hooks, asserting unmodified replay and zero leaks.
     for kind in RegionBailoutKind::ALL {
         let (out, stdout, counters) = run_native_prepared_rendered(
             &prepared,
@@ -144,10 +144,7 @@ fn forced_and_natural_bailouts_cover_all_region_bailout_kinds_with_zero_leaks() 
 
     for (hook, expected_kind) in [
         (RegionBailoutHook::ForceWasmTrap, RegionBailoutKind::Trap),
-        (
-            RegionBailoutHook::ForceArenaLimit,
-            RegionBailoutKind::ArenaLimit,
-        ),
+        (RegionBailoutHook::ForceWasmGuard, RegionBailoutKind::Guard),
     ] {
         let (out, stdout, counters) =
             run_native_prepared_rendered(&prepared, make_args(), 100_000, hook);
@@ -162,7 +159,7 @@ fn forced_and_natural_bailouts_cover_all_region_bailout_kinds_with_zero_leaks() 
 }
 
 #[test]
-fn natural_guard_and_unrepresentable_value_bailouts_replay_cleanly() {
+fn a_natural_guard_bailout_replays_cleanly_and_a_generic_value_passes_through() {
     // 1. Natural runtime type Guard inside Wasm -> replays cleanly on the Engine and fails identically to Reference.
     let (guard_prog, guard_entry) = build_synthetic_guard_mismatch_program();
     let (t0_out, _) = run_reference_rendered(&guard_prog, &guard_entry, vec![], 100_000);
@@ -174,7 +171,7 @@ fn natural_guard_and_unrepresentable_value_bailouts_replay_cleanly() {
         assert!(counters.region_bailouts_of(RegionBailoutKind::Guard) >= 1);
     }
 
-    // 2. UnrepresentableValue: pass an Int64 value into a pure region with an arena.
+    // 2. A region passes on a value of any type.
     let src = r"
 module Regions.Unrep exposing (pair_with_computed)
 import Int
@@ -193,36 +190,25 @@ let pair_with_computed x n =
         vec![Value::Int64(123_456), Value::Int(10)],
         100_000,
         HostMode::Deterministic,
-        RegionBailoutHook::OnlyArena,
+        RegionBailoutHook::None,
     );
     let ProgramOutcome::Returned(val) = res.report.outcome else {
         let desc = format!("{:?}", res.report.outcome);
         let _ = res.report.outcome.release(&mut heap);
-        panic!("expected tuple returned via Engine replay, got {desc}");
+        panic!("expected a tuple, got {desc}");
     };
     assert_eq!(
         render_value(&heap, &val).expect("render tuple"),
         "(123456, \"31\")"
     );
     heap.drop_value(val).expect("drop tuple");
-    heap.finish()
-        .expect("zero leaks after UnrepresentableValue");
+    heap.finish().expect("zero leaks");
     if native::is_native_regions_enabled() {
         assert!(
             prep.compiled_regions() >= 1,
             "expected pair_with_computed to compile as a pure region"
         );
-        assert!(
-            res.counters.region_calls >= 1,
-            "expected region call attempt before UnrepresentableValue bailout, got {:?}",
-            res.counters
-        );
-        assert!(
-            res.counters
-                .region_bailouts_of(RegionBailoutKind::UnrepresentableValue)
-                >= 1,
-            "expected UnrepresentableValue bailout for Int64 arg, got {:?}",
-            res.counters
-        );
+        assert!(res.counters.region_completed >= 1, "{:?}", res.counters);
+        assert_eq!(res.counters.region_bailouts, 0, "{:?}", res.counters);
     }
 }

@@ -7,9 +7,9 @@ use flick_vm_core::flat::{
 };
 use wasm_encoder::{BlockType, Function, Instruction as I, ValType};
 
-use super::super::arena::mem0;
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::push_ops;
+use super::super::layout::mem0;
 use super::counts::{COUNT, NEW_POINTER, address, drop, dup, is_new, push};
 use super::emit::{AUX, FIRST_SLOT, META, SLOTS, set_slot};
 use super::objects::{expect_pointer, give_up};
