@@ -3,14 +3,14 @@
 use std::slice;
 
 use flick_core::ir::memory::Name;
-use flick_vm::engine::native::{self, RegionBailoutHook};
+use flick_vm::engine::native::{self, RegionBailoutHook, RegionBailoutKind};
 use flick_vm::reference::{Error, Heap, HostMode, ProgramOutcome, Value};
 
 use super::heap_objects::{is_in_place, run_program};
 use super::native_regions_support::lower_source;
 
 const SRC: &str = r#"
-module Regions.Builds exposing (parted, reversed, replaced, joined, paired, counted, searched, starved)
+module Regions.Builds exposing (parted, reversed, replaced, shared, filled, joined, paired, counted, searched, starved)
 
 import Host
 import List
@@ -48,6 +48,21 @@ let rec turn n xs =
 change : Int -> List Item -> List Item
 let rec change n xs =
   if n < -2 then xs else change (n - 1) (List.set n { at = n * 100; name = "new" } xs)
+
+// some other value, or a part of the list, still has the items
+share : Int -> List Item -> List (List Item) -> List (List Item)
+let rec share n xs acc =
+  if n < -2 then acc
+  else
+    let new = { at = n * 10; name = "new \{n}" }
+    let part = List.set n new (List.drop 1 xs)
+    let next = List.set (n + 1) new xs
+    let again = List.set n { ...new; at = n } next
+    share (n - 1) again (acc ++ [part, List.set 0 new next, xs])
+
+fill : Int -> List Int -> List Int
+let rec fill at xs =
+  if at < 0 then xs else fill (at - 1) (List.set at (at * 7 % 1000) xs)
 
 join : Int -> List (List Item) -> List Item
 let rec join n xss =
@@ -89,6 +104,17 @@ let replaced n =
   Host.raw_stdout_line "run"
   (change n xs, xs)
 
+shared : Int ->{IO} List (List Item)
+let shared n =
+  Host.raw_stdout_line "run"
+  share n (items 5 []) []
+
+filled : Int ->{IO} Int
+let filled n =
+  Host.raw_stdout_line "run"
+  let size = n * 750
+  List.fold_left (fun a x -> (a * 3 + x) % 1009) 0 (fill size (List.range 0 size))
+
 joined : Int ->{IO} (List Item, List Item)
 let joined n =
   Host.raw_stdout_line "run"
@@ -116,8 +142,8 @@ let starved n =
   List.length (count 3 []) + List.length (List.repeat (n * 1000000000) 1)
 "#;
 
-const FUNCTIONS: [&str; 7] = [
-    "parted", "reversed", "replaced", "joined", "paired", "counted", "searched",
+const FUNCTIONS: [&str; 9] = [
+    "parted", "reversed", "replaced", "shared", "filled", "joined", "paired", "counted", "searched",
 ];
 
 #[test]
@@ -158,4 +184,30 @@ fn a_long_list_takes_the_fuel_of_its_items() {
         run.report.outcome
     );
     heap.finish().expect("no leaks");
+}
+
+#[test]
+fn a_list_that_nothing_else_has_is_not_copied() {
+    let entry = Name::new("Regions.Builds", "filled");
+    let program = lower_source(SRC, slice::from_ref(&entry));
+    let prepared = native::prepare(&program, &entry).expect("prepare");
+    let interpreted = RegionBailoutHook::ForceBeforeCall(RegionBailoutKind::Guard);
+    for hook in [RegionBailoutHook::None, interpreted] {
+        let mut heap = Heap::new();
+        // a copy of 3,000 items for each of them would take 9,000,000
+        let run = native::execute_prepared_with_region_hook(
+            &mut heap,
+            &prepared,
+            vec![Value::Int(4)],
+            500_000,
+            HostMode::Deterministic,
+            hook,
+        );
+        assert!(
+            matches!(run.report.outcome, ProgramOutcome::Returned(_)),
+            "{hook:?}: {:?}",
+            run.report.outcome
+        );
+        heap.finish().expect("no leaks");
+    }
 }
