@@ -69,6 +69,10 @@ break programs.
 - A type-level computation over its budget
   ([`FLICK-T100`](docs/src/content/docs/reference/errors/flick-t100.md)) names
   the limit that ran out, and its notes point at the calls that spent it.
+- A program where nothing determines the type of what a loan or a local helper
+  returns, as in `lend buffer 0 1 (fun _ -> [])`, builds for JavaScript, Go and
+  the Rust runtime. They refused it with
+  [`FLICK-P013`](docs/src/content/docs/reference/errors/flick-p013.md).
 - `flick check` no longer hangs on a type whose argument doubles on each level,
   as in `type Nest a = Leaf a | More (Nest (a, a))`.
 - The VM no longer stops on a list of exactly 65,534 items, or overwrites the
