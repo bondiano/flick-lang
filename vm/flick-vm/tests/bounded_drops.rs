@@ -72,9 +72,9 @@ fn million_element_linked_chain_drops_within_frame_budget_on_heap_and_flat_heap(
         let drained = heap.drain_drops(SLICE).expect("bounded drain");
         max_pause = max_pause.max(t.elapsed());
         assert!(drained > 0 && drained <= SLICE);
-        let frees = heap.stats().frees;
-        assert!(frees - freed <= SLICE, "a slice freed {}", frees - freed);
-        freed = frees;
+        let total = heap.stats().frees;
+        assert!(total - freed <= SLICE, "a slice freed {}", total - freed);
+        freed = total;
         slices += 1;
     }
     assert!(
@@ -121,13 +121,13 @@ fn million_element_linked_chain_drops_within_frame_budget_on_heap_and_flat_heap(
         let drained = flat.drain_drops(SLICE).expect("bounded flat drain");
         flat_max_pause = flat_max_pause.max(t.elapsed());
         assert!(drained > 0 && drained <= SLICE);
-        let frees = flat.stats().frees;
+        let total = flat.stats().frees;
         assert!(
-            frees - flat_freed <= SLICE,
+            total - flat_freed <= SLICE,
             "a flat slice freed {}",
-            frees - flat_freed
+            total - flat_freed
         );
-        flat_freed = frees;
+        flat_freed = total;
         flat_slices += 1;
     }
     assert!(flat_slices > 100);
@@ -168,9 +168,9 @@ fn million_element_flat_list_drops_within_frame_budget_with_exact_counters() {
         let drained = flat.drain_drops(SLICE).expect("bounded list drain");
         max_pause = max_pause.max(t.elapsed());
         assert!(drained > 0 && drained <= SLICE);
-        let frees = flat.stats().frees;
-        assert!(frees - freed <= SHARE, "a slice freed {}", frees - freed);
-        freed = frees;
+        let total = flat.stats().frees;
+        assert!(total - freed <= SHARE, "a slice freed {}", total - freed);
+        freed = total;
     }
     assert_within_frame_budget("FlatHeap 1M list", max_pause);
     let stats = flat.finish().expect("zero leaks on FlatHeap 1M list");
