@@ -26,7 +26,7 @@ pub(super) fn cores() -> usize {
 
 /// A built-in module checked in full against the interfaces before it.
 pub struct Checked<R> {
-    /// What `each` made of the module and its typing.
+    /// What `each` made of the module, its typing and `diagnostics`.
     pub value: R,
     /// The interface this check found.
     pub interface: Interface,
@@ -40,7 +40,7 @@ pub fn check_after<R: Send>(
     interfaces: &'static [Interface],
     stages_by_class: bool,
     skip_ir_types: bool,
-    each: &(dyn Fn(&Module, &Typing) -> R + Sync),
+    each: &(dyn Fn(&Module, &Typing, &[Diagnostic]) -> R + Sync),
 ) -> Vec<Checked<R>> {
     let modules = builtin_sources();
     assert_eq!(
@@ -69,7 +69,7 @@ pub fn check_after<R: Send>(
                     NativeOverrideEnv::builtins(),
                     &mut |module, typing, mut diagnostics| {
                         diagnostics.retain(|d| !ALLOWED.contains(&d.code));
-                        made = Some((each(module, typing), diagnostics));
+                        made = Some((each(module, typing, &diagnostics), diagnostics));
                     },
                 );
                 known.add_borrowed(&interfaces[i]);

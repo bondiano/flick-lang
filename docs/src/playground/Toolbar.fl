@@ -28,6 +28,7 @@ import State exposing (
   has_tests,
   tr,
 )
+import WasmExport exposing (build_wasm)
 import Ui exposing (Ui, plugin ui)
 import Ui.Event
 
@@ -365,6 +366,11 @@ let gallery_utils model m fmt_disabled = ui {
     labeled_button (tr m.locale "Open in REPL" "Открыть в REPL") Icons.terminal false (fun () ->
       open_in_repl model
     )
+    labeled_button
+      tr m.locale "Build Wasm" "Собрать Wasm"
+      Icons.download
+      (m.wasm_build.status == "building" || m.loading || m.checking || errors m > 0)
+      (fun () -> build_wasm model)
     div { class_name = "fp-icon-group" }
       icon_button (tr m.locale "Share" "Поделиться") Icons.share false (fun () -> share model)
       icon_button (tr m.locale "Download .fl" "Скачать .fl") Icons.download false (fun () ->
@@ -397,6 +403,11 @@ let tour_utils model m fmt_disabled = ui {
     labeled_button (tr m.locale "Open in REPL" "Открыть в REPL") Icons.terminal false (fun () ->
       open_in_repl model
     )
+    labeled_button
+      tr m.locale "Build Wasm" "Собрать Wasm"
+      Icons.download
+      (m.wasm_build.status == "building" || m.loading || m.checking || errors m > 0)
+      (fun () -> build_wasm model)
     icon_button (tr m.locale "Share" "Поделиться") Icons.share false (fun () -> share model)
     more_menu_view model m false
 }

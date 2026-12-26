@@ -48,6 +48,7 @@ export const METRICS = {
   "console.go": { unit: "ms", better: "lower" },
   "console.rt": { unit: "ms", better: "lower" },
   "repl.first_eval": { unit: "ms", better: "lower" },
+  "repl.first_eval.seeded": { unit: "ms", better: "lower" },
   "repl.first_eval.cold": { unit: "ms", better: "lower" },
   "bench.vm.ns_per_instr": { unit: "ns", better: "lower" },
   "bench.vm.interp.ratio": { unit: "x", better: "lower" },
@@ -99,6 +100,7 @@ export const SUITES = {
     "lsp.rss.peak",
     "lsp.soak.rss.growth",
     "repl.first_eval",
+    "repl.first_eval.seeded",
     "repl.first_eval.cold",
   ],
   vm: [

@@ -152,7 +152,7 @@ fn emit_backend(
         None => options::ResolvedOptions::default(),
     };
     let stages_by_class = options::stages_by_class(descriptor.as_ref(), &resolved);
-    builtin_cache::prepare_in(stages_by_class)
+    builtin_cache::prepare_to_lower(stages_by_class)
         .map_err(|d| render_diagnostics(session.sources(), &[d], color))?;
     let mut override_cfg = target_override(
         &backend,

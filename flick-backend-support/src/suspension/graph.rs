@@ -84,13 +84,17 @@ pub(crate) fn propagate_handler_envs(
 ) -> BTreeMap<CodeId, HandlerEnv> {
     let mut envs: BTreeMap<CodeId, HandlerEnv> = BTreeMap::new();
     let mut worklist: VecDeque<CodeId> = VecDeque::new();
+    let mut in_worklist: BTreeSet<CodeId> = BTreeSet::new();
 
     for root in collect_root_codes(program, closures_by_fn) {
         envs.insert(root, HandlerEnv::empty_root());
-        worklist.push_back(root);
+        if in_worklist.insert(root) {
+            worklist.push_back(root);
+        }
     }
 
     while let Some(code) = worklist.pop_front() {
+        in_worklist.remove(&code);
         let Some(cur_env) = envs.get(&code).cloned() else {
             continue;
         };
@@ -116,6 +120,7 @@ pub(crate) fn propagate_handler_envs(
                 config,
                 &mut envs,
                 &mut worklist,
+                &mut in_worklist,
             );
         }
     }
@@ -135,6 +140,7 @@ fn propagate_site_env(
     config: &SuspensionConfig,
     envs: &mut BTreeMap<CodeId, HandlerEnv>,
     worklist: &mut VecDeque<CodeId>,
+    in_worklist: &mut BTreeSet<CodeId>,
 ) {
     match value {
         Operation::Handle {
@@ -155,7 +161,7 @@ fn propagate_site_env(
                     cur_env,
                     config,
                 );
-                join_env(envs, worklist, body_code, &child_env);
+                join_env(envs, worklist, in_worklist, body_code, &child_env);
             }
         }
         Operation::Call { code: callee, .. }
@@ -167,12 +173,12 @@ fn propagate_site_env(
             if site.inside_cleanup || fn_has_cleanup {
                 child_env.crossed_cleanup = true;
             }
-            join_env(envs, worklist, *callee, &child_env);
+            join_env(envs, worklist, in_worklist, *callee, &child_env);
         }
         Operation::Within { code: callee, .. } => {
             let mut child_env = cur_env.clone();
             child_env.crossed_cleanup = true;
-            join_env(envs, worklist, *callee, &child_env);
+            join_env(envs, worklist, in_worklist, *callee, &child_env);
         }
         Operation::Apply { function, .. } => {
             if let Some(&(callee, ref caps)) = closures.get(function)
@@ -182,7 +188,7 @@ fn propagate_site_env(
                 if site.inside_cleanup || fn_has_cleanup {
                     child_env.crossed_cleanup = true;
                 }
-                join_env(envs, worklist, callee, &child_env);
+                join_env(envs, worklist, in_worklist, callee, &child_env);
             }
         }
         _ => {}
@@ -246,16 +252,19 @@ fn build_handle_child_env(
 fn join_env(
     envs: &mut BTreeMap<CodeId, HandlerEnv>,
     worklist: &mut VecDeque<CodeId>,
+    in_worklist: &mut BTreeSet<CodeId>,
     target: CodeId,
     incoming: &HandlerEnv,
 ) {
     if let Some(existing) = envs.get_mut(&target) {
-        if existing.join(incoming) {
+        if existing.join(incoming) && in_worklist.insert(target) {
             worklist.push_back(target);
         }
     } else {
         envs.insert(target, incoming.clone());
-        worklist.push_back(target);
+        if in_worklist.insert(target) {
+            worklist.push_back(target);
+        }
     }
 }
 
@@ -397,38 +406,50 @@ pub(crate) fn iterate_summaries_fixed_point(
     perform_wrappers: &BTreeMap<CodeId, PerformWrapper>,
     summaries: &mut BTreeMap<CodeId, FunctionSummary>,
 ) {
-    loop {
-        let mut changed = false;
-        let snapshot = summaries.clone();
-        for (&code, func) in &program.functions {
-            let closures = &closures_by_fn[&code];
-            let mut may_suspend = summaries[&code].may_suspend;
-            let mut unhandled = summaries[&code].unhandled_effects.clone();
-            let mut has_unknown = summaries[&code].has_unknown_call;
-
-            propagate_block_summary(
-                &func.body,
-                closures,
-                perform_wrappers,
-                &snapshot,
-                &mut may_suspend,
-                &mut unhandled,
-                &mut has_unknown,
-            );
-
-            let entry = summaries.get_mut(&code).expect("summary exists");
-            if may_suspend != entry.may_suspend
-                || has_unknown != entry.has_unknown_call
-                || unhandled != entry.unhandled_effects
-            {
-                entry.may_suspend = may_suspend;
-                entry.has_unknown_call = has_unknown;
-                entry.unhandled_effects = unhandled;
-                changed = true;
-            }
+    let mut callers_of: BTreeMap<CodeId, Vec<CodeId>> = BTreeMap::new();
+    for (&caller, summary) in summaries.iter() {
+        for &callee in &summary.direct_callees {
+            callers_of.entry(callee).or_default().push(caller);
         }
-        if !changed {
-            break;
+    }
+    let mut worklist: VecDeque<CodeId> = program.functions.keys().copied().collect();
+    let mut in_worklist: BTreeSet<CodeId> = program.functions.keys().copied().collect();
+
+    while let Some(code) = worklist.pop_front() {
+        in_worklist.remove(&code);
+        let Some(func) = program.functions.get(&code) else {
+            continue;
+        };
+        let closures = &closures_by_fn[&code];
+        let mut may_suspend = summaries[&code].may_suspend;
+        let mut unhandled = summaries[&code].unhandled_effects.clone();
+        let mut has_unknown = summaries[&code].has_unknown_call;
+
+        propagate_block_summary(
+            &func.body,
+            closures,
+            perform_wrappers,
+            summaries,
+            &mut may_suspend,
+            &mut unhandled,
+            &mut has_unknown,
+        );
+
+        let entry = summaries.get_mut(&code).expect("summary exists");
+        if may_suspend != entry.may_suspend
+            || has_unknown != entry.has_unknown_call
+            || unhandled != entry.unhandled_effects
+        {
+            entry.may_suspend = may_suspend;
+            entry.has_unknown_call = has_unknown;
+            entry.unhandled_effects = unhandled;
+            if let Some(callers) = callers_of.get(&code) {
+                for &caller in callers {
+                    if in_worklist.insert(caller) {
+                        worklist.push_back(caller);
+                    }
+                }
+            }
         }
     }
 }

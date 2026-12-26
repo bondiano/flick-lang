@@ -12,6 +12,8 @@ use serde_json::Value;
 
 /// The checked-in pin of the official `flick/js` component.
 const JS_BACKEND_PIN_JSON: &str = include_str!("../../../backends/js/package/backend.json");
+/// The checked-in pin of the official `flick/native` component.
+const NATIVE_BACKEND_PIN_JSON: &str = include_str!("../../../backends/native/package/backend.json");
 
 #[derive(Deserialize)]
 struct PinFile {
@@ -25,9 +27,8 @@ struct PinIdentity {
     version: String,
 }
 
-pub(crate) fn js_backend_pin() -> BackendPin {
-    let parsed: PinFile =
-        serde_json::from_str(JS_BACKEND_PIN_JSON).expect("checked-in js backend.json is valid");
+fn parse_pin(raw: &str) -> BackendPin {
+    let parsed: PinFile = serde_json::from_str(raw).expect("checked-in backend.json is valid");
     BackendPin {
         identity: BackendId {
             id: parsed.identity.id,
@@ -35,6 +36,14 @@ pub(crate) fn js_backend_pin() -> BackendPin {
         },
         sha256: parsed.sha256,
     }
+}
+
+pub(crate) fn js_backend_pin() -> BackendPin {
+    parse_pin(JS_BACKEND_PIN_JSON)
+}
+
+pub(crate) fn native_backend_pin() -> BackendPin {
+    parse_pin(NATIVE_BACKEND_PIN_JSON)
 }
 
 /// JSON payload returned by `Session::prepare_emit`.

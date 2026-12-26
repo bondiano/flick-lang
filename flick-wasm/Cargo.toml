@@ -31,3 +31,7 @@ flick-backend-js = { path = "../backends/js", features = ["component"] }
 
 [dev-dependencies]
 flick-plugin-ui = { path = "../plugins/ui" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+flick-backend-native = { path = "../backends/native" }
+wasmtime.workspace = true
