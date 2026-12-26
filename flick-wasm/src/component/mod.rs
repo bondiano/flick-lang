@@ -9,8 +9,10 @@
 //! -> `finish_emit` contract.
 
 mod finish;
+mod finish_wasm;
 mod reply;
 mod support;
+mod wasm_export;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -35,12 +37,14 @@ use flick_ir::STORAGE_CAPABILITY_VERSION;
 
 use crate::{DISPLAYED, path};
 pub(crate) use finish::finish;
+pub(crate) use finish_wasm::finish_wasm_export_json;
 pub(crate) use reply::{ComponentReply, PrepareReply, js_backend_pin};
 pub(crate) use support::base64_encode;
 use support::{
     build_program, collect_foreign_and_dts, collect_inline_foreign, collect_own_host_exports,
     declare_input,
 };
+pub(crate) use wasm_export::prepare_wasm_export_json;
 
 /// Prepared state kept across `prepare_emit` -> component invocation -> `finish_emit`.
 pub(crate) struct PreparedEmit {
