@@ -144,10 +144,15 @@ impl Prepared {
         }
         if roots.is_empty() {
             for module in &compilation.modules {
-                for item in &module.ir.items {
-                    if let ItemKind::Value { name, .. } = &item.kind {
-                        roots.insert(MemoryName::new(&module.name, name));
+                for exp in &module.ir.exports.values {
+                    if module.ir.items.iter().any(
+                        |i| matches!(&i.kind, ItemKind::Value { name, .. } if name == &exp.name),
+                    ) {
+                        roots.insert(MemoryName::new(&module.name, &exp.name));
                     }
+                }
+                for host_exp in &module.ir.exports.host {
+                    roots.insert(MemoryName::new(&module.name, &host_exp.name));
                 }
             }
         }
