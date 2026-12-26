@@ -6,8 +6,10 @@ import path from "node:path";
 
 import { buildLibFvm, evalToCompletion } from "./regions_checks.mjs";
 
-const SOURCE = `module App.Grow exposing (grow)
+const SOURCE = `module App.Grow exposing (few, grow, many)
 
+import Std.Base exposing (into)
+import BigInt
 import Int64
 import List
 import String
@@ -44,6 +46,24 @@ let grow () =
   let made = numbers 8000 []
   let found = names (build 12 1) []
   show (digest (build 15 1) 7) ++ " " ++ show (List.length made) ++ " " ++ show (List.length found)
+
+// BigInt keeps this function interpreted, but not the turns of its loop
+looped : Int ->{} String
+let looped turns =
+  let digits = String.length (BigInt.to_string (into turns * 1000003n))
+  let mut sum = 0
+  let mut kept = []
+  for item <- List.range 1 turns do
+    if item % 1000 == 999 then break
+    sum = (sum * 31 + item * digits) % 1000003
+    if item % 3 == 0 then kept ++= [sum]
+  show sum ++ " " ++ show (List.length kept)
+
+few : Unit ->{} String
+let few () = looped 3
+
+many : Unit ->{} String
+let many () = looped 5000
 `;
 
 export function verifyRegionsOverGrowingHeap(runChecked, vmWasm, flickBin, workDir, env) {
@@ -55,11 +75,11 @@ export function verifyRegionsOverGrowingHeap(runChecked, vmWasm, flickBin, workD
     env,
     "release",
   );
-  const run = (native) => {
+  const run = (native, name) => {
     const session = new vmWasm.VmSession(JSON.stringify({ preset: "unrestricted", native }));
     session.load_image(image);
     const runs = [1, 2].map(() => ({
-      result: evalToCompletion(session, "App.Grow", "grow", true, 50_000_000),
+      result: evalToCompletion(session, "App.Grow", name, true, 50_000_000),
       live: session.heap_live_bytes(),
     }));
     const { lastCounters } = JSON.parse(session.region_stats());
@@ -68,12 +88,19 @@ export function verifyRegionsOverGrowingHeap(runChecked, vmWasm, flickBin, workD
     assert.deepEqual(runs[1], runs[0], "a run must leave no objects behind");
     return { result: runs[0].result, lastCounters };
   };
-  const engine = run(false);
-  const native = run(true);
+  const engine = run(false, "grow");
+  const native = run(true, "grow");
   assert.equal(native.result, engine.result, "a growing heap must not change results");
   assert.ok(native.lastCounters.regionCalls >= 1, JSON.stringify(native.lastCounters));
   assert.equal(native.lastCounters.regionBailouts, 0, JSON.stringify(native.lastCounters));
   console.log(
     `vm-wasm native regions over a growing heap: result=${native.result}, regionCalls=${native.lastCounters.regionCalls}`,
   );
+  const [few, many] = ["few", "many"].map((name) => {
+    const looped = run(true, name);
+    assert.equal(looped.result, run(false, name).result, "a native loop must not change results");
+    return looped.lastCounters.regionCalls;
+  });
+  assert.equal(few, 0, "a short loop is not worth compiling the module");
+  assert.ok(many >= 1, "a long loop of an interpreted function must become native");
 }
