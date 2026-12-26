@@ -289,7 +289,7 @@ pub(super) fn prepare_inner(
 ) -> Result<Prepared, PrepareError> {
     memory::validate_program(program).map_err(PrepareError::Invalid)?;
     let effective_program = if opts.shared_tail_resume {
-        optimize_shared_suspension(program)
+        optimize_shared_suspension(program, entry, root)
     } else {
         Cow::Borrowed(program)
     };

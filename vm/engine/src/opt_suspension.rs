@@ -7,55 +7,165 @@
 //! stay completely unaffected).
 
 use std::borrow::Cow;
+#[cfg(not(target_arch = "wasm32"))]
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[cfg(not(target_arch = "wasm32"))]
 use flick_backend_support::suspension::{TailResumeConfig, optimize_typed_memory};
-use flick_core::ir::memory::Program;
 #[cfg(not(target_arch = "wasm32"))]
 use flick_core::ir::memory::{
-    self, Block, Exit, Instruction, Operation, TargetMemoryProfile, TypedMemoryProgram,
+    self, Block, CodeId, DebugInfo, Exit, Instruction, Operation, TargetMemoryProfile,
+    TypedMemoryProgram,
 };
+use flick_core::ir::memory::{Name, Program};
 
 #[cfg(not(target_arch = "wasm32"))]
-fn block_has_handle(block: &Block) -> bool {
+fn collect_block_refs<'a>(
+    block: &'a Block,
+    codes: &mut Vec<CodeId>,
+    globals: &mut Vec<&'a Name>,
+    has_handle: &mut bool,
+) {
     for instr in &block.instructions {
-        if let Instruction::Let { value, .. } = instr
-            && matches!(value, Operation::Handle { .. })
-        {
-            return true;
+        let Instruction::Let { value, .. } = instr else {
+            continue;
+        };
+        match value {
+            Operation::Handle { .. } => *has_handle = true,
+            Operation::Closure { code, .. }
+            | Operation::Task { code, .. }
+            | Operation::Call { code, .. }
+            | Operation::Within { code, .. }
+            | Operation::WithOwnerEvidence { code, .. }
+            | Operation::Loop { code, .. }
+            | Operation::FunctionBoundary { code, .. }
+            | Operation::GenerateStrict { code, .. }
+            | Operation::GenerateLazy { code, .. } => codes.push(*code),
+            Operation::Global(name) => globals.push(name),
+            _ => {}
         }
     }
-    match &block.exit {
-        Exit::Return(_) => false,
-        Exit::Branch { then_, else_, .. } => block_has_handle(then_) || block_has_handle(else_),
+    if let Exit::Branch { then_, else_, .. } = &block.exit {
+        collect_block_refs(then_, codes, globals, has_handle);
+        collect_block_refs(else_, codes, globals, has_handle);
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn program_has_handle(program: &Program) -> bool {
-    program
-        .functions
-        .values()
-        .any(|func| block_has_handle(&func.body))
+fn reachable_slice(
+    program: &Program,
+    entry: &Name,
+    root: Option<&Name>,
+) -> Option<(BTreeSet<CodeId>, BTreeSet<Name>)> {
+    let initializers: BTreeMap<&Name, CodeId> = program
+        .globals
+        .iter()
+        .map(|g| (&g.name, g.initializer))
+        .collect();
+    let mut visited_codes = BTreeSet::new();
+    let mut visited_globals = BTreeSet::new();
+    let mut queue = VecDeque::new();
+    for seed in [Some(entry), root].into_iter().flatten() {
+        if let Some(&init) = initializers.get(seed) {
+            visited_globals.insert(seed.clone());
+            if visited_codes.insert(init) {
+                queue.push_back(init);
+            }
+        }
+    }
+    let mut has_handle = false;
+    let mut next_codes = Vec::new();
+    let mut next_globals = Vec::new();
+    while let Some(code) = queue.pop_front() {
+        let Some(func) = program.functions.get(&code) else {
+            continue;
+        };
+        next_codes.clear();
+        next_globals.clear();
+        collect_block_refs(
+            &func.body,
+            &mut next_codes,
+            &mut next_globals,
+            &mut has_handle,
+        );
+        for callee in next_codes.drain(..) {
+            if visited_codes.insert(callee) {
+                queue.push_back(callee);
+            }
+        }
+        for name in next_globals.drain(..) {
+            if visited_globals.insert(name.clone())
+                && let Some(&init) = initializers.get(name)
+                && visited_codes.insert(init)
+            {
+                queue.push_back(init);
+            }
+        }
+    }
+    has_handle.then_some((visited_codes, visited_globals))
 }
 
-/// Runs the shared `#2529`/`#2530` pass over `program` when it contains at least
-/// one `Operation::Handle`, returning a validated rewritten [`Program`] if any
+/// Runs the shared `#2529`/`#2530` pass over only the functions reachable from
+/// `entry` (and optional `root`) when that subgraph contains at least one
+/// `Operation::Handle`, returning a validated rewritten [`Program`] if any
 /// closed pure scalar tail-resume `Perform` sites were eliminated.
 ///
 /// On `wasm32` (`flick-vm-wasm`), omits `flick-backend-support` to stay within
 /// the browser VM bundle budget; `opt_scalar_pass` continues to optimize scalar
 /// handlers there.
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn optimize_shared_suspension(program: &Program) -> Cow<'_, Program> {
-    if !program_has_handle(program) {
+pub(super) fn optimize_shared_suspension<'a>(
+    program: &'a Program,
+    entry: &Name,
+    root: Option<&Name>,
+) -> Cow<'a, Program> {
+    let Some((codes, globals)) = reachable_slice(program, entry, root) else {
         return Cow::Borrowed(program);
-    }
-    let mut typed = TypedMemoryProgram::new(program.clone(), TargetMemoryProfile::target_64());
+    };
+    let slice = Program {
+        functions: codes
+            .iter()
+            .filter_map(|c| program.functions.get(c).map(|f| (*c, f.clone())))
+            .collect(),
+        globals: program
+            .globals
+            .iter()
+            .filter(|g| globals.contains(&g.name))
+            .cloned()
+            .collect(),
+        op_spans: program
+            .op_spans
+            .iter()
+            .filter(|((c, _), _)| codes.contains(c))
+            .map(|(k, v)| (*k, *v))
+            .collect(),
+        op_evidence: program
+            .op_evidence
+            .iter()
+            .filter(|((c, _), _)| codes.contains(c))
+            .map(|(k, v)| (*k, v.clone()))
+            .collect(),
+        op_ownership: program
+            .op_ownership
+            .iter()
+            .filter(|((c, _), _)| codes.contains(c))
+            .map(|(k, v)| (*k, v.clone()))
+            .collect(),
+        c_structs: program.c_structs.clone(),
+        no_alloc: program
+            .no_alloc
+            .iter()
+            .filter(|n| codes.contains(&n.code))
+            .cloned()
+            .collect(),
+        debug: DebugInfo::default(),
+    };
+    let mut typed = TypedMemoryProgram::new(slice, TargetMemoryProfile::target_64());
     let (_report, metrics) = optimize_typed_memory(&mut typed, &TailResumeConfig::default());
     if metrics.rewritten_performs == 0 {
         return Cow::Borrowed(program);
     }
+    typed.program.debug = program.debug.clone();
     if memory::validate_program(&typed.program).is_ok() {
         Cow::Owned(typed.program)
     } else {
@@ -64,7 +174,11 @@ pub(super) fn optimize_shared_suspension(program: &Program) -> Cow<'_, Program> 
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(super) fn optimize_shared_suspension(program: &Program) -> Cow<'_, Program> {
+pub(super) fn optimize_shared_suspension<'a>(
+    program: &'a Program,
+    _entry: &Name,
+    _root: Option<&Name>,
+) -> Cow<'a, Program> {
     Cow::Borrowed(program)
 }
 
