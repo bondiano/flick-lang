@@ -57,15 +57,24 @@ fn region_copies_count_heap_objects_in_both_directions() {
     if !native::is_native_regions_enabled() {
         return;
     }
-    for (function, arg, copies) in [
-        ("scalars", (|_| Value::Int(3)) as fn(&mut Heap) -> Value, 0),
-        // records are read and made in the heap
-        ("reads", record, 0),
-        ("swaps", record, 0),
-        // text is made in an arena
-        ("labels", record, 3),
+    let over_heap = RegionBailoutHook::None;
+    let with_arena = RegionBailoutHook::OnlyArena;
+    for (function, arg, hook, copies) in [
+        (
+            "scalars",
+            (|_| Value::Int(3)) as fn(&mut Heap) -> Value,
+            over_heap,
+            0,
+        ),
+        // records and text are read and made in the heap
+        ("reads", record, over_heap, 0),
+        ("swaps", record, over_heap, 0),
+        ("labels", record, over_heap, 0),
+        ("reads", record, with_arena, 1),
+        ("swaps", record, with_arena, 2),
+        ("labels", record, with_arena, 3),
     ] {
-        let counters = counters(function, arg, RegionBailoutHook::None);
+        let counters = counters(function, arg, hook);
         assert_eq!(
             (counters.region_calls, counters.region_bailouts),
             (1, 0),

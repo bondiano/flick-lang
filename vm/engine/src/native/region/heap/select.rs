@@ -8,8 +8,10 @@ use flick_core::numeric::{Arith, Num};
 
 use super::super::layout::TAG_MASK;
 use super::super::select::RegionPlan;
+use super::cells::split;
 use super::dictionaries::getters;
 use super::linear::is_linear;
+use super::loops::leaving;
 use super::make::{is_nominal, makes_object};
 use super::patterns;
 use crate::opcode::{Immediate, Instr, Prepared as EnginePrepared, ValueSource};
@@ -19,8 +21,13 @@ pub(super) struct HeapPlan {
     pub(super) regions: RegionPlan,
     /// The entries whose calls can make objects.
     pub(super) makers: BTreeSet<usize>,
+    /// The entries that neither read nor make objects. They gain only when they
+    /// pass on one, which the arena would copy.
+    pub(super) movers: BTreeSet<usize>,
     /// The functions that can meet new objects: those a maker can run.
     pub(super) counting: BTreeSet<usize>,
+    /// The functions that can leave a loop they do not run.
+    pub(super) leaving: BTreeSet<usize>,
     /// The fields of dictionaries that can have a getter.
     pub(super) getters: BTreeSet<usize>,
 }
@@ -32,8 +39,9 @@ pub(super) fn plan(bytecode: &EnginePrepared) -> HeapPlan {
     let getters = getters(bytecode);
     let mut needed = BTreeSet::new();
     let mut makers = BTreeSet::new();
+    let mut movers = BTreeSet::new();
     let mut counting = BTreeSet::new();
-    plan.entries.retain(|entry| {
+    for entry in &plan.entries {
         let reached = reachable(bytecode, &plan.pure_funcs, &getters, entry.code);
         let any = |test: &dyn Fn(&Instr) -> bool| {
             (reached.iter()).any(|&code| bytecode.functions[code].instructions.iter().any(test))
@@ -43,37 +51,48 @@ pub(super) fn plan(bytecode: &EnginePrepared) -> HeapPlan {
             makers.insert(entry.code);
             counting.extend(reached.iter().copied());
         }
-        let gains = allocates || any(&reads_objects);
-        if gains {
-            needed.extend(reached);
+        if !allocates && !any(&reads_objects) {
+            movers.insert(entry.code);
         }
-        gains
-    });
-    plan.entry_by_code = (plan.entries.iter().enumerate())
-        .map(|(idx, entry)| (entry.code, idx))
-        .collect();
+        needed.extend(reached);
+    }
+    if movers.len() == plan.entries.len() {
+        plan.entries.clear();
+    }
     plan.pure_funcs = needed;
+    let leaving = leaving(bytecode, &plan.pure_funcs);
     HeapPlan {
         regions: plan,
+        leaving,
         makers,
+        movers,
         counting,
         getters,
     }
 }
 
 fn makes(bytecode: &EnginePrepared, instr: &Instr) -> bool {
+    if let Some(split) = split(instr, 0) {
+        return makes(bytecode, &split.instr);
+    }
     makes_object(bytecode, instr)
         || matches!(
             instr,
-            Instr::Primitive {
-                kind: Intrinsic::List(ListIntrinsic::Get),
-                ..
-            }
+            Instr::VarMake { .. }
+                | Instr::SeqOpen { .. }
+                | Instr::SeqNext { .. }
+                | Instr::Primitive {
+                    kind: Intrinsic::List(ListIntrinsic::Get),
+                    ..
+                }
         )
 }
 
 /// Whether there is code over the heap for `instr`.
 fn admits(bytecode: &EnginePrepared, instr: &Instr) -> bool {
+    if let Some(split) = split(instr, 0) {
+        return admits(bytecode, &split.instr);
+    }
     match instr {
         Instr::Dup { .. }
         | Instr::Move { .. }
@@ -93,6 +112,16 @@ fn admits(bytecode: &EnginePrepared, instr: &Instr) -> bool {
         | Instr::Global { .. }
         | Instr::Method { .. }
         | Instr::LoadPool { .. }
+        | Instr::Loop { .. }
+        | Instr::LoopExit { .. }
+        | Instr::VarMake { .. }
+        | Instr::VarGet { .. }
+        | Instr::VarSet { .. }
+        | Instr::ReadCell { .. }
+        | Instr::WriteCell { .. }
+        | Instr::SeqOpen { .. }
+        | Instr::SeqNext { .. }
+        | Instr::SeqNextBranch { .. }
         | Instr::DropReuse { .. }
         | Instr::Project { .. }
         | Instr::ProjectOwned { .. }
@@ -193,7 +222,8 @@ fn reads_objects(instr: &Instr) -> bool {
         | Instr::Primitive { .. }
         | Instr::Method { .. }
         | Instr::Apply { .. }
-        | Instr::TailApply { .. } => true,
+        | Instr::TailApply { .. }
+        | Instr::ListCb { .. } => true,
         Instr::MatchFlag { pattern, .. } | Instr::MatchBranch { pattern, .. } => {
             patterns::reads_objects(pattern)
         }
@@ -215,12 +245,14 @@ fn reachable(
         let mut found = Vec::new();
         for instr in &bytecode.functions[code].instructions {
             let applies = match instr {
-                Instr::Apply { .. } | Instr::TailApply { .. } => true,
+                Instr::Apply { .. } | Instr::TailApply { .. } | Instr::ListCb { .. } => true,
                 Instr::Method { field, .. } => getters.contains(field),
                 _ => false,
             };
             match instr {
-                Instr::Call { code, .. } | Instr::TailCall { code, .. } => found.push(*code),
+                Instr::Call { code, .. }
+                | Instr::TailCall { code, .. }
+                | Instr::Loop { code, .. } => found.push(*code),
                 Instr::Global { global, .. } => found.push(bytecode.globals[*global]),
                 _ if applies && !any_closure => {
                     any_closure = true;

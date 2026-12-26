@@ -25,6 +25,8 @@ pub(super) mod op {
     /// Compares the text with the literal with this number: 1 or 0.
     pub(in super::super) const IS_LITERAL: i32 = 6;
     pub(in super::super) const FREE: i32 = 7;
+    /// Makes the text of a number, which keeps the sign of zero.
+    pub(in super::super) const NUMBER: i32 = 8;
 }
 
 /// Runs the import `text`.
@@ -41,6 +43,9 @@ pub(super) fn run(heap: &mut FlatHeap, literals: &[String], op: i32, a: i64, b: 
         op::EXTEND => made(heap.extend_text(first, second)),
         op::SHOW => {
             shown(FlatVal::from_raw(a.cast_unsigned())).and_then(|text| made(heap.new_text(text)))
+        }
+        op::NUMBER => {
+            number(FlatVal::from_raw(a.cast_unsigned())).and_then(|text| made(heap.new_text(text)))
         }
         op::LENGTH => (heap.text(first)).map(|text| {
             let units = if text.is_ascii() {
@@ -81,6 +86,14 @@ fn order(heap: &FlatHeap, first: u32, second: u32) -> Option<Ordering> {
     } else {
         a.encode_utf16().cmp(b.encode_utf16())
     })
+}
+
+fn number(value: FlatVal) -> Option<String> {
+    match value.as_unboxed_float() {
+        Some(zero) if zero == 0.0 && zero.is_sign_negative() => Some("-0".into()),
+        Some(value) => Some(js_number(value)),
+        None => value.as_int().map(|value| value.to_string()),
+    }
 }
 
 fn shown(value: FlatVal) -> Option<String> {

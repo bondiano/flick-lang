@@ -19,11 +19,11 @@ use super::super::layout::{
 use super::dictionaries::emit_method;
 use super::patterns::emit_match;
 use super::strings::{emit_length, emit_ordering};
-use super::{GL_EVALUATED, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, make};
+use super::{GL_EVALUATED, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, cells, loops, make};
 use crate::opcode::Instr;
 
 /// The count of slots in a header, the high half of its first four bytes.
-const SLOTS: u64 = 2;
+pub(super) const SLOTS: u64 = 2;
 /// A tag, shape, code or offset, by the kind of the object.
 pub(super) const AUX: u64 = 8;
 /// The ordinary fields of a constructor or the execution of a closure.
@@ -32,10 +32,10 @@ pub(super) const FIRST_SLOT: u64 = 16;
 
 /// The bits of a header that tell its kind and whether the object is outside
 /// the words of the heap.
-const INLINE_KIND: i32 = 0xFF | (OBJ_FLAG_COLD_PAYLOAD as i32) << 8;
+pub(super) const INLINE_KIND: i32 = 0xFF | (OBJ_FLAG_COLD_PAYLOAD as i32) << 8;
 
 /// Emits `instr` if its code differs over the heap.
-pub(in super::super) fn emit_instr(em: &mut FnEmitter<'_, '_>, instr: &Instr) -> bool {
+pub(in super::super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr) -> bool {
     match instr {
         Instr::Dup { dst, src } => {
             let value = em.slot(*src);
@@ -129,7 +129,11 @@ pub(in super::super) fn emit_instr(em: &mut FnEmitter<'_, '_>, instr: &Instr) ->
             dictionary,
             field,
         } => emit_method(em, *dst, *dictionary, *field),
-        _ => return make::emit_instr(em, instr),
+        _ => {
+            return loops::emit_instr(em, pc, instr)
+                || cells::emit_instr(em, pc, instr)
+                || make::emit_instr(em, instr);
+        }
     }
     true
 }
@@ -177,7 +181,7 @@ fn emit_to_float(em: &mut FnEmitter<'_, '_>, dst: usize, value: usize) {
 }
 
 /// Goes to `then_pc` when the condition on the stack holds.
-fn emit_two_ways(em: &mut FnEmitter<'_, '_>, then_pc: usize, else_pc: usize) {
+pub(super) fn emit_two_ways(em: &mut FnEmitter<'_, '_>, then_pc: usize, else_pc: usize) {
     em.push_if(BlockType::Empty);
     emit_fuel_tick(&mut em.f);
     em.jump_to_pc(then_pc);

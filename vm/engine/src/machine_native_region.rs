@@ -393,7 +393,7 @@ impl Machine<'_, '_> {
     ) -> Option<RegionRunOutcome> {
         let t2 = self.native.as_mut()?;
         let regions = t2.regions.heap()?;
-        let entry = regions.entry(code)?;
+        let entry = regions.entry(code, args)?;
         // the hooks force the bailouts of an arena
         if t2.region_hook != RegionBailoutHook::None || t2.region_backoff.skips_heap(code) {
             return None;
