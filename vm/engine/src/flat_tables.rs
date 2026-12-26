@@ -247,7 +247,7 @@ impl FlatPreparedTables {
     }
 }
 
-fn compile_record_names(names: &[&str]) -> CompiledRecordSpec {
+pub(super) fn compile_record_names(names: &[&str]) -> CompiledRecordSpec {
     let mut duplicate = None;
     let mut raw_fields: Vec<FieldId> = Vec::with_capacity(names.len());
     let mut keyed: Vec<(&str, FieldId, usize)> = Vec::with_capacity(names.len());

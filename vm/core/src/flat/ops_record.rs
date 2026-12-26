@@ -96,6 +96,12 @@ impl FlatHeap {
         self.stats
     }
 
+    /// The words the heap takes up, those of free blocks included.
+    #[must_use]
+    pub fn size_in_words(&self) -> usize {
+        self.words.len()
+    }
+
     #[must_use]
     pub const fn flat_stats(&self) -> FlatStats {
         self.flat_stats

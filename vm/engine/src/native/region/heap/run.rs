@@ -1,18 +1,22 @@
 //! Compiles the regions over the heap and calls them.
 
-use std::fmt;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::{fmt, iter};
 
+use flick_vm_core::Error;
 use flick_vm_core::flat::{FieldId, FlatHeap, FlatVal, ShapeId};
+use flick_vm_core::record_shapes::RecordShapeConfig;
 use flick_vm_heap::native::{HeapInstance, use_heap_memory};
 use flick_wasmtime_host::{EngineSpec, OptLevel, build_engine_with};
-use wasmtime::{Engine, Global, Instance, InstancePre, Linker, Module, Store, TypedFunc, Val};
+use wasmtime::{
+    Caller, Engine, Global, Instance, InstancePre, Linker, Module, Store, TypedFunc, Val,
+};
 
 use super::super::facts::RegionFacts;
 use super::super::layout::{val_initializing, val_uninit};
-use super::super::select::RegionPlan;
-use super::{direct, module, select};
+use super::select::{HeapPlan, plan};
+use super::{direct, module};
 use crate::machine_state::GlobalState;
 use crate::native::entry_call::EntryCall;
 use crate::opcode::Prepared as EnginePrepared;
@@ -22,13 +26,13 @@ pub(crate) struct HeapRegions {
     /// Tells the instances of different modules apart.
     id: u64,
     instance: InstancePre<FlatHeap>,
-    plan: RegionPlan,
+    plan: HeapPlan,
 }
 
 impl fmt::Debug for HeapRegions {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("HeapRegions")
-            .field("entries", &self.plan.entries.len())
+            .field("entries", &self.plan.regions.entries.len())
             .finish_non_exhaustive()
     }
 }
@@ -56,14 +60,20 @@ struct Exports {
     bailout: Global,
     unwind_loop: Global,
     fuel: Global,
+    evaluated: Global,
+    /// The VM globals some region reads.
+    globals: Vec<(usize, Global)>,
     /// In the order of the plan.
     entries: Vec<Entry>,
 }
 
 struct Entry {
     call: EntryCall,
-    /// The VM globals the entry reads.
-    globals: Vec<(usize, Global)>,
+    /// Whether a call can make objects.
+    makes: bool,
+    /// The places in `Exports::globals` of those the entry reads. A closure it
+    /// applies can read more, which come here once one did.
+    globals: Vec<usize>,
 }
 
 /// The engine whose memories are heaps. An engine has one way to make memories,
@@ -92,14 +102,16 @@ impl HeapRegions {
     pub(crate) fn compile(bytecode: &EnginePrepared) -> Result<Option<Self>, String> {
         static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         let bytecode = &*direct::take_direct_calls(bytecode);
-        let plan = select::plan(bytecode);
-        if plan.entries.is_empty() {
+        let plan = plan(bytecode);
+        if plan.regions.entries.is_empty() {
             return Ok(None);
         }
-        let facts = RegionFacts::analyze(bytecode, &plan);
+        let facts = RegionFacts::analyze(bytecode, &plan.regions);
         let wasm = module::encode(bytecode, &plan, &facts)?;
         let engine = heap_engine()?;
         let module = Module::new(engine, wasm).map_err(|err| err.to_string())?;
+        // otherwise the first run does this, and takes memory for it
+        (module.initialize_copy_on_write_image()).map_err(|err| err.to_string())?;
         let instance = linker(engine, bytecode)
             .and_then(|linker| linker.instantiate_pre(&module))
             .map_err(|err| err.to_string())?;
@@ -112,10 +124,10 @@ impl HeapRegions {
 
     /// The place of the entry of `code`, for `run`.
     pub(crate) fn entry(&self, code: usize) -> Option<usize> {
-        self.plan.entry_by_code.get(&code).copied()
+        self.plan.regions.entry_by_code.get(&code).copied()
     }
 
-    /// Runs `entry` on `args`, which stay with the caller, as does the heap.
+    /// Runs `entry` on `args`, which stay with the caller.
     #[expect(
         clippy::too_many_arguments,
         reason = "the machine state one region call reads"
@@ -125,54 +137,21 @@ impl HeapRegions {
         entry: usize,
         heap: &mut FlatHeap,
         execution: usize,
-        globals: &[GlobalState],
+        globals: &mut [GlobalState],
         args: &[FlatVal],
         fuel: i64,
         stack_budget: i32,
     ) -> HeapRun {
-        let Ok(execution) = i32::try_from(execution) else {
+        // that of a closure takes 16 bits
+        let Ok(execution) = u16::try_from(execution) else {
             return HeapRun::Unavailable;
         };
         let Some(mut loaded) = self.loaded(heap) else {
             return HeapRun::Unavailable;
         };
-        let exports = &loaded.exports;
-        let Entry {
-            call,
-            globals: read,
-        } = &exports.entries[entry];
-        let run = loaded.instance.with(heap, |store, _| {
-            exports
-                .reset
-                .call(&mut *store, (execution, 0, fuel, 0, stack_budget))
-                .ok()?;
-            for (id, global) in read {
-                let value = match globals.get(*id) {
-                    Some(GlobalState::Initializing) => val_initializing(),
-                    Some(GlobalState::Ready(value)) => value.raw(),
-                    _ => val_uninit(),
-                };
-                global
-                    .set(&mut *store, Val::I64(value.cast_signed()))
-                    .ok()?;
-            }
-            let result = call.call(&mut *store, args.len(), |at| args[at].raw())?;
-            let gave_up = exports.bailout.get(&mut *store).i32() != Some(0)
-                || exports.unwind_loop.get(&mut *store).i32() != Some(-1);
-            let fuel = exports.fuel.get(&mut *store).i64()?;
-            Some((result, gave_up, fuel))
-        });
+        let run = loaded.run(entry, heap, execution, globals, args, fuel, stack_budget);
         heap.put_native_instance(loaded);
-        match run {
-            Some(Some((_, true, fuel))) => HeapRun::Bailout(fuel),
-            // the region borrowed its arguments, and the result can be in them
-            Some(Some((result, false, fuel))) => match heap.dup(FlatVal::from_raw(result)) {
-                Ok(result) => HeapRun::Completed(result, fuel),
-                Err(_) => HeapRun::Trap,
-            },
-            Some(None) => HeapRun::Trap,
-            None => HeapRun::Unavailable,
-        }
+        run
     }
 
     /// The instance over `heap`, made on the first call.
@@ -200,17 +179,22 @@ impl HeapRegions {
         let reset = instance.get_typed_func(&mut *store, "__reset_state").ok()?;
         let mut global = |name: &str| instance.get_global(&mut *store, name);
         let (bailout, unwind_loop) = (global("__bailout_code")?, global("__unwind_loop")?);
-        let fuel = global("__fuel")?;
-        let entries = (self.plan.entries.iter())
+        let (fuel, evaluated) = (global("__fuel")?, global("__evaluated")?);
+        let globals: Vec<_> = (self.plan.regions.referenced_globals.iter())
+            .map(|&id| Some((id, global(&format!("__g_{id}"))?)))
+            .collect::<Option<_>>()?;
+        let entries = (self.plan.regions.entries.iter())
             .map(|entry| {
                 let globals = (entry.referenced_globals.iter())
-                    .map(|&id| {
-                        let global = instance.get_global(&mut *store, &format!("__g_{id}"))?;
-                        Some((id, global))
-                    })
+                    .map(|id| globals.iter().position(|(global, _)| global == id))
                     .collect::<Option<_>>()?;
                 let call = EntryCall::new(&mut *store, instance, entry.code, entry.param_count)?;
-                Some(Entry { call, globals })
+                let makes = self.plan.makers.contains(&entry.code);
+                Some(Entry {
+                    call,
+                    makes,
+                    globals,
+                })
             })
             .collect::<Option<_>>()?;
         Some(Exports {
@@ -218,6 +202,8 @@ impl HeapRegions {
             bailout,
             unwind_loop,
             fuel,
+            evaluated,
+            globals,
             entries,
         })
     }
@@ -232,6 +218,20 @@ fn linker(engine: &Engine, bytecode: &EnginePrepared) -> wasmtime::Result<Linker
             .and_then(|slot| i32::try_from(slot).ok())
             .unwrap_or(-1)
     })?;
+    linker.func_wrap(
+        "flick_vm",
+        "grow",
+        |mut caller: Caller<'_, FlatHeap>, cap: i32| -> i32 {
+            i32::from(caller.data_mut().grow_new_objects(cap.cast_unsigned()))
+        },
+    )?;
+    linker.func_wrap(
+        "flick_vm",
+        "log_full",
+        |mut caller: Caller<'_, FlatHeap>, _: i32| -> i32 {
+            caller.data_mut().take_log().cast_signed()
+        },
+    )?;
     let codes = bytecode.code_indices.clone();
     linker.func_wrap("flick_vm", "closure_code", move |code: i32| -> i32 {
         (codes.get(&code.cast_unsigned()))
@@ -239,4 +239,131 @@ fn linker(engine: &Engine, bytecode: &EnginePrepared) -> wasmtime::Result<Linker
             .unwrap_or(module::NO_CODE.cast_signed())
     })?;
     Ok(linker)
+}
+
+impl Loaded {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the machine state one region call reads"
+    )]
+    fn run(
+        &mut self,
+        entry: usize,
+        heap: &mut FlatHeap,
+        execution: u16,
+        globals: &mut [GlobalState],
+        args: &[FlatVal],
+        fuel: i64,
+        stack_budget: i32,
+    ) -> HeapRun {
+        let exports = &mut self.exports;
+        let Entry {
+            call,
+            makes,
+            globals: read,
+        } = &mut exports.entries[entry];
+        let mut evaluated = Vec::new();
+        let state = if *makes {
+            // the code keeps the fields of a record in the order of the source
+            if heap.record_shape_config() != RecordShapeConfig::Named {
+                return HeapRun::Unavailable;
+            }
+            let Some(state) = heap.begin_new_objects() else {
+                return HeapRun::Unavailable;
+            };
+            state.cast_signed()
+        } else {
+            0
+        };
+        let run = self.instance.with(heap, |store, _| {
+            exports
+                .reset
+                .call(
+                    &mut *store,
+                    (execution.into(), state, fuel, 0, stack_budget),
+                )
+                .ok()?;
+            for &at in &*read {
+                let (id, global) = &exports.globals[at];
+                let value = match globals.get(*id) {
+                    Some(GlobalState::Initializing) => val_initializing(),
+                    Some(GlobalState::Ready(value)) => value.raw(),
+                    _ => val_uninit(),
+                };
+                global
+                    .set(&mut *store, Val::I64(value.cast_signed()))
+                    .ok()?;
+            }
+            let result =
+                FlatVal::from_raw(call.call(&mut *store, args.len(), |at| args[at].raw())?);
+            let gave_up = exports.bailout.get(&mut *store).i32() != Some(0)
+                || exports.unwind_loop.get(&mut *store).i32() != Some(-1);
+            let fuel = exports.fuel.get(&mut *store).i64()?;
+            if exports.evaluated.get(&mut *store).i32() != Some(0) {
+                for (at, (id, global)) in exports.globals.iter().enumerate() {
+                    let value = global.get(&mut *store).i64()?.cast_unsigned();
+                    let known =
+                        matches!(&globals[*id], GlobalState::Ready(known) if known.raw() == value);
+                    if known || [val_uninit(), val_initializing()].contains(&value) {
+                        continue;
+                    }
+                    evaluated.push((*id, FlatVal::from_raw(value)));
+                    if !read.contains(&at) {
+                        read.push(at);
+                    }
+                }
+            }
+            Some((result, gave_up, fuel))
+        });
+        let Some(Some((result, false, fuel))) = run else {
+            if *makes {
+                heap.abandon_new_objects();
+            }
+            return match run {
+                Some(Some((_, _, fuel))) => HeapRun::Bailout(fuel),
+                Some(None) => HeapRun::Trap,
+                None => HeapRun::Unavailable,
+            };
+        };
+        // the region borrowed its arguments, and the result can be in them
+        adopt(heap, *makes, result, &evaluated, globals)
+            .map_or(HeapRun::Trap, |result| HeapRun::Completed(result, fuel))
+    }
+}
+
+/// Takes over what a call gave: its result, which the caller owns then, and the
+/// globals it `evaluated`. The call can make objects if `makes`.
+fn adopt(
+    heap: &mut FlatHeap,
+    makes: bool,
+    result: FlatVal,
+    evaluated: &[(usize, FlatVal)],
+    globals: &mut [GlobalState],
+) -> Result<FlatVal, Error> {
+    if evaluated.is_empty() {
+        let mut roots = [result];
+        adopt_roots(heap, makes, &mut roots)?;
+        return Ok(roots[0]);
+    }
+    let values = evaluated.iter().map(|&(_, value)| value);
+    let mut roots: Vec<_> = iter::once(result).chain(values).collect();
+    adopt_roots(heap, makes, &mut roots)?;
+    for (&(id, _), &value) in evaluated.iter().zip(&roots[1..]) {
+        if matches!(globals[id], GlobalState::Empty) {
+            globals[id] = GlobalState::Ready(value);
+        } else {
+            heap.drop_val(value)?;
+        }
+    }
+    Ok(roots[0])
+}
+
+fn adopt_roots(heap: &mut FlatHeap, makes: bool, roots: &mut [FlatVal]) -> Result<(), Error> {
+    if makes {
+        return heap.adopt_new_objects(roots);
+    }
+    for root in roots {
+        *root = heap.dup(*root)?;
+    }
+    Ok(())
 }

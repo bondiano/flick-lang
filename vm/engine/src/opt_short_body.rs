@@ -362,7 +362,7 @@ fn verify_linear_cleanup(
 }
 
 #[allow(clippy::too_many_lines)]
-fn step_linear_op(instr: &Instr, max_slots: usize, live: &mut BTreeSet<usize>) -> bool {
+pub(super) fn step_linear_op(instr: &Instr, max_slots: usize, live: &mut BTreeSet<usize>) -> bool {
     let take = |s: usize, lv: &mut BTreeSet<usize>| s < max_slots && lv.remove(&s);
     let borrow = |s: usize, lv: &BTreeSet<usize>| s < max_slots && lv.contains(&s);
     let take_all = |xs: &[usize], lv: &mut BTreeSet<usize>| xs.iter().all(|&s| take(s, lv));

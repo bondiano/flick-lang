@@ -140,6 +140,7 @@ pub fn run_native_prepared_rendered(
         }
     };
     heap.finish().expect("native zero leaks");
+    assert_eq!(res.counters.left_objects, 0, "{:?}", res.counters);
     (rendered, stdout, res.counters)
 }
 

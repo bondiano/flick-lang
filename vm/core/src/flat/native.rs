@@ -12,6 +12,12 @@ use super::heap::FlatHeap;
 #[derive(Default)]
 pub(crate) struct NativeSlot {
     instance: Option<Box<dyn Any + Send>>,
+    /// The first word of the block native code keeps its state in; 0 before the
+    /// first call that makes objects.
+    pub(super) state: usize,
+    /// The free blocks the running call took from the heap, in order. The last
+    /// ones can still be in the log of the state block.
+    pub(super) taken: Vec<u32>,
 }
 
 impl WordHeap for FlatHeap {

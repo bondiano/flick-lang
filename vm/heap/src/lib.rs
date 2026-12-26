@@ -146,6 +146,30 @@ impl HeapWords {
         }
     }
 
+    /// Makes the first `len` words, which can be more than there are, ready for
+    /// native code to write, and returns how many are. `None` when the buffer is
+    /// not pinned or the platform gives no memory.
+    pub fn commit(&mut self, len: usize) -> Option<usize> {
+        let Repr::Pinned { words, .. } = &mut self.repr else {
+            return None;
+        };
+        let committed = words.commit(len.checked_mul(WORD)?);
+        committed.then(|| words.committed() / WORD)
+    }
+
+    /// Takes in the words up to `new_len` as native code left them.
+    ///
+    /// # Panics
+    ///
+    /// When [`Self::commit`] did not make them ready.
+    pub fn extend_committed(&mut self, new_len: usize) {
+        let Repr::Pinned { words, len } = &mut self.repr else {
+            panic!("only a pinned buffer has committed words");
+        };
+        assert!(*len <= new_len && new_len <= words.committed() / WORD);
+        *len = new_len;
+    }
+
     /// Whether the words sit at a fixed address.
     #[must_use]
     pub const fn is_pinned(&self) -> bool {

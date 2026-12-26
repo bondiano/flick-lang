@@ -10,8 +10,6 @@ use super::emit::emit_fuel_tick;
 use super::emit_calls::FnEmitter;
 use super::emit_ops_arith::{IMP_PRIM_INTRINSIC, emit_expect_tag_ptr_kind, push_ops};
 use super::emit_ops_data::emit_construct_by_tag_id;
-#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-use super::heap;
 use super::layout::{
     BAILOUT_GUARD, OBJ_KIND_MASK, OBJ_LIST_ITER, OBJ_LIST_SLICE, OBJ_TAGGED, RegionIntrinsic,
     SCRATCH_ARGS_ADDR, TAG_INT, TAG_MASK, TAG_PTR, TAG_SHIFT,
@@ -20,11 +18,6 @@ use super::layout::{
 /// Validates that `source` is a flat `$list` or `OBJ_LIST_SLICE`, setting
 /// `s_i32_1 = backing_ptr`, `s_i32_2 = offset`, and `s_i32_3 = len`.
 fn emit_unpack_list_view(em: &mut FnEmitter<'_, '_>, source: usize) {
-    #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-    if em.ctx.reads_heap() {
-        heap::emit::emit_list_view(em, source);
-        return;
-    }
     let list_tid = i32::try_from(em.ctx.tables.intern_tag("$list")).expect("list tag");
     let s = em.slot(source);
     em.f.instruction(&Instruction::LocalGet(s));

@@ -91,6 +91,28 @@ mod pinned {
     }
 
     #[test]
+    fn committed_words_join_the_buffer_as_they_are() {
+        let mut words = numbered(3);
+        assert_eq!(words.commit(3), None, "not pinned");
+        assert!(words.pin_within(2 * PAGE));
+        let ready = words.commit(PAGE_WORDS + 1).expect("it fits");
+        assert!(ready > PAGE_WORDS);
+        assert_eq!(words.len(), 3);
+        words.extend_committed(PAGE_WORDS + 1);
+        assert_eq!(words[..4], [0, 1, 2, 0]);
+        assert_eq!(words.len(), PAGE_WORDS + 1);
+        assert_eq!(words.commit(2 * PAGE_WORDS + 1), None, "no such words");
+    }
+
+    #[test]
+    #[should_panic(expected = "assertion failed")]
+    fn words_that_are_not_committed_do_not_join() {
+        let mut words = numbered(3);
+        assert!(words.pin_within(4 * PAGE));
+        words.extend_committed(4 * PAGE_WORDS + 1);
+    }
+
+    #[test]
     fn words_that_do_not_fit_are_not_pinned() {
         let mut words = numbered(PAGE_WORDS + 1);
         assert!(!words.pin_within(PAGE));

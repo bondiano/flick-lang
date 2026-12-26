@@ -14,7 +14,7 @@ use super::select_pure::{
     collect_transitive_deps, entry_applies_impure_closure, is_entry_worthy, is_pure_instr_syntax,
 };
 use super::{RegionEntryKind, RegionEntryMeta};
-use crate::opcode::{Instr, Prepared as EnginePrepared};
+use crate::opcode::{CompiledFunction, Instr, Prepared as EnginePrepared};
 
 /// Analyzed pure region plan over a [`EnginePrepared`] bytecode image.
 #[derive(Debug, Default)]
@@ -35,18 +35,23 @@ impl RegionPlan {
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
     pub(crate) fn analyze(bytecode: &EnginePrepared, hot: &HotSet) -> Self {
         let is_pure = |instr: &Instr| is_pure_instr_syntax(instr) || hot_call(instr, hot).is_some();
-        Self::analyze_inner(bytecode, is_pure, hot)
+        Self::analyze_inner(bytecode, |func| func.instructions.iter().all(is_pure), hot)
     }
 
-    /// Plans the functions that consist of instructions `keeps` admits.
+    /// Plans the functions `keeps` admits.
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-    pub(crate) fn analyze_heap(bytecode: &EnginePrepared, keeps: impl Fn(&Instr) -> bool) -> Self {
+    pub(crate) fn analyze_heap(
+        bytecode: &EnginePrepared,
+        keeps: impl Fn(&CompiledFunction) -> bool,
+    ) -> Self {
         Self::analyze_inner(bytecode, keeps, &[])
     }
 
     #[cfg(not(all(feature = "native-regions", not(target_arch = "wasm32"))))]
     pub(crate) fn analyze_plain(bytecode: &EnginePrepared) -> Self {
-        Self::analyze_inner(bytecode, is_pure_instr_syntax)
+        Self::analyze_inner(bytecode, |func| {
+            func.instructions.iter().all(is_pure_instr_syntax)
+        })
     }
 
     #[expect(
@@ -55,7 +60,7 @@ impl RegionPlan {
     )]
     fn analyze_inner(
         bytecode: &EnginePrepared,
-        keeps: impl Fn(&Instr) -> bool,
+        keeps: impl Fn(&CompiledFunction) -> bool,
         #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))] hot: &HotSet,
     ) -> Self {
         let mut pure_funcs: BTreeSet<usize> = bytecode
@@ -64,7 +69,7 @@ impl RegionPlan {
             .enumerate()
             // native code is made while the program runs, which takes memory
             .filter(|(_, func)| func.reserve.is_none())
-            .filter_map(|(idx, func)| func.instructions.iter().all(&keeps).then_some(idx))
+            .filter_map(|(idx, func)| keeps(func).then_some(idx))
             .collect();
 
         loop {
