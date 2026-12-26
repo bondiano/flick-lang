@@ -120,7 +120,8 @@ Two types are equal when, after both sides reduce as far as they can:
 2. ordinary types compare as before; `List a ~ List b` still gives `a ~ b`;
 3. a call that waits is equal to a type only if the two are the same call
    with the same arguments. Otherwise the equality is an **obligation**: it
-   is kept and decided again once its unknowns are solved, and one still
+   is kept with the equalities of the GADT branches it arose in, and decided
+   again under exactly those once its unknowns are solved. One still
    undecided at the end of the definition is `FLICK-T101`. A call of an
    operation of the core library on records is the exception: one that
    waits is equal only to itself, and any other equality with it fails at
@@ -139,7 +140,10 @@ says nothing of `Yes ~ No`.
   when classes are solved.
 - **GADT refinement** reduces the constructor's index. Index data refines
   by constructors; a waiting call yields *unknown*, never *impossible*, so a
-  branch neither learns nor prunes from it.
+  branch neither learns nor prunes from it. Inside the branch a rigid
+  variable stands for what the branch learned, so a call that waited for it
+  reduces: under `n ≡ Succ k`, `Add n m` is `Succ (Add k m)`. Neither a
+  sibling branch nor an equality from outside the `match` may use that.
 - **Class search** matches against reduced constraints. A waiting call in a
   constraint makes the match wait, and a call in an instance head is never
   inverted to choose an instance argument.

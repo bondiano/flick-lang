@@ -153,7 +153,10 @@ impl Checker<'_> {
     /// The summary of the hold at `i`, under what its place assumes.
     pub(super) fn summary_at(&mut self, i: usize) -> Summary {
         let hold = &self.cx.regions.holds[i];
-        if hold.givens.is_empty() {
+        if hold.givens.is_empty()
+            && self.store.equalities.is_empty()
+            && self.store.row_equalities.is_empty()
+        {
             self.summary(hold)
         } else {
             let hold = hold.clone();

@@ -1,0 +1,42 @@
+// The length of the result is a call that each arm computes: `append` needs
+// no proof that `Add` agrees with its constructors.
+module App.Main exposing (main)
+
+import Host
+import Platform
+
+type Vec (n : Nat) a =
+  | VNil : Vec 0 a
+  | VCons a (Vec k a) : Vec (Succ k) a
+
+type Add : Nat -> Nat -> Nat
+type let rec Add n m =
+  match n with
+  | 0 -> m
+  | Succ k -> Succ (Add k m)
+
+append : forall n m a. Vec n a -> Vec m a -> Vec (Add n m) a
+let rec append xs ys =
+  match xs with
+  | VNil -> ys
+  | VCons x rest -> VCons x (append rest ys)
+
+// no arm for `VNil`: the length says there is a first item
+first : Vec (Succ n) a -> a
+let first xs =
+  match xs with
+  | VCons x _ -> x
+
+shown : forall n. Vec n Int -> String
+let rec shown xs =
+  match xs with
+  | VNil -> "end"
+  | VCons x rest -> show x ++ ", " ++ shown rest
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let two = VCons 1 (VCons 2 VNil)
+  let three = append two (VCons 3 VNil)
+  Platform.stdout_line (shown three)
+  Platform.stdout_line (shown (append VNil three))
+  Platform.stdout_line (show (first (append three two)))

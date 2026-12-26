@@ -218,3 +218,33 @@ fn budget_verdicts_do_not_depend_on_declaration_order_or_earlier_edits() {
         assert_eq!(report["stats"]["steps"], 100_000, "{report}");
     }
 }
+
+/// What an arm learns of an index holds in that arm alone, whatever the
+/// session checked before.
+#[test]
+fn branch_equalities_of_indices_stay_local_between_edits() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/check/pass/types/index_givens.fl");
+    let source = read_to_string(path).expect("checked-in fixture");
+    let mut session = Session::new();
+    assert_eq!(json(&session.update(&source)), Value::Array(Vec::new()));
+    for (right, wrong) in [
+        (
+            "nil : Vec m a -> Vec (Add 0 m) a",
+            "nil : Vec m a -> Vec (Add 1 m) a",
+        ),
+        // the answer of the other arm
+        (
+            "VCons x rest -> VCons x (append rest ys)",
+            "VCons _ _ -> ys",
+        ),
+    ] {
+        assert!(source.contains(right), "{right}");
+        let diagnostics = json(&session.update(&source.replacen(right, wrong, 1)));
+        let codes: Vec<_> = (diagnostics.as_array().expect("diagnostics").iter())
+            .map(|d| d["code"].as_str())
+            .collect();
+        assert_eq!(codes, [Some("FLICK-T008")], "{wrong}\n{diagnostics}");
+        assert_eq!(json(&session.update(&source)), Value::Array(Vec::new()));
+    }
+}
