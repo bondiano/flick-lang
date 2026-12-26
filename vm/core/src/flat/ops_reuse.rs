@@ -5,14 +5,16 @@ use std::mem;
 use flick_core::ir::memory::{self, LocalArrayIntrinsic};
 
 use super::cold::ColdObject;
+use super::deferred_drop::is_long_list;
 use super::heap::FlatHeap;
 use super::interners::{ShapeId, TAG_LIST, TagId};
 use super::layout::{
     HEADER_WORDS, OBJ_AGGREGATE, OBJ_BOXED_AGG, OBJ_FLAG_AGGREGATE, OBJ_FLAG_COLD_PAYLOAD,
-    OBJ_FLAG_ORDINARY_TAG, OBJ_FLAG_REUSE_ELIGIBLE, OBJ_LOCAL_ARRAY, OBJ_RECORD, OBJ_REUSE_TOKEN,
-    OBJ_TAGGED, inline_slots, pack_word0, pack_word1, word0_flags, word0_kind, word0_refcount,
+    OBJ_FLAG_REUSE_ELIGIBLE, OBJ_LIST, OBJ_LOCAL_ARRAY, OBJ_RECORD, OBJ_REUSE_TOKEN, OBJ_TAGGED,
+    inline_slots, object_slots, pack_word0, pack_word1, word0_flags, word0_kind, word0_refcount,
     word0_slot_count, word0_with_flags, word1_aux_id, word1_cap_words, word1_meta,
 };
+use super::ops::tagged_header;
 use super::val::FlatVal;
 use crate::heap::{Error, ReuseKind};
 
@@ -32,16 +34,19 @@ impl FlatHeap {
             self.drop_val(val)?;
             return Err(Error::AggregateReuseCandidate);
         }
-        if !self.reuse_enabled || (kind != OBJ_TAGGED && kind != OBJ_RECORD) {
+        if !self.reuse_enabled || !matches!(kind, OBJ_TAGGED | OBJ_LIST | OBJ_RECORD) {
             self.drop_val(val)?;
             return Ok(FlatVal::REUSE_NULL);
         }
-        let reuse_kind = if kind == OBJ_TAGGED {
-            ReuseKind::Tagged
-        } else {
+        let reuse_kind = if kind == OBJ_RECORD {
             ReuseKind::Record
+        } else {
+            ReuseKind::Tagged
         };
-        if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0 {
+        // a long list goes in slices, and what takes its place needs less room
+        if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0
+            || is_long_list(w0, self.words[ptr as usize + 1])
+        {
             self.drop_val(val)?;
             return Ok(FlatVal::REUSE_NULL);
         }
@@ -51,7 +56,7 @@ impl FlatHeap {
             self.stats.reuse_fallbacks += 1;
             return Ok(FlatVal::REUSE_NULL);
         }
-        let sc = word0_slot_count(w0) as usize;
+        let sc = object_slots(w0, self.words[ptr as usize + 1]);
         let mut children = Vec::with_capacity(sc);
         for i in 0..sc {
             children.push(FlatVal::from_raw(
@@ -94,23 +99,15 @@ impl FlatHeap {
         if word0_kind(w0) != OBJ_REUSE_TOKEN || word1_meta(w1) != 0 {
             return Err(Error::ExpectedObject);
         }
-        let cap = word1_cap_words(w1) as usize;
+        let cap = word1_cap_words(w1);
         let needed = HEADER_WORDS + fields.len();
         if needed <= cap
-            && let (Ok(sc), Ok(ord)) = (u16::try_from(fields.len()), u16::try_from(ord_fields))
-            && sc < u16::MAX
+            && let Some([w0, w1]) = tagged_header(tag, ord_fields, fields.len(), cap)
         {
             self.stats.reuses += 1;
-            let flags = if ord_fields == fields.len() {
-                OBJ_FLAG_ORDINARY_TAG
-            } else {
-                0
-            };
             let gen14 = self.stamp_gen(ptr);
-            self.words[ptr as usize] = pack_word0(OBJ_TAGGED, flags, sc, 1);
-            #[expect(clippy::cast_possible_truncation, reason = "validated cap fits u16")]
-            let cap16 = cap as u16;
-            self.words[ptr as usize + 1] = pack_word1(tag.raw(), cap16, ord);
+            self.words[ptr as usize] = w0;
+            self.words[ptr as usize + 1] = w1;
             for (i, &f) in fields.iter().enumerate() {
                 self.words[ptr as usize + HEADER_WORDS + i] = f.raw();
             }
@@ -135,7 +132,7 @@ impl FlatHeap {
         if word0_kind(w0) != OBJ_REUSE_TOKEN || word1_meta(w1) != 1 {
             return Err(Error::ExpectedRecord);
         }
-        let cap = word1_cap_words(w1) as usize;
+        let cap = word1_cap_words(w1);
         let needed = HEADER_WORDS + fields.len();
         if needed <= cap
             && let Ok(sc) = u16::try_from(fields.len())
@@ -144,9 +141,7 @@ impl FlatHeap {
             self.stats.reuses += 1;
             let gen14 = self.stamp_gen(ptr);
             self.words[ptr as usize] = pack_word0(OBJ_RECORD, 0, sc, 1);
-            #[expect(clippy::cast_possible_truncation, reason = "validated cap fits u16")]
-            let cap16 = cap as u16;
-            self.words[ptr as usize + 1] = pack_word1(shape.raw(), cap16, 0);
+            self.words[ptr as usize + 1] = pack_word1(shape.raw(), cap, 0);
             for (i, &f) in fields.iter().enumerate() {
                 self.words[ptr as usize + HEADER_WORDS + i] = f.raw();
             }
@@ -204,7 +199,7 @@ impl FlatHeap {
             };
             let cap_words = Self::block_cap_words(w0, w1);
             self.clear_layout_flag(ptr, w0);
-            let bytes = (cap_words as usize * 8) + cold_bytes;
+            let bytes = cap_words * 8 + cold_bytes;
             self.stats.drops += 1;
             self.stats.frees += 1;
             self.stats.live_objects -= 1;
@@ -422,6 +417,10 @@ impl FlatHeap {
         let ptr = self.check_ptr(val)?;
         let w0 = self.words[ptr as usize];
         let kind = word0_kind(w0);
+        if kind == OBJ_LIST {
+            let len = self.list_len(ptr);
+            return Ok((TAG_LIST, len, len, false));
+        }
         if kind != OBJ_TAGGED && kind != OBJ_RECORD && kind != OBJ_AGGREGATE {
             return Err(Error::ExpectedAggregate);
         }
@@ -438,18 +437,11 @@ impl FlatHeap {
         } else {
             let cold_idx = word1_aux_id(self.words[ptr as usize + 1]);
             match self.cold_get(cold_idx) {
-                Some(
-                    ColdObject::LargeTagged {
-                        tag,
-                        ordinary_fields,
-                        fields,
-                    }
-                    | ColdObject::LargeAggregate {
-                        tag,
-                        ordinary_fields,
-                        fields,
-                    },
-                ) => Ok((*tag, *ordinary_fields, fields.len(), is_agg)),
+                Some(ColdObject::LargeAggregate {
+                    tag,
+                    ordinary_fields,
+                    fields,
+                }) => Ok((*tag, *ordinary_fields, fields.len(), is_agg)),
                 Some(ColdObject::LargeRecord { fields, .. }) => {
                     Ok((TagId::from_raw(0), fields.len(), fields.len(), is_agg))
                 }

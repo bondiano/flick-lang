@@ -289,7 +289,7 @@ impl FlatHeap {
                 self.slot(ptr, 0)
             } else {
                 match self.cold_get(word1_aux_id(self.word1(ptr))) {
-                    Some(ColdObject::LargeTagged { fields, .. }) => fields[0],
+                    Some(ColdObject::LargeAggregate { fields, .. }) => fields[0],
                     _ => return Ok(1),
                 }
             };
@@ -308,17 +308,9 @@ impl FlatHeap {
     ) -> Result<Vec<usize>, Error> {
         let (backing_id, offset, len) = self.list_view(list_val)?;
         let ptr = self.check_id(backing_id)?;
-        let w0 = self.word0(ptr);
         let mut ids = Vec::with_capacity(len);
         for i in offset..offset + len {
-            let elem = if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0 {
-                self.slot(ptr, i)
-            } else {
-                match self.cold_get(word1_aux_id(self.word1(ptr))) {
-                    Some(ColdObject::LargeTagged { fields, .. }) => fields[i],
-                    _ => return Err(Error::ExpectedObject),
-                }
-            };
+            let elem = self.slot(ptr, i);
             let fid = self.leaf_id_of(
                 elem,
                 || Error::ExpectedFiber,

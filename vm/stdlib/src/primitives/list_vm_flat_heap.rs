@@ -32,9 +32,8 @@ fn flat_slot_at(heap: &FlatHeap, ptr: u32, idx: usize) -> Result<FlatVal, Error>
     let w0 = heap.word0(ptr);
     if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0 {
         Ok(heap.slot(ptr, idx))
-    } else if let Some(
-        ColdObject::LargeTagged { fields, .. } | ColdObject::LargeAggregate { fields, .. },
-    ) = heap.cold_get(word1_aux_id(heap.word1(ptr)))
+    } else if let Some(ColdObject::LargeAggregate { fields, .. }) =
+        heap.cold_get(word1_aux_id(heap.word1(ptr)))
     {
         fields.get(idx).copied().ok_or(Error::PatternKind("list"))
     } else {
@@ -180,21 +179,8 @@ impl ListVmHeap for FlatHeap {
 
     fn slice_reps(&self, list: &FlatVal) -> Result<Vec<FlatVal>, Error> {
         let (backing, offset, len) = self.list_view(*list)?;
-        let ptr = backing.word_idx;
-        let w0 = self.word0(ptr);
-        if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0 {
-            let mut out = Vec::with_capacity(len);
-            for i in offset..offset + len {
-                out.push(self.slot(ptr, i));
-            }
-            Ok(out)
-        } else if let Some(ColdObject::LargeTagged { fields, .. }) =
-            self.cold_get(word1_aux_id(self.word1(ptr)))
-        {
-            Ok(fields[offset..offset + len].to_vec())
-        } else {
-            Err(Error::PatternKind("list"))
-        }
+        let items = offset..offset + len;
+        Ok(items.map(|i| self.slot(backing.word_idx, i)).collect())
     }
 
     #[inline]

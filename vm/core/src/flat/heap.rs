@@ -21,9 +21,9 @@ use super::cold::ColdObject;
 use super::layout::{GEN14_MASK, OBJ_FREE, word0_refcount};
 use super::layout::{
     HEADER_WORDS, OBJ_AGGREGATE, OBJ_BOXED_AGG, OBJ_BOXED_F64, OBJ_CELL, OBJ_CLOSURE, OBJ_DICT,
-    OBJ_I64, OBJ_LIST_ITER, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_REUSE_TOKEN, OBJ_TAGGED, OBJ_U64,
-    OBJ_VAR_CELL, SCALAR64_WORDS, pack_word0, pack_word1, word0_flags, word0_kind, word1_aux_id,
-    word1_cap_words,
+    OBJ_I64, OBJ_LIST, OBJ_LIST_ITER, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_REUSE_TOKEN, OBJ_TAGGED,
+    OBJ_U64, OBJ_VAR_CELL, SCALAR64_WORDS, block_class, block_size, pack_word0, pack_word1,
+    word0_flags, word0_kind, word1_aux_id, word1_cap_words,
 };
 #[cfg(feature = "native-heap")]
 use super::native::NativeSlot;
@@ -31,11 +31,9 @@ use super::val::FlatVal;
 
 static NEXT_FLAT_HEAP_ID: AtomicU64 = AtomicU64::new(1);
 
-pub(super) const EXACT_FREE_MAX_WORDS: usize = 16;
-pub(super) const LARGE_BUCKETS: [usize; 17] = [
-    24, 32, 48, 64, 96, 128, 192, 256, 384, 512, 1024, 2048, 4096, 8192, 16_384, 32_768, 65_535,
-];
-pub(super) const FREE_CLASSES: usize = EXACT_FREE_MAX_WORDS - 1 + LARGE_BUCKETS.len();
+/// The words of the largest block. A list as long as an `Int` can tell fits.
+const MAX_BLOCK_WORDS: usize = 3 << 30;
+pub(super) const FREE_CLASSES: usize = block_class(MAX_BLOCK_WORDS) + 1;
 
 /// Opaque identity of a [`FlatHeap`] instance for cross-heap checks.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -255,49 +253,22 @@ impl FlatHeap {
         Ok(self.stats)
     }
 
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "size-class word counts fit within u16"
-    )]
-    #[must_use]
-    pub fn rounded_words(needed: usize) -> u16 {
-        let min_words = needed.max(2);
-        if min_words <= EXACT_FREE_MAX_WORDS {
-            return min_words as u16;
-        }
-        for &cap in &LARGE_BUCKETS {
-            if min_words <= cap {
-                return cap as u16;
-            }
-        }
-        u16::MAX
-    }
-
-    fn free_class(cap_words: u16) -> usize {
-        let cap = cap_words as usize;
-        if cap <= EXACT_FREE_MAX_WORDS {
-            return cap - 2;
-        }
-        let bucket = LARGE_BUCKETS.iter().position(|&words| words == cap);
-        EXACT_FREE_MAX_WORDS - 1 + bucket.expect("a size of blocks")
-    }
-
-    pub(crate) fn alloc_block(&mut self, cap_words: u16) -> u32 {
-        let class = Self::free_class(cap_words);
+    pub(crate) fn alloc_block(&mut self, cap_words: usize) -> u32 {
+        let class = block_class(cap_words);
         let free = self.free[class];
         if free != 0 {
             self.free[class] = word1_aux_id(self.words[free as usize + 1]);
             return free;
         }
         let ptr = u32::try_from(self.words.len()).expect("FlatHeap 32-bit word limit exceeded");
-        self.words.resize(self.words.len() + cap_words as usize, 0);
+        self.words.resize(self.words.len() + cap_words, 0);
         #[cfg(debug_assertions)]
         self.word_gens.resize(self.words.len(), 0);
         ptr
     }
 
-    pub(crate) fn free_block(&mut self, ptr: u32, cap_words: u16) {
-        let class = Self::free_class(cap_words);
+    pub(crate) fn free_block(&mut self, ptr: u32, cap_words: usize) {
+        let class = block_class(cap_words);
         self.words[ptr as usize] = 0;
         self.words[ptr as usize + 1] = pack_word1(self.free[class], cap_words, 0);
         self.free[class] = ptr;
@@ -391,10 +362,9 @@ impl FlatHeap {
     }
 
     #[inline]
-    #[expect(clippy::cast_possible_truncation, reason = "SCALAR64_WORDS is 2")]
-    pub(crate) fn block_cap_words(w0: u64, w1: u64) -> u16 {
+    pub(crate) fn block_cap_words(w0: u64, w1: u64) -> usize {
         match word0_kind(w0) {
-            OBJ_I64 | OBJ_U64 | OBJ_BOXED_F64 => SCALAR64_WORDS as u16,
+            OBJ_I64 | OBJ_U64 | OBJ_BOXED_F64 => SCALAR64_WORDS,
             _ => word1_cap_words(w1),
         }
     }
@@ -402,8 +372,7 @@ impl FlatHeap {
     pub fn block_bytes(&self, ptr: u32) -> usize {
         let w0 = self.words[ptr as usize];
         let w1 = self.words[ptr as usize + 1];
-        let cap = Self::block_cap_words(w0, w1) as usize;
-        let base = cap * 8;
+        let base = Self::block_cap_words(w0, w1) * 8;
         if let Some(cold_idx) = Self::cold_idx_of_header(w0, w1)
             && let Some(obj) = self.cold.get(cold_idx as usize).and_then(Option::as_ref)
         {
@@ -415,8 +384,8 @@ impl FlatHeap {
     #[inline]
     pub(crate) fn cold_idx_of_header(w0: u64, w1: u64) -> Option<u32> {
         match word0_kind(w0) {
-            OBJ_I64 | OBJ_U64 | OBJ_BOXED_F64 | OBJ_VAR_CELL | OBJ_CELL | OBJ_LIST_SLICE
-            | OBJ_DICT | OBJ_REUSE_TOKEN => None,
+            OBJ_I64 | OBJ_U64 | OBJ_BOXED_F64 | OBJ_VAR_CELL | OBJ_CELL | OBJ_LIST
+            | OBJ_LIST_SLICE | OBJ_DICT | OBJ_REUSE_TOKEN => None,
             OBJ_TAGGED | OBJ_RECORD | OBJ_CLOSURE | OBJ_AGGREGATE | OBJ_LIST_ITER => {
                 if (word0_flags(w0) & super::layout::OBJ_FLAG_COLD_PAYLOAD) != 0 {
                     Some(word1_aux_id(w1))
@@ -462,7 +431,7 @@ impl FlatHeap {
         total_words: usize,
         meta: u16,
     ) -> FlatVal {
-        let cap_words = Self::rounded_words(total_words);
+        let cap_words = block_size(total_words);
         let ptr = self.alloc_block(cap_words);
         let gen14 = self.stamp_gen(ptr);
         self.words[ptr as usize] = pack_word0(kind, flags, slot_count, 1);
@@ -471,29 +440,26 @@ impl FlatHeap {
         self.stats.live_objects += 1;
         self.stats.peak_live_objects = self.stats.peak_live_objects.max(self.stats.live_objects);
         self.flat_stats.inline_objects_allocated += 1;
-        self.add_live_bytes(cap_words as usize * 8);
+        self.add_live_bytes(cap_words * 8);
         FlatVal::ptr(ptr, gen14)
     }
 
-    #[expect(clippy::cast_possible_truncation, reason = "HEADER_WORDS is 2")]
     pub(crate) fn alloc_cold(&mut self, kind: u8, flags: u8, obj: ColdObject) -> FlatVal {
         let extra = obj.byte_size();
         let cold_idx = self.push_cold(obj);
-        let cap_words = HEADER_WORDS as u16;
-        let ptr = self.alloc_block(cap_words);
+        let ptr = self.alloc_block(HEADER_WORDS);
         let gen14 = self.stamp_gen(ptr);
         self.words[ptr as usize] = pack_word0(kind, flags, 0, 1);
-        self.words[ptr as usize + 1] = pack_word1(cold_idx, cap_words, 0);
+        self.words[ptr as usize + 1] = pack_word1(cold_idx, HEADER_WORDS, 0);
         self.stats.allocations += 1;
         self.stats.live_objects += 1;
         self.stats.peak_live_objects = self.stats.peak_live_objects.max(self.stats.live_objects);
-        self.add_live_bytes(cap_words as usize * 8 + extra);
+        self.add_live_bytes(HEADER_WORDS * 8 + extra);
         FlatVal::ptr(ptr, gen14)
     }
 
-    #[expect(clippy::cast_possible_truncation, reason = "SCALAR64_WORDS is 2")]
     pub fn alloc_scalar64(&mut self, kind: u8, payload: u64) -> FlatVal {
-        let ptr = self.alloc_block(SCALAR64_WORDS as u16);
+        let ptr = self.alloc_block(SCALAR64_WORDS);
         let gen14 = self.stamp_gen(ptr);
         self.words[ptr as usize] = pack_word0(kind, 0, 0, 1);
         self.words[ptr as usize + 1] = payload;

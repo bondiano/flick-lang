@@ -1,8 +1,9 @@
 //! The functions that manage the blocks of new objects.
 
-use flick_vm_core::flat::native_objects::{LISTED_WORDS, state};
+use flick_vm_core::flat::native_objects::{MAX_NEW_WORDS, state};
 use flick_vm_core::flat::{
-    FlatVal, OBJ_CLOSURE, OBJ_RECORD, OBJ_REUSE_TOKEN, SCALAR64_WORDS, pack_word0,
+    EXACT_WORDS, FlatVal, OBJ_CLOSURE, OBJ_LIST, OBJ_RECORD, OBJ_REUSE_TOKEN, PLAIN_CAP,
+    SCALAR64_WORDS, pack_word0,
 };
 use wasm_encoder::{BlockType, Instruction as I, MemArg, ValType};
 
@@ -17,9 +18,11 @@ use super::{FN_ALLOC, FN_EMPTY, FN_RELEASE, IMP_GROW, IMP_LOG_FULL};
 
 /// The count of slots, in the first word.
 const SLOTS: u64 = 2;
+/// The length of a list, in the second word.
+const AUX: u64 = 8;
 /// The next block of a free one, in the second word.
 const NEXT: u64 = 8;
-/// The words of the block, in the second word.
+/// The size of the block, in the second word: `cap_code`.
 const CAP: u64 = 12;
 const FIRST_SLOT: u64 = 16;
 
@@ -30,8 +33,8 @@ pub(super) fn of_state(word: usize) -> MemArg {
     mem0(word as u64 * 8, 2)
 }
 
-/// Puts the state block plus 8 bytes for each list before that of blocks of
-/// `cap` words into the local `lists`: `list_of`. Clobbers `log`.
+/// Puts the state block plus 8 bytes for each size of blocks before `cap` words
+/// into the local `lists`, with `block_class`. Clobbers `log`.
 fn find_lists(f: &mut Body, cap: u32, lists: u32, log: u32) {
     push(
         f,
@@ -41,7 +44,7 @@ fn find_lists(f: &mut Body, cap: u32, lists: u32, log: u32) {
             I::I32Sub,
             I::LocalSet(lists),
             I::LocalGet(cap),
-            I::I32Const(LISTED_WORDS.0 as i32),
+            I::I32Const(EXACT_WORDS as i32),
             I::I32GtU,
             I::If(EMPTY),
             I::I32Const(31),
@@ -63,12 +66,65 @@ fn find_lists(f: &mut Body, cap: u32, lists: u32, log: u32) {
             I::I32Add,
             I::LocalSet(lists),
             I::End,
+        ],
+    );
+    find_lists_of_class(f, lists);
+}
+
+/// Turns the class of blocks in the local `lists` into the address
+/// [`find_lists`] finds.
+fn find_lists_of_class(f: &mut Body, lists: u32) {
+    push(
+        f,
+        &[
             I::GlobalGet(GL_STATE),
             I::LocalGet(lists),
             I::I32Const(3),
             I::I32Shl,
             I::I32Add,
             I::LocalSet(lists),
+        ],
+    );
+}
+
+/// Leaves whether the local `code`, a size as a header has it, stands for the
+/// class of a block.
+fn is_class(f: &mut Body, code: u32) {
+    push(
+        f,
+        &[I::LocalGet(code), I::I32Const(PLAIN_CAP as i32), I::I32GtU],
+    );
+}
+
+/// Puts the words of the block of `object` into the local `cap`.
+pub(super) fn find_cap(f: &mut Body, object: u32, cap: u32) {
+    push(
+        f,
+        &[
+            I::LocalGet(object),
+            I::I32Load16U(mem0(CAP, 1)),
+            I::LocalSet(cap),
+        ],
+    );
+    is_class(f, cap);
+    push(
+        f,
+        &[
+            I::If(EMPTY),
+            // the bit under the highest one tells the halves
+            I::I32Const(2),
+            I::LocalGet(cap),
+            I::I32Const(1),
+            I::I32And,
+            I::I32Add,
+            I::LocalGet(cap),
+            I::I32Const(PLAIN_CAP as i32 + 8),
+            I::I32Sub,
+            I::I32Const(1),
+            I::I32ShrU,
+            I::I32Shl,
+            I::LocalSet(cap),
+            I::End,
         ],
     );
 }
@@ -142,12 +198,12 @@ fn take_bytes(f: &mut Body, state: u32, cap: u32, bytes: u32) {
 pub(super) fn alloc() -> Body {
     let (cap, state, lists, block, end, bytes) = (0, 1, 2, 3, 4, 5);
     let mut f = Body::new(1, [(5, ValType::I32)]);
-    // no list holds the blocks above, so they would never be used again
+    // more bytes than the numbers below can count
     push(
         &mut f,
         &[
             I::LocalGet(cap),
-            I::I32Const(LISTED_WORDS.1 as i32),
+            I::I32Const(MAX_NEW_WORDS as i32),
             I::I32GtU,
             I::If(EMPTY),
         ],
@@ -198,10 +254,18 @@ pub(super) fn alloc() -> Body {
         ],
     );
     take_first(&mut f, lists, block, state::HEAP_FREE);
+    f.instruction(&I::End);
+    take_tail(&mut f, cap, lists, [state, block, end, bytes]);
+    f.instruction(&I::End);
+    f
+}
+
+/// Leaves the address of a new block of `cap` words, whose list is at `lists`,
+/// after the last one. `bytes` is its size.
+fn take_tail(f: &mut Body, cap: u32, lists: u32, [state, block, end, bytes]: [u32; 4]) {
     push(
-        &mut f,
+        f,
         &[
-            I::End,
             I::LocalGet(state),
             I::I32Load(of_state(state::TAIL)),
             I::LocalTee(block),
@@ -211,6 +275,14 @@ pub(super) fn alloc() -> Body {
             I::LocalGet(state),
             I::I32Load(of_state(state::LIMIT)),
             I::I32GtU,
+        ],
+    );
+    // the address after a large block may not fit
+    is_class(f, cap);
+    push(
+        f,
+        &[
+            I::I32Or,
             I::If(EMPTY),
             I::LocalGet(cap),
             I::Call(IMP_GROW),
@@ -218,9 +290,9 @@ pub(super) fn alloc() -> Body {
             I::If(EMPTY),
         ],
     );
-    give_up(&mut f, I::I32Const(0));
+    give_up(f, I::I32Const(0));
     push(
-        &mut f,
+        f,
         &[
             I::End,
             I::End,
@@ -229,15 +301,24 @@ pub(super) fn alloc() -> Body {
             I::I32Store(of_state(state::TAIL)),
             I::LocalGet(block),
             I::LocalGet(cap),
+            I::LocalGet(lists),
+            I::LocalGet(state),
+            I::I32Sub,
+            I::I32Const(3),
+            I::I32ShrU,
+            I::I32Const(PLAIN_CAP as i32),
+            I::I32Add,
+            I::LocalGet(cap),
+            I::I32Const(PLAIN_CAP as i32),
+            I::I32LeU,
+            I::Select,
             I::I64ExtendI32U,
             I::I64Const(32),
             I::I64Shl,
             I::I64Store(mem0(NEXT, 3)),
             I::LocalGet(block),
-            I::End,
         ],
     );
-    f
 }
 
 /// Returns the address of `block`, the first of its list, which loses it.
@@ -269,7 +350,14 @@ fn each_slot(f: &mut Body, object: u32, slot: u32, end: u32, body: impl FnOnce(&
             I::I32Add,
             I::LocalTee(slot),
             I::LocalGet(object),
+            I::I32Load(mem0(AUX, 2)),
+            I::LocalGet(object),
             I::I32Load16U(mem0(SLOTS, 1)),
+            I::LocalGet(object),
+            I::I32Load8U(mem0(0, 0)),
+            I::I32Const(i32::from(OBJ_LIST)),
+            I::I32Eq,
+            I::Select,
             I::I32Const(3),
             I::I32Shl,
             I::I32Add,
@@ -372,14 +460,36 @@ pub(super) fn release() -> Body {
             I::I64Store(mem0(0, 3)),
         ],
     );
-    find_lists(&mut f, count, lists, child);
+    give_back(&mut f, object, count, lists, child);
+    push(&mut f, &[I::LocalGet(dead), I::BrIf(0), I::End, I::End]);
+    f
+}
+
+/// Puts the block at `object`, whose header has the size `code`, before the free
+/// ones of that size. Clobbers `lists` and `log`.
+fn give_back(f: &mut Body, object: u32, code: u32, lists: u32, log: u32) {
+    is_class(f, code);
     push(
-        &mut f,
+        f,
         &[
+            I::If(EMPTY),
+            I::LocalGet(code),
+            I::I32Const(PLAIN_CAP as i32),
+            I::I32Sub,
+            I::LocalSet(lists),
+        ],
+    );
+    find_lists_of_class(f, lists);
+    f.instruction(&I::Else);
+    find_lists(f, code, lists, log);
+    push(
+        f,
+        &[
+            I::End,
             I::LocalGet(object),
             I::LocalGet(lists),
             I::I64Load32U(of_state(state::OWN_FREE)),
-            I::LocalGet(count),
+            I::LocalGet(code),
             I::I64ExtendI32U,
             I::I64Const(32),
             I::I64Shl,
@@ -390,13 +500,8 @@ pub(super) fn release() -> Body {
             I::I32Const(3),
             I::I32ShrU,
             I::I32Store(of_state(state::OWN_FREE)),
-            I::LocalGet(dead),
-            I::BrIf(0),
-            I::End,
-            I::End,
         ],
     );
-    f
 }
 
 /// Drops the constructor or record `value` and returns its block as a token if
@@ -515,8 +620,13 @@ pub(super) fn unique() -> Body {
             I::Return,
             I::End,
             I::End,
-            I::LocalGet(object),
-            I::I32Load16U(mem0(CAP, 1)),
+        ],
+    );
+    find_cap(&mut f, object, copy);
+    push(
+        &mut f,
+        &[
+            I::LocalGet(copy),
             I::Call(FN_ALLOC),
             I::LocalTee(copy),
             I::I32Eqz,

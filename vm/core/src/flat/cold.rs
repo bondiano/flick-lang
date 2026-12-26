@@ -235,12 +235,8 @@ pub enum ColdObject {
         layout: Option<memory::CellLayout>,
         value: FlatVal,
     },
+    /// A constructor, tuple or aggregate with more fields than a header counts.
     LargeAggregate {
-        tag: super::TagId,
-        ordinary_fields: usize,
-        fields: Vec<FlatVal>,
-    },
-    LargeTagged {
         tag: super::TagId,
         ordinary_fields: usize,
         fields: Vec<FlatVal>,
@@ -285,7 +281,6 @@ impl ColdObject {
             Self::Bytes(b) => 24 + b.len(),
             Self::BigInt(s) => 24 + s.len(),
             Self::LocalArray { fields, .. }
-            | Self::LargeTagged { fields, .. }
             | Self::LargeRecord { fields, .. }
             | Self::LargeAggregate { fields, .. } => 24 + fields.len() * 8,
             Self::CStruct(data) => 48 + data.bytes.len() * 8 + data.boxed.len() * 8,
@@ -317,7 +312,6 @@ impl ColdObject {
     pub const fn entries(&self) -> Option<&Vec<FlatVal>> {
         match self {
             Self::LocalArray { fields, .. }
-            | Self::LargeTagged { fields, .. }
             | Self::LargeRecord { fields, .. }
             | Self::LargeAggregate { fields, .. }
             | Self::Arena {
@@ -330,7 +324,6 @@ impl ColdObject {
     pub(crate) const fn entries_mut(&mut self) -> Option<&mut Vec<FlatVal>> {
         match self {
             Self::LocalArray { fields, .. }
-            | Self::LargeTagged { fields, .. }
             | Self::LargeRecord { fields, .. }
             | Self::LargeAggregate { fields, .. }
             | Self::Arena {
@@ -343,7 +336,6 @@ impl ColdObject {
     pub fn each_child(&self, visit: &mut impl FnMut(FlatVal)) {
         match self {
             Self::LocalArray { fields, .. }
-            | Self::LargeTagged { fields, .. }
             | Self::LargeRecord { fields, .. }
             | Self::LargeAggregate { fields, .. } => fields.iter().copied().for_each(visit),
             Self::CStruct(data) => data.boxed.iter().copied().for_each(visit),

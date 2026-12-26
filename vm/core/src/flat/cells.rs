@@ -128,7 +128,7 @@ impl FlatHeap {
     pub(super) fn close_cell(&mut self, ptr: u32) -> Option<FlatVal> {
         let (_, contents) = self.cell_contents(ptr)?;
         self.set_slot(ptr, 0, FlatVal::UNIT);
-        self.words[ptr as usize + 1] = pack_word1(CLOSED, CELL_WORDS as u16, 0);
+        self.words[ptr as usize + 1] = pack_word1(CLOSED, CELL_WORDS, 0);
         Some(contents)
     }
 }
