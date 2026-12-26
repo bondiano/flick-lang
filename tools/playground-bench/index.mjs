@@ -67,6 +67,7 @@ try {
       let backend;
       const connectBackend = (backendPortReady) => {
         backend = new Worker("/backend.worker.ts", { type: "module" });
+        backend.onerror = (event) => worker.postMessage({ backendPortError: event.message });
         const { port1, port2 } = new MessageChannel();
         backend.postMessage({ action: "attach_port", id: 0 }, [port2]);
         worker.postMessage({ backendPortReady }, [port1]);

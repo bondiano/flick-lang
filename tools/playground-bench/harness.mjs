@@ -26,12 +26,15 @@ const dataUrl = (source) => `data:text/javascript;base64,${Buffer.from(source).t
 export function createHarness({ root, playgroundDir, wasmDirectory, workerSource, engine }) {
   let worker = stripTypeScriptTypes(workerSource);
   const wasmUrl = pathToFileURL(path.join(wasmDirectory, "flick_wasm.js")).href;
+  const sourceUrl = (file) => JSON.stringify(pathToFileURL(path.join(playgroundDir, file)).href);
   const savedPath = path.join(wasmDirectory, "builtin-interfaces.json");
   if (engine === "node") {
     worker = worker
       .replace('"./wasm/flick_wasm.js"', JSON.stringify(wasmUrl))
       // the preamble installs the saved interfaces
-      .replace('import { loadCompiler } from "./builtin-interfaces.ts";', "const loadCompiler = (init) => init();");
+      .replace('import { loadCompiler } from "./builtin-interfaces.ts";', "const loadCompiler = (init) => init();")
+      .replaceAll(/"\.\/([\w-]+\.ts)"/g, (_, file) => sourceUrl(file))
+      .replaceAll("import.meta.url", sourceUrl("compiler.worker.ts"));
   }
   const wasmBytes = readFileSync(path.join(wasmDirectory, "flick_wasm_bg.wasm"));
   const backendAssetPath = (name) => {
@@ -51,6 +54,8 @@ const assets = {
   "backend.json": ${JSON.stringify(backendPinPath)},
   "component.wasm": ${JSON.stringify(backendWasmPath)},
 };
+globalThis.self = globalThis;
+globalThis.addEventListener ??= () => {};
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (url, init) => {
   const href = String(url);
@@ -67,8 +72,9 @@ globalThis.postMessage = (message, options) => {
   const transfer = Array.isArray(options) ? options : options?.transfer;
   parentPort.postMessage(message, transfer);
 };
-parentPort.on("message", ({ message, ports }) => globalThis.onmessage?.({ data: message, ports }));
 await import(${JSON.stringify(backendWorkerPath)});
+// after the import: a message before it would find no handler
+parentPort.on("message", ({ message, ports }) => globalThis.onmessage({ data: message, ports }));
 `;
 
   // The production worker still handles every request. This wrapper observes
