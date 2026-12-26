@@ -59,6 +59,8 @@ mod projections;
 mod reached;
 mod resources;
 mod storage;
+#[cfg(all(test, feature = "vm"))]
+mod suspension_e2e_tests;
 mod target;
 #[cfg(test)]
 mod tests;

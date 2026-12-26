@@ -26,6 +26,10 @@ typed-ir = []
 # layout-aware backends; omitted from existing JS/Go components and browser
 # builds until a target backend opts in.
 specialize = ["dep:ciborium", "dep:sha2"]
+# Target-independent suspension analysis and closed pure scalar tail-resume
+# elimination over TypedMemoryProgram (#2529, #2530); omitted from JS/Go/Wasm
+# components and browser builds until a consumer opts in.
+suspension = []
 
 [build-dependencies]
 serde_json = { workspace = true }

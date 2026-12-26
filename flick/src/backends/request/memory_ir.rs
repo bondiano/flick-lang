@@ -6,6 +6,7 @@
 use std::collections::BTreeSet;
 
 use flick_backend::{Abi, Descriptor, InputKind, Projection};
+use flick_backend_support::suspension::{TailResumeConfig, optimize_typed_memory};
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::ir::ItemKind;
 use flick_core::ir::memory::{
@@ -56,7 +57,7 @@ impl Prepared {
             &self.request.target.environment.backend,
             &self.request.target.environment.platform,
         );
-        let lowered = match memory_lower::lower_compilation_typed(
+        let mut lowered = match memory_lower::lower_compilation_typed(
             compilation,
             &roots,
             output.release,
@@ -72,6 +73,13 @@ impl Prepared {
                 return;
             }
         };
+        let _ = optimize_typed_memory(
+            &mut lowered.typed,
+            &TailResumeConfig {
+                enabled: output.release,
+                ..TailResumeConfig::default()
+            },
+        );
         let bytes = match lowered.typed.to_cbor() {
             Ok(bytes) => bytes,
             Err(err) => {
@@ -136,10 +144,15 @@ impl Prepared {
         }
         if roots.is_empty() {
             for module in &compilation.modules {
-                for item in &module.ir.items {
-                    if let ItemKind::Value { name, .. } = &item.kind {
-                        roots.insert(MemoryName::new(&module.name, name));
+                for exp in &module.ir.exports.values {
+                    if module.ir.items.iter().any(
+                        |i| matches!(&i.kind, ItemKind::Value { name, .. } if name == &exp.name),
+                    ) {
+                        roots.insert(MemoryName::new(&module.name, &exp.name));
                     }
+                }
+                for host_exp in &module.ir.exports.host {
+                    roots.insert(MemoryName::new(&module.name, &host_exp.name));
                 }
             }
         }
