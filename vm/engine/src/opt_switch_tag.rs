@@ -21,12 +21,8 @@ use super::opt_pc::{
 /// across all functions in `prepared`.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn optimize_switch_tag(prepared: &mut Prepared) {
-    let mut tag_map: BTreeMap<String, usize> = prepared
-        .tags
-        .iter()
-        .enumerate()
-        .map(|(i, s)| (s.clone(), i))
-        .collect();
+    let mut tag_map: BTreeMap<String, usize> = BTreeMap::new();
+    tag_map.extend((prepared.tags.iter().enumerate()).map(|(i, s)| (s.clone(), i)));
     for func in &mut prepared.functions {
         fold_switch_tags_in_fn(func, &mut prepared.tags, &mut tag_map);
     }
