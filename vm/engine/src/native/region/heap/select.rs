@@ -99,14 +99,21 @@ impl HeapPlan {
     }
 }
 
+/// Whether `instr` needs the state the heap keeps for a call: it can make an
+/// object or write to a cell.
 fn makes(bytecode: &EnginePrepared, instr: &Instr) -> bool {
     if let Some(split) = split(instr, 0) {
-        return makes(bytecode, &split.instr);
+        return split.updated.is_some() || makes(bytecode, &split.instr);
     }
     makes_object(bytecode, instr)
         || matches!(
             instr,
             Instr::VarMake { .. }
+                | Instr::VarSet { .. }
+                | Instr::WriteCell { .. }
+                | Instr::RefMake { .. }
+                | Instr::RefSet { .. }
+                | Instr::RefModify { .. }
                 | Instr::SeqOpen { .. }
                 | Instr::SeqNext { .. }
                 | Instr::Primitive {
@@ -152,6 +159,11 @@ fn admits(bytecode: &EnginePrepared, instr: &Instr) -> bool {
         | Instr::VarSet { .. }
         | Instr::ReadCell { .. }
         | Instr::WriteCell { .. }
+        | Instr::RefMake { .. }
+        | Instr::RefGet { .. }
+        | Instr::RefSet { .. }
+        | Instr::RefModify { .. }
+        | Instr::RefSame { .. }
         | Instr::SeqOpen { .. }
         | Instr::SeqNext { .. }
         | Instr::SeqNextBranch { .. }
@@ -241,6 +253,7 @@ fn reachable(
                 Instr::Apply { .. }
                 | Instr::TailApply { .. }
                 | Instr::ListCb { .. }
+                | Instr::RefModify { .. }
                 | Instr::Try { .. } => true,
                 Instr::Method { field, .. } => getters.contains(field),
                 _ => false,

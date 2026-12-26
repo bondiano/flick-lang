@@ -1,27 +1,34 @@
-//! Mutable variables and the iterators of loops.
+//! Mutable variables, `Ref` and the iterators of loops.
 //!
-//! No function can capture a variable, so cells are in no cycle and their counts
-//! free them. An iterator is a slice of its own whose start moves.
+//! Variables and `Ref` have the same cells. No function can capture a variable,
+//! so its cell is in no cycle and its count frees it. A `Ref` in a cycle stays
+//! until the machine looks for such cells. An iterator is a slice of its own
+//! whose start moves.
 
-use flick_vm_core::flat::{FlatVal, OBJ_LIST_SLICE, OBJ_VAR_CELL, TAG_NONE, TAG_SOME};
-use wasm_encoder::{BlockType, Instruction as I};
-
-use super::super::emit_calls::{self, FnEmitter};
-use super::super::emit_ops_arith::push_ops;
-use super::super::layout::{GL_EXECUTION, mem0};
-use super::counts::is_new;
-use super::emit::{
-    AUX, FIRST_SLOT, bail_if, emit_constant, emit_expect_object, emit_two_ways, emit_view_of,
-    set_slot,
+use flick_vm_core::flat::native_cells::TAKEN;
+use flick_vm_core::flat::native_objects::state;
+use flick_vm_core::flat::{
+    CELL_BEFORE, CELL_NEXT, CELL_WORDS, FlatVal, HEADER_WORDS, OBJ_CELL, OBJ_LIST_SLICE,
+    OBJ_TAGGED, OBJ_VAR_CELL, TAG_NONE, TAG_SOME, TAG_TUPLE, pack_word1,
 };
-use super::make::{emit_constructor, emit_object, push_pointer, set_pointer};
-use super::patterns;
+use wasm_encoder::{BlockType, Instruction as I, MemArg};
+
+use super::super::body::Body;
+use super::super::emit_call_ops::emit_indirect_apply;
+use super::super::emit_calls::{self, FnEmitter};
+use super::super::emit_ops_arith::{emit_box_bool, push_ops};
+use super::super::layout::{GL_EXECUTION, GL_STATE, mem0};
+use super::callbacks::Locals;
+use super::counts::{is_new, push};
+use super::emit::{
+    AUX, FIRST_SLOT, SLOTS, bail_if, emit_constant, emit_expect_object, emit_two_ways,
+    emit_view_of, set_slot,
+};
+use super::make::{emit_block, emit_constructor, emit_header, push_pointer, set_pointer};
 use super::slices::emit_slice;
+use super::{FN_LOG_CELL, patterns};
 use crate::opcode::{CompiledFunction, Instr, ValueSource};
 use crate::opt_slots::{instr_reads_slot, instr_writes_slot};
-
-/// What a cell holds between giving its value away and getting the next one.
-const TAKEN: FlatVal = FlatVal::INITIALIZING;
 
 /// The slots [`split`] needs.
 const SPARE_SLOTS: usize = 2;
@@ -100,31 +107,38 @@ pub(super) fn split(instr: &Instr, spare: usize) -> Option<Split> {
 /// Emits `instr` if it is about cells or iterators.
 pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr) -> bool {
     match *instr {
-        Instr::VarMake { dst, src } => {
-            let value = em.slot(src);
-            emit_object(em, OBJ_VAR_CELL, 0, 0, 0, &[value]);
-            em.heap_store(&[
-                I::LocalGet(em.s_i32_1),
-                I::GlobalGet(GL_EXECUTION),
-                I::I32Store(mem0(AUX, 2)),
-            ]);
-            set_pointer(em, dst);
-        }
-        Instr::VarGet { dst, var } => {
-            emit_read(em, em.s_i64_0, var, false);
-            em.drop_value(em.slot(var));
-            em.f.instruction(&I::LocalGet(em.s_i64_0));
-            set_slot(em, dst);
-        }
+        Instr::VarMake { dst, src } => emit_make(em, OBJ_VAR_CELL, dst, src),
+        Instr::RefMake { dst, src } => emit_make(em, OBJ_CELL, dst, src),
+        Instr::VarGet { dst, var } => emit_get(em, OBJ_VAR_CELL, dst, var),
+        Instr::RefGet { dst, cell } => emit_get(em, OBJ_CELL, dst, cell),
         Instr::ReadCell { dst, var } => {
             let gives = is_replaced(&em.ctx.bytecode.functions[em.code], pc, var);
-            emit_read(em, em.slot(dst), var, gives);
+            emit_read(em, OBJ_VAR_CELL, em.slot(dst), em.slot(var), gives);
         }
         Instr::VarSet { dst, var, value } => {
-            emit_write(em, var, value);
+            emit_write(em, OBJ_VAR_CELL, em.slot(var), em.slot(value));
             emit_constant(em, dst, FlatVal::UNIT);
         }
-        Instr::WriteCell { var, value } => emit_write(em, var, value),
+        Instr::RefSet { dst, cell, value } => {
+            emit_write(em, OBJ_CELL, em.slot(cell), em.slot(value));
+            emit_constant(em, dst, FlatVal::UNIT);
+        }
+        Instr::WriteCell { var, value } => {
+            emit_write(em, OBJ_VAR_CELL, em.slot(var), em.slot(value));
+        }
+        Instr::RefModify { dst, cell, func } => emit_modify(em, dst, cell, func),
+        Instr::RefSame { dst, left, right } => {
+            let (left, right, same) = (em.slot(left), em.slot(right), em.s_i64_0);
+            emit_cell(em, OBJ_CELL, left);
+            emit_cell(em, OBJ_CELL, right);
+            push_ops(em, &[I::LocalGet(left), I::LocalGet(right), I::I64Eq]);
+            emit_box_bool(em);
+            em.f.instruction(&I::LocalSet(same));
+            em.drop_value(left);
+            em.drop_value(right);
+            em.f.instruction(&I::LocalGet(same));
+            set_slot(em, dst);
+        }
         Instr::SeqOpen { dst, source } => emit_open(em, dst, source),
         Instr::SeqNext { dst, iterator } => {
             let (kept, item) = (em.slot(iterator), em.s_i64_0);
@@ -183,11 +197,11 @@ fn emit_split(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr) -> bool {
     let split = split(instr, spare).expect("an instruction with cells");
     for (slot, var) in split.reads {
         let gives = slot == spare && split.updated == Some(var);
-        emit_read(em, em.slot(slot), var, gives);
+        emit_read(em, OBJ_VAR_CELL, em.slot(slot), em.slot(var), gives);
     }
     emit_calls::emit_plain(em, pc, split.instr);
     if let Some(var) = split.updated {
-        emit_write(em, var, spare);
+        emit_write(em, OBJ_VAR_CELL, em.slot(var), em.slot(spare));
     }
     true
 }
@@ -195,7 +209,8 @@ fn emit_split(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr) -> bool {
 /// Whether nothing can look at the cell in `var` between its read at `pc` and
 /// the write that replaces the value. The cell then gives its value away, so
 /// that whatever comes next can change it in place. Should another slot have
-/// the same cell, a read of it finds [`TAKEN`] and bails out.
+/// the same cell, a read of it finds [`TAKEN`] and bails out, and so does a call
+/// that an error leaves before the write.
 fn is_replaced(function: &CompiledFunction, pc: usize, var: usize) -> bool {
     for instr in &function.instructions[pc + 1..] {
         match instr {
@@ -221,10 +236,50 @@ fn is_replaced(function: &CompiledFunction, pc: usize, var: usize) -> bool {
     false
 }
 
-/// Finds the cell in the slot `var`, whose address goes to `s_i32_1`.
-fn emit_cell(em: &mut FnEmitter<'_, '_>, var: usize) {
-    em.f.instruction(&I::LocalGet(em.slot(var)));
-    emit_expect_object(em, OBJ_VAR_CELL);
+/// Sets the slot `dst` to a new cell with the value of the slot `src`.
+fn emit_make(em: &mut FnEmitter<'_, '_>, kind: u8, dst: usize, src: usize) {
+    let cap = u16::try_from(CELL_WORDS).expect("a small block");
+    emit_block(em, CELL_WORDS - HEADER_WORDS);
+    emit_header(em, kind, 0, 1);
+    em.heap_store(&[
+        I::LocalGet(em.s_i32_1),
+        I::GlobalGet(GL_EXECUTION),
+        I::I64ExtendI32U,
+        I::I64Const(pack_word1(0, cap, 0).cast_signed()),
+        I::I64Or,
+        I::I64Store(mem0(AUX, 3)),
+    ]);
+    em.heap_store(&[
+        I::LocalGet(em.s_i32_1),
+        I::LocalGet(em.slot(src)),
+        I::I64Store(mem0(FIRST_SLOT, 3)),
+    ]);
+    em.heap_store(&[
+        I::LocalGet(em.s_i32_1),
+        I::I64Const(0),
+        I::I64Store(word(CELL_NEXT)),
+    ]);
+    set_pointer(em, dst);
+}
+
+fn word(at: usize) -> MemArg {
+    mem0(at as u64 * 8, 3)
+}
+
+/// Sets the slot `dst` to the value of the cell in the slot `cell`, which this
+/// takes.
+fn emit_get(em: &mut FnEmitter<'_, '_>, kind: u8, dst: usize, cell: usize) {
+    let (cell, value) = (em.slot(cell), em.s_i64_0);
+    emit_read(em, kind, value, cell, false);
+    em.drop_value(cell);
+    em.f.instruction(&I::LocalGet(value));
+    set_slot(em, dst);
+}
+
+/// Finds the cell in the local `cell`, whose address goes to `s_i32_1`.
+fn emit_cell(em: &mut FnEmitter<'_, '_>, kind: u8, cell: u32) {
+    em.f.instruction(&I::LocalGet(cell));
+    emit_expect_object(em, kind);
     push_ops(
         em,
         &[
@@ -237,20 +292,10 @@ fn emit_cell(em: &mut FnEmitter<'_, '_>, var: usize) {
     bail_if(em);
 }
 
-/// Bails out unless the slot `var` has an object of this call.
-fn expect_new(em: &mut FnEmitter<'_, '_>, value: u32) {
-    is_new(&mut em.f, value);
-    em.f.instruction(&I::I32Eqz);
-    bail_if(em);
-}
-
-/// Sets the local `to` to the value of the cell in `var`, which keeps it unless
-/// it `gives` the value away.
-fn emit_read(em: &mut FnEmitter<'_, '_>, to: u32, var: usize, gives: bool) {
-    if gives {
-        expect_new(em, em.slot(var));
-    }
-    emit_cell(em, var);
+/// Sets the local `to` to the value of the cell in the local `cell`, which keeps
+/// it unless it `gives` the value away.
+fn emit_read(em: &mut FnEmitter<'_, '_>, kind: u8, to: u32, cell: u32, gives: bool) {
+    emit_cell(em, kind, cell);
     push_ops(
         em,
         &[
@@ -263,22 +308,37 @@ fn emit_read(em: &mut FnEmitter<'_, '_>, to: u32, var: usize, gives: bool) {
     );
     bail_if(em);
     if gives {
+        // an older cell with a new object was written before, so this is undone
+        is_new(&mut em.f, to);
+        em.push_if(BlockType::Empty);
         em.heap_store(&[
             I::LocalGet(em.s_i32_1),
             I::I64Const(TAKEN.raw().cast_signed()),
             I::I64Store(mem0(FIRST_SLOT, 3)),
         ]);
+        em.pop_end();
     } else {
         em.dup_value(to);
     }
 }
 
-/// Puts the value of the slot `value` into the cell in `var`, and takes both.
-fn emit_write(em: &mut FnEmitter<'_, '_>, var: usize, value: usize) {
-    let (cell, value, old) = (em.slot(var), em.slot(value), em.s_i64_1);
-    // a bailout could not undo a write to an older cell
-    expect_new(em, cell);
-    emit_cell(em, var);
+/// Puts the local `value` into the cell in the local `cell`, and takes both.
+fn emit_write(em: &mut FnEmitter<'_, '_>, kind: u8, cell: u32, value: u32) {
+    let old = em.s_i64_1;
+    emit_cell(em, kind, cell);
+    is_new(&mut em.f, cell);
+    push_ops(
+        em,
+        &[
+            I::LocalGet(em.s_i32_1),
+            I::I32Load(mem0(CELL_NEXT as u64 * 8, 2)),
+            I::I32Or,
+            I::I32Eqz,
+        ],
+    );
+    em.push_if(BlockType::Empty);
+    push_ops(em, &[I::LocalGet(em.s_i32_1), I::Call(FN_LOG_CELL)]);
+    em.pop_end();
     push_ops(
         em,
         &[
@@ -294,6 +354,79 @@ fn emit_write(em: &mut FnEmitter<'_, '_>, var: usize, value: usize) {
     ]);
     em.drop_value(old);
     em.drop_value(cell);
+}
+
+/// Notes the first write to the older cell at an address.
+pub(super) fn log() -> Body {
+    let cell = 0;
+    let mut f = Body::new(1, []);
+    push(
+        &mut f,
+        &[
+            I::LocalGet(cell),
+            I::LocalGet(cell),
+            I::I64Load(mem0(FIRST_SLOT, 3)),
+            I::I64Store(word(CELL_BEFORE)),
+            I::LocalGet(cell),
+            I::GlobalGet(GL_STATE),
+            I::I64Load(word(state::WRITTEN)),
+            I::I64Store(word(CELL_NEXT)),
+            I::GlobalGet(GL_STATE),
+            I::LocalGet(cell),
+            I::I64ExtendI32U,
+            I::I64Store(word(state::WRITTEN)),
+            I::End,
+        ],
+    );
+    f
+}
+
+/// Applies the closure in the slot `func` to the value of the cell. It answers
+/// with the result and the next value of the cell.
+fn emit_modify(em: &mut FnEmitter<'_, '_>, dst: usize, cell: usize, func: usize) {
+    let l = Locals::of(em);
+    let (cell, func, value) = (em.slot(cell), em.slot(func), l.item);
+    emit_read(em, OBJ_CELL, value, cell, false);
+    emit_indirect_apply(em, l.result, func, value);
+    em.f.instruction(&I::LocalGet(l.result));
+    emit_expect_object(em, OBJ_TAGGED);
+    push_ops(
+        em,
+        &[
+            I::LocalGet(em.s_i32_1),
+            I::I32Load(mem0(AUX, 2)),
+            I::I32Const(TAG_TUPLE.raw().cast_signed()),
+            I::I32Ne,
+            I::LocalGet(em.s_i32_1),
+            I::I32Load16U(mem0(SLOTS, 1)),
+            I::I32Const(2),
+            I::I32Ne,
+            I::I32Or,
+        ],
+    );
+    bail_if(em);
+    for (at, part) in [(0, l.acc), (1, value)] {
+        push_ops(
+            em,
+            &[
+                I::LocalGet(em.s_i32_1),
+                I::I64Load(mem0(FIRST_SLOT + 8 * at, 3)),
+                I::LocalSet(part),
+            ],
+        );
+        em.dup_value(part);
+    }
+    em.drop_value(l.result);
+    emit_write(em, OBJ_CELL, cell, value);
+    em.f.instruction(&I::LocalGet(l.acc));
+    set_slot(em, dst);
+}
+
+/// Bails out unless the slot `var` has an object of this call.
+fn expect_new(em: &mut FnEmitter<'_, '_>, value: u32) {
+    is_new(&mut em.f, value);
+    em.f.instruction(&I::I32Eqz);
+    bail_if(em);
 }
 
 fn emit_open(em: &mut FnEmitter<'_, '_>, dst: usize, source: usize) {

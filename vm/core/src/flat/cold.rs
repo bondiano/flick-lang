@@ -191,10 +191,6 @@ pub enum ColdObject {
         execution: usize,
         fields: Vec<FlatVal>,
     },
-    Cell {
-        execution: usize,
-        contents: Option<FlatVal>,
-    },
     Arena {
         execution: usize,
         contents: Vec<FlatVal>,
@@ -367,7 +363,6 @@ impl ColdObject {
             | Self::LargeRecord { fields, .. }
             | Self::LargeAggregate { fields, .. } => fields.iter().copied().for_each(visit),
             Self::CStruct(data) => data.boxed.iter().copied().for_each(visit),
-            Self::Cell { contents, .. } => contents.iter().copied().for_each(visit),
             Self::Arena { contents, .. } => contents.iter().copied().for_each(visit),
             Self::Lazy {
                 state: Some(st), ..

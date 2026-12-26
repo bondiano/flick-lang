@@ -216,7 +216,8 @@ impl Machine<'_, '_> {
             .collect()
     }
 
-    pub(super) fn exec_ref_make(&mut self, dst: usize, src: usize) -> Result<(), Error> {
+    /// Frees the cells only cycles keep, if enough were made since the last time.
+    pub(super) fn collect_refs(&mut self) -> Result<(), Error> {
         let count = self.cells.len() - self.shared_cells;
         let limit = self.heap.byte_limit();
         if self
@@ -235,6 +236,11 @@ impl Machine<'_, '_> {
                 limit,
             );
         }
+        Ok(())
+    }
+
+    pub(super) fn exec_ref_make(&mut self, dst: usize, src: usize) -> Result<(), Error> {
+        self.collect_refs()?;
         self.stage_slots(&[src])?;
         let contents = self.scratch.pop().expect("cell initial contents");
         let handle = ref_make(self.heap, self.execution, &mut self.cells, contents);

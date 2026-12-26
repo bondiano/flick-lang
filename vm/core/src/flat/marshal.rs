@@ -20,7 +20,7 @@ use super::layout::{
     word0_kind, word0_slot_count, word1_aux_id, word1_meta,
 };
 use super::marshal_cold::import_cold_object;
-use super::marshal_export::export_cold;
+use super::marshal_export::{export_cell, export_cold};
 use super::val::FlatVal;
 
 #[derive(Default)]
@@ -138,14 +138,7 @@ pub fn import_value(
             if cold.object(c.id()).is_ok() {
                 import_object_id(cold, flat, c.id(), state)
             } else {
-                Ok(flat.alloc_cold(
-                    OBJ_CELL,
-                    0,
-                    ColdObject::Cell {
-                        execution: usize::MAX,
-                        contents: None,
-                    },
-                ))
+                Ok(flat.alloc_closed_cell())
             }
         }
         Value::Arena(a) => import_object_id(cold, flat, a.id(), state),
@@ -488,6 +481,7 @@ pub(crate) fn export_ptr(
             });
             cold.allocate(Data::Dictionary(entries.collect()))
         }
+        OBJ_CELL => return export_cell(flat, cold, ptr, state),
         OBJ_VAR_CELL => {
             let exec = word1_aux_id(w1) as usize;
             let allocated = cold.allocate(Data::Var {

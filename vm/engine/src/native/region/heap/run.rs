@@ -51,6 +51,8 @@ impl fmt::Debug for HeapRegions {
 pub(crate) struct Call<'a> {
     pub(crate) execution: usize,
     pub(crate) globals: &'a mut [GlobalState],
+    /// Gets each `Ref` the call made that is still there.
+    pub(crate) refs: &'a mut Vec<FlatVal>,
     /// They stay with the caller.
     pub(crate) args: &'a [FlatVal],
     pub(crate) fuel: i64,
@@ -168,6 +170,9 @@ impl Loaded {
         let entered = self.instance.enter(heap, &mut |region| {
             run = enter(region, entry, start, call, ids, globals, &mut evaluated);
         });
+        if *makes && matches!(run, Some(Ended::Completed(..))) && heap.has_taken_cell() {
+            run = Some(Ended::Bailout);
+        }
         let Some(Ended::Completed(result, fuel, is_raised)) = run else {
             if *makes {
                 heap.abandon_new_objects();
@@ -179,7 +184,7 @@ impl Loaded {
             };
         };
         // the region borrowed its arguments, and the result can be in them
-        adopt(heap, *makes, result, &evaluated, call.globals).map_or(HeapRun::Trap, |result| {
+        adopt(heap, *makes, result, &evaluated, call).map_or(HeapRun::Trap, |result| {
             if is_raised {
                 HeapRun::Raised(result, fuel)
             } else {
@@ -247,19 +252,19 @@ fn adopt(
     makes: bool,
     result: FlatVal,
     evaluated: &[(usize, FlatVal)],
-    globals: &mut [GlobalState],
+    call: &mut Call<'_>,
 ) -> Result<FlatVal, Error> {
     if evaluated.is_empty() {
         let mut roots = [result];
-        adopt_roots(heap, makes, &mut roots)?;
+        adopt_roots(heap, makes, &mut roots, call.refs)?;
         return Ok(roots[0]);
     }
     let values = evaluated.iter().map(|&(_, value)| value);
     let mut roots: Vec<_> = iter::once(result).chain(values).collect();
-    adopt_roots(heap, makes, &mut roots)?;
+    adopt_roots(heap, makes, &mut roots, call.refs)?;
     for (&(id, _), &value) in evaluated.iter().zip(&roots[1..]) {
-        if matches!(globals[id], GlobalState::Empty) {
-            globals[id] = GlobalState::Ready(value);
+        if matches!(call.globals[id], GlobalState::Empty) {
+            call.globals[id] = GlobalState::Ready(value);
         } else {
             heap.drop_val(value)?;
         }
@@ -267,9 +272,14 @@ fn adopt(
     Ok(roots[0])
 }
 
-fn adopt_roots(heap: &mut FlatHeap, makes: bool, roots: &mut [FlatVal]) -> Result<(), Error> {
+fn adopt_roots(
+    heap: &mut FlatHeap,
+    makes: bool,
+    roots: &mut [FlatVal],
+    refs: &mut Vec<FlatVal>,
+) -> Result<(), Error> {
     if makes {
-        return heap.adopt_new_objects(roots);
+        return heap.adopt_new_objects(roots, refs);
     }
     for root in roots {
         *root = heap.dup(*root)?;

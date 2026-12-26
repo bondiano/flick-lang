@@ -3,7 +3,8 @@
 //!
 //! Counts of the objects that were there before a call stay as they are: the
 //! caller holds the arguments, so everything reachable from them stays alive.
-//! New objects are counted exactly, which [`linear`] makes sure of.
+//! New objects are counted exactly, which [`linear`] makes sure of. Among the
+//! older ones only cells change, in a way that a bailout can undo.
 //! `flick_vm_core::flat::native_objects` says how the heap takes them over.
 
 mod builds;
@@ -64,6 +65,7 @@ const FN_JOIN: u32 = FN_STRING + 1;
 const FN_APPEND: u32 = FN_JOIN + 1;
 const FN_ADD: u32 = FN_APPEND + 1;
 const FN_WIDE: u32 = FN_ADD + 1;
+const FN_LOG_CELL: u32 = FN_WIDE + 1;
 
 /// The locals `function` needs over the heap besides those it has.
 pub(super) fn locals(function: &CompiledFunction) -> usize {

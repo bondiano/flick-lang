@@ -244,6 +244,7 @@ impl Machine<'_, '_> {
         let mut call = Call {
             execution: self.execution,
             globals: &mut self.globals,
+            refs: &mut self.cells,
             args,
             fuel,
             stack_budget,
@@ -301,6 +302,8 @@ impl Machine<'_, '_> {
             KernelValue::push_roots(arg, &mut roots);
         }
         self.heap.drop_values(roots)?;
+        // the region can have made some
+        self.collect_refs()?;
         match (result, end) {
             (Ok(value), Some(end)) => {
                 self.pending = Some(value);

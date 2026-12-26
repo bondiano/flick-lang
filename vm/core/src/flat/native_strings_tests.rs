@@ -46,7 +46,7 @@ fn only_texts_that_stay_are_counted() {
     heap.begin_new_objects().expect("a pinned heap");
     let (one, _) = heap.new_text("one".to_owned()).expect("room");
     heap.free_text(one);
-    heap.adopt_new_objects(&mut []).expect("no roots");
+    heap.adopt_new_objects(&mut [], &mut Vec::new()).expect("no roots");
     assert_eq!(heap.flat_stats.cold_objects_allocated, 0);
     let kept = heap.alloc_string("kept".to_owned());
     assert_eq!(heap.text(one), Some("kept"));

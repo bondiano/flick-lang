@@ -3,6 +3,7 @@
 
 mod arena_views;
 pub mod c_struct;
+mod cells;
 pub mod cold;
 mod compare;
 mod deferred_drop;
@@ -18,6 +19,8 @@ pub mod marshal_export;
 pub mod marshal_export_cold;
 #[cfg(feature = "native-heap")]
 mod native;
+#[cfg(feature = "native-heap")]
+pub mod native_cells;
 #[cfg(feature = "native-heap")]
 pub mod native_objects;
 #[cfg(feature = "native-heap")]

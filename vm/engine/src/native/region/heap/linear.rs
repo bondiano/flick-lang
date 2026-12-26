@@ -117,6 +117,7 @@ fn step(instr: &Instr, slots: usize, held: &mut Held) -> Next {
     next
 }
 
+#[expect(clippy::too_many_lines, reason = "one arm for each way to use slots")]
 fn step_slots(instr: &Instr, slots: usize, held: &mut Held) -> Next {
     let mut take = |taken: &[usize]| taken.iter().all(|slot| held.remove(slot));
     let fits = match instr {
@@ -174,8 +175,23 @@ fn step_slots(instr: &Instr, slots: usize, held: &mut Held) -> Next {
         Instr::Plugin { dst, args, .. } => return falls(take(args) && held.insert(*dst)),
         Instr::ReadCell { dst, var } => return falls(held.contains(var) && held.insert(*dst)),
         Instr::WriteCell { var, value } => return falls(take(&[*var, *value])),
-        Instr::VarSet { dst, var, value } => {
-            return falls(take(&[*var, *value]) && held.insert(*dst));
+        Instr::VarSet {
+            dst,
+            var: left,
+            value: right,
+        }
+        | Instr::RefSet {
+            dst,
+            cell: left,
+            value: right,
+        }
+        | Instr::RefModify {
+            dst,
+            cell: left,
+            func: right,
+        }
+        | Instr::RefSame { dst, left, right } => {
+            return falls(take(&[*left, *right]) && held.insert(*dst));
         }
         Instr::SeqNextBranch {
             dst,
@@ -206,6 +222,8 @@ fn step_slots(instr: &Instr, slots: usize, held: &mut Held) -> Next {
         | Instr::FromResult { dst, src }
         | Instr::VarMake { dst, src }
         | Instr::VarGet { dst, var: src }
+        | Instr::RefMake { dst, src }
+        | Instr::RefGet { dst, cell: src }
         | Instr::SeqOpen { dst, source: src }
         | Instr::SeqNext { dst, iterator: src } => {
             return falls(take(&[*src]) && held.insert(*dst));

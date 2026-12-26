@@ -54,7 +54,13 @@ pub const OBJ_FLAG_REORDERED_RECORD: u8 = 0x40;
 
 pub const HEADER_WORDS: usize = 2;
 pub const SCALAR64_WORDS: usize = 2;
-pub const VAR_CELL_WORDS: usize = 3;
+/// The cell of a variable or a `Ref`: a slot, then the two words below.
+pub const CELL_WORDS: usize = 5;
+/// The word of a cell with the address of the cell native code wrote before it,
+/// or 0 outside a call and before the first write.
+pub const CELL_NEXT: usize = 3;
+/// The word of a cell with what it held before the first of those writes.
+pub const CELL_BEFORE: usize = 4;
 pub const LIST_SLICE_WORDS: usize = 4;
 
 /// `slots` as a header counts them; `None` when no block has room for that many.

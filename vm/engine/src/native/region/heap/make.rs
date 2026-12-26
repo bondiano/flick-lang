@@ -225,7 +225,7 @@ fn emit_text_or_list(em: &mut FnEmitter<'_, '_>, instr: &Instr) -> bool {
 }
 
 /// Leaves a block for `fields` of them in `s_i32_1`, or returns.
-fn emit_block(em: &mut FnEmitter<'_, '_>, fields: usize) {
+pub(super) fn emit_block(em: &mut FnEmitter<'_, '_>, fields: usize) {
     let cap = FlatHeap::rounded_words(HEADER_WORDS + fields);
     push_ops(em, &[I::I32Const(i32::from(cap)), I::Call(FN_ALLOC)]);
     keep_block(em);
@@ -259,7 +259,7 @@ pub(super) fn emit_object(
     emit_fields(em, values);
 }
 
-fn emit_header(em: &mut FnEmitter<'_, '_>, kind: u8, flags: u8, fields: usize) {
+pub(super) fn emit_header(em: &mut FnEmitter<'_, '_>, kind: u8, flags: u8, fields: usize) {
     let slots = u16::try_from(fields).expect("fields fit u16");
     em.heap_store(&[
         I::LocalGet(em.s_i32_1),

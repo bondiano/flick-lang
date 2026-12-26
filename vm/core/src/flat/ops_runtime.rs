@@ -10,7 +10,7 @@ use super::cold::{
 };
 use super::heap::{FlatCause, FlatHeap, FlatId};
 use super::layout::{
-    HEADER_WORDS, OBJ_AGGREGATE, OBJ_ARENA, OBJ_BIGINT, OBJ_BYTES, OBJ_CAUSE, OBJ_CELL, OBJ_COLD,
+    HEADER_WORDS, OBJ_AGGREGATE, OBJ_ARENA, OBJ_BIGINT, OBJ_BYTES, OBJ_CAUSE, OBJ_COLD,
     OBJ_CONTEXT, OBJ_EXIT, OBJ_FLAG_STRING_ASCII, OBJ_LAZY, OBJ_LIST_ITER, OBJ_RECOVERY,
     OBJ_REUSE_TOKEN, OBJ_SERVICE_TAG, OBJ_STRING, word0_kind, word1_aux_id,
 };
@@ -123,69 +123,6 @@ impl FlatHeap {
             Lit::BigInt(s) => self.alloc_bigint(s.clone()),
             Lit::String(s) => self.alloc_string(s.clone()),
         })
-    }
-
-    pub fn alloc_cell(&mut self, execution: usize, val: FlatVal) -> (FlatId, FlatVal) {
-        let v = self.alloc_cold(
-            OBJ_CELL,
-            0,
-            ColdObject::Cell {
-                execution,
-                contents: Some(val),
-            },
-        );
-        (FlatId::from_ptr_val(v).expect("cell id"), v)
-    }
-
-    pub fn cell_read(&mut self, execution: usize, id: FlatId) -> Result<FlatVal, Error> {
-        let ptr = self.check_id(id)?;
-        if word0_kind(self.word0(ptr)) != OBJ_CELL {
-            return Err(Error::ExpectedCell);
-        }
-        let inner = match self.cold_get(word1_aux_id(self.word1(ptr))) {
-            Some(ColdObject::Cell {
-                execution: ex,
-                contents: Some(v),
-            }) => {
-                if *ex != execution {
-                    return Err(Error::ForeignCell);
-                }
-                *v
-            }
-            _ => return Err(Error::ExpectedCell),
-        };
-        self.dup(inner)
-    }
-
-    pub fn cell_write(
-        &mut self,
-        execution: usize,
-        id: FlatId,
-        new_val: FlatVal,
-    ) -> Result<(), Error> {
-        let ptr = self.check_id(id)?;
-        if word0_kind(self.word0(ptr)) != OBJ_CELL {
-            self.drop_val(new_val)?;
-            return Err(Error::ExpectedCell);
-        }
-        let cold_idx = word1_aux_id(self.word1(ptr));
-        let Some(ColdObject::Cell {
-            execution: ex,
-            contents,
-        }) = self.cold_get_mut(cold_idx)
-        else {
-            self.drop_val(new_val)?;
-            return Err(Error::ExpectedCell);
-        };
-        if *ex != execution {
-            self.drop_val(new_val)?;
-            return Err(Error::ForeignCell);
-        }
-        let prev = contents.replace(new_val);
-        if let Some(old) = prev {
-            self.drop_val(old)?;
-        }
-        Ok(())
     }
 
     pub fn alloc_arena(&mut self, execution: usize) -> (FlatId, FlatVal) {
