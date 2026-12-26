@@ -205,7 +205,7 @@ pub fn parse_code(text: &str) -> Option<CodeRef> {
 }
 
 /// The 36-byte wire address `text` spells in hexadecimal.
-fn wire(text: &str) -> Option<Vec<u8>> {
+pub(super) fn wire(text: &str) -> Option<Vec<u8>> {
     if text.len() != 72 || !text.is_ascii() {
         return None;
     }

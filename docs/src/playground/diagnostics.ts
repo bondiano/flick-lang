@@ -1,3 +1,6 @@
+/** The package that holds the modules of a project around the one being analysed. */
+export const PROJECT = "project";
+
 /** A change a fix makes, in UTF-16 offsets of the module. */
 export interface Edit {
   readonly start: number;
@@ -37,21 +40,29 @@ export interface DiagnosticEvent extends Located {
   readonly message: string;
   /** `line:column` in the module, from the compiler; absent elsewhere. */
   readonly at?: string;
+  /** `null` for one of no file, as when a backend did not load. */
+  readonly path?: string | null;
   readonly related?: ReadonlyArray<Located & { readonly message: string; readonly path: string }>;
   readonly fixes?: Array<{ readonly message: string; readonly edits: Array<Located & { readonly replacement: string }> }>;
 }
+
+/** The file of a project's own module, as its tab names it; empty for any other. */
+const projectFile = (path?: string | null): string => {
+  const root = `packages/${PROJECT}/`;
+  return path?.startsWith(root) ? path.slice(root.length) : "";
+};
 
 export const diagnostics = (source: string, events: ReadonlyArray<DiagnosticEvent>): Array<Diagnostic> => events.map((event) => ({
   code: event.code,
   severity: event.severity,
   message: event.message,
-  at: event.at ?? "",
+  at: event.at ?? projectFile(event.path),
   start: event.from ?? -1,
   end: event.to ?? -1,
   related: (event.related ?? []).map(({ path, message, from, to }) => {
     // WASM leaves built-in module ranges in bytes. Only Main.fl belongs to the editor.
     if (path !== "Main.fl" || from === undefined || to === undefined || from < 0 || from > to || to > source.length) {
-      return { message, at: path, start: -1, end: -1 };
+      return { message, at: projectFile(path) || path, start: -1, end: -1 };
     }
     const before = source.slice(0, from);
     const line = (before.match(/\n/g)?.length ?? 0) + 1;

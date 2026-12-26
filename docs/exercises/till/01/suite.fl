@@ -1,0 +1,10 @@
+module Suite exposing (tests)
+
+import Price
+import Test exposing (expect, to)
+
+suite "total" {
+  test "of no goods is nothing" { expect (Price.total []) |> to.equal 0 }
+
+  test "adds the prices" { expect (Price.total [250, 120, 30]) |> to.equal 400 }
+}

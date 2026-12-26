@@ -52,6 +52,20 @@ let activeChannel: CompilerChannel = "main";
 // the official packages the module sees, which every request names
 let selectedPackages: ReadonlyArray<string> = ["std"];
 
+/** A file of a project, by its path from the project's root. */
+export interface ProjectFile {
+  readonly path: string;
+  readonly text: string;
+}
+// a project's files with the one in the editor; none for a single module
+let project: { readonly files: ReadonlyArray<ProjectFile>; readonly active: string } = { files: [], active: "" };
+
+/** The modules a request about `path` sees beside it; every module for a path the project has not. */
+const beside = (path: string): Record<string, string> =>
+  Object.fromEntries(project.files
+    .filter((file) => file.path !== path && file.path.startsWith("src/") && file.path.endsWith(".fl"))
+    .map((file) => [file.path.slice("src/".length), file.text]));
+
 const normalizeChannel = (channel: string): CompilerChannel => (channel === "release" ? "release" : "main");
 
 const detail = (error: unknown): string => error instanceof Error ? (error.stack ?? error.message) : String(error);
@@ -202,7 +216,7 @@ const instance = (channel: CompilerChannel): Worker => {
   return worker;
 };
 
-const requestOn = <T>(channel: CompilerChannel, operation: Operation, signal?: AbortSignal): Promise<T> => {
+const requestOn = <T>(channel: CompilerChannel, operation: Operation, signal?: AbortSignal, path = project.active): Promise<T> => {
   if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException("The operation was aborted", "AbortError"));
   const slot = channels[channel];
   let worker: Worker;
@@ -239,7 +253,7 @@ const requestOn = <T>(channel: CompilerChannel, operation: Operation, signal?: A
     reject(signal?.reason ?? new DOMException("The operation was aborted", "AbortError"));
   };
   slot.pending.set(id, {
-    message: { ...operation, id, packages: selectedPackages },
+    message: { ...operation, id, packages: selectedPackages, ...(project.files.length > 0 ? { modules: beside(path) } : {}) },
     resolve: (result) => { cleanup(); resolve(result as T); },
     reject: (error) => { cleanup(); reject(error); },
   });
@@ -248,8 +262,8 @@ const requestOn = <T>(channel: CompilerChannel, operation: Operation, signal?: A
   return promise;
 };
 
-const request = <T>(operation: Operation, signal?: AbortSignal): Promise<T> =>
-  requestOn<T>(activeChannel, operation, signal);
+const request = <T>(operation: Operation, signal?: AbortSignal, path?: string): Promise<T> =>
+  requestOn<T>(activeChannel, operation, signal, path);
 
 /** Selects which compiler worker (`main` or `release`) subsequent calls use. */
 export const setCompilerChannel = (channel: string): void => {
@@ -288,13 +302,32 @@ export const selectPackages = (selected: ReadonlyArray<string>): void => {
   selectedPackages = [...selected];
 };
 
+/** Whether the editor has a file of the project that is no module. */
+const isData = (): boolean => project.active !== "" && !project.active.endsWith(".fl");
+
+/** Selects a project's files and the one in the editor, whose text later requests carry themselves. */
+export const selectProject = (files: ReadonlyArray<ProjectFile>, active: string): void => {
+  project = { files, active };
+};
+
+/** The diagnostics of each module of the selected project, with its path. */
+export const checkProject = async (signal: AbortSignal): Promise<ReadonlyArray<{ readonly path: string; readonly diagnostics: ReadonlyArray<Diagnostic> }>> => {
+  const modules = project.files.filter((file) => file.path.startsWith("src/") && file.path.endsWith(".fl"));
+  const checked = [];
+  // one after another: the worker has one session, which each of them changes
+  for (const { path, text } of modules) {
+    checked.push({ path, diagnostics: await request<Array<Diagnostic>>({ action: "check", source: text }, signal, path) });
+  }
+  return checked;
+};
+
 /** The diagnostics of `source`: an analysis, which is quick, and no emit. */
-export const check = (source: string, signal: AbortSignal): Promise<Array<Diagnostic>> =>
-  request<Array<Diagnostic>>({ action: "check", source }, signal);
+export const check = async (source: string, signal: AbortSignal): Promise<Array<Diagnostic>> =>
+  isData() ? [] : request<Array<Diagnostic>>({ action: "check", source }, signal);
 
 /** What the compiler writes for `source` in `profile`: its JavaScript, `.d.ts` and diagnostics. */
-export const compile = (source: string, profile: string, signal: AbortSignal): Promise<Generated> =>
-  request<Generated>({ action: "compile", source, profile }, signal);
+export const compile = async (source: string, profile: string, signal: AbortSignal): Promise<Generated> =>
+  isData() ? { code: "", dts: "", diagnostics: [] } : request<Generated>({ action: "compile", source, profile }, signal);
 
 /** Declaration graph is requested only for explicit exercise checks. */
 export const compileExercise = (source: string, signal: AbortSignal): Promise<CompiledExercise> =>
@@ -424,12 +457,19 @@ export interface PreparedRun {
   readonly tests?: BrowserTestOptions;
 }
 
+/** The file a project runs. */
+const MAIN = "src/Main.fl";
+
 /** Preparation stays cancelable without spending the program's execution budget. */
 export const prepareRun = async (source: string, profile: string, signal: AbortSignal): Promise<PreparedRun> => {
   closePreview();
   const generation = previewGeneration;
-  const built = await request<Built>({ action: "build", source, profile }, signal);
-  return { built, generation };
+  const main = project.files.find((file) => file.path === MAIN);
+  if (main === undefined || project.active === MAIN) return { built: await request<Built>({ action: "build", source, profile }, signal), generation };
+  // the editor has another file of the project: what is wrong in the main one names it
+  const built = await request<Built>({ action: "build", source: main.text, profile }, signal, MAIN);
+  const diagnostics = built.diagnostics.map((one) => ({ ...one, at: one.start < 0 ? one.at : `${MAIN}:${one.at}`, start: -1, end: -1, fixes: [], related: [] }));
+  return { built: { ...built, diagnostics }, generation };
 };
 
 /** Execute one prepared result in the existing isolated, terminable runner. */
@@ -535,6 +575,10 @@ export const prepareTests = async (source: string, profile: string, filter: stri
 /** Shared exercise consumers can supply source containing their hidden suites. */
 export const runTestSuites = async (source: string, options: BrowserTestOptions, signal: AbortSignal): Promise<Execution> =>
   runTestsBuilt(await request<Built>({ action: "build", source, profile: "debug" }, signal), options, signal);
+
+/** Builds and runs a test module that the selected project does not have, against all its modules. */
+export const runProjectTests = async (suite: string, options: BrowserTestOptions, signal: AbortSignal): Promise<Execution> =>
+  runTestsBuilt(await request<Built>({ action: "build", source: suite, profile: "debug" }, signal, ""), options, signal);
 
 /** Build and run under one caller's signal. */
 export const run = async (source: string, profile: string, signal: AbortSignal): Promise<Execution> => {

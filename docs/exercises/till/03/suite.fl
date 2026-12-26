@@ -1,0 +1,37 @@
+module Suite exposing (tests)
+
+import Host
+import Main
+import Price
+import Ref
+import Test exposing (expect, to)
+
+/// A console of the test's own, which keeps the lines it is told.
+recording : Ref (List String) -> Layer {State} none {Host.Console}
+let recording lines =
+  Layer.succeed Host.Console {
+    stdout_line = fun text -> Ref.update lines (++ [text])
+    stderr_line = fun _ -> ()
+    stdout_write = fun text -> Ref.update lines (++ [text])
+  }
+
+suite "of_items" {
+  test "of no items is nothing" { expect (Price.of_items []) |> to.equal 0 }
+
+  test "counts each item" {
+    expect
+      (Price.of_items [
+        { name = "tea"; price = 250; count = 2 },
+        { name = "bun"; price = 120; count = 1 },
+      ])
+      |> to.equal 620
+  }
+}
+
+suite "main" {
+  test "prints what to pay" {
+    let lines = Ref.make []
+    provide (recording lines) { Main.main () }
+    expect (Ref.get lines) |> to.equal ["To pay: 558"]
+  }
+}

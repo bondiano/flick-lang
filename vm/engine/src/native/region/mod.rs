@@ -193,6 +193,14 @@ mod enabled {
             Self::from_plan(HeapPlan::plain(bytecode), backend, false)
         }
 
+        /// Compiles the pure regions of `bytecode` using an explicit [`RegionBackend`].
+        pub fn compile_all_with_backend(
+            bytecode: &Arc<EnginePrepared>,
+            backend: Arc<dyn RegionBackend>,
+        ) -> Result<Self, String> {
+            Self::from_plan(HeapPlan::plain(bytecode), backend, false)
+        }
+
         /// Compiles the pure regions, taking in the functions of `hot`.
         #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
         pub fn compile_with_hot(
