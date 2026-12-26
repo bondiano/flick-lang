@@ -1,0 +1,13 @@
+module App.Audit exposing (Audit, record)
+
+effect Audit =
+  note : Int -> Unit
+
+record : Int ->{Audit} Int
+let record n
+where
+  require (0 <= n)
+  ensure (fun kept -> kept == n)
+=
+  let () = Audit.note n
+  n

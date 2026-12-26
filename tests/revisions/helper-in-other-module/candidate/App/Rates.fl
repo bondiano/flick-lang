@@ -1,0 +1,4 @@
+module App.Rates exposing (fee)
+
+fee : Int -> Int
+let fee net = if net <= 100 then 5 else 0

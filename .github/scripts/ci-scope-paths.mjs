@@ -377,6 +377,10 @@ function classifyNonCrateFile(file, state) {
     else if (file.startsWith("tests/book/")) flags.run_docs = true;
     else if (file.startsWith("tests/plugins/")) flags.run_plugins = true;
     else if (file.startsWith("tests/backends/")) flags.run_backends = true;
+    else if (file.startsWith("tests/revisions/")) {
+      flags.run_unit_flick = true;
+      flags.run_unit_core = true;
+    }
     else {
       flags.run_e2e_tests = true;
       flags.run_unit_core = true;

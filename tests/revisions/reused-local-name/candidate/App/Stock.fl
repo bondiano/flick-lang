@@ -1,0 +1,7 @@
+module App.Stock exposing (receive)
+
+step : Int -> Int
+let step = (+ 1)
+
+receive : Int -> Int
+let receive n = step n

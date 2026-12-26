@@ -14,6 +14,8 @@ which behavior are in the
   `run/rt.txt`).
 - `language/` — a Flick project pinning semantics JS and Go share.
 - `syntax/` — grammar-only programs and `spec_examples.txt` pins.
+- `revisions/` — pairs of revisions and what a comparison of each must say
+  (`manifest.json`); `flick/tests/cli/prove_revisions.rs` checks them.
 - `ffi/` — packages for `flick ffi` and the `.d.ts` importer;
   `postgres/` — `just e2e-postgres`; `plugins/pairs/`,
   `backends/literal/` — the test plugin and backend crates.
