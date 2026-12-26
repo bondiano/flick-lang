@@ -1,0 +1,17 @@
+// Freestanding wasm32 counterpart for `#2528`/`#2530` control-handler oracle (0 imports).
+module CrossEngine.ControlProbeWasm exposing (score)
+
+effect Policy =
+  control adjust : Int -> Int
+
+score : Int -> Int -> Int
+let score n seed =
+  try
+    let mut i = 0
+    let mut x = seed
+    while i < n do
+      x = Policy.adjust ((x * 173 + 13849) % 65521)
+      i = i + 1
+    x
+  with
+  | Policy.adjust x -> resume (if x < 16384 then x + 23 else x - 7)

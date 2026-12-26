@@ -1,0 +1,26 @@
+// Independent `#2528`/`#2530` cross-engine closed control-handler oracle.
+module CrossEngine.ControlProbe exposing (main, score)
+
+import Host
+import Int
+
+effect Policy =
+  control adjust : Int -> Int
+
+score : Int -> Int -> Int
+let score n seed =
+  try
+    let mut i = 0
+    let mut x = seed
+    while i < n do
+      x = Policy.adjust ((x * 173 + 13849) % 65521)
+      i = i + 1
+    x
+  with
+  | Policy.adjust x -> resume (if x < 16384 then x + 23 else x - 7)
+
+main : Unit ->{IO} Unit
+let main () =
+  let _ = Host.raw_stdout_line (Int.to_string (score 0 (-99)))
+  let _ = Host.raw_stdout_line (Int.to_string (score 1 0))
+  Host.raw_stdout_line (Int.to_string (score 256 12345))

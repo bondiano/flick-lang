@@ -1,0 +1,16 @@
+// Freestanding wasm32 counterpart for `#2528` direct and mutual tail-call oracle (0 imports).
+module CrossEngine.TailCallsWasm exposing (count_down, is_even_i32)
+
+count_down : Int -> Int -> Int
+let rec count_down n acc = if n == 0 then acc else count_down (n - 1) (acc + 1)
+
+rec {
+  is_even : Int -> Bool
+  let is_even n = if n == 0 then true else is_odd (n - 1)
+
+  is_odd : Int -> Bool
+  let is_odd n = if n == 0 then false else is_even (n - 1)
+}
+
+is_even_i32 : Int -> Int
+let is_even_i32 n = if is_even n then 1 else 0

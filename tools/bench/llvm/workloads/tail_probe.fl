@@ -1,0 +1,23 @@
+// Frozen `#2527`/`#2530` ordinary tail-op probe: 1,048,576 updates from 12345 -> 15158.
+module Bench.TailProbe exposing (main, score)
+
+import Host
+import Int
+
+effect Policy =
+  tail adjust : Int -> Int
+
+score : Int -> Int -> Int
+let score n seed =
+  try
+    let mut i = 0
+    let mut x = seed
+    while i < n do
+      x = Policy.adjust ((x * 173 + 13849) % 65521)
+      i = i + 1
+    x
+  with
+  | Policy.adjust x -> if x < 16384 then x + 23 else x - 7
+
+main : Unit ->{IO} Unit
+let main () = Host.raw_stdout_line (Int.to_string (score 1048576 12345))

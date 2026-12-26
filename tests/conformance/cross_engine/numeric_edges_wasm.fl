@@ -1,0 +1,27 @@
+// Freestanding wasm32 counterpart for `#2528` numeric edge oracle (0 imports).
+module CrossEngine.NumericEdgesWasm exposing (
+  div_zero,
+  min_div_neg1,
+  min_rem_neg1,
+  neg_div,
+  neg_rem,
+  wrap_max,
+)
+
+wrap_max : Int
+let wrap_max = 2147483647 + 1
+
+div_zero : Int
+let div_zero = 7 / 0
+
+min_div_neg1 : Int
+let min_div_neg1 = -2147483648 / -1
+
+min_rem_neg1 : Int
+let min_rem_neg1 = -2147483648 % -1
+
+neg_div : Int
+let neg_div = -7 / 2
+
+neg_rem : Int
+let neg_rem = -7 % 2

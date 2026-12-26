@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "uncertaintyRule": {
+    "minPairs": 5,
+    "relativeNoiseBand": 0.05,
+    "maxSpreadRatio": 0.25,
+    "description": "Simultaneous win requires LLVM median wall time < Go*(1-0.05) AND LLVM peak RSS < Go*(1-0.05) with spreadRatio <= 0.25."
+  },
+  "workloads": [
+    {
+      "name": "scalar_loop",
+      "category": "scalar-loop",
+      "flick": "workloads/scalar_loop.fl",
+      "goDir": "go/scalar_loop",
+      "expectedStdout": "30000000\n",
+      "llvmExpected": "pass"
+    },
+    {
+      "name": "control_probe",
+      "category": "closed-control-handler",
+      "flick": "workloads/control_probe.fl",
+      "goDir": "go/control_probe",
+      "expectedStdout": "15158\n",
+      "llvmExpected": "pass"
+    },
+    {
+      "name": "tail_probe",
+      "category": "ordinary-tail-op",
+      "flick": "workloads/tail_probe.fl",
+      "goDir": "go/tail_probe",
+      "expectedStdout": "15158\n",
+      "llvmExpected": "pass"
+    },
+    {
+      "name": "direct_probe",
+      "category": "direct-arithmetic",
+      "flick": "workloads/direct_probe.fl",
+      "goDir": "go/direct_probe",
+      "expectedStdout": "15158\n",
+      "llvmExpected": "pass"
+    },
+    {
+      "name": "adt_closure",
+      "category": "adt-and-closure-alloc",
+      "flick": "workloads/adt_closure.fl",
+      "goDir": "go/adt_closure",
+      "expectedStdout": "47579\n",
+      "llvmExpected": "pass"
+    },
+    {
+      "name": "suspend_pressure",
+      "category": "non-tail-suspension-memory",
+      "flick": "workloads/suspend_pressure.fl",
+      "goDir": "go/suspend_pressure",
+      "expectedStdout": "32762\n",
+      "llvmExpected": "refused"
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+// Frozen `#2527` ADT + capturing closure allocation workload (100,000 steps -> 47579).
+module Bench.AdtClosure exposing (main, run)
+
+import Host
+import Int
+
+type Step = Add Int Int | Scale Int Int
+
+apply_step : Int -> Step -> Int
+let apply_step bias step =
+  let add_bias v = (v + bias) % 65521
+  match step with
+  | Add a b -> add_bias (a + b)
+  | Scale k v -> add_bias (k * v)
+
+run : Int -> Int
+let run n =
+  let mut s = 17
+  let mut i = 0
+  while i < n do
+    let step = if i % 2 == 0 then Add s (i % 97) else Scale 3 s
+    s = apply_step 13 step
+    i = i + 1
+  s
+
+main : Unit ->{IO} Unit
+let main () = Host.raw_stdout_line (Int.to_string (run 100000))

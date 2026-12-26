@@ -1,0 +1,14 @@
+// Independent `#2528` cross-engine observable evaluation & handler-boundary order oracle.
+module CrossEngine.CleanupOrder exposing (main)
+
+import Host
+
+emit_step : String -> Unit ->{IO} Unit
+let emit_step label () = Host.raw_stdout_line label
+
+main : Unit ->{IO} Unit
+let main () =
+  let _ = emit_step "enter" ()
+  let _ = emit_step "step-1" ()
+  let _ = emit_step "step-2" ()
+  emit_step "leave" ()

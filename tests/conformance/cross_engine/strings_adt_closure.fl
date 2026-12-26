@@ -1,0 +1,21 @@
+// Independent `#2528` cross-engine UTF-16 surrogate, ADT, and capturing-closure oracle.
+module CrossEngine.StringsAdtClosure exposing (main)
+
+import Host
+import Int
+import String
+
+type Boxed = Leaf Int | Pair Int Int
+
+eval_box : Int -> Boxed -> Int
+let eval_box k b =
+  let add_k = (+ k)
+  match b with
+  | Leaf v -> add_k v
+  | Pair a c -> add_k (a + c)
+
+main : Unit ->{IO} Unit
+let main () =
+  let text = "a" ++ "😀" ++ "b"
+  let _ = Host.raw_stdout_line (Int.to_string (String.length text))
+  Host.raw_stdout_line (Int.to_string (eval_box 10 (Pair 14 20)))
