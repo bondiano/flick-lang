@@ -11,7 +11,8 @@ export const lessonData = (): Omit<Exercise, "starter"> | undefined => {
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the build validates and embeds this data
   return text ? JSON.parse(text) as Omit<Exercise, "starter"> : undefined;
 };
-export const lessonKey = (kind: string): string => `flick.lesson.${(document.getElementById("flick-playground")?.dataset.lesson ?? "").replaceAll("/", ".")}.${kind}`;
+export const lessonKey = (kind: string, lesson = document.getElementById("flick-playground")?.dataset.lesson ?? ""): string =>
+  `flick.lesson.${lesson.replaceAll("/", ".")}.${kind}`;
 export const completeLesson = (): void => {
   try { localStorage.setItem(lessonKey("done"), "1"); } catch { /* local progress is optional */ }
   const key = (document.getElementById("flick-playground")?.dataset.lesson ?? "").replaceAll("/", ".");

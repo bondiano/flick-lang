@@ -1,0 +1,9 @@
+module Price exposing (discounted, total)
+
+/// What the goods with these prices cost together.
+total : List Int -> Int
+let total prices = List.sum prices
+
+/// `sum` after `percent` of it is taken off.
+discounted : Int -> Int -> Int
+let discounted percent sum = sum * percent / 100

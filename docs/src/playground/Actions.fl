@@ -8,6 +8,7 @@ module Actions exposing (
   switch_compiler,
   edit,
   edited,
+  open_file,
   choose,
   toggle_package,
   format,
@@ -33,6 +34,8 @@ module Actions exposing (
   reveal_lesson_hint,
   show_lesson_solution,
   reset_lesson,
+  download_project,
+  finish_local_step,
 )
 
 import Dom exposing (compiler_in_address, load_markdown, notify, source_value, tab_in_address)
@@ -45,6 +48,8 @@ import State exposing (
   Execution,
   Generated,
   Model,
+  Checked,
+  ProjectFile,
   SyntaxToken,
   Tab(..),
   RunMode(..),
@@ -58,10 +63,13 @@ import State exposing (
   is_stale,
   list_key,
   profile_name,
+  program,
   requested_tab,
   source_has_tests,
   tr,
   wants_code,
+  with_source,
+  writable,
 )
 import TestExtract
 import Atom
@@ -97,6 +105,10 @@ foreign from "./compiler.ts"
   select_packages : List String ->{IO} Unit "selectPackages"
     no catch
     arity 1
+  /// Gives the compiler a project's files and the path of the one in the editor.
+  select_project : List ProjectFile -> String ->{IO} Unit "selectProject"
+    no catch
+    arity 2
   set_compiler_channel : String ->{IO} Unit "setCompilerChannel"
     no catch
     arity 1
@@ -134,8 +146,8 @@ foreign from "./editor.ts"
 {
   load_editor : Unit ->{Async; JsError} Unit "loadEditor"
     arity 0
-  mount_editor : String -> String ->{; JsError} Unit "mountEditor"
-    arity 2
+  mount_editor : String -> String -> Bool ->{; JsError} Unit "mountEditor"
+    arity 3
   editor_text : Unit ->{IO} String "editorText"
     no catch
     arity 0
@@ -176,12 +188,25 @@ foreign from "./drafts.ts"
   download_source : String ->{IO} Unit "downloadSource"
     no catch
     arity 1
+  /// The files of a project's step: what it opens with (`"start"`), its answer (`"solution"`) or the learner's (`"draft"`).
+  step_files : String ->{IO} List ProjectFile "stepFiles"
+    no catch
+    arity 1
+  save_step : List ProjectFile ->{IO} Unit "saveStep"
+    no catch
+    arity 1
+  /// Keeps the files of a step that is done, from which the next one starts.
+  pass_step : List ProjectFile ->{IO} Unit "passStep"
+    no catch
+    arity 1
+  download_step : List ProjectFile ->{Async; JsError} Unit "downloadStep"
+    arity 1
 }
 
 foreign from "./lesson.ts"
   catch JsError.from_js
 {
-  evaluate_lesson : String ->{Async; JsError} String "checkLesson"
+  evaluate_lesson : String ->{Async; JsError} Checked "checkLesson"
     arity 1
     cancel signal
   cancel_lesson : Unit ->{IO} Unit "cancelLesson"
@@ -219,7 +244,7 @@ let adopt_source model =
   // A later example selection may not have committed its textarea yet.
   if m.revision == 0 && m.source == first_source m.examples then
     let source = source_value ()
-    if source != m.source then update model ({ ..._; source })
+    if source != m.source then update model (with_source source)
 
 paint_selected_test : Atom.Writable Model ->{Atom.Write} Unit
 let paint_selected_test model =
@@ -249,26 +274,31 @@ let prepare_highlighting model =
   with
   | JsError failure -> syntax_failure model failure.message
 
-/// Opens CodeMirror on the source; the native field stays when it cannot load.
-prepare_editor : Atom.Writable Model -> String ->{IO, Async, Atom.Write} Unit
-let prepare_editor model label =
-  let loaded =
-    try Ok (load_editor ()) with
-    | JsError failure -> Err failure.message
-  // what was typed into the field until now is the source the editor opens on
-  adopt_source model
+/// Opens CodeMirror on the source, which starts a history of its own.
+open_editor : Atom.Writable Model ->{IO, Atom.Write} Unit
+let open_editor model =
   let m = Atom.current model
+  let label = tr m.locale "Flick source code" "Исходный код Flick"
   let opened =
-    match loaded with
-    | Err message -> Err message
-    | Ok () ->
-      try Ok (mount_editor m.source label) with
-      | JsError failure -> Err failure.message
+    try Ok (mount_editor m.source label (writable m)) with
+    | JsError failure -> Err failure.message
   match opened with
   | Err message -> update model ({ ..._; syntax_error = message })
   | Ok () ->
     update model ({ ..._; editor_open = true })
     mark_diagnostics m.source m.diagnostics
+
+/// Loads CodeMirror and opens it; the native field stays when it cannot load.
+prepare_editor : Atom.Writable Model ->{IO, Async, Atom.Write} Unit
+let prepare_editor model =
+  let loaded =
+    try Ok (load_editor ()) with
+    | JsError failure -> Err failure.message
+  // what was typed into the field until now is the source the editor opens on
+  adopt_source model
+  match loaded with
+  | Err message -> update model ({ ..._; syntax_error = message })
+  | Ok () -> open_editor model
 
 /// Checks the source after an edit, which is quick, and emits it only when a
 /// tab shows what the compiler writes and that is not known yet.
@@ -539,10 +569,53 @@ let switch_compiler model target =
 
 edit : Atom.Writable Model -> String ->{IO, Atom.Write} Unit
 let edit model source =
+  // a file a step gives is only read; the native field has no such mode
+  if writable (Atom.current model) then
+    cancel_lesson ()
+    update model (fun m -> { ...with_source source m; lesson_result = ""; lesson_cases = [] })
+    save model
+    notify "fp-compile"
+
+/// Keeps the draft, and gives the compiler the project's files as they are now.
+save : Atom.Writable Model ->{IO, Atom.Write} Unit
+let save model =
+  let m = Atom.current model
+  if m.files == [] then
+    save_draft m.source m.packages
+  else
+    select_project m.files m.file
+    save_step m.files
+
+/// Shows the project's file `path` in the editor.
+open_file : Atom.Writable Model -> String ->{IO, Atom.Write} Unit
+let open_file model path =
+  let m = Atom.current model
+  match List.find (_.path == path) m.files with
+  | None -> ()
+  | Some file ->
+    select_project m.files path
+    update model (fun m -> {
+      ...m
+      file = path
+      source = file.text
+      revision = m.revision + 1
+      diagnostics = []
+    })
+    if m.editor_open then open_editor model
+    notify "fp-compile"
+
+/// Takes `files` as the project's, with the same one open.
+use_files : Atom.Writable Model -> List ProjectFile ->{IO, Atom.Write} Unit
+let use_files model files =
   cancel_lesson ()
-  update model ({ ..._; source; lesson_result = "" })
-  save_draft source (Atom.current model).packages
-  notify "fp-compile"
+  update model (fun m -> {
+    ...m
+    files
+    revision = m.revision + 1
+    lesson_result = ""
+    lesson_cases = []
+  })
+  open_file model (Atom.current model).file
 
 /// Makes `packages` the official packages the source sees, for its check,
 /// the editor, what the compiler writes and a run alike.
@@ -562,7 +635,7 @@ let toggle_package model name =
     else
       List.filter (_1 == name || List.contains _1 m.packages) m.offered
   use_packages model packages
-  save_draft m.source packages
+  save model
   notify "fp-compile"
 
 /// Takes in what the reader typed into the editor.
@@ -577,6 +650,21 @@ let replace model source =
 
 restore_source : Atom.Writable Model ->{IO, Async, Atom.Write} Unit
 let restore_source model =
+  if (Atom.current model).files == [] then restore_module model else restore_step model
+  // every request names the selection, so it is the compiler's before the first one
+  select_packages (Atom.current model).packages
+
+/// A step opens on the learner's draft, or on their code of the step before.
+restore_step : Atom.Writable Model ->{IO, Atom.Write} Unit
+let restore_step model =
+  let files = step_files "draft"
+  if files != (Atom.current model).files then
+    use_files model files
+  else
+    select_project files (Atom.current model).file
+
+restore_module : Atom.Writable Model ->{IO, Async, Atom.Write} Unit
+let restore_module model =
   let cur = Atom.current model
   if cur.allow_release && cur.release_tag != "" && compiler_in_address () == "release" then
     set_compiler_channel "release"
@@ -596,8 +684,6 @@ let restore_source model =
       })
   with
   | JsError _ -> ()
-  // every request names the selection, so it is the compiler's before the first one
-  select_packages (Atom.current model).packages
 
 open_in_repl : Atom.Writable Model ->{Async, Atom.Write} Unit
 let open_in_repl model =
@@ -645,6 +731,11 @@ let share model =
         "Не удалось создать ссылку в этом браузере."
   update model ({ ..._; storage_notice = message })
 
+download_project : Atom.Writable Model ->{Async, Atom.Write} Unit
+let download_project model =
+  try download_step (Atom.current model).files with
+  | JsError failure -> update model ({ ..._; storage_notice = failure.message })
+
 download : Atom.Writable Model ->{IO, Atom.Write} Unit
 let download model = download_source (Atom.current model).source
 
@@ -689,63 +780,75 @@ let check_lesson model =
   else
     check_code model
 
+/// What the outcome of a check says, with the problem that stopped it.
+verdict : Model -> Checked -> String
+let verdict m checked =
+  let say = tr m.locale
+  let message =
+    match checked.outcome with
+    | "passed" ->
+      if m.files == [] then
+        say
+          "Correct. The signature and output match."
+          "Верно. Сигнатура и вывод совпадают с заданием."
+      else
+        say "Correct. Every test passes." "Верно. Все тесты проходят."
+    | "tests" ->
+      if m.files == [] then
+        say
+          "The output matches, but the tests do not pass. Try other inputs too."
+          "Вывод совпадает, но тесты не проходят. Попробуйте и другие входные данные."
+      else
+        say
+          "The code compiles, but not every test passes."
+          "Код компилируется, но проходят не все тесты."
+    | "missing" ->
+      say
+        "The code compiles, but the tests do not find what the task asks for."
+        "Код компилируется, но тесты не находят того, что просит задание."
+    | "fix-errors" -> say "Fix the compiler errors first." "Сначала исправьте ошибки компилятора."
+    | "other-errors" ->
+      say
+        "This is not the error the task starts with. Fix the new compiler errors first."
+        "Это не та ошибка, с которой начинается задание. Сначала исправьте новые ошибки компилятора."
+    | "todo" ->
+      say
+        "The code compiles. Replace the todo with your answer."
+        "Код компилируется. Замените todo своим ответом."
+    | "type" ->
+      say
+        "Export the function with the signature requested in the task."
+        "Экспортируйте функцию с сигнатурой из задания."
+    | "output" -> say "The output does not match the task." "Вывод не совпадает с заданием."
+    | "timeout" ->
+      say
+        "The check ran out of time. Look for a loop that never ends."
+        "Время проверки вышло. Поищите бесконечный цикл."
+    | "stopped" -> ""
+    | _ ->
+      say "The check could not finish. Try again." "Проверка не завершилась. Попробуйте ещё раз."
+  if checked.detail == "" then message else message ++ " " ++ checked.detail
+
 check_code : Atom.Writable Model ->{IO, Async, Atom.Write} Unit
 let check_code model =
   let m = Atom.current model
-  update model ({ ..._; lesson_checking = true; lesson_result = "" })
-  let result =
+  update model ({ ..._; lesson_checking = true; lesson_result = ""; lesson_cases = [] })
+  let checked =
     try evaluate_lesson m.source with
-    | JsError _ -> "failed"
-  let message =
-    if result == "passed" then
-      tr
-        m.locale
-        "Correct. The signature and output match."
-        "Верно. Сигнатура и вывод совпадают с заданием."
-    else if result == "fix-errors" then
-      tr m.locale "Fix the compiler errors first." "Сначала исправьте ошибки компилятора."
-    else if result == "other-errors" then
-      tr
-        m.locale
-        "This is not the error the task starts with. Fix the new compiler errors first."
-        "Это не та ошибка, с которой начинается задание. Сначала исправьте новые ошибки компилятора."
-    else if result == "todo" then
-      tr
-        m.locale
-        "The code compiles. Replace the todo with your answer."
-        "Код компилируется. Замените todo своим ответом."
-    else if result == "type" then
-      tr
-        m.locale
-        "Export the function with the signature requested in the task."
-        "Экспортируйте функцию с сигнатурой из задания."
-    else if result == "output" then
-      tr m.locale "The output does not match the task." "Вывод не совпадает с заданием."
-    else if result == "tests" then
-      tr
-        m.locale
-        "The output matches, but the tests do not pass. Try other inputs too."
-        "Вывод совпадает, но тесты не проходят. Попробуйте и другие входные данные."
-    else if result == "timeout" then
-      tr
-        m.locale
-        "The check ran out of time. Look for a loop that never ends."
-        "Время проверки вышло. Поищите бесконечный цикл."
-    else if result == "stopped" then
-      ""
-    else
-      tr
-        m.locale
-        "The check could not finish. Try again."
-        "Проверка не завершилась. Попробуйте ещё раз."
+    | JsError _ -> { outcome = "failed"; detail = ""; cases = [] }
   let current = Atom.current model
-  let fresh = current.source == m.source && current.revision == m.revision
-  if fresh && result == "passed" then complete_lesson ()
+  let step = m.files != []
+  let fresh = program current == program m && (step || current.revision == m.revision)
+  let passed = fresh && checked.outcome == "passed"
+  if passed then
+    complete_lesson ()
+    if step then pass_step m.files
   update model (fun m -> {
     ...m
     lesson_checking = false
-    lesson_result = if fresh then message else ""
-    lesson_done = m.lesson_done || (fresh && result == "passed")
+    lesson_result = if fresh then verdict m checked else ""
+    lesson_cases = if fresh then checked.cases else []
+    lesson_done = m.lesson_done || passed
   })
 
 reveal_lesson_hint : Atom.Writable Model ->{Atom.Write} Unit
@@ -755,15 +858,30 @@ let reveal_lesson_hint model =
 choose_answer : Atom.Writable Model -> Int ->{Atom.Write} Unit
 let choose_answer model choice = update model ({ ..._; lesson_choice = choice; lesson_result = "" })
 
+/// The learner says that `flick test` passed on their machine.
+finish_local_step : Atom.Writable Model ->{IO, Atom.Write} Unit
+let finish_local_step model =
+  complete_lesson ()
+  pass_step (Atom.current model).files
+  update model ({ ..._; lesson_done = true })
+
 show_lesson_solution : Atom.Writable Model ->{IO, Atom.Write} Unit
 let show_lesson_solution model =
-  replace model (Atom.current model).lesson_solution
-  update model ({ ..._; lesson_result = "" })
+  if (Atom.current model).files == [] then
+    replace model (Atom.current model).lesson_solution
+    update model ({ ..._; lesson_result = "" })
+  else
+    use_files model (step_files "solution")
+    save model
 
 reset_lesson : Atom.Writable Model ->{IO, Atom.Write} Unit
 let reset_lesson model =
-  use_packages model (first_packages (Atom.current model).examples)
-  replace model (first_source (Atom.current model).examples)
+  if (Atom.current model).files == [] then
+    use_packages model (first_packages (Atom.current model).examples)
+    replace model (first_source (Atom.current model).examples)
+  else
+    use_files model (step_files "start")
+    save model
   update model ({ ..._; lesson_result = ""; lesson_hints_shown = 0; lesson_choice = -1 })
 
 choose : Atom.Writable Model -> Example ->{IO, Atom.Write} Unit
@@ -841,7 +959,7 @@ let run_program model =
       silent_run = false
       tab = Output
       execution = empty_execution
-      ran_source = m.source
+      ran_source = program m
       ran_compiler = m.compiler
       ran_profile = m.profile
       ran_mode = m.run_mode
