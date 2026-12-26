@@ -11,8 +11,8 @@ use super::heap::{FlatHeap, FlatStats, HeapIdentity};
 use super::interners::{FieldId, ShapeId, TagId, intern_shape};
 use super::layout::{
     HEADER_WORDS, OBJ_AGGREGATE, OBJ_BOXED_AGG, OBJ_FLAG_COLD_PAYLOAD, OBJ_FLAG_REORDERED_RECORD,
-    OBJ_RECORD, OBJ_TAGGED, word0_flags, word0_kind, word0_refcount, word0_slot_count,
-    word1_aux_id,
+    OBJ_RECORD, OBJ_TAGGED, inline_slots, word0_flags, word0_kind, word0_refcount,
+    word0_slot_count, word1_aux_id,
 };
 use super::val::FlatVal;
 
@@ -130,9 +130,7 @@ impl FlatHeap {
         fields: &[FlatVal],
         extra_flags: u8,
     ) -> FlatVal {
-        if let Ok(sc) = u16::try_from(fields.len())
-            && sc < u16::MAX
-        {
+        if let Some(sc) = inline_slots(fields.len()) {
             let val = self.alloc_inline_header(
                 OBJ_RECORD,
                 extra_flags,

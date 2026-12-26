@@ -57,6 +57,18 @@ pub const SCALAR64_WORDS: usize = 2;
 pub const VAR_CELL_WORDS: usize = 3;
 pub const LIST_SLICE_WORDS: usize = 4;
 
+/// `slots` as a header counts them; `None` when no block has room for that many.
+#[expect(clippy::cast_possible_truncation, reason = "checked before")]
+#[inline]
+#[must_use]
+pub const fn inline_slots(slots: usize) -> Option<u16> {
+    if slots <= u16::MAX as usize - HEADER_WORDS {
+        Some(slots as u16)
+    } else {
+        None
+    }
+}
+
 #[inline]
 #[must_use]
 pub const fn pack_word0(kind: u8, flags: u8, slot_count: u16, refcount: u32) -> u64 {

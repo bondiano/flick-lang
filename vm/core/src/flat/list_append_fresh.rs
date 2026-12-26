@@ -5,8 +5,9 @@ use super::cold::ColdObject;
 use super::heap::{FlatHeap, FlatId};
 use super::interners::TAG_LIST;
 use super::layout::{
-    HEADER_WORDS, OBJ_FLAG_COLD_PAYLOAD, OBJ_FLAG_ORDINARY_TAG, OBJ_TAGGED, pack_word0, pack_word1,
-    word0_flags, word0_refcount, word0_slot_count, word1_aux_id, word1_cap_words,
+    HEADER_WORDS, OBJ_FLAG_COLD_PAYLOAD, OBJ_FLAG_ORDINARY_TAG, OBJ_TAGGED, inline_slots,
+    pack_word0, pack_word1, word0_flags, word0_refcount, word0_slot_count, word1_aux_id,
+    word1_cap_words,
 };
 use super::val::FlatVal;
 use crate::heap::Error;
@@ -88,7 +89,7 @@ impl FlatHeap {
         let total_len = left_len
             .checked_add(right_len)
             .ok_or(Error::ConstructorFieldOverflow)?;
-        let alloc_bytes = if total_len < u16::MAX as usize {
+        let alloc_bytes = if inline_slots(total_len).is_some() {
             (Self::rounded_words(HEADER_WORDS + total_len) as usize).saturating_mul(8)
         } else {
             (HEADER_WORDS * 8)
