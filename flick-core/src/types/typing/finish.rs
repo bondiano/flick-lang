@@ -8,8 +8,31 @@ use super::shared::Shared;
 use crate::types::{Checker, StaticContext, Type};
 #[cfg(feature = "ide")]
 use crate::types::{Elem, regions, ty::Norm};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::types::{generalize::metas_of, lang::Lang};
 
 impl Checker<'_> {
+    /// Gives `Unit` to each type that nothing determined in what local storage
+    /// returns. The IR needs the type of a loan whole, and a value of an unknown
+    /// type is one for `Unit` too.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn close_storage_types(&mut self, typing: &Typing) {
+        let is_storage = |at| {
+            typing.storage_blocks.contains_key(at)
+                || typing.storage_helpers.contains_key(at)
+                || typing.storage_borrows.contains_key(at)
+        };
+        for (at, ty) in typing.pending_ir_values.iter().chain(&typing.pending_types) {
+            if is_storage(at) {
+                for meta in metas_of(&self.store.zonk(ty)) {
+                    if self.store.is_value_meta(meta) {
+                        self.store.set(meta, Type::lang(Lang::Unit));
+                    }
+                }
+            }
+        }
+    }
+
     #[cfg(feature = "ide")]
     /// `t` with each rigid variable written as the variable it stands for.
     fn named_skolems(&self, t: &Type) -> Type {
@@ -46,6 +69,7 @@ impl Checker<'_> {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if !self.skip_ir_types {
+            self.close_storage_types(&typing);
             self.finish_ir_types(&mut typing, context.ir_lookup);
         } else if !typing.foreigns.is_empty() {
             self.finish_foreign_ir_types(&mut typing, context.ir_lookup);

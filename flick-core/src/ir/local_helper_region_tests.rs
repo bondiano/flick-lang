@@ -161,3 +161,32 @@ let shared n = mut {
     regions_and_loads(find_body(&module, "shared"), &mut blocks, &mut loads);
     assert_eq!(loads, slice::from_ref(outer));
 }
+
+/// The IR has the type of every loan, also when nothing in the program
+/// determines what the loan returns.
+#[test]
+fn a_loan_whose_result_type_nothing_determines_is_valid_ir() {
+    lowered(
+        r#"
+hold : (forall (u : Region). Local u Counter ->{mut u} b) -> Option b
+let hold body = Some (mut { body (counter 1) })
+
+helper : Unit -> Unit
+let helper () =
+  ignore (hold (fun c ->
+    increment c
+    []
+  ))
+
+never : Unit -> Unit
+let never () =
+  ignore (hold (fun c ->
+    increment c
+    Flick.Defect.defect "stop"
+  ))
+
+owned : Owned Counter ->{State} Unit
+let owned c = ignore (borrow_owned c (fun view -> if view.value > 0 then [] else []))
+"#,
+    );
+}
