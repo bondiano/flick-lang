@@ -1,15 +1,19 @@
 //! Compiles the regions and calls them.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::fmt;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-use std::sync::{Arc, OnceLock};
-use std::{fmt, iter};
+use std::sync::Arc;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use flick_vm_core::Error;
 use flick_vm_core::flat::{FlatHeap, FlatVal};
 use flick_vm_core::record_shapes::RecordShapeConfig;
 
-use super::super::layout::{BAILOUT_RAISE, val_initializing, val_uninit};
+use super::super::layout::{
+    BAILOUT_LEAVE, BAILOUT_RAISE, NOTE_EVALUATED, NOTE_TAKEN, val_initializing, val_uninit,
+};
+use super::exits::{Left, LeftFrame, Place};
 use super::module::encode;
 use super::select::HeapPlan;
 use crate::machine_state::GlobalState;
@@ -38,6 +42,10 @@ pub(crate) struct HeapRegions {
     globals: Vec<usize>,
     /// In the order of the plan.
     entries: Vec<Entry>,
+    /// Where the functions can be left.
+    places: Vec<Place>,
+    /// The first of the functions that only run a loop.
+    first_loop: usize,
 }
 
 #[derive(Clone)]
@@ -79,6 +87,9 @@ pub(crate) enum HeapRun {
     Completed(FlatVal, i64),
     /// Like that, but with the error the region raised.
     Raised(FlatVal, i64),
+    /// The interpreter goes on with these functions, the outermost first. There
+    /// are none when the region only runs a loop and was left between two turns.
+    Left(Vec<LeftFrame>, i64),
     /// The region gave up and changed nothing.
     Bailout,
     Trap,
@@ -130,10 +141,12 @@ impl HeapRegions {
             .collect();
         #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
         let captured_wasm: OnceLock<Arc<Vec<u8>>> = OnceLock::new();
+        let emitted_places = OnceLock::new();
         let emit_wasm = || {
             let image = encode(plan);
             debug_assert!(image.is_ok(), "{image:?}");
-            let image = image?;
+            let (image, places) = image?;
+            let _ = emitted_places.set(places);
             #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
             let _ = captured_wasm.set(Arc::clone(&image.wasm));
             Ok(image)
@@ -158,6 +171,9 @@ impl HeapRegions {
             module,
             globals,
             entries,
+            // code that is not Wasm has no ways out
+            places: emitted_places.into_inner().unwrap_or_default(),
+            first_loop: plan.first_loop,
         })
     }
 
@@ -166,7 +182,7 @@ impl HeapRegions {
         let Some(mut loaded) = self.loaded(heap) else {
             return HeapRun::Bailout;
         };
-        let run = loaded.run(&self.globals, entry, heap, call);
+        let run = loaded.run(self, entry, heap, call);
         heap.put_native_instance(loaded);
         run
     }
@@ -191,7 +207,7 @@ impl HeapRegions {
 impl Loaded {
     fn run(
         &mut self,
-        ids: &[usize],
+        regions: &HeapRegions,
         entry: usize,
         heap: &mut FlatHeap,
         call: &mut Call<'_>,
@@ -231,35 +247,66 @@ impl Loaded {
         let mut evaluated = Vec::new();
         let mut run = None;
         let entered = self.instance.enter(heap, &mut |region| {
-            run = enter(region, entry, start, call, ids, globals, &mut evaluated);
+            run = enter(
+                region,
+                entry,
+                start,
+                call,
+                &regions.globals,
+                globals,
+                &mut evaluated,
+            );
         });
-        if *makes && matches!(run, Some(Ended::Completed(..))) && heap.has_taken_cell() {
-            run = Some(Ended::Bailout);
-        }
-        let Some(Ended::Completed(result, fuel, is_raised)) = run else {
-            if *makes {
-                heap.abandon_new_objects();
-            }
-            return if entered && run.is_none() {
-                HeapRun::Trap
-            } else {
-                HeapRun::Bailout
-            };
+        let kept = heap.take_kept_values();
+        let ended = match run {
+            Some(Ended::Completed(..)) if *makes && heap.has_taken_cell() => None,
+            Some(Ended::Bailout) => None,
+            other => other,
         };
-        // the region borrowed its arguments, and the result can be in them
-        adopt(heap, *makes, result, &evaluated, call).map_or(HeapRun::Trap, |result| {
-            if is_raised {
-                HeapRun::Raised(result, fuel)
-            } else {
-                HeapRun::Completed(result, fuel)
+        // the region borrowed its arguments, and what it gives can be in them
+        let adopted = match ended {
+            Some(Ended::Completed(result, fuel, is_raised)) => {
+                let mut roots = vec![result];
+                adopt(heap, *makes, &mut roots, &evaluated, call).map(|()| {
+                    if is_raised {
+                        HeapRun::Raised(roots[0], fuel)
+                    } else {
+                        HeapRun::Completed(roots[0], fuel)
+                    }
+                })
             }
-        })
+            Some(Ended::Left(fuel)) => {
+                let left = Left::new(&regions.places, kept);
+                let mut roots = left.values();
+                let is_new: Vec<_> = roots.iter().map(|value| value.is_new_object()).collect();
+                adopt(heap, *makes, &mut roots, &evaluated, call)
+                    .and_then(|()| {
+                        let owned = roots.into_iter().zip(is_new);
+                        left.into_frames(heap, owned, regions.first_loop)
+                    })
+                    .map(|frames| HeapRun::Left(frames, fuel))
+            }
+            _ => {
+                if *makes {
+                    heap.abandon_new_objects();
+                }
+                return if entered && run.is_none() {
+                    HeapRun::Trap
+                } else {
+                    HeapRun::Bailout
+                };
+            }
+        };
+        adopted.unwrap_or(HeapRun::Trap)
     }
 }
 
+#[derive(Clone, Copy)]
 enum Ended {
     /// The result, the fuel that is left and whether the result is an error.
     Completed(FlatVal, i64, bool),
+    /// The fuel that is left when each function kept its slots.
+    Left(i64),
     Bailout,
 }
 
@@ -287,11 +334,14 @@ fn enter(
     }
     let result = FlatVal::from_raw(region.call(entry, call.args)?);
     let end = region.end();
-    let is_raised = end.bailout == BAILOUT_RAISE;
-    if (end.bailout != 0 && !is_raised) || end.unwind_loop != -1 {
-        return Some(Ended::Bailout);
-    }
-    if end.evaluated != 0 {
+    let ended = match end.bailout {
+        _ if end.unwind_loop != -1 => Ended::Bailout,
+        0 => Ended::Completed(result, end.fuel, false),
+        BAILOUT_RAISE => Ended::Completed(result, end.fuel, true),
+        BAILOUT_LEAVE if end.notes & NOTE_TAKEN == 0 => Ended::Left(end.fuel),
+        _ => Ended::Bailout,
+    };
+    if end.notes & NOTE_EVALUATED != 0 && !matches!(ended, Ended::Bailout) {
         for (at, &id) in ids.iter().enumerate() {
             let value = region.global(at);
             let known =
@@ -305,47 +355,33 @@ fn enter(
             }
         }
     }
-    Some(Ended::Completed(result, end.fuel, is_raised))
+    Some(ended)
 }
 
-/// Takes over what a call gave: its result, which the caller owns then, and the
+/// Takes over what a call gave: the `roots`, which the caller owns then, and the
 /// globals it `evaluated`. The call can make objects if `makes`.
 fn adopt(
     heap: &mut FlatHeap,
     makes: bool,
-    result: FlatVal,
+    roots: &mut Vec<FlatVal>,
     evaluated: &[(usize, FlatVal)],
     call: &mut Call<'_>,
-) -> Result<FlatVal, Error> {
-    if evaluated.is_empty() {
-        let mut roots = [result];
-        adopt_roots(heap, makes, &mut roots, call.refs)?;
-        return Ok(roots[0]);
+) -> Result<(), Error> {
+    let count = roots.len();
+    roots.extend(evaluated.iter().map(|&(_, value)| value));
+    if makes {
+        heap.adopt_new_objects(roots, call.refs)?;
+    } else {
+        for root in &mut *roots {
+            *root = heap.dup(*root)?;
+        }
     }
-    let values = evaluated.iter().map(|&(_, value)| value);
-    let mut roots: Vec<_> = iter::once(result).chain(values).collect();
-    adopt_roots(heap, makes, &mut roots, call.refs)?;
-    for (&(id, _), &value) in evaluated.iter().zip(&roots[1..]) {
+    for (&(id, _), value) in evaluated.iter().zip(roots.drain(count..)) {
         if matches!(call.globals[id], GlobalState::Empty) {
             call.globals[id] = GlobalState::Ready(value);
         } else {
             heap.drop_val(value)?;
         }
-    }
-    Ok(roots[0])
-}
-
-fn adopt_roots(
-    heap: &mut FlatHeap,
-    makes: bool,
-    roots: &mut [FlatVal],
-    refs: &mut Vec<FlatVal>,
-) -> Result<(), Error> {
-    if makes {
-        return heap.adopt_new_objects(roots, refs);
-    }
-    for root in roots {
-        *root = heap.dup(*root)?;
     }
     Ok(())
 }

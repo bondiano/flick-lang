@@ -5,9 +5,10 @@ use std::sync::Arc;
 
 use flick_vm_core::flat::UNKNOWN_TABLE_IDX;
 use wasm_encoder::{
-    CodeSection, ConstExpr, ElementSection, Elements, EntityType, ExportKind, ExportSection,
-    Function, FunctionSection, GlobalSection, GlobalType, ImportSection, Instruction,
-    MemorySection, MemoryType, Module, RefType, TableSection, TableType, TypeSection, ValType,
+    BranchHints, CodeSection, ConstExpr, ElementSection, Elements, EntityType, ExportKind,
+    ExportSection, Function, FunctionSection, GlobalSection, GlobalType, ImportSection,
+    Instruction, MemorySection, MemoryType, Module, RefType, TableSection, TableType, TypeSection,
+    ValType,
 };
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use wasmparser::{Operator, Parser, Payload, Validator};
@@ -19,17 +20,18 @@ use super::super::facts::RegionFacts;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use super::super::hot::HotCall;
 use super::super::layout::{
-    BAILOUT_GUARD, GL_BAILOUT_CODE, GL_CACHE_BASE, GL_EVALUATED, GL_FUEL, GL_HEAP_BASE,
-    GL_UNWIND_LOOP, val_uninit,
+    BAILOUT_GUARD, GL_BAILOUT_CODE, GL_CACHE_BASE, GL_FUEL, GL_HEAP_BASE, GL_NOTES, GL_UNWIND_LOOP,
+    val_uninit,
 };
 use super::super::select::RegionPlan;
+use super::exits::Place;
 use super::host::RegionHost;
 use super::select::HeapPlan;
 use super::{
     FN_ADD, FN_ALLOC, FN_APPEND, FN_EMPTY, FN_EQUAL, FN_JOIN, FN_LOG_CELL, FN_NO_CODE, FN_RELEASE,
     FN_REUSE, FN_STRING, FN_UNIQUE, FN_WIDE, HeapContext, IMP_CLOSURE_CODE, IMP_FIELD_SLOT,
-    IMP_GROW, IMP_LOG_FULL, IMP_METHOD, IMP_NUMBER, IMP_TEXT, cells, equality, lists, objects,
-    strings, wide,
+    IMP_GROW, IMP_KEEP, IMP_LOG_FULL, IMP_METHOD, IMP_NUMBER, IMP_TEXT, cells, equality, lists,
+    objects, strings, wide,
 };
 use crate::native::backend::RegionImage;
 use crate::opcode::Prepared as EnginePrepared;
@@ -53,7 +55,7 @@ const TYPES: u32 = 13;
 /// The heap commits its own pages, so the module may reach all of them.
 const HEAP_PAGES: u64 = 1 << 16;
 
-/// Encodes the regions of a plan.
+/// Encodes the regions of a plan, and tells where their functions can be left.
 ///
 /// # Errors
 ///
@@ -64,7 +66,7 @@ const HEAP_PAGES: u64 = 1 << 16;
     not(all(feature = "native-regions", not(target_arch = "wasm32"))),
     expect(clippy::unnecessary_wraps, reason = "`check` needs the native engine")
 )]
-pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<RegionImage, String> {
+pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), String> {
     let bytecode = &*heap_plan.bytecode;
     let plan = &heap_plan.regions;
     let facts = &RegionFacts::analyze(bytecode, plan);
@@ -75,7 +77,8 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<RegionImage, String> {
     };
     let first = index(FN_EQUAL + 1, helpers.len());
     let mut types = fixed_types();
-    let mut type_by_arity = BTreeMap::from([(2, TY_APPLY)]);
+    let mut type_by_arity = BTreeMap::new();
+    type_by_arity.insert(2, TY_APPLY);
     let mut type_of = |types: &mut TypeSection, arity: usize| {
         let next = index(TYPES, type_by_arity.len() - 1);
         *type_by_arity.entry(arity).or_insert_with(|| {
@@ -121,10 +124,10 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<RegionImage, String> {
 
     let mut code = CodeSection::new();
     code.function(&no_code());
-    code.function(&strings::order(!helpers.is_empty()).finish());
-    code.function(&equality::equal().finish());
+    code.raw(&strings::order(!helpers.is_empty()).finish());
+    code.raw(&equality::equal().finish());
     for (_, _, helper) in &helpers {
-        code.function(helper);
+        code.raw(helper);
     }
     let mut ctx = EmitContext {
         bytecode,
@@ -142,18 +145,23 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<RegionImage, String> {
             first_loop: heap_plan.first_loop,
             raising: &heap_plan.raising,
             stores: 0,
+            origins: &heap_plan.origins,
+            places: Vec::new(),
             host: RegionHost::new(bytecode),
         },
     };
-    for &function in &plan.pure_funcs {
-        code.function(&emit_function_body(&mut ctx, function).finish());
+    let mut hints = BranchHints::new();
+    for (at, &function) in plan.pure_funcs.iter().enumerate() {
+        let body = emit_function_body(&mut ctx, function);
+        hints.function_hints(index(first, at), body.hints());
+        code.raw(&body.finish());
     }
     let heap = ctx.heap;
     for entry in &plan.entries {
         let target = func_index_by_code[&entry.code];
-        code.function(&build_entry_wrapper(target, entry.param_count).finish());
+        code.raw(&build_entry_wrapper(target, entry.param_count).finish());
     }
-    code.function(&build_reset_state(plan.referenced_globals.len()).finish());
+    code.raw(&build_reset_state(plan.referenced_globals.len()).finish());
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
     for call in &ctx.hot {
         (call.function).splice(
@@ -181,18 +189,20 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<RegionImage, String> {
         .section(&globals(plan.referenced_globals.len(), heap.next_cache))
         .section(&exports)
         .section(&elements)
+        .section(&hints)
         .section(&code);
     let wasm = module.finish();
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
     check(&wasm, helpers.len() + 3, heap.stores)?;
-    Ok(RegionImage {
+    let image = RegionImage {
         wasm: Arc::new(wasm),
         entries: (plan.entries.iter())
             .map(|entry| (entry.code, entry.param_count))
             .collect(),
         globals: plan.referenced_globals.clone(),
         host: heap.host,
-    })
+    };
+    Ok((image, heap.places))
 }
 
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
@@ -225,7 +235,7 @@ const fn memory(maximum: Option<u64>) -> MemoryType {
 fn imports() -> ImportSection {
     debug_assert_eq!((IMP_FIELD_SLOT, IMP_CLOSURE_CODE), (0, 1));
     debug_assert_eq!((IMP_GROW, IMP_LOG_FULL), (2, 3));
-    debug_assert_eq!((IMP_METHOD, IMP_TEXT, IMP_NUMBER), (4, 5, 6));
+    debug_assert_eq!((IMP_METHOD, IMP_TEXT, IMP_NUMBER, IMP_KEEP), (4, 5, 6, 7));
     let mut imports = ImportSection::new();
     for (name, ty) in [
         ("field_slot", TY_FIELD_SLOT),
@@ -235,6 +245,7 @@ fn imports() -> ImportSection {
         ("method", TY_FIELD_SLOT),
         ("text", TY_TEXT),
         ("number", TY_NUMBER_OP),
+        ("keep", TY_NUMBER_OP),
     ] {
         imports.import("flick_vm", name, EntityType::Function(ty));
     }
@@ -287,7 +298,7 @@ fn fixed_types() -> TypeSection {
 }
 
 /// The functions that manage blocks: the index, the type and the body of each.
-fn helpers() -> Vec<(u32, u32, Function)> {
+fn helpers() -> Vec<(u32, u32, Vec<u8>)> {
     let helpers = [
         (FN_ALLOC, TY_NUMBER, objects::alloc()),
         (FN_RELEASE, TY_RELEASE, objects::release()),
@@ -355,7 +366,7 @@ fn exports(
     exports.export("__bailout_code", ExportKind::Global, GL_BAILOUT_CODE);
     exports.export("__unwind_loop", ExportKind::Global, GL_UNWIND_LOOP);
     exports.export("__fuel", ExportKind::Global, GL_FUEL);
-    exports.export("__evaluated", ExportKind::Global, GL_EVALUATED);
+    exports.export("__notes", ExportKind::Global, GL_NOTES);
     if SHARES_MEMORY {
         exports.export("__heap_base", ExportKind::Global, GL_HEAP_BASE);
     }

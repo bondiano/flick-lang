@@ -43,6 +43,7 @@ pub(crate) fn emit_compare_ord_branch(
     let ls = em.slot(left);
     let rs = em.slot(right);
     let int_prefix = ((0x3FFF << 4) | TAG_INT) as i64;
+    emit_fuel_tick(em);
     push_ops(
         em,
         &[
@@ -62,7 +63,6 @@ pub(crate) fn emit_compare_ord_branch(
         ],
     );
     em.push_if(BlockType::Empty);
-    emit_fuel_tick(&mut em.f);
     push_ops(
         em,
         &[
@@ -85,7 +85,6 @@ pub(crate) fn emit_compare_ord_branch(
             Instruction::LocalSet(em.s_i32_1),
         ],
     );
-    emit_fuel_tick(&mut em.f);
     emit_three_ways(em, lt_pc, eq_pc, gt_pc);
     em.pop_end();
 }

@@ -148,13 +148,13 @@ pub(super) fn renumber_field_sites(prepared: &mut Prepared) {
     prepared.record_read_sites = next_site;
 }
 
-/// Removes unreachable instructions from `func` starting from PC `0` and
-/// remaps all surviving PC targets.
+/// Removes unreachable instructions from `func` starting from PC `0`, remaps all
+/// surviving PC targets and returns where the surviving instructions were.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-pub(super) fn compact_reachable(func: &mut CompiledFunction) {
+pub(super) fn compact_reachable(func: &mut CompiledFunction) -> Vec<usize> {
     let len = func.instructions.len();
     if len == 0 {
-        return;
+        return Vec::new();
     }
     let mut reach = vec![false; len];
     let mut stack = vec![0usize];
@@ -173,8 +173,9 @@ pub(super) fn compact_reachable(func: &mut CompiledFunction) {
             }
         });
     }
-    if reach.iter().all(|&r| r) {
-        return;
+    let kept: Vec<_> = (0..len).filter(|&pc| reach[pc]).collect();
+    if kept.len() == len {
+        return kept;
     }
     let repls = func
         .instructions
@@ -192,6 +193,7 @@ pub(super) fn compact_reachable(func: &mut CompiledFunction) {
     let (new_instrs, new_spans) = rewrite_with_pc_map(repls, &[]);
     func.instructions = new_instrs;
     func.spans = new_spans;
+    kept
 }
 
 /// Returns `true` when `slot` is never read before being overwritten along any

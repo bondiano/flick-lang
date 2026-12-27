@@ -7,7 +7,7 @@
 use std::sync::LazyLock;
 
 use flick_core::ir::memory::{Name, Program};
-use flick_vm::engine::native::{self, ExecutionCounters, RegionBailoutHook};
+use flick_vm::engine::native::{self, ExecutionCounters, Prepared, RegionBailoutHook};
 use flick_vm::reference::{Heap, HostMode, ProgramOutcome, Value};
 use flick_vm::session::render_value;
 
@@ -339,6 +339,8 @@ fn run_in(heap: &mut Heap, function: &str, n: i32) -> ExecutionCounters {
     run_program(&PROGRAM, "Regions.Objects", heap, function, n)
 }
 
+/// Like that for any program. First it runs with too little fuel for the calls,
+/// which leaves them at many places for the interpreter to go on.
 pub fn run_program(
     program: &Program,
     module: &str,
@@ -346,26 +348,52 @@ pub fn run_program(
     function: &str,
     n: i32,
 ) -> ExecutionCounters {
-    let entry = Name::new(module, function);
-    let prepared = native::prepare(program, &entry).expect("prepare");
-    let expected = run_reference_rendered(program, &entry, vec![Value::Int(n)], FUEL);
-    let run = native::execute_prepared_with_region_hook(
-        heap,
-        &prepared,
-        vec![Value::Int(n)],
-        FUEL,
-        HostMode::Deterministic,
-        RegionBailoutHook::None,
-    );
-    let ProgramOutcome::Returned(value) = run.report.outcome else {
-        panic!("{function} {n}: {:?}", run.report.outcome);
-    };
-    let rendered = render_value(heap, &value).expect("render");
-    heap.drop_value(value).expect("drop");
-    heap.finish().expect("no leaks");
-    assert_eq!((rendered, run.report.stdout), expected, "{function} {n}");
-    assert_eq!(run.counters.left_objects, 0, "{function} {n}");
-    run.counters
+    let case = Case::new(program, module, function, n);
+    for fuel in [1, 2, 3, 5, 9, 20] {
+        case.run(&mut Heap::new(), RegionBailoutHook::LimitFuel(fuel));
+    }
+    case.run(heap, RegionBailoutHook::None)
+}
+
+/// A function with its argument and what the Reference gives for it.
+pub struct Case<'a> {
+    function: &'a str,
+    n: i32,
+    prepared: Prepared,
+    expected: (String, String),
+}
+
+impl<'a> Case<'a> {
+    pub fn new(program: &Program, module: &str, function: &'a str, n: i32) -> Self {
+        let entry = Name::new(module, function);
+        Self {
+            function,
+            n,
+            prepared: native::prepare(program, &entry).expect("prepare"),
+            expected: run_reference_rendered(program, &entry, vec![Value::Int(n)], FUEL),
+        }
+    }
+
+    pub fn run(&self, heap: &mut Heap, hook: RegionBailoutHook) -> ExecutionCounters {
+        let run = native::execute_prepared_with_region_hook(
+            heap,
+            &self.prepared,
+            vec![Value::Int(self.n)],
+            FUEL,
+            HostMode::Deterministic,
+            hook,
+        );
+        let name = format!("{} {} {hook:?}", self.function, self.n);
+        let ProgramOutcome::Returned(value) = run.report.outcome else {
+            panic!("{name}: {:?}", run.report.outcome);
+        };
+        let rendered = render_value(heap, &value).expect("render");
+        heap.drop_value(value).expect("drop");
+        heap.finish().expect("no leaks");
+        assert_eq!((rendered, run.report.stdout), self.expected, "{name}");
+        assert_eq!(run.counters.left_objects, 0, "{name}");
+        run.counters
+    }
 }
 
 fn run(function: &str, n: i32) -> ExecutionCounters {

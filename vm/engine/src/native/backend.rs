@@ -86,8 +86,8 @@ pub struct RegionEnd {
     pub unwind_loop: i32,
     /// `"__fuel"`.
     pub fuel: i64,
-    /// `"__evaluated"`.
-    pub evaluated: i32,
+    /// `"__notes"`.
+    pub notes: i32,
 }
 
 /// Calls region code. Globals and entries go by their places in the image.

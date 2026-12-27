@@ -75,6 +75,14 @@ impl RegionHost {
         texts::run(heap, &self.literals, op, a, b)
     }
 
+    /// Keeps two values of a function that is left at `place`. Answers with what
+    /// the function returns then.
+    pub fn keep(heap: &mut FlatHeap, place: i32, a: i64, b: i64) -> i64 {
+        let values = [a, b].map(i64::cast_unsigned);
+        heap.keep_values((place.cast_unsigned(), values));
+        0
+    }
+
     /// Computes with numbers.
     pub fn number(&self, heap: &mut FlatHeap, op: i32, a: i64, b: i64) -> i64 {
         let [a, b] = [a, b].map(|raw| FlatVal::from_raw(raw.cast_unsigned()));
