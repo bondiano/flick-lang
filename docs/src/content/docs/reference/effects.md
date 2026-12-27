@@ -96,9 +96,10 @@ Standard library combinators with identical pure and effectful semantics
 `field`, `on_missing`, `SubscriptionRef`, `SynchronizedRef`, `Filter.make`,
 `RequestResolver.from_function`, `Config.map`, `Http.Client.{map_request,map_request_input}`,
 `Effect.{match_cause,match_cause_eager}`, and `Stream`/`Channel`/`Sink` transforms)
-are unified: pure calls dispatch directly to their `@pure_impl` helpers without
-runtime overhead, while effectful calls run sequentially and short-circuit on
-typed errors. Separate `*_effect` functions remain only where semantics differ:
+share one signature per combinator. The compiler selects a matching
+[effect specialization](../syntax/#effect-specialization) after inferring
+the callback's rows. Effectful traversals run sequentially and stop on
+the first typed error. Separate `*_effect` functions can have different semantics:
 `Effect.filter_map_effect` (returns `Option` to drop elements), `Effect.replicate_effect`
 (evaluates the effect each iteration), `DateTime.zone_make_named_effect` (returns
 `Result`), `Request.complete_effect` (takes a cold `Eff`), `Logger.write_effect`
@@ -111,7 +112,7 @@ typed errors. Separate `*_effect` functions remain only where semantics differ:
 
 A value bound by `let` without a type keeps the rows of such a call
 monomorphic: its uses decide them, and rows nothing decides close empty, so
-a pure call takes its helper. `let c = Codec.transform (* 2) (/ 2) Float.json_finite`
+a pure call can use the pure specialization. `let c = Codec.transform (* 2) (/ 2) Float.json_finite`
 is a `PureCodec Json Float`, as with the annotation `let c : PureCodec Json Float`,
 and `c` has that one row: used both as a `PureCodec` and where
 `Codec {Names} none Json Float` is expected, it is `FLICK-T003`. A function,

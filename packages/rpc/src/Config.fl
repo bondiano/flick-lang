@@ -77,15 +77,15 @@ parse : ConfigProvider.ConfigProvider -> Config a ->{; ConfigError} a
 foreign effect parse from "flick:Config" "flickParse"
   arity 2
 
-map_pure : (a -> b) -> Config a -> Config b
-foreign pure map_pure from "flick:Config" "map"
-  arity 1
-
-@pure_impl map_pure
 /// Transforms the value produced when the configuration is loaded; `f` may be
 /// pure or fail with `ConfigError`.
 map : (a ->{; ConfigError} b) -> Config a -> Config b
 foreign pure map from "flick:Config" "mapEffect"
+  arity 1
+
+@specialize pure
+map : (a -> b) -> Config a -> Config b
+foreign pure map from "flick:Config" "map"
   arity 1
 
 /// The configuration `f` picks by the value read.

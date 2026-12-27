@@ -194,12 +194,30 @@ fn finish_run_in_mode<'a>(
     checker.static_reservations(module.tree);
     checker.sugar_lints(module.tree);
     checker.attach_e001_mut_fixes(module, imported, context);
-    let typing = checker.finish_typing_with(context);
+    let mut typing = checker.finish_typing_with(context);
     #[cfg(not(target_arch = "wasm32"))]
     if !checker.builtin {
         checker.classes.emit_stats();
     }
     let mut evidence = mem::take(&mut checker.classes.evidence);
     evidence.sort_by_key(|(span, _)| (span.start, span.end));
+    if typing.automatic.is_some()
+        && !checker
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error)
+    {
+        // Warnings and fixes belong to the source definition, reported
+        // once even when the body has two calling conventions.
+        let mut source_diagnostics = mem::take(&mut checker.diagnostics);
+        checker.check_automatic_impls(&mut typing, context);
+        source_diagnostics.extend(
+            checker
+                .diagnostics
+                .drain(..)
+                .filter(|d| d.severity == Severity::Error),
+        );
+        checker.diagnostics = source_diagnostics;
+    }
     (mem::take(&mut checker.diagnostics), typing, evidence)
 }

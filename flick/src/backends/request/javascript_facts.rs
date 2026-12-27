@@ -8,7 +8,7 @@ use flick_backend::{
     JavascriptSourcePaths, Projection,
 };
 use flick_core::build::{self, Backend, EntryFacts, Settings};
-use flick_core::iface::{Interface, Namespace};
+use flick_core::iface::Interface;
 use flick_core::project::Compilation;
 use flick_core::source::FileId;
 use flick_core::{codegen, types};
@@ -84,14 +84,7 @@ impl Prepared {
             }
             let facts = JavascriptProjection {
                 builtin: builtin.contains(meta.name.as_str()),
-                exports: interface
-                    .exports
-                    .iter()
-                    .filter(|e| {
-                        e.entity.namespace == Namespace::Value && e.entity.module == meta.name
-                    })
-                    .map(|e| e.entity.name.clone())
-                    .collect(),
+                exports: interface.runtime_values(),
                 entries: entries
                     .iter()
                     .filter(|entry| {

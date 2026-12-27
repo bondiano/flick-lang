@@ -32,6 +32,9 @@ break programs.
 - Native code of the VM calls the right function in a loop whose body picks
   one of several, as in `let apply = if doubles then (* 2) else other`. It
   could call the first of them on every turn. 0.5.0 has this error too.
+- `deriving Schema`, `Url` or `Form` for a type that names a cyclic alias, as
+  `type alias Row = { size : Row }`, is reported as an error. It crashed the
+  compiler; 0.5.0 crashes too.
 - `flick prove` reports an import of a package that `flick.toml` does not
   declare (`FLICK-R021`). In a module with a contract it crashed.
 - Checking a function between type-level lists whose rest is a type variable,
@@ -58,6 +61,7 @@ break programs.
 - The VM compiles native code on up to four threads, so programs reach it
   sooner. The first build with a backend is quicker too: on a machine with 32
   cores, preparing the JavaScript backend takes 0.7 seconds instead of 7.4.
+- Comprehensions and `List.map` run as native code of the VM.
 - [`Stream.Keyed`](docs/src/content/docs/reference/ui.md) keeps the rows a
   query selects, their count and their totals up to date from changes of
   single rows, without reading the others again. `Atom.keyed` shows such a

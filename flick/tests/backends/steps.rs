@@ -253,12 +253,19 @@ fn an_interrupt_cancels_a_running_step_and_keeps_the_previous_build() {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(stderr(&output).contains("cancelled"), "{}", stderr(&output));
     let tool = fs::read_to_string(&pid).expect("pid");
-    let alive = Command::new("kill")
-        .args(["-0", tool.trim()])
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
-    assert!(!alive, "the tool's own child ends with the build");
+    let alive = || {
+        Command::new("kill")
+            .args(["-0", tool.trim()])
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    // a killed orphan lingers until init reaps it
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while alive() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!alive(), "the tool's own child ends with the build");
     assert_eq!(
         published(&root),
         before,

@@ -189,17 +189,6 @@ foreign pure bool from "flick:rt" "codecBool"
 tagged_option : PureCodec Json a -> PureCodec Json (Option a)
 foreign pure tagged_option from "flick:rt" "codecTaggedOption"
 
-transform_pure : (a -> b)^c -> (b -> a)^c -> (PureCodec Json a -> PureCodec Json b)^c
-foreign pure transform_pure from "flick:rt" "codecTransformPure"
-  arity 3
-  retention call
-
-transform_sync : (a ->{; SchemaError} b)^c -> (b -> a)^c -> (PureCodec Json a -> PureCodec Json b)^c
-let transform_sync decode_fn encode_fn codec =
-  transform_result (fun x -> result { decode_fn x }) encode_fn codec
-
-@pure_impl transform_pure
-@pure_impl transform_sync
 /// Transforms decoded values with `decode_fn` and encodes back with `encode_fn`.
 /// Pure when `decode_fn` is pure (yielding a `PureCodec`); otherwise decoding
 /// requires the services `r` and may fail with `SchemaError`.
@@ -207,6 +196,17 @@ transform : (a ->{r; SchemaError} b)^c -> (b -> a)^c -> (PureCodec Json a -> Cod
 foreign pure transform from "flick:rt" "codecTransformEffect"
   arity 3
   retention call
+
+@specialize pure
+transform : (a -> b)^c -> (b -> a)^c -> (PureCodec Json a -> PureCodec Json b)^c
+foreign pure transform from "flick:rt" "codecTransformPure"
+  arity 3
+  retention call
+
+@specialize sync
+transform : (a ->{; SchemaError} b)^c -> (b -> a)^c -> (PureCodec Json a -> PureCodec Json b)^c
+let transform decode_fn encode_fn codec =
+  transform_result (fun x -> result { decode_fn x }) encode_fn codec
 
 /// `transform` whose values are those of `s`: a union, or the errors of an
 /// `HttpApi` endpoint, tells them from others by their constructors.
@@ -227,12 +227,6 @@ transform_effect :
   (a ->{r; SchemaError} b)^c -> (b -> a)^c -> (PureCodec Json a -> Codec r none Json b)^c
 let transform_effect = transform
 
-check_pure : (a -> Bool)^c -> String -> (PureCodec Json a -> PureCodec Json a)^c
-foreign pure check_pure from "flick:rt" "codecCheckWhole"
-  arity 3
-  retention call
-
-@pure_impl check_pure
 /// A check of the whole decoded value; `false` rejects it with `message`.
 /// Pure when `predicate` is pure (yielding a `PureCodec`); otherwise decoding
 /// requires the services `r` and may fail with `SchemaError`.
@@ -242,6 +236,12 @@ let check predicate message codec =
     (fun x -> if predicate x then x else Fail.fail (SchemaError [{ path = "(root)"; message }]))
     (fun x -> x)
     codec
+
+@specialize pure
+check : (a -> Bool)^c -> String -> (PureCodec Json a -> PureCodec Json a)^c
+foreign pure check from "flick:rt" "codecCheckWhole"
+  arity 3
+  retention call
 
 /// The JSON Schema 2020-12 of the codec's wire form, exactly, or why not.
 json_schema : String -> PureCodec Json a -> Result ExportError String

@@ -203,15 +203,34 @@ fn a_record_under_a_constructor_lies_in_its_value() {
 
 #[test]
 fn generic_owner_transport_keeps_the_default_fiber_owner() {
-    let go = app(
-        "module App exposing (main, forward)\nforward : (Unit ->{r} a) ->{r} a\nlet forward body = body ()\nmain : Unit ->{} Unit\nlet main () = forward (fun () -> ())\n",
-    );
+    let go = app(r"module App exposing (main, forward)
+
+service Tick =
+  tick : Unit -> Unit
+
+forward : (Unit ->{r} a) ->{r} a
+let forward body = body ()
+
+main : Unit ->{} Unit
+let main () = provide (Layer.succeed Tick { tick = fun () -> () }) { forward Tick.tick }
+");
     assert!(go.contains("flickrt.ReadOwnerEvidence("), "{go}");
     assert!(go.contains("flickrt.WithOwnerEvidence("), "{go}");
     assert!(
         !go.contains("flickrt.Within("),
         "compiled forwarding transports only inert evidence: {go}"
     );
+}
+
+#[test]
+fn pure_forwarding_needs_no_fiber_owner() {
+    let go = app(
+        "module App exposing (main, forward)\nforward : (Unit ->{r} a) ->{r} a\nlet forward body = body ()\nmain : Unit ->{} Unit\nlet main () = forward (fun () -> ())\n",
+    );
+    assert!(go.contains("F_App__forward_pure("), "{go}");
+    assert!(!go.contains("flickrt.ReadOwnerEvidence("), "{go}");
+    assert!(!go.contains("flickrt.WithOwnerEvidence("), "{go}");
+    assert!(!go.contains("flickrt.Within("), "{go}");
 }
 
 #[test]

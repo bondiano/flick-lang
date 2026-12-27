@@ -44,6 +44,7 @@ pub(super) fn collect_escaping_closures(
                 }
                 | Instr::VarMake { src: value, .. }
                 | Instr::VarSet { value, .. }
+                | Instr::Yield { value, .. }
                 | Instr::RefMake { src: value, .. }
                 | Instr::RefSet { value, .. }
                 | Instr::RefModify { func: value, .. }
@@ -87,6 +88,7 @@ pub(super) fn collect_escaping_closures(
                 Instr::Call { args, .. }
                 | Instr::TailCall { args, .. }
                 | Instr::Loop { args, .. }
+                | Instr::GenerateStrict { args, .. }
                 | Instr::ListCb { args, .. }
                 | Instr::Primitive { args, .. } => {
                     for &s in args {

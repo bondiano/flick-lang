@@ -95,6 +95,13 @@ fn lower_inner<'a>(
     let mut items = Vec::new();
     for decl in module.tree.nodes() {
         lower.item(decl, &mut items);
+        if let Some(pure) = typing.automatic.as_deref()
+            && pure.specializations.contains_key(&decl.range())
+        {
+            lower.typing = pure;
+            lower.item(decl, &mut items);
+            lower.typing = typing;
+        }
     }
     let root = all_fields::root_span(module);
     for (name, labels) in &typing.all_fields_instances {
@@ -353,6 +360,12 @@ impl Lower<'_> {
 
     /// A definition starts with nothing in scope.
     fn fresh_definition(&mut self) {
+        // The general and specialized definitions share source ranges.
+        // Each applies its own lifts, coercions and dictionaries once,
+        // and only the runtime body reads its entry's owner evidence.
+        self.consumed.clear();
+        self.owners.clear();
+        self.entry_owners.clear();
         self.scope.clear();
         self.used.clear();
         self.vars.clear();
@@ -363,7 +376,10 @@ impl Lower<'_> {
 
     fn let_item(&mut self, decl: &Node, span: Span, items: &mut Vec<Item>) {
         self.fresh_definition();
-        let parts = let_parts(decl, self.text);
+        let mut parts = let_parts(decl, self.text);
+        if let Some(helper) = self.typing.specializations.get(&decl.range()) {
+            parts.name = Some(helper.clone());
+        }
         let kind = match (&parts.name, parts.pattern) {
             (Some(name), _) => {
                 if self.try_native_override(decl, name, span, items) {
