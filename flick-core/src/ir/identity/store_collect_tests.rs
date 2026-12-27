@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 
-use super::action_tests::{action, artifact};
+use super::action_tests::{action, artifact, lone_collector};
 use super::package_tests::TempDir;
 use super::program_tests::app_program;
 use super::{
@@ -58,7 +58,7 @@ impl Pinned {
 
     fn collect(&self, unpin: &[ManifestHash]) -> Result<Collected, CollectError> {
         let unpin: BTreeSet<_> = unpin.iter().copied().collect();
-        self.collector().expect("no lease").collect(&unpin)
+        lone_collector(&self.root).collect(&unpin)
     }
 
     fn restores(&self, program: ManifestHash) -> bool {
