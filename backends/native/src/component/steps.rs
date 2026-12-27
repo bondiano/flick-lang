@@ -53,6 +53,7 @@ pub fn build_result(
     ir_only: bool,
     strip: bool,
     wasm_async_callbacks: bool,
+    prebuilt_runtime: Option<Vec<u8>>,
 ) -> Result<BuildResult, Vec<Diagnostic>> {
     let mut artifacts = Vec::with_capacity(emitted.cgus.len() + 2);
     let single = emitted.cgus.len() == 1;
@@ -104,6 +105,7 @@ pub fn build_result(
                 emitted,
                 policy,
                 strip,
+                prebuilt_runtime,
                 &unit_inputs,
                 &mut artifacts,
                 &mut steps,
@@ -122,6 +124,7 @@ pub fn build_result(
                 policy,
                 strip,
                 wasm_async_callbacks,
+                prebuilt_runtime,
                 &unit_inputs,
                 &mut artifacts,
                 &mut steps,
@@ -165,33 +168,37 @@ fn append_native_link(
     emitted: &EmittedModule,
     policy: &BuildPolicy,
     strip: bool,
+    prebuilt_runtime: Option<Vec<u8>>,
     unit_inputs: &[UnitLinkInput],
     artifacts: &mut Vec<Artifact>,
     steps: &mut Vec<ToolchainStep>,
     launches: &mut Vec<Launch>,
 ) -> Result<(), Vec<Diagnostic>> {
+    let use_archive = !emitted.runtime_usage.is_empty() && prebuilt_runtime.is_some();
     let mut header_inputs = Vec::new();
     let mut runtime_c_files = Vec::new();
-    for (idx, (rel_path, contents)) in emitted
-        .runtime_usage
-        .selected_files()
-        .into_iter()
-        .enumerate()
-    {
-        let art_id = format!("rt-{idx}");
-        artifacts.push(Artifact {
-            id: art_id.clone(),
-            path: rel_path.into(),
-            kind: ArtifactKind::Source,
-            bytes: contents.as_bytes().to_vec(),
-        });
-        if Path::new(rel_path)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("c"))
+    if !use_archive {
+        for (idx, (rel_path, contents)) in emitted
+            .runtime_usage
+            .selected_files()
+            .into_iter()
+            .enumerate()
         {
-            runtime_c_files.push((art_id, rel_path.to_owned()));
-        } else {
-            header_inputs.push(InputRef::Artifact(art_id));
+            let art_id = format!("rt-{idx}");
+            artifacts.push(Artifact {
+                id: art_id.clone(),
+                path: rel_path.into(),
+                kind: ArtifactKind::Source,
+                bytes: contents.as_bytes().to_vec(),
+            });
+            if Path::new(rel_path)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("c"))
+            {
+                runtime_c_files.push((art_id, rel_path.to_owned()));
+            } else {
+                header_inputs.push(InputRef::Artifact(art_id));
+            }
         }
     }
     if !emitted.has_main_entry {
@@ -205,6 +212,17 @@ fn append_native_link(
         .map(|u| InputRef::Artifact(u.artifact_id.clone()))
         .collect();
     let mut link_objs: Vec<String> = unit_inputs.iter().map(|u| u.path.clone()).collect();
+
+    if let (true, Some(archive_bytes)) = (use_archive, prebuilt_runtime) {
+        artifacts.push(Artifact {
+            id: "native-rt-archive".into(),
+            path: "libflick_rt.a".into(),
+            kind: ArtifactKind::Object,
+            bytes: archive_bytes,
+        });
+        link_inputs.push(InputRef::Artifact("native-rt-archive".into()));
+        link_objs.push("libflick_rt.a".into());
+    }
 
     // Compile each C99 runtime slice into its own cacheable object step so
     // incremental Flick edits reuse prebuilt runtime objects without recompiling C.

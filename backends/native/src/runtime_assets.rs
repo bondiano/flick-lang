@@ -3,6 +3,136 @@
 //! Pure scalar programs select zero slices; managed programs include only the
 //! C99 units their lowered LLVM IR actually calls.
 
+use flick_backend::sha256;
+
+const ARCHIVE_KIND: &str = "native-runtime-archive-v1";
+
+const ALL_HEADERS: &[(&str, &str)] = &[
+    (
+        "runtime/include/flick_native.h",
+        include_str!("../runtime/include/flick_native.h"),
+    ),
+    (
+        "runtime/include/flick_native_cps.h",
+        include_str!("../runtime/include/flick_native_cps.h"),
+    ),
+    (
+        "runtime/include/flick_native_boundary.h",
+        include_str!("../runtime/include/flick_native_boundary.h"),
+    ),
+    (
+        "runtime/include/flick_native_posix.h",
+        include_str!("../runtime/include/flick_native_posix.h"),
+    ),
+    (
+        "runtime/include/flick_wasm_cabi.h",
+        include_str!("../runtime/include/flick_wasm_cabi.h"),
+    ),
+];
+
+const NATIVE_UNITS: &[(&str, &str)] = &[
+    ("runtime/src/rc.c", include_str!("../runtime/src/rc.c")),
+    (
+        "runtime/src/string_utf16.c",
+        include_str!("../runtime/src/string_utf16.c"),
+    ),
+    (
+        "runtime/src/array.c",
+        include_str!("../runtime/src/array.c"),
+    ),
+    (
+        "runtime/src/bytes.c",
+        include_str!("../runtime/src/bytes.c"),
+    ),
+    (
+        "runtime/src/cps_frame.c",
+        include_str!("../runtime/src/cps_frame.c"),
+    ),
+    (
+        "runtime/src/effects.c",
+        include_str!("../runtime/src/effects.c"),
+    ),
+    (
+        "runtime/src/arena.c",
+        include_str!("../runtime/src/arena.c"),
+    ),
+    (
+        "runtime/src/numeric.c",
+        include_str!("../runtime/src/numeric.c"),
+    ),
+    (
+        "runtime/src/boundary.c",
+        include_str!("../runtime/src/boundary.c"),
+    ),
+    (
+        "runtime/src/host_posix.c",
+        include_str!("../runtime/src/host_posix.c"),
+    ),
+];
+
+const WASM32_UNITS: &[(&str, &str)] = &[
+    ("runtime/src/rc.c", include_str!("../runtime/src/rc.c")),
+    (
+        "runtime/src/string_utf16.c",
+        include_str!("../runtime/src/string_utf16.c"),
+    ),
+    (
+        "runtime/src/array.c",
+        include_str!("../runtime/src/array.c"),
+    ),
+    (
+        "runtime/src/bytes.c",
+        include_str!("../runtime/src/bytes.c"),
+    ),
+    (
+        "runtime/src/cps_frame.c",
+        include_str!("../runtime/src/cps_frame.c"),
+    ),
+    (
+        "runtime/src/numeric.c",
+        include_str!("../runtime/src/numeric.c"),
+    ),
+    (
+        "runtime/src/boundary.c",
+        include_str!("../runtime/src/boundary.c"),
+    ),
+    (
+        "runtime/src/wasm_cabi.c",
+        include_str!("../runtime/src/wasm_cabi.c"),
+    ),
+];
+
+/// Computes the deterministic archive digest matching host `RuntimeArchiveSpec::guest_key`.
+#[must_use]
+pub fn archive_guest_key(
+    triple: &str,
+    clang_opt: &str,
+    lto: &str,
+    debug_info: &str,
+    is_wasm: bool,
+) -> String {
+    let mut buf = Vec::new();
+    buf.extend_from_slice(ARCHIVE_KIND.as_bytes());
+    for field in [
+        triple,
+        clang_opt,
+        lto,
+        debug_info,
+        if is_wasm { "wasm32" } else { "native" },
+    ] {
+        buf.extend_from_slice(&(field.len() as u64).to_le_bytes());
+        buf.extend_from_slice(field.as_bytes());
+    }
+    let units = if is_wasm { WASM32_UNITS } else { NATIVE_UNITS };
+    for (path, body) in ALL_HEADERS.iter().chain(units) {
+        buf.extend_from_slice(&(path.len() as u64).to_le_bytes());
+        buf.extend_from_slice(path.as_bytes());
+        buf.extend_from_slice(&(body.len() as u64).to_le_bytes());
+        buf.extend_from_slice(body.as_bytes());
+    }
+    sha256(&buf)
+}
+
 /// Bitmask of embedded C99 runtime slices called by a lowered LLVM module.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RuntimeUsage(u16);

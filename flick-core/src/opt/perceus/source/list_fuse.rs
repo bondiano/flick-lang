@@ -12,7 +12,7 @@ use flick_backend_support::Known;
 use flick_backend_support::opt::fuse_list;
 use flick_ir::{Expr, ExprKind, Item, ItemKind, Lang, LangItem, Module};
 
-use crate::ir::builtins::builtin_modules;
+use crate::ir::builtins::builtin_module_of;
 use crate::ir::lang_items;
 use crate::ir::memory::Name;
 
@@ -44,16 +44,13 @@ impl ListFuseContext {
     /// non-canonical, external, or user-overridden module as an `own` module
     /// so its lang roles are never trusted for fusion.
     pub(super) fn new(module_vec: &[&Module], external_globals: &BTreeSet<Name>) -> Self {
-        let builtins = builtin_modules();
         let mut own = Vec::new();
         for &module in module_vec {
             let has_external = external_globals.iter().any(|g| g.module == module.name);
             let canonical = !has_external
                 && (module.package.is_none() || module.package.as_deref() == Some("std"))
-                && builtins
-                    .iter()
-                    .find(|b| b.name == module.name)
-                    .is_some_and(|b| module_matches_builtin(module, b));
+                && builtin_module_of(&module.name, false)
+                    .is_some_and(|b| module_matches_builtin(module, &b.module));
             if !canonical {
                 own.push(module.name.clone());
             }
