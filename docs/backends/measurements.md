@@ -5,6 +5,10 @@ build measurements for the official `flick/js` and `flick/go` WebAssembly
 components, attributing every sub-stage of a cache miss before changing the
 component trust, validation, or determinism-replay path (issue #869 / #456).
 
+For native LLVM vs idiomatic hand-written Go runtime parity, scaling, and
+separate startup/binary-size/compile-cost measurements (`#2540`), see
+[go-parity.md](go-parity.md) and [fp-benchmarks.md](fp-benchmarks.md).
+
 ## Reproducing these measurements
 
 ```bash

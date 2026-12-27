@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use flick_backend_support::specialize::{SpecExpr, SpecExprKind};
+use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SpecPat};
 
 use super::CodegenError;
 use super::expr::FnLower;
@@ -30,20 +30,24 @@ impl FnLower<'_> {
         }
         let span = whole.span;
         let binding = self.lookup_foreign_binding(module, name);
-        let is_kernel = binding
-            .as_ref()
-            .is_some_and(|(m, _)| m == "flick:rt" || m == "flick:String");
+        let is_kernel = module == "$transient"
+            || binding.as_ref().is_some_and(|(m, _)| {
+                matches!(
+                    m.as_str(),
+                    "flick:rt"
+                        | "flick:String"
+                        | "flick:Stream"
+                        | "flick:Scope"
+                        | "flick:Exit"
+                        | "flick:Effect"
+                )
+            });
         // Kernel intrinsics are lowered directly to typed LLVM operations and
-        // never need generic heap-boxed arguments added by polymorphic foreign calls.
+        // never need generic heap-boxed arguments or boxed-callback wrappers
+        // added by polymorphic foreign calls.
         let unboxed_args: Vec<&SpecExpr> = args
             .iter()
-            .map(|&a| {
-                if is_kernel && let SpecExprKind::Box { expr: inner, .. } = &a.kind {
-                    inner.as_ref()
-                } else {
-                    a
-                }
-            })
+            .map(|&a| if is_kernel { unwrap_kernel_arg(a) } else { a })
             .collect();
         let args = unboxed_args.as_slice();
 
@@ -52,6 +56,14 @@ impl FnLower<'_> {
         if let Some((fmod, fname)) = binding.as_ref()
             && let Some(val) =
                 self.try_lower_borrowed_kernel_foreign(fmod, fname, args, whole, live_after)?
+        {
+            return Ok(val);
+        }
+
+        // Partial / first-class application of a kernel foreign returns an eta-expanded closure.
+        if is_kernel
+            && let Some(val) =
+                self.try_lower_partial_kernel_foreign(module, name, args, whole, live_after)?
         {
             return Ok(val);
         }
@@ -171,12 +183,64 @@ impl FnLower<'_> {
                 Ok(LlvmVal::new(LlvmType::F64, out))
             }
             _ => {
-                if let Some(val) = self.try_lower_kernel_foreign(module, name, &evaled, args, whole)
+                if let Some(val) =
+                    self.try_lower_kernel_foreign(module, name, &evaled, args, whole)?
                 {
                     return Ok(val);
                 }
                 self.lower_wit_foreign_call(module, name, &evaled, span)
             }
+        }
+    }
+}
+
+/// Strips outer `Box` coercions and synthetic `adapt_lambda_for_boxed_abi`
+/// (`$box_arg_cb_*` / `$box_arg_*`) wrappers around kernel callback arguments.
+fn unwrap_kernel_arg(mut expr: &SpecExpr) -> &SpecExpr {
+    loop {
+        match &expr.kind {
+            SpecExprKind::Box { expr: inner, .. } => {
+                expr = inner.as_ref();
+            }
+            SpecExprKind::Lambda { params, body }
+                if !params.is_empty()
+                    && params.iter().all(|p| match &p.pat {
+                        SpecPat::Bind(n) => n.starts_with("$box_arg_"),
+                        _ => false,
+                    }) =>
+            {
+                let mut cur = body.as_ref();
+                while let SpecExprKind::Box { expr: inner, .. } = &cur.kind {
+                    cur = inner.as_ref();
+                }
+                let mut app_args = Vec::new();
+                while let SpecExprKind::App { func, arg, .. } = &cur.kind {
+                    app_args.push(arg.as_ref());
+                    cur = func.as_ref();
+                }
+                app_args.reverse();
+                let matches_params = app_args.len() == params.len()
+                    && params.iter().zip(&app_args).all(|(p, a)| {
+                        let SpecPat::Bind(pname) = &p.pat else {
+                            return false;
+                        };
+                        let mut a_cur = *a;
+                        loop {
+                            match &a_cur.kind {
+                                SpecExprKind::Box { expr: inner, .. }
+                                | SpecExprKind::Unbox { expr: inner, .. } => a_cur = inner.as_ref(),
+                                SpecExprKind::Local(n) => break n == pname,
+                                _ => break false,
+                            }
+                        }
+                    });
+                if matches_params {
+                    expr = cur;
+                } else {
+                    return expr;
+                }
+            }
+            _ => return expr,
         }
     }
 }

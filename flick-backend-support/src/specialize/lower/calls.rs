@@ -15,6 +15,7 @@ use super::super::type_util::{
 use super::super::types::{
     CanonicalDict, DefKey, DictSpec, DirectMethodReq, FallbackReason, ValueRep,
 };
+use super::boxed_abi::peel_forall_fun_stages;
 use super::{LowerCtx, LowerMode, coerce};
 
 impl LowerCtx<'_, '_> {
@@ -350,16 +351,28 @@ impl LowerCtx<'_, '_> {
         spine.reverse();
 
         let head = self.lower_expr(cur)?;
-        let head_is_boxed_abi = matches!(
-            head.kind,
-            SpecExprKind::CallFallback { .. }
-                | SpecExprKind::CallForeign {
-                    polymorphic: true,
-                    ..
-                }
-                | SpecExprKind::MethodCall { .. }
-        ) || matches!(head.rep, ValueRep::Boxed)
-            || matches!(&head.kind, SpecExprKind::Local(n) if self.boxed_local_funs.get(n).copied().unwrap_or(false));
+        let is_scope_run = matches!(
+            &head.kind,
+            SpecExprKind::CallForeign { module, name, .. }
+                if self.spec.index.items.get(&(module.clone(), name.clone())).is_some_and(|e| {
+                    matches!(
+                        e,
+                        ItemEntry::Foreign { foreign }
+                            if foreign.binding.module_export() == Some(("flick:rt", "scopeRun"))
+                    )
+                })
+        );
+        let head_is_boxed_abi = !is_scope_run
+            && (matches!(
+                head.kind,
+                SpecExprKind::CallFallback { .. }
+                    | SpecExprKind::CallForeign {
+                        polymorphic: true,
+                        ..
+                    }
+                    | SpecExprKind::MethodCall { .. }
+            ) || matches!(head.rep, ValueRep::Boxed)
+                || matches!(&head.kind, SpecExprKind::Local(n) if self.boxed_local_funs.get(n).copied().unwrap_or(false)));
 
         let head_is_direct_unboxed = matches!(
             head.kind,
@@ -386,7 +399,7 @@ impl LowerCtx<'_, '_> {
         for (i, (arg_expr, stage, arg_first, app_span, step_ty)) in spine.into_iter().enumerate() {
             let lowered_arg = if head_is_boxed_abi {
                 let arg_val = self.lower_boxed_boundary_arg(arg_expr, head_param_tys.get(i))?;
-                coerce(arg_val, &ValueRep::Boxed, arg_expr.span)
+                self.adapt_for_boxed_cell(arg_val, arg_expr.span)
             } else if let Some(bf) = &gadt_boxed_fields {
                 let arg_val = self.lower_expr(arg_expr)?;
                 if bf.contains(&i) {
@@ -435,6 +448,9 @@ impl LowerCtx<'_, '_> {
             };
         }
 
+        if head_is_boxed_abi && final_ty.is_some_and(|t| !peel_forall_fun_stages(t).0.is_empty()) {
+            return Ok(acc);
+        }
         let final_rep = self.rep_for_ty(final_ty);
         Ok(coerce(acc, &final_rep, expr.span))
     }
@@ -462,7 +478,7 @@ impl LowerCtx<'_, '_> {
         if !is_higher_rank
             && self.mode == LowerMode::Specialized
             && let ExprKind::Lambda { params, body } = &arg_expr.kind
-            && params.iter().all(|p| p.stage == Stage::Pure)
+            && (params.iter().all(|p| p.stage == Stage::Pure) || params.len() == 1)
             && !matches!(
                 params.as_slice(),
                 [p] if matches!(p.pat, flick_ir::Pat::Lit(flick_ir::Lit::Unit))
@@ -473,9 +489,21 @@ impl LowerCtx<'_, '_> {
             let lowered = self.lower_expr(arg_expr)?;
             return Ok(self.adapt_lambda_for_boxed_abi(lowered, arg_expr.span));
         }
+        if !is_higher_rank
+            && self.mode == LowerMode::Specialized
+            && let Some(body) = unwrap_task_body(arg_expr)
+        {
+            let lowered_body = self.lower_expr(body)?;
+            let boxed_body = coerce(lowered_body, &ValueRep::Boxed, body.span);
+            return Ok(SpecExpr::boxed(
+                SpecExprKind::Task(Box::new(boxed_body)),
+                arg_expr.span,
+                self.subst_opt(arg_expr.ty.as_ref()),
+            ));
+        }
         let is_fn_literal = matches!(
             arg_expr.kind,
-            ExprKind::Lambda { .. } | ExprKind::Abstract(..)
+            ExprKind::Lambda { .. } | ExprKind::Abstract(..) | ExprKind::Task(..)
         );
         if is_higher_rank || (is_fn_literal && self.mode == LowerMode::Specialized) {
             let prev = self.mode;
@@ -485,5 +513,15 @@ impl LowerCtx<'_, '_> {
             return res;
         }
         self.lower_expr(arg_expr)
+    }
+}
+
+fn unwrap_task_body(mut expr: &Expr) -> Option<&Expr> {
+    loop {
+        match &expr.kind {
+            ExprKind::Task(body) => return Some(body),
+            ExprKind::Lift(inner, _) => expr = inner,
+            _ => return None,
+        }
     }
 }

@@ -28,13 +28,22 @@ mod expr_foreign_call;
 mod expr_loop_range;
 mod expr_match;
 mod expr_pat;
+mod expr_pat_bind;
 mod expr_record;
+mod expr_util;
 mod expr_wit;
+mod hamt_promote;
+mod handle_fast;
 pub mod ir_writer;
 mod kernel_bytes;
 mod kernel_collections;
 mod kernel_collections_trie_ring;
+mod kernel_list_init;
 mod kernel_owned_array;
+mod kernel_par;
+mod kernel_par_stream;
+mod kernel_par_tramp;
+mod kernel_prim;
 mod kernel_scalar;
 mod kernel_transients;
 mod no_alloc;
@@ -84,6 +93,10 @@ mod tests_fusion;
 mod tests_fusion_bench;
 #[cfg(test)]
 mod tests_fusion_fixtures;
+#[cfg(test)]
+mod tests_go_parity;
+#[cfg(test)]
+mod tests_go_parity_fixtures;
 #[cfg(test)]
 mod tests_managed;
 #[cfg(test)]
@@ -375,6 +388,7 @@ pub fn emit_with_templates_and_profile(
         active_vm_profile,
         options.max_specialize_instances,
     )?;
+    let promoted_hamt = hamt_promote::promote_canonical_hashmaps(&mut specialized);
     let transient_stats = if options.transient_sessions {
         materialize_specialized_transients(
             &mut specialized,
@@ -393,6 +407,9 @@ pub fn emit_with_templates_and_profile(
         DefuncReport::default()
     };
     let mut catalog = UnboxedCatalog::build(program, profile);
+    if promoted_hamt {
+        catalog.force_boxed("HashMap", "HashMap");
+    }
     let registry = TypeRegistry::build(program, &mut catalog);
     let sigs = build_signatures(program, &specialized, &mut catalog)?;
     let cps_plan = CpsPlan::build(&specialized, typed_memory);
@@ -524,6 +541,7 @@ fn specialize_for_target(
     }
     .map_err(|err| CodegenError::program(err.to_string()))?;
     for def in specialized.definitions.values_mut() {
+        kernel_par_tramp::eta_expand_bare_alias(def);
         join_lambdas(&mut def.body);
     }
     Ok(specialized)

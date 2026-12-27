@@ -55,10 +55,11 @@ pub use fuse_list::{
     FusedLoopKind, FusionDecision, FusionOutcome, FusionReport, FusionSkipReason,
     PipelineProducerKind,
 };
+pub use inline::exits;
 #[cfg(feature = "native-project")]
 pub use legacy_bare::{strip_legacy_bare_generic, strip_legacy_bare_types};
 pub use transient::{TransientCaps, TransientPlan, TransientStats};
-pub use walk::{Arity, arity, rename};
+pub use walk::{Arity, arity, droppable, each_use, rename, size};
 
 use std::cell::RefCell;
 use std::collections::HashMap;

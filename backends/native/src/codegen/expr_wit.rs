@@ -15,13 +15,14 @@ impl FnLower<'_> {
         &self,
         module: &str,
         name: &str,
+        arity: usize,
         span: Span,
     ) -> Result<(&str, &str, &TypeRef), CodegenError> {
         let unsupported = || {
             CodegenError::at(
                 span,
                 format!(
-                    "unsupported foreign binding `{module}.{name}` on native target `{}`",
+                    "unsupported foreign binding `{module}.{name}` (args={arity}) on native target `{}`",
                     self.rt.profile.triple
                 ),
             )
@@ -69,7 +70,7 @@ impl FnLower<'_> {
         span: Span,
     ) -> Result<LlvmVal, CodegenError> {
         let (wit_mod, wit_name, ty) = {
-            let (m, n, t) = self.lookup_wit_foreign(module, name, span)?;
+            let (m, n, t) = self.lookup_wit_foreign(module, name, evaled.len(), span)?;
             (m.to_owned(), n.to_owned(), t.clone())
         };
         let (param_refs, ret_ref) = split_fun_type(&ty, evaled.len());
