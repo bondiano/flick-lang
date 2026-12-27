@@ -18,18 +18,18 @@ use flick_backend::{
     Backend, BackendId, BackendPin, Descriptor, Failure, Generated, LAUNCH_RUNTIME_PLATFORM,
     Limits, OptionValue, Policy, RuntimeDependency,
 };
-use flick_core::build;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::project::config::BackendPackage;
 use flick_core::project::{Compilation, Project};
 use flick_core::source::{FileId, SourceMap, Span};
 use flick_core::world::{current_world, enter_world};
 
-use super::request::{self, Prepared, record_sizes};
+use super::request::{Prepared, record_sizes};
 use super::tools::{self, Tool};
 use super::{failure, launch, runtimes};
 use crate::apart::drop_apart;
 use crate::artifact::Artifact;
+use crate::builtins;
 use crate::commands::build::Purpose;
 use crate::commands::build::{BuildPlan, Emission};
 use crate::component;
@@ -132,9 +132,7 @@ impl Package {
             .name("built-in modules".into())
             .spawn(move || {
                 enter_world(world);
-                build::builtin_bundle_of(stages_by_class);
-                build::builtin_preflight_of(stages_by_class);
-                request::builtin_edges_of(stages_by_class);
+                builtins::warm_index(stages_by_class);
             });
     }
 

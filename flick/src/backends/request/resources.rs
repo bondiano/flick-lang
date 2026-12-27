@@ -6,12 +6,17 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use std::sync::OnceLock;
+
 use flick_backend::command::ValueKind;
-use flick_backend::{Descriptor, InputKind, OptionValue};
+use flick_backend::{Descriptor, InputKind, OptionValue, Profile};
 use flick_core::project::Project;
 
 use super::Prepared;
-use crate::backends::options::{self, ResolvedOptions};
+use crate::backends::options::{self, OFFICIAL_NATIVE, ResolvedOptions};
+use crate::builtins::runtime_archive::{
+    RUNTIME_ARCHIVE_INPUT_PREFIX, RuntimeArchiveSpec, host_clang_version, load_verified,
+};
 use crate::commands::build::BuildPlan;
 
 /// Maximum combined bytes of declared resource inputs per build request.
@@ -116,6 +121,7 @@ impl Prepared {
         output: &BuildPlan,
         descriptor: &Descriptor,
     ) -> Result<(), String> {
+        self.attach_verified_runtime_archive();
         let Some(project) = project else {
             return Ok(());
         };
@@ -123,6 +129,94 @@ impl Prepared {
             self.input(id, InputKind::Resource, bytes);
         }
         Ok(())
+    }
+
+    /// Attaches a verified seeded/cached C99 runtime static archive (`libflick_rt.a`)
+    /// for `flick/native` when present and matching the exact target, ABI, profile,
+    /// and host `clang` identity (`#2551`). Absence or mismatch falls back to
+    /// compiling the embedded C99 runtime sources inside the backend step DAG.
+    fn attach_verified_runtime_archive(&mut self) {
+        static CLANG_VER: OnceLock<Option<String>> = OnceLock::new();
+        if self.request.backend.identity.id != OFFICIAL_NATIVE {
+            return;
+        }
+        let Some(clang_version) = CLANG_VER
+            .get_or_init(|| host_clang_version(Path::new("clang")))
+            .as_ref()
+        else {
+            return;
+        };
+        let opt = |key: &str| -> Option<&str> {
+            let prefixed = format!("option.{key}");
+            self.request
+                .target
+                .options
+                .iter()
+                .rev()
+                .find(|o| o.key == key || o.key == prefixed)
+                .map(|o| o.value.as_str())
+        };
+        let platform = self.request.target.environment.platform.as_str();
+        let triple = match opt("triple") {
+            Some(t) => t,
+            None => match platform {
+                "linux-aarch64" => "aarch64-unknown-linux-gnu",
+                "wasm32" | "wasm32-node" | "wasm32-browser" => "wasm32-unknown-unknown",
+                _ => "x86_64-unknown-linux-gnu",
+            },
+        };
+        let is_wasm = triple.starts_with("wasm32");
+        let prof = opt("build.profile").unwrap_or(match self.request.target.profile {
+            Profile::Debug => "debug",
+            Profile::Release => "release",
+        });
+        let (def_opt, def_dbg, def_lto) = match prof {
+            "debug" | "dev" => ("-O0", "full", "none"),
+            "fast" => ("-O1", "full", "none"),
+            "max" => (
+                "-O3",
+                "line-tables",
+                if triple == "x86_64-unknown-linux-gnu" {
+                    "thin"
+                } else {
+                    "none"
+                },
+            ),
+            _ => ("-O2", "line-tables", "none"),
+        };
+        let clang_opt = match opt("llvm-opt") {
+            Some("O0" | "0") => "-O0",
+            Some("O1" | "1") => "-O1",
+            Some("O2" | "2") => "-O2",
+            Some("O3" | "3") => "-O3",
+            _ => def_opt,
+        };
+        let debug_info = if is_wasm {
+            "none"
+        } else {
+            opt("debug-info").unwrap_or(def_dbg)
+        };
+        let lto = if is_wasm {
+            "none"
+        } else {
+            opt("lto").unwrap_or(def_lto)
+        };
+        let spec = RuntimeArchiveSpec {
+            triple: triple.to_owned(),
+            clang_opt: clang_opt.to_owned(),
+            lto: lto.to_owned(),
+            debug_info: debug_info.to_owned(),
+            is_wasm,
+            clang_version: clang_version.clone(),
+        };
+        let Some(bytes) = load_verified(&spec) else {
+            return;
+        };
+        let id = format!(
+            "{RUNTIME_ARCHIVE_INPUT_PREFIX}{}/libflick_rt.a",
+            spec.guest_key()
+        );
+        self.input(id, InputKind::Resource, bytes);
     }
 }
 

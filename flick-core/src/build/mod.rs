@@ -6,8 +6,8 @@ mod abi;
 mod bridge_select;
 pub use crate::project::builtins::{
     BuiltinModules, BuiltinSource, BuiltinStore, LoweredBuiltin, builtin_bundle_of,
-    builtin_declarations, builtin_module_at, builtin_module_of, builtin_modules,
-    builtin_modules_of, keep_builtin_modules,
+    builtin_declarations, builtin_edges_cached, builtin_module_at, builtin_module_of,
+    builtin_modules, builtin_modules_of, keep_builtin_modules,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::project::builtins::{builtin_preflight_of, try_builtin_bundle};
@@ -181,9 +181,7 @@ fn generic_of(
             kept || m.interface.exports_runtime_value(n)
         });
     }
-    let ir = builtin_modules_of(by_class)
-        .iter()
-        .find(|m| m.name == module)?;
+    let ir = &builtin_module_of(module, by_class)?.module;
     let interface = types::builtins_of(by_class)
         .iter()
         .find(|i| i.module == module)?;
@@ -196,12 +194,7 @@ fn generic_of(
 fn arity_of(modules: &[Compiled], module: &str, name: &str, by_class: bool) -> Option<usize> {
     let items = match modules.iter().find(|m| m.name == module) {
         Some(m) => &m.ir.items,
-        None => {
-            &builtin_modules_of(by_class)
-                .iter()
-                .find(|m| m.name == module)?
-                .items
-        }
+        None => &builtin_module_of(module, by_class)?.module.items,
     };
     (items.iter().filter_map(opt::arity)).find_map(|(n, arity)| (n == name).then_some(arity))
 }
@@ -226,8 +219,21 @@ pub fn optimized(modules: &[Compiled], module: &Compiled, by_class: bool) -> ir:
     let table = ir::lang_items();
     let known = Known::of_program(&table, &own);
     let is_builtin = |owner: &str| !modules.iter().any(|m| m.name == owner);
+    let mut prim_names: Vec<&str> = vec!["Int", "String", "List", "List.Core"];
+    if let Some((m, _)) = known.get(flick_ir::Lang::Instances) {
+        prim_names.push(m);
+    }
+    if let Some((m, _)) = known.get(flick_ir::Lang::Option) {
+        prim_names.push(m);
+    }
+    prim_names.sort_unstable();
+    prim_names.dedup();
+    let prim_modules: Vec<ir::Module> = prim_names
+        .into_iter()
+        .filter_map(|name| builtin_module_of(name, by_class).map(|b| b.module.clone()))
+        .collect();
     let primitives = ReviewedPrimitives::for_js(
-        builtin_modules_of(by_class),
+        &prim_modules,
         &is_builtin,
         &known,
         by_class,
@@ -351,9 +357,7 @@ impl InstanceLookup for CompiledInstanceLookup<'_> {
         if let Some(found) = self.modules.iter().find(|m| m.name == module) {
             return instance_summary(&found.ir, name);
         }
-        let builtin = builtin_modules_of(self.by_class)
-            .iter()
-            .find(|m| m.name == module)?;
+        let builtin = &builtin_module_of(module, self.by_class)?.module;
         instance_summary(builtin, name)
     }
 
@@ -364,10 +368,8 @@ impl InstanceLookup for CompiledInstanceLookup<'_> {
         if let Some(found) = self.modules.iter().find(|m| m.name == module) {
             return found.interface.exports_runtime_value(name);
         }
-        builtin_modules_of(self.by_class)
-            .iter()
-            .find(|m| m.name == module)
-            .is_some_and(|b| b.exports.values.iter().any(|v| v.name == name))
+        builtin_module_of(module, self.by_class)
+            .is_some_and(|b| b.module.exports.values.iter().any(|v| v.name == name))
     }
 }
 
