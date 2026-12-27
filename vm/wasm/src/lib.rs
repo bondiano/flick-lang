@@ -35,6 +35,7 @@ mod wire;
 pub use plugins::run_image_with_plugins;
 pub use repl::ReplVmSession;
 
+use flick_core::ir::cbor;
 use flick_core::ir::memory::{Name, Program, validate_program};
 use flick_vm::engine::{prepare, prepare_rooted};
 use flick_vm::image::{compiler_hash, format_hash, memory_ir_hash};
@@ -311,7 +312,7 @@ impl VmSession {
             }
         };
         let mut rest = cbor;
-        let program: Program = ciborium::from_reader(&mut rest)
+        let program: Program = cbor::read(&mut rest)
             .map_err(|err| JsValue::from_str(&format!("invalid CBOR memory IR: {err}")))?;
         validate_program(&program)
             .map_err(|err| JsValue::from_str(&format!("invalid memory IR: {err}")))?;

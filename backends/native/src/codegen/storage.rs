@@ -35,6 +35,9 @@ impl FnLower<'_> {
                 .validate(op)
                 .map_err(|why| CodegenError::at(whole.span, why))?;
         }
+        if let Some(val) = self.try_lower_dense_storage_access(op, args, whole, live_after)? {
+            return Ok(val);
+        }
         match (op, args) {
             (
                 StorageOp::Region { .. } | StorageOp::RegionParam { .. } | StorageOp::AtOnce,

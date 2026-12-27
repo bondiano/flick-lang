@@ -7,12 +7,13 @@ use std::rc::Rc;
 
 use flick_backend_support::specialize::loop_range::LoopRangeProof;
 use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SpecializedProgram, SymbolId};
-use flick_ir::{Program, Span, StorageOp};
+use flick_ir::{OwnershipEvidence, Program, Span, StorageOp};
 
 use super::CodegenError;
 use super::collections::GenAccumulator;
 use super::cps_analyze::CpsPlan;
 use super::cps_handle::ResumeHandle;
+use super::dense_simd::{ActiveDenseLoop, DenseScope};
 use super::escape::DirectClosure;
 use super::ir_writer::{FuncWriter, ModuleWriter};
 use super::numeric::LlvmVal;
@@ -85,6 +86,16 @@ pub struct FnLower<'a> {
     pub range_opt_enabled: bool,
     /// Active `#2535` loop range proof while lowering a guarded fast-path loop body.
     pub active_range_proof: Option<LoopRangeProof>,
+    /// Whether `#2562` dense collection SIMD loop lowering is enabled.
+    pub dense_simd_enabled: bool,
+    /// Active `#2562` dense loop state while lowering a proved fast-path loop body.
+    pub(super) active_dense_loop: Option<ActiveDenseLoop>,
+    /// Lexical facts (`zero_vars`, `len_bindings`, `fresh_buffers`) for `#2562` proofs.
+    pub(super) dense_scope: DenseScope,
+    /// Validated ownership evidence from `TypedMemoryProgram` and module exports.
+    pub ownership_evidence: &'a [OwnershipEvidence],
+    /// Current top-level Flick item name for matching `OwnershipEvidence`.
+    pub current_item: Option<String>,
     /// Active `Generate` list-builder stack for `Yield` expressions.
     pub(super) gen_stack: Vec<GenAccumulator>,
 }
@@ -130,8 +141,26 @@ impl<'a> FnLower<'a> {
             inline_handlers: BTreeMap::new(),
             range_opt_enabled: true,
             active_range_proof: None,
+            dense_simd_enabled: true,
+            active_dense_loop: None,
+            dense_scope: DenseScope::default(),
+            ownership_evidence: &[],
+            current_item: None,
             gen_stack: Vec::new(),
         }
+    }
+
+    /// Configures loop specialization toggles and ownership evidence for this function.
+    pub fn configure_loop_opts(
+        &mut self,
+        options: super::EmitOptions,
+        ownership_evidence: &'a [OwnershipEvidence],
+        current_item: Option<String>,
+    ) {
+        self.range_opt_enabled = options.range_opt;
+        self.dense_simd_enabled = options.dense_simd.is_enabled();
+        self.ownership_evidence = ownership_evidence;
+        self.current_item = current_item;
     }
 
     /// Registers an incoming owned function parameter.

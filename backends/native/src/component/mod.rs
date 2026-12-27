@@ -130,6 +130,36 @@ fn native_options() -> Vec<OptionDescriptor> {
         },
         OptionDescriptor {
             parameter: Parameter {
+                name: "dense-simd".into(),
+                kind: ValueKind::Text,
+                help: "Enable proved dense collection loop hoisting, overlap guards, and SIMD vectorization."
+                    .into(),
+                required: false,
+                multiple: false,
+            },
+            default: Some("true".into()),
+            implicit_value: None,
+            choices: vec!["true".into(), "false".into()],
+            verbs: vec![Verb::Build, Verb::Run],
+        },
+        OptionDescriptor {
+            parameter: Parameter {
+                name: "target-features".into(),
+                kind: ValueKind::Text,
+                help: "Optional explicit target SIMD features (`baseline`, `scalar`, `+sse2`, `+avx2`, or `+simd128` on wasm32)."
+                    .into(),
+                required: false,
+                multiple: false,
+            },
+            default: Some("baseline".into()),
+            implicit_value: None,
+            choices: ["baseline", "scalar", "+sse2", "+avx2", "+simd128"]
+                .map(str::to_owned)
+                .into(),
+            verbs: vec![Verb::Build, Verb::Run],
+        },
+        OptionDescriptor {
+            parameter: Parameter {
                 name: "cgu-mode".into(),
                 kind: ValueKind::Text,
                 help: "LLVM codegen unit partitioning (`auto`, `module`, or `whole-program`)."
@@ -363,7 +393,12 @@ impl Backend for Native {
 fn emit_options(request: &BuildRequest, policy: &policy::BuildPolicy) -> codegen::EmitOptions {
     let emit_debug = policy.debug_info.emit_llvm_debug();
     let range_opt = !matches!(option(request, "range-opt"), Some("false" | "0"));
-    codegen::EmitOptions::new(emit_debug, range_opt)
+    let dense_simd = if matches!(option(request, "dense-simd"), Some("false" | "0")) {
+        codegen::DenseSimdMode::Disabled
+    } else {
+        codegen::DenseSimdMode::Enabled
+    };
+    codegen::EmitOptions::new(emit_debug, range_opt).with_dense_simd(dense_simd)
 }
 
 fn resolve_cgu_mode(request: &BuildRequest) -> Result<CguMode> {
@@ -435,11 +470,16 @@ fn prepare(
     TargetProfile,
     SourceIndex,
 )> {
-    let profile = TargetProfile::resolve(
+    let mut profile = TargetProfile::resolve(
         &request.target.environment.platform,
         option(request, "triple"),
     )
     .map_err(codegen_err)?;
+    if let Some(features) = option(request, "target-features") {
+        profile = profile
+            .with_target_features(features)
+            .map_err(codegen_err)?;
+    }
 
     let program = Program::from_cbor(&request.program).map_err(|e| failure(e.to_string()))?;
     flick_backend::check_storage(request, &program, &["storage.local", "memory.no-alloc"])?;

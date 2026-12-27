@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use flick_backend_support::specialize::{
     SpecExpr, SpecExprKind, SpecializedDef, SpecializedProgram, SymbolId,
 };
-use flick_ir::{InlineHint, Program};
+use flick_ir::{InlineHint, OwnershipEvidence, Program};
 
 use super::cgu::FnLinkage;
 use super::cps::emit_cps_definition;
@@ -20,7 +20,7 @@ use super::tail_trampoline::{FnSig, TailMode, TailPlan, TailScc};
 use super::target::{TargetKind, TargetProfile};
 use super::types::LlvmType;
 use super::unboxed::{UnboxedCatalog, emit_box_value, emit_unbox_value};
-use super::{CodegenError, ExportedSymbol, Result};
+use super::{CodegenError, EmitOptions, ExportedSymbol, Result};
 
 pub(super) fn unwrap_lambda_body(expr: &SpecExpr) -> &SpecExpr {
     match &expr.kind {
@@ -49,11 +49,13 @@ pub(super) fn emit_definition(
     def: &SpecializedDef,
     sig: &FnSig,
     mode: &TailMode,
-    range_opt: bool,
+    ownership_evidence: &[OwnershipEvidence],
+    options: EmitOptions,
     linkage: FnLinkage,
 ) -> Result<()> {
     let _sp = mw.register_subprogram(&sig.llvm_name, def.span, sources);
     let body = unwrap_lambda_body(&def.body);
+    let item_name = Some(def.source.1.clone());
     if cps_plan.fn_may_suspend(sym) {
         let mut lower = FnLower::new(
             program,
@@ -67,7 +69,7 @@ pub(super) fn emit_definition(
             rt,
             TailContext::None,
         );
-        lower.range_opt_enabled = range_opt;
+        lower.configure_loop_opts(options, ownership_evidence, item_name);
         return emit_cps_definition(&mut lower, sig, body, linkage);
     }
     let param_sig = format_param_sig(&sig.params);
@@ -88,7 +90,7 @@ pub(super) fn emit_definition(
                 rt,
                 TailContext::None,
             );
-            lower.range_opt_enabled = range_opt;
+            lower.configure_loop_opts(options, ownership_evidence, item_name);
             lower.fw.start_block("entry");
             for (idx, (pname, pty)) in sig.params.iter().enumerate() {
                 lower.bind_param(pname.clone(), LlvmVal::new(*pty, format!("%p.{idx}")));
@@ -115,7 +117,7 @@ pub(super) fn emit_definition(
                 rt,
                 TailContext::MustTail { scc_id: *scc_id },
             );
-            lower.range_opt_enabled = range_opt;
+            lower.configure_loop_opts(options, ownership_evidence, item_name);
             lower.fw.start_block("entry");
             for (idx, (pname, pty)) in sig.params.iter().enumerate() {
                 lower.bind_param(pname.clone(), LlvmVal::new(*pty, format!("%p.{idx}")));
@@ -162,7 +164,7 @@ pub(super) fn emit_definition(
                 rt,
                 ctx,
             );
-            lower.range_opt_enabled = range_opt;
+            lower.configure_loop_opts(options, ownership_evidence, item_name);
             lower.fw.start_block("entry");
             for (idx, (slot, pty)) in param_slots.iter().enumerate() {
                 lower.fw.emit(&format!("{slot} = alloca {}", pty.ir_name()));
@@ -220,7 +222,8 @@ pub(super) fn emit_scc_trampoline(
     mw: &mut ModuleWriter,
     rt: &mut RuntimeEmitter,
     scc: &TailScc,
-    range_opt: bool,
+    ownership_evidence: &[OwnershipEvidence],
+    options: EmitOptions,
 ) -> Result<()> {
     let mut param_slots = Vec::with_capacity(scc.param_types.len());
     for (idx, &pty) in scc.param_types.iter().enumerate() {
@@ -244,7 +247,7 @@ pub(super) fn emit_scc_trampoline(
         rt,
         ctx,
     );
-    lower.range_opt_enabled = range_opt;
+    lower.configure_loop_opts(options, ownership_evidence, None);
     lower.fw.start_block("entry");
     lower.fw.emit("%scc.tag = alloca i32");
     lower.fw.emit("store i32 %entry.tag, ptr %scc.tag");
