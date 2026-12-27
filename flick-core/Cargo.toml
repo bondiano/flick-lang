@@ -37,6 +37,7 @@ fln-literals = { workspace = true }
 serde = { version = "1.0.229", features = ["derive"] }
 
 [dev-dependencies]
+flick-plugin-machine = { path = "../plugins/machine" }
 flick-plugin-ui = { path = "../plugins/ui" }
 flick-test-support = { path = "../flick-test-support" }
 flick-ir = { path = "../flick-ir", features = ["json", "cbor"] }

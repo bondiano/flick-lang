@@ -8,8 +8,8 @@
 
 #[path = "corpus/docs.rs"]
 mod docs;
-#[path = "corpus/ui_host.rs"]
-mod ui_host;
+#[path = "corpus/source_packages.rs"]
+mod source_packages;
 
 use std::path::{Path, PathBuf};
 use std::{env, fs, panic};
@@ -21,7 +21,7 @@ use flick_core::source::SourceMap;
 use flick_core::syntax::parse;
 use flick_core::types;
 use flick_test_support::{files as fixture_files, par_map};
-use ui_host::{parse_with_ui_if_imported, ui_plugin_of};
+use source_packages::{parse_with_imported_heads, plugin_of};
 
 const SPEC: &str = "docs/src/content/docs/ru/spec";
 
@@ -41,7 +41,7 @@ fn fingerprint(text: &str) -> String {
 fn parse_diagnostics(name: &str, text: &str) -> Vec<(String, String)> {
     let mut sources = SourceMap::default();
     let file = sources.add(name, text);
-    let parsed = parse_with_ui_if_imported(text, file);
+    let parsed = parse_with_imported_heads(text, file);
     assert_eq!(parsed.tree.text(text), text, "{name}: tree is not lossless");
     parsed
         .diagnostics
@@ -298,7 +298,7 @@ fn fl_sources_are_formatted() {
         let mut sources = SourceMap::default();
         let file = sources.add(path.display().to_string(), text.as_str());
         // files with syntax errors are fixtures of those errors
-        fmt::format_with(&text, file, &ui_plugin_of)
+        fmt::format_with(&text, file, &plugin_of)
             .is_ok_and(|out| out != text)
             .then(|| path.display().to_string())
     })

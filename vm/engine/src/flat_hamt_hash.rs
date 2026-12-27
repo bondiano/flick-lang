@@ -6,9 +6,9 @@ use flick_vm_core::accounting::Unmetered;
 use flick_vm_core::bigint_norm::{bigint_text, normalize_bigint};
 use flick_vm_core::flat::cold::ColdObject;
 use flick_vm_core::flat::layout::{
-    OBJ_BIGINT, OBJ_BOXED_F64, OBJ_COLD, OBJ_FLAG_COLD_PAYLOAD, OBJ_I64, OBJ_STRING, OBJ_TAGGED,
-    OBJ_U64, OBJ_UTF16, SMALL_FLOAT32, SMALL_INT8, SMALL_INT16, SMALL_UINT8, SMALL_UINT16,
-    SMALL_UINT32, word0_flags, word0_kind, word1_aux_id, word1_meta,
+    OBJ_BIGINT, OBJ_BOXED_F64, OBJ_COLD, OBJ_FLAG_COLD_PAYLOAD, OBJ_I64, OBJ_LIST, OBJ_STRING,
+    OBJ_TAGGED, OBJ_U64, OBJ_UTF16, SMALL_FLOAT32, SMALL_INT8, SMALL_INT16, SMALL_UINT8,
+    SMALL_UINT16, SMALL_UINT32, word0_flags, word0_kind, word1_aux_id, word1_meta,
 };
 use flick_vm_core::flat::{
     FlatHeap, FlatVal, TAG_LIST, TAG_NONE, TAG_SOME, TAG_TUPLE, TagId, intern_tag,
@@ -149,6 +149,7 @@ pub(super) fn flat_hash(heap: &FlatHeap, val: FlatVal, fuel: &mut u64) -> Result
             }
             Err(unsupported("primitive hash of non-primitive nominal data"))
         }
+        OBJ_LIST => Err(unsupported("primitive hash of non-primitive nominal data")),
         OBJ_COLD => match heap.cold_get(word1_aux_id(w1)) {
             Some(ColdObject::Utf16(units)) => Ok(signed(hash_utf16(units, fuel)?)),
             _ => Err(unsupported(
@@ -314,23 +315,9 @@ pub(super) fn extract_root_rep(heap: &FlatHeap, val: FlatVal) -> Result<FlatVal,
 }
 
 pub(super) fn slice_vals(heap: &FlatHeap, list: FlatVal) -> Result<Vec<FlatVal>, Error> {
-    let (backing_id, offset, len) = heap.list_view(list)?;
-    let ptr = backing_id.word_idx;
-    let w0 = heap.word0(ptr);
-    if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0 {
-        let mut out = Vec::with_capacity(len);
-        for i in offset..offset + len {
-            out.push(heap.slot(ptr, i));
-        }
-        Ok(out)
-    } else {
-        let Some(ColdObject::LargeTagged { fields, .. }) =
-            heap.cold_get(word1_aux_id(heap.word1(ptr)))
-        else {
-            return Err(Error::PatternKind("list"));
-        };
-        Ok(fields[offset..offset + len].to_vec())
-    }
+    let (backing, offset, len) = heap.list_view(list)?;
+    let items = offset..offset + len;
+    Ok(items.map(|i| heap.slot(backing.word_idx, i)).collect())
 }
 
 pub(super) fn read_tuple_2(heap: &FlatHeap, val: FlatVal) -> Result<(FlatVal, FlatVal), Error> {
@@ -342,7 +329,8 @@ pub(super) fn read_tuple_2(heap: &FlatHeap, val: FlatVal) -> Result<(FlatVal, Fl
     let w1 = heap.word1(ptr);
     if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0 {
         Ok((heap.slot(ptr, 0), heap.slot(ptr, 1)))
-    } else if let Some(ColdObject::LargeTagged { fields, .. }) = heap.cold_get(word1_aux_id(w1)) {
+    } else if let Some(ColdObject::LargeAggregate { fields, .. }) = heap.cold_get(word1_aux_id(w1))
+    {
         Ok((fields[0], fields[1]))
     } else {
         Err(Error::ExpectedObject)
@@ -361,7 +349,8 @@ pub(super) fn read_tuple_3(
     let w1 = heap.word1(ptr);
     if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0 {
         Ok((heap.slot(ptr, 0), heap.slot(ptr, 1), heap.slot(ptr, 2)))
-    } else if let Some(ColdObject::LargeTagged { fields, .. }) = heap.cold_get(word1_aux_id(w1)) {
+    } else if let Some(ColdObject::LargeAggregate { fields, .. }) = heap.cold_get(word1_aux_id(w1))
+    {
         Ok((fields[0], fields[1], fields[2]))
     } else {
         Err(Error::ExpectedObject)

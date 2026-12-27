@@ -1,4 +1,5 @@
-//! Standalone fixture host that supplies the external `ui` package when needed.
+//! Standalone fixture host that supplies the external package `ui` or
+//! `machine` to a file that needs it.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -19,7 +20,8 @@ use super::projects::FixtureHost;
 pub(super) fn lone(sources: &mut SourceMap, path: &Path, file: FileId) -> Vec<Diagnostic> {
     struct LoneHost {
         inner: FixtureHost,
-        with_ui: bool,
+        /// The external package the file uses.
+        package: Option<&'static str>,
     }
     impl Host for LoneHost {
         fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
@@ -39,24 +41,18 @@ pub(super) fn lone(sources: &mut SourceMap, path: &Path, file: FileId) -> Vec<Di
             self.inner.plugin(package, component)
         }
         fn plugin_candidates(&self) -> Vec<(String, Option<PathBuf>)> {
-            if self.with_ui {
-                vec![("ui".to_owned(), None)]
-            } else {
-                Vec::new()
-            }
+            (self.package.iter())
+                .map(|name| ((*name).to_owned(), None))
+                .collect()
         }
         fn virtual_package_sources(&self) -> Vec<(String, PathBuf)> {
-            if self.with_ui {
-                vec![(
-                    "ui".to_owned(),
-                    Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/ui/src"),
-                )]
-            } else {
-                Vec::new()
-            }
+            let packages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages");
+            (self.package.iter())
+                .map(|name| ((*name).to_owned(), packages.join(name).join("src")))
+                .collect()
         }
         fn virtual_package_trusted(&self, package: &str) -> bool {
-            self.with_ui && package == "ui"
+            self.package == Some(package)
         }
         fn std_override(&self) -> Option<PathBuf> {
             self.inner.std_override()
@@ -69,15 +65,20 @@ pub(super) fn lone(sources: &mut SourceMap, path: &Path, file: FileId) -> Vec<Di
         || text.contains("component ")
         || text.contains("ui {")
         || path.to_string_lossy().contains("/ui/");
+    let package = if needs_ui {
+        Some("ui")
+    } else {
+        text.contains("import Machine").then_some("machine")
+    };
     let tree = syntax::parse(text, file).tree;
-    if !needs_ui && !has_blocks(&tree) {
+    if package.is_none() && !has_blocks(&tree) {
         return flick_core::check_with_packages(sources, file, IMPLICIT_PACKAGES);
     }
     let host = LoneHost {
         inner: FixtureHost {
             root: path.parent().unwrap_or(path).to_path_buf(),
         },
-        with_ui: needs_ui,
+        package,
     };
     project::check(&host, sources, None, &[path.to_path_buf()])
 }

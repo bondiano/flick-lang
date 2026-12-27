@@ -1,15 +1,15 @@
 //! Regions over the heap join lists and apply closures to their items.
 
 use flick_core::ir::memory::Name;
-use flick_vm::engine::native;
-use flick_vm::reference::Heap;
+use flick_vm::engine::native::{self, RegionBailoutHook};
+use flick_vm::reference::{Heap, HostMode, Value};
 
 use super::heap_objects::{is_in_place, run_program};
 use super::native_regions_support::lower_source;
 
 const SRC: &str = r#"
 module Regions.Lists exposing (
-  grown, prepended, shared, viewed, nested, mapped, kept, searched, folded, flattened, dropped
+  grown, prepended, shared, viewed, nested, mapped, kept, searched, folded, flattened, dropped, large, compared, extended
 )
 
 import Host
@@ -53,8 +53,7 @@ let rec rest turns items acc =
 grown : Int ->{IO} (List Int, List Int, Int)
 let grown n =
   Host.raw_stdout_line "run"
-  // up to the largest list that fits into a block
-  let long = grow (n * 16_383 + 1) 1 []
+  let long = grow (n * 30_000) 1 []
   (grow (n * n * 10) n [], grow 3 1 [n], List.fold_left (fun acc item -> (acc * 3 + item) % 9973) (List.length long) long)
 
 prepended : Int ->{IO} (List Point, List Point)
@@ -161,6 +160,44 @@ let dropped n =
   let items = points n
   Host.raw_stdout_line "run"
   (drops (n + 2) items [], drops 1 [] [])
+
+joined : Int -> List Point -> List Point
+let rec joined turns items = if turns <= 0 then items else joined (turns - 1) (items ++ items)
+
+// the first item of the one list is another than that of the other
+sums : List Point -> List Point -> (Int, Bool, Bool, Int, List Point)
+let sums items others =
+  let sum = List.fold_left (fun acc point -> (acc * 3 + point.x) % 9973) 0 items
+  let last = List.filter (_.x == 1) items
+  (List.length items, items == others, List.drop 1 items == List.drop 1 others, sum, last)
+
+// more items than the first word of an object can count
+large : Int ->{IO} ((Int, Bool, Bool, Int, List Point), Int)
+let large n =
+  let short = points (n * 600)
+  let mine = joined 6 short
+  Host.raw_stdout_line "run"
+  let sum = sums (joined 6 short) ([{ x = 0; y = 0 }] ++ List.drop 1 mine)
+  (sum, List.length (joined 1 mine ++ mine))
+
+same : Int -> List Int -> List Int -> Int -> Int
+let rec same turns items others acc =
+  if turns <= 0 then acc
+  else same (turns - 1) items others (if items == others then acc + 1 else acc)
+
+longer : Int -> List Int -> Int -> Int
+let rec longer turns items acc =
+  if turns <= 0 then acc else longer (turns - 1) items (acc + List.length (items ++ [turns]) % 7)
+
+compared : Int ->{IO} Int
+let compared n =
+  Host.raw_stdout_line "run"
+  same n (List.repeat 80_000 1) (List.repeat 80_000 1) 0
+
+extended : Int ->{IO} Int
+let extended n =
+  Host.raw_stdout_line "run"
+  longer n (List.repeat 80_000 1) 0
 "#;
 
 #[test]
@@ -181,12 +218,37 @@ fn lists_are_joined_in_place() {
         "folded",
         "flattened",
         "dropped",
+        "large",
     ];
     let program = lower_source(SRC, &functions.map(|function| Name::new(module, function)));
     for function in functions {
         for n in 1..=4 {
             let counters = run_program(&program, module, &mut Heap::new(), function, n);
             assert!(is_in_place(&counters), "{function} {n}: {counters:?}");
+        }
+    }
+}
+
+// else a loop over long lists would not look at the time for minutes
+#[test]
+fn going_through_long_lists_takes_fuel() {
+    if !native::is_native_regions_enabled() {
+        return;
+    }
+    let entries = ["compared", "extended"].map(|name| Name::new("Regions.Lists", name));
+    let program = lower_source(SRC, &entries);
+    for entry in entries {
+        let prepared = native::prepare(&program, &entry).expect("prepare");
+        for (turns, is_enough) in [(3, true), (100, false)] {
+            let run = native::execute_prepared_with_region_hook(
+                &mut Heap::new(),
+                &prepared,
+                vec![Value::Int(turns)],
+                500_000,
+                HostMode::Deterministic,
+                RegionBailoutHook::None,
+            );
+            assert_eq!(is_in_place(&run.counters), is_enough, "{:?}", run.counters);
         }
     }
 }

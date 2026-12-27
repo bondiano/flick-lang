@@ -812,12 +812,16 @@ wasm:
 docs-wasm-release:
     node docs/scripts/build-release-wasm.mjs
 
-# Build the standalone `packages/ui/plugin/component.wasm` zero-WASI plugin
-# component from `plugins/ui` (`flick:plugin@0.7.0`) and print its SHA-256.
-ui-plugin:
-    cargo build -p flick-plugin-ui --features guest --target wasm32-unknown-unknown --release
-    cargo run -p flick-component-build -- "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/flick_plugin_ui.wasm" packages/ui/plugin/component.wasm
-    @sha256sum packages/ui/plugin/component.wasm
+# Build the standalone `packages/<name>/plugin/component.wasm` zero-WASI plugin
+# component from `plugins/<name>` (`flick:plugin@0.7.0`) and print its SHA-256,
+# which the package's `flick.toml` pins.
+package-plugin name:
+    cargo build -p flick-plugin-{{name}} --features guest --target wasm32-unknown-unknown --release
+    mkdir -p packages/{{name}}/plugin
+    cargo run -p flick-component-build -- "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/flick_plugin_{{name}}.wasm" packages/{{name}}/plugin/component.wasm
+    @sha256sum packages/{{name}}/plugin/component.wasm
+
+ui-plugin: (package-plugin "ui")
 
 # Build the playground's compiler and web REPL VM: wasm modules, JS bindings,
 # the pinned official JS backend component assets loaded by backend.worker.ts,
