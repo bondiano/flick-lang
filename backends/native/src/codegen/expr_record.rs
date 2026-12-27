@@ -41,6 +41,45 @@ fn expr_type(expr: &SpecExpr) -> Option<&TypeRef> {
 }
 
 impl FnLower<'_> {
+    pub(super) fn resolve_record_fields_for_pat(
+        &mut self,
+        ty: Option<&TypeRef>,
+    ) -> Option<Vec<(String, LlvmType, TypeRef)>> {
+        let mut cur = ty?.clone();
+        for _ in 0..8 {
+            match &*cur {
+                IrType::Record { fields, .. } => {
+                    let mut sorted: Vec<(String, TypeRef)> =
+                        fields.iter().map(|(l, t)| (l.clone(), t.clone())).collect();
+                    sorted.sort_by(|(a, _), (b, _)| cmp_utf16(a, b));
+                    return Some(
+                        sorted
+                            .into_iter()
+                            .map(|(l, t)| {
+                                let lt = self.catalog.resolve_type(self.program, &t);
+                                (l, lt, t)
+                            })
+                            .collect(),
+                    );
+                }
+                IrType::Named {
+                    module, name, args, ..
+                } if args.is_empty() => {
+                    let next = self.program.modules.iter().find_map(|m| {
+                        (m.name == *module).then(|| {
+                            m.types.iter().find_map(|td| {
+                                (td.name == *name).then(|| td.alias.clone()).flatten()
+                            })
+                        })?
+                    })?;
+                    cur = next;
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
     fn resolve_record_fields(&mut self, ty: Option<&TypeRef>) -> Option<Vec<(String, LlvmType)>> {
         let mut cur = ty?.clone();
         for _ in 0..8 {

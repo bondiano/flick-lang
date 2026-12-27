@@ -28,7 +28,11 @@ typedef enum flick_tag {
     FLICK_TAG_REF = 5,
     FLICK_TAG_TASK = 6,
     FLICK_TAG_CONT = 7,
-    FLICK_TAG_FOREIGN = 8
+    FLICK_TAG_FOREIGN = 8,
+    FLICK_TAG_BYTES = 9,
+    FLICK_TAG_ARRAY = 10,
+    FLICK_TAG_LIST = 11,
+    FLICK_TAG_OWNED_ARRAY = 12
 } flick_tag_t;
 
 enum {
@@ -187,6 +191,7 @@ void *flick_wasm_page_alloc(size_t bytes);
 
 flick_alloc_stats_t flick_alloc_stats(void);
 void flick_alloc_stats_reset(void);
+void flick_rc_pool_drain(void);
 
 flick_header_t *flick_rc_alloc(uint32_t total_size, uint16_t tag, flick_drop_fn drop);
 flick_header_t *flick_rc_retain(flick_header_t *obj);
@@ -284,11 +289,81 @@ flick_utf16_t *flick_utf16_from_ascii(const char *ascii, uint32_t len);
 uint32_t flick_utf16_len(const flick_utf16_t *str);
 uint16_t flick_utf16_unit_at(const flick_utf16_t *str, uint32_t index);
 flick_utf16_t *flick_utf16_slice(const flick_utf16_t *str, uint32_t start, uint32_t end);
+flick_utf16_t *flick_utf16_slice_i32(const flick_utf16_t *str, int32_t start, int32_t end);
+int32_t flick_utf16_index_of(const flick_utf16_t *haystack, const flick_utf16_t *needle);
+int32_t flick_utf16_last_index_of(const flick_utf16_t *haystack, const flick_utf16_t *needle);
 flick_utf16_t *flick_utf16_concat(const flick_utf16_t *lhs, const flick_utf16_t *rhs);
 bool flick_utf16_eq(const flick_utf16_t *lhs, const flick_utf16_t *rhs);
 int32_t flick_utf16_cmp(const flick_utf16_t *lhs, const flick_utf16_t *rhs);
 uint64_t flick_utf16_hash(const flick_utf16_t *str);
 flick_utf16_t *flick_utf16_from_i64(int64_t value);
+flick_utf16_t *flick_utf16_from_u64(uint64_t value);
+
+/* --------------------------------------------------------------------------
+ * Contiguous dense typed arrays / Lists / OwnedArrays & immutable Bytes
+ * -------------------------------------------------------------------------- */
+
+typedef enum flick_elem_kind {
+    FLICK_ELEM_SCALAR = 0,
+    FLICK_ELEM_PTR = 1
+} flick_elem_kind_t;
+
+typedef struct flick_array {
+    flick_header_t header;
+    uint32_t len;
+    uint32_t elem_size;
+    uint32_t elem_kind;
+    uint32_t cap;
+    uint8_t *data;
+    struct flick_array *owner;
+} flick_array_t;
+
+flick_array_t *flick_array_new(uint32_t len, uint32_t cap, uint32_t elem_size, uint32_t elem_kind, uint16_t tag);
+flick_array_t *flick_array_clone(const flick_array_t *src, uint16_t tag);
+flick_array_t *flick_array_concat(const flick_array_t *lhs, const flick_array_t *rhs);
+flick_array_t *flick_array_tail_slice(flick_array_t *src, uint32_t skip);
+flick_array_t *flick_array_push_bytes(flick_array_t *arr, const void *elem_ptr);
+uint32_t flick_array_len(const flick_array_t *arr);
+uint8_t *flick_array_data(const flick_array_t *arr);
+void flick_array_store_ptr(flick_array_t *arr, uint32_t index, flick_header_t *val);
+flick_header_t *flick_array_load_ptr_retained(const flick_array_t *arr, uint32_t index);
+
+typedef struct flick_owned_array {
+    flick_header_t header;
+    flick_array_t *backing;
+    uint32_t start;
+    uint32_t end;
+} flick_owned_array_t;
+
+flick_owned_array_t *flick_owned_new(flick_array_t *backing, uint32_t start, uint32_t end);
+uint32_t flick_owned_len(const flick_owned_array_t *arr);
+uint32_t flick_owned_start(const flick_owned_array_t *arr);
+uint32_t flick_owned_end(const flick_owned_array_t *arr);
+flick_array_t *flick_owned_backing(const flick_owned_array_t *arr);
+uint8_t *flick_owned_data_ptr(const flick_owned_array_t *arr);
+flick_owned_array_t *flick_owned_slice_view(const flick_owned_array_t *arr);
+flick_array_t *flick_owned_to_list(const flick_owned_array_t *arr);
+int32_t flick_owned_join_check(const flick_owned_array_t *lhs, const flick_owned_array_t *rhs);
+
+typedef struct flick_bytes {
+    flick_header_t header;
+    uint32_t len;
+    uint32_t reserved;
+    uint8_t data[1];
+} flick_bytes_t;
+
+flick_bytes_t *flick_bytes_alloc_uninit(uint32_t len);
+flick_bytes_t *flick_bytes_new(const uint8_t *src, uint32_t len);
+uint32_t flick_bytes_len(const flick_bytes_t *b);
+const uint8_t *flick_bytes_data(const flick_bytes_t *b);
+int32_t flick_bytes_at(const flick_bytes_t *b, uint32_t index);
+bool flick_bytes_get(const flick_bytes_t *b, int32_t index, int32_t *out_byte);
+flick_bytes_t *flick_bytes_slice(const flick_bytes_t *b, int32_t start, int32_t end);
+bool flick_bytes_equal_ct(const flick_bytes_t *lhs, const flick_bytes_t *rhs);
+flick_bytes_t *flick_bytes_encode_utf8(const flick_utf16_t *str);
+flick_utf16_t *flick_bytes_decode_utf8(const flick_bytes_t *b);
+flick_array_t *flick_bytes_to_list(const flick_bytes_t *b);
+flick_bytes_t *flick_bytes_from_list(const flick_array_t *list, int32_t *err_index_out, int32_t *err_val_out);
 
 /* --------------------------------------------------------------------------
  * Causes (R8), cold tasks, handlers, and one-shot continuations

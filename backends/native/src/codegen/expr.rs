@@ -10,6 +10,7 @@ use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SpecializedProgr
 use flick_ir::{Program, Span, StorageOp};
 
 use super::CodegenError;
+use super::collections::GenAccumulator;
 use super::cps_analyze::CpsPlan;
 use super::cps_handle::ResumeHandle;
 use super::escape::DirectClosure;
@@ -84,6 +85,8 @@ pub struct FnLower<'a> {
     pub range_opt_enabled: bool,
     /// Active `#2535` loop range proof while lowering a guarded fast-path loop body.
     pub active_range_proof: Option<LoopRangeProof>,
+    /// Active `Generate` list-builder stack for `Yield` expressions.
+    pub(super) gen_stack: Vec<GenAccumulator>,
 }
 
 impl<'a> FnLower<'a> {
@@ -127,6 +130,7 @@ impl<'a> FnLower<'a> {
             inline_handlers: BTreeMap::new(),
             range_opt_enabled: true,
             active_range_proof: None,
+            gen_stack: Vec::new(),
         }
     }
 
