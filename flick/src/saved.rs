@@ -10,6 +10,10 @@ use std::time::{Duration, SystemTime};
 use std::{fs, io, process};
 
 const STAGING: &str = ".flick-write-";
+
+/// How many files one run removes from a cache that grew without a limit:
+/// no build waits for hundreds of thousands of them.
+pub(crate) const REMOVED_AT_ONCE: usize = 1000;
 static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
 
 /// Rename the completed file on its destination filesystem. A cache needs
@@ -97,8 +101,41 @@ pub fn keep_newest(dir: &Path, keep: usize) {
         })
         .collect();
     files.sort_by(|a, b| b.cmp(a));
-    for (_, path) in files.into_iter().skip(keep) {
+    for (_, path) in files.into_iter().skip(keep).rev().take(REMOVED_AT_ONCE) {
         let _ = fs::remove_file(path);
+    }
+}
+
+/// Removes the directories of `dir` but the `keep` written last, a part of
+/// them in each run. The time of a directory is that of its `inner` one, which
+/// holds its files. One to remove is renamed first: removals would renew it.
+#[cfg(any(test, feature = "wasm-backends"))]
+pub(crate) fn keep_newest_dirs(dir: &Path, inner: &str, keep: usize) {
+    let paths = || (fs::read_dir(dir).into_iter().flatten().flatten()).map(|entry| entry.path());
+    let is_old = |path: &Path| path.extension().is_some_and(|extension| extension == "old");
+    let mut dirs: Vec<_> = paths()
+        .filter(|path| !is_old(path))
+        .filter_map(|path| {
+            let written = fs::metadata(path.join(inner)).ok()?.modified().ok()?;
+            Some((written, path))
+        })
+        .collect();
+    dirs.sort_by(|a, b| b.cmp(a));
+    for (_, path) in dirs.into_iter().skip(keep) {
+        let _ = fs::rename(&path, path.with_extension("old"));
+    }
+    let mut left = REMOVED_AT_ONCE;
+    for path in paths().filter(|path| is_old(path)) {
+        let files = path.join(inner);
+        for entry in (fs::read_dir(&files).into_iter().flatten().flatten()).take(left) {
+            let _ = fs::remove_file(entry.path());
+            left -= 1;
+        }
+        if left == 0 {
+            return;
+        }
+        let _ = fs::remove_dir(files);
+        let _ = fs::remove_dir(path);
     }
 }
 
@@ -109,7 +146,7 @@ mod tests {
     use std::time::{Duration, SystemTime};
     use std::{env, process};
 
-    use super::{evict_others, keep_newest, write};
+    use super::{REMOVED_AT_ONCE, evict_others, keep_newest, keep_newest_dirs, write};
 
     fn names(dir: &Path) -> Vec<String> {
         let mut names: Vec<String> = fs::read_dir(dir)
@@ -168,6 +205,32 @@ mod tests {
         assert_eq!(names(&dir), ["fourth", "third"]);
         keep_newest(&dir, 5);
         assert_eq!(names(&dir), ["fourth", "third"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_directories_written_last_are_kept_and_a_large_one_goes_in_parts() {
+        let dir = env::temp_dir().join(format!("flick-saved-dirs-{}", process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let start = SystemTime::now() - Duration::from_secs(100);
+        for (age, (name, files)) in [("large", REMOVED_AT_ONCE + 1), ("small", 1), ("last", 1)]
+            .into_iter()
+            .enumerate()
+        {
+            let inner = dir.join(name).join("inner");
+            for file in 0..files {
+                write(&inner.join(file.to_string()), b"").expect("written");
+            }
+            File::open(&inner)
+                .and_then(|file| file.set_modified(start + Duration::from_secs(age as u64)))
+                .expect("a time of writing");
+        }
+        write(&dir.join("a.json"), b"").expect("written");
+        keep_newest_dirs(&dir, "inner", 2);
+        assert_eq!(names(&dir), ["a.json", "large.old", "last", "small"]);
+        assert_eq!(names(&dir.join("large.old/inner")).len(), 1);
+        keep_newest_dirs(&dir, "inner", 2);
+        assert_eq!(names(&dir), ["a.json", "last", "small"]);
         let _ = fs::remove_dir_all(&dir);
     }
 }

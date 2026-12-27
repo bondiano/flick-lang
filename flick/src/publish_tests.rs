@@ -1,11 +1,12 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::{env, fs, io, process};
 
 use flick_backend::ArtifactKind;
 
 use super::fail::{AT, CRASH};
-use super::{JOURNAL, commit, recover};
+use super::{JOURNAL, commit, lock_name, recover, remove_old_locks};
 use crate::artifact::Artifact;
 
 type Tree = BTreeMap<String, Vec<u8>>;
@@ -194,4 +195,32 @@ fn an_executable_keeps_its_mode() {
         .mode();
     assert_eq!(mode & 0o111, 0o111);
     fs::remove_dir_all(&case.root).expect("cleanup");
+}
+
+#[test]
+fn directories_share_a_bounded_set_of_locks_and_the_old_ones_go() {
+    let names: BTreeSet<String> = (0..5000)
+        .map(|n| lock_name(Path::new(&format!("/out/{n}"))))
+        .collect();
+    assert_eq!(names.len(), 256);
+
+    let dir = env::temp_dir().join(format!("flick-publish-locks-{}", process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("a directory");
+    let [shared, old, held] =
+        ["0a", &"a".repeat(64), &"b".repeat(64)].map(|name| dir.join(name).with_extension("lock"));
+    for path in [&shared, &old, &held] {
+        fs::write(path, b"").expect("a lock file");
+    }
+    let publisher = File::open(&held).expect("the lock of an older Flick");
+    publisher.lock().expect("held");
+    remove_old_locks(&dir);
+    assert_eq!(
+        [&shared, &old, &held].map(|p| p.exists()),
+        [true, false, true]
+    );
+    drop(publisher);
+    remove_old_locks(&dir);
+    assert!(!held.exists());
+    let _ = fs::remove_dir_all(&dir);
 }
