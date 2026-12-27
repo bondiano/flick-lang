@@ -8,6 +8,7 @@ use std::collections::HashSet;
 use super::{Checker, K, Namespace, State, Type};
 use crate::resolve::specializations::fresh_name;
 use crate::syntax::attr::{SpecializeMode, no_alloc, optimize_mode};
+use crate::syntax::cst::Node;
 use crate::types::kinds::Kind;
 use crate::types::ty::{ArrowStage, Effects};
 use crate::types::{Range, StaticContext, Typing};
@@ -62,11 +63,7 @@ impl Checker<'_> {
             return excluded;
         }
         let mut skip = false;
-        for node in self
-            .root
-            .into_iter()
-            .flat_map(crate::syntax::cst::Node::nodes)
-        {
+        for node in self.root.into_iter().flat_map(Node::nodes) {
             match node.kind {
                 K::Attribute => {
                     skip |= matches!(optimize_mode(node, self.text), Some(Ok(OptimizeMode::None)))

@@ -93,13 +93,9 @@ impl Ide<'_> {
             .child_tokens()
             .find(|t| t.start <= offset && offset < t.end)?;
         let parts = attr_parts(attribute, text)?;
-        let mut words = attribute.child_tokens().filter(|t| t.kind == K::Ident);
-        let name = words.next()?;
-        let argument = if parts.namespaced {
-            words.nth(1)
-        } else {
-            words.next()
-        };
+        let argument = attribute
+            .child_tokens()
+            .find(|t| t.start >= parts.name_end && t.kind == K::Ident);
         let on_name = offset >= parts.name_span.0 && offset < parts.name_span.1;
         let range = if on_name {
             parts.name_span
@@ -165,7 +161,7 @@ impl Ide<'_> {
         }
         let mut markdown = format!("```flick\n{code}\n```\n\n{description}");
         if !parts.namespaced {
-            match name.text(text) {
+            match attr_name {
                 "derive" => {
                     if let Some(package) = argument {
                         let _ = write!(

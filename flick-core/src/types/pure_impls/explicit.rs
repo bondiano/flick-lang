@@ -134,11 +134,47 @@ impl Checker<'_> {
     }
 
     fn normalize_specialized_rows(&self, ty: &Type) -> Type {
-        let ty = ty.map_children(&mut |child| self.normalize_specialized_rows(child));
+        let mut ty = ty.map_children(&mut |child| self.normalize_specialized_rows(child));
+        collapse_repeated_capture(&mut ty);
         match ty {
             Type::Union(..) => self.store.normalize(&ty).into_type(),
             _ => ty,
         }
+    }
+}
+
+/// In `(b -> a ->{r; e} b)^c` the runtime stage also carries `^c`.
+/// The corresponding pure callback carries it only on the outer arrow.
+/// Compare those spellings alike, retaining any independent inner bound.
+fn collapse_repeated_capture(ty: &mut Type) {
+    let Type::Captured {
+        ty,
+        captures,
+        value: false,
+        ..
+    } = ty
+    else {
+        return;
+    };
+    let mut arrow = ty.as_mut();
+    while let Type::Fun {
+        effects: None,
+        result,
+        ..
+    } = arrow
+    {
+        if let Type::Captured {
+            ty,
+            captures: nested,
+            value: false,
+            ..
+        } = result.as_ref()
+            && nested == captures
+            && ty.is_pure_arrow()
+        {
+            *result = ty.clone();
+        }
+        arrow = result;
     }
 }
 
@@ -205,7 +241,12 @@ fn narrow_callbacks(
             changed |= narrow_callbacks(result, other_result, mode, callback, rows);
             if callback && let Some(e) = effects {
                 let mut close = |row: &Type| {
-                    if let Type::Var(name) = row {
+                    // A row can also index the value passed to the callback.
+                    // A pure answer to an Entry p e a still accepts every e.
+                    if let Type::Var(name) = row
+                        && !param.contains(&mut |ty| ty == row)
+                        && !result.contains(&mut |ty| ty == row)
+                    {
                         rows.push((name.clone(), Type::empty_row()));
                     }
                 };
@@ -237,6 +278,43 @@ fn narrow_callbacks(
 mod tests {
     use crate::diagnostics::codes;
     use crate::ir::tests::{check_text, lower_text};
+
+    #[test]
+    fn curried_callbacks_retain_their_outer_capture() {
+        let source = r"module App exposing (..)
+
+apply : (a -> b ->{r; e} a)^c -> a -> (b ->{r; e} a)^c
+let apply f a b = f a b
+
+@specialize pure
+apply : (a -> b -> a)^c -> a -> (b -> a)^c
+let apply f a b = f a b
+";
+        let (_, interface) = check_text("App", source).expect("curried callback");
+        assert!(interface.pure_impls.iter().any(|(name, _)| name == "apply"));
+    }
+
+    #[test]
+    fn a_pure_callback_can_still_take_data_indexed_by_its_error_row() {
+        let source = r"module App exposing (..)
+
+type alias Decision (e : ErrorRow) = Failure e ->{IO; e} Int
+
+choose : Decision e -> Int
+let choose _ = 1
+
+@specialize pure
+choose : (Failure e -> Int) -> Int
+let choose _ = 1
+";
+        let (_, interface) = check_text("App", source).expect("retain the input error row");
+        assert!(
+            interface
+                .pure_impls
+                .iter()
+                .any(|(name, _)| name == "choose")
+        );
+    }
 
     #[test]
     fn rejects_missing_duplicate_or_unrelated_variants() {

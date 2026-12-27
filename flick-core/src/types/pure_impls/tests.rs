@@ -1,6 +1,6 @@
 //! Unit tests for `@pure_impl` zero-overhead pure dispatch (`#2283`).
 
-use crate::ir::tests::lower_text;
+use crate::ir::tests::{check_text, lower_text};
 use flick_ir::{Expr, ExprKind, ItemKind, Lift, StorageOp};
 
 fn collect_ir_facts(module: &flick_ir::Module, item_name: &str) -> (Vec<String>, usize, usize) {
@@ -331,7 +331,7 @@ let bump x = apply (+ 1) x
 logged : Int ->{Log} Int
 let logged x = apply Log.emit x
 ";
-    let (module, interface) = crate::ir::tests::check_text("App", source).expect("checks");
+    let (module, interface) = check_text("App", source).expect("checks");
     let (pure, lifts, at_once) = collect_ir_facts(&module, "bump");
     assert_eq!((lifts, at_once), (0, 0));
     assert!(pure.iter().any(|g| g == "App.apply_pure"), "{pure:?}");
@@ -361,7 +361,7 @@ let apply f x = f x
 bump : Int -> Int
 let bump x = apply (+ 1) x
 ";
-    let (module, interface) = crate::ir::tests::check_text("App", source).expect("checks");
+    let (module, interface) = check_text("App", source).expect("checks");
     assert_eq!(
         interface
             .exports
@@ -401,7 +401,7 @@ let wrap f x = f (x + keep (+ 1))
 generic : (Int ->{r; e} Int) -> Int ->{r; e} Int
 let generic f x = f x
 ";
-    let (module, interface) = crate::ir::tests::check_text("App", source).expect("checks");
+    let (module, interface) = check_text("App", source).expect("checks");
     for name in ["wrap", "wrap_pure"] {
         let (_, lifts, _) = collect_ir_facts(&module, name);
         assert_eq!(lifts, 1, "{name} must lift the argument of keep");

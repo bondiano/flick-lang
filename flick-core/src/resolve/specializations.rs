@@ -89,8 +89,12 @@ pub(crate) fn fresh_name(
     if !taken(&base) {
         return base;
     }
-    (1..)
-        .map(|i| format!("{base}__{i}"))
-        .find(|n| !taken(n))
-        .expect("finite module")
+    let mut index = 1;
+    loop {
+        let candidate = format!("{base}__{index}");
+        if !taken(&candidate) {
+            return candidate;
+        }
+        index += 1;
+    }
 }
