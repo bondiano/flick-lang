@@ -1,8 +1,9 @@
 //! Which functions of a program are native, and when they get so.
 //!
 //! The Engine counts the calls it interprets. A function with enough of them is
-//! compiled, together with what it calls. That makes a unit. A call from there to
-//! any other function leaves the native code, and the interpreter goes on.
+//! compiled, together with what it calls and what else has run a few times. That
+//! makes a unit. A call from there to any other function leaves the native code, and
+//! the interpreter goes on.
 //!
 //! Entering a function costs as much as some interpreted instructions, so a small
 //! one stays in the interpreter when that calls it. It goes on being counted, and
@@ -34,6 +35,10 @@ use crate::opcode::{Instr, Prepared as EnginePrepared};
 const HOT: u32 = 256;
 
 const MOST_CALLS: u32 = 2048;
+
+/// The calls that bring a function into the unit of another one that is hot. Fewer
+/// units compile then, and what is around the hot function is native sooner.
+const WARM: u32 = 16;
 
 /// The instructions of a function that costs little to compile.
 const SMALL: usize = 16;
@@ -237,9 +242,9 @@ impl CompiledRegionModule {
         lock(&self.0.newest).clone()
     }
 
-    /// Whether more is compiled while the program runs.
+    /// Whether there can be a unit after the first one.
     pub(crate) fn is_growing(&self) -> bool {
-        self.0.growth.is_some()
+        !cfg!(target_arch = "wasm32") && self.0.growth.is_some()
     }
 
     /// Counts an interpreted call of `code`, or a turn of a loop that calls it, and
@@ -273,7 +278,7 @@ impl CompiledRegionModule {
         !is_known
     }
 
-    /// Compiles everything now, for a test that forces how calls end.
+    /// Compiles everything now, unless something is compiled.
     pub(crate) fn compile_now(&self) {
         if let Some(growth) = &self.0.growth
             && self.newest().is_none()
@@ -291,6 +296,11 @@ impl CompiledRegionModule {
         let Some(growth) = &self.0.growth else {
             return;
         };
+        // a page stands still while this compiles, and the browser optimizes every
+        // module from the start, so it gets one with everything
+        if cfg!(target_arch = "wasm32") {
+            return self.compile_now();
+        }
         if growth.is_compiling.load(Ordering::Relaxed) {
             return;
         }
@@ -311,6 +321,11 @@ impl CompiledRegionModule {
         }
         wanted.insert(hot);
         wanted.extend(mem::take(&mut *lock(&growth.missing)));
+        for (warm, calls) in growth.calls.iter().enumerate() {
+            if calls.load(Ordering::Relaxed) >= WARM {
+                wanted.insert(warm);
+            }
+        }
         growth.add_called(&mut wanted);
         let limit = growth.limit.load(Ordering::Relaxed);
         growth
@@ -318,7 +333,7 @@ impl CompiledRegionModule {
             .store((limit * 2).min(MOST_CALLS), Ordering::Relaxed);
         let functions = wanted.clone();
         drop(wanted);
-        if cfg!(target_arch = "wasm32") || !growth.in_background {
+        if !growth.in_background {
             self.0.compile_unit(growth, Some(&functions));
             return;
         }

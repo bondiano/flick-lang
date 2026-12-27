@@ -66,8 +66,9 @@ Flick separates those responsibilities over one shared semantic foundation:
   engine. `flick run`, `flick test` and `flick-vm run` without resource limits or
   `--stats-json` start the program on the interpreter at once and compile on
   another thread. They compile a function that is called often, together with
-  what that function calls. Where native code calls a function that is not
-  compiled, the interpreter goes on from that call.
+  what that function calls and what else has run a few times. Where native code
+  calls a function that is not compiled, the interpreter goes on from that call.
+  In a browser the first function that is called often has everything compiled.
 
 <figure class="arch-figure">
 <div class="arch-scroll">

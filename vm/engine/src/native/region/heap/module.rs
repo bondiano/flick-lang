@@ -451,6 +451,9 @@ fn no_code() -> Function {
         // a pointer counts words
         Instruction::I32Const(3),
         Instruction::I32Shl,
+        // which `Body` adds in the other functions
+        Instruction::GlobalGet(GL_HEAP_BASE),
+        Instruction::I32Add,
         Instruction::I32Load(mem0(emit::AUX, 2)),
         Instruction::Call(IMP_CLOSURE_CODE),
         Instruction::End,

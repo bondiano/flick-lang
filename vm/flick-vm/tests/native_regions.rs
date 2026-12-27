@@ -48,6 +48,7 @@ mod regressions;
 #[path = "native_regions_support/regressions_tail_scope.rs"]
 mod regressions_tail_scope;
 
+#[cfg(feature = "native-regions")]
 #[path = "native_regions_support/units.rs"]
 mod units;
 
