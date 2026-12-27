@@ -441,8 +441,15 @@ impl SuspendedEngine {
     }
 
     pub fn commit_hot_swap(&mut self, extended: Prepared) {
-        // Native code was compiled for the old image; bytecode runs the rest.
-        self.native = None;
+        if let Some(native) = &mut self.native {
+            // the native code there is belongs to the old image
+            *native = NativeCode {
+                loops: Arc::default(),
+                regions: Arc::new(CompiledRegionModule::compile_when_hot(&Arc::new(
+                    extended.clone(),
+                ))),
+            };
+        }
         self.image = extended;
         self.state.handler_cache.clear();
         self.state.handler_epoch = self.state.next_handler_epoch;
