@@ -93,6 +93,18 @@ impl Checker<'_> {
         for call in self.waits_of(ty).unwrap_or_default() {
             self.collect_waiting(&self.reduce_calls(&call), out, depth + 1);
         }
+        if let (Type::Con { module, name }, args) = ty.spine()
+            && let Some(def) = self.env.type_def(module, name)
+        {
+            let kinds = kind_params(&def.kind);
+            for (i, arg) in args.iter().enumerate() {
+                // the kind of the parameter is the call's: `s - 1` in `Q (s - 1)` is a number
+                if !waits(arg) || kinds.get(i).is_none_or(|kind| is_layout_kind(kind)) {
+                    self.collect_waiting(arg, out, depth + 1);
+                }
+            }
+            return;
+        }
         ty.for_each_child(&mut |child| self.collect_waiting(child, out, depth + 1));
     }
 

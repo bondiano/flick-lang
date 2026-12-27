@@ -572,6 +572,8 @@ fn exchange_runs(emit: &str) {
 
 #[path = "examples/monad_choice.rs"]
 mod monad_choice;
+#[path = "examples/quantities.rs"]
+mod quantities;
 #[path = "examples/traverse_a.rs"]
 mod traverse_a;
 #[path = "examples/type_level.rs"]
