@@ -25,7 +25,7 @@ impl RegionHost {
     pub(super) fn new(bytecode: &EnginePrepared) -> Self {
         Self {
             labels: bytecode.dictionary_label_ids.clone(),
-            codes: (bytecode.code_indices.iter().map(|(&code, &at)| (code, at))).collect(),
+            codes: bytecode.code_indices.clone(),
             ..Self::default()
         }
     }

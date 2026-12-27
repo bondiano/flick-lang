@@ -12,9 +12,10 @@ use super::super::select::RegionPlan;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use super::super::select::hot_call;
 use super::cells::split;
+use super::cut::{Cut, cut};
 use super::dictionaries::getters;
 use super::direct::{Origins, take_direct_calls};
-use super::linear::is_linear;
+use super::generators::yielding;
 use super::loop_entries::{LoopEntries, add_loops};
 use super::loops::leaving;
 use super::make::{is_nominal, makes_object};
@@ -24,7 +25,8 @@ use crate::opcode::{Instr, Prepared as EnginePrepared, ValueSource};
 
 /// The regions of a program.
 pub(crate) struct HeapPlan {
-    /// The program with its direct calls taken.
+    pub(super) program: Arc<EnginePrepared>,
+    /// The program with its direct calls taken and some functions ended early.
     pub(super) bytecode: Arc<EnginePrepared>,
     pub(super) origins: Origins,
     pub(crate) regions: RegionPlan,
@@ -39,17 +41,20 @@ pub(crate) struct HeapPlan {
     pub(super) counting: BTreeSet<usize>,
     /// The functions that can leave a loop they do not run.
     pub(super) leaving: BTreeSet<usize>,
+    /// The functions that add items to a list they do not make.
+    pub(super) yielding: BTreeSet<usize>,
     /// The functions that an error can leave.
     pub(super) raising: BTreeSet<usize>,
     /// The fields of dictionaries that can have a getter.
     pub(super) getters: BTreeSet<usize>,
+    pub(super) cut: Cut,
 }
 
 impl HeapPlan {
     /// The plan without the hot intrinsics of plugins.
-    pub(crate) fn plain(bytecode: &Arc<EnginePrepared>) -> Self {
+    pub(crate) fn plain(program: &Arc<EnginePrepared>) -> Self {
         Self::analyze(
-            bytecode,
+            program,
             #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
             &[],
         )
@@ -59,31 +64,33 @@ impl HeapPlan {
         program: &Arc<EnginePrepared>,
         #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))] hot: &HotSet,
     ) -> Self {
-        let (mut taken, origins) = take_direct_calls(program);
+        let (mut taken, mut origins) = take_direct_calls(program);
         let first_loop = taken.functions.len();
         let loops = add_loops(&mut taken);
-        let bytecode = &*taken;
-        let covers = |instr: &Instr| {
+        let covers = |bytecode: &EnginePrepared, instr: &Instr| {
             #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
             if hot_call(instr, hot).is_some() {
                 return true;
             }
             admits(bytecode, instr)
         };
-        let mut regions = RegionPlan::analyze(
-            bytecode,
-            program,
-            |function| function.instructions.iter().all(covers) && is_linear(function),
-            #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-            hot,
-        );
-        let getters = getters(bytecode);
+        let cut = cut(&mut taken, &mut origins, covers);
+        let bytecode = &*taken;
+        let can_enter = |code| !cut.at_start.contains(&code);
+        let entries = RegionPlan::entries(bytecode, first_loop, can_enter);
+        // others make dictionaries as well
+        let getters = getters(program);
         let mut needed = BTreeSet::new();
         let mut makers = BTreeSet::new();
         let mut ref_makers = BTreeSet::new();
         let mut counting = BTreeSet::new();
-        for entry in &regions.entries {
-            let reached = reachable(bytecode, &regions.pure_funcs, &getters, entry.code);
+        let closures: Vec<_> = (0..bytecode.functions.len())
+            .filter(|code| {
+                bytecode.functions[*code].params.len() == 2 && !cut.at_start.contains(code)
+            })
+            .collect();
+        for entry in &entries {
+            let reached = reachable(bytecode, &closures, &getters, entry.code);
             let has = |is_wanted: &dyn Fn(&Instr) -> bool| {
                 (reached.iter()).any(|&code| {
                     let instructions = &bytecode.functions[code].instructions;
@@ -100,10 +107,18 @@ impl HeapPlan {
             }
             needed.extend(reached);
         }
-        regions.pure_funcs = needed;
-        let leaving = leaving(bytecode, &regions.pure_funcs);
-        let raising = raising(bytecode, &regions.pure_funcs);
+        let regions = RegionPlan::new(
+            bytecode,
+            entries,
+            needed,
+            #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+            hot,
+        );
+        let leaving = leaving(bytecode, &regions.functions);
+        let yielding = yielding(bytecode, &regions.functions);
+        let raising = raising(bytecode, &regions.functions);
         Self {
+            program: Arc::clone(program),
             bytecode: taken,
             origins,
             regions,
@@ -113,9 +128,16 @@ impl HeapPlan {
             ref_makers,
             counting,
             leaving,
+            yielding,
             raising,
             getters,
+            cut,
         }
+    }
+
+    /// How many functions the program has with those for its loops.
+    pub(crate) fn functions(&self) -> usize {
+        self.bytecode.functions.len()
     }
 }
 
@@ -262,10 +284,11 @@ const fn is_inline_op(op: BinOp) -> bool {
     }
 }
 
-/// The functions `code` can run, itself included. A closure can be any of them.
+/// The functions `code` can run, itself included, when a closure can be any of
+/// `closures`.
 fn reachable(
     bytecode: &EnginePrepared,
-    functions: &BTreeSet<usize>,
+    closures: &[usize],
     getters: &BTreeSet<usize>,
     code: usize,
 ) -> BTreeSet<usize> {
@@ -292,8 +315,7 @@ fn reachable(
                 Instr::Global { global, .. } => found.push(bytecode.globals[*global]),
                 _ if applies && !any_closure => {
                     any_closure = true;
-                    let is_closure = |&code: &usize| bytecode.functions[code].params.len() == 2;
-                    found.extend(functions.iter().copied().filter(is_closure));
+                    found.extend(closures);
                 }
                 _ => {}
             }

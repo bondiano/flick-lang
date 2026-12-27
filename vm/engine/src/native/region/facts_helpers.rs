@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::select::RegionPlan;
-use crate::opcode::{Instr, Prepared as EnginePrepared};
+use crate::opcode::{CompiledFunction, Instr, Prepared as EnginePrepared};
 use crate::opcode_meta::ControlFlow;
 
 pub(super) fn collect_escaping_closures(
@@ -13,7 +13,7 @@ pub(super) fn collect_escaping_closures(
     plan: &RegionPlan,
 ) -> BTreeSet<usize> {
     let mut escaping = BTreeSet::new();
-    for &code in &plan.pure_funcs {
+    for &code in &plan.functions {
         let func = &bytecode.functions[code];
         let mut closure_slots: BTreeMap<usize, usize> = BTreeMap::new();
         for instr in &func.instructions {
@@ -100,6 +100,19 @@ pub(super) fn collect_escaping_closures(
         }
     }
     escaping
+}
+
+/// The functions of the closures that `function` makes.
+pub(super) fn closures_made(function: &CompiledFunction) -> BTreeSet<usize> {
+    let mut made = BTreeSet::new();
+    for instr in &function.instructions {
+        if matches!(instr, Instr::Closure { .. } | Instr::ClosureSpec(_)) {
+            instr.for_each_code_ref(|code| {
+                made.insert(code);
+            });
+        }
+    }
+    made
 }
 
 /// The functions that get a specialized copy for some of their closures.

@@ -293,8 +293,8 @@ let main () =
 
 | Aspect | Native (`flick-vm` / `flick`) | Browser & Node `wasm32` (`flick-vm-wasm`) |
 | - | - | - |
-| Native code | `wasmtime` + Cranelift (`native-regions`), eager per prepared program, `wasmparser`-validated | `wasm-region-emit` + `RegionBackend` synchronous host `WebAssembly.Module`/`Instance` (`native: true` default) |
-| Native compile trigger & stack cap | Compiles eligible loops and pure regions at prepare time | Lazy compile thresholds: pure-region call threshold `8`, loop span `64` or `4` hits; call-frame stack budget capped at `512` (`MAX_BROWSER_STACK_BUDGET`) |
+| Native code | `wasmtime` + Cranelift (`native-regions`), `wasmparser`-validated | `wasm-region-emit` + `RegionBackend` synchronous host `WebAssembly.Module`/`Instance` (`native: true` default) |
+| Native compile trigger & stack cap | `flick run`, `flick test` and `flick-vm run` without limits or `--stats-json`: loops at prepare time, functions after the interpreter ran `4` calls, or turns of loops with calls, for each instruction of the program. Other runs: everything at prepare time | Functions after the same number of calls, loops from a span of `64` or `4` hits; call-frame stack budget capped at `512` (`MAX_BROWSER_STACK_BUDGET`) |
 | Native bailout fallback | The interpreted Engine goes on from the place where native code stopped; after a trap or a full stack it runs the call again with its original inputs. Neither leaks | The same |
 | Wall-clock limit | `SystemWallClock` (`std::time::Instant`) | JS `performance.now()` monotonic clock |
 | OS services (`http`, `graphics`, `window`, `ffi`, `fs`, `process`, `wasmtime`) | Available when feature-enabled | Absent (`wasm32` pulls zero OS or Cranelift dependencies); host supplies JS `HostCallbacks` (console, clock, random, env, and `Capability::Net`-gated `fetch`) |
