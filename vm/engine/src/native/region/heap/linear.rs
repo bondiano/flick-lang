@@ -16,6 +16,15 @@ pub(super) fn is_linear(function: &CompiledFunction) -> bool {
     walk(function, |_, _, _| {})
 }
 
+/// The places of the instructions that some path through `function` comes to.
+pub(super) fn reached(function: &CompiledFunction) -> BTreeSet<usize> {
+    let mut found = BTreeSet::new();
+    walk(function, |pc, _, _| {
+        found.insert(pc);
+    });
+    found
+}
+
 /// The slots that hold something before an instruction, by its place, unless
 /// there are more than `most`.
 pub(in super::super) fn held_before(

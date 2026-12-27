@@ -6,7 +6,7 @@ import path from "node:path";
 
 import { buildLibFvm, evalToCompletion } from "./regions_checks.mjs";
 
-const SOURCE = `module App.Grow exposing (grow, many)
+const SOURCE = `module App.Grow exposing (grow, many, chosen)
 
 import BigInt
 import Int
@@ -61,6 +61,25 @@ let looped turns =
 
 many : Unit ->{} String
 let many () = looped 5000
+
+type Steps = Done | Step (Float -> Int) Steps
+
+// it starts with from_number, so all of it is interpreted, but not what applies it
+checked : Int -> Float -> Int
+let checked n = fun x -> if BigInt.from_number x == None then 0 else n
+
+through : Steps -> Int -> Int
+let rec through steps sum =
+  match steps with
+  | Done -> sum
+  | Step step rest -> through rest ((sum * 31 + step (Int.to_float sum)) % 1000003)
+
+chosen : Unit ->{} String
+let chosen () =
+  let mut sum = 0
+  for n <- List.range 1 200 do
+    sum = through (Step (checked n) (Step (checked 5) Done)) sum
+  show sum
 `;
 
 export function verifyRegionsOverGrowingHeap(runChecked, vmWasm, flickBin, workDir, env) {
@@ -97,4 +116,7 @@ export function verifyRegionsOverGrowingHeap(runChecked, vmWasm, flickBin, workD
   assert.equal(looped.result, run(false, "many").result, "a native loop must not change results");
   // it has 5000 turns
   assert.ok(looped.lastCounters.instructionsDispatched < 1000, JSON.stringify(looped.lastCounters));
+  const chosen = run(true, "chosen");
+  assert.equal(chosen.result, run(false, "chosen").result, "an interpreted closure must not change results");
+  assert.ok(chosen.lastCounters.regionCalls >= 1, JSON.stringify(chosen.lastCounters));
 }
