@@ -162,6 +162,10 @@ export function parseFlickTimings(stderr) {
       modulesRestored: null,
       regeneratedObjects: null,
       linkInvocations: null,
+      stepCacheObjectHits: null,
+      stepCacheObjectMisses: null,
+      stepCacheLinkHits: null,
+      stepCacheLinkMisses: null,
       buildCacheHits: null,
       cacheMisses: null,
       stagesUs: null,
@@ -174,14 +178,33 @@ export function parseFlickTimings(stderr) {
   const buildCacheHits = stageCount("Restoring cached artifacts");
   const stagesUs = {};
   for (const s of stages) stagesUs[s.label] = (stagesUs[s.label] ?? 0) + s.micros;
+  const counters = {};
+  for (const c of timings.counters ?? []) {
+    if (c && typeof c.label === "string" && typeof c.count === "number") {
+      counters[c.label] = (counters[c.label] ?? 0) + c.count;
+    }
+  }
+  const hasStepCacheStats =
+    "step cache object hits" in counters ||
+    "step cache object misses" in counters ||
+    "step cache link hits" in counters ||
+    "step cache link misses" in counters;
+  const stepCacheObjectHits = hasStepCacheStats ? (counters["step cache object hits"] ?? 0) : null;
+  const stepCacheObjectMisses = hasStepCacheStats ? (counters["step cache object misses"] ?? 0) : null;
+  const stepCacheLinkHits = hasStepCacheStats ? (counters["step cache link hits"] ?? 0) : null;
+  const stepCacheLinkMisses = hasStepCacheStats ? (counters["step cache link misses"] ?? 0) : null;
   return {
     diagnostics,
     recheckedDeclarations: timings.modules?.length ?? null,
     modulesChecked: timings.modules?.length ?? null,
     modulesReused: decisions.filter((d) => d.reason === "reused").length,
     modulesRestored: decisions.filter((d) => d.reason === "taken from the store").length,
-    regeneratedObjects: backendEmits,
-    linkInvocations: backendEmits,
+    regeneratedObjects: hasStepCacheStats ? stepCacheObjectMisses : backendEmits,
+    linkInvocations: hasStepCacheStats ? stepCacheLinkMisses : backendEmits,
+    stepCacheObjectHits,
+    stepCacheObjectMisses,
+    stepCacheLinkHits,
+    stepCacheLinkMisses,
     buildCacheHits,
     cacheMisses: timings["cache-misses"] ?? null,
     stagesUs,

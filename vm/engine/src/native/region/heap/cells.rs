@@ -87,6 +87,17 @@ pub(super) fn split(instr: &Instr, spare: usize) -> Option<Split> {
             then_pc,
             else_pc,
         },
+        Instr::IntBit {
+            dst,
+            op,
+            left,
+            right,
+        } => Instr::IntBit {
+            dst,
+            op,
+            left: slot(left, spare),
+            right: right.map(|right| slot(right, spare + 1)),
+        },
         Instr::UpdateCell { var, op, right } => {
             updated = Some(var);
             // the updated cell goes last: it can be the right one as well

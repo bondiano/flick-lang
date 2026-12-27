@@ -287,3 +287,73 @@ fn launch_authorization_checks_runtime_arguments_and_environment() {
     assert!(authorize_launch_parts(Some(&node), &[], &[env("NODE_OPTIONS", "--inspect")]).is_err());
     assert!(authorize_launch_parts(Some(&node), &[], &[env("LD_PRELOAD", "/x")]).is_err());
 }
+
+#[cfg(unix)]
+#[test]
+fn recheck_reuses_settled_stamp_and_detects_tampered_or_missing_binary_immediately() {
+    use std::time::{Duration, SystemTime};
+
+    use super::RecheckError;
+
+    let root = env::temp_dir().join(format!("flick-tool-recheck-stamp-{}", process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).expect("root dir");
+    let log = root.join("calls.log");
+    let bin = root.join("opt");
+    let body = format!(
+        "#!/bin/sh\necho v >> '{}'\nprintf '  LLVM version 23.1.3\\n'\n",
+        log.display()
+    );
+    script(&bin, body.as_bytes(), 0o755);
+
+    // Backdate mtime so the executable has a settled stamp (> 2s old).
+    let old = SystemTime::now() - Duration::from_secs(60);
+    fs::File::options()
+        .write(true)
+        .open(&bin)
+        .and_then(|f| f.set_modified(old))
+        .expect("backdate mtime");
+
+    let tool = Tool::at_path("opt", &bin).expect("verified opt");
+    assert_eq!(fs::read_to_string(&log).expect("log").lines().count(), 1);
+
+    // Repeated rechecks hit the settled live stamp: 0 extra hashes, 0 extra --version spawns.
+    for _ in 0..5 {
+        let verified = tool.recheck_detailed().expect("fast stamp hit");
+        assert_eq!(verified.pin, tool.pin);
+    }
+    assert_eq!(tool.recheck_counts(), (0, 0));
+    assert_eq!(fs::read_to_string(&log).expect("log").lines().count(), 1);
+
+    // Tamper with the binary in-place (even resetting mtime to the old timestamp!)
+    let evil_marker = root.join("evil.ran");
+    let tampered = format!(
+        "#!/bin/sh\necho x > '{}'\nprintf '  LLVM version 23.1.3\\n'\n",
+        evil_marker.display()
+    );
+    fs::write(&bin, tampered.as_bytes()).expect("overwrite binary");
+    fs::File::options()
+        .write(true)
+        .open(&bin)
+        .and_then(|f| f.set_modified(old))
+        .expect("spoof mtime");
+
+    let mismatch = tool.recheck_detailed();
+    assert!(
+        matches!(mismatch, Err(RecheckError::Mismatch(_))),
+        "tampered binary must fail closed immediately"
+    );
+    assert!(
+        !evil_marker.exists(),
+        "tampered binary must never be executed"
+    );
+
+    // Deleting the binary reports RecheckError::Missing cleanly.
+    fs::remove_file(&bin).expect("delete binary");
+    let missing = tool.recheck_detailed();
+    assert!(
+        matches!(missing, Err(RecheckError::Missing(_))),
+        "deleted binary must report Missing"
+    );
+    fs::remove_dir_all(root).expect("cleanup");
+}

@@ -13,6 +13,8 @@ mod foreign_cache;
 #[cfg(feature = "wasm-backends")]
 pub(crate) mod launch;
 #[cfg(feature = "wasm-backends")]
+mod llvm_pool;
+#[cfg(feature = "wasm-backends")]
 mod native;
 #[cfg(feature = "wasm-backends")]
 mod official;
@@ -480,7 +482,7 @@ pub(crate) fn run_steps(
     execute::run(result, order, sources, reads, tools, out, cancel).map_err(|failure| match failure
     {
         execute::Failure::Cancelled => "cancelled".to_owned(),
-        execute::Failure::Step(why) => why,
+        execute::Failure::Step(why) | execute::Failure::Toolchain { message: why, .. } => why,
     })
 }
 
