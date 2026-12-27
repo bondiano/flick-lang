@@ -5,6 +5,9 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
+#[cfg(test)]
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{env, fs, io};
 
 use flick_backend::{Launch, OptionValue, Toolchain, ToolchainStep};
@@ -13,7 +16,9 @@ use sha2::{Digest, Sha256};
 use super::stamps;
 
 #[path = "tools_llvm.rs"]
-mod llvm;
+pub(super) mod llvm;
+
+pub(crate) use llvm::{RecheckError, ToolSession};
 
 /// What the host knows of one tool.
 pub(super) struct Adapter {
@@ -268,10 +273,15 @@ fn adapter_by_id(id: &str) -> Option<&'static Adapter> {
 
 pub(crate) struct Tool {
     pub pin: Toolchain,
-    #[cfg(test)]
     path: PathBuf,
     invocation: PathBuf,
     adapter: &'static Adapter,
+    version_verified: bool,
+    verified: Mutex<Option<llvm::LiveStamp>>,
+    #[cfg(test)]
+    recheck_hashes: AtomicUsize,
+    #[cfg(test)]
+    recheck_versions: AtomicUsize,
 }
 
 fn invocation_path(path: &Path, canonical: &Path) -> PathBuf {
@@ -347,10 +357,15 @@ impl Tool {
             }
             return Ok(Self {
                 pin,
-                #[cfg(test)]
                 path: canonical,
                 invocation,
                 adapter,
+                version_verified: false,
+                verified: Mutex::new(None),
+                #[cfg(test)]
+                recheck_hashes: AtomicUsize::new(0),
+                #[cfg(test)]
+                recheck_versions: AtomicUsize::new(0),
             });
         }
         let tool = Self::at(path, adapter, expected)?;
@@ -385,31 +400,30 @@ impl Tool {
         if expected.is_some_and(|pin| pin.id != adapter.id || pin.sha256 != digest) {
             return Err(differs());
         }
-        let mut query = spawn_command(&invocation);
-        query.args(adapter.version);
-        for &(name, value) in adapter.fixed {
-            query.env(name, value);
-        }
-        let output = query.output().map_err(|e| e.to_string())?;
-        let mut printed = output.stdout;
-        if adapter.version_on_stderr {
-            printed.extend_from_slice(&output.stderr);
-        }
-        let version = (output.status.success())
-            .then(|| String::from_utf8(printed).ok())
-            .flatten()
-            .and_then(|out| (adapter.parse)(&out))
-            .ok_or_else(|| format!("cannot query the version of `{}`", adapter.id))?;
+        let version = llvm::query_version(&invocation, adapter)?;
+        let verified = fs::metadata(&canonical)
+            .ok()
+            .as_ref()
+            .and_then(llvm::live_stamp)
+            .map(|stamp| llvm::LiveStamp {
+                canonical: canonical.clone(),
+                stamp,
+            });
         let tool = Self {
             pin: Toolchain {
                 id: adapter.id.into(),
                 version,
                 sha256: digest,
             },
-            #[cfg(test)]
             path: canonical,
             invocation,
             adapter,
+            version_verified: true,
+            verified: Mutex::new(verified),
+            #[cfg(test)]
+            recheck_hashes: AtomicUsize::new(0),
+            #[cfg(test)]
+            recheck_versions: AtomicUsize::new(0),
         };
         if expected.is_some_and(|expected| expected != &tool.pin) {
             return Err(differs());
@@ -419,7 +433,20 @@ impl Tool {
 
     /// The same tool, if its executable is unchanged since it was found.
     pub(crate) fn recheck(&self) -> Result<Self, String> {
-        Self::at(&self.invocation, self.adapter, Some(&self.pin))
+        self.recheck_detailed().map_err(RecheckError::into_message)
+    }
+
+    /// Session-scoped verified recheck; fails closed on missing, changed, or mismatched binaries.
+    pub(crate) fn recheck_detailed(&self) -> Result<Self, RecheckError> {
+        llvm::recheck_tool(self)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn recheck_counts(&self) -> (usize, usize) {
+        (
+            self.recheck_hashes.load(Ordering::Relaxed),
+            self.recheck_versions.load(Ordering::Relaxed),
+        )
     }
 
     #[cfg(test)]
