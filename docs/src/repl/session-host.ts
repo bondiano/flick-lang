@@ -181,7 +181,9 @@ export class ReplSessionHost {
   private currentBackend: ReplBackend = "vm";
   private vmInitialized = false;
   private jsInitialized = false;
-  private activeEval = false;
+  /** The number of the evaluation that runs, or 0. */
+  private activeEval = 0;
+  private lastEval = 0;
   /** Where a paused phrase stopped, `Module.fn:42`, for the prompt. */
   private pausedAt: string | null = null;
   private isStorageAvailable = true;
@@ -482,7 +484,7 @@ export class ReplSessionHost {
     }
 
     await this.ensureVm();
-    this.activeEval = true;
+    this.activeEval = ++this.lastEval;
     try {
       if (this.currentBackend === "vm") {
         const res = await this.vmClient.request<SubmitResult>({
@@ -536,7 +538,7 @@ export class ReplSessionHost {
       }
       return jsOutcome;
     } finally {
-      this.activeEval = false;
+      this.activeEval = 0;
     }
   }
 
@@ -554,7 +556,7 @@ export class ReplSessionHost {
     if (this.currentBackend !== "vm") {
       return { kind: "fault", message: "debugging needs :backend vm", stdout: "", stderr: "" };
     }
-    this.activeEval = true;
+    this.activeEval = ++this.lastEval;
     try {
       const res = await this.vmClient.request<SubmitResult>({ action: "debug", input, width });
       this.pausedAt = res.debugLocation ?? null;
@@ -563,7 +565,7 @@ export class ReplSessionHost {
       }
       return res.outcome;
     } finally {
-      this.activeEval = false;
+      this.activeEval = 0;
     }
   }
 
@@ -1153,7 +1155,7 @@ export class ReplSessionHost {
           // Interrupt signal races worker termination during unresponsive loops.
         });
       }
-      const settled = await this.waitForIdle(this.interruptGraceMs);
+      const settled = await this.waitForEval(this.interruptGraceMs);
       if (settled) {
         if (this.interruptView !== undefined) Atomics.store(this.interruptView, 0, 0);
         return { restarted: false, lostLetBang: [] };
@@ -1177,12 +1179,14 @@ export class ReplSessionHost {
     return { restarted: true, lostLetBang: report.lostLetBang };
   }
 
-  private waitForIdle(timeoutMs: number): Promise<boolean> {
-    if (!this.activeEval) return Promise.resolve(true);
+  /** Whether the evaluation that runs now ends in time; the next one can start before this looks again. */
+  private waitForEval(timeoutMs: number): Promise<boolean> {
+    const evaluation = this.activeEval;
+    if (evaluation === 0) return Promise.resolve(true);
     return new Promise((resolve) => {
       const deadline = Date.now() + timeoutMs;
       const poll = (): void => {
-        if (!this.activeEval) {
+        if (this.activeEval !== evaluation) {
           resolve(true);
           return;
         }
@@ -1234,7 +1238,7 @@ export class ReplSessionHost {
         },
       };
     }
-    this.activeEval = true;
+    this.activeEval = ++this.lastEval;
     try {
       return await this.vmClient.request<MeasureResult>({
         action: "measure_alloc",
@@ -1244,7 +1248,7 @@ export class ReplSessionHost {
         limits,
       });
     } finally {
-      this.activeEval = false;
+      this.activeEval = 0;
     }
   }
 
@@ -1316,7 +1320,7 @@ export class ReplSessionHost {
   ): Promise<MeasureResult> {
     await this.ensureVm();
     const count = Math.max(1, Math.floor(runs));
-    this.activeEval = true;
+    this.activeEval = ++this.lastEval;
     try {
       if (this.currentBackend === "vm") {
         return await this.vmClient.request<MeasureResult>({
@@ -1426,7 +1430,7 @@ export class ReplSessionHost {
         stderr: firstStderr,
       };
     } finally {
-      this.activeEval = false;
+      this.activeEval = 0;
     }
   }
 
