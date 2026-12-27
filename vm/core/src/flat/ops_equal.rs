@@ -10,8 +10,8 @@ use super::heap::FlatHeap;
 use super::interners::{ShapeId, TagId};
 use super::layout::{
     HEADER_WORDS, OBJ_AGGREGATE, OBJ_BIGINT, OBJ_BOXED_AGG, OBJ_BOXED_F64, OBJ_BYTES, OBJ_COLD,
-    OBJ_FLAG_COLD_PAYLOAD, OBJ_I64, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_STRING, OBJ_TAGGED, OBJ_U64,
-    OBJ_UTF16, word0_flags, word0_kind, word0_slot_count, word1_aux_id, word1_meta,
+    OBJ_FLAG_COLD_PAYLOAD, OBJ_I64, OBJ_LIST, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_STRING, OBJ_TAGGED,
+    OBJ_U64, OBJ_UTF16, word0_flags, word0_kind, word0_slot_count, word1_aux_id, word1_meta,
 };
 use super::val::FlatVal;
 
@@ -122,7 +122,10 @@ impl FlatHeap {
         let wb0 = self.word0(pb);
         let ka = word0_kind(wa0);
         let kb = word0_kind(wb0);
-        if ka == OBJ_LIST_SLICE || kb == OBJ_LIST_SLICE {
+        if [ka, kb]
+            .iter()
+            .any(|kind| matches!(*kind, OBJ_LIST | OBJ_LIST_SLICE))
+        {
             return self.equal_list_views(a, b, pending);
         }
         if ka != kb {
@@ -248,18 +251,11 @@ impl FlatHeap {
             ));
         }
         match self.cold_get(word1_aux_id(w1)) {
-            Some(
-                ColdObject::LargeTagged {
-                    tag,
-                    ordinary_fields,
-                    fields,
-                }
-                | ColdObject::LargeAggregate {
-                    tag,
-                    ordinary_fields,
-                    fields,
-                },
-            ) => Ok((*tag, *ordinary_fields, fields.clone())),
+            Some(ColdObject::LargeAggregate {
+                tag,
+                ordinary_fields,
+                fields,
+            }) => Ok((*tag, *ordinary_fields, fields.clone())),
             Some(ColdObject::CStruct(data)) => {
                 let tag = data.tag().ok_or(Error::ExpectedObject)?;
                 Ok((tag, data.len(), data.fields().ok_or(Error::ExpectedObject)?))
@@ -276,9 +272,9 @@ impl FlatHeap {
             ));
         }
         match self.cold_get(word1_aux_id(self.word1(ptr))) {
-            Some(
-                ColdObject::LargeTagged { fields, .. } | ColdObject::LargeAggregate { fields, .. },
-            ) => fields.get(idx).copied().ok_or(Error::ExpectedObject),
+            Some(ColdObject::LargeAggregate { fields, .. }) => {
+                fields.get(idx).copied().ok_or(Error::ExpectedObject)
+            }
             Some(ColdObject::CStruct(data)) => data.field(idx).ok_or(Error::ExpectedObject),
             _ => Err(Error::ExpectedObject),
         }

@@ -1,0 +1,26 @@
+[package]
+name = "flick-plugin-machine"
+description = "The plugin of the `machine` package: `machine Name { ... }` blocks"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+# the plugin as a WebAssembly component
+guest = ["flick-plugin/guest"]
+
+[dependencies]
+flick-plugin = { path = "../../flick-plugin" }
+
+[dev-dependencies]
+flick-core = { path = "../../flick-core" }
+insta = "1.49.0"

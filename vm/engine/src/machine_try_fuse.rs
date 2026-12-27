@@ -15,8 +15,9 @@ use serde::{Deserialize, Serialize};
 use flick_vm_core::flat::cold::ColdObject;
 use flick_vm_core::flat::{
     FlatHeap, FlatId, FlatVal, OBJ_AGGREGATE, OBJ_BIGINT, OBJ_BOXED_AGG, OBJ_BOXED_F64, OBJ_BYTES,
-    OBJ_COLD, OBJ_FLAG_COLD_PAYLOAD, OBJ_I64, OBJ_RECORD, OBJ_STRING, OBJ_TAGGED, OBJ_U64,
-    OBJ_UTF16, UNKNOWN_TABLE_IDX, word0_flags, word0_kind, word0_slot_count, word1_aux_id,
+    OBJ_COLD, OBJ_FLAG_COLD_PAYLOAD, OBJ_I64, OBJ_LIST, OBJ_RECORD, OBJ_STRING, OBJ_TAGGED,
+    OBJ_U64, OBJ_UTF16, UNKNOWN_TABLE_IDX, object_slots, word0_flags, word0_kind, word0_slot_count,
+    word1_aux_id,
 };
 use flick_vm_core::{Data, Error};
 
@@ -182,11 +183,13 @@ pub(crate) fn is_deeply_immutable_value(heap: &FlatHeap, val: FlatVal, depth: us
     let cold_payload = (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0;
     match word0_kind(w0) {
         OBJ_STRING | OBJ_BYTES | OBJ_BIGINT | OBJ_UTF16 | OBJ_I64 | OBJ_U64 | OBJ_BOXED_F64 => true,
+        OBJ_LIST => (0..object_slots(w0, w1))
+            .all(|i| is_deeply_immutable_value(heap, heap.slot(ptr, i), depth + 1)),
         OBJ_TAGGED | OBJ_AGGREGATE => {
             if !cold_payload {
                 let sc = word0_slot_count(w0) as usize;
                 (0..sc).all(|i| is_deeply_immutable_value(heap, heap.slot(ptr, i), depth + 1))
-            } else if let Some(ColdObject::LargeTagged {
+            } else if let Some(ColdObject::LargeAggregate {
                 ordinary_fields,
                 fields,
                 ..

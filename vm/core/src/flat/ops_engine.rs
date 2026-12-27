@@ -10,10 +10,12 @@ use super::cold::ColdObject;
 use super::heap::FlatHeap;
 use super::interners::{TAG_LIST, TagId};
 use super::layout::{
-    HEADER_WORDS, OBJ_AGGREGATE, OBJ_FLAG_COLD_PAYLOAD, OBJ_FLAG_HAS_LAYOUT, OBJ_FLAG_ORDINARY_TAG,
-    OBJ_LOCAL_ARRAY, OBJ_REUSE_TOKEN, OBJ_TAGGED, pack_word0, pack_word1, word0_flags, word0_kind,
-    word0_refcount, word0_slot_count, word0_with_flags, word1_aux_id, word1_cap_words, word1_meta,
+    HEADER_WORDS, OBJ_AGGREGATE, OBJ_FLAG_COLD_PAYLOAD, OBJ_FLAG_HAS_LAYOUT, OBJ_LIST,
+    OBJ_LOCAL_ARRAY, OBJ_REUSE_TOKEN, OBJ_TAGGED, inline_slots, object_slots, word0_flags,
+    word0_kind, word0_refcount, word0_slot_count, word0_with_flags, word1_aux_id, word1_cap_words,
+    word1_meta,
 };
+use super::ops::tagged_header;
 use super::patterns::tagged_boundary_id;
 use super::val::FlatVal;
 use crate::heap::{Error, charge_fuel_u64 as charge};
@@ -101,22 +103,15 @@ impl FlatHeap {
         };
         let total = values.len();
         let w0 = self.word0(ptr);
-        let mut flags = word0_flags(w0) & OBJ_FLAG_HAS_LAYOUT;
-        if ordinary_fields == total {
-            flags |= OBJ_FLAG_ORDINARY_TAG;
-        }
-        let gen14 = self.stamp_gen(ptr);
+        let layout_flag = word0_flags(w0) & OBJ_FLAG_HAS_LAYOUT;
         let cap = word1_cap_words(self.word1(ptr));
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "total and ordinary_fields verified <= u16"
-        )]
-        {
-            self.words[ptr as usize] = pack_word0(OBJ_TAGGED, flags, total as u16, 1);
-            self.words[ptr as usize + 1] = pack_word1(tag.raw(), cap, ordinary_fields as u16);
-        }
+        let [new_w0, new_w1] =
+            tagged_header(tag, ordinary_fields, total, cap).expect("checked with the cell");
+        let gen14 = self.stamp_gen(ptr);
+        self.words[ptr as usize] = word0_with_flags(new_w0, word0_flags(new_w0) | layout_flag);
+        self.words[ptr as usize + 1] = new_w1;
         // the slots of a token hold nothing, those of a tagged value one field each
-        let held = word0_kind(w0) == OBJ_TAGGED;
+        let held = word0_kind(w0) != OBJ_REUSE_TOKEN;
         for (slot, value) in (ptr as usize + HEADER_WORDS..).zip(values.iter_mut()) {
             let old = mem::replace(&mut self.words[slot], value.raw());
             *value = if held {
@@ -160,9 +155,8 @@ impl FlatHeap {
             return Ok(None);
         }
         let fits = match word0_kind(w0) {
-            OBJ_REUSE_TOKEN if word1_meta(w1) == 0 => {
-                HEADER_WORDS + total <= word1_cap_words(w1) as usize
-            }
+            OBJ_REUSE_TOKEN if word1_meta(w1) == 0 => HEADER_WORDS + total <= word1_cap_words(w1),
+            OBJ_LIST => object_slots(w0, w1) == total,
             OBJ_TAGGED => {
                 let old_len = word0_slot_count(w0) as usize;
                 let old_tag = TagId::from_raw(word1_aux_id(w1));
@@ -171,7 +165,7 @@ impl FlatHeap {
             }
             _ => false,
         };
-        Ok((fits && total < u16::MAX as usize).then_some(ptr))
+        Ok((fits && inline_slots(total).is_some()).then_some(ptr))
     }
 
     #[expect(

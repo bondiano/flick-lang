@@ -20,6 +20,7 @@ export const OFFICIAL_PACKAGES = [
   "stream",
   "process",
   "ui",
+  "machine",
   "http",
   "rpc",
   "observability",

@@ -69,6 +69,7 @@ pub use layout::*;
 pub use marshal::{
     MarshalInState, MarshalOutState, export_cause, export_value, import_cause, import_value,
 };
+pub use ops::tagged_header;
 pub use ops_kernel_lazy::FlatListIterBranch;
 pub use ops_runtime::FlatReason;
 pub use val::FlatVal;

@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: "errors(&door(\"  on Closed + Push -> stay emit\"))"
+---
+refused `on`: expected a command after `emit`

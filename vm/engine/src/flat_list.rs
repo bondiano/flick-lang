@@ -20,7 +20,7 @@ fn backing_slot(heap: &FlatHeap, backing_ptr: u32, idx: usize) -> Result<FlatVal
     let w0 = heap.word0(backing_ptr);
     if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0 {
         Ok(heap.slot(backing_ptr, idx))
-    } else if let Some(ColdObject::LargeTagged { fields, .. }) =
+    } else if let Some(ColdObject::LargeAggregate { fields, .. }) =
         heap.cold_get(word1_aux_id(heap.word1(backing_ptr)))
     {
         Ok(fields[idx])

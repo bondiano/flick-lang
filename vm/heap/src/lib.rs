@@ -118,6 +118,32 @@ impl HeapWords {
         words.resize(new_len, value);
     }
 
+    /// Whether there is memory for `more` words after those there are, which
+    /// [`Self::resize`] then finds ready.
+    pub fn try_reserve(&mut self, more: usize) -> bool {
+        let Some(len) = self.len().checked_add(more) else {
+            return false;
+        };
+        match &mut self.repr {
+            Repr::Moving(words) => words.try_reserve(more).is_ok(),
+            Repr::Pinned { words, len: used } => {
+                if len
+                    .checked_mul(WORD)
+                    .is_some_and(|bytes| words.commit(bytes))
+                {
+                    return true;
+                }
+                let mut moving = Vec::new();
+                if moving.try_reserve_exact(len).is_err() {
+                    return false;
+                }
+                moving.extend_from_slice(words.words(*used));
+                self.repr = Repr::Moving(moving);
+                true
+            }
+        }
+    }
+
     /// Moves the words into a fresh reservation of
     /// [`PIN_RESERVATION_BYTES`], once; later growth never moves them. Returns
     /// whether the buffer is pinned: `false` when the platform cannot reserve

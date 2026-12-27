@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: "errors(\"  initial Off\\n  state Off\\n  otherwise reject\")"
+---
+refused `Door`: the machine has no `event` clause

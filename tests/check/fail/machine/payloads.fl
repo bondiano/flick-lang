@@ -1,0 +1,20 @@
+// The data of a rule, the payload of an event and that of a state have the
+// types the machine declares.
+module Main exposing (..)
+
+import Machine exposing (plugin machine)
+
+machine Door {
+  data { opened : Int }
+  initial Closed { opened = 0 }
+  state Closed | Open
+  terminal Broken String
+  event Push | Hit Int
+  on Closed + Push -> Open { opened = "once" }
+//                                    ^^^^^^ FLICK-T003 expected `Int`, found `String`
+  on Closed + Hit -> Open
+//            ^^^ FLICK-T018 constructor `Hit` takes 1 argument(s), but the pattern gives 0
+  on Open + Hit force -> Broken force
+//                              ^^^^^ FLICK-T003 expected `String`, found `Int`
+  otherwise reject
+}

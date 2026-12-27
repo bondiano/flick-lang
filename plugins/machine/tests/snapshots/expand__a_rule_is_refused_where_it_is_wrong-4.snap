@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: "errors(&door(\"  on Closed + Push -> Open { closed = 1 }\"))"
+---
+refused `closed`: the machine has no field `closed` in `data`

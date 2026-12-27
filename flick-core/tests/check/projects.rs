@@ -11,6 +11,7 @@ use flick_core::project::config::BackendEnvironment;
 use flick_core::project::{self, Foreign, ForeignPackage, Host, Project};
 use flick_core::source::SourceMap;
 use flick_core::types;
+use flick_plugin_machine::MachinePlugin;
 use flick_test_support::{files as fixture_files, par_map};
 
 use super::{annotations, diff, opted_out};
@@ -36,10 +37,10 @@ impl Host for FixtureHost {
         package: &str,
         _component: Option<&Path>,
     ) -> Result<Arc<dyn Expander>, String> {
-        if package == "ui" {
-            Ok(Arc::new(Native::new("ui", flick_plugin_ui::UiPlugin)))
-        } else {
-            Err(format!("no dependency provides plugin \"{package}\""))
+        match package {
+            "ui" => Ok(Arc::new(Native::new("ui", flick_plugin_ui::UiPlugin))),
+            "machine" => Ok(Arc::new(Native::new("machine", MachinePlugin))),
+            _ => Err(format!("no dependency provides plugin \"{package}\"")),
         }
     }
 

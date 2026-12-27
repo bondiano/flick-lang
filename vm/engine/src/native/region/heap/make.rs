@@ -3,8 +3,9 @@
 use flick_core::ir::BinOp;
 use flick_core::ir::memory::{FloatIntrinsic, Intrinsic, ValueRep};
 use flick_vm_core::flat::{
-    FieldId, FlatHeap, FlatVal, HEADER_WORDS, OBJ_AGGREGATE, OBJ_CLOSURE, OBJ_FLAG_ORDINARY_TAG,
-    OBJ_RECORD, OBJ_TAGGED, TAG_NONE, TAG_SOME, TagId, UNKNOWN_TABLE_IDX, pack_word0, pack_word1,
+    FieldId, FlatVal, HEADER_WORDS, OBJ_AGGREGATE, OBJ_CLOSURE, OBJ_RECORD, TAG_NONE, TAG_SOME,
+    TagId, UNKNOWN_TABLE_IDX, block_size, pack_word0, pack_word1, tagged_header, word1_aux_id,
+    word1_meta,
 };
 use wasm_encoder::{BlockType, Instruction as I};
 
@@ -128,7 +129,7 @@ pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, instr: &Instr) -> bool {
             let names: Vec<_> = fields.iter().map(|(name, _)| name.as_str()).collect();
             let shape = compile_record_names(&names).raw_shape;
             let values: Vec<_> = fields.iter().map(|&(_, at)| em.slot(at)).collect();
-            emit_object(em, OBJ_RECORD, 0, shape.raw(), 0, &values);
+            emit_object(em, OBJ_RECORD, shape.raw(), &values);
             set_pointer(em, *dst);
         }
         Instr::ReuseRecord {
@@ -142,7 +143,8 @@ pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, instr: &Instr) -> bool {
                 .map(|&at| em.slot(fields[at].1))
                 .collect();
             emit_reused(em, *object, values.len());
-            fill_reused(em, OBJ_RECORD, 0, spec.shape.raw(), 0, &values);
+            let header = object_header(OBJ_RECORD, spec.shape.raw(), values.len());
+            fill_reused(em, header, &values);
             set_pointer(em, *dst);
         }
         Instr::Update {
@@ -231,9 +233,14 @@ fn emit_text_or_list(em: &mut FnEmitter<'_, '_>, instr: &Instr) -> bool {
 
 /// Leaves a block for `fields` of them in `s_i32_1`, or returns.
 pub(super) fn emit_block(em: &mut FnEmitter<'_, '_>, fields: usize) {
-    let cap = FlatHeap::rounded_words(HEADER_WORDS + fields);
-    push_ops(em, &[I::I32Const(i32::from(cap)), I::Call(FN_ALLOC)]);
+    push_ops(em, &[push_block_size(fields), I::Call(FN_ALLOC)]);
     keep_block(em);
+}
+
+/// Leaves the size of a block for `fields`.
+fn push_block_size(fields: usize) -> I<'static> {
+    let words = i32::try_from(block_size(HEADER_WORDS + fields)).expect("the size of a block");
+    I::I32Const(words)
 }
 
 /// Keeps the address on the stack in `s_i32_1`, or returns after a bailout.
@@ -245,32 +252,28 @@ pub(super) fn keep_block(em: &mut FnEmitter<'_, '_>) {
 }
 
 /// Makes an object of the locals `values`, whose address goes to `s_i32_1`.
-pub(super) fn emit_object(
-    em: &mut FnEmitter<'_, '_>,
-    kind: u8,
-    flags: u8,
-    aux: u32,
-    meta: u16,
-    values: &[u32],
-) {
-    emit_block(em, values.len());
-    let cap = FlatHeap::rounded_words(HEADER_WORDS + values.len());
-    emit_header(em, kind, flags, values.len());
-    em.heap_store(&[
-        I::LocalGet(em.s_i32_1),
-        I::I64Const(pack_word1(aux, cap, meta).cast_signed()),
-        I::I64Store(mem0(AUX, 3)),
-    ]);
-    emit_fields(em, values);
+pub(super) fn emit_object(em: &mut FnEmitter<'_, '_>, kind: u8, aux: u32, values: &[u32]) {
+    emit_filled(em, object_header(kind, aux, values.len()), values);
 }
 
-pub(super) fn emit_header(em: &mut FnEmitter<'_, '_>, kind: u8, flags: u8, fields: usize) {
+fn object_header(kind: u8, aux: u32, fields: usize) -> [u64; 2] {
     let slots = u16::try_from(fields).expect("fields fit u16");
-    em.heap_store(&[
-        I::LocalGet(em.s_i32_1),
-        I::I64Const(pack_word0(kind, flags, slots, 1).cast_signed()),
-        I::I64Store(mem0(0, 3)),
-    ]);
+    let cap = block_size(HEADER_WORDS + fields);
+    [pack_word0(kind, 0, slots, 1), pack_word1(aux, cap, 0)]
+}
+
+/// Makes an object with this header of the locals `values`, whose address goes
+/// to `s_i32_1`.
+fn emit_filled(em: &mut FnEmitter<'_, '_>, header: [u64; 2], values: &[u32]) {
+    emit_block(em, values.len());
+    for (at, word) in [(0, header[0]), (AUX, header[1])] {
+        em.heap_store(&[
+            I::LocalGet(em.s_i32_1),
+            I::I64Const(word.cast_signed()),
+            I::I64Store(mem0(at, 3)),
+        ]);
+    }
+    emit_fields(em, values);
 }
 
 fn emit_fields(em: &mut FnEmitter<'_, '_>, values: &[u32]) {
@@ -311,53 +314,46 @@ pub(super) fn emit_constructor(
     ordinary: usize,
     values: &[u32],
 ) {
-    let flags = ordinary_flag(ordinary, values.len());
-    let meta = u16::try_from(ordinary).expect("fields fit u16");
-    emit_object(em, OBJ_TAGGED, flags, tag.raw(), meta, values);
+    let header = constructor_header(tag, ordinary, values.len());
+    emit_filled(em, header, values);
 }
 
-const fn ordinary_flag(ordinary: usize, total: usize) -> u8 {
-    if ordinary == total {
-        OBJ_FLAG_ORDINARY_TAG
-    } else {
-        0
-    }
+fn constructor_header(tag: TagId, ordinary: usize, total: usize) -> [u64; 2] {
+    let cap = block_size(HEADER_WORDS + total);
+    tagged_header(tag, ordinary, total, cap).expect("a header counts the fields")
 }
 
 /// Leaves a block for `fields` of them in `s_i32_1`, that of `token` if it can.
 fn emit_reused(em: &mut FnEmitter<'_, '_>, token: usize, fields: usize) {
     let token = em.slot(token);
     refuse_aggregate(em, token);
-    let cap = FlatHeap::rounded_words(HEADER_WORDS + fields);
     push_ops(
         em,
         &[
             I::LocalGet(token),
-            I::I32Const(i32::from(cap)),
+            push_block_size(fields),
             I::Call(FN_REUSE),
         ],
     );
     keep_block(em);
 }
 
-/// Like [`emit_object`], in the block at `s_i32_1`, which keeps its size.
-fn fill_reused(
-    em: &mut FnEmitter<'_, '_>,
-    kind: u8,
-    flags: u8,
-    aux: u32,
-    meta: u16,
-    values: &[u32],
-) {
-    emit_header(em, kind, flags, values.len());
+/// Like [`emit_filled`], in the block at `s_i32_1`, which keeps its size.
+fn fill_reused(em: &mut FnEmitter<'_, '_>, header: [u64; 2], values: &[u32]) {
+    let [w0, w1] = header;
     em.heap_store(&[
         I::LocalGet(em.s_i32_1),
-        I::I32Const(aux.cast_signed()),
+        I::I64Const(w0.cast_signed()),
+        I::I64Store(mem0(0, 3)),
+    ]);
+    em.heap_store(&[
+        I::LocalGet(em.s_i32_1),
+        I::I32Const(word1_aux_id(w1).cast_signed()),
         I::I32Store(mem0(AUX, 2)),
     ]);
     em.heap_store(&[
         I::LocalGet(em.s_i32_1),
-        I::I32Const(i32::from(meta)),
+        I::I32Const(i32::from(word1_meta(w1))),
         I::I32Store16(mem0(META, 1)),
     ]);
     emit_fields(em, values);
@@ -381,9 +377,8 @@ fn emit_reuse(
         return;
     }
     emit_reused(em, token, values.len());
-    let flags = ordinary_flag(fields.len(), values.len());
-    let meta = u16::try_from(fields.len()).expect("fields fit u16");
-    fill_reused(em, OBJ_TAGGED, flags, tag.raw(), meta, &values);
+    let header = constructor_header(tag, fields.len(), values.len());
+    fill_reused(em, header, &values);
     set_pointer(em, dst);
 }
 
@@ -414,7 +409,7 @@ fn emit_closure(em: &mut FnEmitter<'_, '_>, dst: usize, code: usize, captures: &
     }
     let values: Vec<_> = captures.iter().map(|&at| em.slot(at)).collect();
     let code = em.ctx.bytecode.ir_codes[code];
-    emit_object(em, OBJ_CLOSURE, 0, code, 0, &values);
+    emit_object(em, OBJ_CLOSURE, code, &values);
     em.heap_store(&[
         I::LocalGet(em.s_i32_1),
         I::GlobalGet(GL_EXECUTION),

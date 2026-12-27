@@ -93,7 +93,6 @@ fn expect_string(f: &mut Body, value: u32, object: u32, result: I<'_>) {
 /// other functions here, it returns a zero after a bailout.
 pub(super) fn string() -> Body {
     let (answer, object) = (0, 1);
-    let cap = u16::try_from(HEADER_WORDS).expect("a small block");
     let mut f = Body::new(1, [(1, ValType::I32)]);
     push(
         &mut f,
@@ -104,7 +103,7 @@ pub(super) fn string() -> Body {
         &mut f,
         &[
             I::End,
-            I::I32Const(i32::from(cap)),
+            I::I32Const(HEADER_WORDS as i32),
             I::Call(FN_ALLOC),
             I::LocalTee(object),
             I::I32Eqz,
@@ -136,7 +135,7 @@ pub(super) fn string() -> Body {
             I::I32Const(2),
             I::I32ShrU,
             I::I64ExtendI32U,
-            I::I64Const(pack_word1(0, cap, 0).cast_signed()),
+            I::I64Const(pack_word1(0, HEADER_WORDS, 0).cast_signed()),
             I::I64Or,
             I::I64Store(mem0(AUX, 3)),
             I::LocalGet(object),

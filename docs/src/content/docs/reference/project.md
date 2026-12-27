@@ -360,7 +360,7 @@ Outside a project (standalone `.fl` files and the REPL without a `flick.toml`),
 the host graph provides the language Prelude plus `std` alone (at the compiler's
 default `std` version, read from `packages/std/flick.toml` independently of the
 compiler version). Optional official packages (`stream`, `process`, `ui`,
-`http`, `rpc`, `observability`, `cli`, `js`, `vm-host`) require a project manifest
+`http`, `rpc`, `observability`, `cli`, `js`, `machine`, `vm-host`) require a project manifest
 declaring them; using one without a manifest is `FLICK-R021`.
 
 ```toml
@@ -383,6 +383,7 @@ packages its template uses.
 | `observability` | `Otlp`, `Prometheus`, `DevTools` | `std`, `http` |
 | `cli` | `Cli.Prompt`, `Cli` | `std`, `rpc` |
 | `js` | `Js`, `Js.Array`, `JsError` | compiler core |
+| `machine` | `Machine` | `std` |
 | `vm-host` | `Vm.Host`, `Vm.Sqlite`, `Vm.Graphics`, `Vm.Window`, `Vm.Input` | `std` |
 
 `Config` belongs with `Server` because secret configuration needs its

@@ -25,7 +25,7 @@ fn standard_library_sources_have_one_dependency_ordered_package_owner() {
             "vm-host",
         ]
     );
-    assert_eq!(OFFICIAL_SOURCE_PACKAGES, ["ui"]);
+    assert_eq!(OFFICIAL_SOURCE_PACKAGES, ["ui", "machine"]);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages");
     let mut owners = BTreeMap::new();
     let mut source_count = 0;
