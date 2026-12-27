@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use super::{Env, Form, Interface, Namespace, TypeDef};
 use crate::iface::{Entity, support};
+use crate::sort::filled;
 use crate::types::module_contract::WitnessRefresh;
 use crate::types::services::impl_def;
 use crate::types::ty::carrier;
@@ -199,10 +200,7 @@ impl Env<'_> {
         let mut owned = new.clone();
         retain_owned(&mut owned);
         support::validate(&owned)?;
-        self.check_known_companions_excluding(
-            &owned,
-            &before.definitions.keys().cloned().collect(),
-        )?;
+        self.check_known_companions_excluding(&owned, &filled(before.definitions.keys().cloned()))?;
         // No fallible validation after this point. Update only the exact issued
         // slots and their proven replacements, never a foreign/fixed identity.
         for entity in before.definitions.keys() {

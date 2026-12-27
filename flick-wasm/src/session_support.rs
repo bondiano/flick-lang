@@ -14,6 +14,7 @@ use flick_core::ide::CompletionKind;
 use flick_core::implicit_packages::is_official_package;
 use flick_core::plugin::Expander;
 use flick_core::project::{self, Analysis, Host, PackageSelection};
+use flick_core::sort::filled;
 use flick_core::source::SourceMap;
 use serde_json::{Value, json};
 
@@ -32,10 +33,9 @@ pub(crate) struct VirtualPackages {
 impl VirtualPackages {
     pub(crate) fn register_package(&mut self, package: &str, files: BTreeMap<String, String>) {
         let root = PathBuf::from(format!("/packages/{package}/src"));
-        let mapped = files
-            .into_iter()
-            .map(|(rel, content)| (root.join(rel), content.into_bytes()))
-            .collect();
+        let mapped = filled(
+            (files.into_iter()).map(|(rel, content)| (root.join(rel), content.into_bytes())),
+        );
         self.sources.insert(package.to_owned(), mapped);
     }
 

@@ -62,7 +62,7 @@ impl Lower<'_> {
         self.active_for_loop = saved_for;
         self.higher_rank_locals = saved_hr;
         let body_block = body_block?;
-        let mut hints = BTreeMap::from([(0, CandidateShape::Never)]);
+        let mut hints: BTreeMap<_, _> = filled([(0, CandidateShape::Never)]);
         hints.extend(param_hint(first, 1));
         self.finish_with_hints(
             code,

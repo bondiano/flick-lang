@@ -14,7 +14,7 @@ impl Lower<'_> {
         code: CodeId,
         function: &SpannedFunction,
     ) -> Result<(), LowerError> {
-        let hints = BTreeMap::from([(0, CandidateShape::Never)]);
+        let hints = filled([(0, CandidateShape::Never)]);
         self.finish_with_hints(code, function, &hints)
     }
 

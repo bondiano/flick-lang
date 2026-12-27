@@ -192,6 +192,7 @@ use crate::ir::memory::{
 use crate::ir::{
     Arm, BinOp, Expr, ExprKind, ExprLang, Item, ItemKind, Lit, Module, Param, Pat, Stage, Stmt,
 };
+use crate::sort::filled;
 use crate::source::Span;
 use crate::types::lang::Lang;
 
