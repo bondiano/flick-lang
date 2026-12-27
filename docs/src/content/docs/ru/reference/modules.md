@@ -1,6 +1,6 @@
 ---
 title: "Модули и имена"
-source_hash: "70c4281d36514659"
+source_hash: "b701f59b0bc49f08"
 ---
 
 Каждый файл `.fl` — отдельный модуль.
@@ -149,7 +149,7 @@ import Effect.Log as Log
   означает и модули самого языка: `import std.Scope`.
 - Имя без импорта, например `Scope.close`, относится к модулю языка.
 
-```flick ignore the project has a module `Duration`
+```flick ignore the project has a module Duration
 import Duration exposing (Duration)
 import std.Duration as Time
 

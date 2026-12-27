@@ -147,7 +147,7 @@ A project may have a module with the path of an official one, such as its own
   the language's modules too, as in `import std.Scope`.
 - A name used without an import, such as `Scope.close`, is the language's.
 
-```flick ignore the project has a module `Duration`
+```flick ignore the project has a module Duration
 import Duration exposing (Duration)
 import std.Duration as Time
 
