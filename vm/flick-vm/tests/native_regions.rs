@@ -8,6 +8,8 @@ mod bailouts;
 mod heap_bigs;
 #[path = "native_regions_support/heap_builds.rs"]
 mod heap_builds;
+#[path = "native_regions_support/heap_callbacks.rs"]
+mod heap_callbacks;
 #[path = "native_regions_support/heap_dictionaries.rs"]
 mod heap_dictionaries;
 #[path = "native_regions_support/heap_equality.rs"]

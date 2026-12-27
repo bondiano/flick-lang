@@ -10,6 +10,7 @@ use flick_vm_stdlib::{
 };
 
 use super::machine::{End, Machine, RegVal};
+use super::machine_callbacks::{Callback, First};
 use super::machine_fast_loop::{BudgetSync, FastExit};
 
 impl Machine<'_, '_> {
@@ -59,44 +60,31 @@ impl Machine<'_, '_> {
 
     pub(super) fn complete_list_cb_step(
         &mut self,
-        mut state: Box<FlatListCbState>,
+        state: Box<FlatListCbState>,
         dst: usize,
     ) -> Result<(), Error> {
+        let returned = self.pending.take().expect("list callback return");
+        if let Some((code, has_captures)) = state.direct_entry() {
+            let callback = Callback {
+                code,
+                closure: *state.cb_value(),
+                first: if state.is_binary_callback() {
+                    First::of_binary(has_captures)
+                } else {
+                    First::Closure
+                },
+            };
+            return self.resume_callbacks(callback, End::ListCb { state, dst }, returned);
+        }
         #[cfg(feature = "wasm-region-emit")]
         self.count_call();
-        let returned = self.pending.take().expect("list callback return");
-        if let Some((direct_code, has_captures)) = state.direct_entry() {
-            match state.resume_direct_in_place(
-                self.heap,
-                returned,
-                &mut FuelCounter(&mut self.fuel),
-            )? {
-                FlatDirectCbStep::Return(value) => self.store_value(dst, value),
-                FlatDirectCbStep::Call1 { arg } => {
-                    let callee = match self.heap.dup(*state.cb_value()) {
-                        Ok(c) => c,
-                        Err(err) => {
-                            let mut roots = vec![arg];
-                            state.drain_roots(&mut roots);
-                            let _ = self.heap.drop_values(roots);
-                            return Err(err);
-                        }
-                    };
-                    self.push_call(direct_code, [callee, arg], End::ListCb { state, dst })
-                }
-                FlatDirectCbStep::Call2 { arg0, arg1 } => {
-                    self.push_binary_cb_call(direct_code, has_captures, arg0, arg1, state, dst)
-                }
-            }
-        } else {
-            let step = stdlib::resume_list_cb_on(
-                *state,
-                self.heap,
-                returned,
-                &mut FuelCounter(&mut self.fuel),
-            )?;
-            self.drive_list_cb_step(step, dst)
-        }
+        let step = stdlib::resume_list_cb_on(
+            *state,
+            self.heap,
+            returned,
+            &mut FuelCounter(&mut self.fuel),
+        )?;
+        self.drive_list_cb_step(step, dst)
     }
 
     /// Completes an `End::ListCb` return directly inside `run_fast_batch`, reusing
@@ -133,7 +121,10 @@ impl Machine<'_, '_> {
 
         let is_fast_direct = matches!(
             &self.frames.last().expect("list cb frame").end,
-            End::ListCb { state, .. } if matches!(state.direct_entry(), Some((_, false)))
+            End::ListCb { state, .. } if matches!(
+                state.direct_entry(),
+                Some((code, false)) if !self.has_native_region_for(code)
+            )
         );
         if is_fast_direct {
             return self.finish_fast_direct_cb_return(reg, code, pc, base, sync, attn_mask);
@@ -183,8 +174,6 @@ impl Machine<'_, '_> {
         let dst = *dst;
         let step_res =
             state.resume_direct_in_place(self.heap, returned, &mut FuelCounter(&mut cur_fuel));
-        #[cfg(feature = "wasm-region-emit")]
-        self.count_call();
         let fuel_used = fuel_before - cur_fuel;
         if fuel_used > 0 {
             let ok = self.consume_fast_fuel(sync, fuel_used);
@@ -274,44 +263,6 @@ impl Machine<'_, '_> {
         (func.params.len() == 2).then_some(entry_code)
     }
 
-    fn push_binary_cb_call(
-        &mut self,
-        direct_code: usize,
-        has_captures: bool,
-        arg0: FlatVal,
-        arg1: FlatVal,
-        state: Box<FlatListCbState>,
-        dst: usize,
-    ) -> Result<(), Error> {
-        if !has_captures {
-            return self.push_call(direct_code, [arg0, arg1], End::ListCb { state, dst });
-        }
-        let Some(cap_reps) = self.extract_binary_captures(*state.cb_value()) else {
-            let mut roots = vec![arg0, arg1];
-            state.drain_roots(&mut roots);
-            let _ = self.heap.drop_values(roots);
-            return Err(Error::UnsupportedPrimitive(
-                "cached binary list callback lost closure layout".into(),
-            ));
-        };
-        let mut owned_caps = Vec::with_capacity(cap_reps.len() + 2);
-        for rep in cap_reps {
-            match self.heap.dup(rep) {
-                Ok(val) => owned_caps.push(val),
-                Err(err) => {
-                    owned_caps.push(arg0);
-                    owned_caps.push(arg1);
-                    state.drain_roots(&mut owned_caps);
-                    let _ = self.heap.drop_values(owned_caps);
-                    return Err(err);
-                }
-            }
-        }
-        owned_caps.push(arg0);
-        owned_caps.push(arg1);
-        self.push_call(direct_code, owned_caps, End::ListCb { state, dst })
-    }
-
     fn drive_list_cb_step(&mut self, step: FlatListCbStep, dst: usize) -> Result<(), Error> {
         match step {
             FlatListCbStep::Return(value) => self.store_value(dst, value),
@@ -340,14 +291,16 @@ impl Machine<'_, '_> {
                             let _ = self.heap.drop_values(roots);
                             return Err(err);
                         }
-                        return self.push_binary_cb_call(
-                            direct_code,
-                            has_captures,
-                            arg,
-                            second_arg,
-                            state,
-                            dst,
-                        );
+                        let callback = Callback {
+                            code: direct_code,
+                            closure: *state.cb_value(),
+                            first: First::of_binary(has_captures),
+                        };
+                        let step = FlatDirectCbStep::Call2 {
+                            arg0: arg,
+                            arg1: second_arg,
+                        };
+                        return self.run_callbacks(callback, End::ListCb { state, dst }, step);
                     }
                 } else if let Some(entry_code) = self.match_unary_closure(callee) {
                     state.set_direct_entry(entry_code, false);

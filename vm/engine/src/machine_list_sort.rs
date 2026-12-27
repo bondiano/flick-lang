@@ -7,10 +7,12 @@ use flick_vm_core::Error;
 use flick_vm_core::flat::{FlatVal, TAG_ORDERING_EQ, TAG_ORDERING_GT, TAG_ORDERING_LT, TagId};
 use flick_vm_kernel::value::KernelValue;
 use flick_vm_stdlib::{
-    self as stdlib, FlatDirectSortStep, FlatListSortState, FlatListSortStep, FuelCounter,
+    self as stdlib, FlatDirectCbStep, FlatDirectSortStep, FlatListSortState, FlatListSortStep,
+    FuelCounter,
 };
 
 use super::machine::{End, Machine, RegVal};
+use super::machine_callbacks::{Callback, First};
 use super::machine_fast_loop::{BudgetSync, FastExit};
 use super::opcode::MAX_TAIL_ARGS;
 
@@ -36,32 +38,27 @@ impl Machine<'_, '_> {
 
     pub(super) fn complete_list_sort_step(
         &mut self,
-        mut state: Box<FlatListSortState>,
+        state: Box<FlatListSortState>,
         dst: usize,
     ) -> Result<(), Error> {
+        let returned = self.pending.take().expect("list sort callback return");
+        if let Some((code, has_captures)) = state.binary_direct() {
+            let callback = Callback {
+                code,
+                closure: *state.cmp_value(),
+                first: First::of_binary(has_captures),
+            };
+            return self.resume_callbacks(callback, End::ListSort { state, dst }, returned);
+        }
         #[cfg(feature = "wasm-region-emit")]
         self.count_call();
-        let returned = self.pending.take().expect("list sort callback return");
-        if let Some((direct_code, has_captures)) = state.binary_direct() {
-            match state.resume_direct_in_place(
-                self.heap,
-                returned,
-                &mut FuelCounter(&mut self.fuel),
-            )? {
-                FlatDirectSortStep::Return(value) => self.store_value(dst, value),
-                FlatDirectSortStep::Compare { lhs, rhs } => {
-                    self.push_binary_sort_call(direct_code, has_captures, lhs, rhs, state, dst)
-                }
-            }
-        } else {
-            let step = stdlib::resume_sort_by_on(
-                *state,
-                self.heap,
-                returned,
-                &mut FuelCounter(&mut self.fuel),
-            )?;
-            self.drive_list_sort_step(step, dst)
-        }
+        let step = stdlib::resume_sort_by_on(
+            *state,
+            self.heap,
+            returned,
+            &mut FuelCounter(&mut self.fuel),
+        )?;
+        self.drive_list_sort_step(step, dst)
     }
 
     /// Completes an `End::ListSort` return directly inside `run_fast_batch`, reusing
@@ -97,7 +94,10 @@ impl Machine<'_, '_> {
 
         let is_captureless_binary = matches!(
             &self.frames.last().expect("list sort frame").end,
-            End::ListSort { state, .. } if matches!(state.binary_direct(), Some((_, false)))
+            End::ListSort { state, .. } if matches!(
+                state.binary_direct(),
+                Some((code, false)) if !self.has_native_region_for(code)
+            )
         );
         if is_captureless_binary {
             return self.finish_fast_captureless_sort_return(reg, code, pc, base, sync, attn_mask);
@@ -240,8 +240,6 @@ impl Machine<'_, '_> {
         let dst = *dst;
         let step_res =
             state.resume_direct_in_place(self.heap, returned, &mut FuelCounter(&mut cur_fuel));
-        #[cfg(feature = "wasm-region-emit")]
-        self.count_call();
         let fuel_used = fuel_before - cur_fuel;
         if fuel_used > 0 {
             let ok = self.consume_fast_fuel(sync, fuel_used);
@@ -305,48 +303,6 @@ impl Machine<'_, '_> {
         Some((direct_code, cap_len > 0))
     }
 
-    fn push_binary_sort_call(
-        &mut self,
-        direct_code: usize,
-        has_captures: bool,
-        lhs: FlatVal,
-        rhs: FlatVal,
-        state: Box<FlatListSortState>,
-        dst: usize,
-    ) -> Result<(), Error> {
-        if !has_captures {
-            return self.push_call(direct_code, [lhs, rhs], End::ListSort { state, dst });
-        }
-        let Some(cap_reps) = self.extract_binary_captures(*state.cmp_value()) else {
-            let mut roots = vec![lhs, rhs];
-            state.drain_roots(&mut roots);
-            let _ = self.heap.drop_values(roots);
-            return Err(Error::UnsupportedPrimitive(
-                "cached binary sort comparator lost closure layout".into(),
-            ));
-        };
-        let mut owned_caps = Vec::with_capacity(cap_reps.len() + 2);
-        for rep in cap_reps {
-            match self.heap.dup(rep) {
-                Ok(val) => owned_caps.push(val),
-                Err(err) => {
-                    owned_caps.push(lhs);
-                    owned_caps.push(rhs);
-                    state.drain_roots(&mut owned_caps);
-                    let _ = self.heap.drop_values(owned_caps);
-                    return Err(err);
-                }
-            }
-        }
-        owned_caps.push(lhs);
-        owned_caps.push(rhs);
-        self.push_call(direct_code, owned_caps, End::ListSort { state, dst })
-    }
-
-    pub(super) fn extract_binary_captures(&self, cmp: FlatVal) -> Option<Vec<FlatVal>> {
-        self.heap.closure_captures(cmp)
-    }
-
     fn drive_list_sort_step(&mut self, step: FlatListSortStep, dst: usize) -> Result<(), Error> {
         match step {
             FlatListSortStep::Return(value) => self.store_value(dst, value),
@@ -374,14 +330,16 @@ impl Machine<'_, '_> {
                         let _ = self.heap.drop_values(roots);
                         return Err(err);
                     }
-                    return self.push_binary_sort_call(
-                        direct_code,
-                        has_captures,
-                        arg,
-                        second_arg,
-                        state,
-                        dst,
-                    );
+                    let callback = Callback {
+                        code: direct_code,
+                        closure: *state.cmp_value(),
+                        first: First::of_binary(has_captures),
+                    };
+                    let step = FlatDirectCbStep::Call2 {
+                        arg0: arg,
+                        arg1: second_arg,
+                    };
+                    return self.run_callbacks(callback, End::ListSort { state, dst }, step);
                 }
                 self.apply_reg(callee, arg, End::ListSort { state, dst }, false)
             }

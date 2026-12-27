@@ -85,10 +85,9 @@ pub(super) fn cut(
         }
     }
     loop {
-        let left = with_callers(bytecode, &cut);
         let mut has_changed = false;
         for code in 0..bytecode.functions.len() {
-            let runs_one = places_that_run(&bytecode.functions[code], &left);
+            let runs_one = places_that_run(&bytecode.functions[code], &cut.at_start);
             if !runs_one.is_empty() {
                 cut.end(bytecode, origins, code, Some(&runs_one));
                 has_changed = true;
@@ -171,7 +170,8 @@ fn closures_of(function: &CompiledFunction, left: &BTreeSet<usize>) -> BTreeSet<
 }
 
 /// Where `function` runs such a closure, and native code cannot be left while it
-/// runs.
+/// runs. One that only leaves on some paths has the call repeated by the
+/// interpreter when it does.
 fn places_that_run(function: &CompiledFunction, left: &BTreeSet<usize>) -> Vec<usize> {
     let closures = closures_of(function, left);
     if closures.is_empty() {
@@ -183,34 +183,6 @@ fn places_that_run(function: &CompiledFunction, left: &BTreeSet<usize>) -> Vec<u
         Instr::ListCb { args, .. } => args.first().is_some_and(|run| closures.contains(run)),
         _ => false,
     })
-}
-
-/// The functions of `cut` and those that call them.
-fn with_callers(bytecode: &EnginePrepared, cut: &Cut) -> BTreeSet<usize> {
-    let mut found: BTreeSet<_> = cut.at_start.union(&cut.inside).copied().collect();
-    loop {
-        let before = found.len();
-        for (code, function) in bytecode.functions.iter().enumerate() {
-            let closures = closures_of(function, &found);
-            let calls_one = function.instructions.iter().any(|instr| match instr {
-                Instr::Call { code, .. }
-                | Instr::TailCall { code, .. }
-                | Instr::Loop { code, .. }
-                | Instr::GenerateStrict { code, .. } => found.contains(code),
-                Instr::Global { global, .. } => found.contains(&bytecode.globals[*global]),
-                Instr::Apply { function, .. } | Instr::TailApply { function, .. } => {
-                    closures.contains(function)
-                }
-                _ => false,
-            });
-            if calls_one {
-                found.insert(code);
-            }
-        }
-        if found.len() == before {
-            return found;
-        }
-    }
 }
 
 /// `function` without what comes after `places`, and where its instructions

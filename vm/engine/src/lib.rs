@@ -55,6 +55,7 @@ mod lean_cert_tests;
 mod machine;
 mod machine_attention;
 mod machine_call;
+mod machine_callbacks;
 mod machine_cli;
 mod machine_closure_spec;
 mod machine_concurrency;

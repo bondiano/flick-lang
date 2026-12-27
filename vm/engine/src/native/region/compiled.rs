@@ -4,9 +4,11 @@
 //! enough of them another thread compiles the program, and the run enters the code
 //! once it is ready. A program that ends before never pays for the compiler.
 
+use std::fmt;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::{fmt, thread};
+#[cfg(not(target_arch = "wasm32"))]
+use std::thread;
 
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use wasmparser::Validator;
@@ -222,11 +224,15 @@ impl CompiledRegionModule {
         if source.backend.prefers_lazy_instantiation() {
             return self.0.compile();
         }
-        let shared = Arc::clone(&self.0);
-        // without a thread the program stays interpreted
-        let _ = thread::Builder::new()
-            .name("flick-region-compile".to_owned())
-            .spawn(move || shared.compile());
+        // a browser has no threads
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let shared = Arc::clone(&self.0);
+            // without a thread the program stays interpreted
+            let _ = thread::Builder::new()
+                .name("flick-region-compile".to_owned())
+                .spawn(move || shared.compile());
+        }
     }
 
     /// Compiles the program unless that was done.

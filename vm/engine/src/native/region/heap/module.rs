@@ -109,9 +109,10 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
     functions.function(TY_RESET);
 
     let (table, elements) = closure_table(heap_plan, &func_index_by_code);
-    let global_slot_by_idx: BTreeMap<usize, u32> = (plan.referenced_globals.iter().enumerate())
-        .map(|(at, &global)| (global, index(GL_CACHE_BASE, at)))
-        .collect();
+    let mut global_slot_by_idx: BTreeMap<usize, u32> = BTreeMap::new();
+    for (at, &global) in plan.referenced_globals.iter().enumerate() {
+        global_slot_by_idx.insert(global, index(GL_CACHE_BASE, at));
+    }
     let first_cache = index(GL_CACHE_BASE, plan.referenced_globals.len());
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
     let (hot, first_cache) = {
