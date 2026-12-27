@@ -54,6 +54,10 @@ break programs.
 - The VM keeps a list of any length in one block of its heap, so native code
   works on long lists too. It left those of more than 65,533 items to the
   interpreter.
+- A program in an `.fvm` image runs as fast as from its source. The branches of
+  a loop and `List.get` with `Option.with_default` were slower in an image.
+- The VM makes native code only for functions that something still calls. Almost
+  half of them had become a part of their callers.
 - Where native code of the VM cannot go on, the interpreter continues from the
   same place. It used to run the whole call again.
 - A task that computes runs as native code of the VM while others wait for their
@@ -71,6 +75,9 @@ break programs.
 - A loop of a VM program that leaves native code every few turns, as to print,
   goes back to native code after each time. It used to stay interpreted unless
   it had run natively for long: with 32 turns in between it is four times faster.
+- A task that a session runs in steps, as under the debugger, can be paused in a
+  long native loop. It only came back at the end of the loop. After a hot swap
+  such a task gets native code again. It used to stay interpreted.
 - On the VM, `List.set` changes a list in place when nothing else has it. It
   used to copy the list each time.
 - [`Stream.Keyed`](docs/src/content/docs/reference/ui.md) keeps the rows a

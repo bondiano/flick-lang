@@ -98,7 +98,7 @@ fn is_target_eligible(
     }
     let target_fn = &prepared.functions[target_code];
     let len = target_fn.instructions.len();
-    if !target_fn.debug.helper
+    if !target_fn.debug.joins_caller
         || len > MAX_JOIN_HELPER_INSTRS
         || function_return_arity(target_fn) != 1
     {
@@ -562,7 +562,7 @@ pub(super) fn optimize_join_calls(prepared: &mut Prepared, session_mode: bool) {
     let global_inits: BTreeSet<usize> = prepared.globals.iter().copied().collect();
     for _ in 0..MAX_ROUNDS {
         let reachable = Reachability::new(prepared);
-        let live_ref_counts = compute_live_ref_counts(prepared);
+        let live_ref_counts = compute_live_ref_counts(prepared, &[]);
         let mut updates: Vec<(usize, CompiledFunction)> = Vec::new();
         for code in 0..prepared.functions.len() {
             if let Some(updated) = splice_function(

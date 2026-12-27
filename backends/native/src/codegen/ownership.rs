@@ -25,7 +25,10 @@ pub fn emit_retain_val(
     match val.ty {
         LlvmType::Ptr => {
             rt.require_rc(mw);
-            fw.emit(&format!("call ptr @flick_rc_retain(ptr {})", val.repr));
+            fw.emit(&format!(
+                "call void @__flick_rc_retain_fast(ptr {})",
+                val.repr
+            ));
         }
         LlvmType::Agg(agg_id) => {
             let layout = catalog.get(agg_id);
@@ -64,7 +67,10 @@ pub fn emit_release_val(
     match val.ty {
         LlvmType::Ptr => {
             rt.require_rc(mw);
-            fw.emit(&format!("call void @flick_rc_release(ptr {})", val.repr));
+            fw.emit(&format!(
+                "call void @__flick_rc_release_fast(ptr {})",
+                val.repr
+            ));
         }
         LlvmType::Agg(agg_id) => {
             let layout = catalog.get(agg_id);
@@ -285,6 +291,21 @@ fn collect_used_inner(
         SpecExprKind::LoopExit { value: Some(v), .. } => {
             collect_used_inner(v, bound, direct_closures, out);
         }
+        SpecExprKind::Generate { body, .. } => {
+            collect_used_inner(body, bound, direct_closures, out);
+        }
+        SpecExprKind::Each {
+            source, pat, body, ..
+        } => {
+            collect_used_inner(source, bound, direct_closures, out);
+            let mut inner = bound.clone();
+            let mut names = Vec::new();
+            collect_pat_binders(pat, &mut names);
+            for n in names {
+                inner.insert(n.to_owned());
+            }
+            collect_used_inner(body, &mut inner, direct_closures, out);
+        }
         SpecExprKind::Handle(h) => {
             collect_used_inner(&h.body, bound, direct_closures, out);
             if let Some(r) = &h.ret {
@@ -313,6 +334,10 @@ pub fn arm_unconditionally_constructs_heap_adt(arm_body: &SpecExpr) -> bool {
         SpecExprKind::Box { expr: inner, .. }
         | SpecExprKind::Unbox { expr: inner, .. }
         | SpecExprKind::Lift(inner, _) => arm_unconditionally_constructs_heap_adt(inner),
+        SpecExprKind::If(_, then_br, else_br) => {
+            arm_unconditionally_constructs_heap_adt(then_br)
+                && arm_unconditionally_constructs_heap_adt(else_br)
+        }
         SpecExprKind::Construct { .. } | SpecExprKind::Tuple(_) | SpecExprKind::Record { .. } => {
             true
         }

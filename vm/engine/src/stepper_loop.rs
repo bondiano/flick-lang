@@ -34,6 +34,7 @@ impl Machine<'_, '_> {
             if (self.attn.mask() & ATTN_MASK_STEP_LOOP) == 0
                 && !self.frames.is_empty()
                 && steps_taken < max_steps
+                && !self.is_slice_over()
                 && self.fuel > 0
                 && self.quantum > 0
             {
@@ -133,7 +134,7 @@ impl Machine<'_, '_> {
                     ));
                 }
             }
-            if steps_taken >= max_steps {
+            if steps_taken >= max_steps || self.is_slice_over() {
                 return Ok(StepLoopExit::Paused(steps_taken));
             }
             // The instruction a debugger stopped before has paid its step.

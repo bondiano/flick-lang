@@ -5,7 +5,6 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use flick_backend_support::specialize::{SpecExpr, SpecExprKind};
-use flick_ir::Span;
 
 use super::CodegenError;
 use super::closure::{emit_partial_application, lower_closure_call, lower_direct_lambda};
@@ -250,7 +249,7 @@ impl FnLower<'_> {
                 Ok(out)
             }
             SpecExprKind::CallForeign { module, name, .. } => {
-                self.lower_foreign_call(module, name, &args, expr.span, live_after)
+                self.lower_foreign_call(module, name, &args, expr, live_after)
             }
             _ => {
                 let mut evaled_args = Vec::with_capacity(args.len());
@@ -307,9 +306,10 @@ impl FnLower<'_> {
         module: &str,
         name: &str,
         args: &[&SpecExpr],
-        span: Span,
+        whole: &SpecExpr,
         live_after: &BTreeSet<String>,
     ) -> Result<LlvmVal, CodegenError> {
+        let span = whole.span;
         // Strictly borrowing string/host foreigns avoid retain+release pairs on live locals.
         match (module, name) {
             ("String", "length") if args.len() == 1 => {
@@ -416,7 +416,13 @@ impl FnLower<'_> {
                     .emit(&format!("{out} = sitofp i32 {} to double", evaled[0].repr));
                 Ok(LlvmVal::new(LlvmType::F64, out))
             }
-            _ => self.lower_wit_foreign_call(module, name, &evaled, span),
+            _ => {
+                if let Some(val) = self.try_lower_kernel_foreign(module, name, &evaled, args, whole)
+                {
+                    return Ok(val);
+                }
+                self.lower_wit_foreign_call(module, name, &evaled, span)
+            }
         }
     }
 }

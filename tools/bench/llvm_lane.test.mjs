@@ -16,7 +16,7 @@ test("frozen LLVM benchmark manifest covers every workload and Go counterpart", 
   const control = manifest.workloads.find((w) => w.name === "control_probe");
   assert.equal(control?.expectedStdout, "15158\n");
   const suspend = manifest.workloads.find((w) => w.name === "suspend_pressure");
-  assert.equal(suspend?.llvmExpected, "refused");
+  assert.equal(suspend?.llvmExpected, "pass");
 
   for (const w of manifest.workloads) {
     assert.ok(existsSync(path.join(dir, w.flick)), `missing ${w.flick}`);
