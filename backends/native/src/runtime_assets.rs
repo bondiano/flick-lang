@@ -33,8 +33,20 @@ const ALL_HEADERS: &[(&str, &str)] = &[
         include_str!("../runtime/include/flick_native_collections.h"),
     ),
     (
+        "runtime/include/collections_hamt_internal.h",
+        include_str!("../runtime/include/collections_hamt_internal.h"),
+    ),
+    (
         "runtime/include/flick_native_arena.h",
         include_str!("../runtime/include/flick_native_arena.h"),
+    ),
+    (
+        "runtime/include/flick_native_par.h",
+        include_str!("../runtime/include/flick_native_par.h"),
+    ),
+    (
+        "runtime/include/flick_par_internal.h",
+        include_str!("../runtime/include/flick_par_internal.h"),
     ),
 ];
 
@@ -85,6 +97,10 @@ const NATIVE_UNITS: &[(&str, &str)] = &[
         include_str!("../runtime/src/collections.c"),
     ),
     (
+        "runtime/src/collections_hamt_remove.c",
+        include_str!("../runtime/src/collections_hamt_remove.c"),
+    ),
+    (
         "runtime/src/collections_trie.c",
         include_str!("../runtime/src/collections_trie.c"),
     ),
@@ -95,6 +111,14 @@ const NATIVE_UNITS: &[(&str, &str)] = &[
     (
         "runtime/src/bump_arena.c",
         include_str!("../runtime/src/bump_arena.c"),
+    ),
+    (
+        "runtime/src/par_scope.c",
+        include_str!("../runtime/src/par_scope.c"),
+    ),
+    (
+        "runtime/src/par_stream.c",
+        include_str!("../runtime/src/par_stream.c"),
     ),
 ];
 
@@ -135,6 +159,10 @@ const WASM32_UNITS: &[(&str, &str)] = &[
     (
         "runtime/src/collections.c",
         include_str!("../runtime/src/collections.c"),
+    ),
+    (
+        "runtime/src/collections_hamt_remove.c",
+        include_str!("../runtime/src/collections_hamt_remove.c"),
     ),
     (
         "runtime/src/collections_trie.c",
@@ -197,6 +225,7 @@ impl RuntimeUsage {
     const ARRAY: u16 = 1 << 8;
     const BYTES: u16 = 1 << 9;
     const COLLECTIONS: u16 = 1 << 10;
+    const PAR_STREAM: u16 = 1 << 11;
 
     #[must_use]
     pub const fn empty() -> Self {
@@ -245,6 +274,15 @@ impl RuntimeUsage {
 
     pub fn mark_collections(&mut self) {
         self.0 |= Self::RC | Self::UTF16 | Self::COLLECTIONS;
+    }
+
+    pub fn mark_par_stream(&mut self) {
+        self.0 |= Self::RC | Self::PAR_STREAM;
+    }
+
+    #[must_use]
+    pub const fn has_par_stream(self) -> bool {
+        (self.0 & Self::PAR_STREAM) != 0
     }
 
     #[must_use]
@@ -345,6 +383,14 @@ impl RuntimeUsage {
                 "runtime/include/flick_native_collections.h",
                 include_str!("../runtime/include/flick_native_collections.h"),
             ),
+            (
+                "runtime/include/collections_hamt_internal.h",
+                include_str!("../runtime/include/collections_hamt_internal.h"),
+            ),
+            (
+                "runtime/include/flick_native_par.h",
+                include_str!("../runtime/include/flick_native_par.h"),
+            ),
         ];
         if self.has_boundary() {
             files.push((
@@ -405,6 +451,10 @@ impl RuntimeUsage {
                 include_str!("../runtime/src/collections.c"),
             ));
             files.push((
+                "runtime/src/collections_hamt_remove.c",
+                include_str!("../runtime/src/collections_hamt_remove.c"),
+            ));
+            files.push((
                 "runtime/src/collections_trie.c",
                 include_str!("../runtime/src/collections_trie.c"),
             ));
@@ -429,6 +479,20 @@ impl RuntimeUsage {
             files.push((
                 "runtime/src/host_posix.c",
                 include_str!("../runtime/src/host_posix.c"),
+            ));
+        }
+        if self.has_par_stream() {
+            files.push((
+                "runtime/include/flick_par_internal.h",
+                include_str!("../runtime/include/flick_par_internal.h"),
+            ));
+            files.push((
+                "runtime/src/par_scope.c",
+                include_str!("../runtime/src/par_scope.c"),
+            ));
+            files.push((
+                "runtime/src/par_stream.c",
+                include_str!("../runtime/src/par_stream.c"),
             ));
         }
         files

@@ -115,6 +115,12 @@ impl CpsPlan {
         expr_may_suspend_inner(expr, covered, &self.fn_effects)
     }
 
+    /// Returns `true` if `expr` contains a direct call to any `may_suspend` function.
+    #[must_use]
+    pub fn expr_calls_cps_fn(&self, expr: &SpecExpr) -> bool {
+        expr_calls_cps_fn_inner(expr, &self.may_suspend)
+    }
+
     /// Returns `true` if `stmt` may reach a genuine suspension point not in `covered`.
     #[must_use]
     pub fn stmt_may_suspend(&self, stmt: &SpecStmt, covered: &BTreeSet<EffectOp>) -> bool {
@@ -379,6 +385,73 @@ fn expr_may_suspend_inner(
         SpecExprKind::Storage(_, args, _) => args
             .iter()
             .any(|a| expr_may_suspend_inner(a, covered, fn_effects)),
+        _ => false,
+    }
+}
+
+fn expr_calls_cps_fn_inner(expr: &SpecExpr, may_suspend: &BTreeSet<SymbolId>) -> bool {
+    match &expr.kind {
+        SpecExprKind::CallDirect { target, .. } => may_suspend.contains(target),
+        SpecExprKind::App { func, arg, .. }
+        | SpecExprKind::Binary(_, func, arg)
+        | SpecExprKind::RecordOverlay(func, arg) => {
+            expr_calls_cps_fn_inner(func, may_suspend) || expr_calls_cps_fn_inner(arg, may_suspend)
+        }
+        SpecExprKind::Not(e)
+        | SpecExprKind::Neg(_, e)
+        | SpecExprKind::Ignore(e)
+        | SpecExprKind::Unwrap(e)
+        | SpecExprKind::Await(e)
+        | SpecExprKind::Task(e)
+        | SpecExprKind::Yield(e)
+        | SpecExprKind::Lift(e, _)
+        | SpecExprKind::Box { expr: e, .. }
+        | SpecExprKind::Unbox { expr: e, .. }
+        | SpecExprKind::FieldOffset { record: e, .. }
+        | SpecExprKind::FieldByLabel { record: e, .. }
+        | SpecExprKind::Dicts(e, _) => expr_calls_cps_fn_inner(e, may_suspend),
+        SpecExprKind::If(c, t, e) => {
+            expr_calls_cps_fn_inner(c, may_suspend)
+                || expr_calls_cps_fn_inner(t, may_suspend)
+                || expr_calls_cps_fn_inner(e, may_suspend)
+        }
+        SpecExprKind::Block(stmts, tail) => {
+            stmts
+                .iter()
+                .any(|s| expr_calls_cps_fn_inner(stmt_value(s), may_suspend))
+                || expr_calls_cps_fn_inner(tail, may_suspend)
+        }
+        SpecExprKind::Match(s, arms) => {
+            expr_calls_cps_fn_inner(s, may_suspend)
+                || arms.iter().any(|a| {
+                    a.guard
+                        .as_ref()
+                        .is_some_and(|g| expr_calls_cps_fn_inner(g, may_suspend))
+                        || expr_calls_cps_fn_inner(&a.body, may_suspend)
+                })
+        }
+        SpecExprKind::Loop { condition, body } => {
+            expr_calls_cps_fn_inner(condition, may_suspend)
+                || expr_calls_cps_fn_inner(body, may_suspend)
+        }
+        SpecExprKind::ControlLoop {
+            condition, body, ..
+        } => {
+            condition
+                .as_ref()
+                .is_some_and(|c| expr_calls_cps_fn_inner(c, may_suspend))
+                || expr_calls_cps_fn_inner(body, may_suspend)
+        }
+        SpecExprKind::LoopExit { value: Some(v), .. } => expr_calls_cps_fn_inner(v, may_suspend),
+        SpecExprKind::Tuple(es) | SpecExprKind::List(es) => {
+            es.iter().any(|e| expr_calls_cps_fn_inner(e, may_suspend))
+        }
+        SpecExprKind::Record { fields, .. } | SpecExprKind::Dictionary(fields) => fields
+            .iter()
+            .any(|(_, e)| expr_calls_cps_fn_inner(e, may_suspend)),
+        SpecExprKind::Storage(_, args, _) => {
+            args.iter().any(|a| expr_calls_cps_fn_inner(a, may_suspend))
+        }
         _ => false,
     }
 }

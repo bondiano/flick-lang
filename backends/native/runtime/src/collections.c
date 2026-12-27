@@ -1,403 +1,310 @@
-/* Freestanding C99 Persistent + Transient 32-way HAMT (`HashMap`/`HashSet`) (#2563). */
-#include "flick_native.h"
-
-static uint32_t popcnt32(uint32_t x) {
-    x = x - ((x >> 1) & 0x55555555u);
-    x = (x & 0x33333333u) + ((x >> 2) & 0x33333333u);
-    return (((x + (x >> 4)) & 0x0F0F0F0Fu) * 0x01010101u) >> 24;
-}
-
-typedef struct flick_hamt_entry { flick_val_t key; flick_val_t val; } flick_hamt_entry_t;
-
-typedef struct flick_hamt_leaf {
-    flick_header_t header;
-    uint64_t edit_token;
-    uint32_t hash, count, cap, pad;
-    flick_hamt_entry_t entries[1];
-} flick_hamt_leaf_t;
-
-typedef struct flick_hamt_branch {
-    flick_header_t header;
-    uint64_t edit_token;
-    uint32_t bitmap, count, cap, pad;
-    flick_header_t *children[1];
-} flick_hamt_branch_t;
-
-struct flick_hamt {
-    flick_header_t header;
-    flick_header_t *root;
-    uint32_t size, is_set;
-};
-
-struct flick_hamt_transient {
-    flick_header_t header;
-    uint64_t token;
-    flick_header_t *root;
-    uint32_t size, is_set, frozen, pad;
-};
+/* Freestanding C99 Persistent + Transient 32-way CHAMP HAMT (`HashMap`/`HashSet`) (#2563, #2540). */
+#include "collections_hamt_internal.h"
 
 static void drop_hamt_leaf(flick_header_t *hdr) {
     flick_hamt_leaf_t *leaf = (flick_hamt_leaf_t *)hdr;
-    for (uint32_t i = 0u; i < leaf->count; ++i) {
-        flick_val_release(leaf->entries[i].key);
-        flick_val_release(leaf->entries[i].val);
-    }
+    for (uint32_t i = 0u; i < leaf->count; ++i) { kv_release(&leaf->entries[i]); }
     leaf->count = 0u;
     flick_coll_stat_node_free();
 }
 
-static void drop_hamt_branch(flick_header_t *hdr) {
-    flick_hamt_branch_t *br = (flick_hamt_branch_t *)hdr;
-    for (uint32_t i = 0u; i < br->count; ++i) { flick_rc_release(br->children[i]); }
-    br->count = 0u;
+static void drop_hamt_node(flick_header_t *hdr) {
+    flick_hamt_node_t *nd = (flick_hamt_node_t *)hdr;
+    flick_hamt_kv_t *ents = node_entries(nd);
+    flick_header_t **ch = node_children(nd);
+    for (uint32_t i = 0u; i < nd->data_count; ++i) { kv_release(&ents[i]); }
+    for (uint32_t i = 0u; i < nd->node_count; ++i) { flick_rc_release(ch[i]); }
+    nd->data_count = 0u; nd->node_count = 0u;
     flick_coll_stat_node_free();
 }
 
 static void drop_hamt(flick_header_t *hdr) {
     flick_hamt_t *m = (flick_hamt_t *)hdr;
-    flick_header_t *root = m->root;
-    m->root = NULL;
+    flick_header_t *root = m->root; m->root = NULL;
     flick_rc_release(root);
 }
 
-static void drop_hamt_transient(flick_header_t *hdr) {
-    flick_hamt_abort((flick_hamt_transient_t *)hdr);
-}
+static void drop_hamt_transient(flick_header_t *hdr) { flick_hamt_abort((flick_hamt_transient_t *)hdr); }
 
-static flick_hamt_leaf_t *alloc_leaf(uint32_t hash, uint32_t cap, uint64_t token) {
+flick_hamt_leaf_t *flick_hamt_alloc_leaf(uint32_t hash, uint32_t cap, uint64_t tok) {
     if (cap < 1u) { cap = 1u; }
-    uint32_t sz = (uint32_t)(sizeof(flick_hamt_leaf_t) + (size_t)(cap - 1u) * sizeof(flick_hamt_entry_t));
-    flick_hamt_leaf_t *leaf = (flick_hamt_leaf_t *)flick_rc_alloc(sz, FLICK_TAG_HAMT_LEAF, drop_hamt_leaf);
-    if (leaf == NULL) { return NULL; }
-    leaf->edit_token = token; leaf->hash = hash; leaf->count = 0u; leaf->cap = cap; leaf->pad = 0u;
+    uint32_t sz = (uint32_t)(sizeof(flick_hamt_leaf_t) + (size_t)(cap - 1u) * sizeof(flick_hamt_kv_t));
+    flick_hamt_leaf_t *l = (flick_hamt_leaf_t *)flick_rc_alloc(sz, FLICK_TAG_HAMT_LEAF, drop_hamt_leaf);
+    if (l == NULL) { return NULL; }
+    l->edit_token = tok; l->hash = hash; l->count = 0u; l->cap = cap; l->pad = 0u;
     flick_coll_stat_node_alloc(sz);
-    return leaf;
+    return l;
 }
 
-static flick_hamt_leaf_t *alloc_single_leaf(uint32_t hash, flick_val_t k, flick_val_t v, uint64_t tok) {
-    flick_hamt_leaf_t *leaf = alloc_leaf(hash, tok != 0u ? 2u : 1u, tok);
-    if (leaf == NULL) { return NULL; }
-    leaf->entries[0].key = flick_val_retain(k);
-    leaf->entries[0].val = flick_val_retain(v);
-    leaf->count = 1u;
-    return leaf;
+flick_hamt_node_t *flick_hamt_alloc_node(uint32_t dm, uint32_t nm, uint16_t dc, uint16_t nc, uint64_t tok) {
+    size_t sz = node_hdr_bytes() + (size_t)dc * sizeof(flick_hamt_kv_t) + (size_t)nc * sizeof(flick_header_t *);
+    flick_hamt_node_t *nd = (flick_hamt_node_t *)flick_rc_alloc((uint32_t)sz, FLICK_TAG_HAMT_BRANCH, drop_hamt_node);
+    if (nd == NULL) { return NULL; }
+    nd->edit_token = tok; nd->data_map = dm; nd->node_map = nm;
+    nd->data_count = 0u; nd->data_cap = dc; nd->node_count = 0u; nd->node_cap = nc;
+    flick_coll_stat_node_alloc((uint32_t)sz);
+    return nd;
 }
 
-static flick_hamt_branch_t *alloc_branch(uint32_t bitmap, uint32_t cap, uint64_t tok) {
-    if (cap < 1u) { cap = 1u; } else if (cap > 32u) { cap = 32u; }
-    uint32_t sz = (uint32_t)(sizeof(flick_hamt_branch_t) + (size_t)(cap - 1u) * sizeof(flick_header_t *));
-    flick_hamt_branch_t *br = (flick_hamt_branch_t *)flick_rc_alloc(sz, FLICK_TAG_HAMT_BRANCH, drop_hamt_branch);
-    if (br == NULL) { return NULL; }
-    br->edit_token = tok; br->bitmap = bitmap; br->count = 0u; br->cap = cap; br->pad = 0u;
-    flick_coll_stat_node_alloc(sz);
-    return br;
-}
-
-static flick_hamt_t *alloc_hamt(flick_header_t *root, uint32_t size, uint32_t is_set) {
+flick_hamt_t *flick_hamt_alloc_root(flick_header_t *root, uint32_t size, uint32_t is_set) {
     flick_hamt_t *m = (flick_hamt_t *)flick_rc_alloc((uint32_t)sizeof(flick_hamt_t), FLICK_TAG_HAMT, drop_hamt);
     if (m == NULL) { flick_rc_release(root); return NULL; }
     m->root = root; m->size = size; m->is_set = is_set;
     return m;
 }
 
-static uint32_t branch_cap_for(uint32_t need, uint64_t token) {
-    return token != 0u ? 32u : need;
-}
-
-static bool leaf_writable(const flick_hamt_leaf_t *leaf, uint64_t token) {
-    return token != 0u && leaf->header.rc == 1u && leaf->edit_token == token;
-}
-
-static bool branch_writable(const flick_hamt_branch_t *br, uint64_t token) {
-    return token != 0u && br->header.rc == 1u && br->edit_token == token;
-}
-
-static flick_header_t *branch_replace_child(
-    flick_hamt_branch_t *br, uint32_t idx, flick_header_t *next_child,
-    uint64_t token, bool *inplace_out
+flick_header_t *flick_hamt_node_replace_child(
+    flick_hamt_node_t *nd, uint32_t nidx, flick_header_t *next_child, uint64_t tok, bool *inplace
 ) {
-    if (branch_writable(br, token)) {
-        flick_header_t *old = br->children[idx];
-        br->children[idx] = next_child;
+    if (node_wr(nd, tok)) {
+        flick_header_t **ch = node_children(nd);
+        flick_header_t *old = ch[nidx];
+        ch[nidx] = next_child;
         flick_rc_release(old);
-        flick_coll_stat_in_place();
-        *inplace_out = true;
-        return &br->header;
+        flick_coll_stat_in_place(); *inplace = true;
+        return &nd->header;
     }
-    if (token != 0u) { flick_coll_stat_copied(); }
-    flick_hamt_branch_t *copy = alloc_branch(br->bitmap, branch_cap_for(br->count, token), token);
-    if (copy == NULL) { flick_rc_release(next_child); return NULL; }
-    for (uint32_t j = 0u; j < br->count; ++j) {
-        copy->children[j] = (j == idx) ? next_child : flick_rc_retain(br->children[j]);
+    if (tok != 0u) { flick_coll_stat_copied(); }
+    flick_hamt_node_t *c = flick_hamt_alloc_node(
+        nd->data_map, nd->node_map, cap_for(nd->data_count, tok), cap_for(nd->node_count, tok), tok
+    );
+    if (c == NULL) { flick_rc_release(next_child); return NULL; }
+    copy_entries_skip(node_entries(c), node_entries(nd), nd->data_count, UINT32_MAX);
+    c->data_count = nd->data_count;
+    flick_header_t **sc = node_children(nd), **dc = node_children(c);
+    for (uint32_t i = 0u; i < nd->node_count; ++i) {
+        dc[i] = (i == nidx) ? next_child : flick_rc_retain(sc[i]);
     }
-    copy->count = br->count;
-    return &copy->header;
+    c->node_count = nd->node_count;
+    return &c->header;
 }
 
-static flick_header_t *split_leaves(
-    uint32_t shift, flick_header_t *existing, uint32_t h1,
-    flick_header_t *fresh, uint32_t h2, uint64_t token
+static flick_header_t *split_two_kvs(
+    uint32_t shift, const flick_hamt_kv_t *ex, uint32_t h2,
+    uint32_t kk, uint64_t kb, uint32_t vk, uint64_t vb, uint64_t tok
+) {
+    if (ex->hash == h2 || shift >= 32u) {
+        flick_hamt_leaf_t *l = flick_hamt_alloc_leaf(h2, tok != 0u ? 4u : 2u, tok);
+        if (l == NULL) { return NULL; }
+        l->entries[0] = kv_clone(ex);
+        l->entries[1] = kv_make_raw(h2, kk, kb, vk, vb);
+        l->count = 2u;
+        return &l->header;
+    }
+    uint32_t f1 = (ex->hash >> shift) & 31u, f2 = (h2 >> shift) & 31u;
+    if (f1 == f2) {
+        flick_header_t *sub = split_two_kvs(shift + 5u, ex, h2, kk, kb, vk, vb, tok);
+        if (sub == NULL) { return NULL; }
+        flick_hamt_node_t *nd = flick_hamt_alloc_node(0u, 1u << f1, 0u, cap_for(1u, tok), tok);
+        if (nd == NULL) { flick_rc_release(sub); return NULL; }
+        node_children(nd)[0] = sub; nd->node_count = 1u;
+        return &nd->header;
+    }
+    flick_hamt_node_t *nd = flick_hamt_alloc_node((1u << f1) | (1u << f2), 0u, cap_for(2u, tok), 0u, tok);
+    if (nd == NULL) { return NULL; }
+    flick_hamt_kv_t *ents = node_entries(nd);
+    ents[f1 < f2 ? 0u : 1u] = kv_clone(ex);
+    ents[f1 < f2 ? 1u : 0u] = kv_make_raw(h2, kk, kb, vk, vb);
+    nd->data_count = 2u;
+    return &nd->header;
+}
+
+static flick_header_t *split_leaf_and_kv(
+    uint32_t shift, flick_header_t *leaf_hdr, uint32_t h1,
+    uint32_t h2, uint32_t kk, uint64_t kb, uint32_t vk, uint64_t vb, uint64_t tok
 ) {
     uint32_t f1 = (h1 >> shift) & 31u, f2 = (h2 >> shift) & 31u;
     if (f1 == f2) {
-        flick_header_t *child = split_leaves(shift + 5u, existing, h1, fresh, h2, token);
-        if (child == NULL) { return NULL; }
-        flick_hamt_branch_t *br = alloc_branch(1u << f1, branch_cap_for(1u, token), token);
-        if (br == NULL) { flick_rc_release(child); return NULL; }
-        br->count = 1u; br->children[0] = child;
-        return &br->header;
+        flick_header_t *sub = split_leaf_and_kv(shift + 5u, leaf_hdr, h1, h2, kk, kb, vk, vb, tok);
+        if (sub == NULL) { return NULL; }
+        flick_hamt_node_t *nd = flick_hamt_alloc_node(0u, 1u << f1, 0u, cap_for(1u, tok), tok);
+        if (nd == NULL) { flick_rc_release(sub); return NULL; }
+        node_children(nd)[0] = sub; nd->node_count = 1u;
+        return &nd->header;
     }
-    flick_hamt_branch_t *br = alloc_branch((1u << f1) | (1u << f2), branch_cap_for(2u, token), token);
-    if (br == NULL) { flick_rc_release(fresh); return NULL; }
-    br->count = 2u;
-    (void)flick_rc_retain(existing);
-    br->children[f1 < f2 ? 0u : 1u] = existing;
-    br->children[f1 < f2 ? 1u : 0u] = fresh;
-    return &br->header;
+    flick_hamt_node_t *nd = flick_hamt_alloc_node(1u << f2, 1u << f1, cap_for(1u, tok), cap_for(1u, tok), tok);
+    if (nd == NULL) { return NULL; }
+    node_entries(nd)[0] = kv_make_raw(h2, kk, kb, vk, vb); nd->data_count = 1u;
+    node_children(nd)[0] = flick_rc_retain(leaf_hdr); nd->node_count = 1u;
+    return &nd->header;
 }
 
 static flick_header_t *hamt_insert_node(
-    flick_header_t *node, uint32_t shift, uint32_t hash, flick_val_t key, flick_val_t val,
-    flick_eq_fn eq, bool keep_existing, uint64_t token, bool *added_out, bool *inplace_out
+    flick_header_t *node, uint32_t shift, uint32_t hash,
+    uint32_t kk, uint64_t kb, uint32_t vk, uint64_t vb,
+    flick_eq_fn ef, bool keep_ex, uint64_t tok, bool *added, bool *inplace
 ) {
-    *added_out = false; *inplace_out = false;
+    *added = false; *inplace = false;
     if (node == NULL) {
-        flick_hamt_leaf_t *leaf = alloc_single_leaf(hash, key, val, token);
-        *added_out = leaf != NULL;
-        return leaf != NULL ? &leaf->header : NULL;
+        uint32_t bit = 1u << ((hash >> shift) & 31u);
+        flick_hamt_node_t *nd = flick_hamt_alloc_node(bit, 0u, cap_for(1u, tok), 0u, tok);
+        if (nd == NULL) { return NULL; }
+        node_entries(nd)[0] = kv_make_raw(hash, kk, kb, vk, vb);
+        nd->data_count = 1u; *added = true;
+        return &nd->header;
     }
     if (node->tag == FLICK_TAG_HAMT_LEAF) {
-        flick_hamt_leaf_t *leaf = (flick_hamt_leaf_t *)node;
-        if (leaf->hash != hash) {
-            flick_hamt_leaf_t *fresh = alloc_single_leaf(hash, key, val, token);
-            if (fresh == NULL) { return NULL; }
-            *added_out = true;
-            return split_leaves(shift, node, leaf->hash, &fresh->header, hash, token);
+        flick_hamt_leaf_t *l = (flick_hamt_leaf_t *)node;
+        if (l->hash != hash) {
+            *added = true;
+            return split_leaf_and_kv(shift, node, l->hash, hash, kk, kb, vk, vb, tok);
         }
-        bool writable = leaf_writable(leaf, token);
-        for (uint32_t i = 0u; i < leaf->count; ++i) {
-            if (!eq(leaf->entries[i].key, key)) { continue; }
-            if (keep_existing) { *inplace_out = true; return node; }
-            if (writable) {
-                flick_val_t ok = leaf->entries[i].key, ov = leaf->entries[i].val;
-                leaf->entries[i].key = flick_val_retain(key);
-                leaf->entries[i].val = flick_val_retain(val);
-                flick_val_release(ok); flick_val_release(ov);
-                flick_coll_stat_in_place(); *inplace_out = true;
+        bool wr = leaf_wr(l, tok);
+        for (uint32_t i = 0u; i < l->count; ++i) {
+            if (!kv_eq_raw(&l->entries[i], kk, kb, ef)) { continue; }
+            if (keep_ex) { *inplace = true; return node; }
+            if (wr) {
+                flick_hamt_kv_t old = l->entries[i];
+                l->entries[i] = kv_make_raw(hash, kk, kb, vk, vb);
+                kv_release(&old); flick_coll_stat_in_place(); *inplace = true;
                 return node;
             }
-            if (token != 0u) { flick_coll_stat_copied(); }
-            flick_hamt_leaf_t *copy = alloc_leaf(hash, leaf->count, token);
-            if (copy == NULL) { return NULL; }
-            for (uint32_t j = 0u; j < leaf->count; ++j) {
-                copy->entries[j].key = flick_val_retain(j == i ? key : leaf->entries[j].key);
-                copy->entries[j].val = flick_val_retain(j == i ? val : leaf->entries[j].val);
+            if (tok != 0u) { flick_coll_stat_copied(); }
+            flick_hamt_leaf_t *c = flick_hamt_alloc_leaf(hash, l->count, tok);
+            if (c == NULL) { return NULL; }
+            for (uint32_t j = 0u; j < l->count; ++j) {
+                c->entries[j] = (j == i) ? kv_make_raw(hash, kk, kb, vk, vb) : kv_clone(&l->entries[j]);
             }
-            copy->count = leaf->count;
-            return &copy->header;
+            c->count = l->count;
+            return &c->header;
         }
-        *added_out = true;
-        if (writable && leaf->count < leaf->cap) {
-            leaf->entries[leaf->count].key = flick_val_retain(key);
-            leaf->entries[leaf->count].val = flick_val_retain(val);
-            leaf->count += 1u;
-            flick_coll_stat_in_place(); *inplace_out = true;
+        *added = true;
+        if (wr && l->count < l->cap) {
+            l->entries[l->count++] = kv_make_raw(hash, kk, kb, vk, vb);
+            flick_coll_stat_in_place(); *inplace = true;
             return node;
         }
-        if (writable) { flick_coll_stat_in_place(); }
-        else if (token != 0u) { flick_coll_stat_copied(); }
-        uint32_t ncap = token != 0u ? (leaf->cap < 4u ? 4u : leaf->cap * 2u) : (leaf->count + 1u);
-        if (ncap <= leaf->count) { ncap = leaf->count + 1u; }
-        flick_hamt_leaf_t *copy = alloc_leaf(hash, ncap, token);
-        if (copy == NULL) { return NULL; }
-        for (uint32_t j = 0u; j < leaf->count; ++j) {
-            copy->entries[j].key = flick_val_retain(leaf->entries[j].key);
-            copy->entries[j].val = flick_val_retain(leaf->entries[j].val);
-        }
-        copy->entries[leaf->count].key = flick_val_retain(key);
-        copy->entries[leaf->count].val = flick_val_retain(val);
-        copy->count = leaf->count + 1u;
-        return &copy->header;
+        if (wr) { flick_coll_stat_in_place(); } else if (tok != 0u) { flick_coll_stat_copied(); }
+        uint32_t ncap = tok != 0u ? (l->cap < 4u ? 4u : l->cap * 2u) : (l->count + 1u);
+        if (ncap <= l->count) { ncap = l->count + 1u; }
+        flick_hamt_leaf_t *c = flick_hamt_alloc_leaf(hash, ncap, tok);
+        if (c == NULL) { return NULL; }
+        copy_entries_skip(c->entries, l->entries, l->count, UINT32_MAX);
+        c->entries[l->count] = kv_make_raw(hash, kk, kb, vk, vb);
+        c->count = l->count + 1u;
+        return &c->header;
     }
 
-    flick_hamt_branch_t *br = (flick_hamt_branch_t *)node;
+    flick_hamt_node_t *nd = (flick_hamt_node_t *)node;
     uint32_t bit = 1u << ((hash >> shift) & 31u);
-    uint32_t idx = popcnt32(br->bitmap & (bit - 1u));
-    if ((br->bitmap & bit) == 0u) {
-        flick_hamt_leaf_t *fresh = alloc_single_leaf(hash, key, val, token);
-        if (fresh == NULL) { return NULL; }
-        *added_out = true;
-        if (branch_writable(br, token) && br->count < br->cap) {
-            for (uint32_t j = br->count; j > idx; --j) { br->children[j] = br->children[j - 1u]; }
-            br->children[idx] = &fresh->header; br->bitmap |= bit; br->count += 1u;
-            flick_coll_stat_in_place(); *inplace_out = true;
-            return node;
-        }
-        if (token != 0u) { flick_coll_stat_copied(); }
-        flick_hamt_branch_t *copy = alloc_branch(
-            br->bitmap | bit, branch_cap_for(br->count + 1u, token), token
-        );
-        if (copy == NULL) { flick_rc_release(&fresh->header); return NULL; }
-        for (uint32_t j = 0u; j < idx; ++j) { copy->children[j] = flick_rc_retain(br->children[j]); }
-        copy->children[idx] = &fresh->header;
-        for (uint32_t j = idx; j < br->count; ++j) {
-            copy->children[j + 1u] = flick_rc_retain(br->children[j]);
-        }
-        copy->count = br->count + 1u;
-        return &copy->header;
-    }
+    bool wr = node_wr(nd, tok);
 
-    bool child_in = false;
-    flick_header_t *next_child = hamt_insert_node(
-        br->children[idx], shift + 5u, hash, key, val, eq, keep_existing, token,
-        added_out, &child_in
-    );
-    if (next_child == NULL) { return NULL; }
-    if (child_in) { *inplace_out = true; return node; }
-    return branch_replace_child(br, idx, next_child, token, inplace_out);
-}
-
-static flick_header_t *hamt_remove_node(
-    flick_header_t *node, uint32_t shift, uint32_t hash, flick_val_t key,
-    flick_eq_fn eq, uint64_t token, bool *removed_out, bool *inplace_out
-) {
-    *removed_out = false; *inplace_out = false;
-    if (node == NULL) { return NULL; }
-    if (node->tag == FLICK_TAG_HAMT_LEAF) {
-        flick_hamt_leaf_t *leaf = (flick_hamt_leaf_t *)node;
-        if (leaf->hash != hash) { return node; }
-        for (uint32_t i = 0u; i < leaf->count; ++i) {
-            if (!eq(leaf->entries[i].key, key)) { continue; }
-            *removed_out = true;
-            if (leaf->count == 1u) { return NULL; }
-            if (leaf_writable(leaf, token)) {
-                flick_val_t ok = leaf->entries[i].key, ov = leaf->entries[i].val;
-                for (uint32_t j = i; j + 1u < leaf->count; ++j) {
-                    leaf->entries[j] = leaf->entries[j + 1u];
-                }
-                leaf->count -= 1u;
-                flick_val_release(ok); flick_val_release(ov);
-                flick_coll_stat_in_place(); *inplace_out = true;
+    if ((nd->data_map & bit) != 0u) {
+        uint32_t didx = popcnt32(nd->data_map & (bit - 1u));
+        flick_hamt_kv_t *ents = node_entries(nd);
+        if (ents[didx].hash == hash && kv_eq_raw(&ents[didx], kk, kb, ef)) {
+            if (keep_ex) { *inplace = true; return node; }
+            if (wr) {
+                flick_hamt_kv_t old = ents[didx];
+                ents[didx] = kv_make_raw(hash, kk, kb, vk, vb);
+                kv_release(&old); flick_coll_stat_in_place(); *inplace = true;
                 return node;
             }
-            if (token != 0u) { flick_coll_stat_copied(); }
-            flick_hamt_leaf_t *copy = alloc_leaf(hash, leaf->count - 1u, token);
-            if (copy == NULL) { return node; }
-            uint32_t w = 0u;
-            for (uint32_t j = 0u; j < leaf->count; ++j) {
-                if (j == i) { continue; }
-                copy->entries[w].key = flick_val_retain(leaf->entries[j].key);
-                copy->entries[w++].val = flick_val_retain(leaf->entries[j].val);
+            if (tok != 0u) { flick_coll_stat_copied(); }
+            flick_hamt_node_t *c = flick_hamt_alloc_node(
+                nd->data_map, nd->node_map, cap_for(nd->data_count, tok), cap_for(nd->node_count, tok), tok
+            );
+            if (c == NULL) { return NULL; }
+            flick_hamt_kv_t *de = node_entries(c);
+            for (uint32_t i = 0u; i < nd->data_count; ++i) {
+                de[i] = (i == didx) ? kv_make_raw(hash, kk, kb, vk, vb) : kv_clone(&ents[i]);
             }
-            copy->count = w;
-            return &copy->header;
+            c->data_count = nd->data_count;
+            copy_children_skip(node_children(c), node_children(nd), nd->node_count, UINT32_MAX);
+            c->node_count = nd->node_count;
+            return &c->header;
         }
+        flick_header_t *sub = split_two_kvs(shift + 5u, &ents[didx], hash, kk, kb, vk, vb, tok);
+        if (sub == NULL) { return NULL; }
+        *added = true;
+        uint32_t nidx = popcnt32(nd->node_map & (bit - 1u));
+        if (wr && nd->node_count < nd->node_cap) {
+            kv_release(&ents[didx]);
+            for (uint32_t j = didx; j + 1u < nd->data_count; ++j) { ents[j] = ents[j + 1u]; }
+            nd->data_count -= 1u; nd->data_map &= ~bit;
+            flick_header_t **ch = node_children(nd);
+            for (uint32_t j = nd->node_count; j > nidx; --j) { ch[j] = ch[j - 1u]; }
+            ch[nidx] = sub; nd->node_count += 1u; nd->node_map |= bit;
+            flick_coll_stat_in_place(); *inplace = true;
+            return node;
+        }
+        if (wr) { flick_coll_stat_in_place(); } else if (tok != 0u) { flick_coll_stat_copied(); }
+        flick_hamt_node_t *c = flick_hamt_alloc_node(
+            nd->data_map & ~bit, nd->node_map | bit,
+            cap_for(nd->data_count - 1u, tok), cap_for(nd->node_count + 1u, tok), tok
+        );
+        if (c == NULL) { flick_rc_release(sub); return NULL; }
+        copy_entries_skip(node_entries(c), ents, nd->data_count, didx);
+        c->data_count = (uint16_t)(nd->data_count - 1u);
+        flick_header_t **sc = node_children(nd), **dc = node_children(c);
+        for (uint32_t i = 0u; i < nidx; ++i) { dc[i] = flick_rc_retain(sc[i]); }
+        dc[nidx] = sub;
+        for (uint32_t i = nidx; i < nd->node_count; ++i) { dc[i + 1u] = flick_rc_retain(sc[i]); }
+        c->node_count = (uint16_t)(nd->node_count + 1u);
+        return &c->header;
+    }
+
+    if ((nd->node_map & bit) != 0u) {
+        uint32_t nidx = popcnt32(nd->node_map & (bit - 1u));
+        bool child_in = false;
+        flick_header_t *next_child = hamt_insert_node(
+            node_children(nd)[nidx], shift + 5u, hash, kk, kb, vk, vb, ef, keep_ex, tok, added, &child_in
+        );
+        if (next_child == NULL) { return NULL; }
+        if (child_in) { *inplace = true; return node; }
+        return flick_hamt_node_replace_child(nd, nidx, next_child, tok, inplace);
+    }
+
+    *added = true;
+    uint32_t didx = popcnt32(nd->data_map & (bit - 1u));
+    flick_hamt_kv_t *ents = node_entries(nd);
+    if (wr && nd->data_count < nd->data_cap) {
+        for (uint32_t j = nd->data_count; j > didx; --j) { ents[j] = ents[j - 1u]; }
+        ents[didx] = kv_make_raw(hash, kk, kb, vk, vb);
+        nd->data_count += 1u; nd->data_map |= bit;
+        flick_coll_stat_in_place(); *inplace = true;
         return node;
     }
-
-    flick_hamt_branch_t *br = (flick_hamt_branch_t *)node;
-    uint32_t bit = 1u << ((hash >> shift) & 31u);
-    if ((br->bitmap & bit) == 0u) { return node; }
-    uint32_t idx = popcnt32(br->bitmap & (bit - 1u));
-    bool child_in = false;
-    flick_header_t *next_child = hamt_remove_node(
-        br->children[idx], shift + 5u, hash, key, eq, token, removed_out, &child_in
+    if (wr) { flick_coll_stat_in_place(); } else if (tok != 0u) { flick_coll_stat_copied(); }
+    flick_hamt_node_t *c = flick_hamt_alloc_node(
+        nd->data_map | bit, nd->node_map, cap_for(nd->data_count + 1u, tok), cap_for(nd->node_count, tok), tok
     );
-    if (!*removed_out || child_in) { *inplace_out = child_in; return node; }
-    if (next_child == NULL) {
-        if (br->count == 1u) { return NULL; }
-        if (br->count == 2u && br->children[1u - idx]->tag == FLICK_TAG_HAMT_LEAF) {
-            return flick_rc_retain(br->children[1u - idx]);
-        }
-        if (branch_writable(br, token)) {
-            flick_header_t *old = br->children[idx];
-            for (uint32_t j = idx; j + 1u < br->count; ++j) {
-                br->children[j] = br->children[j + 1u];
-            }
-            br->count -= 1u; br->bitmap &= ~bit;
-            flick_rc_release(old); flick_coll_stat_in_place(); *inplace_out = true;
-            return node;
-        }
-        if (token != 0u) { flick_coll_stat_copied(); }
-        flick_hamt_branch_t *copy = alloc_branch(
-            br->bitmap & ~bit, branch_cap_for(br->count - 1u, token), token
-        );
-        if (copy == NULL) { return node; }
-        uint32_t w = 0u;
-        for (uint32_t j = 0u; j < br->count; ++j) {
-            if (j != idx) { copy->children[w++] = flick_rc_retain(br->children[j]); }
-        }
-        copy->count = w;
-        return &copy->header;
-    }
-    if (br->count == 1u && next_child->tag == FLICK_TAG_HAMT_LEAF) { return next_child; }
-    return branch_replace_child(br, idx, next_child, token, inplace_out);
+    if (c == NULL) { return NULL; }
+    flick_hamt_kv_t *de = node_entries(c);
+    for (uint32_t i = 0u; i < didx; ++i) { de[i] = kv_clone(&ents[i]); }
+    de[didx] = kv_make_raw(hash, kk, kb, vk, vb);
+    for (uint32_t i = didx; i < nd->data_count; ++i) { de[i + 1u] = kv_clone(&ents[i]); }
+    c->data_count = (uint16_t)(nd->data_count + 1u);
+    copy_children_skip(node_children(c), node_children(nd), nd->node_count, UINT32_MAX);
+    c->node_count = nd->node_count;
+    return &c->header;
 }
 
-static bool hamt_lookup_root(
-    const flick_header_t *root, flick_val_t key,
-    flick_hash_fn hash_fn, flick_eq_fn eq_fn, flick_val_t *out_val
-) {
-    flick_hash_fn hf = hash_fn != NULL ? hash_fn : flick_val_hash_default;
-    flick_eq_fn ef = eq_fn != NULL ? eq_fn : flick_val_eq_default;
-    uint32_t hash = hf(key), shift = 0u;
-    const flick_header_t *cur = root;
-    while (cur != NULL) {
-        if (cur->tag == FLICK_TAG_HAMT_LEAF) {
-            const flick_hamt_leaf_t *leaf = (const flick_hamt_leaf_t *)cur;
-            if (leaf->hash != hash) { return false; }
-            for (uint32_t i = 0u; i < leaf->count; ++i) {
-                if (ef(leaf->entries[i].key, key)) {
-                    if (out_val != NULL) { *out_val = flick_val_retain(leaf->entries[i].val); }
-                    return true;
-                }
-            }
-            return false;
-        }
-        const flick_hamt_branch_t *br = (const flick_hamt_branch_t *)cur;
-        uint32_t bit = 1u << ((hash >> shift) & 31u);
-        if ((br->bitmap & bit) == 0u) { return false; }
-        cur = br->children[popcnt32(br->bitmap & (bit - 1u))];
-        shift += 5u;
-    }
-    return false;
-}
-
-flick_hamt_t *flick_hamt_empty(bool is_set) { return alloc_hamt(NULL, 0u, is_set ? 1u : 0u); }
+flick_hamt_t *flick_hamt_empty(bool is_set) { return flick_hamt_alloc_root(NULL, 0u, is_set ? 1u : 0u); }
 uint32_t flick_hamt_size(const flick_hamt_t *map) { return map != NULL ? map->size : 0u; }
+flick_hamt_t *flick_hamt_empty_raw(int32_t is_set) { return flick_hamt_alloc_root(NULL, 0u, is_set != 0 ? 1u : 0u); }
+int32_t flick_hamt_size_raw(const flick_hamt_t *map) { return map != NULL ? (int32_t)map->size : 0; }
 
-bool flick_hamt_get(
-    const flick_hamt_t *map, flick_val_t key, flick_hash_fn hash, flick_eq_fn eq, flick_val_t *out
-) { return map != NULL && hamt_lookup_root(map->root, key, hash, eq, out); }
-
-bool flick_hamt_has(const flick_hamt_t *map, flick_val_t key, flick_hash_fn hash, flick_eq_fn eq) {
-    return map != NULL && hamt_lookup_root(map->root, key, hash, eq, NULL);
-}
-
-flick_hamt_t *flick_hamt_insert(
-    const flick_hamt_t *m, flick_val_t k, flick_val_t v, flick_hash_fn hf, flick_eq_fn ef
-) {
+flick_hamt_t *flick_hamt_insert_raw(const flick_hamt_t *m, uint32_t kk, uint64_t kb, uint32_t vk, uint64_t vb) {
     if (m == NULL) { return NULL; }
     bool added = false, inplace = false;
     flick_header_t *next = hamt_insert_node(
-        m->root, 0u, (hf ? hf : flick_val_hash_default)(k), k, v,
-        ef ? ef : flick_val_eq_default, m->is_set != 0u, 0u, &added, &inplace
+        m->root, 0u, hamt_hash_raw(kk, kb, NULL), kk, kb, vk, vb, NULL, m->is_set != 0u, 0u, &added, &inplace
     );
     if (inplace) { return (flick_hamt_t *)flick_rc_retain((flick_header_t *)(uintptr_t)m); }
-    return alloc_hamt(next, m->size + (added ? 1u : 0u), m->is_set);
+    return flick_hamt_alloc_root(next, m->size + (added ? 1u : 0u), m->is_set);
 }
 
-flick_hamt_t *flick_hamt_remove(
-    const flick_hamt_t *m, flick_val_t k, flick_hash_fn hf, flick_eq_fn ef
-) {
+flick_hamt_t *flick_hamt_insert(const flick_hamt_t *m, flick_val_t k, flick_val_t v, flick_hash_fn hf, flick_eq_fn ef) {
     if (m == NULL) { return NULL; }
-    bool removed = false, inplace = false;
-    flick_header_t *next = hamt_remove_node(
-        m->root, 0u, (hf ? hf : flick_val_hash_default)(k), k,
-        ef ? ef : flick_val_eq_default, 0u, &removed, &inplace
+    uint32_t kk = (uint32_t)k.kind, vk = (uint32_t)v.kind;
+    uint64_t kb = flick_val_to_raw_bits(k), vb = flick_val_to_raw_bits(v);
+    bool added = false, inplace = false;
+    flick_header_t *next = hamt_insert_node(
+        m->root, 0u, hamt_hash_raw(kk, kb, hf), kk, kb, vk, vb, ef, m->is_set != 0u, 0u, &added, &inplace
     );
-    if (!removed) { return (flick_hamt_t *)flick_rc_retain((flick_header_t *)(uintptr_t)m); }
-    return alloc_hamt(next, m->size - 1u, m->is_set);
+    if (inplace) { return (flick_hamt_t *)flick_rc_retain((flick_header_t *)(uintptr_t)m); }
+    return flick_hamt_alloc_root(next, m->size + (added ? 1u : 0u), m->is_set);
 }
 
 flick_hamt_transient_t *flick_hamt_begin_transient(const flick_hamt_t *m) {
@@ -412,43 +319,30 @@ flick_hamt_transient_t *flick_hamt_begin_transient(const flick_hamt_t *m) {
     return h;
 }
 
-bool flick_hamt_insert_transient(
-    flick_hamt_transient_t *h, flick_val_t k, flick_val_t v, flick_hash_fn hf, flick_eq_fn ef
-) {
-    if (h == NULL || h->frozen != 0u || h->token == 0u) { return false; }
+int32_t flick_hamt_insert_transient_raw(flick_hamt_transient_t *h, uint32_t kk, uint64_t kb, uint32_t vk, uint64_t vb) {
+    if (h == NULL || h->frozen != 0u || h->token == 0u) { return 0; }
     bool added = false, inplace = false;
     flick_header_t *next = hamt_insert_node(
-        h->root, 0u, (hf ? hf : flick_val_hash_default)(k), k, v,
-        ef ? ef : flick_val_eq_default, h->is_set != 0u, h->token, &added, &inplace
+        h->root, 0u, hamt_hash_raw(kk, kb, NULL), kk, kb, vk, vb, NULL, h->is_set != 0u, h->token, &added, &inplace
+    );
+    if (next == NULL && !inplace) { return 0; }
+    if (!inplace) { flick_header_t *old = h->root; h->root = next; flick_rc_release(old); }
+    if (added) { h->size += 1u; }
+    return 1;
+}
+
+bool flick_hamt_insert_transient(flick_hamt_transient_t *h, flick_val_t k, flick_val_t v, flick_hash_fn hf, flick_eq_fn ef) {
+    if (h == NULL || h->frozen != 0u || h->token == 0u) { return false; }
+    uint32_t kk = (uint32_t)k.kind, vk = (uint32_t)v.kind;
+    uint64_t kb = flick_val_to_raw_bits(k), vb = flick_val_to_raw_bits(v);
+    bool added = false, inplace = false;
+    flick_header_t *next = hamt_insert_node(
+        h->root, 0u, hamt_hash_raw(kk, kb, hf), kk, kb, vk, vb, ef, h->is_set != 0u, h->token, &added, &inplace
     );
     if (next == NULL && !inplace) { return false; }
     if (!inplace) { flick_header_t *old = h->root; h->root = next; flick_rc_release(old); }
     if (added) { h->size += 1u; }
     return true;
-}
-
-bool flick_hamt_remove_transient(
-    flick_hamt_transient_t *h, flick_val_t k, flick_hash_fn hf, flick_eq_fn ef
-) {
-    if (h == NULL || h->frozen != 0u || h->token == 0u) { return false; }
-    bool removed = false, inplace = false;
-    flick_header_t *next = hamt_remove_node(
-        h->root, 0u, (hf ? hf : flick_val_hash_default)(k), k,
-        ef ? ef : flick_val_eq_default, h->token, &removed, &inplace
-    );
-    if (removed) {
-        if (!inplace) { flick_header_t *old = h->root; h->root = next; flick_rc_release(old); }
-        h->size -= 1u;
-    }
-    return true;
-}
-
-bool flick_hamt_get_transient(
-    const flick_hamt_transient_t *h, flick_val_t key,
-    flick_hash_fn hash, flick_eq_fn eq, flick_val_t *out_val
-) {
-    if (h == NULL || h->frozen != 0u || h->token == 0u) { return false; }
-    return hamt_lookup_root(h->root, key, hash, eq, out_val);
 }
 
 uint32_t flick_hamt_transient_size(const flick_hamt_transient_t *h) {
@@ -457,10 +351,9 @@ uint32_t flick_hamt_transient_size(const flick_hamt_transient_t *h) {
 
 flick_hamt_t *flick_hamt_freeze(flick_hamt_transient_t *h) {
     if (h == NULL || h->frozen != 0u || h->token == 0u) { return NULL; }
-    flick_header_t *root = h->root;
-    uint32_t sz = h->size, is_set = h->is_set;
+    flick_header_t *root = h->root; uint32_t sz = h->size, is_set = h->is_set;
     h->root = NULL; h->size = 0u; h->token = 0u; h->frozen = 1u;
-    return alloc_hamt(root, sz, is_set);
+    return flick_hamt_alloc_root(root, sz, is_set);
 }
 
 void flick_hamt_abort(flick_hamt_transient_t *h) {

@@ -68,10 +68,37 @@ pub(super) struct SeqUnfoldMatch {
     pub(super) orig: Expr,
 }
 
+/// Matched `List.initialize n f` producer (`0..n` mapped through `f`).
+pub(super) struct ListInitMatch {
+    pub(super) count: Expr,
+    pub(super) func: Expr,
+    pub(super) orig: Expr,
+}
+
 /// Matched `Seq.singleton elem` producer.
 pub(super) struct SeqSingleMatch {
     pub(super) elem: Expr,
     pub(super) orig: Expr,
+}
+
+/// Recognizes `List.Core.initialize n f` or `List.initialize n f` when built-in.
+pub(super) fn match_list_initialize(e: &Expr, lang: &Known<'_>) -> Option<ListInitMatch> {
+    let (head, args) = e.pure_spine();
+    let ExprKind::Global { module, name, .. } = &head.kind else {
+        return None;
+    };
+    if matches!(module.as_str(), "List" | "List.Core")
+        && lang.builtin(module)
+        && name == "initialize"
+        && args.len() == 2
+    {
+        return Some(ListInitMatch {
+            count: args[0].clone(),
+            func: args[1].clone(),
+            orig: e.clone(),
+        });
+    }
+    None
 }
 
 /// Recognizes `Bytes.to_list bs` (strict `List Int` producer) when `Bytes` is
@@ -553,7 +580,8 @@ pub(super) fn wrap_ext_step_expr(inner: Expr, step: Step, lang: &Known<'_>) -> E
 /// Whether `e` is a fusable `Bytes`, `OwnedArray`, or `Seq` prefix for `let`
 /// absorption in `lets.rs`.
 pub(super) fn is_fusable_ext_prefix(e: &Expr, lang: &Known<'_>) -> bool {
-    match_bytes_to_list(e, lang).is_some()
+    match_list_initialize(e, lang).is_some()
+        || match_bytes_to_list(e, lang).is_some()
         || match_bytes_to_seq(e, lang).is_some()
         || match_owned_array_producer(e, lang).is_some()
         || match_seq_step(e, lang).is_some()

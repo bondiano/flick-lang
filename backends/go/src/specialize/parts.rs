@@ -25,9 +25,8 @@ pub(super) fn binder_reps_to_types(reps: &[(String, ValueRep)]) -> Vec<(String, 
 }
 
 /// Unwraps synthetic `($box_arg_0, ...) -> Box(f(Unbox($box_arg_0), ...))`
-/// wrappers emitted by `#743`'s `adapt_for_boxed_cell` when `f` is already a
-/// Go function value (`Lambda` or top-level `CallDirect` / `CallFallback`),
-/// because Go closures and `global_value` already use erased `flickrt.Value` ABI.
+/// wrappers. Go handles the calling convention of the original expression,
+/// including typed locals and constructors used to inspect a schema tag.
 pub(super) fn unwrap_eta_box_lambda(expr: &SpecExpr) -> Option<&SpecExpr> {
     let SpecExprKind::Lambda { params, body } = &expr.kind else {
         return None;
@@ -35,19 +34,17 @@ pub(super) fn unwrap_eta_box_lambda(expr: &SpecExpr) -> Option<&SpecExpr> {
     if params.is_empty() {
         return None;
     }
-    let param_names: Vec<&str> = params
-        .iter()
-        .map(|p| match &p.pat {
-            SpecPat::Bind(n) if n.starts_with("$box_arg_") => Some(n.as_str()),
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>()?;
-
     let mut cur: &SpecExpr = body;
     if let SpecExprKind::Box { expr: inner, .. } = &cur.kind {
         cur = inner;
     }
-    for &expected in param_names.iter().rev() {
+    for param in params.iter().rev() {
+        let SpecPat::Bind(expected) = &param.pat else {
+            return None;
+        };
+        if !expected.starts_with("$box_arg_") {
+            return None;
+        }
         let SpecExprKind::App {
             func,
             arg,
@@ -69,13 +66,7 @@ pub(super) fn unwrap_eta_box_lambda(expr: &SpecExpr) -> Option<&SpecExpr> {
         }
         cur = func;
     }
-    matches!(
-        cur.kind,
-        SpecExprKind::Lambda { .. }
-            | SpecExprKind::CallDirect { .. }
-            | SpecExprKind::CallFallback { .. }
-    )
-    .then_some(cur)
+    Some(cur)
 }
 
 pub(super) fn spec_dict_to_ir(dict: &SpecDict, sym_map: &SymbolMap<'_>) -> Dict {

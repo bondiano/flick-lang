@@ -32,6 +32,9 @@ impl FnLower<'_> {
             return Ok(None);
         }
         match fname {
+            "listInitialize" if args.len() == 2 => {
+                self.try_lower_direct_list_initialize(args[0], args[1], whole, live_after)
+            }
             "bytesLength" if args.len() == 1 => {
                 self.rt.require_bytes(self.mw);
                 let (bs, rel) = self.borrow_expr(args[0], live_after)?;
@@ -119,28 +122,33 @@ impl FnLower<'_> {
         evaled: &[LlvmVal],
         raw_args: &[&SpecExpr],
         whole: &SpecExpr,
-    ) -> Option<LlvmVal> {
+    ) -> Result<Option<LlvmVal>, CodegenError> {
         let ret_ty = whole.ty.as_ref();
         if let Some(val) = self.try_lower_transient_foreign(module, name, evaled, raw_args, ret_ty)
         {
-            return Some(val);
+            return Ok(Some(val));
         }
-        let (fmod, fname) = self.lookup_foreign_binding(module, name)?;
+        let Some((fmod, fname)) = self.lookup_foreign_binding(module, name) else {
+            return Ok(None);
+        };
 
+        if let Some(val) = self.try_lower_par_foreign(&fmod, &fname, evaled, raw_args, whole)? {
+            return Ok(Some(val));
+        }
         if let Some(val) =
             self.try_lower_persistent_collections_foreign(&fmod, &fname, evaled, raw_args, ret_ty)
         {
-            return Some(val);
+            return Ok(Some(val));
         }
         if let Some(val) = self.try_lower_string_or_bytes_foreign(&fmod, &fname, evaled, whole) {
-            return Some(val);
+            return Ok(Some(val));
         }
         if let Some(val) =
             self.try_lower_owned_array_foreign(&fmod, &fname, evaled, raw_args, ret_ty)
         {
-            return Some(val);
+            return Ok(Some(val));
         }
-        self.try_lower_list_and_scalar_foreign(&fmod, &fname, evaled, raw_args, ret_ty)
+        Ok(self.try_lower_list_and_scalar_foreign(&fmod, &fname, evaled, raw_args, ret_ty))
     }
 
     #[expect(
@@ -155,6 +163,15 @@ impl FnLower<'_> {
         raw_args: &[&SpecExpr],
         ret_ty: Option<&TypeRef>,
     ) -> Option<LlvmVal> {
+        if fmod == "flick:rt"
+            && let Some(val) = self.try_lower_prim_instance_kernel(
+                fname,
+                evaled,
+                raw_args.first().and_then(|a| a.ty.as_ref()),
+            )
+        {
+            return Some(val);
+        }
         if fmod != "flick:rt" {
             return None;
         }

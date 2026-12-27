@@ -4,13 +4,14 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SpecPat, ValueRep};
-use flick_ir::Span;
+use flick_ir::{Span, TypeRef};
 
 use super::CodegenError;
-use super::expr::FnLower;
+use super::cps::lower_cps_expr;
+use super::expr::{FnLower, TailContext};
 use super::numeric::LlvmVal;
 use super::ownership::collect_used_locals;
-use super::types::LlvmType;
+use super::types::{LlvmType, split_fun_type};
 
 /// Capture entry `(name, value_type, is_mutable_var_ptr)`.
 pub(super) type HandlerCap = (String, LlvmType, bool);
@@ -19,6 +20,7 @@ pub(super) fn apply_return_clause(
     sub: &mut FnLower<'_>,
     ret_clause: &SpecExpr,
     body_val: LlvmVal,
+    body_ty: Option<&TypeRef>,
     ret_ty: LlvmType,
     span: Span,
 ) -> Result<LlvmVal, CodegenError> {
@@ -26,6 +28,11 @@ pub(super) fn apply_return_clause(
     let SpecExprKind::Lambda { params, body } = &lambda_expr.kind else {
         return Err(CodegenError::at(span, "return clause must be a lambda"));
     };
+    let param_ty_owned = lambda_expr
+        .ty
+        .as_ref()
+        .and_then(|t| split_fun_type(t, 1).0.into_iter().next())
+        .or_else(|| body_ty.cloned());
     let (param_pat, ret_body, _) = match params.first() {
         Some(p) => collapse_single_match(&p.pat, body),
         None => (SpecPat::Wild, body.as_ref(), None),
@@ -33,7 +40,7 @@ pub(super) fn apply_return_clause(
     let ret_body = strip_outer_box(ret_body);
     let mut used = BTreeSet::new();
     collect_used_locals(ret_body, &sub.direct_closures, &mut used);
-    sub.bind_irrefutable_pat(&param_pat, body_val, None, &used, span)?;
+    sub.bind_irrefutable_pat(&param_pat, body_val, param_ty_owned.as_ref(), &used, span)?;
     let out = sub.lower_expr_live(ret_body, &BTreeSet::new())?;
     Ok(sub.coerce(out, ret_ty))
 }
@@ -65,7 +72,15 @@ pub(super) fn collapse_single_match<'a>(
         && matches!(&strip_coercions_expr(scrut).kind, SpecExprKind::Local(n) if n == outer_name)
         && arms.len() == 1
         && arms[0].guard.is_none()
-        && matches!(&arms[0].pat, SpecPat::Bind(_) | SpecPat::Wild)
+        && matches!(
+            &arms[0].pat,
+            SpecPat::Bind(_)
+                | SpecPat::Wild
+                | SpecPat::Tuple(_)
+                | SpecPat::Record { .. }
+                | SpecPat::Con { .. }
+                | SpecPat::As(_, _)
+        )
     {
         let rep = arms[0].binder_reps.first().map(|(_, r)| r);
         return (arms[0].pat.clone(), &arms[0].body, rep);
@@ -128,4 +143,39 @@ pub(super) fn format_cap_params(caps: &[HandlerCap], prefix: &str) -> String {
         let _ = write!(hdr, "{pty} %{prefix}.{idx}, ");
     }
     hdr
+}
+
+pub(super) fn emit_handler_body_fn(
+    lower: &mut FnLower<'_>,
+    body_fn: &str,
+    body_caps: &[HandlerCap],
+    body: &SpecExpr,
+    body_ty: LlvmType,
+) -> Result<(), CodegenError> {
+    let mut sub = FnLower::new(
+        lower.program,
+        lower.specialized,
+        lower.sigs,
+        lower.tail_plan,
+        lower.registry,
+        lower.cps_plan,
+        lower.catalog,
+        lower.mw,
+        lower.rt,
+        TailContext::None,
+    );
+    sub.inline_handlers = lower.inline_handlers.clone();
+    sub.fw.start_block("entry");
+    for (idx, cap) in body_caps.iter().enumerate() {
+        bind_capture_in_sub(&mut sub, cap, &format!("%bc.{idx}"));
+    }
+    lower_cps_expr(&mut sub, body, "%cps.out", body_ty)?;
+
+    let mut hdr = format_cap_params(body_caps, "bc");
+    hdr.push_str("ptr %cps.out");
+    sub.mw.push_function(&format!(
+        "define internal i32 @{body_fn}({hdr}) {{\n{}}}",
+        sub.fw.buf
+    ));
+    Ok(())
 }
