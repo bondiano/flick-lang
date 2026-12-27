@@ -133,10 +133,17 @@ impl DirectoryHost {
     }
 
     /// The file `name` of an existing store, to lock. A process that may not
-    /// write the store opens the one a writer made.
+    /// write the store opens the one a writer made. Windows locks no file that
+    /// is open only for appending.
     fn lock_file(&self, name: &str) -> io::Result<File> {
         let path = self.cas.join(name);
-        File::open(&path).or_else(|_| File::options().append(true).create(true).open(&path))
+        File::open(&path).or_else(|_| {
+            File::options()
+                .read(true)
+                .append(true)
+                .create(true)
+                .open(&path)
+        })
     }
 
     /// Waits for the right to move or replace bad bytes.
