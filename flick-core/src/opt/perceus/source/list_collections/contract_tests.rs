@@ -33,7 +33,10 @@ mod tests {
                 );
                 if matches!(
                     kind,
-                    Collection::Fold | Collection::FoldRight | Collection::FlatMap
+                    Collection::Map
+                        | Collection::Fold
+                        | Collection::FoldRight
+                        | Collection::FlatMap
                 ) {
                     assert!(intrinsic(foreign).is_some(), "intrinsic for {kind:?}");
                     assert!(expression(foreign, item.span).is_none());
@@ -236,49 +239,31 @@ mod sequencing_tests {
         }
     }
     #[test]
-    fn map_and_hash_evaluate_callback_once_before_recursive_step() {
-        let builder = Builder(Span::new(FileId::new(0), 0, 0));
-        for kind in [Collection::Map, Collection::Hash] {
-            let expression = builder.collection(kind);
-            let ExprKind::Lambda { body, .. } = &expression.kind else {
-                panic!("callback stage")
-            };
-            let ExprKind::Block(functions, _) = &body.kind else {
-                panic!("local recursion")
-            };
-            let Stmt::Fun { value, .. } = &functions[0] else {
-                panic!("loop")
-            };
-            let ExprKind::Lambda { body, .. } = &value.kind else {
-                panic!("loop parameters")
-            };
-            let ExprKind::Match(_, arms) = &body.kind else {
-                panic!("list traversal")
-            };
-            let ExprKind::Block(statements, result) = &arms[1].body.kind else {
-                panic!("sequenced evaluation")
-            };
-            let Stmt::Let {
-                value: callback, ..
-            } = &statements[0]
-            else {
-                panic!("callback result bound once")
-            };
-            assert_eq!(callee(callback), "$collection.callback");
-            match kind {
-                Collection::Map => {
-                    assert_eq!(statements.len(), 2);
-                    let Stmt::Let { value: recur, .. } = &statements[1] else {
-                        panic!("tail bound after callback")
-                    };
-                    assert_eq!(callee(recur), "$collection.loop");
-                }
-                Collection::Hash => {
-                    assert_eq!(statements.len(), 1);
-                    assert_eq!(callee(result), "$collection.loop");
-                }
-                _ => unreachable!(),
-            }
-        }
+    fn hash_evaluates_callback_once_before_recursive_step() {
+        let expression =
+            Builder(Span::new(FileId::new(0), 0, 0)).collection(Collection::Hash);
+        let ExprKind::Lambda { body, .. } = &expression.kind else {
+            panic!("callback stage")
+        };
+        let ExprKind::Block(functions, _) = &body.kind else {
+            panic!("local recursion")
+        };
+        let Stmt::Fun { value, .. } = &functions[0] else {
+            panic!("loop")
+        };
+        let ExprKind::Lambda { body, .. } = &value.kind else {
+            panic!("loop parameters")
+        };
+        let ExprKind::Match(_, arms) = &body.kind else {
+            panic!("list traversal")
+        };
+        let ExprKind::Block(statements, result) = &arms[1].body.kind else {
+            panic!("sequenced evaluation")
+        };
+        let [Stmt::Let { value: callback, .. }] = &statements[..] else {
+            panic!("callback result bound once")
+        };
+        assert_eq!(callee(callback), "$collection.callback");
+        assert_eq!(callee(result), "$collection.loop");
     }
 }
