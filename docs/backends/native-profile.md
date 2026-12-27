@@ -25,9 +25,29 @@ LLVM.
 | Export / foreign ABI | `ccc` (System V AMD64 C ABI) | Core Wasm exports (`--export=<name>`), zero imports for pure scalar leaves |
 | Host pipeline | `opt -passes=verify,default<O0\|O2>` → `llc` → `clang` (runtime + link) | `opt -passes=verify,default<O0\|O2>` → `llc` → `wasm-ld` |
 
-Other host platforms (`aarch64-linux-gnu`, `aarch64-apple-darwin`, Windows
-MSVC/GNU) remain separate profile extensions under `#494`; the component must
-never infer a target triple silently from the compiler host.
+Other host platforms (`aarch64-apple-darwin`, Windows MSVC/GNU) remain separate
+profile extensions under `#494`; the component must never infer a target triple
+silently from the compiler host.
+
+## Tested capability matrix per triple (`#494` / N5)
+
+> **Implementation language & proof-gap notice:** Until N4 (`#493`) closes,
+> `flick/native` (`backends/native/`) is implemented in **Rust**, not Flick.
+> `flick-model` and `formal/` remain the formal specification of Flick's
+> language and memory contracts; no formal proof covers the Rust compiler,
+> LLVM/LLD code generation, or the C99 runtime.
+
+| Triple / Environment | Status | Verified checks (`just conformance-native`) | Known limitations |
+| --- | --- | --- | --- |
+| `x86_64-unknown-linux-gnu` (`native/linux-x86_64`) | **Supported (execution-verified)** | Cross-engine oracles (`debug` + `release`), multi-module offline + cached determinism, C99 ABI / Perceus RC / M3 / UTF-16 / R1–R8 / C0–C6 / SafeUse / selective CPS / `#2531` boundary consumers (`-O0` & `-O2`), T2 profile & toolchain failure diagnostics | Requires pinned LLVM 23 (`opt`, `llc`, `clang`) in `[tools]` or `--allow-tool`; Rust generator until `#493` |
+| `wasm32-unknown-unknown` (`native/wasm32`) | **Supported (freestanding core Wasm execution-verified)** | Cross-engine oracles (`debug` + `release`), freestanding 0-import scalar/managed/CPS modules verified under Node V8 and Wasmtime, 32-bit ILP32 layout cross-check (`#2531`) | Core Wasm only until `#2537` adds WIT/WASI/plugin packaging; tail recursion uses loops/trampolines rather than `return_call` |
+| `aarch64-unknown-linux-gnu` (`native/linux-aarch64`) | **Cross-codegen verified only (not yet execution-verified)** | Verified LLVM IR (`e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32`), `opt -passes=verify,default<O2>`, `llc -relocation-model=pic -filetype=obj` producing ELF64 `EM_AARCH64` `module.o` | Native AArch64 execution skipped on `x86_64` hosts; requires an `aarch64-linux` runner executing semantic & C ABI consumers before advertising full support |
+
+Run the full N5 conformance harness inside `nix develop .#llvm`:
+
+```sh
+just conformance-native
+```
 
 ## LLVM undefined behavior and semantic audit
 

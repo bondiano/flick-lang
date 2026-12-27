@@ -141,6 +141,38 @@ fn lua_writes_its_version_to_stderr() {
     fs::remove_dir_all(root).expect("cleanup");
 }
 
+#[cfg(unix)]
+#[test]
+fn multicall_symlinks_preserve_argv0_while_pinning_canonical_binary() {
+    use std::os::unix::fs::symlink;
+
+    let root = env::temp_dir().join(format!("flick-multicall-{}", process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let bin = root.join("bin");
+    let shims = root.join("shims");
+    fs::create_dir_all(&bin).expect("bin dir");
+    fs::create_dir_all(&shims).expect("shims dir");
+
+    let driver = bin.join("multicall");
+    let body = b"#!/bin/sh\ncase \"$(basename \"$0\")\" in\n  wasm-ld) printf 'LLD 23.1.3\\n' ;;\n  *) printf 'generic driver\\n'; exit 1 ;;\nesac\n";
+    script(&driver, body, 0o755);
+    let link = shims.join("wasm-ld");
+    symlink(&driver, &link).expect("symlink");
+
+    let paths = env::join_paths([&shims]).expect("PATH");
+    let tool = Tool::on_path("wasm-ld", &paths, None).expect("multicall symlink works");
+    assert_eq!(tool.pin.version, "23.1.3");
+    assert_eq!(tool.pin.sha256, sha256(body));
+    assert_eq!(tool.path, fs::canonicalize(&driver).expect("canonical"));
+    let rechecked = tool.recheck().expect("recheck preserves argv0 and pin");
+    assert_eq!(rechecked.pin, tool.pin);
+
+    let out = tool.command().output().expect("command runs");
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "LLD 23.1.3\n");
+    fs::remove_dir_all(root).expect("cleanup");
+}
+
 #[test]
 fn a_step_sets_only_the_variables_of_its_tool() {
     let step = |id: &str, key: &str| ToolchainStep {

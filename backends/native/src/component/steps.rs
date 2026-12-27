@@ -108,6 +108,11 @@ pub fn build_result(
                 &mut launches,
             )?;
         }
+        TargetKind::LinuxAarch64 => {
+            // Cross-codegen profile (#494): emit verified AArch64 ELF64 PIC object (`module.o`)
+            // and embedded runtime sources without claiming host-executable launch on non-aarch64 hosts.
+            append_runtime_sources(emitted, &mut artifacts);
+        }
         TargetKind::Wasm32 => {
             append_wasm_link(
                 request,
@@ -128,6 +133,22 @@ pub fn build_result(
         runtime_dependencies: Vec::new(),
         diagnostics: Vec::new(),
     })
+}
+
+fn append_runtime_sources(emitted: &EmittedModule, artifacts: &mut Vec<Artifact>) {
+    for (idx, (rel_path, contents)) in emitted
+        .runtime_usage
+        .selected_files()
+        .into_iter()
+        .enumerate()
+    {
+        artifacts.push(Artifact {
+            id: format!("rt-{idx}"),
+            path: rel_path.into(),
+            kind: ArtifactKind::Source,
+            bytes: contents.as_bytes().to_vec(),
+        });
+    }
 }
 
 #[expect(
@@ -485,7 +506,10 @@ fn build_ir_and_obj_steps(
                 "-filetype=obj".into(),
                 policy.llc_opt.llc_flag().into(),
             ];
-            if emitted.profile.kind == TargetKind::LinuxX86_64 {
+            if matches!(
+                emitted.profile.kind,
+                TargetKind::LinuxX86_64 | TargetKind::LinuxAarch64
+            ) {
                 llc_args.push("-relocation-model=pic".into());
             }
             llc_args.extend([bc_path, "-o".into(), obj_path.clone()]);

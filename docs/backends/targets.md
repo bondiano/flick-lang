@@ -49,6 +49,7 @@ it does not prove that every host API has been migrated.
 | Browser-only APIs | `tests/check/fail/ui/browser.fl` pins browser/server UI boundaries; those checks are not general package-target preflight |
 | Source maps and positions | `flick-core/tests/features.rs`, `flick/tests/unicode_path.rs`, `flick/tests/cli/wasm_demo.rs`, `flick/tests/cli/lsp_editor/`; Go uses the `//line` path in `codegen/go/mod.rs` |
 | Component selection | `flick/tests/backends.rs` checks literal third-party build/run/test, profile/cache/offline behavior, version/digest/target rejection and guest diagnostics |
+| Native LLVM profiles (`#494`) | `just conformance-native` (`tools/backend-conformance/native.mjs`, `cross_engine.mjs`, `backends/native/runtime/tests/run.mjs`) verifies `native/linux-x86_64` and `native/wasm32` execution in `debug`/`release`/offline/cache modes, T2 diagnostics, and `native/linux-aarch64` ELF64 cross-codegen (native AArch64 execution remains skipped on `x86_64` hosts; see [native-profile.md](native-profile.md)) |
 
 This table names evidence; it is not a claim that every suite was rerun for a
 documentation change. Check outcomes belong in the PR that changes behavior.

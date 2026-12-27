@@ -268,8 +268,25 @@ fn adapter_by_id(id: &str) -> Option<&'static Adapter> {
 
 pub(crate) struct Tool {
     pub pin: Toolchain,
+    #[cfg(test)]
     path: PathBuf,
+    invocation: PathBuf,
     adapter: &'static Adapter,
+}
+
+fn invocation_path(path: &Path, canonical: &Path) -> PathBuf {
+    if path.file_name() == canonical.file_name() {
+        return canonical.to_path_buf();
+    }
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        env::current_dir().map_or_else(|_| path.to_path_buf(), |cwd| cwd.join(path))
+    }
+}
+
+fn spawn_command(invocation: &Path) -> Command {
+    Command::new(invocation)
 }
 
 impl Tool {
@@ -302,9 +319,15 @@ impl Tool {
         adapter: &'static Adapter,
         expected: Option<&Toolchain>,
     ) -> Result<Self, String> {
-        let path = fs::canonicalize(path).map_err(|e| e.to_string())?;
-        let key = format!("{} {}", adapter.id, path.display());
-        let stamp = fs::metadata(&path).ok().as_ref().and_then(stamps::of);
+        let canonical = fs::canonicalize(path).map_err(|e| e.to_string())?;
+        let invocation = invocation_path(path, &canonical);
+        let key = format!(
+            "{} {} {}",
+            adapter.id,
+            canonical.display(),
+            invocation.display()
+        );
+        let stamp = fs::metadata(&canonical).ok().as_ref().and_then(stamps::of);
         let kept = (stamp.as_deref())
             .and_then(|stamp| stamps::recall("tool", &key, stamp))
             .and_then(|kept| {
@@ -322,9 +345,15 @@ impl Tool {
                     adapter.id
                 ));
             }
-            return Ok(Self { pin, path, adapter });
+            return Ok(Self {
+                pin,
+                #[cfg(test)]
+                path: canonical,
+                invocation,
+                adapter,
+            });
         }
-        let tool = Self::at(&path, adapter, expected)?;
+        let tool = Self::at(path, adapter, expected)?;
         if let Some(stamp) = stamp {
             let value = format!("{}\n{}", tool.pin.sha256, tool.pin.version);
             stamps::remember("tool", &key, &stamp, &value);
@@ -344,10 +373,11 @@ impl Tool {
                 adapter.id
             )
         };
-        let path = fs::canonicalize(path).map_err(|e| e.to_string())?;
+        let canonical = fs::canonicalize(path).map_err(|e| e.to_string())?;
+        let invocation = invocation_path(path, &canonical);
         let mut hash = Sha256::new();
         io::copy(
-            &mut fs::File::open(&path).map_err(|e| e.to_string())?,
+            &mut fs::File::open(&canonical).map_err(|e| e.to_string())?,
             &mut hash,
         )
         .map_err(|e| e.to_string())?;
@@ -355,7 +385,7 @@ impl Tool {
         if expected.is_some_and(|pin| pin.id != adapter.id || pin.sha256 != digest) {
             return Err(differs());
         }
-        let mut query = Command::new(&path);
+        let mut query = spawn_command(&invocation);
         query.args(adapter.version);
         for &(name, value) in adapter.fixed {
             query.env(name, value);
@@ -376,7 +406,9 @@ impl Tool {
                 version,
                 sha256: digest,
             },
-            path,
+            #[cfg(test)]
+            path: canonical,
+            invocation,
             adapter,
         };
         if expected.is_some_and(|expected| expected != &tool.pin) {
@@ -387,7 +419,7 @@ impl Tool {
 
     /// The same tool, if its executable is unchanged since it was found.
     pub(crate) fn recheck(&self) -> Result<Self, String> {
-        Self::at(&self.path, self.adapter, Some(&self.pin))
+        Self::at(&self.invocation, self.adapter, Some(&self.pin))
     }
 
     #[cfg(test)]
@@ -397,7 +429,7 @@ impl Tool {
     }
 
     pub(crate) fn command(&self) -> Command {
-        Command::new(&self.path)
+        spawn_command(&self.invocation)
     }
 
     /// The tool as a build step runs it: in `dir`, with only the variables
