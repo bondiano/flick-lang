@@ -32,6 +32,9 @@ break programs.
 - Native code of the VM calls the right function in a loop whose body picks
   one of several, as in `let apply = if doubles then (* 2) else other`. It
   could call the first of them on every turn. 0.5.0 has this error too.
+- `deriving Schema`, `Url` or `Form` for a type that names a cyclic alias, as
+  `type alias Row = { size : Row }`, is reported as an error. It crashed the
+  compiler; 0.5.0 crashes too.
 - `flick prove` reports an import of a package that `flick.toml` does not
   declare (`FLICK-R021`). In a module with a contract it crashed.
 - Checking a function between type-level lists whose rest is a type variable,
