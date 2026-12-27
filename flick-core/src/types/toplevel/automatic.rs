@@ -10,6 +10,7 @@ use crate::resolve::specializations::fresh_name;
 use crate::syntax::attr::{SpecializeMode, no_alloc, optimize_mode};
 use crate::syntax::cst::Node;
 use crate::types::kinds::Kind;
+use crate::types::pure_impls::collapse_repeated_capture;
 use crate::types::ty::{ArrowStage, Effects};
 use crate::types::{Range, StaticContext, Typing};
 use flick_ir::OptimizeMode;
@@ -225,6 +226,9 @@ fn specialize_arrows(ty: &Type, rows: &Effects) -> Type {
     {
         *effects = None;
         *stage = ArrowStage::Pure;
+    }
+    if matches!(ty, Type::Captured { .. }) && ty.contains(&mut |t| same_rows(t, rows)) {
+        collapse_repeated_capture(&mut specialized);
     }
     specialized
 }

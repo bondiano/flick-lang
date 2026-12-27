@@ -119,13 +119,15 @@ impl Checker<'_> {
         mut constraints: Vec<Type>,
         rows: &[(String, Type)],
     ) -> Type {
-        // Provided none s is discharged without a dictionary (e.g. the
-        // pure filter of Stream.partition). Other constraints must agree.
+        // A callback with no services needs neither a provider nor
+        // evidence of detachment. Keep the stream's own obligations.
         constraints.retain(|c| {
-            !classes::args_of(c, Lang::Provided).is_some_and(|args| {
-                args.first()
-                    .is_some_and(|r| self.is_closed_empty_effect_row(&r.substitute(rows)))
-            })
+            !classes::args_of(c, Lang::Provided)
+                .or_else(|| classes::args_of(c, Lang::Detached))
+                .is_some_and(|args| {
+                    args.first()
+                        .is_some_and(|r| self.is_closed_empty_effect_row(&r.substitute(rows)))
+                })
         });
         constraints.push(body);
         let ty = Type::Tuple(constraints).substitute(rows);
@@ -135,46 +137,11 @@ impl Checker<'_> {
 
     fn normalize_specialized_rows(&self, ty: &Type) -> Type {
         let mut ty = ty.map_children(&mut |child| self.normalize_specialized_rows(child));
-        collapse_repeated_capture(&mut ty);
+        super::collapse_repeated_capture(&mut ty);
         match ty {
             Type::Union(..) => self.store.normalize(&ty).into_type(),
             _ => ty,
         }
-    }
-}
-
-/// In `(b -> a ->{r; e} b)^c` the runtime stage also carries `^c`.
-/// The corresponding pure callback carries it only on the outer arrow.
-/// Compare those spellings alike, retaining any independent inner bound.
-fn collapse_repeated_capture(ty: &mut Type) {
-    let Type::Captured {
-        ty,
-        captures,
-        value: false,
-        ..
-    } = ty
-    else {
-        return;
-    };
-    let mut arrow = ty.as_mut();
-    while let Type::Fun {
-        effects: None,
-        result,
-        ..
-    } = arrow
-    {
-        if let Type::Captured {
-            ty,
-            captures: nested,
-            value: false,
-            ..
-        } = result.as_ref()
-            && nested == captures
-            && ty.is_pure_arrow()
-        {
-            *result = ty.clone();
-        }
-        arrow = result;
     }
 }
 
@@ -286,12 +253,23 @@ mod tests {
 apply : (a -> b ->{r; e} a)^c -> a -> (b ->{r; e} a)^c
 let apply f a b = f a b
 
+automatic : (a -> b ->{r; e} a)^c -> a -> (b ->{r; e} a)^c
+let automatic f a b = f a b
+
 @specialize pure
 apply : (a -> b -> a)^c -> a -> (b -> a)^c
 let apply f a b = f a b
 ";
         let (_, interface) = check_text("App", source).expect("curried callback");
-        assert!(interface.pure_impls.iter().any(|(name, _)| name == "apply"));
+        let implementation = |owner: &str| {
+            let (_, variants) = interface
+                .pure_impls
+                .iter()
+                .find(|(name, _)| name == owner)
+                .expect("pure implementation");
+            &variants[0].1
+        };
+        assert_eq!(implementation("automatic"), implementation("apply"));
     }
 
     #[test]
