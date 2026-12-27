@@ -78,6 +78,10 @@ pub use eval::{
     OptimizeTelemetry, OptimizeTelemetryReport, count_expr_ir_shape, count_module_ir_shape,
     stop_reason_str,
 };
+pub use fuse_list::{
+    FusedLoopKind, FusionDecision, FusionOutcome, FusionReport, FusionSkipReason,
+    PipelineProducerKind,
+};
 #[cfg(feature = "native-project")]
 pub use legacy_bare::{strip_legacy_bare_generic, strip_legacy_bare_types};
 pub use transient::{TransientCaps, TransientPlan, TransientStats};
@@ -275,12 +279,17 @@ fn optimize_inner(
             resort::drop_repeated(body, ctx.lang);
             let rewrites = telemetry.as_mut().map(|(t, _)| (&*name, &mut t.bounds));
             bounds::fuse_guards(body, &mut fresh, ctx.lang, rewrites);
-            fuse_list::fuse_with(
+            let mut pre_report = telemetry.as_ref().map(|_| FusionReport::default());
+            fuse_list::fuse_with_report(
                 body,
                 &mut fresh,
                 ctx.lang,
                 fuse_list::FuseMode::DeferKnownLists,
+                pre_report.as_mut(),
             );
+            if let (Some(rep), Some((t, _))) = (pre_report, telemetry.as_mut()) {
+                t.fusion.merge_fused(rep);
+            }
         }
     }
     specialize::specialize_with_types(
@@ -468,7 +477,13 @@ fn run_round(
     run_eval_pass(module, ctx, instances, &cost_round, &arities, st);
     for item in &mut module.items {
         for body in bodies(item) {
-            if fuse_list::fuse(body, &mut st.fresh, ctx.lang) {
+            if fuse_list::fuse_with_report(
+                body,
+                &mut st.fresh,
+                ctx.lang,
+                fuse_list::FuseMode::All,
+                st.telemetry.as_mut().map(|(t, _)| &mut t.fusion),
+            ) {
                 fuse::fuse_for(body, &mut st.fresh, ctx.lang);
                 simplify_with(body, &arities, ctx.lang, st.preserve_types);
             }

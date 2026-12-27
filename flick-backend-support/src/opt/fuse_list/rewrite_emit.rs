@@ -49,6 +49,7 @@ fn emit_pipeline_ctx(steps: &[PreparedStep], elem: Expr, ctx: &mut EmitCtx<'_>) 
             out_elem_ty,
         } => emit_filter_map_step(func, some_con, out_elem_ty.as_ref(), rest, elem, ctx, span),
         PreparedStep::Take { rem_var } => emit_take_step(rem_var, rest, elem, ctx, span),
+        PreparedStep::TakeWhile { pred } => emit_take_while_step(pred, rest, elem, ctx, span),
         PreparedStep::FoldLeft {
             func,
             acc_var,
@@ -90,6 +91,17 @@ fn emit_pipeline_ctx(steps: &[PreparedStep], elem: Expr, ctx: &mut EmitCtx<'_>) 
                 ctx.tys.unit.clone(),
             )
         }
+        PreparedStep::Find {
+            pred,
+            acc_var,
+            some_con,
+            opt_ty,
+        } => emit_find_step(pred, acc_var, some_con, opt_ty.as_ref(), elem, ctx, span),
+        PreparedStep::First {
+            acc_var,
+            some_con,
+            opt_ty,
+        } => emit_first_step(acc_var, some_con, opt_ty.as_ref(), elem, ctx, span),
     }
 }
 
@@ -287,6 +299,119 @@ fn emit_take_step(
 ) -> Expr {
     let next = emit_pipeline_ctx(rest, elem, ctx);
     emit_take_prefix(rem_var, ctx.done_var, next, ctx.tys, span)
+}
+
+fn emit_take_while_step(
+    pred: &StepFn1,
+    rest: &[PreparedStep],
+    elem: Expr,
+    ctx: &mut EmitCtx<'_>,
+    span: Span,
+) -> Expr {
+    let d = ctx.done_var.expect("take_while sets done_var");
+    let (bind_stmt, elem_ref) = named(elem, ctx.fresh, span);
+    let test = pred.apply(elem_ref.clone());
+    let next = emit_pipeline_ctx(rest, elem_ref, ctx);
+    let stop = ctx.tys.assign_block(d, ctx.tys.bool_expr(true, span), span);
+    let cond = Expr::with_ty(
+        ExprKind::If(Box::new(test), Box::new(next), Box::new(stop)),
+        span,
+        ctx.tys.unit.clone(),
+    );
+    match bind_stmt {
+        Some(st) => Expr::with_ty(
+            ExprKind::Block(vec![st], Box::new(cond)),
+            span,
+            ctx.tys.unit.clone(),
+        ),
+        None => cond,
+    }
+}
+
+fn emit_find_step(
+    pred: &StepFn1,
+    acc_var: &str,
+    some_con: &Constructor,
+    opt_ty: Option<&TypeRef>,
+    elem: Expr,
+    ctx: &mut EmitCtx<'_>,
+    span: Span,
+) -> Expr {
+    let d = ctx.done_var.expect("find sets done_var");
+    let (bind_stmt, elem_ref) = named(elem, ctx.fresh, span);
+    let test = pred.apply(elem_ref.clone());
+    let some_val = wrap_some(some_con, elem_ref, opt_ty, span);
+    let hit = Expr::with_ty(
+        ExprKind::Block(
+            vec![
+                Stmt::Assign(acc_var.to_owned(), some_val),
+                Stmt::Assign(d.to_owned(), ctx.tys.bool_expr(true, span)),
+            ],
+            Box::new(ctx.tys.unit_expr(span)),
+        ),
+        span,
+        ctx.tys.unit.clone(),
+    );
+    let cond = Expr::with_ty(
+        ExprKind::If(
+            Box::new(test),
+            Box::new(hit),
+            Box::new(ctx.tys.unit_expr(span)),
+        ),
+        span,
+        ctx.tys.unit.clone(),
+    );
+    match bind_stmt {
+        Some(st) => Expr::with_ty(
+            ExprKind::Block(vec![st], Box::new(cond)),
+            span,
+            ctx.tys.unit.clone(),
+        ),
+        None => cond,
+    }
+}
+
+fn emit_first_step(
+    acc_var: &str,
+    some_con: &Constructor,
+    opt_ty: Option<&TypeRef>,
+    elem: Expr,
+    ctx: &mut EmitCtx<'_>,
+    span: Span,
+) -> Expr {
+    let d = ctx.done_var.expect("first sets done_var");
+    let some_val = wrap_some(some_con, elem, opt_ty, span);
+    Expr::with_ty(
+        ExprKind::Block(
+            vec![
+                Stmt::Assign(acc_var.to_owned(), some_val),
+                Stmt::Assign(d.to_owned(), ctx.tys.bool_expr(true, span)),
+            ],
+            Box::new(ctx.tys.unit_expr(span)),
+        ),
+        span,
+        ctx.tys.unit.clone(),
+    )
+}
+
+fn wrap_some(some_con: &Constructor, elem: Expr, opt_ty: Option<&TypeRef>, span: Span) -> Expr {
+    let fn_ty = elem.ty.as_ref().zip(opt_ty).map(|(et, ot)| {
+        TypeRef::new(IrType::Fun {
+            param: et.clone(),
+            stage: Stage::Pure,
+            result: ot.clone(),
+        })
+    });
+    Expr::with_ty(
+        ExprKind::App {
+            func: Box::new(Expr::with_ty(ExprKind::Con(some_con.clone()), span, fn_ty)),
+            arg: Box::new(elem),
+            stage: Stage::Pure,
+            arg_first: false,
+        },
+        span,
+        opt_ty.cloned(),
+    )
 }
 
 pub(super) fn emit_take_prefix(

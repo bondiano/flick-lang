@@ -398,7 +398,9 @@ fn emit_options(request: &BuildRequest, policy: &policy::BuildPolicy) -> codegen
     } else {
         codegen::DenseSimdMode::Enabled
     };
-    codegen::EmitOptions::new(emit_debug, range_opt).with_dense_simd(dense_simd)
+    codegen::EmitOptions::new(emit_debug, range_opt)
+        .with_dense_simd(dense_simd)
+        .with_fuse_pipelines(policy.flick_opt)
 }
 
 fn resolve_cgu_mode(request: &BuildRequest) -> Result<CguMode> {

@@ -42,6 +42,27 @@ enum OwnedArrayOp {
 }
 
 impl Lower<'_> {
+    /// Emits a zero-closure saturated `OwnedArray.Core.raw_slice_length`.
+    pub(super) fn emit_saturated_owned_slice_length(
+        &self,
+        slice: Local,
+        block: &mut Code,
+        span: Span,
+    ) -> Result<Local, LowerError> {
+        handle_len(slice, self.atomic_tuple_rep(), block, span)
+    }
+
+    /// Emits a zero-closure saturated `OwnedArray.Core.raw_slice_get`.
+    pub(super) fn emit_saturated_owned_slice_get(
+        &self,
+        slice: Local,
+        index: Local,
+        block: &mut Code,
+        span: Span,
+    ) -> Result<Local, LowerError> {
+        handle_load(slice, index, self.atomic_tuple_rep(), block, span)
+    }
+
     pub(super) fn std_owned_array_foreign(
         &mut self,
         value: &Foreign,

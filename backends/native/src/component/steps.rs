@@ -481,6 +481,7 @@ fn serialize_exports(
         "has_main_entry": emitted.has_main_entry,
         "build_policy": policy.to_json(),
         "cgu_plan": cgu_manifest_json(emitted.cgu_mode, &emitted.cgus),
+        "pipeline_fusion": emitted.fusion_report.to_json(),
         "wasm_cabi": emitted.runtime_usage.has_wasm_cabi(),
         "wasm_async_callbacks": wasm_async_callbacks,
         "runtime_slices": {

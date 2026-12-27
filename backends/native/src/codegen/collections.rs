@@ -328,9 +328,15 @@ impl FnLower<'_> {
         Ok(LlvmVal::unit())
     }
 
-    /// Lowers `SpecExprKind::Each { source, pat, body }` as a contiguous `0..len` loop.
+    /// Lowers `SpecExprKind::Each { stop, source, pat, body }` as a contiguous
+    /// `0..len` loop that exits early whenever `stop` evaluates to `true`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "emits contiguous Each loop with hoisted data/SIMD metadata and optional early-exit stop guard"
+    )]
     pub(super) fn lower_each(
         &mut self,
+        stop: Option<&SpecExpr>,
         source: &SpecExpr,
         pat: &SpecPat,
         body: &SpecExpr,
@@ -338,6 +344,9 @@ impl FnLower<'_> {
         live_after: &BTreeSet<String>,
     ) -> Result<LlvmVal, CodegenError> {
         let mut src_live = live_after.clone();
+        if let Some(st) = stop {
+            collect_used_locals(st, &self.direct_closures, &mut src_live);
+        }
         collect_used_locals(body, &self.direct_closures, &mut src_live);
         let (src_val, rel_src) = self.borrow_expr(source, &src_live)?;
         let elem_ref = collection_item_type(source.ty.as_ref());
@@ -367,7 +376,7 @@ impl FnLower<'_> {
         } else {
             None
         };
-        let loop_meta = if elem_kind == 0 {
+        let loop_meta = if elem_kind == 0 && stop.is_none() {
             self.dense_each_vector_meta(source, pat, body)
         } else {
             None
@@ -386,9 +395,26 @@ impl FnLower<'_> {
         let cmp = self.fw.fresh_reg("ecmp");
         self.fw
             .emit(&format!("{cmp} = icmp ult i32 {i_reg}, {len}"));
-        self.fw.emit_term(&format!(
-            "br i1 {cmp}, label %{lbl_body}, label %{lbl_done}"
-        ));
+        if let Some(stop_expr) = stop {
+            let lbl_stop = self.fw.fresh_label("each.stop");
+            self.fw.emit_term(&format!(
+                "br i1 {cmp}, label %{lbl_stop}, label %{lbl_done}"
+            ));
+            self.fw.start_block(&lbl_stop);
+            let mut stop_live = live_after.clone();
+            collect_used_locals(stop_expr, &self.direct_closures, &mut stop_live);
+            collect_used_locals(body, &self.direct_closures, &mut stop_live);
+            let stop_val = self.lower_expr_live(stop_expr, &stop_live)?;
+            let stop_i1 = self.coerce(stop_val, LlvmType::I1);
+            self.fw.emit_term(&format!(
+                "br i1 {}, label %{lbl_done}, label %{lbl_body}",
+                stop_i1.repr
+            ));
+        } else {
+            self.fw.emit_term(&format!(
+                "br i1 {cmp}, label %{lbl_body}, label %{lbl_done}"
+            ));
+        }
 
         self.fw.start_block(&lbl_body);
         let idx_val = LlvmVal::new(LlvmType::I32, i_reg.clone());
@@ -399,6 +425,9 @@ impl FnLower<'_> {
         };
         let saved_locals = self.locals.clone();
         let mut body_live = live_after.clone();
+        if let Some(st) = stop {
+            collect_used_locals(st, &self.direct_closures, &mut body_live);
+        }
         collect_used_locals(body, &self.direct_closures, &mut body_live);
         self.bind_irrefutable_pat(pat, elem_val, elem_ref, &body_live, span)?;
         let res_v = self.lower_expr_live(body, &body_live)?;
