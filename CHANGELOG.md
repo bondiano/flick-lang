@@ -58,7 +58,6 @@ break programs.
   a loop and `List.get` with `Option.with_default` were slower in an image.
 - The playground loads 180 KB less: the VM in the browser is 1.3 MB smaller, a
   sixth of its size.
-- `Bytes.get_proven` builds for Go.
 - The VM makes native code only for functions that something still calls. Almost
   half of them had become a part of their callers.
 - Where native code of the VM cannot go on, the interpreter continues from the
