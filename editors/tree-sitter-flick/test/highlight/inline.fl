@@ -21,19 +21,31 @@ let never = always
 let speed = size
 //  ^ function
 //          ^ variable
-@specialize pure
-// <- attribute
-//           ^ keyword
-@specialize sync
-// <- attribute
-//           ^ keyword
+
+run : (a ->{r; e} b) -> a ->{r; e} b
+foreign effect run from "./m" "runEffect"
   @specialize pure "fast"
 // ^ attribute
 //             ^ keyword
 //                  ^ string
-  @native pure global "Math.abs" when js
+
+@specialize sync
+// <- attribute
+//           ^ keyword
+let run f x = f x
+
+twice : (a ->{r; e} a) -> a ->{r; e} a
+let twice f x = f (f x)
+  @native pure global "Fast.twice" when js
 // ^ attribute
 //         ^ keyword
 //               ^ keyword
-let pure x = x
+
+pure : (a ->{r; e} b) -> a ->{r; e} b
+foreign effect pure from "./m" "applyEffect"
+
+@specialize pure
+// <- attribute
+//           ^ keyword
+let pure f x = f x
 //  ^ function
