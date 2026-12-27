@@ -488,7 +488,8 @@ back about every million units of fuel, which keeps interruption prompt.
 
 These stay in the interpreter:
 
-- code that performs effects, and the bodies of generators and comprehensions;
+- code that performs effects, with the comprehensions written directly in it,
+  and lazy sequences;
 - operations on `BigInt` of several hundred digits and more;
 - calls that make `Ref`s and need more than 64 MiB for new objects: `Ref`s that
   hold themselves are only freed outside native code;

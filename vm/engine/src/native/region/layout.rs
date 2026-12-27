@@ -53,8 +53,10 @@ pub(crate) const GL_UNWIND_VAL: u32 = 7;
 pub(crate) const GL_STACK_BUDGET: u32 = 8;
 /// Where the heap starts in a memory that has more than the heap.
 pub(crate) const GL_HEAP_BASE: u32 = 9;
+/// The list that the running generator makes.
+pub(crate) const GL_ITEMS: u32 = 10;
 /// The globals of the program, then the caches.
-pub(crate) const GL_CACHE_BASE: u32 = 10;
+pub(crate) const GL_CACHE_BASE: u32 = 11;
 
 pub(crate) const fn mem0(offset: u64, align: u32) -> MemArg {
     MemArg {

@@ -145,7 +145,7 @@ fn emit_leave(em: &mut FnEmitter<'_, '_>, pc: usize) {
 
 /// Sets the local `result` to what the function `code` returns for the slots
 /// `args`, after [`emit_stack_enter`].
-fn emit_run(em: &mut FnEmitter<'_, '_>, code: usize, args: &[usize], result: u32) {
+pub(super) fn emit_run(em: &mut FnEmitter<'_, '_>, code: usize, args: &[usize], result: u32) {
     for &arg in args {
         em.f.instruction(&I::LocalGet(em.slot(arg)));
     }

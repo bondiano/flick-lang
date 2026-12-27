@@ -16,6 +16,7 @@ use super::super::layout::{
     TAG_STATIC_CLOSURE, mem0,
 };
 use super::dictionaries::emit_method;
+use super::generators;
 use super::patterns::emit_match;
 use super::strings::{self, emit_ordering};
 use super::{
@@ -125,6 +126,7 @@ pub(in super::super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr:
         } => emit_method(em, *dst, *dictionary, *field),
         _ => {
             return loops::emit_instr(em, pc, instr)
+                || generators::emit_instr(em, pc, instr)
                 || raise::emit_instr(em, pc, instr)
                 || cells::emit_instr(em, pc, instr)
                 || make::emit_instr(em, instr)

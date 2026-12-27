@@ -17,6 +17,7 @@ mod direct;
 pub(super) mod emit;
 mod equality;
 pub(crate) mod exits;
+pub(super) mod generators;
 pub(crate) mod host;
 pub(super) mod linear;
 mod lists;

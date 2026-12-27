@@ -129,6 +129,7 @@ pub(super) fn is_entry_worthy(instructions: &[Instr], _is_apply: bool) -> bool {
                 | Instr::SeqOpen { .. }
                 | Instr::SeqNext { .. }
                 | Instr::Loop { .. }
+                | Instr::GenerateStrict { .. }
                 | Instr::Branch { .. }
                 | Instr::CompareBranch { .. }
                 | Instr::ListGetBranch { .. }

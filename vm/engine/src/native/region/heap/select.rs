@@ -137,6 +137,8 @@ fn makes(bytecode: &EnginePrepared, instr: &Instr) -> bool {
                 | Instr::SeqOpen { .. }
                 | Instr::SeqNext { .. }
                 | Instr::SeqNextBranch { .. }
+                | Instr::GenerateStrict { .. }
+                | Instr::Yield { .. }
                 | Instr::Primitive {
                     kind: Intrinsic::List(ListIntrinsic::Get),
                     ..
@@ -171,6 +173,8 @@ fn admits(bytecode: &EnginePrepared, instr: &Instr) -> bool {
         | Instr::LoadPool { .. }
         | Instr::Loop { .. }
         | Instr::LoopExit { .. }
+        | Instr::GenerateStrict { .. }
+        | Instr::Yield { .. }
         | Instr::Try { .. }
         | Instr::Recovery { .. }
         | Instr::Raise { .. }
@@ -283,7 +287,8 @@ fn reachable(
             match instr {
                 Instr::Call { code, .. }
                 | Instr::TailCall { code, .. }
-                | Instr::Loop { code, .. } => found.push(*code),
+                | Instr::Loop { code, .. }
+                | Instr::GenerateStrict { code, .. } => found.push(*code),
                 Instr::Global { global, .. } => found.push(bytecode.globals[*global]),
                 _ if applies && !any_closure => {
                     any_closure = true;
