@@ -26,6 +26,7 @@ use flick_ir::{ItemKind, Program};
 
 use crate::codegen::cgu::CguMode;
 use crate::codegen::ir_writer::SourceIndex;
+use crate::codegen::pgo::CodegenProfile;
 use crate::codegen::target::{TargetKind, TargetProfile};
 use crate::codegen::{self, CodegenError};
 use crate::runtime_assets::archive_guest_key;
@@ -153,9 +154,17 @@ impl Backend for Native {
             },
             options: options::native_options(),
             launch_runtimes: vec!["node".into()],
-            host_tools: ["opt", "llc", "clang", "wasm-ld", "llvm-ar", "node"]
-                .map(str::to_owned)
-                .into(),
+            host_tools: [
+                "opt",
+                "llc",
+                "clang",
+                "wasm-ld",
+                "llvm-ar",
+                "llvm-profdata",
+                "node",
+            ]
+            .map(str::to_owned)
+            .into(),
             projections: vec![Abi {
                 name: TYPED_MEMORY_IR_SCHEMA.into(),
                 version: TYPED_MEMORY_IR_VERSION.into(),
@@ -207,12 +216,14 @@ impl Backend for Native {
             ));
         }
         let templates = read_templates(request, inputs, &program);
+        let vm_profile = read_vm_profile(request, inputs, &program, &build_policy);
         let roots = collect_roots(request, &program, profile)?;
         let options = emit_options(request, &build_policy).with_cgu_mode(cgu_mode);
-        let mut emitted = codegen::emit_with_templates(
+        let mut emitted = codegen::emit_with_templates_and_profile(
             &program,
             typed_memory.as_ref(),
             Some(&templates),
+            vm_profile.as_ref(),
             &roots,
             profile,
             &sources,
@@ -235,6 +246,17 @@ impl Backend for Native {
             wasm_async_callbacks,
             prebuilt_runtime,
         )?;
+        if let Some(prof) = &vm_profile {
+            for diag in prof.rejection_diagnostics() {
+                result.diagnostics.push(Diagnostic {
+                    code: "P012".into(),
+                    severity: Severity::Note,
+                    message: format!("vm-profile fallback ({:?}): {}", diag.kind, diag.message),
+                    span: None,
+                    notes: Vec::new(),
+                });
+            }
+        }
         for page in templates.pages() {
             let mut bytes = Vec::new();
             ciborium::into_writer(&(ciborium::Value::Bytes(page.bytes), page.uses), &mut bytes)
@@ -310,6 +332,27 @@ fn read_prebuilt_runtime_archive(
     }
     let bytes = inputs.read(&expected_id).ok()?;
     (bytes.len() >= 8 && &bytes[..8] == b"!<arch>\n").then_some(bytes)
+}
+
+fn read_vm_profile(
+    request: &BuildRequest,
+    inputs: &mut dyn Inputs,
+    program: &Program,
+    policy: &policy::BuildPolicy,
+) -> Option<CodegenProfile> {
+    const VM_PROFILE_PREFIX: &str = "resource/vm-profile/";
+    let resource = request
+        .inputs
+        .iter()
+        .find(|i| i.kind == InputKind::Resource && i.id.starts_with(VM_PROFILE_PREFIX));
+    if let Some(input) = resource {
+        let bytes = inputs.read(&input.id).unwrap_or_default();
+        return Some(CodegenProfile::from_cbor(&bytes, program));
+    }
+    policy
+        .vm_profile
+        .as_ref()
+        .map(|_| CodegenProfile::from_cbor(&[], program))
 }
 
 fn read_templates(request: &BuildRequest, inputs: &mut dyn Inputs, program: &Program) -> Templates {

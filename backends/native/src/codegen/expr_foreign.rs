@@ -43,7 +43,10 @@ impl FnLower<'_> {
         arg_first_flags.reverse();
 
         match &head.kind {
-            SpecExprKind::CallDirect { target, dicts } if dicts.is_empty() => {
+            SpecExprKind::CallDirect { target, dicts }
+            | SpecExprKind::CallFallback { target, dicts }
+                if dicts.is_empty() =>
+            {
                 let sig = self
                     .sigs
                     .get(target)

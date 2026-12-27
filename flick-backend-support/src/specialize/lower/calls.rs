@@ -163,9 +163,23 @@ impl LowerCtx<'_, '_> {
             }
         }
 
-        let sym = self
-            .spec
-            .enqueue_specialized_value(&def, type_args.clone(), dict_specs)?;
+        let Some(sym) =
+            self.spec
+                .try_enqueue_specialized_value(&def, type_args.clone(), dict_specs)?
+        else {
+            let sym = self
+                .spec
+                .enqueue_fallback(&def, FallbackReason::ProfileBudgetFallback);
+            let spec_dicts = self.lower_runtime_dicts(resolved_dicts)?;
+            return Ok(SpecExpr::boxed(
+                SpecExprKind::CallFallback {
+                    target: sym,
+                    dicts: spec_dicts,
+                },
+                span,
+                ty,
+            ));
+        };
         let eff_ty = ty.or_else(|| {
             if let Some(ItemEntry::Value {
                 type_params,

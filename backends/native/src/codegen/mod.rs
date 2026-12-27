@@ -40,8 +40,10 @@ mod kernel_transients;
 mod no_alloc;
 pub mod numeric;
 mod numeric_pow;
+mod options;
 pub mod ownership;
 pub mod pattern;
+pub mod pgo;
 mod pipeline_fuse;
 pub mod runtime_calls;
 mod runtime_calls_ext;
@@ -112,6 +114,10 @@ mod tests_transients_safety;
 mod tests_unboxed;
 #[cfg(test)]
 mod tests_unboxed_fixtures;
+#[cfg(test)]
+mod tests_vm_profile;
+#[cfg(test)]
+mod tests_vm_profile_fixtures;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests_wasm_abi;
 
@@ -121,15 +127,14 @@ use std::{error, fmt, mem, result};
 use flick_backend_support::opt::fuse_list::FusionReport;
 use flick_backend_support::opt::transient::{TransientCaps, TransientStats};
 use flick_backend_support::specialize::arena_infer::ArenaReport;
-use flick_backend_support::specialize::defunc::{
-    DefuncConfig, DefuncReport, DispatchStrategy, defunctionalize,
-};
+use flick_backend_support::specialize::defunc::{DefuncConfig, DefuncReport, defunctionalize};
 use flick_backend_support::specialize::dense_loop::collect_ownership_evidence;
 use flick_backend_support::specialize::templates::Templates;
 use flick_backend_support::specialize::transient::materialize_specialized_transients;
 use flick_backend_support::specialize::{
-    SpecExpr, SpecExprKind, SpecializeConfig, SpecializedProgram, SymbolId, ValueRep, specialize,
-    specialize_with_templates,
+    DefMode, SpecExpr, SpecExprKind, SpecializeConfig, SpecializedProgram, SymbolId, ValueRep,
+    specialize, specialize_with_profile, specialize_with_templates,
+    specialize_with_templates_and_profile,
 };
 use flick_ir::memory::TypedMemoryProgram;
 use flick_ir::{Lit, OwnershipEvidence, Program, Span};
@@ -214,6 +219,7 @@ pub struct EmittedModule {
     pub fusion_report: FusionReport,
     pub transient_stats: TransientStats,
     pub arena_report: ArenaReport,
+    pub vm_profile_summary: Option<serde_json::Value>,
 }
 
 /// Validates that `program` + `roots` can be lowered for `profile` without emitting files.
@@ -227,100 +233,7 @@ pub fn check(
     emit(program, roots, profile, sources, emit_debug).map(drop)
 }
 
-/// Whether `#2562` dense collection loop hoisting and SIMD codegen is enabled.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum DenseSimdMode {
-    #[default]
-    Enabled,
-    Disabled,
-}
-
-impl DenseSimdMode {
-    #[must_use]
-    pub const fn is_enabled(self) -> bool {
-        matches!(self, Self::Enabled)
-    }
-}
-
-/// Codegen toggles controlling debug metadata, `#2535` bounded `Int` loop proofs,
-/// `#2562` dense collection SIMD loops, `#2560` bounded closure-family
-/// defunctionalization, `#2561` pipeline fusion, `#2563` transient collection
-/// sessions, `#2564` bounded arenas, and `#2556` CGU partitioning.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "explicit orthogonal compiler feature toggles for A/B testing"
-)]
-pub struct EmitOptions {
-    pub emit_debug: bool,
-    pub range_opt: bool,
-    pub dense_simd: DenseSimdMode,
-    pub defunc_closures: bool,
-    pub defunc_strategy: DispatchStrategy,
-    pub fuse_pipelines: bool,
-    pub transient_sessions: bool,
-    pub auto_arenas: bool,
-    pub cgu_mode: CguMode,
-}
-
-impl EmitOptions {
-    #[must_use]
-    pub const fn new(emit_debug: bool, range_opt: bool) -> Self {
-        Self {
-            emit_debug,
-            range_opt,
-            dense_simd: DenseSimdMode::Enabled,
-            defunc_closures: true,
-            defunc_strategy: DispatchStrategy::Auto,
-            fuse_pipelines: false,
-            transient_sessions: true,
-            auto_arenas: true,
-            cgu_mode: CguMode::WholeProgram,
-        }
-    }
-
-    #[must_use]
-    pub const fn with_dense_simd(mut self, mode: DenseSimdMode) -> Self {
-        self.dense_simd = mode;
-        self
-    }
-
-    #[must_use]
-    pub const fn with_transients(mut self, enabled: bool) -> Self {
-        self.transient_sessions = enabled;
-        self
-    }
-
-    #[must_use]
-    pub const fn with_auto_arenas(mut self, enabled: bool) -> Self {
-        self.auto_arenas = enabled;
-        self
-    }
-
-    #[must_use]
-    pub const fn with_defunc(mut self, enabled: bool) -> Self {
-        self.defunc_closures = enabled;
-        self
-    }
-
-    #[must_use]
-    pub const fn with_defunc_strategy(mut self, strategy: DispatchStrategy) -> Self {
-        self.defunc_strategy = strategy;
-        self
-    }
-
-    #[must_use]
-    pub const fn with_fuse_pipelines(mut self, fuse_pipelines: bool) -> Self {
-        self.fuse_pipelines = fuse_pipelines;
-        self
-    }
-
-    #[must_use]
-    pub const fn with_cgu_mode(mut self, cgu_mode: CguMode) -> Self {
-        self.cgu_mode = cgu_mode;
-        self
-    }
-}
+pub use options::{DenseSimdMode, EmitOptions};
 
 /// Validates with explicit [`EmitOptions`] and optional [`TypedMemoryProgram`].
 pub fn check_with_options(
@@ -421,11 +334,47 @@ pub fn emit_with_templates(
     sources: &SourceIndex,
     options: EmitOptions,
 ) -> Result<EmittedModule> {
+    emit_with_templates_and_profile(
+        program,
+        typed_memory,
+        templates,
+        None,
+        roots,
+        profile,
+        sources,
+        options,
+    )
+}
+
+/// Emits deterministic textual LLVM IR with optional `#2565` VM-profile guidance
+/// driving specialization priority, `!prof` metadata, and `hot`/`cold` placement.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "full native codegen entry threading templates, memory IR, and opt-in VM profile"
+)]
+pub fn emit_with_templates_and_profile(
+    program: &Program,
+    typed_memory: Option<&TypedMemoryProgram>,
+    templates: Option<&Templates>,
+    vm_profile: Option<&pgo::CodegenProfile>,
+    roots: &[(String, String)],
+    profile: TargetProfile,
+    sources: &SourceIndex,
+    options: EmitOptions,
+) -> Result<EmittedModule> {
     let (fused_cow, fusion_report) =
         pipeline_fuse::maybe_fuse_program(program, options.fuse_pipelines);
     let program_cow = storage_layout::for_layout(fused_cow.as_ref());
     let program = program_cow.as_ref();
-    let mut specialized = specialize_for_target(program, roots, profile, templates)?;
+    let active_vm_profile = vm_profile.filter(|p| p.has_usable_entries());
+    let mut specialized = specialize_for_target(
+        program,
+        roots,
+        profile,
+        templates,
+        active_vm_profile,
+        options.max_specialize_instances,
+    )?;
     let transient_stats = if options.transient_sessions {
         materialize_specialized_transients(
             &mut specialized,
@@ -484,6 +433,7 @@ pub fn emit_with_templates(
         profile,
         sources,
         options,
+        active_vm_profile,
     )?;
     no_alloc::confirm_no_alloc(program, &specialized, &sigs, &cgus)?;
 
@@ -503,6 +453,7 @@ pub fn emit_with_templates(
         fusion_report,
         transient_stats,
         arena_report,
+        vm_profile_summary: vm_profile.map(pgo::CodegenProfile::summary_json),
     })
 }
 
@@ -547,12 +498,29 @@ fn specialize_for_target(
     roots: &[(String, String)],
     profile: TargetProfile,
     templates: Option<&Templates>,
+    vm_profile: Option<&pgo::CodegenProfile>,
+    max_instances: Option<usize>,
 ) -> Result<SpecializedProgram> {
     let primitives = profile.primitive_table();
-    let config = SpecializeConfig::default();
-    let mut specialized = match templates {
-        Some(cache) => specialize_with_templates(program, roots, &primitives, &config, cache),
-        None => specialize(program, roots, &primitives, &config),
+    let mut config = SpecializeConfig::default();
+    if let Some(limit) = max_instances {
+        config.max_instances = limit;
+    }
+    let validated = vm_profile.map(pgo::CodegenProfile::validated);
+    let mut specialized = match (templates, validated) {
+        (Some(cache), Some(prof)) => specialize_with_templates_and_profile(
+            program,
+            roots,
+            &primitives,
+            &config,
+            Some(cache),
+            Some(prof),
+        ),
+        (Some(cache), None) => {
+            specialize_with_templates(program, roots, &primitives, &config, cache)
+        }
+        (None, Some(prof)) => specialize_with_profile(program, roots, &primitives, &config, prof),
+        (None, None) => specialize(program, roots, &primitives, &config),
     }
     .map_err(|err| CodegenError::program(err.to_string()))?;
     for def in specialized.definitions.values_mut() {
@@ -611,6 +579,7 @@ fn build_signatures(
             ));
         }
         let llvm_name = mangle_symbol(sym.as_str());
+        let is_fallback = matches!(def.mode, DefMode::Fallback(_));
         let (params, ret) = if let SpecExprKind::Lambda { params, body } = &def.body.kind {
             let (fun_param_tys, fun_ret_ty) = match def.ty.as_ref() {
                 Some(t) => {
@@ -622,23 +591,34 @@ fn build_signatures(
             let mut out_params = Vec::with_capacity(params.len());
             for (idx, p) in params.iter().enumerate() {
                 let pname = simple_param_name(&p.pat, idx);
-                let pty =
-                    llvm_type_of_rep_unboxed(program, catalog, &p.rep, fun_param_tys.get(idx));
+                let pty = if is_fallback {
+                    LlvmType::Ptr
+                } else {
+                    llvm_type_of_rep_unboxed(program, catalog, &p.rep, fun_param_tys.get(idx))
+                };
                 out_params.push((pname, pty));
             }
-            let ret_ty = match &body.rep {
-                ValueRep::Unboxed(t) => llvm_type_of_ref_unboxed(program, catalog, t),
-                ValueRep::Boxed => body
-                    .ty
-                    .as_ref()
-                    .or(fun_ret_ty.as_ref())
-                    .map_or(LlvmType::I32, |t| {
-                        llvm_type_of_ref_unboxed(program, catalog, t)
-                    }),
+            let ret_ty = if is_fallback {
+                LlvmType::Ptr
+            } else {
+                match &body.rep {
+                    ValueRep::Unboxed(t) => llvm_type_of_ref_unboxed(program, catalog, t),
+                    ValueRep::Boxed => body
+                        .ty
+                        .as_ref()
+                        .or(fun_ret_ty.as_ref())
+                        .map_or(LlvmType::I32, |t| {
+                            llvm_type_of_ref_unboxed(program, catalog, t)
+                        }),
+                }
             };
             (out_params, ret_ty)
         } else {
-            let ret_ty = llvm_type_of_rep_unboxed(program, catalog, &def.rep, def.ty.as_ref());
+            let ret_ty = if is_fallback {
+                LlvmType::Ptr
+            } else {
+                llvm_type_of_rep_unboxed(program, catalog, &def.rep, def.ty.as_ref())
+            };
             (Vec::new(), ret_ty)
         };
         sigs.insert(

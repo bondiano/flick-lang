@@ -276,6 +276,8 @@ fn run_source_program(
         }
     };
     dispatch_lowered_run(
+        host,
+        release,
         options,
         project_ref,
         execution,
@@ -322,6 +324,8 @@ fn compile_vm_source(
 
 #[expect(clippy::too_many_arguments, reason = "compiled VM run dispatch inputs")]
 fn dispatch_lowered_run(
+    host: &FsHost,
+    release: bool,
     options: &RunArguments,
     project_ref: Option<&Project>,
     execution: super::Execution,
@@ -398,6 +402,19 @@ fn dispatch_lowered_run(
     }
     if needs_bridge && (tier == VmTier::Reference || !execution.explicit_tier) {
         return execute_reference_with_bridge(lowered, entry, sources, global);
+    }
+    if let Some(profile_path) = super::run_profile::requested_path(host, options) {
+        return super::run_profile::execute_recording(
+            &profile_path,
+            tier,
+            release,
+            compiled_modules,
+            lowered,
+            entry,
+            options,
+            sources,
+            global,
+        );
     }
     execute_lowered(tier, lowered, entry, options.args.clone(), sources, global)
 }

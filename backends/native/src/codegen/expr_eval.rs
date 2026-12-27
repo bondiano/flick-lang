@@ -265,7 +265,8 @@ impl FnLower<'_> {
             SpecExprKind::Construct { ctor, .. } => {
                 self.lower_nullary_ctor(ctor, expr.ty.as_ref(), expr.span)
             }
-            SpecExprKind::CallDirect { target, dicts } => {
+            SpecExprKind::CallDirect { target, dicts }
+            | SpecExprKind::CallFallback { target, dicts } => {
                 if !dicts.is_empty() {
                     return Err(CodegenError::at(
                         expr.span,
