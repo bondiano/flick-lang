@@ -2,10 +2,12 @@
 
 use flick_core::ir::memory::Name;
 use flick_vm::engine::native::{self, RegionBailoutHook};
-use flick_vm::reference::Heap;
+use flick_vm::reference::{Heap, Value};
 
-use super::heap_objects::{Case, is_in_place, run_program};
-use super::native_regions_support::lower_source;
+use super::heap_objects::{is_in_place, run_program};
+use super::native_regions_support::{
+    lower_source, run_engine_rendered, run_native_prepared_rendered,
+};
 
 const SRC: &str = r#"
 module Regions.Equality exposing (values, long_chains)
@@ -79,12 +81,91 @@ fn values_are_compared_in_place() {
     let module = "Regions.Equality";
     let functions = ["values", "long_chains"];
     let program = lower_source(SRC, &functions.map(|function| Name::new(module, function)));
-    for n in 1..=3 {
-        let counters = run_program(&program, module, &mut Heap::new(), "values", n);
-        assert!(is_in_place(&counters), "{n}: {counters:?}");
-        // the interpreter has no stack for these
-        let chains = Case::new(&program, module, "long_chains", n);
-        let counters = chains.run(&mut Heap::new(), RegionBailoutHook::None);
-        assert!(is_in_place(&counters), "{n}: {counters:?}");
+    for function in functions {
+        for n in 1..=3 {
+            let counters = run_program(&program, module, &mut Heap::new(), function, n);
+            assert!(is_in_place(&counters), "{function} {n}: {counters:?}");
+        }
+    }
+}
+
+const DEEP: &str = r#"
+module Regions.Deep exposing (chains, trees, ordered, moved, answered)
+
+import Host
+import List
+
+type Chain = End | Link Int Chain
+  deriving Eq, Ord, Hash
+
+type Tree = Tree { left : Option Tree; right : List Tree }
+
+chain : Int -> Chain -> Chain
+let rec chain n rest = if n <= 0 then rest else chain (n - 1) (Link n rest)
+
+tree : Int -> Tree -> Tree
+let rec tree n rest =
+  if n <= 0 then rest
+  else if n % 2 == 0 then tree (n - 1) (Tree { left = Some rest; right = [] })
+  else tree (n - 1) (Tree { left = None; right = [rest, rest] })
+
+leaf : Int -> Tree
+let leaf n = Tree { left = None; right = List.repeat n (Tree { left = None; right = [] }) }
+
+// the interpreter runs what calls the host
+chains : Int ->{IO} List Bool
+let chains n =
+  Host.raw_stdout_line "run"
+  let one = chain n End
+  let other = chain n (Link 1 End)
+  [one == chain n End, one == other, one != other, (one, "a") == (chain n End, "a")]
+
+trees : Int ->{IO} List Bool
+let trees n =
+  Host.raw_stdout_line "run"
+  [tree n (leaf 1) == tree n (leaf 1), tree n (leaf 1) == tree n (leaf 2)]
+
+ordered : Int ->{IO} List Bool
+let ordered n =
+  Host.raw_stdout_line "run"
+  let one = chain n End
+  let other = chain n (Link 1 End)
+  [one < other, other < one, compare one one == EQ, hash one == hash (chain n End)]
+
+moved : Int ->{IO} List Bool
+let moved n =
+  Host.raw_stdout_line "run"
+  let one = chain n End
+  let turned = List.rotate 1 [one, Link 0 one]
+  [turned == [Link 0 one, one], turned == [one, one]]
+
+answered : Int ->{IO} (Chain, Tree)
+let answered n =
+  Host.raw_stdout_line "run"
+  (chain n End, tree n (leaf 1))
+"#;
+
+#[test]
+fn values_nested_deeper_than_the_stack_are_compared_and_copied() {
+    const LINKS: i32 = 20_000;
+    const FUEL: u64 = 200_000_000;
+    let expected = [
+        ("chains", "[true, false, true, true]"),
+        ("trees", "[true, false]"),
+        ("ordered", "[true, false, true, true]"),
+        ("moved", "[true, false]"),
+        ("answered", "(\n  Link\n    1\n    (Link\n      2\n"),
+    ];
+    let names = expected.map(|(function, _)| Name::new("Regions.Deep", function));
+    let program = lower_source(DEEP, &names);
+    for (entry, (function, expected)) in names.iter().zip(expected) {
+        let args = || vec![Value::Int(LINKS)];
+        let (value, out) = run_engine_rendered(&program, entry, args(), FUEL);
+        assert!(value.starts_with(expected), "{function}: {value}");
+        assert_eq!(out, "run\n", "{function}");
+        let prepared = native::prepare(&program, entry).expect("prepare");
+        let (native, out, _) =
+            run_native_prepared_rendered(&prepared, args(), FUEL, RegionBailoutHook::None);
+        assert_eq!((native, out.as_str()), (value, "run\n"), "{function}");
     }
 }
