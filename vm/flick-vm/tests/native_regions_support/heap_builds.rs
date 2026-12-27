@@ -6,7 +6,7 @@ use flick_core::ir::memory::Name;
 use flick_vm::engine::native::{self, RegionBailoutHook, RegionBailoutKind};
 use flick_vm::reference::{Error, Heap, HostMode, ProgramOutcome, Value};
 
-use super::heap_objects::{is_in_place, run_program};
+use super::heap_objects::{Case, is_in_place, run_program};
 use super::native_regions_support::lower_source;
 
 const SRC: &str = r#"
@@ -209,5 +209,38 @@ fn a_list_that_nothing_else_has_is_not_copied() {
             run.report.outcome
         );
         heap.finish().expect("no leaks");
+    }
+}
+
+/// A copy that runs out of fuel has changed nothing, although setting an item in
+/// place would have.
+#[test]
+fn a_copied_list_does_not_start_the_call_again() {
+    if !native::is_native_regions_enabled() {
+        return;
+    }
+    let src = r#"
+module Regions.Copied exposing (copied)
+import Host
+import List
+go : Int -> List Int -> Int -> Int
+let rec go n xs acc =
+  if n <= 0 then acc
+  else go (n - 1) xs (acc + List.length (List.set (n % 100) n xs) + List.length xs)
+copied : Int ->{IO} Int
+let copied n =
+  Host.raw_stdout_line "run"
+  go n (List.range 0 100) 0
+"#;
+    let program = lower_source(src, &[Name::new("Regions.Copied", "copied")]);
+    let case = Case::new(&program, "Regions.Copied", "copied", 200);
+    for fuel in 1_000..1_110 {
+        let parts = case.run(&mut Heap::new(), RegionBailoutHook::LimitFuel(fuel));
+        assert!(parts.region_bailouts_of(RegionBailoutKind::Left) >= 1);
+        assert_eq!(
+            parts.region_bailouts_of(RegionBailoutKind::Guard),
+            0,
+            "{fuel}: {parts:?}"
+        );
     }
 }

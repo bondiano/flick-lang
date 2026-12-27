@@ -176,6 +176,7 @@ fn emit_set(em: &mut FnEmitter<'_, '_>, args: &[u32]) {
     em.push_else();
     em.f.instruction(&I::I32Const(0));
     em.pop_end();
+    let is_clean = em.f.is_clean;
     em.push_if(BlockType::Result(ValType::I64));
     push_ops(em, &[I::LocalGet(index), I::I32WrapI64, I::LocalTee(l.at)]);
     push_ops(em, &[I::LocalGet(l.len), I::I32LtU]);
@@ -195,8 +196,10 @@ fn emit_set(em: &mut FnEmitter<'_, '_>, args: &[u32]) {
     em.drop_value(item);
     em.f.instruction(&I::LocalGet(list));
     em.push_else();
+    em.f.is_clean = is_clean;
     emit_items(em, kind, args);
     em.pop_end();
+    em.f.is_clean = false;
 }
 
 /// Leaves a list that is made item by item.
