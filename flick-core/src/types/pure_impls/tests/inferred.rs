@@ -42,6 +42,33 @@ let named f = register 0 f
 }
 
 #[test]
+fn local_mutation_is_not_a_pure_callback_even_after_row_substitution() {
+    let source = r"module App exposing (..)
+
+type error Full = Full Int
+
+register : (Int ->{mut s; Full} Int) -> Int
+let register _ = 0
+
+@specialize pure
+let register _ = 0
+
+probe : (Int ->{mut s; Full} Int) -> Int
+let probe f = register f
+";
+    for bound in ["mut s; Full", "r; e"] {
+        let text = source.replacen("mut s; Full", bound, 1);
+        let (module, _) = check_text("App", &text).expect("a local callback");
+        let (refs, lifts, at_once) = collect_ir_facts(&module, "probe");
+        assert!(
+            refs.iter().any(|r| r == "App.register"),
+            "{bound}: {refs:?}"
+        );
+        assert_eq!((lifts, at_once), (0, 0));
+    }
+}
+
+#[test]
 fn a_top_level_codec_selects_its_decoder_before_export() {
     let source = r#"module App exposing (positive, decode)
 

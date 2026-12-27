@@ -6,6 +6,7 @@ use super::arrows::{strip_wrapper, subst_type};
 use crate::types::classes::{Dict, Outcome};
 use crate::types::kinds::Kind;
 use crate::types::lang::{self, Lang};
+use crate::types::local_storage::STATE;
 use crate::types::ty::{ArrowStage, Binder, Effects, Norm, Ownership, Type};
 use crate::types::typing::PendingPureImpl;
 use crate::types::{Checker, Elem};
@@ -331,9 +332,12 @@ impl Checker<'_> {
                 }
                 // A supplied callback can be pure under a fixed service
                 // (RequestResolver) or error (Codec) upper bound. Actual
-                // effects force its tag above. Open tails are still unknown.
+                // service calls force its tag above. Local mutation is
+                // tracked by its region instead, even in a solved row.
                 if applied_tag.is_some() && e.widened_from_pure == applied_tag {
-                    return self.store.normalize(&e.services).tails.is_empty()
+                    let services = self.store.normalize(&e.services);
+                    return services.tails.is_empty()
+                        && services.get(STATE).is_none()
                         && self.store.normalize(&e.errors).tails.is_empty();
                 }
                 self.is_closed_empty_effect_row(&e.services)
