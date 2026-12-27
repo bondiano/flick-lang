@@ -76,7 +76,7 @@ struct AggKey {
 }
 
 /// Deterministic catalog of unboxed aggregate types for one compilation unit.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct UnboxedCatalog {
     pointer_bits: u8,
     recursive_nominal: BTreeSet<(String, String)>,

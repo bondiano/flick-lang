@@ -8,6 +8,7 @@ use flick_backend_support::specialize::{
 };
 use flick_ir::Program;
 
+use super::cgu::FnLinkage;
 use super::cps::emit_cps_definition;
 use super::cps_analyze::CpsPlan;
 use super::expr::{FnLower, TailContext};
@@ -49,6 +50,7 @@ pub(super) fn emit_definition(
     sig: &FnSig,
     mode: &TailMode,
     range_opt: bool,
+    linkage: FnLinkage,
 ) -> Result<()> {
     let _sp = mw.register_subprogram(&sig.llvm_name, def.span, sources);
     let body = unwrap_lambda_body(&def.body);
@@ -66,9 +68,10 @@ pub(super) fn emit_definition(
             TailContext::None,
         );
         lower.range_opt_enabled = range_opt;
-        return emit_cps_definition(&mut lower, sig, body);
+        return emit_cps_definition(&mut lower, sig, body, linkage);
     }
     let param_sig = format_param_sig(&sig.params);
+    let lk = linkage.ir_keyword();
 
     match mode {
         TailMode::Normal => {
@@ -91,7 +94,7 @@ pub(super) fn emit_definition(
             }
             lower.lower_tail(body, sig.ret)?;
             let fn_ir = format!(
-                "define internal {} @{}({param_sig}) {{\n{}}}",
+                "define {lk} {} @{}({param_sig}) {{\n{}}}",
                 sig.ret.ir_name(),
                 sig.llvm_name,
                 lower.fw.buf
@@ -127,7 +130,7 @@ pub(super) fn emit_definition(
 
             let fwd = format_forward_args(&sig.params);
             let wrapper = format!(
-                "define internal {} @{}({param_sig}) {{\nentry:\n  %r = tail call tailcc {} @__flick_tail_{}({fwd})\n  ret {} %r\n}}",
+                "define {lk} {} @{}({param_sig}) {{\nentry:\n  %r = tail call tailcc {} @__flick_tail_{}({fwd})\n  ret {} %r\n}}",
                 sig.ret.ir_name(),
                 sig.llvm_name,
                 sig.ret.ir_name(),
@@ -178,7 +181,7 @@ pub(super) fn emit_definition(
             }
             lower.lower_tail(body, sig.ret)?;
             let fn_ir = format!(
-                "define internal {} @{}({param_sig}) {{\n{}}}",
+                "define {lk} {} @{}({param_sig}) {{\n{}}}",
                 sig.ret.ir_name(),
                 sig.llvm_name,
                 lower.fw.buf
@@ -189,7 +192,7 @@ pub(super) fn emit_definition(
             let fwd = format_forward_args(&sig.params);
             let sep = if fwd.is_empty() { "" } else { ", " };
             let wrapper = format!(
-                "define internal {} @{}({param_sig}) {{\nentry:\n  %r = call {} @__flick_scc_{scc_id}(i32 {tag}{sep}{fwd})\n  ret {} %r\n}}",
+                "define {lk} {} @{}({param_sig}) {{\nentry:\n  %r = call {} @__flick_scc_{scc_id}(i32 {tag}{sep}{fwd})\n  ret {} %r\n}}",
                 sig.ret.ir_name(),
                 sig.llvm_name,
                 sig.ret.ir_name(),
@@ -301,9 +304,11 @@ pub(super) fn emit_host_exports(
     catalog: &UnboxedCatalog,
     mw: &mut ModuleWriter,
     rt: &mut RuntimeEmitter,
+    only_syms: Option<&BTreeSet<SymbolId>>,
 ) -> Vec<ExportedSymbol> {
     let mut exports = Vec::new();
     let mut seen_names = BTreeSet::new();
+    let mut has_explicit_host_exports = false;
     for module in &program.modules {
         for host_exp in &module.exports.host {
             let key = (module.name.clone(), host_exp.name.clone());
@@ -313,6 +318,10 @@ pub(super) fn emit_host_exports(
             let Some(sig) = sigs.get(sym) else {
                 continue;
             };
+            has_explicit_host_exports = true;
+            if only_syms.is_some_and(|set| !set.contains(sym)) {
+                continue;
+            }
             if !seen_names.insert(host_exp.export_name.clone()) {
                 continue;
             }
@@ -328,7 +337,7 @@ pub(super) fn emit_host_exports(
             });
         }
     }
-    if exports.is_empty() {
+    if !has_explicit_host_exports {
         for ((module, name), sym) in &specialized.roots {
             if name == "main" {
                 continue;
@@ -336,6 +345,9 @@ pub(super) fn emit_host_exports(
             let Some(sig) = sigs.get(sym) else {
                 continue;
             };
+            if only_syms.is_some_and(|set| !set.contains(sym)) {
+                continue;
+            }
             if !seen_names.insert(name.clone()) {
                 continue;
             }
@@ -439,6 +451,7 @@ pub(super) fn emit_main_wrapper(
     sigs: &BTreeMap<SymbolId, FnSig>,
     profile: TargetProfile,
     mw: &mut ModuleWriter,
+    only_syms: Option<&BTreeSet<SymbolId>>,
 ) -> Result<bool> {
     if !profile.supports_posix_host {
         return Ok(false);
@@ -449,6 +462,9 @@ pub(super) fn emit_main_wrapper(
     let Some(sym) = specialized.roots.get(main_key) else {
         return Ok(false);
     };
+    if only_syms.is_some_and(|set| !set.contains(sym)) {
+        return Ok(false);
+    }
     let Some(sig) = sigs.get(sym) else {
         return Ok(false);
     };

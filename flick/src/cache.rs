@@ -30,6 +30,8 @@ mod cleanup;
 #[cfg(feature = "wasm-backends")]
 pub(crate) mod go_templates;
 mod signed;
+#[cfg(feature = "wasm-backends")]
+pub(crate) mod step_cache;
 pub(crate) mod verified;
 pub use cleanup::{remove_recorded, validate_record};
 

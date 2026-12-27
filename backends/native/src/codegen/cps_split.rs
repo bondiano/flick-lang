@@ -10,6 +10,7 @@ use std::fmt::Write as _;
 use flick_backend_support::specialize::{SpecExpr, SpecStmt};
 
 use super::CodegenError;
+use super::cgu::FnLinkage;
 use super::cps::{lower_cps_block, lower_cps_expr};
 use super::cps_pack::{
     collect_stmt_used, collect_stmt_vars, collect_used_vars, emit_cps_drop_slots,
@@ -30,8 +31,10 @@ pub fn emit_cps_definition(
     lower_builder: &mut FnLower<'_>,
     sig: &FnSig,
     body: &SpecExpr,
+    linkage: FnLinkage,
 ) -> Result<(), CodegenError> {
     lower_builder.rt.require_cps(lower_builder.mw);
+    let lk = linkage.ir_keyword();
     let mut sub = FnLower::new(
         lower_builder.program,
         lower_builder.specialized,
@@ -56,7 +59,7 @@ pub fn emit_cps_definition(
     }
     hdr.push_str("ptr %cps.out");
     sub.mw.push_function(&format!(
-        "define internal i32 @__flick_cps_{}({hdr}) {{\n{}}}",
+        "define {lk} i32 @__flick_cps_{}({hdr}) {{\n{}}}",
         sig.llvm_name, sub.fw.buf
     ));
 
@@ -93,7 +96,7 @@ pub fn emit_cps_definition(
         let _ = write!(p_sig, "{} %p.{idx}", pty.ir_name());
     }
     sub.mw.push_function(&format!(
-        "define internal {} @{}({p_sig}) {{\n{}}}",
+        "define {lk} {} @{}({p_sig}) {{\n{}}}",
         sig.ret.ir_name(),
         sig.llvm_name,
         w_fw.buf

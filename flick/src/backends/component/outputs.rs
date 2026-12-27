@@ -97,7 +97,7 @@ impl Package {
             ));
         }
         let t_steps = timings::enabled().then(Instant::now);
-        let ran = execute::run(
+        let ran = execute::run_cached(
             result,
             generated.execution_order(),
             sources,
