@@ -14,7 +14,7 @@
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::{fmt, thread};
+use std::{fmt, mem, thread};
 
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use wasmparser::Validator;
@@ -139,17 +139,12 @@ impl CompiledRegionModule {
     /// the backend can.
     #[must_use]
     pub fn compile_when_hot(program: &Arc<EnginePrepared>) -> Self {
-        active_region_backend().map_or_else(Self::default, |backend| {
-            let in_background = !backend.prefers_lazy_instantiation();
-            Self::growing(program, backend, in_background)
-        })
+        active_region_backend()
+            .map_or_else(Self::default, |backend| Self::growing(program, backend))
     }
 
-    fn growing(
-        program: &Arc<EnginePrepared>,
-        backend: Arc<dyn RegionBackend>,
-        in_background: bool,
-    ) -> Self {
+    fn growing(program: &Arc<EnginePrepared>, backend: Arc<dyn RegionBackend>) -> Self {
+        let in_background = !backend.prefers_lazy_instantiation();
         Self(Arc::new(Shared {
             growth: Some(Growth {
                 program: Arc::clone(program),
@@ -191,7 +186,7 @@ impl CompiledRegionModule {
     ) -> Result<Self, String> {
         // a browser waits for the code, so it only gets what is hot
         if backend.prefers_lazy_instantiation() {
-            return Ok(Self::growing(program, backend, false));
+            return Ok(Self::growing(program, backend));
         }
         Self::whole(&HeapPlan::plain(program), backend.as_ref())
     }
@@ -292,7 +287,7 @@ impl CompiledRegionModule {
     /// one by the second and so on.
     #[cold]
     #[inline(never)]
-    pub(crate) fn compile_next(&self, code: usize, callers: impl Iterator<Item = usize>) {
+    pub(crate) fn compile_next(&self, code: usize, callers: &mut dyn Iterator<Item = usize>) {
         let Some(growth) = &self.0.growth else {
             return;
         };
@@ -315,7 +310,7 @@ impl CompiledRegionModule {
             return;
         }
         wanted.insert(hot);
-        wanted.append(&mut lock(&growth.missing));
+        wanted.extend(mem::take(&mut *lock(&growth.missing)));
         growth.add_called(&mut wanted);
         let limit = growth.limit.load(Ordering::Relaxed);
         growth
@@ -323,7 +318,7 @@ impl CompiledRegionModule {
             .store((limit * 2).min(MOST_CALLS), Ordering::Relaxed);
         let functions = wanted.clone();
         drop(wanted);
-        if !growth.in_background {
+        if cfg!(target_arch = "wasm32") || !growth.in_background {
             self.0.compile_unit(growth, Some(&functions));
             return;
         }

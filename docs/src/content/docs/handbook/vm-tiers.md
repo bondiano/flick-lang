@@ -63,9 +63,11 @@ Flick separates those responsibilities over one shared semantic foundation:
   ones there, without a copy. On native hosts, `wasmparser` validates the
   module and Wasmtime + Cranelift compiles it; in browsers and Node `wasm32`,
   `flick-vm-wasm` instantiates it through the host's synchronous `WebAssembly`
-  engine. `flick-vm run` without resource limits or `--stats-json` compiles
-  pure regions on a background thread: the program starts on the interpreter
-  and enters a region once it is ready.
+  engine. `flick run`, `flick test` and `flick-vm run` without resource limits or
+  `--stats-json` start the program on the interpreter at once and compile on
+  another thread. They compile a function that is called often, together with
+  what that function calls. Where native code calls a function that is not
+  compiled, the interpreter goes on from that call.
 
 <figure class="arch-figure">
 <div class="arch-scroll">

@@ -53,7 +53,7 @@ use flick_vm_stdlib::{ConsoleSink, HostCallbacks, HostMode};
 
 use crate::{self as engine, PrepareError, Prepared as EnginePrepared, PreparedStats};
 
-pub use compile::{compile_prepared, compile_prepared_in_background};
+pub use compile::{compile_prepared, compile_to_run, prepare_to_run};
 #[cfg(feature = "wasm-region-emit")]
 pub use compile::{compile_prepared_best_effort_with_backend, compile_prepared_with_backend};
 pub use hooks::{
@@ -374,7 +374,7 @@ pub fn execute_main_program_outcome_with_args(
     host_mode: HostMode,
     program_args: Vec<String>,
 ) -> Result<ExecutionReport, PrepareError> {
-    let image = prepare(program, entry)?;
+    let image = prepare_to_run(program, entry, None, fuel != u64::MAX)?;
     let (report, _) = engine::execute_prepared_native_with_hooks(
         heap,
         &image.bytecode,
@@ -407,7 +407,7 @@ pub fn execute_main_program_outcome_with_sink(
     program_args: Vec<String>,
     console_sink: &mut (dyn ConsoleSink + 'static),
 ) -> Result<ExecutionReport, PrepareError> {
-    let image = prepare(program, entry)?;
+    let image = prepare_to_run(program, entry, None, fuel != u64::MAX)?;
     let (report, _) = engine::execute_prepared_native_with_hooks(
         heap,
         &image.bytecode,
@@ -439,7 +439,7 @@ pub fn execute_rooted_main_program_outcome_with_args(
     host_mode: HostMode,
     program_args: Vec<String>,
 ) -> Result<ExecutionReport, PrepareError> {
-    let image = prepare_rooted(program, entry, root)?;
+    let image = prepare_to_run(program, entry, Some(root), fuel != u64::MAX)?;
     let (report, _) = engine::execute_prepared_native_with_hooks(
         heap,
         &image.bytecode,
@@ -474,7 +474,7 @@ pub fn execute_rooted_main_program_outcome_with_sink(
     program_args: Vec<String>,
     console_sink: &mut (dyn ConsoleSink + 'static),
 ) -> Result<ExecutionReport, PrepareError> {
-    let image = prepare_rooted(program, entry, root)?;
+    let image = prepare_to_run(program, entry, Some(root), fuel != u64::MAX)?;
     let (report, _) = engine::execute_prepared_native_with_hooks(
         heap,
         &image.bytecode,
@@ -524,10 +524,7 @@ pub fn execute_sandboxed_main_program_outcome_with_sink(
             stderr: String::new(),
         });
     }
-    let image = match root {
-        Some(root_name) => prepare_rooted(program, entry, root_name)?,
-        None => prepare(program, entry)?,
-    };
+    let image = prepare_to_run(program, entry, root, !sandbox.limits.is_unlimited())?;
     Ok(engine::execute_prepared_sandboxed_native(
         heap,
         &image.bytecode,

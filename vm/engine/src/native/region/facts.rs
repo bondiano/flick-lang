@@ -90,7 +90,7 @@ impl RegionFacts {
 
     /// `bytecode` has the functions of `program`, but some of them end early, as
     /// `cut` says. The interpreter runs what they leave out.
-    pub(crate) fn analyze(
+    pub(super) fn analyze(
         program: &EnginePrepared,
         bytecode: &EnginePrepared,
         plan: &RegionPlan,

@@ -113,9 +113,10 @@ pub(crate) fn encode(
     functions.function(TY_RESET);
 
     let (table, elements) = closure_table(heap_plan, &func_index_by_code);
-    let global_slot_by_idx: BTreeMap<usize, u32> = (plan.referenced_globals.iter())
-        .map(|&global| (global, numbering.global(global)))
-        .collect();
+    let mut global_slot_by_idx = BTreeMap::new();
+    for &global in &plan.referenced_globals {
+        global_slot_by_idx.insert(global, numbering.global(global));
+    }
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
     let hot = if plan.hot.is_empty() {
         Vec::new()

@@ -3,7 +3,9 @@
 
 use std::sync::Arc;
 
-use crate::{PrepareError, Prepared as EnginePrepared, verify_bytecode};
+use flick_core::ir::memory::{Name, Program};
+
+use crate::{self as engine, PrepareError, Prepared as EnginePrepared, verify_bytecode};
 
 use super::Prepared;
 #[cfg(feature = "wasm-region-emit")]
@@ -92,19 +94,41 @@ pub fn compile_prepared_best_effort_with_backend(
     })
 }
 
-/// Like [`compile_prepared`], but the program starts on the Engine at once, and
-/// the functions that run often are compiled meanwhile. The bytecode is verified
-/// before this returns.
-///
-/// Which calls run natively then depends on timing: use it only for a run
-/// without resource limits and counters.
+/// Like [`compile_prepared`], for a run that starts now. Unless it `has_limits`,
+/// functions are compiled once they are called often, on another thread, and which
+/// calls run natively depends on timing. Limits meter native and interpreted work
+/// differently, so with them everything is compiled first.
 ///
 /// # Errors
-/// Returns [`PrepareError`] if bytecode verification or loop compilation fails.
-pub fn compile_prepared_in_background(bytecode: EnginePrepared) -> Result<Prepared, PrepareError> {
+/// Returns [`PrepareError`] if bytecode verification or compilation fails.
+pub fn compile_to_run(
+    bytecode: EnginePrepared,
+    has_limits: bool,
+) -> Result<Prepared, PrepareError> {
+    if has_limits {
+        return compile_prepared(bytecode);
+    }
     compile_with(bytecode, |program| {
         Ok(CompiledRegionModule::compile_when_hot(program))
     })
+}
+
+/// Prepares `program` for `entry`, with the root service layer `root` if there is
+/// one, and compiles it with [`compile_to_run`].
+///
+/// # Errors
+/// Returns [`PrepareError`] if validation, Engine preparation or compilation fails.
+pub fn prepare_to_run(
+    program: &Program,
+    entry: &Name,
+    root: Option<&Name>,
+    has_limits: bool,
+) -> Result<Prepared, PrepareError> {
+    let bytecode = match root {
+        Some(root) => engine::prepare_rooted(program, entry, root)?,
+        None => engine::prepare(program, entry)?,
+    };
+    compile_to_run(bytecode, has_limits)
 }
 
 fn compile_with(

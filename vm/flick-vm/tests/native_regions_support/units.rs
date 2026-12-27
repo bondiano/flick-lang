@@ -17,7 +17,7 @@ use super::native_regions_support::{
 const MODULE: &str = "Regions.Units";
 const FUEL: u64 = 200_000_000;
 
-const SRC: &str = r#"
+const SRC: &str = r"
 module Regions.Units exposing (told, chosen, caught, yielded, walked, stored, late)
 
 import Fail
@@ -95,7 +95,7 @@ late : Int -> Int
 let late n =
   let one a x = if x < n - 5 then step a x else List.fold_left step a rare
   List.fold_left one 0 (List.range 0 n)
-"#;
+";
 
 const FUNCTIONS: [&str; 7] = [
     "told", "chosen", "caught", "yielded", "walked", "stored", "late",

@@ -82,9 +82,10 @@ impl HeapPlan {
             }
             admits(bytecode, instr)
         };
-        let turns: BTreeMap<_, _> = (loops.iter())
-            .map(|(&(turn, _), &code)| (code, turn))
-            .collect();
+        let mut turns = BTreeMap::new();
+        for (&(turn, _), &code) in &loops {
+            turns.insert(code, turn);
+        }
         let is_wanted = |code| {
             let code = turns.get(&code).unwrap_or(&code);
             wanted.is_none_or(|wanted| wanted.contains(code))

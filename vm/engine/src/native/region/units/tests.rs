@@ -111,7 +111,7 @@ fn calls_around_release(released: Option<Arc<dyn RegionBackend>>) -> (u64, u64) 
     let bytecode = Arc::new(sum());
     let (release, gate) = mpsc::channel();
     let backend = Arc::new(GatedBackend(Mutex::new(gate)));
-    let regions = CompiledRegionModule::growing(&bytecode, backend, true);
+    let regions = CompiledRegionModule::growing(&bytecode, backend);
     for _ in 1..HOT {
         assert_eq!(region_calls(&bytecode, &regions), 0);
     }

@@ -2,8 +2,9 @@
 
 use std::fmt;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use flick_vm_core::Error;
 use flick_vm_core::flat::{FlatHeap, FlatVal};
@@ -281,9 +282,11 @@ impl Loaded {
                 entry,
                 start,
                 call,
-                &regions.globals,
-                globals,
-                &mut self.needed,
+                Reads {
+                    ids: &regions.globals,
+                    entry: globals,
+                    needed: &mut self.needed,
+                },
                 &mut evaluated,
             );
         });
@@ -346,22 +349,34 @@ enum Ended {
     Bailout,
 }
 
-/// Calls `entry` of the region. `globals` are the places in `ids` of the VM globals
-/// it reads, `needed` has those that turned out to be read as well, and `evaluated`
-/// gets those it computed itself. `None` on a trap.
+/// The VM globals that a call gets.
+struct Reads<'a> {
+    /// All that the module can read.
+    ids: &'a [usize],
+    /// The places in `ids` of those the entry reads.
+    entry: &'a [usize],
+    /// Those that turned out to be read as well.
+    needed: &'a mut Vec<Needed>,
+}
+
+/// Calls `entry` of the region. `evaluated` gets the globals it computed itself.
+/// `None` on a trap.
 fn enter(
     region: &mut dyn RegionExecution,
     entry: usize,
     start: RegionStart,
     call: &Call<'_>,
-    ids: &[usize],
-    globals: &[usize],
-    needed: &mut Vec<Needed>,
+    reads: Reads<'_>,
     evaluated: &mut Vec<(usize, FlatVal)>,
 ) -> Option<Ended> {
     if !region.reset(start) {
         return None;
     }
+    let Reads {
+        ids,
+        entry: globals,
+        needed,
+    } = reads;
     for at in (globals.iter().copied()).chain(needed.iter().map(|global| global.at)) {
         let value = match call.globals.get(ids[at]) {
             Some(GlobalState::Initializing) => val_initializing(),

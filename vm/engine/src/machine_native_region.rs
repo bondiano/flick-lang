@@ -84,7 +84,7 @@ impl Machine<'_, '_> {
         if let Some(native) = &self.native
             && native.regions.miss(code)
         {
-            native.regions.compile_next(code, iter::empty());
+            native.regions.compile_next(code, &mut iter::empty());
         }
     }
 
@@ -95,8 +95,8 @@ impl Machine<'_, '_> {
         if let Some(native) = &self.native
             && native.regions.count_call(code)
         {
-            let callers = self.frames.iter().rev().map(|frame| frame.code);
-            native.regions.compile_next(code, callers);
+            let mut callers = self.frames.iter().rev().map(|frame| frame.code);
+            native.regions.compile_next(code, &mut callers);
         }
     }
 
