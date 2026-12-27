@@ -190,6 +190,28 @@ fn javascript_files_have_the_path_of_the_module() {
     }
 }
 
+/// The TypeScript form of the project's type is not one of the official type
+/// of the same path.
+#[test]
+fn a_projection_keeps_the_forms_of_modules_of_one_path_apart() {
+    let dir = app("package-modules-forms", "js");
+    let own =
+        "module Duration exposing (Duration(..))\n\n@ts \"Mine\"\ntype Duration = Mine String\n";
+    fs::write(dir.join("src/Duration.fl"), own).expect("the project's module");
+    let waits = "module App.Waits exposing (wait, mine)\n\nimport Duration\nimport std.Duration as Time\n\nwait : Unit -> Time.Duration\nlet wait () = Time.zero\n\nmine : Unit -> Duration.Duration\nlet mine () = Duration.Mine \"a\"\n";
+    fs::write(dir.join("src/App/Waits.fl"), waits).expect("the module");
+    let inspected = flick_in(&dir, &["inspect", "App.Waits", "--emit", "mapping"]);
+    let shown = text(&inspected.stdout);
+    let exported = |name: &str| {
+        (shown
+            .split("\\n")
+            .find(|line| line.contains(&format!("const {name}:"))))
+        .unwrap_or_else(|| panic!("no {name} in {shown}{}", text(&inspected.stderr)))
+    };
+    assert!(exported("mine").ends_with("=> Mine;"), "{shown}");
+    assert!(exported("wait").ends_with(".Duration;"), "{shown}");
+}
+
 /// The REPL and `inspect` take and show the paths sources write.
 #[test]
 fn the_repl_and_inspect_name_modules_by_path() {
