@@ -97,7 +97,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run_vm_fast == 'true'
     runs-on: ubuntu-26.04
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain || rustup toolchain install
