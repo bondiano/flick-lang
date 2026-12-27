@@ -29,7 +29,7 @@ let open_pool name salt =
   Resource.make
     (task {
       say ("open:" ++ name)
-      Pool { tag = name; salt = salt }
+      Pool { tag = name; salt }
     })
     (fun (Pool info) exit -> say ("close:" ++ info.tag ++ ":" ++ ended exit))
 
@@ -41,9 +41,7 @@ let run_success_scope () = scope {
   let pool = open_pool "pool" 13
   Scope.defer (fun exit -> say ("defer:pool:" ++ ended exit))
   Stream.range 1 128
-  |> Stream.map_effect_par
-    { concurrency = Some 4; unordered = false }
-    (process_item pool _)
+  |> Stream.map_effect_par { concurrency = Some 4; unordered = false } (process_item pool _)
   |> Stream.filter (fun x -> x % 2 == 0)
   |> Stream.run_fold (0, 0) (fun (acc, cnt) y -> ((acc * 31 + y) % 1000003, cnt + 1))
 }
@@ -52,14 +50,9 @@ run_failing_scope : Unit ->{IO, Async; StreamAbort} Int
 let run_failing_scope () = scope {
   let pool = open_pool "guarded" 29
   Stream.range 1 16
-  |> Stream.map_effect_par
-    { concurrency = Some 2; unordered = false }
-    (fun x ->
-      if x == 5 then
-        Fail.fail (StreamAbort x)
-      else
-        process_item pool x
-    )
+  |> Stream.map_effect_par { concurrency = Some 2; unordered = false } (fun x ->
+    if x == 5 then Fail.fail (StreamAbort x) else process_item pool x
+  )
   |> Stream.run_fold 0 (fun acc y -> (acc + y) % 1000003)
 }
 
