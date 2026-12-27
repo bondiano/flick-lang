@@ -38,6 +38,8 @@ pub mod loop_range;
 mod loop_range_interval;
 mod lower;
 pub mod templates;
+#[cfg(any(feature = "opt", test))]
+pub mod transient;
 mod type_util;
 mod types;
 mod work;
@@ -48,6 +50,8 @@ mod dense_loop_tests;
 mod loop_range_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod transient_tests;
 
 use std::collections::BTreeMap;
 use std::error;

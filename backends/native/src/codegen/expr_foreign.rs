@@ -301,7 +301,7 @@ impl FnLower<'_> {
         clippy::too_many_lines,
         reason = "dispatches built-in foreign intrinsics with borrow-aware lowering"
     )]
-    fn lower_foreign_call(
+    pub(super) fn lower_foreign_call(
         &mut self,
         module: &str,
         name: &str,

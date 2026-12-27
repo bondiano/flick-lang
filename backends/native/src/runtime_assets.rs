@@ -28,6 +28,10 @@ const ALL_HEADERS: &[(&str, &str)] = &[
         "runtime/include/flick_wasm_cabi.h",
         include_str!("../runtime/include/flick_wasm_cabi.h"),
     ),
+    (
+        "runtime/include/flick_native_collections.h",
+        include_str!("../runtime/include/flick_native_collections.h"),
+    ),
 ];
 
 const NATIVE_UNITS: &[(&str, &str)] = &[
@@ -68,6 +72,22 @@ const NATIVE_UNITS: &[(&str, &str)] = &[
         "runtime/src/host_posix.c",
         include_str!("../runtime/src/host_posix.c"),
     ),
+    (
+        "runtime/src/collections_common.c",
+        include_str!("../runtime/src/collections_common.c"),
+    ),
+    (
+        "runtime/src/collections.c",
+        include_str!("../runtime/src/collections.c"),
+    ),
+    (
+        "runtime/src/collections_trie.c",
+        include_str!("../runtime/src/collections_trie.c"),
+    ),
+    (
+        "runtime/src/collections_hashring.c",
+        include_str!("../runtime/src/collections_hashring.c"),
+    ),
 ];
 
 const WASM32_UNITS: &[(&str, &str)] = &[
@@ -99,6 +119,22 @@ const WASM32_UNITS: &[(&str, &str)] = &[
     (
         "runtime/src/wasm_cabi.c",
         include_str!("../runtime/src/wasm_cabi.c"),
+    ),
+    (
+        "runtime/src/collections_common.c",
+        include_str!("../runtime/src/collections_common.c"),
+    ),
+    (
+        "runtime/src/collections.c",
+        include_str!("../runtime/src/collections.c"),
+    ),
+    (
+        "runtime/src/collections_trie.c",
+        include_str!("../runtime/src/collections_trie.c"),
+    ),
+    (
+        "runtime/src/collections_hashring.c",
+        include_str!("../runtime/src/collections_hashring.c"),
     ),
 ];
 
@@ -148,6 +184,7 @@ impl RuntimeUsage {
     const WASM_CABI: u16 = 1 << 7;
     const ARRAY: u16 = 1 << 8;
     const BYTES: u16 = 1 << 9;
+    const COLLECTIONS: u16 = 1 << 10;
 
     #[must_use]
     pub const fn empty() -> Self {
@@ -188,6 +225,15 @@ impl RuntimeUsage {
 
     pub fn mark_bytes(&mut self) {
         self.0 |= Self::RC | Self::UTF16 | Self::ARRAY | Self::BYTES;
+    }
+
+    pub fn mark_collections(&mut self) {
+        self.0 |= Self::RC | Self::UTF16 | Self::COLLECTIONS;
+    }
+
+    #[must_use]
+    pub const fn has_collections(self) -> bool {
+        (self.0 & Self::COLLECTIONS) != 0
     }
 
     #[must_use]
@@ -254,6 +300,10 @@ impl RuntimeUsage {
 
     /// Embedded headers and C99 source files needed to compile and link this usage.
     #[must_use]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "deterministic runtime slice file manifest"
+    )]
     pub fn selected_files(self) -> Vec<(&'static str, &'static str)> {
         if self.is_empty() {
             return Vec::new();
@@ -270,6 +320,10 @@ impl RuntimeUsage {
             (
                 "runtime/include/flick_native_boundary.h",
                 include_str!("../runtime/include/flick_native_boundary.h"),
+            ),
+            (
+                "runtime/include/flick_native_collections.h",
+                include_str!("../runtime/include/flick_native_collections.h"),
             ),
         ];
         if self.has_boundary() {
@@ -319,6 +373,24 @@ impl RuntimeUsage {
             files.push((
                 "runtime/src/bytes.c",
                 include_str!("../runtime/src/bytes.c"),
+            ));
+        }
+        if self.has_collections() {
+            files.push((
+                "runtime/src/collections_common.c",
+                include_str!("../runtime/src/collections_common.c"),
+            ));
+            files.push((
+                "runtime/src/collections.c",
+                include_str!("../runtime/src/collections.c"),
+            ));
+            files.push((
+                "runtime/src/collections_trie.c",
+                include_str!("../runtime/src/collections_trie.c"),
+            ));
+            files.push((
+                "runtime/src/collections_hashring.c",
+                include_str!("../runtime/src/collections_hashring.c"),
             ));
         }
         if self.has_effects() {

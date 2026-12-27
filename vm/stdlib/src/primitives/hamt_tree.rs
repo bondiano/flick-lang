@@ -1,13 +1,15 @@
 //! Unified HAMT tree descent (`insert_node`, `remove_node`) and general bucket ops.
 
+use std::mem;
+
 use super::hamt_nodes::{
     NodeUpdate, alloc_list, alloc_option_none, alloc_option_some, alloc_single_leaf, alloc_tuple,
     dup_entry_pairs, finish_branch_delete, finish_branch_insert, finish_branch_replace,
     inplace_leaf_push, inplace_leaf_remove, inplace_leaf_replace, split_leaves,
 };
 use super::hamt_ops::{
-    FRAG_BITS, MAX_SHIFT, bit_pos, dup_pair, find_leaf_id, frag, is_unique_node, slot_index,
-    to_u32, wrap_collection,
+    EditMode, FRAG_BITS, MAX_SHIFT, bit_pos, dup_pair, find_leaf_id, frag, is_unique_node,
+    is_writable_node, slot_index, to_u32, wrap_collection,
 };
 use super::list_ops::{expect_int, slice_reps};
 use super::{Data, Error, Fuel, Heap, ObjectId, Value, charge, equal, unsupported};
@@ -96,14 +98,23 @@ fn find_key_index(
     Ok(None)
 }
 
-fn alloc_leaf_for_op(heap: &mut Heap, hash: u32, op: InsertOp<'_>) -> Result<Value, Error> {
+fn alloc_leaf_for_op(
+    heap: &mut Heap,
+    hash: u32,
+    op: InsertOp<'_>,
+    mode: EditMode,
+) -> Result<Value, Error> {
     match op {
         InsertOp::Prim { key, val, .. } | InsertOp::Fresh { key, val } => {
-            alloc_single_leaf(heap, hash, key, val)
+            alloc_single_leaf(heap, hash, key, val, mode)
         }
         InsertOp::ReplaceEntries(reps) => {
             let entries = dup_entry_pairs(heap, reps)?;
-            heap.try_allocate(Data::HamtLeaf { hash, entries })
+            heap.try_allocate(Data::HamtLeaf {
+                hash,
+                edit_token: mode.token(),
+                entries,
+            })
         }
     }
 }
@@ -118,7 +129,9 @@ fn inspect_insert_step(
     fuel: Fuel<'_>,
 ) -> Result<InsertStep, Error> {
     match &heap.object(id)?.data {
-        Data::HamtLeaf { hash: h, entries } if *h == hash => match op {
+        Data::HamtLeaf {
+            hash: h, entries, ..
+        } if *h == hash => match op {
             InsertOp::ReplaceEntries(_) => Ok(InsertStep::LeafReplaceAll),
             InsertOp::Fresh { key, val } => {
                 if node_unique {
@@ -159,13 +172,20 @@ fn inspect_insert_step(
             }
         },
         Data::HamtLeaf { hash: h, .. } => Ok(InsertStep::LeafSplit(*h)),
-        Data::HamtBranch { bitmap, children } => Ok(InsertStep::Branch(inspect_branch(
+        Data::HamtBranch {
+            bitmap, children, ..
+        } => Ok(InsertStep::Branch(inspect_branch(
             *bitmap, children, shift, hash,
         )?)),
         _ => Err(unsupported("expected HAMT node")),
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "recursive HAMT descent carries heap, node, shift, hash, op, uniqueness, edit mode, and fuel"
+)]
 pub(super) fn insert_node(
     heap: &mut Heap,
     node: &Value,
@@ -173,66 +193,111 @@ pub(super) fn insert_node(
     hash: u32,
     op: InsertOp<'_>,
     unique: bool,
+    mode: EditMode,
     fuel: Fuel<'_>,
 ) -> Result<(NodeUpdate, bool), Error> {
     charge(fuel, 1)?;
     if matches!(node, Value::Unit) {
         return Ok((
-            NodeUpdate::Replaced(alloc_leaf_for_op(heap, hash, op)?),
+            NodeUpdate::Replaced(alloc_leaf_for_op(heap, hash, op, mode)?),
             true,
         ));
     }
     let Value::Object(tok) = node else {
         return Err(unsupported("expected HAMT node"));
     };
-    let node_unique = unique && heap.is_unique_reusable(tok.id())?;
+    let node_unique = unique && is_writable_node(heap, tok.id(), mode)?;
     match inspect_insert_step(heap, tok.id(), shift, hash, op, node_unique, fuel)? {
         InsertStep::LeafKeep => Ok((NodeUpdate::Unchanged, false)),
-        InsertStep::LeafReplaceAll => Ok((
-            NodeUpdate::Replaced(alloc_leaf_for_op(heap, hash, op)?),
-            false,
-        )),
+        InsertStep::LeafReplaceAll => {
+            if node_unique {
+                let InsertOp::ReplaceEntries(reps) = op else {
+                    return Err(unsupported("unexpected replace-all op"));
+                };
+                let new_entries = dup_entry_pairs(heap, reps)?;
+                let old_entries = {
+                    let Data::HamtLeaf { entries, .. } = &mut heap.object_mut(tok.id())?.data
+                    else {
+                        let flat: Vec<Value> =
+                            new_entries.into_iter().flat_map(|(a, b)| [a, b]).collect();
+                        let _ = heap.drop_values(flat);
+                        return Err(unsupported("expected HAMT leaf"));
+                    };
+                    mem::replace(entries, new_entries)
+                };
+                let flat: Vec<Value> = old_entries.into_iter().flat_map(|(a, b)| [a, b]).collect();
+                heap.drop_values(flat)?;
+                heap.refresh_object_bytes(tok.id())?;
+                heap.record_reuse();
+                if mode.is_session() {
+                    heap.record_transient_in_place_edit();
+                }
+                return Ok((NodeUpdate::MutatedInPlace, false));
+            }
+            if mode.is_session() {
+                heap.record_transient_copied_node();
+            }
+            Ok((
+                NodeUpdate::Replaced(alloc_leaf_for_op(heap, hash, op, mode)?),
+                false,
+            ))
+        }
         InsertStep::LeafReplaceUnique(pos) => {
             let InsertOp::Prim { key, val, .. } = op else {
                 return Err(unsupported("unexpected replace-unique op"));
             };
-            inplace_leaf_replace(heap, tok.id(), pos, key, val)?;
+            inplace_leaf_replace(heap, tok.id(), pos, key, val, mode)?;
             Ok((NodeUpdate::MutatedInPlace, false))
         }
         InsertStep::LeafPushUnique => {
             let (InsertOp::Prim { key, val, .. } | InsertOp::Fresh { key, val }) = op else {
                 return Err(unsupported("unexpected push-unique op"));
             };
-            inplace_leaf_push(heap, tok.id(), key, val)?;
+            inplace_leaf_push(heap, tok.id(), key, val, mode)?;
             Ok((NodeUpdate::MutatedInPlace, true))
         }
         InsertStep::LeafUpdateShared { reps, added } => {
+            if mode.is_session() {
+                heap.record_transient_copied_node();
+            }
             let entries = dup_entry_pairs(heap, &reps)?;
             Ok((
-                NodeUpdate::Replaced(heap.try_allocate(Data::HamtLeaf { hash, entries })?),
+                NodeUpdate::Replaced(heap.try_allocate(Data::HamtLeaf {
+                    hash,
+                    edit_token: mode.token(),
+                    entries,
+                })?),
                 added,
             ))
         }
         InsertStep::LeafSplit(h1) => {
-            let new_leaf = alloc_leaf_for_op(heap, hash, op)?;
-            let branch = split_leaves(heap, shift, node, h1, new_leaf, hash, fuel)?;
+            let new_leaf = alloc_leaf_for_op(heap, hash, op, mode)?;
+            let branch = split_leaves(heap, shift, node, h1, new_leaf, hash, mode, fuel)?;
             Ok((NodeUpdate::Replaced(branch), true))
         }
         InsertStep::Branch(BranchSlot::Absent { bit, idx }) => {
-            let new_leaf = alloc_leaf_for_op(heap, hash, op)?;
+            let new_leaf = alloc_leaf_for_op(heap, hash, op, mode)?;
             Ok((
-                finish_branch_insert(heap, tok.id(), node_unique, bit, idx, new_leaf)?,
+                finish_branch_insert(heap, tok.id(), node_unique, bit, idx, new_leaf, mode)?,
                 true,
             ))
         }
         InsertStep::Branch(BranchSlot::Present { idx, child, .. }) => {
-            let (upd, added) =
-                insert_node(heap, &child, shift + FRAG_BITS, hash, op, node_unique, fuel)?;
+            let (upd, added) = insert_node(
+                heap,
+                &child,
+                shift + FRAG_BITS,
+                hash,
+                op,
+                node_unique,
+                mode,
+                fuel,
+            )?;
             match upd {
                 NodeUpdate::Unchanged => Ok((NodeUpdate::Unchanged, false)),
                 NodeUpdate::MutatedInPlace => Ok((NodeUpdate::MutatedInPlace, added)),
                 NodeUpdate::Replaced(updated) => Ok((
-                    finish_branch_replace(heap, tok.id(), node_unique, idx, updated)?,
+                    finish_branch_replace(heap, tok.id(), node_unique, idx, updated, mode)?,
                     added,
                 )),
             }
@@ -250,7 +315,9 @@ fn inspect_remove_step(
     fuel: Fuel<'_>,
 ) -> Result<RemoveStep, Error> {
     match &heap.object(id)?.data {
-        Data::HamtLeaf { hash: h, entries } if *h == hash => {
+        Data::HamtLeaf {
+            hash: h, entries, ..
+        } if *h == hash => {
             let Some(key) = key else {
                 return Ok(RemoveStep::LeafEmpty);
             };
@@ -270,18 +337,20 @@ fn inspect_remove_step(
             }
         }
         Data::HamtLeaf { .. } => Ok(RemoveStep::Absent),
-        Data::HamtBranch { bitmap, children } => {
-            match inspect_branch(*bitmap, children, shift, hash)? {
-                BranchSlot::Absent { .. } => Ok(RemoveStep::Absent),
-                BranchSlot::Present { bit, idx, child } => {
-                    Ok(RemoveStep::Branch { bit, idx, child })
-                }
-            }
-        }
+        Data::HamtBranch {
+            bitmap, children, ..
+        } => match inspect_branch(*bitmap, children, shift, hash)? {
+            BranchSlot::Absent { .. } => Ok(RemoveStep::Absent),
+            BranchSlot::Present { bit, idx, child } => Ok(RemoveStep::Branch { bit, idx, child }),
+        },
         _ => Err(unsupported("expected HAMT node")),
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "recursive HAMT removal carries heap, node, shift, hash, key, uniqueness, edit mode, and fuel"
+)]
 pub(super) fn remove_node(
     heap: &mut Heap,
     node: &Value,
@@ -289,6 +358,7 @@ pub(super) fn remove_node(
     hash: u32,
     key: Option<&Value>,
     unique: bool,
+    mode: EditMode,
     fuel: Fuel<'_>,
 ) -> Result<NodeUpdate, Error> {
     charge(fuel, 1)?;
@@ -298,19 +368,24 @@ pub(super) fn remove_node(
     let Value::Object(tok) = node else {
         return Err(unsupported("expected HAMT node"));
     };
-    let node_unique = unique && heap.is_unique_reusable(tok.id())?;
+    let node_unique = unique && is_writable_node(heap, tok.id(), mode)?;
     match inspect_remove_step(heap, tok.id(), shift, hash, key, node_unique, fuel)? {
         RemoveStep::Absent => Ok(NodeUpdate::Unchanged),
         RemoveStep::LeafEmpty => Ok(NodeUpdate::Replaced(Value::Unit)),
         RemoveStep::LeafShrinkUnique(pos) => {
-            inplace_leaf_remove(heap, tok.id(), pos)?;
+            inplace_leaf_remove(heap, tok.id(), pos, mode)?;
             Ok(NodeUpdate::MutatedInPlace)
         }
         RemoveStep::LeafShrinkShared(reps) => {
+            if mode.is_session() {
+                heap.record_transient_copied_node();
+            }
             let entries = dup_entry_pairs(heap, &reps)?;
-            Ok(NodeUpdate::Replaced(
-                heap.try_allocate(Data::HamtLeaf { hash, entries })?,
-            ))
+            Ok(NodeUpdate::Replaced(heap.try_allocate(Data::HamtLeaf {
+                hash,
+                edit_token: mode.token(),
+                entries,
+            })?))
         }
         RemoveStep::Branch { bit, idx, child } => {
             match remove_node(
@@ -320,12 +395,13 @@ pub(super) fn remove_node(
                 hash,
                 key,
                 node_unique,
+                mode,
                 fuel,
             )? {
                 NodeUpdate::Unchanged => Ok(NodeUpdate::Unchanged),
                 NodeUpdate::MutatedInPlace => Ok(NodeUpdate::MutatedInPlace),
                 NodeUpdate::Replaced(updated) => {
-                    finish_branch_delete(heap, tok.id(), node_unique, bit, idx, updated)
+                    finish_branch_delete(heap, tok.id(), node_unique, bit, idx, updated, mode)
                 }
             }
         }
@@ -383,6 +459,7 @@ pub(super) fn insert_fresh_op(
         hash,
         InsertOp::Fresh { key, val },
         unique,
+        EditMode::Persistent,
         fuel,
     )?;
     match upd {
@@ -403,7 +480,16 @@ pub(super) fn set_bucket_op(
     charge(fuel, item_reps.len())?;
     let unique = is_unique_node(heap, root)?;
     let upd = if item_reps.is_empty() {
-        remove_node(heap, root, 0, hash, None, unique, fuel)?
+        remove_node(
+            heap,
+            root,
+            0,
+            hash,
+            None,
+            unique,
+            EditMode::Persistent,
+            fuel,
+        )?
     } else {
         let mut entry_reps = Vec::with_capacity(item_reps.len());
         for item in &item_reps {
@@ -418,6 +504,7 @@ pub(super) fn set_bucket_op(
             hash,
             InsertOp::ReplaceEntries(&entry_reps),
             unique,
+            EditMode::Persistent,
             fuel,
         )?
         .0
@@ -444,6 +531,9 @@ pub(super) fn build_collection(
         let v = heap.field(item, 2)?.representation();
         triples.push((h, k, v));
     }
+    let tok = heap.next_edit_token();
+    heap.record_transient_session();
+    let mode = EditMode::Session(tok);
     let mut acc_root = Value::Unit;
     for (h, kr, vr) in &triples {
         match insert_node(
@@ -453,6 +543,7 @@ pub(super) fn build_collection(
             *h,
             InsertOp::Fresh { key: kr, val: vr },
             true,
+            mode,
             fuel,
         ) {
             Ok((NodeUpdate::Unchanged | NodeUpdate::MutatedInPlace, _)) => {}

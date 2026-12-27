@@ -489,6 +489,7 @@ fn serialize_exports(
             "utf16": emitted.runtime_usage.has_utf16(),
             "array": emitted.runtime_usage.has_array(),
             "bytes": emitted.runtime_usage.has_bytes(),
+            "collections": emitted.runtime_usage.has_collections(),
             "effects": emitted.runtime_usage.has_effects(),
             "arena": emitted.runtime_usage.has_arena(),
             "numeric": emitted.runtime_usage.has_numeric(),
