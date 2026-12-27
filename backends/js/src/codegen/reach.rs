@@ -49,14 +49,15 @@ pub fn reachable_builtin_items(
             seed_key((re.module.clone(), re.name.clone()));
         }
     }
-    // Seed only zero-import lang constructors that release evaluation may materialize;
-    // lazy optimization helpers are seeded lazily below only when `LazyMake`/`LazyForce` is reached.
+    // Seed zero-import constructors that release evaluation may materialize.
+    // Other optimizer dependencies are added when their producers are reached.
     for role in [Lang::Some, Lang::None, Lang::Ok, Lang::Err] {
         if let Some((module, name)) = lang.get(role) {
             seed_key((module.to_owned(), name.to_owned()));
         }
     }
     let mut seeded_lazy = false;
+    let mut seeded_bytes = false;
     for key in extra_seeds {
         seed_key(key.clone());
     }
@@ -65,7 +66,17 @@ pub fn reachable_builtin_items(
         while let Some(key) = pending_val.pop() {
             if !seeded_lazy && is_lazy_trigger(lang, &key) {
                 seeded_lazy = true;
-                seed_lazy_helpers(lang, &mut external_refs, &mut pending_val);
+                seed_helpers(lang, LAZY_HELPERS, &mut external_refs, &mut pending_val);
+            }
+            // Built-ins are pruned before list fusion can replace a byte
+            // producer by a loop over length and proven indexed reads.
+            if !seeded_bytes
+                && key.0 == "Bytes"
+                && lang.builtin(&key.0)
+                && matches!(key.1.as_str(), "bytes_to_seq" | "to_list")
+            {
+                seeded_bytes = true;
+                seed_helpers(lang, BYTE_HELPERS, &mut external_refs, &mut pending_val);
             }
             if let Some(&at) = val_index.get(&key) {
                 pending_items.push(at);
@@ -129,21 +140,25 @@ fn is_lazy_trigger(lang: &Known<'_>, key: &reach::Key) -> bool {
     lang.is(Lang::LazyMake, &key.0, &key.1) || lang.is(Lang::LazyForce, &key.0, &key.1)
 }
 
-fn seed_lazy_helpers(
+const LAZY_HELPERS: &[Lang] = &[
+    Lang::LazyMakeLocal,
+    Lang::LazyDone,
+    Lang::LazyRead,
+    Lang::LazyForce,
+];
+const BYTE_HELPERS: &[Lang] = &[Lang::BytesLength, Lang::BytesGetProven];
+
+fn seed_helpers(
     lang: &Known<'_>,
+    roles: &[Lang],
     external_refs: &mut HashSet<reach::Key>,
     pending_val: &mut Vec<reach::Key>,
 ) {
-    for role in [
-        Lang::LazyMakeLocal,
-        Lang::LazyDone,
-        Lang::LazyRead,
-        Lang::LazyForce,
-    ] {
+    for &role in roles {
         if let Some((module, name)) = lang.get(role) {
-            let lazy_key = (module.to_owned(), name.to_owned());
-            external_refs.insert(lazy_key.clone());
-            pending_val.push(lazy_key);
+            let key = (module.to_owned(), name.to_owned());
+            external_refs.insert(key.clone());
+            pending_val.push(key);
         }
     }
 }
