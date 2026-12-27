@@ -113,6 +113,15 @@ pub fn prepare_session_for_plugins_with_opts(
     prepare_session_inner(program, entry, root, extra_codes, opts, true)
 }
 
+/// Takes in the functions `codes` that the program has, and adds their places to `held`.
+fn hold(lowering: &mut Lowering<'_>, codes: &BTreeSet<CodeId>, held: &mut BTreeSet<usize>) {
+    for &code in codes {
+        if lowering.program.functions.contains_key(&code) {
+            held.insert(lowering.codes.intern(code));
+        }
+    }
+}
+
 fn prepare_session_inner(
     program: &Program,
     entry: &Name,
@@ -143,18 +152,15 @@ fn prepare_session_inner(
         operations: Interner::default(),
         #[cfg(not(target_arch = "wasm32"))]
         native_calls: Vec::new(),
-        fuse: opts.fuse,
+        opts,
         plugins,
         #[cfg(not(target_arch = "wasm32"))]
         native_ffi: true,
     };
     let entry_id = lowering.intern_global(entry);
     let root_id = root.map(|root_name| lowering.intern_global(root_name));
-    for &code in extra_codes {
-        if program.functions.contains_key(&code) {
-            lowering.codes.intern(code);
-        }
-    }
+    let mut held = BTreeSet::new();
+    hold(&mut lowering, extra_codes, &mut held);
     let mut functions = Vec::new();
     while let Some(&code) = lowering.codes.values.get(functions.len()) {
         functions.push(lowering.prepare_function(code, &program.functions[&code])?);
@@ -176,6 +182,7 @@ fn prepare_session_inner(
         ir_codes: lowering.codes.values,
         code_indices: lowering.codes.entries,
         globals,
+        held,
         global_names: lowering.globals.values,
         entry: entry_id,
         root: root_id,
@@ -247,7 +254,7 @@ pub fn extend_prepared(
         operations: interner_from_vec(op_pairs),
         #[cfg(not(target_arch = "wasm32"))]
         native_calls: prepared.native_calls.clone(),
-        fuse: true,
+        opts: PrepareOpts::all(),
         plugins: false,
         #[cfg(not(target_arch = "wasm32"))]
         native_ffi: true,
@@ -259,11 +266,8 @@ pub fn extend_prepared(
     for name in target_globals {
         lowering.intern_global(name);
     }
-    for &code in extra_codes {
-        if program.functions.contains_key(&code) {
-            lowering.codes.intern(code);
-        }
-    }
+    let mut held = prepared.held.clone();
+    hold(&mut lowering, extra_codes, &mut held);
 
     let mut functions = prepared.functions.clone();
     while let Some(&code) = lowering.codes.values.get(functions.len()) {
@@ -287,6 +291,7 @@ pub fn extend_prepared(
         ir_codes: lowering.codes.values,
         code_indices: lowering.codes.entries,
         globals,
+        held,
         global_names: lowering.globals.values,
         entry: prepared.entry,
         root: prepared.root,

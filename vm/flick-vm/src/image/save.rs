@@ -14,7 +14,7 @@ use super::{
     GlobalEntry, ImageError, ImageManifest, ModuleRecord, PreparedMetadata, VmImage, compiler_hash,
     memory_ir_hash,
 };
-use crate::engine;
+use crate::engine::{self, PrepareError, PrepareOpts, Prepared};
 use crate::session::VmSession;
 use crate::session::program::collect_block_codes;
 
@@ -293,8 +293,19 @@ pub fn build_static_image(
     })
 }
 
+/// The bytecode whose counts the metadata of an image holds. It keeps helpers
+/// apart, as when the first images were written, so those still match; the
+/// bytecode that runs is prepared and verified on its own.
+pub(crate) fn prepare_counted(program: &Program, entry: &Name) -> Result<Prepared, PrepareError> {
+    let opts = PrepareOpts {
+        nameless_helpers: false,
+        ..PrepareOpts::all()
+    };
+    engine::prepare_with_opts(program, entry, None, opts)
+}
+
 fn try_prepare_metadata(program: &Program, entry: &Name) -> Option<PreparedMetadata> {
-    let prepared = engine::prepare(program, entry).ok()?;
+    let prepared = prepare_counted(program, entry).ok()?;
     let stats = prepared.stats();
     let ir_bytes = cbor_encode(program, "memory-ir").ok()?;
     Some(PreparedMetadata {
