@@ -20,7 +20,7 @@ use crate::native::{BailoutHook, RegionBailoutHook};
 use crate::verify_bytecode::verify_bytecode;
 use flick_vm_core::flat::FlatVal;
 use flick_vm_core::sandbox::CapabilitySet;
-use flick_vm_core::{Error, Heap, ProgramOutcome, TestCaseResult};
+use flick_vm_core::{Error, Heap, ProgramOutcome, TestCaseResult, next_execution_id};
 use flick_vm_kernel::value::KernelLanguageExit;
 use flick_vm_stdlib::HostMode;
 use flick_vm_stdlib::test_helpers::{
@@ -490,6 +490,7 @@ fn with_prepared_suite<'p, T>(
         let mut machine = Machine::new(
             &mut flat,
             image,
+            next_execution_id(),
             Vec::new(),
             fuel_per_test,
             host_mode,

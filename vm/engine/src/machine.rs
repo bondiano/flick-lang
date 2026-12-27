@@ -11,7 +11,7 @@ use flick_core::ir::memory::MemorySpan;
 use flick_vm_core::flat::{FlatCause, FlatHeap, FlatId, FlatVal};
 #[cfg(feature = "vm-plugins")]
 use flick_vm_core::plugins_abi::PluginInvoker;
-use flick_vm_core::{Heap, ObjectId, Value, next_execution_id};
+use flick_vm_core::{Heap, ObjectId, Value};
 use flick_vm_stdlib::ffi_abi::LinkedFfi;
 use flick_vm_stdlib::primitives::IsaacRng;
 use flick_vm_stdlib::runtime::interrupt;
@@ -187,17 +187,17 @@ pub(super) struct Machine<'p, 'h> {
 }
 
 impl<'p, 'h> Machine<'p, 'h> {
-    #[allow(clippy::too_many_lines)]
+    #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
     pub(super) fn new(
         heap: &'h mut FlatHeap,
         image: &'p Prepared,
+        execution: usize,
         arguments: Vec<FlatVal>,
         fuel: u64,
         host_mode: HostMode,
         program_args: Vec<String>,
         main_protocol: bool,
     ) -> Self {
-        let execution = next_execution_id();
         heap.set_ir_codes(&image.ir_codes);
         heap.set_execution(execution);
         let fallback_flat_tables =
@@ -331,11 +331,6 @@ impl<'p, 'h> Machine<'p, 'h> {
         counters.ffi_calls = self.ffi_calls;
         counters.ffi_copies = self.ffi_copies;
         counters
-    }
-
-    pub(super) fn set_execution(&mut self, execution: usize) {
-        self.execution = execution;
-        self.heap.set_execution(execution);
     }
 
     #[inline]
