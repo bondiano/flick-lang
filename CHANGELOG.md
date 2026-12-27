@@ -6,6 +6,10 @@ break programs.
 
 ## Unreleased
 
+- The user cache no longer grows with every build: it keeps the last 256
+  answers of each of the last 8 backends, and all output directories share
+  256 lock files. Each run removes up to 1000 files of a cache that is
+  already large.
 - [`Buffer.Range`](docs/src/content/docs/reference/buffers.md) reads and writes
   a part of a buffer without copying it. `LocalBuffer.lend`, `Arena.lend` and
   `BufferPool.lend` lend elements to read, and `BufferPool.lend_writer` lends
@@ -102,6 +106,8 @@ break programs.
   as in `type Nest a = Leaf a | More (Nest (a, a))`.
 - The VM no longer stops on a list of exactly 65,534 items, or overwrites the
   object after it.
+- In the browser REPL, Stop works for a phrase sent right after another one was
+  stopped. The button could stay off, and the phrase could end by itself.
 
 - **Breaking:** `Buffer.slice`, `Buffer.Local.fill` and `Buffer.Local.copy`
   say why they refuse a range: they return a `Result` with a

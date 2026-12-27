@@ -1,7 +1,7 @@
 //! The evaluator runs the code of other modules that names what its module
 //! keeps, which `generics` withholds from inlining and specialization.
 
-use flick_ir::{Arith, BinOp, ExprKind, ItemKind, Lit, Module, Num, OptimizeMode};
+use flick_ir::{Arith, BinOp, ExprKind, InlineHint, ItemKind, Lit, Module, Num, OptimizeMode};
 
 use super::super::{EvalConfig, EvalCounters, NoPrimitives, RetryTracker, run_module_pass};
 use super::{app, bin, empty_module, ex, global, int, lam, local, sp, val_item};
@@ -88,6 +88,32 @@ fn optimize_none_hides_imported_and_transitive_callees_from_evaluation() {
         });
         assert!(matches!(x(&module), ExprKind::App { .. }), "{opaque}");
     }
+}
+
+/// `Ext.shown n = { run = Ext.helper }`: the record can be written where it is
+/// made only with the code of `helper` in it.
+#[test]
+fn a_function_never_to_inline_is_not_copied_out_of_a_record() {
+    let with_hint = |inline| {
+        optimized(&move |owner, name| {
+            let mut def = kept(owner, name)?;
+            if name == "shown" {
+                let run = ("run".into(), global("Ext", "helper"));
+                def.body = lam(&["n"], ex(ExprKind::Record(vec![run])));
+            } else {
+                def.inline = inline;
+            }
+            Some(def)
+        })
+    };
+    let copied = with_hint(None);
+    assert!(
+        matches!(x(&copied), ExprKind::Record(_)),
+        "{:?}",
+        x(&copied)
+    );
+    let kept = with_hint(Some(InlineHint::Never));
+    assert!(matches!(x(&kept), ExprKind::App { .. }), "{:?}", x(&kept));
 }
 
 #[test]
