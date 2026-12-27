@@ -17,6 +17,7 @@ pub mod list_append;
 mod list_append_fresh;
 pub mod marshal;
 pub mod marshal_cold;
+mod marshal_deep;
 pub mod marshal_export;
 pub mod marshal_export_cold;
 #[cfg(feature = "native-heap")]
@@ -55,6 +56,8 @@ pub mod val;
 mod abi_bridge_tests;
 #[cfg(test)]
 mod c_struct_tests;
+#[cfg(test)]
+mod marshal_deep_tests;
 #[cfg(test)]
 mod tests;
 
