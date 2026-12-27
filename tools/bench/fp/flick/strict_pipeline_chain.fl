@@ -14,10 +14,11 @@ let run_workload n =
     List.range 0 n
     |> List.map (fun x -> (x * 37 + 13) % 1009)
     |> List.filter (fun x -> x % 3 != 0)
-    |> List.fold_left
-      (fun (acc, cnt) x -> ((acc * 31 + (x * 2 + 5) % 4093) % 1000003, cnt + 1))
-      (0, 0)
-  { checksum = checksum; kept = kept; inputs = n }
+    |> List.fold_left (fun (acc, cnt) x -> ((acc * 31 + (x * 2 + 5) % 4093) % 1000003, cnt + 1)) (
+      0,
+      0,
+    )
+  { checksum; kept; inputs = n }
 
 @export "bench_checksum"
 bench_checksum : Unit -> Int
@@ -28,8 +29,8 @@ let main () =
   let out = run_workload 4000
   Host.raw_stdout_line
     ("checksum="
-    ++ Int.to_string out.checksum
-    ++ " kept="
-    ++ Int.to_string out.kept
-    ++ " inputs="
-    ++ Int.to_string out.inputs)
+      ++ Int.to_string out.checksum
+      ++ " kept="
+      ++ Int.to_string out.kept
+      ++ " inputs="
+      ++ Int.to_string out.inputs)

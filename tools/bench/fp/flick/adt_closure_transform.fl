@@ -6,10 +6,7 @@ import Host
 import Int
 import List
 
-type Signal
-  = Pulse Int
-  | Pair Int Int
-  | Scale Int Signal
+type Signal = Pulse Int | Pair Int Int | Scale Int Signal
 
 type alias Summary = { checksum : Int; evals : Int; pulse : Int; pair : Int; scale : Int }
 
@@ -24,16 +21,15 @@ let make_signal i =
     Scale (i % 5 + 2) (Pulse (i % 67 + 1))
 
 make_transform : Int -> Int -> Signal -> Signal
-let make_transform factor bias =
-  fun sig ->
-    match sig with
-    | Pulse v -> Pulse ((v * factor + bias) % 65521)
-    | Pair a b -> Pair ((a + bias) % 65521) ((b * factor) % 65521)
-    | Scale k inner ->
-      match inner with
-      | Pulse v -> Scale (k + 1) (Pulse ((v + bias) % 65521))
-      | Pair a b -> Scale k (Pair (a + 1) (b + bias))
-      | Scale k2 deep -> Scale (k + k2) deep
+let make_transform factor bias = fun sig ->
+  match sig with
+  | Pulse v -> Pulse ((v * factor + bias) % 65521)
+  | Pair a b -> Pair ((a + bias) % 65521) ((b * factor) % 65521)
+  | Scale k inner ->
+    match inner with
+    | Pulse v -> Scale (k + 1) (Pulse ((v + bias) % 65521))
+    | Pair a b -> Scale k (Pair (a + 1) (b + bias))
+    | Scale k2 deep -> Scale (k + k2) deep
 
 eval_signal : Signal -> (Int, Int, Int, Int, Int)
 let rec eval_signal sig =
@@ -70,15 +66,15 @@ let bench_checksum () = (run_workload 2000).checksum
 format_summary : Summary -> String
 let format_summary s =
   "checksum="
-  ++ Int.to_string s.checksum
-  ++ " evals="
-  ++ Int.to_string s.evals
-  ++ " pulse="
-  ++ Int.to_string s.pulse
-  ++ " pair="
-  ++ Int.to_string s.pair
-  ++ " scale="
-  ++ Int.to_string s.scale
+    ++ Int.to_string s.checksum
+    ++ " evals="
+    ++ Int.to_string s.evals
+    ++ " pulse="
+    ++ Int.to_string s.pulse
+    ++ " pair="
+    ++ Int.to_string s.pair
+    ++ " scale="
+    ++ Int.to_string s.scale
 
 main : Unit ->{IO} Unit
 let main () = Host.raw_stdout_line (format_summary (run_workload 2000))
