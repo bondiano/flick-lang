@@ -323,6 +323,30 @@ mod tests {
     }
 
     #[test]
+    fn proven_byte_access_distinguishes_the_native_backend_from_the_go_host() {
+        for (backend, host, expected) in [
+            ("js", "node", "body"),
+            ("go", "native", "body"),
+            ("vm", "native", "foreign"),
+            ("wasm", "wasi", "foreign"),
+            ("native", "linux-x86_64", "foreign"),
+            ("native", "linux-aarch64", "foreign"),
+            ("native", "wasm32", "foreign"),
+        ] {
+            let env = NativeOverrideEnv {
+                active_tags: Some(BTreeSet::from([backend.to_owned(), host.to_owned()])),
+                active_backend_id: Some(format!("flick/{backend}")),
+                ..NativeOverrideEnv::official_js()
+            };
+            assert_eq!(
+                kind_in(&env, "Bytes", "get_proven"),
+                expected,
+                "{backend} with {host}"
+            );
+        }
+    }
+
+    #[test]
     fn select_native_reconciles_ownership_metadata_for_all_builtin_modules() {
         let bundle = builtin_bundle_of(false);
         let go = NativeOverrideEnv {
