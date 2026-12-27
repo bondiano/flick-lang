@@ -68,6 +68,7 @@ codegen/gadt_rows
 codegen/type_literals
 codegen/symbol_strings
 codegen/waiting_fields
+codegen/waiting_calls
 codegen/computed_patch
 codegen/gadt_derive
 codegen/gadt_dicts

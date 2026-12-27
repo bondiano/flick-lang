@@ -1,11 +1,12 @@
 //! Calls of `type let`s, closures, thunks, and primitives in `≡`.
 //!
 //! Calls are normalized before comparison and are never decomposed (from
-//! `F a ≡ F b` nothing follows of `a` and `b`). Domain stops (`Stop::Domain`)
+//! `F a ≡ F b` nothing follows of `a` and `b`); two waiting calls of one
+//! function are equal when their arguments are. Domain stops (`Stop::Domain`)
 //! and budget/limit exhaustion (`Stop::Budget`, `Stop::Limit`) fail immediately
 //! prior to reflexivity (`Patch Int ≡ Patch Int` is rejected). A waiting
-//! `Row.*` or `Symbol.*` primitive call equals only itself and fails at once on
-//! any other comparison rather than deferring an obligation.
+//! `Row.*` or `Symbol.*` primitive call equals only the same call and fails at
+//! once on any other comparison rather than deferring an obligation.
 
 use std::collections::BTreeSet;
 use std::mem;
@@ -38,6 +39,12 @@ impl Checker<'_> {
     fn try_normal(&self, t: &Type) -> Result<Type, Stop> {
         let unfolded = |x: &Type| self.unfolded(x);
         Reducer::new(&self.decls.type_lets, &unfolded).normal(&self.zonk(t))
+    }
+
+    /// Whether two waiting calls are one call, by a reduction of its own.
+    fn same_call(&self, a: &Type, b: &Type) -> bool {
+        let unfolded = |x: &Type| self.unfolded(x);
+        Reducer::new(&self.decls.type_lets, &unfolded).same_call(a, b) == Ok(true)
     }
 
     /// `τ ≡ τ'` of head-followed types where at least one is a call, an index
@@ -83,7 +90,7 @@ impl Checker<'_> {
                 }
             }
         }
-        if x == y || self.refining {
+        if x == y || self.refining || self.same_call(&x, &y) {
             return Some(Ok(()));
         }
         // Neither side is a waiting `Stuck` at its head: delegate to ordinary unification.

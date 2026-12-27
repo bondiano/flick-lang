@@ -948,13 +948,15 @@ slot        = { attr } (["mut" | "atomic"] field | field "?") ":" type
   order and waits when its subject is not known: `ElemOrSelf t` stays as it
   is until `t` is, and equals another type only once it reduces
   (`FLICK-T101`): a call is never taken apart, so `F a ~ F b` says nothing
-  of `a` and `b`. A function whose own type waits on a call, such as
-  `pick : ElemOrSelf t -> t -> ElemOrSelf t`, compiles: each use passes
-  what the call reduces to there. A declared type whose field, or whose
-  opaque body, waits on such a call compiles the same way: `type Holder t =
-  Holder (ElemOrSelf t)` takes the call's answer as one more parameter, and
-  `Holder (List Int)` passes `Int`. A call over the index of a GADT
-  constructor is not compiled yet (`FLICK-P012`).
+  of `a` and `b`. Two calls of one function that wait are equal when
+  their arguments reduce to the same: `F (1 + 1)` is `F 2`. A function
+  whose own type waits on a call, such as `pick : ElemOrSelf t -> t ->
+  ElemOrSelf t`, compiles: each use passes what the call reduces to
+  there. A declared type whose field, or whose opaque body, waits on such
+  a call compiles the same way: `type Holder t = Holder (ElemOrSelf t)`
+  takes the call's answer as one more parameter, and `Holder (List Int)`
+  passes `Int`. A call over the index of a GADT constructor is not
+  compiled yet (`FLICK-P012`).
   A type-level function goes where a function is expected, not where a
   declared type matches its parameter (`FLICK-T102`). The same reduction
   computes the record types in [Row primitives](../classes/#row-primitives),
