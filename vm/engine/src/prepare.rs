@@ -375,6 +375,7 @@ pub(super) fn prepare_inner(
         ir_codes: lowering.codes.values,
         code_indices: lowering.codes.entries,
         globals,
+        held: Vec::new(),
         global_names: lowering.globals.values,
         entry: entry_id,
         root: root_id,

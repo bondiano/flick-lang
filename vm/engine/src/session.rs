@@ -113,6 +113,15 @@ pub fn prepare_session_for_plugins_with_opts(
     prepare_session_inner(program, entry, root, extra_codes, opts, true)
 }
 
+/// Takes in the functions `codes` that `program` has, and returns their places.
+fn hold(lowering: &mut Lowering<'_>, codes: &BTreeSet<CodeId>) -> Vec<usize> {
+    let program = lowering.program;
+    let known = codes
+        .iter()
+        .filter(|code| program.functions.contains_key(code));
+    known.map(|&code| lowering.codes.intern(code)).collect()
+}
+
 fn prepare_session_inner(
     program: &Program,
     entry: &Name,
@@ -150,11 +159,7 @@ fn prepare_session_inner(
     };
     let entry_id = lowering.intern_global(entry);
     let root_id = root.map(|root_name| lowering.intern_global(root_name));
-    for &code in extra_codes {
-        if program.functions.contains_key(&code) {
-            lowering.codes.intern(code);
-        }
-    }
+    let held = hold(&mut lowering, extra_codes);
     let mut functions = Vec::new();
     while let Some(&code) = lowering.codes.values.get(functions.len()) {
         functions.push(lowering.prepare_function(code, &program.functions[&code])?);
@@ -176,6 +181,7 @@ fn prepare_session_inner(
         ir_codes: lowering.codes.values,
         code_indices: lowering.codes.entries,
         globals,
+        held,
         global_names: lowering.globals.values,
         entry: entry_id,
         root: root_id,
@@ -259,11 +265,8 @@ pub fn extend_prepared(
     for name in target_globals {
         lowering.intern_global(name);
     }
-    for &code in extra_codes {
-        if program.functions.contains_key(&code) {
-            lowering.codes.intern(code);
-        }
-    }
+    let mut held = hold(&mut lowering, extra_codes);
+    held.extend(&prepared.held);
 
     let mut functions = prepared.functions.clone();
     while let Some(&code) = lowering.codes.values.get(functions.len()) {
@@ -287,6 +290,7 @@ pub fn extend_prepared(
         ir_codes: lowering.codes.values,
         code_indices: lowering.codes.entries,
         globals,
+        held,
         global_names: lowering.globals.values,
         entry: prepared.entry,
         root: prepared.root,

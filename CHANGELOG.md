@@ -56,6 +56,8 @@ break programs.
   interpreter.
 - A program in an `.fvm` image runs as fast as from its source. The branches of
   a loop and `List.get` with `Option.with_default` were slower in an image.
+- The VM makes native code only for functions that something still calls. Almost
+  half of them had become a part of their callers.
 - Where native code of the VM cannot go on, the interpreter continues from the
   same place. It used to run the whole call again.
 - A task that computes runs as native code of the VM while others wait for their

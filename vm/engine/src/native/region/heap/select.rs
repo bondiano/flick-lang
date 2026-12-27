@@ -22,6 +22,7 @@ use super::make::{is_nominal, makes_object};
 use super::raise::raising;
 use super::{bigs, numbers, patterns, wide};
 use crate::opcode::{Instr, Prepared as EnginePrepared, ValueSource};
+use crate::opt_pc::compute_live_ref_counts;
 
 /// The regions of a program.
 pub(crate) struct HeapPlan {
@@ -77,7 +78,9 @@ impl HeapPlan {
         let cut = cut(&mut taken, &mut origins, covers);
         let bytecode = &*taken;
         let can_enter = |code| !cut.at_start.contains(&code);
-        let entries = RegionPlan::entries(bytecode, first_loop, can_enter);
+        let mut entries = RegionPlan::entries(bytecode, first_loop, can_enter);
+        let called = called(program, &loops);
+        entries.retain(|entry| called.contains(&entry.code));
         // others make dictionaries as well
         let getters = getters(program);
         let mut needed = BTreeSet::new();
@@ -282,6 +285,17 @@ const fn is_inline_op(op: BinOp) -> bool {
         | BinOp::Ge => true,
         _ => numbers::is_number_op(op) || wide::is_covered_op(op) || bigs::is_covered_op(op),
     }
+}
+
+/// The functions that something still calls, and those of `loops` that it runs. A
+/// function that became a part of all its callers stays in the program.
+fn called(program: &EnginePrepared, loops: &LoopEntries) -> BTreeSet<usize> {
+    let counts = compute_live_ref_counts(program);
+    let is_called = |code: &usize| counts[*code] > 0;
+    let mut called: BTreeSet<_> = (0..counts.len()).filter(is_called).collect();
+    let loops = loops.iter().filter(|((code, _), _)| is_called(code));
+    called.extend(loops.map(|(_, entry)| entry));
+    called
 }
 
 /// The functions `code` can run, itself included, when a closure can be any of

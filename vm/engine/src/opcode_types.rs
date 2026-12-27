@@ -112,6 +112,9 @@ pub struct Prepared {
     pub ir_codes: Vec<CodeId>,
     pub code_indices: BTreeMap<CodeId, usize>,
     pub globals: Vec<usize>,
+    /// Functions of closures and frames from before, which no code here may name.
+    #[cfg_attr(feature = "vm-plugins", serde(skip))]
+    pub held: Vec<usize>,
     pub global_names: Vec<Name>,
     pub entry: usize,
     pub root: Option<usize>,

@@ -35,6 +35,7 @@ fn image() -> Prepared {
         ir_codes: vec![7],
         code_indices: BTreeMap::new(),
         globals: vec![0],
+        held: Vec::new(),
         global_names: vec![Name::new("M", "g")],
         entry: 0,
         root: None,
