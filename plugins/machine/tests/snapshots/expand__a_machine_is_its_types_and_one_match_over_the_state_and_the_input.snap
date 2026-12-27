@@ -1,0 +1,22 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: "code.expect(\"a machine\")"
+---
+/// The states of the machine.
+type Phase = Closed | Open | Broken String
+/// What a caller may ask of the machine.
+type Event = Push | Hit Int
+/// The work an accepted input asks for, as data.
+type alias Command = Never
+/// Why a rule refuses an input.
+type alias Reason = Never
+/// A state with its data. `initial` and an accepted input make one.
+type State = State$Make Phase ({ opened : Int })
+initial : State
+/// The state a machine starts in.
+let initial = (State$Make Closed { opened = 0 })
+/// What others may see of a state.
+let observe (State$Make State$phase State$data) = { phase = State$phase; opened = (State$data).opened }
+step : (State -> (Event -> (Machine.Decision State Command Reason)))
+/// Decides an event. A refused one leaves the state as it was.
+let step State$state State$input = (match State$state with | (State$Make State$phase State$data) -> (match State$data with | data -> (match (State$phase, State$input) with | (Closed, Push) -> (Machine.Accepted (State$Make Open { ...State$data; opened = (data.opened + 1) }) []) | (Open, (Hit force)) -> (if (force > 3) then (Machine.Accepted (State$Make (Broken "hard") { ...State$data; opened = 0 }) []) else (Machine.Rejected Machine.GuardFailed)) | ((Broken _), _) -> (Machine.Rejected Machine.Terminal) | _ -> (Machine.Rejected Machine.Unhandled))))

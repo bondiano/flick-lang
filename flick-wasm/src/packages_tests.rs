@@ -88,6 +88,10 @@ fn host_services(text: &str) -> Vec<&str> {
 /// playground give the others of: a browser starts no child process.
 const NOT_IN_A_BROWSER: &str = "Process";
 
+/// A package that would work in a browser, which the pages do not load yet:
+/// its plugin is a component of its own beside the compiler.
+const NOT_OFFERED: &str = "machine";
+
 /// Whether a program of the playground can use `package`: it holds for the
 /// browser and asks for no service a page lacks. `std` declares the services
 /// of `Host`, so its modules name every one.
@@ -112,7 +116,9 @@ fn on_vm(package: &str) -> bool {
 
 #[test]
 fn the_playground_offers_the_packages_that_hold_in_a_browser() {
-    let mut derived: Vec<&str> = official_packages().filter(|p| in_browser(p)).collect();
+    let mut derived: Vec<&str> = (official_packages())
+        .filter(|p| in_browser(p) && *p != NOT_OFFERED)
+        .collect();
     derived.sort_unstable();
     let mut offered = PLAYGROUND.to_vec();
     offered.sort_unstable();
@@ -121,7 +127,9 @@ fn the_playground_offers_the_packages_that_hold_in_a_browser() {
 
 #[test]
 fn the_repl_offers_the_browser_packages_that_hold_on_the_vm() {
-    let derived: Vec<&str> = official_packages().filter(|p| on_vm(p)).collect();
+    let derived: Vec<&str> = (official_packages())
+        .filter(|p| on_vm(p) && *p != NOT_OFFERED)
+        .collect();
     assert_eq!(derived, REPL);
 }
 

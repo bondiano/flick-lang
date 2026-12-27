@@ -17,10 +17,14 @@ use flick_core::project::{self, Host, analysis_fingerprint};
 use flick_core::projection;
 use flick_core::source::SourceMap;
 use flick_core::types::builtins;
+use flick_plugin_machine::MachinePlugin;
 use flick_test_support::{files as fixture_files, par_map};
 
 #[path = "../../tests/fixture.rs"]
 mod fixture;
+
+/// The official packages that are not built in, each with a plugin.
+const SOURCE_PACKAGES: [&str; 2] = ["ui", "machine"];
 
 struct Files;
 
@@ -48,26 +52,26 @@ impl Host for Files {
         package: &str,
         _component: Option<&Path>,
     ) -> Result<Arc<dyn Expander>, String> {
-        if package == "ui" {
-            Ok(Arc::new(Native::new("ui", flick_plugin_ui::UiPlugin)))
-        } else {
-            Err(format!("no dependency provides plugin \"{package}\""))
+        match package {
+            "ui" => Ok(Arc::new(Native::new("ui", flick_plugin_ui::UiPlugin))),
+            "machine" => Ok(Arc::new(Native::new("machine", MachinePlugin))),
+            _ => Err(format!("no dependency provides plugin \"{package}\"")),
         }
     }
 
     fn plugin_candidates(&self) -> Vec<(String, Option<PathBuf>)> {
-        vec![("ui".to_owned(), None)]
+        SOURCE_PACKAGES.map(|p| (p.to_owned(), None)).to_vec()
     }
 
     fn virtual_package_sources(&self) -> Vec<(String, PathBuf)> {
-        vec![(
-            "ui".to_owned(),
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/ui/src"),
-        )]
+        let packages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages");
+        SOURCE_PACKAGES
+            .map(|p| (p.to_owned(), packages.join(p).join("src")))
+            .to_vec()
     }
 
     fn virtual_package_trusted(&self, package: &str) -> bool {
-        package == "ui"
+        SOURCE_PACKAGES.contains(&package)
     }
 }
 

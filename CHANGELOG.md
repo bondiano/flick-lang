@@ -6,6 +6,10 @@ break programs.
 
 ## Unreleased
 
+- The new official package `machine` declares
+  [state machines](docs/src/content/docs/reference/machine.md). A `machine`
+  block with states, events and one rule for a pair gives types and a pure
+  `step`: the next state and the commands of an event, or why it is refused.
 - The user cache no longer grows with every build: it keeps the last 256
   answers of each of the last 8 backends, and all output directories share
   256 lock files. Each run removes up to 1000 files of a cache that is

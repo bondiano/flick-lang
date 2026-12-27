@@ -1,0 +1,15 @@
+/// What a `machine` block decides, as values. The block gives the types of
+/// one machine and the pure functions that decide its inputs; nothing here
+/// runs an effect.
+module Machine exposing (Decision(..), Refusal(..))
+
+/// What a machine makes of an input. A refused one has no next state: the
+/// caller keeps the state it has.
+type Decision state command reason = Accepted state (List command) | Rejected (Refusal reason)
+  deriving Show
+
+/// Why a machine refuses an input: no rule is for it in this state, the
+/// condition of its rule does not hold, the state is a terminal one, or a
+/// rule refuses it for a reason of its own.
+type Refusal reason = Unhandled | GuardFailed | Terminal | Denied reason
+  deriving Show
