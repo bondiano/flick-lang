@@ -231,8 +231,9 @@ impl<'a> Checker<'a> {
                 let subst: Vec<_> = rows.iter().map(|&m| (m, Type::empty_row())).collect();
                 let trial = super::generalize::replace_metas(&ty, &subst);
                 let givens = item.givens.clone();
+                let application = matching::Application::of(item);
                 if item.candidates.clone().iter().any(|(_, scheme)| {
-                    self.match_pure_scheme(&trial, scheme, &givens, Some(tag))
+                    self.match_pure_scheme(&trial, scheme, &givens, application)
                         .is_some()
                 }) {
                     self.cx
@@ -391,10 +392,10 @@ impl<'a> Checker<'a> {
 
     fn try_match_pure_impl(&mut self, item: &PendingPureImpl) -> Option<MatchedPureImpl> {
         let actual = self.zonk(&item.instantiated_ty);
-        let applied_tag = (!item.steps.is_empty()).then_some(item.tag_id).flatten();
+        let application = matching::Application::of(item);
         for (cand_idx, (helper, scheme)) in item.candidates.iter().enumerate() {
             if let Some((pure_ty, layout_args)) =
-                self.match_pure_scheme(&actual, scheme, &item.givens, applied_tag)
+                self.match_pure_scheme(&actual, scheme, &item.givens, application)
             {
                 return Some((cand_idx, helper.clone(), pure_ty, layout_args));
             }

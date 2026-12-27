@@ -7,6 +7,41 @@ use crate::ir::tests::{check_text, lower_text};
 use flick_ir::{Binding, ForeignMode, ItemKind};
 
 #[test]
+fn fixed_service_bounds_require_a_supplied_pure_callback() {
+    let source = r#"module App exposing (..)
+
+service Emit =
+  emit : Int -> Int
+
+register : Int -> (Int ->{Emit} Int) -> Int
+foreign pure register from "./host.js" "general"
+  arity 2
+  retention call
+  @specialize pure "fast"
+
+let direct = register 0 (fun x -> x + 1)
+let effect = register 0 (fun x -> Emit.emit x)
+let partial =
+  let later = register 0
+  later (fun x -> Emit.emit x)
+
+alias : Int -> (Int ->{Emit} Int) -> Int
+let alias = register
+
+named : (Int ->{Emit} Int) -> Int
+let named f = register 0 f
+"#;
+    let (module, _) = check_text("App", source).expect("fixed callback service bound");
+    for name in ["effect", "partial", "alias", "named"] {
+        let (refs, _, _) = collect_ir_facts(&module, name);
+        assert!(refs.iter().any(|r| r == "App.register"), "{name}: {refs:?}");
+    }
+    let (refs, lifts, at_once) = collect_ir_facts(&module, "direct");
+    assert!(refs.iter().any(|r| r == "App.register_pure"), "{refs:?}");
+    assert_eq!((lifts, at_once), (0, 0));
+}
+
+#[test]
 fn a_top_level_codec_selects_its_decoder_before_export() {
     let source = r#"module App exposing (positive, decode)
 
