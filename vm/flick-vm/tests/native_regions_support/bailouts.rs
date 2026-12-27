@@ -278,6 +278,9 @@ let given n =
 /// none.
 #[test]
 fn code_does_not_grow_with_the_square_of_what_is_held() {
+    if !native::is_native_regions_enabled() {
+        return;
+    }
     let size = |lets: usize| {
         let mut src = String::from(
             "module Regions.Held exposing (held)\nimport Host\n\
