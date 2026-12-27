@@ -464,7 +464,8 @@ test("compiled wasm32 ReplVmSession runs browser WebAssembly loops/regions with 
       "  total + st",
     ].join("\n"),
   );
-  const regionT2 = evalExpr("run_state 5 40");
+  // so many turns that the VM compiles the program while it runs
+  const regionT2 = evalExpr("run_state 5 20000");
   const regionStats = JSON.parse(vm.region_stats()) as RegionStatsJson;
   assert.ok(
     regionStats.lastCounters !== null && regionStats.lastCounters.regionCalls >= 1,
@@ -473,7 +474,7 @@ test("compiled wasm32 ReplVmSession runs browser WebAssembly loops/regions with 
   assert.equal(regionStats.lastCounters.regionBailouts, 0);
 
   vm.set_force_region_guard_fail(true);
-  const regionBailed = evalExpr("run_state 5 40");
+  const regionBailed = evalExpr("run_state 5 20000");
   const bailStats = JSON.parse(vm.region_stats()) as RegionStatsJson;
   assert.equal(regionBailed, regionT2);
   assert.equal(bailStats.forceGuardFail, true);

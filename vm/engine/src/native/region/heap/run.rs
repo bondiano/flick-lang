@@ -16,6 +16,7 @@ use super::super::layout::{
 use super::exits::{Left, LeftFrame, Place};
 use super::module::encode;
 use super::select::HeapPlan;
+use crate::flat_list::take_items;
 use crate::machine_state::GlobalState;
 use crate::native::backend::{
     RegionBackend, RegionExecution, RegionInstance, RegionModule, RegionStart,
@@ -48,14 +49,14 @@ pub(crate) struct HeapRegions {
     first_loop: usize,
 }
 
-#[derive(Clone)]
 struct Entry {
     /// Whether a call can make objects.
     makes: bool,
     /// Whether a call can make a `Ref`.
     makes_refs: bool,
+    yields: bool,
     /// The places in `HeapRegions::globals` of those the entry reads. A closure it
-    /// applies can read more, which an instance adds once one did.
+    /// applies can read more.
     globals: Vec<usize>,
 }
 
@@ -73,6 +74,8 @@ pub(crate) struct Call<'a> {
     pub(crate) globals: &'a mut [GlobalState],
     /// Gets each `Ref` the call made that is still there.
     pub(crate) refs: &'a mut Vec<FlatVal>,
+    /// Gets what the call yielded.
+    pub(crate) items: &'a mut Vec<FlatVal>,
     /// They stay with the caller.
     pub(crate) args: &'a [FlatVal],
     pub(crate) fuel: i64,
@@ -99,7 +102,9 @@ pub(crate) enum HeapRun {
 struct Loaded {
     module: u64,
     instance: Box<dyn RegionInstance>,
-    entries: Vec<Entry>,
+    /// The places in `HeapRegions::globals` of those that code needed without being
+    /// given them. Every call gets them from then on.
+    needed: Vec<usize>,
 }
 
 impl HeapRegions {
@@ -113,6 +118,7 @@ impl HeapRegions {
             .map(|entry| Entry {
                 makes: plan.makers.contains(&entry.code),
                 makes_refs: plan.ref_makers.contains(&entry.code),
+                yields: entry.yields,
                 globals: (globals.iter().enumerate())
                     .filter(|(_, gid)| entry.referenced_globals.contains(gid))
                     .map(|(at, _)| at)
@@ -199,7 +205,7 @@ impl HeapRegions {
         Some(Box::new(Loaded {
             module: self.id,
             instance: self.module.instantiate(heap)?,
-            entries: self.entries.clone(),
+            needed: Vec::new(),
         }))
     }
 }
@@ -215,12 +221,13 @@ impl Loaded {
         let Entry {
             makes,
             makes_refs,
-            globals,
-        } = &mut self.entries[entry];
+            yields,
+            ref globals,
+        } = regions.entries[entry];
         let Ok(execution) = u32::try_from(call.execution) else {
             return HeapRun::Bailout;
         };
-        let state = if *makes {
+        let state = if makes {
             // the code keeps the fields of a record in the order of the source
             if heap.record_shape_config() != RecordShapeConfig::Named {
                 return HeapRun::Bailout;
@@ -228,7 +235,7 @@ impl Loaded {
             let Some(state) = heap.begin_new_objects() else {
                 return HeapRun::Bailout;
             };
-            if *makes_refs {
+            if makes_refs {
                 heap.limit_new_objects(MOST_BYTES_WITH_REFS);
             }
             heap.pause_loops_below(call.fuel - LOOP_FUEL.min(call.fuel / 2));
@@ -251,14 +258,20 @@ impl Loaded {
                 entry,
                 start,
                 call,
-                &regions.globals,
-                globals,
+                Reads {
+                    ids: &regions.globals,
+                    entry: globals,
+                    needed: &mut self.needed,
+                },
                 &mut evaluated,
             );
         });
-        let kept = heap.take_kept_values();
+        let mut kept = heap.take_kept_values();
+        let items = if yields { kept.pop() } else { None };
+        let items = items.map(|(_, [list, _])| list).filter(|&list| list != 0);
+        let items = items.map(FlatVal::from_raw);
         let ended = match run {
-            Some(Ended::Completed(..)) if *makes && heap.has_taken_cell() => None,
+            Some(Ended::Completed(..)) if makes && heap.has_taken_cell() => None,
             Some(Ended::Bailout) => None,
             other => other,
         };
@@ -266,7 +279,7 @@ impl Loaded {
         let adopted = match ended {
             Some(Ended::Completed(result, fuel, is_raised)) => {
                 let mut roots = vec![result];
-                adopt(heap, *makes, &mut roots, &evaluated, call).map(|()| {
+                adopt(heap, makes, &mut roots, items, &evaluated, call).map(|()| {
                     if is_raised {
                         HeapRun::Raised(roots[0], fuel)
                     } else {
@@ -278,7 +291,7 @@ impl Loaded {
                 let left = Left::new(&regions.places, kept);
                 let mut roots = left.values();
                 let is_new: Vec<_> = roots.iter().map(|value| value.is_new_object()).collect();
-                adopt(heap, *makes, &mut roots, &evaluated, call)
+                adopt(heap, makes, &mut roots, items, &evaluated, call)
                     .and_then(|()| {
                         let owned = roots.into_iter().zip(is_new);
                         left.into_frames(heap, owned, regions.first_loop)
@@ -286,7 +299,7 @@ impl Loaded {
                     .map(|frames| HeapRun::Left(frames, fuel))
             }
             _ => {
-                if *makes {
+                if makes {
                     heap.abandon_new_objects();
                 }
                 return if entered && run.is_none() {
@@ -309,21 +322,35 @@ enum Ended {
     Bailout,
 }
 
-/// Calls `entry` of the region. `globals` are the places in `ids` of the VM globals
-/// it reads, and `evaluated` gets those it computed itself. `None` on a trap.
+/// The VM globals that a call gets.
+struct Reads<'a> {
+    /// All that the module can read.
+    ids: &'a [usize],
+    /// The places in `ids` of those the entry reads.
+    entry: &'a [usize],
+    /// Those that turned out to be read as well.
+    needed: &'a mut Vec<usize>,
+}
+
+/// Calls `entry` of the region. `evaluated` gets the globals it computed itself.
+/// `None` on a trap.
 fn enter(
     region: &mut dyn RegionExecution,
     entry: usize,
     start: RegionStart,
     call: &Call<'_>,
-    ids: &[usize],
-    globals: &mut Vec<usize>,
+    reads: Reads<'_>,
     evaluated: &mut Vec<(usize, FlatVal)>,
 ) -> Option<Ended> {
     if !region.reset(start) {
         return None;
     }
-    for &at in &*globals {
+    let Reads {
+        ids,
+        entry: globals,
+        needed,
+    } = reads;
+    for &at in globals.iter().chain(&*needed) {
         let value = match call.globals.get(ids[at]) {
             Some(GlobalState::Initializing) => val_initializing(),
             Some(GlobalState::Ready(value)) => value.raw(),
@@ -340,40 +367,50 @@ fn enter(
         BAILOUT_LEAVE if end.notes & NOTE_TAKEN == 0 => Ended::Left(end.fuel),
         _ => Ended::Bailout,
     };
-    if end.notes & NOTE_EVALUATED != 0 && !matches!(ended, Ended::Bailout) {
+    if end.notes & NOTE_EVALUATED != 0 {
         for (at, &id) in ids.iter().enumerate() {
             let value = region.global(at);
             let known =
                 matches!(&call.globals[id], GlobalState::Ready(known) if known.raw() == value);
-            if known || [val_uninit(), val_initializing()].contains(&value) {
+            if known || value == val_uninit() {
                 continue;
             }
-            evaluated.push((id, FlatVal::from_raw(value)));
-            if !globals.contains(&at) {
-                globals.push(at);
+            if value != val_initializing() {
+                evaluated.push((id, FlatVal::from_raw(value)));
+            }
+            if !globals.contains(&at) && !needed.contains(&at) {
+                needed.push(at);
             }
         }
     }
     Some(ended)
 }
 
-/// Takes over what a call gave: the `roots`, which the caller owns then, and the
-/// globals it `evaluated`. The call can make objects if `makes`.
+/// Takes over what a call gave: the `roots`, which the caller owns then, the list of
+/// the `items` it yielded and the globals it `evaluated`. The call can make objects if
+/// `makes`.
 fn adopt(
     heap: &mut FlatHeap,
     makes: bool,
     roots: &mut Vec<FlatVal>,
+    items: Option<FlatVal>,
     evaluated: &[(usize, FlatVal)],
     call: &mut Call<'_>,
 ) -> Result<(), Error> {
     let count = roots.len();
     roots.extend(evaluated.iter().map(|&(_, value)| value));
+    roots.extend(items);
     if makes {
         heap.adopt_new_objects(roots, call.refs)?;
     } else {
         for root in &mut *roots {
             *root = heap.dup(*root)?;
         }
+    }
+    if items.is_some()
+        && let Some(list) = roots.pop()
+    {
+        *call.items = take_items(heap, list)?;
     }
     for (&(id, _), value) in evaluated.iter().zip(roots.drain(count..)) {
         if matches!(call.globals[id], GlobalState::Empty) {

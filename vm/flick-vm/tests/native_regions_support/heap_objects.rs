@@ -7,7 +7,9 @@
 use std::sync::LazyLock;
 
 use flick_core::ir::memory::{Name, Program};
-use flick_vm::engine::native::{self, ExecutionCounters, Prepared, RegionBailoutHook};
+use flick_vm::engine::native::{
+    self, ExecutionCounters, Prepared, RegionBailoutHook, RegionBailoutKind,
+};
 use flick_vm::reference::{Heap, HostMode, ProgramOutcome, Value};
 use flick_vm::session::render_value;
 
@@ -254,10 +256,10 @@ let often n =
 
 repeat : Int -> Int -> Point ->{IO} Int
 let rec repeat turns acc p =
+  Host.raw_stdout_line "run"
   if turns <= 0 then
     acc
   else
-    if turns == 5 then Host.raw_stdout_line "run"
     repeat (turns - 1) ((acc + p.x) % 100003) (swapped 9 p)
 
 replaced : Int ->{IO} Int
@@ -267,10 +269,10 @@ let replaced n =
 
 replace : Int -> Int -> Chain Int ->{IO} Int
 let rec replace turns n items =
+  Host.raw_stdout_line "run"
   if turns <= 0 then
     sum items 0
   else
-    if turns == 5 then Host.raw_stdout_line "run"
     replace (turns - 1) n (chain (n + sum items 0 % 2) End)
 
 too_deep : Int ->{IO} Int
@@ -401,9 +403,19 @@ fn run(function: &str, n: i32) -> ExecutionCounters {
 }
 
 pub fn is_in_place(counters: &ExecutionCounters) -> bool {
+    is_in_place_and_leaves(counters, 0)
+}
+
+/// Whether native code did everything but what comes after the `times` places where
+/// it left for the interpreter to go on.
+pub fn is_in_place_and_leaves(counters: &ExecutionCounters, times: u64) -> bool {
+    let left = counters
+        .region_bailouts_by_kind
+        .get(&RegionBailoutKind::Left);
     counters.region_completed > 0
-        && counters.region_completed == counters.region_calls
-        && counters.region_bailouts == 0
+        && counters.region_completed + times == counters.region_calls
+        && counters.region_bailouts == times
+        && left.copied().unwrap_or(0) == times
 }
 
 #[test]
@@ -510,10 +522,10 @@ let between n =
 
 repeat : Int -> Wide ->{{IO}} Int
 let rec repeat turns r =
+  Host.raw_stdout_line "run"
   if turns <= 0 then
     r.f0
   else
-    if turns == 5 then Host.raw_stdout_line "run"
     repeat (turns - 1) (renewed 9 r)
 "#
     );

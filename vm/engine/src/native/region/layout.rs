@@ -42,7 +42,8 @@ pub(crate) const GL_FUEL: u32 = 3;
 /// What a test forces at the entry. After that, the `NOTE_` bits.
 pub(crate) const GL_HOOK_FLAGS: u32 = 4;
 pub(crate) const GL_NOTES: u32 = GL_HOOK_FLAGS;
-/// The code evaluated a VM global itself.
+/// The code evaluated a VM global itself, or needs one that it was not given. That
+/// says so by being `val_initializing`.
 pub(crate) const NOTE_EVALUATED: i32 = 1 << 0;
 /// A variable may have no value, as an error came between giving it away and the
 /// next write.

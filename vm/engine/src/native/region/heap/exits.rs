@@ -25,11 +25,11 @@ use super::linear::{Held, held_before};
 use super::wide::is_number;
 use crate::flat_list::take_items;
 use crate::machine_state::{ColdEnd, End, LoopState};
-use crate::opcode::{CompiledFunction, Instr};
+use crate::opcode::{CompiledFunction, Instr, Prepared as EnginePrepared};
 
 /// The most slots a function can hold where it is left. Each way out has code
 /// for all of them, so without a limit the code grows with their square.
-const MOST_HELD: usize = 64;
+pub(super) const MOST_HELD: usize = 64;
 
 /// Where a function can be left.
 #[derive(Debug)]
@@ -60,6 +60,22 @@ enum Waits {
     Items {
         dst: usize,
     },
+}
+
+/// The start of each function of a closure, by its code, for the closures that lead
+/// to no code here. The others have a place that nothing uses.
+pub(super) fn closure_places(bytecode: &EnginePrepared) -> Vec<Place> {
+    (bytecode.functions.iter().enumerate())
+        .map(|(code, function)| Place {
+            code,
+            pc: 0,
+            waits: Waits::Nothing,
+            slots: match *function.params.as_slice() {
+                [closure, argument] => vec![(closure, false), (argument, false)],
+                _ => Vec::new(),
+            },
+        })
+        .collect()
 }
 
 /// The ways out of the function that is emitted.
