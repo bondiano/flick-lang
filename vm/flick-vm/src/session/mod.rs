@@ -298,6 +298,16 @@ impl VmSession {
         self.program.load(incoming);
     }
 
+    /// Sets the optional root service layer global (e.g. `Host.live`).
+    pub fn set_root_layer_name(&mut self, root: Option<Name>) {
+        if self.root_layer_name != root
+            && let Some(prev) = self.root_layer.take()
+        {
+            let _ = self.heap.drop_value(prev);
+        }
+        self.root_layer_name = root;
+    }
+
     /// Installs or clears embedder-supplied [`HostCallbacks`] (console, clock,
     /// random, env, and optional `fetch`).
     pub fn set_host_callbacks(&mut self, callbacks: Option<Box<dyn HostCallbacks>>) {

@@ -1,6 +1,7 @@
 module State exposing (
   Locale(..),
   Compiler(..),
+  Engine(..),
   Profile(..),
   Tab(..),
   RunMode(..),
@@ -29,6 +30,8 @@ module State exposing (
   writable,
   tr,
   compiler_name,
+  engine_name,
+  engine_label,
   profile_name,
   generated,
   errors,
@@ -46,6 +49,9 @@ type Locale = En | Ru
   deriving Eq
 
 type Compiler = MainCompiler | ReleaseCompiler
+  deriving Eq
+
+type Engine = JsEngine | VmEngine
   deriving Eq
 
 type Profile = Debug | Release
@@ -148,6 +154,7 @@ type alias Model = {
   offered : List String
   revision : Float
   compiler : Compiler
+  engine : Engine
   allow_release : Bool
   release_tag : String
   profile : Profile
@@ -162,6 +169,7 @@ type alias Model = {
   wasm_build : WasmBuild
   ran_source : String
   ran_compiler : Compiler
+  ran_engine : Engine
   ran_profile : Profile
   ran_mode : RunMode
   ran_filter : String
@@ -318,6 +326,12 @@ let tr locale english russian = if locale == Ru then russian else english
 compiler_name : Compiler -> String
 let compiler_name compiler = if compiler == ReleaseCompiler then "release" else "main"
 
+engine_name : Engine -> String
+let engine_name engine = if engine == VmEngine then "vm" else "js"
+
+engine_label : Engine -> String
+let engine_label engine = if engine == VmEngine then "Flick VM" else "JS"
+
 profile_name : Profile -> String
 let profile_name profile = if profile == Debug then "debug" else "release"
 
@@ -343,11 +357,12 @@ let source_has_tests src =
 has_tests : Model -> Bool
 let has_tests m = m.initial_run_mode != Main || m.run_mode != Main || source_has_tests m.source
 
-/// Whether the last execution no longer matches the current compiler, source, profile, mode, or filter.
+/// Whether the last execution no longer matches the current compiler, engine, source, profile, mode, or filter.
 is_stale : Model -> Bool
 let is_stale m =
   program m != m.ran_source
     || m.compiler != m.ran_compiler
+    || m.engine != m.ran_engine
     || m.profile != m.ran_profile
     || m.run_mode != m.ran_mode
     || (m.run_mode != Main && m.test_filter != m.ran_filter)
@@ -444,6 +459,7 @@ let initial_model config =
     offered = []
     revision = 0
     compiler = MainCompiler
+    engine = JsEngine
     allow_release = allow_rel
     release_tag = rel_tag
     profile = Debug
@@ -456,6 +472,7 @@ let initial_model config =
     wasm_build = empty_wasm_build
     ran_source = ""
     ran_compiler = MainCompiler
+    ran_engine = JsEngine
     ran_profile = Debug
     ran_mode = start_mode
     ran_filter = ""

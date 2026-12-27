@@ -16,6 +16,7 @@ import type {
   Request,
   Result,
   TestEntry,
+  VmBuilt,
 } from "./compiler.worker.ts";
 import type { Action, Signature, Tokens } from "./ide-worker.ts";
 import { diagnostics, type DiagnosticEvent } from "./diagnostics.ts";
@@ -42,6 +43,8 @@ interface ReleaseSession {
     result_json: string,
     reply_blob: Uint8Array,
   ): string;
+  build_vm?(profile: string, mode: string): string;
+  take_prepared_vm_blob?(): Uint8Array;
   hover(at: number): string;
   hover_with_budget?(at: number, max_steps: number): string;
   definition?(at: number): string;
@@ -69,6 +72,17 @@ interface Emitted {
   readonly entry: string | null;
   readonly tests: TestEntry | null;
   readonly diagnostics: Array<DiagnosticEvent>;
+}
+
+interface RawVmBuild {
+  readonly ok: boolean;
+  readonly module: string | null;
+  readonly entry: string | null;
+  readonly rootModule: string | null;
+  readonly rootName: string | null;
+  readonly mode: string;
+  readonly diagnostics: Array<DiagnosticEvent>;
+  readonly unsupportedReason: string | null;
 }
 
 type PrepareReply =
@@ -385,6 +399,56 @@ onmessage = async (event: MessageEvent<Request | HostControlMessage>) => {
           tests: built.tests,
           diagnostics: diagnostics(request.source, built.diagnostics),
         };
+        break;
+      }
+      case "build_vm": {
+        analysed(release, request.source, request.packages);
+        const current = session as ReleaseSession;
+        if (typeof current.build_vm !== "function" || typeof current.take_prepared_vm_blob !== "function") {
+          result = {
+            ok: false,
+            module: null,
+            entry: null,
+            rootModule: null,
+            rootName: null,
+            mode: request.mode,
+            diagnostics: [],
+            unsupportedReason: `Flick ${release.manifest.tag} does not support whole-program Flick VM execution in the playground. Switch Compiler to main or Engine to JS.`,
+          } satisfies VmBuilt;
+          break;
+        }
+        const raw = JSON.parse(current.build_vm(request.profile, request.mode)) as RawVmBuild;
+        const diags = diagnostics(request.source, raw.diagnostics);
+        if (raw.ok) {
+          const bytes = current.take_prepared_vm_blob();
+          const buf =
+            bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+              ? (bytes.buffer as ArrayBuffer)
+              : bytes.slice().buffer;
+          const vmBuilt: VmBuilt = {
+            ok: true,
+            module: raw.module,
+            entry: raw.entry,
+            rootModule: raw.rootModule,
+            rootName: raw.rootName,
+            mode: raw.mode === "tests" ? "tests" : "main",
+            diagnostics: diags,
+            unsupportedReason: null,
+            blob: buf,
+          };
+          postMessage({ id: request.id, result: vmBuilt } satisfies Reply, { transfer: [buf] });
+          return;
+        }
+        result = {
+          ok: false,
+          module: raw.module,
+          entry: raw.entry,
+          rootModule: raw.rootModule,
+          rootName: raw.rootName,
+          mode: raw.mode === "tests" ? "tests" : "main",
+          diagnostics: diags,
+          unsupportedReason: raw.unsupportedReason,
+        } satisfies VmBuilt;
         break;
       }
       case "hover": {

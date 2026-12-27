@@ -1,14 +1,17 @@
 module Results exposing (current_problems, output_pane, diagnostic_label)
 
-import Actions exposing (explain, select_range)
+import Actions exposing (explain, select_range, set_engine)
 import Dom exposing (attributes, inline_code, render_markdown, safe_text)
 import Icons
 import State exposing (
   Diagnostic,
+  Engine(..),
   Locale(..),
   Model,
   Related,
   RunMode(..),
+  engine_label,
+  engine_name,
   is_stale,
   profile_name,
   tr,
@@ -199,6 +202,8 @@ let execution_status m =
       m.locale
       "Build failed. Fix the diagnostics and run again."
       "Сборка не удалась. Исправьте ошибки и запустите снова."
+  else if m.execution.status == "unsupported" then
+    tr m.locale "Not supported on Flick VM" "Не поддерживается в Flick VM"
   else
     tr m.locale "Program failed" "Программа завершилась с ошибкой"
 
@@ -272,10 +277,12 @@ let printed m =
         ))
   }
 
-/// A failure, or a stop whose cleanup did not finish, explains itself below the status.
+/// A failure, VM refusal, or a stop whose cleanup did not finish, explains itself below the status.
 shows_detail : Model -> Bool
 let shows_detail m =
-  m.execution.status == "failure" || (m.execution.status == "stopped" && m.execution.detail != "")
+  m.execution.status == "failure"
+    || m.execution.status == "unsupported"
+    || (m.execution.status == "stopped" && m.execution.detail != "")
 
 tour_next_link : Model -> Ui
 let tour_next_link m =
@@ -303,10 +310,16 @@ let empty_output m = ui {
       (text
         (
           if m.running then
-            tr
-              m.locale
-              "Running in an isolated worker…"
-              "Программа выполняется в отдельном потоке…"
+            if m.engine == VmEngine then
+              tr
+                m.locale
+                "Running on Flick VM in an isolated worker…"
+                "Выполняется на Flick VM в отдельном потоке…"
+            else
+              tr
+                m.locale
+                "Running in an isolated worker…"
+                "Программа выполняется в отдельном потоке…"
           else
             tr m.locale "Your program’s output goes here." "Здесь появится вывод программы."
         ))
@@ -326,6 +339,12 @@ let empty_output m = ui {
         ))
 }
 
+engine_badge : Engine -> Ui
+let engine_badge engine =
+  Ui.with_host
+    { ...Ui.host; data = [("engine", engine_name engine)] }
+    (Ui.span { class_name = "fp-kbd fp-engine-badge" } [Ui.text (engine_label engine)])
+
 exit_bar : Model -> Bool -> Ui
 let exit_bar m passed_run = ui {
   Ui.with_host
@@ -333,6 +352,7 @@ let exit_bar m passed_run = ui {
     div { class_name = if passed_run then "fp-exit" else "fp-exit fp-bad" }
       span { class_name = "fp-exit-meta" }
         (if passed_run then Icons.check_circle else Icons.alert)
+        engine_badge m.ran_engine
         span { class_name = "fp-exit-text" }
           text (execution_status m ++ " · " ++ profile_name m.ran_profile)
       if passed_run then tour_next_link m else empty
@@ -350,6 +370,15 @@ let execution_output model m =
         pre { class_name = "fp-failure-detail" } (text m.execution.detail)
       else
         empty
+      if m.execution.status == "unsupported" && m.engine == VmEngine then
+        Ui.with_host { ...Ui.host; class_name = Some "fp-tool-btn" }
+          button {
+            disabled = m.running
+            on_click = Ui.Event.latest (fun _ -> task { set_engine model JsEngine })
+          }
+            text (tr m.locale "Switch to JS" "Переключить на JS")
+      else
+        empty
       if m.execution.status == "invalid" then
         Ui.render problems_pane {
           model
@@ -364,8 +393,8 @@ let execution_output model m =
           text
             (tr
               m.locale
-              "Source, build profile, or run mode changed. Run again for fresh output."
-              "Код, профиль сборки или режим запуска изменился. Запустите снова, чтобы обновить вывод.")
+              "Source, engine, build profile, or run mode changed. Run again for fresh output."
+              "Код, движок, профиль сборки или режим запуска изменился. Запустите снова, чтобы обновить вывод.")
       else
         empty
   }

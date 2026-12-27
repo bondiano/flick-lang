@@ -9,6 +9,8 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod cbor_tests;
 mod config;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod disasm_tests;
@@ -33,7 +35,7 @@ mod wire;
 pub use plugins::run_image_with_plugins;
 pub use repl::ReplVmSession;
 
-use flick_core::ir::memory::Name;
+use flick_core::ir::memory::{Name, Program, validate_program};
 use flick_vm::engine::{prepare, prepare_rooted};
 use flick_vm::image::{compiler_hash, format_hash, memory_ir_hash};
 use flick_vm::sandbox::verify_image_bytes;
@@ -289,6 +291,35 @@ impl VmSession {
         Ok(payload.to_string())
     }
 
+    /// Decodes a CBOR-encoded `memory::Program` (`Uint8Array`) directly into
+    /// this session and sets its optional root service layer global (for
+    /// example `Host.live`).
+    #[allow(clippy::needless_pass_by_value)]
+    pub fn load_program_cbor(
+        &mut self,
+        cbor: &[u8],
+        root_module: Option<String>,
+        root_name: Option<String>,
+    ) -> Result<(), JsValue> {
+        let root = match (root_module, root_name) {
+            (Some(module), Some(name)) => Some(Name::new(&module, &name)),
+            (None, None) => None,
+            _ => {
+                return Err(JsValue::from_str(
+                    "root_module and root_name must both be provided or both omitted",
+                ));
+            }
+        };
+        let mut rest = cbor;
+        let program: Program = ciborium::from_reader(&mut rest)
+            .map_err(|err| JsValue::from_str(&format!("invalid CBOR memory IR: {err}")))?;
+        validate_program(&program)
+            .map_err(|err| JsValue::from_str(&format!("invalid memory IR: {err}")))?;
+        self.inner.load_program(&program);
+        self.inner.set_root_layer_name(root);
+        Ok(())
+    }
+
     /// Snapshots the live session into self-framing `.fvm` bytes (`Uint8Array`).
     #[allow(clippy::needless_pass_by_value)]
     pub fn save_image(
@@ -395,6 +426,7 @@ impl VmSession {
         seed: i32,
         fuel_per_test: u32,
         skip_groups_json: Option<String>,
+        filter: Option<String>,
     ) -> Result<String, JsValue> {
         let skip_groups: Vec<String> = match skip_groups_json.as_deref() {
             Some(raw) if !raw.trim().is_empty() => serde_json::from_str(raw)
@@ -409,7 +441,7 @@ impl VmSession {
         let entry = Name::new(module, name);
         let results = self
             .inner
-            .run_loaded_test_suite(&entry, seed, fuel, &skip_groups)
+            .run_loaded_test_suite_filtered(&entry, seed, fuel, &skip_groups, filter.as_deref())
             .map_err(|err| JsValue::from_str(&err.to_string()))?;
         Ok(encode_test_results(&results).to_string())
     }

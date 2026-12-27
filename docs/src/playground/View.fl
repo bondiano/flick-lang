@@ -13,7 +13,7 @@ import Dom exposing (notify)
 import Editor exposing (declarations_pane, generated_pane, source_pane)
 import Lesson
 import Results exposing (current_problems, diagnostic_label, output_pane)
-import State exposing (Model, Tab(..), has_tests, list_key, tr)
+import State exposing (Engine(..), Model, Tab(..), has_tests, list_key, tr)
 import TestsView
 import Toolbar exposing (choice)
 import WasmExport exposing (wasm_pane)
@@ -65,7 +65,7 @@ let result_pane model m =
         }
         div {
           class_name =
-            if m.tab == Output && m.execution.status == "preview" then
+            if m.ran_engine == JsEngine && m.tab == Output && m.execution.status == "preview" then
               "fp-frame fp-frame-open"
             else
               "fp-frame"

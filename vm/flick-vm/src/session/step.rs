@@ -17,8 +17,9 @@ use crate::engine::stepper::NativeCode;
 use crate::engine::{self, native};
 use crate::reference::{
     Error, ExecutionReport, Heap, ProgramOutcome, SessionHandlerKind, SessionRunSpec,
-    SessionStepStatus, SuspendedSessionEval, TestCaseResult, Value, abandon_session_eval,
-    execute_tests_program_with_host, start_session_eval, step_session_eval,
+    SessionStepStatus, SuspendedSessionEval, TestCaseResult, TestRunOptions, TestRunOutcome, Value,
+    abandon_session_eval, execute_tests_program_with_options, start_session_eval,
+    step_session_eval,
 };
 use crate::sandbox::LimitKind;
 
@@ -448,9 +449,8 @@ impl VmSession {
         }
     }
 
-    /// Runs a loaded `Test` suite global (e.g. `Language.Arithmetic.tests`)
-    /// from the session's linked program on an isolated counted heap and
-    /// verifies zero leaked heap slots.
+    /// Runs a loaded `Test` suite global from the session's linked program on an
+    /// isolated counted heap and verifies zero leaked heap slots.
     pub fn run_loaded_test_suite(
         &self,
         entry: &Name,
@@ -458,56 +458,87 @@ impl VmSession {
         fuel_per_test: u64,
         skip_groups: &[String],
     ) -> Result<Vec<TestCaseResult>, Error> {
-        // A suite has its own heap and must initialize the root even when
-        // this session already has a cached root layer.
+        self.run_loaded_test_suite_filtered(entry, seed, fuel_per_test, skip_groups, None)
+    }
+
+    /// Runs a loaded `Test` suite global with an optional substring `filter`.
+    pub fn run_loaded_test_suite_filtered(
+        &self,
+        entry: &Name,
+        seed: i32,
+        fuel_per_test: u64,
+        skip_groups: &[String],
+        filter: Option<&str>,
+    ) -> Result<Vec<TestCaseResult>, Error> {
+        let root = self.root_layer_name.as_ref();
         let mut roots = vec![entry.clone()];
-        roots.extend(self.root_layer_name.iter().cloned());
+        roots.extend(root.cloned());
+        let cap_roots = match root {
+            Some(r) if r.module == "Host" && r.name == "live" => &roots[..1],
+            _ => &roots,
+        };
         let program = self.program.program();
         self.runtime
             .check(program, Some(&roots))
             .map_err(|err| Error::VerificationFailed(err.to_string()))?;
-        check_program_capabilities(program, Some(&roots), self.capabilities()).map_err(|err| {
-            Error::CapabilityDenied {
+        check_program_capabilities(program, Some(cap_roots), self.capabilities()).map_err(
+            |err| Error::CapabilityDenied {
                 capability: err.capability,
                 binding: err.binding,
-            }
-        })?;
+            },
+        )?;
         let mut heap = Heap::new();
         let skip_refs: Vec<&str> = skip_groups.iter().map(String::as_str).collect();
+        let options = TestRunOptions {
+            skip_groups: &skip_refs,
+            filter: filter.filter(|s| !s.is_empty()),
+            ..TestRunOptions::default()
+        };
         let results = match self.tier {
-            ExecutionTier::Reference => execute_tests_program_with_host(
+            ExecutionTier::Reference => execute_tests_program_with_options(
                 &mut heap,
                 program,
                 entry,
-                self.root_layer_name.as_ref(),
+                root,
                 seed,
                 fuel_per_test,
-                &skip_refs,
+                options,
                 self.host_mode,
             ),
-            ExecutionTier::Engine | ExecutionTier::EngineNative => {
-                let execute = if self.tier == ExecutionTier::EngineNative {
-                    native::execute_tests_program_with_host
-                } else {
-                    engine::execute_tests_program_with_host
-                };
-                execute(
+            ExecutionTier::Engine => engine::execute_tests_program_with_options(
+                &mut heap,
+                program,
+                entry,
+                root,
+                seed,
+                fuel_per_test,
+                options,
+                self.host_mode,
+            )
+            .map_err(|err| Error::VerificationFailed(err.to_string()))?,
+            ExecutionTier::EngineNative => {
+                let image = match root {
+                    Some(root) => native::prepare_rooted(program, entry, root),
+                    None => native::prepare(program, entry),
+                }
+                .map_err(|err| Error::VerificationFailed(err.to_string()))?;
+                native::execute_prepared_tests_with_options(
                     &mut heap,
-                    program,
-                    entry,
-                    self.root_layer_name.as_ref(),
+                    &image,
                     seed,
                     fuel_per_test,
-                    &skip_refs,
+                    options,
                     self.host_mode,
                 )
-                .map_err(|err| Error::VerificationFailed(err.to_string()))?
             }
         };
         match results {
-            Ok(cases) => {
+            Ok(TestRunOutcome::Completed(cases)) => {
                 heap.finish()?;
                 Ok(cases)
+            }
+            Ok(TestRunOutcome::ForbiddenOnly(_)) => {
+                unreachable!("OnlyMode::Auto never forbids only")
             }
             Err(err) => {
                 let _ = heap.finish();

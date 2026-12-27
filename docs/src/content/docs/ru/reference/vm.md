@@ -1,6 +1,6 @@
 ---
 title: "Виртуальная машина"
-source_hash: "70ca01172f568f0f"
+source_hash: "7747c88b4bb1ed18"
 ---
 
 Встроенный таргет `flick/vm` (`--target vm`) компилирует программы на Flick в IR владения с подсчётом ссылок (`flick-ir/src/memory/`) и исполняет их внутри процесса на `flick-vm` без Node.js и Go. Одна и та же среда выполнения ВМ обслуживает нативный CLI, автономные образы `.fvm`, самодостаточные исполняемые файлы Quickbin (`--exe`), интерактивные сессии REPL и `--attach` с горячей заменой, встраивание в приложения на Rust и C99, а также браузерные и Node.js-хосты на `wasm32` (`flick-vm-wasm`).
@@ -623,7 +623,8 @@ flick_vm_free(vm);
 `flick-vm-wasm` предоставляет `VmSession` и `ReplVmSession` через `wasm-bindgen` (`#[forbid(unsafe_code)]`, `flick-vm` с фичами `record-shapes` и `wasm-region-emit`):
 
 - **Конфигурация и регионы:** `new VmSession(configJson)` по умолчанию использует пресет песочницы `untrusted` и `native: true`. Нативный код Движка (браузерные WebAssembly-регионы) переключается через `set_native_enabled(bool)` / `native_enabled()`, счётчики и состояние кэша читаются через `region_stats()` и функцию модуля `active_region_handles()`, а горячая замена живых определений выполняется через `swap_definitions_from_image(bytes, targetsJson)`.
-- **Образы, колбэки хоста и шаги:** `load_image(bytes)`, `save_image(entryModule?, entryName?)`, `unload_module(module)`, `set_host_callbacks(callbacks)`, `host_fetch(requestJson)` (требует `"net"`), `start_eval(module, name, mainProtocol)`, `step(fuel)`, `abandon()`, `run_loaded_test_suite(...)` и `shutdown()`.
+- **Образы, CBOR-программы, колбэки хоста и шаги:** `load_image(bytes)`, `load_program_cbor(cbor, rootModule?, rootName?)`, `save_image(entryModule?, entryName?)`, `unload_module(module)`, `set_host_callbacks(callbacks)`, `host_fetch(requestJson)` (требует `"net"`), `start_eval(module, name, mainProtocol)`, `step(fuel)`, `abandon()`, `run_loaded_test_suite(module, name, seed, fuelPerTest, skipGroupsJson?, filter?)` и `shutdown()`.
+- **Запуск целых программ на ВМ в песочнице:** браузерная [песочница](../../play/) позволяет переключать движок выполнения между **JS** и **VM** без загрузки LLVM и без вызова JS-компонента бэкенда. В режиме **VM** `flick-wasm` понижает модуль напрямую в CBOR IR памяти (`Session.build_vm` + `take_prepared_vm_blob`), а отдельный воркер (`vm-runner.worker.ts`) лениво загружает `flick_vm_wasm.js` при первом запуске ВМ, сбрасывает кучу, таймеры, вывод и возможности перед каждым запуском и исполняет код кооперативными квантами топлива, чтобы кнопка **Остановить** чисто раскручивала области. Программы с импортом DOM/UI-модулей или JS-привязок `foreign` явно отклоняются до запуска с понятным сообщением (переключите движок на **JS** для интерактивного UI-предпросмотра), а ссылки с кодом никогда не запускаются автоматически ни на одном из движков.
 
 ```ts
 import init, { VmSession, active_region_handles } from "./flick_vm_wasm.js";
