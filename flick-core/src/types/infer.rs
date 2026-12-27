@@ -314,12 +314,21 @@ impl<'c> Checker<'c> {
         self.classes.givens.extend(givens);
         let saved = mem::take(&mut self.cx.runtime);
         let perf_mark = self.cx.performed.len();
-        let (holds, held) = (self.cx.regions.holds.len(), self.cx.regions.held.len());
+        let (before, held) = (self.cx.regions.holds.len(), self.cx.regions.held.len());
         self.check(node, &body);
         if self.names_top_level(node) {
             // a top-level value has no environment: the regions its
             // instantiated type names under the `forall` it does not hold
-            self.cx.regions.holds.truncate(holds);
+            let mut holds = self.cx.regions.holds.split_off(before);
+            if skolems.iter().any(|(_, region)| self.is_lease(region)) {
+                // a lease shows only in what the parameter takes, so the
+                // parameter has to admit it
+                let value = self.capture_identity(&body);
+                holds.retain(|h| {
+                    (h.expected.as_ref()).is_some_and(|t| self.capture_identity(t) != value)
+                });
+                self.cx.regions.holds.extend(holds);
+            }
             self.cx.regions.held.truncate(held);
         }
         let raw_runtime = mem::replace(&mut self.cx.runtime, saved);

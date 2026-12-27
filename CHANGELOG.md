@@ -143,12 +143,20 @@ break programs.
   [`FLICK-T007`](docs/src/content/docs/reference/errors/flick-t007.md) and
   [`FLICK-T134`](docs/src/content/docs/reference/errors/flick-t134.md), while
   `fun range -> first range` passed.
+- `Pool.use` takes a function that computes with a lent copy, as in
+  `Pool.use (fun text -> String.length text + 1) pool`. It was `FLICK-G001`.
 
 - **Breaking:** `Buffer.slice`, `Buffer.Local.fill` and `Buffer.Local.copy`
   say why they refuse a range: they return a `Result` with a
   [`Buffer.RangeError`](docs/src/content/docs/reference/buffers.md) instead of
   an `Option` or a `Bool`. Match on `Ok` and `Err`, or drop the reason with
   `Result.to_option` and `Result.is_ok`.
+- **Breaking:** a function passed by name to `ScopedRef.use`, `Resource.use` or
+  `Pool.use` could give back what it was lent, as `keep : Ref Int -> Ref Int`
+  did, and the program used it after its release. The parameter must now admit
+  [the lease](docs/src/content/docs/reference/regions.md), as in
+  `read : (Ref Int)^c ->{IO} Int`; else it is `FLICK-G001`, as it already was
+  for `fun cell -> read cell`.
 
 ## 0.5.0 — 2026-12-25
 
