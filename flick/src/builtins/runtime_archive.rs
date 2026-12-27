@@ -54,6 +54,14 @@ const RUNTIME_HEADERS: &[(&str, &str)] = &[
         "runtime/include/flick_wasm_cabi.h",
         include_str!("../../../backends/native/runtime/include/flick_wasm_cabi.h"),
     ),
+    (
+        "runtime/include/flick_native_collections.h",
+        include_str!("../../../backends/native/runtime/include/flick_native_collections.h"),
+    ),
+    (
+        "runtime/include/flick_native_arena.h",
+        include_str!("../../../backends/native/runtime/include/flick_native_arena.h"),
+    ),
 ];
 
 /// Native host C99 runtime units packed as separate `.o` members in `libflick_rt.a`
@@ -99,6 +107,26 @@ const NATIVE_RUNTIME_UNITS: &[(&str, &str)] = &[
         "runtime/src/host_posix.c",
         include_str!("../../../backends/native/runtime/src/host_posix.c"),
     ),
+    (
+        "runtime/src/collections_common.c",
+        include_str!("../../../backends/native/runtime/src/collections_common.c"),
+    ),
+    (
+        "runtime/src/collections.c",
+        include_str!("../../../backends/native/runtime/src/collections.c"),
+    ),
+    (
+        "runtime/src/collections_trie.c",
+        include_str!("../../../backends/native/runtime/src/collections_trie.c"),
+    ),
+    (
+        "runtime/src/collections_hashring.c",
+        include_str!("../../../backends/native/runtime/src/collections_hashring.c"),
+    ),
+    (
+        "runtime/src/bump_arena.c",
+        include_str!("../../../backends/native/runtime/src/bump_arena.c"),
+    ),
 ];
 
 /// Freestanding `wasm32` C99 runtime units (zero libc/WASI imports).
@@ -134,6 +162,26 @@ const WASM32_RUNTIME_UNITS: &[(&str, &str)] = &[
     (
         "runtime/src/wasm_cabi.c",
         include_str!("../../../backends/native/runtime/src/wasm_cabi.c"),
+    ),
+    (
+        "runtime/src/collections_common.c",
+        include_str!("../../../backends/native/runtime/src/collections_common.c"),
+    ),
+    (
+        "runtime/src/collections.c",
+        include_str!("../../../backends/native/runtime/src/collections.c"),
+    ),
+    (
+        "runtime/src/collections_trie.c",
+        include_str!("../../../backends/native/runtime/src/collections_trie.c"),
+    ),
+    (
+        "runtime/src/collections_hashring.c",
+        include_str!("../../../backends/native/runtime/src/collections_hashring.c"),
+    ),
+    (
+        "runtime/src/bump_arena.c",
+        include_str!("../../../backends/native/runtime/src/bump_arena.c"),
     ),
 ];
 

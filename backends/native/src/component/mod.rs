@@ -2,6 +2,7 @@
 //! (`x86_64-unknown-linux-gnu`) and freestanding core `wasm32`.
 
 mod doctor;
+mod options;
 pub mod policy;
 mod steps;
 mod wasm_steps;
@@ -12,8 +13,7 @@ use std::result;
 use flick_backend::{
     Abi, Artifact, ArtifactKind, Backend, BackendId, BuildRequest, BuildResult,
     CHECK_TARGET_CAPABILITY, Capability, Descriptor, Diagnostic, Environment, InputKind, Inputs,
-    Mode, ModuleRole, NamedRange, OptionDescriptor, Parameter, Profile, Severity, Span,
-    TargetSupport, ValueKind, Verb, VersionRange, command,
+    Mode, ModuleRole, NamedRange, Profile, Severity, Span, TargetSupport, VersionRange, command,
 };
 use flick_backend_support::specialize::templates::{
     ARTIFACT_PREFIX, CAPABILITY as TEMPLATE_CAPABILITY, INPUT_PREFIX, MAX_TEMPLATE_BYTES, Templates,
@@ -78,146 +78,6 @@ fn option<'a>(request: &'a BuildRequest, key: &str) -> Option<&'a str> {
 
 fn flag(request: &BuildRequest, key: &str) -> bool {
     matches!(option(request, key), Some("true" | "1"))
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "declares official flick/native CLI and target option descriptors in one table"
-)]
-fn native_options() -> Vec<OptionDescriptor> {
-    let mut opts = vec![
-        OptionDescriptor {
-            parameter: Parameter {
-                name: "triple".into(),
-                kind: ValueKind::Text,
-                help: "Explicit LLVM target triple (x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, or wasm32-unknown-unknown)."
-                    .into(),
-                required: false,
-                multiple: false,
-            },
-            default: None,
-            implicit_value: None,
-            choices: Vec::new(),
-            verbs: vec![Verb::Build, Verb::Run],
-        },
-        OptionDescriptor {
-            parameter: Parameter {
-                name: "ir-only".into(),
-                kind: ValueKind::Flag,
-                help: "Emit verified LLVM IR, export metadata, and source map without invoking host linkers."
-                    .into(),
-                required: false,
-                multiple: false,
-            },
-            default: Some("false".into()),
-            implicit_value: None,
-            choices: Vec::new(),
-            verbs: vec![Verb::Build],
-        },
-        OptionDescriptor {
-            parameter: Parameter {
-                name: "range-opt".into(),
-                kind: ValueKind::Text,
-                help: "Enable proved bounded-Int loop specialization (urem + justified no-wrap) with signed fallback."
-                    .into(),
-                required: false,
-                multiple: false,
-            },
-            default: Some("true".into()),
-            implicit_value: None,
-            choices: vec!["true".into(), "false".into()],
-            verbs: vec![Verb::Build, Verb::Run],
-        },
-        OptionDescriptor {
-            parameter: Parameter {
-                name: "dense-simd".into(),
-                kind: ValueKind::Text,
-                help: "Enable proved dense collection loop hoisting, overlap guards, and SIMD vectorization."
-                    .into(),
-                required: false,
-                multiple: false,
-            },
-            default: Some("true".into()),
-            implicit_value: None,
-            choices: vec!["true".into(), "false".into()],
-            verbs: vec![Verb::Build, Verb::Run],
-        },
-        OptionDescriptor {
-            parameter: Parameter {
-                name: "target-features".into(),
-                kind: ValueKind::Text,
-                help: "Optional explicit target SIMD features (`baseline`, `scalar`, `+sse2`, `+avx2`, or `+simd128` on wasm32)."
-                    .into(),
-                required: false,
-                multiple: false,
-            },
-            default: Some("baseline".into()),
-            implicit_value: None,
-            choices: ["baseline", "scalar", "+sse2", "+avx2", "+simd128"]
-                .map(str::to_owned)
-                .into(),
-            verbs: vec![Verb::Build, Verb::Run],
-        },
-        OptionDescriptor {
-            parameter: Parameter {
-                name: "cgu-mode".into(),
-                kind: ValueKind::Text,
-                help: "LLVM codegen unit partitioning (`auto`, `module`, or `whole-program`)."
-                    .into(),
-                required: false,
-                multiple: false,
-            },
-            default: Some("auto".into()),
-            implicit_value: None,
-            choices: ["auto", "module", "whole-program"]
-                .map(str::to_owned)
-                .into(),
-            verbs: vec![Verb::Build, Verb::Run],
-        },
-        OptionDescriptor {
-            parameter: Parameter {
-                name: "strip".into(),
-                kind: ValueKind::Flag,
-                help: "Strip symbol tables during linking without rebuilding object files.".into(),
-                required: false,
-                multiple: false,
-            },
-            default: Some("false".into()),
-            implicit_value: None,
-            choices: Vec::new(),
-            verbs: vec![Verb::Build, Verb::Run],
-        },
-        OptionDescriptor {
-            parameter: Parameter {
-                name: "wasm-cabi".into(),
-                kind: ValueKind::Flag,
-                help: "Link freestanding Canonical ABI arena, Perceus heap counters, and UTF-16/list/handle adapters on wasm32."
-                    .into(),
-                required: false,
-                multiple: false,
-            },
-            default: Some("false".into()),
-            implicit_value: None,
-            choices: Vec::new(),
-            verbs: vec![Verb::Build, Verb::Run],
-        },
-        OptionDescriptor {
-            parameter: Parameter {
-                name: "wasm-async-callbacks".into(),
-                kind: ValueKind::Flag,
-                help: "Opt in to async callback and cancellation ticket exports on wasm32 profiles declaring async support."
-                    .into(),
-                required: false,
-                multiple: false,
-            },
-            default: Some("false".into()),
-            implicit_value: None,
-            choices: Vec::new(),
-            verbs: vec![Verb::Build, Verb::Run],
-        },
-    ];
-    opts.extend(policy::option_descriptors());
-    opts
 }
 
 impl Backend for Native {
@@ -291,7 +151,7 @@ impl Backend for Native {
                 });
                 caps
             },
-            options: native_options(),
+            options: options::native_options(),
             launch_runtimes: vec!["node".into()],
             host_tools: ["opt", "llc", "clang", "wasm-ld", "llvm-ar", "node"]
                 .map(str::to_owned)
@@ -398,9 +258,15 @@ fn emit_options(request: &BuildRequest, policy: &policy::BuildPolicy) -> codegen
     } else {
         codegen::DenseSimdMode::Enabled
     };
+    let auto_arenas = match option(request, "auto-arenas") {
+        Some("false" | "0") => false,
+        Some("true" | "1") => true,
+        _ => request.target.profile == Profile::Release,
+    };
     codegen::EmitOptions::new(emit_debug, range_opt)
         .with_dense_simd(dense_simd)
         .with_fuse_pipelines(policy.flick_opt)
+        .with_auto_arenas(auto_arenas)
 }
 
 fn resolve_cgu_mode(request: &BuildRequest) -> Result<CguMode> {

@@ -70,11 +70,15 @@ impl FnLower<'_> {
         body: &SpecExpr,
         loop_id: Option<&str>,
         loop_live: &BTreeSet<String>,
+        loop_arena: Option<&str>,
     ) -> Result<bool, CodegenError> {
         if (loop_id.is_none() || !expr_has_loop_exit(body))
-            && self.try_lower_range_guarded_while(cond, body, loop_live)?
+            && self.try_lower_range_guarded_while(cond, body, loop_live, loop_arena)?
         {
             return Ok(true);
+        }
+        if loop_arena.is_some() {
+            return Ok(false);
         }
         self.try_lower_dense_loop(cond, body, loop_id, loop_live)
     }
@@ -86,6 +90,7 @@ impl FnLower<'_> {
         cond: &SpecExpr,
         body: &SpecExpr,
         loop_live: &BTreeSet<String>,
+        loop_arena: Option<&str>,
     ) -> Result<bool, CodegenError> {
         if !self.range_opt_enabled || self.active_range_proof.is_some() {
             return Ok(false);
@@ -143,6 +148,7 @@ impl FnLower<'_> {
         if !self.fw.terminated {
             emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &fval);
             self.trim_owned(&BTreeSet::new());
+            self.reset_loop_arena_opt(loop_arena);
             self.fw.emit_term(&format!("br label %{lbl_fast_cond}"));
         }
         self.active_range_proof = None;
@@ -160,6 +166,7 @@ impl FnLower<'_> {
         if !self.fw.terminated {
             emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &sval);
             self.trim_owned(&BTreeSet::new());
+            self.reset_loop_arena_opt(loop_arena);
             self.fw.emit_term(&format!("br label %{lbl_slow_cond}"));
         }
 

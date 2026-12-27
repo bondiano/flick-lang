@@ -57,6 +57,7 @@ struct flick_scope {
     arena_block_t *blocks;
     uint32_t block_len;
     uint32_t block_cap;
+    flick_bump_arena_t *bump;
 
     callback_slot_t *callbacks;
     uint32_t cb_len;
@@ -190,10 +191,20 @@ flick_handle_t flick_scope_arena_alloc(flick_scope_t *scope, size_t size, void *
     if (scope == NULL || scope->state >= FLICK_OWNER_FINALIZING || size == 0u) {
         return empty;
     }
-    void *mem = calloc(1u, size);
+    if (scope->bump == NULL) {
+        scope->bump = flick_bump_arena_create(
+            FLICK_BUMP_ARENA_INIT_SLAB_BYTES,
+            FLICK_BUMP_ARENA_MAX_RETAINED_BYTES
+        );
+        if (scope->bump == NULL) {
+            return empty;
+        }
+    }
+    void *mem = flick_bump_arena_alloc_raw(scope->bump, size, 16u);
     if (mem == NULL) {
         return empty;
     }
+    memset(mem, 0, size);
     if (scope->block_len == scope->block_cap) {
         uint32_t next_cap = scope->block_cap == 0u ? 4u : scope->block_cap * 2u;
         arena_block_t *next = (arena_block_t *)realloc(
@@ -201,7 +212,6 @@ flick_handle_t flick_scope_arena_alloc(flick_scope_t *scope, size_t size, void *
             (size_t)next_cap * sizeof(arena_block_t)
         );
         if (next == NULL) {
-            free(mem);
             return empty;
         }
         scope->blocks = next;
@@ -444,12 +454,15 @@ flick_exit_t flick_scope_close(flick_scope_t *scope, flick_exit_t body_outcome) 
     }
     free(fins);
 
-    /* C6: free arena memory and transition to CLOSED. */
+    /* C6: free slab bump-arena storage in bulk and transition to CLOSED. */
     for (uint32_t i = 0u; i < scope->block_len; ++i) {
-        free(scope->blocks[i].ptr);
         scope->blocks[i].ptr = NULL;
     }
     scope->block_len = 0u;
+    if (scope->bump != NULL) {
+        flick_bump_arena_destroy(scope->bump);
+        scope->bump = NULL;
+    }
     scope->state = FLICK_OWNER_CLOSED;
 
     flick_cause_t combined = flick_cause_combine(&c_hooks, &c_fins);
@@ -482,6 +495,10 @@ void flick_scope_destroy(flick_scope_t *scope) {
     if (scope->has_closed_outcome) {
         flick_exit_release(&scope->closed_outcome);
         scope->has_closed_outcome = false;
+    }
+    if (scope->bump != NULL) {
+        flick_bump_arena_destroy(scope->bump);
+        scope->bump = NULL;
     }
     free(scope->hooks);
     free(scope->children);

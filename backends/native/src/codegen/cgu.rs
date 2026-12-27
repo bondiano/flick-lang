@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 
+use flick_backend_support::specialize::arena_infer::ArenaPlan;
 use flick_backend_support::specialize::{SpecializedProgram, SymbolId};
 use flick_ir::{OwnershipEvidence, Program};
 
@@ -122,6 +123,7 @@ pub(super) fn emit_cgu_units(
     tail_plan: &TailPlan,
     registry: &TypeRegistry,
     cps_plan: &CpsPlan,
+    arena_plan: &ArenaPlan,
     base_catalog: &UnboxedCatalog,
     ownership_evidence: &[OwnershipEvidence],
     roots: &[(String, String)],
@@ -190,6 +192,7 @@ pub(super) fn emit_cgu_units(
                     tail_plan,
                     registry,
                     cps_plan,
+                    arena_plan,
                     &mut catalog,
                     &mut mw,
                     &mut rt,
@@ -211,6 +214,7 @@ pub(super) fn emit_cgu_units(
                 tail_plan,
                 registry,
                 cps_plan,
+                arena_plan,
                 &mut catalog,
                 &mut mw,
                 &mut rt,

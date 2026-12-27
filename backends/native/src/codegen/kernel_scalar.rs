@@ -120,10 +120,19 @@ impl FnLower<'_> {
         raw_args: &[&SpecExpr],
         whole: &SpecExpr,
     ) -> Option<LlvmVal> {
-        let (fmod, fname) = self.lookup_foreign_binding(module, name)?;
         let ret_ty = whole.ty.as_ref();
+        if let Some(val) = self.try_lower_transient_foreign(module, name, evaled, raw_args, ret_ty)
+        {
+            return Some(val);
+        }
+        let (fmod, fname) = self.lookup_foreign_binding(module, name)?;
 
-        if let Some(val) = self.try_lower_string_or_bytes_foreign(&fmod, &fname, evaled, ret_ty) {
+        if let Some(val) =
+            self.try_lower_persistent_collections_foreign(&fmod, &fname, evaled, raw_args, ret_ty)
+        {
+            return Some(val);
+        }
+        if let Some(val) = self.try_lower_string_or_bytes_foreign(&fmod, &fname, evaled, whole) {
             return Some(val);
         }
         if let Some(val) =
@@ -343,6 +352,7 @@ impl FnLower<'_> {
             }
             "defect" if evaled.len() == 1 => {
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[0]);
+                self.emit_destroy_all_arenas();
                 self.rt.require_trap(self.mw);
                 self.fw.emit("call void @llvm.trap()");
                 self.fw.emit_term("unreachable");

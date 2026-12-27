@@ -395,6 +395,7 @@ fn unsupported_object_error(other: &Data) -> Error {
         Data::Queue(_) => "Queue",
         Data::HamtLeaf { .. } => "HamtLeaf",
         Data::HamtBranch { .. } => "HamtBranch",
+        Data::TransientSession(_) => "TransientSession",
         _ => "other",
     };
     Error::HostBridge(format!(

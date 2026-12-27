@@ -469,7 +469,7 @@ impl RuntimeEmitter {
         LlvmVal::new(LlvmType::Ptr, obj)
     }
 
-    fn emit_drop_helper(
+    pub(super) fn emit_drop_helper(
         &mut self,
         mw: &mut ModuleWriter,
         catalog: &UnboxedCatalog,

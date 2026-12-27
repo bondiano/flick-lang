@@ -1,9 +1,4 @@
 //! Checked compiler IR to closure-converted, explicitly owned ANF.
-//!
-//! Both debug and optimized modules use this same entry point. Unsupported
-//! forms are errors with their original source span, never a fallback to
-//! the substitution model. Generated branch helpers are transparent code
-//! boundaries, not source-function return boundaries.
 
 mod aggregates;
 mod app_fail;
@@ -34,7 +29,8 @@ use entry_points::lower_in;
 pub use entry_points::{
     lower_roots_for_attach_client, lower_roots_typed,
     lower_roots_with_declarations_without_list_fuse, lower_roots_with_declarations_without_reuse,
-    lower_roots_with_foreign_bridge, lower_roots_with_stdlib_bridge,
+    lower_roots_with_declarations_without_transients, lower_roots_with_foreign_bridge,
+    lower_roots_with_stdlib_bridge,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use entry_points::{
@@ -179,6 +175,9 @@ mod structural;
 mod tests;
 #[cfg(test)]
 mod tests_host_foreign;
+#[cfg(not(target_arch = "wasm32"))]
+mod transient_sessions;
+mod transient_synth;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
@@ -225,6 +224,7 @@ struct LowerFlags {
     enable_reuse: bool,
     enable_list_fuse: bool,
     collect_fusion_report: bool,
+    enable_transients: bool,
     /// Whether the engine that prepares the program confirms its `@no_alloc`.
     confirms_no_alloc: bool,
 }
@@ -238,6 +238,7 @@ impl Default for LowerFlags {
             enable_reuse: true,
             enable_list_fuse: true,
             collect_fusion_report: false,
+            enable_transients: true,
             confirms_no_alloc: false,
         }
     }
@@ -399,7 +400,7 @@ struct LowerOutput {
     fusion_report: FusionReport,
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn lower_in_with_typed<'a>(
     modules: impl IntoIterator<Item = &'a Module>,
     roots: &[&Name],
@@ -417,6 +418,16 @@ fn lower_in_with_typed<'a>(
     let list_fuse = flags.enable_list_fuse.then(|| {
         list_fuse::ListFuseContext::new(&module_vec, &external_globals, flags.collect_fusion_report)
     });
+    #[cfg(not(target_arch = "wasm32"))]
+    let transient_sessions = (flags.enable_reuse && flags.enable_transients)
+        .then(|| transient_sessions::TransientSessionContext::new(&module_vec, &external_globals));
+    #[cfg(target_arch = "wasm32")]
+    let _ = (
+        flags.allow_native_c_ffi,
+        flags.enable_list_fuse,
+        flags.collect_fusion_report,
+        flags.enable_transients,
+    );
     #[cfg(not(target_arch = "wasm32"))]
     let ownership_plans = {
         let root_modules = roots.iter().map(|name| name.module.as_str());
@@ -461,6 +472,8 @@ fn lower_in_with_typed<'a>(
         ownership_plans,
         #[cfg(not(target_arch = "wasm32"))]
         list_fuse,
+        #[cfg(not(target_arch = "wasm32"))]
+        transient_sessions,
         direct: Direct::new(&module_vec),
         current_in_fallback: false,
         higher_rank_locals: HashMap::new(),
@@ -527,6 +540,8 @@ struct Lower<'a> {
     ownership_plans: BTreeMap<String, ModuleOwnershipPlan>,
     #[cfg(not(target_arch = "wasm32"))]
     list_fuse: Option<list_fuse::ListFuseContext>,
+    #[cfg(not(target_arch = "wasm32"))]
+    transient_sessions: Option<transient_sessions::TransientSessionContext<'a>>,
     direct: Direct,
     current_in_fallback: bool,
     higher_rank_locals: HashMap<String, FallbackTarget>,
@@ -543,15 +558,10 @@ struct Lower<'a> {
     iterable_loops: HashMap<String, String>,
     active_for_loop: Option<String>,
     in_for_each_body: HashSet<String>,
-    /// The global whose body is being lowered, for debugger names.
     debug_owner: Option<Name>,
-    /// The current global's mode also applies to nested lambdas and helpers.
     optimize: Option<flick_ir::OptimizeMode>,
-    /// Checker types of the unique local names of `debug_owner`.
     debug_types: HashMap<String, TypeRef>,
-    /// Whether the next lambda is the function `debug_owner` binds.
     debug_entry: bool,
-    /// Optional structured typed metadata collector (`#2526`).
     typed: Option<debug_names::TypedCollector>,
 }
 

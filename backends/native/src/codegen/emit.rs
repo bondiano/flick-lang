@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
+use flick_backend_support::specialize::arena_infer::ArenaPlan;
 use flick_backend_support::specialize::{
     SpecExpr, SpecExprKind, SpecializedDef, SpecializedProgram, SymbolId,
 };
@@ -41,6 +42,7 @@ pub(super) fn emit_definition(
     tail_plan: &TailPlan,
     registry: &TypeRegistry,
     cps_plan: &CpsPlan,
+    arena_plan: &ArenaPlan,
     catalog: &mut UnboxedCatalog,
     mw: &mut ModuleWriter,
     rt: &mut RuntimeEmitter,
@@ -56,42 +58,69 @@ pub(super) fn emit_definition(
     let _sp = mw.register_subprogram(&sig.llvm_name, def.span, sources);
     let body = unwrap_lambda_body(&def.body);
     let item_name = Some(def.source.1.clone());
-    if cps_plan.fn_may_suspend(sym) {
-        let mut lower = FnLower::new(
-            program,
-            specialized,
-            sigs,
-            tail_plan,
-            registry,
-            cps_plan,
-            catalog,
-            mw,
-            rt,
-            TailContext::None,
-        );
-        lower.configure_loop_opts(options, ownership_evidence, item_name);
-        return emit_cps_definition(&mut lower, sig, body, linkage);
-    }
     let param_sig = format_param_sig(&sig.params);
     let lk = linkage.ir_keyword();
     let fn_attrs = inline_fn_attrs(def.inline);
 
+    if let TailMode::TrampolineScc { scc_id, tag } = mode
+        && !cps_plan.fn_may_suspend(sym)
+    {
+        let sep = if param_sig.is_empty() { "" } else { ", " };
+        let wrapper = format!(
+            "define {lk} {} @{}({param_sig}){fn_attrs} {{\nentry:\n  %r = call {} @__flick_scc_{scc_id}(i32 {tag}{sep}{param_sig})\n  ret {} %r\n}}",
+            sig.ret.ir_name(),
+            sig.llvm_name,
+            sig.ret.ir_name(),
+            sig.ret.ir_name()
+        );
+        mw.push_function(&wrapper);
+        return Ok(());
+    }
+
+    let param_slots: Vec<(String, LlvmType)> = if matches!(mode, TailMode::LoopSelf) {
+        sig.params
+            .iter()
+            .enumerate()
+            .map(|(i, (_, pty))| (format!("%tparam.{i}"), *pty))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let tail_ctx = if cps_plan.fn_may_suspend(sym) {
+        TailContext::None
+    } else {
+        match mode {
+            TailMode::Normal | TailMode::TrampolineScc { .. } => TailContext::None,
+            TailMode::MustTail { scc_id } => TailContext::MustTail { scc_id: *scc_id },
+            TailMode::LoopSelf => TailContext::LoopSelf {
+                self_sym: sym.clone(),
+                header_lbl: "tail.loop".into(),
+                param_slots: param_slots.clone(),
+            },
+        }
+    };
+
+    let mut lower = FnLower::new(
+        program,
+        specialized,
+        sigs,
+        tail_plan,
+        registry,
+        cps_plan,
+        catalog,
+        mw,
+        rt,
+        tail_ctx,
+    );
+    lower.configure_loop_opts(options, ownership_evidence, item_name);
+    if cps_plan.fn_may_suspend(sym) {
+        return emit_cps_definition(&mut lower, sig, body, linkage);
+    }
+
     match mode {
         TailMode::Normal => {
-            let mut lower = FnLower::new(
-                program,
-                specialized,
-                sigs,
-                tail_plan,
-                registry,
-                cps_plan,
-                catalog,
-                mw,
-                rt,
-                TailContext::None,
-            );
-            lower.configure_loop_opts(options, ownership_evidence, item_name);
             lower.fw.start_block("entry");
+            lower.init_fn_arena(arena_plan.for_fn(sym));
             for (idx, (pname, pty)) in sig.params.iter().enumerate() {
                 lower.bind_param(pname.clone(), LlvmVal::new(*pty, format!("%p.{idx}")));
             }
@@ -104,21 +133,9 @@ pub(super) fn emit_definition(
             );
             mw.push_function(&fn_ir);
         }
-        TailMode::MustTail { scc_id } => {
-            let mut lower = FnLower::new(
-                program,
-                specialized,
-                sigs,
-                tail_plan,
-                registry,
-                cps_plan,
-                catalog,
-                mw,
-                rt,
-                TailContext::MustTail { scc_id: *scc_id },
-            );
-            lower.configure_loop_opts(options, ownership_evidence, item_name);
+        TailMode::MustTail { .. } => {
             lower.fw.start_block("entry");
+            lower.init_fn_arena(arena_plan.for_fn(sym));
             for (idx, (pname, pty)) in sig.params.iter().enumerate() {
                 lower.bind_param(pname.clone(), LlvmVal::new(*pty, format!("%p.{idx}")));
             }
@@ -131,9 +148,8 @@ pub(super) fn emit_definition(
             );
             mw.push_function(&tail_fn);
 
-            let fwd = format_forward_args(&sig.params);
             let wrapper = format!(
-                "define {lk} {} @{}({param_sig}){fn_attrs} {{\nentry:\n  %r = tail call tailcc {} @__flick_tail_{}({fwd})\n  ret {} %r\n}}",
+                "define {lk} {} @{}({param_sig}){fn_attrs} {{\nentry:\n  %r = tail call tailcc {} @__flick_tail_{}({param_sig})\n  ret {} %r\n}}",
                 sig.ret.ir_name(),
                 sig.llvm_name,
                 sig.ret.ir_name(),
@@ -143,29 +159,8 @@ pub(super) fn emit_definition(
             mw.push_function(&wrapper);
         }
         TailMode::LoopSelf => {
-            let mut param_slots = Vec::with_capacity(sig.params.len());
-            for (idx, (_, pty)) in sig.params.iter().enumerate() {
-                param_slots.push((format!("%tparam.{idx}"), *pty));
-            }
-            let ctx = TailContext::LoopSelf {
-                self_sym: sym.clone(),
-                header_lbl: "tail.loop".into(),
-                param_slots: param_slots.clone(),
-            };
-            let mut lower = FnLower::new(
-                program,
-                specialized,
-                sigs,
-                tail_plan,
-                registry,
-                cps_plan,
-                catalog,
-                mw,
-                rt,
-                ctx,
-            );
-            lower.configure_loop_opts(options, ownership_evidence, item_name);
             lower.fw.start_block("entry");
+            lower.init_fn_arena(arena_plan.for_fn(sym));
             for (idx, (slot, pty)) in param_slots.iter().enumerate() {
                 lower.fw.emit(&format!("{slot} = alloca {}", pty.ir_name()));
                 lower
@@ -191,18 +186,7 @@ pub(super) fn emit_definition(
             );
             mw.push_function(&fn_ir);
         }
-        TailMode::TrampolineScc { scc_id, tag } => {
-            let fwd = format_forward_args(&sig.params);
-            let sep = if fwd.is_empty() { "" } else { ", " };
-            let wrapper = format!(
-                "define {lk} {} @{}({param_sig}){fn_attrs} {{\nentry:\n  %r = call {} @__flick_scc_{scc_id}(i32 {tag}{sep}{fwd})\n  ret {} %r\n}}",
-                sig.ret.ir_name(),
-                sig.llvm_name,
-                sig.ret.ir_name(),
-                sig.ret.ir_name()
-            );
-            mw.push_function(&wrapper);
-        }
+        TailMode::TrampolineScc { .. } => unreachable!(),
     }
     Ok(())
 }
@@ -218,6 +202,7 @@ pub(super) fn emit_scc_trampoline(
     tail_plan: &TailPlan,
     registry: &TypeRegistry,
     cps_plan: &CpsPlan,
+    arena_plan: &ArenaPlan,
     catalog: &mut UnboxedCatalog,
     mw: &mut ModuleWriter,
     rt: &mut RuntimeEmitter,
@@ -272,6 +257,7 @@ pub(super) fn emit_scc_trampoline(
         lower.fw.start_block(&format!("scc.fn.{idx}"));
         lower.locals.clear();
         lower.owned.clear();
+        lower.init_fn_arena(arena_plan.for_fn(sym));
         let sig = &sigs[sym];
         for (p_idx, ((pname, pty), (slot, _))) in sig.params.iter().zip(&param_slots).enumerate() {
             let reg = lower.fw.fresh_reg(&format!("m{idx}p{p_idx}"));
@@ -562,17 +548,6 @@ fn inline_fn_attrs(hint: Option<InlineHint>) -> &'static str {
 }
 
 fn format_param_sig(params: &[(String, LlvmType)]) -> String {
-    let mut s = String::new();
-    for (idx, (_, pty)) in params.iter().enumerate() {
-        if idx > 0 {
-            s.push_str(", ");
-        }
-        let _ = write!(s, "{} %p.{idx}", pty.ir_name());
-    }
-    s
-}
-
-fn format_forward_args(params: &[(String, LlvmType)]) -> String {
     let mut s = String::new();
     for (idx, (_, pty)) in params.iter().enumerate() {
         if idx > 0 {

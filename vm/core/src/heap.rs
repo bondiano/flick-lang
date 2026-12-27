@@ -33,8 +33,10 @@ mod record_fields_tests;
 pub mod record_update;
 mod ref_collection;
 mod shape_pool;
+pub mod transient_session;
 
 pub use record_fields::{RecordFields, RecordShape};
+pub use transient_session::{TransientSessionData, TrieChild, TrieSessNode};
 
 /// A closure's code and its captures, as representations
 /// ([`Heap::closure_parts`]).
@@ -493,6 +495,12 @@ pub struct Stats {
     pub cells_detached_on_teardown: usize,
     pub arenas_allocated: usize,
     pub arenas_freed: usize,
+    /// Number of bounded edit-token transient collection sessions entered.
+    pub transient_sessions_entered: usize,
+    /// Number of in-place collection node/entry edits performed inside transient sessions.
+    pub transient_in_place_edits: usize,
+    /// Number of collection nodes path-copied on first write inside transient sessions.
+    pub transient_copied_nodes: usize,
 }
 
 include!("heap/errors.rs");

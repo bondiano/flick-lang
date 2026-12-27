@@ -147,6 +147,30 @@ pub fn lower_roots_with_declarations_without_list_fuse<'a>(
     )
 }
 
+/// [`super::lower_roots_with_declarations`] with transient collection session
+/// materialization disabled, for before/after equivalence tests and allocation
+/// measurements (`#2563`).
+pub fn lower_roots_with_declarations_without_transients<'a>(
+    modules: impl IntoIterator<Item = &'a Module>,
+    declarations: impl IntoIterator<Item = &'a Interface>,
+    roots: &[&Name],
+) -> Result<Program, LowerError> {
+    let declarations =
+        scalar_context::ScalarContext::new(declarations).map_err(LowerError::Declarations)?;
+    lower_in(
+        modules,
+        roots,
+        Some(declarations),
+        LowerFlags {
+            enable_transients: false,
+            ..LowerFlags::default()
+        },
+        BTreeMap::new(),
+        BTreeSet::new(),
+        AggregatePolicy::default(),
+    )
+}
+
 /// Explicitly opts into lowering unadapted `foreign` declarations to
 /// [`Operation::ForeignCall`](crate::ir::memory::Operation::ForeignCall) for
 /// callers that supply a counted host bridge. `module_dirs` maps module names

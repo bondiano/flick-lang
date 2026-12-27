@@ -201,6 +201,8 @@ fn prepare_session_inner(
         pure_unit_arms: BTreeMap::new(),
         binary_closures: BTreeMap::new(),
         c_structs: program.c_structs.clone(),
+        arena_plans: BTreeMap::new(),
+        arena_report: super::opt_auto_arena::VmArenaReport::default(),
         flat_tables: super::flat_tables::FlatPreparedTables::default(),
     };
     apply_prepare_opts(&mut prepared, opts, true);
@@ -310,6 +312,8 @@ pub fn extend_prepared(
         pure_unit_arms: prepared.pure_unit_arms.clone(),
         binary_closures: prepared.binary_closures.clone(),
         c_structs: program.c_structs.clone(),
+        arena_plans: prepared.arena_plans.clone(),
+        arena_report: prepared.arena_report,
         flat_tables: super::flat_tables::FlatPreparedTables::default(),
     };
     confirm_no_alloc(program, &mut candidate)?;
