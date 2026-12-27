@@ -6,7 +6,7 @@ use std::io::Cursor;
 
 use flick_core::iface::Interface;
 use flick_core::repl::{RedefPlan, Session as CoreSession, SessionPhraseKind};
-use flick_core::sort::{sort_strs, sort_unstable_dyn};
+use flick_core::sort::{filled, sort_strs, sort_unstable_dyn};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
@@ -154,10 +154,8 @@ impl ReplSession {
                 if !reason.is_empty() && reasons.is_empty() && !binders.is_empty() {
                     // Re-enter with explicit reason for discovered binder names.
                     self.session.rollback_last();
-                    let explicit: BTreeMap<String, String> = binders
-                        .iter()
-                        .map(|b| (b.clone(), reason.to_owned()))
-                        .collect();
+                    let explicit: BTreeMap<String, String> =
+                        filled(binders.iter().map(|b| (b.clone(), reason.to_owned())));
                     if let Ok(rebound) = self.session.enter_lost_let_bang(id, source, &explicit) {
                         return json!({ "ok": true, "binders": rebound }).to_string();
                     }
