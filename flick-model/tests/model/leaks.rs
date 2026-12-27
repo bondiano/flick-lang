@@ -14,7 +14,7 @@ use flick_model::run;
 use flick_model::syntax::{Con, Head, Path, Term};
 use flick_model::types::Scheme;
 
-const SOURCE: &str = r#"module App exposing (..)
+const SOURCE: &str = r#"module Main exposing (..)
 
 import File exposing (File, Path, FileSystem, OpenError, ReadError)
 
@@ -44,7 +44,7 @@ fn decls() -> Decls {
 }
 
 fn scheme<'d>(d: &'d Decls, name: &str) -> &'d Scheme {
-    &d.values[&Path::new("App", name)]
+    &d.values[&Path::new("Main", name)]
 }
 
 fn global(module: &str, name: &str) -> Term {
@@ -58,7 +58,7 @@ fn v(x: &str) -> Term {
 /// `G f`.
 fn g(f: Term) -> Term {
     let con = Con {
-        ty: Path::new("App", "G"),
+        ty: Path::new("Main", "G"),
         name: "G".into(),
         arity: 1,
         dicts: 0,
@@ -80,7 +80,7 @@ fn composition() -> Term {
         Term::app(global("File", "read_all"), v("f")),
     ));
     let file = g(Term::lam("u", v("file")));
-    Term::apps(global("App", "compose"), [read, file])
+    Term::apps(global("Main", "compose"), [read, file])
 }
 
 /// leak6: the composition holds the file in its hidden row, which widening
@@ -91,7 +91,7 @@ fn composition() -> Term {
 fn the_model_refuses_leak6() {
     let d = decls();
     let inside = in_scope(Term::apps(
-        global("App", "run"),
+        global("Main", "run"),
         [composition(), Term::unit()],
     ));
     let ran = Checker::new(&d).check_top(&inside, scheme(&d, "reads"));

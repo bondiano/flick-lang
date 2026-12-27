@@ -7,7 +7,7 @@ use super::super::{Ide, tree};
 use super::{Action, edit, indent_at};
 use crate::iface::Namespace;
 use crate::project::Analyzed;
-use crate::resolve::{ModuleSyntax, module_syntax};
+use crate::resolve::ModuleSyntax;
 use crate::source::FileId;
 use crate::syntax::cst::{Element, Node};
 use crate::syntax::kind::SyntaxKind as K;
@@ -195,7 +195,7 @@ fn expand_result_to_try(
     let rbrace = result_node.child_tokens().find(|t| t.kind == K::RBrace)?;
     let body = result_node.nodes().find(|n| n.kind == K::Block)?;
     body.nodes().next()?;
-    let (ok_con, err_con) = resolve_result_constructors(file, m, text)?;
+    let (ok_con, err_con) = resolve_result_constructors(m, text)?;
     let used = collect_idents(result_node, text);
     let val_name = fresh_name(&used, &["value", "v"]);
     let mut used_err = used;
@@ -276,12 +276,8 @@ fn needs_parens(result_node: &Node, parent: Option<&Node>, grandparent: Option<&
 /// Spellings of Prelude's `Ok` and `Err` safe in this module: unqualified
 /// unless locally shadowed, in which case `Prelude.Ok` / `Prelude.Err` (unless
 /// `Prelude` itself is shadowed as an import alias).
-fn resolve_result_constructors(
-    file: FileId,
-    m: &Analyzed,
-    text: &str,
-) -> Option<(&'static str, &'static str)> {
-    let syntax = module_syntax(&m.tree, text, file);
+fn resolve_result_constructors(m: &Analyzed, text: &str) -> Option<(&'static str, &'static str)> {
+    let syntax = m.syntax(text);
     let prelude_shadowed = syntax
         .imports
         .iter()

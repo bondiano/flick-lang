@@ -14,7 +14,7 @@ use flick_model::run;
 use flick_model::syntax::{Arm, Con, Lit, Pat, Path, Term};
 use flick_model::types::Scheme;
 
-const SOURCE: &str = r"module App exposing (..)
+const SOURCE: &str = r"module Main exposing (..)
 
 import Ref
 import ScopedRef exposing (ScopedRef)
@@ -40,7 +40,7 @@ fn decls() -> Decls {
 }
 
 fn scheme<'d>(d: &'d Decls, name: &str) -> &'d Scheme {
-    &d.values[&Path::new("App", name)]
+    &d.values[&Path::new("Main", name)]
 }
 
 fn global(module: &str, name: &str) -> Term {
@@ -127,7 +127,7 @@ const FORMS: [(&str, &str, &str); 4] = [
 /// given instead of the lent one.
 fn projections() -> Decls {
     let mut source = String::from(
-        "module App exposing (..)\n\nimport Ref\nimport Resource exposing (Resource)\n\
+        "module Main exposing (..)\n\nimport Ref\nimport Resource exposing (Resource)\n\
          import ScopedRef exposing (ScopedRef)\n\ntype alias Cell = { cell : Ref Int; n : Int }\n\n\
          type Box = Box (Ref Int)\n\ntype Handle (s : Region) m a\n\n\
          type Buf (s : Region) m (n : Nat) a = Buf (Handle s m a)\n",
@@ -156,7 +156,7 @@ fn projections() -> Decls {
 
 fn con(ty: &str, name: &str) -> Rc<Con> {
     Rc::new(Con {
-        ty: Path::new("App", ty),
+        ty: Path::new("Main", ty),
         name: name.into(),
         arity: 1,
         dicts: 0,

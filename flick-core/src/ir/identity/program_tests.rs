@@ -43,7 +43,7 @@ pub(super) fn build_program(
 /// its program from `App.main`.
 pub(super) fn app_program(base: &Path, base_body: &str) -> ProgramBuild {
     write_graph(base, &graph("lib", base_body));
-    build_program(&base.join("app"), &[("App", "main")]).expect("a program")
+    build_program(&base.join("app"), &[("App__own", "main")]).expect("a program")
 }
 
 #[test]
@@ -57,13 +57,16 @@ fn a_program_pins_packages_modules_in_initialization_order_and_its_entry() {
     );
     let order: Vec<&str> = manifest.modules.iter().map(|(m, _)| m.as_str()).collect();
     let at = |module| order.iter().position(|m| *m == module).expect("a module");
-    assert!(at("Base") < at("Lib") && at("Lib") < at("App"), "{order:?}");
+    assert!(
+        at("Base") < at("Lib") && at("Lib") < at("App__own"),
+        "{order:?}"
+    );
     let [entry] = manifest.entrypoints.as_slice() else {
         panic!("one entry: {:?}", manifest.entrypoints);
     };
     assert_eq!(
         (entry.module.as_str(), entry.name.as_str()),
-        ("App", "main")
+        ("App__own", "main")
     );
     assert!(entry.code.is_some(), "a pure entry has closed code");
 

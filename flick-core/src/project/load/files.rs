@@ -32,7 +32,7 @@ use crate::plugin::{Failure, placed};
 use crate::project::module_name;
 use crate::resolve::ModuleSyntax;
 #[cfg(feature = "native-project")]
-use crate::resolve::{Header, Item, ItemKind};
+use crate::resolve::{Header, Ids, Item, ItemKind};
 use crate::source::FileId;
 #[cfg(feature = "native-project")]
 use crate::source::Span;
@@ -165,6 +165,7 @@ impl Loader<'_> {
             tests: None,
             implicit: Vec::new(),
             packages: None,
+            ids: Ids::default(),
         };
         (Arc::new(syntax::parse("", file)), Arc::new(syntax))
     }

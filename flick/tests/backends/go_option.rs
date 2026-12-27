@@ -57,19 +57,27 @@ let opt_fn_step ok f =
   | None -> 0
 
 make_opt_int : Int -> Option Int
-let make_opt_int n = Some n
+let make_opt_int n =
+  let o = Some n
+  o
 
 make_opt_ref : Mark -> Option Mark
-let make_opt_ref m = Some m
+let make_opt_ref m =
+  let o = Some m
+  o
 
 make_opt_fn : (Int -> Int) -> Option (Int -> Int)
-let make_opt_fn f = Some f
+let make_opt_fn f =
+  let o = Some f
+  o
 
 make_inc : Unit -> (Int -> Int)
-let make_inc () = fun n -> n + 1
+let make_inc () = (+ 1)
 
 make_mark : Int -> Mark
-let make_mark n = Mark n None
+let make_mark n =
+  let mark = Mark n None
+  mark
 
 main : Unit ->{Host.Console} Unit
 let main () =
@@ -93,55 +101,55 @@ var (
 	benchFlag  = false
 	benchInt   = int32(41)
 	benchTag   = int32(2)
-	benchMark  = F_App__make_mark(nil, 41)
-	benchFn    = F_App__make_inc(nil)
+	benchMark  = F_App__own__make_mark(nil, 41)
+	benchFn    = F_App__own__make_inc(nil)
 	benchSink  int32
 	benchValue flickrt.Value
 )
 
 func TestCompiledTypedOptionZeroAllocs(t *testing.T) {
 	if allocs := testing.AllocsPerRun(1000, func() {
-		benchSink = F_App__opt_int_step(nil, benchBool, benchInt)
+		benchSink = F_App__own__opt_int_step(nil, benchBool, benchInt)
 	}); allocs != 0 || benchSink != 42 {
 		t.Fatalf("compiled Option Int (flag): got allocs=%v sink=%v, want 0 and 42", allocs, benchSink)
 	}
 	if allocs := testing.AllocsPerRun(1000, func() {
-		benchSink = F_App__opt_bool_step(nil, benchBool, benchFlag)
+		benchSink = F_App__own__opt_bool_step(nil, benchBool, benchFlag)
 	}); allocs != 0 || benchSink != 1 {
 		t.Fatalf("compiled Option Bool (sentinel): got allocs=%v sink=%v, want 0 and 1", allocs, benchSink)
 	}
 	if allocs := testing.AllocsPerRun(1000, func() {
-		benchSink = F_App__opt_ref_step(nil, benchBool, benchMark)
+		benchSink = F_App__own__opt_ref_step(nil, benchBool, benchMark)
 	}); allocs != 0 || benchSink != 42 {
 		t.Fatalf("compiled Option Mark (typed ADT pointer): got allocs=%v sink=%v, want 0 and 42", allocs, benchSink)
 	}
 	if allocs := testing.AllocsPerRun(1000, func() {
-		benchSink = F_App__opt_fn_step(nil, benchBool, benchFn)
+		benchSink = F_App__own__opt_fn_step(nil, benchBool, benchFn)
 	}); allocs != 0 || benchSink != 42 {
 		t.Fatalf("compiled Option (Int -> Int) (ref sentinel): got allocs=%v sink=%v, want 0 and 42", allocs, benchSink)
 	}
 	if allocs := testing.AllocsPerRun(1000, func() {
-		benchSink = F_App__opt_nested_step(nil, benchTag, benchInt)
+		benchSink = F_App__own__opt_nested_step(nil, benchTag, benchInt)
 	}); allocs != 0 || benchSink != 42 {
 		t.Fatalf("compiled Option (Option Int) (nested flag): got allocs=%v sink=%v, want 0 and 42", allocs, benchSink)
 	}
 	// Measure conversion to erased flickrt.Value separately.
 	boxIntAllocs := testing.AllocsPerRun(1000, func() {
-		benchValue = flickrt.BoxOptInt(F_App__make_opt_int(nil, benchInt))
+		benchValue = flickrt.BoxOptInt(F_App__own__make_opt_int(nil, benchInt))
 	})
 	if !flickrt.IsSome(benchValue) || flickrt.AsInt(flickrt.UnwrapSome(benchValue)) != 41 {
 		t.Fatalf("BoxOptInt round-trip mismatch: %#v", benchValue)
 	}
 	boxAdtAllocs := testing.AllocsPerRun(1000, func() {
-		benchValue = flickrt.BoxOpt(F_App__make_opt_ref(nil, benchMark), Box_AR_App__Mark)
+		benchValue = flickrt.BoxOpt(F_App__own__make_opt_ref(nil, benchMark), Box_AR_App__own__Mark)
 	})
-	if !flickrt.IsSome(benchValue) || F_App__opt_ref_step(nil, true, As_AR_App__Mark(flickrt.UnwrapSome(benchValue))) != 42 {
+	if !flickrt.IsSome(benchValue) || F_App__own__opt_ref_step(nil, true, As_AR_App__own__Mark(flickrt.UnwrapSome(benchValue))) != 42 {
 		t.Fatalf("BoxOpt Mark round-trip mismatch: %#v", benchValue)
 	}
 	boxRefAllocs := testing.AllocsPerRun(1000, func() {
-		benchValue = flickrt.BoxOptRef(F_App__make_opt_fn(nil, benchFn))
+		benchValue = flickrt.BoxOptRef(F_App__own__make_opt_fn(nil, benchFn))
 	})
-	if !flickrt.IsSome(benchValue) || F_App__opt_fn_step(nil, true, flickrt.UnwrapSome(benchValue)) != 42 {
+	if !flickrt.IsSome(benchValue) || F_App__own__opt_fn_step(nil, true, flickrt.UnwrapSome(benchValue)) != 42 {
 		t.Fatalf("BoxOptRef round-trip mismatch: %#v", benchValue)
 	}
 	t.Logf("erased conversion allocs/op: BoxOptInt=%v BoxOpt(Mark)=%v BoxOptRef=%v", boxIntAllocs, boxAdtAllocs, boxRefAllocs)
@@ -161,7 +169,9 @@ roundtrip : a -> a
 foreign pure roundtrip from "./obs.mjs" "roundtrip"
 
 poly_observe : a -> String
-let poly_observe x = observe x
+let poly_observe x =
+  let seen = observe x
+  seen
 
 poly_id : a -> a
 let poly_id x = /* a generic function of this module */ x

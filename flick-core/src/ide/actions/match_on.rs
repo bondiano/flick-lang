@@ -9,7 +9,6 @@ use super::orelse::has_error;
 use super::{Action, edit, indent_at, to_u32};
 use crate::iface::Namespace;
 use crate::project::Analyzed;
-use crate::resolve::module_syntax;
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -114,7 +113,7 @@ impl Ide<'_> {
         } else if *module == m.name || module == lang::prelude() {
             String::new()
         } else {
-            let syntax = module_syntax(&m.tree, text, m.file);
+            let syntax = m.syntax(text);
             let import = syntax.imports.iter().find(|i| i.module == *module);
             format!("{}.", import.map_or(module.as_str(), |i| i.qualifier()))
         };

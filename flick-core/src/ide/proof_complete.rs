@@ -153,7 +153,7 @@ impl Ide<'_> {
             return None;
         }
         let (module, name) = name.rsplit_once('.').unwrap_or((&current.name, name));
-        let defined = self.analysis.module(module)?;
+        let defined = self.analysis.by_id(module)?;
         let at = defined
             .typing
             .proofs
