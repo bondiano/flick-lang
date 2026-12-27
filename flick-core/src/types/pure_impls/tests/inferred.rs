@@ -7,6 +7,26 @@ use crate::ir::tests::{check_text, lower_text};
 use flick_ir::{Binding, ForeignMode, ItemKind};
 
 #[test]
+fn a_top_level_codec_selects_its_decoder_before_export() {
+    let source = r#"module App exposing (positive, decode)
+
+import Codec
+import Json
+
+let positive = Codec.check (> 0) "pos" Float.json_finite
+
+decode : Unknown -> Result SchemaError Float
+let decode json = Codec.decode_result positive json
+"#;
+    let module = lower_text("App", source).expect("a pure codec at module scope");
+    let (refs, _, _) = collect_ir_facts(&module, "positive");
+    assert!(
+        refs.iter().any(|name| name == "Codec.check_pure"),
+        "{refs:?}"
+    );
+}
+
+#[test]
 fn a_runtime_callback_does_not_pin_unconstrained_result_rows() {
     let source = r#"module App exposing (..)
 

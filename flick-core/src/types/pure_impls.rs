@@ -199,16 +199,45 @@ impl<'a> Checker<'a> {
     /// (e.g. for a local `Codec.transform`). Other indices on a returned value
     /// may have no row constraints at all and must still generalize.
     pub(super) fn keep_pure_impl_rows(&mut self, since: usize) {
-        let pending = &self.typing.pending_pure_impls[since..];
-        if pending.is_empty() {
+        if since == self.typing.pending_pure_impls.len() {
             return;
         }
         let closing = self.open_row_metas();
-        for candidate in pending {
-            let ty = self.zonk(&candidate.instantiated_ty);
-            for root in self.store.deep_metas(&ty) {
+        for i in since..self.typing.pending_pure_impls.len() {
+            let item = &self.typing.pending_pure_impls[i];
+            let ty = self.zonk(&item.instantiated_ty);
+            let deep = self.store.deep_metas(&ty);
+            for &root in &deep {
                 if closing.contains(&root) {
                     self.store.lower(&Type::meta(root));
+                }
+            }
+            let Some(tag) = item.tag_id else { continue };
+            let mut rows = arrows::callback_rows(&self.store, &ty, tag, item.steps.len());
+            rows.retain(|root| deep.contains(root) && !closing.contains(root));
+            if rows.is_empty() {
+                continue;
+            }
+            if self.store.level > 0 {
+                // A later use, e.g. decode_result, decides the local codec's
+                // one row. All its uses must agree on that row.
+                for root in rows {
+                    self.store.lower(&Type::meta(root));
+                }
+            } else {
+                // A use in another declaration cannot change the decoder
+                // of an already built value. Default rows only when the
+                // resulting signature matches a real implementation.
+                let subst: Vec<_> = rows.iter().map(|&m| (m, Type::empty_row())).collect();
+                let trial = super::generalize::replace_metas(&ty, &subst);
+                let givens = item.givens.clone();
+                if item.candidates.clone().iter().any(|(_, scheme)| {
+                    self.match_pure_scheme(&trial, scheme, &givens, Some(tag))
+                        .is_some()
+                }) {
+                    self.cx
+                        .widened_rows
+                        .extend(rows.into_iter().map(Type::meta));
                 }
             }
         }
