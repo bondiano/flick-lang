@@ -151,6 +151,32 @@ impl FnLower<'_> {
             SpecExprKind::Record { fields, .. } => {
                 self.lower_record(fields, expr.ty.as_ref(), live_after)
             }
+            SpecExprKind::RecordOverlay(left, right) => {
+                self.lower_record_overlay(left, right, expr.ty.as_ref(), expr.span, live_after)
+            }
+            SpecExprKind::UpdateByLabel { record, fields } => self.lower_record_update_by_label(
+                record,
+                fields,
+                expr.ty.as_ref(),
+                expr.span,
+                live_after,
+            ),
+            SpecExprKind::UpdateOffset { record, fields } => {
+                let pairs: Vec<(String, SpecExpr)> = fields
+                    .iter()
+                    .map(|(label, _, _, e)| (label.clone(), e.clone()))
+                    .collect();
+                self.lower_record_update_by_label(
+                    record,
+                    &pairs,
+                    expr.ty.as_ref(),
+                    expr.span,
+                    live_after,
+                )
+            }
+            SpecExprKind::FieldByLabel { record, label } => {
+                self.lower_field_by_label(record, label, expr.span, live_after)
+            }
             SpecExprKind::FieldOffset { record, index, .. } => {
                 let (rec, rel_rec) = self.borrow_expr(record, live_after)?;
                 let out = match rec.ty {

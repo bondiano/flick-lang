@@ -174,11 +174,16 @@ typedef struct flick_alloc_stats {
     uint64_t frees;
     uint64_t live_allocations;
     uint64_t reuses;
+    uint64_t pool_reuses;
     uint64_t live_bytes;
     uint64_t peak_live_bytes;
     uint64_t peak_live_allocations;
     uint64_t ref_cycles_detected;
 } flick_alloc_stats_t;
+
+#ifdef __wasm__
+void *flick_wasm_page_alloc(size_t bytes);
+#endif
 
 flick_alloc_stats_t flick_alloc_stats(void);
 void flick_alloc_stats_reset(void);

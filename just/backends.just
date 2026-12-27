@@ -126,3 +126,9 @@ conformance-native *args:
     cargo build -p flick
     node --test tools/backend-conformance/native.test.mjs
     node tools/backend-conformance/native.mjs target/debug/flick {{args}}
+
+# LLVM wasm32 WIT, WASI, Node loader, canonical ABI, and Perceus ownership checks (#2537).
+conformance-llvm-wasm:
+    cargo test -p flick-backend-native llvm_wasm
+    cargo build -p flick
+    FLICK_BACKENDS_PATH="$PWD/backends" node tools/backend-conformance/llvm_wasm_abi.mjs target/debug/flick

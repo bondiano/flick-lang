@@ -11,6 +11,32 @@ use crate::types::{
     AxisTagModel, BackendTagModel, ForeignBackendSpec, HostTagModel, NativeOverrideEnv,
 };
 
+const NATIVE_PLATFORMS: &[&str] = &[
+    "linux-x86_64",
+    "linux-aarch64",
+    "wasm32",
+    "wasm32-node",
+    "wasm32-browser",
+];
+
+fn native_backend_tags() -> BackendTags {
+    BackendTags {
+        id: "flick/native".into(),
+        short: "native".into(),
+        tags: vec!["native".into()],
+        axes: Vec::new(),
+        environments: NATIVE_PLATFORMS
+            .iter()
+            .map(|&platform| ("native".into(), platform.into()))
+            .collect(),
+        handled_services: Vec::new(),
+        foreign_adapters: Vec::new(),
+        type_form_attributes: Vec::new(),
+        #[cfg(not(target_arch = "wasm32"))]
+        value_abi: None,
+    }
+}
+
 /// Built-in metadata for the official JS, Go, Wasm, and VM targets.
 /// `flick/js` and `flick/go` must stay in sync with `backends/js/src/component.rs`
 /// and `backends/go/src/component.rs`.
@@ -88,20 +114,7 @@ pub fn official_backends() -> Vec<BackendTags> {
             #[cfg(not(target_arch = "wasm32"))]
             value_abi: None,
         },
-        BackendTags {
-            id: "flick/native".into(),
-            short: "native".into(),
-            tags: vec!["native".into()],
-            axes: Vec::new(),
-            environments: ["linux-x86_64", "linux-aarch64", "wasm32"]
-                .map(|platform| ("native".into(), platform.into()))
-                .into(),
-            handled_services: Vec::new(),
-            foreign_adapters: Vec::new(),
-            type_form_attributes: Vec::new(),
-            #[cfg(not(target_arch = "wasm32"))]
-            value_abi: None,
-        },
+        native_backend_tags(),
         BackendTags {
             id: "flick/vm".into(),
             short: "vm".into(),

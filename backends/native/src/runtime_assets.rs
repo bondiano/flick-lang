@@ -15,6 +15,7 @@ impl RuntimeUsage {
     const NUMERIC: u8 = 1 << 4;
     const POSIX: u8 = 1 << 5;
     const BOUNDARY: u8 = 1 << 6;
+    const WASM_CABI: u8 = 1 << 7;
 
     #[must_use]
     pub const fn empty() -> Self {
@@ -43,6 +44,15 @@ impl RuntimeUsage {
 
     pub fn mark_boundary(&mut self) {
         self.0 |= Self::RC | Self::BOUNDARY;
+    }
+
+    pub fn mark_wasm_cabi(&mut self) {
+        self.0 |= Self::RC | Self::UTF16 | Self::WASM_CABI;
+    }
+
+    #[must_use]
+    pub const fn has_wasm_cabi(self) -> bool {
+        (self.0 & Self::WASM_CABI) != 0
     }
 
     #[must_use]
@@ -118,6 +128,16 @@ impl RuntimeUsage {
                 include_str!("../runtime/src/boundary.c"),
             ));
         }
+        if self.has_wasm_cabi() {
+            files.push((
+                "runtime/include/flick_wasm_cabi.h",
+                include_str!("../runtime/include/flick_wasm_cabi.h"),
+            ));
+            files.push((
+                "runtime/src/wasm_cabi.c",
+                include_str!("../runtime/src/wasm_cabi.c"),
+            ));
+        }
         if self.has_posix() {
             files.push((
                 "runtime/include/flick_native_posix.h",
@@ -153,12 +173,6 @@ impl RuntimeUsage {
             files.push((
                 "runtime/src/arena.c",
                 include_str!("../runtime/src/arena.c"),
-            ));
-        }
-        if self.has_boundary() {
-            files.push((
-                "runtime/src/boundary.c",
-                include_str!("../runtime/src/boundary.c"),
             ));
         }
         if self.has_posix() {

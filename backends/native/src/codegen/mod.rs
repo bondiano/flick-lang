@@ -20,6 +20,8 @@ mod expr_foreign;
 mod expr_loop_range;
 mod expr_match;
 mod expr_pat;
+mod expr_record;
+mod expr_wit;
 pub mod ir_writer;
 pub mod numeric;
 mod numeric_pow;
@@ -55,6 +57,8 @@ mod tests_rc_fixtures;
 mod tests_unboxed;
 #[cfg(test)]
 mod tests_unboxed_fixtures;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests_wasm_abi;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::{error, fmt, mem, result};
@@ -73,7 +77,7 @@ use self::cgu::{CguMode, CguUnit, emit_cgu_units};
 use self::cps_analyze::CpsPlan;
 
 use self::emit::unwrap_lambda_body;
-use self::ir_writer::{SourceIndex, SourceMapEntry, mangle_symbol};
+use self::ir_writer::{SourceIndex, SourceMapEntry, WasmImportDecl, mangle_symbol};
 use self::pattern::{TypeRegistry, collect_pat_binders, simple_param_name};
 use self::tail_trampoline::{FnSig, TailPlan};
 use self::target::TargetProfile;
@@ -139,6 +143,7 @@ pub struct EmittedModule {
     pub cgus: Vec<CguUnit>,
     pub cgu_mode: CguMode,
     pub exports: Vec<ExportedSymbol>,
+    pub wasm_imports: Vec<WasmImportDecl>,
     pub has_main_entry: bool,
     pub source_map: Vec<SourceMapEntry>,
     pub runtime_usage: RuntimeUsage,
@@ -310,9 +315,20 @@ pub fn emit_with_templates(
 
     let mut runtime_usage = RuntimeUsage::default();
     let mut source_map = Vec::new();
+    let mut wasm_imports = Vec::new();
+    let mut seen_imports = BTreeSet::new();
     for unit in &cgus {
         runtime_usage.merge(unit.runtime_usage);
         source_map.extend(unit.source_map.iter().cloned());
+        for imp in &unit.wasm_imports {
+            if seen_imports.insert((
+                imp.module.clone(),
+                imp.name.clone(),
+                imp.llvm_symbol.clone(),
+            )) {
+                wasm_imports.push(imp.clone());
+            }
+        }
     }
     let llvm_ir = if cgus.len() == 1 {
         cgus[0].llvm_ir.clone()
@@ -329,6 +345,7 @@ pub fn emit_with_templates(
         cgus,
         cgu_mode: options.cgu_mode,
         exports,
+        wasm_imports,
         has_main_entry,
         source_map,
         runtime_usage,
