@@ -1,6 +1,4 @@
-//! The Engine: the register bytecode VM for Flick's ownership IR (`flick-ir/src/memory/`).
-//!
-//! Strictly `#![forbid(unsafe_code)]`.
+//! Engine register bytecode VM (`flick-ir/src/memory/`). `#![forbid(unsafe_code)]`.
 
 #![forbid(unsafe_code)]
 
@@ -35,6 +33,7 @@ mod entry_sandbox;
 mod flat_cold_boundary;
 mod flat_hamt;
 mod flat_hamt_hash;
+mod flat_hamt_nodes;
 mod flat_hamt_tree;
 mod flat_list;
 mod flat_persist_sync;
@@ -43,6 +42,10 @@ mod flat_queue_take;
 mod flat_scalar;
 mod flat_string;
 pub mod flat_tables;
+mod flat_transient_hamt;
+mod flat_transient_ring;
+mod flat_transient_trie;
+mod flat_transient_trie_ops;
 mod kernel_bridge;
 mod lean_cert;
 mod lean_cert_instr;

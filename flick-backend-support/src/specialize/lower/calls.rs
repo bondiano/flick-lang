@@ -7,7 +7,7 @@ use flick_ir::{Constructor, Dict, Expr, ExprKind, Span, Stage, TypeRef};
 
 use super::super::SpecializeError;
 use super::super::classify::ItemEntry;
-use super::super::ir::{SpecDict, SpecExpr, SpecExprKind};
+use super::super::ir::{SpecExpr, SpecExprKind};
 use super::super::type_util::{
     contains_exists_or_module, contains_open_record, contains_quantified_forall,
     has_free_type_vars, match_method_subst, subst_constructor, subst_dict, subst_type,
@@ -82,6 +82,9 @@ impl LowerCtx<'_, '_> {
         span: Span,
         ty: Option<TypeRef>,
     ) -> Result<SpecExpr, SpecializeError> {
+        if module == "$transient" {
+            return self.lower_transient_marker_ref(module, name, resolved_dicts, span, ty);
+        }
         let def: DefKey = (module.to_owned(), name.to_owned());
         let type_args: Vec<TypeRef> = raw_type_args.iter().map(|a| self.subst_ty(a)).collect();
 
@@ -468,65 +471,5 @@ impl LowerCtx<'_, '_> {
             return res;
         }
         self.lower_expr(arg_expr)
-    }
-
-    pub(crate) fn lower_runtime_dicts(
-        &mut self,
-        dicts: &[Dict],
-    ) -> Result<Vec<SpecDict>, SpecializeError> {
-        dicts.iter().map(|d| self.lower_runtime_dict(d)).collect()
-    }
-
-    pub(crate) fn lower_runtime_dict(&mut self, dict: &Dict) -> Result<SpecDict, SpecializeError> {
-        match dict {
-            Dict::Instance { module, name, args } => {
-                let target = self.spec.enqueue_runtime_instance(module, name);
-                let spec_args = self.lower_runtime_dicts(args)?;
-                Ok(SpecDict::Instance {
-                    target,
-                    module: module.clone(),
-                    name: name.clone(),
-                    args: spec_args,
-                })
-            }
-            Dict::Given(name) => Ok(SpecDict::Given(name.clone())),
-            Dict::Value { module, name } => {
-                let def = (module.clone(), name.clone());
-                let target = self
-                    .spec
-                    .enqueue_specialized_value(&def, Vec::new(), Vec::new())?;
-                Ok(SpecDict::Value { target })
-            }
-            Dict::Opened { binder, field } => Ok(SpecDict::Opened {
-                binder: binder.clone(),
-                field: field.clone(),
-            }),
-            Dict::Field(local) => Ok(SpecDict::Field(local.clone())),
-            Dict::Super { dict: inner, class } => Ok(SpecDict::Super {
-                dict: Box::new(self.lower_runtime_dict(inner)?),
-                class: class.clone(),
-            }),
-            Dict::Lambda { params, body } => Ok(SpecDict::Lambda {
-                params: params.clone(),
-                body: Box::new(self.lower_runtime_dict(body)?),
-            }),
-            Dict::Apply { func, args } => Ok(SpecDict::Apply {
-                func: Box::new(self.lower_runtime_dict(func)?),
-                args: self.lower_runtime_dicts(args)?,
-            }),
-            Dict::Structural { class, fields } => Ok(SpecDict::Structural {
-                class: class.clone(),
-                fields: self.lower_runtime_dicts(fields)?,
-            }),
-            Dict::Primitive { constraint, labels } => Ok(SpecDict::Primitive {
-                constraint: constraint.clone(),
-                labels: labels.clone(),
-            }),
-            Dict::Site { place, definition } => Ok(SpecDict::Site {
-                place: place.clone(),
-                definition: definition.clone(),
-            }),
-            Dict::Error => Ok(SpecDict::Error),
-        }
     }
 }

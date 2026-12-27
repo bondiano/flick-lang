@@ -1,15 +1,18 @@
-//! Tree descent (`insert_node`, `remove_node`), path copying, and Perceus
-//! in-place reuse for native `FlatHeap` persistent 32-way HAMT nodes.
+//! Tree descent (`insert_node`, `remove_node`, `find_leaf`, `dfs_entries`)
+//! for native `FlatHeap` persistent and edit-token transient 32-way HAMTs.
 
 use flick_vm_core::Error;
 use flick_vm_core::flat::{FlatHeap, FlatVal};
 
 use super::flat_hamt_hash::{flat_charge, flat_equal, unsupported};
+use super::flat_hamt_nodes::{
+    alloc_leaf_checked, alloc_leaf_for_op, dup_entry_pairs, dup_pair, finish_branch_delete,
+    finish_branch_insert, finish_branch_replace, split_leaves,
+};
 
 pub(super) const FRAG_BITS: u32 = 5;
 const FRAG_MASK: u32 = 31;
 pub(super) const MAX_SHIFT: u32 = 30;
-const MAX_BRANCH_CHILDREN: usize = 32;
 
 #[inline]
 pub(super) const fn frag(hash: u32, shift: u32) -> u32 {
@@ -24,6 +27,41 @@ pub(super) const fn bit_pos(fragment: u32) -> u32 {
 #[inline]
 pub(super) const fn slot_index(bitmap: u32, fragment: u32) -> usize {
     (bitmap & (bit_pos(fragment) - 1)).count_ones() as usize
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum EditMode {
+    Persistent,
+    Session(u64),
+}
+
+impl EditMode {
+    #[inline]
+    pub(super) const fn token(self) -> u64 {
+        match self {
+            Self::Persistent => 0,
+            Self::Session(tok) => tok,
+        }
+    }
+
+    #[inline]
+    pub(super) const fn is_session(self) -> bool {
+        matches!(self, Self::Session(_))
+    }
+}
+
+pub(super) fn is_writable_node(
+    heap: &FlatHeap,
+    node: FlatVal,
+    mode: EditMode,
+) -> Result<bool, Error> {
+    if !heap.is_unique_node(node)? {
+        return Ok(false);
+    }
+    match mode {
+        EditMode::Persistent => Ok(true),
+        EditMode::Session(tok) => Ok(tok != 0 && heap.hamt_node_edit_token(node)? == tok),
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -90,74 +128,6 @@ enum RemoveStep {
     },
 }
 
-fn dup_pair(heap: &mut FlatHeap, k: FlatVal, v: FlatVal) -> Result<(FlatVal, FlatVal), Error> {
-    let dk = heap.dup(k)?;
-    match heap.dup(v) {
-        Ok(dv) => Ok((dk, dv)),
-        Err(err) => {
-            let _ = heap.drop_val(dk);
-            Err(err)
-        }
-    }
-}
-
-fn dup_entry_pairs(
-    heap: &mut FlatHeap,
-    reps: &[(FlatVal, FlatVal)],
-) -> Result<Vec<(FlatVal, FlatVal)>, Error> {
-    let mut out = Vec::with_capacity(reps.len());
-    for &(kr, vr) in reps {
-        match dup_pair(heap, kr, vr) {
-            Ok(pair) => out.push(pair),
-            Err(err) => {
-                let flat: Vec<FlatVal> = out.into_iter().flat_map(|(a, b)| [a, b]).collect();
-                let _ = heap.drop_values(flat);
-                return Err(err);
-            }
-        }
-    }
-    Ok(out)
-}
-
-fn alloc_leaf_checked(
-    heap: &mut FlatHeap,
-    hash: u32,
-    entries: Vec<(FlatVal, FlatVal)>,
-) -> Result<FlatVal, Error> {
-    let leaf = heap.alloc_hamt_leaf(hash, entries);
-    if let Err(err) = heap.check_byte_limit() {
-        let _ = heap.drop_val(leaf);
-        return Err(err);
-    }
-    Ok(leaf)
-}
-
-fn alloc_branch_checked(
-    heap: &mut FlatHeap,
-    bitmap: u32,
-    children: Vec<FlatVal>,
-) -> Result<FlatVal, Error> {
-    let branch = heap.alloc_hamt_branch(bitmap, children);
-    if let Err(err) = heap.check_byte_limit() {
-        let _ = heap.drop_val(branch);
-        return Err(err);
-    }
-    Ok(branch)
-}
-
-fn alloc_leaf_for_op(heap: &mut FlatHeap, hash: u32, op: InsertOp<'_>) -> Result<FlatVal, Error> {
-    match op {
-        InsertOp::Prim { key, val, .. } | InsertOp::Fresh { key, val } => {
-            let pair = dup_pair(heap, key, val)?;
-            alloc_leaf_checked(heap, hash, vec![pair])
-        }
-        InsertOp::ReplaceEntries(reps) => {
-            let entries = dup_entry_pairs(heap, reps)?;
-            alloc_leaf_checked(heap, hash, entries)
-        }
-    }
-}
-
 fn inspect_branch(
     bitmap: u32,
     children: &[FlatVal],
@@ -193,202 +163,6 @@ fn find_key_index(
         }
     }
     Ok(None)
-}
-
-fn split_leaves(
-    heap: &mut FlatHeap,
-    shift: u32,
-    existing_leaf: FlatVal,
-    h1: u32,
-    new_leaf: FlatVal,
-    h2: u32,
-    fuel: &mut u64,
-) -> Result<FlatVal, Error> {
-    if let Err(err) = flat_charge(fuel, 1) {
-        let _ = heap.drop_val(new_leaf);
-        return Err(err);
-    }
-    if shift > MAX_SHIFT {
-        let _ = heap.drop_val(new_leaf);
-        return Err(unsupported("corrupt HAMT split depth"));
-    }
-    let f1 = frag(h1, shift);
-    let f2 = frag(h2, shift);
-    if f1 == f2 {
-        let kid = split_leaves(
-            heap,
-            shift + FRAG_BITS,
-            existing_leaf,
-            h1,
-            new_leaf,
-            h2,
-            fuel,
-        )?;
-        return alloc_branch_checked(heap, bit_pos(f1), vec![kid]);
-    }
-    let dup_existing = match heap.dup(existing_leaf) {
-        Ok(v) => v,
-        Err(err) => {
-            let _ = heap.drop_val(new_leaf);
-            return Err(err);
-        }
-    };
-    let bitmap = bit_pos(f1) | bit_pos(f2);
-    let children = if f1 < f2 {
-        vec![dup_existing, new_leaf]
-    } else {
-        vec![new_leaf, dup_existing]
-    };
-    alloc_branch_checked(heap, bitmap, children)
-}
-
-fn dup_branch_copy(
-    heap: &mut FlatHeap,
-    branch: FlatVal,
-    bitmap_or: u32,
-    bitmap_clear: u32,
-    skip_idx: Option<usize>,
-    inserted: Option<(usize, FlatVal)>,
-) -> Result<FlatVal, Error> {
-    let (bitmap, child_vals, len): (u32, [FlatVal; MAX_BRANCH_CHILDREN], usize) = {
-        let Ok((bm, slice)) = heap.hamt_branch_info(branch) else {
-            if let Some((_, val)) = inserted {
-                let _ = heap.drop_val(val);
-            }
-            return Err(unsupported("expected HAMT branch"));
-        };
-        if slice.len() > MAX_BRANCH_CHILDREN {
-            if let Some((_, val)) = inserted {
-                let _ = heap.drop_val(val);
-            }
-            return Err(unsupported("corrupt HAMT branch width"));
-        }
-        let mut buf = [FlatVal::UNIT; MAX_BRANCH_CHILDREN];
-        buf[..slice.len()].copy_from_slice(slice);
-        (bm, buf, slice.len())
-    };
-    let cap = len + usize::from(inserted.is_some()) - usize::from(skip_idx.is_some());
-    let mut children = Vec::with_capacity(cap);
-    let mut ins = inserted;
-    for (i, &c) in child_vals[..len].iter().enumerate() {
-        if let Some((ins_idx, _)) = ins
-            && i == ins_idx
-            && skip_idx != Some(i)
-        {
-            children.push(FlatVal::UNIT);
-        }
-        if skip_idx == Some(i) {
-            if ins.as_ref().is_some_and(|(ins_idx, _)| *ins_idx == i) {
-                children.push(FlatVal::UNIT);
-            }
-            continue;
-        }
-        match heap.dup(c) {
-            Ok(v) => children.push(v),
-            Err(err) => {
-                if let Some((_, val)) = ins {
-                    children.push(val);
-                }
-                let _ = heap.drop_values(children);
-                return Err(err);
-            }
-        }
-    }
-    if let Some((ins_idx, val)) = ins.take() {
-        if ins_idx == children.len() {
-            children.push(val);
-        } else {
-            children[ins_idx] = val;
-        }
-    }
-    alloc_branch_checked(heap, (bitmap | bitmap_or) & !bitmap_clear, children)
-}
-
-fn finish_branch_insert(
-    heap: &mut FlatHeap,
-    branch: FlatVal,
-    node_unique: bool,
-    bit: u32,
-    idx: usize,
-    inserted: FlatVal,
-) -> Result<NodeUpdate, Error> {
-    if node_unique {
-        heap.hamt_branch_insert_unique(branch, bit, idx, inserted)?;
-        return Ok(NodeUpdate::MutatedInPlace);
-    }
-    Ok(NodeUpdate::Replaced(dup_branch_copy(
-        heap,
-        branch,
-        bit,
-        0,
-        None,
-        Some((idx, inserted)),
-    )?))
-}
-
-fn finish_branch_replace(
-    heap: &mut FlatHeap,
-    branch: FlatVal,
-    node_unique: bool,
-    idx: usize,
-    replacement: FlatVal,
-) -> Result<NodeUpdate, Error> {
-    if node_unique {
-        heap.hamt_branch_replace_unique(branch, idx, replacement)?;
-        return Ok(NodeUpdate::MutatedInPlace);
-    }
-    Ok(NodeUpdate::Replaced(dup_branch_copy(
-        heap,
-        branch,
-        0,
-        0,
-        Some(idx),
-        Some((idx, replacement)),
-    )?))
-}
-
-fn finish_branch_delete(
-    heap: &mut FlatHeap,
-    branch: FlatVal,
-    node_unique: bool,
-    bit: u32,
-    idx: usize,
-    updated_child: FlatVal,
-) -> Result<NodeUpdate, Error> {
-    let (len, other) = {
-        let Ok((_, children)) = heap.hamt_branch_info(branch) else {
-            let _ = heap.drop_val(updated_child);
-            return Err(unsupported("expected HAMT branch"));
-        };
-        let other = (children.len() == 2).then(|| children[1 - idx]);
-        (children.len(), other)
-    };
-    if updated_child.is_unit() {
-        if len == 1 {
-            return Ok(NodeUpdate::Replaced(FlatVal::UNIT));
-        }
-        if let Some(other_val) = other
-            && heap.is_hamt_leaf(other_val)?
-        {
-            return Ok(NodeUpdate::Replaced(heap.dup(other_val)?));
-        }
-        if node_unique {
-            heap.hamt_branch_remove_unique(branch, bit, idx)?;
-            return Ok(NodeUpdate::MutatedInPlace);
-        }
-        return Ok(NodeUpdate::Replaced(dup_branch_copy(
-            heap,
-            branch,
-            0,
-            bit,
-            Some(idx),
-            None,
-        )?));
-    }
-    if len == 1 && heap.is_hamt_leaf(updated_child)? {
-        return Ok(NodeUpdate::Replaced(updated_child));
-    }
-    finish_branch_replace(heap, branch, node_unique, idx, updated_child)
 }
 
 fn inspect_insert_step(
@@ -445,6 +219,10 @@ fn inspect_insert_step(
     )?))
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "recursive HAMT descent carries heap, node, shift, hash, op, uniqueness, edit mode, and fuel"
+)]
 pub(super) fn insert_node(
     heap: &mut FlatHeap,
     node: FlatVal,
@@ -452,28 +230,48 @@ pub(super) fn insert_node(
     hash: u32,
     op: InsertOp<'_>,
     unique: bool,
+    mode: EditMode,
     fuel: &mut u64,
 ) -> Result<(NodeUpdate, bool), Error> {
     flat_charge(fuel, 1)?;
     if node.is_unit() {
         return Ok((
-            NodeUpdate::Replaced(alloc_leaf_for_op(heap, hash, op)?),
+            NodeUpdate::Replaced(alloc_leaf_for_op(heap, hash, op, mode)?),
             true,
         ));
     }
-    let node_unique = unique && heap.is_unique_node(node)?;
+    let node_unique = unique && is_writable_node(heap, node, mode)?;
     match inspect_insert_step(heap, node, shift, hash, op, node_unique, fuel)? {
         InsertStep::LeafKeep => Ok((NodeUpdate::Unchanged, false)),
-        InsertStep::LeafReplaceAll => Ok((
-            NodeUpdate::Replaced(alloc_leaf_for_op(heap, hash, op)?),
-            false,
-        )),
+        InsertStep::LeafReplaceAll => {
+            if node_unique {
+                let InsertOp::ReplaceEntries(reps) = op else {
+                    return Err(unsupported("unexpected replace-all op"));
+                };
+                let new_entries = dup_entry_pairs(heap, reps)?;
+                heap.hamt_leaf_replace_all_unique(node, new_entries)?;
+                if mode.is_session() {
+                    heap.record_transient_in_place_edit();
+                }
+                return Ok((NodeUpdate::MutatedInPlace, false));
+            }
+            if mode.is_session() {
+                heap.record_transient_copied_node();
+            }
+            Ok((
+                NodeUpdate::Replaced(alloc_leaf_for_op(heap, hash, op, mode)?),
+                false,
+            ))
+        }
         InsertStep::LeafReplaceUnique(pos) => {
             let InsertOp::Prim { key, val, .. } = op else {
                 return Err(unsupported("unexpected replace-unique op"));
             };
             let (k, v) = dup_pair(heap, key, val)?;
             heap.hamt_leaf_replace_unique(node, pos, k, v)?;
+            if mode.is_session() {
+                heap.record_transient_in_place_edit();
+            }
             Ok((NodeUpdate::MutatedInPlace, false))
         }
         InsertStep::LeafPushUnique => {
@@ -482,35 +280,49 @@ pub(super) fn insert_node(
             };
             let (k, v) = dup_pair(heap, key, val)?;
             heap.hamt_leaf_push_unique(node, k, v)?;
+            if mode.is_session() {
+                heap.record_transient_in_place_edit();
+            }
             Ok((NodeUpdate::MutatedInPlace, true))
         }
         InsertStep::LeafUpdateShared { reps, added } => {
+            if mode.is_session() {
+                heap.record_transient_copied_node();
+            }
             let entries = dup_entry_pairs(heap, &reps)?;
             Ok((
-                NodeUpdate::Replaced(alloc_leaf_checked(heap, hash, entries)?),
+                NodeUpdate::Replaced(alloc_leaf_checked(heap, hash, entries, mode)?),
                 added,
             ))
         }
         InsertStep::LeafSplit(h1) => {
-            let new_leaf = alloc_leaf_for_op(heap, hash, op)?;
-            let branch = split_leaves(heap, shift, node, h1, new_leaf, hash, fuel)?;
+            let new_leaf = alloc_leaf_for_op(heap, hash, op, mode)?;
+            let branch = split_leaves(heap, shift, node, h1, new_leaf, hash, mode, fuel)?;
             Ok((NodeUpdate::Replaced(branch), true))
         }
         InsertStep::Branch(BranchSlot::Absent { bit, idx }) => {
-            let new_leaf = alloc_leaf_for_op(heap, hash, op)?;
+            let new_leaf = alloc_leaf_for_op(heap, hash, op, mode)?;
             Ok((
-                finish_branch_insert(heap, node, node_unique, bit, idx, new_leaf)?,
+                finish_branch_insert(heap, node, node_unique, bit, idx, new_leaf, mode)?,
                 true,
             ))
         }
         InsertStep::Branch(BranchSlot::Present { idx, child, .. }) => {
-            let (upd, added) =
-                insert_node(heap, child, shift + FRAG_BITS, hash, op, node_unique, fuel)?;
+            let (upd, added) = insert_node(
+                heap,
+                child,
+                shift + FRAG_BITS,
+                hash,
+                op,
+                node_unique,
+                mode,
+                fuel,
+            )?;
             match upd {
                 NodeUpdate::Unchanged => Ok((NodeUpdate::Unchanged, false)),
                 NodeUpdate::MutatedInPlace => Ok((NodeUpdate::MutatedInPlace, added)),
                 NodeUpdate::Replaced(updated) => Ok((
-                    finish_branch_replace(heap, node, node_unique, idx, updated)?,
+                    finish_branch_replace(heap, node, node_unique, idx, updated, mode)?,
                     added,
                 )),
             }
@@ -559,6 +371,10 @@ fn inspect_remove_step(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "recursive HAMT removal carries heap, node, shift, hash, key, uniqueness, edit mode, and fuel"
+)]
 pub(super) fn remove_node(
     heap: &mut FlatHeap,
     node: FlatVal,
@@ -566,32 +382,48 @@ pub(super) fn remove_node(
     hash: u32,
     key: Option<FlatVal>,
     unique: bool,
+    mode: EditMode,
     fuel: &mut u64,
 ) -> Result<NodeUpdate, Error> {
     flat_charge(fuel, 1)?;
     if node.is_unit() {
         return Ok(NodeUpdate::Unchanged);
     }
-    let node_unique = unique && heap.is_unique_node(node)?;
+    let node_unique = unique && is_writable_node(heap, node, mode)?;
     match inspect_remove_step(heap, node, shift, hash, key, node_unique, fuel)? {
         RemoveStep::Absent => Ok(NodeUpdate::Unchanged),
         RemoveStep::LeafEmpty => Ok(NodeUpdate::Replaced(FlatVal::UNIT)),
         RemoveStep::LeafShrinkUnique(pos) => {
             heap.hamt_leaf_remove_unique(node, pos)?;
+            if mode.is_session() {
+                heap.record_transient_in_place_edit();
+            }
             Ok(NodeUpdate::MutatedInPlace)
         }
         RemoveStep::LeafShrinkShared(reps) => {
+            if mode.is_session() {
+                heap.record_transient_copied_node();
+            }
             let entries = dup_entry_pairs(heap, &reps)?;
             Ok(NodeUpdate::Replaced(alloc_leaf_checked(
-                heap, hash, entries,
+                heap, hash, entries, mode,
             )?))
         }
         RemoveStep::Branch { bit, idx, child } => {
-            match remove_node(heap, child, shift + FRAG_BITS, hash, key, node_unique, fuel)? {
+            match remove_node(
+                heap,
+                child,
+                shift + FRAG_BITS,
+                hash,
+                key,
+                node_unique,
+                mode,
+                fuel,
+            )? {
                 NodeUpdate::Unchanged => Ok(NodeUpdate::Unchanged),
                 NodeUpdate::MutatedInPlace => Ok(NodeUpdate::MutatedInPlace),
                 NodeUpdate::Replaced(updated) => {
-                    finish_branch_delete(heap, node, node_unique, bit, idx, updated)
+                    finish_branch_delete(heap, node, node_unique, bit, idx, updated, mode)
                 }
             }
         }

@@ -29,8 +29,11 @@ mod expr_record;
 mod expr_wit;
 pub mod ir_writer;
 mod kernel_bytes;
+mod kernel_collections;
+mod kernel_collections_trie_ring;
 mod kernel_owned_array;
 mod kernel_scalar;
+mod kernel_transients;
 mod no_alloc;
 pub mod numeric;
 mod numeric_pow;
@@ -93,6 +96,12 @@ mod tests_simd_mut_fixtures;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests_simd_wasm;
 #[cfg(test)]
+mod tests_transients;
+#[cfg(test)]
+mod tests_transients_fixtures;
+#[cfg(test)]
+mod tests_transients_safety;
+#[cfg(test)]
 mod tests_unboxed;
 #[cfg(test)]
 mod tests_unboxed_fixtures;
@@ -103,11 +112,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::{error, fmt, mem, result};
 
 use flick_backend_support::opt::fuse_list::FusionReport;
+use flick_backend_support::opt::transient::{TransientCaps, TransientStats};
 use flick_backend_support::specialize::defunc::{
     DefuncConfig, DefuncReport, DispatchStrategy, defunctionalize,
 };
 use flick_backend_support::specialize::dense_loop::collect_ownership_evidence;
 use flick_backend_support::specialize::templates::Templates;
+use flick_backend_support::specialize::transient::materialize_specialized_transients;
 use flick_backend_support::specialize::{
     SpecExpr, SpecExprKind, SpecializeConfig, SpecializedProgram, SymbolId, ValueRep, specialize,
     specialize_with_templates,
@@ -193,6 +204,7 @@ pub struct EmittedModule {
     pub runtime_usage: RuntimeUsage,
     pub defunc_report: DefuncReport,
     pub fusion_report: FusionReport,
+    pub transient_stats: TransientStats,
 }
 
 /// Validates that `program` + `roots` can be lowered for `profile` without emitting files.
@@ -223,7 +235,8 @@ impl DenseSimdMode {
 
 /// Codegen toggles controlling debug metadata, `#2535` bounded `Int` loop proofs,
 /// `#2562` dense collection SIMD loops, `#2560` bounded closure-family
-/// defunctionalization, `#2561` pipeline fusion, and `#2556` CGU partitioning.
+/// defunctionalization, `#2561` pipeline fusion, `#2563` transient collection
+/// sessions, and `#2556` CGU partitioning.
 #[expect(
     clippy::struct_excessive_bools,
     reason = "explicit independent boolean codegen feature toggles for native LLVM emission"
@@ -236,6 +249,7 @@ pub struct EmitOptions {
     pub defunc_closures: bool,
     pub defunc_strategy: DispatchStrategy,
     pub fuse_pipelines: bool,
+    pub transient_sessions: bool,
     pub cgu_mode: CguMode,
 }
 
@@ -249,6 +263,7 @@ impl EmitOptions {
             defunc_closures: true,
             defunc_strategy: DispatchStrategy::Auto,
             fuse_pipelines: false,
+            transient_sessions: true,
             cgu_mode: CguMode::WholeProgram,
         }
     }
@@ -256,6 +271,12 @@ impl EmitOptions {
     #[must_use]
     pub const fn with_dense_simd(mut self, mode: DenseSimdMode) -> Self {
         self.dense_simd = mode;
+        self
+    }
+
+    #[must_use]
+    pub const fn with_transients(mut self, enabled: bool) -> Self {
+        self.transient_sessions = enabled;
         self
     }
 
@@ -388,6 +409,15 @@ pub fn emit_with_templates(
     let program_cow = storage_layout::for_layout(fused_cow.as_ref());
     let program = program_cow.as_ref();
     let mut specialized = specialize_for_target(program, roots, profile, templates)?;
+    let transient_stats = if options.transient_sessions {
+        materialize_specialized_transients(
+            &mut specialized,
+            &program.lang,
+            TransientCaps::ALL_NATIVE,
+        )
+    } else {
+        TransientStats::default()
+    };
     let defunc_report = if options.defunc_closures {
         let cfg = DefuncConfig::default()
             .with_lang(&program.lang)
@@ -469,6 +499,7 @@ pub fn emit_with_templates(
         runtime_usage,
         defunc_report,
         fusion_report,
+        transient_stats,
     })
 }
 

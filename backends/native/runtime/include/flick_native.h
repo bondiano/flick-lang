@@ -32,7 +32,16 @@ typedef enum flick_tag {
     FLICK_TAG_BYTES = 9,
     FLICK_TAG_ARRAY = 10,
     FLICK_TAG_LIST = 11,
-    FLICK_TAG_OWNED_ARRAY = 12
+    FLICK_TAG_OWNED_ARRAY = 12,
+    FLICK_TAG_HAMT_LEAF = 13,
+    FLICK_TAG_HAMT_BRANCH = 14,
+    FLICK_TAG_HAMT = 15,
+    FLICK_TAG_HAMT_TRANSIENT = 16,
+    FLICK_TAG_TRIE_NODE = 17,
+    FLICK_TAG_TRIE = 18,
+    FLICK_TAG_TRIE_TRANSIENT = 19,
+    FLICK_TAG_HASHRING = 20,
+    FLICK_TAG_HASHRING_TRANSIENT = 21
 } flick_tag_t;
 
 enum {
@@ -562,6 +571,9 @@ int32_t flick_f64_compare_total(double a, double b);
 
 /* Compact selective-CPS one-shot continuation frames (#2532). */
 #include "flick_native_cps.h"
+
+/* Freestanding persistent + bounded edit-token transient collections (#2563). */
+#include "flick_native_collections.h"
 
 /* Versioned VM / native / standalone library ABI boundary (#2531). */
 #include "flick_native_boundary.h"

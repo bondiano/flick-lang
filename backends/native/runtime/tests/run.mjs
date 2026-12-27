@@ -21,6 +21,10 @@ const runtimeSources = [
   join(srcDir, "string_utf16.c"),
   join(srcDir, "array.c"),
   join(srcDir, "bytes.c"),
+  join(srcDir, "collections_common.c"),
+  join(srcDir, "collections.c"),
+  join(srcDir, "collections_trie.c"),
+  join(srcDir, "collections_hashring.c"),
   join(srcDir, "effects.c"),
   join(srcDir, "cps_frame.c"),
   join(srcDir, "arena.c"),
@@ -29,6 +33,7 @@ const runtimeSources = [
 ];
 const sources = [...runtimeSources, join(here, "c_abi_consumer.c")];
 const collectionsSources = [...runtimeSources, join(here, "collections_consumer.c")];
+const transientsSources = [...runtimeSources, join(here, "transients_consumer.c")];
 const cpsSources = [...runtimeSources, join(here, "cps_consumer.c")];
 const boundarySources = [...runtimeSources, join(here, "boundary_consumer.c")];
 
@@ -103,6 +108,12 @@ try {
     assert.equal(collExec.stdout.trim(), "collections_consumer: PASS", `${opt}: unexpected collections stdout`);
     console.log(`collections_consumer (${opt}): PASS`);
 
+    const trBin = join(work, `transients_consumer_${opt.slice(1)}`);
+    run("clang", [...common, ...transientsSources, "-o", trBin], clangEnv);
+    const trExec = run(trBin, []);
+    assert.equal(trExec.stdout.trim(), "transients_consumer: PASS", `${opt}: unexpected transients stdout`);
+    console.log(`transients_consumer (${opt}): PASS`);
+
     const cpsBin = join(work, `cps_consumer_${opt.slice(1)}`);
     run("clang", [...common, ...cpsSources, "-o", cpsBin], clangEnv);
     const cpsExec = run(cpsBin, []);
@@ -132,12 +143,20 @@ try {
   const wasmUtf16Obj = join(work, "utf16_wasm.o");
   const wasmArrayObj = join(work, "array_wasm.o");
   const wasmBytesObj = join(work, "bytes_wasm.o");
+  const wasmCollCommonObj = join(work, "coll_common_wasm.o");
+  const wasmCollHamtObj = join(work, "coll_hamt_wasm.o");
+  const wasmCollTrieObj = join(work, "coll_trie_wasm.o");
+  const wasmCollRingObj = join(work, "coll_ring_wasm.o");
   const wasmCpsObj = join(work, "cps_wasm.o");
   const wasmBoundaryObj = join(work, "boundary_wasm.o");
   compileWasmObj(join(srcDir, "rc.c"), wasmRcObj, clangEnv);
   compileWasmObj(join(srcDir, "string_utf16.c"), wasmUtf16Obj, clangEnv);
   compileWasmObj(join(srcDir, "array.c"), wasmArrayObj, clangEnv);
   compileWasmObj(join(srcDir, "bytes.c"), wasmBytesObj, clangEnv);
+  compileWasmObj(join(srcDir, "collections_common.c"), wasmCollCommonObj, clangEnv);
+  compileWasmObj(join(srcDir, "collections.c"), wasmCollHamtObj, clangEnv);
+  compileWasmObj(join(srcDir, "collections_trie.c"), wasmCollTrieObj, clangEnv);
+  compileWasmObj(join(srcDir, "collections_hashring.c"), wasmCollRingObj, clangEnv);
   compileWasmObj(join(srcDir, "cps_frame.c"), wasmCpsObj, clangEnv);
   compileWasmObj(join(srcDir, "boundary.c"), wasmBoundaryObj, clangEnv);
 
@@ -257,6 +276,59 @@ uint32_t probe_layout32_matches(void) {
   );
   const effectfulAudit = assertZeroWasmImports(effectfulWasm, "effectful wasm32");
   console.log(`audit effectful subset (rc+cps+boundary): ${effectfulAudit.size} B wasm, 0 imports, 0 LLVM/VM/Wasmtime: PASS`);
+
+  // Subset 4: Freestanding wasm32 transient collections (rc + utf16 + collections*) — 0 Wasm imports!
+  const collProbeSrc = join(work, "coll_wasm_probe.c");
+  const collProbeObj = join(work, "coll_wasm_probe.o");
+  const collWasm = join(work, "collections_subset.wasm");
+  writeFileSync(
+    collProbeSrc,
+    `#include "flick_native.h"
+uint32_t probe_transients_wasm(void) {
+    flick_alloc_stats_reset();
+    flick_coll_stats_reset();
+    flick_hamt_t *e = flick_hamt_empty(false);
+    flick_hamt_transient_t *tr = flick_hamt_begin_transient(e);
+    for (int32_t i = 0; i < 200; ++i) {
+        if (!flick_hamt_insert_transient(tr, flick_val_i32(i), flick_val_i32(i * 2), NULL, NULL)) return 0u;
+    }
+    flick_hamt_t *f = flick_hamt_freeze(tr);
+    flick_val_t v = flick_val_unit();
+    bool ok = flick_hamt_size(f) == 200u
+        && flick_hamt_get(f, flick_val_i32(77), NULL, NULL, &v)
+        && v.as.i32 == 154
+        && flick_coll_stats().sessions_entered == 1u
+        && flick_coll_stats().in_place_edits > 100u;
+    flick_rc_release((flick_header_t *)tr);
+    flick_rc_release((flick_header_t *)f);
+    flick_rc_release((flick_header_t *)e);
+    return (ok && flick_coll_stats().live_nodes == 0u && flick_alloc_stats().live_allocations == 0u) ? 1u : 0u;
+}
+`,
+  );
+  compileWasmObj(collProbeSrc, collProbeObj, clangEnv);
+  run(
+    "wasm-ld",
+    [
+      "--no-entry",
+      "--gc-sections",
+      "--export=probe_transients_wasm",
+      wasmRcObj,
+      wasmUtf16Obj,
+      wasmCollCommonObj,
+      wasmCollHamtObj,
+      wasmCollTrieObj,
+      wasmCollRingObj,
+      collProbeObj,
+      "-o",
+      collWasm,
+    ],
+    clangEnv,
+  );
+  const collAudit = assertZeroWasmImports(collWasm, "transient collections wasm32");
+  const collInst = new WebAssembly.Instance(collAudit.mod);
+  assert.equal(collInst.exports.probe_transients_wasm(), 1, "wasm32 freestanding transient collections probe failed");
+  console.log(`audit transient collections subset (rc+utf16+collections*): ${collAudit.size} B wasm, 0 imports: PASS`);
 } finally {
   rmSync(work, { recursive: true, force: true });
 }

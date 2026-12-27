@@ -406,7 +406,6 @@ const fn is_pure_intrinsic(kind: Intrinsic) -> bool {
         | Intrinsic::Record(_)
         | Intrinsic::Bytes(_)
         | Intrinsic::Hash(_)
-        | Intrinsic::Hamt(_)
         | Intrinsic::Json(_)
         | Intrinsic::BigDecimal(_)
         | Intrinsic::RegExp(_)
@@ -416,6 +415,7 @@ const fn is_pure_intrinsic(kind: Intrinsic) -> bool {
         | Intrinsic::Path(_)
         | Intrinsic::Cron(_)
         | Intrinsic::Graph(_) => true,
+        Intrinsic::Hamt(op) => op.is_pure_persistent(),
         Intrinsic::PrintLine
         | Intrinsic::LocalArray(_)
         | Intrinsic::Arena(_)

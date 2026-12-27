@@ -282,6 +282,12 @@ impl FnLower<'_> {
                     Ok(emit_partial_application(self, &sig, &[]))
                 }
             }
+            SpecExprKind::CallForeign {
+                module,
+                name,
+                dicts,
+                ..
+            } if dicts.is_empty() => self.lower_foreign_call(module, name, &[], expr, live_after),
             SpecExprKind::App { .. } => self.lower_app(expr, live_after),
             SpecExprKind::Lambda { params, body } => {
                 lower_lambda(self, params, body, expr, live_after)

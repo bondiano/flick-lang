@@ -92,19 +92,23 @@ fn hamt_nodes_snapshot_round_trip_preserves_structure_and_dag_sharing() {
     let k2 = src.literal(&Lit::String("beta".into())).expect("k2");
     let shared_leaf = src.allocate(Data::HamtLeaf {
         hash: 0x0000_0042,
+        edit_token: 0,
         entries: vec![(k1, Value::Int(10)), (k2, Value::Int(20))],
     });
     let solo_leaf = src.allocate(Data::HamtLeaf {
         hash: 0x0000_0022,
+        edit_token: 0,
         entries: vec![(Value::Int(7), Value::Bool(true))],
     });
     let shared_dup = src.dup(&shared_leaf).expect("dup shared leaf");
     let sub_branch = src.allocate(Data::HamtBranch {
         bitmap: (1_u32 << 1) | (1_u32 << 2),
+        edit_token: 0,
         children: vec![solo_leaf, shared_leaf],
     });
     let root_branch = src.allocate(Data::HamtBranch {
         bitmap: (1_u32 << 2) | (1_u32 << 5),
+        edit_token: 0,
         children: vec![sub_branch, shared_dup],
     });
 
@@ -129,7 +133,9 @@ fn hamt_nodes_snapshot_round_trip_preserves_structure_and_dag_sharing() {
         .restore(&mut dst, 0, &BTreeMap::new(), &[Some(&snap_root)], None)
         .expect("restore HAMT snapshot");
     let root = restored.values[0].as_ref().expect("restored root");
-    let Data::HamtBranch { bitmap, children } = &dst
+    let Data::HamtBranch {
+        bitmap, children, ..
+    } = &dst
         .object(root.object_id().expect("root object"))
         .expect("root live")
         .data
@@ -144,6 +150,7 @@ fn hamt_nodes_snapshot_round_trip_preserves_structure_and_dag_sharing() {
     let Data::HamtBranch {
         bitmap: sub_bm,
         children: sub_children,
+        ..
     } = &dst.object(sub_id).expect("sub live").data
     else {
         panic!("expected sub HamtBranch");
@@ -157,7 +164,7 @@ fn hamt_nodes_snapshot_round_trip_preserves_structure_and_dag_sharing() {
     );
     assert_eq!(dst.reference_count(&children[1]).expect("rc"), 2);
 
-    let Data::HamtLeaf { hash, entries } = &dst.object(direct_leaf_id).expect("leaf live").data
+    let Data::HamtLeaf { hash, entries, .. } = &dst.object(direct_leaf_id).expect("leaf live").data
     else {
         panic!("expected HamtLeaf");
     };
@@ -492,7 +499,11 @@ fn hamt_multi_level_deletions_collapse_to_leaf_and_empty() {
         assert!(
             matches!(
                 &heap.object(r4_id).expect("r4 live").data,
-                Data::HamtBranch { bitmap: 2, children } if children.len() == 1
+                Data::HamtBranch {
+                    bitmap: 2,
+                    children,
+                    ..
+                } if children.len() == 1
             ),
             "deleting sibling of a branch must keep the 1-child branch intact"
         );
@@ -513,7 +524,11 @@ fn hamt_multi_level_deletions_collapse_to_leaf_and_empty() {
         assert!(
             matches!(
                 &heap.object(r5_id).expect("r5 live").data,
-                Data::HamtLeaf { hash: 1, entries } if entries.len() == 1
+                Data::HamtLeaf {
+                    hash: 1,
+                    entries,
+                    ..
+                } if entries.len() == 1
             ),
             "7-level chain with 1 surviving leaf must collapse to bare HamtLeaf"
         );
