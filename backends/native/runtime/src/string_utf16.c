@@ -94,6 +94,67 @@ flick_utf16_t *flick_utf16_slice(const flick_utf16_t *str, uint32_t start, uint3
     return flick_utf16_from_units(str->units + start, end - start);
 }
 
+flick_utf16_t *flick_utf16_slice_i32(const flick_utf16_t *str, int32_t start, int32_t end) {
+    if (str == NULL) {
+        return flick_utf16_from_units(NULL, 0u);
+    }
+    int32_t len = (int32_t)str->len;
+    if (start < 0) {
+        start = 0;
+    } else if (start > len) {
+        start = len;
+    }
+    if (end < 0) {
+        end = 0;
+    } else if (end > len) {
+        end = len;
+    }
+    if (end <= start) {
+        return flick_utf16_from_units(NULL, 0u);
+    }
+    return flick_utf16_from_units(str->units + (uint32_t)start, (uint32_t)(end - start));
+}
+
+int32_t flick_utf16_index_of(const flick_utf16_t *haystack, const flick_utf16_t *needle) {
+    uint32_t hlen = haystack != NULL ? haystack->len : 0u;
+    uint32_t nlen = needle != NULL ? needle->len : 0u;
+    if (nlen == 0u) {
+        return 0;
+    }
+    if (nlen > hlen) {
+        return -1;
+    }
+    uint32_t limit = hlen - nlen;
+    for (uint32_t i = 0u; i <= limit; ++i) {
+        if (utf16_units_equal(haystack->units + i, needle->units, nlen)) {
+            return (int32_t)i;
+        }
+    }
+    return -1;
+}
+
+int32_t flick_utf16_last_index_of(const flick_utf16_t *haystack, const flick_utf16_t *needle) {
+    uint32_t hlen = haystack != NULL ? haystack->len : 0u;
+    uint32_t nlen = needle != NULL ? needle->len : 0u;
+    if (nlen == 0u) {
+        return (int32_t)hlen;
+    }
+    if (nlen > hlen) {
+        return -1;
+    }
+    uint32_t i = hlen - nlen;
+    for (;;) {
+        if (utf16_units_equal(haystack->units + i, needle->units, nlen)) {
+            return (int32_t)i;
+        }
+        if (i == 0u) {
+            break;
+        }
+        i -= 1u;
+    }
+    return -1;
+}
+
 flick_utf16_t *flick_utf16_concat(const flick_utf16_t *lhs, const flick_utf16_t *rhs) {
     uint32_t a_len = lhs != NULL ? lhs->len : 0u;
     uint32_t b_len = rhs != NULL ? rhs->len : 0u;
@@ -188,6 +249,21 @@ flick_utf16_t *flick_utf16_from_i64(int64_t value) {
     if (neg) {
         buf[pos++] = '-';
     }
+    while (rlen > 0u) {
+        buf[pos++] = rev[--rlen];
+    }
+    return flick_utf16_from_ascii(buf, pos);
+}
+
+flick_utf16_t *flick_utf16_from_u64(uint64_t value) {
+    char buf[32];
+    char rev[24];
+    uint32_t rlen = 0u;
+    uint32_t pos = 0u;
+    do {
+        rev[rlen++] = (char)('0' + (value % 10u));
+        value /= 10u;
+    } while (value != 0u);
     while (rlen > 0u) {
         buf[pos++] = rev[--rlen];
     }

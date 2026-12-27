@@ -5,17 +5,19 @@
 
 /// Bitmask of embedded C99 runtime slices called by a lowered LLVM module.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct RuntimeUsage(u8);
+pub struct RuntimeUsage(u16);
 
 impl RuntimeUsage {
-    const RC: u8 = 1 << 0;
-    const UTF16: u8 = 1 << 1;
-    const EFFECTS: u8 = 1 << 2;
-    const ARENA: u8 = 1 << 3;
-    const NUMERIC: u8 = 1 << 4;
-    const POSIX: u8 = 1 << 5;
-    const BOUNDARY: u8 = 1 << 6;
-    const WASM_CABI: u8 = 1 << 7;
+    const RC: u16 = 1 << 0;
+    const UTF16: u16 = 1 << 1;
+    const EFFECTS: u16 = 1 << 2;
+    const ARENA: u16 = 1 << 3;
+    const NUMERIC: u16 = 1 << 4;
+    const POSIX: u16 = 1 << 5;
+    const BOUNDARY: u16 = 1 << 6;
+    const WASM_CABI: u16 = 1 << 7;
+    const ARRAY: u16 = 1 << 8;
+    const BYTES: u16 = 1 << 9;
 
     #[must_use]
     pub const fn empty() -> Self {
@@ -48,6 +50,24 @@ impl RuntimeUsage {
 
     pub fn mark_wasm_cabi(&mut self) {
         self.0 |= Self::RC | Self::UTF16 | Self::WASM_CABI;
+    }
+
+    pub fn mark_array(&mut self) {
+        self.0 |= Self::RC | Self::ARRAY;
+    }
+
+    pub fn mark_bytes(&mut self) {
+        self.0 |= Self::RC | Self::UTF16 | Self::ARRAY | Self::BYTES;
+    }
+
+    #[must_use]
+    pub const fn has_array(self) -> bool {
+        (self.0 & Self::ARRAY) != 0
+    }
+
+    #[must_use]
+    pub const fn has_bytes(self) -> bool {
+        (self.0 & Self::BYTES) != 0
     }
 
     #[must_use]
@@ -157,6 +177,18 @@ impl RuntimeUsage {
             files.push((
                 "runtime/src/string_utf16.c",
                 include_str!("../runtime/src/string_utf16.c"),
+            ));
+        }
+        if self.has_array() {
+            files.push((
+                "runtime/src/array.c",
+                include_str!("../runtime/src/array.c"),
+            ));
+        }
+        if self.has_bytes() {
+            files.push((
+                "runtime/src/bytes.c",
+                include_str!("../runtime/src/bytes.c"),
             ));
         }
         if self.has_effects() {

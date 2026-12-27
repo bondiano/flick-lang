@@ -20,6 +20,10 @@ pub const TAG_BOX: u16 = 1;
 pub const TAG_UTF16: u16 = 2;
 pub const TAG_CLOSURE: u16 = 3;
 pub const TAG_ADT: u16 = 4;
+pub const TAG_BYTES: u16 = 9;
+pub const TAG_ARRAY: u16 = 10;
+pub const TAG_LIST: u16 = 11;
+pub const TAG_OWNED_ARRAY: u16 = 12;
 
 /// Stateful helper tracking runtime slice usage while declaring C99 externs on demand.
 pub struct RuntimeEmitter {
@@ -94,6 +98,26 @@ impl RuntimeEmitter {
         mw.declare_extern(
             "flick_utf16_from_i64",
             "declare noalias ptr @flick_utf16_from_i64(i64) nounwind willreturn",
+        );
+        mw.declare_extern(
+            "flick_utf16_from_u64",
+            "declare noalias ptr @flick_utf16_from_u64(i64) nounwind willreturn",
+        );
+        mw.declare_extern(
+            "flick_utf16_slice_i32",
+            "declare noalias ptr @flick_utf16_slice_i32(ptr nocapture readonly, i32, i32) nounwind willreturn",
+        );
+        mw.declare_extern(
+            "flick_utf16_unit_at",
+            "declare zeroext i16 @flick_utf16_unit_at(ptr nocapture readonly, i32) nounwind willreturn",
+        );
+        mw.declare_extern(
+            "flick_utf16_index_of",
+            "declare i32 @flick_utf16_index_of(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
+        );
+        mw.declare_extern(
+            "flick_utf16_last_index_of",
+            "declare i32 @flick_utf16_last_index_of(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
         );
     }
 
@@ -501,71 +525,5 @@ impl RuntimeEmitter {
         );
         mw.push_function(&body);
         name
-    }
-
-    fn ensure_rc_fast_helpers(mw: &mut ModuleWriter) {
-        if mw
-            .source_map
-            .iter()
-            .any(|e| e.symbol == "__flick_rc_retain_fast")
-        {
-            return;
-        }
-        mw.source_map.push(super::ir_writer::SourceMapEntry {
-            symbol: "__flick_rc_retain_fast".into(),
-            file: "<runtime>".into(),
-            line: 0,
-            column: 0,
-        });
-        let retain_helper = "\
-define internal void @__flick_rc_retain_fast(ptr %obj) alwaysinline nounwind willreturn {
-entry:
-  %is_null = icmp eq ptr %obj, null
-  br i1 %is_null, label %done, label %check
-check:
-  %flags_p = getelementptr inbounds %flick_header, ptr %obj, i32 0, i32 2
-  %flags = load i16, ptr %flags_p, align 2
-  %masked = and i16 %flags, 3
-  %skip = icmp ne i16 %masked, 0
-  br i1 %skip, label %done, label %inc
-inc:
-  %rc_p = getelementptr inbounds %flick_header, ptr %obj, i32 0, i32 0
-  %rc = load i32, ptr %rc_p, align 4
-  %not_max = icmp ne i32 %rc, -1
-  %inc_rc = add i32 %rc, 1
-  %next_rc = select i1 %not_max, i32 %inc_rc, i32 %rc
-  store i32 %next_rc, ptr %rc_p, align 4
-  br label %done
-done:
-  ret void
-}";
-        let release_helper = "\
-define internal void @__flick_rc_release_fast(ptr %obj) alwaysinline nounwind {
-entry:
-  %is_null = icmp eq ptr %obj, null
-  br i1 %is_null, label %done, label %check
-check:
-  %flags_p = getelementptr inbounds %flick_header, ptr %obj, i32 0, i32 2
-  %flags = load i16, ptr %flags_p, align 2
-  %masked = and i16 %flags, 3
-  %skip = icmp ne i16 %masked, 0
-  br i1 %skip, label %done, label %dec
-dec:
-  %rc_p = getelementptr inbounds %flick_header, ptr %obj, i32 0, i32 0
-  %rc = load i32, ptr %rc_p, align 4
-  %shared = icmp ugt i32 %rc, 1
-  br i1 %shared, label %store_dec, label %slow
-store_dec:
-  %next_rc = sub i32 %rc, 1
-  store i32 %next_rc, ptr %rc_p, align 4
-  br label %done
-slow:
-  tail call void @flick_rc_release(ptr %obj)
-  ret void
-done:
-  ret void
-}";
-        mw.push_function(retain_helper);
-        mw.push_function(release_helper);
     }
 }

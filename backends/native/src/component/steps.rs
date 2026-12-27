@@ -464,6 +464,8 @@ fn serialize_exports(
         "runtime_slices": {
             "rc": emitted.runtime_usage.has_rc(),
             "utf16": emitted.runtime_usage.has_utf16(),
+            "array": emitted.runtime_usage.has_array(),
+            "bytes": emitted.runtime_usage.has_bytes(),
             "effects": emitted.runtime_usage.has_effects(),
             "arena": emitted.runtime_usage.has_arena(),
             "numeric": emitted.runtime_usage.has_numeric(),

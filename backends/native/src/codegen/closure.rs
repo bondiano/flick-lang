@@ -103,7 +103,22 @@ pub fn lower_direct_lambda(
     body: &SpecExpr,
     whole: &SpecExpr,
 ) -> Result<DirectClosure, CodegenError> {
-    let (param_sig_vec, ret_ty, free) = analyze_lambda_signature(lower, params, body, whole);
+    lower_direct_lambda_named(lower, None, params, body, whole)
+}
+
+/// Lifts a proven non-escaping local lambda, optionally binding `self_name`
+/// for direct self-recursion inside its own body.
+pub fn lower_direct_lambda_named(
+    lower: &mut FnLower<'_>,
+    self_name: Option<&str>,
+    params: &[SpecParam],
+    body: &SpecExpr,
+    whole: &SpecExpr,
+) -> Result<DirectClosure, CodegenError> {
+    let (param_sig_vec, ret_ty, mut free) = analyze_lambda_signature(lower, params, body, whole);
+    if let Some(name) = self_name {
+        free.remove(name);
+    }
 
     let captures: Vec<(String, LlvmType)> = free
         .into_iter()
@@ -117,6 +132,12 @@ pub fn lower_direct_lambda(
         line: 0,
         column: 0,
     });
+    let dc = DirectClosure {
+        llvm_name: fn_name.clone(),
+        captures: captures.clone(),
+        param_tys: param_sig_vec.iter().map(|(_, t)| *t).collect(),
+        ret_ty,
+    };
 
     {
         let mut sub = FnLower::new(
@@ -131,6 +152,10 @@ pub fn lower_direct_lambda(
             lower.rt,
             TailContext::None,
         );
+        sub.range_opt_enabled = lower.range_opt_enabled;
+        if let Some(name) = self_name {
+            sub.direct_closures.insert(name.to_owned(), dc.clone());
+        }
         sub.fw.start_block("entry");
         for (idx, (cap_name, cap_ty)) in captures.iter().enumerate() {
             sub.bind_param(
@@ -157,19 +182,14 @@ pub fn lower_direct_lambda(
             let _ = write!(hdr, "{} %p.{idx}", pty.ir_name());
         }
         let fn_ir = format!(
-            "define internal {} @{fn_name}({hdr}) {{\n{}}}",
+            "define internal {} @{fn_name}({hdr}) nounwind {{\n{}}}",
             ret_ty.ir_name(),
             sub.fw.buf
         );
         sub.mw.push_function(&fn_ir);
     }
 
-    Ok(DirectClosure {
-        llvm_name: fn_name,
-        captures,
-        param_tys: param_sig_vec.into_iter().map(|(_, t)| t).collect(),
-        ret_ty,
-    })
+    Ok(dc)
 }
 
 /// Lifts an escaping `SpecExprKind::Lambda` into a top-level LLVM closure entry function

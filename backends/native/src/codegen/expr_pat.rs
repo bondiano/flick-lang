@@ -4,9 +4,11 @@ use flick_backend_support::specialize::SpecPat;
 use flick_ir::{BinOp, Lit, Span, TypeRef};
 
 use super::CodegenError;
+use super::collections::{collection_elem_layout, collection_item_type, emit_array_element_load};
 use super::expr::FnLower;
 use super::numeric::{LlvmVal, emit_binary_scalar, emit_scalar_lit};
-use super::pattern::aggregate_field_types;
+use super::ownership::emit_release_val;
+use super::pattern::{aggregate_field_types, collect_pat_binders};
 use super::types::LlvmType;
 use super::unboxed::{emit_extract_unboxed_field, emit_test_unboxed_tag};
 
@@ -16,6 +18,9 @@ pub(super) struct ExtractedBinder {
     pub(super) val: LlvmVal,
     /// True if `val` aliases the whole top-level scrutinee (`Bind` / `As`).
     pub(super) is_whole_scrutinee: bool,
+    /// True if `val` is already freshly owned (e.g. a `[x, ...rest]` tail slice)
+    /// and must NOT be retained again on arm entry (and must be released if unused).
+    pub(super) pre_owned: bool,
 }
 
 impl FnLower<'_> {
@@ -44,6 +49,7 @@ impl FnLower<'_> {
                     name: name.clone(),
                     val: val.clone(),
                     is_whole_scrutinee: is_root,
+                    pre_owned: false,
                 });
                 Ok(())
             }
@@ -224,6 +230,7 @@ impl FnLower<'_> {
                     name: name.clone(),
                     val: val.clone(),
                     is_whole_scrutinee: is_root,
+                    pre_owned: false,
                 });
                 self.test_pat_short_circuit(
                     inner,
@@ -236,9 +243,194 @@ impl FnLower<'_> {
                     moved_unboxed_slots,
                 )
             }
-            _ => Err(CodegenError::at(
+            SpecPat::Record { fields, .. } => {
+                let rec_fields = self
+                    .resolve_record_fields_for_pat(scrut_ty)
+                    .ok_or_else(|| {
+                        CodegenError::at(span, "cannot resolve closed record layout for pattern")
+                    })?;
+                let ftypes: Vec<LlvmType> = rec_fields.iter().map(|(_, t, _)| *t).collect();
+                for (label, _, sub) in fields {
+                    let idx = rec_fields
+                        .iter()
+                        .position(|(l, _, _)| l == label)
+                        .ok_or_else(|| {
+                            CodegenError::at(
+                                span,
+                                format!("unknown record pattern field `{label}`"),
+                            )
+                        })?;
+                    let fld = match val.ty {
+                        LlvmType::Agg(agg_id) => emit_extract_unboxed_field(
+                            self.catalog,
+                            &mut self.fw,
+                            val,
+                            agg_id,
+                            0,
+                            idx,
+                        ),
+                        LlvmType::Ptr => self.rt.emit_load_aggregate_field(
+                            &mut self.fw,
+                            self.catalog,
+                            val,
+                            &ftypes,
+                            idx,
+                        ),
+                        _ => {
+                            return Err(CodegenError::at(
+                                span,
+                                "record pattern on non-aggregate value",
+                            ));
+                        }
+                    };
+                    self.test_pat_short_circuit(
+                        sub,
+                        &fld,
+                        Some(&rec_fields[idx].2),
+                        span,
+                        fail_lbl,
+                        false,
+                        binders,
+                        moved_unboxed_slots,
+                    )?;
+                }
+                Ok(())
+            }
+            SpecPat::List(items, rest) => {
+                self.rt.require_array(self.mw);
+                let len = self.fw.fresh_reg("plen");
+                self.fw.emit(&format!(
+                    "{len} = call i32 @flick_array_len(ptr {})",
+                    val.repr
+                ));
+                let expected = u32::try_from(items.len()).unwrap_or(u32::MAX);
+                let cmp_op = if rest.is_some() { "uge" } else { "eq" };
+                let cmp = self.fw.fresh_reg("plcmp");
+                self.fw
+                    .emit(&format!("{cmp} = icmp {cmp_op} i32 {len}, {expected}"));
+                let cont = self.fw.fresh_label("pat.lok");
+                self.fw
+                    .emit_term(&format!("br i1 {cmp}, label %{cont}, label %{fail_lbl}"));
+                self.fw.start_block(&cont);
+
+                let elem_ref = collection_item_type(scrut_ty).cloned();
+                let (elem_ty, elem_size, elem_kind) = collection_elem_layout(
+                    self.program,
+                    self.catalog,
+                    elem_ref.as_ref(),
+                    self.rt.profile.pointer_bits,
+                );
+                for (i, sub) in items.iter().enumerate() {
+                    let loaded = emit_array_element_load(
+                        self,
+                        val,
+                        &LlvmVal::new(LlvmType::I32, i.to_string()),
+                        elem_ty,
+                        elem_size,
+                        elem_kind,
+                    );
+                    // `emit_array_element_load` already retained pointer elements; drop one ref
+                    // only if not bound so `settle_arm_ownership` retains cleanly.
+                    if elem_kind == 1 {
+                        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &loaded);
+                    }
+                    self.test_pat_short_circuit(
+                        sub,
+                        &loaded,
+                        elem_ref.as_ref(),
+                        span,
+                        fail_lbl,
+                        false,
+                        binders,
+                        moved_unboxed_slots,
+                    )?;
+                }
+                if let Some(rest_pat) = rest {
+                    let tail = self.fw.fresh_reg("ptail");
+                    self.fw.emit(&format!(
+                        "{tail} = call ptr @flick_array_tail_slice(ptr {}, i32 {expected})",
+                        val.repr
+                    ));
+                    let tail_val = LlvmVal::new(LlvmType::Ptr, tail);
+                    // Tail slice is freshly allocated (rc == 1); if bound, arm will own it.
+                    match &**rest_pat {
+                        SpecPat::Wild => {
+                            emit_release_val(
+                                self.catalog,
+                                self.mw,
+                                self.rt,
+                                &mut self.fw,
+                                &tail_val,
+                            );
+                        }
+                        SpecPat::Bind(name) => {
+                            binders.push(ExtractedBinder {
+                                name: name.clone(),
+                                val: tail_val,
+                                is_whole_scrutinee: false,
+                                pre_owned: true,
+                            });
+                        }
+                        other => {
+                            self.test_pat_short_circuit(
+                                other,
+                                &tail_val,
+                                scrut_ty,
+                                span,
+                                fail_lbl,
+                                false,
+                                binders,
+                                moved_unboxed_slots,
+                            )?;
+                            emit_release_val(
+                                self.catalog,
+                                self.mw,
+                                self.rt,
+                                &mut self.fw,
+                                &tail_val,
+                            );
+                        }
+                    }
+                }
+                Ok(())
+            }
+            SpecPat::Or(alts) if !alts.is_empty() => {
+                let mut names = Vec::new();
+                collect_pat_binders(&alts[0], &mut names);
+                if !names.is_empty() {
+                    return Err(CodegenError::at(
+                        span,
+                        "or-patterns with bindings are not yet supported on native target",
+                    ));
+                }
+                let ok_lbl = self.fw.fresh_label("pat.or.ok");
+                for (i, alt) in alts.iter().enumerate() {
+                    let next_alt = if i + 1 == alts.len() {
+                        fail_lbl.to_owned()
+                    } else {
+                        self.fw.fresh_label(&format!("pat.or.next{i}"))
+                    };
+                    self.test_pat_short_circuit(
+                        alt,
+                        val,
+                        scrut_ty,
+                        span,
+                        &next_alt,
+                        false,
+                        binders,
+                        moved_unboxed_slots,
+                    )?;
+                    self.fw.emit_term(&format!("br label %{ok_lbl}"));
+                    if i + 1 < alts.len() {
+                        self.fw.start_block(&next_alt);
+                    }
+                }
+                self.fw.start_block(&ok_lbl);
+                Ok(())
+            }
+            SpecPat::Or(_) => Err(CodegenError::at(
                 span,
-                "unsupported pattern form on native target",
+                "empty or-pattern is not supported on native target",
             )),
         }
     }

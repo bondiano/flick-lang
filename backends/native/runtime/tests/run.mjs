@@ -19,6 +19,8 @@ const runtimeSources = [
   join(srcDir, "numeric.c"),
   join(srcDir, "rc.c"),
   join(srcDir, "string_utf16.c"),
+  join(srcDir, "array.c"),
+  join(srcDir, "bytes.c"),
   join(srcDir, "effects.c"),
   join(srcDir, "cps_frame.c"),
   join(srcDir, "arena.c"),
@@ -26,6 +28,7 @@ const runtimeSources = [
   join(srcDir, "host_posix.c"),
 ];
 const sources = [...runtimeSources, join(here, "c_abi_consumer.c")];
+const collectionsSources = [...runtimeSources, join(here, "collections_consumer.c")];
 const cpsSources = [...runtimeSources, join(here, "cps_consumer.c")];
 const boundarySources = [...runtimeSources, join(here, "boundary_consumer.c")];
 
@@ -94,6 +97,12 @@ try {
     assert.equal(exec.stdout.trim(), "native-runtime-c99: PASS", `${opt}: unexpected stdout`);
     console.log(`c_abi_consumer (${opt}): PASS`);
 
+    const collBin = join(work, `collections_consumer_${opt.slice(1)}`);
+    run("clang", [...common, ...collectionsSources, "-o", collBin], clangEnv);
+    const collExec = run(collBin, []);
+    assert.equal(collExec.stdout.trim(), "collections_consumer: PASS", `${opt}: unexpected collections stdout`);
+    console.log(`collections_consumer (${opt}): PASS`);
+
     const cpsBin = join(work, `cps_consumer_${opt.slice(1)}`);
     run("clang", [...common, ...cpsSources, "-o", cpsBin], clangEnv);
     const cpsExec = run(cpsBin, []);
@@ -121,10 +130,14 @@ try {
   // Cross-check 32-bit (wasm32 ILP32) struct layouts against flick_boundary_layout_32()!
   const wasmRcObj = join(work, "rc_wasm.o");
   const wasmUtf16Obj = join(work, "utf16_wasm.o");
+  const wasmArrayObj = join(work, "array_wasm.o");
+  const wasmBytesObj = join(work, "bytes_wasm.o");
   const wasmCpsObj = join(work, "cps_wasm.o");
   const wasmBoundaryObj = join(work, "boundary_wasm.o");
   compileWasmObj(join(srcDir, "rc.c"), wasmRcObj, clangEnv);
   compileWasmObj(join(srcDir, "string_utf16.c"), wasmUtf16Obj, clangEnv);
+  compileWasmObj(join(srcDir, "array.c"), wasmArrayObj, clangEnv);
+  compileWasmObj(join(srcDir, "bytes.c"), wasmBytesObj, clangEnv);
   compileWasmObj(join(srcDir, "cps_frame.c"), wasmCpsObj, clangEnv);
   compileWasmObj(join(srcDir, "boundary.c"), wasmBoundaryObj, clangEnv);
 
@@ -195,7 +208,7 @@ uint32_t probe_layout32_matches(void) {
   const scalarAudit = assertZeroWasmImports(scalarWasm, "arithmetic-only wasm32");
   console.log(`audit arithmetic-only subset: ${scalarAudit.size} B wasm, 0 runtime symbols, 0 imports: PASS`);
 
-  // Subset 2: Managed-only (rc.c + string_utf16.c + boundary.c) — zero effects/arena/POSIX/LLVM/VM/Wasmtime.
+  // Subset 2: Managed-only (rc.c + string_utf16.c + array.c + bytes.c + boundary.c) — zero effects/arena/POSIX/LLVM/VM/Wasmtime.
   const managedWasm = join(work, "managed_subset.wasm");
   run(
     "wasm-ld",
@@ -203,9 +216,13 @@ uint32_t probe_layout32_matches(void) {
       "--no-entry",
       "--export=flick_adt_new",
       "--export=flick_utf16_concat",
+      "--export=flick_bytes_encode_utf8",
+      "--export=flick_array_concat",
       "--export=flick_boundary_check",
       wasmRcObj,
       wasmUtf16Obj,
+      wasmArrayObj,
+      wasmBytesObj,
       wasmBoundaryObj,
       "-o",
       managedWasm,

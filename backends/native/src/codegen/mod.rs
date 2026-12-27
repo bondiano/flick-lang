@@ -4,6 +4,7 @@
 pub mod cgu;
 mod cgu_deps;
 pub mod closure;
+mod collections;
 pub mod cps;
 pub mod cps_analyze;
 pub mod cps_handle;
@@ -23,11 +24,18 @@ mod expr_pat;
 mod expr_record;
 mod expr_wit;
 pub mod ir_writer;
+mod kernel_bytes;
+mod kernel_owned_array;
+mod kernel_scalar;
+mod no_alloc;
 pub mod numeric;
 mod numeric_pow;
 pub mod ownership;
 pub mod pattern;
 pub mod runtime_calls;
+mod runtime_calls_ext;
+mod storage;
+mod storage_layout;
 pub mod tail_trampoline;
 pub mod target;
 pub mod types;
@@ -40,6 +48,8 @@ mod tests;
 #[cfg(test)]
 mod tests_cgu;
 #[cfg(test)]
+mod tests_collections;
+#[cfg(test)]
 mod tests_cps;
 #[cfg(test)]
 mod tests_cps_abort;
@@ -49,6 +59,8 @@ mod tests_cps_fixtures;
 mod tests_fixtures;
 #[cfg(test)]
 mod tests_managed;
+#[cfg(test)]
+mod tests_no_alloc;
 #[cfg(test)]
 mod tests_range;
 #[cfg(test)]
@@ -285,6 +297,8 @@ pub fn emit_with_templates(
     sources: &SourceIndex,
     options: EmitOptions,
 ) -> Result<EmittedModule> {
+    let program_cow = storage_layout::for_layout(program);
+    let program = program_cow.as_ref();
     let specialized = specialize_for_target(program, roots, profile, templates)?;
     let mut catalog = UnboxedCatalog::build(program, profile);
     let registry = TypeRegistry::build(program, &mut catalog);
@@ -312,6 +326,7 @@ pub fn emit_with_templates(
         sources,
         options,
     )?;
+    no_alloc::confirm_no_alloc(program, &specialized, &sigs, &cgus)?;
 
     let mut runtime_usage = RuntimeUsage::default();
     let mut source_map = Vec::new();
