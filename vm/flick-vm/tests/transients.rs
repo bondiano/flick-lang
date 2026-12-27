@@ -165,7 +165,7 @@ let trie_fold_ops n =
 
 ring_fold_ops : Int -> (Bool, Bool, Option String, Int)
 let ring_fold_ops n =
-  let base = HashRing.make { baseWeight = Some 16 } identity
+  let base = HashRing.make { baseWeight = Some 16 } (fun key -> key)
   let r0 =
     List.fold_left
       (fun acc i -> HashRing.add { weight = Some 1.0 } ("node-" ++ show i) acc)
@@ -206,7 +206,7 @@ let midpoint_snapshot_all n =
       )
       mid_trie
       (List.range 0 80)
-  let base_ring = HashRing.make { baseWeight = Some 8 } identity
+  let base_ring = HashRing.make { baseWeight = Some 8 } (fun key -> key)
   let mid_ring =
     List.fold_left
       (fun acc i -> HashRing.add { weight = None } ("r-" ++ show i) acc)
