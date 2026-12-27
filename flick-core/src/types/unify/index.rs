@@ -19,9 +19,12 @@ impl Checker<'_> {
     /// `t` with its projections and aliases expanded at the head, which is
     /// what an operation on records reads; its calls are left to the
     /// reduction that asks.
-    pub(in crate::types) fn unfold_aliases(&self, t: &Type) -> Type {
-        self.unfold_head(t, false, &mut |_, _| true, false)
-            .into_owned()
+    pub(in crate::types) fn unfold_aliases<'a>(
+        &'a self,
+        t: &'a Type,
+        stop_at_opaque: bool,
+    ) -> Cow<'a, Type> {
+        self.unfold_head(t, stop_at_opaque, &mut |_, _| true, false)
     }
 
     fn unfold_head<'a>(

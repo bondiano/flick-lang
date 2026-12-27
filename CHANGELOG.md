@@ -142,6 +142,11 @@ break programs.
 - A type-level computation over its budget
   ([`FLICK-T100`](docs/src/content/docs/reference/errors/flick-t100.md)) names
   the limit that ran out, and its notes point at the calls that spent it.
+- Two type-level calls that wait for a type are equal when their arguments
+  reduce to the same, so a value of type `Vec (Add (Succ k) m) a` is one of
+  `Vec (Add k (Succ m)) a` when that is what `Add` computes. The checker refused
+  it with [`FLICK-T101`](docs/src/content/docs/reference/errors/flick-t101.md),
+  or the build with `FLICK-P013`.
 - A program where nothing determines the type of what a loan or a local helper
   returns, as in `lend buffer 0 1 (fun _ -> [])`, builds for JavaScript, Go and
   the Rust runtime. They refused it with
