@@ -7,7 +7,10 @@ use flick_core::ir::BinOp;
 use flick_core::ir::memory::{FixedWidthIntrinsic as Fw, Intrinsic, ListIntrinsic};
 use flick_core::numeric::Num;
 
-use super::facts_helpers::{build_cfg_blocks, collect_escaping_closures, specialized};
+use super::facts_helpers::{
+    build_cfg_blocks, closures_made, collect_escaping_closures, specialized,
+};
+use super::heap::cut::Cut;
 use super::select::RegionPlan;
 use super::select_pure::{compute_unboxed_i64, is_unboxed_i64_producer_fw};
 use crate::opcode::{Immediate, Instr, Prepared as EnginePrepared};
@@ -65,7 +68,7 @@ fn join_opt(a: &FactOpt, b: &FactOpt) -> FactOpt {
     }
 }
 
-/// Devirtualization and layout facts computed over `RegionPlan::pure_funcs`.
+/// Devirtualization and layout facts computed over `RegionPlan::functions`.
 #[derive(Debug, Default)]
 pub(crate) struct RegionFacts {
     pub(crate) devirtualized_apply: BTreeMap<(usize, usize), usize>,
@@ -85,31 +88,44 @@ impl RegionFacts {
             .unwrap_or(false)
     }
 
-    pub(crate) fn analyze(bytecode: &EnginePrepared, plan: &RegionPlan) -> Self {
+    /// `bytecode` has the functions of `program`, but some of them end early, as
+    /// `cut` says. The interpreter runs what they leave out.
+    pub(crate) fn analyze(
+        program: &EnginePrepared,
+        bytecode: &EnginePrepared,
+        plan: &RegionPlan,
+        cut: &Cut,
+    ) -> Self {
         let mut facts = Self {
-            specialized: specialized(bytecode),
+            specialized: specialized(program),
             ..Self::default()
         };
-        let escaping = collect_escaping_closures(bytecode, plan);
+        let mut unknown = collect_escaping_closures(bytecode, plan);
+        for &code in cut.at_start.iter().chain(&cut.inside) {
+            // `program` has no functions for loops
+            if let Some(function) = program.functions.get(code) {
+                unknown.extend(closures_made(function));
+            }
+        }
+        unknown.extend(plan.entries.iter().map(|entry| entry.code));
 
-        for &code in &plan.pure_funcs {
+        for &code in &plan.functions {
             let nparams = bytecode.functions[code].params.len();
-            let init = if plan.entry_by_code.contains_key(&code)
-                || bytecode.globals.contains(&code)
-                || escaping.contains(&code)
-            {
+            let init = if bytecode.globals.contains(&code) || unknown.contains(&code) {
                 vec![Some(ValueFact::Unknown); nparams]
             } else {
                 vec![None; nparams]
             };
             facts.param_facts.insert(code, init);
-            facts.return_facts.insert(code, None);
+            // the interpreter can return anything else from it
+            let returned = cut.contains(code).then_some(ValueFact::Unknown);
+            facts.return_facts.insert(code, returned);
         }
 
         // a fact can be wrong until none changes, and each changes twice at most
         loop {
             let mut changed = false;
-            for &code in &plan.pure_funcs {
+            for &code in &plan.functions {
                 changed |= analyze_function(bytecode, plan, code, &mut facts, false);
             }
             if !changed {
@@ -117,7 +133,7 @@ impl RegionFacts {
             }
         }
 
-        for &code in &plan.pure_funcs {
+        for &code in &plan.functions {
             let _ = analyze_function(bytecode, plan, code, &mut facts, true);
             facts
                 .unboxed_i64
@@ -394,7 +410,7 @@ fn step_instr(
             code: target,
             args,
         } => {
-            if plan.pure_funcs.contains(target) {
+            if plan.functions.contains(target) {
                 let arg_facts: Vec<FactOpt> = args.iter().map(|&s| slots[s].clone()).collect();
                 changed |= merge_param_facts(facts, *target, &arg_facts);
                 slots[*dst] = facts.return_facts.get(target).cloned().flatten();
@@ -428,7 +444,7 @@ fn step_instr(
             argument,
         } => {
             if let Some(ValueFact::Closure { code: target }) = slots[*function]
-                && plan.pure_funcs.contains(&target)
+                && plan.functions.contains(&target)
                 && bytecode.functions[target].params.len() == 2
             {
                 if record_apply {

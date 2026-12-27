@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use flick_vm_core::flat::UNKNOWN_TABLE_IDX;
 use wasm_encoder::{
-    BranchHints, CodeSection, ConstExpr, ElementSection, Elements, EntityType, ExportKind,
-    ExportSection, Function, FunctionSection, GlobalSection, GlobalType, ImportSection,
+    BlockType, BranchHints, CodeSection, ConstExpr, ElementSection, Elements, EntityType,
+    ExportKind, ExportSection, Function, FunctionSection, GlobalSection, GlobalType, ImportSection,
     Instruction, MemorySection, MemoryType, Module, RefType, TableSection, TableType, TypeSection,
     ValType,
 };
@@ -20,21 +20,21 @@ use super::super::facts::RegionFacts;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use super::super::hot::HotCall;
 use super::super::layout::{
-    BAILOUT_GUARD, GL_BAILOUT_CODE, GL_CACHE_BASE, GL_FUEL, GL_HEAP_BASE, GL_NOTES, GL_UNWIND_LOOP,
-    val_uninit,
+    BAILOUT_LEAVE, GL_BAILOUT_CODE, GL_FUEL, GL_HEAP_BASE, GL_NOTES, GL_UNWIND_LOOP, TAG_MASK,
+    TAG_SHIFT, TAG_STATIC_CLOSURE, mem0, val_uninit,
 };
 use super::super::select::RegionPlan;
-use super::exits::Place;
+use super::exits::{self, Place};
 use super::host::RegionHost;
+use super::numbering::Numbering;
 use super::select::HeapPlan;
 use super::{
     FN_ADD, FN_ALLOC, FN_APPEND, FN_EMPTY, FN_EQUAL, FN_JOIN, FN_LOG_CELL, FN_NO_CODE, FN_RELEASE,
     FN_REUSE, FN_STRING, FN_UNIQUE, FN_WIDE, HeapContext, IMP_CLOSURE_CODE, IMP_FIELD_SLOT,
-    IMP_GROW, IMP_KEEP, IMP_LOG_FULL, IMP_METHOD, IMP_NUMBER, IMP_TEXT, cells, equality, lists,
-    objects, strings, wide,
+    IMP_GROW, IMP_KEEP, IMP_LOG_FULL, IMP_METHOD, IMP_NUMBER, IMP_TEXT, cells, emit, equality,
+    lists, objects, strings, wide,
 };
 use crate::native::backend::RegionImage;
-use crate::opcode::Prepared as EnginePrepared;
 
 const TY_FIELD_SLOT: u32 = 0;
 /// From one number to another: `alloc` and most imports.
@@ -66,10 +66,13 @@ const HEAP_PAGES: u64 = 1 << 16;
     not(all(feature = "native-regions", not(target_arch = "wasm32"))),
     expect(clippy::unnecessary_wraps, reason = "`check` needs the native engine")
 )]
-pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), String> {
+pub(crate) fn encode(
+    heap_plan: &HeapPlan,
+    numbering: &mut Numbering,
+) -> Result<(RegionImage, Vec<Place>), String> {
     let bytecode = &*heap_plan.bytecode;
     let plan = &heap_plan.regions;
-    let facts = &RegionFacts::analyze(bytecode, plan);
+    let facts = &RegionFacts::analyze(&heap_plan.program, bytecode, plan, &heap_plan.cut);
     let helpers = if heap_plan.makers.is_empty() {
         Vec::new()
     } else {
@@ -98,28 +101,28 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
         functions.function(*ty);
     }
     let mut func_index_by_code = BTreeMap::new();
-    for (at, &code) in plan.pure_funcs.iter().enumerate() {
+    for (at, &code) in plan.functions.iter().enumerate() {
         func_index_by_code.insert(code, index(first, at));
         functions.function(type_of(&mut types, bytecode.functions[code].params.len()));
     }
-    let entry_base = index(first, plan.pure_funcs.len());
+    let entry_base = index(first, plan.functions.len());
     for entry in &plan.entries {
         functions.function(type_of(&mut types, entry.param_count));
     }
     let reset = index(entry_base, plan.entries.len());
     functions.function(TY_RESET);
 
-    let (table, elements) = closure_table(bytecode, &func_index_by_code);
-    let global_slot_by_idx: BTreeMap<usize, u32> = (plan.referenced_globals.iter().enumerate())
-        .map(|(at, &global)| (global, index(GL_CACHE_BASE, at)))
+    let (table, elements) = closure_table(heap_plan, &func_index_by_code);
+    let global_slot_by_idx: BTreeMap<usize, u32> = (plan.referenced_globals.iter())
+        .map(|&global| (global, numbering.global(global)))
         .collect();
-    let first_cache = index(GL_CACHE_BASE, plan.referenced_globals.len());
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-    let (hot, first_cache) = {
+    let hot = if plan.hot.is_empty() {
+        Vec::new()
+    } else {
         // their types and functions follow those of the region
         let bases = (index(TYPES, type_by_arity.len() - 1), reset + 1);
-        let hot = hot_calls(plan, bases, first_cache);
-        (hot, first_cache + u32::from(!plan.hot.is_empty()))
+        hot_calls(plan, bases, numbering.budget())
     };
 
     let mut code = CodeSection::new();
@@ -138,20 +141,22 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
         #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
         hot,
         heap: HeapContext {
-            next_cache: first_cache,
+            numbering,
+            caches: 0,
             counting: &heap_plan.counting,
             getters: &heap_plan.getters,
             leaving: &heap_plan.leaving,
             first_loop: heap_plan.first_loop,
             raising: &heap_plan.raising,
+            cut: &heap_plan.cut,
             stores: 0,
             origins: &heap_plan.origins,
-            places: Vec::new(),
-            host: RegionHost::new(bytecode),
+            places: exits::closure_places(bytecode),
         },
     };
     let mut hints = BranchHints::new();
-    for (at, &function) in plan.pure_funcs.iter().enumerate() {
+    for (at, &function) in plan.functions.iter().enumerate() {
+        ctx.heap.caches = 0;
         let body = emit_function_body(&mut ctx, function);
         hints.function_hints(index(first, at), body.hints());
         code.raw(&body.finish());
@@ -161,7 +166,7 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
         let target = func_index_by_code[&entry.code];
         code.raw(&build_entry_wrapper(target, entry.param_count).finish());
     }
-    code.raw(&build_reset_state(plan.referenced_globals.len()).finish());
+    code.raw(&build_reset_state(global_slot_by_idx.values().copied()).finish());
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
     for call in &ctx.hot {
         (call.function).splice(
@@ -186,7 +191,7 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
         module.section(&memories);
     }
     module
-        .section(&globals(plan.referenced_globals.len(), heap.next_cache))
+        .section(&globals(&heap.numbering.are_caches()))
         .section(&exports)
         .section(&elements)
         .section(&hints)
@@ -200,7 +205,7 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
             .map(|entry| (entry.code, entry.param_count))
             .collect(),
         globals: plan.referenced_globals.clone(),
-        host: heap.host,
+        host: RegionHost::new(bytecode, heap.numbering),
     };
     Ok((image, heap.places))
 }
@@ -326,9 +331,10 @@ fn index(base: u32, at: usize) -> u32 {
 }
 
 fn closure_table(
-    bytecode: &EnginePrepared,
+    plan: &HeapPlan,
     func_index_by_code: &BTreeMap<usize, u32>,
 ) -> (TableSection, ElementSection) {
+    let bytecode = &plan.bytecode;
     // every code has a place, so a closure leads to its own without a search
     let table_len = u64::try_from(bytecode.functions.len()).expect("functions fit u64");
     let mut tables = TableSection::new();
@@ -341,7 +347,9 @@ fn closure_table(
     });
     let targets: Vec<u32> = (bytecode.functions.iter().enumerate())
         .map(|(code, function)| match func_index_by_code.get(&code) {
-            Some(&index) if function.params.len() == 2 => index,
+            Some(&index) if function.params.len() == 2 && !plan.cut.at_start.contains(&code) => {
+                index
+            }
             _ => FN_NO_CODE,
         })
         .collect();
@@ -385,7 +393,7 @@ fn exports(
 
 /// The globals every region has, in the order of `layout`, then the globals of
 /// the program and the caches.
-fn globals(program_globals: usize, end: u32) -> GlobalSection {
+fn globals(are_caches: &[bool]) -> GlobalSection {
     let mut section = GlobalSection::new();
     let mut add = |val_type: ValType, value: &ConstExpr| {
         let ty = GlobalType {
@@ -406,26 +414,47 @@ fn globals(program_globals: usize, end: u32) -> GlobalSection {
     add(ValType::I32, &ConstExpr::i32_const(i32::MAX)); // GL_STACK_BUDGET
     add(ValType::I32, &ConstExpr::i32_const(0)); // GL_HEAP_BASE
     add(ValType::I64, &ConstExpr::i64_const(0)); // GL_ITEMS
-    for _ in 0..program_globals {
-        add(
-            ValType::I64,
-            &ConstExpr::i64_const(val_uninit().cast_signed()),
-        );
-    }
-    let first_cache = GL_CACHE_BASE as usize + program_globals;
-    for _ in first_cache..end as usize {
-        // no shape and no code has this key
-        add(ValType::I64, &ConstExpr::i64_const(-1));
+    for &is_cache in are_caches {
+        // no shape and no code has the key -1
+        let empty = if is_cache {
+            -1
+        } else {
+            val_uninit().cast_signed()
+        };
+        add(ValType::I64, &ConstExpr::i64_const(empty));
     }
     section
 }
 
+/// What a closure runs whose function is not compiled: the interpreter goes on at
+/// the start of that. Its number is that of its place, as `exits::closure_places`
+/// has them.
 fn no_code() -> Function {
+    let (closure, argument) = (0, 1);
     let mut function = Function::new([]);
     for instruction in [
-        Instruction::I32Const(BAILOUT_GUARD),
+        Instruction::I32Const(BAILOUT_LEAVE),
         Instruction::GlobalSet(GL_BAILOUT_CODE),
-        Instruction::I64Const(0),
+        Instruction::LocalGet(closure),
+        Instruction::I64Const(i64::from(TAG_SHIFT)),
+        Instruction::I64ShrU,
+        Instruction::I64Const(((TAG_MASK >> TAG_SHIFT) | TAG_STATIC_CLOSURE).cast_signed()),
+        Instruction::I64Eq,
+        Instruction::If(BlockType::Result(ValType::I32)),
+        Instruction::LocalGet(closure),
+        Instruction::I32WrapI64,
+        Instruction::Else,
+        Instruction::LocalGet(closure),
+        Instruction::I32WrapI64,
+        // a pointer counts words
+        Instruction::I32Const(3),
+        Instruction::I32Shl,
+        Instruction::I32Load(mem0(emit::AUX, 2)),
+        Instruction::Call(IMP_CLOSURE_CODE),
+        Instruction::End,
+        Instruction::LocalGet(closure),
+        Instruction::LocalGet(argument),
+        Instruction::ReturnCall(IMP_KEEP),
         Instruction::End,
     ] {
         function.instruction(&instruction);

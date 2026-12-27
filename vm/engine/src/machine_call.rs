@@ -45,11 +45,15 @@ impl Machine<'_, '_> {
             return Err(err);
         }
         #[cfg(feature = "wasm-region-emit")]
-        if self.pending_handler.is_none()
+        let can_be_native = self.pending_handler.is_none()
             && self.sandbox.abort.is_none()
-            && matches!(end, End::Top | End::Store(_) | End::Global { .. })
-            && self.has_native_region(code)
-        {
+            && matches!(end, End::Top | End::Store(_) | End::Global { .. });
+        #[cfg(feature = "wasm-region-emit")]
+        if !can_be_native {
+            self.count_call(code);
+        }
+        #[cfg(feature = "wasm-region-emit")]
+        if can_be_native && self.has_native_region(code) {
             let args_vec: Vec<FlatVal> = args.collect();
             if let Some(result) = self.try_run_native_region(code, &args_vec, 1) {
                 return self.finish_native_region(result, args_vec, Some(end));

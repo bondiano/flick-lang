@@ -292,7 +292,7 @@ pub(super) fn emit_return_after_bailout(em: &mut FnEmitter<'_, '_>) {
 
 /// The number the host knows the literal `text` by.
 pub(super) fn number_of(em: &mut FnEmitter<'_, '_>, text: &str) -> i64 {
-    let literals = &mut em.ctx.heap.host.literals;
+    let literals = &mut em.ctx.heap.numbering.literals;
     let known = literals.iter().position(|known| known == text);
     let at = known.unwrap_or_else(|| {
         literals.push(text.to_owned());

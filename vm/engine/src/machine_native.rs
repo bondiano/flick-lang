@@ -3,13 +3,15 @@
 #[cfg(not(feature = "wasm-region-emit"))]
 use std::marker::PhantomData;
 #[cfg(feature = "wasm-region-emit")]
-use std::sync::atomic::Ordering;
+use std::sync::{Arc, atomic::Ordering};
 
 #[cfg(feature = "wasm-region-emit")]
 use super::machine_native_region::RegionBackoffTable;
 
 use crate::native::compiled::CompiledLoopTable;
 use crate::native::region::CompiledRegionModule;
+#[cfg(feature = "wasm-region-emit")]
+use crate::native::region::units::Unit;
 use crate::native::{BailoutHook, ExecutionCounters, RegionBailoutHook};
 #[cfg(feature = "wasm-region-emit")]
 use crate::native::{
@@ -25,11 +27,6 @@ use flick_vm_core::{Error, ExecutionReport, Heap, ProgramOutcome, Value};
 use flick_vm_stdlib::ConsoleSink;
 use flick_vm_stdlib::HostMode;
 
-#[cfg(feature = "wasm-region-emit")]
-use super::flat_cold_boundary::{
-    export_outcome_preserving_error, import_values_consuming, new_flat_heap_like,
-};
-#[cfg(not(feature = "wasm-region-emit"))]
 use super::flat_cold_boundary::{
     export_outcome_preserving_error, import_values_consuming, new_flat_heap_like,
 };
@@ -47,6 +44,11 @@ pub(super) struct NativeRuntime<'p> {
     pub(super) loops: &'p CompiledLoopTable,
     #[cfg(feature = "wasm-region-emit")]
     pub(super) regions: &'p CompiledRegionModule,
+    /// The newest unit of `regions` when its version was that.
+    #[cfg(feature = "wasm-region-emit")]
+    pub(super) unit: Option<Arc<Unit>>,
+    #[cfg(feature = "wasm-region-emit")]
+    pub(super) version: u32,
     #[cfg(feature = "wasm-region-emit")]
     pub(super) hook: BailoutHook,
     #[cfg(feature = "wasm-region-emit")]
@@ -67,12 +69,19 @@ impl<'p> NativeRuntime<'p> {
     ) -> Self {
         #[cfg(feature = "wasm-region-emit")]
         {
+            if region_hook != RegionBailoutHook::None {
+                regions.compile_now();
+            }
+            // it can be older than the unit, never newer
+            let version = regions.version();
             Self {
                 loops,
                 regions,
+                unit: regions.newest(),
+                version,
                 hook,
                 region_hook,
-                region_backoff: RegionBackoffTable::default(),
+                region_backoff: RegionBackoffTable::new(regions.is_growing()),
                 counters: ExecutionCounters::default(),
             }
         }

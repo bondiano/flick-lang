@@ -2,6 +2,8 @@
 //! (`all(feature = "native-regions", not(target_arch = "wasm32"))`).
 
 #![cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+use std::borrow::Cow;
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -9,7 +11,8 @@ use flick_vm_core::flat::{FlatHeap, FlatVal};
 use flick_vm_heap::native::{HeapInstance, use_heap_memory};
 use flick_wasmtime_host::{EngineSpec, OptLevel, build_engine, build_engine_with};
 use wasmtime::{
-    Caller, Engine, Global, Instance, InstancePre, Linker, Module, Store, TypedFunc, Val,
+    CacheStore, Caller, Engine, Global, Instance, InstancePre, Linker, Module, Store, TypedFunc,
+    Val,
 };
 
 use super::MAX_INPUTS;
@@ -60,11 +63,55 @@ fn region_engine() -> Result<&'static Engine, String> {
                 |config| {
                     use_heap_memory(config);
                     config.wasm_branch_hinting(true);
+                    config
+                        .enable_incremental_compilation(Arc::<CompiledFunctions>::default())
+                        .expect("a compiler with a cache");
                 },
             )
         })
         .as_ref()
         .map_err(Clone::clone)
+}
+
+/// The most machine code that is kept.
+const MOST_CODE: usize = 32 << 20;
+
+/// The machine code of functions, by a hash of what it was compiled from. The next
+/// module of a program has most functions of the one before.
+#[derive(Default)]
+struct CompiledFunctions(Mutex<Compiled>);
+
+#[derive(Default)]
+struct Compiled {
+    functions: HashMap<Box<[u8]>, Vec<u8>>,
+    bytes: usize,
+}
+
+impl fmt::Debug for CompiledFunctions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CompiledFunctions").finish_non_exhaustive()
+    }
+}
+
+impl CacheStore for CompiledFunctions {
+    fn get(&self, key: &[u8]) -> Option<Cow<'_, [u8]>> {
+        let compiled = self.0.lock().ok()?;
+        compiled.functions.get(key).cloned().map(Cow::Owned)
+    }
+
+    fn insert(&self, key: &[u8], code: Vec<u8>) -> bool {
+        let Ok(mut compiled) = self.0.lock() else {
+            return false;
+        };
+        // shortcut: forgets every program at once, keep them by age if a server
+        // goes through more code than this
+        if compiled.bytes > MOST_CODE {
+            *compiled = Compiled::default();
+        }
+        compiled.bytes += key.len() + code.len();
+        compiled.functions.insert(key.into(), code);
+        true
+    }
 }
 
 struct WasmtimeLoopInstance {

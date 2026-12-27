@@ -92,9 +92,9 @@ pub fn compile_prepared_best_effort_with_backend(
     })
 }
 
-/// Like [`compile_prepared`], but compiles the pure regions on another thread,
-/// so a program starts on the Engine at once and enters them when they are
-/// ready. The bytecode is verified before this returns.
+/// Like [`compile_prepared`], but the program starts on the Engine at once, and
+/// the functions that run often are compiled meanwhile. The bytecode is verified
+/// before this returns.
 ///
 /// Which calls run natively then depends on timing: use it only for a run
 /// without resource limits and counters.
@@ -102,7 +102,9 @@ pub fn compile_prepared_best_effort_with_backend(
 /// # Errors
 /// Returns [`PrepareError`] if bytecode verification or loop compilation fails.
 pub fn compile_prepared_in_background(bytecode: EnginePrepared) -> Result<Prepared, PrepareError> {
-    compile_with(bytecode, CompiledRegionModule::compile_in_background)
+    compile_with(bytecode, |program| {
+        Ok(CompiledRegionModule::compile_when_hot(program))
+    })
 }
 
 fn compile_with(

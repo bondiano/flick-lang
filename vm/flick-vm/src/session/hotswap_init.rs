@@ -342,8 +342,7 @@ impl VmSession {
         #[cfg(not(all(feature = "vm-plugins", not(target_arch = "wasm32"))))]
         let prepared =
             compile_prepared(bytecode).map_err(|e| HotSwapError::InvalidIr(e.to_string()))?;
-        let mut deps: BTreeSet<Name> = prepared.bytecode.global_names.iter().cloned().collect();
-        deps.extend(prepared.region_deps());
+        let deps: BTreeSet<Name> = prepared.bytecode.global_names.iter().cloned().collect();
         let arc = Arc::new(prepared);
         self.native_cache
             .insert(entry.clone(), root.cloned(), Arc::clone(&arc), deps);

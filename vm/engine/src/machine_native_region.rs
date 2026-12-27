@@ -11,6 +11,7 @@ use flick_vm_kernel::scheduler::SchedulerHost;
 use flick_vm_kernel::value::KernelValue;
 
 use super::machine::{End, Frame, Machine, RegVal, SliceBudget};
+use super::machine_native::NativeRuntime;
 use super::machine_state::LoopState;
 use crate::native::region::heap::exits::LeftFrame;
 use crate::native::region::heap::run::{Call, HeapRun};
@@ -31,8 +32,15 @@ const MIN_CALLS_FOR_TINY_WORK: u64 = 12_288;
 /// region. Reading a record pays for the entry from about 10 units of fuel.
 const MIN_FUEL_PER_CALL: u64 = 12;
 
+/// The same two while units grow. What calls a small function is compiled once the
+/// interpreter has run that function often, and then nothing has to enter it.
+const MIN_CALLS_WHILE_GROWING: u64 = 64;
+const MIN_FUEL_WHILE_GROWING: u64 = 48;
+
 const FLAG_DISABLED_BACKOFF: u8 = 1 << 0;
 const FLAG_DISABLED_TRAP: u8 = 1 << 1;
+/// Its calls did too little to pay for entering it.
+const FLAG_TINY: u8 = 1 << 2;
 
 #[derive(Debug, Clone, Default)]
 struct RegionBackoffEntry {
@@ -45,6 +53,7 @@ struct RegionBackoffEntry {
 /// Per-run adaptive backoff state for compiled pure-region entries.
 #[derive(Debug, Default)]
 pub(super) struct RegionBackoffTable {
+    is_growing: bool,
     flags: Vec<u8>,
     entries: Vec<RegionBackoffEntry>,
 }
@@ -58,6 +67,22 @@ const fn counts_for_backoff(hook: RegionBailoutHook) -> bool {
 }
 
 impl RegionBackoffTable {
+    pub(super) fn new(is_growing: bool) -> Self {
+        Self {
+            is_growing,
+            ..Self::default()
+        }
+    }
+
+    /// Forgets all but the calls that are not worth it, as another unit can be left
+    /// at other places.
+    pub(super) fn start_again(&mut self) {
+        for (flags, entry) in self.flags.iter_mut().zip(&mut self.entries) {
+            *flags &= FLAG_TINY;
+            *entry = RegionBackoffEntry::default();
+        }
+    }
+
     #[inline]
     fn is_disabled(&self, code: usize, hook: RegionBailoutHook) -> bool {
         let Some(&flags) = self.flags.get(code) else {
@@ -67,7 +92,7 @@ impl RegionBackoffTable {
             return false;
         }
         (hook != RegionBailoutHook::ForceWasmTrap && (flags & FLAG_DISABLED_TRAP) != 0)
-            || (counts_for_backoff(hook) && (flags & FLAG_DISABLED_BACKOFF) != 0)
+            || (counts_for_backoff(hook) && (flags & (FLAG_DISABLED_BACKOFF | FLAG_TINY)) != 0)
     }
 
     fn ensure_slot(&mut self, code: usize) -> (&mut u8, &mut RegionBackoffEntry) {
@@ -83,14 +108,17 @@ impl RegionBackoffTable {
         if !counts_for_backoff(hook) {
             return;
         }
+        let (min_calls, min_fuel) = if self.is_growing {
+            (MIN_CALLS_WHILE_GROWING, MIN_FUEL_WHILE_GROWING)
+        } else {
+            (MIN_CALLS_FOR_TINY_WORK, MIN_FUEL_PER_CALL)
+        };
         let (flags, entry) = self.ensure_slot(code);
         entry.calls += 1;
         entry.consecutive_bailouts = 0;
         entry.total_fuel = entry.total_fuel.saturating_add(fuel_consumed);
-        if entry.calls >= MIN_CALLS_FOR_TINY_WORK
-            && entry.total_fuel < entry.calls.saturating_mul(MIN_FUEL_PER_CALL)
-        {
-            *flags |= FLAG_DISABLED_BACKOFF;
+        if entry.calls >= min_calls && entry.total_fuel < entry.calls.saturating_mul(min_fuel) {
+            *flags |= FLAG_TINY;
         }
     }
 
@@ -146,16 +174,45 @@ pub(super) enum RegionResult {
     Left(Vec<LeftFrame>),
 }
 
+impl NativeRuntime<'_> {
+    #[inline]
+    fn take_newest(&mut self) {
+        let version = self.regions.version();
+        if version != self.version {
+            self.version = version;
+            self.unit = self.regions.newest();
+            // what left the old one can be native in this one
+            self.region_backoff.start_again();
+        }
+    }
+}
+
 impl Machine<'_, '_> {
     #[inline]
-    pub(super) fn has_native_region(&self, code: usize) -> bool {
-        let Some(t2) = self.native.as_ref() else {
+    pub(super) fn has_native_region(&mut self, code: usize) -> bool {
+        let Some(native) = self.native.as_mut() else {
             return false;
         };
-        t2.regions.has_entry(code)
-            && !t2.regions.is_compiling()
-            && (t2.hook == BailoutHook::None || t2.region_hook != RegionBailoutHook::None)
-            && !t2.region_backoff.is_disabled(code, t2.region_hook)
+        native.take_newest();
+        let is_native = (native.unit.as_ref()).is_some_and(|unit| unit.has_entry(code))
+            && (native.hook == BailoutHook::None || native.region_hook != RegionBailoutHook::None)
+            && !native.region_backoff.is_disabled(code, native.region_hook);
+        if !is_native {
+            self.count_call(code);
+        }
+        is_native
+    }
+
+    /// Counts a call of `code` that the interpreter runs. The last frame is that of
+    /// the caller.
+    #[inline]
+    pub(super) fn count_call(&self, code: usize) {
+        if let Some(native) = &self.native
+            && native.regions.count_call(code)
+        {
+            let callers = self.frames.iter().rev().map(|frame| frame.code);
+            native.regions.compile_next(code, callers);
+        }
     }
 
     pub(super) fn record_native_region_bailout(&mut self, kind: RegionBailoutKind) {
@@ -208,9 +265,9 @@ impl Machine<'_, '_> {
         if self.debug_blocks_native() || self.sandbox.abort.is_some() {
             return None;
         }
-        let (entry, hook, entry_has_loop) = {
+        let (entry, hook) = {
             let t2 = self.native.as_ref()?;
-            let (entry, meta) = t2.regions.entry_for(code)?;
+            let (entry, meta) = t2.unit.as_ref()?.entry_for(code)?;
             if (t2.hook != BailoutHook::None && t2.region_hook == RegionBailoutHook::None)
                 || t2.region_backoff.is_disabled(code, t2.region_hook)
                 || meta
@@ -220,11 +277,7 @@ impl Machine<'_, '_> {
             {
                 return None;
             }
-            (
-                entry,
-                t2.region_hook,
-                !meta.integer_loop_candidates.is_empty(),
-            )
+            (entry, t2.region_hook)
         };
         if let RegionBailoutHook::ForceBeforeCall(kind) = hook {
             self.record_native_region_bailout(kind);
@@ -234,9 +287,6 @@ impl Machine<'_, '_> {
             self.record_native_region_bailout(RegionBailoutKind::Guard);
             return None;
         }
-        let compiled = self.native.as_ref()?.regions;
-        let regions = compiled.resolve(hook != RegionBailoutHook::None, entry_has_loop)?;
-
         let mut region_fuel = self.fuel;
         if let SliceBudget::Active { remaining, .. } = self.slice_budget {
             region_fuel = region_fuel.min(remaining.max(COOP_REGION_MIN_FUEL));
@@ -270,9 +320,9 @@ impl Machine<'_, '_> {
                 .unwrap_or(i32::MAX)
         });
 
-        if let Some(t2) = self.native.as_mut() {
-            t2.counters.region_calls += 1;
-        }
+        let native = self.native.as_mut()?;
+        native.counters.region_calls += 1;
+        let regions = native.unit.as_ref()?.regions();
 
         // a region counts no fuel from `i64::MAX`, and the backoff needs the count
         let fuel = i64::try_from(region_fuel).map_or(i64::MAX - 1, |fuel| fuel.min(i64::MAX - 1));
@@ -357,15 +407,19 @@ impl Machine<'_, '_> {
         &mut self,
         state: &LoopState,
     ) -> Result<Option<RegionResult>, Error> {
-        let entry = self.native.as_ref().and_then(|native| {
-            let code = native.regions.loop_entry(state.code, state.id)?;
-            self.pending_handler.is_none().then_some(code)
-        });
-        let Some(code) =
-            entry.filter(|&code| self.has_native_region(code) && !self.is_first_turn())
-        else {
+        let Some(native) = self.native.as_mut() else {
             return Ok(None);
         };
+        native.take_newest();
+        let entry = (native.unit.as_ref()).and_then(|unit| unit.loop_entry(state.code, state.id));
+        let Some(code) = entry else {
+            self.count_call(state.code);
+            return Ok(None);
+        };
+        let can_enter = self.pending_handler.is_none() && !self.is_first_turn();
+        if !can_enter || !self.has_native_region(code) {
+            return Ok(None);
+        }
         let Some(result) = self.try_run_native_region(code, &state.args, 1) else {
             return Ok(None);
         };
@@ -425,6 +479,9 @@ impl Machine<'_, '_> {
             Some(frame.end)
         });
         for left in frames {
+            if left.pc == 0 {
+                self.count_call(left.code);
+            }
             let function = &self.image.functions[left.code];
             let base = self.registers.len();
             if let Some(need) = function.reserve {

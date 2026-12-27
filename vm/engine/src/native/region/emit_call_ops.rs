@@ -179,11 +179,19 @@ pub(crate) fn emit_global_load(em: &mut FnEmitter<'_, '_>, dst: usize, global_id
     em.f.instruction(&Instruction::LocalGet(em.s_i64_0));
     em.f.instruction(&Instruction::I64Const(val_uninit() as i64));
     em.f.instruction(&Instruction::I64Eq);
+    let init_code = em.ctx.bytecode.globals[global_idx];
+    // the interpreter computes it then, and once
+    if em.ctx.heap.cut.contains(init_code) {
+        bail_if(em);
+        em.f.instruction(&Instruction::LocalGet(em.s_i64_0));
+        let d = em.slot(dst);
+        em.f.instruction(&Instruction::LocalSet(d));
+        return;
+    }
     em.push_if(BlockType::Empty);
     em.f.instruction(&Instruction::I64Const(val_initializing() as i64));
     em.f.instruction(&Instruction::GlobalSet(gl_slot));
     emit_stack_enter(em);
-    let init_code = em.ctx.bytecode.globals[global_idx];
     let init_fn = em.ctx.func_index_by_code[&init_code];
     em.f.instruction(&Instruction::Call(init_fn));
     em.f.instruction(&Instruction::LocalSet(em.s_i64_0));

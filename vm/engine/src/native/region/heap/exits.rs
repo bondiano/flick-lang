@@ -25,11 +25,11 @@ use super::linear::{Held, held_before};
 use super::wide::is_number;
 use crate::flat_list::take_items;
 use crate::machine_state::{ColdEnd, End, LoopState};
-use crate::opcode::{CompiledFunction, Instr};
+use crate::opcode::{CompiledFunction, Instr, Prepared as EnginePrepared};
 
 /// The most slots a function can hold where it is left. Each way out has code
 /// for all of them, so without a limit the code grows with their square.
-const MOST_HELD: usize = 64;
+pub(super) const MOST_HELD: usize = 64;
 
 /// Where a function can be left.
 #[derive(Debug)]
@@ -42,6 +42,18 @@ pub(crate) struct Place {
     /// `Int64`. The arguments of a loop, or the list of a generator, come after
     /// the others.
     slots: Vec<(usize, bool)>,
+}
+
+impl Place {
+    /// The start of the function `code`, of which nothing is known.
+    const fn start(code: usize) -> Self {
+        Self {
+            code,
+            pc: 0,
+            waits: Waits::Nothing,
+            slots: Vec::new(),
+        }
+    }
 }
 
 /// What a function that is left waits for.
@@ -60,6 +72,20 @@ enum Waits {
     Items {
         dst: usize,
     },
+}
+
+/// The start of each function of a closure, by its code, for the closures that lead
+/// to no code here. The others have a place that nothing uses.
+pub(super) fn closure_places(bytecode: &EnginePrepared) -> Vec<Place> {
+    (bytecode.functions.iter().enumerate())
+        .map(|(code, function)| Place {
+            slots: match *function.params.as_slice() {
+                [closure, argument] => vec![(closure, false), (argument, false)],
+                _ => Vec::new(),
+            },
+            ..Place::start(code)
+        })
+        .collect()
 }
 
 /// The ways out of the function that is emitted.
@@ -134,9 +160,13 @@ impl FnEmitter<'_, '_> {
             return Some(self.f.exit_label(exit));
         }
         let place = self.place(pc, next, waits)?;
-        let places = &mut self.ctx.heap.places;
-        self.exits.places.push(places.len());
-        places.push(place);
+        let heap = &mut self.ctx.heap;
+        let at = self.ctx.bytecode.functions.len() + heap.numbering.exit(self.code, key);
+        for code in heap.places.len()..=at {
+            heap.places.push(Place::start(code));
+        }
+        heap.places[at] = place;
+        self.exits.places.push(at);
         let exit = self.f.add_exit();
         self.exits.numbers.insert(key, exit);
         Some(self.f.exit_label(exit))

@@ -2,9 +2,8 @@
 
 use std::fmt;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-use std::sync::Arc;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use flick_vm_core::Error;
 use flick_vm_core::flat::{FlatHeap, FlatVal};
@@ -15,6 +14,7 @@ use super::super::layout::{
 };
 use super::exits::{Left, LeftFrame, Place};
 use super::module::encode;
+use super::numbering::Numbering;
 use super::select::HeapPlan;
 use crate::machine_state::GlobalState;
 use crate::native::backend::{
@@ -105,7 +105,11 @@ struct Loaded {
 impl HeapRegions {
     /// Hands the validated `plan` to `backend` before emitting Wasm bytes,
     /// preserving lazy Wasm encoding for backends that consume [`RegionImage`].
-    pub(crate) fn compile(backend: &dyn RegionBackend, plan: &HeapPlan) -> Result<Self, String> {
+    pub(crate) fn compile(
+        backend: &dyn RegionBackend,
+        plan: &HeapPlan,
+        numbering: &Mutex<Numbering>,
+    ) -> Result<Self, String> {
         static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed) + 1;
         let globals = plan.regions.referenced_globals.clone();
@@ -143,7 +147,8 @@ impl HeapRegions {
         let captured_wasm: OnceLock<Arc<Vec<u8>>> = OnceLock::new();
         let emitted_places = OnceLock::new();
         let emit_wasm = || {
-            let image = encode(plan);
+            let mut numbering = numbering.lock().unwrap_or_else(PoisonError::into_inner);
+            let image = encode(plan, &mut numbering);
             debug_assert!(image.is_ok(), "{image:?}");
             let (image, places) = image?;
             let _ = emitted_places.set(places);

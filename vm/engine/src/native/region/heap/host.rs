@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use flick_vm_core::DictLabelId;
 use flick_vm_core::flat::{DictShapeId, FieldId, FlatHeap, FlatVal, ShapeId};
 
+use super::numbering::Numbering;
 use super::numbers::{self, NumberOp};
 use super::{module, texts};
 use crate::opcode::Prepared as EnginePrepared;
@@ -22,11 +23,12 @@ pub struct RegionHost {
 }
 
 impl RegionHost {
-    pub(super) fn new(bytecode: &EnginePrepared) -> Self {
+    pub(super) fn new(bytecode: &EnginePrepared, numbering: &Numbering) -> Self {
         Self {
+            literals: numbering.literals.clone(),
+            ops: numbering.ops.clone(),
             labels: bytecode.dictionary_label_ids.clone(),
             codes: (bytecode.code_indices.iter().map(|(&code, &at)| (code, at))).collect(),
-            ..Self::default()
         }
     }
 
