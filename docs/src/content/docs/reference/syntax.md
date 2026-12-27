@@ -698,7 +698,7 @@ apply : (a ->{r; e} b) -> a ->{r; e} b
 let apply f x = f x
 
 bump : Int -> Int
-let bump x = apply (+ 1) x
+let bump = apply (+ 1)
 ```
 
 For a different algorithm or a separate foreign binding, put `@specialize pure`

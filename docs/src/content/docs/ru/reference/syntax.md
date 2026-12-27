@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: "888cb1a0487d446c"
+source_hash: "49a8c587a198c989"
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -726,7 +726,7 @@ apply : (a ->{r; e} b) -> a ->{r; e} b
 let apply f x = f x
 
 bump : Int -> Int
-let bump x = apply (+ 1) x
+let bump = apply (+ 1)
 ```
 
 Чтобы задать другой алгоритм или отдельную привязку `foreign`, поставьте

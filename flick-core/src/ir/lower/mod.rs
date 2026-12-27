@@ -361,8 +361,11 @@ impl Lower<'_> {
     /// A definition starts with nothing in scope.
     fn fresh_definition(&mut self) {
         // The general and specialized definitions share source ranges.
-        // Each must apply its own lifts, coercions and dictionaries once.
+        // Each applies its own lifts, coercions and dictionaries once,
+        // and only the runtime body reads its entry's owner evidence.
         self.consumed.clear();
+        self.owners.clear();
+        self.entry_owners.clear();
         self.scope.clear();
         self.used.clear();
         self.vars.clear();

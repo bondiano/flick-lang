@@ -370,6 +370,16 @@ let bump x = apply (+ 1) x
             .count(),
         1
     );
+    assert!(!interface.exports_value("apply_pure"));
+    assert!(interface.exports_runtime_value("apply_pure"));
+    assert_eq!(
+        interface
+            .runtime_values()
+            .iter()
+            .filter(|n| *n == "apply_pure")
+            .count(),
+        1
+    );
     let (globals, lifts, at_once) = collect_ir_facts(&module, "bump");
     assert_eq!((lifts, at_once), (0, 0));
     assert!(globals.iter().any(|g| g == "App.apply_pure"), "{globals:?}");
@@ -386,6 +396,12 @@ let bump x = apply (+ 1) x
 
 #[test]
 fn specialization_keeps_independent_lifts_at_shared_source_ranges() {
+    fn reads_owner(expr: &Expr) -> bool {
+        let mut found = matches!(expr.kind, ExprKind::ReadOwnerEvidence);
+        expr.each_child(&mut |child| found |= reads_owner(child));
+        found
+    }
+
     let source = r"module App exposing (..)
 
 service Emit =
@@ -394,8 +410,11 @@ service Emit =
 keep : (Int ->{Emit} Int) -> Int
 let keep _ = 1
 
+plus : Int -> Int
+let plus x = x + 1
+
 wrap : (Int ->{r; e} Int) -> Int ->{r; e} Int
-let wrap f x = f (x + keep (+ 1))
+let wrap f x = f (x + keep plus)
 
 @optimize(none)
 generic : (Int ->{r; e} Int) -> Int ->{r; e} Int
@@ -403,8 +422,27 @@ let generic f x = f x
 ";
     let (module, interface) = check_text("App", source).expect("checks");
     for name in ["wrap", "wrap_pure"] {
-        let (_, lifts, _) = collect_ir_facts(&module, name);
+        // An operator section can be inferred at the requested stage.
+        // The signed reference to plus necessarily crosses stages.
+        let (globals, lifts, _) = collect_ir_facts(&module, name);
+        assert!(
+            globals.iter().any(|g| g == "App.plus"),
+            "{name}: {globals:?}"
+        );
         assert_eq!(lifts, 1, "{name} must lift the argument of keep");
+        let body = module
+            .items
+            .iter()
+            .find_map(|item| match &item.kind {
+                ItemKind::Value { name: n, body, .. } if n == name => Some(body),
+                _ => None,
+            })
+            .expect("lowered definition");
+        assert_eq!(
+            reads_owner(body),
+            name == "wrap",
+            "owner evidence in {name}"
+        );
     }
     assert!(
         interface
