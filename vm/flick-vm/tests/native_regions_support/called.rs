@@ -1,6 +1,7 @@
 //! Native code is made for functions that something can still call.
 
 use std::collections::BTreeSet;
+use std::slice::from_ref;
 
 use flick_core::ir::memory::Name;
 use flick_vm::engine::{self, Prepared, native, session::prepare_session};
@@ -53,7 +54,7 @@ fn a_function_that_became_a_part_of_its_callers_is_not_compiled() {
         return;
     }
     let entry = Name::new(MODULE, "branches");
-    let program = lower_source(SRC, std::slice::from_ref(&entry));
+    let program = lower_source(SRC, from_ref(&entry));
     let prepared = native::prepare(&program, &entry).expect("prepare");
     let called = named(&prepared.bytecode);
     let functions = 0..prepared.bytecode.functions.len();
