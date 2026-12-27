@@ -49,8 +49,8 @@ mod regressions;
 mod regressions_tail_scope;
 
 #[cfg(feature = "native-regions")]
-#[path = "native_regions_support/units.rs"]
-mod units;
+#[path = "native_regions_support/hot_programs.rs"]
+mod hot_programs;
 
 use std::slice;
 use std::sync::Arc;

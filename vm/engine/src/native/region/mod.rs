@@ -10,6 +10,8 @@
 #[cfg(feature = "wasm-region-emit")]
 mod body;
 #[cfg(feature = "wasm-region-emit")]
+pub(crate) mod compiled;
+#[cfg(feature = "wasm-region-emit")]
 mod emit;
 #[cfg(feature = "wasm-region-emit")]
 mod emit_call_ops;
@@ -43,8 +45,6 @@ pub(crate) mod layout;
 pub(crate) mod select;
 #[cfg(feature = "wasm-region-emit")]
 mod select_pure;
-#[cfg(feature = "wasm-region-emit")]
-pub(crate) mod units;
 
 pub use invalidation::{NativeRegionCache, RegionId};
 
@@ -64,7 +64,7 @@ pub struct RegionEntryMeta {
 }
 
 #[cfg(feature = "wasm-region-emit")]
-pub use units::CompiledRegionModule;
+pub use compiled::CompiledRegionModule;
 
 #[cfg(not(feature = "wasm-region-emit"))]
 use std::sync::Arc;

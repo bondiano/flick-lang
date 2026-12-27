@@ -1,6 +1,6 @@
 //! Which functions run as native code.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use flick_core::ir::BinOp;
@@ -51,17 +51,10 @@ pub(crate) struct HeapPlan {
 }
 
 impl HeapPlan {
-    /// The plan for everything in `program`, without the hot intrinsics of
-    /// plugins.
+    /// The plan without the hot intrinsics of plugins.
     pub(crate) fn plain(program: &Arc<EnginePrepared>) -> Self {
-        Self::of(program, None)
-    }
-
-    /// The plan for the functions `wanted`, or for all of them.
-    pub(crate) fn of(program: &Arc<EnginePrepared>, wanted: Option<&BTreeSet<usize>>) -> Self {
         Self::analyze(
             program,
-            wanted,
             #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
             &[],
         )
@@ -69,7 +62,6 @@ impl HeapPlan {
 
     pub(crate) fn analyze(
         program: &Arc<EnginePrepared>,
-        wanted: Option<&BTreeSet<usize>>,
         #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))] hot: &HotSet,
     ) -> Self {
         let (mut taken, mut origins) = take_direct_calls(program);
@@ -82,24 +74,9 @@ impl HeapPlan {
             }
             admits(bytecode, instr)
         };
-        let mut turns = BTreeMap::new();
-        for (&(turn, _), &code) in &loops {
-            turns.insert(code, turn);
-        }
-        let is_wanted = |code| {
-            let code = turns.get(&code).unwrap_or(&code);
-            wanted.is_none_or(|wanted| wanted.contains(code))
-        };
-        let cut = cut(&mut taken, &mut origins, is_wanted, covers);
+        let cut = cut(&mut taken, &mut origins, covers);
         let bytecode = &*taken;
-        // where every function is compiled, most run once, and coming in only to
-        // leave again costs more than it saves
-        let left = if wanted.is_none() {
-            &cut.with_callers
-        } else {
-            &cut.at_start
-        };
-        let can_enter = |code| !left.contains(&code);
+        let can_enter = |code| !cut.at_start.contains(&code);
         let entries = RegionPlan::entries(bytecode, first_loop, can_enter);
         // others make dictionaries as well
         let getters = getters(program);

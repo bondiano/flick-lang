@@ -58,7 +58,7 @@ impl Machine<'_, '_> {
             reason = "consults native region table when wasm-region-emit is enabled"
         )
     )]
-    pub(super) fn has_native_region_for(&mut self, code: usize) -> bool {
+    pub(super) fn has_native_region_for(&self, code: usize) -> bool {
         #[cfg(feature = "wasm-region-emit")]
         {
             self.has_native_region(code)

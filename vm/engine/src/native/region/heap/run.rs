@@ -3,8 +3,8 @@
 use std::fmt;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use std::sync::Arc;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock, PoisonError};
 
 use flick_vm_core::Error;
 use flick_vm_core::flat::{FlatHeap, FlatVal};
@@ -15,7 +15,6 @@ use super::super::layout::{
 };
 use super::exits::{Left, LeftFrame, Place};
 use super::module::encode;
-use super::numbering::Numbering;
 use super::select::HeapPlan;
 use crate::flat_list::take_items;
 use crate::machine_state::GlobalState;
@@ -77,8 +76,6 @@ pub(crate) struct Call<'a> {
     pub(crate) refs: &'a mut Vec<FlatVal>,
     /// Gets what the call yielded.
     pub(crate) items: &'a mut Vec<FlatVal>,
-    /// Gets the function at whose start the code ended, if it did at one.
-    pub(crate) ended_at: Option<usize>,
     /// They stay with the caller.
     pub(crate) args: &'a [FlatVal],
     pub(crate) fuel: i64,
@@ -105,26 +102,15 @@ pub(crate) enum HeapRun {
 struct Loaded {
     module: u64,
     instance: Box<dyn RegionInstance>,
-    /// The globals that code needed without being given them. Every call gets them
-    /// from then on.
-    needed: Vec<Needed>,
-}
-
-#[derive(Clone, Copy)]
-struct Needed {
-    id: usize,
-    /// Its place in `HeapRegions::globals`.
-    at: usize,
+    /// The places in `HeapRegions::globals` of those that code needed without being
+    /// given them. Every call gets them from then on.
+    needed: Vec<usize>,
 }
 
 impl HeapRegions {
     /// Hands the validated `plan` to `backend` before emitting Wasm bytes,
     /// preserving lazy Wasm encoding for backends that consume [`RegionImage`].
-    pub(crate) fn compile(
-        backend: &dyn RegionBackend,
-        plan: &HeapPlan,
-        numbering: &Mutex<Numbering>,
-    ) -> Result<Self, String> {
+    pub(crate) fn compile(backend: &dyn RegionBackend, plan: &HeapPlan) -> Result<Self, String> {
         static NEXT_ID: AtomicU64 = AtomicU64::new(0);
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed) + 1;
         let globals = plan.regions.referenced_globals.clone();
@@ -163,8 +149,7 @@ impl HeapRegions {
         let captured_wasm: OnceLock<Arc<Vec<u8>>> = OnceLock::new();
         let emitted_places = OnceLock::new();
         let emit_wasm = || {
-            let mut numbering = numbering.lock().unwrap_or_else(PoisonError::into_inner);
-            let image = encode(plan, &mut numbering);
+            let image = encode(plan);
             debug_assert!(image.is_ok(), "{image:?}");
             let (image, places) = image?;
             let _ = emitted_places.set(places);
@@ -210,25 +195,17 @@ impl HeapRegions {
 
     /// The instance over `heap`, made on the first call.
     fn loaded(&self, heap: &mut FlatHeap) -> Option<Box<Loaded>> {
-        let mut needed = Vec::new();
         if let Some(loaded) = heap.take_native_instance()
             && let Ok(loaded) = loaded.downcast::<Loaded>()
+            && loaded.module == self.id
+            && loaded.instance.is_over(heap)
         {
-            if loaded.module == self.id && loaded.instance.is_over(heap) {
-                return Some(loaded);
-            }
-            // another unit of the same program, or another program, which then gets
-            // some more than it needs
-            for Needed { id, .. } in loaded.needed {
-                if let Some(at) = self.globals.iter().position(|&global| global == id) {
-                    needed.push(Needed { id, at });
-                }
-            }
+            return Some(loaded);
         }
         Some(Box::new(Loaded {
             module: self.id,
             instance: self.module.instantiate(heap)?,
-            needed,
+            needed: Vec::new(),
         }))
     }
 }
@@ -294,9 +271,6 @@ impl Loaded {
         let items = if yields { kept.pop() } else { None };
         let items = items.map(|(_, [list, _])| list).filter(|&list| list != 0);
         let items = items.map(FlatVal::from_raw);
-        // the innermost function comes first
-        call.ended_at =
-            (kept.first()).and_then(|&(place, _)| regions.places.get(place as usize)?.start_of());
         let ended = match run {
             Some(Ended::Completed(..)) if makes && heap.has_taken_cell() => None,
             Some(Ended::Bailout) => None,
@@ -356,7 +330,7 @@ struct Reads<'a> {
     /// The places in `ids` of those the entry reads.
     entry: &'a [usize],
     /// Those that turned out to be read as well.
-    needed: &'a mut Vec<Needed>,
+    needed: &'a mut Vec<usize>,
 }
 
 /// Calls `entry` of the region. `evaluated` gets the globals it computed itself.
@@ -377,7 +351,7 @@ fn enter(
         entry: globals,
         needed,
     } = reads;
-    for at in (globals.iter().copied()).chain(needed.iter().map(|global| global.at)) {
+    for &at in globals.iter().chain(&*needed) {
         let value = match call.globals.get(ids[at]) {
             Some(GlobalState::Initializing) => val_initializing(),
             Some(GlobalState::Ready(value)) => value.raw(),
@@ -405,8 +379,8 @@ fn enter(
             if value != val_initializing() {
                 evaluated.push((id, FlatVal::from_raw(value)));
             }
-            if !globals.contains(&at) && !needed.iter().any(|global| global.at == at) {
-                needed.push(Needed { id, at });
+            if !globals.contains(&at) && !needed.contains(&at) {
+                needed.push(at);
             }
         }
     }

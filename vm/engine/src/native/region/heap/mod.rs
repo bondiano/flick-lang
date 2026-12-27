@@ -26,7 +26,6 @@ pub(crate) mod loop_entries;
 pub(super) mod loops;
 mod make;
 pub(crate) mod module;
-pub(crate) mod numbering;
 pub(super) mod numbers;
 mod objects;
 pub(super) mod patterns;
@@ -44,7 +43,7 @@ use std::collections::BTreeSet;
 use self::cut::Cut;
 use self::direct::Origins;
 use self::exits::Place;
-use self::numbering::Numbering;
+use self::host::RegionHost;
 use crate::opcode::CompiledFunction;
 
 /// Imports of a region module, in the order of their indices.
@@ -92,9 +91,8 @@ const MOST_FIELDS: usize = 8000;
 
 /// What a region module needs besides the code of its functions.
 pub(crate) struct HeapContext<'a> {
-    numbering: &'a mut Numbering,
-    /// How many caches the function has that is emitted.
-    caches: usize,
+    /// The next global a place can use as a cache.
+    next_cache: u32,
     /// The functions that can meet new objects.
     counting: &'a BTreeSet<usize>,
     /// The fields of dictionaries that can have a getter.
@@ -115,4 +113,5 @@ pub(crate) struct HeapContext<'a> {
     origins: &'a Origins,
     /// Where the functions emitted so far can be left.
     places: Vec<Place>,
+    host: RegionHost,
 }

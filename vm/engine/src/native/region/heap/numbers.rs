@@ -28,7 +28,7 @@ const NOTHING: FlatVal = FlatVal::INITIALIZING;
 
 /// What the import `number` can compute. The code names one by its place.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum NumberOp {
+pub(super) enum NumberOp {
     Binary(BinOp),
     Negate(Num),
     /// Of 64-bit integers of this type, whose operands and answer are the bits of
@@ -261,7 +261,7 @@ pub(super) fn emit_number(em: &mut FnEmitter<'_, '_>, op: NumberOp, left: u32, r
 
 /// Leaves what the import answers.
 pub(super) fn emit_call(em: &mut FnEmitter<'_, '_>, op: NumberOp, left: u32, right: u32) {
-    let ops = &mut em.ctx.heap.numbering.ops;
+    let ops = &mut em.ctx.heap.host.ops;
     let at = ops
         .iter()
         .position(|known| *known == op)

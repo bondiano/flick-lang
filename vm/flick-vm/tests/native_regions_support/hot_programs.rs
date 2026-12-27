@@ -1,4 +1,4 @@
-//! Functions that are compiled while the program runs.
+//! Programs that are compiled while they run, and left where native code ends.
 
 use std::sync::Arc;
 
@@ -14,11 +14,11 @@ use super::native_regions_support::{
     lower_source, run_native_prepared_rendered, run_reference_rendered,
 };
 
-const MODULE: &str = "Regions.Units";
+const MODULE: &str = "Regions.Hot";
 const FUEL: u64 = 200_000_000;
 
 const SRC: &str = r"
-module Regions.Units exposing (told, chosen, caught, yielded, walked, stored, late)
+module Regions.Hot exposing (told, seldom, chosen, caught, yielded, walked, stored, late, sorted)
 
 import Fail
 import Host
@@ -39,10 +39,18 @@ let told n =
     sum = step sum x
   sum
 
+// only the last turn needs the interpreter
+seldom : Int ->{IO} Int
+let seldom n =
+  let mut sum = 0
+  for x <- List.range 1 n do
+    if x == n then Host.raw_stdout_line (Int.to_string sum)
+    sum = step sum x
+  sum
+
 apply_all : List (Int -> Int) -> Int -> Int
 let apply_all fs x = List.fold_left (fun a f -> step a (f x)) 0 fs
 
-// the closures come from functions that get hot at different times
 chosen : Int -> Int
 let chosen n =
   let fs = [fun x -> x + 1, fun x -> if x < 3000 then x * 2 else step x n, fun x -> step n x]
@@ -95,14 +103,21 @@ late : Int -> Int
 let late n =
   let one a x = if x < n - 5 then step a x else List.fold_left step a rare
   List.fold_left one 0 (List.range 0 n)
+
+let summed = List.fold_left step 0 _
+
+// the comparisons alone make it hot
+sorted : Int -> Int
+let sorted n =
+  summed (List.sort_by (fun a b -> compare (step a n) (step b n)) (List.range 0 n))
 ";
 
-const FUNCTIONS: [&str; 7] = [
-    "told", "chosen", "caught", "yielded", "walked", "stored", "late",
+const FUNCTIONS: [&str; 9] = [
+    "told", "seldom", "chosen", "caught", "yielded", "walked", "stored", "late", "sorted",
 ];
 
-/// The native backend for a host that waits for the code, which then only gets what
-/// is hot, always at the same calls.
+/// The native backend for a host that waits for the code. The program is then always
+/// compiled at the same call.
 #[derive(Debug)]
 struct Waiting(Arc<dyn RegionBackend>);
 
@@ -125,22 +140,21 @@ fn program() -> Program {
     lower_source(SRC, &entries)
 }
 
-fn growing(program: &Program, function: &str) -> Prepared {
+fn compiled_when_hot(program: &Program, function: &str) -> Prepared {
     let bytecode = engine::prepare(program, &Name::new(MODULE, function)).expect("prepare");
     let backend = active_region_backend().expect("a backend");
     native::compile_prepared_with_backend(bytecode, Arc::new(Waiting(backend))).expect("compile")
 }
 
 #[test]
-fn what_gets_hot_is_compiled_while_the_program_runs() {
+fn a_program_that_gets_hot_is_compiled_while_it_runs() {
     if !native::is_native_regions_enabled() {
         return;
     }
     let program = program();
     for function in FUNCTIONS {
-        let prepared = growing(&program, function);
+        let prepared = compiled_when_hot(&program, function);
         assert_eq!(prepared.regions.compiled_count(), 0, "{function}");
-        // the second run starts with the units of the first
         for (run, n) in [5000, 5000, 7].into_iter().enumerate() {
             let args = || vec![Value::Int(n)];
             let entry = Name::new(MODULE, function);
@@ -148,6 +162,7 @@ fn what_gets_hot_is_compiled_while_the_program_runs() {
             let (value, stdout, counters) =
                 run_native_prepared_rendered(&prepared, args(), FUEL, RegionBailoutHook::None);
             assert_eq!((value, stdout), expected, "{function} {n}: {counters:?}");
+            assert!(prepared.regions.compiled_count() > 0, "{function}");
             // a function that is called once can only be entered the next time
             assert!(
                 run == 0 || counters.region_completed > 0,
@@ -158,7 +173,7 @@ fn what_gets_hot_is_compiled_while_the_program_runs() {
 }
 
 #[test]
-fn a_unit_can_be_left_anywhere() {
+fn a_hot_program_can_be_left_anywhere() {
     if !native::is_native_regions_enabled() {
         return;
     }
@@ -167,7 +182,7 @@ fn a_unit_can_be_left_anywhere() {
         let entry = Name::new(MODULE, function);
         let args = || vec![Value::Int(900)];
         let expected = run_reference_rendered(&program, &entry, args(), FUEL);
-        let prepared = growing(&program, function);
+        let prepared = compiled_when_hot(&program, function);
         for fuel in [1, 2, 3, 7, 20, 111, 1000] {
             let (value, stdout, counters) = run_native_prepared_rendered(
                 &prepared,
@@ -178,4 +193,22 @@ fn a_unit_can_be_left_anywhere() {
             assert_eq!((value, stdout), expected, "{function} {fuel}: {counters:?}");
         }
     }
+}
+
+#[test]
+fn a_function_is_native_up_to_what_native_code_does_not_cover() {
+    if !native::is_native_regions_enabled() {
+        return;
+    }
+    let program = program();
+    let entry = Name::new(MODULE, "seldom");
+    let prepared = native::prepare(&program, &entry).expect("prepare");
+    let (_, _, counters) = run_native_prepared_rendered(
+        &prepared,
+        vec![Value::Int(5000)],
+        FUEL,
+        RegionBailoutHook::None,
+    );
+    // of 5000 turns
+    assert!(counters.instructions_dispatched < 200, "{counters:?}");
 }

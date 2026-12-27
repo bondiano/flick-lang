@@ -1,5 +1,5 @@
-//! A program runs on the Engine until a function is hot, goes on there while the
-//! function compiles and enters it once it is ready.
+//! A program runs in the interpreter until it is hot, goes on there while it
+//! compiles and enters its native code once that is ready.
 
 use std::collections::BTreeMap;
 use std::sync::mpsc::{self, Receiver};
@@ -14,7 +14,7 @@ use flick_core::numeric::{Arith, Num};
 use flick_vm_core::{Heap, ProgramOutcome, Value};
 use flick_vm_stdlib::HostMode;
 
-use super::{CompiledRegionModule, HOT};
+use super::{CompiledRegionModule, calls_until_hot};
 use crate::native::backend::{
     LoopInstance, RegionBackend, RegionImage, RegionModule, active_region_backend,
 };
@@ -106,13 +106,14 @@ fn region_calls(bytecode: &Prepared, regions: &CompiledRegionModule) -> u64 {
 }
 
 /// The region calls of a run before and after the backend gets `released`, once
-/// earlier runs made `main` hot.
+/// earlier runs made it hot.
 fn calls_around_release(released: Option<Arc<dyn RegionBackend>>) -> (u64, u64) {
     let bytecode = Arc::new(sum());
     let (release, gate) = mpsc::channel();
     let backend = Arc::new(GatedBackend(Mutex::new(gate)));
-    let regions = CompiledRegionModule::growing(&bytecode, backend);
-    for _ in 0..HOT {
+    let regions = CompiledRegionModule::with_source(&bytecode, backend);
+    // `main` is called once in each run
+    for _ in 1..calls_until_hot(&bytecode) {
         assert_eq!(region_calls(&bytecode, &regions), 0);
     }
     assert!(!regions.is_compiling(), "one call too few");
@@ -127,11 +128,11 @@ fn calls_around_release(released: Option<Arc<dyn RegionBackend>>) -> (u64, u64) 
 }
 
 #[test]
-fn a_program_runs_before_its_hot_functions_compile_and_enters_them_after() {
+fn a_program_runs_before_it_is_compiled_and_enters_the_code_after() {
     assert_eq!(calls_around_release(active_region_backend()), (0, 1));
 }
 
 #[test]
-fn a_unit_that_fails_to_compile_leaves_the_program_interpreted() {
+fn a_program_that_fails_to_compile_stays_interpreted() {
     assert_eq!(calls_around_release(None), (0, 0));
 }

@@ -379,8 +379,8 @@ pub(super) fn emit_field_slot(em: &mut FnEmitter<'_, '_>, field: FieldId) {
 /// fields, and a module belongs to one image. Clobbers `s_i32_2` and `s_i32_3`.
 pub(super) fn emit_cached(em: &mut FnEmitter<'_, '_>, lookup: impl FnOnce(&mut FnEmitter<'_, '_>)) {
     let heap = &mut em.ctx.heap;
-    let cache = heap.numbering.cache(em.code, heap.caches);
-    heap.caches += 1;
+    let cache = heap.next_cache;
+    heap.next_cache += 1;
     push_ops(
         em,
         &[

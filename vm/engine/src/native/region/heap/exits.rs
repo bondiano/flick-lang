@@ -44,23 +44,6 @@ pub(crate) struct Place {
     slots: Vec<(usize, bool)>,
 }
 
-impl Place {
-    /// The function that starts here, if one does.
-    pub(super) fn start_of(&self) -> Option<usize> {
-        (self.pc == 0).then_some(self.code)
-    }
-
-    /// The start of the function `code`, of which nothing is known.
-    const fn start(code: usize) -> Self {
-        Self {
-            code,
-            pc: 0,
-            waits: Waits::Nothing,
-            slots: Vec::new(),
-        }
-    }
-}
-
 /// What a function that is left waits for.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Waits {
@@ -84,11 +67,13 @@ enum Waits {
 pub(super) fn closure_places(bytecode: &EnginePrepared) -> Vec<Place> {
     (bytecode.functions.iter().enumerate())
         .map(|(code, function)| Place {
+            code,
+            pc: 0,
+            waits: Waits::Nothing,
             slots: match *function.params.as_slice() {
                 [closure, argument] => vec![(closure, false), (argument, false)],
                 _ => Vec::new(),
             },
-            ..Place::start(code)
         })
         .collect()
 }
@@ -165,13 +150,9 @@ impl FnEmitter<'_, '_> {
             return Some(self.f.exit_label(exit));
         }
         let place = self.place(pc, next, waits)?;
-        let heap = &mut self.ctx.heap;
-        let at = self.ctx.bytecode.functions.len() + heap.numbering.exit(self.code, key);
-        for code in heap.places.len()..=at {
-            heap.places.push(Place::start(code));
-        }
-        heap.places[at] = place;
-        self.exits.places.push(at);
+        let places = &mut self.ctx.heap.places;
+        self.exits.places.push(places.len());
+        places.push(place);
         let exit = self.f.add_exit();
         self.exits.numbers.insert(key, exit);
         Some(self.f.exit_label(exit))

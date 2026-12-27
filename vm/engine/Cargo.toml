@@ -39,4 +39,4 @@ flick-vm-heap = { path = "../heap", optional = true }
 flick-wasmtime-host = { path = "../../flick-wasmtime-host", optional = true }
 wasm-encoder = { version = "=0.262.0", default-features = false, features = ["wasmparser"], optional = true }
 wasmparser = { version = "=0.262.0", default-features = false, features = ["validate", "std"], optional = true }
-wasmtime = { version = "=48.0.8", default-features = false, features = ["cranelift", "incremental-cache", "runtime", "std"], optional = true }
+wasmtime = { version = "=48.0.8", default-features = false, features = ["cranelift", "runtime", "std"], optional = true }

@@ -213,10 +213,10 @@ pub fn assert_valid_standalone_wasm(prepared: &native::Prepared) {
         "expected non-empty standalone region wasm"
     );
     Validator::new()
-        .validate_all(&bytes)
+        .validate_all(bytes)
         .expect("standalone region wasm must validate cleanly");
     let mut mem_count = 0;
-    for payload in Parser::new(0).parse_all(&bytes) {
+    for payload in Parser::new(0).parse_all(bytes) {
         match payload.expect("parse wasm payload") {
             Payload::ImportSection(reader) => {
                 for import in reader.into_imports() {

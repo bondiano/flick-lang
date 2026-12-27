@@ -1,8 +1,8 @@
 //! Functions that end where the interpreter has to go on.
 //!
 //! That is where something comes that native code does not cover. A function that
-//! is not compiled at all ends at its start, so calling it is a call like any
-//! other, and it leaves the native code.
+//! comes to it on every path is not worth entering, so it ends at its start. Calling
+//! it is a call like any other, and it leaves the native code.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -10,7 +10,7 @@ use std::sync::Arc;
 use super::cells::without_value;
 use super::direct::Origins;
 use super::exits::MOST_HELD;
-use super::linear::{held_before, is_linear};
+use super::linear::{held_before, is_linear, reached};
 use crate::opcode::{CompiledFunction, FunctionDebug, Instr, Prepared as EnginePrepared};
 use crate::opt_pc::compact_reachable;
 
@@ -21,8 +21,6 @@ pub(in super::super) struct Cut {
     pub(in super::super) at_start: BTreeSet<usize>,
     /// Those that end later on some path.
     pub(in super::super) inside: BTreeSet<usize>,
-    /// All of them, and those that call them.
-    pub(in super::super) with_callers: BTreeSet<usize>,
 }
 
 impl Cut {
@@ -67,19 +65,17 @@ impl Cut {
     }
 }
 
-/// Ends the functions of `bytecode` where `covers` says no, and those that are
-/// not `wanted` at their start.
+/// Ends the functions of `bytecode` where `covers` says no.
 pub(super) fn cut(
     bytecode: &mut Arc<EnginePrepared>,
     origins: &mut Origins,
-    wanted: impl Fn(usize) -> bool,
     covers: impl Fn(&EnginePrepared, &Instr) -> bool,
 ) -> Cut {
     let mut cut = Cut::default();
     for code in 0..bytecode.functions.len() {
         let function = &bytecode.functions[code];
         // native code is made while the program runs, which takes memory
-        if !wanted(code) || function.reserve.is_some() {
+        if function.reserve.is_some() {
             cut.end(bytecode, origins, code, None);
             continue;
         }
@@ -89,12 +85,18 @@ pub(super) fn cut(
         }
     }
     loop {
-        cut.with_callers = with_callers(bytecode, &cut);
+        let left = with_callers(bytecode, &cut);
         let mut has_changed = false;
         for code in 0..bytecode.functions.len() {
-            let runs_one = places_that_run(&bytecode.functions[code], &cut.with_callers);
+            let runs_one = places_that_run(&bytecode.functions[code], &left);
             if !runs_one.is_empty() {
                 cut.end(bytecode, origins, code, Some(&runs_one));
+                has_changed = true;
+            }
+        }
+        for code in 0..bytecode.functions.len() {
+            if !cut.at_start.contains(&code) && !can_end(bytecode, code, &cut) {
+                cut.end(bytecode, origins, code, None);
                 has_changed = true;
             }
         }
@@ -102,6 +104,44 @@ pub(super) fn cut(
             return cut;
         }
     }
+}
+
+/// Whether some path through the function `code` comes to its end without what is
+/// left out.
+fn can_end(bytecode: &EnginePrepared, code: usize, cut: &Cut) -> bool {
+    let mut changed = bytecode.functions[code].clone();
+    let closures = closures_of(&changed, &cut.at_start);
+    // the code of a global runs once, mostly before that of the ones it needs
+    let is_global = bytecode.globals.contains(&code);
+    for instr in &mut changed.instructions {
+        let is_left = match instr {
+            Instr::Call { code, .. }
+            | Instr::TailCall { code, .. }
+            | Instr::Loop { code, .. }
+            | Instr::GenerateStrict { code, .. } => cut.at_start.contains(code),
+            Instr::Apply { function, .. } | Instr::TailApply { function, .. } => {
+                closures.contains(function)
+            }
+            Instr::Global { global, .. } => {
+                is_global && cut.at_start.contains(&bytecode.globals[*global])
+            }
+            _ => false,
+        };
+        if is_left {
+            *instr = Instr::MatchFail;
+        }
+    }
+    reached(&changed).into_iter().any(|pc| {
+        matches!(
+            changed.instructions[pc],
+            Instr::Return { .. }
+                | Instr::ReturnUnit
+                | Instr::TailCall { .. }
+                | Instr::TailApply { .. }
+                | Instr::LoopExit { .. }
+                | Instr::Raise { .. }
+        )
+    })
 }
 
 fn places(function: &CompiledFunction, is_one: impl Fn(&Instr) -> bool) -> Vec<usize> {

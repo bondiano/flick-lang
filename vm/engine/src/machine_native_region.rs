@@ -2,8 +2,8 @@
 
 #![cfg(feature = "wasm-region-emit")]
 
+use std::mem;
 use std::sync::atomic::Ordering;
-use std::{iter, mem};
 
 use flick_vm_core::Error;
 use flick_vm_core::sandbox::WallDeadline;
@@ -11,7 +11,6 @@ use flick_vm_kernel::scheduler::SchedulerHost;
 use flick_vm_kernel::value::KernelValue;
 
 use super::machine::{ColdEnd, End, Frame, Machine, RegVal, SliceBudget};
-use super::machine_native::NativeRuntime;
 use super::machine_state::LoopState;
 use crate::native::region::heap::exits::LeftFrame;
 use crate::native::region::heap::run::{Call, HeapRun};
@@ -50,53 +49,26 @@ pub(super) enum RegionResult {
     Left(Vec<LeftFrame>),
 }
 
-impl NativeRuntime<'_> {
-    #[inline]
-    fn take_newest(&mut self) {
-        let version = self.regions.version();
-        if version != self.version {
-            self.version = version;
-            self.unit = self.regions.newest();
-            // what left the old one can be native in this one
-            self.region_backoff.start_again();
-        }
-    }
-}
-
 impl Machine<'_, '_> {
     #[inline]
-    pub(super) fn has_native_region(&mut self, code: usize) -> bool {
-        let Some(native) = self.native.as_mut() else {
+    pub(super) fn has_native_region(&self, code: usize) -> bool {
+        let Some(native) = self.native.as_ref() else {
             return false;
         };
-        native.take_newest();
-        let is_native = (native.unit.as_ref()).is_some_and(|unit| unit.has_entry(code))
+        let is_native = native.regions.has_entry(code)
             && (native.hook == BailoutHook::None || native.region_hook != RegionBailoutHook::None)
             && !native.region_backoff.is_disabled(code, native.region_hook);
         if !is_native {
-            self.count_call(code);
+            native.regions.count_call();
         }
         is_native
     }
 
-    /// Has `code` compiled if native code does not have it yet.
-    fn compile_missing(&self, code: usize) {
-        if let Some(native) = &self.native
-            && native.regions.miss(code)
-        {
-            native.regions.compile_next(code, &mut iter::empty());
-        }
-    }
-
-    /// Counts a call of `code` that the interpreter runs. The last frame is that of
-    /// the caller.
+    /// Counts a call that the interpreter runs.
     #[inline]
-    pub(super) fn count_call(&self, code: usize) {
-        if let Some(native) = &self.native
-            && native.regions.count_call(code)
-        {
-            let mut callers = self.frames.iter().rev().map(|frame| frame.code);
-            native.regions.compile_next(code, &mut callers);
+    pub(super) fn count_call(&self) {
+        if let Some(native) = &self.native {
+            native.regions.count_call();
         }
     }
 
@@ -152,7 +124,7 @@ impl Machine<'_, '_> {
         }
         let (entry, hook) = {
             let t2 = self.native.as_ref()?;
-            let (entry, meta) = t2.unit.as_ref()?.entry_for(code)?;
+            let (entry, meta) = t2.regions.compiled()?.entry_for(code)?;
             if (t2.hook != BailoutHook::None && t2.region_hook == RegionBailoutHook::None)
                 || t2.region_backoff.is_disabled(code, t2.region_hook)
                 || meta
@@ -208,7 +180,7 @@ impl Machine<'_, '_> {
         let mut items = Vec::new();
         let native = self.native.as_mut()?;
         native.counters.region_calls += 1;
-        let regions = native.unit.as_ref()?.regions();
+        let regions = native.regions.compiled()?.regions();
 
         // a region counts no fuel from `i64::MAX`, and the backoff needs the count
         let fuel = i64::try_from(region_fuel).map_or(i64::MAX - 1, |fuel| fuel.min(i64::MAX - 1));
@@ -217,7 +189,6 @@ impl Machine<'_, '_> {
             globals: &mut self.globals,
             refs: &mut self.cells,
             items: &mut items,
-            ended_at: None,
             args,
             fuel,
             stack_budget,
@@ -227,11 +198,7 @@ impl Machine<'_, '_> {
                 _ => 0,
             },
         };
-        let run = regions.run(entry, self.heap, &mut call);
-        if let Some(code) = call.ended_at {
-            self.compile_missing(code);
-        }
-        let (result, left) = match run {
+        let (result, left) = match regions.run(entry, self.heap, &mut call) {
             HeapRun::Completed(result, left) => (RegionResult::Returned(result), left),
             HeapRun::Raised(error, left) => (RegionResult::Raised(error), left),
             HeapRun::Left(frames, left) => (RegionResult::Left(frames), left),
@@ -321,13 +288,13 @@ impl Machine<'_, '_> {
         &mut self,
         state: &LoopState,
     ) -> Result<Option<RegionResult>, Error> {
-        let Some(native) = self.native.as_mut() else {
+        let Some(native) = self.native.as_ref() else {
             return Ok(None);
         };
-        native.take_newest();
-        let entry = (native.unit.as_ref()).and_then(|unit| unit.loop_entry(state.code, state.id));
+        let entry = (native.regions.compiled())
+            .and_then(|compiled| compiled.loop_entry(state.code, state.id));
         let Some((code, yields)) = entry else {
-            self.count_call(state.code);
+            native.regions.count_call();
             return Ok(None);
         };
         let can_enter = self.pending_handler.is_none()

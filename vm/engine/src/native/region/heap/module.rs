@@ -20,13 +20,12 @@ use super::super::facts::RegionFacts;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use super::super::hot::HotCall;
 use super::super::layout::{
-    BAILOUT_LEAVE, GL_BAILOUT_CODE, GL_FUEL, GL_HEAP_BASE, GL_NOTES, GL_UNWIND_LOOP, TAG_MASK,
-    TAG_SHIFT, TAG_STATIC_CLOSURE, mem0, val_uninit,
+    BAILOUT_LEAVE, GL_BAILOUT_CODE, GL_CACHE_BASE, GL_FUEL, GL_HEAP_BASE, GL_NOTES, GL_UNWIND_LOOP,
+    TAG_MASK, TAG_SHIFT, TAG_STATIC_CLOSURE, mem0, val_uninit,
 };
 use super::super::select::RegionPlan;
 use super::exits::{self, Place};
 use super::host::RegionHost;
-use super::numbering::Numbering;
 use super::select::HeapPlan;
 use super::{
     FN_ADD, FN_ALLOC, FN_APPEND, FN_EMPTY, FN_EQUAL, FN_JOIN, FN_LOG_CELL, FN_NO_CODE, FN_RELEASE,
@@ -66,10 +65,7 @@ const HEAP_PAGES: u64 = 1 << 16;
     not(all(feature = "native-regions", not(target_arch = "wasm32"))),
     expect(clippy::unnecessary_wraps, reason = "`check` needs the native engine")
 )]
-pub(crate) fn encode(
-    heap_plan: &HeapPlan,
-    numbering: &mut Numbering,
-) -> Result<(RegionImage, Vec<Place>), String> {
+pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), String> {
     let bytecode = &*heap_plan.bytecode;
     let plan = &heap_plan.regions;
     let facts = &RegionFacts::analyze(&heap_plan.program, bytecode, plan, &heap_plan.cut);
@@ -113,17 +109,16 @@ pub(crate) fn encode(
     functions.function(TY_RESET);
 
     let (table, elements) = closure_table(heap_plan, &func_index_by_code);
-    let mut global_slot_by_idx = BTreeMap::new();
-    for &global in &plan.referenced_globals {
-        global_slot_by_idx.insert(global, numbering.global(global));
-    }
+    let global_slot_by_idx: BTreeMap<usize, u32> = (plan.referenced_globals.iter().enumerate())
+        .map(|(at, &global)| (global, index(GL_CACHE_BASE, at)))
+        .collect();
+    let first_cache = index(GL_CACHE_BASE, plan.referenced_globals.len());
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-    let hot = if plan.hot.is_empty() {
-        Vec::new()
-    } else {
+    let (hot, first_cache) = {
         // their types and functions follow those of the region
         let bases = (index(TYPES, type_by_arity.len() - 1), reset + 1);
-        hot_calls(plan, bases, numbering.budget())
+        let hot = hot_calls(plan, bases, first_cache);
+        (hot, first_cache + u32::from(!plan.hot.is_empty()))
     };
 
     let mut code = CodeSection::new();
@@ -142,8 +137,7 @@ pub(crate) fn encode(
         #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
         hot,
         heap: HeapContext {
-            numbering,
-            caches: 0,
+            next_cache: first_cache,
             counting: &heap_plan.counting,
             getters: &heap_plan.getters,
             leaving: &heap_plan.leaving,
@@ -154,11 +148,11 @@ pub(crate) fn encode(
             stores: 0,
             origins: &heap_plan.origins,
             places: exits::closure_places(bytecode),
+            host: RegionHost::new(bytecode),
         },
     };
     let mut hints = BranchHints::new();
     for (at, &function) in plan.functions.iter().enumerate() {
-        ctx.heap.caches = 0;
         let body = emit_function_body(&mut ctx, function);
         hints.function_hints(index(first, at), body.hints());
         code.raw(&body.finish());
@@ -168,7 +162,7 @@ pub(crate) fn encode(
         let target = func_index_by_code[&entry.code];
         code.raw(&build_entry_wrapper(target, entry.param_count, entry.yields).finish());
     }
-    code.raw(&build_reset_state(global_slot_by_idx.values().copied()).finish());
+    code.raw(&build_reset_state(plan.referenced_globals.len()).finish());
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
     for call in &ctx.hot {
         (call.function).splice(
@@ -193,7 +187,7 @@ pub(crate) fn encode(
         module.section(&memories);
     }
     module
-        .section(&globals(&heap.numbering.are_caches()))
+        .section(&globals(plan.referenced_globals.len(), heap.next_cache))
         .section(&exports)
         .section(&elements)
         .section(&hints)
@@ -207,7 +201,7 @@ pub(crate) fn encode(
             .map(|entry| (entry.code, entry.param_count))
             .collect(),
         globals: plan.referenced_globals.clone(),
-        host: RegionHost::new(bytecode, heap.numbering),
+        host: heap.host,
     };
     Ok((image, heap.places))
 }
@@ -395,7 +389,7 @@ fn exports(
 
 /// The globals every region has, in the order of `layout`, then the globals of
 /// the program and the caches.
-fn globals(are_caches: &[bool]) -> GlobalSection {
+fn globals(program_globals: usize, end: u32) -> GlobalSection {
     let mut section = GlobalSection::new();
     let mut add = |val_type: ValType, value: &ConstExpr| {
         let ty = GlobalType {
@@ -416,14 +410,16 @@ fn globals(are_caches: &[bool]) -> GlobalSection {
     add(ValType::I32, &ConstExpr::i32_const(i32::MAX)); // GL_STACK_BUDGET
     add(ValType::I32, &ConstExpr::i32_const(0)); // GL_HEAP_BASE
     add(ValType::I64, &ConstExpr::i64_const(0)); // GL_ITEMS
-    for &is_cache in are_caches {
-        // no shape and no code has the key -1
-        let empty = if is_cache {
-            -1
-        } else {
-            val_uninit().cast_signed()
-        };
-        add(ValType::I64, &ConstExpr::i64_const(empty));
+    for _ in 0..program_globals {
+        add(
+            ValType::I64,
+            &ConstExpr::i64_const(val_uninit().cast_signed()),
+        );
+    }
+    let first_cache = GL_CACHE_BASE as usize + program_globals;
+    for _ in first_cache..end as usize {
+        // no shape and no code has this key
+        add(ValType::I64, &ConstExpr::i64_const(-1));
     }
     section
 }

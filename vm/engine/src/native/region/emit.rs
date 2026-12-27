@@ -14,7 +14,7 @@ use super::heap::{HeapContext, IMP_KEEP};
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use super::hot::HotCall;
 use super::layout::{
-    BAILOUT_GUARD, GL_BAILOUT_CODE, GL_EXECUTION, GL_FUEL, GL_HOOK_FLAGS, GL_ITEMS,
+    BAILOUT_GUARD, GL_BAILOUT_CODE, GL_CACHE_BASE, GL_EXECUTION, GL_FUEL, GL_HOOK_FLAGS, GL_ITEMS,
     GL_STACK_BUDGET, GL_STATE, GL_UNWIND_LOOP, HOOK_FORCE_GUARD, HOOK_FORCE_TRAP, val_uninit,
 };
 use crate::opcode::Prepared as EnginePrepared;
@@ -32,7 +32,7 @@ pub(crate) struct EmitContext<'a> {
 
 /// The parameters are the values of the first globals: the execution, the state,
 /// the fuel, the hook flags and the stack budget.
-pub(super) fn build_reset_state(globals: impl Iterator<Item = u32>) -> Body {
+pub(super) fn build_reset_state(user_global_count: usize) -> Body {
     let mut f = Body::new(5, []);
     f.instruction(&Instruction::LocalGet(0));
     f.instruction(&Instruction::GlobalSet(GL_EXECUTION));
@@ -48,9 +48,9 @@ pub(super) fn build_reset_state(globals: impl Iterator<Item = u32>) -> Body {
     f.instruction(&Instruction::GlobalSet(GL_HOOK_FLAGS));
     f.instruction(&Instruction::LocalGet(4));
     f.instruction(&Instruction::GlobalSet(GL_STACK_BUDGET));
-    for global in globals {
+    for i in 0..u32::try_from(user_global_count).expect("global count fits u32") {
         f.instruction(&Instruction::I64Const(val_uninit() as i64));
-        f.instruction(&Instruction::GlobalSet(global));
+        f.instruction(&Instruction::GlobalSet(GL_CACHE_BASE + i));
     }
     f.instruction(&Instruction::End);
     f

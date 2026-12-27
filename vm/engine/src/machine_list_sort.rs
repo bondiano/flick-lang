@@ -39,6 +39,8 @@ impl Machine<'_, '_> {
         mut state: Box<FlatListSortState>,
         dst: usize,
     ) -> Result<(), Error> {
+        #[cfg(feature = "wasm-region-emit")]
+        self.count_call();
         let returned = self.pending.take().expect("list sort callback return");
         if let Some((direct_code, has_captures)) = state.binary_direct() {
             match state.resume_direct_in_place(
@@ -238,6 +240,8 @@ impl Machine<'_, '_> {
         let dst = *dst;
         let step_res =
             state.resume_direct_in_place(self.heap, returned, &mut FuelCounter(&mut cur_fuel));
+        #[cfg(feature = "wasm-region-emit")]
+        self.count_call();
         let fuel_used = fuel_before - cur_fuel;
         if fuel_used > 0 {
             let ok = self.consume_fast_fuel(sync, fuel_used);

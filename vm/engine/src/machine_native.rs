@@ -3,15 +3,13 @@
 #[cfg(not(feature = "wasm-region-emit"))]
 use std::marker::PhantomData;
 #[cfg(feature = "wasm-region-emit")]
-use std::sync::{Arc, atomic::Ordering};
+use std::sync::atomic::Ordering;
 
 #[cfg(feature = "wasm-region-emit")]
 use super::machine_region_backoff::{RegionBackoffTable, counts_for_backoff};
 
 use crate::native::compiled::CompiledLoopTable;
 use crate::native::region::CompiledRegionModule;
-#[cfg(feature = "wasm-region-emit")]
-use crate::native::region::units::Unit;
 use crate::native::{BailoutHook, ExecutionCounters, RegionBailoutHook};
 #[cfg(feature = "wasm-region-emit")]
 use crate::native::{
@@ -44,11 +42,6 @@ pub(super) struct NativeRuntime<'p> {
     pub(super) loops: &'p CompiledLoopTable,
     #[cfg(feature = "wasm-region-emit")]
     pub(super) regions: &'p CompiledRegionModule,
-    /// The newest unit of `regions` when its version was that.
-    #[cfg(feature = "wasm-region-emit")]
-    pub(super) unit: Option<Arc<Unit>>,
-    #[cfg(feature = "wasm-region-emit")]
-    pub(super) version: u32,
     #[cfg(feature = "wasm-region-emit")]
     pub(super) hook: BailoutHook,
     #[cfg(feature = "wasm-region-emit")]
@@ -72,16 +65,12 @@ impl<'p> NativeRuntime<'p> {
             if !counts_for_backoff(region_hook) {
                 regions.compile_now();
             }
-            // it can be older than the unit, never newer
-            let version = regions.version();
             Self {
                 loops,
                 regions,
-                unit: regions.newest(),
-                version,
                 hook,
                 region_hook,
-                region_backoff: RegionBackoffTable::new(regions.is_growing()),
+                region_backoff: RegionBackoffTable::default(),
                 counters: ExecutionCounters::default(),
             }
         }

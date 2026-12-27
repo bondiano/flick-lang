@@ -136,14 +136,14 @@ impl Prepared {
     /// Returns the serialized core WebAssembly module bytes for all pure regions
     /// (empty when no pure regions were compiled or `wasm-region-emit` is disabled).
     #[must_use]
-    pub fn region_wasm_bytes(&self) -> Arc<Vec<u8>> {
+    pub fn region_wasm_bytes(&self) -> &[u8] {
         #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
         {
             self.regions.wasm_bytes()
         }
         #[cfg(not(all(feature = "native-regions", not(target_arch = "wasm32"))))]
         {
-            Arc::default()
+            &[]
         }
     }
 

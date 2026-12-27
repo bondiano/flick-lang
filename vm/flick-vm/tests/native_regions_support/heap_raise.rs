@@ -5,7 +5,7 @@ use flick_vm::engine::native::{self, RegionBailoutHook};
 use flick_vm::reference::{self, Heap, HostMode, ProgramOutcome, Value};
 use flick_vm::session::render_value;
 
-use super::heap_objects::{is_in_place, run_program};
+use super::heap_objects::{is_in_place, is_in_place_and_leaves, run_program};
 use super::native_regions_support::lower_source;
 
 const MODULE: &str = "Regions.Raise";
@@ -227,7 +227,12 @@ fn errors_are_raised_and_caught_in_place() {
     for function in functions {
         for n in [3, 8, 15] {
             let counters = run_program(&program, MODULE, &mut Heap::new(), function, n);
-            assert!(is_in_place(&counters), "{function} {n}: {counters:?}");
+            // to print the name of the checked row
+            let leaves = u64::from(function == "thrown");
+            assert!(
+                is_in_place_and_leaves(&counters, leaves),
+                "{function} {n}: {counters:?}"
+            );
         }
     }
 }
