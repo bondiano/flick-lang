@@ -105,13 +105,13 @@ impl SuspendedSessionEngine {
             let mut machine = Machine::new(
                 &mut flat_heap,
                 &image,
+                execution,
                 Vec::new(),
                 spec.fuel,
                 spec.host_mode,
                 spec.program_args.to_vec(),
                 false,
             );
-            machine.set_execution(execution);
             machine.main_stage = if spec.main_protocol {
                 MainStage::Function
             } else {
@@ -230,13 +230,13 @@ impl SuspendedSessionEngine {
             let mut machine = Machine::new(
                 &mut self.flat_heap,
                 &image,
+                self.execution,
                 Vec::new(),
                 self.state.fuel,
                 self.state.host_mode,
                 Vec::new(),
                 false,
             );
-            machine.set_execution(self.execution);
             self.state.restore(&mut machine);
             machine.sandbox = mem::take(&mut self.sandbox);
             machine.update_sandbox_attention();
@@ -397,13 +397,13 @@ impl SuspendedSessionEngine {
             let mut machine = Machine::new(
                 &mut self.flat_heap,
                 &image,
+                self.execution,
                 Vec::new(),
                 self.state.fuel,
                 self.state.host_mode,
                 Vec::new(),
                 false,
             );
-            machine.set_execution(self.execution);
             self.state.restore(&mut machine);
             machine.sandbox = mem::take(&mut self.sandbox);
             machine.update_sandbox_attention();

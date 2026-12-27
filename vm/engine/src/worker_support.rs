@@ -114,6 +114,7 @@ impl WorkerSession {
             let mut machine = Machine::new(
                 &mut flat,
                 image,
+                execution,
                 flat_args,
                 u64::MAX,
                 HostMode::LiveOs,
@@ -123,7 +124,6 @@ impl WorkerSession {
             // Only request-local operations are certified. Never give the
             // callback the owner's host permissions, even for a dev runtime.
             machine.sandbox.capabilities = CapabilitySet::pure();
-            machine.set_execution(execution);
             machine.globals = flat_globals;
             machine.attn.set_top(flat_respond);
             let result = drive_worker(&mut machine, batch_steps, max_unwind_batches, between);

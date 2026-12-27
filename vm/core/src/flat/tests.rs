@@ -233,9 +233,7 @@ fn queue_marshal_roundtrip_preserves_flat_identity() {
     let mut cold = Heap::new();
     let mut out_st = MarshalOutState::default();
     let cold_q = export_value(&flat, &mut cold, q, &mut out_st).expect("export");
-    let mut in_st = MarshalInState {
-        seen: mem::take(&mut out_st.reverse_seen),
-    };
+    let mut in_st = MarshalInState::new(mem::take(&mut out_st.reverse_seen));
     let back = import_value(&cold, &mut flat, &cold_q, &mut in_st).expect("import");
     assert_eq!(back.raw(), q.raw());
     flat.drop_values(vec![q, back]).expect("drop flat");

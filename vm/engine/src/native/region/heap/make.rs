@@ -409,6 +409,12 @@ fn emit_closure(em: &mut FnEmitter<'_, '_>, dst: usize, code: usize, captures: &
         emit_constant(em, dst, FlatVal::static_closure(code, UNKNOWN_TABLE_IDX));
         return;
     }
+    // a closure in one block has 16 bits for the execution
+    push_ops(
+        em,
+        &[I::GlobalGet(GL_EXECUTION), I::I32Const(0xffff), I::I32GtU],
+    );
+    bail_if(em);
     let values: Vec<_> = captures.iter().map(|&at| em.slot(at)).collect();
     let code = em.ctx.bytecode.ir_codes[code];
     emit_object(em, OBJ_CLOSURE, code, &values);
