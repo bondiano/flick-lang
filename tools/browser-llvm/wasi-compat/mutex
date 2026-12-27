@@ -1,0 +1,72 @@
+// Single-threaded WASI Preview 1 <mutex> compatibility shim (#2536).
+#pragma GCC system_header
+#ifndef FLICK_WASI_COMPAT_MUTEX
+#define FLICK_WASI_COMPAT_MUTEX
+
+#include_next <mutex>
+
+#if defined(_LIBCPP_HAS_THREADS) && !_LIBCPP_HAS_THREADS
+
+#include <tuple>
+#include <utility>
+
+_LIBCPP_BEGIN_NAMESPACE_STD
+
+class mutex {
+public:
+  constexpr mutex() noexcept = default;
+  ~mutex() = default;
+  mutex(const mutex &) = delete;
+  mutex &operator=(const mutex &) = delete;
+  void lock() noexcept {}
+  bool try_lock() noexcept { return true; }
+  void unlock() noexcept {}
+};
+
+class recursive_mutex {
+public:
+  constexpr recursive_mutex() noexcept = default;
+  ~recursive_mutex() = default;
+  recursive_mutex(const recursive_mutex &) = delete;
+  recursive_mutex &operator=(const recursive_mutex &) = delete;
+  void lock() noexcept {}
+  bool try_lock() noexcept { return true; }
+  void unlock() noexcept {}
+};
+
+template <typename... MutexTypes>
+class scoped_lock {
+public:
+  explicit scoped_lock(MutexTypes &...) noexcept {}
+  explicit scoped_lock(adopt_lock_t, MutexTypes &...) noexcept {}
+  ~scoped_lock() = default;
+  scoped_lock(const scoped_lock &) = delete;
+  scoped_lock &operator=(const scoped_lock &) = delete;
+};
+
+template <typename Mutex>
+class scoped_lock<Mutex> {
+public:
+  using mutex_type = Mutex;
+  explicit scoped_lock(Mutex &m) noexcept : m_(m) { m_.lock(); }
+  scoped_lock(adopt_lock_t, Mutex &m) noexcept : m_(m) {}
+  ~scoped_lock() { m_.unlock(); }
+  scoped_lock(const scoped_lock &) = delete;
+  scoped_lock &operator=(const scoped_lock &) = delete;
+
+private:
+  Mutex &m_;
+};
+
+template <typename... MutexTypes>
+void lock(MutexTypes &...) noexcept {}
+
+template <typename... MutexTypes>
+int try_lock(MutexTypes &...) noexcept {
+  return -1;
+}
+
+_LIBCPP_END_NAMESPACE_STD
+
+#endif
+#endif

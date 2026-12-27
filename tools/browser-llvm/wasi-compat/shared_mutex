@@ -1,0 +1,91 @@
+// Single-threaded WASI Preview 1 <shared_mutex> compatibility shim (#2536).
+#pragma GCC system_header
+#ifndef FLICK_WASI_COMPAT_SHARED_MUTEX
+#define FLICK_WASI_COMPAT_SHARED_MUTEX
+
+#include_next <shared_mutex>
+
+#if defined(_LIBCPP_HAS_THREADS) && !_LIBCPP_HAS_THREADS
+
+#include <mutex>
+
+_LIBCPP_BEGIN_NAMESPACE_STD
+
+class shared_mutex {
+public:
+  constexpr shared_mutex() noexcept = default;
+  ~shared_mutex() = default;
+  shared_mutex(const shared_mutex &) = delete;
+  shared_mutex &operator=(const shared_mutex &) = delete;
+
+  void lock() noexcept {}
+  bool try_lock() noexcept { return true; }
+  void unlock() noexcept {}
+  void lock_shared() noexcept {}
+  bool try_lock_shared() noexcept { return true; }
+  void unlock_shared() noexcept {}
+};
+
+using shared_timed_mutex = shared_mutex;
+
+template <typename Mutex>
+class shared_lock {
+public:
+  using mutex_type = Mutex;
+  shared_lock() noexcept = default;
+  explicit shared_lock(Mutex &m) noexcept : m_(&m), owns_(true) { m_->lock_shared(); }
+  shared_lock(Mutex &m, defer_lock_t) noexcept : m_(&m), owns_(false) {}
+  shared_lock(Mutex &m, try_to_lock_t) noexcept : m_(&m), owns_(m_->try_lock_shared()) {}
+  shared_lock(Mutex &m, adopt_lock_t) noexcept : m_(&m), owns_(true) {}
+  ~shared_lock() {
+    if (owns_ && m_) m_->unlock_shared();
+  }
+  shared_lock(shared_lock &&other) noexcept : m_(other.m_), owns_(other.owns_) {
+    other.m_ = nullptr;
+    other.owns_ = false;
+  }
+  shared_lock &operator=(shared_lock &&other) noexcept {
+    if (this != &other) {
+      if (owns_ && m_) m_->unlock_shared();
+      m_ = other.m_;
+      owns_ = other.owns_;
+      other.m_ = nullptr;
+      other.owns_ = false;
+    }
+    return *this;
+  }
+  shared_lock(const shared_lock &) = delete;
+  shared_lock &operator=(const shared_lock &) = delete;
+
+  void lock() {
+    if (m_) {
+      m_->lock_shared();
+      owns_ = true;
+    }
+  }
+  bool try_lock() {
+    if (m_ && m_->try_lock_shared()) {
+      owns_ = true;
+      return true;
+    }
+    return false;
+  }
+  void unlock() {
+    if (owns_ && m_) {
+      m_->unlock_shared();
+      owns_ = false;
+    }
+  }
+  bool owns_lock() const noexcept { return owns_; }
+  explicit operator bool() const noexcept { return owns_; }
+  Mutex *mutex() const noexcept { return m_; }
+
+private:
+  Mutex *m_ = nullptr;
+  bool owns_ = false;
+};
+
+_LIBCPP_END_NAMESPACE_STD
+
+#endif
+#endif
