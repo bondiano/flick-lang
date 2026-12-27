@@ -69,9 +69,11 @@ impl FnLower<'_> {
         let saved_arena_locals = self.arena_locals.clone();
         let mut post_owned: Option<_> = None;
 
+        let match_site = self.next_match_site();
         for (idx, arm) in arms.iter().enumerate() {
             let lbl_arm = self.fw.fresh_label(&format!("match.arm{idx}"));
             let lbl_next = self.fw.fresh_label(&format!("match.next{idx}"));
+            let match_arm_hint = u32::try_from(idx).ok().map(|arm_idx| (match_site, arm_idx));
 
             let mut binders = Vec::new();
             let mut moved_unboxed_slots: Vec<usize> = Vec::new();
@@ -82,6 +84,7 @@ impl FnLower<'_> {
                 whole.span,
                 &lbl_next,
                 true,
+                match_arm_hint,
                 &mut binders,
                 &mut moved_unboxed_slots,
             )?;

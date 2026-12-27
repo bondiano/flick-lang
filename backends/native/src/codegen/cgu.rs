@@ -17,6 +17,7 @@ use super::cps_analyze::CpsPlan;
 use super::emit::{emit_definition, emit_host_exports, emit_main_wrapper, emit_scc_trampoline};
 use super::ir_writer::{ModuleWriter, SourceIndex, SourceMapEntry, WasmImportDecl};
 use super::pattern::TypeRegistry;
+use super::pgo::CodegenProfile;
 use super::runtime_calls::RuntimeEmitter;
 use super::tail_trampoline::{FnSig, TailMode, TailPlan};
 use super::target::TargetProfile;
@@ -130,6 +131,7 @@ pub(super) fn emit_cgu_units(
     profile: TargetProfile,
     sources: &SourceIndex,
     options: super::EmitOptions,
+    vm_profile: Option<&CodegenProfile>,
 ) -> Result<(Vec<CguUnit>, Vec<ExportedSymbol>, bool)> {
     let partitions = build_partitions(specialized, tail_plan, options.cgu_mode);
     let multi = partitions.len() > 1;
@@ -199,6 +201,7 @@ pub(super) fn emit_cgu_units(
                     scc,
                     ownership_evidence,
                     options,
+                    vm_profile,
                 )?;
             }
         }
@@ -226,6 +229,7 @@ pub(super) fn emit_cgu_units(
                 ownership_evidence,
                 options,
                 linkage,
+                vm_profile,
             )?;
         }
 

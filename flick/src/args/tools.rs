@@ -471,6 +471,8 @@ pub enum Representation {
     Iface,
     Variance,
     Mapping,
+    /// Inspect a recorded CBOR `flick.vm-profile` v1 file as deterministic JSON.
+    VmProfile,
 }
 
 #[derive(Args)]

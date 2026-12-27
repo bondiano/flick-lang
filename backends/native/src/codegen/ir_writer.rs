@@ -114,6 +114,8 @@ pub struct ModuleWriter {
     debug_locs: Vec<DebugLoc>,
     next_extra_meta: u32,
     extra_meta: Vec<(u32, String)>,
+    prof_nodes: Vec<String>,
+    prof_map: BTreeMap<String, u32>,
     pub source_map: Vec<SourceMapEntry>,
 }
 
@@ -149,6 +151,8 @@ impl ModuleWriter {
             debug_locs: Vec::new(),
             next_extra_meta: 1_000_000,
             extra_meta: Vec::new(),
+            prof_nodes: Vec::new(),
+            prof_map: BTreeMap::new(),
             source_map: Vec::new(),
         }
     }
@@ -169,6 +173,32 @@ impl ModuleWriter {
     pub fn push_meta(&mut self, body: String) -> u32 {
         let id = self.reserve_meta_id();
         self.define_meta(id, body);
+        id
+    }
+
+    /// Registers a deduplicated LLVM `!prof` `function_entry_count` metadata node.
+    pub fn register_prof_entry_count(&mut self, count: u64) -> u32 {
+        let node = format!("!{{!\"function_entry_count\", i64 {count}}}");
+        self.intern_prof_node(node)
+    }
+
+    /// Registers a deduplicated LLVM `!prof` `branch_weights` metadata node.
+    pub fn register_prof_branch_weights(&mut self, weights: &[u32]) -> u32 {
+        let mut node = String::from("!{!\"branch_weights\"");
+        for &w in weights {
+            let _ = write!(node, ", i32 {w}");
+        }
+        node.push('}');
+        self.intern_prof_node(node)
+    }
+
+    fn intern_prof_node(&mut self, node: String) -> u32 {
+        if let Some(&existing) = self.prof_map.get(&node) {
+            return existing;
+        }
+        let id = u32::try_from(self.prof_nodes.len()).unwrap_or(0);
+        self.prof_nodes.push(node.clone());
+        self.prof_map.insert(node, id);
         id
     }
 
@@ -401,8 +431,22 @@ impl ModuleWriter {
         if !self.wasm_import_attrs.is_empty() {
             out.push('\n');
         }
+        if !self.prof_nodes.is_empty() {
+            for (idx, node) in self.prof_nodes.iter().enumerate() {
+                let _ = writeln!(out, "!{idx} = {node}");
+            }
+            if self.emit_debug && !self.debug_subprograms.is_empty() {
+                out.push('\n');
+            }
+        }
         if self.emit_debug && !self.debug_subprograms.is_empty() {
-            write_debug_metadata(&mut out, sources, &self.debug_subprograms, &self.debug_locs);
+            write_debug_metadata(
+                &mut out,
+                sources,
+                &self.debug_subprograms,
+                &self.debug_locs,
+                self.prof_nodes.len(),
+            );
         }
         for (id, body) in &self.extra_meta {
             let _ = writeln!(out, "!{id} = {body}");
@@ -416,30 +460,38 @@ fn write_debug_metadata(
     sources: &SourceIndex,
     subprograms: &[DebugSubprogram],
     locs: &[DebugLoc],
+    base: usize,
 ) {
-    out.push_str("!llvm.dbg.cu = !{!0}\n");
-    out.push_str("!llvm.module.flags = !{!1, !2}\n");
-    out.push_str("!0 = distinct !DICompileUnit(language: DW_LANG_C99, file: !3, producer: \"flick/native\", isOptimized: false, runtimeVersion: 0, emissionKind: LineTablesOnly)\n");
-    out.push_str("!1 = !{i32 2, !\"Debug Info Version\", i32 3}\n");
-    out.push_str("!2 = !{i32 7, !\"Dwarf Version\", i32 4}\n");
+    let cu_id = base;
+    let flag1 = base + 1;
+    let flag2 = base + 2;
+    let file_base = base + 3;
+    let _ = writeln!(out, "!llvm.dbg.cu = !{{!{cu_id}}}");
+    let _ = writeln!(out, "!llvm.module.flags = !{{!{flag1}, !{flag2}}}");
+    let _ = writeln!(
+        out,
+        "!{cu_id} = distinct !DICompileUnit(language: DW_LANG_C99, file: !{file_base}, producer: \"flick/native\", isOptimized: false, runtimeVersion: 0, emissionKind: LineTablesOnly)"
+    );
+    let _ = writeln!(out, "!{flag1} = !{{i32 2, !\"Debug Info Version\", i32 3}}");
+    let _ = writeln!(out, "!{flag2} = !{{i32 7, !\"Dwarf Version\", i32 4}}");
     let file_count = sources.len().max(1);
     for idx in 0..file_count {
         let path = escape_meta(sources.file_path(idx));
         let _ = writeln!(
             out,
             "!{} = !DIFile(filename: \"{path}\", directory: \".\")",
-            3 + idx
+            file_base + idx
         );
     }
-    let type_node = 3 + file_count;
+    let type_node = file_base + file_count;
     let _ = writeln!(out, "!{type_node} = !DISubroutineType(types: !{{}})");
     let sp_base = type_node + 1;
     for sp in subprograms {
-        let file_node = 3 + sp.file_idx.min(file_count - 1);
+        let file_node = file_base + sp.file_idx.min(file_count - 1);
         let name = escape_meta(&sp.name);
         let _ = writeln!(
             out,
-            "!{} = distinct !DISubprogram(name: \"{name}\", scope: !{file_node}, file: !{file_node}, line: {}, type: !{type_node}, spFlags: DISPFlagDefinition, unit: !0)",
+            "!{} = distinct !DISubprogram(name: \"{name}\", scope: !{file_node}, file: !{file_node}, line: {}, type: !{type_node}, spFlags: DISPFlagDefinition, unit: !{cu_id})",
             sp_base + sp.id as usize,
             sp.line
         );

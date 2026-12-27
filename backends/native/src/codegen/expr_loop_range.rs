@@ -134,13 +134,16 @@ impl FnLower<'_> {
         ));
 
         let saved_owned = self.owned.clone();
+        let cond_prof = self.branch_prof_suffix();
+        let saved_branch_site = self.next_branch_site;
+        let saved_match_site = self.next_match_site;
 
         // 1. Proven bounded fast loop (`active_range_proof = Some(proof)`).
         self.active_range_proof = Some(proof);
         self.fw.start_block(&lbl_fast_cond);
         let fc = self.lower_expr_live(cond, loop_live)?;
         self.fw.emit_term(&format!(
-            "br i1 {}, label %{lbl_fast_body}, label %{lbl_done}",
+            "br i1 {}, label %{lbl_fast_body}, label %{lbl_done}{cond_prof}",
             fc.repr
         ));
         self.fw.start_block(&lbl_fast_body);
@@ -155,10 +158,12 @@ impl FnLower<'_> {
 
         // 2. Reachable signed wrapping fallback loop (`active_range_proof = None`).
         self.owned = saved_owned;
+        self.next_branch_site = saved_branch_site;
+        self.next_match_site = saved_match_site;
         self.fw.start_block(&lbl_slow_cond);
         let sc = self.lower_expr_live(cond, loop_live)?;
         self.fw.emit_term(&format!(
-            "br i1 {}, label %{lbl_slow_body}, label %{lbl_done}",
+            "br i1 {}, label %{lbl_slow_body}, label %{lbl_done}{cond_prof}",
             sc.repr
         ));
         self.fw.start_block(&lbl_slow_body);

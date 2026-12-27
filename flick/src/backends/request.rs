@@ -210,7 +210,7 @@ impl Prepared {
             descriptor,
         );
         timings::timed("backend prepare: resources & environment", || match modules
-            .and_then(|()| data.path_option_resources(project, output, descriptor))
+            .and_then(|()| data.path_option_resources(host, project, output, descriptor))
         {
             Ok(()) => data.fill_environment_facts(descriptor, package.as_deref()),
             Err(error) => {

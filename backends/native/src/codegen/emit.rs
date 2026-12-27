@@ -7,7 +7,7 @@ use flick_backend_support::specialize::arena_infer::ArenaPlan;
 use flick_backend_support::specialize::{
     SpecExpr, SpecExprKind, SpecializedDef, SpecializedProgram, SymbolId,
 };
-use flick_ir::{InlineHint, OwnershipEvidence, Program};
+use flick_ir::{OwnershipEvidence, Program};
 
 use super::cgu::FnLinkage;
 use super::cps::emit_cps_definition;
@@ -16,6 +16,7 @@ use super::expr::{FnLower, TailContext};
 use super::ir_writer::{FuncWriter, ModuleWriter, SourceIndex};
 use super::numeric::LlvmVal;
 use super::pattern::TypeRegistry;
+use super::pgo::{CodegenProfile, fn_header_suffix, scc_switch_prof_suffix};
 use super::runtime_calls::RuntimeEmitter;
 use super::tail_trampoline::{FnSig, TailMode, TailPlan, TailScc};
 use super::target::{TargetKind, TargetProfile};
@@ -54,13 +55,14 @@ pub(super) fn emit_definition(
     ownership_evidence: &[OwnershipEvidence],
     options: EmitOptions,
     linkage: FnLinkage,
+    vm_profile: Option<&CodegenProfile>,
 ) -> Result<()> {
     let _sp = mw.register_subprogram(&sig.llvm_name, def.span, sources);
     let body = unwrap_lambda_body(&def.body);
     let item_name = Some(def.source.1.clone());
     let param_sig = format_param_sig(&sig.params);
     let lk = linkage.ir_keyword();
-    let fn_attrs = inline_fn_attrs(def.inline);
+    let fn_attrs = fn_header_suffix(mw, vm_profile, &def.source, def.mode, def.inline);
 
     if let TailMode::TrampolineScc { scc_id, tag } = mode
         && !cps_plan.fn_may_suspend(sym)
@@ -113,6 +115,7 @@ pub(super) fn emit_definition(
         tail_ctx,
     );
     lower.configure_loop_opts(options, ownership_evidence, item_name);
+    lower.set_profile_context(vm_profile, def.source.clone());
     if cps_plan.fn_may_suspend(sym) {
         return emit_cps_definition(&mut lower, sig, body, linkage);
     }
@@ -209,7 +212,9 @@ pub(super) fn emit_scc_trampoline(
     scc: &TailScc,
     ownership_evidence: &[OwnershipEvidence],
     options: EmitOptions,
+    vm_profile: Option<&CodegenProfile>,
 ) -> Result<()> {
+    let switch_prof = scc_switch_prof_suffix(mw, vm_profile, scc, specialized);
     let mut param_slots = Vec::with_capacity(scc.param_types.len());
     for (idx, &pty) in scc.param_types.iter().enumerate() {
         param_slots.push((format!("%sparam.{idx}"), pty));
@@ -251,6 +256,7 @@ pub(super) fn emit_scc_trampoline(
         let _ = write!(sw, " i32 {idx}, label %scc.fn.{idx}");
     }
     sw.push_str(" ]");
+    sw.push_str(&switch_prof);
     lower.fw.emit_term(&sw);
 
     for (idx, sym) in scc.members.iter().enumerate() {
@@ -258,6 +264,7 @@ pub(super) fn emit_scc_trampoline(
         lower.locals.clear();
         lower.owned.clear();
         lower.init_fn_arena(arena_plan.for_fn(sym));
+        lower.set_profile_context(vm_profile, specialized.definitions[sym].source.clone());
         let sig = &sigs[sym];
         for (p_idx, ((pname, pty), (slot, _))) in sig.params.iter().zip(&param_slots).enumerate() {
             let reg = lower.fw.fresh_reg(&format!("m{idx}p{p_idx}"));
@@ -536,15 +543,6 @@ pub(super) fn emit_main_wrapper(
     );
     mw.push_function(&body);
     Ok(true)
-}
-
-fn inline_fn_attrs(hint: Option<InlineHint>) -> &'static str {
-    match hint {
-        Some(InlineHint::Always) => " alwaysinline nounwind",
-        Some(InlineHint::Prefer) => " inlinehint nounwind",
-        Some(InlineHint::Never) => " noinline nounwind",
-        None => " nounwind",
-    }
 }
 
 fn format_param_sig(params: &[(String, LlvmType)]) -> String {

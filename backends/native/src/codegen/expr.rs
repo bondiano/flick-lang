@@ -21,6 +21,7 @@ use super::ir_writer::{FuncWriter, ModuleWriter};
 use super::numeric::LlvmVal;
 use super::ownership::{collect_used_locals, emit_release_val, emit_retain_val};
 use super::pattern::{InlineOpArm, TypeRegistry};
+use super::pgo::CodegenProfile;
 use super::runtime_calls::RuntimeEmitter;
 use super::tail_trampoline::{FnSig, TailMode, TailPlan, extract_direct_call};
 use super::types::LlvmType;
@@ -108,6 +109,11 @@ pub struct FnLower<'a> {
     pub(super) active_arenas: Vec<(usize, String)>,
     /// Local variables provably holding `FLICK_FLAG_ARENA` pointers.
     pub(super) arena_locals: BTreeSet<String>,
+    /// Optional validated `#2565` VM profile attached to this build.
+    pub(super) vm_profile: Option<&'a CodegenProfile>,
+    pub(super) current_source: Option<(String, String)>,
+    pub(super) next_branch_site: u32,
+    pub(super) next_match_site: u32,
 }
 
 impl<'a> FnLower<'a> {
@@ -160,6 +166,10 @@ impl<'a> FnLower<'a> {
             fn_arena_plan: None,
             active_arenas: Vec::new(),
             arena_locals: BTreeSet::new(),
+            vm_profile: None,
+            current_source: None,
+            next_branch_site: 0,
+            next_match_site: 0,
         }
     }
 
@@ -327,8 +337,7 @@ impl<'a> FnLower<'a> {
                 let c = self.lower_expr_live(cond, &cond_live)?;
                 let lbl_t = self.fw.fresh_label("if.t");
                 let lbl_e = self.fw.fresh_label("if.e");
-                self.fw
-                    .emit_term(&format!("br i1 {}, label %{lbl_t}, label %{lbl_e}", c.repr));
+                self.emit_cond_br(&c.repr, &lbl_t, &lbl_e);
 
                 let saved_owned = self.owned.clone();
                 self.fw.start_block(&lbl_t);
