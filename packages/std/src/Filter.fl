@@ -28,15 +28,15 @@ type alias Filter i p f = i -> Result f p
 /// A filter whose decision is a runtime step.
 type alias FilterEffect (r : ServiceRow) (e : ErrorRow) i p f = i ->{r; e} Result f p
 
-make_pure : (i -> Result f p) -> Filter i p f
-foreign pure make_pure from "flick:Filter" "make"
-  arity 1
-
-@pure_impl make_pure
 /// The function as a filter: pure when `f` is pure (`Filter i p f`), or an
 /// effectful `FilterEffect r e i p f`.
 make : (i ->{r; e} Result f p) -> FilterEffect r e i p f
 foreign pure make from "flick:Filter" "makeEffect"
+  arity 1
+
+@specialize pure
+make : (i -> Result f p) -> Filter i p f
+foreign pure make from "flick:Filter" "make"
   arity 1
 
 /// Deprecated alias for `Filter.make`.

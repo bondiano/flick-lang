@@ -39,15 +39,6 @@ import List.Core
 import NonEmpty
 
 @inline
-map_pure :
-  forall (c : CaptureRow) (d : CaptureRow) (linear a) (linear b).
-  (forall (v : CaptureRow). a^v -> b)^c -> (Option a)^d -> (Option b)^c
-let map_pure f value =
-  match value with
-  | None -> None
-  | Some x -> Some (f x)
-
-@pure_impl map_pure
 /// `Some (f x)` for `Some x`.
 map :
   forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (d : CaptureRow) (linear a) (linear b).
@@ -59,13 +50,6 @@ let map f value =
 
 @lang option_bind
 @inline
-bind_pure : forall (c : CaptureRow) (linear a) (linear b). (a -> Option b)^c -> Option a -> Option b
-let bind_pure f value =
-  match value with
-  | None -> None
-  | Some x -> f x
-
-@pure_impl bind_pure
 /// `f x` for `Some x`.
 bind :
   forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a) (linear b).
@@ -162,13 +146,6 @@ contains : Eq a => a -> Option a -> Bool
 let contains x value = contains_with eq x value
 
 @inline
-exists_pure : (a -> Bool)^c -> Option a -> Bool
-let exists_pure p value =
-  match value with
-  | None -> false
-  | Some x -> p x
-
-@pure_impl exists_pure
 /// Whether the option is `Some` of a value that satisfies `p`.
 exists : (a ->{r; e} Bool)^c -> Option a ->{r; e} Bool
 let exists p value =
@@ -177,13 +154,6 @@ let exists p value =
   | Some x -> p x
 
 @inline
-filter_pure : (a -> Bool)^c -> Option a -> Option a
-let filter_pure p value =
-  match value with
-  | Some x when p x -> value
-  | _ -> None
-
-@pure_impl filter_pure
 /// `Some x` when `p x` holds, `None` otherwise.
 filter : (a ->{r; e} Bool)^c -> Option a ->{r; e} Option a
 let filter p value =
@@ -192,16 +162,6 @@ let filter p value =
   | None -> None
 
 @inline
-filter_map_pure : (a -> Result e b)^c -> Option a -> Option b
-let filter_map_pure f value =
-  match value with
-  | None -> None
-  | Some x ->
-    match f x with
-    | Ok y -> Some y
-    | Err _ -> None
-
-@pure_impl filter_map_pure
 /// `Some` of the `Ok` value of `f`, `None` for an `Err`.
 filter_map : (a ->{r; err} Result e b)^c -> Option a ->{r; err} Option b
 let filter_map f value =
@@ -234,13 +194,6 @@ lift_predicate : (a -> Bool) -> a -> Option a
 let lift_predicate p x = if p x then Some x else None
 
 @inline
-match__pure : forall (linear a) (linear b). { onNone : Unit -> b; onSome : a -> b } -> Option a -> b
-let match__pure cases value =
-  match value with
-  | None -> cases.onNone ()
-  | Some x -> cases.onSome x
-
-@pure_impl match__pure
 /// `onNone ()` for `None`, `onSome x` for `Some x`.
 match_ :
   forall (r : ServiceRow) (e : ErrorRow) (linear a) (linear b).
@@ -261,13 +214,6 @@ let or_else_result that value =
   | Some x -> Some (Err x)
 
 @inline
-or_else_some_pure : forall (c : CaptureRow) (linear a). (Unit -> a)^c -> Option a -> Option a
-let or_else_some_pure fallback value =
-  match value with
-  | None -> Some (fallback ())
-  | Some x -> Some x
-
-@pure_impl or_else_some_pure
 /// The option itself when `Some`, `Some (fallback ())` otherwise.
 or_else_some :
   forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a).
@@ -334,13 +280,6 @@ let zip_right that self =
   | Some _ -> that
 
 @inline
-zip_with_pure : Option b -> (a -> b -> d)^c -> (Option a -> Option d)^c
-let zip_with_pure that f self =
-  match (self, that) with
-  | (Some a, Some b) -> Some (f a b)
-  | _ -> None
-
-@pure_impl zip_with_pure
 /// `self |> zip_with that f`: `f` of both values when both are `Some`.
 zip_with : Option b -> (a -> b ->{r; e} d)^c -> (Option a ->{r; e} Option d)^c
 let zip_with that f self =

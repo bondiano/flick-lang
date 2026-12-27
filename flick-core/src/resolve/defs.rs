@@ -31,6 +31,14 @@ pub(super) fn collect(tree: &Node, text: &str, file: FileId) -> Vec<Def> {
     for decl in tree.nodes() {
         declaration(decl, text, file, &mut defs);
     }
+    let variants = super::specializations::variants(tree, text);
+    if !variants.is_empty() {
+        defs.retain(|d| {
+            !variants
+                .iter()
+                .any(|v| d.span.start == v.signature.start || d.span.start == v.binder.start)
+        });
+    }
     defs
 }
 

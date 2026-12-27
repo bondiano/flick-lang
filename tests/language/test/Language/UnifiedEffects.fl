@@ -8,6 +8,7 @@ import Codec
 import Collections
 import Int
 import Json
+import Language.Specialization as Specialization
 import List
 import Option
 import Ref
@@ -38,6 +39,16 @@ let find key = if key == "a" then 1 else Fail.fail (NotFound key)
 tests : List Test.Test
 let tests = [
   Test.group "unified effects and data lifting" [
+    Test.test "automatic and explicit specializations work across modules" (fun () ->
+      bump : Int -> Int
+      let bump = Specialization.apply (+ 1)
+      let direct = Specialization.twice bump 3
+      let handled = provide (Layer.succeed Emit { emit = (* 3) }) {
+        Specialization.twice Emit.emit (Specialization.apply Emit.emit 2)
+      }
+      let failed : Result NotFound Int = result { Specialization.apply find "missing" }
+      Test.equal (5, 54, Err (NotFound "missing")) (direct, handled, failed)
+    ),
     Test.test "pure try, catch, result, provide, await, and scope run purely" (fun () ->
       let from_try =
         try find "missing" with

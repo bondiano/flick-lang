@@ -8,6 +8,7 @@
 //! paths.
 
 mod arrows;
+mod explicit;
 mod matching;
 #[cfg(test)]
 mod tests;

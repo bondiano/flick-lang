@@ -5,6 +5,7 @@
 mod dead;
 mod defs;
 mod scope;
+pub(crate) mod specializations;
 mod syntax;
 mod unexported;
 mod unused;

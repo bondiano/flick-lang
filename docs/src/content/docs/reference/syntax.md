@@ -153,8 +153,8 @@ Contextual words are ordinary names everywhere except in one position:
   and `:` in a type (see [packed modules](../modules/#packed-modules-and-existential-results));
 - foreign modes `pure`, `effect`, `blocked`, the sources `global` and `inline`
   after `from`, and `inline` after `foreign module`;
-- `always` and `never` after `@inline` (see [inline hints](#inline-hints)), and
-  `when` after `@no_alloc`;
+- `always` and `never` after `@inline` (see [inline hints](#inline-hints)),
+  `pure` and `sync` after `@specialize`, and `when` after `@no_alloc`;
 - foreign metadata: core contract words (`arity`, `catch`, `retention`,
   `nullable`, `optional`, `reviewed`, `owned`) plus adapter words declared by
   the active backend (such as `this`, `cancel`, `variadic` on `flick/js` and
@@ -669,6 +669,7 @@ type Gauge = Gauge Float
 | `@native` | indented after a top-level `let` body | environment-conditional native binding override over the Flick fallback body | [native overrides](../ffi/#native-overrides) |
 | `@export "name"` | a top-level `let` function | exports the function to host callers under `"name"`; validated by the target backend | [host exports and libraries](../codegen/#host-exports-and-libraries) |
 | `@inline`, `@inline always`, `@inline never` | the signature or `let` of a top-level function | a hint for the release optimizer, one per function | [inline hints](#inline-hints) |
+| `@specialize pure`, `@specialize sync` | a top-level value signature or a grouped foreign entry | an alternative implementation of the same function for a narrower callback type | [effect specialization](#effect-specialization) |
 | `@optimize(speed)`, `@optimize(size)`, `@optimize(none)` | the signature or `let` of a top-level function | favors speed, compact code or minimal optimization in release | [optimization goals](#optimization-goals) |
 | `@no_alloc`, `@no_alloc when wasm` | the signature or `let` of a top-level function | the target confirms that the function allocates no memory while it runs, or the build fails | [functions that do not allocate](#functions-that-do-not-allocate) |
 | `@stores` | a type without constructors or a body, or a native type | its values keep the functions they are given | [qualifiers](../regions/#qualifiers) |
@@ -684,6 +685,46 @@ usually gives `FLICK-S014`. [Inline hints](#inline-hints),
 [optimization goals](#optimization-goals) and
 [allocation checks](#functions-that-do-not-allocate) have dedicated codes.
 Hovering an attribute in the editor shows what it says.
+
+### Effect specialization
+
+A top-level Flick function can pass the callback's service and error rows
+through to its final arrow. When both rows are empty, the compiler can
+specialize the same body for a direct, pure call. For example, `bump` uses
+`apply` with `r = none` and `e = none`. This is how `Option.map` works.
+
+```flick
+apply : (a ->{r; e} b) -> a ->{r; e} b
+let apply f x = f x
+
+bump : Int -> Int
+let bump x = apply (+ 1) x
+```
+
+For a different algorithm or a separate foreign binding, put `@specialize pure`
+before a second signature with the same name in the same module, outside any
+`rec` group. Either declaration can come first. Callers see only the general
+signature. For example, the following variant could accompany `apply` above.
+
+```flick
+# apply : (a ->{r; e} b) -> a ->{r; e} b
+# let apply f x = f x
+#
+@specialize pure
+apply : (a -> b) -> a -> b
+let apply f x = x |> f
+```
+
+The compiler checks each body against its signature. The author must ensure
+that both implementations give the same result and preserve callback order
+and error handling. For `List.map`, the pure implementation requires elements
+that can be copied. A list of linear values uses the general implementation
+even when the callback is pure.
+
+`@specialize sync` can cover a callback that needs no services but can still
+fail. For example, `Codec.transform` handles a decoder of type
+`a ->{; SchemaError} b` this way. It uses the pure variant for `a -> b`
+and the general one when the decoder needs services.
 
 ### Inline hints
 

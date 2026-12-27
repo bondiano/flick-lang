@@ -314,3 +314,102 @@ fn unannotated_local_codecs_dispatch_to_pure_helpers() {
         "{globals:?}"
     );
 }
+
+#[test]
+fn one_flick_body_specializes_before_lowering() {
+    let source = r"module App exposing (..)
+
+service Log =
+  emit : Int -> Int
+
+apply : (a ->{r; e} b) -> a ->{r; e} b
+let apply f x = f x
+
+bump : Int -> Int
+let bump x = apply (+ 1) x
+
+logged : Int ->{Log} Int
+let logged x = apply Log.emit x
+";
+    let (module, interface) = crate::ir::tests::check_text("App", source).expect("checks");
+    let (pure, lifts, at_once) = collect_ir_facts(&module, "bump");
+    assert_eq!((lifts, at_once), (0, 0));
+    assert!(pure.iter().any(|g| g == "App.apply_pure"), "{pure:?}");
+    let (runtime, _, _) = collect_ir_facts(&module, "logged");
+    assert!(runtime.iter().any(|g| g == "App.apply"), "{runtime:?}");
+    assert!(
+        interface
+            .exports
+            .iter()
+            .all(|e| e.entity.name != "apply_pure")
+    );
+    assert!(module.items.iter().any(|item| matches!(&item.kind,
+        ItemKind::Value { name, .. } if name == "apply_pure")));
+}
+
+#[test]
+fn same_name_specialization_keeps_one_public_signature() {
+    let source = r"module App exposing (..)
+
+apply : (a ->{r; e} b) -> a ->{r; e} b
+let apply f x = f x
+
+@specialize pure
+apply : (a -> b) -> a -> b
+let apply f x = f x
+
+bump : Int -> Int
+let bump x = apply (+ 1) x
+";
+    let (module, interface) = crate::ir::tests::check_text("App", source).expect("checks");
+    assert_eq!(
+        interface
+            .exports
+            .iter()
+            .filter(|e| e.entity.name.starts_with("apply"))
+            .count(),
+        1
+    );
+    let (globals, lifts, at_once) = collect_ir_facts(&module, "bump");
+    assert_eq!((lifts, at_once), (0, 0));
+    assert!(globals.iter().any(|g| g == "App.apply_pure"), "{globals:?}");
+    assert_eq!(
+        module
+            .items
+            .iter()
+            .filter(|item| matches!(&item.kind,
+        ItemKind::Value { name, .. } if name == "apply_pure"))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn specialization_keeps_independent_lifts_at_shared_source_ranges() {
+    let source = r"module App exposing (..)
+
+service Emit =
+  emit : Int -> Int
+
+keep : (Int ->{Emit} Int) -> Int
+let keep _ = 1
+
+wrap : (Int ->{r; e} Int) -> Int ->{r; e} Int
+let wrap f x = f (x + keep (+ 1))
+
+@optimize(none)
+generic : (Int ->{r; e} Int) -> Int ->{r; e} Int
+let generic f x = f x
+";
+    let (module, interface) = crate::ir::tests::check_text("App", source).expect("checks");
+    for name in ["wrap", "wrap_pure"] {
+        let (_, lifts, _) = collect_ir_facts(&module, name);
+        assert_eq!(lifts, 1, "{name} must lift the argument of keep");
+    }
+    assert!(
+        interface
+            .pure_impls
+            .iter()
+            .all(|(name, _)| name != "generic")
+    );
+}

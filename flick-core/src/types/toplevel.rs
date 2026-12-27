@@ -14,10 +14,12 @@ use super::ownership::Lends;
 use super::ty::Type;
 use crate::diagnostics::codes;
 use crate::iface::Namespace;
+use crate::resolve::specializations;
 use crate::source::Span;
 use crate::syntax::cst::{Node, foreign_words};
 use crate::syntax::kind::SyntaxKind as K;
 
+mod automatic;
 mod current;
 mod cycles;
 mod lookup;
@@ -126,8 +128,12 @@ impl<'a> Checker<'a> {
         self.declare_schemas(&decls);
         self.declare_checks(&decls);
         self.declare_invariants(&decls);
+        let variants = specializations::variants(tree, self.text);
+        self.name_specializations(tree, &variants);
         self.collect(&decls);
         self.collect_pure_impls(&decls);
+        self.collect_explicit_impls(&variants);
+        self.collect_automatic_impls();
         self.foreign_contracts();
         if self.mode == super::BuiltinCheckMode::InterfaceOnly {
             for item in &mut self.top.items {
@@ -317,7 +323,7 @@ impl<'a> Checker<'a> {
         group: Option<usize>,
         foreign_group: Option<&'a Node>,
     ) {
-        let (names, function, rec_value_reported) =
+        let (mut names, function, rec_value_reported) =
             if matches!(decl.kind, K::ForeignDecl | K::ForeignEntry) {
                 (
                     foreign_name(decl, self.text)
@@ -350,8 +356,14 @@ impl<'a> Checker<'a> {
                 )
             });
         let index = self.top.items.len();
+        let implementation = self.typing.specializations.get(&decl.range());
+        if let (Some(name), Some(helper)) = (names.first_mut(), implementation) {
+            name.clone_from(helper);
+        }
         for name in &names {
-            self.env.declare(Namespace::Value, name);
+            if implementation.is_none() {
+                self.env.declare(Namespace::Value, name);
+            }
             self.top.by_name.insert(name.clone(), index);
             if let Some((scheme, _)) = &scheme {
                 let entity = self.env.entity(Namespace::Value, name);
@@ -466,6 +478,12 @@ impl<'a> Checker<'a> {
             }
             return;
         };
+        let name = self
+            .typing
+            .specializations
+            .get(&decl.range())
+            .cloned()
+            .unwrap_or(name);
         let entity = self.env.entity(Namespace::Value, &name);
         if let Some((scheme, _)) = scheme {
             let outer = self.begin_row_steps(&scheme);

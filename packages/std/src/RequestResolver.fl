@@ -90,14 +90,14 @@ foreign pure make_with from "flick:RequestResolver" "flickMakeWith"
 make_grouped : GroupedOptions p e a k -> RequestResolver p e a
 foreign pure make_grouped from "flick:RequestResolver" "flickMakeGrouped"
 
-from_function_pure : (Entry p e a -> a)^{} -> RequestResolver p e a
-foreign pure from_function_pure from "flick:RequestResolver" "fromFunction"
-
-@pure_impl from_function_pure
 /// Answers each request with `f` of its entry; `f` may be pure or run in
 /// `{IO, Async; e}`.
 from_function : (Entry p e a ->{IO, Async; e} a)^{} -> RequestResolver p e a
 foreign pure from_function from "flick:RequestResolver" "fromEffect"
+
+@specialize pure
+from_function : (Entry p e a -> a)^{} -> RequestResolver p e a
+foreign pure from_function from "flick:RequestResolver" "fromFunction"
 
 /// Answers a batch with `f`, the answers in the order of the entries.
 from_function_batched : (NonEmpty.NonEmpty (Entry p e a) -> List a)^{} -> RequestResolver p e a

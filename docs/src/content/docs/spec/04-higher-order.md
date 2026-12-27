@@ -1,6 +1,6 @@
 ---
 title: "Higher-order functions and collection traversal"
-source_hash: "7f5a51126fba2ff1"
+source_hash: "c1ffbe700bf14bfb"
 ---
 
 ## Pure and effectful traversal
@@ -31,7 +31,7 @@ let load_users_parallel user_ids =
   parallel_all 8 (requests_for user_ids)
 ```
 
-`List.map` is unified over pure and effectful callbacks: with a pure callback it lowers directly to the zero-overhead pure implementation without runtime staging; with an effectful callback it runs sequentially from left to right and short-circuits on typed errors. `parallel_all` keeps concurrency explicit with a concurrency limit, and building `requests_for user_ids` does not start the requests. `List.map_effect` remains as a deprecated alias for `List.map`.
+`List.map` accepts both pure and effectful callbacks. A pure callback makes the traversal pure. An effectful traversal runs from left to right and stops on the first typed error. `parallel_all` keeps concurrency explicit with a concurrency limit, and building `requests_for user_ids` does not start the requests. `List.map_effect` remains as a deprecated alias for `List.map`.
 
 ```text
 List.map :
@@ -45,7 +45,9 @@ List.map_effect :
 
 Partial application keeps the callback: a later runtime stage needs live what its earlier parameters reach, which elision reads into the signature, so the signature need not write it. After an eager traversal, the resulting `List b` keeps the captures of `b` itself, but need not retain the already executed callback. This is more precise than the general `Functor.map`, which remains pure and allows deferred application.
 
-Because `a -> b` and `a ->{} b` are unified (`#2279`), pure instantiations of unified standard library combinators (`List.map`, `List.filter`, `List.fold_left`, `Option.map`, `Result.map`, `Stream.map`, etc.) dispatch directly to their `@pure_impl` fast paths, keeping a plain calling convention for pure callbacks and runtime staging only when effects or linear ownership require it. Separate `*_effect` functions remain only where the semantics genuinely differ (for example `Effect.filter_map_effect`, `Effect.replicate_effect`, `DateTime.zone_make_named_effect`, `Request.complete_effect`, `Logger.write_effect`, `Codec.catch_decoding_effect`, `Codec.catch_encoding_effect`, `Codec.check_effect`, and distinct `Stream`/`Channel`/`Sink` combinators).
+Since `a ->{} b` and `a -> b` are the same type, a single public signature covers both cases. After inferring the rows and checking ownership, the compiler can select a [specialized implementation](../../reference/syntax/#effect-specialization). For example, it can derive the pure variant of `Option.map` from its body. The explicit `@specialize pure` variant of `List.map` requires copyable elements, so linear elements keep the general implementation.
+
+Some `*_effect` functions have distinct semantics (for example `Effect.filter_map_effect`, `Effect.replicate_effect`, `DateTime.zone_make_named_effect`, `Request.complete_effect`, `Logger.write_effect`, `Codec.catch_decoding_effect`, `Codec.catch_encoding_effect`, `Codec.check_effect`, and distinct `Stream`/`Channel`/`Sink` combinators).
 
 ## `do`, `for` and comprehensions
 

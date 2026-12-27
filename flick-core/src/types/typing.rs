@@ -42,6 +42,7 @@ mod record;
 mod rollback;
 #[cfg(feature = "ide")]
 mod shared;
+mod specializations;
 mod stages;
 pub use owners::{ForeignOwnerNode, ForeignOwnerPolicy, Owner, StageKey};
 use owners::{OwnerContext, OwnerStage};
@@ -334,6 +335,8 @@ pub struct Typing {
     pub(in crate::types) pending_lifts: Vec<(Range, Type, Type, bool)>,
     pub(in crate::types) pending_widened_calls: Vec<(Range, super::ty::Effects)>,
     pub(in crate::types) pending_widened_stages: Vec<(Range, usize, super::ty::Effects)>,
+    pub(crate) specializations: HashMap<Range, String>,
+    pub(crate) automatic: Option<Box<Typing>>,
     pub pure_impls: Vec<(String, Vec<(String, Type)>)>,
     pub pure_impl_dispatch: HashMap<Range, (String, String)>,
     pub(in crate::types) pure_dispatched_apps: HashSet<Range>,
@@ -356,9 +359,7 @@ pub struct Typing {
     pub laws: Vec<super::proof_decls::ProofInfo>,
     /// The function contracts, as the checker settled them.
     pub contracts: Vec<super::contracts::ContractInfo>,
-    /// Local `let` / `let rec` signatures and annotations keyed by `K::LetDecl`
-    /// range, keeping enclosing `Type::Skolem` ids until lowering resolves
-    /// scope regions to their unique IR names.
+    /// Local schemes by declaration, retaining skolems until region lowering.
     #[cfg(not(target_arch = "wasm32"))]
     pub local_schemes: HashMap<Range, Type>,
     #[cfg(not(target_arch = "wasm32"))]

@@ -35,6 +35,32 @@ fn attribute_hover_explains_all_attributes_and_derive_providers() {
 }
 
 #[test]
+fn specialize_hover_explains_the_attribute_and_mode() {
+    for mode in ["pure", "sync"] {
+        let attr = format!("@specialize {mode}");
+        let source = format!(
+            "module App.Main exposing (apply)\n\napply : (a ->{{r; e}} b) -> a ->{{r; e}} b\nlet apply f x = f x\n\n{attr}\napply : (a -> b) -> a -> b\nlet apply f x = f x\n"
+        );
+        let f = fixture_of(&[("src/App/Main.fl", &source)]);
+        let ide = f.ide();
+        for word in ["@specialize", mode] {
+            let start =
+                u32::try_from(source.find(word).expect("attribute or mode")).expect("small");
+            let (markdown, range) = ide.hover(f.file("App.Main"), start).expect("hover");
+            assert_eq!(
+                range,
+                (start, start + u32::try_from(word.len()).expect("small"))
+            );
+            assert!(
+                markdown.contains(&format!("```flick\n{attr}\n```")),
+                "{markdown}"
+            );
+            assert!(markdown.contains("general signature"), "{markdown}");
+        }
+    }
+}
+
+#[test]
 fn optimize_hover_explains_the_mode_and_preserves_its_spelling() {
     let source =
         "module App.Main exposing (inc)\n\n@optimize(speed)\ninc : Int -> Int\nlet inc x = x + 1\n";

@@ -148,9 +148,20 @@ import List.Transform exposing (..)
 import Row exposing (Truth(..), Some, None)
 import Result exposing (Outcome(..))
 
+/// Applies `f` to each element, one after another from the first; pure
+/// when `f` is pure, and short-circuits on typed errors when `f` is effectful.
+map :
+  forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a) (linear b).
+  (a ->{r; e} b)^c -> List a ->{r; e} List b
+foreign effect map from "flick:rt" "listMapEffect"
+  retention call
+  owned 1
+  passes r
+
 @lang list_map
-map_pure : (a -> b)^c -> List a -> List b
-let map_pure f xs =
+@specialize pure
+map : (a -> b)^c -> List a -> List b
+let map f xs =
   match xs with
   | [] -> []
   | [first, ..._] ->
@@ -162,17 +173,6 @@ let map_pure f xs =
   @native "flick:rt" "listMap" when js || go
     arity 2
     retention call
-
-@pure_impl map_pure
-/// Applies `f` to each element, one after another from the first; pure
-/// when `f` is pure, and short-circuits on typed errors when `f` is effectful.
-map :
-  forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a) (linear b).
-  (a ->{r; e} b)^c -> List a ->{r; e} List b
-foreign effect map from "flick:rt" "listMapEffect"
-  retention call
-  owned 1
-  passes r
 
 /// Deprecated alias for `List.map`.
 map_effect :

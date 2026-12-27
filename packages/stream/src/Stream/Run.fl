@@ -56,15 +56,15 @@ run_last : (Stream r e a)^c ->{r; e} Option a
 foreign effect run_last from "flick:Stream" "runLast"
   retention call
 
-run_fold_pure : z -> (z -> a -> z)^c -> ((Stream r e a)^c ->{r; e} z)^c
-foreign effect run_fold_pure from "flick:Stream" "flickRunFold"
-  arity 2
-  retention call
-
-@pure_impl run_fold_pure
 /// The elements folded by `f` from `initial`.
 run_fold : z -> (z -> a ->{r2; e2} z)^c -> ((Stream r e a)^c ->{r + r2; e + e2} z)^c
 foreign effect run_fold from "flick:Stream" "flickRunFoldEffect"
+  arity 2
+  retention call
+
+@specialize pure
+run_fold : z -> (z -> a -> z)^c -> ((Stream r e a)^c ->{r; e} z)^c
+foreign effect run_fold from "flick:Stream" "flickRunFold"
   arity 2
   retention call
 
