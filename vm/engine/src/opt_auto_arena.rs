@@ -7,13 +7,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use flick_core::ir::BinOp;
-
 use super::opcode::{CompiledFunction, Instr, Prepared, ValueSource};
 use super::opt_auto_arena_scan::{
     Candidate, collect_loop_body_codes, compute_param_borrows, func_has_disallowed_ops,
-    guarded_fallback_map, has_self_tail_call, is_borrowing_primitive, pat_has_list_rest,
-    scan_candidates,
+    guarded_fallback_map, has_self_tail_call, is_borrowing_primitive, is_list_concat,
+    pat_has_list_rest, scan_candidates,
 };
 
 /// Per-function scratch-arena placement plan attached to [`Prepared`].
@@ -287,15 +285,7 @@ fn analyze_function(
                 right: ValueSource::Slot(s),
                 ..
             } => self_esc[*s] = true,
-            Instr::Binary {
-                op: BinOp::ListConcat,
-                left,
-                right,
-                ..
-            } => {
-                self_esc[*left] = true;
-                self_esc[*right] = true;
-            }
+            instr if is_list_concat(instr) => instr.for_each_read_slot(|s| self_esc[s] = true),
             Instr::Primitive { kind, args, .. } if !is_borrowing_primitive(*kind) => {
                 for &a in args {
                     self_esc[a] = true;

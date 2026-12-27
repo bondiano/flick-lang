@@ -299,6 +299,28 @@ let parse_with_spike n spike_at = parse_spike_loop 0 n spike_at 0
 "#;
 
 #[test]
+fn prepending_to_a_list_in_a_cell_keeps_the_elements_alive_across_iterations() {
+    let src = r#"
+module AutoArenas exposing (prepend)
+
+prepend : Int -> Int
+let prepend n =
+  let mut xs = []
+  let mut i = 0
+  while i < n do
+    xs = [(i, show i)] ++ xs
+    i = i + 1
+  if xs == [(2, "2"), (1, "1"), (0, "0")] then 1 else 0
+"#;
+    let entry = Name::new("AutoArenas", "prepend");
+    let program = lower(src, &[&entry]);
+    let prepared = engine::prepare(&program, &entry).expect("prepare");
+    verify_bytecode(&prepared).expect("verify bytecode");
+    assert_eq!(run_ref(&program, &entry, vec![Value::Int(3)]), "1");
+    assert_eq!(run_engine(&prepared, vec![Value::Int(3)]).0, "1");
+}
+
+#[test]
 fn request_parser_rec_and_while_match_reference_and_skip_rc_traffic() {
     for (fn_name, n) in [("parse_batch_rec", 120), ("parse_batch_while", 80)] {
         let entry = Name::new("AutoArenas", fn_name);

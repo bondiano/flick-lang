@@ -389,6 +389,21 @@ fn slot_may_escape(func: &CompiledFunction, start_slot: usize, borrows: &[Vec<bo
         .any(|(pc, instr)| !is_fallback[pc] && instr_escapes_tainted(instr, &tainted, borrows))
 }
 
+// Concatenation can return either input unchanged. Fusing a cell read
+// into the operation does not shorten the lifetime of the other input.
+pub(super) fn is_list_concat(instr: &Instr) -> bool {
+    matches!(
+        instr,
+        Instr::Binary {
+            op: BinOp::ListConcat,
+            ..
+        } | Instr::Compute {
+            op: BinOp::ListConcat,
+            ..
+        }
+    )
+}
+
 fn instr_escapes_tainted(instr: &Instr, tainted: &BTreeSet<usize>, borrows: &[Vec<bool>]) -> bool {
     let hit = |s: &usize| tainted.contains(s);
     match instr {
@@ -431,12 +446,11 @@ fn instr_escapes_tainted(instr: &Instr, tainted: &BTreeSet<usize>, borrows: &[Ve
             right: ValueSource::Slot(s),
             ..
         } => hit(s),
-        Instr::Binary {
-            op: BinOp::ListConcat,
-            left,
-            right,
-            ..
-        } => hit(left) || hit(right),
+        instr if is_list_concat(instr) => {
+            let mut escapes = false;
+            instr.for_each_read_slot(|s| escapes |= tainted.contains(&s));
+            escapes
+        }
         Instr::Primitive { kind, args, .. } => {
             !is_borrowing_primitive(*kind) && args.iter().any(hit)
         }
