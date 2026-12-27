@@ -68,10 +68,9 @@ fn prepare_suite(
                     lowered.root.as_ref(),
                     plugins,
                 ),
-                None => match lowered.root.as_ref() {
-                    Some(root) => native::prepare_rooted(&lowered.program, entry, root),
-                    None => native::prepare(&lowered.program, entry),
-                },
+                None => {
+                    native::prepare_to_run(&lowered.program, entry, lowered.root.as_ref(), false)
+                }
             };
             Ok(PreparedSuite::EngineNative(
                 image.map_err(|err| prepare_error(&err, sources))?,

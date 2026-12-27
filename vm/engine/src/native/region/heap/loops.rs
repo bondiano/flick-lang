@@ -16,6 +16,7 @@ use super::super::layout::{
     GL_BAILOUT_CODE, GL_UNWIND_HAS_VAL, GL_UNWIND_LOOP, GL_UNWIND_VAL, NOTE_TAKEN,
 };
 use super::emit::{emit_note, set_slot};
+use super::generators::emit_own_items;
 use super::loop_entries::emit_pause;
 use super::raise::{emit_check_raised, raises};
 use super::wide::is_number;
@@ -163,6 +164,7 @@ fn emit_loop(
     args: &[usize],
 ) {
     let result = em.s_i64_0;
+    emit_own_items(em, code, result);
     em.push_block(BlockType::Empty);
     em.push_loop(BlockType::Empty);
     // each turn starts with the arguments of the first, so the loop can be left
