@@ -59,6 +59,8 @@ break programs.
 - A task that computes runs as native code of the VM while others wait for their
   turn. It used to go to the interpreter as soon as there was another task.
 - Comprehensions and `List.map` run as native code of the VM.
+- On the VM, `List.set` changes a list in place when nothing else has it. It
+  used to copy the list each time.
 - [`Stream.Keyed`](docs/src/content/docs/reference/ui.md) keeps the rows a
   query selects, their count and their totals up to date from changes of
   single rows, without reading the others again. `Atom.keyed` shows such a
