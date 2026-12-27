@@ -1,5 +1,5 @@
-//! A program runs on the Engine while its regions compile and enters them
-//! once they are ready.
+//! A program runs in the interpreter until it is hot, goes on there while it
+//! compiles and enters its native code once that is ready.
 
 use std::collections::BTreeMap;
 use std::sync::mpsc::{self, Receiver};
@@ -14,12 +14,11 @@ use flick_core::numeric::{Arith, Num};
 use flick_vm_core::{Heap, ProgramOutcome, Value};
 use flick_vm_stdlib::HostMode;
 
-use super::CompiledRegionModule;
+use super::{CompiledRegionModule, calls_until_hot};
 use crate::native::backend::{
     LoopInstance, RegionBackend, RegionImage, RegionModule, active_region_backend,
 };
 use crate::native::compiled::CompiledLoopTable;
-use crate::native::region::heap::select::HeapPlan;
 use crate::native::{BailoutHook, RegionBailoutHook};
 use crate::prepare::prepare_base;
 use crate::{Prepared, execute_prepared_native_with_hooks};
@@ -106,14 +105,19 @@ fn region_calls(bytecode: &Prepared, regions: &CompiledRegionModule) -> u64 {
     counters.region_calls
 }
 
-/// The region calls before and after the backend gets `released`.
+/// The region calls of a run before and after the backend gets `released`, once
+/// earlier runs made it hot.
 fn calls_around_release(released: Option<Arc<dyn RegionBackend>>) -> (u64, u64) {
     let bytecode = Arc::new(sum());
     let (release, gate) = mpsc::channel();
     let backend = Arc::new(GatedBackend(Mutex::new(gate)));
-    let plan = HeapPlan::plain(&bytecode);
-    let regions = CompiledRegionModule::from_plan(plan, backend, true).expect("encode regions");
-    assert_eq!(regions.compiled_count(), 1);
+    let regions = CompiledRegionModule::with_source(&bytecode, backend);
+    // `main` is called once in each run
+    for _ in 1..calls_until_hot(&bytecode) {
+        assert_eq!(region_calls(&bytecode, &regions), 0);
+    }
+    assert!(!regions.is_compiling(), "one call too few");
+    assert_eq!(region_calls(&bytecode, &regions), 0);
     assert!(regions.is_compiling());
     let before = region_calls(&bytecode, &regions);
     release.send(released).expect("the compile thread waits");
@@ -124,11 +128,11 @@ fn calls_around_release(released: Option<Arc<dyn RegionBackend>>) -> (u64, u64) 
 }
 
 #[test]
-fn a_program_runs_before_its_regions_compile_and_enters_them_after() {
+fn a_program_runs_before_it_is_compiled_and_enters_the_code_after() {
     assert_eq!(calls_around_release(active_region_backend()), (0, 1));
 }
 
 #[test]
-fn a_region_module_that_fails_to_compile_leaves_the_program_interpreted() {
+fn a_program_that_fails_to_compile_stays_interpreted() {
     assert_eq!(calls_around_release(None), (0, 0));
 }

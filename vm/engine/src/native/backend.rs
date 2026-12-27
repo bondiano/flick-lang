@@ -150,14 +150,7 @@ pub fn register_region_backend(backend: Arc<dyn RegionBackend>) -> bool {
 /// Returns the active [`RegionBackend`], falling back to the built-in Wasmtime
 /// backend on native targets when `native-regions` is enabled.
 #[must_use]
-#[cfg_attr(
-    all(feature = "native-regions", not(target_arch = "wasm32")),
-    expect(
-        clippy::unnecessary_wraps,
-        reason = "returns None when native-regions is disabled and no custom backend is registered"
-    )
-)]
-pub(crate) fn active_region_backend() -> Option<Arc<dyn RegionBackend>> {
+pub fn active_region_backend() -> Option<Arc<dyn RegionBackend>> {
     if let Some(backend) = REGISTERED_BACKEND.get() {
         return Some(Arc::clone(backend));
     }

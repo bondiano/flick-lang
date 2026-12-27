@@ -354,7 +354,7 @@ function verifyHotSwapInvalidationAndCleanup(runChecked, vmWasm, flickBin, workD
       "let compute () =",
       "  let mut i = 0",
       "  let mut acc = 0",
-      "  while i < 100 do",
+      "  while i < 1000 do",
       "    acc = acc + scale i",
       "    i = i + 1",
       "  acc",
@@ -383,9 +383,9 @@ function verifyHotSwapInvalidationAndCleanup(runChecked, vmWasm, flickBin, workD
   );
   session.load_image(v1Bytes);
 
-  // Sum_{i=0..99} (i * 2) = 9900
+  // Sum_{i=0..999} (i * 2) = 999000
   const v1Result = evalToCompletion(session, "App.RegionSwap", "compute", true);
-  assert.equal(v1Result, "9900");
+  assert.equal(v1Result, "999000");
   const statsV1 = JSON.parse(session.region_stats());
   assert.ok(
     statsV1.lastCounters !== null &&
@@ -427,9 +427,9 @@ function verifyHotSwapInvalidationAndCleanup(runChecked, vmWasm, flickBin, workD
     `stale browser Wasm handle must be dropped on invalidation: ${JSON.stringify(statsAfterSwap)}`,
   );
 
-  // Re-run `compute`: must reflect the hot-swapped `scale x = x * 3 + 1` -> Sum_{i=0..99} (3i+1) = 14950.
+  // Re-run `compute`: must reflect the hot-swapped `scale x = x * 3 + 1` -> Sum_{i=0..999} (3i+1) = 1499500.
   const v2Result = evalToCompletion(session, "App.RegionSwap", "compute", true);
-  assert.equal(v2Result, "14950");
+  assert.equal(v2Result, "1499500");
   const statsV2 = JSON.parse(session.region_stats());
   assert.ok(
     statsV2.lastCounters !== null &&
@@ -455,7 +455,7 @@ function verifyHotSwapInvalidationAndCleanup(runChecked, vmWasm, flickBin, workD
     "active_region_handles() must return 0 after shutdown + free",
   );
   console.log(
-    `vm-wasm native hot-swap invalidation & cleanup: v1=9900 -> swap(scale) invalidated ${statsAfterSwap.invalidations} region(s) -> v2=14950 -> unload/shutdown activeHandles=0`,
+    `vm-wasm native hot-swap invalidation & cleanup: v1=999000 -> swap(scale) invalidated ${statsAfterSwap.invalidations} region(s) -> v2=1499500 -> unload/shutdown activeHandles=0`,
   );
 }
 

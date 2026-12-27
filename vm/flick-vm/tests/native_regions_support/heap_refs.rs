@@ -4,7 +4,7 @@ use flick_core::ir::memory::Name;
 use flick_vm::engine::native;
 use flick_vm::reference::Heap;
 
-use super::heap_objects::{is_in_place, run_program};
+use super::heap_objects::{is_in_place, is_in_place_and_leaves, run_program};
 use super::native_regions_support::lower_source;
 
 const MODULE: &str = "Regions.Refs";
@@ -259,7 +259,12 @@ fn cells_are_read_and_written_in_place() {
     for function in functions {
         for n in [3, 8, 15] {
             let counters = run_program(&program, MODULE, &mut Heap::new(), function, n);
-            assert!(is_in_place(&counters), "{function} {n}: {counters:?}");
+            // once in each round, to print
+            let leaves = if function == "outside" { 3 } else { 0 };
+            assert!(
+                is_in_place_and_leaves(&counters, leaves),
+                "{function} {n}: {counters:?}"
+            );
         }
     }
 }
