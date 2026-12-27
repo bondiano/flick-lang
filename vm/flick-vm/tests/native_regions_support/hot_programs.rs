@@ -17,13 +17,14 @@ use super::native_regions_support::{
 const MODULE: &str = "Regions.Hot";
 const FUEL: u64 = 200_000_000;
 
-const SRC: &str = r"
-module Regions.Hot exposing (told, seldom, chosen, caught, yielded, walked, stored, late, sorted)
+const SRC: &str = r#"
+module Regions.Hot exposing (told, seldom, scoped, chosen, caught, yielded, walked, stored, late, sorted)
 
 import Fail
 import Host
 import Int
 import List
+import Scope
 
 type error Bad = Bad Int
 
@@ -45,6 +46,24 @@ let seldom n =
   let mut sum = 0
   for x <- List.range 1 n do
     if x == n then Host.raw_stdout_line (Int.to_string sum)
+    sum = step sum x
+  sum
+
+close : Int -> Int ->{IO} Unit
+let close x sum = Host.raw_stdout_line "${show x} closes with ${show sum}"
+
+// a scope closes in the middle of the loop, before the turn goes on
+scoped : Int ->{IO} Int
+let scoped n =
+  let mut sum = 0
+  for x <- List.range 0 n do
+    if x % 50 == 0 then
+      let before = sum
+      scope {
+        Scope.add_finalizer (task { close x before })
+        Scope.add_finalizer (task { close x (step before x) })
+        Host.raw_stdout_line "${show x} opens"
+      }
     sum = step sum x
   sum
 
@@ -110,10 +129,10 @@ let summed = List.fold_left step 0 _
 sorted : Int -> Int
 let sorted n =
   summed (List.sort_by (fun a b -> compare (step a n) (step b n)) (List.range 0 n))
-";
+"#;
 
-const FUNCTIONS: [&str; 9] = [
-    "told", "seldom", "chosen", "caught", "yielded", "walked", "stored", "late", "sorted",
+const FUNCTIONS: [&str; 10] = [
+    "told", "seldom", "scoped", "chosen", "caught", "yielded", "walked", "stored", "late", "sorted",
 ];
 
 /// The native backend for a host that waits for the code. The program is then always

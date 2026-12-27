@@ -68,6 +68,9 @@ break programs.
   as when one rare branch of it prints.
   So does a function given to `List.fold_left`, `List.sort_by` and the like when
   the code that calls them is interpreted.
+- A loop of a VM program that leaves native code every few turns, as to print,
+  goes back to native code after each time. It used to stay interpreted unless
+  it had run natively for long: with 32 turns in between it is four times faster.
 - On the VM, `List.set` changes a list in place when nothing else has it. It
   used to copy the list each time.
 - [`Stream.Keyed`](docs/src/content/docs/reference/ui.md) keeps the rows a

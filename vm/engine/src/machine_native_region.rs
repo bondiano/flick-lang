@@ -37,8 +37,8 @@ const NATIVE_REGION_SHARED_FUEL: u64 = 20_000;
 const COOP_REGION_MIN_FUEL: u64 = 2_000_000;
 
 /// The fuel from which on a call was worth it, even if the interpreter had to
-/// finish it. Making its frames costs about as much.
-const MIN_FUEL_BEFORE_LEAVING: u64 = 1_000;
+/// finish it. Two frames cost about as much as 15 units save.
+const MIN_FUEL_BEFORE_LEAVING: u64 = 50;
 
 /// How a call of a region ended.
 pub(super) enum RegionResult {
