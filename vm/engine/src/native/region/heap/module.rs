@@ -405,6 +405,7 @@ fn globals(program_globals: usize, end: u32) -> GlobalSection {
     add(ValType::I64, &ConstExpr::i64_const(0)); // GL_UNWIND_VAL
     add(ValType::I32, &ConstExpr::i32_const(i32::MAX)); // GL_STACK_BUDGET
     add(ValType::I32, &ConstExpr::i32_const(0)); // GL_HEAP_BASE
+    add(ValType::I64, &ConstExpr::i64_const(0)); // GL_ITEMS
     for _ in 0..program_globals {
         add(
             ValType::I64,

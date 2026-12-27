@@ -29,9 +29,10 @@ pub(super) fn raising(bytecode: &EnginePrepared, functions: &BTreeSet<usize>) ->
         let from_closures = from_closures(bytecode, &raising);
         let raises = |instr: &Instr| match instr {
             Instr::Raise { .. } | Instr::FromResult { .. } => true,
-            Instr::Call { code, .. } | Instr::TailCall { code, .. } | Instr::Loop { code, .. } => {
-                raising.contains(code)
-            }
+            Instr::Call { code, .. }
+            | Instr::TailCall { code, .. }
+            | Instr::Loop { code, .. }
+            | Instr::GenerateStrict { code, .. } => raising.contains(code),
             Instr::Apply { .. } | Instr::TailApply { .. } | Instr::Try { .. } => from_closures,
             _ => false,
         };
