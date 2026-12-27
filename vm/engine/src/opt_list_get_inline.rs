@@ -19,11 +19,11 @@ use super::verify_bytecode_opt::function_return_arity;
 
 const MAX_SPLICED_CALLEE_INSTRS: usize = 48;
 
-/// True when `func` is a reserved `debug.helper` whose entry matches a
+/// True when `func` may join its caller and its entry matches a
 /// `Prelude.Option` constructor (`Some`/`None`), such as `Option.with_default`'s
 /// match helper.
 pub(super) fn is_option_match_helper(func: &CompiledFunction) -> bool {
-    func.debug.helper
+    func.debug.joins_caller
         && matches!(
             func.instructions.first(),
             Some(Instr::Match { pattern, .. } | Instr::MatchBranch { pattern, .. })
