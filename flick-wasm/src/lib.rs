@@ -37,6 +37,7 @@ mod plugins;
 mod repl;
 mod session_support;
 mod utf16;
+mod vm_build;
 
 pub use builtins::{builtin_interfaces, install_builtin_interfaces};
 pub use format::format;
@@ -80,6 +81,8 @@ pub struct Session {
     prepared_wasm: RefCell<Option<Box<PreparedEmit>>>,
     /// Contiguous packed `program` + typed-memory inputs blob awaiting `take_prepared_wasm_blob`.
     prepared_wasm_blob: RefCell<Option<Vec<u8>>>,
+    /// Encoded CBOR `memory::Program` blob awaiting `take_prepared_vm_blob`.
+    prepared_vm_blob: Option<Vec<u8>>,
 }
 
 impl Default for Session {
@@ -117,6 +120,7 @@ impl Session {
             prepared_blob: RefCell::new(None),
             prepared_wasm: RefCell::new(None),
             prepared_wasm_blob: RefCell::new(None),
+            prepared_vm_blob: None,
         }
     }
 
@@ -244,6 +248,28 @@ impl Session {
             .borrow_mut()
             .take()
             .unwrap_or_default()
+    }
+
+    /// Lowers the current module for whole-program Flick VM execution (`#2541`).
+    pub fn build_vm(&mut self, profile: &str, mode: &str) -> String {
+        self.prepared_vm_blob = None;
+        let (reply_json, blob) = {
+            let emitted = self.emitted_mut();
+            vm_build::build_vm_json(
+                profile,
+                mode,
+                &emitted.analysis,
+                &emitted.sources,
+                |s, d| self.diagnostics(s, d),
+            )
+        };
+        self.prepared_vm_blob = blob;
+        reply_json
+    }
+
+    /// Returns and clears the CBOR `memory::Program` blob from [`Self::build_vm`].
+    pub fn take_prepared_vm_blob(&mut self) -> Vec<u8> {
+        self.prepared_vm_blob.take().unwrap_or_default()
     }
 
     /// Validates a narrow binary/IR `flick:backend@0.1.0` reply returned by the
@@ -416,6 +442,7 @@ impl Session {
         self.prepared_blob = RefCell::new(None);
         self.prepared_wasm = RefCell::new(None);
         self.prepared_wasm_blob = RefCell::new(None);
+        self.prepared_vm_blob = None;
         let host = Demo::new(&self.text, &self.packages, &self.virtual_pkgs);
         let mut cache = self.cache.borrow_mut();
         self.analysis =

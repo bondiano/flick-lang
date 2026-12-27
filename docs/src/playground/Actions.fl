@@ -6,6 +6,7 @@ module Actions exposing (
   rerun,
   load_compiler,
   switch_compiler,
+  set_engine,
   edit,
   edited,
   open_file,
@@ -38,13 +39,21 @@ module Actions exposing (
   finish_local_step,
 )
 
-import Dom exposing (compiler_in_address, load_markdown, notify, source_value, tab_in_address)
+import Dom exposing (
+  compiler_in_address,
+  engine_in_address,
+  load_markdown,
+  notify,
+  source_value,
+  tab_in_address,
+)
 import Examples exposing (Example)
 import JsError exposing (JsError(..))
 import ReplPhrases exposing (to_repl_phrases)
 import State exposing (
   Compiler(..),
   Diagnostic,
+  Engine(..),
   Execution,
   Generated,
   Model,
@@ -135,6 +144,12 @@ foreign from "./compiler.ts"
     cancel signal
   prepare_tests : String -> String -> String -> Bool ->{Async; JsError} PreparedRun "prepareTests"
     arity 4
+    cancel signal
+  prepare_vm_run : String -> String ->{Async; JsError} PreparedRun "prepareVmRun"
+    arity 2
+    cancel signal
+  prepare_vm_tests : String -> String -> String ->{Async; JsError} PreparedRun "prepareVmTests"
+    arity 3
     cancel signal
   run_prepared : PreparedRun ->{Async; JsError} Execution "runPrepared"
     arity 1
@@ -358,6 +373,12 @@ let rerun model =
   if m.autorun && fresh && idle then
     update model ({ ..._; silent_run = true })
     notify "fp-run"
+
+set_engine : Atom.Writable Model -> Engine ->{IO, Atom.Write} Unit
+let set_engine model engine =
+  if (Atom.current model).engine != engine then
+    close_preview ()
+    update model ({ ..._; engine; silent_run = false })
 
 set_run_mode : Atom.Writable Model -> RunMode ->{IO, Atom.Write} Unit
 let set_run_mode model mode =
@@ -669,6 +690,7 @@ let restore_module model =
   if cur.allow_release && cur.release_tag != "" && compiler_in_address () == "release" then
     set_compiler_channel "release"
     update model ({ ..._; compiler = ReleaseCompiler })
+  if engine_in_address () == "vm" then update model ({ ..._; engine = VmEngine })
   try
     let restored = restore_draft ()
     // code from a link, or a broken link, never runs by itself
@@ -961,6 +983,7 @@ let run_program model =
       execution = empty_execution
       ran_source = program m
       ran_compiler = m.compiler
+      ran_engine = m.engine
       ran_profile = m.profile
       ran_mode = m.run_mode
       ran_filter = m.test_filter
@@ -969,7 +992,12 @@ let run_program model =
     let execution =
       try
         let prepared =
-          if m.run_mode == Main then
+          if m.engine == VmEngine then
+            if m.run_mode == Main then
+              prepare_vm_run m.source (profile_name m.profile)
+            else
+              prepare_vm_tests m.source (profile_name m.profile) m.test_filter
+          else if m.run_mode == Main then
             prepare_run m.source (profile_name m.profile)
           else
             prepare_tests m.source (profile_name m.profile) m.test_filter false

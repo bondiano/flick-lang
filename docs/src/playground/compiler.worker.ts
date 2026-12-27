@@ -85,6 +85,29 @@ export interface TestEntry {
   readonly entry: string;
 }
 
+export interface VmBuilt {
+  readonly ok: boolean;
+  readonly module: string | null;
+  readonly entry: string | null;
+  readonly rootModule: string | null;
+  readonly rootName: string | null;
+  readonly mode: "main" | "tests";
+  readonly diagnostics: Array<Diagnostic>;
+  readonly unsupportedReason: string | null;
+  readonly blob?: ArrayBuffer;
+}
+
+interface RawVmBuild {
+  readonly ok: boolean;
+  readonly module: string | null;
+  readonly entry: string | null;
+  readonly rootModule: string | null;
+  readonly rootName: string | null;
+  readonly mode: string;
+  readonly diagnostics: Array<DiagnosticEvent>;
+  readonly unsupportedReason: string | null;
+}
+
 /** An explicit exercise check receives declarations and the same runnable emit. */
 export interface CompiledExercise extends Generated {
   readonly built: Built;
@@ -96,6 +119,7 @@ export type Operation =
   | { readonly action: "check"; readonly source: string }
   | { readonly action: "compile"; readonly source: string; readonly profile: string; readonly declarations?: boolean }
   | { readonly action: "build"; readonly source: string; readonly profile: string }
+  | { readonly action: "build_vm"; readonly source: string; readonly profile: string; readonly mode: "main" | "tests" }
   | { readonly action: "hover"; readonly source: string; readonly at: number; readonly maxSteps?: number }
   | { readonly action: "definition"; readonly source: string; readonly at: number }
   | { readonly action: "complete"; readonly source: string; readonly at: number; readonly dotted: boolean }
@@ -127,6 +151,7 @@ export type Result =
   | Array<Diagnostic>
   | Generated
   | Built
+  | VmBuilt
   | Hover
   | DefinitionTarget
   | null
@@ -381,6 +406,43 @@ onmessage = async (event: MessageEvent<Request | HostControlMessage>) => {
       case "build": {
         const built = await emitted(request.source, request.packages, request.profile);
         result = { files: built.files, entry: built.entry, tests: built.tests, diagnostics: diagnostics(request.source, built.diagnostics) };
+        break;
+      }
+      case "build_vm": {
+        await analysed(request.source, request.packages);
+        const current = session as Session;
+        const raw = JSON.parse(current.build_vm(request.profile, request.mode)) as RawVmBuild;
+        const diags = diagnostics(request.source, raw.diagnostics);
+        if (raw.ok) {
+          const bytes = current.take_prepared_vm_blob();
+          const buf =
+            bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+              ? (bytes.buffer as ArrayBuffer)
+              : bytes.slice().buffer;
+          const vmBuilt: VmBuilt = {
+            ok: true,
+            module: raw.module,
+            entry: raw.entry,
+            rootModule: raw.rootModule,
+            rootName: raw.rootName,
+            mode: raw.mode === "tests" ? "tests" : "main",
+            diagnostics: diags,
+            unsupportedReason: null,
+            blob: buf,
+          };
+          postMessage({ id: request.id, result: vmBuilt } satisfies Reply, { transfer: [buf] });
+          return;
+        }
+        result = {
+          ok: false,
+          module: raw.module,
+          entry: raw.entry,
+          rootModule: raw.rootModule,
+          rootName: raw.rootName,
+          mode: raw.mode === "tests" ? "tests" : "main",
+          diagnostics: diags,
+          unsupportedReason: raw.unsupportedReason,
+        } satisfies VmBuilt;
         break;
       }
       case "hover": {
