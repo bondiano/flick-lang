@@ -68,7 +68,9 @@ Flick separates those responsibilities over one shared semantic foundation:
   for each instruction of the program, another thread compiles all of it, and
   the program enters the native code once that is ready. A browser compiles at
   the same moment, but the program waits. Where a function comes to something
-  that native code does not cover, the interpreter goes on from there.
+  that native code does not cover, the interpreter goes on from there. A task
+  that a host runs in steps leaves a long native loop at the end of its step. A
+  debugger attached during that pause stops in the middle of the loop.
 
 <figure class="arch-figure">
 <div class="arch-scroll">
