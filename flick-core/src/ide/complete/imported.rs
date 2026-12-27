@@ -3,7 +3,6 @@
 use super::{Completion, CompletionKind, IMPORTED, Ide, MISFIT, completion, exposed, item, tree};
 use crate::iface::Namespace;
 use crate::project::Analyzed;
-use crate::resolve::import_entries;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::Type;
 
@@ -22,7 +21,7 @@ impl Ide<'_> {
             .is_some_and(|node| node.kind == K::NameType);
         let mut qualifiers = Vec::new();
         for import in m.tree.nodes().filter(|n| n.kind == K::ImportDecl) {
-            for entry in import_entries(import, text) {
+            for entry in m.import_entries(import, text) {
                 let Some(interface) = self.completion_interface(&entry.module, m) else {
                     continue;
                 };

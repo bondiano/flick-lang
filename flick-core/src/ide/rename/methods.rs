@@ -15,7 +15,7 @@ type MethodAt = (Symbol, (u32, u32));
 
 impl Ide<'_> {
     pub(super) fn method_class(&self, e: &Entity) -> Result<Option<String>, String> {
-        let Some(m) = self.analysis.module(&e.module) else {
+        let Some(m) = self.analysis.by_id(&e.module) else {
             return Ok(None);
         };
         let ds: Vec<_> = declarations(&m.tree, self.text(m.file), m.file)
@@ -99,8 +99,7 @@ impl Ide<'_> {
             namespace: Namespace::Value,
             name: t.text(self.text(file)).to_owned(),
         };
-        if self.analysis.module(module).is_some()
-            && self.method_class(&e)?.as_deref() != Some(class)
+        if self.analysis.by_id(module).is_some() && self.method_class(&e)?.as_deref() != Some(class)
         {
             return Err("this member has no unambiguous class method declaration".into());
         }

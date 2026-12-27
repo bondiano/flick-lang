@@ -27,7 +27,7 @@ fn a_runner_less_main_gets_the_host_root_in_both_profiles() {
 #[test]
 fn the_root_answers_only_the_host_services() {
     let modules = run::compile_source(
-        r#"module App exposing (main)
+        r#"module Main exposing (main)
 import Host
 service Other =
   read : Unit ->{} String
@@ -58,7 +58,7 @@ let main () =
         // the defect is the missing handler, after cleanup without a leak
         assert_eq!(
             run::run_main_counted(&modules, &main, 100_000, release).err(),
-            Some("no handler of App.Other.read is in effect".to_owned()),
+            Some("no handler of Main.Other.read is in effect".to_owned()),
             "release={release}"
         );
     }

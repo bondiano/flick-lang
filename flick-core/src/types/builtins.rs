@@ -52,7 +52,7 @@ pub fn sees_module(packages: Option<&[&str]>, module: &str) -> bool {
 }
 
 /// The package of the core modules: `packages/core`, built into the compiler.
-const CORE_PACKAGE: &str = "core";
+pub const CORE_PACKAGE: &str = "core";
 
 /// The tables that bind the foreign declarations of the core modules and the
 /// implicit packages on the go target, as `(package, file, text)`: a table is

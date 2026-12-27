@@ -1,9 +1,9 @@
 #[test]
 fn real_escaped_closures_preserve_shared_captures_in_both_profiles() {
-    let text = r#"module App exposing (answer)
+    let text = r#"module Main exposing (answer)
 
 make : String -> String -> String
-let make prefix = fun suffix -> prefix ++ suffix
+let make prefix = (prefix ++)
 
 answer : Unit -> String
 let answer () =
@@ -11,7 +11,7 @@ let answer () =
   let discarded = append " discarded"
   append " world"
 "#;
-    let entry = Name::new("App", "answer");
+    let entry = Name::new("Main", "answer");
     for release in [false, true] {
         let program = source_program(text, release, &entry);
         let mut heap = Heap::new();
@@ -29,7 +29,7 @@ let answer () =
 
 #[test]
 fn real_curried_local_recursion_keeps_the_outer_self_and_capture() {
-    let text = r#"module App exposing (answer)
+    let text = r#"module Main exposing (answer)
 
 answer : Unit -> String
 let answer () =
@@ -39,7 +39,7 @@ let answer () =
     if n == 0 then prefix ++ value else loop (n - 1) value
   loop 2000 "kept"
 "#;
-    let entry = Name::new("App", "answer");
+    let entry = Name::new("Main", "answer");
     for release in [false, true] {
         let program = source_program(text, release, &entry);
         let mut heap = Heap::new();
@@ -122,7 +122,7 @@ fn selected_corpus_cases_run_on_the_counted_path() {
 
 #[test]
 fn dictionary_only_captures_survive_escaped_lambdas() {
-    let text = r"module App exposing (answer)
+    let text = r"module Main exposing (answer)
 
 render : Show a => a -> Unit -> String
 let render value = fun () -> show value
@@ -132,7 +132,7 @@ let answer () =
   let saved = render 123
   saved ()
 ";
-    let entry = Name::new("App", "answer");
+    let entry = Name::new("Main", "answer");
     for release in [false, true] {
         let program = source_program(text, release, &entry);
         let mut heap = Heap::new();
@@ -146,7 +146,7 @@ let answer () =
 
 #[test]
 fn short_circuit_and_pipe_argument_order_follow_source_execution() {
-    let text = r#"module App exposing (answer)
+    let text = r#"module Main exposing (answer)
 
 import Host
 
@@ -173,7 +173,7 @@ let answer () =
   let piped = argument () |> function ()
   Host.raw_stdout_line (show (ordinary + piped))
 "#;
-    let entry = Name::new("App", "answer");
+    let entry = Name::new("Main", "answer");
     for release in [false, true] {
         let program = source_program(text, release, &entry);
         let mut heap = Heap::new();
@@ -187,7 +187,7 @@ let answer () =
 
 #[test]
 fn nullary_constructor_identity_and_record_tag_fields_keep_distinct_semantics() {
-    let text = r#"module App exposing (answer)
+    let text = r#"module Main exposing (answer)
 
 type Color = Red | Blue deriving Eq
 
@@ -196,7 +196,7 @@ let answer () =
   let record = { _tag = "user field" }
   Red == Red && Red != Blue && record._tag == "user field"
 "#;
-    let entry = Name::new("App", "answer");
+    let entry = Name::new("Main", "answer");
     for release in [false, true] {
         let program = source_program(text, release, &entry);
         let mut heap = Heap::new();
@@ -210,7 +210,7 @@ let answer () =
 
 #[test]
 fn tasks_are_lazy_replayable_owned_values_not_callable_closures() {
-    let text = r#"module App exposing (answer)
+    let text = r#"module Main exposing (answer)
 
 import Host
 
@@ -228,7 +228,7 @@ let answer () =
   let second = await job
   first ++ second
 "#;
-    let entry = Name::new("App", "answer");
+    let entry = Name::new("Main", "answer");
     for release in [false, true] {
         let program = source_program(text, release, &entry);
         let mut heap = Heap::new();
@@ -243,7 +243,7 @@ let answer () =
 
 #[test]
 fn root_cell_arena_breaks_closure_cycles_without_a_collector() {
-    let text = r#"module App exposing (main)
+    let text = r#"module Main exposing (main)
 
 import Ref
 import Host
@@ -278,13 +278,13 @@ let main () =
 #[test]
 fn task_mains_keep_one_execution_arena_across_function_and_await_stages() {
     let sources = [
-        r#"module App exposing (main)
+        r#"module Main exposing (main)
 
 import Host
 main : Eff {IO} none Unit
 let main = task { Host.raw_stdout_line "task main" }
 "#,
-        r#"module App exposing (main)
+        r#"module Main exposing (main)
 
 import Ref
 import Host
@@ -308,17 +308,17 @@ let main () =
 
 #[test]
 fn ref_modify_keeps_result_before_new_contents_and_retains_shared_values() {
-    let text = r#"module App exposing (answer)
+    let text = r#"module Main exposing (answer)
 import Ref
 answer : Unit ->{State} String
 let answer () =
   let cell = Ref.make "old"
   let before = Ref.get cell
-  let result = Ref.modify cell (fun old -> (old ++ ": result", "new"))
+  let result = Ref.modify cell (_ ++ ": result", "new")
   let after = Ref.get cell
   before ++ ", " ++ result ++ ", " ++ after
 "#;
-    let entry = Name::new("App", "answer");
+    let entry = Name::new("Main", "answer");
     for release in [false, true] {
         let program = source_program(text, release, &entry);
         let mut heap = Heap::new();
@@ -332,7 +332,7 @@ let answer () =
 
 #[test]
 fn cell_contents_keep_a_last_use_constructor_shared_for_fbip_fallback() {
-    let text = r#"module App exposing (answer)
+    let text = r#"module Main exposing (answer)
 
 import Ref
 
@@ -347,7 +347,7 @@ let answer () =
   let (new_left, _) = changed
   old_left ++ ", " ++ new_left
 "#;
-    let entry = Name::new("App", "answer");
+    let entry = Name::new("Main", "answer");
     for release in [false, true] {
         let program = source_program(text, release, &entry);
         let mut heap = Heap::new();
@@ -363,7 +363,7 @@ let answer () =
 
 #[test]
 fn ref_same_and_existing_get_and_set_wrapper_preserve_identity_and_snapshot() {
-    let text = r#"module App exposing (answer)
+    let text = r#"module Main exposing (answer)
 import Ref
 answer : Unit ->{State} String
 let answer () =
@@ -376,7 +376,7 @@ let answer () =
   else
     "wrong identity"
 "#;
-    let entry = Name::new("App", "answer");
+    let entry = Name::new("Main", "answer");
     for release in [false, true] {
         let program = source_program(text, release, &entry);
         let mut heap = Heap::new();
@@ -392,7 +392,7 @@ let answer () =
 
 #[test]
 fn arena_slot_alias_prevents_destructive_fbip_reuse() {
-    let text = r#"module App exposing (answer)
+    let text = r#"module Main exposing (answer)
 import Arena
 
 replace : String -> (String, String) -> (String, String)
@@ -408,7 +408,7 @@ let answer () = scope {
   old_left ++ ", " ++ new_left
 }
 "#;
-    let entry = Name::new("App", "answer");
+    let entry = Name::new("Main", "answer");
     for release in [false, true] {
         let program = source_program(text, release, &entry);
         let mut heap = Heap::new();
@@ -424,7 +424,7 @@ let answer () = scope {
 
 #[test]
 fn source_acquisition_uses_the_selected_outer_owner() {
-    let text = r#"module App exposing (answer)
+    let text = r#"module Main exposing (answer)
 import Arena
 
 answer : Unit ->{State} String
@@ -438,7 +438,7 @@ let answer () = scope outer {
   Arena.get view
 }
 "#;
-    let entry = Name::new("App", "answer");
+    let entry = Name::new("Main", "answer");
     for release in [false, true] {
         let program = source_program(text, release, &entry);
         let mut heap = Heap::new();

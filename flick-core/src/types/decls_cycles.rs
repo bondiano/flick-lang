@@ -41,23 +41,11 @@ impl Checker<'_> {
             })
             .collect();
         let mut cyclic = vec![false; types.len()];
-        for at in 0..types.len() {
-            if cyclic[at] {
-                continue;
-            }
-            let Some(cycle) = resolve::shortest_cycle(at, &edges) else {
-                continue;
-            };
+        for (cycle, chain) in resolve::cycles(&edges, &|i| &types[i].0) {
             for &member in &cycle {
                 cyclic[member] = true;
             }
-            let name = &types[at].0;
-            let chain = cycle
-                .iter()
-                .chain([&at])
-                .map(|&i| types[i].0.as_str())
-                .collect::<Vec<_>>()
-                .join(" -> ");
+            let name = &types[cycle[0]].0;
             if let Some(member) = members
                 .iter()
                 .find(|member| self.con_token(member).as_ref() == Some(name))

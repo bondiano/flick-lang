@@ -96,7 +96,7 @@ fn project_module(
     // the built-in modules project the same in every request: once a session;
     // external package modules may grow across requests and skip unchanged files.
     write_elsewhere(snapshot, &elsewhere, written.insert(elsewhere.clone()));
-    let specifier = |m: &str| match snapshot.analysis.module(m) {
+    let specifier = |m: &str| match snapshot.analysis.by_id(m) {
         Some(other) if other.package.is_none() => relative(dir, &other.path),
         _ => relative(dir, &elsewhere.join(projection::file_of(m))),
     };
@@ -131,7 +131,7 @@ fn write_elsewhere(snapshot: &Snapshot, dir: &Path, write_builtins: bool) {
             if m == interface.module {
                 return pkg.map(str::to_owned);
             }
-            analysis.module(m).and_then(|found| found.package.clone())
+            analysis.by_id(m).and_then(|found| found.package.clone())
         };
         let Projected { file, text, .. } =
             projection::project_interface(interface, fingerprint, &lookup, &package, &specifier);
@@ -158,7 +158,7 @@ fn write_elsewhere(snapshot: &Snapshot, dir: &Path, write_builtins: bool) {
         }
     }
     for (interface, _) in analysis.packages.values() {
-        if analysis.module(&interface.module).is_none() {
+        if analysis.by_id(&interface.module).is_none() {
             write_one(interface, None);
         }
     }

@@ -15,7 +15,7 @@ use crate::project::{Compilation, Host, ModuleCache, TargetOverride, normalize};
 use crate::resolve::{Import, declarations, module_syntax};
 use crate::source::{FileId, Span};
 use crate::syntax::cst::Node;
-use crate::types::{Type, builtins};
+use crate::types::{Type, builtins, written};
 
 /// Names defined or imported by a phrase, used to avoid re-importing shadowed names.
 pub(super) struct PhraseOwn {
@@ -430,7 +430,12 @@ impl Session {
         let imports = if expression {
             Vec::new()
         } else {
-            module_syntax(tree, input, file).imports
+            let mut imports = self.with_ids(module_syntax(tree, input, file)).imports;
+            for import in &mut imports {
+                let path = written(&import.module);
+                import.alias.take_if(|alias| *alias == path);
+            }
+            imports
         };
         let mut own: BTreeSet<Name> = BTreeSet::new();
         let mut brought: Vec<(Name, String, Option<Export>)> = Vec::new();

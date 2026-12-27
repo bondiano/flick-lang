@@ -315,7 +315,7 @@ impl Session {
         if is_decl {
             let temp_file = FileId::new(0);
             let parsed = parse_repl_phrase(&normalized, temp_file);
-            let syntax = module_syntax(&parsed.tree, &normalized, temp_file);
+            let syntax = self.with_ids(module_syntax(&parsed.tree, &normalized, temp_file));
             again.extend(syntax.imports.into_iter().map(|i| i.module));
             for d in declarations(&parsed.tree, &normalized, temp_file) {
                 own.insert((Space::of(d.namespace), d.name));
