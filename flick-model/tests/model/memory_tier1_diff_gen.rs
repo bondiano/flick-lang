@@ -160,7 +160,7 @@ fn generated_programs_match_tier0_outcome_and_value_with_zero_leaks() {
             .wrapping_add(1_442_695_040_888_963_407);
         u32::try_from(rng_state >> 32).expect("shifted u64 fits u32")
     };
-    let entry_path = ModelPath::new("Fixture", "program");
+    let entry_path = ModelPath::new("Fixtures", "program");
     for seed in 0..400 {
         let len = (next_u32() as usize % 40) + 6;
         let choices: Vec<u32> = (0..len).map(|_| next_u32()).collect();

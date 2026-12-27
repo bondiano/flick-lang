@@ -74,7 +74,7 @@ impl Loader<'_> {
     }
 
     /// The directory a module of `root` names itself from.
-    fn root_dir(&self, root: &Root) -> Option<PathBuf> {
+    pub(super) fn root_dir(&self, root: &Root) -> Option<PathBuf> {
         match (root, self.project) {
             (Root::Source, Some(p)) => Some(p.source_root()),
             (Root::Test, Some(p)) => Some(p.test_root()),
@@ -110,16 +110,13 @@ impl Loader<'_> {
         let named = expected.as_ref().and_then(|e| e.as_deref());
         let (parse, syntax) = self.syntax_of(path, file, loader.is_some(), named);
         let header = syntax.header.as_ref();
-        let mut name = match (header, &expected) {
+        let name = match (header, &expected) {
             (Some(h), _) => h.name.clone(),
             (None, Some(Some(name))) => name.clone(),
             _ => String::new(),
         };
         if let Some(expected) = &expected {
             self.check_header(path, file, root_dir.as_deref(), expected.as_deref(), header);
-        }
-        if companion.is_some() && !name.is_empty() {
-            name.push_str(COMPANION);
         }
         if let (Root::Other(dir), Some(h)) = (&mut root, header) {
             // `x/App/Users.fl` declaring `App.Users` imports siblings from `x/`
@@ -129,6 +126,16 @@ impl Loader<'_> {
                 .and_then(|p| p.strip_suffix(tail.to_str()?))
                 .map(PathBuf::from);
         }
+        let mut name = self.module_id(&root, &name);
+        let mut syntax = self.with_ids(&root, syntax);
+        if syntax.header.as_ref().is_some_and(|h| h.name != name) {
+            let header = Arc::make_mut(&mut syntax).header.as_mut();
+            header.expect("a header").name.clone_from(&name);
+        }
+        if companion.is_some() && !name.is_empty() {
+            name.push_str(COMPANION);
+        }
+        let header = syntax.header.as_ref();
         let index = self.modules.len();
         #[cfg(feature = "native-project")]
         if companion.is_none() && matches!(root, Root::Source | Root::Test | Root::Proof) {
@@ -239,13 +246,10 @@ impl Loader<'_> {
     /// module paths are unique in a graph, so it does not shadow that one.
     #[cfg(feature = "native-project")]
     fn duplicate_of_package(&mut self, name: &str, at: Span) {
-        // a built-in module never loads from the package, so it shadows nothing
-        let Some(project) = self
-            .project
-            .filter(|_| !name.is_empty() && !super::imports::built_in(name))
-        else {
+        let Some(project) = self.project.filter(|_| !name.is_empty()) else {
             return;
         };
+        let path = types::written(name);
         let file = module_path(name);
         let declared = (self.packages.libraries())
             .filter(|(package, dir, _)| {
@@ -254,6 +258,7 @@ impl Loader<'_> {
                     .dependencies
                     .iter()
                     .any(|d| d.name == *package)
+                    && self.module_id(&Root::Package((*package).to_owned()), &path) == name
                     && self.host.read(&dir.join(&file)).is_ok()
             })
             .find_map(|(package, _, _)| {
@@ -376,7 +381,7 @@ fn companion_syntax(syntax: Arc<ModuleSyntax>, name: &str, file: FileId) -> Arc<
     syntax.imports.push(Import {
         module: module.to_owned(),
         span,
-        alias: None,
+        alias: Some(types::written(module).into_owned()).filter(|path| path != module),
         exposing: vec![Item {
             kind: ItemKind::All,
             name: String::new(),

@@ -56,7 +56,7 @@ impl Ide<'_> {
         module: &str,
         record: &str,
     ) -> Result<(), String> {
-        let m = (self.analysis.module(module))
+        let m = (self.analysis.by_id(module))
             .ok_or_else(|| format!("`{record}` is declared outside the project"))?;
         let text = self.text(m.file);
         let written = (m.tree.nodes())
@@ -289,7 +289,7 @@ impl Ide<'_> {
             seen.push((module.to_string(), name.to_string()));
             if let Some(body) = self.alias_body(module, name) {
                 found = self.reaches(body, owner, labels, seen);
-            } else if let Some(m) = self.analysis.module(module) {
+            } else if let Some(m) = self.analysis.by_id(module) {
                 found = (m.typing.declarations.exports.iter())
                     .filter(|e| e.entity.namespace == Namespace::Constructor)
                     .filter(|e| e.parent.as_deref() == Some(name.as_str()))

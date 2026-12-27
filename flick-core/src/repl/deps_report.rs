@@ -12,6 +12,7 @@ use super::reload::first_line_preview;
 use super::render::Space;
 use crate::diagnostics::Diagnostic;
 use crate::iface::{Decl, Export, Namespace};
+use crate::types::written;
 
 /// The question a dependency query asks about a value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,7 +75,7 @@ impl Session {
         if query != DependencyQuery::Uses {
             unknown_users(&mut out, &graph, &target, method);
         }
-        Ok(out.trim_end().to_owned())
+        Ok(written(out.trim_end()).into_owned())
     }
 
     /// The module and name of the value `name` names: the newest session
