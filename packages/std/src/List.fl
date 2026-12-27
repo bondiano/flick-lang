@@ -170,7 +170,7 @@ let map f xs =
       | Some x -> f x
       | None -> f first
     )
-  @native "flick:rt" "listMap" when js || go
+  @native "flick:rt" "listMap" when js || go || vm
     arity 2
     retention call
 
