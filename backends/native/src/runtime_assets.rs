@@ -32,6 +32,10 @@ const ALL_HEADERS: &[(&str, &str)] = &[
         "runtime/include/flick_native_collections.h",
         include_str!("../runtime/include/flick_native_collections.h"),
     ),
+    (
+        "runtime/include/flick_native_arena.h",
+        include_str!("../runtime/include/flick_native_arena.h"),
+    ),
 ];
 
 const NATIVE_UNITS: &[(&str, &str)] = &[
@@ -88,6 +92,10 @@ const NATIVE_UNITS: &[(&str, &str)] = &[
         "runtime/src/collections_hashring.c",
         include_str!("../runtime/src/collections_hashring.c"),
     ),
+    (
+        "runtime/src/bump_arena.c",
+        include_str!("../runtime/src/bump_arena.c"),
+    ),
 ];
 
 const WASM32_UNITS: &[(&str, &str)] = &[
@@ -135,6 +143,10 @@ const WASM32_UNITS: &[(&str, &str)] = &[
     (
         "runtime/src/collections_hashring.c",
         include_str!("../runtime/src/collections_hashring.c"),
+    ),
+    (
+        "runtime/src/bump_arena.c",
+        include_str!("../runtime/src/bump_arena.c"),
     ),
 ];
 
@@ -205,6 +217,10 @@ impl RuntimeUsage {
 
     pub fn mark_effects(&mut self) {
         self.0 |= Self::RC | Self::EFFECTS;
+    }
+
+    pub fn mark_arena(&mut self) {
+        self.0 |= Self::RC | Self::ARENA;
     }
 
     pub fn mark_posix(&mut self) {
@@ -314,6 +330,10 @@ impl RuntimeUsage {
                 include_str!("../runtime/include/flick_native.h"),
             ),
             (
+                "runtime/include/flick_native_arena.h",
+                include_str!("../runtime/include/flick_native_arena.h"),
+            ),
+            (
                 "runtime/include/flick_native_cps.h",
                 include_str!("../runtime/include/flick_native_cps.h"),
             ),
@@ -401,12 +421,8 @@ impl RuntimeUsage {
         }
         if self.has_arena() {
             files.push((
-                "runtime/src/effects.c",
-                include_str!("../runtime/src/effects.c"),
-            ));
-            files.push((
-                "runtime/src/arena.c",
-                include_str!("../runtime/src/arena.c"),
+                "runtime/src/bump_arena.c",
+                include_str!("../runtime/src/bump_arena.c"),
             ));
         }
         if self.has_posix() {

@@ -50,6 +50,7 @@ mod patterns_checks;
 mod patterns_test;
 mod plugin_values;
 mod ref_collection;
+pub mod scratch_arena;
 pub mod transient_session;
 pub mod val;
 
@@ -76,4 +77,5 @@ pub use marshal::{
 pub use ops::tagged_header;
 pub use ops_kernel_lazy::FlatListIterBranch;
 pub use ops_runtime::FlatReason;
+pub use scratch_arena::FlatScratchStats;
 pub use val::FlatVal;

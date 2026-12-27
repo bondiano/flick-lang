@@ -196,6 +196,8 @@ typedef struct flick_alloc_stats {
 
 #ifdef __wasm__
 void *flick_wasm_page_alloc(size_t bytes);
+void *flick_wasm_calloc(size_t count, size_t size);
+void flick_wasm_free(void *ptr);
 #endif
 
 flick_alloc_stats_t flick_alloc_stats(void);
@@ -577,6 +579,9 @@ int32_t flick_f64_compare_total(double a, double b);
 
 /* Versioned VM / native / standalone library ABI boundary (#2531). */
 #include "flick_native_boundary.h"
+
+/* Bounded slab bump-pointer arenas for inferred temporaries (#2564). */
+#include "flick_native_arena.h"
 
 #ifdef __cplusplus
 }

@@ -9,7 +9,7 @@ use flick_backend_support::specialize::{SpecExpr, SpecExprKind};
 use super::CodegenError;
 use super::closure::{emit_partial_application, lower_closure_call, lower_direct_lambda};
 use super::expr::{FnLower, format_call_args};
-use super::numeric::{LlvmVal, emit_shift, emit_unsafe_div_rem};
+use super::numeric::LlvmVal;
 use super::ownership::{collect_used_locals, emit_release_val};
 use super::runtime_calls::TAG_ADT;
 use super::types::{LlvmType, llvm_type_of_rep_unboxed};
@@ -208,6 +208,18 @@ impl FnLower<'_> {
                         &vals,
                     ));
                 }
+                if let Some((arena_reg, needs_fin)) = self.active_arena_for(expr) {
+                    return Ok(self.rt.emit_arena_heap_aggregate(
+                        self.mw,
+                        &mut self.fw,
+                        self.catalog,
+                        &arena_reg,
+                        needs_fin,
+                        TAG_ADT,
+                        &info.tag.to_string(),
+                        &vals,
+                    ));
+                }
                 let reuse_tok = self.pending_reuse.take();
                 Ok(self.rt.emit_heap_aggregate_with_reuse(
                     self.mw,
@@ -293,167 +305,6 @@ impl FnLower<'_> {
                     emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &cl_val);
                 }
                 Ok(out)
-            }
-        }
-    }
-
-    #[expect(
-        clippy::too_many_lines,
-        reason = "dispatches built-in foreign intrinsics with borrow-aware lowering"
-    )]
-    pub(super) fn lower_foreign_call(
-        &mut self,
-        module: &str,
-        name: &str,
-        args: &[&SpecExpr],
-        whole: &SpecExpr,
-        live_after: &BTreeSet<String>,
-    ) -> Result<LlvmVal, CodegenError> {
-        if let Some(val) =
-            self.try_lower_dense_foreign_call(module, name, args, whole, live_after)?
-        {
-            return Ok(val);
-        }
-        let span = whole.span;
-        let binding = self.lookup_foreign_binding(module, name);
-        let is_kernel = binding
-            .as_ref()
-            .is_some_and(|(m, _)| m == "flick:rt" || m == "flick:String");
-        // Kernel intrinsics are lowered directly to typed LLVM operations and
-        // never need generic heap-boxed arguments added by polymorphic foreign calls.
-        let unboxed_args: Vec<&SpecExpr> = args
-            .iter()
-            .map(|&a| {
-                if is_kernel && let SpecExprKind::Box { expr: inner, .. } = &a.kind {
-                    inner.as_ref()
-                } else {
-                    a
-                }
-            })
-            .collect();
-        let args = unboxed_args.as_slice();
-
-        // Strictly borrowing read-only kernels avoid retain+release pairs on live
-        // locals inside tight fused loops (`#2561`).
-        if let Some((fmod, fname)) = binding.as_ref()
-            && let Some(val) =
-                self.try_lower_borrowed_kernel_foreign(fmod, fname, args, whole, live_after)?
-        {
-            return Ok(val);
-        }
-
-        // Strictly borrowing string/host foreigns avoid retain+release pairs on live locals.
-        match (module, name) {
-            ("String", "length") if args.len() == 1 => {
-                let (s_val, rel_s) = self.borrow_expr(args[0], live_after)?;
-                let out = self.rt.emit_utf16_len(self.mw, &mut self.fw, &s_val);
-                if rel_s {
-                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &s_val);
-                }
-                return Ok(out);
-            }
-            ("Host", "raw_stdout_line") | ("Console" | "IO", "println" | "print_line")
-                if args.len() == 1 =>
-            {
-                if !self.rt.profile.supports_posix_host {
-                    return Err(CodegenError::at(
-                        span,
-                        format!(
-                            "POSIX host I/O `{module}.{name}` is not supported on freestanding `{}`",
-                            self.rt.profile.triple
-                        ),
-                    ));
-                }
-                let (s_val, rel_s) = self.borrow_expr(args[0], live_after)?;
-                self.rt
-                    .emit_posix_println_utf16(self.mw, &mut self.fw, &s_val);
-                if rel_s {
-                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &s_val);
-                }
-                return Ok(LlvmVal::unit());
-            }
-            _ => {}
-        }
-
-        let mut arg_live = vec![BTreeSet::new(); args.len()];
-        let mut acc = live_after.clone();
-        for i in (0..args.len()).rev() {
-            arg_live[i].clone_from(&acc);
-            collect_used_locals(args[i], &self.direct_closures, &mut acc);
-        }
-        let mut evaled = Vec::with_capacity(args.len());
-        for (a, lv) in args.iter().zip(&arg_live) {
-            evaled.push(self.lower_expr_live(a, lv)?);
-        }
-        match (module, name) {
-            ("Int" | "Int32", "shift_left") if evaled.len() == 2 => Ok(emit_shift(
-                &mut self.fw,
-                LlvmType::I32,
-                "shl",
-                &evaled[0].repr,
-                &evaled[1].repr,
-            )),
-            ("Int" | "Int32", "shift_right") if evaled.len() == 2 => Ok(emit_shift(
-                &mut self.fw,
-                LlvmType::I32,
-                "ashr",
-                &evaled[0].repr,
-                &evaled[1].repr,
-            )),
-            ("Int" | "Int32", "shift_right_unsigned") if evaled.len() == 2 => Ok(emit_shift(
-                &mut self.fw,
-                LlvmType::I32,
-                "lshr",
-                &evaled[0].repr,
-                &evaled[1].repr,
-            )),
-            ("Int" | "Int32", "unsafe_div") if evaled.len() == 2 => {
-                self.rt.require_trap(self.mw);
-                Ok(emit_unsafe_div_rem(
-                    &mut self.fw,
-                    LlvmType::I32,
-                    32,
-                    true,
-                    false,
-                    &evaled[0].repr,
-                    &evaled[1].repr,
-                ))
-            }
-            ("Int" | "Int32", "unsafe_rem") if evaled.len() == 2 => {
-                self.rt.require_trap(self.mw);
-                Ok(emit_unsafe_div_rem(
-                    &mut self.fw,
-                    LlvmType::I32,
-                    32,
-                    true,
-                    true,
-                    &evaled[0].repr,
-                    &evaled[1].repr,
-                ))
-            }
-            ("Int" | "Int32", "to_string") if evaled.len() == 1 => {
-                self.rt.require_utf16(self.mw);
-                let ext = self.fw.fresh_reg("sext");
-                let out = self.fw.fresh_reg("itos");
-                self.fw
-                    .emit(&format!("{ext} = sext i32 {} to i64", evaled[0].repr));
-                self.fw.emit(&format!(
-                    "{out} = call ptr @flick_utf16_from_i64(i64 {ext})"
-                ));
-                Ok(LlvmVal::new(LlvmType::Ptr, out))
-            }
-            ("Int" | "Int32", "to_float") if evaled.len() == 1 => {
-                let out = self.fw.fresh_reg("itof");
-                self.fw
-                    .emit(&format!("{out} = sitofp i32 {} to double", evaled[0].repr));
-                Ok(LlvmVal::new(LlvmType::F64, out))
-            }
-            _ => {
-                if let Some(val) = self.try_lower_kernel_foreign(module, name, &evaled, args, whole)
-                {
-                    return Ok(val);
-                }
-                self.lower_wit_foreign_call(module, name, &evaled, span)
             }
         }
     }

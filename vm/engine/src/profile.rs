@@ -54,6 +54,35 @@ pub struct EngineMetrics {
     pub guard_fallbacks: u64,
     /// Dynamic indirect closure applications (`Apply` / `TailApply`) executed.
     pub indirect_applies: u64,
+    /// Ordinary Perceus heap allocations, dups, drops, and peak bytes on `FlatHeap`.
+    pub heap_allocations: u64,
+    pub heap_dups: u64,
+    pub heap_drops: u64,
+    pub heap_peak_live_bytes: u64,
+    /// Bounded scratch-arena counters (`#2564`).
+    pub scratch_scopes_opened: u64,
+    pub scratch_scope_resets: u64,
+    pub scratch_allocs: u64,
+    pub scratch_rc_ops_skipped: u64,
+    pub scratch_finalizers_run: u64,
+    pub scratch_spike_slabs_freed: u64,
+    pub scratch_peak_bytes: u64,
+}
+
+pub(super) fn snapshot_heap_metrics(flat: &FlatHeap, metrics: &mut EngineMetrics) {
+    let st = flat.stats();
+    let sc = flat.scratch_stats();
+    metrics.heap_allocations = st.allocations as u64;
+    metrics.heap_dups = st.dups as u64;
+    metrics.heap_drops = st.drops as u64;
+    metrics.heap_peak_live_bytes = flat.peak_live_bytes() as u64;
+    metrics.scratch_scopes_opened = sc.scopes_opened;
+    metrics.scratch_scope_resets = sc.scope_resets;
+    metrics.scratch_allocs = sc.scratch_allocs;
+    metrics.scratch_rc_ops_skipped = sc.rc_ops_skipped;
+    metrics.scratch_finalizers_run = sc.finalizers_run;
+    metrics.scratch_spike_slabs_freed = sc.spike_slabs_freed;
+    metrics.scratch_peak_bytes = sc.peak_scratch_bytes;
 }
 
 /// Source-mapped identity of one profiled Engine bytecode function.
@@ -401,6 +430,7 @@ pub fn execute_session_prepared_measured(
             .take()
             .expect("instrumented machine carries instrumentation");
         machine.record_reads.snapshot(&mut inst.metrics);
+        snapshot_heap_metrics(machine.heap, &mut inst.metrics);
         let metrics = inst.metrics;
         let profile = sample_interval.map(|_| inst.into_profile(image));
         (

@@ -10,9 +10,10 @@ use super::heap::FlatHeap;
 use super::interners::{ShapeId, TAG_LIST, TagId};
 use super::layout::{
     HEADER_WORDS, OBJ_AGGREGATE, OBJ_BOXED_AGG, OBJ_FLAG_AGGREGATE, OBJ_FLAG_COLD_PAYLOAD,
-    OBJ_FLAG_REUSE_ELIGIBLE, OBJ_LIST, OBJ_LOCAL_ARRAY, OBJ_RECORD, OBJ_REUSE_TOKEN, OBJ_TAGGED,
-    inline_slots, object_slots, pack_word0, pack_word1, word0_flags, word0_kind, word0_refcount,
-    word0_slot_count, word0_with_flags, word1_aux_id, word1_cap_words, word1_meta,
+    OBJ_FLAG_REUSE_ELIGIBLE, OBJ_FLAG_SCRATCH_ARENA, OBJ_LIST, OBJ_LOCAL_ARRAY, OBJ_RECORD,
+    OBJ_REUSE_TOKEN, OBJ_TAGGED, inline_slots, object_slots, pack_word0, pack_word1, word0_flags,
+    word0_kind, word0_refcount, word0_slot_count, word0_with_flags, word1_aux_id, word1_cap_words,
+    word1_meta,
 };
 use super::ops::tagged_header;
 use super::val::FlatVal;
@@ -29,6 +30,10 @@ impl FlatHeap {
         }
         let ptr = self.check_ptr(val)?;
         let w0 = self.words[ptr as usize];
+        if (word0_flags(w0) & OBJ_FLAG_SCRATCH_ARENA) != 0 {
+            self.scratch.stats.rc_ops_skipped += 1;
+            return Ok(FlatVal::REUSE_NULL);
+        }
         let kind = word0_kind(w0);
         if kind == OBJ_AGGREGATE {
             self.drop_val(val)?;

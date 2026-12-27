@@ -217,11 +217,23 @@ impl FnLower<'_> {
         for (e, lv) in elems.iter().zip(&live_vec) {
             vals.push(self.lower_expr_live(e, lv)?);
         }
-        let arr = self.fw.fresh_reg("list");
-        self.fw.emit(&format!(
-            "{arr} = call ptr @flick_array_new(i32 {len}, i32 {len}, i32 {elem_size}, i32 {elem_kind}, i16 {TAG_LIST})"
-        ));
-        let arr_val = LlvmVal::new(LlvmType::Ptr, arr);
+        let arr_val = if let Some((arena_reg, _)) = self.active_arena_for(whole) {
+            self.rt.emit_arena_array_new(
+                self.mw,
+                &mut self.fw,
+                &arena_reg,
+                len,
+                elem_size,
+                elem_kind,
+                TAG_LIST,
+            )
+        } else {
+            let arr = self.fw.fresh_reg("list");
+            self.fw.emit(&format!(
+                "{arr} = call ptr @flick_array_new(i32 {len}, i32 {len}, i32 {elem_size}, i32 {elem_kind}, i16 {TAG_LIST})"
+            ));
+            LlvmVal::new(LlvmType::Ptr, arr)
+        };
         for (idx, val) in vals.into_iter().enumerate() {
             let idx_val = LlvmVal::new(LlvmType::I32, idx.to_string());
             emit_array_element_store(self, &arr_val, &idx_val, val, elem_ty, elem_size, elem_kind);
@@ -340,9 +352,10 @@ impl FnLower<'_> {
         source: &SpecExpr,
         pat: &SpecPat,
         body: &SpecExpr,
-        span: Span,
+        whole: &SpecExpr,
         live_after: &BTreeSet<String>,
     ) -> Result<LlvmVal, CodegenError> {
+        let span = whole.span;
         let mut src_live = live_after.clone();
         if let Some(st) = stop {
             collect_used_locals(st, &self.direct_closures, &mut src_live);
@@ -360,6 +373,7 @@ impl FnLower<'_> {
 
         let outer_snapshot: BTreeSet<String> = self.owned.keys().cloned().collect();
         self.loop_outer_owned.push(outer_snapshot);
+        let loop_arena = self.enter_loop_arena(whole);
 
         let len = self.fw.fresh_reg("elen");
         self.fw.emit(&format!(
@@ -434,6 +448,7 @@ impl FnLower<'_> {
         if !self.fw.terminated {
             emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &res_v);
             self.trim_owned(&BTreeSet::new());
+            self.reset_loop_arena_opt(loop_arena.as_deref());
             let next_i = self.fw.fresh_reg("enxt");
             self.fw.emit(&format!("{next_i} = add nuw i32 {i_reg}, 1"));
             self.fw.emit(&format!("store i32 {next_i}, ptr {idx_slot}"));
@@ -446,6 +461,7 @@ impl FnLower<'_> {
         }
         self.locals = saved_locals;
         self.fw.start_block(&lbl_done);
+        self.exit_loop_arena_opt(loop_arena.as_deref());
         self.loop_outer_owned.pop();
         if rel_src {
             emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &src_val);

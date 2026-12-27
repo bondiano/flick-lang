@@ -27,6 +27,7 @@ use super::layout::{
 };
 #[cfg(feature = "native-heap")]
 use super::native::NativeSlot;
+use super::scratch_arena::ScratchState;
 use super::val::FlatVal;
 
 static NEXT_FLAT_HEAP_ID: AtomicU64 = AtomicU64::new(1);
@@ -144,6 +145,7 @@ pub struct FlatHeap {
     pub(crate) dead: u32,
     pub(crate) drop_budget: Option<usize>,
     pub(crate) live_eager_finalizers: usize,
+    pub(crate) scratch: ScratchState,
     pub ref_schedule: RefSchedule,
     pub(crate) edit_token_gen: u64,
 }
@@ -193,6 +195,7 @@ impl FlatHeap {
             dead: 0,
             drop_budget: None,
             live_eager_finalizers: 0,
+            scratch: ScratchState::default(),
             ref_schedule: RefSchedule::default(),
             edit_token_gen: 0,
         }
@@ -274,8 +277,10 @@ impl FlatHeap {
     }
 
     pub fn finish(&self) -> Result<Stats, Error> {
-        if self.stats.live_objects != 0 {
-            return Err(Error::LiveObjects(self.stats.live_objects));
+        if self.stats.live_objects != 0 || self.scratch.open_scopes() != 0 {
+            return Err(Error::LiveObjects(
+                self.stats.live_objects + self.scratch.open_scopes(),
+            ));
         }
         Ok(self.stats)
     }

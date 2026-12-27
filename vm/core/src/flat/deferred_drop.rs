@@ -7,8 +7,8 @@ use std::mem;
 use super::cold::ColdObject;
 use super::heap::FlatHeap;
 use super::layout::{
-    HEADER_WORDS, OBJ_CELL, OBJ_LIST, inline_slots, object_slots, with_aux, word0_kind,
-    word0_refcount, word0_with_refcount, word1_cap_words,
+    HEADER_WORDS, OBJ_CELL, OBJ_FLAG_SCRATCH_ARENA, OBJ_LIST, inline_slots, object_slots, with_aux,
+    word0_flags, word0_kind, word0_refcount, word0_with_refcount, word1_cap_words,
 };
 use super::val::FlatVal;
 use crate::heap::{Data, Error};
@@ -89,11 +89,15 @@ impl FlatHeap {
             return Ok(false);
         }
         let ptr = self.check_ptr(val)?;
+        let w0 = self.words[ptr as usize];
+        if (word0_flags(w0) & OBJ_FLAG_SCRATCH_ARENA) != 0 {
+            self.scratch.stats.rc_ops_skipped += 1;
+            return Ok(false);
+        }
         self.stats.drops += 1;
         if self.dec_rc(ptr) > 1 {
             return Ok(false);
         }
-        let w0 = self.words[ptr as usize];
         self.words[ptr as usize] = word0_with_refcount(w0, self.dead);
         self.dead = ptr;
         Ok(true)
