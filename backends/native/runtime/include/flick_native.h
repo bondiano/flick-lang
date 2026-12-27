@@ -187,6 +187,7 @@ void *flick_wasm_page_alloc(size_t bytes);
 
 flick_alloc_stats_t flick_alloc_stats(void);
 void flick_alloc_stats_reset(void);
+void flick_rc_pool_drain(void);
 
 flick_header_t *flick_rc_alloc(uint32_t total_size, uint16_t tag, flick_drop_fn drop);
 flick_header_t *flick_rc_retain(flick_header_t *obj);

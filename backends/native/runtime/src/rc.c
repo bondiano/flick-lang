@@ -51,8 +51,7 @@ void *flick_wasm_page_alloc(size_t bytes) {
     return base;
 }
 
-void *flick_wasm_calloc(size_t count, size_t size) {
-    size_t raw = count * size;
+static void *flick_wasm_alloc_raw(size_t raw) {
     size_t alloc_sz = (raw + 15u) & ~(size_t)15u;
     if (alloc_sz < 16u) {
         alloc_sz = 16u;
@@ -63,9 +62,7 @@ void *flick_wasm_calloc(size_t count, size_t size) {
         if ((size_t)cur->size >= alloc_sz && (size_t)cur->size <= alloc_sz * 2u) {
             *prev = cur->next;
             g_stats.pool_reuses += 1u;
-            unsigned char *payload = ((unsigned char *)cur) + 16u;
-            wasm_zero(payload, raw);
-            return payload;
+            return ((unsigned char *)cur) + 16u;
         }
         prev = &cur->next;
     }
@@ -77,8 +74,15 @@ void *flick_wasm_calloc(size_t count, size_t size) {
     g_wasm_heap_pos += total;
     blk->size = (uint32_t)alloc_sz;
     blk->next = NULL;
-    unsigned char *payload = ((unsigned char *)blk) + 16u;
-    wasm_zero(payload, raw);
+    return ((unsigned char *)blk) + 16u;
+}
+
+void *flick_wasm_calloc(size_t count, size_t size) {
+    size_t raw = count * size;
+    void *payload = flick_wasm_alloc_raw(raw);
+    if (payload != NULL) {
+        wasm_zero(payload, raw);
+    }
     return payload;
 }
 
@@ -91,14 +95,98 @@ void flick_wasm_free(void *ptr) {
     g_wasm_freelist = blk;
 }
 
-#define FLICK_CALLOC(n, sz) flick_wasm_calloc((n), (sz))
-#define FLICK_FREE(p) flick_wasm_free((p))
+void flick_rc_pool_drain(void) {
+    /* Freestanding wasm32 keeps linear-memory blocks on its internal freelist. */
+}
+
+#define FLICK_ALLOC_RAW(sz) flick_wasm_alloc_raw((sz))
+#define FLICK_FREE_RAW(p, sz) flick_wasm_free((p))
 #define FLICK_MEMZERO(p, n) wasm_zero((p), (n))
 #else
 #include <stdlib.h>
 #include <string.h>
-#define FLICK_CALLOC(n, sz) calloc((n), (sz))
-#define FLICK_FREE(p) free((p))
+
+/*
+ * Bounded size-classed small-object freelist for native 64-bit Perceus RC.
+ * Eliminates libc malloc/calloc/free overhead on hot small ADTs/closures/lists
+ * while bounding idle retention to <= ~120 KiB total.
+ */
+#define FLICK_RC_POOL_CLASSES 5u
+#define FLICK_RC_POOL_CAP 256u
+
+typedef struct flick_pool_node {
+    struct flick_pool_node *next;
+} flick_pool_node_t;
+
+static const uint32_t g_pool_sizes[FLICK_RC_POOL_CLASSES] = { 32u, 48u, 64u, 96u, 128u };
+static flick_pool_node_t *g_pool_heads[FLICK_RC_POOL_CLASSES] = { NULL, NULL, NULL, NULL, NULL };
+static uint32_t g_pool_counts[FLICK_RC_POOL_CLASSES] = { 0u, 0u, 0u, 0u, 0u };
+
+static int flick_pool_class(uint32_t size) {
+    for (uint32_t i = 0u; i < FLICK_RC_POOL_CLASSES; ++i) {
+        if (size <= g_pool_sizes[i]) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+static void *flick_native_alloc_raw(uint32_t size) {
+    int cls = flick_pool_class(size);
+    if (cls >= 0) {
+        flick_pool_node_t *node = g_pool_heads[cls];
+        if (node != NULL) {
+            g_pool_heads[cls] = node->next;
+            g_pool_counts[cls] -= 1u;
+            g_stats.pool_reuses += 1u;
+            return (void *)node;
+        }
+        return malloc((size_t)g_pool_sizes[cls]);
+    }
+    return malloc((size_t)size);
+}
+
+static void flick_native_free_raw(void *ptr, uint32_t size) {
+    if (ptr == NULL) {
+        return;
+    }
+    int cls = flick_pool_class(size);
+    if (cls >= 0 && g_pool_counts[cls] < FLICK_RC_POOL_CAP) {
+        flick_pool_node_t *node = (flick_pool_node_t *)ptr;
+        node->next = g_pool_heads[cls];
+        g_pool_heads[cls] = node;
+        g_pool_counts[cls] += 1u;
+        return;
+    }
+    free(ptr);
+}
+
+static flick_header_t **g_drop_stack = NULL;
+static size_t g_drop_stack_len = 0u;
+static size_t g_drop_stack_cap = 0u;
+static uint32_t g_drop_depth = 0u;
+
+void flick_rc_pool_drain(void) {
+    for (uint32_t i = 0u; i < FLICK_RC_POOL_CLASSES; ++i) {
+        flick_pool_node_t *cur = g_pool_heads[i];
+        while (cur != NULL) {
+            flick_pool_node_t *next = cur->next;
+            free(cur);
+            cur = next;
+        }
+        g_pool_heads[i] = NULL;
+        g_pool_counts[i] = 0u;
+    }
+    if (g_drop_depth == 0u && g_drop_stack != NULL) {
+        free(g_drop_stack);
+        g_drop_stack = NULL;
+        g_drop_stack_len = 0u;
+        g_drop_stack_cap = 0u;
+    }
+}
+
+#define FLICK_ALLOC_RAW(sz) flick_native_alloc_raw((sz))
+#define FLICK_FREE_RAW(p, sz) flick_native_free_raw((p), (sz))
 #define FLICK_MEMZERO(p, n) memset((p), 0, (n))
 #endif
 
@@ -142,7 +230,7 @@ flick_header_t *flick_rc_alloc(uint32_t total_size, uint16_t tag, flick_drop_fn 
     if (total_size < (uint32_t)sizeof(flick_header_t)) {
         total_size = (uint32_t)sizeof(flick_header_t);
     }
-    flick_header_t *hdr = (flick_header_t *)FLICK_CALLOC(1u, (size_t)total_size);
+    flick_header_t *hdr = (flick_header_t *)FLICK_ALLOC_RAW(total_size);
     if (hdr == NULL) {
         return NULL;
     }
@@ -179,6 +267,55 @@ bool flick_rc_is_unique(const flick_header_t *obj) {
     return obj->rc == 1u;
 }
 
+/*
+ * Bounded-stack deferred release queue prevents stack overflow when dropping
+ * arbitrarily deep recursive chains (e.g. 1,000,000-element linked lists).
+ */
+#define FLICK_DROP_MAX_DEPTH 64u
+
+#ifdef __wasm__
+static uint32_t g_drop_depth = 0u;
+#define FLICK_WASM_DROP_STACK_CAP 4096u
+static flick_header_t *g_drop_stack[FLICK_WASM_DROP_STACK_CAP];
+static size_t g_drop_stack_len = 0u;
+
+static bool flick_drop_push(flick_header_t *obj) {
+    if (g_drop_stack_len >= FLICK_WASM_DROP_STACK_CAP) {
+        return false;
+    }
+    g_drop_stack[g_drop_stack_len++] = obj;
+    return true;
+}
+#else
+static bool flick_drop_push(flick_header_t *obj) {
+    if (g_drop_stack_len == g_drop_stack_cap) {
+        size_t next_cap = g_drop_stack_cap == 0u ? 256u : g_drop_stack_cap * 2u;
+        flick_header_t **next = (flick_header_t **)realloc(
+            g_drop_stack,
+            next_cap * sizeof(flick_header_t *)
+        );
+        if (next == NULL) {
+            return false;
+        }
+        g_drop_stack = next;
+        g_drop_stack_cap = next_cap;
+    }
+    g_drop_stack[g_drop_stack_len++] = obj;
+    return true;
+}
+#endif
+
+static void flick_rc_destroy_one(flick_header_t *obj) {
+    uint32_t sz = obj->size;
+    flick_drop_fn drop = obj->drop;
+    obj->rc = 0u;
+    if (drop != NULL) {
+        drop(obj);
+    }
+    record_free(sz);
+    FLICK_FREE_RAW(obj, sz);
+}
+
 void flick_rc_release(flick_header_t *obj) {
     if (obj == NULL) {
         return;
@@ -190,14 +327,18 @@ void flick_rc_release(flick_header_t *obj) {
         obj->rc -= 1u;
         return;
     }
-    uint32_t sz = obj->size;
-    flick_drop_fn drop = obj->drop;
-    obj->rc = 0u;
-    if (drop != NULL) {
-        drop(obj);
+    if (g_drop_depth >= FLICK_DROP_MAX_DEPTH && flick_drop_push(obj)) {
+        return;
     }
-    record_free(sz);
-    FLICK_FREE(obj);
+    g_drop_depth += 1u;
+    flick_rc_destroy_one(obj);
+    if (g_drop_depth == 1u) {
+        while (g_drop_stack_len > 0u) {
+            flick_header_t *next = g_drop_stack[--g_drop_stack_len];
+            flick_rc_destroy_one(next);
+        }
+    }
+    g_drop_depth -= 1u;
 }
 
 flick_header_t *flick_rc_drop_reuse(flick_header_t *obj) {
@@ -226,11 +367,6 @@ flick_header_t *flick_rc_reuse(
         total_size = (uint32_t)sizeof(flick_header_t);
     }
     if (token != NULL && token->size == total_size) {
-        uint8_t *payload = ((uint8_t *)token) + sizeof(flick_header_t);
-        size_t payload_len = (size_t)total_size - sizeof(flick_header_t);
-        if (payload_len > 0u) {
-            FLICK_MEMZERO(payload, payload_len);
-        }
         token->rc = 1u;
         token->tag = tag;
         token->flags = FLICK_FLAG_UNIQUE_REUSED;
@@ -241,7 +377,7 @@ flick_header_t *flick_rc_reuse(
     if (token != NULL) {
         uint32_t old_size = token->size;
         record_free(old_size);
-        FLICK_FREE(token);
+        FLICK_FREE_RAW(token, old_size);
     }
     return flick_rc_alloc(total_size, tag, drop);
 }
