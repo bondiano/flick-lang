@@ -55,6 +55,9 @@ break programs.
   same place. It used to run the whole call again.
 - A task that computes runs as native code of the VM while others wait for their
   turn. It used to go to the interpreter as soon as there was another task.
+- The VM compiles native code on up to four threads, so programs reach it
+  sooner. The first build with a backend is quicker too: on a machine with 32
+  cores, preparing the JavaScript backend takes 0.7 seconds instead of 7.4.
 - [`Stream.Keyed`](docs/src/content/docs/reference/ui.md) keeps the rows a
   query selects, their count and their totals up to date from changes of
   single rows, without reading the others again. `Atom.keyed` shows such a
