@@ -38,12 +38,13 @@ const MODULES_RECORD: &str = "builtin-ir-cbor-v1";
 const INTERFACES: &str = "jsonl";
 const PREFLIGHT: &str = "preflight.cbor";
 const MODULES: &str = "ir.cbor";
+pub(super) const INDEXED_MODULES: &str = "ir.v2.cbor";
 
 /// The size past which a saved file is no file of the built-in modules.
 const SAVED_LIMIT: usize = 512 << 20;
 
 /// Where a release keeps the saved files, under the directory of its packages.
-const SEED: &str = "builtins";
+pub(super) const SEED: &str = "builtins";
 
 /// What the saved file at `path` holds, checked against `kind` and its name.
 fn read_saved(path: &Path, kind: &str) -> Option<Vec<u8>> {
@@ -78,13 +79,12 @@ fn stored(stages_by_class: bool, extension: &str, kind: &str) -> Option<Vec<u8>>
 pub fn write_seed(dir: &Path) -> Result<(), String> {
     for stages_by_class in [false, true] {
         prepare_to_lower(stages_by_class).map_err(|problem| problem.message)?;
-        build::builtin_bundle_of(stages_by_class);
+        let bundle = build::builtin_bundle_of(stages_by_class);
         build::builtin_preflight_of(stages_by_class);
         let name = seed_name(stages_by_class).ok_or("cannot read the executable of flick")?;
         for (extension, kind) in [
             (INTERFACES, INTERFACES_RECORD),
             (PREFLIGHT, PREFLIGHT_RECORD),
-            (MODULES, MODULES_RECORD),
         ] {
             let name = name.with_extension(extension);
             let bytes = stored(stages_by_class, extension, kind)
@@ -93,13 +93,27 @@ pub fn write_seed(dir: &Path) -> Result<(), String> {
             verified::write(&path, kind, &name.to_string_lossy(), bytes)
                 .map_err(|e| format!("cannot write `{}`: {e}", path.display()))?;
         }
+        bundle::write_indexed_seed(dir, stages_by_class, bundle)?;
     }
+    let seed_root = if dir.file_name().is_some_and(|n| n == SEED) {
+        dir.parent().unwrap_or(dir)
+    } else {
+        dir
+    };
+    let _ = runtime_archive::write_runtime_seed(seed_root)?;
     Ok(())
 }
 
 mod bundle;
+mod bundle_index;
+pub(crate) mod runtime_archive;
 
-use bundle::{decode_modules, encode_modules};
+use bundle::decode_modules;
+
+/// Warms only the compact indexed stdlib IR header without decoding module bodies.
+pub(crate) fn warm_index(stages_by_class: bool) {
+    bundle::warm_index(stages_by_class);
+}
 
 /// Installs the saved interfaces, or checks the built-in modules and saves
 /// them. A failure to read or save only means they are checked again; an
@@ -303,6 +317,8 @@ pub fn keep_modules() {
     build::keep_builtin_modules(BuiltinStore {
         load: saved_modules,
         save: save_modules,
+        load_one: Some(bundle::load_one_module),
+        load_edges: Some(bundle::load_edges),
         load_preflight: saved_preflight,
         save_preflight,
     });
@@ -331,12 +347,10 @@ fn save_preflight(stages_by_class: bool, preflight: &BuiltinPreflight) {
     }
 }
 
-fn modules_path(stages_by_class: bool) -> Option<PathBuf> {
-    let (dir, _, name) = location(stages_by_class)?;
-    Some(dir.join(name).with_extension(MODULES))
-}
-
 fn saved_modules(stages_by_class: bool) -> Option<BuiltinModules> {
+    if let Some(bundle) = bundle::load_all_indexed(stages_by_class) {
+        return Some(bundle);
+    }
     let started = Instant::now();
     let bytes = stored(stages_by_class, MODULES, MODULES_RECORD)?;
     // a file of another version of the IR is lowered again and replaced
@@ -347,12 +361,7 @@ fn saved_modules(stages_by_class: bool) -> Option<BuiltinModules> {
 
 /// A failure to save only means the next build lowers them again.
 fn save_modules(stages_by_class: bool, bundle: &BuiltinModules) {
-    let Some(path) = modules_path(stages_by_class) else {
-        return;
-    };
-    if let Some(bytes) = encode_modules(bundle) {
-        write_saved(&path, MODULES_RECORD, bytes);
-    }
+    bundle::save_indexed_bundle(stages_by_class, bundle);
 }
 
 /// What `problem`, the first error of an implicit module, means for the run.
@@ -369,7 +378,7 @@ fn unfit(problem: &str) -> Diagnostic {
 /// name for its implicit packages: the interfaces depend on the checker as
 /// much as on the sources, so the name follows the executable, not only the
 /// version, and the hash of the sources of those packages, which a project picks.
-fn location(stages_by_class: bool) -> Option<(PathBuf, String, String)> {
+pub(super) fn location(stages_by_class: bool) -> Option<(PathBuf, String, String)> {
     let dir = store::cache_dir()?;
     let binary = format!("{PREFIX}{}-", toolchain::fingerprint()?);
     let name = format!("{binary}{}", packages_name(stages_by_class));
@@ -377,7 +386,7 @@ fn location(stages_by_class: bool) -> Option<(PathBuf, String, String)> {
 }
 
 /// The name of the interfaces a release brings for this binary.
-fn seed_name(stages_by_class: bool) -> Option<PathBuf> {
+pub(super) fn seed_name(stages_by_class: bool) -> Option<PathBuf> {
     let release = toolchain::release()?;
     let packages = packages_name(stages_by_class);
     Some(PathBuf::from(format!("{PREFIX}{release}-{packages}")))

@@ -11,7 +11,7 @@ use flick_ir::{Item, ItemKind, Module};
 
 use super::Prepared;
 use super::program::PreparedProgram;
-use crate::backends::options::OFFICIAL_JS;
+use crate::backends::options::{OFFICIAL_JS, OFFICIAL_NATIVE};
 use crate::commands::build::BuildPlan;
 
 impl Prepared {
@@ -35,8 +35,10 @@ impl Prepared {
 /// without the others: the Go backend numbers some names by the place of
 /// their item, and a library and `--declarations` hold whole built-in modules.
 fn emits_only_reached(request: &BuildRequest, output: &BuildPlan) -> bool {
-    request.backend.identity.id == OFFICIAL_JS
-        && output.options.get("kind") != Some("library")
+    matches!(
+        request.backend.identity.id.as_str(),
+        OFFICIAL_JS | OFFICIAL_NATIVE
+    ) && output.options.get("kind") != Some("library")
         && !output.extras.dts
         && !output.options.flag("declarations")
 }

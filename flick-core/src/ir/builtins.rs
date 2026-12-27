@@ -98,6 +98,19 @@ impl LoweredBuiltin {
         }
         module
     }
+
+    /// Borrow module directly when `env` keeps its lowered `@native` selection,
+    /// cloning only when an alternative clause differs.
+    pub fn module_for_cow(&self, env: Option<&types::NativeOverrideEnv>) -> Cow<'_, ir::Module> {
+        if let Some(env) = env
+            && ir::needs_native_selection(&self.alternatives, env)
+        {
+            let mut module = self.module.clone();
+            ir::select_native(&mut module, &self.alternatives, env);
+            return Cow::Owned(module);
+        }
+        Cow::Borrowed(&self.module)
+    }
 }
 
 fn build_builtin_module(idx: usize, stages_by_class: bool) -> LoweredBuiltin {
@@ -246,8 +259,13 @@ pub fn builtin_module_at(idx: usize, stages_by_class: bool) -> Option<&'static L
         let slots = SLOTS[usize::from(stages_by_class)]
             .get_or_init(|| (0..len).map(|_| OnceLock::new()).collect());
         Some(slots[idx].get_or_init(|| {
-            if MODULE_STORE.get().is_some() {
-                builtin_from_bundle(builtin_bundle_of(stages_by_class), idx)
+            if let Some(bundle) = MODULES[usize::from(stages_by_class)].get() {
+                builtin_from_bundle(bundle, idx)
+            } else if let Some(lowered) = MODULE_STORE
+                .get()
+                .and_then(|store| (store.load_one?)(stages_by_class, idx))
+            {
+                lowered
             } else {
                 build_one()
             }
@@ -307,11 +325,24 @@ pub fn try_builtin_bundle(stages_by_class: bool) -> Result<&'static [Interface],
     Ok(types::builtins_of(stages_by_class))
 }
 
+pub type BuiltinEdges = Vec<Vec<usize>>;
+pub type LoadOneBuiltin = fn(bool, usize) -> Option<LoweredBuiltin>;
+pub type LoadBuiltinEdges = fn(bool) -> Option<BuiltinEdges>;
+
+/// Precomputed built-in module dependency edges from an indexed host archive.
+pub fn builtin_edges_cached(stages_by_class: bool) -> Option<BuiltinEdges> {
+    MODULE_STORE
+        .get()
+        .and_then(|store| (store.load_edges?)(stages_by_class))
+}
+
 /// How a host keeps the lowered bundle between runs. The project layer
 /// installs it, with what environment preflight reads of the bundle.
 pub(crate) struct ModuleStore {
     pub(crate) load: fn(bool) -> Option<BuiltinModules>,
     pub(crate) save: fn(bool, &BuiltinModules),
+    pub(crate) load_one: Option<LoadOneBuiltin>,
+    pub(crate) load_edges: Option<LoadBuiltinEdges>,
 }
 
 static MODULE_STORE: OnceLock<ModuleStore> = OnceLock::new();

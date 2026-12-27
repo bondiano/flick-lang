@@ -3,22 +3,31 @@
 //! declared stands apart from them: only the counted lowering of a phrase
 //! reads it, so a build leaves it encoded.
 
+use std::path::Path;
 use std::sync::{Arc, LazyLock};
 use std::thread;
+use std::time::Instant;
 
-use flick_core::build::{BuiltinModules, BuiltinSource};
+use flick_core::build::{BuiltinModules, BuiltinSource, LoweredBuiltin};
 use flick_core::iface::Interface;
 use flick_core::ir;
-use flick_ir::{FileMap, ModuleView, Program, ProgramView};
+use flick_core::world::PerWorld;
+use flick_ir::Program;
+#[cfg(test)]
+use flick_ir::{FileMap, ModuleView, ProgramView};
 use serde::{Deserialize, Serialize};
 use serde_bytes::{ByteBuf, Bytes};
 
+#[cfg(test)]
 use super::READERS;
-use crate::toolchain;
+use super::bundle_index::{IndexedBundleReader, encode_indexed};
+use super::{INDEXED_MODULES, SEED, implicit_hash, location, seed_name};
+use crate::{fetch, saved, timings, toolchain};
 
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
 #[derive(Serialize)]
 struct CachedArchiveOut<'a> {
     ir_version: &'a str,
@@ -39,6 +48,7 @@ struct CachedArchiveIn<'a> {
     declarations: Vec<&'a Bytes>,
 }
 
+#[cfg(test)]
 #[derive(Serialize)]
 struct CachedChunkOut<'a> {
     program: ProgramView<'a>,
@@ -81,7 +91,10 @@ impl CachedChunk {
 }
 
 /// What `make` gives for each of `parts`, each made on its own thread.
-fn on_threads<T: Send>(parts: usize, make: impl Fn(usize) -> Option<T> + Sync) -> Option<Vec<T>> {
+pub(super) fn on_threads<T: Send>(
+    parts: usize,
+    make: impl Fn(usize) -> Option<T> + Sync,
+) -> Option<Vec<T>> {
     let make = &make;
     thread::scope(|scope| {
         let handles: Vec<_> = (0..parts)
@@ -102,12 +115,14 @@ fn on_threads<T: Send>(parts: usize, make: impl Fn(usize) -> Option<T> + Sync) -
     })
 }
 
+#[cfg(test)]
 fn encoded(value: &impl Serialize) -> Option<ByteBuf> {
     let mut bytes = Vec::new();
     ciborium::into_writer(value, &mut bytes).ok()?;
     Some(ByteBuf::from(bytes))
 }
 
+#[cfg(test)]
 pub(super) fn encode_modules(bundle: &BuiltinModules) -> Option<Vec<u8>> {
     let count = bundle.modules.len();
     let stride = count.clamp(1, READERS);
@@ -226,4 +241,91 @@ pub(super) fn decode_modules(bytes: &[u8]) -> Option<BuiltinModules> {
             decode_declarations(&declared, count).expect("saved declarations read back")
         })),
     })
+}
+
+fn open_stored_index(stages_by_class: bool) -> Option<IndexedBundleReader> {
+    let std_hash = implicit_hash();
+    let from_cache = || {
+        let (dir, _, name) = location(stages_by_class)?;
+        let path = dir.join(name).with_extension(INDEXED_MODULES);
+        let action = path.file_name()?.to_string_lossy().into_owned();
+        IndexedBundleReader::open(&path, &action, std_hash, stages_by_class)
+    };
+    from_cache().or_else(|| {
+        let name = seed_name(stages_by_class)?.with_extension(INDEXED_MODULES);
+        let action = name.file_name()?.to_string_lossy().into_owned();
+        fetch::seed::dirs().iter().find_map(|dir| {
+            IndexedBundleReader::open(
+                &dir.join(SEED).join(&name),
+                &action,
+                std_hash,
+                stages_by_class,
+            )
+        })
+    })
+}
+
+fn cached_reader(stages_by_class: bool) -> Option<&'static IndexedBundleReader> {
+    static INDEX_READERS: [PerWorld<Option<IndexedBundleReader>>; 2] =
+        [PerWorld::new(), PerWorld::new()];
+    INDEX_READERS[usize::from(stages_by_class)]
+        .get_or_init(|| {
+            let started = Instant::now();
+            let reader = open_stored_index(stages_by_class);
+            if reader.is_some() {
+                timings::phase("built-in IR index header read", started.elapsed());
+            }
+            reader
+        })
+        .as_ref()
+}
+
+pub(super) fn warm_index(stages_by_class: bool) {
+    let _ = cached_reader(stages_by_class);
+}
+
+pub(super) fn load_one_module(stages_by_class: bool, idx: usize) -> Option<LoweredBuiltin> {
+    cached_reader(stages_by_class)?.load_module(idx)
+}
+
+pub(super) fn load_edges(stages_by_class: bool) -> Option<Vec<Vec<usize>>> {
+    cached_reader(stages_by_class).map(IndexedBundleReader::edges)
+}
+
+pub(super) fn load_all_indexed(stages_by_class: bool) -> Option<BuiltinModules> {
+    let started = Instant::now();
+    let bundle = cached_reader(stages_by_class)?.load_all()?;
+    timings::phase(
+        "built-in modules read from indexed cache",
+        started.elapsed(),
+    );
+    Some(bundle)
+}
+
+pub(super) fn save_indexed_bundle(stages_by_class: bool, bundle: &BuiltinModules) {
+    let Some((dir, _, name)) = location(stages_by_class) else {
+        return;
+    };
+    let path = dir.join(name).with_extension(INDEXED_MODULES);
+    let Some(action) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+        return;
+    };
+    if let Some(bytes) = encode_indexed(bundle, implicit_hash(), stages_by_class, &action) {
+        let _ = saved::write(&path, &bytes);
+    }
+}
+
+pub(super) fn write_indexed_seed(
+    dir: &Path,
+    stages_by_class: bool,
+    bundle: &BuiltinModules,
+) -> Result<(), String> {
+    let name = seed_name(stages_by_class)
+        .ok_or("cannot read the executable of flick")?
+        .with_extension(INDEXED_MODULES);
+    let action = name.to_string_lossy().into_owned();
+    let bytes = encode_indexed(bundle, implicit_hash(), stages_by_class, &action)
+        .ok_or_else(|| format!("cannot encode indexed bundle `{action}`"))?;
+    let path = dir.join(&name);
+    saved::write(&path, &bytes).map_err(|e| format!("cannot write `{}`: {e}", path.display()))
 }

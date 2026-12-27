@@ -9,6 +9,7 @@ module Dom exposing (
   notify,
   tab_in_address,
   compiler_in_address,
+  engine_in_address,
 )
 
 import JsError exposing (JsError(..))
@@ -39,6 +40,11 @@ foreign tab_in_address from "./dom.ts" "tabInAddress"
 /// The `compiler` of the page's query or hash (`"release"` or `""`).
 compiler_in_address : Unit ->{IO} String
 foreign compiler_in_address from "./dom.ts" "compilerInAddress"
+  arity 0
+
+/// The `engine` of the page's query or hash (`"vm"`, `"js"`, or `""`).
+engine_in_address : Unit ->{IO} String
+foreign engine_in_address from "./dom.ts" "engineInAddress"
   arity 0
 
 /// Host attributes `Ui.Host` does not type, such as `popover`.

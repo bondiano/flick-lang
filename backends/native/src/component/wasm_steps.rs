@@ -67,6 +67,7 @@ pub(super) fn append_wasm_link(
     policy: &BuildPolicy,
     strip: bool,
     wasm_async_callbacks: bool,
+    prebuilt_runtime: Option<Vec<u8>>,
     unit_inputs: &[UnitLinkInput],
     artifacts: &mut Vec<Artifact>,
     steps: &mut Vec<ToolchainStep>,
@@ -80,77 +81,88 @@ pub(super) fn append_wasm_link(
     let mut link_objs: Vec<String> = unit_inputs.iter().map(|u| u.path.clone()).collect();
     let mut link_deps: Vec<String> = unit_inputs.iter().map(|u| u.step_id.clone()).collect();
 
-    // Freestanding wasm32 modules compile only the freestanding C99 slices
-    // (`rc.c`, `string_utf16.c`, `cps_frame.c`, `wasm_cabi.c`, `boundary.c`) with zero libc/WASI imports.
+    // Freestanding wasm32 modules link a verified prebuilt archive when supplied
+    // by the host, otherwise compile only the needed freestanding C99 slices.
     if !emitted.runtime_usage.is_empty() {
-        let clang_tool = find_tool(request, "clang")?;
-        let mut header_inputs = Vec::new();
-        let mut c_files: Vec<(String, String)> = Vec::new();
-        for (idx, (rel_path, contents)) in emitted
-            .runtime_usage
-            .selected_files()
-            .into_iter()
-            .enumerate()
-        {
-            if rel_path.ends_with("effects.c")
-                || rel_path.ends_with("arena.c")
-                || rel_path.ends_with("host_posix.c")
-            {
-                continue;
-            }
-            let art_id = format!("wasm-rt-{idx}");
+        if let Some(archive_bytes) = prebuilt_runtime {
             artifacts.push(Artifact {
-                id: art_id.clone(),
-                path: rel_path.into(),
-                kind: ArtifactKind::Source,
-                bytes: contents.as_bytes().to_vec(),
+                id: "wasm-rt-archive".into(),
+                path: "libflick_rt.a".into(),
+                kind: ArtifactKind::Object,
+                bytes: archive_bytes,
             });
-            if Path::new(rel_path)
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("c"))
+            link_inputs.push(InputRef::Artifact("wasm-rt-archive".into()));
+            link_objs.push("libflick_rt.a".into());
+        } else {
+            let clang_tool = find_tool(request, "clang")?;
+            let mut header_inputs = Vec::new();
+            let mut c_files: Vec<(String, String)> = Vec::new();
+            for (idx, (rel_path, contents)) in emitted
+                .runtime_usage
+                .selected_files()
+                .into_iter()
+                .enumerate()
             {
-                c_files.push((art_id, rel_path.to_owned()));
-            } else {
-                header_inputs.push(InputRef::Artifact(art_id));
+                if rel_path.ends_with("effects.c")
+                    || rel_path.ends_with("arena.c")
+                    || rel_path.ends_with("host_posix.c")
+                {
+                    continue;
+                }
+                let art_id = format!("wasm-rt-{idx}");
+                artifacts.push(Artifact {
+                    id: art_id.clone(),
+                    path: rel_path.into(),
+                    kind: ArtifactKind::Source,
+                    bytes: contents.as_bytes().to_vec(),
+                });
+                if Path::new(rel_path)
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("c"))
+                {
+                    c_files.push((art_id, rel_path.to_owned()));
+                } else {
+                    header_inputs.push(InputRef::Artifact(art_id));
+                }
             }
-        }
-        for (idx, (art_id, rel_path)) in c_files.into_iter().enumerate() {
-            let step_id = format!("wasm-rt-cc-{idx}");
-            let obj_id = format!("wasm-rt-obj-{idx}");
-            let obj_path = format!("rt_{idx}.o");
-            let mut inputs = vec![InputRef::Artifact(art_id)];
-            inputs.extend(header_inputs.iter().cloned());
-            steps.push(ToolchainStep {
-                id: step_id.clone(),
-                dependencies: Vec::new(),
-                toolchain: clang_tool.clone(),
-                arguments: vec![
-                    "--target=wasm32-unknown-unknown".into(),
-                    "-std=c99".into(),
-                    "-ffreestanding".into(),
-                    "-fno-builtin".into(),
-                    "-Wno-unused-command-line-argument".into(),
-                    policy.llvm_opt.clang_flag().into(),
-                    "-Iruntime/include".into(),
-                    "-c".into(),
-                    rel_path,
-                    "-o".into(),
-                    obj_path.clone(),
-                ],
-                environment: vec![OptionValue {
-                    key: "NIX_HARDENING_ENABLE".into(),
-                    value: String::new(),
-                }],
-                inputs,
-                outputs: vec![StepOutput {
-                    id: obj_id.clone(),
-                    path: obj_path.clone(),
-                    kind: ArtifactKind::Object,
-                }],
-            });
-            link_deps.push(step_id);
-            link_inputs.push(InputRef::Artifact(obj_id));
-            link_objs.push(obj_path);
+            for (idx, (art_id, rel_path)) in c_files.into_iter().enumerate() {
+                let step_id = format!("wasm-rt-cc-{idx}");
+                let obj_id = format!("wasm-rt-obj-{idx}");
+                let obj_path = format!("rt_{idx}.o");
+                let mut inputs = vec![InputRef::Artifact(art_id)];
+                inputs.extend(header_inputs.iter().cloned());
+                steps.push(ToolchainStep {
+                    id: step_id.clone(),
+                    dependencies: Vec::new(),
+                    toolchain: clang_tool.clone(),
+                    arguments: vec![
+                        "--target=wasm32-unknown-unknown".into(),
+                        "-std=c99".into(),
+                        "-ffreestanding".into(),
+                        "-fno-builtin".into(),
+                        "-Wno-unused-command-line-argument".into(),
+                        policy.llvm_opt.clang_flag().into(),
+                        "-Iruntime/include".into(),
+                        "-c".into(),
+                        rel_path,
+                        "-o".into(),
+                        obj_path.clone(),
+                    ],
+                    environment: vec![OptionValue {
+                        key: "NIX_HARDENING_ENABLE".into(),
+                        value: String::new(),
+                    }],
+                    inputs,
+                    outputs: vec![StepOutput {
+                        id: obj_id.clone(),
+                        path: obj_path.clone(),
+                        kind: ArtifactKind::Object,
+                    }],
+                });
+                link_deps.push(step_id);
+                link_inputs.push(InputRef::Artifact(obj_id));
+                link_objs.push(obj_path);
+            }
         }
     }
 

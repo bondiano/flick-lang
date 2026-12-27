@@ -10,14 +10,14 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use flick_backend::{Descriptor, Entry, Environment, Symbol};
-use flick_core::build::{self, BuiltinModules};
+use flick_core::build::{self, LoweredBuiltin};
 use flick_core::iface::{self, Interface};
 use flick_core::project::{Compilation, Project};
 use flick_core::source::{FileId, SourceMap};
 use flick_core::{ir, types};
 use flick_ir::{FileMap, LangItem, ModuleView, ProgramView, VERSION};
 
-use super::edges::builtin_edges_of;
+use super::edges::{cached_builtin_edges_of, collect_builtin_edges, referenced_builtins};
 use super::reached::with_items;
 use crate::commands::build::BuildPlan;
 use crate::toolchain;
@@ -182,94 +182,53 @@ impl<'a> Reachability<'a> {
     }
 }
 
-fn collect_builtin_edges(
-    iface: Option<&Interface>,
-    include_type_deps: bool,
-    builtin_index: &HashMap<&str, usize>,
-    out: &mut Vec<usize>,
-) {
-    if let Some(iface) = iface {
-        for q in &iface.qualifiers {
-            if let Some(&target) = builtin_index.get(q.as_str()) {
-                out.push(target);
-            }
-        }
-        for export in &iface.exports {
-            if let Some(&target) = builtin_index.get(export.entity.module.as_str()) {
-                out.push(target);
-            }
-            for via in &export.via {
-                if let Some(&target) = builtin_index.get(via.as_str()) {
-                    out.push(target);
-                }
-            }
-        }
-        if include_type_deps {
-            for entity in iface::referenced_entities(iface) {
-                if let Some(&target) = builtin_index.get(entity.module.as_str()) {
-                    out.push(target);
-                }
-            }
-        }
-    }
-}
-
-/// Adds the built-in modules a selected one names: `edges` has them unless
-/// its `@native` selection changed it.
-fn referenced_builtins(
-    selected: Option<&Cow<'static, ir::Module>>,
-    builtins: &BuiltinModules,
-    edges: &[usize],
-    builtin_index: &HashMap<&str, usize>,
-    out: &mut Vec<usize>,
-) {
-    if let Some(Cow::Owned(module)) = selected {
-        module.each_referenced_module(&mut |name| out.extend(builtin_index.get(name)));
-    } else {
-        let named = (edges.iter()).map(|&i| builtins.modules[i].name.as_str());
-        out.extend(named.filter_map(|name| builtin_index.get(name)));
-    }
-}
-
-/// Computes which built-in modules are included in the request program, returning
-/// each selected built-in's environment-resolved IR (borrowed when `@native`
-/// selection is unchanged, cloned only when an alternative clause differs).
+/// Computes which built-in modules are included in the request program, loading
+/// and decoding ONLY the reachable built-in modules on demand via
+/// [`build::builtin_module_at`].
+#[expect(
+    clippy::too_many_lines,
+    reason = "demand-driven reachability closure over built-in modules"
+)]
 pub(super) fn select_builtins(
-    (builtins, edges): (&'static BuiltinModules, &[Vec<usize>]),
+    stages_by_class: bool,
     interfaces: &[Interface],
     compilation: &Compilation,
     reachability: &Reachability<'_>,
-) -> Vec<Option<Cow<'static, ir::Module>>> {
+) -> Vec<Option<(&'static LoweredBuiltin, Cow<'static, ir::Module>)>> {
+    let builtin_sources = types::builtin_sources();
+    let builtin_names: Vec<&str> = builtin_sources.iter().map(|(n, _)| *n).collect();
+    let edges = cached_builtin_edges_of(stages_by_class);
     let own_names: HashSet<&str> = compilation
         .modules
         .iter()
         .map(|m| m.name.as_str())
         .collect();
     let env = compilation.native_overrides.as_ref();
-    let mut selected: Vec<Option<Cow<'static, ir::Module>>> =
-        (0..builtins.modules.len()).map(|_| None).collect();
+    let mut selected: Vec<Option<(&'static LoweredBuiltin, Cow<'static, ir::Module>)>> =
+        (0..builtin_names.len()).map(|_| None).collect();
 
     if reachability.all_builtins {
-        for (idx, module) in builtins.modules.iter().enumerate() {
-            if !own_names.contains(module.name.as_str()) {
-                selected[idx] = Some(builtins.module_for_cow(idx, env));
+        for (idx, &name) in builtin_names.iter().enumerate() {
+            if !own_names.contains(name)
+                && let Some(lowered) = build::builtin_module_at(idx, stages_by_class)
+            {
+                selected[idx] = Some((lowered, lowered.module_for_cow(env)));
             }
         }
         return selected;
     }
 
-    let builtin_index: HashMap<&str, usize> = builtins
-        .modules
+    let builtin_index: HashMap<&str, usize> = builtin_names
         .iter()
         .enumerate()
-        .filter(|(_, m)| !own_names.contains(m.name.as_str()))
-        .map(|(i, m)| (m.name.as_str(), i))
+        .filter(|(_, name)| !own_names.contains(**name))
+        .map(|(i, &name)| (name, i))
         .collect();
     let mut in_set: HashSet<&str> = own_names;
     let mut pending: Vec<usize> = Vec::new();
 
     let mark = |name: &str,
-                selected: &mut [Option<Cow<'static, ir::Module>>],
+                selected: &mut [Option<(&'static LoweredBuiltin, Cow<'static, ir::Module>)>],
                 in_set: &mut HashSet<&str>,
                 pending: &mut Vec<usize>|
      -> bool {
@@ -279,8 +238,11 @@ pub(super) fn select_builtins(
         if selected[idx].is_some() {
             return false;
         }
-        selected[idx] = Some(builtins.module_for_cow(idx, env));
-        in_set.insert(builtins.modules[idx].name.as_str());
+        let Some(lowered) = build::builtin_module_at(idx, stages_by_class) else {
+            return false;
+        };
+        selected[idx] = Some((lowered, lowered.module_for_cow(env)));
+        in_set.insert(builtin_names[idx]);
         pending.push(idx);
         true
     };
@@ -315,8 +277,15 @@ pub(super) fn select_builtins(
     loop {
         while let Some(idx) = pending.pop() {
             scratch.clear();
-            let module = selected[idx].as_ref();
-            referenced_builtins(module, builtins, &edges[idx], &builtin_index, &mut scratch);
+            let entry = selected[idx].as_ref();
+            referenced_builtins(
+                entry,
+                &builtin_names,
+                edges,
+                idx,
+                &builtin_index,
+                &mut scratch,
+            );
             collect_builtin_edges(
                 interfaces.get(idx),
                 reachability.include_type_deps,
@@ -324,9 +293,11 @@ pub(super) fn select_builtins(
                 &mut scratch,
             );
             for &target in &scratch {
-                if selected[target].is_none() {
-                    selected[target] = Some(builtins.module_for_cow(target, env));
-                    in_set.insert(builtins.modules[target].name.as_str());
+                if selected[target].is_none()
+                    && let Some(lowered) = build::builtin_module_at(target, stages_by_class)
+                {
+                    selected[target] = Some((lowered, lowered.module_for_cow(env)));
+                    in_set.insert(builtin_names[target]);
                     pending.push(target);
                 }
             }
@@ -360,10 +331,8 @@ pub(super) fn build_program(
     stages_by_class: bool,
     reachability: &Reachability<'_>,
 ) -> (PreparedProgram, Vec<FileId>) {
-    let builtins = build::builtin_bundle_of(stages_by_class);
     let interfaces = types::builtins_of(stages_by_class);
-    let edges = builtin_edges_of(stages_by_class);
-    let selected = select_builtins((builtins, edges), interfaces, compilation, reachability);
+    let selected = select_builtins(stages_by_class, interfaces, compilation, reachability);
 
     let mut seen_files: BTreeMap<FileId, FileId> = BTreeMap::new();
     let mut file_names: Vec<String> = Vec::new();
@@ -415,13 +384,13 @@ pub(super) fn build_program(
         .collect();
 
     // Included built-in modules: borrow directly unless `@native` selection changed;
-    // every span in a built-in module belongs to its one source file (`builtins.sources[idx]`).
-    for (idx, chosen) in selected.into_iter().enumerate() {
-        let Some(module) = chosen else {
+    // every span in a built-in module belongs to its one source file (`lowered.source`).
+    for chosen in selected {
+        let Some((lowered, module)) = chosen else {
             continue;
         };
         let files = if module_has_spans(module.as_ref()) {
-            let src = &builtins.sources[idx];
+            let src = &lowered.source;
             let source_id = existing_builtins
                 .get(&src.name)
                 .copied()

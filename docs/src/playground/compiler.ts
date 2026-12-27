@@ -1,9 +1,10 @@
 // Compiler/worker interoperability only. Widget state and presentation live in Flick.
-import type { BackendPortRequest, Built, CompiledExercise, Completion, DefinitionTarget, Diagnostic, Generated, HostControlMessage, Hover, InlayHint, Operation, Reply, Request, Result } from "./compiler.worker.ts";
+import type { BackendPortRequest, Built, CompiledExercise, Completion, DefinitionTarget, Diagnostic, Generated, HostControlMessage, Hover, InlayHint, Operation, Reply, Request, Result, VmBuilt } from "./compiler.worker.ts";
 import type { BackendWorkerRequest } from "./backend.worker.ts";
 import type { Action, Signature, Tokens } from "./ide-worker.ts";
 import { packages } from "./loader.ts";
 import type { BrowserTestOptions, Message, Program } from "./runtime.ts";
+import type { VmRunnerReply, VmRunnerRequest } from "./vm-runner.worker.ts";
 import { notify } from "./dom.ts";
 
 export type CompilerChannel = "main" | "release";
@@ -450,18 +451,69 @@ const openFrame = async (generation: number): Promise<HTMLIFrameElement> => {
   return frame;
 };
 
-/** A single compiled result and the preview generation that requested it. */
-export interface PreparedRun {
+/** A single compiled JS result and the preview generation that requested it. */
+export interface PreparedJsRun {
+  readonly engine?: "js";
   readonly built: Built;
   readonly generation: number;
   readonly tests?: BrowserTestOptions;
 }
 
+/** A single lowered Flick VM CBOR program and the preview generation that requested it. */
+export interface PreparedVmRun {
+  readonly engine: "vm";
+  readonly built: VmBuilt;
+  readonly generation: number;
+  readonly filter?: string;
+}
+
+export type PreparedRun = PreparedJsRun | PreparedVmRun;
+
 /** The file a project runs. */
 const MAIN = "src/Main.fl";
 
+let vmRunnerWorker: Worker | undefined;
+let vmRunSeq = 0;
+let activeVmRun:
+  | {
+      readonly revision: number;
+      readonly onReply: (reply: VmRunnerReply) => void;
+      readonly onError: (message: string) => void;
+    }
+  | undefined;
+
+const resetVmRunner = (message?: string): void => {
+  const worker = vmRunnerWorker;
+  vmRunnerWorker = undefined;
+  worker?.terminate();
+  const active = activeVmRun;
+  activeVmRun = undefined;
+  if (message !== undefined) active?.onError(message);
+};
+
+const ensureVmRunner = (): Worker => {
+  if (vmRunnerWorker !== undefined) return vmRunnerWorker;
+  const worker = new Worker(new URL("./vm-runner.worker.ts", import.meta.url), { type: "module" });
+  vmRunnerWorker = worker;
+  worker.onmessage = (event: MessageEvent<VmRunnerReply>) => {
+    if (vmRunnerWorker !== worker) return;
+    const reply = event.data;
+    if (activeVmRun === undefined || reply.revision !== activeVmRun.revision) return;
+    activeVmRun.onReply(reply);
+  };
+  worker.onerror = (event) => {
+    if (vmRunnerWorker !== worker) return;
+    resetVmRunner(event.error instanceof Error ? detail(event.error) : (event.message || "VM worker crashed"));
+  };
+  worker.onmessageerror = () => {
+    if (vmRunnerWorker !== worker) return;
+    resetVmRunner("The VM worker returned an unreadable message");
+  };
+  return worker;
+};
+
 /** Preparation stays cancelable without spending the program's execution budget. */
-export const prepareRun = async (source: string, profile: string, signal: AbortSignal): Promise<PreparedRun> => {
+export const prepareRun = async (source: string, profile: string, signal: AbortSignal): Promise<PreparedJsRun> => {
   closePreview();
   const generation = previewGeneration;
   const main = project.files.find((file) => file.path === MAIN);
@@ -472,8 +524,129 @@ export const prepareRun = async (source: string, profile: string, signal: AbortS
   return { built: { ...built, diagnostics }, generation };
 };
 
-/** Execute one prepared result in the existing isolated, terminable runner. */
+/** Lower the current module to Flick VM CBOR without downloading LLVM or invoking the JS backend. */
+export const prepareVmRun = async (source: string, profile: string, signal: AbortSignal): Promise<PreparedVmRun> => {
+  closePreview();
+  const generation = previewGeneration;
+  const main = project.files.find((file) => file.path === MAIN);
+  if (main === undefined || project.active === MAIN) {
+    return {
+      engine: "vm",
+      built: await request<VmBuilt>({ action: "build_vm", source, profile, mode: "main" }, signal),
+      generation,
+    };
+  }
+  const built = await request<VmBuilt>({ action: "build_vm", source: main.text, profile, mode: "main" }, signal, MAIN);
+  const diagnostics = built.diagnostics.map((one) => ({ ...one, at: one.start < 0 ? one.at : `${MAIN}:${one.at}`, start: -1, end: -1, fixes: [], related: [] }));
+  return { engine: "vm", built: { ...built, diagnostics }, generation };
+};
+
+/** Lower the current module's test suites for Flick VM execution with optional substring filter. */
+export const prepareVmTests = async (
+  source: string,
+  profile: string,
+  filter: string,
+  signal: AbortSignal,
+): Promise<PreparedVmRun> => {
+  closePreview();
+  const generation = previewGeneration;
+  const built = await request<VmBuilt>({ action: "build_vm", source, profile, mode: "tests" }, signal);
+  return { engine: "vm", built, generation, filter };
+};
+
+const runPreparedVm = (prepared: PreparedVmRun, signal: AbortSignal): Promise<Execution> => {
+  const { built: result, generation } = prepared;
+  const problems = result.diagnostics;
+  if (signal.aborted || generation !== previewGeneration) {
+    return Promise.resolve({ lines: [], status: "stopped", detail: "", diagnostics: problems });
+  }
+  if (!result.ok) {
+    if (result.unsupportedReason !== null) {
+      return Promise.resolve({ lines: [], status: "unsupported", detail: result.unsupportedReason, diagnostics: problems });
+    }
+    if (problems.some((one) => one.severity === "error")) {
+      return Promise.resolve({ lines: [], status: "invalid", detail: "", diagnostics: problems });
+    }
+    if (result.entry === null) {
+      return Promise.resolve({
+        lines: [],
+        status: result.mode === "tests" ? "no-tests" : "no-main",
+        detail: "",
+        diagnostics: problems,
+      });
+    }
+    return Promise.resolve({ lines: [], status: "failure", detail: "VM build failed", diagnostics: problems });
+  }
+  if (result.blob === undefined || result.module === null || result.entry === null) {
+    return Promise.resolve({ lines: [], status: "failure", detail: "VM build produced no program blob", diagnostics: problems });
+  }
+
+  const lines: Array<Line> = [];
+  const { promise, resolve } = Promise.withResolvers<Execution>();
+  const revision = ++vmRunSeq;
+  let settled = false;
+  let stopTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const finish = (status: string, message: string): void => {
+    if (settled) return;
+    settled = true;
+    if (stopTimer !== undefined) clearTimeout(stopTimer);
+    signal.removeEventListener("abort", abort);
+    if (activeVmRun?.revision === revision) activeVmRun = undefined;
+    resolve({ lines, status, detail: message, diagnostics: problems });
+  };
+
+  const abort = (): void => {
+    stopTimer = setTimeout(() => {
+      resetVmRunner();
+      finish("stopped", "cleanup did not finish within 1000 ms");
+    }, 1000);
+    try {
+      vmRunnerWorker?.postMessage({ action: "cancel", revision } satisfies VmRunnerRequest);
+    } catch {
+      resetVmRunner();
+      finish("stopped", "");
+    }
+  };
+
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    const worker = ensureVmRunner();
+    activeVmRun = {
+      revision,
+      onReply(reply) {
+        if (reply.stream === "stdout" || reply.stream === "stderr") {
+          lines.push({ stream: reply.stream, text: reply.text });
+        } else {
+          finish(reply.status, reply.detail);
+        }
+      },
+      onError(message) {
+        finish("failure", message);
+      },
+    };
+    const msg: VmRunnerRequest = {
+      action: "run",
+      revision,
+      blob: result.blob,
+      module: result.module,
+      entry: result.entry,
+      rootModule: result.rootModule,
+      rootName: result.rootName,
+      mode: result.mode,
+      ...(prepared.filter ? { filter: prepared.filter } : {}),
+    };
+    worker.postMessage(msg, [result.blob]);
+  } catch (error) {
+    resetVmRunner();
+    finish("failure", detail(error));
+  }
+  return promise;
+};
+
+/** Execute one prepared result in the existing isolated, terminable runner or lazy VM worker. */
 export const runPrepared = async (prepared: PreparedRun, signal: AbortSignal): Promise<Execution> => {
+  if (prepared.engine === "vm") return runPreparedVm(prepared, signal);
   const { built: result, generation } = prepared;
   const problems = result.diagnostics;
   if (signal.aborted || generation !== previewGeneration) return { lines: [], status: "stopped", detail: "", diagnostics: problems };
@@ -569,7 +742,7 @@ export const runTestsBuilt = (built: Built, options: BrowserTestOptions, signal:
 };
 
 /** Configure a prepared emit without a second compilation. */
-export const prepareTests = async (source: string, profile: string, filter: string, list: boolean, signal: AbortSignal): Promise<PreparedRun> =>
+export const prepareTests = async (source: string, profile: string, filter: string, list: boolean, signal: AbortSignal): Promise<PreparedJsRun> =>
   ({ ...await prepareRun(source, profile, signal), tests: { filter, list, timeout: 1000 } });
 
 /** Shared exercise consumers can supply source containing their hidden suites. */

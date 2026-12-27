@@ -28,6 +28,7 @@ use crate::codegen::cgu::CguMode;
 use crate::codegen::ir_writer::SourceIndex;
 use crate::codegen::target::{TargetKind, TargetProfile};
 use crate::codegen::{self, CodegenError};
+use crate::runtime_assets::archive_guest_key;
 
 #[derive(Debug, Default)]
 pub struct Native;
@@ -333,6 +334,8 @@ impl Backend for Native {
         {
             emitted.runtime_usage.mark_wasm_cabi();
         }
+        let prebuilt_runtime =
+            read_prebuilt_runtime_archive(request, inputs, &profile, &build_policy);
         let mut result = steps::build_result(
             request,
             &emitted,
@@ -340,6 +343,7 @@ impl Backend for Native {
             flag(request, "ir-only"),
             strip,
             wasm_async_callbacks,
+            prebuilt_runtime,
         )?;
         for page in templates.pages() {
             let mut bytes = Vec::new();
@@ -371,6 +375,38 @@ fn resolve_cgu_mode(request: &BuildRequest) -> Result<CguMode> {
             ))
         }),
     }
+}
+
+fn read_prebuilt_runtime_archive(
+    request: &BuildRequest,
+    inputs: &mut dyn Inputs,
+    profile: &TargetProfile,
+    policy: &policy::BuildPolicy,
+) -> Option<Vec<u8>> {
+    let is_wasm = profile.kind == TargetKind::Wasm32;
+    let lto = if is_wasm { "none" } else { policy.lto.as_str() };
+    let debug = if is_wasm {
+        "none"
+    } else {
+        policy.debug_info.as_str()
+    };
+    let key = archive_guest_key(
+        profile.triple,
+        policy.llvm_opt.clang_flag(),
+        lto,
+        debug,
+        is_wasm,
+    );
+    let expected_id = format!("runtime-archive/{key}/libflick_rt.a");
+    let present = request
+        .inputs
+        .iter()
+        .any(|i| i.kind == InputKind::Resource && i.id == expected_id);
+    if !present {
+        return None;
+    }
+    let bytes = inputs.read(&expected_id).ok()?;
+    (bytes.len() >= 8 && &bytes[..8] == b"!<arch>\n").then_some(bytes)
 }
 
 fn read_templates(request: &BuildRequest, inputs: &mut dyn Inputs, program: &Program) -> Templates {
