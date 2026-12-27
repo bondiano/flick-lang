@@ -344,11 +344,11 @@ fn collect_pool_entry_codes(prepared: &Prepared, root_id: usize, out: &mut Vec<u
 }
 
 /// Counts static incoming references to each function from live code reachable
-/// from `prepared.globals` and `prepared.held`. Direct `Call`/`TailCall` instructions contribute
+/// from `prepared.globals` and `roots`. Direct `Call`/`TailCall` instructions contribute
 /// `1`, while globals, pool entries, closures, loops, handlers, and direct-call
 /// sites contribute `2` so only unique `Call`/`TailCall` helper targets score `1`.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-pub(super) fn compute_live_ref_counts(prepared: &Prepared) -> Vec<usize> {
+pub(super) fn compute_live_ref_counts(prepared: &Prepared, roots: &[usize]) -> Vec<usize> {
     let n = prepared.functions.len();
     let mut counts = vec![0usize; n];
     let mut visited = vec![false; n];
@@ -363,7 +363,7 @@ pub(super) fn compute_live_ref_counts(prepared: &Prepared) -> Vec<usize> {
                 }
             }
         };
-    for &root in prepared.globals.iter().chain(&prepared.held) {
+    for &root in prepared.globals.iter().chain(roots) {
         add(root, 2, &mut counts, &mut visited, &mut work);
     }
     let mut pool_codes = Vec::new();

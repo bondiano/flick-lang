@@ -290,7 +290,20 @@ const fn is_inline_op(op: BinOp) -> bool {
 /// The functions that something still calls, and those of `loops` that it runs. A
 /// function that became a part of all its callers stays in the program.
 fn called(program: &EnginePrepared, loops: &LoopEntries) -> BTreeSet<usize> {
-    let counts = compute_live_ref_counts(program);
+    let mut roots = program.held.clone();
+    let counts = loop {
+        let counts = compute_live_ref_counts(program, &roots);
+        let before = roots.len();
+        // a sort or a fold calls the direct code of a closure, which no code names
+        for (&(closure, _), &direct) in &program.binary_closures {
+            if counts[closure] > 0 && counts[direct] == 0 {
+                roots.push(direct);
+            }
+        }
+        if roots.len() == before {
+            break counts;
+        }
+    };
     let is_called = |code: &usize| counts[*code] > 0;
     let mut called: BTreeSet<_> = (0..counts.len()).filter(is_called).collect();
     let loops = loops.iter().filter(|((code, _), _)| is_called(code));
