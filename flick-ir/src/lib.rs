@@ -30,6 +30,7 @@ mod storage;
 mod ty;
 mod validate;
 mod visit;
+pub mod vm_profile;
 
 pub use data::{
     Constructor, ConstructorDecl, EnumLit, ForeignTypeForm, JsClass, Rep, TypeDecl, TypeName,

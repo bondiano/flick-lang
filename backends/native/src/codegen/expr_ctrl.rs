@@ -40,10 +40,7 @@ impl FnLower<'_> {
         let lbl_then = self.fw.fresh_label("if.t");
         let lbl_else = self.fw.fresh_label("if.e");
         let lbl_join = self.fw.fresh_label("if.j");
-        self.fw.emit_term(&format!(
-            "br i1 {}, label %{lbl_then}, label %{lbl_else}",
-            c.repr
-        ));
+        self.emit_cond_br(&c.repr, &lbl_then, &lbl_else);
 
         let saved_owned = self.owned.clone();
         let saved_reuse = self.pending_reuse.take();
@@ -191,10 +188,7 @@ impl FnLower<'_> {
         self.fw.emit_term(&format!("br label %{lbl_cond}"));
         self.fw.start_block(&lbl_cond);
         let c = self.lower_expr_live(cond, &loop_live)?;
-        self.fw.emit_term(&format!(
-            "br i1 {}, label %{lbl_body}, label %{lbl_done}",
-            c.repr
-        ));
+        self.emit_cond_br(&c.repr, &lbl_body, &lbl_done);
         self.fw.start_block(&lbl_body);
         let body_val = self.lower_expr_live(body, &loop_live)?;
         if !self.fw.terminated {
@@ -279,10 +273,7 @@ impl FnLower<'_> {
         self.fw.start_block(&lbl_cond);
         if let Some(cond_expr) = cond {
             let c = self.lower_expr_live(cond_expr, &loop_live)?;
-            self.fw.emit_term(&format!(
-                "br i1 {}, label %{lbl_body}, label %{lbl_done}",
-                c.repr
-            ));
+            self.emit_cond_br(&c.repr, &lbl_body, &lbl_done);
         } else {
             self.fw.emit_term(&format!("br label %{lbl_body}"));
         }

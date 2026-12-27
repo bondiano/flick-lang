@@ -161,7 +161,9 @@ pub fn extract_direct_call<'a>(
         args.push(arg.as_ref());
         cur = func.as_ref();
     }
-    let SpecExprKind::CallDirect { target, dicts } = &cur.kind else {
+    let (SpecExprKind::CallDirect { target, dicts } | SpecExprKind::CallFallback { target, dicts }) =
+        &cur.kind
+    else {
         return None;
     };
     if !dicts.is_empty() {

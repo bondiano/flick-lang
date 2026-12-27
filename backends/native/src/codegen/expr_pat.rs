@@ -39,6 +39,7 @@ impl FnLower<'_> {
         span: Span,
         fail_lbl: &str,
         is_root: bool,
+        match_arm_hint: Option<(u32, u32)>,
         binders: &mut Vec<ExtractedBinder>,
         moved_unboxed_slots: &mut Vec<usize>,
     ) -> Result<(), CodegenError> {
@@ -68,10 +69,7 @@ impl FnLower<'_> {
                     emit_binary_scalar(&mut self.fw, BinOp::Eq, val, &coerced, None, span)?
                 };
                 let cont = self.fw.fresh_label("pat.ok");
-                self.fw.emit_term(&format!(
-                    "br i1 {}, label %{cont}, label %{fail_lbl}",
-                    ok.repr
-                ));
+                self.emit_match_br(&ok.repr, &cont, fail_lbl, match_arm_hint);
                 self.fw.start_block(&cont);
                 Ok(())
             }
@@ -94,8 +92,7 @@ impl FnLower<'_> {
                     self.fw
                         .emit(&format!("{cmp} = icmp eq i32 {}, {}", val.repr, info.tag));
                     let cont = self.fw.fresh_label("pat.ok");
-                    self.fw
-                        .emit_term(&format!("br i1 {cmp}, label %{cont}, label %{fail_lbl}"));
+                    self.emit_match_br(&cmp, &cont, fail_lbl, match_arm_hint);
                     self.fw.start_block(&cont);
                     return Ok(());
                 }
@@ -105,10 +102,7 @@ impl FnLower<'_> {
                         emit_test_unboxed_tag(self.catalog, &mut self.fw, val, agg_id, info.tag);
                     if tag_ok.repr != "true" {
                         let cont = self.fw.fresh_label("pat.ok");
-                        self.fw.emit_term(&format!(
-                            "br i1 {}, label %{cont}, label %{fail_lbl}",
-                            tag_ok.repr
-                        ));
+                        self.emit_match_br(&tag_ok.repr, &cont, fail_lbl, match_arm_hint);
                         self.fw.start_block(&cont);
                     }
                     for (i, sub) in args.iter().enumerate() {
@@ -128,6 +122,7 @@ impl FnLower<'_> {
                             span,
                             fail_lbl,
                             false,
+                            None,
                             binders,
                             moved_unboxed_slots,
                         )?;
@@ -143,8 +138,7 @@ impl FnLower<'_> {
                     tag_val.repr, info.tag
                 ));
                 let cont = self.fw.fresh_label("pat.ok");
-                self.fw
-                    .emit_term(&format!("br i1 {cmp}, label %{cont}, label %{fail_lbl}"));
+                self.emit_match_br(&cmp, &cont, fail_lbl, match_arm_hint);
                 self.fw.start_block(&cont);
 
                 let field_tys = self
@@ -170,6 +164,7 @@ impl FnLower<'_> {
                         span,
                         fail_lbl,
                         false,
+                        None,
                         binders,
                         moved_unboxed_slots,
                     )?;
@@ -194,6 +189,7 @@ impl FnLower<'_> {
                             span,
                             fail_lbl,
                             false,
+                            None,
                             binders,
                             moved_unboxed_slots,
                         )?;
@@ -219,6 +215,7 @@ impl FnLower<'_> {
                         span,
                         fail_lbl,
                         false,
+                        None,
                         binders,
                         moved_unboxed_slots,
                     )?;
@@ -239,6 +236,7 @@ impl FnLower<'_> {
                     span,
                     fail_lbl,
                     false,
+                    match_arm_hint,
                     binders,
                     moved_unboxed_slots,
                 )
@@ -290,6 +288,7 @@ impl FnLower<'_> {
                         span,
                         fail_lbl,
                         false,
+                        None,
                         binders,
                         moved_unboxed_slots,
                     )?;
@@ -309,8 +308,7 @@ impl FnLower<'_> {
                 self.fw
                     .emit(&format!("{cmp} = icmp {cmp_op} i32 {len}, {expected}"));
                 let cont = self.fw.fresh_label("pat.lok");
-                self.fw
-                    .emit_term(&format!("br i1 {cmp}, label %{cont}, label %{fail_lbl}"));
+                self.emit_match_br(&cmp, &cont, fail_lbl, match_arm_hint);
                 self.fw.start_block(&cont);
 
                 let elem_ref = collection_item_type(scrut_ty).cloned();
@@ -341,6 +339,7 @@ impl FnLower<'_> {
                         span,
                         fail_lbl,
                         false,
+                        None,
                         binders,
                         moved_unboxed_slots,
                     )?;
@@ -379,6 +378,7 @@ impl FnLower<'_> {
                                 span,
                                 fail_lbl,
                                 false,
+                                None,
                                 binders,
                                 moved_unboxed_slots,
                             )?;
@@ -417,6 +417,7 @@ impl FnLower<'_> {
                         span,
                         &next_alt,
                         false,
+                        None,
                         binders,
                         moved_unboxed_slots,
                     )?;

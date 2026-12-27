@@ -38,6 +38,7 @@ mod ir_walk;
 pub mod loop_range;
 mod loop_range_interval;
 mod lower;
+mod priority;
 pub mod templates;
 #[cfg(any(feature = "opt", test))]
 pub mod transient;
@@ -58,6 +59,7 @@ use std::collections::BTreeMap;
 use std::error;
 use std::fmt;
 
+use flick_ir::vm_profile::ValidatedVmProfile;
 use flick_ir::{LangItem, Module, Program, TypeRef};
 
 use crate::layout::{LayoutError, PrimitiveTable, TypeLayout};
@@ -251,7 +253,19 @@ pub fn specialize(
     primitives: &PrimitiveTable,
     config: &SpecializeConfig,
 ) -> Result<SpecializedProgram, SpecializeError> {
-    engine::run(program, roots, primitives, config, None)
+    engine::run(program, roots, primitives, config, None, None)
+}
+
+/// Runs profile-guided deterministic whole-program specialization on `program`,
+/// prioritizing hot call sites from `vm_profile` within `config`'s budget.
+pub fn specialize_with_profile(
+    program: &Program,
+    roots: &[DefKey],
+    primitives: &PrimitiveTable,
+    config: &SpecializeConfig,
+    vm_profile: &ValidatedVmProfile,
+) -> Result<SpecializedProgram, SpecializeError> {
+    engine::run(program, roots, primitives, config, None, Some(vm_profile))
 }
 
 /// Runs deterministic whole-program specialization over borrowed `modules` and
@@ -287,7 +301,20 @@ pub fn specialize_with_templates(
     config: &SpecializeConfig,
     templates: &templates::Templates,
 ) -> Result<SpecializedProgram, SpecializeError> {
-    engine::run(program, roots, primitives, config, Some(templates))
+    engine::run(program, roots, primitives, config, Some(templates), None)
+}
+
+/// Specializes a program using optional compatible leaf templates and an
+/// optional validated VM profile (`#2565`).
+pub fn specialize_with_templates_and_profile(
+    program: &Program,
+    roots: &[DefKey],
+    primitives: &PrimitiveTable,
+    config: &SpecializeConfig,
+    templates: Option<&templates::Templates>,
+    vm_profile: Option<&ValidatedVmProfile>,
+) -> Result<SpecializedProgram, SpecializeError> {
+    engine::run(program, roots, primitives, config, templates, vm_profile)
 }
 
 /// Streams each specialization, reusing compatible templates when requested.

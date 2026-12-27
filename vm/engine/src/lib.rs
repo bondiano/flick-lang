@@ -155,6 +155,7 @@ mod prepare_ops_async;
 mod prepare_ops_data;
 mod prepare_ops_handlers;
 pub mod profile;
+pub mod profile_record;
 mod run_stats;
 pub mod session;
 mod session_exec;
@@ -217,12 +218,10 @@ use flick_vm_core::{
 };
 use flick_vm_stdlib::{ConsoleSink, HostMode};
 
-/// Prepares `program` for `entry` and executes it with caller-supplied
-/// `arguments` on `heap`, returning the full [`ExecutionReport`].
+/// Prepares and executes `program` at `entry` with `arguments`, returning [`ExecutionReport`].
 ///
 /// # Errors
-/// Returns [`PrepareError`] if `program` is invalid, `entry` is unknown, or
-/// any reachable operation is unsupported on the Engine.
+/// Returns [`PrepareError`] if `program` is invalid or unsupported on the Engine.
 pub fn execute_program_outcome(
     heap: &mut Heap,
     program: &Program,
