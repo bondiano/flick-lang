@@ -210,13 +210,6 @@ type Env = HashMap<String, Local>;
     clippy::struct_excessive_bools,
     reason = "internal lowering mode flags"
 )]
-#[cfg_attr(
-    target_arch = "wasm32",
-    expect(
-        dead_code,
-        reason = "the browser lowers without list fusion and the native C FFI"
-    )
-)]
 struct LowerFlags {
     allow_foreign_bridge: bool,
     stdlib_foreign_only: bool,
