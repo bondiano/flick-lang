@@ -1,0 +1,63 @@
+// Idiomatic FP benchmark (#2548): locally handled control effect operation with
+// branched handler logic, return clause, and early-abort probe (no `while` loop).
+module Bench.Fp.LocalControlHandler exposing (main, run_workload, bench_checksum)
+
+import Host
+import Int
+
+effect Policy =
+  control adjust : Int -> Int
+
+effect Halt =
+  control stop : Int -> Int
+
+type alias ControlSummary = { result : Int; handled : Int; returned : Int; aborted : Int }
+
+drive : Int -> Int -> Int ->{Policy} (Int, Int)
+let rec drive left x count =
+  if left <= 0 then
+    (x, count)
+  else
+    let next = Policy.adjust ((x * 173 + 13849) % 65521)
+    drive (left - 1) next (count + 1)
+
+abort_probe_body : Int -> Int ->{Halt} Int
+let rec abort_probe_body left acc =
+  if left <= 0 then
+    acc
+  else if left == 7 then
+    Halt.stop (acc + 91)
+  else
+    abort_probe_body (left - 1) ((acc + left * 3) % 65521)
+
+run_abort_probe : Int -> Int
+let run_abort_probe start =
+  try abort_probe_body start 17 with
+  | Halt.stop code -> code * 2 + 5
+
+run_workload : Int -> Int -> ControlSummary
+let run_workload n seed =
+  let (result, handled, returned) =
+    try drive n seed 0 with
+    | Policy.adjust x -> resume (if x < 16384 then x + 23 else x - 7)
+    | return (r, c) -> (r, c, (r * 3 + c) % 65521)
+  { result = result; handled = handled; returned = returned; aborted = run_abort_probe 12 }
+
+@export "bench_checksum"
+bench_checksum : Unit -> Int
+let bench_checksum () =
+  let s = run_workload 4096 12345
+  (s.result + s.returned + s.aborted) % 65521
+
+main : Unit ->{IO} Unit
+let main () =
+  let s = run_workload 4096 12345
+  Host.raw_stdout_line
+    ("result="
+    ++ Int.to_string s.result
+    ++ " handled="
+    ++ Int.to_string s.handled
+    ++ " returned="
+    ++ Int.to_string s.returned
+    ++ " aborted="
+    ++ Int.to_string s.aborted)

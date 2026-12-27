@@ -14,7 +14,7 @@ import {
   validateNativeBinary,
 } from "./measure.mjs";
 import { buildReport, classifyPairedRow, formatMarkdownReport } from "./report.mjs";
-import { runSuite } from "./run.mjs";
+import { makeLaneEnv, runSuite } from "./run.mjs";
 import { ALL_SCENARIOS, ALL_WORKLOADS, createWorkload } from "./workloads.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -204,8 +204,60 @@ test("report classifies win, parity, loss, inconclusive, unsupported, and invali
     }),
   );
   assert.equal(ft.regeneratedObjects, 1);
+  assert.equal(ft.linkInvocations, 1);
+  assert.equal(ft.stepCacheObjectMisses, null);
   assert.equal(ft.modulesReused, 1);
   assert.deepEqual(ft.cacheMisses, ["input src/Bench/Lib.fl"]);
+
+  // Parse #2556 step-cache object/link hit and miss counters when present
+  const ftStepCache = parseFlickTimings(
+    JSON.stringify({
+      type: "timings",
+      stages: [{ label: "Emitting backend output", micros: 8000 }],
+      counters: [
+        { label: "step cache object hits", count: 62 },
+        { label: "step cache object misses", count: 2 },
+        { label: "step cache link misses", count: 1 },
+      ],
+    }),
+  );
+  assert.equal(ftStepCache.stepCacheObjectHits, 62);
+  assert.equal(ftStepCache.stepCacheObjectMisses, 2);
+  assert.equal(ftStepCache.stepCacheLinkHits, 0);
+  assert.equal(ftStepCache.stepCacheLinkMisses, 1);
+  assert.equal(ftStepCache.regeneratedObjects, 2);
+  assert.equal(ftStepCache.linkInvocations, 1);
+
+  // Pure step-cache hit (only hits emitted, zero misses omitted by StepStats)
+  const ftAllHits = parseFlickTimings(
+    JSON.stringify({
+      type: "timings",
+      stages: [{ label: "Emitting backend output", micros: 1200 }],
+      counters: [
+        { label: "step cache object hits", count: 64 },
+        { label: "step cache link hits", count: 1 },
+      ],
+    }),
+  );
+  assert.equal(ftAllHits.regeneratedObjects, 0);
+  assert.equal(ftAllHits.linkInvocations, 0);
+  assert.equal(ftAllHits.stepCacheObjectHits, 64);
+  assert.equal(ftAllHits.stepCacheLinkHits, 1);
+
+  // Symmetry: makeLaneEnv propagates FLICK_MAX_JOBS equal to jobs alongside GOMAXPROCS and RAYON_NUM_THREADS
+  const envDir = mkdtempSync(path.join(os.tmpdir(), "flick-bp-env-"));
+  try {
+    const flickEnv = makeLaneEnv(process.env, "flick", path.join(envDir, "f"), 3, null);
+    const goEnv = makeLaneEnv(process.env, "go", path.join(envDir, "g"), 3, null);
+    assert.equal(flickEnv.FLICK_MAX_JOBS, "3");
+    assert.equal(flickEnv.GOMAXPROCS, "3");
+    assert.equal(flickEnv.RAYON_NUM_THREADS, "3");
+    assert.equal(goEnv.FLICK_MAX_JOBS, "3");
+    assert.equal(goEnv.GOMAXPROCS, "3");
+    assert.equal(goEnv.RAYON_NUM_THREADS, "3");
+  } finally {
+    rmSync(envDir, { recursive: true, force: true });
+  }
 
   const rep = buildReport([
     { type: "environment", platform: "linux", arch: "x64", logicalCpus: 8, jobs: 4, osCachePolicy: "warm", profile: "release" },

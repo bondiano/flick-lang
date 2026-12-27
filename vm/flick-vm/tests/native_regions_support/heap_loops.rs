@@ -8,10 +8,11 @@ use super::heap_objects::{is_in_place, run_program};
 use super::native_regions_support::lower_source;
 
 const SRC: &str = r#"
-module Regions.Loops exposing (chosen, counted, visited, left, nested, answered, written, drained)
+module Regions.Loops exposing (chosen, counted, visited, left, nested, answered, written, drained, mixed)
 
 import Host
 import Int
+import Int64
 import List
 
 type alias Point = { x : Int; y : Int }
@@ -104,6 +105,22 @@ let rec rest n items =
     | [] -> left = []
   if n > 2 then rest (n - 1) (taken ++ left) else taken
 
+mix : Int -> Int -> (Int, Int, Int64)
+let rec mix turns seed =
+  let mut hash = seed
+  let mut flags = 0
+  let mut wide = 7i64
+  for item <- List.range 0 40 do
+    hash = Int.bit_xor hash (item * turns)
+    hash = Int.shift_left hash 3
+    hash = Int.bit_xor (item + turns) hash
+    flags = Int.bit_or flags hash
+    flags = Int.bit_and flags flags
+    flags = Int.bit_not flags
+    wide = Int64.bit_xor wide (Int64.from_int hash)
+    wide = Int64.shift_right wide 1
+  if turns > 3 then mix (turns - 1) hash else (hash, flags, wide)
+
 chosen : Int ->{IO} (Int, Int)
 let chosen n =
   Host.raw_stdout_line "run"
@@ -151,6 +168,12 @@ let drained n =
   let items = points (n * 4) []
   Host.raw_stdout_line "run"
   (rest (n + 2) items, rest 1 [])
+
+mixed : Int ->{IO} ((Int, Int, Int64), Int)
+let mixed n =
+  Host.raw_stdout_line "run"
+  let (hash, _, _) = mix 30 n
+  (mix (n + 1) hash, hash)
 "#;
 
 #[test]
@@ -160,7 +183,7 @@ fn loops_run_in_place() {
     }
     let module = "Regions.Loops";
     let functions = [
-        "chosen", "counted", "visited", "left", "nested", "answered", "written", "drained",
+        "chosen", "counted", "visited", "left", "nested", "answered", "written", "drained", "mixed",
     ];
     let program = lower_source(SRC, &functions.map(|function| Name::new(module, function)));
     for function in functions {
