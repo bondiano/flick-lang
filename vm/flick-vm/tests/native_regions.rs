@@ -4,6 +4,8 @@
 
 #[path = "native_regions_support/bailouts.rs"]
 mod bailouts;
+#[path = "native_regions_support/called.rs"]
+mod called;
 #[path = "native_regions_support/heap_bigs.rs"]
 mod heap_bigs;
 #[path = "native_regions_support/heap_builds.rs"]

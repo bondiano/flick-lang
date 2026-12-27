@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use flick_backend_support::specialize::{
     SpecExpr, SpecExprKind, SpecializedDef, SpecializedProgram, SymbolId,
 };
-use flick_ir::Program;
+use flick_ir::{InlineHint, Program};
 
 use super::cgu::FnLinkage;
 use super::cps::emit_cps_definition;
@@ -72,6 +72,7 @@ pub(super) fn emit_definition(
     }
     let param_sig = format_param_sig(&sig.params);
     let lk = linkage.ir_keyword();
+    let fn_attrs = inline_fn_attrs(def.inline);
 
     match mode {
         TailMode::Normal => {
@@ -94,7 +95,7 @@ pub(super) fn emit_definition(
             }
             lower.lower_tail(body, sig.ret)?;
             let fn_ir = format!(
-                "define {lk} {} @{}({param_sig}) {{\n{}}}",
+                "define {lk} {} @{}({param_sig}){fn_attrs} {{\n{}}}",
                 sig.ret.ir_name(),
                 sig.llvm_name,
                 lower.fw.buf
@@ -121,7 +122,7 @@ pub(super) fn emit_definition(
             }
             lower.lower_tail(body, sig.ret)?;
             let tail_fn = format!(
-                "define internal tailcc {} @__flick_tail_{}({param_sig}) {{\n{}}}",
+                "define internal tailcc {} @__flick_tail_{}({param_sig}) nounwind {{\n{}}}",
                 sig.ret.ir_name(),
                 sig.llvm_name,
                 lower.fw.buf
@@ -130,7 +131,7 @@ pub(super) fn emit_definition(
 
             let fwd = format_forward_args(&sig.params);
             let wrapper = format!(
-                "define {lk} {} @{}({param_sig}) {{\nentry:\n  %r = tail call tailcc {} @__flick_tail_{}({fwd})\n  ret {} %r\n}}",
+                "define {lk} {} @{}({param_sig}){fn_attrs} {{\nentry:\n  %r = tail call tailcc {} @__flick_tail_{}({fwd})\n  ret {} %r\n}}",
                 sig.ret.ir_name(),
                 sig.llvm_name,
                 sig.ret.ir_name(),
@@ -181,7 +182,7 @@ pub(super) fn emit_definition(
             }
             lower.lower_tail(body, sig.ret)?;
             let fn_ir = format!(
-                "define {lk} {} @{}({param_sig}) {{\n{}}}",
+                "define {lk} {} @{}({param_sig}){fn_attrs} {{\n{}}}",
                 sig.ret.ir_name(),
                 sig.llvm_name,
                 lower.fw.buf
@@ -192,7 +193,7 @@ pub(super) fn emit_definition(
             let fwd = format_forward_args(&sig.params);
             let sep = if fwd.is_empty() { "" } else { ", " };
             let wrapper = format!(
-                "define {lk} {} @{}({param_sig}) {{\nentry:\n  %r = call {} @__flick_scc_{scc_id}(i32 {tag}{sep}{fwd})\n  ret {} %r\n}}",
+                "define {lk} {} @{}({param_sig}){fn_attrs} {{\nentry:\n  %r = call {} @__flick_scc_{scc_id}(i32 {tag}{sep}{fwd})\n  ret {} %r\n}}",
                 sig.ret.ir_name(),
                 sig.llvm_name,
                 sig.ret.ir_name(),
@@ -546,6 +547,15 @@ pub(super) fn emit_main_wrapper(
     );
     mw.push_function(&body);
     Ok(true)
+}
+
+fn inline_fn_attrs(hint: Option<InlineHint>) -> &'static str {
+    match hint {
+        Some(InlineHint::Always) => " alwaysinline nounwind",
+        Some(InlineHint::Prefer) => " inlinehint nounwind",
+        Some(InlineHint::Never) => " noinline nounwind",
+        None => " nounwind",
+    }
 }
 
 fn format_param_sig(params: &[(String, LlvmType)]) -> String {

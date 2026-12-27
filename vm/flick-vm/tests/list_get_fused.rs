@@ -12,6 +12,7 @@ use std::time::Instant;
 use flick_core::ir::memory::{Name, Program};
 use flick_vm::engine::native::{self, RegionBailoutHook};
 use flick_vm::engine::{self, Prepared};
+use flick_vm::image::{VmImage, build_static_image};
 use flick_vm::reference::{self, Heap, HostMode, ProgramOutcome, Value};
 use flick_vm::sandbox::{ResourceLimits, SandboxConfig};
 use flick_vm::session::{
@@ -259,6 +260,27 @@ fn run_t2_rendered(
     let _ = nat.report.outcome.release(&mut h);
     h.finish().expect("T2 leaks");
     (rendered, nat.counters, allocs, ms)
+}
+
+/// An image holds no names, which must not cost its code any of this.
+#[test]
+fn code_of_an_image_is_that_of_its_source() {
+    let entry = Name::new("ListGet.Repro", "run");
+    let program = lower_source(REPRO_SRC, slice::from_ref(&entry));
+    let image = build_static_image(program.clone(), Vec::new(), Some(entry.clone()), None)
+        .and_then(|image| VmImage::decode(&image.encode()?))
+        .expect("image");
+    let source = engine::prepare(&program, &entry).expect("source");
+    let loaded = engine::prepare(image.program(), &entry).expect("image");
+    let code = |prepared: &Prepared| -> Vec<String> {
+        let functions = prepared.functions.iter();
+        functions.map(|f| format!("{:?}", f.instructions)).collect()
+    };
+    assert!(code(&loaded) == code(&source), "{:?}", loaded.stats());
+    assert!(loaded.stats().list_get_branch >= 2);
+    // released images count their helpers apart, and must still load
+    let counted = image.prepared().expect("counts").instructions;
+    assert_ne!(counted, loaded.stats().instructions);
 }
 
 #[test]

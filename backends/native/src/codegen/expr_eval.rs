@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::ptr;
 
 use flick_backend_support::specialize::{SpecExpr, SpecExprKind};
-use flick_ir::{BinOp, IrType, Lang, Lit, StorageOp};
+use flick_ir::{BinOp, IrType, Lang, Lit};
 
 use super::CodegenError;
 use super::closure::{emit_partial_application, lower_lambda};
@@ -83,6 +83,9 @@ impl FnLower<'_> {
                 }
                 Ok(out)
             }
+            SpecExprKind::Binary(BinOp::ListConcat, lhs, rhs) => {
+                self.lower_list_concat(lhs, rhs, live_after)
+            }
             SpecExprKind::Binary(op, lhs, rhs) => {
                 let mut lhs_live = live_after.clone();
                 collect_used_locals(rhs, &self.direct_closures, &mut lhs_live);
@@ -148,6 +151,12 @@ impl FnLower<'_> {
             }
             SpecExprKind::Match(scrut, arms) => self.lower_match(scrut, arms, expr, live_after),
             SpecExprKind::Tuple(elems) => self.lower_tuple(elems, expr.ty.as_ref(), live_after),
+            SpecExprKind::List(elems) => self.lower_list(elems, expr, live_after),
+            SpecExprKind::Generate { body, .. } => self.lower_generate(body, expr, live_after),
+            SpecExprKind::Yield(inner) => self.lower_yield(inner, expr.span, live_after),
+            SpecExprKind::Each {
+                source, pat, body, ..
+            } => self.lower_each(source, pat, body, expr.span, live_after),
             SpecExprKind::Record { fields, .. } => {
                 self.lower_record(fields, expr.ty.as_ref(), live_after)
             }
@@ -267,9 +276,7 @@ impl FnLower<'_> {
                 lower_lambda(self, params, body, expr, live_after)
             }
             SpecExprKind::Handle(handler) => self.lower_handle(handler, expr.span, live_after),
-            SpecExprKind::Storage(StorageOp::AtOnce, args, _) if args.len() == 1 => {
-                self.lower_expr_live(&args[0], live_after)
-            }
+            SpecExprKind::Storage(op, args, _) => self.lower_storage(op, args, expr, live_after),
             SpecExprKind::Box { expr: inner, .. } => {
                 let v = self.lower_expr_live(inner, live_after)?;
                 Ok(emit_box_value(

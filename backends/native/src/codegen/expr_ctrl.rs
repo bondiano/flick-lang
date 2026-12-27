@@ -47,14 +47,21 @@ impl FnLower<'_> {
         ));
 
         let saved_owned = self.owned.clone();
+        let saved_reuse = self.pending_reuse.take();
 
         self.fw.start_block(&lbl_then);
+        self.pending_reuse.clone_from(&saved_reuse);
         self.trim_owned(&then_used);
         let then_raw = self.lower_expr_live(then_br, live_after)?;
         let then_live = !self.fw.terminated;
         let then_val = self.coerce(then_raw, res_ty);
         if then_live {
+            if let Some(unused_tok) = self.pending_reuse.take() {
+                emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &unused_tok);
+            }
             self.trim_owned(live_after);
+        } else {
+            self.pending_reuse = None;
         }
         let then_end = self.fw.current_block.clone();
         if then_live {
@@ -63,13 +70,19 @@ impl FnLower<'_> {
         let then_post_owned = self.owned.clone();
 
         self.owned = saved_owned;
+        self.pending_reuse = saved_reuse;
         self.fw.start_block(&lbl_else);
         self.trim_owned(&else_used);
         let else_raw = self.lower_expr_live(else_br, live_after)?;
         let else_live = !self.fw.terminated;
         let else_val = self.coerce(else_raw, res_ty);
         if else_live {
+            if let Some(unused_tok) = self.pending_reuse.take() {
+                emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &unused_tok);
+            }
             self.trim_owned(live_after);
+        } else {
+            self.pending_reuse = None;
         }
         let else_end = self.fw.current_block.clone();
         if else_live {
