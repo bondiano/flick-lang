@@ -92,10 +92,6 @@ impl Session {
             .collect()
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "two-pass unambiguous open-import builder for types, constructors, and values"
-    )]
     fn compute_project_open_exports(
         &self,
         own: &BTreeSet<Name>,

@@ -218,7 +218,7 @@ fn ui_modules() -> Vec<Compiled> {
             .expect("a module")
             .with_extension("");
         let module = path.to_str().expect("a module path").replace('/', ".");
-        source += &format!("import {module}\n");
+        source.extend(["import ", &module, "\n"]);
     }
     source += "\nmain : Unit -> Unit\nlet main () = ()\n";
     run::compile_source(&source).expect("the ui package compiles")

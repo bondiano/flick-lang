@@ -3,7 +3,9 @@
 
 use super::tests::fixture_of;
 use super::{Symbol, Target};
-use crate::diagnostics::{Diagnostic, apply_fixes};
+use crate::diagnostics::Diagnostic;
+#[cfg(feature = "native-project")]
+use crate::diagnostics::apply_fixes;
 use crate::types;
 
 const DURATION: &str = "module Duration exposing (Duration(..), text)
@@ -71,6 +73,7 @@ fn editors_keep_modules_of_one_path_apart() {
     assert!(!shown.iter().any(|s| s.contains("__")), "{shown:#?}");
 }
 
+#[cfg(feature = "native-project")]
 #[test]
 fn moving_a_module_leaves_the_official_one_of_its_path() {
     let f = fixture_of(&[("src/Duration.fl", DURATION), ("src/App/Main.fl", MAIN)]);
