@@ -71,6 +71,9 @@ break programs.
 - A loop of a VM program that leaves native code every few turns, as to print,
   goes back to native code after each time. It used to stay interpreted unless
   it had run natively for long: with 32 turns in between it is four times faster.
+- A task that a session runs in steps, as under the debugger, can be paused in a
+  long native loop. It only came back at the end of the loop. After a hot swap
+  such a task gets native code again. It used to stay interpreted.
 - On the VM, `List.set` changes a list in place when nothing else has it. It
   used to copy the list each time.
 - [`Stream.Keyed`](docs/src/content/docs/reference/ui.md) keeps the rows a
