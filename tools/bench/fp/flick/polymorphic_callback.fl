@@ -1,0 +1,91 @@
+// Idiomatic FP benchmark (#2548): polymorphic higher-order callback instantiated
+// across multiple concrete types (Int, record Vec2, ADT Tagged) and dynamic branches.
+module Bench.Fp.PolymorphicCallback exposing (main, run_workload, bench_checksum)
+
+import Host
+import Int
+import List
+
+type alias Vec2 = { x : Int; y : Int }
+
+type Tagged = Low Int | High Int Int
+
+type alias PolySummary = { int_sum : Int; vec_sum : Int; tag_sum : Int; evals : Int }
+
+apply_twice : forall a. (a -> a) -> a -> a
+let apply_twice f x = f (f x)
+
+map_and_fold : forall a b. (a -> b) -> (Int -> b -> Int) -> Int -> List a -> (Int, Int)
+let map_and_fold proj combine init xs =
+  let mapped = List.map proj xs
+  let total = List.fold_left combine init mapped
+  (total, List.length mapped)
+
+pick_int_step : Int -> Int -> Int
+let pick_int_step tag =
+  if tag == 0 then
+    fun v -> (v * 3 + 7) % 10007
+  else
+    fun v -> (v * 5 + 11) % 10007
+
+step_vec : Vec2 -> Vec2
+let step_vec p = { x = (p.x + p.y + 3) % 4093; y = (p.x * 2 + 5) % 4093 }
+
+step_tag : Tagged -> Tagged
+let step_tag t =
+  match t with
+  | Low v -> High ((v + 4) % 4093) ((v * 2 + 1) % 4093)
+  | High a b -> Low ((a + b * 3) % 4093)
+
+score_tag : Tagged -> Int
+let score_tag t =
+  match t with
+  | Low v -> v
+  | High a b -> a * 7 + b
+
+run_workload : Int -> PolySummary
+let run_workload n =
+  let indices = List.range 0 n
+  let (int_sum, c1) =
+    map_and_fold
+      (fun i -> apply_twice (pick_int_step (i % 2)) (i % 199 + 1))
+      (fun acc v -> (acc + v) % 1000003)
+      0
+      indices
+  let vecs = List.map (fun i -> { x = i % 89 + 1; y = i % 53 + 2 }) indices
+  let (vec_sum, c2) =
+    map_and_fold
+      (apply_twice step_vec)
+      (fun acc p -> (acc + p.x * 3 + p.y) % 1000003)
+      0
+      vecs
+  let tags =
+    List.map
+      (fun i -> if i % 2 == 0 then Low (i % 71 + 1) else High (i % 37 + 2) (i % 29 + 3))
+      indices
+  let (tag_sum, c3) =
+    map_and_fold
+      (apply_twice step_tag)
+      (fun acc t -> (acc + score_tag t) % 1000003)
+      0
+      tags
+  { int_sum = int_sum; vec_sum = vec_sum; tag_sum = tag_sum; evals = (c1 + c2 + c3) * 2 }
+
+@export "bench_checksum"
+bench_checksum : Unit -> Int
+let bench_checksum () =
+  let r = run_workload 1000
+  (r.int_sum + r.vec_sum + r.tag_sum) % 1000003
+
+main : Unit ->{IO} Unit
+let main () =
+  let r = run_workload 1000
+  Host.raw_stdout_line
+    ("int_sum="
+    ++ Int.to_string r.int_sum
+    ++ " vec_sum="
+    ++ Int.to_string r.vec_sum
+    ++ " tag_sum="
+    ++ Int.to_string r.tag_sum
+    ++ " evals="
+    ++ Int.to_string r.evals)

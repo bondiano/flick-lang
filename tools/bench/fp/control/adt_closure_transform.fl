@@ -1,0 +1,56 @@
+// Low-level Flick control for `adt_closure_transform` (#2548).
+// Quantifies abstraction cost ONLY; never replaces the primary idiomatic FP source.
+module Bench.Fp.Control.AdtClosureTransform exposing (main, run_control)
+
+import Host
+import Int
+
+run_control : Int -> (Int, Int, Int, Int, Int)
+let run_control n =
+  let factor = 3
+  let bias = 13
+  let mut i = 0
+  let mut checksum = 0
+  let mut evals = 0
+  let mut pulse = 0
+  let mut pair = 0
+  let mut scale = 0
+  while i < n do
+    let m = i % 3
+    if m == 0 then
+      let v = ((i % 97 + 1) * factor + bias) % 65521
+      checksum = (checksum * 31 + v % 65521) % 1000003
+      evals = evals + 1
+      pulse = pulse + 1
+    else if m == 1 then
+      let a = (i % 53 + 2 + bias) % 65521
+      let b = ((i % 41 + 3) * factor) % 65521
+      let v = (a * 3 + b * 5) % 65521
+      checksum = (checksum * 31 + v) % 1000003
+      evals = evals + 1
+      pair = pair + 1
+    else
+      let k = i % 5 + 2 + 1
+      let inner = (i % 67 + 1 + bias) % 65521
+      let v = (k * (inner % 65521) + 7) % 65521
+      checksum = (checksum * 31 + v) % 1000003
+      evals = evals + 2
+      pulse = pulse + 1
+      scale = scale + 1
+    i = i + 1
+  (checksum, evals, pulse, pair, scale)
+
+main : Unit ->{IO} Unit
+let main () =
+  let (checksum, evals, pulse, pair, scale) = run_control 2000
+  Host.raw_stdout_line
+    ("checksum="
+    ++ Int.to_string checksum
+    ++ " evals="
+    ++ Int.to_string evals
+    ++ " pulse="
+    ++ Int.to_string pulse
+    ++ " pair="
+    ++ Int.to_string pair
+    ++ " scale="
+    ++ Int.to_string scale)

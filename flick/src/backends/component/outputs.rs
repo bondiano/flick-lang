@@ -110,11 +110,23 @@ impl Package {
             *steps_dur = t.elapsed();
         }
         ran.map_err(|failure| {
-            let message = match failure {
-                execute::Failure::Cancelled => "the build was cancelled".to_owned(),
-                execute::Failure::Step(why) => why,
+            let (code, message) = match failure {
+                execute::Failure::Cancelled => (codes::P050, "the build was cancelled".to_owned()),
+                execute::Failure::Step(why) => (codes::P050, why),
+                execute::Failure::Toolchain {
+                    tool,
+                    missing,
+                    message,
+                } => {
+                    let code = if missing && tool == "go" {
+                        codes::P029
+                    } else {
+                        codes::P015
+                    };
+                    (code, message)
+                }
             };
-            Box::new(Diagnostic::new(codes::P050, Severity::Error, message))
+            Box::new(Diagnostic::new(code, Severity::Error, message))
         })
     }
 }

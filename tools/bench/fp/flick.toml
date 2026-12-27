@@ -1,0 +1,18 @@
+# Checkout manifest for `tools/bench/fp/` workloads that import optional packages
+# such as `stream`. Standalone files without `--project` see Prelude + `std`.
+schema-version = 1
+
+[tools]
+"flick/go" = ["go"]
+"flick/js" = ["pnpm"]
+"flick/native" = ["opt", "llc", "clang", "wasm-ld", "node"]
+
+[project]
+kind = "lib"
+source-dir = ".empty"
+test-dir = ".empty"
+proof-dir = ".empty"
+
+[dependencies]
+std = { path = "../../../packages/std" }
+stream = { path = "../../../packages/stream" }
