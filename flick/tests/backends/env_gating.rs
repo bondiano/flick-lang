@@ -56,7 +56,7 @@ fn browser_build_prunes_dead_node_fs_helper_and_go_only_module() {
         !app_js.contains("NodeFs") && !app_js.contains("node:fs") && !app_js.contains("dead_node"),
         "dead node helper leaked into App.js:\n{app_js}"
     );
-    assert!(dir.join("dist/App.iface").is_file());
+    assert!(dir.join("dist/App__own.iface").is_file());
 
     // Loading and running the emitted runner succeeds cleanly.
     let run = Command::new("node")
@@ -240,7 +240,7 @@ fn inspect_emit_iface_succeeds_with_uncached_third_party_backend_and_host_requir
         "inspect --emit iface failed on uncached custom backend: {out:?}"
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.contains("\"module\": \"App\""), "{stdout}");
+    assert!(stdout.contains("\"module\": \"App__own\""), "{stdout}");
     assert!(
         !store.join("descriptors").exists(),
         "inspect --emit iface must not load or cache backend descriptors"

@@ -46,7 +46,7 @@ pub fn projection_of(
 ) -> Result<Projected, String> {
     let fingerprint = project::analysis_fingerprint(&analysis.compilation)?;
     let lookup = |m: &str| interface_of(analysis, m);
-    let package = |m: &str| match analysis.module(m) {
+    let package = |m: &str| match analysis.by_id(m) {
         Some(found) if found.package.is_some() => found.package.clone(),
         Some(_) => project.and_then(|p| project::project_name(host, p)),
         None => None,

@@ -284,7 +284,7 @@ impl Ide<'_> {
         let mut others: Vec<&String> = Vec::new();
         for r in m.typing.names.values() {
             if let Ref::Value { module, .. } = r
-                && self.analysis.module(module).is_none()
+                && self.analysis.by_id(module).is_none()
                 && !others.contains(&module)
             {
                 others.push(module);

@@ -50,7 +50,7 @@ type handPoint struct {
 }
 
 var (
-	typedSink  = F_App__make_record(nil, 0, 0)
+	typedSink  = F_App__own__make_record(nil, 0, 0)
 	floatSink  float64
 	erasedSink flickrt.Value
 	handSink   any
@@ -66,21 +66,21 @@ func TestCompiledClosedRecordAllocs(t *testing.T) {
 	x := 1.25
 	typedAllocs := testing.AllocsPerRun(1000, func() {
 		y := x + 1.0
-		typedSink = F_App__make_record(nil, x, y)
+		typedSink = F_App__own__make_record(nil, x, y)
 		x += 0.5
 	})
 	if typedAllocs != 0 {
 		t.Fatalf("typed make_record allocs/op = %v, want 0", typedAllocs)
 	}
-	if F_App__read_x(nil, typedSink) != x-0.5 {
-		t.Fatalf("typedSink.x = %v, want %v", F_App__read_x(nil, typedSink), x-0.5)
+	if F_App__own__read_x(nil, typedSink) != x-0.5 {
+		t.Fatalf("typedSink.x = %v, want %v", F_App__own__read_x(nil, typedSink), x-0.5)
 	}
 
 	// Typed update + direct field read -> 0 allocs/op.
 	x = 1.25
 	pipelineAllocs := testing.AllocsPerRun(1000, func() {
 		y := x + 1.0
-		floatSink = F_App__read_x(nil, F_App__bump_x(nil, F_App__make_record(nil, x, y)))
+		floatSink = F_App__own__read_x(nil, F_App__own__bump_x(nil, F_App__own__make_record(nil, x, y)))
 		x += 0.5
 	})
 	if pipelineAllocs != 0 {
@@ -106,7 +106,7 @@ func TestCompiledClosedRecordAllocs(t *testing.T) {
 	x = 1.25
 	erasedAllocs := testing.AllocsPerRun(1000, func() {
 		y := x + 1.0
-		erasedSink = F_App__make_record(nil, x, y)
+		erasedSink = F_App__own__make_record(nil, x, y)
 		x += 0.5
 	})
 	if erasedAllocs > 1 {
@@ -124,7 +124,7 @@ func TestCompiledClosedRecordAllocs(t *testing.T) {
 	typedRes := testing.Benchmark(func(b *testing.B) {
 		for i := 0; i < b.N; i++ {
 			y := bx + 1.0
-			typedSink = F_App__make_record(nil, bx, y)
+			typedSink = F_App__own__make_record(nil, bx, y)
 			bx += 0.5
 		}
 	})
@@ -132,7 +132,7 @@ func TestCompiledClosedRecordAllocs(t *testing.T) {
 	erasedRes := testing.Benchmark(func(b *testing.B) {
 		for i := 0; i < b.N; i++ {
 			y := ex + 1.0
-			erasedSink = F_App__make_record(nil, ex, y)
+			erasedSink = F_App__own__make_record(nil, ex, y)
 			ex += 0.5
 		}
 	})
@@ -378,7 +378,8 @@ fn compiled_closed_record_allocations_meet_targets_in_debug_and_release() {
         );
         assert!(build.status.success(), "{profile}: {build:?}");
         let go_dir = root.join("dist/go/main");
-        let app_go = fs::read_to_string(go_dir.join("m_App.go")).expect("read m_App.go");
+        let app_go =
+            fs::read_to_string(go_dir.join("m_App__own-.go")).expect("read m_App__own-.go");
         assert!(
             app_go.contains("return l_p.f0"),
             "{profile}: expected direct field access l_p.f0:\n{app_go}"

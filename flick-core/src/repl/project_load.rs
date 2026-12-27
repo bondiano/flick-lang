@@ -16,6 +16,7 @@ use crate::ir;
 use crate::project::host_std;
 use crate::project::{Compilation, Host, Project, normalize};
 use crate::source::{FileId, SourceMap};
+use crate::types::written;
 
 /// Checked state kept in [`Session`] for one loaded project or `:load`ed module.
 #[derive(Debug, Clone)]
@@ -206,6 +207,8 @@ impl Session {
             self.rebuild_extra_interfaces();
             return Ok(None);
         }
+        let id = self.module_id(raw);
+        let raw = id.as_deref().unwrap_or(raw);
         if !self.loaded_modules.contains_key(raw) {
             return Err(format!(
                 "module `{raw}` is not loaded in this session (use `:load <file>` or `:browse`)"
@@ -214,7 +217,7 @@ impl Session {
         let target = raw.to_owned();
         self.active_module = Some(target.clone());
         self.rebuild_extra_interfaces();
-        Ok(Some(target))
+        Ok(Some(written(&target).into_owned()))
     }
 
     /// Compiles `roots` without committing them into [`Session::loaded_modules`]

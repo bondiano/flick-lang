@@ -19,7 +19,7 @@ use flick_model::run::compile_source;
 /// Set where the test replays the report on its standard input.
 const REPLAY: &str = "FLICK_REPLAY_OPT_EVIDENCE";
 
-const SOURCE: &str = "module App exposing (..)\n\nimport List\n\n\
+const SOURCE: &str = "module Main exposing (..)\n\nimport List\n\n\
     read : Int -> List Int -> Int\n\
     let read i xs = if i >= 0 && i < List.length xs then List.get_proven i xs else -1\n\n\
     turned : Int -> List a -> a -> (a, a)\n\
@@ -46,7 +46,7 @@ fn captured() -> Vec<Rewrite> {
     let mut module = (*compiled[0].ir).clone();
     let report = optimize_with_telemetry(
         &mut module,
-        &["App"],
+        &["Main"],
         &|_| true,
         &|_, _| None,
         &|_, _| None,
@@ -91,7 +91,7 @@ fn what_the_optimizer_reports_is_verified() {
     // `wider` asks for more than the bounds, so it keeps its own read
     assert_eq!(rewrites.len(), 3, "{rewrites:#?}");
     for rewrite in &rewrites {
-        assert_eq!(rewrite.module, "App");
+        assert_eq!(rewrite.module, "Main");
         assert_eq!(verdict(rewrite), Verdict::Verified, "{rewrite:#?}");
     }
 }

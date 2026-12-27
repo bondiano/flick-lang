@@ -27,18 +27,24 @@ use crate::codegen::go::GoInlineCost;
 use crate::codegen::go::fixture_tests::run_emitted_go_with_args as run_emitted_go;
 use crate::codegen::{Known, Labels};
 use crate::diagnostics::Severity;
+use crate::implicit_packages::IMPLICIT_PACKAGES;
 use crate::ir::lang_items;
 use crate::ir::tests::check_text;
 use crate::opt;
-use crate::project::{self, Host};
+use crate::project::config::Config;
+use crate::project::{self, Host, Project};
 use crate::source::{FileId, SourceMap};
-use crate::types;
+use crate::types::{self, ShortFunctions, Thresholds};
 
 struct MemHost {
     files: BTreeMap<PathBuf, Vec<u8>>,
 }
 
 impl Host for MemHost {
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        Some(IMPLICIT_PACKAGES)
+    }
+
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         self.files
             .get(path)
@@ -48,6 +54,23 @@ impl Host for MemHost {
 
     fn display(&self, path: &Path) -> String {
         path.display().to_string()
+    }
+}
+
+/// The project of the files under `src`. Its functions may be longer than
+/// they need: the tests are about how the optimizer takes them.
+pub(super) fn project_of(sources: &mut SourceMap) -> Project {
+    Project {
+        root: PathBuf::new(),
+        config_file: sources.add("flick.toml", ""),
+        workspace: None,
+        config: Config {
+            thresholds: Thresholds {
+                short_functions: ShortFunctions::Off,
+                ..Thresholds::default()
+            },
+            ..Config::default()
+        },
     }
 }
 
@@ -63,8 +86,9 @@ pub(super) fn build_project(
     }
     let host = MemHost { files: map };
     let mut sources = SourceMap::default();
+    let project = project_of(&mut sources);
     let root = PathBuf::from(entry_path);
-    let (diags, compilation) = project::compile(&host, &mut sources, None, &[root]);
+    let (diags, compilation) = project::compile(&host, &mut sources, Some(&project), &[root]);
     let errs: Vec<_> = diags
         .iter()
         .filter(|d| d.severity == Severity::Error)

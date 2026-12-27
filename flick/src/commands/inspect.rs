@@ -23,6 +23,7 @@ use flick_core::project::{self, Compilation, Project, TargetOverride};
 use flick_core::source::{FileId, SourceMap};
 use flick_core::types::{
     builtin_sources, builtins_of, decl_param_names, format_interface_summary, implicit_package_of,
+    written,
 };
 use flick_core::{ir, syntax};
 
@@ -264,7 +265,7 @@ pub fn inspect(options: &InspectArguments, explicit: Option<&str>) -> Outcome {
         .compilation
         .modules
         .iter()
-        .any(|m| m.name == options.module)
+        .any(|m| written(&m.name) == options.module)
         && implicit_package_of(&options.module).is_none()
     {
         let rel = project::module_path(&options.module);
@@ -291,7 +292,7 @@ pub fn inspect(options: &InspectArguments, explicit: Option<&str>) -> Outcome {
         .compilation
         .modules
         .iter()
-        .position(|m| m.name == options.module)
+        .position(|m| written(&m.name) == options.module)
     else {
         return inspect_missing_module(&mut checked, options, target);
     };
