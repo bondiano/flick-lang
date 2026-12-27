@@ -141,6 +141,12 @@ mod wasm_impl {
         import(|host, heap| host.number(heap, op, a, b))
     }
 
+    #[wasm_bindgen(skip_typescript)]
+    #[must_use]
+    pub fn region_keep(place: i32, a: i64, b: i64) -> i64 {
+        import(|_, heap| RegionHost::keep(heap, place, a, b))
+    }
+
     /// The regions of a program. One instance serves every heap: each call sets
     /// where its heap is.
     #[derive(Debug)]
@@ -233,12 +239,12 @@ mod wasm_impl {
         fn end(&mut self) -> RegionEnd {
             let mut out = [0; 3];
             let fuel = region_end(self.0, &mut out);
-            let [bailout, unwind_loop, evaluated] = out;
+            let [bailout, unwind_loop, notes] = out;
             RegionEnd {
                 bailout,
                 unwind_loop,
                 fuel,
-                evaluated,
+                notes,
             }
         }
     }

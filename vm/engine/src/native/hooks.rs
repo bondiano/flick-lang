@@ -34,7 +34,8 @@ impl BailoutKind {
     ];
 }
 
-/// Reason a native compiled pure region bailed out and replayed on the Engine.
+/// Reason the Engine took over from a compiled pure region. Except after
+/// [`Self::Left`], it replays the call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum RegionBailoutKind {
     /// A runtime type/layout/closure/scheduler/fuel guard failed, or the heap had
@@ -42,11 +43,13 @@ pub enum RegionBailoutKind {
     Guard,
     /// The compiled Cranelift region trapped at runtime.
     Trap,
+    /// The region ended early, and the Engine went on from the same place.
+    Left,
 }
 
 impl RegionBailoutKind {
     /// Returns every distinct region bailout kind in deterministic order.
-    pub const ALL: [Self; 2] = [Self::Guard, Self::Trap];
+    pub const ALL: [Self; 3] = [Self::Guard, Self::Trap, Self::Left];
 }
 
 /// Deterministic execution counters collected during a native run.
@@ -62,7 +65,7 @@ pub struct ExecutionCounters {
     pub bailouts_by_kind: BTreeMap<BailoutKind, u64>,
     /// Number of invocations of Cranelift-compiled pure regions.
     pub region_calls: u64,
-    /// Total number of pure region bailouts that replayed cleanly on the Engine.
+    /// Total number of pure region calls that the Engine took over.
     pub region_bailouts: u64,
     /// Per-reason breakdown of `region_bailouts`.
     pub region_bailouts_by_kind: BTreeMap<RegionBailoutKind, u64>,
@@ -159,4 +162,6 @@ pub enum RegionBailoutHook {
     ForceWasmTrap,
     /// Force the compiled pure region entry wrapper to trigger a runtime `Guard` bailout inside Wasm.
     ForceWasmGuard,
+    /// Give each call this much fuel, so that it is left at the check after that.
+    LimitFuel(u64),
 }

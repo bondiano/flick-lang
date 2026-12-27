@@ -13,14 +13,32 @@ pub(in super::super) type Held = BTreeSet<usize>;
 /// as native code runs it. Counting what the instructions copy and drop, and
 /// dropping what is [`left_over`], then accounts for every pointer.
 pub(super) fn is_linear(function: &CompiledFunction) -> bool {
-    walk(function, |_, _| {})
+    walk(function, |_, _, _| {})
+}
+
+/// The slots that hold something before an instruction, by its place, unless
+/// there are more than `most`.
+pub(in super::super) fn held_before(
+    function: &CompiledFunction,
+    most: usize,
+) -> BTreeMap<usize, Held> {
+    let mut found = BTreeMap::new();
+    walk(function, |pc, when, held| {
+        if when == When::Before && held.len() <= most {
+            found.insert(pc, held.clone());
+        }
+    });
+    found
 }
 
 /// The slots that still hold something where an instruction, which has taken its
 /// operands, can leave the function, by the place of the instruction.
 pub(in super::super) fn left_over(function: &CompiledFunction) -> BTreeMap<usize, Held> {
     let mut found = BTreeMap::new();
-    walk(function, |pc, held| {
+    walk(function, |pc, when, held| {
+        if when == When::Before {
+            return;
+        }
         let mut held = held.clone();
         match &function.instructions[pc] {
             Instr::Call { dst, .. }
@@ -45,13 +63,21 @@ pub(in super::super) fn left_over(function: &CompiledFunction) -> BTreeMap<usize
     found
 }
 
-/// Follows each path through a function and tells `visit` what is held after an
+#[derive(Clone, Copy, PartialEq)]
+enum When {
+    Before,
+    After,
+}
+
+/// Follows each path through a function and tells `visit` what is held around an
 /// instruction. `false` when a value is taken twice.
-fn walk(function: &CompiledFunction, mut visit: impl FnMut(usize, &Held)) -> bool {
+fn walk(function: &CompiledFunction, mut visit: impl FnMut(usize, When, &Held)) -> bool {
     let instructions = &function.instructions;
     let starts = collect_branch_targets(instructions);
     let entry: Held = function.params.iter().copied().collect();
-    let mut seen = BTreeMap::from([(0, entry.clone())]);
+    // `from` would add a sort of such pairs to the browser VM
+    let mut seen = BTreeMap::new();
+    seen.insert(0, entry.clone());
     let mut work = vec![(0, entry)];
     while let Some((start, mut held)) = work.pop() {
         for (pc, instr) in instructions.iter().enumerate().skip(start) {
@@ -62,8 +88,9 @@ fn walk(function: &CompiledFunction, mut visit: impl FnMut(usize, &Held)) -> boo
                 }
                 break;
             }
+            visit(pc, When::Before, &held);
             let next = step(instr, function.slots, &mut held);
-            visit(pc, &held);
+            visit(pc, When::After, &held);
             match next {
                 Next::Wrong => return false,
                 Next::Falls => {}

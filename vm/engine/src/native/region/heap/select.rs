@@ -13,7 +13,7 @@ use super::super::select::RegionPlan;
 use super::super::select::hot_call;
 use super::cells::split;
 use super::dictionaries::getters;
-use super::direct::take_direct_calls;
+use super::direct::{Origins, take_direct_calls};
 use super::linear::is_linear;
 use super::loop_entries::{LoopEntries, add_loops};
 use super::loops::leaving;
@@ -26,6 +26,7 @@ use crate::opcode::{Instr, Prepared as EnginePrepared, ValueSource};
 pub(crate) struct HeapPlan {
     /// The program with its direct calls taken.
     pub(super) bytecode: Arc<EnginePrepared>,
+    pub(super) origins: Origins,
     pub(crate) regions: RegionPlan,
     pub(crate) loops: LoopEntries,
     /// The first of the functions for `loops`.
@@ -58,7 +59,7 @@ impl HeapPlan {
         program: &Arc<EnginePrepared>,
         #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))] hot: &HotSet,
     ) -> Self {
-        let mut taken = take_direct_calls(program);
+        let (mut taken, origins) = take_direct_calls(program);
         let first_loop = taken.functions.len();
         let loops = add_loops(&mut taken);
         let bytecode = &*taken;
@@ -104,6 +105,7 @@ impl HeapPlan {
         let raising = raising(bytecode, &regions.pure_funcs);
         Self {
             bytecode: taken,
+            origins,
             regions,
             loops,
             first_loop,

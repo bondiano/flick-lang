@@ -1,15 +1,17 @@
-//! native pure-region dispatch and zero-leak Engine bailout replay.
+//! Calls of native regions, and what the Engine does with one that ends early.
 
 #![cfg(feature = "wasm-region-emit")]
 
+use std::mem;
 use std::sync::atomic::Ordering;
 
 use flick_vm_core::Error;
 use flick_vm_core::sandbox::WallDeadline;
 use flick_vm_kernel::value::KernelValue;
 
-use super::machine::{End, Machine, RegVal, SliceBudget};
+use super::machine::{End, Frame, Machine, RegVal, SliceBudget};
 use super::machine_state::LoopState;
+use crate::native::region::heap::exits::LeftFrame;
 use crate::native::region::heap::run::{Call, HeapRun};
 use crate::native::region::layout::{HOOK_FORCE_GUARD, HOOK_FORCE_TRAP};
 use crate::native::{BailoutHook, RegionBailoutHook, RegionBailoutKind};
@@ -46,6 +48,14 @@ pub(super) struct RegionBackoffTable {
     entries: Vec<RegionBackoffEntry>,
 }
 
+/// The other hooks end every call.
+const fn counts_for_backoff(hook: RegionBailoutHook) -> bool {
+    matches!(
+        hook,
+        RegionBailoutHook::None | RegionBailoutHook::LimitFuel(_)
+    )
+}
+
 impl RegionBackoffTable {
     #[inline]
     fn is_disabled(&self, code: usize, hook: RegionBailoutHook) -> bool {
@@ -56,7 +66,7 @@ impl RegionBackoffTable {
             return false;
         }
         (hook != RegionBailoutHook::ForceWasmTrap && (flags & FLAG_DISABLED_TRAP) != 0)
-            || (hook == RegionBailoutHook::None && (flags & FLAG_DISABLED_BACKOFF) != 0)
+            || (counts_for_backoff(hook) && (flags & FLAG_DISABLED_BACKOFF) != 0)
     }
 
     fn ensure_slot(&mut self, code: usize) -> (&mut u8, &mut RegionBackoffEntry) {
@@ -69,7 +79,7 @@ impl RegionBackoffTable {
     }
 
     fn record_completed(&mut self, code: usize, fuel_consumed: u64, hook: RegionBailoutHook) {
-        if hook != RegionBailoutHook::None {
+        if !counts_for_backoff(hook) {
             return;
         }
         let (flags, entry) = self.ensure_slot(code);
@@ -88,7 +98,7 @@ impl RegionBackoffTable {
         if kind == RegionBailoutKind::Trap && hook != RegionBailoutHook::ForceWasmTrap {
             *flags |= FLAG_DISABLED_TRAP;
         }
-        if hook != RegionBailoutHook::None {
+        if !counts_for_backoff(hook) {
             return;
         }
         entry.calls += 1;
@@ -104,8 +114,8 @@ impl RegionBackoffTable {
 }
 
 /// Maximum fuel granted to one pure-region Wasm invocation while a wall-clock
-/// deadline is active (~5-20 ms in native/browser Wasm), so wall deadlines are
-/// observed promptly without disabling native code under default sandboxes.
+/// deadline is active or another fiber waits (~5-20 ms in native/browser Wasm), so
+/// that deadlines, timers and other fibers are not kept waiting for long.
 const NATIVE_REGION_WALL_MAX_FUEL: u64 = 2_000_000;
 
 /// Fuel allowance per remaining wall-clock millisecond so tight deadlines
@@ -118,8 +128,18 @@ const NATIVE_REGION_WALL_FUEL_PER_MS: u64 = 20_000;
 /// across small cooperative slices.
 const COOP_REGION_MIN_FUEL: u64 = 2_000_000;
 
-/// What a region returned, or the error it raised.
-pub(super) type RegionResult = Result<RegVal, RegVal>;
+/// The fuel from which on a call was worth it, even if the interpreter had to
+/// finish it. Making its frames costs about as much.
+const MIN_FUEL_BEFORE_LEAVING: u64 = 1_000;
+
+/// How a call of a region ended.
+pub(super) enum RegionResult {
+    Returned(RegVal),
+    /// The error it raised.
+    Raised(RegVal),
+    /// What the interpreter goes on with.
+    Left(Vec<LeftFrame>),
+}
 
 impl Machine<'_, '_> {
     #[inline]
@@ -226,6 +246,12 @@ impl Machine<'_, '_> {
                 .min(NATIVE_REGION_WALL_MAX_FUEL);
             region_fuel = region_fuel.min(wall_cap);
         }
+        if !self.parked_fibers.is_empty() {
+            region_fuel = region_fuel.min(NATIVE_REGION_WALL_MAX_FUEL);
+        }
+        if let RegionBailoutHook::LimitFuel(most) = hook {
+            region_fuel = region_fuel.min(most);
+        }
         if region_fuel == 0 {
             self.record_native_region_bailout(RegionBailoutKind::Guard);
             return None;
@@ -256,8 +282,9 @@ impl Machine<'_, '_> {
             },
         };
         let (result, left) = match regions.run(entry, self.heap, &mut call) {
-            HeapRun::Completed(result, left) => (Ok(result), left),
-            HeapRun::Raised(error, left) => (Err(error), left),
+            HeapRun::Completed(result, left) => (RegionResult::Returned(result), left),
+            HeapRun::Raised(error, left) => (RegionResult::Raised(error), left),
+            HeapRun::Left(frames, left) => (RegionResult::Left(frames), left),
             failed => {
                 let kind = if matches!(failed, HeapRun::Trap) {
                     RegionBailoutKind::Trap
@@ -275,9 +302,17 @@ impl Machine<'_, '_> {
         if let Some(inst) = self.instrumentation.as_deref_mut() {
             inst.metrics.native_region_entries += 1;
         }
+        let is_left = matches!(result, RegionResult::Left(_));
         if let Some(t2) = self.native.as_mut() {
-            t2.counters.region_completed += 1;
-            t2.region_backoff.record_completed(code, consumed, hook);
+            if is_left && consumed < MIN_FUEL_BEFORE_LEAVING {
+                (t2.region_backoff).record_bailout(code, RegionBailoutKind::Left, hook);
+            } else {
+                t2.region_backoff.record_completed(code, consumed, hook);
+            }
+            t2.counters.region_completed += u64::from(!is_left);
+        }
+        if is_left {
+            self.record_native_region_bailout(RegionBailoutKind::Left);
         }
         if self.fuel != u64::MAX {
             self.fuel = self.fuel.saturating_sub(consumed);
@@ -314,7 +349,12 @@ impl Machine<'_, '_> {
         let Some(result) = self.try_run_native_region(code, &state.args, 1) else {
             return Ok(None);
         };
-        if !matches!(&result, Ok(value) if value.is_uninit()) {
+        let is_between_turns = match &result {
+            RegionResult::Returned(value) => value.is_uninit(),
+            RegionResult::Raised(_) => false,
+            RegionResult::Left(frames) => frames.is_empty(),
+        };
+        if !is_between_turns {
             return Ok(Some(result));
         }
         self.collect_refs()?;
@@ -339,16 +379,52 @@ impl Machine<'_, '_> {
         // the region can have made some
         self.collect_refs()?;
         match (result, end) {
-            (Ok(value), Some(end)) => {
+            (RegionResult::Returned(value), Some(end)) => {
                 self.pending = Some(value);
                 self.deliver_end(end)
             }
-            (Ok(value), None) => self.return_reg(value),
-            (Err(error), end) => {
+            (RegionResult::Returned(value), None) => self.return_reg(value),
+            (RegionResult::Left(frames), end) => {
+                self.push_left(frames, end);
+                Ok(())
+            }
+            (RegionResult::Raised(error), end) => {
                 self.scratch.push(error);
                 self.raise_ordinary()?;
                 end.map_or(Ok(()), |end| self.fail_end(end))
             }
+        }
+    }
+
+    /// Puts the functions a region was in on the stack. The first one gets `end`,
+    /// or else the place of the running frame.
+    pub(super) fn push_left(&mut self, frames: Vec<LeftFrame>, end: Option<End>) {
+        let mut end = end.or_else(|| {
+            let frame = self.frames.pop()?;
+            self.registers.truncate(frame.base);
+            Some(frame.end)
+        });
+        for left in frames {
+            let function = &self.image.functions[left.code];
+            let base = self.registers.len();
+            if let Some(need) = function.reserve {
+                self.reserve_stack(need, self.frames.len(), base);
+            }
+            self.registers
+                .resize_with(base + function.slots, || RegVal::UNINIT);
+            for (slot, value) in left.slots {
+                self.registers[base + slot] = value;
+            }
+            let end = mem::replace(&mut end, left.next).expect("a function that waits");
+            let mut frame = Frame::new(left.code, base, self.current_evidence, end);
+            frame.pc = left.pc;
+            for var in left.vars {
+                frame.push_var(var);
+            }
+            for iterator in left.iterators {
+                frame.push_iterator(iterator);
+            }
+            self.frames.push(frame);
         }
     }
 }
