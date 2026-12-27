@@ -90,7 +90,7 @@ impl Checker<'_> {
             Some(group) => self.read_meta_grouped(decl, group, scheme),
             None => self.read_meta(decl, scheme),
         };
-        self.typing.pending_foreigns.push(pending);
+        self.queue_foreign_bindings(pending);
     }
 
     #[allow(clippy::too_many_lines)]
@@ -118,7 +118,10 @@ impl Checker<'_> {
                 "a foreign function returns an Effect, so its arrows cannot be Sync: define the Sync function in Flick around a foreign",
             );
         }
-        let mode = if pending.native_override.is_some() {
+        let alternate = pending.native_override.is_none() && range(pending.span) != decl.range();
+        let mode = if pending.native_override.is_some()
+            || (alternate && suspends::native_override_mode(&body) == ForeignMode::Pure)
+        {
             suspends::native_override_mode(&body)
         } else {
             self.foreign_mode(decl, group.as_ref(), &body)
@@ -206,6 +209,7 @@ impl Checker<'_> {
             // Count the arguments the binding takes, excluding any returned
             // function. A native override already has a Flick definition.
             if !self.builtin
+                && !alternate
                 && let Some(name) = foreign_words(decl).1
             {
                 self.parameter_lint(decl, Some(&pending.name), self.token_span(name), arity);

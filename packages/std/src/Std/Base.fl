@@ -193,12 +193,7 @@ on_missing : (Unit ->{r; SchemaError} a)^c -> FieldCodec rd a -> FieldCodec (rd 
 foreign pure on_missing from "flick:rt" "dslOnMissingEffect"
   arity 2
   retention call
-
-@specialize pure
-on_missing : (Unit -> a)^c -> FieldCodec rd a -> FieldCodec rd a
-foreign pure on_missing from "flick:rt" "dslOnMissing"
-  arity 2
-  retention call
+  @specialize pure "dslOnMissing"
 
 /// Deprecated alias for `on_missing`.
 on_missing_effect : (Unit ->{r; SchemaError} a)^c -> FieldCodec rd a -> FieldCodec (rd + r) a

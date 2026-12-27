@@ -58,6 +58,7 @@ module.exports = grammar({
       $._use,
       alias($._proof, $.keyword),
       $._native,
+      $._specialize,
       $._inline,
       $._optimize,
       $.attribute,
@@ -152,7 +153,13 @@ module.exports = grammar({
       )),
     ),
     _from: $ => seq(alias('from', $.keyword), optional(alias(choice('global', 'inline'), $.keyword))),
-    _native: $ => seq(alias('@native', $.attribute), optional(alias(choice('global', 'inline'), $.keyword))),
+    _native: $ => seq(
+      alias('@native', $.attribute),
+      optional(alias('pure', $.keyword)),
+      optional(alias(choice('global', 'inline'), $.keyword)),
+    ),
+    _specialize: $ => seq(alias('@specialize', $.attribute), $.specialize_mode),
+    specialize_mode: _ => choice('pure', 'sync'),
     // `always`/`never` after `@inline` are keywords only there
     _inline: $ => seq(alias('@inline', $.attribute), optional(alias(choice('always', 'never'), $.keyword))),
     _optimize: $ => seq(

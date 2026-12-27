@@ -2,6 +2,20 @@ use crate::fmt::format;
 use crate::source::FileId;
 
 #[test]
+fn formats_an_override_on_a_generated_pure_implementation() {
+    let src = "let apply f x = f x\n    @native   pure   \"./m\"  \"fast\" when js||go\n       arity   2\n";
+    let formatted = format(src, FileId::new(0)).expect("format");
+    assert_eq!(
+        formatted,
+        "let apply f x = f x\n  @native pure \"./m\" \"fast\" when js || go\n    arity 2\n"
+    );
+    assert_eq!(
+        format(&formatted, FileId::new(0)).expect("again"),
+        formatted
+    );
+}
+
+#[test]
 fn formats_native_overrides_and_is_idempotent() {
     let messy = "\
 module Demo exposing (hypot, fetch)

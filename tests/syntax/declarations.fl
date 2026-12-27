@@ -167,3 +167,22 @@ let apply f x = f x
 @specialize pure
 apply : (a -> b) -> a -> b
 let apply f x = f x
+
+run : (a ->{r; e} b) -> a ->{r; e} b
+foreign effect run from "./m" "runEffect"
+  retention call
+  @specialize pure "run"
+
+twice : (a ->{r; e} a) -> a ->{r; e} a
+let twice f x = f (f x)
+  @native pure "./m" "twice" when js || go
+    arity 2
+
+@specialize sync
+let run f x = f x
+
+convert : (a ->{r; e} b) -> a ->{r; e} b
+let convert f x = f x
+
+@specialize pure
+foreign pure convert from "./m" "convert"

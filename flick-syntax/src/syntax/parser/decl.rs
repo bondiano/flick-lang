@@ -545,9 +545,19 @@ fn foreign_decl(p: &mut Parser) {
     }
     p.complete(source, K::ForeignSource);
     if p.sep().is_none() && p.raw().line_start {
-        p.body_glued(K::ForeignMeta, meta_item, Parser::at_aligned_catch);
+        p.body_glued(K::ForeignMeta, binding_meta_item, Parser::at_aligned_catch);
     }
     p.complete(m, K::ForeignDecl);
+}
+
+/// Only a binding has an alternative host symbol. Shared group metadata
+/// and native clauses continue to accept plain contract items only.
+pub(super) fn binding_meta_item(p: &mut Parser) {
+    if p.at(K::At) && word_at(p, 1, "specialize") {
+        attribute(p);
+    } else {
+        meta_item(p);
+    }
 }
 
 pub(super) fn meta_item(p: &mut Parser) {

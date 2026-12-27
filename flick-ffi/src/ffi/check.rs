@@ -64,6 +64,9 @@ pub fn reviewed(text: &str, file: FileId) -> Vec<Reviewed> {
 }
 
 fn meta_word(item: &Node, text: &str) -> Option<String> {
+    if item.kind != K::MetaItem {
+        return None;
+    }
     item.child_tokens()
         .find(|t| t.kind == K::Ident)
         .map(|t| t.text(text).to_owned())

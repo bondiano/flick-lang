@@ -125,7 +125,11 @@ fn foreign_entry(p: &mut Parser) {
         p.bump();
     }
     if p.sep().is_none() && p.raw().line_start {
-        p.body_glued(K::ForeignMeta, decl::meta_item, Parser::at_aligned_catch);
+        p.body_glued(
+            K::ForeignMeta,
+            decl::binding_meta_item,
+            Parser::at_aligned_catch,
+        );
     }
     p.complete(m, K::ForeignEntry);
 }
@@ -140,7 +144,7 @@ pub(super) fn at_foreign_entry_type_stop(p: &Parser, offset: usize) -> bool {
     let Some(tok) = p.toks.get(idx) else {
         return false;
     };
-    if tok.line_start && matches!(tok.kind, K::Ident | K::CatchKw) {
+    if tok.line_start && matches!(tok.kind, K::Ident | K::CatchKw | K::At) {
         return true;
     }
     if tok.kind == K::String {

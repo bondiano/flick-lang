@@ -64,6 +64,9 @@ fn override_clause(p: &mut Parser, clause_col: u32) {
     p.push(Ctx::Inline {
         threshold: u32::MAX,
     });
+    if p.at_word("pure") {
+        p.bump();
+    }
     foreign_source(p);
     if p.expect(K::WhenKw) {
         when_cond(p);

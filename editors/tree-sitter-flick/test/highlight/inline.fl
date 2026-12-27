@@ -23,5 +23,17 @@ let speed = size
 //          ^ variable
 @specialize pure
 // <- attribute
+//           ^ keyword
 @specialize sync
 // <- attribute
+//           ^ keyword
+  @specialize pure "fast"
+// ^ attribute
+//             ^ keyword
+//                  ^ string
+  @native pure global "Math.abs" when js
+// ^ attribute
+//         ^ keyword
+//               ^ keyword
+let pure x = x
+//  ^ function

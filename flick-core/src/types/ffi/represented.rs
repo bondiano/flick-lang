@@ -7,7 +7,7 @@ use super::Checker;
 use crate::diagnostics::{Diagnostic, codes};
 use crate::iface::{Entity, Namespace};
 use crate::source::Span;
-use crate::syntax::cst::{Node, Token};
+use crate::syntax::cst::{Node, Token, native_is_pure};
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::when;
 use crate::types::env::Found;
@@ -155,17 +155,25 @@ impl<'a> Checker<'a> {
     }
 }
 
-/// Where the `@native` clauses of `decl` hold: the disjunction of their
-/// conditions, none without clauses.
+/// Where every implementation sharing the Flick body has a native
+/// replacement. Alternatives within a mode cover their union, while
+/// general and pure must both be covered.
 fn cover(decl: &Node, text: &str) -> Option<when::Expr> {
-    (decl.nodes())
-        .filter(|n| n.kind == K::NativeOverride)
-        .filter_map(|ov| ov.nodes().find(|n| n.kind == K::WhenCond))
-        .filter_map(|cond| {
-            let (start, end) = cond.range();
-            when::parse(text[start as usize..end as usize].trim()).ok()
-        })
-        .reduce(|a, b| when::Expr::Or(Box::new(a), Box::new(b)))
+    let for_mode = |pure| {
+        decl.nodes()
+            .filter(|n| n.kind == K::NativeOverride && native_is_pure(n, text) == pure)
+            .filter_map(|ov| ov.nodes().find(|n| n.kind == K::WhenCond))
+            .filter_map(|cond| {
+                let (start, end) = cond.range();
+                when::parse(text[start as usize..end as usize].trim()).ok()
+            })
+            .reduce(|a, b| when::Expr::Or(Box::new(a), Box::new(b)))
+    };
+    let general = for_mode(false)?;
+    Some(match for_mode(true) {
+        Some(pure) => when::Expr::And(Box::new(general), Box::new(pure)),
+        None => general,
+    })
 }
 
 /// Each constructor token under `node` outside its types and `@native`

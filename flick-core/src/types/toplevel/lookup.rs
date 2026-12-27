@@ -5,7 +5,7 @@ use super::{State, covers, foreign_name, next_non_attr};
 use crate::diagnostics::codes;
 use crate::iface::Namespace;
 use crate::source::Span;
-use crate::syntax::cst::{Node, foreign_group_entries};
+use crate::syntax::cst::{Node, foreign_group_entries, foreign_specializations};
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::Checker;
 use crate::types::bindings::{let_parts, signature_name};
@@ -102,6 +102,18 @@ impl<'a> Checker<'a> {
     pub(in crate::types) fn signed_type(&self, name: &str) -> Option<Type> {
         let i = *self.top.by_name.get(name)?;
         self.top.items[i].scheme.as_ref().map(|(s, _)| s.clone())
+    }
+
+    /// An implementation without a signature inherits its checked type from
+    /// the general declaration, even when it appears first in source order.
+    /// A symbol in foreign metadata has no independent source declaration.
+    pub(in crate::types) fn install_specialization(&mut self, symbol: &str, scheme: &Type) {
+        let live = self.live_scheme(scheme);
+        if let Some(&i) = self.top.by_name.get(symbol) {
+            self.top.items[i].scheme = Some((live.clone(), true));
+        }
+        let entity = self.env.entity(Namespace::Value, symbol);
+        self.env.set_value(entity, live);
     }
 
     /// The span of the signature of this module's top-level value `name`.
@@ -204,6 +216,13 @@ impl<'a> Checker<'a> {
         );
     }
 
+    pub(super) fn paired_signature(&self, decls: &[&'a Node], i: usize) -> Option<&'a Node> {
+        let decl = decls[i];
+        super::prev_non_attr(decls, i)
+            .filter(|s| s.kind == K::Signature && self.pairs(s, decl))
+            .or_else(|| self.misplaced(decls, decl))
+    }
+
     /// A signature of `decl` that is not right above it.
     pub(super) fn misplaced(&self, decls: &[&'a Node], decl: &Node) -> Option<&'a Node> {
         decls.iter().enumerate().find_map(|(i, s)| {
@@ -253,6 +272,15 @@ impl<'a> Checker<'a> {
             };
             self.foreign_passes(&name, decl, group, &scheme);
             self.foreign_lends(&name, decl, group, &scheme);
+            for (attr, _, _) in foreign_specializations(decl, self.text) {
+                let Some(helper) = self.typing.specializations.get(&attr.range()).cloned() else {
+                    continue;
+                };
+                let entity = self.env.entity(Namespace::Value, &helper);
+                if let Some(scheme) = self.env.value(&entity).cloned() {
+                    self.foreign_lends(&helper, decl, group, &scheme);
+                }
+            }
         }
     }
 }

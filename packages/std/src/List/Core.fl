@@ -94,18 +94,15 @@ foreign effect fold_effect from "flick:rt" "listFoldEffect"
   owned 2
   passes r
 
+@lang list_filter
 /// The elements that satisfy `p`, in order.
 filter : (a ->{r; e} Bool)^c -> List a ->{r; e} List a
 let filter p xs = filter_map (fun x -> if p x then Some x else None) xs
-
-@lang list_filter
-@specialize pure
-filter : (a -> Bool)^c -> List a -> List a
-let filter p xs = filter_map (fun x -> if p x then Some x else None) xs
-  @native "flick:rt" "listFilter" when js || go || vm
+  @native pure "flick:rt" "listFilter" when js || go || vm
     arity 2
     retention call
 
+@lang list_filter_map
 /// The values of the `Some` results of `f`, in order.
 filter_map : (a ->{r; e} Option b)^c -> List a ->{r; e} List b
 let filter_map f xs =
@@ -119,22 +116,7 @@ let filter_map f xs =
       BEmpty
       xs
   b_done b
-
-@lang list_filter_map
-@specialize pure
-filter_map : (a -> Option b)^c -> List a -> List b
-let filter_map f xs =
-  let b =
-    fold_left
-      (fun acc x ->
-        match f x with
-        | Some y -> b_add y acc
-        | None -> acc
-      )
-      BEmpty
-      xs
-  b_done b
-  @native "flick:rt" "listFilterMap" when js || go || vm
+  @native pure "flick:rt" "listFilterMap" when js || go || vm
     arity 2
     retention call
 
@@ -145,7 +127,6 @@ let flat_map f xs =
   b_done b
 
 @specialize pure
-flat_map : (a -> List b)^c -> List a -> List b
 let flat_map f xs =
   join_range : Int -> Int -> List b
   let rec join_range lo hi =

@@ -36,6 +36,33 @@ fn diag_line_and_slice<'a>(source: &'a str, range: &Value) -> (usize, &'a str) {
 }
 
 #[test]
+fn check_validates_the_adapter_of_a_pure_override() {
+    let source = r#"module App exposing (apply)
+
+apply : (Int ->{r; e} Int) -> Int ->{r; e} Int
+let apply f x = f x
+  @native pure "host.apply" when js
+    arity 2
+    retention call
+    variadic
+"#;
+    let root = project(
+        "native_pure_bad_adapter",
+        &[("flick.toml", CONFIG), ("src/App.fl", source)],
+    );
+    let output = flick_in(&root, &["check", "--offline", "--diagnostics", "json"]);
+    assert!(!output.status.success());
+    let diags = parse_json_diags(&output.stderr);
+    let error = diags
+        .iter()
+        .find(|d| d["code"] == "FLICK-F001")
+        .unwrap_or_else(|| panic!("expected FLICK-F001 in {diags:?}"));
+    let (_, word) = diag_line_and_slice(source, &error["range"]);
+    assert_eq!(word, "variadic");
+    fs::remove_dir_all(&root).expect("cleanup");
+}
+
+#[test]
 #[ignore = "requires just wasm-backends"]
 fn native_override_runs_js_go_and_fixture_fallback_with_same_output() {
     let source = "\

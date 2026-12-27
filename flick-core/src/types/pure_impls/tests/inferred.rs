@@ -1,0 +1,147 @@
+//! An inferred implementation has the same private symbol, calling convention
+//! and type as its explicitly signed equivalent.
+
+use super::collect_ir_facts;
+use crate::diagnostics::codes;
+use crate::ir::tests::{check_text, lower_text};
+use flick_ir::{Binding, ForeignMode, ItemKind};
+
+#[test]
+fn foreign_symbol_inherits_metadata_but_rechecks_the_callback() {
+    let source = r#"module App exposing (..)
+
+apply : (a ->{r; e} b) -> a ->{r; e} b
+foreign effect apply from "./host.js" "run"
+  arity 2
+  retention call
+  passes r
+  @specialize pure "fast"
+
+use_it : Int -> Int
+let use_it x = apply (+ 1) x
+"#;
+    let (module, interface) = check_text("App", source).expect("short foreign specialization");
+    let lookup = |name: &str| {
+        module
+            .items
+            .iter()
+            .find_map(|i| match &i.kind {
+                ItemKind::Foreign(f) if f.name == name => Some(f),
+                _ => None,
+            })
+            .expect("both foreign symbols")
+    };
+    let direct = lookup("apply_pure");
+    let general = lookup("apply");
+    assert_eq!(general.mode, ForeignMode::Effect);
+    assert_eq!(direct.mode, ForeignMode::Pure);
+    assert_eq!(direct.arity, 2);
+    assert_eq!(direct.adapter.retention, general.adapter.retention);
+    assert!(matches!(&direct.binding, Binding::Module { from, name }
+        if from == "./host.js" && name == "fast"));
+    assert!(matches!(&general.binding, Binding::Module { name, .. } if name == "run"));
+    assert!(!interface.exports_value("apply_pure"));
+    assert!(interface.exports_runtime_value("apply_pure"));
+    let (refs, lifts, at_once) = collect_ir_facts(&module, "use_it");
+    assert!(refs.iter().any(|name| name == "App.apply_pure"));
+    assert_eq!((lifts, at_once), (0, 0));
+}
+
+#[test]
+fn grouped_host_preserves_the_operations_own_effect() {
+    let source = r#"module App exposing (..)
+
+foreign effect from "./host.js"
+  retention call
+{
+  update : (a ->{r; e} a) -> a ->{Async | r; e} a "slow"
+    arity 2
+    @specialize pure "fast"
+}
+"#;
+    let (module, interface) = check_text("App", source).expect("grouped specialization");
+    let direct = module
+        .items
+        .iter()
+        .find_map(|i| match &i.kind {
+            ItemKind::Foreign(f) if f.name == "update_pure" => Some(f),
+            _ => None,
+        })
+        .expect("grouped direct binding");
+    assert_eq!(direct.mode, ForeignMode::Effect);
+    assert_eq!(direct.stages, [false, true]);
+    assert_eq!(direct.arity, 2);
+    assert!(matches!(&direct.binding, Binding::Module { from, name }
+        if from == "./host.js" && name == "fast"));
+    assert!(interface.exports_value("update"));
+    assert!(!interface.exports_value("update_pure"));
+}
+
+#[test]
+fn unsigned_variant_before_its_owner_uses_the_projected_scheme() {
+    let source = r"module App exposing (..)
+
+@specialize pure
+let apply f x = x |> f
+
+apply : (a ->{r; e} b) -> a ->{r; e} b
+let apply f x = f x
+";
+    let (_, iface) = check_text("App", source).expect("inferred variant");
+    let signed = source.replace(
+        "let apply f x = x",
+        "apply : (a -> b) -> a -> b\nlet apply f x = x",
+    );
+    let (_, expected) = check_text("App", &signed).expect("signed variant");
+    assert_eq!(iface.pure_impls, expected.pure_impls);
+    let wrong = source.replace("x |> f", "x");
+    assert!(lower_text("App", &wrong).is_err());
+}
+
+#[test]
+fn the_review_of_one_host_symbol_does_not_cover_another() {
+    let source = r#"module App exposing (..)
+
+apply : (a ->{r; e} b) -> a ->{r; e} b
+foreign effect apply from "./host.js" "run"
+  reviewed "host@1.0.0"
+  @specialize pure "fast"
+"#;
+    let errors = lower_text("App", source).expect_err("separate reviews required");
+    assert!(errors.iter().any(|d| d.code == codes::S014), "{errors:?}");
+}
+
+#[test]
+fn explicit_and_inline_variants_cannot_claim_the_same_mode() {
+    let source = r#"module App exposing (..)
+
+apply : (a ->{r; e} b) -> a ->{r; e} b
+foreign effect apply from "./host.js" "run"
+  @specialize pure "fast"
+
+@specialize pure
+let apply f x = f x
+"#;
+    let errors = lower_text("App", source).expect_err("duplicate mode");
+    assert!(errors.iter().any(|d| d.code == codes::S014), "{errors:?}");
+}
+
+#[test]
+fn native_pure_only_replaces_the_direct_definition() {
+    let source = r#"module App exposing (..)
+
+apply : (a ->{r; e} b) -> a ->{r; e} b
+let apply f x = f x
+  @native pure "./host.js" "direct" when js
+    arity 2
+    retention call
+"#;
+    let (module, _) = check_text("App", source).expect("direct native override");
+    assert!(module.items.iter().any(|i| matches!(&i.kind,
+        ItemKind::Value { name, .. } if name == "apply")));
+    assert!(module.items.iter().any(|i| matches!(&i.kind,
+        ItemKind::Foreign(f) if f.name == "apply_pure" && f.mode == ForeignMode::Pure)));
+    let invalid = source.replace("(a ->{r; e} b) -> a ->{r; e} b", "(a -> b) -> a -> b");
+    let errors = lower_text("App", &invalid).expect_err("no callback to specialize");
+    assert!(errors.iter().any(|d| d.code == codes::S014), "{errors:?}");
+}

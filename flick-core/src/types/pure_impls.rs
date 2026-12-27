@@ -8,6 +8,7 @@
 mod arrows;
 mod explicit;
 mod matching;
+mod projection;
 #[cfg(test)]
 mod tests;
 
