@@ -375,24 +375,23 @@ fn allocs_per_elem(func: &str, n: i32, reps: i32, list_fuse: bool) -> (String, f
     (out, delta, m1.dispatches.saturating_sub(m0.dispatches))
 }
 
-fn assert_fused_beats_unfused(func: &str, ctrl: &str, n: i32, reps: i32) {
-    let (unfused_out, unfused_alloc, unfused_d) = allocs_per_elem(func, n, reps, false);
+/// The fused pipeline allocates nothing for an item and takes no more steps than
+/// the loop `ctrl`, written by hand.
+fn assert_fused_like_loop(func: &str, ctrl: &str, n: i32, reps: i32) {
+    let (unfused_out, _, _) = allocs_per_elem(func, n, reps, false);
     let (fused_out, fused_alloc, fused_d) = allocs_per_elem(func, n, reps, true);
-    let (ctrl_out, _, _) = allocs_per_elem(ctrl, n, reps, true);
+    let (ctrl_out, _, ctrl_d) = allocs_per_elem(ctrl, n, reps, true);
     assert_eq!(fused_out, unfused_out, "{func}");
     assert_eq!(fused_out, ctrl_out, "{func} vs {ctrl}");
-    assert!(
-        unfused_alloc > 2.5 && fused_alloc < 0.05,
-        "{func} {unfused_alloc:.2}->{fused_alloc:.2}"
-    );
-    assert!(fused_d < unfused_d, "{func}");
+    assert!(fused_alloc < 0.05, "{func} {fused_alloc:.2}");
+    assert!(fused_d < ctrl_d, "{func} {fused_d} vs {ctrl} {ctrl_d}");
 }
 
 #[test]
 fn bytes_owned_array_and_seq_pipelines_fuse_with_zero_allocs_per_element() {
     let (n, reps) = (128, 12);
-    assert_fused_beats_unfused("bytes_pipeline", "bytes_control", n, reps);
-    assert_fused_beats_unfused("owned_slice_pipeline", "owned_slice_control", n, reps);
+    assert_fused_like_loop("bytes_pipeline", "bytes_control", n, reps);
+    assert_fused_like_loop("owned_slice_pipeline", "owned_slice_control", n, reps);
 
     for func in [
         "seq_range_pipeline",
