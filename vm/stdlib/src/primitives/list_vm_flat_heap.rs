@@ -280,6 +280,15 @@ impl ListVmHeap for FlatHeap {
         FlatHeap::dup(self, slot)
     }
 
+    fn is_own_list(&self, list: &FlatVal) -> Result<bool, Error> {
+        FlatHeap::is_own_list(self, *list)
+    }
+
+    fn swap_item(&mut self, list: &FlatVal, at: usize, item: FlatVal) -> Result<FlatVal, Error> {
+        self.replace_item(*list, at, item)?
+            .ok_or(Error::PatternKind("list"))
+    }
+
     fn append_flat_map_row(
         &mut self,
         row: FlatVal,
