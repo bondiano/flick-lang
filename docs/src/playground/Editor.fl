@@ -1,9 +1,10 @@
 module Editor exposing (declarations_pane, generated_pane, source_pane)
 
-import Actions exposing (edit, focus_editor)
+import Actions exposing (edit, focus_editor, open_file)
 import Dom exposing (attributes)
 import Icons
-import State exposing (Model, SyntaxToken, errors, generated, status, tr)
+import State exposing (Model, SyntaxToken, errors, generated, status, tr, writable)
+import Toolbar exposing (choice)
 import Ui exposing (Ui, plugin ui, plugin component)
 import Ui.Event
 import Atom
@@ -128,6 +129,39 @@ let status_badge m =
       span { class_name = cls } (text (status m))
   }
 
+/// The name of a single module, whose press focuses the editor.
+file_name : Model -> (Ui.Handler Ui.ClickSnapshot)^c -> Ui^c
+let file_name m on_click = ui {
+  div { class_name = "fp-pane-header" }
+    Ui.with_host { ...Ui.host; class_name = Some "fp-file" }
+      button { disabled = false; on_click } Icons.file_code (text "Main.fl")
+    span { class_name = "fp-pane-note" } (text (tr m.locale "Flick source" "Код на Flick"))
+}
+
+/// The files of a project's step: the one in the editor is pressed.
+file_tabs : Atom.Writable Model -> Model -> Ui
+let file_tabs model m = ui {
+  Ui.with_host
+    {
+      ...Ui.host
+      role = Some "group"
+      aria_label = Some (tr m.locale "Files of the project" "Файлы проекта")
+    }
+    div { class_name = "fp-pane-header fp-tabs" }
+      Ui.fragment
+        (List.map
+          (fun file ->
+            Ui.keyed
+              file.path
+              choice file.path (file.path == m.file) false (fun () -> open_file model file.path)
+          )
+          m.files)
+      if writable m then
+        empty
+      else
+        span { class_name = "fp-pane-note" } (text (tr m.locale "Read only" "Только чтение"))
+}
+
 type alias Source = { model : Atom.Writable Model; m : Model }
 
 // the file name focuses the editor, as an editor's tab does
@@ -142,11 +176,7 @@ component source_pane (props : Source) =
   ui {
     let m = props.m
     div { class_name = "fp-source" }
-      div { class_name = "fp-pane-header" }
-        (Ui.with_host
-          { ...Ui.host; class_name = Some "fp-file" }
-          (button { disabled = false; on_click = edit_here } Icons.file_code (text "Main.fl")))
-        (span { class_name = "fp-pane-note" } (text (tr m.locale "Flick source" "Код на Flick")))
+      if m.files == [] then file_name m edit_here else file_tabs props.model m
 
       // CodeMirror opens in `#fp-cm` after the page; the native field serves until then
       div { class_name = if m.editor_open then "fp-editor fp-editor-open" else "fp-editor" }

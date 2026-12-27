@@ -1,0 +1,9 @@
+edit = ["src/Price.fl", "src/Main.fl"]
+remove = ["src/Receipt.fl"]
+starter = "missing"
+title = "Sell more than one"
+title_ru = "Продайте несколько штук"
+task = "Goods now have names and counts, in the new Item.fl. Add Price.of_items: it sums the price of each item times its count. Then make Main.fl print what two teas at 250 and a bun at 120 cost after 10 percent off."
+task_ru = "У товаров появились названия и количество: смотрите новый Item.fl. Добавьте Price.of_items: она складывает цену каждого товара, умноженную на количество. Затем пусть Main.fl печатает, сколько стоят два чая по 250 и булочка за 120 со скидкой 10 процентов."
+hints = ["List.map gives the cost of each item, and your total adds them.", "A record is read by its fields: item.price * item.count."]
+hints_ru = ["List.map даёт стоимость каждого товара, а ваша total их складывает.", "Поля записи читаются через точку: item.price * item.count."]

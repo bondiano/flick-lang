@@ -394,3 +394,66 @@ fn rebuild_pure_app(
     }
     cur
 }
+
+#[cfg(test)]
+mod tests {
+    use flick_ir::FileId;
+
+    use super::*;
+
+    fn ex(kind: ExprKind) -> Expr {
+        Expr::new(kind, Span::new(FileId::new(0), 0, 0))
+    }
+
+    /// `name x = body` of the built-in module `Option`.
+    fn staged(name: &str, inline: Option<InlineHint>, body: ExprKind) -> (String, String, Item) {
+        let param = Param {
+            pat: Pat::Bind("x".into()),
+            stage: Stage::Pure,
+            ty: None,
+            binder_types: Vec::new(),
+        };
+        let kind = ItemKind::Value {
+            name: name.into(),
+            type_params: Vec::new(),
+            dicts: Vec::new(),
+            dict_constraints: Vec::new(),
+            ty: None,
+            inline,
+            optimize: None,
+            body: ex(ExprKind::Lambda {
+                params: vec![param],
+                body: Box::new(ex(body)),
+            }),
+        };
+        let span = Span::new(FileId::new(0), 0, 0);
+        ("Option".into(), name.into(), Item { kind, span })
+    }
+
+    /// Whether `caller` still calls `held$s_1` of this hint.
+    fn stays_a_call(inline: Option<InlineHint>) -> bool {
+        let callee = ExprKind::Global {
+            module: "Option".into(),
+            name: "held$s_1".into(),
+            type_args: Vec::new(),
+        };
+        let call = ExprKind::App {
+            func: Box::new(ex(callee)),
+            arg: Box::new(ex(ExprKind::Local("x".into()))),
+            stage: Stage::Pure,
+            arg_first: false,
+        };
+        let mut items = [
+            staged("held$s_1", inline, ExprKind::Local("x".into())),
+            staged("caller$s_1", None, call),
+        ];
+        simplify_staged(&mut items, &BTreeSet::new());
+        format!("{:?}", items[1].2).contains("held$s_1")
+    }
+
+    #[test]
+    fn a_specialized_copy_never_to_inline_stays_a_call() {
+        assert!(!stays_a_call(None));
+        assert!(stays_a_call(Some(InlineHint::Never)));
+    }
+}

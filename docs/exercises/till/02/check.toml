@@ -1,0 +1,9 @@
+edit = ["src/Price.fl"]
+starter_error = "FLICK-R004"
+starter = "fix-errors"
+title = "Take a discount off"
+title_ru = "Примените скидку"
+task = "The new Receipt.fl calls Price.discounted, which is not there yet. Add it to Price.fl: discounted percent sum gives the sum after the percent is taken off. Your total stays as you wrote it."
+task_ru = "Новый модуль Receipt.fl вызывает Price.discounted, которой пока нет. Добавьте её в Price.fl: discounted percent sum возвращает сумму после скидки в percent процентов. Ваша total остаётся такой, какой вы её написали."
+hints = ["Name the function in the exposing list of Price.fl as well.", "Multiply before you divide: sum * percent / 100 is the part to take off."]
+hints_ru = ["Назовите функцию и в списке exposing модуля Price.fl.", "Умножайте до деления: sum * percent / 100 — это размер скидки."]

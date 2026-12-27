@@ -682,6 +682,40 @@ test(":image save and :image load survive a page reload, and opening a share lin
   }
 });
 
+test("Stop belongs to a phrase sent right after a stop", async ({ page }) => {
+  await page.goto("/repl/");
+  await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
+  await submitRepl(page, SLOW_LOOP_SETUP);
+  await expect(page.locator(".fr-cell").nth(0)).toContainText("Added to the session", { timeout: 20_000 });
+  await submitRepl(page, SLOW_LOOP);
+  const stopBtn = page.locator("#fr-stop-btn");
+  await expect(stopBtn).toBeEnabled({ timeout: 15_000 });
+
+  // Send the next phrase in the moment the button goes off, faster than a person can.
+  await page.keyboard.insertText(SLOW_LOOP);
+  await page.evaluate(() => {
+    const button = document.querySelector<HTMLButtonElement>("#fr-stop-btn");
+    const editor = document.querySelector<HTMLElement>("#fr-cm .cm-content");
+    if (button === null || editor === null) throw new Error("no REPL");
+    const observer = new MutationObserver(() => {
+      if (!button.disabled) return;
+      observer.disconnect();
+      editor.focus();
+      editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true, cancelable: true }));
+    });
+    observer.observe(button, { attributes: true, attributeFilter: ["disabled"] });
+  });
+  await page.keyboard.press("Control+c");
+  await expect(page.locator(".fr-cell")).toHaveCount(2, { timeout: 20_000 });
+
+  // The interrupt gives up on a phrase after half a second.
+  await page.waitForTimeout(1_000);
+  await expect(stopBtn).toBeEnabled();
+  await expect(page.locator(".fr-pending")).toBeVisible();
+  await stopBtn.click();
+  await expect(stopBtn).toBeDisabled({ timeout: 20_000 });
+});
+
 test("the REPL exposes a polite log region, returns focus, supports keyboard history/completion/Stop/Reset, and reports zero axe violations", async ({
   page,
 }) => {
