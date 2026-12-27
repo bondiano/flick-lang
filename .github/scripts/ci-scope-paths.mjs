@@ -419,7 +419,7 @@ function classifyNonCrateFile(file, state) {
     else if (file === "tools/rt-exports.mjs" || file.startsWith("tools/dts-importer/") || file.startsWith("tools/content-mapper/")) {
       flags.run_js_packages = true;
       flags.run_e2e_tests = true;
-    } else if (file.startsWith("tools/astro-flick/") || file.startsWith("tools/repl-rooms/") || file.startsWith("tools/wasm-dedup/")) {
+    } else if (["tools/astro-flick/", "tools/browser-llvm/", "tools/repl-rooms/", "tools/wasm-dedup/"].some((p) => file.startsWith(p))) {
       flags.run_docs = true;
     } else if (file.startsWith("tools/backend-") || file.startsWith("tools/wasm-perceus/")) {
       flags.run_backends = true;
