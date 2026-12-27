@@ -1,0 +1,27 @@
+module Types.UnboxedCycles exposing (..)
+
+// a value of `Knot` would need one first: the type has no values
+refined type Knot = Knot where fun _ -> true
+//           ^^^^ FLICK-R007 refined type `Knot` is cyclic: Knot -> Knot
+
+refined type Ping = Pong where fun _ -> true
+//           ^^^^ FLICK-R007 refined type `Ping` is cyclic: Ping -> Pong -> Ping
+refined type Pong = Ping where fun _ -> true
+
+type alias Same = Tied
+refined type Tied = Same where fun _ -> true
+//           ^^^^ FLICK-R007 refined type `Tied` is cyclic: Tied -> Tied
+
+unboxed type Bare = Bare Bare
+//           ^^^^ FLICK-R007 unboxed type `Bare` is cyclic: Bare -> Bare
+
+unboxed type Grow a = Grow (Grow (List a))
+//           ^^^^ FLICK-R007 unboxed type `Grow` is cyclic: Grow -> Grow
+
+// a constructor between the type and itself makes it a type of values
+refined type Nested = List Nested where fun xs -> List.length xs < 3
+refined type Chain = Option Chain where fun _ -> true
+refined type Menu = { title : String; items : List Menu } where fun m -> List.length m.items < 8
+refined type Step = Int -> Step where fun _ -> true
+unboxed type Fix f = Fix (f (Fix f))
+type Boxed = Boxed Boxed

@@ -239,13 +239,12 @@ impl Loader<'_> {
     /// module paths are unique in a graph, so it does not shadow that one.
     #[cfg(feature = "native-project")]
     fn duplicate_of_package(&mut self, name: &str, at: Span) {
-        // a built-in module never loads from the package, so it shadows nothing
-        let Some(project) = self
-            .project
-            .filter(|_| !name.is_empty() && !super::imports::built_in(name))
-        else {
+        let Some(project) = self.project.filter(|_| !name.is_empty()) else {
             return;
         };
+        if types::builtin_sources().iter().any(|(m, _)| *m == name) {
+            return self.duplicate_of_built_in(project, name, at);
+        }
         let file = module_path(name);
         let declared = (self.packages.libraries())
             .filter(|(package, dir, _)| {
@@ -262,24 +261,7 @@ impl Loader<'_> {
         let Some(dependency) = declared else {
             return;
         };
-        let package = &dependency.name;
-        self.diagnostics.push(
-            Diagnostic::error(
-                codes::R002,
-                format!("module `{name}` is also a module of the package `{package}`"),
-                at,
-            )
-            .with_related(
-                dependency.span,
-                format!("`{package}` is declared here and provides `{name}`"),
-            )
-            .with_fix(|| {
-                (
-                    "rename the module: a module path names one module in a project and its packages",
-                    Vec::new(),
-                )
-            }),
-        );
+        self.duplicate_module(name, at, Some(&dependency.name), Some(dependency));
     }
 
     pub(super) fn root_of(&self, path: &Path) -> Root {

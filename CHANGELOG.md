@@ -6,6 +6,14 @@ break programs.
 
 ## Unreleased
 
+- A module of a project named like any module of `std` or of the language is
+  [`FLICK-R002`](docs/src/content/docs/reference/errors/flick-r002.md). Most
+  such names were accepted, and the project's `Duration` stood for the one
+  `std` uses, so a value of the wrong type passed the check.
+- `refined type Knot = Knot where …`, and an `unboxed type` over itself, are
+  [`FLICK-R007`](docs/src/content/docs/reference/errors/flick-r007.md): such
+  a type has no values. `T.value`, `T.parse` and `T.check` of a refined type
+  can be used above its declaration and in its own check.
 - The new official package `machine` declares
   [state machines](docs/src/content/docs/reference/machine.md). A `machine`
   block with states, events and one rule for a pair gives types and a pure
