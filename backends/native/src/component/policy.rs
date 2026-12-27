@@ -235,7 +235,7 @@ impl BuildPolicy {
             OptProfile::Max => {
                 let default_lto = match target {
                     TargetKind::LinuxX86_64 => LtoPolicy::Thin,
-                    TargetKind::Wasm32 => LtoPolicy::None,
+                    TargetKind::LinuxAarch64 | TargetKind::Wasm32 => LtoPolicy::None,
                 };
                 (
                     OptLevel::O3,

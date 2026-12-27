@@ -117,7 +117,7 @@ impl Backend for Native {
                     versions: range("0.1.0", "0.2.0"),
                 },
             ],
-            environments: ["linux-x86_64", "wasm32"]
+            environments: ["linux-x86_64", "linux-aarch64", "wasm32"]
                 .map(|platform| Environment {
                     backend: "native".into(),
                     platform: platform.into(),
@@ -133,6 +133,7 @@ impl Backend for Native {
                     "storage.local",
                     "memory.no-alloc",
                     "flick.build-only.wasm32",
+                    "flick.build-only.linux-aarch64",
                 ]
                 .map(|name| Capability {
                     name: name.into(),
@@ -151,7 +152,7 @@ impl Backend for Native {
                         parameter: Parameter {
                             name: "triple".into(),
                             kind: ValueKind::Text,
-                            help: "Explicit LLVM target triple (x86_64-unknown-linux-gnu or wasm32-unknown-unknown).".into(),
+                            help: "Explicit LLVM target triple (x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, or wasm32-unknown-unknown).".into(),
                             required: false,
                             multiple: false,
                         },
