@@ -222,16 +222,17 @@ impl CompiledRegionModule {
     #[inline(never)]
     fn compile_hot(&self, source: &Source) {
         if source.backend.prefers_lazy_instantiation() {
-            return self.0.compile();
-        }
-        // a browser has no threads
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let shared = Arc::clone(&self.0);
-            // without a thread the program stays interpreted
-            let _ = thread::Builder::new()
-                .name("flick-region-compile".to_owned())
-                .spawn(move || shared.compile());
+            self.0.compile();
+        } else {
+            // a browser has no threads
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let shared = Arc::clone(&self.0);
+                // without a thread the program stays interpreted
+                let _ = thread::Builder::new()
+                    .name("flick-region-compile".to_owned())
+                    .spawn(move || shared.compile());
+            }
         }
     }
 
