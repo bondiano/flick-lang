@@ -7,6 +7,7 @@ use std::sync::atomic::Ordering;
 
 use flick_vm_core::Error;
 use flick_vm_core::sandbox::WallDeadline;
+use flick_vm_kernel::scheduler::SchedulerHost;
 use flick_vm_kernel::value::KernelValue;
 
 use super::machine::{End, Frame, Machine, RegVal, SliceBudget};
@@ -174,7 +175,7 @@ impl Machine<'_, '_> {
             .as_ref()
             .is_some_and(WallDeadline::is_expired);
         // what others do next must not depend on when the native code was ready
-        let others_wait = !self.uses_live_clock()
+        let others_wait = !self.s_uses_live_clock()
             && (!self.run_queue.is_empty() || (!self.test_clock_mode && !self.timers.is_empty()));
         others_wait
             || self.attn.interrupt_requested().is_some()
