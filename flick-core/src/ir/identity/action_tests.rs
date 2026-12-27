@@ -9,6 +9,8 @@ mod leases;
 
 use std::collections::BTreeMap;
 
+pub(super) use leases::lone_collector;
+
 use super::action::codec::encode_record;
 use super::manifest::ManifestError;
 use super::package_tests::codec::sample;
