@@ -63,6 +63,8 @@ break programs.
   once and compile native code only for a program that runs for long. A function
   also runs as native code up to the first thing that native code does not cover,
   as when one rare branch of it prints.
+  So does a function given to `List.fold_left`, `List.sort_by` and the like when
+  the code that calls them is interpreted.
 - On the VM, `List.set` changes a list in place when nothing else has it. It
   used to copy the list each time.
 - [`Stream.Keyed`](docs/src/content/docs/reference/ui.md) keeps the rows a
