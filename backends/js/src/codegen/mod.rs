@@ -23,6 +23,7 @@ pub use reach::{ReachedBuiltins, reachable_builtin_items};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::effects::runtime_specifier;
+use flick_backend_support::suites::own_path;
 #[cfg(feature = "source-maps")]
 use flick_ir::Span;
 use flick_ir::{Module, TypeDecl};
@@ -192,7 +193,10 @@ impl Options<'_> {
 /// TypeScript or JavaScript: the built-in modules are under [`BUILTIN_DIR`].
 pub fn module_path(builtins: &[&str], typescript: bool, module: &str) -> String {
     let ext = if typescript { "ts" } else { "js" };
-    let file = format!("{}.{ext}", module.replace('.', "/"));
+    // the built-in modules have a directory of their own
+    let own = own_path(module, |path| builtins.contains(&path));
+    let file = own.as_deref().unwrap_or(module).replace('.', "/");
+    let file = format!("{file}.{ext}");
     if builtins.contains(&module) {
         format!("{BUILTIN_DIR}/{file}")
     } else {

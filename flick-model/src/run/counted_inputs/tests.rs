@@ -97,7 +97,7 @@ fn partial_destructure_projection_preserves_initializer_checks_and_every_remaini
     ]);
     let mut original = build::builtin_modules()
         .iter()
-        .find(|module| module.name == "App")
+        .find(|module| module.name == "Main")
         .expect("checked builtin container")
         .clone();
     original.items = vec![Item {
@@ -115,8 +115,8 @@ fn partial_destructure_projection_preserves_initializer_checks_and_every_remaini
     let resolved = fallback_module(
         &original,
         &BTreeSet::from([
-            Name::new("App", "shadowed_head"),
-            Name::new("App", "shadowed_tail"),
+            Name::new("Main", "shadowed_head"),
+            Name::new("Main", "shadowed_tail"),
         ]),
     );
     assert_eq!(original, original_snapshot);
@@ -159,7 +159,7 @@ fn partial_destructure_projection_preserves_initializer_checks_and_every_remaini
 #[test]
 fn disjoint_app_failure_fallback_is_retained_without_mutating_the_checked_root() {
     let checked =
-        run::compile_source("module App exposing (main)\nmain : Unit -> Unit\nlet main () = ()\n")
+        run::compile_source("module Main exposing (main)\nmain : Unit -> Unit\nlet main () = ()\n")
             .expect("checked App root");
     let snapshot = checked[0].declarations.clone();
     let resolved = declarations(&checked).expect("known builtin fallback");
@@ -182,17 +182,17 @@ fn disjoint_app_failure_fallback_is_retained_without_mutating_the_checked_root()
     let resolved = modules(&explicit_ir);
     let builtin = build::builtin_modules()
         .iter()
-        .find(|module| module.name == "App")
+        .find(|module| module.name == "Main")
         .expect("genuine builtin App IR");
     let fail = builtin
         .items
         .iter()
-        .find(|item| globals(builtin, item).contains(&Name::new("App", "fail")))
+        .find(|item| globals(builtin, item).contains(&Name::new("Main", "fail")))
         .expect("builtin failure global");
     assert!(
         resolved
             .iter()
-            .any(|module| module.name == "App" && module.items.contains(fail))
+            .any(|module| module.name == "Main" && module.items.contains(fail))
     );
     assert_eq!(*checked[0].ir, explicit_ir[0]);
 }

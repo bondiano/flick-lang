@@ -144,7 +144,8 @@ impl Session {
         let again: Vec<String> = own_info.imports.iter().map(|i| i.module.clone()).collect();
         let mut head = format!(
             "module {check_module} exposing (..)\n\
-             import {old_type_module} as ReplOld\n{}",
+             import {} as ReplOld\n{}",
+            self.import_path(&old_type_module),
             self.scope_imports(&own, &again)
         );
         let _ = writeln!(head, "{decl_src}");

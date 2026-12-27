@@ -132,7 +132,10 @@ impl Session {
         append_extra_module_imports(
             &mut partitioned.import_lines,
             &mut partitioned.import_set,
-            extra_mods,
+            (extra_mods
+                .iter()
+                .map(|id| self.import_path(id).into_owned()))
+            .collect(),
         );
 
         Ok(format_saved_module(

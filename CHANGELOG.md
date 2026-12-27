@@ -6,10 +6,11 @@ break programs.
 
 ## Unreleased
 
-- A module of a project named like any module of `std` or of the language is
-  [`FLICK-R002`](docs/src/content/docs/reference/errors/flick-r002.md). Most
-  such names were accepted, and the project's `Duration` stood for the one
-  `std` uses, so a value of the wrong type passed the check.
+- A project's module and an official one may have the same path. They are
+  [two modules](docs/src/content/docs/reference/modules.md#imports):
+  `import Duration` names the project's and `import std.Duration` the one of
+  `std`. Before, the project's `Duration` stood for the one `std` uses, so a
+  value of the wrong type passed the check.
 - `refined type Knot = Knot where …`, and an `unboxed type` over itself, are
   [`FLICK-R007`](docs/src/content/docs/reference/errors/flick-r007.md): such
   a type has no values. `T.value`, `T.parse` and `T.check` of a refined type

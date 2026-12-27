@@ -18,6 +18,7 @@ impl Loader<'_> {
             .add(self.host.display(&path), template.source.clone());
         let parse = Arc::new(syntax::parse(&template.source, file).into_module());
         let syntax = Arc::new(resolve::module_syntax(&parse.tree, &template.source, file));
+        let syntax = self.with_ids(&Root::Package(package.clone()), syntax);
         let at = syntax
             .header
             .as_ref()
@@ -71,6 +72,7 @@ impl Loader<'_> {
         let file = self.sources.add(self.host.display(&path), source.clone());
         let parse = Arc::new(syntax::parse(&source, file).into_module());
         let syntax = Arc::new(resolve::module_syntax(&parse.tree, &source, file));
+        let syntax = self.with_ids(&Root::Package(package.clone()), syntax);
         Some(Loaded {
             name: name.into(),
             path,

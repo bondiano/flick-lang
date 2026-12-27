@@ -31,6 +31,7 @@ mod inspect;
 mod let_bang;
 pub mod links;
 pub mod memory_lower;
+mod module_ids;
 mod phrase_log;
 mod pretty;
 mod project_attach;

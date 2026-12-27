@@ -177,41 +177,7 @@ impl Loader<'_> {
 
     #[allow(clippy::too_many_lines)]
     pub(super) fn find_module(&mut self, importer: usize, name: &str, span: Span) -> Option<usize> {
-        // the project's own modules come before those of source packages
-        let (own, reaches_packages): (Vec<PathBuf>, bool) =
-            match (&self.modules[importer].root, self.project) {
-                (Root::Source, Some(p)) => (vec![p.source_root()], true),
-                (Root::Test, Some(p)) => (vec![p.source_root(), p.test_root()], true),
-                (Root::Proof, Some(p)) => (vec![p.source_root(), p.proof_root()], true),
-                (Root::Package(_), _) => (Vec::new(), true),
-                // without a project, the host's graph; with an explicit project, its packages too
-                (Root::Other(dir), _) => (dir.iter().cloned().collect(), true),
-                _ => (Vec::new(), false),
-            };
-        let packages: Vec<PathBuf> = if reaches_packages {
-            self.package_sources()
-                .into_iter()
-                .map(|(_, dir)| dir)
-                .collect()
-        } else {
-            Vec::new()
-        };
-        // an official package checked as a project finds its built-in own
-        // modules built in; untrusted forks stay ordinary sources
-        let own_package = self
-            .project
-            .and_then(|p| p.config.package.as_ref())
-            .map(|p| p.name.as_str());
-        let dirs_of = |module: &str| -> Vec<PathBuf> {
-            let built = built_in(module);
-            let built_own =
-                own_package.is_some() && types::implicit_package_of(module) == own_package;
-            let own = own.iter().filter(|_| !built_own);
-            own.chain(packages.iter().filter(|_| !built))
-                .cloned()
-                .collect()
-        };
-        let dirs = dirs_of(name);
+        let dirs = self.dirs_of(importer, name);
         if !self.by_name.contains_key(name) {
             for dir in &dirs {
                 #[cfg(feature = "native-project")]
@@ -231,7 +197,7 @@ impl Loader<'_> {
         {
             let mut prefix = parent_name;
             while !self.by_name.contains_key(prefix) && !self.from_packages.contains_key(prefix) {
-                for dir in &dirs_of(prefix) {
+                for dir in &self.dirs_of(importer, prefix) {
                     #[cfg(feature = "native-project")]
                     if self.use_saved(dir, prefix) {
                         continue;
@@ -372,7 +338,10 @@ impl Loader<'_> {
             .syntax
             .imports
             .iter()
-            .find(|i| i.alias.as_deref() == Some(head) && i.module != head)?;
+            .find(|i| i.alias.as_deref() == Some(head) && i.module != head);
+        let Some(import) = import else {
+            return self.named_id(&self.modules[importer].root, name);
+        };
         Some(if tail.is_empty() {
             import.module.clone()
         } else {

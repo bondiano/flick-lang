@@ -32,7 +32,7 @@ use crate::plugin::{Failure, placed};
 use crate::project::module_name;
 use crate::resolve::ModuleSyntax;
 #[cfg(feature = "native-project")]
-use crate::resolve::{Header, Item, ItemKind};
+use crate::resolve::{Header, Ids, Item, ItemKind};
 use crate::source::FileId;
 #[cfg(feature = "native-project")]
 use crate::source::Span;
@@ -98,7 +98,8 @@ impl Loader<'_> {
             .collect()
     }
 
-    /// The file a module `name` may be under `dir` other than its `.fl`.
+    /// The files the module of the id `name` may be under `dir` other than
+    /// its `.fl`; a build names them by ids.
     #[cfg_attr(not(feature = "native-project"), allow(clippy::unused_self))]
     pub(super) fn loaded_paths(&self, dir: &Path, name: &str) -> Vec<PathBuf> {
         #[cfg(not(feature = "native-project"))]
@@ -108,7 +109,7 @@ impl Loader<'_> {
         }
         #[cfg(feature = "native-project")]
         {
-            let path = dir.join(super::module_path(name));
+            let path = dir.join(format!("{}.fl", name.replace('.', "/")));
             (self.loaders().into_iter())
                 .map(|(ext, _)| path.with_extension(ext))
                 .collect()
@@ -165,6 +166,7 @@ impl Loader<'_> {
             tests: None,
             implicit: Vec::new(),
             packages: None,
+            ids: Ids::default(),
         };
         (Arc::new(syntax::parse("", file)), Arc::new(syntax))
     }

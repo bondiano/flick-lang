@@ -10,8 +10,6 @@ use crate::diagnostics::{Diagnostic, codes};
 use crate::iface::Interface;
 use crate::implicit_packages::{STD, is_implicit_package, is_official_package};
 use crate::project::module_name;
-#[cfg(feature = "native-project")]
-use crate::project::{Project, config::Dependency};
 use crate::source::{FileId, Span};
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -66,51 +64,6 @@ impl Loader<'_> {
         (path.strip_prefix(project.source_root()).ok())
             .and_then(module_name)
             .is_some_and(|module| own.is_some() && types::implicit_package_of(&module) == own)
-    }
-
-    /// A module of the project named like a built-in module: one of the
-    /// language, or of an official package its manifest declares or those use.
-    #[cfg(feature = "native-project")]
-    pub(super) fn duplicate_of_built_in(&mut self, project: &Project, name: &str, at: Span) {
-        let dependencies = &project.config.dependencies;
-        let own = project.config.package.as_ref().map(|p| p.name.as_str());
-        let package = types::implicit_package_of(name);
-        let seen = package.is_none_or(|p| {
-            types::with_uses(dependencies.iter().map(|d| d.name.as_str())).contains(&p)
-        });
-        if !seen || own == Some(package.unwrap_or(types::CORE_PACKAGE)) {
-            return;
-        }
-        let dependency = dependencies.iter().find(|d| Some(&*d.name) == package);
-        self.duplicate_module(name, at, package, dependency);
-    }
-
-    /// Reports the module `name` of the project, which `package` has too, or
-    /// without one the language.
-    #[cfg(feature = "native-project")]
-    pub(super) fn duplicate_module(
-        &mut self,
-        name: &str,
-        at: Span,
-        package: Option<&str>,
-        dependency: Option<&Dependency>,
-    ) {
-        let owner = package.map_or("the language".to_owned(), |p| format!("the package `{p}`"));
-        let message = format!("module `{name}` is also a module of {owner}");
-        let mut diagnostic = Diagnostic::error(codes::R002, message, at);
-        if let Some(dependency) = dependency {
-            let provides = format!(
-                "`{}` is declared here and provides `{name}`",
-                dependency.name
-            );
-            diagnostic = diagnostic.with_related(dependency.span, provides);
-        }
-        self.diagnostics.push(diagnostic.with_fix(|| {
-            (
-                "rename the module: a module path names one module in a project and its packages",
-                Vec::new(),
-            )
-        }));
     }
 
     /// Takes the built-in module `name`, `builtin`, into the run, with the

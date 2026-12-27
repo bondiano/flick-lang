@@ -72,7 +72,7 @@ fn service_order_program(stage: Stage, body: Term) -> generate::Program {
 
 fn log_call_term() -> Term {
     let ask = Term::app(
-        Term::konst(Const::Ask(Path::new("Fixture", "Log"))),
+        Term::konst(Const::Ask(Path::new("Fixtures", "Log"))),
         Term::unit(),
     );
     Term::app(Term::Field(Rc::new(ask), "log".into()), Term::string("x"))
@@ -80,7 +80,7 @@ fn log_call_term() -> Term {
 
 fn log_stage() -> Stage {
     let mut r = Row::state();
-    r.elems.insert(Path::new("Fixture", "Log"), Rc::from([]));
+    r.elems.insert(Path::new("Fixtures", "Log"), Rc::from([]));
     Stage::Runtime(r, Row::none())
 }
 

@@ -17,6 +17,8 @@ pub use flick_backend_js::codegen::{
 pub(crate) use flick_backend_js::codegen::{RuntimeLayout, js_parts};
 #[cfg(not(feature = "native-js"))]
 pub use flick_backend_support::names::{ident, instance as instance_export, qualified_id, tag};
+#[cfg(not(feature = "native-js"))]
+use flick_backend_support::suites::own_path;
 pub use flick_backend_support::tail;
 #[cfg(not(feature = "native-js"))]
 pub use flick_backend_support::{EffectBridge, Known};
@@ -45,7 +47,10 @@ pub enum Labels {
 #[cfg(not(feature = "native-js"))]
 pub fn module_path(builtins: &[&str], typescript: bool, module: &str) -> String {
     let ext = if typescript { "ts" } else { "js" };
-    let file = format!("{}.{ext}", module.replace('.', "/"));
+    // the built-in modules have a directory of their own
+    let own = own_path(module, |path| builtins.contains(&path));
+    let file = own.as_deref().unwrap_or(module).replace('.', "/");
+    let file = format!("{file}.{ext}");
     if builtins.contains(&module) {
         format!("{BUILTIN_DIR}/{file}")
     } else {

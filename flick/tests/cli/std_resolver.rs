@@ -216,50 +216,6 @@ let main () = Platform.stdout_line (show Std.Prelude.nothing_here)
     );
 }
 
-#[test]
-fn a_project_module_named_like_a_module_of_std_is_a_duplicate() {
-    let dir = app("std-duplicate-module", &by_path(), MAIN);
-    fs::write(
-        dir.join("src/Monoids.fl"),
-        "module Monoids exposing (x)\n\nx : Int\nlet x = 1\n",
-    )
-    .expect("a module of the project");
-    let found = diagnostics(&dir);
-    let duplicate = with_code(&found, "FLICK-R002");
-    assert_eq!(
-        duplicate["message"],
-        "module `Monoids` is also a module of the package `std`"
-    );
-    let related = &duplicate["related"][0];
-    assert_eq!(related["path"], "flick.toml", "{duplicate}");
-    assert_eq!(
-        related["message"],
-        "`std` is declared here and provides `Monoids`"
-    );
-}
-
-#[test]
-fn a_project_module_named_like_a_built_in_module_is_a_duplicate() {
-    // the project's `Duration` once stood for std's own, and their types mixed
-    for (module, owner) in [
-        ("Duration", "the package `std`"),
-        ("Int", "the package `std`"),
-        ("Fiber", "the language"),
-    ] {
-        let dir = app(&format!("std-duplicate-{module}"), &by_path(), MAIN);
-        fs::write(
-            dir.join(format!("src/{module}.fl")),
-            format!("module {module} exposing (T(..))\n\ntype T = Mine String\n"),
-        )
-        .expect("a module of the project");
-        let found = diagnostics(&dir);
-        assert_eq!(
-            with_code(&found, "FLICK-R002")["message"],
-            format!("module `{module}` is also a module of {owner}")
-        );
-    }
-}
-
 const HASH: &str = "5e0a7c3d9b2f41e8a6c0d4b7f1e3a5c9d2b8f0e6a4c1d7b3e9f5a0c2d8b6e4f1";
 
 /// `flick <args>` in `dir` with the package store `store`.

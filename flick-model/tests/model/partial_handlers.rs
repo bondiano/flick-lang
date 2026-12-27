@@ -10,7 +10,7 @@ use flick_model::run;
 use flick_model::syntax::{Const, Env, Lit, Path as Global, Term};
 
 fn effect() -> Global {
-    Global::new("Fixture", "PairOps")
+    Global::new("Fixtures", "PairOps")
 }
 
 fn operation(name: &str) -> Term {
@@ -121,7 +121,7 @@ fn forwarding_checks_only_the_selected_providers_liveness() {
     let inner = handled(&[("left", 1)], operation("right"));
     assert!(matches!(
         machine.run(Term::With(provider, Rc::new(inner))),
-        Outcome::Stuck(why) if why == "use after release of service `Fixture.PairOps`"
+        Outcome::Stuck(why) if why == "use after release of service `Fixtures.PairOps`"
     ));
 }
 

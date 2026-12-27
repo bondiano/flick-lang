@@ -39,7 +39,9 @@ impl Session {
     /// project/`:load`ed modules, and `:module <M>` focused private bindings.
     pub(super) fn scope_imports(&self, own: &BTreeSet<Name>, again: &[String]) -> String {
         let earlier: Vec<String> = self.phrases.iter().map(|p| p.module.clone()).collect();
-        let mut out = self.scope.imports(&earlier, own, again);
+        let mut out = (self.scope).imports(&earlier, own, again, &|id| {
+            self.import_path(id).into_owned()
+        });
         if self.loaded_modules.is_empty() {
             return out;
         }
@@ -51,7 +53,7 @@ impl Session {
             if again.iter().any(|m| m == module) || self.scope.modules.contains_key(module) {
                 continue;
             }
-            let _ = write!(out, "import {module}");
+            let _ = write!(out, "import {}", self.import_path(module));
             if let Some(items) = open_by_module.get(module.as_str())
                 && !items.is_empty()
             {

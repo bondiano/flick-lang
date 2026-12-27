@@ -208,30 +208,24 @@ fn a_std_release_without_its_prelude_imports_nothing() {
 }
 
 #[test]
-fn a_project_module_named_like_a_built_in_module_of_std_is_a_duplicate() {
+fn a_project_module_named_like_a_built_in_module_of_std_is_its_own() {
     let mut host = files(USE);
     let app = "module App exposing (x)\n\nx : Int\nlet x = 1\n";
     host.0.insert(PathBuf::from("/std/src/App.fl"), app.into());
     host.0.insert(PathBuf::from("/p/src/App.fl"), app.into());
     let mut sources = SourceMap::default();
     let mut project = library(&mut sources);
+    project.config.dependencies.push(Dependency {
+        name: "std".into(),
+        source: Source::Path("../std".into()),
+        span: Span::new(project.config_file, 0, 0),
+    });
     let roots = [PathBuf::from("/p/src/App.fl")];
     let found = analyze(&host, &mut sources, Some(&project), &roots);
     assert!(
         found.diagnostics.is_empty(),
         "{:?}",
         shown(&found.diagnostics)
-    );
-
-    project.config.dependencies.push(Dependency {
-        name: "std".into(),
-        source: Source::Path("../std".into()),
-        span: Span::new(project.config_file, 0, 0),
-    });
-    let found = analyze(&host, &mut sources, Some(&project), &roots);
-    assert_eq!(
-        shown(&found.diagnostics),
-        ["FLICK-R002 module `App` is also a module of the package `std`"]
     );
 }
 

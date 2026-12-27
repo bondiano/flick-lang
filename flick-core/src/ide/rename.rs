@@ -130,7 +130,7 @@ impl Ide<'_> {
         let capital = match &symbol {
             Symbol::Local { .. } => false,
             Symbol::Entity(e) => {
-                let Some(module) = self.analysis.module(&e.module) else {
+                let Some(module) = self.analysis.by_id(&e.module) else {
                     return Err(format!("`{}` is declared outside the project", e.name));
                 };
                 if let Some(expansion) = &module.expansion
