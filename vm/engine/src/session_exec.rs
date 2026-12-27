@@ -56,13 +56,13 @@ pub fn execute_prepared_main_with_persistent(
         let mut machine = Machine::new(
             &mut flat,
             image,
+            execution,
             Vec::new(),
             effective_fuel,
             host_mode,
             program_args,
             true,
         );
-        machine.set_execution(execution);
         machine.console_sink = console_sink;
         machine.global_origin = if is_warm {
             GlobalOrigin::Warm

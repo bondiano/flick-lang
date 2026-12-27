@@ -326,13 +326,13 @@ pub fn execute_session_prepared_measured(
         let mut machine = Machine::new(
             &mut flat,
             image,
+            execution,
             Vec::new(),
             fuel,
             host_mode,
             Vec::new(),
             false,
         );
-        machine.set_execution(execution);
         machine.attn.set_external_interrupt(external_interrupt);
         machine.instrumentation = Some(Box::new(Instrumentation::new(sample_interval)));
         machine.native_ffi = persistent.native_ffi.clone();

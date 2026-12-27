@@ -459,13 +459,13 @@ fn execute_session_prepared_inner<'p, 'h>(
         let mut machine = Machine::new(
             &mut flat,
             image,
+            execution,
             flat_args,
             fuel,
             host_mode,
             Vec::new(),
             false,
         );
-        machine.set_execution(execution);
         machine.host_callbacks = host_callbacks;
         machine.native = native;
         machine.native_ffi = persistent.native_ffi.clone();
