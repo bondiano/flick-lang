@@ -162,6 +162,9 @@ const replayFailure = (res: Pick<SubmitResult, "outcome" | "taintedLost">): stri
   return "message" in outcome ? outcome.message : outcome.kind.replaceAll("_", " ");
 };
 
+// Only an explicit Stop can turn a terminated worker into an interrupted phrase.
+const stoppedByUser = new Error("VM stopped by user");
+
 /** Stateful browser REPL controller managing VM (#1028), JS (#1029), and storage (#1031). */
 export class ReplSessionHost {
   private readonly vmClient: WorkerClient<VmWorkerOperation, VmWorkerEvent>;
@@ -180,6 +183,7 @@ export class ReplSessionHost {
   private interruptView: Int32Array | undefined;
   private currentBackend: ReplBackend = "vm";
   private vmInitialized = false;
+  private vmRestart: Promise<SwitchBackendReport> | undefined;
   private jsInitialized = false;
   /** The number of the evaluation that runs, or 0. */
   private activeEval = 0;
@@ -537,6 +541,11 @@ export class ReplSessionHost {
         }
       }
       return jsOutcome;
+    } catch (error) {
+      if (error !== stoppedByUser) throw error;
+      // The next phrase may use any of the declarations being replayed.
+      await this.vmRestart;
+      return { kind: "interrupted", stdout: "", stderr: "" };
     } finally {
       this.activeEval = 0;
     }
@@ -1147,6 +1156,7 @@ export class ReplSessionHost {
    */
   async interrupt(): Promise<{ readonly restarted: boolean; readonly lostLetBang: ReadonlyArray<string> }> {
     if (this.currentBackend === "vm") {
+      if (this.vmRestart) return { restarted: true, lostLetBang: (await this.vmRestart).lostLetBang };
       if (this.interruptView !== undefined) {
         Atomics.store(this.interruptView, 0, 1);
       }
@@ -1160,13 +1170,8 @@ export class ReplSessionHost {
         if (this.interruptView !== undefined) Atomics.store(this.interruptView, 0, 0);
         return { restarted: false, lostLetBang: [] };
       }
-      this.vmClient.terminate();
-      this.vmInitialized = false;
-      this.vmAppliedIds.clear();
-      this.pausedAt = null;
-      if (this.interruptView !== undefined) Atomics.store(this.interruptView, 0, 0);
-      await this.ensureVm();
-      const report = await this.syncEntriesToTarget("vm");
+      this.vmRestart ??= this.restartStoppedVm().finally(() => { this.vmRestart = undefined; });
+      const report = await this.vmRestart;
       return { restarted: true, lostLetBang: report.lostLetBang };
     }
 
@@ -1177,6 +1182,16 @@ export class ReplSessionHost {
     await this.ensureJs();
     const report = await this.syncEntriesToTarget("js");
     return { restarted: true, lostLetBang: report.lostLetBang };
+  }
+
+  private async restartStoppedVm(): Promise<SwitchBackendReport> {
+    this.vmClient.terminateWithError(stoppedByUser);
+    this.vmInitialized = false;
+    this.vmAppliedIds.clear();
+    this.pausedAt = null;
+    if (this.interruptView !== undefined) Atomics.store(this.interruptView, 0, 0);
+    await this.ensureVm();
+    return this.syncEntriesToTarget("vm");
   }
 
   /** Whether the evaluation that runs now ends in time; the next one can start before this looks again. */
