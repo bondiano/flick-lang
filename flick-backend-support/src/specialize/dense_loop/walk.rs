@@ -36,6 +36,9 @@ pub(super) fn prove_while(
     if let Some(scan_proof) = try_prove_byte_scan(&header, body, loop_id, ctx, body_nodes)? {
         return Ok(scan_proof);
     }
+    if header.stop_cond.is_some() {
+        return Err(DenseLoopSkipReason::UnsupportedEarlyExit);
+    }
 
     let mut state = WalkState::new(&header, ctx);
     state.walk_body_root(body)?;

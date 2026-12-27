@@ -24,7 +24,7 @@ guest = []
 [dependencies]
 ciborium = "0.2.2"
 flick-backend = { path = "../../flick-backend" }
-flick-backend-support = { path = "../../flick-backend-support", features = ["perceus", "specialize", "suspension"] }
+flick-backend-support = { path = "../../flick-backend-support", features = ["opt", "perceus", "specialize", "suspension"] }
 flick-ir = { path = "../../flick-ir", features = ["cbor"] }
 serde_json.workspace = true
 

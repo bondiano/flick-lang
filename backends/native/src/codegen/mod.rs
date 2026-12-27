@@ -36,6 +36,7 @@ pub mod numeric;
 mod numeric_pow;
 pub mod ownership;
 pub mod pattern;
+mod pipeline_fuse;
 pub mod runtime_calls;
 mod runtime_calls_ext;
 mod storage;
@@ -66,6 +67,12 @@ mod tests_defunc_fixtures;
 #[cfg(test)]
 mod tests_fixtures;
 #[cfg(test)]
+mod tests_fusion;
+#[cfg(test)]
+mod tests_fusion_bench;
+#[cfg(test)]
+mod tests_fusion_fixtures;
+#[cfg(test)]
 mod tests_managed;
 #[cfg(test)]
 mod tests_no_alloc;
@@ -95,6 +102,7 @@ mod tests_wasm_abi;
 use std::collections::{BTreeMap, BTreeSet};
 use std::{error, fmt, mem, result};
 
+use flick_backend_support::opt::fuse_list::FusionReport;
 use flick_backend_support::specialize::defunc::{
     DefuncConfig, DefuncReport, DispatchStrategy, defunctionalize,
 };
@@ -184,6 +192,7 @@ pub struct EmittedModule {
     pub source_map: Vec<SourceMapEntry>,
     pub runtime_usage: RuntimeUsage,
     pub defunc_report: DefuncReport,
+    pub fusion_report: FusionReport,
 }
 
 /// Validates that `program` + `roots` can be lowered for `profile` without emitting files.
@@ -214,7 +223,11 @@ impl DenseSimdMode {
 
 /// Codegen toggles controlling debug metadata, `#2535` bounded `Int` loop proofs,
 /// `#2562` dense collection SIMD loops, `#2560` bounded closure-family
-/// defunctionalization, and `#2556` CGU partitioning.
+/// defunctionalization, `#2561` pipeline fusion, and `#2556` CGU partitioning.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "explicit independent boolean codegen feature toggles for native LLVM emission"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EmitOptions {
     pub emit_debug: bool,
@@ -222,6 +235,7 @@ pub struct EmitOptions {
     pub dense_simd: DenseSimdMode,
     pub defunc_closures: bool,
     pub defunc_strategy: DispatchStrategy,
+    pub fuse_pipelines: bool,
     pub cgu_mode: CguMode,
 }
 
@@ -234,6 +248,7 @@ impl EmitOptions {
             dense_simd: DenseSimdMode::Enabled,
             defunc_closures: true,
             defunc_strategy: DispatchStrategy::Auto,
+            fuse_pipelines: false,
             cgu_mode: CguMode::WholeProgram,
         }
     }
@@ -253,6 +268,12 @@ impl EmitOptions {
     #[must_use]
     pub const fn with_defunc_strategy(mut self, strategy: DispatchStrategy) -> Self {
         self.defunc_strategy = strategy;
+        self
+    }
+
+    #[must_use]
+    pub const fn with_fuse_pipelines(mut self, fuse_pipelines: bool) -> Self {
+        self.fuse_pipelines = fuse_pipelines;
         self
     }
 
@@ -362,7 +383,9 @@ pub fn emit_with_templates(
     sources: &SourceIndex,
     options: EmitOptions,
 ) -> Result<EmittedModule> {
-    let program_cow = storage_layout::for_layout(program);
+    let (fused_cow, fusion_report) =
+        pipeline_fuse::maybe_fuse_program(program, options.fuse_pipelines);
+    let program_cow = storage_layout::for_layout(fused_cow.as_ref());
     let program = program_cow.as_ref();
     let mut specialized = specialize_for_target(program, roots, profile, templates)?;
     let defunc_report = if options.defunc_closures {
@@ -445,6 +468,7 @@ pub fn emit_with_templates(
         source_map,
         runtime_usage,
         defunc_report,
+        fusion_report,
     })
 }
 
