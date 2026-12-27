@@ -11,7 +11,7 @@ use flick_core::ir::memory::{
 };
 use flick_core::ir::{BinOp, Lit};
 use flick_core::numeric::{Arith, Num};
-use flick_vm::engine::native::{self, RegionBailoutHook, RegionBailoutKind};
+use flick_vm::engine::native::{self, ExecutionCounters, RegionBailoutHook, RegionBailoutKind};
 use flick_vm::reference::{Heap, HostMode, ProgramOutcome, Value};
 use flick_vm::session::render_value;
 
@@ -324,9 +324,68 @@ let ended _n =
     at.x
   })
 "#;
-    let entry = Name::new("Regions.Endless", "ended");
-    let program = lower_source_with_std(src, slice::from_ref(&entry));
-    let prepared = native::prepare(&program, &entry).expect("prepare");
+    let (value, _, _) = run_with_live_clock(src, &Name::new("Regions.Endless", "ended"));
+    assert_eq!(value, "None");
+}
+
+/// Tasks that wait for their turn do not send the running one to the interpreter.
+#[test]
+fn a_task_is_native_beside_others() {
+    let src = r"
+module Regions.Beside exposing (sums)
+import List
+work : Int -> Int -> Int
+let rec work n acc = if n <= 0 then acc else work (n - 1) ((acc * 3 + n) % 1009)
+sums : Int ->{IO} Int
+let sums n =
+  List.sum (parallel_all 4 (List.map (fun k -> task { work 20000 (k + n) }) (List.range 1 20)))
+";
+    let (value, _, counters) = run_with_live_clock(src, &Name::new("Regions.Beside", "sums"));
+    let work = |start| {
+        (1..=20_000)
+            .rev()
+            .fold(start, |acc, n| (acc * 3 + n) % 1009)
+    };
+    let expected: i64 = (1..20).map(|k| work(k + 1)).sum();
+    assert_eq!(value, expected.to_string());
+    if native::is_native_regions_enabled() {
+        assert!(counters.region_calls >= 19, "{counters:?}");
+        assert!(counters.instructions_dispatched < 500_000, "{counters:?}");
+    }
+}
+
+/// An interruption waits until a child had a chance to register its cleanup,
+/// however much its native code does before.
+#[test]
+fn a_child_registers_its_cleanup_after_native_code() {
+    let src = r#"
+module Regions.Cleanup exposing (cleaned)
+import Fiber
+import Host
+import List
+prepared : Int -> Int
+let prepared n = List.length (List.reverse (List.range n 30000)) + n % 7
+child : Int ->{IO, Async} Unit
+let child n = scope {
+  let got = prepared n
+  defer { Host.raw_stdout_line "cleaned" }
+  Host.raw_stdout_line (show got)
+}
+cleaned : Int ->{IO, Async} Int
+let cleaned n =
+  scope s {
+    let fiber = Fiber.spawn s (fun _ -> ()) (task { child n })
+    Fiber.interrupt fiber
+  }
+  n
+"#;
+    let (_, stdout, _) = run_with_live_clock(src, &Name::new("Regions.Cleanup", "cleaned"));
+    assert_eq!(stdout, "30000\ncleaned\n");
+}
+
+fn run_with_live_clock(src: &str, entry: &Name) -> (String, String, ExecutionCounters) {
+    let program = lower_source_with_std(src, slice::from_ref(entry));
+    let prepared = native::prepare(&program, entry).expect("prepare");
     let mut heap = Heap::new();
     let run = native::execute_prepared_with_region_hook(
         &mut heap,
@@ -339,7 +398,8 @@ let ended _n =
     let ProgramOutcome::Returned(value) = run.report.outcome else {
         panic!("{:?}", run.report.outcome);
     };
-    assert_eq!(render_value(&heap, &value).expect("render"), "None");
+    let rendered = render_value(&heap, &value).expect("render");
     heap.drop_value(value).expect("drop");
     heap.finish().expect("no leaks");
+    (rendered, run.report.stdout, run.counters)
 }
