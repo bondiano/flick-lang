@@ -4,6 +4,7 @@
 mod boxed_abi;
 mod calls;
 mod data;
+mod methods;
 mod pat;
 
 use std::collections::BTreeMap;

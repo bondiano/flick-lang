@@ -138,6 +138,11 @@ break programs.
 - The VM frees what a layer gives when the program also answers the same
   operation in a `try`. Before, each `Layer.run` left an object in memory, so
   a long-running program grew.
+- The Wasm target builds programs that compare values by a derived `Eq` of
+  their own types, or a record or tuple whose field type has its own `Eq`.
+  They were [`FLICK-P012`](docs/src/content/docs/reference/errors/flick-p012.md).
+  A derived `Default` builds too, and a derived `Show` without records and
+  tuples in the fields.
 
 - **Breaking:** `Buffer.slice`, `Buffer.Local.fill` and `Buffer.Local.copy`
   say why they refuse a range: they return a `Result` with a
