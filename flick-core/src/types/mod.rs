@@ -162,14 +162,14 @@ pub use bindings::{LetParts, let_parts, signature_name};
 use builtins::builtin_env;
 #[cfg(test)]
 pub(crate) use builtins::check_sources;
-pub use builtins::{
-    CORE_PACKAGE, STD_PRELUDE, builtin_sources, builtins, builtins_of, check_each,
-    check_one_for_lowering, implicit_go_bindings, implicit_package_abi, implicit_package_of,
-    implicit_target_dependencies, install_builtins, install_builtins_of_both,
-    official_modules_named, sees_module, std_prelude, try_builtins,
-};
 #[cfg(not(target_arch = "wasm32"))]
 pub use builtins::{Checked, check_after};
+pub use builtins::{
+    STD_PRELUDE, builtin_sources, builtins, builtins_of, check_each, check_one_for_lowering,
+    implicit_go_bindings, implicit_package_abi, implicit_package_of, implicit_target_dependencies,
+    install_builtins, install_builtins_of_both, official_modules_named, sees_module, std_prelude,
+    try_builtins,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use builtins::{check_builtins_interface_only, problem_of};
 pub use class_members::class_defaults;
@@ -218,7 +218,8 @@ pub(crate) use local_storage::{field_payload, stored_record};
 pub(crate) use options::ModuleFileLookup;
 pub use options::{Limits, Options, PluginAttribute};
 pub use own::{
-    apart, official_module, official_qualifier, own_id, owner_of, packaged, reference, written,
+    apart, official_module, official_qualifier, own_id, own_path, owner_of, packaged, reference,
+    written,
 };
 pub use ownership::Lends;
 pub use patterns::is_pattern;

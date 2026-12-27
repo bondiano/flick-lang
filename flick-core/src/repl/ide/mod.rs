@@ -15,7 +15,7 @@ use super::render::{Layout, Name, Space, starts_declaration};
 use crate::ide::{Help, Ide, TOKEN_TYPES};
 use crate::iface::Decl;
 use crate::project::Analysis;
-use crate::resolve::{declarations, module_syntax};
+use crate::resolve::{Import, declarations, module_syntax};
 use crate::source::{FileId, SourceMap, Span};
 use crate::syntax::parse_repl_phrase;
 
@@ -311,12 +311,12 @@ impl Session {
         };
 
         let mut own: BTreeSet<Name> = BTreeSet::new();
-        let mut again: Vec<String> = Vec::new();
+        let mut again: Vec<Import> = Vec::new();
         if is_decl {
             let temp_file = FileId::new(0);
             let parsed = parse_repl_phrase(&normalized, temp_file);
             let syntax = self.with_ids(module_syntax(&parsed.tree, &normalized, temp_file));
-            again.extend(syntax.imports.into_iter().map(|i| i.module));
+            again = syntax.imports;
             for d in declarations(&parsed.tree, &normalized, temp_file) {
                 own.insert((Space::of(d.namespace), d.name));
             }

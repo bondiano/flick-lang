@@ -1,6 +1,7 @@
 //! Open-import synthesis for loaded project/`:load`ed modules and IR dependency
 //! extraction for [`Session`].
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::iter::once;
@@ -13,6 +14,8 @@ use super::render::{Name, Space};
 use crate::iface::{Export, Interface, Namespace};
 use crate::ir;
 use crate::project::{Compilation, Compiled};
+use crate::resolve::Import;
+use crate::types::written;
 
 struct OpenExport<'a> {
     export: &'a Export,
@@ -37,7 +40,7 @@ impl Session {
     /// Builds the full `import` header for a REPL phrase, query, view, or pending
     /// IDE analysis, combining earlier phrases, explicit user imports, loaded
     /// project/`:load`ed modules, and `:module <M>` focused private bindings.
-    pub(super) fn scope_imports(&self, own: &BTreeSet<Name>, again: &[String]) -> String {
+    pub(super) fn scope_imports(&self, own: &BTreeSet<Name>, again: &[Import]) -> String {
         let earlier: Vec<String> = self.phrases.iter().map(|p| p.module.clone()).collect();
         let mut out = (self.scope).imports(&earlier, own, again, &|id| {
             self.import_path(id).into_owned()
@@ -46,13 +49,7 @@ impl Session {
             return out;
         }
         let open_by_module = self.compute_project_open_exports(own, again);
-        for (module, state) in &self.loaded_modules {
-            if !is_auto_importable(state) {
-                continue;
-            }
-            if again.iter().any(|m| m == module) || self.scope.modules.contains_key(module) {
-                continue;
-            }
+        for (module, _) in self.auto_imported(again) {
             let _ = write!(out, "import {}", self.import_path(module));
             if let Some(items) = open_by_module.get(module.as_str())
                 && !items.is_empty()
@@ -63,6 +60,27 @@ impl Session {
             out.push('\n');
         }
         out
+    }
+
+    /// The loaded modules a phrase imports by itself. Of two with one path it
+    /// is the one the path alone names, unless an import took the name.
+    fn auto_imported<'s>(
+        &'s self,
+        again: &[Import],
+    ) -> impl Iterator<Item = (&'s String, &'s LoadedModuleState)> {
+        (self.loaded_modules.iter()).filter(move |&(module, state)| {
+            let path = written(module);
+            let named = self.module_id(&path).unwrap_or_else(|| path.to_string());
+            let other = self.loaded_modules.get(&named).filter(|_| named != *module);
+            let mut explicit = (self.scope.modules.iter())
+                .chain(again.iter().map(|import| (&import.module, &import.alias)));
+            is_auto_importable(state)
+                && !other.is_some_and(is_auto_importable)
+                && !explicit.any(|(id, alias)| {
+                    let qualifier = alias.as_deref().map_or_else(|| written(id), Cow::Borrowed);
+                    id == module || qualifier == path
+                })
+        })
     }
 
     /// Project exports brought into the current session by implicit imports.
@@ -81,19 +99,13 @@ impl Session {
     fn compute_project_open_exports(
         &self,
         own: &BTreeSet<Name>,
-        again: &[String],
+        again: &[Import],
     ) -> BTreeMap<&str, Vec<OpenExport<'_>>> {
         let mut providers: BTreeMap<(Space, &str), BTreeSet<&str>> = BTreeMap::new();
         let active = self.active_module.as_deref();
         let mut active_names: BTreeSet<(Space, &str)> = BTreeSet::new();
 
-        for (module, state) in &self.loaded_modules {
-            if !is_auto_importable(state)
-                || again.iter().any(|m| m == module)
-                || self.scope.modules.contains_key(module)
-            {
-                continue;
-            }
+        for (module, state) in self.auto_imported(again) {
             let iface = if active == Some(module.as_str()) {
                 &state.private_view
             } else {
@@ -133,13 +145,7 @@ impl Session {
         };
 
         let mut per_module = BTreeMap::new();
-        for (module, state) in &self.loaded_modules {
-            if !is_auto_importable(state)
-                || again.iter().any(|m| m == module)
-                || self.scope.modules.contains_key(module)
-            {
-                continue;
-            }
+        for (module, state) in self.auto_imported(again) {
             let is_focused = active == Some(module.as_str());
             let iface = if is_focused {
                 &state.private_view

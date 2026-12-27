@@ -27,6 +27,14 @@ pub fn own_id(path: &str) -> String {
     format!("{path}{OWN}")
 }
 
+/// The official path in the id of a module of another package, and the id
+/// with the path itself: `App` and `App.Sub` of `App__own.Sub`.
+pub fn own_path(id: &str) -> Option<(&str, String)> {
+    let (path, rest) = id.split_once(OWN)?;
+    let whole = rest.is_empty() || rest.starts_with(['.', '$']);
+    (whole && owner_of(path).is_some()).then(|| (path, format!("{path}{rest}")))
+}
+
 /// The qualifier of the official module `path` beside one of the package.
 pub fn official_qualifier(path: &str) -> String {
     format!("{path}{OFFICIAL}")
@@ -116,7 +124,7 @@ fn is_word(c: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{apart, official_qualifier, own_id, owner_of, packaged, written};
+    use super::{apart, official_qualifier, own_id, own_path, owner_of, packaged, written};
 
     #[test]
     fn messages_show_ids_as_sources_write_them() {
@@ -134,6 +142,11 @@ mod tests {
         assert_eq!(shown, ["List Scope.T", "List std.Scope.T"]);
         assert_eq!((owner_of("Scope"), owner_of("Mine")), (Some("std"), None));
         assert_eq!(packaged("std.Scope"), Some(("std", "Scope")));
+        assert_eq!(
+            own_path("Scope__own.Sub"),
+            Some(("Scope", "Scope.Sub".into()))
+        );
+        assert_eq!((own_path("Scope"), own_path("Mine__own")), (None, None));
         assert_eq!(packaged("Local.Array"), None);
     }
 }

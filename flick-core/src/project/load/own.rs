@@ -143,7 +143,7 @@ impl Loader<'_> {
         self.by_name.contains_key(id)
             || self.own_dirs(root).iter().any(|dir| {
                 self.host.read(&dir.join(module_path(path))).is_ok()
-                    || (self.loaded_paths(dir, id).iter()).any(|p| self.host.read(p).is_ok())
+                    || (self.loaded_paths(dir, path).iter()).any(|p| self.host.read(p).is_ok())
             })
     }
 

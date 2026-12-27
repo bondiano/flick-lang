@@ -6,14 +6,6 @@
 /// a project's `App` beside std's.
 pub const OWN: &str = "__own";
 
-/// The path in its package of the module `name`, an internal name whose path
-/// `official` has too: `App` of `App__own`, `App.Sub` of `App__own.Sub`.
-pub fn own_path(name: &str, official: impl Fn(&str) -> bool) -> Option<String> {
-    let (path, rest) = name.split_once(OWN)?;
-    let whole = rest.is_empty() || rest.starts_with(['.', '$']);
-    (whole && official(path)).then(|| format!("{path}{rest}"))
-}
-
 /// What the internal name of a test companion adds to its module's: a
 /// companion `src/App/Users.test.fl` declares `module App.Users`, and is
 /// checked and built as `App.Users$test`, a name no source can write, so no

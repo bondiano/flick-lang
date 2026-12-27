@@ -98,8 +98,7 @@ impl Loader<'_> {
             .collect()
     }
 
-    /// The files the module of the id `name` may be under `dir` other than
-    /// its `.fl`; a build names them by ids.
+    /// The file a module `name` may be under `dir` other than its `.fl`.
     #[cfg_attr(not(feature = "native-project"), allow(clippy::unused_self))]
     pub(super) fn loaded_paths(&self, dir: &Path, name: &str) -> Vec<PathBuf> {
         #[cfg(not(feature = "native-project"))]
@@ -109,7 +108,7 @@ impl Loader<'_> {
         }
         #[cfg(feature = "native-project")]
         {
-            let path = dir.join(format!("{}.fl", name.replace('.', "/")));
+            let path = dir.join(super::module_path(name));
             (self.loaders().into_iter())
                 .map(|(ext, _)| path.with_extension(ext))
                 .collect()

@@ -383,10 +383,9 @@ impl Session {
         target_override: Option<&TargetOverride>,
         mut external_cache: Option<&mut ModuleCache>,
     ) -> Result<(Layout, Vec<Diagnostic>, Compilation), Vec<Diagnostic>> {
-        let again: Vec<String> = imports.iter().map(|i| i.module.clone()).collect();
         let head = format!(
             "module {module} exposing (..)\n{}",
-            self.scope_imports(own, &again)
+            self.scope_imports(own, imports)
         );
         let previous_it = self
             .scope

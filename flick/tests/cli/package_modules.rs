@@ -206,7 +206,7 @@ fn the_repl_and_inspect_name_modules_by_path() {
         .stderr(Stdio::piped())
         .spawn()
         .expect("the REPL starts");
-    let lines = "import std.Duration as Time\n:browse Duration\nDuration.Mine \"a\"\nTime.to_millis Time.zero\n:browse Time\n";
+    let lines = "import std.Duration as Time\n:browse Duration\nDuration.Mine \"a\"\nTime.to_millis Time.zero\n:browse Time\nMonoids.name\nimport std.Duration\nDuration.to_millis Duration.infinity\n";
     let mut input = repl.stdin.take().expect("its input");
     input.write_all(lines.as_bytes()).expect("the phrases");
     drop(input);
@@ -217,6 +217,8 @@ fn the_repl_and_inspect_name_modules_by_path() {
         "Mine : String -> Duration",
         "Some 0",
         "to_millis :",
+        "own Monoids",
+        "None : Option Float",
     ] {
         assert!(shown.contains(part), "no {part:?} in {shown}");
     }
