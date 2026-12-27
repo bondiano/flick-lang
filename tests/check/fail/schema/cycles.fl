@@ -1,0 +1,64 @@
+module App.Cycles exposing (..)
+
+type alias Row = { size : Row }
+  deriving Schema
+//~ FLICK-R007 @3:12-3:15 type alias `Row` is cyclic: Row -> Row
+//~ std/D001 @4:12-4:18 `Row`: a cyclic alias is no type
+
+type alias Tail a = { rest : List (Tail a) }
+  deriving Schema
+//~ FLICK-R007 @8:12-8:16 type alias `Tail` is cyclic: Tail -> Tail
+//~ std/D001 @9:12-9:18 `Tail`: a cyclic alias is no type
+
+type alias Left = { right : Right }
+  deriving Schema
+//~ FLICK-R007 @13:12-13:16 type alias `Left` is cyclic: Left -> Right -> Left
+//~ std/D001 @14:12-14:18 `Left`: a cyclic alias is no type
+
+type alias Right = { left : Left }
+  deriving Schema
+//~ std/D001 @19:12-19:18 `Right`: a cyclic alias is no type
+
+type alias Loop = Loop
+//~ FLICK-R007 @22:12-22:16 type alias `Loop` is cyclic: Loop -> Loop
+
+type Tree = Leaf | Node Loop
+  deriving Schema
+//~ std/D001 @26:12-26:18 `Tree.Node[0]`: a field of type `Loop` has no Schema witness: it is a cyclic alias
+
+// `Many` is written in place in the schema of `One`
+type One = One Many
+  deriving Schema
+//~ std/D001 @31:12-31:18 `Many.Many[0]`: a field of type `Loop` has no Schema witness: it is a cyclic alias
+
+type Many = Many Loop | Back One
+  deriving Schema
+//~ std/D001 @35:12-35:18 `Many.Many[0]`: a field of type `Loop` has no Schema witness: it is a cyclic alias
+
+type Page = Home | At Loop
+  deriving Schema, Url
+//~ std/D001 @39:12-39:18 `Page.At[0]`: a field of type `Loop` has no Schema witness: it is a cyclic alias
+//~ std/D009 @39:20-39:23 `Page.At[0]`: a segment is a `String`, a `Float`, a `Bool`, a refined type over them, a type whose constructors have no fields or one that derives `Url`; only the last may be an `Option`
+
+type alias Draft = { at : Loop }
+  deriving Schema, Form
+//~ std/D001 @44:12-44:18 `Draft.at`: a field of type `Loop` has no Schema witness: it is a cyclic alias
+//~ std/D010 @44:20-44:24 `Draft.at`: a form field is a `String`, a `Float`, a `Bool`, a refined type over them or an `Option` of one
+
+type alias Bare = { bare : Bare }
+  deriving Url, Form
+//~ FLICK-R007 @48:12-48:16 type alias `Bare` is cyclic: Bare -> Bare
+//~ std/D009 @49:12-49:15 `Bare`: a cyclic alias is no type
+//~ std/D010 @49:17-49:21 `Bare`: a cyclic alias is no type
+
+// a refined type over itself has no base to read a segment or a field from
+refined type Knot = Knot where fun _ -> true
+  deriving Schema
+
+type Tied = Untied | Tied Knot
+  deriving Schema, Url
+//~ std/D009 @59:20-59:23 `Tied.Tied[0]`: a segment is a `String`, a `Float`, a `Bool`, a refined type over them, a type whose constructors have no fields or one that derives `Url`; only the last may be an `Option`
+
+type alias Tie = { knot : Knot }
+  deriving Schema, Form
+//~ std/D010 @63:20-63:24 `Tie.knot`: a form field is a `String`, a `Float`, a `Bool`, a refined type over them or an `Option` of one

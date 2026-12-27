@@ -69,14 +69,14 @@ pub fn derive(
     let refuse = |code: &str, (path, why): Fail| {
         vec![Diagnostic::error(format!("`{path}`: {why}"), whole).with_code(code)]
     };
+    let code = match class {
+        "Prelude.Url" => "D009",
+        "Prelude.Form" => "D010",
+        "HttpApi.Derive.HttpApi" => "D011",
+        _ => "D001",
+    };
     // what a value of a GADT is depends on its type, which no derive here reads
     if let Some(case) = target.cases.iter().find(|c| c.refined || c.constrained) {
-        let code = match class {
-            "Prelude.Url" => "D009",
-            "Prelude.Form" => "D010",
-            "HttpApi.Derive.HttpApi" => "D011",
-            _ => "D001",
-        };
         let why = if case.constrained {
             "holds dictionaries"
         } else {
@@ -100,6 +100,10 @@ pub fn derive(
     }
     let module = Module::new(module);
     let local = module::read(target).map_err(|why| refuse("D001", (target.name.clone(), why)))?;
+    if let Some(Form::Cyclic) = module.local(&local.name).map(|l| &l.form) {
+        let why = "a cyclic alias is no type".to_owned();
+        return Err(refuse(code, (target.name.clone(), why)));
+    }
     let made = match class {
         "Prelude.Schema" => {
             let mut schemas = Gen::new(&module, &local);

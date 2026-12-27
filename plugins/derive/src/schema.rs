@@ -177,6 +177,9 @@ impl<'m> Gen<'m> {
             let args = self.witness_args(b, args, None, path)?;
             return Ok(apply(b, &witness, args));
         };
+        if let Form::Cyclic = local.form {
+            return Err(no("it is a cyclic alias"));
+        }
         if let Form::Alias {
             body,
             opaque: false,
@@ -371,7 +374,7 @@ impl<'m> Gen<'m> {
                     vec![text, known, s, parse],
                 ))
             }
-            Form::Abstract => Err(fail(
+            Form::Cyclic | Form::Abstract => Err(fail(
                 "an abstract type has no definition to derive a schema from",
             )),
         }

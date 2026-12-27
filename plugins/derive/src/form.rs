@@ -102,7 +102,7 @@ pub fn declarations(b: &mut Builder, module: &Module, local: &Local) -> Result<N
 
 /// Whether a form field of `ty` is one value of text.
 fn scalar(module: &Module, ty: &Ty) -> bool {
-    let Ty::Con { name, args } = ty else {
+    let Some(Ty::Con { name, args }) = module.unrefined(ty) else {
         return false;
     };
     if !args.is_empty() {
@@ -113,10 +113,6 @@ fn scalar(module: &Module, ty: &Ty) -> bool {
         return true;
     }
     match module.local(name) {
-        Some(Local {
-            form: Form::Refined { base, .. },
-            ..
-        }) => scalar(module, base),
         Some(Local {
             form: Form::Abstract,
             ..
