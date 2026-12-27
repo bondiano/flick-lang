@@ -1457,7 +1457,8 @@ let stop_running model =
           tr m.locale "Stopped and replayed declarations" "Остановлено; объявления восстановлены"
       else
         tr m.locale "Stopped" "Остановлено"
-    update model ({ ..._; running = false; status_note = note })
+    // the phrase turns `running` off itself, and the next one can run already
+    update model ({ ..._; status_note = note })
     ignore (focus_editor ())
 
 reset_session : Atom.Writable Model ->{IO, Atom.Write, Async} Unit

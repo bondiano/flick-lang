@@ -270,6 +270,29 @@ test("playground prepare_emit -> component.wasm -> finish_emit_with_bytes round-
     assert.equal(typeof emitted.js, "string");
   }
 
+  // `@inline never` keeps one copy of a body held in a record; a list operation is a loop.
+  const hinted = [
+    "module Main exposing (doubled, held, main)",
+    "import Host",
+    "import List",
+    "import Platform",
+    "@inline never",
+    "hidden : Int -> Int",
+    "let hidden n = n * 7919 + 1",
+    "ops : Int -> { run : Int -> Int; by : Int }",
+    "let ops by = { run = hidden; by = by }",
+    "held : Int -> Int",
+    "let held = (ops 2).run",
+    "doubled : List Int -> List Int",
+    "let doubled xs = List.map (fun x -> x * 2 + 1) xs",
+    "main : Unit ->{Host.Console} Unit",
+    "let main () = Platform.stdout_line (show (held 1))",
+  ].join("\n") + "\n";
+  const kept = await runRoundTrip(hinted, "release");
+  const code = (kept.files as Record<string, string>)["Main.js"]!;
+  assert.equal(code.match(/7919/g)?.length, 1, code);
+  assert.match(code, /for \(let/);
+
   // Guest diagnostic mapping: invalid inline JS syntax is rejected by `component.wasm`
   // with `FLICK-F011` and mapped back to UTF-16 offsets after a surrogate-pair emoji.
   const badInline = [

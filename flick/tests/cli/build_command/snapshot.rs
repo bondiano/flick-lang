@@ -30,15 +30,13 @@ fn a_paused_build_cannot_publish_after_its_inputs_change() {
     };
     run();
     let original = fs::read(&output).expect("published A");
-    let lock_name = format!(
-        "{:x}.lock",
-        Sha256::digest(
-            fs::canonicalize(&dist)
-                .expect("dist")
-                .as_os_str()
-                .as_encoded_bytes()
-        )
+    let digest = Sha256::digest(
+        fs::canonicalize(&dist)
+            .expect("dist")
+            .as_os_str()
+            .as_encoded_bytes(),
     );
+    let lock_name = format!("{:02x}.lock", digest[0]);
     let lock = File::options()
         .write(true)
         .open(cache.join("flick/publish").join(lock_name))

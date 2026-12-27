@@ -6,7 +6,7 @@ use flick_ir::{Arm, BinOp, Expr, Num, Pat, Stmt};
 
 use super::list::ListStep;
 use super::structural::Shown;
-use crate::opt::eval::value::{DictValue, Env, Value};
+use crate::opt::eval::value::{Copying, DictValue, Env, Value};
 
 /// How a [`FrameKind::Block`] binds or discards the finished statement value.
 pub(super) enum BlockKind<'a> {
@@ -39,10 +39,10 @@ pub(super) struct Frame<'a> {
 
 /// Continuation frame payloads for the CEK machine.
 pub(super) enum FrameKind<'a> {
-    /// Function/call return boundary for `ExprKind::Unwrap` (`o?`) and `export_safe`.
-    CallBoundary { prev_export_safe: bool },
+    /// Function/call return boundary for `ExprKind::Unwrap` (`o?`) and `copying`.
+    CallBoundary { prev_copying: Copying },
     /// Unwinds an active top-level value evaluation on return (cycle guard).
-    LeaveGlobal { prev_export_safe: bool },
+    LeaveGlobal { prev_copying: Copying },
     /// Waiting for first operand of `App`; next evaluates `second` in `frame.env`.
     AppSecond { second: &'a Expr, arg_first: bool },
     /// Waiting for second operand of `App` with first operand already evaluated.

@@ -1,0 +1,10 @@
+module Main exposing (main)
+
+import Host
+import Platform
+import Price
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let items = [{ name = "tea"; price = 250; count = 2 }, { name = "bun"; price = 120; count = 1 }]
+  Platform.stdout_line "To pay: \{show (Price.discounted 10 (Price.of_items items))}"

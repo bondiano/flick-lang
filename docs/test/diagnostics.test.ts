@@ -57,3 +57,19 @@ test("advice stays readable and only complete, source-changing fixes become acti
     { message: "append", edits: [{ start: 5, end: 5, insert: "!" }] },
   ]);
 });
+
+test("a problem in another module of a project names its file", () => {
+  const [other, builtin] = diagnostics("module Main exposing ()", [
+    { code: "FLICK-T003", severity: "error", message: "mismatch", path: "packages/project/src/Price.fl" },
+    { code: "FLICK-T003", severity: "error", message: "mismatch", path: "packages/std/src/List.fl" },
+  ]);
+  assert.deepEqual([other?.at, other?.start], ["src/Price.fl", -1]);
+  assert.equal(builtin?.at, "");
+});
+
+test("a diagnostic of no file, as a backend that did not load gives it, has no place", () => {
+  const [backend] = diagnostics("module Main exposing (main)\n", [
+    { code: "FLICK-P013", severity: "error", message: "SHA-256 mismatch", path: null },
+  ]);
+  assert.deepEqual([backend?.code, backend?.at, backend?.start], ["FLICK-P013", "", -1]);
+});

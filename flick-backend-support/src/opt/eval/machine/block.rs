@@ -6,7 +6,7 @@ use flick_ir::{Arm, Expr, ExprKind, Stmt};
 
 use super::{BlockKind, Control, FrameKind, Machine};
 use crate::opt::eval::pattern::{PatMatch, match_pat};
-use crate::opt::eval::value::{CLOSURE_BYTES, Callable, Env, Value, rc_str};
+use crate::opt::eval::value::{CLOSURE_BYTES, Callable, Copying, Env, Value, rc_str};
 use crate::opt::eval::{EvalBudget, StopReason};
 
 /// Binds a polymorphic non-recursive local function (`!dicts.is_empty()`) into
@@ -17,7 +17,7 @@ pub(crate) fn bind_poly_fun<'a>(
     value: &'a Expr,
     env: &Env<'a>,
     poly_types: bool,
-    export_safe: bool,
+    copying: Copying,
     budget: &mut EvalBudget,
 ) -> Result<Env<'a>, StopReason> {
     budget.charge_steps(1)?;
@@ -34,7 +34,7 @@ pub(crate) fn bind_poly_fun<'a>(
         params: &[],
         body: value,
         rec_group: &[],
-        export_safe,
+        copying,
     }));
     Ok(env.with(rc_str(name), closure))
 }
@@ -133,7 +133,7 @@ impl<'a> Machine<'a, '_> {
                         value,
                         &env,
                         !type_params.is_empty(),
-                        self.export_safe,
+                        self.copying,
                         self.budget,
                     )?;
                     stmts = tail;
