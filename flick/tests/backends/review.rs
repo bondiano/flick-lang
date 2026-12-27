@@ -338,7 +338,7 @@ fn third_party_backend_declares_its_own_help_toml_cli_options_cache_and_inspect(
     .expect("target config");
     let built_toml = flick_in(&root, &["build", "--offline"]);
     assert!(built_toml.status.success(), "{built_toml:?}");
-    let from_toml = fs::read_to_string(root.join("dist/_flick/App.js")).expect("App.js");
+    let from_toml = fs::read_to_string(root.join("dist/App.js")).expect("App.js");
     assert!(from_toml.starts_with("// from-toml\n"), "{from_toml}");
     let cache_after_toml = fs::read_dir(root.join(".flick/cache"))
         .expect("cache")
@@ -348,7 +348,7 @@ fn third_party_backend_declares_its_own_help_toml_cli_options_cache_and_inspect(
     // CLI `--banner` overrides TOML and invalidates the cache.
     let built_cli = flick_in(&root, &["build", "--offline", "--banner", "from-cli"]);
     assert!(built_cli.status.success(), "{built_cli:?}");
-    let from_cli = fs::read_to_string(root.join("dist/_flick/App.js")).expect("App.js");
+    let from_cli = fs::read_to_string(root.join("dist/App.js")).expect("App.js");
     assert!(from_cli.starts_with("// from-cli\n"), "{from_cli}");
     let cache_after_cli = fs::read_dir(root.join(".flick/cache"))
         .expect("cache")

@@ -179,11 +179,7 @@ impl Prepared {
         let rt = settings.backend == Backend::Rt;
         let mut projected = Frontend::default();
         let mut seen = BTreeSet::new();
-        let builtins: Vec<_> = types::builtin_sources()
-            .iter()
-            .map(|(name, _)| *name)
-            .collect();
-        let path = |m: &str| codegen::module_path(&builtins, settings.typescript, m);
+        let path = build::javascript_module_paths(compilation, settings.typescript);
         let package = |m: &str| {
             self.request
                 .modules

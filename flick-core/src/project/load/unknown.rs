@@ -49,6 +49,10 @@ impl Loader<'_> {
                 closest(name, known.chain(builtin)).map(str::to_owned)
             })
             .with_fix(|| {
+                if let Some((package, _)) = types::packaged(name) {
+                    let why = format!("`{package}` before the path is the name of a declared package that has the module");
+                    return (why, Vec::new());
+                }
                 let local = module_path(name);
                 (
                     format!(
@@ -267,6 +271,7 @@ impl Loader<'_> {
         if super::imports::built_in(module) {
             return None;
         }
+        let provides = |name: &str| self.provides(&Root::Package(name.to_owned()), module);
         let file = module_path(module);
         let own = match &self.modules[importer].root {
             Root::Package(owner) => Some(owner.as_str()),
@@ -275,12 +280,14 @@ impl Loader<'_> {
         #[cfg(feature = "native-project")]
         if let Some((name, _, _)) = (self.packages.libraries())
             .filter(|(name, _, _)| own == Some(*name) || self.declares(importer, name))
+            .filter(|(name, _, _)| provides(name))
             .find(|(_, dir, _)| self.host.read(&dir.join(&file)).is_ok())
         {
             return Some(name.to_owned());
         }
         (self.host.virtual_package_sources().into_iter())
             .filter(|(name, _)| own == Some(name.as_str()) || self.declares(importer, name))
+            .filter(|(name, _)| provides(name))
             .find(|(_, dir)| self.host.read(&dir.join(&file)).is_ok())
             .map(|(name, _)| name)
     }

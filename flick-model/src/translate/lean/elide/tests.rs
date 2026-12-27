@@ -120,20 +120,20 @@ fn data_with_hidden_storage_shows_what_its_value_hides() {
     let env = super::Env {
         vars: vec!["c".into()],
         types: Some(Rc::new(super::Types {
-            stored: HashSet::from([Path::new("Fixture", "Sealed")]),
+            stored: HashSet::from([Path::new("Fixtures", "Sealed")]),
             ..super::Types::default()
         })),
         ..super::Env::default()
     };
-    let sealed = || Rc::new(Type::con("Fixture", "Sealed"));
+    let sealed = || Rc::new(Type::con("Fixtures", "Sealed"));
     let hidden = Type::Captured(sealed(), Caps::var(Var::Named("c".into())));
     assert_eq!(
         super::ty(&hidden, &env),
-        Ok("(.tapp (.adt \"Fixture.Sealed\") (.caps (fun x => x = .v 0)))".into())
+        Ok("(.tapp (.adt \"Fixtures.Sealed\") (.caps (fun x => x = .v 0)))".into())
     );
     assert_eq!(
         super::ty(&sealed(), &env),
-        Ok("(.tapp (.adt \"Fixture.Sealed\") (.caps Caps.none))".into())
+        Ok("(.tapp (.adt \"Fixtures.Sealed\") (.caps Caps.none))".into())
     );
 }
 
@@ -166,7 +166,7 @@ fn obligations_of_the_rest_of_a_row_are_an_rtob_stage() {
                 .into()
         )
     );
-    r.elems.insert(Path::new("Fixture", "Log"), Rc::from([]));
+    r.elems.insert(Path::new("Fixtures", "Log"), Rc::from([]));
     assert!(super::stage(&Stage::Runtime(r, Row::none()), &env).is_err());
 }
 

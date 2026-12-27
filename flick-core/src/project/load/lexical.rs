@@ -124,7 +124,7 @@ impl Loader<'_> {
                 span: header.span,
             }]);
         }
-        unit.syntax = Arc::new(syntax);
+        unit.syntax = self.with_ids(&unit.root, Arc::new(syntax));
         self.by_name.insert(scope.key(), self.modules.len());
         self.modules.push(unit);
     }
