@@ -206,7 +206,9 @@ pub use worker_support::{
     HttpWorkerHook, WorkerSession, default_http_worker_hook, register_http_worker_hook,
 };
 
-use flick_vm_core::{Error, Executed, ExecutionReport, Heap, ProgramOutcome, Value};
+use flick_vm_core::{
+    Error, Executed, ExecutionReport, Heap, ProgramOutcome, Value, next_execution_id,
+};
 use flick_vm_stdlib::{ConsoleSink, HostMode};
 
 /// Prepares `program` for `entry` and executes it with caller-supplied
@@ -641,6 +643,7 @@ fn execute_prepared_inner(
         let mut machine = machine::Machine::new(
             &mut flat,
             image,
+            next_execution_id(),
             flat_args,
             fuel,
             host_mode,

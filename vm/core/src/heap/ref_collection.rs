@@ -93,6 +93,24 @@ impl Heap {
     }
 }
 
+impl ObjectId {
+    /// The [`RefGraph`] key of the object.
+    pub(crate) const fn key(self) -> usize {
+        self.index
+    }
+}
+
+impl Heap {
+    /// The object a [`RefGraph`] key names.
+    pub(crate) fn id_of_key(&self, key: usize) -> ObjectId {
+        ObjectId {
+            heap: self.identity,
+            index: key,
+            generation: self.objects[key].generation,
+        }
+    }
+}
+
 impl RefGraph for Heap {
     fn owners(&self, key: usize) -> usize {
         let object = self.objects[key].object.as_ref().expect("live object");

@@ -72,6 +72,9 @@ break programs.
   as when one rare branch of it prints.
   So does a function given to `List.fold_left`, `List.sort_by` and the like when
   the code that calls them is interpreted.
+- A loop of a VM program that leaves native code every few turns, as to print,
+  goes back to native code after each time. It used to stay interpreted unless
+  it had run natively for long: with 32 turns in between it is four times faster.
 - On the VM, `List.set` changes a list in place when nothing else has it. It
   used to copy the list each time.
 - [`Stream.Keyed`](docs/src/content/docs/reference/ui.md) keeps the rows a
@@ -141,6 +144,9 @@ break programs.
   as in `type Nest a = Leaf a | More (Nest (a, a))`.
 - The VM no longer stops on a list of exactly 65,534 items, or overwrites the
   object after it.
+- The VM compares values nested deeper than its stack, such as a chain of
+  50,000 links, instead of crashing. This also holds for the list functions
+  of `std` over such values and for a deep value that a program returns.
 - In the browser REPL, Stop works for a phrase sent right after another one was
   stopped. The button could stay off, and the phrase could end by itself.
 - On the VM, `timeout` stops a task that computes without a pause, also when
