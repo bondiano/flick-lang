@@ -439,6 +439,9 @@ impl Machine<'_, '_> {
                     if !did_call && let Some(t2) = self.native.as_mut() {
                         t2.counters.native_calls += 1;
                     }
+                    if let Some(inst) = self.instrumentation.as_deref_mut() {
+                        inst.on_native_bypass(code, "vm-native-loop");
+                    }
                     total_iters = total_iters.saturating_add(iterations);
                     yielded_mid_loop = false;
                     break;

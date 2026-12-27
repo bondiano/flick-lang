@@ -253,6 +253,7 @@ fn is_opaque_data(data: &Data) -> bool {
             | Data::Queue(_)
             | Data::HamtLeaf { .. }
             | Data::HamtBranch { .. }
+            | Data::TransientSession(_)
     )
 }
 

@@ -360,6 +360,7 @@ pub(super) fn unserializable_data_kind(data: &Data) -> &'static str {
         Data::FiberHandle { .. } => "live fiber handle",
         Data::Deferred { .. } => "live deferred handle",
         Data::Queue(_) => "live queue",
+        Data::TransientSession(_) => "live transient collection session",
         Data::MemoMap { .. } => "live memo map handle",
         Data::FiberGroup { .. } => "live fiber group handle",
         Data::Continuation { .. } => "live continuation",

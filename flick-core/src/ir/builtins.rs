@@ -326,6 +326,7 @@ pub fn try_builtin_bundle(stages_by_class: bool) -> Result<&'static [Interface],
 }
 
 pub type BuiltinEdges = Vec<Vec<usize>>;
+#[cfg(not(target_arch = "wasm32"))]
 pub type LoadOneBuiltin = fn(bool, usize) -> Option<LoweredBuiltin>;
 pub type LoadBuiltinEdges = fn(bool) -> Option<BuiltinEdges>;
 
@@ -341,6 +342,7 @@ pub fn builtin_edges_cached(stages_by_class: bool) -> Option<BuiltinEdges> {
 pub(crate) struct ModuleStore {
     pub(crate) load: fn(bool) -> Option<BuiltinModules>,
     pub(crate) save: fn(bool, &BuiltinModules),
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) load_one: Option<LoadOneBuiltin>,
     pub(crate) load_edges: Option<LoadBuiltinEdges>,
 }

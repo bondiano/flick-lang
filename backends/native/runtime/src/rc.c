@@ -5,6 +5,7 @@
 #include "flick_native.h"
 
 static flick_alloc_stats_t g_stats = {0};
+static uint64_t g_arena_rc_skips = 0u;
 
 #ifdef __wasm__
 /* Freestanding wasm32 bump + freelist allocator (zero WASI/libc imports). */
@@ -202,6 +203,18 @@ void flick_alloc_stats_reset(void) {
     FLICK_MEMZERO(&g_stats, sizeof(g_stats));
 }
 
+uint64_t flick_rc_arena_skips(void) {
+    return g_arena_rc_skips;
+}
+
+void flick_rc_arena_skips_reset(void) {
+    g_arena_rc_skips = 0u;
+}
+
+void flick_rc_record_arena_skip(uint64_t count) {
+    g_arena_rc_skips += count;
+}
+
 static void record_alloc(uint32_t size) {
     g_stats.allocations += 1u;
     g_stats.live_allocations += 1u;
@@ -249,6 +262,9 @@ flick_header_t *flick_rc_retain(flick_header_t *obj) {
         return NULL;
     }
     if ((obj->flags & (FLICK_FLAG_STATIC | FLICK_FLAG_ARENA)) != 0u) {
+        if ((obj->flags & FLICK_FLAG_ARENA) != 0u) {
+            g_arena_rc_skips += 1u;
+        }
         return obj;
     }
     if (obj->rc != UINT32_MAX) {
@@ -262,6 +278,9 @@ bool flick_rc_is_unique(const flick_header_t *obj) {
         return false;
     }
     if ((obj->flags & (FLICK_FLAG_STATIC | FLICK_FLAG_ARENA)) != 0u) {
+        if ((obj->flags & FLICK_FLAG_ARENA) != 0u) {
+            g_arena_rc_skips += 1u;
+        }
         return false;
     }
     return obj->rc == 1u;
@@ -321,6 +340,9 @@ void flick_rc_release(flick_header_t *obj) {
         return;
     }
     if ((obj->flags & (FLICK_FLAG_STATIC | FLICK_FLAG_ARENA)) != 0u) {
+        if ((obj->flags & FLICK_FLAG_ARENA) != 0u) {
+            g_arena_rc_skips += 1u;
+        }
         return;
     }
     if (obj->rc > 1u) {

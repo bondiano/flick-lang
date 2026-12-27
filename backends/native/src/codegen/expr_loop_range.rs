@@ -62,6 +62,27 @@ use super::ownership::emit_release_val;
 use super::types::LlvmType;
 
 impl FnLower<'_> {
+    /// Tries `#2535` bounded-`Int` range specialization first (when no `LoopExit` exists),
+    /// then `#2562` dense collection SIMD loop lowering.
+    pub(super) fn try_lower_specialized_while(
+        &mut self,
+        cond: &SpecExpr,
+        body: &SpecExpr,
+        loop_id: Option<&str>,
+        loop_live: &BTreeSet<String>,
+        loop_arena: Option<&str>,
+    ) -> Result<bool, CodegenError> {
+        if (loop_id.is_none() || !expr_has_loop_exit(body))
+            && self.try_lower_range_guarded_while(cond, body, loop_live, loop_arena)?
+        {
+            return Ok(true);
+        }
+        if loop_arena.is_some() {
+            return Ok(false);
+        }
+        self.try_lower_dense_loop(cond, body, loop_id, loop_live)
+    }
+
     /// Attempts to emit a single-entry-guarded range-specialized `while` loop.
     /// Returns `Ok(true)` if emitted, or `Ok(false)` to fall through to plain lowering.
     pub(super) fn try_lower_range_guarded_while(
@@ -69,6 +90,7 @@ impl FnLower<'_> {
         cond: &SpecExpr,
         body: &SpecExpr,
         loop_live: &BTreeSet<String>,
+        loop_arena: Option<&str>,
     ) -> Result<bool, CodegenError> {
         if !self.range_opt_enabled || self.active_range_proof.is_some() {
             return Ok(false);
@@ -112,13 +134,16 @@ impl FnLower<'_> {
         ));
 
         let saved_owned = self.owned.clone();
+        let cond_prof = self.branch_prof_suffix();
+        let saved_branch_site = self.next_branch_site;
+        let saved_match_site = self.next_match_site;
 
         // 1. Proven bounded fast loop (`active_range_proof = Some(proof)`).
         self.active_range_proof = Some(proof);
         self.fw.start_block(&lbl_fast_cond);
         let fc = self.lower_expr_live(cond, loop_live)?;
         self.fw.emit_term(&format!(
-            "br i1 {}, label %{lbl_fast_body}, label %{lbl_done}",
+            "br i1 {}, label %{lbl_fast_body}, label %{lbl_done}{cond_prof}",
             fc.repr
         ));
         self.fw.start_block(&lbl_fast_body);
@@ -126,16 +151,19 @@ impl FnLower<'_> {
         if !self.fw.terminated {
             emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &fval);
             self.trim_owned(&BTreeSet::new());
+            self.reset_loop_arena_opt(loop_arena);
             self.fw.emit_term(&format!("br label %{lbl_fast_cond}"));
         }
         self.active_range_proof = None;
 
         // 2. Reachable signed wrapping fallback loop (`active_range_proof = None`).
         self.owned = saved_owned;
+        self.next_branch_site = saved_branch_site;
+        self.next_match_site = saved_match_site;
         self.fw.start_block(&lbl_slow_cond);
         let sc = self.lower_expr_live(cond, loop_live)?;
         self.fw.emit_term(&format!(
-            "br i1 {}, label %{lbl_slow_body}, label %{lbl_done}",
+            "br i1 {}, label %{lbl_slow_body}, label %{lbl_done}{cond_prof}",
             sc.repr
         ));
         self.fw.start_block(&lbl_slow_body);
@@ -143,6 +171,7 @@ impl FnLower<'_> {
         if !self.fw.terminated {
             emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &sval);
             self.trim_owned(&BTreeSet::new());
+            self.reset_loop_arena_opt(loop_arena);
             self.fw.emit_term(&format!("br label %{lbl_slow_cond}"));
         }
 

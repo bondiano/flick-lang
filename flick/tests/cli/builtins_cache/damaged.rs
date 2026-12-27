@@ -59,7 +59,7 @@ fn a_damaged_file_of_the_built_in_modules_is_made_again() {
             "escape",
             "ESCAPE",
         ),
-        (".ir.cbor", "builtin-ir-cbor-v1", "&lt;", "&LT;"),
+        (".ir.v2.cbor", "builtin-ir-v2", "&lt;", "&LT;"),
     ];
     for (suffix, kind, from, to) in changes {
         let path = saved(suffix);

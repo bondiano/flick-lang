@@ -23,6 +23,7 @@ const fn fallback_reason_str(reason: FallbackReason) -> &'static str {
         FallbackReason::GadtDictionary => "gadt_dictionary",
         FallbackReason::PolymorphicForeign => "polymorphic_foreign",
         FallbackReason::OpenRowPolymorphic => "open_row_polymorphic",
+        FallbackReason::ProfileBudgetFallback => "profile_budget_fallback",
     }
 }
 

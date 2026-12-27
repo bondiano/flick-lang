@@ -6,10 +6,10 @@ use super::heap::{FlatHeap, FlatId};
 use super::interners::{TAG_LIST, TAG_TUPLE, TagId};
 use super::layout::{
     HEADER_WORDS, LIST_SLICE_WORDS, OBJ_AGGREGATE, OBJ_BOXED_F64, OBJ_CLOSURE, OBJ_COLD,
-    OBJ_FLAG_COLD_PAYLOAD, OBJ_FLAG_ORDINARY_TAG, OBJ_I64, OBJ_LIST, OBJ_LIST_SLICE, OBJ_RECORD,
-    OBJ_REUSE_TOKEN, OBJ_SEQ, OBJ_TAGGED, OBJ_U64, OBJ_VAR_CELL, inline_slots, object_slots,
-    pack_word0, pack_word1, word0_flags, word0_kind, word0_refcount, word0_slot_count,
-    word0_with_refcount, word1_aux_id, word1_meta,
+    OBJ_FLAG_COLD_PAYLOAD, OBJ_FLAG_ORDINARY_TAG, OBJ_FLAG_SCRATCH_ARENA, OBJ_I64, OBJ_LIST,
+    OBJ_LIST_SLICE, OBJ_RECORD, OBJ_REUSE_TOKEN, OBJ_SEQ, OBJ_TAGGED, OBJ_U64, OBJ_VAR_CELL,
+    inline_slots, object_slots, pack_word0, pack_word1, word0_flags, word0_kind, word0_refcount,
+    word0_slot_count, word0_with_refcount, word1_aux_id, word1_meta,
 };
 use super::val::FlatVal;
 use crate::heap::{Error, ObjectId};
@@ -96,6 +96,10 @@ impl FlatHeap {
     fn dup_ptr(&mut self, val: FlatVal) -> Result<FlatVal, Error> {
         let ptr = self.check_ptr(val)?;
         let w0 = self.word0(ptr);
+        if (word0_flags(w0) & OBJ_FLAG_SCRATCH_ARENA) != 0 {
+            self.scratch.stats.rc_ops_skipped += 1;
+            return Ok(val);
+        }
         if word0_kind(w0) == OBJ_REUSE_TOKEN {
             return Err(Error::ReuseTokenEscape);
         }

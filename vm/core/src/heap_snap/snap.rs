@@ -394,7 +394,7 @@ impl<'h> HeapSnapper<'h> {
                 SnapObject::CliSpec(Box::new(self.snap_cli_spec(global, path, spec)?))
             }
             Data::CliMulti(multi) => SnapObject::CliMulti(snap_cli_multi(*multi)),
-            Data::HamtLeaf { hash, entries } => {
+            Data::HamtLeaf { hash, entries, .. } => {
                 let mut out = Vec::with_capacity(entries.len());
                 let saved_len = path.len();
                 for (i, (k, v)) in entries.iter().enumerate() {
@@ -411,7 +411,9 @@ impl<'h> HeapSnapper<'h> {
                     entries: out,
                 }
             }
-            Data::HamtBranch { bitmap, children } => SnapObject::HamtBranch {
+            Data::HamtBranch {
+                bitmap, children, ..
+            } => SnapObject::HamtBranch {
                 bitmap: *bitmap,
                 children: self.snap_indexed_values(global, path, "$hamt", children)?,
             },

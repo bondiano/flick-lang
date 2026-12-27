@@ -18,6 +18,7 @@ fn llvm_version_parsers_handle_upstream_and_vendor_banners() {
     let opt = adapter_by_id("opt").expect("opt adapter");
     let llc = adapter_by_id("llc").expect("llc adapter");
     let ar = adapter_by_id("llvm-ar").expect("llvm-ar adapter");
+    let profdata = adapter_by_id("llvm-profdata").expect("llvm-profdata adapter");
     let clang = adapter_by_id("clang").expect("clang adapter");
     let wasm_ld = adapter_by_id("wasm-ld").expect("wasm-ld adapter");
 
@@ -25,6 +26,7 @@ fn llvm_version_parsers_handle_upstream_and_vendor_banners() {
     assert_eq!((opt.parse)(llvm_banner).as_deref(), Some("23.1.3"));
     assert_eq!((llc.parse)(llvm_banner).as_deref(), Some("23.1.3"));
     assert_eq!((ar.parse)(llvm_banner).as_deref(), Some("23.1.3"));
+    assert_eq!((profdata.parse)(llvm_banner).as_deref(), Some("23.1.3"));
     assert_eq!(
         (opt.parse)("  LLVM version 21.1.8git\n").as_deref(),
         Some("21.1.8")
@@ -74,7 +76,7 @@ fn llvm_step_and_launch_authorization_restricts_env_and_args() {
 
     assert!(authorize(&make_step("clang", "NIX_HARDENING_ENABLE", "")).is_ok());
     assert!(authorize(&make_step("clang", "LD_PRELOAD", "/tmp/evil.so")).is_err());
-    for id in ["opt", "llc", "wasm-ld", "llvm-ar"] {
+    for id in ["opt", "llc", "wasm-ld", "llvm-ar", "llvm-profdata"] {
         assert!(authorize(&make_step(id, "NIX_HARDENING_ENABLE", "")).is_err());
         assert!(authorize(&make_step(id, "LD_PRELOAD", "/tmp/evil.so")).is_err());
         let pin = Toolchain {

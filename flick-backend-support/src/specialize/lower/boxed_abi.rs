@@ -1,12 +1,102 @@
 //! Boxed-cell and boxed-callback ABI adapters for `LowerCtx`.
 
-use flick_ir::{Span, Stage, TypeRef};
+use flick_ir::{Dict, Span, Stage, TypeRef};
 
-use super::super::ir::{SpecExpr, SpecExprKind, SpecParam, SpecPat};
-use super::super::types::ValueRep;
-use super::{LowerCtx, coerce};
+use super::super::SpecializeError;
+use super::super::ir::{SpecDict, SpecExpr, SpecExprKind, SpecParam, SpecPat};
+use super::super::types::{SymbolId, ValueRep};
+use super::{LowerCtx, LowerMode, coerce};
 
 impl LowerCtx<'_, '_> {
+    pub(crate) fn lower_runtime_dicts(
+        &mut self,
+        dicts: &[Dict],
+    ) -> Result<Vec<SpecDict>, SpecializeError> {
+        dicts.iter().map(|d| self.lower_runtime_dict(d)).collect()
+    }
+
+    pub(crate) fn lower_runtime_dict(&mut self, dict: &Dict) -> Result<SpecDict, SpecializeError> {
+        match dict {
+            Dict::Instance { module, name, args } => {
+                let target = self.spec.enqueue_runtime_instance(module, name);
+                let spec_args = self.lower_runtime_dicts(args)?;
+                Ok(SpecDict::Instance {
+                    target,
+                    module: module.clone(),
+                    name: name.clone(),
+                    args: spec_args,
+                })
+            }
+            Dict::Given(name) => Ok(SpecDict::Given(name.clone())),
+            Dict::Value { module, name } => {
+                let def = (module.clone(), name.clone());
+                let target = self
+                    .spec
+                    .enqueue_specialized_value(&def, Vec::new(), Vec::new())?;
+                Ok(SpecDict::Value { target })
+            }
+            Dict::Opened { binder, field } => Ok(SpecDict::Opened {
+                binder: binder.clone(),
+                field: field.clone(),
+            }),
+            Dict::Field(local) => Ok(SpecDict::Field(local.clone())),
+            Dict::Super { dict: inner, class } => Ok(SpecDict::Super {
+                dict: Box::new(self.lower_runtime_dict(inner)?),
+                class: class.clone(),
+            }),
+            Dict::Lambda { params, body } => Ok(SpecDict::Lambda {
+                params: params.clone(),
+                body: Box::new(self.lower_runtime_dict(body)?),
+            }),
+            Dict::Apply { func, args } => Ok(SpecDict::Apply {
+                func: Box::new(self.lower_runtime_dict(func)?),
+                args: self.lower_runtime_dicts(args)?,
+            }),
+            Dict::Structural { class, fields } => Ok(SpecDict::Structural {
+                class: class.clone(),
+                fields: self.lower_runtime_dicts(fields)?,
+            }),
+            Dict::Primitive { constraint, labels } => Ok(SpecDict::Primitive {
+                constraint: constraint.clone(),
+                labels: labels.clone(),
+            }),
+            Dict::Site { place, definition } => Ok(SpecDict::Site {
+                place: place.clone(),
+                definition: definition.clone(),
+            }),
+            Dict::Error => Ok(SpecDict::Error),
+        }
+    }
+    /// Preserves synthetic `$transient.*` session markers across specialization
+    /// as monomorphic [`SpecExprKind::CallForeign`] references.
+    pub(super) fn lower_transient_marker_ref(
+        &mut self,
+        module: &str,
+        name: &str,
+        resolved_dicts: &[flick_ir::Dict],
+        span: Span,
+        ty: Option<TypeRef>,
+    ) -> Result<SpecExpr, SpecializeError> {
+        let spec_dicts = self.lower_runtime_dicts(resolved_dicts)?;
+        let rep = if self.mode == LowerMode::Fallback {
+            ValueRep::Boxed
+        } else {
+            self.rep_for_ty(ty.as_ref())
+        };
+        Ok(SpecExpr {
+            kind: SpecExprKind::CallForeign {
+                target: SymbolId(format!("{module}.{name}")),
+                module: module.to_owned(),
+                name: name.to_owned(),
+                polymorphic: false,
+                dicts: spec_dicts,
+            },
+            span,
+            ty,
+            rep,
+        })
+    }
+
     /// Adapts a lowered expression (value or concrete function) to the uniform
     /// boxed-cell ABI when storing it in a runtime dictionary or packed module.
     pub(super) fn adapt_for_boxed_cell(&mut self, expr: SpecExpr, span: Span) -> SpecExpr {

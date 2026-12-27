@@ -3,6 +3,7 @@
 //! the reference model and tools read it.
 
 pub mod bridge_plan;
+pub mod cbor;
 mod data;
 mod dict;
 mod exports;
@@ -29,6 +30,7 @@ mod storage;
 mod ty;
 mod validate;
 mod visit;
+pub mod vm_profile;
 
 pub use data::{
     Constructor, ConstructorDecl, EnumLit, ForeignTypeForm, JsClass, Rep, TypeDecl, TypeName,
