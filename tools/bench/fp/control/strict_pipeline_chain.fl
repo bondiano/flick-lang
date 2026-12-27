@@ -1,0 +1,32 @@
+// Low-level Flick control for `strict_pipeline_chain` (#2548).
+// Quantifies intermediate-collection abstraction cost ONLY; never replaces primary FP source.
+module Bench.Fp.Control.StrictPipelineChain exposing (main, run_control)
+
+import Host
+import Int
+
+run_control : Int -> (Int, Int)
+let run_control n =
+  let mut i = 0
+  let mut acc = 0
+  let mut kept = 0
+  while i < n do
+    let mapped1 = (i * 37 + 13) % 1009
+    if mapped1 % 3 != 0 then
+      let mapped2 = (mapped1 * 2 + 5) % 4093
+      acc = (acc * 31 + mapped2) % 1000003
+      kept = kept + 1
+    i = i + 1
+  (acc, kept)
+
+main : Unit ->{IO} Unit
+let main () =
+  let n = 4000
+  let (checksum, kept) = run_control n
+  Host.raw_stdout_line
+    ("checksum="
+    ++ Int.to_string checksum
+    ++ " kept="
+    ++ Int.to_string kept
+    ++ " inputs="
+    ++ Int.to_string n)

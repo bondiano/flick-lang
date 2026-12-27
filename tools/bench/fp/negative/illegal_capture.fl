@@ -1,0 +1,15 @@
+// Negative fixture (#2548): illegal capture escaping a lexical `scope` region.
+// Expected compiler rejection: FLICK-G002.
+module Bench.Fp.Negative.IllegalCapture exposing (..)
+
+type Handle (s : Region)
+
+service Handles =
+  open_handle : forall s. Int ->{Scope s} Handle s
+  read_handle : forall s. Handle s -> Int
+
+escaped_closure : Unit ->{Handles} (Unit ->{Handles} Int)
+let escaped_closure () = scope {
+  let h = Handles.open_handle 1
+  fun () -> Handles.read_handle h
+}
