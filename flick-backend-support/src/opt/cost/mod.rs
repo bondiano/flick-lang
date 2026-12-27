@@ -20,6 +20,7 @@ mod helpers;
 #[cfg(all(test, feature = "typed-ir"))]
 mod hint_tests;
 mod pass;
+pub mod profile;
 mod retry;
 mod shape_signal;
 #[cfg(all(test, feature = "typed-ir"))]
@@ -42,6 +43,8 @@ use super::{Arity, Generics};
 use candidates::CallLookup;
 pub(super) use pass::ItemMode;
 use pass::{PassEnv, WalkMode, run_walk};
+pub(in crate::opt) use profile::item_visitation_order;
+pub use profile::{DEFAULT_MIN_HOT_CALLS, ProfileInlineCost};
 use retry::InlineRetryTracker;
 
 /// Deterministic code-size growth budgets governing cost-driven release inlining.
@@ -231,6 +234,24 @@ pub trait InlineCost {
     fn boundary_savings(&self, call: &Expr, inlined: &Expr, scope: &CostScope<'_>) -> u32 {
         let _ = (call, inlined, scope);
         0
+    }
+
+    /// Profile-guided priority weight for visiting a top-level item first under
+    /// a fixed module code-growth budget (uniform `1` preserves source order).
+    fn item_hotness_weight(&self, module: &str, name: &str) -> u64 {
+        let _ = (module, name);
+        1
+    }
+
+    /// Profile-guided call-site priority weight for `(callee_module, callee_name)`.
+    fn call_hotness_weight(
+        &self,
+        callee_module: &str,
+        callee_name: &str,
+        scope: &CostScope<'_>,
+    ) -> u64 {
+        let _ = (callee_module, callee_name, scope);
+        1
     }
 
     /// Whether the shared optimizer specializes canonical primitive `Eq`/`Ord`/`Hash`

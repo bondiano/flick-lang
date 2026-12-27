@@ -25,7 +25,7 @@ pub use flick_ir::{
     JsClass, Label, LangItem, Lit, Module, OWNERSHIP_EVIDENCE_VERSION, OpArm, OwnershipCapability,
     OwnershipEvidence, OwnershipFact, OwnershipSite, OwnershipSummary, Param, ParamOwnership,
     ParamRetention, Pat, Rep, ResultAdapter, ResultOwnership, Shape, Stage, Stmt, SubobjectPath,
-    SubobjectStep, TypeDecl, TypeInterner, TypeName, TypeRef, memory, operation_arity,
+    SubobjectStep, TypeDecl, TypeInterner, TypeName, TypeRef, memory, operation_arity, vm_profile,
 };
 #[cfg(feature = "contracts")]
 pub use lower::contracts::{LoweredContract, lower_contracts};

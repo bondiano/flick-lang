@@ -132,6 +132,159 @@ impl RuntimeEmitter {
         );
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "declares all persistent and transient collection C99 externs"
+    )]
+    pub fn require_collections(&mut self, mw: &mut ModuleWriter) {
+        self.require_utf16(mw);
+        self.usage.mark_collections();
+        for (sym, decl) in [
+            (
+                "flick_hamt_empty_raw",
+                "declare noalias ptr @flick_hamt_empty_raw(i32) nounwind willreturn",
+            ),
+            (
+                "flick_hamt_size_raw",
+                "declare i32 @flick_hamt_size_raw(ptr nocapture readonly) nounwind willreturn",
+            ),
+            (
+                "flick_hamt_insert_raw",
+                "declare noalias ptr @flick_hamt_insert_raw(ptr, i32, i64, i32, i64) nounwind willreturn",
+            ),
+            (
+                "flick_hamt_remove_raw",
+                "declare noalias ptr @flick_hamt_remove_raw(ptr, i32, i64) nounwind willreturn",
+            ),
+            (
+                "flick_hamt_get_raw",
+                "declare i32 @flick_hamt_get_raw(ptr nocapture readonly, i32, i64, ptr) nounwind willreturn",
+            ),
+            (
+                "flick_hamt_has_raw",
+                "declare i32 @flick_hamt_has_raw(ptr nocapture readonly, i32, i64) nounwind willreturn",
+            ),
+            (
+                "flick_hamt_begin_transient",
+                "declare noalias ptr @flick_hamt_begin_transient(ptr nocapture readonly) nounwind willreturn",
+            ),
+            (
+                "flick_hamt_insert_transient_raw",
+                "declare i32 @flick_hamt_insert_transient_raw(ptr, i32, i64, i32, i64) nounwind willreturn",
+            ),
+            (
+                "flick_hamt_remove_transient_raw",
+                "declare i32 @flick_hamt_remove_transient_raw(ptr, i32, i64) nounwind willreturn",
+            ),
+            (
+                "flick_hamt_get_transient_raw",
+                "declare i32 @flick_hamt_get_transient_raw(ptr nocapture readonly, i32, i64, ptr) nounwind willreturn",
+            ),
+            (
+                "flick_hamt_freeze",
+                "declare noalias ptr @flick_hamt_freeze(ptr) nounwind willreturn",
+            ),
+            (
+                "flick_hamt_abort",
+                "declare void @flick_hamt_abort(ptr) nounwind",
+            ),
+            (
+                "flick_trie_empty",
+                "declare noalias ptr @flick_trie_empty() nounwind willreturn",
+            ),
+            (
+                "flick_trie_size_raw",
+                "declare i32 @flick_trie_size_raw(ptr nocapture readonly) nounwind willreturn",
+            ),
+            (
+                "flick_trie_insert_raw",
+                "declare noalias ptr @flick_trie_insert_raw(ptr, ptr nocapture readonly, i32, i64) nounwind willreturn",
+            ),
+            (
+                "flick_trie_remove",
+                "declare noalias ptr @flick_trie_remove(ptr, ptr nocapture readonly) nounwind willreturn",
+            ),
+            (
+                "flick_trie_get_raw",
+                "declare i32 @flick_trie_get_raw(ptr nocapture readonly, ptr nocapture readonly, ptr) nounwind willreturn",
+            ),
+            (
+                "flick_trie_has_raw",
+                "declare i32 @flick_trie_has_raw(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
+            ),
+            (
+                "flick_trie_begin_transient",
+                "declare noalias ptr @flick_trie_begin_transient(ptr nocapture readonly) nounwind willreturn",
+            ),
+            (
+                "flick_trie_insert_transient_raw",
+                "declare i32 @flick_trie_insert_transient_raw(ptr, ptr nocapture readonly, i32, i64) nounwind willreturn",
+            ),
+            (
+                "flick_trie_remove_transient_raw",
+                "declare i32 @flick_trie_remove_transient_raw(ptr, ptr nocapture readonly) nounwind willreturn",
+            ),
+            (
+                "flick_trie_get_transient_raw",
+                "declare i32 @flick_trie_get_transient_raw(ptr nocapture readonly, ptr nocapture readonly, ptr) nounwind willreturn",
+            ),
+            (
+                "flick_trie_freeze",
+                "declare noalias ptr @flick_trie_freeze(ptr) nounwind willreturn",
+            ),
+            (
+                "flick_trie_abort",
+                "declare void @flick_trie_abort(ptr) nounwind",
+            ),
+            (
+                "flick_hashring_make",
+                "declare noalias ptr @flick_hashring_make(i32) nounwind willreturn",
+            ),
+            (
+                "flick_hashring_size_raw",
+                "declare i32 @flick_hashring_size_raw(ptr nocapture readonly) nounwind willreturn",
+            ),
+            (
+                "flick_hashring_has_raw",
+                "declare i32 @flick_hashring_has_raw(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
+            ),
+            (
+                "flick_hashring_get_raw",
+                "declare i32 @flick_hashring_get_raw(ptr nocapture readonly, ptr nocapture readonly, ptr) nounwind willreturn",
+            ),
+            (
+                "flick_hashring_add_raw",
+                "declare noalias ptr @flick_hashring_add_raw(ptr, ptr nocapture readonly, i32, i64, double) nounwind willreturn",
+            ),
+            (
+                "flick_hashring_remove",
+                "declare noalias ptr @flick_hashring_remove(ptr, ptr nocapture readonly) nounwind willreturn",
+            ),
+            (
+                "flick_hashring_begin_transient",
+                "declare noalias ptr @flick_hashring_begin_transient(ptr nocapture readonly) nounwind willreturn",
+            ),
+            (
+                "flick_hashring_add_transient_raw",
+                "declare i32 @flick_hashring_add_transient_raw(ptr, ptr nocapture readonly, i32, i64, double) nounwind willreturn",
+            ),
+            (
+                "flick_hashring_remove_transient_raw",
+                "declare i32 @flick_hashring_remove_transient_raw(ptr, ptr nocapture readonly) nounwind willreturn",
+            ),
+            (
+                "flick_hashring_freeze",
+                "declare noalias ptr @flick_hashring_freeze(ptr) nounwind willreturn",
+            ),
+            (
+                "flick_hashring_abort",
+                "declare void @flick_hashring_abort(ptr) nounwind",
+            ),
+        ] {
+            mw.declare_extern(sym, decl);
+        }
+    }
+
     pub(super) fn ensure_rc_fast_helpers(mw: &mut ModuleWriter) {
         if mw
             .source_map

@@ -4,8 +4,8 @@
 use std::path::Path;
 
 use flick_backend::{
-    Artifact, ArtifactKind, BuildRequest, BuildResult, Diagnostic, InputRef, Launch, LaunchKind,
-    OptionValue, Severity, StepOutput, Toolchain, ToolchainStep,
+    Artifact, ArtifactKind, BuildRequest, BuildResult, Diagnostic, InputKind, InputRef, Launch,
+    LaunchKind, OptionValue, Severity, StepOutput, Toolchain, ToolchainStep,
 };
 
 use super::policy::{BuildPolicy, DebugInfoPolicy, LtoPolicy};
@@ -174,7 +174,24 @@ fn append_native_link(
     steps: &mut Vec<ToolchainStep>,
     launches: &mut Vec<Launch>,
 ) -> Result<(), Vec<Diagnostic>> {
-    let use_archive = !emitted.runtime_usage.is_empty() && prebuilt_runtime.is_some();
+    let pgo_input: Option<(Option<String>, String)> = request
+        .inputs
+        .iter()
+        .find(|i| i.kind == InputKind::Resource && i.id.starts_with("resource/pgo-profile/"))
+        .map(|i| {
+            (
+                Some(i.id.clone()),
+                format!("-fprofile-instr-use=.flick-inputs/{}", i.id),
+            )
+        })
+        .or_else(|| {
+            policy
+                .pgo_profile
+                .as_ref()
+                .map(|raw| (None, format!("-fprofile-instr-use={raw}")))
+        });
+    let use_archive =
+        !emitted.runtime_usage.is_empty() && prebuilt_runtime.is_some() && pgo_input.is_none();
     let mut header_inputs = Vec::new();
     let mut runtime_c_files = Vec::new();
     if !use_archive {
@@ -242,6 +259,14 @@ fn append_native_link(
             LtoPolicy::Thin => cc_args.push("-flto=thin".into()),
             LtoPolicy::Full => cc_args.push("-flto=full".into()),
         }
+        let mut cc_inputs = vec![InputRef::Artifact(art_id)];
+        cc_inputs.extend(header_inputs.iter().cloned());
+        if let Some((source_id, flag)) = &pgo_input {
+            cc_args.push(flag.clone());
+            if let Some(id) = source_id {
+                cc_inputs.push(InputRef::Source(id.clone()));
+            }
+        }
         cc_args.extend([
             "-Iruntime/include".into(),
             "-c".into(),
@@ -249,8 +274,6 @@ fn append_native_link(
             "-o".into(),
             obj_path.clone(),
         ]);
-        let mut cc_inputs = vec![InputRef::Artifact(art_id)];
-        cc_inputs.extend(header_inputs.iter().cloned());
         steps.push(ToolchainStep {
             id: step_id.clone(),
             dependencies: Vec::new(),
@@ -293,8 +316,11 @@ fn append_native_link(
     if strip {
         args.push("-Wl,-s".into());
     }
-    if let Some(pgo) = &policy.pgo_profile {
-        args.push(format!("-fprofile-instr-use={pgo}"));
+    if let Some((source_id, flag)) = &pgo_input {
+        args.push(flag.clone());
+        if let Some(id) = source_id {
+            link_inputs.push(InputRef::Source(id.clone()));
+        }
     }
     args.extend(link_objs);
     args.push("-o".into());
@@ -376,16 +402,16 @@ fn build_ir_and_obj_steps(
             )
         };
 
+        let mut opt_args = vec![format!("-passes={opt_passes}")];
+        if let Some(mattr) = emitted.profile.llvm_mattr() {
+            opt_args.push(format!("-mattr={mattr}"));
+        }
+        opt_args.extend([unit.filename.clone(), "-o".into(), bc_path.clone()]);
         steps.push(ToolchainStep {
             id: opt_id.clone(),
             dependencies: Vec::new(),
             toolchain: opt_tool.clone(),
-            arguments: vec![
-                format!("-passes={opt_passes}"),
-                unit.filename.clone(),
-                "-o".into(),
-                bc_path.clone(),
-            ],
+            arguments: opt_args,
             environment: Vec::new(),
             inputs: vec![InputRef::Artifact(ir_id)],
             outputs: vec![StepOutput {
@@ -401,6 +427,9 @@ fn build_ir_and_obj_steps(
                 "-filetype=obj".into(),
                 policy.llc_opt.llc_flag().into(),
             ];
+            if let Some(mattr) = emitted.profile.llvm_mattr() {
+                llc_args.push(format!("-mattr={mattr}"));
+            }
             if matches!(
                 emitted.profile.kind,
                 TargetKind::LinuxX86_64 | TargetKind::LinuxAarch64
@@ -474,9 +503,12 @@ fn serialize_exports(
         "triple": emitted.profile.triple,
         "platform": emitted.profile.platform,
         "datalayout": emitted.profile.datalayout,
+        "simd_feature": emitted.profile.simd.as_str(),
         "has_main_entry": emitted.has_main_entry,
         "build_policy": policy.to_json(),
+        "vm_profile": emitted.vm_profile_summary,
         "cgu_plan": cgu_manifest_json(emitted.cgu_mode, &emitted.cgus),
+        "pipeline_fusion": emitted.fusion_report.to_json(),
         "wasm_cabi": emitted.runtime_usage.has_wasm_cabi(),
         "wasm_async_callbacks": wasm_async_callbacks,
         "runtime_slices": {
@@ -484,6 +516,7 @@ fn serialize_exports(
             "utf16": emitted.runtime_usage.has_utf16(),
             "array": emitted.runtime_usage.has_array(),
             "bytes": emitted.runtime_usage.has_bytes(),
+            "collections": emitted.runtime_usage.has_collections(),
             "effects": emitted.runtime_usage.has_effects(),
             "arena": emitted.runtime_usage.has_arena(),
             "numeric": emitted.runtime_usage.has_numeric(),

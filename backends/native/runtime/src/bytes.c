@@ -231,12 +231,42 @@ static bool decode_utf8_step(const uint8_t *data, uint32_t len, uint32_t *idx, u
     return false;
 }
 
+static uint32_t utf8_ascii_prefix_len(const uint8_t *data, uint32_t start, uint32_t len) {
+    uint32_t i = start;
+    while (i + 8u <= len) {
+        uint64_t chunk = ((uint64_t)data[i])
+            | ((uint64_t)data[i + 1u] << 8u)
+            | ((uint64_t)data[i + 2u] << 16u)
+            | ((uint64_t)data[i + 3u] << 24u)
+            | ((uint64_t)data[i + 4u] << 32u)
+            | ((uint64_t)data[i + 5u] << 40u)
+            | ((uint64_t)data[i + 6u] << 48u)
+            | ((uint64_t)data[i + 7u] << 56u);
+        if ((chunk & UINT64_C(0x8080808080808080)) != 0u) {
+            break;
+        }
+        i += 8u;
+    }
+    while (i < len && data[i] < 0x80u) {
+        i += 1u;
+    }
+    return i - start;
+}
+
 flick_utf16_t *flick_bytes_decode_utf8(const flick_bytes_t *b) {
     uint32_t len = b != NULL ? b->len : 0u;
     const uint8_t *data = b != NULL ? b->data : NULL;
     uint32_t units_len = 0u;
     uint32_t i = 0u;
     while (i < len) {
+        uint32_t ascii_run = utf8_ascii_prefix_len(data, i, len);
+        if (ascii_run > 0u) {
+            i += ascii_run;
+            units_len += ascii_run;
+            if (i >= len) {
+                break;
+            }
+        }
         uint32_t cp = 0u;
         if (!decode_utf8_step(data, len, &i, &cp)) {
             return NULL;
@@ -246,6 +276,14 @@ flick_utf16_t *flick_bytes_decode_utf8(const flick_bytes_t *b) {
     flick_utf16_t *out = flick_utf16_from_units(NULL, units_len);
     if (out == NULL) {
         return NULL;
+    }
+    if (units_len == len) {
+        /* Pure-ASCII fast path: vectorizable 1-to-1 widening copy. */
+        for (uint32_t k = 0u; k < len; ++k) {
+            out->units[k] = (uint16_t)data[k];
+        }
+        out->units[units_len] = 0u;
+        return out;
     }
     uint32_t pos = 0u;
     i = 0u;

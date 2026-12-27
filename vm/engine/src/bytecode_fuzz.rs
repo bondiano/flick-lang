@@ -64,6 +64,8 @@ fn minimal_valid_prepared() -> Prepared {
         pure_unit_arms: BTreeMap::new(),
         binary_closures: BTreeMap::new(),
         c_structs: Vec::new(),
+        arena_plans: BTreeMap::new(),
+        arena_report: super::opt_auto_arena::VmArenaReport::default(),
         flat_tables: FlatPreparedTables::default(),
     }
 }
@@ -494,6 +496,8 @@ fn clone_prepared(src: &Prepared) -> Prepared {
         pure_unit_arms: src.pure_unit_arms.clone(),
         binary_closures: src.binary_closures.clone(),
         c_structs: src.c_structs.clone(),
+        arena_plans: src.arena_plans.clone(),
+        arena_report: src.arena_report,
         flat_tables: src.flat_tables.clone(),
     }
 }

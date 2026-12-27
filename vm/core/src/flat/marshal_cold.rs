@@ -336,7 +336,11 @@ fn import_full(
                 },
             )
         }
-        Data::HamtLeaf { hash, entries } => {
+        Data::HamtLeaf {
+            hash,
+            edit_token,
+            entries,
+        } => {
             let mut out = Vec::with_capacity(entries.len());
             for (k, v) in entries {
                 out.push((
@@ -349,20 +353,31 @@ fn import_full(
                 0,
                 ColdObject::HamtLeaf {
                     hash: *hash,
+                    edit_token: *edit_token,
                     entries: out,
                 },
             )
         }
-        Data::HamtBranch { bitmap, children } => {
+        Data::HamtBranch {
+            bitmap,
+            edit_token,
+            children,
+        } => {
             let out = import_val_slice(cold, flat, children, state)?;
             flat.alloc_cold(
                 OBJ_COLD,
                 0,
                 ColdObject::HamtBranch {
                     bitmap: *bitmap,
+                    edit_token: *edit_token,
                     children: out,
                 },
             )
+        }
+        Data::TransientSession(_) => {
+            return Err(Error::UnsupportedPrimitive(
+                "cannot marshal live transient collection session".into(),
+            ));
         }
         Data::Queue(q) => {
             let fq = import_queue(cold, flat, q, state)?;

@@ -419,6 +419,7 @@ impl Restorer<'_, '_> {
             SnapObject::HamtLeaf { hash, entries } => self.build_hamt_leaf(*hash, entries)?,
             SnapObject::HamtBranch { bitmap, children } => Data::HamtBranch {
                 bitmap: *bitmap,
+                edit_token: 0,
                 children: self.materialize_vec(children)?,
             },
             SnapObject::ServiceTag { .. } | SnapObject::Cell { .. } | SnapObject::Lazy { .. } => {
