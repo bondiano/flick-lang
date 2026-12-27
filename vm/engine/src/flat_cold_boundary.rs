@@ -178,9 +178,7 @@ pub(crate) fn flat_eval_cold_to_val(
             return Err(err);
         }
     };
-    let mut in_st = MarshalInState {
-        seen: mem::take(&mut out_st.reverse_seen),
-    };
+    let mut in_st = MarshalInState::new(mem::take(&mut out_st.reverse_seen));
     let flat_res = match cold_out {
         Value::Float(x) if x.is_nan() => Ok(flat.from_float(f64::NAN)),
         _ => import_value(&cold, flat, &cold_out, &mut in_st),

@@ -122,6 +122,9 @@ break programs.
   as in `type Nest a = Leaf a | More (Nest (a, a))`.
 - The VM no longer stops on a list of exactly 65,534 items, or overwrites the
   object after it.
+- The VM compares values nested deeper than its stack, such as a chain of
+  50,000 links, instead of crashing. This also holds for the list functions
+  of `std` over such values and for a deep value that a program returns.
 - In the browser REPL, Stop works for a phrase sent right after another one was
   stopped. The button could stay off, and the phrase could end by itself.
 - On the VM, `timeout` stops a task that computes without a pause, also when

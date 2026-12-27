@@ -211,11 +211,10 @@ pub(super) fn optimize_direct_calls(
         created += 1;
     }
 
-    let known_locals: BTreeMap<(usize, usize), usize> = local_targets
-        .iter()
-        .filter(|(_, t)| t.arity == 2)
-        .map(|(&k, t)| (k, t.direct_code))
-        .collect();
+    // `collect` would compile a sort for this one map
+    let mut known_locals: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+    let binary = local_targets.iter().filter(|(_, t)| t.arity == 2);
+    known_locals.extend(binary.map(|(&k, t)| (k, t.direct_code)));
     populate_binary_closures(prepared, &known_locals, session_mode, &mut next_ir);
 
     if !global_targets.is_empty() || !local_targets.is_empty() {
