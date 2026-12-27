@@ -60,6 +60,10 @@ pub enum FallbackReason {
     /// Open-row polymorphic function whose row tail remains polymorphic across
     /// a fallback boundary.
     OpenRowPolymorphic,
+    /// Cold polymorphic specialization deferred to uniform boxed cells because
+    /// the specialization budget was prioritized for hotter call sites under a
+    /// validated VM profile (`#2565`).
+    ProfileBudgetFallback,
 }
 
 impl fmt::Display for FallbackReason {
@@ -71,6 +75,9 @@ impl fmt::Display for FallbackReason {
             FallbackReason::GadtDictionary => write!(f, "GADT dictionary or existential"),
             FallbackReason::PolymorphicForeign => write!(f, "polymorphic foreign binding"),
             FallbackReason::OpenRowPolymorphic => write!(f, "open-row polymorphic record"),
+            FallbackReason::ProfileBudgetFallback => {
+                write!(f, "specialization budget prioritized for hotter calls")
+            }
         }
     }
 }

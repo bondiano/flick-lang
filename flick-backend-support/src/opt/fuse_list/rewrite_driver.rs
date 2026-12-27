@@ -4,11 +4,78 @@
 use std::mem;
 
 use super::recognize::list_elem_ty;
-use super::rewrite::{ChainTypes, PreparedStep, hoist_non_atom};
+use super::rewrite::PreparedStep;
 use super::rewrite_emit::emit_pipeline;
 use crate::Known;
-use crate::ir::{Arith, BinOp, Expr, ExprKind, Num, Pat, Span, Stmt, TypeRef};
+use crate::ir::{Arith, BinOp, Expr, ExprKind, IrType, Lang, Lit, Num, Pat, Span, Stmt, TypeRef};
 use crate::opt::fuse::{fresh_name, map_yields, yields};
+
+pub(super) struct ChainTypes {
+    pub(super) int: Option<TypeRef>,
+    pub(super) bool_ty: Option<TypeRef>,
+    pub(super) unit: Option<TypeRef>,
+}
+
+impl ChainTypes {
+    pub(super) fn from_lang(lang: &Known<'_>, typed: bool) -> Self {
+        if !typed {
+            return Self {
+                int: None,
+                bool_ty: None,
+                unit: None,
+            };
+        }
+        let named = |role: Lang| -> Option<TypeRef> {
+            lang.get(role).map(|(m, n)| {
+                TypeRef::new(IrType::Named {
+                    module: m.to_owned(),
+                    name: n.to_owned(),
+                    args: Vec::new(),
+                })
+            })
+        };
+        Self {
+            int: named(Lang::Int),
+            bool_ty: named(Lang::Bool),
+            unit: named(Lang::Unit),
+        }
+    }
+
+    pub(super) fn unit_expr(&self, span: Span) -> Expr {
+        Expr::with_ty(ExprKind::Lit(Lit::Unit), span, self.unit.clone())
+    }
+
+    pub(super) fn bool_expr(&self, b: bool, span: Span) -> Expr {
+        Expr::with_ty(ExprKind::Lit(Lit::Bool(b)), span, self.bool_ty.clone())
+    }
+
+    pub(super) fn int_expr(&self, n: i32, span: Span) -> Expr {
+        Expr::with_ty(ExprKind::Lit(Lit::Int(n)), span, self.int.clone())
+    }
+
+    pub(super) fn assign_block(&self, name: &str, value: Expr, span: Span) -> Expr {
+        Expr::with_ty(
+            ExprKind::Block(
+                vec![Stmt::Assign(name.to_owned(), value)],
+                Box::new(self.unit_expr(span)),
+            ),
+            span,
+            self.unit.clone(),
+        )
+    }
+}
+
+pub(super) fn hoist_non_atom(expr: Expr, fresh: &mut usize, hoisted: &mut Vec<Stmt>) -> Expr {
+    if matches!(expr.kind, ExprKind::Lit(_) | ExprKind::Local(_)) {
+        return expr;
+    }
+    let name = fresh_name(fresh);
+    let span = expr.span;
+    let ty = expr.ty.clone();
+    let bt = ty.clone().map_or_default(|t| vec![(name.clone(), t)]);
+    hoisted.push(Stmt::let_typed(Pat::Bind(name.clone()), bt, expr));
+    Expr::with_ty(ExprKind::Local(name), span, ty)
+}
 
 pub(super) struct DriverCtx<'a> {
     pub(super) prepared: &'a [PreparedStep],
@@ -284,10 +351,16 @@ pub(super) fn emit_gen_driver(mut gen_expr: Expr, ctx: &DriverCtx<'_>, fresh: &m
             _ => gen_body,
         }
     } else {
+        if let ExprKind::Generate { strict, .. } = &mut gen_expr.kind {
+            *strict = true;
+        }
         gen_expr.ty.clone_from(ctx.out_ty);
         if ctx.has_take
             && let Some(d) = ctx.done_var
         {
+            let ExprKind::Generate { body, .. } = &mut gen_expr.kind else {
+                unreachable!("Producer::Gen always holds Generate")
+            };
             let wrapped = mem::replace(&mut **body, tys.unit_expr(span));
             **body = wrap_if_done(d, wrapped, span, tys);
         }

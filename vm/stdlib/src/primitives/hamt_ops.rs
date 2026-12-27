@@ -9,14 +9,39 @@ use super::hamt_nodes::{alloc_list, alloc_tagged, alloc_tuple};
 use super::hamt_prim;
 use super::hamt_tree;
 use super::list_ops::expect_int;
+use super::transient_hamt;
+use super::transient_ring;
+use super::transient_trie;
 use super::{Data, Error, Fuel, Heap, ObjectId, Value, charge, unsupported};
 
 pub(super) const MAP_TAG: &str = "HashMap.HashMap.$Map";
 pub(super) const SET_TAG: &str = "HashSet.HashSet.$Set";
+pub(super) const PRIM_WITNESS_TAG: &str = "EqHash.EqHash.$PrimWitness";
 pub(super) const FRAG_BITS: u32 = 5;
 const FRAG_MASK: u32 = 31;
 pub(super) const MAX_SHIFT: u32 = 30;
 const PRIM_HASH_DICT_KEY: &str = "$prim_hash";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum EditMode {
+    Persistent,
+    Session(u64),
+}
+
+impl EditMode {
+    #[inline]
+    pub(super) const fn token(self) -> u64 {
+        match self {
+            Self::Persistent => 0,
+            Self::Session(tok) => tok,
+        }
+    }
+
+    #[inline]
+    pub(super) const fn is_session(self) -> bool {
+        matches!(self, Self::Session(_))
+    }
+}
 
 #[inline]
 pub(super) const fn to_u32(hash: i32) -> u32 {
@@ -88,6 +113,53 @@ pub(super) fn run(
             hamt_prim::prim_remove_many(heap, &args[0], &args[1], fuel)
         }
         HamtIntrinsic::PrimUnion => hamt_prim::prim_union(heap, &args[0], &args[1], fuel),
+        HamtIntrinsic::SessionBegin => transient_hamt::session_begin(heap, &args[0]),
+        HamtIntrinsic::SessionIsPrim => transient_hamt::session_is_prim(heap, &args[0]),
+        HamtIntrinsic::SessionWitness => transient_hamt::session_witness(heap, &args[0]),
+        HamtIntrinsic::SessionPrimInsert => {
+            transient_hamt::session_prim_insert(heap, &args[0], &args[1], &args[2], fuel)
+        }
+        HamtIntrinsic::SessionPrimRemove => {
+            transient_hamt::session_prim_remove(heap, &args[0], &args[1], fuel)
+        }
+        HamtIntrinsic::SessionPrimGet => {
+            transient_hamt::session_prim_get(heap, &args[0], &args[1], fuel)
+        }
+        HamtIntrinsic::SessionLookupBucket => {
+            transient_hamt::session_lookup_bucket(heap, &args[0], &args[1], fuel)
+        }
+        HamtIntrinsic::SessionInsertFresh => {
+            transient_hamt::session_insert_fresh(heap, &args[0], &args[1], &args[2], &args[3], fuel)
+        }
+        HamtIntrinsic::SessionSetBucket => {
+            transient_hamt::session_set_bucket(heap, &args[0], &args[1], &args[2], &args[3], fuel)
+        }
+        HamtIntrinsic::SessionFreeze => transient_hamt::session_freeze(heap, &args[0]),
+        HamtIntrinsic::SessionAbort => transient_hamt::session_abort(heap, &args[0]),
+        HamtIntrinsic::TrieSessionBegin => transient_trie::session_begin(heap, &args[0]),
+        HamtIntrinsic::TrieSessionInsert => {
+            transient_trie::session_insert(heap, &args[0], &args[1], &args[2], fuel)
+        }
+        HamtIntrinsic::TrieSessionRemove => {
+            transient_trie::session_remove(heap, &args[0], &args[1], fuel)
+        }
+        HamtIntrinsic::TrieSessionGet => {
+            transient_trie::session_get(heap, &args[0], &args[1], fuel)
+        }
+        HamtIntrinsic::TrieSessionFreeze => transient_trie::session_freeze(heap, &args[0], fuel),
+        HamtIntrinsic::TrieSessionAbort => transient_trie::session_abort(heap, &args[0]),
+        HamtIntrinsic::HashRingSessionBegin => transient_ring::session_begin(heap, &args[0], fuel),
+        HamtIntrinsic::HashRingSessionKey => transient_ring::session_key(heap, &args[0]),
+        HamtIntrinsic::HashRingSessionAdd => {
+            transient_ring::session_add(heap, &args[0], &args[1], &args[2], &args[3], fuel)
+        }
+        HamtIntrinsic::HashRingSessionRemove => {
+            transient_ring::session_remove(heap, &args[0], &args[1], fuel)
+        }
+        HamtIntrinsic::HashRingSessionFreeze => {
+            transient_ring::session_freeze(heap, &args[0], fuel)
+        }
+        HamtIntrinsic::HashRingSessionAbort => transient_ring::session_abort(heap, &args[0]),
     }
 }
 
@@ -199,6 +271,46 @@ pub(super) fn is_unique_node(heap: &Heap, val: &Value) -> Result<bool, Error> {
     heap.is_unique_reusable(tok.id())
 }
 
+pub(super) fn is_writable_node(heap: &Heap, id: ObjectId, mode: EditMode) -> Result<bool, Error> {
+    if !heap.is_unique_reusable(id)? {
+        return Ok(false);
+    }
+    match mode {
+        EditMode::Persistent => Ok(true),
+        EditMode::Session(tok) => {
+            let node_tok = match &heap.object(id)?.data {
+                Data::HamtLeaf { edit_token, .. } | Data::HamtBranch { edit_token, .. } => {
+                    *edit_token
+                }
+                _ => return Ok(false),
+            };
+            Ok(tok != 0 && node_tok == tok)
+        }
+    }
+}
+
+pub(super) fn is_prim_witness(heap: &Heap, witness: &Value) -> bool {
+    match witness {
+        Value::Object(tok) => heap.object(tok.id()).is_ok_and(|obj| {
+            matches!(
+                &obj.data,
+                Data::Tagged {
+                    tag,
+                    ordinary_fields: 2,
+                    fields,
+                    ..
+                } if tag == PRIM_WITNESS_TAG && fields.len() == 2
+            )
+        }),
+        Value::Aggregate {
+            tag,
+            ordinary_fields: 2,
+            fields,
+        } => tag == PRIM_WITNESS_TAG && fields.len() == 2,
+        _ => false,
+    }
+}
+
 pub(super) fn find_leaf_id(
     heap: &Heap,
     root: &Value,
@@ -212,7 +324,9 @@ pub(super) fn find_leaf_id(
             Value::Unit => return Ok(None),
             Value::Object(tok) => match &heap.object(tok.id())?.data {
                 Data::HamtLeaf { hash: h, .. } => return Ok((*h == hash).then_some(tok.id())),
-                Data::HamtBranch { bitmap, children } => {
+                Data::HamtBranch {
+                    bitmap, children, ..
+                } => {
                     charge(fuel, 1)?;
                     if shift > MAX_SHIFT {
                         return Err(unsupported("corrupt HAMT depth"));
@@ -250,7 +364,7 @@ pub(super) fn dfs_entry_reps(
     while let Some(id) = stack.pop() {
         charge(fuel, 1)?;
         match &heap.object(id)?.data {
-            Data::HamtLeaf { hash, entries } => {
+            Data::HamtLeaf { hash, entries, .. } => {
                 charge(fuel, entries.len())?;
                 for (k, v) in entries {
                     out.push((*hash, k.representation(), v.representation()));

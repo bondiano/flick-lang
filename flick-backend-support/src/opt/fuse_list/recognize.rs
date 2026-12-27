@@ -3,15 +3,15 @@
 
 use std::mem;
 
+use super::producers::{match_list_take_while, match_seq_step, seq_elem_ty};
+use super::safety::{ExprSafety, classify_expr_safety};
 use super::{Step, StepKind};
 use crate::Known;
 use crate::ir::{
-    Arith, BinOp, Constructor, Dict, Expr, ExprKind, IrType, Lang, Lit, Num, Param, Pat, Rep,
-    Stage, Stmt, TypeRef,
+    Constructor, Dict, Expr, ExprKind, IrType, Lang, Param, Pat, Rep, Stage, Stmt, TypeRef,
 };
 use crate::opt::fuse::{fresh_name, total};
 use crate::opt::inline::{exits, simple};
-use crate::opt::walk::applied;
 
 pub(super) struct Lambda2 {
     pub(super) pat1: Pat,
@@ -178,80 +178,15 @@ pub(super) fn two_param_lambda(f: &Expr) -> Option<(&Param, &Param, &Expr)> {
     (simple(&p1.pat) && simple(&p2.pat)).then_some((p1, p2, body))
 }
 
-pub(super) fn expr_total(e: &Expr) -> bool {
-    match &e.kind {
-        ExprKind::Lit(_)
-        | ExprKind::Local(_)
-        | ExprKind::Global { .. }
-        | ExprKind::Con(_)
-        | ExprKind::Label(_)
-        | ExprKind::ServiceTag(_)
-        | ExprKind::Lambda { .. }
-        | ExprKind::Task(_)
-        | ExprKind::Generate {
-            strict: false,
-            limit: None,
-            ..
-        } => true,
-        ExprKind::Tuple(items) | ExprKind::List(items) => items.iter().all(expr_total),
-        ExprKind::Record(fields) => fields.iter().all(|(_, v)| expr_total(v)),
-        ExprKind::Field(inner, _) | ExprKind::Not(inner) | ExprKind::Neg(_, inner) => {
-            expr_total(inner)
-        }
-        ExprKind::Binary(op, l, r) => is_total_binop(*op, r) && expr_total(l) && expr_total(r),
-        ExprKind::If(c, t, f) => expr_total(c) && expr_total(t) && expr_total(f),
-        ExprKind::Match(s, arms) => {
-            expr_total(s)
-                && arms
-                    .iter()
-                    .all(|a| a.guard.as_ref().is_none_or(expr_total) && expr_total(&a.body))
-        }
-        ExprKind::Block(stmts, tail) => {
-            stmts.iter().all(|s| {
-                matches!(
-                    s,
-                    Stmt::Let { pat, value, .. } if pat.irrefutable() && expr_total(value)
-                )
-            }) && expr_total(tail)
-        }
-        ExprKind::App { .. } => {
-            applied(e).is_some_and(|(_, args)| args.into_iter().all(expr_total))
-        }
-        _ => false,
-    }
-}
-
-fn is_total_binop(op: BinOp, rhs: &Expr) -> bool {
-    match op {
-        BinOp::Arith(Arith::Pow, Num::BigInt) => false,
-        BinOp::Arith(Arith::Div | Arith::Rem, Num::BigInt) => {
-            matches!(&rhs.kind, ExprKind::Lit(Lit::BigInt(s)) if s != "0")
-        }
-        _ => true,
-    }
-}
-
-pub(super) fn lambda1_total(f: &Expr) -> bool {
+pub(super) fn generated_total_ok(e: &Expr, lang: &Known<'_>) -> bool {
     matches!(
-        &f.kind,
-        ExprKind::Lambda { params, body }
-            if params.len() == 1
-                && params[0].stage == Stage::Pure
-                && params[0].pat.irrefutable()
-                && expr_total(body)
+        &e.kind,
+        ExprKind::Generate {
+            sync: false,
+            body,
+            ..
+        } if total(body) && classify_expr_safety(body, lang) != ExprSafety::IteratorCleanup
     )
-}
-
-pub(super) fn lambda2_total(f: &Expr) -> bool {
-    two_param_irrefutable(f).is_some_and(|(_, _, body)| expr_total(body))
-}
-
-pub(super) fn lambda2_total_with(f: &Expr, lang: &Known<'_>) -> bool {
-    lambda2_total(f) || super::zip::is_total_binary_global(f, lang)
-}
-
-pub(super) fn generated_total_ok(e: &Expr) -> bool {
-    matches!(&e.kind, ExprKind::Generate { body, .. } if total(body))
 }
 
 pub(super) struct MatchedStep<'a> {
@@ -260,9 +195,13 @@ pub(super) struct MatchedStep<'a> {
     pub(super) sum_dict: Option<Dict>,
     pub(super) arg_first: bool,
     pub(super) inner: &'a Expr,
+    pub(super) is_seq: bool,
 }
 
 pub(super) fn match_step<'a>(e: &'a Expr, lang: &Known<'_>) -> Option<MatchedStep<'a>> {
+    if let Some(m) = match_list_take_while(e, lang) {
+        return Some(m);
+    }
     let ExprKind::App {
         func,
         arg: list_arg,
@@ -287,6 +226,7 @@ pub(super) fn match_step<'a>(e: &'a Expr, lang: &Known<'_>) -> Option<MatchedSte
             sum_dict,
             arg_first: *arg_first,
             inner: list_arg,
+            is_seq: false,
         });
     }
     let kind = [
@@ -314,7 +254,38 @@ pub(super) fn match_step<'a>(e: &'a Expr, lang: &Known<'_>) -> Option<MatchedSte
         sum_dict: None,
         arg_first: *arg_first,
         inner: list_arg,
+        is_seq: false,
     })
+}
+
+/// Matches either a strict `List` step or a lazy `Seq` step.
+pub(super) fn match_any_step<'a>(e: &'a Expr, lang: &Known<'_>) -> Option<MatchedStep<'a>> {
+    match_step(e, lang).or_else(|| match_seq_step(e, lang))
+}
+
+/// Extracts the output element type of a non-consumer `List` or `Seq` step.
+pub(super) fn step_elem_out_ty(
+    ty: Option<&TypeRef>,
+    is_seq: bool,
+    lang: &Known<'_>,
+) -> Option<TypeRef> {
+    if is_seq {
+        seq_elem_ty(ty, lang)
+    } else {
+        list_elem_ty(ty, lang)
+    }
+}
+
+/// Extracts the inner `Option` payload type `T` from `Option T`.
+pub(super) fn option_inner_ty(opt_ty: Option<&TypeRef>, lang: &Known<'_>) -> Option<TypeRef> {
+    let ty = opt_ty?;
+    if !is_named_lang(ty, Lang::Option, lang) {
+        return None;
+    }
+    match &**ty {
+        IrType::Named { args, .. } if args.len() == 1 => Some(args[0].clone()),
+        _ => None,
+    }
 }
 
 pub(super) fn match_range(e: &Expr, lang: &Known<'_>) -> Option<(Expr, Expr)> {
@@ -341,6 +312,18 @@ pub(super) fn is_fusable_gen(e: &Expr) -> bool {
     )
 }
 
+pub(super) fn is_fusable_lazy_gen(e: &Expr) -> bool {
+    matches!(
+        &e.kind,
+        ExprKind::Generate {
+            strict: false,
+            sync: false,
+            limit: None,
+            ..
+        }
+    )
+}
+
 fn simple_gen_spine(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Each { body, .. } => simple_gen_spine(body),
@@ -357,10 +340,10 @@ pub(super) fn is_fusable_take_gen(gen_expr: &Expr) -> bool {
     matches!(
         &gen_expr.kind,
         ExprKind::Generate {
-            strict: true,
             sync: false,
             limit: None,
             body,
+            ..
         } if simple_gen_spine(body)
     )
 }

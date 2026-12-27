@@ -38,6 +38,36 @@ pub enum TargetKind {
     Wasm32,
 }
 
+/// Explicit SIMD / vector target-feature selection (`#2562`).
+///
+/// Default baseline profiles (`x86_64` SSE2, `aarch64` NEON, portable MVP `wasm32`)
+/// never assume optional target extensions unless explicitly enabled.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SimdFeature {
+    /// Target baseline: SSE2 on `x86_64`, NEON on `aarch64`, scalar MVP on `wasm32`.
+    #[default]
+    Baseline,
+    /// Explicit scalar-only codegen (disables SIMD vector chunks and loop vectorization hints).
+    ScalarOnly,
+    /// Opt-in `x86_64` AVX2 (`-mattr=+avx2`).
+    Avx2,
+    /// Opt-in WebAssembly SIMD128 (`-mattr=+simd128`).
+    WasmSimd128,
+}
+
+impl SimdFeature {
+    /// Canonical option/metadata label for `exports.json` and diagnostics.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Baseline => "baseline",
+            Self::ScalarOnly => "scalar",
+            Self::Avx2 => "+avx2",
+            Self::WasmSimd128 => "+simd128",
+        }
+    }
+}
+
 /// Complete explicit target description shared across lowering and host build steps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TargetProfile {
@@ -48,6 +78,7 @@ pub struct TargetProfile {
     pub pointer_bits: u8,
     pub tail_strategy: TailStrategy,
     pub supports_posix_host: bool,
+    pub simd: SimdFeature,
 }
 
 impl TargetProfile {
@@ -62,6 +93,7 @@ impl TargetProfile {
             pointer_bits: 64,
             tail_strategy: TailStrategy::MustTail,
             supports_posix_host: true,
+            simd: SimdFeature::Baseline,
         }
     }
 
@@ -77,6 +109,7 @@ impl TargetProfile {
             pointer_bits: 64,
             tail_strategy: TailStrategy::MustTail,
             supports_posix_host: true,
+            simd: SimdFeature::Baseline,
         }
     }
 
@@ -97,6 +130,94 @@ impl TargetProfile {
             pointer_bits: 32,
             tail_strategy: TailStrategy::LoopTrampoline,
             supports_posix_host: false,
+            simd: SimdFeature::Baseline,
+        }
+    }
+
+    /// Returns a copy of this target profile with an explicit [`SimdFeature`] mode.
+    #[must_use]
+    pub const fn with_simd(mut self, simd: SimdFeature) -> Self {
+        self.simd = simd;
+        self
+    }
+
+    /// Applies an explicit `--target-features` string, refusing unsupported target/feature pairs.
+    pub fn with_target_features(self, raw: &str) -> Result<Self, CodegenError> {
+        let trimmed = raw.trim();
+        let simd = match trimmed {
+            "" | "baseline" => SimdFeature::Baseline,
+            "scalar" | "none" | "-simd" | "-simd128" => SimdFeature::ScalarOnly,
+            "+sse2" | "sse2" => {
+                if self.kind != TargetKind::LinuxX86_64 {
+                    return Err(CodegenError::program(format!(
+                        "target feature `{trimmed}` is only supported on `x86_64-unknown-linux-gnu`, not `{}`",
+                        self.triple
+                    )));
+                }
+                SimdFeature::Baseline
+            }
+            "+avx2" | "avx2" => {
+                if self.kind != TargetKind::LinuxX86_64 {
+                    return Err(CodegenError::program(format!(
+                        "target feature `{trimmed}` is only supported on `x86_64-unknown-linux-gnu`, not `{}`",
+                        self.triple
+                    )));
+                }
+                SimdFeature::Avx2
+            }
+            "+simd128" | "simd128" => {
+                if self.kind != TargetKind::Wasm32 {
+                    return Err(CodegenError::program(format!(
+                        "target feature `{trimmed}` is only supported on `wasm32-unknown-unknown`, not `{}`",
+                        self.triple
+                    )));
+                }
+                SimdFeature::WasmSimd128
+            }
+            other => {
+                return Err(CodegenError::program(format!(
+                    "unsupported `--target-features` value `{other}`; supported values are `baseline`, `scalar`, `+sse2`, `+avx2` (x86_64), and `+simd128` (wasm32)"
+                )));
+            }
+        };
+        Ok(self.with_simd(simd))
+    }
+
+    /// Whether dense SIMD vector emission (LLVM loop vectorization hints and portable
+    /// 128-bit byte-scan chunks) is authorized on this target profile.
+    #[must_use]
+    pub const fn simd_vector_enabled(self) -> bool {
+        match self.simd {
+            SimdFeature::ScalarOnly => false,
+            SimdFeature::Baseline => {
+                matches!(
+                    self.kind,
+                    TargetKind::LinuxX86_64 | TargetKind::LinuxAarch64
+                )
+            }
+            SimdFeature::Avx2 => matches!(self.kind, TargetKind::LinuxX86_64),
+            SimdFeature::WasmSimd128 => matches!(self.kind, TargetKind::Wasm32),
+        }
+    }
+
+    /// Optional LLVM `-mattr=...` flag forwarded to `opt` and `llc`.
+    #[must_use]
+    pub const fn llvm_mattr(self) -> Option<&'static str> {
+        match self.simd {
+            SimdFeature::Avx2 => Some("+avx2"),
+            SimdFeature::WasmSimd128 => Some("+simd128"),
+            SimdFeature::Baseline | SimdFeature::ScalarOnly => None,
+        }
+    }
+
+    /// Nominal SIMD vector register width in bytes (`1` when scalar-only).
+    #[must_use]
+    pub const fn vector_width_bytes(self) -> u32 {
+        match self.simd {
+            SimdFeature::Avx2 => 32,
+            SimdFeature::WasmSimd128 => 16,
+            SimdFeature::Baseline if self.simd_vector_enabled() => 16,
+            SimdFeature::Baseline | SimdFeature::ScalarOnly => 1,
         }
     }
 

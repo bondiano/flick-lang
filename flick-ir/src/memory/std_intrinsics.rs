@@ -508,7 +508,8 @@ impl QueueIntrinsic {
     }
 }
 
-/// Pure persistent 32-way HAMT intrinsics for `HashMap` and `HashSet`.
+/// Persistent 32-way HAMT and bounded transient-session intrinsics for
+/// `HashMap`, `HashSet`, `Trie`, and `HashRing`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HamtIntrinsic {
     IsPrimDict,
@@ -525,12 +526,51 @@ pub enum HamtIntrinsic {
     PrimInsertMany,
     PrimRemoveMany,
     PrimUnion,
+    // Bounded edit-token transient sessions for HashMap / HashSet (`#2563`).
+    SessionBegin,
+    SessionIsPrim,
+    SessionWitness,
+    SessionPrimInsert,
+    SessionPrimRemove,
+    SessionPrimGet,
+    SessionLookupBucket,
+    SessionInsertFresh,
+    SessionSetBucket,
+    SessionFreeze,
+    SessionAbort,
+    // Bounded edit-token transient sessions for Trie (`#2563`).
+    TrieSessionBegin,
+    TrieSessionInsert,
+    TrieSessionRemove,
+    TrieSessionGet,
+    TrieSessionFreeze,
+    TrieSessionAbort,
+    // Bounded edit-token transient sessions for HashRing (`#2563`).
+    HashRingSessionBegin,
+    HashRingSessionKey,
+    HashRingSessionAdd,
+    HashRingSessionRemove,
+    HashRingSessionFreeze,
+    HashRingSessionAbort,
 }
 
 impl HamtIntrinsic {
     pub fn arity(self) -> usize {
         match self {
-            Self::IsPrimDict | Self::Size => 1,
+            Self::IsPrimDict
+            | Self::Size
+            | Self::SessionBegin
+            | Self::SessionIsPrim
+            | Self::SessionWitness
+            | Self::SessionFreeze
+            | Self::SessionAbort
+            | Self::TrieSessionBegin
+            | Self::TrieSessionFreeze
+            | Self::TrieSessionAbort
+            | Self::HashRingSessionBegin
+            | Self::HashRingSessionKey
+            | Self::HashRingSessionFreeze
+            | Self::HashRingSessionAbort => 1,
             Self::LookupBucket
             | Self::Collect
             | Self::PrimRemove
@@ -538,9 +578,45 @@ impl HamtIntrinsic {
             | Self::PrimHas
             | Self::PrimInsertMany
             | Self::PrimRemoveMany
-            | Self::PrimUnion => 2,
-            Self::SetBucket | Self::Build | Self::PrimInsert => 3,
-            Self::InsertFresh => 4,
+            | Self::PrimUnion
+            | Self::SessionPrimRemove
+            | Self::SessionPrimGet
+            | Self::SessionLookupBucket
+            | Self::TrieSessionRemove
+            | Self::TrieSessionGet
+            | Self::HashRingSessionRemove => 2,
+            Self::SetBucket
+            | Self::Build
+            | Self::PrimInsert
+            | Self::SessionPrimInsert
+            | Self::TrieSessionInsert => 3,
+            Self::InsertFresh
+            | Self::SessionInsertFresh
+            | Self::SessionSetBucket
+            | Self::HashRingSessionAdd => 4,
         }
+    }
+
+    /// Returns `true` for pure persistent HAMT operations that may be safely
+    /// memoized or deduplicated; mutable transient session operations return `false`.
+    #[must_use]
+    pub const fn is_pure_persistent(self) -> bool {
+        matches!(
+            self,
+            Self::IsPrimDict
+                | Self::LookupBucket
+                | Self::InsertFresh
+                | Self::SetBucket
+                | Self::Size
+                | Self::Collect
+                | Self::Build
+                | Self::PrimInsert
+                | Self::PrimRemove
+                | Self::PrimGet
+                | Self::PrimHas
+                | Self::PrimInsertMany
+                | Self::PrimRemoveMany
+                | Self::PrimUnion
+        )
     }
 }

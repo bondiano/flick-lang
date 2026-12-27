@@ -2,26 +2,30 @@
 //! used identically by both `native/linux-x86_64` and freestanding `native/wasm32`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 use std::rc::Rc;
 
+use flick_backend_support::specialize::arena_infer::FnArenaPlan;
 use flick_backend_support::specialize::loop_range::LoopRangeProof;
 use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SpecializedProgram, SymbolId};
-use flick_ir::{Program, Span, StorageOp};
+use flick_ir::{OwnershipEvidence, Program, Span, StorageOp};
 
 use super::CodegenError;
 use super::collections::GenAccumulator;
 use super::cps_analyze::CpsPlan;
 use super::cps_handle::ResumeHandle;
+use super::dense_simd::{ActiveDenseLoop, DenseScope};
 use super::escape::DirectClosure;
+pub use super::expr_eval::format_call_args;
+pub(super) use super::expr_eval::{expand_direct_closure_captures, strip_noop_lift};
 use super::ir_writer::{FuncWriter, ModuleWriter};
 use super::numeric::LlvmVal;
 use super::ownership::{collect_used_locals, emit_release_val, emit_retain_val};
 use super::pattern::{InlineOpArm, TypeRegistry};
+use super::pgo::CodegenProfile;
 use super::runtime_calls::RuntimeEmitter;
 use super::tail_trampoline::{FnSig, TailMode, TailPlan, extract_direct_call};
 use super::types::LlvmType;
-use super::unboxed::{UnboxedCatalog, emit_box_value, emit_unbox_value};
+use super::unboxed::UnboxedCatalog;
 
 /// Tail-call dispatch context for the function currently being lowered.
 pub enum TailContext {
@@ -49,6 +53,8 @@ pub(super) struct LoopTarget {
     pub res_slot: String,
     pub res_ty: LlvmType,
     pub var_scope_depth: usize,
+    pub arena_depth: usize,
+    pub loop_arena_reg: Option<String>,
 }
 
 /// Per-function lowering environment shared across expression helper modules.
@@ -85,8 +91,29 @@ pub struct FnLower<'a> {
     pub range_opt_enabled: bool,
     /// Active `#2535` loop range proof while lowering a guarded fast-path loop body.
     pub active_range_proof: Option<LoopRangeProof>,
+    /// Whether `#2562` dense collection SIMD loop lowering is enabled.
+    pub dense_simd_enabled: bool,
+    /// Active `#2562` dense loop state while lowering a proved fast-path loop body.
+    pub(super) active_dense_loop: Option<ActiveDenseLoop>,
+    /// Lexical facts (`zero_vars`, `len_bindings`, `fresh_buffers`) for `#2562` proofs.
+    pub(super) dense_scope: DenseScope,
+    /// Validated ownership evidence from `TypedMemoryProgram` and module exports.
+    pub ownership_evidence: &'a [OwnershipEvidence],
+    /// Current top-level Flick item name for matching `OwnershipEvidence`.
+    pub current_item: Option<String>,
     /// Active `Generate` list-builder stack for `Yield` expressions.
     pub(super) gen_stack: Vec<GenAccumulator>,
+    /// Inferred bounded-arena plan for the current function (`#2564`).
+    pub(super) fn_arena_plan: Option<FnArenaPlan>,
+    /// Active bump arenas in lexical nesting order: `(scope_id, llvm_ptr_reg)`.
+    pub(super) active_arenas: Vec<(usize, String)>,
+    /// Local variables provably holding `FLICK_FLAG_ARENA` pointers.
+    pub(super) arena_locals: BTreeSet<String>,
+    /// Optional validated `#2565` VM profile attached to this build.
+    pub(super) vm_profile: Option<&'a CodegenProfile>,
+    pub(super) current_source: Option<(String, String)>,
+    pub(super) next_branch_site: u32,
+    pub(super) next_match_site: u32,
 }
 
 impl<'a> FnLower<'a> {
@@ -130,8 +157,33 @@ impl<'a> FnLower<'a> {
             inline_handlers: BTreeMap::new(),
             range_opt_enabled: true,
             active_range_proof: None,
+            dense_simd_enabled: true,
+            active_dense_loop: None,
+            dense_scope: DenseScope::default(),
+            ownership_evidence: &[],
+            current_item: None,
             gen_stack: Vec::new(),
+            fn_arena_plan: None,
+            active_arenas: Vec::new(),
+            arena_locals: BTreeSet::new(),
+            vm_profile: None,
+            current_source: None,
+            next_branch_site: 0,
+            next_match_site: 0,
         }
+    }
+
+    /// Configures loop specialization toggles and ownership evidence for this function.
+    pub fn configure_loop_opts(
+        &mut self,
+        options: super::EmitOptions,
+        ownership_evidence: &'a [OwnershipEvidence],
+        current_item: Option<String>,
+    ) {
+        self.range_opt_enabled = options.range_opt;
+        self.dense_simd_enabled = options.dense_simd.is_enabled();
+        self.ownership_evidence = ownership_evidence;
+        self.current_item = current_item;
     }
 
     /// Registers an incoming owned function parameter.
@@ -162,7 +214,7 @@ impl<'a> FnLower<'a> {
             .get(name)
             .cloned()
             .ok_or_else(|| CodegenError::at(span, format!("unresolved local `{name}`")))?;
-        if self.catalog.is_managed(val.ty) {
+        if self.catalog.is_managed(val.ty) && !self.arena_locals.contains(name) {
             if self.owned.contains_key(name)
                 && !live_after.contains(name)
                 && !self.is_protected_outer(name)
@@ -189,9 +241,8 @@ impl<'a> FnLower<'a> {
         }
     }
 
-    /// Releases all remaining owned locals and all active mutable `var` slots before a
-    /// function return or tail call.
-    pub(super) fn release_all_owned_and_vars(&mut self) {
+    /// Releases all remaining owned locals and active `var` slots (without destroying arenas).
+    pub(super) fn release_owned_and_vars_only(&mut self) {
         let remaining: Vec<(String, LlvmVal)> = self
             .owned
             .iter()
@@ -210,6 +261,13 @@ impl<'a> FnLower<'a> {
         for name in var_names {
             self.emit_release_var_slot(&name);
         }
+    }
+
+    /// Releases all remaining owned locals, active mutable `var` slots, and active
+    /// inferred bump arenas before a function return or tail call.
+    pub(super) fn release_all_owned_and_vars(&mut self) {
+        self.release_owned_and_vars_only();
+        self.emit_destroy_all_arenas();
     }
 
     pub(super) fn emit_release_var_slot(&mut self, name: &str) {
@@ -238,7 +296,7 @@ impl<'a> FnLower<'a> {
         if let SpecExprKind::Local(name) = &stripped.kind
             && let Some(val) = self.locals.get(name).cloned()
         {
-            if !self.catalog.is_managed(val.ty) {
+            if !self.catalog.is_managed(val.ty) || self.arena_locals.contains(name) {
                 return Ok((val, false));
             }
             if self.owned.contains_key(name) {
@@ -249,8 +307,9 @@ impl<'a> FnLower<'a> {
                 return Ok((val, false));
             }
         }
+        let is_arena = self.is_arena_value_expr(stripped);
         let val = self.lower_expr_live(expr, live_after)?;
-        let release = self.catalog.is_managed(val.ty);
+        let release = self.catalog.is_managed(val.ty) && !(is_arena && val.ty == LlvmType::Ptr);
         Ok((val, release))
     }
 
@@ -278,8 +337,7 @@ impl<'a> FnLower<'a> {
                 let c = self.lower_expr_live(cond, &cond_live)?;
                 let lbl_t = self.fw.fresh_label("if.t");
                 let lbl_e = self.fw.fresh_label("if.e");
-                self.fw
-                    .emit_term(&format!("br i1 {}, label %{lbl_t}, label %{lbl_e}", c.repr));
+                self.emit_cond_br(&c.repr, &lbl_t, &lbl_e);
 
                 let saved_owned = self.owned.clone();
                 self.fw.start_block(&lbl_t);
@@ -359,7 +417,8 @@ impl<'a> FnLower<'a> {
                 let slots = param_slots.clone();
                 let sig = &self.sigs[target];
                 let evaled = self.eval_args(args, &sig.params, &empty)?;
-                self.release_all_owned_and_vars();
+                self.release_owned_and_vars_only();
+                self.emit_reset_for_self_tail();
                 for ((slot, ty), val) in slots.iter().zip(evaled) {
                     let c = self.coerce(val, *ty);
                     self.fw
@@ -382,7 +441,8 @@ impl<'a> FnLower<'a> {
                 let slots = param_slots.clone();
                 let sig = &self.sigs[target];
                 let evaled = self.eval_args(args, &sig.params, &empty)?;
-                self.release_all_owned_and_vars();
+                self.release_owned_and_vars_only();
+                self.emit_reset_for_self_tail();
                 for ((slot, ty), val) in slots.iter().zip(evaled) {
                     let c = self.coerce(val, *ty);
                     self.fw
@@ -395,88 +455,4 @@ impl<'a> FnLower<'a> {
             TailContext::None => Ok(false),
         }
     }
-
-    pub(super) fn eval_args(
-        &mut self,
-        args: &[&SpecExpr],
-        params: &[(String, LlvmType)],
-        live_after: &BTreeSet<String>,
-    ) -> Result<Vec<LlvmVal>, CodegenError> {
-        let mut live_after_arg = vec![BTreeSet::new(); args.len()];
-        let mut acc = live_after.clone();
-        for idx in (0..args.len()).rev() {
-            live_after_arg[idx].clone_from(&acc);
-            collect_used_locals(args[idx], &self.direct_closures, &mut acc);
-        }
-        let mut out = Vec::with_capacity(args.len());
-        for ((arg, (_, pty)), arg_live) in args.iter().zip(params).zip(&live_after_arg) {
-            let v = self.lower_expr_live(arg, arg_live)?;
-            out.push(self.coerce(v, *pty));
-        }
-        Ok(out)
-    }
-
-    pub(super) fn coerce(&mut self, val: LlvmVal, target: LlvmType) -> LlvmVal {
-        if val.ty == target {
-            return val;
-        }
-        match (val.ty, target) {
-            (a, b) if a.int_bits().is_some() && b.int_bits().is_some() => {
-                let ab = a.int_bits().unwrap_or(32);
-                let bb = b.int_bits().unwrap_or(32);
-                let reg = self.fw.fresh_reg("cast");
-                let op = if ab < bb { "sext" } else { "trunc" };
-                self.fw.emit(&format!(
-                    "{reg} = {op} {} {} to {}",
-                    a.ir_name(),
-                    val.repr,
-                    b.ir_name()
-                ));
-                LlvmVal::new(b, reg)
-            }
-            (_, LlvmType::Ptr) => {
-                emit_box_value(self.catalog, self.mw, self.rt, &mut self.fw, &val)
-            }
-            (LlvmType::Ptr, target) => emit_unbox_value(
-                self.catalog,
-                self.mw,
-                self.rt,
-                &mut self.fw,
-                &val,
-                target,
-                true,
-            ),
-            _ => val,
-        }
-    }
-}
-
-fn strip_noop_lift(mut expr: &SpecExpr) -> &SpecExpr {
-    while let SpecExprKind::Lift(inner, _) = &expr.kind {
-        expr = inner;
-    }
-    expr
-}
-
-pub(super) fn expand_direct_closure_captures(
-    live: &mut BTreeSet<String>,
-    direct_closures: &BTreeMap<String, DirectClosure>,
-) {
-    let extras: Vec<String> = live
-        .iter()
-        .filter_map(|name| direct_closures.get(name))
-        .flat_map(|dc| dc.captures.iter().map(|(c, _)| c.clone()))
-        .collect();
-    live.extend(extras);
-}
-
-pub fn format_call_args(args: &[LlvmVal]) -> String {
-    let mut s = String::new();
-    for (i, a) in args.iter().enumerate() {
-        if i > 0 {
-            s.push_str(", ");
-        }
-        let _ = write!(s, "{} {}", a.ty.ir_name(), a.repr);
-    }
-    s
 }

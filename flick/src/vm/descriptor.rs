@@ -52,6 +52,10 @@ fn opt(
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "declares official flick/vm CLI option descriptors in one table"
+)]
 fn vm_options() -> Vec<OptionDescriptor> {
     let mut opts = vec![
         opt(
@@ -145,6 +149,24 @@ fn vm_options() -> Vec<OptionDescriptor> {
             &[],
             &[Verb::Run],
             "Call the code pinned as `<group>:<member>` in `--store` with the arguments, each a Flick literal, and print its result.",
+        ),
+        opt(
+            "record-profile",
+            ValueKind::Text,
+            false,
+            None,
+            &[],
+            &[Verb::Run],
+            "Write a deterministic, privacy-safe CBOR VM profile (`flick.vm-profile` v1) to this path for opt-in AOT guidance (`--vm-profile`).",
+        ),
+        opt(
+            "profile-label",
+            ValueKind::Text,
+            false,
+            None,
+            &[],
+            &[Verb::Run],
+            "Optional sanitized training workload label stored in the `--record-profile` header (default: `vm-run`).",
         ),
     ];
     opts.extend(vm_limit_options());

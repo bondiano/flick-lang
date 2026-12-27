@@ -113,7 +113,7 @@ impl Machine<'_, '_> {
                 rep,
                 layout,
             } => {
-                self.exec_construct(*dst, *tag, fields, dicts, *rep, layout.as_deref())?;
+                self.exec_construct(*dst, *tag, fields, dicts, *rep, layout.as_deref(), code, pc)?;
             }
             Instr::DropReuse { dst, object } => {
                 let candidate = self.take_value_at(base, *object)?;

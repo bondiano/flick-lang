@@ -174,6 +174,7 @@ pub struct BuildPolicy {
     pub debug_info: DebugInfoPolicy,
     pub lto: LtoPolicy,
     pub pgo_profile: Option<String>,
+    pub vm_profile: Option<String>,
 }
 
 fn opt_error(message: impl Into<String>) -> Vec<Diagnostic> {
@@ -200,6 +201,10 @@ fn find_opt<'a>(request: &'a BuildRequest, key: &str) -> Option<&'a str> {
 impl BuildPolicy {
     /// Resolves orthogonal LLVM optimization, debug, LTO, and PGO policies from
     /// `request`, enforcing explicit unsupported-capability checks for `target`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "resolves all orthogonal optimization, debug, LTO, PGO, and VM profile options together"
+    )]
     pub fn resolve(request: &BuildRequest, target: TargetKind) -> Result<Self, Vec<Diagnostic>> {
         let profile = match find_opt(request, "build.profile") {
             Some(raw) => OptProfile::parse(raw).ok_or_else(|| {
@@ -281,6 +286,9 @@ impl BuildPolicy {
         let pgo_profile = find_opt(request, "pgo-profile")
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
+        let vm_profile = find_opt(request, "vm-profile")
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
 
         if target == TargetKind::Wasm32 && lto != LtoPolicy::None {
             return Err(opt_error(format!(
@@ -302,6 +310,7 @@ impl BuildPolicy {
             debug_info,
             lto,
             pgo_profile,
+            vm_profile,
         })
     }
 
@@ -316,6 +325,7 @@ impl BuildPolicy {
             "debug_info": self.debug_info.as_str(),
             "lto": self.lto.as_str(),
             "pgo_profile": self.pgo_profile,
+            "vm_profile": self.vm_profile,
         })
     }
 }
@@ -380,8 +390,21 @@ pub fn option_descriptors() -> Vec<OptionDescriptor> {
         OptionDescriptor {
             parameter: Parameter {
                 name: "pgo-profile".into(),
-                kind: ValueKind::Text,
-                help: "Optional explicit PGO training profile path for `-fprofile-instr-use` (omitted by default for deterministic builds).".into(),
+                kind: ValueKind::Path,
+                help: "Optional explicit LLVM instrumentation PGO profile (`.profdata`) for `-fprofile-instr-use` (native ELF only; distinct from `--vm-profile`).".into(),
+                required: false,
+                multiple: false,
+            },
+            default: None,
+            implicit_value: None,
+            choices: Vec::new(),
+            verbs: verbs.clone(),
+        },
+        OptionDescriptor {
+            parameter: Parameter {
+                name: "vm-profile".into(),
+                kind: ValueKind::Path,
+                help: "Optional explicit CBOR VM profile (`flick.vm-profile` v1) guiding specialization priority and LLVM `!prof` metadata (omitted by default for deterministic builds).".into(),
                 required: false,
                 multiple: false,
             },
@@ -461,6 +484,7 @@ mod tests {
         assert_eq!(dbg.debug_info, DebugInfoPolicy::Full);
         assert_eq!(dbg.lto, LtoPolicy::None);
         assert_eq!(dbg.pgo_profile, None);
+        assert_eq!(dbg.vm_profile, None);
 
         let fast = BuildPolicy::resolve(
             &req(Profile::Release, vec![("build.profile", "fast")]),
@@ -536,11 +560,30 @@ mod tests {
 
         // Max on wasm32 defaults LTO to none so `flick build --target native --triple wasm32-unknown-unknown --profile max` works cleanly.
         let max_wasm = BuildPolicy::resolve(
-            &req(Profile::Release, vec![("build.profile", "max")]),
+            &req(
+                Profile::Release,
+                vec![
+                    ("build.profile", "max"),
+                    ("option.vm-profile", "profiles/train.vmprof"),
+                ],
+            ),
             TargetKind::Wasm32,
         )
-        .expect("max wasm32");
+        .expect("max wasm32 with vm-profile");
         assert_eq!(max_wasm.llvm_opt, OptLevel::O3);
         assert_eq!(max_wasm.lto, LtoPolicy::None);
+        assert_eq!(
+            max_wasm.vm_profile.as_deref(),
+            Some("profiles/train.vmprof")
+        );
+
+        let descs = option_descriptors();
+        for name in ["pgo-profile", "vm-profile"] {
+            let opt = descs
+                .iter()
+                .find(|d| d.parameter.name == name)
+                .expect("profile option declared");
+            assert_eq!(opt.parameter.kind, ValueKind::Path);
+        }
     }
 }

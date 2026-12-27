@@ -3,7 +3,7 @@
 module Bench.Fp.Negative.HiddenEffectPureCb exposing (..)
 
 service Audit =
-  record : Int ->{} Int
+  record : Int -> Int
 
 apply_pure : (Int -> Int) -> Int -> Int
 let apply_pure f x = f x

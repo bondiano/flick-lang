@@ -22,6 +22,10 @@ use super::machine::Machine;
 use super::opcode::{Instr, ValueSource};
 
 impl Machine<'_, '_> {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "hot constructor execution receiving decoded opcode fields and site (code, pc)"
+    )]
     pub(super) fn exec_construct(
         &mut self,
         dst: usize,
@@ -30,6 +34,8 @@ impl Machine<'_, '_> {
         dicts: &[usize],
         rep: ValueRep,
         layout: Option<&CellLayout>,
+        code: usize,
+        pc: usize,
     ) -> Result<(), Error> {
         self.stage_slots(fields)?;
         self.stage_slots(dicts)?;
@@ -44,6 +50,12 @@ impl Machine<'_, '_> {
             .get(tag)
             .copied()
             .unwrap_or_else(|| intern_tag(&self.image.tags[tag]));
+        if dicts.is_empty()
+            && layout.is_none()
+            && let Some(val) = self.try_alloc_scratch_construct(code, pc, tag_id, fields.len())
+        {
+            return self.store_value(dst, val);
+        }
         // the failure path releases the staged values
         let val = self.heap.construct_with_rep_and_layout(
             tag_id,
@@ -126,10 +138,10 @@ impl Machine<'_, '_> {
                 let mut raw_buf = [FlatVal::UNINIT; 16];
                 raw_buf[..len].copy_from_slice(&self.scratch[..len]);
                 self.scratch.clear();
-                self.heap.alloc_record_shaped(raw_shape, &raw_buf[..len])
+                self.alloc_record_or_scratch(code, pc, raw_shape, &raw_buf[..len])
             } else {
                 let vals = mem::take(&mut self.scratch);
-                self.heap.alloc_record_shaped(raw_shape, &vals)
+                self.alloc_record_or_scratch(code, pc, raw_shape, &vals)
             }
         } else if len <= 16 {
             let mut buf = [FlatVal::UNINIT; 16];
@@ -137,7 +149,7 @@ impl Machine<'_, '_> {
                 buf[dst_slot] = self.scratch[src_idx];
             }
             self.scratch.clear();
-            self.heap.alloc_record_shaped(shape, &buf[..len])
+            self.alloc_record_or_scratch(code, pc, shape, &buf[..len])
         } else {
             let sorted: Vec<FlatVal> = spec
                 .canon_perm
@@ -145,7 +157,7 @@ impl Machine<'_, '_> {
                 .map(|&idx| self.scratch[idx])
                 .collect();
             self.scratch.clear();
-            self.heap.alloc_record_shaped(shape, &sorted)
+            self.alloc_record_or_scratch(code, pc, shape, &sorted)
         };
         self.store_value(dst, val)
     }

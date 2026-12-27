@@ -45,12 +45,12 @@ let main () =
   let (checksum, evals, pulse, pair, scale) = run_control 2000
   Host.raw_stdout_line
     ("checksum="
-    ++ Int.to_string checksum
-    ++ " evals="
-    ++ Int.to_string evals
-    ++ " pulse="
-    ++ Int.to_string pulse
-    ++ " pair="
-    ++ Int.to_string pair
-    ++ " scale="
-    ++ Int.to_string scale)
+      ++ Int.to_string checksum
+      ++ " evals="
+      ++ Int.to_string evals
+      ++ " pulse="
+      ++ Int.to_string pulse
+      ++ " pair="
+      ++ Int.to_string pair
+      ++ " scale="
+      ++ Int.to_string scale)

@@ -1,39 +1,11 @@
-//! The release optimizer: typed IR passes that keep every observable
-//! contract of the debug lowering. Rules: `docs/src/content/docs/reference/codegen.md`.
+//! Release optimizer over typed IR preserving debug-lowering contracts
+//! (`docs/src/content/docs/reference/codegen.md`).
 //!
-//! - [`devirt`]: a default an instance takes as its own method, the code of
-//!   methods of known instances, and a `match` of a known constructor;
-//! - [`specialize`]: a copy of a function of the module for the numeric
-//!   instances it is called with, whose methods become operators;
-//! - [`cost`]: unified call-site release inlining (small functions, single-use
-//!   private callees, projections, shape-driven combinators, and target
-//!   [`InlineCost`] boundary savings) with separate work and size budgets;
-//! - [`beta`]: beta reduction and block hoisting out of call positions;
-//! - [`project`]: a known projection, a path of field reads, applied or
-//!   mapped over a list by `List.map`, is its reads;
-//! - [`known`]: a function that chooses what it gives is inlined where that
-//!   spares an object, and a `match` goes to where its data is known, so a
-//!   value built only to be taken apart is not built;
-//! - [`fold`]: literal expressions with exact JS semantics, constant branches;
-//! - [`bounds`]: a guard that is the bounds check of a proven read is one
-//!   checked read;
-//! - [`shape`]: `List.length`, `List.get` and field reads of literals;
-//! - alias and constant propagation, and moving a pure value that cannot
-//!   throw to its one use;
-//! - [`fuse`]: `Seq` and `List` combinators of a `for` run in its loop;
-//! - [`lazy`]: lazy cells a program need not make: one nothing reads, one of
-//!   a value, made done, and one forced where it is made; a force of a cell an
-//!   earlier force left done; a pure, loop-invariant lazy hoisted out of a
-//!   loop; and no state for a `let lazy` read once;
-//! - [`sroa`]: temporary records and tuples split into their parts;
-//! - dead code: unused pure bindings and private top-level values.
-//!
-//! Code generation adds the rest in release: worker functions for known
-//! full applications (`add$2`) and direct methods of canonical instances.
-//! Nothing here reassociates arithmetic, folds `x * 0`, runs or memoizes a
-//! task, merges layers, moves a service lookup across `provide` or drops a
-//! runtime call: only pure code is rewritten, and the lazy cells of [`lazy`],
-//! each a contextual equivalence of the core.
+//! Passes: [`devirt`], [`specialize`], [`cost`] (unified call-site inlining),
+//! [`beta`], [`project`], [`known`], [`fold`], [`bounds`], [`shape`], alias/const
+//! propagation, [`fuse`], [`lazy`], [`sroa`], and dead-code elimination.
+//! Only pure code and [`lazy`] cells are rewritten — no arithmetic reassociation,
+//! task memoization, layer merging, or effect reordering.
 
 #[cfg(feature = "typed-ir")]
 mod annotated;
@@ -69,14 +41,19 @@ mod walk;
 pub use annotated::optimize_annotated;
 pub use bounds::BoundsRewrite;
 pub use cost::{
-    CostScope, InlineBudget, InlineCost, InlineWorkBudget, LocalBinding, ModuleInlineStats,
-    NoInlineCost, OptimizeContext, OptimizeReport, ResultContext, module_ir_nodes,
+    CostScope, DEFAULT_MIN_HOT_CALLS, InlineBudget, InlineCost, InlineWorkBudget, LocalBinding,
+    ModuleInlineStats, NoInlineCost, OptimizeContext, OptimizeReport, ProfileInlineCost,
+    ResultContext, module_ir_nodes,
 };
 pub use eval::{
     BodyKey, BodyStats, EvalDecision, EvalDecisionKind, EvalDecisionOutcome, EvalTelemetry,
     InlineDecision, InlineDecisionOutcome, InlinePolicy, InlineTelemetry, IrShapeCounts,
     OptimizeTelemetry, OptimizeTelemetryReport, count_expr_ir_shape, count_module_ir_shape,
     stop_reason_str,
+};
+pub use fuse_list::{
+    FusedLoopKind, FusionDecision, FusionOutcome, FusionReport, FusionSkipReason,
+    PipelineProducerKind,
 };
 #[cfg(feature = "native-project")]
 pub use legacy_bare::{strip_legacy_bare_generic, strip_legacy_bare_types};
@@ -275,12 +252,17 @@ fn optimize_inner(
             resort::drop_repeated(body, ctx.lang);
             let rewrites = telemetry.as_mut().map(|(t, _)| (&*name, &mut t.bounds));
             bounds::fuse_guards(body, &mut fresh, ctx.lang, rewrites);
-            fuse_list::fuse_with(
+            let mut pre_report = telemetry.as_ref().map(|_| FusionReport::default());
+            fuse_list::fuse_with_report(
                 body,
                 &mut fresh,
                 ctx.lang,
                 fuse_list::FuseMode::DeferKnownLists,
+                pre_report.as_mut(),
             );
+            if let (Some(rep), Some((t, _))) = (pre_report, telemetry.as_mut()) {
+                t.fusion.merge_fused(rep);
+            }
         }
     }
     specialize::specialize_with_types(
@@ -406,7 +388,9 @@ fn run_round(
             elsewhere(m, n)
         }
     };
-    for item in &mut module.items {
+    let order = cost::item_visitation_order(&mod_name, &module.items, ctx.inline_cost);
+    for idx in order {
+        let item = &mut module.items[idx];
         let (mode, enclosing) = cost::CostRound::mode_of(item);
         let compact = item.optimize_mode() == Some(flick_ir::OptimizeMode::Size);
         for body in bodies(item) {
@@ -468,7 +452,13 @@ fn run_round(
     run_eval_pass(module, ctx, instances, &cost_round, &arities, st);
     for item in &mut module.items {
         for body in bodies(item) {
-            if fuse_list::fuse(body, &mut st.fresh, ctx.lang) {
+            if fuse_list::fuse_with_report(
+                body,
+                &mut st.fresh,
+                ctx.lang,
+                fuse_list::FuseMode::All,
+                st.telemetry.as_mut().map(|(t, _)| &mut t.fusion),
+            ) {
                 fuse::fuse_for(body, &mut st.fresh, ctx.lang);
                 simplify_with(body, &arities, ctx.lang, st.preserve_types);
             }

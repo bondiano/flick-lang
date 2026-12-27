@@ -14,6 +14,7 @@ pub(super) struct FrameExtras {
     pub(super) vars: Vec<FlatVal>,
     pub(super) iterators: Vec<FlatVal>,
     pub(super) recovery_id: Option<usize>,
+    pub(super) scratch_scope: Option<u64>,
 }
 
 pub(super) struct Frame {
@@ -51,6 +52,7 @@ impl Frame {
                 vars: Vec::new(),
                 iterators: Vec::new(),
                 recovery_id: Some(id),
+                scratch_scope: None,
             })
         });
         Self {
@@ -69,10 +71,26 @@ impl Frame {
     }
 
     #[inline]
+    pub(super) fn scratch_scope(&self) -> Option<u64> {
+        self.extras.as_deref().and_then(|e| e.scratch_scope)
+    }
+
+    #[inline]
+    pub(super) fn set_scratch_scope(&mut self, scope: Option<u64>) {
+        if let Some(id) = scope {
+            self.extras
+                .get_or_insert_with(|| Box::new(FrameExtras::default()))
+                .scratch_scope = Some(id);
+        } else if let Some(extras) = self.extras.as_deref_mut() {
+            extras.scratch_scope = None;
+        }
+    }
+
+    #[inline]
     pub(super) fn has_resources(&self) -> bool {
-        self.extras
-            .as_deref()
-            .is_some_and(|e| !e.vars.is_empty() || !e.iterators.is_empty())
+        self.extras.as_deref().is_some_and(|e| {
+            !e.vars.is_empty() || !e.iterators.is_empty() || e.scratch_scope.is_some()
+        })
     }
 
     #[inline]

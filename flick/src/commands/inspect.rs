@@ -7,6 +7,10 @@ mod doc;
 pub use doc::doc;
 mod doc_official;
 mod doc_run;
+mod projection;
+mod vm_profile;
+#[cfg(feature = "wasm-backends")]
+pub use projection::{interface_of, projection_of};
 
 use std::mem;
 use std::path::PathBuf;
@@ -14,16 +18,14 @@ use std::path::PathBuf;
 use flick_backend::{ArtifactKind, Verb};
 use flick_core::build::{self, Extras};
 use flick_core::diagnostics::{Code, Diagnostic, Severity, codes};
-use flick_core::iface::{self, Export, Interface, Target};
+use flick_core::iface::{self, Export, Target};
 use flick_core::project::config::{Kind, MAIN_ENTRY};
-use flick_core::project::{self, Analysis, Analyzed, Compilation, Host, Project, TargetOverride};
-use flick_core::projection::Projected;
+use flick_core::project::{self, Compilation, Project, TargetOverride};
 use flick_core::source::{FileId, SourceMap};
 use flick_core::types::{
-    builtin_sources, builtins, builtins_of, decl_param_names, format_interface_summary,
-    implicit_package_of,
+    builtin_sources, builtins_of, decl_param_names, format_interface_summary, implicit_package_of,
 };
-use flick_core::{ir, projection, syntax};
+use flick_core::{ir, syntax};
 
 use super::build::{BuildPlan, Purpose, artifacts, target_override, write};
 use super::check::select;
@@ -235,6 +237,9 @@ fn inspect_missing_module(
 }
 
 pub fn inspect(options: &InspectArguments, explicit: Option<&str>) -> Outcome {
+    if options.emit == Representation::VmProfile {
+        return vm_profile::inspect(&options.module);
+    }
     let target = if options.emit == Representation::Output {
         match prepare_inspect_target(explicit, options) {
             Ok(target) => Some(target),
@@ -349,7 +354,7 @@ fn inspect_module(
         Representation::Variance => Ok(format_interface_summary(&module.interface, &|export| {
             compiled_param_names(checked, export).or_else(|| builtin_param_names(export))
         })),
-        Representation::Mapping => projected(explicit, &options.module)
+        Representation::Mapping => projection::projected(explicit, &options.module)
             .map_err(|error| failure(mem::take(&mut checked.sources), codes::P010, error))?
             .ok_or_else(|| {
                 failure(
@@ -358,6 +363,7 @@ fn inspect_module(
                     format!("no projection of `{}`", options.module),
                 )
             }),
+        Representation::VmProfile => unreachable!("handled before compilation"),
         Representation::Iface => {
             let package = checked
                 .project
@@ -566,65 +572,4 @@ fn builtin_param_names(export: &Export) -> Option<Vec<String>> {
         .find(|(name, _)| *name == export.entity.module)?;
     let parsed = syntax::parse(source, FileId::default());
     decl_param_names(&parsed.tree, source, &export.entity.name)
-}
-
-/// The editor projection of `module` and its span maps, as JSON.
-fn projected(explicit: Option<&str>, module: &str) -> Result<Option<String>, String> {
-    let host = FsHost::without_backends();
-    let mut sources = SourceMap::default();
-    let Ok((project, roots)) = select(&host, &mut sources, explicit, &[]) else {
-        return Ok(None);
-    };
-    let analysis = project::analyze(&host, &mut sources, project.as_ref(), &roots);
-    let Some(analyzed) = analysis.module(module) else {
-        return Ok(None);
-    };
-    let text = &sources.get(analyzed.file).text;
-    let specifier = |m: &str| projection::relative(module, m);
-    let projected = projection_of(
-        &host,
-        &analysis,
-        project.as_ref(),
-        analyzed,
-        text,
-        &specifier,
-    )?;
-    Ok(serde_json::to_string_pretty(&projected).ok())
-}
-
-/// The projection of `module` of `analysis`, in `project`:
-/// the modules it refers to by their interfaces, its imports at
-/// `specifier`'s paths.
-pub fn projection_of(
-    host: &impl Host,
-    analysis: &Analysis,
-    project: Option<&Project>,
-    module: &Analyzed,
-    text: &str,
-    specifier: &dyn Fn(&str) -> String,
-) -> Result<Projected, String> {
-    let fingerprint = project::analysis_fingerprint(&analysis.compilation)?;
-    let lookup = |m: &str| interface_of(analysis, m);
-    let package = |m: &str| match analysis.module(m) {
-        Some(found) if found.package.is_some() => found.package.clone(),
-        Some(_) => project.and_then(|p| project::project_name(host, p)),
-        None => None,
-    };
-    Ok(projection::project(
-        module,
-        text,
-        &fingerprint,
-        &lookup,
-        &package,
-        specifier,
-    ))
-}
-
-/// The interface of `module`: the analysis's own, a loaded package's, or a built-in.
-pub fn interface_of(analysis: &Analysis, module: &str) -> Option<Interface> {
-    analysis
-        .module(module)
-        .map(|a| a.interface.clone())
-        .or_else(|| analysis.packages.get(module).map(|(i, _)| i.clone()))
-        .or_else(|| builtins().iter().find(|i| i.module == module).cloned())
 }

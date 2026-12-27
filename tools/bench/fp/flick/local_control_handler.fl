@@ -41,7 +41,7 @@ let run_workload n seed =
     try drive n seed 0 with
     | Policy.adjust x -> resume (if x < 16384 then x + 23 else x - 7)
     | return (r, c) -> (r, c, (r * 3 + c) % 65521)
-  { result = result; handled = handled; returned = returned; aborted = run_abort_probe 12 }
+  { result; handled; returned; aborted = run_abort_probe 12 }
 
 @export "bench_checksum"
 bench_checksum : Unit -> Int
@@ -54,10 +54,10 @@ let main () =
   let s = run_workload 4096 12345
   Host.raw_stdout_line
     ("result="
-    ++ Int.to_string s.result
-    ++ " handled="
-    ++ Int.to_string s.handled
-    ++ " returned="
-    ++ Int.to_string s.returned
-    ++ " aborted="
-    ++ Int.to_string s.aborted)
+      ++ Int.to_string s.result
+      ++ " handled="
+      ++ Int.to_string s.handled
+      ++ " returned="
+      ++ Int.to_string s.returned
+      ++ " aborted="
+      ++ Int.to_string s.aborted)

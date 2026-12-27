@@ -185,6 +185,8 @@ pub struct PrepareOpts {
     pub switch_tag: bool,
     pub tagged_sum_returns: bool,
     pub shared_tail_resume: bool,
+    /// Infers bounded per-frame scratch arenas for non-escaping allocations (`#2564`).
+    pub auto_arenas: bool,
     /// Lets code a debugger has no names for become a part of its caller, as a
     /// named helper does.
     pub nameless_helpers: bool,
@@ -221,6 +223,7 @@ impl PrepareOpts {
             switch_tag: true,
             tagged_sum_returns: true,
             shared_tail_resume: true,
+            auto_arenas: true,
             nameless_helpers: true,
         }
     }
@@ -249,6 +252,7 @@ impl PrepareOpts {
             switch_tag: false,
             tagged_sum_returns: false,
             shared_tail_resume: false,
+            auto_arenas: false,
             nameless_helpers: false,
         }
     }

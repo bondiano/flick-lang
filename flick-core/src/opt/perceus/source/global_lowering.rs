@@ -77,22 +77,20 @@ impl Lower<'_> {
         }
     }
 
-    #[cfg_attr(
-        target_arch = "wasm32",
-        expect(
-            clippy::unused_self,
-            reason = "list_fuse context is native-only because flick-backend-support is gated off wasm32"
-        )
-    )]
+    #[cfg_attr(target_arch = "wasm32", expect(clippy::unused_self, reason = "native-only"))]
     fn maybe_fuse_list(&mut self, owner: &Name, expr: &Expr) -> Option<Expr> {
         #[cfg(not(target_arch = "wasm32"))]
         {
             if !self.optimize_body() {
                 return None;
             }
-            self.list_fuse
+            let fused = self.list_fuse.as_mut().and_then(|c| c.fuse_expr(owner, expr));
+            let base = fused.as_ref().unwrap_or(expr);
+            let mat = self
+                .transient_sessions
                 .as_mut()
-                .and_then(|ctx| ctx.fuse_expr(owner, expr))
+                .and_then(|c| c.materialize_for_global(owner, base));
+            mat.or(fused)
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -107,6 +105,9 @@ impl Lower<'_> {
         }
         if name.module == "$rt" {
             return self.synth_rt_global(name, span);
+        }
+        if name.module == "$transient" {
+            return self.synth_transient_global(name, span);
         }
         let Some(&item) = self.sources.get(name) else {
             if self.external_globals.contains(name) {
@@ -467,11 +468,7 @@ pub(super) fn foreign_intrinsic_adapter_valid(value: &Foreign, kind: Intrinsic) 
             }
     }) && (callback
         .is_none_or(|index| adapter.callbacks.get(index) == Some(&Some(1))));
-    // These are internal language operations, not a host export of
-    // mutable data. Ref contents stay immutable owned values; writes
-    // replace slots, and reads retain before returning. Defensive host
-    // copies are therefore discharged by the intrinsic's ownership
-    // contract, not erased for arbitrary foreign functions.
+    // Internal language operations, not host exports of mutable data.
     let copies_valid = if internal_owned {
         adapter
             .copies
@@ -481,10 +478,6 @@ pub(super) fn foreign_intrinsic_adapter_valid(value: &Foreign, kind: Intrinsic) 
             .all(|(index, copy)| {
                 copy.as_ref()
                     .is_none_or(|(arguments, result)| match (kind, index) {
-                        // The quantified Scope callback's copy metadata has
-                        // no data parameters: its sole argument is an opaque
-                        // owner, supplied directly by this intrinsic. Unary
-                        // calling convention is checked independently above.
                         (Intrinsic::ScopeRun, 0) => arguments.is_empty() && !result,
                         (Intrinsic::RefModify, 1) => arguments.len() == 1,
                         _ => false,
