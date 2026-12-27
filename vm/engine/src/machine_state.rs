@@ -6,12 +6,12 @@ use std::collections::VecDeque;
 pub(super) use super::machine_frame::{Frame, MainStage};
 use flick_vm_core::flat::{FlatCause, FlatId, FlatVal};
 use flick_vm_kernel::fibers::FiberContext as KernelFiberContext;
+pub(super) use flick_vm_kernel::handlers::CachedHandlerHit;
 use flick_vm_kernel::handlers::{
     Activation as KActivation, CapturedContinuation as KCapturedContinuation,
     CapturedSlot as KCapturedSlot, InstalledOperation as KInstalledOperation,
     Invocation as KInvocation, InvocationEnd as KInvocationEnd, Segment as KSegment,
 };
-pub(super) use flick_vm_kernel::handlers::{CachedHandlerHit, PerformLookup};
 pub(super) use flick_vm_kernel::unwind::{Discard as KDiscard, TransferNext as KTransferNext};
 use flick_vm_kernel::{
     AllMode as KAllMode, BracketOutcome as KBracketOutcome, CachedCellState as KCachedCellState,

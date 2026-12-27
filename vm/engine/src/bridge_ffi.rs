@@ -7,7 +7,6 @@ use flick_vm_core::flat::{FlatId, FlatVal};
 use flick_vm_kernel::scalar_handlers::FoldedScalarArm;
 
 use super::machine::{GlobalState, GuardMode, Machine};
-use super::machine_state::PerformLookup;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod lend_struct;
@@ -72,7 +71,7 @@ impl Machine<'_, '_> {
             return self.exec_perform(dst, op_id, &[], &[arg], perform_span);
         };
 
-        let PerformLookup::Handler(hit) = self.lookup_perform(op_id)? else {
+        let Some(hit) = self.lookup_arm(op_id)? else {
             self.record_guard_fallback();
             return self.exec_perform(dst, op_id, &[], &[arg], perform_span);
         };

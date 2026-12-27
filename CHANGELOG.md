@@ -126,6 +126,9 @@ break programs.
   stopped. The button could stay off, and the phrase could end by itself.
 - On the VM, `timeout` stops a task that computes without a pause, also when
   its code already runs natively. Such a task could hang the program.
+- The VM frees what a layer gives when the program also answers the same
+  operation in a `try`. Before, each `Layer.run` left an object in memory, so
+  a long-running program grew.
 
 - **Breaking:** `Buffer.slice`, `Buffer.Local.fill` and `Buffer.Local.copy`
   say why they refuse a range: they return a `Result` with a
