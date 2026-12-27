@@ -62,6 +62,23 @@ use super::ownership::emit_release_val;
 use super::types::LlvmType;
 
 impl FnLower<'_> {
+    /// Tries `#2535` bounded-`Int` range specialization first (when no `LoopExit` exists),
+    /// then `#2562` dense collection SIMD loop lowering.
+    pub(super) fn try_lower_specialized_while(
+        &mut self,
+        cond: &SpecExpr,
+        body: &SpecExpr,
+        loop_id: Option<&str>,
+        loop_live: &BTreeSet<String>,
+    ) -> Result<bool, CodegenError> {
+        if (loop_id.is_none() || !expr_has_loop_exit(body))
+            && self.try_lower_range_guarded_while(cond, body, loop_live)?
+        {
+            return Ok(true);
+        }
+        self.try_lower_dense_loop(cond, body, loop_id, loop_live)
+    }
+
     /// Attempts to emit a single-entry-guarded range-specialized `while` loop.
     /// Returns `Ok(true)` if emitted, or `Ok(false)` to fall through to plain lowering.
     pub(super) fn try_lower_range_guarded_while(

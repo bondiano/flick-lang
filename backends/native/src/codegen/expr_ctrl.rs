@@ -9,7 +9,6 @@ use flick_ir::{Constructor, Span, TypeRef, cmp_utf16};
 
 use super::CodegenError;
 use super::expr::{FnLower, LoopTarget, expand_direct_closure_captures};
-use super::expr_loop_range::expr_has_loop_exit;
 use super::numeric::LlvmVal;
 use super::ownership::{collect_used_locals, emit_release_val};
 use super::pattern::collect_inline_handlers;
@@ -177,7 +176,7 @@ impl FnLower<'_> {
         collect_used_locals(cond, &self.direct_closures, &mut loop_live);
         collect_used_locals(body, &self.direct_closures, &mut loop_live);
 
-        if self.try_lower_range_guarded_while(cond, body, &loop_live)? {
+        if self.try_lower_specialized_while(cond, body, None, &loop_live)? {
             self.loop_outer_owned.pop();
             self.trim_owned(live_after);
             return Ok(LlvmVal::unit());
@@ -247,8 +246,7 @@ impl FnLower<'_> {
         collect_used_locals(body, &self.direct_closures, &mut loop_live);
 
         if let Some(cond_expr) = cond
-            && !expr_has_loop_exit(body)
-            && self.try_lower_range_guarded_while(cond_expr, body, &loop_live)?
+            && self.try_lower_specialized_while(cond_expr, body, Some(id), &loop_live)?
         {
             self.loops.remove(id);
             self.loop_outer_owned.pop();

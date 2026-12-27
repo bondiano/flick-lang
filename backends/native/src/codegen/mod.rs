@@ -11,6 +11,10 @@ pub mod cps_handle;
 mod cps_handle_util;
 mod cps_pack;
 mod cps_split;
+mod dense_simd;
+mod dense_simd_access;
+mod dense_simd_pred;
+mod dense_simd_scan;
 mod emit;
 pub mod escape;
 pub mod expr;
@@ -70,6 +74,18 @@ mod tests_range;
 #[cfg(test)]
 mod tests_rc_fixtures;
 #[cfg(test)]
+mod tests_simd;
+#[cfg(test)]
+mod tests_simd_bench;
+#[cfg(test)]
+mod tests_simd_exec;
+#[cfg(test)]
+mod tests_simd_fixtures;
+#[cfg(test)]
+mod tests_simd_mut_fixtures;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests_simd_wasm;
+#[cfg(test)]
 mod tests_unboxed;
 #[cfg(test)]
 mod tests_unboxed_fixtures;
@@ -82,13 +98,14 @@ use std::{error, fmt, mem, result};
 use flick_backend_support::specialize::defunc::{
     DefuncConfig, DefuncReport, DispatchStrategy, defunctionalize,
 };
+use flick_backend_support::specialize::dense_loop::collect_ownership_evidence;
 use flick_backend_support::specialize::templates::Templates;
 use flick_backend_support::specialize::{
     SpecExpr, SpecExprKind, SpecializeConfig, SpecializedProgram, SymbolId, ValueRep, specialize,
     specialize_with_templates,
 };
 use flick_ir::memory::TypedMemoryProgram;
-use flick_ir::{Lit, Program, Span};
+use flick_ir::{Lit, OwnershipEvidence, Program, Span};
 
 use crate::runtime_assets::RuntimeUsage;
 
@@ -180,12 +197,29 @@ pub fn check(
     emit(program, roots, profile, sources, emit_debug).map(drop)
 }
 
+/// Whether `#2562` dense collection loop hoisting and SIMD codegen is enabled.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DenseSimdMode {
+    #[default]
+    Enabled,
+    Disabled,
+}
+
+impl DenseSimdMode {
+    #[must_use]
+    pub const fn is_enabled(self) -> bool {
+        matches!(self, Self::Enabled)
+    }
+}
+
 /// Codegen toggles controlling debug metadata, `#2535` bounded `Int` loop proofs,
-/// `#2560` bounded closure-family defunctionalization, and `#2556` CGU partitioning.
+/// `#2562` dense collection SIMD loops, `#2560` bounded closure-family
+/// defunctionalization, and `#2556` CGU partitioning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EmitOptions {
     pub emit_debug: bool,
     pub range_opt: bool,
+    pub dense_simd: DenseSimdMode,
     pub defunc_closures: bool,
     pub defunc_strategy: DispatchStrategy,
     pub cgu_mode: CguMode,
@@ -197,10 +231,17 @@ impl EmitOptions {
         Self {
             emit_debug,
             range_opt,
+            dense_simd: DenseSimdMode::Enabled,
             defunc_closures: true,
             defunc_strategy: DispatchStrategy::Auto,
             cgu_mode: CguMode::WholeProgram,
         }
+    }
+
+    #[must_use]
+    pub const fn with_dense_simd(mut self, mode: DenseSimdMode) -> Self {
+        self.dense_simd = mode;
+        self
     }
 
     #[must_use]
@@ -344,6 +385,12 @@ pub fn emit_with_templates(
         .map(|(sym, def)| (sym.clone(), unwrap_lambda_body(&def.body)))
         .collect();
     let tail_plan = TailPlan::build(&sigs, &bodies, profile.tail_strategy);
+    let module_ev: Vec<OwnershipEvidence> = program
+        .modules
+        .iter()
+        .flat_map(|m| m.exports.ownership_evidence.iter().cloned())
+        .collect();
+    let ownership_evidence = collect_ownership_evidence(typed_memory, &module_ev);
 
     let (cgus, exports, has_main_entry) = emit_cgu_units(
         program,
@@ -353,6 +400,7 @@ pub fn emit_with_templates(
         &registry,
         &cps_plan,
         &catalog,
+        &ownership_evidence,
         roots,
         profile,
         sources,

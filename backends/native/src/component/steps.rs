@@ -376,16 +376,16 @@ fn build_ir_and_obj_steps(
             )
         };
 
+        let mut opt_args = vec![format!("-passes={opt_passes}")];
+        if let Some(mattr) = emitted.profile.llvm_mattr() {
+            opt_args.push(format!("-mattr={mattr}"));
+        }
+        opt_args.extend([unit.filename.clone(), "-o".into(), bc_path.clone()]);
         steps.push(ToolchainStep {
             id: opt_id.clone(),
             dependencies: Vec::new(),
             toolchain: opt_tool.clone(),
-            arguments: vec![
-                format!("-passes={opt_passes}"),
-                unit.filename.clone(),
-                "-o".into(),
-                bc_path.clone(),
-            ],
+            arguments: opt_args,
             environment: Vec::new(),
             inputs: vec![InputRef::Artifact(ir_id)],
             outputs: vec![StepOutput {
@@ -401,6 +401,9 @@ fn build_ir_and_obj_steps(
                 "-filetype=obj".into(),
                 policy.llc_opt.llc_flag().into(),
             ];
+            if let Some(mattr) = emitted.profile.llvm_mattr() {
+                llc_args.push(format!("-mattr={mattr}"));
+            }
             if matches!(
                 emitted.profile.kind,
                 TargetKind::LinuxX86_64 | TargetKind::LinuxAarch64
@@ -474,6 +477,7 @@ fn serialize_exports(
         "triple": emitted.profile.triple,
         "platform": emitted.profile.platform,
         "datalayout": emitted.profile.datalayout,
+        "simd_feature": emitted.profile.simd.as_str(),
         "has_main_entry": emitted.has_main_entry,
         "build_policy": policy.to_json(),
         "cgu_plan": cgu_manifest_json(emitted.cgu_mode, &emitted.cgus),

@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::ptr;
 
+use flick_backend_support::specialize::loop_range::NoWrapFlags;
 use flick_backend_support::specialize::{SpecExpr, SpecExprKind};
 use flick_ir::{BinOp, IrType, Lang, Lit};
 
@@ -108,13 +109,19 @@ impl FnLower<'_> {
                 let r = self.lower_expr_live(rhs, live_after)?;
                 let operand_num = lhs.ty.as_ref().and_then(|t| num_of_type(self.program, t));
                 let node_id = ptr::from_ref(expr) as usize;
-                let (proven_urem, proven_no_wrap) = match &self.active_range_proof {
+                let (proven_urem, mut proven_no_wrap) = match &self.active_range_proof {
                     Some(proof) => (
                         proof.urem_nodes.contains(&node_id),
                         proof.no_wrap_nodes.get(&node_id).copied(),
                     ),
                     None => (false, None),
                 };
+                if proven_no_wrap.is_none() && self.is_dense_index_step_expr(expr) {
+                    proven_no_wrap = Some(NoWrapFlags {
+                        nsw: true,
+                        nuw: true,
+                    });
+                }
                 emit_binary_scalar_proven(
                     &mut self.fw,
                     *op,

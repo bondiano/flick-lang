@@ -28,6 +28,7 @@ impl FnLower<'_> {
         let saved_locals = self.locals.clone();
         let saved_direct = self.direct_closures.clone();
         let saved_vars = self.vars.clone();
+        let saved_dense = self.dense_scope.clone();
         let mut shadowed_owned: BTreeMap<String, LlvmVal> = BTreeMap::new();
         let mut block_locals: Vec<String> = Vec::new();
         self.var_scopes.push(Vec::new());
@@ -107,11 +108,13 @@ impl FnLower<'_> {
                 &mut shadowed_owned,
                 &mut block_locals,
             )?;
+            self.track_dense_stmt(stmt);
             if self.fw.terminated {
                 let _ = self.var_scopes.pop();
                 self.locals = saved_locals;
                 self.direct_closures = saved_direct;
                 self.vars = saved_vars;
+                self.dense_scope = saved_dense;
                 for (k, v) in shadowed_owned {
                     self.owned.insert(k, v);
                 }
@@ -168,6 +171,7 @@ impl FnLower<'_> {
         self.locals = saved_locals;
         self.direct_closures = saved_direct;
         self.vars = saved_vars;
+        self.dense_scope = saved_dense;
         Ok(res)
     }
 
