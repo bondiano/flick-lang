@@ -491,7 +491,30 @@ impl Default for Build {
 #[cfg_attr(feature = "native-project", serde(rename_all = "lowercase"))]
 pub enum Profile {
     Debug,
+    Dev,
+    Fast,
     Release,
+    Max,
+}
+
+impl Profile {
+    /// Canonical CLI/manifest spelling for this build profile.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Debug => "debug",
+            Self::Dev => "dev",
+            Self::Fast => "fast",
+            Self::Release => "release",
+            Self::Max => "max",
+        }
+    }
+
+    /// Whether the Flick IR optimizer runs for this profile.
+    #[must_use]
+    pub const fn optimizes_flick_ir(self) -> bool {
+        matches!(self, Self::Fast | Self::Release | Self::Max)
+    }
 }
 
 #[cfg(all(test, feature = "native-project"))]

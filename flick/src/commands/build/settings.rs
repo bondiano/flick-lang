@@ -30,12 +30,14 @@ pub(super) fn resolve_options(
     descriptor: Option<&Descriptor>,
     target: &str,
 ) -> Result<ResolvedOptions, Vec<Diagnostic>> {
+    let profile = resolve_profile(command.options.profile, project.map(|p| &p.config.build));
     let memory = memory::profile(host, sources, project, target)?;
     let Some(descriptor) = descriptor else {
         return Ok(ResolvedOptions {
             memory,
             ..ResolvedOptions::default()
-        });
+        }
+        .with_build_profile(profile));
     };
     let mut options = options::resolve(
         descriptor,
@@ -43,7 +45,8 @@ pub(super) fn resolve_options(
         project,
         &command.options.backend_options,
     )?
-    .with_cli_fuel(command.options.backend_fuel);
+    .with_cli_fuel(command.options.backend_fuel)
+    .with_build_profile(profile);
     options.memory = memory;
     #[cfg(feature = "vm")]
     if matches!(backend, Selected::Vm) {
@@ -154,16 +157,89 @@ pub(super) fn stale_diagnostic(error: &io::Error) -> Diagnostic {
     Diagnostic::new(codes::P013, Severity::Error, error.to_string())
 }
 
-/// Whether the build optimizes: `--profile`, else `build.profile`.
-pub fn release(profile: Option<ProfileArgument>, config: Option<&Build>) -> bool {
+/// Resolves the active build profile from CLI `--profile`, else `build.profile`.
+pub fn resolve_profile(profile: Option<ProfileArgument>, config: Option<&Build>) -> Profile {
     match profile {
-        Some(p) => p == ProfileArgument::Release,
-        None => config.is_some_and(|b| b.profile == Profile::Release),
+        Some(ProfileArgument::Debug) => Profile::Debug,
+        Some(ProfileArgument::Dev) => Profile::Dev,
+        Some(ProfileArgument::Fast) => Profile::Fast,
+        Some(ProfileArgument::Release) => Profile::Release,
+        Some(ProfileArgument::Max) => Profile::Max,
+        None => config.map_or(Profile::Debug, |b| b.profile),
     }
+}
+
+/// Target override after applying profile defaults (`dev` selects `vm` when
+/// `--target` is not passed so VM development builds need no LLVM toolchain).
+pub fn effective_target(cli_target: Option<&str>, profile: Profile) -> Option<&str> {
+    if cli_target.is_none() && profile == Profile::Dev {
+        Some("vm")
+    } else {
+        cli_target
+    }
+}
+
+/// Whether the build runs the Flick IR optimizer: `--profile`, else `build.profile`.
+pub fn release(profile: Option<ProfileArgument>, config: Option<&Build>) -> bool {
+    resolve_profile(profile, config).optimizes_flick_ir()
 }
 
 /// Native emission keeps diagnostics and artifacts in named fields.
 pub struct Emission {
     pub artifacts: Vec<Artifact>,
     pub diagnostics: Vec<Diagnostic>,
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    #[test]
+    fn resolve_profile_and_dev_vm_target_preserve_legacy_defaults() {
+        let mut cfg = Build::default();
+        assert_eq!(resolve_profile(None, Some(&cfg)), Profile::Debug);
+        assert!(!release(None, Some(&cfg)));
+        assert_eq!(effective_target(None, Profile::Debug), None);
+
+        cfg.profile = Profile::Release;
+        assert_eq!(resolve_profile(None, Some(&cfg)), Profile::Release);
+        assert!(release(None, Some(&cfg)));
+
+        assert_eq!(
+            resolve_profile(Some(ProfileArgument::Dev), Some(&cfg)),
+            Profile::Dev
+        );
+        assert!(!release(Some(ProfileArgument::Dev), Some(&cfg)));
+        assert_eq!(effective_target(None, Profile::Dev), Some("vm"));
+        assert_eq!(
+            effective_target(Some("native"), Profile::Dev),
+            Some("native")
+        );
+
+        assert!(release(Some(ProfileArgument::Fast), None));
+        assert!(release(Some(ProfileArgument::Max), None));
+
+        // Cache keys distinguish extended profiles while leaving debug/release keys unchanged.
+        let base_key = ResolvedOptions::default().cache_key();
+        let dbg_key = ResolvedOptions::default()
+            .with_build_profile(Profile::Debug)
+            .cache_key();
+        let rel_key = ResolvedOptions::default()
+            .with_build_profile(Profile::Release)
+            .cache_key();
+        let fast_key = ResolvedOptions::default()
+            .with_build_profile(Profile::Fast)
+            .cache_key();
+        let max_key = ResolvedOptions::default()
+            .with_build_profile(Profile::Max)
+            .cache_key();
+        let dev_key = ResolvedOptions::default()
+            .with_build_profile(Profile::Dev)
+            .cache_key();
+        assert_eq!(base_key, dbg_key);
+        assert_eq!(base_key, rel_key);
+        assert_ne!(fast_key, rel_key);
+        assert_ne!(max_key, fast_key);
+        assert_ne!(dev_key, dbg_key);
+    }
 }

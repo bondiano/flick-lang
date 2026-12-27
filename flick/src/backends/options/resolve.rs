@@ -133,6 +133,7 @@ pub(crate) fn resolve(
             vm_binary: None,
             memory: None,
             backend_fuel: project.and_then(|p| p.config.build.backend_fuel),
+            build_profile: None,
         })
     } else {
         Err(diagnostics)

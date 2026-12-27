@@ -5,9 +5,10 @@ use std::path::Path;
 
 use flick_backend::{
     Artifact, ArtifactKind, BuildRequest, BuildResult, Diagnostic, InputRef, Launch, LaunchKind,
-    OptionValue, Profile, Severity, StepOutput, Toolchain, ToolchainStep,
+    OptionValue, Severity, StepOutput, Toolchain, ToolchainStep,
 };
 
+use super::policy::{BuildPolicy, DebugInfoPolicy, LtoPolicy};
 use crate::codegen::EmittedModule;
 use crate::codegen::target::TargetKind;
 
@@ -37,6 +38,7 @@ fn find_tool(request: &BuildRequest, id: &str) -> Result<Toolchain, Vec<Diagnost
 pub fn build_result(
     request: &BuildRequest,
     emitted: &EmittedModule,
+    policy: &BuildPolicy,
     ir_only: bool,
 ) -> Result<BuildResult, Vec<Diagnostic>> {
     let mut artifacts = vec![
@@ -50,7 +52,7 @@ pub fn build_result(
             id: "exports".into(),
             path: "exports.json".into(),
             kind: ArtifactKind::Metadata,
-            bytes: serialize_exports(emitted),
+            bytes: serialize_exports(emitted, policy),
         },
         Artifact {
             id: "sourcemap".into(),
@@ -69,9 +71,10 @@ pub fn build_result(
             diagnostics: Vec::new(),
         });
     }
-    let release = request.target.profile == Profile::Release;
 
-    let mut steps = build_ir_and_obj_steps(request, emitted, release)?;
+    let direct_lto =
+        emitted.profile.kind == TargetKind::LinuxX86_64 && policy.lto != LtoPolicy::None;
+    let mut steps = build_ir_and_obj_steps(request, emitted, policy, direct_lto)?;
 
     let mut launches = Vec::new();
     match emitted.profile.kind {
@@ -79,14 +82,15 @@ pub fn build_result(
             append_native_link(
                 request,
                 emitted,
-                release,
+                policy,
+                direct_lto,
                 &mut artifacts,
                 &mut steps,
                 &mut launches,
             )?;
         }
         TargetKind::Wasm32 => {
-            append_wasm_link(request, emitted, release, &mut artifacts, &mut steps)?;
+            append_wasm_link(request, emitted, policy, &mut artifacts, &mut steps)?;
         }
     }
 
@@ -102,7 +106,8 @@ pub fn build_result(
 fn append_native_link(
     request: &BuildRequest,
     emitted: &EmittedModule,
-    release: bool,
+    policy: &BuildPolicy,
+    direct_lto: bool,
     artifacts: &mut Vec<Artifact>,
     steps: &mut Vec<ToolchainStep>,
     launches: &mut Vec<Launch>,
@@ -135,22 +140,47 @@ fn append_native_link(
     }
     let clang_tool = find_tool(request, "clang")?;
     let mut args = vec![
-        if release { "-O2".into() } else { "-O0".into() },
+        policy.llvm_opt.clang_flag().into(),
         "-std=c99".into(),
+        "-Wno-unused-command-line-argument".into(),
     ];
+    match policy.debug_info {
+        DebugInfoPolicy::Full => args.push("-g".into()),
+        DebugInfoPolicy::LineTables => args.push("-gline-tables-only".into()),
+        DebugInfoPolicy::None => {}
+    }
+    match policy.lto {
+        LtoPolicy::None => {}
+        LtoPolicy::Thin => {
+            args.push("-flto=thin".into());
+            args.push("-fuse-ld=lld".into());
+        }
+        LtoPolicy::Full => {
+            args.push("-flto=full".into());
+            args.push("-fuse-ld=lld".into());
+        }
+    }
+    if let Some(pgo) = &policy.pgo_profile {
+        args.push(format!("-fprofile-instr-use={pgo}"));
+    }
     if !runtime_c_paths.is_empty() {
         args.push("-Iruntime/include".into());
     }
-    args.push("module.o".into());
+    let (primary_input, primary_dep, primary_arg) = if direct_lto {
+        ("bc", "llvm-opt", "module.bc")
+    } else {
+        ("obj", "llvm-llc", "module.o")
+    };
+    args.push(primary_arg.into());
     args.extend(runtime_c_paths);
     args.push("-o".into());
     args.push("app".into());
 
-    let mut inputs = vec![InputRef::Artifact("obj".into())];
+    let mut inputs = vec![InputRef::Artifact(primary_input.into())];
     inputs.extend(runtime_inputs);
     steps.push(ToolchainStep {
         id: "native-link".into(),
-        dependencies: vec!["llvm-llc".into()],
+        dependencies: vec![primary_dep.into()],
         toolchain: clang_tool,
         arguments: args,
         environment: vec![OptionValue {
@@ -179,7 +209,7 @@ fn append_native_link(
 fn append_wasm_link(
     request: &BuildRequest,
     emitted: &EmittedModule,
-    release: bool,
+    policy: &BuildPolicy,
     artifacts: &mut Vec<Artifact>,
     steps: &mut Vec<ToolchainStep>,
 ) -> Result<(), Vec<Diagnostic>> {
@@ -239,7 +269,7 @@ fn append_wasm_link(
                     "-ffreestanding".into(),
                     "-fno-builtin".into(),
                     "-Wno-unused-command-line-argument".into(),
-                    if release { "-O2".into() } else { "-O0".into() },
+                    policy.llvm_opt.clang_flag().into(),
                     "-Iruntime/include".into(),
                     "-c".into(),
                     rel_path,
@@ -267,7 +297,7 @@ fn append_wasm_link(
     for exp in &emitted.exports {
         args.push(format!("--export={}", exp.export_name));
     }
-    if release {
+    if policy.debug_info != DebugInfoPolicy::Full {
         args.push("--strip-all".into());
     }
     args.extend(link_objs);
@@ -293,61 +323,59 @@ fn append_wasm_link(
 fn build_ir_and_obj_steps(
     request: &BuildRequest,
     emitted: &EmittedModule,
-    release: bool,
+    policy: &BuildPolicy,
+    skip_llc: bool,
 ) -> Result<Vec<ToolchainStep>, Vec<Diagnostic>> {
     let opt_tool = find_tool(request, "opt")?;
+    let opt_passes = policy.llvm_opt.opt_passes(policy.lto);
+    let mut steps = vec![ToolchainStep {
+        id: "llvm-opt".into(),
+        dependencies: Vec::new(),
+        toolchain: opt_tool,
+        arguments: vec![
+            format!("-passes={opt_passes}"),
+            "module.ll".into(),
+            "-o".into(),
+            "module.bc".into(),
+        ],
+        environment: Vec::new(),
+        inputs: vec![InputRef::Artifact("ir".into())],
+        outputs: vec![StepOutput {
+            id: "bc".into(),
+            path: "module.bc".into(),
+            kind: ArtifactKind::Object,
+        }],
+    }];
+    if skip_llc {
+        return Ok(steps);
+    }
     let llc_tool = find_tool(request, "llc")?;
-    let opt_passes = if release {
-        "verify,default<O2>"
-    } else {
-        "verify"
-    };
-    let llc_opt = if release { "-O2" } else { "-O0" };
     let mut llc_args = vec![
         format!("-mtriple={}", emitted.profile.triple),
         "-filetype=obj".into(),
-        llc_opt.into(),
+        policy.llc_opt.llc_flag().into(),
     ];
     if emitted.profile.kind == TargetKind::LinuxX86_64 {
         llc_args.push("-relocation-model=pic".into());
     }
     llc_args.extend(["module.bc".into(), "-o".into(), "module.o".into()]);
-    Ok(vec![
-        ToolchainStep {
-            id: "llvm-opt".into(),
-            dependencies: Vec::new(),
-            toolchain: opt_tool,
-            arguments: vec![
-                format!("-passes={opt_passes}"),
-                "module.ll".into(),
-                "-o".into(),
-                "module.bc".into(),
-            ],
-            environment: Vec::new(),
-            inputs: vec![InputRef::Artifact("ir".into())],
-            outputs: vec![StepOutput {
-                id: "bc".into(),
-                path: "module.bc".into(),
-                kind: ArtifactKind::Object,
-            }],
-        },
-        ToolchainStep {
-            id: "llvm-llc".into(),
-            dependencies: vec!["llvm-opt".into()],
-            toolchain: llc_tool,
-            arguments: llc_args,
-            environment: Vec::new(),
-            inputs: vec![InputRef::Artifact("bc".into())],
-            outputs: vec![StepOutput {
-                id: "obj".into(),
-                path: "module.o".into(),
-                kind: ArtifactKind::Object,
-            }],
-        },
-    ])
+    steps.push(ToolchainStep {
+        id: "llvm-llc".into(),
+        dependencies: vec!["llvm-opt".into()],
+        toolchain: llc_tool,
+        arguments: llc_args,
+        environment: Vec::new(),
+        inputs: vec![InputRef::Artifact("bc".into())],
+        outputs: vec![StepOutput {
+            id: "obj".into(),
+            path: "module.o".into(),
+            kind: ArtifactKind::Object,
+        }],
+    });
+    Ok(steps)
 }
 
-fn serialize_exports(emitted: &EmittedModule) -> Vec<u8> {
+fn serialize_exports(emitted: &EmittedModule, policy: &BuildPolicy) -> Vec<u8> {
     let entries: Vec<serde_json::Value> = emitted
         .exports
         .iter()
@@ -366,6 +394,7 @@ fn serialize_exports(emitted: &EmittedModule) -> Vec<u8> {
         "triple": emitted.profile.triple,
         "datalayout": emitted.profile.datalayout,
         "has_main_entry": emitted.has_main_entry,
+        "build_policy": policy.to_json(),
         "runtime_slices": {
             "rc": emitted.runtime_usage.has_rc(),
             "utf16": emitted.runtime_usage.has_utf16(),

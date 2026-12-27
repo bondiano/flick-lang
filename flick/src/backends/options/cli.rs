@@ -12,6 +12,7 @@ use clap::{Arg, ArgAction, CommandFactory, FromArgMatches, Parser};
 use flick_backend::command::ValueKind;
 use flick_backend::{Descriptor, OptionDescriptor, Verb};
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
+use flick_core::project::config::Profile;
 use flick_core::project::{self, Project, workspace};
 use flick_core::source::SourceMap;
 
@@ -191,7 +192,13 @@ fn collect_parse_descriptors(
             }
         }
     } else {
-        let (choice, _) = resolve_target(scan.target.as_deref(), project)?;
+        let dev_target = (verb == Verb::Build
+            && scan.target.is_none()
+            && (scan.profile.as_deref() == Some("dev")
+                || (scan.profile.is_none()
+                    && project.is_some_and(|p| p.config.build.profile == Profile::Dev))))
+        .then_some("vm");
+        let (choice, _) = resolve_target(scan.target.as_deref().or(dev_target), project)?;
         #[cfg(feature = "wasm-backends")]
         {
             let (desc, err) = descriptor_for(&choice, project, !scan.help, scan.offline);

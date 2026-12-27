@@ -2,6 +2,7 @@
 //! (`x86_64-unknown-linux-gnu`) and freestanding core `wasm32`.
 
 mod doctor;
+pub mod policy;
 mod steps;
 
 use std::collections::BTreeSet;
@@ -128,47 +129,51 @@ impl Backend for Native {
                 version: "0.1.0".into(),
             })
             .into(),
-            options: vec![
-                OptionDescriptor {
-                    parameter: Parameter {
-                        name: "triple".into(),
-                        kind: ValueKind::Text,
-                        help: "Explicit LLVM target triple (x86_64-unknown-linux-gnu or wasm32-unknown-unknown).".into(),
-                        required: false,
-                        multiple: false,
+            options: {
+                let mut opts = vec![
+                    OptionDescriptor {
+                        parameter: Parameter {
+                            name: "triple".into(),
+                            kind: ValueKind::Text,
+                            help: "Explicit LLVM target triple (x86_64-unknown-linux-gnu or wasm32-unknown-unknown).".into(),
+                            required: false,
+                            multiple: false,
+                        },
+                        default: None,
+                        implicit_value: None,
+                        choices: Vec::new(),
+                        verbs: vec![Verb::Build, Verb::Run],
                     },
-                    default: None,
-                    implicit_value: None,
-                    choices: Vec::new(),
-                    verbs: vec![Verb::Build, Verb::Run],
-                },
-                OptionDescriptor {
-                    parameter: Parameter {
-                        name: "ir-only".into(),
-                        kind: ValueKind::Flag,
-                        help: "Emit verified LLVM IR, export metadata, and source map without invoking host linkers.".into(),
-                        required: false,
-                        multiple: false,
+                    OptionDescriptor {
+                        parameter: Parameter {
+                            name: "ir-only".into(),
+                            kind: ValueKind::Flag,
+                            help: "Emit verified LLVM IR, export metadata, and source map without invoking host linkers.".into(),
+                            required: false,
+                            multiple: false,
+                        },
+                        default: Some("false".into()),
+                        implicit_value: None,
+                        choices: Vec::new(),
+                        verbs: vec![Verb::Build],
                     },
-                    default: Some("false".into()),
-                    implicit_value: None,
-                    choices: Vec::new(),
-                    verbs: vec![Verb::Build],
-                },
-                OptionDescriptor {
-                    parameter: Parameter {
-                        name: "range-opt".into(),
-                        kind: ValueKind::Text,
-                        help: "Enable proved bounded-Int loop specialization (urem + justified no-wrap) with signed fallback.".into(),
-                        required: false,
-                        multiple: false,
+                    OptionDescriptor {
+                        parameter: Parameter {
+                            name: "range-opt".into(),
+                            kind: ValueKind::Text,
+                            help: "Enable proved bounded-Int loop specialization (urem + justified no-wrap) with signed fallback.".into(),
+                            required: false,
+                            multiple: false,
+                        },
+                        default: Some("true".into()),
+                        implicit_value: None,
+                        choices: vec!["true".into(), "false".into()],
+                        verbs: vec![Verb::Build, Verb::Run],
                     },
-                    default: Some("true".into()),
-                    implicit_value: None,
-                    choices: vec!["true".into(), "false".into()],
-                    verbs: vec![Verb::Build, Verb::Run],
-                },
-            ],
+                ];
+                opts.extend(policy::option_descriptors());
+                opts
+            },
             launch_runtimes: Vec::new(),
             host_tools: ["opt", "llc", "clang", "wasm-ld", "llvm-ar"]
                 .map(str::to_owned)
@@ -193,8 +198,9 @@ impl Backend for Native {
         inputs: &mut dyn Inputs,
     ) -> Result<TargetSupport> {
         let (program, typed_memory, profile, sources) = prepare(request, inputs)?;
+        let build_policy = policy::BuildPolicy::resolve(request, profile.kind)?;
         let roots = collect_roots(request, &program, profile)?;
-        let options = emit_options(request);
+        let options = emit_options(request, &build_policy);
         codegen::check_with_options(
             &program,
             typed_memory.as_ref(),
@@ -211,8 +217,9 @@ impl Backend for Native {
 
     fn generate(&self, request: &BuildRequest, inputs: &mut dyn Inputs) -> Result<BuildResult> {
         let (program, typed_memory, profile, sources) = prepare(request, inputs)?;
+        let build_policy = policy::BuildPolicy::resolve(request, profile.kind)?;
         let roots = collect_roots(request, &program, profile)?;
-        let options = emit_options(request);
+        let options = emit_options(request, &build_policy);
         let emitted = codegen::emit_with_options(
             &program,
             typed_memory.as_ref(),
@@ -222,12 +229,12 @@ impl Backend for Native {
             options,
         )
         .map_err(codegen_err)?;
-        steps::build_result(request, &emitted, flag(request, "ir-only"))
+        steps::build_result(request, &emitted, &build_policy, flag(request, "ir-only"))
     }
 }
 
-fn emit_options(request: &BuildRequest) -> codegen::EmitOptions {
-    let emit_debug = request.target.profile == Profile::Debug;
+fn emit_options(request: &BuildRequest, policy: &policy::BuildPolicy) -> codegen::EmitOptions {
+    let emit_debug = policy.debug_info.emit_llvm_debug();
     let range_opt = !matches!(option(request, "range-opt"), Some("false" | "0"));
     codegen::EmitOptions::new(emit_debug, range_opt)
 }
