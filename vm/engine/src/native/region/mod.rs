@@ -57,6 +57,8 @@ pub struct RegionEntryMeta {
     pub param_count: usize,
     /// Indices into `Prepared::globals` transitively referenced by this entry.
     pub referenced_globals: Vec<usize>,
+    /// Whether a call adds items to the list of a generator that the machine runs.
+    pub yields: bool,
     /// Direct `Instr::Loop` targets when this entry wraps a compiled integer loop.
     pub integer_loop_candidates: Vec<usize>,
 }

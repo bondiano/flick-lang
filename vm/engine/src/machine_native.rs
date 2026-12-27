@@ -6,7 +6,7 @@ use std::marker::PhantomData;
 use std::sync::{Arc, atomic::Ordering};
 
 #[cfg(feature = "wasm-region-emit")]
-use super::machine_native_region::RegionBackoffTable;
+use super::machine_region_backoff::{RegionBackoffTable, counts_for_backoff};
 
 use crate::native::compiled::CompiledLoopTable;
 use crate::native::region::CompiledRegionModule;
@@ -69,7 +69,7 @@ impl<'p> NativeRuntime<'p> {
     ) -> Self {
         #[cfg(feature = "wasm-region-emit")]
         {
-            if region_hook != RegionBailoutHook::None {
+            if !counts_for_backoff(region_hook) {
                 regions.compile_now();
             }
             // it can be older than the unit, never newer

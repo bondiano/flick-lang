@@ -9,13 +9,13 @@ use wasm_encoder::{BlockType, Instruction};
 use super::body::Body;
 use super::emit_calls::FnEmitter;
 use super::facts::RegionFacts;
-use super::heap::HeapContext;
 use super::heap::emit::bail_if;
+use super::heap::{HeapContext, IMP_KEEP};
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use super::hot::HotCall;
 use super::layout::{
-    BAILOUT_GUARD, GL_BAILOUT_CODE, GL_EXECUTION, GL_FUEL, GL_HOOK_FLAGS, GL_STACK_BUDGET,
-    GL_STATE, GL_UNWIND_LOOP, HOOK_FORCE_GUARD, HOOK_FORCE_TRAP, val_uninit,
+    BAILOUT_GUARD, GL_BAILOUT_CODE, GL_EXECUTION, GL_FUEL, GL_HOOK_FLAGS, GL_ITEMS,
+    GL_STACK_BUDGET, GL_STATE, GL_UNWIND_LOOP, HOOK_FORCE_GUARD, HOOK_FORCE_TRAP, val_uninit,
 };
 use crate::opcode::Prepared as EnginePrepared;
 
@@ -56,7 +56,9 @@ pub(super) fn build_reset_state(globals: impl Iterator<Item = u32>) -> Body {
     f
 }
 
-pub(super) fn build_entry_wrapper(target_fn: u32, param_count: usize) -> Body {
+/// The function that the machine calls. If it `yields`, the machine gets the list of
+/// the items as the last value the call keeps, or 0 when there is none.
+pub(super) fn build_entry_wrapper(target_fn: u32, param_count: usize, yields: bool) -> Body {
     let mut f = Body::new(param_count, []);
     f.instruction(&Instruction::GlobalGet(GL_HOOK_FLAGS));
     f.instruction(&Instruction::I32Const(HOOK_FORCE_TRAP));
@@ -87,7 +89,18 @@ pub(super) fn build_entry_wrapper(target_fn: u32, param_count: usize) -> Body {
     for i in 0..u32::try_from(param_count).expect("param_count fits u32") {
         f.instruction(&Instruction::LocalGet(i));
     }
+    if yields {
+        f.instruction(&Instruction::I64Const(0));
+        f.instruction(&Instruction::GlobalSet(GL_ITEMS));
+    }
     f.instruction(&Instruction::Call(target_fn));
+    if yields {
+        f.instruction(&Instruction::I32Const(0));
+        f.instruction(&Instruction::GlobalGet(GL_ITEMS));
+        f.instruction(&Instruction::I64Const(0));
+        f.instruction(&Instruction::Call(IMP_KEEP));
+        f.instruction(&Instruction::Drop);
+    }
     f.instruction(&Instruction::End);
     f
 }

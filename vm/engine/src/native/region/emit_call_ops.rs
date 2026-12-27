@@ -9,7 +9,7 @@ use super::emit_calls::FnEmitter;
 use super::heap;
 use super::heap::emit::bail_if;
 use super::layout::{
-    GL_STACK_BUDGET, NOTE_EVALUATED, UNKNOWN_TABLE_IDX, val_initializing, val_uninit,
+    BAILOUT_GUARD, GL_STACK_BUDGET, NOTE_EVALUATED, UNKNOWN_TABLE_IDX, val_initializing, val_uninit,
 };
 
 pub(super) fn emit_stack_enter(em: &mut FnEmitter<'_, '_>) {
@@ -182,7 +182,12 @@ pub(crate) fn emit_global_load(em: &mut FnEmitter<'_, '_>, dst: usize, global_id
     let init_code = em.ctx.bytecode.globals[global_idx];
     // the interpreter computes it then, and once
     if em.ctx.heap.cut.contains(init_code) {
-        bail_if(em);
+        em.push_if(BlockType::Empty);
+        em.f.instruction(&Instruction::I64Const(val_initializing() as i64));
+        em.f.instruction(&Instruction::GlobalSet(gl_slot));
+        heap::emit::emit_note(em, NOTE_EVALUATED);
+        em.emit_bail(BAILOUT_GUARD);
+        em.pop_end();
         em.f.instruction(&Instruction::LocalGet(em.s_i64_0));
         let d = em.slot(dst);
         em.f.instruction(&Instruction::LocalSet(d));

@@ -181,6 +181,8 @@ impl Machine<'_, '_> {
         let dst = *dst;
         let step_res =
             state.resume_direct_in_place(self.heap, returned, &mut FuelCounter(&mut cur_fuel));
+        #[cfg(feature = "wasm-region-emit")]
+        self.count_call(direct_code);
         let fuel_used = fuel_before - cur_fuel;
         if fuel_used > 0 {
             let ok = self.consume_fast_fuel(sync, fuel_used);

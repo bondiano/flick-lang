@@ -147,6 +147,7 @@ pub(crate) fn encode(
             getters: &heap_plan.getters,
             leaving: &heap_plan.leaving,
             first_loop: heap_plan.first_loop,
+            yielding: &heap_plan.yielding,
             raising: &heap_plan.raising,
             cut: &heap_plan.cut,
             stores: 0,
@@ -164,7 +165,7 @@ pub(crate) fn encode(
     let heap = ctx.heap;
     for entry in &plan.entries {
         let target = func_index_by_code[&entry.code];
-        code.raw(&build_entry_wrapper(target, entry.param_count).finish());
+        code.raw(&build_entry_wrapper(target, entry.param_count, entry.yields).finish());
     }
     code.raw(&build_reset_state(global_slot_by_idx.values().copied()).finish());
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]

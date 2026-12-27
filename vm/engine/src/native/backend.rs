@@ -157,7 +157,7 @@ pub fn register_region_backend(backend: Arc<dyn RegionBackend>) -> bool {
         reason = "returns None when native-regions is disabled and no custom backend is registered"
     )
 )]
-pub(crate) fn active_region_backend() -> Option<Arc<dyn RegionBackend>> {
+pub fn active_region_backend() -> Option<Arc<dyn RegionBackend>> {
     if let Some(backend) = REGISTERED_BACKEND.get() {
         return Some(Arc::clone(backend));
     }

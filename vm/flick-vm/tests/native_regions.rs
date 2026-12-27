@@ -48,6 +48,9 @@ mod regressions;
 #[path = "native_regions_support/regressions_tail_scope.rs"]
 mod regressions_tail_scope;
 
+#[path = "native_regions_support/units.rs"]
+mod units;
+
 use std::slice;
 use std::sync::Arc;
 use std::thread;

@@ -15,6 +15,7 @@ use super::cells::split;
 use super::cut::{Cut, cut};
 use super::dictionaries::getters;
 use super::direct::{Origins, take_direct_calls};
+use super::generators::yielding;
 use super::loop_entries::{LoopEntries, add_loops};
 use super::loops::leaving;
 use super::make::{is_nominal, makes_object};
@@ -40,6 +41,8 @@ pub(crate) struct HeapPlan {
     pub(super) counting: BTreeSet<usize>,
     /// The functions that can leave a loop they do not run.
     pub(super) leaving: BTreeSet<usize>,
+    /// The functions that add items to a list they do not make.
+    pub(super) yielding: BTreeSet<usize>,
     /// The functions that an error can leave.
     pub(super) raising: BTreeSet<usize>,
     /// The fields of dictionaries that can have a getter.
@@ -134,6 +137,7 @@ impl HeapPlan {
             hot,
         );
         let leaving = leaving(bytecode, &regions.functions);
+        let yielding = yielding(bytecode, &regions.functions);
         let raising = raising(bytecode, &regions.functions);
         Self {
             program: Arc::clone(program),
@@ -146,6 +150,7 @@ impl HeapPlan {
             ref_makers,
             counting,
             leaving,
+            yielding,
             raising,
             getters,
             cut,

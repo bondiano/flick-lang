@@ -45,6 +45,11 @@ pub(crate) struct Place {
 }
 
 impl Place {
+    /// The function that starts here, if one does.
+    pub(super) fn start_of(&self) -> Option<usize> {
+        (self.pc == 0).then_some(self.code)
+    }
+
     /// The start of the function `code`, of which nothing is known.
     const fn start(code: usize) -> Self {
         Self {

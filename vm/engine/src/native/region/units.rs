@@ -13,7 +13,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::{fmt, thread};
 
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
@@ -34,6 +34,9 @@ use crate::opcode::{Instr, Prepared as EnginePrepared};
 const HOT: u32 = 256;
 
 const MOST_CALLS: u32 = 2048;
+
+/// The instructions of a function that costs little to compile.
+const SMALL: usize = 16;
 
 /// How far up the stack a caller to compile is looked for.
 const MOST_CALLERS: usize = 256;
@@ -80,10 +83,12 @@ impl Unit {
         Some((at, &self.entries[at]))
     }
 
-    /// The entry that runs the loop `id`, whose turns call `code`.
-    pub(crate) fn loop_entry(&self, code: usize, id: usize) -> Option<usize> {
-        let entry = self.loops.get(&(code, id)).copied();
-        entry.filter(|&entry| self.has_entry(entry))
+    /// The entry that runs the loop `id`, whose turns call `code`, and whether it
+    /// yields.
+    pub(crate) fn loop_entry(&self, code: usize, id: usize) -> Option<(usize, bool)> {
+        let entry = *self.loops.get(&(code, id))?;
+        let (_, meta) = self.entry_for(entry)?;
+        Some((entry, meta.yields))
     }
 
     pub(crate) const fn regions(&self) -> &HeapRegions {
@@ -111,6 +116,8 @@ struct Growth {
     calls: Box<[AtomicU32]>,
     /// The functions of the newest unit, or of the one that is being compiled.
     wanted: Mutex<BTreeSet<usize>>,
+    /// Those that native code called since and does not have.
+    missing: Mutex<BTreeSet<usize>>,
     numbering: Mutex<Numbering>,
     /// The calls that lead to the next unit.
     limit: AtomicU32,
@@ -153,6 +160,7 @@ impl CompiledRegionModule {
                     .map(|_| AtomicU32::new(0))
                     .collect(),
                 wanted: Mutex::default(),
+                missing: Mutex::default(),
                 numbering: Mutex::default(),
                 limit: AtomicU32::new(HOT),
                 is_compiling: AtomicBool::new(false),
@@ -231,8 +239,7 @@ impl CompiledRegionModule {
     }
 
     pub(crate) fn newest(&self) -> Option<Arc<Unit>> {
-        let newest = self.0.newest.lock();
-        newest.unwrap_or_else(PoisonError::into_inner).clone()
+        lock(&self.0.newest).clone()
     }
 
     /// Whether more is compiled while the program runs.
@@ -257,6 +264,20 @@ impl CompiledRegionModule {
         calls > growth.limit.load(Ordering::Relaxed)
     }
 
+    /// Takes note that native code ended at a call of `code`, and says whether the next
+    /// unit can have that.
+    pub(crate) fn miss(&self, code: usize) -> bool {
+        let Some(growth) = &self.0.growth else {
+            return false;
+        };
+        // the functions of loops come after those of the program
+        let is_known = code >= growth.calls.len() || lock(&growth.wanted).contains(&code);
+        if !is_known {
+            lock(&growth.missing).insert(code);
+        }
+        !is_known
+    }
+
     /// Compiles everything now, for a test that forces how calls end.
     pub(crate) fn compile_now(&self) {
         if let Some(growth) = &self.0.growth
@@ -278,7 +299,7 @@ impl CompiledRegionModule {
         if growth.is_compiling.load(Ordering::Relaxed) {
             return;
         }
-        let mut wanted = growth.wanted.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut wanted = lock(&growth.wanted);
         let mut hot = code;
         if wanted.contains(&code) {
             growth.calls[code].store(0, Ordering::Relaxed);
@@ -294,6 +315,7 @@ impl CompiledRegionModule {
             return;
         }
         wanted.insert(hot);
+        wanted.append(&mut lock(&growth.missing));
         growth.add_called(&mut wanted);
         let limit = growth.limit.load(Ordering::Relaxed);
         growth
@@ -344,8 +366,7 @@ impl CompiledRegionModule {
 
 impl Shared {
     fn publish(&self, unit: Unit) {
-        let mut newest = self.newest.lock().unwrap_or_else(PoisonError::into_inner);
-        *newest = Some(Arc::new(unit));
+        *lock(&self.newest) = Some(Arc::new(unit));
         self.version.fetch_add(1, Ordering::Release);
     }
 
@@ -362,18 +383,28 @@ impl Shared {
     }
 }
 
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl Growth {
     fn has_run(&self, code: usize) -> bool {
         self.calls[code].load(Ordering::Relaxed) > 0
     }
 
-    /// Adds what the functions `wanted` can call, but for what never ran.
+    /// Whether to compile `code` with what calls it. The interpreter has a small
+    /// function in place of many calls and does not count those.
+    fn is_part(&self, code: usize) -> bool {
+        self.has_run(code) || self.program.functions[code].instructions.len() <= SMALL
+    }
+
+    /// Adds what the functions `wanted` can call, but for larger ones that never ran.
     fn add_called(&self, wanted: &mut BTreeSet<usize>) {
         let mut work: Vec<_> = wanted.iter().copied().collect();
         while let Some(code) = work.pop() {
             for instr in &self.program.functions[code].instructions {
                 instr.for_each_code_ref(|called| {
-                    if self.has_run(called) && wanted.insert(called) {
+                    if self.is_part(called) && wanted.insert(called) {
                         work.push(called);
                     }
                 });

@@ -74,6 +74,8 @@ mod machine_ops;
 mod machine_ops_cold;
 mod machine_ops_data;
 mod machine_record_fields;
+#[cfg(feature = "wasm-region-emit")]
+mod machine_region_backoff;
 mod machine_regs;
 pub use flick_vm_kernel::scalar_handlers as machine_scalar_handlers;
 mod machine_state;

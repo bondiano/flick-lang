@@ -55,7 +55,7 @@ const IMP_LOG_FULL: u32 = 3;
 const IMP_METHOD: u32 = 4;
 const IMP_TEXT: u32 = 5;
 const IMP_NUMBER: u32 = 6;
-const IMP_KEEP: u32 = 7;
+pub(super) const IMP_KEEP: u32 = 7;
 
 /// What a closure without code here runs.
 const FN_NO_CODE: u32 = IMP_KEEP + 1;
@@ -103,6 +103,8 @@ pub(crate) struct HeapContext<'a> {
     leaving: &'a BTreeSet<usize>,
     /// The first of the functions that only run a loop, which come last.
     first_loop: usize,
+    /// The functions that add items to a list they do not make.
+    yielding: &'a BTreeSet<usize>,
     /// The functions that an error can leave.
     raising: &'a BTreeSet<usize>,
     pub(super) cut: &'a Cut,

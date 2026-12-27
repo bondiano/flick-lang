@@ -38,10 +38,11 @@ impl RegionPlan {
         let yielding = yielding(bytecode, &functions);
         let mut entries = Vec::new();
         for (code, function) in bytecode.functions.iter().enumerate() {
+            let yields = yielding.contains(&code);
             if !can_enter(code)
                 || !is_entry_worthy(&function.instructions)
                 || !escaped_loops[&code].is_empty()
-                || yielding.contains(&code)
+                || (yields && code < first_loop)
             {
                 continue;
             }
@@ -49,6 +50,7 @@ impl RegionPlan {
                 code,
                 param_count: function.params.len(),
                 referenced_globals: globals_read(bytecode, code),
+                yields,
                 // the machine enters a loop turn by turn, and only when no numeric
                 // loop took it
                 integer_loop_candidates: if code < first_loop {
