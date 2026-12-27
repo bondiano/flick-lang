@@ -117,6 +117,7 @@ pub mod memory_structural_dictionaries;
 pub mod memory_tasks_refs;
 pub mod memory_tier1_diff;
 pub mod memory_tier1_diff_gen;
+pub mod named_callbacks;
 pub mod opaque;
 pub mod opt_evidence;
 pub mod ordering;

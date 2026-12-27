@@ -138,6 +138,11 @@ break programs.
 - The VM frees what a layer gives when the program also answers the same
   operation in a `try`. Before, each `Layer.run` left an object in memory, so
   a long-running program grew.
+- A generic function can be passed by name as the callback of a loan:
+  `LocalBuffer.lend buffer 0 1 first` and `BufferPool.borrow lease all` were
+  [`FLICK-T007`](docs/src/content/docs/reference/errors/flick-t007.md) and
+  [`FLICK-T134`](docs/src/content/docs/reference/errors/flick-t134.md), while
+  `fun range -> first range` passed.
 
 - **Breaking:** `Buffer.slice`, `Buffer.Local.fill` and `Buffer.Local.copy`
   say why they refuse a range: they return a `Result` with a
