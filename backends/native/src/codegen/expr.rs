@@ -15,8 +15,8 @@ use super::cps_analyze::CpsPlan;
 use super::cps_handle::ResumeHandle;
 use super::dense_simd::{ActiveDenseLoop, DenseScope};
 use super::escape::DirectClosure;
-pub use super::expr_eval::format_call_args;
-pub(super) use super::expr_eval::{expand_direct_closure_captures, strip_noop_lift};
+pub use super::expr_util::format_call_args;
+pub(super) use super::expr_util::{expand_direct_closure_captures, strip_noop_lift};
 use super::ir_writer::{FuncWriter, ModuleWriter};
 use super::numeric::LlvmVal;
 use super::ownership::{collect_used_locals, emit_release_val, emit_retain_val};
@@ -93,6 +93,8 @@ pub struct FnLower<'a> {
     pub active_range_proof: Option<LoopRangeProof>,
     /// Whether `#2562` dense collection SIMD loop lowering is enabled.
     pub dense_simd_enabled: bool,
+    /// Whether release-mode direct single-perform handler reduction is enabled.
+    pub handler_fast_path: bool,
     /// Active `#2562` dense loop state while lowering a proved fast-path loop body.
     pub(super) active_dense_loop: Option<ActiveDenseLoop>,
     /// Lexical facts (`zero_vars`, `len_bindings`, `fresh_buffers`) for `#2562` proofs.
@@ -158,6 +160,7 @@ impl<'a> FnLower<'a> {
             range_opt_enabled: true,
             active_range_proof: None,
             dense_simd_enabled: true,
+            handler_fast_path: false,
             active_dense_loop: None,
             dense_scope: DenseScope::default(),
             ownership_evidence: &[],
@@ -182,6 +185,7 @@ impl<'a> FnLower<'a> {
     ) {
         self.range_opt_enabled = options.range_opt;
         self.dense_simd_enabled = options.dense_simd.is_enabled();
+        self.handler_fast_path = options.fuse_pipelines;
         self.ownership_evidence = ownership_evidence;
         self.current_item = current_item;
     }
@@ -354,6 +358,9 @@ impl<'a> FnLower<'a> {
                 self.lower_tail(&args[0], expected_ret)
             }
             SpecExprKind::Lift(inner, _) => self.lower_tail(inner, expected_ret),
+            SpecExprKind::Box { expr: inner, .. } if expected_ret != LlvmType::Ptr => {
+                self.lower_tail(inner, expected_ret)
+            }
             SpecExprKind::App { .. } => {
                 if let Some((target, args)) = extract_direct_call(expr, self.sigs)
                     && self.try_emit_tail_call(target, &args, expected_ret)?

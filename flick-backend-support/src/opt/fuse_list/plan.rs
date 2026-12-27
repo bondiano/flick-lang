@@ -2,10 +2,10 @@
 //! segment selection for pipeline fusion (`#1053`, `#2120`, `#2478`, `#2561`).
 
 use super::producers::{
-    BytesMatch, OwnedArrayMatch, PipelineEval, SeqFromMatch, SeqRangeMatch, SeqSingleMatch,
-    SeqUnfoldMatch, match_bytes_to_list, match_bytes_to_seq, match_owned_array_producer,
-    match_seq_empty, match_seq_from, match_seq_of_list, match_seq_range, match_seq_singleton,
-    match_seq_unfold,
+    BytesMatch, ListInitMatch, OwnedArrayMatch, PipelineEval, SeqFromMatch, SeqRangeMatch,
+    SeqSingleMatch, SeqUnfoldMatch, match_bytes_to_list, match_bytes_to_seq, match_list_initialize,
+    match_owned_array_producer, match_seq_empty, match_seq_from, match_seq_of_list,
+    match_seq_range, match_seq_singleton, match_seq_unfold,
 };
 use super::recognize::{
     can_lower_sum, generated_total_ok, is_fusable_gen, is_fusable_lazy_gen, is_fusable_take_gen,
@@ -24,6 +24,7 @@ use crate::ir::{Expr, ExprKind};
 
 pub(super) enum Producer {
     Range { start: Box<Expr>, until: Box<Expr> },
+    ListInit(Box<ListInitMatch>),
     Zip(Box<ZipMatch>),
     ZipWith(Box<ZipWithMatch>),
     Bytes(Box<BytesMatch>),
@@ -83,7 +84,8 @@ impl Producer {
             }
             Self::Bytes(bm) => is_static_bytes_expr(&bm.source, lang),
             Self::Other(e) => matches!(e.kind, ExprKind::List(_)),
-            Self::OwnedArray(_)
+            Self::ListInit(_)
+            | Self::OwnedArray(_)
             | Self::SeqFrom(_)
             | Self::SeqUnfold(_)
             | Self::Single(_)
@@ -102,6 +104,7 @@ impl Producer {
                     PipelineProducerKind::ListRange
                 }
             }
+            Self::ListInit(_) => PipelineProducerKind::ListGenerated,
             Self::Zip(_) => PipelineProducerKind::ListZip,
             Self::ZipWith(_) => PipelineProducerKind::ListZipWith,
             Self::Bytes(bm) => {
@@ -142,7 +145,9 @@ impl Producer {
 
     pub(super) fn loop_kind(&self) -> FusedLoopKind {
         match self {
-            Self::Range { .. } | Self::SeqRangeInclusive(_) => FusedLoopKind::ScalarIndexLoop,
+            Self::Range { .. } | Self::ListInit(_) | Self::SeqRangeInclusive(_) => {
+                FusedLoopKind::ScalarIndexLoop
+            }
             Self::Zip(_) | Self::ZipWith(_) => FusedLoopKind::TwoInputIndexLoop,
             Self::Bytes(_) => FusedLoopKind::BytesScalarLoop,
             Self::OwnedArray(_) => FusedLoopKind::OwnedArrayScalarLoop,
@@ -221,6 +226,10 @@ pub(super) fn classify_list_producer(cur: &Expr, lang: &Known<'_>) -> (Producer,
             ExprSafety::Total,
             true,
         )
+    } else if let Some(im) = match_list_initialize(cur, lang) {
+        let safety =
+            classify_lambda1_safety(&im.func, lang).max(classify_expr_safety(&im.count, lang));
+        (Producer::ListInit(Box::new(im)), safety, true)
     } else if let Some(z) = match_zip(cur, lang) {
         (Producer::Zip(Box::new(z)), ExprSafety::Total, true)
     } else if let Some(zw) = match_zip_with(cur, lang) {
@@ -425,7 +434,8 @@ fn segment_enough(producer: &Producer, first: &Step, len: usize, mode: FuseMode)
             )
         }
         Producer::ZipWith(_) => (len >= 2 || (len == 1 && first.kind.is_consumer()), false),
-        Producer::Bytes(_)
+        Producer::ListInit(_)
+        | Producer::Bytes(_)
         | Producer::OwnedArray(_)
         | Producer::SeqRangeInclusive(_)
         | Producer::SeqFrom(_)

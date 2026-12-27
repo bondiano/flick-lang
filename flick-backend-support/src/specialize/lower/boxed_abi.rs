@@ -1,6 +1,6 @@
 //! Boxed-cell and boxed-callback ABI adapters for `LowerCtx`.
 
-use flick_ir::{Dict, Span, Stage, TypeRef};
+use flick_ir::{Dict, IrType, Span, Stage, TypeRef};
 
 use super::super::SpecializeError;
 use super::super::ir::{SpecDict, SpecExpr, SpecExprKind, SpecParam, SpecPat};
@@ -100,18 +100,38 @@ impl LowerCtx<'_, '_> {
     /// Adapts a lowered expression (value or concrete function) to the uniform
     /// boxed-cell ABI when storing it in a runtime dictionary or packed module.
     pub(super) fn adapt_for_boxed_cell(&mut self, expr: SpecExpr, span: Span) -> SpecExpr {
-        if matches!(expr.rep, ValueRep::Boxed) {
+        if self.mode == LowerMode::Fallback {
+            return coerce(expr, &ValueRep::Boxed, span);
+        }
+        let already_boxed_abi = matches!(
+            &expr.kind,
+            SpecExprKind::CallFallback { .. }
+                | SpecExprKind::CallForeign {
+                    polymorphic: true,
+                    ..
+                }
+                | SpecExprKind::MethodCall { .. }
+        ) || matches!(&expr.kind, SpecExprKind::Local(n) if self.boxed_local_funs.get(n).copied().unwrap_or(false))
+            || matches!(&expr.kind, SpecExprKind::Lambda { params, body } if params.iter().all(|p| matches!(p.rep, ValueRep::Boxed)) && matches!(body.rep, ValueRep::Boxed))
+            || matches!(&expr.kind, SpecExprKind::Task(b) if matches!(b.rep, ValueRep::Boxed));
+        if already_boxed_abi {
             return expr;
         }
         let Some(ty) = expr.ty.clone() else {
             return coerce(expr, &ValueRep::Boxed, span);
         };
-        let (params, ret) = ty.fun_stages();
+        let (params, ret) = peel_forall_fun_stages(&ty);
         if params.is_empty() {
             return coerce(expr, &ValueRep::Boxed, span);
         }
         let ret_ty = TypeRef::new(ret.clone());
+        let has_concrete_io = self.spec.is_concrete(&ret_ty)
+            || params.iter().any(|(pty, _)| self.spec.is_concrete(pty));
+        if matches!(expr.rep, ValueRep::Boxed) && !has_concrete_io {
+            return expr;
+        }
         let ret_rep = self.rep_for_ty(Some(&ret_ty));
+        let last_idx = params.len().saturating_sub(1);
         let mut spec_params = Vec::with_capacity(params.len());
         let mut call = expr;
         for (i, (pty, stage)) in params.into_iter().enumerate() {
@@ -131,6 +151,7 @@ impl LowerCtx<'_, '_> {
             } else {
                 arg_local
             };
+            let is_last = i == last_idx;
             call = SpecExpr {
                 kind: SpecExprKind::App {
                     func: Box::new(call),
@@ -139,8 +160,12 @@ impl LowerCtx<'_, '_> {
                     arg_first: false,
                 },
                 span,
-                ty: Some(ret_ty.clone()),
-                rep: ret_rep.clone(),
+                ty: is_last.then(|| ret_ty.clone()),
+                rep: if is_last {
+                    ret_rep.clone()
+                } else {
+                    ValueRep::Boxed
+                },
             };
         }
         let boxed_ret = coerce(call, &ValueRep::Boxed, span);
@@ -233,4 +258,23 @@ impl LowerCtx<'_, '_> {
             None,
         )
     }
+}
+
+pub(super) fn peel_forall_fun_stages(mut ty: &IrType) -> (Vec<(&TypeRef, Stage)>, &IrType) {
+    let mut params = Vec::new();
+    loop {
+        match ty {
+            IrType::Forall { body, .. } => ty = body,
+            IrType::Fun {
+                param,
+                stage,
+                result,
+            } => {
+                params.push((param, *stage));
+                ty = result;
+            }
+            _ => break,
+        }
+    }
+    (params, ty)
 }

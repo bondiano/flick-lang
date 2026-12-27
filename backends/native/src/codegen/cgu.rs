@@ -148,6 +148,7 @@ pub(super) fn emit_cgu_units(
         }
     }
 
+    let program_uses_mt_rc = super::expr_util::program_uses_par_stream(program, specialized);
     let mut units = Vec::with_capacity(partitions.len());
     let mut all_exports = Vec::new();
     let mut has_main_entry = false;
@@ -156,6 +157,7 @@ pub(super) fn emit_cgu_units(
         let owned_set: BTreeSet<SymbolId> = part.symbols.iter().cloned().collect();
         let mut mw = ModuleWriter::new(profile, options.emit_debug);
         let mut rt = RuntimeEmitter::new(profile);
+        rt.mt_rc = program_uses_mt_rc;
         let mut catalog = base_catalog.clone();
 
         // Declare ONLY external symbols actually referenced by this CGU so

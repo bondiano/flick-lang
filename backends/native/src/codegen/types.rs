@@ -231,12 +231,18 @@ pub fn split_fun_type(ty: &TypeRef, param_count: usize) -> (Vec<TypeRef>, TypeRe
     let mut params = Vec::with_capacity(param_count);
     let mut cursor = ty.clone();
     for _ in 0..param_count {
+        while let IrType::Forall { body, .. } = &*cursor {
+            cursor = body.clone();
+        }
         if let IrType::Fun { param, result, .. } = &*cursor {
             params.push(param.clone());
             cursor = result.clone();
         } else {
             break;
         }
+    }
+    while let IrType::Forall { body, .. } = &*cursor {
+        cursor = body.clone();
     }
     (params, cursor)
 }

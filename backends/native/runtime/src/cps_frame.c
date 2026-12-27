@@ -28,13 +28,7 @@ static void cps_zero_mem(void *ptr, size_t nbytes) { memset(ptr, 0, nbytes); }
 /* Bounded pool segmented by exact slot count for small frames (0..=8 live slots). */
 #define FLICK_POOL_MAX_SLOTS 9u
 
-typedef struct cps_pool_node {
-    struct cps_pool_node *next;
-    uint32_t frame_bytes;
-    uint32_t live_slots;
-} cps_pool_node_t;
-
-static cps_pool_node_t *g_pool_heads[FLICK_POOL_MAX_SLOTS] = {0};
+static flick_cps_frame_t *g_pool_heads[FLICK_POOL_MAX_SLOTS] = {0};
 static size_t g_pool_max_bytes = FLICK_CONT_POOL_DEFAULT_MAX_BYTES;
 static flick_cont_stats_t g_cps_stats = {0};
 
@@ -73,10 +67,10 @@ void flick_cont_pool_set_limit(size_t max_bytes) {
 
 void flick_cont_pool_drain(void) {
     for (uint32_t i = 0u; i < FLICK_POOL_MAX_SLOTS; ++i) {
-        cps_pool_node_t *node = g_pool_heads[i];
+        flick_cps_frame_t *node = g_pool_heads[i];
         g_pool_heads[i] = NULL;
         while (node != NULL) {
-            cps_pool_node_t *next = node->next;
+            flick_cps_frame_t *next = node->parent;
             uint32_t sz = node->frame_bytes;
             if (g_cps_stats.pooled_frames > 0u) {
                 g_cps_stats.pooled_frames -= 1u;
@@ -107,11 +101,13 @@ static void frame_release_storage(flick_cps_frame_t *frame) {
         && slots < FLICK_POOL_MAX_SLOTS
         && g_cps_stats.pooled_bytes + (uint64_t)sz <= (uint64_t)g_pool_max_bytes)
     {
-        cps_pool_node_t *node = (cps_pool_node_t *)frame;
-        node->frame_bytes = sz;
-        node->live_slots = slots;
-        node->next = g_pool_heads[slots];
-        g_pool_heads[slots] = node;
+        if (frame->owner_scope != NULL) {
+            frame->owner_scope = NULL;
+            frame->owner_generation = 0u;
+        }
+        frame->header.rc = 1u;
+        frame->parent = g_pool_heads[slots];
+        g_pool_heads[slots] = frame;
         g_cps_stats.pooled_frames += 1u;
         g_cps_stats.pooled_bytes += (uint64_t)sz;
         record_retained_peak();
@@ -151,50 +147,39 @@ flick_cps_frame_t *flick_cps_frame_alloc(
     uint32_t live_slots,
     flick_cps_drop_slots_fn drop_slots
 ) {
-    uint32_t total = frame_total_bytes(live_slots);
     flick_cps_frame_t *frame = NULL;
-
     if (live_slots < FLICK_POOL_MAX_SLOTS && g_pool_heads[live_slots] != NULL) {
-        cps_pool_node_t *node = g_pool_heads[live_slots];
-        g_pool_heads[live_slots] = node->next;
-        if (g_cps_stats.pooled_frames > 0u) {
-            g_cps_stats.pooled_frames -= 1u;
+        frame = g_pool_heads[live_slots];
+        g_pool_heads[live_slots] = frame->parent;
+        frame->parent = NULL;
+        g_cps_stats.pooled_frames -= 1u;
+        g_cps_stats.pooled_bytes -= (uint64_t)frame->frame_bytes;
+        if (drop_slots != NULL && live_slots > 0u) {
+            uint64_t *slots = frame_slots_base(frame);
+            for (uint32_t i = 0u; i < live_slots; ++i) { slots[i] = 0u; }
         }
-        if (g_cps_stats.pooled_bytes >= (uint64_t)total) {
-            g_cps_stats.pooled_bytes -= (uint64_t)total;
-        } else {
-            g_cps_stats.pooled_bytes = 0u;
-        }
-        cps_zero_mem(node, (size_t)total);
-        frame = (flick_cps_frame_t *)node;
+        frame->resume_fn = resume_fn;
+        frame->drop_slots = drop_slots;
+        frame->resume_state = resume_state;
+        frame->state = FLICK_FRAME_ACTIVE;
         g_cps_stats.frames_reused += 1u;
     } else {
+        uint32_t total = frame_total_bytes(live_slots);
         frame = (flick_cps_frame_t *)cps_alloc_zero((size_t)total);
         if (frame == NULL) {
             return NULL;
         }
+        frame->header.rc = 1u;
+        frame->header.tag = FLICK_TAG_CONT;
+        frame->header.size = total;
+        frame->resume_fn = resume_fn;
+        frame->drop_slots = drop_slots;
+        frame->resume_state = resume_state;
+        frame->live_slots = live_slots;
+        frame->frame_bytes = total;
+        frame->state = FLICK_FRAME_ACTIVE;
         g_cps_stats.frames_allocated += 1u;
     }
-
-    frame->header.rc = 1u;
-    frame->header.tag = FLICK_TAG_CONT;
-    frame->header.flags = FLICK_FLAG_NONE;
-    frame->header.size = total;
-    frame->header.arena_gen = 0u;
-    frame->header.drop = NULL;
-    frame->resume_fn = resume_fn;
-    frame->drop_slots = drop_slots;
-    frame->parent = NULL;
-    frame->owner_scope = NULL;
-    frame->owner_generation = 0u;
-    frame->effect_id = 0u;
-    frame->arg_bits = 0u;
-    frame->op_id = 0u;
-    frame->resume_state = resume_state;
-    frame->live_slots = live_slots;
-    frame->frame_bytes = total;
-    frame->state = FLICK_FRAME_ACTIVE;
-    frame->host_pending = 0u;
 
     g_cps_stats.live_frames += 1u;
     if (g_cps_stats.live_frames > g_cps_stats.peak_live_frames) {
@@ -342,6 +327,18 @@ int32_t flick_cps_frame_drive(
             out,
             frame->state == FLICK_FRAME_RESUMED ? FLICK_ERR_DOUBLE_RESUME : FLICK_ERR_EXPIRED_HANDLE
         );
+    }
+    /* Fast path: unowned single-frame resume writes directly into `out` with zero copies. */
+    if (frame->owner_scope == NULL && frame->parent == NULL && frame->header.rc <= 1u) {
+        frame->state = FLICK_FRAME_RESUMED;
+        g_cps_stats.total_resumes += 1u;
+        g_cps_stats.trampoline_steps += 1u;
+        flick_cps_step_fn step = frame->resume_fn;
+        int32_t tag = step(frame, resume_bits, out);
+        out->tag = tag;
+        frame->drop_slots = NULL;
+        frame_release_storage(frame);
+        return tag;
     }
     if (owner_is_closed(frame)) {
         (void)flick_cps_frame_cancel(frame);
