@@ -270,6 +270,38 @@ where
     assert_eq!(diags[0]["code"], "FLICK-T082");
 }
 
+/// The names of a module that did not load have no meaning to lower.
+#[test]
+fn an_import_of_an_undeclared_package_is_reported_and_proves_nothing() {
+    let dir = project(
+        "prove_contracts_undeclared",
+        &[
+            ("flick.toml", LIB),
+            (
+                "src/App/Audit.fl",
+                r#"module App.Audit exposing (record)
+
+import Console
+import Host
+
+record : Int ->{Host.Console} Int
+let record n
+where
+  ensure (fun kept -> kept == n)
+=
+  let () = Console.log "record"
+  n
+"#,
+            ),
+        ],
+    );
+    let run = flick_in(&dir, &["prove", "--diagnostics", "json"]);
+    assert_eq!(run.status.code(), Some(1), "{run:?}");
+    let found = json_diagnostics(&run.stderr);
+    let codes: Vec<_> = found.iter().map(|d| d["code"].as_str()).collect();
+    assert_eq!(codes, [Some("FLICK-R021"); 2], "{found:?}");
+}
+
 #[test]
 fn closures_higher_order_and_overflowing_spec_helpers_are_refused_with_t082() {
     let source = r"module App.SoundnessGuards exposing (consume, leak_pre, leak_ovf, pass_ho, exploit)
