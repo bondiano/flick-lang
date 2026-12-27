@@ -117,13 +117,13 @@ impl SuspendedEngine {
             let mut machine = Machine::new(
                 &mut flat_heap,
                 &image,
+                execution,
                 flat_args,
                 fuel,
                 host_mode,
                 Vec::new(),
                 false,
             );
-            machine.set_execution(execution);
             machine.global_origin = if persistent.globals.is_empty() {
                 super::machine::GlobalOrigin::Cold
             } else {
@@ -189,13 +189,13 @@ impl SuspendedEngine {
             let mut machine = Machine::new(
                 &mut flat_heap,
                 &image,
+                execution,
                 Vec::new(),
                 fuel,
                 host_mode,
                 program_args,
                 true,
             );
-            machine.set_execution(execution);
             machine.attn.set_external_interrupt(external_interrupt);
             machine.yield_on_idle = true;
             machine.console_sink = console_sink;
@@ -277,13 +277,13 @@ impl SuspendedEngine {
             let mut machine = Machine::new(
                 &mut self.flat_heap,
                 image,
+                self.execution,
                 Vec::new(),
                 state.fuel,
                 state.host_mode,
                 Vec::new(),
                 false,
             );
-            machine.set_execution(self.execution);
             state.restore(&mut machine);
             machine.console_sink = console_sink;
             machine.attn.set_debug(self.debug.take());
@@ -470,13 +470,13 @@ impl SuspendedEngine {
             let mut machine = Machine::new(
                 &mut self.flat_heap,
                 image,
+                self.execution,
                 Vec::new(),
                 state.fuel,
                 state.host_mode,
                 Vec::new(),
                 false,
             );
-            machine.set_execution(self.execution);
             state.restore(&mut machine);
             drop_flat_persistent_roots(&mut machine);
             machine.cleanup()
