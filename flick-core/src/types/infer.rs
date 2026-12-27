@@ -73,6 +73,15 @@ impl<'c> Checker<'c> {
             )
     }
 
+    /// Whether `node` names a value declared as a `Once`.
+    fn names_once(&self, node: &Node) -> bool {
+        let declared = match self.known_type(node).map(|t| self.whnf(&t)) {
+            Some(Type::Forall { body, .. }) => Some(*body),
+            declared => declared,
+        };
+        declared.is_some_and(|t| self.once_parts(&t).is_some())
+    }
+
     pub(super) fn check_value(&mut self, node: &Node, expected: &Type) -> Type {
         if node.kind == K::UseStmt {
             return on_use_application(node, |app| self.check_value(app, expected));
@@ -133,23 +142,31 @@ impl<'c> Checker<'c> {
         ) {
             return None;
         }
-        let eligible = matches!(
-            node.kind,
-            K::FunExpr
-                | K::ClauseFunExpr
-                | K::SectionExpr
-                | K::OperatorSection
-                | K::AccessorExpr
-                | K::TaskExpr
-                | K::LazyExpr
-        ) || (node.kind == K::AppExpr && super::holes::has_hole(node))
-            || (node.kind == K::NameExpr
-                && self.cx.regions.pending_borrow.is_some()
-                && self.direct_local_target(node).is_none());
+        let named = node.kind == K::NameExpr;
+        let eligible = named
+            || matches!(
+                node.kind,
+                K::FunExpr
+                    | K::ClauseFunExpr
+                    | K::SectionExpr
+                    | K::OperatorSection
+                    | K::AccessorExpr
+                    | K::TaskExpr
+                    | K::LazyExpr
+            )
+            || (node.kind == K::AppExpr && super::holes::has_hole(node));
         if !eligible {
             return None;
         }
         let fn_ty = self.once_parts(target)?;
+        // a name fits `Once` as any function does, but a `forall` inside it
+        // only when checked against it; a `Once` value is passed on as it is
+        if named
+            && (!matches!(self.whnf_captured(&fn_ty).0, Type::Forall { .. })
+                || self.names_once(node))
+        {
+            return None;
+        }
         let borrow_cb = self.cx.regions.pending_borrow.is_some();
         let prev = mem::replace(&mut self.cx.ownership.expecting_once, true);
         let inner = self.check_value(node, &fn_ty);
@@ -297,12 +314,21 @@ impl<'c> Checker<'c> {
         self.classes.givens.extend(givens);
         let saved = mem::take(&mut self.cx.runtime);
         let perf_mark = self.cx.performed.len();
-        let (holds, held) = (self.cx.regions.holds.len(), self.cx.regions.held.len());
+        let (before, held) = (self.cx.regions.holds.len(), self.cx.regions.held.len());
         self.check(node, &body);
         if self.names_top_level(node) {
             // a top-level value has no environment: the regions its
             // instantiated type names under the `forall` it does not hold
-            self.cx.regions.holds.truncate(holds);
+            let mut holds = self.cx.regions.holds.split_off(before);
+            if skolems.iter().any(|(_, region)| self.is_lease(region)) {
+                // a lease shows only in what the parameter takes, so the
+                // parameter has to admit it
+                let value = self.capture_identity(&body);
+                holds.retain(|h| {
+                    (h.expected.as_ref()).is_some_and(|t| self.capture_identity(t) != value)
+                });
+                self.cx.regions.holds.extend(holds);
+            }
             self.cx.regions.held.truncate(held);
         }
         let raw_runtime = mem::replace(&mut self.cx.runtime, saved);

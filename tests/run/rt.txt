@@ -221,6 +221,7 @@ runtime/arena_budget_release
 runtime/arena_budget_cancel
 runtime/buffer_pool
 runtime/buffer_ranges
+runtime/named_callbacks
 runtime/buffer_ranges_failure
 runtime/buffer_pool_reclaim
 runtime/static_area
