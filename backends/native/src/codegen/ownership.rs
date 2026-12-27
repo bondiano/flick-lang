@@ -291,6 +291,21 @@ fn collect_used_inner(
         SpecExprKind::LoopExit { value: Some(v), .. } => {
             collect_used_inner(v, bound, direct_closures, out);
         }
+        SpecExprKind::Generate { body, .. } => {
+            collect_used_inner(body, bound, direct_closures, out);
+        }
+        SpecExprKind::Each {
+            source, pat, body, ..
+        } => {
+            collect_used_inner(source, bound, direct_closures, out);
+            let mut inner = bound.clone();
+            let mut names = Vec::new();
+            collect_pat_binders(pat, &mut names);
+            for n in names {
+                inner.insert(n.to_owned());
+            }
+            collect_used_inner(body, &mut inner, direct_closures, out);
+        }
         SpecExprKind::Handle(h) => {
             collect_used_inner(&h.body, bound, direct_closures, out);
             if let Some(r) = &h.ret {
