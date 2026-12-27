@@ -48,36 +48,52 @@ impl RuntimeEmitter {
         self.usage.mark_rc();
         mw.declare_extern(
             "flick_rc_alloc",
-            "declare ptr @flick_rc_alloc(i32, i16, ptr)",
+            "declare noalias ptr @flick_rc_alloc(i32, i16, ptr) nounwind willreturn",
         );
-        mw.declare_extern("flick_rc_retain", "declare ptr @flick_rc_retain(ptr)");
-        mw.declare_extern("flick_rc_release", "declare void @flick_rc_release(ptr)");
+        mw.declare_extern(
+            "flick_rc_retain",
+            "declare ptr @flick_rc_retain(ptr) nounwind willreturn",
+        );
+        mw.declare_extern(
+            "flick_rc_release",
+            "declare void @flick_rc_release(ptr) nounwind",
+        );
         mw.declare_extern(
             "flick_rc_drop_reuse",
-            "declare ptr @flick_rc_drop_reuse(ptr)",
+            "declare ptr @flick_rc_drop_reuse(ptr) nounwind",
         );
         mw.declare_extern(
             "flick_rc_reuse",
-            "declare ptr @flick_rc_reuse(ptr, i32, i16, ptr)",
+            "declare ptr @flick_rc_reuse(ptr, i32, i16, ptr) nounwind willreturn",
         );
+        Self::ensure_rc_fast_helpers(mw);
     }
 
     pub fn require_utf16(&mut self, mw: &mut ModuleWriter) {
         self.usage.mark_utf16();
         mw.declare_extern(
             "flick_utf16_from_units",
-            "declare ptr @flick_utf16_from_units(ptr, i32)",
+            "declare noalias ptr @flick_utf16_from_units(ptr nocapture readonly, i32) nounwind willreturn",
         );
-        mw.declare_extern("flick_utf16_len", "declare i32 @flick_utf16_len(ptr)");
+        mw.declare_extern(
+            "flick_utf16_len",
+            "declare i32 @flick_utf16_len(ptr nocapture readonly) nounwind willreturn",
+        );
         mw.declare_extern(
             "flick_utf16_concat",
-            "declare ptr @flick_utf16_concat(ptr, ptr)",
+            "declare noalias ptr @flick_utf16_concat(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
         );
-        mw.declare_extern("flick_utf16_eq", "declare i1 @flick_utf16_eq(ptr, ptr)");
-        mw.declare_extern("flick_utf16_cmp", "declare i32 @flick_utf16_cmp(ptr, ptr)");
+        mw.declare_extern(
+            "flick_utf16_eq",
+            "declare i1 @flick_utf16_eq(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
+        );
+        mw.declare_extern(
+            "flick_utf16_cmp",
+            "declare i32 @flick_utf16_cmp(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
+        );
         mw.declare_extern(
             "flick_utf16_from_i64",
-            "declare ptr @flick_utf16_from_i64(i64)",
+            "declare noalias ptr @flick_utf16_from_i64(i64) nounwind willreturn",
         );
     }
 
@@ -126,7 +142,11 @@ impl RuntimeEmitter {
         let sz = self.profile.usize_ir();
         mw.declare_extern(
             "flick_posix_write_stdout",
-            &format!("declare i32 @flick_posix_write_stdout(ptr, {sz})"),
+            &format!("declare i32 @flick_posix_write_stdout(ptr, {sz}) nounwind"),
+        );
+        mw.declare_extern(
+            "flick_posix_println_utf16",
+            "declare i32 @flick_posix_println_utf16(ptr nocapture readonly) nounwind",
         );
         mw.declare_extern("flick_posix_exit", "declare void @flick_posix_exit(i32)");
     }
@@ -336,7 +356,7 @@ impl RuntimeEmitter {
         ));
     }
 
-    /// Emits a small helper printing a UTF-16 string as UTF-8/ASCII plus newline via POSIX stdout.
+    /// Emits a buffered UTF-16 -> UTF-8 stdout line write via the POSIX host slice.
     pub fn emit_posix_println_utf16(
         &mut self,
         mw: &mut ModuleWriter,
@@ -345,9 +365,8 @@ impl RuntimeEmitter {
     ) {
         self.require_utf16(mw);
         self.require_posix(mw);
-        self.ensure_println_utf16_helper(mw);
         fw.emit(&format!(
-            "call void @__flick_println_utf16(ptr {})",
+            "call i32 @flick_posix_println_utf16(ptr {})",
             str_val.repr
         ));
     }
@@ -484,51 +503,69 @@ impl RuntimeEmitter {
         name
     }
 
-    fn ensure_println_utf16_helper(&mut self, mw: &mut ModuleWriter) {
+    fn ensure_rc_fast_helpers(mw: &mut ModuleWriter) {
         if mw
             .source_map
             .iter()
-            .any(|e| e.symbol == "__flick_println_utf16")
+            .any(|e| e.symbol == "__flick_rc_retain_fast")
         {
             return;
         }
         mw.source_map.push(super::ir_writer::SourceMapEntry {
-            symbol: "__flick_println_utf16".into(),
+            symbol: "__flick_rc_retain_fast".into(),
             file: "<runtime>".into(),
             line: 0,
             column: 0,
         });
-        let sz = self.profile.usize_ir();
-        let (nl_sym, _) = mw.intern_utf8(b"\n");
-        let hdr_bytes = self.profile.header_bytes();
-        let units_off = hdr_bytes + 8;
-        let helper = format!(
-            "define internal void @__flick_println_utf16(ptr %s) {{\n\
-entry:\n\
-  %len = call i32 @flick_utf16_len(ptr %s)\n\
-  %i.slot = alloca i32\n\
-  %buf = alloca i8\n\
-  store i32 0, ptr %i.slot\n\
-  br label %loop\n\
-loop:\n\
-  %i = load i32, ptr %i.slot\n\
-  %cond = icmp ult i32 %i, %len\n\
-  br i1 %cond, label %body, label %done\n\
-body:\n\
-  %units.base = getelementptr inbounds i8, ptr %s, {sz} {units_off}\n\
-  %u.ptr = getelementptr inbounds i16, ptr %units.base, i32 %i\n\
-  %u = load i16, ptr %u.ptr\n\
-  %b = trunc i16 %u to i8\n\
-  store i8 %b, ptr %buf\n\
-  call i32 @flick_posix_write_stdout(ptr %buf, {sz} 1)\n\
-  %next = add i32 %i, 1\n\
-  store i32 %next, ptr %i.slot\n\
-  br label %loop\n\
-done:\n\
-  call i32 @flick_posix_write_stdout(ptr {nl_sym}, {sz} 1)\n\
-  ret void\n\
-}}"
-        );
-        mw.push_function(&helper);
+        let retain_helper = "\
+define internal void @__flick_rc_retain_fast(ptr %obj) alwaysinline nounwind willreturn {
+entry:
+  %is_null = icmp eq ptr %obj, null
+  br i1 %is_null, label %done, label %check
+check:
+  %flags_p = getelementptr inbounds %flick_header, ptr %obj, i32 0, i32 2
+  %flags = load i16, ptr %flags_p, align 2
+  %masked = and i16 %flags, 3
+  %skip = icmp ne i16 %masked, 0
+  br i1 %skip, label %done, label %inc
+inc:
+  %rc_p = getelementptr inbounds %flick_header, ptr %obj, i32 0, i32 0
+  %rc = load i32, ptr %rc_p, align 4
+  %not_max = icmp ne i32 %rc, -1
+  %inc_rc = add i32 %rc, 1
+  %next_rc = select i1 %not_max, i32 %inc_rc, i32 %rc
+  store i32 %next_rc, ptr %rc_p, align 4
+  br label %done
+done:
+  ret void
+}";
+        let release_helper = "\
+define internal void @__flick_rc_release_fast(ptr %obj) alwaysinline nounwind {
+entry:
+  %is_null = icmp eq ptr %obj, null
+  br i1 %is_null, label %done, label %check
+check:
+  %flags_p = getelementptr inbounds %flick_header, ptr %obj, i32 0, i32 2
+  %flags = load i16, ptr %flags_p, align 2
+  %masked = and i16 %flags, 3
+  %skip = icmp ne i16 %masked, 0
+  br i1 %skip, label %done, label %dec
+dec:
+  %rc_p = getelementptr inbounds %flick_header, ptr %obj, i32 0, i32 0
+  %rc = load i32, ptr %rc_p, align 4
+  %shared = icmp ugt i32 %rc, 1
+  br i1 %shared, label %store_dec, label %slow
+store_dec:
+  %next_rc = sub i32 %rc, 1
+  store i32 %next_rc, ptr %rc_p, align 4
+  br label %done
+slow:
+  tail call void @flick_rc_release(ptr %obj)
+  ret void
+done:
+  ret void
+}";
+        mw.push_function(retain_helper);
+        mw.push_function(release_helper);
     }
 }

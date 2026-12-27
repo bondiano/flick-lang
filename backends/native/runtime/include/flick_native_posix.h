@@ -14,8 +14,11 @@
 extern "C" {
 #endif
 
+struct flick_utf16;
+
 int flick_posix_write_stdout(const uint8_t *bytes, size_t len);
 int flick_posix_write_stderr(const uint8_t *bytes, size_t len);
+int flick_posix_println_utf16(const struct flick_utf16 *str);
 uint64_t flick_posix_monotonic_ns(void);
 uint64_t flick_posix_peak_rss_kib(void);
 void flick_posix_exit(int code);

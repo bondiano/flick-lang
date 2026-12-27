@@ -4,6 +4,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 
+#include "flick_native.h"
 #include "flick_native_posix.h"
 
 #include <stdio.h>
@@ -25,6 +26,67 @@ int flick_posix_write_stdout(const uint8_t *bytes, size_t len) {
     }
     size_t written = fwrite(bytes, 1u, len, stdout);
     if (written != len) {
+        return -1;
+    }
+    return fflush(stdout) == 0 ? 0 : -1;
+}
+
+static int flush_utf8_chunk(const uint8_t *buf, size_t *pos) {
+    if (*pos == 0u) {
+        return 0;
+    }
+    size_t written = fwrite(buf, 1u, *pos, stdout);
+    size_t expected = *pos;
+    *pos = 0u;
+    return written == expected ? 0 : -1;
+}
+
+int flick_posix_println_utf16(const struct flick_utf16 *str) {
+    uint8_t buf[1024];
+    size_t pos = 0u;
+    uint32_t len = str != NULL ? str->len : 0u;
+    const uint16_t *units = str != NULL ? str->units : NULL;
+    for (uint32_t i = 0u; i < len; ++i) {
+        if (pos + 4u >= sizeof(buf)) {
+            if (flush_utf8_chunk(buf, &pos) != 0) {
+                return -1;
+            }
+        }
+        uint32_t cp = (uint32_t)units[i];
+        if (cp >= 0xD800u && cp <= 0xDBFFu && (i + 1u) < len) {
+            uint32_t lo = (uint32_t)units[i + 1u];
+            if (lo >= 0xDC00u && lo <= 0xDFFFu) {
+                cp = 0x10000u + (((cp - 0xD800u) << 10u) | (lo - 0xDC00u));
+                i += 1u;
+            } else {
+                cp = 0xFFFDu;
+            }
+        } else if (cp >= 0xD800u && cp <= 0xDFFFu) {
+            cp = 0xFFFDu;
+        }
+        if (cp < 0x80u) {
+            buf[pos++] = (uint8_t)cp;
+        } else if (cp < 0x800u) {
+            buf[pos++] = (uint8_t)(0xC0u | (cp >> 6u));
+            buf[pos++] = (uint8_t)(0x80u | (cp & 0x3Fu));
+        } else if (cp < 0x10000u) {
+            buf[pos++] = (uint8_t)(0xE0u | (cp >> 12u));
+            buf[pos++] = (uint8_t)(0x80u | ((cp >> 6u) & 0x3Fu));
+            buf[pos++] = (uint8_t)(0x80u | (cp & 0x3Fu));
+        } else {
+            buf[pos++] = (uint8_t)(0xF0u | (cp >> 18u));
+            buf[pos++] = (uint8_t)(0x80u | ((cp >> 12u) & 0x3Fu));
+            buf[pos++] = (uint8_t)(0x80u | ((cp >> 6u) & 0x3Fu));
+            buf[pos++] = (uint8_t)(0x80u | (cp & 0x3Fu));
+        }
+    }
+    if (pos + 1u > sizeof(buf)) {
+        if (flush_utf8_chunk(buf, &pos) != 0) {
+            return -1;
+        }
+    }
+    buf[pos++] = (uint8_t)'\n';
+    if (flush_utf8_chunk(buf, &pos) != 0) {
         return -1;
     }
     return fflush(stdout) == 0 ? 0 : -1;

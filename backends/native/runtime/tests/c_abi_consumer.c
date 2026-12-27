@@ -391,6 +391,37 @@ static int test_handlers_and_oneshot_cont(void) {
     return 0;
 }
 
+static int test_deep_drop_and_small_object_pool(void) {
+    flick_rc_pool_drain();
+    flick_alloc_stats_reset();
+
+    /* Build a 200,000-node singly linked list and drop it without stack overflow. */
+    flick_header_t *head = NULL;
+    for (int32_t i = 0; i < 200000; ++i) {
+        flick_val_t fields[2];
+        fields[0] = flick_val_i32(i);
+        fields[1] = head != NULL ? flick_val_obj(head) : flick_val_unit();
+        flick_adt_t *node = flick_adt_new(1u, 2u, fields);
+        CHECK(node != NULL, "deep list node allocation failed");
+        head = &node->header;
+    }
+    flick_rc_release(head);
+    CHECK(flick_alloc_stats().live_allocations == 0u, "deep list must drop all 200,000 nodes");
+
+    /* Small-object pool should recycle freed small blocks on subsequent allocations. */
+    uint64_t reuses_before = flick_alloc_stats().pool_reuses;
+    flick_val_t single = flick_val_i32(42);
+    flick_adt_t *a = flick_adt_new(0u, 1u, &single);
+    flick_rc_release(&a->header);
+    flick_adt_t *b = flick_adt_new(0u, 1u, &single);
+    flick_rc_release(&b->header);
+    CHECK(flick_alloc_stats().pool_reuses > reuses_before, "small-object pool must reuse blocks");
+
+    flick_rc_pool_drain();
+    CHECK(flick_alloc_stats().live_allocations == 0u, "zero live allocations after drain");
+    return 0;
+}
+
 int main(void) {
     if (test_rc_reuse_and_m3_cycles() != 0) {
         return 1;
@@ -403,6 +434,9 @@ int main(void) {
     }
     if (test_handlers_and_oneshot_cont() != 0) {
         return 4;
+    }
+    if (test_deep_drop_and_small_object_pool() != 0) {
+        return 7;
     }
     uint64_t t0 = flick_posix_monotonic_ns();
     uint64_t rss = flick_posix_peak_rss_kib();
