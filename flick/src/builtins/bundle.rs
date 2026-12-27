@@ -280,6 +280,7 @@ fn cached_reader(stages_by_class: bool) -> Option<&'static IndexedBundleReader> 
         .as_ref()
 }
 
+#[cfg(feature = "wasm-backends")]
 pub(super) fn warm_index(stages_by_class: bool) {
     let _ = cached_reader(stages_by_class);
 }
