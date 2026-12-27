@@ -29,7 +29,7 @@ use super::flat_cold_boundary::{
     export_outcome_with_seen, import_values_consuming, new_flat_heap_like,
 };
 use super::flat_persist_sync::{PersistSync, drop_flat_outcome, drop_flat_persistent_roots};
-use super::machine::{GlobalState, Machine};
+use super::machine::{GlobalState, Machine, SliceBudget};
 use super::machine_native::NativeRuntime;
 use super::opcode::{PrepareError, Prepared};
 use super::session::extend_prepared;
@@ -318,6 +318,11 @@ impl SuspendedEngine {
                         machine.globals[idx] = GlobalState::Initializing;
                     }
                 }
+                // native code counts what it does against the step too
+                machine.slice_budget = SliceBudget::Active {
+                    remaining: max_steps as u64,
+                    yielded: false,
+                };
                 let res = machine.run_steps(max_steps);
                 self.debug = machine.attn.take_debug();
                 if let Some(runtime) = machine.native.take() {
@@ -441,8 +446,15 @@ impl SuspendedEngine {
     }
 
     pub fn commit_hot_swap(&mut self, extended: Prepared) {
-        // Native code was compiled for the old image; bytecode runs the rest.
-        self.native = None;
+        if let Some(native) = &mut self.native {
+            // the native code there is belongs to the old image
+            *native = NativeCode {
+                loops: Arc::default(),
+                regions: Arc::new(CompiledRegionModule::compile_when_hot(&Arc::new(
+                    extended.clone(),
+                ))),
+            };
+        }
         self.image = extended;
         self.state.handler_cache.clear();
         self.state.handler_epoch = self.state.next_handler_epoch;
