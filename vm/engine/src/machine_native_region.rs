@@ -123,6 +123,10 @@ const NATIVE_REGION_WALL_MAX_FUEL: u64 = 2_000_000;
 /// (e.g. 1-50 ms tests) bail out promptly before overshooting.
 const NATIVE_REGION_WALL_FUEL_PER_MS: u64 = 20_000;
 
+/// The fuel of one call while other fibers are ready or wait for a timer, some
+/// tens of microseconds. Each of them can wait that long for every busy fiber.
+const NATIVE_REGION_SHARED_FUEL: u64 = 20_000;
+
 /// Minimum fuel slice granted to a pure-region call during cooperative stepping
 /// (still strictly bounded by `self.fuel` and any wall-clock cap) so whole pure
 /// entries such as the MTL planner finish in one Wasm call instead of thrashing
@@ -174,10 +178,9 @@ impl Machine<'_, '_> {
             .wall_deadline
             .as_ref()
             .is_some_and(WallDeadline::is_expired);
-        // what others do next must not depend on when the native code was ready
-        let others_wait = !self.s_uses_live_clock()
-            && (!self.run_queue.is_empty() || (!self.test_clock_mode && !self.timers.is_empty()));
-        others_wait
+        // with a virtual clock, what others do next must not depend on when the
+        // native code was ready
+        (self.others_wait() && (!self.s_uses_live_clock() || self.is_first_turn()))
             || self.attn.interrupt_requested().is_some()
             || has_wall_deadline
             || sandbox_expired
@@ -249,7 +252,9 @@ impl Machine<'_, '_> {
                 .min(NATIVE_REGION_WALL_MAX_FUEL);
             region_fuel = region_fuel.min(wall_cap);
         }
-        if !self.parked_fibers.is_empty() {
+        if self.others_wait() {
+            region_fuel = region_fuel.min(NATIVE_REGION_SHARED_FUEL);
+        } else if !self.parked_fibers.is_empty() {
             region_fuel = region_fuel.min(NATIVE_REGION_WALL_MAX_FUEL);
         }
         if let RegionBailoutHook::LimitFuel(most) = hook {
@@ -305,7 +310,11 @@ impl Machine<'_, '_> {
         if let Some(inst) = self.instrumentation.as_deref_mut() {
             inst.metrics.native_region_entries += 1;
         }
-        self.take_steps(consumed);
+        if self.s_uses_live_clock() && !self.is_first_turn() {
+            // the others get their turn, as after so many steps
+            let steps = u32::try_from(consumed).unwrap_or(u32::MAX);
+            self.quantum = self.quantum.saturating_sub(steps);
+        }
         let is_left = matches!(result, RegionResult::Left(_));
         if let Some(t2) = self.native.as_mut() {
             if is_left && consumed < MIN_FUEL_BEFORE_LEAVING {
@@ -329,14 +338,16 @@ impl Machine<'_, '_> {
         Some(result)
     }
 
-    /// Counts native code as steps of the fiber, so that the others get their turn.
-    fn take_steps(&mut self, fuel: u64) {
-        let steps = u32::try_from(fuel).unwrap_or(u32::MAX);
-        self.quantum = self.quantum.saturating_sub(steps);
-        let fiber = self.fiber_table.get_mut(&self.active_fiber);
-        if let Some(turn) = fiber.and_then(|fiber| fiber.first_turn.as_mut()) {
-            turn.steps_left = turn.steps_left.saturating_sub(steps);
-        }
+    /// Whether another fiber is ready or waits for a timer.
+    fn others_wait(&self) -> bool {
+        !self.run_queue.is_empty() || (!self.test_clock_mode && !self.timers.is_empty())
+    }
+
+    /// Whether an interruption still waits for the first steps of the fiber, which
+    /// native code does not count.
+    fn is_first_turn(&self) -> bool {
+        let fiber = self.fiber_table.get(&self.active_fiber);
+        fiber.is_some_and(|fiber| fiber.first_turn.is_some())
     }
 
     /// Runs the loop of `state` natively from its next turn on, until it ends or
@@ -350,13 +361,8 @@ impl Machine<'_, '_> {
             let code = native.regions.loop_entry(state.code, state.id)?;
             self.pending_handler.is_none().then_some(code)
         });
-        // an interruption waits for the first steps of a child, which a region does
-        // not count
-        let is_first_turn = |machine: &Self| {
-            let fiber = machine.fiber_table.get(&machine.active_fiber);
-            fiber.is_some_and(|fiber| fiber.first_turn.is_some())
-        };
-        let Some(code) = entry.filter(|&code| self.has_native_region(code) && !is_first_turn(self))
+        let Some(code) =
+            entry.filter(|&code| self.has_native_region(code) && !self.is_first_turn())
         else {
             return Ok(None);
         };
