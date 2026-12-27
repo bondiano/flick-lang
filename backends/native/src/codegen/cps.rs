@@ -19,7 +19,7 @@ use super::cps_pack::{
 };
 use super::cps_split::split_and_continue;
 use super::expr::FnLower;
-use super::expr_ctrl::expr_kind_name;
+use super::expr_eval::expr_kind_name;
 use super::numeric::LlvmVal;
 use super::ownership::collect_used_locals;
 use super::types::LlvmType;

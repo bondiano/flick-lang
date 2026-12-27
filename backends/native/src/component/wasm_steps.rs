@@ -105,9 +105,9 @@ pub(super) fn append_wasm_link(
                 .into_iter()
                 .enumerate()
             {
-                if rel_path.ends_with("effects.c")
-                    || rel_path.ends_with("arena.c")
-                    || rel_path.ends_with("host_posix.c")
+                if rel_path.ends_with("/effects.c")
+                    || rel_path.ends_with("/arena.c")
+                    || rel_path.ends_with("/host_posix.c")
                 {
                     continue;
                 }

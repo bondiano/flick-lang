@@ -21,6 +21,7 @@ use super::flat_tables::FlatPreparedTables;
 use super::machine_try_fuse::ScalarTryTemplate;
 use super::opcode::{Immediate, Instr};
 pub use super::opcode_ops::{PrepareOpts, PreparedStats, StringReadKind};
+pub use super::opt_auto_arena::{VmArenaPlan, VmArenaReport};
 use super::opt_scalar_handlers::ScalarTailTemplate;
 
 /// Closed compile-time value operand stored inside [`PoolEntry`].
@@ -144,6 +145,12 @@ pub struct Prepared {
     /// C layouts of the plain-data `@c "struct"` values, from `Program::c_structs`.
     #[cfg_attr(feature = "vm-plugins", serde(default))]
     pub c_structs: Vec<CStructLayout>,
+    /// Per-function bounded scratch-arena plans (`#2564`).
+    #[cfg_attr(feature = "vm-plugins", serde(skip))]
+    pub arena_plans: BTreeMap<usize, VmArenaPlan>,
+    /// Summary report from Engine scratch-arena inference (`#2564`).
+    #[cfg_attr(feature = "vm-plugins", serde(skip))]
+    pub arena_report: VmArenaReport,
     #[cfg_attr(feature = "vm-plugins", serde(skip))]
     pub flat_tables: FlatPreparedTables,
 }

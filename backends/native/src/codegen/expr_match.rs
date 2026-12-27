@@ -66,6 +66,7 @@ impl FnLower<'_> {
         let saved_locals = self.locals.clone();
         let saved_owned = self.owned.clone();
         let saved_direct = self.direct_closures.clone();
+        let saved_arena_locals = self.arena_locals.clone();
         let mut post_owned: Option<_> = None;
 
         for (idx, arm) in arms.iter().enumerate() {
@@ -154,12 +155,14 @@ impl FnLower<'_> {
                 self.fw.emit_term(&format!("br label %{lbl_done}"));
             }
 
-            self.locals = saved_locals.clone();
-            self.owned = saved_owned.clone();
-            self.direct_closures = saved_direct.clone();
+            self.locals.clone_from(&saved_locals);
+            self.owned.clone_from(&saved_owned);
+            self.direct_closures.clone_from(&saved_direct);
+            self.arena_locals.clone_from(&saved_arena_locals);
             self.fw.start_block(&lbl_next);
         }
 
+        self.emit_destroy_all_arenas();
         self.rt.require_trap(self.mw);
         self.fw.emit("call void @llvm.trap()");
         self.fw.emit_term("unreachable");
@@ -191,7 +194,7 @@ impl FnLower<'_> {
         if let SpecExprKind::Local(name) = &scrut.kind
             && let Some(val) = self.locals.get(name).cloned()
         {
-            if !self.catalog.is_managed(val.ty) {
+            if !self.catalog.is_managed(val.ty) || self.arena_locals.contains(name) {
                 return Ok((val, false));
             }
             if self.owned.contains_key(name) {
@@ -202,8 +205,9 @@ impl FnLower<'_> {
                 return Ok((val, false));
             }
         }
+        let is_arena = self.is_arena_value_expr(scrut);
         let val = self.lower_expr_live(scrut, arms_live)?;
-        let owned = self.catalog.is_managed(val.ty);
+        let owned = self.catalog.is_managed(val.ty) && !(is_arena && val.ty == LlvmType::Ptr);
         Ok((val, owned))
     }
 
@@ -223,6 +227,7 @@ impl FnLower<'_> {
         live_arm_set.extend(live_after.iter().cloned());
 
         for b in binders {
+            self.arena_locals.remove(&b.name);
             let is_live = arm_body_used.contains(&b.name);
             if !self.catalog.is_managed(b.val.ty) {
                 self.locals.insert(b.name.clone(), b.val.clone());

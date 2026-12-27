@@ -1,6 +1,8 @@
 //! Lower reachable, specialized Flick definitions into verified LLVM IR for
 //! native (`x86_64-unknown-linux-gnu`) and freestanding core `wasm32`.
 
+mod arena_alloc;
+mod arena_prune;
 pub mod cgu;
 mod cgu_deps;
 pub mod closure;
@@ -22,6 +24,7 @@ mod expr_block;
 mod expr_ctrl;
 mod expr_eval;
 mod expr_foreign;
+mod expr_foreign_call;
 mod expr_loop_range;
 mod expr_match;
 mod expr_pat;
@@ -53,6 +56,10 @@ mod unboxed_util;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_arena;
+#[cfg(test)]
+mod tests_arena_fixtures;
 #[cfg(test)]
 mod tests_cgu;
 #[cfg(test)]
@@ -113,6 +120,7 @@ use std::{error, fmt, mem, result};
 
 use flick_backend_support::opt::fuse_list::FusionReport;
 use flick_backend_support::opt::transient::{TransientCaps, TransientStats};
+use flick_backend_support::specialize::arena_infer::ArenaReport;
 use flick_backend_support::specialize::defunc::{
     DefuncConfig, DefuncReport, DispatchStrategy, defunctionalize,
 };
@@ -205,6 +213,7 @@ pub struct EmittedModule {
     pub defunc_report: DefuncReport,
     pub fusion_report: FusionReport,
     pub transient_stats: TransientStats,
+    pub arena_report: ArenaReport,
 }
 
 /// Validates that `program` + `roots` can be lowered for `profile` without emitting files.
@@ -236,12 +245,12 @@ impl DenseSimdMode {
 /// Codegen toggles controlling debug metadata, `#2535` bounded `Int` loop proofs,
 /// `#2562` dense collection SIMD loops, `#2560` bounded closure-family
 /// defunctionalization, `#2561` pipeline fusion, `#2563` transient collection
-/// sessions, and `#2556` CGU partitioning.
+/// sessions, `#2564` bounded arenas, and `#2556` CGU partitioning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "explicit independent boolean codegen feature toggles for native LLVM emission"
+    reason = "explicit orthogonal compiler feature toggles for A/B testing"
 )]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EmitOptions {
     pub emit_debug: bool,
     pub range_opt: bool,
@@ -250,6 +259,7 @@ pub struct EmitOptions {
     pub defunc_strategy: DispatchStrategy,
     pub fuse_pipelines: bool,
     pub transient_sessions: bool,
+    pub auto_arenas: bool,
     pub cgu_mode: CguMode,
 }
 
@@ -264,6 +274,7 @@ impl EmitOptions {
             defunc_strategy: DispatchStrategy::Auto,
             fuse_pipelines: false,
             transient_sessions: true,
+            auto_arenas: true,
             cgu_mode: CguMode::WholeProgram,
         }
     }
@@ -277,6 +288,12 @@ impl EmitOptions {
     #[must_use]
     pub const fn with_transients(mut self, enabled: bool) -> Self {
         self.transient_sessions = enabled;
+        self
+    }
+
+    #[must_use]
+    pub const fn with_auto_arenas(mut self, enabled: bool) -> Self {
+        self.auto_arenas = enabled;
         self
     }
 
@@ -430,6 +447,14 @@ pub fn emit_with_templates(
     let registry = TypeRegistry::build(program, &mut catalog);
     let sigs = build_signatures(program, &specialized, &mut catalog)?;
     let cps_plan = CpsPlan::build(&specialized, typed_memory);
+    let (arena_plan, arena_report) = arena_prune::build_arena_plan(
+        options.auto_arenas,
+        program,
+        &specialized,
+        &registry,
+        &cps_plan,
+        &mut catalog,
+    );
 
     let bodies: BTreeMap<SymbolId, &SpecExpr> = specialized
         .definitions
@@ -452,6 +477,7 @@ pub fn emit_with_templates(
         &tail_plan,
         &registry,
         &cps_plan,
+        &arena_plan,
         &catalog,
         &ownership_evidence,
         roots,
@@ -461,11 +487,38 @@ pub fn emit_with_templates(
     )?;
     no_alloc::confirm_no_alloc(program, &specialized, &sigs, &cgus)?;
 
+    let (runtime_usage, source_map, wasm_imports, llvm_ir) = merge_cgu_outputs(&cgus);
+
+    Ok(EmittedModule {
+        profile,
+        llvm_ir,
+        cgus,
+        cgu_mode: options.cgu_mode,
+        exports,
+        wasm_imports,
+        has_main_entry,
+        source_map,
+        runtime_usage,
+        defunc_report,
+        fusion_report,
+        transient_stats,
+        arena_report,
+    })
+}
+
+fn merge_cgu_outputs(
+    cgus: &[CguUnit],
+) -> (
+    RuntimeUsage,
+    Vec<SourceMapEntry>,
+    Vec<WasmImportDecl>,
+    String,
+) {
     let mut runtime_usage = RuntimeUsage::default();
     let mut source_map = Vec::new();
     let mut wasm_imports = Vec::new();
     let mut seen_imports = BTreeSet::new();
-    for unit in &cgus {
+    for unit in cgus {
         runtime_usage.merge(unit.runtime_usage);
         source_map.extend(unit.source_map.iter().cloned());
         for imp in &unit.wasm_imports {
@@ -486,21 +539,7 @@ pub fn emit_with_templates(
             .collect::<Vec<_>>()
             .join("\n")
     };
-
-    Ok(EmittedModule {
-        profile,
-        llvm_ir,
-        cgus,
-        cgu_mode: options.cgu_mode,
-        exports,
-        wasm_imports,
-        has_main_entry,
-        source_map,
-        runtime_usage,
-        defunc_report,
-        fusion_report,
-        transient_stats,
-    })
+    (runtime_usage, source_map, wasm_imports, llvm_ir)
 }
 
 fn specialize_for_target(

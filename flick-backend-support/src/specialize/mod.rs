@@ -27,6 +27,7 @@
 //! - enforces explicit instantiation and output-size budgets, reporting the
 //!   offending definition when exceeded.
 
+pub mod arena_infer;
 mod canonical_dict;
 mod classify;
 pub mod defunc;

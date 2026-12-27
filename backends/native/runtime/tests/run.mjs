@@ -27,6 +27,7 @@ const runtimeSources = [
   join(srcDir, "collections_hashring.c"),
   join(srcDir, "effects.c"),
   join(srcDir, "cps_frame.c"),
+  join(srcDir, "bump_arena.c"),
   join(srcDir, "arena.c"),
   join(srcDir, "boundary.c"),
   join(srcDir, "host_posix.c"),
@@ -36,6 +37,7 @@ const collectionsSources = [...runtimeSources, join(here, "collections_consumer.
 const transientsSources = [...runtimeSources, join(here, "transients_consumer.c")];
 const cpsSources = [...runtimeSources, join(here, "cps_consumer.c")];
 const boundarySources = [...runtimeSources, join(here, "boundary_consumer.c")];
+const arenaSources = [...runtimeSources, join(here, "arena_consumer.c")];
 
 const work = mkdtempSync(join(tmpdir(), "flick-native-rt-"));
 
@@ -126,6 +128,12 @@ try {
     assert.match(boundaryExec.stdout, /boundary_consumer: all #2531/, `${opt}: unexpected boundary stdout`);
     console.log(`boundary_consumer (${opt}): PASS`);
 
+    const arenaBin = join(work, `arena_consumer_${opt.slice(1)}`);
+    run("clang", [...common, ...arenaSources, "-o", arenaBin], clangEnv);
+    const arenaExec = run(arenaBin, []);
+    assert.match(arenaExec.stdout, /arena_consumer: all #2564/, `${opt}: unexpected arena stdout`);
+    console.log(`arena_consumer (${opt}): PASS`);
+
     if (opt === "-O2") {
       // Standalone native binary must carry zero LLVM, VM interpreter, or Wasmtime payloads.
       assertNoForbiddenSymbols(
@@ -148,6 +156,7 @@ try {
   const wasmCollTrieObj = join(work, "coll_trie_wasm.o");
   const wasmCollRingObj = join(work, "coll_ring_wasm.o");
   const wasmCpsObj = join(work, "cps_wasm.o");
+  const wasmBumpArenaObj = join(work, "bump_arena_wasm.o");
   const wasmBoundaryObj = join(work, "boundary_wasm.o");
   compileWasmObj(join(srcDir, "rc.c"), wasmRcObj, clangEnv);
   compileWasmObj(join(srcDir, "string_utf16.c"), wasmUtf16Obj, clangEnv);
@@ -158,6 +167,7 @@ try {
   compileWasmObj(join(srcDir, "collections_trie.c"), wasmCollTrieObj, clangEnv);
   compileWasmObj(join(srcDir, "collections_hashring.c"), wasmCollRingObj, clangEnv);
   compileWasmObj(join(srcDir, "cps_frame.c"), wasmCpsObj, clangEnv);
+  compileWasmObj(join(srcDir, "bump_arena.c"), wasmBumpArenaObj, clangEnv);
   compileWasmObj(join(srcDir, "boundary.c"), wasmBoundaryObj, clangEnv);
 
   const probeSrc = join(work, "layout32_probe.c");
@@ -329,6 +339,54 @@ uint32_t probe_transients_wasm(void) {
   const collInst = new WebAssembly.Instance(collAudit.mod);
   assert.equal(collInst.exports.probe_transients_wasm(), 1, "wasm32 freestanding transient collections probe failed");
   console.log(`audit transient collections subset (rc+utf16+collections*): ${collAudit.size} B wasm, 0 imports: PASS`);
+
+  // Subset 5: Freestanding bounded bump-arena wasm32 (rc.c + bump_arena.c) — zero WASI/libc imports.
+  const arenaProbeSrc = join(work, "arena_wasm_probe.c");
+  const arenaProbeObj = join(work, "arena_wasm_probe.o");
+  const arenaProbeWasm = join(work, "arena_wasm_probe.wasm");
+  writeFileSync(
+    arenaProbeSrc,
+    `#include "flick_native.h"
+uint32_t probe_bump_arena(void) {
+    flick_alloc_stats_reset();
+    flick_arena_stats_reset();
+    flick_bump_arena_t *a = flick_bump_arena_create(4096u, 16384u);
+    if (a == NULL) return 0u;
+    flick_utf16_t *s1 = flick_bump_arena_utf16_from_ascii(a, "hello", 5u);
+    flick_utf16_t *s2 = flick_bump_arena_utf16_from_ascii(a, "world", 5u);
+    flick_utf16_t *cat = flick_bump_arena_utf16_concat(a, s1, s2);
+    flick_utf16_t *prom = flick_utf16_promote_rc(cat);
+    (void)flick_bump_arena_bytes_new(a, NULL, 32768u);
+    flick_bump_arena_reset(a);
+    bool recovered = flick_bump_arena_live_bytes(a) <= 16384u
+        && flick_arena_stats().spike_slabs_freed >= 1u;
+    flick_bump_arena_destroy(a);
+    bool ok = recovered && prom != NULL && prom->len == 10u
+        && flick_arena_stats().live_arena_bytes == 0u;
+    flick_rc_release(&prom->header);
+    return (ok && flick_alloc_stats().live_allocations == 0u) ? 1u : 0u;
+}
+`,
+  );
+  compileWasmObj(arenaProbeSrc, arenaProbeObj, clangEnv);
+  run(
+    "wasm-ld",
+    [
+      "--no-entry",
+      "--gc-sections",
+      "--export=probe_bump_arena",
+      wasmRcObj,
+      wasmBumpArenaObj,
+      arenaProbeObj,
+      "-o",
+      arenaProbeWasm,
+    ],
+    clangEnv,
+  );
+  const arenaWasmAudit = assertZeroWasmImports(arenaProbeWasm, "bump-arena wasm32");
+  const arenaProbeInst = new WebAssembly.Instance(arenaWasmAudit.mod);
+  assert.equal(arenaProbeInst.exports.probe_bump_arena(), 1, "wasm32 freestanding bump arena probe failed");
+  console.log(`audit bump-arena wasm32 subset (rc+bump_arena): ${arenaWasmAudit.size} B wasm, 0 imports: PASS`);
 } finally {
   rmSync(work, { recursive: true, force: true });
 }

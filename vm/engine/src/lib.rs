@@ -105,6 +105,8 @@ mod opt_adt_fuse;
 mod opt_adt_fuse_clean;
 mod opt_adt_fuse_filter;
 mod opt_adt_fuse_splice;
+mod opt_auto_arena;
+mod opt_auto_arena_scan;
 mod opt_closed_dict;
 mod opt_closure_body;
 mod opt_closure_hoist;
@@ -500,8 +502,7 @@ pub fn execute_prepared_main_outcome_measured(
     (report, metrics)
 }
 
-/// Runs a prepared image with all runtime fast-path guards forced to miss,
-/// returning the execution report and the Engine counters (including `guard_fallbacks`).
+/// Runs a prepared image with runtime fast-path guards forced to miss.
 pub fn execute_prepared_outcome_with_guard_fail(
     heap: &mut Heap,
     image: &Prepared,
@@ -509,18 +510,18 @@ pub fn execute_prepared_outcome_with_guard_fail(
     fuel: u64,
     host_mode: HostMode,
 ) -> (ExecutionReport, EngineMetrics) {
-    let mut metrics = EngineMetrics::default();
-    let report = execute_verified_ex(
+    let mut m = EngineMetrics::default();
+    let r = execute_verified_ex(
         heap,
         image,
         arguments,
         fuel,
         host_mode,
         false,
-        Some(&mut metrics),
+        Some(&mut m),
         true,
     );
-    (report, metrics)
+    (r, m)
 }
 
 fn execute_verified(
@@ -613,7 +614,7 @@ fn execute_prepared_inner(
     program_args: Vec<String>,
     main_protocol: bool,
     console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
-    metrics: Option<&mut EngineMetrics>,
+    mut metrics: Option<&mut EngineMetrics>,
     force_guard_fail: bool,
 ) -> ExecutionReport {
     if let Err(error) = heap.ensure_owned(&arguments) {
@@ -659,20 +660,23 @@ fn execute_prepared_inner(
             machine.guard_mode = machine::GuardMode::ForceFail;
         }
         let result = machine.start_entry().and_then(|()| {
-            if let Some(metrics) = metrics {
+            if let Some(m) = metrics.as_deref_mut() {
                 let mut inst = profile::Instrumentation::new(None);
                 inst.metrics.frames = machine.frames.len() as u64;
                 machine.instrumentation = Some(Box::new(inst));
                 let result = machine.run_instrumented();
                 let inst = machine.instrumentation.take().expect("instrumented run");
-                *metrics = inst.metrics;
-                machine.record_reads.snapshot(metrics);
+                *m = inst.metrics;
+                machine.record_reads.snapshot(m);
                 result
             } else {
                 machine.run()
             }
         });
         let outcome = machine.finish(result);
+        if let Some(m) = metrics {
+            profile::snapshot_heap_metrics(machine.heap, m);
+        }
         (outcome, machine.stdout, machine.stderr)
     };
     let outcome = flat_cold_boundary::export_outcome_preserving_error(&mut flat, heap, k_outcome);

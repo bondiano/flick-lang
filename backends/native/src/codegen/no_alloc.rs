@@ -73,6 +73,18 @@ const ALLOCATING_SYMBOLS: &[&str] = &[
     "flick_hashring_remove_transient",
     "flick_hashring_remove_transient_raw",
     "flick_hashring_freeze",
+    "flick_bump_arena_create",
+    "flick_bump_arena_alloc",
+    "flick_bump_arena_alloc_raw",
+    "flick_bump_arena_utf16_from_units",
+    "flick_bump_arena_utf16_from_ascii",
+    "flick_bump_arena_utf16_concat",
+    "flick_bump_arena_utf16_slice_i32",
+    "flick_bump_arena_utf16_from_i64",
+    "flick_bump_arena_bytes_new",
+    "flick_bump_arena_array_new",
+    "flick_utf16_promote_rc",
+    "flick_bytes_promote_rc",
 ];
 
 #[derive(Default)]
