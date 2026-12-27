@@ -20,6 +20,7 @@ use super::opcode::{
 use super::opt_adt_fuse::{fold_bool_branches, optimize_adt_fuse};
 use super::opt_closed_dict::optimize_closed_dicts;
 use super::opt_closure_spec::optimize_closure_specs;
+use super::opt_defunc::optimize_defunc_closures;
 use super::opt_dict_spec::optimize_dict_specs;
 use super::opt_direct_call::optimize_direct_calls;
 use super::opt_hamt_get::optimize_hamt_get;
@@ -231,6 +232,9 @@ pub(super) fn apply_prepare_opts(prepared: &mut Prepared, opts: PrepareOpts, ses
     }
     if opts.join_calls {
         optimize_join_calls(prepared, session_mode);
+    }
+    if opts.defunc_closures {
+        optimize_defunc_closures(prepared, session_mode);
     }
     if opts.adt_fuse {
         optimize_adt_fuse(prepared, session_mode);

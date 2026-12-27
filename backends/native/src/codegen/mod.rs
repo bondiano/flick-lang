@@ -56,6 +56,10 @@ mod tests_cps_abort;
 #[cfg(test)]
 mod tests_cps_fixtures;
 #[cfg(test)]
+mod tests_defunc;
+#[cfg(test)]
+mod tests_defunc_fixtures;
+#[cfg(test)]
 mod tests_fixtures;
 #[cfg(test)]
 mod tests_managed;
@@ -75,6 +79,9 @@ mod tests_wasm_abi;
 use std::collections::{BTreeMap, BTreeSet};
 use std::{error, fmt, mem, result};
 
+use flick_backend_support::specialize::defunc::{
+    DefuncConfig, DefuncReport, DispatchStrategy, defunctionalize,
+};
 use flick_backend_support::specialize::templates::Templates;
 use flick_backend_support::specialize::{
     SpecExpr, SpecExprKind, SpecializeConfig, SpecializedProgram, SymbolId, ValueRep, specialize,
@@ -159,6 +166,7 @@ pub struct EmittedModule {
     pub has_main_entry: bool,
     pub source_map: Vec<SourceMapEntry>,
     pub runtime_usage: RuntimeUsage,
+    pub defunc_report: DefuncReport,
 }
 
 /// Validates that `program` + `roots` can be lowered for `profile` without emitting files.
@@ -173,11 +181,13 @@ pub fn check(
 }
 
 /// Codegen toggles controlling debug metadata, `#2535` bounded `Int` loop proofs,
-/// and `#2556` CGU partitioning granularity.
+/// `#2560` bounded closure-family defunctionalization, and `#2556` CGU partitioning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EmitOptions {
     pub emit_debug: bool,
     pub range_opt: bool,
+    pub defunc_closures: bool,
+    pub defunc_strategy: DispatchStrategy,
     pub cgu_mode: CguMode,
 }
 
@@ -187,8 +197,22 @@ impl EmitOptions {
         Self {
             emit_debug,
             range_opt,
+            defunc_closures: true,
+            defunc_strategy: DispatchStrategy::Auto,
             cgu_mode: CguMode::WholeProgram,
         }
+    }
+
+    #[must_use]
+    pub const fn with_defunc(mut self, enabled: bool) -> Self {
+        self.defunc_closures = enabled;
+        self
+    }
+
+    #[must_use]
+    pub const fn with_defunc_strategy(mut self, strategy: DispatchStrategy) -> Self {
+        self.defunc_strategy = strategy;
+        self
     }
 
     #[must_use]
@@ -299,7 +323,15 @@ pub fn emit_with_templates(
 ) -> Result<EmittedModule> {
     let program_cow = storage_layout::for_layout(program);
     let program = program_cow.as_ref();
-    let specialized = specialize_for_target(program, roots, profile, templates)?;
+    let mut specialized = specialize_for_target(program, roots, profile, templates)?;
+    let defunc_report = if options.defunc_closures {
+        let cfg = DefuncConfig::default()
+            .with_lang(&program.lang)
+            .with_strategy(options.defunc_strategy);
+        defunctionalize(&mut specialized, &cfg)
+    } else {
+        DefuncReport::default()
+    };
     let mut catalog = UnboxedCatalog::build(program, profile);
     let registry = TypeRegistry::build(program, &mut catalog);
     let sigs = build_signatures(program, &specialized, &mut catalog)?;
@@ -364,6 +396,7 @@ pub fn emit_with_templates(
         has_main_entry,
         source_map,
         runtime_usage,
+        defunc_report,
     })
 }
 

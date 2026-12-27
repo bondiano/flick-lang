@@ -107,6 +107,7 @@ mod opt_closure_body;
 mod opt_closure_hoist;
 mod opt_closure_spec;
 mod opt_const_eval;
+mod opt_defunc;
 mod opt_dict_spec;
 mod opt_dict_spec_body;
 mod opt_direct_binary;
