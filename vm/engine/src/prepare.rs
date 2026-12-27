@@ -140,8 +140,7 @@ pub(super) struct Lowering<'a> {
     pub(super) operations: Interner<(String, String)>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) native_calls: Vec<ForeignCallSpec>,
-    /// Whether `prepare_function` runs the peephole fusion pass.
-    pub(super) fuse: bool,
+    pub(super) opts: PrepareOpts,
     /// Whether plugins are linked, so their calls become bytecode.
     #[cfg_attr(
         not(feature = "vm-plugins"),
@@ -321,7 +320,7 @@ pub(super) fn prepare_inner(
         operations: Interner::default(),
         #[cfg(not(target_arch = "wasm32"))]
         native_calls: Vec::new(),
-        fuse: opts.fuse,
+        opts,
         plugins,
         #[cfg(not(target_arch = "wasm32"))]
         native_ffi,
@@ -447,7 +446,7 @@ impl Lowering<'_> {
             &mut instructions,
             &mut spans,
         )?;
-        let (instructions, spans) = if self.fuse {
+        let (instructions, spans) = if self.opts.fuse {
             prepare_fuse::fuse(instructions, spans)
         } else {
             (instructions, spans)
@@ -462,8 +461,10 @@ impl Lowering<'_> {
             block_len,
             debug: {
                 let function = self.program.debug.functions.get(&code);
+                let helper = self.program.debug.is_helper(code);
                 FunctionDebug {
-                    helper: self.program.debug.is_helper(code),
+                    helper,
+                    joins_caller: helper || (function.is_none() && self.opts.nameless_helpers),
                     prologue: function.and_then(|function| function.span),
                     slots: slots.named,
                 }

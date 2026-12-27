@@ -10,8 +10,8 @@ use flick_core::ir::memory::{
 };
 use flick_core::ir::{BinOp, Lit};
 use flick_core::numeric::{Arith, Num};
-use flick_vm::engine;
 use flick_vm::engine::native::{self, RegionBailoutHook, RegionBailoutKind};
+use flick_vm::engine::{self, PrepareOpts};
 use flick_vm::reference::{self, DefectCode, Heap, HostMode, ProgramOutcome, Reason, Value};
 
 use super::native_regions_support::{
@@ -517,7 +517,14 @@ fn assert_div_zero_cause(heap: &mut Heap, outcome: ProgramOutcome) {
 fn unsafe_div_zero_inside_scope_bails_to_engine_runs_lifo_finalizers_with_zero_leaks() {
     for tail_call_into_pure in [false, true] {
         let (program, entry) = build_scope_unsafe_div_zero_program(tail_call_into_pure);
-        let prepared = native::prepare(&program, &entry).expect("prepare scope div zero");
+        // the division stays a function of its own, which can be a region
+        let opts = PrepareOpts {
+            nameless_helpers: false,
+            ..PrepareOpts::all()
+        };
+        let prepared = engine::prepare_with_opts(&program, &entry, None, opts)
+            .and_then(native::compile_prepared)
+            .expect("prepare scope div zero");
 
         // Reference
         let mut h0 = Heap::new();

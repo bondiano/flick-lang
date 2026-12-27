@@ -98,7 +98,7 @@ fn is_target_eligible(
     }
     let target_fn = &prepared.functions[target_code];
     let len = target_fn.instructions.len();
-    if !target_fn.debug.helper
+    if !target_fn.debug.joins_caller
         || len > MAX_JOIN_HELPER_INSTRS
         || function_return_arity(target_fn) != 1
     {

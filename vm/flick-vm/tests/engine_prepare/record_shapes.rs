@@ -1,5 +1,5 @@
 use flick_core::ir::memory::Intrinsic;
-use flick_vm::engine::EngineMetrics;
+use flick_vm::engine::{EngineMetrics, PrepareOpts};
 use flick_vm::record_shapes::{RecordReadCache, RecordShapeConfig};
 
 use super::*;
@@ -308,7 +308,12 @@ fn read_tuple_fields(count: u32, field: &str, slot: Option<usize>) -> engine::Pr
         op_spans: BTreeMap::new(),
         ..Default::default()
     };
-    engine::prepare(&program, &entry).expect("prepare tuple projection")
+    // one read site for all the calls, not a copy of it in each
+    let opts = PrepareOpts {
+        nameless_helpers: false,
+        ..PrepareOpts::all()
+    };
+    engine::prepare_with_opts(&program, &entry, None, opts).expect("prepare tuple projection")
 }
 
 #[test]

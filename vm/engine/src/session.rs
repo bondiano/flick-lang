@@ -147,7 +147,7 @@ fn prepare_session_inner(
         operations: Interner::default(),
         #[cfg(not(target_arch = "wasm32"))]
         native_calls: Vec::new(),
-        fuse: opts.fuse,
+        opts,
         plugins,
         #[cfg(not(target_arch = "wasm32"))]
         native_ffi: true,
@@ -259,7 +259,7 @@ pub fn extend_prepared(
         operations: interner_from_vec(op_pairs),
         #[cfg(not(target_arch = "wasm32"))]
         native_calls: prepared.native_calls.clone(),
-        fuse: true,
+        opts: PrepareOpts::all(),
         plugins: false,
         #[cfg(not(target_arch = "wasm32"))]
         native_ffi: true,
