@@ -70,11 +70,26 @@ pub fn compile_prepared_best_effort_with_backend(
     engine_native::compile_prepared_best_effort_with_backend(bytecode, backend)
 }
 
-/// Like [`compile_prepared`], but the program may start while its pure regions
-/// still compile; see [`engine_native::compile_prepared_in_background`].
-pub fn compile_prepared_in_background(bytecode: EnginePrepared) -> Result<Prepared, PrepareError> {
+/// Like [`compile_prepared`], for a run that starts now; see
+/// [`engine_native::compile_to_run`].
+pub fn compile_to_run(
+    bytecode: EnginePrepared,
+    has_limits: bool,
+) -> Result<Prepared, PrepareError> {
     crate::ensure_host_installed();
-    engine_native::compile_prepared_in_background(bytecode)
+    engine_native::compile_to_run(bytecode, has_limits)
+}
+
+/// [`prepare`] or [`prepare_rooted`] for a run that starts now; see
+/// [`engine_native::compile_to_run`].
+pub fn prepare_to_run(
+    program: &Program,
+    entry: &Name,
+    root: Option<&Name>,
+    has_limits: bool,
+) -> Result<Prepared, PrepareError> {
+    crate::ensure_host_installed();
+    engine_native::prepare_to_run(program, entry, root, has_limits)
 }
 
 #[cfg(all(
