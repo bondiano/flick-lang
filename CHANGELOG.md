@@ -68,6 +68,9 @@ break programs.
   as when one rare branch of it prints.
   So does a function given to `List.fold_left`, `List.sort_by` and the like when
   the code that calls them is interpreted.
+- A task that a session runs in steps, as under the debugger, can be paused in a
+  long native loop. It only came back at the end of the loop. After a hot swap
+  such a task gets native code again. It used to stay interpreted.
 - On the VM, `List.set` changes a list in place when nothing else has it. It
   used to copy the list each time.
 - [`Stream.Keyed`](docs/src/content/docs/reference/ui.md) keeps the rows a

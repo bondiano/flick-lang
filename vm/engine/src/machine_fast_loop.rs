@@ -70,6 +70,14 @@ impl Machine<'_, '_> {
         }
     }
 
+    /// Whether native code used up the slice of this step, or gave it back.
+    pub(super) const fn is_slice_over(&self) -> bool {
+        matches!(
+            self.slice_budget,
+            SliceBudget::Active { remaining: 0, .. } | SliceBudget::Active { yielded: true, .. }
+        )
+    }
+
     #[inline]
     pub(super) fn fast_batch_budget(&self, remaining_max: u64) -> u64 {
         let slice_rem = match self.slice_budget {

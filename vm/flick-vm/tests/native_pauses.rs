@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use flick_core::ir::memory::Name;
 use flick_vm::debug::{StepMode, StopReason};
-use flick_vm::engine::native::is_native_regions_enabled;
+use flick_vm::engine::native::{RegionBailoutKind, is_native_regions_enabled};
 use flick_vm::session::{
     EvalOutcome, ExecutionTier, StepEvalOutcome, StepTaskId, SwapBinding, SwapDefinitionsRequest,
     VmSession,
@@ -21,8 +21,8 @@ use debugger_support::{
 
 const TIER: ExecutionTier = ExecutionTier::EngineNative;
 
-/// More than native code does at a time while a task is stepped.
-const TURNS: i32 = 1_000_000;
+/// More than native code does in one step.
+const TURNS: i32 = 5_000_000;
 
 const SRC: &str = "module Main exposing (weight, total, run)
 
@@ -31,7 +31,7 @@ let weight i = if i < 0 then 0 else 1
 
 total : Int -> Int -> Int
 let rec total sum i =
-  if i == 1000000 then sum
+  if i == 5000000 then sum
   else total (sum + weight i) (i + 1)
 
 run : Unit -> Int
@@ -53,6 +53,9 @@ fn paused() -> (Compiled, VmSession, StepTaskId) {
 
 #[test]
 fn a_task_goes_on_in_new_native_code_after_a_swap() {
+    if !is_native_regions_enabled() {
+        return;
+    }
     let (_, mut session, task) = paused();
     let new = compile(&SRC.replace("else 1", "else 2"));
     let binding = SwapBinding {
@@ -74,10 +77,12 @@ fn a_task_goes_on_in_new_native_code_after_a_swap() {
         (TURNS + 1..2 * TURNS).contains(&sum),
         "{sum} has turns of both"
     );
-    if is_native_regions_enabled() {
-        let counters = session.last_native_counters().expect("native counters");
-        assert_eq!(counters.region_completed, 1, "the new code: {counters:?}");
-    }
+    let counters = session.last_native_counters().expect("native counters");
+    // each step ends in native code, the one before the swap too
+    let left = counters
+        .region_bailouts_by_kind
+        .get(&RegionBailoutKind::Left);
+    assert!(left.is_some_and(|&count| count > 1), "{counters:?}");
 
     let task = start(&mut session, "run", TIER);
     let after = finished(advance(&mut session, task, StepMode::Continue));
@@ -87,6 +92,9 @@ fn a_task_goes_on_in_new_native_code_after_a_swap() {
 
 #[test]
 fn a_breakpoint_set_during_a_pause_stops_in_the_same_loop() {
+    if !is_native_regions_enabled() {
+        return;
+    }
     let (compiled, mut session, task) = paused();
     let id = line_breakpoint(&mut session, &compiled, 9);
     let (reason, snapshot) = stop(&mut session, task, StepMode::Continue);
