@@ -13,6 +13,7 @@ use super::cgu::FnLinkage;
 use super::cps::emit_cps_definition;
 use super::cps_analyze::CpsPlan;
 use super::expr::{FnLower, TailContext};
+use super::expr_pat_bind::bind_def_params;
 use super::ir_writer::{FuncWriter, ModuleWriter, SourceIndex};
 use super::numeric::LlvmVal;
 use super::pattern::TypeRegistry;
@@ -117,16 +118,21 @@ pub(super) fn emit_definition(
     lower.configure_loop_opts(options, ownership_evidence, item_name);
     lower.set_profile_context(vm_profile, def.source.clone());
     if cps_plan.fn_may_suspend(sym) {
-        return emit_cps_definition(&mut lower, sig, body, linkage);
+        return emit_cps_definition(&mut lower, def, sig, body, linkage);
     }
+
+    let entry_vals: Vec<LlvmVal> = sig
+        .params
+        .iter()
+        .enumerate()
+        .map(|(idx, (_, pty))| LlvmVal::new(*pty, format!("%p.{idx}")))
+        .collect();
 
     match mode {
         TailMode::Normal => {
             lower.fw.start_block("entry");
             lower.init_fn_arena(arena_plan.for_fn(sym));
-            for (idx, (pname, pty)) in sig.params.iter().enumerate() {
-                lower.bind_param(pname.clone(), LlvmVal::new(*pty, format!("%p.{idx}")));
-            }
+            bind_def_params(&mut lower, def, sig, &entry_vals)?;
             lower.lower_tail(body, sig.ret)?;
             let fn_ir = format!(
                 "define {lk} {} @{}({param_sig}){fn_attrs} {{\n{}}}",
@@ -139,9 +145,7 @@ pub(super) fn emit_definition(
         TailMode::MustTail { .. } => {
             lower.fw.start_block("entry");
             lower.init_fn_arena(arena_plan.for_fn(sym));
-            for (idx, (pname, pty)) in sig.params.iter().enumerate() {
-                lower.bind_param(pname.clone(), LlvmVal::new(*pty, format!("%p.{idx}")));
-            }
+            bind_def_params(&mut lower, def, sig, &entry_vals)?;
             lower.lower_tail(body, sig.ret)?;
             let tail_fn = format!(
                 "define internal tailcc {} @__flick_tail_{}({param_sig}) nounwind {{\n{}}}",
@@ -172,14 +176,15 @@ pub(super) fn emit_definition(
             }
             lower.fw.emit_term("br label %tail.loop");
             lower.fw.start_block("tail.loop");
-            for (idx, ((pname, pty), (slot, _))) in sig.params.iter().zip(&param_slots).enumerate()
-            {
+            let mut loop_vals = Vec::with_capacity(sig.params.len());
+            for (idx, ((_, pty), (slot, _))) in sig.params.iter().zip(&param_slots).enumerate() {
                 let reg = format!("%pv.{idx}");
                 lower
                     .fw
                     .emit(&format!("{reg} = load {}, ptr {slot}", pty.ir_name()));
-                lower.bind_param(pname.clone(), LlvmVal::new(*pty, reg));
+                loop_vals.push(LlvmVal::new(*pty, reg));
             }
+            bind_def_params(&mut lower, def, sig, &loop_vals)?;
             lower.lower_tail(body, sig.ret)?;
             let fn_ir = format!(
                 "define {lk} {} @{}({param_sig}){fn_attrs} {{\n{}}}",
@@ -265,15 +270,18 @@ pub(super) fn emit_scc_trampoline(
         lower.owned.clear();
         lower.init_fn_arena(arena_plan.for_fn(sym));
         lower.set_profile_context(vm_profile, specialized.definitions[sym].source.clone());
+        let def = &specialized.definitions[sym];
         let sig = &sigs[sym];
-        for (p_idx, ((pname, pty), (slot, _))) in sig.params.iter().zip(&param_slots).enumerate() {
+        let mut scc_vals = Vec::with_capacity(sig.params.len());
+        for (p_idx, ((_, pty), (slot, _))) in sig.params.iter().zip(&param_slots).enumerate() {
             let reg = lower.fw.fresh_reg(&format!("m{idx}p{p_idx}"));
             lower
                 .fw
                 .emit(&format!("{reg} = load {}, ptr {slot}", pty.ir_name()));
-            lower.bind_param(pname.clone(), LlvmVal::new(*pty, reg));
+            scc_vals.push(LlvmVal::new(*pty, reg));
         }
-        let body = unwrap_lambda_body(&specialized.definitions[sym].body);
+        bind_def_params(&mut lower, def, sig, &scc_vals)?;
+        let body = unwrap_lambda_body(&def.body);
         lower.lower_tail(body, scc.ret)?;
     }
 

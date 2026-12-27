@@ -1,0 +1,416 @@
+//! Native POSIX `Task`/`Await`, owner evidence, and typed-error `try` lowering (`#2540`).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+
+use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SpecHandler, ValueRep};
+use flick_ir::Span;
+
+use super::CodegenError;
+use super::closure::lower_closure_call;
+use super::expr::{FnLower, TailContext};
+use super::expr_util::collect_free_locals;
+use super::handle_fast::resolve_handler_ret_ty;
+use super::ir_writer::SourceMapEntry;
+use super::numeric::LlvmVal;
+use super::ownership::{collect_used_locals, emit_release_val, emit_retain_val};
+use super::types::{LlvmType, llvm_type_of_ref_unboxed, llvm_type_of_rep_unboxed};
+
+impl FnLower<'_> {
+    pub(super) fn ensure_posix_par(&mut self, span: Span) -> Result<(), CodegenError> {
+        if !self.rt.profile.supports_posix_host {
+            return Err(CodegenError::at(
+                span,
+                format!(
+                    "POSIX parallel streams are unsupported on `{}`",
+                    self.rt.profile.triple
+                ),
+            ));
+        }
+        self.rt.require_par_stream(self.mw);
+        Ok(())
+    }
+
+    pub(super) fn lower_task_expr(
+        &mut self,
+        body: &SpecExpr,
+        whole: &SpecExpr,
+        live_after: &BTreeSet<String>,
+    ) -> Result<LlvmVal, CodegenError> {
+        let mut free = BTreeSet::new();
+        collect_free_locals(body, &BTreeSet::new(), &self.locals, &mut free);
+        let capture_names: Vec<String> = free.into_iter().collect();
+        let mut captures = Vec::with_capacity(capture_names.len());
+        for (idx, name) in capture_names.iter().enumerate() {
+            let mut cap_live = live_after.clone();
+            cap_live.extend(capture_names[idx + 1..].iter().cloned());
+            let val = self.use_local_owned(name, &cap_live, whole.span)?;
+            captures.push((name.clone(), val));
+        }
+        let ret_ty = match &body.rep {
+            ValueRep::Unboxed(t) => llvm_type_of_ref_unboxed(self.program, self.catalog, t),
+            ValueRep::Boxed => LlvmType::Ptr,
+        };
+        let id = self.mw.source_map.len();
+        let fn_name = format!("__flick_task_{id}");
+        self.mw.source_map.push(SourceMapEntry {
+            symbol: fn_name.clone(),
+            file: "<task>".into(),
+            line: 0,
+            column: 0,
+        });
+        let mut env_field_types = Vec::with_capacity(1 + captures.len());
+        env_field_types.push(LlvmType::Ptr);
+        env_field_types.extend(captures.iter().map(|(_, v)| v.ty));
+        let mut body_used = BTreeSet::new();
+        collect_used_locals(body, &BTreeMap::new(), &mut body_used);
+        {
+            let mut sub = FnLower::new(
+                self.program,
+                self.specialized,
+                self.sigs,
+                self.tail_plan,
+                self.registry,
+                self.cps_plan,
+                self.catalog,
+                self.mw,
+                self.rt,
+                TailContext::None,
+            );
+            sub.fw.start_block("entry");
+            let env_ptr = LlvmVal::new(LlvmType::Ptr, "%cl.env");
+            for (idx, (cap_name, _)) in captures.iter().enumerate() {
+                let loaded = sub.rt.emit_load_aggregate_field(
+                    &mut sub.fw,
+                    sub.catalog,
+                    &env_ptr,
+                    &env_field_types,
+                    idx + 1,
+                );
+                if sub.catalog.is_managed(loaded.ty) {
+                    if body_used.contains(cap_name) {
+                        emit_retain_val(sub.catalog, sub.mw, sub.rt, &mut sub.fw, &loaded);
+                        sub.bind_param(cap_name.clone(), loaded);
+                    }
+                } else {
+                    sub.locals.insert(cap_name.clone(), loaded);
+                }
+            }
+            sub.lower_tail(body, ret_ty)?;
+            sub.mw.push_function(&format!(
+                "define internal {} @{fn_name}(ptr %cl.env) {{\n{}}}",
+                ret_ty.ir_name(),
+                sub.fw.buf
+            ));
+        }
+        let entry_fn = LlvmVal::new(LlvmType::Ptr, format!("@{fn_name}"));
+        let cap_vals: Vec<LlvmVal> = captures.into_iter().map(|(_, v)| v).collect();
+        Ok(self.rt.emit_closure_heap_aggregate(
+            self.mw,
+            &mut self.fw,
+            self.catalog,
+            &entry_fn,
+            &cap_vals,
+        ))
+    }
+
+    /// Lowers `SpecExprKind::Await(inner)` by invoking the 0-arg thunk and releasing it.
+    pub(super) fn lower_await_expr(
+        &mut self,
+        inner: &SpecExpr,
+        whole: &SpecExpr,
+        live_after: &BTreeSet<String>,
+    ) -> Result<LlvmVal, CodegenError> {
+        let thunk = self.lower_expr_live(inner, live_after)?;
+        let ret_ty = match &whole.rep {
+            ValueRep::Unboxed(t) => llvm_type_of_ref_unboxed(self.program, self.catalog, t),
+            ValueRep::Boxed => LlvmType::Ptr,
+        };
+        let out = lower_closure_call(self, &thunk, &[], ret_ty);
+        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &thunk);
+        Ok(out)
+    }
+
+    pub(super) fn lower_read_owner_evidence(
+        &mut self,
+        span: Span,
+    ) -> Result<LlvmVal, CodegenError> {
+        self.ensure_posix_par(span)?;
+        let reg = self.fw.fresh_reg("scope.cur");
+        self.fw
+            .emit(&format!("{reg} = call ptr @flick_par_scope_current()"));
+        Ok(LlvmVal::new(LlvmType::Ptr, reg))
+    }
+
+    pub(super) fn lower_with_owner_evidence(
+        &mut self,
+        owner_expr: &SpecExpr,
+        inner: &SpecExpr,
+        span: Span,
+        live_after: &BTreeSet<String>,
+    ) -> Result<LlvmVal, CodegenError> {
+        self.ensure_posix_par(span)?;
+        let mut owner_live = live_after.clone();
+        collect_used_locals(inner, &self.direct_closures, &mut owner_live);
+        let owner = self.lower_expr_live(owner_expr, &owner_live)?;
+        let prev = self.fw.fresh_reg("scope.prev");
+        self.fw.emit(&format!(
+            "{prev} = call ptr @flick_par_scope_swap(ptr {})",
+            owner.repr
+        ));
+        let out = self.lower_expr_live(inner, live_after)?;
+        if !self.fw.terminated {
+            self.fw
+                .emit(&format!("call ptr @flick_par_scope_swap(ptr {prev})"));
+            emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &owner);
+        }
+        Ok(out)
+    }
+
+    pub(super) fn lower_within_owner(
+        &mut self,
+        owner_name: &str,
+        inner: &SpecExpr,
+        span: Span,
+        live_after: &BTreeSet<String>,
+    ) -> Result<LlvmVal, CodegenError> {
+        self.ensure_posix_par(span)?;
+        let owner = self.locals.get(owner_name).cloned().ok_or_else(|| {
+            CodegenError::at(span, format!("unresolved owner evidence `{owner_name}`"))
+        })?;
+        let prev = self.fw.fresh_reg("scope.prev");
+        self.fw.emit(&format!(
+            "{prev} = call ptr @flick_par_scope_swap(ptr {})",
+            owner.repr
+        ));
+        let out = self.lower_expr_live(inner, live_after)?;
+        if !self.fw.terminated {
+            self.fw
+                .emit(&format!("call ptr @flick_par_scope_swap(ptr {prev})"));
+        }
+        Ok(out)
+    }
+
+    /// Lowers error-only `try body with | ErrPat -> ...` using thread-local `flick_err_try_call`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "emits setjmp body helper, catches typed error, and dispatches pattern arms"
+    )]
+    pub(super) fn lower_error_handle(
+        &mut self,
+        handler: &SpecHandler,
+        whole: &SpecExpr,
+        live_after: &BTreeSet<String>,
+    ) -> Result<LlvmVal, CodegenError> {
+        self.ensure_posix_par(whole.span)?;
+        let body_ty = llvm_type_of_rep_unboxed(
+            self.program,
+            self.catalog,
+            &handler.body.rep,
+            handler.body.ty.as_ref(),
+        );
+        let ret_ty = resolve_handler_ret_ty(self, handler, whole, body_ty);
+
+        let mut free = BTreeSet::new();
+        collect_free_locals(&handler.body, &BTreeSet::new(), &self.locals, &mut free);
+        let caps: Vec<(String, LlvmVal)> = free
+            .into_iter()
+            .filter_map(|n| self.locals.get(&n).cloned().map(|v| (n, v)))
+            .collect();
+        let mut ctx_ty = String::from("{ ptr");
+        for (_, v) in &caps {
+            let _ = write!(ctx_ty, ", {}", v.ty.ir_name());
+        }
+        ctx_ty.push_str(" }");
+
+        let id = self.mw.source_map.len();
+        let helper = format!("__flick_try_{id}");
+        self.mw.source_map.push(SourceMapEntry {
+            symbol: helper.clone(),
+            file: "<try>".into(),
+            line: 0,
+            column: 0,
+        });
+        {
+            let mut body_used = BTreeSet::new();
+            collect_used_locals(&handler.body, &BTreeMap::new(), &mut body_used);
+            let mut sub = FnLower::new(
+                self.program,
+                self.specialized,
+                self.sigs,
+                self.tail_plan,
+                self.registry,
+                self.cps_plan,
+                self.catalog,
+                self.mw,
+                self.rt,
+                TailContext::None,
+            );
+            sub.fw.start_block("entry");
+            for (idx, (name, val)) in caps.iter().enumerate() {
+                let fp = sub.fw.fresh_reg("tc.p");
+                let fv = sub.fw.fresh_reg("tc.v");
+                sub.fw.emit(&format!(
+                    "{fp} = getelementptr inbounds {ctx_ty}, ptr %ctx, i32 0, i32 {}",
+                    idx + 1
+                ));
+                sub.fw
+                    .emit(&format!("{fv} = load {}, ptr {fp}", val.ty.ir_name()));
+                let loaded = LlvmVal::new(val.ty, fv);
+                if sub.catalog.is_managed(loaded.ty) {
+                    if body_used.contains(name) {
+                        emit_retain_val(sub.catalog, sub.mw, sub.rt, &mut sub.fw, &loaded);
+                        sub.bind_param(name.clone(), loaded);
+                    }
+                } else {
+                    sub.locals.insert(name.clone(), loaded);
+                }
+            }
+            let raw = sub.lower_expr(&handler.body)?;
+            let coerced = sub.coerce(raw, body_ty);
+            if !sub.fw.terminated {
+                let outp = sub.fw.fresh_reg("tc.outp");
+                let out_slot = sub.fw.fresh_reg("tc.slot");
+                sub.fw.emit(&format!(
+                    "{outp} = getelementptr inbounds {ctx_ty}, ptr %ctx, i32 0, i32 0"
+                ));
+                sub.fw.emit(&format!("{out_slot} = load ptr, ptr {outp}"));
+                sub.fw.emit(&format!(
+                    "store {} {}, ptr {out_slot}",
+                    body_ty.ir_name(),
+                    coerced.repr
+                ));
+                sub.trim_owned(&BTreeSet::new());
+                sub.fw.emit_term("ret void");
+            }
+            sub.mw.push_function(&format!(
+                "define internal void @{helper}(ptr %ctx) {{\n{}}}",
+                sub.fw.buf
+            ));
+        }
+
+        let ok_slot = self.fw.fresh_reg("try.okslot");
+        let ctx_slot = self.fw.fresh_reg("try.ctx");
+        let err_bits_slot = self.fw.fresh_reg("try.ebits");
+        let err_ptr_slot = self.fw.fresh_reg("try.eptr");
+        self.fw.emit_alloca(&ok_slot, &body_ty.ir_name());
+        self.fw.emit_alloca(&ctx_slot, &ctx_ty);
+        self.fw.emit_alloca(&err_bits_slot, "i64");
+        self.fw.emit_alloca(&err_ptr_slot, "i32");
+
+        let p0 = self.fw.fresh_reg("ctx.p0");
+        self.fw.emit(&format!(
+            "{p0} = getelementptr inbounds {ctx_ty}, ptr {ctx_slot}, i32 0, i32 0"
+        ));
+        self.fw.emit(&format!("store ptr {ok_slot}, ptr {p0}"));
+        for (idx, (_, val)) in caps.iter().enumerate() {
+            let pi = self.fw.fresh_reg("ctx.pi");
+            self.fw.emit(&format!(
+                "{pi} = getelementptr inbounds {ctx_ty}, ptr {ctx_slot}, i32 0, i32 {}",
+                idx + 1
+            ));
+            self.fw.emit(&format!(
+                "store {} {}, ptr {pi}",
+                val.ty.ir_name(),
+                val.repr
+            ));
+        }
+
+        let failed = self.fw.fresh_reg("try.failed");
+        self.fw.emit(&format!(
+            "{failed} = call i32 @flick_err_try_call(ptr @{helper}, ptr {ctx_slot}, ptr {err_bits_slot}, ptr {err_ptr_slot})"
+        ));
+        let is_err = self.fw.fresh_reg("try.iserr");
+        self.fw.emit(&format!("{is_err} = icmp ne i32 {failed}, 0"));
+        let lbl_ok = self.fw.fresh_label("try.ok");
+        let lbl_err = self.fw.fresh_label("try.err");
+        let lbl_join = self.fw.fresh_label("try.join");
+        self.fw.emit_term(&format!(
+            "br i1 {is_err}, label %{lbl_err}, label %{lbl_ok}"
+        ));
+
+        let saved_owned = self.owned.clone();
+        let saved_locals = self.locals.clone();
+
+        self.fw.start_block(&lbl_ok);
+        let ok_raw = self.fw.fresh_reg("try.okval");
+        self.fw.emit(&format!(
+            "{ok_raw} = load {}, ptr {ok_slot}",
+            body_ty.ir_name()
+        ));
+        let ok_val = if let Some(ret_clause) = &handler.ret {
+            super::cps_handle_util::apply_return_clause(
+                self,
+                ret_clause,
+                LlvmVal::new(body_ty, ok_raw),
+                handler.body.ty.as_ref(),
+                ret_ty,
+                whole.span,
+            )?
+        } else {
+            self.coerce(LlvmVal::new(body_ty, ok_raw), ret_ty)
+        };
+        self.trim_owned(live_after);
+        let ok_end = self.fw.current_block.clone();
+        let ok_live = !self.fw.terminated;
+        if ok_live {
+            self.fw.emit_term(&format!("br label %{lbl_join}"));
+        }
+        let ok_post_owned = self.owned.clone();
+
+        self.owned = saved_owned;
+        self.locals = saved_locals;
+        self.fw.start_block(&lbl_err);
+        let eb = self.fw.fresh_reg("try.eb");
+        let ep = self.fw.fresh_reg("try.ep");
+        let eptr = self.fw.fresh_reg("try.eobj");
+        self.fw
+            .emit(&format!("{eb} = load i64, ptr {err_bits_slot}"));
+        self.fw
+            .emit(&format!("{ep} = load i32, ptr {err_ptr_slot}"));
+        self.fw.emit(&format!("{eptr} = inttoptr i64 {eb} to ptr"));
+        let err_local = format!("$err_caught_{id}");
+        let err_val = LlvmVal::new(LlvmType::Ptr, eptr);
+        self.locals.insert(err_local.clone(), err_val.clone());
+        self.owned.insert(err_local.clone(), err_val);
+        let scrut = SpecExpr {
+            kind: SpecExprKind::Local(err_local.clone()),
+            span: whole.span,
+            ty: None,
+            rep: ValueRep::Boxed,
+        };
+        let err_res_raw =
+            self.lower_match_impl(&scrut, &handler.errors, whole, live_after, Some((&eb, &ep)))?;
+        self.locals.remove(&err_local);
+        let err_val_out = self.coerce(err_res_raw, ret_ty);
+        let err_live = !self.fw.terminated;
+        if err_live {
+            self.trim_owned(live_after);
+            self.fw.emit_term(&format!("br label %{lbl_join}"));
+        }
+        let err_end = self.fw.current_block.clone();
+
+        if !ok_live && !err_live {
+            return Ok(LlvmVal::new(ret_ty, ret_ty.zero_lit()));
+        }
+        if ok_live {
+            self.owned = ok_post_owned;
+        }
+        self.fw.start_block(&lbl_join);
+        match (ok_live, err_live) {
+            (true, true) => {
+                let res = self.fw.fresh_reg("try.res");
+                self.fw.emit(&format!(
+                    "{res} = phi {} [ {}, %{ok_end} ], [ {}, %{err_end} ]",
+                    ret_ty.ir_name(),
+                    ok_val.repr,
+                    err_val_out.repr
+                ));
+                Ok(LlvmVal::new(ret_ty, res))
+            }
+            (true, false) => Ok(ok_val),
+            (false, true) => Ok(err_val_out),
+            (false, false) => unreachable!(),
+        }
+    }
+}

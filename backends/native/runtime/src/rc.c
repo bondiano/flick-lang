@@ -122,24 +122,24 @@ typedef struct flick_pool_node {
 static const uint32_t g_pool_sizes[FLICK_RC_POOL_CLASSES] = { 32u, 48u, 64u, 96u, 128u };
 static flick_pool_node_t *g_pool_heads[FLICK_RC_POOL_CLASSES] = { NULL, NULL, NULL, NULL, NULL };
 static uint32_t g_pool_counts[FLICK_RC_POOL_CLASSES] = { 0u, 0u, 0u, 0u, 0u };
+static int g_rc_mt = 0;
+
+void flick_rc_enable_mt(void) {
+    __atomic_store_n(&g_rc_mt, 1, __ATOMIC_RELEASE);
+}
 
 static int flick_pool_class(uint32_t size) {
-    for (uint32_t i = 0u; i < FLICK_RC_POOL_CLASSES; ++i) {
-        if (size <= g_pool_sizes[i]) {
-            return (int)i;
-        }
-    }
+    for (uint32_t i = 0u; i < FLICK_RC_POOL_CLASSES; ++i) { if (size <= g_pool_sizes[i]) { return (int)i; } }
     return -1;
 }
 
 static void *flick_native_alloc_raw(uint32_t size) {
+    if (__builtin_expect(__atomic_load_n(&g_rc_mt, __ATOMIC_RELAXED), 0)) { return malloc((size_t)size); }
     int cls = flick_pool_class(size);
     if (cls >= 0) {
         flick_pool_node_t *node = g_pool_heads[cls];
         if (node != NULL) {
-            g_pool_heads[cls] = node->next;
-            g_pool_counts[cls] -= 1u;
-            g_stats.pool_reuses += 1u;
+            g_pool_heads[cls] = node->next; g_pool_counts[cls] -= 1u; g_stats.pool_reuses += 1u;
             return (void *)node;
         }
         return malloc((size_t)g_pool_sizes[cls]);
@@ -148,41 +148,30 @@ static void *flick_native_alloc_raw(uint32_t size) {
 }
 
 static void flick_native_free_raw(void *ptr, uint32_t size) {
-    if (ptr == NULL) {
-        return;
-    }
+    if (ptr == NULL) { return; }
+    if (__builtin_expect(__atomic_load_n(&g_rc_mt, __ATOMIC_RELAXED), 0)) { free(ptr); return; }
     int cls = flick_pool_class(size);
     if (cls >= 0 && g_pool_counts[cls] < FLICK_RC_POOL_CAP) {
         flick_pool_node_t *node = (flick_pool_node_t *)ptr;
-        node->next = g_pool_heads[cls];
-        g_pool_heads[cls] = node;
-        g_pool_counts[cls] += 1u;
+        node->next = g_pool_heads[cls]; g_pool_heads[cls] = node; g_pool_counts[cls] += 1u;
         return;
     }
     free(ptr);
 }
 
 static flick_header_t **g_drop_stack = NULL;
-static size_t g_drop_stack_len = 0u;
-static size_t g_drop_stack_cap = 0u;
+static size_t g_drop_stack_len = 0u, g_drop_stack_cap = 0u;
 static uint32_t g_drop_depth = 0u;
 
 void flick_rc_pool_drain(void) {
     for (uint32_t i = 0u; i < FLICK_RC_POOL_CLASSES; ++i) {
-        flick_pool_node_t *cur = g_pool_heads[i];
-        while (cur != NULL) {
-            flick_pool_node_t *next = cur->next;
-            free(cur);
-            cur = next;
+        for (flick_pool_node_t *cur = g_pool_heads[i]; cur != NULL; ) {
+            flick_pool_node_t *next = cur->next; free(cur); cur = next;
         }
-        g_pool_heads[i] = NULL;
-        g_pool_counts[i] = 0u;
+        g_pool_heads[i] = NULL; g_pool_counts[i] = 0u;
     }
     if (g_drop_depth == 0u && g_drop_stack != NULL) {
-        free(g_drop_stack);
-        g_drop_stack = NULL;
-        g_drop_stack_len = 0u;
-        g_drop_stack_cap = 0u;
+        free(g_drop_stack); g_drop_stack = NULL; g_drop_stack_len = 0u; g_drop_stack_cap = 0u;
     }
 }
 
@@ -191,52 +180,43 @@ void flick_rc_pool_drain(void) {
 #define FLICK_MEMZERO(p, n) memset((p), 0, (n))
 #endif
 
-uint32_t flick_native_abi_version(void) {
-    return FLICK_NATIVE_ABI_VERSION;
-}
-
-flick_alloc_stats_t flick_alloc_stats(void) {
-    return g_stats;
-}
-
-void flick_alloc_stats_reset(void) {
-    FLICK_MEMZERO(&g_stats, sizeof(g_stats));
-}
-
-uint64_t flick_rc_arena_skips(void) {
-    return g_arena_rc_skips;
-}
-
-void flick_rc_arena_skips_reset(void) {
-    g_arena_rc_skips = 0u;
-}
-
-void flick_rc_record_arena_skip(uint64_t count) {
-    g_arena_rc_skips += count;
-}
+uint32_t flick_native_abi_version(void) { return FLICK_NATIVE_ABI_VERSION; }
+flick_alloc_stats_t flick_alloc_stats(void) { return g_stats; }
+void flick_alloc_stats_reset(void) { FLICK_MEMZERO(&g_stats, sizeof(g_stats)); }
+uint64_t flick_rc_arena_skips(void) { return g_arena_rc_skips; }
+void flick_rc_arena_skips_reset(void) { g_arena_rc_skips = 0u; }
+void flick_rc_record_arena_skip(uint64_t count) { g_arena_rc_skips += count; }
 
 static void record_alloc(uint32_t size) {
-    g_stats.allocations += 1u;
-    g_stats.live_allocations += 1u;
-    g_stats.live_bytes += (uint64_t)size;
-    if (g_stats.live_allocations > g_stats.peak_live_allocations) {
-        g_stats.peak_live_allocations = g_stats.live_allocations;
+#ifndef __wasm__
+    if (__builtin_expect(__atomic_load_n(&g_rc_mt, __ATOMIC_RELAXED), 0)) {
+        (void)__atomic_add_fetch(&g_stats.allocations, 1u, __ATOMIC_RELAXED);
+        uint64_t la = __atomic_add_fetch(&g_stats.live_allocations, 1u, __ATOMIC_RELAXED);
+        uint64_t lb = __atomic_add_fetch(&g_stats.live_bytes, (uint64_t)size, __ATOMIC_RELAXED);
+        uint64_t pa = __atomic_load_n(&g_stats.peak_live_allocations, __ATOMIC_RELAXED);
+        while (la > pa && !__atomic_compare_exchange_n(&g_stats.peak_live_allocations, &pa, la, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+        uint64_t pb = __atomic_load_n(&g_stats.peak_live_bytes, __ATOMIC_RELAXED);
+        while (lb > pb && !__atomic_compare_exchange_n(&g_stats.peak_live_bytes, &pb, lb, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+        return;
     }
-    if (g_stats.live_bytes > g_stats.peak_live_bytes) {
-        g_stats.peak_live_bytes = g_stats.live_bytes;
-    }
+#endif
+    g_stats.allocations += 1u; g_stats.live_allocations += 1u; g_stats.live_bytes += (uint64_t)size;
+    if (g_stats.live_allocations > g_stats.peak_live_allocations) { g_stats.peak_live_allocations = g_stats.live_allocations; }
+    if (g_stats.live_bytes > g_stats.peak_live_bytes) { g_stats.peak_live_bytes = g_stats.live_bytes; }
 }
 
 static void record_free(uint32_t size) {
+#ifndef __wasm__
+    if (__builtin_expect(__atomic_load_n(&g_rc_mt, __ATOMIC_RELAXED), 0)) {
+        (void)__atomic_add_fetch(&g_stats.frees, 1u, __ATOMIC_RELAXED);
+        (void)__atomic_sub_fetch(&g_stats.live_allocations, 1u, __ATOMIC_RELAXED);
+        (void)__atomic_sub_fetch(&g_stats.live_bytes, (uint64_t)size, __ATOMIC_RELAXED);
+        return;
+    }
+#endif
     g_stats.frees += 1u;
-    if (g_stats.live_allocations > 0u) {
-        g_stats.live_allocations -= 1u;
-    }
-    if (g_stats.live_bytes >= (uint64_t)size) {
-        g_stats.live_bytes -= (uint64_t)size;
-    } else {
-        g_stats.live_bytes = 0u;
-    }
+    if (g_stats.live_allocations > 0u) { g_stats.live_allocations -= 1u; }
+    g_stats.live_bytes = g_stats.live_bytes >= (uint64_t)size ? g_stats.live_bytes - (uint64_t)size : 0u;
 }
 
 flick_header_t *flick_rc_alloc(uint32_t total_size, uint16_t tag, flick_drop_fn drop) {
@@ -267,6 +247,14 @@ flick_header_t *flick_rc_retain(flick_header_t *obj) {
         }
         return obj;
     }
+#ifndef __wasm__
+    if (__builtin_expect(__atomic_load_n(&g_rc_mt, __ATOMIC_RELAXED), 0)) {
+        if (__atomic_load_n(&obj->rc, __ATOMIC_RELAXED) != UINT32_MAX) {
+            (void)__atomic_add_fetch(&obj->rc, 1u, __ATOMIC_RELAXED);
+        }
+        return obj;
+    }
+#endif
     if (obj->rc != UINT32_MAX) {
         obj->rc += 1u;
     }
@@ -283,6 +271,11 @@ bool flick_rc_is_unique(const flick_header_t *obj) {
         }
         return false;
     }
+#ifndef __wasm__
+    if (__builtin_expect(__atomic_load_n(&g_rc_mt, __ATOMIC_RELAXED), 0)) {
+        return __atomic_load_n(&obj->rc, __ATOMIC_ACQUIRE) == 1u;
+    }
+#endif
     return obj->rc == 1u;
 }
 
@@ -345,6 +338,14 @@ void flick_rc_release(flick_header_t *obj) {
         }
         return;
     }
+#ifndef __wasm__
+    if (__builtin_expect(__atomic_load_n(&g_rc_mt, __ATOMIC_RELAXED), 0)) {
+        if (__atomic_sub_fetch(&obj->rc, 1u, __ATOMIC_ACQ_REL) == 0u) {
+            flick_rc_destroy_one(obj);
+        }
+        return;
+    }
+#endif
     if (obj->rc > 1u) {
         obj->rc -= 1u;
         return;
@@ -420,8 +421,7 @@ void flick_val_release(flick_val_t val) {
 static void drop_adt(flick_header_t *hdr) {
     flick_adt_t *adt = (flick_adt_t *)hdr;
     for (uint32_t i = 0u; i < adt->field_count; ++i) {
-        flick_val_release(adt->fields[i]);
-        adt->fields[i] = flick_val_unit();
+        flick_val_release(adt->fields[i]); adt->fields[i] = flick_val_unit();
     }
 }
 
@@ -434,91 +434,42 @@ flick_adt_t *flick_adt_new(uint32_t ctor_tag, uint32_t field_count, const flick_
     return flick_adt_reuse(NULL, ctor_tag, field_count, fields);
 }
 
-flick_adt_t *flick_adt_reuse(
-    flick_header_t *token,
-    uint32_t ctor_tag,
-    uint32_t field_count,
-    const flick_val_t *fields
-) {
-    uint32_t total = adt_total_size(field_count);
-    flick_adt_t *adt = (flick_adt_t *)flick_rc_reuse(token, total, FLICK_TAG_ADT, drop_adt);
-    if (adt == NULL) {
-        return NULL;
-    }
-    adt->ctor_tag = ctor_tag;
-    adt->field_count = field_count;
-    for (uint32_t i = 0u; i < field_count; ++i) {
-        adt->fields[i] = fields != NULL ? fields[i] : flick_val_unit();
-    }
+flick_adt_t *flick_adt_reuse(flick_header_t *token, uint32_t ctor_tag, uint32_t field_count, const flick_val_t *fields) {
+    flick_adt_t *adt = (flick_adt_t *)flick_rc_reuse(token, adt_total_size(field_count), FLICK_TAG_ADT, drop_adt);
+    if (adt == NULL) { return NULL; }
+    adt->ctor_tag = ctor_tag; adt->field_count = field_count;
+    for (uint32_t i = 0u; i < field_count; ++i) { adt->fields[i] = fields != NULL ? fields[i] : flick_val_unit(); }
     return adt;
 }
 
-uint32_t flick_adt_tag(const flick_adt_t *adt) {
-    return adt != NULL ? adt->ctor_tag : 0u;
-}
-
-uint32_t flick_adt_field_count(const flick_adt_t *adt) {
-    return adt != NULL ? adt->field_count : 0u;
-}
-
+uint32_t flick_adt_tag(const flick_adt_t *adt) { return adt != NULL ? adt->ctor_tag : 0u; }
+uint32_t flick_adt_field_count(const flick_adt_t *adt) { return adt != NULL ? adt->field_count : 0u; }
 flick_val_t flick_adt_field_borrow(const flick_adt_t *adt, uint32_t index) {
-    if (adt == NULL || index >= adt->field_count) {
-        return flick_val_unit();
-    }
-    return adt->fields[index];
+    return (adt == NULL || index >= adt->field_count) ? flick_val_unit() : adt->fields[index];
 }
 
 static void drop_closure(flick_header_t *hdr) {
-    flick_closure_t *closure = (flick_closure_t *)hdr;
-    for (uint32_t i = 0u; i < closure->env_len; ++i) {
-        flick_val_release(closure->env[i]);
-        closure->env[i] = flick_val_unit();
-    }
+    flick_closure_t *cl = (flick_closure_t *)hdr;
+    for (uint32_t i = 0u; i < cl->env_len; ++i) { flick_val_release(cl->env[i]); cl->env[i] = flick_val_unit(); }
 }
 
-flick_closure_t *flick_closure_new(
-    flick_closure_fn entry,
-    uint32_t arity,
-    uint32_t env_len,
-    const flick_val_t *captures
-) {
-    if (entry == NULL) {
-        return NULL;
-    }
+flick_closure_t *flick_closure_new(flick_closure_fn entry, uint32_t arity, uint32_t env_len, const flick_val_t *captures) {
+    if (entry == NULL) { return NULL; }
     size_t extra = env_len > 1u ? (size_t)(env_len - 1u) * sizeof(flick_val_t) : 0u;
-    uint32_t total = (uint32_t)(sizeof(flick_closure_t) + extra);
-    flick_closure_t *closure = (flick_closure_t *)flick_rc_alloc(
-        total,
-        FLICK_TAG_CLOSURE,
-        drop_closure
-    );
-    if (closure == NULL) {
-        return NULL;
-    }
-    closure->entry = entry;
-    closure->arity = arity;
-    closure->env_len = env_len;
-    for (uint32_t i = 0u; i < env_len; ++i) {
-        closure->env[i] = captures != NULL ? captures[i] : flick_val_unit();
-    }
-    return closure;
+    flick_closure_t *cl = (flick_closure_t *)flick_rc_alloc((uint32_t)(sizeof(flick_closure_t) + extra), FLICK_TAG_CLOSURE, drop_closure);
+    if (cl == NULL) { return NULL; }
+    cl->entry = entry; cl->arity = arity; cl->env_len = env_len;
+    for (uint32_t i = 0u; i < env_len; ++i) { cl->env[i] = captures != NULL ? captures[i] : flick_val_unit(); }
+    return cl;
 }
 
-flick_val_t flick_closure_call(
-    flick_closure_t *closure,
-    flick_val_t arg,
-    flick_error_t *err_out
-) {
-    if (err_out != NULL) {
-        *err_out = flick_error_ok();
-    }
-    if (closure == NULL || closure->entry == NULL) {
-        if (err_out != NULL) {
-            *err_out = flick_error_make(FLICK_ERR_INVALID_ARG, 1, "null closure");
-        }
+flick_val_t flick_closure_call(flick_closure_t *cl, flick_val_t arg, flick_error_t *err_out) {
+    if (err_out != NULL) { *err_out = flick_error_ok(); }
+    if (cl == NULL || cl->entry == NULL) {
+        if (err_out != NULL) { *err_out = flick_error_make(FLICK_ERR_INVALID_ARG, 1, "null closure"); }
         return flick_val_unit();
     }
-    return closure->entry(closure, arg, err_out);
+    return cl->entry(cl, arg, err_out);
 }
 
 static void drop_ref(flick_header_t *hdr) {
@@ -623,32 +574,16 @@ void flick_ref_clear(flick_ref_t *ref) {
 
 static void drop_foreign(flick_header_t *hdr) {
     flick_foreign_box_t *box = (flick_foreign_box_t *)hdr;
-    void *payload = box->payload;
-    void (*finalizer)(void *) = box->finalizer;
-    box->payload = NULL;
-    box->finalizer = NULL;
-    if (finalizer != NULL) {
-        finalizer(payload);
-    }
+    void *payload = box->payload; void (*fin)(void *) = box->finalizer;
+    box->payload = NULL; box->finalizer = NULL;
+    if (fin != NULL) { fin(payload); }
 }
 
 flick_foreign_box_t *flick_foreign_new(void *payload, void (*finalizer)(void *payload)) {
-    flick_foreign_box_t *box = (flick_foreign_box_t *)flick_rc_alloc(
-        (uint32_t)sizeof(flick_foreign_box_t),
-        FLICK_TAG_FOREIGN,
-        drop_foreign
-    );
-    if (box == NULL) {
-        if (finalizer != NULL) {
-            finalizer(payload);
-        }
-        return NULL;
-    }
-    box->payload = payload;
-    box->finalizer = finalizer;
+    flick_foreign_box_t *box = (flick_foreign_box_t *)flick_rc_alloc((uint32_t)sizeof(flick_foreign_box_t), FLICK_TAG_FOREIGN, drop_foreign);
+    if (box == NULL) { if (finalizer != NULL) { finalizer(payload); } return NULL; }
+    box->payload = payload; box->finalizer = finalizer;
     return box;
 }
 
-void *flick_foreign_payload(const flick_foreign_box_t *box) {
-    return box != NULL ? box->payload : NULL;
-}
+void *flick_foreign_payload(const flick_foreign_box_t *box) { return box != NULL ? box->payload : NULL; }

@@ -108,6 +108,8 @@ pub(super) fn append_wasm_link(
                 if rel_path.ends_with("/effects.c")
                     || rel_path.ends_with("/arena.c")
                     || rel_path.ends_with("/host_posix.c")
+                    || rel_path.ends_with("/par_scope.c")
+                    || rel_path.ends_with("/par_stream.c")
                 {
                     continue;
                 }

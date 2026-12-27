@@ -47,10 +47,10 @@
         "List.map",
         "List.fold_left"
       ],
-      "expectedNativeGap": "FLICK-P050: opt LLVM IR verification failure on cgu_00_bench_fp_adtclosuretransform",
+      "expectedNativeGap": null,
       "expectedWasmGaps": {
         "directWasm": null,
-        "llvmWasm32": "FLICK-P050: opt LLVM IR verification failure on cgu_00_bench_fp_adtclosuretransform"
+        "llvmWasm32": null
       }
     },
     {
@@ -81,10 +81,10 @@
         "List.fold_left",
         "|>"
       ],
-      "expectedNativeGap": "FLICK-P012: unresolved local `acc` in tuple-destructuring lambda parameter",
+      "expectedNativeGap": null,
       "expectedWasmGaps": {
         "directWasm": null,
-        "llvmWasm32": "FLICK-P012: unresolved local `acc` in tuple-destructuring lambda parameter"
+        "llvmWasm32": null
       }
     },
     {
@@ -118,10 +118,10 @@
         "HashMap.size",
         "snapshot"
       ],
-      "expectedNativeGap": "FLICK-P012: unresolved local `ok` in tuple-destructuring lambda parameter",
+      "expectedNativeGap": null,
       "expectedWasmGaps": {
         "directWasm": "FLICK-P012: unsupported Wasm seed foreign binding `Instances.hash_prim`",
-        "llvmWasm32": "FLICK-P012: unresolved local `ok` in tuple-destructuring lambda parameter"
+        "llvmWasm32": null
       }
     },
     {
@@ -154,10 +154,10 @@
         "type alias Vec2",
         "type Tagged"
       ],
-      "expectedNativeGap": "FLICK-P050: opt LLVM IR verification failure on cgu_01_list",
+      "expectedNativeGap": null,
       "expectedWasmGaps": {
         "directWasm": null,
-        "llvmWasm32": "FLICK-P050: opt LLVM IR verification failure on cgu_01_list"
+        "llvmWasm32": null
       }
     },
     {
@@ -192,10 +192,10 @@
         "resume",
         "| return "
       ],
-      "expectedNativeGap": "FLICK-P013: flick/native preflight trap on tuple-destructuring handler return clause",
+      "expectedNativeGap": null,
       "expectedWasmGaps": {
         "directWasm": "FLICK-P012: unsupported effectful application in Wasm seed",
-        "llvmWasm32": "FLICK-P013: flick/native preflight trap on tuple-destructuring handler return clause"
+        "llvmWasm32": null
       }
     },
     {
@@ -265,7 +265,7 @@
         "Stream.run_fold",
         "Fail.fail (StreamAbort"
       ],
-      "expectedNativeGap": "FLICK-P012: unsupported foreign binding `Exit.is_success` / `Stream` / `Async` on flick/native",
+      "expectedNativeGap": null,
       "expectedWasmGaps": {
         "directWasm": "FLICK-P012: Stream / Async / Scope unsupported on wasm/node",
         "llvmWasm32": "FLICK-P012: Stream / Async / Scope unsupported on freestanding wasm32"

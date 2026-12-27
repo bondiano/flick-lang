@@ -65,6 +65,18 @@ impl FnLower<'_> {
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[0]);
                 Some(LlvmVal::new(LlvmType::I32, out))
             }
+            "flickIsEmpty" if (is_map || is_set) && evaled.len() == 1 => {
+                self.rt.require_collections(self.mw);
+                let sz = self.fw.fresh_reg("hm.sz");
+                let b = self.fw.fresh_reg("hm.isemp");
+                self.fw.emit(&format!(
+                    "{sz} = call i32 @flick_hamt_size_raw(ptr {})",
+                    evaled[0].repr
+                ));
+                self.fw.emit(&format!("{b} = icmp eq i32 {sz}, 0"));
+                emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[0]);
+                Some(LlvmVal::new(LlvmType::I1, b))
+            }
             "hashMapInsert" if is_rt && evaled.len() == 3 => {
                 self.rt.require_collections(self.mw);
                 let (kk, kb, kr) = self.pack_coll_val(&evaled[0]);

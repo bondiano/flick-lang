@@ -23,6 +23,7 @@ const runtimeSources = [
   join(srcDir, "bytes.c"),
   join(srcDir, "collections_common.c"),
   join(srcDir, "collections.c"),
+  join(srcDir, "collections_hamt_remove.c"),
   join(srcDir, "collections_trie.c"),
   join(srcDir, "collections_hashring.c"),
   join(srcDir, "effects.c"),
@@ -31,6 +32,8 @@ const runtimeSources = [
   join(srcDir, "arena.c"),
   join(srcDir, "boundary.c"),
   join(srcDir, "host_posix.c"),
+  join(srcDir, "par_scope.c"),
+  join(srcDir, "par_stream.c"),
 ];
 const sources = [...runtimeSources, join(here, "c_abi_consumer.c")];
 const collectionsSources = [...runtimeSources, join(here, "collections_consumer.c")];
@@ -38,6 +41,7 @@ const transientsSources = [...runtimeSources, join(here, "transients_consumer.c"
 const cpsSources = [...runtimeSources, join(here, "cps_consumer.c")];
 const boundarySources = [...runtimeSources, join(here, "boundary_consumer.c")];
 const arenaSources = [...runtimeSources, join(here, "arena_consumer.c")];
+const parSources = [...runtimeSources, join(here, "par_stream_consumer.c")];
 
 const work = mkdtempSync(join(tmpdir(), "flick-native-rt-"));
 
@@ -96,7 +100,7 @@ try {
   // NixOS clang-wrapper injects _FORTIFY_SOURCE unless NIX_HARDENING_ENABLE is cleared at -O0.
   const clangEnv = { ...process.env, NIX_HARDENING_ENABLE: "" };
   for (const opt of ["-O0", "-O2"]) {
-    const common = ["-std=c99", "-Wall", "-Wextra", "-Werror", "-Wpedantic", opt, `-I${includeDir}`];
+    const common = ["-std=c99", "-Wall", "-Wextra", "-Werror", "-Wpedantic", "-pthread", opt, `-I${includeDir}`];
 
     const bin = join(work, `c_abi_consumer_${opt.slice(1)}`);
     run("clang", [...common, ...sources, "-o", bin], clangEnv);
@@ -134,6 +138,12 @@ try {
     assert.match(arenaExec.stdout, /arena_consumer: all #2564/, `${opt}: unexpected arena stdout`);
     console.log(`arena_consumer (${opt}): PASS`);
 
+    const parBin = join(work, `par_stream_consumer_${opt.slice(1)}`);
+    run("clang", [...common, ...parSources, "-o", parBin], clangEnv);
+    const parExec = run(parBin, []);
+    assert.equal(parExec.stdout.trim(), "par_stream_consumer: PASS", `${opt}: unexpected par_stream stdout`);
+    console.log(`par_stream_consumer (${opt}): PASS`);
+
     if (opt === "-O2") {
       // Standalone native binary must carry zero LLVM, VM interpreter, or Wasmtime payloads.
       assertNoForbiddenSymbols(
@@ -153,6 +163,7 @@ try {
   const wasmBytesObj = join(work, "bytes_wasm.o");
   const wasmCollCommonObj = join(work, "coll_common_wasm.o");
   const wasmCollHamtObj = join(work, "coll_hamt_wasm.o");
+  const wasmCollHamtRemObj = join(work, "coll_hamt_rem_wasm.o");
   const wasmCollTrieObj = join(work, "coll_trie_wasm.o");
   const wasmCollRingObj = join(work, "coll_ring_wasm.o");
   const wasmCpsObj = join(work, "cps_wasm.o");
@@ -164,6 +175,7 @@ try {
   compileWasmObj(join(srcDir, "bytes.c"), wasmBytesObj, clangEnv);
   compileWasmObj(join(srcDir, "collections_common.c"), wasmCollCommonObj, clangEnv);
   compileWasmObj(join(srcDir, "collections.c"), wasmCollHamtObj, clangEnv);
+  compileWasmObj(join(srcDir, "collections_hamt_remove.c"), wasmCollHamtRemObj, clangEnv);
   compileWasmObj(join(srcDir, "collections_trie.c"), wasmCollTrieObj, clangEnv);
   compileWasmObj(join(srcDir, "collections_hashring.c"), wasmCollRingObj, clangEnv);
   compileWasmObj(join(srcDir, "cps_frame.c"), wasmCpsObj, clangEnv);
@@ -327,6 +339,7 @@ uint32_t probe_transients_wasm(void) {
       wasmUtf16Obj,
       wasmCollCommonObj,
       wasmCollHamtObj,
+      wasmCollHamtRemObj,
       wasmCollTrieObj,
       wasmCollRingObj,
       collProbeObj,

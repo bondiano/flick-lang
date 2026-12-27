@@ -1,9 +1,4 @@
-//! Selective-CPS deep handler lowering (`try body with | Eff.op v -> ...`) (`#2532`).
-//!
-//! Handles non-tail `Control` arms (`resume (v + 1) + 1`), abortive arms (missing
-//! `resume`), `OpClass::Tail` arms, `return` clauses, and nested/recursive effects.
-//! Non-escaping `resume` calls invoke `flick_cps_frame_drive` directly with zero
-//! heap closure allocation; unconsumed frames are dropped deterministically on exit.
+//! Selective-CPS deep handler lowering (`#2532`).
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -12,42 +7,56 @@ use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SpecHandler, Spe
 use flick_ir::{OpClass, Span};
 
 use super::CodegenError;
-use super::cps::lower_cps_expr;
 use super::cps_analyze::effect_op_ids;
 use super::cps_handle_util::{
     HandlerCap, append_capture_arg, apply_return_clause, bind_capture_in_sub,
-    collapse_single_match, format_cap_params, resolve_capture_slots, strip_coercions_expr,
-    strip_outer_box,
+    collapse_single_match, emit_handler_body_fn, format_cap_params, resolve_capture_slots,
+    strip_coercions_expr, strip_outer_box,
 };
 use super::cps_pack::{collect_used_vars, pack_val_to_i64, unpack_i64_to_val};
 use super::expr::{FnLower, TailContext};
+use super::handle_fast::{lower_direct_resume, resolve_handler_ret_ty};
 use super::ir_writer::SourceMapEntry;
 use super::numeric::LlvmVal;
 use super::ownership::collect_used_locals;
-use super::pattern::simple_param_name;
+use super::pattern::{simple_param_name, unwrap_tail_resume_any};
 use super::types::{LlvmType, llvm_type_of_rep_unboxed, split_fun_type};
+use flick_ir::TypeRef;
 
-/// Direct (zero-closure-alloc) one-shot `resume` handle bound inside a CPS handler arm.
+/// Direct (zero-closure-alloc) one-shot `resume` handle bound inside a handler arm.
 #[derive(Debug, Clone)]
 pub struct ResumeHandle {
-    pub frame_repr: String,
     pub consumed_slot: String,
-    pub dispatch_fn: String,
-    pub dispatch_caps: Vec<(String, LlvmType, bool)>,
     pub ret_ty: LlvmType,
+    pub kind: ResumeKind,
+}
+
+/// Strategy for lowering a direct one-shot `resume(arg)` invocation.
+#[derive(Debug, Clone)]
+pub enum ResumeKind {
+    /// Drives a suspended CPS continuation frame and re-enters the deep dispatcher.
+    CpsFrame {
+        frame_repr: String,
+        dispatch_fn: String,
+        dispatch_caps: Vec<(String, LlvmType, bool)>,
+    },
+    /// Direct single-perform handler: continuation is just the optional `return` clause.
+    DirectReturn {
+        ret_clause: Option<Box<SpecExpr>>,
+        body_ty: LlvmType,
+        body_ty_ref: Option<TypeRef>,
+        span: Span,
+    },
 }
 
 /// Lowers a non-inlineable `SpecHandler` via selective CPS + deep handler dispatch.
-#[expect(
-    clippy::too_many_lines,
-    reason = "emits CPS body entry, deep handler dispatcher, and direct caller invocation"
-)]
 pub fn lower_cps_handle(
     lower: &mut FnLower<'_>,
     handler: &SpecHandler,
-    span: Span,
+    whole: &SpecExpr,
     live_after: &BTreeSet<String>,
 ) -> Result<LlvmVal, CodegenError> {
+    let span = whole.span;
     if !handler.errors.is_empty() {
         return Err(CodegenError::at(
             span,
@@ -63,12 +72,7 @@ pub fn lower_cps_handle(
         &handler.body.rep,
         handler.body.ty.as_ref(),
     );
-    let ret_ty = handler.ret.as_ref().map_or(body_ty, |r| {
-        r.ty.as_ref().map_or(body_ty, |t| {
-            let (_, rty) = split_fun_type(t, 1);
-            lower.catalog.resolve_type(lower.program, &rty)
-        })
-    });
+    let ret_ty = resolve_handler_ret_ty(lower, handler, whole, body_ty);
 
     let mut body_locals = BTreeSet::new();
     let mut body_vars = BTreeSet::new();
@@ -165,80 +169,70 @@ pub fn lower_cps_handle(
 }
 
 /// Emits an invocation of a direct one-shot `ResumeHandle` (`resume(arg)`).
-pub fn lower_resume_call(lower: &mut FnLower<'_>, handle: &ResumeHandle, arg: &LlvmVal) -> LlvmVal {
-    lower.rt.require_cps(lower.mw);
-    lower.rt.require_trap(lower.mw);
-    let arg_bits = pack_val_to_i64(lower.catalog, lower.mw, lower.rt, &mut lower.fw, arg);
-    let next_res = lower.fw.fresh_reg("res.next");
-    lower.fw.emit_alloca(&next_res, "%flick_cps_res");
-    lower
-        .fw
-        .emit(&format!("store i1 true, ptr {}", handle.consumed_slot));
-    let tag = lower.fw.fresh_reg("res.tag");
-    lower.fw.emit(&format!(
-        "{tag} = call i32 @flick_cps_frame_drive(ptr {}, i64 {arg_bits}, ptr {next_res})",
-        handle.frame_repr
-    ));
-    let is_err = lower.fw.fresh_reg("res.iserr");
-    let lbl_err = lower.fw.fresh_label("res.err");
-    let lbl_ok = lower.fw.fresh_label("res.ok");
-    lower.fw.emit(&format!("{is_err} = icmp eq i32 {tag}, 2"));
-    lower.fw.emit_term(&format!(
-        "br i1 {is_err}, label %{lbl_err}, label %{lbl_ok}"
-    ));
-    lower.fw.start_block(&lbl_err);
-    lower.fw.emit("call void @llvm.trap()");
-    lower.fw.emit_term("unreachable");
-
-    lower.fw.start_block(&lbl_ok);
-    let mut call_args = String::new();
-    for (idx, (_, ty, is_var)) in handle.dispatch_caps.iter().enumerate() {
-        let pty = if *is_var { "ptr".into() } else { ty.ir_name() };
-        let _ = write!(call_args, "{pty} %hcap.{idx}, ");
-    }
-    let _ = write!(call_args, "ptr {next_res}");
-    let out = lower.fw.fresh_reg("res.val");
-    lower.fw.emit(&format!(
-        "{out} = call {} @{}({call_args})",
-        handle.ret_ty.ir_name(),
-        handle.dispatch_fn
-    ));
-    LlvmVal::new(handle.ret_ty, out)
-}
-
-fn emit_handler_body_fn(
+pub fn lower_resume_call(
     lower: &mut FnLower<'_>,
-    body_fn: &str,
-    body_caps: &[HandlerCap],
-    body: &SpecExpr,
-    body_ty: LlvmType,
-) -> Result<(), CodegenError> {
-    let mut sub = FnLower::new(
-        lower.program,
-        lower.specialized,
-        lower.sigs,
-        lower.tail_plan,
-        lower.registry,
-        lower.cps_plan,
-        lower.catalog,
-        lower.mw,
-        lower.rt,
-        TailContext::None,
-    );
-    sub.inline_handlers = lower.inline_handlers.clone();
-    sub.fw.start_block("entry");
-    for (idx, cap) in body_caps.iter().enumerate() {
-        bind_capture_in_sub(&mut sub, cap, &format!("%bc.{idx}"));
-    }
-    lower_cps_expr(&mut sub, body, "%cps.out", body_ty)?;
+    handle: &ResumeHandle,
+    arg: &LlvmVal,
+) -> Result<LlvmVal, CodegenError> {
+    lower.rt.require_trap(lower.mw);
+    match &handle.kind {
+        ResumeKind::DirectReturn {
+            ret_clause,
+            body_ty,
+            body_ty_ref,
+            span,
+        } => lower_direct_resume(
+            lower,
+            &handle.consumed_slot,
+            ret_clause.as_deref(),
+            *body_ty,
+            body_ty_ref.as_ref(),
+            handle.ret_ty,
+            *span,
+            arg,
+        ),
+        ResumeKind::CpsFrame {
+            frame_repr,
+            dispatch_fn,
+            dispatch_caps,
+        } => {
+            lower.rt.require_cps(lower.mw);
+            let arg_bits = pack_val_to_i64(lower.catalog, lower.mw, lower.rt, &mut lower.fw, arg);
+            let next_res = lower.fw.fresh_reg("res.next");
+            lower.fw.emit_alloca(&next_res, "%flick_cps_res");
+            lower
+                .fw
+                .emit(&format!("store i1 true, ptr {}", handle.consumed_slot));
+            let tag = lower.fw.fresh_reg("res.tag");
+            lower.fw.emit(&format!(
+                "{tag} = call i32 @flick_cps_frame_drive(ptr {frame_repr}, i64 {arg_bits}, ptr {next_res})"
+            ));
+            let is_err = lower.fw.fresh_reg("res.iserr");
+            let lbl_err = lower.fw.fresh_label("res.err");
+            let lbl_ok = lower.fw.fresh_label("res.ok");
+            lower.fw.emit(&format!("{is_err} = icmp eq i32 {tag}, 2"));
+            lower.fw.emit_term(&format!(
+                "br i1 {is_err}, label %{lbl_err}, label %{lbl_ok}"
+            ));
+            lower.fw.start_block(&lbl_err);
+            lower.fw.emit("call void @llvm.trap()");
+            lower.fw.emit_term("unreachable");
 
-    let mut hdr = format_cap_params(body_caps, "bc");
-    hdr.push_str("ptr %cps.out");
-    sub.mw.push_function(&format!(
-        "define internal i32 @{body_fn}({hdr}) {{\n{}}}",
-        sub.fw.buf
-    ));
-    Ok(())
+            lower.fw.start_block(&lbl_ok);
+            let mut call_args = String::new();
+            for (idx, (_, ty, is_var)) in dispatch_caps.iter().enumerate() {
+                let pty = if *is_var { "ptr".into() } else { ty.ir_name() };
+                let _ = write!(call_args, "{pty} %hcap.{idx}, ");
+            }
+            let _ = write!(call_args, "ptr {next_res}");
+            let out = lower.fw.fresh_reg("res.val");
+            lower.fw.emit(&format!(
+                "{out} = call {} @{dispatch_fn}({call_args})",
+                handle.ret_ty.ir_name(),
+            ));
+            Ok(LlvmVal::new(handle.ret_ty, out))
+        }
+    }
 }
 
 #[expect(
@@ -302,7 +296,14 @@ fn emit_handler_dispatch_fn(
     sub.fw.emit(&format!("{vbits} = load i64, ptr {vp}"));
     let body_val = unpack_i64_to_val(sub.catalog, sub.mw, sub.rt, &mut sub.fw, &vbits, body_ty);
     let final_val = if let Some(ret_clause) = &handler.ret {
-        apply_return_clause(&mut sub, ret_clause, body_val, ret_ty, span)?
+        apply_return_clause(
+            &mut sub,
+            ret_clause,
+            body_val,
+            handler.body.ty.as_ref(),
+            ret_ty,
+            span,
+        )?
     } else {
         sub.coerce(body_val, ret_ty)
     };
@@ -327,18 +328,24 @@ fn emit_handler_dispatch_fn(
         "{frp} = getelementptr inbounds %flick_cps_res, ptr {cur_slot}, i32 0, i32 3"
     ));
     sub.fw.emit(&format!("{frame} = load ptr, ptr {frp}"));
+    let eff_p = sub.fw.fresh_reg("effp");
     let eff_id = sub.fw.fresh_reg("effid");
+    let op_p = sub.fw.fresh_reg("opp");
     let op_id = sub.fw.fresh_reg("opid");
+    let arg_p = sub.fw.fresh_reg("argp");
     let arg_bits = sub.fw.fresh_reg("argbits");
     sub.fw.emit(&format!(
-        "{eff_id} = call i64 @flick_cps_frame_effect_id(ptr {frame})"
+        "{eff_p} = getelementptr inbounds %flick_cps_frame, ptr {frame}, i32 0, i32 6"
     ));
+    sub.fw.emit(&format!("{eff_id} = load i64, ptr {eff_p}"));
     sub.fw.emit(&format!(
-        "{op_id} = call i32 @flick_cps_frame_op_id(ptr {frame})"
+        "{op_p} = getelementptr inbounds %flick_cps_frame, ptr {frame}, i32 0, i32 8"
     ));
+    sub.fw.emit(&format!("{op_id} = load i32, ptr {op_p}"));
     sub.fw.emit(&format!(
-        "{arg_bits} = call i64 @flick_cps_frame_arg_bits(ptr {frame})"
+        "{arg_p} = getelementptr inbounds %flick_cps_frame, ptr {frame}, i32 0, i32 7"
     ));
+    sub.fw.emit(&format!("{arg_bits} = load i64, ptr {arg_p}"));
 
     let mut arm_idx = 0usize;
     for handled in &handler.effects {
@@ -464,17 +471,34 @@ fn emit_handler_arm(
             let resume_name = params
                 .get(1)
                 .map_or_else(|| "resume".into(), |p| simple_param_name(&p.pat, 1));
+            // Tail-resumptive `Control` arm: loop directly on `disp.loop` in O(1) stack!
+            if let Some(tail_arg) = unwrap_tail_resume_any(arm_body, &resume_name) {
+                let val = sub.lower_expr_live(&tail_arg, &BTreeSet::new())?;
+                let rbits = pack_val_to_i64(sub.catalog, sub.mw, sub.rt, &mut sub.fw, &val);
+                let drv_tag = sub.fw.fresh_reg("ctail.drv");
+                sub.fw.emit(&format!(
+                    "{drv_tag} = call i32 @flick_cps_frame_drive(ptr {frame}, i64 {rbits}, ptr {cur_slot})"
+                ));
+                let is_err = sub.fw.fresh_reg("ctail.err");
+                sub.fw.emit(&format!("{is_err} = icmp eq i32 {drv_tag}, 2"));
+                sub.fw.emit_term(&format!(
+                    "br i1 {is_err}, label %disp.trap, label %disp.loop"
+                ));
+                return Ok(());
+            }
             let consumed_slot = sub.fw.fresh_reg("res.used");
             sub.fw.emit_alloca(&consumed_slot, "i1");
             sub.fw.emit(&format!("store i1 false, ptr {consumed_slot}"));
             sub.resume_handles.insert(
                 resume_name.clone(),
                 ResumeHandle {
-                    frame_repr: frame.to_owned(),
                     consumed_slot: consumed_slot.clone(),
-                    dispatch_fn: dispatch_fn.to_owned(),
-                    dispatch_caps: disp_caps.to_vec(),
                     ret_ty,
+                    kind: ResumeKind::CpsFrame {
+                        frame_repr: frame.to_owned(),
+                        dispatch_fn: dispatch_fn.to_owned(),
+                        dispatch_caps: disp_caps.to_vec(),
+                    },
                 },
             );
             let val = sub.lower_expr_live(arm_body, &BTreeSet::new())?;

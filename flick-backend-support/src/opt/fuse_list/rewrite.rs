@@ -9,8 +9,8 @@ use super::producers::wrap_ext_step_expr;
 use super::recognize::{is_named_lang, option_inner_ty, some_ctor};
 pub(super) use super::rewrite_driver::{ChainTypes, hoist_non_atom};
 use super::rewrite_driver::{
-    DriverCtx, emit_gen_driver, emit_other_driver, emit_range_driver, init_done_var,
-    wrap_generate_or_scalar,
+    DriverCtx, emit_gen_driver, emit_list_init_driver, emit_other_driver, emit_range_driver,
+    init_done_var, wrap_generate_or_scalar,
 };
 use super::zip::{StepFn1, StepFn2, has_pair_lambda1, rewrap_zip, rewrap_zip_with};
 use super::zip_emit::{emit_zip_driver, emit_zip_with_driver};
@@ -116,6 +116,7 @@ pub(super) fn wrap_unfused_step(prod: Producer, step: &Step, lang: &Known<'_>) -
                 step.span,
             )
         }
+        Producer::ListInit(im) => im.orig,
         Producer::Zip(z) => rewrap_zip(*z, lang),
         Producer::ZipWith(zw) => rewrap_zip_with(*zw, lang),
         Producer::Bytes(bm) => bm.orig,
@@ -528,6 +529,7 @@ fn emit_segment(
         Producer::Range { start, until } => {
             emit_range_driver(*start, *until, &ctx, fresh, &mut st.pre_stmts)
         }
+        Producer::ListInit(im) => emit_list_init_driver(*im, &ctx, fresh, &mut st.pre_stmts),
         Producer::Zip(z) => emit_zip_driver(*z, &ctx, fresh, &mut st.pre_stmts),
         Producer::ZipWith(zw) => emit_zip_with_driver(*zw, &ctx, fresh, &mut st.pre_stmts),
         Producer::Bytes(bm) => emit_bytes_driver(*bm, &ctx, fresh, &mut st.pre_stmts),

@@ -2,7 +2,6 @@
 //! and aggregate (`Tuple`, `Record`, nullary `Construct`) lowering with Perceus ownership.
 
 use std::collections::BTreeSet;
-use std::rc::Rc;
 
 use flick_backend_support::specialize::{SpecExpr, SpecHandler};
 use flick_ir::{Constructor, Span, TypeRef, cmp_utf16};
@@ -11,7 +10,6 @@ use super::CodegenError;
 use super::expr::{FnLower, LoopTarget, expand_direct_closure_captures};
 use super::numeric::LlvmVal;
 use super::ownership::{collect_used_locals, emit_release_val};
-use super::pattern::collect_inline_handlers;
 use super::runtime_calls::TAG_ADT;
 use super::types::{LlvmType, llvm_type_of_rep_unboxed};
 use super::unboxed::emit_construct_unboxed;
@@ -467,20 +465,17 @@ impl FnLower<'_> {
     pub(super) fn lower_handle(
         &mut self,
         handler: &SpecHandler,
-        span: Span,
+        whole: &SpecExpr,
         live_after: &BTreeSet<String>,
     ) -> Result<LlvmVal, CodegenError> {
-        if handler.ret.is_none()
-            && handler.errors.is_empty()
-            && let Ok(added) = collect_inline_handlers(&handler.effects, span)
-        {
-            let saved = self.inline_handlers.clone();
-            self.inline_handlers
-                .extend(added.into_iter().map(|(k, arm)| (k, Rc::new(arm))));
-            let out = self.lower_expr_live(&handler.body, live_after)?;
-            self.inline_handlers = saved;
-            return Ok(out);
+        if !handler.errors.is_empty() && handler.effects.is_empty() {
+            return self.lower_error_handle(handler, whole, live_after);
         }
-        super::cps_handle::lower_cps_handle(self, handler, span, live_after)
+        if let Some(fast) =
+            super::handle_fast::try_lower_fast_handle(self, handler, whole, live_after)?
+        {
+            return Ok(fast);
+        }
+        super::cps_handle::lower_cps_handle(self, handler, whole, live_after)
     }
 }

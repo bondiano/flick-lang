@@ -139,21 +139,26 @@ fn expr_escapes(expr: &SpecExpr, name: &str, arity: usize) -> bool {
             }
             false
         }
-        SpecExprKind::Binary(_, l, r) | SpecExprKind::RecordOverlay(l, r) => {
+        SpecExprKind::Binary(_, l, r)
+        | SpecExprKind::RecordOverlay(l, r)
+        | SpecExprKind::WithOwnerEvidence(l, r) => {
             expr_escapes(l, name, arity) || expr_escapes(r, name, arity)
         }
+        SpecExprKind::Within(owner, e) => owner == name || expr_escapes(e, name, arity),
+        SpecExprKind::Task(e) => expr_mentions_any(e, name),
         SpecExprKind::Not(e)
         | SpecExprKind::Neg(_, e)
         | SpecExprKind::Ignore(e)
         | SpecExprKind::Unwrap(e)
         | SpecExprKind::Await(e)
-        | SpecExprKind::Task(e)
         | SpecExprKind::Yield(e)
         | SpecExprKind::Lift(e, _)
+        | SpecExprKind::Dicts(e, _)
         | SpecExprKind::Box { expr: e, .. }
         | SpecExprKind::Unbox { expr: e, .. }
         | SpecExprKind::FieldOffset { record: e, .. }
-        | SpecExprKind::FieldByLabel { record: e, .. } => expr_escapes(e, name, arity),
+        | SpecExprKind::FieldByLabel { record: e, .. }
+        | SpecExprKind::Generate { body: e, .. } => expr_escapes(e, name, arity),
         SpecExprKind::Loop { condition, body } => {
             expr_escapes(condition, name, arity) || expr_escapes(body, name, arity)
         }
@@ -220,9 +225,11 @@ fn expr_mentions_any(expr: &SpecExpr, name: &str) -> bool {
         SpecExprKind::Local(n) | SpecExprKind::Var(n) => n == name,
         SpecExprKind::App { func, arg, .. }
         | SpecExprKind::Binary(_, func, arg)
-        | SpecExprKind::RecordOverlay(func, arg) => {
+        | SpecExprKind::RecordOverlay(func, arg)
+        | SpecExprKind::WithOwnerEvidence(func, arg) => {
             expr_mentions_any(func, name) || expr_mentions_any(arg, name)
         }
+        SpecExprKind::Within(owner, e) => owner == name || expr_mentions_any(e, name),
         SpecExprKind::Not(e)
         | SpecExprKind::Neg(_, e)
         | SpecExprKind::Ignore(e)
@@ -231,10 +238,12 @@ fn expr_mentions_any(expr: &SpecExpr, name: &str) -> bool {
         | SpecExprKind::Task(e)
         | SpecExprKind::Yield(e)
         | SpecExprKind::Lift(e, _)
+        | SpecExprKind::Dicts(e, _)
         | SpecExprKind::Box { expr: e, .. }
         | SpecExprKind::Unbox { expr: e, .. }
         | SpecExprKind::FieldOffset { record: e, .. }
-        | SpecExprKind::FieldByLabel { record: e, .. } => expr_mentions_any(e, name),
+        | SpecExprKind::FieldByLabel { record: e, .. }
+        | SpecExprKind::Generate { body: e, .. } => expr_mentions_any(e, name),
         SpecExprKind::If(c, t, e) => {
             expr_mentions_any(c, name) || expr_mentions_any(t, name) || expr_mentions_any(e, name)
         }
@@ -330,6 +339,17 @@ fn expr_mentions_any(expr: &SpecExpr, name: &str) -> bool {
         }
         SpecExprKind::LoopExit { value, .. } => {
             value.as_ref().is_some_and(|v| expr_mentions_any(v, name))
+        }
+        SpecExprKind::Storage(_, args, _) => args.iter().any(|a| expr_mentions_any(a, name)),
+        SpecExprKind::Handle(h) => {
+            expr_mentions_any(&h.body, name)
+                || h.ret.as_ref().is_some_and(|r| expr_mentions_any(r, name))
+                || h.effects.iter().any(|ef| {
+                    ef.operations
+                        .iter()
+                        .any(|op| expr_mentions_any(&op.function, name))
+                })
+                || h.errors.iter().any(|a| expr_mentions_any(&a.body, name))
         }
         _ => false,
     }

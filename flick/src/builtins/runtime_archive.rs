@@ -56,8 +56,20 @@ const RUNTIME_HEADERS: &[(&str, &str)] = &[
         include_str!("../../../backends/native/runtime/include/flick_native_collections.h"),
     ),
     (
+        "runtime/include/collections_hamt_internal.h",
+        include_str!("../../../backends/native/runtime/include/collections_hamt_internal.h"),
+    ),
+    (
         "runtime/include/flick_native_arena.h",
         include_str!("../../../backends/native/runtime/include/flick_native_arena.h"),
+    ),
+    (
+        "runtime/include/flick_native_par.h",
+        include_str!("../../../backends/native/runtime/include/flick_native_par.h"),
+    ),
+    (
+        "runtime/include/flick_par_internal.h",
+        include_str!("../../../backends/native/runtime/include/flick_par_internal.h"),
     ),
 ];
 
@@ -113,6 +125,10 @@ const NATIVE_RUNTIME_UNITS: &[(&str, &str)] = &[
         include_str!("../../../backends/native/runtime/src/collections.c"),
     ),
     (
+        "runtime/src/collections_hamt_remove.c",
+        include_str!("../../../backends/native/runtime/src/collections_hamt_remove.c"),
+    ),
+    (
         "runtime/src/collections_trie.c",
         include_str!("../../../backends/native/runtime/src/collections_trie.c"),
     ),
@@ -123,6 +139,14 @@ const NATIVE_RUNTIME_UNITS: &[(&str, &str)] = &[
     (
         "runtime/src/bump_arena.c",
         include_str!("../../../backends/native/runtime/src/bump_arena.c"),
+    ),
+    (
+        "runtime/src/par_scope.c",
+        include_str!("../../../backends/native/runtime/src/par_scope.c"),
+    ),
+    (
+        "runtime/src/par_stream.c",
+        include_str!("../../../backends/native/runtime/src/par_stream.c"),
     ),
 ];
 
@@ -167,6 +191,10 @@ const WASM32_RUNTIME_UNITS: &[(&str, &str)] = &[
     (
         "runtime/src/collections.c",
         include_str!("../../../backends/native/runtime/src/collections.c"),
+    ),
+    (
+        "runtime/src/collections_hamt_remove.c",
+        include_str!("../../../backends/native/runtime/src/collections_hamt_remove.c"),
     ),
     (
         "runtime/src/collections_trie.c",
@@ -342,6 +370,7 @@ fn build_archive_in(
                 spec.clang_opt.as_str(),
                 "-std=c99",
                 "-fPIC",
+                "-pthread",
                 "-Wno-unused-command-line-argument",
             ]);
             match spec.debug_info.as_str() {
