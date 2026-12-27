@@ -440,6 +440,19 @@ impl Machine<'_, '_> {
         Ok(found.map_or(KPerformLookup::None, KPerformLookup::Handler))
     }
 
+    /// The arm an operation reaches, unless a service answers it or nothing
+    /// does: [`Self::exec_perform`] then looks again.
+    pub(super) fn lookup_arm(&mut self, op_id: usize) -> Result<Option<CachedHandlerHit>, Error> {
+        match self.lookup_perform(op_id)? {
+            KPerformLookup::Handler(hit) => Ok(Some(hit)),
+            KPerformLookup::Service(found) => {
+                self.heap.drop_val(found)?;
+                Ok(None)
+            }
+            KPerformLookup::None => Ok(None),
+        }
+    }
+
     pub(super) fn exec_perform(
         &mut self,
         dst: usize,

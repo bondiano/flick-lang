@@ -25,7 +25,6 @@ use super::machine::{ColdEnd, End, GlobalState, GuardMode, Machine};
 use super::machine_scalar_handlers::{
     FoldedScalarOp, MAX_SCALAR_SLOTS, UnfoldedScalarOp, eval_folded_ops,
 };
-use super::machine_state::PerformLookup;
 
 /// Speculative side-effect-free stack-register template for integer callees
 /// fused under `try`. Returns `Some((int_result, steps))` on pure integer `Ok`
@@ -297,7 +296,7 @@ impl Machine<'_, '_> {
             self.record_guard_fallback();
             return self.exec_perform(dst, op_id, &[], &[unit_slot], perform_span);
         }
-        let PerformLookup::Handler(hit) = self.lookup_perform(op_id)? else {
+        let Some(hit) = self.lookup_arm(op_id)? else {
             self.record_guard_fallback();
             return self.exec_perform(dst, op_id, &[], &[unit_slot], perform_span);
         };
