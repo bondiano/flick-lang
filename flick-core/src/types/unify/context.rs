@@ -6,6 +6,7 @@ use super::ty::Scope;
 use super::ty::{MetaOccurrence, ScopeId};
 #[cfg(test)]
 use crate::iface::Interface;
+use crate::sort::filled;
 
 #[derive(Debug, Clone, Default)]
 struct MetaContext {
@@ -91,7 +92,7 @@ impl Store {
             || !self.scopes.valid_context(occurrence.renaming().target())
             || !self.scopes.valid_context(source)
             || !self.scopes.valid_context(&context.canonical)
-            || context.canonical.restrict(&source.ids().collect()) != *source
+            || context.canonical.restrict(&filled(source.ids())) != *source
             || context.permitted.ids().any(|scope| !source.contains(scope))
         {
             return Err(());
@@ -100,7 +101,7 @@ impl Store {
             root,
             occurrence
                 .renaming()
-                .restrict(&context.permitted.ids().collect()),
+                .restrict(&filled(context.permitted.ids())),
         ))
     }
 

@@ -11,6 +11,7 @@ use super::complete::{Completion, CompletionKind, item};
 use super::hints::strip;
 use super::paths::option_item;
 use super::tree;
+use crate::sort::filled;
 use crate::source::FileId;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::lexer::{self, placeholder_index};
@@ -158,18 +159,7 @@ impl Ide<'_> {
                 .cloned()
             }
         }?;
-        let written: BTreeSet<&str> = (spread[root_len..].split(';'))
-            .filter_map(|field| {
-                if let Some((label, _)) = field.split_once('=') {
-                    Some(label.trim())
-                } else {
-                    let trimmed = field.trim();
-                    (!trimmed.is_empty()
-                        && trimmed.chars().all(|c| c.is_alphanumeric() || c == '_'))
-                    .then_some(trimmed)
-                }
-            })
-            .collect();
+        let written = written_labels(&spread[root_len..], &[';']);
         let mut fields = Vec::new();
         self.record_fields_info(file, &record, &mut fields, 0);
         Some(record_field_completions(fields, &written))
@@ -240,19 +230,7 @@ impl Ide<'_> {
         if fields.is_empty() {
             return None;
         }
-        let written: BTreeSet<&str> = inside
-            .split([';', '\n'])
-            .filter_map(|entry| {
-                if let Some((label, _)) = entry.split_once('=') {
-                    Some(label.trim())
-                } else {
-                    let trimmed = entry.trim();
-                    (!trimmed.is_empty()
-                        && trimmed.chars().all(|c| c.is_alphanumeric() || c == '_'))
-                    .then_some(trimmed)
-                }
-            })
-            .collect();
+        let written = written_labels(inside, &[';', '\n']);
         Some(record_field_completions(fields, &written))
     }
 
@@ -277,9 +255,10 @@ impl Ide<'_> {
         let open = opening(section, '(')? as usize;
         let inner = &section[open..];
         let (tokens, _) = lexer::lex(inner, FileId::default());
-        let used: BTreeSet<u32> = (tokens.iter())
-            .filter_map(|t| placeholder_index(&inner[t.start as usize..t.end as usize]))
-            .collect();
+        let used: BTreeSet<u32> = filled(
+            (tokens.iter())
+                .filter_map(|t| placeholder_index(&inner[t.start as usize..t.end as usize])),
+        );
         let next = used.last().map_or(1, |last| last + 1);
         let typed = |index| {
             let ty = self.placeholder_type(file, section, index);
@@ -297,6 +276,19 @@ impl Ide<'_> {
                 .collect(),
         )
     }
+}
+
+/// The labels the entries of a record literal set: `a = 1`, or `a` alone.
+fn written_labels<'a>(entries: &'a str, separators: &[char]) -> BTreeSet<&'a str> {
+    filled(entries.split(separators).filter_map(|entry| {
+        if let Some((label, _)) = entry.split_once('=') {
+            Some(label.trim())
+        } else {
+            let trimmed = entry.trim();
+            (!trimmed.is_empty() && trimmed.chars().all(|c| c.is_alphanumeric() || c == '_'))
+                .then_some(trimmed)
+        }
+    }))
 }
 
 /// Formats record field completions with required fields ordered ahead of
