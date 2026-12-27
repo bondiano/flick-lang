@@ -1,0 +1,9 @@
+module App.Returns exposing (refund)
+
+refund : Int -> Int
+let refund paid
+where
+  require (0 <= paid)
+  ensure (fun back -> back == paid)
+=
+  paid

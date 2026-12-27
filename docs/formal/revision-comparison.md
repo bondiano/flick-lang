@@ -1,0 +1,248 @@
+# Comparing two revisions: `flick prove --against`
+
+Status: **specification** (epic #2220, #2221). The command does not exist yet: #2223–#2231 implement it. The proof engine it uses does (`PureTotalV2`, `flick-core/src/logic/contract/`). This page fixes what a reader may conclude from a comparison, and what the command must refuse to claim. The cases of §6 and their expected results are in `tests/revisions/`, and `flick/tests/cli/prove_revisions.rs` checks them with the present engine.
+
+References as in [`core.md`](core.md). Paths are relative to `flick-core/src/`.
+
+## 0. Scope
+
+`flick prove --against <rev> [paths...]` compares the functions of one pinned Git commit, the **baseline**, with those of the working tree, the **candidate**.
+
+| It says | It does not say |
+| - | - |
+| on every input the baseline allowed, the two checked bodies give the same value | that JS, Go, Wasm or VM code of either revision computes that value |
+| every input the baseline allowed is still allowed | anything about inputs the baseline did not allow |
+| what the baseline promised of a result still follows from what the candidate promises | that either contract says what its author meant |
+| which selected functions it could not compare, and why | that a function it could not compare changed, or did not |
+
+`flick prove` without `--against`, `check`, `build` and `test` keep their behavior.
+
+## 1. The two revisions
+
+- **The baseline is one commit.** `<rev>` is resolved to a commit once, when the command starts. The report names the full hash. With `--watch` a save checks the candidate again; the baseline stays, also when the branch or tag `<rev>` named moves.
+- **The candidate is the working tree**, with uncommitted and untracked files, as `flick prove` reads it. The report says whether it differs from its commit.
+- **Each is a whole project of its own.** The project is the one `--project` or the current directory selects; the baseline's is at the same path from the repository's root. Each is loaded, resolved and checked with its own `flick.toml`, lock file and Flick dependencies. No type, contract, proof or certificate of one is an assumption of the other.
+- **One exception, which the report names.** The packages of the target's package manager are those installed in the working tree, as for `flick diff`. If its manifest or lock file differs between the revisions, a function that reaches Flick code of such a package is `incomplete` with the reason `dependency-not-isolated`.
+- **A broken revision gives nothing.** If the baseline has no project at the path, or either revision has an error, its diagnostics are reported and every selected function is `incomplete` with `baseline-broken` or `candidate-broken`.
+
+## 2. Which functions are compared
+
+**Selection.** A path selects the source modules at or under it in *either* revision, so the path of a deleted file is valid. Without paths, all source modules of both are selected; test and proof modules are not. In the selected modules these functions are selected, taken from the union of the two revisions:
+
+- those the module exposes, in either revision;
+- those with a contract, in either revision.
+
+Every other function is a helper. It has no line of its own: a comparison unfolds it, and a change to it affects what reaches it. A new internal helper therefore asks for nothing.
+
+**Matching.** Two functions are a pair when they have the same module and the same name. A rename is a removal and an addition; the command never guesses a pair. In a pair, arguments are matched by position, and their names do not matter. The number of arguments, their types, the result type and the effects of the arrows must be the same up to the names of type parameters: a function that starts to log can no longer be called where nothing may. A data type is the same when its module, name, parameters and constructors with their fields are.
+
+**Unchanged functions.** A pair is `unchanged` when its checked definition, its contract and everything they reach are identical. Equal definitions need no proof, so an unchanged function may be outside the fragment of §4. All other pairs are **affected**, also when only a helper in another module changed.
+
+**The denominator.** The report counts every selected function. A function that was deleted, made private or lost its contract is selected through the baseline, so its line cannot disappear.
+
+| Edit | Outcome (§5) |
+| - | - |
+| a function is added | `added`; its own contract is proved, nothing else is asked |
+| a function is removed, or its module is | `changed`, `removed` |
+| a function is renamed | the old name is `changed`, `removed`; the new one is `added` |
+| an exposed function becomes private | `changed`, `no-longer-exposed`; callers lost it even if its body is the same |
+| the type of an argument or of the result changes, or an effect is added or removed | `changed`, `signature` |
+| an internal helper is added, removed or renamed | no line; the functions that reach it are affected |
+| a clause is deleted | affected; an omitted clause is `true` (§3) |
+
+## 3. The four obligations
+
+For a pair let `P` be the conjunction of its `require` clauses, `Q` that of its `ensure` clauses, `x` the arguments and `r` any value of the result type. An omitted clause is `true`. Each obligation has its own evidence and its own line.
+
+| | Obligation | A failure means |
+| - | - | - |
+| **own** | each revision meets its own contract, and some `x` has `P_old(x)` | the pair has no meaning to compare |
+| **domain** | `P_old(x) → P_new(x)` | an input that was allowed is not any more |
+| **guarantee** | `P_old(x) ∧ Q_new(x, r) → Q_old(x, r)` | callers lost a promise |
+| **body** | `P_old(x) → old(x) = new(x)` | the function gives another result |
+
+- **The comparison domain is `P_old`.** The candidate may allow more. What it does there is not compared, and the report says so when `P_new` is wider.
+- **They are independent.** `body` is about the two definitions, never about their contracts: two functions that meet the same weak contract may differ. `guarantee` is about the two contracts, never about the bodies: a weaker promise is reported even when the bodies are equal. `domain` and `guarantee` read only the clauses, so they are checked even when a body is outside the fragment. A refuted `own` stops the other three: a contract that its own body breaks is no basis for them.
+- **Equality is of values.** `Bool` and `Int` are equal when they are the same; `Unit` always; tuples and data when they have the same constructor and equal fields; values of a type parameter when they are the same argument. No `Eq` instance is read.
+- **Ranges.** Every intermediate `Int` stays within `-2147483648..=2147483647`, or the value does not exist. An expression that leaves the range and comes back, as `n + 1 - 1`, fails `own`. The clauses themselves are such expressions: a clause that is assumed is assumed to have a value, and one that is to be shown must have one. In `guarantee`, `r` is any `Int`, so `r + used == available` can leave the range at an `r` that no body returns. There `Q_old` does not hold.
+- **No contract.** With no clause in either revision `domain` and `guarantee` hold with nothing to check. `body` is then about every value of the argument types, and `own` asks both bodies to stay in range on all of them. An unguarded `n + 1` fails `own`; the way on is a `require` in both revisions.
+- **An impossible domain.** If no `x` has `P_old(x)`, every implication holds and says nothing. `own` is `empty-domain`; the warning for it in one revision is `FLICK-T146`. When neither a witness nor a certificate is found, `own` is `unproved`.
+
+## 4. The fragment
+
+An affected function is compared when both definitions and everything they reach are in `PureTotalV2` as the engine admits it (`logic/contract/term/extract.rs`, `logic/contract/defs.rs`):
+
+- **types:** `Bool`, `Int`, `Unit`, tuples, data types without recursion, type parameters;
+- **expressions:** literals, `let` of a name, `if`, `match` without guards, `not`, `&&`, `||`, comparison and `+`, `-`, unary `-` of `Int`, `==` of `Bool` and of data types whose constructors have no fields, constructors, total calls of admitted functions;
+- **calls:** a function without a contract is unfolded. One with a contract is known by its contract in `own`, as in `flick prove`, and is unfolded in `body`: a summary does not say which value it returns.
+
+Anything else that an affected function reaches makes it `incomplete` with `outside-fragment`, the place and the engine's reason:
+
+| Refused | Example |
+| - | - |
+| recursion, direct or mutual | a loop over `List` |
+| effects, mutable variables | `->{Async}`, `let mut` |
+| `foreign` functions, and functions with `@native`, whatever their Flick body | `String.length`, `Int.max` where it has a clause |
+| other types | `Float`, `BigInt`, `String`, `List`, functions as arguments or results |
+| other operators | `*`, `/`, `%`, `++`, `==` on data with fields |
+| an operator or method whose instance is not known to be the built-in one | `Numeric` of a type parameter |
+| a guard, or a pattern in a `let` | `(n, _) if n > 0` |
+| code that exists for some targets only | a body under `when` |
+| arithmetic of a helper in a clause; in the clause itself it is allowed | `require (total a b <= 10)` where `total` adds |
+
+A function with `@native` is refused although its Flick body could be read: the host code is what runs, and the comparison would not be about it (#2237 compares the two).
+
+## 5. Outcomes
+
+**Of an obligation.**
+
+| Status | Meaning |
+| - | - |
+| `proved` | the independent checker accepted a certificate |
+| `refuted` | a concrete input shows the failure, and evaluating both revisions at it confirms it |
+| `unproved` | no certificate was found, and no input was confirmed. The statement may be true |
+| `refused` | outside the fragment (§4) |
+| `exhausted` | the budget of steps, depth, paths or arithmetic ran out. Nothing is proved |
+| `invalid` | a certificate was made and the checker rejected it. This is a fault of the tool, not of the code, and says nothing about the statement |
+| `empty-domain` | only of `own`: a certificate shows that no input meets `P_old` |
+| `not-checked` | `own` is `refuted` or `empty-domain`, so the statement has no meaning yet |
+
+`refuted` needs a replay. An assignment the solver suggests and the evaluation does not confirm is `unproved`. A counterexample to `guarantee` is a **contract witness**: its `r` is a value the new promise allows, not one a body returned. The report never calls it a behavior.
+
+**Of a function.**
+
+| Outcome | When |
+| - | - |
+| `unchanged` | the pair is identical with all it reaches (§2) |
+| `preserved` | all four obligations are `proved` |
+| `added` | only the candidate has it, and its own contract, if any, is proved |
+| `changed` | at least one obligation is `refuted` (`own`: see §6), or the function is `removed`, `no-longer-exposed` or has another `signature` |
+| `incomplete` | anything else |
+
+**Of the command.** `preserved` when every selected function is `unchanged`, `preserved` or `added`; `changed` when one is `changed`; else `incomplete`. If no function is selected in either revision the outcome is `incomplete` with `empty-selection`. That differs from a selection in which nothing is affected, which is `preserved` and says `0 affected`.
+
+**Exit codes**, as for the other commands:
+
+| Code | When |
+| - | - |
+| `0` | the outcome is `preserved` |
+| `1` | the outcome is `changed` or `incomplete`; the revision is unknown, Git is missing or the directory is in no repository (`FLICK-P025`); a path is in neither revision (`FLICK-P001`) |
+| `2` | the arguments or `flick.toml` of the working tree are wrong |
+| `3` | an internal error |
+
+`changed` and `incomplete` share a code and differ in the report's `outcome`. A CI job fails on both.
+
+## 6. Decision table
+
+`consume` requires `0 <= used && used <= available`, ensures `0 <= remaining && remaining + used == available`, and its baseline body is `if used == available then 0 else available - used`. A dash is an obligation that is proved.
+
+| Change | own | domain | guarantee | body | Outcome |
+| - | - | - | - | - | - |
+| the body is `available - used` | — | — | — | — | `preserved` |
+| the same body, and it ensures only `0 <= remaining` | — | — | `refuted` | — | `changed` |
+| both ensure only `0 <= remaining`, and the new body is `available` | — | — | — | `refuted` at `(1, 1)`: `0`, `1` | `changed` |
+| the boundary moves: `if available <= used then 1 else available - used`, both ensure `0 <= remaining` | — | — | — | `refuted` at `(0, 0)`: `0`, `1` | `changed` |
+| it requires only `0 <= used` | `refuted` at `(-2147483648, 1)`: the range, where the baseline allowed nothing | `not-checked` | `not-checked` | `not-checked` | `incomplete` |
+| it requires `0 <= used && 0 <= available`, ensures `remaining == (if available < used then 0 else available - used)`, and does so | — | — | — | — | `preserved`, and the wider domain is named |
+| it also requires `used == 0` | — | `refuted` at `(1, 1)` | — | — | `changed` |
+| `available - used + 1 - 1` | `refuted` at `(2147483647, 0)`: the range | `not-checked` | `not-checked` | `not-checked` | `changed` |
+| the last `ensure` is deleted | — | — | `refuted` | — | `changed` |
+| both require `used < 0 && 0 < used` | `empty-domain` | `not-checked` | `not-checked` | `not-checked` | `incomplete` |
+| the baseline does not meet its contract | `refuted` in the baseline | `not-checked` | `not-checked` | `not-checked` | `incomplete` |
+| both have the effect `Host.Console`, and the new body logs another text | `refused` | — | — | `refused` | `incomplete` |
+| the budget runs out in `body` | — | — | — | `exhausted` | `incomplete` |
+| the certificate of `body` is altered | — | — | — | `invalid` | `incomplete` |
+
+A refuted `own` is `changed` only when the candidate breaks what the baseline met, at a confirmed input the baseline allowed. When the baseline fails, or the candidate fails only at inputs the baseline did not allow, the outcome is `incomplete`: the first has nothing to preserve, the second is an error of the new contract.
+
+## 7. Reports
+
+Both reports come from one value, so they agree on the scope, the outcomes and the reasons. The example compares one module: `consume` lost its needless branch, the boundary of `reserve` moved, `label` now builds a `String`, `refund` is gone, `restock` is new and three functions did not change.
+
+The human report is on standard output, a line per function that is not `unchanged`:
+
+```text
+Comparing with 0ee625f798c19b1f82dc078fc5f278df90a5c0ad (v0.5.0), the working tree has local changes
+
+App.Inventory
+  preserved   consume
+  changed     reserve   body: at available = 0, used = 0 it gave 0 and gives 1
+  incomplete  label     body: outside the fragment: `++` on `String` is outside the domain
+                          src/App/Inventory.fl:31:3
+  changed     refund    removed
+  added       restock
+
+8 functions selected: 5 affected, 3 unchanged
+1 preserved, 2 changed, 1 incomplete, 1 added
+Changed: `reserve` gives another result, `refund` is gone. Not a full comparison: `label` was not compared.
+```
+
+With `--diagnostics json` the same is one event of the stream on standard error:
+
+```json
+{
+  "schema-version": 1,
+  "type": "comparison",
+  "domain": "PureTotalV2",
+  "baseline": { "revision": "v0.5.0", "commit": "0ee625f798c19b1f82dc078fc5f278df90a5c0ad" },
+  "candidate": { "dirty": true },
+  "outcome": "changed",
+  "selected": 8,
+  "counts": { "unchanged": 3, "preserved": 1, "changed": 2, "incomplete": 1, "added": 1 },
+  "functions": [
+    {
+      "module": "App.Inventory", "name": "consume", "outcome": "preserved",
+      "obligations": { "own": "proved", "domain": "proved", "guarantee": "proved", "body": "proved" }
+    },
+    {
+      "module": "App.Inventory", "name": "reserve", "outcome": "changed", "reason": "body",
+      "obligations": { "own": "proved", "domain": "proved", "guarantee": "proved", "body": "refuted" },
+      "counterexample": {
+        "kind": "behavior",
+        "arguments": { "available": "0", "used": "0" },
+        "baseline": "0", "candidate": "1"
+      }
+    },
+    {
+      "module": "App.Inventory", "name": "label", "outcome": "incomplete", "reason": "outside-fragment",
+      "obligations": { "own": "refused", "domain": "proved", "guarantee": "proved", "body": "refused" },
+      "detail": "`++` on `String` is outside the domain",
+      "at": { "revision": "candidate", "file": "src/App/Inventory.fl", "line": 31, "column": 3 }
+    },
+    { "module": "App.Inventory", "name": "refund", "outcome": "changed", "reason": "removed" },
+    { "module": "App.Inventory", "name": "restock", "outcome": "added" }
+  ]
+}
+```
+
+- `unchanged` functions are counted and not listed.
+- `reason` is one of `body`, `domain`, `guarantee`, `own`, `removed`, `no-longer-exposed`, `signature`, `outside-fragment`, `unproved`, `exhausted`, `invalid-certificate`, `empty-domain`, `baseline-broken`, `candidate-broken`, `dependency-not-isolated` and `empty-selection`. The last is a reason of the command, not of a function.
+- `counterexample.kind` is `behavior` for `body` and `own`, `input` for `domain` and `contract` for `guarantee` (§5).
+- `invalid-certificate` is never written as a refuted theorem: it has no counterexample, and the human report asks to report a fault of Flick.
+
+## 8. Trust boundary
+
+**Checked again.** Each `proved` has a certificate that `logic/contract/verify/` accepts without the search that found it. Each `refuted` has a replayed input.
+
+**Trusted:**
+- Git, for the files of the commit;
+- the parser, the checker and the lowering to IR, for both revisions, and the extraction of terms from the IR (`logic/contract/term/`);
+- the independent checker itself;
+- the identity of definitions that makes a function `unchanged`;
+- the matching of §2, which is by name and is no proof that an author meant the same function.
+
+**Outside the claim.** A result is about checked source definitions. The optimizer, the backends, the runtimes and the hosts run after them; `flick test` and the reference model examine those.
+
+**What needs a statement in the model before release (#2230):**
+1. If the four obligations hold of two definitions of λPT, then in every context that meets `P_old`, replacing the old definition with the new one keeps the value and every promise of `Q_old`.
+2. Range-checked `Int`: an assumed clause that has a value and a clause to be shown that may not have one (§3) are not interchangeable.
+3. Equality of values at a type parameter is identity of the argument.
+4. Unfolding a contracted callee in `body` and summarizing it in `own` are both sound for the same pair.
+
+The Lean development covers `PureTotalV1` ([`proofs.md` §11](proofs.md#11-trust-boundary)). Certificates of linear arithmetic are not covered by it yet (#773), so the second item starts there.
+
+## 9. Relation to other work
+
+- #650 and #773 own the meaning of `require` and `ensure`. This page adds no clause and changes no rule for one revision.
+- #1152 compares programs an optimizer finds. Here a person supplies both, and nothing is searched for.
+- `flick diff` compares interfaces. It reports a changed type or a removed name of the public API and says nothing of values; a comparison here never replaces it.
