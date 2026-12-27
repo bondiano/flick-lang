@@ -421,7 +421,7 @@ impl Machine<'_, '_> {
             } else {
                 let w0 = self.heap.word0(ptr);
                 if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0 {
-                    let Some(ColdObject::LargeTagged { fields, .. }) =
+                    let Some(ColdObject::LargeAggregate { fields, .. }) =
                         self.heap.cold_get(word1_aux_id(self.heap.word1(ptr)))
                     else {
                         unreachable!("validated tuple");

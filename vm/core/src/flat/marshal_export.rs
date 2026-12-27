@@ -312,14 +312,6 @@ pub(crate) fn export_cold(
                 fields: out,
             }
         }
-        ColdObject::LargeTagged {
-            tag,
-            ordinary_fields,
-            fields,
-        } => {
-            let out = export_val_slice(flat, cold, fields, state)?;
-            alloc_cold_tagged(cold, tag.as_str(), *ordinary_fields, out)
-        }
         ColdObject::CStruct(data) => {
             let fields = data.fields().ok_or(Error::ExpectedObject)?;
             let out = export_val_slice(flat, cold, &fields, state)?;

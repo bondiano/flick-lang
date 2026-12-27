@@ -2,7 +2,9 @@
 
 use std::iter;
 
-use super::super::layout::{OBJ_FLAG_ORDINARY_TAG, OBJ_TAGGED, pack_word0, word0_refcount};
+use super::super::layout::{
+    OBJ_FLAG_ORDINARY_TAG, OBJ_TAGGED, block_size, pack_word0, word0_refcount, word1_cap_words,
+};
 use super::super::{TAG_OK, TAG_SOME};
 use super::*;
 
@@ -14,7 +16,7 @@ const CAP: usize = 3;
 fn make(heap: &mut FlatHeap, child: Option<FlatVal>) -> FlatVal {
     let at = heap.native.state;
     let log = heap.words[at + state::LOG_NEXT];
-    let first = at + state::HEAP_FREE + list_of(CAP);
+    let first = at + state::HEAP_FREE + block_class(CAP);
     heap.words[at + state::LEFT] -= address(CAP);
     let free = heap.words[first] as usize;
     let ptr = if free != 0 && log < heap.words[at + state::LOG_END] {
@@ -62,16 +64,14 @@ fn free_blocks(heap: &FlatHeap) -> Vec<u32> {
 }
 
 #[test]
-fn each_size_of_blocks_has_a_list() {
-    let sizes: Vec<_> = (2..=LISTED_WORDS.1 + 1)
-        .map(|words| usize::from(FlatHeap::rounded_words(words)))
-        .filter(|&words| words <= LISTED_WORDS.1)
-        .collect();
-    let mut lists: Vec<_> = sizes.iter().map(|&words| list_of(words)).collect();
-    lists.dedup();
-    assert!(lists.is_sorted_by(|one, next| one < next));
-    assert!(lists.iter().all(|&list| list < LISTS));
-    assert_eq!(lists, LIST_OF_CLASS);
+fn a_header_tells_every_size_of_blocks() {
+    let mut words = 2;
+    for class in 0..FREE_CLASSES {
+        assert_eq!(block_class(words), class);
+        assert_eq!(block_size(words), words);
+        assert_eq!(word1_cap_words(pack_word1(7, words, 9)), words);
+        words = block_size(words + 1);
+    }
 }
 
 #[test]

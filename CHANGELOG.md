@@ -37,6 +37,9 @@ break programs.
   perform effects, when the turns of a loop perform none. The
   [handbook](docs/src/content/docs/handbook/vm-tiers.md) lists what stays
   interpreted.
+- The VM keeps a list of any length in one block of its heap, so native code
+  works on long lists too. It left those of more than 65,533 items to the
+  interpreter.
 - [`Stream.Keyed`](docs/src/content/docs/reference/ui.md) keeps the rows a
   query selects, their count and their totals up to date from changes of
   single rows, without reading the others again. `Atom.keyed` shows such a

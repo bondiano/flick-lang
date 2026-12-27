@@ -171,7 +171,7 @@ impl FlatHeap {
         while ptr < self.words.len() {
             let w0 = self.words[ptr];
             let w1 = self.words[ptr + 1];
-            let cap = (Self::block_cap_words(w0, w1) as usize).max(HEADER_WORDS);
+            let cap = Self::block_cap_words(w0, w1).max(HEADER_WORDS);
             if word0_refcount(w0) > 0 && word0_kind(w0) == OBJ_CLOSURE {
                 let code = if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0 {
                     match self.cold_get(word1_aux_id(w1)) {
@@ -258,7 +258,7 @@ impl FlatHeap {
             let old_sc = word0_slot_count(w0) as usize;
             let base = ptr as usize + HEADER_WORDS;
             old_caps.extend((0..old_sc).map(|i| FlatVal::from_raw(self.words[base + i])));
-            let max_inline = (cap_words as usize).saturating_sub(HEADER_WORDS);
+            let max_inline = cap_words.saturating_sub(HEADER_WORDS);
             if new_caps.len() <= max_inline
                 && let Ok(sc) = u16::try_from(new_caps.len())
                 && let Ok(exec16) = u16::try_from(execution)

@@ -3,8 +3,8 @@
 
 use flick_core::ir::memory::{Intrinsic, ListIntrinsic};
 use flick_vm_core::flat::{
-    FieldId, FlatVal, OBJ_AGGREGATE, OBJ_CLOSURE, OBJ_FLAG_COLD_PAYLOAD, OBJ_LIST_SLICE,
-    OBJ_RECORD, OBJ_STRING, OBJ_TAGGED, OBJ_UTF16, TAG_LIST, TAG_TUPLE, TagId,
+    FieldId, FlatVal, OBJ_AGGREGATE, OBJ_CLOSURE, OBJ_FLAG_COLD_PAYLOAD, OBJ_LIST, OBJ_LIST_SLICE,
+    OBJ_RECORD, OBJ_STRING, OBJ_TAGGED, OBJ_UTF16, TAG_TUPLE,
 };
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
@@ -93,9 +93,7 @@ pub(in super::super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr:
             args,
         } => {
             let kept = keep_value(em, args[0]);
-            em.f.instruction(&I::LocalGet(kept));
-            // a tuple has a length too
-            emit_view(em, &[TAG_LIST, TAG_TUPLE]);
+            emit_length(em, kept);
             em.f.instruction(&I::LocalGet(em.s_i32_3));
             emit_box_i32(em);
             set_slot(em, *dst);
@@ -268,7 +266,17 @@ fn emit_project(em: &mut FnEmitter<'_, '_>, dst: usize, object: usize, field: us
     let object = em.slot(object);
     em.f.instruction(&I::LocalGet(object));
     emit_object_kind(em);
-    push_ops(em, &[I::I32Const(i32::from(OBJ_LIST_SLICE)), I::I32Eq]);
+    push_ops(
+        em,
+        &[
+            I::I32Const(i32::from(OBJ_LIST_SLICE)),
+            I::I32Eq,
+            I::LocalGet(em.s_i32_2),
+            I::I32Const(i32::from(OBJ_LIST)),
+            I::I32Eq,
+            I::I32Or,
+        ],
+    );
     em.push_if(BlockType::Result(ValType::I64));
     em.f.instruction(&I::LocalGet(object));
     emit_view_of(em);
@@ -443,11 +451,6 @@ pub(in super::super) fn emit_tag(em: &mut FnEmitter<'_, '_>, object: u32) {
 /// whose address is `s_i32_1`, `s_i32_2` is the index of the first of them and
 /// `s_i32_3` their count.
 pub(super) fn emit_view_of(em: &mut FnEmitter<'_, '_>) {
-    emit_view(em, &[TAG_LIST]);
-}
-
-/// Like [`emit_view_of`] for constructors with one of `tags`.
-fn emit_view(em: &mut FnEmitter<'_, '_>, tags: &[TagId]) {
     emit_object_kind(em);
     push_ops(em, &[I::I32Const(i32::from(OBJ_LIST_SLICE)), I::I32Eq]);
     em.push_if(BlockType::Empty);
@@ -464,42 +467,60 @@ fn emit_view(em: &mut FnEmitter<'_, '_>, tags: &[TagId]) {
             I::I64Load(mem0(FIRST_SLOT, 3)),
         ],
     );
-    emit_expect_items(em, tags);
+    emit_expect_object(em, OBJ_LIST);
     em.f.instruction(&I::LocalSet(em.s_i32_2));
     em.push_else();
-    em.f.instruction(&I::LocalGet(em.s_i64_2));
-    emit_expect_items(em, tags);
+    push_ops(
+        em,
+        &[
+            I::LocalGet(em.s_i32_2),
+            I::I32Const(i32::from(OBJ_LIST)),
+            I::I32Ne,
+        ],
+    );
+    bail_if(em);
     push_ops(
         em,
         &[
             I::I32Const(0),
             I::LocalSet(em.s_i32_2),
             I::LocalGet(em.s_i32_1),
-            I::I32Load16U(mem0(SLOTS, 1)),
+            I::I32Load(mem0(AUX, 2)),
             I::LocalSet(em.s_i32_3),
         ],
     );
     em.pop_end();
 }
 
-/// Bails out unless the value on the stack is a constructor with one of `tags`,
-/// whose address goes to `s_i32_1`.
-fn emit_expect_items(em: &mut FnEmitter<'_, '_>, tags: &[TagId]) {
-    emit_expect_object(em, OBJ_TAGGED);
-    em.f.instruction(&I::I32Const(1));
-    for tag in tags {
-        push_ops(
-            em,
-            &[
-                I::LocalGet(em.s_i32_1),
-                I::I32Load(mem0(AUX, 2)),
-                I::I32Const(tag.raw().cast_signed()),
-                I::I32Ne,
-                I::I32And,
-            ],
-        );
-    }
+/// Puts the length of the list in the local `list` into `s_i32_3`. A tuple has
+/// a length too.
+fn emit_length(em: &mut FnEmitter<'_, '_>, list: u32) {
+    em.f.instruction(&I::LocalGet(list));
+    emit_object_kind(em);
+    push_ops(em, &[I::I32Const(i32::from(OBJ_TAGGED)), I::I32Eq]);
+    em.push_if(BlockType::Empty);
+    push_ops(
+        em,
+        &[
+            I::LocalGet(em.s_i32_1),
+            I::I32Load(mem0(AUX, 2)),
+            I::I32Const(TAG_TUPLE.raw().cast_signed()),
+            I::I32Ne,
+        ],
+    );
     bail_if(em);
+    push_ops(
+        em,
+        &[
+            I::LocalGet(em.s_i32_1),
+            I::I32Load16U(mem0(SLOTS, 1)),
+            I::LocalSet(em.s_i32_3),
+        ],
+    );
+    em.push_else();
+    em.f.instruction(&I::LocalGet(list));
+    emit_view_of(em);
+    em.pop_end();
 }
 
 /// Leaves the place of the closure `function` in the table, which is its code.

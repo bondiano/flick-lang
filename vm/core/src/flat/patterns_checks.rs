@@ -9,17 +9,17 @@ use super::cold::ColdObject;
 use super::heap::FlatHeap;
 use super::interners::{FieldId, ShapeId, TAG_LIST, TAG_TUPLE, TagId};
 use super::layout::{
-    HEADER_WORDS, OBJ_BIGINT, OBJ_FLAG_COLD_PAYLOAD, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_STRING,
-    OBJ_TAGGED, OBJ_UTF16, word0_flags, word0_kind, word0_refcount, word1_aux_id,
+    HEADER_WORDS, OBJ_BIGINT, OBJ_FLAG_COLD_PAYLOAD, OBJ_LIST, OBJ_LIST_SLICE, OBJ_RECORD,
+    OBJ_STRING, OBJ_UTF16, object_slots, word0_flags, word0_kind, word0_refcount, word1_aux_id,
 };
 use super::patterns::{
     BasePlace, CompiledConRep, CompiledFlatCon, CompiledFlatLit, CompiledFlatPat, Place, TaggedSrc,
-    Work, actual, tagged, tagged_fields_info,
+    Work, actual, tagged,
 };
 use super::val::FlatVal;
 use crate::accounting::FuelCounter;
 use crate::bigint_norm;
-use crate::heap::{Error, charge_fuel_u64 as charge, tagged_boundary};
+use crate::heap::{Error, charge_fuel_u64 as charge};
 
 pub(super) fn check<'p>(
     flat: &FlatHeap,
@@ -210,12 +210,8 @@ fn list<'p>(
         && let BasePlace::Tail { ptr, start, end } = place.base
     {
         let w0 = flat.word0(ptr);
-        if word0_kind(w0) != OBJ_TAGGED {
-            return Err(Error::PatternKind("list"));
-        }
-        let (tag, ord, len) = tagged_fields_info(flat, ptr)?;
-        tagged_boundary(tag.as_str(), ord, len)?;
-        if tag != TAG_LIST || end > len {
+        let w1 = flat.word1(ptr);
+        if word0_kind(w0) != OBJ_LIST || end > object_slots(w0, w1) {
             return Err(Error::PatternKind("list"));
         }
         (ptr, start, end)
@@ -366,12 +362,8 @@ pub(super) fn materialize(
     if place.agg_path.is_empty()
         && let BasePlace::Tail { ptr, start, end } = place.base
     {
-        if word0_kind(flat.word0(ptr)) != OBJ_TAGGED {
-            return Err(Error::PatternKind("list"));
-        }
-        let (tag, ord, len) = tagged_fields_info(flat, ptr)?;
-        tagged_boundary(tag.as_str(), ord, len)?;
-        if tag != TAG_LIST || end > len || start > end {
+        let (w0, w1) = (flat.word0(ptr), flat.word1(ptr));
+        if word0_kind(w0) != OBJ_LIST || end > object_slots(w0, w1) || start > end {
             return Err(Error::PatternKind("list"));
         }
         charge(fuel, 1)?;

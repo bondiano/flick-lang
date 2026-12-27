@@ -24,12 +24,12 @@
 use std::ops::Range;
 
 use super::cold::ColdObject;
-use super::heap::{EXACT_FREE_MAX_WORDS, FREE_CLASSES, FlatHeap, LARGE_BUCKETS};
+use super::heap::{FREE_CLASSES, FlatHeap};
 #[cfg(debug_assertions)]
 use super::layout::word0_refcount;
 use super::layout::{
-    HEADER_WORDS, OBJ_BIGINT, OBJ_CELL, OBJ_FREE, OBJ_STRING, OBJ_UTF16, pack_word1, word0_kind,
-    word0_slot_count, word1_aux_id,
+    HEADER_WORDS, OBJ_BIGINT, OBJ_CELL, OBJ_FREE, OBJ_STRING, OBJ_UTF16, block_class, object_slots,
+    pack_word1, word0_kind, word1_aux_id,
 };
 use super::native_cells::NO_CELL;
 use super::val::FlatVal;
@@ -39,44 +39,14 @@ use crate::heap::Error;
 /// gives out generations from 1 in debug builds, and only 0 in release builds.
 pub const NEW_OBJECT_GEN: u16 = if cfg!(debug_assertions) { 0 } else { 1 };
 
-/// The sizes of blocks native code uses, in words: up to the first number each
-/// has a list of its own, and up to the second those the heap rounds to.
-pub const LISTED_WORDS: (usize, usize) =
-    (EXACT_FREE_MAX_WORDS, LARGE_BUCKETS[LARGE_BUCKETS.len() - 1]);
-
-/// The free lists native code uses.
-pub const LISTS: usize = list_of(LISTED_WORDS.1) + 1;
-
-/// The list of blocks of `cap` words. The larger sizes are powers of two and
-/// the numbers halfway between, so native code computes it as well.
-#[must_use]
-pub const fn list_of(cap: usize) -> usize {
-    if cap <= LISTED_WORDS.0 {
-        return cap - 2;
-    }
-    let log = cap.ilog2() as usize;
-    2 * log + ((cap >> (log - 1)) & 1) + 6
-}
-
-/// The list for each class of free blocks in the heap.
-const LIST_OF_CLASS: [usize; FREE_CLASSES] = {
-    let mut lists = [0; FREE_CLASSES];
-    let mut class = 0;
-    while class < FREE_CLASSES {
-        lists[class] = if class + 2 <= EXACT_FREE_MAX_WORDS {
-            class
-        } else {
-            list_of(LARGE_BUCKETS[class + 1 - EXACT_FREE_MAX_WORDS])
-        };
-        class += 1;
-    }
-    lists
-};
+/// The words of the largest block native code takes. Twice as many bytes do not
+/// fit the 32 bits it has.
+pub const MAX_NEW_WORDS: usize = 1 << 28;
 
 /// The block that native code reads and writes, in words from its start. Native
 /// addresses count bytes, and the lists count words, as in the heap.
 pub mod state {
-    use super::LISTS;
+    use super::FREE_CLASSES;
 
     /// The address after the last new object at the end of the heap.
     pub const TAIL: usize = 2;
@@ -94,12 +64,12 @@ pub mod state {
     pub const PAUSE: usize = 8;
     /// The fuel that the last import call used up.
     pub const WORK: usize = 9;
-    /// The first free block of each list among the new objects.
+    /// The first free block of each size among the new objects.
     pub const OWN_FREE: usize = 10;
-    /// The first free block of each list that the heap still offers.
-    pub const HEAP_FREE: usize = OWN_FREE + LISTS;
+    /// The first free block of each size that the heap still offers.
+    pub const HEAP_FREE: usize = OWN_FREE + FREE_CLASSES;
     /// The free blocks taken from the heap, a word each.
-    pub const LOG: usize = HEAP_FREE + LISTS;
+    pub const LOG: usize = HEAP_FREE + FREE_CLASSES;
     pub const LOG_ENTRIES: usize = 256;
     pub const WORDS: usize = LOG + LOG_ENTRIES;
 }
@@ -107,8 +77,8 @@ pub mod state {
 /// The words that are ready past the end of the heap when a call starts.
 const HEADROOM: usize = 4096;
 
-/// No object ends past this word, so the address after any block, the largest
-/// included, fits the 32 bits native code has.
+/// No object ends past this word, so the address after a block of up to
+/// [`PLAIN_CAP`] words fits the 32 bits native code has.
 const MAX_WORDS: usize = (1 << 29) - (1 << 16);
 
 impl FlatVal {
@@ -133,8 +103,7 @@ impl FlatHeap {
             self.words.resize(at + state::WORDS, 0);
             #[cfg(debug_assertions)]
             self.word_gens.resize(at + state::WORDS, 0);
-            let cap = u16::try_from(state::WORDS).expect("a block of the heap");
-            self.words[at + 1] = pack_word1(0, cap, 0);
+            self.words[at + 1] = pack_word1(0, state::WORDS, 0);
             self.native.state = at;
         }
         let at = self.native.state;
@@ -150,8 +119,9 @@ impl FlatHeap {
         self.words[at + state::LEFT] = u32::try_from(left).unwrap_or(u32::MAX).into();
         self.words[at + state::WRITTEN] = NO_CELL;
         self.native.read = 0;
-        for (&list, &free) in LIST_OF_CLASS.iter().zip(&self.free) {
-            self.words[at + state::HEAP_FREE + list] = free.into();
+        let offered = &mut self.words[at + state::HEAP_FREE..][..FREE_CLASSES];
+        for (offered, &free) in offered.iter_mut().zip(&self.free) {
+            *offered = free.into();
         }
         u32::try_from(address(at)).ok()
     }
@@ -205,14 +175,14 @@ impl FlatHeap {
         while let Some(ptr) = self.native.taken.pop() {
             let ptr = ptr as usize;
             let cap = self.block_words(ptr);
-            let first = next + list_of(cap.into());
+            let first = next + block_class(cap);
             self.words[ptr] = 0;
             self.words[ptr + 1] = pack_word1(word1_aux_id(self.words[first]), cap, 0);
             self.words[first] = ptr as u64;
         }
         debug_assert!(
-            (LIST_OF_CLASS.iter().zip(&self.free))
-                .all(|(&list, &free)| self.words[next + list] == u64::from(free))
+            (self.words[next..].iter().zip(&self.free))
+                .all(|(&offered, &free)| offered == u64::from(free))
         );
         self.forget_own_free();
         self.abandon_texts();
@@ -220,7 +190,7 @@ impl FlatHeap {
 
     fn forget_own_free(&mut self) {
         let own = self.native.state + state::OWN_FREE;
-        self.words[own..own + LISTS].fill(0);
+        self.words[own..own + FREE_CLASSES].fill(0);
     }
 
     /// Makes the new objects ordinary ones, and `roots` pointers the caller owns.
@@ -263,11 +233,12 @@ impl FlatHeap {
                     refs.push(heap.settled(FlatVal::ptr(ptr as u32, NEW_OBJECT_GEN)));
                 }
                 if ptr >= start {
-                    end = ptr + heap.block_words(ptr) as usize;
+                    end = ptr + heap.block_words(ptr);
                 }
             });
-            for (&list, free) in LIST_OF_CLASS.iter().zip(&mut self.free) {
-                *free = word1_aux_id(self.words[at + state::HEAP_FREE + list]);
+            for (free, &offered) in (self.free.iter_mut()).zip(&self.words[at + state::HEAP_FREE..])
+            {
+                *free = word1_aux_id(offered);
             }
             self.forget_own_free();
             self.each_new_block(start, |heap, ptr| {
@@ -314,11 +285,11 @@ impl FlatHeap {
         let mut ptr = start;
         while ptr < self.words.len() {
             visit(self, ptr);
-            ptr += self.block_words(ptr) as usize;
+            ptr += self.block_words(ptr);
         }
     }
 
-    fn block_words(&self, ptr: usize) -> u16 {
+    fn block_words(&self, ptr: usize) -> usize {
         Self::block_cap_words(self.words[ptr], self.words[ptr + 1])
     }
 
@@ -328,7 +299,7 @@ impl FlatHeap {
         if word0_kind(w0) == OBJ_FREE {
             return false;
         }
-        for slot in slots(ptr, w0) {
+        for slot in slots(ptr, w0, self.words[ptr + 1]) {
             let child = FlatVal::from_raw(self.words[slot]);
             if child.is_new_object() {
                 self.words[slot] = self.settled(child).raw();
@@ -346,7 +317,7 @@ impl FlatHeap {
             self.flat_stats.inline_objects_allocated += 1;
             0
         };
-        self.add_live_bytes(self.block_words(ptr) as usize * 8 + outside);
+        self.add_live_bytes(self.block_words(ptr) * 8 + outside);
         true
     }
 
@@ -391,16 +362,18 @@ impl FlatHeap {
         self.each_new_block(start, |heap, ptr| {
             let w0 = heap.words[ptr];
             if word0_kind(w0) != OBJ_FREE {
-                slots(ptr, w0).for_each(|slot| count(heap, FlatVal::from_raw(heap.words[slot])));
+                slots(ptr, w0, heap.words[ptr + 1])
+                    .for_each(|slot| count(heap, FlatVal::from_raw(heap.words[slot])));
             }
         });
     }
 }
 
-/// The words of the slots of the object at `ptr`, whose first word is `w0`.
-fn slots(ptr: usize, w0: u64) -> Range<usize> {
+/// The words of the slots of the object at `ptr`, which starts with `w0` and
+/// `w1`.
+fn slots(ptr: usize, w0: u64, w1: u64) -> Range<usize> {
     let first = ptr + HEADER_WORDS;
-    first..first + word0_slot_count(w0) as usize
+    first..first + object_slots(w0, w1)
 }
 
 #[cfg(test)]

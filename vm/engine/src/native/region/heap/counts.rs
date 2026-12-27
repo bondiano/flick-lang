@@ -7,7 +7,7 @@ use wasm_encoder::{BlockType, Instruction as I};
 
 use super::super::body::Body;
 use super::super::emit_calls::FnEmitter;
-use super::super::layout::mem0;
+use super::super::layout::{GL_FUEL, mem0};
 use super::FN_RELEASE;
 
 /// The count of an object, the high half of its first word.
@@ -20,6 +20,24 @@ pub(super) fn push(f: &mut Body, ops: &[I<'_>]) {
     for op in ops {
         f.instruction(op);
     }
+}
+
+/// Takes fuel for `len` items that are gone through at once, which take about as
+/// long as an eighth as many turns of a loop. The next check finds out when that
+/// was too much.
+pub(super) fn charge_items(f: &mut Body, len: u32) {
+    push(
+        f,
+        &[
+            I::GlobalGet(GL_FUEL),
+            I::LocalGet(len),
+            I::I32Const(3),
+            I::I32ShrU,
+            I::I64ExtendI32U,
+            I::I64Sub,
+            I::GlobalSet(GL_FUEL),
+        ],
+    );
 }
 
 /// Leaves whether the local `value` points to a new object.

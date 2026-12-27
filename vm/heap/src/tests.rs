@@ -113,6 +113,19 @@ mod pinned {
     }
 
     #[test]
+    fn memory_is_ready_before_a_buffer_grows() {
+        for pages in [0, 1, 4] {
+            let mut words = numbered(3);
+            assert_eq!(pages > 0, pages > 0 && words.pin_within(pages * PAGE));
+            assert!(!words.try_reserve(usize::MAX / WORD - 3));
+            assert!(words.try_reserve(PAGE_WORDS));
+            assert_eq!(words.is_pinned(), pages == 4, "{pages} pages");
+            assert_eq!(words[..], [0, 1, 2]);
+            assert!(words.capacity() >= PAGE_WORDS + 3);
+        }
+    }
+
+    #[test]
     fn words_that_do_not_fit_are_not_pinned() {
         let mut words = numbered(PAGE_WORDS + 1);
         assert!(!words.pin_within(PAGE));
