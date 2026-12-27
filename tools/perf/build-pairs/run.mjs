@@ -3,7 +3,7 @@
 // Usage:
 //   node tools/perf/build-pairs/run.mjs --flick target/release/flick \
 //     [--out target/build-pairs.jsonl] [--rounds 3] [--profile release] \
-//     [--workloads small,wide,deep,generics-effects,scale-100k] \
+//     [--workloads small,wide,deep,generics-effects,scale-100k | --only small,wide] \
 //     [--scenarios cold,warm-deps,noop,comment,body,signature-effect,dep-edit] \
 //     [--jobs 4] [--scale-lines 100000]
 import assert from "node:assert/strict";
@@ -28,12 +28,13 @@ import { ALL_SCENARIOS, ALL_WORKLOADS, createWorkload } from "./workloads.mjs";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "../../..");
 
-function makeLaneEnv(baseEnv, lane, cacheDir, jobs, wasmtimeSeed) {
+export function makeLaneEnv(baseEnv, lane, cacheDir, jobs, wasmtimeSeed) {
   const env = {
     ...baseEnv,
     PATH: resolveCleanPath(baseEnv.PATH),
     GOMAXPROCS: String(jobs),
     RAYON_NUM_THREADS: String(jobs),
+    FLICK_MAX_JOBS: String(jobs),
   };
   if (lane === "flick") {
     env.XDG_CACHE_HOME = path.join(cacheDir, "xdg");
@@ -359,13 +360,14 @@ function main() {
       profile: { type: "string", default: "release" },
       jobs: { type: "string", default: String(Math.min(4, os.cpus().length)) },
       workloads: { type: "string", default: ALL_WORKLOADS.join(",") },
+      only: { type: "string" },
       scenarios: { type: "string", default: ALL_SCENARIOS.join(",") },
       "wide-count": { type: "string", default: "32" },
       "deep-depth": { type: "string", default: "20" },
       "scale-lines": { type: "string", default: "100000" },
     },
   });
-  const workloads = values.workloads.split(",").filter(Boolean);
+  const workloads = (values.only ?? values.workloads).split(",").filter(Boolean);
   const scenarios = values.scenarios.split(",").filter(Boolean);
   const rounds = Number(values.rounds);
   const jobs = Number(values.jobs);
