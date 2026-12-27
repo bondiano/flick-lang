@@ -1,6 +1,6 @@
 //! Prepared bytecode image, pass options, pool tables, and preparation errors.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::{error, fmt};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -114,7 +114,7 @@ pub struct Prepared {
     pub globals: Vec<usize>,
     /// Functions of closures and frames from before, which no code here may name.
     #[cfg_attr(feature = "vm-plugins", serde(skip))]
-    pub held: Vec<usize>,
+    pub held: BTreeSet<usize>,
     pub global_names: Vec<Name>,
     pub entry: usize,
     pub root: Option<usize>,

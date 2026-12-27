@@ -1,7 +1,7 @@
 //! Deterministic corpus builders and mutation harnesses for fuzzing
 //! [`crate::verify_bytecode`] from integration tests.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use flick_core::ir::BinOp;
 use flick_core::ir::memory::{
@@ -41,7 +41,7 @@ fn minimal_valid_prepared() -> Prepared {
         ir_codes: vec![0],
         code_indices: BTreeMap::from([(0, 0)]),
         globals: vec![0],
-        held: Vec::new(),
+        held: BTreeSet::new(),
         global_names: vec![Name::new("Test", "main")],
         entry: 0,
         root: None,

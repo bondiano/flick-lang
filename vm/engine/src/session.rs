@@ -113,13 +113,13 @@ pub fn prepare_session_for_plugins_with_opts(
     prepare_session_inner(program, entry, root, extra_codes, opts, true)
 }
 
-/// Takes in the functions `codes` that `program` has, and returns their places.
-fn hold(lowering: &mut Lowering<'_>, codes: &BTreeSet<CodeId>) -> Vec<usize> {
-    let program = lowering.program;
-    let known = codes
-        .iter()
-        .filter(|code| program.functions.contains_key(code));
-    known.map(|&code| lowering.codes.intern(code)).collect()
+/// Takes in the functions `codes` that the program has, and adds their places to `held`.
+fn hold(lowering: &mut Lowering<'_>, codes: &BTreeSet<CodeId>, held: &mut BTreeSet<usize>) {
+    for &code in codes {
+        if lowering.program.functions.contains_key(&code) {
+            held.insert(lowering.codes.intern(code));
+        }
+    }
 }
 
 fn prepare_session_inner(
@@ -159,7 +159,8 @@ fn prepare_session_inner(
     };
     let entry_id = lowering.intern_global(entry);
     let root_id = root.map(|root_name| lowering.intern_global(root_name));
-    let held = hold(&mut lowering, extra_codes);
+    let mut held = BTreeSet::new();
+    hold(&mut lowering, extra_codes, &mut held);
     let mut functions = Vec::new();
     while let Some(&code) = lowering.codes.values.get(functions.len()) {
         functions.push(lowering.prepare_function(code, &program.functions[&code])?);
@@ -265,8 +266,8 @@ pub fn extend_prepared(
     for name in target_globals {
         lowering.intern_global(name);
     }
-    let mut held = hold(&mut lowering, extra_codes);
-    held.extend(&prepared.held);
+    let mut held = prepared.held.clone();
+    hold(&mut lowering, extra_codes, &mut held);
 
     let mut functions = prepared.functions.clone();
     while let Some(&code) = lowering.codes.values.get(functions.len()) {

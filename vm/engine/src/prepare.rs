@@ -1,7 +1,7 @@
 //! Entry point and block-level preparation from `flick-ir::memory::Program` to Engine bytecode.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(not(target_arch = "wasm32"))]
 use flick_core::ir::memory::ForeignCallSpec;
@@ -375,7 +375,7 @@ pub(super) fn prepare_inner(
         ir_codes: lowering.codes.values,
         code_indices: lowering.codes.entries,
         globals,
-        held: Vec::new(),
+        held: BTreeSet::new(),
         global_names: lowering.globals.values,
         entry: entry_id,
         root: root_id,
