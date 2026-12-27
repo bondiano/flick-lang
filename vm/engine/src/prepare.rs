@@ -234,7 +234,7 @@ pub(super) fn apply_prepare_opts(prepared: &mut Prepared, opts: PrepareOpts, ses
         optimize_join_calls(prepared, session_mode);
     }
     if opts.defunc_closures {
-        optimize_defunc_closures(prepared, session_mode);
+        optimize_defunc_closures(prepared);
     }
     if opts.adt_fuse {
         optimize_adt_fuse(prepared, session_mode);

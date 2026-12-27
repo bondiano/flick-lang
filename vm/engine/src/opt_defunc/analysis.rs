@@ -1,6 +1,6 @@
 //! Intra- and inter-procedural closure-family dataflow analysis for [`super`] (`#2560`).
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 
 use super::super::opcode::{Instr, PoolNodeKind, Prepared};
 use super::super::opt_slots::instr_dst;
@@ -13,11 +13,9 @@ const MAX_INTERPROC_ROUNDS: usize = 6;
 const MAX_ANALYZED_SLOTS: usize = 1024;
 const MAX_ANALYZED_INSTRS: usize = 2048;
 
-pub(super) struct ProgramClosureFacts {
-    /// For each `(func_idx, pc)` that is an `Apply` or `TailApply`, the inferred
-    /// [`ClosureSet`] of its `function` slot on entry to `pc`.
-    pub(super) apply_callees: Vec<BTreeMap<usize, ClosureSet>>,
-}
+/// Each reached `pc` of a function that is an `Apply` or `TailApply`, in order, with
+/// the inferred [`ClosureSet`] of its `function` slot on entry.
+pub(super) type ApplyCallees = Vec<(usize, ClosureSet)>;
 
 struct InterprocState {
     address_taken: Vec<bool>,
@@ -58,7 +56,8 @@ impl InterprocState {
     }
 }
 
-pub(super) fn analyze_program_closures(prepared: &Prepared) -> ProgramClosureFacts {
+/// The [`ApplyCallees`] of every function.
+pub(super) fn analyze_program_closures(prepared: &Prepared) -> Vec<ApplyCallees> {
     let n = prepared.functions.len();
     let address_taken = compute_address_taken(prepared);
     let hot_reachable = compute_hot_reachable(prepared);
@@ -84,7 +83,7 @@ pub(super) fn analyze_program_closures(prepared: &Prepared) -> ProgramClosureFac
     };
     seed_pool_captures(prepared, &mut inter);
 
-    let mut apply_callees: Vec<BTreeMap<usize, ClosureSet>> = vec![BTreeMap::new(); n];
+    let mut apply_callees: Vec<ApplyCallees> = vec![Vec::new(); n];
     for _round in 0..MAX_INTERPROC_ROUNDS {
         let mut interproc_changed = false;
         for f_idx in 0..n {
@@ -101,7 +100,6 @@ pub(super) fn analyze_program_closures(prepared: &Prepared) -> ProgramClosureFac
                 }
                 continue;
             }
-            apply_callees[f_idx].clear();
             let changed =
                 analyze_function_cfg(prepared, f_idx, &mut inter, &mut apply_callees[f_idx]);
             interproc_changed |= changed;
@@ -111,7 +109,7 @@ pub(super) fn analyze_program_closures(prepared: &Prepared) -> ProgramClosureFac
         }
     }
 
-    ProgramClosureFacts { apply_callees }
+    apply_callees
 }
 
 fn seed_pool_captures(prepared: &Prepared, inter: &mut InterprocState) {
@@ -133,7 +131,7 @@ fn analyze_function_cfg(
     prepared: &Prepared,
     func_idx: usize,
     inter: &mut InterprocState,
-    apply_out: &mut BTreeMap<usize, ClosureSet>,
+    apply_out: &mut ApplyCallees,
 ) -> bool {
     let func = &prepared.functions[func_idx];
     let len = func.instructions.len();
@@ -184,14 +182,6 @@ fn analyze_function_cfg(
             continue;
         };
         let instr = &func.instructions[pc];
-
-        if let Instr::Apply { function, .. } | Instr::TailApply { function, .. } = instr {
-            let cs = state.get(*function).cloned().unwrap_or(ClosureSet::Top);
-            apply_out
-                .entry(pc)
-                .or_insert(ClosureSet::Bottom)
-                .join_with(&cs);
-        }
 
         // Propagate inter-procedural arguments, closure captures, and returns.
         match instr {
@@ -317,6 +307,15 @@ fn analyze_function_cfg(
         }
     }
 
+    apply_out.clear();
+    for (pc, (instr, state)) in func.instructions.iter().zip(&in_states).enumerate() {
+        if let Instr::Apply { function, .. } | Instr::TailApply { function, .. } = instr
+            && let Some(state) = state
+        {
+            let callees = state.get(*function).cloned().unwrap_or(ClosureSet::Top);
+            apply_out.push((pc, callees));
+        }
+    }
     interproc_changed
 }
 
