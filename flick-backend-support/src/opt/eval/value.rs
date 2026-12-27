@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 use std::rc::Rc;
 use std::str::Chars;
 
-use flick_ir::{Constructor, Expr, ExprKind, Param, Pat, Stmt};
+use flick_ir::{Constructor, Expr, ExprKind, InlineHint, Param, Pat, Stmt};
 
 use super::{EvalBudget, StopReason};
 
@@ -59,6 +59,28 @@ pub enum Value<'a> {
     OpaqueGlobal,
 }
 
+/// Where the code of a definition may be written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Copying {
+    /// Into any module: it is the module's own, or names only what its own exports.
+    Anywhere,
+    /// Into a module that sees all it names.
+    WhereVisible,
+    /// Nowhere: `@inline never` keeps a call of it a call.
+    Never,
+}
+
+impl Copying {
+    /// For a definition with this hint, which `exported` offers to every module.
+    pub fn of(inline: Option<InlineHint>, exported: bool) -> Self {
+        match inline {
+            Some(InlineHint::Never) => Copying::Never,
+            _ if exported => Copying::Anywhere,
+            _ => Copying::WhereVisible,
+        }
+    }
+}
+
 /// Payload for [`Value::Callable`], unifying closures, built-in methods, and
 /// reviewed target primitives under a single `Rc` monomorphization.
 #[derive(Debug, Clone)]
@@ -72,9 +94,8 @@ pub enum Callable<'a> {
         body: &'a Expr,
         /// Non-empty when bound as part of a mutually recursive `Stmt::Fun` group.
         rec_group: &'a [Stmt],
-        /// Whether the defining module item is `export_safe` (`true` for own
-        /// module and `ctx.generics`, `false` for `ctx.definitions`-only).
-        export_safe: bool,
+        /// Where its code may be written, as its definition says.
+        copying: Copying,
     },
     /// Partially or freshly bound built-in class method awaiting arguments.
     Method {
@@ -365,7 +386,7 @@ impl<'a> Env<'a> {
                     params: params.as_slice(),
                     body: body.as_ref(),
                     rec_group: group,
-                    export_safe: false,
+                    copying: Copying::WhereVisible,
                 }));
                 env = env.with(rc_str(name), closure);
             }

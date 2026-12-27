@@ -4,6 +4,7 @@
 
 mod common;
 
+use std::fs;
 use std::path::Path;
 use std::process::Command;
 
@@ -394,4 +395,133 @@ let main () =
         ],
     );
     assert_four_way_stdout(&dir, &["x", "y"], "(24, 42, 66, 66)\n", "optimize");
+}
+
+/// Everything `target` generated in the last build of `dir`, one text.
+fn generated(dir: &Path, extension: &str) -> String {
+    let mut text = String::new();
+    let mut pending = vec![dir.join("dist")];
+    while let Some(folder) = pending.pop() {
+        for entry in fs::read_dir(&folder).expect("a build folder") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|e| e == extension) {
+                text.push_str(&fs::read_to_string(&path).expect("generated code"));
+            }
+        }
+    }
+    text
+}
+
+const KEPT: &str = "\
+module App.Kept exposing (hidden, ops, same)
+
+@inline never
+hidden : Int -> Int
+let hidden n = n * 7919 + 1
+
+ops : Int -> { run : Int -> Int; by : Int }
+let ops by = { run = hidden; by = by }
+
+@inline never
+same : Eq a => a -> a -> Int
+let same a b = if a == b then 7907 else 2
+";
+
+const KEPT_APP: &str = "\
+module App.Main exposing (main)
+
+import App.Kept
+import Host
+import List
+import Platform
+
+type Colour
+  = Red
+  | Green
+  deriving Eq
+
+held : Int -> Int
+let held = (App.Kept.ops 2).run
+
+main : Unit ->{Host.Arguments, Host.Console} Unit
+let main () =
+  let n = List.length (Platform.args ())
+  let colour = if n > 1 then Red else Green
+  Platform.stdout_line (show (held n, App.Kept.hidden n, App.Kept.same n 2, App.Kept.same colour Red))
+";
+
+#[test]
+#[ignore = "runs JS and Go debug/release binaries via official components; run `just e2e-tests`"]
+fn never_keeps_one_copy_behind_records_and_specialization() {
+    let dir = project(
+        "inline_never_copies",
+        &[
+            ("flick.toml", APP),
+            ("src/App/Kept.fl", KEPT),
+            ("src/App/Main.fl", KEPT_APP),
+        ],
+    );
+    let expected = "(15839, 15839, 7907, 7907)\n";
+    for (target, extension) in [("js", "js"), ("go", "go")] {
+        let (ok, stdout, stderr) = run_built(&dir, target, true, &["x", "y"]);
+        assert!(ok, "{target}: {stderr}");
+        assert_eq!(stdout, expected, "{target}");
+        let code = generated(&dir, extension);
+        // the body is written once, where the function is
+        assert_eq!(code.matches("7919").count(), 1, "{target}:\n{code}");
+    }
+    let built = flick_in(
+        &dir,
+        &[
+            "build",
+            "--target",
+            "js",
+            "--profile",
+            "release",
+            "--typescript",
+        ],
+    );
+    assert!(built.status.success(), "{built:?}");
+    let code = generated(&dir, "ts");
+    assert_eq!(code.matches("7919").count(), 1, "typescript:\n{code}");
+    assert_four_way_stdout(&dir, &["x", "y"], expected, "never");
+}
+
+/// A list operation a target writes as a loop calls its callback as the
+/// function does: in order, once an element, and never for an empty list.
+#[test]
+#[ignore = "runs JS and Go debug/release binaries via official components; run `just e2e-tests`"]
+fn list_loops_call_the_callback_as_the_function_does() {
+    let main = "\
+module App.Main exposing (main)
+
+import Host
+import List
+import Option
+import Platform
+
+power : BigInt -> BigInt
+let power n = 2n ** n + 1n
+
+main : Unit ->{Host.Arguments, Host.Console} Unit
+let main () =
+  let args = Platform.args ()
+  let n = List.length args
+  let powers = List.map (fun _ -> 0n - 1n) (List.drop 1 args)
+  let xs = [n, n + 1, n + 2]
+  let folded = xs |> List.fold_left (fun a x -> a * 10 + x) 0
+  let mapped = xs |> List.map (fun x -> x * 2 + n)
+  let named = List.map power powers
+  let written = powers |> List.map (fun p -> 2n ** p + 1n)
+  let all = Option.all (List.map (fun x -> if x > n + 1 then None else Some (x * 2)) xs)
+  Platform.stdout_line (show (folded, mapped, all, List.length named + List.length written))
+";
+    let dir = project(
+        "inline_list_loops",
+        &[("flick.toml", APP), ("src/App/Main.fl", main)],
+    );
+    assert_four_way_stdout(&dir, &["x"], "(123, [3, 5, 7], None, 0)\n", "loops");
+    assert_four_way_traps(&dir, &["x", "y"], "loops_trap");
 }

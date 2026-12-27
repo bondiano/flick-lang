@@ -314,7 +314,7 @@ fn materialize_inner<'v>(
                             params,
                             body,
                             rec_group,
-                            export_safe,
+                            copying,
                         } => {
                             let (lambda, mut targets, mut values) = prepare_closure(
                                 env,
@@ -322,7 +322,7 @@ fn materialize_inner<'v>(
                                 params,
                                 body,
                                 rec_group,
-                                *export_safe,
+                                *copying,
                                 span,
                                 ctx,
                                 cctx,

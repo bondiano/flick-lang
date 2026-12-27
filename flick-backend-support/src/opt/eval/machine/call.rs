@@ -13,7 +13,7 @@ use super::structural::shows_structure;
 use super::{Control, FrameKind, Machine};
 use crate::opt::eval::StopReason;
 use crate::opt::eval::value::{
-    CLOSURE_BYTES, Callable, DictValue, Env, SLOT_BYTES, Value, empty_dicts, empty_values,
+    CLOSURE_BYTES, Callable, Copying, DictValue, Env, SLOT_BYTES, Value, empty_dicts, empty_values,
     find_field, rc_str,
 };
 #[cfg(feature = "typed-ir")]
@@ -87,11 +87,11 @@ impl<'a> Machine<'a, '_> {
         if self.lang.is(Lang::FloatNan, module, name) {
             return Ok(Control::Return(Value::Float(f64::NAN)));
         }
-        if let Some((type_params, dicts, body, export_safe)) = self.defs.value(module, name)
+        if let Some((type_params, dicts, body, copying)) = self.defs.value(module, name)
             && dicts.is_empty()
         {
             let env = def_env_for_global(caller_env, type_params, type_args, body, site_ty);
-            return self.enter_global(body, env, export_safe);
+            return self.enter_global(body, env, copying);
         }
         if let Some(arity) = self.primitives.arity(module, name, self.lang) {
             return self.make_primitive(module, name, arity, empty_dicts());
@@ -103,21 +103,21 @@ impl<'a> Machine<'a, '_> {
         &mut self,
         body: &'a Expr,
         env: Env<'a>,
-        export_safe: bool,
+        copying: Copying,
     ) -> Result<Control<'a>, StopReason> {
         if let ExprKind::Lambda { params, body } = &body.kind {
-            return self.make_closure(env, &[], params, body, export_safe);
+            return self.make_closure(env, &[], params, body, copying);
         }
         if self.active_globals.iter().any(|&p| ptr::eq(p, body)) {
             return Err(StopReason::StepBudget);
         }
         self.push_frame(
             FrameKind::LeaveGlobal {
-                prev_export_safe: self.export_safe,
+                prev_copying: self.copying,
             },
             Env::default(),
         )?;
-        self.export_safe = export_safe;
+        self.copying = copying;
         self.active_globals.push(body);
         self.record_body_enter(body);
         Ok(Control::Eval { expr: body, env })
@@ -152,7 +152,7 @@ impl<'a> Machine<'a, '_> {
                 name,
                 type_args,
             } => {
-                if let Some((type_params, dict_params, body, export_safe)) =
+                if let Some((type_params, dict_params, body, copying)) =
                     self.defs.value(module, name)
                     && dict_params.len() == resolved.len()
                 {
@@ -160,7 +160,7 @@ impl<'a> Machine<'a, '_> {
                     let base_env = def_env_for_global(&env, type_params, type_args, body, site_ty);
                     let next_env =
                         self.bind_dict_params(&base_env, &[], dict_params, &resolved, 0)?;
-                    return self.enter_global(body, next_env, export_safe);
+                    return self.enter_global(body, next_env, copying);
                 }
                 if let Some(arity) = self.primitives.arity(module, name, self.lang) {
                     return self.make_primitive(module, name, arity, Rc::new(resolved));
@@ -262,8 +262,7 @@ impl<'a> Machine<'a, '_> {
                         },
                     ))));
                 }
-                let Some((context, body, export_safe)) =
-                    self.defs.method(&module, &instance, method)
+                let Some((context, body, copying)) = self.defs.method(&module, &instance, method)
                 else {
                     return Err(StopReason::UnknownOp);
                 };
@@ -276,9 +275,9 @@ impl<'a> Machine<'a, '_> {
                 let base_env = def_env_for_method(body, expected);
                 let next_env = self.bind_dict_params(&base_env, &[], context, &args, base_bytes)?;
                 if let ExprKind::Lambda { params, body } = &body.kind {
-                    return self.make_closure(next_env, &[], params, body, export_safe);
+                    return self.make_closure(next_env, &[], params, body, copying);
                 }
-                self.enter_call_boundary(export_safe)?;
+                self.enter_call_boundary(copying)?;
                 self.record_body_enter(body);
                 Ok(Control::Eval {
                     expr: body,
