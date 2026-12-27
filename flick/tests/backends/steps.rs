@@ -148,7 +148,21 @@ fn a_step_runs_only_with_consent_and_reruns_only_when_its_inputs_change() {
 
     fs::write(root.join("src/App.fl"), format!("{MAIN}// changed\n")).expect("source");
     assert!(build(&root).status.success());
-    assert_eq!(calls(&root), 3, "a changed input runs the step again");
+    assert_eq!(
+        calls(&root),
+        2,
+        "a source edit with identical step inputs hits the content-addressed step cache"
+    );
+
+    let path = format!("{}:/usr/bin:/bin", root.join("bin").display());
+    let changed = command(&root, &path)
+        .args(["--banner", "changed"])
+        .output()
+        .expect("flick runs");
+    assert!(changed.status.success(), "{changed:?}");
+    assert_eq!(calls(&root), 3, "a changed step input runs the step again");
+    let updated = fs::read_to_string(root.join("dist/copied.txt")).expect("updated step output");
+    assert!(updated.contains("// changed"), "{updated}");
     fs::remove_dir_all(root).expect("cleanup");
 }
 
