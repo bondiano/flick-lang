@@ -153,13 +153,14 @@ let exists p value =
   | None -> false
   | Some x -> p x
 
+// The VM fuses the guarded match with the next Option consumer.
 @inline
 /// `Some x` when `p x` holds, `None` otherwise.
 filter : (a ->{r; e} Bool)^c -> Option a ->{r; e} Option a
 let filter p value =
   match value with
-  | Some x -> if p x then value else None
-  | None -> None
+  | Some x when p x -> value
+  | _ -> None
 
 @inline
 /// `Some` of the `Ok` value of `f`, `None` for an `Err`.

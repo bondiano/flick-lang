@@ -179,6 +179,8 @@ let tests = [
         }
         let opt_eff = Option.map (fun x -> record x + 1) (Some 5)
         let opt_none = Option.map (fun x -> record x + 1) (None : Option Int)
+        let keep x = record x > 0
+        let guarded = (Option.filter keep (Some 7), Option.filter keep opt_none)
         let res_eff = Result.bind (fun x -> Ok (record x + 2)) (Ok 6 : Result String Int)
         Test.check
           (Test.equal
@@ -189,10 +191,11 @@ let tests = [
               Err (NotFound "two"),
               Some 6,
               None,
+              (Some 7, None),
               Ok 8,
-              [1, 2, 3, 2, 4, 10, 20, 100, 200, 300, 400, 1, 2, 5, 6],
+              [1, 2, 3, 2, 4, 10, 20, 100, 200, 300, 400, 1, 2, 5, 7, 6],
             )
-            (mapped, filtered, folded, stopped, opt_eff, opt_none, res_eff, Ref.get log))
+            (mapped, filtered, folded, stopped, opt_eff, opt_none, guarded, res_eff, Ref.get log))
       }),
     Test.effect_test
       "unified Codec.transform, Codec.check, field, and on_missing support pure and effectful codecs"
