@@ -22,7 +22,7 @@ impl Env<'_> {
             }
             let paths = [import.module.clone()].into_iter();
             for path in paths.chain(interface.qualifiers.iter().cloned()) {
-                if self.qualifiers.contains_key(&path) {
+                if import.alias.is_none() && self.qualifiers.contains_key(&*written(&path)) {
                     continue;
                 }
                 if !matches!(self.interfaces.get(&path), Some(Some(_))) {
@@ -39,7 +39,9 @@ impl Env<'_> {
                     }
                     self.interfaces.insert(path.clone(), Some(found));
                 }
-                self.qualifiers.insert(path.clone(), path);
+                let alias = import.alias.as_deref().filter(|_| path == import.module);
+                let qualifier = alias.map_or_else(|| written(&path).into_owned(), str::to_owned);
+                self.qualifiers.insert(qualifier, path);
             }
         }
     }

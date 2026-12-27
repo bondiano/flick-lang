@@ -4,24 +4,22 @@
 use super::Ide;
 use crate::iface::{Entity, Interface};
 use crate::project::Analyzed;
-use crate::resolve::module_syntax;
-use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 
 impl Ide<'_> {
     pub(super) fn check_method_contracts(&self, e: &Entity) -> Result<(), String> {
         for m in self.analysis.modules.iter().filter(|m| !m.inline) {
-            if self.method_contract_in(&m.tree, &m.name, m.file, e) {
+            if self.method_contract_in(m, &m.tree, &m.name, e) {
                 return Err("static module fields have no exact mapping to class methods".into());
             }
         }
         Ok(())
     }
 
-    fn method_contract_in(&self, root: &Node, module: &str, file: FileId, e: &Entity) -> bool {
-        let text = self.text(file);
-        let syntax = module_syntax(root, text, file);
+    fn method_contract_in(&self, m: &Analyzed, root: &Node, module: &str, e: &Entity) -> bool {
+        let text = self.text(m.file);
+        let syntax = m.syntax_of(root, text);
         if syntax
             .header
             .as_ref()
@@ -33,17 +31,17 @@ impl Ide<'_> {
         if let Some(body) = syntax.header.as_ref().and_then(|h| h.body.as_ref())
             && self
                 .analysis
-                .module(module)
+                .by_id(module)
                 .is_some_and(|scope| self.method_argument_in(body, scope, e, false))
         {
             return true;
         }
-        for app in syntax.applications {
+        for app in &syntax.applications {
             // A parameter contract may require a method field even when
             // the functor's result does not re-export that method.
             if self
                 .analysis
-                .module(module)
+                .by_id(module)
                 .is_some_and(|scope| self.method_argument_in(&app.expression, scope, e, false))
             {
                 return true;
@@ -75,7 +73,7 @@ impl Ide<'_> {
             if decl
                 .nodes()
                 .filter(|n| n.kind == K::Members)
-                .any(|n| self.method_contract_in(n, &child, file, e))
+                .any(|n| self.method_contract_in(m, n, &child, e))
             {
                 return true;
             }

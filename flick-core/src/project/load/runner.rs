@@ -26,10 +26,10 @@ impl Loader<'_> {
         runners.sort_unstable();
         runners.dedup();
         for runner in runners {
-            if self.by_name.contains_key(runner) || super::imports::built_in(runner) {
+            if self.by_name.contains_key(runner) {
                 continue;
             }
-            for (_, dir) in self.package_sources() {
+            for dir in self.sources_of(runner) {
                 // a package without it is simply not a candidate
                 let _ = self.load(&dir.join(module_path(runner)));
             }

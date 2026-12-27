@@ -109,6 +109,7 @@ use crate::plugin::reach::Outside;
 use crate::source::FileId;
 #[cfg(any(feature = "native-project", not(target_arch = "wasm32")))]
 use crate::source::SourceMap;
+use crate::types;
 
 #[cfg(feature = "native-project")]
 pub use crate::manifest::CONFIG_FILE;
@@ -433,9 +434,9 @@ pub fn module_name(relative: &Path) -> Option<String> {
     (relative.extension().is_some_and(|e| e == "fl") && !parts.is_empty()).then(|| parts.join("."))
 }
 
-/// `App.Users` → `App/Users.fl`.
+/// `App.Users` → `App/Users.fl`, of a module's path or its id.
 pub fn module_path(name: &str) -> PathBuf {
-    let mut path: PathBuf = name.split('.').collect();
+    let mut path: PathBuf = types::written(name).split('.').collect();
     path.set_extension("fl");
     path
 }

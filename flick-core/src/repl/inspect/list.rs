@@ -8,7 +8,7 @@ use crate::repl::Session;
 use crate::repl::let_bang::is_internal_binding;
 use crate::repl::render::Space;
 use crate::sort::sort_dyn;
-use crate::types::builtins;
+use crate::types::{builtins, written};
 
 impl Session {
     /// Lists visible names and namespaces, module exports, or names matching a prefix.
@@ -55,12 +55,13 @@ impl Session {
             for name in children {
                 let _ = write!(output, "\n  {name}.");
                 let resolved = self.resolve_module_name(name);
-                if name != resolved {
-                    let _ = write!(output, "  (alias for {resolved})");
+                let path = self.import_path(&resolved);
+                if name != path && name != resolved {
+                    let _ = write!(output, "  (alias for {path})");
                 }
             }
         }
-        output
+        written(&output).into_owned()
     }
 
     fn visible_scope_exports(&self) -> Vec<&Export> {
@@ -99,11 +100,11 @@ impl Session {
         for iface in
             modules.filter(|i| !i.private || self.active_module.as_deref() == Some(&i.module))
         {
-            insert_module_paths(&mut paths, &iface.module, iface);
+            insert_module_paths(&mut paths, &self.import_path(&iface.module), iface);
         }
         for (module, alias) in &self.scope.modules {
             if let Some(iface) = self.find_module_interface(module) {
-                insert_module_paths(&mut paths, module, iface);
+                insert_module_paths(&mut paths, &self.import_path(module), iface);
                 if let Some(alias) = alias {
                     insert_module_paths(&mut paths, alias, iface);
                 }

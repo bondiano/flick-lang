@@ -50,11 +50,8 @@ impl Prepared {
         interfaces: &BTreeMap<&str, Interface>,
         entries: &[EntryFacts],
     ) {
-        let builtin_names: Vec<_> = types::builtin_sources()
-            .iter()
-            .map(|(name, _)| *name)
-            .collect();
-        let builtin: HashSet<&str> = builtin_names.iter().copied().collect();
+        let builtin: HashSet<&str> = types::builtin_sources().iter().map(|(n, _)| *n).collect();
+        let path = build::javascript_module_paths(compilation, settings.typescript);
         let rt = settings.backend == Backend::Rt;
         let own: HashMap<&str, _> = (compilation.modules.iter())
             .map(|module| (module.name.as_str(), module))
@@ -103,8 +100,7 @@ impl Prepared {
                 files: physical
                     .into_iter()
                     .map(|module| {
-                        let output =
-                            codegen::module_path(&builtin_names, settings.typescript, &module);
+                        let output = path(&module);
                         let source_paths = paths.table(settings, &files, &output);
                         JavascriptFile {
                             module,

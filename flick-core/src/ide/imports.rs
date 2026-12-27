@@ -8,7 +8,7 @@ use super::{Action, Ide, tree};
 use crate::diagnostics::{Edit, codes};
 use crate::iface::{Decl, Export, Interface, Namespace};
 use crate::project::Analyzed;
-use crate::resolve::{ImportEntry, import_entries, import_line_edit};
+use crate::resolve::{ImportEntry, import_line_edit};
 use crate::source::{FileId, Span};
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -96,7 +96,7 @@ impl Ide<'_> {
         imports
             .into_iter()
             .map(|i| Action {
-                title: format!("import `{name}` from `{}`", i.module),
+                title: format!("import `{name}` from `{}`", self.import_path(i.module)),
                 kind: "quickfix",
                 edits: vec![i.edit],
             })
@@ -114,7 +114,7 @@ impl Ide<'_> {
             .tree
             .nodes()
             .filter(|n| n.kind == K::ImportDecl)
-            .flat_map(|n| import_entries(n, text))
+            .flat_map(|n| m.import_entries(n, text))
             .collect();
         let class = class_head(path);
         let mut out = Vec::new();
@@ -141,7 +141,7 @@ impl Ide<'_> {
                     import_line_edit(
                         &m.tree,
                         m.file,
-                        &format!("import {module} exposing ({name})"),
+                        &format!("import {} exposing ({name})", self.import_path(module)),
                     )
                 };
                 out.push(TypeImport {
