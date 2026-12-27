@@ -18,9 +18,9 @@ export const chain = (xs) => {
 export const listed = (xs) => {
   const $t2 = [];
   for (const x of xs) {
-    const $fuse1 = x * 2;
-    if ($fuse1 > 2) {
-      $t2.push($fuse1 + 1);
+    const $fuse2 = x * 2;
+    if ($fuse2 > 2) {
+      $t2.push($fuse2 + 1);
     }
   }
   return $t2;

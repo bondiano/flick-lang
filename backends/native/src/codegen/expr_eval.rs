@@ -162,8 +162,12 @@ impl FnLower<'_> {
             SpecExprKind::Generate { body, .. } => self.lower_generate(body, expr, live_after),
             SpecExprKind::Yield(inner) => self.lower_yield(inner, expr.span, live_after),
             SpecExprKind::Each {
-                source, pat, body, ..
-            } => self.lower_each(source, pat, body, expr.span, live_after),
+                stop,
+                source,
+                pat,
+                body,
+                ..
+            } => self.lower_each(stop.as_deref(), source, pat, body, expr.span, live_after),
             SpecExprKind::Record { fields, .. } => {
                 self.lower_record(fields, expr.ty.as_ref(), live_after)
             }

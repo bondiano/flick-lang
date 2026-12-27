@@ -315,6 +315,33 @@ impl FnLower<'_> {
             return Ok(val);
         }
         let span = whole.span;
+        let binding = self.lookup_foreign_binding(module, name);
+        let is_kernel = binding
+            .as_ref()
+            .is_some_and(|(m, _)| m == "flick:rt" || m == "flick:String");
+        // Kernel intrinsics are lowered directly to typed LLVM operations and
+        // never need generic heap-boxed arguments added by polymorphic foreign calls.
+        let unboxed_args: Vec<&SpecExpr> = args
+            .iter()
+            .map(|&a| {
+                if is_kernel && let SpecExprKind::Box { expr: inner, .. } = &a.kind {
+                    inner.as_ref()
+                } else {
+                    a
+                }
+            })
+            .collect();
+        let args = unboxed_args.as_slice();
+
+        // Strictly borrowing read-only kernels avoid retain+release pairs on live
+        // locals inside tight fused loops (`#2561`).
+        if let Some((fmod, fname)) = binding.as_ref()
+            && let Some(val) =
+                self.try_lower_borrowed_kernel_foreign(fmod, fname, args, whole, live_after)?
+        {
+            return Ok(val);
+        }
+
         // Strictly borrowing string/host foreigns avoid retain+release pairs on live locals.
         match (module, name) {
             ("String", "length") if args.len() == 1 => {

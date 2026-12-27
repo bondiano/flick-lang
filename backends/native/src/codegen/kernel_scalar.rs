@@ -1,20 +1,115 @@
 //! Kernel foreign dispatcher plus `List`, bitwise, numeric conversion, `show`,
 //! and `defect` `"flick:rt"` intrinsics for `flick/native`.
 
+use std::collections::BTreeSet;
+
 use flick_backend_support::specialize::SpecExpr;
 use flick_ir::{IrType, Lang, TypeRef};
 
+use super::CodegenError;
 use super::closure::lower_closure_call;
 use super::collections::{
     collection_elem_layout, collection_item_type, emit_array_element_load, emit_array_element_store,
 };
 use super::expr::FnLower;
 use super::numeric::{LlvmVal, emit_shift};
-use super::ownership::emit_release_val;
+use super::ownership::{collect_used_locals, emit_release_val};
 use super::runtime_calls::TAG_LIST;
 use super::types::{LlvmType, lang_of};
 
 impl FnLower<'_> {
+    /// Borrow-aware fast path for read-only collection kernels so fused scalar
+    /// loops emit zero retain/release traffic per iteration (`#2561`).
+    pub(super) fn try_lower_borrowed_kernel_foreign(
+        &mut self,
+        fmod: &str,
+        fname: &str,
+        args: &[&SpecExpr],
+        whole: &SpecExpr,
+        live_after: &BTreeSet<String>,
+    ) -> Result<Option<LlvmVal>, CodegenError> {
+        if fmod != "flick:rt" {
+            return Ok(None);
+        }
+        match fname {
+            "bytesLength" if args.len() == 1 => {
+                self.rt.require_bytes(self.mw);
+                let (bs, rel) = self.borrow_expr(args[0], live_after)?;
+                let out = self.fw.fresh_reg("blen");
+                self.fw.emit(&format!(
+                    "{out} = call i32 @flick_bytes_len(ptr {})",
+                    bs.repr
+                ));
+                if rel {
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &bs);
+                }
+                Ok(Some(LlvmVal::new(LlvmType::I32, out)))
+            }
+            "bytesAt" if args.len() == 2 => {
+                self.rt.require_bytes(self.mw);
+                let mut idx_live = live_after.clone();
+                collect_used_locals(args[1], &self.direct_closures, &mut idx_live);
+                let idx = self.lower_expr_live(args[0], &idx_live)?;
+                let (bs, rel) = self.borrow_expr(args[1], live_after)?;
+                let out = self.fw.fresh_reg("bat");
+                self.fw.emit(&format!(
+                    "{out} = call i32 @flick_bytes_at(ptr {}, i32 {})",
+                    bs.repr, idx.repr
+                ));
+                if rel {
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &bs);
+                }
+                Ok(Some(LlvmVal::new(LlvmType::I32, out)))
+            }
+            "ownedArraySliceLength" if args.len() == 1 => {
+                self.rt.require_array(self.mw);
+                let (sl, rel) = self.borrow_expr(args[0], live_after)?;
+                let len = self.fw.fresh_reg("oslen");
+                self.fw.emit(&format!(
+                    "{len} = call i32 @flick_owned_len(ptr {})",
+                    sl.repr
+                ));
+                if rel {
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &sl);
+                }
+                Ok(Some(LlvmVal::new(LlvmType::I32, len)))
+            }
+            "ownedArraySliceGet" if args.len() == 2 => {
+                self.rt.require_array(self.mw);
+                let mut sl_live = live_after.clone();
+                collect_used_locals(args[1], &self.direct_closures, &mut sl_live);
+                let (sl, rel) = self.borrow_expr(args[0], &sl_live)?;
+                let idx = self.lower_expr_live(args[1], live_after)?;
+                let elem_ref = collection_item_type(args[0].ty.as_ref()).or(whole.ty.as_ref());
+                let (elem_ty, elem_size, elem_kind) = collection_elem_layout(
+                    self.program,
+                    self.catalog,
+                    elem_ref,
+                    self.rt.profile.pointer_bits,
+                );
+                let loaded = self.emit_owned_elem_load(&sl, &idx, elem_ty, elem_size, elem_kind);
+                if rel {
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &sl);
+                }
+                Ok(Some(loaded))
+            }
+            "listLength" if args.len() == 1 => {
+                self.rt.require_array(self.mw);
+                let (xs, rel) = self.borrow_expr(args[0], live_after)?;
+                let out = self.fw.fresh_reg("llen");
+                self.fw.emit(&format!(
+                    "{out} = call i32 @flick_array_len(ptr {})",
+                    xs.repr
+                ));
+                if rel {
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &xs);
+                }
+                Ok(Some(LlvmVal::new(LlvmType::I32, out)))
+            }
+            _ => Ok(None),
+        }
+    }
+
     /// Attempts to lower a `"flick:rt"` or `"flick:String"` kernel foreign call.
     /// Returns `Some(val)` if handled, or `None` to let the caller fall back to WIT.
     pub(super) fn try_lower_kernel_foreign(

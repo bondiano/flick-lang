@@ -602,4 +602,34 @@ fn negative_proof_premise_mutations_record_exact_skip_reasons() {
             buffer: "ss".into()
         })
     );
+
+    // 11. Non-byte-scan `i < len && !done` refuses.
+    let sc = bin(
+        BinOp::And,
+        cond,
+        se(SpecExprKind::Not(Box::new(var("done"))), None),
+    );
+    let sb = se(
+        SpecExprKind::Block(
+            vec![
+                SpecStmt::Expr(se(
+                    SpecExprKind::Storage(
+                        StorageOp::ArrayLoad {
+                            owner: StorageOwner::Local("r".into()),
+                        },
+                        vec![local("a", Some(local_arr_ty(int_ty()))), var("i")],
+                        None,
+                    ),
+                    Some(int_ty()),
+                )),
+                step_stmt(1),
+            ],
+            Box::new(se(SpecExprKind::Lit(Lit::Unit), None)),
+        ),
+        None,
+    );
+    assert_eq!(
+        prove_dense_while_loop(&sc, &sb, None, &ctx),
+        Err(DenseLoopSkipReason::UnsupportedEarlyExit)
+    );
 }
