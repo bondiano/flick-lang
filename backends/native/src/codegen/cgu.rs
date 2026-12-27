@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 
 use flick_backend_support::specialize::{SpecializedProgram, SymbolId};
-use flick_ir::Program;
+use flick_ir::{OwnershipEvidence, Program};
 
 use super::cgu_deps::collect_referenced_symbols;
 use super::cps_analyze::CpsPlan;
@@ -123,6 +123,7 @@ pub(super) fn emit_cgu_units(
     registry: &TypeRegistry,
     cps_plan: &CpsPlan,
     base_catalog: &UnboxedCatalog,
+    ownership_evidence: &[OwnershipEvidence],
     roots: &[(String, String)],
     profile: TargetProfile,
     sources: &SourceIndex,
@@ -193,7 +194,8 @@ pub(super) fn emit_cgu_units(
                     &mut mw,
                     &mut rt,
                     scc,
-                    options.range_opt,
+                    ownership_evidence,
+                    options,
                 )?;
             }
         }
@@ -217,7 +219,8 @@ pub(super) fn emit_cgu_units(
                 def,
                 sig,
                 &tail_mode,
-                options.range_opt,
+                ownership_evidence,
+                options,
                 linkage,
             )?;
         }

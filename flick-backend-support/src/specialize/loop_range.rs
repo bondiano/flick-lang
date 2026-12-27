@@ -5,6 +5,9 @@
 //! specialized IR (`SpecExpr`), including closed pure scalar inline effect arms.
 //! Any overflow, negative dividend, unknown/non-positive divisor, broken branch
 //! bound, or excessive loop body size fails closed (`None`).
+//!
+//! Contiguous dense collection loop bounds, aliasing, alignment, and SIMD
+//! vectorization proofs extend this loop-proof layer in [`super::dense_loop`] (`#2562`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ptr;

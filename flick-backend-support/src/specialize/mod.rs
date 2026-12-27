@@ -30,6 +30,7 @@
 mod canonical_dict;
 mod classify;
 pub mod defunc;
+pub mod dense_loop;
 mod engine;
 mod ir;
 mod ir_walk;
@@ -41,6 +42,8 @@ mod type_util;
 mod types;
 mod work;
 
+#[cfg(test)]
+mod dense_loop_tests;
 #[cfg(test)]
 mod loop_range_tests;
 #[cfg(test)]

@@ -309,6 +309,11 @@ impl FnLower<'_> {
         whole: &SpecExpr,
         live_after: &BTreeSet<String>,
     ) -> Result<LlvmVal, CodegenError> {
+        if let Some(val) =
+            self.try_lower_dense_foreign_call(module, name, args, whole, live_after)?
+        {
+            return Ok(val);
+        }
         let span = whole.span;
         // Strictly borrowing string/host foreigns avoid retain+release pairs on live locals.
         match (module, name) {

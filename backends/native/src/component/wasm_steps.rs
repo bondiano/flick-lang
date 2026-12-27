@@ -82,9 +82,11 @@ pub(super) fn append_wasm_link(
     let mut link_deps: Vec<String> = unit_inputs.iter().map(|u| u.step_id.clone()).collect();
 
     // Freestanding wasm32 modules link a verified prebuilt archive when supplied
-    // by the host, otherwise compile only the needed freestanding C99 slices.
+    // by the host (unless `+simd128` requests SIMD-enabled runtime codegen),
+    // otherwise compile only the needed freestanding C99 slices.
     if !emitted.runtime_usage.is_empty() {
-        if let Some(archive_bytes) = prebuilt_runtime {
+        let use_prebuilt = emitted.profile.llvm_mattr() != Some("+simd128");
+        if use_prebuilt && let Some(archive_bytes) = prebuilt_runtime {
             artifacts.push(Artifact {
                 id: "wasm-rt-archive".into(),
                 path: "libflick_rt.a".into(),
@@ -131,23 +133,29 @@ pub(super) fn append_wasm_link(
                 let obj_path = format!("rt_{idx}.o");
                 let mut inputs = vec![InputRef::Artifact(art_id)];
                 inputs.extend(header_inputs.iter().cloned());
+                let mut cc_args = vec![
+                    "--target=wasm32-unknown-unknown".into(),
+                    "-std=c99".into(),
+                    "-ffreestanding".into(),
+                    "-fno-builtin".into(),
+                    "-Wno-unused-command-line-argument".into(),
+                    policy.llvm_opt.clang_flag().into(),
+                ];
+                if emitted.profile.llvm_mattr() == Some("+simd128") {
+                    cc_args.push("-msimd128".into());
+                }
+                cc_args.extend([
+                    "-Iruntime/include".into(),
+                    "-c".into(),
+                    rel_path,
+                    "-o".into(),
+                    obj_path.clone(),
+                ]);
                 steps.push(ToolchainStep {
                     id: step_id.clone(),
                     dependencies: Vec::new(),
                     toolchain: clang_tool.clone(),
-                    arguments: vec![
-                        "--target=wasm32-unknown-unknown".into(),
-                        "-std=c99".into(),
-                        "-ffreestanding".into(),
-                        "-fno-builtin".into(),
-                        "-Wno-unused-command-line-argument".into(),
-                        policy.llvm_opt.clang_flag().into(),
-                        "-Iruntime/include".into(),
-                        "-c".into(),
-                        rel_path,
-                        "-o".into(),
-                        obj_path.clone(),
-                    ],
+                    arguments: cc_args,
                     environment: vec![OptionValue {
                         key: "NIX_HARDENING_ENABLE".into(),
                         value: String::new(),

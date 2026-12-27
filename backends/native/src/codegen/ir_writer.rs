@@ -112,6 +112,8 @@ pub struct ModuleWriter {
     utf8_pool: BTreeMap<Vec<u8>, String>,
     debug_subprograms: Vec<DebugSubprogram>,
     debug_locs: Vec<DebugLoc>,
+    next_extra_meta: u32,
+    extra_meta: Vec<(u32, String)>,
     pub source_map: Vec<SourceMapEntry>,
 }
 
@@ -145,8 +147,29 @@ impl ModuleWriter {
             utf8_pool: BTreeMap::new(),
             debug_subprograms: Vec::new(),
             debug_locs: Vec::new(),
+            next_extra_meta: 1_000_000,
+            extra_meta: Vec::new(),
             source_map: Vec::new(),
         }
+    }
+
+    /// Reserves a unique non-debug LLVM metadata ID (for `!llvm.loop`, `!alias.scope`, `!noalias`).
+    pub fn reserve_meta_id(&mut self) -> u32 {
+        let id = self.next_extra_meta;
+        self.next_extra_meta += 1;
+        id
+    }
+
+    /// Defines a previously reserved metadata node `!{id} = {body}`.
+    pub fn define_meta(&mut self, id: u32, body: String) {
+        self.extra_meta.push((id, body));
+    }
+
+    /// Allocates and defines a new metadata node, returning its ID.
+    pub fn push_meta(&mut self, body: String) -> u32 {
+        let id = self.reserve_meta_id();
+        self.define_meta(id, body);
+        id
     }
 
     /// Registers a core WebAssembly function import via LLVM `wasm-import-module`
@@ -380,6 +403,9 @@ impl ModuleWriter {
         }
         if self.emit_debug && !self.debug_subprograms.is_empty() {
             write_debug_metadata(&mut out, sources, &self.debug_subprograms, &self.debug_locs);
+        }
+        for (id, body) in &self.extra_meta {
+            let _ = writeln!(out, "!{id} = {body}");
         }
         out
     }
