@@ -224,10 +224,10 @@ let often n =
 
 repeat : Int -> Point -> Int ->{IO} Int
 let rec repeat times p acc =
+  Host.raw_stdout_line "run"
   if times == 0 then
     acc
   else
-    if times == 5 then Host.raw_stdout_line "run"
     repeat (times - 1) p (acc % 1000 + sum_point 8 p)
 
 // the Engine makes the list, because a region has no output

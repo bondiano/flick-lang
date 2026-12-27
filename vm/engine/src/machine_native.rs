@@ -6,7 +6,7 @@ use std::marker::PhantomData;
 use std::sync::atomic::Ordering;
 
 #[cfg(feature = "wasm-region-emit")]
-use super::machine_native_region::RegionBackoffTable;
+use super::machine_region_backoff::{RegionBackoffTable, counts_for_backoff};
 
 use crate::native::compiled::CompiledLoopTable;
 use crate::native::region::CompiledRegionModule;
@@ -25,11 +25,6 @@ use flick_vm_core::{Error, ExecutionReport, Heap, ProgramOutcome, Value, next_ex
 use flick_vm_stdlib::ConsoleSink;
 use flick_vm_stdlib::HostMode;
 
-#[cfg(feature = "wasm-region-emit")]
-use super::flat_cold_boundary::{
-    export_outcome_preserving_error, import_values_consuming, new_flat_heap_like,
-};
-#[cfg(not(feature = "wasm-region-emit"))]
 use super::flat_cold_boundary::{
     export_outcome_preserving_error, import_values_consuming, new_flat_heap_like,
 };
@@ -67,6 +62,9 @@ impl<'p> NativeRuntime<'p> {
     ) -> Self {
         #[cfg(feature = "wasm-region-emit")]
         {
+            if !counts_for_backoff(region_hook) {
+                regions.compile_now();
+            }
             Self {
                 loops,
                 regions,
