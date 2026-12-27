@@ -273,6 +273,15 @@ pub(super) fn apply_prepare_opts(prepared: &mut Prepared, opts: PrepareOpts, ses
     );
 }
 
+/// The initializer of each global of `program`.
+pub(super) fn initializers(program: &Program) -> BTreeMap<Name, CodeId> {
+    // `collect` sorts first, and each type has a sort of its own in the browser module
+    let mut initializers = BTreeMap::new();
+    let globals = program.globals.iter();
+    initializers.extend(globals.map(|global| (global.name.clone(), global.initializer)));
+    initializers
+}
+
 /// Prepares `entry` under `opts`, with plugin calls when `plugins` are linked
 /// and native C FFI calls when `native_ffi` is enabled.
 #[expect(
@@ -294,11 +303,7 @@ pub(super) fn prepare_inner(
         Cow::Borrowed(program)
     };
     let program = effective_program.as_ref();
-    let initializers: BTreeMap<_, _> = program
-        .globals
-        .iter()
-        .map(|global| (global.name.clone(), global.initializer))
-        .collect();
+    let initializers = initializers(program);
     if !initializers.contains_key(entry) {
         return Err(PrepareError::UnknownEntry(entry.clone()));
     }
