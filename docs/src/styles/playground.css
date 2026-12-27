@@ -638,7 +638,8 @@ main:has(#flick-playground):not(:has(.tour-lesson)) .sl-container { max-width: n
   color: var(--sl-color-gray-3);
   font-size: 0.75rem;
 }
-.fp-result .fp-pane-header .fp-choice {
+.fp-pane-header.fp-tabs .fp-choice {
+  flex: none;
   height: 2rem;
   min-height: 2rem;
   padding: 0.4rem 0.48rem 0.1rem;
@@ -1454,3 +1455,8 @@ main:has(.tour-lesson) .sl-container { max-width: none; }
 @media (prefers-reduced-motion: reduce) {
   .fp button, .fp-split::before, .fp-gallery-button svg, .fp-packages-button svg, .fp-next-cta { transition: none; }
 }
+
+/* A step of a project course: the tests of its last check. */
+.fp-lesson-cases { margin-top: 0.75rem; font-size: 0.8125rem; }
+.fp-lesson .fp-lesson-cases ul { padding-left: 0; list-style: none; }
+.fp-case-message { margin: 0.25rem 0 0 1.25rem; white-space: pre-wrap; color: var(--sl-color-gray-2); }

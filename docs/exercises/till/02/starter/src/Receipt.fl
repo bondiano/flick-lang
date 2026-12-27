@@ -1,0 +1,7 @@
+module Receipt exposing (line)
+
+import Price
+
+/// The last line of a receipt: the sum after `percent` off.
+line : Int -> List Int -> String
+let line percent prices = "To pay: \{show (Price.discounted percent (Price.total prices))}"

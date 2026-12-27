@@ -16,6 +16,7 @@ use flick_ir::{Dict, Expr, ExprKind, ItemKind, Module, OptimizeMode};
 
 use self::queues::{PolyCursor, RefQueues, enqueue_refs, walk_dict};
 use super::telemetry::BodyKey;
+use super::value::Copying;
 use crate::Known;
 use crate::opt::{Generics, devirt};
 
@@ -30,7 +31,7 @@ struct DefEntry {
     type_params: Vec<String>,
     dicts: Vec<String>,
     body: Expr,
-    export_safe: bool,
+    copying: Copying,
 }
 
 /// Immutable snapshot of pure definitions and instance methods available to
@@ -115,6 +116,7 @@ impl DefTable {
                     type_params,
                     dicts,
                     body,
+                    inline,
                     ..
                 } => {
                     let key = value_key(&module.name, name);
@@ -130,7 +132,7 @@ impl DefTable {
                             type_params: type_params.clone(),
                             dicts: dicts.clone(),
                             body: body.clone(),
-                            export_safe: true,
+                            copying: Copying::of(*inline, true),
                         },
                     );
                 }
@@ -144,7 +146,7 @@ impl DefTable {
                                 type_params: Vec::new(),
                                 dicts: info.context.clone(),
                                 body: code.clone(),
-                                export_safe: true,
+                                copying: Copying::Anywhere,
                             },
                         );
                     }
@@ -174,7 +176,7 @@ impl DefTable {
                                         type_params: Vec::new(),
                                         dicts,
                                         body,
-                                        export_safe: true,
+                                        copying: Copying::Anywhere,
                                     },
                                 );
                             }
@@ -265,7 +267,7 @@ impl DefTable {
                             type_params: g.type_params,
                             dicts: g.dicts,
                             body: g.body,
-                            export_safe: export_generics(owner, name).is_some(),
+                            copying: Copying::of(g.inline, export_generics(owner, name).is_some()),
                         })
                 });
                 if let Some(entry) = found {
@@ -349,7 +351,7 @@ impl DefTable {
                 type_params: Vec::new(),
                 dicts,
                 body,
-                export_safe: true,
+                copying: Copying::Anywhere,
             },
         );
     }
@@ -369,7 +371,7 @@ impl DefTable {
                 type_params: Vec::new(),
                 dicts: context,
                 body,
-                export_safe: true,
+                copying: Copying::Anywhere,
             },
         );
     }
@@ -378,13 +380,13 @@ impl DefTable {
         &self,
         module: &str,
         name: &str,
-    ) -> Option<(&[String], &[String], &Expr, bool)> {
+    ) -> Option<(&[String], &[String], &Expr, Copying)> {
         self.defs.get(value_key(module, name).as_str()).map(|e| {
             (
                 e.type_params.as_slice(),
                 e.dicts.as_slice(),
                 &e.body,
-                e.export_safe,
+                e.copying,
             )
         })
     }
@@ -394,10 +396,10 @@ impl DefTable {
         module: &str,
         instance: &str,
         method: &str,
-    ) -> Option<(&[String], &Expr, bool)> {
+    ) -> Option<(&[String], &Expr, Copying)> {
         self.defs
             .get(method_key(module, instance, method).as_str())
-            .map(|e| (e.dicts.as_slice(), &e.body, e.export_safe))
+            .map(|e| (e.dicts.as_slice(), &e.body, e.copying))
     }
 
     pub(super) fn super_dict(
@@ -456,12 +458,12 @@ fn lookup_method_entry(
     lookup
         .raw_method(owner, instance, method)
         .map(|(dicts, body)| {
-            let export_safe = export_generics(owner, &format!("{instance}#{method}")).is_some();
+            let exported = export_generics(owner, &format!("{instance}#{method}")).is_some();
             DefEntry {
                 type_params: Vec::new(),
                 dicts,
                 body,
-                export_safe,
+                copying: Copying::of(None, exported),
             }
         })
 }

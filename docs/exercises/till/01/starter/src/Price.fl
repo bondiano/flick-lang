@@ -1,0 +1,5 @@
+module Price exposing (total)
+
+/// What the goods with these prices cost together.
+total : List Int -> Int
+let total prices = todo

@@ -1,0 +1,20 @@
+module Main exposing (main, prices)
+
+import FileSystem
+import Host
+import Platform
+import PlatformError
+import Price
+
+/// The prices in the file `name`, one on a line.
+prices : String ->{Async, FileSystem.FileSystem; PlatformError.PlatformError} List Int
+let prices name = [String.length (FileSystem.read_file_string name)]
+
+main : Unit ->{Host.Console, Async} Unit
+let main () =
+  try
+    provide FileSystem.node {
+      Platform.stdout_line "Total: \{show (Price.total (prices "prices.txt"))}"
+    }
+  with
+  | PlatformError.PlatformError reason -> Platform.stderr_line "No prices: \{show reason}"

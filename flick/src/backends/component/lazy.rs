@@ -23,13 +23,22 @@ use sha2::{Digest, Sha256};
 
 use super::super::{foreign, options, runtimes};
 use crate::cache::verified;
-use crate::{component, timings};
+use crate::{component, saved, timings};
 
 /// The kind of a kept answer, which a checksum binds to its component and input.
 const ANSWER_RECORD: &str = "backend-packages-cbor-v1";
 
 /// The size past which a file is no answer of a component.
 const ANSWER_LIMIT: usize = 256 << 20;
+
+/// The directory of a backend's answers, in the one named by its digest.
+const ANSWERS: &str = "packages";
+
+/// How many answers of one backend are kept: each state of a project's files leaves one.
+const KEPT_ANSWERS: usize = 256;
+
+/// How many backends keep their answers: a new Flick brings new ones.
+const KEPT_BACKENDS: usize = 8;
 
 /// Where the bytes of a component are, until a call needs them.
 pub(crate) enum Source {
@@ -170,7 +179,7 @@ fn answer_action(
     options: &[OptionValue],
 ) -> Option<String> {
     let key = answer_key(files, dependencies, options)?;
-    Some(format!("{sha256}/packages/{key}"))
+    Some(format!("{sha256}/{ANSWERS}/{key}"))
 }
 
 /// The SHA-256 of a `packages` input, every part framed by its length: the
@@ -319,6 +328,12 @@ impl Backend for Lazy {
         {
             // a store that cannot be written only costs the next build a call
             let _ = verified::write(&path, ANSWER_RECORD, &action, bytes);
+            if let Some(answers) = path.parent() {
+                saved::keep_newest(answers, KEPT_ANSWERS);
+            }
+            if let Some(backends) = path.ancestors().nth(3) {
+                saved::keep_newest_dirs(backends, ANSWERS, KEPT_BACKENDS);
+            }
         }
         answer
     }
