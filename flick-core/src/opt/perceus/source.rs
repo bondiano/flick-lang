@@ -1,9 +1,4 @@
 //! Checked compiler IR to closure-converted, explicitly owned ANF.
-//!
-//! Both debug and optimized modules use this same entry point. Unsupported
-//! forms are errors with their original source span, never a fallback to
-//! the substitution model. Generated branch helpers are transparent code
-//! boundaries, not source-function return boundaries.
 
 mod aggregates;
 mod app_fail;
@@ -33,8 +28,13 @@ mod entry_points;
 use entry_points::lower_in;
 pub use entry_points::{
     lower_roots_for_attach_client, lower_roots_typed,
-    lower_roots_with_declarations_without_list_fuse, lower_roots_with_foreign_bridge,
+    lower_roots_with_declarations_without_list_fuse, lower_roots_with_declarations_without_reuse,
+    lower_roots_with_declarations_without_transients, lower_roots_with_foreign_bridge,
     lower_roots_with_stdlib_bridge,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use entry_points::{
+    lower_roots_specialized, lower_roots_with_declarations_and_fusion_report, lower_specialized,
 };
 mod expr_builder;
 mod failures;
@@ -175,13 +175,16 @@ mod structural;
 mod tests;
 #[cfg(test)]
 mod tests_host_foreign;
+#[cfg(not(target_arch = "wasm32"))]
+mod transient_sessions;
+mod transient_synth;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 #[cfg(not(target_arch = "wasm32"))]
-use flick_backend_support::ownership::ModuleOwnershipPlan;
+use flick_backend_support::opt::FusionReport;
 #[cfg(not(target_arch = "wasm32"))]
-use flick_backend_support::specialize::SpecializedProgram;
+use flick_backend_support::ownership::ModuleOwnershipPlan;
 use flick_ir::{Constructor, Dict, Foreign, InstanceInfo, Shape, TypeRef};
 
 use crate::iface::Interface;
@@ -213,6 +216,8 @@ struct LowerFlags {
     allow_native_c_ffi: bool,
     enable_reuse: bool,
     enable_list_fuse: bool,
+    collect_fusion_report: bool,
+    enable_transients: bool,
     /// Whether the engine that prepares the program confirms its `@no_alloc`.
     confirms_no_alloc: bool,
 }
@@ -225,6 +230,8 @@ impl Default for LowerFlags {
             allow_native_c_ffi: false,
             enable_reuse: true,
             enable_list_fuse: true,
+            collect_fusion_report: false,
+            enable_transients: true,
             confirms_no_alloc: false,
         }
     }
@@ -303,38 +310,6 @@ pub fn lower_roots_with_declarations<'a>(
     lower_roots_with_aggregates(modules, declarations, roots, AggregatePolicy::default())
 }
 
-/// Lowers a `#743` [`SpecializedProgram`](flick_backend_support::specialize::SpecializedProgram)
-/// together with its source [`Module`]s starting from `entry`, automatically
-/// deriving unboxed aggregate selections, typed-cell
-/// [`CellLayout`](crate::ir::memory::CellLayout) descriptors, and
-/// `BoxAggregate` / `UnboxBorrow` / `UnboxConsume` fallback boundaries from
-/// `#742` [`TypeLayout`](flick_backend_support::layout::TypeLayout)s.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn lower_specialized<'a>(
-    modules: &'a [Module],
-    specialized: &'a SpecializedProgram,
-    declarations: impl IntoIterator<Item = &'a Interface>,
-    entry: &Name,
-) -> Result<Program, LowerError> {
-    lower_roots_specialized(modules, specialized, declarations, &[entry])
-}
-
-/// Lowers a `#743` [`SpecializedProgram`](flick_backend_support::specialize::SpecializedProgram)
-/// for all `roots` with automatic `#742` layout selection and `#743` fallback
-/// boxing/unboxing.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn lower_roots_specialized<'a>(
-    modules: &'a [Module],
-    specialized: &'a SpecializedProgram,
-    declarations: impl IntoIterator<Item = &'a Interface>,
-    roots: &[&Name],
-) -> Result<Program, LowerError> {
-    let materialized = specialize_bridge::materialize_specialized_modules(modules, specialized);
-    let policy = AggregatePolicy::from_specialized(&materialized, specialized);
-    let decls: Vec<&Interface> = declarations.into_iter().collect();
-    lower_roots_with_aggregates(&materialized, decls, roots, policy)
-}
-
 /// [`lower_roots_with_declarations`] with an explicit [`AggregatePolicy`]
 /// selecting which constructors/types lower as unboxed by-value aggregates.
 pub fn lower_roots_with_aggregates<'a>(
@@ -353,29 +328,6 @@ pub fn lower_roots_with_aggregates<'a>(
         BTreeMap::new(),
         BTreeSet::new(),
         aggregates,
-    )
-}
-
-/// [`lower_roots_with_declarations`] with FBIP reuse disabled (pure `dup`/`drop`
-/// baseline for measuring allocations and comparing reused vs non-reused execution).
-pub fn lower_roots_with_declarations_without_reuse<'a>(
-    modules: impl IntoIterator<Item = &'a Module>,
-    declarations: impl IntoIterator<Item = &'a Interface>,
-    roots: &[&Name],
-) -> Result<Program, LowerError> {
-    let declarations =
-        scalar_context::ScalarContext::new(declarations).map_err(LowerError::Declarations)?;
-    lower_in(
-        modules,
-        roots,
-        Some(declarations),
-        LowerFlags {
-            enable_reuse: false,
-            ..LowerFlags::default()
-        },
-        BTreeMap::new(),
-        BTreeSet::new(),
-        AggregatePolicy::default(),
     )
 }
 
@@ -434,7 +386,14 @@ fn global_sources<'a>(
     Ok(sources)
 }
 
-#[allow(clippy::too_many_arguments)]
+struct LowerOutput {
+    program: Program,
+    typed: Option<debug_names::TypedCollector>,
+    #[cfg(not(target_arch = "wasm32"))]
+    fusion_report: FusionReport,
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn lower_in_with_typed<'a>(
     modules: impl IntoIterator<Item = &'a Module>,
     roots: &[&Name],
@@ -444,28 +403,29 @@ fn lower_in_with_typed<'a>(
     external_globals: BTreeSet<Name>,
     aggregates: AggregatePolicy,
     collect_typed: bool,
-) -> Result<(Program, Option<debug_names::TypedCollector>), LowerError> {
-    let LowerFlags {
-        allow_foreign_bridge,
-        stdlib_foreign_only,
-        allow_native_c_ffi,
-        enable_reuse,
-        enable_list_fuse,
-        confirms_no_alloc,
-    } = flags;
+) -> Result<LowerOutput, LowerError> {
     let module_vec: Vec<&'a Module> = modules.into_iter().collect();
     #[cfg(not(target_arch = "wasm32"))]
     let c_catalog = c_abi::CTypeCatalog::from_modules(&module_vec);
     #[cfg(not(target_arch = "wasm32"))]
-    let list_fuse =
-        enable_list_fuse.then(|| list_fuse::ListFuseContext::new(&module_vec, &external_globals));
+    let list_fuse = flags.enable_list_fuse.then(|| {
+        list_fuse::ListFuseContext::new(&module_vec, &external_globals, flags.collect_fusion_report)
+    });
+    #[cfg(not(target_arch = "wasm32"))]
+    let transient_sessions = (flags.enable_reuse && flags.enable_transients)
+        .then(|| transient_sessions::TransientSessionContext::new(&module_vec, &external_globals));
     #[cfg(target_arch = "wasm32")]
-    let _ = (allow_native_c_ffi, enable_list_fuse);
+    let _ = (
+        flags.allow_native_c_ffi,
+        flags.enable_list_fuse,
+        flags.collect_fusion_report,
+        flags.enable_transients,
+    );
     #[cfg(not(target_arch = "wasm32"))]
     let ownership_plans = {
         let root_modules = roots.iter().map(|name| name.module.as_str());
         let reached = flick_ir::Program::reached_from(&module_vec, root_modules);
-        build_ownership_plans(&module_vec, &reached, enable_reuse)
+        build_ownership_plans(&module_vec, &reached, flags.enable_reuse)
     };
     let reached_items = flick_ir::Program::reached_items_from(
         &module_vec,
@@ -474,17 +434,17 @@ fn lower_in_with_typed<'a>(
             .iter()
             .map(|name| (name.module.as_str(), name.name.as_str())),
     );
-    let sources = global_sources(&module_vec, &reached_items, confirms_no_alloc)?;
+    let sources = global_sources(&module_vec, &reached_items, flags.confirms_no_alloc)?;
     #[cfg(not(target_arch = "wasm32"))]
     let (c_structs, c_layouts) = c_structs::CStructs::plan(
-        allow_native_c_ffi,
+        flags.allow_native_c_ffi,
         &c_catalog,
         declarations.as_ref(),
         &module_dirs,
     );
     #[cfg(target_arch = "wasm32")]
     let c_layouts = Vec::new();
-    let bridge_families = if allow_foreign_bridge {
+    let bridge_families = if flags.allow_foreign_bridge {
         foreign_bridge::detect_families(&sources, roots)
     } else {
         foreign_bridge::BridgeFamilies::default()
@@ -493,18 +453,20 @@ fn lower_in_with_typed<'a>(
         declarations,
         #[cfg(not(target_arch = "wasm32"))]
         c_catalog,
-        allow_foreign_bridge,
-        stdlib_foreign_only,
+        allow_foreign_bridge: flags.allow_foreign_bridge,
+        stdlib_foreign_only: flags.stdlib_foreign_only,
         #[cfg(not(target_arch = "wasm32"))]
-        allow_native_c_ffi,
+        allow_native_c_ffi: flags.allow_native_c_ffi,
         #[cfg(not(target_arch = "wasm32"))]
         c_structs,
-        enable_reuse,
+        enable_reuse: flags.enable_reuse,
         aggregates,
         #[cfg(not(target_arch = "wasm32"))]
         ownership_plans,
         #[cfg(not(target_arch = "wasm32"))]
         list_fuse,
+        #[cfg(not(target_arch = "wasm32"))]
+        transient_sessions,
         direct: Direct::new(&module_vec),
         current_in_fallback: false,
         higher_rank_locals: HashMap::new(),
@@ -534,12 +496,21 @@ fn lower_in_with_typed<'a>(
         lower.enqueue_global(root, None);
     }
     lower.pending()?;
-    if allow_foreign_bridge {
+    if flags.allow_foreign_bridge {
         foreign_bridge::resolve_routes(&mut lower.program, lower.bridge_families);
     }
     memory::validate_program_with_externals(&lower.program, &lower.external_globals)
         .map_err(LowerError::Program)?;
-    Ok((lower.program, lower.typed))
+    #[cfg(not(target_arch = "wasm32"))]
+    let fusion_report = lower
+        .list_fuse
+        .map_or_default(list_fuse::ListFuseContext::into_report);
+    Ok(LowerOutput {
+        program: lower.program,
+        typed: lower.typed,
+        #[cfg(not(target_arch = "wasm32"))]
+        fusion_report,
+    })
 }
 
 #[expect(
@@ -562,6 +533,8 @@ struct Lower<'a> {
     ownership_plans: BTreeMap<String, ModuleOwnershipPlan>,
     #[cfg(not(target_arch = "wasm32"))]
     list_fuse: Option<list_fuse::ListFuseContext>,
+    #[cfg(not(target_arch = "wasm32"))]
+    transient_sessions: Option<transient_sessions::TransientSessionContext<'a>>,
     direct: Direct,
     current_in_fallback: bool,
     higher_rank_locals: HashMap<String, FallbackTarget>,
@@ -578,15 +551,10 @@ struct Lower<'a> {
     iterable_loops: HashMap<String, String>,
     active_for_loop: Option<String>,
     in_for_each_body: HashSet<String>,
-    /// The global whose body is being lowered, for debugger names.
     debug_owner: Option<Name>,
-    /// The current global's mode also applies to nested lambdas and helpers.
     optimize: Option<flick_ir::OptimizeMode>,
-    /// Checker types of the unique local names of `debug_owner`.
     debug_types: HashMap<String, TypeRef>,
-    /// Whether the next lambda is the function `debug_owner` binds.
     debug_entry: bool,
-    /// Optional structured typed metadata collector (`#2526`).
     typed: Option<debug_names::TypedCollector>,
 }
 

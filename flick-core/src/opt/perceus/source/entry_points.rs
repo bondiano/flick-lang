@@ -3,10 +3,19 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+#[cfg(not(target_arch = "wasm32"))]
+use flick_backend_support::opt::FusionReport;
+#[cfg(not(target_arch = "wasm32"))]
+use flick_backend_support::specialize::SpecializedProgram;
+
 use crate::iface::Interface;
 use crate::ir::Module;
 use crate::ir::memory::{self, Name, Program, TargetMemoryProfile, TypedMemoryProgram};
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::lower_roots_with_aggregates;
+#[cfg(not(target_arch = "wasm32"))]
+use super::specialize_bridge;
 use super::{AggregatePolicy, LowerError, LowerFlags, lower_in_with_typed, scalar_context};
 
 pub(super) fn lower_in<'a>(
@@ -18,7 +27,7 @@ pub(super) fn lower_in<'a>(
     external_globals: BTreeSet<Name>,
     aggregates: AggregatePolicy,
 ) -> Result<Program, LowerError> {
-    let (program, _) = lower_in_with_typed(
+    Ok(lower_in_with_typed(
         modules,
         roots,
         declarations,
@@ -27,8 +36,91 @@ pub(super) fn lower_in<'a>(
         external_globals,
         aggregates,
         false,
+    )?
+    .program)
+}
+
+/// [`super::lower_roots_with_declarations`] returning both the lowered
+/// [`Program`] and the structured pipeline [`FusionReport`](flick_backend_support::opt::FusionReport)
+/// recording every selected loop and declined candidate (`#2561`).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn lower_roots_with_declarations_and_fusion_report<'a>(
+    modules: impl IntoIterator<Item = &'a Module>,
+    declarations: impl IntoIterator<Item = &'a Interface>,
+    roots: &[&Name],
+) -> Result<(Program, FusionReport), LowerError> {
+    let declarations =
+        scalar_context::ScalarContext::new(declarations).map_err(LowerError::Declarations)?;
+    let out = lower_in_with_typed(
+        modules,
+        roots,
+        Some(declarations),
+        LowerFlags {
+            collect_fusion_report: true,
+            ..LowerFlags::default()
+        },
+        BTreeMap::new(),
+        BTreeSet::new(),
+        AggregatePolicy::default(),
+        false,
     )?;
-    Ok(program)
+    Ok((out.program, out.fusion_report))
+}
+
+/// [`super::lower_roots_with_declarations`] with FBIP reuse disabled (pure
+/// `dup`/`drop` baseline for measuring allocations and comparing reused vs
+/// non-reused execution).
+pub fn lower_roots_with_declarations_without_reuse<'a>(
+    modules: impl IntoIterator<Item = &'a Module>,
+    declarations: impl IntoIterator<Item = &'a Interface>,
+    roots: &[&Name],
+) -> Result<Program, LowerError> {
+    let declarations =
+        scalar_context::ScalarContext::new(declarations).map_err(LowerError::Declarations)?;
+    lower_in(
+        modules,
+        roots,
+        Some(declarations),
+        LowerFlags {
+            enable_reuse: false,
+            ..LowerFlags::default()
+        },
+        BTreeMap::new(),
+        BTreeSet::new(),
+        AggregatePolicy::default(),
+    )
+}
+
+/// Lowers a `#743` [`SpecializedProgram`](flick_backend_support::specialize::SpecializedProgram)
+/// together with its source [`Module`]s starting from `entry`, automatically
+/// deriving unboxed aggregate selections, typed-cell
+/// [`CellLayout`](crate::ir::memory::CellLayout) descriptors, and
+/// `BoxAggregate` / `UnboxBorrow` / `UnboxConsume` fallback boundaries from
+/// `#742` [`TypeLayout`](flick_backend_support::layout::TypeLayout)s.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn lower_specialized<'a>(
+    modules: &'a [Module],
+    specialized: &'a SpecializedProgram,
+    declarations: impl IntoIterator<Item = &'a Interface>,
+    entry: &Name,
+) -> Result<Program, LowerError> {
+    lower_roots_specialized(modules, specialized, declarations, &[entry])
+}
+
+/// Lowers a `#743` [`SpecializedProgram`](flick_backend_support::specialize::SpecializedProgram)
+/// for all `roots` with automatic `#742` layout selection and `#743` fallback
+/// boxing/unboxing.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn lower_roots_specialized<'a>(
+    modules: &'a [Module],
+    specialized: &'a SpecializedProgram,
+    declarations: impl IntoIterator<Item = &'a Interface>,
+    roots: &[&Name],
+) -> Result<Program, LowerError> {
+    let materialized = specialize_bridge::materialize_specialized_modules(modules, specialized);
+    let policy = AggregatePolicy::from_specialized(&materialized, specialized);
+    let decls: Vec<&Interface> = declarations.into_iter().collect();
+    lower_roots_with_aggregates(&materialized, decls, roots, policy)
 }
 
 /// [`super::lower_roots_with_declarations`] with single-use `List` pipeline
@@ -47,6 +139,30 @@ pub fn lower_roots_with_declarations_without_list_fuse<'a>(
         Some(declarations),
         LowerFlags {
             enable_list_fuse: false,
+            ..LowerFlags::default()
+        },
+        BTreeMap::new(),
+        BTreeSet::new(),
+        AggregatePolicy::default(),
+    )
+}
+
+/// [`super::lower_roots_with_declarations`] with transient collection session
+/// materialization disabled, for before/after equivalence tests and allocation
+/// measurements (`#2563`).
+pub fn lower_roots_with_declarations_without_transients<'a>(
+    modules: impl IntoIterator<Item = &'a Module>,
+    declarations: impl IntoIterator<Item = &'a Interface>,
+    roots: &[&Name],
+) -> Result<Program, LowerError> {
+    let declarations =
+        scalar_context::ScalarContext::new(declarations).map_err(LowerError::Declarations)?;
+    lower_in(
+        modules,
+        roots,
+        Some(declarations),
+        LowerFlags {
+            enable_transients: false,
             ..LowerFlags::default()
         },
         BTreeMap::new(),
@@ -151,7 +267,7 @@ pub fn lower_roots_typed<'a>(
 ) -> Result<TypedMemoryProgram, LowerError> {
     let declarations =
         scalar_context::ScalarContext::new(declarations).map_err(LowerError::Declarations)?;
-    let (program, collector) = lower_in_with_typed(
+    let out = lower_in_with_typed(
         modules,
         roots,
         Some(declarations),
@@ -165,8 +281,8 @@ pub fn lower_roots_typed<'a>(
         aggregates,
         true,
     )?;
-    let mut typed = TypedMemoryProgram::new(program, target_profile);
-    if let Some(collector) = collector {
+    let mut typed = TypedMemoryProgram::new(out.program, target_profile);
+    if let Some(collector) = out.typed {
         typed.global_types = collector.global_types;
         typed.signatures = collector.signatures;
         typed.code_identities = collector.code_identities;

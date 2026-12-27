@@ -1424,6 +1424,7 @@ dependencies = [
  "ciborium",
  "serde",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -1621,6 +1622,7 @@ dependencies = [
  "ciborium",
  "flick-backend",
  "flick-core",
+ "flick-ir",
  "flick-test-vm-bytes",
  "flick-test-vm-fixture",
  "flick-vm-core",

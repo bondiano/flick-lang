@@ -222,6 +222,7 @@ impl Machine<'_, '_> {
         let consumed = u64::try_from(fuel - left).unwrap_or(0);
         if let Some(inst) = self.instrumentation.as_deref_mut() {
             inst.metrics.native_region_entries += 1;
+            inst.on_native_bypass(code, "vm-native-region");
         }
         if self.s_uses_live_clock() && !self.is_first_turn() {
             // the others get their turn, as after so many steps

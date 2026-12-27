@@ -381,7 +381,11 @@ pub(crate) fn export_cold(
                 captures: caps,
             })
         }
-        ColdObject::HamtLeaf { hash, entries } => {
+        ColdObject::HamtLeaf {
+            hash,
+            edit_token,
+            entries,
+        } => {
             let mut out = Vec::with_capacity(entries.len());
             for &(k, v) in entries {
                 out.push((
@@ -391,15 +395,26 @@ pub(crate) fn export_cold(
             }
             cold.allocate(Data::HamtLeaf {
                 hash: *hash,
+                edit_token: *edit_token,
                 entries: out,
             })
         }
-        ColdObject::HamtBranch { bitmap, children } => {
+        ColdObject::HamtBranch {
+            bitmap,
+            edit_token,
+            children,
+        } => {
             let out = export_val_slice(flat, cold, children, state)?;
             cold.allocate(Data::HamtBranch {
                 bitmap: *bitmap,
+                edit_token: *edit_token,
                 children: out,
             })
+        }
+        ColdObject::TransientSession(_) => {
+            return Err(Error::UnsupportedPrimitive(
+                "cannot export live transient collection session".into(),
+            ));
         }
         ColdObject::Queue(q) => {
             let eq = export_queue(flat, cold, q, state)?;

@@ -18,6 +18,7 @@ use crate::builtins::runtime_archive::{
     RUNTIME_ARCHIVE_INPUT_PREFIX, RuntimeArchiveSpec, host_clang_version, load_verified,
 };
 use crate::commands::build::BuildPlan;
+use crate::sources::FsHost;
 
 /// Maximum combined bytes of declared resource inputs per build request.
 const RESOURCE_BUDGET: u64 = 64 << 20;
@@ -117,15 +118,14 @@ impl Prepared {
     /// `InputKind::Resource` entries under `resource/<option>/<relative-path>`.
     pub(super) fn path_option_resources(
         &mut self,
+        host: &FsHost,
         project: Option<&Project>,
         output: &BuildPlan,
         descriptor: &Descriptor,
     ) -> Result<(), String> {
         self.attach_verified_runtime_archive();
-        let Some(project) = project else {
-            return Ok(());
-        };
-        for (id, bytes) in resource_inputs(project, descriptor, &output.options.to_wire())? {
+        let root = project.map_or(host.cwd.as_path(), |p| p.root.as_path());
+        for (id, bytes) in resource_inputs_in_root(root, descriptor, &output.options.to_wire())? {
             self.input(id, InputKind::Resource, bytes);
         }
         Ok(())
@@ -226,6 +226,14 @@ pub(in crate::backends) fn resource_inputs(
     descriptor: &Descriptor,
     options: &[OptionValue],
 ) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    resource_inputs_in_root(&project.root, descriptor, options)
+}
+
+fn resource_inputs_in_root(
+    root: &Path,
+    descriptor: &Descriptor,
+    options: &[OptionValue],
+) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let mut inputs = BTreeMap::new();
     let mut total_bytes = 0;
     for parameter in descriptor
@@ -239,7 +247,7 @@ pub(in crate::backends) fn resource_inputs(
         let mut collected = BTreeMap::new();
         for entry in options.iter().filter(|o| o.key == key) {
             let rel = normalize_relative(&entry.value)?;
-            collect_resource(&project.root, name, &rel, &mut collected, &mut total_bytes)?;
+            collect_resource(root, name, &rel, &mut collected, &mut total_bytes)?;
         }
         for (rel, path) in collected {
             let bytes = fs::read(path).map_err(|e| format!("cannot read resource `{rel}`: {e}"))?;

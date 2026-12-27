@@ -2,6 +2,7 @@
 //! (`x86_64-unknown-linux-gnu`) and freestanding core `wasm32`.
 
 mod doctor;
+mod options;
 pub mod policy;
 mod steps;
 mod wasm_steps;
@@ -12,8 +13,7 @@ use std::result;
 use flick_backend::{
     Abi, Artifact, ArtifactKind, Backend, BackendId, BuildRequest, BuildResult,
     CHECK_TARGET_CAPABILITY, Capability, Descriptor, Diagnostic, Environment, InputKind, Inputs,
-    Mode, ModuleRole, NamedRange, OptionDescriptor, Parameter, Profile, Severity, Span,
-    TargetSupport, ValueKind, Verb, VersionRange, command,
+    Mode, ModuleRole, NamedRange, Profile, Severity, Span, TargetSupport, VersionRange, command,
 };
 use flick_backend_support::specialize::templates::{
     ARTIFACT_PREFIX, CAPABILITY as TEMPLATE_CAPABILITY, INPUT_PREFIX, MAX_TEMPLATE_BYTES, Templates,
@@ -26,6 +26,7 @@ use flick_ir::{ItemKind, Program};
 
 use crate::codegen::cgu::CguMode;
 use crate::codegen::ir_writer::SourceIndex;
+use crate::codegen::pgo::CodegenProfile;
 use crate::codegen::target::{TargetKind, TargetProfile};
 use crate::codegen::{self, CodegenError};
 use crate::runtime_assets::archive_guest_key;
@@ -78,116 +79,6 @@ fn option<'a>(request: &'a BuildRequest, key: &str) -> Option<&'a str> {
 
 fn flag(request: &BuildRequest, key: &str) -> bool {
     matches!(option(request, key), Some("true" | "1"))
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "declares official flick/native CLI and target option descriptors in one table"
-)]
-fn native_options() -> Vec<OptionDescriptor> {
-    let mut opts = vec![
-        OptionDescriptor {
-            parameter: Parameter {
-                name: "triple".into(),
-                kind: ValueKind::Text,
-                help: "Explicit LLVM target triple (x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, or wasm32-unknown-unknown)."
-                    .into(),
-                required: false,
-                multiple: false,
-            },
-            default: None,
-            implicit_value: None,
-            choices: Vec::new(),
-            verbs: vec![Verb::Build, Verb::Run],
-        },
-        OptionDescriptor {
-            parameter: Parameter {
-                name: "ir-only".into(),
-                kind: ValueKind::Flag,
-                help: "Emit verified LLVM IR, export metadata, and source map without invoking host linkers."
-                    .into(),
-                required: false,
-                multiple: false,
-            },
-            default: Some("false".into()),
-            implicit_value: None,
-            choices: Vec::new(),
-            verbs: vec![Verb::Build],
-        },
-        OptionDescriptor {
-            parameter: Parameter {
-                name: "range-opt".into(),
-                kind: ValueKind::Text,
-                help: "Enable proved bounded-Int loop specialization (urem + justified no-wrap) with signed fallback."
-                    .into(),
-                required: false,
-                multiple: false,
-            },
-            default: Some("true".into()),
-            implicit_value: None,
-            choices: vec!["true".into(), "false".into()],
-            verbs: vec![Verb::Build, Verb::Run],
-        },
-        OptionDescriptor {
-            parameter: Parameter {
-                name: "cgu-mode".into(),
-                kind: ValueKind::Text,
-                help: "LLVM codegen unit partitioning (`auto`, `module`, or `whole-program`)."
-                    .into(),
-                required: false,
-                multiple: false,
-            },
-            default: Some("auto".into()),
-            implicit_value: None,
-            choices: ["auto", "module", "whole-program"]
-                .map(str::to_owned)
-                .into(),
-            verbs: vec![Verb::Build, Verb::Run],
-        },
-        OptionDescriptor {
-            parameter: Parameter {
-                name: "strip".into(),
-                kind: ValueKind::Flag,
-                help: "Strip symbol tables during linking without rebuilding object files.".into(),
-                required: false,
-                multiple: false,
-            },
-            default: Some("false".into()),
-            implicit_value: None,
-            choices: Vec::new(),
-            verbs: vec![Verb::Build, Verb::Run],
-        },
-        OptionDescriptor {
-            parameter: Parameter {
-                name: "wasm-cabi".into(),
-                kind: ValueKind::Flag,
-                help: "Link freestanding Canonical ABI arena, Perceus heap counters, and UTF-16/list/handle adapters on wasm32."
-                    .into(),
-                required: false,
-                multiple: false,
-            },
-            default: Some("false".into()),
-            implicit_value: None,
-            choices: Vec::new(),
-            verbs: vec![Verb::Build, Verb::Run],
-        },
-        OptionDescriptor {
-            parameter: Parameter {
-                name: "wasm-async-callbacks".into(),
-                kind: ValueKind::Flag,
-                help: "Opt in to async callback and cancellation ticket exports on wasm32 profiles declaring async support."
-                    .into(),
-                required: false,
-                multiple: false,
-            },
-            default: Some("false".into()),
-            implicit_value: None,
-            choices: Vec::new(),
-            verbs: vec![Verb::Build, Verb::Run],
-        },
-    ];
-    opts.extend(policy::option_descriptors());
-    opts
 }
 
 impl Backend for Native {
@@ -261,11 +152,19 @@ impl Backend for Native {
                 });
                 caps
             },
-            options: native_options(),
+            options: options::native_options(),
             launch_runtimes: vec!["node".into()],
-            host_tools: ["opt", "llc", "clang", "wasm-ld", "llvm-ar", "node"]
-                .map(str::to_owned)
-                .into(),
+            host_tools: [
+                "opt",
+                "llc",
+                "clang",
+                "wasm-ld",
+                "llvm-ar",
+                "llvm-profdata",
+                "node",
+            ]
+            .map(str::to_owned)
+            .into(),
             projections: vec![Abi {
                 name: TYPED_MEMORY_IR_SCHEMA.into(),
                 version: TYPED_MEMORY_IR_VERSION.into(),
@@ -317,12 +216,14 @@ impl Backend for Native {
             ));
         }
         let templates = read_templates(request, inputs, &program);
+        let vm_profile = read_vm_profile(request, inputs, &program, &build_policy);
         let roots = collect_roots(request, &program, profile)?;
         let options = emit_options(request, &build_policy).with_cgu_mode(cgu_mode);
-        let mut emitted = codegen::emit_with_templates(
+        let mut emitted = codegen::emit_with_templates_and_profile(
             &program,
             typed_memory.as_ref(),
             Some(&templates),
+            vm_profile.as_ref(),
             &roots,
             profile,
             &sources,
@@ -345,6 +246,17 @@ impl Backend for Native {
             wasm_async_callbacks,
             prebuilt_runtime,
         )?;
+        if let Some(prof) = &vm_profile {
+            for diag in prof.rejection_diagnostics() {
+                result.diagnostics.push(Diagnostic {
+                    code: "P012".into(),
+                    severity: Severity::Note,
+                    message: format!("vm-profile fallback ({:?}): {}", diag.kind, diag.message),
+                    span: None,
+                    notes: Vec::new(),
+                });
+            }
+        }
         for page in templates.pages() {
             let mut bytes = Vec::new();
             ciborium::into_writer(&(ciborium::Value::Bytes(page.bytes), page.uses), &mut bytes)
@@ -363,7 +275,20 @@ impl Backend for Native {
 fn emit_options(request: &BuildRequest, policy: &policy::BuildPolicy) -> codegen::EmitOptions {
     let emit_debug = policy.debug_info.emit_llvm_debug();
     let range_opt = !matches!(option(request, "range-opt"), Some("false" | "0"));
+    let dense_simd = if matches!(option(request, "dense-simd"), Some("false" | "0")) {
+        codegen::DenseSimdMode::Disabled
+    } else {
+        codegen::DenseSimdMode::Enabled
+    };
+    let auto_arenas = match option(request, "auto-arenas") {
+        Some("false" | "0") => false,
+        Some("true" | "1") => true,
+        _ => request.target.profile == Profile::Release,
+    };
     codegen::EmitOptions::new(emit_debug, range_opt)
+        .with_dense_simd(dense_simd)
+        .with_fuse_pipelines(policy.flick_opt)
+        .with_auto_arenas(auto_arenas)
 }
 
 fn resolve_cgu_mode(request: &BuildRequest) -> Result<CguMode> {
@@ -409,6 +334,27 @@ fn read_prebuilt_runtime_archive(
     (bytes.len() >= 8 && &bytes[..8] == b"!<arch>\n").then_some(bytes)
 }
 
+fn read_vm_profile(
+    request: &BuildRequest,
+    inputs: &mut dyn Inputs,
+    program: &Program,
+    policy: &policy::BuildPolicy,
+) -> Option<CodegenProfile> {
+    const VM_PROFILE_PREFIX: &str = "resource/vm-profile/";
+    let resource = request
+        .inputs
+        .iter()
+        .find(|i| i.kind == InputKind::Resource && i.id.starts_with(VM_PROFILE_PREFIX));
+    if let Some(input) = resource {
+        let bytes = inputs.read(&input.id).unwrap_or_default();
+        return Some(CodegenProfile::from_cbor(&bytes, program));
+    }
+    policy
+        .vm_profile
+        .as_ref()
+        .map(|_| CodegenProfile::from_cbor(&[], program))
+}
+
 fn read_templates(request: &BuildRequest, inputs: &mut dyn Inputs, program: &Program) -> Templates {
     let mut templates = Templates::new(&program.lang);
     for input in &request.inputs {
@@ -435,11 +381,16 @@ fn prepare(
     TargetProfile,
     SourceIndex,
 )> {
-    let profile = TargetProfile::resolve(
+    let mut profile = TargetProfile::resolve(
         &request.target.environment.platform,
         option(request, "triple"),
     )
     .map_err(codegen_err)?;
+    if let Some(features) = option(request, "target-features") {
+        profile = profile
+            .with_target_features(features)
+            .map_err(codegen_err)?;
+    }
 
     let program = Program::from_cbor(&request.program).map_err(|e| failure(e.to_string()))?;
     flick_backend::check_storage(request, &program, &["storage.local", "memory.no-alloc"])?;

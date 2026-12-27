@@ -28,6 +28,8 @@ impl FnLower<'_> {
         let saved_locals = self.locals.clone();
         let saved_direct = self.direct_closures.clone();
         let saved_vars = self.vars.clone();
+        let saved_dense = self.dense_scope.clone();
+        let saved_arena_locals = self.arena_locals.clone();
         let mut shadowed_owned: BTreeMap<String, LlvmVal> = BTreeMap::new();
         let mut block_locals: Vec<String> = Vec::new();
         self.var_scopes.push(Vec::new());
@@ -107,11 +109,14 @@ impl FnLower<'_> {
                 &mut shadowed_owned,
                 &mut block_locals,
             )?;
+            self.track_dense_stmt(stmt);
             if self.fw.terminated {
                 let _ = self.var_scopes.pop();
                 self.locals = saved_locals;
                 self.direct_closures = saved_direct;
                 self.vars = saved_vars;
+                self.dense_scope = saved_dense;
+                self.arena_locals = saved_arena_locals;
                 for (k, v) in shadowed_owned {
                     self.owned.insert(k, v);
                 }
@@ -168,9 +173,15 @@ impl FnLower<'_> {
         self.locals = saved_locals;
         self.direct_closures = saved_direct;
         self.vars = saved_vars;
+        self.dense_scope = saved_dense;
+        self.arena_locals = saved_arena_locals;
         Ok(res)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "statement dispatch covering Let (with arena-local tracking), Var, Assign, Expr, and Fun"
+    )]
     pub(super) fn lower_stmt_live(
         &mut self,
         stmt: &SpecStmt,
@@ -191,10 +202,23 @@ impl FnLower<'_> {
                         val_live.remove(*b);
                     }
                 }
+                let is_arena_rhs = self.is_arena_value_expr(value);
                 let val = self.lower_expr_live(value, &val_live)?;
                 for b in &binders {
                     self.stash_shadowed_local(b, after_block, shadowed_owned);
+                    self.arena_locals.remove(*b);
                     block_locals.push((*b).to_owned());
+                }
+                if is_arena_rhs && val.ty == LlvmType::Ptr {
+                    match pat {
+                        SpecPat::Bind(name) => {
+                            self.arena_locals.insert(name.clone());
+                            self.locals.insert(name.clone(), val);
+                            return Ok(());
+                        }
+                        SpecPat::Wild => return Ok(()),
+                        _ => {}
+                    }
                 }
                 self.bind_irrefutable_pat(pat, val, value.ty.as_ref(), after_stmt, value.span)
             }
@@ -246,8 +270,11 @@ impl FnLower<'_> {
                 Ok(())
             }
             SpecStmt::Expr(expr) => {
+                let is_arena = self.is_arena_value_expr(expr);
                 let v = self.lower_expr_live(expr, after_stmt)?;
-                emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &v);
+                if !(is_arena && v.ty == LlvmType::Ptr) {
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &v);
+                }
                 Ok(())
             }
             SpecStmt::Fun {

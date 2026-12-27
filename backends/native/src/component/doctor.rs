@@ -77,6 +77,19 @@ pub(super) fn run(invocation: &Invocation) -> Result<Plan, Vec<Diagnostic>> {
             ),
         }
     }
+    let profdata = invocation
+        .tools
+        .iter()
+        .find(|t| t.id == "llvm-profdata" && !t.sha256.is_empty() && !t.version.is_empty());
+    match profdata {
+        Some(tool) => push(&mut lines, Some(true), "llvm-profdata", &tool.version),
+        None => push(
+            &mut lines,
+            None,
+            "llvm-profdata",
+            "not found (optional; needed only to merge native `--pgo-profile` `.profraw` runs)",
+        ),
+    }
     if in_project && !granted.iter().any(|t| t == "opt") {
         push(
             &mut lines,

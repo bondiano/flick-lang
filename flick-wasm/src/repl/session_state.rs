@@ -1,14 +1,13 @@
 //! Session metadata export/import for `.fvm` VM images (`#1031`) and `#1016`
 //! lost-binding registration for reload fallback.
 
-use std::collections::BTreeMap;
-use std::io::Cursor;
-
 use flick_core::iface::Interface;
+use flick_core::ir::cbor;
 use flick_core::repl::{RedefPlan, Session as CoreSession, SessionPhraseKind};
 use flick_core::sort::{filled, sort_strs, sort_unstable_dyn};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use wasm_bindgen::prelude::*;
 
 use super::compile::{
@@ -120,8 +119,7 @@ impl ReplSession {
         let meta = if meta_cbor.is_empty() {
             ReplImageMeta::default()
         } else {
-            let mut cursor = Cursor::new(meta_cbor);
-            ciborium::from_reader(&mut cursor).map_err(|err| {
+            cbor::read(&mut &*meta_cbor).map_err(|err| {
                 JsValue::from_str(&format!("corrupt REPL metadata in image: {err}"))
             })?
         };

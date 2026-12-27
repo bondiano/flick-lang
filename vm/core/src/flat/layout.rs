@@ -54,6 +54,10 @@ pub const OBJ_FLAG_COLD_PAYLOAD: u8 = 0x08;
 pub const OBJ_FLAG_REUSE_ELIGIBLE: u8 = 0x10;
 pub const OBJ_FLAG_HAS_LAYOUT: u8 = 0x20;
 pub const OBJ_FLAG_REORDERED_RECORD: u8 = 0x40;
+/// Object lives inside a bounded Engine scratch arena slab (`#2564`).
+/// RC dup/drop/reuse skip refcount traffic in O(1); mixed RC children are
+/// released deterministically when the owning scope resets or closes.
+pub const OBJ_FLAG_SCRATCH_ARENA: u8 = 0x80;
 
 pub const HEADER_WORDS: usize = 2;
 pub const SCALAR64_WORDS: usize = 2;

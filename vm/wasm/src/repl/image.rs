@@ -4,6 +4,7 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use flick_core::iface::Interface;
+use flick_core::ir::cbor;
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 
@@ -55,8 +56,7 @@ impl ReplVmSession {
             Vec::new()
         } else {
             let mut rest = interfaces_cbor;
-            ciborium::from_reader(&mut rest)
-                .map_err(|err| format!("invalid interfaces CBOR: {err}"))?
+            cbor::read(&mut rest).map_err(|err| format!("invalid interfaces CBOR: {err}"))?
         };
         let saved = self.host.save_repl_image(interfaces, |_| {
             Ok((!repl_meta_cbor.is_empty()).then(|| repl_meta_cbor.to_vec()))

@@ -349,15 +349,21 @@ pub enum Data {
     /// Mutable O(1) amortized ring-buffer queue (`packages/std/src/Queue.fl`).
     Queue(Box<QueueState>),
     /// Immutable HAMT collision leaf holding `(key, value)` entries in insertion order.
+    /// `edit_token == 0` marks a persistent node; a non-zero token identifies the
+    /// bounded transient session that allocated or copied this node.
     HamtLeaf {
         hash: u32,
+        edit_token: u64,
         entries: Vec<(Value, Value)>,
     },
     /// Immutable 32-way compressed HAMT branch (5-bit LSB-first fragments).
     HamtBranch {
         bitmap: u32,
+        edit_token: u64,
         children: Vec<Value>,
     },
+    /// Bounded edit-token transient collection session (`#2563`).
+    TransientSession(Box<TransientSessionData>),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -427,6 +433,8 @@ pub struct Heap {
     ref_schedule: RefSchedule,
     // Blocks of closed arenas, until the last host operation on them ends.
     closed_blocks: Vec<(ObjectId, Box<ArenaBlock>)>,
+    // Monotonic generator for non-zero transient session edit tokens.
+    edit_token_gen: u64,
 }
 
 static NEXT_HEAP: AtomicUsize = AtomicUsize::new(0);

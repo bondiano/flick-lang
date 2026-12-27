@@ -111,6 +111,7 @@ pub(crate) mod runtime_archive;
 use bundle::decode_modules;
 
 /// Warms only the compact indexed stdlib IR header without decoding module bodies.
+#[cfg(feature = "wasm-backends")]
 pub(crate) fn warm_index(stages_by_class: bool) {
     bundle::warm_index(stages_by_class);
 }

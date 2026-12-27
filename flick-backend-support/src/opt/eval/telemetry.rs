@@ -12,6 +12,7 @@ use flick_ir::{Expr, ExprKind, ItemKind, Module, Span, Stage};
 use serde_json::{Map, Value as JsonValue, json};
 
 use super::StopReason;
+use crate::opt::fuse_list::FusionReport;
 use crate::opt::{BoundsRewrite, ModuleInlineStats, OptimizeReport};
 
 /// Semantic identity of an evaluated IR body (never a raw memory address).
@@ -475,7 +476,8 @@ fn walk_shape(e: &Expr, inside_pure_spine: bool, out: &mut IrShapeCounts) {
     }
 }
 
-/// Deterministic combined telemetry for evaluator + inliner decisions.
+/// Deterministic combined telemetry for evaluator, inliner, bounds, and
+/// pipeline fusion decisions.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct OptimizeTelemetry {
     pub eval: EvalTelemetry,
@@ -483,6 +485,7 @@ pub struct OptimizeTelemetry {
     pub shape_before: IrShapeCounts,
     pub shape_after: IrShapeCounts,
     pub bounds: Vec<BoundsRewrite>,
+    pub fusion: FusionReport,
 }
 
 /// Full report returned by [`crate::opt::optimize_with_telemetry`], separating
@@ -514,6 +517,7 @@ impl OptimizeTelemetryReport {
             "eval": self.telemetry.eval.to_json(),
             "inline": self.telemetry.inline.to_json(),
             "bounds": bounds,
+            "fusion": self.telemetry.fusion.to_json(),
         })
     }
 }

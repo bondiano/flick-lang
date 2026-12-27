@@ -35,12 +35,94 @@ impl FlatHeap {
         self.stats.reuses += 1;
     }
 
-    pub fn alloc_hamt_leaf(&mut self, hash: u32, entries: Vec<(FlatVal, FlatVal)>) -> FlatVal {
-        self.alloc_cold(OBJ_COLD, 0, ColdObject::HamtLeaf { hash, entries })
+    pub fn alloc_hamt_leaf(
+        &mut self,
+        hash: u32,
+        edit_token: u64,
+        entries: Vec<(FlatVal, FlatVal)>,
+    ) -> FlatVal {
+        self.alloc_cold(
+            OBJ_COLD,
+            0,
+            ColdObject::HamtLeaf {
+                hash,
+                edit_token,
+                entries,
+            },
+        )
     }
 
-    pub fn alloc_hamt_branch(&mut self, bitmap: u32, children: Vec<FlatVal>) -> FlatVal {
-        self.alloc_cold(OBJ_COLD, 0, ColdObject::HamtBranch { bitmap, children })
+    pub fn alloc_hamt_branch(
+        &mut self,
+        bitmap: u32,
+        edit_token: u64,
+        children: Vec<FlatVal>,
+    ) -> FlatVal {
+        self.alloc_cold(
+            OBJ_COLD,
+            0,
+            ColdObject::HamtBranch {
+                bitmap,
+                edit_token,
+                children,
+            },
+        )
+    }
+
+    pub fn hamt_node_edit_token(&self, val: FlatVal) -> Result<u64, Error> {
+        let ptr = self.check_ptr(val)?;
+        if word0_kind(self.words[ptr as usize]) != OBJ_COLD {
+            return Err(Error::ExpectedObject);
+        }
+        let aux = word1_aux_id(self.words[ptr as usize + 1]);
+        match self.cold_get(aux) {
+            Some(
+                ColdObject::HamtLeaf { edit_token, .. } | ColdObject::HamtBranch { edit_token, .. },
+            ) => Ok(*edit_token),
+            _ => Err(Error::ExpectedObject),
+        }
+    }
+
+    pub fn alloc_transient_session(
+        &mut self,
+        data: super::transient_session::FlatTransientSessionData,
+    ) -> Result<FlatVal, Error> {
+        let val = self.alloc_cold(OBJ_COLD, 0, ColdObject::TransientSession(Box::new(data)));
+        if let Err(err) = self.check_byte_limit() {
+            let _ = self.drop_val(val);
+            return Err(err);
+        }
+        Ok(val)
+    }
+
+    pub fn transient_session_ref(
+        &self,
+        val: FlatVal,
+    ) -> Result<&super::transient_session::FlatTransientSessionData, Error> {
+        let ptr = self.check_ptr(val)?;
+        if word0_kind(self.words[ptr as usize]) != OBJ_COLD {
+            return Err(Error::ExpectedObject);
+        }
+        let aux = word1_aux_id(self.words[ptr as usize + 1]);
+        match self.cold_get(aux) {
+            Some(ColdObject::TransientSession(sess)) => Ok(sess),
+            _ => Err(Error::ExpectedObject),
+        }
+    }
+
+    pub fn transient_session_mut(
+        &mut self,
+        val: FlatVal,
+    ) -> Result<&mut super::transient_session::FlatTransientSessionData, Error> {
+        let ptr = self.check_ptr(val)?;
+        if word0_kind(self.words[ptr as usize]) != OBJ_COLD {
+            return Err(Error::ExpectedObject);
+        }
+        let aux = word1_aux_id(self.words[ptr as usize + 1]);
+        match self.cold_get_mut(aux) {
+            Some(ColdObject::TransientSession(sess)) => Ok(sess),
+            _ => Err(Error::ExpectedObject),
+        }
     }
 
     #[expect(clippy::type_complexity, reason = "returns hash and leaf entry slice")]
@@ -52,7 +134,7 @@ impl FlatHeap {
         }
         let aux = word1_aux_id(self.words[ptr as usize + 1]);
         match self.cold_get(aux) {
-            Some(ColdObject::HamtLeaf { hash, entries }) => Ok((*hash, entries.as_slice())),
+            Some(ColdObject::HamtLeaf { hash, entries, .. }) => Ok((*hash, entries.as_slice())),
             _ => Err(Error::ExpectedObject),
         }
     }
@@ -65,7 +147,9 @@ impl FlatHeap {
         }
         let aux = word1_aux_id(self.words[ptr as usize + 1]);
         match self.cold_get(aux) {
-            Some(ColdObject::HamtBranch { bitmap, children }) => Ok((*bitmap, children.as_slice())),
+            Some(ColdObject::HamtBranch {
+                bitmap, children, ..
+            }) => Ok((*bitmap, children.as_slice())),
             _ => Err(Error::ExpectedObject),
         }
     }
@@ -157,6 +241,47 @@ impl FlatHeap {
         Ok(())
     }
 
+    pub fn hamt_leaf_replace_all_unique(
+        &mut self,
+        node: FlatVal,
+        new_entries: Vec<(FlatVal, FlatVal)>,
+    ) -> Result<(), Error> {
+        let ptr = self.check_ptr(node)?;
+        let aux = word1_aux_id(self.words[ptr as usize + 1]);
+        let old_len = if let Some(ColdObject::HamtLeaf { entries, .. }) = self.cold_get(aux) {
+            entries.len()
+        } else {
+            let flat: Vec<FlatVal> = new_entries.into_iter().flat_map(|(k, v)| [k, v]).collect();
+            let _ = self.drop_values(flat);
+            return Err(Error::ExpectedObject);
+        };
+        let new_len = new_entries.len();
+        let growth = new_len.saturating_sub(old_len).saturating_mul(16);
+        if self
+            .byte_limit
+            .is_some_and(|cap| self.live_bytes.saturating_add(growth) > cap)
+        {
+            let flat: Vec<FlatVal> = new_entries.into_iter().flat_map(|(k, v)| [k, v]).collect();
+            let _ = self.drop_values(flat);
+            return Err(Error::LimitExceeded(LimitKind::HeapMemory));
+        }
+        let Some(ColdObject::HamtLeaf { entries, .. }) = self.cold_get_mut(aux) else {
+            let flat: Vec<FlatVal> = new_entries.into_iter().flat_map(|(k, v)| [k, v]).collect();
+            let _ = self.drop_values(flat);
+            return Err(Error::ExpectedObject);
+        };
+        let old = mem::replace(entries, new_entries);
+        if new_len >= old_len {
+            self.add_live_bytes((new_len - old_len) * 16);
+        } else {
+            self.sub_live_bytes((old_len - new_len) * 16);
+        }
+        let flat: Vec<FlatVal> = old.into_iter().flat_map(|(k, v)| [k, v]).collect();
+        self.drop_values(flat)?;
+        self.stats.reuses += 1;
+        Ok(())
+    }
+
     pub fn hamt_branch_insert_unique(
         &mut self,
         node: FlatVal,
@@ -170,7 +295,10 @@ impl FlatHeap {
             let _ = self.drop_val(child);
             return Err(Error::LimitExceeded(LimitKind::HeapMemory));
         }
-        let Some(ColdObject::HamtBranch { bitmap, children }) = self.cold_get_mut(aux) else {
+        let Some(ColdObject::HamtBranch {
+            bitmap, children, ..
+        }) = self.cold_get_mut(aux)
+        else {
             let _ = self.drop_val(child);
             return Err(Error::ExpectedObject);
         };
@@ -207,7 +335,10 @@ impl FlatHeap {
     ) -> Result<(), Error> {
         let ptr = self.check_ptr(node)?;
         let aux = word1_aux_id(self.words[ptr as usize + 1]);
-        let Some(ColdObject::HamtBranch { bitmap, children }) = self.cold_get_mut(aux) else {
+        let Some(ColdObject::HamtBranch {
+            bitmap, children, ..
+        }) = self.cold_get_mut(aux)
+        else {
             return Err(Error::ExpectedObject);
         };
         *bitmap &= !bit;

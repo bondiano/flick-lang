@@ -18,6 +18,7 @@ use super::opcode::{
     CompiledFunction, FunctionDebug, Instr, PrepareError, PrepareOpts, Prepared, PreparedOp,
 };
 use super::opt_adt_fuse::{fold_bool_branches, optimize_adt_fuse};
+use super::opt_auto_arena::{VmArenaReport, optimize_auto_arenas};
 use super::opt_closed_dict::optimize_closed_dicts;
 use super::opt_closure_spec::optimize_closure_specs;
 use super::opt_defunc::optimize_defunc_closures;
@@ -234,7 +235,7 @@ pub(super) fn apply_prepare_opts(prepared: &mut Prepared, opts: PrepareOpts, ses
         optimize_join_calls(prepared, session_mode);
     }
     if opts.defunc_closures {
-        optimize_defunc_closures(prepared, session_mode);
+        optimize_defunc_closures(prepared);
     }
     if opts.adt_fuse {
         optimize_adt_fuse(prepared, session_mode);
@@ -265,6 +266,9 @@ pub(super) fn apply_prepare_opts(prepared: &mut Prepared, opts: PrepareOpts, ses
     }
     if opts.switch_tag {
         optimize_switch_tag(prepared);
+    }
+    if opts.auto_arenas {
+        optimize_auto_arenas(prepared);
     }
     renumber_field_sites(prepared);
     prepared.recompute_block_lengths();
@@ -398,6 +402,8 @@ pub(super) fn prepare_inner(
         pure_unit_arms: BTreeMap::new(),
         binary_closures: BTreeMap::new(),
         c_structs: program.c_structs.clone(),
+        arena_plans: BTreeMap::new(),
+        arena_report: VmArenaReport::default(),
         flat_tables: super::flat_tables::FlatPreparedTables::default(),
     };
     apply_prepare_opts(&mut prepared, opts, false);

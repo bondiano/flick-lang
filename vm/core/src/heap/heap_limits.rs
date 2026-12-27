@@ -98,6 +98,7 @@ fn data_byte_size(data: &Data) -> usize {
         }
         Data::CliSpec(spec) => spec.byte_size(),
         Data::Queue(queue) => queue.byte_size(),
+        Data::TransientSession(session) => session.byte_size(),
         Data::HamtLeaf { entries, .. } => entries
             .iter()
             .map(|(k, v)| value_inline_bytes(k).saturating_add(value_inline_bytes(v)))
@@ -499,6 +500,9 @@ impl Heap {
         self.stats.cells_detached_on_teardown += ext.cells_detached_on_teardown;
         self.stats.arenas_allocated += ext.arenas_allocated;
         self.stats.arenas_freed += ext.arenas_freed;
+        self.stats.transient_sessions_entered += ext.transient_sessions_entered;
+        self.stats.transient_in_place_edits += ext.transient_in_place_edits;
+        self.stats.transient_copied_nodes += ext.transient_copied_nodes;
         self.peak_live_bytes = self.peak_live_bytes.max(ext_peak_bytes);
     }
 }

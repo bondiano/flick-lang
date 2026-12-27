@@ -51,9 +51,9 @@ pub use heap::{
     DictionaryValue, DurationData, Error, ExitData, GraphData, GraphEdge, GraphNode,
     GraphWalkerData, Heap, IteratorHandle, IteratorState, LayerData, LazyHandle, LazyState, Object,
     ObjectId, ObjectToken, OwnerHandle, QueueState, QueueStatus, QueueStrategy, RecordFields,
-    RecordShape, ReuseKind, SeqData, Stats, StringRef, StringUnits, TimeZoneData, VALUE_SLOT_BYTES,
-    Value, VarHandle, charge_fuel_u64, patterns, tag_eq_con_parts, tagged_boundary,
-    value_inline_bytes,
+    RecordShape, ReuseKind, SeqData, Stats, StringRef, StringUnits, TimeZoneData,
+    TransientSessionData, TrieChild, TrieSessNode, VALUE_SLOT_BYTES, Value, VarHandle,
+    charge_fuel_u64, patterns, tag_eq_con_parts, tagged_boundary, value_inline_bytes,
 };
 pub use keyed_slab::{IdMap, KeyedSlab, StringMap};
 #[cfg(not(target_arch = "wasm32"))]

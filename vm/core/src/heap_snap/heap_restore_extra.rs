@@ -85,7 +85,11 @@ impl Restorer<'_, '_> {
             };
             out.push((k, v));
         }
-        Ok(Data::HamtLeaf { hash, entries: out })
+        Ok(Data::HamtLeaf {
+            hash,
+            edit_token: 0,
+            entries: out,
+        })
     }
 
     pub(super) fn build_record(

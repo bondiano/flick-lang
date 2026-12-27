@@ -14,8 +14,10 @@ use super::flat_hamt_hash::{
     wrap_collection,
 };
 use super::flat_hamt_tree::{
-    CollisionPolicy, InsertOp, NodeUpdate, dfs_entries, find_leaf, insert_node, remove_node,
+    CollisionPolicy, EditMode, InsertOp, NodeUpdate, dfs_entries, find_leaf, insert_node,
+    remove_node,
 };
+use super::{flat_transient_hamt, flat_transient_ring, flat_transient_trie};
 
 fn policy_for_tag(tag_name: &str) -> CollisionPolicy {
     if tag_name == MAP_TAG_NAME {
@@ -94,10 +96,61 @@ pub(super) fn eval_hamt_flat(
         HamtIntrinsic::PrimInsertMany => prim_insert_many(heap, args[0], args[1], fuel),
         HamtIntrinsic::PrimRemoveMany => prim_remove_many(heap, args[0], args[1], fuel),
         HamtIntrinsic::PrimUnion => prim_union(heap, args[0], args[1], fuel),
+        HamtIntrinsic::SessionBegin => flat_transient_hamt::session_begin(heap, args[0]),
+        HamtIntrinsic::SessionIsPrim => flat_transient_hamt::session_is_prim(heap, args[0]),
+        HamtIntrinsic::SessionWitness => flat_transient_hamt::session_witness(heap, args[0]),
+        HamtIntrinsic::SessionPrimInsert => {
+            flat_transient_hamt::session_prim_insert(heap, args[0], args[1], args[2], fuel)
+        }
+        HamtIntrinsic::SessionPrimRemove => {
+            flat_transient_hamt::session_prim_remove(heap, args[0], args[1], fuel)
+        }
+        HamtIntrinsic::SessionPrimGet => {
+            flat_transient_hamt::session_prim_get(heap, args[0], args[1], fuel)
+        }
+        HamtIntrinsic::SessionLookupBucket => {
+            flat_transient_hamt::session_lookup_bucket(heap, args[0], args[1], fuel)
+        }
+        HamtIntrinsic::SessionInsertFresh => flat_transient_hamt::session_insert_fresh(
+            heap, args[0], args[1], args[2], args[3], fuel,
+        ),
+        HamtIntrinsic::SessionSetBucket => {
+            flat_transient_hamt::session_set_bucket(heap, args[0], args[1], args[2], args[3], fuel)
+        }
+        HamtIntrinsic::SessionFreeze => flat_transient_hamt::session_freeze(heap, args[0]),
+        HamtIntrinsic::SessionAbort => flat_transient_hamt::session_abort(heap, args[0]),
+        HamtIntrinsic::TrieSessionBegin => flat_transient_trie::session_begin(heap, args[0]),
+        HamtIntrinsic::TrieSessionInsert => {
+            flat_transient_trie::session_insert(heap, args[0], args[1], args[2], fuel)
+        }
+        HamtIntrinsic::TrieSessionRemove => {
+            flat_transient_trie::session_remove(heap, args[0], args[1], fuel)
+        }
+        HamtIntrinsic::TrieSessionGet => {
+            flat_transient_trie::session_get(heap, args[0], args[1], fuel)
+        }
+        HamtIntrinsic::TrieSessionFreeze => {
+            flat_transient_trie::session_freeze(heap, args[0], fuel)
+        }
+        HamtIntrinsic::TrieSessionAbort => flat_transient_trie::session_abort(heap, args[0]),
+        HamtIntrinsic::HashRingSessionBegin => {
+            flat_transient_ring::session_begin(heap, args[0], fuel)
+        }
+        HamtIntrinsic::HashRingSessionKey => flat_transient_ring::session_key(heap, args[0]),
+        HamtIntrinsic::HashRingSessionAdd => {
+            flat_transient_ring::session_add(heap, args[0], args[1], args[2], args[3], fuel)
+        }
+        HamtIntrinsic::HashRingSessionRemove => {
+            flat_transient_ring::session_remove(heap, args[0], args[1], fuel)
+        }
+        HamtIntrinsic::HashRingSessionFreeze => {
+            flat_transient_ring::session_freeze(heap, args[0], fuel)
+        }
+        HamtIntrinsic::HashRingSessionAbort => flat_transient_ring::session_abort(heap, args[0]),
     }
 }
 
-fn lookup_bucket(
+pub(super) fn lookup_bucket(
     heap: &mut FlatHeap,
     root: FlatVal,
     hash_val: FlatVal,
@@ -143,6 +196,7 @@ fn insert_fresh(
         hash,
         InsertOp::Fresh { key, val },
         unique,
+        EditMode::Persistent,
         fuel,
     )?;
     match upd {
@@ -163,7 +217,16 @@ fn set_bucket(
     flat_charge(fuel, items.len())?;
     let unique = heap.is_unique_node(root)?;
     let upd = if items.is_empty() {
-        remove_node(heap, root, 0, hash, None, unique, fuel)?
+        remove_node(
+            heap,
+            root,
+            0,
+            hash,
+            None,
+            unique,
+            EditMode::Persistent,
+            fuel,
+        )?
     } else {
         let mut pairs = Vec::with_capacity(items.len());
         for item in items {
@@ -176,6 +239,7 @@ fn set_bucket(
             hash,
             InsertOp::ReplaceEntries(&pairs),
             unique,
+            EditMode::Persistent,
             fuel,
         )?
         .0
@@ -234,6 +298,9 @@ fn build_collection(
         let h = to_u32(hv.as_int().ok_or(Error::ExpectedInt)?);
         triples.push((h, k, v));
     }
+    let tok = heap.next_edit_token();
+    heap.record_transient_session();
+    let mode = EditMode::Session(tok);
     let mut acc_root = FlatVal::UNIT;
     for (h, kr, vr) in &triples {
         match insert_node(
@@ -243,6 +310,7 @@ fn build_collection(
             *h,
             InsertOp::Fresh { key: *kr, val: *vr },
             true,
+            mode,
             fuel,
         ) {
             Ok((NodeUpdate::Unchanged | NodeUpdate::MutatedInPlace, _)) => {}
@@ -355,7 +423,16 @@ fn prim_insert(
         val,
         policy: policy_for_tag(tag_name),
     };
-    let (upd, added) = insert_node(heap, root, 0, hash, op, coll_unique, fuel)?;
+    let (upd, added) = insert_node(
+        heap,
+        root,
+        0,
+        hash,
+        op,
+        coll_unique,
+        EditMode::Persistent,
+        fuel,
+    )?;
     let next_size = if added { size.wrapping_add(1) } else { size };
     finish_coll_update(heap, tag_name, witness, coll, coll_unique, upd, next_size)
 }
@@ -369,7 +446,16 @@ fn prim_remove(
     let hash = to_u32(flat_hash(heap, key, fuel)?);
     let (_, tag_name, witness, root, size) = extract_collection(heap, coll)?;
     let coll_unique = heap.is_unique_node(coll)?;
-    let upd = remove_node(heap, root, 0, hash, Some(key), coll_unique, fuel)?;
+    let upd = remove_node(
+        heap,
+        root,
+        0,
+        hash,
+        Some(key),
+        coll_unique,
+        EditMode::Persistent,
+        fuel,
+    )?;
     finish_coll_update(
         heap,
         tag_name,
@@ -391,15 +477,17 @@ fn fold_prim_inserts(
     fuel: &mut u64,
 ) -> Result<FlatVal, Error> {
     let policy = policy_for_tag(tag_name);
+    let tok = heap.next_edit_token();
+    heap.record_transient_session();
+    let mode = EditMode::Session(tok);
     let mut acc_root = heap.dup(root)?;
     for &(hash, kr, vr) in entries {
-        let unique = heap.is_unique_node(acc_root)?;
         let op = InsertOp::Prim {
             key: kr,
             val: vr,
             policy,
         };
-        match insert_node(heap, acc_root, 0, hash, op, unique, fuel) {
+        match insert_node(heap, acc_root, 0, hash, op, true, mode, fuel) {
             Ok((NodeUpdate::Unchanged, _)) => {}
             Ok((NodeUpdate::MutatedInPlace, added)) => {
                 if added {
@@ -460,6 +548,9 @@ fn prim_remove_many(
         return heap.dup(coll);
     }
     flat_charge(fuel, key_vals.len())?;
+    let tok = heap.next_edit_token();
+    heap.record_transient_session();
+    let mode = EditMode::Session(tok);
     let mut acc_root = heap.dup(root)?;
     for kr in key_vals {
         let hash = match flat_hash(heap, kr, fuel) {
@@ -469,14 +560,7 @@ fn prim_remove_many(
                 return Err(err);
             }
         };
-        let unique = match heap.is_unique_node(acc_root) {
-            Ok(u) => u,
-            Err(err) => {
-                let _ = heap.drop_val(acc_root);
-                return Err(err);
-            }
-        };
-        match remove_node(heap, acc_root, 0, hash, Some(kr), unique, fuel) {
+        match remove_node(heap, acc_root, 0, hash, Some(kr), true, mode, fuel) {
             Ok(NodeUpdate::Unchanged) => {}
             Ok(NodeUpdate::MutatedInPlace) => {
                 size = size.wrapping_sub(1);

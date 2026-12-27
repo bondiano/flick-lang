@@ -6,10 +6,10 @@ use std::fmt::Write as _;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use flick_core::iface::Interface;
-use flick_core::ir::Lit;
 use flick_core::ir::memory::{
     Block, Exit, Function, Global, Instruction, Name, Operation, Program,
 };
+use flick_core::ir::{Lit, cbor};
 use flick_core::repl::{PrintLimits, PrintableValue};
 use flick_core::types::Type;
 use serde::Serialize;
@@ -77,7 +77,7 @@ pub fn decode_cbor_b64<T: DeserializeOwned>(encoded: &str, label: &str) -> Resul
         .decode(encoded.trim())
         .map_err(|err| format!("invalid base64 in {label}: {err}"))?;
     verify_cbor_budget(&bytes, label).map_err(|err| format!("CBOR budget check failed: {err}"))?;
-    ciborium::from_reader(bytes.as_slice())
+    cbor::read(&mut bytes.as_slice())
         .map_err(|err| format!("CBOR deserialization failed in {label}: {err}"))
 }
 

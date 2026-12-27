@@ -357,15 +357,23 @@ impl Machine<'_, '_> {
                 self.handle_sandbox_step_result(res)?;
             } else if !self.frames.is_empty() {
                 let prev_depth = if INSTRUMENTED { self.frames.len() } else { 0 };
-                let (code, pc) = {
+                let (code, pc, base) = {
                     let frame: &mut Frame = self.frames.last_mut().expect("running frame");
                     let at = frame.pc;
                     frame.pc += 1;
-                    (frame.code, at)
+                    (frame.code, at, frame.base)
                 };
                 let instr = &image.functions[code].instructions[pc];
                 if INSTRUMENTED && let Some(inst) = self.instrumentation.as_deref_mut() {
                     inst.on_dispatch(&self.frames, instr);
+                    inst.on_before_step(
+                        code,
+                        instr,
+                        base,
+                        &self.frames,
+                        &self.registers,
+                        self.heap,
+                    );
                 }
                 if let Some(t2) = self.native.as_mut() {
                     t2.counters.instructions_dispatched += 1;
@@ -376,7 +384,7 @@ impl Machine<'_, '_> {
                 };
                 self.handle_sandbox_step_result(step_res)?;
                 if INSTRUMENTED && let Some(inst) = self.instrumentation.as_deref_mut() {
-                    inst.on_after_step(prev_depth, self.frames.len(), instr);
+                    inst.on_after_step_at(prev_depth, code, pc, &self.frames, instr);
                 }
             }
         }

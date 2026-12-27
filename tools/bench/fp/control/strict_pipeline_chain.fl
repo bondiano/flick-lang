@@ -25,8 +25,8 @@ let main () =
   let (checksum, kept) = run_control n
   Host.raw_stdout_line
     ("checksum="
-    ++ Int.to_string checksum
-    ++ " kept="
-    ++ Int.to_string kept
-    ++ " inputs="
-    ++ Int.to_string n)
+      ++ Int.to_string checksum
+      ++ " kept="
+      ++ Int.to_string kept
+      ++ " inputs="
+      ++ Int.to_string n)

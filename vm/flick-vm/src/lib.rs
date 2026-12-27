@@ -17,6 +17,7 @@ pub mod debug;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod embed;
 pub mod engine;
+mod engine_profile;
 pub mod ffi;
 pub mod image;
 #[cfg(feature = "vm-plugins")]

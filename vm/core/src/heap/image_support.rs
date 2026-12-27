@@ -1,6 +1,31 @@
 // Module attribution, live-heap inventory, and snapshot/restore support on `Heap`.
 
 impl Heap {
+    /// Allocates a fresh strictly monotonic non-zero edit token for a bounded
+    /// transient collection session (`#2563`).
+    pub fn next_edit_token(&mut self) -> u64 {
+        self.edit_token_gen = self
+            .edit_token_gen
+            .checked_add(1)
+            .expect("transient edit token overflow");
+        self.edit_token_gen
+    }
+
+    #[inline]
+    pub const fn record_transient_session(&mut self) {
+        self.stats.transient_sessions_entered += 1;
+    }
+
+    #[inline]
+    pub const fn record_transient_in_place_edit(&mut self) {
+        self.stats.transient_in_place_edits += 1;
+    }
+
+    #[inline]
+    pub const fn record_transient_copied_node(&mut self) {
+        self.stats.transient_copied_nodes += 1;
+    }
+
     /// Sets the active module tag applied to subsequent allocations, returning
     /// the previous tag for restoration.
     pub fn set_allocation_module(&mut self, module: Option<&str>) -> Option<u32> {
@@ -189,6 +214,10 @@ impl Heap {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive heap child reference traversal across all Data variants"
+)]
 fn push_data_child_refs<'a>(data: &'a Data, out: &mut Vec<&'a Value>) {
     match data {
         Data::Tagged { fields, .. }
@@ -283,6 +312,7 @@ fn push_data_child_refs<'a>(data: &'a Data, out: &mut Vec<&'a Value>) {
             }
         }
         Data::Queue(queue) => queue.push_child_refs(out),
+        Data::TransientSession(session) => session.push_child_refs(out),
         Data::HamtLeaf { entries, .. } => {
             for (k, v) in entries {
                 out.push(k);
