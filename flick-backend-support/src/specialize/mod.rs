@@ -29,6 +29,7 @@
 
 mod canonical_dict;
 mod classify;
+pub mod defunc;
 mod engine;
 mod ir;
 mod ir_walk;

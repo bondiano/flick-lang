@@ -50,6 +50,7 @@ pub use plugins::{
     execute_sandboxed_image_main_native_with_plugins, execute_sandboxed_image_main_with_plugins,
     link_image_plugins, load_image_plugins,
 };
+pub(crate) use save::prepare_counted;
 pub use save::{
     SaveSelection, build_static_image, save_session_image, save_session_image_lossy,
     save_session_modules,

@@ -8,7 +8,7 @@ use flick_core::ir::memory::{
     Name, Operation, Program, ValueRep,
 };
 use flick_core::opt::perceus;
-use flick_vm_core::Heap;
+use flick_vm_core::{Heap, next_execution_id};
 use flick_vm_stdlib::HostMode;
 
 use crate as engine;
@@ -50,6 +50,7 @@ fn run(main: &Function, c_structs: Vec<CStructLayout>, opts: PrepareOpts) -> (St
     let mut machine = Machine::new(
         &mut flat,
         &prepared,
+        next_execution_id(),
         Vec::new(),
         100_000,
         HostMode::Deterministic,

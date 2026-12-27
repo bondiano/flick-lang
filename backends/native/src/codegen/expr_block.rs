@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SpecPat, SpecStmt};
 
 use super::CodegenError;
-use super::closure::lower_direct_lambda;
+use super::closure::{lower_direct_lambda, lower_direct_lambda_named};
 use super::escape::closure_escapes_in_block;
 use super::expr::{FnLower, expand_direct_closure_captures};
 use super::numeric::LlvmVal;
@@ -51,13 +51,13 @@ impl FnLower<'_> {
                             tail,
                         ) =>
                     {
-                        Some((name.clone(), params, body.as_ref(), value))
+                        Some((name.clone(), false, params, body.as_ref(), value))
                     }
                     _ => None,
                 },
                 SpecStmt::Fun {
                     name,
-                    rec: false,
+                    rec,
                     dicts,
                     value,
                     ..
@@ -68,17 +68,27 @@ impl FnLower<'_> {
                             params.len(),
                             &stmts[idx + 1..],
                             tail,
-                        ) =>
+                        ) && (!*rec
+                            || !closure_escapes_in_block(
+                                name,
+                                params.len(),
+                                &[],
+                                body.as_ref(),
+                            )) =>
                     {
-                        Some((name.clone(), params, body.as_ref(), value))
+                        Some((name.clone(), *rec, params, body.as_ref(), value))
                     }
                     _ => None,
                 },
                 _ => None,
             };
 
-            if let Some((name, params, body, whole)) = direct_lambda {
-                let dc = lower_direct_lambda(self, params, body, whole)?;
+            if let Some((name, is_rec, params, body, whole)) = direct_lambda {
+                let dc = if is_rec {
+                    lower_direct_lambda_named(self, Some(&name), params, body, whole)?
+                } else {
+                    lower_direct_lambda(self, params, body, whole)?
+                };
                 self.direct_closures.insert(name, dc);
                 // Recompute nothing needed for captures: `compute_block_liveness` below uses
                 // exact `after_stmt` expanded on demand for remaining statements.

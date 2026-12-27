@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use flick_backend_support::specialize::{
     SpecExpr, SpecExprKind, SpecializedDef, SpecializedProgram, SymbolId,
 };
-use flick_ir::Program;
+use flick_ir::{InlineHint, Program};
 
 use super::cgu::FnLinkage;
 use super::cps::emit_cps_definition;
@@ -17,7 +17,7 @@ use super::numeric::LlvmVal;
 use super::pattern::TypeRegistry;
 use super::runtime_calls::RuntimeEmitter;
 use super::tail_trampoline::{FnSig, TailMode, TailPlan, TailScc};
-use super::target::TargetProfile;
+use super::target::{TargetKind, TargetProfile};
 use super::types::LlvmType;
 use super::unboxed::{UnboxedCatalog, emit_box_value, emit_unbox_value};
 use super::{CodegenError, ExportedSymbol, Result};
@@ -72,6 +72,7 @@ pub(super) fn emit_definition(
     }
     let param_sig = format_param_sig(&sig.params);
     let lk = linkage.ir_keyword();
+    let fn_attrs = inline_fn_attrs(def.inline);
 
     match mode {
         TailMode::Normal => {
@@ -94,7 +95,7 @@ pub(super) fn emit_definition(
             }
             lower.lower_tail(body, sig.ret)?;
             let fn_ir = format!(
-                "define {lk} {} @{}({param_sig}) {{\n{}}}",
+                "define {lk} {} @{}({param_sig}){fn_attrs} {{\n{}}}",
                 sig.ret.ir_name(),
                 sig.llvm_name,
                 lower.fw.buf
@@ -121,7 +122,7 @@ pub(super) fn emit_definition(
             }
             lower.lower_tail(body, sig.ret)?;
             let tail_fn = format!(
-                "define internal tailcc {} @__flick_tail_{}({param_sig}) {{\n{}}}",
+                "define internal tailcc {} @__flick_tail_{}({param_sig}) nounwind {{\n{}}}",
                 sig.ret.ir_name(),
                 sig.llvm_name,
                 lower.fw.buf
@@ -130,7 +131,7 @@ pub(super) fn emit_definition(
 
             let fwd = format_forward_args(&sig.params);
             let wrapper = format!(
-                "define {lk} {} @{}({param_sig}) {{\nentry:\n  %r = tail call tailcc {} @__flick_tail_{}({fwd})\n  ret {} %r\n}}",
+                "define {lk} {} @{}({param_sig}){fn_attrs} {{\nentry:\n  %r = tail call tailcc {} @__flick_tail_{}({fwd})\n  ret {} %r\n}}",
                 sig.ret.ir_name(),
                 sig.llvm_name,
                 sig.ret.ir_name(),
@@ -181,7 +182,7 @@ pub(super) fn emit_definition(
             }
             lower.lower_tail(body, sig.ret)?;
             let fn_ir = format!(
-                "define {lk} {} @{}({param_sig}) {{\n{}}}",
+                "define {lk} {} @{}({param_sig}){fn_attrs} {{\n{}}}",
                 sig.ret.ir_name(),
                 sig.llvm_name,
                 lower.fw.buf
@@ -192,7 +193,7 @@ pub(super) fn emit_definition(
             let fwd = format_forward_args(&sig.params);
             let sep = if fwd.is_empty() { "" } else { ", " };
             let wrapper = format!(
-                "define {lk} {} @{}({param_sig}) {{\nentry:\n  %r = call {} @__flick_scc_{scc_id}(i32 {tag}{sep}{fwd})\n  ret {} %r\n}}",
+                "define {lk} {} @{}({param_sig}){fn_attrs} {{\nentry:\n  %r = call {} @__flick_scc_{scc_id}(i32 {tag}{sep}{fwd})\n  ret {} %r\n}}",
                 sig.ret.ir_name(),
                 sig.llvm_name,
                 sig.ret.ir_name(),
@@ -297,10 +298,15 @@ pub(super) fn emit_scc_trampoline(
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "emits explicit and wasm32-qualified host export wrappers for one CGU"
+)]
 pub(super) fn emit_host_exports(
     program: &Program,
     specialized: &SpecializedProgram,
     sigs: &BTreeMap<SymbolId, FnSig>,
+    profile: TargetProfile,
     catalog: &UnboxedCatalog,
     mw: &mut ModuleWriter,
     rt: &mut RuntimeEmitter,
@@ -322,24 +328,38 @@ pub(super) fn emit_host_exports(
             if only_syms.is_some_and(|set| !set.contains(sym)) {
                 continue;
             }
-            if !seen_names.insert(host_exp.export_name.clone()) {
-                continue;
+            if seen_names.insert(host_exp.export_name.clone()) {
+                let (abi_params, abi_ret) =
+                    push_export_wrapper(catalog, mw, rt, &host_exp.export_name, sig);
+                exports.push(ExportedSymbol {
+                    export_name: host_exp.export_name.clone(),
+                    flick_module: module.name.clone(),
+                    flick_name: host_exp.name.clone(),
+                    llvm_symbol: host_exp.export_name.clone(),
+                    params: abi_params,
+                    ret: abi_ret,
+                });
             }
-            let (abi_params, abi_ret) =
-                push_export_wrapper(catalog, mw, rt, &host_exp.export_name, sig);
-            exports.push(ExportedSymbol {
-                export_name: host_exp.export_name.clone(),
-                flick_module: module.name.clone(),
-                flick_name: host_exp.name.clone(),
-                llvm_symbol: host_exp.export_name.clone(),
-                params: abi_params,
-                ret: abi_ret,
-            });
+            if profile.kind == TargetKind::Wasm32 {
+                let qualified = format!("{}.{}", module.name, host_exp.name);
+                if seen_names.insert(qualified.clone()) {
+                    let (abi_params, abi_ret) =
+                        push_export_wrapper(catalog, mw, rt, &qualified, sig);
+                    exports.push(ExportedSymbol {
+                        export_name: qualified.clone(),
+                        flick_module: module.name.clone(),
+                        flick_name: host_exp.name.clone(),
+                        llvm_symbol: qualified,
+                        params: abi_params,
+                        ret: abi_ret,
+                    });
+                }
+            }
         }
     }
     if !has_explicit_host_exports {
         for ((module, name), sym) in &specialized.roots {
-            if name == "main" {
+            if name == "main" && profile.supports_posix_host {
                 continue;
             }
             let Some(sig) = sigs.get(sym) else {
@@ -348,21 +368,63 @@ pub(super) fn emit_host_exports(
             if only_syms.is_some_and(|set| !set.contains(sym)) {
                 continue;
             }
-            if !seen_names.insert(name.clone()) {
+            let export_name = if name == "main" {
+                format!("{module}.{name}")
+            } else {
+                name.clone()
+            };
+            if !seen_names.insert(export_name.clone()) {
                 continue;
             }
-            let (abi_params, abi_ret) = push_export_wrapper(catalog, mw, rt, name, sig);
+            let (abi_params, abi_ret) = push_export_wrapper(catalog, mw, rt, &export_name, sig);
             exports.push(ExportedSymbol {
-                export_name: name.clone(),
+                export_name: export_name.clone(),
                 flick_module: module.clone(),
                 flick_name: name.clone(),
-                llvm_symbol: name.clone(),
+                llvm_symbol: export_name,
                 params: abi_params,
                 ret: abi_ret,
             });
         }
+    } else if profile.kind == TargetKind::Wasm32 {
+        for ((module, name), sym) in &specialized.roots {
+            if name != "main" {
+                continue;
+            }
+            if only_syms.is_some_and(|set| !set.contains(sym)) {
+                continue;
+            }
+            let Some(sig) = sigs.get(sym) else {
+                continue;
+            };
+            let qualified = format!("{module}.{name}");
+            if seen_names.insert(qualified.clone()) {
+                let (abi_params, abi_ret) = push_export_wrapper(catalog, mw, rt, &qualified, sig);
+                exports.push(ExportedSymbol {
+                    export_name: qualified.clone(),
+                    flick_module: module.clone(),
+                    flick_name: name.clone(),
+                    llvm_symbol: qualified,
+                    params: abi_params,
+                    ret: abi_ret,
+                });
+            }
+        }
     }
     exports
+}
+
+fn format_llvm_global_name(name: &str) -> String {
+    if name
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$')
+        && !name.is_empty()
+        && !name.as_bytes()[0].is_ascii_digit()
+    {
+        format!("@{name}")
+    } else {
+        format!("@\"{}\"", name.replace('\\', "\\5C").replace('"', "\\22"))
+    }
 }
 
 /// Emits a public C / core-Wasm ABI export wrapper, adapting internal unboxed
@@ -430,8 +492,9 @@ fn push_export_wrapper(
     } else {
         ""
     };
+    let global_sym = format_llvm_global_name(export_name);
     let wrapper = format!(
-        "define dso_local {ret_attr}{} @{export_name}({param_sig}) {{\n{}}}",
+        "define dso_local {ret_attr}{} {global_sym}({param_sig}) {{\n{}}}",
         abi_ret_ty.ir_name(),
         fw.buf
     );
@@ -484,6 +547,15 @@ pub(super) fn emit_main_wrapper(
     );
     mw.push_function(&body);
     Ok(true)
+}
+
+fn inline_fn_attrs(hint: Option<InlineHint>) -> &'static str {
+    match hint {
+        Some(InlineHint::Always) => " alwaysinline nounwind",
+        Some(InlineHint::Prefer) => " inlinehint nounwind",
+        Some(InlineHint::Never) => " noinline nounwind",
+        None => " nounwind",
+    }
 }
 
 fn format_param_sig(params: &[(String, LlvmType)]) -> String {

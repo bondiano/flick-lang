@@ -16,7 +16,7 @@ use flick_vm_core::Error;
 use flick_vm_core::flat::FlatVal;
 
 use super::block_table::is_straight_line_batchable;
-use super::machine::{GuardMode, Machine, SliceBudget};
+use super::machine::{Machine, SliceBudget};
 use super::opcode::Instr;
 
 /// Exit reason returned by [`Machine::run_fast_batch`] to its outer slow loop.
@@ -68,6 +68,14 @@ impl Machine<'_, '_> {
             let _ = code;
             false
         }
+    }
+
+    /// Whether native code used up the slice of this step, or gave it back.
+    pub(super) const fn is_slice_over(&self) -> bool {
+        matches!(
+            self.slice_budget,
+            SliceBudget::Active { remaining: 0, .. } | SliceBudget::Active { yielded: true, .. }
+        )
     }
 
     #[inline]
@@ -275,17 +283,11 @@ impl Machine<'_, '_> {
                     }
                 }
                 Instr::GuardInlined { callee, miss_pc } => {
-                    let mut ok = self.guard_mode == GuardMode::Normal
-                        && self.sandbox.max_stack_depth.is_none();
-                    if ok && let Some((fn_slot, expected_code)) = *callee {
-                        ok = self.guard_callee_matches_at(base, fn_slot, expected_code);
-                    }
-                    if ok {
-                        pc += 1;
+                    pc = if self.guard_inlined_hit_at(base, instrs, *callee, *miss_pc, false) {
+                        pc + 1
                     } else {
-                        self.record_guard_fallback();
-                        pc = *miss_pc;
-                    }
+                        *miss_pc
+                    };
                     continue;
                 }
                 Instr::LoadPool {

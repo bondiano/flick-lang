@@ -4,6 +4,7 @@
 pub mod cgu;
 mod cgu_deps;
 pub mod closure;
+mod collections;
 pub mod cps;
 pub mod cps_analyze;
 pub mod cps_handle;
@@ -20,12 +21,21 @@ mod expr_foreign;
 mod expr_loop_range;
 mod expr_match;
 mod expr_pat;
+mod expr_record;
+mod expr_wit;
 pub mod ir_writer;
+mod kernel_bytes;
+mod kernel_owned_array;
+mod kernel_scalar;
+mod no_alloc;
 pub mod numeric;
 mod numeric_pow;
 pub mod ownership;
 pub mod pattern;
 pub mod runtime_calls;
+mod runtime_calls_ext;
+mod storage;
+mod storage_layout;
 pub mod tail_trampoline;
 pub mod target;
 pub mod types;
@@ -38,15 +48,23 @@ mod tests;
 #[cfg(test)]
 mod tests_cgu;
 #[cfg(test)]
+mod tests_collections;
+#[cfg(test)]
 mod tests_cps;
 #[cfg(test)]
 mod tests_cps_abort;
 #[cfg(test)]
 mod tests_cps_fixtures;
 #[cfg(test)]
+mod tests_defunc;
+#[cfg(test)]
+mod tests_defunc_fixtures;
+#[cfg(test)]
 mod tests_fixtures;
 #[cfg(test)]
 mod tests_managed;
+#[cfg(test)]
+mod tests_no_alloc;
 #[cfg(test)]
 mod tests_range;
 #[cfg(test)]
@@ -55,10 +73,15 @@ mod tests_rc_fixtures;
 mod tests_unboxed;
 #[cfg(test)]
 mod tests_unboxed_fixtures;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests_wasm_abi;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::{error, fmt, mem, result};
 
+use flick_backend_support::specialize::defunc::{
+    DefuncConfig, DefuncReport, DispatchStrategy, defunctionalize,
+};
 use flick_backend_support::specialize::templates::Templates;
 use flick_backend_support::specialize::{
     SpecExpr, SpecExprKind, SpecializeConfig, SpecializedProgram, SymbolId, ValueRep, specialize,
@@ -73,7 +96,7 @@ use self::cgu::{CguMode, CguUnit, emit_cgu_units};
 use self::cps_analyze::CpsPlan;
 
 use self::emit::unwrap_lambda_body;
-use self::ir_writer::{SourceIndex, SourceMapEntry, mangle_symbol};
+use self::ir_writer::{SourceIndex, SourceMapEntry, WasmImportDecl, mangle_symbol};
 use self::pattern::{TypeRegistry, collect_pat_binders, simple_param_name};
 use self::tail_trampoline::{FnSig, TailPlan};
 use self::target::TargetProfile;
@@ -139,9 +162,11 @@ pub struct EmittedModule {
     pub cgus: Vec<CguUnit>,
     pub cgu_mode: CguMode,
     pub exports: Vec<ExportedSymbol>,
+    pub wasm_imports: Vec<WasmImportDecl>,
     pub has_main_entry: bool,
     pub source_map: Vec<SourceMapEntry>,
     pub runtime_usage: RuntimeUsage,
+    pub defunc_report: DefuncReport,
 }
 
 /// Validates that `program` + `roots` can be lowered for `profile` without emitting files.
@@ -156,11 +181,13 @@ pub fn check(
 }
 
 /// Codegen toggles controlling debug metadata, `#2535` bounded `Int` loop proofs,
-/// and `#2556` CGU partitioning granularity.
+/// `#2560` bounded closure-family defunctionalization, and `#2556` CGU partitioning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EmitOptions {
     pub emit_debug: bool,
     pub range_opt: bool,
+    pub defunc_closures: bool,
+    pub defunc_strategy: DispatchStrategy,
     pub cgu_mode: CguMode,
 }
 
@@ -170,8 +197,22 @@ impl EmitOptions {
         Self {
             emit_debug,
             range_opt,
+            defunc_closures: true,
+            defunc_strategy: DispatchStrategy::Auto,
             cgu_mode: CguMode::WholeProgram,
         }
+    }
+
+    #[must_use]
+    pub const fn with_defunc(mut self, enabled: bool) -> Self {
+        self.defunc_closures = enabled;
+        self
+    }
+
+    #[must_use]
+    pub const fn with_defunc_strategy(mut self, strategy: DispatchStrategy) -> Self {
+        self.defunc_strategy = strategy;
+        self
     }
 
     #[must_use]
@@ -280,7 +321,17 @@ pub fn emit_with_templates(
     sources: &SourceIndex,
     options: EmitOptions,
 ) -> Result<EmittedModule> {
-    let specialized = specialize_for_target(program, roots, profile, templates)?;
+    let program_cow = storage_layout::for_layout(program);
+    let program = program_cow.as_ref();
+    let mut specialized = specialize_for_target(program, roots, profile, templates)?;
+    let defunc_report = if options.defunc_closures {
+        let cfg = DefuncConfig::default()
+            .with_lang(&program.lang)
+            .with_strategy(options.defunc_strategy);
+        defunctionalize(&mut specialized, &cfg)
+    } else {
+        DefuncReport::default()
+    };
     let mut catalog = UnboxedCatalog::build(program, profile);
     let registry = TypeRegistry::build(program, &mut catalog);
     let sigs = build_signatures(program, &specialized, &mut catalog)?;
@@ -307,12 +358,24 @@ pub fn emit_with_templates(
         sources,
         options,
     )?;
+    no_alloc::confirm_no_alloc(program, &specialized, &sigs, &cgus)?;
 
     let mut runtime_usage = RuntimeUsage::default();
     let mut source_map = Vec::new();
+    let mut wasm_imports = Vec::new();
+    let mut seen_imports = BTreeSet::new();
     for unit in &cgus {
         runtime_usage.merge(unit.runtime_usage);
         source_map.extend(unit.source_map.iter().cloned());
+        for imp in &unit.wasm_imports {
+            if seen_imports.insert((
+                imp.module.clone(),
+                imp.name.clone(),
+                imp.llvm_symbol.clone(),
+            )) {
+                wasm_imports.push(imp.clone());
+            }
+        }
     }
     let llvm_ir = if cgus.len() == 1 {
         cgus[0].llvm_ir.clone()
@@ -329,9 +392,11 @@ pub fn emit_with_templates(
         cgus,
         cgu_mode: options.cgu_mode,
         exports,
+        wasm_imports,
         has_main_entry,
         source_map,
         runtime_usage,
+        defunc_report,
     })
 }
 

@@ -54,11 +54,35 @@ break programs.
 - The VM keeps a list of any length in one block of its heap, so native code
   works on long lists too. It left those of more than 65,533 items to the
   interpreter.
+- A program in an `.fvm` image runs as fast as from its source. The branches of
+  a loop and `List.get` with `Option.with_default` were slower in an image.
+- The VM makes native code only for functions that something still calls. Almost
+  half of them had become a part of their callers.
 - Where native code of the VM cannot go on, the interpreter continues from the
   same place. It used to run the whole call again.
 - A task that computes runs as native code of the VM while others wait for their
   turn. It used to go to the interpreter as soon as there was another task.
+- The VM compiles native code on up to four threads, so programs reach it
+  sooner. The first build with a backend is quicker too: on a machine with 32
+  cores, preparing the JavaScript backend takes 0.7 seconds instead of 7.4.
 - Comprehensions and `List.map` run as native code of the VM.
+- `flick run --target vm`, `flick test --target vm` and `flick-vm run` start at
+  once and compile native code only for a program that runs for long. A function
+  also runs as native code up to the first thing that native code does not cover,
+  as when one rare branch of it prints.
+  So does a function given to `List.fold_left`, `List.sort_by` and the like when
+  the code that calls them is interpreted.
+- A loop of a VM program that leaves native code every few turns, as to print,
+  goes back to native code after each time. It used to stay interpreted unless
+  it had run natively for long: with 32 turns in between it is four times faster.
+- A task that a session runs in steps, as under the debugger, can be paused in a
+  long native loop. It only came back at the end of the loop. After a hot swap
+  such a task gets native code again. It used to stay interpreted.
+- On the VM, a loop that keeps a hash or flags in a variable with `Int.bit_xor`,
+  `Int.shift_left` and the like runs in native code to its end. It used to go on
+  in the interpreter.
+- On the VM, `List.set` changes a list in place when nothing else has it. It
+  used to copy the list each time.
 - [`Stream.Keyed`](docs/src/content/docs/reference/ui.md) keeps the rows a
   query selects, their count and their totals up to date from changes of
   single rows, without reading the others again. `Atom.keyed` shows such a
@@ -126,10 +150,16 @@ break programs.
   as in `type Nest a = Leaf a | More (Nest (a, a))`.
 - The VM no longer stops on a list of exactly 65,534 items, or overwrites the
   object after it.
+- The VM compares values nested deeper than its stack, such as a chain of
+  50,000 links, instead of crashing. This also holds for the list functions
+  of `std` over such values and for a deep value that a program returns.
 - In the browser REPL, Stop works for a phrase sent right after another one was
   stopped. The button could stay off, and the phrase could end by itself.
 - On the VM, `timeout` stops a task that computes without a pause, also when
   its code already runs natively. Such a task could hang the program.
+- The VM frees what a layer gives when the program also answers the same
+  operation in a `try`. Before, each `Layer.run` left an object in memory, so
+  a long-running program grew.
 
 - **Breaking:** `Buffer.slice`, `Buffer.Local.fill` and `Buffer.Local.copy`
   say why they refuse a range: they return a `Result` with a

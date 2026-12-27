@@ -19,6 +19,7 @@ native-regions = [
     "flick-vm-core/wasmtime-heap",
     "dep:flick-vm-heap",
     "wasm-region-emit",
+    "dep:rayon-core",
     "dep:wasmparser",
     "dep:wasmtime",
     "dep:flick-wasmtime-host",
@@ -37,6 +38,7 @@ wasm-encoder = { version = "=0.262.0", default-features = false, optional = true
 flick-backend-support = { path = "../../flick-backend-support", default-features = false, features = ["suspension"] }
 flick-vm-heap = { path = "../heap", optional = true }
 flick-wasmtime-host = { path = "../../flick-wasmtime-host", optional = true }
+rayon-core = { version = "1.13.0", optional = true }
 wasm-encoder = { version = "=0.262.0", default-features = false, features = ["wasmparser"], optional = true }
 wasmparser = { version = "=0.262.0", default-features = false, features = ["validate", "std"], optional = true }
-wasmtime = { version = "=48.0.8", default-features = false, features = ["cranelift", "runtime", "std"], optional = true }
+wasmtime = { version = "=48.0.8", default-features = false, features = ["cranelift", "parallel-compilation", "runtime", "std"], optional = true }

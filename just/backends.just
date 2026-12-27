@@ -106,6 +106,12 @@ bench-llvm runs="5" *args:
     node --test tools/bench/llvm_lane.test.mjs
     node tools/bench/llvm_lane.mjs target/release/flick --runs {{runs}} {{args}}
 
+# Idiomatic functional programming & explicit effects benchmark suite (#2548).
+bench-fp runs="3" *args:
+    cargo build --release -p flick
+    node --test tools/bench/fp/index.test.mjs
+    node tools/bench/fp/run.mjs --flick target/release/flick --runs {{runs}} {{args}}
+
 # Paired source-to-executable build-speed benchmark: `flick build --target native` vs `go build` (#2547).
 bench-build-pairs rounds="3" *args:
     cargo build --release -p flick
@@ -126,3 +132,9 @@ conformance-native *args:
     cargo build -p flick
     node --test tools/backend-conformance/native.test.mjs
     node tools/backend-conformance/native.mjs target/debug/flick {{args}}
+
+# LLVM wasm32 WIT, WASI, Node loader, canonical ABI, and Perceus ownership checks (#2537).
+conformance-llvm-wasm:
+    cargo test -p flick-backend-native llvm_wasm
+    cargo build -p flick
+    FLICK_BACKENDS_PATH="$PWD/backends" node tools/backend-conformance/llvm_wasm_abi.mjs target/debug/flick

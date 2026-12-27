@@ -1,0 +1,55 @@
+// Single-threaded WASI Preview 1 <condition_variable> compatibility shim (#2536).
+#pragma GCC system_header
+#ifndef FLICK_WASI_COMPAT_CONDITION_VARIABLE
+#define FLICK_WASI_COMPAT_CONDITION_VARIABLE
+
+#include_next <condition_variable>
+
+#if defined(_LIBCPP_HAS_THREADS) && !_LIBCPP_HAS_THREADS
+
+#include <chrono>
+#include <mutex>
+
+_LIBCPP_BEGIN_NAMESPACE_STD
+
+enum class cv_status { no_timeout, timeout };
+
+class condition_variable {
+public:
+  constexpr condition_variable() noexcept = default;
+  ~condition_variable() = default;
+  condition_variable(const condition_variable &) = delete;
+  condition_variable &operator=(const condition_variable &) = delete;
+
+  void notify_one() noexcept {}
+  void notify_all() noexcept {}
+
+  void wait(unique_lock<mutex> &) noexcept {}
+  template <typename Predicate>
+  void wait(unique_lock<mutex> &, Predicate pred) {
+    while (!pred()) {
+      break;
+    }
+  }
+  template <typename Rep, typename Period>
+  cv_status wait_for(unique_lock<mutex> &, const chrono::duration<Rep, Period> &) {
+    return cv_status::no_timeout;
+  }
+  template <typename Rep, typename Period, typename Predicate>
+  bool wait_for(unique_lock<mutex> &, const chrono::duration<Rep, Period> &, Predicate pred) {
+    return pred();
+  }
+  template <typename Clock, typename Duration>
+  cv_status wait_until(unique_lock<mutex> &, const chrono::time_point<Clock, Duration> &) {
+    return cv_status::no_timeout;
+  }
+  template <typename Clock, typename Duration, typename Predicate>
+  bool wait_until(unique_lock<mutex> &, const chrono::time_point<Clock, Duration> &, Predicate pred) {
+    return pred();
+  }
+};
+
+_LIBCPP_END_NAMESPACE_STD
+
+#endif
+#endif

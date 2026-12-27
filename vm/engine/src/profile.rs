@@ -52,6 +52,8 @@ pub struct EngineMetrics {
     pub record_cache_allocations: u64,
     /// Guarded Engine fast paths that fell back to baseline instructions.
     pub guard_fallbacks: u64,
+    /// Dynamic indirect closure applications (`Apply` / `TailApply`) executed.
+    pub indirect_applies: u64,
 }
 
 /// Source-mapped identity of one profiled Engine bytecode function.
@@ -326,13 +328,13 @@ pub fn execute_session_prepared_measured(
         let mut machine = Machine::new(
             &mut flat,
             image,
+            execution,
             Vec::new(),
             fuel,
             host_mode,
             Vec::new(),
             false,
         );
-        machine.set_execution(execution);
         machine.attn.set_external_interrupt(external_interrupt);
         machine.instrumentation = Some(Box::new(Instrumentation::new(sample_interval)));
         machine.native_ffi = persistent.native_ffi.clone();

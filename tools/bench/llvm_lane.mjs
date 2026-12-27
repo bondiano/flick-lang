@@ -129,7 +129,7 @@ export function formatMarkdownSummary(report) {
   return lines.join("\n");
 }
 
-function runWorkload(flickBin, rusageBin, tmpDir, workload, runs, rule, env, hasLlvm, rangeOpt) {
+function runWorkload(flickBin, rusageBin, tmpDir, workload, runs, rule, env, hasLlvm, rangeOpt, profile, lto) {
   const workDir = path.join(tmpDir, workload.name);
   mkdirSync(workDir, { recursive: true });
   const flickFile = path.join(llvmBenchDir, workload.flick);
@@ -179,27 +179,31 @@ function runWorkload(flickBin, rusageBin, tmpDir, workload, runs, rule, env, has
     verifyChecksum(workload.name, "manualGo", manualGoRun.stdout, workload.expectedStdout);
   } else {
     const llvmOut = path.join(workDir, "flick-llvm");
+    const llvmArgs = [
+      "build",
+      flickFile,
+      "--target",
+      "native",
+      "--profile",
+      profile,
+      "--out-dir",
+      llvmOut,
+      "--allow-tool",
+      "opt",
+      "--allow-tool",
+      "llc",
+      "--allow-tool",
+      "clang",
+      "--range-opt",
+      rangeOpt ? "true" : "false",
+    ];
+    if (lto) {
+      llvmArgs.push("--lto", lto);
+    }
     const llvmBuild = measureCompile(
       rusageBin,
       flickBin,
-      [
-        "build",
-        flickFile,
-        "--target",
-        "native",
-        "--profile",
-        "release",
-        "--out-dir",
-        llvmOut,
-        "--allow-tool",
-        "opt",
-        "--allow-tool",
-        "llc",
-        "--allow-tool",
-        "clang",
-        "--range-opt",
-        rangeOpt ? "true" : "false",
-      ],
+      llvmArgs,
       repoRoot,
       env,
     );
@@ -286,6 +290,8 @@ function parseArgs(argv) {
     out: path.join(repoRoot, "target/bench-llvm.json"),
     only: null,
     rangeOpt: true,
+    profile: "release",
+    lto: null,
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -293,6 +299,8 @@ function parseArgs(argv) {
     else if (arg === "--out") opts.out = path.resolve(argv[++i]);
     else if (arg === "--only") opts.only = new Set(argv[++i].split(",").filter(Boolean));
     else if (arg === "--range-opt") opts.rangeOpt = argv[++i] !== "false";
+    else if (arg === "--profile") opts.profile = argv[++i];
+    else if (arg === "--lto") opts.lto = argv[++i];
     else if (!opts.flickBin) opts.flickBin = path.resolve(arg);
   }
   if (!opts.flickBin) opts.flickBin = path.join(repoRoot, "target/debug/flick");
@@ -320,12 +328,28 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       ? manifest.workloads.filter((w) => opts.only.has(w.name))
       : manifest.workloads;
     const rows = workloads.map((w) =>
-      runWorkload(opts.flickBin, rusageBin, tmpDir, w, opts.runs, manifest.uncertaintyRule, env, hasLlvm, opts.rangeOpt),
+      runWorkload(
+        opts.flickBin,
+        rusageBin,
+        tmpDir,
+        w,
+        opts.runs,
+        manifest.uncertaintyRule,
+        env,
+        hasLlvm,
+        opts.rangeOpt,
+        opts.profile,
+        opts.lto,
+      ),
     );
     const report = {
       schemaVersion: 1,
       recordedAt: new Date().toISOString(),
       gitRevision: commandVersion("git", ["rev-parse", "HEAD"]),
+      linkedSuites: {
+        fpSuite: "tools/bench/fp/run.mjs",
+        fpWorkloads: "tools/bench/fp/workloads.json",
+      },
       environment: {
         os: `${os.platform()} ${os.release()} ${os.arch()}`,
         cpu: os.cpus()[0]?.model ?? "unknown",
@@ -336,6 +360,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         gogc: "100",
         runs: opts.runs,
         rangeOpt: opts.rangeOpt,
+        profile: opts.profile,
+        lto: opts.lto,
       },
       uncertaintyRule: manifest.uncertaintyRule,
       rows,

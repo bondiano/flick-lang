@@ -14,7 +14,7 @@ use flick_ir::Program;
 use super::cgu_deps::collect_referenced_symbols;
 use super::cps_analyze::CpsPlan;
 use super::emit::{emit_definition, emit_host_exports, emit_main_wrapper, emit_scc_trampoline};
-use super::ir_writer::{ModuleWriter, SourceIndex, SourceMapEntry};
+use super::ir_writer::{ModuleWriter, SourceIndex, SourceMapEntry, WasmImportDecl};
 use super::pattern::TypeRegistry;
 use super::runtime_calls::RuntimeEmitter;
 use super::tail_trampoline::{FnSig, TailMode, TailPlan};
@@ -92,6 +92,8 @@ pub struct CguUnit {
     pub llvm_ir: String,
     /// Source-map entries emitted for definitions in this unit.
     pub source_map: Vec<SourceMapEntry>,
+    /// External WebAssembly imports referenced by definitions in this unit.
+    pub wasm_imports: Vec<WasmImportDecl>,
     /// Runtime C99 slices required by this unit.
     pub runtime_usage: RuntimeUsage,
     pub has_exports: bool,
@@ -225,6 +227,7 @@ pub(super) fn emit_cgu_units(
             program,
             specialized,
             sigs,
+            profile,
             &catalog,
             &mut mw,
             &mut rt,
@@ -236,6 +239,7 @@ pub(super) fn emit_cgu_units(
         let emit_cps = rt.usage.has_effects();
         let agg_defs = catalog.format_type_defs();
         let source_map = mw.source_map.clone();
+        let wasm_imports = mw.wasm_imports.clone();
         let llvm_ir = mw.finish(sources, emit_header, emit_cps, &agg_defs);
 
         let has_exports = !unit_exports.is_empty();
@@ -250,6 +254,7 @@ pub(super) fn emit_cgu_units(
             deps: dep_cgus.into_iter().collect(),
             llvm_ir,
             source_map,
+            wasm_imports,
             runtime_usage: rt.usage,
             has_exports,
             has_main: unit_main,

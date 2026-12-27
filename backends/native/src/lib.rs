@@ -6,5 +6,7 @@ mod component;
 #[cfg(feature = "guest")]
 mod guest;
 pub(crate) mod runtime_assets;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod wasm_pack;
 
 pub use component::Native;

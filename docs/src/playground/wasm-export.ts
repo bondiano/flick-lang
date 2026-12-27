@@ -1,8 +1,9 @@
 // Browser/worker interop for deliberate "Build Wasm", separate download, and
-// explicit preview-policy execution (#2538). Never loaded until the user clicks
-// "Build Wasm".
+// explicit preview-policy execution (#2538, #2536). Never loaded until the user
+// clicks "Build Wasm".
 import {
   runValidatedWasmExport,
+  type PinnedToolAsset,
   type WasmExportDiagnostic,
   type WasmExportOutcome,
 } from "./wasm-export-pipeline.ts";
@@ -17,7 +18,12 @@ export interface WasmBuildView {
   readonly diagnostics: Array<WasmExportDiagnostic>;
 }
 
+export type WasmExportConfig =
+  | { readonly kind: "assets"; readonly assets: ReadonlyArray<PinnedToolAsset> }
+  | { readonly kind: "manifest"; readonly manifestUrl: string };
+
 let worker: Worker | undefined;
+let configuredSource: WasmExportConfig | undefined;
 let revision = 0;
 let lastWasmBytes: Uint8Array | undefined;
 let lastExports: Array<string> = [];
@@ -40,6 +46,37 @@ const toView = (outcome: WasmExportOutcome): WasmBuildView => ({
   error_message: outcome.error,
   diagnostics: [...outcome.diagnostics],
 });
+
+const detectHostManifestUrl = (): string | undefined => {
+  const globalManifest = (globalThis as { readonly __FLICK_BROWSER_LLVM_MANIFEST__?: unknown })
+    .__FLICK_BROWSER_LLVM_MANIFEST__;
+  if (typeof globalManifest === "string" && globalManifest.trim().length > 0) {
+    return globalManifest.trim();
+  }
+  if (typeof document !== "undefined") {
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="flick-browser-llvm-manifest"]');
+    const content = meta?.content.trim();
+    if (content && content.length > 0) {
+      return new URL(content, document.baseURI).toString();
+    }
+  }
+  return undefined;
+};
+
+const postConfigToWorker = (target: Worker, config: WasmExportConfig | undefined): void => {
+  if (!config) return;
+  if (config.kind === "assets") {
+    target.postMessage({
+      action: "configure",
+      assets: config.assets,
+    } satisfies WasmExportWorkerRequest);
+    return;
+  }
+  target.postMessage({
+    action: "configure-manifest",
+    manifestUrl: config.manifestUrl,
+  } satisfies WasmExportWorkerRequest);
+};
 
 const resetWorker = (message: string): void => {
   const old = worker;
@@ -69,7 +106,34 @@ const ensureWorker = (): Worker => {
     resetWorker(event.message || "Wasm export worker crashed (retry Build Wasm to recover)");
   };
   worker = spawned;
+
+  // Apply explicit configuration or host-provided manifest lazily when the worker is spawned.
+  const effective =
+    configuredSource ??
+    (() => {
+      const detected = detectHostManifestUrl();
+      return detected ? ({ kind: "manifest", manifestUrl: detected } satisfies WasmExportConfig) : undefined;
+    })();
+  postConfigToWorker(spawned, effective);
   return spawned;
+};
+
+/**
+ * Configures pinned browser LLVM/LLD tool assets explicitly without fetching
+ * anything until the user clicks "Build Wasm".
+ */
+export const configureWasmExportAssets = (assets: ReadonlyArray<PinnedToolAsset>): void => {
+  configuredSource = { kind: "assets", assets: [...assets] };
+  if (worker) postConfigToWorker(worker, configuredSource);
+};
+
+/**
+ * Configures a lazy browser LLVM/LLD manifest URL. The manifest and pinned
+ * `.wasm` / `.a` assets are never fetched until the user clicks "Build Wasm".
+ */
+export const configureWasmExportManifest = (manifestUrl: string): void => {
+  configuredSource = { kind: "manifest", manifestUrl };
+  if (worker) postConfigToWorker(worker, configuredSource);
 };
 
 /** Deliberate "Build Wasm" action: spawns the isolated worker lazily on first call. */

@@ -83,9 +83,15 @@ impl TargetProfile {
     /// Freestanding core `wasm32` profile validated by `#489` and `#2533`.
     #[must_use]
     pub const fn wasm32() -> Self {
+        Self::wasm32_for_platform("wasm32")
+    }
+
+    /// Explicit `wasm32` profile for `wasm32`, `wasm32-node`, or `wasm32-browser` (`#2537`).
+    #[must_use]
+    pub const fn wasm32_for_platform(platform: &'static str) -> Self {
         Self {
             kind: TargetKind::Wasm32,
-            platform: "wasm32",
+            platform,
             triple: WASM32_TRIPLE,
             datalayout: WASM32_DATALAYOUT,
             pointer_bits: 32,
@@ -102,10 +108,12 @@ impl TargetProfile {
         let base = match platform {
             "" | "linux-x86_64" | "native" => Self::linux_x86_64(),
             "linux-aarch64" => Self::linux_aarch64(),
-            "wasm32" => Self::wasm32(),
+            "wasm32" => Self::wasm32_for_platform("wasm32"),
+            "wasm32-node" => Self::wasm32_for_platform("wasm32-node"),
+            "wasm32-browser" => Self::wasm32_for_platform("wasm32-browser"),
             other => {
                 return Err(CodegenError::program(format!(
-                    "unsupported native platform `{other}`; supported platforms are `linux-x86_64`, `linux-aarch64`, and `wasm32`"
+                    "unsupported native platform `{other}`; supported platforms are `linux-x86_64`, `linux-aarch64`, `wasm32`, `wasm32-node`, and `wasm32-browser`"
                 )));
             }
         };
@@ -115,14 +123,24 @@ impl TargetProfile {
         let requested = match triple {
             LINUX_X86_64_TRIPLE => Self::linux_x86_64(),
             LINUX_AARCH64_TRIPLE => Self::linux_aarch64(),
-            WASM32_TRIPLE => Self::wasm32(),
+            WASM32_TRIPLE => {
+                if base.kind == TargetKind::Wasm32 {
+                    base
+                } else {
+                    Self::wasm32()
+                }
+            }
             other => {
                 return Err(CodegenError::program(format!(
                     "unsupported LLVM target triple `{other}`; supported triples are `{LINUX_X86_64_TRIPLE}`, `{LINUX_AARCH64_TRIPLE}`, and `{WASM32_TRIPLE}`"
                 )));
             }
         };
-        if matches!(platform, "wasm32" | "linux-aarch64") && requested.kind != base.kind {
+        if matches!(
+            platform,
+            "linux-aarch64" | "wasm32" | "wasm32-node" | "wasm32-browser"
+        ) && requested.kind != base.kind
+        {
             return Err(CodegenError::program(format!(
                 "LLVM target triple `{triple}` does not match platform `{platform}`"
             )));

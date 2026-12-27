@@ -63,9 +63,14 @@ Flick separates those responsibilities over one shared semantic foundation:
   ones there, without a copy. On native hosts, `wasmparser` validates the
   module and Wasmtime + Cranelift compiles it; in browsers and Node `wasm32`,
   `flick-vm-wasm` instantiates it through the host's synchronous `WebAssembly`
-  engine. `flick-vm run` without resource limits or `--stats-json` compiles
-  pure regions on a background thread: the program starts on the interpreter
-  and enters a region once it is ready.
+  engine. `flick run`, `flick test` and `flick-vm run` without resource limits or
+  `--stats-json` start the program on the interpreter at once. After four calls
+  for each instruction of the program, another thread compiles all of it, and
+  the program enters the native code once that is ready. A browser compiles at
+  the same moment, but the program waits. Where a function comes to something
+  that native code does not cover, the interpreter goes on from there. A task
+  that a host runs in steps leaves a long native loop at the end of its step. A
+  debugger attached during that pause stops in the middle of the loop.
 
 <figure class="arch-figure">
 <div class="arch-scroll">
@@ -480,7 +485,8 @@ GitHub-hosted runners) are published at
 
 ### What runs as native code and what stays interpreted
 
-A function runs as native code when nothing in it performs an effect. Mutable
+A function runs as native code when some path through it performs no effect, and
+up to the effect on the others. Mutable
 variables, `Ref`, typed errors under `try` and iterators over lists are part of
 native code. So is a loop of a function that performs effects itself, as long as
 the turns of the loop do not: the Engine enters the loop natively and gets it

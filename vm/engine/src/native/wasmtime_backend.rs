@@ -4,10 +4,12 @@
 #![cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::thread;
 
 use flick_vm_core::flat::{FlatHeap, FlatVal};
 use flick_vm_heap::native::{HeapInstance, use_heap_memory};
 use flick_wasmtime_host::{EngineSpec, OptLevel, build_engine, build_engine_with};
+use rayon_core::{ThreadPool, ThreadPoolBuilder};
 use wasmtime::{
     Caller, Engine, Global, Instance, InstancePre, Linker, Module, Store, TypedFunc, Val,
 };
@@ -65,6 +67,24 @@ fn region_engine() -> Result<&'static Engine, String> {
         })
         .as_ref()
         .map_err(Clone::clone)
+}
+
+/// The most threads that compile regions. More of them make the code ready hardly
+/// sooner, and cost much more time of the processor.
+const COMPILER_THREADS: usize = 4;
+
+/// `None` when the system gives no threads, and then the caller compiles.
+fn compilers() -> Option<&'static ThreadPool> {
+    static POOL: OnceLock<Option<ThreadPool>> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let threads = thread::available_parallelism().map_or(1, usize::from);
+        ThreadPoolBuilder::new()
+            .num_threads(threads.min(COMPILER_THREADS))
+            .thread_name(|at| format!("flick-compile-{at}"))
+            .build()
+            .ok()
+    })
+    .as_ref()
 }
 
 struct WasmtimeLoopInstance {
@@ -281,7 +301,10 @@ impl RegionBackend for WasmtimeBackend {
 
     fn compile_regions(&self, image: RegionImage) -> Result<Box<dyn RegionModule>, String> {
         let engine = region_engine()?;
-        let module = Module::new(engine, image.wasm.as_slice()).map_err(|err| err.to_string())?;
+        let compile = || Module::new(engine, image.wasm.as_slice());
+        let module = compilers()
+            .map_or_else(compile, |pool| pool.install(compile))
+            .map_err(|err| err.to_string())?;
         // otherwise the first run does this, and takes memory for it
         (module.initialize_copy_on_write_image()).map_err(|err| err.to_string())?;
         let module = linker(engine, image.host)

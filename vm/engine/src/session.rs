@@ -20,7 +20,7 @@ use super::machine::Machine;
 use super::machine_native::NativeRuntime;
 use super::no_alloc::confirm_no_alloc;
 use super::opcode::{PrepareError, PrepareOpts, Prepared, PreparedOp};
-use super::prepare::{Interner, Lowering, Slots, apply_prepare_opts};
+use super::prepare::{Interner, Lowering, Slots, apply_prepare_opts, initializers};
 use crate::native::ExecutionCounters;
 use crate::native::compiled::CompiledLoopTable;
 use crate::native::region::CompiledRegionModule;
@@ -113,6 +113,15 @@ pub fn prepare_session_for_plugins_with_opts(
     prepare_session_inner(program, entry, root, extra_codes, opts, true)
 }
 
+/// Takes in the functions `codes` that the program has, and adds their places to `held`.
+fn hold(lowering: &mut Lowering<'_>, codes: &BTreeSet<CodeId>, held: &mut BTreeSet<usize>) {
+    for &code in codes {
+        if lowering.program.functions.contains_key(&code) {
+            held.insert(lowering.codes.intern(code));
+        }
+    }
+}
+
 fn prepare_session_inner(
     program: &Program,
     entry: &Name,
@@ -122,11 +131,7 @@ fn prepare_session_inner(
     plugins: bool,
 ) -> Result<Prepared, PrepareError> {
     memory::validate_program(program).map_err(PrepareError::Invalid)?;
-    let initializers: BTreeMap<_, _> = program
-        .globals
-        .iter()
-        .map(|global| (global.name.clone(), global.initializer))
-        .collect();
+    let initializers = initializers(program);
     if !initializers.contains_key(entry) {
         return Err(PrepareError::UnknownEntry(entry.clone()));
     }
@@ -147,18 +152,15 @@ fn prepare_session_inner(
         operations: Interner::default(),
         #[cfg(not(target_arch = "wasm32"))]
         native_calls: Vec::new(),
-        fuse: opts.fuse,
+        opts,
         plugins,
         #[cfg(not(target_arch = "wasm32"))]
         native_ffi: true,
     };
     let entry_id = lowering.intern_global(entry);
     let root_id = root.map(|root_name| lowering.intern_global(root_name));
-    for &code in extra_codes {
-        if program.functions.contains_key(&code) {
-            lowering.codes.intern(code);
-        }
-    }
+    let mut held = BTreeSet::new();
+    hold(&mut lowering, extra_codes, &mut held);
     let mut functions = Vec::new();
     while let Some(&code) = lowering.codes.values.get(functions.len()) {
         functions.push(lowering.prepare_function(code, &program.functions[&code])?);
@@ -180,6 +182,7 @@ fn prepare_session_inner(
         ir_codes: lowering.codes.values,
         code_indices: lowering.codes.entries,
         globals,
+        held,
         global_names: lowering.globals.values,
         entry: entry_id,
         root: root_id,
@@ -212,10 +215,6 @@ fn prepare_session_inner(
 /// Newly swapped globals have their initializer code indices updated and all
 /// newly reachable replacement functions are compiled, fused, appended, and
 /// verified through [`verify_bytecode`].
-#[expect(
-    clippy::too_many_lines,
-    reason = "incremental hot-swap bytecode image extension"
-)]
 pub fn extend_prepared(
     prepared: &mut Prepared,
     program: &Program,
@@ -223,11 +222,7 @@ pub fn extend_prepared(
     extra_codes: &BTreeSet<CodeId>,
 ) -> Result<(), PrepareError> {
     memory::validate_program(program).map_err(PrepareError::Invalid)?;
-    let initializers: BTreeMap<_, _> = program
-        .globals
-        .iter()
-        .map(|global| (global.name.clone(), global.initializer))
-        .collect();
+    let initializers = initializers(program);
     for name in &prepared.global_names {
         if !initializers.contains_key(name) {
             return Err(PrepareError::UnknownEntry(name.clone()));
@@ -259,7 +254,7 @@ pub fn extend_prepared(
         operations: interner_from_vec(op_pairs),
         #[cfg(not(target_arch = "wasm32"))]
         native_calls: prepared.native_calls.clone(),
-        fuse: true,
+        opts: PrepareOpts::all(),
         plugins: false,
         #[cfg(not(target_arch = "wasm32"))]
         native_ffi: true,
@@ -271,11 +266,8 @@ pub fn extend_prepared(
     for name in target_globals {
         lowering.intern_global(name);
     }
-    for &code in extra_codes {
-        if program.functions.contains_key(&code) {
-            lowering.codes.intern(code);
-        }
-    }
+    let mut held = prepared.held.clone();
+    hold(&mut lowering, extra_codes, &mut held);
 
     let mut functions = prepared.functions.clone();
     while let Some(&code) = lowering.codes.values.get(functions.len()) {
@@ -299,6 +291,7 @@ pub fn extend_prepared(
         ir_codes: lowering.codes.values,
         code_indices: lowering.codes.entries,
         globals,
+        held,
         global_names: lowering.globals.values,
         entry: prepared.entry,
         root: prepared.root,
@@ -471,13 +464,13 @@ fn execute_session_prepared_inner<'p, 'h>(
         let mut machine = Machine::new(
             &mut flat,
             image,
+            execution,
             flat_args,
             fuel,
             host_mode,
             Vec::new(),
             false,
         );
-        machine.set_execution(execution);
         machine.host_callbacks = host_callbacks;
         machine.native = native;
         machine.native_ffi = persistent.native_ffi.clone();

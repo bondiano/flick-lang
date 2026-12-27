@@ -112,7 +112,13 @@ const OFFICIAL_MODELS: &[BuiltinBackend] = &[
         "flick/native",
         "native",
         &[],
-        &["linux-x86_64", "linux-aarch64", "wasm32"],
+        &[
+            "linux-x86_64",
+            "linux-aarch64",
+            "wasm32",
+            "wasm32-node",
+            "wasm32-browser",
+        ],
     ),
 ];
 

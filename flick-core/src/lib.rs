@@ -37,6 +37,14 @@ pub mod sort {
 
     use std::cmp::Ordering;
 
+    /// Collects `items` into a map or a set. Its own `collect` sorts them
+    /// first, which compiles a sort of each entry type into the browser compiler.
+    pub fn filled<C: Default + Extend<T>, T>(items: impl IntoIterator<Item = T>) -> C {
+        let mut out = C::default();
+        out.extend(items);
+        out
+    }
+
     pub fn sort_unstable_dyn<T>(slice: &mut [T], cmp: &mut dyn FnMut(&T, &T) -> Ordering) {
         slice.sort_unstable_by(|a, b| cmp(a, b));
     }

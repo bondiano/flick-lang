@@ -4,10 +4,14 @@
 
 #[path = "native_regions_support/bailouts.rs"]
 mod bailouts;
+#[path = "native_regions_support/called.rs"]
+mod called;
 #[path = "native_regions_support/heap_bigs.rs"]
 mod heap_bigs;
 #[path = "native_regions_support/heap_builds.rs"]
 mod heap_builds;
+#[path = "native_regions_support/heap_callbacks.rs"]
+mod heap_callbacks;
 #[path = "native_regions_support/heap_dictionaries.rs"]
 mod heap_dictionaries;
 #[path = "native_regions_support/heap_equality.rs"]
@@ -43,10 +47,16 @@ mod mtl;
 mod native_regions_support;
 #[path = "native_regions_support/over_heap.rs"]
 mod over_heap;
+#[path = "native_regions_support/provided_operations.rs"]
+mod provided_operations;
 #[path = "native_regions_support/regressions.rs"]
 mod regressions;
 #[path = "native_regions_support/regressions_tail_scope.rs"]
 mod regressions_tail_scope;
+
+#[cfg(feature = "native-regions")]
+#[path = "native_regions_support/hot_programs.rs"]
+mod hot_programs;
 
 use std::slice;
 use std::sync::Arc;

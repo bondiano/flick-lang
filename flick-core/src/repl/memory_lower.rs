@@ -19,6 +19,7 @@ use crate::ir::memory::{self, Name as MemoryName};
 use crate::ir::{Item, ItemKind, Module, Pat};
 use crate::opt::perceus::{self, LowerError};
 use crate::project::{Compilation, Compiled};
+use crate::sort::filled;
 use crate::types::{self, NativeOverrideEnv};
 use reachability::{CORE_SEED_BUILTINS, reachable_builtins};
 
@@ -102,14 +103,7 @@ pub fn lower_compilation(
         specialize_record_reads: release,
         ..Default::default()
     };
-    let module_dirs: BTreeMap<String, String> = modules
-        .iter()
-        .filter_map(|m| {
-            m.path
-                .parent()
-                .map(|p| (m.name.clone(), p.display().to_string()))
-        })
-        .collect();
+    let module_dirs = module_dirs(modules);
     let program = perceus::lower_roots_for_vm(
         ir.iter().map(AsRef::as_ref),
         declarations.iter().map(AsRef::as_ref),
@@ -181,14 +175,7 @@ pub fn lower_compilation_for_vm_run(
         specialize_record_reads: release,
         ..Default::default()
     };
-    let module_dirs: BTreeMap<String, String> = modules
-        .iter()
-        .filter_map(|m| {
-            m.path
-                .parent()
-                .map(|p| (m.name.clone(), p.display().to_string()))
-        })
-        .collect();
+    let module_dirs = module_dirs(modules);
 
     let try_lower_set = |target_roots: &[&MemoryName]| -> Result<memory::Program, LowerError> {
         match perceus::lower_roots_for_vm(
@@ -412,6 +399,14 @@ fn vm_native_env() -> NativeOverrideEnv {
     env.active_tags = Some(tags);
     env.active_backend_id = Some("flick/vm".to_owned());
     env
+}
+
+/// The directory each module's file is in, by module name.
+fn module_dirs(modules: &[Compiled]) -> BTreeMap<String, String> {
+    filled(modules.iter().filter_map(|m| {
+        let dir = m.path.parent()?;
+        Some((m.name.clone(), dir.display().to_string()))
+    }))
 }
 
 fn combined_modules_from<'a>(

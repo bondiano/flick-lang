@@ -1,0 +1,28 @@
+// Negative fixture (#2548): invalid continuation / handler misuse — escaping `resume`
+// into an outer `Ref` cell and performing a fiber-local `control` op in a detached child.
+// Expected compiler rejection: FLICK-G002 and FLICK-E017.
+module Bench.Fp.Negative.InvalidContinuationUse exposing (..)
+
+import Ref
+
+effect Emit =
+  control emit : Int ->{} Unit
+
+zero : Unit ->{} Int
+let zero () = 0
+
+escaped_resume : (Unit ->{Emit; none} Int) ->{State} Int
+let escaped_resume body =
+  let slot = Ref.make zero
+  try body () with
+  | Emit.emit _ ->
+    Ref.set slot resume
+    0
+
+detached_control : Unit ->{} Int
+let detached_control () =
+  try
+    let _ = parallel (task { Emit.emit 1 }) (task { 2 })
+    0
+  with
+  | Emit.emit _ -> resume ()

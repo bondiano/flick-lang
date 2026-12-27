@@ -95,7 +95,10 @@ impl FnLower<'_> {
                 collect_used_locals(guard, &self.direct_closures, &mut guard_live);
                 let mut guard_temps = Vec::new();
                 for b in &binders {
-                    if self.catalog.is_managed(b.val.ty) && guard_live.contains(&b.name) {
+                    if self.catalog.is_managed(b.val.ty)
+                        && guard_live.contains(&b.name)
+                        && !b.pre_owned
+                    {
                         emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &b.val);
                         self.owned.insert(b.name.clone(), b.val.clone());
                         guard_temps.push(b.name.clone());
@@ -115,6 +118,11 @@ impl FnLower<'_> {
                     gv.repr
                 ));
                 self.fw.start_block(&lbl_guard_fail);
+                for b in &binders {
+                    if b.pre_owned {
+                        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &b.val);
+                    }
+                }
                 self.fw.emit_term(&format!("br label %{lbl_next}"));
             } else {
                 self.fw.emit_term(&format!("br label %{lbl_arm}"));
@@ -228,6 +236,15 @@ impl FnLower<'_> {
                 } else {
                     self.locals.insert(b.name.clone(), b.val.clone());
                 }
+                continue;
+            }
+            if b.pre_owned {
+                if is_live {
+                    self.owned.insert(b.name.clone(), b.val.clone());
+                } else {
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &b.val);
+                }
+                self.locals.insert(b.name.clone(), b.val.clone());
                 continue;
             }
             if is_live {

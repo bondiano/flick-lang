@@ -55,6 +55,7 @@ mod lean_cert_tests;
 mod machine;
 mod machine_attention;
 mod machine_call;
+mod machine_callbacks;
 mod machine_cli;
 mod machine_closure_spec;
 mod machine_concurrency;
@@ -74,6 +75,8 @@ mod machine_ops;
 mod machine_ops_cold;
 mod machine_ops_data;
 mod machine_record_fields;
+#[cfg(feature = "wasm-region-emit")]
+mod machine_region_backoff;
 mod machine_regs;
 pub use flick_vm_kernel::scalar_handlers as machine_scalar_handlers;
 mod machine_state;
@@ -104,6 +107,7 @@ mod opt_closure_body;
 mod opt_closure_hoist;
 mod opt_closure_spec;
 mod opt_const_eval;
+mod opt_defunc;
 mod opt_dict_spec;
 mod opt_dict_spec_body;
 mod opt_direct_binary;
@@ -203,7 +207,9 @@ pub use worker_support::{
     HttpWorkerHook, WorkerSession, default_http_worker_hook, register_http_worker_hook,
 };
 
-use flick_vm_core::{Error, Executed, ExecutionReport, Heap, ProgramOutcome, Value};
+use flick_vm_core::{
+    Error, Executed, ExecutionReport, Heap, ProgramOutcome, Value, next_execution_id,
+};
 use flick_vm_stdlib::{ConsoleSink, HostMode};
 
 /// Prepares `program` for `entry` and executes it with caller-supplied
@@ -638,6 +644,7 @@ fn execute_prepared_inner(
         let mut machine = machine::Machine::new(
             &mut flat,
             image,
+            next_execution_id(),
             flat_args,
             fuel,
             host_mode,

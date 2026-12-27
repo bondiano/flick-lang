@@ -197,7 +197,9 @@ fn run_native_elf_dag(tools: &[Tool; 4], out: &Path, cancel: &Cancellation) {
         cancel,
     ) {
         Ok(outputs) => outputs,
-        Err(execute::Failure::Step(why)) => panic!("native LLVM DAG failed: {why}"),
+        Err(execute::Failure::Step(why) | execute::Failure::Toolchain { message: why, .. }) => {
+            panic!("native LLVM DAG failed: {why}")
+        }
         Err(execute::Failure::Cancelled) => panic!("native LLVM DAG unexpectedly cancelled"),
     };
     let exe_art = outputs.last().expect("executable artifact");
@@ -278,7 +280,9 @@ fn run_wasm32_dag(tools: &[Tool; 4], out: &Path, cancel: &Cancellation) {
         cancel,
     ) {
         Ok(outputs) => outputs,
-        Err(execute::Failure::Step(why)) => panic!("wasm32 LLVM DAG failed: {why}"),
+        Err(execute::Failure::Step(why) | execute::Failure::Toolchain { message: why, .. }) => {
+            panic!("wasm32 LLVM DAG failed: {why}")
+        }
         Err(execute::Failure::Cancelled) => panic!("wasm32 LLVM DAG unexpectedly cancelled"),
     };
     assert_eq!(

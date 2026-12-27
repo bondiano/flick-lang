@@ -9,7 +9,7 @@ use flick_vm::reference::{Heap, HostMode, ProgramOutcome, Value};
 use flick_vm::session::render_value;
 use flick_vm::stdlib::with_host_interrupt;
 
-use super::heap_objects::{is_in_place, run_program};
+use super::heap_objects::{is_in_place_and_leaves, run_program};
 use super::native_regions_support::lower_source;
 
 const MODULE: &str = "Regions.Loops";
@@ -186,7 +186,12 @@ fn loops_are_entered_in_place() {
     for function in functions {
         for n in [3, 8, 15] {
             let counters = run_program(&program, MODULE, &mut Heap::new(), function, n);
-            assert!(is_in_place(&counters), "{function} {n}: {counters:?}");
+            // once in each round, to print
+            let leaves = if function == "nested" { 3 } else { 0 };
+            assert!(
+                is_in_place_and_leaves(&counters, leaves),
+                "{function} {n}: {counters:?}"
+            );
         }
     }
 }

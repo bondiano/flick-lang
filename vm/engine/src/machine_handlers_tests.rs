@@ -18,7 +18,7 @@ use crate::flat_cold_boundary::{export_outcome_preserving_error, new_flat_heap_l
 use crate::machine::Machine;
 use crate::opcode::Prepared;
 use flick_vm_core::flat::FlatVal;
-use flick_vm_core::{ExecutionReport, Heap, ProgramOutcome, Value};
+use flick_vm_core::{ExecutionReport, Heap, ProgramOutcome, Value, next_execution_id};
 use flick_vm_stdlib::HostMode;
 
 fn execute_prepared_cache_stats(
@@ -31,6 +31,7 @@ fn execute_prepared_cache_stats(
         let mut machine = Machine::new(
             &mut flat,
             image,
+            next_execution_id(),
             Vec::new(),
             fuel,
             HostMode::Deterministic,
@@ -514,6 +515,7 @@ fn engine_construct_match_record_field_fieldslot_zero_string_allocs() {
     let mut machine = Machine::new(
         &mut flat,
         &prepared,
+        next_execution_id(),
         Vec::new(),
         100_000,
         HostMode::Deterministic,

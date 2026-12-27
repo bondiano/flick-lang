@@ -2,6 +2,7 @@
 
 use super::module_contract::context::{Context, Embedding};
 use super::ty::ScopeId;
+use crate::sort::filled;
 
 #[derive(Debug, Clone, Default)]
 struct KindContext {
@@ -121,7 +122,7 @@ impl KindStore {
         if !occurrence.is_kind()
             || occurrence.owner() != authority
             || !occurrence.renaming().target().belongs_to(authority)
-            || context.canonical.restrict(&source.ids().collect()) != *source
+            || context.canonical.restrict(&filled(source.ids())) != *source
             || context.permitted.ids().any(|scope| !source.contains(scope))
         {
             return Err(());
@@ -130,7 +131,7 @@ impl KindStore {
             root,
             occurrence
                 .renaming()
-                .restrict(&context.permitted.ids().collect()),
+                .restrict(&filled(context.permitted.ids())),
         ))
     }
 

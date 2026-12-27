@@ -13,6 +13,7 @@ use super::lang::Lang;
 use super::regions::HOLD_NOTHING;
 use super::ty::{Binder, Type};
 use super::unify::Store;
+use crate::sort::filled;
 
 /// The names a value may hold; `None` when the type does not tell.
 type Atoms = Option<BTreeSet<String>>;
@@ -164,28 +165,21 @@ fn stages(t: &Type, kinds: &mut Vec<(String, Kind)>, held: &Atoms) -> Type {
 
 fn union(a: &Atoms, b: &Atoms) -> Atoms {
     let (a, b) = (a.as_ref()?, b.as_ref()?);
-    Some(a.union(b).cloned().collect())
+    Some(filled(a.union(b).cloned()))
 }
 
 /// What a later stage holds of parameter `t`: its atoms of a kind that holds.
 fn retained(t: &Type, kinds: &[(String, Kind)]) -> Atoms {
-    let held = reach(t, kinds, false)?;
-    Some(
-        held.into_iter()
-            .filter(|name| {
-                matches!(
-                    kind_of(name, kinds),
-                    None | Some(
-                        Kind::Type
-                            | Kind::Arrow(..)
-                            | Kind::Region
-                            | Kind::CaptureRow
-                            | Kind::ErrorRow
-                    )
-                )
-            })
-            .collect(),
-    )
+    let mut held = reach(t, kinds, false)?;
+    held.retain(|name| {
+        matches!(
+            kind_of(name, kinds),
+            None | Some(
+                Kind::Type | Kind::Arrow(..) | Kind::Region | Kind::CaptureRow | Kind::ErrorRow
+            )
+        )
+    });
+    Some(held)
 }
 
 fn kind_of<'k>(name: &str, kinds: &'k [(String, Kind)]) -> Option<&'k Kind> {
@@ -197,7 +191,7 @@ fn kind_of<'k>(name: &str, kinds: &'k [(String, Kind)]) -> Option<&'k Kind> {
 /// The atoms a capture row names.
 pub(super) fn row_atoms(row: &Type) -> Atoms {
     match row {
-        Type::Var(name) => Some(BTreeSet::from([name.clone()])),
+        Type::Var(name) => Some(filled([name.clone()])),
         Type::Row(r) => {
             let mut out = BTreeSet::new();
             for (_, entry) in r.entries.iter().filter(|(label, _)| *label != Elem::Owner) {
@@ -235,7 +229,7 @@ fn reach(t: &Type, kinds: &[(String, Kind)], bounded: bool) -> Atoms {
         Type::Var(name) => {
             let holds = !bounded || matches!(kind_of(name, kinds), Some(Kind::Region));
             Some(if holds {
-                BTreeSet::from([name.clone()])
+                filled([name.clone()])
             } else {
                 BTreeSet::new()
             })
