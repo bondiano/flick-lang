@@ -230,6 +230,9 @@ pub struct StackNeed {
 #[derive(Debug, Clone, Default)]
 pub struct FunctionDebug {
     pub helper: bool,
+    /// Whether a pass may make it a part of its caller: a helper, or code
+    /// without names, which can be one.
+    pub joins_caller: bool,
     pub prologue: Option<MemorySpan>,
     pub slots: Vec<(usize, DebugSite)>,
 }
