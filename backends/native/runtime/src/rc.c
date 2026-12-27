@@ -4,6 +4,8 @@
  */
 #include "flick_native.h"
 
+static flick_alloc_stats_t g_stats = {0};
+
 #ifdef __wasm__
 /* Freestanding wasm32 bump + freelist allocator (zero WASI/libc imports). */
 extern unsigned char __heap_base;
@@ -22,6 +24,33 @@ static void wasm_zero(void *dst, size_t n) {
     }
 }
 
+static bool wasm_ensure_heap(size_t total) {
+    if (g_wasm_heap_pos == 0u) {
+        g_wasm_heap_pos = ((uintptr_t)&__heap_base + 15u) & ~(uintptr_t)15u;
+    }
+    uintptr_t cur_end = (uintptr_t)__builtin_wasm_memory_size(0) * 65536u;
+    if (g_wasm_heap_pos + total > cur_end) {
+        size_t need_pages = ((g_wasm_heap_pos + total - cur_end) + 65535u) / 65536u;
+        if (__builtin_wasm_memory_grow(0, need_pages) == (size_t)-1) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void *flick_wasm_page_alloc(size_t bytes) {
+    size_t aligned = (bytes + 15u) & ~(size_t)15u;
+    if (aligned == 0u) {
+        aligned = 16u;
+    }
+    if (!wasm_ensure_heap(aligned)) {
+        return NULL;
+    }
+    void *base = (void *)g_wasm_heap_pos;
+    g_wasm_heap_pos += aligned;
+    return base;
+}
+
 void *flick_wasm_calloc(size_t count, size_t size) {
     size_t raw = count * size;
     size_t alloc_sz = (raw + 15u) & ~(size_t)15u;
@@ -33,22 +62,16 @@ void *flick_wasm_calloc(size_t count, size_t size) {
     for (wasm_free_block_t *cur = g_wasm_freelist; cur != NULL; cur = cur->next) {
         if ((size_t)cur->size >= alloc_sz && (size_t)cur->size <= alloc_sz * 2u) {
             *prev = cur->next;
+            g_stats.pool_reuses += 1u;
             unsigned char *payload = ((unsigned char *)cur) + 16u;
             wasm_zero(payload, raw);
             return payload;
         }
         prev = &cur->next;
     }
-    if (g_wasm_heap_pos == 0u) {
-        g_wasm_heap_pos = ((uintptr_t)&__heap_base + 15u) & ~(uintptr_t)15u;
-    }
     size_t total = alloc_sz + 16u;
-    uintptr_t cur_end = (uintptr_t)__builtin_wasm_memory_size(0) * 65536u;
-    if (g_wasm_heap_pos + total > cur_end) {
-        size_t need_pages = ((g_wasm_heap_pos + total - cur_end) + 65535u) / 65536u;
-        if (__builtin_wasm_memory_grow(0, need_pages) == (size_t)-1) {
-            return NULL;
-        }
+    if (!wasm_ensure_heap(total)) {
+        return NULL;
     }
     wasm_free_block_t *blk = (wasm_free_block_t *)g_wasm_heap_pos;
     g_wasm_heap_pos += total;
@@ -78,8 +101,6 @@ void flick_wasm_free(void *ptr) {
 #define FLICK_FREE(p) free((p))
 #define FLICK_MEMZERO(p, n) memset((p), 0, (n))
 #endif
-
-static flick_alloc_stats_t g_stats = {0};
 
 uint32_t flick_native_abi_version(void) {
     return FLICK_NATIVE_ABI_VERSION;

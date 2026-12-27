@@ -9,17 +9,18 @@ use flick_backend::{
 };
 
 use super::policy::{BuildPolicy, DebugInfoPolicy, LtoPolicy};
+use super::wasm_steps::append_wasm_link;
 use crate::codegen::EmittedModule;
 use crate::codegen::cgu::cgu_manifest_json;
 use crate::codegen::target::TargetKind;
 
 /// Bounded linker / `ThinLTO` thread pool size to prevent nested oversubscription.
-const BOUNDED_LINKER_THREADS: &str = "4";
+pub(super) const BOUNDED_LINKER_THREADS: &str = "4";
 
-struct UnitLinkInput {
-    artifact_id: String,
-    step_id: String,
-    path: String,
+pub(super) struct UnitLinkInput {
+    pub(super) artifact_id: String,
+    pub(super) step_id: String,
+    pub(super) path: String,
 }
 
 fn missing_tool(id: &str) -> Vec<Diagnostic> {
@@ -34,7 +35,7 @@ fn missing_tool(id: &str) -> Vec<Diagnostic> {
     }]
 }
 
-fn find_tool(request: &BuildRequest, id: &str) -> Result<Toolchain, Vec<Diagnostic>> {
+pub(super) fn find_tool(request: &BuildRequest, id: &str) -> Result<Toolchain, Vec<Diagnostic>> {
     request
         .toolchains
         .iter()
@@ -51,6 +52,7 @@ pub fn build_result(
     policy: &BuildPolicy,
     ir_only: bool,
     strip: bool,
+    wasm_async_callbacks: bool,
 ) -> Result<BuildResult, Vec<Diagnostic>> {
     let mut artifacts = Vec::with_capacity(emitted.cgus.len() + 2);
     let single = emitted.cgus.len() == 1;
@@ -71,7 +73,7 @@ pub fn build_result(
         id: "exports".into(),
         path: "exports.json".into(),
         kind: ArtifactKind::Metadata,
-        bytes: serialize_exports(emitted, policy),
+        bytes: serialize_exports(emitted, policy, wasm_async_callbacks),
     });
     artifacts.push(Artifact {
         id: "sourcemap".into(),
@@ -119,9 +121,11 @@ pub fn build_result(
                 emitted,
                 policy,
                 strip,
+                wasm_async_callbacks,
                 &unit_inputs,
                 &mut artifacts,
                 &mut steps,
+                &mut launches,
             )?;
         }
     }
@@ -306,133 +310,6 @@ fn append_native_link(
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "wires freestanding wasm32 C99 runtime object steps and wasm-ld link step"
-)]
-fn append_wasm_link(
-    request: &BuildRequest,
-    emitted: &EmittedModule,
-    policy: &BuildPolicy,
-    strip: bool,
-    unit_inputs: &[UnitLinkInput],
-    artifacts: &mut Vec<Artifact>,
-    steps: &mut Vec<ToolchainStep>,
-) -> Result<(), Vec<Diagnostic>> {
-    let linker_tool = find_tool(request, "wasm-ld")?;
-    let mut link_inputs: Vec<InputRef> = unit_inputs
-        .iter()
-        .map(|u| InputRef::Artifact(u.artifact_id.clone()))
-        .collect();
-    let mut link_objs: Vec<String> = unit_inputs.iter().map(|u| u.path.clone()).collect();
-    let mut link_deps: Vec<String> = unit_inputs.iter().map(|u| u.step_id.clone()).collect();
-
-    // Freestanding wasm32 modules that use RC or selective CPS compile only the
-    // freestanding C99 slices (`rc.c`, `cps_frame.c`) with zero libc/WASI imports.
-    if !emitted.runtime_usage.is_empty() {
-        let clang_tool = find_tool(request, "clang")?;
-        let mut header_inputs = Vec::new();
-        let mut c_files: Vec<(String, String)> = Vec::new();
-        for (idx, (rel_path, contents)) in emitted
-            .runtime_usage
-            .selected_files()
-            .into_iter()
-            .enumerate()
-        {
-            if rel_path.ends_with("effects.c")
-                || rel_path.ends_with("arena.c")
-                || rel_path.ends_with("host_posix.c")
-                || rel_path.ends_with("string_utf16.c")
-            {
-                continue;
-            }
-            let art_id = format!("wasm-rt-{idx}");
-            artifacts.push(Artifact {
-                id: art_id.clone(),
-                path: rel_path.into(),
-                kind: ArtifactKind::Source,
-                bytes: contents.as_bytes().to_vec(),
-            });
-            if Path::new(rel_path)
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("c"))
-            {
-                c_files.push((art_id, rel_path.to_owned()));
-            } else {
-                header_inputs.push(InputRef::Artifact(art_id));
-            }
-        }
-        for (idx, (art_id, rel_path)) in c_files.into_iter().enumerate() {
-            let step_id = format!("wasm-rt-cc-{idx}");
-            let obj_id = format!("wasm-rt-obj-{idx}");
-            let obj_path = format!("rt_{idx}.o");
-            let mut inputs = vec![InputRef::Artifact(art_id)];
-            inputs.extend(header_inputs.iter().cloned());
-            steps.push(ToolchainStep {
-                id: step_id.clone(),
-                dependencies: Vec::new(),
-                toolchain: clang_tool.clone(),
-                arguments: vec![
-                    "--target=wasm32-unknown-unknown".into(),
-                    "-std=c99".into(),
-                    "-ffreestanding".into(),
-                    "-fno-builtin".into(),
-                    "-Wno-unused-command-line-argument".into(),
-                    policy.llvm_opt.clang_flag().into(),
-                    "-Iruntime/include".into(),
-                    "-c".into(),
-                    rel_path,
-                    "-o".into(),
-                    obj_path.clone(),
-                ],
-                environment: vec![OptionValue {
-                    key: "NIX_HARDENING_ENABLE".into(),
-                    value: String::new(),
-                }],
-                inputs,
-                outputs: vec![StepOutput {
-                    id: obj_id.clone(),
-                    path: obj_path.clone(),
-                    kind: ArtifactKind::Object,
-                }],
-            });
-            link_deps.push(step_id);
-            link_inputs.push(InputRef::Artifact(obj_id));
-            link_objs.push(obj_path);
-        }
-    }
-
-    let mut args = vec![
-        "--no-entry".into(),
-        "--export-dynamic".into(),
-        format!("--threads={BOUNDED_LINKER_THREADS}"),
-    ];
-    for exp in &emitted.exports {
-        args.push(format!("--export={}", exp.export_name));
-    }
-    if strip || policy.debug_info != DebugInfoPolicy::Full {
-        args.push("--strip-all".into());
-    }
-    args.extend(link_objs);
-    args.push("-o".into());
-    args.push("module.wasm".into());
-
-    steps.push(ToolchainStep {
-        id: "wasm-link".into(),
-        dependencies: link_deps,
-        toolchain: linker_tool,
-        arguments: args,
-        environment: Vec::new(),
-        inputs: link_inputs,
-        outputs: vec![StepOutput {
-            id: "wasm".into(),
-            path: "module.wasm".into(),
-            kind: ArtifactKind::Object,
-        }],
-    });
-    Ok(())
-}
-
 fn push_debug_flag(args: &mut Vec<String>, debug_info: DebugInfoPolicy) {
     match debug_info {
         DebugInfoPolicy::Full => args.push("-g".into()),
@@ -543,7 +420,11 @@ fn build_ir_and_obj_steps(
     Ok((steps, link_inputs))
 }
 
-fn serialize_exports(emitted: &EmittedModule, policy: &BuildPolicy) -> Vec<u8> {
+fn serialize_exports(
+    emitted: &EmittedModule,
+    policy: &BuildPolicy,
+    wasm_async_callbacks: bool,
+) -> Vec<u8> {
     let entries: Vec<serde_json::Value> = emitted
         .exports
         .iter()
@@ -558,12 +439,28 @@ fn serialize_exports(emitted: &EmittedModule, policy: &BuildPolicy) -> Vec<u8> {
             })
         })
         .collect();
+    let imports: Vec<serde_json::Value> = emitted
+        .wasm_imports
+        .iter()
+        .map(|imp| {
+            serde_json::json!({
+                "module": imp.module,
+                "name": imp.name,
+                "llvm_symbol": imp.llvm_symbol,
+                "params": imp.params,
+                "ret": imp.ret,
+            })
+        })
+        .collect();
     let doc = serde_json::json!({
         "triple": emitted.profile.triple,
+        "platform": emitted.profile.platform,
         "datalayout": emitted.profile.datalayout,
         "has_main_entry": emitted.has_main_entry,
         "build_policy": policy.to_json(),
         "cgu_plan": cgu_manifest_json(emitted.cgu_mode, &emitted.cgus),
+        "wasm_cabi": emitted.runtime_usage.has_wasm_cabi(),
+        "wasm_async_callbacks": wasm_async_callbacks,
         "runtime_slices": {
             "rc": emitted.runtime_usage.has_rc(),
             "utf16": emitted.runtime_usage.has_utf16(),
@@ -571,7 +468,9 @@ fn serialize_exports(emitted: &EmittedModule, policy: &BuildPolicy) -> Vec<u8> {
             "arena": emitted.runtime_usage.has_arena(),
             "numeric": emitted.runtime_usage.has_numeric(),
             "posix": emitted.runtime_usage.has_posix(),
+            "wasm_cabi": emitted.runtime_usage.has_wasm_cabi(),
         },
+        "imports": imports,
         "exports": entries,
     });
     serde_json::to_vec_pretty(&doc).unwrap_or_default()

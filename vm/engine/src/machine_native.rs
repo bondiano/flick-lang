@@ -21,7 +21,7 @@ use crate::native::{
 use flick_vm_core::flat::{FlatId, FlatVal, OBJ_CELL, OBJ_VAR_CELL, word0_kind};
 #[cfg(feature = "wasm-region-emit")]
 use flick_vm_core::sandbox::WallDeadline;
-use flick_vm_core::{Error, ExecutionReport, Heap, ProgramOutcome, Value};
+use flick_vm_core::{Error, ExecutionReport, Heap, ProgramOutcome, Value, next_execution_id};
 use flick_vm_stdlib::ConsoleSink;
 use flick_vm_stdlib::HostMode;
 
@@ -165,6 +165,7 @@ pub(super) fn execute_prepared_with_runtime<'p>(
         let mut machine = Machine::new(
             &mut flat,
             image,
+            next_execution_id(),
             flat_args,
             fuel,
             host_mode,

@@ -224,8 +224,7 @@ impl Loaded {
             yields,
             ref globals,
         } = regions.entries[entry];
-        // that of a closure takes 16 bits
-        let Ok(execution) = u16::try_from(call.execution) else {
+        let Ok(execution) = u32::try_from(call.execution) else {
             return HeapRun::Bailout;
         };
         let state = if makes {
@@ -245,7 +244,7 @@ impl Loaded {
             0
         };
         let start = RegionStart {
-            execution: execution.into(),
+            execution: execution.cast_signed(),
             state,
             fuel: call.fuel,
             hook_flags: call.hook_flags,
