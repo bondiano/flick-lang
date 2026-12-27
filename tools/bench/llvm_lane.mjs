@@ -346,6 +346,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       schemaVersion: 1,
       recordedAt: new Date().toISOString(),
       gitRevision: commandVersion("git", ["rev-parse", "HEAD"]),
+      linkedSuites: {
+        fpSuite: "tools/bench/fp/run.mjs",
+        fpWorkloads: "tools/bench/fp/workloads.json",
+      },
       environment: {
         os: `${os.platform()} ${os.release()} ${os.arch()}`,
         cpu: os.cpus()[0]?.model ?? "unknown",

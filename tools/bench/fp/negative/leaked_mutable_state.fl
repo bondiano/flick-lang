@@ -1,0 +1,13 @@
+// Negative fixture (#2548): leaked `Local` mutable state escaping a `mut {}` region.
+// Expected compiler rejection: FLICK-G002.
+module Bench.Fp.Negative.LeakedMutableState exposing (..)
+
+type alias Counter = { mut value : Int }
+
+new_counter : Int ->{mut s} Local s Counter
+let new_counter initial = { value = initial }
+
+leaked_state : Unit -> Unit
+let leaked_state () =
+  let escaped = mut { new_counter 0 }
+  ignore escaped
