@@ -259,7 +259,8 @@ fn fuel_limit_stops_infinite_recursion_and_preserves_live_heap() {
 #[test]
 fn wall_time_limit_stops_runaway_phrase_and_preserves_session() {
     let clock = Arc::new(MockWallClock::new(100));
-    let mut d = TestDriver::new(Some(r#"{ "fuel": 500000, "wallTimeMs": 50 }"#));
+    // native code can spend a million units in the first step
+    let mut d = TestDriver::new(Some(r#"{ "fuel": 50000000, "wallTimeMs": 50 }"#));
     d.vm.set_wall_clock(Arc::clone(&clock) as Arc<dyn WallClock>);
 
     assert_eq!(d.eval("let! x = task { 7 }")["kind"], "letBang");
