@@ -272,14 +272,18 @@ fn list_set(
     fuel: &mut u64,
 ) -> Result<FlatVal, Error> {
     let idx = index.as_int().ok_or(Error::ExpectedInt)?;
-    let vals = slice_vals(heap, list)?;
-    flat_charge(fuel, vals.len())?;
-    let Ok(i) = usize::try_from(idx) else {
+    let (_, _, len) = heap.list_view(list)?;
+    let Some(i) = usize::try_from(idx).ok().filter(|&i| i < len) else {
         return heap.dup(list);
     };
-    if i >= vals.len() {
+    let new = heap.dup(item)?;
+    if let Some(old) = heap.replace_item(list, i, new)? {
+        heap.drop_val(old)?;
         return heap.dup(list);
     }
+    heap.drop_val(new)?;
+    flat_charge(fuel, len)?;
+    let vals = slice_vals(heap, list)?;
     let mut owned = dup_vals(heap, &vals)?;
     match heap.dup(item) {
         Ok(val) => {
