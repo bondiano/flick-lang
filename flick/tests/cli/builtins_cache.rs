@@ -358,6 +358,14 @@ fn a_compiler_built_from_source_uses_its_std_outside_the_checkout() {
     assert!(checked.status.success(), "{checked:?}");
 }
 
+fn saved_builtin(cache: &Path, suffix: &str) -> PathBuf {
+    fs::read_dir(cache.join("flick"))
+        .expect("cache")
+        .map(|entry| entry.expect("an entry").path())
+        .find(|path| path.to_string_lossy().ends_with(suffix))
+        .unwrap_or_else(|| panic!("a saved {suffix}"))
+}
+
 /// The lowered built-in modules are kept beside their interfaces: the first
 /// build of a compiler lowers them, a later one reads them, and a file that
 /// is no program of this IR is lowered again and replaced.
@@ -392,20 +400,16 @@ fn a_build_lowers_the_built_in_modules_once() {
         let stderr = String::from_utf8(out.stderr).expect("utf-8 stderr");
         (
             stderr.contains("built-in modules lowered"),
-            stderr.contains("built-in modules read from their cache"),
+            stderr.contains("stdlib.ir.decoded_modules")
+                || stderr.contains("built-in modules read from indexed cache"),
         )
     };
     assert_eq!(build(), (true, false), "the first build lowers them");
     assert_eq!(build(), (false, true), "the second reads them");
-    let kept: Vec<_> = fs::read_dir(cache.join("flick"))
-        .expect("cache")
-        .map(|e| e.expect("entry").path())
-        .filter(|path| path.to_string_lossy().ends_with(".ir.cbor"))
-        .collect();
-    assert!(!kept.is_empty(), "the lowered modules are a file");
-    for path in &kept {
-        fs::write(path, b"no program").expect("write");
-    }
+    let kept = saved_builtin(&cache, ".ir.v2.cbor");
+    fs::write(&kept, b"no program").expect("write");
+    // Rebuilding preflight needs the full bundle, even for this tiny program.
+    fs::remove_file(saved_builtin(&cache, ".preflight.cbor")).expect("remove preflight");
     assert_eq!(
         build(),
         (true, false),

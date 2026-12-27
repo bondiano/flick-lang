@@ -6,6 +6,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+use super::saved_builtin;
 use crate::common::project;
 
 #[test]
@@ -45,12 +46,6 @@ fn a_damaged_file_of_the_built_in_modules_is_made_again() {
     };
     let (clean, _) = build();
     assert!(clean.contains("&lt;"), "{clean}");
-    let saved = |suffix: &str| {
-        (fs::read_dir(cache.join("flick")).expect("cache"))
-            .map(|entry| entry.expect("an entry").path())
-            .find(|path| path.to_string_lossy().ends_with(suffix))
-            .unwrap_or_else(|| panic!("a saved {suffix}"))
-    };
     let changes = [
         (".jsonl", "builtin-interfaces-jsonl-v1", "escape", "ESCAPE"),
         (
@@ -59,10 +54,10 @@ fn a_damaged_file_of_the_built_in_modules_is_made_again() {
             "escape",
             "ESCAPE",
         ),
-        (".ir.cbor", "builtin-ir-cbor-v1", "&lt;", "&LT;"),
+        (".ir.v2.cbor", "builtin-ir-v2", "&lt;", "&LT;"),
     ];
     for (suffix, kind, from, to) in changes {
-        let path = saved(suffix);
+        let path = saved_builtin(&cache, suffix);
         let whole = fs::read(&path).expect("a saved file");
         let at = (whole.windows(from.len()))
             .position(|window| window == from.as_bytes())
@@ -70,6 +65,16 @@ fn a_damaged_file_of_the_built_in_modules_is_made_again() {
         let mut damaged = whole.clone();
         damaged[at..at + to.len()].copy_from_slice(to.as_bytes());
         fs::write(&path, &damaged).expect("a damaged file");
+        if suffix == ".ir.v2.cbor" {
+            // A lazy reader can recover just the damaged section from source.
+            let (js, stderr) = build();
+            assert_eq!(js, clean, "{stderr}");
+            assert!(stderr.contains("corrupted IR section"), "{stderr}");
+            assert!(stderr.contains("(Markdown)"), "{stderr}");
+            // Repeat the corruption with preflight missing to force a full read.
+            fs::write(&path, &damaged).expect("a damaged IR section");
+            fs::remove_file(saved_builtin(&cache, ".preflight.cbor")).expect("remove preflight");
+        }
         let (js, stderr) = build();
         assert_eq!(js, clean, "{suffix}: {stderr}");
         assert!(
