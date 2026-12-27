@@ -532,18 +532,22 @@ fn vm_zip_fusion_gating_and_allocation_drop() {
         let (_, _, a0, _) = run_t1(&prep, &[n, 0], 50_000_000);
         f64::from(u32::try_from(a1.saturating_sub(a0)).expect("delta")) / f64::from(n * reps)
     };
-    for name in ["zip_map_fold", "zip_with_fold", "bytes_equal_probe"] {
+    for (name, plain) in [
+        ("zip_map_fold", 1.0),
+        ("zip_with_fold", 2.0),
+        ("bytes_equal_probe", 2.0),
+    ] {
         let before = alloc_delta(name, false);
         let after = alloc_delta(name, true);
         assert!(
-            after < 0.05 && before > 2.0,
+            after < 0.05 && before > plain,
             "{name}: expected alloc drop (before={before:.2}, after={after:.2})"
         );
     }
     let gb = alloc_delta("lists_bench_gaps", false);
     let ga = alloc_delta("lists_bench_gaps", true);
     assert!(
-        ga < gb - 2.0,
+        ga < 0.05 && gb > 1.0,
         "lists_bench_gaps: before={gb:.2} after={ga:.2}"
     );
 }

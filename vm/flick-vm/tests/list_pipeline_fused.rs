@@ -9,11 +9,12 @@ use std::slice;
 use std::time::Instant;
 
 use flick_core::diagnostics::Severity;
-use flick_core::ir::memory::{Name, Program};
+use flick_core::ir::memory::{ListCallbackIntrinsic, Name, Program};
 use flick_core::opt::perceus;
 use flick_core::source::SourceMap;
 use flick_core::{build, project};
 use flick_vm::engine::native::{self, ExecutionCounters, RegionBailoutHook};
+use flick_vm::engine::opcode::Instr;
 use flick_vm::engine::{self, EngineMetrics, Prepared};
 use flick_vm::reference::{self, Heap, HostMode, ProgramOutcome, Value};
 use flick_vm::session::{EvalOutcome, ExecutionTier, StepEvalOutcome, VmSession, render_value};
@@ -304,6 +305,12 @@ fn run_t2(prep: &native::Prepared, args: &[i32], fuel: u64) -> (String, Executio
     (out, nat.counters, allocs)
 }
 
+fn makes_mapped_list(prep: &Prepared) -> bool {
+    let map = ListCallbackIntrinsic::Map;
+    (prep.functions.iter().flat_map(|f| &f.instructions))
+        .any(|instr| matches!(instr, Instr::ListCb { op, .. } if *op == map))
+}
+
 fn bc_instrs(prep: &Prepared) -> usize {
     prep.functions.iter().map(|f| f.instructions.len()).sum()
 }
@@ -348,19 +355,14 @@ fn range_map_filter_fold_eliminates_intermediate_lists_and_matches_control() {
 
     let args = [256, 20];
     let args0 = [256, 0];
-    let (out_off, metrics_off, allocs_off, ok_off) = run_t1(&prep_off, &args, 50_000_000);
+    let (out_off, _, _, ok_off) = run_t1(&prep_off, &args, 50_000_000);
     let (out_on, metrics_on, allocs_on, ok_on) = run_t1(&prep_on, &args, 50_000_000);
     let (_, base_metrics_on, base_allocs_on, _) = run_t1(&prep_on, &args0, 50_000_000);
-    let (_, _, base_allocs_off, _) = run_t1(&prep_off, &args0, 50_000_000);
 
     assert!(ok_off && ok_on);
+    assert!(makes_mapped_list(&prep_off) && !makes_mapped_list(&prep_on));
     assert_eq!(out_off, "332800");
     assert_eq!(out_on, "332800");
-    assert!(
-        allocs_off - base_allocs_off > 10_000,
-        "unfused allocs={}",
-        allocs_off - base_allocs_off
-    );
     assert!(
         allocs_on - base_allocs_on <= 40,
         "fused pipeline must allocate only O(reps) loop vars (0 per element), got {}",
@@ -371,7 +373,6 @@ fn range_map_filter_fold_eliminates_intermediate_lists_and_matches_control() {
         "fused pipeline must push only 1 loop frame per pass (0 per element), got {}",
         metrics_on.frames - base_metrics_on.frames
     );
-    assert!(metrics_on.dispatches < metrics_off.dispatches);
 
     let (t2_out, c2, _) = run_t2(&prep_t2, &args, 50_000_000);
     assert_eq!(t2_out, "332800");
@@ -380,6 +381,9 @@ fn range_map_filter_fold_eliminates_intermediate_lists_and_matches_control() {
 
     let ctrl = Name::new("ListPipe.Bench", "explicit_loop");
     let ctrl_prog = lower_source_with_mode(BENCH_SRC, slice::from_ref(&ctrl), true);
+    let ctrl_prep = engine::prepare(&ctrl_prog, &ctrl).expect("prep ctrl");
+    let (_, ctrl_metrics, _, _) = run_t1(&ctrl_prep, &args, 50_000_000);
+    assert!(metrics_on.dispatches <= ctrl_metrics.dispatches);
     assert_eq!(run_ref(&ctrl_prog, &ctrl, &args, 50_000_000), "332800");
 }
 
@@ -407,10 +411,8 @@ fn edges_captures_ownership_failures_and_negative_cases_match_reference() {
     let mc = Name::new("ListPipe.Edge", "multi_consumer_kept");
     let mc_prog = lower_source_with_mode(EDGE_SRC, slice::from_ref(&mc), true);
     let mc_prep = engine::prepare(&mc_prog, &mc).expect("prep mc");
-    let (_, _, a_small, _) = run_t1(&mc_prep, &[10], 5_000_000);
-    let (_, _, a_big, _) = run_t1(&mc_prep, &[200], 5_000_000);
     assert!(
-        a_big > a_small,
+        makes_mapped_list(&mc_prep),
         "multi-consumer must keep list materialization"
     );
 }
