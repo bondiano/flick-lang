@@ -25,8 +25,8 @@ use flick_ir::{Expr, ExprKind, Param, Stage, Stmt};
 
 use super::telemetry::{BodyKey, EvalTelemetry};
 use super::value::{
-    CLOSURE_BYTES, Callable, DictEnv, DictValue, Env, SLOT_BYTES, Value, empty_dicts, empty_fields,
-    empty_values, rc_str,
+    CLOSURE_BYTES, Callable, Copying, DictEnv, DictValue, Env, SLOT_BYTES, Value, empty_dicts,
+    empty_fields, empty_values, rc_str,
 };
 use super::{DefTable, EvalBudget, EvalOutcome, PrimitiveEval, StopReason};
 use crate::Known;
@@ -42,7 +42,7 @@ pub(super) struct Machine<'a, 'b> {
     budget: &'b mut EvalBudget,
     frames: Vec<Frame<'a>>,
     active_globals: Vec<&'a Expr>,
-    export_safe: bool,
+    copying: Copying,
     peak_depth: u32,
     body_labels: Option<&'b BodyLabelMap>,
     telemetry: Option<&'b mut EvalTelemetry>,
@@ -74,7 +74,7 @@ impl<'a, 'b> Machine<'a, 'b> {
             budget,
             frames: Vec::new(),
             active_globals: Vec::new(),
-            export_safe: true,
+            copying: Copying::Anywhere,
             peak_depth: 0,
             body_labels,
             telemetry,
@@ -135,20 +135,20 @@ impl<'a, 'b> Machine<'a, 'b> {
     }
 
     /// Reuses a top-of-stack `CallBoundary` for tail calls, or pushes a new one
-    /// saving `self.export_safe`, then activates `export_safe`.
-    pub(super) fn enter_call_boundary(&mut self, export_safe: bool) -> Result<(), StopReason> {
+    /// saving `self.copying`, then activates `copying`.
+    pub(super) fn enter_call_boundary(&mut self, copying: Copying) -> Result<(), StopReason> {
         if !matches!(
             self.frames.last().map(|f| &f.kind),
             Some(FrameKind::CallBoundary { .. })
         ) {
             self.push_frame(
                 FrameKind::CallBoundary {
-                    prev_export_safe: self.export_safe,
+                    prev_copying: self.copying,
                 },
                 Env::default(),
             )?;
         }
-        self.export_safe = export_safe;
+        self.copying = copying;
         Ok(())
     }
 
@@ -159,7 +159,7 @@ impl<'a, 'b> Machine<'a, 'b> {
         dict_params: &'a [String],
         params: &'a [Param],
         body: &'a Expr,
-        export_safe: bool,
+        copying: Copying,
     ) -> Result<Control<'a>, StopReason> {
         self.budget.charge_bytes(CLOSURE_BYTES)?;
         Ok(Control::Return(Value::Callable(Rc::new(
@@ -169,7 +169,7 @@ impl<'a, 'b> Machine<'a, 'b> {
                 params,
                 body,
                 rec_group: &[],
-                export_safe,
+                copying,
             },
         ))))
     }
@@ -305,10 +305,10 @@ impl<'a, 'b> Machine<'a, 'b> {
                 return self.step_dicts(inner, dicts, expr.ty.as_ref(), env);
             }
             ExprKind::Abstract(names, inner) => {
-                return self.make_closure(env, names, &[], inner, self.export_safe);
+                return self.make_closure(env, names, &[], inner, self.copying);
             }
             ExprKind::Lambda { params, body } => {
-                return self.make_closure(env, &[], params, body, self.export_safe);
+                return self.make_closure(env, &[], params, body, self.copying);
             }
             ExprKind::Block(stmts, result) => return self.step_block(stmts, result, env),
             ExprKind::App {
