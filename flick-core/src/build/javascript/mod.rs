@@ -59,14 +59,24 @@ pub fn preflight(
     let _ = (compilation, sources, settings, diagnostics);
 }
 
+/// Where a build of `compilation` writes a module. One with the path of an
+/// official module has the file of the path, unless the official one is
+/// compiled from its source too.
+pub fn module_paths(compilation: &Compilation, typescript: bool) -> impl Fn(&str) -> String + '_ {
+    let builtins: Vec<&str> = types::builtin_sources().iter().map(|(n, _)| *n).collect();
+    move |id| {
+        let compiled = |path: &str| compilation.modules.iter().any(|m| m.name == path);
+        match types::own_path(id).filter(|(official, _)| !compiled(official)) {
+            Some((_, path)) => codegen::module_path(&[], typescript, &path),
+            None => codegen::module_path(&builtins, typescript, id),
+        }
+    }
+}
+
 /// Host-resolved foreign specifiers as plain data. A component never needs
 /// a filesystem lookup or a callback to the compiler to reproduce them.
 pub fn foreign_inputs(compilation: &Compilation, settings: &Settings) -> Vec<Resolved> {
-    let builtins: Vec<_> = types::builtin_sources()
-        .iter()
-        .map(|(name, _)| *name)
-        .collect();
-    let path = |m: &str| codegen::module_path(&builtins, settings.typescript, m);
+    let path = module_paths(compilation, settings.typescript);
     let foreign = |module: &str, spec: &str| {
         if compilation.shipped_foreign(module, spec).is_some() {
             spec.to_owned()

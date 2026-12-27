@@ -9,7 +9,8 @@ use std::collections::HashSet;
 
 use super::Ide;
 use crate::diagnostics::Edit;
-use crate::resolve::{ImportEntry, import_entries, module_syntax};
+use crate::project::Analyzed;
+use crate::resolve::ImportEntry;
 use crate::source::{FileId, Span};
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -30,13 +31,14 @@ impl Ide<'_> {
             for &(old, new) in moves {
                 let mut rename = Rename {
                     claimed: &mut claimed,
+                    id: self.analysis.module(old).map_or(old, |m| m.name.as_str()),
                     old,
                     new,
                     file: m.file,
                     text: self.text(m.file),
                     edits: &mut edits,
                 };
-                if m.name == old
+                if m.name == rename.id
                     && let Some(path) = m
                         .tree
                         .nodes()
@@ -48,7 +50,7 @@ impl Ide<'_> {
                     }
                     rename.replace(path.range(), new);
                 }
-                rename.scope(self, &m.tree)?;
+                rename.scope(self, m, &m.tree)?;
             }
         }
         Some(edits)
@@ -56,6 +58,8 @@ impl Ide<'_> {
 }
 
 struct Rename<'a> {
+    /// The id of the module at the path `old`.
+    id: &'a str,
     old: &'a str,
     new: &'a str,
     file: FileId,
@@ -77,15 +81,15 @@ impl<'a> Rename<'a> {
         });
     }
 
-    fn scope(&mut self, ide: &Ide<'_>, scope: &Node) -> Option<()> {
+    fn scope(&mut self, ide: &Ide<'_>, m: &Analyzed, scope: &Node) -> Option<()> {
         let mut bindings = Vec::new();
         let text = self.text;
         for entry in scope
             .nodes()
             .filter(|n| n.kind == K::ImportDecl)
-            .flat_map(|n| import_entries(n, text))
+            .flat_map(|n| m.import_entries(n, text))
         {
-            if entry.module == self.old {
+            if entry.module == self.id {
                 self.import(&entry)?;
                 if entry.item.is_some() && entry.explicit_alias.is_none() {
                     bindings.push((self.old.rsplit('.').next()?, self.new.rsplit('.').next()?));
@@ -94,11 +98,12 @@ impl<'a> Rename<'a> {
         }
         // The resolver also imports paths used by module applications and
         // signatures, even when there is no corresponding import declaration.
-        let imports = module_syntax(scope, self.text, self.file).imports;
+        let syntax = m.syntax_of(scope, text);
+        let imports = &syntax.imports;
         let mut visible = HashSet::new();
-        for entry in &imports {
+        for entry in imports {
             visible.insert(entry.qualifier());
-            if entry.module == self.old && entry.alias.is_none() {
+            if entry.module == self.id && entry.qualifier() == self.old {
                 bindings.push((self.old, self.new));
             }
             if let Some(interface) = ide.interface(&entry.module) {
@@ -120,7 +125,7 @@ impl<'a> Rename<'a> {
                 || visible.contains(new)
                 || imports
                     .iter()
-                    .any(|entry| entry.qualifier() == old && entry.module != self.old)
+                    .any(|entry| entry.qualifier() == old && entry.module != self.id)
                 || scope.nodes().any(|n| {
                     n.kind == K::InlineModuleDecl
                         && n.nodes()
@@ -133,7 +138,7 @@ impl<'a> Rename<'a> {
         for node in scope.nodes() {
             if node.kind == K::InlineModuleDecl {
                 for body in node.nodes().filter(|n| n.kind == K::Members) {
-                    self.scope(ide, body)?;
+                    self.scope(ide, m, body)?;
                 }
             } else if node.kind != K::ImportDecl && !bindings.is_empty() {
                 self.references(node, &bindings, &visible, &mut Vec::new())?;

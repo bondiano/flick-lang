@@ -7,7 +7,8 @@
 use super::Checker;
 use super::env::{Abi, Form, JsClass};
 use super::ty::Type;
-use crate::diagnostics::codes;
+use crate::diagnostics::{Diagnostic, codes};
+use crate::resolve;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::lang::Lang;
@@ -116,6 +117,55 @@ impl Checker<'_> {
             Abi::Untagged(classes)
         };
         self.record_abi(name, abi);
+    }
+
+    /// Refuses an unboxed type, a refined one too, whose field is the type
+    /// itself, directly or through others like it: a value of it would need
+    /// one first, so it has none.
+    pub(super) fn check_unboxed_cycles(&mut self, types: &[(&Node, &str)]) {
+        let unboxed: Vec<(&Node, &str)> = (types.iter().copied())
+            .filter(|(_, name)| matches!(self.typing.abis.get(*name), Some(Abi::Unboxed)))
+            .collect();
+        let edges: Vec<Vec<usize>> = unboxed
+            .iter()
+            .map(|(_, name)| {
+                let form = self.env.type_def(&self.env.module, name).map(|d| &d.form);
+                let Some(Form::Adt { constructors, .. }) = form else {
+                    return Vec::new();
+                };
+                let mut fields = self.constructor_fields(&constructors[0]);
+                let field = fields.pop().map(|f| self.whnf(&f));
+                let head = field.as_ref().map(|f| f.spine().0);
+                let named = unboxed.iter().position(|(_, name)| {
+                    matches!(head, Some(Type::Con { module, name: n })
+                        if *module == self.env.module && *n == **name)
+                });
+                named.into_iter().collect()
+            })
+            .collect();
+        for (cycle, chain) in resolve::cycles(&edges, &|i| unboxed[i].1) {
+            let (decl, name) = unboxed[cycle[0]];
+            let word = if decl.range().0 >= self.generated {
+                "refined"
+            } else {
+                "unboxed"
+            };
+            let token = decl.child_tokens().find(|t| t.kind == K::Con);
+            let span = token.map_or_else(|| self.span(decl), |t| self.token_span(t));
+            self.diagnostic(
+                Diagnostic::error(
+                    codes::R007,
+                    format!("{word} type `{name}` is cyclic: {chain}"),
+                    span,
+                )
+                .with_fix(|| {
+                    (
+                        format!("a value of `{name}` would need another one first: put a constructor between them, such as `Option` or `List`"),
+                        Vec::new(),
+                    )
+                }),
+            );
+        }
     }
 
     /// Keeps the representation of the type `name`.

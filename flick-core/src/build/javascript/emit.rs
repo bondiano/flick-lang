@@ -1,6 +1,7 @@
 //! Native JavaScript build orchestration (`emit` and shared per-build context).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::iter;
 
 use super::super::Backend;
 #[cfg(feature = "native-project")]
@@ -49,7 +50,15 @@ pub fn emit(
     let compilation = &pruned;
     let modules = &compilation.modules;
     let builtin_names: Vec<&str> = types::builtin_sources().iter().map(|(n, _)| *n).collect();
-    let path = |m: &str| codegen::module_path(&builtin_names, settings.typescript, m);
+    let path = super::module_paths(compilation, settings.typescript);
+    let paths: BTreeMap<String, String> = (modules.iter())
+        .flat_map(|m| {
+            let prefixes = m.ir.initialization.prefixes.iter();
+            let parts = prefixes.map(|p| codegen::prefix_key(&m.name, p.before));
+            iter::once(m.name.clone()).chain(parts)
+        })
+        .map(|m| (m.clone(), path(&m)))
+        .collect();
     let packages = module_packages(modules, settings.package);
     let package = |m: &str| packages.get(m).cloned();
     let published_interfaces =
@@ -126,7 +135,7 @@ pub fn emit(
     );
     let options = Options {
         builtins: &builtin_names,
-        paths: None,
+        paths: Some(&paths),
         packages: &packages,
         resolved: &resolved,
         #[cfg(not(target_arch = "wasm32"))]

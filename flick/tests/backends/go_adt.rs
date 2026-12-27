@@ -347,7 +347,7 @@ let main () =
   let rt_err = go_roundtrip err_v
   let ffi_ok = go_make_ok 42
   let ffi_err = go_make_err "boom"
-  let mapped_ok = Result.map (fun n -> n + 8) ok_v
+  let mapped_ok = Result.map (+ 8) ok_v
 
   let ok_nan1 : Result Float Int = Err nan
   let ok_nan2 : Result Float Int = Err nan

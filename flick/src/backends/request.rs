@@ -268,6 +268,7 @@ impl Prepared {
             .iter()
             .map(|(name, _)| *name)
             .collect();
+        let path = build::javascript_module_paths(compilation, output.typescript);
         let mut seen: HashSet<&str> = HashSet::with_capacity(compilation.modules.len());
         for module in &compilation.modules {
             let interface = &interfaces[module.name.as_str()];
@@ -293,7 +294,7 @@ impl Prepared {
                     .clone()
                     .or_else(|| module.package.clone())
                     .or_else(|| package.map(str::to_owned)),
-                output: codegen::module_path(&builtins, output.typescript, &module.name),
+                output: path(&module.name),
                 interface: input,
             });
         }

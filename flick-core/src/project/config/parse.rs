@@ -14,6 +14,7 @@ use super::workspace::RawWorkspace;
 use super::{Build, Config, Entry, Kind, MAIN_ENTRY, Manifest, Script, TestConfig};
 use crate::diagnostics::{Code, Diagnostic, Severity, codes};
 use crate::source::{FileId, Span};
+use crate::types;
 
 pub const SCHEMA_VERSION: i64 = 1;
 
@@ -249,7 +250,7 @@ fn config(
 ) -> Result<Config, Diagnostic> {
     let project_span = span(project.span());
     let project = project.into_inner();
-    let entries = entries(project.entry, project.entries, project.runner, span)?;
+    let mut entries = entries(project.entry, project.entries, project.runner, span)?;
     if project.kind == Kind::App && entries.is_empty() {
         return Err(Diagnostic::error(
             codes::P007,
@@ -278,6 +279,13 @@ fn config(
         }
         None => None,
     };
+    // an entry is a module of the project, never the official one of its path
+    let own = package.as_ref().map(|p| p.name.as_str());
+    for entry in &mut entries {
+        if types::owner_of(&entry.module).is_some_and(|owner| own != Some(owner)) {
+            entry.module = types::own_id(&entry.module);
+        }
+    }
     let host = match raw.host {
         Some(raw) => {
             let at = span(raw.span());

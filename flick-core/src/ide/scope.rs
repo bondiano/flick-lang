@@ -10,7 +10,7 @@ use super::complete::exposed;
 use crate::iface::{Export, Interface, Namespace};
 use crate::plugin::source::InScope;
 use crate::project::Analyzed;
-use crate::resolve::{declarations, import_entries};
+use crate::resolve::declarations;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::{Form, Type, lang};
 
@@ -35,7 +35,7 @@ impl Ide<'_> {
         }
         let mut interfaces = Vec::new();
         for import in m.tree.nodes().filter(|n| n.kind == K::ImportDecl) {
-            for entry in import_entries(import, text) {
+            for entry in m.import_entries(import, text) {
                 let Some(interface) = self.interface(&entry.module) else {
                     continue;
                 };
