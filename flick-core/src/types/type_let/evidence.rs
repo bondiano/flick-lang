@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use super::eval::{self, Fuel};
 use crate::logic::conversion::{Alias, Conversion, Equation, Step, digest};
+use crate::sort::filled;
 use crate::types::Checker;
 use crate::types::env::Form;
 use crate::types::ty::Type;
@@ -33,12 +34,11 @@ impl Checker<'_> {
             let _ = self.normalize_index(side, &mut fuel);
             *steps = fuel.trace.take().unwrap_or_default();
         }
-        let called: BTreeSet<(String, String)> = (trace.iter().flatten())
-            .filter_map(|step| match step {
+        let called: BTreeSet<(String, String)> =
+            filled(trace.iter().flatten().filter_map(|step| match step {
                 Step::Call { module, name } => Some((module.clone(), name.clone())),
                 _ => None,
-            })
-            .collect();
+            }));
         let mut equations = Vec::new();
         let mut types: Vec<Type> = sides.to_vec();
         for (module, name) in called {

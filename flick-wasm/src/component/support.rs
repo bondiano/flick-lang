@@ -12,6 +12,7 @@ use flick_core::diagnostics::Diagnostic;
 use flick_core::iface::Interface;
 use flick_core::ir;
 use flick_core::project::Compilation;
+use flick_core::sort::filled;
 use flick_core::source::{FileId, SourceMap};
 use flick_core::types;
 use flick_ir::{Expr, ExprKind, ItemKind, Module, Program};
@@ -194,12 +195,11 @@ pub(super) fn collect_own_host_exports(
     program: &Program,
     compilation: &Compilation,
 ) -> Vec<HostExport> {
-    let own: BTreeSet<&str> = compilation
-        .modules
-        .iter()
-        .filter(|m| m.package.is_none())
-        .map(|m| m.name.as_str())
-        .collect();
+    let own: BTreeSet<&str> = filled(
+        (compilation.modules.iter())
+            .filter(|m| m.package.is_none())
+            .map(|m| m.name.as_str()),
+    );
     let mut out = Vec::new();
     for module in &program.modules {
         if !own.contains(module.name.as_str()) {
