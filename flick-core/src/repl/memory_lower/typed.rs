@@ -1,7 +1,5 @@
 //! Typed Memory IR lowering from a compiled Flick project (`#2526`).
 
-use std::collections::BTreeMap;
-
 #[cfg(not(target_arch = "wasm32"))]
 use crate::build;
 use crate::ir::memory::{self, Name as MemoryName};
@@ -12,7 +10,7 @@ use crate::project::Compilation;
 use super::reachability::reachable_builtins;
 #[cfg(target_arch = "wasm32")]
 use super::vm_native_env;
-use super::{combined_modules_from, declarations_from};
+use super::{combined_modules_from, declarations_from, module_dirs};
 
 /// A lowered typed memory-IR program (`#2526`) and its optional `Host.live` root layer.
 #[derive(Debug, Clone)]
@@ -72,14 +70,7 @@ pub fn lower_compilation_typed(
         specialize_record_reads: release,
         ..Default::default()
     };
-    let module_dirs: BTreeMap<String, String> = modules
-        .iter()
-        .filter_map(|m| {
-            m.path
-                .parent()
-                .map(|p| (m.name.clone(), p.display().to_string()))
-        })
-        .collect();
+    let module_dirs = module_dirs(modules);
     let typed = perceus::lower_roots_typed(
         ir.iter().map(AsRef::as_ref),
         declarations.iter().map(AsRef::as_ref),

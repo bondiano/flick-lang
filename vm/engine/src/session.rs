@@ -20,7 +20,7 @@ use super::machine::Machine;
 use super::machine_native::NativeRuntime;
 use super::no_alloc::confirm_no_alloc;
 use super::opcode::{PrepareError, PrepareOpts, Prepared, PreparedOp};
-use super::prepare::{Interner, Lowering, Slots, apply_prepare_opts};
+use super::prepare::{Interner, Lowering, Slots, apply_prepare_opts, initializers};
 use crate::native::ExecutionCounters;
 use crate::native::compiled::CompiledLoopTable;
 use crate::native::region::CompiledRegionModule;
@@ -122,11 +122,7 @@ fn prepare_session_inner(
     plugins: bool,
 ) -> Result<Prepared, PrepareError> {
     memory::validate_program(program).map_err(PrepareError::Invalid)?;
-    let initializers: BTreeMap<_, _> = program
-        .globals
-        .iter()
-        .map(|global| (global.name.clone(), global.initializer))
-        .collect();
+    let initializers = initializers(program);
     if !initializers.contains_key(entry) {
         return Err(PrepareError::UnknownEntry(entry.clone()));
     }
@@ -212,10 +208,6 @@ fn prepare_session_inner(
 /// Newly swapped globals have their initializer code indices updated and all
 /// newly reachable replacement functions are compiled, fused, appended, and
 /// verified through [`verify_bytecode`].
-#[expect(
-    clippy::too_many_lines,
-    reason = "incremental hot-swap bytecode image extension"
-)]
 pub fn extend_prepared(
     prepared: &mut Prepared,
     program: &Program,
@@ -223,11 +215,7 @@ pub fn extend_prepared(
     extra_codes: &BTreeSet<CodeId>,
 ) -> Result<(), PrepareError> {
     memory::validate_program(program).map_err(PrepareError::Invalid)?;
-    let initializers: BTreeMap<_, _> = program
-        .globals
-        .iter()
-        .map(|global| (global.name.clone(), global.initializer))
-        .collect();
+    let initializers = initializers(program);
     for name in &prepared.global_names {
         if !initializers.contains_key(name) {
             return Err(PrepareError::UnknownEntry(name.clone()));

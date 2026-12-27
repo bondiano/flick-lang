@@ -11,6 +11,7 @@ use super::project_scope::build_private_view;
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::iface::{Export, Interface, Namespace};
 use crate::project::{Compilation, Compiled, Host, normalize};
+use crate::sort::filled;
 use crate::source::FileId;
 use crate::types::hot_swap::check_scheme_subsumes;
 use crate::types::{Type, builtins_of, show_signature};
@@ -182,7 +183,7 @@ impl Session {
         }
         self.last_failed_reload_fingerprint = None;
 
-        let reasons: BTreeMap<String, String> = self.cache.reasons().into_iter().collect();
+        let reasons: BTreeMap<String, String> = filled(self.cache.reasons());
         let stages_by_class = self.target.as_ref().and_then(|t| t.rt).unwrap_or(true);
         let builtin_ifaces = builtins_of(stages_by_class);
         let all_interfaces: Vec<Interface> = compilation
@@ -303,10 +304,11 @@ impl Session {
         incompatible: &[IncompatibleDef],
         incompatible_modules: &BTreeSet<String>,
     ) -> Vec<DependentPhrase> {
-        let mut dirty_globals: BTreeSet<(String, String)> = incompatible
-            .iter()
-            .map(|d| (d.module.clone(), d.name.clone()))
-            .collect();
+        let mut dirty_globals: BTreeSet<(String, String)> = filled(
+            incompatible
+                .iter()
+                .map(|d| (d.module.clone(), d.name.clone())),
+        );
         let mut dirty_modules: BTreeSet<String> = incompatible_modules.clone();
         let mut dependent_indices: Vec<usize> = Vec::new();
 
