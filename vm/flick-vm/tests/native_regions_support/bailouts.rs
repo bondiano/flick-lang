@@ -11,7 +11,7 @@ use flick_core::ir::memory::{
 };
 use flick_core::ir::{BinOp, Lit};
 use flick_core::numeric::{Arith, Num};
-use flick_vm::engine::native::{self, RegionBailoutHook, RegionBailoutKind};
+use flick_vm::engine::native::{self, ExecutionCounters, RegionBailoutHook, RegionBailoutKind};
 use flick_vm::reference::{Heap, HostMode, ProgramOutcome, Value};
 use flick_vm::session::render_value;
 
@@ -321,9 +321,33 @@ let ended _n =
     at.x
   })
 "#;
-    let entry = Name::new("Regions.Endless", "ended");
-    let program = lower_source_with_std(src, slice::from_ref(&entry));
-    let prepared = native::prepare(&program, &entry).expect("prepare");
+    let (value, _) = run_with_live_clock(src, &Name::new("Regions.Endless", "ended"));
+    assert_eq!(value, "None");
+}
+
+/// Tasks that wait for their turn do not send the running one to the interpreter.
+#[test]
+fn a_task_is_native_beside_others() {
+    let src = r"
+module Regions.Beside exposing (sums)
+import List
+work : Int -> Int -> Int
+let rec work n acc = if n <= 0 then acc else work (n - 1) ((acc * 3 + n) % 1009)
+sums : Int ->{IO} Int
+let sums n =
+  List.sum (parallel_all 4 (List.map (fun k -> task { work 1000 (k + n) }) (List.range 1 20)))
+";
+    let (value, counters) = run_with_live_clock(src, &Name::new("Regions.Beside", "sums"));
+    let work = |start| (1..=1000).rev().fold(start, |acc, n| (acc * 3 + n) % 1009);
+    let expected: i64 = (1..20).map(|k| work(k + 1)).sum();
+    assert_eq!(value, expected.to_string());
+    assert!(counters.region_calls >= 19, "{counters:?}");
+    assert!(counters.instructions_dispatched < 20_000, "{counters:?}");
+}
+
+fn run_with_live_clock(src: &str, entry: &Name) -> (String, ExecutionCounters) {
+    let program = lower_source_with_std(src, slice::from_ref(entry));
+    let prepared = native::prepare(&program, entry).expect("prepare");
     let mut heap = Heap::new();
     let run = native::execute_prepared_with_region_hook(
         &mut heap,
@@ -336,7 +360,8 @@ let ended _n =
     let ProgramOutcome::Returned(value) = run.report.outcome else {
         panic!("{:?}", run.report.outcome);
     };
-    assert_eq!(render_value(&heap, &value).expect("render"), "None");
+    let rendered = render_value(&heap, &value).expect("render");
     heap.drop_value(value).expect("drop");
     heap.finish().expect("no leaks");
+    (rendered, run.counters)
 }

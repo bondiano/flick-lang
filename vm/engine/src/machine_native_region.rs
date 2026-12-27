@@ -173,8 +173,10 @@ impl Machine<'_, '_> {
             .wall_deadline
             .as_ref()
             .is_some_and(WallDeadline::is_expired);
-        !self.run_queue.is_empty()
-            || (!self.test_clock_mode && !self.timers.is_empty())
+        // what others do next must not depend on when the native code was ready
+        let others_wait = !self.uses_live_clock()
+            && (!self.run_queue.is_empty() || (!self.test_clock_mode && !self.timers.is_empty()));
+        others_wait
             || self.attn.interrupt_requested().is_some()
             || has_wall_deadline
             || sandbox_expired
@@ -302,6 +304,7 @@ impl Machine<'_, '_> {
         if let Some(inst) = self.instrumentation.as_deref_mut() {
             inst.metrics.native_region_entries += 1;
         }
+        self.take_steps(consumed);
         let is_left = matches!(result, RegionResult::Left(_));
         if let Some(t2) = self.native.as_mut() {
             if is_left && consumed < MIN_FUEL_BEFORE_LEAVING {
@@ -323,6 +326,16 @@ impl Machine<'_, '_> {
             *remaining = remaining.saturating_sub(consumed);
         }
         Some(result)
+    }
+
+    /// Counts native code as steps of the fiber, so that the others get their turn.
+    fn take_steps(&mut self, fuel: u64) {
+        let steps = u32::try_from(fuel).unwrap_or(u32::MAX);
+        self.quantum = self.quantum.saturating_sub(steps);
+        let fiber = self.fiber_table.get_mut(&self.active_fiber);
+        if let Some(turn) = fiber.and_then(|fiber| fiber.first_turn.as_mut()) {
+            turn.steps_left = turn.steps_left.saturating_sub(steps);
+        }
     }
 
     /// Runs the loop of `state` natively from its next turn on, until it ends or
