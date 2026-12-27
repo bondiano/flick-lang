@@ -1,0 +1,20 @@
+schema-version = 1
+
+[project]
+kind = "app"
+entry = "App.Main"
+source-dir = "src"
+test-dir = "test"
+
+[build]
+out-dir = "dist"
+target = "js"
+
+[target.js]
+runtime = "rt"
+
+[tools]
+"flick/go" = ["go"]
+
+[dependencies]
+std = "0.5.0"

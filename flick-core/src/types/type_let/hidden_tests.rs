@@ -167,3 +167,27 @@ fn a_call_over_a_gadt_index_stays_refused() {
     assert!(refused.starts_with("FLICK-P012"), "{refused}");
     assert!(refused.contains("`G`"), "{refused}");
 }
+
+/// `s - 1` stands where `Q` takes a number, which no layout depends on: the
+/// value has no parameter for it, so a module that calls it passes none.
+#[test]
+fn a_computed_index_is_no_hidden_parameter() {
+    let (module, _) = check_text(
+        "App.Units",
+        "module App.Units exposing (Q, Named, less, renamed, either)\n\
+         import Symbol\n\
+         kind Truth = Yes | No\n\
+         unboxed type Q (s : Int) = Q Float\n\
+         unboxed type Named (name : Symbol) = Named Float\n\
+         less : Q s -> Q (s - 1)\n\
+         let less (Q n) = Q n\n\
+         renamed : Named a -> Named (Symbol.Append a \"!\")\n\
+         let renamed (Named n) = Named n\n\
+         either : Q s -> Q (if s > 0 then s else 0)\n\
+         let either (Q n) = Q n\n",
+    )
+    .expect("compiles");
+    for name in ["less", "renamed", "either"] {
+        assert_eq!(value_params(&module, name), Vec::<String>::new(), "{name}");
+    }
+}

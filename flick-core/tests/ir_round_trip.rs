@@ -139,6 +139,7 @@ fn every_example_project_round_trips() {
         "monad-choice",
         "mtl",
         "observability",
+        "quantities",
         "row-policies",
         "type-level-basics",
         "type-level-records",
