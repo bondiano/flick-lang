@@ -78,6 +78,9 @@ break programs.
 - A task that a session runs in steps, as under the debugger, can be paused in a
   long native loop. It only came back at the end of the loop. After a hot swap
   such a task gets native code again. It used to stay interpreted.
+- On the VM, a loop that keeps a hash or flags in a variable with `Int.bit_xor`,
+  `Int.shift_left` and the like runs in native code to its end. It used to go on
+  in the interpreter.
 - On the VM, `List.set` changes a list in place when nothing else has it. It
   used to copy the list each time.
 - [`Stream.Keyed`](docs/src/content/docs/reference/ui.md) keeps the rows a
