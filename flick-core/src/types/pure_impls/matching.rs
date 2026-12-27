@@ -102,7 +102,7 @@ impl Checker<'_> {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn match_type(
+    pub(super) fn match_type(
         &self,
         actual: &Type,
         pat: &Type,

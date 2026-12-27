@@ -61,7 +61,8 @@ impl Lower<'_> {
     }
 
     pub(super) fn foreign_in(&mut self, decl: &Node, group: Option<&Node>) -> Option<Foreign> {
-        let name = foreign_words(decl).1?.text(self.text).to_owned();
+        let written = foreign_words(decl).1?.text(self.text);
+        let name = self.typing.implementation_name(decl, written).to_owned();
         let info = self
             .typing
             .foreigns

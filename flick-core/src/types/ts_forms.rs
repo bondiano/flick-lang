@@ -27,6 +27,7 @@ const CORE_ATTRS_AFTER_BACKEND: &[&str] = &[
     "when",
     "export",
     "inline",
+    "specialize",
     "optimize",
     "no_alloc",
 ];

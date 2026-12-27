@@ -1,13 +1,12 @@
-//! `@pure_impl helper` fast-path collection and call-site settlement (`#2283`).
+//! Direct-call implementations for effect-polymorphic functions.
 //!
-//! When an effect-polymorphic stdlib function (such as `List.map`, `Option.map`,
-//! or `Stream.map`) carries one or more `@pure_impl helper` attributes, callers
-//! whose solved instantiation matches a helper's pure signature dispatch
-//! directly to `helper` in IR lowering with zero `Lift::Stage` and zero
-//! `StorageOp::AtOnce` overhead, preserving all pure fusion and backend fast
-//! paths.
+//! The checker registers generated implementations, same-name variants
+//! and legacy `@pure_impl` helpers before checking calls. Once rows and
+//! ownership are known, lowering can call the matching implementation
+//! without a stage lift or an `AtOnce` wrapper.
 
 mod arrows;
+mod explicit;
 mod matching;
 #[cfg(test)]
 mod tests;
@@ -441,5 +440,40 @@ impl<'a> Checker<'a> {
         }
         #[cfg(all(target_arch = "wasm32", not(feature = "ide")))]
         let _ = (at, ty);
+    }
+}
+
+/// In `(b -> a ->{r; e} b)^c` the runtime stage also carries `^c`.
+/// The corresponding pure callback carries it only on the outer arrow.
+/// Compare those spellings alike, retaining any independent inner bound.
+pub(in crate::types) fn collapse_repeated_capture(ty: &mut Type) {
+    let Type::Captured {
+        ty,
+        captures,
+        value: false,
+        ..
+    } = ty
+    else {
+        return;
+    };
+    let mut arrow = ty.as_mut();
+    while let Type::Fun {
+        effects: None,
+        result,
+        ..
+    } = arrow
+    {
+        if let Type::Captured {
+            ty,
+            captures: nested,
+            value: false,
+            ..
+        } = result.as_ref()
+            && nested == captures
+            && ty.is_pure_arrow()
+        {
+            *result = ty.clone();
+        }
+        arrow = result;
     }
 }

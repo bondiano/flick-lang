@@ -1,6 +1,6 @@
 ---
 title: "Эффекты и ошибки"
-source_hash: "3463078238ce3229"
+source_hash: "5f2b15de32aa30a9"
 ---
 
 Компилятор проверяет, где допустимы эффектные вызовы, какие сервисы и ошибки
@@ -105,10 +105,11 @@ let log_all = List.each (fun n -> Log.info "number")
 `field`, `on_missing`, `SubscriptionRef`, `SynchronizedRef`, `Filter.make`,
 `RequestResolver.from_function`, `Config.map`, `Http.Client.{map_request,map_request_input}`,
 `Effect.{match_cause,match_cause_eager}` и преобразования `Stream`/`Channel`/`Sink`)
-объединены: чистые вызовы идут напрямую в `@pure_impl` без накладных расходов,
-а эффектные выполняются последовательно и останавливаются на первой типизированной
-ошибке. Отдельные функции `*_effect` сохранены только там, где семантика
-различается: `Effect.filter_map_effect` (фильтрует по `Option`),
+имеют по одной сигнатуре. Выведя строки переданной функции, компилятор
+выбирает подходящую [специализацию по эффектам](../syntax/#специализация-по-эффектам).
+Эффектные обходы выполняются последовательно и останавливаются на первой
+типизированной ошибке. У отдельных функций `*_effect` семантика может отличаться.
+Например, `Effect.filter_map_effect` (фильтрует по `Option`),
 `Effect.replicate_effect` (запускает эффект на каждой итерации),
 `DateTime.zone_make_named_effect` (возвращает `Result`), `Request.complete_effect`
 (принимает холодный `Eff`), `Logger.write_effect` (возвращает `Eff`),
@@ -121,7 +122,7 @@ let log_all = List.each (fun n -> Log.info "number")
 
 Значение, связанное `let` без типа, оставляет строки такого вызова
 мономорфными: их определяют использования значения, а строки, которые ничто
-не определило, закрываются пустыми, и чистый вызов берёт свой `@pure_impl`.
+не определило, закрываются пустыми. Тогда возможна чистая специализация.
 `let c = Codec.transform (* 2) (/ 2) Float.json_finite` — это
 `PureCodec Json Float`, как и с аннотацией `let c : PureCodec Json Float`, и
 строка у `c` одна: использовать его и как `PureCodec`, и там, где ожидается

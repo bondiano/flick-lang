@@ -174,12 +174,13 @@ pub fn native_alternatives(
             .filter(|(range, _)| *range == decl.range())
             .map(|(_, info)| info.clone())
             .collect();
-        let Some(name) = let_parts(decl, module.text).name.clone() else {
-            continue;
-        };
         if clauses.is_empty() {
             continue;
         }
+        let Some(written) = let_parts(decl, module.text).name else {
+            continue;
+        };
+        let name = typing.implementation_name(decl, &written);
         // each lowering is fresh, so it is the one the module's own IR has
         let lowered = |native: Option<&NativeOverrideInfo>| {
             let mut lower = Lower::new(module, typing);
@@ -187,7 +188,7 @@ pub fn native_alternatives(
             let mut items = Vec::new();
             if let Some(info) = native {
                 lower.fresh_definition();
-                lower.native_items(decl, &name, span, info.clone(), &mut items);
+                lower.native_items(decl, name, span, info.clone(), &mut items);
             } else {
                 lower.no_native = true;
                 lower.let_item(decl, span, &mut items);

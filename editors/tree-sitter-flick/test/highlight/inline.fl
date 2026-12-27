@@ -21,3 +21,7 @@ let never = always
 let speed = size
 //  ^ function
 //          ^ variable
+@specialize pure
+// <- attribute
+@specialize sync
+// <- attribute

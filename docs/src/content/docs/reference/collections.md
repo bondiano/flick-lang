@@ -334,9 +334,9 @@ tests and debugging.
 - Concrete collection traversals (`List.map`, `List.filter`, `List.filter_map`,
   `List.flat_map`, `List.fold_left`, `List.each`, `Seq.fold`, `Seq.each`,
   `Collections.fold`, `Collections.each`, `Chunk.each`) accept both pure and
-  effectful callbacks: pure calls dispatch directly to their `@pure_impl`
-  helpers with zero runtime overhead, while effectful calls run sequentially in
-  traversal order, preserve `{r; e}`, and short-circuit immediately on the
+  effectful callbacks. When ownership permits, a pure call uses a
+  [specialization](../syntax/#effect-specialization) without runtime wrappers.
+  Effectful calls run in traversal order, preserve `{r; e}`, and stop on the
   first typed failure. Deprecated `*_effect` aliases remain for migration.
 - Search helpers (`Collections.find`, `Collections.any`, `Collections.all`,
   `Collections.all_in`, and default `Member.member`) short-circuit at the

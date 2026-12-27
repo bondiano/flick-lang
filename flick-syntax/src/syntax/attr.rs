@@ -70,6 +70,32 @@ pub fn inline_hint<'a>(node: &Node, src: &'a str) -> Option<Result<&'a str, &'st
     })
 }
 
+/// The role of a same-name implementation marked with `@specialize`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpecializeMode {
+    Pure,
+    Sync,
+}
+
+/// Returns the mode only for a well-formed, unqualified `@specialize` attribute.
+#[must_use]
+pub fn specialize_mode(node: &Node, src: &str) -> Option<SpecializeMode> {
+    let parts = attr_parts(node, src)?;
+    if parts.namespaced || parts.name != "specialize" {
+        return None;
+    }
+    let mut args = node.child_tokens().filter(|t| t.start >= parts.name_end);
+    let word = args.next()?;
+    if word.kind != K::Ident || args.next().is_some() {
+        return None;
+    }
+    match word.text(src) {
+        "pure" => Some(SpecializeMode::Pure),
+        "sync" => Some(SpecializeMode::Sync),
+        _ => None,
+    }
+}
+
 /// The single mode of `@optimize(speed)` or `@optimize speed`.
 #[must_use]
 pub fn optimize_mode(node: &Node, src: &str) -> Option<Result<OptimizeMode, &'static str>> {

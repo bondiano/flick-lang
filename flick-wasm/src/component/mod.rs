@@ -29,7 +29,6 @@ use flick_backend_support::kernel;
 use flick_core::build::{self, Artifact as FrontendArtifact, Backend, Extras, Settings};
 use flick_core::codegen::{self, EffectBridge};
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
-use flick_core::iface::Namespace;
 use flick_core::project::Analysis;
 use flick_core::source::{FileId, SourceMap};
 use flick_core::types;
@@ -274,12 +273,7 @@ pub(crate) fn prepare(
         }
         let facts = JavascriptProjection {
             builtin: builtin_names.contains(&meta.name.as_str()),
-            exports: interface
-                .exports
-                .iter()
-                .filter(|e| e.entity.namespace == Namespace::Value && e.entity.module == meta.name)
-                .map(|e| e.entity.name.clone())
-                .collect(),
+            exports: interface.runtime_values(),
             entries: entry_facts
                 .iter()
                 .filter(|entry| {

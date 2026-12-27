@@ -50,6 +50,8 @@ struct Validator<'a> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Place {
     Plain,
+    /// The declarations of a `rec { … }` group.
+    RecGroup,
     /// The statements of `do { … }`.
     Do,
     /// The clauses of a `for`.
@@ -103,6 +105,7 @@ impl Validator<'_> {
         for (index, child) in node.nodes().enumerate() {
             self.child(node, index, child, place);
             let inner = match (node.kind, child.kind) {
+                (K::RecGroup, K::Members) => Place::RecGroup,
                 (K::DoExpr, K::Block) => Place::Do,
                 (K::ForExpr, K::Block) if index == 0 => Place::For,
                 (K::LetDecl, K::Block)
@@ -155,6 +158,8 @@ impl Validator<'_> {
                 super::validate_attrs::Placement::RecordField
             } else if node.kind == K::Variant {
                 super::validate_attrs::Placement::Variant
+            } else if self.top_level && place == Place::RecGroup {
+                super::validate_attrs::Placement::RecGroup
             } else if self.top_level {
                 super::validate_attrs::Placement::TopLevel {
                     before_module_header,

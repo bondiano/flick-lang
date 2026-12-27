@@ -213,10 +213,8 @@ pub struct Interface {
     /// The arguments each foreign function borrows for the call.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lends: Vec<Lends>,
-    /// Ordered pure-implementation fast paths attached to exported values via
-    /// `@pure_impl helper`: each `(owner, [(helper, scheme), ...])` lets callers
-    /// whose instantiated type matches `scheme` dispatch directly to `helper`
-    /// with zero runtime overhead.
+    /// Implementations of each exported function in dispatch order.
+    /// Their symbols are linkable without being in the source namespace.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pure_impls: Vec<(String, Vec<(String, Type)>)>,
     /// The parameters each exported value's definition names, where it
@@ -349,6 +347,34 @@ impl Interface {
     pub fn exports_value(&self, name: &str) -> bool {
         self.find(Namespace::Value, name)
             .is_some_and(|e| e.entity.module == self.module)
+    }
+
+    fn implementation_names(&self) -> impl Iterator<Item = &str> {
+        self.pure_impls
+            .iter()
+            .flat_map(|(_, variants)| variants)
+            .map(|(name, _)| name.as_str())
+    }
+
+    /// Whether generated code in another module may refer to this symbol.
+    pub fn exports_runtime_value(&self, name: &str) -> bool {
+        self.exports_value(name) || self.implementation_names().any(|n| n == name)
+    }
+
+    /// Symbols for backend projections, including private specializations.
+    pub fn runtime_values(&self) -> Vec<String> {
+        let mut names: Vec<_> = self
+            .exports
+            .iter()
+            .filter(|e| e.entity.namespace == Namespace::Value && e.entity.module == self.module)
+            .map(|e| e.entity.name.clone())
+            .collect();
+        for name in self.implementation_names() {
+            if !names.iter().any(|n| n == name) {
+                names.push(name.to_owned());
+            }
+        }
+        names
     }
 
     /// Exported members of type `parent`.

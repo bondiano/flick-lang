@@ -368,7 +368,7 @@ fn exports(
         for (name, worker) in items.iter().filter_map(|item| {
             codegen::exported_worker_for(item, by_class, effect_bridge, &foreign_spec)
         }) {
-            if interface.exports_value(name) {
+            if interface.exports_runtime_value(name) {
                 out.0.insert((module.clone(), name.to_owned()), worker);
             }
         }
@@ -443,7 +443,7 @@ fn builtins(
         let extra = reached.as_ref().map(|r| &r.external_refs);
         let optimized = builtin_primitives.map(|prims| {
             let exported_val = |n: &str| {
-                iface.as_ref().is_some_and(|i| i.exports_value(n))
+                iface.as_ref().is_some_and(|i| i.exports_runtime_value(n))
                     || extra.is_some_and(|refs| {
                         refs.iter().any(|(m, item)| m == &module.name && item == n)
                     })

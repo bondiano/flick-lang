@@ -187,10 +187,6 @@ let each f xs = Seq.each f (to_seq xs)
 each_effect : ToSeq c a => (a ->{r; e} Unit)^f -> c^d ->{r; e} Unit
 let each_effect f xs = Seq.each f (to_seq xs)
 
-fold_pure : ToSeq c a => (b -> a -> b)^f -> b -> c^d -> b
-let fold_pure f init xs = Seq.fold f init (to_seq xs)
-
-@pure_impl fold_pure
 /// Folds elements in traversal order: pure when `f` is pure, and
 /// short-circuits on typed failure when `f` is effectful.
 fold : ToSeq c a => (b -> a ->{r; e} b)^f -> b -> c^d ->{r; e} b

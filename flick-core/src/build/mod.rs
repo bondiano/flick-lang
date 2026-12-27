@@ -177,7 +177,9 @@ fn generic_of(
     kept: bool,
 ) -> Option<opt::Generic> {
     if let Some(m) = modules.iter().find(|m| m.name == module) {
-        return opt::names_only(&m.ir, name, &|n| kept || m.interface.exports_value(n));
+        return opt::names_only(&m.ir, name, &|n| {
+            kept || m.interface.exports_runtime_value(n)
+        });
     }
     let ir = builtin_modules_of(by_class)
         .iter()
@@ -185,7 +187,7 @@ fn generic_of(
     let interface = types::builtins_of(by_class)
         .iter()
         .find(|i| i.module == module)?;
-    opt::names_only(ir, name, &|n| kept || interface.exports_value(n))
+    opt::names_only(ir, name, &|n| kept || interface.exports_runtime_value(n))
 }
 
 /// How many arguments `name` of `module` takes before its body runs, for
@@ -304,7 +306,7 @@ pub(super) fn optimized_with_cost(
         let is_host = module.ir.exports.host.iter().any(|h| h.name == name);
         #[cfg(target_arch = "wasm32")]
         let is_host = false;
-        module.interface.exports_value(name)
+        module.interface.exports_runtime_value(name)
             || is_host
             || module
                 .ir
@@ -360,7 +362,7 @@ impl InstanceLookup for CompiledInstanceLookup<'_> {
             return true;
         }
         if let Some(found) = self.modules.iter().find(|m| m.name == module) {
-            return found.interface.exports_value(name);
+            return found.interface.exports_runtime_value(name);
         }
         builtin_modules_of(self.by_class)
             .iter()

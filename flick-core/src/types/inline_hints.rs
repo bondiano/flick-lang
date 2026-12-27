@@ -64,7 +64,14 @@ impl Checker<'_> {
                     if pending.is_empty() {
                         continue;
                     }
-                    match let_parts(decl, self.text).name {
+                    let name = let_parts(decl, self.text).name.map(|name| {
+                        self.typing
+                            .specializations
+                            .get(&decl.range())
+                            .cloned()
+                            .unwrap_or(name)
+                    });
+                    match name {
                         Some(name) if self.is_function_value(&name) => match attribute {
                             FunctionAttribute::Inline => {
                                 self.repeated_hints(&pending, &name);
