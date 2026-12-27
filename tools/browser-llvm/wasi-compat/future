@@ -1,0 +1,243 @@
+// Single-threaded WASI Preview 1 <future> compatibility header (#2536).
+//
+// Nix `libcxx-static-wasm32-unknown-wasip1` sets `_LIBCPP_HAS_THREADS == 0`,
+// which omits `<future>` declarations even though LLVM's `SingleThreadExecutor`
+// (`llvm/include/llvm/Support/ThreadPool.h`) uses `std::launch::deferred`,
+// `std::future`, `std::shared_future`, and `std::async` under
+// `LLVM_ENABLE_THREADS=OFF`.
+#pragma GCC system_header
+#ifndef FLICK_WASI_COMPAT_FUTURE
+#define FLICK_WASI_COMPAT_FUTURE
+
+#include_next <future>
+
+#if defined(_LIBCPP_HAS_THREADS) && !_LIBCPP_HAS_THREADS
+
+#include <chrono>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <type_traits>
+#include <utility>
+
+_LIBCPP_BEGIN_NAMESPACE_STD
+
+enum class launch {
+  async = 1,
+  deferred = 2,
+};
+
+inline constexpr launch operator|(launch a, launch b) noexcept {
+  return static_cast<launch>(static_cast<int>(a) | static_cast<int>(b));
+}
+inline constexpr launch operator&(launch a, launch b) noexcept {
+  return static_cast<launch>(static_cast<int>(a) & static_cast<int>(b));
+}
+
+enum class future_status {
+  ready,
+  timeout,
+  deferred,
+};
+
+namespace __flick_wasi_future {
+
+template <typename T>
+struct SharedState {
+  std::function<T()> task;
+  std::optional<T> value;
+  bool done = false;
+
+  void run() {
+    if (!done) {
+      done = true;
+      if (task) {
+        auto fn = std::move(task);
+        value.emplace(fn());
+      }
+    }
+  }
+};
+
+template <>
+struct SharedState<void> {
+  std::function<void()> task;
+  bool done = false;
+
+  void run() {
+    if (!done) {
+      done = true;
+      if (task) {
+        auto fn = std::move(task);
+        fn();
+      }
+    }
+  }
+};
+
+} // namespace __flick_wasi_future
+
+template <typename T>
+class shared_future {
+  std::shared_ptr<__flick_wasi_future::SharedState<T>> state_;
+
+public:
+  shared_future() noexcept = default;
+  explicit shared_future(std::shared_ptr<__flick_wasi_future::SharedState<T>> s) noexcept
+      : state_(std::move(s)) {}
+  shared_future(const shared_future &) noexcept = default;
+  shared_future(shared_future &&) noexcept = default;
+  shared_future &operator=(const shared_future &) noexcept = default;
+  shared_future &operator=(shared_future &&) noexcept = default;
+
+  bool valid() const noexcept { return static_cast<bool>(state_); }
+
+  void wait() const {
+    if (state_) state_->run();
+  }
+
+  template <typename Rep, typename Period>
+  future_status wait_for(const chrono::duration<Rep, Period> &) const {
+    wait();
+    return future_status::ready;
+  }
+
+  template <typename Clock, typename Duration>
+  future_status wait_until(const chrono::time_point<Clock, Duration> &) const {
+    wait();
+    return future_status::ready;
+  }
+
+  const T &get() const {
+    wait();
+    return *state_->value;
+  }
+};
+
+template <>
+class shared_future<void> {
+  std::shared_ptr<__flick_wasi_future::SharedState<void>> state_;
+
+public:
+  shared_future() noexcept = default;
+  explicit shared_future(std::shared_ptr<__flick_wasi_future::SharedState<void>> s) noexcept
+      : state_(std::move(s)) {}
+  shared_future(const shared_future &) noexcept = default;
+  shared_future(shared_future &&) noexcept = default;
+  shared_future &operator=(const shared_future &) noexcept = default;
+  shared_future &operator=(shared_future &&) noexcept = default;
+
+  bool valid() const noexcept { return static_cast<bool>(state_); }
+
+  void wait() const {
+    if (state_) state_->run();
+  }
+
+  template <typename Rep, typename Period>
+  future_status wait_for(const chrono::duration<Rep, Period> &) const {
+    wait();
+    return future_status::ready;
+  }
+
+  template <typename Clock, typename Duration>
+  future_status wait_until(const chrono::time_point<Clock, Duration> &) const {
+    wait();
+    return future_status::ready;
+  }
+
+  void get() const { wait(); }
+};
+
+template <typename T>
+class future {
+  std::shared_ptr<__flick_wasi_future::SharedState<T>> state_;
+
+public:
+  future() noexcept = default;
+  explicit future(std::shared_ptr<__flick_wasi_future::SharedState<T>> s) noexcept
+      : state_(std::move(s)) {}
+  future(future &&) noexcept = default;
+  future &operator=(future &&) noexcept = default;
+  future(const future &) = delete;
+  future &operator=(const future &) = delete;
+
+  bool valid() const noexcept { return static_cast<bool>(state_); }
+
+  void wait() const {
+    if (state_) state_->run();
+  }
+
+  template <typename Rep, typename Period>
+  future_status wait_for(const chrono::duration<Rep, Period> &) const {
+    wait();
+    return future_status::ready;
+  }
+
+  shared_future<T> share() noexcept {
+    return shared_future<T>(std::move(state_));
+  }
+
+  T get() {
+    auto s = std::move(state_);
+    s->run();
+    return std::move(*s->value);
+  }
+};
+
+template <>
+class future<void> {
+  std::shared_ptr<__flick_wasi_future::SharedState<void>> state_;
+
+public:
+  future() noexcept = default;
+  explicit future(std::shared_ptr<__flick_wasi_future::SharedState<void>> s) noexcept
+      : state_(std::move(s)) {}
+  future(future &&) noexcept = default;
+  future &operator=(future &&) noexcept = default;
+  future(const future &) = delete;
+  future &operator=(const future &) = delete;
+
+  bool valid() const noexcept { return static_cast<bool>(state_); }
+
+  void wait() const {
+    if (state_) state_->run();
+  }
+
+  template <typename Rep, typename Period>
+  future_status wait_for(const chrono::duration<Rep, Period> &) const {
+    wait();
+    return future_status::ready;
+  }
+
+  shared_future<void> share() noexcept {
+    return shared_future<void>(std::move(state_));
+  }
+
+  void get() {
+    auto s = std::move(state_);
+    if (s) s->run();
+  }
+};
+
+template <typename F, typename... Args>
+auto async(launch policy, F &&f, Args &&...args)
+    -> future<std::invoke_result_t<std::decay_t<F>, std::decay_t<Args>...>> {
+  using Ret = std::invoke_result_t<std::decay_t<F>, std::decay_t<Args>...>;
+  auto state = std::make_shared<__flick_wasi_future::SharedState<Ret>>();
+  state->task = std::bind(std::forward<F>(f), std::forward<Args>(args)...);
+  if (static_cast<int>(policy & launch::deferred) == 0) {
+    state->run();
+  }
+  return future<Ret>(std::move(state));
+}
+
+template <typename F, typename... Args>
+auto async(F &&f, Args &&...args)
+    -> future<std::invoke_result_t<std::decay_t<F>, std::decay_t<Args>...>> {
+  return async(launch::deferred, std::forward<F>(f), std::forward<Args>(args)...);
+}
+
+_LIBCPP_END_NAMESPACE_STD
+
+#endif // defined(_LIBCPP_HAS_THREADS) && !_LIBCPP_HAS_THREADS
+#endif // FLICK_WASI_COMPAT_FUTURE
