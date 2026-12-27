@@ -47,6 +47,19 @@ pub trait ListVmHeap: Sized {
         allow_tuple: bool,
     ) -> Result<(Self::Id, usize, usize), Error>;
     fn elem_dup(&mut self, backing: Self::Id, index: usize) -> Result<Self::Val, Error>;
+    /// Whether nothing else has `list`, so that [`Self::swap_item`] can change it.
+    fn is_own_list(&self, _list: &Self::Val) -> Result<bool, Error> {
+        Ok(false)
+    }
+    /// Puts `item` in the place `at` of an own list, and gives back what was there.
+    fn swap_item(
+        &mut self,
+        _list: &Self::Val,
+        _at: usize,
+        _item: Self::Val,
+    ) -> Result<Self::Val, Error> {
+        Err(Error::PatternKind("list"))
+    }
     fn append_flat_map_row(
         &mut self,
         row: Self::Val,

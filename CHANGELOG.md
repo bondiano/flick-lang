@@ -76,7 +76,9 @@ break programs.
   goes back to native code after each time. It used to stay interpreted unless
   it had run natively for long: with 32 turns in between it is four times faster.
 - On the VM, `List.set` changes a list in place when nothing else has it. It
-  used to copy the list each time.
+  used to copy the list each time. `List.map` does so too, with the list and the
+  records in it: a pass over 10,000 rows makes no new objects for them and is
+  four times faster.
 - [`Stream.Keyed`](docs/src/content/docs/reference/ui.md) keeps the rows a
   query selects, their count and their totals up to date from changes of
   single rows, without reading the others again. `Atom.keyed` shows such a
