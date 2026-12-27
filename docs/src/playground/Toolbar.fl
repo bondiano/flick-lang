@@ -170,7 +170,10 @@ let engine_group model m = ui {
 
 compiler_group : Atom.Writable Model -> Model -> Ui
 let compiler_group model m =
-  if not m.allow_release || m.release_tag == "" then Ui.fragment [] else ui {
+  if not m.allow_release || m.release_tag == "" then
+    Ui.fragment []
+  else
+    ui {
       Ui.with_host
         {
           ...Ui.host
