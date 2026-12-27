@@ -43,7 +43,8 @@ pub fn execute_image_main_engine_with_sink(
 
 /// Executes `entry` in a standalone [`VmImage`] (cold or warm) using the `main`
 /// protocol with native code (Cranelift loops + pure regions over the Engine), streaming
-/// console writes to `console_sink`.
+/// console writes to `console_sink`. With `fuel` of `u64::MAX` the program starts at
+/// once, and another thread compiles the functions it calls often.
 pub fn execute_image_main_native_with_sink(
     heap: &mut Heap,
     image: &VmImage,
@@ -93,8 +94,8 @@ pub fn execute_sandboxed_image_main_engine_with_sink(
 
 /// Executes `entry` in a standalone [`VmImage`] (cold or warm) using the `main`
 /// protocol with native code under `sandbox`, streaming console writes to `console_sink`.
-/// Without resource limits the program starts at once and enters its native
-/// regions when a background thread has compiled them.
+/// Without resource limits the program starts at once, and another thread compiles
+/// the functions it calls often.
 pub fn execute_sandboxed_image_main_native_with_sink(
     heap: &mut Heap,
     image: &VmImage,
@@ -361,14 +362,8 @@ fn execute_image_main_bytecode(
     let mut persistent = restore_image_persistent(heap, image, is_warm, execution, sandbox)?;
 
     if use_native {
-        // Limits meter native and interpreted work differently, so a limited
-        // run compiles first and does not depend on when compilation ends.
-        let compiled = if sandbox.is_some_and(|cfg| cfg.limits.is_unlimited()) {
-            native::compile_prepared_in_background(bytecode)
-        } else {
-            native::compile_prepared(bytecode)
-        };
-        let t2 = match compiled {
+        let has_limits = fuel != u64::MAX || sandbox.is_some_and(|cfg| !cfg.limits.is_unlimited());
+        let t2 = match native::compile_to_run(bytecode, has_limits) {
             Ok(prepared) => prepared,
             Err(err) => {
                 let _ = shutdown_persistent_state(heap, &mut persistent);
