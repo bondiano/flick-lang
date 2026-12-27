@@ -10,7 +10,6 @@ use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::literal;
 use crate::types::typing::Range;
 
-#[derive(Clone)]
 pub(in crate::types) struct PendingForeign {
     pub(super) decl: Node,
     /// Enclosing `ForeignGroup` when `decl` is a `ForeignEntry`.
@@ -81,10 +80,17 @@ impl Checker<'_> {
             let entity = self.env.entity(Namespace::Value, name);
             if let Some(scheme) = self.env.value(&entity) {
                 self.typing.pending_foreigns.push(PendingForeign {
+                    decl: pending.decl.clone(),
+                    group: pending.group.clone(),
                     scheme: scheme.clone(),
+                    info: pending.info.clone(),
+                    retention: pending.retention,
+                    arity: pending.arity.clone(),
+                    catch: pending.catch.clone(),
                     name: name.clone(),
                     span,
-                    ..pending.clone()
+                    unknown: None,
+                    native_override: None,
                 });
             }
         }

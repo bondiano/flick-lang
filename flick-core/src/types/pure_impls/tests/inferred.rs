@@ -7,6 +7,29 @@ use crate::ir::tests::{check_text, lower_text};
 use flick_ir::{Binding, ForeignMode, ItemKind};
 
 #[test]
+fn a_runtime_callback_does_not_pin_unconstrained_result_rows() {
+    let source = r#"module App exposing (..)
+
+service Log =
+  write : String -> Unit
+
+type Command (r : ServiceRow) (e : ErrorRow)
+
+register : (Unit ->{r; e} Unit) -> Command r e
+foreign pure register from "./host.js" "register"
+  retention call
+
+handled : (Unit ->{r; e} Unit) -> Command r e
+let handled f = register f
+
+let command = handled (fun _ -> Log.write "hello")
+"#;
+    let (module, _) = check_text("App", source).expect("an effectful command");
+    let (refs, _, _) = collect_ir_facts(&module, "command");
+    assert!(refs.iter().any(|name| name == "App.handled"), "{refs:?}");
+}
+
+#[test]
 fn foreign_symbol_inherits_metadata_but_rechecks_the_callback() {
     let source = r#"module App exposing (..)
 
@@ -16,6 +39,7 @@ foreign effect apply from "./host.js" "run"
   retention call
   passes r
   @specialize pure "fast"
+  @specialize sync "eager"
 
 use_it : Int -> Int
 let use_it x = apply (+ 1) x
@@ -29,11 +53,15 @@ let use_it x = apply (+ 1) x
                 ItemKind::Foreign(f) if f.name == name => Some(f),
                 _ => None,
             })
-            .expect("both foreign symbols")
+            .expect("foreign symbol")
     };
     let direct = lookup("apply_pure");
+    let sync = lookup("apply_sync");
     let general = lookup("apply");
     assert_eq!(general.mode, ForeignMode::Effect);
+    assert_eq!(sync.mode, ForeignMode::Effect);
+    assert_eq!(sync.stages, [false, true]);
+    assert!(matches!(&sync.binding, Binding::Module { name, .. } if name == "eager"));
     assert_eq!(direct.mode, ForeignMode::Pure);
     assert_eq!(direct.arity, 2);
     assert_eq!(direct.adapter.retention, general.adapter.retention);

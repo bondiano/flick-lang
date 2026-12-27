@@ -123,18 +123,23 @@ impl Checker<'_> {
 
     fn specialized_shape(
         &self,
-        body: Type,
+        mut body: Type,
         mut constraints: Vec<Type>,
         rows: &[(String, Type)],
     ) -> Type {
-        self.narrow_requirements(&mut constraints, rows);
+        self.specialize_signature(&mut body, &mut constraints, rows);
         constraints.push(body);
-        let ty = Type::Tuple(constraints).substitute(rows);
-        self.normalize_specialized_rows(&ty)
-            .with_canonical_pure_arrows()
+        Type::Tuple(constraints).with_canonical_pure_arrows()
     }
 
-    pub(super) fn narrow_requirements(&self, constraints: &mut Vec<Type>, rows: &[(String, Type)]) {
+    /// Written and inferred variants use the same row substitution and
+    /// keep the same dictionaries for effects that remain on the operation.
+    pub(super) fn specialize_signature(
+        &self,
+        body: &mut Type,
+        constraints: &mut Vec<Type>,
+        rows: &[(String, Type)],
+    ) {
         // A callback with no services needs neither a provider nor
         // evidence of detachment. Keep the stream's own obligations.
         constraints.retain(|c| {
@@ -145,9 +150,12 @@ impl Checker<'_> {
                         .is_some_and(|r| self.is_closed_empty_effect_row(&r.substitute(rows)))
                 })
         });
+        for ty in constraints.iter_mut().chain([body]) {
+            *ty = self.normalize_specialized_rows(&ty.substitute(rows));
+        }
     }
 
-    pub(super) fn normalize_specialized_rows(&self, ty: &Type) -> Type {
+    fn normalize_specialized_rows(&self, ty: &Type) -> Type {
         let mut ty = ty.map_children(&mut |child| self.normalize_specialized_rows(child));
         if ty.is_pure_arrow()
             && let Type::Fun { effects, stage, .. } = &mut ty

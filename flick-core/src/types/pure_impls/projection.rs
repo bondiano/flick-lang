@@ -63,9 +63,7 @@ impl Checker<'_> {
             }
         }
         let rows = &projection.rows;
-        self.narrow_requirements(&mut constraints, rows);
-        let rewrite = |ty: &Type| self.normalize_specialized_rows(&ty.substitute(rows));
-        let body = rewrite(&body);
+        self.specialize_signature(&mut body, &mut constraints, rows);
         let remaining: Vec<_> = vars
             .iter()
             .filter(|v| !rows.iter().any(|(name, _)| *name == v.name))
@@ -76,7 +74,7 @@ impl Checker<'_> {
         }
         Some(Type::Forall {
             vars: remaining,
-            constraints: constraints.iter().map(rewrite).collect(),
+            constraints,
             body: Box::new(body),
         })
     }
@@ -202,12 +200,28 @@ fn forwarded(signature: &Type, row: &Type) -> bool {
         Type::Fun {
             effects, result, ..
         } => {
-            effects.as_ref().is_some_and(|e| {
-                e.services.contains(&mut |t| t == row) || e.errors.contains(&mut |t| t == row)
-            }) || forwarded(result, row)
+            effects
+                .as_ref()
+                .is_some_and(|e| forwards_row(&e.services, row) || forwards_row(&e.errors, row))
+                || forwarded(result, row)
         }
-        Type::Forall { .. } => false,
-        _ => signature.contains(&mut |t| t == row),
+        // A stored function, such as a List (a ->{r} b) element, retains
+        // its own calling convention. Only row indices are forwarded.
+        Type::App { head, arg } => forwards_row(arg, row) || forwarded(head, row),
+        _ => false,
+    }
+}
+
+fn forwards_row(index: &Type, row: &Type) -> bool {
+    match index {
+        Type::Var(_) => index == row,
+        Type::Row(fields) => fields
+            .tail
+            .as_deref()
+            .is_some_and(|tail| forwards_row(tail, row)),
+        Type::Union(left, right) => forwards_row(left, row) || forwards_row(right, row),
+        Type::Without { row: inner, .. } => forwards_row(inner, row),
+        _ => false,
     }
 }
 
@@ -339,6 +353,14 @@ mod tests {
                 Type::pure_fun(callback.clone(), value.clone()),
             );
             assert_eq!(checker.automatic_specialization(&ignored), None);
+            let stored = forall(
+                vec![r.clone()],
+                Type::pure_fun(
+                    callback.clone(),
+                    Type::app(Type::con("Probe", "List"), callback.clone()),
+                ),
+            );
+            assert_eq!(checker.automatic_specialization(&stored), None);
             let ordinary = forall(vec![r], arrow(callback, var("r"), Type::empty_row(), value));
             let pure = checker
                 .automatic_specialization(&ordinary)
