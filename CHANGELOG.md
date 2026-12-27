@@ -38,6 +38,8 @@ break programs.
   interpreter.
 - Where native code of the VM cannot go on, the interpreter continues from the
   same place. It used to run the whole call again.
+- A task that computes runs as native code of the VM while others wait for their
+  turn. It used to go to the interpreter as soon as there was another task.
 - Comprehensions and `List.map` run as native code of the VM.
 - On the VM, `List.set` changes a list in place when nothing else has it. It
   used to copy the list each time.
