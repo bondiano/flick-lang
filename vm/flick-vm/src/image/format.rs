@@ -16,6 +16,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 use std::collections::BTreeMap;
 
+use flick_core::ir::cbor;
 use flick_core::ir::memory::{self, Program};
 #[cfg(not(target_arch = "wasm32"))]
 use flick_core::types::Type;
@@ -71,7 +72,7 @@ pub(crate) fn cbor_encode<T: Serialize>(value: &T, label: &str) -> Result<Vec<u8
 fn cbor_decode<T: DeserializeOwned>(slice: &[u8], label: &str) -> Result<T, ImageError> {
     verify_cbor_budget(slice, label)?;
     let mut rest = slice;
-    let value: T = ciborium::from_reader(&mut rest)
+    let value: T = cbor::read(&mut rest)
         .map_err(|err| ImageError::Corrupt(format!("failed to decode {label} section: {err}")))?;
     if !rest.is_empty() {
         return Err(ImageError::Corrupt(format!(
