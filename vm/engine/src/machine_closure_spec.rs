@@ -7,7 +7,7 @@ use flick_vm_core::Error;
 use flick_vm_core::flat::{FlatVal, UNKNOWN_TABLE_IDX};
 
 use super::machine::{GlobalState, GuardMode, Machine};
-use super::opcode::{PoolVal, SpecCaptureSource};
+use super::opcode::{Instr, PoolVal, SpecCaptureSource};
 use flick_vm_kernel::SavedHeapLimit;
 
 fn charge(fuel: &mut u64, amount: usize) -> Result<(), Error> {
@@ -254,15 +254,43 @@ impl Machine<'_, '_> {
         }
     }
 
-    pub(super) fn exec_guard_inlined(&mut self, callee: Option<(usize, usize)>, miss_pc: usize) {
+    #[inline]
+    pub(super) fn guard_inlined_hit_at(
+        &mut self,
+        base: usize,
+        instrs: &[Instr],
+        callee: Option<(usize, usize)>,
+        miss_pc: usize,
+        has_debug: bool,
+    ) -> bool {
         let mut ok = self.guard_mode == GuardMode::Normal
-            && !self.attn.has_debug()
+            && !has_debug
             && self.sandbox.max_stack_depth.is_none();
+        let mut chained_arm = false;
         if ok && let Some((fn_slot, expected_code)) = callee {
-            ok = self.guard_callee_matches_at(self.frame().base, fn_slot, expected_code);
+            ok = self.guard_callee_matches_at(base, fn_slot, expected_code);
+            if !ok
+                && let Some(Instr::GuardInlined {
+                    callee: Some((next_slot, _)),
+                    ..
+                }) = instrs.get(miss_pc)
+                && *next_slot == fn_slot
+            {
+                chained_arm = true;
+            }
         }
-        if !ok {
+        if !ok && !chained_arm {
             self.record_guard_fallback();
+        }
+        ok
+    }
+
+    pub(super) fn exec_guard_inlined(&mut self, callee: Option<(usize, usize)>, miss_pc: usize) {
+        let frame = self.frame();
+        let base = frame.base;
+        let instrs = self.image.functions[frame.code].instructions.as_slice();
+        let has_debug = self.attn.has_debug();
+        if !self.guard_inlined_hit_at(base, instrs, callee, miss_pc, has_debug) {
             self.frame_mut().pc = miss_pc;
         }
     }

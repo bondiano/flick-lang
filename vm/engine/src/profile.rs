@@ -52,6 +52,8 @@ pub struct EngineMetrics {
     pub record_cache_allocations: u64,
     /// Guarded Engine fast paths that fell back to baseline instructions.
     pub guard_fallbacks: u64,
+    /// Dynamic indirect closure applications (`Apply` / `TailApply`) executed.
+    pub indirect_applies: u64,
 }
 
 /// Source-mapped identity of one profiled Engine bytecode function.
