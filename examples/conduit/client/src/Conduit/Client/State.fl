@@ -61,6 +61,7 @@ type alias Model = {
   page : Page
   reader : Option User
   loading : Bool
+  load_failed : Bool
   form : FormState
   popular : Option (List String)
   tags : List String
@@ -106,6 +107,7 @@ let init = {
   page = Route.home
   reader = None
   loading = true
+  load_failed = false
   form = Fields.init spec
   popular = None
   tags = []

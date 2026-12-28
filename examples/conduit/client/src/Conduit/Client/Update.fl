@@ -110,10 +110,18 @@ let failed model problems =
     match model.form.pending with
     | None -> model.form
     | Some id -> Core.next_model (Fields.update State.spec model.form (Fields.Rejected id issues))
-  Core.stay { ...model; form; loading = false; busy = false; problems }
+  Core.stay {
+    ...model
+    form
+    loading = false
+    load_failed = model.loading
+    busy = false
+    problems
+  }
 
 interact : Model -> Msg -> Next
-let interact model event = if model.busy then Core.stay model else change model event
+let interact model event =
+  if model.loading || model.load_failed || model.busy then Core.stay model else change model event
 
 change : Model -> Msg -> Next
 let change model = fun
