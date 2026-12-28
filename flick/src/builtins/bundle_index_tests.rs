@@ -50,9 +50,10 @@ fn indexed_bundle_decodes_single_module_and_matches_source() {
     let full = reader.load_all().expect("load full bundle");
     assert_eq!(full.modules, bundle.modules);
     assert_eq!(full.alternatives, bundle.alternatives);
-    assert_eq!(*full.declarations, *bundle.declarations);
-
+    // the first use of the declarations can come after another compiler has
+    // removed the file from the cache they share
     let _ = fs::remove_dir_all(path.parent().expect("parent"));
+    assert_eq!(*full.declarations, *bundle.declarations);
 }
 
 #[test]

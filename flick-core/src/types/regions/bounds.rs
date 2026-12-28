@@ -343,7 +343,7 @@ impl Checker<'_> {
     }
 
     /// The leases among the atoms of `captures`: a value they bound holds
-    /// them whatever its type holds.
+    /// them whatever its type holds, unless it is a copy.
     pub(super) fn lease_atoms(&self, captures: &Type, out: &mut Norm) {
         let mut norm = Norm::default();
         self.capture_row(captures, &mut norm);
@@ -378,7 +378,7 @@ impl Checker<'_> {
         norm.entries.iter().any(|(_, atom)| self.is_lease(atom))
     }
 
-    fn is_lease(&self, atom: &Type) -> bool {
+    pub(in crate::types) fn is_lease(&self, atom: &Type) -> bool {
         matches!(self.store.resolve(atom), Type::Skolem(s) if self.cx.regions.leases.contains(&s))
     }
 
