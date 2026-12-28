@@ -1,6 +1,7 @@
 //! Persistent `Trie` and `HashRing` kernel lowering for `flick/native` (`#2563`).
 
-use flick_ir::TypeRef;
+use flick_backend_support::specialize::SpecExpr;
+use flick_ir::{IrType, TypeRef};
 
 use super::expr::FnLower;
 use super::numeric::LlvmVal;
@@ -17,8 +18,13 @@ impl FnLower<'_> {
         &mut self,
         fname: &str,
         evaled: &[LlvmVal],
+        raw_args: &[&SpecExpr],
         ret_ty: Option<&TypeRef>,
     ) -> Option<LlvmVal> {
+        if let Some(val) = self.try_lower_trie_or_ring_ext_foreign(fname, evaled, raw_args, ret_ty)
+        {
+            return Some(val);
+        }
         match fname {
             "trieEmpty" if evaled.len() <= 1 => {
                 self.rt.require_collections(self.mw);
@@ -101,12 +107,32 @@ impl FnLower<'_> {
 
             "hashRingMake" if evaled.len() == 1 || evaled.len() == 2 => {
                 self.rt.require_collections(self.mw);
-                let base_w = if evaled.len() == 1 && evaled[0].ty == LlvmType::I32 {
+                if evaled.len() == 2 {
+                    self.mw.declare_extern(
+                        "flick_hashring_make_with_key",
+                        "declare noalias ptr @flick_hashring_make_with_key(i32, ptr) nounwind",
+                    );
+                    let base_w = if matches!(raw_args[0].ty.as_deref(), Some(IrType::Record { .. }))
+                    {
+                        self.extract_opt_scalar_from_opts_record(&evaled[0], LlvmType::I32, "128")
+                    } else if evaled[0].ty == LlvmType::I32 {
+                        evaled[0].repr.clone()
+                    } else {
+                        "128".to_owned()
+                    };
+                    let out = self.fw.fresh_reg("hr.mk");
+                    self.fw.emit(&format!(
+                        "{out} = call ptr @flick_hashring_make_with_key(i32 {base_w}, ptr {})",
+                        evaled[1].repr
+                    ));
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[0]);
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[1]);
+                    return Some(LlvmVal::new(LlvmType::Ptr, out));
+                }
+                let base_w = if evaled[0].ty == LlvmType::I32 {
                     evaled[0].repr.clone()
                 } else {
-                    for a in evaled {
-                        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, a);
-                    }
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[0]);
                     "128".to_owned()
                 };
                 let out = self.fw.fresh_reg("hr.mk");
@@ -127,6 +153,29 @@ impl FnLower<'_> {
             }
             "hashRingAdd" if evaled.len() == 3 || evaled.len() == 4 => {
                 self.rt.require_collections(self.mw);
+                if evaled.len() == 3
+                    && matches!(raw_args[0].ty.as_deref(), Some(IrType::Record { .. }))
+                {
+                    let weight_repr =
+                        self.extract_opt_scalar_from_opts_record(&evaled[0], LlvmType::F64, "1.0");
+                    let name_v = self.resolve_hashring_node_key(
+                        &evaled[2],
+                        &evaled[1],
+                        raw_args[1].ty.as_ref(),
+                        false,
+                    );
+                    let (nk, nb, nr) = self.pack_coll_val(&evaled[1]);
+                    let out = self.fw.fresh_reg("hr.add");
+                    self.fw.emit(&format!(
+                        "{out} = call ptr @flick_hashring_add_raw(ptr {}, ptr {}, i32 {nk}, i64 {nb}, double {weight_repr})",
+                        evaled[2].repr, name_v.repr
+                    ));
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &name_v);
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &nr);
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[0]);
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[2]);
+                    return Some(LlvmVal::new(LlvmType::Ptr, out));
+                }
                 let (name_v, node_v, weight_repr, ring_v, rel_first) = if evaled.len() == 4 {
                     (
                         &evaled[0],
@@ -161,24 +210,38 @@ impl FnLower<'_> {
             }
             "hashRingRemove" if evaled.len() == 2 => {
                 self.rt.require_collections(self.mw);
+                let name_v = self.resolve_hashring_node_key(
+                    &evaled[1],
+                    &evaled[0],
+                    raw_args[0].ty.as_ref(),
+                    false,
+                );
                 let out = self.fw.fresh_reg("hr.rm");
                 self.fw.emit(&format!(
                     "{out} = call ptr @flick_hashring_remove(ptr {}, ptr {})",
-                    evaled[1].repr, evaled[0].repr
+                    evaled[1].repr, name_v.repr
                 ));
+                emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &name_v);
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[0]);
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[1]);
                 Some(LlvmVal::new(LlvmType::Ptr, out))
             }
             "hashRingHas" if evaled.len() == 2 => {
                 self.rt.require_collections(self.mw);
+                let name_v = self.resolve_hashring_node_key(
+                    &evaled[1],
+                    &evaled[0],
+                    raw_args[0].ty.as_ref(),
+                    false,
+                );
                 let found = self.fw.fresh_reg("hr.hf");
                 self.fw.emit(&format!(
                     "{found} = call i32 @flick_hashring_has_raw(ptr {}, ptr {})",
-                    evaled[1].repr, evaled[0].repr
+                    evaled[1].repr, name_v.repr
                 ));
                 let b = self.fw.fresh_reg("hr.hb");
                 self.fw.emit(&format!("{b} = icmp ne i32 {found}, 0"));
+                emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &name_v);
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[0]);
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[1]);
                 Some(LlvmVal::new(LlvmType::I1, b))

@@ -50,15 +50,24 @@ pub(super) fn emit_dec_list(
     fw.emit_term(&format!("br i1 {ok}, label %{l_ok}, label %{l_bad}"));
     fw.start_block(&l_ok);
     let len = fw.fresh_reg(&format!("{p}l.len"));
-    let arr = fw.fresh_reg(&format!("{p}l.arr"));
-    let data = fw.fresh_reg(&format!("{p}l.data"));
     fw.emit(&format!(
         "{len} = call i32 @{}(ptr {doc}, i32 {node})",
         ops.fn_node_len
     ));
-    fw.emit(&format!(
-        "{arr} = call ptr @flick_array_new(i32 {len}, i32 {len}, i32 {elem_size}, i32 {elem_kind}, i16 {TAG_LIST})"
-    ));
+    let arr = super::collections_agg::emit_array_new_layout(
+        catalog,
+        mw,
+        rt,
+        fw,
+        &len,
+        &len,
+        elem_ty,
+        elem_size,
+        elem_kind,
+        TAG_LIST,
+        &format!("{p}l.arr"),
+    );
+    let data = fw.fresh_reg(&format!("{p}l.data"));
     fw.emit(&format!("{data} = call ptr @flick_array_data(ptr {arr})"));
     let i_slot = fw.fresh_reg(&format!("{p}l.ip"));
     let e_slot = fw.fresh_reg(&format!("{p}l.ep"));

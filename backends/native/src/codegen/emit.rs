@@ -1,11 +1,11 @@
 //! Function, SCC trampoline, host `@export`, and native `main` wrapper emission.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use flick_backend_support::specialize::arena_infer::ArenaPlan;
 use flick_backend_support::specialize::{
-    SpecExpr, SpecExprKind, SpecializedDef, SpecializedProgram, SymbolId,
+    SpecExpr, SpecExprKind, SpecPat, SpecializedDef, SpecializedProgram, SymbolId,
 };
 use flick_ir::{OwnershipEvidence, Program};
 
@@ -16,6 +16,7 @@ use super::expr::{FnLower, TailContext};
 use super::expr_pat_bind::bind_def_params;
 use super::ir_writer::{ModuleWriter, SourceIndex};
 use super::numeric::LlvmVal;
+use super::ownership::emit_retain_val;
 use super::pattern::TypeRegistry;
 use super::pgo::{CodegenProfile, fn_header_suffix, scc_switch_prof_suffix};
 use super::runtime_calls::RuntimeEmitter;
@@ -30,6 +31,29 @@ pub(super) fn unwrap_lambda_body(expr: &SpecExpr) -> &SpecExpr {
         SpecExprKind::Lambda { body, .. } => body,
         _ => expr,
     }
+}
+
+fn is_memoizable_top_level_const(
+    def: &SpecializedDef,
+    sig: &FnSig,
+    body: &SpecExpr,
+    catalog: &UnboxedCatalog,
+    sym: &SymbolId,
+    cps_plan: &CpsPlan,
+    wasm_may_fail: bool,
+) -> bool {
+    if !sig.params.is_empty()
+        || matches!(def.body.kind, SpecExprKind::Lambda { .. })
+        || cps_plan.fn_may_suspend(sym)
+        || wasm_may_fail
+        || !catalog.is_managed(sig.ret)
+    {
+        return false;
+    }
+    !matches!(
+        body.kind,
+        SpecExprKind::Lit(_) | SpecExprKind::Local(_) | SpecExprKind::Construct { .. }
+    )
 }
 
 #[expect(
@@ -133,22 +157,98 @@ pub(super) fn emit_definition(
 
     match mode {
         TailMode::Normal => {
+            let wasm_may_fail = lower.rt.profile.kind == super::target::TargetKind::Wasm32
+                && wasm_fail_plan.fn_may_fail(sym);
+            let memoize = lower.rt.profile.kind != super::target::TargetKind::Wasm32
+                && is_memoizable_top_level_const(
+                    def,
+                    sig,
+                    body,
+                    lower.catalog,
+                    sym,
+                    cps_plan,
+                    wasm_may_fail,
+                );
             lower.fw.start_block("entry");
             lower.init_fn_arena(arena_plan.for_fn(sym));
             bind_def_params(&mut lower, def, sig, &entry_vals)?;
             lower.lower_tail(body, sig.ret)?;
-            let fn_ir = format!(
-                "define {lk} {} @{}({param_sig}){fn_attrs} {{\n{}}}",
-                sig.ret.ir_name(),
-                sig.llvm_name,
-                lower.fw.buf
-            );
-            mw.push_function(&fn_ir);
+            if memoize {
+                let init_fn = format!("__flick_cinit_fn_{}", sig.llvm_name);
+                let init_flag = format!("@__flick_cinit_{}", sig.llvm_name);
+                let init_val = format!("@__flick_cval_{}", sig.llvm_name);
+                let ret_ir = sig.ret.ir_name();
+                let _ = writeln!(lower.mw.globals, "{init_flag} = internal global i1 false");
+                let _ = writeln!(
+                    lower.mw.globals,
+                    "{init_val} = internal global {ret_ir} zeroinitializer"
+                );
+                let helper_ir = format!(
+                    "define internal {ret_ir} @{init_fn}() nounwind {{\n{}}}",
+                    lower.fw.buf
+                );
+                lower.mw.push_function(&helper_ir);
+
+                let mut wfw = super::ir_writer::FuncWriter::new();
+                wfw.start_block("entry");
+                let ready = wfw.fresh_reg("c.rdy");
+                wfw.emit(&format!("{ready} = load i1, ptr {init_flag}"));
+                wfw.emit_term(&format!("br i1 {ready}, label %c.hit, label %c.miss"));
+                wfw.start_block("c.hit");
+                let cached = wfw.fresh_reg("c.val");
+                wfw.emit(&format!("{cached} = load {ret_ir}, ptr {init_val}"));
+                let cval = LlvmVal::new(sig.ret, cached);
+                emit_retain_val(lower.catalog, lower.mw, lower.rt, &mut wfw, &cval);
+                wfw.emit_ret(sig.ret, &cval.repr);
+                wfw.start_block("c.miss");
+                let fresh = wfw.fresh_reg("c.new");
+                wfw.emit(&format!("{fresh} = call {ret_ir} @{init_fn}()"));
+                wfw.emit(&format!("store {ret_ir} {fresh}, ptr {init_val}"));
+                wfw.emit(&format!("store i1 true, ptr {init_flag}"));
+                let fval = LlvmVal::new(sig.ret, fresh);
+                emit_retain_val(lower.catalog, lower.mw, lower.rt, &mut wfw, &fval);
+                wfw.emit_ret(sig.ret, &fval.repr);
+                let wrap_ir = format!(
+                    "define {lk} {ret_ir} @{}({param_sig}){fn_attrs} {{\n{}}}",
+                    sig.llvm_name, wfw.buf
+                );
+                lower.mw.push_function(&wrap_ir);
+            } else {
+                let fn_ir = format!(
+                    "define {lk} {} @{}({param_sig}){fn_attrs} {{\n{}}}",
+                    sig.ret.ir_name(),
+                    sig.llvm_name,
+                    lower.fw.buf
+                );
+                mw.push_function(&fn_ir);
+            }
         }
-        TailMode::MustTail { .. } => {
+        TailMode::MustTail { scc_id } => {
+            let is_singleton = tail_plan
+                .sccs
+                .get(*scc_id)
+                .is_some_and(|s| s.members.len() == 1);
+            let ro_params = if is_singleton {
+                super::expr_borrow::find_readonly_tail_params(program, lower.catalog, sym, def, sig)
+            } else {
+                BTreeSet::new()
+            };
             lower.fw.start_block("entry");
             lower.init_fn_arena(arena_plan.for_fn(sym));
             bind_def_params(&mut lower, def, sig, &entry_vals)?;
+            if !ro_params.is_empty() {
+                if let SpecExprKind::Lambda { params, .. } = &def.body.kind {
+                    for &idx in &ro_params {
+                        if let Some(p) = params.get(idx)
+                            && let SpecPat::Bind(pname) = &p.pat
+                        {
+                            lower.owned.remove(pname);
+                            lower.borrowed_locals.insert(pname.clone());
+                        }
+                    }
+                }
+                lower.readonly_tail_self = Some((sym.clone(), ro_params.clone()));
+            }
             lower.lower_tail(body, sig.ret)?;
             let tail_fn = format!(
                 "define internal tailcc {} @__flick_tail_{}({param_sig}) nounwind {{\n{}}}",
@@ -156,17 +256,47 @@ pub(super) fn emit_definition(
                 sig.llvm_name,
                 lower.fw.buf
             );
-            mw.push_function(&tail_fn);
+            lower.mw.push_function(&tail_fn);
 
-            let wrapper = format!(
-                "define {lk} {} @{}({param_sig}){fn_attrs} {{\nentry:\n  %r = tail call tailcc {} @__flick_tail_{}({param_sig})\n  ret {} %r\n}}",
-                sig.ret.ir_name(),
-                sig.llvm_name,
-                sig.ret.ir_name(),
-                sig.llvm_name,
-                sig.ret.ir_name()
-            );
-            mw.push_function(&wrapper);
+            if ro_params.is_empty() {
+                let wrapper = format!(
+                    "define {lk} {} @{}({param_sig}){fn_attrs} {{\nentry:\n  %r = tail call tailcc {} @__flick_tail_{}({param_sig})\n  ret {} %r\n}}",
+                    sig.ret.ir_name(),
+                    sig.llvm_name,
+                    sig.ret.ir_name(),
+                    sig.llvm_name,
+                    sig.ret.ir_name()
+                );
+                lower.mw.push_function(&wrapper);
+            } else {
+                let mut wfw = super::ir_writer::FuncWriter::new();
+                wfw.start_block("entry");
+                let args_str = super::expr::format_call_args(&entry_vals);
+                wfw.emit(&format!(
+                    "%r = call tailcc {} @__flick_tail_{}({args_str})",
+                    sig.ret.ir_name(),
+                    sig.llvm_name
+                ));
+                for &idx in &ro_params {
+                    if let Some(val) = entry_vals.get(idx) {
+                        super::ownership::emit_release_val(
+                            lower.catalog,
+                            lower.mw,
+                            lower.rt,
+                            &mut wfw,
+                            val,
+                        );
+                    }
+                }
+                wfw.emit_ret(sig.ret, "%r");
+                let wrapper = format!(
+                    "define {lk} {} @{}({param_sig}){fn_attrs} {{\n{}}}",
+                    sig.ret.ir_name(),
+                    sig.llvm_name,
+                    wfw.buf
+                );
+                lower.mw.push_function(&wrapper);
+            }
         }
         TailMode::LoopSelf => {
             lower.fw.start_block("entry");

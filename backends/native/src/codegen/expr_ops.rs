@@ -83,6 +83,23 @@ impl FnLower<'_> {
             SpecExprKind::Box { expr: inner, .. } => inner.as_ref(),
             _ => rhs,
         };
+        if matches!(op, BinOp::Eq | BinOp::NotEq | BinOp::Same | BinOp::NotSame)
+            && let (SpecExprKind::List(la), SpecExprKind::List(rb)) = (&raw_lhs.kind, &raw_rhs.kind)
+            && let Some(elem_ref) =
+                super::collections::collection_item_type(lhs.ty.as_ref().or(rhs.ty.as_ref()))
+            && !matches!(
+                self.catalog.resolve_type(self.program, elem_ref),
+                LlvmType::Ptr
+            )
+            && let Some(fast) = self.try_lower_literal_list_eq(
+                la,
+                rb,
+                matches!(op, BinOp::NotEq | BinOp::NotSame),
+                live_after,
+            )?
+        {
+            return Ok(fast);
+        }
         let mut l = self.lower_expr_live(raw_lhs, &lhs_live)?;
         let mut r = self.lower_expr_live(raw_rhs, live_after)?;
         let operand_num = raw_lhs

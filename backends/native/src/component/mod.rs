@@ -306,6 +306,7 @@ fn emit_options(request: &BuildRequest, policy: &policy::BuildPolicy) -> codegen
     };
     codegen::EmitOptions::new(emit_debug, range_opt)
         .with_dense_simd(dense_simd)
+        .with_optimize_ir(policy.flick_opt)
         .with_fuse_pipelines(policy.flick_opt)
         .with_auto_arenas(auto_arenas)
 }

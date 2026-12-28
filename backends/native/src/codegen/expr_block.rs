@@ -34,6 +34,7 @@ impl FnLower<'_> {
         let saved_codecs = self.local_codecs.clone();
         let mut shadowed_owned: BTreeMap<String, LlvmVal> = BTreeMap::new();
         let mut block_locals: Vec<String> = Vec::new();
+        let mut early_dropped_vars: BTreeSet<String> = BTreeSet::new();
         self.var_scopes.push(Vec::new());
 
         let stmt_liveness = compute_block_liveness(stmts, tail, live_after, &self.direct_closures);
@@ -138,6 +139,21 @@ impl FnLower<'_> {
             }
             expand_direct_closure_captures(&mut keep_now, &self.direct_closures);
             self.trim_owned(&keep_now);
+            // Early-release dead managed block-local `var` slots (e.g. fused collection
+            // accumulators) so the next consumer sees `rc == 1` instead of `rc == 2`.
+            if let Some(scope_vars) = self.var_scopes.last().cloned() {
+                for vname in scope_vars {
+                    if !keep_now.contains(vname.as_str())
+                        && !early_dropped_vars.contains(vname.as_str())
+                        && let Some((slot, ty)) = self.vars.get(&vname).cloned()
+                        && ty == LlvmType::Ptr
+                    {
+                        self.emit_release_var_slot(&vname);
+                        self.fw.emit(&format!("store ptr null, ptr {slot}"));
+                        early_dropped_vars.insert(vname);
+                    }
+                }
+            }
         }
 
         let res = if let Some(expected_ret) = tail_ret {
@@ -250,13 +266,34 @@ impl FnLower<'_> {
                 Ok(())
             }
             SpecStmt::Assign(name, value) => {
-                let val = self.lower_expr_live(value, after_stmt)?;
                 let Some((slot, ty)) = self.vars.get(name).cloned() else {
                     return Err(CodegenError::at(
                         value.span,
                         format!("assignment to unknown mutable variable `{name}`"),
                     ));
                 };
+                if ty == LlvmType::Ptr
+                    && !self.moved_vars.contains_key(name)
+                    && super::expr_borrow::count_uncond_var_uses(value, name) == Some(1)
+                {
+                    let cur = self.fw.fresh_reg("mvar");
+                    self.fw.emit(&format!("{cur} = load ptr, ptr {slot}"));
+                    self.fw.emit(&format!("store ptr null, ptr {slot}"));
+                    self.moved_vars
+                        .insert(name.clone(), LlvmVal::new(LlvmType::Ptr, cur));
+                    let val = self.lower_expr_live(value, after_stmt)?;
+                    if let Some(unconsumed) = self.moved_vars.remove(name) {
+                        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &unconsumed);
+                    }
+                    let coerced = self.coerce(val, ty);
+                    self.fw.emit(&format!(
+                        "store {} {}, ptr {slot}",
+                        ty.ir_name(),
+                        coerced.repr
+                    ));
+                    return Ok(());
+                }
+                let val = self.lower_expr_live(value, after_stmt)?;
                 let coerced = self.coerce(val, ty);
                 if self.catalog.is_managed(ty) {
                     let old_reg = self.fw.fresh_reg("oldvar");

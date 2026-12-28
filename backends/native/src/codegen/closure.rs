@@ -549,15 +549,13 @@ fn analyze_lambda_signature(
     let ret_ty = match &body.rep {
         ValueRep::Unboxed(t) => llvm_type_of_ref_unboxed(lower.program, lower.catalog, t),
         ValueRep::Boxed => {
-            if matches!(body.kind, SpecExprKind::Box { .. }) {
-                LlvmType::Ptr
+            if body.ty.is_none()
+                && !matches!(body.kind, SpecExprKind::Box { .. })
+                && let Some(t) = fun_ret_ty.as_ref()
+            {
+                llvm_type_of_ref_unboxed(lower.program, lower.catalog, t)
             } else {
-                body.ty
-                    .as_ref()
-                    .or(fun_ret_ty.as_ref())
-                    .map_or(LlvmType::Ptr, |t| {
-                        llvm_type_of_ref_unboxed(lower.program, lower.catalog, t)
-                    })
+                LlvmType::Ptr
             }
         }
     };

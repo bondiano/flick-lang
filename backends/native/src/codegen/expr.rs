@@ -136,6 +136,14 @@ pub struct FnLower<'a> {
     pub(super) next_match_site: u32,
     pub(super) local_schemas: BTreeMap<String, super::schema_plan::NativeSchemaPlan>,
     pub(super) local_codecs: BTreeMap<String, super::schema_plan::NativeCodecKind>,
+    /// One-shot moved `MutVar` values for `SetVar(v, f(..., v, ...))` Perceus uniqueness.
+    pub(super) moved_vars: BTreeMap<String, LlvmVal>,
+    /// One-shot moved field for last-use unboxed record updates `{ ...r; f = g(r.f) }`.
+    pub(super) moved_record_field: Option<(String, String, usize, LlvmVal)>,
+    /// Strictly read-only borrowed locals inside a self-tail-recursive worker.
+    pub(super) borrowed_locals: BTreeSet<String>,
+    /// Self symbol + read-only borrowed parameter indices for `MustTail` self-calls.
+    pub(super) readonly_tail_self: Option<(SymbolId, BTreeSet<usize>)>,
 }
 
 impl<'a> FnLower<'a> {
@@ -200,6 +208,10 @@ impl<'a> FnLower<'a> {
             next_match_site: 0,
             local_schemas: BTreeMap::new(),
             local_codecs: BTreeMap::new(),
+            moved_vars: BTreeMap::new(),
+            moved_record_field: None,
+            borrowed_locals: BTreeSet::new(),
+            readonly_tail_self: None,
         }
     }
 
@@ -274,6 +286,9 @@ impl<'a> FnLower<'a> {
 
     /// Releases all remaining owned locals and active `var` slots (without destroying arenas).
     pub(super) fn release_owned_and_vars_only(&mut self) {
+        if let Some(unused_tok) = self.pending_reuse.take() {
+            emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &unused_tok);
+        }
         let remaining: Vec<(String, LlvmVal)> = self
             .owned
             .iter()
@@ -327,7 +342,10 @@ impl<'a> FnLower<'a> {
         if let SpecExprKind::Local(name) = &stripped.kind
             && let Some(val) = self.locals.get(name).cloned()
         {
-            if !self.catalog.is_managed(val.ty) || self.arena_locals.contains(name) {
+            if !self.catalog.is_managed(val.ty)
+                || self.arena_locals.contains(name)
+                || self.borrowed_locals.contains(name)
+            {
                 return Ok((val, false));
             }
             if self.owned.contains_key(name) {
@@ -372,11 +390,14 @@ impl<'a> FnLower<'a> {
                 self.emit_cond_br(&c.repr, &lbl_t, &lbl_e);
 
                 let saved_owned = self.owned.clone();
+                let saved_reuse = self.pending_reuse.take();
                 self.fw.start_block(&lbl_t);
+                self.pending_reuse.clone_from(&saved_reuse);
                 self.trim_owned(&then_used);
                 self.lower_tail(then_br, expected_ret)?;
 
                 self.owned = saved_owned;
+                self.pending_reuse = saved_reuse;
                 self.fw.start_block(&lbl_e);
                 self.trim_owned(&else_used);
                 self.lower_tail(else_br, expected_ret)?;

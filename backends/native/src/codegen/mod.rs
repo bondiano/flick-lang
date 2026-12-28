@@ -7,7 +7,9 @@ mod bigint;
 pub mod cgu;
 mod cgu_deps;
 pub mod closure;
+mod coll_promote;
 mod collections;
+mod collections_agg;
 mod collections_eq;
 pub mod cps;
 pub mod cps_analyze;
@@ -28,6 +30,7 @@ mod emit_exports;
 pub mod escape;
 pub mod expr;
 mod expr_block;
+mod expr_borrow;
 mod expr_ctor;
 mod expr_ctrl;
 mod expr_eval;
@@ -47,12 +50,25 @@ mod hamt_key;
 mod hamt_promote;
 mod handle_fast;
 mod host_services;
+mod ir_opt;
 mod ir_source;
 pub mod ir_writer;
+mod kernel_adt_helpers;
 mod kernel_bytes;
 mod kernel_collections;
+mod kernel_collections_bits;
+mod kernel_collections_ext;
+mod kernel_collections_fuse;
+mod kernel_collections_hashring_ext;
+mod kernel_collections_trie_ext;
 mod kernel_collections_trie_ring;
+mod kernel_instances;
+mod kernel_list;
+mod kernel_list_cb;
+mod kernel_list_fold;
 mod kernel_list_init;
+mod kernel_list_scan;
+mod kernel_list_zip;
 mod kernel_owned_array;
 mod kernel_par;
 mod kernel_par_stream;
@@ -137,11 +153,15 @@ mod tests_go_parity;
 #[cfg(test)]
 mod tests_go_parity_fixtures;
 #[cfg(test)]
+mod tests_ir_opt_regressions;
+#[cfg(test)]
 mod tests_managed;
 #[cfg(test)]
 mod tests_no_alloc;
 #[cfg(test)]
 mod tests_parity;
+#[cfg(test)]
+mod tests_perf_runtime;
 #[cfg(test)]
 mod tests_range;
 #[cfg(test)]
@@ -483,8 +503,11 @@ pub fn emit_with_wit_world(
     options: EmitOptions,
     wit_world: Option<(&WitWorld, &BuildRequest)>,
 ) -> Result<EmittedModule> {
-    let (fused_cow, fusion_report) =
-        pipeline_fuse::maybe_fuse_program(program, options.fuse_pipelines);
+    let (opt_cow, mut fusion_report) =
+        ir_opt::maybe_optimize_program(program, roots, options.optimize_ir);
+    let (fused_cow, post_fusion) =
+        pipeline_fuse::maybe_fuse_program(opt_cow.as_ref(), options.fuse_pipelines);
+    fusion_report.merge(post_fusion);
     let program_cow = storage_layout::for_layout(fused_cow.as_ref());
     let program = program_cow.as_ref();
     let active_vm_profile = vm_profile.filter(|p| p.has_usable_entries());
@@ -499,7 +522,10 @@ pub fn emit_with_wit_world(
     if profile.kind == target::TargetKind::Wasm32 {
         storage_wasm::reject_wasm_arenas(program, &specialized)?;
     }
-    let promoted_hamt = hamt_promote::promote_canonical_hashmaps(&mut specialized);
+    let promoted_hamt =
+        hamt_promote::promote_canonical_hashmaps(program, profile, &mut specialized);
+    let promoted_trie = hamt_promote::promote_tries(&mut specialized);
+    let promoted_ring = hamt_promote::promote_hashrings(&mut specialized);
     let transient_stats = if options.transient_sessions {
         materialize_specialized_transients(
             &mut specialized,
@@ -520,6 +546,12 @@ pub fn emit_with_wit_world(
     let mut catalog = UnboxedCatalog::build(program, profile);
     if promoted_hamt {
         catalog.force_boxed("HashMap", "HashMap");
+    }
+    if promoted_trie {
+        catalog.force_boxed("Trie", "Trie");
+    }
+    if promoted_ring {
+        catalog.force_boxed("HashRing", "HashRing");
     }
     let registry = TypeRegistry::build(program, &mut catalog);
     let sigs = build_signatures(program, &specialized, &mut catalog);

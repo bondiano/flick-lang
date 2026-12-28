@@ -9,8 +9,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use flick_backend_support::specialize::{
-    SpecExpr, SpecExprKind, SpecHandler, SpecStmt, SpecializedProgram, SymbolId,
+    SpecExpr, SpecExprKind, SpecHandler, SpecStmt, SpecializedProgram, SymbolId, ValueRep,
 };
+use flick_ir::TypeRef;
 use flick_ir::memory::{SuspensionClass, TypedMemoryProgram};
 
 use super::pattern::collect_inline_handlers;
@@ -27,6 +28,8 @@ pub struct CpsPlan {
     pub may_suspend: BTreeSet<SymbolId>,
     /// Built-in POSIX host services lowered directly without selective CPS frames.
     pub direct_host_services: BTreeSet<String>,
+    /// Consistent unboxed argument type observed at `Perform` sites per `(effect, op)`.
+    pub op_arg_types: BTreeMap<EffectOp, Option<TypeRef>>,
     /// Suspension summary imported from `#2529` `TypedMemoryProgram::suspension_sites` when present.
     pub memory_ir_may_suspend_count: usize,
 }
@@ -60,24 +63,23 @@ impl CpsPlan {
         let mut fn_effects: BTreeMap<SymbolId, BTreeSet<EffectOp>> = BTreeMap::new();
         let mut call_edges: BTreeMap<SymbolId, Vec<(SymbolId, BTreeSet<EffectOp>)>> =
             BTreeMap::new();
+        let mut op_arg_types: BTreeMap<EffectOp, Option<TypeRef>> = BTreeMap::new();
 
         for (sym, def) in &specialized.definitions {
             let body = match &def.body.kind {
                 SpecExprKind::Lambda { body, .. } => body.as_ref(),
                 _ => &def.body,
             };
-            let mut covered = BTreeSet::new();
-            let mut direct_ops = BTreeSet::new();
-            let mut edges = Vec::new();
-            scan_expr_effects(
-                body,
-                &direct_host_services,
-                &mut covered,
-                &mut direct_ops,
-                &mut edges,
-            );
-            fn_effects.insert(sym.clone(), direct_ops);
-            call_edges.insert(sym.clone(), edges);
+            let mut ctx = ScanCtx {
+                direct_host: &direct_host_services,
+                covered: BTreeSet::new(),
+                direct_ops: BTreeSet::new(),
+                edges: Vec::new(),
+                op_args: &mut op_arg_types,
+            };
+            ctx.scan(body);
+            fn_effects.insert(sym.clone(), ctx.direct_ops);
+            call_edges.insert(sym.clone(), ctx.edges);
         }
 
         // Fixed-point propagation: callee's unhandled effects minus the handler set
@@ -118,6 +120,7 @@ impl CpsPlan {
             fn_effects,
             may_suspend,
             direct_host_services,
+            op_arg_types,
             memory_ir_may_suspend_count,
         }
     }
@@ -132,13 +135,13 @@ impl CpsPlan {
     /// is not in `covered`.
     #[must_use]
     pub fn expr_may_suspend(&self, expr: &SpecExpr, covered: &BTreeSet<EffectOp>) -> bool {
-        expr_may_suspend_inner(expr, &self.direct_host_services, covered, &self.fn_effects)
+        self.susp(expr, covered)
     }
 
     /// Returns `true` if `expr` contains a direct call to any `may_suspend` function.
     #[must_use]
     pub fn expr_calls_cps_fn(&self, expr: &SpecExpr) -> bool {
-        expr_calls_cps_fn_inner(expr, &self.may_suspend)
+        self.has_cps(expr)
     }
 
     /// Returns `true` if `stmt` may reach a genuine suspension point not in `covered`.
@@ -188,292 +191,280 @@ pub fn handler_is_inline_pure(handler: &SpecHandler, span: flick_ir::Span) -> bo
         && collect_inline_handlers(&handler.effects, span).is_ok()
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "walks every SpecExprKind variant to collect unhandled effect operations and call edges"
-)]
-fn scan_expr_effects(
-    expr: &SpecExpr,
-    direct_host: &BTreeSet<String>,
-    covered: &mut BTreeSet<EffectOp>,
-    direct_ops: &mut BTreeSet<EffectOp>,
-    edges: &mut Vec<(SymbolId, BTreeSet<EffectOp>)>,
-) {
-    match &expr.kind {
-        SpecExprKind::Perform { effect, op, .. } => {
-            let key = (effect.clone(), op.clone());
-            if !covered.contains(&key) && !direct_host.contains(effect) {
-                direct_ops.insert(key);
+struct ScanCtx<'a> {
+    direct_host: &'a BTreeSet<String>,
+    covered: BTreeSet<EffectOp>,
+    direct_ops: BTreeSet<EffectOp>,
+    edges: Vec<(SymbolId, BTreeSet<EffectOp>)>,
+    op_args: &'a mut BTreeMap<EffectOp, Option<TypeRef>>,
+}
+
+impl ScanCtx<'_> {
+    fn record_perform_arg(&mut self, effect: &str, op: &str, arg: &SpecExpr) {
+        let raw = match &arg.kind {
+            SpecExprKind::Box { expr: inner, .. } => inner.as_ref(),
+            _ => arg,
+        };
+        let observed = match &raw.rep {
+            ValueRep::Unboxed(t) => Some(t.clone()),
+            ValueRep::Boxed => raw.ty.clone(),
+        };
+        let Some(ty) = observed else {
+            return;
+        };
+        let key = (effect.to_owned(), op.to_owned());
+        match self.op_args.get_mut(&key) {
+            None => {
+                self.op_args.insert(key, Some(ty));
             }
+            Some(slot) if slot.as_ref() != Some(&ty) => {
+                *slot = None;
+            }
+            Some(_) => {}
         }
-        SpecExprKind::CallDirect { target, .. } => {
-            edges.push((target.clone(), covered.clone()));
-        }
-        SpecExprKind::Handle(h) => {
-            let mut added = Vec::new();
-            for eff in &h.effects {
-                for op in &eff.operations {
-                    let key = (eff.effect.clone(), op.name.clone());
-                    if covered.insert(key.clone()) {
-                        added.push(key);
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "walks every SpecExprKind variant to collect unhandled effect operations and call edges"
+    )]
+    fn scan(&mut self, expr: &SpecExpr) {
+        match &expr.kind {
+            SpecExprKind::Perform { effect, op, .. } => {
+                let key = (effect.clone(), op.clone());
+                if !self.covered.contains(&key) && !self.direct_host.contains(effect) {
+                    self.direct_ops.insert(key);
+                }
+            }
+            SpecExprKind::CallDirect { target, .. } => {
+                self.edges.push((target.clone(), self.covered.clone()));
+            }
+            SpecExprKind::Handle(h) => {
+                let mut added = Vec::new();
+                for eff in &h.effects {
+                    for op in &eff.operations {
+                        let key = (eff.effect.clone(), op.name.clone());
+                        if self.covered.insert(key.clone()) {
+                            added.push(key);
+                        }
                     }
                 }
-            }
-            scan_expr_effects(&h.body, direct_host, covered, direct_ops, edges);
-            for k in added {
-                covered.remove(&k);
-            }
-            if let Some(r) = &h.ret {
-                scan_expr_effects(r, direct_host, covered, direct_ops, edges);
-            }
-            for eff in &h.effects {
-                for op in &eff.operations {
-                    scan_expr_effects(&op.function, direct_host, covered, direct_ops, edges);
+                self.scan(&h.body);
+                for k in added {
+                    self.covered.remove(&k);
+                }
+                if let Some(r) = &h.ret {
+                    self.scan(r);
+                }
+                for eff in &h.effects {
+                    for op in &eff.operations {
+                        self.scan(&op.function);
+                    }
+                }
+                for arm in &h.errors {
+                    self.scan(&arm.body);
                 }
             }
-            for arm in &h.errors {
-                scan_expr_effects(&arm.body, direct_host, covered, direct_ops, edges);
-            }
-        }
-        SpecExprKind::App { func, arg, .. }
-        | SpecExprKind::Binary(_, func, arg)
-        | SpecExprKind::RecordOverlay(func, arg) => {
-            scan_expr_effects(func, direct_host, covered, direct_ops, edges);
-            scan_expr_effects(arg, direct_host, covered, direct_ops, edges);
-        }
-        SpecExprKind::Not(e)
-        | SpecExprKind::Neg(_, e)
-        | SpecExprKind::Ignore(e)
-        | SpecExprKind::Unwrap(e)
-        | SpecExprKind::Await(e)
-        | SpecExprKind::Task(e)
-        | SpecExprKind::Yield(e)
-        | SpecExprKind::Lift(e, _)
-        | SpecExprKind::Box { expr: e, .. }
-        | SpecExprKind::Unbox { expr: e, .. }
-        | SpecExprKind::FieldOffset { record: e, .. }
-        | SpecExprKind::FieldByLabel { record: e, .. } => {
-            scan_expr_effects(e, direct_host, covered, direct_ops, edges);
-        }
-        SpecExprKind::If(c, t, e) => {
-            scan_expr_effects(c, direct_host, covered, direct_ops, edges);
-            scan_expr_effects(t, direct_host, covered, direct_ops, edges);
-            scan_expr_effects(e, direct_host, covered, direct_ops, edges);
-        }
-        SpecExprKind::Block(stmts, tail) => {
-            for s in stmts {
-                let val = stmt_value(s);
-                scan_expr_effects(val, direct_host, covered, direct_ops, edges);
-            }
-            scan_expr_effects(tail, direct_host, covered, direct_ops, edges);
-        }
-        SpecExprKind::Match(scrut, arms) => {
-            scan_expr_effects(scrut, direct_host, covered, direct_ops, edges);
-            for arm in arms {
-                if let Some(g) = &arm.guard {
-                    scan_expr_effects(g, direct_host, covered, direct_ops, edges);
+            SpecExprKind::App { func, arg, .. } => {
+                if let SpecExprKind::Perform { effect, op, .. } = &strip_perform_head(func).kind {
+                    self.record_perform_arg(effect, op, arg);
                 }
-                scan_expr_effects(&arm.body, direct_host, covered, direct_ops, edges);
+                self.scan(func);
+                self.scan(arg);
             }
-        }
-        SpecExprKind::Loop { condition, body } => {
-            scan_expr_effects(condition, direct_host, covered, direct_ops, edges);
-            scan_expr_effects(body, direct_host, covered, direct_ops, edges);
-        }
-        SpecExprKind::ControlLoop {
-            condition, body, ..
-        } => {
-            if let Some(c) = condition {
-                scan_expr_effects(c, direct_host, covered, direct_ops, edges);
+            SpecExprKind::Binary(_, func, arg) | SpecExprKind::RecordOverlay(func, arg) => {
+                self.scan(func);
+                self.scan(arg);
             }
-            scan_expr_effects(body, direct_host, covered, direct_ops, edges);
-        }
-        SpecExprKind::LoopExit { value: Some(v), .. } => {
-            scan_expr_effects(v, direct_host, covered, direct_ops, edges);
-        }
-        SpecExprKind::Tuple(es) | SpecExprKind::List(es) => {
-            for e in es {
-                scan_expr_effects(e, direct_host, covered, direct_ops, edges);
+            SpecExprKind::Not(e)
+            | SpecExprKind::Neg(_, e)
+            | SpecExprKind::Ignore(e)
+            | SpecExprKind::Unwrap(e)
+            | SpecExprKind::Await(e)
+            | SpecExprKind::Task(e)
+            | SpecExprKind::Yield(e)
+            | SpecExprKind::Lift(e, _)
+            | SpecExprKind::Box { expr: e, .. }
+            | SpecExprKind::Unbox { expr: e, .. }
+            | SpecExprKind::FieldOffset { record: e, .. }
+            | SpecExprKind::FieldByLabel { record: e, .. } => self.scan(e),
+            SpecExprKind::If(c, t, e) => {
+                self.scan(c);
+                self.scan(t);
+                self.scan(e);
             }
-        }
-        SpecExprKind::Record { fields, .. } | SpecExprKind::Dictionary(fields) => {
-            for (_, e) in fields {
-                scan_expr_effects(e, direct_host, covered, direct_ops, edges);
+            SpecExprKind::Block(stmts, tail) => {
+                for s in stmts {
+                    self.scan(stmt_value(s));
+                }
+                self.scan(tail);
             }
-        }
-        SpecExprKind::Storage(_, args, _) => {
-            for a in args {
-                scan_expr_effects(a, direct_host, covered, direct_ops, edges);
+            SpecExprKind::Match(scrut, arms) => {
+                self.scan(scrut);
+                for arm in arms {
+                    if let Some(g) = &arm.guard {
+                        self.scan(g);
+                    }
+                    self.scan(&arm.body);
+                }
             }
+            SpecExprKind::Loop { condition, body } => {
+                self.scan(condition);
+                self.scan(body);
+            }
+            SpecExprKind::ControlLoop {
+                condition, body, ..
+            } => {
+                if let Some(c) = condition {
+                    self.scan(c);
+                }
+                self.scan(body);
+            }
+            SpecExprKind::LoopExit { value: Some(v), .. } => self.scan(v),
+            SpecExprKind::Tuple(es) | SpecExprKind::List(es) => {
+                for e in es {
+                    self.scan(e);
+                }
+            }
+            SpecExprKind::Record { fields, .. } | SpecExprKind::Dictionary(fields) => {
+                for (_, e) in fields {
+                    self.scan(e);
+                }
+            }
+            SpecExprKind::Storage(_, args, _) => {
+                for a in args {
+                    self.scan(a);
+                }
+            }
+            _ => {}
         }
-        _ => {}
     }
 }
 
-fn expr_may_suspend_inner(
-    expr: &SpecExpr,
-    direct_host: &BTreeSet<String>,
-    covered: &BTreeSet<EffectOp>,
-    fn_effects: &BTreeMap<SymbolId, BTreeSet<EffectOp>>,
-) -> bool {
-    match &expr.kind {
-        SpecExprKind::Perform { effect, op, .. } => {
-            !covered.contains(&(effect.clone(), op.clone())) && !direct_host.contains(effect)
+fn strip_perform_head(mut expr: &SpecExpr) -> &SpecExpr {
+    loop {
+        match &expr.kind {
+            SpecExprKind::Box { expr: inner, .. }
+            | SpecExprKind::Unbox { expr: inner, .. }
+            | SpecExprKind::Lift(inner, _)
+            | SpecExprKind::Dicts(inner, _) => expr = inner,
+            _ => return expr,
         }
-        SpecExprKind::CallDirect { target, .. } => fn_effects
-            .get(target)
-            .is_some_and(|ops| ops.iter().any(|op| !covered.contains(op))),
-        SpecExprKind::Handle(h) => {
-            let mut next = covered.clone();
-            for eff in &h.effects {
-                for op in &eff.operations {
-                    next.insert((eff.effect.clone(), op.name.clone()));
-                }
+    }
+}
+
+impl CpsPlan {
+    fn susp(&self, expr: &SpecExpr, cov: &BTreeSet<EffectOp>) -> bool {
+        match &expr.kind {
+            SpecExprKind::Perform { effect, op, .. } => {
+                !cov.contains(&(effect.clone(), op.clone()))
+                    && !self.direct_host_services.contains(effect)
             }
-            expr_may_suspend_inner(&h.body, direct_host, &next, fn_effects)
-                || h.ret
-                    .as_ref()
-                    .is_some_and(|r| expr_may_suspend_inner(r, direct_host, covered, fn_effects))
-                || h.effects.iter().any(|eff| {
-                    eff.operations.iter().any(|op| {
-                        expr_may_suspend_inner(&op.function, direct_host, covered, fn_effects)
+            SpecExprKind::CallDirect { target, .. } => self
+                .fn_effects
+                .get(target)
+                .is_some_and(|ops| ops.iter().any(|op| !cov.contains(op))),
+            SpecExprKind::Handle(h) => {
+                let mut next = cov.clone();
+                for eff in &h.effects {
+                    for op in &eff.operations {
+                        next.insert((eff.effect.clone(), op.name.clone()));
+                    }
+                }
+                self.susp(&h.body, &next)
+                    || h.ret.as_ref().is_some_and(|r| self.susp(r, cov))
+                    || h.effects
+                        .iter()
+                        .any(|eff| eff.operations.iter().any(|op| self.susp(&op.function, cov)))
+                    || h.errors.iter().any(|a| self.susp(&a.body, cov))
+            }
+            SpecExprKind::App { func, arg, .. }
+            | SpecExprKind::Binary(_, func, arg)
+            | SpecExprKind::RecordOverlay(func, arg) => self.susp(func, cov) || self.susp(arg, cov),
+            SpecExprKind::Not(e)
+            | SpecExprKind::Neg(_, e)
+            | SpecExprKind::Ignore(e)
+            | SpecExprKind::Unwrap(e)
+            | SpecExprKind::Await(e)
+            | SpecExprKind::Task(e)
+            | SpecExprKind::Yield(e)
+            | SpecExprKind::Lift(e, _)
+            | SpecExprKind::Box { expr: e, .. }
+            | SpecExprKind::Unbox { expr: e, .. }
+            | SpecExprKind::FieldOffset { record: e, .. }
+            | SpecExprKind::FieldByLabel { record: e, .. } => self.susp(e, cov),
+            SpecExprKind::If(c, t, e) => {
+                self.susp(c, cov) || self.susp(t, cov) || self.susp(e, cov)
+            }
+            SpecExprKind::Block(stmts, tail) => {
+                stmts.iter().any(|s| self.susp(stmt_value(s), cov)) || self.susp(tail, cov)
+            }
+            SpecExprKind::Match(scrut, arms) => {
+                self.susp(scrut, cov)
+                    || arms.iter().any(|a| {
+                        a.guard.as_ref().is_some_and(|g| self.susp(g, cov))
+                            || self.susp(&a.body, cov)
                     })
-                })
-                || h.errors
-                    .iter()
-                    .any(|a| expr_may_suspend_inner(&a.body, direct_host, covered, fn_effects))
+            }
+            SpecExprKind::Loop { condition, body } => {
+                self.susp(condition, cov) || self.susp(body, cov)
+            }
+            SpecExprKind::ControlLoop {
+                condition, body, ..
+            } => condition.as_ref().is_some_and(|c| self.susp(c, cov)) || self.susp(body, cov),
+            SpecExprKind::LoopExit { value: Some(v), .. } => self.susp(v, cov),
+            SpecExprKind::Tuple(es) | SpecExprKind::List(es) => {
+                es.iter().any(|e| self.susp(e, cov))
+            }
+            SpecExprKind::Record { fields, .. } | SpecExprKind::Dictionary(fields) => {
+                fields.iter().any(|(_, e)| self.susp(e, cov))
+            }
+            SpecExprKind::Storage(_, args, _) => args.iter().any(|a| self.susp(a, cov)),
+            _ => false,
         }
-        SpecExprKind::App { func, arg, .. }
-        | SpecExprKind::Binary(_, func, arg)
-        | SpecExprKind::RecordOverlay(func, arg) => {
-            expr_may_suspend_inner(func, direct_host, covered, fn_effects)
-                || expr_may_suspend_inner(arg, direct_host, covered, fn_effects)
-        }
-        SpecExprKind::Not(e)
-        | SpecExprKind::Neg(_, e)
-        | SpecExprKind::Ignore(e)
-        | SpecExprKind::Unwrap(e)
-        | SpecExprKind::Await(e)
-        | SpecExprKind::Task(e)
-        | SpecExprKind::Yield(e)
-        | SpecExprKind::Lift(e, _)
-        | SpecExprKind::Box { expr: e, .. }
-        | SpecExprKind::Unbox { expr: e, .. }
-        | SpecExprKind::FieldOffset { record: e, .. }
-        | SpecExprKind::FieldByLabel { record: e, .. } => {
-            expr_may_suspend_inner(e, direct_host, covered, fn_effects)
-        }
-        SpecExprKind::If(c, t, e) => {
-            expr_may_suspend_inner(c, direct_host, covered, fn_effects)
-                || expr_may_suspend_inner(t, direct_host, covered, fn_effects)
-                || expr_may_suspend_inner(e, direct_host, covered, fn_effects)
-        }
-        SpecExprKind::Block(stmts, tail) => {
-            stmts
-                .iter()
-                .any(|s| expr_may_suspend_inner(stmt_value(s), direct_host, covered, fn_effects))
-                || expr_may_suspend_inner(tail, direct_host, covered, fn_effects)
-        }
-        SpecExprKind::Match(scrut, arms) => {
-            expr_may_suspend_inner(scrut, direct_host, covered, fn_effects)
-                || arms.iter().any(|a| {
-                    a.guard.as_ref().is_some_and(|g| {
-                        expr_may_suspend_inner(g, direct_host, covered, fn_effects)
-                    }) || expr_may_suspend_inner(&a.body, direct_host, covered, fn_effects)
-                })
-        }
-        SpecExprKind::Loop { condition, body } => {
-            expr_may_suspend_inner(condition, direct_host, covered, fn_effects)
-                || expr_may_suspend_inner(body, direct_host, covered, fn_effects)
-        }
-        SpecExprKind::ControlLoop {
-            condition, body, ..
-        } => {
-            condition
-                .as_ref()
-                .is_some_and(|c| expr_may_suspend_inner(c, direct_host, covered, fn_effects))
-                || expr_may_suspend_inner(body, direct_host, covered, fn_effects)
-        }
-        SpecExprKind::LoopExit { value: Some(v), .. } => {
-            expr_may_suspend_inner(v, direct_host, covered, fn_effects)
-        }
-        SpecExprKind::Tuple(es) | SpecExprKind::List(es) => es
-            .iter()
-            .any(|e| expr_may_suspend_inner(e, direct_host, covered, fn_effects)),
-        SpecExprKind::Record { fields, .. } | SpecExprKind::Dictionary(fields) => fields
-            .iter()
-            .any(|(_, e)| expr_may_suspend_inner(e, direct_host, covered, fn_effects)),
-        SpecExprKind::Storage(_, args, _) => args
-            .iter()
-            .any(|a| expr_may_suspend_inner(a, direct_host, covered, fn_effects)),
-        _ => false,
     }
-}
 
-fn expr_calls_cps_fn_inner(expr: &SpecExpr, may_suspend: &BTreeSet<SymbolId>) -> bool {
-    match &expr.kind {
-        SpecExprKind::CallDirect { target, .. } => may_suspend.contains(target),
-        SpecExprKind::App { func, arg, .. }
-        | SpecExprKind::Binary(_, func, arg)
-        | SpecExprKind::RecordOverlay(func, arg) => {
-            expr_calls_cps_fn_inner(func, may_suspend) || expr_calls_cps_fn_inner(arg, may_suspend)
+    fn has_cps(&self, expr: &SpecExpr) -> bool {
+        match &expr.kind {
+            SpecExprKind::CallDirect { target, .. } => self.may_suspend.contains(target),
+            SpecExprKind::App { func, arg, .. }
+            | SpecExprKind::Binary(_, func, arg)
+            | SpecExprKind::RecordOverlay(func, arg) => self.has_cps(func) || self.has_cps(arg),
+            SpecExprKind::Not(e)
+            | SpecExprKind::Neg(_, e)
+            | SpecExprKind::Ignore(e)
+            | SpecExprKind::Unwrap(e)
+            | SpecExprKind::Await(e)
+            | SpecExprKind::Task(e)
+            | SpecExprKind::Yield(e)
+            | SpecExprKind::Lift(e, _)
+            | SpecExprKind::Box { expr: e, .. }
+            | SpecExprKind::Unbox { expr: e, .. }
+            | SpecExprKind::FieldOffset { record: e, .. }
+            | SpecExprKind::FieldByLabel { record: e, .. }
+            | SpecExprKind::Dicts(e, _) => self.has_cps(e),
+            SpecExprKind::If(c, t, e) => self.has_cps(c) || self.has_cps(t) || self.has_cps(e),
+            SpecExprKind::Block(stmts, tail) => {
+                stmts.iter().any(|s| self.has_cps(stmt_value(s))) || self.has_cps(tail)
+            }
+            SpecExprKind::Match(s, arms) => {
+                self.has_cps(s)
+                    || arms.iter().any(|a| {
+                        a.guard.as_ref().is_some_and(|g| self.has_cps(g)) || self.has_cps(&a.body)
+                    })
+            }
+            SpecExprKind::Loop { condition, body } => self.has_cps(condition) || self.has_cps(body),
+            SpecExprKind::ControlLoop {
+                condition, body, ..
+            } => condition.as_ref().is_some_and(|c| self.has_cps(c)) || self.has_cps(body),
+            SpecExprKind::LoopExit { value: Some(v), .. } => self.has_cps(v),
+            SpecExprKind::Tuple(es) | SpecExprKind::List(es) => es.iter().any(|e| self.has_cps(e)),
+            SpecExprKind::Record { fields, .. } | SpecExprKind::Dictionary(fields) => {
+                fields.iter().any(|(_, e)| self.has_cps(e))
+            }
+            SpecExprKind::Storage(_, args, _) => args.iter().any(|a| self.has_cps(a)),
+            _ => false,
         }
-        SpecExprKind::Not(e)
-        | SpecExprKind::Neg(_, e)
-        | SpecExprKind::Ignore(e)
-        | SpecExprKind::Unwrap(e)
-        | SpecExprKind::Await(e)
-        | SpecExprKind::Task(e)
-        | SpecExprKind::Yield(e)
-        | SpecExprKind::Lift(e, _)
-        | SpecExprKind::Box { expr: e, .. }
-        | SpecExprKind::Unbox { expr: e, .. }
-        | SpecExprKind::FieldOffset { record: e, .. }
-        | SpecExprKind::FieldByLabel { record: e, .. }
-        | SpecExprKind::Dicts(e, _) => expr_calls_cps_fn_inner(e, may_suspend),
-        SpecExprKind::If(c, t, e) => {
-            expr_calls_cps_fn_inner(c, may_suspend)
-                || expr_calls_cps_fn_inner(t, may_suspend)
-                || expr_calls_cps_fn_inner(e, may_suspend)
-        }
-        SpecExprKind::Block(stmts, tail) => {
-            stmts
-                .iter()
-                .any(|s| expr_calls_cps_fn_inner(stmt_value(s), may_suspend))
-                || expr_calls_cps_fn_inner(tail, may_suspend)
-        }
-        SpecExprKind::Match(s, arms) => {
-            expr_calls_cps_fn_inner(s, may_suspend)
-                || arms.iter().any(|a| {
-                    a.guard
-                        .as_ref()
-                        .is_some_and(|g| expr_calls_cps_fn_inner(g, may_suspend))
-                        || expr_calls_cps_fn_inner(&a.body, may_suspend)
-                })
-        }
-        SpecExprKind::Loop { condition, body } => {
-            expr_calls_cps_fn_inner(condition, may_suspend)
-                || expr_calls_cps_fn_inner(body, may_suspend)
-        }
-        SpecExprKind::ControlLoop {
-            condition, body, ..
-        } => {
-            condition
-                .as_ref()
-                .is_some_and(|c| expr_calls_cps_fn_inner(c, may_suspend))
-                || expr_calls_cps_fn_inner(body, may_suspend)
-        }
-        SpecExprKind::LoopExit { value: Some(v), .. } => expr_calls_cps_fn_inner(v, may_suspend),
-        SpecExprKind::Tuple(es) | SpecExprKind::List(es) => {
-            es.iter().any(|e| expr_calls_cps_fn_inner(e, may_suspend))
-        }
-        SpecExprKind::Record { fields, .. } | SpecExprKind::Dictionary(fields) => fields
-            .iter()
-            .any(|(_, e)| expr_calls_cps_fn_inner(e, may_suspend)),
-        SpecExprKind::Storage(_, args, _) => {
-            args.iter().any(|a| expr_calls_cps_fn_inner(a, may_suspend))
-        }
-        _ => false,
     }
 }
 

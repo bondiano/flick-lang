@@ -76,15 +76,52 @@ static inline void kv_release(const flick_hamt_kv_t *kv) {
     if (kv->vkind == (uint16_t)FLICK_VAL_OBJ) { flick_rc_release((flick_header_t *)(uintptr_t)kv->vbits); }
 }
 
+static inline uint32_t hamt_utf16_hash_fast(const flick_utf16_t *s) {
+    uint32_t h = 5381u;
+    const uint16_t *u = s->units;
+    for (uint32_t i = s->len; i > 0u; --i) {
+        h = (h * 33u) ^ (uint32_t)u[i - 1u];
+    }
+    return (h & 0xBFFFFFFFu) | ((h >> 1) & 0x40000000u);
+}
+
+static inline bool hamt_utf16_eq_fast(const flick_utf16_t *a, const flick_utf16_t *b) {
+    if (a == b) { return true; }
+    if (a->len != b->len) { return false; }
+    uint32_t n = a->len;
+    const uint16_t *ua = a->units, *ub = b->units;
+    for (uint32_t i = 0u; i < n; ++i) {
+        if (ua[i] != ub[i]) { return false; }
+    }
+    return true;
+}
+
 static inline uint32_t hamt_hash_raw(uint32_t kk, uint64_t kb, flick_hash_fn hf) {
-    if (hf == NULL && kk == (uint32_t)FLICK_VAL_I32) { return ((uint32_t)kb) * 2654435761u; }
+    if (hf == NULL) {
+        if (kk == (uint32_t)FLICK_VAL_I32) { return ((uint32_t)kb) * 2654435761u; }
+        if (kk == (uint32_t)FLICK_VAL_OBJ) {
+            const flick_header_t *obj = (const flick_header_t *)(uintptr_t)kb;
+            if (obj != NULL && obj->tag == FLICK_TAG_UTF16) {
+                return hamt_utf16_hash_fast((const flick_utf16_t *)obj);
+            }
+        }
+    }
     flick_val_t k = flick_val_from_raw(kk, kb);
     return hf != NULL ? hf(k) : flick_val_hash_default(k);
 }
 
 static inline bool kv_eq_raw(const flick_hamt_kv_t *kv, uint32_t kk, uint64_t kb, flick_eq_fn ef) {
-    if (ef == NULL && kv->kkind == (uint16_t)FLICK_VAL_I32 && kk == (uint32_t)FLICK_VAL_I32) {
-        return (uint32_t)kv->kbits == (uint32_t)kb;
+    if (ef == NULL && kv->kkind == (uint16_t)kk) {
+        if (kk == (uint32_t)FLICK_VAL_I32) { return (uint32_t)kv->kbits == (uint32_t)kb; }
+        if (kk == (uint32_t)FLICK_VAL_OBJ) {
+            const flick_header_t *a = (const flick_header_t *)(uintptr_t)kv->kbits;
+            const flick_header_t *b = (const flick_header_t *)(uintptr_t)kb;
+            if (a == b) { return true; }
+            if (a != NULL && b != NULL && a->tag == FLICK_TAG_UTF16 && b->tag == FLICK_TAG_UTF16) {
+                return hamt_utf16_eq_fast((const flick_utf16_t *)a, (const flick_utf16_t *)b);
+            }
+            return false;
+        }
     }
     flick_eq_fn fn = ef != NULL ? ef : flick_val_eq_default;
     return fn(flick_val_from_raw(kv->kkind, kv->kbits), flick_val_from_raw(kk, kb));

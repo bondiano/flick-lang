@@ -3,7 +3,9 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SpecPat, ValueRep};
+use flick_backend_support::specialize::{
+    SpecExpr, SpecExprKind, SpecParam, SpecPat, SpecStmt, ValueRep,
+};
 use flick_ir::{Span, TypeRef};
 
 use super::CodegenError;
@@ -11,7 +13,7 @@ use super::cps::lower_cps_expr;
 use super::expr::{FnLower, TailContext};
 use super::numeric::LlvmVal;
 use super::ownership::collect_used_locals;
-use super::types::{LlvmType, split_fun_type};
+use super::types::{LlvmType, llvm_type_of_rep_unboxed, split_fun_type};
 
 /// Capture entry `(name, value_type, is_mutable_var_ptr)`.
 pub(super) type HandlerCap = (String, LlvmType, bool);
@@ -178,4 +180,123 @@ pub(super) fn emit_handler_body_fn(
         sub.fw.buf
     ));
     Ok(())
+}
+
+/// Resolves the unboxed argument type for a CPS handler arm.
+///
+/// `Perform` always strips outer `Box` before packing into `arg_bits`. When
+/// `ir_opt` collapses a handler arm's single-arm `Match`, the parameter may keep
+/// `ValueRep::Boxed` with `ty: None` while the body unboxes it or the `Perform`
+/// site packs an unboxed value; recover the unboxed `TypeRef` from the lambda
+/// signature, match binder rep, body `Unbox`, or module-wide `Perform` sites.
+pub(super) fn resolve_handler_arg_ty(
+    sub: &mut FnLower<'_>,
+    op_key: (&str, &str),
+    arm_param_ty: Option<&TypeRef>,
+    collapsed_rep: Option<&ValueRep>,
+    first_param: Option<&SpecParam>,
+    param_pat: &SpecPat,
+    arm_body: &SpecExpr,
+) -> (LlvmType, Option<TypeRef>) {
+    if let Some(ty_ref) = arm_param_ty {
+        return (
+            sub.catalog.resolve_type(sub.program, ty_ref),
+            Some(ty_ref.clone()),
+        );
+    }
+    if let Some(ValueRep::Unboxed(ty_ref)) = collapsed_rep {
+        return (
+            sub.catalog.resolve_type(sub.program, ty_ref),
+            Some(ty_ref.clone()),
+        );
+    }
+    if let Some(p) = first_param
+        && let ValueRep::Unboxed(ty_ref) = &p.rep
+    {
+        return (
+            sub.catalog.resolve_type(sub.program, ty_ref),
+            Some(ty_ref.clone()),
+        );
+    }
+    if let SpecPat::Bind(param_name) = param_pat
+        && let Some(ty_ref) = find_param_unbox_ty(arm_body, param_name)
+    {
+        return (
+            sub.catalog.resolve_type(sub.program, ty_ref),
+            Some(ty_ref.clone()),
+        );
+    }
+    if let Some(Some(ty_ref)) = sub
+        .cps_plan
+        .op_arg_types
+        .get(&(op_key.0.to_owned(), op_key.1.to_owned()))
+    {
+        return (
+            sub.catalog.resolve_type(sub.program, ty_ref),
+            Some(ty_ref.clone()),
+        );
+    }
+    let fallback = match (collapsed_rep, first_param) {
+        (Some(rep), _) => llvm_type_of_rep_unboxed(sub.program, sub.catalog, rep, None),
+        (None, Some(p)) => llvm_type_of_rep_unboxed(sub.program, sub.catalog, &p.rep, None),
+        (None, None) => LlvmType::I32,
+    };
+    (fallback, None)
+}
+
+fn find_param_unbox_ty<'a>(expr: &'a SpecExpr, name: &str) -> Option<&'a TypeRef> {
+    match &expr.kind {
+        SpecExprKind::Unbox { expr: inner, to_ty } if matches!(&inner.kind, SpecExprKind::Local(n) if n == name) => {
+            Some(to_ty)
+        }
+        SpecExprKind::App { func, arg, .. }
+        | SpecExprKind::Binary(_, func, arg)
+        | SpecExprKind::RecordOverlay(func, arg) => {
+            find_param_unbox_ty(func, name).or_else(|| find_param_unbox_ty(arg, name))
+        }
+        SpecExprKind::Not(e)
+        | SpecExprKind::Neg(_, e)
+        | SpecExprKind::Ignore(e)
+        | SpecExprKind::Unwrap(e)
+        | SpecExprKind::Await(e)
+        | SpecExprKind::Task(e)
+        | SpecExprKind::Yield(e)
+        | SpecExprKind::Lift(e, _)
+        | SpecExprKind::Box { expr: e, .. }
+        | SpecExprKind::Unbox { expr: e, .. }
+        | SpecExprKind::FieldOffset { record: e, .. }
+        | SpecExprKind::FieldByLabel { record: e, .. } => find_param_unbox_ty(e, name),
+        SpecExprKind::If(c, t, e) => find_param_unbox_ty(c, name)
+            .or_else(|| find_param_unbox_ty(t, name))
+            .or_else(|| find_param_unbox_ty(e, name)),
+        SpecExprKind::Block(stmts, tail) => stmts
+            .iter()
+            .find_map(|s| {
+                let val = match s {
+                    SpecStmt::Let { value, .. }
+                    | SpecStmt::Var { value, .. }
+                    | SpecStmt::Assign(_, value)
+                    | SpecStmt::Expr(value)
+                    | SpecStmt::Fun { value, .. } => value,
+                };
+                find_param_unbox_ty(val, name)
+            })
+            .or_else(|| find_param_unbox_ty(tail, name)),
+        SpecExprKind::Match(scrut, arms) => find_param_unbox_ty(scrut, name).or_else(|| {
+            arms.iter().find_map(|a| {
+                a.guard
+                    .as_ref()
+                    .and_then(|g| find_param_unbox_ty(g, name))
+                    .or_else(|| find_param_unbox_ty(&a.body, name))
+            })
+        }),
+        SpecExprKind::Tuple(es) | SpecExprKind::List(es) => {
+            es.iter().find_map(|e| find_param_unbox_ty(e, name))
+        }
+        SpecExprKind::Record { fields, .. } | SpecExprKind::Dictionary(fields) => fields
+            .iter()
+            .find_map(|(_, e)| find_param_unbox_ty(e, name)),
+        SpecExprKind::Storage(_, args, _) => args.iter().find_map(|a| find_param_unbox_ty(a, name)),
+        _ => None,
+    }
 }

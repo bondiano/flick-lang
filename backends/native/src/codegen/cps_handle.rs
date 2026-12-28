@@ -11,7 +11,7 @@ use super::cps_analyze::effect_op_ids;
 use super::cps_handle_util::{
     HandlerCap, append_capture_arg, apply_return_clause, bind_capture_in_sub,
     collapse_single_match, emit_handler_body_fn, format_cap_params, resolve_capture_slots,
-    strip_coercions_expr, strip_outer_box,
+    resolve_handler_arg_ty, strip_coercions_expr, strip_outer_box,
 };
 use super::cps_pack::{collect_used_vars, pack_val_to_i64, unpack_i64_to_val};
 use super::expr::{FnLower, TailContext};
@@ -373,6 +373,7 @@ fn emit_handler_dispatch_fn(
             sub.fw.start_block(&lbl_match);
             emit_handler_arm(
                 &mut sub,
+                &handled.effect,
                 op_arm,
                 &frame,
                 &arg_bits,
@@ -410,6 +411,7 @@ fn emit_handler_dispatch_fn(
 )]
 fn emit_handler_arm(
     sub: &mut FnLower<'_>,
+    effect: &str,
     op_arm: &SpecOpArm,
     frame: &str,
     arg_bits: &str,
@@ -432,20 +434,20 @@ fn emit_handler_arm(
         None => (SpecPat::Wild, body.as_ref(), None),
     };
     let arm_body = strip_outer_box(raw_arm_body);
-    let arg_ty = match (collapsed_rep, params.first()) {
-        (Some(rep), _) => {
-            llvm_type_of_rep_unboxed(sub.program, sub.catalog, rep, arm_param_tys.first())
-        }
-        (None, Some(p)) => {
-            llvm_type_of_rep_unboxed(sub.program, sub.catalog, &p.rep, arm_param_tys.first())
-        }
-        (None, None) => LlvmType::I32,
-    };
+    let (arg_ty, arg_ty_ref) = resolve_handler_arg_ty(
+        sub,
+        (effect, &op_arm.name),
+        arm_param_tys.first(),
+        collapsed_rep,
+        params.first(),
+        &param_pat,
+        arm_body,
+    );
     let arg_val = unpack_i64_to_val(sub.catalog, sub.mw, sub.rt, &mut sub.fw, arg_bits, arg_ty);
 
     let mut body_used = BTreeSet::new();
     collect_used_locals(arm_body, &sub.direct_closures, &mut body_used);
-    sub.bind_irrefutable_pat(&param_pat, arg_val, arm_param_tys.first(), &body_used, span)?;
+    sub.bind_irrefutable_pat(&param_pat, arg_val, arg_ty_ref.as_ref(), &body_used, span)?;
 
     match op_arm.class {
         OpClass::Tail => {

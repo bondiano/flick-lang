@@ -264,6 +264,70 @@ flick_utf16_t *flick_bigint_to_utf16(const flick_bigint_t *a) {
     return out;
 }
 
+static bool bi_is_space(uint16_t ch) {
+    return ch == 0x20u || ch == 0x09u || ch == 0x0Au || ch == 0x0Du || ch == 0x0Bu || ch == 0x0Cu;
+}
+
+flick_bigint_t *flick_bigint_parse_utf16(const flick_utf16_t *str) {
+    if (str == NULL) return NULL;
+    uint32_t len = str->len;
+    const uint16_t *u = str->units;
+    uint32_t lo = 0u;
+    uint32_t hi = len;
+    while (lo < hi && bi_is_space(u[lo])) ++lo;
+    while (hi > lo && bi_is_space(u[hi - 1u])) --hi;
+    if (lo >= hi) return NULL;
+    int32_t sign = 1;
+    if (u[lo] == (uint16_t)'-') {
+        sign = -1;
+        ++lo;
+    } else if (u[lo] == (uint16_t)'+') {
+        ++lo;
+    }
+    if (lo >= hi) return NULL;
+    uint32_t ndigits = hi - lo;
+    if (ndigits <= 18u) {
+        uint64_t acc = 0u;
+        for (uint32_t i = lo; i < hi; ++i) {
+            uint16_t c = u[i];
+            if (c < (uint16_t)'0' || c > (uint16_t)'9') return NULL;
+            acc = acc * 10u + (uint64_t)(c - (uint16_t)'0');
+        }
+        return flick_bi_from_u64_sign(acc, acc == 0u ? 0 : sign);
+    }
+    /* Validate all digits first, skip leading zeros. */
+    for (uint32_t i = lo; i < hi; ++i) {
+        if (u[i] < (uint16_t)'0' || u[i] > (uint16_t)'9') return NULL;
+    }
+    while (lo < hi && u[lo] == (uint16_t)'0') ++lo;
+    if (lo == hi) return flick_bi_alloc(1u);
+    ndigits = hi - lo;
+    uint32_t cap = (ndigits / 9u) + 2u;
+    flick_bigint_t *out = flick_bi_alloc(cap);
+    if (out == NULL) return NULL;
+    uint32_t cur_len = 0u;
+    uint32_t pos = lo;
+    while (pos < hi) {
+        uint32_t chunk_digits = hi - pos;
+        if (chunk_digits > 9u) chunk_digits = 9u;
+        uint64_t mul = 1u;
+        uint64_t val = 0u;
+        for (uint32_t k = 0u; k < chunk_digits; ++k) {
+            mul *= 10u;
+            val = val * 10u + (uint64_t)(u[pos + k] - (uint16_t)'0');
+        }
+        pos += chunk_digits;
+        uint64_t carry = val;
+        for (uint32_t j = 0u; j < cur_len; ++j) {
+            uint64_t prod = (uint64_t)out->limbs[j] * mul + carry;
+            out->limbs[j] = (uint32_t)prod;
+            carry = prod >> 32u;
+        }
+        if (carry != 0u) out->limbs[cur_len++] = (uint32_t)carry;
+    }
+    return flick_bi_trim(out, sign, cur_len);
+}
+
 flick_bigint_t *flick_bigint_neg(const flick_bigint_t *a) {
     if (a == NULL || a->len == 0u) return flick_bi_alloc(1u);
     return flick_bi_clone_with_sign(a, -a->sign);

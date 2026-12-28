@@ -15,6 +15,7 @@ extern "C" {
 /* Consumes ownership of `lhs` and borrows `rhs`. Appends in place with
  * geometric capacity growth when `lhs` is uniquely owned and mutable. */
 flick_utf16_t *flick_utf16_concat_owned(flick_utf16_t *lhs, const flick_utf16_t *rhs);
+flick_utf16_t *flick_utf16_prefix_i64(const char *prefix, uint32_t prefix_len, int64_t value);
 
 int32_t flick_utf16_to_f64(const flick_utf16_t *str, double *out);
 flick_utf16_t *flick_utf16_from_f64(double value);
@@ -38,6 +39,17 @@ bool flick_utf16_ends_with(const flick_utf16_t *suffix, const flick_utf16_t *str
 bool flick_utf16_contains(const flick_utf16_t *needle, const flick_utf16_t *str);
 flick_utf16_t *flick_utf16_repeat(int32_t count, const flick_utf16_t *str);
 flick_utf16_t *flick_utf16_quote_json(const flick_utf16_t *str);
+
+/* Owned list concatenation with geometric capacity growth (`runtime/src/array.c`). */
+flick_array_t *flick_array_concat_owned(flick_array_t *lhs, const flick_array_t *rhs);
+void flick_array_set_len(flick_array_t *arr, uint32_t new_len);
+
+/* Fast dense list kernels (`runtime/src/list_ops.c`). */
+flick_array_t *flick_list_range_i32(int32_t start, int32_t end);
+flick_array_t *flick_list_reverse(const flick_array_t *xs);
+flick_array_t *flick_list_sort_i32(const flick_array_t *xs);
+flick_array_t *flick_list_sort_f64(const flick_array_t *xs);
+flick_array_t *flick_list_sort_utf16(const flick_array_t *xs);
 
 #ifdef __cplusplus
 }

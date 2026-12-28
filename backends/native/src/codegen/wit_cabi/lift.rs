@@ -256,14 +256,13 @@ fn emit_lift_list(
     let base_p = fw.fresh_reg("ll.bp");
     let len_p = emit_byte_gep(fw, src, 4);
     let len = fw.fresh_reg("ll.len");
-    let arr = fw.fresh_reg("ll.arr");
-    let data = fw.fresh_reg("ll.data");
     fw.emit(&format!("{base_i} = load i32, ptr {src}"));
     fw.emit(&format!("{base_p} = inttoptr i32 {base_i} to ptr"));
     fw.emit(&format!("{len} = load i32, ptr {len_p}"));
-    fw.emit(&format!(
-        "{arr} = call ptr @flick_array_new(i32 {len}, i32 {len}, i32 {elem_size}, i32 {elem_kind}, i16 {TAG_LIST})"
-    ));
+    let arr = super::super::collections_agg::emit_array_new_layout(
+        catalog, mw, rt, fw, &len, &len, storage_ty, elem_size, elem_kind, TAG_LIST, "ll.arr",
+    );
+    let data = fw.fresh_reg("ll.data");
     fw.emit(&format!("{data} = call ptr @flick_array_data(ptr {arr})"));
 
     let idx_slot = fw.fresh_reg("ll.is");
