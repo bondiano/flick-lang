@@ -1,7 +1,7 @@
 //! Integration tests for standalone `packages/ui` extraction:
-//! - Building an external consumer offline and locked for both JS (`Ui`/`ui {}`/`component`)
+//! - Building an external consumer offline and locked for both JS (`Ui`/`ui {}`)
 //!   and VM (portable `Ui.Core` without `@ts` or `FLICK-P064`).
-//! - Verifying a third-party package plugin declaring `ui` and `component` heads
+//! - Verifying a third-party package plugin declaring the `ui` head
 //!   compiles and expands with zero `FLICK-P044` collision.
 
 use std::fs;
@@ -50,7 +50,7 @@ fn external_ui_package_builds_offline_locked_for_js_and_vm() {
          [project]\nkind = \"app\"\nentry = \"App.Main\"\n\n\
          [dependencies]\nstd = \"{DEFAULT_STD_VERSION}\"\nui = \"{DEFAULT_STD_VERSION}\"\n"
     );
-    let js_main = r#"module App.Main exposing (main, counter)
+    let js_main = r"module App.Main exposing (main, counter)
 
 import Ui exposing (Ui, plugin ui)
 
@@ -61,7 +61,7 @@ main : Unit -> Unit
 let main () =
   let _ = counter 0
   ()
-"#;
+";
     let js_app = project(
         "ui-extraction-js-app",
         &[("flick.toml", &js_manifest), ("src/App/Main.fl", js_main)],
@@ -185,17 +185,16 @@ fn third_party_plugin_declaring_ui_head_has_no_p044_collision() {
          [project]\nkind = \"lib\"\n\n\
          [dependencies]\nstd = \"{DEFAULT_STD_VERSION}\"\n"
     );
-    let custom_ui_src = "module Ui exposing (Ui(..), View(..), text, fragment, view, component)\n\n\
-                         type Ui = Text String | Fragment (List Ui)\n\n\
-                         type View p = View (p -> Ui)\n\n\
-                         text : String -> Ui\n\
-                         let text s = Text s\n\n\
-                         fragment : List Ui -> Ui\n\
-                         let fragment xs = Fragment xs\n\n\
-                         view : (p -> Ui) -> View p\n\
-                         let view f = View f\n\n\
-                         component : (p -> Ui) -> p -> Ui\n\
-                         let component f p = f p\n";
+    let custom_ui_src = r"module Ui exposing (Ui(..), text, fragment)
+
+type Ui = Text String | Fragment (List Ui)
+
+text : String -> Ui
+let text s = Text s
+
+fragment : List Ui -> Ui
+let fragment xs = Fragment xs
+";
     let app_manifest = format!(
         "schema-version = 1\n\n\
          [project]\nkind = \"lib\"\n\n\
