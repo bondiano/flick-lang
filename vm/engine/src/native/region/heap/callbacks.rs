@@ -11,6 +11,9 @@ use super::super::layout::mem0;
 use super::counts::{COUNT, address, is_new};
 use super::emit::{AUX, FIRST_SLOT, bail_if, emit_expect_object, emit_view_of, set_slot};
 use super::flat_items::{emit_read_item_at, is_flat};
+use super::item_calls::{
+    emit_call, emit_first_mode, emit_mode, emit_step_in_list, has_own_closures,
+};
 use super::make::{emit_constructor, push_pointer};
 use super::strings::emit_return_after_bailout;
 use super::{FN_ADD, FN_APPEND, FN_PUT, FN_START};
@@ -34,6 +37,11 @@ pub(super) struct Locals {
     pub(super) second: u32,
     /// `first` of the other list.
     pub(super) second_first: u32,
+    /// How the closure gets the item, and the code of the closure that is for.
+    pub(super) mode: u32,
+    pub(super) version: u32,
+    /// The depth of the block that an answer found early leaves.
+    found: u32,
 }
 
 impl Locals {
@@ -49,6 +57,8 @@ impl Locals {
             at,
             second,
             second_first,
+            mode,
+            version,
         ] = em
             .cb_locals
             .expect("a function with a list function has them");
@@ -63,6 +73,9 @@ impl Locals {
             at,
             second,
             second_first,
+            mode,
+            version,
+            found: 0,
         }
     }
 }
@@ -82,13 +95,16 @@ pub(super) fn emit(em: &mut FnEmitter<'_, '_>, dst: usize, op: Op, args: &[usize
         em.pop_end();
     }
     emit_start(em, op, &l, args);
+    emit_first_mode(em, op, &l, closure, list);
 
     // an answer found early leaves the block
     em.push_block(BlockType::Empty);
+    let l = Locals {
+        found: em.dispatch_depth,
+        ..l
+    };
     emit_times(em, &l, op == Op::FoldRight, |em| {
-        emit_item(em, &l, is_map(op).then_some(l.second));
-        emit_apply(em, op, &l, closure);
-        emit_step(em, op, &l);
+        emit_turn(em, op, &l, closure, list);
     });
     emit_end(em, op, &l);
     em.pop_end();
@@ -105,7 +121,48 @@ pub(super) fn emit(em: &mut FnEmitter<'_, '_>, dst: usize, op: Op, args: &[usize
     set_slot(em, dst);
 }
 
-const fn is_map(op: Op) -> bool {
+/// Applies the closure to the item at `l.at`, where the list has it if the closure
+/// can do with that.
+fn emit_turn(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals, closure: u32, list: u32) {
+    let mut applied = closure;
+    if has_own_closures(op) {
+        let first = if op == Op::Fold {
+            l.acc
+        } else {
+            em.f.instruction(&I::LocalGet(l.at));
+            emit_box_i32(em);
+            em.f.instruction(&I::LocalSet(l.result));
+            l.result
+        };
+        em.dup_value(closure);
+        emit_indirect_apply(em, l.result, closure, first);
+        applied = l.result;
+        em.f.instruction(&I::LocalGet(l.mode));
+        em.push_if(BlockType::Empty);
+        emit_mode(em, op, l, applied, list);
+        em.pop_end();
+    } else {
+        em.dup_value(closure);
+    }
+    em.f.instruction(&I::LocalGet(l.mode));
+    em.push_if(BlockType::Empty);
+    emit_call(em, l, applied);
+    emit_step_in_list(em, op, l);
+    em.push_else();
+    emit_item(em, l, is_map(op).then_some(l.second));
+    // the step after it can still use the item
+    if matches!(op, Op::Filter | Op::Partition | Op::Find) {
+        em.dup_value(l.item);
+    }
+    emit_indirect_apply(em, l.result, applied, l.item);
+    if op == Op::FoldRight {
+        emit_indirect_apply(em, l.result, l.result, l.acc);
+    }
+    emit_step(em, op, l);
+    em.pop_end();
+}
+
+pub(super) const fn is_map(op: Op) -> bool {
     matches!(op, Op::Map | Op::MapIndexed)
 }
 
@@ -229,35 +286,8 @@ fn emit_start(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals, args: &[usize]) {
     }
 }
 
-/// Applies the closure to the item for `l.result`. The step after it can still
-/// use the item when it needs that.
-fn emit_apply(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals, closure: u32) {
-    em.dup_value(closure);
-    if matches!(op, Op::Filter | Op::Partition | Op::Find) {
-        em.dup_value(l.item);
-    }
-    match op {
-        Op::MapIndexed => {
-            em.f.instruction(&I::LocalGet(l.at));
-            emit_box_i32(em);
-            em.f.instruction(&I::LocalSet(l.result));
-            emit_indirect_apply(em, l.result, closure, l.result);
-            emit_indirect_apply(em, l.result, l.result, l.item);
-        }
-        Op::Fold => {
-            emit_indirect_apply(em, l.result, closure, l.acc);
-            emit_indirect_apply(em, l.result, l.result, l.item);
-        }
-        Op::FoldRight => {
-            emit_indirect_apply(em, l.result, closure, l.item);
-            emit_indirect_apply(em, l.result, l.result, l.acc);
-        }
-        _ => emit_indirect_apply(em, l.result, closure, l.item),
-    }
-}
-
 /// Goes on in the block of an `if` when the closure answered `expected`.
-fn if_answered(em: &mut FnEmitter<'_, '_>, l: &Locals, expected: bool) {
+pub(super) fn if_answered(em: &mut FnEmitter<'_, '_>, l: &Locals, expected: bool) {
     push_ops(
         em,
         &[
@@ -301,7 +331,7 @@ pub(super) fn emit_add_all(em: &mut FnEmitter<'_, '_>, list: u32, items: u32) {
 /// Puts `l.result` in the place of the item at `l.at` in the flat list `l.acc`,
 /// which nothing else has. The other items go to a new list when the first does
 /// not fit there any more.
-fn emit_put_flat(em: &mut FnEmitter<'_, '_>, l: &Locals) {
+pub(super) fn emit_put_flat(em: &mut FnEmitter<'_, '_>, l: &Locals) {
     push_ops(
         em,
         &[
@@ -352,9 +382,7 @@ fn emit_start_flat(em: &mut FnEmitter<'_, '_>, l: &Locals) {
     em.pop_end();
 }
 
-fn emit_step(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals) {
-    // from inside of an `if` in the loop
-    let found = I::Br(3);
+pub(super) fn emit_step(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals) {
     match op {
         Op::Fold | Op::FoldRight => {
             push_ops(em, &[I::LocalGet(l.result), I::LocalSet(l.acc)]);
@@ -431,7 +459,8 @@ fn emit_step(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals) {
             }
             emit_constructor(em, TAG_SOME, 1, &[l.item]);
             push_pointer(em);
-            push_ops(em, &[I::LocalSet(l.result), found]);
+            em.f.instruction(&I::LocalSet(l.result));
+            em.f.instruction(&I::Br(em.dispatch_depth - l.found));
             em.pop_end();
             if op == Op::Find {
                 em.drop_value(l.item);
@@ -440,7 +469,7 @@ fn emit_step(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals) {
         // the answer that ends the search is the result
         Op::Any | Op::All => {
             if_answered(em, l, op == Op::Any);
-            em.f.instruction(&found);
+            em.f.instruction(&I::Br(em.dispatch_depth - l.found));
             em.pop_end();
         }
     }

@@ -1,0 +1,262 @@
+//! Applying a closure to the items of a list where they are, which `item_views`
+//! has versions of functions for.
+
+use flick_core::ir::memory::ListCallbackIntrinsic as Op;
+use wasm_encoder::{BlockType, Instruction as I, ValType};
+
+use super::super::body::Body;
+use super::super::emit::emit_fuel_tick;
+use super::super::emit_call_ops::{emit_stack_enter, emit_stack_leave};
+use super::super::emit_calls::FnEmitter;
+use super::super::emit_ops_arith::push_ops;
+use super::super::layout::UNKNOWN_TABLE_IDX;
+use super::callbacks::{
+    Locals, emit_add, emit_empty, emit_item, emit_put_flat, emit_step, if_answered, is_map,
+};
+use super::counts::{address, push};
+use super::emit::emit_closure_index;
+use super::flat_items::{emit_read_item_at, is_flat};
+use super::flat_lists::is_one_of;
+use super::item_views::{ITEM_POINTER, push_header, push_item_in_list};
+use super::loops::emit_check_call;
+use super::strings::emit_return_after_bailout;
+use super::{FN_COPY, FN_PICK, FN_VERSION};
+
+const NUMBER: BlockType = BlockType::Result(ValType::I32);
+
+/// The closure needs an object for the item.
+const OBJECT: i32 = 0;
+/// The closure has a version that only reads the item.
+const READS: i32 = 1;
+/// The closure has a version that changes the item where it is.
+const CHANGES: i32 = 2;
+/// The closure is not known yet.
+const UNKNOWN: i32 = 3;
+
+/// Takes the code of a closure and returns which version it has.
+pub(super) fn version(reading: &[u32], changing: &[u32]) -> Body {
+    let code = 0;
+    let mut f = Body::new(1, []);
+    is_one_of(&mut f, code, reading);
+    push(&mut f, &[I::If(NUMBER), I::I32Const(READS), I::Else]);
+    is_one_of(&mut f, code, changing);
+    push(&mut f, &[I::I32Const(1), I::I32Shl, I::End, I::End]);
+    f
+}
+
+/// Whether each item has a closure of its own, which the one that `op` is given
+/// returns.
+pub(super) const fn has_own_closures(op: Op) -> bool {
+    matches!(op, Op::Fold | Op::MapIndexed)
+}
+
+/// Sets `l.mode` for the first item of a list, whose items `l.object` has.
+pub(super) fn emit_first_mode(
+    em: &mut FnEmitter<'_, '_>,
+    op: Op,
+    l: &Locals,
+    closure: u32,
+    list: u32,
+) {
+    let unknown = UNKNOWN_TABLE_IDX.cast_signed();
+    push_ops(em, &[I::I32Const(unknown), I::LocalSet(l.version)]);
+    push_ops(em, &is_flat(l.object));
+    push_ops(em, &[I::I32Const(UNKNOWN), I::I32Mul, I::LocalTee(l.mode)]);
+    // a fold from the right gives the closure the item first, which keeps it
+    if has_own_closures(op) || op == Op::FoldRight {
+        em.f.instruction(&I::Drop);
+        if op == Op::FoldRight {
+            push_ops(em, &[I::I32Const(OBJECT), I::LocalSet(l.mode)]);
+        }
+        return;
+    }
+    em.push_if(BlockType::Empty);
+    emit_mode(em, op, l, closure, list);
+    em.pop_end();
+}
+
+/// Sets `l.mode` for the next item, which `closure` is applied to.
+pub(super) fn emit_mode(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals, closure: u32, list: u32) {
+    emit_closure_index(em, closure);
+    push_ops(
+        em,
+        &[I::LocalTee(em.s_i32_2), I::LocalGet(l.version), I::I32Ne],
+    );
+    em.push_if(BlockType::Empty);
+    push_ops(
+        em,
+        &[
+            I::LocalGet(em.s_i32_2),
+            I::LocalTee(l.version),
+            I::Call(FN_VERSION),
+        ],
+    );
+    if !is_map(op) {
+        push_ops(em, &[I::I32Const(READS), I::I32Eq, I::LocalSet(l.mode)]);
+        em.pop_end();
+        return;
+    }
+    push_ops(
+        em,
+        &[
+            I::I32Const(OBJECT),
+            // the first item decides where the results go
+            I::LocalGet(l.mode),
+            I::I32Const(UNKNOWN),
+            I::I32Eq,
+            I::Select,
+            I::LocalTee(l.mode),
+            I::I32Const(READS),
+            I::I32Eq,
+            I::LocalGet(l.second),
+            I::I32And,
+        ],
+    );
+    em.push_if(BlockType::Empty);
+    // the results are other objects, so the list can stay as it is
+    emit_empty(em, l.acc);
+    push_ops(em, &[I::I32Const(0), I::LocalSet(l.second)]);
+    em.pop_end();
+    push_ops(
+        em,
+        &[
+            I::LocalGet(l.mode),
+            I::I32Const(CHANGES),
+            I::I32Eq,
+            I::LocalGet(l.second),
+            I::I32Eqz,
+            I::I32And,
+        ],
+    );
+    em.push_if(BlockType::Empty);
+    em.drop_value(l.acc);
+    push_ops(
+        em,
+        &[I::LocalGet(list), I::Call(FN_COPY), I::LocalTee(list)],
+    );
+    push_ops(em, &[I::LocalSet(l.acc)]);
+    emit_return_after_bailout(em);
+    address(&mut em.f, list);
+    push_ops(
+        em,
+        &[
+            I::LocalSet(l.object),
+            I::I32Const(0),
+            I::LocalSet(l.first),
+            I::I32Const(1),
+            I::LocalSet(l.second),
+        ],
+    );
+    em.pop_end();
+    em.pop_end();
+}
+
+/// Applies the version of `closure` that `l.version` tells for `l.result`.
+pub(super) fn emit_call(em: &mut FnEmitter<'_, '_>, l: &Locals, closure: u32) {
+    emit_fuel_tick(em);
+    emit_stack_enter(em);
+    em.f.instruction(&I::LocalGet(closure));
+    let at = [I::LocalGet(l.first), I::LocalGet(l.at), I::I32Add];
+    push_item_in_list(em, l.object, &at);
+    let functions = i32::try_from(em.ctx.bytecode.functions.len()).expect("functions fit i32");
+    push_ops(
+        em,
+        &[
+            I::LocalGet(l.version),
+            I::I32Const(functions),
+            I::I32Add,
+            I::CallIndirect {
+                type_index: em.ctx.apply_type_idx,
+                table_index: 0,
+            },
+            I::LocalSet(l.result),
+        ],
+    );
+    emit_stack_leave(em);
+    emit_check_call(em);
+}
+
+/// What `op` does with `l.result`, the answer for an item that is still in its
+/// list.
+pub(super) fn emit_step_in_list(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals) {
+    match op {
+        Op::Map | Op::MapIndexed => {
+            push_ops(em, &[I::LocalGet(l.mode), I::I32Const(READS), I::I32Eq]);
+            em.push_if(BlockType::Empty);
+            emit_add(em, l.acc, l.result);
+            em.push_else();
+            push_header(em, l.object);
+            push_ops(
+                em,
+                &[
+                    I::I64Const(ITEM_POINTER),
+                    I::I64Or,
+                    I::LocalGet(l.result),
+                    I::I64Ne,
+                ],
+            );
+            em.push_if(BlockType::Empty);
+            emit_other_result(em, l);
+            em.pop_end();
+            em.pop_end();
+        }
+        Op::Filter => {
+            if_answered(em, l, true);
+            emit_pick(em, l, l.acc);
+            em.pop_end();
+        }
+        Op::Partition => {
+            if_answered(em, l, true);
+            emit_pick(em, l, l.acc);
+            em.push_else();
+            emit_pick(em, l, l.others);
+            em.pop_end();
+        }
+        Op::Find => {
+            if_answered(em, l, true);
+            emit_item(em, l, None);
+            em.push_else();
+            // the step drops the item, which this is no pointer to
+            push_ops(em, &[I::I64Const(0), I::LocalSet(l.item)]);
+            em.pop_end();
+            emit_step(em, op, l);
+        }
+        _ => emit_step(em, op, l),
+    }
+}
+
+/// Puts `l.result`, another object than the item, in the place of the item.
+fn emit_other_result(em: &mut FnEmitter<'_, '_>, l: &Locals) {
+    let at = [I::LocalGet(l.first), I::LocalGet(l.at), I::I32Add];
+    emit_read_item_at(em, l.object, &at, l.item, Some(l.second));
+    em.drop_value(l.item);
+    emit_put_flat(em, l);
+    push_ops(em, &is_flat(l.object));
+    push_ops(
+        em,
+        &[
+            I::LocalGet(l.second),
+            I::I32And,
+            I::I32Const(1),
+            I::I32Shl,
+            I::LocalSet(l.mode),
+        ],
+    );
+}
+
+/// Adds a copy of the item at `l.at` to the new list in the local `list`.
+fn emit_pick(em: &mut FnEmitter<'_, '_>, l: &Locals, list: u32) {
+    push_ops(
+        em,
+        &[
+            I::LocalGet(list),
+            I::LocalGet(l.object),
+            I::LocalGet(l.first),
+            I::LocalGet(l.at),
+            I::I32Add,
+            I::Call(FN_PICK),
+            I::LocalSet(list),
+        ],
+    );
+    emit_return_after_bailout(em);
+}

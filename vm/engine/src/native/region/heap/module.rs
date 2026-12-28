@@ -3,11 +3,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use flick_vm_core::flat::{TagId, UNKNOWN_TABLE_IDX};
 use wasm_encoder::{
-    BlockType, BranchHints, CodeSection, ConstExpr, ElementSection, Elements, EntityType,
-    ExportKind, ExportSection, Function, FunctionSection, GlobalSection, GlobalType, ImportSection,
-    Instruction, MemorySection, MemoryType, Module, RefType, TableSection, TableType, TypeSection,
+    BranchHints, CodeSection, ConstExpr, EntityType, ExportKind, ExportSection, FunctionSection,
+    GlobalSection, GlobalType, ImportSection, MemorySection, MemoryType, Module, TypeSection,
     ValType,
 };
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
@@ -20,19 +18,20 @@ use super::super::facts::RegionFacts;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use super::super::hot::HotCall;
 use super::super::layout::{
-    BAILOUT_LEAVE, GL_BAILOUT_CODE, GL_CACHE_BASE, GL_FUEL, GL_HEAP_BASE, GL_NOTES, GL_UNWIND_LOOP,
-    TAG_MASK, TAG_SHIFT, TAG_STATIC_CLOSURE, mem0, val_uninit,
+    GL_BAILOUT_CODE, GL_CACHE_BASE, GL_FUEL, GL_HEAP_BASE, GL_NOTES, GL_UNWIND_LOOP, val_uninit,
 };
 use super::super::select::RegionPlan;
+use super::closures::{closure_table, no_code};
 use super::exits::{self, Place};
 use super::host::RegionHost;
+use super::item_views::{self, Version};
 use super::select::HeapPlan;
 use super::{
-    FN_ADD, FN_ALLOC, FN_APPEND, FN_BOX, FN_EMPTY, FN_EQUAL, FN_FITS, FN_FLATTEN, FN_ITEM, FN_JOIN,
-    FN_LOG_CELL, FN_NO_CODE, FN_PUT, FN_RELEASE, FN_REUSE, FN_SPLIT, FN_START, FN_STRING,
-    FN_UNIQUE, FN_WIDE, HeapContext, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, IMP_GROW, IMP_KEEP,
-    IMP_LOG_FULL, IMP_METHOD, IMP_NUMBER, IMP_TEXT, cells, emit, equality, flat_items, flat_lists,
-    lists, objects, strings, wide,
+    FN_ADD, FN_ALLOC, FN_APPEND, FN_BOX, FN_COPY, FN_EMPTY, FN_EQUAL, FN_FITS, FN_FLATTEN, FN_ITEM,
+    FN_JOIN, FN_LOG_CELL, FN_PICK, FN_PUT, FN_RELEASE, FN_REUSE, FN_SPLIT, FN_START, FN_STRING,
+    FN_UNIQUE, FN_VERSION, FN_WIDE, HeapContext, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, IMP_GROW,
+    IMP_KEEP, IMP_LOG_FULL, IMP_METHOD, IMP_NUMBER, IMP_TEXT, cells, equality, flat_items,
+    flat_lists, item_calls, joins, lists, objects, strings, wide,
 };
 use crate::flat_tables::sorted_tags;
 use crate::native::backend::RegionImage;
@@ -55,7 +54,8 @@ const TY_WIDE: u32 = 12;
 const TY_ITEM: u32 = 13;
 const TY_SPLIT: u32 = 14;
 const TY_PUT: u32 = 15;
-const TYPES: u32 = 16;
+const TY_PICK: u32 = 16;
+const TYPES: u32 = 17;
 
 /// The heap commits its own pages, so the module may reach all of them.
 const HEAP_PAGES: u64 = 1 << 16;
@@ -75,10 +75,11 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
     let bytecode = &*heap_plan.bytecode;
     let plan = &heap_plan.regions;
     let facts = &RegionFacts::analyze(&heap_plan.program, bytecode, plan, &heap_plan.cut);
+    let versions = item_views::versions(heap_plan);
     let helpers = if heap_plan.makers.is_empty() {
         Vec::new()
     } else {
-        helpers(bytecode)
+        helpers(bytecode, &versions)
     };
     let first = index(FN_EQUAL + 1, helpers.len());
     let mut types = fixed_types();
@@ -107,14 +108,18 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
         func_index_by_code.insert(code, index(first, at));
         functions.function(type_of(&mut types, bytecode.functions[code].params.len()));
     }
-    let entry_base = index(first, plan.functions.len());
+    let first_version = index(first, plan.functions.len());
+    for _ in &versions {
+        functions.function(TY_APPLY);
+    }
+    let entry_base = index(first_version, versions.len());
     for entry in &plan.entries {
         functions.function(type_of(&mut types, entry.param_count));
     }
     let reset = index(entry_base, plan.entries.len());
     functions.function(TY_RESET);
 
-    let (table, elements) = closure_table(heap_plan, &func_index_by_code);
+    let (table, elements) = closure_table(heap_plan, &func_index_by_code, &versions, first_version);
     let mut global_slot_by_idx: BTreeMap<usize, u32> = BTreeMap::new();
     for (at, &global) in plan.referenced_globals.iter().enumerate() {
         global_slot_by_idx.insert(global, index(GL_CACHE_BASE, at));
@@ -160,8 +165,11 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
         },
     };
     let mut hints = BranchHints::new();
-    for (at, &function) in plan.functions.iter().enumerate() {
-        let body = emit_function_body(&mut ctx, function);
+    let for_objects = plan.functions.iter().map(|&function| (function, None));
+    let versions =
+        (versions.into_iter()).map(|(function, version)| (function, Some(version.slots)));
+    for (at, (function, item)) in for_objects.chain(versions).enumerate() {
+        let body = emit_function_body(&mut ctx, function, item);
         hints.function_hints(index(first, at), body.hints());
         code.raw(&body.finish());
     }
@@ -309,20 +317,27 @@ fn fixed_types() -> TypeSection {
         .ty()
         .function([ValType::I64, ValType::I32, ValType::I64], [ValType::I64]);
     types
+        .ty()
+        .function([ValType::I64, ValType::I32, ValType::I32], [ValType::I64]);
+    types
 }
 
 /// The constructors of `bytecode` that are the only one of their type, in the order
 /// of their numbers, or `None` when all lists have to hold objects.
-fn used_sole_tags(bytecode: &Prepared) -> Option<Vec<TagId>> {
+fn used_sole_tags(bytecode: &Prepared) -> Option<Vec<u32>> {
     let used = sorted_tags(&bytecode.tags);
     // `cut` leaves out the code that says whether there are any
     let sole = bytecode.flat_tables.sole_tags.as_ref()?;
     let used = sole.iter().filter(|tag| used.binary_search(tag).is_ok());
-    Some(used.copied().collect())
+    Some(used.map(|tag| tag.raw()).collect())
 }
 
 /// The functions that manage blocks: the index, the type and the body of each.
-fn helpers(bytecode: &Prepared) -> Vec<(u32, u32, Vec<u8>)> {
+fn helpers(bytecode: &Prepared, versions: &BTreeMap<usize, Version>) -> Vec<(u32, u32, Vec<u8>)> {
+    let [reading, changing] = [false, true].map(|changes| {
+        let codes = versions.iter().filter(|(_, it)| it.changes == changes);
+        codes.map(|(&code, _)| index(0, code)).collect::<Vec<_>>()
+    });
     let helpers = [
         (FN_ALLOC, TY_NUMBER, objects::alloc()),
         (FN_RELEASE, TY_RELEASE, objects::release()),
@@ -331,7 +346,7 @@ fn helpers(bytecode: &Prepared) -> Vec<(u32, u32, Vec<u8>)> {
         (FN_UNIQUE, TY_UNIQUE, objects::unique()),
         (FN_STRING, TY_STRING, strings::string()),
         (FN_JOIN, TY_APPLY, strings::join()),
-        (FN_APPEND, TY_APPLY, lists::append()),
+        (FN_APPEND, TY_APPLY, joins::append()),
         (FN_ADD, TY_APPLY, lists::add()),
         (FN_WIDE, TY_WIDE, wide::wide()),
         (FN_LOG_CELL, TY_RELEASE, cells::log()),
@@ -346,6 +361,13 @@ fn helpers(bytecode: &Prepared) -> Vec<(u32, u32, Vec<u8>)> {
         (FN_BOX, TY_NUMBER, flat_lists::boxed()),
         (FN_PUT, TY_PUT, flat_lists::put()),
         (FN_FLATTEN, TY_EMPTY, flat_lists::flattened()),
+        (FN_PICK, TY_PICK, flat_items::pick()),
+        (FN_COPY, TY_EMPTY, joins::copied()),
+        (
+            FN_VERSION,
+            TY_NUMBER,
+            item_calls::version(&reading, &changing),
+        ),
     ]
     .map(|(at, ty, body)| (at, ty, body.finish()));
     debug_assert!(
@@ -358,38 +380,6 @@ fn helpers(bytecode: &Prepared) -> Vec<(u32, u32, Vec<u8>)> {
 
 fn index(base: u32, at: usize) -> u32 {
     base + u32::try_from(at).expect("indices fit u32")
-}
-
-fn closure_table(
-    plan: &HeapPlan,
-    func_index_by_code: &BTreeMap<usize, u32>,
-) -> (TableSection, ElementSection) {
-    let bytecode = &plan.bytecode;
-    // every code has a place, so a closure leads to its own without a search
-    let table_len = u64::try_from(bytecode.functions.len()).expect("functions fit u64");
-    let mut tables = TableSection::new();
-    tables.table(TableType {
-        element_type: RefType::FUNCREF,
-        minimum: table_len,
-        maximum: Some(table_len),
-        table64: false,
-        shared: false,
-    });
-    let targets: Vec<u32> = (bytecode.functions.iter().enumerate())
-        .map(|(code, function)| match func_index_by_code.get(&code) {
-            Some(&index) if function.params.len() == 2 && !plan.cut.at_start.contains(&code) => {
-                index
-            }
-            _ => FN_NO_CODE,
-        })
-        .collect();
-    let mut elements = ElementSection::new();
-    elements.active(
-        Some(0),
-        &ConstExpr::i32_const(0),
-        Elements::Functions(targets.into()),
-    );
-    (tables, elements)
 }
 
 fn exports(
@@ -457,48 +447,6 @@ fn globals(program_globals: usize, end: u32) -> GlobalSection {
     }
     section
 }
-
-/// What a closure runs whose function is not compiled: the interpreter goes on at
-/// the start of that. Its number is that of its place, as `exits::closure_places`
-/// has them.
-fn no_code() -> Function {
-    let (closure, argument) = (0, 1);
-    let mut function = Function::new([]);
-    for instruction in [
-        Instruction::I32Const(BAILOUT_LEAVE),
-        Instruction::GlobalSet(GL_BAILOUT_CODE),
-        Instruction::LocalGet(closure),
-        Instruction::I64Const(i64::from(TAG_SHIFT)),
-        Instruction::I64ShrU,
-        Instruction::I64Const(((TAG_MASK >> TAG_SHIFT) | TAG_STATIC_CLOSURE).cast_signed()),
-        Instruction::I64Eq,
-        Instruction::If(BlockType::Result(ValType::I32)),
-        Instruction::LocalGet(closure),
-        Instruction::I32WrapI64,
-        Instruction::Else,
-        Instruction::LocalGet(closure),
-        Instruction::I32WrapI64,
-        // a pointer counts words
-        Instruction::I32Const(3),
-        Instruction::I32Shl,
-        // which `Body` adds in the other functions
-        Instruction::GlobalGet(GL_HEAP_BASE),
-        Instruction::I32Add,
-        Instruction::I32Load(mem0(emit::AUX, 2)),
-        Instruction::Call(IMP_CLOSURE_CODE),
-        Instruction::End,
-        Instruction::LocalGet(closure),
-        Instruction::LocalGet(argument),
-        Instruction::ReturnCall(IMP_KEEP),
-        Instruction::End,
-    ] {
-        function.instruction(&instruction);
-    }
-    function
-}
-
-/// The place in the table of closures whose code the image does not have.
-pub(super) const NO_CODE: u32 = UNKNOWN_TABLE_IDX;
 
 /// Checks a module. A store to a wrong address would corrupt the heap, so all
 /// stores after the first `known` functions have to be the `expected` ones.

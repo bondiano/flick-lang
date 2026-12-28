@@ -25,10 +25,10 @@ use super::super::layout::{GL_EXECUTION, GL_STATE, mem0};
 use super::callbacks::Locals;
 use super::counts::{is_new, push};
 use super::emit::{
-    AUX, FIRST_SLOT, SLOTS, bail_if, emit_constant, emit_expect_object, emit_two_ways,
-    emit_view_of, set_slot,
+    AUX, FIRST_SLOT, SLOTS, bail_if, emit_constant, emit_expect_object, emit_view_of, set_slot,
 };
 use super::flat_items::emit_read_item;
+use super::found_items::emit_go_on;
 use super::make::{emit_block, emit_constructor, push_pointer, set_pointer};
 use super::{FN_LOG_CELL, pattern_facts};
 use crate::opcode::{CompiledFunction, Instr, ValueSource};
@@ -159,7 +159,8 @@ pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr) -
             let (kept, item) = (em.slot(iterator), em.s_i64_0);
             emit_has_next(em, kept);
             em.push_if(BlockType::Empty);
-            emit_next(em, Some(item), kept);
+            emit_next(em, kept);
+            emit_read_item(em, item);
             emit_constructor(em, TAG_SOME, 1, &[item]);
             push_pointer(em);
             em.f.instruction(&I::LocalSet(item));
@@ -179,22 +180,20 @@ pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr) -
             none_pc,
             ..
         } => {
-            let (kept, item, more) = (em.slot(iterator), em.s_i64_0, em.s_i64_1);
+            let kept = em.slot(iterator);
             emit_has_next(em, kept);
-            push_ops(em, &[I::I64ExtendI32U, I::LocalTee(more), I::I32WrapI64]);
             em.push_if(BlockType::Empty);
-            emit_next(em, dst.map(|_| item), kept);
-            em.pop_end();
-            em.drop_value(kept);
-            push_ops(em, &[I::LocalGet(more), I::I32WrapI64]);
+            emit_next(em, kept);
             if let Some(dst) = dst {
-                em.push_if(BlockType::Empty);
-                em.f.instruction(&I::LocalGet(item));
-                set_slot(em, dst);
-                em.pop_end();
-                push_ops(em, &[I::LocalGet(more), I::I32WrapI64]);
+                emit_go_on(em, some_pc, dst, iterator, kept);
+            } else {
+                em.drop_value(kept);
+                em.go_to(some_pc);
             }
-            emit_two_ways(em, some_pc, none_pc);
+            em.push_else();
+            em.drop_value(kept);
+            em.go_to(none_pc);
+            em.pop_end();
         }
         _ => return emit_split(em, pc, instr),
     }
@@ -548,10 +547,9 @@ fn emit_has_next(em: &mut FnEmitter<'_, '_>, iterator: u32) {
     );
 }
 
-/// Sets the local `item`, if there is one, to the next item, which the code owns
-/// then, and moves on the iterator in the local `iterator`, whose address is
-/// `s_i32_1`.
-fn emit_next(em: &mut FnEmitter<'_, '_>, item: Option<u32>, iterator: u32) {
+/// Moves on the iterator in the local `iterator`, whose address is `s_i32_1`. The next
+/// item is the item `s_i32_2` of the list at `s_i32_1` then.
+fn emit_next(em: &mut FnEmitter<'_, '_>, iterator: u32) {
     let at = em.s_i32_1;
     emit_unlogged(em, iterator);
     em.push_if(BlockType::Empty);
@@ -573,10 +571,7 @@ fn emit_next(em: &mut FnEmitter<'_, '_>, item: Option<u32>, iterator: u32) {
         I::I32Add,
         I::I32Store(word32(HEADER_WORDS)),
     ]);
-    if let Some(item) = item {
-        push_ops(em, &[I::LocalGet(at), I::I64Load(word(ITER_ITEMS))]);
-        em.emit_object_address();
-        em.f.instruction(&I::LocalSet(at));
-        emit_read_item(em, item);
-    }
+    push_ops(em, &[I::LocalGet(at), I::I64Load(word(ITER_ITEMS))]);
+    em.emit_object_address();
+    em.f.instruction(&I::LocalSet(at));
 }

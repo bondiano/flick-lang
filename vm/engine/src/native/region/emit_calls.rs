@@ -15,6 +15,8 @@ use super::emit_call_ops::{emit_apply, emit_direct_call, emit_self_tail_call, em
 use super::emit_ops::emit_op_instr;
 use super::heap;
 use super::heap::exits::{Exits, emit_exits};
+use super::heap::found_items::all_reads_ends;
+use super::heap::item_views::{self, ItemInList};
 use super::heap::linear::{Held, left_over};
 use super::layout::{BAILOUT_GUARD, GL_BAILOUT_CODE, val_unit};
 use crate::opcode::Instr;
@@ -35,8 +37,10 @@ pub(crate) struct FnEmitter<'a, 'b> {
     pub(crate) s_f64_1: u32,
     /// The first of the locals for patterns.
     pub(crate) pattern_locals: u32,
-    pub(crate) cb_locals: Option<[u32; 10]>,
+    pub(crate) cb_locals: Option<[u32; 12]>,
     pub(crate) pc_local: u32,
+    /// The item it is applied to, when that stays in its list.
+    pub(super) view: Option<ItemInList>,
     pub(crate) blocks_count: usize,
     /// What the slots still hold where the function is left.
     pub(crate) left_over: BTreeMap<usize, Held>,
@@ -122,13 +126,20 @@ impl FnEmitter<'_, '_> {
     }
 }
 
-pub(crate) fn emit_function_body(ctx: &mut EmitContext<'_>, code: usize) -> Body {
-    let (blocks, mut em) = new_fn_emitter(ctx, code);
+/// The body of the function `code`, or of its version for an item that stays in its
+/// list, which can be in the slots `item`.
+pub(crate) fn emit_function_body(
+    ctx: &mut EmitContext<'_>,
+    code: usize,
+    item: Option<Vec<usize>>,
+) -> Body {
+    let (blocks, mut em) = new_fn_emitter(ctx, code, item);
     let params = em.ctx.bytecode.functions[code].params.clone();
     for (pidx, slot) in params.iter().enumerate() {
         em.f.instruction(&Instruction::LocalGet(u32::try_from(pidx).expect("pidx")));
         em.f.instruction(&Instruction::LocalSet(em.slot(*slot)));
     }
+    item_views::emit_start(&mut em);
 
     emit_body_blocks(&mut em, &blocks);
     em.f.instruction(&Instruction::I64Const(0));
@@ -141,6 +152,7 @@ pub(crate) fn emit_function_body(ctx: &mut EmitContext<'_>, code: usize) -> Body
 fn new_fn_emitter<'a, 'b>(
     ctx: &'a mut EmitContext<'b>,
     code: usize,
+    item: Option<Vec<usize>>,
 ) -> (Vec<(usize, usize)>, FnEmitter<'a, 'b>) {
     let func = &ctx.bytecode.functions[code];
     let param_count = u32::try_from(func.params.len()).expect("param_count fits u32");
@@ -148,11 +160,13 @@ fn new_fn_emitter<'a, 'b>(
     let scratch_base = slots_base + u32::try_from(func.slots).expect("slots fits u32");
 
     let (blocks, bb_of_pc) = build_basic_blocks(&func.instructions);
-    let has_self_tail = func.instructions.iter().enumerate().any(|(pc, instr)| {
-        matches!(instr, Instr::TailCall { code: t, .. } if *t == code)
-            || (matches!(instr, Instr::TailApply { .. })
-                && ctx.facts.devirtualized_apply.get(&(code, pc)) == Some(&code))
-    });
+    // the next turn can have an item that is an object
+    let has_self_tail = item.is_none()
+        && func.instructions.iter().enumerate().any(|(pc, instr)| {
+            matches!(instr, Instr::TailCall { code: t, .. } if *t == code)
+                || (matches!(instr, Instr::TailApply { .. })
+                    && ctx.facts.devirtualized_apply.get(&(code, pc)) == Some(&code))
+        });
 
     let has_list_cb = func.instructions.iter().any(|instr| match instr {
         Instr::ListCb { .. }
@@ -163,7 +177,7 @@ fn new_fn_emitter<'a, 'b>(
         _ => false,
     });
     let extra_i64: u32 = if has_list_cb { 4 } else { 0 };
-    let extra_i32: u32 = if has_list_cb { 6 } else { 0 };
+    let extra_i32: u32 = if has_list_cb { 8 } else { 0 };
     let i64_scratches = 3 + extra_i64;
     let i32_base = scratch_base + i64_scratches;
     let i32_locals = 5 + extra_i32;
@@ -176,6 +190,7 @@ fn new_fn_emitter<'a, 'b>(
         (i32_locals, ValType::I32),
         (2, ValType::F64),
         (pattern_locals, ValType::I64),
+        (u32::from(item.is_some()), ValType::I32),
     ];
     let mut f = Body::new(func.params.len(), locals);
     f.slots = slots_base..scratch_base;
@@ -193,6 +208,8 @@ fn new_fn_emitter<'a, 'b>(
             cb_i32_base + 3,
             cb_i32_base + 4,
             cb_i32_base + 5,
+            cb_i32_base + 6,
+            cb_i32_base + 7,
         ]
     });
 
@@ -213,6 +230,10 @@ fn new_fn_emitter<'a, 'b>(
         s_f64_1: i32_base + i32_locals + 1,
         pattern_locals: i32_base + i32_locals + 2,
         cb_locals,
+        view: item.map(|slots| ItemInList {
+            slots,
+            place: i32_base + i32_locals + 2 + pattern_locals,
+        }),
         blocks_count: blocks.len(),
         left_over: left_over(func),
         exits: Exits::of(func),
@@ -268,7 +289,7 @@ fn emit_body_blocks(em: &mut FnEmitter<'_, '_>, blocks: &[(usize, usize)]) {
 
 fn build_basic_blocks(instructions: &[Instr]) -> (Vec<(usize, usize)>, BTreeMap<usize, usize>) {
     let len = instructions.len();
-    let mut leaders = BTreeSet::new();
+    let mut leaders: BTreeSet<usize> = all_reads_ends(instructions).collect();
     if len > 0 {
         leaders.insert(0);
     }

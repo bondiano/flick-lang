@@ -3,7 +3,7 @@
 
 use flick_vm_core::flat::{
     FlatVal, HEADER_WORDS, ITEM_HEADER_WORDS, MAX_ITEM_FIELDS, OBJ_FLAG_ORDINARY_TAG,
-    OBJ_FLAG_REORDERED_RECORD, OBJ_FLAT_LIST, OBJ_LIST, OBJ_RECORD, OBJ_TAGGED, TAG_TUPLE, TagId,
+    OBJ_FLAG_REORDERED_RECORD, OBJ_FLAT_LIST, OBJ_LIST, OBJ_RECORD, OBJ_TAGGED, TAG_TUPLE,
     pack_word0, pack_word1,
 };
 use wasm_encoder::{BlockType, Instruction as I, ValType};
@@ -25,13 +25,13 @@ const NUMBER: BlockType = BlockType::Result(ValType::I32);
 /// The flags that say something about the fields.
 const KEPT_FLAGS: i32 = ((OBJ_FLAG_ORDINARY_TAG | OBJ_FLAG_REORDERED_RECORD) as i32) << 8;
 
-/// Leaves whether the local `tag` is one of `tags`, which are in order.
-fn is_one_of(f: &mut Body, tag: u32, tags: &[TagId]) {
-    let constant = |tag: TagId| I::I32Const(tag.raw().cast_signed());
-    if let [only] = tags {
-        return push(f, &[I::LocalGet(tag), constant(*only), I::I32Eq]);
+/// Leaves whether the local `number` is one of `numbers`, which are in order.
+pub(super) fn is_one_of(f: &mut Body, number: u32, numbers: &[u32]) {
+    let constant = |number: u32| I::I32Const(number.cast_signed());
+    if let [only] = numbers {
+        return push(f, &[I::LocalGet(number), constant(*only), I::I32Eq]);
     }
-    let Some((below, from)) = tags.split_at_checked(tags.len() / 2) else {
+    let Some((below, from)) = numbers.split_at_checked(numbers.len() / 2) else {
         return;
     };
     let Some(&middle) = from.first() else {
@@ -40,11 +40,16 @@ fn is_one_of(f: &mut Body, tag: u32, tags: &[TagId]) {
     };
     push(
         f,
-        &[I::LocalGet(tag), constant(middle), I::I32LtU, I::If(NUMBER)],
+        &[
+            I::LocalGet(number),
+            constant(middle),
+            I::I32LtU,
+            I::If(NUMBER),
+        ],
     );
-    is_one_of(f, tag, below);
+    is_one_of(f, number, below);
     f.instruction(&I::Else);
-    is_one_of(f, tag, from);
+    is_one_of(f, number, from);
     f.instruction(&I::End);
 }
 
@@ -52,7 +57,7 @@ fn is_one_of(f: &mut Body, tag: u32, tags: &[TagId]) {
 /// address of a new list without items, which has room for as many like that one,
 /// or 0 when a list that starts with it is not flat. `sole` are the constructors
 /// that are the only one of their type; without them no list is flat.
-pub(super) fn start(sole: Option<&[TagId]>) -> Body {
+pub(super) fn start(sole: Option<&[u32]>) -> Body {
     let (item, room) = (0, 1);
     let (object, word, fields, kind, tag, list) = (2, 3, 4, 5, 6, 7);
     let mut f = Body::new(2, [(6, ValType::I32)]);

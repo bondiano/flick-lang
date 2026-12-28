@@ -14,8 +14,9 @@ use super::super::layout::{BAILOUT_GUARD, TAG_MASK, TAG_PTR, TAG_SHIFT, mem0};
 use super::counts::{COUNT, address, drop, dup, is_new, push};
 use super::emit::{AUX, FIRST_SLOT, META, SLOTS};
 use super::lists::push_pointer_to;
+use super::objects::find_cap;
 use super::strings::emit_return_after_bailout;
-use super::{FN_ALLOC, FN_ITEM, FN_RELEASE};
+use super::{FN_ADD, FN_ALLOC, FN_ITEM, FN_RELEASE};
 
 const EMPTY: BlockType = BlockType::Empty;
 const NUMBER: BlockType = BlockType::Result(ValType::I32);
@@ -165,6 +166,100 @@ pub(super) fn item() -> Body {
     });
     push_pointer_to(&mut f, item);
     f.instruction(&I::End);
+    f
+}
+
+/// Takes a list that nothing else has, the address of a flat list and the index of
+/// an item there. Returns the first list with a copy of that item added.
+pub(super) fn pick() -> Body {
+    let (list, object, at) = (0, 1, 2);
+    let (to, len, cap, from, end, scratch, value) = (3, 4, 5, 6, 7, 8, 9);
+    let mut f = Body::new(3, [(6, ValType::I32), (1, ValType::I64)]);
+    address(&mut f, list);
+    f.instruction(&I::LocalSet(to));
+    find_cap(&mut f, to, cap);
+    push(&mut f, &is_flat(to));
+    f.instruction(&I::If(NUMBER));
+    has_same_items(&mut f, to, object);
+    push(
+        &mut f,
+        &[
+            I::LocalGet(to),
+            I::I32Load(mem0(AUX, 2)),
+            I::LocalTee(len),
+            I::I32Const(1),
+            I::I32Add,
+            I::LocalGet(to),
+            I::I32Load16U(mem0(SLOTS, 1)),
+            I::I32Mul,
+            I::I32Const((HEADER_WORDS + ITEM_HEADER_WORDS) as i32),
+            I::I32Add,
+            I::LocalGet(cap),
+            I::I32LeU,
+            I::I32And,
+            I::Else,
+            I::I32Const(0),
+            I::End,
+            I::If(EMPTY),
+        ],
+    );
+    push_place(&mut f, object, at);
+    push(
+        &mut f,
+        &[
+            I::LocalTee(from),
+            I::LocalGet(object),
+            I::I32Load16U(mem0(SLOTS, 1)),
+            I::I32Const(3),
+            I::I32Shl,
+            I::I32Add,
+            I::LocalSet(end),
+        ],
+    );
+    push_place(&mut f, to, len);
+    f.instruction(&I::LocalSet(cap));
+    let place = cap;
+    each_word(&mut f, from, end, |f| {
+        push(
+            f,
+            &[
+                I::LocalGet(place),
+                I::LocalGet(from),
+                I::I64Load(mem0(0, 3)),
+                I::LocalTee(value),
+                I::I64Store(mem0(0, 3)),
+            ],
+        );
+        dup(f, value, scratch);
+        step(f, place, 8);
+    });
+    push(
+        &mut f,
+        &[
+            I::LocalGet(to),
+            I::LocalGet(len),
+            I::I32Const(1),
+            I::I32Add,
+            I::I32Store(mem0(AUX, 2)),
+            I::LocalGet(list),
+            I::Return,
+            I::End,
+            I::LocalGet(object),
+            I::LocalGet(at),
+            I::I32Const(0),
+            I::Call(FN_ITEM),
+            I::LocalTee(value),
+            I::I64Eqz,
+            I::If(EMPTY),
+            I::I64Const(0),
+            I::Return,
+            I::End,
+            I::LocalGet(list),
+            I::LocalGet(value),
+            I::Call(FN_ADD),
+            I::End,
+        ],
+    );
     f
 }
 

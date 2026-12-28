@@ -16,11 +16,12 @@ use super::super::layout::{TAG_INT, TAG_PTR};
 use super::counts::{NEW_POINTER, address};
 use super::dictionaries::{self, emit_dictionary};
 use super::emit::{
-    AUX, FIRST_SLOT, META, bail_if, emit_constant, emit_expect_object, emit_field_slot,
-    emit_has_tag, emit_view_of, set_slot,
+    AUX, FIRST_SLOT, META, bail_if, emit_constant, emit_expect_object, emit_field_index,
+    emit_has_tag, emit_view_of, push_field, set_slot,
 };
 use super::flat_items::emit_read_item;
-use super::lists::emit_append;
+use super::found_items::emit_go_on;
+use super::joins::emit_append;
 use super::pattern_facts::is_covered;
 use super::patterns::emit_bindings;
 use super::strings::{
@@ -463,9 +464,22 @@ fn emit_update(
     emit_expect_object(em, OBJ_RECORD);
     push_ops(em, &[I::LocalGet(object), I::Call(FN_UNIQUE)]);
     keep_block(em);
+    emit_set_fields(em, em.s_i32_1, labels, values);
+    set_pointer(em, dst);
+}
+
+/// Replaces the fields `labels` of the record at `record`, which nothing else has.
+/// The record has the header at `s_i32_1`.
+pub(super) fn emit_set_fields(
+    em: &mut FnEmitter<'_, '_>,
+    record: u32,
+    labels: &[String],
+    values: &[usize],
+) {
     let (field, old) = (em.s_i32_2, em.s_i64_0);
     for (label, &value) in labels.iter().zip(values) {
-        emit_field_slot(em, FieldId::intern(label));
+        emit_field_index(em, FieldId::intern(label));
+        push_field(em, record);
         push_ops(
             em,
             &[
@@ -482,7 +496,6 @@ fn emit_update(
         ]);
         em.drop_value(old);
     }
-    set_pointer(em, dst);
 }
 
 /// Leaves whether the item at `index` of `list` is there, for [`emit_read_item`], with
@@ -528,25 +541,26 @@ pub(super) fn emit_list_get(em: &mut FnEmitter<'_, '_>, dst: usize, index: usize
     em.drop_value(kept);
 }
 
-/// The test of `Instr::ListGetBranch`, which leaves whether the item is there
-/// and puts it into `dst`.
+/// Emits `Instr::ListGetBranch`.
 pub(super) fn emit_list_find(
     em: &mut FnEmitter<'_, '_>,
     dst: Option<usize>,
-    index: usize,
-    list: usize,
+    (index, list): (usize, usize),
+    (some_pc, none_pc): (usize, usize),
 ) {
     let kept = em.s_i64_0;
     emit_find_item(em, index, list);
-    let found = em.pc_local;
-    em.f.instruction(&I::LocalTee(found));
+    em.push_if(BlockType::Empty);
+    let is_clean = em.f.is_clean;
     if let Some(dst) = dst {
-        em.push_if(BlockType::Empty);
-        emit_read_item(em, em.slot(dst));
-        em.pop_end();
+        emit_go_on(em, some_pc, dst, list, kept);
     } else {
-        em.f.instruction(&I::Drop);
+        em.drop_value(kept);
+        em.go_to(some_pc);
     }
+    em.push_else();
+    em.f.is_clean = is_clean;
     em.drop_value(kept);
-    em.f.instruction(&I::LocalGet(found));
+    em.go_to(none_pc);
+    em.pop_end();
 }

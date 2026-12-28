@@ -11,6 +11,7 @@ mod bigs;
 mod builds;
 mod callbacks;
 mod cells;
+mod closures;
 mod counts;
 pub(super) mod cut;
 mod dictionaries;
@@ -20,8 +21,12 @@ mod equality;
 pub(crate) mod exits;
 mod flat_items;
 mod flat_lists;
+pub(super) mod found_items;
 pub(super) mod generators;
 pub(crate) mod host;
+mod item_calls;
+pub(super) mod item_views;
+mod joins;
 pub(super) mod linear;
 mod lists;
 pub(crate) mod loop_entries;
@@ -86,6 +91,10 @@ const FN_START: u32 = FN_SPLIT + 1;
 const FN_BOX: u32 = FN_START + 1;
 const FN_PUT: u32 = FN_BOX + 1;
 const FN_FLATTEN: u32 = FN_PUT + 1;
+const FN_PICK: u32 = FN_FLATTEN + 1;
+const FN_COPY: u32 = FN_PICK + 1;
+/// The versions of functions that `item_views` makes.
+const FN_VERSION: u32 = FN_COPY + 1;
 
 /// Whether calling `function` changes nothing a region could notice.
 pub(super) const fn reads_only(function: u32) -> bool {

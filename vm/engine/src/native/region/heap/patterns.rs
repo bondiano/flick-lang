@@ -15,15 +15,16 @@ use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::push_ops;
-use super::super::layout::TAG_MASK;
-use super::super::layout::mem0;
+use super::super::layout::{TAG_MASK, TAG_PTR, mem0};
 use super::FN_ITEM;
 use super::bigs::emit_is_big;
 use super::counts::address;
 use super::emit::{
-    FIRST_SLOT, bail_if, emit_expect_object, emit_field_slot, emit_tag, emit_view_of, set_slot,
+    AUX, FIRST_SLOT, INLINE_KIND, SLOTS, bail_if, emit_expect_object, emit_field_index,
+    emit_has_tag, emit_no_constructor, emit_tag, emit_view_of, push_field, set_slot,
 };
 use super::flat_items::is_flat;
+use super::item_views::{emit_find_fields, push_item_in_list};
 use super::make::{emit_constructor, push_pointer};
 use super::pattern_facts::{Bound, names, read_items};
 use super::slices::emit_rest;
@@ -212,19 +213,138 @@ fn test<'p>(
         Pat::Record(fields) => {
             em.f.instruction(&I::LocalGet(value));
             emit_expect_object(em, OBJ_RECORD);
-            let read = (fields.iter())
-                .filter(|(_, field)| !matches!(field, Pat::Wild))
-                .map(|(name, field)| {
-                    let local = locals.take();
-                    emit_field_slot(em, FieldId::intern(name));
-                    push_ops(em, &[I::I64Load(mem0(FIRST_SLOT, 3)), I::LocalSet(local)]);
-                    (local, field)
-                })
-                .collect::<Vec<_>>();
-            for (value, field) in read {
-                test(em, locals, value, field, failed);
-            }
+            test_fields(em, locals, fields, em.s_i32_1, failed);
         }
+    }
+}
+
+/// Tests the `fields` of the record at `record`, which has the header at `s_i32_1`.
+fn test_fields<'p>(
+    em: &mut FnEmitter<'_, '_>,
+    locals: &mut Locals<'p>,
+    fields: &'p [(String, Pat)],
+    record: u32,
+    failed: u32,
+) {
+    let read = (fields.iter())
+        .filter(|(_, field)| !matches!(field, Pat::Wild))
+        .map(|(name, field)| {
+            let local = locals.take();
+            emit_field_index(em, FieldId::intern(name));
+            push_field(em, record);
+            push_ops(em, &[I::I64Load(mem0(FIRST_SLOT, 3)), I::LocalSet(local)]);
+            (local, field)
+        })
+        .collect::<Vec<_>>();
+    for (value, field) in read {
+        test(em, locals, value, field, failed);
+    }
+}
+
+/// Whether a test of `pattern` only reads the fields of an item, which then needs no
+/// object.
+fn reads_fields(pattern: &Pat) -> bool {
+    match pattern {
+        Pat::Record(_) => true,
+        Pat::Tuple(items) => !items.is_empty(),
+        _ => false,
+    }
+}
+
+/// Sets the local `value` to where the item `at` of the list at `object` is, as
+/// [`push_item_in_list`] has it, also when the item is an object.
+fn emit_find_in_list(em: &mut FnEmitter<'_, '_>, object: u32, at: &[I<'_>], value: u32) {
+    push_ops(em, &is_flat(object));
+    em.push_if(BlockType::Result(ValType::I64));
+    push_item_in_list(em, object, at);
+    em.push_else();
+    push_slot(em, object, at);
+    em.f.instruction(&I::LocalTee(value));
+    emit_has_tag(em, TAG_PTR);
+    em.f.instruction(&I::I32Eqz);
+    bail_if(em);
+    push_ops(
+        em,
+        &[
+            I::LocalGet(value),
+            I::I64Const(32),
+            I::I64Shl,
+            I::LocalGet(value),
+            I::I32WrapI64,
+            I::I64ExtendI32U,
+            I::I64Or,
+        ],
+    );
+    em.pop_end();
+    em.f.instruction(&I::LocalSet(value));
+}
+
+/// Leaves the word `at` of the list at `object`.
+fn push_slot(em: &mut FnEmitter<'_, '_>, object: u32, at: &[I<'_>]) {
+    em.f.instruction(&I::LocalGet(object));
+    push_ops(em, at);
+    push_ops(
+        em,
+        &[
+            I::I32Const(3),
+            I::I32Shl,
+            I::I32Add,
+            I::I64Load(mem0(FIRST_SLOT, 3)),
+        ],
+    );
+}
+
+/// Like [`test`] for a pattern that [`reads_fields`] and an item that
+/// [`emit_find_in_list`] found.
+fn test_in_list<'p>(
+    em: &mut FnEmitter<'_, '_>,
+    locals: &mut Locals<'p>,
+    item: u32,
+    pattern: &'p Pat,
+    failed: u32,
+) {
+    let (header, place) = (em.s_i32_1, em.s_i32_0);
+    emit_find_fields(em, item, place);
+    address(&mut em.f, item);
+    push_ops(
+        em,
+        &[
+            I::LocalTee(header),
+            I::I32Load(mem0(0, 2)),
+            I::I32Const(INLINE_KIND),
+            I::I32And,
+            I::LocalSet(em.s_i32_2),
+        ],
+    );
+    match pattern {
+        Pat::Record(fields) => {
+            let kind = I::I32Const(i32::from(OBJ_RECORD));
+            push_ops(em, &[I::LocalGet(em.s_i32_2), kind, I::I32Ne]);
+            bail_if(em);
+            test_fields(em, locals, fields, place, failed);
+        }
+        Pat::Tuple(items) => {
+            emit_no_constructor(em);
+            push_ops(
+                em,
+                &[
+                    I::LocalGet(header),
+                    I::I32Load(mem0(AUX, 2)),
+                    I::I32Const(TAG_TUPLE.raw().cast_signed()),
+                    I::I32Ne,
+                    I::I32Or,
+                    I::LocalGet(header),
+                    I::I32Load16U(mem0(SLOTS, 1)),
+                    I::I32Const(i32::try_from(items.len()).expect("items fit i32")),
+                    I::I32Ne,
+                    I::I32Or,
+                ],
+            );
+            bail_if(em);
+            push_ops(em, &[I::LocalGet(place), I::LocalSet(em.s_i32_1)]);
+            test_items(em, locals, items, failed);
+        }
+        _ => unreachable!("a pattern that reads fields"),
     }
 }
 
@@ -278,17 +398,21 @@ fn test_list_items<'p>(
     let read = ((0..).zip(items))
         .filter(|(_, item)| !matches!(item, Pat::Wild))
         .map(|(at, item)| {
-            let (value, made) = (locals.take(), locals.items.end);
+            let value = locals.take();
+            let at = [I::LocalGet(first), I::I32Const(at), I::I32Add];
+            if reads_fields(item) {
+                emit_find_in_list(em, object, &at, value);
+                return (value, item);
+            }
+            let made = locals.items.end;
             locals.items.end += 1;
             push_ops(em, &is_flat(object));
             em.push_if(BlockType::Empty);
+            em.f.instruction(&I::LocalGet(object));
+            push_ops(em, &at);
             push_ops(
                 em,
                 &[
-                    I::LocalGet(object),
-                    I::LocalGet(first),
-                    I::I32Const(at),
-                    I::I32Add,
                     I::I32Const(0),
                     I::Call(FN_ITEM),
                     I::LocalTee(made),
@@ -297,26 +421,18 @@ fn test_list_items<'p>(
             );
             emit_return_after_bailout(em);
             em.push_else();
-            push_ops(
-                em,
-                &[
-                    I::LocalGet(object),
-                    I::LocalGet(first),
-                    I::I32Const(at),
-                    I::I32Add,
-                    I::I32Const(3),
-                    I::I32Shl,
-                    I::I32Add,
-                    I::I64Load(mem0(FIRST_SLOT, 3)),
-                    I::LocalSet(value),
-                ],
-            );
+            push_slot(em, object, &at);
+            em.f.instruction(&I::LocalSet(value));
             em.pop_end();
             (value, item)
         })
         .collect::<Vec<_>>();
     for (value, item) in read {
-        test(em, locals, value, item, failed);
+        if reads_fields(item) {
+            test_in_list(em, locals, value, item, failed);
+        } else {
+            test(em, locals, value, item, failed);
+        }
     }
 }
 
