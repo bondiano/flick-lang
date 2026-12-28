@@ -291,10 +291,16 @@ fn append_program_artifacts(
 }
 
 /// The path the `//line` directives of a Go module of the build give the
-/// source of `module`: relative to the module, as a source map's, so no
-/// build path ships. Every Go module is at the same depth.
+/// source of `module`: relative to the project's root, or else to the nearest
+/// directory that has the output too. It never climbs: Go makes a path that
+/// leaves its package absolute, which `-trimpath` keeps, and its build cache
+/// then gives the paths of one copy of a project to another.
 pub fn line_path(settings: &Settings, module: &Path) -> String {
-    specifier(&settings.out_dir.join(module_dir("_")), &normalize(module))
+    let base = settings.root.unwrap_or(settings.out_dir);
+    let path = specifier(base, &normalize(module));
+    path.trim_start_matches("../")
+        .trim_start_matches("./")
+        .to_owned()
 }
 
 /// The Go file beside each foreign JS module a module of `compilation` names

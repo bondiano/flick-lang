@@ -168,6 +168,9 @@ break programs.
   [`Buffer.RangeError`](docs/src/content/docs/reference/buffers.md) instead of
   an `Option` or a `Bool`. Match on `Ok` and `Err`, or drop the reason with
   `Result.to_option` and `Result.is_ok`.
+- A Go executable names Flick sources by their path in the project, in the
+  stack of a defect and in `flick run --resources`. It had the absolute path,
+  and Go's build cache gave a second copy of a project the paths of the first.
 
 ## 0.5.0 — 2026-12-25
 
