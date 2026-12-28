@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: "fa31deff0f438f73"
+source_hash: "752ccdb59525aed2"
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -217,7 +217,7 @@ false in when for yield do break continue
 | `let` | Связывает имя со значением или функцией на уровне модуля либо внутри блока | `let total = a + b` |
 | `mut` | помечает локальную переменную, которой можно присвоить новое значение, или изменяемое поле записи. `mut { … }` открывает область локального хранения; в метаданных `foreign` это слово (`pointer mut 0`) | `let mut total = 0` |
 | `atomic` | контекстное слово перед именем поля в типе записи. Объявляет атомарное поле | `{ atomic requests : Int }` |
-| `rec` | В `let rec` разрешает функции вызывать себя; в `type let rec` разрешает функции уровня типов вызывать себя на меньшей части параметра; блок `rec { … }` объединяет взаимно рекурсивные функции | `let rec go n = …` |
+| `rec` | В `let rec` имя в теле указывает на саму функцию даже при затенении. `rec { … }` явно объединяет функции верхнего уровня. Для рекурсии на меньшей части параметра на уровне типов по-прежнему нужен `type let rec` | `let rec go n = …` |
 | `assert` | При `no-let-assert = false` несовпадение с образцом в `let assert` вызывает дефект | `let assert [x, ..._] = xs as "no items"` |
 | `type` | Объявляет алгебраический тип данных, а в сочетании `type alias` — прозрачный псевдоним типа | `type Shape = Circle Float \| Empty` |
 | `opaque` | Скрывает представление типа за пределами его модуля | `opaque type alias UserId = String` |
@@ -662,13 +662,11 @@ foreign read_text from "./fs.js" "readText"
   catch FsError.from_js
   cancel signal
 
-rec {
-  is_even : Float -> Bool
-  let is_even n = if n == 0 then true else is_odd (n - 1)
+is_even : Float -> Bool
+let is_even n = if n == 0 then true else is_odd (n - 1)
 
-  is_odd : Float -> Bool
-  let is_odd n = if n == 0 then false else is_even (n - 1)
-}
+is_odd : Float -> Bool
+let is_odd n = if n == 0 then false else is_even (n - 1)
 ```
 
 ## Атрибуты
@@ -839,7 +837,7 @@ import Bytes
 /// How many bytes from `i` on are at least 128.
 @no_alloc when wasm
 count_high : Bytes.Bytes -> Int -> Int -> Int
-let rec count_high bytes i total =
+let count_high bytes i total =
   if i >= 0 && i < Bytes.length bytes then
     let found = if Bytes.get_proven i bytes >= 128 then 1 else 0
     count_high bytes (i + 1) (total + found)

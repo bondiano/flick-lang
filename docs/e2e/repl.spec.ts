@@ -563,7 +563,7 @@ test("a phrase past a sandbox limit stops by itself and leaves the session as it
 
   await submitRepl(page, "let survivor = 41");
   await expect(cell.nth(0)).toContainText("Added to the session", { timeout: 20_000 });
-  await submitRepl(page, "let rec grow xs = if List.is_empty xs then 0 else grow (xs ++ xs)");
+  await submitRepl(page, "let grow xs = if List.is_empty xs then 0 else grow (xs ++ xs)");
   await expect(cell.nth(1)).toContainText("Added to the session", { timeout: 20_000 });
 
   // Endless, and one that doubles a list until the heap is full: nobody presses Stop.

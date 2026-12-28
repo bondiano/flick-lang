@@ -15,7 +15,7 @@ type Expr a =
   | Lit a
 
 eval : forall a. Expr a -> a
-let rec eval e =
+let eval e =
   match e with
   | IntLit n -> n
   | BoolLit b -> b
@@ -27,7 +27,7 @@ let rec eval e =
 
 /// The constructors of `Expr Bool`: no `IntLit`, `Add` or `Pair` arm.
 negate : Expr Bool -> Expr Bool
-let rec negate e =
+let negate e =
   match e with
   | BoolLit b -> BoolLit (not b)
   | If c t f -> If c (negate t) (negate f)
@@ -123,7 +123,7 @@ type Two a =
   | Both (Two x) (Two y) : Two (x, y)
 
 eval_two : forall a. Two a -> a
-let rec eval_two t =
+let eval_two t =
   match t with
   | One n -> n
   | Both l r -> (eval_two l, eval_two r)

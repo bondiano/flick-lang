@@ -141,7 +141,7 @@ let lookup id =
   second (flag 16) (flag 17) (flag 18) (flag 19) (flag 20) (flag 21) (flag 22) ((id - 1) / 23)
 
 registered : Int -> Int
-let rec registered id =
+let registered id =
   if id == 0 then
     0
   else

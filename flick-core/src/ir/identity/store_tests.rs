@@ -182,12 +182,10 @@ fn compiled_code_round_trips_through_a_host() {
     let module = lower_text(
         "Calls",
         "module Calls exposing (even, odd)\n\
-         rec {\n\
          even : Int -> Bool\n\
          let even n = if n == 0 then true else odd (n - 1)\n\
          odd : Int -> Bool\n\
-         let odd n = if n == 0 then false else even (n - 1)\n\
-         }\n",
+         let odd n = if n == 0 then false else even (n - 1)\n",
     )
     .expect("a checked module");
     let origins = BTreeMap::from([

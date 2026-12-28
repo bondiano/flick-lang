@@ -81,8 +81,8 @@ one_layer : Eff none none (Eff {Users} {NotFound} User) -> Eff {Users} {NotFound
 let one_layer outer = await outer
 
 // the rows of a callback become the rows of the call
-each : forall r e. (Float ->{r; e} Unit) -> List Float ->{r; e} Unit
-let rec each f numbers =
+each : (Float ->{r; e} Unit) -> List Float ->{r; e} Unit
+let each f numbers =
   match numbers with
   | [] -> ()
   | [n] -> f n

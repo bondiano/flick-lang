@@ -191,7 +191,7 @@ impl Lower<'_> {
         } else {
             Vec::new()
         };
-        if parts.rec {
+        if self.typing.recursive_lets.contains(&decl.range()) {
             let unique = self.bind(&name, at);
             #[cfg(not(target_arch = "wasm32"))]
             self.record_local_scheme(decl, &unique);

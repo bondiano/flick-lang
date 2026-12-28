@@ -66,7 +66,7 @@ quiet : Failure e -> Unit
 let quiet _ = ()
 
 write_pairs : AtomicRef.AtomicRef (Int, Int) -> Int -> Int ->{State, Async} Unit
-let rec write_pairs ref base remaining =
+let write_pairs ref base remaining =
   if remaining <= 0 then
     ()
   else
@@ -76,7 +76,7 @@ let rec write_pairs ref base remaining =
     write_pairs ref base (remaining - 1)
 
 read_pairs : AtomicRef.AtomicRef (Int, Int) -> Int -> Bool ->{State, Async} Bool
-let rec read_pairs ref remaining all_ok =
+let read_pairs ref remaining all_ok =
   if remaining <= 0 then
     all_ok
   else

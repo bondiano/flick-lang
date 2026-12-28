@@ -66,7 +66,7 @@ class CliForm a =
   parse_form : List String -> Result String a
 
 flag_lookup : String -> List String -> Option String
-let rec flag_lookup flag args =
+let flag_lookup flag args =
   match List.head args with
     | Some a ->
       let rest = match List.tail args with | Some t -> t | None -> []

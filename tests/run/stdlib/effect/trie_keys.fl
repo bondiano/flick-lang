@@ -26,7 +26,7 @@ let letter seed = Option.with_default "a" (List.get (seed % 5) alphabet)
 
 /// `left` more letters after `text`, and the seed after them.
 letters : Int -> Int -> String -> (String, Int)
-let rec letters left seed text =
+let letters left seed text =
   if left == 0 then (text, seed) else letters (left - 1) (next seed) (text ++ letter seed)
 
 /// A word of one to four letters, and the seed after it.
@@ -55,7 +55,7 @@ let agrees trie model =
 type alias Version = { step : Int; seed : Int; trie : Trie.Trie Int; model : Model }
 
 grow : Int -> Version -> List (Trie.Trie Int, Model) -> List (Trie.Trie Int, Model)
-let rec grow steps { step; seed; trie; model } acc =
+let grow steps { step; seed; trie; model } acc =
   if step == steps then
     acc
   else

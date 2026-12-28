@@ -1,6 +1,6 @@
 ---
 title: "GADT"
-source_hash: "8105ed6ab8ff4ea3"
+source_hash: "71339f7c043c6d01"
 ---
 
 В обобщённом алгебраическом типе данных каждый конструктор сам говорит, какой
@@ -62,7 +62,7 @@ let bad = Add (NatLit 1) (BoolLit true)
 #   | Add (Expr Int) (Expr Int) : Expr Int
 #   | If (Expr Bool) (Expr a) (Expr a) : Expr a
 eval : forall a. Expr a -> a
-let rec eval = fun
+let eval = fun
   | NatLit n -> n
   | BoolLit b -> b
   | Add x y -> eval x + eval y
@@ -110,7 +110,7 @@ type Two a =
   | Both (Two x) (Two y) : Two (x, y)
 
 eval_two : forall a. Two a -> a
-let rec eval_two = fun
+let eval_two = fun
   | One n -> n
   | Both l r -> (eval_two l, eval_two r)
 ```

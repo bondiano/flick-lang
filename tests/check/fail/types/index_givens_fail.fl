@@ -64,7 +64,7 @@ let rest_of xs =
 
 // an unknown from outside the arms never becomes a length one of them hides
 append : forall n m a. Vec n a -> Vec m a -> Vec (Add n m) a
-let rec append xs ys =
+let append xs ys =
   match xs with
   | VNil -> ys
   | VCons x rest -> VCons x (append rest ys)

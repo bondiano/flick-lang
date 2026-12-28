@@ -75,7 +75,7 @@ import Platform
 type Formula = Input | Number Int | Add Formula Formula | Times Formula Formula
 
 eval : Formula -> Int -> Int
-let rec eval formula x =
+let eval formula x =
   match formula with
   | Input -> x
   | Number n -> n
@@ -108,7 +108,7 @@ apply_pair : (Int -> Int) -> Int -> Int -> Int
 let apply_pair f a b = f a + f b
 
 sum_with : (Int -> Int) -> Int -> Int -> Int
-let rec sum_with f n acc =
+let sum_with f n acc =
   if n <= 0 then acc else sum_with f (n - 1) (acc + f n)
 
 closed_case : Int

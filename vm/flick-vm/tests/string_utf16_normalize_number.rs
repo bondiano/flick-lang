@@ -106,7 +106,7 @@ codes_of : String -> String
 let codes_of s =
   let n = String.length s
   go : Int -> String -> String
-  let rec go i acc =
+  let go i acc =
     if i >= n then acc
     else
       let c = match String.char_code_at i s with

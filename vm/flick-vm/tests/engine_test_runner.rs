@@ -474,7 +474,7 @@ ms : Float -> Duration.Duration
 let ms n = Result.with_default Duration.zero (Duration.millis n)
 
 spin : Int -> Int
-let rec spin n = if n <= 0 then 0 else spin (n - 1)
+let spin n = if n <= 0 then 0 else spin (n - 1)
 
 tests : List Test.Test
 let tests = [
@@ -574,7 +574,7 @@ module App.FuelTest exposing (tests)
 import Test
 
 spin : Int -> Int
-let rec spin n = if n == 0 then 0 else spin (n - 1)
+let spin n = if n == 0 then 0 else spin (n - 1)
 
 tests : List Test.Test
 let tests = [

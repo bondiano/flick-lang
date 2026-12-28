@@ -194,7 +194,7 @@ let sum_loop n =
   acc
 
 tail_sum : Int -> Int -> Int
-let rec tail_sum n acc =
+let tail_sum n acc =
   if n == 0 then acc else tail_sum (n - 1) (acc + n)
 
 is_zero : Int -> Bool

@@ -231,7 +231,7 @@ fn pty_watch_follows_saves_and_keeps_its_value_over_a_rejected_one() {
 }
 
 #[cfg(unix)]
-const SPIN: &str = "module App.Spin exposing (run)\n\nrounds : Int\nlet rounds = 10\n\ncount : Int -> Int -> Int\nlet rec count n acc = if n == 0 then acc else count (n - 1) (acc + 1)\n\nrun : Int -> Int\nlet run k = count (rounds + k) 0\n";
+const SPIN: &str = "module App.Spin exposing (run)\n\nrounds : Int\nlet rounds = 10\n\ncount : Int -> Int -> Int\nlet count n acc = if n == 0 then acc else count (n - 1) (acc + 1)\n\nrun : Int -> Int\nlet run k = count (rounds + k) 0\n";
 
 #[cfg(unix)]
 #[test]

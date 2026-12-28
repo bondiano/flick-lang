@@ -26,13 +26,14 @@ ciborium = "0.2.2"
 flick-backend = { path = "../../flick-backend" }
 flick-backend-support = { path = "../../flick-backend-support", features = ["opt", "perceus", "specialize", "suspension"] }
 flick-ir = { path = "../../flick-ir", features = ["cbor", "json"] }
+flick-wit = { path = "../../tools/wit-flick" }
 serde_json.workspace = true
+wit-component = "=0.262.0"
+wit-parser = "=0.262.0"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 wasm-encoder = { version = "=0.262.0", features = ["wasmparser"] }
 wasmparser = "=0.262.0"
-wit-component = "=0.262.0"
-wit-parser = "=0.262.0"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 wasmtime.workspace = true

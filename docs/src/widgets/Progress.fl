@@ -245,7 +245,7 @@ let tour_segment progress all group =
   }
 
 after_lesson : String -> List TourItem -> Option TourItem
-let rec after_lesson target items =
+let after_lesson target items =
   match items with
   | [] -> None
   | [_only] -> None

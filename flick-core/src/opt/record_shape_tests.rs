@@ -13,7 +13,7 @@ fn app(exposed: &str, decls: &str) -> String {
         "module App exposing ({exposed})\n\nimport List\nimport Host\nimport Platform\n\ntype error Boom = Boom String\n\n\
          note : Int ->{{Host.Console}} Int\nlet note n =\n  Platform.stdout_line (show n)\n  n\n\n\
          boom : String ->{{; Boom}} Int\nlet boom label = Fail.fail (Boom label)\n\n\
-         spin : Int -> Int\nlet rec spin n = spin n\n\n\
+         spin : Int -> Int\nlet spin n = spin n\n\n\
          type alias Info = {{ name : String }}\n\ntype alias Slot = {{ info : Info }}\n\n\
          type alias Pokemon = {{ id : Int; name : String; types : List Slot }}\n\n\
          type alias Summary = {{ id : Int; name : String; types : List String }}\n\n\

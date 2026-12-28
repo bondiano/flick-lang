@@ -66,7 +66,7 @@ let expr =
   )
 
 tree : Schema a -> Schema (Tree a)
-let rec tree item =
+let tree item =
   Schema.unsafe_adt "Tree" [
     Schema.unsafe_case Leaf [Schema.item item],
     Schema.unsafe_case Branch [

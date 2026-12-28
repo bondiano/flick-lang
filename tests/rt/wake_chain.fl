@@ -13,7 +13,7 @@ let quiet _ = ()
 
 link :
   Fiber.Owner s -> Deferred.Deferred none Unit -> Int ->{State, Async} Deferred.Deferred none Unit
-let rec link owner prev i =
+let link owner prev i =
   if i == 0 then
     prev
   else

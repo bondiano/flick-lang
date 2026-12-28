@@ -57,7 +57,7 @@ let rev_to_list count rev =
   ]
   | _ ->
     build : Int -> RevList a -> (List a, RevList a)
-    let rec build n cur =
+    let build n cur =
       if n <= 0 then
         ([], cur)
       else if n == 1 then
@@ -108,7 +108,7 @@ let rev_to_list count rev =
 
 /// Tests the reversed list from its head and stops at the first match.
 any_rev : (a -> Bool) -> RevList a -> Bool
-let rec any_rev p xs =
+let any_rev p xs =
   match xs with
   | RNil -> false
   | RCons h t -> if p h then true else any_rev p t
@@ -131,7 +131,7 @@ map_result : (a -> Result e b)^c -> List a -> Result e (List b)
 let map_result f xs =
   let n = List.length xs
   go : Int -> RevList b -> Result e (List b)
-  let rec go i acc =
+  let go i acc =
     if i >= n then
       Ok (rev_to_list n acc)
     else
@@ -207,14 +207,14 @@ let is_reserved_keyword = LexText.is_reserved_keyword
 
 /// Advances to LF or EOF and leaves the line feed for the caller to consume.
 skip_line_comment : Cursor -> Cursor
-let rec skip_line_comment c =
+let skip_line_comment c =
   let ch = peek c
   if ch < 0 || ch == 10 then c else skip_line_comment (bump c)
 
 /// Skips a nested block comment from just after its opener. Returns the cursor after the matching
 /// close, or an error on EOF or excessive nesting.
 skip_block_comment : Int -> Cursor -> Int -> Cursor -> Result LexError Cursor
-let rec skip_block_comment max_depth opened depth c =
+let skip_block_comment max_depth opened depth c =
   if depth > max_depth then
     err_span opened c "nesting depth exceeds limit"
   else
@@ -236,7 +236,7 @@ let skip_trivia_with max_depth start =
   let src = start.src
   let len = start.len
   go : Int -> Int -> Int -> Bool -> Result LexError (Cursor, Bool)
-  let rec go pos line col saw_nl =
+  let go pos line col saw_nl =
     let ch = if pos >= len then -1 else Option.with_default (-1) (String.char_code_at pos src)
     if ch == 32 then
       go (pos + 1) line (col + 1) saw_nl
@@ -253,7 +253,7 @@ let skip_trivia_with max_depth start =
       && pos + 1 < len
       && Option.with_default (-1) (String.char_code_at (pos + 1) src) == 47 then
       skip_line : Int -> Int -> Result LexError (Cursor, Bool)
-      let rec skip_line p cl =
+      let skip_line p cl =
         let lc = if p >= len then -1 else Option.with_default (-1) (String.char_code_at p src)
         if lc < 0 || lc == 10 then go p line cl saw_nl else skip_line (p + 1) (cl + 1)
       skip_line (pos + 2) (col + 2)
@@ -347,7 +347,7 @@ let scan_ident start =
   let src = start.src
   let len = start.len
   go : Int -> Int
-  let rec go pos =
+  let go pos =
     if pos < len && is_ident_cont (Option.with_default (-1) (String.char_code_at pos src)) then
       go (pos + 1)
     else
@@ -367,7 +367,7 @@ let scan_ident start =
 scan_con_path : Cursor -> Result LexError (List String, String, Cursor)
 let scan_con_path start =
   go : Cursor -> List String -> Result LexError (List String, String, Cursor)
-  let rec go c rev_segs =
+  let go c rev_segs =
     if not (is_upper (peek c)) then
       err_at c "expected uppercase constructor or module name"
     else

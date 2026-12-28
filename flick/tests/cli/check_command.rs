@@ -642,3 +642,5 @@ fn invalid_utf8_file_reports_s001_without_panicking() {
         "{json_err}"
     );
 }
+
+mod recursion;

@@ -57,7 +57,7 @@ file : String -> Bytes.Bytes -> B.CommandFile
 let file path bytes = { path; bytes; executable = false }
 
 prefix_end : Bytes.Bytes -> Int -> Int
-let rec prefix_end bytes n =
+let prefix_end bytes n =
   match Option.bind Bytes.decode_utf8 (Bytes.slice 0 n bytes) with
   | Some _ -> n
   | None -> if n == 0 then 0 else prefix_end bytes (n - 1)

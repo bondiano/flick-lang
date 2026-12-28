@@ -232,9 +232,11 @@ impl TargetProfile {
             "wasm32" => Self::wasm32_for_platform("wasm32"),
             "wasm32-node" => Self::wasm32_for_platform("wasm32-node"),
             "wasm32-browser" => Self::wasm32_for_platform("wasm32-browser"),
+            "wasm32-wasi" => Self::wasm32_for_platform("wasm32-wasi"),
+            "wasm32-component" => Self::wasm32_for_platform("wasm32-component"),
             other => {
                 return Err(CodegenError::program(format!(
-                    "unsupported native platform `{other}`; supported platforms are `linux-x86_64`, `linux-aarch64`, `wasm32`, `wasm32-node`, and `wasm32-browser`"
+                    "unsupported native platform `{other}`; supported platforms are `linux-x86_64`, `linux-aarch64`, `wasm32`, `wasm32-node`, `wasm32-browser`, `wasm32-wasi`, and `wasm32-component`"
                 )));
             }
         };
@@ -259,7 +261,12 @@ impl TargetProfile {
         };
         if matches!(
             platform,
-            "linux-aarch64" | "wasm32" | "wasm32-node" | "wasm32-browser"
+            "linux-aarch64"
+                | "wasm32"
+                | "wasm32-node"
+                | "wasm32-browser"
+                | "wasm32-wasi"
+                | "wasm32-component"
         ) && requested.kind != base.kind
         {
             return Err(CodegenError::program(format!(

@@ -43,7 +43,7 @@ update_chunk : List Int -> (Int, OwnedArray.Slice s Int) ->{State} (Int, Int, In
 let update_chunk weights (chunk_idx, s) =
   let len = OwnedArray.slice_length s
   let off = OwnedArray.slice_offset s
-  let rec loop i acc =
+  let loop i acc =
     if i >= len then
       acc
     else
@@ -105,7 +105,7 @@ let bump_owned_chunk (idx, s) =
     0
 
 sum_counters : List (Owned Counter) -> Int ->{State} Int
-let rec sum_counters xs acc =
+let sum_counters xs acc =
   match xs with
   | [] -> acc
   | [c, ...rest] -> sum_counters rest (acc + bump_and_read c)

@@ -242,7 +242,7 @@ module App.Main exposing (drop_many)
 type Chain = Leaf | Cons Int Chain
 
 build : Int -> Chain -> Chain
-let rec build n acc =
+let build n acc =
   if n <= 0 then acc
   else build (n - 1) (Cons n acc)
 

@@ -272,7 +272,10 @@ impl Session {
         };
         let mut sources = SourceMap::default();
         let roots = [pending_path.to_path_buf()];
-        let analysis = project::analyze(&host, &mut sources, Some(&self.project), &roots);
+        let mut cache = project::ModuleCache::default();
+        self.set_repl_imports(&mut cache, "Repl.Pending".to_owned());
+        let analysis =
+            project::analyze_with(&host, &mut sources, Some(&self.project), &roots, &mut cache);
         let file = analysis
             .modules
             .iter()

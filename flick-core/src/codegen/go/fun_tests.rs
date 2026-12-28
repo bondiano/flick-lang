@@ -50,10 +50,10 @@ add : Int -> Int -> Int
 let add x y = x * 10 + y
 
 apply_n : Int -> (Int -> Int) -> Int -> Int
-let rec apply_n k f x = if k <= 0 then x else apply_n (k - 1) f (f x)
+let apply_n k f x = if k <= 0 then x else apply_n (k - 1) f (f x)
 
 fold_pair : Int -> (Int -> Int -> Int) -> Int -> Int -> Int
-let rec fold_pair k f a b = if k <= 0 then a else fold_pair (k - 1) f (f a b) b
+let fold_pair k f a b = if k <= 0 then a else fold_pair (k - 1) f (f a b) b
 
 consume_erased : List (Int -> Int) -> Int -> Int
 let consume_erased fs x =
@@ -201,10 +201,10 @@ const42 : Unit -> Int
 let const42 () = 42
 
 call_thunk_n : Int -> (Unit -> Int) -> Int
-let rec call_thunk_n k f = if k <= 0 then 0 else f () + call_thunk_n (k - 1) f
+let call_thunk_n k f = if k <= 0 then 0 else f () + call_thunk_n (k - 1) f
 
 apply_int_n : Int -> (Int -> Int) -> Int -> Int
-let rec apply_int_n k f x = if k <= 0 then x else apply_int_n (k - 1) f (f x)
+let apply_int_n k f x = if k <= 0 then x else apply_int_n (k - 1) f (f x)
 
 modify_with : (Int -> Int) -> HashMap.HashMap EqHash.Canonical Int Int -> HashMap.HashMap EqHash.Canonical Int Int
 let modify_with f m = HashMap.modify 1 f m
@@ -354,7 +354,7 @@ type EnvRef =
 type alias Step = Int -> Int
 
 local_slot : Int -> EnvRef -> Int
-let rec local_slot idx = fun
+let local_slot idx = fun
   | E0 _ -> 0
   | E1 p v0 -> if idx == 0 then v0 else local_slot (idx - 1) p
   | E2 p v0 v1 -> if idx == 0 then v0 else if idx == 1 then v1 else local_slot (idx - 2) p
@@ -403,7 +403,7 @@ choose_show : Bool -> (forall a. Show a => a -> String)
 let choose_show _ = fun | x -> show x
 
 sum_saturated : Int -> EnvRef -> Int -> Int
-let rec sum_saturated n env acc =
+let sum_saturated n env acc =
   if n <= 0 then acc
   else sum_saturated (n - 1) env (acc + local_slot (n % 5) env)
 

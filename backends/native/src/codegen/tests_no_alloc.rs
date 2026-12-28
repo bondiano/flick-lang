@@ -86,7 +86,7 @@ fn no_alloc_accepts_scalar_leaf_and_rejects_allocating_function() {
         false,
     )
     .expect_err("@no_alloc allocating function must fail");
-    assert_eq!(err.code, "P012");
+    assert_eq!(err.code, "T145");
     assert!(
         err.message.contains("@no_alloc") && err.message.contains("allocates memory"),
         "unexpected message: {}",

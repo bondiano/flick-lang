@@ -17,7 +17,7 @@ let size map =
   | Pairs pairs -> 10 * count pairs
 
 count : List a -> Int
-let rec count xs =
+let count xs =
   match xs with
   | [] -> 0
   | [_, ...rest] -> 1 + count rest

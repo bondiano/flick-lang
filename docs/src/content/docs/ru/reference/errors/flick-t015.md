@@ -1,6 +1,6 @@
 ---
 title: "FLICK-T015"
-source_hash: "f7dc8028fa3dfa1f"
+source_hash: "47bf8bfe36da7e66"
 ---
 
 Рекурсивная функция вызывает сама себя с другим типом, чем тот, который определяется (полиморфная рекурсия). Проверяющий разрешает это только в случае, если сигнатура явно квантифицирует все свои переменные с помощью `forall`: тогда тело проверяется в соответствии с сигнатурой, а не выводится.
@@ -9,7 +9,7 @@ source_hash: "f7dc8028fa3dfa1f"
 type Nested a = Flat a | Nest (Nested (List a))
 
 depth : forall a. Nested a -> Float
-let rec depth = fun
+let depth = fun
   | Flat _ -> 0
   | Nest inner -> 1 + depth inner
 ```

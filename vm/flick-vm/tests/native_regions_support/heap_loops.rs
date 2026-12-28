@@ -18,10 +18,10 @@ import List
 type alias Point = { x : Int; y : Int }
 
 points : Int -> List Point -> List Point
-let rec points n acc = if n <= 0 then acc else points (n - 1) (acc ++ [{ x = n; y = n % 4 }])
+let points n acc = if n <= 0 then acc else points (n - 1) (acc ++ [{ x = n; y = n % 4 }])
 
 count : Int -> List Point -> (Int, List Int, String)
-let rec count turns acc =
+let count turns acc =
   let mut total = 0
   let mut items = []
   let mut text = ""
@@ -35,7 +35,7 @@ let rec count turns acc =
   if turns > 3 then count (turns - 1) acc else (total, items, text)
 
 visit : Int -> List Point -> List Point
-let rec visit limit items =
+let visit limit items =
   let mut seen = []
   let mut last = { x = 0; y = 0 }
   for point <- items do
@@ -47,7 +47,7 @@ let rec visit limit items =
   if limit > 6 then visit (limit - 1) (seen ++ [last]) else seen ++ [last] ++ items
 
 applied : Bool -> (Int -> Int)^{} -> List Int -> Int -> Int
-let rec applied doubles other items turns =
+let applied doubles other items turns =
   let mut sum = turns
   for item <- items do
     let apply = if doubles then (fun x -> x * 2 + 1) else other
@@ -55,7 +55,7 @@ let rec applied doubles other items turns =
   if turns > 0 then applied doubles other items (turns - 1) else sum
 
 pairs : Int -> List Point -> List (Point, Point) -> List (Point, Point)
-let rec pairs turns items acc =
+let pairs turns items acc =
   let mut found = acc
   'outer: for left <- items do
     let kept = [left, left]
@@ -68,7 +68,7 @@ let rec pairs turns items acc =
   if turns > 0 then pairs (turns - 1) items found else found
 
 answer : Int -> List Point -> Option Point
-let rec answer n items =
+let answer n items =
   let mut at = 0
   let found = loop {
     let here = List.get at items
@@ -82,7 +82,7 @@ let rec answer n items =
   if n > 5 then answer (n - 1) items else found
 
 write : Int -> List Point -> (Point, Point, Bool)
-let rec write n items =
+let write n items =
   let mut best = { x = 0; y = 0 }
   let mut other = best
   let mut same = true
@@ -94,7 +94,7 @@ let rec write n items =
   if n > 4 then write (n - 1) items else (best, other, same)
 
 rest : Int -> List Point -> List Point
-let rec rest n items =
+let rest n items =
   let mut left = items
   let mut taken = []
   while List.length left > n do
@@ -106,7 +106,7 @@ let rec rest n items =
   if n > 2 then rest (n - 1) (taken ++ left) else taken
 
 mix : Int -> Int -> (Int, Int, Int64)
-let rec mix turns seed =
+let mix turns seed =
   let mut hash = seed
   let mut flags = 0
   let mut wide = 7i64

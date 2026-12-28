@@ -85,7 +85,7 @@ module Test.QueueRepro exposing (run)
 import Queue
 
 fill : Int -> Int -> Queue.Queue none Int ->{Async} Unit
-let rec fill i n q =
+let fill i n q =
   if i >= n then
     ()
   else
@@ -93,7 +93,7 @@ let rec fill i n q =
     fill (i + 1) n q
 
 drain : Int -> Queue.Queue none Int ->{Async} Int
-let rec drain acc q =
+let drain acc q =
   match Queue.take q with
   | Some v -> drain (acc + (v % 7)) q
   | None -> acc
@@ -115,7 +115,7 @@ unexpected : Failure e ->{} Unit
 let unexpected _ = ()
 
 produce : Int -> Int -> Queue.Queue none Int ->{State, Async} Unit
-let rec produce i n q =
+let produce i n q =
   if i >= n then
     let _ = Queue.end q
     ()
@@ -124,7 +124,7 @@ let rec produce i n q =
     produce (i + 1) n q
 
 consume : Int -> Queue.Queue none Int ->{Async} Int
-let rec consume acc q =
+let consume acc q =
   match Queue.take q with
   | Some v -> consume (acc + (v % 7)) q
   | None -> acc
@@ -314,7 +314,7 @@ module Test.QueueLimit exposing (run)
 import Queue
 
 fill : Int -> Queue.Queue none Int ->{Async} Int
-let rec fill i q =
+let fill i q =
   if i >= 100000 then
     i
   else

@@ -68,7 +68,7 @@ const CASES: &str = r#"module App.Map2 exposing (duplicates, cold, eager, combin
 import Ref
 import Host
 spin : Unit -> a
-let rec spin () = spin ()
+let spin () = spin ()
 wrong_first : String -> String -> String
 let wrong_first _ = spin ()
 wrong_second : String -> String -> String

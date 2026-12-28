@@ -32,7 +32,7 @@ let make_transform factor bias = fun sig ->
     | Scale k2 deep -> Scale (k + k2) deep
 
 eval_signal : Signal -> (Int, Int, Int, Int, Int)
-let rec eval_signal sig =
+let eval_signal sig =
   match sig with
   | Pulse v -> (v % 65521, 1, 1, 0, 0)
   | Pair a b -> ((a * 3 + b * 5) % 65521, 1, 0, 1, 0)

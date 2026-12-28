@@ -21,7 +21,7 @@ fetch_num : Int ->{} Int
 foreign pure fetch_num from "host:async" "fetch_num"
 
 sum_loop : Int -> Int -> Int
-let rec sum_loop n acc =
+let sum_loop n acc =
     if n <= 0 then acc else sum_loop (n - 1) (acc + n)
 
 work : Int -> Int
@@ -46,15 +46,15 @@ may_fail : Int ->{} Int
 foreign pure may_fail from "host" "may_fail"
 
 spin : Int -> Int
-let rec spin n =
+let spin n =
     if n <= 0 then 0 else spin (n - 1) + 1
 
 alloc_list : Int -> List Int -> List Int
-let rec alloc_list n acc =
+let alloc_list n acc =
     if n <= 0 then acc else alloc_list (n - 1) ([n] ++ acc)
 
 recurse : Int -> Int
-let rec recurse n =
+let recurse n =
     if n <= 0 then 0 else 1 + recurse (n - 1)
 
 call_err : Int ->{} Int

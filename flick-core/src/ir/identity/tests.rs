@@ -80,10 +80,9 @@ fn callee_edit_changes_transitive_code_but_keeps_local_caller_body() {
 
 #[test]
 fn reordering_mutual_recursion_preserves_group_bytes_and_member_slots() {
-    const EVEN: &str = "  even : Bool -> Bool\n  let even b = if b then true else odd true\n";
-    const ODD: &str = "  odd : Bool -> Bool\n  let odd b = if b then false else even true\n";
-    let source =
-        |a: &str, b: &str| format!("module Calls exposing (even, odd)\nrec {{\n{a}{b}}}\n");
+    const EVEN: &str = "even : Bool -> Bool\nlet even b = if b then true else odd true\n";
+    const ODD: &str = "odd : Bool -> Bool\nlet odd b = if b then false else even true\n";
+    let source = |a: &str, b: &str| format!("module Calls exposing (even, odd)\n{a}{b}");
     let run = |source: &str| {
         let module = lower_text("Calls", source).expect("recursive group");
         let origins = BTreeMap::from([

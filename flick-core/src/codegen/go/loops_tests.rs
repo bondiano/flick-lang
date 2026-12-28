@@ -6,12 +6,10 @@ use super::tests::app;
 fn mutually_recursive_functions_of_different_arities_compile() {
     let go = app(
         "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
-         rec {\n\
-         \x20 f : Int -> Int\n\
-         \x20 let f x = g x 0\n\n\
-         \x20 g : Int -> Int -> Int\n\
-         \x20 let g x y = if y == 0 then f x else y\n\
-         }\n\n\
+         f : Int -> Int\n\
+         let f x = g x 0\n\n\
+         g : Int -> Int -> Int\n\
+         let g x y = if y == 0 then f x else y\n\n\
          main : Unit ->{Host.Console} Unit\n\
          let main () = Platform.stdout_line (show (f 3))\n",
     );
@@ -33,12 +31,10 @@ fn mutually_recursive_functions_of_different_arities_compile() {
 fn a_grouped_function_with_a_unit_or_wildcard_parameter_passes_nil_to_its_group() {
     let go = app(
         "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
-         rec {\n\
-         \x20 start : Unit -> Int\n\
-         \x20 let start () = step 0 1\n\n\
-         \x20 step : Int -> Int -> Int\n\
-         \x20 let step _ acc = if acc == 0 then start () else acc\n\
-         }\n\n\
+         start : Unit -> Int\n\
+         let start () = step 0 1\n\n\
+         step : Int -> Int -> Int\n\
+         let step _ acc = if acc == 0 then start () else acc\n\n\
          main : Unit ->{Host.Console} Unit\n\
          let main () = Platform.stdout_line (show (start ()))\n",
     );
@@ -52,16 +48,14 @@ fn a_grouped_function_with_a_unit_or_wildcard_parameter_passes_nil_to_its_group(
 fn an_effectful_mutual_group_checkpoints_each_iteration() {
     let go = app(
         "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
-         rec {\n\
-         \x20 log_one : Int ->{Host.Console} Int\n\
-         \x20 let log_one n =\n\
-         \x20   if n <= 0 then 0\n\
-         \x20   else\n\
-         \x20     Platform.stdout_line (show n)\n\
-         \x20     log_two (n - 1) n\n\n\
-         \x20 log_two : Int -> Int ->{Host.Console} Int\n\
-         \x20 let log_two n acc = if n <= 0 then acc else log_one (n - 1)\n\
-         }\n\n\
+         log_one : Int ->{Host.Console} Int\n\
+         let log_one n =\n\
+         \x20 if n <= 0 then 0\n\
+         \x20 else\n\
+         \x20   Platform.stdout_line (show n)\n\
+         \x20   log_two (n - 1) n\n\n\
+         log_two : Int -> Int ->{Host.Console} Int\n\
+         let log_two n acc = if n <= 0 then acc else log_one (n - 1)\n\n\
          main : Unit ->{Host.Console} Unit\n\
          let main () = Platform.stdout_line (show (log_one 2))\n",
     );
@@ -78,17 +72,15 @@ fn locals_of_one_grouped_member_do_not_leak_into_another() {
     let go = app(
         "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
          type Box = Box { a : Int; b : Int }\n\n\
-         rec {\n\
-         \x20 first : Box -> Int -> Int\n\
-         \x20 let first box n =\n\
-         \x20   let x = n + 1\n\
-         \x20   match box with\n\
-         \x20   | Box r -> second (x, r.a) { z = 9; a = r.b } (n - 1)\n\n\
-         \x20 second : (Int, Int) -> { z : Int; a : Int } -> Int -> Int\n\
-         \x20 let second pair r n =\n\
-         \x20   match pair with\n\
-         \x20   | (x, y) -> if n <= 0 then x + y + r.a else first (Box { a = x; b = r.a }) n\n\
-         }\n\n\
+         first : Box -> Int -> Int\n\
+         let first box n =\n\
+         \x20 let x = n + 1\n\
+         \x20 match box with\n\
+         \x20 | Box r -> second (x, r.a) { z = 9; a = r.b } (n - 1)\n\n\
+         second : (Int, Int) -> { z : Int; a : Int } -> Int -> Int\n\
+         let second pair r n =\n\
+         \x20 match pair with\n\
+         \x20 | (x, y) -> if n <= 0 then x + y + r.a else first (Box { a = x; b = r.a }) n\n\n\
          main : Unit ->{Host.Console} Unit\n\
          let main () = Platform.stdout_line (show (first (Box { a = 1; b = 2 }) 1))\n",
     );

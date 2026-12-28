@@ -83,6 +83,64 @@ impl RuntimeEmitter {
             "flick_owned_join_check",
             "declare i32 @flick_owned_join_check(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
         );
+        mw.declare_extern(
+            "flick_local_region_enter",
+            "declare void @flick_local_region_enter() nounwind",
+        );
+        mw.declare_extern(
+            "flick_local_region_exit",
+            "declare void @flick_local_region_exit() nounwind",
+        );
+    }
+
+    pub fn require_wasm_err(&mut self, mw: &mut ModuleWriter) {
+        self.require_rc(mw);
+        self.usage.mark_wasm_cabi();
+        mw.declare_extern(
+            "flick_wasm_err_set",
+            "declare void @flick_wasm_err_set(i64, i32) nounwind willreturn",
+        );
+        mw.declare_extern(
+            "flick_wasm_err_pending",
+            "declare i32 @flick_wasm_err_pending() nounwind willreturn",
+        );
+        mw.declare_extern(
+            "flick_wasm_err_take",
+            "declare i32 @flick_wasm_err_take(ptr, ptr) nounwind willreturn",
+        );
+    }
+
+    pub fn require_wit_cabi(&mut self, mw: &mut ModuleWriter) {
+        self.require_rc(mw);
+        self.usage.mark_wasm_cabi();
+        mw.declare_extern(
+            "cabi_realloc",
+            "declare ptr @cabi_realloc(ptr, i32, i32, i32) nounwind",
+        );
+        mw.declare_extern(
+            "flick_arena_mark",
+            "declare i32 @flick_arena_mark() nounwind willreturn",
+        );
+        mw.declare_extern(
+            "flick_arena_reset",
+            "declare void @flick_arena_reset(i32) nounwind",
+        );
+        mw.declare_extern(
+            "flick_cabi_lift_utf16",
+            "declare ptr @flick_cabi_lift_utf16(ptr, i32) nounwind",
+        );
+        mw.declare_extern(
+            "flick_cabi_lower_utf16_borrowed",
+            "declare i32 @flick_cabi_lower_utf16_borrowed(ptr, ptr) nounwind",
+        );
+        mw.declare_extern(
+            "llvm.memcpy.p0.p0.i32",
+            "declare void @llvm.memcpy.p0.p0.i32(ptr noalias writeonly, ptr noalias readonly, i32, i1 immarg)",
+        );
+        mw.declare_extern(
+            "llvm.memset.p0.i32",
+            "declare void @llvm.memset.p0.i32(ptr writeonly, i8, i32, i1 immarg)",
+        );
     }
 
     pub fn require_bytes(&mut self, mw: &mut ModuleWriter) {

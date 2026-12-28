@@ -27,6 +27,12 @@ void flick_arena_reset(uint32_t mark);
 /* Core ownership tokens (never expose private RC header offsets to callers). */
 void *flick_retain(void *ptr);
 void flick_release(void *ptr);
+uint32_t flick_rc_unique(const void *ptr);
+
+/* Freestanding wasm32 synchronous typed error register (zero POSIX / 0 imports). */
+void flick_wasm_err_set(uint64_t err_bits, uint32_t err_is_ptr);
+uint32_t flick_wasm_err_pending(void);
+uint32_t flick_wasm_err_take(uint64_t *bits_out, uint32_t *is_ptr_out);
 
 /* Guest Perceus heap counters matching `tools/wasm-perceus/measure.mjs`. */
 uint32_t flick_heap_live_objects(void);
@@ -40,6 +46,7 @@ uint32_t flick_heap_in_place_reuses(void);
 bool flick_cabi_utf16_well_formed(const uint16_t *units, uint32_t len);
 flick_utf16_t *flick_cabi_lift_utf16(const uint16_t *units, uint32_t len);
 uint32_t flick_cabi_lower_utf16(flick_utf16_t *str, uint32_t *out_pair);
+uint32_t flick_cabi_lower_utf16_borrowed(const flick_utf16_t *str, uint32_t *out_pair);
 
 /* Canonical nested list<string> lift/lower with rollback on mid-list failure. */
 typedef struct flick_cabi_str_pair {

@@ -29,7 +29,7 @@ module App.Main exposing (run)
 import Option
 
 fold : (b -> a -> b) -> b -> List a -> b
-let rec fold f acc xs =
+let fold f acc xs =
   match xs with
   | [] -> acc
   | [x, ...rest] -> fold f (f acc x) rest
@@ -116,7 +116,7 @@ module App.Main exposing (run)
 type Nested a = Flat a | Nest (Nested (List a))
 
 depth : forall a. Nested a -> Int
-let rec depth value =
+let depth value =
   match value with
   | Flat _ -> 0
   | Nest inner -> 1 + depth inner

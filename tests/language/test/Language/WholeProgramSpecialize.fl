@@ -13,7 +13,7 @@ type SearchTree a = EmptyTree | TreeNode (SearchTree a) a (SearchTree a)
   deriving Eq, Show
 
 tree_insert : Ord a => a -> SearchTree a -> SearchTree a
-let rec tree_insert x tree =
+let tree_insert x tree =
   match tree with
   | EmptyTree -> TreeNode EmptyTree x EmptyTree
   | TreeNode left val right ->
@@ -23,7 +23,7 @@ let rec tree_insert x tree =
     | GT -> TreeNode left val (tree_insert x right)
 
 tree_member : Ord a => a -> SearchTree a -> Bool
-let rec tree_member target tree =
+let tree_member target tree =
   match tree with
   | EmptyTree -> false
   | TreeNode left val right ->
@@ -39,7 +39,7 @@ type Entry = Entry Int String
 type Nested a = Flat a | Nest (Nested (List a))
 
 nested_depth : forall a. Nested a -> Int
-let rec nested_depth value =
+let nested_depth value =
   match value with
   | Flat _ -> 0
   | Nest inner -> 1 + nested_depth inner

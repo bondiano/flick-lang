@@ -87,7 +87,7 @@ let unquote line =
 
 /// The HTML of each block of `lines`.
 blocks : List String -> List String
-let rec blocks lines =
+let blocks lines =
   match lines with
   | [] -> []
   | [line, ...rest] ->
@@ -133,7 +133,7 @@ let inline text = String.join "" (spans (String.chars text))
 
 /// The characters before the first `close`, and those after it, if any.
 until : String -> List String -> Option (List String, List String)
-let rec until close chars =
+let until close chars =
   match chars with
   | [] -> None
   | [c, ...rest] ->
@@ -144,7 +144,7 @@ let rec until close chars =
 
 /// The characters before the first `**`, and those after it, if any.
 until_double : List String -> Option (List String, List String)
-let rec until_double chars =
+let until_double chars =
   match chars with
   | [] -> None
   | [c, ...rest] ->
@@ -167,7 +167,7 @@ let wrap tag content = "<" ++ tag ++ ">" ++ content ++ "</" ++ tag ++ ">"
 
 /// The HTML of each inline piece of `chars`.
 spans : List String -> List String
-let rec spans chars =
+let spans chars =
   match chars with
   | [] -> []
   | ["`", ...rest] ->

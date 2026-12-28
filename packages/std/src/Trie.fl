@@ -312,7 +312,7 @@ let map_values_held f (Trie trie) =
     retention call
 
 eq_entries : (v -> v -> Bool) -> List (String, v) -> List (String, v) -> Bool
-let rec eq_entries same xs ys =
+let eq_entries same xs ys =
   match (xs, ys) with
   | ([], []) -> true
   | ([(k1, v1), ...r1], [(k2, v2), ...r2]) -> k1 == k2 && same v1 v2 && eq_entries same r1 r2

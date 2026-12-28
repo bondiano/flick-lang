@@ -45,7 +45,7 @@ let parse s =
   let start = if sign == Some 43 || sign == Some 45 then 1 else 0
   // ASCII digits from `i` to the end
   digits : Int -> Bool
-  let rec digits i =
+  let digits i =
     match String.char_code_at i text with
     | Some c -> c >= 48 && c <= 57 && digits (i + 1)
     | None -> true

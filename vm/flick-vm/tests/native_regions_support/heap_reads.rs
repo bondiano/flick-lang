@@ -23,31 +23,31 @@ texts : Int -> List String
 let texts n = ["ab" ++ show n, "", "żółć" ++ show n, "a😀b" ++ show n ++ "é"]
 
 each_code : String -> Int -> List Int -> List Int
-let rec each_code text at acc =
+let each_code text at acc =
   match String.char_code_at at text with
   | Some code -> each_code text (at + 1) (acc ++ [code])
   | None -> acc
 
 each_point : String -> Int -> List Int -> List Int
-let rec each_point text at acc =
+let each_point text at acc =
   match String.code_point_at at text with
   | Some point -> each_point text (if point > 65535 then at + 2 else at + 1) (acc ++ [point])
   | None -> acc
 
 each_char : String -> Int -> List String -> List String
-let rec each_char text at acc =
+let each_char text at acc =
   match String.char_at at text with
   | Some char -> each_char text (at + 1) ([char ++ "."] ++ acc)
   | None -> acc
 
 each_end : String -> Int -> String -> String
-let rec each_end text at acc =
+let each_end text at acc =
   match String.at at text with
   | Some char -> each_end text (at - 1) (acc ++ char)
   | None -> acc
 
 count : String -> Int -> Int
-let rec count text at =
+let count text at =
   match String.char_at at text with
   | Some _ -> 1 + count text (at + 1)
   | None -> 0
@@ -56,20 +56,20 @@ is_digit : Int -> Bool
 let is_digit code = code >= 48 && code <= 57
 
 number : String -> Int -> Int -> (Int, Int)
-let rec number text at acc =
+let number text at acc =
   match String.char_code_at at text with
   | Some code -> if is_digit code then number text (at + 1) (acc * 10 + code - 48) else (acc, at)
   | None -> (acc, at)
 
 word : String -> Int -> String -> (String, Int)
-let rec word text at acc =
+let word text at acc =
   match String.char_at at text with
   | Some char ->
     if char >= "a" && char <= "z" then word text (at + 1) (acc ++ char) else (acc, at)
   | None -> (acc, at)
 
 lex : String -> Int -> List Token -> List Token
-let rec lex text at acc =
+let lex text at acc =
   match String.char_at at text with
   | None -> acc
   | Some " " -> lex text (at + 1) acc
@@ -85,7 +85,7 @@ let rec lex text at acc =
 
 // two constructors without fields are compared by their names
 matches : Color -> List Color -> Int -> Int
-let rec matches wanted colors acc =
+let matches wanted colors acc =
   match colors with
   | [] -> acc
   | [color, ...rest] ->
@@ -139,7 +139,7 @@ let present n =
   List.map (fun text -> count text 0 + count text (-1)) made
 
 cut : String -> Int -> List String -> List String
-let rec cut text n acc =
+let cut text n acc =
   if n < (-3) then acc
   else
     let found = [

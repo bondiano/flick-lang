@@ -30,7 +30,7 @@ import Platform
 type alias Tagged = { key : Int; orig : Int; tag : String }
 
 lcg_ints : Int -> Int -> List Int -> List Int
-let rec lcg_ints count seed acc =
+let lcg_ints count seed acc =
   if count <= 0 then
     List.reverse acc
   else
@@ -39,7 +39,7 @@ let rec lcg_ints count seed acc =
     lcg_ints (count - 1) next ([val] ++ acc)
 
 make_tagged : List Int -> Int -> List Tagged -> List Tagged
-let rec make_tagged keys idx acc =
+let make_tagged keys idx acc =
   match keys with
   | [] -> List.reverse acc
   | [k, ...rest] ->
@@ -47,7 +47,7 @@ let rec make_tagged keys idx acc =
     make_tagged rest (idx + 1) ([item] ++ acc)
 
 is_stably_sorted : List Tagged -> Bool
-let rec is_stably_sorted xs =
+let is_stably_sorted xs =
   match xs with
   | [] -> true
   | [_] -> true

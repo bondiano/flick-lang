@@ -70,4 +70,4 @@ uses_rec : Int
 let uses_rec = callee base
 
 reads_value : Int -> Int
-let rec reads_value n = if n <= 0 then base else reads_value (n - 1)
+let reads_value n = if n <= 0 then base else reads_value (n - 1)

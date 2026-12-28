@@ -364,6 +364,7 @@ impl Session {
             if compiled.name.starts_with("Repl.") || compiled.test {
                 continue;
             }
+            self.forget_redefinitions(&compiled.name);
             let norm_path = normalize(&compiled.path);
             let source_text = self.sources.get(compiled.file).text.clone();
             self.pinned_modules.insert(norm_path.clone(), source_text);

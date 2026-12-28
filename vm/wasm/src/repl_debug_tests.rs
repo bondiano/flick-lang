@@ -57,7 +57,7 @@ fn in_frame(driver: &mut TestDriver, input: &str) -> Value {
 #[test]
 fn a_function_breakpoint_stops_each_call_and_a_phrase_sees_the_frame() {
     let mut driver = TestDriver::new(None);
-    driver.eval("let rec fact n = if n <= 1 then 1 else n * fact (n - 1)");
+    driver.eval("let fact n = if n <= 1 then 1 else n * fact (n - 1)");
     let sources: Vec<Value> = (driver.core.debug_sources())
         .map(|source| {
             let input = (source.input).map(|(file, runs)| json!({ "file": file, "runs": runs }));
@@ -113,7 +113,7 @@ fn a_function_breakpoint_stops_each_call_and_a_phrase_sees_the_frame() {
 #[test]
 fn abort_ends_the_paused_phrase_and_forgets_where_it_stopped() {
     let mut driver = TestDriver::new(None);
-    driver.eval("let rec fact n = if n <= 1 then 1 else n * fact (n - 1)");
+    driver.eval("let fact n = if n <= 1 then 1 else n * fact (n - 1)");
     text(&mut driver, ":break Repl.P1.fact");
     assert_eq!(driver.eval("fact 2")["status"], "stopped");
     assert_eq!(command(&mut driver, ":abort")["abort"], true);

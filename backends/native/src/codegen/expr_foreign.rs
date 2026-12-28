@@ -11,9 +11,7 @@ use super::closure::{emit_partial_application, lower_closure_call, lower_direct_
 use super::expr::{FnLower, format_call_args};
 use super::numeric::LlvmVal;
 use super::ownership::{collect_used_locals, emit_release_val};
-use super::runtime_calls::TAG_ADT;
 use super::types::{LlvmType, llvm_type_of_ref_unboxed, split_fun_type};
-use super::unboxed::emit_construct_unboxed;
 
 impl FnLower<'_> {
     #[expect(
@@ -92,6 +90,8 @@ impl FnLower<'_> {
                         "{cl_reg} = call ptr @{}({head_str})",
                         sig.llvm_name
                     ));
+                    let head_may_fail = self.fn_may_fail(target);
+                    self.emit_wasm_err_check(head_may_fail);
                     let cl_val = LlvmVal::new(LlvmType::Ptr, cl_reg);
                     let rest = &args[split..];
                     let mut rest_live = vec![BTreeSet::new(); rest.len()];
@@ -100,10 +100,15 @@ impl FnLower<'_> {
                         rest_live[i].clone_from(&acc);
                         collect_used_locals(rest[i], &self.direct_closures, &mut acc);
                     }
+                    let tmark = self.wasm_temps_mark();
+                    self.wasm_push_temp(&cl_val);
                     let mut rest_vals = Vec::with_capacity(rest.len());
                     for (a, lv) in rest.iter().zip(&rest_live) {
-                        rest_vals.push(self.lower_expr_live(a, lv)?);
+                        let v = self.lower_expr_live(a, lv)?;
+                        self.wasm_push_temp(&v);
+                        rest_vals.push(v);
                     }
+                    self.wasm_truncate_temps(tmark);
                     let ret_ty = match &expr.rep {
                         ValueRep::Unboxed(t) => {
                             llvm_type_of_ref_unboxed(self.program, self.catalog, t)
@@ -112,6 +117,7 @@ impl FnLower<'_> {
                     };
                     let out = lower_closure_call(self, &cl_val, &rest_vals, ret_ty);
                     emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &cl_val);
+                    self.emit_wasm_err_check(true);
                     return Ok(out);
                 }
                 let evaled = self.eval_args(&args, &sig.params[..args.len()], live_after)?;
@@ -125,6 +131,8 @@ impl FnLower<'_> {
                     sig.ret.ir_name(),
                     sig.llvm_name
                 ));
+                let callee_may_fail = self.fn_may_fail(target);
+                self.emit_wasm_err_check(callee_may_fail);
                 Ok(LlvmVal::new(sig.ret, res))
             }
             // Direct one-shot `resume(arg)` inside a selective-CPS handler arm (`#2532`):
@@ -157,10 +165,13 @@ impl FnLower<'_> {
                     arg_live[i].clone_from(&acc);
                     collect_used_locals(args[i], &self.direct_closures, &mut acc);
                 }
+                let tmark = self.wasm_temps_mark();
                 let mut evaled_args = Vec::with_capacity(args.len());
                 for ((a, &pty), lv) in args.iter().zip(&dc.param_tys).zip(&arg_live) {
                     let v = self.lower_expr_live(a, lv)?;
-                    evaled_args.push(self.coerce(v, pty));
+                    let c = self.coerce(v, pty);
+                    self.wasm_push_temp(&c);
+                    evaled_args.push(c);
                 }
                 let mut call_vals = Vec::with_capacity(dc.captures.len() + evaled_args.len());
                 for (idx, (cap_name, cap_ty)) in dc.captures.iter().enumerate() {
@@ -171,6 +182,7 @@ impl FnLower<'_> {
                     let cv = self.use_local_owned(cap_name, &cap_live, expr.span)?;
                     call_vals.push(self.coerce(cv, *cap_ty));
                 }
+                self.wasm_truncate_temps(tmark);
                 call_vals.extend(evaled_args);
                 let args_str = format_call_args(&call_vals);
                 let res = self.fw.fresh_reg("sroa");
@@ -179,6 +191,7 @@ impl FnLower<'_> {
                     dc.ret_ty.ir_name(),
                     dc.llvm_name
                 ));
+                self.emit_wasm_err_check(dc.may_fail);
                 Ok(LlvmVal::new(dc.ret_ty, res))
             }
             // Immediately invoked lambda `(\x -> body)(arg)`: zero heap allocation!
@@ -193,10 +206,13 @@ impl FnLower<'_> {
                     arg_live[i].clone_from(&acc);
                     collect_used_locals(args[i], &self.direct_closures, &mut acc);
                 }
+                let tmark = self.wasm_temps_mark();
                 let mut evaled_args = Vec::with_capacity(args.len());
                 for ((a, &pty), lv) in args.iter().zip(&dc.param_tys).zip(&arg_live) {
                     let v = self.lower_expr_live(a, lv)?;
-                    evaled_args.push(self.coerce(v, pty));
+                    let c = self.coerce(v, pty);
+                    self.wasm_push_temp(&c);
+                    evaled_args.push(c);
                 }
                 let mut call_vals = Vec::with_capacity(dc.captures.len() + evaled_args.len());
                 for (idx, (cap_name, cap_ty)) in dc.captures.iter().enumerate() {
@@ -207,6 +223,7 @@ impl FnLower<'_> {
                     let cv = self.use_local_owned(cap_name, &cap_live, expr.span)?;
                     call_vals.push(self.coerce(cv, *cap_ty));
                 }
+                self.wasm_truncate_temps(tmark);
                 call_vals.extend(evaled_args);
                 let args_str = format_call_args(&call_vals);
                 let res = self.fw.fresh_reg("immcl");
@@ -215,72 +232,11 @@ impl FnLower<'_> {
                     dc.ret_ty.ir_name(),
                     dc.llvm_name
                 ));
+                self.emit_wasm_err_check(dc.may_fail);
                 Ok(LlvmVal::new(dc.ret_ty, res))
             }
             SpecExprKind::Construct { ctor, .. } => {
-                let info = self
-                    .registry
-                    .lookup(&ctor.module, &ctor.name)
-                    .cloned()
-                    .ok_or_else(|| {
-                        CodegenError::at(
-                            expr.span,
-                            format!("unknown constructor `{}.{}`", ctor.module, ctor.name),
-                        )
-                    })?;
-                let field_tys =
-                    self.catalog
-                        .resolve_ctor_fields(self.program, ctor, expr.ty.as_ref());
-                let use_tys = if field_tys.len() == args.len() {
-                    field_tys
-                } else {
-                    info.field_types.clone()
-                };
-                let mut arg_live = vec![BTreeSet::new(); args.len()];
-                let mut acc = live_after.clone();
-                for i in (0..args.len()).rev() {
-                    arg_live[i].clone_from(&acc);
-                    collect_used_locals(args[i], &self.direct_closures, &mut acc);
-                }
-                let mut vals = Vec::with_capacity(args.len());
-                for ((arg, fty), lv) in args.iter().zip(&use_tys).zip(&arg_live) {
-                    let v = self.lower_expr_live(arg, lv)?;
-                    vals.push(self.coerce(v, *fty));
-                }
-                let adt_ty = self
-                    .catalog
-                    .resolve_ctor_type(self.program, ctor, expr.ty.as_ref());
-                if let LlvmType::Agg(agg_id) = adt_ty {
-                    return Ok(emit_construct_unboxed(
-                        self.catalog,
-                        &mut self.fw,
-                        agg_id,
-                        info.tag,
-                        &vals,
-                    ));
-                }
-                if let Some((arena_reg, needs_fin)) = self.active_arena_for(expr) {
-                    return Ok(self.rt.emit_arena_heap_aggregate(
-                        self.mw,
-                        &mut self.fw,
-                        self.catalog,
-                        &arena_reg,
-                        needs_fin,
-                        TAG_ADT,
-                        &info.tag.to_string(),
-                        &vals,
-                    ));
-                }
-                let reuse_tok = self.pending_reuse.take();
-                Ok(self.rt.emit_heap_aggregate_with_reuse(
-                    self.mw,
-                    &mut self.fw,
-                    self.catalog,
-                    reuse_tok.as_ref(),
-                    TAG_ADT,
-                    &info.tag.to_string(),
-                    &vals,
-                ))
+                self.lower_ctor_apply(ctor, &args, expr, live_after)
             }
             SpecExprKind::Perform { effect, op, .. } => {
                 let key = (effect.clone(), op.clone());
@@ -326,6 +282,7 @@ impl FnLower<'_> {
                                 .collect()
                         })
                     };
+                let tmark = self.wasm_temps_mark();
                 let mut evaled_args = Vec::with_capacity(args.len());
                 let (cl_val, rel_cl) = if arg_first_flags.first().copied().unwrap_or(false) {
                     let mut arg_live = vec![BTreeSet::new(); args.len()];
@@ -346,10 +303,12 @@ impl FnLower<'_> {
                             _ => *a,
                         };
                         let v = self.lower_expr_live(raw_a, lv)?;
-                        evaled_args.push(match expected {
+                        let c = match expected {
                             Some(t) => self.coerce(v, t),
                             None => v,
-                        });
+                        };
+                        self.wasm_push_temp(&c);
+                        evaled_args.push(c);
                     }
                     self.borrow_expr(head, live_after)?
                 } else {
@@ -358,6 +317,9 @@ impl FnLower<'_> {
                         collect_used_locals(a, &self.direct_closures, &mut head_live);
                     }
                     let borrowed = self.borrow_expr(head, &head_live)?;
+                    if borrowed.1 {
+                        self.wasm_push_temp(&borrowed.0);
+                    }
                     let mut arg_live = vec![BTreeSet::new(); args.len()];
                     let mut acc = live_after.clone();
                     for i in (0..args.len()).rev() {
@@ -375,13 +337,16 @@ impl FnLower<'_> {
                             _ => *a,
                         };
                         let v = self.lower_expr_live(raw_a, lv)?;
-                        evaled_args.push(match expected {
+                        let c = match expected {
                             Some(t) => self.coerce(v, t),
                             None => v,
-                        });
+                        };
+                        self.wasm_push_temp(&c);
+                        evaled_args.push(c);
                     }
                     borrowed
                 };
+                self.wasm_truncate_temps(tmark);
                 let ret_ty = match &expr.rep {
                     ValueRep::Unboxed(t) => llvm_type_of_ref_unboxed(self.program, self.catalog, t),
                     ValueRep::Boxed => LlvmType::Ptr,
@@ -397,11 +362,17 @@ impl FnLower<'_> {
                     }
                     let is_last = end == stages.len();
                     let call_ret = if is_last { ret_ty } else { LlvmType::Ptr };
+                    let stage_tmark = self.wasm_temps_mark();
+                    for remaining in &evaled_args[end..] {
+                        self.wasm_push_temp(remaining);
+                    }
                     let next =
                         lower_closure_call(self, &cur_cl, &evaled_args[start..end], call_ret);
                     if cur_rel {
                         emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &cur_cl);
                     }
+                    self.emit_wasm_err_check(true);
+                    self.wasm_truncate_temps(stage_tmark);
                     if is_last {
                         break next;
                     }

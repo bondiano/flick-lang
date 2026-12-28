@@ -29,7 +29,7 @@ let render_inline_code source =
   else
     let limit = if total % 2 == 0 then total - 2 else total
     walk : Int -> List String -> List Ui -> List Ui
-    let rec walk idx rest acc =
+    let walk idx rest acc =
       match rest with
       | [] -> acc
       | [seg, ...tail] ->
@@ -238,7 +238,7 @@ let render_test_chunk raw =
   let parts = String.split "\n" raw
   let total = List.length parts
   walk : Int -> List String -> List Ui -> List Ui
-  let rec walk idx rest acc =
+  let walk idx rest acc =
     match rest with
     | [] -> acc
     | [line, ...tail] ->

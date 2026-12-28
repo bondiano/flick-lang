@@ -12,7 +12,7 @@ fn make_src(use_list: bool, n_files: usize) -> String {
 compact_list : List Seg -> List Seg -> Int
 let compact_list files_rev gaps =
   step : List Seg -> List Seg -> Int -> Int
-  let rec step fs gs acc =
+  let step fs gs acc =
     match fs with
     | [] -> acc
     | [f, ...rest] ->
@@ -31,7 +31,7 @@ let compact_list files_rev gaps =
     } else {
         r"
 find_gap_map : Int -> Int -> Int -> Int -> OrderedMap.OrderedMap Int Seg -> Option (Int, Seg)
-let rec find_gap_map idx m fpos flen gm =
+let find_gap_map idx m fpos flen gm =
   if idx >= m then None
   else
     match OrderedMap.get idx gm with
@@ -45,13 +45,13 @@ compact_map : List Seg -> List Seg -> Int
 let compact_map files_rev gaps =
   let m = List.length gaps
   init_map : Int -> List Seg -> OrderedMap.OrderedMap Int Seg -> OrderedMap.OrderedMap Int Seg
-  let rec init_map i gs gm =
+  let init_map i gs gm =
     match gs with
     | [] -> gm
     | [g, ...rest] -> init_map (i + 1) rest (OrderedMap.insert i g gm)
   let gm0 = init_map 0 gaps OrderedMap.empty
   step : List Seg -> OrderedMap.OrderedMap Int Seg -> Int -> Int
-  let rec step fs gm acc =
+  let step fs gm acc =
     match fs with
     | [] -> acc
     | [f, ...rest] ->
@@ -83,7 +83,7 @@ type alias Seg = {{ pos : Int; len : Int; id : Int }}
 build_disk : Int -> (List Seg, List Seg)
 let build_disk n_files =
   step : Int -> Int -> List Seg -> List Seg -> (List Seg, List Seg)
-  let rec step i pos files gaps =
+  let step i pos files gaps =
     if i >= n_files then (files, gaps)
     else
       let flen = ((i * 7 + 3) % 9) + 1

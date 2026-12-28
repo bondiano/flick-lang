@@ -122,7 +122,7 @@ quiet : Failure e -> Unit
 let quiet _ = ()
 
 wait_ready : Slot ->{State, Async} Int
-let rec wait_ready s =
+let wait_ready s =
   if Ordered.load_field Ordered.Acquire (Record.label : Record.Label "ready") s then
     Ordered.load_field Ordered.Relaxed (Record.label : Record.Label "val") s
   else

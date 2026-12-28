@@ -33,7 +33,7 @@ let twins p =
 
 /// Each value shown with the `Show` it holds.
 joined : List Showable -> String
-let rec joined items =
+let joined items =
   match items with
   | [] -> ""
   | [last] -> describe last

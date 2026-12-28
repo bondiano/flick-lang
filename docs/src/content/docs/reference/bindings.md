@@ -166,19 +166,47 @@ let first_sum target xs ys =
 
 ## Recursion
 
-Top-level declarations may use each other in any order, but recursion is
-explicit: a function that uses itself is `let rec`, and functions that use
-each other are defined in one `rec { … }` group (`FLICK-T017`). Only functions
-recurse; a value that would be evaluated while it is defined is `FLICK-T012`.
+Top-level functions can refer to themselves and each other in any order.
+Flick infers which functions to check together. A cycle that would evaluate
+a value during its own definition is an error (`FLICK-T012`).
+
+Local declarations still come into scope in order. A local function can
+call itself by name if that name is not already in scope. If it is, the
+body of a plain `let` still sees the outer binding. Write `let rec` to call
+the local function itself instead.
+
+```flick
+step : Int -> Int
+let step = (+ 10)
+
+outer : Int -> Int
+let outer x =
+  let step n = if n == 0 then 0 else step (n - 1) + 1
+  step x
+
+self : Int -> Int
+let self x =
+  let rec step n = if n == 0 then 0 else step (n - 1) + 1
+  step x
+```
+
+The first local function calls the module's `step`, so `outer 3` returns
+`13`. The second calls itself, so `self 3` returns `3`.
+
+Both `let rec` and `rec { … }` remain valid. Run `flick check --fix --only T149`
+to remove redundant markers. The fix unwraps a group when the compiler
+already infers that its members belong together. It preserves explicit
+groups that force otherwise independent functions to be checked together.
+Fix any errors in a file before running this migration on it.
 
 A recursive function may call itself at another type only when its
 signature starts with a `forall` that binds all its variables; otherwise
 that call is `FLICK-T015` (or a type mismatch when inferred without a
-signature). Private `let rec` bindings, local `let rec` helpers, and private
-members of a `rec { … }` group may omit their signatures under the default
-`[lint] require-signatures = "exported"`, and their monomorphic recursive types
-and effect stages are inferred together before generalization. The members of a
-`rec` group call each other at their own types without `forall`, whatever their
+signature). Under the default `[lint] require-signatures = "exported"`,
+private and local recursive functions may omit their signatures. Flick infers
+their monomorphic recursive types and effect stages together before
+generalization. Members of a recursive group call each other at their own
+types without `forall`, whatever their
 variables are named: `odd_len` of `List b -> Bool` called from `even_len` of
 `List a -> Bool` on a `List a` is the same type.
 
@@ -186,7 +214,7 @@ variables are named: `odd_len` of `List b -> Bool` called from `even_len` of
 type Nested a = Flat a | Nest (Nested (List a))
 
 depth : forall a. Nested a -> Float
-let rec depth = fun
+let depth = fun
   | Flat _ -> 0
   | Nest inner -> 1 + depth inner
 ```

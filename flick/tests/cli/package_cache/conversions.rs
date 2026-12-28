@@ -144,7 +144,7 @@ fn conflicting_source_and_target_instances_meet_at_the_consumer() {
                 r"module General exposing (..)
 import Provider exposing (Source(..))
 impossible : Source a -> b
-let rec impossible (Source rest) = impossible rest
+let impossible (Source rest) = impossible rest
 instance Into (Source a) b =
   let into = impossible
 ",

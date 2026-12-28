@@ -147,13 +147,13 @@ effect Tick =
   control step : Int ->{} Int
 
 score_tree : JVal -> Int
-let rec score_tree v =
+let score_tree v =
   match v with
   | JLeaf n t -> n + String.length t
   | JPair k l r -> String.length k + score_tree l + score_tree r
 
 parse_step : Int -> Int -> Int -> Int
-let rec parse_step i n acc =
+let parse_step i n acc =
   if i >= n then acc
   else
     let id_s = show i
@@ -270,14 +270,14 @@ let run_escape_closure_and_ref k =
   f 10 + score_tree (Ref.get box_ref)
 
 build_spike_depth : Int -> JVal -> Int
-let rec build_spike_depth rem acc_node =
+let build_spike_depth rem acc_node =
   if rem <= 0 then score_tree acc_node
   else
     let next = JPair "sp" (JLeaf rem "payload") acc_node
     build_spike_depth (rem - 1) next
 
 parse_spike_loop : Int -> Int -> Int -> Int -> Int
-let rec parse_spike_loop i n spike_at acc =
+let parse_spike_loop i n spike_at acc =
   if i >= n then acc
   else
     let delta =

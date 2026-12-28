@@ -247,7 +247,7 @@ fn repl_listen_unix_socket_0600_shares_session_interrupts_across_clients_and_res
         (1u64, "let shared_from_a = 40"),
         (2, "import Ref"),
         (3, "let! cell = Ref.make 1"),
-        (4, "spin : Int -> Int\nlet rec spin n = spin (n + 1)"),
+        (4, "spin : Int -> Int\nlet spin n = spin (n + 1)"),
     ] {
         write_rpc(
             &mut a_write,

@@ -11,7 +11,7 @@ use super::expr::FnLower;
 use super::numeric::LlvmVal;
 use super::pattern::collect_pat_binders;
 use super::types::LlvmType;
-use super::unboxed::{emit_box_value, emit_unbox_value};
+use super::unboxed::{emit_box_value, emit_coerce_agg, emit_unbox_value};
 
 impl FnLower<'_> {
     pub(super) fn coerce(&mut self, val: LlvmVal, target: LlvmType) -> LlvmVal {
@@ -32,6 +32,15 @@ impl FnLower<'_> {
                 ));
                 LlvmVal::new(b, reg)
             }
+            (LlvmType::Agg(from_id), LlvmType::Agg(to_id)) => emit_coerce_agg(
+                self.catalog,
+                self.mw,
+                self.rt,
+                &mut self.fw,
+                &val,
+                from_id,
+                to_id,
+            ),
             (_, LlvmType::Ptr) => {
                 emit_box_value(self.catalog, self.mw, self.rt, &mut self.fw, &val)
             }
@@ -121,7 +130,7 @@ pub(super) fn collect_free_locals(
     out: &mut BTreeSet<String>,
 ) {
     match &expr.kind {
-        SpecExprKind::Local(name) => {
+        SpecExprKind::Local(name) | SpecExprKind::Var(name) => {
             if !bound.contains(name) && available.contains_key(name) {
                 out.insert(name.clone());
             }
@@ -199,15 +208,52 @@ pub(super) fn collect_free_locals(
                 collect_free_locals(&arm.body, &inner, available, out);
             }
         }
-        SpecExprKind::Tuple(es) | SpecExprKind::List(es) => {
+        SpecExprKind::Tuple(es) | SpecExprKind::List(es) | SpecExprKind::Storage(_, es, _) => {
             for e in es {
                 collect_free_locals(e, bound, available, out);
             }
         }
-        SpecExprKind::Record { fields, .. } => {
+        SpecExprKind::Record { fields, .. } | SpecExprKind::Dictionary(fields) => {
             for (_, e) in fields {
                 collect_free_locals(e, bound, available, out);
             }
+        }
+        SpecExprKind::UpdateOffset { record, fields } => {
+            collect_free_locals(record, bound, available, out);
+            for (_, _, _, e) in fields {
+                collect_free_locals(e, bound, available, out);
+            }
+        }
+        SpecExprKind::UpdateByLabel { record, fields } => {
+            collect_free_locals(record, bound, available, out);
+            for (_, e) in fields {
+                collect_free_locals(e, bound, available, out);
+            }
+        }
+        SpecExprKind::Generate { body, limit, .. } => {
+            collect_free_locals(body, bound, available, out);
+            if let Some(lim) = limit {
+                collect_free_locals(lim, bound, available, out);
+            }
+        }
+        SpecExprKind::Each {
+            stop,
+            source,
+            pat,
+            body,
+            ..
+        } => {
+            if let Some(st) = stop {
+                collect_free_locals(st, bound, available, out);
+            }
+            collect_free_locals(source, bound, available, out);
+            let mut inner = bound.clone();
+            let mut names = Vec::new();
+            collect_pat_binders(pat, &mut names);
+            for n in names {
+                inner.insert(n.to_owned());
+            }
+            collect_free_locals(body, &inner, available, out);
         }
         SpecExprKind::Lambda { params, body } => {
             let mut inner = bound.clone();

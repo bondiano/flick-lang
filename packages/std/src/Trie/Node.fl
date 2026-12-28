@@ -31,7 +31,7 @@ let cursor key len at = {
 
 /// Builds a fresh chain of nodes for the remaining units of the key.
 put_new : Cursor -> (String, v) -> Node v
-let rec put_new pos entry =
+let put_new pos entry =
   let next = pos.at + 1
   if next == pos.len then
     Node { code = pos.code; entry = Some entry; left = Tip; mid = Tip; right = Tip }
@@ -46,7 +46,7 @@ let rec put_new pos entry =
 
 /// The tree with `entry` where the key leads, and whether the key was absent.
 put : Cursor -> (String, v) -> Node v -> { node : Node v; added : Bool }
-let rec put pos entry node =
+let put pos entry node =
   match node with
   | Tip -> { node = put_new pos entry; added = true }
   | Node n ->
@@ -78,7 +78,7 @@ let pruned_node n =
 
 /// The tree without the entry where the key leads, or `None` if absent.
 drop : Cursor -> Node v -> Option (Node v)
-let rec drop pos node =
+let drop pos node =
   match node with
   | Tip -> None
   | Node n ->
@@ -101,7 +101,7 @@ let rec drop pos node =
 
 /// The node where the remaining units of the prefix lead, if present.
 under_node : Cursor -> Node v -> Option (Node v)
-let rec under_node pos node =
+let under_node pos node =
   match node with
   | Tip -> None
   | Node n ->
@@ -122,7 +122,7 @@ let find pos node =
 
 collect_entries :
   Node v -> { items : Chain (String, v); count : Int } -> { items : Chain (String, v); count : Int }
-let rec collect_entries node acc =
+let collect_entries node acc =
   match node with
   | Tip -> acc
   | Node n ->
@@ -135,7 +135,7 @@ let rec collect_entries node acc =
     collect_entries n.left acc3
 
 collect_keys : Node v -> { items : KeyChain; count : Int } -> { items : KeyChain; count : Int }
-let rec collect_keys node acc =
+let collect_keys node acc =
   match node with
   | Tip -> acc
   | Node n ->
@@ -148,7 +148,7 @@ let rec collect_keys node acc =
     collect_keys n.left acc3
 
 build_chain : Int -> Chain a -> { xs : List a; rest : Chain a }
-let rec build_chain n cur =
+let build_chain n cur =
   if n <= 0 then
     ({ xs = []; rest = cur })
   else if n == 1 then
@@ -177,7 +177,7 @@ chain_to_list : { items : Chain a; count : Int } -> List a
 let chain_to_list acc = (build_chain acc.count acc.items).xs
 
 build_key_chain : Int -> KeyChain -> { xs : List String; rest : KeyChain }
-let rec build_key_chain n cur =
+let build_key_chain n cur =
   if n <= 0 then
     ({ xs = []; rest = cur })
   else if n == 1 then
@@ -207,7 +207,7 @@ let key_chain_to_list acc = (build_key_chain acc.count acc.items).xs
 
 /// The last entry on the remaining path, or `best` if none.
 longest : Cursor -> Node v -> Option (String, v) -> Option (String, v)
-let rec longest pos node best =
+let longest pos node best =
   match node with
   | Tip -> best
   | Node n ->
@@ -221,7 +221,7 @@ let rec longest pos node best =
       if next == pos.len then next_best else longest (cursor pos.key pos.len next) n.mid next_best
 
 reduce_node : z -> (z -> v -> String -> z)^c -> Node v -> z
-let rec reduce_node acc f node =
+let reduce_node acc f node =
   match node with
   | Tip -> acc
   | Node n ->
@@ -234,7 +234,7 @@ let rec reduce_node acc f node =
     reduce_node acc3 f n.right
 
 map_node_key : (v -> String -> b)^c -> Node v -> Node b
-let rec map_node_key f node =
+let map_node_key f node =
   match node with
   | Tip -> Tip
   | Node n ->
@@ -248,7 +248,7 @@ let rec map_node_key f node =
     Node { code = n.code; entry; left; mid; right }
 
 filter_node : (v -> String -> Bool)^c -> Node v -> { node : Node v; count : Int }
-let rec filter_node f node =
+let filter_node f node =
   match node with
   | Tip -> { node = Tip; count = 0 }
   | Node n ->
@@ -277,7 +277,7 @@ type WalkFrame v = VisitNode (Node v) | EmitEntry (String, v)
 type FrameStack v = Done | Push (WalkFrame v) (FrameStack v)
 
 walk_next : FrameStack v -> Option ((String, v), FrameStack v)
-let rec walk_next frames =
+let walk_next frames =
   match frames with
   | Done -> None
   | Push (EmitEntry pair) rest -> Some (pair, rest)
@@ -292,7 +292,7 @@ let rec walk_next frames =
     walk_next (Push (VisitNode n.left) with_entry)
 
 map_node : (v^u -> b)^c -> (Node v)^d -> (Node b)^c
-let rec map_node f node =
+let map_node f node =
   match node with
   | Tip -> Tip
   | Node n ->

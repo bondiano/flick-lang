@@ -44,7 +44,7 @@ ms : Float -> Duration.Duration
 let ms n = Result.with_default Duration.zero (Duration.millis n)
 
 each : List String -> (String ->{Host.Console} Unit) ->{Host.Console} Unit
-let rec each xs f =
+let each xs f =
   match xs with
   | [] -> ()
   | [x, ...rest] ->

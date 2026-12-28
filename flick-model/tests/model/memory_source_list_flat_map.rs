@@ -44,7 +44,7 @@ const CASES: &str = r#"
 rows : String -> List String
 let rows text = flat_map_list (if _1 == "skip" then [] else [text ++ _1, _1, _1]) ["a", "skip", "b"]
 spin : Unit -> a
-let rec spin () = spin ()
+let spin () = spin ()
 cold : String -> List String
 let cold seed =
   let _partial = flat_map_list ([seed ++ _ ++ spin ()])

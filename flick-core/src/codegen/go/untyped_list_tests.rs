@@ -368,10 +368,10 @@ let use_funs s =
   let at xs i = Option.with_default 0 (List.get i xs)
   let double_plus_one x = x * 2 + 1
   tail_sum : Int -> Int -> Int
-  let rec tail_sum i acc =
+  let tail_sum i acc =
     if i >= List.length cs then acc else tail_sum (i + 1) (acc + at cs i)
   fib : Int -> Int
-  let rec fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
+  let fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
   let indices = [0, 1, 2, 3]
   let mapped_partial = List.map (at cs) indices
   let mapped_direct = List.map double_plus_one indices
@@ -530,22 +530,20 @@ import Host
 import List
 import Platform
 
-rec {
-  even_len : List a -> Bool
-  let even_len xs =
-    match xs with
-    | [] -> true
-    | [_, ...rest] -> odd_len rest
+even_len : List a -> Bool
+let even_len xs =
+  match xs with
+  | [] -> true
+  | [_, ...rest] -> odd_len rest
 
-  odd_len : List a -> Bool
-  let odd_len xs =
-    let ys = xs
-    match ys with
-    | [] -> false
-    | [_, ...rest] ->
-      let next = rest
-      even_len next
-}
+odd_len : List a -> Bool
+let odd_len xs =
+  let ys = xs
+  match ys with
+  | [] -> false
+  | [_, ...rest] ->
+    let next = rest
+    even_len next
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =

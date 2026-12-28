@@ -95,7 +95,7 @@ let check_scalars () =
   check_bool_and_signed s && check_unsigned_and_spread s
 
 worker_bump : { atomic hits : Int } -> Int -> List Int ->{State, Async} List Int
-let rec worker_bump counter remaining acc =
+let worker_bump counter remaining acc =
   if remaining <= 0 then
     acc
   else

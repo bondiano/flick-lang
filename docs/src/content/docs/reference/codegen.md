@@ -199,7 +199,7 @@ because the addition still has to run after the call returns.
 
 ```flick
 sum : Float -> List Float -> Float
-let rec sum = fun
+let sum = fun
   | acc, [] -> acc
   | acc, [x, ...rest] -> sum (acc + x) rest
 ```
@@ -230,13 +230,11 @@ Pure top-level functions whose tail calls form a cycle share a loop with a
 member selector. Each public function enters that loop at its own member:
 
 ```flick
-rec {
-  is_even : Float -> Bool
-  let is_even n = if n == 0 then true else is_odd (n - 1)
+is_even : Float -> Bool
+let is_even n = if n == 0 then true else is_odd (n - 1)
 
-  is_odd : Float -> Bool
-  let is_odd n = if n == 0 then false else is_even (n - 1)
-}
+is_odd : Float -> Bool
+let is_odd n = if n == 0 then false else is_even (n - 1)
 ```
 
 These parity functions expect a non-negative integer; the loop transform

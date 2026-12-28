@@ -223,23 +223,23 @@ import Platform
 type IntList = Nil | Cons Int IntList
 
 build : Int -> IntList ->{} IntList
-let rec build n acc =
+let build n acc =
   if n <= 0 then acc else build (n - 1) (Cons n acc)
 
 map_inc : IntList ->{} IntList
-let rec map_inc xs =
+let map_inc xs =
   match xs with
   | Nil -> Nil
   | Cons h t -> Cons (h + 1) (map_inc t)
 
 rev_into : IntList -> IntList ->{} IntList
-let rec rev_into xs acc =
+let rev_into xs acc =
   match xs with
   | Nil -> acc
   | Cons h t -> rev_into t (Cons h acc)
 
 filter_even : IntList ->{} IntList
-let rec filter_even xs =
+let filter_even xs =
   match xs with
   | Nil -> Nil
   | Cons h t ->
@@ -247,7 +247,7 @@ let rec filter_even xs =
       else filter_even t
 
 sum : IntList -> Int ->{} Int
-let rec sum xs acc =
+let sum xs acc =
   match xs with
   | Nil -> acc
   | Cons h t -> sum t (acc + h)
@@ -271,23 +271,23 @@ import Platform
 type IntList = Nil | Cons Int IntList
 
 build : Int -> IntList -> IntList
-let rec build n acc =
+let build n acc =
   if n <= 0 then acc else build (n - 1) (Cons n acc)
 
 map_inc : IntList -> IntList
-let rec map_inc xs =
+let map_inc xs =
   match xs with
   | Nil -> Nil
   | Cons h t -> Cons (h + 1) (map_inc t)
 
 rev_into : IntList -> IntList -> IntList
-let rec rev_into xs acc =
+let rev_into xs acc =
   match xs with
   | Nil -> acc
   | Cons h t -> rev_into t (Cons h acc)
 
 filter_even : IntList -> IntList
-let rec filter_even xs =
+let filter_even xs =
   match xs with
   | Nil -> Nil
   | Cons h t ->
@@ -295,7 +295,7 @@ let rec filter_even xs =
       else filter_even t
 
 to_csv : IntList -> String
-let rec to_csv xs =
+let to_csv xs =
   match xs with
   | Nil -> ""
   | Cons h Nil -> show h
@@ -370,7 +370,7 @@ import Platform
 type Tree = Leaf | Node Tree Int Tree
 
 insert : Int -> Tree ->{} Tree
-let rec insert k t =
+let insert k t =
   match t with
   | Leaf -> Node Leaf k Leaf
   | Node l v r ->
@@ -379,13 +379,13 @@ let rec insert k t =
       else Node l v r
 
 tree_map : Tree ->{} Tree
-let rec tree_map t =
+let tree_map t =
   match t with
   | Leaf -> Leaf
   | Node l v r -> Node (tree_map l) (v * 10) (tree_map r)
 
 inorder : Tree ->{} String
-let rec inorder t =
+let inorder t =
   match t with
   | Leaf -> ""
   | Node l v r ->
@@ -490,15 +490,15 @@ let show_shape s =
   | Pair a b -> "Pair(" ++ show a ++ "," ++ show b ++ ")"
 
 flip_n : Int -> Color -> Color
-let rec flip_n n c =
+let flip_n n c =
   if n <= 0 then c else flip_n (n - 1) (flip c)
 
 collapse_n : Int -> Shape -> Shape
-let rec collapse_n n s =
+let collapse_n n s =
   if n <= 0 then s else collapse_n (n - 1) (collapse s)
 
 rebox_n : Int -> ShowBox -> ShowBox
-let rec rebox_n n b =
+let rebox_n n b =
   if n <= 0 then b else rebox_n (n - 1) (rebox b)
 
 main : Unit ->{State, Host.Console} Unit

@@ -23,6 +23,7 @@ pub(crate) use unused::item_removal;
 pub(crate) use unused::unused_proof_premises;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use uses::Reference as SyntaxReference;
+pub(crate) use uses::free_values;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn syntax_references(module: &Module) -> Vec<SyntaxReference> {

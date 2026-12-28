@@ -52,7 +52,7 @@ quiet : Failure e -> Unit
 let quiet _ = ()
 
 await_publication : PubCell ->{State, Async} Int
-let rec await_publication cell =
+let await_publication cell =
   if Ordered.load_field Ordered.Acquire (Record.label : Record.Label "ready") cell then
     Ordered.load_field Ordered.Relaxed (Record.label : Record.Label "payload") cell
   else

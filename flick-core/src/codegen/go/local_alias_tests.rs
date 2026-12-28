@@ -45,7 +45,7 @@ scan_cursor : Int -> Int
 let scan_cursor n =
   let c0 = { pos = 0; limit = n; step = 2 }
   go : Cursor -> Int -> Int -> Int -> Int
-  let rec go cur acc bonus weight =
+  let go cur acc bonus weight =
     if cur.pos >= cur.limit then
       acc + bonus
     else
@@ -57,7 +57,7 @@ effectful_loop : Int ->{State} Int
 let effectful_loop n =
   let total = Ref.make 0
   feed : Int -> Int ->{State} Int
-  let rec feed i step =
+  let feed i step =
     if i >= n then
       Ref.get total
     else
@@ -281,7 +281,7 @@ exercise : Int ->{State} (Int, Int, Int, List Int, Int)
 let exercise n =
   let hits = Ref.make 0
   count_down : Int -> Int ->{State} Int
-  let rec count_down k acc =
+  let count_down k acc =
     if k <= 0 then
       acc
     else
@@ -290,10 +290,10 @@ let exercise n =
   let sum = count_down n 0
 
   fib : Int -> Int
-  let rec fib k =
+  let fib k =
     if k < 2 then k else fib (k - 1) + fib (k - 2)
   sum_fibs : Int -> Int -> Int
-  let rec sum_fibs k acc =
+  let sum_fibs k acc =
     if k <= 0 then acc else sum_fibs (k - 1) (acc + fib k)
   let fib_total = sum_fibs n 0
 

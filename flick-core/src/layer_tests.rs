@@ -12,6 +12,7 @@ const LAYERS: &[&[&str]] = &[
         "diagnostics",
         "clock",
         "parallel",
+        "scc",
         "world",
         "implicit_packages",
         "manifest",

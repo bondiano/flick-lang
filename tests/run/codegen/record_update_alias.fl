@@ -76,17 +76,16 @@ let looped n =
 // Calls that keep it or give it back. Recursion keeps them from being inlined.
 
 itself : Int -> Point -> Point
-let rec itself n p = if n > 0 then itself (n - 1) p else p
+let itself n p = if n > 0 then itself (n - 1) p else p
 
 pick : Int -> Point -> Point -> Point
-let rec pick n h other =
-  if n > 0 then pick (n - 1) h other else if h.x > 1 then itself 0 h else other
+let pick n h other = if n > 0 then pick (n - 1) h other else if h.x > 1 then itself 0 h else other
 
 both : Int -> Point -> Point -> (Point, Point)
-let rec both n a b = if n > 0 then both (n - 1) a b else (a, b)
+let both n a b = if n > 0 then both (n - 1) a b else (a, b)
 
 weigh : Int -> Int -> Point -> Int
-let rec weigh n k p = if n > 0 then weigh (n - 1) k p else k * 100 + p.x
+let weigh n k p = if n > 0 then weigh (n - 1) k p else k * 100 + p.x
 
 keep : Ref Point -> Point ->{State} Point
 let keep r h =

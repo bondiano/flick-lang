@@ -83,6 +83,43 @@ call_greet ()
 }
 
 #[test]
+fn repl_redef_generalizes_the_type_for_queries_and_new_calls() {
+    let script = r#"let f x = x + 1
+let call () = f 10
+let saved = f
+(call (), saved 10)
+:redef let f x = x
+:t f
+:t saved
+let text = f "hello"
+text
+(call (), saved 10)
+:quit
+"#;
+    let output = run_repl_piped(script, &["--keep-going"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    let results: Vec<_> = stdout
+        .lines()
+        .filter(|line| !line.starts_with("redefined "))
+        .collect();
+    assert_eq!(
+        results,
+        [
+            "(11, 11) : (Int, Int)",
+            "a -> a",
+            "Int -> Int",
+            "\"hello\" : String",
+            "(10, 11) : (Int, Int)",
+        ]
+    );
+}
+
+#[test]
 fn repl_redef_type_migration_and_migrate_command_via_cli() {
     let script = "\
 import Ref

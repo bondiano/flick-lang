@@ -150,7 +150,7 @@ proof add_zero (x : Int) where equal (x + 0) x = refl
 
 ```flick fail T082
 last : List a -> Option a
-let rec last = fun
+let last = fun
   | [] -> None
   | [x] -> Some x
   | [_, ...rest] -> last rest

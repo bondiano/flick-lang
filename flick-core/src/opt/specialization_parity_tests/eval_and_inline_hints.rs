@@ -168,7 +168,7 @@ let priv_trap n = priv_pow n + 1n
 
 @inline always
 rec_always : Int -> Int
-let rec rec_always n = if n <= 0 then 0 else n + rec_always (n - 1)
+let rec_always n = if n <= 0 then 0 else n + rec_always (n - 1)
 ";
 
 const MODES_APP: &str = "\

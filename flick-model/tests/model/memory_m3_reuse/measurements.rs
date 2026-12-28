@@ -37,11 +37,11 @@ import Host
 import Platform
 type IntList = Nil | Cons Int IntList
 build : Int -> IntList ->{} IntList
-let rec build n acc = if n <= 0 then acc else build (n - 1) (Cons n acc)
+let build n acc = if n <= 0 then acc else build (n - 1) (Cons n acc)
 map_inc : IntList ->{} IntList
-let rec map_inc xs = match xs with | Nil -> Nil | Cons h t -> Cons (h + 1) (map_inc t)
+let map_inc xs = match xs with | Nil -> Nil | Cons h t -> Cons (h + 1) (map_inc t)
 sum : IntList -> Int ->{} Int
-let rec sum xs acc = match xs with | Nil -> acc | Cons h t -> sum t (acc + h)
+let sum xs acc = match xs with | Nil -> acc | Cons h t -> sum t (acc + h)
 main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line (show (sum (map_inc (build 100 Nil)) 0))
 ",
@@ -62,11 +62,11 @@ import Host
 import Platform
 type IntList = Nil | Cons Int IntList
 build : Int -> IntList ->{} IntList
-let rec build n acc = if n <= 0 then acc else build (n - 1) (Cons n acc)
+let build n acc = if n <= 0 then acc else build (n - 1) (Cons n acc)
 rev_into : IntList -> IntList ->{} IntList
-let rec rev_into xs acc = match xs with | Nil -> acc | Cons h t -> rev_into t (Cons h acc)
+let rev_into xs acc = match xs with | Nil -> acc | Cons h t -> rev_into t (Cons h acc)
 sum : IntList -> Int ->{} Int
-let rec sum xs acc = match xs with | Nil -> acc | Cons h t -> sum t (acc + h)
+let sum xs acc = match xs with | Nil -> acc | Cons h t -> sum t (acc + h)
 main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line (show (sum (rev_into (build 100 Nil) Nil) 0))
 ",
@@ -87,14 +87,14 @@ import Host
 import Platform
 type IntList = Nil | Cons Int IntList
 build : Int -> IntList ->{} IntList
-let rec build n acc = if n <= 0 then acc else build (n - 1) (Cons n acc)
+let build n acc = if n <= 0 then acc else build (n - 1) (Cons n acc)
 filter_even : IntList ->{} IntList
-let rec filter_even xs =
+let filter_even xs =
   match xs with
   | Nil -> Nil
   | Cons h t -> if h % 2 == 0 then Cons h (filter_even t) else filter_even t
 sum : IntList -> Int ->{} Int
-let rec sum xs acc = match xs with | Nil -> acc | Cons h t -> sum t (acc + h)
+let sum xs acc = match xs with | Nil -> acc | Cons h t -> sum t (acc + h)
 main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line (show (sum (filter_even (build 100 Nil)) 0))
 ",
@@ -115,11 +115,11 @@ import Host
 import Platform
 type Tree = Leaf | Node Tree Int Tree
 mk : Int -> Int ->{} Tree
-let rec mk d v = if d <= 0 then Leaf else Node (mk (d - 1) (v * 2)) v (mk (d - 1) (v * 2 + 1))
+let mk d v = if d <= 0 then Leaf else Node (mk (d - 1) (v * 2)) v (mk (d - 1) (v * 2 + 1))
 tmap : Tree ->{} Tree
-let rec tmap t = match t with | Leaf -> Leaf | Node l v r -> Node (tmap l) (v + 1) (tmap r)
+let tmap t = match t with | Leaf -> Leaf | Node l v r -> Node (tmap l) (v + 1) (tmap r)
 tsum : Tree ->{} Int
-let rec tsum t = match t with | Leaf -> 0 | Node l v r -> v + tsum l + tsum r
+let tsum t = match t with | Leaf -> 0 | Node l v r -> v + tsum l + tsum r
 main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line (show (tsum (tmap (mk 6 1))))
 ",
@@ -140,7 +140,7 @@ import Host
 import Platform
 type Tree = Leaf | Node Tree Int Tree
 insert : Int -> Tree ->{} Tree
-let rec insert k t =
+let insert k t =
   match t with
   | Leaf -> Node Leaf k Leaf
   | Node l v r ->
@@ -148,9 +148,9 @@ let rec insert k t =
       else if k > v then Node l v (insert k r)
       else Node l v r
 fill : Int -> Tree ->{} Tree
-let rec fill n t = if n <= 0 then t else fill (n - 1) (insert ((n * 17) % 40) t)
+let fill n t = if n <= 0 then t else fill (n - 1) (insert ((n * 17) % 40) t)
 tcount : Tree ->{} Int
-let rec tcount t = match t with | Leaf -> 0 | Node l _ r -> 1 + tcount l + tcount r
+let tcount t = match t with | Leaf -> 0 | Node l _ r -> 1 + tcount l + tcount r
 main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line (show (tcount (fill 40 Leaf)))
 ",
@@ -171,7 +171,7 @@ import Host
 import Platform
 type alias Point = { x : Int; y : Int }
 step : Int -> Point ->{} Point
-let rec step n p = if n <= 0 then p else step (n - 1) { ...p; x = p.x + 1; y = p.y + 2 }
+let step n p = if n <= 0 then p else step (n - 1) { ...p; x = p.x + 1; y = p.y + 2 }
 main : Unit ->{Host.Console} Unit
 let main () =
   let p = step 100 { x = 0; y = 0 }
@@ -194,7 +194,7 @@ import Host
 import Platform
 type alias Point = { x : Int; y : Int }
 step : Int -> Point ->{} Point
-let rec step n p =
+let step n p =
   if n <= 0 then p
   else
     let { x; y } = p
@@ -221,11 +221,11 @@ import Host
 import Platform
 type IntList = Nil | Cons Int IntList
 build : Int -> IntList ->{} IntList
-let rec build n acc = if n <= 0 then acc else build (n - 1) (Cons n acc)
+let build n acc = if n <= 0 then acc else build (n - 1) (Cons n acc)
 map_inc : IntList ->{} IntList
-let rec map_inc xs = match xs with | Nil -> Nil | Cons h t -> Cons (h + 1) (map_inc t)
+let map_inc xs = match xs with | Nil -> Nil | Cons h t -> Cons (h + 1) (map_inc t)
 sum : IntList -> Int ->{} Int
-let rec sum xs acc = match xs with | Nil -> acc | Cons h t -> sum t (acc + h)
+let sum xs acc = match xs with | Nil -> acc | Cons h t -> sum t (acc + h)
 main : Unit ->{Host.Console} Unit
 let main () =
   let orig = build 50 Nil
@@ -249,7 +249,7 @@ import Host
 import Platform
 type alias Point = { x : Int; y : Int }
 bump_shared : Int -> Point -> Int ->{} Int
-let rec bump_shared n orig acc =
+let bump_shared n orig acc =
   if n <= 0 then acc
   else
     let next = { ...orig; x = orig.x + n; y = orig.y + 1 }
@@ -277,9 +277,9 @@ import Host
 type IntList = Nil | Cons Int IntList
 type error BadItem = BadItem Int
 build : Int -> IntList -> IntList
-let rec build n acc = if n <= 0 then acc else build (n - 1) (Cons n acc)
+let build n acc = if n <= 0 then acc else build (n - 1) (Cons n acc)
 map_fallible : IntList ->{; BadItem} IntList
-let rec map_fallible xs =
+let map_fallible xs =
   match xs with
   | Nil -> Nil
   | Cons h t ->
@@ -316,9 +316,9 @@ import Host
 type IntList = Nil | Cons Int IntList
 type error BadItem = BadItem Int
 build : Int -> IntList -> IntList
-let rec build n acc = if n <= 0 then acc else build (n - 1) (Cons n acc)
+let build n acc = if n <= 0 then acc else build (n - 1) (Cons n acc)
 rev_fallible : IntList -> IntList ->{; BadItem} IntList
-let rec rev_fallible xs acc =
+let rev_fallible xs acc =
   match xs with
   | Nil -> acc
   | Cons h t ->

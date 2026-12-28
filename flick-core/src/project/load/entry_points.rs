@@ -38,6 +38,26 @@ pub fn check_for(
     (output.diagnostics, output.fresh)
 }
 
+/// Like [`check_for`], including optional source migrations for `check --fix`.
+#[cfg(feature = "ide")]
+pub fn check_for_fixes(
+    host: &dyn Host,
+    sources: &mut SourceMap,
+    project: Option<&Project>,
+    roots: &[PathBuf],
+    packages: Option<&PackageCache>,
+    target: Option<&TargetOverride>,
+    cache: Option<&mut ModuleCache>,
+) -> (Vec<Diagnostic>, Vec<Fresh>) {
+    let mut output = run_in(host, sources, project, roots, Mode::Fix, cache, packages, target);
+    for module in &output.analyzed {
+        if roots.contains(&module.path) {
+            module.add_recursion_fixes(sources, &mut output.diagnostics);
+        }
+    }
+    (output.diagnostics, output.fresh)
+}
+
 /// Checks `roots` (absolute `.fl` paths) and their transitive imports, also
 /// verifying proofs and every contract declared in `roots`.
 #[cfg(feature = "contracts")]

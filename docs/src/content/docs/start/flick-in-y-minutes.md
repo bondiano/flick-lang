@@ -128,7 +128,9 @@ let gaps = ((_2 - _1) 3 8, (_1 * _1) 4)      // (5, 16)
 let point = (_, 0) 7                        // (7, 0)
 ```
 
-With `use`, the rest of the block becomes the callback. Use `use a b <- f` for two parameters or `use <- f` for a callback that takes `()`. Mark self-recursion with `let rec` and put mutually recursive functions in one `rec` group. Polymorphic recursion needs an explicit `forall` binding every type variable.
+With `use`, the rest of the block becomes the callback. Use `use a b <- f` for two parameters or `use <- f` for a callback that takes `()`.
+
+Flick infers recursion. Here `sum` calls itself, and `even` and `odd` call each other. Polymorphic recursion needs an explicit `forall` binding every type variable.
 
 ```flick
 with_stop : (String -> a) -> a
@@ -140,22 +142,20 @@ let greet () =
   "Hello, " ++ stop           // "Hello, Oslo"
 
 sum : List Int -> Int
-let rec sum xs =
+let sum xs =
   match xs with
   | [] -> 0
   | [x, ...rest] -> x + sum rest
 
-rec {
-  even : List a -> Bool
-  let even = fun
-    | [] -> true
-    | [_, ...xs] -> odd xs
+even : List a -> Bool
+let even = fun
+  | [] -> true
+  | [_, ...xs] -> odd xs
 
-  odd : List a -> Bool
-  let odd = fun
-    | [] -> false
-    | [_, ...xs] -> even xs
-}
+odd : List a -> Bool
+let odd = fun
+  | [] -> false
+  | [_, ...xs] -> even xs
 ```
 
 An immediately applied lambda can infer its parameter type from the argument, as in `(fun h -> h ()) greet`. By default, [`FLICK-T097`](../../reference/errors/flick-t097/) requires a shorter equivalent form when one exists. For example, `fun x -> x` becomes `identity`.

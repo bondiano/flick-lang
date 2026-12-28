@@ -73,7 +73,7 @@ let utf8_width b =
 continuations : Bytes.Bytes -> Int -> Int -> Int -> Int -> Int
 let continuations bytes at lead width =
   scan : Int -> Int
-  let rec scan index =
+  let scan index =
     if index == width then
       index
     else
@@ -88,7 +88,7 @@ let continuations bytes at lead width =
   scan
 
 decode_at : Bytes.Bytes -> Int -> List String -> String
-let rec decode_at bytes at pieces =
+let decode_at bytes at pieces =
   match Bytes.get at bytes with
   | None -> String.join "" (List.reverse pieces)
   | Some lead ->

@@ -188,7 +188,7 @@ import Host
 import Platform
 
 big_pick : Int -> Option BigInt
-let rec big_pick n = if n <= 0 then None else if n == 1 then Some 42n else big_pick (n - 1)
+let big_pick n = if n <= 0 then None else if n == 1 then Some 42n else big_pick (n - 1)
 
 main : Unit ->{Host.Arguments, Host.Console; AppError} Unit
 let main () =
