@@ -2,56 +2,18 @@
 
 #[path = "../../flick-vm/tests/embed_rust_support/mod.rs"]
 mod embed_rust_support;
+mod programs;
 
 use std::env;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use embed_rust_support::compile_library_image;
 use flick_embedded_test::{Report, Scenario, run};
 use flick_vm::image::VmImage;
+use programs::{image, root, scenario};
 
 /// Enough for each program to run until it waits.
 const WHOLE: u64 = 1_000_000;
-
-fn root() -> PathBuf {
-    (Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2))
-        .expect("the repository")
-        .to_owned()
-}
-
-fn sources(directory: &Path, out: &mut Vec<(String, String)>) {
-    let entries = fs::read_dir(directory).expect("a directory of sources");
-    for path in entries.map(|entry| entry.expect("an entry").path()) {
-        if path.is_dir() {
-            sources(&path, out);
-        } else if path.extension().is_some_and(|it| it == "fl") {
-            let text = fs::read_to_string(&path).expect("a source");
-            out.push((path.display().to_string(), text));
-        }
-    }
-}
-
-fn image() -> VmImage {
-    let mut files = Vec::new();
-    for package in [
-        "packages/device",
-        "examples/threshold",
-        "vm/embedded-test/programs",
-    ] {
-        sources(&root().join(package).join("src"), &mut files);
-    }
-    files.sort();
-    let files: Vec<(&str, &str)> = (files.iter())
-        .map(|(path, text)| (path.as_str(), text.as_str()))
-        .collect();
-    compile_library_image(&files)
-}
-
-fn scenario(name: &str) -> String {
-    let path = root().join(format!("vm/embedded-test/scenarios/{name}.json"));
-    fs::read_to_string(path).expect(name)
-}
 
 fn play(image: &VmImage, text: &str) -> Result<Report, String> {
     run(image, &Scenario::parse(text)?, WHOLE)

@@ -308,6 +308,32 @@ test("a zeroed lease clears just its own bytes on acquisition and return", async
   assert.equal(exit.cause, undefined);
 });
 
+// JavaScript has no exact allocation counter: this shows that the storage is the
+// same, and says nothing about the small objects around a lease.
+test("a returned slot is lent again as the same object in the same block", async () => {
+  const block = new ArrayBuffer(96);
+  const pools = bufferPoolMake(new PlacedArena(block), 8, [3, 2], 0);
+  assert.ok(pools._tag === "Some");
+  const pool = pools.value;
+  const exit = await root(() => scopeRun(() => {
+    const kept = bufferPoolAcquire(pool);
+    const first = bufferPoolAcquire(pool);
+    assert.ok(kept._tag === "Some" && first._tag === "Some");
+    assert.equal(bufferPoolAcquire(pool)._tag, "None");
+    assert.equal(bufferPoolAcquire(pool), bufferPoolAcquire(pool), "a refusal is one shared value");
+    first.value.write(0, 9);
+    bufferPoolRelease(first.value);
+    const again = bufferPoolAcquire(pool);
+    assert.ok(again._tag === "Some");
+    assert.equal(again.value, first.value);
+    assert.equal(again.value.arena.block().buffer, block);
+    assert.equal(again.value.read(0), 9);
+    bufferPoolRelease(again.value);
+    bufferPoolRelease(kept.value);
+  }));
+  assert.equal(exit.cause, undefined);
+});
+
 test("interrupting a zeroed static lease clears the slot before ordinary reuse", async () => {
   const pool = staticArea(8, 3, 7);
   const exit = await root(() => scopeRun(() => {

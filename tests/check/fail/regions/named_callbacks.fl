@@ -1,0 +1,84 @@
+// A named function lets out no more than its eta expansion: what it is lent
+// leaves the loan in no form, whether the function steps through the region
+// or not.
+module App.NamedCallbacksFail exposing (..)
+
+import Arena
+import Buffer exposing (RangeError)
+import Buffer.Local as LocalBuffer
+import Buffer.Range as Range exposing (Range)
+import BufferPool exposing (Lease, Slot)
+
+type Box a = Box a
+
+pass : Range u a ->{mut u} Range u a
+let pass range =
+  ignore (Range.get range 0)
+  range
+
+wrap : Range u a ->{mut u} Box (Range u a)
+let wrap range =
+  ignore (Range.get range 0)
+  Box range
+
+later : Range u a ->{mut u} (Unit ->{mut u} Option a)
+let later range =
+  ignore (Range.get range 0)
+  fun () -> Range.get range 0
+
+slot_pass : Slot u n a ->{mut u} Slot u n a
+let slot_pass slot =
+  ignore (BufferPool.copy_out slot)
+  slot
+
+slot_later : Slot u n a ->{mut u} (Unit ->{mut u} List a)
+let slot_later slot =
+  ignore (BufferPool.copy_out slot)
+  fun () -> BufferPool.copy_out slot
+
+range_leaves : LocalBuffer.Mutable s m n a ->{mut s} Unit
+let range_leaves b = ignore (LocalBuffer.lend b 0 1 pass)
+//                                                  ^^^^ FLICK-T007 this value needs region `u` live: the type variable `u` would escape the scope of its `forall`
+
+boxed_range_leaves : Arena.Buffer s m n a ->{State, Scope s} Unit
+let boxed_range_leaves b = ignore (Arena.lend b 0 1 wrap)
+//                                                  ^^^^ FLICK-T007 this value needs region `u` live: the type variable `u` would escape the scope of its `forall`
+
+reader_leaves : Slot u n a ->{mut u} Unit
+let reader_leaves slot = ignore (BufferPool.lend slot 0 1 later)
+//                                                        ^^^^^ FLICK-T007 this value needs region `v` live: the type variable `v` would escape the scope of its `forall`
+
+slot_leaves : Lease t m n a ->{State} Lease t m n a
+let slot_leaves lease =
+  ignore (BufferPool.borrow lease slot_pass)
+//                                ^^^^^^^^^ FLICK-T134 this value needs region `u` live: the slot of a lease cannot outlive the callback it is lent to
+  lease
+
+slot_reader_leaves : Lease t m n a ->{State} Lease t m n a
+let slot_reader_leaves lease =
+  ignore (BufferPool.borrow lease slot_later)
+//                                ^^^^^^^^^^ FLICK-T134 this value needs region `u` live: the slot of a lease cannot outlive the callback it is lent to
+  lease
+
+// under a local name, and in a branch
+local_leaves : Bool -> Lease t m n a ->{State} Lease t m n a
+let local_leaves which lease =
+  let mine = slot_pass
+  ignore (BufferPool.borrow lease mine)
+//                                ^^^^ FLICK-T134 this value needs region `u` live: the slot of a lease cannot outlive the callback it is lent to
+  ignore (BufferPool.borrow lease (if which then identity else slot_pass))
+//                                               ^^^^^^^^ FLICK-T134 expected `Slot u n a ->{mut u} _`, found `Slot u n a -> Slot u n a`: the slot of a lease cannot outlive the callback it is lent to
+//                                                             ^^^^^^^^^ FLICK-T007 this value needs region `u` live: the type variable `u` would escape the scope of its `forall`
+  lease
+
+// through a function that passes the callback on
+borrow_once : Lease t m n a -> Once (forall (u : Region). Slot u n a ->{mut u} b) ->{State} (b, Lease t m n a)
+let borrow_once lease f =
+  let result = BufferPool.borrow lease f
+  (result, lease)
+
+once_leaves : Lease t m n a ->{State} Lease t m n a
+let once_leaves lease =
+  let (_, back) = borrow_once lease slot_pass
+//                                  ^^^^^^^^^ FLICK-T007 this value needs region `u` live: the type variable `u` would escape the scope of its `forall`
+  back

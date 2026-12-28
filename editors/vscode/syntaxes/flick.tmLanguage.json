@@ -409,6 +409,14 @@
     "keywords": {
       "patterns": [
         { "name": "keyword.other.flick", "match": "\\\\" },
+        {
+          "comment": "the package of `import my-lib.Duration` is one name, whatever its parts spell",
+          "match": "(?<![.\\w])(import)[ \\t]+([a-z][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)+)(?=\\.)",
+          "captures": {
+            "1": { "name": "keyword.other.flick" },
+            "2": { "name": "variable.other.flick" }
+          }
+        },
         { "name": "constant.language.boolean.flick", "match": "(?<![.\\w])(?:true|false)\\b" },
         { "name": "keyword.control.flick", "match": "(?<![.\\w])(?:(?:loop|defer|errdefer|result)\\b(?=[ \\t]*\\{)|while\\b(?=[^,;\\r\\n]*\\bdo\\b))" },
         {
