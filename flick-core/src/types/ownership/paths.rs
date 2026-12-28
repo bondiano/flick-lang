@@ -37,15 +37,23 @@ impl Checker<'_> {
         if steps.iter().any(|step| fields::is_optional(step)) {
             return None;
         }
-        let root = root?;
-        let local = self.direct_local_target(root).or_else(|| {
-            // a section's placeholder, as in `(borrow_owned _.inner ...)`
-            let holes = &self.cx.hole_locals;
-            let hole = holes.iter().rev().find(|(range, _)| *range == root.range());
-            hole.filter(|_| matches!(root.kind, K::HoleExpr | K::PlaceholderExpr))
-                .map(|&(_, local)| local)
-        })?;
-        Some((local, node.range()))
+        Some((self.field_receiver_local(root?)?, node.range()))
+    }
+
+    /// A named receiver or a section parameter, including the implicit
+    /// receiver of each field in `.{ a; b }`. Storage reads borrow either.
+    pub(super) fn field_receiver_local(&self, receiver: &Node) -> Option<usize> {
+        if matches!(receiver.kind, K::HoleExpr | K::PlaceholderExpr) {
+            let key = receiver.range();
+            return self
+                .cx
+                .hole_locals
+                .iter()
+                .rev()
+                .find(|(range, _)| *range == key)
+                .map(|&(_, local)| local);
+        }
+        self.direct_local_target(receiver)
     }
 
     /// Whether the field read at `span` is part of the path a loan lends.

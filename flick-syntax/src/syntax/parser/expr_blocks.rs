@@ -35,6 +35,7 @@ pub(super) fn starts_expr_at(p: &Parser, offset: usize) -> bool {
         | K::IgnoreKw
         | K::EchoKw
         | K::FunKw
+        | K::Backslash
         | K::MatchKw
         | K::TryKw
         | K::IfKw

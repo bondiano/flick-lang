@@ -10,6 +10,7 @@ c07f96b57a1a65fd  02-computations:17  type UserId = UserId String
 0132888d2341123b  03-types-and-classes:132  apply_twice :
 79fff19c5abba49b  03-types-and-classes:146  type alias User = { name : String }
 9bdd6c03c6da66f8  03b-records-and-instances:14  name :
+7db2952e975374b4  03b-records-and-instances:34  contact :
 b4436e6d7ab7b639  03b-records-and-instances:30  merged : { name : String; active : Bool }
 ed8ee388120ed3f8  03b-records-and-instances:62  type ConversionError = ConversionError String
 ecba8ed13060594d  03b-records-and-instances:73  class Collection c a | c -> a =

@@ -29,7 +29,8 @@ let named users =
 fn rewritten(text: &str, needle: &str, shift: u32, title: &str) -> String {
     let (f, text) = main(text);
     let at = f.at("App.Main", needle, 0) + shift;
-    let a = action(&f, at, at, title).unwrap_or_else(|| panic!("{title} at {needle}"));
+    let a = action(&f, at, at, title)
+        .unwrap_or_else(|| panic!("{title} at {needle}: {:?}", f.ide().analysis.diagnostics));
     assert_eq!(a.kind, "refactor.rewrite");
     let fixed = applied(&text, &a);
     let checked = main(&fixed).0;
@@ -117,4 +118,86 @@ fn other_functions_are_left() {
 fn an_unfinished_accessor_is_left() {
     let text = PROGRAM.replace("let get_city = .address.city", "let get_city = .address.");
     assert!(!offered(&text, ".address.", 1, "write"));
+}
+
+const PROJECTIONS: &str = r"module App.Main exposing (..)
+
+import List
+
+type alias User = { id : Int; email : String; admin : Bool }
+
+contacts : List User -> List { id : Int; email : String }
+let contacts users = List.map (\u -> { id = u.id; email = u.email }) users
+
+address : User -> { email : String }
+let address = fun u -> { email = u.email }
+";
+
+#[test]
+fn projection_keeps_field_order_and_the_record_around_a_single_field() {
+    let fixed = rewritten(
+        PROJECTIONS,
+        "u.email",
+        2,
+        "use the projection `.{ id; email }`",
+    );
+    assert!(fixed.contains("List.map .{ id; email } users"), "{fixed}");
+    let expanded = rewritten(&fixed, ".{ id", 3, "write `.{ id; email }` as a function");
+    assert!(
+        expanded.contains("List.map (fun x -> { id = x.id; email = x.email }) users"),
+        "{expanded}"
+    );
+    let fixed = rewritten(PROJECTIONS, "fun u", 1, "use the projection");
+    assert!(fixed.contains("let address = .{ email }\n"), "{fixed}");
+}
+
+#[test]
+fn projection_keeps_parentheses_when_the_dot_would_attach_to_the_callee() {
+    let text = PROJECTIONS.replace("List.map (", "List.map(");
+    let fixed = rewritten(&text, r"\u", 0, "use the projection");
+    assert!(fixed.contains("List.map(.{ id; email }) users"), "{fixed}");
+}
+
+#[test]
+fn a_missing_signature_does_not_hide_the_projection() {
+    let text = "module App.Main exposing (..)\nlet select = fun u -> { id = u.id }\n";
+    assert!(offered(text, "fun u", 1, "use the projection `.{ id }`"));
+}
+
+#[test]
+fn a_projection_only_replaces_same_name_reads_of_the_single_parameter() {
+    let text = r"module App.Main exposing (main)
+
+type alias User = { id : Int; email : String }
+
+main : Int
+let main = 1
+
+let renamed = \u -> { address = u.email }
+let nested = \u -> { email = u.contact.email }
+let optional = \u -> { email = u.?email }
+let unrelated other = \u -> { id = u.id; email = other.email }
+let changed = \u -> { id = u.id + 1 }
+let spread = \u -> { ...u; id = u.id }
+let duplicate = \u -> { id = u.id; id = u.id }
+let comment = \u -> { id = /* keep */ u.id }
+let commented_projection = .{ id; /* keep */ email }
+let typed = \(u : User) -> { id = u.id }
+let multiple = \u v -> { id = u.id }
+let shadowed other = \u -> { id =
+  let u = other
+  u.id
+}
+let incomplete = \u -> { id = u.id; email = u. }
+";
+    let (f, _) = main(text);
+    let at = f.at("App.Main", ".{ id", 0);
+    assert!(action(&f, at, at, "write `.{").is_none());
+    for (offset, _) in text.match_indices('\\') {
+        let at = super::to_u32(offset);
+        assert!(
+            action(&f, at, at, "use the projection").is_none(),
+            "{offset}"
+        );
+    }
 }
