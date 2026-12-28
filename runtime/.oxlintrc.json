@@ -82,22 +82,17 @@
               {
                 "group": [
                   "effect/reactivity",
-                  "effect/reactivity/*"
+                  "effect/reactivity/*",
+                  "react",
+                  "react/*",
+                  "react-dom",
+                  "react-dom/*"
                 ],
-                "message": "reach effect/reactivity through src/effect/reactivity or src/atoms.ts, so swapping the registry stays in one layer"
+                "message": "UI belongs to portable MVU programs and the browser host."
               }
             ]
           }
         ]
-      }
-    },
-    {
-      "files": [
-        "src/atoms.ts",
-        "src/effect/reactivity/**"
-      ],
-      "rules": {
-        "no-restricted-imports": "off"
       }
     }
   ]

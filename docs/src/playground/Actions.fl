@@ -81,12 +81,10 @@ import State exposing (
   writable,
 )
 import TestExtract
-import Atom
+import Site
 import Effect
 import Duration
 import Host
-import RawCause
-import Failure
 import Platform
 
 foreign from "./highlight.ts"
@@ -229,10 +227,10 @@ foreign from "./lesson.ts"
     arity 0
 }
 
-update : Atom.Writable Model -> (Model -> Model) ->{Atom.Write} Unit
-let update model f = Atom.update model f
+update : Site.Port Model -> (Model -> Model) ->{IO} Unit
+let update = Site.dispatch
 
-syntax_failure : Atom.Writable Model -> String ->{Atom.Write} Unit
+syntax_failure : Site.Port Model -> String ->{IO} Unit
 let syntax_failure model message =
   update model (fun m -> {
     ...m
@@ -242,9 +240,9 @@ let syntax_failure model message =
     syntax_error = message
   })
 
-paint_generated : Atom.Writable Model ->{Atom.Write} Unit
+paint_generated : Site.Port Model ->{IO} Unit
 let paint_generated model =
-  let m = Atom.current model
+  let m = Site.snapshot model
   if m.highlighting then
     try
       let tokens = highlight m.emitted.code "javascript"
@@ -253,17 +251,17 @@ let paint_generated model =
     with
     | JsError failure -> syntax_failure model failure.message
 
-adopt_source : Atom.Writable Model ->{IO, Atom.Write} Unit
+adopt_source : Site.Port Model ->{IO} Unit
 let adopt_source model =
-  let m = Atom.current model
+  let m = Site.snapshot model
   // A later example selection may not have committed its textarea yet.
   if m.revision == 0 && m.source == first_source m.examples then
     let source = source_value ()
     if source != m.source then update model (with_source source)
 
-paint_selected_test : Atom.Writable Model ->{Atom.Write} Unit
+paint_selected_test : Site.Port Model ->{IO} Unit
 let paint_selected_test model =
-  let m = Atom.current model
+  let m = Site.snapshot model
   if m.selected_test == "" then
     update model ({ ..._; selected_test_tokens = [] })
   else if m.highlighting then
@@ -279,7 +277,7 @@ let paint_selected_test model =
   else
     update model ({ ..._; selected_test_tokens = [] })
 
-prepare_highlighting : Atom.Writable Model ->{Async, Atom.Write} Unit
+prepare_highlighting : Site.Port Model ->{Async, IO} Unit
 let prepare_highlighting model =
   try
     load_highlighting ()
@@ -290,9 +288,9 @@ let prepare_highlighting model =
   | JsError failure -> syntax_failure model failure.message
 
 /// Opens CodeMirror on the source, which starts a history of its own.
-open_editor : Atom.Writable Model ->{IO, Atom.Write} Unit
+open_editor : Site.Port Model ->{IO} Unit
 let open_editor model =
-  let m = Atom.current model
+  let m = Site.snapshot model
   let label = tr m.locale "Flick source code" "Исходный код Flick"
   let opened =
     try Ok (mount_editor m.source label (writable m)) with
@@ -304,7 +302,7 @@ let open_editor model =
     mark_diagnostics m.source m.diagnostics
 
 /// Loads CodeMirror and opens it; the native field stays when it cannot load.
-prepare_editor : Atom.Writable Model ->{IO, Async, Atom.Write} Unit
+prepare_editor : Site.Port Model ->{IO, Async} Unit
 let prepare_editor model =
   let loaded =
     try Ok (load_editor ()) with
@@ -317,9 +315,9 @@ let prepare_editor model =
 
 /// Checks the source after an edit, which is quick, and emits it only when a
 /// tab shows what the compiler writes and that is not known yet.
-refresh : Atom.Writable Model ->{IO, Async, Atom.Write} Unit
+refresh : Site.Port Model ->{IO, Async} Unit
 let refresh model =
-  let m = Atom.current model
+  let m = Site.snapshot model
   if m.version == "" then
     ()
   else
@@ -327,7 +325,7 @@ let refresh model =
     let result =
       try Ok (check m.source) with
       | JsError failure -> Err failure.message
-    let after = Atom.current model
+    let after = Site.snapshot model
     if after.source != m.source || after.compiler != m.compiler then
       ()
     else
@@ -335,11 +333,11 @@ let refresh model =
       | Err message -> update model ({ ..._; checking = false; compile_error = message })
       | Ok diagnostics ->
         let failing = List.any (_.severity == "error") diagnostics
-        let shown = (Atom.current model).tab
+        let shown = (Site.snapshot model).tab
         let tab = if failing && shown == Output then Problems else shown
         update model ({ ..._; checking = false; checked_source = m.source; diagnostics; tab })
         mark_diagnostics m.source diagnostics
-        let current = Atom.current model
+        let current = Site.snapshot model
         if wants_code current && not failing && current.emitted_key != emit_key current then
           emit model
         if current.tab == TestList && not failing && current.listed_key != list_key current then
@@ -348,9 +346,9 @@ let refresh model =
 
 /// Runs a lesson once typing pauses: an edit starts a new check under `latest`,
 /// which cancels this wait.
-autorun : Atom.Writable Model ->{IO, Async, Atom.Write} Unit
+autorun : Site.Port Model ->{IO, Async} Unit
 let autorun model =
-  if (Atom.current model).autorun then
+  if (Site.snapshot model).autorun then
     Effect.sleep (Result.with_default Duration.zero (Duration.millis 600))
     rerun model
 
@@ -365,31 +363,31 @@ let can_run m =
 
 /// Presses Run for a clean source that has not run yet, unless a tab of the
 /// compiler's output is open; while a run is on, the end of that run asks again.
-rerun : Atom.Writable Model ->{IO, Atom.Write} Unit
+rerun : Site.Port Model ->{IO} Unit
 let rerun model =
-  let m = Atom.current model
+  let m = Site.snapshot model
   let fresh = is_stale m
   let idle = can_run m && not (wants_code m) && m.tab != TestList
   if m.autorun && fresh && idle then
     update model ({ ..._; silent_run = true })
     notify "fp-run"
 
-set_engine : Atom.Writable Model -> Engine ->{IO, Atom.Write} Unit
+set_engine : Site.Port Model -> Engine ->{IO} Unit
 let set_engine model engine =
-  if (Atom.current model).engine != engine then
+  if (Site.snapshot model).engine != engine then
     close_preview ()
     update model ({ ..._; engine; silent_run = false })
 
-set_run_mode : Atom.Writable Model -> RunMode ->{IO, Atom.Write} Unit
+set_run_mode : Site.Port Model -> RunMode ->{IO} Unit
 let set_run_mode model mode =
   update model ({ ..._; run_mode = mode; tab = Output; silent_run = false })
-  let cur = Atom.current model
+  let cur = Site.snapshot model
   if can_run cur && (cur.autorun || cur.execution.status != "") then notify "fp-run"
 
-set_test_filter : Atom.Writable Model -> String ->{IO, Atom.Write} Unit
+set_test_filter : Site.Port Model -> String ->{IO} Unit
 let set_test_filter model filter =
   update model ({ ..._; test_filter = filter })
-  let cur = Atom.current model
+  let cur = Site.snapshot model
   if cur.tab == TestList then notify "fp-list-tests" else if cur.autorun then notify "fp-compile"
 
 parse_listed_names : List State.Line -> List String
@@ -399,7 +397,7 @@ let parse_listed_names lines =
   let strip_cr s = if String.ends_with "\r" s then String.slice 0 (String.length s - 1) s else s
   List.filter (fun s -> String.trim s != "") (List.map strip_cr parts)
 
-apply_listed_error : Atom.Writable Model -> String -> String -> String ->{Atom.Write} Unit
+apply_listed_error : Site.Port Model -> String -> String -> String ->{IO} Unit
 let apply_listed_error model key status_kind detail =
   update model (fun st -> {
     ...st
@@ -412,7 +410,7 @@ let apply_listed_error model key status_kind detail =
     selected_test_tokens = if status_kind == "no-tests" then [] else st.selected_test_tokens
   })
 
-apply_listed_execution : Atom.Writable Model -> String -> Execution ->{Atom.Write} Unit
+apply_listed_execution : Site.Port Model -> String -> Execution ->{IO} Unit
 let apply_listed_execution model key exec =
   if exec.status == "no-tests" then
     apply_listed_error model key "no-tests" ""
@@ -420,7 +418,7 @@ let apply_listed_execution model key exec =
     apply_listed_error model key "invalid" ""
   else if exec.status == "exit" then
     let names = parse_listed_names exec.lines
-    let prev = (Atom.current model).selected_test
+    let prev = (Site.snapshot model).selected_test
     let keep = if prev != "" && List.contains prev names then prev else ""
     update model (fun st -> {
       ...st
@@ -437,9 +435,9 @@ let apply_listed_execution model key exec =
 
 /// Dry-run test discovery for the read-only Test list tab.
 /// Runs neither test bodies nor hooks, and never touches `execution` or `lesson_done`.
-list_tests : Atom.Writable Model ->{Async, Atom.Write} Unit
+list_tests : Site.Port Model ->{Async, IO} Unit
 let list_tests model =
-  let m = Atom.current model
+  let m = Site.snapshot model
   if m.version == "" || m.loading || m.checking || m.compile_error != "" || errors m > 0 then
     ()
   else
@@ -452,24 +450,24 @@ let list_tests model =
       with
       | TimeoutError -> Err "Timed out while discovering tests."
       | JsError failure -> Err failure.message
-    if list_key (Atom.current model) == key then
+    if list_key (Site.snapshot model) == key then
       match result with
       | Err msg -> apply_listed_error model key "failure" msg
       | Ok exec -> apply_listed_execution model key exec
 
-select_test : Atom.Writable Model -> String ->{Atom.Write} Unit
+select_test : Site.Port Model -> String ->{IO} Unit
 let select_test model full_name =
-  let cur = Atom.current model
+  let cur = Site.snapshot model
   let next = if cur.selected_test == full_name then "" else full_name
   update model ({ ..._; selected_test = next; selected_test_tokens = [] })
   if next != "" then paint_selected_test model
 
-run_all_tests : Atom.Writable Model ->{IO, Atom.Write} Unit
+run_all_tests : Site.Port Model ->{IO} Unit
 let run_all_tests model =
   update model ({ ..._; run_mode = Tests; tab = Output; silent_run = false })
   notify "fp-run"
 
-run_single_test : Atom.Writable Model -> String ->{IO, Atom.Write} Unit
+run_single_test : Site.Port Model -> String ->{IO} Unit
 let run_single_test model full_name =
   update
     model
@@ -477,14 +475,14 @@ let run_single_test model full_name =
   notify "fp-run"
 
 /// Emits the current source for the current profile.
-emit : Atom.Writable Model ->{IO, Async, Atom.Write} Unit
+emit : Site.Port Model ->{IO, Async} Unit
 let emit model =
-  let m = Atom.current model
+  let m = Site.snapshot model
   update model ({ ..._; checking = true })
   let result =
     try Ok (compile m.source (profile_name m.profile)) with
     | JsError failure -> Err failure.message
-  let current = Atom.current model
+  let current = Site.snapshot model
   if current.source != m.source || current.profile != m.profile || current.compiler != m.compiler then
     ()
   else
@@ -504,9 +502,9 @@ let emit model =
       mark_diagnostics m.source emitted.diagnostics
       paint_generated model
 
-load_compiler : Atom.Writable Model ->{IO, Async, Atom.Write} Unit
+load_compiler : Site.Port Model ->{IO, Async} Unit
 let load_compiler model =
-  let target = (Atom.current model).compiler
+  let target = (Site.snapshot model).compiler
   update model (fun m -> {
     ...m
     loading = true
@@ -517,7 +515,7 @@ let load_compiler model =
   try
     let version = load_channel (compiler_name target)
     let offered = offered_packages ()
-    if (Atom.current model).compiler == target then
+    if (Site.snapshot model).compiler == target then
       // a link's `?tab=` takes effect here, after hydration, and its tabs need the compiler
       let tab = requested_tab (tab_in_address ())
       update model (fun m -> {
@@ -533,13 +531,13 @@ let load_compiler model =
       notify "fp-compile"
   with
   | JsError failure ->
-    if (Atom.current model).compiler == target then
+    if (Site.snapshot model).compiler == target then
       update model ({ ..._; loading = false; version = ""; load_error = failure.message })
 
 /// Switches between `main` and the latest tagged release compiler (`vX.Y.Z`).
-switch_compiler : Atom.Writable Model -> Compiler ->{IO, Async, Atom.Write} Unit
+switch_compiler : Site.Port Model -> Compiler ->{IO, Async} Unit
 let switch_compiler model target =
-  let m = Atom.current model
+  let m = Site.snapshot model
   if m.compiler == target || not m.allow_release || m.release_tag == "" then
     ()
   else
@@ -571,7 +569,7 @@ let switch_compiler model target =
     try
       let version = load_channel (compiler_name target)
       let offered = offered_packages ()
-      if (Atom.current model).compiler == target then
+      if (Site.snapshot model).compiler == target then
         update
           model
           ({
@@ -585,22 +583,22 @@ let switch_compiler model target =
         notify "fp-compile"
     with
     | JsError failure ->
-      if (Atom.current model).compiler == target then
+      if (Site.snapshot model).compiler == target then
         update model ({ ..._; loading = false; version = ""; load_error = failure.message })
 
-edit : Atom.Writable Model -> String ->{IO, Atom.Write} Unit
+edit : Site.Port Model -> String ->{IO} Unit
 let edit model source =
   // a file a step gives is only read; the native field has no such mode
-  if writable (Atom.current model) then
+  if writable (Site.snapshot model) then
     cancel_lesson ()
     update model (fun m -> { ...with_source source m; lesson_result = ""; lesson_cases = [] })
     save model
     notify "fp-compile"
 
 /// Keeps the draft, and gives the compiler the project's files as they are now.
-save : Atom.Writable Model ->{IO, Atom.Write} Unit
+save : Site.Port Model ->{IO} Unit
 let save model =
-  let m = Atom.current model
+  let m = Site.snapshot model
   if m.files == [] then
     save_draft m.source m.packages
   else
@@ -608,9 +606,9 @@ let save model =
     save_step m.files
 
 /// Shows the project's file `path` in the editor.
-open_file : Atom.Writable Model -> String ->{IO, Atom.Write} Unit
+open_file : Site.Port Model -> String ->{IO} Unit
 let open_file model path =
-  let m = Atom.current model
+  let m = Site.snapshot model
   match List.find (_.path == path) m.files with
   | None -> ()
   | Some file ->
@@ -626,7 +624,7 @@ let open_file model path =
     notify "fp-compile"
 
 /// Takes `files` as the project's, with the same one open.
-use_files : Atom.Writable Model -> List ProjectFile ->{IO, Atom.Write} Unit
+use_files : Site.Port Model -> List ProjectFile ->{IO} Unit
 let use_files model files =
   cancel_lesson ()
   update model (fun m -> {
@@ -636,20 +634,20 @@ let use_files model files =
     lesson_result = ""
     lesson_cases = []
   })
-  open_file model (Atom.current model).file
+  open_file model (Site.snapshot model).file
 
 /// Makes `packages` the official packages the source sees, for its check,
 /// the editor, what the compiler writes and a run alike.
-use_packages : Atom.Writable Model -> List String ->{IO, Atom.Write} Unit
+use_packages : Site.Port Model -> List String ->{IO} Unit
 let use_packages model packages =
   select_packages packages
   update model ({ ..._; packages; ran_source = "" })
 
 /// Adds the official package `name` to the selection, or takes it out, and
 /// checks the source again.
-toggle_package : Atom.Writable Model -> String ->{IO, Atom.Write} Unit
+toggle_package : Site.Port Model -> String ->{IO} Unit
 let toggle_package model name =
-  let m = Atom.current model
+  let m = Site.snapshot model
   let packages =
     if List.contains name m.packages then
       List.filter (!= name) m.packages
@@ -660,33 +658,33 @@ let toggle_package model name =
   notify "fp-compile"
 
 /// Takes in what the reader typed into the editor.
-edited : Atom.Writable Model ->{IO, Atom.Write} Unit
+edited : Site.Port Model ->{IO} Unit
 let edited model = edit model (editor_text ())
 
 /// Puts `source` in both the editor and the model.
-replace : Atom.Writable Model -> String ->{IO, Atom.Write} Unit
+replace : Site.Port Model -> String ->{IO} Unit
 let replace model source =
   set_editor_text source
   edit model source
 
-restore_source : Atom.Writable Model ->{IO, Async, Atom.Write} Unit
+restore_source : Site.Port Model ->{IO, Async} Unit
 let restore_source model =
-  if (Atom.current model).files == [] then restore_module model else restore_step model
+  if (Site.snapshot model).files == [] then restore_module model else restore_step model
   // every request names the selection, so it is the compiler's before the first one
-  select_packages (Atom.current model).packages
+  select_packages (Site.snapshot model).packages
 
 /// A step opens on the learner's draft, or on their code of the step before.
-restore_step : Atom.Writable Model ->{IO, Atom.Write} Unit
+restore_step : Site.Port Model ->{IO} Unit
 let restore_step model =
   let files = step_files "draft"
-  if files != (Atom.current model).files then
+  if files != (Site.snapshot model).files then
     use_files model files
   else
-    select_project files (Atom.current model).file
+    select_project files (Site.snapshot model).file
 
-restore_module : Atom.Writable Model ->{IO, Async, Atom.Write} Unit
+restore_module : Site.Port Model ->{IO, Async} Unit
 let restore_module model =
-  let cur = Atom.current model
+  let cur = Site.snapshot model
   if cur.allow_release && cur.release_tag != "" && compiler_in_address () == "release" then
     set_compiler_channel "release"
     update model ({ ..._; compiler = ReleaseCompiler })
@@ -695,7 +693,7 @@ let restore_module model =
     let restored = restore_draft ()
     // code from a link, or a broken link, never runs by itself
     if restored.status != "" then update model ({ ..._; autorun = false })
-    if restored.source != "" && (Atom.current model).revision == 0 then
+    if restored.source != "" && (Site.snapshot model).revision == 0 then
       set_editor_text restored.source
       update model ({ ..._; source = restored.source; packages = restored.packages; revision = 1 })
       notify "fp-compile"
@@ -707,9 +705,9 @@ let restore_module model =
   with
   | JsError _ -> ()
 
-open_in_repl : Atom.Writable Model ->{Async, Atom.Write} Unit
+open_in_repl : Site.Port Model ->{Async, IO} Unit
 let open_in_repl model =
-  let m = Atom.current model
+  let m = Site.snapshot model
   let phrases = to_repl_phrases m.source
   let outcome =
     try open_repl_session (m.locale == State.Ru) phrases m.packages with
@@ -733,9 +731,9 @@ let open_in_repl model =
           "Не удалось открыть REPL в этом браузере."
     })
 
-share : Atom.Writable Model ->{Async, Atom.Write} Unit
+share : Site.Port Model ->{Async, IO} Unit
 let share model =
-  let m = Atom.current model
+  let m = Site.snapshot model
   let outcome =
     try share_source m.source m.packages (compiler_name m.compiler) with
     | JsError _ -> "unavailable"
@@ -753,19 +751,19 @@ let share model =
         "Не удалось создать ссылку в этом браузере."
   update model ({ ..._; storage_notice = message })
 
-download_project : Atom.Writable Model ->{Async, Atom.Write} Unit
+download_project : Site.Port Model ->{Async, IO} Unit
 let download_project model =
-  try download_step (Atom.current model).files with
+  try download_step (Site.snapshot model).files with
   | JsError failure -> update model ({ ..._; storage_notice = failure.message })
 
-download : Atom.Writable Model ->{IO, Atom.Write} Unit
-let download model = download_source (Atom.current model).source
+download : Site.Port Model ->{IO} Unit
+let download model = download_source (Site.snapshot model).source
 
-discard_draft : Atom.Writable Model ->{IO, Atom.Write} Unit
+discard_draft : Site.Port Model ->{IO} Unit
 let discard_draft model =
   clear_draft ()
-  let source = first_source (Atom.current model).examples
-  use_packages model (first_packages (Atom.current model).examples)
+  let source = first_source (Site.snapshot model).examples
+  use_packages model (first_packages (Site.snapshot model).examples)
   set_editor_text source
   update model (fun m -> {
     ...m
@@ -783,9 +781,9 @@ foreign from "./dom.ts" {
 }
 
 /// Checks the answer to the question first, then the code.
-check_lesson : Atom.Writable Model ->{IO, Async, Atom.Write} Unit
+check_lesson : Site.Port Model ->{IO, Async} Unit
 let check_lesson model =
-  let m = Atom.current model
+  let m = Site.snapshot model
   // `latest` on the button has stopped the check before this Stop action
   if m.lesson_checking then
     update model ({ ..._; lesson_checking = false })
@@ -851,14 +849,14 @@ let verdict m checked =
       say "The check could not finish. Try again." "Проверка не завершилась. Попробуйте ещё раз."
   if checked.detail == "" then message else message ++ " " ++ checked.detail
 
-check_code : Atom.Writable Model ->{IO, Async, Atom.Write} Unit
+check_code : Site.Port Model ->{IO, Async} Unit
 let check_code model =
-  let m = Atom.current model
+  let m = Site.snapshot model
   update model ({ ..._; lesson_checking = true; lesson_result = ""; lesson_cases = [] })
   let checked =
     try evaluate_lesson m.source with
     | JsError _ -> { outcome = "failed"; detail = ""; cases = [] }
-  let current = Atom.current model
+  let current = Site.snapshot model
   let step = m.files != []
   let fresh = program current == program m && (step || current.revision == m.revision)
   let passed = fresh && checked.outcome == "passed"
@@ -873,40 +871,40 @@ let check_code model =
     lesson_done = m.lesson_done || passed
   })
 
-reveal_lesson_hint : Atom.Writable Model ->{Atom.Write} Unit
+reveal_lesson_hint : Site.Port Model ->{IO} Unit
 let reveal_lesson_hint model =
   update model ({ ..._1; lesson_hints_shown = _1.lesson_hints_shown + 1 })
 
-choose_answer : Atom.Writable Model -> Int ->{Atom.Write} Unit
+choose_answer : Site.Port Model -> Int ->{IO} Unit
 let choose_answer model choice = update model ({ ..._; lesson_choice = choice; lesson_result = "" })
 
 /// The learner says that `flick test` passed on their machine.
-finish_local_step : Atom.Writable Model ->{IO, Atom.Write} Unit
+finish_local_step : Site.Port Model ->{IO} Unit
 let finish_local_step model =
   complete_lesson ()
-  pass_step (Atom.current model).files
+  pass_step (Site.snapshot model).files
   update model ({ ..._; lesson_done = true })
 
-show_lesson_solution : Atom.Writable Model ->{IO, Atom.Write} Unit
+show_lesson_solution : Site.Port Model ->{IO} Unit
 let show_lesson_solution model =
-  if (Atom.current model).files == [] then
-    replace model (Atom.current model).lesson_solution
+  if (Site.snapshot model).files == [] then
+    replace model (Site.snapshot model).lesson_solution
     update model ({ ..._; lesson_result = "" })
   else
     use_files model (step_files "solution")
     save model
 
-reset_lesson : Atom.Writable Model ->{IO, Atom.Write} Unit
+reset_lesson : Site.Port Model ->{IO} Unit
 let reset_lesson model =
-  if (Atom.current model).files == [] then
-    use_packages model (first_packages (Atom.current model).examples)
-    replace model (first_source (Atom.current model).examples)
+  if (Site.snapshot model).files == [] then
+    use_packages model (first_packages (Site.snapshot model).examples)
+    replace model (first_source (Site.snapshot model).examples)
   else
     use_files model (step_files "start")
     save model
   update model ({ ..._; lesson_result = ""; lesson_hints_shown = 0; lesson_choice = -1 })
 
-choose : Atom.Writable Model -> Example ->{IO, Atom.Write} Unit
+choose : Site.Port Model -> Example ->{IO} Unit
 let choose model example =
   close_preview ()
   update model (fun m ->
@@ -932,9 +930,9 @@ let choose model example =
   replace model example.source
 
 /// Shows what the code of the diagnostic `key` means, or hides it when it is shown.
-explain : Atom.Writable Model -> String -> String ->{Async, Atom.Write} Unit
+explain : Site.Port Model -> String -> String ->{Async, IO} Unit
 let explain model key code =
-  if (Atom.current model).explained == key then
+  if (Site.snapshot model).explained == key then
     update model ({ ..._1; explained = ""; explain_revision = _1.explain_revision + 1 })
   else
     update model (fun m -> {
@@ -943,29 +941,29 @@ let explain model key code =
       explanation = ""
       explain_revision = m.explain_revision + 1
     })
-    let request = Atom.current model
+    let request = Site.snapshot model
     try load_markdown () with
     | JsError _ -> ()
     let text =
       try explain_code code with
       | JsError failure -> failure.message
-    if (Atom.current model).explain_revision == request.explain_revision then
+    if (Site.snapshot model).explain_revision == request.explain_revision then
       update model ({ ..._; explanation = text })
 
 /// Formats the source as `flick fmt` does; a source that does not parse stays.
-format : Atom.Writable Model ->{IO, Async, Atom.Write} Unit
+format : Site.Port Model ->{IO, Async} Unit
 let format model =
-  let m = Atom.current model
+  let m = Site.snapshot model
   try
     let text = format_source m.source
-    if text != m.source && (Atom.current model).source == m.source then replace model text
+    if text != m.source && (Site.snapshot model).source == m.source then replace model text
   with
   | JsError failure -> update model ({ ..._; compile_error = failure.message })
 
 // `latest` on the same button aborts and joins the worker before this Stop action.
-run_program : Atom.Writable Model ->{IO, Async, Atom.Write} Unit
+run_program : Site.Port Model ->{IO, Async} Unit
 let run_program model =
-  let m = Atom.current model
+  let m = Site.snapshot model
   if m.running then
     update model (fun m -> {
       ...m
@@ -1008,13 +1006,13 @@ let run_program model =
     update model ({ ..._; running = false; execution })
     runtime_messages model
     // an edit or mode switch made while this ran waits for its own pause, through a new check
-    let current = Atom.current model
+    let current = Site.snapshot model
     if current.autorun && is_stale current then notify "fp-compile"
 
 /// Receives output and failures after a preview has mounted.
-runtime_messages : Atom.Writable Model ->{IO, Atom.Write} Unit
+runtime_messages : Site.Port Model ->{IO} Unit
 let runtime_messages model =
-  if (Atom.current model).execution.status == "preview" then
+  if (Site.snapshot model).execution.status == "preview" then
     let messages = take_preview_messages ()
     let output = List.filter (_.stream != "crash") messages
     let crashes = List.filter (_.stream == "crash") messages
@@ -1033,8 +1031,7 @@ let runtime_messages model =
     )
     if crashes != [] then close_preview ()
 
-report : Atom.Writable Model -> Failure e ->{Host.Console, Atom.Write} Unit
-let report model failure =
-  let message = RawCause.describe (Failure.inspect failure)
+report : Site.Port Model -> String ->{Host.Console, IO} Unit
+let report model message =
   update model ({ ..._; fault = message; running = false; loading = false })
   Platform.stderr_line message

@@ -1,19 +1,18 @@
-// Views on atoms through a renderer of the program's own: no React DOM.
-module App.Views exposing (..)
+module App.Views exposing (app, run)
 
-import Atom
-import Ui exposing (Ui)
-import Host
+import Ui.Core as Core
+import Ui.Node as N
+import Ui.Html as Html
 
-count : Atom.Writable Float
-let count = Atom.make 1
+type Msg = Increment
 
-count_view : Ui.View Unit
-let count_view = Ui.view (fun () -> Ui.text ("count " ++ show (Atom.value count)))
+app : Core.Program Int Msg (N.Node Msg) Never
+let app = {
+  name = "Counter"
+  init = 0
+  update = fun n Increment -> Core.stay (n + 1)
+  view = fun n -> N.button [N.on_click Increment] [N.text (show n)]
+}
 
-app : Ui
-let app = Ui.render count_view ()
-
-run :
-  Ui.Renderer ->{Host.Clock, Host.Console, Host.Random, Async, Atom.Registry, Atom.Write, IO} Never
-let run renderer = Ui.mount_with renderer (fun _ -> ()) app
+run : Int -> Result String String
+let run n = Html.render (app.view n)

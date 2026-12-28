@@ -83,7 +83,7 @@ pub(super) fn build_go_with(
         root: None,
         backend: build::Backend::Rt,
         effect_bridge: flick_backend_support::EffectBridge::Absent,
-        ui: None,
+
         runners: &[],
         environment: None,
     };

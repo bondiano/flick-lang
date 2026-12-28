@@ -148,30 +148,6 @@ export {
   codecRedactedReveal, codecRedactedMasked, codecTransformEffect, codecTransformResult,
   dslField, dslFieldEffect, dslOnMissing, dslOnMissingEffect, dslOptionalField,
 } from "./codec.ts";
-export {
-  atomAt,
-  atomClientOnly,
-  atomDerived,
-  atomFamily,
-  atomForget,
-  atomLoader,
-  atomLocal,
-  atomMutation,
-  atomOnServer,
-  atomPending,
-  atomPendingPure,
-  atomQuery,
-  atomQueryStream,
-  atomRoute,
-  atomSearchParam,
-  atomSerializableResult,
-  atomSerializableTask,
-  atomServing,
-  atomState,
-  atomStored,
-  atomTask,
-  label,
-} from "./atoms/atom.ts";
 export { hash, hashString } from "./hash.ts";
 export { acquireRelease, bracket, reportedDefects } from "./owner.ts";
 export {
@@ -251,3 +227,4 @@ export {
   ownedArraySwap,
 } from "../core/owned_array.ts";
 export { readOwnerEvidence, withOwnerEvidence } from "./fiber.ts";
+export { browserMount } from "./browser.ts";

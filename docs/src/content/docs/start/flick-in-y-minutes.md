@@ -670,7 +670,7 @@ sequence : Eff r e a -> Eff s f b ->{r + s; e + f} (a, b)
 let sequence a b = (await a, await b)
 ```
 
-`a ->{Atom.Read} b` runs synchronously. An explicit wait such as `Fiber.join` needs `Async`. `await` dispatches through `Awaitable` for `Eff`, `Lazy` and your own instances. `+` joins rows, counting duplicates once.
+`a ->{Read} b` runs synchronously. An explicit wait such as `Fiber.join` needs `Async`. `await` dispatches through `Awaitable` for `Eff`, `Lazy` and your own instances. `+` joins rows, counting duplicates once.
 
 [Stages](../../reference/effects/#stages) · [Sync](../../spec/01-direct-calls/#sync-stages) · [Suspended arguments](../../reference/effects/#task-and-await) · [Awaitable](../../reference/effects/#awaitable) · [Lazy cells](../../reference/effects/#lazy) · [Async](../../reference/effects/#what-may-suspend-async)
 
@@ -1085,25 +1085,31 @@ sql migration 1 "stops" {
 
 ## 25. Components and server functions
 
-The `ui` package targets JavaScript. Setup runs once per component instance. The `ui` block reads the current state on each render. `Action.exhaust` ignores new clicks while the previous action is running.
+In the `ui` package the model holds the count. The button sends `Increment`, `update` returns the next count and `view` builds the tree with the new label.
 
 ```flick
-import Action
-import Atom
-import Ui exposing (plugin component, plugin ui)
+module Main exposing (main)
 
-component tickets (initial : Int) =
-  let count = Atom.local initial
-  let add = Action.exhaust (fun _ -> task { Atom.update count (+ 1) })
-  ui {
-    let n = Atom.value count
-    button { on_click = add; disabled = false } (text "Tickets: \{n}")
-  }
+import Ui.Browser as Browser
+import Ui.Core as Core
+import Ui.Node as N
+
+type Msg = Increment
+
+update : Int -> Msg -> Core.Next Int Never
+let update count Increment = Core.stay (count + 1)
+
+view : Int -> N.Node Msg
+let view count = N.button [N.on_click Increment] [N.text (show count)]
+
+main : Unit ->{IO, Async} Unit
+let main () =
+  Browser.mount "app" { name = "Counter"; init = 0; update; view }
 ```
 
 Derive `Url` to parse and print routes and `Form` to validate text fields against a record's schema.
 
-For `Form` and the `server fn` below, add `@flick-lang/effect-ts` to `package.json` and [configure the JS runtime](../../reference/backends/#2-switching-between-rt-and-effect).
+For the `server fn` below, add `@flick-lang/effect-ts` to `package.json` and [configure the JS runtime](../../reference/backends/#2-switching-between-rt-and-effect).
 
 ```flick
 # import Form
@@ -1114,7 +1120,7 @@ type alias Booking = { passenger : String; stop : String }
   deriving Schema, Form
 ```
 
-[Components](../../reference/ui/#components) · [Actions](../../reference/ui/#actions) · [Server rendering](../../reference/ui/#server-rendered-initial-views) · [Routes](../../reference/route/) · [Forms](../../reference/form/)
+[Components and commands](../../reference/ui/) · [Routes](../../reference/route/) · [Forms](../../reference/form/)
 
 With `rpc`, a `server fn` declaration generates both sides of the call. The browser calls `stops ()`. On the server, `server stops` selects the implementation for `Server.handler`.
 

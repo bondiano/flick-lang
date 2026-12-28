@@ -308,7 +308,7 @@ identity, and the written order of a record's labels is not observable: every
 operation that inspects labels or encodes structural records uses the canonical
 sorted order of `Record.labels`. A backend may copy, inline or share storage
 when every observable part is preserved — including GADT evidence and the
-identity of any referenced mutable cells (`Ref`, `RcRef`, `ScopedRef`, `Atom`)
+identity of any referenced mutable cells (`Ref`, `RcRef`, `ScopedRef`)
 and foreign values. Source equality (`==`) does not license substituting one
 value for another (`0.0 == -0.0`, while `Float.same_value` and `show`
 distinguish them). Explicit mutable cells and foreign values retain identity

@@ -2,8 +2,12 @@
 // Never interpret documentation as raw HTML.
 import { fromMarkdown } from "mdast-util-from-markdown";
 import type { Definition, Nodes } from "mdast";
-import { element, isSafeUrl, uiDiv, uiFragment, uiText, type Ui } from "@flick-lang/runtime/ui/react/nodes";
 import { highlight } from "./highlight.ts";
+import type { Markup } from "./markdown-lazy.ts";
+
+const isSafeUrl = (value: string): boolean =>
+  !/[\\\u0000-\u0020\u007f]/u.test(value) && !value.startsWith("//") &&
+  (!value.includes(":") || /^https?:\/\//iu.test(value));
 
 const collectDefinitions = (root: Nodes): Map<string, Definition> => {
   const definitions = new Map<string, Definition>();
@@ -71,13 +75,13 @@ export const renderMarkdown = (markdown: string, document: Document): HTMLElemen
 };
 
 /** Render compiler documentation as an inert Flick `Ui` tree with syntax-highlighted code blocks. */
-export const markdownToUi = (markdown: string): Ui => {
+export const markdownToUi = <Ui>({ tag: nodeOf, text: uiText }: Markup<Ui>, markdown: string): Ui => {
   const tree = fromMarkdown(markdown);
   const definitions = collectDefinitions(tree);
   const render = (node: Nodes): Ui => {
     if (node.type === "text" || node.type === "html") return uiText(node.value);
     if (node.type === "image" || node.type === "imageReference") return uiText(node.alt ?? "");
-    if (node.type === "definition") return uiFragment([]);
+    if (node.type === "definition") return uiText("");
     if (node.type === "code" || node.type === "inlineCode") {
       const language = node.type === "inlineCode" ? "" : node.lang;
       let children: ReadonlyArray<Ui>;
@@ -86,7 +90,7 @@ export const markdownToUi = (markdown: string): Ui => {
         try {
           children = highlight(node.value, lang).map((token) =>
             token.class_name
-              ? element("span", { className: token.class_name }, {}, [uiText(token.text)])
+              ? nodeOf("span")([["class", token.class_name]])([uiText(token.text)])
               : uiText(token.text),
           );
         } catch {
@@ -95,8 +99,8 @@ export const markdownToUi = (markdown: string): Ui => {
       } else {
         children = [uiText(node.value)];
       }
-      const codeEl = element("code", {}, {}, children);
-      return node.type === "inlineCode" ? codeEl : element("pre", {}, {}, [codeEl]);
+      const codeEl = nodeOf("code")([])(children);
+      return node.type === "inlineCode" ? codeEl : nodeOf("pre")([])([codeEl]);
     }
     const tag = node.type === "paragraph" ? "p"
       : node.type === "strong" ? "strong"
@@ -108,9 +112,9 @@ export const markdownToUi = (markdown: string): Ui => {
       : node.type === "break" ? "br"
       : node.type === "thematicBreak" ? "hr"
       : node.type === "link" || node.type === "linkReference" ? "a" : "div";
-    const attrs: Record<string, string | boolean | number> = {};
+    const attrs: Record<string, string> = {};
     if (node.type === "list" && node.ordered && node.start !== null && node.start !== undefined) {
-      attrs.start = node.start;
+      attrs.start = String(node.start);
     }
     if (node.type === "link" || node.type === "linkReference") {
       const link = node.type === "link" ? node : definitions.get(node.identifier);
@@ -118,7 +122,7 @@ export const markdownToUi = (markdown: string): Ui => {
       if (link?.title) attrs.title = link.title;
     }
     const children = "children" in node ? node.children.map(render) : [];
-    return element(tag, attrs, {}, children);
+    return nodeOf(tag)(Object.entries(attrs))(children);
   };
-  return uiDiv({ class_name: "fp-hover" }, tree.children.map(render));
+  return nodeOf("div")([["class", "fp-hover"]])(tree.children.map(render));
 };

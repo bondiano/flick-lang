@@ -7,11 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { runPromise } from "@flick-lang/runtime/rt";
-import { uiRenderStatic } from "@flick-lang/runtime/rt/ui/react";
-import type { Ui } from "@flick-lang/runtime/ui/react/nodes";
 import { JSDOM } from "jsdom";
-import { renderToString } from "react-dom/server";
 
 import { lessonConfiguration } from "../src/playground/lesson-config.ts";
 import type { VmBuilt } from "../src/playground/compiler.worker.ts";
@@ -95,7 +91,7 @@ test("bridge lazily spawns vm-runner.worker only on valid VM runs, ignores stale
       rootName: null,
       mode: "main",
       diagnostics: [],
-      unsupportedReason: "DOM/UI module `Ui.Dom` requires JS.",
+      unsupportedReason: "DOM/UI module `Ui.Browser` requires JS.",
     };
     const prepRefused = bridge.prepareVmRun("ui source", "debug", new AbortController().signal);
     const compiler = MockWorker.instances[0]!;
@@ -180,19 +176,13 @@ test("playground Flick UI renders JS/VM engine selector without auto-running sha
     "never",
   ]);
   const playground = (await import(pathToFileURL(path.join(out, "Playground.js")).href)) as {
-    initial_view: (config: Record<string, unknown>) => Ui;
+    initial_view: (config: Record<string, unknown>) => string;
   };
   const examples = [
     { id: "hello", group: "Basics", group_ru: "Основы", name: "Hello", name_ru: "Привет", source: "module Main exposing (main)\n", packages: ["std"] },
     { id: "other", group: "Types", group_ru: "Типы", name: "Other", name_ru: "Другое", source: "module Other exposing (x)\n", packages: ["std"] },
   ];
-  const markup = renderToString(
-    uiRenderStatic(
-      await runPromise<Ui>(() =>
-        playground.initial_view({ locale: "en", examples, ...lessonConfiguration(undefined) }),
-      ),
-    ),
-  );
+  const markup = playground.initial_view({ locale: "en", examples, ...lessonConfiguration(undefined) });
   const doc = new JSDOM(markup).window.document;
   const group = doc.querySelector('.fp-engines[role="group"], [aria-label="Execution engine"] .fp-engines');
   assert.ok(group, "toolbar must render the Execution engine selector group");

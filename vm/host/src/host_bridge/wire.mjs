@@ -8,11 +8,22 @@ import {
   fromUtf16Units,
   initWellKnownTags,
   registerTag,
+  intFields,
   tupleArrays,
 } from "./wire_witness.mjs";
 import { encodeWire } from "./wire_encode.mjs";
 
 export { encodeWire, initWellKnownTags, registerTag };
+
+// An untrusted FFI call receives fresh copies of the decoded records. Carry
+// their wire hints across that copy without reading any getters a second time.
+export function copyWireData(runtime, value) {
+  return runtime.copyThrough(value, (other) => other, (original, copy) => {
+    const ints = intFields.get(original);
+    if (ints) intFields.set(copy, ints);
+    if (tupleArrays.has(original)) tupleArrays.add(copy);
+  });
+}
 
 /**
  * Decodes a flat `{ root, nodes }` wire payload into a JS value iteratively.
@@ -183,14 +194,21 @@ export function decodeWire(wire, exec, ctx) {
       case "rec": {
         const pairs = node[1];
         const obj = {};
+        let ints;
         for (let i = 0; i < pairs.length; i++) {
-          Object.defineProperty(obj, pairs[i][0], {
-            value: resolved[pairs[i][1]],
+          const [key, id] = pairs[i];
+          if (nodes[id][0] === "i") {
+            ints ??= new Map();
+            ints.set(key, resolved[id]);
+          }
+          Object.defineProperty(obj, key, {
+            value: resolved[id],
             enumerable: true,
             writable: true,
             configurable: true,
           });
         }
+        if (ints) intFields.set(obj, ints);
         resolved[idx] = obj;
         break;
       }

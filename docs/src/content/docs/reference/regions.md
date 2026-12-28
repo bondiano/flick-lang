@@ -744,12 +744,7 @@ out of messages, interfaces and emitted code.
   region and does not keep it live is `FLICK-G002`. `Live s` gives no
   `Scope s`: a function that acquires into a region names `Scope s`
   (`FLICK-G004`).
-- **A service a region indexes keeps it live.** `Setup s` of a component's
-  setup keeps the instance's region live, as `Scope s` does, so a setup may
-  run `Ui.on_mount`, `Ui.watch` and `Atom.value` of its instance. The runtime
-  provides `Setup s` only while the instance's region is open, and a handler
-  a program installs for such a service needs its region live where it is
-  installed (`FLICK-G002`).
+- **A service indexed by a region keeps it live.** Installing a handler for a service indexed by `s` requires `s` to be live (`FLICK-G002`). This applies to `Scope s` as well.
 
 ## Qualifiers
 
@@ -1191,8 +1186,7 @@ A child acquires into its owner's region: a task that acquires names
 `FLICK-T008`. Work kept until an owner closes requires `Fiber.Outlives` the
 same way: a finalizer (`Scope.add_finalizer`), the release of
 `Resource.acquire_release`, an event handler (`Events.listen`), the source
-of a background `Stream` or `Channel`, and the work a component starts with
-`Ui.on_mount` and `Ui.watch`, which runs until its instance unmounts.
+of a background `Stream` or `Channel`.
 
 ## Compared with Rust
 

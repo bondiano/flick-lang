@@ -3,6 +3,7 @@
 export * from "./bytes.ts";
 export * from "./data.ts";
 export * from "./fixed_width.ts";
+export * from "./label.ts";
 export * from "./list.ts";
 export * from "./seq.ts";
 export * from "./stubs.ts";

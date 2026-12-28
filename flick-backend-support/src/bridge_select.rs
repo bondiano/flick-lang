@@ -1,5 +1,5 @@
-//! One owner for opaque UI, web, and stream values throughout a build. Native
-//! UI, HTTP, and streams stay free of Effect until a reachable binding needs
+//! One owner for opaque web and stream values throughout a build. Native
+//! HTTP and streams stay free of Effect until a reachable binding needs
 //! the adapter's implementation.
 
 use std::collections::{HashMap, HashSet};
@@ -8,8 +8,7 @@ use flick_ir::{Expr, ExprKind, Item, ItemKind, Module};
 
 use crate::EffectBridge;
 use crate::effects::{
-    bindings, on_kernel_with_bridge, rt_specifier, stream_binding, stream_family, ui_family,
-    web_family,
+    on_kernel_with_bridge, rt_specifier, stream_binding, stream_family, web_family,
 };
 
 /// Choose the [`EffectBridge`] ownership level for `modules` given `builtins`,
@@ -24,21 +23,20 @@ pub fn select<'a>(
     if available != EffectBridge::Available {
         return available;
     }
-    let (mut ui, mut web, mut stream, mut web_stream) = (false, false, false, false);
+    let (mut web, mut stream, mut web_stream) = (false, false, false);
     let mut scan = |item: &Item| {
-        ui |= needs_host(item);
         web |= needs_web_adapter(item);
         stream |= needs_stream_adapter(item);
         web_stream |= is_web_stream_binding(item);
-        ui && web && stream
+        web && stream
     };
     // Include all exports of source libraries as well as the entry modules:
-    // opaque atoms passed between them must use the same registry ABI.
+    // opaque values passed between them must share an implementation.
     for module in modules {
         for item in &module.items {
             item.each_body(&mut |e| globals(e, &mut pending));
             if scan(item) {
-                return EffectBridge::owning(true, true, true);
+                return EffectBridge::owning(true, true);
             }
         }
     }
@@ -62,7 +60,7 @@ pub fn select<'a>(
             continue;
         };
         if scan(item) {
-            return EffectBridge::owning(true, true, true);
+            return EffectBridge::owning(true, true);
         }
         item.each_body(&mut |e| globals(e, &mut pending));
     }
@@ -70,7 +68,7 @@ pub fn select<'a>(
         web = true;
         stream = true;
     }
-    EffectBridge::owning(ui, web, stream)
+    EffectBridge::owning(web, stream)
 }
 
 /// A reachable web binding only the adapter has: an Http one, an RPC server,
@@ -113,25 +111,6 @@ fn is_web_stream_binding(item: &Item) -> bool {
         return false;
     };
     web_family(source) && stream_binding(source, export)
-}
-
-fn needs_host(item: &Item) -> bool {
-    let ItemKind::Foreign(foreign) = &item.kind else {
-        return false;
-    };
-    let Some((source, export)) = foreign.binding.module_export() else {
-        return false;
-    };
-    if bindings::UI_REQUIRED
-        .iter()
-        .any(|line| line.split_once(' ') == Some((source, export)))
-    {
-        return true;
-    }
-    let Some(spec) = rt_specifier(source) else {
-        return false;
-    };
-    ui_family(&spec, export) && !on_kernel_with_bridge(&spec, export, true)
 }
 
 fn globals(expr: &Expr, pending: &mut Vec<(String, String)>) {

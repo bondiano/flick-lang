@@ -30,20 +30,34 @@ export const resolve = (from: string, spec: string): string => {
 /** The specifiers `code` imports. */
 export const imports = (code: string): Array<string> => [...code.matchAll(SPECIFIER)].map((m) => m[2] ?? "");
 
-/** The packages the modules reachable from `entry` import. */
-export const packages = (files: Files, entry: string): Array<string> => {
+/** Only follow modules reached from this entry. Tests and other entries can
+ * live in the same output directory as a preview. */
+const graph = (files: Files, entry: string) => {
   const seen = new Set<string>();
-  const out = new Set<string>();
+  const external = new Set<string>();
   const visit = (path: string): void => {
     if (seen.has(path)) return;
     seen.add(path);
     for (const spec of imports(files[path] ?? "")) {
       if (isRelative(spec)) visit(resolve(path, spec));
-      else out.add(spec);
+      else external.add(spec);
     }
   };
   visit(entry);
-  return [...out].sort();
+  return { seen, external };
+};
+
+/** The packages the modules reachable from `entry` import. */
+export const packages = (files: Files, entry: string): Array<string> =>
+  [...graph(files, entry).external].sort();
+
+/** Portable UI modules can run in a worker. Only browser mounts need the
+ * isolated preview frame. Release builds can inline the mounting helper. */
+export const needsPreview = (files: Files, entry: string): boolean => {
+  const { seen, external } = graph(files, entry);
+  return external.has("@flick-lang/runtime/browser") ||
+    [...seen].some((path) => /(?:^|\/)Ui\/Browser\.js$/.test(path) ||
+      /^(?:import\b[^"\n]*\bbrowserMount\b|[^"\n]*\.browserMount\b)/m.test(files[path] ?? ""));
 };
 
 /**

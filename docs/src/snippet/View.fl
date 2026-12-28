@@ -40,17 +40,29 @@ import State exposing (
   themes,
   tr,
 )
-import Atom
+import Site
 import Ui exposing (Ui, plugin ui)
 import Ui.Event
 
 check_svg : Ui
 let check_svg =
-  Ui.html
-    (Ui.trusted_html
-      "<svg class='sn-check-icon' xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' width='12' height='12' fill='none' stroke='currentColor' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M3.5 8.5 6.5 11.5 12.5 4.5'/></svg>")
+  Ui.tag
+    "svg"
+    [
+      ("class", "sn-check-icon"),
+      ("viewBox", "0 0 16 16"),
+      ("width", "12"),
+      ("height", "12"),
+      ("fill", "none"),
+      ("stroke", "currentColor"),
+      ("stroke-width", "2.2"),
+      ("stroke-linecap", "round"),
+      ("stroke-linejoin", "round"),
+      ("aria-hidden", "true"),
+    ]
+    [Ui.tag "path" [("d", "M3.5 8.5 6.5 11.5 12.5 4.5")] []]
 
-toggle_row : String -> Bool -> (Unit ->{IO, Atom.Write} Unit) -> Ui
+toggle_row : String -> Bool -> (Unit ->{IO} Unit) -> Ui
 let toggle_row label checked act =
   attributes
     [("role", "checkbox"), ("aria-checked", if checked then "true" else "false")]
@@ -61,7 +73,7 @@ let toggle_row label checked act =
         Ui.span { class_name = "sn-toggle-label" } [Ui.text label],
       ]))
 
-scale_button : Atom.Writable Model -> Model -> Int -> Ui
+scale_button : Site.Port Model -> Model -> Int -> Ui
 let scale_button model m value =
   let active = m.scale == value
   Ui.with_host
@@ -74,7 +86,7 @@ let scale_button model m value =
       { disabled = false; on_click = Ui.Event.latest (fun _ -> task { set_scale model value }) }
       [Ui.text (show value ++ "x")])
 
-font_button : Atom.Writable Model -> Model -> FontOption -> Ui
+font_button : Site.Port Model -> Model -> FontOption -> Ui
 let font_button model m font =
   let active = m.font_id == font.id
   Ui.keyed
@@ -89,7 +101,7 @@ let font_button model m font =
         { disabled = false; on_click = Ui.Event.latest (fun _ -> task { set_font model font.id }) }
         [Ui.text font.label]))
 
-theme_button : Atom.Writable Model -> Model -> ThemeOption -> Ui
+theme_button : Site.Port Model -> Model -> ThemeOption -> Ui
 let theme_button model m theme =
   let active = m.theme_id == theme.id
   Ui.keyed
@@ -110,7 +122,7 @@ let theme_button model m theme =
           Ui.span { class_name = "sn-theme-name" } [Ui.text theme.label],
         ]))
 
-bg_swatch : Atom.Writable Model -> Model -> BackgroundOption -> Ui
+bg_swatch : Site.Port Model -> Model -> BackgroundOption -> Ui
 let bg_swatch model m bg =
   let active = m.background_id == bg.id
   let title = tr m.locale bg.label bg.label_ru
@@ -139,7 +151,7 @@ let bg_swatch model m bg =
           }
           [])))
 
-preset_button : Atom.Writable Model -> Model -> Preset -> Ui
+preset_button : Site.Port Model -> Model -> Preset -> Ui
 let preset_button model m preset =
   let active = m.code == preset.code
   Ui.keyed
@@ -166,7 +178,7 @@ let dimensions_text m =
       ""
   png_name m.filename ++ dims
 
-code_section : Atom.Writable Model -> Model -> Ui
+code_section : Site.Port Model -> Model -> Ui
 let code_section model m = ui {
   div { class_name = "sn-field" }
     span { class_name = "sn-label" } (text (tr m.locale "Code" "Код"))
@@ -217,7 +229,7 @@ let code_section model m = ui {
       text (tr m.locale " to hide lines below." " чтобы скрыть код ниже.")
 }
 
-appearance_section : Atom.Writable Model -> Model -> Ui
+appearance_section : Site.Port Model -> Model -> Ui
 let appearance_section model m = ui {
   div { class_name = "sn-field" }
     span { class_name = "sn-label" } (text (tr m.locale "File name" "Имя файла"))
@@ -266,7 +278,7 @@ let appearance_section model m = ui {
       toggle_row (tr m.locale "Ligatures" "Лигатуры") m.ligatures (fun () -> toggle_ligatures model)
 }
 
-layout_section : Atom.Writable Model -> Model -> Ui
+layout_section : Site.Port Model -> Model -> Ui
 let layout_section model m = ui {
   div { class_name = "sn-grid-two" }
     div { class_name = "sn-field" }
@@ -316,7 +328,7 @@ let layout_section model m = ui {
             }
 }
 
-options_section : Atom.Writable Model -> Model -> Ui
+options_section : Site.Port Model -> Model -> Ui
 let options_section model m = ui {
   div { class_name = "sn-field" }
     span { class_name = "sn-label" } (text (tr m.locale "Background" "Фон"))
@@ -375,7 +387,7 @@ let options_section model m = ui {
         scale_button model m 3
 }
 
-controls_panel : Atom.Writable Model -> Model -> Ui
+controls_panel : Site.Port Model -> Model -> Ui
 let controls_panel model m = ui {
   div { class_name = "sn-controls" }
     code_section model m
@@ -384,7 +396,7 @@ let controls_panel model m = ui {
     options_section model m
 }
 
-preview_panel : Atom.Writable Model -> Model -> Ui
+preview_panel : Site.Port Model -> Model -> Ui
 let preview_panel model m = ui {
   div { class_name = "sn-preview-col" }
     div { class_name = "sn-preview-bar" }
@@ -428,7 +440,7 @@ let preview_panel model m = ui {
       div { class_name = "sn-canvas-wrap" } (canvas_node "flick-snippet-canvas" "sn-canvas")
 }
 
-view : Atom.Writable Model -> Model -> Ui
+view : Site.Port Model -> Model -> Ui
 let view model m = ui {
   div { class_name = "sn" }
     // Hidden microtask triggers keep canvas repaints and debounced compiler queries cancelable under `latest`.
@@ -462,7 +474,7 @@ let view model m = ui {
 
     div { class_name = "sn-header" }
       span { class_name = "sn-eyebrow" } (text (tr m.locale "Snippet" "Сниппет"))
-      heading (text (tr m.locale "Code image" "Картинка с кодом"))
+      heading_at H1 (text (tr m.locale "Code image" "Картинка с кодом"))
       paragraph
         text
           (tr

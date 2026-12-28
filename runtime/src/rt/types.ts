@@ -1,7 +1,6 @@
 // TypeScript forms of Flick values compiled for the owned runtime. These are
 // type-only: importing a generated .d.ts never loads the Effect adapter.
 import type { Option as DataOption, Result as DataResult } from "../core/data.ts";
-import type { Ui as RuntimeUi } from "../ui/react/nodes.ts";
 import type { Layer as RuntimeLayer } from "./layer.ts";
 import type { Codec as RuntimeCodec } from "./schema.ts";
 
@@ -25,7 +24,6 @@ export type SchemaValue<A, I = A, R = never, E = never> = RuntimeCodec & {
 export interface StreamValue<A, E, R> {
   readonly [stream]: readonly [A, E, R];
 }
-export type Ui = RuntimeUi;
 
 /** An interned native service key with its service and implementation types. */
 export interface ServiceValue<Self, Impl> {

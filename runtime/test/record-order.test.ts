@@ -1,12 +1,11 @@
 // Issue #740: structural records have no observable storage identity or written
 // field order across the own runtime's row primitives, schemas, codec blocks,
-// struct combiners/reducers, JSON diffs, hashes, and reactive atom families.
+// struct combiners/reducers, JSON diffs, and hashes.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ChunkBranch } from "../src/core/chunk.ts";
 import { copyData, equals, gadt, gadtMarker, hash as coreHash, sameValue } from "../src/core/data.ts";
 import { tag } from "../src/tags.ts";
-import { Registry, readable, state } from "../src/rt/atoms/registry.ts";
 import {
   recordExtend,
   recordLabels,
@@ -15,7 +14,6 @@ import {
   recordProject,
   recordRemove,
   refMake,
-  refSet,
 } from "../src/rt/builtins.ts";
 import { codecBlock, codecInt, codecString, dslField } from "../src/rt/codec.ts";
 import {
@@ -26,14 +24,12 @@ import {
   hashMapUnion,
   hashMapWith,
 } from "../src/rt/collections.ts";
-import { currentCtx } from "../src/rt/fiber.ts";
 import { hash as rtHash } from "../src/rt/hash.ts";
 import { schemaInt, schemaJsonCodec, schemaNumber, schemaRecordOf, schemaString } from "../src/rt/schema.ts";
 import { flickDiff } from "../src/rt/effect/Differ.ts";
 import { equals as filterEquals, equalsStrict as filterEqualsStrict } from "../src/rt/effect/Filter.ts";
 import { flickGet } from "../src/rt/effect/JsonPatch.ts";
 import { flickMakeCombiner, flickMakeReducer } from "../src/rt/effect/Struct.ts";
-import { family } from "../src/rt/effect/reactivity/Atom.ts";
 
 test("record overlay is right-biased, shallow, immutable and canonical", () => {
   const cell = { value: 1 };
@@ -133,32 +129,6 @@ test("Differ and JsonPatch emit object patch operations in canonical key order",
   );
 });
 
-test("Reactivity.Atom.family keys structurally on data values without observing identity or field order", () => {
-  let created = 0;
-  const byKey = family((key: unknown) => ({ id: ++created, key }));
-  const r1 = byKey({ z: 1, a: "x" });
-  const r2 = byKey({ a: "x", z: 1 });
-  assert.equal(r1, r2);
-  assert.equal(created, 1);
-
-  const t1 = byKey([1, { b: true, a: false }]);
-  const t2 = byKey([1, { a: false, b: true }]);
-  assert.equal(t1, t2);
-  assert.equal(created, 2);
-
-  // Explicit mutable cells retain identity and stable hashes across mutations
-  const c1 = refMake(1);
-  const c2 = refMake(1);
-  const beforeHash = coreHash(c1);
-  const atom1 = byKey(c1);
-  assert.notEqual(atom1, byKey(c2));
-  assert.equal(byKey(c1), atom1);
-  refSet(c1, 2);
-  assert.equal(coreHash(c1), beforeHash);
-  assert.equal(byKey(c1), atom1);
-  assert.equal(created, 4);
-});
-
 test("rt hash ignores written field order and GADT held dictionary keys, while preserving $-prefixed keys on plain objects", () => {
   const a = gadt({ _tag: "Box", _0: 1, $0: { tag: "first" } });
   const b = gadt({ _tag: "Box", _0: 1, $0: { tag: "second" } });
@@ -190,17 +160,6 @@ test("rt hash ignores written field order and GADT held dictionary keys, while p
   const removeSchema = flickGet(schemaV1, {});
   assert.equal(removeSchema.length, 1);
   assert.equal(removeSchema[0]?._0, "/$schema");
-
-  // Reactive Atom and Atom.family distinguish plain objects differing only in $-prefixed keys
-  const byKey = family((key: unknown) => ({ key }));
-  assert.notEqual(byKey(refA), byKey(refB));
-  assert.notEqual(byKey(schemaV1), byKey({}));
-  const registry = new Registry(currentCtx());
-  const doc = state<Record<string, string>>(refA);
-  let calls = 0;
-  registry.subscribe(doc, () => calls++, true);
-  registry.set(doc, refB);
-  assert.equal(calls, 2);
 
   // Concatenated ChunkBranch distinguishes 0.0 from -0.0 under sameValue / Filter.equalsStrict
   const chPos = new ChunkBranch<unknown>([0], [{ x: 0 }]);
@@ -245,54 +204,6 @@ test("HashMap overwrites replace keys unconditionally without observing value id
   const zgot = hashMapGet("z", zm);
   assert.equal(zgot._tag, "Some");
   if (zgot._tag === "Some") assert.equal(Object.is(zgot.value, -0), true);
-});
-
-test("RT reactive atoms compare values structurally with SameValue without observing data identity", () => {
-  assert.equal(sameValue({ x: 1 }, { x: 1 }), true);
-  assert.equal(sameValue(0, -0), false);
-  assert.equal(sameValue(NaN, NaN), true);
-
-  const registry = new Registry(currentCtx());
-  const rec = state<{ readonly x: number }>({ x: 1 });
-  const derived = readable((r) => ({ x: r.get(rec).x }));
-  const constantDerived = readable((r) => ({ tag: r.get(rec).x > 0 ? "pos" : "neg" }));
-  let recCalls = 0;
-  let derivedCalls = 0;
-  let constantCalls = 0;
-  registry.subscribe(rec, () => recCalls++, true);
-  registry.subscribe(derived, () => derivedCalls++, true);
-  registry.subscribe(constantDerived, () => constantCalls++, true);
-  assert.equal(recCalls, 1);
-  assert.equal(derivedCalls, 1);
-  assert.equal(constantCalls, 1);
-
-  // Fresh equal record suppresses redundant notifications just like a shared reference
-  registry.set(rec, { x: 1 });
-  assert.equal(recCalls, 1);
-  assert.equal(derivedCalls, 1);
-  assert.equal(constantCalls, 1);
-
-  // Changing rec to { x: 2 } notifies rec & derived, while constantDerived recomputes
-  // a fresh equal record { tag: "pos" } and suppresses notification
-  registry.set(rec, { x: 2 });
-  assert.equal(recCalls, 2);
-  assert.equal(derivedCalls, 2);
-  assert.equal(constantCalls, 1);
-
-  // -0.0 vs 0.0 and distinct mutable cells still notify
-  const num = state(0);
-  let numCalls = 0;
-  registry.subscribe(num, () => numCalls++, true);
-  registry.set(num, -0);
-  assert.equal(numCalls, 2);
-
-  const c1 = refMake(1);
-  const c2 = refMake(1);
-  const refAtom = state(c1);
-  let refCalls = 0;
-  registry.subscribe(refAtom, () => refCalls++, true);
-  registry.set(refAtom, c2);
-  assert.equal(refCalls, 2);
 });
 
 test("RT Filter.equalsStrict uses structural SameValue without observing data identity", () => {

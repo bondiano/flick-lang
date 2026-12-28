@@ -1,11 +1,8 @@
 module Main exposing (main)
 
-import Atom
-import Ui exposing (Ui, plugin component, plugin ui)
-import Ui.Event
-import Host
-import Ui.Dom
-import App
+import Ui.Browser as Browser
+import Ui.Core as Core
+import Ui.Node as N
 
 module Books exposing (Book, add, finish, pages_left, line) =
   type alias Book = { title : String; pages : Int; read : Bool }
@@ -23,33 +20,26 @@ module Books exposing (Book, add, finish, pages_left, line) =
   line : Book -> String
   let line book = "\{if book.read then "[x] " else "[ ] "}\{book.title}"
 
-shelf : Atom.Writable (List Books.Book)
-let shelf = Atom.make ([] |> Books.add "Dune" 412 |> Books.add "Emma" 474)
+type Msg = Finish String
 
-finish_button : String -> Ui
-let finish_button title = ui {
-  button
-    {
-      disabled = false
-      on_click = Ui.Event.exhaust (fun _ -> task { Atom.update shelf (Books.finish title) })
-    }
-    text "finish"
-}
+update : List Books.Book -> Msg -> Core.Next (List Books.Book) Never
+let update books = fun
+  | Finish title -> Core.stay (Books.finish title books)
 
-component book_row (book : Books.Book) = ui {
-  item (text "\{Books.line book} ") (if book.read then empty else finish_button book.title)
-}
+book_row : Books.Book -> N.Node Msg
+let book_row book =
+  let finish =
+    if book.read then N.empty else N.button [N.on_click (Finish book.title)] [N.text "finish"]
+  N.keyed book.title (N.element (N.Html "li") [] [] [N.text "\{Books.line book} ", finish])
 
-component reading_list () = ui {
-  let books = Atom.value shelf
-  list [for book <- books yield Ui.keyed book.title (Ui.render book_row book)]
-  paragraph (text "pages left: \{Books.pages_left books}")
-}
+view : List Books.Book -> N.Node Msg
+let view books =
+  N.fragment [
+    N.element N.ListNode [] [] (List.map book_row books),
+    N.element (N.Html "p") [] [] [N.text "pages left: \{Books.pages_left books}"],
+  ]
 
-main : Unit ->{IO, Host.Clock, Host.Console, Host.Random, Async; AppError} Unit
+main : Unit ->{IO, Async} Unit
 let main () =
-  match Ui.Dom.container "app" with
-  | None -> App.fail "the page has no #app"
-  | Some root -> provide Atom.layer {
-    ignore (Ui.Dom.mount root (fun _ -> ()) (Ui.render reading_list ()))
-  }
+  let init = [] |> Books.add "Dune" 412 |> Books.add "Emma" 474
+  Browser.mount "app" { name = "Shelf"; init; update; view }

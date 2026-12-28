@@ -97,25 +97,12 @@ fn options() -> Vec<OptionDescriptor> {
                 kind: ValueKind::Text,
                 multiple: false,
                 required: false,
-                help: "Send spans and atom logs to DevTools listening at this URL.".into(),
+                help: "Send spans and debug logs to DevTools listening at this URL.".into(),
             },
             default: None,
             implicit_value: Some("ws://localhost:34437".into()),
             choices: vec![],
             verbs: vec![Verb::Run, Verb::Dev],
-        },
-        OptionDescriptor {
-            parameter: Parameter {
-                name: "ui".into(),
-                kind: ValueKind::Text,
-                multiple: false,
-                required: false,
-                help: "Module specifier that renders and mounts views instead of React.".into(),
-            },
-            default: None,
-            implicit_value: None,
-            choices: vec![],
-            verbs: vec![Verb::Build, Verb::Run, Verb::Dev, Verb::Test],
         },
     ];
     all.extend(library_options());

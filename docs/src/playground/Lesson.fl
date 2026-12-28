@@ -11,13 +11,13 @@ import Actions exposing (
 import Dom exposing (safe_text)
 import Icons
 import State exposing (Model, TestCase, tr)
-import Atom
+import Site
 import Ui exposing (Ui, plugin ui)
 import Ui.Event
 
 /// The question to answer as well, if the exercise has one: a choice is a
 /// pressed button.
-question_view : Atom.Writable Model -> Model -> Ui
+question_view : Site.Port Model -> Model -> Ui
 let question_view model m =
   if m.lesson_answer < 0 then
     Ui.fragment []
@@ -99,7 +99,7 @@ let goal_view m =
     }
 
 /// The hints shown so far, in order, and the button that shows the next.
-hint_button : Atom.Writable Model -> Model -> Ui
+hint_button : Site.Port Model -> Model -> Ui
 let hint_button model m =
   let total = List.length m.lesson_hints
   if total == 0 then
@@ -132,7 +132,7 @@ let hints_view m =
   let shown = List.take m.lesson_hints_shown hints
   if shown == [] then Ui.fragment [] else hints_box shown
 
-check_button : Atom.Writable Model -> Model -> Ui
+check_button : Site.Port Model -> Model -> Ui
 let check_button model m =
   Ui.with_host
     // Ctrl+Enter in the editor presses it
@@ -166,7 +166,7 @@ let local_note m = ui {
           "Браузер не проверяет этот шаг. Скачайте проект, выполните flick test --target vm в его папке и отметьте шаг пройденным, когда тесты пройдут.")
 }
 
-done_button : Atom.Writable Model -> Model -> Ui
+done_button : Site.Port Model -> Model -> Ui
 let done_button model m =
   Ui.with_host
     { ...Ui.host; class_name = Some "fp-primary" }
@@ -222,7 +222,7 @@ let next_cta m =
         (Ui.link { href = url } [Ui.text caption, Icons.arrow_right])
     | None -> Ui.fragment []
 
-actions_view : Atom.Writable Model -> Model -> Ui
+actions_view : Site.Port Model -> Model -> Ui
 let actions_view model m = ui {
   div { class_name = "fp-lesson-actions" }
     if m.lesson_local then done_button model m else check_button model m
@@ -251,7 +251,7 @@ let actions_view model m = ui {
       span { class_name = "fp-shortcut-note fp-kbd" } (text "Ctrl+Enter")
 }
 
-view : Atom.Writable Model -> Model -> Ui
+view : Site.Port Model -> Model -> Ui
 let view model m = ui {
   div { class_name = if m.lesson_done then "fp-lesson fp-lesson-done" else "fp-lesson" }
     div { class_name = "fp-lesson-head" }

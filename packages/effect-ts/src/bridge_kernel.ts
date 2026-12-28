@@ -14,7 +14,6 @@ import {
   Option as EOption,
   Scheduler,
   Scope as EScope,
-  Stream,
   Tracer as ETracer,
 } from "effect";
 import type { StackFrame } from "effect/References";
@@ -23,7 +22,6 @@ import { ownerHooks as hostOwnerHooks, Owner as HostOwner } from "./owner.ts";
 import { syncContext, syncIn } from "./sync.ts";
 import { type Cause, type Exit, Raise, dieReason, failReason, failed, fromReasons, interruptReason, raise, succeeded } from "@flick-lang/runtime/rt/cause";
 import { type Ctx, type Fiber, type Run, Suspend, currentCtx, currentFiber, fiberHooks, forkNow, hosted, evidenced, inCtx, inNativeFiber, owned, asExit, exitOf, raiseOf, runIn } from "@flick-lang/runtime/rt/fiber";
-import { streamHooks } from "@flick-lang/runtime/rt/ui/stream_hook";
 
 import { Owner, close, inside, ownerHooks } from "@flick-lang/runtime/rt/owner";
 
@@ -325,11 +323,5 @@ bridgeKernel.causeToEffect = causeToEffect;
   processHooks.spawn = (command) =>
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only `ChildProcess.make` makes a command
     mapped(fromEffect(flickSpawn(dataToEffect(command) as Parameters<typeof flickSpawn>[0])), (handle) => dataFromEffect(handle));
-  // the native `Atom.query_stream` runs the Stream on its registry's fiber; a chunk's last element is the latest, as the adapter's stream atom takes it
-  streamHooks.each = (stream, element) =>
-    fromEffect(
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- `Atom.query_stream` takes a Stream
-      Stream.runForEachArray(stream as Stream.Stream<unknown, unknown>, (chunk) => Effect.sync(() => element(chunk[chunk.length - 1]))),
-    );
 };
 initializeBridge();

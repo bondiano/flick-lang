@@ -17,6 +17,8 @@ test("interpolated expressions use code colours in both site themes and the play
     themes: [flickLight, flickDark],
     langs: [{ ...grammar, name: "flick" }],
   });
+  // Compile the lazy grammar before timing-sensitive tokenization, as in loadHighlighting.
+  highlighter.codeToTokensBase(String.raw`"value \{x}"`, { lang: "flick", theme: flickLight.name, tokenizeTimeLimit: 0 });
   const source = String.raw`let label = "Pokémon \{pokemon.name} (#\{if ready then 1 else 2}): \{String.join ", " { types = ["electric"] }.types}; \{"nested \{pokemon.id}"} done"`;
   try {
     for (const theme of [flickLight, flickDark]) {
@@ -71,6 +73,7 @@ test("interpolation uses standard embedded scopes in VS Code themes", async () =
     langs: [{ ...grammar, name: "flick" }],
   });
   try {
+    highlighter.codeToTokensBase(String.raw`"value \{x}"`, { lang: "flick", theme: darkPlus.name, tokenizeTimeLimit: 0 });
     const source = String.raw`"hello \{name} \{if ready then count else 0} done"`;
     const tokens = highlighter.codeToTokensBase(source, { lang: "flick", theme: darkPlus.name }).flat();
     const colour = (word: string): string | undefined => {

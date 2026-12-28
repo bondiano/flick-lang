@@ -49,7 +49,7 @@ fn release_settings(entries: &[(String, String)], backend: Backend) -> Settings<
         root: None,
         backend,
         effect_bridge: EffectBridge::Absent,
-        ui: None,
+
         runners: &[],
         environment: None,
     }

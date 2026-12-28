@@ -2,96 +2,35 @@
 title: "Forms"
 ---
 
-A form is a record type the user fills in as text. `deriving Form` gives
-the type a text input per field. Validation is the type's own: the form is
-read as the record and checked with its schema, refined types included. Each
-problem lands under the input of the field its path names.
+Use `deriving Schema, Form` on a record to generate the specification and its field keys. The draft keeps partial input as text until validation succeeds.
 
 ```flick
 module App.Signup exposing (..)
-# import App.Api
-# import Checks
-# import Action
-# import Form
-# import Ui exposing (Ui, plugin ui)
-# import Ui.Event
 
-refined type Name = String where Checks.non_empty
-  deriving Eq, Show, Schema
+import Form
+import Ui.Form as F
+import Ui.Core as Core
+import Ui.Node as N
 
-type alias Signup = { name : Name; age : Float; nick : Option String }
+type alias Signup = { email : String; age : Int; nick : Option String }
   deriving Schema, Form
 
-signup : Form.Draft Signup
-let signup = Form.draft Signup.form
+initial : F.Model Form.Draft String
+let initial = F.init Signup.form
 
-send : Action.Action Ui.ClickSnapshot
-let send =
-  Action.exhaust (fun _ -> task {
-    match Form.validate signup with
-    | None -> ()
-    | Some s -> App.Api.register s
-  })
+update : F.Model Form.Draft String -> F.Msg String ->
+  Core.Next (F.Model Form.Draft String) (F.Submission Signup)
+let update = F.update Signup.form
 
-/// Asks the server whether the name is taken; typing again interrupts it.
-check_name : Ui.Handler Ui.InputSnapshot
-let check_name =
-  Ui.Event.latest (fun input -> task {
-    let message = if App.Api.taken input.value then Some "taken" else None
-    Form.report signup Signup.fields.name message
-  })
-
-page : Ui
-let page = ui {
-  Form.input signup Signup.fields.name "Name" (Some check_name)
-  Form.input signup Signup.fields.age "Age" None
-  Form.input signup Signup.fields.nick "Nickname" None
-  button { disabled = false; on_click = send } (text "Send")
-}
+view : F.Model Form.Draft String -> N.Node (F.Msg String)
+let view model =
+  let fields = List.map (F.input "signup" identity model) Signup.form.fields
+  N.element (N.Html "form") [] [N.on_submit F.Submit]
+    (fields ++ [F.submit identity model "Sign up"])
 ```
 
-## What a type derives
+`Signup.fields.age` identifies the same field in messages and errors. `F.Input` edits a field and touches it. Blur sends `F.Touch`. Each input has a matching label id. The visible error gets a unique id referenced by `aria-describedby` and the input sets `aria-invalid`. Give each mounted form a different prefix.
 
-A record type (a `type alias` of a record) that derives `Form` derives
-`Schema` too. Each field is typed from text: a `String`, a `Float`, a
-`Bool`, a refined type over one of them, or an `Option` of one, which is
-`None` when its input is empty. Any other field is `std/D010`, which names
-the field. The plugin of `std` writes both with `Form.make`, `Form.spec` and
-`Form.unsafe_field`.
+Empty required fields are errors. An empty optional field produces `None`. Numbers and booleans use JSON notation. Refined values run their schema checks. A successful submit returns an `F.Submission Signup` command with a typed `payload` and an `attempt` number. Return `F.Accepted attempt` or `F.Rejected attempt issues` after the request. Repeated submits while pending are ignored. Editing or resetting revokes the outstanding attempt.
 
-- `Signup.form : Form Signup` is what `Form.draft` takes.
-- `Signup.fields` is a record with a `Form.Field` per field. A misspelt
-  field, `Signup.fields.nmae`, is an ordinary type error.
-
-## Filling in
-
-`Form.draft Signup.form` holds the text and the problem of each field in
-atoms. It is defined with a top-level `let`, like any atom.
-
-`Form.input draft field label on_input` is the field's input:
-
-- a visible label;
-- the input, bound to the field's text and named by the label
-  (`aria-label`);
-- below it, the problem, an alert announced when it appears. The input
-  points to it with `aria-describedby` and is `aria-invalid` while there is
-  one.
-
-`on_input` runs after each edit. `Form.text`, `Form.problem` and `Form.id`
-give the atoms and the input's id, for a layout of your own.
-
-## Sending
-
-`Form.validate draft` reads each text as its field's type and checks the
-record with the schema, reporting every issue rather than the first. It
-gives `Some` record when all fields are valid. Otherwise it gives `None`,
-sets each field's problem to its first issue, and focuses the first
-invalid input in the page.
-
-## Checks of your own
-
-A check the schema cannot make, such as whether a name is taken on the
-server, runs on input with `Ui.Event.latest`. A new keystroke interrupts
-the check still running and waits for it to stop before the next one
-starts, so a slow answer about old text never overwrites a newer one. The
-check gives its verdict with `Form.report draft field message`.
+For custom labels, update the field descriptors. For cross-field validation or a different draft type, supply your own `F.Spec` with `initial`, `fields` and `validate`. The same update function and input views work for both.

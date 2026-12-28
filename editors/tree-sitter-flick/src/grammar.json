@@ -104,10 +104,6 @@
         },
         {
           "type": "SYMBOL",
-          "name": "_component"
-        },
-        {
-          "type": "SYMBOL",
           "name": "_plugin"
         },
         {
@@ -1591,24 +1587,6 @@
         {
           "type": "STRING",
           "value": "none"
-        }
-      ]
-    },
-    "_component": {
-      "type": "SEQ",
-      "members": [
-        {
-          "type": "ALIAS",
-          "content": {
-            "type": "STRING",
-            "value": "component"
-          },
-          "named": true,
-          "value": "keyword"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "identifier"
         }
       ]
     },

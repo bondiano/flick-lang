@@ -94,7 +94,7 @@ pub(crate) fn prepare(
         root: None,
         backend: Backend::Rt,
         effect_bridge: EffectBridge::Available,
-        ui: None,
+
         runners: &[],
         environment: None,
     };

@@ -213,9 +213,9 @@ fn outline_tokens_folding_hints_and_signature_help() {
 fn private_route_patterns_and_url_companion_have_hover_documentation() {
     let source = "module App.Pages exposing (profile)
 
-import Atom
-import Codec
-import Schema
+import Option
+import Ui.Router as Router
+import Route
 
 type error NotFound = NotFound
   deriving Schema
@@ -228,26 +228,21 @@ type Page =
   | User Float
   deriving Schema, Url
 
-page : Atom.Writable Page
-let page = Atom.route Page.url Home
+page : String -> Page
+let page address = Option.with_default Home (Router.request Page.url address).page
 
 name : Float ->{; NotFound} String
 let name id =
   if id == 404 then Fail.fail NotFound else show id
 
-profile : Atom.Atom (Atom.Async String {NotFound})
-let profile =
-  Atom.serializable_result
-    (Codec.json Schema.string)
-    (Codec.json NotFound.schema)
-    (Atom.loader page (fun p -> task {
-      match p with
-      | Home -> \"home\"
-      | User 404 ->
-        let _ = name 404
-        Fail.fail NotFound
-      | User id -> name id
-    }))
+profile : String ->{; NotFound} String
+let profile address =
+  match page address with
+  | Home -> Route.print Page.url Home
+  | User 404 ->
+    let _ = name 404
+    Fail.fail NotFound
+  | User id -> name id
 ";
     let dir = project(
         "lsp_route_hover",

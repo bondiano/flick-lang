@@ -1,0 +1,251 @@
+/// Typed child programs for the in-memory MVU runtime.
+module Ui.Component exposing (
+  Action(..),
+  Message(..),
+  Command(..),
+  Part,
+  Family,
+  Snapshot,
+  nodes,
+  child,
+  parent_model,
+  render,
+  mount_family,
+  replay_family,
+)
+
+import HashMap
+import Ui.Core as Core exposing (InstancePath, InstanceScope, Program)
+import Ui.Host as Host
+import Ui.Log as Log
+import Ui.Node as N exposing (Node)
+
+/// A child either requests a command or explicitly emits a value to its parent.
+type Action cmd output = Run cmd | Emit output
+  deriving Eq, Show
+
+/// Routed messages carry the lifetime, never a Model or a handler closure.
+type Message msg event = ParentMessage msg | ChildMessage InstanceScope event
+  deriving Eq, Show
+
+type Command cmd work = ParentCommand cmd | ChildCommand InstanceScope work
+  deriving Eq, Show
+
+type alias ChildProgram msg model event work =
+  Program model event (List (Node event)) (Action work msg)
+
+/// A parent describes ordinary content and keyed children in render order.
+type Part msg model event work =
+  | Content (List (Node msg))
+  | Child String (ChildProgram msg model event work)
+
+type alias Family parent msg cmd model event work =
+  Program parent msg (List (Part msg model event work)) cmd
+
+type Mounted msg model event work =
+  | Plain (List (Node msg))
+  | Live (Instance model) (ChildProgram msg model event work)
+
+/// Runtime-owned snapshot. Only the parent Model enters the parent's update and view.
+type Snapshot parent model = Instances parent Int (List (Instance model))
+
+type alias Instance model = {
+  owner : InstanceScope
+  model : model
+}
+
+nodes : List (Node msg) -> Part msg model event work
+let nodes = Content
+
+map_output : (output -> msg) -> Action work output -> Action work msg
+let map_output to_parent = fun
+  | Run cmd -> Run cmd
+  | Emit output -> Emit (to_parent output)
+
+/// Build the child program with the current props. Only a new lifetime uses init.
+child :
+  String ->
+  Program model event (Node event) (Action work output) ->
+  (output -> msg) ->
+  Part msg model event work
+let child key program to_parent =
+  let update = fun model event ->
+    let next = program.update model event
+    Core.with_cmds (Core.next_model next) (List.map (map_output to_parent) (Core.next_cmds next))
+  let view = fun current -> [program.view current]
+  Child key { ...program; update; view }
+
+parent_model : Snapshot parent model -> parent
+let parent_model = fun
+  | Instances parent _ _ -> parent
+
+// Use structured paths for both live reconciliation and snapshot rendering.
+// Each old occurrence can be claimed once, even with malformed duplicate keys.
+resolve :
+  Family parent msg cmd model event work ->
+  Snapshot parent model ->
+  (Int, List (Mounted msg model event work))
+let resolve family state =
+  match state with
+  | Instances parent next mounted ->
+    let remember = fun item index ->
+      let path = item.owner.path
+      let others = Option.with_default [] (HashMap.get path index)
+      HashMap.insert path (List.append [item] others) index
+    let index = List.fold_right remember HashMap.empty mounted
+    let root = Core.root_path family.name
+    let step = fun (remaining, id) part ->
+      match part with
+      | Content content -> ((remaining, id), Plain content)
+      | Child key program ->
+        let path = Core.child_path root program.name (Some key)
+        match HashMap.get path remaining with
+        | Some [item, ...rest] -> ((HashMap.insert path rest remaining, id), Live item program)
+        | _ ->
+          let owner = { path; generation = id }
+          ((remaining, id + 1), Live { owner; model = program.init } program)
+    let ((_, fresh), items) = List.map_accum (index, next) step (family.view parent)
+    (fresh, items)
+
+snapshot : parent -> Int -> List (Mounted msg model event work) -> Snapshot parent model
+let snapshot parent next items =
+  let instances =
+    List.filter_map
+      (fun
+        | Plain _ -> None
+        | Live item _ -> Some item
+      )
+      items
+  Instances parent next instances
+
+reconcile : Family parent msg cmd model event work -> Snapshot parent model -> Snapshot parent model
+let reconcile family state =
+  let (next, items) = resolve family state
+  snapshot (parent_model state) next items
+
+initial : Family parent msg cmd model event work -> Snapshot parent model
+let initial family = reconcile family (Instances family.init 0 [])
+
+boundary : InstanceScope -> List (Node msg) -> List (Node msg)
+let boundary owner children = [N.Boundary owner children]
+
+/// Render the latest committed or replayed snapshot.
+render : Family parent msg cmd model event work -> Snapshot parent model -> Node (Message msg event)
+let render family state =
+  let (_, mounted) = resolve family state
+  let items =
+    List.flat_map
+      (fun item ->
+        match item with
+        | Plain content -> N.map_nodes ParentMessage content
+        | Live item program ->
+          boundary item.owner (N.map_nodes (ChildMessage item.owner) (program.view item.model))
+      )
+      mounted
+  N.fragment items
+
+type alias Step state msg cmd work = {
+  state : state
+  commands : List (Command cmd work)
+  emitted : List msg
+}
+
+parent_step :
+  Family parent msg cmd model event work ->
+  Snapshot parent model ->
+  msg ->
+  Step (Snapshot parent model) msg cmd work
+let parent_step family state msg =
+  match state with
+  | Instances parent id items ->
+    let result = family.update parent msg
+    let model = Core.next_model result
+    let updated = Instances model id items
+    {
+      state = reconcile family updated
+      commands = List.map ParentCommand (Core.next_cmds result)
+      emitted = []
+    }
+
+child_step :
+  Family parent msg cmd model event work ->
+  Snapshot parent model ->
+  InstanceScope ->
+  event ->
+  Step (Snapshot parent model) msg cmd work
+let child_step family state owner event =
+  let (next, mounted) = resolve family state
+  let step = fun acc part ->
+    match part with
+    | Live item program when item.owner == owner ->
+      let result = program.update item.model event
+      (Core.next_cmds result, Live { ...item; model = Core.next_model result } program)
+    | Plain _ -> (acc, part)
+    | Live _ _ -> (acc, part)
+  let (actions, updated) = List.map_accum [] step mounted
+  let (commands, emitted) =
+    List.partition_map
+      (fun
+        | Run cmd -> Ok (ChildCommand owner cmd)
+        | Emit msg -> Err msg
+      )
+      actions
+  { state = snapshot (parent_model state) next updated; commands; emitted }
+
+transition :
+  Family parent msg cmd model event work ->
+  Snapshot parent model ->
+  Message msg event ->
+  Step (Snapshot parent model) msg cmd work
+let transition family state = fun
+  | ParentMessage msg -> parent_step family state msg
+  | ChildMessage owner event -> child_step family state owner event
+
+message_path : String -> Message msg event -> InstancePath
+let message_path name = fun
+  | ParentMessage _ -> Core.root_path name
+  | ChildMessage owner _ -> owner.path
+
+deliver :
+  Family parent msg cmd model event work ->
+  Snapshot parent model ->
+  Message msg event ->
+  (Snapshot parent model, List (Log.RecordInput (Message msg event) (Command cmd work)))
+let deliver family state msg =
+  let step = transition family state msg
+  let path = message_path family.name msg
+  let first = { path; source = Log.FromHandler; msg; commands = step.commands }
+  let emit = fun current output ->
+    let result = parent_step family current output
+    let entry = {
+      path = Core.root_path family.name
+      source = Log.FromChild path
+      msg = ParentMessage output
+      commands = result.commands
+    }
+    (result.state, entry)
+  let (updated, entries) = List.map_accum step.state emit step.emitted
+  (updated, List.append [first] entries)
+
+release : Snapshot parent model -> Snapshot parent model
+let release = fun
+  | Instances parent id _ -> Instances parent id []
+
+/// Mount one parent and its keyed children with a single event table and log.
+mount_family :
+  Family parent msg cmd model event work ->{Alloc}
+  Host.MountedRoot (Snapshot parent model) (Message msg event) (Command cmd work)
+let mount_family family =
+  Host.mount_runtime { view = render family _; deliver = deliver family; release } (initial family)
+
+/// Fold only the recorded deliveries. Mapped emissions already have their
+/// own entries and must not reach the parent twice.
+replay_family :
+  Family parent msg cmd model event work ->
+  Log.MessageLog (Message msg event) (Command cmd work) ->
+  (Snapshot parent model, List (Command cmd work))
+let replay_family family log =
+  let update = fun state msg ->
+    let step = transition family state msg
+    Core.with_cmds step.state step.commands
+  Log.replay update (initial family) log

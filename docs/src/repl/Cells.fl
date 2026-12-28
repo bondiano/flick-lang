@@ -28,7 +28,7 @@ import PeerPanel exposing (peer_panel, peer_toggle)
 import Render exposing (render_cell_output, syntax_nodes)
 import SourcePane exposing (save_source_pane, source_pane, source_toggle)
 import State exposing (Backend(..), Cell, Model, running_text, status_text, submission_disabled, tr)
-import Atom
+import Site
 import Ui exposing (Ui, plugin ui)
 import Ui.Event
 
@@ -36,8 +36,8 @@ highlighted_phrase : Model -> String -> List Ui
 let highlighted_phrase m source =
   if m.highlighting then syntax_nodes (highlight_flick source) else [Ui.text source]
 
-hidden_button : String -> Ui.Handler Ui.ClickSnapshot -> Ui
-let hidden_button id handler =
+hidden_button : String -> Bool -> Ui.Handler Ui.ClickSnapshot -> Ui
+let hidden_button id disabled handler =
   Ui.with_host
     {
       ...Ui.host
@@ -46,12 +46,13 @@ let hidden_button id handler =
       aria_hidden = Some true
       tab_index = Some (-1)
     }
-    (Ui.button { disabled = false; on_click = handler } [])
+    (Ui.button { disabled; on_click = handler } [])
+  |> Ui.keyed id
 
-hidden_trigger : String -> (Unit ->{IO, Atom.Write, Async} Unit) -> Ui
-let hidden_trigger id act = hidden_button id (Ui.Event.latest (fun _ -> task { act () }))
+hidden_trigger : String -> (Unit ->{IO, Async} Unit) -> Ui
+let hidden_trigger id act = hidden_button id false (Ui.Event.latest (fun _ -> task { act () }))
 
-backend_choice : Atom.Writable Model -> Model -> Backend -> String -> Ui
+backend_choice : Site.Port Model -> Model -> Backend -> String -> Ui
 let backend_choice model m target label =
   let active = if m.peer.role == "guest" then target == Vm else m.backend == target
   Ui.with_host
@@ -72,7 +73,7 @@ let backend_choice model m target label =
 packages_menu : String
 let packages_menu = "fr-packages-menu"
 
-package_choice : Atom.Writable Model -> Model -> String -> Ui
+package_choice : Site.Port Model -> Model -> String -> Ui
 let package_choice model m name =
   let active = List.contains name m.packages
   Ui.keyed
@@ -92,7 +93,7 @@ let package_choice model m name =
 
 /// The package picker: a button that names the official packages the
 /// phrases see opens a popover of those the REPL offers.
-packages_view : Atom.Writable Model -> Model -> Ui
+packages_view : Site.Port Model -> Model -> Ui
 let packages_view model m =
   let label = tr m.locale "Packages" "Пакеты"
   let current =
@@ -100,7 +101,7 @@ let packages_view model m =
   ui {
     div { class_name = "fr-packages" }
       attributes
-        [("popoverTarget", packages_menu)]
+        [("popovertarget", packages_menu)]
         Ui.with_host {
           ...Ui.host
           class_name = Some "fr-btn fr-packages-trigger"
@@ -124,7 +125,7 @@ let status_class m =
   else
     "fr-status fr-status-ready"
 
-toolbar_actions : Atom.Writable Model -> Model -> Ui
+toolbar_actions : Site.Port Model -> Model -> Ui
 let toolbar_actions model m = ui {
   div { class_name = "fr-toolbar-actions" }
     Ui.with_host
@@ -170,7 +171,7 @@ let toolbar_actions model m = ui {
     peer_toggle model m
 }
 
-toolbar : Atom.Writable Model -> Model -> Ui
+toolbar : Site.Port Model -> Model -> Ui
 let toolbar model m = ui {
   div { class_name = "fr-toolbar" }
     toolbar_actions model m
@@ -211,7 +212,7 @@ let kbd_chip key desc = ui {
     span { class_name = "fr-hint-label" } (text desc)
 }
 
-cell_edit_form : Atom.Writable Model -> Model -> Cell -> Ui
+cell_edit_form : Site.Port Model -> Model -> Cell -> Ui
 let cell_edit_form model m cell = ui {
   div { class_name = "fr-cell-edit-form" }
     div {
@@ -225,7 +226,7 @@ let cell_edit_form model m cell = ui {
         show cell.id
         attributes
           [("data-cell-id", show cell.id)]
-          Ui.with_host { ...Ui.host; id = Some "fr-cell-edit-cm" } (div { class_name = "fr-cm" })
+          Ui.with_host { ...Ui.host; id = Some "fr-cell-edit-cm"; data = [("flick-preserve", "")] } (div { class_name = "fr-cm" })
       Ui.with_host
         {
           ...Ui.host
@@ -262,40 +263,38 @@ let cell_edit_form model m cell = ui {
         kbd_chip "Esc" (tr m.locale "cancel" "отмена")
 }
 
-cell_view : Atom.Writable Model -> Model -> Cell -> Ui
+cell_view : Site.Port Model -> Model -> Cell -> Ui
 let cell_view model m cell =
   let editing = m.editing_cell == cell.id
   let outer_class = if editing then cell_class cell ++ " fr-cell-editing" else cell_class cell
-  Ui.keyed
-    (show cell.id)
-    (ui {
-      div { class_name = outer_class }
-        div { class_name = "fr-cell-input-row" }
-          span { class_name = "fr-prompt-badge" } (text ("[" ++ show cell.id ++ "]"))
-          if editing then
-            cell_edit_form model m cell
-          else
-            Ui.with_host
-              {
-                ...Ui.host
-                class_name = Some "fr-cell-input-btn"
-                aria_label =
-                  Some
-                    (cell.input
-                      ++ " — "
-                      ++ tr m.locale "edit and re-submit phrase" "изменить и отправить заново")
-              }
-              button {
-                disabled = m.running
-                on_click = Ui.Event.latest (fun _ -> task { start_edit_cell model cell })
-              }
-                span { class_name = "fr-cell-code" } (highlighted_phrase m cell.input)
-                span { class_name = "fr-cell-edit-hint" } Icons.edit
-          span { class_name = "fr-cell-engine" } (text cell.backend)
-        render_cell_output model m cell
-    })
+  Ui.keyed (show cell.id) (ui {
+    div { class_name = outer_class }
+      div { class_name = "fr-cell-input-row" }
+        span { class_name = "fr-prompt-badge" } (text ("[" ++ show cell.id ++ "]"))
+        if editing then
+          cell_edit_form model m cell
+        else
+          Ui.with_host
+            {
+              ...Ui.host
+              class_name = Some "fr-cell-input-btn"
+              aria_label =
+                Some
+                  (cell.input
+                    ++ " — "
+                    ++ tr m.locale "edit and re-submit phrase" "изменить и отправить заново")
+            }
+            button {
+              disabled = m.running
+              on_click = Ui.Event.latest (fun _ -> task { start_edit_cell model cell })
+            }
+              span { class_name = "fr-cell-code" } (highlighted_phrase m cell.input)
+              span { class_name = "fr-cell-edit-hint" } Icons.edit
+        span { class_name = "fr-cell-engine" } (text cell.backend)
+      render_cell_output model m cell
+  })
 
-prompt_area : Atom.Writable Model -> Model -> Ui
+prompt_area : Site.Port Model -> Model -> Ui
 let prompt_area model m = ui {
   div { class_name = "fr-prompt-box" }
     div { class_name = "fr-prompt-row" }
@@ -304,7 +303,7 @@ let prompt_area model m = ui {
         span { class_name = "fr-prompt-glyph" }
           text (if m.paused_at == "" then "λ>" else "λ[" ++ m.paused_at ++ "]>")
       div { class_name = if m.editor_open then "fr-editor fr-editor-open" else "fr-editor" }
-        Ui.with_host { ...Ui.host; id = Some "fr-cm" } (div { class_name = "fr-cm" })
+        Ui.with_host { ...Ui.host; id = Some "fr-cm"; data = [("flick-preserve", "")] } (div { class_name = "fr-cm" })
         keyed
           show m.revision
           Ui.with_host {
@@ -376,41 +375,37 @@ let storage_notice m =
   if m.storage_available then
     Ui.fragment []
   else
-    Ui.with_host
-      { ...Ui.host; id = Some "fr-storage-notice"; role = Some "status" }
-      (ui {
-        div { class_name = "fr-storage-notice" }
-          text
-            (tr
-              m.locale
-              "Browser storage is unavailable — sessions and VM images are not saved."
-              "Хранилище браузера недоступно — сессии и образы ВМ не сохраняются.")
-      })
+    Ui.with_host { ...Ui.host; id = Some "fr-storage-notice"; role = Some "status" } (ui {
+      div { class_name = "fr-storage-notice" }
+        text
+          (tr
+            m.locale
+            "Browser storage is unavailable — sessions and VM images are not saved."
+            "Хранилище браузера недоступно — сессии и образы ВМ не сохраняются.")
+    })
 
-load_error_banner : Atom.Writable Model -> Model -> Ui
+load_error_banner : Site.Port Model -> Model -> Ui
 let load_error_banner model m =
   if m.load_error == "" then
     Ui.fragment []
   else
-    Ui.with_host
-      { ...Ui.host; role = Some "alert" }
-      (ui {
-        div { class_name = "fr-load-error" }
-          paragraph
-            text
-              (tr
-                m.locale
-                "Could not initialize the browser REPL engine."
-                "Не удалось загрузить движок веб-REPL.")
-          pre { class_name = "fr-stderr" } (text m.load_error)
-          button {
-            disabled = m.loading
-            on_click = Ui.Event.exhaust (fun _ -> task { boot model })
-          }
-            text (tr m.locale "Retry" "Повторить")
-      })
+    Ui.with_host { ...Ui.host; role = Some "alert" } (ui {
+      div { class_name = "fr-load-error" }
+        paragraph
+          text
+            (tr
+              m.locale
+              "Could not initialize the browser REPL engine."
+              "Не удалось загрузить движок веб-REPL.")
+        pre { class_name = "fr-stderr" } (text m.load_error)
+        button {
+          disabled = m.loading
+          on_click = Ui.Event.exhaust (fun _ -> task { boot model })
+        }
+          text (tr m.locale "Retry" "Повторить")
+    })
 
-sample_chip : Atom.Writable Model -> Model -> String -> Ui
+sample_chip : Site.Port Model -> Model -> String -> Ui
 let sample_chip model m phrase =
   Ui.with_host
     { ...Ui.host; class_name = Some "fr-code fr-sample-chip" }
@@ -421,7 +416,7 @@ let sample_chip model m phrase =
       }
       [Ui.span { class_name = "fr-sample-code" } (highlighted_phrase m phrase)])
 
-welcome_banner : Atom.Writable Model -> Model -> Ui
+welcome_banner : Site.Port Model -> Model -> Ui
 let welcome_banner model m = ui {
   div { class_name = "fr-welcome" }
     paragraph
@@ -448,14 +443,12 @@ let live_stream_banner m = ui {
     empty
 }
 
-view : Atom.Writable Model -> Model -> Ui
+view : Site.Port Model -> Model -> Ui
 let view model m = ui {
   div { class_name = "fr" }
     hidden_trigger "fr-edit" (fun () -> sync_from_editor model)
-    if not (submission_disabled m) then
-      hidden_trigger "fr-submit" (fun () -> submit_pending model)
-    else
-      empty
+    // Keep the prompt in place so starting a phrase does not blur CodeMirror.
+    hidden_button "fr-submit" (submission_disabled m) (Ui.Event.latest (fun _ -> task { submit_pending model }))
     hidden_trigger "fr-cell-edit-sync" (fun () -> sync_from_cell_editor model)
     hidden_trigger "fr-cell-edit-submit" (fun () -> resubmit_edited_cell model)
     hidden_trigger "fr-cell-edit-cancel" (fun () -> cancel_edit_cell model)
@@ -464,30 +457,31 @@ let view model m = ui {
     hidden_trigger "fr-stop" (fun () -> stop_running model)
     hidden_trigger "fr-stream" (fun () -> drain_streams model)
     hidden_trigger "fr-peer" (fun () -> sync_peer model)
-    hidden_button "fr-peer-run" (Ui.Event.exhaust (fun _ -> task { run_peer model }))
+    hidden_button "fr-peer-run" false (Ui.Event.exhaust (fun _ -> task { run_peer model }))
     hidden_trigger "fr-source-save" (fun () -> save_source_pane model)
-    toolbar model m
+    keyed "toolbar" (toolbar model m)
     storage_notice m
     peer_panel model m
-    source_pane model m
+    keyed "source" (source_pane model m)
     load_error_banner model m
-    Ui.with_host
-      {
-        ...Ui.host
-        id = Some "fr-transcript"
-        role = Some "log"
-        aria_live = Some Ui.Polite
-        aria_label = Some (tr m.locale "REPL session log" "Журнал сессии REPL")
-        tab_index = Some 0
-      }
-      (ui {
-        div { class_name = "fr-transcript" }
-          if List.is_empty (visible_cells m) && m.in_flight == "" then
-            welcome_banner model m
-          else
-            Ui.fragment (List.map (cell_view model m) (visible_cells m))
-          if m.in_flight != "" then pending_cell m else empty
-          live_stream_banner m
-      })
-    prompt_area model m
+    keyed "transcript"
+      Ui.with_host
+        {
+          ...Ui.host
+          id = Some "fr-transcript"
+          role = Some "log"
+          aria_live = Some Ui.Polite
+          aria_label = Some (tr m.locale "REPL session log" "Журнал сессии REPL")
+          tab_index = Some 0
+        }
+        (ui {
+          div { class_name = "fr-transcript" }
+            if List.is_empty (visible_cells m) && m.in_flight == "" then
+              welcome_banner model m
+            else
+              Ui.fragment (List.map (cell_view model m) (visible_cells m))
+            if m.in_flight != "" then pending_cell m else empty
+            live_stream_banner m
+        })
+    keyed "prompt" (prompt_area model m)
 }

@@ -122,9 +122,7 @@ short-functions = "require"
 {
   "dependencies": {
     "@flick-lang/effect-ts": "0.5.0",
-    "@flick-lang/runtime": "0.5.0",
-    "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "@flick-lang/runtime": "0.5.0"
   },
   "devDependencies": {
     "@flick-lang/astro": "0.5.0",
@@ -252,88 +250,88 @@ module App.Todo exposing (Todo)
 type alias Todo = { id : Int; title : String }
   deriving Schema
 === src/App/Web.fl ===
-// The browser entry: the todos the server lists, and a form that adds one.
-// It reaches the server only through the calls of `App.Api`.
+// The browser owns one Model. Only main and execute call the server.
 module App.Web exposing (main)
 
-import Action
-import App
 import App.Api
 import App.Todo exposing (Todo)
-import Atom
 import Checks
-import Form
-import Host
+import Form exposing (Form)
 import Rpc
 import Server
-import Ui exposing (Ui)
-import Ui.Dom
+import Ui.Browser as Browser
+import Ui.Core as Core
+import Ui.Form as F
+import Ui.Node as N
 
 refined type Title = String where Checks.non_empty
   deriving Eq, Show, Schema
 
 type alias NewTodo = { title : Title }
-  deriving Schema, Form
+  deriving Schema, Prelude.Form
 
-todos : Atom.Atom (Atom.Async (List Todo) {Rpc.ClientError})
-let todos = Atom.query ["todos"] (task { App.Api.list () })
+type alias Model = {
+  draft : F.Model Form.Draft String
+  todos : List Todo
+  offline : Bool
+}
 
-add : String ->{Async, Atom.Write; Server.Unauthorized, Rpc.ClientError} Todo
-let add = Atom.mutation ["todos"] App.Api.add _
+type Msg = Edit (F.Msg String) | Added Int Todo
 
-new_todo : Form.Draft NewTodo
-let new_todo = Form.draft NewTodo.form
+type alias Cmd = F.Submission NewTodo
 
-send : Action.Action Ui.ClickSnapshot
-let send =
-  Action.exhaust (fun _ -> task {
-    match Form.validate new_todo with
-    | None -> ()
-    | Some entered ->
-      let problem =
-        try
-          let _ = add (Title.value entered.title)
-          None
-        with
-        | Server.Unauthorized -> Some "sign in to add a todo"
-        | Rpc.ClientError message -> Some message
-      Form.report new_todo NewTodo.fields.title problem
-  })
+update : Model -> Msg -> Core.Next Model Cmd
+let update model = fun
+  | Edit msg ->
+    let next = F.update NewTodo.form model.draft msg
+    Core.with_cmds { ...model; draft = Core.next_model next } (Core.next_cmds next)
+  | Added attempt item ->
+    let draft =
+      if model.draft.pending == Some attempt then
+        Core.next_model (F.update NewTodo.form model.draft F.Reset)
+      else
+        model.draft
+    Core.stay { ...model; draft; todos = List.append model.todos [item] }
 
-list_view : Ui.View (Atom.Atom (Atom.Async (List Todo) {Rpc.ClientError}))
-let list_view =
-  Ui.awaiting (fun _ -> Ui.text "cannot reach the server") (Ui.text "loading") (fun items ->
-    Ui.fragment (List.map (Ui.paragraph [Ui.text _.title]) items)
-  )
+execute : Cmd ->{Async} Msg
+let execute cmd =
+  let reject = fun message ->
+    Edit (F.Rejected cmd.attempt [{ key = NewTodo.fields.title; message }])
+  try
+    let item = App.Api.add (Title.value cmd.payload.title)
+    Added cmd.attempt item
+  with
+  | Server.Unauthorized -> reject "sign in to add a todo"
+  | Rpc.ClientError message -> reject message
 
-page : Ui
-let page =
-  Ui.fragment [
-    Form.input new_todo NewTodo.fields.title "New todo" None,
-    Ui.button { disabled = false; on_click = send } [Ui.text "Add"],
-    Ui.render list_view todos,
+view : Model -> N.Node Msg
+let view model =
+  let input = fun field -> F.input "add" Edit model.draft { ...field; label = "New todo" }
+  let form =
+    N.element (N.Html "form") [] [N.on_submit (Edit F.Submit)] [
+      N.fragment (List.map input NewTodo.form.fields),
+      F.submit Edit model.draft "Add",
+    ]
+  N.stack [
+    form,
+    if model.offline then N.text "cannot reach the server" else N.empty,
+    N.fragment (List.map (N.element (N.Html "p") [] [] [N.text _.title]) model.todos),
   ]
 
-main : Unit ->{IO, Async, ...Host.BrowserLive; AppError} Unit
+main : Unit ->{IO, Async} Unit
 let main () =
-  match Ui.Dom.container "app" with
-  | None -> App.fail "the page has no #app"
-  | Some root ->
-    let _ = provide Atom.layer { Ui.Dom.mount root (fun _ -> ()) page }
-    ()
+  let (todos, offline) =
+    try (App.Api.list (), false) with
+    | Rpc.ClientError _ -> ([], true)
+  let init = { draft = F.init NewTodo.form; todos; offline }
+  Browser.mount_with "app" execute { name = "Todos"; init; update; view }
 === src/main.js ===
-// The page's script. Vite builds `App/Web.fl` with `flick build`; when a
-// module changes it runs the new program in place of the old one, and the
-// labelled atoms (each top-level `let` of a state) keep their values.
-import { hotCarry, hotDispose, run } from "@flick-lang/effect-ts/runner/browser";
-
+// Vite interrupts the old program before the replacement mounts its root.
+import { hotDispose, run } from "@flick-lang/effect-ts/runner/browser";
 import { main } from "./App/Web.fl";
 
 if (import.meta.hot) {
-  hotCarry(import.meta.hot.data.states);
-  import.meta.hot.dispose((data) => {
-    data.states = hotDispose();
-  });
+  import.meta.hot.dispose(hotDispose);
   import.meta.hot.accept();
 }
 

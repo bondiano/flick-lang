@@ -67,7 +67,6 @@ module.exports = grammar({
       $.label,
       $._foreign,
       $._from,
-      $._component,
       $._plugin,
       $._server_fn,
       $._private_module,
@@ -167,8 +166,6 @@ module.exports = grammar({
     ),
     _optimize_parens: $ => seq('(', $.optimize_mode, ')'),
     optimize_mode: _ => choice('speed', 'size', 'none'),
-    // `component name` declares a component; elsewhere the word is a name
-    _component: $ => seq(alias('component', $.keyword), $.identifier),
     // `plugin head` in an import's `exposing`, and `server fn`
     _plugin: $ => seq(alias('plugin', $.keyword), $.identifier),
     _server_fn: $ => seq(alias('server', $.keyword), alias('fn', $.keyword)),

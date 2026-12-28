@@ -1,0 +1,115 @@
+/// Every island has one MVU root. Browser tasks can send a pure transition,
+/// or inspect the last committed model when a long-running operation returns.
+module Site exposing (Port, container, dispatch, launch, snapshot, render, mount, idle)
+
+import Effect
+import Host
+import Ui exposing (Ui)
+import Ui.Core as Core
+import Ui.Event as Event
+import Ui.Html as Html
+import Ui.Web as Web
+import Ui.Node as N
+
+type Root
+type Connection model
+type Port model = Static model | Attached (Connection model)
+type alias Msg model = { transition : model -> model; commands : List Event.Action }
+
+start : Event.Action -> Msg model
+let start action = { transition = identity; commands = [action] }
+
+update : model -> Msg model -> Core.Next model Event.Action
+let update model msg = Core.with_cmds (msg.transition model) msg.commands
+
+container : String ->{IO} Option Root
+foreign container from "./browser.mjs" "container"
+  arity 1
+
+read_model : Connection model ->{IO} model
+foreign read_model from "./browser.mjs" "readModel"
+  arity 1
+
+send : Connection model -> Msg model ->{IO} Unit
+foreign send from "./browser.mjs" "send"
+  arity 2
+
+snapshot : Port model ->{IO} model
+let snapshot = fun
+  | Attached connection -> read_model connection
+  | Static initial -> initial
+
+dispatch : Port model -> (model -> model) ->{IO} Unit
+let dispatch port transition =
+  match port with
+  | Attached connection -> send connection { transition; commands = [] }
+  | Static _ -> ()
+
+/// Start independent jobs on the browser host without sharing a DOM handle
+/// across Flick fibers. The host cancels every job when the island closes.
+launch : Port model -> List (Eff {IO, Async, ...Host.BrowserLive} none Unit) ->{IO} Unit
+let launch port tasks =
+  let commands = List.map (fun run -> { policy = Core.Exhaust; run }) tasks
+  match port with
+  | Attached connection -> send connection { transition = identity; commands }
+  | Static _ -> ()
+
+render : (Port model -> model -> Ui) -> model -> String
+let render view initial =
+  match Html.render (Ui.to_node (view (Static initial) initial)) with
+  | Ok markup -> markup
+  | Err message -> Flick.Defect.defect message
+
+type Item
+type alias Island model = {
+  init : model
+  boot : Event.Action
+  view : model -> N.Node (Msg model)
+  update : model -> Msg model -> (model, List Event.Action)
+  project : Web.Renderer (Msg model) Item -> N.Node (Msg model) -> List Item
+  validate : String -> List N.Attr -> Bool -> Result String Unit
+  perform : Event.Action ->{IO, Async} Unit
+  latest : Event.Action -> Bool
+}
+
+listen : Root -> (Connection model -> Island model) ->{Async} Unit
+foreign listen from "./browser.mjs" "listen"
+  arity 2
+  cancel signal
+
+idle : Port model -> Unit
+let idle _ = ()
+
+mount :
+  Root ->
+  model ->
+  (Port model -> model -> Ui) ->
+  {
+    report : Port model -> String ->{IO, Host.Console} Unit
+    boot : Port model ->{IO, Async, ...Host.BrowserLive} Unit
+  } ->{IO, Async}
+  Unit
+let mount root initial view lifecycle =
+  listen root (fun connection ->
+    let port = Attached connection
+    let program = {
+      name = "site"
+      init = initial
+      view = fun model -> N.fragment (N.map_nodes start [Ui.to_node (view port model)])
+      update
+    }
+    {
+      init = program.init
+      boot = { policy = Core.Exhaust; run = task { lifecycle.boot port } }
+      view = program.view
+      update = fun model msg ->
+        let next = program.update model msg
+        (Core.next_model next, Core.next_cmds next)
+      project = Web.project
+      validate = Html.validate
+      perform = fun action -> provide Host.browser_live {
+        Effect.catch_defect (lifecycle.report port) action.run
+      }
+      latest = (_.policy == Core.Latest)
+    }
+  )

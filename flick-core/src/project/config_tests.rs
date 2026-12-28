@@ -479,22 +479,22 @@ fn a_package_names_the_calls_its_plugin_watches() {
             "schema-version = 1\n[package]\nname = \"protos\"\nversion = \"1.0.0\"\n{rest}\n[project]\nkind = \"lib\"\n"
         ))
     };
-    let config = package("plugin = \"protos.wasm\"\nwatch = [\"Ui.Event.queue\", \"*.parse\"]")
+    let config = package("plugin = \"protos.wasm\"\nwatch = [\"Jobs.Pending.queue\", \"*.parse\"]")
         .expect("valid");
     assert_eq!(
         config.package.map(|p| p.watch),
-        Some(vec!["Ui.Event.queue".into(), "*.parse".into()])
+        Some(vec!["Jobs.Pending.queue".into(), "*.parse".into()])
     );
     // a service, by its signatures, and a tag, by the values it reaches
     let config =
-        package("plugin = \"protos.wasm\"\nwatch = [\"Atom.Read\", \"@maker\", \"@cell\"]")
+        package("plugin = \"protos.wasm\"\nwatch = [\"Store.Read\", \"@maker\", \"@cell\"]")
             .expect("valid");
     assert_eq!(
         config.package.map(|p| p.watch),
-        Some(vec!["Atom.Read".into(), "@maker".into(), "@cell".into()])
+        Some(vec!["Store.Read".into(), "@maker".into(), "@cell".into()])
     );
     for refused in [
-        "watch = [\"Ui.Event.queue\"]",
+        "watch = [\"Jobs.Pending.queue\"]",
         "plugin = \"protos.wasm\"\nwatch = [\"queue\"]",
         "plugin = \"protos.wasm\"\nwatch = [\"Queue\"]",
         "plugin = \"protos.wasm\"\nwatch = [\"@\"]",

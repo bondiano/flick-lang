@@ -1,111 +1,12 @@
-// What the UI library refuses about children, render and roots: tabs that
-// are not a non-empty list of `Tab`, children for an element that has none,
-// a missing or bare slot of `panel`, state read in a `ui { }` view, a
-// supervisor that does not cover the errors of the handlers, and a button
-// built in a `ui { }` block that escapes the scope of the file it holds.
 module App.Children exposing (..)
 
-import Ui exposing (Ui, plugin ui)
-import Ui.Event
-import Effect
-import Ui.Dom
-import Atom
-import Host
-import File
-import NonEmpty
-import Ref
+import Ui.Node as N
 
-type error Refused = Refused String
+field : N.Node String
+let field = N.input "" [] [N.text "input has no children"]
 
-// a plain list may be empty
-tabs_from_list : Ui
-let tabs_from_list = Ui.tabs { selected = 0 } [Ui.tab "a" (Ui.text "a")]
-//                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-T003 expected `NonEmpty Tab`, found `List
+mixed : N.Node Int
+let mixed = N.stack [N.button [N.on_click 1] [], N.input "" [N.on_input identity]]
 
-// a `Ui` erased from a `Tab` is no longer a tab
-tabs_of_nodes : Ui
-let tabs_of_nodes = Ui.tabs { selected = 0 } (NonEmpty.singleton (Ui.text "a"))
-//                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-T003 expected `NonEmpty Tab`, found `NonEmpty
-
-// an input has no children argument
-input_children : Ui
-let input_children =
-  Ui.input { value = ""; placeholder = ""; on_input = Ui.Event.latest (fun _ -> Effect.void) } [
-    Ui.text "x",
-  ]
-//~ FLICK-T003 @33:3-35:4 this is not a function: it has type `Ui`,
-
-// named places are exact fields
-panel_no_header : Ui
-let panel_no_header = Ui.panel { body = Ui.text "b"; footer = None }
-//                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-T003 expected `{ body : Ui; footer : Option Ui
-
-// the footer is optional, so it is an `Option`
-footer_bare : Ui
-let footer_bare = Ui.panel { header = Ui.text "h"; body = Ui.text "b"; footer = Ui.text "f" }
-//                                                                              ^^^^^^^^^^^ FLICK-T003 expected `Option Ui`, found `Ui`
-
-// a view is a pure function of the model
-view_reads : Ref Float -> Float -> Ui
-let view_reads model n = ui { paragraph (text (show (Ref.get model))) }
-//                                                   ^^^^^^^^^^^^^ FLICK-E001 this expression requires service `State`, but `view_reads` is
-
-// a handler's task handles its own errors
-supervisor : Failure none ->{} Unit
-let supervisor failure = ()
-
-refusing : Float -> Ui
-let refusing n = ui {
-  button
-    {
-      disabled = false;
-      on_click = Ui.Event.exhaust (fun _ -> task { Fail.fail (Refused "no") });
-      //~ FLICK-E002 @62:52-62:76 does not allow error `Refused`
-    }
-}
-
-// handlers write atoms, so a root needs `Atom.Write`
-run_without_write : Ui.Dom.Container ->{IO, Async, Atom.Registry, ...Host.BrowserLive} Never
-let run_without_write root = Ui.Dom.mount root supervisor (refusing 0)
-//                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-E002 does not allow service `Write`
-
-// hold the button inside the scope, or open the file inside the task
-escaping : File.Path ->{Async, File.FileSystem; File.OpenError} Ui
-let escaping path = scope {
-  let file = File.open_scoped path
-  ui {
-    button
-      {
-        disabled = false;
-        on_click =
-          Ui.Event.exhaust (fun _ -> task {
-            provide File.node {
-              try ignore (File.read_all file) with
-              | _ -> ()
-            }
-          });
-      }
-  }
-  //~ FLICK-G001 @76:3-88:4 this value holds region `s`, but the expected
-}
-
-// bound to a local first, it still cannot leave
-escaping_bound : File.Path ->{Async, File.FileSystem; File.OpenError} Ui
-let escaping_bound path = scope {
-  let file = File.open_scoped path
-  let view = ui {
-    button
-      {
-        disabled = false;
-        on_click =
-          Ui.Event.exhaust (fun _ -> task {
-            provide File.node {
-              try ignore (File.read_all file) with
-              | _ -> ()
-            }
-          });
-      }
-  }
-  view
-  //~ FLICK-G001 @109:3-109:7 this value holds region `s`
-}
+//~ FLICK-T003 @6:13-6:59 this is not a function
+//~ FLICK-T003 @9:50-9:82 expected `Node Int`, found `Node String`

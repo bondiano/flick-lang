@@ -2,7 +2,7 @@
 import type { BackendPortRequest, Built, CompiledExercise, Completion, DefinitionTarget, Diagnostic, Generated, HostControlMessage, Hover, InlayHint, Operation, Reply, Request, Result, VmBuilt } from "./compiler.worker.ts";
 import type { BackendWorkerRequest } from "./backend.worker.ts";
 import type { Action, Signature, Tokens } from "./ide-worker.ts";
-import { packages } from "./loader.ts";
+import { needsPreview } from "./loader.ts";
 import type { BrowserTestOptions, Message, Program } from "./runtime.ts";
 import type { VmRunnerReply, VmRunnerRequest } from "./vm-runner.worker.ts";
 import { notify } from "./dom.ts";
@@ -654,8 +654,7 @@ export const runPrepared = async (prepared: PreparedRun, signal: AbortSignal): P
   const entry = prepared.tests !== undefined ? result.tests?.entry : result.entry;
   if (entry == null) return { lines: [], status: prepared.tests !== undefined ? "no-tests" : "no-main", detail: "", diagnostics: problems };
   const program: Program = { files: result.files, entry, ...(prepared.tests !== undefined ? { tests: { module: result.tests!.module, options: prepared.tests } } : {}) };
-  const ui = prepared.tests === undefined && packages(program.files, program.entry).some((spec) =>
-    spec.startsWith("@flick-lang/runtime/rt/ui") || spec.startsWith("@flick-lang/effect-ts/ui"));
+  const ui = prepared.tests === undefined && needsPreview(program.files, program.entry);
   const lines: Array<Line> = [];
   const { promise, resolve } = Promise.withResolvers<Execution>();
   let settled = false;

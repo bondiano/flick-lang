@@ -1,6 +1,6 @@
 ---
 title: "Direct effectful calls"
-source_hash: "63ec10a0b89f0969"
+source_hash: "0218e5e25b6e3dbe"
 ---
 
 An effectful function is called in an ordinary expression, and `let` binds its result. A sequence of operations is written with ordinary expressions and bindings.
@@ -102,26 +102,25 @@ A pure body or callback is allowed in an expected effectful position through a c
 
 A closed row containing only `tail` and `abort` operations performs no asynchronous wait. `Async` marks waiting for time, input or output or another fiber (`Effect.sleep : Duration ->{Async} Unit`); the runtime's scheduler handles it at the root. Scheduler preemption is independent of this row: ordinary effectful calls and recursive loops have interruption points (including under `Alloc`, `State`, and `IO`). An empty row promises neither termination nor atomic execution. Pure calls and synchronous foreign calls run on the host stack and cannot be preempted there.
 
-The JavaScript backends reserve intrinsic *Sync* stages for closed, nonempty rows of services marked `@sync`, without errors; in the standard library these are `Atom.Read` and `Setup`. A service marked `@sync reader` only reads, and a stage that has it lends it to code that runs later, as the clauses of a `for`: `Atom.Read` is marked so. The marks are read from the built-in modules; a package cannot mark a service of its own. These are plain calls that read the context installed around a render, derived atom or setup. Other runtime stages retain scheduler steps; the native backend can still remove generator frames from a leaf that yields nothing. A row variable solved to `Atom.Read` later, as in `forall r. (a ->{r} b) -> …`, keeps the runtime calling convention selected where its arrow was written.
+JavaScript backends use a *Sync* stage for a closed nonempty row of services marked `@sync` with no errors. An `@sync reader` service can be read in a delayed computation. A polymorphic function keeps the calling convention selected at its definition.
 
 A `foreign` without a mode word and with `Async` returns a promise; without it the call returns at once. A `foreign effect` follows its declared row: without `Async`, an asynchronous wait is a defect. A foreign declaration is a boundary of trust, not a termination proof.
 
 ```flick
-# import Atom
+# @sync reader
+# service Read =
+#   get : Unit -> Float
 #
-# count : Atom.Writable Float
-# let count = Atom.make 0
-#
-doubled : Unit ->{Atom.Read} Float
-let doubled () = Atom.value count * 2
+doubled : Unit ->{Read} Float
+let doubled () = Read.get () * 2
 
 twice : (Unit ->{r; e} Float) -> Unit ->{r; e} Float
 let twice f () = f () + f ()
 
-quadrupled : Unit ->{Atom.Read} Float
+quadrupled : Unit ->{Read} Float
 let quadrupled () = twice doubled ()
 ```
 
-The lift of the previous section covers every pair of stages: a pure function is called as a Sync one is; a Sync function in a runtime position becomes an Effect that calls it with the fiber's services (`doubled` above); a runtime function in a Sync position, or a runtime call in a Sync stage (`twice doubled ()`), runs its effect at once with the services of the context. A runtime call there that suspends is a defect, as is a render that awaits. Sync functions of the same type unify only with Sync ones.
+The lift of the previous section covers every pair of stages: a pure function is called as a Sync one is; a Sync function in a runtime position becomes an Effect that calls it with the fiber's services (`doubled` above); a runtime function in a Sync position, or a runtime call in a Sync stage (`twice doubled ()`), runs its effect at once with the services of the context. A runtime call there that suspends is a defect. Sync functions of the same type unify only with Sync ones.
 
 New free type variables in a function signature are implicitly universally quantified; the kind is inferred from the position. In a nested signature, the variable names of the outer signature denote the same variables. The signature is checked and does not cancel the value restriction, the invariance of mutable containers or lifetime restrictions. Polymorphic recursion is allowed only with an explicitly written full `forall` on the recursive function: the checker checks the body against the signature but does not infer it. Instantiation remains predicative. The type of an instance method is checked against the class signature after substituting its parameters; new requirements on the calling code cannot be added silently.

@@ -1,16 +1,17 @@
-// Work `Ui.on_mount` starts runs from the instance's mount to its unmount,
-// so what it uses must outlive the instance's region: here it uses a
-// subscription of a `scope` inside the setup, which ends first. Both
-// disciplines ask it of `Ui.on_mount` and `Ui.watch` (`Fiber.Outlives`).
+// A root-owned subscription task cannot capture a subscriber whose nested
+// scope will close before the root. The host must stop it with that scope.
 module App.SetupScope exposing (..)
 
 import PubSub
-import Ui exposing (plugin ui, plugin component)
 
-component feed (hub : PubSub.PubSub Float) =
-  let _mounted = scope inner {
+report : Failure none ->{State} Unit
+let report _ = ()
+
+feed : PubSub.PubSub Float ->{State} Unit
+let feed hub = scope outer {
+  scope inner {
     let sub = PubSub.subscribe hub
-    Ui.on_mount (task { ignore (PubSub.take sub) })
+    ignore (Fiber.spawn outer report (task { ignore (PubSub.take sub) }))
   }
-  ui { text "feed" }
-//~ FLICK-G003 @13:5-13:16 the child holds region `inner`
+}
+//~ FLICK-G003 @14:13-14:24 the child holds region `inner`, which may end before its owner region `outer`

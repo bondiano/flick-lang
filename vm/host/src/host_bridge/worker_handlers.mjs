@@ -11,7 +11,7 @@ import {
   resolveTarget,
   resolveTargetSync,
 } from "./worker_adapt.mjs";
-import { invokeAsyncCallback, makeCallback } from "./worker_callbacks.mjs";
+import { invokeAsyncCallback } from "./worker_callbacks.mjs";
 import {
   EContext,
   Effect,
@@ -105,7 +105,7 @@ export async function handleCall(msg, alreadyPending = false, prePinned = null) 
           ? bridge.inSyncContext(() => invokeTarget(spec, target, finalArgs))
           : invokeTarget(spec, target, finalArgs),
       );
-      if (checkAlive()) finishCallOk(exec, callId, spec, bridged, raw, msg.args, finalArgs);
+      if (checkAlive()) finishCallOk(exec, callId, spec, bridged, raw);
       return;
     }
 
@@ -115,7 +115,7 @@ export async function handleCall(msg, alreadyPending = false, prePinned = null) 
           ? bridge.inSyncContext(() => invokeTarget(spec, target, finalArgs))
           : invokeTarget(spec, target, finalArgs),
       );
-      if (checkAlive()) finishCallOk(exec, callId, spec, bridged, raw, msg.args, finalArgs);
+      if (checkAlive()) finishCallOk(exec, callId, spec, bridged, raw);
       return;
     }
 
@@ -427,38 +427,7 @@ export function handlePerformService(msg) {
       return isEffect ? bridge.dataToEffect(v) : v;
     });
     releasePinned();
-    if (msg.op_name === "update" || msg.op_name === "modify") {
-      const pair =
-        decodedArgs.length >= 2 &&
-        decodedArgs[0] &&
-        typeof decodedArgs[0] === "object" &&
-        exec.intAtoms.has(decodedArgs[0])
-          ? 1
-          : decodedArgs.length >= 3 &&
-              decodedArgs[1] &&
-              typeof decodedArgs[1] === "object" &&
-              exec.intAtoms.has(decodedArgs[1])
-            ? 2
-            : -1;
-      if (pair >= 0) {
-        const cbWire = msg.args[pair];
-        const cbNode = cbWire?.nodes?.[cbWire.root];
-        if (cbNode && cbNode[0] === "cb") {
-          decodedArgs[pair] = makeCallback(exec, cbNode[1], cbNode[2], cbNode[3], cbNode[4], {
-            argHints: ["Int"],
-          });
-        }
-      }
-    }
-    const isAtomRead =
-      (msg.op_name === "get" || msg.op_name === "current") &&
-      decodedArgs.length >= 1 &&
-      decodedArgs[0] &&
-      typeof decodedArgs[0] === "object";
-    let resultHint = msg.result_hint ?? "Any";
-    if (resultHint === "Any" && isAtomRead && exec.intAtoms.has(decodedArgs[0])) {
-      resultHint = "Int";
-    }
+    const resultHint = msg.result_hint ?? "Any";
     const invokeCurried = () => {
       let cur = fn;
       if (decodedArgs.length === 0) {
@@ -470,12 +439,7 @@ export function handlePerformService(msg) {
       }
       return cur;
     };
-    if (isAtomRead) exec.lastSyncCbWasInt = false;
     const made = fiberMod.inCtx(callCtx, invokeCurried);
-    if (isAtomRead && resultHint === "Any" && exec.lastSyncCbWasInt) {
-      exec.intAtoms.add(decodedArgs[0]);
-      resultHint = "Int";
-    }
     const runOrVal = Effect.isEffect(made)
       ? fiberMod.inCtx(callCtx, () => bridge.fromEffect(made))
       : made;

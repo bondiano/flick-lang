@@ -404,7 +404,7 @@ stdlib/observability/tracer
 stdlib/option_ap_strictness
 stdlib/process/child_process
 stdlib/process/wait_large_output
-stdlib/reactivity/atom
+stdlib/reactivity/store
 stdlib/rpc/auth
 stdlib/rpc/local
 stdlib/rpc/middleware
@@ -424,7 +424,6 @@ stdlib/server/server_fn
 stdlib/server/streamed
 stdlib/server/trace
 ui/async
-ui/atoms
 ui/awaiting
 ui/component
 ui/counter
@@ -445,6 +444,7 @@ ui/route
 ui/serializable
 ui/server
 ui/siblings
+ui/store
 ui/stream
 ui/sync
 ui/sync_data

@@ -193,7 +193,7 @@ offers two distinct WebAssembly paths, and knowing the difference saves hours:
 | **Flick VM** | `flick build --target vm` (`--exe`) | Fast dev loop, portable `.fvm`, sandboxed embedding (`flick-vm-wasm`) | `File.node`, `App.Stdin.live` |
 | **Go native** | `flick build --target go --profile release` | Standalone CLI binary, fast startup, interactive TTY REPL | `File.node`, native Go `TerminalNode` |
 | **Node.js** | `flick build --target js --runtime rt\|effect` | JS/TS interop, npm ecosystems, serverless functions | `File.node`, `App.Stdin.live` |
-| **Browser** | `Ui.Dom` + `@flick-lang/astro` / `js/browser` | Interactive web REPLs, live docs, zero-backend playgrounds | In-memory `FileSystem`, `Terminal`, `Console` |
+| **Browser** | `Ui.Browser` + `@flick-lang/astro` / `js/browser` | Interactive web REPLs, live docs, zero-backend playgrounds | In-memory `FileSystem`, `Terminal`, `Console` |
 
 You have built a real language interpreter and deployed it across four targets.
 Wrap up and explore where to take Lishp next in

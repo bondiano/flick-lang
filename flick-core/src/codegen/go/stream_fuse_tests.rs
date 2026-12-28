@@ -105,7 +105,7 @@ fn build_stream_go(src: &str, release: bool) -> Vec<Artifact> {
         root: None,
         backend: build::Backend::Rt,
         effect_bridge: flick_backend_support::EffectBridge::Absent,
-        ui: None,
+
         runners: &[],
         environment: None,
     };

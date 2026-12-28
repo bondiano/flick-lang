@@ -1,0 +1,38 @@
+/// Shared host boundary for headless widgets. Run commands after commit.
+module Ui.Kit exposing (Host(..), Command(..), Operation, command, attribute, supported)
+
+import Ui.Node as N
+
+type Host = Dom | Terminal
+  deriving Eq, Show
+
+/// Position receives the floating element first and its anchor second.
+/// Emit carries the widget id and its public value for the parent.
+type Command = Focus String | Position String String | Emit String String
+  deriving Eq, Show
+
+type alias Operation = { op : String; target : String; value : String }
+
+/// Project commands for a host without inspecting Flick constructor ids.
+command : Command -> Operation
+let command = fun
+  | Focus target -> { op = "focus"; target; value = "" }
+  | Position target value -> { op = "position"; target; value }
+  | Emit target value -> { op = "emit"; target; value }
+
+attribute : String -> String -> N.Attr
+let attribute name value = { name; value }
+
+/// Check at the point where a widget is selected for a given host.
+supported : Host -> String -> Result String Unit
+let supported host name =
+  if List.contains name ["select", "tabs", "field", "checkbox", "radio", "switch"] then
+    Ok ()
+  else if List.contains name [
+    "listbox", "combobox", "menu", "form", "dialog", "alertdialog", "popover", "toast", "tooltip",
+  ] then
+    match host with
+    | Dom -> Ok ()
+    | Terminal -> Err ("ui-kit: " ++ name ++ " is unsupported on the terminal host")
+  else
+    Err ("ui-kit: unknown widget " ++ name)

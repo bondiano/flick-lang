@@ -1,0 +1,151 @@
+/// Project portable views without exposing constructor tags to a browser host.
+module Ui.Web exposing (Binding, Element, Renderer, Application, project, application)
+
+import Codec
+import Json
+import Ui.Core as Core
+import Ui.Node as N
+import Ui.Log as Log
+
+/// The host copies an input value before invoking this synchronous callback.
+type alias Binding msg = { name : String; dispatch : String -> (Bool, Option msg) }
+
+/// Keep reserved attributes separate so user attributes cannot overwrite keys.
+type alias Element msg item = {
+  tag : String
+  key : Option String
+  generated : List N.Attr
+  attrs : List N.Attr
+  events : List (Binding msg)
+  children : List item
+}
+
+/// Both HTML and DOM backends consume the same flattened portable tree.
+type alias Renderer msg item = { text : String -> item; element : Element msg item -> item }
+
+attribute : String -> String -> N.Attr
+let attribute name value = { name; value }
+
+tag_and_attrs : N.ElementKind -> (String, List N.Attr)
+let tag_and_attrs = fun
+  | N.Stack -> ("div", [attribute "data-ui" "stack"])
+  | N.Row -> ("div", [attribute "data-ui" "row"])
+  | N.Scroll -> ("div", [attribute "data-ui" "scroll"])
+  | N.ListNode -> ("ul", [])
+  | N.Button -> ("button", [])
+  | N.Input -> ("input", [])
+  | N.Image -> ("img", [])
+  | N.Link -> ("a", [])
+  | N.Html tag -> (tag, [])
+
+key_attrs : Option String -> List N.Attr
+let key_attrs = fun
+  | Some value -> [attribute "data-ui-key" value]
+  | None -> []
+
+snapshot : N.EventKind -> (String, String -> N.EventSnapshot)
+let snapshot = fun
+  | N.Click -> ("click", fun _ -> N.ClickEvent)
+  | N.InputChanged -> ("input", N.InputEvent)
+  | N.Submit -> ("submit", fun _ -> N.SubmitEvent)
+  | N.KeyDown -> ("keydown", N.KeyEvent)
+  | N.FocusIn -> ("focusin", fun _ -> N.FocusEvent)
+  | N.FocusOut -> ("focusout", fun _ -> N.BlurEvent)
+  | N.PointerEnter -> ("pointerover", fun _ -> N.EnterEvent)
+  | N.PointerLeave -> ("pointerout", fun _ -> N.LeaveEvent)
+
+binding : N.EventBinding msg -> Binding msg
+let binding handler =
+  let (name, copy) = snapshot handler.event
+  {
+    name
+    dispatch = fun value ->
+      let event = copy value
+      (handler.prevent_default event == N.PreventDefault, handler.to_msg event)
+  }
+
+/// Flatten empty nodes and fragments. The browser HTML parser merges adjacent
+/// text nodes, so the DOM host coalesces them at the same sibling boundary.
+project : forall msg item. Renderer msg item -> N.Node msg -> List item
+let rec project renderer node =
+  match node with
+  | N.Empty -> []
+  | N.Text value -> if value == "" then [] else [renderer.text value]
+  | N.Fragment children -> List.flat_map (project renderer) children
+  | N.Boundary _ children -> List.flat_map (project renderer) children
+  | N.Element spec ->
+    let (tag, attrs) = tag_and_attrs spec.tag
+    [
+      renderer.element {
+        tag
+        key = spec.key
+        generated = List.append attrs (key_attrs spec.key)
+        attrs = spec.attrs
+        events = List.map binding spec.events
+        children = List.flat_map (project renderer) spec.children
+      },
+    ]
+
+/// A root with typed state transport. The host never constructs a message
+/// or inspects the representation of a Model.
+type alias Application model msg cmd = {
+  name : String
+  init : model
+  view : model -> N.Node msg
+  update : model -> msg -> (model, List cmd)
+  log : Log.MessageLog msg cmd
+  record : msg -> List cmd -> Log.MessageLog msg cmd -> Log.MessageLog msg cmd
+  encode : String -> model -> Result String String
+  decode : String -> String -> Result String model
+}
+
+type alias Envelope model = {
+  version : Int
+  root : String
+  name : String
+  state : model
+} deriving Schema
+
+encode : PureCodec Json (Envelope a) -> String -> String -> a -> Result String String
+let encode codec name root model =
+  let envelope = { version = 1; root; name; state = model }
+  match Codec.encode_result codec envelope with
+  | Err _ -> Err "invalid root model"
+  | Ok json -> Ok (String.replace_all "<" "\\u003c" (Json.stringify json))
+
+// Check the recipient and protocol before interpreting its Model.
+envelope_codec : PureCodec Json (Envelope Unknown)
+let envelope_codec = Codec.json (Envelope.schema Schema.unknown)
+
+decode : PureCodec Json a -> String -> String -> String -> Result String a
+let decode codec name root text =
+  match Json.parse text |> Result.bind (Codec.decode_result envelope_codec) with
+  | Err _ -> Err "invalid root snapshot"
+  | Ok envelope ->
+    if envelope.version == 1 && envelope.root == root && envelope.name == name then
+      Codec.decode_result codec envelope.state |> Result.map_err (fun _ -> "invalid root model")
+    else
+      Err "incompatible root snapshot"
+
+/// Require a Schema for precisely the Model used by the program.
+application : Schema model -> Core.Program model msg (N.Node msg) cmd -> Application model msg cmd
+let application schema program =
+  let codec = Codec.json (Envelope.schema schema)
+  {
+    name = program.name
+    init = program.init
+    view = program.view
+    update = fun model msg ->
+      let next = program.update model msg
+      (Core.next_model next, Core.next_cmds next)
+    log = Log.empty
+    record = fun msg cmds ->
+      Log.record {
+        path = Core.root_path program.name
+        source = Log.FromHandler
+        msg
+        commands = cmds
+      }
+    encode = encode codec program.name
+    decode = decode (Codec.json schema) program.name
+  }

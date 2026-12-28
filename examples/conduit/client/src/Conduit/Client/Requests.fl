@@ -1,0 +1,189 @@
+/// The effectful interpreter for the client's typed HTTP commands.
+module Conduit.Client.Requests exposing (execute)
+
+import Conduit.Api as Api
+import Conduit.Client.Route exposing (Page(..))
+import Conduit.Client.Session as Session
+import Conduit.Client.State exposing (Action(..), Draft, Msg(..), Request(..))
+import Conduit.Problem exposing (
+  NotFound(..),
+  Forbidden(..),
+  Conflict(..),
+  Unauthorized(..),
+  Unprocessable(..),
+)
+import Conduit.Route as Paths
+import HttpApi
+
+slug_of : String ->{; NotFound} Paths.Slug
+let slug_of text =
+  match Paths.Slug.parse text with
+  | Ok slug -> slug
+  | Err _ -> Fail.fail (NotFound [("article", ["not found"])])
+
+username_of : String ->{; NotFound} Paths.Username
+let username_of name =
+  match Paths.Username.parse name with
+  | Ok username -> username
+  | Err _ -> Fail.fail (NotFound [("profile", ["not found"])])
+
+feed :
+  Option String ->
+  Bool ->
+  Option String ->
+  Option Int ->{Async; HttpApi.ClientError, Unauthorized}
+  Msg
+let feed jwt followed tag number =
+  let offset = Some (Int.to_float ((Option.with_default 1 number - 1) * 10))
+  let headers = Session.credentials jwt
+  let body =
+    if followed then
+      let query = { limit = Some 10; offset }
+      Session.call { path = (); query; headers; payload = () } Api.Articles.endpoints.feed
+    else
+      let query = { tag; author = None; favorited = None; limit = Some 10; offset }
+      Session.call { path = (); query; headers; payload = () } Api.Articles.endpoints.list_articles
+  // A mismatched tags contract must not discard the article feed.
+  let popular =
+    try Some (Session.call (Session.asking None) Api.Public.endpoints.tags).tags with
+    | HttpApi.ClientError _ -> None
+  Listed body popular
+
+profile : Option String -> String -> Bool ->{Async; HttpApi.ClientError, Unauthorized, NotFound} Msg
+let profile jwt name favorites =
+  let request = Session.at jwt { username = username_of name } ()
+  let author = (Session.call request Api.Users.endpoints.get_profile).profile
+  let query = {
+    tag = None
+    author = if favorites then None else Some name
+    favorited = if favorites then Some name else None
+    limit = Some 10
+    offset = None
+  }
+  let listing = { path = (); query; headers = Session.credentials jwt; payload = () }
+  Author author (Session.call listing Api.Articles.endpoints.list_articles)
+
+load : Option String -> Page ->{Async; HttpApi.ClientError, Unauthorized, NotFound} Msg
+let load jwt = fun
+  | Home listing -> feed jwt (listing.feed == Some "following") None listing.page
+  | Tag tag query -> feed jwt false (Some tag) query.page
+  | Profile name tab -> profile jwt name (Option.is_some tab)
+  | Article slug ->
+    let request = Session.at jwt { slug = slug_of slug } ()
+    let article = (Session.call request Api.Articles.endpoints.get_article).article
+    Reading article (Session.call request Api.Articles.endpoints.list_comments).comments
+  | Editor (Some slug) ->
+    let request = Session.at jwt { slug = slug_of slug } ()
+    Editing (Session.call request Api.Articles.endpoints.get_article).article
+  | _ -> Failed [("", ["This page has no loader."])]
+
+cleared : String -> Option (Option String)
+let cleared text = if String.trim text == "" then Some None else Some (Some text)
+
+settings :
+  Option String -> Draft ->{Async; HttpApi.ClientError, Conflict, Unauthorized, Unprocessable} Msg
+let settings jwt draft =
+  let user = {
+    image = cleared draft.image
+    username = Some (Some draft.username)
+    bio = cleared draft.bio
+    email = Some (Some draft.email)
+    password = if draft.password == "" then None else Some (Some draft.password)
+  }
+  SignedIn (Session.call (Session.at jwt () { user }) Api.Users.endpoints.update_user).user
+
+publish :
+  Option String ->
+  Option String ->
+  Draft ->
+  List String ->{Async; HttpApi.ClientError, Unauthorized, Forbidden, NotFound, Unprocessable}
+  Msg
+let publish jwt slug draft tags =
+  let title = Some draft.title
+  let description = Some draft.description
+  let body = Some draft.body
+  let saved =
+    match slug with
+    | None ->
+      let article = { title; description; body; tagList = Some tags }
+      Session.call (Session.at jwt () { article }) Api.Articles.endpoints.create_article
+    | Some name ->
+      let article = { title; description; body; tagList = Some (Some tags) }
+      let request = Session.at jwt { slug = slug_of name } { article }
+      Session.call request Api.Articles.endpoints.update_article
+  Published saved.article.slug
+
+submit :
+  Option String ->
+  Page ->
+  Draft ->
+  List String ->{Async; HttpApi.ClientError, Conflict, Unauthorized, Forbidden, NotFound, Unprocessable}
+  Msg
+let submit jwt page draft tags =
+  let email = Some draft.email
+  let password = Some draft.password
+  match page with
+  | Login ->
+    let request = Session.at None () { user = { email; password } }
+    SignedIn (Session.call request Api.Public.endpoints.login).user
+  | Register ->
+    let request = Session.at None () { user = { username = Some draft.username; email; password } }
+    SignedIn (Session.call request Api.Public.endpoints.register).user
+  | Settings -> settings jwt draft
+  | Editor slug -> publish jwt slug draft tags
+  | Article slug ->
+    let comment = { body = Some draft.comment }
+    let request = Session.at jwt { slug = slug_of slug } { comment }
+    ignore (Session.call request Api.Articles.endpoints.add_comment)
+    Refresh
+  | _ -> Failed [("", ["This page has no form."])]
+
+change :
+  Option String -> Action ->{Async; HttpApi.ClientError, Unauthorized, Forbidden, NotFound} Msg
+let change jwt = fun
+  | Favorite name favorited ->
+    let request = Session.at jwt { slug = slug_of name } ()
+    if favorited then
+      ignore (Session.call request Api.Articles.endpoints.unfavorite)
+    else
+      ignore (Session.call request Api.Articles.endpoints.favorite)
+    Refresh
+  | Follow name following ->
+    let request = Session.at jwt { username = username_of name } ()
+    if following then
+      ignore (Session.call request Api.Users.endpoints.unfollow)
+    else
+      ignore (Session.call request Api.Users.endpoints.follow)
+    Refresh
+  | RemoveArticle name ->
+    let request = Session.at jwt { slug = slug_of name } ()
+    ignore (Session.call request Api.Articles.endpoints.delete_article)
+    Deleted
+  | RemoveComment name id ->
+    match Paths.CommentId.parse (Int.to_string id) with
+    | Err _ -> Fail.fail (NotFound [("comment", ["not found"])])
+    | Ok comment_id ->
+      let request = Session.at jwt { slug = slug_of name; comment_id } ()
+      ignore (Session.call request Api.Articles.endpoints.delete_comment)
+      Refresh
+
+execute : Option String -> Request ->{Async} Msg
+let execute jwt request =
+  try
+    match request with
+    | Restore ->
+      Restored (Some (Session.call (Session.asking jwt) Api.Users.endpoints.current_user).user)
+    | Load page -> load jwt page
+    | Change action -> change jwt action
+    | Submit page draft tags -> submit jwt page draft tags
+  with
+  | Unauthorized found ->
+    match request with
+    | Restore -> Restored None
+    | Submit _ _ _ -> Failed found
+    | _ -> Expired
+  | Conflict found -> Failed found
+  | Unprocessable found -> Failed found
+  | Forbidden found -> Failed found
+  | NotFound found -> Failed found
+  | HttpApi.ClientError e -> Failed (Session.unreachable (HttpApi.ClientError e))

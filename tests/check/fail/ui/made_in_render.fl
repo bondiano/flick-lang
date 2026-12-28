@@ -1,100 +1,11 @@
 module App.MadeInRender exposing (..)
 
-import Atom
-import Action
-import Ui exposing (Ui, plugin ui)
-import Ui.Event
-import Codec
-import Schema
+import Ui.Node as N
+import Ref
 
-count : Atom.Writable Float
-let count = Atom.make 0
+view : Int -> N.Node Unit
+let view count =
+  let _ = Ref.make count
+  N.text (show count)
 
-drafts : Atom.Family Float (Atom.Writable String)
-let drafts = Atom.family (fun _ -> Atom.make "")
-
-remove : Action.Action (Float, Ui.ClickSnapshot)
-let remove = Action.exhaust (fun (n, _) -> task { Atom.set count n })
-
-states : Ui.View Float
-let states =
-  Ui.view (fun n ->
-    let local = Atom.make n
-    let twice = Atom.derived (fun () -> Atom.value local * 2)
-    ui { text (show (Atom.get twice)) }
-  )
-
-actions : Ui.View Float
-let actions =
-  Ui.view (fun n -> ui {
-    button { disabled = false; on_click = Action.exhaust (fun _ -> task { Atom.set count n }) }
-      (text "set")
-
-    button { disabled = false; on_click = Action.with remove n } (text "remove")
-  })
-
-inner : Ui.View Unit
-let inner = Ui.view (fun () -> ui { text "inner" })
-
-views : Ui.View Unit
-let views = Ui.view (fun () -> ui { Ui.render (Ui.view (fun () -> ui { text "made" })) () })
-
-row : Float ->{Atom.Read} Ui
-let row n =
-  let made = Atom.make ""
-  ui { Ui.field { bind = made; placeholder = ""; on_input = None } }
-
-keyed : Ui.View Float
-let keyed =
-  Ui.view (fun id -> ui {
-    Ui.field { bind = Atom.at drafts id; placeholder = ""; on_input = None }
-    Ui.render inner ()
-  })
-
-// a handler's task runs on an event, not while rendering
-handler : Ui.View Unit
-let handler =
-  Ui.view (fun () ->
-    let reset =
-      Ui.Event.exhaust (fun _ -> task {
-        let fresh = Atom.make 0
-        Atom.set count (Atom.current fresh)
-      })
-    ui { button { disabled = false; on_click = reset } (text "reset") }
-  )
-
-fresh : Float -> Atom.Writable Float
-let fresh n = Atom.make n
-
-new_state : Float -> Atom.Writable Float
-let new_state = Atom.make
-
-notes : String -> Atom.Writable String
-let notes = Atom.serializable_family (Codec.json Schema.string) (fun _ -> Atom.make "")
-
-// a function that makes an atom, called or named, makes one while rendering
-through : Ui.View Float
-let through =
-  Ui.view (fun n ->
-    let a = fresh n
-    let b = new_state n
-    let made = List.map fresh [n]
-    ui {
-      Ui.field {
-        bind = notes "x";
-        placeholder = show (Atom.value a + Atom.value b);
-        on_input = None;
-      }
-    }
-  )
-
-//~ ui/U006 @22:17-22:26 `Atom.make` while rendering makes another one on every render: make it once, with a top-level `let`, or one per key with `Atom.family`
-//~ ui/U006 @23:17-23:29 `Atom.derived` while rendering
-//~ ui/U006 @30:43-30:57 `Action.exhaust` while rendering
-//~ ui/U006 @40:48-40:55 `Ui.view` while rendering
-//~ ui/U006 @44:14-44:23 `Atom.make` while rendering
-//~ ui/U002 @59:7-62:9 `Ui.Event.exhaust` of a `fun` makes a handler on every render
-//~ ui/U006 @81:25-81:30 `fresh`, which calls `Atom.make`, while rendering
-//~ ui/U006 @80:13-80:22 `new_state`, which calls `Atom.make`, while rendering
-//~ ui/U006 @79:13-79:18 `fresh`, which calls `Atom.make`, while rendering
-//~ ui/U007 @43:5-43:8 `row` reads atoms to build a `Ui`
+//~ FLICK-E001 @8:11-8:25 this expression requires service `Alloc`

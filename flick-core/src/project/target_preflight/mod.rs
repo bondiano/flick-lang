@@ -449,7 +449,7 @@ impl Preflight<'_> {
         if !self.seen_builtins.insert(at) {
             return;
         }
-        if self.check_adapter && self.builtins.needs_adapter(at, self.env.ui.as_deref()) {
+        if self.check_adapter && self.builtins.needs_adapter(at) {
             let item = self
                 .builtins
                 .foreign_name(at)
@@ -488,7 +488,7 @@ impl Preflight<'_> {
             if first_visit
                 && self.check_adapter
                 && let ItemKind::Foreign(foreign) = &item.kind
-                && needs_adapter(foreign, self.env.ui.as_deref())
+                && needs_adapter(foreign)
             {
                 let item_name = foreign
                     .source_name

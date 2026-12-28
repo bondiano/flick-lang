@@ -32,7 +32,6 @@ import {
 } from "./share.ts";
 import type { StoredAutosaveCell } from "./storage.ts";
 
-export { attributes, inlineCode } from "../widgets/dom.ts";
 export { renderMarkdownUi as renderMarkdown };
 
 export interface FlickDocLink {

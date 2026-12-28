@@ -66,7 +66,7 @@ fn breaks_a_long_body_after_its_equals() {
 /// A function as the last argument keeps the call on its line; its `)` closes on its own line.
 #[test]
 fn hugs_a_last_function_argument() {
-    let src = "let callback counter = Ref.modify counter (fun current ->\n    let next = current + 1\n    (next, next))\nlet view = Ui.view (fun () -> match Atom.get user with\n  | Atom.Loading -> \"loading\"\n  | Atom.Loaded name -> name)\nlet short = List.map (fun x -> x + 1) xs\n";
+    let src = "let callback counter = Ref.modify counter (fun current ->\n    let next = current + 1\n    (next, next))\nlet view = show_user (fun () -> match lookup user with\n  | Loading -> \"loading\"\n  | Loaded name -> name)\nlet short = List.map (fun x -> x + 1) xs\n";
     insta::assert_snapshot!(fmt(src), @r#"
     let callback counter =
       Ref.modify counter (fun current ->
@@ -74,10 +74,10 @@ fn hugs_a_last_function_argument() {
         (next, next)
       )
     let view =
-      Ui.view (fun () ->
-        match Atom.get user with
-        | Atom.Loading -> "loading"
-        | Atom.Loaded name -> name
+      show_user (fun () ->
+        match lookup user with
+        | Loading -> "loading"
+        | Loaded name -> name
       )
     let short = List.map (fun x -> x + 1) xs
     "#);

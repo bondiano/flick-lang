@@ -1,18 +1,14 @@
-// The elements of a Conduit page, and navigation without a reload: a
-// `route_link` keeps its real `href`, a plain click on it writes the route
-// and pushes the URL, a click for a new tab is the browser's, and a `form`
-// runs its handler on a submit and never reloads.
+// The links of a Conduit page retain their href and follow browser rules
+// for modified clicks. Normal clicks and submissions update the same root.
 module App.Main exposing (main)
 
-import Atom
-import Action
 import Host
 import Platform
-import RawCause
-import Failure
-import Ui exposing (Ui, plugin ui)
-import Ui.Server
-import Ui.Dom
+import Ui.Core as Core
+import Ui.Html as Html
+import Ui.Node as N exposing (text)
+import Ui.Router as Router
+import Ui.Web as Web
 
 type Tab = Favorites
   deriving Eq, Show, Schema
@@ -20,114 +16,91 @@ type Tab = Favorites
 type Page = Home | Profile String (Option Tab)
   deriving Eq, Show, Schema, Url
 
-open : String ->{IO} Unit
-foreign open from "./navigate.mjs" "open"
+type alias Model = { page : Page; submits : Int }
+  deriving Schema
+
+type Msg = Visit (Router.Model Page) | Save
+
+update : Model -> Msg -> Core.Next Model Never
+let update model = fun
+  | Visit route -> Core.stay { ...model; page = Option.with_default Home route.page }
+  | Save -> Core.stay { ...model; submits = model.submits + 1 }
+
+attr : String -> String -> N.Attr
+let attr name value = { name; value }
+
+el : String -> String -> List (N.Node Msg) -> N.Node Msg
+let el tag classes = N.element (N.Html tag) [attr "class" classes] []
+
+link : Page -> List (N.Node Msg) -> N.Node Msg
+let link page children =
+  match Router.link Page.url page children with
+  | N.Element spec -> N.Element { ...spec; attrs = spec.attrs ++ [attr "class" "nav-link"] }
+  | other -> other
+
+view : Model -> N.Node Msg
+let view model =
+  let avatar =
+    N.element
+      N.Image
+      [
+        attr "src" "/default-avatar.svg",
+        attr "alt" "ada",
+        attr "class" "user-pic",
+      ]
+      []
+      []
+  let input =
+    N.element
+      N.Input
+      [
+        attr "value" "",
+        attr "placeholder" "Password",
+        attr "name" "password",
+        attr "type" "password",
+      ]
+      []
+      []
+  let submit =
+    N.element N.Button [attr "type" "submit", attr "class" "btn btn-primary"] [] [
+      el "i" "ion-heart" [],
+      text "Sign in",
+    ]
+  N.fragment [
+    el "nav" "navbar" [
+      link Home [text "Home"],
+      link (Profile "ada" (Some Favorites)) [avatar, text "Favorited"],
+    ],
+    text (show model.page ++ ", submits " ++ show model.submits),
+    N.element (N.Html "form") [] [N.on_submit Save] [el "fieldset" "form-group" [input], submit],
+    N.element (N.Html "hr") [] [] [],
+    el "footer" "footer" [el "ul" "error-messages" [N.element (N.Html "li") [] [] [text "ok"]]],
+  ]
+
+type alias Harness = {
+  app : Web.Application Model Msg Never
+  project : Web.Renderer Msg Unknown -> N.Node Msg -> List Unknown
+  validate : String -> List N.Attr -> Bool -> Result String Unit
+  request : String -> Router.Model Page
+  perform : Router.History Unit -> Router.Command -> Unit
+  visit : Router.Model Page -> Msg
+}
+
+exercise : Harness ->{Async} String
+foreign exercise from "./navigate.mjs" "exercise"
   arity 1
 
-click : String -> Bool ->{IO} String
-foreign click from "./navigate.mjs" "click"
-  arity 2
-
-submit : String ->{IO} String
-foreign submit from "./navigate.mjs" "submit"
-  arity 1
-
-path : Unit ->{IO} String
-foreign path from "./navigate.mjs" "path"
-  arity 0
-
-href : String ->{IO} String
-foreign href from "./navigate.mjs" "href"
-  arity 1
-
-settle : Unit ->{Async} Unit
-foreign settle from "./navigate.mjs" "settle"
-  arity 0
-
-text : Unit ->{IO} String
-foreign text from "./navigate.mjs" "text"
-  arity 0
-
-close : Unit ->{IO} Unit
-foreign close from "./navigate.mjs" "close"
-  arity 0
-
-page : Atom.Writable Page
-let page = Atom.route Page.url Home
-
-submits : Atom.Writable Float
-let submits = Atom.make 0
-
-saved : Action.Action Unit
-let saved = Action.exhaust (fun _ -> task { Atom.update submits (+ 1) })
-
-typed : Action.Action Ui.InputSnapshot
-let typed = Action.latest (fun _ -> task { () })
-
-/// `node` with the classes `classes`.
-classed : String -> Ui -> Ui
-let classed classes node = Ui.with_host { ...Ui.host; class_name = Some classes } node
-
-to : Page -> List Ui -> Ui
-let to target children = Ui.route_link { route = page; url = Page.url; to = target } children
-
-avatar : Ui
-let avatar =
-  match Ui.safe_url "/default-avatar.svg" with
-  | Some src -> Ui.image { src; alt = "ada"; class_name = "user-pic" }
-  | None -> Ui.empty
-
-view : Ui.View Unit
-let view =
-  Ui.view (fun () -> ui {
-    nav { class_name = "navbar" }
-      classed "nav-link" (to Home (text "Home"))
-      classed "nav-link" (to (Profile "ada" (Some Favorites)) avatar (text "Favorited"))
-
-    text (show (Atom.value page) ++ ", submits " ++ show (Atom.value submits))
-    form { on_submit = saved }
-      fieldset { class_name = "form-group" }
-        Ui.with_host { ...Ui.host; name = Some "password"; input_type = Some Ui.PasswordInput }
-          input {
-            value = ""
-            placeholder = "Password"
-            on_input = typed
-          }
-      classed "btn btn-primary"
-        submit { disabled = false } (icon { class_name = "ion-heart" }) (text "Sign in")
-
-    hr
-    footer { class_name = "footer" } (classed "error-messages" (list (item (text "ok"))))
-  })
-
-report : Failure e ->{Host.Console} Unit
-let report failure =
-  Platform.stdout_line ("supervisor: " ++ RawCause.describe (Failure.inspect failure))
-
-main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
+main : Unit ->{Host.Console, Async; AppError} Unit
 let main () =
-  Platform.stdout_line (Ui.Server.to_html (Ui.render view ()))
-  open "http://localhost/"
-  match Ui.Dom.container "app" with
-  | None -> Platform.stdout_line "no container"
-  | Some root -> provide Atom.layer {
-    scope s {
-      let _ui = Fiber.spawn s report (task { Ui.Dom.mount root (fun _ -> ()) (Ui.render view ()) })
-      settle ()
-      let favorites = "a[href=\"/profile/ada/favorites\"]"
-      Platform.stdout_line ("href: " ++ href favorites)
-      Platform.stdout_line ("new tab: " ++ click favorites true)
-      settle ()
-      Platform.stdout_line (path () ++ ": " ++ text ())
-      Platform.stdout_line ("plain click: " ++ click favorites false)
-      settle ()
-      Platform.stdout_line (path () ++ ": " ++ text ())
-      Platform.stdout_line ("submit: " ++ submit "form")
-      settle ()
-      Platform.stdout_line (path () ++ ": " ++ text ())
-      Platform.stdout_line ("home: " ++ click "a[href=\"/\"]" false)
-      settle ()
-      Platform.stdout_line (path () ++ ": " ++ text ())
-    }
-  }
-  close ()
+  let init = { page = Home; submits = 0 }
+  let app = Web.application Model.schema { name = "Conduit"; init; update; view }
+  Platform.stdout_line (Html.render (view init) |> Result.with_default "invalid markup")
+  Platform.stdout_line
+    (exercise {
+      app
+      project = Web.project
+      validate = Html.validate
+      request = Router.request Page.url
+      perform = Router.perform
+      visit = Visit
+    })

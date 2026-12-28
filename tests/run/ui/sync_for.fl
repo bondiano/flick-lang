@@ -1,42 +1,33 @@
-// Sync calls in the body of `for`: a lazy sequence reads, at each step, the
-// atoms of the reader that built it, and a strict list reads them at once.
+// A lazy sequence borrows the current reader at each step. A strict list
+// reads each element immediately. Both see a new provider on the next call.
 module App.Main exposing (main)
 
-import Atom
 import Host
 import Platform
-import Ui.Server
-import Ui exposing (plugin ui)
 
-first : Atom.Writable Float
-let first = Atom.make 1
+@sync reader
+service Read =
+  value : Int -> Float
 
-second : Atom.Writable Float
-let second = Atom.make 2
+page : Unit ->{Read} String
+let page () =
+  let values = for { slot <- [1, 2] } yield Read.value slot * 10
+  let strict = [for slot <- [1, 2] yield show (Read.value slot)]
+  String.join " / " [show (Seq.to_list values), show (Seq.to_list values), String.join ", " strict]
 
-page : Ui.View Unit
-let page =
-  Ui.view (fun () ->
-    let values = for { atom <- [first, second] } yield Atom.value atom * 10
-    ui {
-      text (show (Seq.to_list values))
-      text (show (Seq.to_list values))
-      fragment [for atom <- [first, second] yield text (show (Atom.value atom))]
-    }
-  )
-
-// a runtime render: the sequence reads the fiber's reader
-suspended : Ui.View Unit
-let suspended =
-  Ui.suspended (fun _ -> ui { text "failed" }) (ui { text "loading" }) (fun () ->
-    let doubled = for { atom <- [first, second] } yield Atom.value atom * 2
-    ui { text (show (Seq.fold (+) 0 doubled)) }
-  )
-
-main : Unit ->{Host.Console, Async; AppError} Unit
-let main () = provide Atom.layer {
-  Platform.stdout_line (Ui.Server.render (Ui.render page ()))
-  Atom.set second 5
-  Platform.stdout_line (Ui.Server.render (Ui.render page ()))
-  Platform.stdout_line (Ui.Server.render (Ui.render suspended ()))
+render : Float ->{Host.Console} Unit
+let render second = provide Read ({ value = fun slot -> if slot == 1 then 1 else second }) {
+  Platform.stdout_line (page ())
 }
+
+// A runtime stage can lend its reader to the lazy sequence too.
+summed : Unit ->{Read, Host.Console} Unit
+let summed () =
+  let doubled = for { slot <- [1, 2] } yield Read.value slot * 2
+  Platform.stdout_line (show (Seq.fold (+) 0 doubled))
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  render 2
+  render 5
+  provide Read ({ value = fun slot -> if slot == 1 then 1 else 5 }) { summed () }

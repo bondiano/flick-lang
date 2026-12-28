@@ -102,7 +102,7 @@ pub(super) fn compile_self_spawn_entry(
         root: None,
         backend: Backend::Effect,
         effect_bridge: EffectBridge::Available,
-        ui: None,
+
         runners: &[],
         environment: None,
     };

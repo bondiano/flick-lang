@@ -1,47 +1,31 @@
-// The lines of a `ui { … }` after its `let`s: two or more are the children
-// of one fragment, as `Ui.fragment` of them would be, and a branch of several
-// nodes is a `ui` of its own.
 module App.Main exposing (main)
 
-import Atom
 import Host
 import Platform
-import Ui exposing (Ui, plugin ui)
-import Ui.Server
+import Ui.Node as N
+import Ui.Html as Html
 
-count : Atom.Writable Float
-let count = Atom.make 2
+heading : String -> N.Node Unit
+let heading text = N.element (N.Html "h1") [] [] [N.text text]
 
-page : Ui.View Unit
-let page =
-  Ui.view (fun () -> ui {
-    let shown = show (Atom.value count)
-    heading (text "count \{shown}")
-    if Atom.value count > 1 then
-      ui {
-        paragraph (text "many")
-        paragraph (text "of them")
-      }
-    else
-      empty
-    footer { class_name = "end" } (text "end")
-  })
+paragraph : String -> N.Node Unit
+let paragraph text = N.element (N.Html "p") [] [] [N.text text]
 
-implicit : Ui
-let implicit = ui {
-  heading (text "a")
-  paragraph (text "b")
-}
+page : Int -> N.Node Unit
+let page count =
+  N.fragment [
+    heading ("count " ++ show count),
+    if count > 1 then N.fragment [paragraph "many", paragraph "of them"] else N.empty,
+    N.element (N.Html "footer") [{ name = "class"; value = "end" }] [] [N.text "end"],
+  ]
 
-explicit : Ui
-let explicit = Ui.fragment [Ui.heading [Ui.text "a"], Ui.paragraph [Ui.text "b"]]
+write : N.Node Unit ->{Host.Console} Unit
+let write node = Platform.stdout_line (Result.with_default "invalid" (Html.render node))
 
-main : Unit ->{Host.Console, Async; AppError} Unit
-let main () = provide Atom.layer {
-  Platform.stdout_line (Ui.Server.render (Ui.render page ()))
-  Atom.set count 1
-  Platform.stdout_line (Ui.Server.render (Ui.render page ()))
-  let shown = Ui.Server.render implicit
-  Platform.stdout_line shown
-  Platform.stdout_line (show (shown == Ui.Server.render explicit))
-}
+main : Unit ->{Host.Console} Unit
+let main () =
+  write (page 2)
+  write (page 1)
+  let pair = N.fragment [heading "a", paragraph "b"]
+  write pair
+  Platform.stdout_line (show (Html.render pair == Html.render (N.fragment [N.empty, pair])))

@@ -55,7 +55,7 @@ UTF-8 byte ranges; layout columns count characters.
 | placeholder | `_[1-9][0-9]*`, at most `_255` | a numbered parameter of an expression section; never a name (`FLICK-S021`), and outside a section an error (`FLICK-S022`); `_0`, `_01` and `_256` are errors (`FLICK-S020`); `_1_value` stays a name |
 
 Qualified names are written without spaces around `.`: `Users.get`,
-`Ui.Event.exhaust`, `Sql.Template`. `user.name` is field access.
+`Ui.Core.stay`, `Sql.Template`. `user.name` is field access.
 
 ### Float literals
 
@@ -165,11 +165,7 @@ Contextual words are ordinary names everywhere except in one position:
   [sql.md](../sql/));
 - `cli` before a string and `{`: a block of the plugin of `std`, which reads
   its clauses (see [command-line applications](../cli-dsl/));
-- `codec` before a schema and `{`, `server` before `fn` or a name, and
-  `component` before the name of a top-level declaration: blocks of the plugin
-  of `std` (see [the codec DSL](../schema/#the-codec-dsl),
-  [server functions](../server-fn/) and [ui.md](../ui/#components)). Every
-  module has these blocks of `std` without an import;
+- `codec` before a schema and `{`, and `server` before `fn` or a name introduce the [codec DSL](../schema/#the-codec-dsl) and [server functions](../server-fn/);
 - `and` between the bindings of a `do` group, `x <- a and y <- b`;
 - `use` at the start of a block statement that has `<-` before its end,
   `use c <- ScopedRef.use r` (see [Expressions](#expressions));
@@ -295,10 +291,9 @@ as record labels: `{ echo = … }`.
 | `ui` | a UI block: its code with the names of `Ui` in sight | `ui { … }` |
 | `refined` | a type whose values pass a check, with `parse`, `value` and `check` | `refined type Port = Float where fun n -> n > 0` |
 
-See [schema.md](../schema/) and [ui.md](../ui/). A UI block, a component,
-`component counter () = …`, a command-line interface, `cli "deploy" { … }`,
-and a typed SQL query, `sql { from u in Users; select u }`, are blocks of
-the plugin of `std`, not keywords: each word starts a block where a block
+See [schema.md](../schema/) and [ui.md](../ui/). The `ui { … }` block,
+a command-line interface, `cli "deploy" { … }`, and a typed SQL query,
+`sql { from u in Users; select u }`, are plugin blocks. Each name starts a block where a block
 may start, and is a name elsewhere. See
 [cli-dsl.md](../cli-dsl/) and [sql.md](../sql/). So are `suite "name" { … }`
 and `test "name" { … }`, only at the start of a top-level declaration, and
@@ -676,7 +671,7 @@ type Gauge = Gauge Float
 | `@stores` | a type without constructors or a body, or a native type | its values keep the functions they are given | [qualifiers](../regions/#qualifiers) |
 | `@capability Class`, `@capability Class when Class a, …` | a type without constructors or a body, or a native type | it has a storage capability, `Send`, `Share` or `DeepImmutable`, when each listed parameter has the class listed with it | [claimed contracts](../ownership/#storage-capabilities-send-share-deepimmutable) |
 | `@reviewed "pkg@1.2.0 sha256:…"` | a type with `@capability` claims | the package and version whose representation someone reviewed for the claims; needed outside the built-in modules | [claimed contracts](../ownership/#storage-capabilities-send-share-deepimmutable) |
-| `@label` | a type | its top-level values carry their names where the program runs; the kind, `@label atom`, says which builds keep them | [observability](../observability/#ui-actions-and-atom-writes) |
+| `@label` | a type | its top-level values carry their names where the program runs; the kind, `@label gauge`, says which builds keep them | [observability](../observability/#labels) |
 | `@cell`, `@maker`, `@owner` | a type; a value; a service | each value of the type holds one value; the value makes an atom, an action or a view; the service's handler owns what is made under it | [checks of calls](../plugins/#checks-of-calls) |
 | `@lang`, `@sync` | a declaration; a service | built-in modules only: a lang item the compiler knows by its role; a service whose operations run at once | [direct calls](../../spec/01-direct-calls/) |
 | `@name` / `@ns.name` (plugin-declared) | a declaration, variant, or record type field | plugin-defined metadata exposed to derives and editor hover | [plugins](../plugins/#what-a-plugin-gives) |
@@ -1161,7 +1156,7 @@ and the rest of the block is a pure function: a runtime call there is
 the clauses on each iteration. `x <- source` takes the elements of an
 `Iterable` source (`List`, `Seq`) and skips those the pattern does not match,
 `if c` skips the element unless `c`, and `let` scopes over the rest; the
-clauses make Sync calls at most (`Atom.Read`), reading the services of the
+clauses make Sync calls at most, reading the services of the
 stage that builds the sequence. `[for … yield e]`, a `for` alone in brackets, is the strict
 `List` of the same elements, built with a loop. Without braces the clauses
 are separated by `;`, and a guard's `if` starts a new one. `do body` in place
@@ -1249,7 +1244,7 @@ let read_next s = Ok ((try_into s)? + 1)
 
 `todo` (optionally followed by a string) is an expression of any type, and
 `echo` without an operand is a function, as in `x |> echo`. So is `not`,
-the function `Bool -> Bool`: `List.map not flags`, `Atom.update open not`. As
+the function `Bool -> Bool`: `List.map not flags`, `Option.map not flag`. As
 an argument of an application `not` is always that function, so `f not x`
 passes it and `f (not x)` negates `x`. `_` is a type
 only in a signature or annotation. As a direct argument of an application, `_`

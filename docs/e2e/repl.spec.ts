@@ -491,6 +491,16 @@ test("completion and hover resolve live session declarations and colon commands"
   await expect(popup).toBeHidden();
 });
 
+test("Enter submits an exact REPL command even when its completion has opened", async ({ page }) => {
+  await page.goto("/repl/");
+  await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
+  await page.locator("#fr-cm .cm-content").click();
+  await page.keyboard.insertText(":stack");
+  await expect(page.locator("#fr-cm .cm-tooltip-autocomplete [aria-selected=true]")).toContainText(":stack", { timeout: 15_000 });
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".fr-cell")).toContainText(":stack", { timeout: 20_000 });
+});
+
 test("an error with a safe fix shows its diff and evaluates when applied, while unsafe fixes stay hints", async ({
   page,
 }) => {

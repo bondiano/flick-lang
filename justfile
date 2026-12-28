@@ -356,6 +356,7 @@ e2e-js: e2e-js-packages e2e-docs
 
 # Test every workspace package outside docs, whose tests need the browser WASM builds.
 e2e-js-packages: e2e-js-prepare
+    node --test vm/host/tests/wire.test.mjs
     # Avoid competing test files during the runtime's wall-clock scheduler checks.
     FLICK_BIN={{flick}} pnpm -C runtime test --test-concurrency=1
     FLICK_BIN={{flick}} pnpm -r --filter '!./docs' --filter '!./runtime' --workspace-concurrency=1 test
@@ -590,7 +591,7 @@ load-ssr-build:
     cd tools/load/ssr && ../../../target/debug/flick build
     node tools/load/bundle.mjs tools/load/ssr/dist/flick-client.js tools/load/ssr/dist/client.js
 
-# Closed-loop HTTP load on the SSR server, React in production mode: path is render, stream, collect, suspended or html
+# Closed-loop HTTP load on the MVU server: path is render, stream, collect, suspended or html
 load-ssr path="render" soak="60" port="3918": load-ssr-build
     NODE_ENV=production PORT={{port}} CLIENT_JS=tools/load/ssr/dist/client.js node tools/load/ssr/dist/flick-server.js & pid=$!; sleep 2; \
       node tools/load/index.mjs --url "http://127.0.0.1:{{port}}/{{path}}/{id}" \

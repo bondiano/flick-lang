@@ -4,11 +4,10 @@
 module LishpRepl exposing (mount)
 
 import App
-import Atom
+import Site
 import Elements exposing (attributes)
 import EqHash
 import Fail
-import Failure
 import File
 import HashMap
 import Host
@@ -17,11 +16,9 @@ import Lishp.Eval exposing (eval_expr, eval_source)
 import Lishp.Parser exposing (ParseError(..), parse_all)
 import Lishp.Value exposing (Env, EvalError(..), Value, env_new, show_value)
 import Platform
-import RawCause
 import Ref
 import Terminal
 import Ui exposing (Ui, plugin ui)
-import Ui.Dom
 import Ui.Event
 
 scroll_log_bottom : String ->{IO} Unit
@@ -49,6 +46,7 @@ type alias Model = {
   show_files : Bool
   files : List VirtualFile
   env : Env
+  draft : String
   entries : List Entry
 }
 
@@ -170,46 +168,45 @@ let eval_forms m forms =
   }
   produced
 
-submit_source :
-  Atom.Writable Model -> Atom.Writable String -> Bool -> String ->{IO, Async, Atom.Write} Unit
-let submit_source model draft clear_draft raw =
+submit_source : Site.Port Model -> Bool -> String ->{IO, Async} Unit
+let submit_source model clear_draft raw =
   let trimmed = String.trim raw
   if String.is_empty trimmed then
     ()
   else
-    let m = Atom.current model
+    let m = Site.snapshot model
     let input_entry = { role = EInput; text = "lishp> \{raw}" }
     match parse_all raw with
     | Err Incomplete ->
       let err_entry = { role = EError; text = incomplete_message m.ru }
-      Atom.set model { ...m; entries = m.entries ++ [input_entry, err_entry] }
+      Site.dispatch model (fun _ -> { ...m; entries = m.entries ++ [input_entry, err_entry] })
       scroll_log_bottom m.id
     | Err (Invalid message) ->
       let err_entry = { role = EError; text = "Error: \{message}" }
-      Atom.set model { ...m; entries = m.entries ++ [input_entry, err_entry] }
+      Site.dispatch model (fun _ -> { ...m; entries = m.entries ++ [input_entry, err_entry] })
       scroll_log_bottom m.id
     | Ok forms ->
       let produced = eval_forms m forms
-      Atom.set model { ...m; entries = m.entries ++ [input_entry] ++ produced }
-      if clear_draft then Atom.set draft ""
+      Site.dispatch model (fun _ -> { ...m; entries = m.entries ++ [input_entry] ++ produced })
+      if clear_draft then Site.dispatch model ({ ..._; draft = "" })
       scroll_log_bottom m.id
 
-reset_session : Atom.Writable Model -> Atom.Writable String ->{IO, Async, Atom.Write} Unit
-let reset_session model draft =
-  let m = Atom.current model
+reset_session : Site.Port Model ->{IO, Async} Unit
+let reset_session model =
+  let m = Site.snapshot model
   let (env, boot_err) = boot_env m.files
-  Atom.set model {
+  Site.dispatch model (fun _ -> {
     ...m
     env
     entries = [welcome_entry m.ru boot_err]
-  }
-  Atom.set draft ""
+  })
+  Site.dispatch model ({ ..._; draft = "" })
   scroll_log_bottom m.id
 
-clear_log : Atom.Writable Model ->{Atom.Write} Unit
+clear_log : Site.Port Model ->{IO} Unit
 let clear_log model =
-  let m = Atom.current model
-  Atom.set model { ...m; entries = [] }
+  let m = Site.snapshot model
+  Site.dispatch model (fun _ -> { ...m; entries = [] })
 
 entry_class : EntryRole -> String
 let entry_class = fun
@@ -222,13 +219,13 @@ let entry_class = fun
 render_entry : Entry -> Ui
 let render_entry entry = ui { div { class_name = entry_class entry.role } (text entry.text) }
 
-render_preset : Atom.Writable Model -> Atom.Writable String -> Preset -> Ui
-let render_preset model draft preset = ui {
+render_preset : Site.Port Model -> Preset -> Ui
+let render_preset model preset = ui {
   Ui.with_host
     { ...Ui.host; class_name = Some "lishp-repl-chip" }
     button {
       disabled = false
-      on_click = Ui.Event.exhaust (fun _ -> task { submit_source model draft false preset.code })
+      on_click = Ui.Event.exhaust (fun _ -> task { submit_source model false preset.code })
     }
       text preset.label
 }
@@ -236,8 +233,8 @@ let render_preset model draft preset = ui {
 render_file_badge : VirtualFile -> Ui
 let render_file_badge file = ui { span { class_name = "lishp-repl-file" } (text file.path) }
 
-header_view : Atom.Writable Model -> Atom.Writable String -> Model -> Ui
-let header_view model draft m =
+header_view : Site.Port Model -> Model -> Ui
+let header_view model m =
   let title = if m.ru then "Lishp REPL в браузере" else "Live Lishp REPL"
   let badge = if m.ru then "работает на Flick" else "powered by Flick"
   let clear_label = if m.ru then "Очистить" else "Clear"
@@ -259,7 +256,7 @@ let header_view model draft m =
           { ...Ui.host; class_name = Some "lishp-repl-btn" }
           button {
             disabled = false
-            on_click = Ui.Event.exhaust (fun _ -> task { reset_session model draft })
+            on_click = Ui.Event.exhaust (fun _ -> task { reset_session model })
           }
             text reset_label
   }
@@ -276,8 +273,8 @@ let files_strip m =
   else
     Ui.fragment []
 
-prompt_row : Atom.Writable Model -> Atom.Writable String -> Model -> String -> Ui
-let prompt_row model draft m current_draft =
+prompt_row : Site.Port Model -> Model -> String -> Ui
+let prompt_row model m current_draft =
   let run_label = if m.ru then "Выполнить" else "Run"
   let placeholder =
     if m.ru then
@@ -298,10 +295,13 @@ let prompt_row model draft m current_draft =
           class_name = Some "lishp-repl-textarea"
           aria_label = Some (if m.ru then "Выражение Lishp" else "Lishp expression")
         }
-        field_area {
-          bind = draft
+        textarea {
+          value = current_draft
           placeholder
-          on_input = None
+          on_input =
+            Ui.Event.latest (fun event -> task {
+              Site.dispatch model ({ ..._; draft = event.value })
+            })
         }
       Ui.with_host
         { ...Ui.host; class_name = Some "lishp-repl-btn lishp-repl-btn-primary" }
@@ -309,35 +309,36 @@ let prompt_row model draft m current_draft =
           disabled = String.is_empty (String.trim current_draft)
           on_click =
             Ui.Event.exhaust (fun _ -> task {
-              let raw = Atom.current draft
-              submit_source model draft true raw
+              let raw = (Site.snapshot model).draft
+              submit_source model true raw
             })
         }
           text run_label
       div { class_name = "lishp-repl-hint" } (text hint)
   }
 
-view : Atom.Writable Model -> Atom.Writable String -> Model -> String -> Ui
-let view model draft m current_draft = ui {
+view : Site.Port Model -> Model -> Ui
+let view model m = ui {
+  let current_draft = m.draft
   div { class_name = "lishp-repl" }
-    header_view model draft m
+    header_view model m
     div { class_name = "lishp-repl-presets" }
       span { class_name = "lishp-repl-presets-label" }
         text (if m.ru then "Примеры:" else "Try:")
-      Ui.fragment (List.map (render_preset model draft) (presets m.ru))
+      Ui.fragment (List.map (render_preset model) (presets m.ru))
     files_strip m
     attributes
       [("role", "log"), ("aria-live", "polite")]
       div { class_name = "lishp-repl-log" } (List.map render_entry m.entries)
-    prompt_row model draft m current_draft
+    prompt_row model m current_draft
 }
 
-report : Failure e ->{Host.Console} Unit
-let report failure = Platform.stderr_line (RawCause.describe (Failure.inspect failure))
+report : String ->{Host.Console} Unit
+let report = Platform.stderr_line
 
 mount : Input ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
 let mount input =
-  match Ui.Dom.container input.id with
+  match Site.container input.id with
   | None -> App.fail "Missing Lishp REPL container"
   | Some root ->
     let (env, boot_err) = boot_env input.files
@@ -347,10 +348,7 @@ let mount input =
       show_files = input.show_files
       files = input.files
       env
+      draft = ""
       entries = [welcome_entry input.ru boot_err]
     }
-    let model = Atom.make initial
-    let draft = Atom.make ""
-    let app =
-      Ui.render (Ui.view (fun () -> view model draft (Atom.value model) (Atom.value draft))) ()
-    provide Atom.layer { ignore (Ui.Dom.mount root report app) }
+    Site.mount root initial view { report = fun _ -> report; boot = Site.idle }

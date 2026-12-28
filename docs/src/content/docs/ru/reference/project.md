@@ -1,6 +1,6 @@
 ---
 title: "Проект"
-source_hash: "6d57f71aaa878d6d"
+source_hash: "bd6d8482d8ca5eb8"
 ---
 
 Проект — каталог с `flick.toml` (см. [CLI компилятора](../cli/)).
@@ -64,11 +64,11 @@ max-params = 4
 | `build.out-dir` | базовый каталог для артефактов сборки; не корень проекта, не каталог исходников или тестов и не каталог над ними (`FLICK-P028`, до любой записи) | `"dist"` |
 | `build.profile` | `"debug"` или `"release"` (см. [генерацию кода](../codegen/)); `--profile` у `build` и `test` переопределяет это значение | `"debug"` |
 | `build.backend-fuel` | бюджет Wasmtime на один вызов генератора кода. Укажите положительное целое число, например `backend-fuel = 30_000_000_000`. Флаг `--backend-fuel` имеет приоритет | `10_000_000_000` |
-| `build.target` | короткое имя бэкенда по умолчанию (`"js"`, `"go"`, `"vm"` или короткое имя закреплённого `[build.backend]`); переопределяется через `--target <name>` у `build`, `run`, `dev`, `test`, `pack` и `inspect`. Для `"go"` Go должен быть в `PATH` и разрешён в `[tools]` как `"flick/go" = ["go"]` (`FLICK-P029`), достижимые обращения к модулям только для js (`Ui`, `Atom`, `Action`, `Form`, `Otlp`, `DevTools`, `Js`, `Reactivity.*`, runner'ы `Node`/`Browser`/`Cloudflare`) или другим ограниченным модулям дают `FLICK-P064` уже в `flick check`, редакторе и `flick build` (неиспользуемые импорты не считаются ошибкой), а то, что Go-target ещё не компилирует, — `FLICK-P012` (см. [Go-target](../codegen/#go-target)). Для `"vm"` команда `flick build` собирает автономные образы ВМ `.fvm`, а `flick run` и `flick test` исполняются внутри процесса на встроенной ВМ без Node и Go | `"js"` (или префикс бэкенда из `build.environment`) |
+| `build.target` | короткое имя бэкенда по умолчанию (`"js"`, `"go"`, `"vm"` или короткое имя закреплённого `[build.backend]`); переопределяется через `--target <name>` у `build`, `run`, `dev`, `test`, `pack` и `inspect`. Для `"go"` Go должен быть в `PATH` и разрешён в `[tools]` как `"flick/go" = ["go"]` (`FLICK-P029`), достижимые обращения к модулям только для js (`Ui.Browser`, `Otlp`, `DevTools`, `Js`, runner'ы `Node`/`Browser`/`Cloudflare`) или другим ограниченным модулям дают `FLICK-P064` уже в `flick check`, редакторе и `flick build` (неиспользуемые импорты не считаются ошибкой), а то, что Go-target ещё не компилирует, — `FLICK-P012` (см. [Go-target](../codegen/#go-target)). Для `"vm"` команда `flick build` собирает автономные образы ВМ `.fvm`, а `flick run` и `flick test` исполняются внутри процесса на встроенной ВМ без Node и Go | `"js"` (или префикс бэкенда из `build.environment`) |
 | `build.environment` | пара `<backend>/<host>`, например `"js/node"`, `"js/browser"`, `"js/bun"`, `"js/cloudflare"`, `"go/native"`, `"vm/native"` или хост из пакета зависимости с `[host]`; раскрывается в активные теги бэкенда и теги хоста. Неизвестный бэкенд даёт `FLICK-P059`, неизвестный или несовместимый хост — `FLICK-P065`, неизвестный тег в условии — `FLICK-P066`. `flick check`, редактор и `flick build` делят предварительную проверку достижимости: недоступные модули, пакеты и привязки адаптера Effect дают `FLICK-P064` на месте использования с путём от входа, а достижимые ограниченные эффекты без корневого обработчика — `FLICK-E020`. Неиспользуемые импорты и недостижимые функции не ломают проверку; публичные экспорты библиотек проверяются по политике экспорта | окружение по умолчанию выбранного бэкенда |
 | `build.solver-steps` | число шагов разрешения экземпляров классов для одного определения | `100000` |
 | `build.solver-depth` | глубина вложенности ограничений классов | `256` |
-| `build.labels` | что release-сборка помечает `Module.name` для инструментов отладки: `"all"` (значения всех типов с `@label`: атомы, представления, actions), `"components"` (значения вида `component`: представления и actions) или `"none"`; debug помечает всё; `flick build --labels` переопределяет | `"all"` |
+| `build.labels` | что release-сборка помечает `Module.name` для инструментов отладки: `"all"` (значения всех типов с `@label`), `"components"` (значения вида `component`) или `"none"`; debug помечает всё; `flick build --labels` переопределяет | `"all"` |
 | `target.<name>.memory`, `target.<name>.limits` | области памяти таргета, что программа хранит в каждой из них и сколько самое большее может занять каждое использование; сборка, которая не помещается, — `FLICK-P073` (см. [Профиль и отчёт о памяти](../cli/#профиль-и-отчёт-о-памяти)) | — |
 | `sql.dialect` | диалект SQL для `sql table` и `sql { … }` (см. [запросы SQL](../sql/)): `"postgresql"` или `"sqlite"`; `"mysql"`, `"clickhouse"` и `"oracle"` распознаются, но пока не поддерживаются | `"postgresql"` |
 | `lint.allow` | коды предупреждений, о которых не сообщается, например `"FLICK-T021"`; ошибки отключить нельзя | `[]` |
@@ -119,7 +119,6 @@ max-params = 4
 | `target.js.schema-aot` | логическое значение; компилировать чистые кодеки заранее в раннерах входов (требует `"node"` в `[tools]` или `--allow-tool node` вне проекта) | `false` |
 | `target.js.runtime` | `"rt"` на собственной среде Flick или `"effect"` через адаптер Effect; библиотека, от которой зависит проект, компилируется с `runtime` проекта | `"rt"` |
 | `target.js.devtools` | логическое значение (`true` = `"ws://localhost:34437"`) или строка WebSocket URL для `run` / `dev` | выкл. |
-| `target.js.ui` | спецификатор модуля, который рисует и монтирует представления вместо React (экспортирует все имена, которые `Ui` и `Action` берут из `@flick-lang/effect-ts/ui` и `@flick-lang/effect-ts/ui/react`; относительный путь — от корня проекта) | React |
 | `target.go.cgo` | логическое значение; включить cgo (`CGO_ENABLED=1`) при сборке исполняемых файлов Go | `false` |
 | `target.go.kind` | `"app"` или `"library"` (режим `"library"` объявлен, но пока отклоняется `flick/go` с `FLICK-P012`) | `"app"` |
 | `target.go.sources-only` | логическое значение; при `flick build` записывать исходный код Go в `go/<entry>/` (или `go/lib/`, если нет точки входа `main`) без запуска `go build` и без `go` в `[tools]` | `false` |
@@ -136,7 +135,7 @@ max-params = 4
 
 `flick new` берёт файлы шаблона у выбранного целевого бэкенда (`--target js` по умолчанию создаёт проект на RT с `[tools] "flick/js" = ["pnpm"]`, зависимостью от `@flick-lang/runtime` и без Effect; `--target go` создаёт проект под Go с `[build] target = "go"`, `[tools] "flick/go" = ["go"]` и без `package.json`) либо у стороннего пакета через `--from`. Передайте `--runtime rt` командам `build`, `run`, `dev`, `test` или `inspect`, чтобы выбрать RT для одного вызова в проекте на Effect. Если проекту нужен адаптер Effect, явно задайте `[target.js] runtime = "effect"` и добавьте зависимость `@flick-lang/effect-ts`.
 
-Прежние ключи в `[build]` (`emit`, `emit-dts`, `promise-facade`, `schema-aot`, `effect`, `ui`) и таблицы `[js]` / `[js.dependencies]` удалены без псевдонимов совместимости и завершаются с `FLICK-P057`, указывая замену в `[build] target` или `[target.js]`:
+Прежние ключи в `[build]` (`emit`, `emit-dts`, `promise-facade`, `schema-aot`, `effect`) и таблицы `[js]` / `[js.dependencies]` удалены без псевдонимов совместимости и завершаются с `FLICK-P057`, указывая замену в `[build] target` или `[target.js]`:
 
 | Удалённый ключ или таблица | Замена |
 | - | - |
@@ -148,7 +147,6 @@ max-params = 4
 | `[build] schema-aot = true` | `[target.js] schema-aot = true` |
 | `[build] effect = "rt"` | `[target.js] runtime = "rt"` (или не указывать; `"rt"` — по умолчанию) |
 | `[build] effect = "effect"` | `[target.js] runtime = "effect"` |
-| `[build] ui = "./renderer.mjs"` | `[target.js] ui = "./renderer.mjs"` |
 | `[js.dependencies]` | `[target.js.dependencies]` |
 
 Ошибки конфигурации приводят к завершению с кодом `2`:
@@ -380,7 +378,7 @@ http = "0.5.0" # also brings `stream`
 | `std` | значения, эффекты, ресурсы и конкурентность | ядро компилятора |
 | `stream` | `Channel`, `Sink`, `Stream` и их части | `std` |
 | `process` | `ChildProcess` | `std`, `stream` |
-| `ui` | реактивность, `Atom`, `Ui`, `Form`, `Action` | `std`, `stream` |
+| `ui` | компоненты MVU, маршруты и формы, `Ui.Core`, `Ui.Router`, `Ui.Form` | `std` |
 | `http` | `Http.*`, `HttpApi` и `Runner.Cloudflare` | `std`, `stream` |
 | `rpc` | `Rpc`, `Server` и `Config` | `std`, `stream`, `http` |
 | `observability` | `Otlp`, `Prometheus`, `DevTools` | `std`, `http` |
@@ -476,7 +474,7 @@ flick = ">=0.5, <0.6"
 бэкенда; несовместимая версия завершается ошибкой `FLICK-F014` на позиции в
 манифесте вместо молчаливого внешнего вызова. Официальный пакет, встроенный в
 компилятор, проверяется так же — на позиции зависимости, которая его
-подключает: `ui` требует `flick.javascript-ffi` `^0.1.0`.
+подключает.
 
 Библиотека, которая даёт плагин, называет его компонент WebAssembly — путь
 внутри библиотеки (см. [plugins.md](../plugins/)):
@@ -488,7 +486,7 @@ version = "1.0.0"
 plugin = "pairs.wasm"
 ```
 
-`watch = ["Ui.Event.queue", "*.parse"]` рядом с `plugin` называет вызовы, о
+`watch = ["Ui.Event.latest", "*.parse"]` рядом с `plugin` называет вызовы, о
 которых её плагин спрашивают в каждом проверяемом модуле (см.
 [plugins.md](../plugins/#проверки-вызовов)); запись, которая не
 `Module.name`, не `Module.Sub.name` и не `*.name`, как и `watch` без `plugin`, —

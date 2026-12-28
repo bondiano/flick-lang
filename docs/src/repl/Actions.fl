@@ -99,20 +99,17 @@ import State exposing (
   submission_disabled,
   tr,
 )
-import Atom
+import Site
 import Host
-import RawCause
-import Failure
 import Platform
 import Effect
 import Duration
 
-update : Atom.Writable Model -> (Model -> Model) ->{Atom.Write} Unit
-let update model f = Atom.update model f
+update : Site.Port Model -> (Model -> Model) ->{IO} Unit
+let update = Site.dispatch
 
-report : Atom.Writable Model -> Failure e ->{Host.Console, Atom.Write} Unit
-let report model failure =
-  let message = RawCause.describe (Failure.inspect failure)
+report : Site.Port Model -> String ->{Host.Console, IO} Unit
+let report model message =
   update model (fun m -> {
     ...m
     status_note = message
@@ -193,9 +190,9 @@ let restore_status_note locale res =
   | "restored_fallback" -> fallback_status_note locale res
   | _ -> ""
 
-save_session : Atom.Writable Model ->{IO, Atom.Write, Async} Unit
+save_session : Site.Port Model ->{IO, Async} Unit
 let save_session model =
-  let cur = Atom.current model
+  let cur = Site.snapshot model
   if cur.peer.role == "local" && (PeerIO.peer_status ()).role == "local" then
     let ok =
       try
@@ -204,9 +201,9 @@ let save_session model =
       | JsError _ -> false
     update model ({ ..._; storage_available = ok })
 
-boot : Atom.Writable Model ->{IO, Atom.Write, Async} Unit
+boot : Site.Port Model ->{IO, Async} Unit
 let boot model =
-  let m = Atom.current model
+  let m = Site.snapshot model
   let peer = PeerIO.peer_status ()
   let invited = room_invitation peer
   update model ({ ..._1; peer; peer_open = _1.peer_open || invited })
@@ -251,17 +248,17 @@ let boot model =
   with
   | JsError err -> update model ({ ..._; loading = false; load_error = err.message })
 
-sync_from_editor : Atom.Writable Model ->{IO, Atom.Write} Unit
+sync_from_editor : Site.Port Model ->{IO} Unit
 let sync_from_editor model =
   let text = editor_text ()
   update model ({ ..._; pending = text; history_index = -1 })
 
-set_pending : Atom.Writable Model -> String ->{IO, Atom.Write} Unit
+set_pending : Site.Port Model -> String ->{IO} Unit
 let set_pending model text =
   set_editor_text text
   update model ({ ..._; pending = text; history_index = -1 })
 
-drain_streams : Atom.Writable Model ->{IO, Atom.Write} Unit
+drain_streams : Site.Port Model ->{IO} Unit
 let drain_streams model =
   let chunk = take_live_streams ()
   if chunk.stdout != "" || chunk.stderr != "" then
@@ -271,9 +268,9 @@ let drain_streams model =
       live_stderr = m.live_stderr ++ chunk.stderr
     })
 
-append_cell : Atom.Writable Model -> String -> CellOutput ->{IO, Atom.Write} Unit
+append_cell : Site.Port Model -> String -> CellOutput ->{IO} Unit
 let append_cell model input output =
-  let m = Atom.current model
+  let m = Site.snapshot model
   let cell = { id = m.next_id; input; backend = backend_name m.backend; output }
   let paused_at = debug_location ()
   update model (fun cur -> {
@@ -318,7 +315,7 @@ let enter_editor m draft history = {
   peer_watch_revision = 0
 }
 
-switch_peer_editor : Atom.Writable Model -> Model -> PeerStatus ->{IO, Atom.Write, Async} Unit
+switch_peer_editor : Site.Port Model -> Model -> PeerStatus ->{IO, Async} Unit
 let switch_peer_editor model old peer =
   if peer.role == "guest" && old.peer.role != "guest" then
     let draft = if old.editor_open then editor_text () else old.pending
@@ -340,11 +337,11 @@ let switch_peer_editor model old peer =
       peer_local_draft = ""
       peer_local_history = []
     })
-    if (Atom.current model).source_open then Watches.open_source model
+    if (Site.snapshot model).source_open then Watches.open_source model
 
-sync_peer : Atom.Writable Model ->{IO, Atom.Write, Async} Unit
+sync_peer : Site.Port Model ->{IO, Async} Unit
 let sync_peer model =
-  let old = Atom.current model
+  let old = Site.snapshot model
   let peer = PeerIO.peer_status ()
   if PeerIO.needs_seed () then PeerIO.send_seed old.cells
   switch_peer_editor model old peer
@@ -372,7 +369,7 @@ let sync_peer model =
     })
     if not (List.is_empty deltas.cells) then scroll_transcript ()
 
-update_cell_bc : Atom.Writable Model -> Int -> (BcView -> BcView) ->{Atom.Write} Unit
+update_cell_bc : Site.Port Model -> Int -> (BcView -> BcView) ->{IO} Unit
 let update_cell_bc model cell_id fn =
   update model (fun m -> {
     ...m
@@ -390,7 +387,7 @@ let update_cell_bc model cell_id fn =
         m.cells
   })
 
-push_history : Atom.Writable Model -> String ->{Atom.Write} Unit
+push_history : Site.Port Model -> String ->{IO} Unit
 let push_history model trimmed =
   update model (fun m ->
     let next_hist =
@@ -400,7 +397,7 @@ let push_history model trimmed =
     { ...m; history = next_hist; history_index = -1; history_draft = "" }
   )
 
-clear_pending : Atom.Writable Model ->{IO, Atom.Write} Unit
+clear_pending : Site.Port Model ->{IO} Unit
 let clear_pending model =
   set_editor_text ""
   update model ({ ..._1; pending = ""; revision = _1.revision + 1 })
@@ -620,7 +617,7 @@ let parse_ir_args locale rest =
             ("неизвестная опция `" ++ flag ++ "` для `:ir` (ожидалось `--opt`, `--all`)"))
   step rest false false
 
-run_bytecode : Atom.Writable Model -> Locale -> String -> String ->{IO, Atom.Write, Async} Unit
+run_bytecode : Site.Port Model -> Locale -> String -> String ->{IO, Async} Unit
 let run_bytecode model locale raw rest =
   match parse_bc_args locale rest with
   | Err msg -> append_cell model raw (info_output "fault" msg)
@@ -633,7 +630,7 @@ let run_bytecode model locale raw rest =
     append_cell model raw output
     update model ({ ..._; running = false })
 
-run_ir : Atom.Writable Model -> Locale -> String -> String ->{IO, Atom.Write, Async} Unit
+run_ir : Site.Port Model -> Locale -> String -> String ->{IO, Async} Unit
 let run_ir model locale raw rest =
   match parse_ir_args locale rest with
   | Err msg -> append_cell model raw (info_output "fault" msg)
@@ -646,7 +643,7 @@ let run_ir model locale raw rest =
     append_cell model raw output
     update model ({ ..._; running = false })
 
-run_search : Atom.Writable Model -> Locale -> String -> String ->{IO, Atom.Write, Async} Unit
+run_search : Site.Port Model -> Locale -> String -> String ->{IO, Async} Unit
 let run_search model locale raw rest =
   match parse_search_args locale rest with
   | Err msg -> append_cell model raw (info_output "fault" msg)
@@ -654,7 +651,7 @@ let run_search model locale raw rest =
     let cmd = if parsed.all then "search_all" else "search"
     run_inspect model raw cmd parsed.query
 
-run_alloc : Atom.Writable Model -> Locale -> String -> String ->{IO, Atom.Write, Async} Unit
+run_alloc : Site.Port Model -> Locale -> String -> String ->{IO, Async} Unit
 let run_alloc model locale raw rest =
   match parse_alloc_args locale rest with
   | Err msg -> append_cell model raw (info_output "fault" msg)
@@ -674,7 +671,7 @@ let run_alloc model locale raw rest =
     append_cell model raw output
     update model ({ ..._; running = false })
 
-run_time : Atom.Writable Model -> Locale -> String -> String ->{IO, Atom.Write, Async} Unit
+run_time : Site.Port Model -> Locale -> String -> String ->{IO, Async} Unit
 let run_time model locale raw rest =
   match parse_time_args locale rest with
   | Err msg -> append_cell model raw (info_output "fault" msg)
@@ -694,7 +691,7 @@ let run_time model locale raw rest =
     append_cell model raw output
     update model ({ ..._; running = false })
 
-run_inspect : Atom.Writable Model -> String -> String -> String ->{IO, Atom.Write, Async} Unit
+run_inspect : Site.Port Model -> String -> String -> String ->{IO, Async} Unit
 let run_inspect model raw command arg =
   update model ({ ..._; running = true; in_flight = raw; status_note = "" })
   scroll_transcript ()
@@ -704,7 +701,7 @@ let run_inspect model raw command arg =
   append_cell model raw output
   update model ({ ..._; running = false })
 
-run_debug : Atom.Writable Model -> String ->{IO, Atom.Write, Async} Unit
+run_debug : Site.Port Model -> String ->{IO, Async} Unit
 let run_debug model raw =
   update model (fun cur -> {
     ...cur
@@ -721,7 +718,7 @@ let run_debug model raw =
   append_cell model raw output
   update model ({ ..._; running = false })
 
-run_fix_preview : Atom.Writable Model -> String ->{IO, Atom.Write, Async} Unit
+run_fix_preview : Site.Port Model -> String ->{IO, Async} Unit
 let run_fix_preview model raw =
   update model ({ ..._; running = true; in_flight = raw; status_note = "" })
   scroll_transcript ()
@@ -731,7 +728,7 @@ let run_fix_preview model raw =
   append_cell model raw output
   update model ({ ..._; running = false })
 
-run_fix_apply : Atom.Writable Model -> String ->{IO, Atom.Write, Async} Unit
+run_fix_apply : Site.Port Model -> String ->{IO, Async} Unit
 let run_fix_apply model raw =
   update model ({ ..._; running = true; in_flight = raw; status_note = "" })
   scroll_transcript ()
@@ -770,7 +767,7 @@ let parse_image_cmd locale rest =
   else
     Err usage
 
-run_image : Atom.Writable Model -> Locale -> String -> String ->{IO, Atom.Write, Async} Unit
+run_image : Site.Port Model -> Locale -> String -> String ->{IO, Async} Unit
 let run_image model locale raw rest =
   match parse_image_cmd locale rest with
   | Err msg -> append_cell model raw (info_output "fault" msg)
@@ -810,7 +807,7 @@ let run_image model locale raw rest =
         storage_available = true
       }
     let tag = if res.ok then "info" else "fault"
-    let next_backend = if res.ok then Vm else (Atom.current model).backend
+    let next_backend = if res.ok then Vm else (Site.snapshot model).backend
     append_cell model raw (info_output tag res.message)
     update model (fun m -> {
       ...m
@@ -835,7 +832,7 @@ let parse_pos_int raw =
       | None -> None
   if len == 0 then None else step 0 0
 
-run_eval : Atom.Writable Model -> String ->{IO, Atom.Write, Async} Unit
+run_eval : Site.Port Model -> String ->{IO, Async} Unit
 let run_eval model raw =
   update model (fun cur -> {
     ...cur
@@ -853,7 +850,7 @@ let run_eval model raw =
   update model ({ ..._; running = false })
   save_session model
 
-run_rerun : Atom.Writable Model -> Locale -> String -> String ->{IO, Atom.Write, Async} Unit
+run_rerun : Site.Port Model -> Locale -> String -> String ->{IO, Async} Unit
 let run_rerun model locale raw rest =
   let usage = tr locale "usage: `:rerun <phrase-number>`" "использование: `:rerun <номер-фразы>`"
   match parse_pos_int rest with
@@ -866,7 +863,7 @@ let run_rerun model locale raw rest =
       if from_host != "" then
         from_host
       else
-        match List.find (_.id == id) (Atom.current model).cells with
+        match List.find (_.id == id) (Site.snapshot model).cells with
         | Some c -> c.input
         | None -> ""
     if String.trim src == "" then
@@ -882,9 +879,9 @@ let run_rerun model locale raw rest =
 replace_cell_output : Int -> CellOutput -> Cell -> Cell
 let replace_cell_output cell_id output c = if c.id == cell_id then ({ ...c; output }) else c
 
-run_pending_cell : Atom.Writable Model -> Int ->{IO, Atom.Write, Async} Unit
+run_pending_cell : Site.Port Model -> Int ->{IO, Async} Unit
 let run_pending_cell model cell_id =
-  let m = Atom.current model
+  let m = Site.snapshot model
   if not m.running && not m.loading then
     match List.find (_1.id == cell_id && _1.output.tag == "pending_let_bang") m.cells with
     | None -> ()
@@ -907,7 +904,7 @@ let run_pending_cell model cell_id =
         cells = List.map (replace_cell_output cell_id output) cur.cells
       })
       save_session model
-      if (Atom.current model).editing_cell == -1 then ignore (focus_editor ())
+      if (Site.snapshot model).editing_cell == -1 then ignore (focus_editor ())
 
 shareable_tags : List String
 let shareable_tags = ["declaration", "value", "let_bang", "pending_let_bang"]
@@ -919,9 +916,9 @@ let is_shareable_cell cell =
   let is_session_cmd = String.starts_with ":handle" trimmed || String.starts_with ":provide" trimmed
   List.contains cell.output.tag shareable_tags && (not is_colon || is_session_cmd) && trimmed != ""
 
-share_session : Atom.Writable Model ->{IO, Atom.Write, Async} Unit
+share_session : Site.Port Model ->{IO, Async} Unit
 let share_session model =
-  let m = Atom.current model
+  let m = Site.snapshot model
   if not m.loading && not m.running then
     let phrases = List.map .input (List.filter is_shareable_cell m.cells)
     let watches = List.map .expr m.watches
@@ -1072,8 +1069,7 @@ let format_code_list locale items =
   | [a, b] -> a ++ tr locale " or " " или " ++ b
   | _ -> String.join ", " wrapped
 
-run_backend_command :
-  Atom.Writable Model -> Model -> String -> String ->{IO, Atom.Write, Async} Unit
+run_backend_command : Site.Port Model -> Model -> String -> String ->{IO, Async} Unit
 let run_backend_command model m raw rest =
   let target = String.trim rest
   if target == "" then
@@ -1122,7 +1118,7 @@ let session_effect_usage locale cmd =
     Some (":provide ", tr locale "usage: `:provide <expr>`" "использование: `:provide <выражение>`")
   | _ -> None
 
-report_unknown_command : Atom.Writable Model -> Locale -> String -> String ->{IO, Atom.Write} Unit
+report_unknown_command : Site.Port Model -> Locale -> String -> String ->{IO} Unit
 let report_unknown_command model locale raw cmd =
   let msg =
     if is_cli_only_command cmd then
@@ -1151,8 +1147,7 @@ let report_unknown_command model locale raw cmd =
             ++ "? (введите `:help`)")
   append_cell model raw (info_output "fault" msg)
 
-dispatch_query_or_tool :
-  Atom.Writable Model -> Locale -> String -> (String, String) ->{IO, Atom.Write, Async} Unit
+dispatch_query_or_tool : Site.Port Model -> Locale -> String -> (String, String) ->{IO, Async} Unit
 let dispatch_query_or_tool model locale trimmed (cmd, rest) =
   match required_inspect_spec locale cmd with
   | Some (query_cmd, usage) ->
@@ -1197,14 +1192,13 @@ let dispatch_query_or_tool model locale trimmed (cmd, rest) =
 
 /// `:watch <expr>` pins an expression over the source pane's accepted
 /// module, `:watches` lists the watches and `:unwatch <id>` drops one.
-run_watch_command :
-  Atom.Writable Model -> Locale -> String -> (String, String) ->{IO, Atom.Write, Async} Unit
+run_watch_command : Site.Port Model -> Locale -> String -> (String, String) ->{IO, Async} Unit
 let run_watch_command model locale trimmed (cmd, rest) =
   let arg = String.trim rest
   let shown text = append_cell model trimmed (info_output "watches" text)
   let usage text = append_cell model trimmed (info_output "fault" text)
   match cmd with
-  | ":watches" -> shown (Watches.watches_text locale (Atom.current model).watches)
+  | ":watches" -> shown (Watches.watches_text locale (Site.snapshot model).watches)
   | ":watch" ->
     if arg == "" then
       usage (tr locale "usage: :watch <expr>" "использование: :watch <выражение>")
@@ -1225,7 +1219,7 @@ let run_watch_command model locale trimmed (cmd, rest) =
       else
         usage (tr locale ("no watch #" ++ digits) ("нет наблюдения #" ++ digits))
 
-dispatch_colon_command : Atom.Writable Model -> Model -> String ->{IO, Atom.Write, Async} Unit
+dispatch_colon_command : Site.Port Model -> Model -> String ->{IO, Async} Unit
 let dispatch_colon_command model m trimmed =
   let command = split_first_word trimmed
   let (cmd, rest) = command
@@ -1237,16 +1231,16 @@ let dispatch_colon_command model m trimmed =
   | ":fix!" -> run_fix_apply model trimmed
   | _ -> dispatch_query_or_tool model m.locale trimmed command
 
-dispatch_command : Atom.Writable Model -> Model -> String -> String ->{IO, Atom.Write, Async} Unit
+dispatch_command : Site.Port Model -> Model -> String -> String ->{IO, Async} Unit
 let dispatch_command model m raw trimmed =
   if String.starts_with ":" trimmed then
     dispatch_colon_command model m trimmed
   else
     run_eval model raw
 
-run_peer : Atom.Writable Model ->{IO, Atom.Write, Async} Unit
+run_peer : Site.Port Model ->{IO, Async} Unit
 let run_peer model =
-  let m = Atom.current model
+  let m = Site.snapshot model
   if m.running || m.loading then
     PeerIO.defer_input ()
   else
@@ -1287,10 +1281,10 @@ let send_shared m peer raw =
   else
     ""
 
-submit : Atom.Writable Model -> String -> Bool ->{IO, Atom.Write, Async} Unit
+submit : Site.Port Model -> String -> Bool ->{IO, Async} Unit
 let submit model raw from_prompt =
   let trimmed = String.trim raw
-  let m = Atom.current model
+  let m = Site.snapshot model
   if trimmed != "" && not (submission_disabled m) then
     let peer = PeerIO.peer_status ()
     let problem = send_shared m peer raw
@@ -1300,19 +1294,19 @@ let submit model raw from_prompt =
       if from_prompt then clear_pending model
       push_history model trimmed
       if peer.role == "local" then dispatch_command model m raw trimmed
-      if (Atom.current model).editing_cell == -1 then ignore (focus_editor ())
+      if (Site.snapshot model).editing_cell == -1 then ignore (focus_editor ())
 
-submit_pending : Atom.Writable Model ->{IO, Atom.Write, Async} Unit
+submit_pending : Site.Port Model ->{IO, Async} Unit
 let submit_pending model =
-  let m = Atom.current model
+  let m = Site.snapshot model
   submit model (if m.editor_open then editor_text () else m.pending) true
 
-submit_input : Atom.Writable Model -> String ->{IO, Atom.Write, Async} Unit
+submit_input : Site.Port Model -> String ->{IO, Async} Unit
 let submit_input model raw = submit model raw false
 
-start_edit_cell : Atom.Writable Model -> Cell ->{IO, Atom.Write, Async} Unit
+start_edit_cell : Site.Port Model -> Cell ->{IO, Async} Unit
 let start_edit_cell model cell =
-  let m = Atom.current model
+  let m = Site.snapshot model
   if not m.running then
     unmount_cell_editor ()
     update
@@ -1327,24 +1321,24 @@ let start_edit_cell model cell =
     let mounted =
       try mount_cell_editor cell.id cell.input label with
       | JsError _ -> false
-    if mounted && (Atom.current model).editing_cell == cell.id then
+    if mounted && (Site.snapshot model).editing_cell == cell.id then
       update model ({ ..._; cell_editor_open = true })
 
-cancel_edit_cell : Atom.Writable Model ->{IO, Atom.Write} Unit
+cancel_edit_cell : Site.Port Model ->{IO} Unit
 let cancel_edit_cell model =
   unmount_cell_editor ()
   update model ({ ..._; editing_cell = -1; editing_text = ""; cell_editor_open = false })
   ignore (focus_editor ())
 
-update_edit_text : Atom.Writable Model -> String ->{Atom.Write} Unit
+update_edit_text : Site.Port Model -> String ->{IO} Unit
 let update_edit_text model text = update model ({ ..._; editing_text = text })
 
-sync_from_cell_editor : Atom.Writable Model ->{IO, Atom.Write} Unit
+sync_from_cell_editor : Site.Port Model ->{IO} Unit
 let sync_from_cell_editor model =
   let text = cell_editor_text ()
   update model ({ ..._; editing_text = text })
 
-resubmit_edited_cell : Atom.Writable Model ->{IO, Atom.Write, Async} Unit
+resubmit_edited_cell : Site.Port Model ->{IO, Async} Unit
 let resubmit_edited_cell model =
   let raw = cell_editor_text ()
   let text = String.trim raw
@@ -1352,30 +1346,30 @@ let resubmit_edited_cell model =
   update model ({ ..._; editing_cell = -1; editing_text = ""; cell_editor_open = false })
   if text != "" then submit_input model text else ignore (focus_editor ())
 
-apply_safe_fix : Atom.Writable Model -> String ->{IO, Atom.Write, Async} Unit
+apply_safe_fix : Site.Port Model -> String ->{IO, Async} Unit
 let apply_safe_fix model rewritten =
   if String.trim rewritten != "" then submit_input model rewritten
 
-run_doc_target : Atom.Writable Model -> String ->{IO, Atom.Write, Async} Unit
+run_doc_target : Site.Port Model -> String ->{IO, Async} Unit
 let run_doc_target model target =
   if String.trim target != "" then submit_input model (":doc " ++ target)
 
-toggle_fold : Atom.Writable Model -> Int ->{Atom.Write} Unit
+toggle_fold : Site.Port Model -> Int ->{IO} Unit
 let toggle_fold model cell_id =
   update model ({ ..._1; expanded_cells = toggle_expanded cell_id _1.expanded_cells })
 
-set_bc_scope : Atom.Writable Model -> Int -> String ->{Atom.Write} Unit
+set_bc_scope : Site.Port Model -> Int -> String ->{IO} Unit
 let set_bc_scope model cell_id bc_scope =
   update_cell_bc model cell_id ({ ..._; bc_scope; focused_fn = -1 })
 
-set_bc_view_mode : Atom.Writable Model -> Int -> String ->{Atom.Write} Unit
+set_bc_view_mode : Site.Port Model -> Int -> String ->{IO} Unit
 let set_bc_view_mode model cell_id mode = update_cell_bc model cell_id ({ ..._; view_mode = mode })
 
-toggle_bc_pools : Atom.Writable Model -> Int ->{Atom.Write} Unit
+toggle_bc_pools : Site.Port Model -> Int ->{IO} Unit
 let toggle_bc_pools model cell_id =
   update_cell_bc model cell_id ({ ..._1; pools_open = not _1.pools_open })
 
-focus_bc_function : Atom.Writable Model -> Int -> Int ->{IO, Atom.Write} Unit
+focus_bc_function : Site.Port Model -> Int -> Int ->{IO} Unit
 let focus_bc_function model cell_id fn_index =
   update_cell_bc model cell_id (fun bc ->
     let needs_all =
@@ -1386,7 +1380,7 @@ let focus_bc_function model cell_id fn_index =
   )
   scroll_to_element ("fr-bc-fn-" ++ show cell_id ++ "-" ++ show fn_index)
 
-copy_bc_text : Atom.Writable Model -> Int -> String ->{Atom.Write, Async} Unit
+copy_bc_text : Site.Port Model -> Int -> String ->{IO, Async} Unit
 let copy_bc_text model cell_id content =
   let ok =
     try copy_text content with
@@ -1413,9 +1407,9 @@ let replace_bc_cell cell_id prev out cur =
       List.map (fun c -> if c.id == cell_id then ({ ...c; output = next_out }) else c) cur.cells
     ({ ...cur; running = false; cells })
 
-switch_bc_profile : Atom.Writable Model -> Int -> Bool ->{Atom.Write, Async} Unit
+switch_bc_profile : Site.Port Model -> Int -> Bool ->{IO, Async} Unit
 let switch_bc_profile model cell_id target_release =
-  let m = Atom.current model
+  let m = Site.snapshot model
   match List.find (_.id == cell_id) m.cells with
   | None -> ()
   | Some cell ->
@@ -1429,19 +1423,19 @@ let switch_bc_profile model cell_id target_release =
       | Err msg -> update model ({ ..._; running = false; status_note = msg })
       | Ok out -> update model (replace_bc_cell cell_id prev out)
 
-history_up : Atom.Writable Model ->{IO, Atom.Write} Unit
+history_up : Site.Port Model ->{IO} Unit
 let history_up model =
   update model history_prev
-  set_editor_text (Atom.current model).pending
+  set_editor_text (Site.snapshot model).pending
 
-history_down : Atom.Writable Model ->{IO, Atom.Write} Unit
+history_down : Site.Port Model ->{IO} Unit
 let history_down model =
   update model history_next
-  set_editor_text (Atom.current model).pending
+  set_editor_text (Site.snapshot model).pending
 
-stop_running : Atom.Writable Model ->{IO, Atom.Write, Async} Unit
+stop_running : Site.Port Model ->{IO, Async} Unit
 let stop_running model =
-  let m = Atom.current model
+  let m = Site.snapshot model
   if m.running && m.peer.role != "guest" && (PeerIO.peer_status ()).role != "guest" then
     let res =
       try interrupt_eval () with
@@ -1461,9 +1455,9 @@ let stop_running model =
     update model ({ ..._; status_note = note })
     ignore (focus_editor ())
 
-reset_session : Atom.Writable Model ->{IO, Atom.Write, Async} Unit
+reset_session : Site.Port Model ->{IO, Async} Unit
 let reset_session model =
-  let m = Atom.current model
+  let m = Site.snapshot model
   unmount_cell_editor ()
   update
     model
@@ -1509,9 +1503,9 @@ let reset_session model =
 
 /// Adds the official package `name` to the selection, or takes it out; the
 /// session starts again, since its phrases saw the packages they had.
-toggle_package : Atom.Writable Model -> String ->{IO, Atom.Write, Async} Unit
+toggle_package : Site.Port Model -> String ->{IO, Async} Unit
 let toggle_package model name =
-  let m = Atom.current model
+  let m = Site.snapshot model
   let wanted =
     if List.contains name m.packages then
       List.filter (!= name) m.packages
@@ -1524,9 +1518,9 @@ let toggle_package model name =
   with
   | JsError e -> update model ({ ..._; status_note = e.message })
 
-switch_backend : Atom.Writable Model -> Backend ->{IO, Atom.Write, Async} Unit
+switch_backend : Site.Port Model -> Backend ->{IO, Async} Unit
 let switch_backend model target =
-  let m = Atom.current model
+  let m = Site.snapshot model
   let name = backend_name target
   update model ({ ..._; running = true; status_note = "" })
   let report_out =

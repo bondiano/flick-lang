@@ -195,3 +195,6 @@ codegen/compound_assign
 codegen/private_recursion
 codegen/library_loops
 machine/upload
+ui/registry
+ui/store
+ui/sync_data

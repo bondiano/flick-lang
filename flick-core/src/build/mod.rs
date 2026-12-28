@@ -29,7 +29,6 @@ mod shadowed_tests;
 pub mod target_preflight;
 
 pub use crate::effects;
-pub(crate) use crate::effects::bindings;
 pub use abi::interface;
 pub use bridge_select::select as javascript_effect_bridge;
 pub use interfaces::published_interfaces;
@@ -137,9 +136,6 @@ pub struct Settings<'a> {
     pub backend: Backend,
     /// Whether the project has the optional Effect adapter for RT fallbacks.
     pub effect_bridge: EffectBridge,
-    /// The module that renders and mounts views in place of React's; a
-    /// relative one is relative to the project's root.
-    pub ui: Option<&'a str>,
     /// The module whose `run` starts an entry, by the entry's name; an entry
     /// without one starts the default way.
     pub runners: &'a [(String, String)],

@@ -1,0 +1,171 @@
+/// The reducer starts HTTP and history commands only after a page is
+/// selected. Every new location resets the route-owned draft.
+module Conduit.Client.Update exposing (update)
+
+import Conduit.Client.Route as Route exposing (Page(..))
+import Conduit.Client.State as State exposing (Model, Msg(..), Command(..), Request(..), FormState)
+import Conduit.Model exposing (User, Article)
+import Conduit.Problem exposing (Problems)
+import Ui.Core as Core
+import Ui.Form as Fields
+import Ui.Router as Router
+
+type alias Next = Core.Next Model Command
+
+go : Page -> Command
+let go page = Navigate (Router.push Page.url page)
+
+filled : List (String, String) -> FormState
+let filled values =
+  let form = Fields.init State.spec
+  let apply = fun draft (key, value) ->
+    match List.find (_.key == key) State.spec.fields with
+    | None -> draft
+    | Some field -> field.write value draft
+  { ...form; draft = List.fold_left apply form.draft values }
+
+settings : Model -> Next
+let settings model =
+  match model.reader with
+  | None -> Core.with_cmd model (go Login)
+  | Some me ->
+    let form =
+      filled [
+        ("username", me.username),
+        ("email", me.email),
+        ("bio", Option.with_default "" me.bio),
+        ("image", Option.with_default "" me.image),
+      ]
+    Core.stay { ...model; loading = false; form }
+
+requires_user : Page -> Bool
+let requires_user = fun
+  | Editor _ -> true
+  | Home query -> query.feed == Some "following"
+  | _ -> false
+
+load : Model -> Next
+let load model =
+  if requires_user model.page && Option.is_none model.reader then
+    Core.with_cmd model (go Login)
+  else
+    match model.page with
+    | Settings -> settings model
+    | Login -> Core.stay { ...model; loading = false }
+    | Register -> Core.stay { ...model; loading = false }
+    | Editor None -> Core.stay { ...model; loading = false }
+    | page -> Core.with_cmd model (Fetch (State.token model) (Load page))
+
+visit : Model -> Page -> Option String -> Next
+let visit model page jwt =
+  let fresh = { ...State.init; page }
+  if State.token model == jwt then
+    load { ...fresh; reader = model.reader }
+  else if Option.is_none jwt then
+    load fresh
+  else
+    Core.with_cmd fresh (Fetch jwt Restore)
+
+restored : Model -> Option User -> Next
+let restored model reader =
+  let next = load { ...model; reader }
+  match reader with
+  | Some _ -> next
+  | None -> Core.with_cmds (Core.next_model next) ([Store None] ++ Core.next_cmds next)
+
+signed_in : Model -> User -> Next
+let signed_in model user =
+  let target = if model.page == Settings then Profile user.username None else Route.home
+  Core.with_cmds { ...State.init; reader = Some user } [Store (Some user.token), go target]
+
+editing : Model -> Article -> Next
+let editing model article =
+  let form =
+    filled [("title", article.title), ("description", article.description), ("body", article.body)]
+  Core.stay { ...model; loading = false; tags = article.tagList; form }
+
+edit : Model -> Fields.Msg String -> Next
+let edit model event =
+  let changed = Fields.update State.spec model.form event
+  let next = { ...model; form = Core.next_model changed }
+  match Core.next_cmds changed with
+  | [submission] ->
+    let request = Submit model.page submission.payload model.tags
+    Core.with_cmd { ...next; busy = true; problems = [] } (Fetch (State.token model) request)
+  | _ -> Core.stay next
+
+add_tag : Model -> Next
+let add_tag model =
+  let tag = String.trim (State.value model.form "tags")
+  let tags = if tag == "" || List.contains tag model.tags then model.tags else model.tags ++ [tag]
+  edit { ...model; tags } (Fields.Input "tags" "")
+
+failed : Model -> Problems -> Next
+let failed model problems =
+  let issues =
+    List.flat_map
+      (fun (key, messages) -> List.map (fun message -> { key; message }) messages)
+      problems
+  let form =
+    match model.form.pending with
+    | None -> model.form
+    | Some id -> Core.next_model (Fields.update State.spec model.form (Fields.Rejected id issues))
+  Core.stay {
+    ...model
+    form
+    loading = false
+    load_failed = model.loading
+    busy = false
+    problems
+  }
+
+interact : Model -> Msg -> Next
+let interact model event =
+  if model.loading || model.load_failed || model.busy then Core.stay model else change model event
+
+change : Model -> Msg -> Next
+let change model = fun
+  | Edit event -> edit model event
+  | AddTag -> add_tag model
+  | RemoveTag tag -> Core.stay { ...model; tags = List.filter (!= tag) model.tags }
+  | Act action ->
+    match State.token model with
+    | None -> Core.with_cmd model (go Register)
+    | jwt -> Core.with_cmd { ...model; busy = true } (Fetch jwt (Change action))
+  | _ -> Core.stay model
+
+loaded : Model -> Msg -> Next
+let loaded model = fun
+  | Author profile feed -> Core.stay { ...model; profile = Some profile; feed }
+  | Reading article comments -> Core.stay { ...model; article = Some article; comments }
+  | Editing article -> editing model article
+  | Listed feed popular -> Core.stay { ...model; feed; popular }
+  | _ -> Core.stay model
+
+completed : Model -> Msg -> Next
+let completed model = fun
+  | SignedIn user -> signed_in model user
+  | Published slug -> Core.with_cmd model (go (Article slug))
+  | Deleted -> Core.with_cmd model (go Route.home)
+  | Refresh ->
+    let form = if Option.is_some model.form.pending then Fields.init State.spec else model.form
+    load { ...model; form; problems = [] }
+  | Failed problems -> failed model problems
+  | event -> loaded { ...model; busy = false; loading = false } event
+
+update : Model -> Msg -> Next
+let update model = fun
+  | Visit page jwt -> visit model page jwt
+  | Restored reader -> restored model reader
+  | Logout -> Core.with_cmds State.init [Store None, go Route.home]
+  | Expired -> Core.with_cmds State.init [Store None, go Login]
+  | event -> settle model event
+
+settle : Model -> Msg -> Next
+let settle model event =
+  match event with
+  | Edit _ -> interact model event
+  | AddTag -> interact model event
+  | RemoveTag _ -> interact model event
+  | Act _ -> interact model event
+  | response -> completed model response

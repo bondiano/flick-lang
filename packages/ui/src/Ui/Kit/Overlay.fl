@@ -1,0 +1,222 @@
+/// Popup parts supply the behavioral attributes. Callers compose the layout
+/// and content, including the least destructive first action of an alert.
+module Ui.Kit.Overlay exposing (
+  Mode(..),
+  Msg(..),
+  Model,
+  Spec,
+  Parts,
+  program,
+  for_host,
+  example,
+  dialog,
+  alertdialog,
+  popover,
+  toast,
+  tooltip,
+)
+
+import Ui.Core as Core
+import Ui.Kit as Kit exposing (attribute)
+import Ui.Kit.Controls as Controls
+import Ui.Node as N
+import Ui.Web as Web
+
+type Mode = Dialog | AlertDialog | Popover | Toast | Tooltip
+  deriving Eq, Show
+
+type alias Spec = { mode : Mode; id : String; name : String }
+
+type Msg = Open | Close | Confirm | Hover Bool | Focused Bool
+  deriving Eq, Show
+
+type alias Model = { visible : Bool; hovered : Bool; focused : Bool }
+  deriving Schema
+
+type alias Part = List (N.Node Msg) -> N.Node Msg
+
+type alias Parts = {
+  trigger : Part
+  panel : Part
+  description : Part
+  close : Part
+  confirm : Part
+  visible : Bool
+}
+
+initial : Model
+let initial = { visible = false; hovered = false; focused = false }
+
+opening : Spec -> List Kit.Command
+let opening spec =
+  let focus = Kit.Focus (spec.id ++ "-close")
+  let place = Kit.Position spec.id (spec.id ++ "-trigger")
+  match spec.mode with
+  | Dialog -> [focus]
+  | AlertDialog -> [focus]
+  | Popover -> [place, focus]
+  | Tooltip -> [place]
+  | Toast -> []
+
+reveal : Spec -> Model -> Core.Next Model Kit.Command
+let reveal spec model =
+  if model.visible then
+    Core.stay model
+  else
+    Core.with_cmds
+      { ...model; visible = true }
+      (List.append (opening spec) [Kit.Emit spec.id "opened"])
+
+dismiss : Spec -> Model -> String -> Core.Next Model Kit.Command
+let dismiss spec model event =
+  if not model.visible then
+    Core.stay model
+  else
+    let actions = if spec.mode == Tooltip then [] else [Kit.Focus (spec.id ++ "-trigger")]
+    Core.with_cmds initial (List.append actions [Kit.Emit spec.id event])
+
+hint : Spec -> Model -> Core.Next Model Kit.Command
+let hint spec model =
+  if model.hovered || model.focused then reveal spec model else dismiss spec model "closed"
+
+update : Spec -> Model -> Msg -> Core.Next Model Kit.Command
+let update spec model = fun
+  | Open -> reveal spec model
+  | Close -> dismiss spec model "closed"
+  | Confirm -> dismiss spec model "confirmed"
+  | Focused focused -> hint spec { ...model; focused }
+  | Hover hovered -> hint spec { ...model; hovered }
+
+escape : String -> Option Msg
+let escape key = if key == "Escape" then Some Close else None
+
+action : String -> Msg -> Part
+let action id msg =
+  let keypress key = if key == "Escape" then Some Close else Controls.activate msg key
+  N.element N.Button [attribute "type" "button", attribute "id" id] [
+    N.on_key keypress,
+    N.on_click msg,
+  ]
+
+trigger_attrs : Spec -> Bool -> List N.Attr
+let trigger_attrs spec visible =
+  let panel = if visible then [attribute "aria-controls" spec.id] else []
+  let expanded = attribute "aria-expanded" (if visible then "true" else "false")
+  match spec.mode with
+  | Tooltip -> if visible then [attribute "aria-describedby" spec.id] else []
+  | Toast -> []
+  | Dialog -> [attribute "aria-haspopup" "dialog"]
+  | AlertDialog -> [attribute "aria-haspopup" "dialog"]
+  | Popover -> List.append [expanded, attribute "aria-haspopup" "dialog"] panel
+
+trigger_events : Spec -> Bool -> List (N.EventBinding Msg)
+let trigger_events spec visible =
+  if spec.mode == Tooltip then
+    [N.on_focus (Focused true), N.on_blur (Focused false), N.on_key escape]
+  else
+    let msg = if visible then Close else Open
+    let keypress key = if visible && key == "Escape" then Some Close else Controls.activate msg key
+    [N.on_click msg, N.on_key keypress]
+
+trigger : Spec -> Bool -> Part
+let trigger spec visible =
+  let attrs = [attribute "id" (spec.id ++ "-trigger"), attribute "type" "button"]
+  N.element N.Button (List.append attrs (trigger_attrs spec visible)) (trigger_events spec visible)
+
+panel_attrs : Spec -> List N.Attr
+let panel_attrs spec =
+  let dialog_attrs = [
+    attribute "aria-label" spec.name,
+    attribute "aria-describedby" (spec.id ++ "-description"),
+    attribute "aria-modal" "true",
+  ]
+  match spec.mode with
+  | Dialog -> List.append [attribute "role" "dialog"] dialog_attrs
+  | AlertDialog -> List.append [attribute "role" "alertdialog"] dialog_attrs
+  | Popover -> [attribute "role" "dialog", attribute "aria-label" spec.name]
+  | Tooltip -> [attribute "role" "tooltip"]
+  | Toast -> [
+    attribute "role" "status",
+    attribute "aria-live" "polite",
+    attribute "aria-atomic" "true",
+  ]
+
+panel : Spec -> Bool -> Part
+let panel spec visible children =
+  if visible || spec.mode == Toast then
+    let attrs = List.append [attribute "id" spec.id] (panel_attrs spec)
+    N.element N.Stack attrs [N.on_key escape] (if visible then children else [])
+  else
+    N.empty
+
+view : Spec -> (Parts -> N.Node Msg) -> Model -> N.Node Msg
+let view spec render model =
+  let content =
+    render {
+      trigger = trigger spec model.visible
+      panel = panel spec model.visible
+      description = N.element N.Stack [attribute "id" (spec.id ++ "-description")] []
+      close = action (spec.id ++ "-close") Close
+      confirm = action (spec.id ++ "-confirm") Confirm
+      visible = model.visible
+    }
+  if spec.mode == Tooltip then
+    N.element
+      N.Row
+      [attribute "id" (spec.id ++ "-area")]
+      [N.on_enter (Hover true), N.on_leave (Hover false)]
+      [content]
+  else
+    content
+
+/// Place close inside interactive panels. Dialog and alertdialog need a
+/// description. Place any toast dismiss button outside its live region.
+program : Spec -> (Parts -> N.Node Msg) -> Core.Program Model Msg (N.Node Msg) Kit.Command
+let program spec render = {
+  name = spec.id
+  init = initial
+  update = update spec
+  view = view spec render
+}
+
+/// Select the destination when composing a portable application.
+for_host :
+  Kit.Host ->
+  Spec ->
+  (Parts -> N.Node Msg) ->
+  Result String (Core.Program Model Msg (N.Node Msg) Kit.Command)
+let for_host host spec render =
+  Kit.supported host (String.to_lower (show spec.mode)) |> Result.map (fun _ -> program spec render)
+
+example : Spec -> String -> Core.Program Model Msg (N.Node Msg) Kit.Command
+let example spec body =
+  let render parts =
+    let close = parts.close [N.text "Close"]
+    let text = parts.description [N.text body]
+    let content =
+      match spec.mode with
+      | Tooltip -> parts.panel [text]
+      | Toast -> N.fragment [parts.panel [text], if parts.visible then close else N.empty]
+      | Popover -> parts.panel [text, close]
+      | Dialog -> parts.panel [text, close, parts.confirm [N.text "Confirm"]]
+      | AlertDialog -> parts.panel [text, close, parts.confirm [N.text "Delete"]]
+    N.stack [parts.trigger [N.text spec.name], content]
+  program spec render
+
+application : Mode -> String -> String -> String -> Web.Application Model Msg Kit.Command
+let application mode id name body = Web.application Model.schema (example { mode; id; name } body)
+
+dialog : Web.Application Model Msg Kit.Command
+let dialog = application Dialog "dialog" "Review changes" "Publish these changes?"
+
+alertdialog : Web.Application Model Msg Kit.Command
+let alertdialog = application AlertDialog "alertdialog" "Delete draft" "This cannot be undone."
+
+popover : Web.Application Model Msg Kit.Command
+let popover = application Popover "popover" "Version details" "Version 1.0"
+
+toast : Web.Application Model Msg Kit.Command
+let toast = application Toast "toast" "Save draft" "Draft saved"
+
+tooltip : Web.Application Model Msg Kit.Command
+let tooltip = application Tooltip "tooltip" "Help" "Press F1 for help"

@@ -102,14 +102,14 @@ fn grouped_imports_parse_single_and_multiline_and_reject_invalid_forms() {
 
 #[test]
 fn an_import_may_name_the_package_of_its_module() {
-    let src = "module M exposing (x)\n\nimport std.Duration as Time\nimport ui.Reactivity.{Atom}\n";
+    let src = "module M exposing (x)\n\nimport std.Duration as Time\nimport ui.Ui.{Core}\n";
     let ok = parse_str(src);
     assert!(ok.diagnostics.is_empty(), "{:?}", ok.diagnostics);
     let paths: Vec<String> = (ok.tree.nodes().filter(|n| n.kind == K::ImportDecl))
         .filter_map(|n| n.nodes().find(|n| n.kind == K::ModulePath))
         .map(|n| n.text(src).trim().to_owned())
         .collect();
-    assert_eq!(paths, ["std.Duration", "ui.Reactivity"]);
+    assert_eq!(paths, ["std.Duration", "ui.Ui"]);
 
     let src = "import my-lib.Duration as D\nimport type-utils.Json.{Sub}\nimport lib-2.Trie\nimport base-64bit.B\n";
     let hyphens = parse_str(src);

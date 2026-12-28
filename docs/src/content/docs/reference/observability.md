@@ -217,45 +217,18 @@ Build the router from runtime code, then pass its handler to
 `Http.Server.serve` inside a scope. The route reports current registry
 values on each scrape; it does not push to a Prometheus server.
 
-## UI actions and atom writes
+## MVU message logs
 
-Action spans on the Effect adapter are disabled by default. Wrap the task that
-mounts a root in `Ui.Tracing.with_action_spans true`; the root captures the
-setting when mounted. `false` opts a root out inside an enabled parent.
-`flick run --devtools` enables them explicitly. The tracing implementation lives
-in a separate module, so an application that never enables it can drop that code.
+`Ui.Log.record` stores a message, its source, the component path and the
+commands returned by `update`. Pass `update`, the initial model and the log
+to `Ui.Log.replay` to reconstruct the model and commands without running
+effects. To measure a command's execution time, wrap its handler in
+`Tracer.with_span`.
 
-```flick
-import Ui.Tracing
+## Labels
 
-observe_actions : (Eff r e a)^c ->{r; e} a
-let observe_actions = Ui.Tracing.with_action_spans true _
-```
-
-When enabled, each task an action or event handler of a mounted root runs is a span,
-named by the action's label (`App.Counter.increment`; `Ui.event` for a
-handler with none). Its attributes are `flick.action.policy`,
-`flick.action.capacity` or `flick.action.limit` where the policy has one,
-`flick.event` (`click`, `input`, ...) and `flick.fiber`. An event the policy
-turns away, while a task of the action runs, is a `rejected` event of that
-task's span; an interrupted task gets an `interrupted` event.
-
-A root mounted under `References.with_minimum_log_level LogLevel.Debug`
-logs every atom write at the debug level, with its cause:
-
-```text
-atom App.count ← action App.increment ← event click ← span 5f2c… (fiber #12) at App:14
-```
-
-The compiler gives each `Atom.set`, `Atom.update` and `Atom.modify` its
-place, `Module:line`. The names are labels, which release builds keep with
-`labels = "all"`. A write outside any action shows `task` as its cause.
-
-A label belongs to a type: `@label kind` before a type declaration gives
-every top-level value of that type, not a function, its name `Module.name`
-where the program runs. The atoms of the standard library are of the kind
-`atom`, its views and actions of the kind `component`, and a library marks
-its own types the same way:
+Place `@label kind` before a type declaration to give each top-level
+value of that type, excluding functions, its name `Module.name` at run time.
 
 ```flick
 @label gauge
@@ -268,15 +241,12 @@ let level = Gauge 1
 A release build with `labels = "components"` keeps the labels of the kind
 `component` alone.
 
-## Server renders and server functions
+## Server functions
 
-A request's trace goes on in what serves it. The HTTP server opens a
-span per request, a child of the `traceparent` the request carries;
-`Ui.Server.render` and `Ui.Server.stream` run as a `flick.render` span
-under it. A [server function](../server-fn/) call carries the caller's
-trace in `traceparent`, and the server runs it as a span named after it,
-`App.Shop.place`, in that trace: a page's render and the server functions
-its handler calls are one trace with the browser's request.
+The HTTP server opens a span per request under the parent identified by the
+`traceparent` header. A [server function](../server-fn/) call propagates the
+caller's trace in that header. The server opens a span in the same trace
+named after the function, for example `App.Shop.place`.
 
 ## DevTools
 
@@ -290,12 +260,9 @@ Node's WebSocket sends them.
 `flick run --devtools` and `flick dev --devtools` need no code: they
 provide `DevTools.layer` to the whole of `main`, at
 `ws://localhost:34437` or the URL given (`--devtools=ws://host:port`),
-with the minimum log level at Debug. The DevTools then show the spans of
-actions and, as events of those spans, the log of each atom write. If no
-DevTools listen, the program runs as without the flag. On Flick's own
-runtime its own client sends the spans `Tracer.with_span` opens, each as it
-starts and ends; the spans of actions and the log of atom writes reach the
-DevTools only through the Effect adapter so far.
+with the minimum log level at Debug. If no DevTools listen, the
+program runs as without the flag. Flick’s runtime client reports the start
+and end of each span opened by `Tracer.with_span`.
 
 `Otlp`, `Prometheus`, `DevTools` and [RPC](../rpc/) wrap Effect modules
 marked unstable; use matching compiler and runtime versions.

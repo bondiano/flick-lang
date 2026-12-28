@@ -1,6 +1,6 @@
 ---
 title: "Flick Specification"
-source_hash: "6fbb67eda2eca5d6"
+source_hash: "9683b973e3f30dcd"
 ---
 
 This specification is the normative description of the Flick language as implemented by this compiler. Its chapters state the rules every program follows, with the reasoning a reader needs to apply them. The [reference](../reference/syntax/) pages describe the same language in more detail: the exact grammar, the diagnostics of the checker, the standard library and the code each target generates. Where a chapter and a reference page cover one topic, the chapter states the rule and links the page.
@@ -24,7 +24,7 @@ This specification is the normative description of the Flick language as impleme
 
 - **Sequencing:** direct calls with `let`, `task`/`await`, `do` over `Monad` with pure continuations, `for` generators and comprehensions ([Direct effectful calls](./01-direct-calls/), [Higher-order functions](./04-higher-order/)).
 - **Computation type:** `Eff r e a`, the result last ([Values of computations](./02-computations/)).
-- **Arrows:** pure `a -> b`, runtime `a ->{r; e} b`, and the Sync stage `a ->{Atom.Read} b`, which compiles to a plain JS function ([Sync stages](./01-direct-calls/#sync-stages)).
+- **Arrows:** pure `a -> b`, runtime `a ->{r; e} b`, and the Sync stage `a ->{Read} b`, which compiles to a plain JS function ([Sync stages](./01-direct-calls/#sync-stages)).
 - **Classes:** multi-parameter classes, superclasses and functional dependencies; no overlapping, orphan or local instances, ownership by package ([classes](../reference/classes/)).
 - **Generalization:** only provably pure constructions generalize; results of runtime calls are monomorphic ([types](./03-types-and-classes/)).
 - **Records and collections:** exact structural records with row polymorphism and no implicit width subtyping; `List` is a dense immutable array, `Chunk` a separate type for repeated concatenation ([stdlib](../reference/stdlib/)).
@@ -34,8 +34,7 @@ This specification is the normative description of the Flick language as impleme
 - **FFI:** `foreign` uses the signature to distinguish synchronous calls from promises. Bindings can also specify `pure`, `effect` or `blocked` ([FFI modes](../reference/ffi/#modes)).
 - **Schema:** `deriving Schema`, explicit codecs, strict exporters ([schemas](../reference/schema/)).
 - **SQL:** a typed PostgreSQL eDSL whose queries are pure values ([SQL](../reference/sql/)).
-- **UI:** `ui { ... }` on React, state in atoms, actions with an explicit event policy, server rendering with a registry per request; no JSX and no React hooks ([user interfaces](../reference/ui/)).
-- **Components:** `component name (props : P) = body`, whose setup runs once per instance and whose last expression renders ([components](../reference/ui/#components)).
+- **UI** uses a [model, messages and view](../reference/ui/). The host runs commands and manages subscriptions.
 - **Server functions:** `server fn`, a block of std's plugin `server`, declares a function that runs on the server and that a client calls by name, with the endpoint and codecs generated from one declaration ([server functions](../reference/server-fn/)).
 - **RPC and HTTP APIs:** `Rpc` and `HttpApi` describe a contract once as values that client and server share; a missing or extra handler is a type error ([RPC](../reference/rpc/), [HTTP APIs](../reference/http-api/)).
 - **Routes and forms:** `deriving Url` makes a page's URL a typed value, `deriving Form` a record a text form ([routes](../reference/route/), [forms](../reference/form/)).

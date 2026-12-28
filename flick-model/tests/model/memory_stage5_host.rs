@@ -217,7 +217,7 @@ fn stage5_cli_fs_process_fixtures_zero_leaks() {
         "tests/run/stdlib/effect/logger.fl",
         "tests/run/stdlib/effect/stream_platform.fl",
         "tests/run/stdlib/process/child_process.fl",
-        "tests/run/stdlib/reactivity/atom.fl",
+        "tests/run/stdlib/reactivity/store.fl",
         "tests/run/stdlib/server/streamed.fl",
     ] {
         run_bridged_fixture(&mut bridge, rel);

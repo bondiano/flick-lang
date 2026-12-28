@@ -116,7 +116,7 @@ pub(super) fn build_project(
         root: None,
         backend: build::Backend::Rt,
         effect_bridge: EffectBridge::Absent,
-        ui: None,
+
         runners: &[],
         environment: None,
     };

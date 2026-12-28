@@ -2,9 +2,7 @@
 // may name the service of another module by a name of its own.
 module App.Aliases exposing (..)
 
-import Reactivity.Atom
-import Ui exposing (Ui)
-import Ui.Server
+import Host
 
 type error Oops = Oops
 
@@ -15,7 +13,7 @@ type alias Time = Clock
 
 type alias Failure = Oops
 
-type alias Registry = Reactivity.Atom.Registry
+type alias Output = Host.Console
 
 read_now : Unit ->{Time; Failure} Float
 let read_now () =
@@ -25,8 +23,8 @@ let read_now () =
 through_the_original : Unit ->{Clock; Oops} Float
 let through_the_original () = read_now ()
 
-registry_layer : Layer none none {Registry}
-let registry_layer = Reactivity.Atom.layer
+output_layer : Layer {IO} none {Output}
+let output_layer = Host.console
 
-render : Ui ->{Async, Registry} String
-let render page = Ui.Server.render page
+print : String ->{Output} Unit
+let print text = Host.Console.stdout_line text

@@ -1,68 +1,61 @@
-// Sync stages: a render reads atoms by plain calls; a Sync function passes
-// where a runtime one is expected and back, and a runtime function (rows
-// with variables) runs at once where a render calls it.
+// A synchronous reader passes through a polymorphic runtime call. A view
+// receives the computed values as ordinary data and runs no effects.
 module App.Main exposing (main)
 
-import Atom
 import Host
 import Platform
-import Ui.Server
-import Ui exposing (plugin ui)
+import Ui.Html as Html
+import Ui.Node as N
 
-count : Atom.Writable Float
-let count = Atom.make 3
+@sync reader
+service Read =
+  get : Unit -> Float
 
-doubled : Unit ->{Atom.Read} Float
-let doubled () = Atom.value count * 2
+doubled : Unit ->{Read} Float
+let doubled () = Read.get () * 2
 
 twice : (Unit ->{r; e} Float) -> Unit ->{r; e} Float
 let twice f () = f () + f ()
 
-labelled : Float ->{Atom.Read; e} String
-let labelled n = "n = " ++ show (Atom.value count + n)
+labelled : Float ->{Read; e} String
+let labelled n = "n = " ++ show (Read.get () + n)
 
-plus_one : Unit ->{Atom.Read | r; e} Float
-let plus_one () = Atom.value count + 1
+plus_one : Unit ->{Read | r; e} Float
+let plus_one () = Read.get () + 1
 
-next : Atom.Atom Float
-let next = Atom.derived plus_one
+derived : (Unit ->{Read} a) -> Unit ->{Read} a
+let derived f () = f ()
 
-// a runtime argument of a Sync call runs before the call
+next : Unit ->{Read} Float
+let next = derived plus_one
+
+// A runtime argument of a Sync call runs before the call.
 ident : Float ->{r; e} Float
 let ident = identity
 
-read_more : Float ->{Atom.Read} Float
-let read_more = (Atom.value count +)
+read_more : Float ->{Read} Float
+let read_more = (Read.get () +)
 
-more : Unit ->{Atom.Read | r; e} Float
+more : Unit ->{Read | r; e} Float
 let more () = read_more (ident 1)
 
-later : Atom.Atom Float
-let later = Atom.derived more
+later : Unit ->{Read} Float
+let later = derived more
 
-total : Atom.Atom Float
-let total = Atom.derived (fun () -> Atom.get next + doubled ())
+total : Unit ->{Read} Float
+let total = derived (fun () -> next () + doubled ())
 
-page : Ui.View Unit
-let page =
-  Ui.view (fun () -> ui {
-    paragraph
-      text (show (twice doubled ()))
-      text (labelled 1)
-      text (show (Atom.get total))
-      text (show (Atom.get later))
-  })
+page : Unit ->{Read} String
+let page () =
+  let values = [show (twice doubled ()), labelled 1, show (total ()), show (later ())]
+  Html.render (N.element (N.Html "p") [] [] [N.text (String.join " / " values)])
+  |> Result.with_default "invalid"
 
-failing : Ui.View Unit
-let failing =
-  Ui.suspended (fun _ -> ui { text "failed" }) (ui { text "loading" }) (fun () -> ui {
-    text (show (doubled ()))
-  })
+render : Float ->{Host.Console} Unit
+let render count = provide Read ({ get = fun () -> count }) { Platform.stdout_line (page ()) }
 
-main : Unit ->{Host.Console, Async; AppError} Unit
-let main () = provide Atom.layer {
-  Platform.stdout_line (Ui.Server.render (Ui.render page ()))
-  Atom.set count 5
-  Platform.stdout_line (Ui.Server.render (Ui.render page ()))
-  Platform.stdout_line (Ui.Server.render (Ui.render failing ()))
-}
+main : Unit ->{Host.Console} Unit
+let main () =
+  render 3
+  render 5
+  provide Read ({ get = fun () -> 5 }) { Platform.stdout_line (show (doubled ())) }

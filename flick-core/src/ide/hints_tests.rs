@@ -191,12 +191,13 @@ foreign now from global \"Date.now\"
 }
 
 #[test]
-fn component_is_a_head_there_only() {
+fn ui_is_a_head_and_view_parameters_keep_their_roles() {
     let text = "module App.Main exposing (badge)
 
-import Ui exposing (plugin ui, plugin component)
+import Ui exposing (Ui, plugin ui)
 
-component badge (render : String) = ui { text render }
+badge : String -> Ui
+let badge render = ui { text render }
 ";
     let f = fixture_of(&[("src/App/Main.fl", text)]);
     let tokens = f.ide().semantic_tokens(f.file("App.Main"));
@@ -207,8 +208,8 @@ component badge (render : String) = ui { text render }
             .find(|t| t.0 == at)
             .map(|t| TOKEN_TYPES[t.2 as usize])
     };
-    assert_eq!(kind_at("component"), Some("macro"));
-    assert_eq!(kind_at("render :"), Some("parameter"));
+    assert_eq!(kind_at("ui {"), Some("macro"));
+    assert_eq!(kind_at("render ="), Some("parameter"));
     assert_eq!(kind_at("render }"), Some("variable"));
 }
 

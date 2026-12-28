@@ -43,7 +43,7 @@ type Page = Home | At Loop
 type alias Draft = { at : Loop }
   deriving Schema, Form
 //~ std/D001 @44:12-44:18 `Draft.at`: a field of type `Loop` has no Schema witness: it is a cyclic alias
-//~ std/D010 @44:20-44:24 `Draft.at`: a form field is a `String`, a `Float`, a `Bool`, a refined type over them or an `Option` of one
+//~ std/D010 @44:20-44:24 `Draft.at`: a form field is a `String`, an `Int`, a `Float`, a `Bool`, a refined type over them or an `Option` of one
 
 type alias Bare = { bare : Bare }
   deriving Url, Form
@@ -61,5 +61,5 @@ type Tied = Untied | Tied Knot
 
 type alias Tie = { knot : Knot }
   deriving Schema, Form
-//~ std/D010 @63:20-63:24 `Tie.knot`: a form field is a `String`, a `Float`, a `Bool`, a refined type over them or an `Option` of one
+//~ std/D010 @63:20-63:24 `Tie.knot`: a form field is a `String`, an `Int`, a `Float`, a `Bool`, a refined type over them or an `Option` of one
 //~ FLICK-R007 @55:14-55:18 refined type `Knot` is cyclic: Knot -> Knot

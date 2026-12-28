@@ -414,7 +414,7 @@ pub(super) fn emit_js_with_source_map_into(
         root: Some(checkout_root),
         backend: Backend::Rt,
         effect_bridge: EffectBridge::Absent,
-        ui: None,
+
         runners: &[],
         environment: None,
     };

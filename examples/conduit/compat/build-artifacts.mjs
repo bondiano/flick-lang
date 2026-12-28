@@ -148,10 +148,16 @@ function computeWorkspaceSourceDigest(workspaceDir) {
 
 /** Build one isolated release inside `stagingRoot/<id>` and copy immutable artifacts to `outDir/releases/<id>`. */
 function buildSingleRelease(spec, { stagingRoot, outDir, flickBin, stdPath }) {
-  const stageDir = join(stagingRoot, spec.id);
+  // Preserve the client's relative ui dependency inside each isolated release.
+  const sourceRoot = join(stagingRoot, spec.id);
+  const stageDir = join(sourceRoot, "examples/conduit");
+  cpSync(join(REPO_ROOT, "packages/ui"), join(sourceRoot, "packages/ui"), {
+    recursive: true,
+    filter: (src) => !SKIP_COPY_NAMES.has(src.slice(src.lastIndexOf("/") + 1)),
+  });
   copyConduitSources(stageDir);
   spec.transform(stageDir);
-  const sourceDigest = computeWorkspaceSourceDigest(stageDir);
+  const sourceDigest = computeWorkspaceSourceDigest(sourceRoot);
 
   const buildEnv = {
     ...process.env,

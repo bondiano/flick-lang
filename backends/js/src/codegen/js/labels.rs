@@ -1,4 +1,4 @@
-//! Labels of top-level atoms, views and actions: `$rt.label("Module.name",
+//! Labels of top-level values with a user-defined `@label` type: `$rt.label("Module.name",
 //! value)` gives each the name debugging tools show, a name nobody writes
 //! by hand. Debug labels every one; release what `[build] labels` asks for.
 

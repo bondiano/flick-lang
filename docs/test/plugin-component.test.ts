@@ -38,12 +38,11 @@ test("PluginComponent loads packages/ui/plugin/component.wasm and answers metada
   assert.deepEqual(
     meta.heads.map((h) => [h.head, h.module, h.named]),
     [
-      ["component", "Ui", true],
       ["ui", "Ui", false],
     ],
   );
   assert.deepEqual(meta.own_codes, []);
-  assert.ok(meta.watch.includes("Ui.Event.queue"));
+  assert.deepEqual(meta.watch, []);
 
   // Expand `ui { text "hi" }`
   const uiBlock = {
@@ -80,7 +79,7 @@ test("PluginComponent loads packages/ui/plugin/component.wasm and answers metada
   };
   assert.match(hovered.markdown, /user interface/i);
 
-  // check-calls catches U001 for `Ui.Event.queue 0`
+  // The retired queue diagnostic is no longer emitted by this plugin.
   const calls = [
     {
       module: "Ui.Event",
@@ -106,9 +105,7 @@ test("PluginComponent loads packages/ui/plugin/component.wasm and answers metada
     code: string;
     message: string;
   }>;
-  assert.equal(diags.length, 1);
-  assert.equal(diags[0]!.code, "U001");
-  assert.match(diags[0]!.message, /positive integer/);
+  assert.deepEqual(diags, []);
 
   // Digest mismatch is rejected
   await assert.rejects(() => PluginComponent.load("ui", bytes, "0".repeat(64)), /digest mismatch/);

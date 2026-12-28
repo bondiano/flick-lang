@@ -158,7 +158,7 @@ fn compile_vm_source_in(dir: &Path, source: &str) -> Result<LoweredVm, Vec<Diagn
         backend: None,
         options: BTreeMap::new(),
         rt: Some(false),
-        ui: None,
+
         effect_adapter: None,
         for_tests: false,
         test_paths: Vec::new(),

@@ -1,21 +1,26 @@
-// Sync calls in `for`: a lazy sequence and a strict list read atoms where
+// Sync calls in `for`: a lazy sequence and a strict list read values where
 // the stage that builds them may.
 module App.SyncFor exposing (..)
 
-import Atom
+@sync reader
+service Read =
+  value : Float -> Float
 
-count : Atom.Writable Float
-let count = Atom.make 0
+service Write =
+  put : Float -> Unit
 
-offsets : Unit ->{Atom.Read} Float
+count : Float
+let count = 0
+
+offsets : Unit ->{Read} Float
 let offsets () =
   Seq.fold
     (+)
     0
     (for {
       n <- [1, 2]
-      if n > Atom.value count
-    } yield n + Atom.value count)
+      if n > Read.value count
+    } yield n + Read.value count)
 
-listed : Unit ->{Atom.Read, Atom.Write} List Float
-let listed () = [for n <- [1, 2] yield n + Atom.value count]
+listed : Unit ->{Read, Write} List Float
+let listed () = [for n <- [1, 2] yield n + Read.value count]

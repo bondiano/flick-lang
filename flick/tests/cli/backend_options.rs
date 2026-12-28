@@ -29,113 +29,68 @@ const MAIN: &str = "module App.Main exposing (main)\n\nmain : Unit -> Unit\nlet 
 
 const LIB: &str = "module Lib.Math exposing (inc)\n\ninc : Int -> Int\nlet inc x = x + 1\n";
 
+fn js_help(dir: &Path, verb: &str, required: &[&str], forbidden: &[&str]) -> String {
+    let output = flick_in(dir, &[verb, "--help"]);
+    assert!(output.status.success(), "{verb}: {output:?}");
+    let text = stdout(&output);
+    for expected in ["Options of `flick/js`:", "--target", "--runtime"]
+        .into_iter()
+        .chain(required.iter().copied())
+    {
+        assert!(
+            text.contains(expected),
+            "{verb}: missing {expected} in:\n{text}"
+        );
+    }
+    for option in ["--ui", "--cgo"]
+        .into_iter()
+        .chain(forbidden.iter().copied())
+    {
+        assert!(
+            !text.contains(option),
+            "{verb}: unexpected {option} in:\n{text}"
+        );
+    }
+    text
+}
+
 #[test]
 fn help_shows_only_js_options_for_each_verb() {
-    let js_dir = project(
+    let dir = project(
         "backend_opts_help_js",
         &[("flick.toml", APP), ("src/App/Main.fl", MAIN)],
     );
-
-    // JS `build --help` and `help build` match and list only JS build options.
-    let js_build = flick_in(&js_dir, &["build", "--help"]);
-    assert!(js_build.status.success(), "{js_build:?}");
-    let js_build_text = stdout(&js_build);
-    assert!(
-        js_build_text.contains("Options of `flick/js`:"),
-        "{js_build_text}"
-    );
-    for expected in [
-        "--target",
+    let build_only = [
         "--typescript",
         "--declarations",
         "--promise-facade",
         "--schema-aot",
-        "--runtime",
-        "--ui",
-    ] {
-        assert!(
-            js_build_text.contains(expected),
-            "missing {expected} in:\n{js_build_text}"
-        );
-    }
-    for forbidden in ["--devtools", "--cgo", "--emit-dts", "--rt", "backend-opt:"] {
-        assert!(
-            !js_build_text.contains(forbidden),
-            "unexpected {forbidden} in:\n{js_build_text}"
-        );
-    }
-    // `help build` matches `build --help`.
-    let js_help_build = flick_in(&js_dir, &["help", "build"]);
-    assert!(js_help_build.status.success(), "{js_help_build:?}");
-    assert_eq!(stdout(&js_help_build), js_build_text);
+    ];
+    let build = js_help(
+        &dir,
+        "build",
+        &build_only,
+        &["--devtools", "--emit-dts", "--rt", "backend-opt:"],
+    );
+    let help_build = flick_in(&dir, &["help", "build"]);
+    assert!(help_build.status.success(), "{help_build:?}");
+    assert_eq!(stdout(&help_build), build);
 
-    // JS `run --help` and `dev --help` show runtime/devtools/ui, not build-only flags.
     for verb in ["run", "dev"] {
-        let out = flick_in(&js_dir, &[verb, "--help"]);
-        assert!(out.status.success(), "{verb}: {out:?}");
-        let text = stdout(&out);
-        assert!(text.contains("Options of `flick/js`:"), "{verb}:\n{text}");
-        for expected in ["--target", "--runtime", "--devtools", "--ui"] {
-            assert!(
-                text.contains(expected),
-                "{verb}: missing {expected}\n{text}"
-            );
-        }
-        for forbidden in [
-            "--typescript",
-            "--declarations",
-            "--promise-facade",
-            "--schema-aot",
-            "--cgo",
-        ] {
-            assert!(
-                !text.contains(forbidden),
-                "{verb}: unexpected {forbidden}\n{text}"
-            );
-        }
+        js_help(&dir, verb, &["--devtools"], &build_only);
     }
-
-    // JS `test --help` shows runtime and ui, not typescript/devtools/cgo.
-    let js_test = flick_in(&js_dir, &["test", "--help"]);
-    assert!(js_test.status.success(), "{js_test:?}");
-    let js_test_text = stdout(&js_test);
-    assert!(
-        js_test_text.contains("Options of `flick/js`:"),
-        "{js_test_text}"
+    js_help(
+        &dir,
+        "test",
+        &[],
+        &["--typescript", "--declarations", "--devtools"],
     );
-    for expected in ["--target", "--runtime", "--ui"] {
-        assert!(
-            js_test_text.contains(expected),
-            "missing {expected} in:\n{js_test_text}"
-        );
-    }
-    for forbidden in ["--typescript", "--declarations", "--devtools", "--cgo"] {
-        assert!(
-            !js_test_text.contains(forbidden),
-            "unexpected {forbidden} in:\n{js_test_text}"
-        );
-    }
-
-    // JS `inspect --help` shows typescript and runtime, not declarations/devtools/cgo.
-    let js_inspect = flick_in(&js_dir, &["inspect", "--help"]);
-    assert!(js_inspect.status.success(), "{js_inspect:?}");
-    let js_inspect_text = stdout(&js_inspect);
-    assert!(
-        js_inspect_text.contains("Options of `flick/js`:"),
-        "{js_inspect_text}"
+    js_help(
+        &dir,
+        "inspect",
+        &["--typescript"],
+        &["--declarations", "--devtools"],
     );
-    for expected in ["--target", "--typescript", "--runtime"] {
-        assert!(
-            js_inspect_text.contains(expected),
-            "missing {expected} in:\n{js_inspect_text}"
-        );
-    }
-    for forbidden in ["--declarations", "--devtools", "--cgo"] {
-        assert!(
-            !js_inspect_text.contains(forbidden),
-            "unexpected {forbidden} in:\n{js_inspect_text}"
-        );
-    }
 }
 
 #[test]
@@ -280,7 +235,10 @@ fn removed_build_manifest_keys_fail_with_p057_and_replacement() {
         ("schema-aot = true", "[target.js]"),
         ("effect = \"rt\"", "[target.js]"),
         ("effect = \"effect\"", "runtime = \"effect\""),
-        ("ui = \"./renderer.mjs\"", "[target.js]"),
+        (
+            "ui = \"./renderer.mjs\"",
+            "mount a program with Ui.Browser.mount",
+        ),
     ];
     for (idx, (line, expected)) in cases.iter().enumerate() {
         let dir = project(

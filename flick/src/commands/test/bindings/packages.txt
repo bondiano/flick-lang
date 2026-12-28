@@ -37,10 +37,10 @@ varies flick:http/HttpMiddleware flick:http/HttpPlatform flick:http/HttpRouter
 varies flick:http/HttpServer flick:http/HttpServerRequest flick:http/HttpServerResponse
 varies flick:http/HttpStaticServer flick:http/HttpTraceContext flick:http/HttpWebSocket
 varies flick:http/Multipart flick:observability/Otlp flick:observability/PrometheusMetrics
-varies flick:reactivity/AsyncResult flick:reactivity/Atom flick:rpc/Rpc flick:rpc/RpcNode
+varies flick:rpc/Rpc flick:rpc/RpcNode
 varies flick:runner/browser flick:runner/cloudflare flick:runner/node flick:server/Functions
-varies flick:server/FunctionsNode flick:sql flick:ui flick:ui/html flick:ui/react flick:ui/server
-varies flick:ui/tracing flick:vm/Graphics flick:vm/Host flick:vm/Input flick:vm/Sqlite
+varies flick:server/FunctionsNode flick:sql
+varies flick:vm/Graphics flick:vm/Host flick:vm/Input flick:vm/Sqlite
 varies flick:vm/Window
 
 [flick:Arbitrary]

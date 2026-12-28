@@ -1,24 +1,19 @@
-// The browser entry of the SSR load: hydrates the streamed page of
-// `/suspended/:id` in the container `app`.
 module Load.Client exposing (main)
 
-import Load.Page
-import Host
-import Console
-import RawCause
-import Failure
-import Ui.Dom
-import App
-import Atom
-import Function
+import Ui.Html as Html
+import Ui.Web as Web
+import Ui.Node as N
+import Load.Page as Page
 
-report : Failure e ->{Host.Console} Unit
-let report failure = Console.log ("supervisor: " ++ RawCause.describe (Failure.inspect failure))
+type alias Config = {
+  app : Web.Application Page.Model Page.Msg Never
+  project : Web.Renderer Page.Msg Unknown -> N.Node Page.Msg -> List Unknown
+  validate : String -> List N.Attr -> Bool -> Result String Unit
+}
 
-main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
-let main () =
-  match Ui.Dom.container "app" with
-  | None -> App.fail "no container"
-  | Some root -> provide Atom.layer {
-    Function.absurd (Ui.Dom.mount root report Load.Page.suspended)
-  }
+hydrate : Config ->{IO} Unit
+foreign hydrate from "./hydrate.mjs" "hydrate"
+  arity 1
+
+main : Unit ->{IO} Unit
+let main () = hydrate { app = Page.application; project = Web.project; validate = Html.validate }

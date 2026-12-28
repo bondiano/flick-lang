@@ -82,7 +82,7 @@ fn emit_release_js_with_cache(
         root: None,
         backend: build::Backend::Rt,
         effect_bridge: EffectBridge::Absent,
-        ui: None,
+
         runners: &[],
         environment: None,
     };

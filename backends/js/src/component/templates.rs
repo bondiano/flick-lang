@@ -6,7 +6,6 @@ use flick_backend::command::{self, File, Plan, TemplateDescriptor, TemplateReque
 
 const RUNTIME: &str = "0.5.0";
 const PNPM: &str = "12.16.1";
-const REACT: &str = "19.3.1";
 const VITE: &str = "8.3.5";
 const ADAPTER_MANIFEST: &str = include_str!("../../../../packages/effect-ts/package.json");
 const STD_MANIFEST: &str = include_str!("../../../../packages/std/flick.toml");
@@ -199,9 +198,6 @@ fn package_json(name: &str, compiler: &str, template: &str) -> String {
         package["dependencies"]["@flick-lang/effect-ts"] = adapter_version().into();
     }
     if template == "fullstack" {
-        let dependencies = &mut package["dependencies"];
-        dependencies["react"] = REACT.into();
-        dependencies["react-dom"] = REACT.into();
         package["devDependencies"] =
             serde_json::json!({ "@flick-lang/astro": RUNTIME, "vite": VITE });
     }

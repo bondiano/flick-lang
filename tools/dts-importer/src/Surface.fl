@@ -24,7 +24,6 @@ let wrapped = [
   "effect/http-api",
   "effect/observability",
   "effect/process",
-  "effect/reactivity",
   "effect/rpc",
 ]
 

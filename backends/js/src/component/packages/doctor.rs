@@ -344,10 +344,9 @@ fn doctor_project_lines(
             ),
         }
     }
-    for (package, what) in [
-        ("pg", "PostgreSQL driver of `Database.pg`"),
-        ("react", "React adapter of `Ui.Dom.mount`"),
-    ] {
+    {
+        let package = "pg";
+        let what = "PostgreSQL driver of `Database.pg`";
         let found = installed_version(known, package).or_else(|| {
             let adir = adapter_dir.as_deref()?;
             let nested = format!("{adir}/node_modules/{package}/package.json");

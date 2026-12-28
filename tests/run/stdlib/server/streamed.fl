@@ -1,17 +1,16 @@
 // A page streamed over the network: the server sends the shell with the
 // fallback of a suspended view before its task ends, and the task's value
-// and markup once it does, each request with a registry of its own.
+// and markup once it does, each request with a model of its own.
 module App.Main exposing (main)
 
 import Http.ServerRequest exposing (ServerRequest)
 import Http.ServerResponse exposing (ServerResponse)
-import Atom
-import Codec
 import Schema
-import Ui
+import Ui.Core as Core
+import Ui.Web as Web
+import Ui.Web.Root as Root
+import Ui.Node as N
 import Stream
-import Reactivity.Atom
-import Ui.Server
 import Host
 import Http.Server
 import Http.ServerError
@@ -27,20 +26,27 @@ visit : String ->{Async} String
 foreign visit from "./streamed.mjs" "visit"
   arity 1
 
-user : Atom.Atom (Atom.Async String none)
-let user = Atom.serializable_task (Codec.json Schema.string) (Atom.task (task { later () }))
-
-greeting : Ui.View Unit
+greeting : Web.Application String Unit Never
 let greeting =
-  Ui.suspended (fun _ -> Ui.text "failed") (Ui.text "waiting") (fun () ->
-    Ui.text ("hello " ++ Atom.ready user)
-  )
+  Web.application Schema.string {
+    name = "Greeting"
+    init = ""
+    update = fun name () -> Core.stay name
+    view = fun name -> N.text ("hello " ++ name)
+  }
 
 page : ServerRequest -> ServerResponse
 let page _ =
-  Http.ServerResponse.stream_text_async
-    (Stream.provide_ Reactivity.Atom.layer (Ui.Server.stream "app" (Ui.render greeting ())))
-    { ...Http.ServerResponse.defaults; contentType = Some "text/html" }
+  let after =
+    Stream.from_effect
+      (task {
+        let user = later ()
+        Result.with_default "invalid" (Root.render greeting "app" user)
+      })
+  Http.ServerResponse.stream_text_async (Stream.prepend ["<p>waiting</p>"] after) {
+    ...Http.ServerResponse.defaults
+    contentType = Some "text/html"
+  }
 
 main : Unit ->{Alloc, Host.Console, Async; AppError} Unit
 let main () = provide Http.Server.layer_services {

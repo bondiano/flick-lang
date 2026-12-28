@@ -1,0 +1,191 @@
+/// Headless controls over Ui.Form. The same field descriptors drive editing,
+/// errors, Enter submission and focus on the first invalid input in form order.
+module Ui.Kit.Field exposing (
+  Parts,
+  parts,
+  submit,
+  program,
+  Draft,
+  Key(..),
+  field_example,
+  form_example,
+  field,
+  form,
+)
+
+import Checks
+import Ui.Core as Core
+import Ui.Form as Form
+import Ui.Kit as Kit exposing (attribute)
+import Ui.Kit.Controls as Controls
+import Ui.Node as N
+import Ui.Web as Web
+
+type alias Parts key = {
+  label : N.Node (Form.Msg key)
+  input : List N.Attr -> N.Node (Form.Msg key)
+  description : N.Node (Form.Msg key)
+  issue : N.Node (Form.Msg key)
+}
+
+error_node : String -> Option String -> N.Node msg
+let error_node id = fun
+  | None -> N.empty
+  | Some text ->
+    N.element N.Stack [attribute "role" "alert", attribute "id" (id ++ "-error")] [] [N.text text]
+
+described : String -> Option String -> List N.Attr
+let described id issue =
+  let hint = id ++ "-description"
+  match issue with
+  | None -> [attribute "aria-invalid" "false", attribute "aria-describedby" hint]
+  | Some _ -> [
+    attribute "aria-invalid" "true",
+    attribute "aria-describedby" (hint ++ " " ++ id ++ "-error"),
+  ]
+
+/// Place all four parts inside the same form. Extra input attributes may
+/// add a class, placeholder, autocomplete or other non-behavioral attributes.
+parts : Eq key => String -> String -> Form.Model draft key -> Form.Field draft key -> Parts key
+let parts prefix description model descriptor =
+  let id = prefix ++ "-" ++ descriptor.name
+  let issue = Form.field_error model descriptor.key
+  let attrs = [
+    attribute "id" id,
+    attribute "aria-labelledby" (id ++ "-label"),
+    attribute "name" descriptor.name,
+    attribute "type" descriptor.input_type,
+    attribute "value" (descriptor.read model.draft),
+  ]
+  let events = [
+    N.on_input (Form.Input descriptor.key),
+    N.on_blur (Form.Touch descriptor.key),
+    N.on_key (fun key -> if key == "Enter" then Some Form.Submit else None),
+  ]
+  {
+    label = N.element N.Stack [attribute "id" (id ++ "-label")] [] [N.text descriptor.label]
+    input = fun extra ->
+      N.element N.Input (List.append attrs (List.append (described id issue) extra)) events []
+    description = N.element N.Stack [attribute "id" (id ++ "-description")] [] [N.text description]
+    issue = error_node id issue
+  }
+
+submit : String -> Form.Model draft key -> List (N.Node (Form.Msg key)) -> N.Node (Form.Msg key)
+let submit prefix model =
+  let disabled = if Option.is_some model.pending then [attribute "disabled" ""] else []
+  let attrs = List.append [attribute "id" (prefix ++ "-submit")] disabled
+  Controls.button attrs Form.Submit
+
+first_error :
+  Eq key => String -> Form.Spec draft key payload -> Form.Model draft key -> List Kit.Command
+let first_error prefix spec model =
+  let invalid descriptor = Option.is_some (Form.field_error model descriptor.key)
+  match List.find invalid spec.fields with
+  | Some descriptor -> [Kit.Focus (prefix ++ "-" ++ descriptor.name)]
+  | None -> []
+
+commands :
+  Eq key =>
+  String -> Form.Spec draft key payload -> Form.Model draft key -> Form.Msg key -> List Kit.Command
+let commands prefix spec model = fun
+  | Form.Input key value ->
+    match List.find (_.key == key) spec.fields with
+    | Some descriptor -> [Kit.Emit (prefix ++ "-" ++ descriptor.name) value]
+    | None -> []
+  | Form.Submit -> first_error prefix spec model
+  | Form.Touch _ -> []
+  | Form.Accepted _ -> []
+  | Form.Rejected _ _ -> []
+  | Form.Reset -> []
+
+/// The submit adapter receives only a validated payload and the request
+/// number needed to send Form.Accepted or Form.Rejected back to this instance.
+program :
+  Eq key =>
+  String ->
+  Form.Spec draft key payload ->
+  (Form.Submission payload -> Kit.Command) ->
+  (Form.Model draft key -> N.Node (Form.Msg key)) ->
+  Core.Program (Form.Model draft key) (Form.Msg key) (N.Node (Form.Msg key)) Kit.Command
+let program prefix spec emit view = {
+  name = prefix
+  init = Form.init spec
+  view
+  update = fun model msg ->
+    let result = Form.update spec model msg
+    let next = Core.next_model result
+    let requests = List.map emit (Core.next_cmds result)
+    Core.with_cmds next (List.append (commands prefix spec next msg) requests)
+}
+
+type alias Draft = { email : String; name : String }
+  deriving Schema
+
+type Key = Email | Name
+  deriving Eq, Show, Schema
+
+type alias Example =
+  Core.Program (Form.Model Draft Key) (Form.Msg Key) (N.Node (Form.Msg Key)) Kit.Command
+
+email : String -> Form.Field Draft Key
+let email name = {
+  key = Email
+  name
+  label = "Email"
+  input_type = "email"
+  read = .email
+  write = ({ ..._2; email = _1 })
+}
+
+person : Form.Field Draft Key
+let person = {
+  key = Name
+  name = "name"
+  label = "Name"
+  input_type = "text"
+  read = .name
+  write = ({ ..._2; name = _1 })
+}
+
+example_input : String -> Form.Model Draft Key -> Form.Field Draft Key -> N.Node (Form.Msg Key)
+let example_input prefix model descriptor =
+  let hint = if descriptor.key == Email then "Use a work address" else "Enter your full name"
+  let nodes = parts prefix hint model descriptor
+  N.stack [nodes.label, nodes.input [], nodes.description, nodes.issue]
+
+validate : Bool -> Draft -> Result (List (Form.Issue Key)) Draft
+let validate full draft =
+  let address =
+    if Checks.email draft.email then [] else [{ key = Email; message = "Enter a valid email" }]
+  let name =
+    if full && String.trim draft.name == "" then [{ key = Name; message = "Enter a name" }] else []
+  let issues = List.append address name
+  if List.is_empty issues then Ok draft else Err issues
+
+example : String -> Bool -> Example
+let example prefix full =
+  let fields = if full then [email "email", person] else [email "input"]
+  let spec = { initial = { email = ""; name = "" }; fields; validate = validate full }
+  let view model =
+    let nodes = List.map (example_input prefix model) fields
+    if full then
+      N.element
+        N.Stack
+        [attribute "role" "form", attribute "aria-label" "Contact"]
+        []
+        (List.append nodes [submit prefix model [N.text "Send"]])
+    else
+      N.fragment nodes
+  program prefix spec (fun request -> Kit.Emit prefix (show request.attempt)) view
+
+field_example : Example
+let field_example = example "field" false
+
+form_example : Example
+let form_example = example "form" true
+
+field : Web.Application (Form.Model Draft Key) (Form.Msg Key) Kit.Command
+let field = Web.application (Form.Model.schema Draft.schema Key.schema) field_example
+
+form : Web.Application (Form.Model Draft Key) (Form.Msg Key) Kit.Command
+let form = Web.application (Form.Model.schema Draft.schema Key.schema) form_example

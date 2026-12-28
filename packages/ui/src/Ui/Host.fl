@@ -1,0 +1,974 @@
+/// Imperative host operation model and in-memory test host for MVU roots.
+module Ui.Host exposing (
+  NodeId(..),
+  BindingId(..),
+  HostOp(..),
+  RuntimeStats,
+  Runtime,
+  MountedRoot,
+  mount,
+  mount_runtime,
+  scopes,
+  on_scope_close,
+  on_close,
+  dispatch,
+  send,
+  manage,
+  manage_scoped,
+  activity,
+  receipts,
+  resolve,
+  reject,
+  emit_source,
+  enqueue,
+  flush,
+  try_mount,
+  ElementInfo,
+  elements,
+  focused,
+  set_focus,
+  binding_ids,
+  texts,
+  model,
+  log,
+  ops,
+  stats,
+  close,
+)
+
+import Effect
+import Ui.Command as Cmd
+import Ui.Effects as Fx
+import EqHash
+import HashMap
+import HashSet
+import Ref
+import Ui.Core exposing (InstanceScope, Program, next_cmds, next_model, root_path)
+import Ui.Log as Log exposing (MessageLog, MsgSource(..), RecordInput)
+import Ui.Node exposing (
+  Attr,
+  DefaultAction(..),
+  ElementKind,
+  EventBinding,
+  EventKind,
+  EventSnapshot,
+  Node(..),
+)
+
+/// Opaque host node handle allocated by a host implementation.
+type NodeId = NodeId Int
+  deriving Eq, Show
+
+/// Opaque attachment-scoped event binding handle.
+type BindingId = BindingId Int
+  deriving Eq, Show
+
+/// Imperative host operations emitted during mount, flush and close.
+type HostOp =
+  | CreateElement NodeId ElementKind
+  | CreateText NodeId String
+  | SetText NodeId String
+  | SetAttr NodeId String (Option String)
+  | Remove NodeId
+  | SetEvents NodeId (List BindingId)
+  | Commit
+  deriving Eq, Show
+
+/// Observable counters maintained by the in-memory test host.
+type alias RuntimeStats = {
+  live_nodes : Int
+  live_bindings : Int
+  commits : Int
+  text_updates : Int
+}
+
+type alias MountedElement = {
+  id : NodeId
+  tag : ElementKind
+  key : Option String
+  attrs : List Attr
+  binding_ids : List BindingId
+  children : List MountedNode
+}
+
+type MountedNode =
+  | MEmpty
+  | MText NodeId String
+  | MElement MountedElement
+  | MFragment (List MountedNode)
+  | MBoundary InstanceScope (List MountedNode)
+
+type alias Finalizer = Unit ->{State} Unit
+
+type alias Lifetime = { owner : InstanceScope; finalizers : List Finalizer }
+
+type alias ActiveBinding msg = {
+  id : BindingId
+  node_id : NodeId
+  binding : EventBinding msg
+}
+
+type alias PatchState msg = {
+  focused : Option NodeId
+  next_node_id : Int
+  next_binding_id : Int
+  live_nodes : Int
+  bindings : List (ActiveBinding msg)
+  ops : List HostOp
+  text_updates : Int
+  lifetimes : List Lifetime
+  pending : List Finalizer
+}
+
+/// One pure delivery may include messages emitted to the parent. Publish the
+/// resulting tree and all log entries together, once per host event.
+type alias Runtime model msg cmd = {
+  view : model -> Node msg
+  deliver : model -> msg -> (model, List (RecordInput msg cmd))
+  release : model -> model
+}
+
+type alias RootState model msg cmd = {
+  runtime : Runtime model msg cmd
+  model : model
+  tree : MountedNode
+  patch : PatchState msg
+  commits : Int
+  log : MessageLog msg cmd
+  driver : Option (Fx.Driver model cmd)
+  root_live : model -> Bool
+  outbox : List (Fx.Change cmd)
+  running : List Int
+  listening : List Int
+  draining : Bool
+  activity : Fx.Activity cmd
+  receipts : List (Int, Int, Option String)
+  queue : List (MsgSource, msg)
+  ready : Bool
+  finalizers : List Finalizer
+  closed : Bool
+}
+
+/// Live mounted root backed by the in-memory test host.
+type MountedRoot model msg cmd = MountedRoot (Ref (RootState model msg cmd))
+
+push_op : HostOp -> PatchState msg -> PatchState msg
+let push_op = ({ ..._2; ops = List.append _2.ops [_1] })
+
+alloc_node : PatchState msg -> (NodeId, PatchState msg)
+let alloc_node state =
+  let id = NodeId state.next_node_id
+  let next = {
+    ...state
+    next_node_id = state.next_node_id + 1
+    live_nodes = state.live_nodes + 1
+  }
+  (id, next)
+
+register_binding :
+  NodeId -> EventBinding msg -> (List BindingId, PatchState msg) -> (List BindingId, PatchState msg)
+let register_binding node_id binding acc =
+  let (ids, state) = acc
+  let id = BindingId state.next_binding_id
+  let active = { id; node_id; binding }
+  let next = {
+    ...state
+    next_binding_id = state.next_binding_id + 1
+    bindings = List.append state.bindings [active]
+  }
+  (List.append ids [id], next)
+
+register_events :
+  NodeId -> List (EventBinding msg) -> PatchState msg -> (List BindingId, PatchState msg)
+let register_events node_id events state =
+  let (ids, state1) = List.fold_left (register_binding node_id _2 _1) ([], state) events
+  (ids, push_op (SetEvents node_id ids) state1)
+
+apply_initial_attrs : NodeId -> List Attr -> PatchState msg -> PatchState msg
+let apply_initial_attrs node_id attrs state =
+  List.fold_left
+    (fun st attr -> push_op (SetAttr node_id attr.name (Some attr.value)) st)
+    state
+    attrs
+
+// Fragments introduce no parent. Index the rendered siblings together.
+siblings : forall msg. List (Node msg) -> List (Node msg)
+let rec siblings nodes =
+  List.flat_map
+    (fun node ->
+      match node with
+      | Empty -> []
+      | Fragment children -> siblings children
+      | Element _ -> [node]
+      | Text _ -> [node]
+      | Boundary _ _ -> [node]
+    )
+    nodes
+
+rec {
+  mount_children :
+    forall msg. List (Node msg) -> PatchState msg -> (List MountedNode, PatchState msg)
+  let mount_children children state =
+    let (patch, mounted) =
+      List.map_accum
+        state
+        (fun st child ->
+          let (node, updated) = mount_node child st
+          (updated, node)
+        )
+        (siblings children)
+    (mounted, patch)
+
+  mount_node : forall msg. Node msg -> PatchState msg -> (MountedNode, PatchState msg)
+  let mount_node node state =
+    match node with
+    | Empty -> (MEmpty, state)
+    | Text value ->
+      let (id, state1) = alloc_node state
+      (MText id value, push_op (CreateText id value) state1)
+    | Element spec ->
+      let (id, state1) = alloc_node state
+      let state2 = push_op (CreateElement id spec.tag) state1
+      let state3 = apply_initial_attrs id spec.attrs state2
+      let (b_ids, state4) =
+        if List.is_empty spec.events then ([], state3) else register_events id spec.events state3
+      let (children, state5) = mount_children spec.children state4
+      let mounted =
+        MElement {
+          id
+          tag = spec.tag
+          key = spec.key
+          attrs = spec.attrs
+          binding_ids = b_ids
+          children
+        }
+      (mounted, state5)
+    | Fragment children ->
+      let (mounted_children, state1) = mount_children children state
+      (MFragment mounted_children, state1)
+    | Boundary owner child ->
+      let lifetime = { owner; finalizers = [] }
+      let opened = { ...state; lifetimes = List.append [lifetime] state.lifetimes }
+      let (mounted, patch) = mount_children child opened
+      (MBoundary owner mounted, patch)
+}
+
+drop_node_bindings : NodeId -> PatchState msg -> PatchState msg
+let drop_node_bindings node_id state =
+  let remaining = List.filter (_.node_id != node_id) state.bindings
+  { ...state; bindings = remaining }
+
+unmount_node : MountedNode -> PatchState msg -> PatchState msg
+let rec unmount_node node state =
+  match node with
+  | MEmpty -> state
+  | MText id _ ->
+    let state1 = push_op (Remove id) state
+    { ...state1; live_nodes = state1.live_nodes - 1 }
+  | MElement el ->
+    let state1 = List.fold_left (unmount_node _2 _1) state el.children
+    let state2 = drop_node_bindings el.id state1
+    let state3 = push_op (Remove el.id) state2
+    let focused = if state3.focused == Some el.id then None else state3.focused
+    { ...state3; focused; live_nodes = state3.live_nodes - 1 }
+  | MFragment children -> List.fold_left (unmount_node _2 _1) state children
+  | MBoundary owner children ->
+    let cleared = List.fold_left (unmount_node _2 _1) state children
+    let (closing, lifetimes) = List.partition (_.owner == owner) cleared.lifetimes
+    let pending = List.append cleared.pending (List.flat_map .finalizers closing)
+    { ...cleared; lifetimes; pending }
+
+event_kind_matches : List (ActiveBinding msg) -> Bool -> (BindingId, EventBinding msg) -> Bool
+let event_kind_matches table ok pair =
+  if ok then
+    let (bid, ev) = pair
+    match List.find (_.id == bid) table with
+    | Some active -> active.binding.event == ev.event
+    | None -> false
+  else
+    false
+
+same_event_kinds : List BindingId -> List (EventBinding msg) -> List (ActiveBinding msg) -> Bool
+let same_event_kinds ids events table =
+  if List.length ids != List.length events then
+    false
+  else
+    List.fold_left (event_kind_matches table) true (List.zip ids events)
+
+update_binding_entry : BindingId -> EventBinding msg -> ActiveBinding msg -> ActiveBinding msg
+let update_binding_entry bid next_binding active =
+  if active.id == bid then ({ ...active; binding = next_binding }) else active
+
+replace_binding_payload :
+  BindingId -> EventBinding msg -> List (ActiveBinding msg) -> List (ActiveBinding msg)
+let replace_binding_payload bid next_binding table =
+  List.map (update_binding_entry bid next_binding) table
+
+apply_binding_pair :
+  List (ActiveBinding msg) -> (BindingId, EventBinding msg) -> List (ActiveBinding msg)
+let apply_binding_pair tbl pair =
+  let (bid, ev) = pair
+  replace_binding_payload bid ev tbl
+
+patch_events :
+  NodeId ->
+  List BindingId ->
+  List (EventBinding msg) ->
+  PatchState msg ->
+  (List BindingId, PatchState msg)
+let patch_events node_id old_ids next_events state =
+  if same_event_kinds old_ids next_events state.bindings then
+    let updated = List.fold_left apply_binding_pair state.bindings (List.zip old_ids next_events)
+    (old_ids, { ...state; bindings = updated })
+  else
+    let state1 = drop_node_bindings node_id state
+    register_events node_id next_events state1
+
+patch_attrs : NodeId -> List Attr -> List Attr -> PatchState msg -> PatchState msg
+let patch_attrs node_id old_attrs next_attrs state =
+  if old_attrs == next_attrs then
+    state
+  else
+    let cleared =
+      List.fold_left (fun st attr -> push_op (SetAttr node_id attr.name None) st) state old_attrs
+    apply_initial_attrs node_id next_attrs cleared
+
+type Slot = ByKey String | ByPosition Int | ByInstance Int
+  deriving Eq, Hash
+
+slot : Int -> Option String -> Slot
+let slot index = fun
+  | Some key -> ByKey key
+  | None -> ByPosition index
+
+mounted_slot : Int -> MountedNode -> Slot
+let mounted_slot index = fun
+  | MElement el -> slot index el.key
+  | MBoundary owner _ -> ByInstance owner.generation
+  | MText _ _ -> ByPosition index
+  | MEmpty -> ByPosition index
+  | MFragment _ -> ByPosition index
+
+node_slot : Int -> Node msg -> Slot
+let node_slot index = fun
+  | Element spec -> slot index spec.key
+  | Boundary owner _ -> ByInstance owner.generation
+  | Text _ -> ByPosition index
+  | Empty -> ByPosition index
+  | Fragment _ -> ByPosition index
+
+// Each old slot can be claimed once. Even malformed duplicate keys must
+// neither share a binding nor leave an unreachable node mounted.
+align_children : List MountedNode -> List (Node msg) -> (List MountedNode, List MountedNode)
+let align_children old next =
+  let entries = List.map_indexed (fun i node -> (mounted_slot i node, (i, node))) old
+  let index = HashMap.from_list EqHash.canonical entries
+  let slots = List.map_indexed node_slot next
+  let (used, aligned) =
+    List.map_accum
+      HashSet.empty
+      (fun seen key ->
+        match HashMap.get key index with
+        | Some (i, node) when not (HashSet.member i seen) -> (HashSet.insert i seen, node)
+        | _ -> (seen, MEmpty)
+      )
+      slots
+  let stale =
+    List.filter_map
+      (fun (_, (i, node)) -> if HashSet.member i used then None else Some node)
+      entries
+  (aligned, stale)
+
+rec {
+  patch_children :
+    forall msg.
+    List MountedNode -> List (Node msg) -> PatchState msg -> (List MountedNode, PatchState msg)
+  let patch_children old_list next_list state =
+    let children = siblings next_list
+    let (aligned, stale) =
+      if List.map_indexed mounted_slot old_list == List.map_indexed node_slot children then
+        (old_list, [])
+      else
+        align_children old_list children
+    let cleared = List.fold_left (unmount_node _2 _1) state stale
+    let (patch, mounted) =
+      List.map_accum
+        cleared
+        (fun st (old, next) ->
+          let (child, updated) = patch_node old next st
+          (updated, child)
+        )
+        (List.zip aligned children)
+    (mounted, patch)
+
+  patch_node :
+    forall msg. MountedNode -> Node msg -> PatchState msg -> (MountedNode, PatchState msg)
+  let patch_node old next state =
+    match (old, next) with
+    | (MEmpty, Empty) -> (MEmpty, state)
+    | (MText id prev, Text value) ->
+      if prev == value then
+        (MText id prev, state)
+      else
+        let state1 = push_op (SetText id value) state
+        (MText id value, { ...state1; text_updates = state1.text_updates + 1 })
+    | (MElement el, Element spec) ->
+      if el.tag == spec.tag && el.key == spec.key then
+        let state1 = patch_attrs el.id el.attrs spec.attrs state
+        let (b_ids, state2) = patch_events el.id el.binding_ids spec.events state1
+        let (children, state3) = patch_children el.children spec.children state2
+        let mounted =
+          MElement {
+            id = el.id
+            tag = spec.tag
+            key = spec.key
+            attrs = spec.attrs
+            binding_ids = b_ids
+            children
+          }
+        (mounted, state3)
+      else
+        let state1 = unmount_node (MElement el) state
+        mount_node next state1
+    | (MFragment old_children, Fragment next_children) ->
+      let (children, state1) = patch_children old_children next_children state
+      (MFragment children, state1)
+    | (MBoundary owner old_children, Boundary next_owner child) when owner == next_owner ->
+      let (children, state1) = patch_children old_children child state
+      (MBoundary owner children, state1)
+    | _ ->
+      let state1 = unmount_node old state
+      mount_node next state1
+}
+
+commit : PatchState msg -> PatchState msg
+let commit = push_op Commit _
+
+collect_texts : MountedNode -> List String
+let rec collect_texts = fun
+  | MEmpty -> []
+  | MText _ value -> [value]
+  | MElement el -> List.flat_map collect_texts el.children
+  | MFragment children -> List.flat_map collect_texts children
+  | MBoundary _ children -> List.flat_map collect_texts children
+
+/// Mount a pure runtime in the same commit, event and teardown machinery as
+/// a single Program. The root container always owns a sibling list.
+prepare : Bool -> Runtime model msg cmd -> model ->{Alloc} MountedRoot model msg cmd
+let prepare ready runtime initial =
+  let initial_patch = {
+    focused = None
+    next_node_id = 0
+    next_binding_id = 0
+    live_nodes = 0
+    bindings = []
+    ops = []
+    text_updates = 0
+    lifetimes = []
+    pending = []
+  }
+  let (tree, patch) = mount_node (Fragment [runtime.view initial]) initial_patch
+  let state = {
+    runtime
+    model = initial
+    tree
+    patch = if ready then commit patch else patch
+    commits = if ready then 1 else 0
+    log = Log.empty
+    driver = None
+    root_live = fun _ -> true
+    outbox = []
+    running = []
+    listening = []
+    draining = false
+    activity = Fx.empty
+    receipts = []
+    queue = []
+    ready
+    finalizers = []
+    closed = false
+  }
+  MountedRoot (Ref.make state)
+
+mount_runtime : Runtime model msg cmd -> model ->{Alloc} MountedRoot model msg cmd
+let mount_runtime = prepare true
+
+program_runtime : Program model msg (Node msg) cmd -> Runtime model msg cmd
+let program_runtime program =
+  let deliver = fun model msg ->
+    let outcome = program.update model msg
+    let entry = {
+      path = root_path program.name
+      source = FromHandler
+      msg
+      commands = next_cmds outcome
+    }
+    (next_model outcome, [entry])
+  { view = program.view; deliver; release = identity }
+
+/// Building the initial tree sends no message and records zero log entries.
+mount : Program model msg (Node msg) cmd ->{Alloc} MountedRoot model msg cmd
+let mount program = mount_runtime (program_runtime program) program.init
+
+refresh : Int -> RootState model msg cmd -> RootState model msg cmd
+let refresh seq st =
+  match st.driver with
+  | None -> st
+  | Some driver ->
+    let root = if st.root_live st.model then [driver.root] else []
+    let owners = List.append (List.map .owner st.patch.lifetimes) root
+    let activity = Fx.reconcile seq owners (driver.subscriptions st.model) st.activity
+    { ...st; activity }
+
+record_delivery : RootState model msg cmd -> RecordInput msg cmd -> RootState model msg cmd
+let record_delivery st entry =
+  match st.driver with
+  | None -> { ...st; log = Log.record entry st.log }
+  | Some driver ->
+    let seq = Log.length st.log
+    let admit = fun acc cmd -> Fx.schedule seq (driver.describe cmd) acc
+    let activity = List.fold_left admit st.activity entry.commands
+    let commands = Fx.starts_at seq activity
+    { ...st; activity; log = Log.record { ...entry; commands } st.log }
+
+reduce : RootState model msg cmd -> (MsgSource, msg) -> RootState model msg cmd
+let reduce st (source, msg) =
+  let (model, entries) = st.runtime.deliver st.model msg
+  match entries with
+  | [] -> st
+  | [first, ...rest] ->
+    let deliveries = List.append [{ ...first; source }] rest
+    let (tree, patch) = patch_node st.tree (Fragment [st.runtime.view model]) st.patch
+    let updated = { ...st; model; tree; patch }
+    List.fold_left record_delivery (refresh (Log.length st.log) updated) deliveries
+
+batch : RootState model msg cmd -> List (MsgSource, msg) -> RootState model msg cmd
+let batch st messages =
+  let next = List.fold_left reduce st messages
+  if Log.length next.log == Log.length st.log then
+    st
+  else
+    { ...next; patch = commit next.patch; commits = st.commits + 1 }
+
+apply_message : RootState model msg cmd -> MsgSource -> msg -> RootState model msg cmd
+let apply_message st source msg = batch st [(source, msg)]
+
+dispatch_active :
+  RootState model msg cmd ->
+  ActiveBinding msg ->
+  EventSnapshot ->
+  (DefaultAction, RootState model msg cmd)
+let dispatch_active st active snapshot =
+  let action = active.binding.prevent_default snapshot
+  match active.binding.to_msg snapshot with
+  | None -> (action, st)
+  | Some msg -> (action, apply_message st FromHandler msg)
+
+dispatch_step :
+  BindingId -> EventSnapshot -> RootState model msg cmd -> (DefaultAction, RootState model msg cmd)
+let dispatch_step binding_id snapshot st =
+  if st.closed || not st.ready then
+    (AllowDefault, st)
+  else
+    match List.find (_.id == binding_id) st.patch.bindings with
+    | None -> (AllowDefault, st)
+    | Some active -> dispatch_active st active snapshot
+
+close_state : RootState model msg cmd -> (Unit, RootState model msg cmd)
+let close_state st =
+  if st.closed then
+    ((), st)
+  else
+    let cleared = unmount_node st.tree st.patch
+    let patch = { ...cleared; pending = List.append cleared.pending st.finalizers }
+    (
+      (),
+      {
+        ...st
+        tree = MEmpty
+        activity = Fx.shutdown (Log.length st.log) st.activity
+        queue = []
+        model = st.runtime.release st.model
+        patch
+        finalizers = []
+        closed = true
+      },
+    )
+
+// Drivers and provider cleanup can re-enter the host. Keep a single drain
+// per root so recursively submitted events cannot overtake pending joins.
+type Dispatch cmd = Perform (Fx.Change cmd) | Release Finalizer | Idle
+
+take_action : RootState model msg cmd -> (Dispatch cmd, RootState model msg cmd)
+let take_action st =
+  match (st.outbox, st.patch.pending) with
+  | ([change, ...rest], _) -> (Perform change, { ...st; outbox = rest })
+  | ([], [cleanup, ...rest]) -> (
+    Release cleanup,
+    { ...st; patch = { ...st.patch; pending = rest } },
+  )
+  | ([], []) ->
+    let driver = if st.closed then None else st.driver
+    (Idle, { ...st; driver; draining = false })
+
+// Closing from an earlier callback may revoke a planned start before
+// acquisition. Never issue an interrupt, join or unlisten for a skipped start.
+claim : Fx.Change cmd -> RootState model msg cmd -> (Bool, RootState model msg cmd)
+let claim change st =
+  match change with
+  | Fx.Start run ->
+    // A later Latest in the same batch still has to interrupt the first run.
+    let live = List.any (== run.request.owner) st.activity.owners
+    if live then (true, { ...st; running = List.append [run.id] st.running }) else (false, st)
+  | Fx.Listen source ->
+    let live = List.any (_.id == source.id) st.activity.sources
+    if live then
+      (true, { ...st; listening = List.append [source.id] st.listening })
+    else
+      (false, st)
+  | Fx.Unlisten source -> (
+    List.any (== source.id) st.listening,
+    { ...st; listening = List.filter (!= source.id) st.listening },
+  )
+  | Fx.Interrupt id -> (List.any (== id) st.running, st)
+  | Fx.Join id -> (List.any (== id) st.running, { ...st; running = List.filter (!= id) st.running })
+  | Fx.Report _ _ -> (true, st)
+
+plan :
+  (RootState model msg cmd -> (a, RootState model msg cmd)) ->
+  RootState model msg cmd ->
+  ((a, Bool), RootState model msg cmd)
+let plan change st =
+  let (value, next) = change st
+  let changes = Fx.since st.activity next.activity
+  let outbox = List.append st.outbox changes
+  let busy = st.draining || not (List.is_empty outbox && List.is_empty next.patch.pending)
+  let driver = if next.closed && not busy then None else next.driver
+  ((value, busy && not st.draining), { ...next; driver; outbox; draining = busy })
+
+// An adapter defect during acquisition is fatal to the attachment. Application
+// command failures instead use reject, which can select a child fallback.
+driver_failure :
+  Ref (RootState model msg cmd) -> Fx.Driver model cmd -> Fx.Change cmd -> String ->{State} Unit
+let driver_failure cell driver event reason =
+  let abort = fun owner ->
+    ignore (Ref.modify cell (plan close_state))
+    ignore (Fx.interpret driver (Fx.Report owner reason))
+  match event with
+  | Fx.Start run -> abort run.request.owner
+  | Fx.Listen source -> abort source.key.owner
+  | Fx.Report _ _ -> ()
+  | _ -> ignore (Fx.interpret driver (Fx.Report driver.root reason))
+
+drain : forall model msg cmd. Ref (RootState model msg cmd) ->{State} Unit
+let rec drain cell =
+  let driver = (Ref.get cell).driver
+  match Ref.modify cell take_action with
+  | Idle -> ()
+  | Release release ->
+    let report = fun reason ->
+      match driver with
+      | None -> ()
+      | Some adapter -> ignore (Fx.interpret adapter (Fx.Report adapter.root reason))
+    Effect.catch_defect report (task { release () })
+    drain cell
+  | Perform event ->
+    match driver with
+    | Some adapter when Ref.modify cell (claim event) ->
+      match Fx.interpret adapter event with
+      | Ok () -> ()
+      | Err reason -> driver_failure cell adapter event reason
+    | _ -> ()
+    drain cell
+
+publish :
+  MountedRoot model msg cmd -> (RootState model msg cmd -> (a, RootState model msg cmd)) ->{State} a
+let publish root change =
+  match root with
+  | MountedRoot cell ->
+    let (result, run) = Ref.modify cell (plan change)
+    if run then drain cell
+    result
+
+/// Attach a driver whose root may end before the host, for example when
+/// the root switches to a failure fallback.
+manage_scoped : MountedRoot model msg cmd -> Fx.Driver model cmd -> (model -> Bool) ->{State} Bool
+let manage_scoped root driver root_live =
+  publish root (fun st ->
+    match st.driver with
+    | None when not st.closed && st.ready && Log.length st.log == 0 -> (
+      true,
+      refresh (-1) { ...st; driver = Some driver; root_live },
+    )
+    | _ -> (false, st)
+  )
+
+/// Attach a driver once, before the first delivery. Mount subscriptions
+/// after commit so that even a synchronous source sees a live tree.
+manage : MountedRoot model msg cmd -> Fx.Driver model cmd ->{State} Bool
+let manage root driver = manage_scoped root driver (fun _ -> true)
+
+/// Inspect live runs, subscriptions and the sequence-numbered effect trace.
+activity : MountedRoot model msg cmd ->{State} Fx.Activity cmd
+let activity root =
+  match root with
+  | MountedRoot cell -> (Ref.get cell).activity
+
+/// Completion identity alongside the message log for policy-aware replay.
+/// Each item identifies the delivery sequence, run ID and optional failure.
+receipts : MountedRoot model msg cmd ->{State} List (Int, Int, Option String)
+let receipts root =
+  match root with
+  | MountedRoot cell -> List.reverse (Ref.get cell).receipts
+
+deliver_owned :
+  InstanceScope -> MsgSource -> msg -> RootState model msg cmd -> (Bool, RootState model msg cmd)
+let deliver_owned owner source msg st =
+  let next = apply_message st source msg
+  match List.drop (Log.length st.log) (Log.entries next.log) with
+  | [entry, ..._] when entry.path == owner.path -> (true, next)
+  | _ -> (false, st)
+
+/// Drain a FIFO batch with one visible commit. No callback observes a partial flush.
+flush : MountedRoot model msg cmd ->{State} Unit
+let flush root =
+  match root with
+  | MountedRoot cell ->
+    if not (List.is_empty (Ref.get cell).queue) then
+      publish root (fun st -> ((), batch { ...st; queue = [] } st.queue))
+
+finish_run : MountedRoot model msg cmd -> Int -> Option String -> msg ->{State} Bool
+let finish_run root id failure msg =
+  flush root
+  publish root (fun st ->
+    match List.find (_.id == id) (Cmd.active st.activity.commands) with
+    | None -> (false, st)
+    | Some _ when not (List.any (== id) st.running) -> (false, st)
+    | Some run ->
+      let activity = Fx.complete (Log.length st.log) run failure st.activity
+      let source = FromCommand run.request.name
+      let (accepted, next) = deliver_owned run.request.owner source msg { ...st; activity }
+      let receipts = List.append [(Log.length st.log, id, failure)] st.receipts
+      if accepted then (true, { ...next; receipts }) else (false, st)
+  )
+
+/// Accept each completion once, and only for the original instance.
+resolve : MountedRoot model msg cmd -> Int -> msg ->{State} Bool
+let resolve root id msg = finish_run root id None msg
+
+/// Report the failure to the supervisor and deliver its mapped message.
+reject : MountedRoot model msg cmd -> Int -> String -> msg ->{State} Bool
+let reject root id reason msg = finish_run root id (Some reason) msg
+
+/// A removed subscription cannot publish through a newly reused key.
+emit_source : MountedRoot model msg cmd -> Int -> msg ->{State} Bool
+let emit_source root id msg =
+  flush root
+  publish root (fun st ->
+    match List.find (_.id == id) st.activity.sources with
+    | None -> (false, st)
+    | Some _ when not (List.any (== id) st.listening) -> (false, st)
+    | Some source -> deliver_owned source.key.owner (FromSubscription source.key.name) msg st
+  )
+
+/// Queue a message without rendering. Close drops all outstanding deliveries.
+enqueue : MountedRoot model msg cmd -> MsgSource -> msg ->{State} Bool
+let enqueue root source msg =
+  match root with
+  | MountedRoot cell ->
+    Ref.modify cell (fun st ->
+      if st.closed || not st.ready then
+        (false, st)
+      else
+        (true, { ...st; queue = List.append st.queue [(source, msg)] })
+    )
+
+/// Dispatches a host event snapshot to an active binding.
+/// A closed root or revoked binding sends no message and returns `AllowDefault`.
+dispatch : MountedRoot model msg cmd -> BindingId -> EventSnapshot ->{State} DefaultAction
+let dispatch root binding_id snapshot =
+  flush root
+  publish root (dispatch_step binding_id snapshot)
+
+/// Deliver a non-DOM message through the same commit path as a binding.
+/// A closed root refuses delivery. Only the initial message inherits source.
+send : MountedRoot model msg cmd -> MsgSource -> msg ->{State} Bool
+let send root source msg =
+  flush root
+  publish root (fun st ->
+    if st.closed || not st.ready then
+      (false, st)
+    else
+      let next = apply_message st source msg
+      (next.commits != st.commits, next)
+  )
+
+/// Observable data for queries, in document order, with no handler closures.
+type alias ElementInfo = {
+  id : NodeId
+  ancestors : List NodeId
+  tag : ElementKind
+  attrs : List Attr
+  texts : List String
+  events : List (EventKind, BindingId)
+}
+
+collect_elements :
+  forall msg. List (ActiveBinding msg) -> List NodeId -> MountedNode -> List ElementInfo
+let rec collect_elements bindings ancestors node =
+  let children = fun parents -> List.flat_map (collect_elements bindings parents)
+  match node with
+  | MEmpty -> []
+  | MText _ _ -> []
+  | MBoundary _ items -> children ancestors items
+  | MFragment items -> children ancestors items
+  | MElement el ->
+    let events =
+      List.map
+        (fun entry -> (entry.binding.event, entry.id))
+        (List.filter (_.node_id == el.id) bindings)
+    let info = {
+      id = el.id
+      ancestors
+      tag = el.tag
+      attrs = el.attrs
+      texts = collect_texts node
+      events
+    }
+    List.append [info] (children (List.append [el.id] ancestors) el.children)
+
+/// Snapshot committed elements and their active event IDs.
+elements : MountedRoot model msg cmd ->{State} List ElementInfo
+let elements root =
+  match root with
+  | MountedRoot cell ->
+    let st = Ref.get cell
+    collect_elements st.patch.bindings [] st.tree
+
+/// Active node identity survives keyed moves and expires on removal.
+focused : MountedRoot model msg cmd ->{State} Option NodeId
+let focused root =
+  match root with
+  | MountedRoot cell -> (Ref.get cell).patch.focused
+
+/// Publish a focus change only for an attached element of this root.
+set_focus : MountedRoot model msg cmd -> Option NodeId ->{State} Bool
+let set_focus root target =
+  match root with
+  | MountedRoot cell ->
+    Ref.modify cell (fun st ->
+      let present =
+        match target with
+        | None -> true
+        | Some id -> List.any (_.id == id) (collect_elements st.patch.bindings [] st.tree)
+      if st.closed || not st.ready || not present then
+        (false, st)
+      else
+        (true, { ...st; patch = { ...st.patch; focused = target } })
+    )
+
+/// Lists currently active binding IDs in registration order.
+binding_ids : MountedRoot model msg cmd ->{State} List BindingId
+let binding_ids root =
+  match root with
+  | MountedRoot cell -> List.map .id (Ref.get cell).patch.bindings
+
+/// Returns all rendered text nodes in tree order.
+texts : MountedRoot model msg cmd ->{State} List String
+let texts root =
+  match root with
+  | MountedRoot cell -> collect_texts (Ref.get cell).tree
+
+/// Returns the current root Model.
+model : MountedRoot model msg cmd ->{State} model
+let model root =
+  match root with
+  | MountedRoot cell -> (Ref.get cell).model
+
+/// Returns the root's recorded message log.
+log : MountedRoot model msg cmd ->{State} MessageLog msg cmd
+let log root =
+  match root with
+  | MountedRoot cell -> (Ref.get cell).log
+
+/// Returns all imperative host operations emitted so far.
+ops : MountedRoot model msg cmd ->{State} List HostOp
+let ops root =
+  match root with
+  | MountedRoot cell -> (Ref.get cell).patch.ops
+
+/// Returns live node, live binding, commit and text-update counts.
+stats : MountedRoot model msg cmd ->{State} RuntimeStats
+let stats root =
+  match root with
+  | MountedRoot cell ->
+    let st = Ref.get cell
+    {
+      live_nodes = st.patch.live_nodes
+      live_bindings = List.length st.patch.bindings
+      commits = st.commits
+      text_updates = st.patch.text_updates
+    }
+
+/// Live child lifetimes in creation order, scoped to this root.
+scopes : MountedRoot model msg cmd ->{State} List InstanceScope
+let scopes root =
+  match root with
+  | MountedRoot cell -> List.reverse (List.map .owner (Ref.get cell).patch.lifetimes)
+
+/// Register a cleanup on a live instance. A stale generation cannot attach
+/// cleanup to its replacement. Cleanups run in reverse registration order.
+on_scope_close : MountedRoot model msg cmd -> InstanceScope -> Finalizer ->{State} Bool
+let on_scope_close root owner release =
+  match root with
+  | MountedRoot cell ->
+    Ref.modify cell (fun st ->
+      let attach = fun lifetime ->
+        if lifetime.owner == owner then
+          ({ ...lifetime; finalizers = List.append [release] lifetime.finalizers })
+        else
+          lifetime
+      let live = st.patch.lifetimes
+      let patch = { ...st.patch; lifetimes = List.map attach live }
+      (List.any (_.owner == owner) live, { ...st; patch })
+    )
+
+/// Root-owned providers release after all child scopes, in reverse order.
+on_close : MountedRoot model msg cmd -> Finalizer ->{State} Bool
+let on_close root release =
+  match root with
+  | MountedRoot cell ->
+    Ref.modify cell (fun st ->
+      if st.closed then
+        (false, st)
+      else
+        (true, { ...st; finalizers = List.append [release] st.finalizers })
+    )
+
+/// Closes the root idempotently, revoking all bindings and releasing host nodes.
+close : MountedRoot model msg cmd ->{State} Unit
+let close root = publish root close_state
+
+/// Two-phase attachment for fallible hosts. Resources can register cleanup
+/// during attach, but dispatch is disabled until the single commit succeeds.
+try_mount :
+  Program model msg (Node msg) cmd ->
+  (MountedRoot model msg cmd ->{State} Result String Unit) ->{Alloc, State}
+  Result String (MountedRoot model msg cmd)
+let try_mount program attach =
+  let root = prepare false (program_runtime program) program.init
+  match root with
+  | MountedRoot cell ->
+    match Effect.catch_defect Err (task { attach root }) with
+    | Err reason ->
+      close root
+      Err reason
+    | Ok () ->
+      let live =
+        Ref.modify cell (fun st ->
+          if st.closed then
+            (false, st)
+          else
+            (true, { ...st; ready = true; commits = 1; patch = commit st.patch })
+        )
+      if live then Ok root else Err "attachment closed"

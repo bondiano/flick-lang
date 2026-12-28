@@ -218,7 +218,7 @@ export async function registerViaSpa(page, userPrefix, expectedUpstream, runtime
 
 /**
  * Publish an article via SPA navigation (editor -> publish -> Home) so
- * `Atom.mutation ["articles"]` invalidates the tags query and triggers a live
+ * the Home loader requests a fresh list of tags via
  * `GET <expectedTagsPath>` without ever reloading the browser tab.
  */
 export async function publishAndReturnHomeViaSpa(page, { title, tag, expectedUpstream, expectedTagsPath }) {
@@ -253,8 +253,8 @@ export async function publishAndReturnHomeViaSpa(page, { title, tag, expectedUps
 }
 
 /**
- * Trigger a live `Atom.mutation ["articles"]` directly on the Home page by
- * toggling favorite on the first article preview, forcing `Home.tags` to
+ * Trigger a refresh on the Home page by
+ * toggling favorite on the first article preview, forcing the feed loader to
  * refetch `GET <expectedTagsPath>` in the already-open tab with zero reload.
  */
 export async function refetchTagsOnHomeViaFavoriteMutation(page, { expectedUpstream, expectedTagsPath }) {

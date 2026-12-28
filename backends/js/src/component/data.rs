@@ -405,7 +405,6 @@ fn runtime_options(request: &BuildRequest) -> Result<ParsedOptions, Vec<Diagnost
                     | "option.schema-aot"
                     | "option.runtime"
                     | "option.devtools"
-                    | "option.ui"
                     | "option.kind"
                     | "option.format"
                     | "option.global-name"

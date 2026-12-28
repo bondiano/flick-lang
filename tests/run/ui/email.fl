@@ -1,43 +1,41 @@
-// A mail template rendered without React: text and attributes escaped, a
-// view reading an atom as a server does, the same HTML on every call.
+// Escaping and reproducible rendering on the portable server writer.
 module App.Main exposing (main)
 
-import Atom
 import Host
 import Platform
-import Ui exposing (Ui, plugin ui)
-import Ui.Server
+import Ui.Node as N
+import Ui.Html as Html
 
-greeting : Atom.Writable String
-let greeting = Atom.make "Hello"
+type alias Order = { customer : String; items : List (String, Int) }
 
-type alias Order = { customer : String; items : List (String, Float) }
+line : (String, Int) -> N.Node Unit
+let line (name, count) = N.element (N.Html "li") [] [] [N.text (name ++ " × " ++ show count)]
 
-line : (String, Float) -> Ui
-let line (name, count) = ui { item (text (name ++ " × " ++ show count)) }
-
-salutation : Ui.View String
-let salutation =
-  Ui.view (fun name -> ui { paragraph (text (Atom.value greeting ++ ", " ++ name ++ "!")) })
-
-email : Order -> Ui
+email : Order -> N.Node Unit
 let email order =
-  let track =
-    match Ui.safe_url "https://shop.example/orders?id=7&from=mail" with
-    | Some url -> ui { link { href = url } (text "Track your order") }
-    | None -> Ui.empty
-  ui {
-    div { class_name = "mail" }
-      Ui.with_host
-        { ...Ui.host; data = [("order", "7")]; aria_label = Some "Order \"7\"" }
-        heading_at H2 (text "Your order")
-      Ui.render salutation order.customer
-      list (List.map line order.items)
-      track
-  }
+  N.element (N.Html "div") [{ name = "class"; value = "mail" }] [] [
+    N.element
+      (N.Html "h2")
+      [
+        { name = "aria-label"; value = "Order \"7\"" },
+        { name = "data-order"; value = "7" },
+      ]
+      []
+      [N.text "Your order"],
+    N.element (N.Html "p") [] [] [N.text ("Hello, " ++ order.customer ++ "!")],
+    N.element N.ListNode [] [] (List.map line order.items),
+    N.element
+      N.Link
+      [
+        { name = "href"; value = "https://shop.example/orders?id=7&from=mail" },
+      ]
+      []
+      [N.text "Track your order"],
+  ]
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{Host.Console} Unit
 let main () =
   let order = { customer = "<Ann & Bob>"; items = [("Tea", 2), ("Cup", 1)] }
-  Platform.stdout_line (Ui.Server.to_html (email order))
-  Platform.stdout_line (show (Ui.Server.to_html (email order) == Ui.Server.to_html (email order)))
+  let html = Html.render (email order)
+  Platform.stdout_line (Result.with_default "invalid" html)
+  Platform.stdout_line (show (html == Html.render (email order)))

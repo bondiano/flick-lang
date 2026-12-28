@@ -1,0 +1,47 @@
+/// Per-route data. The server may settle the first request before
+/// rendering. Replaying the same URL on hydration starts no extra work.
+module Ui.Router.Load exposing (Model, Request, start, visit, finish)
+
+import Ui.Core as Core
+import Ui.Router as Router
+
+/// A missing page has no request. A matched page with no result is loading.
+/// A typed failure is as serializable as a successful response.
+type alias Model page failure value = {
+  route : Router.Model page
+  generation : Int
+  result : Option (Result failure value)
+} deriving Schema
+
+type alias Request page = { generation : Int; page : page }
+
+begin : Int -> Router.Model page -> Core.Next (Model page failure value) (Request page)
+let begin generation route =
+  let model = { route; generation; result = None }
+  match route.page with
+  | None -> Core.stay model
+  | Some page -> Core.with_cmd model { generation; page }
+
+start : Router.Model page -> Core.Next (Model page failure value) (Request page)
+let start = begin 1
+
+/// Release of the previous scope is handled by the history subscription.
+visit :
+  Model page failure value ->
+  Router.Model page ->
+  Core.Next (Model page failure value) (Request page)
+let visit model route =
+  if route.address == model.route.address then
+    Core.stay model
+  else
+    begin (model.generation + 1) route
+
+/// A late completion cannot replace a newer route, even after A -> B -> A.
+finish : Model page failure value -> Int -> Result failure value -> Model page failure value
+let finish model generation result =
+  if model.generation == generation
+    && Option.is_some model.route.page
+    && Option.is_none model.result then
+    ({ ...model; result = Some result })
+  else
+    model

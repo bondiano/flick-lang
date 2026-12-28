@@ -208,7 +208,7 @@ fn target_override_environment_switches_preflight_profile() {
         backend: None,
         options: BTreeMap::new(),
         rt: Some(false),
-        ui: None,
+
         effect_adapter: None,
         for_tests: false,
         test_paths: Vec::new(),

@@ -60,7 +60,7 @@ fn the_bindings_only_the_adapter_has_only_go_down() {
         }
         for item in &module.items {
             if let ItemKind::Foreign(foreign) = &item.kind
-                && needs_adapter(foreign, None)
+                && needs_adapter(foreign)
             {
                 let family = module.name.split('.').next().unwrap_or(&module.name);
                 computed
@@ -331,7 +331,7 @@ let main () =
             root: None,
             backend: Backend::Rt,
             effect_bridge: bridge,
-            ui: None,
+
             runners: &[],
             environment: None,
         };

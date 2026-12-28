@@ -5,7 +5,7 @@ import Dom exposing (attributes)
 import Icons
 import State exposing (Locale(..), Model, RunMode(..), SyntaxToken, errors, is_stale, tr)
 import TestExtract exposing (TestOutcome, TestPreview, find_outcome, inspect, outcomes)
-import Atom
+import Site
 import Ui exposing (Ui, plugin ui)
 import Ui.Event
 
@@ -118,7 +118,7 @@ let failure_box outcome =
       Ui.fragment []
   | None -> Ui.fragment []
 
-viewer_box : Atom.Writable Model -> Model -> String -> Option TestOutcome -> Ui
+viewer_box : Site.Port Model -> Model -> String -> Option TestOutcome -> Ui
 let viewer_box model m full_name outcome =
   let preview = inspect m.source full_name
   let loc = location_label preview
@@ -142,7 +142,7 @@ let viewer_box model m full_name outcome =
       failure_box outcome
   }
 
-test_row_item : Atom.Writable Model -> Model -> List TestOutcome -> String -> Ui
+test_row_item : Site.Port Model -> Model -> List TestOutcome -> String -> Ui
 let test_row_item model m run_outcomes full_name =
   let open = m.selected_test == full_name
   let (crumb, case_name) = split_display full_name
@@ -187,11 +187,11 @@ let test_row_item model m run_outcomes full_name =
           if open then viewer_box model m full_name outcome else empty
   }
 
-test_row : Atom.Writable Model -> Model -> List TestOutcome -> String -> Ui
+test_row : Site.Port Model -> Model -> List TestOutcome -> String -> Ui
 let test_row model m run_outcomes full_name =
   Ui.keyed full_name (test_row_item model m run_outcomes full_name)
 
-clear_filter_button : Atom.Writable Model -> Model -> Ui
+clear_filter_button : Site.Port Model -> Model -> Ui
 let clear_filter_button model m =
   if m.test_filter == "" then
     Ui.fragment []
@@ -246,7 +246,7 @@ let failure_state m = ui {
       empty
 }
 
-list_body : Atom.Writable Model -> Model -> Ui
+list_body : Site.Port Model -> Model -> Ui
 let list_body model m =
   match unavailable_state m with
   | Some state -> state
@@ -285,7 +285,7 @@ let list_body model m =
 
 /// Read-only list of discovered tests: dry-run listing without running bodies or hooks,
 /// with click-to-inspect read-only source preview. Never marks a lesson passed.
-view : Atom.Writable Model -> Model -> Ui
+view : Site.Port Model -> Model -> Ui
 let view model m =
   let total = List.length m.listed_names
   ui {

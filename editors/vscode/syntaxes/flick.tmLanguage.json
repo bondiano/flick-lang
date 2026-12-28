@@ -326,13 +326,6 @@
           }
         },
         {
-          "match": "^[ \\t]*(component)[ \\t]+([a-z_][A-Za-z0-9_]*)",
-          "captures": {
-            "1": { "name": "keyword.other.flick" },
-            "2": { "name": "entity.name.function.flick" }
-          }
-        },
-        {
           "comment": "`require (` and `ensure (` at the start of a line, or right after `where`, are entries of a function's contract; elsewhere the words are names",
           "match": "(?:^[ \\t]*|\\bwhere[ \\t]+)(require|ensure)(?=[ \\t]*\\()",
           "captures": {

@@ -2,10 +2,6 @@
 import "../styles/repl.css";
 import "../styles/repl-bytecode.css";
 import "../styles/hover.css";
-import { runPromise } from "@flick-lang/runtime/rt";
-import { uiRenderStatic } from "@flick-lang/runtime/rt/ui/react";
-import type { Ui } from "@flick-lang/runtime/ui/react/nodes";
-import { renderToString } from "react-dom/server";
 import { initial_view } from "../repl/Repl.fl";
 
 interface Props {
@@ -13,7 +9,7 @@ interface Props {
 }
 
 const { locale } = Astro.props;
-const markup = renderToString(uiRenderStatic(await runPromise<Ui>(() => initial_view({ locale }))));
+const markup = initial_view({ locale });
 ---
 
 <div id="flick-repl" class="not-content flick-repl-shell" data-locale={locale}

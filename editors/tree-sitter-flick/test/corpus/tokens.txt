@@ -331,13 +331,13 @@ let fixture = shared parallel
   (identifier))
 
 ==================
-Components
+UI views
 ==================
 
-component counter (p : P) =
+let counter (p : P) =
   let n = render p
   ui { text n }
-let render = Ui.render
+let render = Ui.to_node
 
 ---
 

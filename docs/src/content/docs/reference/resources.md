@@ -127,8 +127,8 @@ resource acquired where no Flick code passed a region, as from a host
 language, is `site unknown`. A region
 whose close did not finish says the phase it reached, and resources it did
 not close are listed as `not closed`. Besides `main`, `scope` and `provide`,
-a request of an HTTP or RPC server, a layer `Layer.launch` holds and the
-task of a UI atom are regions of their own: `request`, `launch` and `atom`.
+HTTP and RPC requests have their own `request` region. A layer held by
+`Layer.launch` has a `launch` region.
 The Effect adapter (`runtime = "effect"`) runs these in Effect's own scopes,
 so there they are not regions, and what they acquire is not listed.
 

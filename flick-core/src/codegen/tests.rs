@@ -138,33 +138,15 @@ fn on_flick_runtime_a_jump_of_a_generator_is_a_step_of_the_driver() {
 }
 
 #[test]
-fn top_level_atoms_views_and_actions_are_labelled_by_their_names() {
-    let text = "module App.Counter exposing (..)\n\nimport Atom\nimport Action\nimport Ui exposing (plugin ui)\n\
-         count : Atom.Writable Float\nlet count = Atom.make 0\n\
-         reset : Action.Action Ui.ClickSnapshot\n\
-         let reset = Action.exhaust (fun _ -> task { Atom.set count 0 })\n\
-         counter : Ui.View Unit\n\
-         let counter = Ui.view (fun () -> ui { button { disabled = false; on_click = reset } (text (show (Atom.value count))) })\n\
-         start : Float\nlet start = 0\n";
-    let labels = |release, labels| {
-        let code = compile_with(text, release, labels).code;
-        assert_eq!(
-            code.contains("$rt.label("),
-            labels != Labels::None || !release,
-            "{code}"
-        );
-        // a write's `CallSite` names its definition as data, not as a label
-        let code = code.replace("definition: \"App.Counter.reset\"", "");
-        ["count", "reset", "counter", "start"]
-            .into_iter()
-            // a long call breaks after `$rt.label(`
-            .filter(|name| code.contains(&format!("\"App.Counter.{name}\"")))
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(labels(false, Labels::None), ["count", "reset", "counter"]);
-    assert_eq!(labels(true, Labels::All), ["count", "reset", "counter"]);
-    assert_eq!(labels(true, Labels::Components), ["reset", "counter"]);
-    assert!(labels(true, Labels::None).is_empty());
+fn an_unannotated_model_uses_source_names_without_runtime_labels() {
+    let text = "module App.Counter exposing (..)\n\n\
+         type alias Model = { count : Int }\n\
+         init : Model\nlet init = { count = 0 }\n\
+         update : Model -> Model\nlet update model = { count = model.count + 1 }\n";
+    for release in [false, true] {
+        let code = compile_with(text, release, Labels::All).code;
+        assert!(!code.contains("$rt.label("), "{code}");
+    }
     #[cfg(feature = "native-project")]
     {
         let named: Vec<_> = compile_with(text, false, Labels::default())
@@ -172,7 +154,7 @@ fn top_level_atoms_views_and_actions_are_labelled_by_their_names() {
             .into_iter()
             .filter_map(|(.., name)| name)
             .collect();
-        assert_eq!(named, ["count", "reset", "counter", "start"]);
+        assert_eq!(named, ["init", "update"]);
     }
 }
 

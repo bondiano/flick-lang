@@ -109,7 +109,7 @@ pub(crate) fn with_settings<R>(
         root: project.map(|p| p.root.as_path()),
         backend,
         effect_bridge,
-        ui: output.options.get("ui"),
+
         runners: &runners,
         environment: project.and_then(|p| p.config.build.environment.as_ref()),
     };
@@ -137,7 +137,7 @@ pub(crate) fn target_override(
         },
         options: resolved.values.clone(),
         rt: Some(rt),
-        ui: resolved.get("ui").map(str::to_owned),
+
         effect_adapter: None,
         for_tests,
         test_paths,

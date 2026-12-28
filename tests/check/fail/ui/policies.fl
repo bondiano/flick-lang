@@ -1,27 +1,12 @@
-// A policy bound written in the code of a `component` block: the call is
-// reported where it stands in the module's own text. A bound of one, and a
-// limit of two, are what the check accepts.
 module App.Policies exposing (..)
 
-import Atom
-import Ui exposing (plugin ui, plugin component)
-import Ui.Event
+import Ui.Core as Core
 
-count : Atom.Writable Int
-let count = Atom.make 0
+bad : Core.Policy
+let bad = Core.Queue "two"
 
-component counter () = ui {
-  button
-    {
-      disabled = false;
-      on_click = Ui.Event.queue 0 (fun _ -> task { Atom.update count (+ 1) });
-    }
-    (text (show (Atom.value count)))
-}
-//~ ui/U001 @17:33-17:34 the capacity of `Ui.Event.queue` must be a positive integer
+wrong : Core.Policy
+let wrong = Core.Concurrent false
 
-ok : Ui.Handler Ui.ClickSnapshot
-let ok = Ui.Event.queue 1 (fun _ -> task { Atom.update count (+ 1) })
-
-ok_many : Ui.Handler Ui.ClickSnapshot
-let ok_many = Ui.Event.concurrent 2 (fun _ -> task { Atom.update count (+ 1) })
+//~ FLICK-T003 @6:22-6:27 expected `Int`, found `String`
+//~ FLICK-T003 @9:29-9:34 expected `Int`, found `Bool`

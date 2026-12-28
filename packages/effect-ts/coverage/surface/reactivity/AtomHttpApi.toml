@@ -1,3 +1,0 @@
-[excluded]
-AtomHttpApiClient = "atoms over RPC and HTTP API clients are not bound; `Atom.task` runs a task that calls the client"
-Service = "atoms over RPC and HTTP API clients are not bound; `Atom.task` runs a task that calls the client"

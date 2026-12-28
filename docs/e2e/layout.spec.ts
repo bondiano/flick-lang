@@ -203,7 +203,7 @@ test("table of contents highlights the section being read across scroll, clicks,
 
   // Mobile TOC highlights the parent H2 even when reading a nested H3 subsection.
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/ru/api/action/");
+  await page.goto("/ru/api/ui/");
   const currentMobile = page.locator(".flick-mobile-toc a[aria-current='true']");
   await expect(currentMobile).toHaveAttribute("href", "#_top");
   const nested = await page.evaluate(() => {

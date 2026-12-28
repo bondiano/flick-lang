@@ -56,7 +56,7 @@ From this directory, `flick run <name>` runs the steps of
 
 To work on the client, run the server (`flick run --package server main`
 with `DATABASE_URL` and `JWT_SECRET`) and `pnpm --dir client dev`: Vite rebuilds
-a changed module and keeps the page's state, and sends `/api` to the
+a changed module, remounts the client and sends `/api` to the
 server on `API_PORT` (8000).
 
 ## A tour
@@ -183,21 +183,26 @@ let tests = [Test.suite "the API over PostgreSQL" services (accounts ++ publishi
 
 ### The client
 
-[`Conduit.Client`](client/src/Conduit/Client/Main.fl) is the RealWorld
-frontend on the js target, rendered with React:
+[`Conduit.Client.Main`](client/src/Conduit/Client/Main.fl) mounts one
+MVU application on the JavaScript target. Its view builds `Ui.Node` values
+and its pure [update](client/src/Conduit/Client/Update.fl) returns the next
+model and commands.
 
-- The pages are a type that derives `Url`
-  ([`Route`](client/src/Conduit/Client/Route.fl)), so `/profile/ada/favorites`
-  is `Profile "ada" (Some Favorites)` and a link names its page.
-  `Atom.route` holds the page of the address bar; writing it navigates.
-- Data is queries keyed by the reader and the page (`Atom.family`,
-  `Atom.query`), which mutations of the same keys load again.
-- Forms bind their inputs to states (`Ui.field`), and actions
-  (`Action.exhaust`) send them as typed requests.
-- The token lives in `Atom.stored "jwtToken"`, so a session survives a
-  reload.
-- Article bodies go through `Markdown.to_html`, which escapes every text:
-  the spec's XSS tests pass by construction.
+- [Routes](client/src/Conduit/Client/Route.fl) derive `Url`. For example,
+  `/profile/ada/favorites` parses as `Profile "ada" (Some Favorites)`.
+  `Ui.Router` supplies typed links and navigation commands. The history
+  host cancels in-flight requests when the route changes.
+- The [model](client/src/Conduit/Client/State.fl) owns the current page,
+  reader, feed and form. `Ui.Form` tracks touched fields, sends a single
+  submission per attempt and associates server errors with inputs.
+- [Requests](client/src/Conduit/Client/Requests.fl) interprets HTTP commands
+  using the same typed API as the server. A successful mutation reloads the
+  page data or navigates to the resulting article or profile.
+- The [browser entry](client/src/main.js) persists the session token under
+  `jwtToken`. The app disables message recording to keep passwords and tokens
+  out of its history.
+- Article text goes through `Markdown.to_html`. The browser projects its
+  escaped output through the same tag and URL validator as the rest of the view.
 - The look is the client's own two-ink press theme
   ([`theme.css`](client/src/theme.css)): warm paper, one fluoro ink and one
   indigo ink, Anton/Figtree/Source Serif/Plex Mono. The classes the spec's
