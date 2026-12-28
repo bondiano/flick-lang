@@ -42,7 +42,7 @@ fn two_checkouts_at_different_paths_pin_the_same_packages() {
     }
     let app = &a[2].manifest;
     assert_eq!(app.identity.version, "0.1.0");
-    assert_eq!(app.modules.keys().collect::<Vec<_>>(), ["App"]);
+    assert_eq!(app.modules.keys().collect::<Vec<_>>(), ["App__own"]);
     assert_eq!(app.dependencies.keys().collect::<Vec<_>>(), ["lib"]);
     assert_eq!(app.dependencies["lib"], a[1].manifest.hash().expect("lib"));
 }

@@ -27,7 +27,9 @@ fn hugs(n: &Node) -> bool {
             .nodes()
             .next()
             .is_some_and(|c| matches!(c.kind, K::FunExpr | K::ClauseFunExpr)),
-        K::ListExpr | K::RecordExpr | K::TupleExpr => n.nodes().next().is_some(),
+        K::ListExpr | K::RecordExpr | K::ProjectionExpr | K::TupleExpr => {
+            n.nodes().next().is_some()
+        }
         K::TaskExpr
         | K::MutExpr
         | K::ScopeExpr
@@ -275,7 +277,9 @@ impl<'a> Printer<'a> {
             K::ListExpr | K::TupleExpr | K::ListPat | K::TuplePat | K::TupleType => {
                 self.bracket(n, suffix)
             }
-            K::RecordExpr | K::RecordType | K::RecordPat => self.record(n, suffix),
+            K::RecordExpr | K::RecordType | K::RecordPat | K::ProjectionExpr => {
+                self.record(n, suffix)
+            }
             K::TaskExpr
             | K::LazyExpr
             | K::MutExpr

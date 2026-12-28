@@ -46,7 +46,7 @@ fn run_counted_traced(counted: &CountedMain, fuel: u64) -> (String, ExecutionTra
 
 fn lifo_finalizer_source(should_raise: bool) -> &'static str {
     if should_raise {
-        "module App exposing (main)
+        "module Main exposing (main)
 import Scope
 
 type error Boom = Boom
@@ -65,7 +65,7 @@ let main () =
   | Boom -> ()
 "
     } else {
-        "module App exposing (main)
+        "module Main exposing (main)
 import Scope
 
 main : Unit ->{} Unit

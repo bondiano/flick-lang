@@ -13,6 +13,7 @@ use super::paths::option_item;
 use super::tree;
 use crate::sort::filled;
 use crate::source::FileId;
+use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::lexer::{self, placeholder_index};
 use crate::types::{Type, show_type};
@@ -128,6 +129,42 @@ impl Ide<'_> {
             ty = fields.into_iter().find(|(l, _)| l == seg)?.1;
         }
         Some(ty)
+    }
+
+    /// All labels of a projection read the same input. A label being
+    /// edited can still complete to itself, but its siblings are taken.
+    pub(super) fn projection_fields(&self, file: FileId, offset: u32) -> Option<Vec<Completion>> {
+        let m = self.module(file)?;
+        let text = self.text(file);
+        let brace = opening(&text[..offset as usize], '{')?;
+        if !text[..brace as usize].ends_with('.') {
+            return None;
+        }
+        let path = tree::path_to(&m.tree, brace);
+        let projection = path.iter().find(|n| n.kind == K::ProjectionExpr)?;
+        let written = filled(
+            projection
+                .nodes()
+                .filter_map(Node::record_field_label)
+                .filter(|t| !(t.start <= offset && offset <= t.end))
+                .map(|t| t.text(text)),
+        );
+        let mut fields = Vec::new();
+        if let Some(record) = m
+            .typing
+            .types
+            .get(&projection.range())
+            .and_then(|ty| parameter(ty, 1))
+        {
+            self.record_fields_info(file, &record, &mut fields, 0);
+        }
+        // An empty or unfinished projection may have no inferred type yet.
+        if fields.is_empty()
+            && let Some(record) = self.expected_parameter(file, projection.range().0)
+        {
+            self.record_fields_info(file, &record, &mut fields, 0);
+        }
+        Some(record_field_completions(fields, &written))
     }
 
     /// The labels a record update `{ ...r; ` may set at `offset`, its root

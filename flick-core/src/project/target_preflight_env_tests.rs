@@ -357,7 +357,7 @@ tags = [\"console\"]
         "uncached custom backend without backend loading must not emit false errors: {diags:?}"
     );
     assert!(compilation.environment.is_none());
-    assert!(compilation.modules.iter().any(|m| m.name == "App"));
+    assert!(compilation.modules.iter().any(|m| m.name == "App__own"));
 }
 
 #[test]

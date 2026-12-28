@@ -55,6 +55,7 @@ fn the_type_level_fixtures_check_in_the_model() {
     for name in [
         "type_eval.fl",
         "type_conversion.fl",
+        "type_calls.fl",
         "type_literals.fl",
         "type_services.fl",
         "type_rec.fl",

@@ -123,7 +123,7 @@ let examples =
 ### Operators and punctuation
 
 ```text
-( ) [ ] { } , ; : . .. ..< = += -= *= /= %= ++= -> <- => | ^ _ ? @
+( ) [ ] { } , ; : . .. ..< = += -= *= /= %= ++= -> <- => \ | ^ _ ? @
 |> <| orelse >> << || && == != < <= > >= ++ + - * / % ** not
 ```
 
@@ -233,7 +233,7 @@ and [ffi.md](../ffi/).
 
 | Keyword | Meaning | Example |
 | - | - | - |
-| `fun` | an anonymous function | `fun x -> x + 1` |
+| `fun` | an anonymous function | `fun x -> x + 1`, `\x -> x + 1` |
 | `if` `then` `else` | a conditional expression; without `else` it is `Unit` | `if n == 0 then 1 else n` |
 | `match` `with` | pattern matching | `match shape with \| Circle r -> r` |
 | `when` | a guard on a match arm | `\| Rect w h when w == h -> "square"` |
@@ -355,7 +355,7 @@ There are no user-defined operators. From weakest to strongest:
 | 9 | prefix `-`, `not`, `await`, `ignore`, `echo` | — |
 | 9½ | `>>`, `<<` | `>>` left, `<<` right; they do not mix: `f >> g << h` is an error |
 | 10 | function application `f x y` | left |
-| 11 | `.field`, `.?field`, tight `[index]`, `Module.name`, postfix `?`; an accessor `.a.b` or `.a.?b` is one atom | left |
+| 11 | `.field`, `.?field`, tight `[index]`, `Module.name`, postfix `?`; each of `.a.b`, `.a.?b` and `.{ a; b }` is one atom | left |
 
 `-x ** 2` is `-(x ** 2)`; `-a * b` is `(-a) * b`; `await f x` is
 `await (f x)`; `0..n - 1` is `0..(n - 1)`, and `i < 0..n` compares with the range.
@@ -868,10 +868,10 @@ type        = "forall" name { name } "." type
             | "exists" Con ":" contract "." type    // the witness of an `unpack`
             | union "=>" type                  // constraint(s): `Show a =>`, `(Show a, Eq a) =>`
             | ["~" | "erased"] (named_param | union) ["->" [effects] type] // right associative; `~` marks a suspended parameter, `erased` an erased witness parameter
-named_param = "(" name ":" type ")"            // optional parameter name left of `->`
-            | "fun" atom_pattern { atom_pattern } "->" index_block
+            | lambda_head atom_pattern { atom_pattern } "->" index_block
             | "if" type "then" index_block "else" index_block
             | "match" type "with" { "|" pattern "->" index_block }
+named_param = "(" name ":" type ")"            // optional parameter name left of `->`
 effects     = "{" [services] [";" [row]] "}"   // written `->{` with no space
             | Con { "." Con }                  // `->Orders`, `->Sets.Orders`
 services    = element { "," element } ["|" union]  // a row of services
@@ -948,13 +948,15 @@ slot        = { attr } (["mut" | "atomic"] field | field "?") ":" type
   order and waits when its subject is not known: `ElemOrSelf t` stays as it
   is until `t` is, and equals another type only once it reduces
   (`FLICK-T101`): a call is never taken apart, so `F a ~ F b` says nothing
-  of `a` and `b`. A function whose own type waits on a call, such as
-  `pick : ElemOrSelf t -> t -> ElemOrSelf t`, compiles: each use passes
-  what the call reduces to there. A declared type whose field, or whose
-  opaque body, waits on such a call compiles the same way: `type Holder t =
-  Holder (ElemOrSelf t)` takes the call's answer as one more parameter, and
-  `Holder (List Int)` passes `Int`. A call over the index of a GADT
-  constructor is not compiled yet (`FLICK-P012`).
+  of `a` and `b`. Two calls of one function that wait are equal when
+  their arguments reduce to the same: `F (1 + 1)` is `F 2`. A function
+  whose own type waits on a call, such as `pick : ElemOrSelf t -> t ->
+  ElemOrSelf t`, compiles: each use passes what the call reduces to
+  there. A declared type whose field, or whose opaque body, waits on such
+  a call compiles the same way: `type Holder t = Holder (ElemOrSelf t)`
+  takes the call's answer as one more parameter, and `Holder (List Int)`
+  passes `Int`. A call over the index of a GADT constructor is not
+  compiled yet (`FLICK-P012`).
   A type-level function goes where a function is expected, not where a
   declared type matches its parameter (`FLICK-T102`). The same reduction
   computes the record types in [Row primitives](../classes/#row-primitives),
@@ -1067,8 +1069,9 @@ statement   = "let" pattern "=" block "else" block
             | "defer" "{" block "}" | "errdefer" "{" block "}" | expr
             | "use" { atom_pattern } "<-" expr      // the statements after it are its body
 assign_op   = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "++="
-expr        = "fun" atom_pattern { atom_pattern } "->" block
-            | "fun" fun_clause { fun_clause }
+lambda_head = "fun" | "\"
+expr        = lambda_head atom_pattern { atom_pattern } "->" block
+            | lambda_head fun_clause { fun_clause }
             | [label [":"]] "loop" "{" block "}"
             | [label [":"]] "while" expr "do" block
             | "break" [label] [expr] | "continue" [label]
@@ -1087,7 +1090,7 @@ argument    = "_" | postfix                     // at most one `_` per applicati
 postfix     = atom { step | "[" expr "]" | "?" } // no space before any of them
 step        = "." name | ".?" name              // no space inside
 atom        = name | Con { "." Con } ["." name] | Float | BigInt | String
-            | accessor
+            | accessor | projection
             | "true" | "false" | "()" | "(" expr ")" | "(" expr ":" type ")"
             | "(" section_op ")" | "(" section_op operand ")" | "(" operand section_op ")"
                                             // `-` has no right section: `(- x)` negates; `FLICK-S023`
@@ -1108,12 +1111,39 @@ operand     = expr                              // binds tighter than its sectio
 head_arg    = name | Con | Number | String | "." | "(" { token } ")"   // on the head's line
 record_entry = field "=" block | name | "..." expr
 accessor    = step { step }                     // no space inside
+projection  = ".{" field { (";" | line break) field } [";"] "}"
 do_stmt     = bind { "and" bind } | "if" expr | statement
 bind        = or_pattern "<-" expr
 clause_list = for_clause { ";" | line break | before "if" … for_clause }
 for_clause  = or_pattern "<-" expr | "if" expr | let_decl
 clause      = ("from" | "join" | "left_join") name "in" expr
             | clause_word expr { "," expr }
+```
+
+You can write `\` in place of `fun`. The same parameter and pattern rules
+apply. For example, `\x y -> x + y` takes two arguments and `\(x, y) -> x + y`
+takes one pair. This also works for functions with clauses
+(`\ | Some x -> x | None -> 0`) and for type-level functions.
+`flick fmt --layout-only` keeps the spelling you chose and puts the first
+parameter right after `\`.
+
+```flick
+sum_of_squares : List Int -> Int
+let sum_of_squares = List.fold_left (\sum x -> sum + x * x) 0
+```
+
+For a lambda that just reads a field, the default [`short-functions` rule](../project/)
+requires an accessor. In the example below, `flick check --fix` rewrites the
+call to `List.map .email users` whether you start the lambda with `fun` or `\`.
+
+```flick keep
+type alias User = { email : String }
+
+users : List User
+let users = [{ email = "ada@example.org" }]
+
+emails : List String
+let emails = List.map (\user -> user.email) users
 ```
 
 `do { … }` sequences its statements through the Prelude's `Monad`:
@@ -1281,6 +1311,28 @@ let cities = List.map .address.city _
 name_of : User -> String
 let name_of user = user |> .name
 ```
+
+Use a projection such as `.{ id; email }` to select several fields from the
+same record. For each user, `contacts` builds a record containing only `id`
+and `email`, leaving out `active`.
+
+```flick
+type alias User = { id : Int; email : String; active : Bool }
+type alias Contact = { id : Int; email : String }
+
+contacts : List User -> List Contact
+let contacts = List.map .{ id; email } _
+```
+
+A projection is a unary function. Call it directly (`.{ id; email } user`)
+or pipe a record into it (`user |> .{ id; email }`). The braces determine
+the result even for a single field. `.id user` returns the value while
+`.{ id } user` returns the record `{ id = user.id }`.
+
+Keep the dot and opening brace together. List at least one field, separate
+labels with a semicolon or a line break and use each label only once.
+To rename a field or read a nested one, use a lambda such as
+`\u -> { city = u.address.city }`.
 
 A step written `.?name` is optional: it reads a field of the `Option` right
 before it. On `Some r` it reads `r.name` and the path goes on; on `None` the

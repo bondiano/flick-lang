@@ -1,7 +1,7 @@
 //! Indices in unification. Index data is built by constructors, which are
 //! injective: two lists unify element by element, and `3` unifies with
-//! `Succ n` by `n = 2`. A call that waits for an unknown equals only a call
-//! written the same.
+//! `Succ n` by `n = 2`. A call that waits for an unknown equals only the
+//! same call.
 // shortcut: a waiting call never unifies with another form; #1359 adds the
 // conversion that waits for the unknown instead of failing
 
