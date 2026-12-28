@@ -534,6 +534,8 @@ let builtin_parsed = Int.parse \"36\"
     );
 }
 
+#[path = "ide_loop_bounds_tests.rs"]
+mod loop_bounds;
 #[path = "ide_type_let_tests.rs"]
 mod type_let;
 #[path = "ide_ui_tests.rs"]
