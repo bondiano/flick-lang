@@ -23,8 +23,19 @@ impl FnLower<'_> {
                 if self.tail_plan.mode(target) != (TailMode::MustTail { scc_id: *scc_id }) {
                     return Ok(false);
                 }
-                let sig = &self.sigs[target];
-                let evaled = self.eval_args(args, &sig.params, &empty)?;
+                let sig = self.sigs[target].clone();
+                let ro_indices = self
+                    .readonly_tail_self
+                    .as_ref()
+                    .filter(|(s, _)| s == target)
+                    .map(|(_, idxs)| idxs.clone());
+                let evaled = if let Some(ro_set) = ro_indices
+                    && !ro_set.is_empty()
+                {
+                    self.eval_tail_args_with_borrowed(args, &sig.params, &ro_set)?
+                } else {
+                    self.eval_args(args, &sig.params, &empty)?
+                };
                 self.release_all_owned_and_vars();
                 let callee = format!("@__flick_tail_{}", sig.llvm_name);
                 let res = self.fw.fresh_reg("tcall");
@@ -146,5 +157,80 @@ impl FnLower<'_> {
         }
         self.fw.emit_term(&format!("br label %{header}"));
         Ok(true)
+    }
+
+    fn eval_tail_args_with_borrowed(
+        &mut self,
+        args: &[&SpecExpr],
+        params: &[(String, LlvmType)],
+        ro_indices: &BTreeSet<usize>,
+    ) -> Result<Vec<super::numeric::LlvmVal>, CodegenError> {
+        let mut live_vec = vec![BTreeSet::new(); args.len()];
+        let mut acc = BTreeSet::new();
+        for i in (0..args.len()).rev() {
+            live_vec[i].clone_from(&acc);
+            super::ownership::collect_used_locals(args[i], &self.direct_closures, &mut acc);
+        }
+        let mut out = Vec::with_capacity(args.len());
+        for (idx, ((arg, (_, pty)), lv)) in args.iter().zip(params).zip(&live_vec).enumerate() {
+            let val = if ro_indices.contains(&idx) {
+                self.eval_borrowed_ro_chain(arg, lv)?
+            } else {
+                self.lower_expr_live(arg, lv)?
+            };
+            out.push(self.coerce(val, *pty));
+        }
+        Ok(out)
+    }
+
+    fn eval_borrowed_ro_chain(
+        &mut self,
+        expr: &SpecExpr,
+        live_after: &BTreeSet<String>,
+    ) -> Result<super::numeric::LlvmVal, CodegenError> {
+        let stripped = super::kernel_list::strip_wrappers(expr);
+        match &stripped.kind {
+            SpecExprKind::Local(name) if self.borrowed_locals.contains(name) => {
+                self.locals.get(name).cloned().ok_or_else(|| {
+                    CodegenError::at(expr.span, format!("unresolved local `{name}`"))
+                })
+            }
+            SpecExprKind::FieldOffset { record, index, .. } => {
+                let rec = self.eval_borrowed_ro_chain(record, live_after)?;
+                match rec.ty {
+                    LlvmType::Agg(agg_id) => Ok(super::unboxed::emit_extract_unboxed_field(
+                        self.catalog,
+                        &mut self.fw,
+                        &rec,
+                        agg_id,
+                        0,
+                        *index,
+                    )),
+                    LlvmType::Ptr => {
+                        let ftypes = super::pattern::aggregate_field_types(
+                            self.program,
+                            self.catalog,
+                            record.ty.as_ref(),
+                        )
+                        .ok_or_else(|| {
+                            CodegenError::at(expr.span, "cannot resolve record layout for borrow")
+                        })?;
+                        Ok(self.rt.emit_load_aggregate_field(
+                            &mut self.fw,
+                            self.catalog,
+                            &rec,
+                            &ftypes,
+                            *index,
+                        ))
+                    }
+                    _ => self.lower_expr_live(expr, live_after),
+                }
+            }
+            SpecExprKind::FieldByLabel { record, label } => {
+                let rec = self.eval_borrowed_ro_chain(record, live_after)?;
+                self.extract_record_field_borrowed(&rec, record, label, expr.span)
+            }
+            _ => self.lower_expr_live(expr, live_after),
+        }
     }
 }

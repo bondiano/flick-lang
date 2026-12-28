@@ -145,7 +145,55 @@ static void drop_array(flick_header_t *hdr) {
                 flick_rc_release(p);
             }
         }
+    } else if (arr->elem_kind == (uint32_t)FLICK_ELEM_AGG_MANAGED
+        && arr->elem_drop != NULL && arr->data != NULL)
+    {
+        for (uint32_t i = 0u; i < arr->len; ++i) {
+            arr->elem_drop(arr->data + (size_t)i * (size_t)arr->elem_size);
+        }
     }
+}
+
+static void retain_range(
+    uint8_t *data,
+    uint32_t count,
+    uint32_t elem_size,
+    uint32_t elem_kind,
+    flick_elem_fn elem_retain
+) {
+    if (count == 0u || data == NULL) {
+        return;
+    }
+    if (elem_kind == (uint32_t)FLICK_ELEM_PTR) {
+        flick_header_t **slots = (flick_header_t **)data;
+        for (uint32_t i = 0u; i < count; ++i) {
+            if (slots[i] != NULL) {
+                (void)flick_rc_retain(slots[i]);
+            }
+        }
+    } else if (elem_kind == (uint32_t)FLICK_ELEM_AGG_MANAGED && elem_retain != NULL) {
+        for (uint32_t i = 0u; i < count; ++i) {
+            elem_retain(data + (size_t)i * (size_t)elem_size);
+        }
+    }
+}
+
+flick_array_t *flick_array_new_agg(
+    uint32_t len,
+    uint32_t cap,
+    uint32_t elem_size,
+    flick_elem_fn elem_drop,
+    flick_elem_fn elem_retain,
+    uint16_t tag
+) {
+    flick_array_t *arr = flick_array_new(
+        len, cap, elem_size, (uint32_t)FLICK_ELEM_AGG_MANAGED, tag
+    );
+    if (arr != NULL) {
+        arr->elem_drop = elem_drop;
+        arr->elem_retain = elem_retain;
+    }
+    return arr;
 }
 
 flick_array_t *flick_array_new(
@@ -174,7 +222,9 @@ flick_array_t *flick_array_new(
     arr->cap = cap;
     arr->data = ((uint8_t *)arr) + hdr_bytes;
     arr->owner = NULL;
-    if (elem_kind == (uint32_t)FLICK_ELEM_PTR && payload_bytes > 0u) {
+    arr->elem_drop = NULL;
+    arr->elem_retain = NULL;
+    if (elem_kind != (uint32_t)FLICK_ELEM_SCALAR && payload_bytes > 0u) {
         arr_memzero(arr->data, payload_bytes);
     }
     return arr;
@@ -194,16 +244,11 @@ flick_array_t *flick_array_clone(const flick_array_t *src, uint16_t tag) {
     if (dst == NULL) {
         return NULL;
     }
+    dst->elem_drop = src->elem_drop;
+    dst->elem_retain = src->elem_retain;
     if (src->len > 0u && src->data != NULL) {
         arr_memcpy(dst->data, src->data, (size_t)src->len * (size_t)src->elem_size);
-        if (src->elem_kind == (uint32_t)FLICK_ELEM_PTR) {
-            flick_header_t **slots = (flick_header_t **)dst->data;
-            for (uint32_t i = 0u; i < dst->len; ++i) {
-                if (slots[i] != NULL) {
-                    (void)flick_rc_retain(slots[i]);
-                }
-            }
-        }
+        retain_range(dst->data, dst->len, dst->elem_size, dst->elem_kind, dst->elem_retain);
     }
     return dst;
 }
@@ -213,6 +258,10 @@ flick_array_t *flick_array_concat(const flick_array_t *lhs, const flick_array_t 
     uint32_t r_len = rhs != NULL ? rhs->len : 0u;
     uint32_t elem_size = lhs != NULL ? lhs->elem_size : (rhs != NULL ? rhs->elem_size : 4u);
     uint32_t elem_kind = lhs != NULL ? lhs->elem_kind : (rhs != NULL ? rhs->elem_kind : 0u);
+    flick_elem_fn edrop = (lhs != NULL && lhs->elem_drop != NULL)
+        ? lhs->elem_drop : (rhs != NULL ? rhs->elem_drop : NULL);
+    flick_elem_fn eret = (lhs != NULL && lhs->elem_retain != NULL)
+        ? lhs->elem_retain : (rhs != NULL ? rhs->elem_retain : NULL);
     uint32_t total_len = l_len + r_len;
     flick_array_t *out = flick_array_new(
         total_len,
@@ -224,6 +273,8 @@ flick_array_t *flick_array_concat(const flick_array_t *lhs, const flick_array_t 
     if (out == NULL) {
         return NULL;
     }
+    out->elem_drop = edrop;
+    out->elem_retain = eret;
     if (l_len > 0u && lhs->data != NULL) {
         arr_memcpy(out->data, lhs->data, (size_t)l_len * (size_t)elem_size);
     }
@@ -234,13 +285,97 @@ flick_array_t *flick_array_concat(const flick_array_t *lhs, const flick_array_t 
             (size_t)r_len * (size_t)elem_size
         );
     }
-    if (elem_kind == (uint32_t)FLICK_ELEM_PTR && total_len > 0u) {
-        flick_header_t **slots = (flick_header_t **)out->data;
-        for (uint32_t i = 0u; i < total_len; ++i) {
-            if (slots[i] != NULL) {
-                (void)flick_rc_retain(slots[i]);
-            }
+    retain_range(out->data, total_len, elem_size, elem_kind, eret);
+    return out;
+}
+
+flick_array_t *flick_array_concat_owned(flick_array_t *lhs, const flick_array_t *rhs) {
+    uint32_t l_len = lhs != NULL ? lhs->len : 0u;
+    uint32_t r_len = rhs != NULL ? rhs->len : 0u;
+    if (r_len == 0u && lhs != NULL) {
+        return lhs;
+    }
+    uint32_t elem_size = (l_len > 0u && lhs != NULL)
+        ? lhs->elem_size
+        : (rhs != NULL ? rhs->elem_size : (lhs != NULL ? lhs->elem_size : 4u));
+    uint32_t elem_kind = (l_len > 0u && lhs != NULL)
+        ? lhs->elem_kind
+        : (rhs != NULL ? rhs->elem_kind : (lhs != NULL ? lhs->elem_kind : 0u));
+    flick_elem_fn edrop = (lhs != NULL && lhs->elem_drop != NULL)
+        ? lhs->elem_drop : (rhs != NULL ? rhs->elem_drop : NULL);
+    flick_elem_fn eret = (lhs != NULL && lhs->elem_retain != NULL)
+        ? lhs->elem_retain : (rhs != NULL ? rhs->elem_retain : NULL);
+    uint32_t total_len = l_len + r_len;
+    if (lhs != NULL
+        && lhs->owner == NULL
+        && flick_rc_is_unique(&lhs->header)
+        && lhs->elem_size == elem_size
+        && lhs->elem_kind == elem_kind)
+    {
+        if (lhs->elem_drop == NULL) { lhs->elem_drop = edrop; }
+        if (lhs->elem_retain == NULL) { lhs->elem_retain = eret; }
+        if (total_len <= lhs->cap && lhs->data != NULL) {
+            uint8_t *dst = lhs->data + (size_t)l_len * (size_t)elem_size;
+            arr_memcpy(dst, rhs->data, (size_t)r_len * (size_t)elem_size);
+            retain_range(dst, r_len, elem_size, elem_kind, lhs->elem_retain);
+            lhs->len = total_len;
+            return lhs;
         }
+        uint32_t next_cap = lhs->cap < 8u ? 16u : lhs->cap * 2u;
+        while (next_cap < total_len) {
+            next_cap = next_cap < (UINT32_MAX / 2u) ? next_cap * 2u : total_len;
+        }
+        flick_array_t *grown = flick_array_new(
+            total_len, next_cap, elem_size, elem_kind, FLICK_TAG_LIST
+        );
+        if (grown == NULL) {
+            flick_rc_release(&lhs->header);
+            return NULL;
+        }
+        grown->elem_drop = edrop;
+        grown->elem_retain = eret;
+        if (l_len > 0u && lhs->data != NULL) {
+            arr_memcpy(grown->data, lhs->data, (size_t)l_len * (size_t)elem_size);
+        }
+        uint8_t *rdst = grown->data + (size_t)l_len * (size_t)elem_size;
+        arr_memcpy(rdst, rhs->data, (size_t)r_len * (size_t)elem_size);
+        retain_range(rdst, r_len, elem_size, elem_kind, eret);
+        if (elem_kind != (uint32_t)FLICK_ELEM_SCALAR) {
+            /* Ownership of lhs slots transferred directly to grown. */
+            lhs->len = 0u;
+        }
+        flick_rc_release(&lhs->header);
+        return grown;
+    }
+    uint32_t cap = total_len;
+    if (r_len <= 8u && total_len < (1u << 24)) {
+        cap = total_len * 2u;
+        if (cap < 16u) {
+            cap = 16u;
+        }
+    }
+    flick_array_t *out = flick_array_new(total_len, cap, elem_size, elem_kind, FLICK_TAG_LIST);
+    if (out == NULL) {
+        if (lhs != NULL) {
+            flick_rc_release(&lhs->header);
+        }
+        return NULL;
+    }
+    out->elem_drop = edrop;
+    out->elem_retain = eret;
+    if (l_len > 0u && lhs->data != NULL) {
+        arr_memcpy(out->data, lhs->data, (size_t)l_len * (size_t)elem_size);
+    }
+    if (r_len > 0u && rhs->data != NULL) {
+        arr_memcpy(
+            out->data + (size_t)l_len * (size_t)elem_size,
+            rhs->data,
+            (size_t)r_len * (size_t)elem_size
+        );
+    }
+    retain_range(out->data, total_len, elem_size, elem_kind, eret);
+    if (lhs != NULL) {
+        flick_rc_release(&lhs->header);
     }
     return out;
 }
@@ -268,6 +403,8 @@ flick_array_t *flick_array_tail_slice(flick_array_t *src, uint32_t skip) {
     view->cap = view->len;
     view->data = src->data + (size_t)skip * (size_t)src->elem_size;
     view->owner = root;
+    view->elem_drop = src->elem_drop;
+    view->elem_retain = src->elem_retain;
     return view;
 }
 
@@ -298,15 +435,18 @@ flick_array_t *flick_array_push_bytes(flick_array_t *arr, const void *elem_ptr) 
     if (grown == NULL) {
         return NULL;
     }
+    grown->elem_drop = arr->elem_drop;
+    grown->elem_retain = arr->elem_retain;
     if (arr->len > 0u && arr->data != NULL) {
         arr_memcpy(grown->data, arr->data, (size_t)arr->len * (size_t)arr->elem_size);
-        if (arr->elem_kind == (uint32_t)FLICK_ELEM_PTR) {
-            flick_header_t **slots = (flick_header_t **)grown->data;
-            for (uint32_t i = 0u; i < arr->len; ++i) {
-                if (slots[i] != NULL) {
-                    (void)flick_rc_retain(slots[i]);
-                }
-            }
+        if (arr->owner == NULL && flick_rc_is_unique(&arr->header)
+            && arr->elem_kind != (uint32_t)FLICK_ELEM_SCALAR)
+        {
+            arr->len = 0u;
+        } else {
+            retain_range(
+                grown->data, arr->len, grown->elem_size, grown->elem_kind, grown->elem_retain
+            );
         }
     }
     arr_memcpy(
@@ -321,6 +461,12 @@ flick_array_t *flick_array_push_bytes(flick_array_t *arr, const void *elem_ptr) 
 
 uint32_t flick_array_len(const flick_array_t *arr) {
     return arr != NULL ? arr->len : 0u;
+}
+
+void flick_array_set_len(flick_array_t *arr, uint32_t new_len) {
+    if (arr != NULL && arr->owner == NULL && new_len <= arr->cap) {
+        arr->len = new_len;
+    }
 }
 
 uint8_t *flick_array_data(const flick_array_t *arr) {
@@ -395,35 +541,20 @@ flick_owned_array_t *flick_owned_new(flick_array_t *backing, uint32_t start, uin
 }
 
 uint32_t flick_owned_len(const flick_owned_array_t *arr) {
-    if (arr == NULL || arr->end < arr->start) {
-        return 0u;
-    }
-    return arr->end - arr->start;
+    return (arr == NULL || arr->end < arr->start) ? 0u : (arr->end - arr->start);
 }
 
-uint32_t flick_owned_start(const flick_owned_array_t *arr) {
-    return arr != NULL ? arr->start : 0u;
-}
-
-uint32_t flick_owned_end(const flick_owned_array_t *arr) {
-    return arr != NULL ? arr->end : 0u;
-}
-
-flick_array_t *flick_owned_backing(const flick_owned_array_t *arr) {
-    return arr != NULL ? arr->backing : NULL;
-}
+uint32_t flick_owned_start(const flick_owned_array_t *arr) { return arr != NULL ? arr->start : 0u; }
+uint32_t flick_owned_end(const flick_owned_array_t *arr) { return arr != NULL ? arr->end : 0u; }
+flick_array_t *flick_owned_backing(const flick_owned_array_t *arr) { return arr != NULL ? arr->backing : NULL; }
 
 uint8_t *flick_owned_data_ptr(const flick_owned_array_t *arr) {
-    if (arr == NULL || arr->backing == NULL || arr->backing->data == NULL) {
-        return NULL;
-    }
+    if (arr == NULL || arr->backing == NULL || arr->backing->data == NULL) { return NULL; }
     return arr->backing->data + (size_t)arr->start * (size_t)arr->backing->elem_size;
 }
 
 flick_owned_array_t *flick_owned_slice_view(const flick_owned_array_t *arr) {
-    if (arr == NULL || arr->backing == NULL) {
-        return NULL;
-    }
+    if (arr == NULL || arr->backing == NULL) { return NULL; }
     (void)flick_rc_retain(&arr->backing->header);
     return flick_owned_new(arr->backing, arr->start, arr->end);
 }
@@ -435,43 +566,23 @@ flick_array_t *flick_owned_to_list(const flick_owned_array_t *arr) {
     uint32_t len = flick_owned_len(arr);
     flick_array_t *b = arr->backing;
     flick_array_t *out = flick_array_new(len, len, b->elem_size, b->elem_kind, FLICK_TAG_LIST);
-    if (out == NULL) {
-        return NULL;
-    }
+    if (out == NULL) { return NULL; }
     if (len > 0u && b->data != NULL) {
-        arr_memcpy(
-            out->data,
-            b->data + (size_t)arr->start * (size_t)b->elem_size,
-            (size_t)len * (size_t)b->elem_size
-        );
+        arr_memcpy(out->data, b->data + (size_t)arr->start * (size_t)b->elem_size, (size_t)len * (size_t)b->elem_size);
         if (b->elem_kind == (uint32_t)FLICK_ELEM_PTR) {
             flick_header_t **slots = (flick_header_t **)out->data;
             for (uint32_t i = 0u; i < len; ++i) {
-                if (slots[i] != NULL) {
-                    (void)flick_rc_retain(slots[i]);
-                }
+                if (slots[i] != NULL) { (void)flick_rc_retain(slots[i]); }
             }
         }
     }
     return out;
 }
 
-/*
- * Returns: 0 = adjacent join OK, 1 = UnrelatedBacking, 2 = Overlapping,
- * 3 = Reordered, 4 = NonAdjacent. Matches OwnedArray.Core.JoinError order.
- */
+/* Returns: 0 = adjacent join OK, 1 = UnrelatedBacking, 2 = Overlapping, 3 = Reordered, 4 = NonAdjacent. */
 int32_t flick_owned_join_check(const flick_owned_array_t *lhs, const flick_owned_array_t *rhs) {
-    if (lhs == NULL || rhs == NULL || lhs->backing != rhs->backing) {
-        return 1;
-    }
-    if (lhs->end == rhs->start) {
-        return 0;
-    }
-    if (lhs->start < rhs->end && rhs->start < lhs->end) {
-        return 2;
-    }
-    if (lhs->start >= rhs->end) {
-        return 3;
-    }
-    return 4;
+    if (lhs == NULL || rhs == NULL || lhs->backing != rhs->backing) { return 1; }
+    if (lhs->end == rhs->start) { return 0; }
+    if (lhs->start < rhs->end && rhs->start < lhs->end) { return 2; }
+    return lhs->start >= rhs->end ? 3 : 4;
 }

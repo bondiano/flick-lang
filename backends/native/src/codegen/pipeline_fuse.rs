@@ -227,6 +227,15 @@ fn pre_inline_pipeline_helpers(
             changed = true;
             return;
         }
+        // 1b. Inline pure consumer helpers applied to a fusable List producer
+        //     (e.g. `sum (List.map .value rows)` -> `List.fold_left ... (List.map .value rows)`).
+        if let Some(expanded) =
+            try_inline_pipeline_consumer_helper(node, module_name, helpers, fresh, known)
+        {
+            *node = expanded;
+            changed = true;
+            return;
+        }
         // 2. Inline bare pure leaf helpers passed as direct callbacks to fusable List ops
         //    (e.g. `List.initialize n make_signal` -> `List.initialize n (fun i -> ...)`).
         if try_inline_pipeline_callback_global(node, module_name, helpers, fresh, known) {
@@ -275,6 +284,86 @@ fn try_expand_lambda_factory(
             subst.insert(p.clone(), (*arg).clone());
         }
     }
+    subst_locals(&mut body, &subst);
+    body.span = node.span;
+    if body.ty.is_none() {
+        body.ty.clone_from(&node.ty);
+    }
+    Some(body)
+}
+
+fn is_fusable_list_producer(expr: &Expr, known: &Known<'_>) -> bool {
+    let (head, args) = expr.pure_spine();
+    let ExprKind::Global { module, name, .. } = &head.kind else {
+        return false;
+    };
+    if args.is_empty() {
+        return false;
+    }
+    known.is(flick_ir::Lang::ListMap, module, name)
+        || known.is(flick_ir::Lang::ListFilter, module, name)
+        || known.is(flick_ir::Lang::ListFilterMap, module, name)
+        || (matches!(module.as_str(), "List" | "List.Core")
+            && known.builtin(module)
+            && matches!(name.as_str(), "range" | "initialize" | "zip" | "reverse"))
+}
+
+fn body_contains_list_consumer(expr: &Expr, known: &Known<'_>) -> bool {
+    let mut found = false;
+    expr.walk_preorder(&mut |node| {
+        if let ExprKind::Global { module, name, .. } = &node.kind
+            && (known.is(flick_ir::Lang::ListFoldLeft, module, name)
+                || known.is(flick_ir::Lang::ListMap, module, name)
+                || known.is(flick_ir::Lang::ListFilter, module, name)
+                || known.is(flick_ir::Lang::ListFilterMap, module, name)
+                || (matches!(module.as_str(), "List" | "List.Core")
+                    && known.builtin(module)
+                    && matches!(name.as_str(), "all" | "any" | "count_by" | "length")))
+        {
+            found = true;
+        }
+    });
+    found
+}
+
+fn try_inline_pipeline_consumer_helper(
+    node: &Expr,
+    module_name: &str,
+    helpers: &BTreeMap<String, PureHelper>,
+    fresh: &mut usize,
+    known: &Known<'_>,
+) -> Option<Expr> {
+    let (head, args) = node.pure_spine();
+    let ExprKind::Global { module, name, .. } = &head.kind else {
+        return None;
+    };
+    if module != module_name || args.len() != 1 {
+        return None;
+    }
+    let helper = helpers.get(name)?;
+    if helper.params.len() != 1 || !is_fusable_list_producer(args[0], known) {
+        return None;
+    }
+    if !body_contains_list_consumer(&helper.body, known) {
+        return None;
+    }
+    let Pat::Bind(pname) = &helper.params[0].pat else {
+        return None;
+    };
+    let mut uses = 0usize;
+    each_use(&helper.body, &mut |u| {
+        if u == pname {
+            uses += 1;
+        }
+    });
+    if uses != 1 {
+        return None;
+    }
+    let mut body = helper.body.clone();
+    let suffix = format!("$pi{}", next_id(fresh));
+    rename(&mut body, &suffix);
+    let mut subst = HashMap::new();
+    subst.insert(pname.clone(), args[0].clone());
     subst_locals(&mut body, &subst);
     body.span = node.span;
     if body.ty.is_none() {

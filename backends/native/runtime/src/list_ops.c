@@ -1,0 +1,252 @@
+/*
+ * High-performance freestanding C99 dense List kernels (`range`, `reverse`,
+ * 4-pass LSD radix sort for Int, heapsort/insertion sort for Float and String).
+ */
+#include "flick_native_ext.h"
+
+#ifdef __wasm__
+static void *lo_alloc(size_t n) { return flick_wasm_calloc(1u, n); }
+static void lo_free(void *p) { flick_wasm_free(p); }
+static void lo_memcpy(void *dst, const void *src, size_t n) {
+    uint8_t *d = (uint8_t *)dst;
+    const uint8_t *s = (const uint8_t *)src;
+    for (size_t i = 0u; i < n; ++i) d[i] = s[i];
+}
+#else
+#include <stdlib.h>
+#include <string.h>
+static void *lo_alloc(size_t n) { return malloc(n); }
+static void lo_free(void *p) { free(p); }
+static void lo_memcpy(void *dst, const void *src, size_t n) {
+    if (n > 0u) memcpy(dst, src, n);
+}
+#endif
+
+flick_array_t *flick_list_range_i32(int32_t start, int32_t end) {
+    int64_t diff = (int64_t)end - (int64_t)start;
+    uint32_t n = diff > 0 ? (uint32_t)diff : 0u;
+    flick_array_t *out = flick_array_new(n, n, 4u, (uint32_t)FLICK_ELEM_SCALAR, FLICK_TAG_LIST);
+    if (out == NULL) return NULL;
+    int32_t *dst = (int32_t *)out->data;
+    for (uint32_t i = 0u; i < n; ++i) {
+        dst[i] = start + (int32_t)i;
+    }
+    return out;
+}
+
+flick_array_t *flick_list_reverse(const flick_array_t *xs) {
+    if (xs == NULL) {
+        return flick_array_new(0u, 0u, 4u, (uint32_t)FLICK_ELEM_SCALAR, FLICK_TAG_LIST);
+    }
+    uint32_t n = xs->len;
+    uint32_t es = xs->elem_size;
+    uint32_t ek = xs->elem_kind;
+    flick_array_t *out = flick_array_new(n, n, es, ek, FLICK_TAG_LIST);
+    if (out == NULL) return NULL;
+    out->elem_drop = xs->elem_drop;
+    out->elem_retain = xs->elem_retain;
+    if (n == 0u) return out;
+    if (ek == (uint32_t)FLICK_ELEM_PTR) {
+        flick_header_t *const *src = (flick_header_t *const *)xs->data;
+        flick_header_t **dst = (flick_header_t **)out->data;
+        for (uint32_t i = 0u; i < n; ++i) {
+            flick_header_t *p = src[n - 1u - i];
+            if (p != NULL) (void)flick_rc_retain(p);
+            dst[i] = p;
+        }
+    } else if (ek == (uint32_t)FLICK_ELEM_AGG_MANAGED) {
+        for (uint32_t i = 0u; i < n; ++i) {
+            uint8_t *dst_el = out->data + (size_t)i * (size_t)es;
+            lo_memcpy(dst_el, xs->data + (size_t)(n - 1u - i) * (size_t)es, (size_t)es);
+            if (out->elem_retain != NULL) out->elem_retain(dst_el);
+        }
+    } else if (es == 4u) {
+        const uint32_t *src = (const uint32_t *)xs->data;
+        uint32_t *dst = (uint32_t *)out->data;
+        for (uint32_t i = 0u; i < n; ++i) dst[i] = src[n - 1u - i];
+    } else if (es == 8u) {
+        const uint64_t *src = (const uint64_t *)xs->data;
+        uint64_t *dst = (uint64_t *)out->data;
+        for (uint32_t i = 0u; i < n; ++i) dst[i] = src[n - 1u - i];
+    } else if (es == 1u) {
+        const uint8_t *src = xs->data;
+        uint8_t *dst = out->data;
+        for (uint32_t i = 0u; i < n; ++i) dst[i] = src[n - 1u - i];
+    } else {
+        for (uint32_t i = 0u; i < n; ++i) {
+            lo_memcpy(
+                out->data + (size_t)i * (size_t)es,
+                xs->data + (size_t)(n - 1u - i) * (size_t)es,
+                (size_t)es
+            );
+        }
+    }
+    return out;
+}
+
+static void ins_sort_i32(int32_t *a, uint32_t n) {
+    for (uint32_t i = 1u; i < n; ++i) {
+        int32_t v = a[i];
+        uint32_t j = i;
+        while (j > 0u && a[j - 1u] > v) {
+            a[j] = a[j - 1u];
+            --j;
+        }
+        a[j] = v;
+    }
+}
+
+static void sift_i32(int32_t *a, uint32_t root, uint32_t end) {
+    while (root * 2u + 1u < end) {
+        uint32_t ch = root * 2u + 1u;
+        if (ch + 1u < end && a[ch] < a[ch + 1u]) ++ch;
+        if (a[root] < a[ch]) {
+            int32_t tmp = a[root]; a[root] = a[ch]; a[ch] = tmp;
+            root = ch;
+        } else {
+            break;
+        }
+    }
+}
+
+static void heap_sort_i32(int32_t *a, uint32_t n) {
+    for (int64_t i = (int64_t)(n / 2u) - 1; i >= 0; --i) sift_i32(a, (uint32_t)i, n);
+    for (uint32_t end = n; end > 1u; --end) {
+        int32_t tmp = a[0]; a[0] = a[end - 1u]; a[end - 1u] = tmp;
+        sift_i32(a, 0u, end - 1u);
+    }
+}
+
+/* 4-pass 8-bit LSD radix sort with sign-bit flip (O(N), ~2.5 ms for 200k i32s). */
+flick_array_t *flick_list_sort_i32(const flick_array_t *xs) {
+    flick_array_t *out = flick_array_clone(xs, FLICK_TAG_LIST);
+    if (out == NULL || out->len <= 1u) return out;
+    uint32_t n = out->len;
+    int32_t *a = (int32_t *)out->data;
+    if (n <= 48u) {
+        ins_sort_i32(a, n);
+        return out;
+    }
+    if (n < 256u) {
+        heap_sort_i32(a, n);
+        return out;
+    }
+    uint32_t *tmp = (uint32_t *)lo_alloc((size_t)n * sizeof(uint32_t));
+    if (tmp == NULL) {
+        heap_sort_i32(a, n);
+        return out;
+    }
+    uint32_t *src = (uint32_t *)a;
+    uint32_t *dst = tmp;
+    /* Flip sign bit so unsigned order == signed i32 order. */
+    for (uint32_t i = 0u; i < n; ++i) src[i] ^= 0x80000000u;
+    uint32_t counts[4][256];
+    for (uint32_t p = 0u; p < 4u; ++p) {
+        for (uint32_t b = 0u; b < 256u; ++b) counts[p][b] = 0u;
+    }
+    for (uint32_t i = 0u; i < n; ++i) {
+        uint32_t v = src[i];
+        counts[0][v & 0xFFu] += 1u;
+        counts[1][(v >> 8u) & 0xFFu] += 1u;
+        counts[2][(v >> 16u) & 0xFFu] += 1u;
+        counts[3][(v >> 24u) & 0xFFu] += 1u;
+    }
+    for (uint32_t p = 0u; p < 4u; ++p) {
+        /* Skip pass if all values share the same byte! */
+        uint32_t sum = 0u;
+        bool skip = false;
+        for (uint32_t b = 0u; b < 256u; ++b) {
+            uint32_t c = counts[p][b];
+            if (c == n) { skip = true; break; }
+            counts[p][b] = sum;
+            sum += c;
+        }
+        if (skip) continue;
+        uint32_t shift = p * 8u;
+        uint32_t *off = counts[p];
+        for (uint32_t i = 0u; i < n; ++i) {
+            uint32_t v = src[i];
+            dst[off[(v >> shift) & 0xFFu]++] = v;
+        }
+        uint32_t *sw = src; src = dst; dst = sw;
+    }
+    if (src != (uint32_t *)a) {
+        for (uint32_t i = 0u; i < n; ++i) ((uint32_t *)a)[i] = src[i] ^ 0x80000000u;
+    } else {
+        for (uint32_t i = 0u; i < n; ++i) src[i] ^= 0x80000000u;
+    }
+    lo_free(tmp);
+    return out;
+}
+
+static bool f64_lt(double a, double b) {
+    /* Total order matching IEEE/Flick compare (NaN last). */
+    if (a != a) return false;
+    if (b != b) return true;
+    return a < b;
+}
+
+static void sift_f64(double *a, uint32_t root, uint32_t end) {
+    while (root * 2u + 1u < end) {
+        uint32_t ch = root * 2u + 1u;
+        if (ch + 1u < end && f64_lt(a[ch], a[ch + 1u])) ++ch;
+        if (f64_lt(a[root], a[ch])) {
+            double tmp = a[root]; a[root] = a[ch]; a[ch] = tmp;
+            root = ch;
+        } else {
+            break;
+        }
+    }
+}
+
+flick_array_t *flick_list_sort_f64(const flick_array_t *xs) {
+    flick_array_t *out = flick_array_clone(xs, FLICK_TAG_LIST);
+    if (out == NULL || out->len <= 1u) return out;
+    uint32_t n = out->len;
+    double *a = (double *)out->data;
+    for (int64_t i = (int64_t)(n / 2u) - 1; i >= 0; --i) sift_f64(a, (uint32_t)i, n);
+    for (uint32_t end = n; end > 1u; --end) {
+        double tmp = a[0]; a[0] = a[end - 1u]; a[end - 1u] = tmp;
+        sift_f64(a, 0u, end - 1u);
+    }
+    return out;
+}
+
+static int32_t lo_utf16_cmp(const flick_utf16_t *a, const flick_utf16_t *b) {
+    if (a == b) return 0;
+    uint32_t alen = a != NULL ? a->len : 0u;
+    uint32_t blen = b != NULL ? b->len : 0u;
+    uint32_t n = alen < blen ? alen : blen;
+    for (uint32_t i = 0u; i < n; ++i) {
+        if (a->units[i] != b->units[i]) {
+            return a->units[i] < b->units[i] ? -1 : 1;
+        }
+    }
+    return alen < blen ? -1 : (alen > blen ? 1 : 0);
+}
+
+static void sift_utf16(flick_utf16_t **a, uint32_t root, uint32_t end) {
+    while (root * 2u + 1u < end) {
+        uint32_t ch = root * 2u + 1u;
+        if (ch + 1u < end && lo_utf16_cmp(a[ch], a[ch + 1u]) < 0) ++ch;
+        if (lo_utf16_cmp(a[root], a[ch]) < 0) {
+            flick_utf16_t *tmp = a[root]; a[root] = a[ch]; a[ch] = tmp;
+            root = ch;
+        } else {
+            break;
+        }
+    }
+}
+
+flick_array_t *flick_list_sort_utf16(const flick_array_t *xs) {
+    flick_array_t *out = flick_array_clone(xs, FLICK_TAG_LIST);
+    if (out == NULL || out->len <= 1u) return out;
+    uint32_t n = out->len;
+    flick_utf16_t **a = (flick_utf16_t **)out->data;
+    for (int64_t i = (int64_t)(n / 2u) - 1; i >= 0; --i) sift_utf16(a, (uint32_t)i, n);
+    for (uint32_t end = n; end > 1u; --end) {
+        flick_utf16_t *tmp = a[0]; a[0] = a[end - 1u]; a[end - 1u] = tmp;
+        sift_utf16(a, 0u, end - 1u);
+    }
+    return out;
+}

@@ -5,49 +5,7 @@
  * sorts virtual ring points once on `freeze` using in-place heapsort (zero
  * libc/malloc/qsort/OS calls; 0 Wasm imports).
  */
-#include "flick_native.h"
-
-typedef struct flick_ring_node_entry {
-    flick_utf16_t *name;
-    flick_val_t node;
-    double weight;
-} flick_ring_node_entry_t;
-
-typedef struct flick_ring_point {
-    int32_t hash;
-    uint32_t node_idx;
-} flick_ring_point_t;
-
-typedef struct flick_ring_nodes_buf {
-    flick_header_t header;
-    uint32_t len;
-    uint32_t cap;
-    flick_ring_node_entry_t items[1];
-} flick_ring_nodes_buf_t;
-
-typedef struct flick_ring_points_buf {
-    flick_header_t header;
-    uint32_t len;
-    uint32_t pad;
-    flick_ring_point_t items[1];
-} flick_ring_points_buf_t;
-
-struct flick_hashring {
-    flick_header_t header;
-    double base;
-    flick_ring_nodes_buf_t *nodes;
-    flick_ring_points_buf_t *points;
-};
-
-struct flick_hashring_transient {
-    flick_header_t header;
-    uint64_t token;
-    double base;
-    flick_ring_nodes_buf_t *nodes;
-    flick_ring_points_buf_t *orig_points;
-    uint32_t dirty;
-    uint32_t frozen;
-};
+#include "collections_hashring_internal.h"
 
 static void drop_ring_nodes_buf(flick_header_t *hdr) {
     flick_ring_nodes_buf_t *buf = (flick_ring_nodes_buf_t *)hdr;
@@ -68,8 +26,10 @@ static void drop_hashring(flick_header_t *hdr) {
     flick_hashring_t *r = (flick_hashring_t *)hdr;
     flick_rc_release(r->nodes != NULL ? &r->nodes->header : NULL);
     flick_rc_release(r->points != NULL ? &r->points->header : NULL);
+    flick_rc_release(r->key_fn);
     r->nodes = NULL;
     r->points = NULL;
+    r->key_fn = NULL;
 }
 
 static void drop_hashring_transient(flick_header_t *hdr) {
@@ -121,9 +81,12 @@ static int32_t hash_ring_point_key(const flick_utf16_t *name, uint32_t one_based
     uint32_t h = 5381u;
     for (uint32_t i = 0u; i < dlen; ++i) { h = (h * 33u) ^ (uint32_t)digits[i]; }
     h = (h * 33u) ^ (uint32_t)':';
-    uint32_t nlen = flick_utf16_len(name);
-    for (uint32_t i = nlen; i > 0u; --i) {
-        h = (h * 33u) ^ (uint32_t)flick_utf16_unit_at(name, i - 1u);
+    uint32_t nlen = name != NULL ? name->len : 0u;
+    if (nlen > 0u) {
+        const uint16_t *nu = name->units;
+        for (uint32_t i = nlen; i > 0u; --i) {
+            h = (h * 33u) ^ (uint32_t)nu[i - 1u];
+        }
     }
     return (int32_t)flick_hash_optimize_u32(h);
 }
@@ -194,8 +157,11 @@ static flick_ring_points_buf_t *build_sorted_points(const flick_ring_nodes_buf_t
     return pts;
 }
 
-static flick_hashring_t *alloc_hashring(
-    double base, flick_ring_nodes_buf_t *nodes, flick_ring_points_buf_t *points
+flick_hashring_t *flick_hashring_alloc_internal(
+    double base,
+    flick_ring_nodes_buf_t *nodes,
+    flick_ring_points_buf_t *points,
+    flick_header_t *key_fn
 ) {
     flick_hashring_t *r = (flick_hashring_t *)flick_rc_alloc(
         (uint32_t)sizeof(flick_hashring_t), FLICK_TAG_HASHRING, drop_hashring
@@ -203,18 +169,29 @@ static flick_hashring_t *alloc_hashring(
     if (r == NULL) {
         flick_rc_release(nodes != NULL ? &nodes->header : NULL);
         flick_rc_release(points != NULL ? &points->header : NULL);
+        flick_rc_release(key_fn);
         return NULL;
     }
     r->base = base;
     r->nodes = nodes;
     r->points = points;
+    r->key_fn = key_fn;
     return r;
+}
+
+static flick_hashring_t *alloc_hashring(
+    double base,
+    flick_ring_nodes_buf_t *nodes,
+    flick_ring_points_buf_t *points,
+    flick_header_t *key_fn
+) {
+    return flick_hashring_alloc_internal(base, nodes, points, key_fn);
 }
 
 flick_hashring_t *flick_hashring_make(int32_t base_weight) {
     double base = (double)base_weight;
     if (base < 1.0) { base = 1.0; }
-    return alloc_hashring(base, NULL, NULL);
+    return alloc_hashring(base, NULL, NULL, NULL);
 }
 
 uint32_t flick_hashring_size(const flick_hashring_t *ring) {
@@ -283,7 +260,8 @@ flick_hashring_t *flick_hashring_add(
         nb->len += 1u;
     }
     flick_ring_points_buf_t *pts = build_sorted_points(nb, ring->base);
-    return alloc_hashring(ring->base, nb, pts);
+    flick_header_t *kf = ring->key_fn != NULL ? flick_rc_retain(ring->key_fn) : NULL;
+    return alloc_hashring(ring->base, nb, pts, kf);
 }
 
 flick_hashring_t *flick_hashring_remove(const flick_hashring_t *ring, const flick_utf16_t *name) {
@@ -299,7 +277,8 @@ flick_hashring_t *flick_hashring_remove(const flick_hashring_t *ring, const flic
         nb->len += 1u;
     }
     flick_ring_points_buf_t *pts = build_sorted_points(nb, ring->base);
-    return alloc_hashring(ring->base, nb, pts);
+    flick_header_t *kf = ring->key_fn != NULL ? flick_rc_retain(ring->key_fn) : NULL;
+    return alloc_hashring(ring->base, nb, pts, kf);
 }
 
 flick_hashring_transient_t *flick_hashring_begin_transient(const flick_hashring_t *ring) {
@@ -316,6 +295,7 @@ flick_hashring_transient_t *flick_hashring_begin_transient(const flick_hashring_
         ? (flick_ring_nodes_buf_t *)flick_rc_retain(&ring->nodes->header) : NULL;
     h->orig_points = ring->points != NULL
         ? (flick_ring_points_buf_t *)flick_rc_retain(&ring->points->header) : NULL;
+    h->key_fn = ring->key_fn != NULL ? flick_rc_retain(ring->key_fn) : NULL;
     h->dirty = 0u;
     h->frozen = 0u;
     flick_coll_stat_session();
@@ -396,24 +376,29 @@ flick_hashring_t *flick_hashring_freeze(flick_hashring_transient_t *handle) {
     if (handle->dirty != 0u) {
         flick_rc_release(handle->orig_points != NULL ? &handle->orig_points->header : NULL);
     }
+    flick_header_t *kf = handle->key_fn;
     double base = handle->base;
     handle->nodes = NULL;
     handle->orig_points = NULL;
+    handle->key_fn = NULL;
     handle->dirty = 0u;
     handle->token = 0u;
     handle->frozen = 1u;
-    return alloc_hashring(base, nodes, pts);
+    return alloc_hashring(base, nodes, pts, kf);
 }
 
 void flick_hashring_abort(flick_hashring_transient_t *handle) {
     if (handle == NULL) { return; }
     flick_ring_nodes_buf_t *nodes = handle->nodes;
     flick_ring_points_buf_t *pts = handle->orig_points;
+    flick_header_t *kf = handle->key_fn;
     handle->nodes = NULL;
     handle->orig_points = NULL;
+    handle->key_fn = NULL;
     handle->dirty = 0u;
     handle->token = 0u;
     handle->frozen = 1u;
     flick_rc_release(nodes != NULL ? &nodes->header : NULL);
     flick_rc_release(pts != NULL ? &pts->header : NULL);
+    flick_rc_release(kf);
 }

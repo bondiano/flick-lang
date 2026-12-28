@@ -184,10 +184,9 @@ impl FnLower<'_> {
                     "{clen} = select i1 {neg}, i32 0, i32 {}",
                     len_raw.repr
                 ));
-                let arr = self.fw.fresh_reg("arr");
-                self.fw.emit(&format!(
-                    "{arr} = call ptr @flick_array_new(i32 {clen}, i32 {clen}, i32 {elem_size}, i32 {elem_kind}, i16 {TAG_ARRAY})"
-                ));
+                let arr = self.emit_array_new_for_layout(
+                    &clen, &clen, elem_ty, elem_size, elem_kind, TAG_ARRAY, "arr",
+                );
                 let arr_val = LlvmVal::new(LlvmType::Ptr, arr);
 
                 // Fill 0..clen with `init_val` (retaining each copy if managed).
@@ -218,7 +217,17 @@ impl FnLower<'_> {
                     );
                     boxed
                 } else {
-                    self.coerce(init_val.clone(), elem_ty)
+                    let c = self.coerce(init_val.clone(), elem_ty);
+                    if elem_kind == 2 {
+                        super::ownership::emit_retain_val(
+                            self.catalog,
+                            self.mw,
+                            self.rt,
+                            &mut self.fw,
+                            &c,
+                        );
+                    }
+                    c
                 };
                 emit_array_element_store(
                     self,
@@ -325,6 +334,17 @@ impl FnLower<'_> {
                 let store_v = if elem_kind == 1 {
                     self.coerce(val, LlvmType::Ptr)
                 } else {
+                    if elem_kind == 2 {
+                        let d = self.fw.fresh_reg("as.d");
+                        self.fw.emit(&format!(
+                            "{d} = call ptr @flick_array_data(ptr {})",
+                            arr.repr
+                        ));
+                        let old = super::collections::emit_raw_data_load(
+                            self, &d, &idx, elem_ty, elem_size,
+                        );
+                        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &old);
+                    }
                     self.coerce(val, elem_ty)
                 };
                 emit_array_element_store(self, &arr, &idx, store_v, elem_ty, elem_size, elem_kind);

@@ -10,7 +10,6 @@ use super::CodegenError;
 use super::expr::{FnLower, LoopTarget, expand_direct_closure_captures};
 use super::numeric::LlvmVal;
 use super::ownership::{collect_used_locals, emit_release_val};
-use super::runtime_calls::TAG_ADT;
 use super::types::{LlvmType, llvm_type_of_rep_unboxed};
 use super::unboxed::emit_construct_unboxed;
 
@@ -474,16 +473,7 @@ impl FnLower<'_> {
                 &[],
             ));
         }
-        let reuse_tok = self.pending_reuse.take();
-        Ok(self.rt.emit_heap_aggregate_with_reuse(
-            self.mw,
-            &mut self.fw,
-            self.catalog,
-            reuse_tok.as_ref(),
-            TAG_ADT,
-            &info.tag.to_string(),
-            &[],
-        ))
+        Ok(self.emit_static_nullary_adt(info.tag))
     }
 
     pub(super) fn lower_handle(

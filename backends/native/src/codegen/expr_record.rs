@@ -151,6 +151,46 @@ impl FnLower<'_> {
         Ok(out)
     }
 
+    pub(super) fn extract_record_field_borrowed(
+        &mut self,
+        rec: &LlvmVal,
+        record_expr: &SpecExpr,
+        label: &str,
+        span: Span,
+    ) -> Result<LlvmVal, CodegenError> {
+        let fields = self
+            .resolve_record_fields(expr_type(record_expr))
+            .ok_or_else(|| {
+                CodegenError::at(span, format!("cannot resolve layout for `.{label}`"))
+            })?;
+        let index = fields
+            .iter()
+            .position(|(l, _)| l == label)
+            .ok_or_else(|| CodegenError::at(span, format!("unknown record field `{label}`")))?;
+        let ftypes: Vec<LlvmType> = fields.iter().map(|(_, t)| *t).collect();
+        match rec.ty {
+            LlvmType::Agg(agg_id) => Ok(emit_extract_unboxed_field(
+                self.catalog,
+                &mut self.fw,
+                rec,
+                agg_id,
+                0,
+                index,
+            )),
+            LlvmType::Ptr => Ok(self.rt.emit_load_aggregate_field(
+                &mut self.fw,
+                self.catalog,
+                rec,
+                &ftypes,
+                index,
+            )),
+            _ => Err(CodegenError::at(
+                span,
+                "field projection on non-aggregate value",
+            )),
+        }
+    }
+
     pub(super) fn lower_field_by_label(
         &mut self,
         record: &SpecExpr,
@@ -158,6 +198,15 @@ impl FnLower<'_> {
         span: Span,
         live_after: &BTreeSet<String>,
     ) -> Result<LlvmVal, CodegenError> {
+        if let SpecExprKind::Local(rname) = &uncoerced(record).kind
+            && self
+                .moved_record_field
+                .as_ref()
+                .is_some_and(|(mname, mlabel, _, _)| mname == rname && mlabel == label)
+            && let Some((_, _, _, moved_val)) = self.moved_record_field.take()
+        {
+            return Ok(moved_val);
+        }
         let Some(fields) = self.resolve_record_fields(expr_type(record)) else {
             if label == "_tag" {
                 let (rec, rel_rec) = self.borrow_expr(record, live_after)?;
@@ -237,6 +286,10 @@ impl FnLower<'_> {
         )
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles Perceus last-use unique-field move and general closed-record update"
+    )]
     pub(super) fn lower_record_update_by_label(
         &mut self,
         record: &SpecExpr,
@@ -256,10 +309,77 @@ impl FnLower<'_> {
         for (_, expr) in updates {
             collect_used_locals(expr, &self.direct_closures, &mut base_live);
         }
-        let (base_val, rel_base) = self.borrow_expr(record, &base_live)?;
+        let base_rec = uncoerced(record);
+        if let SpecExprKind::Local(base_name) = &base_rec.kind
+            && updates.len() == 1
+            && out_fields.len() == base_fields.len()
+            && self.owned.contains_key(base_name)
+            && !live_after.contains(base_name)
+            && !self.is_protected_outer(base_name)
+            && self.moved_record_field.is_none()
+            && let Some(base_val) = self.locals.get(base_name).cloned()
+            && let LlvmType::Agg(agg_id) = base_val.ty
+            && let Some(upd_idx) = base_fields.iter().position(|(l, _)| l == &updates[0].0)
+            && let Some(uses_field) = super::expr_borrow::single_record_field_use(
+                &updates[0].1,
+                base_name,
+                &updates[0].0,
+                upd_idx,
+            )
+        {
+            self.owned.remove(base_name);
+            let mut extracted = Vec::with_capacity(base_fields.len());
+            for i in 0..base_fields.len() {
+                extracted.push(emit_extract_unboxed_field(
+                    self.catalog,
+                    &mut self.fw,
+                    &base_val,
+                    agg_id,
+                    0,
+                    i,
+                ));
+            }
+            let old_upd = extracted[upd_idx].clone();
+            if uses_field {
+                self.moved_record_field =
+                    Some((base_name.clone(), updates[0].0.clone(), upd_idx, old_upd));
+            } else if self.catalog.is_managed(old_upd.ty) {
+                emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &old_upd);
+            }
+            let upd_val = self.lower_expr_live(&updates[0].1, live_after)?;
+            if let Some((_, _, _, unconsumed)) = self.moved_record_field.take()
+                && self.catalog.is_managed(unconsumed.ty)
+            {
+                emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &unconsumed);
+            }
+            let mut vals = Vec::with_capacity(out_fields.len());
+            for (label, fty) in &out_fields {
+                if label == &updates[0].0 {
+                    vals.push(self.coerce(upd_val.clone(), *fty));
+                } else if let Some(idx) = base_fields.iter().position(|(l, _)| l == label) {
+                    vals.push(self.coerce(extracted[idx].clone(), *fty));
+                } else {
+                    return Err(CodegenError::at(
+                        span,
+                        format!("missing field `{label}` in record update"),
+                    ));
+                }
+            }
+            let out_is_unboxed = out_ty.is_some_and(|t| {
+                matches!(self.catalog.resolve_type(self.program, t), LlvmType::Agg(_))
+            });
+            let reuse_tok = if out_is_unboxed {
+                None
+            } else {
+                self.pending_reuse.take()
+            };
+            return Ok(self.finish_record_build(vals, out_ty, reuse_tok));
+        }
+        let (base_val, rel_base) = self.borrow_expr(base_rec, &base_live)?;
 
         let mut live_vec = vec![BTreeSet::new(); updates.len()];
         let mut acc = live_after.clone();
+        collect_used_locals(base_rec, &self.direct_closures, &mut acc);
         for i in (0..updates.len()).rev() {
             live_vec[i].clone_from(&acc);
             collect_used_locals(&updates[i].1, &self.direct_closures, &mut acc);
@@ -285,7 +405,23 @@ impl FnLower<'_> {
                 ));
             }
         }
-        let reuse_tok = if rel_base && base_val.ty == LlvmType::Ptr {
+        let release_base_local = !rel_base
+            && match &base_rec.kind {
+                SpecExprKind::Local(name)
+                    if self.owned.contains_key(name)
+                        && !live_after.contains(name)
+                        && !self.is_protected_outer(name) =>
+                {
+                    self.owned.remove(name);
+                    true
+                }
+                _ => false,
+            };
+        let release_base = rel_base || release_base_local;
+        let out_is_unboxed = out_ty.is_some_and(|t| {
+            matches!(self.catalog.resolve_type(self.program, t), LlvmType::Agg(_))
+        });
+        let reuse_tok = if !out_is_unboxed && release_base && base_val.ty == LlvmType::Ptr {
             Some(emit_drop_reuse_ptr(
                 self.mw,
                 self.rt,
@@ -293,10 +429,14 @@ impl FnLower<'_> {
                 &base_val,
             ))
         } else {
-            if rel_base {
+            if release_base {
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &base_val);
             }
-            self.pending_reuse.take()
+            if out_is_unboxed {
+                None
+            } else {
+                self.pending_reuse.take()
+            }
         };
         Ok(self.finish_record_build(vals, out_ty, reuse_tok))
     }
@@ -346,13 +486,20 @@ impl FnLower<'_> {
         if rel_r {
             emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &rval);
         }
-        let reuse_tok = if rel_l && lval.ty == LlvmType::Ptr {
+        let out_is_unboxed = out_ty.is_some_and(|t| {
+            matches!(self.catalog.resolve_type(self.program, t), LlvmType::Agg(_))
+        });
+        let reuse_tok = if !out_is_unboxed && rel_l && lval.ty == LlvmType::Ptr {
             Some(emit_drop_reuse_ptr(self.mw, self.rt, &mut self.fw, &lval))
         } else {
             if rel_l {
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &lval);
             }
-            self.pending_reuse.take()
+            if out_is_unboxed {
+                None
+            } else {
+                self.pending_reuse.take()
+            }
         };
         Ok(self.finish_record_build(vals, out_ty, reuse_tok))
     }

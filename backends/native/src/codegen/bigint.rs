@@ -123,6 +123,10 @@ impl RuntimeEmitter {
                 "declare noalias ptr @flick_bigint_to_utf16(ptr nocapture readonly) nounwind willreturn",
             ),
             (
+                "flick_bigint_parse_utf16",
+                "declare ptr @flick_bigint_parse_utf16(ptr nocapture readonly) nounwind willreturn",
+            ),
+            (
                 "flick_bigint_neg",
                 "declare noalias ptr @flick_bigint_neg(ptr nocapture readonly) nounwind willreturn",
             ),

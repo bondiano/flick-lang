@@ -126,6 +126,25 @@ impl FnLower<'_> {
         }
     }
 
+    /// Returns a pointer to a static immortal (`FLICK_FLAG_STATIC`) nullary heap
+    /// ADT singleton for `tag`, avoiding heap allocations and RC traffic.
+    pub(super) fn emit_static_nullary_adt(&mut self, tag: u32) -> LlvmVal {
+        self.rt.require_rc(self.mw);
+        let sym = format!("__flick_nullary_adt_{tag}");
+        if self.mw.emitted_helpers.insert(sym.clone()) {
+            let sz = if self.rt.profile.pointer_bits == 32 {
+                24u32
+            } else {
+                32u32
+            };
+            let _ = writeln!(
+                self.mw.globals,
+                "@{sym} = internal constant {{ %flick_header, i32 }} {{ %flick_header {{ i32 -1, i16 {TAG_ADT}, i16 1, i32 {sz}, i32 0, ptr null }}, i32 {tag} }}"
+            );
+        }
+        LlvmVal::new(LlvmType::Ptr, format!("@{sym}"))
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "emits closure thunk and environment for bare or partially applied ADT constructors"

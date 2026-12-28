@@ -199,6 +199,7 @@ impl RuntimeEmitter {
     )]
     pub fn require_collections(&mut self, mw: &mut ModuleWriter) {
         self.require_utf16(mw);
+        self.require_array(mw);
         self.usage.mark_collections();
         for (sym, decl) in [
             (

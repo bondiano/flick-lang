@@ -94,6 +94,10 @@ flick_utf16_t *flick_utf16_slice(const flick_utf16_t *str, uint32_t start, uint3
     if (end <= start) {
         return flick_utf16_from_units(NULL, 0u);
     }
+    if (start == 0u && end == str->len && (str->header.flags & FLICK_FLAG_ARENA) == 0u) {
+        (void)flick_rc_retain(&((flick_utf16_t *)str)->header);
+        return (flick_utf16_t *)str;
+    }
     return flick_utf16_from_units(str->units + start, end - start);
 }
 
@@ -121,6 +125,10 @@ flick_utf16_t *flick_utf16_slice_i32(const flick_utf16_t *str, int32_t start, in
     if (end <= start) {
         return flick_utf16_from_units(NULL, 0u);
     }
+    if (start == 0 && end == len && (str->header.flags & FLICK_FLAG_ARENA) == 0u) {
+        (void)flick_rc_retain(&((flick_utf16_t *)str)->header);
+        return (flick_utf16_t *)str;
+    }
     return flick_utf16_from_units(str->units + (uint32_t)start, (uint32_t)(end - start));
 }
 
@@ -133,9 +141,20 @@ int32_t flick_utf16_index_of(const flick_utf16_t *haystack, const flick_utf16_t 
     if (nlen > hlen) {
         return -1;
     }
+    if (nlen == 1u) {
+        uint16_t target = needle->units[0];
+        const uint16_t *u = haystack->units;
+        for (uint32_t i = 0u; i < hlen; ++i) {
+            if (u[i] == target) {
+                return (int32_t)i;
+            }
+        }
+        return -1;
+    }
     uint32_t limit = hlen - nlen;
+    uint16_t first = needle->units[0];
     for (uint32_t i = 0u; i <= limit; ++i) {
-        if (utf16_units_equal(haystack->units + i, needle->units, nlen)) {
+        if (haystack->units[i] == first && utf16_units_equal(haystack->units + i, needle->units, nlen)) {
             return (int32_t)i;
         }
     }
@@ -237,6 +256,20 @@ flick_utf16_t *flick_utf16_concat_owned(flick_utf16_t *lhs, const flick_utf16_t 
         flick_rc_release(&lhs->header);
         return out;
     }
+    if (out_len < 16u) {
+        flick_utf16_t *out = (flick_utf16_t *)flick_rc_alloc(
+            utf16_total_size(16u), FLICK_TAG_UTF16, NULL
+        );
+        if (out != NULL) {
+            out->len = out_len;
+            out->reserved = 16u;
+            utf16_copy_units(out->units, lhs->units, a_len);
+            utf16_copy_units(out->units + a_len, rhs->units, b_len);
+            out->units[out_len] = 0u;
+        }
+        flick_rc_release(&lhs->header);
+        return out;
+    }
     flick_utf16_t *out = flick_utf16_concat(lhs, rhs);
     flick_rc_release(&lhs->header);
     return out;
@@ -293,44 +326,81 @@ uint64_t flick_utf16_hash(const flick_utf16_t *str) {
     return hash;
 }
 
-flick_utf16_t *flick_utf16_from_i64(int64_t value) {
-    char buf[32];
-    uint32_t pos = 0u;
-    uint64_t mag = 0u;
-    bool neg = value < 0;
-    if (neg) {
-        mag = (uint64_t)(-(value + 1)) + 1u;
-    } else {
-        mag = (uint64_t)value;
-    }
-    char rev[24];
+static const char g_digit_pairs[201] =
+    "0001020304050607080910111213141516171819"
+    "2021222324252627282930313233343536373839"
+    "4041424344454647484950515253545556575859"
+    "6061626364656667686970717273747576777879"
+    "8081828384858687888990919293949596979899";
+
+static uint32_t format_u64_rev(uint64_t mag, uint16_t *rev) {
     uint32_t rlen = 0u;
-    do {
-        rev[rlen++] = (char)('0' + (mag % 10u));
-        mag /= 10u;
-    } while (mag != 0u);
+    while (mag >= 100u) {
+        uint64_t q = mag / 100u;
+        uint32_t rem = (uint32_t)(mag - q * 100u) * 2u;
+        rev[rlen++] = (uint16_t)(unsigned char)g_digit_pairs[rem + 1u];
+        rev[rlen++] = (uint16_t)(unsigned char)g_digit_pairs[rem];
+        mag = q;
+    }
+    if (mag >= 10u) {
+        uint32_t rem = (uint32_t)mag * 2u;
+        rev[rlen++] = (uint16_t)(unsigned char)g_digit_pairs[rem + 1u];
+        rev[rlen++] = (uint16_t)(unsigned char)g_digit_pairs[rem];
+    } else {
+        rev[rlen++] = (uint16_t)('0' + (uint32_t)mag);
+    }
+    return rlen;
+}
+
+flick_utf16_t *flick_utf16_prefix_i64(const char *prefix, uint32_t prefix_len, int64_t value) {
+    bool neg = value < 0;
+    uint64_t mag = neg ? ((uint64_t)(-(value + 1)) + 1u) : (uint64_t)value;
+    uint16_t rev[24];
+    uint32_t rlen = format_u64_rev(mag, rev);
+    uint32_t total_len = prefix_len + (neg ? 1u : 0u) + rlen;
+    flick_utf16_t *str = (flick_utf16_t *)flick_rc_alloc(
+        utf16_total_size(total_len), FLICK_TAG_UTF16, NULL
+    );
+    if (str == NULL) {
+        return NULL;
+    }
+    str->len = total_len;
+    str->reserved = 0u;
+    uint32_t pos = 0u;
+    for (uint32_t i = 0u; i < prefix_len; ++i) {
+        str->units[pos++] = (uint16_t)(unsigned char)prefix[i];
+    }
     if (neg) {
-        buf[pos++] = '-';
+        str->units[pos++] = (uint16_t)'-';
     }
     while (rlen > 0u) {
-        buf[pos++] = rev[--rlen];
+        str->units[pos++] = rev[--rlen];
     }
-    return flick_utf16_from_ascii(buf, pos);
+    str->units[pos] = 0u;
+    return str;
+}
+
+flick_utf16_t *flick_utf16_from_i64(int64_t value) {
+    return flick_utf16_prefix_i64(NULL, 0u, value);
 }
 
 flick_utf16_t *flick_utf16_from_u64(uint64_t value) {
-    char buf[32];
-    char rev[24];
-    uint32_t rlen = 0u;
-    uint32_t pos = 0u;
-    do {
-        rev[rlen++] = (char)('0' + (value % 10u));
-        value /= 10u;
-    } while (value != 0u);
-    while (rlen > 0u) {
-        buf[pos++] = rev[--rlen];
+    uint16_t rev[24];
+    uint32_t rlen = format_u64_rev(value, rev);
+    flick_utf16_t *str = (flick_utf16_t *)flick_rc_alloc(
+        utf16_total_size(rlen), FLICK_TAG_UTF16, NULL
+    );
+    if (str == NULL) {
+        return NULL;
     }
-    return flick_utf16_from_ascii(buf, pos);
+    str->len = rlen;
+    str->reserved = 0u;
+    uint32_t pos = 0u;
+    while (rlen > 0u) {
+        str->units[pos++] = rev[--rlen];
+    }
+    str->units[pos] = 0u;
+    return str;
 }
 
 static bool is_js_space_u16(uint16_t u) {
@@ -522,6 +592,50 @@ flick_utf16_t *flick_utf16_from_f64(double value) {
         int64_t iv = (int64_t)value;
         if ((double)iv == value) {
             return flick_utf16_from_i64(iv);
+        }
+    }
+    double abs_val = value < 0.0 ? -value : value;
+    if (abs_val >= 1e-3 && abs_val < 1e12) {
+        double scaled = abs_val * 1000.0;
+        uint64_t imag = (uint64_t)scaled;
+        if ((double)imag == scaled && ((double)imag / 1000.0) == abs_val) {
+            uint64_t int_part = imag / 1000u;
+            uint32_t frac = (uint32_t)(imag % 1000u);
+            if (frac == 0u) {
+                return flick_utf16_from_i64(value < 0.0 ? -(int64_t)int_part : (int64_t)int_part);
+            }
+            uint32_t fdigits = 3u;
+            while ((frac % 10u) == 0u) {
+                frac /= 10u;
+                fdigits -= 1u;
+            }
+            uint16_t irev[24];
+            uint32_t ilen = format_u64_rev(int_part, irev);
+            bool neg = value < 0.0;
+            uint32_t total_len = (neg ? 1u : 0u) + ilen + 1u + fdigits;
+            flick_utf16_t *out = (flick_utf16_t *)flick_rc_alloc(
+                utf16_total_size(total_len), FLICK_TAG_UTF16, NULL
+            );
+            if (out == NULL) {
+                return NULL;
+            }
+            out->len = total_len;
+            out->reserved = 0u;
+            uint32_t pos = 0u;
+            if (neg) {
+                out->units[pos++] = (uint16_t)'-';
+            }
+            while (ilen > 0u) {
+                out->units[pos++] = irev[--ilen];
+            }
+            out->units[pos++] = (uint16_t)'.';
+            uint32_t fpos = pos + fdigits;
+            for (uint32_t k = 0u; k < fdigits; ++k) {
+                out->units[--fpos] = (uint16_t)('0' + (frac % 10u));
+                frac /= 10u;
+            }
+            out->units[total_len] = 0u;
+            return out;
         }
     }
 #ifdef __wasm__

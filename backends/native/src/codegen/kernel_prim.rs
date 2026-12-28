@@ -192,10 +192,10 @@ impl FnLower<'_> {
         let lo_bits = self.fw.fresh_reg("hlo");
         let res = self.fw.fresh_reg("hopt");
         self.fw
-            .emit(&format!("{hi_bits} = and i32 {raw_u32}, -1073741824"));
+            .emit(&format!("{hi_bits} = and i32 {raw_u32}, -1073741825"));
         self.fw.emit(&format!("{sh} = lshr i32 {raw_u32}, 1"));
         self.fw
-            .emit(&format!("{lo_bits} = and i32 {sh}, 1073741823"));
+            .emit(&format!("{lo_bits} = and i32 {sh}, 1073741824"));
         self.fw
             .emit(&format!("{res} = or i32 {hi_bits}, {lo_bits}"));
         LlvmVal::new(LlvmType::I32, res)

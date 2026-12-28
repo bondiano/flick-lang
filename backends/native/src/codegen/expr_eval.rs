@@ -42,6 +42,9 @@ impl FnLower<'_> {
                 .ok_or_else(|| CodegenError::at(expr.span, "unsupported literal on native target")),
             SpecExprKind::Local(name) => self.use_local_owned(name, live_after, expr.span),
             SpecExprKind::Var(name) => {
+                if let Some(moved) = self.moved_vars.remove(name) {
+                    return Ok(moved);
+                }
                 let Some((slot, ty)) = self.vars.get(name).cloned() else {
                     return Err(CodegenError::at(
                         expr.span,
@@ -70,6 +73,11 @@ impl FnLower<'_> {
                 self.lower_short_circuit(lhs, rhs, false, live_after)
             }
             SpecExprKind::Binary(BinOp::Concat, lhs, rhs) => {
+                if let Some(fast) =
+                    self.try_lower_prefix_show_int_concat(lhs, rhs, expr, live_after)?
+                {
+                    return Ok(fast);
+                }
                 let mut lhs_live = live_after.clone();
                 collect_used_locals(rhs, &self.direct_closures, &mut lhs_live);
                 let tmark = self.wasm_temps_mark();
@@ -184,6 +192,15 @@ impl FnLower<'_> {
                 self.lower_field_by_label(record, label, expr.span, live_after)
             }
             SpecExprKind::FieldOffset { record, index, .. } => {
+                if let SpecExprKind::Local(rname) = &super::kernel_list::strip_wrappers(record).kind
+                    && self
+                        .moved_record_field
+                        .as_ref()
+                        .is_some_and(|(mname, _, midx, _)| mname == rname && *midx == *index)
+                    && let Some((_, _, _, moved_val)) = self.moved_record_field.take()
+                {
+                    return Ok(moved_val);
+                }
                 let (rec, rel_rec) = self.borrow_expr(record, live_after)?;
                 let out = match rec.ty {
                     LlvmType::Agg(agg_id) => {

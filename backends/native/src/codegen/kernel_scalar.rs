@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use flick_backend_support::specialize::SpecExpr;
+use flick_backend_support::specialize::{SpecExpr, SpecExprKind};
 use flick_ir::TypeRef;
 
 use super::CodegenError;
@@ -12,6 +12,7 @@ use super::collections::{
     collection_elem_layout, collection_item_type, emit_array_element_load, emit_array_element_store,
 };
 use super::expr::FnLower;
+use super::kernel_list::strip_wrappers;
 use super::numeric::{LlvmVal, emit_shift};
 use super::ownership::{collect_used_locals, emit_release_val};
 use super::runtime_calls::TAG_LIST;
@@ -28,6 +29,14 @@ impl FnLower<'_> {
         whole: &SpecExpr,
         live_after: &BTreeSet<String>,
     ) -> Result<Option<LlvmVal>, CodegenError> {
+        if (fmod == "flick:rt" && fname == "hashMapModify"
+            || fmod == "flick:HashMap" && fname == "flickModify")
+            && args.len() == 3
+            && let Some(val) =
+                self.try_lower_hamt_modify_direct(args[0], args[1], args[2], live_after)?
+        {
+            return Ok(Some(val));
+        }
         if fmod != "flick:rt" {
             return Ok(None);
         }
@@ -99,7 +108,13 @@ impl FnLower<'_> {
                 }
                 Ok(Some(loaded))
             }
+            "trieSize" if args.len() == 1 => self.try_lower_trie_size_fused(args[0], live_after),
             "listLength" if args.len() == 1 => {
+                if let Some((prefix_e, trie_e)) = extract_trie_keys_with_prefix_args(args[0]) {
+                    return self
+                        .lower_trie_count_with_prefix(prefix_e, trie_e, live_after)
+                        .map(Some);
+                }
                 self.rt.require_array(self.mw);
                 let (xs, rel) = self.borrow_expr(args[0], live_after)?;
                 let out = self.fw.fresh_reg("llen");
@@ -250,10 +265,9 @@ impl FnLower<'_> {
                     "{clen} = select i1 {neg}, i32 0, i32 {}",
                     n_raw.repr
                 ));
-                let arr = self.fw.fresh_reg("liarr");
-                self.fw.emit(&format!(
-                    "{arr} = call ptr @flick_array_new(i32 {clen}, i32 {clen}, i32 {elem_size}, i32 {elem_kind}, i16 {TAG_LIST})"
-                ));
+                let arr = self.emit_array_new_for_layout(
+                    &clen, &clen, elem_ty, elem_size, elem_kind, TAG_LIST, "liarr",
+                );
                 let arr_val = LlvmVal::new(LlvmType::Ptr, arr);
                 let idx_slot = self.fw.fresh_reg("li.i");
                 self.fw.emit_alloca(&idx_slot, "i32");
@@ -389,4 +403,57 @@ impl FnLower<'_> {
             _ => None,
         }
     }
+
+    fn lower_trie_count_with_prefix(
+        &mut self,
+        prefix_e: &SpecExpr,
+        trie_e: &SpecExpr,
+        live_after: &BTreeSet<String>,
+    ) -> Result<LlvmVal, CodegenError> {
+        let mut p_live = live_after.clone();
+        collect_used_locals(trie_e, &self.direct_closures, &mut p_live);
+        let (pv, rel_p) = self.borrow_expr(prefix_e, &p_live)?;
+        let (tv, rel_t) = self.borrow_expr(trie_e, live_after)?;
+        self.rt.require_collections(self.mw);
+        self.mw.declare_extern(
+            "flick_trie_count_with_prefix",
+            "declare i32 @flick_trie_count_with_prefix(ptr nocapture readonly, ptr nocapture readonly) nounwind",
+        );
+        let out = self.fw.fresh_reg("tr.cnt");
+        self.fw.emit(&format!(
+            "{out} = call i32 @flick_trie_count_with_prefix(ptr {}, ptr {})",
+            tv.repr, pv.repr
+        ));
+        if rel_t {
+            emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &tv);
+        }
+        if rel_p {
+            emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &pv);
+        }
+        Ok(LlvmVal::new(LlvmType::I32, out))
+    }
+}
+
+fn extract_trie_keys_with_prefix_args(expr: &SpecExpr) -> Option<(&SpecExpr, &SpecExpr)> {
+    let SpecExprKind::App {
+        func: inner,
+        arg: trie,
+        ..
+    } = &strip_wrappers(expr).kind
+    else {
+        return None;
+    };
+    let SpecExprKind::App {
+        func: head,
+        arg: prefix,
+        ..
+    } = &strip_wrappers(inner).kind
+    else {
+        return None;
+    };
+    let SpecExprKind::CallForeign { module, name, .. } = &strip_wrappers(head).kind else {
+        return None;
+    };
+    (module == "flick:rt" && name == "trieKeysWithPrefix")
+        .then_some((prefix.as_ref(), trie.as_ref()))
 }

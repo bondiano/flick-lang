@@ -73,7 +73,7 @@ impl FnLower<'_> {
         expand_direct_closure_captures(&mut arms_live, &self.direct_closures);
 
         // Borrow local scrutinee when still live after/inside arms; move when last use.
-        let (val, scrut_owned) = self.eval_match_scrutinee(scrut, &arms_live)?;
+        let (val, scrut_owned, scrut_borrowed) = self.eval_match_scrutinee(scrut, &arms_live)?;
 
         let mut res_ty =
             llvm_type_of_rep_unboxed(self.program, self.catalog, &whole.rep, whole.ty.as_ref());
@@ -96,6 +96,7 @@ impl FnLower<'_> {
         let mut incoming: Vec<(String, String)> = Vec::new();
         let saved_locals = self.locals.clone();
         let saved_owned = self.owned.clone();
+        let saved_borrowed = self.borrowed_locals.clone();
         let saved_direct = self.direct_closures.clone();
         let saved_arena_locals = self.arena_locals.clone();
         let mut post_owned: Option<_> = None;
@@ -181,6 +182,7 @@ impl FnLower<'_> {
                 arm,
                 &val,
                 scrut_owned,
+                scrut_borrowed,
                 &binders,
                 &arm_body_used,
                 &arm_outer_keep,
@@ -212,6 +214,7 @@ impl FnLower<'_> {
 
             self.locals.clone_from(&saved_locals);
             self.owned.clone_from(&saved_owned);
+            self.borrowed_locals.clone_from(&saved_borrowed);
             self.direct_closures.clone_from(&saved_direct);
             self.arena_locals.clone_from(&saved_arena_locals);
             self.fw.start_block(&lbl_next);
@@ -262,40 +265,58 @@ impl FnLower<'_> {
         &mut self,
         scrut: &SpecExpr,
         arms_live: &BTreeSet<String>,
-    ) -> Result<(LlvmVal, bool), CodegenError> {
+    ) -> Result<(LlvmVal, bool, bool), CodegenError> {
         if let SpecExprKind::Local(name) = &scrut.kind
             && let Some(val) = self.locals.get(name).cloned()
         {
+            if self.borrowed_locals.contains(name) {
+                return Ok((val, false, true));
+            }
             if !self.catalog.is_managed(val.ty) || self.arena_locals.contains(name) {
-                return Ok((val, false));
+                return Ok((val, false, false));
             }
             if self.owned.contains_key(name) {
                 if !arms_live.contains(name) && !self.is_protected_outer(name) {
                     self.owned.remove(name);
-                    return Ok((val, true));
+                    return Ok((val, true, false));
                 }
-                return Ok((val, false));
+                return Ok((val, false, false));
             }
         }
         let is_arena = self.is_arena_value_expr(scrut);
         let val = self.lower_expr_live(scrut, arms_live)?;
         let owned = self.catalog.is_managed(val.ty) && !(is_arena && val.ty == LlvmType::Ptr);
-        Ok((val, owned))
+        Ok((val, owned, false))
     }
 
     /// Settles RC ownership for pattern binders and the scrutinee on arm entry:
     /// 1. Retains live extracted child pointers while parent scrutinee is still alive.
     /// 2. Trims dead/shadowed outer owned locals (which may release a borrowed scrutinee local).
     /// 3. Installs pattern binders and releases/reuses an owned scrutinee.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "settles borrowed/owned scrutinee and pattern binder RC lifetimes in one step"
+    )]
     fn settle_arm_ownership(
         &mut self,
         arm: &SpecArm,
         scrut_val: &LlvmVal,
         scrut_owned: bool,
+        scrut_borrowed: bool,
         binders: &[ExtractedBinder],
         arm_body_used: &BTreeSet<String>,
         arm_outer_keep: &BTreeSet<String>,
     ) {
+        if scrut_borrowed {
+            self.trim_owned(arm_outer_keep);
+            for b in binders {
+                self.arena_locals.remove(&b.name);
+                self.owned.remove(&b.name);
+                self.locals.insert(b.name.clone(), b.val.clone());
+                self.borrowed_locals.insert(b.name.clone());
+            }
+            return;
+        }
         let mut whole_moved = false;
         let mut new_owned: Vec<(String, LlvmVal)> = Vec::new();
 
@@ -339,7 +360,9 @@ impl FnLower<'_> {
         }
 
         if scrut_owned && !whole_moved {
-            let can_reuse = scrut_val.ty == LlvmType::Ptr
+            let is_nullary_con = matches!(&arm.pat, SpecPat::Con { args, .. } if args.is_empty());
+            let can_reuse = !is_nullary_con
+                && scrut_val.ty == LlvmType::Ptr
                 && matches!(arm.pat, SpecPat::Con { .. } | SpecPat::Tuple(_))
                 && arm_unconditionally_constructs_heap_adt(&arm.body);
             if can_reuse {
