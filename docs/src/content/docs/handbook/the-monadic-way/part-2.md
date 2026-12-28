@@ -161,7 +161,7 @@ print_ta : Output -> StateT Int MTa Unit
 let print_ta text = lift (DoneTa ((), text))
 
 eval_ta : Term -> StateT Int MTa Int
-let rec eval_ta = fun
+let eval_ta = fun
   | Con a -> do {
     modify_state (+ 1)
     print_ta (format_line (Con a) a)
@@ -245,7 +245,7 @@ inc_tb : EvalB Unit
 let inc_tb = modify_state (fun (out, count) -> (out, count + 1))
 
 eval_tb : Term -> EvalB Int
-let rec eval_tb = fun
+let eval_tb = fun
   | Con a -> do {
     inc_tb
     print_tb (format_line (Con a) a)
@@ -356,7 +356,7 @@ let inc_counter = do {
 }
 
 eval_t : Term -> Eval Int
-let rec eval_t = fun
+let eval_t = fun
   | Con a -> do {
     inc_counter
     record_output (format_entry (Con a) a)
@@ -420,7 +420,7 @@ effect Trace =
   log_debug : String ->{} Unit
 
 eval_fx : Term ->{Counter, Trace; DislikedNumber} Int
-let rec eval_fx = fun
+let eval_fx = fun
   | Con a ->
     let n = Counter.tick ()
     Trace.log_line "\{n} - eval (\{show (Con a)}) <= \{a}"

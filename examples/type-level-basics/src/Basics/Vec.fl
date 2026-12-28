@@ -16,14 +16,14 @@ type Vec (n : Nat) a =
 
 /// `n` copies of `x`: the result is as long as the number given.
 replicate : forall n a. SNat n -> a -> Vec n a
-let rec replicate n x =
+let replicate n x =
   match n with
   | SZ -> VNil
   | SS m -> VCons x (replicate m x)
 
 /// The items of a vector, as a list.
 to_list : forall n a. Vec n a -> List a
-let rec to_list v =
+let to_list v =
   match v with
   | VNil -> []
   | VCons x rest -> [x] ++ to_list rest

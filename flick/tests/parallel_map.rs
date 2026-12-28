@@ -30,14 +30,14 @@ import Parallel
 import Platform
 
 spin_hash : Int -> Int -> Int
-let rec spin_hash rounds acc =
+let spin_hash rounds acc =
   if rounds <= 0 then
     acc
   else
     spin_hash (rounds - 1) ((acc * 31 + 17) % 1000003)
 
 lcg_list : Int -> Int -> List Int -> List Int
-let rec lcg_list count seed acc =
+let lcg_list count seed acc =
   if count <= 0 then
     List.reverse acc
   else

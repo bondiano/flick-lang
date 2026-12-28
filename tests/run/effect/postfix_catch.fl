@@ -14,7 +14,7 @@ note : Ref (List String) -> String ->{State} Unit
 let note log text = Ref.set log (Ref.get log ++ [text])
 
 join : List String -> String
-let rec join items =
+let join items =
   match items with
   | [] -> ""
   | [x] -> x

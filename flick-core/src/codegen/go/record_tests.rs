@@ -170,7 +170,7 @@ opaque type alias UserId = Int
 type alias Acc = { n : Int; total : Float }
 
 sum_loop : Acc -> Float
-let rec sum_loop acc =
+let sum_loop acc =
   if acc.n <= 0 then acc.total
   else sum_loop { ...acc; n = acc.n - 1; total = acc.total + 1.5 }
 
@@ -398,7 +398,7 @@ make_record : Float -> Float -> Point
 let make_record x y = { x = x; y = y }
 
 step : Int -> Point -> Point
-let rec step n p =
+let step n p =
   if n <= 0 then p else step (n - 1) { ...p; x = p.x + 1.0 }
 
 main : Unit ->{Host.Arguments, Host.Console} Unit

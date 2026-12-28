@@ -230,7 +230,8 @@ impl Checker<'_> {
             return;
         };
         // a recursive worker and a one-line helper read best where they are used
-        if parts.rec || parts.body.is_none_or(|b| self.one_line(b)) {
+        if self.typing.stays_recursive(decl.range()) || parts.body.is_none_or(|b| self.one_line(b))
+        {
             return;
         }
         let own: Vec<String> = decl
@@ -239,7 +240,7 @@ impl Checker<'_> {
             .flat_map(|n| self.pattern_variables(n))
             .map(|(n, _)| n)
             .collect();
-        if self.captures_local(decl, scope, &own) {
+        if self.captures_local(decl, scope, &own) || self.typing.keep_rec_for_lint(decl.range()) {
             return;
         }
         self.lint(

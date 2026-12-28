@@ -65,7 +65,7 @@ let distance hashes hash at = Float.abs (Int.to_float (hash_at hashes at) - Int.
 
 /// The place of the first point from `low` to `high` whose hash is not below `target`.
 lower : List Int -> Int -> Int -> Int -> Int
-let rec lower hashes target low high =
+let lower hashes target low high =
   if low > high then
     low
   else
@@ -96,7 +96,7 @@ let around points counts low =
     else
       false
   search : Int -> Int
-  let rec search step =
+  let search step =
     if step > Int.max low (length - low) then
       if low == length then low - 1 else low
     else if available (low - step) then

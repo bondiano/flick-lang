@@ -1,4 +1,4 @@
-// Private top-level functions and local `let rec` bindings omit signatures
+// Private top-level functions and recursive local functions omit signatures
 // under the default `[lint] require-signatures = "exported"`.
 module App.PrivateSignatures exposing (run_all, even_pub)
 
@@ -30,19 +30,19 @@ let bump_once n =
   increment c
   c.value
 
-let rec list_len xs =
+let list_len xs =
   match xs with
   | [] -> 0
   | [_, ...rest] -> 1 + list_len rest
 
-let rec countdown n =
+let countdown n =
   if n == 0 then
     ()
   else
     Log.write (show n)
     countdown (n - 1)
 
-let rec bump_sum n =
+let bump_sum n =
   if n == 0 then
     0
   else
@@ -50,46 +50,38 @@ let rec bump_sum n =
     increment c
     c.value + bump_sum (n - 1)
 
-rec {
-  let even n = if n == 0 then true else odd (n - 1)
+let even n = if n == 0 then true else odd (n - 1)
 
-  let odd n = if n == 0 then false else even (n - 1)
-}
+let odd n = if n == 0 then false else even (n - 1)
 
-rec {
-  let ping xs =
-    match xs with
-    | [] -> 0
-    | [_, ...rest] -> pong rest
+let ping xs =
+  match xs with
+  | [] -> 0
+  | [_, ...rest] -> pong rest
 
-  let pong xs =
-    match xs with
-    | [] -> 1
-    | [_, ...rest] -> ping rest
-}
+let pong xs =
+  match xs with
+  | [] -> 1
+  | [_, ...rest] -> ping rest
 
-rec {
-  let log_even n =
-    if n == 0 then
-      ()
-    else
-      Log.write "e"
-      log_odd (n - 1)
+let log_even n =
+  if n == 0 then
+    ()
+  else
+    Log.write "e"
+    log_odd (n - 1)
 
-  let log_odd n =
-    if n == 0 then
-      ()
-    else
-      Log.write "o"
-      log_even (n - 1)
-}
+let log_odd n =
+  if n == 0 then
+    ()
+  else
+    Log.write "o"
+    log_even (n - 1)
 
-rec {
-  even_pub : Int -> Bool
-  let even_pub n = if n == 0 then true else odd_priv (n - 1)
+even_pub : Int -> Bool
+let even_pub n = if n == 0 then true else odd_priv (n - 1)
 
-  let odd_priv n = if n == 0 then false else even_pub (n - 1)
-}
+let odd_priv n = if n == 0 then false else even_pub (n - 1)
 
 run_all : Ref Int ->{State, Log} Int
 let run_all cell =
@@ -99,7 +91,7 @@ let run_all cell =
   let local_sum = mut {
     let a = bump_once 1
     let b = bump_sum 3
-    let rec go k =
+    let go k =
       if k == 0 then
         0
       else
@@ -107,7 +99,7 @@ let run_all cell =
         tmp.value + go (k - 1)
     a + b + go 3
   }
-  let rec local_log k =
+  let local_log k =
     if k == 0 then
       ()
     else

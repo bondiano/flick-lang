@@ -29,15 +29,15 @@ let step state n =
   mixed * (-4658895280553007687i64) + Int64.from_int n
 
 hash : Int -> Int64 -> Int64
-let rec hash n state = if n <= 0 then state else hash (n - 1) (step state n)
+let hash n state = if n <= 0 then state else hash (n - 1) (step state n)
 
 mixed : Int -> UInt64 -> UInt64 -> List UInt64 -> List UInt64
-let rec mixed n a b acc =
+let mixed n a b acc =
   if n <= 0 then acc
   else mixed (n - 1) (a * 6364136223846793005u64 + b) (b - a) (acc ++ [a / b, a % b, a / 0u64, b % 0u64])
 
 folded : Int -> Int64 -> List Int64 -> List Int64
-let rec folded n x acc =
+let folded n x acc =
   if n <= 0 then acc
   else
     let next = Int64.bit_or (Int64.shift_left x n) (Int64.bit_and (Int64.bit_not x) 255i64)
@@ -46,7 +46,7 @@ let rec folded n x acc =
 type alias Sizes = { floats : (Float, Float32, Float, Float32); narrow : (Int, Int8, UInt16, UInt32); wide : (Int64, UInt64, Int64, Int64) }
 
 sizes : Int -> List Sizes -> List Sizes
-let rec sizes n acc =
+let sizes n acc =
   if n < (-2) then acc
   else
     let wide = Int64.from_int (n * 1000003) * 4294967311i64
@@ -73,7 +73,7 @@ let rec sizes n acc =
     sizes (n - 1) (acc ++ [{ narrow; floats; wide = wides }])
 
 compared : Int -> Int64 -> UInt64 -> Int
-let rec compared n a b =
+let compared n a b =
   if n <= 0 then 0
   else
     let first = if a < 0i64 then 1 else if a >= 9i64 then 2 else 3
@@ -85,7 +85,7 @@ let rec compared n a b =
     first + second + third + compared (n - 1) (a - 5i64) (b - 4u64)
 
 named : Int -> Int64 -> UInt64 -> Int
-let rec named n a b =
+let named n a b =
   if n <= 0 then 0
   else
     let first = match a with
@@ -99,13 +99,13 @@ let rec named n a b =
     first + second + named (n - 1) (a - 1i64) (b - 1u64)
 
 entries : Int -> Entry -> List Entry -> (Entry, List Entry)
-let rec entries n entry acc =
+let entries n entry acc =
   if n <= 0 then (entry, acc)
   else match entry with
     | Entry a b -> entries (n - 1) (Entry (a + 1i64) b) ([entry, Entry a (b + 1u64)] ++ acc)
 
 texts : Int -> Int64 -> String -> String
-let rec texts n x acc =
+let texts n x acc =
   if n <= 0 then acc
   else texts (n - 1) (x * (-10i64)) (acc ++ show x ++ " " ++ show (UInt64.wrapping_from_int n - 3u64) ++ ";")
 
@@ -121,7 +121,7 @@ let total n = mut {
 }
 
 raised : Int -> Int64 -> UInt64 -> List (Int64, UInt64) -> List (Int64, UInt64)
-let rec raised n a b acc =
+let raised n a b acc =
   if n < (-2) then acc
   else raised (n - 1) (a - 3i64) (b + 5u64) (acc ++ [(a ** Int64.from_int n, b ** UInt64.wrapping_from_int n)])
 

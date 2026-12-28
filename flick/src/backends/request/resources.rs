@@ -161,7 +161,8 @@ impl Prepared {
             Some(t) => t,
             None => match platform {
                 "linux-aarch64" => "aarch64-unknown-linux-gnu",
-                "wasm32" | "wasm32-node" | "wasm32-browser" => "wasm32-unknown-unknown",
+                "wasm32" | "wasm32-node" | "wasm32-browser" | "wasm32-wasi"
+                | "wasm32-component" => "wasm32-unknown-unknown",
                 _ => "x86_64-unknown-linux-gnu",
             },
         };

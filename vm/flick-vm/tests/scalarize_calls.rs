@@ -125,7 +125,7 @@ module Scalarize exposing (
 import Int
 
 step_tuple : (Int, Int) -> Int -> (Int, Int)
-let rec step_tuple p n =
+let step_tuple p n =
   let (x, y) = p
   if n == 0 then
     (x, y)
@@ -149,7 +149,7 @@ let score_rec r k =
 run_record_loop : Int -> Int
 let run_record_loop n =
   go : Int -> Int -> Int
-  let rec go i acc =
+  let go i acc =
     if i == n then
       acc
     else
@@ -160,7 +160,7 @@ let run_record_loop n =
 type Box2 = Box2 Int Int
 
 step_ctor : Box2 -> Int -> Box2
-let rec step_ctor b n =
+let step_ctor b n =
   match b with
   | Box2 u v ->
     if n == 0 then

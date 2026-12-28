@@ -21,30 +21,30 @@ type alias Point = { x : Int; y : Int }
 
 // one item at a time, through every size of a block
 grow : Int -> Int -> List Int -> List Int
-let rec grow n step items =
+let grow n step items =
   if n <= 0 then items else grow (n - 1) step (items ++ [n * step])
 
 prepend : Int -> List Point -> List Point
-let rec prepend n items =
+let prepend n items =
   if n <= 0 then items else prepend (n - 1) ([{ x = n; y = 1 }] ++ items)
 
 leaves : Tree -> List Int
-let rec leaves tree =
+let leaves tree =
   match tree with
   | Leaf value -> [value]
   | Fork left right -> leaves left ++ leaves right
 
 tree : Int -> Tree
-let rec tree n = if n <= 0 then Leaf n else Fork (tree (n - 1)) (Fork (Leaf n) (tree (n - 2)))
+let tree n = if n <= 0 then Leaf n else Fork (tree (n - 1)) (Fork (Leaf n) (tree (n - 2)))
 
 // both results have the list they grew from
 twice : Int -> List Int -> (List Int, List Int, List Int)
-let rec twice turns items =
+let twice turns items =
   if turns > 0 then twice (turns - 1) (items ++ [turns])
   else (items ++ [1], items ++ items, items)
 
 rest : Int -> List Int -> List Int -> List Int
-let rec rest turns items acc =
+let rest turns items acc =
   match items with
   | [first, ...others] ->
     if turns <= 0 then others ++ acc ++ others else rest (turns - 1) others (acc ++ others ++ [first])
@@ -80,22 +80,22 @@ let nested n =
   leaves (tree (n * 2))
 
 numbers : Int -> List Int -> List Int
-let rec numbers n items = if n <= 0 then items else numbers (n - 1) (items ++ [n])
+let numbers n items = if n <= 0 then items else numbers (n - 1) (items ++ [n])
 
 map_all : Int -> List Point -> List Point
-let rec map_all turns items =
+let map_all turns items =
   if turns <= 0 then items
   else map_all (turns - 1) (List.map_indexed (fun index point -> { ...point; x = point.x + index * turns }) items)
 
 keep : Int -> List Point -> List Point -> (List Point, List Point, List Point, List Int)
-let rec keep turns items acc =
+let keep turns items acc =
   if turns > 0 then keep (turns - 1) items (List.filter (fun point -> point.x % turns != 1) (acc ++ items))
   else
     let (low, high) = List.partition (_.x < 4) acc
     (acc, low, high, List.filter_map (fun point -> if point.y == 1 then Some point.x else None) items)
 
 search : Int -> List Point -> List (Option Point, Option Int, Bool, Bool) -> List (Option Point, Option Int, Bool, Bool)
-let rec search n points acc =
+let search n points acc =
   if n < 0 then acc
   else
     let found = List.find (_.x == n) points
@@ -105,7 +105,7 @@ let rec search n points acc =
     search (n - 1) points (acc ++ [(found, place, some, every)])
 
 folds : Int -> List Point -> (List Int, List Int, Int)
-let rec folds turns items =
+let folds turns items =
   if turns > 0 then folds (turns - 1) (items ++ [{ x = turns; y = turns }])
   else (
     List.fold_left (fun acc point -> acc ++ [point.x]) [] items,
@@ -114,12 +114,12 @@ let rec folds turns items =
   )
 
 flat : Int -> List Point -> List Point
-let rec flat turns items =
+let flat turns items =
   if turns <= 0 then items
   else flat (turns - 1) (List.flat_map (fun point -> if point.x % 5 == 0 then [] else [point, { ...point; x = point.x + 1 }]) items)
 
 drops : Int -> List Point -> List (List Point) -> List (List Point)
-let rec drops n items acc =
+let drops n items acc =
   if n < -1 then acc else drops (n - 1) items (acc ++ [List.drop n items, List.drop 1 (List.drop n items)])
 
 points : Int -> List Point
@@ -162,7 +162,7 @@ let dropped n =
   (drops (n + 2) items [], drops 1 [] [])
 
 joined : Int -> List Point -> List Point
-let rec joined turns items = if turns <= 0 then items else joined (turns - 1) (items ++ items)
+let joined turns items = if turns <= 0 then items else joined (turns - 1) (items ++ items)
 
 // the first item of the one list is another than that of the other
 sums : List Point -> List Point -> (Int, Bool, Bool, Int, List Point)
@@ -181,12 +181,12 @@ let large n =
   (sum, List.length (joined 1 mine ++ mine))
 
 same : Int -> List Int -> List Int -> Int -> Int
-let rec same turns items others acc =
+let same turns items others acc =
   if turns <= 0 then acc
   else same (turns - 1) items others (if items == others then acc + 1 else acc)
 
 longer : Int -> List Int -> Int -> Int
-let rec longer turns items acc =
+let longer turns items acc =
   if turns <= 0 then acc else longer (turns - 1) items (acc + List.length (items ++ [turns]) % 7)
 
 compared : Int ->{IO} Int

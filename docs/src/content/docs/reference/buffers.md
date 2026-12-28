@@ -94,7 +94,7 @@ import BufferPool exposing (Lease)
 
 sum : Range u Int ->{mut u} Int
 let sum range =
-  let rec go i total =
+  let go i total =
     match Range.get range i with
     | Some x -> go (i + 1) (total + x)
     | None -> total

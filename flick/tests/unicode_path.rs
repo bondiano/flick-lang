@@ -45,7 +45,8 @@ let tests =
 ";
 
 /// The `.fl` files the build in `dist` maps App.Main to: the
-/// `sources` of a JS source map, the paths of Go's `//line` directives.
+/// `sources` of a JS source map, the paths of Go's `//line` directives, which
+/// are relative to the project.
 fn mapped_sources(emit: &str, dist: &Path) -> Vec<PathBuf> {
     if emit == "js" {
         let map: serde_json::Value =
@@ -57,13 +58,13 @@ fn mapped_sources(emit: &str, dist: &Path) -> Vec<PathBuf> {
             .map(|s| dist.join("App").join(s.as_str().expect("a path")))
             .collect();
     }
-    let module = dist.join("go/main");
-    fs::read_to_string(module.join("m_App_Main.go"))
+    let project = dist.parent().expect("the project");
+    fs::read_to_string(dist.join("go/main/m_App_Main.go"))
         .expect("the Go file of App.Main")
         .lines()
         .filter_map(|l| l.strip_prefix("//line ")?.rsplit_once(':'))
         .filter(|(path, _)| Path::new(path).extension().is_some_and(|e| e == "fl"))
-        .map(|(path, _)| module.join(path))
+        .map(|(path, _)| project.join(path))
         .collect()
 }
 
@@ -108,9 +109,12 @@ fn a_project_builds_runs_and_tests_under_a_non_ascii_path() {
             stderr.contains("Main.fl:8"),
             "{emit}: the stack names the .fl: {stderr}"
         );
-        // Node names the source by its absolute path: the directory survives the source map
+        // Node names the source by its absolute path: the directory survives the source map.
+        // Go names it by its path in the project, as no build path ships
         if emit == "js" {
             assert!(stderr.contains("проект ⭐"), "{stderr}");
+        } else {
+            assert!(stderr.contains("    at src/App/Main.fl:8\n"), "{stderr}");
         }
 
         let test = flick_in(&dir, &["test", "--seed", "1", "--reporter", "json"]);

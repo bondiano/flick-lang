@@ -1,6 +1,8 @@
 //! Recursion without an explicit `forall`: the recursive uses of the
 //! functions of a group, or of a local `let rec`, must be monomorphic.
 
+pub(crate) mod groups;
+
 use std::mem;
 
 use super::kinds::Kind;

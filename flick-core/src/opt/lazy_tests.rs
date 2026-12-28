@@ -104,7 +104,7 @@ fn a_force_of_another_lazy_stays() {
 /// stays a `lazy_make (task ...)` rather than folding to `lazy_done`.
 pub(super) const PURE_WORK: &str = "module App exposing (..)\n\
     work : Int -> Int\n\
-    let rec work n = if n <= 0 then 1 else n + work (n - 1)\n";
+    let work n = if n <= 0 then 1 else n + work (n - 1)\n";
 
 /// O4: a pure loop-invariant `lazy` inside a `while` loop hoists before the loop.
 #[test]
@@ -139,7 +139,7 @@ fn a_pure_loop_invariant_lazy_in_a_for_loop_is_hoisted() {
 fn a_pure_loop_invariant_lazy_in_a_recursive_loop_is_hoisted() {
     let ir = optimized(&format!(
         "{PURE_WORK}run : Int ->{{State}} Int\nlet run x =\n  \
-         go : Int -> Int ->{{State}} Int\n  let rec go n acc =\n    \
+         go : Int -> Int ->{{State}} Int\n  let go n acc =\n    \
          if n <= 0 then acc\n    else\n      let l = lazy {{ work x }}\n      go (n - 1) (acc + await l)\n  \
          go 3 0\n"
     ));
@@ -218,7 +218,7 @@ fn a_lazy_reading_a_loop_variant_local_stays_in_the_loop() {
 
     let ir_rec = optimized(&format!(
         "{PURE_WORK}run : Unit ->{{State}} Int\nlet run () =\n  \
-         go : Int -> Int ->{{State}} Int\n  let rec go n acc =\n    \
+         go : Int -> Int ->{{State}} Int\n  let go n acc =\n    \
          if n <= 0 then acc\n    else\n      let l = lazy {{ work n }}\n      go (n - 1) (acc + await l)\n  \
          go 3 0\n"
     ));

@@ -28,11 +28,11 @@ effect Step =
   control step : Int -> Int
 
 build : Int -> IntList -> IntList
-let rec build n acc =
+let build n acc =
   if n <= 0 then acc else build (n - 1) (Cons n acc)
 
 map_fallible : IntList ->{; BadItem} IntList
-let rec map_fallible xs =
+let map_fallible xs =
   match xs with
   | Nil -> Nil
   | Cons h t ->
@@ -40,7 +40,7 @@ let rec map_fallible xs =
       else Cons (h * 10) (map_fallible t)
 
 map_defect : IntList -> IntList
-let rec map_defect xs =
+let map_defect xs =
   match xs with
   | Nil -> Nil
   | Cons h t ->
@@ -48,7 +48,7 @@ let rec map_defect xs =
       else Cons (h + 1) (map_defect t)
 
 map_abort : IntList ->{Abort} IntList
-let rec map_abort xs =
+let map_abort xs =
   match xs with
   | Nil -> Nil
   | Cons h t ->
@@ -56,7 +56,7 @@ let rec map_abort xs =
       else Cons (h + 100) (map_abort t)
 
 map_control : IntList ->{Step} IntList
-let rec map_control xs =
+let map_control xs =
   match xs with
   | Nil -> Nil
   | Cons h t ->
@@ -64,7 +64,7 @@ let rec map_control xs =
       Cons v (map_control t)
 
 sum : IntList -> Int -> Int
-let rec sum xs acc =
+let sum xs acc =
   match xs with
   | Nil -> acc
   | Cons h t -> sum t (acc + h)

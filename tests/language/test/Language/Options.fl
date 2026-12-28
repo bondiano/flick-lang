@@ -73,7 +73,7 @@ capture_option : Option Int -> Unit -> Option Int
 let capture_option o = fun () -> o
 
 tail_find : Int -> Option Int -> Option Int
-let rec tail_find n acc = if n <= 0 then acc else tail_find (n - 1) (Some (n * 10))
+let tail_find n acc = if n <= 0 then acc else tail_find (n - 1) (Some (n * 10))
 
 tests : List Test.Test
 let tests = [

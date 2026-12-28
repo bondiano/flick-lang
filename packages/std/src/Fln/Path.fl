@@ -21,7 +21,7 @@ let format_float_with x suf_str =
 /// Compares lists in order with the supplied equality predicate. Lists of different lengths compare
 /// unequal.
 eq_list : (a -> a -> Bool) -> List a -> List a -> Bool
-let rec eq_list f xs ys =
+let eq_list f xs ys =
   match (xs, ys) with
   | ([], []) -> true
   | ([x, ...xt], [y, ...yt]) -> f x y && eq_list f xt yt
@@ -37,7 +37,7 @@ pairs_sorted : List (String, a) -> Bool
 let pairs_sorted xs =
   let n = List.length xs
   go : Int -> String -> Bool
-  let rec go i prev =
+  let go i prev =
     if i >= n then
       true
     else
@@ -64,7 +64,7 @@ let parse_nonneg_int s =
     None
   else
     go : Int -> Int -> Option Int
-    let rec go i acc =
+    let go i acc =
       if i >= n then
         Some acc
       else
@@ -90,21 +90,21 @@ let parse_path_steps path =
   else
     let n = String.length path
     scan_until_sep : Int -> Int
-    let rec scan_until_sep i =
+    let scan_until_sep i =
       if i >= n then
         i
       else
         let ch = Option.with_default (-1) (String.char_code_at i path)
         if ch == 46 || ch == 91 then i else scan_until_sep (i + 1)
     scan_until_rbracket : Int -> Int
-    let rec scan_until_rbracket i =
+    let scan_until_rbracket i =
       if i >= n then
         i
       else
         let ch = Option.with_default (-1) (String.char_code_at i path)
         if ch == 93 then i else scan_until_rbracket (i + 1)
     go : Int -> List PathStep -> List PathStep
-    let rec go i rev_acc =
+    let go i rev_acc =
       if i >= n then
         List.reverse rev_acc
       else
@@ -144,7 +144,7 @@ let resolve_path_span_with view path message root =
     | ViewCon sp _ _ -> sp
     | ViewSeq sp _ -> sp
   walk : List PathStep -> a -> sp
-  let rec walk rem node =
+  let walk rem node =
     match rem with
     | [] ->
       match view node with

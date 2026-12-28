@@ -138,7 +138,7 @@ mod tests {
 
     #[test]
     fn match_arms_remain_editable_until_a_blank_line() {
-        let input = "fac : Int -> Int\nlet rec fac x = match x with\n  | 0 -> 1";
+        let input = "fac : Int -> Int\nlet fac x = match x with\n  | 0 -> 1";
         assert!(interactive_is_incomplete(input));
         assert!(is_complete(input));
 

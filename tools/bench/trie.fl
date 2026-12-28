@@ -23,7 +23,7 @@ let next seed =
 
 /// `left` more letters after `text`.
 spell : Int -> Int -> String -> String
-let rec spell left seed text =
+let spell left seed text =
   if left == 0 then
     text
   else

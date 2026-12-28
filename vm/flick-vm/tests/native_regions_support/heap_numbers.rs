@@ -18,7 +18,7 @@ import Int8
 import UInt8
 
 of_floats : List Float -> List Float -> List Float
-let rec of_floats items acc =
+let of_floats items acc =
   match items with
   | [] -> acc
   | [x, ...rest] ->
@@ -29,7 +29,7 @@ let rec of_floats items acc =
         ++ [Float.sqrt x, Float.log x, Float.min x 1.5, Float.max x 1.5, x ** 2.0, x % 3.0])
 
 of_ints : List Int -> List Int -> List Int
-let rec of_ints items acc =
+let of_ints items acc =
   match items with
   | [] -> acc
   | [n, ...rest] ->
@@ -39,7 +39,7 @@ let rec of_ints items acc =
         ++ [Int.shift_left n 33, Int.shift_right n 3, Int.shift_right_unsigned n 35, n ** 3, -n])
 
 of_bytes : List Int -> List UInt8 -> List UInt8
-let rec of_bytes items acc =
+let of_bytes items acc =
   match items with
   | [] -> acc
   | [n, ...rest] ->
@@ -50,7 +50,7 @@ let rec of_bytes items acc =
     of_bytes rest (acc ++ [a + b, a - b, a * b, larger, same, UInt8.bit_xor a b])
 
 of_halves : List Int -> List Int16 -> List Int16
-let rec of_halves items acc =
+let of_halves items acc =
   match items with
   | [] -> acc
   | [n, ...rest] ->
@@ -59,7 +59,7 @@ let rec of_halves items acc =
 
 // a number read from an object is the same word as a constant
 of_signs : List Int8 -> List Int8 -> List Int8
-let rec of_signs items acc =
+let of_signs items acc =
   match items with
   | [] -> acc
   | [n, ...rest] ->
@@ -67,7 +67,7 @@ let rec of_signs items acc =
     of_signs rest (acc ++ [sign, n - 5i8])
 
 power : Int -> List Int -> Int
-let rec power n items =
+let power n items =
   match items with
   | [] -> n
   | [item, ...rest] -> power (n ** 2 % 1009 + item) rest

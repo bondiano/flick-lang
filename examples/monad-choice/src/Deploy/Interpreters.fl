@@ -74,7 +74,7 @@ let advance_cursor depth next_index cursors =
 cursor_chooser : (List a)^c -> (StateT CursorState Identity (Option a))^c
 let cursor_chooser options =
   nth_option : Int -> (List a)^c -> Option (a^c)
-  let rec nth_option = fun
+  let nth_option = fun
     | _, [] -> None
     | idx, [head, ...rest] -> if idx <= 0 then Some head else nth_option (idx - 1) rest
   do {
@@ -127,7 +127,7 @@ let draw_one tier =
   await (ChoiceRandom.colift sampled)
 
 draw_many : Int -> Tier ->{Host.Random} List ReleasePlan
-let rec draw_many remaining tier =
+let draw_many remaining tier =
   if remaining <= 0 then
     []
   else

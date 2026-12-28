@@ -37,7 +37,7 @@ let span_of keep_spans a b = if keep_spans then Fln.Lex.make_span a b else Fln.N
 
 /// Checks whether a reversed field list already contains `key` without allocating a closure.
 has_key_rev : String -> Fln.Lex.RevList (String, Fln.Lex.Span, a) -> Bool
-let rec has_key_rev key fields =
+let has_key_rev key fields =
   match fields with
   | Fln.Lex.RNil -> false
   | Fln.Lex.RCons (k, _, _) t -> if k == key then true else has_key_rev key t

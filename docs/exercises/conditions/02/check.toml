@@ -2,10 +2,10 @@ export = "power"
 argument_types = ["number", "number"]
 return_type = "number"
 output = "1024"
-starter_error = "FLICK-T017"
+starter_error = "FLICK-T001"
 title = "A function that calls itself"
 title_ru = "Функция, которая вызывает себя"
-task = "power base exp multiplies base by itself exp times by calling itself. Declare it so it may."
-task_ru = "power base exp умножает base на себя exp раз, вызывая саму себя. Объявите её так, чтобы это было можно."
-hints = ["A recursive function is declared with let rec.", "let rec power base exp = …"]
-hints_ru = ["Рекурсивная функция объявляется через let rec.", "let rec power base exp = …"]
+task = "Complete power base exp. Replace recur with a call to the function itself so power 2 10 gives 1024."
+task_ru = "Допишите power base exp. Замените recur вызовом самой функции, чтобы power 2 10 вернула 1024."
+hints = ["For exp above zero, multiply base by its power with a smaller exponent.", "Use base * power base (exp - 1)."]
+hints_ru = ["При exp больше нуля умножьте base на ту же величину в меньшей степени.", "Напишите base * power base (exp - 1)."]

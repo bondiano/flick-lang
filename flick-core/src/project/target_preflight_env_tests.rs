@@ -458,7 +458,7 @@ main : Unit -> Unit
 let main () =
   let unused () = JsOnly.label ()
   dead_rec : Int -> String
-  let rec dead_rec n =
+  let dead_rec n =
     if n == 0 then JsOnly.label () else dead_rec (n - 1)
   ()
 ";

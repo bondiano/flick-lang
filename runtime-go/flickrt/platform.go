@@ -358,6 +358,10 @@ func conclude(cause *Cause, s os.Signal, supervisors []*Cause) int {
 	return 1
 }
 
+// flickSource is the path the `//line` directive of a frame's file gives:
+// `-trimpath` puts the name of the Go module before it.
+func flickSource(file string) string { return strings.TrimPrefix(file, "flick.app/") }
+
 // flickFrames is the Flick source lines of the stack a defect unwinds, as
 // the `//line` directives of the generated code name them; called while
 // the panic's frames are still on the stack.
@@ -368,8 +372,9 @@ func flickFrames() string {
 	last := ""
 	for {
 		frame, more := frames.Next()
-		if strings.HasSuffix(frame.File, ".fl") || strings.HasPrefix(frame.File, "<repl:") {
-			at := "    at " + frame.File + ":" + strconv.Itoa(frame.Line) + "\n"
+		file := flickSource(frame.File)
+		if strings.HasSuffix(file, ".fl") || strings.HasPrefix(file, "<repl:") {
+			at := "    at " + file + ":" + strconv.Itoa(frame.Line) + "\n"
 			if at != last {
 				out.WriteString(at)
 				last = at

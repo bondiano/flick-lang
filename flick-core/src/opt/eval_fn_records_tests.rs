@@ -520,7 +520,7 @@ module App exposing (build, result)
 type Fn = Fn (Int -> Int)
 
 build : Int -> Fn
-let rec build n =
+let build n =
   if n <= 0 then
     Fn (fun x -> x)
   else

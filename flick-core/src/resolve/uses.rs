@@ -39,20 +39,12 @@ pub(super) struct Unused {
 
 mod modules;
 mod proofs;
+mod values;
+
+pub(crate) use values::free_values;
 
 pub(super) fn references(module: &Module) -> (Vec<Reference>, Vec<Unused>) {
-    let mut walker = Walker {
-        text: module.text,
-        file: module.file,
-        generated: module.generated,
-        locals: Vec::new(),
-        module_locals: Vec::new(),
-        out: Vec::new(),
-        unused: Vec::new(),
-        used: Vec::new(),
-        top: 0,
-        proof: (false, Vec::new()),
-    };
+    let mut walker = Walker::new(module.text, module.file, module.generated);
     for (i, decl) in module.tree.nodes().enumerate() {
         walker.top = i;
         walker.walk(decl);
@@ -87,7 +79,11 @@ struct Local<'a> {
     mut_fix: bool,
 }
 
+type OpenedValue<'a> = &'a dyn Fn(&str, &str) -> bool;
+
 struct Walker<'a> {
+    /// Only dependency discovery knows which values a generated open exports.
+    opened_value: Option<OpenedValue<'a>>,
     text: &'a str,
     file: FileId,
     generated: u32,
@@ -102,7 +98,23 @@ struct Walker<'a> {
     proof: (bool, Vec<String>),
 }
 
-impl Walker<'_> {
+impl<'a> Walker<'a> {
+    fn new(text: &'a str, file: FileId, generated: u32) -> Self {
+        Self {
+            opened_value: None,
+            text,
+            file,
+            generated,
+            locals: Vec::new(),
+            module_locals: Vec::new(),
+            out: Vec::new(),
+            unused: Vec::new(),
+            used: Vec::new(),
+            top: 0,
+            proof: (false, Vec::new()),
+        }
+    }
+
     fn unpack(&mut self, node: &Node) {
         let mark = self.locals.len();
         let mut children = node.nodes();
@@ -171,6 +183,10 @@ impl Walker<'_> {
     fn walk(&mut self, node: &Node) {
         let mark = self.locals.len();
         match node.kind {
+            K::OpenExpr if self.opened_value.is_some() => {
+                self.open_expr(node);
+                return;
+            }
             K::ModuleSignatureArrow => {
                 self.module_signature(node);
                 return;
@@ -494,60 +510,6 @@ impl Walker<'_> {
                 }
             }
         }
-    }
-
-    fn reference(&mut self, node: &Node, con_namespace: Namespace) {
-        let tokens: Vec<_> = node
-            .child_tokens()
-            .take_while(|t| matches!(t.kind, K::Con | K::Ident | K::Dot))
-            .filter(|t| t.kind != K::Dot)
-            .collect();
-        let (Some(first), Some(last)) = (tokens.first(), tokens.last()) else {
-            return;
-        };
-        let span = Span::new(self.file, first.start, last.end);
-        let parts: Vec<&str> = tokens.iter().map(|t| t.text(self.text)).collect();
-        let Some((&name, qualifier)) = parts.split_last() else {
-            return;
-        };
-        if qualifier
-            .first()
-            .is_some_and(|name| self.module_locals.contains(name))
-        {
-            return;
-        }
-        // a companion `T$schema` of generated code is a value, its token one
-        let namespace = if last.kind == K::Con {
-            con_namespace
-        } else if con_namespace == Namespace::Type {
-            return;
-        } else {
-            Namespace::Value
-        };
-        if qualifier.is_empty() {
-            if self.is_rule(name, first.start >= self.generated) {
-                return;
-            }
-            // every binder of the name in scope counts as used: the branches
-            // of an or-pattern bind it once each
-            let mut found = false;
-            let generated = first.start >= self.generated;
-            let seen = |l: &&mut Local| l.name == name && l.generated == generated;
-            for local in self.locals.iter_mut().filter(seen) {
-                local.used = true;
-                found = true;
-            }
-            if found {
-                return;
-            }
-        }
-        self.out.push(Reference {
-            namespace,
-            qualifier: (!qualifier.is_empty()).then(|| qualifier.join(".")),
-            name: name.to_owned(),
-            span,
-            top: self.top,
-        });
     }
 }
 

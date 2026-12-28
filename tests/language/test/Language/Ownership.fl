@@ -21,7 +21,7 @@ let close_ticket t =
   | Ticket n -> n
 
 drain_tickets : List Ticket -> Int
-let rec drain_tickets items =
+let drain_tickets items =
   match items with
   | [] -> 0
   | [t, ...rest] -> close_ticket t + drain_tickets rest

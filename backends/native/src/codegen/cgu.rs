@@ -22,6 +22,7 @@ use super::runtime_calls::RuntimeEmitter;
 use super::tail_trampoline::{FnSig, TailMode, TailPlan};
 use super::target::TargetProfile;
 use super::unboxed::UnboxedCatalog;
+use super::wasm_err::WasmFailPlan;
 use super::{ExportedSymbol, Result};
 use crate::runtime_assets::RuntimeUsage;
 
@@ -96,6 +97,8 @@ pub struct CguUnit {
     pub source_map: Vec<SourceMapEntry>,
     /// External WebAssembly imports referenced by definitions in this unit.
     pub wasm_imports: Vec<WasmImportDecl>,
+    /// `(wit_module, wit_name)` foreign imports routed through the WIT CABI bridge CGU.
+    pub wit_bridge_imports: Vec<(String, String)>,
     /// Runtime C99 slices required by this unit.
     pub runtime_usage: RuntimeUsage,
     pub has_exports: bool,
@@ -125,6 +128,7 @@ pub(super) fn emit_cgu_units(
     registry: &TypeRegistry,
     cps_plan: &CpsPlan,
     arena_plan: &ArenaPlan,
+    wasm_fail_plan: &WasmFailPlan,
     base_catalog: &UnboxedCatalog,
     ownership_evidence: &[OwnershipEvidence],
     roots: &[(String, String)],
@@ -135,7 +139,8 @@ pub(super) fn emit_cgu_units(
 ) -> Result<(Vec<CguUnit>, Vec<ExportedSymbol>, bool)> {
     let partitions = build_partitions(specialized, tail_plan, options.cgu_mode);
     let multi = partitions.len() > 1;
-    let linkage = if multi {
+    let is_wit_component = matches!(profile.platform, "wasm32-component" | "wasm32-wasi");
+    let linkage = if multi || is_wit_component {
         FnLinkage::Hidden
     } else {
         FnLinkage::Internal
@@ -197,6 +202,7 @@ pub(super) fn emit_cgu_units(
                     registry,
                     cps_plan,
                     arena_plan,
+                    wasm_fail_plan,
                     &mut catalog,
                     &mut mw,
                     &mut rt,
@@ -220,6 +226,7 @@ pub(super) fn emit_cgu_units(
                 registry,
                 cps_plan,
                 arena_plan,
+                wasm_fail_plan,
                 &mut catalog,
                 &mut mw,
                 &mut rt,
@@ -236,23 +243,30 @@ pub(super) fn emit_cgu_units(
         }
 
         let filter = multi.then_some(&owned_set);
-        let unit_exports = emit_host_exports(
-            program,
-            specialized,
-            sigs,
-            profile,
-            &catalog,
-            &mut mw,
-            &mut rt,
-            filter,
-        );
-        let unit_main = emit_main_wrapper(roots, specialized, sigs, profile, &mut mw, filter)?;
+        let (unit_exports, unit_main) = if is_wit_component {
+            (Vec::new(), false)
+        } else {
+            let ex = emit_host_exports(
+                program,
+                specialized,
+                sigs,
+                wasm_fail_plan,
+                profile,
+                &catalog,
+                &mut mw,
+                &mut rt,
+                filter,
+            );
+            let main = emit_main_wrapper(roots, specialized, sigs, profile, &mut mw, filter)?;
+            (ex, main)
+        };
 
         let emit_header = rt.usage.needs_header_type();
         let emit_cps = rt.usage.has_effects();
         let agg_defs = catalog.format_type_defs();
         let source_map = mw.source_map.clone();
         let wasm_imports = mw.wasm_imports.clone();
+        let wit_bridge_imports = mw.wit_bridge_imports.clone();
         let llvm_ir = mw.finish(sources, emit_header, emit_cps, &agg_defs);
 
         let has_exports = !unit_exports.is_empty();
@@ -268,6 +282,7 @@ pub(super) fn emit_cgu_units(
             llvm_ir,
             source_map,
             wasm_imports,
+            wit_bridge_imports,
             runtime_usage: rt.usage,
             has_exports,
             has_main: unit_main,

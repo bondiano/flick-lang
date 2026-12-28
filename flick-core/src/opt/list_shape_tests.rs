@@ -16,7 +16,7 @@ use flick_backend_support::opt::eval::{
 const HEAD: &str = "module App exposing (..)\n\nimport Host\nimport Platform\n\ntype error Boom = Boom String\n\n\
 note : Int ->{Host.Console} Int\nlet note n =\n  Platform.stdout_line (show n)\n  n\n\n\
 boom : String ->{; Boom} Int\nlet boom label = Fail.fail (Boom label)\n\n\
-spin : Int -> Int\nlet rec spin n = spin n\n\n";
+spin : Int -> Int\nlet spin n = spin n\n\n";
 
 fn js_prims() -> ReviewedPrimitives {
     let table = lang_items();
@@ -286,12 +286,12 @@ fn go_builds_the_option_of_the_element_type() {
     let go = go_main(
         "\
 named : Int -> String -> Option String\n\
-let rec named n s = if n > 0 then named (n - 1) s else List.get 1 [\"a\", s]\n\n\
+let named n s = if n > 0 then named (n - 1) s else List.get 1 [\"a\", s]\n\n\
 nameless : Int -> String -> Option String\n\
-let rec nameless n s = if n > 0 then nameless (n - 1) s else List.get 2 [\"a\", s]\n\n\
+let nameless n s = if n > 0 then nameless (n - 1) s else List.get 2 [\"a\", s]\n\n\
 type alias Mon = { name : String; hp : Int }\n\n\
 second : Int -> String ->{Host.Console} Option Mon\n\
-let rec second k n =\n  if k > 0 then second (k - 1) n else List.get 1 [{ name = \"a\"; hp = 1 }, { name = n; hp = note 2 }]\n\n\
+let second k n =\n  if k > 0 then second (k - 1) n else List.get 1 [{ name = \"a\"; hp = 1 }, { name = n; hp = note 2 }]\n\n\
 shown : Option Mon -> String\nlet shown m =\n  match m with\n  | Some { name; hp } -> name ++ show hp\n  | None -> \"none\"\n",
         "show (named (note 1) \"b\", nameless (note 1) \"c\") ++ shown (second 1 \"m\")",
     );

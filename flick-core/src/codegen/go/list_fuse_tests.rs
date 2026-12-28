@@ -216,12 +216,12 @@ import List
 import Platform
 
 build_concat : List Int -> Int -> Int -> List Int
-let rec build_concat acc i n =
+let build_concat acc i n =
   if i >= n then acc
   else build_concat (acc ++ [i]) (i + 1) n
 
 build_append : List Int -> Int -> Int -> List Int
-let rec build_append acc i n =
+let build_append acc i n =
   if i >= n then acc
   else build_append (acc ++ [i, i + 10]) (i + 1) n
 

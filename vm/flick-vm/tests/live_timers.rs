@@ -188,7 +188,7 @@ import Platform
 import Result
 
 spin : Int -> Int -> Int
-let rec spin n acc =
+let spin n acc =
   if n <= 0 then acc else spin (n - 1) (acc + 1)
 
 main : Unit ->{State, Async, Host.Console, Host.Clock} Unit

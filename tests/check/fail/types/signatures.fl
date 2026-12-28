@@ -38,7 +38,7 @@ let one_type () =
 // a local recursive helper can omit its signature under default `require-signatures = "exported"`
 counted : Unit ->{} Int
 let counted () =
-  let rec count n = if n == 0 then 0 else count (n - 1)
+  let count n = if n == 0 then 0 else count (n - 1)
   count 3
 //~ FLICK-T003 @35:16-35:19 expected `String`, found `List Int`
 //~ FLICK-T003 @35:20-35:23 expected `String`, found `List Int`

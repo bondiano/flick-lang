@@ -472,7 +472,7 @@ mod tests {
              quad : Float -> Float\nlet quad x = double (double x)\n\
              adder : Float -> Float -> Float\nlet adder = (+)\n\
              add_one : Float -> Float\nlet add_one = adder 1\n\
-             loop : Float -> Float\nlet rec loop x = loop x\n\
+             loop : Float -> Float\nlet loop x = loop x\n\
              via_loop : Float -> Float\nlet via_loop x = double (loop x)\n\
              ratio : Float -> Float\nlet ratio = (/ 2)\n\
              via_alias : Float -> Float\nlet via_alias x = add_one (adder 2 x)\n\

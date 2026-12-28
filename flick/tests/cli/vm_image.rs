@@ -49,7 +49,7 @@ read_x : Row -> Int
 let read_x row = row.x
 
 open_x : forall r. Int -> { x : Int | r } -> Int
-let rec open_x depth row = if depth <= 0 then row.x else open_x (depth - 1) row
+let open_x depth row = if depth <= 0 then row.x else open_x (depth - 1) row
 
 sum_rows : Row -> Row -> Int -> Int
 let sum_rows left right count =

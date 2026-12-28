@@ -50,7 +50,7 @@ let next_int_between options min max =
 
 /// `elements` with those up to `i` shuffled, from the last down.
 shuffle_down : Int -> List a ->{Host.Random} List a
-let rec shuffle_down i elements =
+let shuffle_down i elements =
   if i < 1 then
     elements
   else

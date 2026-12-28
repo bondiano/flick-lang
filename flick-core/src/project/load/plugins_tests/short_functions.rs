@@ -235,7 +235,7 @@ fn a_private_or_local_declaration_takes_its_shorter_form() {
     }
     for kept in [
         "sub : Int -> Int -> Int\nlet sub a b = b - a\n\n",
-        "rec_inc : Int -> Int\nlet rec rec_inc x = if x > 9 then x else rec_inc (x + 1)\n\n",
+        "rec_inc : Int -> Int\nlet rec_inc x = if x > 9 then x else rec_inc (x + 1)\n\n",
         "typed : Int -> Int\nlet typed x : Int = x + 1\n\n",
         "pair : (Int, Int) -> Int\nlet pair (a, b) = a + b\n\n",
         "reset : Int -> Bool -> Unit\nlet reset id yes = if yes then { id = 0 }\n\n",

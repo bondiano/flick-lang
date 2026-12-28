@@ -10,7 +10,7 @@ import Gen
 
 /// A sorted list.
 sorted : List Int -> Bool
-let rec sorted xs =
+let sorted xs =
   match xs with
   | [a, b, ...rest] -> a <= b && sorted ([b] ++ rest)
   | _ -> true

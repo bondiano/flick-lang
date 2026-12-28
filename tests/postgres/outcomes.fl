@@ -116,7 +116,7 @@ let nap ms =
 gone : Float ->{Async, Database; EncodeError, DbError, DecodeError} Bool
 let gone pid =
   wait : Int ->{Async, Database; EncodeError, DbError, DecodeError} Bool
-  let rec wait tries =
+  let wait tries =
     let left =
       match Database.query (alive pid) with
       | [count] -> count.n

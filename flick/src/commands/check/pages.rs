@@ -37,7 +37,8 @@ pub fn check(
         Err(err) => return error(codes::P001, format!("cannot read `{path}`: {err}")),
     };
     let mut page = read.clone();
-    let mut checked = check_blocks(&page, packages);
+    let migrate = fix.is_some_and(|only| chosen(codes::T149, only));
+    let mut checked = check_blocks(&page, packages, migrate);
     let passes = if fix.is_some() { FIX_PASSES } else { 0 };
     for _ in 0..passes {
         let fixed = fixed(&page, &checked, fix.unwrap_or_default());
@@ -45,7 +46,7 @@ pub fn check(
             break;
         }
         page = fixed;
-        checked = check_blocks(&page, packages);
+        checked = check_blocks(&page, packages, migrate);
     }
     if page != read
         && let Err(err) = fs::write(path, &page)
@@ -63,14 +64,25 @@ pub fn check(
 }
 
 /// Each block of `page` that must check, with its diagnostics in its text.
-fn check_blocks(page: &str, packages: &[&str]) -> Vec<(Block, Vec<Diagnostic>)> {
+fn check_blocks(page: &str, packages: &[&str], fix: bool) -> Vec<(Block, Vec<Diagnostic>)> {
     markdown::blocks(page)
         .into_iter()
         .filter(|b| matches!(b.mode, Mode::Check | Mode::Keep))
         .map(|block| {
             let mut sources = SourceMap::default();
             let file = sources.add("", block.text.as_str());
-            let mut diagnostics = flick_core::check_with_packages(&sources, file, packages);
+            let mut diagnostics = if fix && block.mode == Mode::Check {
+                flick_core::check_with_fixes(&sources, file, packages)
+            } else {
+                flick_core::check_with_packages(&sources, file, packages)
+            };
+            diagnostics.retain(|d| {
+                d.code != codes::T149
+                    || d.fixes
+                        .iter()
+                        .flat_map(|f| &f.edits)
+                        .all(|edit| block.uniform_visibility(edit.span))
+            });
             // a `keep` block shows the long form T097 or T141 would rewrite
             if block.mode == Mode::Keep {
                 diagnostics.retain(|d| !canonical::CODES.contains(&d.code));
@@ -88,7 +100,7 @@ fn fixed(page: &str, checked: &[(Block, Vec<Diagnostic>)], only: &[String]) -> S
     for (block, diagnostics) in fixable.rev() {
         let fixes = diagnostics
             .iter()
-            .filter(|d| chosen(d, only))
+            .filter(|d| chosen(d.code, only))
             .flat_map(|d| &d.fixes)
             .filter(|f| f.safe)
             .map(|f| f.edits.as_slice());

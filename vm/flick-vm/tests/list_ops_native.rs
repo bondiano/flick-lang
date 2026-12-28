@@ -376,7 +376,7 @@ import Host
 import List
 import Platform
 grow : Int -> List Int -> List Int
-let rec grow i acc =
+let grow i acc =
   if i == 0 then acc else grow (i - 1) (acc ++ [i])
 main : Unit ->{{Host.Console}} Unit
 let main () =

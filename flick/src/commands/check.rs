@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use flick_core::diagnostics::{Diagnostic, Edit, Severity, apply_fixes, codes};
+use flick_core::diagnostics::{Code, Diagnostic, Edit, Severity, apply_fixes, codes};
 use flick_core::implicit_packages::STD;
 use flick_core::project::config::BackendEnvironment;
 use flick_core::project::{self, ModuleCache, Project, TargetOverride};
@@ -197,7 +197,12 @@ impl CheckCommand {
                         kept,
                     )
                 } else {
-                    project::check_for(
+                    let check = if self.options.fix && chosen(codes::T149, &self.options.only) {
+                        project::check_for_fixes
+                    } else {
+                        project::check_for
+                    };
+                    check(
                         host,
                         &mut sources,
                         project.as_ref(),
@@ -304,7 +309,7 @@ fn write_fixes(
 ) -> (bool, Vec<Diagnostic>) {
     let mut by_file: BTreeMap<FileId, Vec<&[Edit]>> = BTreeMap::new();
     let fixes = (outcome.diagnostics.iter())
-        .filter(|d| chosen(d, only))
+        .filter(|d| chosen(d.code, only))
         .flat_map(|d| &d.fixes);
     for fix in fixes.filter(|f| f.safe) {
         // a rewrite checked against other text than the file's is stale
@@ -345,9 +350,9 @@ fn write_fixes(
     (changed, errors)
 }
 
-/// Whether `--only` lets the fixes of `d` through: `E002` or `FLICK-E002`.
-pub(super) fn chosen(d: &Diagnostic, only: &[String]) -> bool {
-    let code = d.code.to_string();
+/// Whether `--only` lets this code through, as `E002` or `FLICK-E002`.
+pub(super) fn chosen(code: Code, only: &[String]) -> bool {
+    let code = code.to_string();
     only.is_empty() || (only.iter()).any(|c| code == *c || code.strip_prefix("FLICK-") == Some(c))
 }
 

@@ -131,7 +131,7 @@ fn on_flick_runtime_a_jump_of_a_generator_is_a_step_of_the_driver() {
     let code = on_rt(
         "module App exposing (spin)\n\
          spin : Int ->{Async;} Int\n\
-         let rec spin n = if n == 0 then 0 else spin (n - 1)\n",
+         let spin n = if n == 0 then 0 else spin (n - 1)\n",
     );
     assert!(code.contains("yield;\n"), "{code}");
     assert!(code.contains("continue;"), "{code}");

@@ -2,10 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SpecPat, SpecStmt};
+use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SpecParam, SpecPat, SpecStmt};
 
 use super::CodegenError;
-use super::closure::{lower_direct_lambda, lower_direct_lambda_named};
+use super::closure::{lower_direct_lambda, lower_direct_lambda_named, lower_lambda_named};
 use super::escape::closure_escapes_in_block;
 use super::expr::{FnLower, expand_direct_closure_captures};
 use super::numeric::LlvmVal;
@@ -44,8 +44,8 @@ impl FnLower<'_> {
                     pat: SpecPat::Bind(name),
                     value,
                     ..
-                } => match &value.kind {
-                    SpecExprKind::Lambda { params, body }
+                } => match flatten_local_lambda(value) {
+                    Some((params, body))
                         if !closure_escapes_in_block(
                             name,
                             params.len(),
@@ -53,7 +53,7 @@ impl FnLower<'_> {
                             tail,
                         ) =>
                     {
-                        Some((name.clone(), false, params, body.as_ref(), value))
+                        Some((name.clone(), false, params, body, value))
                     }
                     _ => None,
                 },
@@ -63,22 +63,17 @@ impl FnLower<'_> {
                     dicts,
                     value,
                     ..
-                } if dicts.is_empty() => match &value.kind {
-                    SpecExprKind::Lambda { params, body }
+                } if dicts.is_empty() => match flatten_local_lambda(value) {
+                    Some((params, body))
                         if !closure_escapes_in_block(
                             name,
                             params.len(),
                             &stmts[idx + 1..],
                             tail,
                         ) && (!*rec
-                            || !closure_escapes_in_block(
-                                name,
-                                params.len(),
-                                &[],
-                                body.as_ref(),
-                            )) =>
+                            || !closure_escapes_in_block(name, params.len(), &[], body)) =>
                     {
-                        Some((name.clone(), *rec, params, body.as_ref(), value))
+                        Some((name.clone(), *rec, params, body, value))
                     }
                     _ => None,
                 },
@@ -87,9 +82,9 @@ impl FnLower<'_> {
 
             if let Some((name, is_rec, params, body, whole)) = direct_lambda {
                 let dc = if is_rec {
-                    lower_direct_lambda_named(self, Some(&name), params, body, whole)?
+                    lower_direct_lambda_named(self, Some(&name), &params, body, whole)?
                 } else {
-                    lower_direct_lambda(self, params, body, whole)?
+                    lower_direct_lambda(self, &params, body, whole)?
                 };
                 self.direct_closures.insert(name, dc);
                 // Recompute nothing needed for captures: `compute_block_liveness` below uses
@@ -279,12 +274,16 @@ impl FnLower<'_> {
             }
             SpecStmt::Fun {
                 name,
-                rec: false,
+                rec,
                 dicts,
                 value,
                 ..
             } if dicts.is_empty() => {
-                let val = self.lower_expr_live(value, after_stmt)?;
+                let val = if *rec && let Some((params, body)) = flatten_local_lambda(value) {
+                    lower_lambda_named(self, Some(name), &params, body, value, after_stmt)?
+                } else {
+                    self.lower_expr_live(value, after_stmt)?
+                };
                 self.stash_shadowed_local(name, after_block, shadowed_owned);
                 block_locals.push(name.clone());
                 self.bind_local_owned(name.clone(), val, after_stmt);
@@ -292,7 +291,7 @@ impl FnLower<'_> {
             }
             SpecStmt::Fun { value, .. } => Err(CodegenError::at(
                 value.span,
-                "recursive or polymorphic local function definitions are not yet supported on native",
+                "polymorphic local function definitions with runtime dictionaries are not yet supported on native",
             )),
         }
     }
@@ -330,4 +329,46 @@ impl FnLower<'_> {
             self.locals.insert(name, val);
         }
     }
+}
+
+fn flatten_local_lambda(expr: &SpecExpr) -> Option<(Vec<SpecParam>, &SpecExpr)> {
+    let mut cur = expr;
+    while let SpecExprKind::Box { expr: inner, .. } | SpecExprKind::Lift(inner, _) = &cur.kind {
+        cur = inner;
+    }
+    let SpecExprKind::Lambda { params, body } = &cur.kind else {
+        return None;
+    };
+    let mut all_params = params.clone();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    for p in &all_params {
+        let mut names = Vec::new();
+        collect_pat_binders(&p.pat, &mut names);
+        seen.extend(names.into_iter().map(str::to_owned));
+    }
+    let first_stage = all_params.first().map(|p| p.stage);
+    let mut tail = body.as_ref();
+    while let SpecExprKind::Lambda {
+        params: inner_params,
+        body: inner_body,
+    } = &tail.kind
+    {
+        if first_stage.is_some()
+            && inner_params
+                .first()
+                .is_some_and(|p| Some(p.stage) != first_stage)
+        {
+            break;
+        }
+        let mut names = Vec::new();
+        for p in inner_params {
+            collect_pat_binders(&p.pat, &mut names);
+        }
+        if !names.iter().all(|n| seen.insert((*n).to_owned())) {
+            break;
+        }
+        all_params.extend(inner_params.iter().cloned());
+        tail = inner_body.as_ref();
+    }
+    Some((all_params, tail))
 }

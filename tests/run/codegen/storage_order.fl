@@ -23,7 +23,7 @@ let write cell value = cell.value = value
 
 // recursion hides the alias from the optimizer
 hidden : Int -> Cell -> Cell
-let rec hidden n cell = if n > 0 then hidden (n - 1) cell else cell
+let hidden n cell = if n > 0 then hidden (n - 1) cell else cell
 
 direct : Int ->{State} (Int, Int)
 let direct n =

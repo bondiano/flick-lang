@@ -118,6 +118,8 @@ const OFFICIAL_MODELS: &[BuiltinBackend] = &[
             "wasm32",
             "wasm32-node",
             "wasm32-browser",
+            "wasm32-wasi",
+            "wasm32-component",
         ],
     ),
 ];

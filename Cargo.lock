@@ -1219,8 +1219,10 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ureq",
+ "wasm-encoder 0.262.0",
  "wasmtime",
  "wat",
+ "wit-component 0.262.0",
 ]
 
 [[package]]
@@ -1285,6 +1287,7 @@ dependencies = [
  "flick-backend",
  "flick-backend-support",
  "flick-ir",
+ "flick-wit",
  "serde_json",
  "wasm-encoder 0.262.0",
  "wasmparser 0.262.0",

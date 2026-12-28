@@ -159,6 +159,17 @@ impl Block {
         line.page + line.hidden + at - line.text
     }
 
+    /// A replacement inherits the visibility of the first line it touches.
+    /// Rewriting a whole declaration is safe only when all its lines agree.
+    pub fn uniform_visibility(&self, span: Span) -> bool {
+        let range = span.range();
+        let first = self.line_of(range.start);
+        let last = self.line_of(range.end.saturating_sub(1).max(range.start));
+        self.lines[first..=last]
+            .iter()
+            .all(|line| (line.hidden == 0) == (self.lines[first].hidden == 0))
+    }
+
     /// `span` of the block's text as a span of `page`, the page's file.
     pub fn page_span(&self, span: Span, page: FileId) -> Span {
         let offset = |at: u32| {

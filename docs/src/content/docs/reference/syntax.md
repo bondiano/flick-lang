@@ -207,7 +207,7 @@ See [modules.md](../modules/).
 | `let` | binds a value or a function, at the top level or in a block | `let total = a + b` |
 | `mut` | marks a rebindable local variable or a mutable record slot. `mut { … }` opens a local storage region; in foreign metadata it is a word (`pointer mut 0`) | `let mut total = 0` |
 | `atomic` | contextual before a field label in a record type. Declares an atomic slot | `{ atomic requests : Int }` |
-| `rec` | `let rec` lets a function call itself; `type let rec` lets a type-level function call itself on a smaller part of a parameter; `rec { … }` groups mutually recursive functions | `let rec go n = …` |
+| `rec` | `let rec` binds the function in its own body even when it shadows another name. `rec { … }` explicitly groups top-level functions. Type-level recursion on a smaller part of a parameter still requires `type let rec` | `let rec go n = …` |
 | `assert` | With `no-let-assert = false`, a failed pattern in `let assert` raises a defect | `let assert [x, ..._] = xs as "no items"` |
 | `type` | declares an ADT, `type alias` a transparent alias | `type Shape = Circle Float \| Empty` |
 | `opaque` | hides a type's representation outside its module | `opaque type alias UserId = String` |
@@ -640,13 +640,11 @@ foreign read_text from "./fs.js" "readText"
   catch FsError.from_js
   cancel signal
 
-rec {
-  is_even : Float -> Bool
-  let is_even n = if n == 0 then true else is_odd (n - 1)
+is_even : Float -> Bool
+let is_even n = if n == 0 then true else is_odd (n - 1)
 
-  is_odd : Float -> Bool
-  let is_odd n = if n == 0 then false else is_even (n - 1)
-}
+is_odd : Float -> Bool
+let is_odd n = if n == 0 then false else is_even (n - 1)
 ```
 
 ## Attributes
@@ -817,7 +815,7 @@ import Bytes
 /// How many bytes from `i` on are at least 128.
 @no_alloc when wasm
 count_high : Bytes.Bytes -> Int -> Int -> Int
-let rec count_high bytes i total =
+let count_high bytes i total =
   if i >= 0 && i < Bytes.length bytes then
     let found = if Bytes.get_proven i bytes >= 128 then 1 else 0
     count_high bytes (i + 1) (total + found)

@@ -129,7 +129,7 @@ fn source_outcome_fault_preserves_stdout_without_collecting_external_objects() {
 import Host
 
 burn : Int -> Unit
-let rec burn value =
+let burn value =
   let next = value + 1
   burn next
 

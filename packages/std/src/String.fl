@@ -33,7 +33,7 @@ let trim_start s =
       || c == 12288
       || c == 65279
   first : Int -> Int
-  let rec first i =
+  let first i =
     match char_code_at i s with
     | Some c -> if blank c then first (i + 1) else i
     | None -> i
@@ -58,7 +58,7 @@ let trim_end s =
       || c == 12288
       || c == 65279
   kept : Int -> Int
-  let rec kept n =
+  let kept n =
     match char_code_at (n - 1) s with
     | Some c -> if blank c then kept (n - 1) else n
     | None -> n
@@ -87,7 +87,7 @@ let split separator s = String.Text.split separator s
 join : String -> List String -> String
 let join separator parts =
   rest : String -> List String -> String
-  let rec rest text more =
+  let rest text more =
     match more with
     | [part, ...others] -> rest (text ++ separator ++ part) others
     | [] -> text

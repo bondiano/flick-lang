@@ -26,6 +26,7 @@ use super::runtime_calls::RuntimeEmitter;
 use super::tail_trampoline::{FnSig, TailMode, TailPlan, extract_direct_call};
 use super::types::LlvmType;
 use super::unboxed::UnboxedCatalog;
+use super::wasm_err::{WasmErrHandler, WasmFailPlan};
 
 /// Tail-call dispatch context for the function currently being lowered.
 pub enum TailContext {
@@ -54,6 +55,7 @@ pub(super) struct LoopTarget {
     pub res_ty: LlvmType,
     pub var_scope_depth: usize,
     pub arena_depth: usize,
+    pub local_region_depth: usize,
     pub loop_arena_reg: Option<String>,
 }
 
@@ -111,6 +113,16 @@ pub struct FnLower<'a> {
     pub(super) active_arenas: Vec<(usize, String)>,
     /// Local variables provably holding `FLICK_FLAG_ARENA` pointers.
     pub(super) arena_locals: BTreeSet<String>,
+    /// Active `storage.local` region nesting depth for balanced unwind cleanup.
+    pub local_region_depth: usize,
+    /// Active freestanding `wasm32` `try` error-handler targets in lexical order.
+    pub(super) wasm_err_handlers: Vec<WasmErrHandler>,
+    /// In-flight managed temporary operands awaiting a potentially failing subexpression.
+    pub(super) wasm_err_temps: Vec<LlvmVal>,
+    /// LLVM return type of the current function (for freestanding `wasm32` error unwind `ret`).
+    pub fn_ret_ty: LlvmType,
+    /// Static set of top-level functions that may raise a synchronous typed error on `wasm32`.
+    pub wasm_fail_plan: Option<&'a WasmFailPlan>,
     /// Optional validated `#2565` VM profile attached to this build.
     pub(super) vm_profile: Option<&'a CodegenProfile>,
     pub(super) current_source: Option<(String, String)>,
@@ -169,6 +181,11 @@ impl<'a> FnLower<'a> {
             fn_arena_plan: None,
             active_arenas: Vec::new(),
             arena_locals: BTreeSet::new(),
+            local_region_depth: 0,
+            wasm_err_handlers: Vec::new(),
+            wasm_err_temps: Vec::new(),
+            fn_ret_ty: LlvmType::I32,
+            wasm_fail_plan: None,
             vm_profile: None,
             current_source: None,
             next_branch_site: 0,

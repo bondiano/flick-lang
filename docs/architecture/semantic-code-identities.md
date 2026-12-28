@@ -967,7 +967,7 @@ target    = [0, slot_u32]                                  // internal SCC ref (
           | [1, group_digest_32b, member_u32]              // external pinned CodeRef
 ```
 
-- **Self-recursion:** a single self-recursive definition (`let rec fact n = ...`)
+- **Self-recursion:** a single self-recursive definition (`let fact n = if n <= 1 then 1 else n * fact (n - 1)`)
   condenses into a 1-member SCC at slot `0` with internal target `[0, 0]`.
 - **Local `Stmt::Fun rec`:** purely local recursive helpers canonicalize inside
   the enclosing `BodyHash` via De Bruijn locals (creating no spurious top-level

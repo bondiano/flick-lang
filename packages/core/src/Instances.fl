@@ -32,7 +32,7 @@ foreign pure index_of from "flick:String" "flickIndexOf"
 eq_list : (a -> a -> Bool) -> List a -> List a -> Bool
 let eq_list e a b =
   s : Int -> Bool
-  let rec s i =
+  let s i =
     match (item_at i a, item_at i b) with
     | (Some x, Some y) -> e x y && s (i + 1)
     | _ -> true
@@ -42,7 +42,7 @@ let eq_list e a b =
 compare_list : (a -> a -> Ordering) -> List a -> List a -> Ordering
 let compare_list c a b =
   o : Int -> Ordering
-  let rec o i =
+  let o i =
     match (item_at i a, item_at i b) with
     | (Some x, Some y) ->
       match c x y with
@@ -397,7 +397,7 @@ let fold_list f z a = fold_seq f z (seq_of_list a)
 flat_map_list : (a^v -> (List b)^(c + v))^c -> (List a)^d -> (List b)^(c + d)
 let flat_map_list f a =
   g : Int -> Int -> (List b)^(c + d)
-  let rec g l h =
+  let g l h =
     if l >= h then
       []
     else if h - l == 1 then

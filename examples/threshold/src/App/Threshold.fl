@@ -23,7 +23,7 @@ let count limit block = List.length (List.filter (>= limit) (Bytes.to_list block
 watch : Setup -> Int ->{Pins, Sensor, Serial, Async; DeviceError} List Int
 let watch setup blocks = scope {
   let lamp = Device.Pin.output setup.pin Low
-  let rec go left seen =
+  let go left seen =
     if left == 0 then
       seen
     else

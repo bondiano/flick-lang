@@ -16,7 +16,7 @@ let unexpected failure =
   Platform.stdout_line ("unexpected failure: " ++ RawCause.describe (Failure.inspect failure))
 
 produce : Bool -> Int -> Int -> Queue.Queue {Broken} Int ->{Async} Unit
-let rec produce batched i n q =
+let produce batched i n q =
   if i > n then
     ()
   else if batched then
@@ -27,7 +27,7 @@ let rec produce batched i n q =
     produce batched (i + 1) n q
 
 consume : Int -> Int -> Queue.Queue {Broken} Int ->{Async; Broken} Int
-let rec consume left acc q =
+let consume left acc q =
   if left == 0 then
     acc
   else

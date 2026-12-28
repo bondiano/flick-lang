@@ -120,7 +120,7 @@ func traceCaller() string {
 	if !ok || !strings.HasSuffix(file, ".fl") {
 		return ""
 	}
-	return file + ":" + strconv.Itoa(line)
+	return flickSource(file) + ":" + strconv.Itoa(line)
 }
 
 // traceSite is the site of what `fb` acquires: the Flick line of the last

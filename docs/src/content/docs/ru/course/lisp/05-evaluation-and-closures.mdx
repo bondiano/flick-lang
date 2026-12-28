@@ -1,7 +1,7 @@
 ---
 title: "05. Окружения, замыкания и хвостовые вызовы"
 description: "Строим цепочку лексических кадров на Ref и HashMap, разбираем списки параметров (a . rest), реализуем замыкания с каррированием и цикл хвостовых вызовов Step."
-source_hash: "f571f081be187e0b"
+source_hash: "ae6df2e181647b20"
 ---
 
 import CourseChapter from "../../../../../components/CourseChapter.astro";
@@ -69,7 +69,7 @@ env_get_local : Env -> String ->{State} Option Value
 let env_get_local (Env e) name = HashMap.get name (Ref.get e.frame)
 
 env_get : Env -> String ->{State} Option Value
-let rec env_get (Env e) name =
+let env_get (Env e) name =
   match HashMap.get name (Ref.get e.frame) with
   | Some value -> Some value
   | None ->
@@ -81,7 +81,7 @@ env_contains : Env -> String ->{State} Bool
 let env_contains env name = Option.is_some (env_get env name)
 
 env_set : Env -> String -> Value ->{State; EvalError} Unit
-let rec env_set (Env e) name value =
+let env_set (Env e) name value =
   if HashMap.has name (Ref.get e.frame) then
     Ref.update e.frame (HashMap.insert name value)
   else
@@ -152,7 +152,7 @@ let bind_closure name = fun
 # show_value : Value -> String
 # let show_value _ = ""
 parse_params : List Value -> Result EvalError (List String, Option String)
-let rec parse_params = fun
+let parse_params = fun
   | [] -> Ok ([], None)
   | [VSymbol ".", VSymbol name] -> Ok ([], Some name)
   | [VSymbol ".", ..._] -> Err (EvalError "a `.` must be followed by one symbol")
@@ -221,7 +221,7 @@ type Step = Done Value | Next Env Value
 # step_expr : EvalFn -> Env -> Value ->EvalEffects Step
 # let step_expr _ _ v = Done v
 eval_expr : Env -> Value ->EvalEffects Value
-let rec eval_expr start_env start_value =
+let eval_expr start_env start_value =
   let mut env = start_env
   let mut value = start_value
   loop {
@@ -238,9 +238,9 @@ let rec eval_expr start_env start_value =
 1. **Константный стек для хвостовых вызовов** на всех целевых платформах (Flick
    VM, Go, Node.js, браузер): `(sum-tail 5000 0)` выполняется в одном кадре
    стека Flick.
-2. **Никакого гигантского взаимного блока `rec { ... }`:** передача `eval_expr`
-   в помощники параметром `eval : EvalFn` оставляет каждую вспомогательную
-   функцию обычным объявлением верхнего уровня.
+2. **Меньше взаимных зависимостей.** Вспомогательные функции получают
+   `eval_expr` как параметр `eval : EvalFn` и могут работать с любой
+   реализацией этого типа.
 
 ## Вызов функций и автоматическое каррирование (`bind_call`)
 

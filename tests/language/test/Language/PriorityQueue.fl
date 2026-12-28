@@ -16,7 +16,7 @@ let queue_of = List.fold_left (fun q (p, a) -> PriorityQueue.push p a q) Priorit
 
 /// The pairs repeated pops give, least first.
 drained : Ord p => PriorityQueue.PriorityQueue p a -> List (p, a)
-let rec drained q =
+let drained q =
   match PriorityQueue.pop q with
   | Some (pair, rest) -> [pair] ++ drained rest
   | None -> []

@@ -154,7 +154,7 @@ foreign effect raw_wait_device from "flick:vm/Host" "wait"
   retention call
 
 wait_ready : Device^c ->{Async; GraphicsError} Unit
-let rec wait_ready device =
+let wait_ready device =
   if ready device then
     ()
   else
@@ -416,7 +416,7 @@ foreign effect raw_wait_readback from "flick:vm/Host" "wait"
   retention call
 
 wait_readback : Readback^c ->{Async; GraphicsError} Bytes
-let rec wait_readback req =
+let wait_readback req =
   match raw_readback_poll req with
   | Some bytes -> bytes
   | None ->

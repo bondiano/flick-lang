@@ -239,7 +239,7 @@ fn fuel_limit_stops_infinite_recursion_and_preserves_live_heap() {
     assert_eq!(d.eval("import Ref")["kind"], "declaration");
     assert_eq!(d.eval("let! c = Ref.make 41")["kind"], "letBang");
     assert_eq!(
-        d.eval("spin : Int -> Int\nlet rec spin n = spin (n + 1)")["kind"],
+        d.eval("spin : Int -> Int\nlet spin n = spin (n + 1)")["kind"],
         "declaration"
     );
 
@@ -265,7 +265,7 @@ fn wall_time_limit_stops_runaway_phrase_and_preserves_session() {
 
     assert_eq!(d.eval("let! x = task { 7 }")["kind"], "letBang");
     assert_eq!(
-        d.eval("loop : Int -> Int\nlet rec loop n = loop (n + 1)")["kind"],
+        d.eval("loop : Int -> Int\nlet loop n = loop (n + 1)")["kind"],
         "declaration"
     );
 
@@ -308,7 +308,7 @@ fn heap_cap_stops_runaway_allocation_and_preserves_session() {
     assert_eq!(d.eval("let base = 10")["kind"], "declaration");
     assert_eq!(
         d.eval(
-            "grow : Int -> List Int -> List Int\nlet rec grow n acc = if n == 0 then acc else grow (n - 1) (List.append [n] acc)"
+            "grow : Int -> List Int -> List Int\nlet grow n acc = if n == 0 then acc else grow (n - 1) (List.append [n] acc)"
         )["kind"],
         "declaration"
     );
@@ -466,7 +466,7 @@ fn cooperative_abandon_interrupts_loop_cleanly_and_preserves_session() {
     assert_eq!(d.eval("import Ref")["kind"], "declaration");
     assert_eq!(d.eval("let! keep = Ref.make 123")["kind"], "letBang");
     assert_eq!(
-        d.eval("loop : Int -> Int\nlet rec loop n = loop (n + 1)")["kind"],
+        d.eval("loop : Int -> Int\nlet loop n = loop (n + 1)")["kind"],
         "declaration"
     );
 

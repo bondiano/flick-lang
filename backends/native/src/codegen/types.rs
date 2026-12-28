@@ -228,7 +228,7 @@ pub fn is_payload_free_enum(program: &Program, module: &str, name: &str) -> bool
 /// Unwraps a curried `IrType::Fun` chain into `(parameter_types, return_type)`.
 #[must_use]
 pub fn split_fun_type(ty: &TypeRef, param_count: usize) -> (Vec<TypeRef>, TypeRef) {
-    let mut params = Vec::with_capacity(param_count);
+    let mut params = Vec::with_capacity(param_count.min(16));
     let mut cursor = ty.clone();
     for _ in 0..param_count {
         while let IrType::Forall { body, .. } = &*cursor {

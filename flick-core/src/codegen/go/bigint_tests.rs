@@ -208,7 +208,7 @@ let clamp_pair r x =
     Some x
 
 sum_to : BigInt -> BigInt -> BigInt
-let rec sum_to n acc = if n <= 0n then acc else sum_to (n - 1n) (acc + n)
+let sum_to n acc = if n <= 0n then acc else sum_to (n - 1n) (acc + n)
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =

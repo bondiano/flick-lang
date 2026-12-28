@@ -184,14 +184,19 @@ impl FnLower<'_> {
             self.fw.start_block(&lbl_next);
         }
 
-        self.emit_destroy_all_arenas();
         if let Some((err_bits, err_is_ptr)) = rethrow_err {
-            self.rt.require_par_stream(self.mw);
-            self.fw.emit(&format!(
-                "call void @flick_err_throw(i64 {err_bits}, i32 {err_is_ptr})"
-            ));
-            self.fw.emit_term("unreachable");
+            if self.rt.profile.supports_posix_host {
+                self.emit_destroy_all_arenas();
+                self.rt.require_par_stream(self.mw);
+                self.fw.emit(&format!(
+                    "call void @flick_err_throw(i64 {err_bits}, i32 {err_is_ptr})"
+                ));
+                self.fw.emit_term("unreachable");
+            } else {
+                self.emit_wasm_err_raise(err_bits, err_is_ptr);
+            }
         } else {
+            self.emit_destroy_all_arenas();
             self.rt.require_trap(self.mw);
             self.fw.emit("call void @llvm.trap()");
             self.fw.emit_term("unreachable");

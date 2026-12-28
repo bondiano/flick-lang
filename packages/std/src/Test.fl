@@ -103,7 +103,7 @@ let differ expected actual =
 
 /// How many lines `a` and `b` start with alike.
 alike : List String -> List String -> Int
-let rec alike a b =
+let alike a b =
   match (a, b) with
   | ([x, ...xs], [y, ...ys]) -> if x == y then 1 + alike xs ys else 0
   | _ -> 0

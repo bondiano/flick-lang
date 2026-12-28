@@ -250,7 +250,7 @@ impl Checker<'_> {
     }
 
     pub(super) fn local_let(&mut self, decl: &Node, sig: Option<&Node>, rest: &[&Node]) {
-        let parts = let_parts(decl, self.text);
+        let mut parts = let_parts(decl, self.text);
         let Some(name) = parts.name.clone() else {
             self.pattern_let(decl, &parts, Some(rest));
             return;
@@ -273,6 +273,9 @@ impl Checker<'_> {
                 self.note_type(self.span(binder), &ty);
             }
             return;
+        }
+        if parts.is_function() {
+            parts.rec = self.local_recursion(decl, &name, at, parts.rec);
         }
         let signature = sig
             .and_then(|s| s.nodes().find(|n| is_type(n.kind)))

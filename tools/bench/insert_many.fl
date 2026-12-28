@@ -24,7 +24,7 @@ let main () =
   let base = HashMap.from_list EqHash.canonical base_entries
   let batch = List.map (_1 + 5000, _1 * 7 + 2) (List.range 0 batch_size)
   loop : Int -> Int -> Int
-  let rec loop r acc =
+  let loop r acc =
     if r == rounds then
       acc
     else

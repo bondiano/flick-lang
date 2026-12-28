@@ -150,7 +150,7 @@ The reduction is specified normatively in `elaboration.md`. This table gives the
 
 | Surface | Core |
 | - | - |
-| `f : σ` above `let f x y = b` | `let f : σ = λx. λy. b` (`let rec` with `rec`) |
+| `f : σ` above `let f x y = b` | `let f : σ = λx. λy. b` (`let rec` for inferred or explicit recursion) |
 | Fresh variables of a signature | `∀` over the whole signature |
 | Expression `s` in a block before `rest` | `let _ : Unit = s in rest` |
 | `let p = e` with a pattern | `match e with p → rest` |
@@ -615,7 +615,11 @@ Checker:
 
 - `toplevel.rs` `check_item`, `check_definition`;
 - a value whose type is still unknown at the end is `FLICK-T013` (`unknown_types`);
-- recursion is explicit only (`recursion`): otherwise `FLICK-T017`; a value in a cycle is `FLICK-T012`.
+- top-level function references determine recursive groups before checking;
+  explicit groups remain valid. A cycle through a value is `FLICK-T012`.
+  Local declarations are sequential. A local function binds itself in its
+  body if no outer binding has the same name or if written with `let rec`.
+  Both forms of self-recursion elaborate to the same core (Fix) rule.
 
 A program is:
 

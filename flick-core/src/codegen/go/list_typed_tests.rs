@@ -120,13 +120,13 @@ step : Int -> Int
 let step x = x * 2 + 1
 
 map_fn : Int -> List Int -> List Int
-let rec map_fn n xs = if n <= 1 then List.map step xs else map_fn (n - 1) xs
+let map_fn n xs = if n <= 1 then List.map step xs else map_fn (n - 1) xs
 
 map_lambda : Int -> List Int -> List Int
-let rec map_lambda n xs = if n <= 1 then List.map (_ * 3 - 1) xs else map_lambda (n - 1) xs
+let map_lambda n xs = if n <= 1 then List.map (_ * 3 - 1) xs else map_lambda (n - 1) xs
 
 sum_loop : Int -> List Int -> Int
-let rec sum_loop acc xs =
+let sum_loop acc xs =
   match xs with
   | [] -> acc
   | [h, ...t] -> sum_loop (acc + h) t

@@ -148,7 +148,7 @@ type TyRep a =
   | TFun (TyRep a) (TyRep b) : TyRep (a -> b)
 
 describe_ty : forall a. TyRep a -> String
-let rec describe_ty ty =
+let describe_ty ty =
   match ty with
   | TInt -> "Int"
   | TFun p r -> describe_ty p ++ " -> " ++ describe_ty r

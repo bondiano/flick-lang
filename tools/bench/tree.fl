@@ -9,7 +9,7 @@ import Option
 type Tree = Leaf | Node { left : Tree; key : Int; value : Int; right : Tree }
 
 insert : Int -> Int -> Tree -> Tree
-let rec insert key value tree =
+let insert key value tree =
   match tree with
   | Leaf -> Node { left = Leaf; key; value; right = Leaf }
   | Node node ->
@@ -21,7 +21,7 @@ let rec insert key value tree =
       Node { ...node; value }
 
 find : Int -> Tree -> Option Int
-let rec find key tree =
+let find key tree =
   match tree with
   | Leaf -> None
   | Node node ->
@@ -38,11 +38,11 @@ let next seed =
   if n < 0 then 0 - n else n
 
 build : Int -> Int -> Tree -> Tree
-let rec build left seed tree =
+let build left seed tree =
   if left == 0 then tree else build (left - 1) (next seed) (insert seed left tree)
 
 total : Int -> Int -> Tree -> Int -> Int
-let rec total left seed tree sum =
+let total left seed tree sum =
   if left == 0 then
     sum
   else

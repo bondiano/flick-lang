@@ -7,6 +7,7 @@ fn merge_inline_ide(output: &mut Output, child_output: &Output, child: &Loaded) 
         typing.names.extend(child_typing.names.clone());
         typing.method_dispatch.extend(child_typing.method_dispatch.clone());
         typing.binders.extend(child_typing.binders.clone());
+        typing.recursive_lets.extend(&child_typing.recursive_lets);
         typing.types.extend(&child_typing.types);
         typing
             .signature_types

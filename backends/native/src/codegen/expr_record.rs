@@ -3,8 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use flick_backend_support::specialize::{SpecExpr, SpecExprKind};
-use flick_ir::{IrType, Span, TypeRef, cmp_utf16};
+use flick_backend_support::specialize::{SpecExpr, SpecExprKind, ValueRep};
+use flick_ir::{IrType, Span, TypeInterner, TypeRef, cmp_utf16};
 
 use super::CodegenError;
 use super::expr::FnLower;
@@ -30,6 +30,9 @@ fn expr_type(expr: &SpecExpr) -> Option<&TypeRef> {
     if let Some(ty) = &expr.ty {
         return Some(ty);
     }
+    if let ValueRep::Unboxed(ty) = &expr.rep {
+        return Some(ty);
+    }
     match &expr.kind {
         SpecExprKind::Box {
             from_ty: Some(ty), ..
@@ -38,6 +41,31 @@ fn expr_type(expr: &SpecExpr) -> Option<&TypeRef> {
         SpecExprKind::Box { expr: inner, .. } | SpecExprKind::Lift(inner, _) => expr_type(inner),
         _ => None,
     }
+}
+
+fn expand_type_alias(program: &flick_ir::Program, ty: &TypeRef) -> Option<TypeRef> {
+    let IrType::Named { module, name, args } = &**ty else {
+        return None;
+    };
+    let td = program
+        .modules
+        .iter()
+        .find_map(|m| (m.name == *module).then(|| m.types.iter().find(|td| td.name == *name))?)?;
+    let alias = td.alias.as_ref()?;
+    if args.is_empty() {
+        return Some(alias.clone());
+    }
+    if td.params.len() != args.len() {
+        return None;
+    }
+    let pairs: Vec<(&str, &TypeRef)> = td
+        .params
+        .iter()
+        .map(String::as_str)
+        .zip(args.iter())
+        .collect();
+    let mut interner = TypeInterner::new();
+    Some(alias.substitute(&pairs, &mut interner))
 }
 
 impl FnLower<'_> {
@@ -62,17 +90,8 @@ impl FnLower<'_> {
                             .collect(),
                     );
                 }
-                IrType::Named {
-                    module, name, args, ..
-                } if args.is_empty() => {
-                    let next = self.program.modules.iter().find_map(|m| {
-                        (m.name == *module).then(|| {
-                            m.types.iter().find_map(|td| {
-                                (td.name == *name).then(|| td.alias.clone()).flatten()
-                            })
-                        })?
-                    })?;
-                    cur = next;
+                IrType::Named { .. } => {
+                    cur = expand_type_alias(self.program, &cur)?;
                 }
                 _ => return None,
             }
@@ -95,17 +114,8 @@ impl FnLower<'_> {
                             .collect(),
                     );
                 }
-                IrType::Named {
-                    module, name, args, ..
-                } if args.is_empty() => {
-                    let next = self.program.modules.iter().find_map(|m| {
-                        (m.name == *module).then(|| {
-                            m.types.iter().find_map(|td| {
-                                (td.name == *name).then(|| td.alias.clone()).flatten()
-                            })
-                        })?
-                    })?;
-                    cur = next;
+                IrType::Named { .. } => {
+                    cur = expand_type_alias(self.program, &cur)?;
                 }
                 _ => return None,
             }
@@ -148,9 +158,41 @@ impl FnLower<'_> {
         span: Span,
         live_after: &BTreeSet<String>,
     ) -> Result<LlvmVal, CodegenError> {
-        let fields = self
-            .resolve_record_fields(record.ty.as_ref())
-            .ok_or_else(|| CodegenError::at(span, "cannot resolve closed record layout"))?;
+        let Some(fields) = self.resolve_record_fields(expr_type(record)) else {
+            if label == "_tag" {
+                let (rec, rel_rec) = self.borrow_expr(record, live_after)?;
+                let tag = match rec.ty {
+                    LlvmType::I32 => rec.clone(),
+                    LlvmType::Agg(_) => {
+                        let r = self.fw.fresh_reg("adt.tag");
+                        self.fw.emit(&format!(
+                            "{r} = extractvalue {} {}, 0",
+                            rec.ty.ir_name(),
+                            rec.repr
+                        ));
+                        LlvmVal::new(LlvmType::I32, r)
+                    }
+                    LlvmType::Ptr => self.rt.emit_load_ctor_tag(&mut self.fw, &rec),
+                    _ => {
+                        return Err(CodegenError::at(
+                            span,
+                            "cannot extract constructor tag from non-ADT value",
+                        ));
+                    }
+                };
+                if rel_rec {
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &rec);
+                }
+                return Ok(tag);
+            }
+            return Err(CodegenError::at(
+                span,
+                format!(
+                    "cannot resolve closed record layout for `.{label}` (ty={:?})",
+                    expr_type(record)
+                ),
+            ));
+        };
         let index = fields
             .iter()
             .position(|(l, _)| l == label)

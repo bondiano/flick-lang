@@ -70,7 +70,7 @@ let balance left right =
 
 /// Concatenates two trees, coalescing small adjacent leaves up to 32 elements.
 concat : Node a -> Node a -> Node a
-let rec concat left right =
+let concat left right =
   if size left == 0 then
     right
   else if size right == 0 then
@@ -93,7 +93,7 @@ let rec concat left right =
       if List.length xs + List.length ys <= 32 then Leaf (xs ++ ys) else branch left right
 
 at : Int -> Node a -> Option a
-let rec at index node =
+let at index node =
   match node with
   | Leaf xs -> List.get index xs
   | Branch _ _ left_len left right ->
@@ -105,7 +105,7 @@ let get index node = if index < 0 || index >= size node then None else at index 
 
 /// `get`, preserving any region the tree's elements hold.
 get_held : Int -> (Node a)^d -> Option a
-let rec get_held index node =
+let get_held index node =
   if index < 0 then
     None
   else
@@ -128,21 +128,21 @@ let unsafe_get index node =
 
 /// All elements materialized into a flat list in order.
 to_list : Node a -> List a
-let rec to_list node =
+let to_list node =
   match node with
   | Leaf xs -> xs
   | Branch _ _ _ left right -> to_list left ++ to_list right
 
 /// `to_list`, preserving any region the tree's elements hold.
 to_list_held : (Node a)^d -> (List a)^d
-let rec to_list_held node =
+let to_list_held node =
   match node with
   | Leaf xs -> xs
   | Branch _ _ _ left right -> to_list_held left ++ to_list_held right
 
 /// Half-open slice `[start, end)`, sharing interior subtrees.
 slice : Int -> Int -> Node a -> Node a
-let rec slice start end node =
+let slice start end node =
   let len = size node
   let lo = if start < 0 then 0 else start
   if lo >= end || lo >= len then
@@ -162,14 +162,14 @@ let rec slice start end node =
 
 /// Folds leaves from left to right without materializing a temporary list.
 fold_left : (b -> a -> b)^c -> b -> Node a -> b
-let rec fold_left f init node =
+let fold_left f init node =
   match node with
   | Leaf xs -> List.fold_left f init xs
   | Branch _ _ _ left right -> fold_left f (fold_left f init left) right
 
 /// Folds leaves from right to left (`f acc x`) without materializing a temporary list.
 fold_right : (b -> a -> b)^c -> b -> Node a -> b
-let rec fold_right f init node =
+let fold_right f init node =
   match node with
   | Leaf xs -> List.fold_right (fun x acc -> f acc x) init xs
   | Branch _ _ _ left right -> fold_right f (fold_right f init right) left
@@ -178,7 +178,7 @@ let rec fold_right f init node =
 find_first_indexed : (a -> Bool)^c -> Node a -> Option (a, Int)
 let find_first_indexed p root =
   walk : Int -> Node a -> Result (a, Int) Int
-  let rec walk base node =
+  let walk base node =
     match node with
     | Leaf xs ->
       match List.find_first_with_index p xs with
@@ -194,7 +194,7 @@ let find_first_indexed p root =
 
 /// Last matching index from the right, short-circuiting immediately.
 last_index : (a -> Bool)^c -> Node a -> Option Int
-let rec last_index p node =
+let last_index p node =
   match node with
   | Leaf xs -> List.find_last_index p xs
   | Branch _ _ left_len left right ->
@@ -206,7 +206,7 @@ let rec last_index p node =
 filter_map_while : (a -> Result e b)^c -> Node a -> List b
 let filter_map_while f root =
   walk : List (List b) -> Node a -> Result (List (List b)) (List (List b))
-  let rec walk parts node =
+  let walk parts node =
     match node with
     | Leaf xs ->
       let kept = List.take_while_filter f xs
