@@ -467,16 +467,30 @@ signature and golden certificates.
   path from a typed configuration a settled cell keeps its outcome, and a later force of it
   steps to the term of that outcome without changing the store (`Step.done_stays`,
   `Step.force_done`).
-- **The logic of `T.prove`** (`Formal/Refine.lean`, `Formal/Refine/Numbers.lean`, `Formal/Refine/Bounds.lean`, `Formal/Refine/Order.lean`, [`refinements.md`](../docs/formal/refinements.md)
-  §4–§5): formulas run left to right with three-valued evaluation (`eval`: true, false, or a
+- **The logic of `T.prove` and proven loop reads** (`Formal/Refine.lean`, `Formal/Refine/Numbers.lean`, `Formal/Refine/Bounds.lean`, `Formal/Refine/Order.lean`, `Formal/Refine/Store.lean`, `Formal/Refine/Arith.lean`, `Formal/Refine/LoopBounds.lean`, [`refinements.md`](../docs/formal/refinements.md)
+  §4–§5, §10): formulas run left to right with three-valued evaluation (`eval`: true, false, or a
   call that never returns). `sound`: in a world where every fact ran to its result, what
   `holds` decides from the learned knowledge (`assume`, `learn`, any budget) is what the
   formula gives there, for any theory of atoms sound in that world. `numbers_sound`: atoms
   with their results together with an interval per compared subject (`Num.learn_sound`,
   `Num.decide_sound`) are such a theory, over any total preorder with a NaN point every
   ordered comparison finds false; `intNum` and `Interval.int_side` cover `Int`'s closed ends.
-  `unobserved_or_true` and `or_true_decides_neither` pin definedness. Separate from the core:
-  it proves the decision procedure, not the Rust checker or IEEE arithmetic of a runtime.
+  `unobserved_or_true` and `or_true_decides_neither` pin definedness.
+  `Store.lean` proves immutable snapshot stability across store updates (`snapshot_stable_across_update`)
+  and that `break_`/`continue_` in an assignment RHS does not apply the write (`assignL_*_no_write`).
+  `Arith.lean` proves difference transitivity, exactness of signed 32-bit `wrap`/`safeDiv` on
+  representable inputs, overflow-safe midpoint and successor bounds (`safeMidpoint_bounds`,
+  `safe_midpoint_at_int_max`), and the wrapping counterexample for `(low + high) / 2`
+  (`wrapping_midpoint_counterexample`). `LoopBounds.lean` proves inductive header-invariant
+  preservation over normal and matching `continue_` back-edges (`reachable_header_preserves`,
+  `reachable_proven_read`), Binary Search read safety and absence of out-of-reach failures
+  for arbitrary lists and comparison oracles (`binary_search_reads_proven`,
+  `binary_search_never_out_of_reach`, under `(xs.length : Int) ≤ maxVal 32 true`), and
+  counterexamples for non-strict guards (`non_strict_guard_counterexample`) and broken
+  `continue` edges (`broken_continue_counterexample`). All theorems are pinned in
+  `Formal/Axioms/Refine.lean` under standard Lean axioms only (zero `sorry`). Separate from
+  the core: these theorems prove the abstract logic, fixed-width arithmetic, and loop
+  invariant model — not the Rust checker (`flick-core`) or JS, Go, or VM runtimes.
 - **Fixed-width numeric specification** (`Formal/FixedWidth.lean`, [`numeric-policy.md`](../docs/backends/numeric-policy.md)):
   models two's-complement wrapping (`wrap_inRange`, `wrap_id`, `wrap_mod_equiv`,
   `wrap_neg_add_cancel`), total `/` and `%` with zero-divisor returning `0` and signed

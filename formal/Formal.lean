@@ -109,6 +109,7 @@ import Formal.SettleStep
 import Formal.Refine
 import Formal.Refine.Arith
 import Formal.Refine.Bounds
+import Formal.Refine.LoopBounds
 import Formal.Refine.Numbers
 import Formal.Refine.Order
 import Formal.Refine.Store
