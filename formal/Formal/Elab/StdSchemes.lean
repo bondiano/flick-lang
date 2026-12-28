@@ -884,6 +884,11 @@ def List.group (eq list nonempty : Nat) : Scheme :=
   ⟨1, [⟨eq, [.var 0]⟩],
     .arr .P (.app (.con list) (.var 0)) (.app (.con list) (.app (.con nonempty) (.var 0))) .cnil, .cnil, []⟩
 
+/-- `List.group_on : forall k a c. Eq k => (a -> k)^c -> List a -> List (NonEmpty a)` -/
+def List.group_on (eq list nonempty : Nat) : Scheme :=
+  ⟨3, [⟨eq, [.var 0]⟩],
+    .arr .P (.arr .P (.var 1) (.var 0) (.var 2)) (.arr .P (.app (.con list) (.var 1)) (.app (.con list) (.app (.con nonempty) (.var 1))) .cnil) .cnil, .cnil, []⟩
+
 /-- `List.group_by : forall a c. (a -> String)^c -> List a -> ReadonlyRecord (NonEmpty a)` -/
 def List.group_by (string list readonlyrecord nonempty : Nat) : Scheme :=
   ⟨2, [],
