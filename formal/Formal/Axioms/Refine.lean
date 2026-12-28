@@ -1,5 +1,6 @@
 import Formal.LocalControl
 import Formal.Refine
+import Formal.Refine.Arith
 import Formal.Refine.Bounds
 import Formal.Refine.Numbers
 import Formal.Refine.Order
@@ -58,3 +59,39 @@ import Formal.Refine.Store
 /-- info: 'Flick.Refine.assignL_continue_no_write' does not depend on any axioms -/
 #guard_msgs in
 #print axioms Flick.Refine.assignL_continue_no_write
+
+/-- info: 'Flick.Refine.diff_trans' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Refine.diff_trans
+
+/-- info: 'Flick.Refine.int32Add_exact' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Refine.int32Add_exact
+
+/-- info: 'Flick.Refine.int32Sub_exact' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Refine.int32Sub_exact
+
+/-- info: 'Flick.Refine.int32Div_pos_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Refine.int32Div_pos_exact
+
+/-- info: 'Flick.Refine.tdiv_nonneg_bounds' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Refine.tdiv_nonneg_bounds
+
+/-- info: 'Flick.Refine.diff_bounded_add_exact' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Refine.diff_bounded_add_exact
+
+/-- info: 'Flick.Refine.safeMidpoint_bounds' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Refine.safeMidpoint_bounds
+
+/-- info: 'Flick.Refine.wrapping_midpoint_counterexample' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Flick.Refine.wrapping_midpoint_counterexample
+
+/-- info: 'Flick.Refine.safe_midpoint_at_int_max' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Flick.Refine.safe_midpoint_at_int_max

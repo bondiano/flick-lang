@@ -1,0 +1,76 @@
+// Negative cases for relational integer bounds and signed 32-bit midpoint arithmetic (#2761).
+module App.MidpointBoundsFail exposing (..)
+
+import List
+
+// Naive `(low + high) / 2` wraps in signed 32-bit Int near i32::MAX (e.g. 2147483646 + 2147483647).
+overflowing_sum_midpoint : Int -> Int -> List Int -> Int
+let overflowing_sum_midpoint low high values =
+  if low >= 0 && low < high && high <= List.length values then {
+    let middle = (low + high) / 2
+    List.get_proven middle values
+  } else
+    0
+
+// Missing `low >= 0`: `high - low` can overflow signed 32-bit Int when `low < 0`.
+missing_lower_bound : Int -> Int -> List Int -> Int
+let missing_lower_bound low high values =
+  if low < high && high <= List.length values then {
+    let middle = low + (high - low) / 2
+    List.get_proven middle values
+  } else
+    0
+
+// Non-strict `low <= high` allows `low == high == List.length values`, failing strict `<`.
+non_strict_interval : Int -> Int -> List Int -> Int
+let non_strict_interval low high values =
+  if low >= 0 && low <= high && high <= List.length values then {
+    let middle = low + (high - low) / 2
+    List.get_proven middle values
+  } else
+    0
+
+// Division by a runtime variable is not proved shrinking or non-zero.
+div_by_variable : Int -> Int -> Int -> List Int -> Int
+let div_by_variable low high step values =
+  if low >= 0 && low < high && high <= List.length values then {
+    let middle = low + (high - low) / step
+    List.get_proven middle values
+  } else
+    0
+
+// Division by a negative constant reverses direction and does not prove bounds.
+div_by_negative : Int -> Int -> List Int -> Int
+let div_by_negative low high values =
+  if low >= 0 && low < high && high <= List.length values then {
+    let middle = low + (high - low) / -2
+    List.get_proven middle values
+  } else
+    0
+
+// `middle + 1` is bounded by `<= high`, NOT strictly `< high`, so it may equal `List.length values`.
+successor_may_hit_high : Int -> Int -> List Int -> Int
+let successor_may_hit_high low high values =
+  if low >= 0 && low < high && high <= List.length values then {
+    let middle = low + (high - low) / 2
+    let next = middle + 1
+    List.get_proven next values
+  } else
+    0
+
+// Bounds relative to `values` do not justify reading a different list `other`.
+different_list : Int -> Int -> List Int -> List Int -> Int
+let different_list low high values other =
+  if low >= 0 && low < high && high <= List.length values then {
+    let middle = low + (high - low) / 2
+    List.get_proven middle other
+  } else
+    0
+
+//~ FLICK-T142 @11:5-11:34 nothing here establishes `middle >= 0` and `middle < List.length values`
+//~ FLICK-T142 @20:5-20:34 nothing here establishes `middle >= 0` and `middle < List.length values`
+//~ FLICK-T142 @29:5-29:34 nothing here establishes `middle < List.length values`
+//~ FLICK-T142 @38:5-38:34 nothing here establishes `middle >= 0` and `middle < List.length values`
+//~ FLICK-T142 @47:5-47:34 nothing here establishes `middle >= 0` and `middle < List.length values`
+//~ FLICK-T142 @57:5-57:32 nothing here establishes `next < List.length values`
+//~ FLICK-T142 @66:5-66:33 nothing here establishes `middle < List.length other`
