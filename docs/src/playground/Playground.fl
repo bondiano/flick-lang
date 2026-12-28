@@ -19,10 +19,16 @@ let initial_view config =
   let initial = initial_model config
   Site.render view initial
 
+watch_split : Unit ->{Async} Unit
+foreign watch_split from "./dom.ts" "watchSplit"
+  arity 0
+  cancel signal
+
 boot : Site.Port Model ->{IO, Async} Unit
 let boot model =
   restore_source model
   Site.launch model [
+    task { watch_split () },
     task { load_compiler model },
     task { prepare_highlighting model },
     task { prepare_editor model },

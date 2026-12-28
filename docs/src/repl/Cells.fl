@@ -461,7 +461,7 @@ let view model m = ui {
     hidden_trigger "fr-peer" (fun () -> sync_peer model)
     hidden_button "fr-peer-run" (Ui.Event.exhaust (fun _ -> task { run_peer model }))
     hidden_trigger "fr-source-save" (fun () -> save_source_pane model)
-    toolbar model m
+    keyed "toolbar" (toolbar model m)
     storage_notice m
     peer_panel model m
     keyed "source" (source_pane model m)

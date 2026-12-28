@@ -196,14 +196,15 @@ let view model m = ui {
       (keyed "panes" (div
         { class_name = "fp-panes" }
         (source_pane { model; m })
-        // `split.ts` moves it with the pointer and the arrow keys
+        // The splitter owns its pointer capture and live accessibility state.
         (Ui.with_host
           {
             ...Ui.host
-            role = Some "separator"
-            tab_index = Some 0
-            aria_label = Some (tr m.locale "Resize the panels" "Изменить размер панелей")
+            data = [
+              ("flick-preserve", ""),
+              ("label", tr m.locale "Resize the panels" "Изменить размер панелей"),
+            ]
           }
-          (div { class_name = "fp-split" }))
+          (div { class_name = "fp-split-host" }))
         (result_pane model m)))
 }

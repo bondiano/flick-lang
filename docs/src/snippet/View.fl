@@ -474,7 +474,7 @@ let view model m = ui {
 
     div { class_name = "sn-header" }
       span { class_name = "sn-eyebrow" } (text (tr m.locale "Snippet" "Сниппет"))
-      heading (text (tr m.locale "Code image" "Картинка с кодом"))
+      heading_at H1 (text (tr m.locale "Code image" "Картинка с кодом"))
       paragraph
         text
           (tr

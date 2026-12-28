@@ -144,7 +144,9 @@ let accept_save model saved =
     else
       "an incompatible change waits for Save anyway"
   if saved.ok then
-    refresh_watches model
+    // A delayed watch reply must not keep the next source save waiting.
+    // apply_watch_runs checks revisions before publishing a result.
+    Site.launch model [task { refresh_watches model }]
   else
     Site.dispatch model ({ ..._1; watches = keep_watches reason _1.watches })
   share model
