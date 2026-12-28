@@ -11,6 +11,8 @@ use std::sync::{Arc, OnceLock};
 use std::thread;
 
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+use flick_vm_heap::native::release_free_memory;
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use wasmparser::Validator;
 
 use super::RegionEntryMeta;
@@ -231,7 +233,11 @@ impl CompiledRegionModule {
                 // without a thread the program stays interpreted
                 let _ = thread::Builder::new()
                     .name("flick-region-compile".to_owned())
-                    .spawn(move || shared.compile());
+                    .spawn(move || {
+                        shared.compile();
+                        #[cfg(feature = "native-regions")]
+                        release_free_memory();
+                    });
             }
         }
     }
