@@ -3,8 +3,8 @@ import test from "node:test";
 import { combineReports, validateReport } from "./report.mjs";
 
 const complete = () => ({
-  seed: 42, passed: 871, failed: 0,
-  tests: Array.from({ length: 871 }, (_, i) => ({ name: `assertion-${i}`, status: "passed" })),
+  seed: 42, passed: 873, failed: 0,
+  tests: Array.from({ length: 873 }, (_, i) => ({ name: `assertion-${i}`, status: "passed" })),
 });
 
 test("the complete independent corpus is accepted", () => {
@@ -14,7 +14,7 @@ test("the complete independent corpus is accepted", () => {
 test("release batches reproduce the single debug report in module order", () => {
   const report = complete();
   const first = { ...report, passed: 400, tests: report.tests.slice(0, 400) };
-  const second = { ...report, passed: 471, tests: report.tests.slice(400) };
+  const second = { ...report, passed: 473, tests: report.tests.slice(400) };
   assert.deepEqual(combineReports([first, second]), report);
   assert.throws(() => combineReports([first, { ...second, seed: 1 }]));
   assert.throws(() => combineReports([{ ...first, passed: 431 }, { ...second, passed: 431 }]));
@@ -164,6 +164,13 @@ test("the previous corpus without the six keyed view cases is refused", () => {
 test("the previous corpus without cross-module specialization is refused", () => {
   const report = complete();
   report.tests = report.tests.slice(0, 870);
+  report.passed = report.tests.length;
+  assert.throws(() => validateReport(report, "effect-debug"), /the full corpus must execute/);
+});
+
+test("the previous corpus without the record projection and List.group_on cases is refused", () => {
+  const report = complete();
+  report.tests = report.tests.slice(0, 871);
   report.passed = report.tests.length;
   assert.throws(() => validateReport(report, "effect-debug"), /the full corpus must execute/);
 });
