@@ -45,7 +45,7 @@ let run_abort_cut seed =
 run_workload : Int -> Int -> SuspendSummary
 let run_workload rounds depth =
   let (checksum, captures) = run_rounds rounds depth 0 0
-  { checksum = checksum; captures = captures; abort_val = run_abort_cut 29 }
+  { checksum; captures; abort_val = run_abort_cut 29 }
 
 @export "bench_checksum"
 bench_checksum : Unit -> Int
@@ -58,8 +58,8 @@ let main () =
   let s = run_workload 128 16
   Host.raw_stdout_line
     ("checksum="
-    ++ Int.to_string s.checksum
-    ++ " captures="
-    ++ Int.to_string s.captures
-    ++ " abort_val="
-    ++ Int.to_string s.abort_val)
+      ++ Int.to_string s.checksum
+      ++ " captures="
+      ++ Int.to_string s.captures
+      ++ " abort_val="
+      ++ Int.to_string s.abort_val)

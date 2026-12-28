@@ -15,13 +15,12 @@
 mod analysis;
 mod lattice;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use flick_core::ir::memory::MemorySpan;
 
-use self::analysis::analyze_program_closures;
-use self::lattice::{ClosureSet, MAX_VM_FAMILY_SIZE};
-pub use self::lattice::{VmDefuncReport, VmDefuncSkipReason};
+use self::analysis::{ApplyCallees, analyze_program_closures};
+use self::lattice::ClosureSet;
 use super::opcode::{Instr, MAX_TAIL_ARGS, Prepared};
 use super::opt_pc::{collect_jump_targets, compute_fallback_pcs, remap_instr_targets};
 use super::opt_short_apply::is_ref_set_partial_wrapper;
@@ -39,17 +38,11 @@ struct DispatchPlan {
     items: Vec<(Instr, Option<MemorySpan>, bool)>,
     jump_after_rels: Vec<usize>,
     needed_slots: usize,
-    spliced_arms: usize,
-    direct_call_arms: usize,
 }
 
 /// Runs bounded closure-family defunctionalization across all prepared functions.
-pub(super) fn optimize_defunc_closures(
-    prepared: &mut Prepared,
-    _session_mode: bool,
-) -> VmDefuncReport {
-    let mut report = VmDefuncReport::default();
-    let facts = analyze_program_closures(prepared);
+pub(super) fn optimize_defunc_closures(prepared: &mut Prepared) {
+    let apply_callees = analyze_program_closures(prepared);
     let recursive = compute_recursive_codes(prepared);
 
     let templates: Vec<Option<ShortPureTemplate>> = prepared
@@ -72,44 +65,25 @@ pub(super) fn optimize_defunc_closures(
         .collect();
 
     let mut program_growth = 0usize;
-    for func_idx in 0..prepared.functions.len() {
-        let Some(site_facts) = facts.apply_callees.get(func_idx) else {
-            continue;
-        };
-        if site_facts.is_empty() {
-            continue;
+    for (func_idx, sites) in apply_callees.iter().enumerate() {
+        if !sites.is_empty() {
+            rewrite_function_applies(prepared, func_idx, sites, &templates, &mut program_growth);
         }
-        rewrite_function_applies(
-            prepared,
-            func_idx,
-            site_facts,
-            &templates,
-            &mut program_growth,
-            &mut report,
-        );
     }
-
-    report
 }
 
 fn rewrite_function_applies(
     prepared: &mut Prepared,
     func_idx: usize,
-    site_facts: &BTreeMap<usize, ClosureSet>,
+    sites: &ApplyCallees,
     templates: &[Option<ShortPureTemplate>],
     program_growth: &mut usize,
-    report: &mut VmDefuncReport,
 ) {
     let old_instrs = prepared.functions[func_idx].instructions.clone();
     let old_spans = prepared.functions[func_idx].spans.clone();
     let old_len = old_instrs.len();
     let orig_slots = prepared.functions[func_idx].slots;
     if old_len > MAX_DEFUNC_CALLER_INSTRS {
-        for cs in site_facts.values() {
-            if matches!(cs, ClosureSet::Finite(v) if v.len() >= 2) {
-                report.record_skip(VmDefuncSkipReason::BudgetExceeded);
-            }
-        }
         return;
     }
 
@@ -127,9 +101,8 @@ fn rewrite_function_applies(
     let mut pc = 0usize;
     while pc < old_len {
         if !fallback_pcs[pc]
-            && let Some(cs) = site_facts.get(&pc)
-        {
-            match try_plan_site(
+            && let Ok(site) = sites.binary_search_by_key(&pc, |&(at, _)| at)
+            && let Some(plan) = try_plan_site(
                 prepared,
                 func_idx,
                 &old_instrs,
@@ -138,40 +111,31 @@ fn rewrite_function_applies(
                 orig_slots,
                 out_instrs.len(),
                 &jump_targets,
-                cs,
+                &sites[site].1,
                 templates,
                 *program_growth,
-            ) {
-                Ok(plan) => {
-                    let base_new_pc = out_instrs.len();
-                    let span_len = plan.span_len;
-                    let added = plan.items.len().saturating_sub(span_len);
-                    pc_map[pc..pc + span_len].fill(base_new_pc);
-                    for (mut ins, sp, remap_old) in plan.items {
-                        if !remap_old {
-                            ins.remap_pc_targets_in_place(|rel| rel + base_new_pc);
-                        }
-                        out_instrs.push(ins);
-                        out_spans.push(sp);
-                        needs_old_remap.push(remap_old);
-                    }
-                    for j_rel in plan.jump_after_rels {
-                        after_jumps.push((base_new_pc + j_rel, pc + span_len));
-                    }
-                    max_slots = max_slots.max(plan.needed_slots);
-                    *program_growth = program_growth.saturating_add(added);
-                    report.admitted_sites += 1;
-                    report.spliced_arms += plan.spliced_arms;
-                    report.direct_call_arms += plan.direct_call_arms;
-                    report.growth_instrs = report.growth_instrs.saturating_add(added);
-                    changed = true;
-                    pc += span_len;
-                    continue;
+            )
+        {
+            let base_new_pc = out_instrs.len();
+            let span_len = plan.span_len;
+            let added = plan.items.len().saturating_sub(span_len);
+            pc_map[pc..pc + span_len].fill(base_new_pc);
+            for (mut ins, sp, remap_old) in plan.items {
+                if !remap_old {
+                    ins.remap_pc_targets_in_place(|rel| rel + base_new_pc);
                 }
-                Err(reason) => {
-                    report.record_skip(reason);
-                }
+                out_instrs.push(ins);
+                out_spans.push(sp);
+                needs_old_remap.push(remap_old);
             }
+            for j_rel in plan.jump_after_rels {
+                after_jumps.push((base_new_pc + j_rel, pc + span_len));
+            }
+            max_slots = max_slots.max(plan.needed_slots);
+            *program_growth = program_growth.saturating_add(added);
+            changed = true;
+            pc += span_len;
+            continue;
         }
 
         pc_map[pc] = out_instrs.len();
@@ -221,18 +185,14 @@ fn try_plan_site(
     callee_set: &ClosureSet,
     templates: &[Option<ShortPureTemplate>],
     program_growth: usize,
-) -> Result<DispatchPlan, VmDefuncSkipReason> {
-    let codes = match callee_set {
-        ClosureSet::Bottom | ClosureSet::Top => return Err(VmDefuncSkipReason::OpaqueCallee),
-        ClosureSet::TooLarge => return Err(VmDefuncSkipReason::FamilyTooLarge),
-        ClosureSet::Finite(v) if v.len() <= 1 => {
-            return Err(VmDefuncSkipReason::SingleCalleeDirect);
-        }
-        ClosureSet::Finite(v) if v.len() > MAX_VM_FAMILY_SIZE => {
-            return Err(VmDefuncSkipReason::FamilyTooLarge);
-        }
-        ClosureSet::Finite(v) => v.as_slice(),
+) -> Option<DispatchPlan> {
+    // one callee is the work of the passes for direct calls and short bodies
+    let ClosureSet::Finite(codes) = callee_set else {
+        return None;
     };
+    if codes.len() <= 1 {
+        return None;
+    }
 
     let (dst, function, argument, is_tail, span_len, fallback) = match &instrs[pc] {
         Instr::Apply {
@@ -267,22 +227,20 @@ fn try_plan_site(
                 ],
             )
         }
-        _ => return Err(VmDefuncSkipReason::UnsupportedCallee),
+        _ => return None,
     };
 
     if function == argument {
-        return Err(VmDefuncSkipReason::UnsupportedCallee);
+        return None;
     }
 
     for &code in codes {
-        let Some(target) = prepared.functions.get(code) else {
-            return Err(VmDefuncSkipReason::UnsupportedCallee);
-        };
+        let target = prepared.functions.get(code)?;
         if target.params.len() != 2 || function_return_arity(target) != 1 {
-            return Err(VmDefuncSkipReason::UnsupportedCallee);
+            return None;
         }
         if is_tail && 2 > MAX_TAIL_ARGS {
-            return Err(VmDefuncSkipReason::UnsupportedCallee);
+            return None;
         }
     }
 
@@ -290,8 +248,6 @@ fn try_plan_site(
     let mut items: Vec<(Instr, Option<MemorySpan>, bool)> = Vec::new();
     let mut jump_after_rels: Vec<usize> = Vec::new();
     let mut needed_slots = scratch_base;
-    let mut spliced_arms = 0usize;
-    let mut direct_call_arms = 0usize;
 
     for &code in codes {
         let arm_start = items.len();
@@ -328,7 +284,6 @@ fn try_plan_site(
             if let Some(j_rel) = emit.jump_after_rel {
                 jump_after_rels.push(arm_start + j_rel);
             }
-            spliced_arms += 1;
         } else {
             // Compact direct-call arm: `GuardInlined` + (`Call`+`Jump` or `TailCall`+`Return`).
             let miss_rel = arm_start + 3;
@@ -365,7 +320,6 @@ fn try_plan_site(
                 items.push((Instr::Jump { target: 0 }, site_span, false));
                 jump_after_rels.push(j_rel);
             }
-            direct_call_arms += 1;
         }
     }
 
@@ -377,15 +331,13 @@ fn try_plan_site(
     if cur_out_len + items.len() > MAX_DEFUNC_CALLER_INSTRS
         || program_growth + growth > MAX_DEFUNC_PROGRAM_GROWTH
     {
-        return Err(VmDefuncSkipReason::BudgetExceeded);
+        return None;
     }
 
-    Ok(DispatchPlan {
+    Some(DispatchPlan {
         span_len,
         items,
         jump_after_rels,
         needed_slots,
-        spliced_arms,
-        direct_call_arms,
     })
 }

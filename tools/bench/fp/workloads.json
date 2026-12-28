@@ -146,8 +146,8 @@
         "boxing-and-record-adt-passing"
       ],
       "requiredPatterns": [
-        "forall a.",
-        "forall a b.",
+        "apply_twice : (a -> a) -> a -> a",
+        "map_and_fold : (a -> b) -> (Int -> b -> Int) -> Int -> List a -> (Int, Int)",
         "apply_twice",
         "map_and_fold",
         "pick_int_step",

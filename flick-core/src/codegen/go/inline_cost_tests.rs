@@ -324,7 +324,10 @@ fn sorted_fl_paths(rel_dir: &str) -> Vec<PathBuf> {
         for entry in entries.filter_map(Result::ok) {
             let p = entry.path();
             if p.is_dir() {
-                visit(&p, out);
+                // programs that the compiler has to refuse
+                if !p.ends_with("negative") {
+                    visit(&p, out);
+                }
             } else if p.extension().is_some_and(|ext| ext == "fl") {
                 out.push(p);
             }

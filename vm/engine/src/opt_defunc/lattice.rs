@@ -1,6 +1,6 @@
-//! Bounded closure-family lattice, report types, and static pool/global helpers for [`super`].
+//! Bounded closure-family lattice and static pool/global helpers for [`super`].
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 
 use super::super::opcode::{Instr, PoolNodeKind, PoolVal, Prepared};
 
@@ -61,37 +61,6 @@ impl ClosureSet {
             return true;
         }
         changed
-    }
-}
-
-/// Structured reason why a VM `Apply` / `TailApply` site was not defunctionalized.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum VmDefuncSkipReason {
-    /// Single known callee (`size == 1`); left to direct-call / short-apply passes.
-    SingleCalleeDirect,
-    /// Callee register may hold an unknown or opaque closure.
-    OpaqueCallee,
-    /// Callee closure family exceeds [`MAX_VM_FAMILY_SIZE`].
-    FamilyTooLarge,
-    /// At least one member lacks 2-parameter single-return closure shape or aliases `arg`.
-    UnsupportedCallee,
-    /// Caller size or cumulative bytecode growth budget exceeded.
-    BudgetExceeded,
-}
-
-/// Aggregate summary of [`super::optimize_defunc_closures`] activity for tests and diagnostics.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct VmDefuncReport {
-    pub admitted_sites: usize,
-    pub spliced_arms: usize,
-    pub direct_call_arms: usize,
-    pub growth_instrs: usize,
-    pub skipped: BTreeMap<VmDefuncSkipReason, usize>,
-}
-
-impl VmDefuncReport {
-    pub(super) fn record_skip(&mut self, reason: VmDefuncSkipReason) {
-        *self.skipped.entry(reason).or_insert(0) += 1;
     }
 }
 

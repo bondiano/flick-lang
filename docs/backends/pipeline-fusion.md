@@ -24,6 +24,10 @@ Canonical stdlib modules are verified via `Known::builtin(module)` and
 | `Bytes` | `Bytes.to_list`, `Bytes.bytes_to_seq`, `Collections.ToSeq(Bytes).to_seq` | `BytesScalarLoop` | `0..Bytes.length` + `Bytes.get_proven` (VM `BytesIntrinsic::At`, LLVM `@flick_bytes_at`) |
 | `Seq` iterators | `Seq.range`, `Seq.range_to`, `Seq.from`, `Seq.of_list`, `Seq.unfold`, `Seq.singleton`, `Seq.empty`, lazy `Generate { strict: false, sync: false, limit: None }` | `ScalarIndexLoop`, `IteratorStateLoop`, `CollectionEachLoop`, `GeneratorLoop` | `start..until`, overflow-safe `start..=end` (`i == end` stop for `i32::MAX`), scalarized `unfold` state loop (eliding `Some((elem, next))` when single-branch), or `Each` |
 
+A build leaves out the library functions a program does not use, and does so
+before the rewrites. A function that a rewrite calls by itself is a lang item
+or has a line in `opt::CALLED_BY_REWRITES`, so that the build keeps it.
+
 ### Supported Pipeline Stages
 
 - **Transformers**: `map`, `filter`, `filter_map`, `take`, `take_while` (`List.take_while` / `List.Slice.take_while` and `Seq.take_while`).
