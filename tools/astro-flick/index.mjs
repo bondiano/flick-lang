@@ -11,7 +11,9 @@ export default function flick(options = {}) {
   return {
     name: "@flick-lang/astro",
     hooks: {
-      "astro:config:setup": async ({ config, updateConfig, logger }) => {
+      "astro:config:setup": async ({ command, config, updateConfig, logger }) => {
+        // Preview only serves compiled files and may run without a Flick toolchain.
+        if (command === "preview") return;
         // Astro widgets mount through the rt browser runner by default.
         updateConfig({ vite: { plugins: [flickVite({ runtime: "rt", ...options })] } });
         if (options.declarations !== false) {

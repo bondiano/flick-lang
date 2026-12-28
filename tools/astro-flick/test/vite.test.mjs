@@ -307,6 +307,13 @@ import { answer, label } from ${JSON.stringify(file)};
   await client();
 });
 
+test("preview serves the built site without setting up a compiler", async () => {
+  await flick().hooks["astro:config:setup"]({
+    command: "preview",
+    updateConfig: () => assert.fail("static preview must not install a compiler plugin"),
+  });
+});
+
 test("editors get the types of each import beside it, before and after a build", async (t) => {
   const dir = fixture(t, "declarations");
   const { file } = project(dir);
