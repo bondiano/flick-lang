@@ -3,7 +3,7 @@
 // must stay within its budget, be no larger than debug and exclude unused
 // modules. Compare the same sources on Flick's runtime and the adapter.
 import { execFileSync } from "node:child_process";
-import { rmSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -20,9 +20,12 @@ const UNUSED = ["effect/dist/Graph.js", "effect/dist/Stream.js"];
 const browserHost = (name) => /\/(?:runtime\/dist\/browser|packages\/ui\/js)\//.test(name.replaceAll("\\", "/"));
 
 // Count all imports of the DOM host, including relative .mjs siblings.
-// Only application-specific foreign modules remain external.
-const host = (id, importer) => id.startsWith("node:") ||
-  (!browserHost(importer ?? "") && /^\.\.?\//.test(id) && /\.(m?ts|mjs)$/.test(id));
+// The counter's harness imports the renderer. Only its test document is external.
+const host = (id, importer) => {
+  if (id.startsWith("node:") || id === "jsdom") return true;
+  if (id === "./browser.mjs" || id.endsWith("/tests/run/ui/dom.mjs")) return false;
+  return !browserHost(importer ?? "") && /^\.\.?\//.test(id) && /\.(m?ts|mjs)$/.test(id);
+};
 
 /** Coarse minified source attribution; gzip cannot be apportioned additively. */
 export const costGroup = (file) => {
@@ -128,15 +131,29 @@ export const build = (flick, source, out, profile, rt = false) => {
   const options = ["--runtime", rt ? "rt" : "effect"];
   const project = !source.endsWith(".fl");
   const file = project ? [] : [path.join(root, source)];
-  const projectArgs = project ? [] : ["--project", path.join(root, "tests/run/flick.toml")];
+  // Standalone fixtures share tests/run dependencies. A file in its own
+  // project (such as Playground.fl) needs that project's local packages.
+  const manifest = path.join(root, path.dirname(source), "flick.toml");
+  const config = existsSync(manifest) ? manifest : path.join(root, "tests/run/flick.toml");
+  const projectArgs = project ? [] : ["--project", config];
   execFileSync(flick, ["build", ...projectArgs, ...file, "--out-dir", out, "--profile", profile, ...options, "--quiet", "--color", "never"], {
     cwd: project ? path.join(root, source) : root,
     stdio: ["ignore", "inherit", "inherit"],
   });
 };
 
-/** The emitted runner a program's bundle starts from. */
-const runner = (program) => program.module ?? `flick-${program.entry ?? "main"}.js`;
+/** Browser libraries export main. Run it as the page does, including the browser host. */
+const runner = (program, out) => {
+  const entry = path.join(out, `flick-${program.entry ?? "main"}.js`);
+  if (program.module) {
+    const runtime = program.rt ? "@flick-lang/runtime/rt" : "@flick-lang/effect-ts";
+    writeFileSync(entry, `import { run } from "${runtime}/runner/browser";
+import { main } from "./${program.module}";
+void run(main);
+`);
+  }
+  return entry;
+};
 
 const kb = (bytes) => (bytes / 1024).toFixed(1);
 
@@ -149,7 +166,7 @@ const main = async () => {
     for (const profile of ["debug", "release"]) {
       const out = path.join(base, profile, program.name);
       build(flick, program.source, out, profile, program.rt);
-      sizes[profile] = await measure(path.join(out, runner(program)));
+      sizes[profile] = await measure(runner(program, out));
     }
     rows.push({ ...program, ...sizes.release, debug: sizes.debug });
   }
@@ -162,6 +179,7 @@ const main = async () => {
   console.log("|---|---:|---:|---:|---:|");
   for (const r of rows) console.log(`| ${r.name} | ${kb(r.costs.runtime)} | ${kb(r.costs.adapter)} | ${kb(r.costs.effect)} | ${kb(r.costs.ui)} |`);
   const errors = rows.flatMap((r) => [
+    ...((r.module || r.dom) && !r.modules.some(browserHost) ? [`${r.name} omits the DOM host from its browser bundle`] : []),
     ...(r.gzip > r.budget * 1024 ? [`${r.name} is ${kb(r.gzip)} KB gzip, over its budget of ${r.budget} KB`] : []),
     ...(r.min > r.debug.min ? [`${r.name} is ${r.min} B minified in release, more than ${r.debug.min} B in debug`] : []),
     ...(r.unused ?? UNUSED).filter((m) => r.modules.some((id) => id.replaceAll("\\", "/").endsWith(m))).map(
