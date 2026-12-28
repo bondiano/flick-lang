@@ -107,7 +107,10 @@ impl<'a> Printer<'a> {
     pub fn clause_fun(&mut self, n: &'a Node, closing: &[Part]) -> Doc<'a> {
         let a = self.a;
         let inline = mem::take(&mut self.tail_inline);
-        let Some(keyword) = token(n, K::FunKw) else {
+        let Some(keyword) = n
+            .child_tokens()
+            .find(|t| matches!(t.kind, K::FunKw | K::Backslash))
+        else {
             return self.generic(n);
         };
         let mut head = self.tok(keyword);

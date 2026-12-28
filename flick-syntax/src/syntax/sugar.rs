@@ -1,3 +1,4 @@
+//! Semantic views of syntax sugar, shared by checking and lowering.
 //! `use p … <- e` and the statements after it in its block mean
 //! `e (fun p … -> statements)`. The passes that give a `use` statement a
 //! meaning read it as that application, built here from its nodes; the
@@ -6,6 +7,49 @@
 use super::cst::{Element, Node, Token};
 use super::kind::SyntaxKind as K;
 use super::patterns::is_pattern;
+
+/// `.{ id; email }` means `({ id = _.id; email = _.email })`. Each read
+/// uses the same section parameter. The invisible receiver has an empty
+/// range at its label so that the field read itself spans just the label.
+/// Keep `ProjectionField` distinct from a literal's `RecordField`: the
+/// label belongs to the input record for navigation and renaming.
+#[inline(never)]
+pub fn on_projection_section<T>(node: &Node, walk: impl FnOnce(&Node) -> T) -> T {
+    let mut section = Node {
+        kind: K::SectionExpr,
+        children: Vec::with_capacity(2),
+    };
+    let mut record = Node {
+        kind: K::RecordExpr,
+        children: Vec::with_capacity(node.children.len()),
+    };
+    for child in &node.children {
+        match child {
+            Element::Token(t) if t.kind == K::Dot => section.children.push(child.clone()),
+            Element::Node(field) if field.kind == K::ProjectionField => {
+                let start = field.range().0;
+                let receiver = Node {
+                    kind: K::HoleExpr,
+                    children: vec![Element::Token(Token {
+                        kind: K::Underscore,
+                        start,
+                        end: start,
+                    })],
+                };
+                let mut read = field.clone();
+                read.kind = K::FieldExpr;
+                read.children.insert(0, Element::Node(receiver));
+                record.children.push(Element::Node(Node {
+                    kind: K::ProjectionField,
+                    children: vec![Element::Node(read)],
+                }));
+            }
+            _ => record.children.push(child.clone()),
+        }
+    }
+    section.children.push(Element::Node(record));
+    walk(&section)
+}
 
 /// The parts of a `UseStmt`.
 pub struct UseParts<'n> {
@@ -97,7 +141,12 @@ pub fn use_application(node: &Node) -> Node {
         value.children.clone()
     } else if matches!(
         value.kind,
-        K::NameExpr | K::FieldExpr | K::IndexExpr | K::AccessorExpr | K::ParenExpr
+        K::NameExpr
+            | K::FieldExpr
+            | K::IndexExpr
+            | K::AccessorExpr
+            | K::ProjectionExpr
+            | K::ParenExpr
     ) {
         vec![Element::Node(value.clone())]
     } else {

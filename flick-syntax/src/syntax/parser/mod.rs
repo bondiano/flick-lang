@@ -584,6 +584,8 @@ mod field_mode_tests;
 #[cfg(test)]
 mod hole_tests;
 #[cfg(test)]
+mod lambda_tests;
+#[cfg(test)]
 mod let_else_tests;
 #[cfg(test)]
 mod native_tests;

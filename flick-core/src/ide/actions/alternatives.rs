@@ -4,7 +4,7 @@
 //! section. Each is offered, never applied unasked.
 
 use super::super::{Ide, tree};
-use super::{Action, edit};
+use super::{Action, accessor, edit};
 use crate::diagnostics::Edit;
 use crate::diagnostics::codes;
 use crate::source::FileId;
@@ -34,9 +34,8 @@ impl Ide<'_> {
         })
     }
 
-    /// `fun x -> f (g x)` or `fun x -> x |> g |> f` as `g >> f`, when each
-    /// step is a name applied to names and literals only: making those
-    /// steps runs nothing, so the composition calls what the `fun` called.
+    /// `fun x -> f (g x)` or `fun x -> x |> g |> f` as `g >> f`. A field path
+    /// rooted at the parameter can supply the first step, as in `.email >> trim`.
     pub(super) fn to_composition(&self, file: FileId, offset: u32) -> Option<Action> {
         let m = self.module(file)?;
         let text = self.text(file);
@@ -319,6 +318,13 @@ fn reads_hole(node: &Node) -> bool {
 fn chain(node: &Node, name: &str, text: &str, steps: &mut Vec<String>) -> bool {
     match node.kind {
         K::NameExpr => node.text(text) == name,
+        K::FieldExpr => {
+            let Some(path) = accessor::parameter_path(node, name, text) else {
+                return false;
+            };
+            steps.push(path.to_owned());
+            true
+        }
         K::ParenExpr => node
             .nodes()
             .next()
@@ -352,19 +358,24 @@ fn chain(node: &Node, name: &str, text: &str, steps: &mut Vec<String>) -> bool {
     }
 }
 
+/// A composition captures its steps before the parameter is supplied. A field
+/// may hide a call in its receiver, and indexing itself can run an `Index` method.
+fn stage_atom(node: &Node, name: &str, text: &str) -> bool {
+    match node.kind {
+        K::NameExpr => node.text(text) != name,
+        K::Literal | K::AccessorExpr => true,
+        K::FieldExpr if node.has_token(K::Ident) => node
+            .nodes()
+            .next()
+            .is_some_and(|base| stage_atom(base, name, text)),
+        _ => false,
+    }
+}
+
 /// Pushes the step `parts`, a callee and its arguments, when making it runs
 /// nothing and it does not read `name`.
 fn stage(parts: &[&Node], name: &str, text: &str, steps: &mut Vec<String>) -> bool {
-    let atom = |n: &Node| {
-        matches!(
-            n.kind,
-            K::NameExpr | K::Literal | K::FieldExpr | K::IndexExpr | K::AccessorExpr
-        ) && !n
-            .text(text)
-            .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-            .any(|w| w == name)
-    };
-    if parts.is_empty() || !parts.iter().all(|n| atom(n)) {
+    if parts.is_empty() || !parts.iter().all(|n| stage_atom(n, name, text)) {
         return false;
     }
     let (start, end) = (parts[0].range().0, parts[parts.len() - 1].range().1);

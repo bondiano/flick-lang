@@ -6,6 +6,16 @@ type alias Address = { city : String; zip : Int }
 
 type alias User = { name : String; address : Address }
 
+// A projection builds a new record, including when it keeps just one field.
+project : { id : Int; email : String | r } -> { id : Int; email : String }
+let project = .{ id; email }
+
+names : List User -> List { name : String }
+let names users = List.map .{ name } users
+
+place : User -> { zip : Int; city : String }
+let place user = user |> .address |> .{ zip; city }
+
 // at the top level an accessor has a signature, as any function value
 get_city : User -> String
 let get_city = .address.city

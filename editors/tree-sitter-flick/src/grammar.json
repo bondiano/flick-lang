@@ -152,6 +152,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "projection"
+        },
+        {
+          "type": "SYMBOL",
           "name": "_optional_member"
         },
         {
@@ -240,8 +244,20 @@
       "type": "SEQ",
       "members": [
         {
-          "type": "STRING",
-          "value": "{"
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "STRING",
+              "value": "{"
+            },
+            {
+              "type": "IMMEDIATE_TOKEN",
+              "content": {
+                "type": "STRING",
+                "value": "{"
+              }
+            }
+          ]
         },
         {
           "type": "CHOICE",
@@ -763,6 +779,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "projection"
+        },
+        {
+          "type": "SYMBOL",
           "name": "_optional_member"
         },
         {
@@ -791,8 +811,20 @@
                 "value": "assert"
               },
               {
-                "type": "STRING",
-                "value": "fun"
+                "type": "TOKEN",
+                "content": {
+                  "type": "CHOICE",
+                  "members": [
+                    {
+                      "type": "STRING",
+                      "value": "fun"
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "\\"
+                    }
+                  ]
+                }
               },
               {
                 "type": "STRING",
@@ -1127,8 +1159,20 @@
           "value": "assert"
         },
         {
-          "type": "STRING",
-          "value": "fun"
+          "type": "TOKEN",
+          "content": {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "STRING",
+                "value": "fun"
+              },
+              {
+                "type": "STRING",
+                "value": "\\"
+              }
+            ]
+          }
         },
         {
           "type": "STRING",
@@ -2024,6 +2068,78 @@
         ]
       }
     },
+    "projection": {
+      "type": "PREC_DYNAMIC",
+      "value": 1,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "ALIAS",
+            "content": {
+              "type": "STRING",
+              "value": "."
+            },
+            "named": true,
+            "value": "operator"
+          },
+          {
+            "type": "IMMEDIATE_TOKEN",
+            "content": {
+              "type": "STRING",
+              "value": "{"
+            }
+          },
+          {
+            "type": "REPEAT",
+            "content": {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "_newline"
+                },
+                {
+                  "type": "ALIAS",
+                  "content": {
+                    "type": "STRING",
+                    "value": ";"
+                  },
+                  "named": true,
+                  "value": "operator"
+                },
+                {
+                  "type": "ALIAS",
+                  "content": {
+                    "type": "CHOICE",
+                    "members": [
+                      {
+                        "type": "SYMBOL",
+                        "name": "identifier"
+                      },
+                      {
+                        "type": "STRING",
+                        "value": "catch"
+                      },
+                      {
+                        "type": "STRING",
+                        "value": "orelse"
+                      }
+                    ]
+                  },
+                  "named": true,
+                  "value": "projection_field"
+                }
+              ]
+            }
+          },
+          {
+            "type": "STRING",
+            "value": "}"
+          }
+        ]
+      }
+    },
     "_optional_member": {
       "type": "SEQ",
       "members": [
@@ -2514,6 +2630,14 @@
     [
       "braces",
       "_token"
+    ],
+    [
+      "projection",
+      "operator"
+    ],
+    [
+      "projection",
+      "_condition_token"
     ]
   ],
   "precedences": [],
