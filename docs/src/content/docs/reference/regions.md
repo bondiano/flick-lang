@@ -473,9 +473,9 @@ A `Lease` is a `linear type`, released exactly once: dropping one is
 reaches a slot leaves its callback (`FLICK-T134`), and the lease is frozen
 while it is lent (`FLICK-T135`). A lease belongs to the scope that acquired
 it. When that scope closes without releasing it, cancelled or failed, the
-close returns the slot once, before the scope's own arenas close. Because a
-lease is linear, the scope that holds one cannot raise an error or abort
-while it is live: return the lease in the result instead.
+close returns the slot once, before the scope's own arenas close. So release
+the lease before you raise an error, or return it in the result: an error that
+leaves a live lease behind keeps its slot taken until that close.
 
 The pool fills every slot when it is made. Ordinary leases keep the elements
 their previous holder left. For sensitive data, use `BufferPool.acquire_zeroed`.
@@ -487,6 +487,14 @@ acquisition leaves held slots untouched.
 Clearing takes time proportional to the slot size. It covers only the slot.
 Copies made with `copy_out` and other copies remain the caller's responsibility.
 Acquiring, releasing and lending leave the arena budget unchanged.
+
+A pool that is running reserves nothing more and copies no slot: every turn
+uses the block it was made with. What a turn still takes is a small object
+around the lease, such as the `Ok` of `acquire`, so
+[`@no_alloc`](../syntax/#functions-that-do-not-allocate) counts it. Refusing
+with `Exhausted` takes no slot memory either. A copy is made by `copy_out`, by
+every lease a program hands to a function of its embedding host, and by a host
+that writes back with `complete_lease`.
 
 ```flick
 # import Arena
