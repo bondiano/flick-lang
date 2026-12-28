@@ -106,6 +106,7 @@ export const assertChecksum = (benchmark, target, actualStdout, expected) => {
 const REQUIRED_STAT_FIELDS = [
   "instructions_dispatched",
   "allocations",
+  "peak_live_objects",
   "frees",
   "dups",
   "drops",
@@ -151,6 +152,7 @@ export const parseVmStats = (benchmark, rawJson) => {
 export const benchCounterValues = (name, stats) => ({
   [`vm.bench.${name}.dispatches`]: stats.instructions_dispatched,
   [`vm.bench.${name}.allocations`]: stats.allocations,
+  [`vm.bench.${name}.peak_objects`]: stats.peak_live_objects,
   [`vm.bench.${name}.frames`]: stats.frames,
   // Count both Cranelift integer loops and pure regions as native calls.
   [`vm.bench.${name}.native_calls`]: stats.native_calls + stats.region_calls,
