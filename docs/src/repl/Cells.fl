@@ -36,8 +36,8 @@ highlighted_phrase : Model -> String -> List Ui
 let highlighted_phrase m source =
   if m.highlighting then syntax_nodes (highlight_flick source) else [Ui.text source]
 
-hidden_button : String -> Ui.Handler Ui.ClickSnapshot -> Ui
-let hidden_button id handler =
+hidden_button : String -> Bool -> Ui.Handler Ui.ClickSnapshot -> Ui
+let hidden_button id disabled handler =
   Ui.with_host
     {
       ...Ui.host
@@ -46,11 +46,11 @@ let hidden_button id handler =
       aria_hidden = Some true
       tab_index = Some (-1)
     }
-    (Ui.button { disabled = false; on_click = handler } [])
+    (Ui.button { disabled; on_click = handler } [])
   |> Ui.keyed id
 
 hidden_trigger : String -> (Unit ->{IO, Async} Unit) -> Ui
-let hidden_trigger id act = hidden_button id (Ui.Event.latest (fun _ -> task { act () }))
+let hidden_trigger id act = hidden_button id false (Ui.Event.latest (fun _ -> task { act () }))
 
 backend_choice : Site.Port Model -> Model -> Backend -> String -> Ui
 let backend_choice model m target label =
@@ -447,10 +447,8 @@ view : Site.Port Model -> Model -> Ui
 let view model m = ui {
   div { class_name = "fr" }
     hidden_trigger "fr-edit" (fun () -> sync_from_editor model)
-    if submission_disabled m then
-      empty
-    else
-      hidden_trigger "fr-submit" (fun () -> submit_pending model)
+    // Keep the prompt in place so starting a phrase does not blur CodeMirror.
+    hidden_button "fr-submit" (submission_disabled m) (Ui.Event.latest (fun _ -> task { submit_pending model }))
     hidden_trigger "fr-cell-edit-sync" (fun () -> sync_from_cell_editor model)
     hidden_trigger "fr-cell-edit-submit" (fun () -> resubmit_edited_cell model)
     hidden_trigger "fr-cell-edit-cancel" (fun () -> cancel_edit_cell model)
@@ -459,7 +457,7 @@ let view model m = ui {
     hidden_trigger "fr-stop" (fun () -> stop_running model)
     hidden_trigger "fr-stream" (fun () -> drain_streams model)
     hidden_trigger "fr-peer" (fun () -> sync_peer model)
-    hidden_button "fr-peer-run" (Ui.Event.exhaust (fun _ -> task { run_peer model }))
+    hidden_button "fr-peer-run" false (Ui.Event.exhaust (fun _ -> task { run_peer model }))
     hidden_trigger "fr-source-save" (fun () -> save_source_pane model)
     keyed "toolbar" (toolbar model m)
     storage_notice m
