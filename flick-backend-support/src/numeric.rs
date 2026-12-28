@@ -93,8 +93,8 @@ signed_arith!(pub int16_arith, i16, u16);
 signed_arith!(int32_pow, i32, u32);
 signed_arith!(pub int64_arith, i64, u64);
 
-/// `a op b` on `Int`: the functions of `flick-scalar`, which Anneal verifies
-/// against the numeric policy (`docs/formal/anneal.md`), and `**`.
+/// `a op b` on `Int`: the functions of `flick-scalar`, which Aeneas verifies
+/// against the numeric policy (`docs/formal/aeneas.md`), and `**`.
 pub fn int_arith(op: Arith, a: i32, b: i32) -> i32 {
     match op {
         Arith::Add => int_add(a, b),

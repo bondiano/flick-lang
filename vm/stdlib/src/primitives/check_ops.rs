@@ -5,7 +5,7 @@ use flick_core::opt::{js_number, json_string};
 use regex_automata::meta::Regex;
 
 use super::decimal_ops::format_decimal;
-use super::{Data, Error, Fuel, Heap, Value, charge};
+use super::{Data, Error, Fuel, Heap, Value, all_parts, charge, construct_parts};
 
 pub(super) const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
 
@@ -81,16 +81,9 @@ fn regexp_source(pattern: &str) -> String {
 }
 
 fn build_meta_exact(heap: &mut Heap, desc: &str, kws: Vec<(&str, Value)>) -> Result<Value, Error> {
-    let dv = heap.literal(&Lit::String(desc.to_owned()))?;
-    let fields: Vec<(String, Value)> = kws.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
-    let rec = match heap.record(fields) {
-        Ok(r) => r,
-        Err(err) => {
-            heap.drop_value(dv)?;
-            return Err(err);
-        }
-    };
-    heap.construct("Check.$Meta.$Exact", vec![dv, rec])
+    let dv = heap.literal(&Lit::String(desc.to_owned()));
+    let rec = heap.record(kws.into_iter().map(|(k, v)| (k.to_owned(), v)).collect());
+    construct_parts(heap, "Check.$Meta.$Exact", vec![dv, rec])
 }
 
 fn build_meta_approx(heap: &mut Heap, desc: &str) -> Result<Value, Error> {
@@ -109,16 +102,13 @@ fn build_meta_length(
     min: Option<i32>,
     max: Option<i32>,
 ) -> Result<Value, Error> {
-    let dv = heap.literal(&Lit::String(desc.to_owned()))?;
-    let min_v = match min {
-        Some(n) => heap.construct("Prelude.Option.Some", vec![Value::Int(n)])?,
-        None => heap.construct("Prelude.Option.None", vec![])?,
+    let mut bound = |n: Option<i32>| match n {
+        Some(n) => heap.construct("Prelude.Option.Some", vec![Value::Int(n)]),
+        None => heap.construct("Prelude.Option.None", vec![]),
     };
-    let max_v = match max {
-        Some(n) => heap.construct("Prelude.Option.Some", vec![Value::Int(n)])?,
-        None => heap.construct("Prelude.Option.None", vec![])?,
-    };
-    heap.construct("Check.$Meta.$Length", vec![dv, min_v, max_v])
+    let (min_v, max_v) = (bound(min), bound(max));
+    let dv = heap.literal(&Lit::String(desc.to_owned()));
+    construct_parts(heap, "Check.$Meta.$Length", vec![dv, min_v, max_v])
 }
 
 fn make_spec_dup(heap: &mut Heap, kind: &str, param: &Value, meta: Value) -> Result<Value, Error> {
@@ -133,15 +123,20 @@ fn make_spec_dup(heap: &mut Heap, kind: &str, param: &Value, meta: Value) -> Res
 }
 
 fn make_spec(heap: &mut Heap, kind: &str, param: Value, meta: Value) -> Result<Value, Error> {
-    let kv = match heap.literal(&Lit::String(kind.to_owned())) {
-        Ok(v) => v,
-        Err(err) => {
-            heap.drop_value(param)?;
-            heap.drop_value(meta)?;
-            return Err(err);
-        }
-    };
-    heap.construct("Check.$Spec.$Spec", vec![kv, param, meta])
+    let kv = heap.literal(&Lit::String(kind.to_owned()));
+    construct_parts(heap, "Check.$Spec.$Spec", vec![kv, Ok(param), Ok(meta)])
+}
+
+/// [`make_spec`] whose parameter is a pair of `parts`.
+fn make_pair_spec(
+    heap: &mut Heap,
+    kind: &str,
+    parts: Vec<Result<Value, Error>>,
+    meta: Value,
+) -> Result<Value, Error> {
+    let kv = heap.literal(&Lit::String(kind.to_owned()));
+    let pair = construct_parts(heap, "$tuple", parts);
+    construct_parts(heap, "Check.$Spec.$Spec", vec![kv, pair, Ok(meta)])
 }
 
 #[expect(clippy::too_many_lines, reason = "complete Check.* catalog")]
@@ -183,8 +178,8 @@ pub(super) fn make_check(
                 format!("a value with a length between {lo} and {hi}")
             };
             let meta = build_meta_length(heap, &desc, Some(lo), Some(hi))?;
-            let pair = heap.construct("$tuple", vec![Value::Int(lo), Value::Int(hi)])?;
-            make_spec(heap, "length_between", pair, meta)
+            let pair = vec![Ok(Value::Int(lo)), Ok(Value::Int(hi))];
+            make_pair_spec(heap, "length_between", pair, meta)
         }
         "min_code_points" => {
             let n = cardinality(param)?;
@@ -212,12 +207,14 @@ pub(super) fn make_check(
             } else {
                 format!("a string with between {lo} and {hi} code points")
             };
-            let r1 = heap.record(vec![("minLength".into(), Value::Float(f64::from(lo)))])?;
-            let r2 = heap.record(vec![("maxLength".into(), Value::Float(f64::from(hi)))])?;
-            let all_of = heap.construct("$list", vec![r1, r2])?;
+            let limits = vec![
+                heap.record(vec![("minLength".into(), Value::Float(f64::from(lo)))]),
+                heap.record(vec![("maxLength".into(), Value::Float(f64::from(hi)))]),
+            ];
+            let all_of = construct_parts(heap, "$list", limits)?;
             let meta = build_meta_exact(heap, &desc, vec![("allOf", all_of)])?;
-            let pair = heap.construct("$tuple", vec![Value::Int(lo), Value::Int(hi)])?;
-            make_spec(heap, "code_points_between", pair, meta)
+            let pair = vec![Ok(Value::Int(lo)), Ok(Value::Int(hi))];
+            make_pair_spec(heap, "code_points_between", pair, meta)
         }
         "pattern" => {
             let src = heap.string_lossy(param)?;
@@ -443,13 +440,19 @@ fn make_uuid_check(heap: &mut Heap, param: &Value) -> Result<Value, Error> {
             format!("a UUID v{ver}"),
         )
     };
-    let pv = heap.literal(&Lit::String(pat.clone()))?;
-    let fv = heap.literal(&Lit::String("uuid".into()))?;
-    let meta = build_meta_exact(heap, &desc, vec![("pattern", pv), ("format", fv)])?;
-    let p_str = heap.literal(&Lit::String(pat))?;
-    let d_str = heap.literal(&Lit::String(desc))?;
-    let pair = heap.construct("$tuple", vec![p_str, d_str])?;
-    make_spec(heap, "regex_exact", pair, meta)
+    let words = vec![
+        heap.literal(&Lit::String(pat.clone())),
+        heap.literal(&Lit::String("uuid".into())),
+    ];
+    let keywords = ["pattern", "format"]
+        .into_iter()
+        .zip(all_parts(heap, words)?);
+    let meta = build_meta_exact(heap, &desc, keywords.collect())?;
+    let pair = vec![
+        heap.literal(&Lit::String(pat)),
+        heap.literal(&Lit::String(desc)),
+    ];
+    make_pair_spec(heap, "regex_exact", pair, meta)
 }
 
 fn make_named_pattern_check(heap: &mut Heap, kind: &str) -> Result<Value, Error> {
@@ -478,10 +481,11 @@ fn make_named_pattern_check(heap: &mut Heap, kind: &str) -> Result<Value, Error>
     };
     let pv = heap.literal(&Lit::String(pat.into()))?;
     let meta = build_meta_exact(heap, desc, vec![("pattern", pv)])?;
-    let p_str = heap.literal(&Lit::String(pat.into()))?;
-    let d_str = heap.literal(&Lit::String(desc.into()))?;
-    let pair = heap.construct("$tuple", vec![p_str, d_str])?;
-    make_spec(heap, "regex_exact", pair, meta)
+    let pair = vec![
+        heap.literal(&Lit::String(pat.into())),
+        heap.literal(&Lit::String(desc.into())),
+    ];
+    make_pair_spec(heap, "regex_exact", pair, meta)
 }
 
 fn extract_opt_int(heap: &Heap, val: &Value) -> Result<i32, Error> {

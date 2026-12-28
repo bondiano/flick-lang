@@ -172,10 +172,12 @@ impl Checker<'_> {
         if tracks_continuation {
             self.ownership_enter_try(self.cx.locals.len());
         }
+        let before_proof = self.proof_snapshot();
         let perf_mark = self.cx.performed.len();
         if let Some(body) = node.nodes().next() {
             self.check(body, &value);
         }
+        self.proof_restore(&before_proof);
         let body_performed = self.cx.performed.split_off(perf_mark);
         let live_obligations = if tracks_continuation {
             self.ownership_leave_try()
@@ -220,6 +222,7 @@ impl Checker<'_> {
                     handled[*index].covered.push(op.name.clone());
                 }
             } else if arm.has_token(K::ReturnKw) {
+                self.proof_restore(&before_proof);
                 let (pat, guarded, span) = self.arm(arm, &value, &ty);
                 if returned || guarded || !self.covers_all(&pat) {
                     self.error(
@@ -230,11 +233,14 @@ impl Checker<'_> {
                 }
                 returned = true;
             } else if arm_pattern(arm).is_some_and(|p| operation_path(p, self.text).is_some()) {
+                self.proof_restore(&before_proof);
                 self.unknown_operation_arm(arm, &ty);
             } else {
+                self.proof_restore(&before_proof);
                 self.error_arm(arm, &raised, &ty, &mut errors, ErrorArmMode::Try);
             }
         }
+        self.proof_restore(&before_proof);
         if region.is_some() {
             self.leave_resume(&ty, node);
         }

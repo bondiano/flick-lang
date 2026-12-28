@@ -147,6 +147,10 @@ impl RuntimeEmitter {
             "declare noalias ptr @flick_utf16_concat(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
         );
         mw.declare_extern(
+            "flick_utf16_concat_owned",
+            "declare ptr @flick_utf16_concat_owned(ptr, ptr nocapture readonly) nounwind willreturn",
+        );
+        mw.declare_extern(
             "flick_utf16_eq",
             "declare i1 @flick_utf16_eq(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
         );
@@ -258,6 +262,24 @@ impl RuntimeEmitter {
         let out = fw.fresh_reg("strcat");
         fw.emit(&format!(
             "{out} = call ptr @flick_utf16_concat(ptr {}, ptr {})",
+            lhs.repr, rhs.repr
+        ));
+        LlvmVal::new(LlvmType::Ptr, out)
+    }
+
+    /// Emits UTF-16 string concatenation consuming ownership of `lhs` (in-place
+    /// geometric growth when `lhs` is uniquely owned) and borrowing `rhs`.
+    pub fn emit_utf16_concat_owned(
+        &mut self,
+        mw: &mut ModuleWriter,
+        fw: &mut FuncWriter,
+        lhs: &LlvmVal,
+        rhs: &LlvmVal,
+    ) -> LlvmVal {
+        self.require_utf16(mw);
+        let out = fw.fresh_reg("strcat");
+        fw.emit(&format!(
+            "{out} = call ptr @flick_utf16_concat_owned(ptr {}, ptr {})",
             lhs.repr, rhs.repr
         ));
         LlvmVal::new(LlvmType::Ptr, out)

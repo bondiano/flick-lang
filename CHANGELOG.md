@@ -6,6 +6,10 @@ break programs.
 
 ## Unreleased
 
+- The VM leaves no objects behind when a program runs out of fuel or memory in
+  a record update, a finalizer, a handler of a failure, a generator, a fold
+  over a `HashRing` or `Trie`, or a function such as `List.unzip`. The leak
+  report of the Engine counted nothing in such runs; now it does.
 - A project's module and an official one may have the same path. They are
   [two modules](docs/src/content/docs/reference/modules.md#imports):
   `import Duration` names the project's and `import std.Duration` the one of
@@ -201,6 +205,9 @@ break programs.
   [`Buffer.RangeError`](docs/src/content/docs/reference/buffers.md) instead of
   an `Option` or a `Bool`. Match on `Ok` and `Err`, or drop the reason with
   `Result.to_option` and `Result.is_ok`.
+- A Go executable names Flick sources by their path in the project, in the
+  stack of a defect and in `flick run --resources`. It had the absolute path,
+  and Go's build cache gave a second copy of a project the paths of the first.
 - **Breaking:** a function passed by name to `ScopedRef.use`, `Resource.use` or
   `Pool.use` could give back what it was lent, as `keep : Ref Int -> Ref Int`
   did, and the program used it after its release. The parameter must now admit

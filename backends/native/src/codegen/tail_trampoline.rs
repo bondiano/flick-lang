@@ -17,6 +17,7 @@ use super::types::LlvmType;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FnSig {
     pub llvm_name: String,
+    pub dict_count: usize,
     pub params: Vec<(String, LlvmType)>,
     pub ret: LlvmType,
 }

@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use flick_backend_support::specialize::SpecExpr;
-use flick_ir::{IrType, Lang, TypeRef};
+use flick_ir::TypeRef;
 
 use super::CodegenError;
 use super::closure::lower_closure_call;
@@ -15,7 +15,7 @@ use super::expr::FnLower;
 use super::numeric::{LlvmVal, emit_shift};
 use super::ownership::{collect_used_locals, emit_release_val};
 use super::runtime_calls::TAG_LIST;
-use super::types::{LlvmType, lang_of};
+use super::types::LlvmType;
 
 impl FnLower<'_> {
     /// Borrow-aware fast path for read-only collection kernels so fused scalar
@@ -30,6 +30,9 @@ impl FnLower<'_> {
     ) -> Result<Option<LlvmVal>, CodegenError> {
         if fmod != "flick:rt" {
             return Ok(None);
+        }
+        if let Some(val) = Self::try_lower_pure_schema_ctor(fname) {
+            return Ok(Some(val));
         }
         match fname {
             "listInitialize" if args.len() == 2 => {
@@ -128,11 +131,17 @@ impl FnLower<'_> {
         {
             return Ok(Some(val));
         }
+        if let Some(val) = self.try_lower_std_ext_foreign(module, name, evaled, whole) {
+            return Ok(Some(val));
+        }
         let Some((fmod, fname)) = self.lookup_foreign_binding(module, name) else {
             return Ok(None);
         };
 
         if let Some(val) = self.try_lower_par_foreign(&fmod, &fname, evaled, raw_args, whole)? {
+            return Ok(Some(val));
+        }
+        if let Some(val) = self.try_lower_schema_foreign(&fmod, &fname, evaled, raw_args, whole) {
             return Ok(Some(val));
         }
         if let Some(val) =
@@ -146,6 +155,9 @@ impl FnLower<'_> {
         if let Some(val) =
             self.try_lower_owned_array_foreign(&fmod, &fname, evaled, raw_args, ret_ty)
         {
+            return Ok(Some(val));
+        }
+        if let Some(val) = self.try_lower_seq_foreign(&fmod, &fname, evaled, raw_args, ret_ty) {
             return Ok(Some(val));
         }
         Ok(self.try_lower_list_and_scalar_foreign(&fmod, &fname, evaled, raw_args, ret_ty))
@@ -348,6 +360,12 @@ impl FnLower<'_> {
                 &evaled[0].repr,
                 &evaled[1].repr,
             )),
+            "toBigInt" if evaled.len() == 1 => {
+                Some(self.emit_int_to_bigint(&evaled[0], raw_args[0].ty.as_ref()))
+            }
+            "bigintFromNumber" if evaled.len() == 1 => {
+                Some(self.emit_bigint_from_number(&evaled[0], ret_ty))
+            }
             "toInt8" | "toInt16" | "toInt32" | "intTruncate" | "toInt64" | "toUInt8"
             | "toUInt16" | "toUInt32" | "toUInt64" | "toFloat32" | "toFloat64"
                 if evaled.len() == 1 =>
@@ -355,22 +373,7 @@ impl FnLower<'_> {
                 Some(self.emit_numeric_convert(fname, &evaled[0], raw_args[0].ty.as_ref()))
             }
             "show" | "showInt64" | "showUInt64" | "stringFromNumber" if evaled.len() == 1 => {
-                self.rt.require_utf16(self.mw);
-                let out = self.fw.fresh_reg("shw");
-                if fname == "showUInt64" {
-                    let v = self.coerce(evaled[0].clone(), LlvmType::I64);
-                    self.fw.emit(&format!(
-                        "{out} = call ptr @flick_utf16_from_u64(i64 {})",
-                        v.repr
-                    ));
-                } else {
-                    let v = self.coerce(evaled[0].clone(), LlvmType::I64);
-                    self.fw.emit(&format!(
-                        "{out} = call ptr @flick_utf16_from_i64(i64 {})",
-                        v.repr
-                    ));
-                }
-                Some(LlvmVal::new(LlvmType::Ptr, out))
+                Some(self.emit_show_prim(fname, &evaled[0], raw_args[0].ty.as_ref()))
             }
             "defect" if evaled.len() == 1 => {
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[0]);
@@ -385,84 +388,5 @@ impl FnLower<'_> {
             }
             _ => None,
         }
-    }
-
-    fn emit_numeric_convert(
-        &mut self,
-        op: &str,
-        src: &LlvmVal,
-        src_ty: Option<&TypeRef>,
-    ) -> LlvmVal {
-        let src_unsigned = src_ty.is_some_and(|t| {
-            matches!(
-                &**t,
-                IrType::Named { module, name, .. }
-                    if matches!(
-                        lang_of(self.program, module, name),
-                        Some(Lang::UInt8 | Lang::UInt16 | Lang::UInt32 | Lang::UInt64)
-                    )
-            )
-        });
-        let (target, target_unsigned) = match op {
-            "toInt8" => (LlvmType::I8, false),
-            "toInt16" => (LlvmType::I16, false),
-            "toInt64" => (LlvmType::I64, false),
-            "toUInt8" => (LlvmType::I8, true),
-            "toUInt16" => (LlvmType::I16, true),
-            "toUInt32" => (LlvmType::I32, true),
-            "toUInt64" => (LlvmType::I64, true),
-            "toFloat32" => (LlvmType::F32, false),
-            "toFloat64" => (LlvmType::F64, false),
-            _ => (LlvmType::I32, false),
-        };
-        if src.ty == target {
-            return src.clone();
-        }
-        let r = self.fw.fresh_reg("cvt");
-        match (src.ty, target) {
-            (LlvmType::F32, LlvmType::F64) => {
-                self.fw
-                    .emit(&format!("{r} = fpext float {} to double", src.repr));
-            }
-            (LlvmType::F64, LlvmType::F32) => {
-                self.fw
-                    .emit(&format!("{r} = fptrunc double {} to float", src.repr));
-            }
-            (LlvmType::F32 | LlvmType::F64, t) if t.int_bits().is_some() => {
-                let inst = if target_unsigned { "fptoui" } else { "fptosi" };
-                self.fw.emit(&format!(
-                    "{r} = {inst} {} {} to {}",
-                    src.ty.ir_name(),
-                    src.repr,
-                    t.ir_name()
-                ));
-            }
-            (s, LlvmType::F32 | LlvmType::F64) if s.int_bits().is_some() => {
-                let inst = if src_unsigned { "uitofp" } else { "sitofp" };
-                self.fw.emit(&format!(
-                    "{r} = {inst} {} {} to {}",
-                    s.ir_name(),
-                    src.repr,
-                    target.ir_name()
-                ));
-            }
-            (s, t) if s.int_bits().is_some() && t.int_bits().is_some() => {
-                let sb = s.int_bits().unwrap_or(32);
-                let tb = t.int_bits().unwrap_or(32);
-                let inst = if sb < tb {
-                    if src_unsigned { "zext" } else { "sext" }
-                } else {
-                    "trunc"
-                };
-                self.fw.emit(&format!(
-                    "{r} = {inst} {} {} to {}",
-                    s.ir_name(),
-                    src.repr,
-                    t.ir_name()
-                ));
-            }
-            _ => return self.coerce(src.clone(), target),
-        }
-        LlvmVal::new(target, r)
     }
 }

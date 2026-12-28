@@ -18,10 +18,12 @@ impl Checker<'_> {
             stage.returns,
         ) = (raised.clone(), None, false, None);
         let outer = mem::replace(&mut self.cx.stage, stage);
+        let before_proof = self.proof_snapshot();
         let perf_mark = self.cx.performed.len();
         if let Some(body) = node.nodes().next() {
             self.check(body, &ty);
         }
+        self.proof_restore(&before_proof);
         let body_performed = self.cx.performed.split_off(perf_mark);
         for (svcs, _) in body_performed {
             self.cx.performed.push((svcs, Type::empty_row()));
@@ -35,10 +37,12 @@ impl Checker<'_> {
         let returns = self.cx.stage.returns.take();
         self.cx.catch_arm += 1;
         for arm in &arms {
+            self.proof_restore(&before_proof);
             if !self.reject_catch_arm(node, arm, &raised, &ty, &mut errors) {
                 self.error_arm(arm, &raised, &ty, &mut errors, ErrorArmMode::Catch);
             }
         }
+        self.proof_restore(&before_proof);
         self.cx.catch_arm -= 1;
         self.cx.stage.returns = returns;
         if !errors.all {

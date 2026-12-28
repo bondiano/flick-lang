@@ -13,6 +13,26 @@ const ALL_HEADERS: &[(&str, &str)] = &[
         include_str!("../runtime/include/flick_native.h"),
     ),
     (
+        "runtime/include/flick_native_ext.h",
+        include_str!("../runtime/include/flick_native_ext.h"),
+    ),
+    (
+        "runtime/include/flick_native_bigint.h",
+        include_str!("../runtime/include/flick_native_bigint.h"),
+    ),
+    (
+        "runtime/include/bigint_internal.h",
+        include_str!("../runtime/include/bigint_internal.h"),
+    ),
+    (
+        "runtime/include/flick_native_dict.h",
+        include_str!("../runtime/include/flick_native_dict.h"),
+    ),
+    (
+        "runtime/include/flick_native_json.h",
+        include_str!("../runtime/include/flick_native_json.h"),
+    ),
+    (
         "runtime/include/flick_native_cps.h",
         include_str!("../runtime/include/flick_native_cps.h"),
     ),
@@ -55,6 +75,31 @@ const NATIVE_UNITS: &[(&str, &str)] = &[
     (
         "runtime/src/string_utf16.c",
         include_str!("../runtime/src/string_utf16.c"),
+    ),
+    (
+        "runtime/src/string_ops.c",
+        include_str!("../runtime/src/string_ops.c"),
+    ),
+    (
+        "runtime/src/bigint.c",
+        include_str!("../runtime/src/bigint.c"),
+    ),
+    (
+        "runtime/src/bigint_ops.c",
+        include_str!("../runtime/src/bigint_ops.c"),
+    ),
+    ("runtime/src/dict.c", include_str!("../runtime/src/dict.c")),
+    (
+        "runtime/src/json_buf.c",
+        include_str!("../runtime/src/json_buf.c"),
+    ),
+    (
+        "runtime/src/json_parse.c",
+        include_str!("../runtime/src/json_parse.c"),
+    ),
+    (
+        "runtime/src/fln_parse.c",
+        include_str!("../runtime/src/fln_parse.c"),
     ),
     (
         "runtime/src/array.c",
@@ -127,6 +172,31 @@ const WASM32_UNITS: &[(&str, &str)] = &[
     (
         "runtime/src/string_utf16.c",
         include_str!("../runtime/src/string_utf16.c"),
+    ),
+    (
+        "runtime/src/string_ops.c",
+        include_str!("../runtime/src/string_ops.c"),
+    ),
+    (
+        "runtime/src/bigint.c",
+        include_str!("../runtime/src/bigint.c"),
+    ),
+    (
+        "runtime/src/bigint_ops.c",
+        include_str!("../runtime/src/bigint_ops.c"),
+    ),
+    ("runtime/src/dict.c", include_str!("../runtime/src/dict.c")),
+    (
+        "runtime/src/json_buf.c",
+        include_str!("../runtime/src/json_buf.c"),
+    ),
+    (
+        "runtime/src/json_parse.c",
+        include_str!("../runtime/src/json_parse.c"),
+    ),
+    (
+        "runtime/src/fln_parse.c",
+        include_str!("../runtime/src/fln_parse.c"),
     ),
     (
         "runtime/src/array.c",
@@ -211,21 +281,25 @@ pub fn archive_guest_key(
 
 /// Bitmask of embedded C99 runtime slices called by a lowered LLVM module.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct RuntimeUsage(u16);
+pub struct RuntimeUsage(u32);
 
 impl RuntimeUsage {
-    const RC: u16 = 1 << 0;
-    const UTF16: u16 = 1 << 1;
-    const EFFECTS: u16 = 1 << 2;
-    const ARENA: u16 = 1 << 3;
-    const NUMERIC: u16 = 1 << 4;
-    const POSIX: u16 = 1 << 5;
-    const BOUNDARY: u16 = 1 << 6;
-    const WASM_CABI: u16 = 1 << 7;
-    const ARRAY: u16 = 1 << 8;
-    const BYTES: u16 = 1 << 9;
-    const COLLECTIONS: u16 = 1 << 10;
-    const PAR_STREAM: u16 = 1 << 11;
+    const RC: u32 = 1 << 0;
+    const UTF16: u32 = 1 << 1;
+    const EFFECTS: u32 = 1 << 2;
+    const ARENA: u32 = 1 << 3;
+    const NUMERIC: u32 = 1 << 4;
+    const POSIX: u32 = 1 << 5;
+    const BOUNDARY: u32 = 1 << 6;
+    const WASM_CABI: u32 = 1 << 7;
+    const ARRAY: u32 = 1 << 8;
+    const BYTES: u32 = 1 << 9;
+    const COLLECTIONS: u32 = 1 << 10;
+    const PAR_STREAM: u32 = 1 << 11;
+    const STRING_OPS: u32 = 1 << 12;
+    const BIGINT: u32 = 1 << 13;
+    const DICT: u32 = 1 << 14;
+    const JSON: u32 = 1 << 15;
 
     #[must_use]
     pub const fn empty() -> Self {
@@ -278,6 +352,42 @@ impl RuntimeUsage {
 
     pub fn mark_par_stream(&mut self) {
         self.0 |= Self::RC | Self::PAR_STREAM;
+    }
+
+    pub fn mark_string_ops(&mut self) {
+        self.0 |= Self::RC | Self::UTF16 | Self::ARRAY | Self::STRING_OPS;
+    }
+
+    pub fn mark_bigint(&mut self) {
+        self.0 |= Self::RC | Self::UTF16 | Self::BIGINT;
+    }
+
+    pub fn mark_dict(&mut self) {
+        self.0 |= Self::RC | Self::UTF16 | Self::DICT;
+    }
+
+    pub fn mark_json(&mut self) {
+        self.0 |= Self::RC | Self::UTF16 | Self::ARRAY | Self::JSON;
+    }
+
+    #[must_use]
+    pub const fn has_json(self) -> bool {
+        (self.0 & Self::JSON) != 0
+    }
+
+    #[must_use]
+    pub const fn has_dict(self) -> bool {
+        (self.0 & Self::DICT) != 0
+    }
+
+    #[must_use]
+    pub const fn has_bigint(self) -> bool {
+        (self.0 & Self::BIGINT) != 0
+    }
+
+    #[must_use]
+    pub const fn has_string_ops(self) -> bool {
+        (self.0 & Self::STRING_OPS) != 0
     }
 
     #[must_use]
@@ -368,6 +478,26 @@ impl RuntimeUsage {
                 include_str!("../runtime/include/flick_native.h"),
             ),
             (
+                "runtime/include/flick_native_ext.h",
+                include_str!("../runtime/include/flick_native_ext.h"),
+            ),
+            (
+                "runtime/include/flick_native_bigint.h",
+                include_str!("../runtime/include/flick_native_bigint.h"),
+            ),
+            (
+                "runtime/include/bigint_internal.h",
+                include_str!("../runtime/include/bigint_internal.h"),
+            ),
+            (
+                "runtime/include/flick_native_dict.h",
+                include_str!("../runtime/include/flick_native_dict.h"),
+            ),
+            (
+                "runtime/include/flick_native_json.h",
+                include_str!("../runtime/include/flick_native_json.h"),
+            ),
+            (
                 "runtime/include/flick_native_arena.h",
                 include_str!("../runtime/include/flick_native_arena.h"),
             ),
@@ -427,6 +557,39 @@ impl RuntimeUsage {
             files.push((
                 "runtime/src/string_utf16.c",
                 include_str!("../runtime/src/string_utf16.c"),
+            ));
+        }
+        if self.has_string_ops() {
+            files.push((
+                "runtime/src/string_ops.c",
+                include_str!("../runtime/src/string_ops.c"),
+            ));
+        }
+        if self.has_bigint() {
+            files.push((
+                "runtime/src/bigint.c",
+                include_str!("../runtime/src/bigint.c"),
+            ));
+            files.push((
+                "runtime/src/bigint_ops.c",
+                include_str!("../runtime/src/bigint_ops.c"),
+            ));
+        }
+        if self.has_dict() {
+            files.push(("runtime/src/dict.c", include_str!("../runtime/src/dict.c")));
+        }
+        if self.has_json() {
+            files.push((
+                "runtime/src/json_buf.c",
+                include_str!("../runtime/src/json_buf.c"),
+            ));
+            files.push((
+                "runtime/src/json_parse.c",
+                include_str!("../runtime/src/json_parse.c"),
+            ));
+            files.push((
+                "runtime/src/fln_parse.c",
+                include_str!("../runtime/src/fln_parse.c"),
             ));
         }
         if self.has_array() {

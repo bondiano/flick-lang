@@ -679,9 +679,7 @@ fn execute_prepared_inner(
         (outcome, machine.stdout, machine.stderr)
     };
     let outcome = flat_cold_boundary::export_outcome_preserving_error(&mut flat, heap, k_outcome);
-    if let Ok(stats) = flat.finish() {
-        heap.merge_external_stats(&stats, flat.peak_live_bytes());
-    }
+    heap.merge_flat_heap(&flat);
     ExecutionReport {
         outcome,
         stdout,

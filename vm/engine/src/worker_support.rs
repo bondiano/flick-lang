@@ -131,10 +131,10 @@ impl WorkerSession {
             machine.finish(result)
         };
         let po = export_outcome_preserving_error(&mut flat, heap, k_outcome);
-        match flat.finish() {
-            Ok(stats) => heap.merge_external_stats(&stats, flat.peak_live_bytes()),
-            Err(err) => return ProgramOutcome::Fault(err),
+        if let Err(err) = flat.finish() {
+            return ProgramOutcome::Fault(err);
         }
+        heap.merge_flat_heap(&flat);
         po
     }
 

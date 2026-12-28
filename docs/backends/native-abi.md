@@ -106,7 +106,7 @@ backends. Each invariant is classified below:
 | - | - | - |
 | Perceus RC zero-leak, aliasing vs unique `DropReuse`/`Reuse`, M3 cycle policy (`#2047`) | Memory IR (`flick-ir/src/memory/`), formal spec (`docs/formal/memory.md`), `tools/memory-contract/` | `FlatHeap` NaN-boxed 2-word headers (VM) vs `flick_header_t` + `rc.c` (Native/Wasm32) |
 | UTF-16 code-unit indexing, surrogates, ordering, deterministic hash (`#1633`) | `tests/kernel/` & `tests/conformance/cross_engine/` oracles | `FlatHeap` ASCII/UTF-16 lazy cache vs `flick_utf16_t` (`string_utf16.c`) |
-| Numeric wrapping, div/rem-by-zero, `INT_MIN / -1`, SameValueZero, total float order | `docs/backends/numeric-policy.md`, `tests/kernel/` | `flick-scalar` (Anneal-verified) vs `numeric.c` & LLVM inline intrinsics |
+| Numeric wrapping, div/rem-by-zero, `INT_MIN / -1`, SameValueZero, total float order | `docs/backends/numeric-policy.md`, `tests/kernel/` | `flick-scalar` (Aeneas-verified) vs `numeric.c` & LLVM inline intrinsics |
 | Scopes C0–C6, causes R8, SafeUse/T4′ generation expiry, one-shot continuations | `flick-vm-kernel` state machine & `#2047` tests | `arena.c`, `effects.c`, `cps_frame.c` + `boundary.c` generation hooks |
 | Versioned ABI negotiation & 32/64-bit layout verification (`#2531`) | `BOUNDARY_ABI_VERSION = 1` & 32/64-bit layout constants | `flick_native_boundary.h`/`boundary.c` (C99) ↔ `vm/core/src/flat/abi_bridge.rs` (VM) |
 

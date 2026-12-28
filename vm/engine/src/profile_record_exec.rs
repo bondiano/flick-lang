@@ -420,9 +420,7 @@ fn execute_prepared_recording_profile(
         (outcome, profile, machine.stdout, machine.stderr)
     };
     let outcome = export_outcome_preserving_error(&mut flat, heap, k_outcome);
-    if let Ok(stats) = flat.finish() {
-        heap.merge_external_stats(&stats, flat.peak_live_bytes());
-    }
+    heap.merge_flat_heap(&flat);
     Ok((
         ExecutionReport {
             outcome,

@@ -12,6 +12,7 @@ mod bounds;
 mod contract;
 mod discharge;
 mod exported;
+mod flow;
 mod formula;
 mod interval;
 mod lengths;
@@ -24,6 +25,7 @@ use std::collections::{HashMap, HashSet};
 use std::mem;
 use std::rc::Rc;
 
+pub(in crate::types) use flow::{ExitKind, Flow, LoopKind};
 pub(super) use formula::Fact;
 use formula::{Raw, Value};
 use lengths::Bound;
@@ -176,10 +178,13 @@ impl Checker<'_> {
     pub(super) fn set_facts_aside(&mut self) {
         let facts = mem::take(&mut self.cx.facts);
         self.cx.held_facts.push(facts);
+        let reachable = mem::replace(&mut self.cx.proof_flow.reachable, true);
+        self.cx.proof_flow.held_reachable.push(reachable);
     }
 
     pub(super) fn take_facts_back(&mut self) {
         self.cx.facts = self.cx.held_facts.pop().unwrap_or_default();
+        self.cx.proof_flow.reachable = self.cx.proof_flow.held_reachable.pop().unwrap_or(true);
     }
 
     /// The value `let` binds to the binder at `at` when it names another:

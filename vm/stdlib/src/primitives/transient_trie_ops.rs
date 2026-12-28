@@ -233,42 +233,38 @@ fn materialize_child(
     child: TrieChild,
     fuel: Fuel<'_>,
 ) -> Result<Value, Error> {
-    charge(fuel, 1)?;
+    if let Err(err) = charge(fuel, 1) {
+        if let TrieChild::Orig(v) = child {
+            let _ = heap.drop_value(v);
+        }
+        return Err(err);
+    }
     match child {
         TrieChild::Tip => alloc_tagged(heap, NODE_TIP_TAG, Vec::new()),
         TrieChild::Orig(v) => Ok(v),
         TrieChild::Owned(idx) => {
+            // A part leaves its node only when its turn comes: on an error the
+            // caller releases what is still in `nodes`.
             let code = nodes[idx].code;
-            let entry = nodes[idx].entry.take();
             let left_c = mem::replace(&mut nodes[idx].left, TrieChild::Tip);
-            let mid_c = mem::replace(&mut nodes[idx].mid, TrieChild::Tip);
-            let right_c = mem::replace(&mut nodes[idx].right, TrieChild::Tip);
             let left = materialize_child(heap, nodes, left_c, fuel)?;
+            let mid_c = mem::replace(&mut nodes[idx].mid, TrieChild::Tip);
             let mid = match materialize_child(heap, nodes, mid_c, fuel) {
                 Ok(v) => v,
                 Err(err) => {
-                    let mut drop = vec![left];
-                    if let Some((k, v)) = entry {
-                        drop.extend([k, v]);
-                    }
-                    if let TrieChild::Orig(v) = right_c {
-                        drop.push(v);
-                    }
-                    let _ = heap.drop_values(drop);
+                    let _ = heap.drop_value(left);
                     return Err(err);
                 }
             };
+            let right_c = mem::replace(&mut nodes[idx].right, TrieChild::Tip);
             let right = match materialize_child(heap, nodes, right_c, fuel) {
                 Ok(v) => v,
                 Err(err) => {
-                    let mut drop = vec![left, mid];
-                    if let Some((k, v)) = entry {
-                        drop.extend([k, v]);
-                    }
-                    let _ = heap.drop_values(drop);
+                    let _ = heap.drop_values(vec![left, mid]);
                     return Err(err);
                 }
             };
+            let entry = nodes[idx].entry.take();
             let entry_opt = match entry {
                 Some((k, v)) => {
                     let pair = match alloc_tuple(heap, vec![k, v]) {

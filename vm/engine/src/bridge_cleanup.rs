@@ -411,9 +411,8 @@ impl Machine<'_, '_> {
                 }
             }
         }
-        delivered?;
         self.queue_discard_frames(gen_frames);
-        Ok(())
+        delivered
     }
 
     fn can_use_scratch_plan(&self, guard_globals: &[(usize, usize)]) -> bool {
