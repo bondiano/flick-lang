@@ -34,6 +34,8 @@ export function listen(element, program, signal) {
   connection.root = mount(element, { ...app, record: () => () => log => log }, {
     project: app.project,
     validate: app.validate,
+    // Input actions deliver their new model later through Site.dispatch.
+    deferCommandPaint: true,
     hydrate: element.hasAttribute("data-flick-ssr") ? "markup" : false,
     onCommand: (command, _signal, source) => run(command, source),
   });
