@@ -195,6 +195,8 @@ break programs.
   [the lease](docs/src/content/docs/reference/regions.md), as in
   `read : (Ref Int)^c ->{IO} Int`; else it is `FLICK-G001`, as it already was
   for `fun cell -> read cell`.
+- The compiler no longer fails with `verified indexed stdlib declarations`
+  when another version of it runs at the same time and cleans the user cache.
 
 ## 0.5.0 — 2026-12-25
 

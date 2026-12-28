@@ -20,7 +20,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 
 use flick_core::build::{BuiltinModules, BuiltinSource, LoweredBuiltin};
-use flick_core::iface::Interface;
 use flick_core::source::FileId;
 use flick_core::{ir, opt, types};
 use flick_ir::LangItem;
@@ -366,7 +365,8 @@ impl IndexedBundleReader {
         Some((section, bytes.len() as u64))
     }
 
-    fn read_decl_section(&self, idx: usize) -> Option<(Arc<Interface>, u64)> {
+    /// The verified bytes of the declarations of module `idx`.
+    fn read_decl_bytes(&self, idx: usize) -> Option<Vec<u8>> {
         let meta = self.header.sections.get(idx)?;
         let bytes = self.read_slice(meta.decl_offset, meta.decl_len)?;
         if section_digest(b"decl", idx, &bytes) != meta.decl_sha256 {
@@ -377,17 +377,17 @@ impl IndexedBundleReader {
             ));
             return None;
         }
-        let decl: Interface = flick_ir::from_cbor_slice(&bytes).ok()?;
-        Some((Arc::new(decl), bytes.len() as u64))
+        Some(bytes)
     }
 
     /// Reads, verifies, and decodes ONLY module `idx` on demand.
     pub(super) fn load_module(&self, idx: usize) -> Option<LoweredBuiltin> {
         let (section, ir_bytes) = self.read_ir_section(idx)?;
-        let (declarations, decl_bytes) = self.read_decl_section(idx)?;
+        let declared = self.read_decl_bytes(idx)?;
+        let declarations = Arc::new(flick_ir::from_cbor_slice(&declared).ok()?);
         debug!(
             counter = "stdlib.ir.decoded_bytes",
-            count = ir_bytes.saturating_add(decl_bytes)
+            count = ir_bytes.saturating_add(declared.len() as u64)
         );
         debug!(counter = "stdlib.ir.decoded_modules", count = 1_u64);
         Some(LoweredBuiltin {
@@ -416,22 +416,24 @@ impl IndexedBundleReader {
                     alt.each_span_mut(&mut |span| span.file = file);
                 }
                 debug!(counter = "stdlib.ir.decoded_bytes", count = ir_bytes);
-                out.push((idx, section));
+                out.push((idx, section, self.read_decl_bytes(idx)?));
             }
             Some(out)
         })?;
 
-        let mut slots: Vec<Option<ModuleSection>> = (0..count).map(|_| None).collect();
+        let mut slots: Vec<Option<(ModuleSection, Vec<u8>)>> = (0..count).map(|_| None).collect();
         for bucket in decoded {
-            for (idx, section) in bucket {
-                slots[idx] = Some(section);
+            for (idx, section, declared) in bucket {
+                slots[idx] = Some((section, declared));
             }
         }
         let mut modules = Vec::with_capacity(count);
         let mut sources = Vec::with_capacity(count);
         let mut alternatives = Vec::with_capacity(count);
+        let mut declared = Vec::with_capacity(count);
         for slot in slots {
-            let sec = slot?;
+            let (sec, bytes) = slot?;
+            declared.push(bytes);
             modules.push(sec.module);
             sources.push(BuiltinSource {
                 name: sec.source_name,
@@ -440,27 +442,15 @@ impl IndexedBundleReader {
             alternatives.push(sec.alternatives);
         }
 
-        let path = self.path.clone();
-        let payload_base = self.payload_base;
-        let file_len = self.file_len;
-        let header = self.header.clone();
         Some(BuiltinModules {
             modules,
             sources,
             alternatives,
+            // read and verified above: another compiler may remove the file by now
             declarations: LazyLock::new(Box::new(move || {
-                let reader = Self {
-                    path,
-                    payload_base,
-                    file_len,
-                    header,
-                };
-                (0..count)
-                    .map(|idx| {
-                        reader
-                            .read_decl_section(idx)
-                            .expect("verified indexed stdlib declarations")
-                            .0
+                (declared.iter())
+                    .map(|bytes| {
+                        flick_ir::from_cbor_slice(bytes).expect("saved declarations read back")
                     })
                     .collect()
             })),
