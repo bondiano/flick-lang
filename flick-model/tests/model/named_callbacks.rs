@@ -10,7 +10,7 @@ use flick_model::check::Checker;
 use flick_model::run;
 use flick_model::syntax::{Lit, Path, Term};
 
-const CALLBACKS: &str = r"module App exposing (..)
+const CALLBACKS: &str = r"module Callbacks exposing (..)
 
 import Arena
 import Buffer exposing (RangeError)
@@ -148,7 +148,7 @@ fn the_model_judges_a_named_callback_as_its_eta_expansion() {
     let decls = run::decls(&modules);
     for (at, (module, lend, _, _, callbacks)) in LENDERS.iter().enumerate() {
         for (name, _, leaves) in *callbacks {
-            let named = global("App", name);
+            let named = global("Callbacks", name);
             let eta = Term::lam("r", Term::app(named.clone(), Term::Var("r".into())));
             for (form, callback) in [("named", named), ("eta", eta)] {
                 let mut args = vec![Term::Var("owner".into())];
@@ -158,7 +158,7 @@ fn the_model_judges_a_named_callback_as_its_eta_expansion() {
                 args.push(callback);
                 let call = Term::apps(global(module, lend), args);
                 let body = Term::lam("owner", Term::lam("_", call));
-                let scheme = &decls.values[&Path::new("App", &format!("lent{at}_{name}"))];
+                let scheme = &decls.values[&Path::new("Callbacks", &format!("lent{at}_{name}"))];
                 let checked = Checker::new(&decls).check_top(&body, scheme);
                 assert_eq!(
                     checked.is_ok(),
