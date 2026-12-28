@@ -15,6 +15,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
 
 use flick_core::diagnostics::render::json_events;
@@ -48,7 +49,6 @@ pub use repl::ReplSession;
 pub use utf16::{byte_offset, positions, utf16_offset};
 
 use component::{ComponentReply, PrepareReply, PreparedEmit};
-use plugins::JsPlugin;
 use session_support::{DISPLAYED, Demo, Emitted, VirtualPackages, has_errors, kind, path};
 
 /// Version of the compiler in this build, e.g. `"0.1.0"`.
@@ -127,10 +127,8 @@ impl Session {
     /// Registers a virtual source package (`files_json` maps paths relative to
     /// `src/`, e.g. `"Ui.fl"`, to Flick source text) for this session.
     pub fn register_package(&mut self, package: &str, files_json: &str) -> Result<(), JsValue> {
-        let files: BTreeMap<String, String> = serde_json::from_str(files_json).map_err(|e| {
-            JsValue::from_str(&format!("invalid package bundle for `{package}`: {e}"))
-        })?;
-        self.virtual_pkgs.register_package(package, files);
+        self.virtual_pkgs
+            .register_package_json(package, files_json)?;
         self.reanalyse();
         Ok(())
     }
@@ -138,8 +136,7 @@ impl Session {
     /// Registers a browser-hosted `flick:plugin@0.7.0` WebAssembly compiler
     /// plugin for `package` in this session.
     pub fn register_plugin(&mut self, package: &str, plugin: JsCompilerPlugin) {
-        self.virtual_pkgs
-            .register_plugin(package, Arc::new(JsPlugin::register(plugin)));
+        self.virtual_pkgs.register_js_plugin(package, plugin);
         self.reanalyse();
     }
 

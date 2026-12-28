@@ -115,3 +115,73 @@ test("Открыть в REPL on a Russian tour lesson and Open in REPL on the pl
   });
   await playRepl.close();
 });
+
+test("Open in REPL on tour/modules preserves inline modules across phrases and evaluates Greeting.greet", async ({
+  context,
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/tour/modules/");
+  await expect(page.locator(".fp-status")).not.toHaveClass(/fp-status-loading/, { timeout: 60_000 });
+  await expect(page.locator(".fp-output")).toContainText("Hello, modules!", { timeout: 30_000 });
+
+  const [replPage] = await Promise.all([
+    context.waitForEvent("page"),
+    page.getByRole("button", { name: "Open in REPL", exact: true }).click(),
+  ]);
+  await replPage.setViewportSize({ width: 1440, height: 900 });
+  await replPage.waitForLoadState("domcontentloaded");
+  await expect(replPage.locator(".fr-status")).toContainText("Shared session loaded", {
+    timeout: 60_000,
+  });
+  await expect(replPage.locator(".fr-cell-err")).toHaveCount(0);
+
+  // Clicking Run on the pending `let! () = Platform.stdout_line (Greeting.greet "modules")` executes cleanly.
+  const pendingMain = replPage.locator(".fr-cell").last();
+  await pendingMain.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(pendingMain).toContainText("Hello, modules!", { timeout: 20_000 });
+  await expect(replPage.locator(".fr-cell-err")).toHaveCount(0);
+
+  // Inline module stays visible to subsequent user phrases while hiding private `mark`.
+  await submitReplPhrase(replPage, 'Greeting.greet "world"');
+  await expect(replPage.locator(".fr-cell").last()).toContainText('"Hello, world!"', {
+    timeout: 20_000,
+  });
+  await expect(replPage.locator(".fr-cell-err")).toHaveCount(0);
+
+  await replPage.close();
+});
+
+test("Open in REPL on a UI playground example opens on the JS engine with ui package and plugin active", async ({
+  context,
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/play/");
+  await expect(page.locator(".fp-status")).not.toHaveClass(/fp-status-loading/, { timeout: 60_000 });
+  await page.locator(".fp-gallery-button").click();
+  await page.locator(".fp-gallery").getByRole("button", { name: "A counter", exact: true }).click();
+  await expect(page.locator(".fp-status")).toContainText("Type-checked", { timeout: 60_000 });
+
+  const [replPage] = await Promise.all([
+    context.waitForEvent("page"),
+    page.getByRole("button", { name: "Open in REPL", exact: true }).click(),
+  ]);
+  await replPage.setViewportSize({ width: 1440, height: 900 });
+  await replPage.waitForLoadState("domcontentloaded");
+  await expect(replPage.locator(".fr-status")).toContainText("Shared session loaded", {
+    timeout: 60_000,
+  });
+  await expect(replPage.locator(".fr-backends").getByRole("button", { name: "JS", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(replPage.locator(".fr-packages-trigger")).toContainText("ui");
+  await expect(replPage.locator(".fr-cell-err")).toHaveCount(0);
+
+  await submitReplPhrase(replPage, ":t view");
+  await expect(replPage.locator(".fr-cell").last()).not.toHaveClass(/fr-cell-err/, { timeout: 20_000 });
+  await expect(replPage.locator(".fr-cell").last()).toContainText("Node Msg", { timeout: 20_000 });
+
+  await replPage.close();
+});

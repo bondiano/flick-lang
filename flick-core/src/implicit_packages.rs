@@ -155,8 +155,13 @@ where
             );
         }
     }
-    seen.sort_by_key(|p| IMPLICIT_PACKAGES.iter().position(|q| q == p));
-    seen
+    let mut ordered = Vec::with_capacity(seen.len());
+    for &p in IMPLICIT_PACKAGES {
+        if seen.contains(&p) {
+            ordered.push(p);
+        }
+    }
+    ordered
 }
 
 /// Whether the official package `name` may declare `used`: one before it in

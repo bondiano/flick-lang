@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -13,6 +13,7 @@ import {
 import type { BackendWorkerReply, BackendWorkerRequest } from "../src/playground/backend.worker.ts";
 import { openReplSession, replPageUrl } from "../src/playground/drafts.ts";
 import type { Namespace } from "../src/playground/loader.ts";
+import { PluginComponent } from "../src/playground/plugin-component.ts";
 import { createBrowserVmHost } from "../src/repl/browser-host.ts";
 import { createJsReplRuntime } from "../src/repl/js-runtime.ts";
 import type {
@@ -94,19 +95,43 @@ const parseReplTranscripts = (markdown: string): ReadonlyArray<ReadonlyArray<Tra
   return blocks;
 };
 
-const toDataUrl = (code: string): string =>
-  `data:text/javascript;base64,${Buffer.from(code, "utf8").toString("base64")}`;
-
 const loadNodeRuntimePackage = async (spec: string): Promise<Namespace> => {
-  if (spec.startsWith("@flick-lang/runtime")) {
+  if (spec.startsWith("@flick-lang/runtime") || spec.startsWith("@flick-lang/effect-ts")) {
     return (await import(spec)) as Namespace;
   }
   throw new Error(`unexpected test package ${spec}`);
 };
 
+let cachedUiAssetsPromise: Promise<{ readonly sourcesJson: string; readonly plugin: PluginComponent } | null> | null =
+  null;
+
+const loadUiAssets = (): Promise<{ readonly sourcesJson: string; readonly plugin: PluginComponent } | null> => {
+  if (cachedUiAssetsPromise !== null) return cachedUiAssetsPromise;
+  cachedUiAssetsPromise = (async () => {
+    const sourcesPath = path.join(docs, "src/playground/wasm/ui-sources.json");
+    const manifestPath = path.join(docs, "src/playground/wasm/ui-manifest.json");
+    const wasmPath = path.join(docs, "src/playground/wasm/ui-plugin.wasm");
+    if (!existsSync(sourcesPath) || !existsSync(manifestPath) || !existsSync(wasmPath)) return null;
+    const sourcesJson = readFileSync(sourcesPath, "utf8");
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+      readonly package?: string;
+      readonly sha256?: string;
+    };
+    const plugin = await PluginComponent.load(
+      manifest.package ?? "ui",
+      new Uint8Array(readFileSync(wasmPath)),
+      manifest.sha256,
+    );
+    return { sourcesJson, plugin };
+  })();
+  return cachedUiAssetsPromise;
+};
+
 interface WasmCompilerModule {
   default: (bytes: BufferSource) => Promise<unknown>;
   compiler_version: () => string;
+  offered_packages: (engine: string) => ReadonlyArray<string>;
+  install_builtin_interfaces?: (json: string) => void;
   format_repl_value: (json: string, displayType: string | undefined, width: number | undefined) => string;
   ReplSession: new () => {
     submit(input: string): string;
@@ -114,6 +139,10 @@ interface WasmCompilerModule {
     submit_replay_declaration(phraseId: number, input: string): string;
     submit_replay_declaration_with_engine(phraseId: number, input: string, engine: string): string;
     enter_lost_let_bang(phraseId: number, source: string, bindersJson: string, reason: string): string;
+    select_packages(names: ReadonlyArray<string>): ReadonlyArray<string>;
+    set_engine(engine: string): ReadonlyArray<string>;
+    register_package(pkg: string, filesJson: string): void;
+    register_plugin(pkg: string, plugin: PluginComponent): void;
     type_of(expr: string): string;
     kind_of(ty: string): string;
     info_of(name: string): string;
@@ -161,6 +190,10 @@ const loadWasmEngines = (): Promise<{ compilerMod: WasmCompilerModule; vmMod: Wa
     const vmMod = (await import(pathToFileURL(vmJs).href)) as WasmVmModule;
     await compilerMod.default(readFileSync(compilerWasm));
     await vmMod.default(readFileSync(vmWasm));
+    const builtinPath = path.join(docs, "src/playground/wasm/builtin-interfaces.json");
+    if (existsSync(builtinPath) && typeof compilerMod.install_builtin_interfaces === "function") {
+      compilerMod.install_builtin_interfaces(readFileSync(builtinPath, "utf8"));
+    }
     return { compilerMod, vmMod };
   })();
   return cachedWasmPromise;
@@ -215,6 +248,15 @@ const createRealWasmHost = (
   vmMod: WasmVmModule,
 ): { readonly host: ReplSessionHost; readonly dispose: () => void } => {
   const activeVms: Array<{ shutdown(): void }> = [];
+  const tempRoot = path.join(repo, "target/tmp");
+  mkdirSync(tempRoot, { recursive: true });
+  const modTempDir = mkdtempSync(path.join(tempRoot, "repl-tour-mods-"));
+  let modFileSeq = 0;
+  const toModuleUrl = (code: string): string => {
+    const file = path.join(modTempDir, `m${++modFileSeq}.mjs`);
+    writeFileSync(file, code);
+    return pathToFileURL(file).href;
+  };
   let cachedBackend: Promise<BackendComponent> | undefined;
   const loadBackend = (): Promise<BackendComponent> => {
     cachedBackend ??= (async () => {
@@ -307,7 +349,19 @@ const createRealWasmHost = (
     },
     createVmWorker: () => {
       const compiler = new compilerMod.ReplSession();
-      const vm = new vmMod.ReplVmSession();
+      const vm = new vmMod.ReplVmSession(JSON.stringify({ capabilities: ["clock", "random", "env"] }));
+      let activeBackend: "vm" | "js" = "vm";
+      let uiRegistered = false;
+      const ensureUi = async (pkgs?: ReadonlyArray<string>): Promise<void> => {
+        if (!uiRegistered && pkgs?.includes("ui")) {
+          const assets = await loadUiAssets();
+          if (assets !== null) {
+            compiler.register_package("ui", assets.sourcesJson);
+            compiler.register_plugin("ui", assets.plugin);
+            uiRegistered = true;
+          }
+        }
+      };
       activeVms.push(vm);
       const port: WorkerPort<VmWorkerRequest, VmWorkerEvent> = {
         onmessage: null,
@@ -453,13 +507,31 @@ const createRealWasmHost = (
       const dispatchVm = async (req: VmWorkerRequest): Promise<unknown> => {
         switch (req.action) {
           case "init":
+            if (req.backend !== undefined) {
+              activeBackend = req.backend;
+              compiler.set_engine(activeBackend);
+            }
+            await ensureUi(req.packages);
+            if (req.packages !== undefined) {
+              compiler.select_packages([...req.packages]);
+            }
             return {
               ready: true,
               compilerVersion: compilerMod.compiler_version(),
               compilerHash: vmMod.image_compiler_hash(),
               memoryIrHash: vmMod.image_memory_ir_hash(),
-              offeredPackages: ["std"],
+              offeredPackages: [...compilerMod.offered_packages(activeBackend)],
             } satisfies VmInitResult;
+          case "select_packages": {
+            if (req.backend !== undefined) {
+              activeBackend = req.backend;
+              compiler.set_engine(activeBackend);
+            }
+            await ensureUi(req.packages);
+            const packages = [...compiler.select_packages([...req.packages])];
+            vm.reset();
+            return { packages, offeredPackages: [...compilerMod.offered_packages(activeBackend)] };
+          }
           case "submit":
             return runSubmit(req.input, req.evaluate ?? true, req.width ?? 80, "vm");
           case "compile_only":
@@ -566,8 +638,15 @@ const createRealWasmHost = (
           }
           case "phrase_source":
             return { source: compiler.phrase_source(req.phraseId) ?? null };
-          case "switch_backend":
-            return { backend: req.backend };
+          case "switch_backend": {
+            activeBackend = req.backend;
+            const packages = [...compiler.set_engine(req.backend)];
+            return {
+              backend: req.backend,
+              offeredPackages: [...compilerMod.offered_packages(req.backend)],
+              packages,
+            };
+          }
           case "confirm_js_builtins":
             compiler.confirm_js_builtins?.(JSON.stringify(req.modules));
             return { confirmed: req.modules.length };
@@ -581,7 +660,7 @@ const createRealWasmHost = (
     createJsWorker: () => {
       const rt = createJsReplRuntime({
         loadPackage: loadNodeRuntimePackage,
-        toModuleUrl: toDataUrl,
+        toModuleUrl,
         onStdout: (text) =>
           port.onmessage?.({ data: { stream: "stdout", text } } as MessageEvent<JsWorkerEvent>),
         onStderr: (text) =>
@@ -625,6 +704,7 @@ const createRealWasmHost = (
     dispose: () => {
       host.dispose();
       for (const vm of activeVms) vm.shutdown();
+      rmSync(modTempDir, { recursive: true, force: true });
     },
   };
 };
@@ -813,6 +893,21 @@ test("Flick ReplPhrases splits declarations, strips module headers, pairs signat
   const splitLib = mod.split_for_repl(libOnly);
   assert.deepEqual(splitLib.declarations, ["inc : Int -> Int\nlet inc x = x + 1"]);
   assert.deepEqual(splitLib.main_phrase, { _tag: "None" });
+
+  // 4. Declarations whose name is not a hard keyword (`server : ...`) pair with their `let`,
+  //    and mutually recursive / forward-referencing declarations merge into a single phrase.
+  const configSource = readFileSync(path.join(docs, "tour/programs/config.fl"), "utf8");
+  const splitConfig = mod.split_for_repl(configSource);
+  assert.ok(
+    splitConfig.declarations.some((d) => d.startsWith("server : Config.Config Server\nlet server =")),
+    "expected `server : ...` signature paired with `let server`",
+  );
+  const mutualSource = readFileSync(path.join(docs, "exercises/lisp-parser/02/solution.fl"), "utf8");
+  const splitMutual = mod.split_for_repl(mutualSource);
+  assert.ok(
+    splitMutual.declarations.some((d) => d.includes("let parse_list ") && d.includes("let parse_expr ")),
+    "expected mutually recursive `parse_list` and `parse_expr` merged into one REPL phrase",
+  );
 });
 
 test("Open in REPL encodes SplitSession through #1031 share links for EN and RU locales and loads into ReplSession with :t working", async (t) => {
@@ -896,5 +991,209 @@ test("Open in REPL encodes SplitSession through #1031 share links for EN and RU 
     assert.equal(mainType.ok, false, "main must be left out of replayed declarations");
   } finally {
     dispose();
+  }
+});
+
+test("Open in REPL selects JS backend for UI and Http.Client examples and replays playground/tour/course examples cleanly on VM and JS", async (t) => {
+  const mod = await loadReplPhrasesModule();
+
+  // Verify backend routing for `openReplSession`.
+  const captureShareBackend = async (
+    phrases: ReadonlyArray<string>,
+    pkgs: ReadonlyArray<string>,
+  ): Promise<string> => {
+    let openedUrl = "";
+    const prevWindow = globalThis.window;
+    const prevLocation = globalThis.location;
+    try {
+      Object.assign(globalThis, {
+        location: {
+          href: "https://flick-lang.dev/play/",
+          assign: (url: string) => {
+            openedUrl = url;
+          },
+        },
+        window: {
+          open: (url: string) => {
+            openedUrl = url;
+            return {};
+          },
+        },
+      });
+      await openReplSession(false, phrases, pkgs);
+    } finally {
+      Object.assign(globalThis, { window: prevWindow, location: prevLocation });
+    }
+    const decoded = await decodeReplShareHash(new URL(openedUrl).hash);
+    assert.equal(decoded.status, "ok");
+    return decoded.status === "ok" ? decoded.session.backend : "";
+  };
+
+  assert.equal(
+    await captureShareBackend(["import Http.Method", "Http.Method.to_string Http.Method.GET"], ["std", "http"]),
+    "vm",
+  );
+  assert.equal(
+    await captureShareBackend(
+      mod.to_repl_phrases(readFileSync(path.join(docs, "src/playground/examples/pokeapi.fl"), "utf8")),
+      ["std", "http"],
+    ),
+    "js",
+  );
+  assert.equal(
+    await captureShareBackend(
+      mod.to_repl_phrases(readFileSync(path.join(docs, "src/playground/examples/counter.fl"), "utf8")),
+      ["std", "ui"],
+    ),
+    "js",
+  );
+
+  const engines = await loadWasmEngines();
+  if (engines === null) {
+    t.skip("docs-wasm artifacts not generated yet; run `just docs-wasm` first");
+    return;
+  }
+
+  interface ExampleSpec {
+    readonly name: string;
+    readonly relPath: string;
+    readonly packages: ReadonlyArray<string>;
+    readonly engines: ReadonlyArray<"vm" | "js">;
+    readonly stdoutRelPath?: string;
+    readonly skipLast?: boolean;
+    readonly expectNoDomOnLast?: boolean;
+  }
+
+  const cases: ReadonlyArray<ExampleSpec> = [
+    {
+      name: "tour/types/modules (inline modules)",
+      relPath: "tour/types/modules.fl",
+      packages: ["std"],
+      engines: ["vm", "js"],
+      stdoutRelPath: "tour/types/modules.stdout",
+    },
+    {
+      name: "tour/guarantees/invariants (refined type in inline module)",
+      relPath: "tour/guarantees/invariants.fl",
+      packages: ["std"],
+      engines: ["vm", "js"],
+      stdoutRelPath: "tour/guarantees/invariants.stdout",
+    },
+    {
+      name: "tour/guarantees/laws (cross-phrase proofs)",
+      relPath: "tour/guarantees/laws.fl",
+      packages: ["std"],
+      engines: ["vm", "js"],
+      stdoutRelPath: "tour/guarantees/laws.stdout",
+    },
+    {
+      name: "tour/effects/host (Host.Environment)",
+      relPath: "tour/effects/host.fl",
+      packages: ["std"],
+      engines: ["vm", "js"],
+    },
+    {
+      name: "tour/resources/release-on-failure (stdout flush)",
+      relPath: "tour/resources/release-on-failure.fl",
+      packages: ["std"],
+      engines: ["vm", "js"],
+      stdoutRelPath: "tour/resources/release-on-failure.stdout",
+    },
+    {
+      name: "tour/resources/pool (Effect-TS bridge)",
+      relPath: "tour/resources/pool.fl",
+      packages: ["std"],
+      engines: ["vm", "js"],
+      stdoutRelPath: "tour/resources/pool.stdout",
+    },
+    {
+      name: "tour/testing/fixtures (suite + testUse)",
+      relPath: "tour/testing/fixtures.fl",
+      packages: ["std"],
+      engines: ["vm", "js"],
+    },
+    {
+      name: "tour/programs/schema (deriving Schema)",
+      relPath: "tour/programs/schema.fl",
+      packages: ["std"],
+      engines: ["vm", "js"],
+      stdoutRelPath: "tour/programs/schema.stdout",
+    },
+    {
+      name: "tour/programs/config (Config + Host.Environment)",
+      relPath: "tour/programs/config.fl",
+      packages: ["std", "rpc"],
+      engines: ["vm", "js"],
+      stdoutRelPath: "tour/programs/config.stdout",
+    },
+    {
+      name: "exercises/testing/01 (multiple test phrases)",
+      relPath: "exercises/testing/01/solution.fl",
+      packages: ["std"],
+      engines: ["vm", "js"],
+    },
+    {
+      name: "exercises/lisp-parser/02 (mutual recursion grouping)",
+      relPath: "exercises/lisp-parser/02/solution.fl",
+      packages: ["std"],
+      engines: ["vm", "js"],
+    },
+    {
+      name: "playground/pokeapi (deriving Schema + Http.Client on JS)",
+      relPath: "src/playground/examples/pokeapi.fl",
+      packages: ["std", "http"],
+      engines: ["js"],
+      skipLast: true,
+    },
+    {
+      name: "playground/counter (portable MVU ui on JS)",
+      relPath: "src/playground/examples/counter.fl",
+      packages: ["std", "ui"],
+      engines: ["js"],
+      skipLast: true,
+    },
+    {
+      name: "tour/app/app-ui (inline module + portable MVU ui on JS)",
+      relPath: "tour/app/app-ui.fl",
+      packages: ["std", "ui"],
+      engines: ["js"],
+      skipLast: true,
+    },
+  ];
+
+  for (const spec of cases) {
+    const phrases = mod.to_repl_phrases(readFileSync(path.join(docs, spec.relPath), "utf8"));
+    assert.ok(phrases.length > 0, `${spec.name}: expected at least one phrase`);
+    for (const engine of spec.engines) {
+      const { host, dispose } = createRealWasmHost(engines.compilerMod, engines.vmMod);
+      try {
+        await host.selectPackages(spec.packages, engine);
+        let stdout = "";
+        for (let i = 0; i < phrases.length; i++) {
+          if (spec.skipLast === true && i === phrases.length - 1) continue;
+          const phrase = phrases[i]!;
+          const out = await host.submit(phrase, 80);
+          if ("stdout" in out) stdout += out.stdout;
+          const okNoDom =
+            spec.expectNoDomOnLast === true &&
+            i === phrases.length - 1 &&
+            out.kind === "typed_error" &&
+            out.rendered.includes("no #app");
+          assert.ok(
+            out.kind === "declaration" || out.kind === "let_bang" || out.kind === "value" || okNoDom,
+            `[${engine}] ${spec.name} phrase ${i + 1}/${phrases.length} failed: ${JSON.stringify(out)}`,
+          );
+        }
+        if (spec.stdoutRelPath !== undefined) {
+          assert.equal(
+            stdout,
+            readFileSync(path.join(docs, spec.stdoutRelPath), "utf8"),
+            `[${engine}] ${spec.name} stdout mismatch`,
+          );
+        }
+      } finally {
+        dispose();
+      }
+    }
   }
 });

@@ -20,6 +20,7 @@ use super::let_bang::is_internal_binding;
 use super::render::{Layout, Name, Space};
 
 use crate::diagnostics::{Diagnostic, Severity, codes};
+use crate::sort::sort_unstable_dyn;
 use crate::source::FileId;
 use crate::types::{Type, builtins, show_signature};
 
@@ -398,7 +399,7 @@ impl Session {
 
         // Tier 1 (earlier REPL phrases) and Tier 2 (explicit open imports).
         for ((space, name), (phrase_idx, source_mod)) in &self.scope.names {
-            if is_internal_binding(name) || !seen.insert(name.clone()) {
+            if is_internal_binding(name) || name.contains('$') || !seen.insert(name.clone()) {
                 continue;
             }
             let Some(phrase) = self.phrases.get(*phrase_idx) else {
@@ -460,7 +461,7 @@ impl Session {
             }
         }
 
-        fits.sort_by(|a, b| {
+        sort_unstable_dyn(&mut fits, &mut |a, b| {
             (
                 a.tier,
                 a.sub_tier,

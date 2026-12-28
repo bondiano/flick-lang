@@ -241,6 +241,8 @@ switch_engine :
     restored : List String
     lost : List String
     breakpoints : Bool
+    offered : List String
+    packages : List String
   }
 foreign switch_engine from "./bridge.ts" "switchEngine"
   arity 1

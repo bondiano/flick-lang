@@ -423,6 +423,8 @@ export interface SwitchBackendReport {
   readonly lostLetBang: ReadonlyArray<string>;
   /** The VM has breakpoints, which phrases on this other backend run past. */
   readonly inactiveBreakpoints?: boolean | undefined;
+  readonly offeredPackages?: ReadonlyArray<string> | undefined;
+  readonly packages?: ReadonlyArray<string> | undefined;
 }
 
 export interface SubmitResult {
@@ -490,6 +492,7 @@ export type VmWorkerOperation =
       readonly interruptBuffer?: SharedArrayBuffer | undefined;
       /** The official packages a new session sees, so that a respawned worker keeps the selection. */
       readonly packages?: ReadonlyArray<string> | undefined;
+      readonly backend?: ReplBackend | undefined;
     }
   | {
       readonly action: "submit";
@@ -577,7 +580,11 @@ export type VmWorkerOperation =
   | { readonly action: "interrupt" }
   | { readonly action: "drop_last" }
   | { readonly action: "reset"; readonly config?: ReplSandboxConfig | undefined }
-  | { readonly action: "select_packages"; readonly packages: ReadonlyArray<string> }
+  | {
+      readonly action: "select_packages";
+      readonly packages: ReadonlyArray<string>;
+      readonly backend?: ReplBackend | undefined;
+    }
   | { readonly action: "set_fetch_enabled"; readonly enabled: boolean }
   | { readonly action: "save_image" }
   | { readonly action: "load_image"; readonly bytes: Uint8Array }
@@ -607,20 +614,4 @@ export type VmWorkerEvent =
 
 // --- JS Worker Protocol (#1029) ---
 
-export type JsWorkerOperation =
-  | { readonly action: "init" }
-  | {
-      readonly action: "eval_chunk";
-      readonly compiled: CompiledPhrasePayload;
-      readonly limits?: PrintLimits | undefined;
-      readonly ephemeral?: boolean | undefined;
-    }
-  | { readonly action: "interrupt" }
-  | { readonly action: "reset" };
-
-export type JsWorkerRequest = JsWorkerOperation & { readonly id: number };
-
-export type JsWorkerEvent =
-  | { readonly stream: "stdout" | "stderr"; readonly text: string }
-  | { readonly id: number; readonly ok: true; readonly result: unknown }
-  | { readonly id: number; readonly ok: false; readonly error: string };
+export type { JsWorkerEvent, JsWorkerOperation, JsWorkerRequest } from "./protocol-js.ts";

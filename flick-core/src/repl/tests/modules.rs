@@ -40,18 +40,145 @@ fn a_module_alias_stays_visible_to_later_phrases() {
 }
 
 #[test]
-fn an_inline_module_stays_private_to_its_phrase() {
+fn an_inline_module_stays_visible_to_later_phrases_and_hides_privates() {
+    let mut session = Session::with_target("vm");
+    accept(&mut session, "import Platform");
+    accept(
+        &mut session,
+        "module Greeting exposing (greet) =\n  let mark = \"!\"\n\n  greet : String -> String\n  let greet name = \"Hello, \\{name}\\{mark}\"\n",
+    );
+    accept(&mut session, "Greeting.greet \"modules\"");
+    assert_eq!(type_of(&session, "it"), "String");
+    accept(
+        &mut session,
+        "let! () = Platform.stdout_line (Greeting.greet \"modules\")",
+    );
+
+    // Non-exposed members stay private.
+    let priv_diags = reject(&mut session, "Greeting.mark");
+    let priv_all = shown(&priv_diags);
+    assert!(
+        priv_diags.iter().any(|d| d.code == codes::R004),
+        "expected private-member error R004, got: {priv_all}"
+    );
+    assert!(!priv_all.contains("Repl.P"), "{priv_all}");
+
+    // Inspection commands see the inline module by its local name.
+    let browse = session.browse_module("Greeting").expect("browse Greeting");
+    assert!(browse.contains("greet : String -> String"), "{browse}");
+    assert!(!browse.contains("mark"), "{browse}");
+    let info = session
+        .info_of("Greeting.greet")
+        .expect("info Greeting.greet");
+    assert!(info.contains("String -> String"), "{info}");
+
+    // Redefining the inline module replaces it in later phrases.
+    accept(
+        &mut session,
+        "module Greeting exposing (greet) =\n  greet : Int -> Int\n  let greet n = n + 1\n",
+    );
+    accept(&mut session, "Greeting.greet 41");
+    assert_eq!(type_of(&session, "it"), "Int");
+
+    // Rolling back restores the earlier module cleanly.
+    assert!(session.rollback_last());
+    assert!(session.rollback_last());
+    accept(&mut session, "Greeting.greet \"again\"");
+    assert_eq!(type_of(&session, "it"), "String");
+}
+
+#[test]
+fn an_inline_module_with_following_decls_works_in_same_and_later_phrases() {
     let mut session = Session::new();
     accept(
         &mut session,
         "module Inner exposing (x) =\n  let x = 1\n\nlet y = Inner.x\n",
     );
-    accept(&mut session, "y + 1");
+    accept(&mut session, "y + Inner.x");
     assert_eq!(type_of(&session, "it"), "Int");
-    let diagnostics = reject(&mut session, "Inner.x");
-    let all = shown(&diagnostics);
-    assert!(all.contains("unknown module `Inner`"), "{all}");
-    assert!(!all.contains("Repl.P"), "{all}");
+}
+
+#[test]
+fn an_error_inside_an_inline_module_maps_to_user_span_without_leaking_repl_path() {
+    let mut session = Session::with_target("vm");
+    let input = "module Broken exposing (bad) =\n  bad : Int\n  let bad = \"oops\"\n";
+    let diags = reject(&mut session, input);
+    let err = diags
+        .iter()
+        .find(|d| d.code == codes::T003)
+        .unwrap_or_else(|| panic!("expected T003: {}", shown(&diags)));
+    let span = err.span.expect("T003 span");
+    assert_eq!(&input[span.range()], "\"oops\"");
+    assert!(!shown(&diags).contains("Repl.P"), "{}", shown(&diags));
+}
+
+#[test]
+fn plugin_declarations_refined_types_deriving_schema_and_proofs_work_across_phrases() {
+    // 1. `refined type` inside an inline module and at top level (`tour/guarantees/invariants.fl`).
+    let mut session = Session::with_target("vm");
+    session.use_package_picker();
+    accept(
+        &mut session,
+        "module Ports exposing (Port, default_port) =\n  refined type Port = Int where fun n -> n > 0 && n < 65536\n  default_port : Port\n  let default_port = Port.prove 8080\n",
+    );
+    accept(
+        &mut session,
+        "refined type Positive = Int where fun n -> n > 0",
+    );
+    accept(
+        &mut session,
+        "positive_port : Ports.Port -> Positive\nlet positive_port port = Positive.prove (Ports.Port.value port)",
+    );
+    accept(
+        &mut session,
+        "Positive.value (positive_port Ports.default_port)",
+    );
+    assert_eq!(type_of(&session, "it"), "Int");
+
+    // 2. Multiple top-level `suite`/`test` phrases shadow `tests` cleanly without FLICK-R009
+    //    and `$`-prefixed exports do not break subsequent phrases.
+    accept(&mut session, "import Test exposing (expect, to)");
+    accept(
+        &mut session,
+        "suite \"math\" {\n  test \"adds\" {\n    expect (1 + 1) |> to.equal 2\n  }\n}",
+    );
+    accept(
+        &mut session,
+        "test \"multiplies\" {\n  expect (2 * 3) |> to.equal 6\n}",
+    );
+    accept(&mut session, "1 + 2");
+    assert_eq!(type_of(&session, "it"), "Int");
+
+    // 3. `deriving Schema` companion (`Named$schema`) must not emit `$` into `exposing (...)`,
+    //    and keeps `Codec`/`Schema` reachable across later phrases just like a single file.
+    accept(&mut session, "import Json");
+    accept(
+        &mut session,
+        "type alias Named = { name : String }\n  deriving Schema",
+    );
+    accept(
+        &mut session,
+        "let decode_named text = Result.bind (Codec.decode_result (Codec.json Named.schema)) (Json.parse text)",
+    );
+
+    // 4. `proof` lemmas declared in earlier phrases are visible in later proof bundles (`tour/guarantees/laws.fl`).
+    accept(&mut session, "type Maybe a = Empty | Full a");
+    accept(
+        &mut session,
+        "instance Functor Maybe =\n  let map = fun\n    | _, Empty -> Empty\n    | f, Full x -> Full (f x)",
+    );
+    accept(
+        &mut session,
+        "proof maybe_identity (v : Maybe a)\nwhere equal (map (fun x -> x) v) v =\n  match v with\n  | Empty -> refl\n  | Full x -> refl",
+    );
+    accept(
+        &mut session,
+        "proof maybe_composition (g : b -> c) (h : a -> b) (v : Maybe a)\nwhere equal (map (fun x -> g (h x)) v) (map g (map h v)) =\n  match v with\n  | Empty -> refl\n  | Full x -> refl",
+    );
+    accept(
+        &mut session,
+        "proof maybe\nwhere lawful Functor Maybe = {\n  identity = maybe_identity\n  composition = maybe_composition\n}",
+    );
 }
 
 #[test]

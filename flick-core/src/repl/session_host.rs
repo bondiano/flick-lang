@@ -85,6 +85,20 @@ impl Host for SessionHost<'_> {
         }
     }
 
+    fn plugin_candidates(&self) -> Vec<(String, Option<PathBuf>)> {
+        self.external.map_or_else(Vec::new, Host::plugin_candidates)
+    }
+
+    fn virtual_package_sources(&self) -> Vec<(String, PathBuf)> {
+        self.external
+            .map_or_else(Vec::new, Host::virtual_package_sources)
+    }
+
+    fn virtual_package_trusted(&self, package: &str) -> bool {
+        self.external
+            .is_some_and(|ext| ext.virtual_package_trusted(package))
+    }
+
     fn cached(&self, key: &[u8]) -> Option<Vec<u8>> {
         self.external.and_then(|ext| ext.cached(key))
     }

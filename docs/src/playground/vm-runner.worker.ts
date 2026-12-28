@@ -279,7 +279,7 @@ export const createVmRunner = (
     const limits = req.limits;
     const config = {
       preset: "untrusted",
-      capabilities: [...(limits?.capabilities ?? ["clock", "random"])],
+      capabilities: [...(limits?.capabilities ?? ["clock", "random", "env"])],
       hostMode: "live",
       fuel: limits?.fuel ?? DEFAULT_FUEL,
       heapBytes: limits?.heapBytes ?? DEFAULT_HEAP_BYTES,

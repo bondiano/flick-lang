@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use crate::iface::{Export, Interface};
 use crate::repl::Session;
-use crate::repl::let_bang::is_internal_binding;
+use crate::repl::let_bang::is_hidden_binding;
 use crate::repl::render::Space;
 use crate::sort::sort_dyn;
 use crate::types::{builtins, written};
@@ -37,8 +37,7 @@ impl Session {
             None if namespace.is_empty() => self.visible_scope_exports(),
             None => Vec::new(),
         };
-        exports
-            .retain(|e| e.entity.name.starts_with(prefix) && !is_internal_binding(&e.entity.name));
+        exports.retain(|e| e.entity.name.starts_with(prefix) && !is_hidden_binding(&e.entity.name));
         sort_dyn(&mut exports, &mut |a, b| a.entity.name.cmp(&b.entity.name));
 
         let children = child_namespaces(&modules, namespace, prefix);

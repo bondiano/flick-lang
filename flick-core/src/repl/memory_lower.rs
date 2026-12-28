@@ -24,14 +24,25 @@ use crate::types::{self, NativeOverrideEnv};
 use reachability::{CORE_SEED_BUILTINS, reachable_builtins};
 
 impl Phrase {
-    /// The globals a declaration phrase gives the VM: its own values, but
-    /// not class method signatures, whose code lives in the instances.
+    /// The globals a declaration phrase gives the VM: its own values (and
+    /// exported values of companion inline modules it declared), but not
+    /// class method signatures, whose code lives in the instances.
     pub fn value_globals(&self) -> Vec<MemoryName> {
-        (self.names.iter())
+        let own = (self.names.iter())
             .filter(|e| e.entity.module == self.module && e.entity.namespace == Namespace::Value)
             .filter(|e| e.decl != Decl::Method)
-            .map(|e| MemoryName::new(&self.module, &e.entity.name))
-            .collect()
+            .map(|e| MemoryName::new(&self.module, &e.entity.name));
+        let sub = self.sub_modules.iter().flat_map(|iface| {
+            iface
+                .exports
+                .iter()
+                .filter(|e| {
+                    e.entity.module == iface.module && e.entity.namespace == Namespace::Value
+                })
+                .filter(|e| e.decl != Decl::Method)
+                .map(|e| MemoryName::new(&iface.module, &e.entity.name))
+        });
+        own.chain(sub).collect()
     }
 }
 

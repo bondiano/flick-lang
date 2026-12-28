@@ -68,6 +68,12 @@ pub fn parse(text: &str, file: FileId) -> Parse {
     parse_with_catalog(text, file, std_head_catalog())
 }
 
+/// Parses a REPL phrase with `std`'s plugin [`HeadCatalog`].
+#[must_use]
+pub fn parse_repl_phrase(text: &str, file: FileId) -> Parse {
+    parse_repl_phrase_with_catalog(text, file, std_head_catalog())
+}
+
 /// Parses `text` with explicit imported plugin `heads` and `std`'s [`HeadCatalog`].
 #[must_use]
 pub fn parse_with_heads<'t>(text: &'t str, file: FileId, heads: Heads<'t>) -> Parse {
