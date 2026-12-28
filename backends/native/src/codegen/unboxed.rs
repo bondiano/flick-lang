@@ -100,6 +100,13 @@ impl UnboxedCatalog {
         }
     }
 
+    /// Forces a nominal type `(module, name)` to stay boxed behind `LlvmType::Ptr`.
+    pub fn force_boxed(&mut self, module: &str, name: &str) {
+        self.recursive_nominal
+            .insert((module.to_owned(), name.to_owned()));
+        self.type_cache.clear();
+    }
+
     /// Returns the registered layout for `id`.
     #[must_use]
     pub fn get(&self, id: AggId) -> &AggLayout {

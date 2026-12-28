@@ -189,9 +189,16 @@ fn collect_used_inner(
         | SpecExprKind::App {
             func: l, arg: r, ..
         }
-        | SpecExprKind::RecordOverlay(l, r) => {
+        | SpecExprKind::RecordOverlay(l, r)
+        | SpecExprKind::WithOwnerEvidence(l, r) => {
             collect_used_inner(l, bound, direct_closures, out);
             collect_used_inner(r, bound, direct_closures, out);
+        }
+        SpecExprKind::Within(owner, inner) => {
+            if !bound.contains(owner) {
+                out.insert(owner.clone());
+            }
+            collect_used_inner(inner, bound, direct_closures, out);
         }
         SpecExprKind::Not(e)
         | SpecExprKind::Neg(_, e)
@@ -295,8 +302,15 @@ fn collect_used_inner(
             collect_used_inner(body, bound, direct_closures, out);
         }
         SpecExprKind::Each {
-            source, pat, body, ..
+            stop,
+            source,
+            pat,
+            body,
+            ..
         } => {
+            if let Some(st) = stop {
+                collect_used_inner(st, bound, direct_closures, out);
+            }
             collect_used_inner(source, bound, direct_closures, out);
             let mut inner = bound.clone();
             let mut names = Vec::new();

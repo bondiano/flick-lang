@@ -113,7 +113,7 @@ impl Machine<'_, '_> {
                 rep,
                 layout,
             } => {
-                self.exec_construct(*dst, *tag, fields, dicts, *rep, layout.as_deref())?;
+                self.exec_construct(*dst, *tag, fields, dicts, *rep, layout.as_deref(), code, pc)?;
             }
             Instr::DropReuse { dst, object } => {
                 let candidate = self.take_value_at(base, *object)?;
@@ -295,6 +295,9 @@ impl Machine<'_, '_> {
                 function,
                 argument,
             } => {
+                if let Some(inst) = self.instrumentation.as_deref_mut() {
+                    inst.metrics.indirect_applies += 1;
+                }
                 let callee = self.take_reg_at(base, *function)?;
                 let arg = self.take_reg_at(base, *argument)?;
                 self.apply_reg(callee, arg, End::Store(*dst), false)?;
@@ -304,6 +307,9 @@ impl Machine<'_, '_> {
                 function,
                 argument,
             } => {
+                if let Some(inst) = self.instrumentation.as_deref_mut() {
+                    inst.metrics.indirect_applies += 1;
+                }
                 let callee = self.take_reg_at(base, *function)?;
                 let arg = self.take_reg_at(base, *argument)?;
                 self.apply_reg(callee, arg, End::Store(*dst), true)?;

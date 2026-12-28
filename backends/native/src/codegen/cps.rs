@@ -19,7 +19,7 @@ use super::cps_pack::{
 };
 use super::cps_split::split_and_continue;
 use super::expr::FnLower;
-use super::expr_ctrl::expr_kind_name;
+use super::expr_util::expr_kind_name;
 use super::numeric::LlvmVal;
 use super::ownership::collect_used_locals;
 use super::types::LlvmType;
@@ -321,8 +321,7 @@ pub fn lower_cps_expr(
             )
         }
         SpecExprKind::Handle(handler) => {
-            let val =
-                super::cps_handle::lower_cps_handle(lower, handler, expr.span, &BTreeSet::new())?;
+            let val = super::cps_handle::lower_cps_handle(lower, handler, expr, &BTreeSet::new())?;
             if !lower.fw.terminated {
                 let coerced = lower.coerce(val, expected_ret);
                 lower.release_all_owned_and_vars();

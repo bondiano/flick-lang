@@ -8,6 +8,7 @@ import Actions exposing (
   format,
   open_in_repl,
   run_program,
+  set_engine,
   set_run_mode,
   set_test_filter,
   share,
@@ -21,6 +22,7 @@ import Icons
 import Atom
 import State exposing (
   Compiler(..),
+  Engine(..),
   Model,
   Profile(..),
   RunMode(..),
@@ -151,6 +153,19 @@ let profile_group model m = ui {
     div { class_name = "fp-profiles fp-segmented" }
       set_profile model m Debug
       set_profile model m Release
+}
+
+engine_group : Atom.Writable Model -> Model -> Ui
+let engine_group model m = ui {
+  Ui.with_host
+    {
+      ...Ui.host
+      role = Some "group"
+      aria_label = Some (tr m.locale "Execution engine" "Движок выполнения")
+    }
+    div { class_name = "fp-profiles fp-engines fp-segmented" }
+      choice "JS" (m.engine == JsEngine) m.running (fun () -> set_engine model JsEngine)
+      choice "VM" (m.engine == VmEngine) m.running (fun () -> set_engine model VmEngine)
 }
 
 compiler_group : Atom.Writable Model -> Model -> Ui
@@ -382,6 +397,7 @@ let gallery_utils model m fmt_disabled = ui {
         discard_draft model
       )
     compiler_group model m
+    engine_group model m
     profile_group model m
 }
 
@@ -406,6 +422,7 @@ tour_utils : Atom.Writable Model -> Model -> Bool -> Ui
 let tour_utils model m fmt_disabled = ui {
   div { class_name = "fp-toolbar-utils" }
     compiler_group model m
+    engine_group model m
     icon_button (tr m.locale "Format" "Форматировать") Icons.format fmt_disabled (fun () ->
       format model
     )

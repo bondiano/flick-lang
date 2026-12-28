@@ -21,37 +21,56 @@ use super::flat_cold_boundary::{export_outcome_with_seen, new_flat_heap_like};
 use super::flat_persist_sync::{PersistSync, drop_flat_outcome};
 use super::machine::{End, Frame, Machine, MemoRestore, Provider};
 use super::opcode::{Instr, Prepared};
+use super::profile_record::VmProfileRecorder;
 
 /// Default instruction-dispatch sampling interval for `:profile`.
 pub const DEFAULT_SAMPLE_INTERVAL: u64 = 64;
 
-/// VM dispatch, frame, and native-region entry counts collected during an
-/// instrumented Engine run (`:time`).
+/// VM dispatch, frame, record-cache, heap, and scratch-arena counters (`:time`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct EngineMetrics {
     pub dispatches: u64,
     pub frames: u64,
     pub native_region_entries: u64,
-    /// Indexed record reads, including ones that fall back to a name lookup.
     pub record_slot_reads: u64,
-    /// Indexed reads whose guarded slot was unavailable.
     pub record_slot_fallbacks: u64,
-    /// Named projections that needed a lookup, including indexed or cache misses.
     pub record_name_reads: u64,
-    /// Label equality checks in linear searches and static-slot guards.
     pub record_label_comparisons: u64,
-    /// Per-instruction shape probes that reused a known slot.
     pub record_cache_hits: u64,
-    /// Per-instruction shape probes that needed a name lookup.
     pub record_cache_misses: u64,
-    /// Populated (shape, slot) entries at the end of the run.
     pub record_cache_entries: u64,
-    /// Bytes reserved by the inline cache backing vector, excluding allocator headers.
     pub record_cache_bytes: u64,
-    /// Backing vector allocations and growths during the run.
     pub record_cache_allocations: u64,
-    /// Guarded Engine fast paths that fell back to baseline instructions.
     pub guard_fallbacks: u64,
+    pub indirect_applies: u64,
+    pub heap_allocations: u64,
+    pub heap_dups: u64,
+    pub heap_drops: u64,
+    pub heap_peak_live_bytes: u64,
+    /// Bounded scratch-arena counters (`#2564`).
+    pub scratch_scopes_opened: u64,
+    pub scratch_scope_resets: u64,
+    pub scratch_allocs: u64,
+    pub scratch_rc_ops_skipped: u64,
+    pub scratch_finalizers_run: u64,
+    pub scratch_spike_slabs_freed: u64,
+    pub scratch_peak_bytes: u64,
+}
+
+pub(super) fn snapshot_heap_metrics(flat: &FlatHeap, metrics: &mut EngineMetrics) {
+    let st = flat.stats();
+    let sc = flat.scratch_stats();
+    metrics.heap_allocations = st.allocations as u64;
+    metrics.heap_dups = st.dups as u64;
+    metrics.heap_drops = st.drops as u64;
+    metrics.heap_peak_live_bytes = flat.peak_live_bytes() as u64;
+    metrics.scratch_scopes_opened = sc.scopes_opened;
+    metrics.scratch_scope_resets = sc.scope_resets;
+    metrics.scratch_allocs = sc.scratch_allocs;
+    metrics.scratch_rc_ops_skipped = sc.rc_ops_skipped;
+    metrics.scratch_finalizers_run = sc.finalizers_run;
+    metrics.scratch_spike_slabs_freed = sc.spike_slabs_freed;
+    metrics.scratch_peak_bytes = sc.peak_scratch_bytes;
 }
 
 /// Source-mapped identity of one profiled Engine bytecode function.
@@ -87,6 +106,7 @@ pub(super) struct Instrumentation {
     total_samples: u64,
     by_code: BTreeMap<usize, (u64, u64)>,
     stacks: BTreeMap<Vec<usize>, u64>,
+    vm_recorder: Option<VmProfileRecorder>,
 }
 
 impl Instrumentation {
@@ -102,6 +122,44 @@ impl Instrumentation {
             total_samples: 0,
             by_code: BTreeMap::new(),
             stacks: BTreeMap::new(),
+            vm_recorder: None,
+        }
+    }
+
+    pub(super) fn with_vm_recorder(recorder: VmProfileRecorder) -> Self {
+        let mut inst = Self::new(None);
+        inst.vm_recorder = Some(recorder);
+        inst
+    }
+
+    pub(super) fn into_vm_recorder(self) -> Option<VmProfileRecorder> {
+        self.vm_recorder
+    }
+
+    pub(super) fn on_enter(&mut self, code: usize) {
+        if let Some(rec) = self.vm_recorder.as_mut() {
+            rec.on_enter(code);
+        }
+    }
+
+    #[cfg(feature = "wasm-region-emit")]
+    pub(super) fn on_native_bypass(&mut self, code: usize, reason: &'static str) {
+        if let Some(rec) = self.vm_recorder.as_mut() {
+            rec.on_native_bypass(code, reason);
+        }
+    }
+
+    pub(super) fn on_before_step(
+        &mut self,
+        code: usize,
+        instr: &Instr,
+        base: usize,
+        frames: &[Frame],
+        registers: &[FlatVal],
+        heap: &FlatHeap,
+    ) {
+        if let Some(rec) = self.vm_recorder.as_mut() {
+            rec.on_before_step(code, instr, base, frames, registers, heap);
         }
     }
 
@@ -118,9 +176,20 @@ impl Instrumentation {
         }
     }
 
-    pub(super) fn on_after_step(&mut self, prev_depth: usize, curr_depth: usize, _instr: &Instr) {
+    pub(super) fn on_after_step_at(
+        &mut self,
+        prev_depth: usize,
+        code: usize,
+        pc: usize,
+        frames: &[Frame],
+        instr: &Instr,
+    ) {
+        let curr_depth = frames.len();
         if curr_depth > prev_depth {
             self.metrics.frames += (curr_depth - prev_depth) as u64;
+        }
+        if let Some(rec) = self.vm_recorder.as_mut() {
+            rec.on_after_step(prev_depth, code, pc, frames, instr);
         }
     }
 
@@ -175,11 +244,18 @@ fn first_span(prepared: &Prepared, code: usize) -> Option<MemorySpan> {
         .and_then(|f| f.spans.iter().copied().flatten().next())
 }
 
-const fn direct_code_ref(instr: &Instr) -> Option<usize> {
+pub(super) fn for_each_child_code_ref(instr: &Instr, mut visit: impl FnMut(usize)) {
     match instr {
-        Instr::ClosureSpec(op) => Some(op.base_code),
+        Instr::ClosureSpec(op) => {
+            visit(op.base_code);
+            visit(op.spec_code);
+        }
         Instr::CallDirect(op) | Instr::TailCallDirect(op) if op.guard_globals.is_empty() => {
-            Some(op.code)
+            visit(op.code);
+        }
+        Instr::TryCall(op) => {
+            visit(op.body_code);
+            visit(op.sel_code);
         }
         Instr::Closure { code, .. }
         | Instr::Call { code, .. }
@@ -190,8 +266,8 @@ const fn direct_code_ref(instr: &Instr) -> Option<usize> {
         | Instr::Within { code, .. }
         | Instr::WithOwnerEvidence { code, .. }
         | Instr::GenerateStrict { code, .. }
-        | Instr::GenerateLazy { code, .. } => Some(*code),
-        _ => None,
+        | Instr::GenerateLazy { code, .. } => visit(*code),
+        _ => {}
     }
 }
 
@@ -245,15 +321,13 @@ fn resolve_code_metadata(prepared: &Prepared) -> BTreeMap<usize, ProfileFrame> {
             continue;
         };
         for instr in &func.instructions {
-            let Some(child) = direct_code_ref(instr) else {
-                continue;
-            };
-            if global_owners.contains_key(&child) || attributed.contains_key(&child) {
-                continue;
-            }
-            let child_span = first_span(prepared, child).or(parent_span);
-            attributed.insert(child, (parent_name.clone(), child_span));
-            queue.push_back(child);
+            for_each_child_code_ref(instr, |child| {
+                if !global_owners.contains_key(&child) && !attributed.contains_key(&child) {
+                    let child_span = first_span(prepared, child).or(parent_span);
+                    attributed.insert(child, (parent_name.clone(), child_span));
+                    queue.push_back(child);
+                }
+            });
         }
     }
 
@@ -399,6 +473,7 @@ pub fn execute_session_prepared_measured(
             .take()
             .expect("instrumented machine carries instrumentation");
         machine.record_reads.snapshot(&mut inst.metrics);
+        snapshot_heap_metrics(machine.heap, &mut inst.metrics);
         let metrics = inst.metrics;
         let profile = sample_interval.map(|_| inst.into_profile(image));
         (

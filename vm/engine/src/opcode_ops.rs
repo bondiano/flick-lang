@@ -175,6 +175,7 @@ pub struct PrepareOpts {
     pub direct_calls: bool,
     pub scalarize_calls: bool,
     pub join_calls: bool,
+    pub defunc_closures: bool,
     pub adt_fuse: bool,
     pub list_get_fuse: bool,
     pub seq_next_fuse: bool,
@@ -184,6 +185,8 @@ pub struct PrepareOpts {
     pub switch_tag: bool,
     pub tagged_sum_returns: bool,
     pub shared_tail_resume: bool,
+    /// Infers bounded per-frame scratch arenas for non-escaping allocations (`#2564`).
+    pub auto_arenas: bool,
     /// Lets code a debugger has no names for become a part of its caller, as a
     /// named helper does.
     pub nameless_helpers: bool,
@@ -210,6 +213,7 @@ impl PrepareOpts {
             direct_calls: true,
             scalarize_calls: true,
             join_calls: true,
+            defunc_closures: true,
             adt_fuse: true,
             list_get_fuse: true,
             seq_next_fuse: true,
@@ -219,6 +223,7 @@ impl PrepareOpts {
             switch_tag: true,
             tagged_sum_returns: true,
             shared_tail_resume: true,
+            auto_arenas: true,
             nameless_helpers: true,
         }
     }
@@ -237,6 +242,7 @@ impl PrepareOpts {
             direct_calls: false,
             scalarize_calls: false,
             join_calls: false,
+            defunc_closures: false,
             adt_fuse: false,
             list_get_fuse: false,
             seq_next_fuse: false,
@@ -246,6 +252,7 @@ impl PrepareOpts {
             switch_tag: false,
             tagged_sum_returns: false,
             shared_tail_resume: false,
+            auto_arenas: false,
             nameless_helpers: false,
         }
     }

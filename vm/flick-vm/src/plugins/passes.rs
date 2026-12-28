@@ -2,6 +2,8 @@
 //! A pass runs twice on the same input and must return the same bytes;
 //! what it returns must decode and pass the bytecode verifier.
 
+use flick_core::ir::cbor;
+
 use crate::engine::Prepared;
 use crate::sandbox::verify_bytecode;
 
@@ -24,7 +26,7 @@ pub fn encode_bytecode(prepared: &Prepared) -> Result<Vec<u8>, String> {
 /// When `bytes` are no prepared image.
 pub fn decode_bytecode(bytes: &[u8]) -> Result<Prepared, String> {
     crate::ensure_host_installed();
-    let mut prepared: Prepared = ciborium::from_reader(bytes).map_err(|e| e.to_string())?;
+    let mut prepared: Prepared = cbor::read(&mut &*bytes).map_err(|e| e.to_string())?;
     prepared.recompute_block_lengths();
     Ok(prepared)
 }

@@ -56,6 +56,8 @@ break programs.
   interpreter.
 - A program in an `.fvm` image runs as fast as from its source. The branches of
   a loop and `List.get` with `Option.with_default` were slower in an image.
+- The playground loads 180 KB less: the VM in the browser is 1.3 MB smaller, a
+  sixth of its size.
 - The VM makes native code only for functions that something still calls. Almost
   half of them had become a part of their callers.
 - Where native code of the VM cannot go on, the interpreter continues from the

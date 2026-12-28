@@ -34,6 +34,15 @@ pub struct RunStats {
     pub loop_bailouts: u64,
     pub region_bailouts: u64,
     pub guard_fallbacks: u64,
+    /// Number of bounded transient collection sessions entered.
+    #[serde(default)]
+    pub transient_sessions_entered: u64,
+    /// Number of in-place collection edits inside transient sessions.
+    #[serde(default)]
+    pub transient_in_place_edits: u64,
+    /// Number of collection nodes copied on first write inside transient sessions.
+    #[serde(default)]
+    pub transient_copied_nodes: u64,
     /// Native GPU counters and adapter metadata when the program executed GPU operations.
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -68,6 +77,9 @@ impl RunStats {
             loop_bailouts: counters.loop_bailouts,
             region_bailouts: counters.region_bailouts,
             guard_fallbacks: vm.guard_fallbacks,
+            transient_sessions_entered: 0,
+            transient_in_place_edits: 0,
+            transient_copied_nodes: 0,
             #[cfg(not(target_arch = "wasm32"))]
             gpu: None,
         };
@@ -97,6 +109,9 @@ impl RunStats {
         self.drops = usize_to_u64(heap.drops);
         self.reuses = usize_to_u64(heap.reuses);
         self.peak_live_objects = usize_to_u64(heap.peak_live_objects);
+        self.transient_sessions_entered = usize_to_u64(heap.transient_sessions_entered);
+        self.transient_in_place_edits = usize_to_u64(heap.transient_in_place_edits);
+        self.transient_copied_nodes = usize_to_u64(heap.transient_copied_nodes);
     }
 
     /// Updates the tracked VM heap peak-byte high-water mark.

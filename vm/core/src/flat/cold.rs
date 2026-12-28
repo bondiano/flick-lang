@@ -254,12 +254,15 @@ pub enum ColdObject {
     },
     HamtLeaf {
         hash: u32,
+        edit_token: u64,
         entries: Vec<(FlatVal, FlatVal)>,
     },
     HamtBranch {
         bitmap: u32,
+        edit_token: u64,
         children: Vec<FlatVal>,
     },
+    TransientSession(Box<super::transient_session::FlatTransientSessionData>),
     Queue(Box<FlatQueueState>),
     CliSpec(Box<FlatCliSpec>),
     Graph(Box<FlatGraphData>),
@@ -297,6 +300,7 @@ impl ColdObject {
             Self::Context(m) => 32 + m.keys().map(|k| k.len() + 24).sum::<usize>(),
             Self::HamtLeaf { entries, .. } => 32 + entries.len() * 16,
             Self::HamtBranch { children, .. } => 32 + children.len() * 8,
+            Self::TransientSession(sess) => sess.byte_size(),
             Self::Queue(q) => {
                 32 + q.items.len() * 8
                     + q.offers.len() * 24
@@ -401,6 +405,7 @@ impl ColdObject {
                 }
             }
             Self::HamtBranch { children, .. } => children.iter().copied().for_each(visit),
+            Self::TransientSession(sess) => sess.each_child(visit),
             Self::Queue(q) => {
                 q.items.iter().copied().for_each(&mut *visit);
                 visit(q.done_d);

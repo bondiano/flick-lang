@@ -3,6 +3,7 @@
 mod cases_budget;
 mod cases_quantified;
 mod cases_semantics;
+mod cases_vm_profile;
 mod eval;
 mod eval_ops;
 mod template_relocation;

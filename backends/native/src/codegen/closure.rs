@@ -10,16 +10,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SpecParam, SpecStmt, ValueRep};
+use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SpecParam, SpecPat, ValueRep};
+use flick_ir::TypeRef;
 
 use super::CodegenError;
 use super::escape::DirectClosure;
 use super::expr::{FnLower, TailContext, format_call_args};
+use super::expr_util::collect_free_locals;
 use super::numeric::LlvmVal;
 use super::ownership::{collect_used_locals, emit_retain_val};
 use super::pattern::{collect_pat_binders, simple_param_name};
 use super::tail_trampoline::FnSig;
-use super::types::{LlvmType, llvm_type_of_ref_unboxed, llvm_type_of_rep_unboxed, split_fun_type};
+use super::types::{LlvmType, llvm_type_of_ref_unboxed, split_fun_type};
 
 /// Emits a Perceus RC partial-application closure wrapping a direct top-level function
 /// `sig` with `captured_args` already evaluated (`captured_args.len() < sig.params.len()`).
@@ -115,7 +117,12 @@ pub fn lower_direct_lambda_named(
     body: &SpecExpr,
     whole: &SpecExpr,
 ) -> Result<DirectClosure, CodegenError> {
-    let (param_sig_vec, ret_ty, mut free) = analyze_lambda_signature(lower, params, body, whole);
+    let LambdaSig {
+        params: param_sig_vec,
+        param_types: param_type_refs,
+        ret_ty,
+        mut free,
+    } = analyze_lambda_signature(lower, params, body, whole);
     if let Some(name) = self_name {
         free.remove(name);
     }
@@ -157,15 +164,22 @@ pub fn lower_direct_lambda_named(
             sub.direct_closures.insert(name.to_owned(), dc.clone());
         }
         sub.fw.start_block("entry");
+        let mut body_used = BTreeSet::new();
+        collect_used_locals(body, &sub.direct_closures, &mut body_used);
         for (idx, (cap_name, cap_ty)) in captures.iter().enumerate() {
             sub.bind_param(
                 cap_name.clone(),
                 LlvmVal::new(*cap_ty, format!("%cap.{idx}")),
             );
         }
-        for (idx, (pname, pty)) in param_sig_vec.iter().enumerate() {
-            sub.bind_param(pname.clone(), LlvmVal::new(*pty, format!("%p.{idx}")));
-        }
+        bind_lambda_params(
+            &mut sub,
+            params,
+            &param_sig_vec,
+            &param_type_refs,
+            &body_used,
+            whole.span,
+        )?;
         sub.lower_tail(body, ret_ty)?;
 
         let mut hdr = String::new();
@@ -194,6 +208,10 @@ pub fn lower_direct_lambda_named(
 
 /// Lifts an escaping `SpecExprKind::Lambda` into a top-level LLVM closure entry function
 /// and returns the allocated Perceus RC closure pointer (owning captured references).
+#[expect(
+    clippy::too_many_lines,
+    reason = "curries multi-stage lambdas, captures outer locals, and emits closure entry + env"
+)]
 pub fn lower_lambda(
     lower: &mut FnLower<'_>,
     params: &[SpecParam],
@@ -201,7 +219,27 @@ pub fn lower_lambda(
     whole: &SpecExpr,
     live_after: &BTreeSet<String>,
 ) -> Result<LlvmVal, CodegenError> {
-    let (param_sig_vec, ret_ty, free) = analyze_lambda_signature(lower, params, body, whole);
+    if params.len() > 1
+        && let Some(split) = params.iter().position(|p| p.stage != params[0].stage)
+    {
+        let inner_ty = whole.ty.as_ref().map(|t| split_fun_type(t, split).1);
+        let inner_lambda = SpecExpr {
+            kind: SpecExprKind::Lambda {
+                params: params[split..].to_vec(),
+                body: Box::new(body.clone()),
+            },
+            span: whole.span,
+            ty: inner_ty,
+            rep: ValueRep::Boxed,
+        };
+        return lower_lambda(lower, &params[..split], &inner_lambda, whole, live_after);
+    }
+    let LambdaSig {
+        params: param_sig_vec,
+        param_types: param_type_refs,
+        ret_ty,
+        free,
+    } = analyze_lambda_signature(lower, params, body, whole);
 
     let capture_names: Vec<String> = free
         .into_iter()
@@ -269,9 +307,14 @@ pub fn lower_lambda(
                 sub.locals.insert(cap_name.clone(), loaded);
             }
         }
-        for (idx, (pname, pty)) in param_sig_vec.iter().enumerate() {
-            sub.bind_param(pname.clone(), LlvmVal::new(*pty, format!("%p.{idx}")));
-        }
+        bind_lambda_params(
+            &mut sub,
+            params,
+            &param_sig_vec,
+            &param_type_refs,
+            &body_used,
+            whole.span,
+        )?;
         sub.lower_tail(body, ret_ty)?;
 
         let mut hdr = String::from("ptr %cl.env");
@@ -324,12 +367,44 @@ pub fn lower_closure_call(
     LlvmVal::new(ret_ty, res)
 }
 
+fn bind_lambda_params(
+    sub: &mut FnLower<'_>,
+    params: &[SpecParam],
+    param_sig_vec: &[(String, LlvmType)],
+    param_type_refs: &[Option<TypeRef>],
+    body_used: &BTreeSet<String>,
+    span: flick_ir::Span,
+) -> Result<(), CodegenError> {
+    for (idx, (p, (pname, pty))) in params.iter().zip(param_sig_vec).enumerate() {
+        let pval = LlvmVal::new(*pty, format!("%p.{idx}"));
+        if matches!(p.pat, SpecPat::Bind(_)) {
+            sub.bind_param(pname.clone(), pval);
+        } else {
+            sub.bind_irrefutable_pat(
+                &p.pat,
+                pval,
+                param_type_refs.get(idx).and_then(Option::as_ref),
+                body_used,
+                span,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+struct LambdaSig {
+    params: Vec<(String, LlvmType)>,
+    param_types: Vec<Option<TypeRef>>,
+    ret_ty: LlvmType,
+    free: BTreeSet<String>,
+}
+
 fn analyze_lambda_signature(
     lower: &mut FnLower<'_>,
     params: &[SpecParam],
     body: &SpecExpr,
     whole: &SpecExpr,
-) -> (Vec<(String, LlvmType)>, LlvmType, BTreeSet<String>) {
+) -> LambdaSig {
     let mut bound = BTreeSet::new();
     for p in params {
         let mut names = Vec::new();
@@ -341,7 +416,7 @@ fn analyze_lambda_signature(
     let mut free = BTreeSet::new();
     collect_free_locals(body, &bound, &lower.locals, &mut free);
 
-    let (fun_param_tys, fun_ret_ty) = match whole.ty.as_ref() {
+    let (fun_param_tys, _fun_ret_ty) = match whole.ty.as_ref() {
         Some(t) => {
             let (ps, r) = split_fun_type(t, params.len());
             (ps, Some(r))
@@ -349,138 +424,28 @@ fn analyze_lambda_signature(
         None => (Vec::new(), None),
     };
     let mut param_sig_vec = Vec::with_capacity(params.len());
+    let mut param_type_refs = Vec::with_capacity(params.len());
     for (idx, p) in params.iter().enumerate() {
         let pname = simple_param_name(&p.pat, idx);
-        let pty =
-            llvm_type_of_rep_unboxed(lower.program, lower.catalog, &p.rep, fun_param_tys.get(idx));
+        let pty_ref = match &p.rep {
+            ValueRep::Unboxed(t) => Some(t.clone()),
+            ValueRep::Boxed => fun_param_tys.get(idx).cloned(),
+        };
+        let pty = match &p.rep {
+            ValueRep::Unboxed(t) => llvm_type_of_ref_unboxed(lower.program, lower.catalog, t),
+            ValueRep::Boxed => LlvmType::Ptr,
+        };
         param_sig_vec.push((pname, pty));
+        param_type_refs.push(pty_ref);
     }
     let ret_ty = match &body.rep {
         ValueRep::Unboxed(t) => llvm_type_of_ref_unboxed(lower.program, lower.catalog, t),
-        ValueRep::Boxed => body
-            .ty
-            .as_ref()
-            .or(fun_ret_ty.as_ref())
-            .map_or(LlvmType::I32, |t| {
-                llvm_type_of_ref_unboxed(lower.program, lower.catalog, t)
-            }),
+        ValueRep::Boxed => LlvmType::Ptr,
     };
-    (param_sig_vec, ret_ty, free)
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "AST walk across SpecExprKind variants collecting free outer locals"
-)]
-fn collect_free_locals(
-    expr: &SpecExpr,
-    bound: &BTreeSet<String>,
-    available: &BTreeMap<String, LlvmVal>,
-    out: &mut BTreeSet<String>,
-) {
-    match &expr.kind {
-        SpecExprKind::Local(name) => {
-            if !bound.contains(name) && available.contains_key(name) {
-                out.insert(name.clone());
-            }
-        }
-        SpecExprKind::Binary(_, l, r) | SpecExprKind::RecordOverlay(l, r) => {
-            collect_free_locals(l, bound, available, out);
-            collect_free_locals(r, bound, available, out);
-        }
-        SpecExprKind::Not(e)
-        | SpecExprKind::Neg(_, e)
-        | SpecExprKind::Ignore(e)
-        | SpecExprKind::Lift(e, _)
-        | SpecExprKind::Box { expr: e, .. }
-        | SpecExprKind::Unbox { expr: e, .. }
-        | SpecExprKind::FieldOffset { record: e, .. }
-        | SpecExprKind::FieldByLabel { record: e, .. } => {
-            collect_free_locals(e, bound, available, out);
-        }
-        SpecExprKind::App { func, arg, .. } => {
-            collect_free_locals(func, bound, available, out);
-            collect_free_locals(arg, bound, available, out);
-        }
-        SpecExprKind::If(c, t, e) => {
-            collect_free_locals(c, bound, available, out);
-            collect_free_locals(t, bound, available, out);
-            collect_free_locals(e, bound, available, out);
-        }
-        SpecExprKind::Block(stmts, tail) => {
-            let mut inner = bound.clone();
-            for s in stmts {
-                match s {
-                    SpecStmt::Let { pat, value, .. } => {
-                        collect_free_locals(value, &inner, available, out);
-                        let mut names = Vec::new();
-                        collect_pat_binders(pat, &mut names);
-                        for n in names {
-                            inner.insert(n.to_owned());
-                        }
-                    }
-                    SpecStmt::Var { name, value, .. } | SpecStmt::Fun { name, value, .. } => {
-                        collect_free_locals(value, &inner, available, out);
-                        inner.insert(name.clone());
-                    }
-                    SpecStmt::Assign(_, value) | SpecStmt::Expr(value) => {
-                        collect_free_locals(value, &inner, available, out);
-                    }
-                }
-            }
-            collect_free_locals(tail, &inner, available, out);
-        }
-        SpecExprKind::Match(scrut, arms) => {
-            collect_free_locals(scrut, bound, available, out);
-            for arm in arms {
-                let mut inner = bound.clone();
-                let mut names = Vec::new();
-                collect_pat_binders(&arm.pat, &mut names);
-                for n in names {
-                    inner.insert(n.to_owned());
-                }
-                if let Some(g) = &arm.guard {
-                    collect_free_locals(g, &inner, available, out);
-                }
-                collect_free_locals(&arm.body, &inner, available, out);
-            }
-        }
-        SpecExprKind::Tuple(es) | SpecExprKind::List(es) => {
-            for e in es {
-                collect_free_locals(e, bound, available, out);
-            }
-        }
-        SpecExprKind::Record { fields, .. } => {
-            for (_, e) in fields {
-                collect_free_locals(e, bound, available, out);
-            }
-        }
-        SpecExprKind::Lambda { params, body } => {
-            let mut inner = bound.clone();
-            for p in params {
-                let mut names = Vec::new();
-                collect_pat_binders(&p.pat, &mut names);
-                for n in names {
-                    inner.insert(n.to_owned());
-                }
-            }
-            collect_free_locals(body, &inner, available, out);
-        }
-        SpecExprKind::Loop { condition, body } => {
-            collect_free_locals(condition, bound, available, out);
-            collect_free_locals(body, bound, available, out);
-        }
-        SpecExprKind::ControlLoop {
-            condition, body, ..
-        } => {
-            if let Some(c) = condition {
-                collect_free_locals(c, bound, available, out);
-            }
-            collect_free_locals(body, bound, available, out);
-        }
-        SpecExprKind::LoopExit { value: Some(v), .. } => {
-            collect_free_locals(v, bound, available, out);
-        }
-        _ => {}
+    LambdaSig {
+        params: param_sig_vec,
+        param_types: param_type_refs,
+        ret_ty,
+        free,
     }
 }

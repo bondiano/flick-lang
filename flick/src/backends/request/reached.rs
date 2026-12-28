@@ -6,12 +6,13 @@
 use std::collections::HashSet;
 
 use flick_backend::BuildRequest;
+use flick_backend_support::opt::CALLED_BY_REWRITES;
 use flick_backend_support::reach::{self, Key};
 use flick_ir::{Item, ItemKind, Module};
 
 use super::Prepared;
 use super::program::PreparedProgram;
-use crate::backends::options::OFFICIAL_JS;
+use crate::backends::options::{OFFICIAL_JS, OFFICIAL_NATIVE};
 use crate::commands::build::BuildPlan;
 
 impl Prepared {
@@ -35,16 +36,19 @@ impl Prepared {
 /// without the others: the Go backend numbers some names by the place of
 /// their item, and a library and `--declarations` hold whole built-in modules.
 fn emits_only_reached(request: &BuildRequest, output: &BuildPlan) -> bool {
-    request.backend.identity.id == OFFICIAL_JS
-        && output.options.get("kind") != Some("library")
+    matches!(
+        request.backend.identity.id.as_str(),
+        OFFICIAL_JS | OFFICIAL_NATIVE
+    ) && output.options.get("kind") != Some("library")
         && !output.extras.dts
         && !output.options.flag("declarations")
 }
 
 /// The items to keep, by module and item index: those of the project's
 /// modules, of entry runners and of modules with an initialization order,
-/// every constructor and service, the lang items, exports and root handlers,
-/// and what any of them names.
+/// every constructor and service, the lang items and the other functions the
+/// optimizer can call by itself, exports and root handlers, and what any of
+/// them names.
 fn reached_items(program: &PreparedProgram, request: &BuildRequest) -> HashSet<(usize, usize)> {
     let modules: Vec<&Module> = program.modules().map(|(module, _)| module).collect();
     let index = reach::index(&modules);
@@ -54,6 +58,7 @@ fn reached_items(program: &PreparedProgram, request: &BuildRequest) -> HashSet<(
     let mut roots: Vec<Key> = (program.lang.iter())
         .map(|item| (item.module.clone(), item.name.clone()))
         .collect();
+    roots.extend(CALLED_BY_REWRITES.map(|(module, name)| (module.to_owned(), name.to_owned())));
     let exports = request.exports.iter().map(|export| &export.symbol);
     let handlers = request.root_handlers.iter().map(|root| &root.handler);
     roots.extend(

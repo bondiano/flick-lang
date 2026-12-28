@@ -1,8 +1,11 @@
 //! Extended runtime extern declarations (`flick_array_*`, `flick_owned_*`,
 //! `flick_bytes_*`) and inline RC fast-path helpers for `RuntimeEmitter`.
 
-use super::ir_writer::ModuleWriter;
-use super::runtime_calls::RuntimeEmitter;
+use super::ir_writer::{FuncWriter, ModuleWriter};
+use super::numeric::LlvmVal;
+use super::runtime_calls::{RuntimeEmitter, TAG_CLOSURE};
+use super::types::LlvmType;
+use super::unboxed::UnboxedCatalog;
 
 impl RuntimeEmitter {
     pub fn require_array(&mut self, mw: &mut ModuleWriter) {
@@ -132,7 +135,164 @@ impl RuntimeEmitter {
         );
     }
 
-    pub(super) fn ensure_rc_fast_helpers(mw: &mut ModuleWriter) {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "declares all persistent and transient collection C99 externs"
+    )]
+    pub fn require_collections(&mut self, mw: &mut ModuleWriter) {
+        self.require_utf16(mw);
+        self.usage.mark_collections();
+        for (sym, decl) in [
+            (
+                "flick_hamt_empty_raw",
+                "declare noalias ptr @flick_hamt_empty_raw(i32) nounwind willreturn",
+            ),
+            (
+                "flick_hamt_size_raw",
+                "declare i32 @flick_hamt_size_raw(ptr nocapture readonly) nounwind willreturn",
+            ),
+            (
+                "flick_hamt_insert_raw",
+                "declare noalias ptr @flick_hamt_insert_raw(ptr, i32, i64, i32, i64) nounwind willreturn",
+            ),
+            (
+                "flick_hamt_remove_raw",
+                "declare noalias ptr @flick_hamt_remove_raw(ptr, i32, i64) nounwind willreturn",
+            ),
+            (
+                "flick_hamt_get_raw",
+                "declare i32 @flick_hamt_get_raw(ptr nocapture readonly, i32, i64, ptr) nounwind willreturn",
+            ),
+            (
+                "flick_hamt_has_raw",
+                "declare i32 @flick_hamt_has_raw(ptr nocapture readonly, i32, i64) nounwind willreturn",
+            ),
+            (
+                "flick_hamt_begin_transient",
+                "declare noalias ptr @flick_hamt_begin_transient(ptr nocapture readonly) nounwind willreturn",
+            ),
+            (
+                "flick_hamt_insert_transient_raw",
+                "declare i32 @flick_hamt_insert_transient_raw(ptr, i32, i64, i32, i64) nounwind willreturn",
+            ),
+            (
+                "flick_hamt_remove_transient_raw",
+                "declare i32 @flick_hamt_remove_transient_raw(ptr, i32, i64) nounwind willreturn",
+            ),
+            (
+                "flick_hamt_get_transient_raw",
+                "declare i32 @flick_hamt_get_transient_raw(ptr nocapture readonly, i32, i64, ptr) nounwind willreturn",
+            ),
+            (
+                "flick_hamt_freeze",
+                "declare noalias ptr @flick_hamt_freeze(ptr) nounwind willreturn",
+            ),
+            (
+                "flick_hamt_abort",
+                "declare void @flick_hamt_abort(ptr) nounwind",
+            ),
+            (
+                "flick_trie_empty",
+                "declare noalias ptr @flick_trie_empty() nounwind willreturn",
+            ),
+            (
+                "flick_trie_size_raw",
+                "declare i32 @flick_trie_size_raw(ptr nocapture readonly) nounwind willreturn",
+            ),
+            (
+                "flick_trie_insert_raw",
+                "declare noalias ptr @flick_trie_insert_raw(ptr, ptr nocapture readonly, i32, i64) nounwind willreturn",
+            ),
+            (
+                "flick_trie_remove",
+                "declare noalias ptr @flick_trie_remove(ptr, ptr nocapture readonly) nounwind willreturn",
+            ),
+            (
+                "flick_trie_get_raw",
+                "declare i32 @flick_trie_get_raw(ptr nocapture readonly, ptr nocapture readonly, ptr) nounwind willreturn",
+            ),
+            (
+                "flick_trie_has_raw",
+                "declare i32 @flick_trie_has_raw(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
+            ),
+            (
+                "flick_trie_begin_transient",
+                "declare noalias ptr @flick_trie_begin_transient(ptr nocapture readonly) nounwind willreturn",
+            ),
+            (
+                "flick_trie_insert_transient_raw",
+                "declare i32 @flick_trie_insert_transient_raw(ptr, ptr nocapture readonly, i32, i64) nounwind willreturn",
+            ),
+            (
+                "flick_trie_remove_transient_raw",
+                "declare i32 @flick_trie_remove_transient_raw(ptr, ptr nocapture readonly) nounwind willreturn",
+            ),
+            (
+                "flick_trie_get_transient_raw",
+                "declare i32 @flick_trie_get_transient_raw(ptr nocapture readonly, ptr nocapture readonly, ptr) nounwind willreturn",
+            ),
+            (
+                "flick_trie_freeze",
+                "declare noalias ptr @flick_trie_freeze(ptr) nounwind willreturn",
+            ),
+            (
+                "flick_trie_abort",
+                "declare void @flick_trie_abort(ptr) nounwind",
+            ),
+            (
+                "flick_hashring_make",
+                "declare noalias ptr @flick_hashring_make(i32) nounwind willreturn",
+            ),
+            (
+                "flick_hashring_size_raw",
+                "declare i32 @flick_hashring_size_raw(ptr nocapture readonly) nounwind willreturn",
+            ),
+            (
+                "flick_hashring_has_raw",
+                "declare i32 @flick_hashring_has_raw(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
+            ),
+            (
+                "flick_hashring_get_raw",
+                "declare i32 @flick_hashring_get_raw(ptr nocapture readonly, ptr nocapture readonly, ptr) nounwind willreturn",
+            ),
+            (
+                "flick_hashring_add_raw",
+                "declare noalias ptr @flick_hashring_add_raw(ptr, ptr nocapture readonly, i32, i64, double) nounwind willreturn",
+            ),
+            (
+                "flick_hashring_remove",
+                "declare noalias ptr @flick_hashring_remove(ptr, ptr nocapture readonly) nounwind willreturn",
+            ),
+            (
+                "flick_hashring_begin_transient",
+                "declare noalias ptr @flick_hashring_begin_transient(ptr nocapture readonly) nounwind willreturn",
+            ),
+            (
+                "flick_hashring_add_transient_raw",
+                "declare i32 @flick_hashring_add_transient_raw(ptr, ptr nocapture readonly, i32, i64, double) nounwind willreturn",
+            ),
+            (
+                "flick_hashring_remove_transient_raw",
+                "declare i32 @flick_hashring_remove_transient_raw(ptr, ptr nocapture readonly) nounwind willreturn",
+            ),
+            (
+                "flick_hashring_freeze",
+                "declare noalias ptr @flick_hashring_freeze(ptr) nounwind willreturn",
+            ),
+            (
+                "flick_hashring_abort",
+                "declare void @flick_hashring_abort(ptr) nounwind",
+            ),
+        ] {
+            mw.declare_extern(sym, decl);
+        }
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "emits paired single-threaded or thread-safe inline RC retain/release fast helpers"
+    )]
+    pub(super) fn ensure_rc_fast_helpers(mw: &mut ModuleWriter, mt_rc: bool) {
         if mw
             .source_map
             .iter()
@@ -146,6 +306,47 @@ impl RuntimeEmitter {
             line: 0,
             column: 0,
         });
+        if mt_rc {
+            mw.push_function(
+                "\
+define internal void @__flick_rc_retain_fast(ptr %obj) alwaysinline nounwind willreturn {
+entry:
+  %is_null = icmp eq ptr %obj, null
+  br i1 %is_null, label %done, label %check
+check:
+  %flags_p = getelementptr inbounds %flick_header, ptr %obj, i32 0, i32 2
+  %flags = load i16, ptr %flags_p, align 2
+  %static = and i16 %flags, 1
+  %skip = icmp ne i16 %static, 0
+  br i1 %skip, label %done, label %slow
+slow:
+  %r = tail call ptr @flick_rc_retain(ptr %obj)
+  ret void
+done:
+  ret void
+}",
+            );
+            mw.push_function(
+                "\
+define internal void @__flick_rc_release_fast(ptr %obj) alwaysinline nounwind {
+entry:
+  %is_null = icmp eq ptr %obj, null
+  br i1 %is_null, label %done, label %check
+check:
+  %flags_p = getelementptr inbounds %flick_header, ptr %obj, i32 0, i32 2
+  %flags = load i16, ptr %flags_p, align 2
+  %static = and i16 %flags, 1
+  %skip = icmp ne i16 %static, 0
+  br i1 %skip, label %done, label %slow
+slow:
+  tail call void @flick_rc_release(ptr %obj)
+  ret void
+done:
+  ret void
+}",
+            );
+            return;
+        }
         let retain_helper = "\
 define internal void @__flick_rc_retain_fast(ptr %obj) alwaysinline nounwind willreturn {
 entry:
@@ -196,5 +397,52 @@ done:
 }";
         mw.push_function(retain_helper);
         mw.push_function(release_helper);
+    }
+
+    /// Emits a heap closure aggregate whose slot 0 holds the entry function pointer
+    /// and remaining slots hold managed/unboxed captures released on drop.
+    pub fn emit_closure_heap_aggregate(
+        &mut self,
+        mw: &mut ModuleWriter,
+        fw: &mut FuncWriter,
+        catalog: &UnboxedCatalog,
+        entry_fn: &LlvmVal,
+        captures: &[LlvmVal],
+    ) -> LlvmVal {
+        self.require_rc(mw);
+        let mut field_types = Vec::with_capacity(1 + captures.len());
+        field_types.push(LlvmType::Ptr);
+        for c in captures {
+            field_types.push(c.ty);
+        }
+        let (struct_ty, total_bytes) = self.aggregate_llvm_type(catalog, &field_types);
+        let drop_fn = self.emit_drop_helper_from(mw, catalog, &struct_ty, &field_types, 1);
+        let obj = fw.fresh_reg("clobj");
+        fw.emit(&format!(
+            "{obj} = call ptr @flick_rc_alloc(i32 {total_bytes}, i16 {TAG_CLOSURE}, ptr {drop_fn})"
+        ));
+        let tag_ptr = fw.fresh_reg("tagp");
+        fw.emit(&format!(
+            "{tag_ptr} = getelementptr inbounds {struct_ty}, ptr {obj}, i32 0, i32 1"
+        ));
+        fw.emit(&format!("store i32 0, ptr {tag_ptr}"));
+        let entry_ptr = fw.fresh_reg("entp");
+        fw.emit(&format!(
+            "{entry_ptr} = getelementptr inbounds {struct_ty}, ptr {obj}, i32 0, i32 2"
+        ));
+        fw.emit(&format!("store ptr {}, ptr {entry_ptr}", entry_fn.repr));
+        for (idx, cap) in captures.iter().enumerate() {
+            let fptr = fw.fresh_reg("capp");
+            fw.emit(&format!(
+                "{fptr} = getelementptr inbounds {struct_ty}, ptr {obj}, i32 0, i32 {}",
+                idx + 3
+            ));
+            fw.emit(&format!(
+                "store {} {}, ptr {fptr}",
+                cap.ty.ir_name(),
+                cap.repr
+            ));
+        }
+        LlvmVal::new(LlvmType::Ptr, obj)
     }
 }

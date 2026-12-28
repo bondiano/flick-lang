@@ -27,6 +27,8 @@ mod run_attach;
 #[cfg(feature = "vm")]
 mod run_image;
 #[cfg(feature = "vm")]
+mod run_profile;
+#[cfg(feature = "vm")]
 mod signals;
 #[cfg(feature = "vm")]
 mod static_areas;

@@ -91,6 +91,17 @@ pub(super) const LLVM_ADAPTERS: &[Adapter] = &[
         validate_launch_args: no_launch_args,
         fixed: &[],
     },
+    Adapter {
+        id: "llvm-profdata",
+        version: &["--version"],
+        version_on_stderr: false,
+        parse: parse_llvm_tool_version,
+        inherit: &[],
+        settable: &[],
+        launch_settable: &[],
+        validate_launch_args: no_launch_args,
+        fixed: &[],
+    },
 ];
 
 /// Parses `opt --version`, `llc --version`, and `llvm-ar --version`:
@@ -346,7 +357,10 @@ fn pin_key(pin: &Toolchain) -> (String, String, String) {
 
 /// Whether `id` belongs to the pinned LLVM/Clang/LLD host pipeline.
 pub(crate) fn is_llvm_tool(id: &str) -> bool {
-    matches!(id, "opt" | "llc" | "clang" | "wasm-ld" | "llvm-ar")
+    matches!(
+        id,
+        "opt" | "llc" | "clang" | "wasm-ld" | "llvm-ar" | "llvm-profdata"
+    )
 }
 
 /// Whether a `clang` step compiles a single translation unit (`-c`) rather than linking.

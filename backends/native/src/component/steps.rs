@@ -4,8 +4,8 @@
 use std::path::Path;
 
 use flick_backend::{
-    Artifact, ArtifactKind, BuildRequest, BuildResult, Diagnostic, InputRef, Launch, LaunchKind,
-    OptionValue, Severity, StepOutput, Toolchain, ToolchainStep,
+    Artifact, ArtifactKind, BuildRequest, BuildResult, Diagnostic, InputKind, InputRef, Launch,
+    LaunchKind, OptionValue, Severity, StepOutput, Toolchain, ToolchainStep,
 };
 
 use super::policy::{BuildPolicy, DebugInfoPolicy, LtoPolicy};
@@ -53,6 +53,7 @@ pub fn build_result(
     ir_only: bool,
     strip: bool,
     wasm_async_callbacks: bool,
+    prebuilt_runtime: Option<Vec<u8>>,
 ) -> Result<BuildResult, Vec<Diagnostic>> {
     let mut artifacts = Vec::with_capacity(emitted.cgus.len() + 2);
     let single = emitted.cgus.len() == 1;
@@ -104,6 +105,7 @@ pub fn build_result(
                 emitted,
                 policy,
                 strip,
+                prebuilt_runtime,
                 &unit_inputs,
                 &mut artifacts,
                 &mut steps,
@@ -122,6 +124,7 @@ pub fn build_result(
                 policy,
                 strip,
                 wasm_async_callbacks,
+                prebuilt_runtime,
                 &unit_inputs,
                 &mut artifacts,
                 &mut steps,
@@ -165,33 +168,54 @@ fn append_native_link(
     emitted: &EmittedModule,
     policy: &BuildPolicy,
     strip: bool,
+    prebuilt_runtime: Option<Vec<u8>>,
     unit_inputs: &[UnitLinkInput],
     artifacts: &mut Vec<Artifact>,
     steps: &mut Vec<ToolchainStep>,
     launches: &mut Vec<Launch>,
 ) -> Result<(), Vec<Diagnostic>> {
+    let pgo_input: Option<(Option<String>, String)> = request
+        .inputs
+        .iter()
+        .find(|i| i.kind == InputKind::Resource && i.id.starts_with("resource/pgo-profile/"))
+        .map(|i| {
+            (
+                Some(i.id.clone()),
+                format!("-fprofile-instr-use=.flick-inputs/{}", i.id),
+            )
+        })
+        .or_else(|| {
+            policy
+                .pgo_profile
+                .as_ref()
+                .map(|raw| (None, format!("-fprofile-instr-use={raw}")))
+        });
+    let use_archive =
+        !emitted.runtime_usage.is_empty() && prebuilt_runtime.is_some() && pgo_input.is_none();
     let mut header_inputs = Vec::new();
     let mut runtime_c_files = Vec::new();
-    for (idx, (rel_path, contents)) in emitted
-        .runtime_usage
-        .selected_files()
-        .into_iter()
-        .enumerate()
-    {
-        let art_id = format!("rt-{idx}");
-        artifacts.push(Artifact {
-            id: art_id.clone(),
-            path: rel_path.into(),
-            kind: ArtifactKind::Source,
-            bytes: contents.as_bytes().to_vec(),
-        });
-        if Path::new(rel_path)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("c"))
+    if !use_archive {
+        for (idx, (rel_path, contents)) in emitted
+            .runtime_usage
+            .selected_files()
+            .into_iter()
+            .enumerate()
         {
-            runtime_c_files.push((art_id, rel_path.to_owned()));
-        } else {
-            header_inputs.push(InputRef::Artifact(art_id));
+            let art_id = format!("rt-{idx}");
+            artifacts.push(Artifact {
+                id: art_id.clone(),
+                path: rel_path.into(),
+                kind: ArtifactKind::Source,
+                bytes: contents.as_bytes().to_vec(),
+            });
+            if Path::new(rel_path)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("c"))
+            {
+                runtime_c_files.push((art_id, rel_path.to_owned()));
+            } else {
+                header_inputs.push(InputRef::Artifact(art_id));
+            }
         }
     }
     if !emitted.has_main_entry {
@@ -205,6 +229,17 @@ fn append_native_link(
         .map(|u| InputRef::Artifact(u.artifact_id.clone()))
         .collect();
     let mut link_objs: Vec<String> = unit_inputs.iter().map(|u| u.path.clone()).collect();
+
+    if let (true, Some(archive_bytes)) = (use_archive, prebuilt_runtime) {
+        artifacts.push(Artifact {
+            id: "native-rt-archive".into(),
+            path: "libflick_rt.a".into(),
+            kind: ArtifactKind::Object,
+            bytes: archive_bytes,
+        });
+        link_inputs.push(InputRef::Artifact("native-rt-archive".into()));
+        link_objs.push("libflick_rt.a".into());
+    }
 
     // Compile each C99 runtime slice into its own cacheable object step so
     // incremental Flick edits reuse prebuilt runtime objects without recompiling C.
@@ -224,6 +259,17 @@ fn append_native_link(
             LtoPolicy::Thin => cc_args.push("-flto=thin".into()),
             LtoPolicy::Full => cc_args.push("-flto=full".into()),
         }
+        let mut cc_inputs = vec![InputRef::Artifact(art_id)];
+        cc_inputs.extend(header_inputs.iter().cloned());
+        if let Some((source_id, flag)) = &pgo_input {
+            cc_args.push(flag.clone());
+            if let Some(id) = source_id {
+                cc_inputs.push(InputRef::Source(id.clone()));
+            }
+        }
+        if rel_path == "runtime/src/par_stream.c" || rel_path == "runtime/src/par_scope.c" {
+            cc_args.push("-pthread".into());
+        }
         cc_args.extend([
             "-Iruntime/include".into(),
             "-c".into(),
@@ -231,8 +277,6 @@ fn append_native_link(
             "-o".into(),
             obj_path.clone(),
         ]);
-        let mut cc_inputs = vec![InputRef::Artifact(art_id)];
-        cc_inputs.extend(header_inputs.iter().cloned());
         steps.push(ToolchainStep {
             id: step_id.clone(),
             dependencies: Vec::new(),
@@ -275,8 +319,14 @@ fn append_native_link(
     if strip {
         args.push("-Wl,-s".into());
     }
-    if let Some(pgo) = &policy.pgo_profile {
-        args.push(format!("-fprofile-instr-use={pgo}"));
+    if emitted.runtime_usage.has_par_stream() {
+        args.push("-pthread".into());
+    }
+    if let Some((source_id, flag)) = &pgo_input {
+        args.push(flag.clone());
+        if let Some(id) = source_id {
+            link_inputs.push(InputRef::Source(id.clone()));
+        }
     }
     args.extend(link_objs);
     args.push("-o".into());
@@ -358,16 +408,16 @@ fn build_ir_and_obj_steps(
             )
         };
 
+        let mut opt_args = vec![format!("-passes={opt_passes}")];
+        if let Some(mattr) = emitted.profile.llvm_mattr() {
+            opt_args.push(format!("-mattr={mattr}"));
+        }
+        opt_args.extend([unit.filename.clone(), "-o".into(), bc_path.clone()]);
         steps.push(ToolchainStep {
             id: opt_id.clone(),
             dependencies: Vec::new(),
             toolchain: opt_tool.clone(),
-            arguments: vec![
-                format!("-passes={opt_passes}"),
-                unit.filename.clone(),
-                "-o".into(),
-                bc_path.clone(),
-            ],
+            arguments: opt_args,
             environment: Vec::new(),
             inputs: vec![InputRef::Artifact(ir_id)],
             outputs: vec![StepOutput {
@@ -383,6 +433,9 @@ fn build_ir_and_obj_steps(
                 "-filetype=obj".into(),
                 policy.llc_opt.llc_flag().into(),
             ];
+            if let Some(mattr) = emitted.profile.llvm_mattr() {
+                llc_args.push(format!("-mattr={mattr}"));
+            }
             if matches!(
                 emitted.profile.kind,
                 TargetKind::LinuxX86_64 | TargetKind::LinuxAarch64
@@ -456,9 +509,12 @@ fn serialize_exports(
         "triple": emitted.profile.triple,
         "platform": emitted.profile.platform,
         "datalayout": emitted.profile.datalayout,
+        "simd_feature": emitted.profile.simd.as_str(),
         "has_main_entry": emitted.has_main_entry,
         "build_policy": policy.to_json(),
+        "vm_profile": emitted.vm_profile_summary,
         "cgu_plan": cgu_manifest_json(emitted.cgu_mode, &emitted.cgus),
+        "pipeline_fusion": emitted.fusion_report.to_json(),
         "wasm_cabi": emitted.runtime_usage.has_wasm_cabi(),
         "wasm_async_callbacks": wasm_async_callbacks,
         "runtime_slices": {
@@ -466,10 +522,12 @@ fn serialize_exports(
             "utf16": emitted.runtime_usage.has_utf16(),
             "array": emitted.runtime_usage.has_array(),
             "bytes": emitted.runtime_usage.has_bytes(),
+            "collections": emitted.runtime_usage.has_collections(),
             "effects": emitted.runtime_usage.has_effects(),
             "arena": emitted.runtime_usage.has_arena(),
             "numeric": emitted.runtime_usage.has_numeric(),
             "posix": emitted.runtime_usage.has_posix(),
+            "par_stream": emitted.runtime_usage.has_par_stream(),
             "wasm_cabi": emitted.runtime_usage.has_wasm_cabi(),
         },
         "imports": imports,

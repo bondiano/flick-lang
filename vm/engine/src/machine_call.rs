@@ -122,18 +122,12 @@ impl Machine<'_, '_> {
             && self.registers[frame.base..].iter().all(|v| v.is_uninit())
     }
 
-    #[cfg_attr(
-        not(feature = "wasm-region-emit"),
-        expect(
-            clippy::unnecessary_wraps,
-            reason = "returns Result when wasm-region-emit is enabled"
-        )
-    )]
     pub(super) fn reuse_frame(
         &mut self,
         code: usize,
         values: impl IntoIterator<Item = FlatVal>,
     ) -> Result<(), Error> {
+        self.reset_or_pop_frame_scratch(code)?;
         #[cfg(feature = "wasm-region-emit")]
         {
             let param_len = self.image.functions[code].params.len();
@@ -375,7 +369,7 @@ impl Machine<'_, '_> {
         } else {
             self.heap.admit_ordinary(reg)?;
         }
-        let mut frame = self.frames.pop().expect("returning frame");
+        let frame = self.frames.pop().expect("returning frame");
         let base = frame.base;
         let has_heap = self.registers[base..].iter().any(FlatVal::needs_heap_drop);
         if has_heap {
@@ -383,11 +377,7 @@ impl Machine<'_, '_> {
         } else {
             self.registers.truncate(base);
         }
-        let gen_frames = self.release_frame_resources(&mut frame)?;
-        self.restore_evidence();
-        self.deliver_end(frame.end)?;
-        self.queue_discard_frames(gen_frames);
-        Ok(())
+        self.finish_return_with_scratch(frame)
     }
 
     pub(super) fn deliver_end(&mut self, end: End) -> Result<(), Error> {

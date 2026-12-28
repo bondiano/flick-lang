@@ -113,6 +113,10 @@ mod schema_route_ops;
 mod schema_std_leaves;
 mod string_case;
 mod string_ops;
+mod transient_hamt;
+mod transient_ring;
+mod transient_trie;
+mod transient_trie_ops;
 mod utf16_record;
 
 pub use bigint_norm::bigint_pattern_eq;

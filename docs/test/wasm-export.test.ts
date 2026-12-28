@@ -8,7 +8,7 @@
 // - Separate download vs explicit execution policy
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -16,12 +16,17 @@ import { fileURLToPath } from "node:url";
 
 import {
   WasmExportPipeline,
+  parseBrowserLlvmManifest,
   runValidatedWasmExport,
   sha256Hex,
   type CacheBacking,
   type PinnedToolAsset,
   type WasmToolAdapter,
 } from "../src/playground/wasm-export-pipeline.ts";
+import {
+  createBrowserWasiLlvmAdapter,
+  detectRequiredRuntimeArchives,
+} from "../src/playground/wasm-export.worker.ts";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const flickBin = join(repoRoot, "target/debug/flick");
@@ -365,5 +370,155 @@ test("compiles #2530 control_probe locally to Wasm, checks score(1048576, 12345)
   console.log(
     `[2538 control_probe] cold=${JSON.stringify(cold.timings)} warm=${JSON.stringify(warm.timings)} instantiate=${run1.instantiateMs.toFixed(2)}ms score23=${run1.value} score29=${run2.value}`,
   );
+  pipeline.dispose();
+});
+
+test("static-archive assets verify !<arch> magic, SHA-256, and cache alongside Wasm tools (#2536)", async () => {
+  const arBytes = new TextEncoder().encode("!<arch>\n/               0           0     0     0       4         `\n\0\0\0\0");
+  const wasmSha = await sha256Hex(MINIMAL_WASM);
+  const arSha = await sha256Hex(arBytes);
+  const cache = createMemoryCache();
+  let observedArchiveLen = 0;
+
+  const assets = parseBrowserLlvmManifest(
+    {
+      schemaVersion: 1,
+      distribution: "flick-browser-llvm-wasi",
+      llvmVersion: "21.1.8",
+      target: "wasm32-unknown-unknown",
+      assets: [
+        {
+          toolId: "llvm-wasm-driver",
+          abiVersion: "21.1.8",
+          path: "bin/llvm-wasm-driver.wasm",
+          sha256: wasmSha,
+          rawBytes: MINIMAL_WASM.byteLength,
+        },
+        {
+          toolId: "rt-managed",
+          abiVersion: "flick-native-abi-v1",
+          path: "runtime/libflick_rt_managed.a",
+          sha256: arSha,
+          rawBytes: arBytes.byteLength,
+          kind: "static-archive",
+        },
+      ],
+    },
+    "https://assets.local/llvm/manifest.json",
+  );
+
+  const pipeline = new WasmExportPipeline({
+    assets,
+    persistentCache: cache,
+    fetcher: async (url) => ({
+      ok: true,
+      status: 200,
+      bytes: url.endsWith(".a") ? arBytes : MINIMAL_WASM,
+    }),
+    adapter: {
+      async emitLlvmIr() {
+        return { llvmIr: "declare void @flick_rc_release(ptr)", exports: [], frontendMs: 0.2 };
+      },
+      async compileAndLink(llvmIr, _exports, _profile, modules, _signal, archives) {
+        assert.ok(modules.has("llvm-wasm-driver"));
+        assert.deepEqual(detectRequiredRuntimeArchives(llvmIr), ["rt-managed"]);
+        observedArchiveLen = archives?.get("rt-managed")?.byteLength ?? 0;
+        return { wasmBytes: MINIMAL_WASM, codegenMs: 0.5, linkMs: 0.2 };
+      },
+    },
+  });
+
+  const cold = await pipeline.build("module Main", "release", 1);
+  assert.equal(cold.status, "ready", cold.error);
+  assert.equal(observedArchiveLen, arBytes.byteLength);
+  assert.equal(cache.entries.size, 2);
+
+  const warm = await pipeline.build("module Main", "release", 2);
+  assert.equal(warm.status, "ready", warm.error);
+  assert.equal(warm.timings.fromCache, true);
+  assert.equal(warm.timings.networkTransferBytes, 0);
+  pipeline.dispose();
+});
+
+test("real browser WASI LLVM+LLD adapter compiles scalar, managed closure, and recovers from malformed IR (#2536)", async (t) => {
+  const distDir = join(repoRoot, "target/browser-llvm/dist");
+  const driverPath = join(distDir, "bin/llvm-wasm-driver.wasm");
+  const rtPath = join(distDir, "runtime/libflick_rt_managed.a");
+  if (!existsSync(driverPath) || !existsSync(rtPath)) {
+    t.skip("browser LLVM WASI dist not built in target/browser-llvm/dist yet");
+    return;
+  }
+
+  const { SCALAR_PROBE_IR, MANAGED_CLOSURE_IR, MALFORMED_IR } = await import(
+    "../../tools/browser-llvm/bench.mjs"
+  );
+  const driverBytes = new Uint8Array(readFileSync(driverPath));
+  const rtBytes = new Uint8Array(readFileSync(rtPath));
+  const byUrl = new Map<string, Uint8Array>([
+    ["https://local.test/llvm-wasm-driver.wasm", driverBytes],
+    ["https://local.test/libflick_rt_managed.a", rtBytes],
+  ]);
+
+  const fixtures = new Map<string, { readonly llvmIr: string; readonly exports: ReadonlyArray<string> }>([
+    ["scalar", { llvmIr: SCALAR_PROBE_IR(23), exports: ["score"] }],
+    ["managed", { llvmIr: MANAGED_CLOSURE_IR, exports: ["run_managed"] }],
+    ["malformed", { llvmIr: MALFORMED_IR, exports: ["bad"] }],
+    ["recover", { llvmIr: SCALAR_PROBE_IR(29), exports: ["score"] }],
+  ]);
+
+  const pipeline = new WasmExportPipeline({
+    assets: [
+      {
+        toolId: "llvm-wasm-driver",
+        abiVersion: "21.1.8",
+        url: "https://local.test/llvm-wasm-driver.wasm",
+        sha256: await sha256Hex(driverBytes),
+        maxBytes: driverBytes.byteLength,
+      },
+      {
+        toolId: "rt-managed",
+        abiVersion: "flick-native-abi-v1",
+        url: "https://local.test/libflick_rt_managed.a",
+        sha256: await sha256Hex(rtBytes),
+        maxBytes: rtBytes.byteLength,
+        kind: "static-archive",
+      },
+    ],
+    fetcher: async (url) => {
+      const bytes = byUrl.get(url);
+      return bytes ? { ok: true, status: 200, bytes } : { ok: false, status: 404, bytes: new Uint8Array(0) };
+    },
+    adapter: createBrowserWasiLlvmAdapter({
+      emitLlvmIr: async (source) => {
+        const fx = fixtures.get(source);
+        if (!fx) throw new Error(`missing fixture ${source}`);
+        return { ...fx, frontendMs: 0.1 };
+      },
+    }),
+  });
+
+  // (a) Freestanding scalar (0 imports).
+  const scalar = await pipeline.build("scalar", "release", 1);
+  assert.equal(scalar.status, "ready", scalar.error);
+  assert.deepEqual(scalar.imports, []);
+  const sRun = await runValidatedWasmExport(scalar.wasmBytes!, "score", [1_048_576, 12_345]);
+  assert.equal(sRun.value, 15_158);
+
+  // (b) Managed closure linked against precompiled freestanding libflick_rt_managed.a (0 imports, 0 live).
+  const managed = await pipeline.build("managed", "release", 2);
+  assert.equal(managed.status, "ready", managed.error);
+  assert.deepEqual(managed.imports, []);
+  const mRun = await runValidatedWasmExport(managed.wasmBytes!, "run_managed", [30, 12]);
+  assert.equal(mRun.value, 42090);
+
+  // (c) Deliberately malformed LLVM IR -> error diagnostic + clean subsequent recovery.
+  const bad = await pipeline.build("malformed", "release", 3);
+  assert.equal(bad.status, "error");
+  assert.match(bad.error, /type|return|does not match|verification failed/i);
+
+  const recovered = await pipeline.build("recover", "release", 4);
+  assert.equal(recovered.status, "ready", recovered.error);
+  const rRun = await runValidatedWasmExport(recovered.wasmBytes!, "score", [1_048_576, 12_345]);
+  assert.notEqual(rRun.value, 15_158);
   pipeline.dispose();
 });

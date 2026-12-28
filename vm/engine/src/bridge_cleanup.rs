@@ -4,12 +4,17 @@
 use std::mem;
 
 use flick_core::ir::Pat;
-use flick_vm_core::flat::{FlatCause, FlatHeap, FlatId, FlatVal, patterns as flat_patterns};
+use flick_vm_core::flat::{
+    FlatCause, FlatHeap, FlatId, FlatVal, ShapeId, TagId, patterns as flat_patterns,
+};
 use flick_vm_core::{DefectSpec, Error};
+use flick_vm_kernel::SavedHeapLimit;
 use flick_vm_kernel::cleanup::{self as kernel_cleanup, CleanupGeneratorMap, CleanupHost};
 use flick_vm_kernel::value::{KernelLanguageExit, KernelOutcome, KernelValue};
 
-use super::machine::{CapturedFrames, Discard, Frame, GlobalState, Machine, MemoRestore};
+use super::machine::{
+    CapturedFrames, ColdEnd, Discard, End, Frame, GlobalState, GuardMode, Machine, MemoRestore,
+};
 
 impl CleanupHost for Machine<'_, '_> {
     type Id = FlatId;
@@ -200,10 +205,14 @@ impl Machine<'_, '_> {
         for reg in captured.registers {
             KernelValue::push_roots(reg, roots);
         }
+        self.leave_scratch(roots);
         for frame in captured.frames {
-            if let Some(extras) = frame.extras {
-                self.detach_frame_vars(extras.vars, roots);
-                self.drain_frame_iterators(extras.iterators, roots);
+            if let Some(mut extras) = frame.extras {
+                self.detach_frame_vars(mem::take(&mut extras.vars), roots);
+                self.drain_frame_iterators(mem::take(&mut extras.iterators), roots);
+                if let Some(sid) = extras.scratch_scope.take() {
+                    let _ = self.heap.pop_scratch_scope(sid);
+                }
             }
             self.drain_end_roots(frame.end, roots);
         }
@@ -267,6 +276,7 @@ impl Machine<'_, '_> {
         let mut cold_http = Vec::new();
         self.host_services.take_http_handlers(&mut cold_http);
         let released = self.heap.drop_values(roots);
+        let scratch_closed = self.heap.pop_all_scratch_scopes();
         while self.heap.pop_dropped_continuation(self.execution).is_some() {}
         let cold_owned = mem::take(&mut self.host_cold_owned);
         self.host_cold_reverse.clear();
@@ -274,7 +284,7 @@ impl Machine<'_, '_> {
             let _ = cold.drop_values(cold_http);
             let _ = cold.drop_values(cold_owned);
         }
-        owner_err.map_or(released, Err)
+        owner_err.map_or(released.and(scratch_closed), Err)
     }
 
     pub(super) fn eval_match_flag(
@@ -305,7 +315,151 @@ impl Machine<'_, '_> {
         };
         let vars = mem::take(&mut extras.vars);
         let iterators = mem::take(&mut extras.iterators);
-        kernel_cleanup::release_frame_resources(self, vars, iterators, CapturedFrames::default())
+        let scratch = extras.scratch_scope.take();
+        let res = kernel_cleanup::release_frame_resources(
+            self,
+            vars,
+            iterators,
+            CapturedFrames::default(),
+        );
+        if let Some(sid) = scratch {
+            let pop_res = self.heap.pop_scratch_scope(sid);
+            return res.and_then(|frames| pop_res.map(|()| frames));
+        }
+        res
+    }
+
+    /// Takes the values of scratch arenas out of `roots`, which are released
+    /// only after the arenas of their frames are gone.
+    pub(super) fn leave_scratch(&self, roots: &mut Vec<FlatVal>) {
+        roots.retain(|&val| !self.heap.is_scratch(val));
+    }
+
+    pub(super) fn ensure_frame_scratch_scope(&mut self) -> u64 {
+        if let Some(sid) = self.frame().scratch_scope() {
+            return sid;
+        }
+        let sid = self.heap.push_scratch_scope();
+        self.frame_mut().set_scratch_scope(Some(sid));
+        sid
+    }
+
+    pub(super) fn reset_or_pop_frame_scratch(&mut self, next_code: usize) -> Result<(), Error> {
+        let Some(sid) = self.frame().scratch_scope() else {
+            return Ok(());
+        };
+        if next_code == self.frame().code {
+            self.heap.reset_scratch_scope(sid)
+        } else {
+            self.frame_mut().set_scratch_scope(None);
+            self.heap.pop_scratch_scope(sid)
+        }
+    }
+
+    /// Completes `return_reg` teardown, recycling a `while`-loop frame's
+    /// scratch arena scope (resetting + freeing spike slabs) across `ColdEnd::Loop`
+    /// restarts without re-allocating slabs or `Box<FrameExtras>`.
+    pub(super) fn finish_return_with_scratch(&mut self, mut frame: Frame) -> Result<(), Error> {
+        let is_loop_end = matches!(
+            &frame.end,
+            End::Cold(cold) if matches!(cold.as_ref(), ColdEnd::Loop(_))
+        );
+        let recycled_scope = if is_loop_end {
+            frame
+                .extras
+                .as_deref_mut()
+                .and_then(|extras| extras.scratch_scope.take())
+        } else {
+            None
+        };
+        let prev_code = frame.code;
+        let gen_frames = match self.release_frame_resources(&mut frame) {
+            Ok(frames) => frames,
+            Err(err) => {
+                if let Some(sid) = recycled_scope {
+                    let _ = self.heap.pop_scratch_scope(sid);
+                }
+                return Err(err);
+            }
+        };
+        if let Some(sid) = recycled_scope
+            && let Err(err) = self.heap.reset_scratch_scope(sid)
+        {
+            let _ = self.heap.pop_scratch_scope(sid);
+            return Err(err);
+        }
+        self.restore_evidence();
+        let delivered = self.deliver_end(frame.end);
+        if let Some(sid) = recycled_scope {
+            if delivered.is_ok()
+                && let Some(top) = self.frames.last_mut()
+                && top.code == prev_code
+                && top.scratch_scope().is_none()
+            {
+                if let Some(mut extras) = frame.extras.take()
+                    && top.extras.is_none()
+                {
+                    extras.scratch_scope = Some(sid);
+                    top.extras = Some(extras);
+                } else {
+                    top.set_scratch_scope(Some(sid));
+                }
+            } else {
+                let pop_res = self.heap.pop_scratch_scope(sid);
+                if delivered.is_ok() {
+                    pop_res?;
+                }
+            }
+        }
+        delivered?;
+        self.queue_discard_frames(gen_frames);
+        Ok(())
+    }
+
+    fn can_use_scratch_plan(&self, guard_globals: &[(usize, usize)]) -> bool {
+        self.guard_mode == GuardMode::Normal
+            && !self.attn.has_debug()
+            && self.sandbox.max_stack_depth.is_none()
+            && self.heap.byte_limit().is_none()
+            && !matches!(self.sandbox.saved_heap_limit, SavedHeapLimit::Restore(_))
+            && self.frame().recovery_id().is_none()
+            && self.direct_guards_hold(guard_globals)
+    }
+
+    pub(super) fn try_alloc_scratch_construct(
+        &mut self,
+        code: usize,
+        pc: usize,
+        tag_id: TagId,
+        ordinary_fields: usize,
+    ) -> Option<FlatVal> {
+        let plan = self.image.arena_plans.get(&code)?;
+        if !plan.sites.contains(&pc) || !self.can_use_scratch_plan(&plan.guard_globals) {
+            return None;
+        }
+        let sid = self.ensure_frame_scratch_scope();
+        let val = self
+            .heap
+            .alloc_scratch_tagged(sid, tag_id, ordinary_fields, &self.scratch);
+        self.scratch.clear();
+        Some(val)
+    }
+
+    pub(super) fn alloc_record_or_scratch(
+        &mut self,
+        code: usize,
+        pc: usize,
+        shape: ShapeId,
+        fields: &[FlatVal],
+    ) -> FlatVal {
+        if let Some(plan) = self.image.arena_plans.get(&code)
+            && plan.sites.contains(&pc)
+            && self.can_use_scratch_plan(&plan.guard_globals)
+        {
+            let sid = self.ensure_frame_scratch_scope();
+            return self.heap.alloc_scratch_record(sid, shape, fields);
+        }
+        self.heap.alloc_record_shaped(shape, fields)
     }
 
     pub(super) fn drain_frame_iterators(

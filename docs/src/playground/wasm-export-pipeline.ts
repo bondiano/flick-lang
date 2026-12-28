@@ -1,19 +1,37 @@
-// Isolated browser Wasm export pipeline (#2538).
+// Isolated browser Wasm export pipeline (#2538, #2536).
 //
-// Manages digest-verified lazy loading of pinned LLVM/backend assets,
-// tool-module caching keyed by (toolId, abiVersion, sha256), per-job mutable
-// state isolation, strict bounds, cancellation, stale-edit rejection, timeout,
-// disposal, validation, and granular stage timings.
+// Manages digest-verified lazy loading of pinned LLVM/LLD Wasm modules and
+// precompiled freestanding wasm32 runtime static archives (`.a`), tool caching
+// keyed by (toolId, abiVersion, sha256), per-job mutable state isolation,
+// strict bounds, cancellation, stale-edit rejection, timeout, disposal,
+// validation, and granular stage timings.
+import {
+  assetKindOf,
+  cacheKeyOf,
+  hasArMagic,
+  hasWasmMagic,
+  parseBrowserLlvmManifest,
+  sha256Hex,
+  type BrowserLlvmManifest,
+  type BrowserLlvmManifestAsset,
+  type PinnedToolAsset,
+  type PinnedToolKind,
+  type WasmToolId,
+} from "./wasm-export-manifest.ts";
 
-export type WasmToolId = "native-backend" | "llvm-opt" | "llvm-llc" | "wasm-ld";
-
-export interface PinnedToolAsset {
-  readonly toolId: WasmToolId;
-  readonly abiVersion: string;
-  readonly url: string;
-  readonly sha256: string;
-  readonly maxBytes: number;
-}
+export {
+  assetKindOf,
+  cacheKeyOf,
+  hasArMagic,
+  hasWasmMagic,
+  parseBrowserLlvmManifest,
+  sha256Hex,
+  type BrowserLlvmManifest,
+  type BrowserLlvmManifestAsset,
+  type PinnedToolAsset,
+  type PinnedToolKind,
+  type WasmToolId,
+};
 
 export interface WasmExportTimings {
   readonly frontendMs: number;
@@ -60,13 +78,14 @@ export interface WasmToolAdapter {
     signal: AbortSignal,
   ): Promise<{ readonly llvmIr: string; readonly exports: ReadonlyArray<string>; readonly frontendMs: number }>;
 
-  /** Runs pinned `opt` + `llc` + `wasm-ld` to produce core `module.wasm` bytes. */
+  /** Runs pinned LLVM/LLD Wasm tools (+ optional precompiled runtime `.a` archives) to emit core `module.wasm`. */
   compileAndLink(
     llvmIr: string,
     exports: ReadonlyArray<string>,
     profile: "debug" | "release",
     modules: ReadonlyMap<WasmToolId, WebAssembly.Module>,
     signal: AbortSignal,
+    archives?: ReadonlyMap<WasmToolId, Uint8Array>,
   ): Promise<{ readonly wasmBytes: Uint8Array; readonly codegenMs: number; readonly linkMs: number }>;
 }
 
@@ -78,7 +97,10 @@ export interface CacheBacking {
 export interface PipelineOptions {
   readonly assets: ReadonlyArray<PinnedToolAsset>;
   readonly adapter: WasmToolAdapter;
-  readonly fetcher?: (url: string, signal: AbortSignal) => Promise<{ readonly ok: boolean; readonly status: number; readonly bytes: Uint8Array }>;
+  readonly fetcher?: (
+    url: string,
+    signal: AbortSignal,
+  ) => Promise<{ readonly ok: boolean; readonly status: number; readonly bytes: Uint8Array }>;
   readonly persistentCache?: CacheBacking;
   readonly timeoutMs?: number;
   readonly maxOutputBytes?: number;
@@ -87,21 +109,6 @@ export interface PipelineOptions {
 
 export const DEFAULT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 export const DEFAULT_TIMEOUT_MS = 15_000;
-const WASM_MAGIC = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
-
-export const sha256Hex = async (bytes: Uint8Array): Promise<string> => {
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  const digest = await crypto.subtle.digest("SHA-256", copy.buffer);
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-};
-
-export const cacheKeyOf = (asset: PinnedToolAsset): string =>
-  `${asset.toolId}@${asset.abiVersion}#${asset.sha256}`;
-
-export const hasWasmMagic = (bytes: Uint8Array): boolean =>
-  bytes.byteLength >= WASM_MAGIC.length &&
-  WASM_MAGIC.every((b, idx) => bytes[idx] === b);
 
 const emptyTimings = (): WasmExportTimings => ({
   frontendMs: 0,
@@ -144,7 +151,7 @@ export const browserCacheStorageBacking = (cacheName = "flick-wasm-tools-v1"): C
         copy.set(bytes);
         await cache.put(
           `https://flick-tools.local/${encodeURIComponent(key)}`,
-          new Response(copy.buffer, { headers: { "content-type": "application/wasm" } }),
+          new Response(copy.buffer, { headers: { "content-type": "application/octet-stream" } }),
         );
       } catch {
         // Private browsing or quota errors keep execution working via in-memory cache.
@@ -163,6 +170,7 @@ export class WasmExportPipeline {
   private readonly now: () => number;
 
   private readonly compiledModules = new Map<string, WebAssembly.Module>();
+  private readonly loadedArchives = new Map<string, Uint8Array>();
   private latestRevision = 0;
   private activeJob: { readonly revision: number; readonly controller: AbortController } | undefined;
   private disposed = false;
@@ -188,33 +196,47 @@ export class WasmExportPipeline {
     this.disposed = true;
     this.cancel();
     this.compiledModules.clear();
+    this.loadedArchives.clear();
   }
 
   public cachedToolKeys(): ReadonlyArray<string> {
-    return Array.from(this.compiledModules.keys());
+    return [...this.compiledModules.keys(), ...this.loadedArchives.keys()];
   }
 
   private async loadPinnedTools(
     signal: AbortSignal,
   ): Promise<{
     readonly modules: Map<WasmToolId, WebAssembly.Module>;
+    readonly archives: Map<WasmToolId, Uint8Array>;
     readonly toolLoadMs: number;
     readonly networkTransferBytes: number;
     readonly fromCache: boolean;
   }> {
     const start = this.now();
     const modules = new Map<WasmToolId, WebAssembly.Module>();
+    const archives = new Map<WasmToolId, Uint8Array>();
     let networkTransferBytes = 0;
     let allCached = this.assets.length > 0;
 
     for (const asset of this.assets) {
       if (signal.aborted) throw new Error("Build Wasm cancelled");
       const key = cacheKeyOf(asset);
-      const memCached = this.compiledModules.get(key);
-      if (memCached) {
-        modules.set(asset.toolId, memCached);
-        continue;
+      const kind = assetKindOf(asset);
+
+      if (kind === "static-archive") {
+        const memArchive = this.loadedArchives.get(key);
+        if (memArchive) {
+          archives.set(asset.toolId, memArchive);
+          continue;
+        }
+      } else {
+        const memCached = this.compiledModules.get(key);
+        if (memCached) {
+          modules.set(asset.toolId, memCached);
+          continue;
+        }
       }
+
       let bytes = this.persistentCache ? await this.persistentCache.match(key) : undefined;
       if (bytes !== undefined) {
         const digest = await sha256Hex(bytes);
@@ -245,16 +267,27 @@ export class WasmExportPipeline {
           await this.persistentCache.put(key, bytes);
         }
       }
-      if (!hasWasmMagic(bytes)) {
-        throw new Error(`Pinned tool ${asset.toolId} is not a valid WebAssembly binary`);
+
+      if (kind === "static-archive") {
+        if (!hasArMagic(bytes)) {
+          throw new Error(`Pinned runtime archive ${asset.toolId} is not a valid ar static archive`);
+        }
+        const frozen = bytes.slice();
+        this.loadedArchives.set(key, frozen);
+        archives.set(asset.toolId, frozen);
+      } else {
+        if (!hasWasmMagic(bytes)) {
+          throw new Error(`Pinned tool ${asset.toolId} is not a valid WebAssembly binary`);
+        }
+        const mod = await WebAssembly.compile(bytes as BufferSource);
+        this.compiledModules.set(key, mod);
+        modules.set(asset.toolId, mod);
       }
-      const mod = await WebAssembly.compile(bytes as BufferSource);
-      this.compiledModules.set(key, mod);
-      modules.set(asset.toolId, mod);
     }
 
     return {
       modules,
+      archives,
       toolLoadMs: Math.max(0, this.now() - start),
       networkTransferBytes,
       fromCache: allCached,
@@ -314,6 +347,7 @@ export class WasmExportPipeline {
         profile,
         loaded.modules,
         controller.signal,
+        loaded.archives,
       );
       if (this.isSuperseded(revision, controller.signal)) {
         return this.abortedOutcome(revision, controller.signal);

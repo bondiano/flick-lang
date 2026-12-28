@@ -8,14 +8,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 
+use flick_backend_support::specialize::arena_infer::ArenaPlan;
 use flick_backend_support::specialize::{SpecializedProgram, SymbolId};
-use flick_ir::Program;
+use flick_ir::{OwnershipEvidence, Program};
 
 use super::cgu_deps::collect_referenced_symbols;
 use super::cps_analyze::CpsPlan;
 use super::emit::{emit_definition, emit_host_exports, emit_main_wrapper, emit_scc_trampoline};
 use super::ir_writer::{ModuleWriter, SourceIndex, SourceMapEntry, WasmImportDecl};
 use super::pattern::TypeRegistry;
+use super::pgo::CodegenProfile;
 use super::runtime_calls::RuntimeEmitter;
 use super::tail_trampoline::{FnSig, TailMode, TailPlan};
 use super::target::TargetProfile;
@@ -122,11 +124,14 @@ pub(super) fn emit_cgu_units(
     tail_plan: &TailPlan,
     registry: &TypeRegistry,
     cps_plan: &CpsPlan,
+    arena_plan: &ArenaPlan,
     base_catalog: &UnboxedCatalog,
+    ownership_evidence: &[OwnershipEvidence],
     roots: &[(String, String)],
     profile: TargetProfile,
     sources: &SourceIndex,
     options: super::EmitOptions,
+    vm_profile: Option<&CodegenProfile>,
 ) -> Result<(Vec<CguUnit>, Vec<ExportedSymbol>, bool)> {
     let partitions = build_partitions(specialized, tail_plan, options.cgu_mode);
     let multi = partitions.len() > 1;
@@ -143,6 +148,7 @@ pub(super) fn emit_cgu_units(
         }
     }
 
+    let program_uses_mt_rc = super::expr_util::program_uses_par_stream(program, specialized);
     let mut units = Vec::with_capacity(partitions.len());
     let mut all_exports = Vec::new();
     let mut has_main_entry = false;
@@ -151,6 +157,7 @@ pub(super) fn emit_cgu_units(
         let owned_set: BTreeSet<SymbolId> = part.symbols.iter().cloned().collect();
         let mut mw = ModuleWriter::new(profile, options.emit_debug);
         let mut rt = RuntimeEmitter::new(profile);
+        rt.mt_rc = program_uses_mt_rc;
         let mut catalog = base_catalog.clone();
 
         // Declare ONLY external symbols actually referenced by this CGU so
@@ -189,11 +196,14 @@ pub(super) fn emit_cgu_units(
                     tail_plan,
                     registry,
                     cps_plan,
+                    arena_plan,
                     &mut catalog,
                     &mut mw,
                     &mut rt,
                     scc,
-                    options.range_opt,
+                    ownership_evidence,
+                    options,
+                    vm_profile,
                 )?;
             }
         }
@@ -209,6 +219,7 @@ pub(super) fn emit_cgu_units(
                 tail_plan,
                 registry,
                 cps_plan,
+                arena_plan,
                 &mut catalog,
                 &mut mw,
                 &mut rt,
@@ -217,8 +228,10 @@ pub(super) fn emit_cgu_units(
                 def,
                 sig,
                 &tail_mode,
-                options.range_opt,
+                ownership_evidence,
+                options,
                 linkage,
+                vm_profile,
             )?;
         }
 

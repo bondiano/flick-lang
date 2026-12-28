@@ -27,6 +27,7 @@ use super::layout::{
 };
 #[cfg(feature = "native-heap")]
 use super::native::NativeSlot;
+use super::scratch_arena::ScratchState;
 use super::val::FlatVal;
 
 static NEXT_FLAT_HEAP_ID: AtomicU64 = AtomicU64::new(1);
@@ -144,7 +145,9 @@ pub struct FlatHeap {
     pub(crate) dead: u32,
     pub(crate) drop_budget: Option<usize>,
     pub(crate) live_eager_finalizers: usize,
+    pub(crate) scratch: ScratchState,
     pub ref_schedule: RefSchedule,
+    pub(crate) edit_token_gen: u64,
 }
 
 impl Default for FlatHeap {
@@ -192,8 +195,35 @@ impl FlatHeap {
             dead: 0,
             drop_budget: None,
             live_eager_finalizers: 0,
+            scratch: ScratchState::default(),
             ref_schedule: RefSchedule::default(),
+            edit_token_gen: 0,
         }
+    }
+
+    /// Allocates a fresh strictly monotonic non-zero edit token for a bounded
+    /// transient collection session (`#2563`).
+    pub fn next_edit_token(&mut self) -> u64 {
+        self.edit_token_gen = self
+            .edit_token_gen
+            .checked_add(1)
+            .expect("transient edit token overflow");
+        self.edit_token_gen
+    }
+
+    #[inline]
+    pub const fn record_transient_session(&mut self) {
+        self.stats.transient_sessions_entered += 1;
+    }
+
+    #[inline]
+    pub const fn record_transient_in_place_edit(&mut self) {
+        self.stats.transient_in_place_edits += 1;
+    }
+
+    #[inline]
+    pub const fn record_transient_copied_node(&mut self) {
+        self.stats.transient_copied_nodes += 1;
     }
 
     pub(crate) fn clear_layout_flag(&mut self, ptr: u32, w0: u64) {
@@ -247,8 +277,10 @@ impl FlatHeap {
     }
 
     pub fn finish(&self) -> Result<Stats, Error> {
-        if self.stats.live_objects != 0 {
-            return Err(Error::LiveObjects(self.stats.live_objects));
+        if self.stats.live_objects != 0 || self.scratch.open_scopes() != 0 {
+            return Err(Error::LiveObjects(
+                self.stats.live_objects + self.scratch.open_scopes(),
+            ));
         }
         Ok(self.stats)
     }

@@ -3,12 +3,81 @@
 
 use std::mem;
 
+use super::producers::ListInitMatch;
 use super::recognize::list_elem_ty;
-use super::rewrite::{ChainTypes, PreparedStep, hoist_non_atom};
+use super::rewrite::PreparedStep;
 use super::rewrite_emit::emit_pipeline;
+use super::zip::StepFn1;
 use crate::Known;
-use crate::ir::{Arith, BinOp, Expr, ExprKind, Num, Pat, Span, Stmt, TypeRef};
+use crate::ir::{Arith, BinOp, Expr, ExprKind, IrType, Lang, Lit, Num, Pat, Span, Stmt, TypeRef};
 use crate::opt::fuse::{fresh_name, map_yields, yields};
+
+pub(super) struct ChainTypes {
+    pub(super) int: Option<TypeRef>,
+    pub(super) bool_ty: Option<TypeRef>,
+    pub(super) unit: Option<TypeRef>,
+}
+
+impl ChainTypes {
+    pub(super) fn from_lang(lang: &Known<'_>, typed: bool) -> Self {
+        if !typed {
+            return Self {
+                int: None,
+                bool_ty: None,
+                unit: None,
+            };
+        }
+        let named = |role: Lang| -> Option<TypeRef> {
+            lang.get(role).map(|(m, n)| {
+                TypeRef::new(IrType::Named {
+                    module: m.to_owned(),
+                    name: n.to_owned(),
+                    args: Vec::new(),
+                })
+            })
+        };
+        Self {
+            int: named(Lang::Int),
+            bool_ty: named(Lang::Bool),
+            unit: named(Lang::Unit),
+        }
+    }
+
+    pub(super) fn unit_expr(&self, span: Span) -> Expr {
+        Expr::with_ty(ExprKind::Lit(Lit::Unit), span, self.unit.clone())
+    }
+
+    pub(super) fn bool_expr(&self, b: bool, span: Span) -> Expr {
+        Expr::with_ty(ExprKind::Lit(Lit::Bool(b)), span, self.bool_ty.clone())
+    }
+
+    pub(super) fn int_expr(&self, n: i32, span: Span) -> Expr {
+        Expr::with_ty(ExprKind::Lit(Lit::Int(n)), span, self.int.clone())
+    }
+
+    pub(super) fn assign_block(&self, name: &str, value: Expr, span: Span) -> Expr {
+        Expr::with_ty(
+            ExprKind::Block(
+                vec![Stmt::Assign(name.to_owned(), value)],
+                Box::new(self.unit_expr(span)),
+            ),
+            span,
+            self.unit.clone(),
+        )
+    }
+}
+
+pub(super) fn hoist_non_atom(expr: Expr, fresh: &mut usize, hoisted: &mut Vec<Stmt>) -> Expr {
+    if matches!(expr.kind, ExprKind::Lit(_) | ExprKind::Local(_)) {
+        return expr;
+    }
+    let name = fresh_name(fresh);
+    let span = expr.span;
+    let ty = expr.ty.clone();
+    let bt = ty.clone().map_or_default(|t| vec![(name.clone(), t)]);
+    hoisted.push(Stmt::let_typed(Pat::Bind(name.clone()), bt, expr));
+    Expr::with_ty(ExprKind::Local(name), span, ty)
+}
 
 pub(super) struct DriverCtx<'a> {
     pub(super) prepared: &'a [PreparedStep],
@@ -119,6 +188,102 @@ pub(super) fn wrap_generate_or_scalar(
             out_ty.cloned(),
         )
     }
+}
+
+pub(super) fn emit_list_init_driver(
+    im: ListInitMatch,
+    ctx: &DriverCtx<'_>,
+    fresh: &mut usize,
+    pre_stmts: &mut Vec<Stmt>,
+) -> Expr {
+    let span = ctx.span;
+    let tys = ctx.tys;
+    let n_val = hoist_non_atom(im.count, fresh, pre_stmts);
+    let init_fn = StepFn1::of(im.func, true, false, fresh, pre_stmts);
+    let i_var = fresh_name(fresh);
+    let i_ty = tys.int.clone();
+    let elem = init_fn.apply(Expr::with_ty(
+        ExprKind::Var(i_var.clone()),
+        span,
+        i_ty.clone(),
+    ));
+    let step_body = emit_pipeline(ctx.prepared, elem, ctx.done_var, fresh, tys);
+    let next_i = Expr::with_ty(
+        ExprKind::Binary(
+            BinOp::Arith(Arith::Add, Num::Int),
+            Box::new(Expr::with_ty(
+                ExprKind::Var(i_var.clone()),
+                span,
+                i_ty.clone(),
+            )),
+            Box::new(tys.int_expr(1, span)),
+        ),
+        span,
+        i_ty.clone(),
+    );
+    let loop_body = Expr::with_ty(
+        ExprKind::Block(
+            vec![Stmt::Expr(step_body), Stmt::Assign(i_var.clone(), next_i)],
+            Box::new(tys.unit_expr(span)),
+        ),
+        span,
+        tys.unit.clone(),
+    );
+    let lt_cond = Expr::with_ty(
+        ExprKind::Binary(
+            BinOp::Lt,
+            Box::new(Expr::with_ty(
+                ExprKind::Var(i_var.clone()),
+                span,
+                i_ty.clone(),
+            )),
+            Box::new(n_val),
+        ),
+        span,
+        tys.bool_ty.clone(),
+    );
+    let loop_cond = if let Some(d) = ctx.done_var {
+        Expr::with_ty(
+            ExprKind::Binary(
+                BinOp::And,
+                Box::new(lt_cond),
+                Box::new(Expr::with_ty(
+                    ExprKind::Not(Box::new(Expr::with_ty(
+                        ExprKind::Var(d.to_owned()),
+                        span,
+                        tys.bool_ty.clone(),
+                    ))),
+                    span,
+                    tys.bool_ty.clone(),
+                )),
+            ),
+            span,
+            tys.bool_ty.clone(),
+        )
+    } else {
+        lt_cond
+    };
+    let loop_expr = Expr::with_ty(
+        ExprKind::Loop {
+            condition: Box::new(loop_cond),
+            body: Box::new(loop_body),
+        },
+        span,
+        tys.unit.clone(),
+    );
+    let block = Expr::with_ty(
+        ExprKind::Block(
+            vec![Stmt::Var {
+                name: i_var,
+                ty: i_ty,
+                value: tys.int_expr(0, span),
+            }],
+            Box::new(loop_expr),
+        ),
+        span,
+        tys.unit.clone(),
+    );
+    wrap_generate_or_scalar(block, ctx.is_scalar, ctx.out_ty.as_ref(), span)
 }
 
 pub(super) fn emit_range_driver(
@@ -284,10 +449,16 @@ pub(super) fn emit_gen_driver(mut gen_expr: Expr, ctx: &DriverCtx<'_>, fresh: &m
             _ => gen_body,
         }
     } else {
+        if let ExprKind::Generate { strict, .. } = &mut gen_expr.kind {
+            *strict = true;
+        }
         gen_expr.ty.clone_from(ctx.out_ty);
         if ctx.has_take
             && let Some(d) = ctx.done_var
         {
+            let ExprKind::Generate { body, .. } = &mut gen_expr.kind else {
+                unreachable!("Producer::Gen always holds Generate")
+            };
             let wrapped = mem::replace(&mut **body, tys.unit_expr(span));
             **body = wrap_if_done(d, wrapped, span, tys);
         }

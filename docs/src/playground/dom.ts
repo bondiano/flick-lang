@@ -50,13 +50,24 @@ export const configuration = (): Configuration => {
 };
 
 /** The tab a link names in its query, such as the old Transpile page's `?tab=js`. */
-export const tabInAddress = (): string => new URLSearchParams(location.search).get("tab") ?? "";
+export const tabInAddress = (): string =>
+  typeof location === "undefined" ? "" : new URLSearchParams(location.search).get("tab") ?? "";
 
 /** The compiler channel a link asks for (`main` or `release`), via query or hash. */
 export const compilerInAddress = (): string =>
-  new URLSearchParams(location.search).get("compiler")
-    ?? new URLSearchParams(location.hash.slice(1)).get("compiler")
-    ?? "";
+  typeof location === "undefined"
+    ? ""
+    : new URLSearchParams(location.search).get("compiler")
+      ?? new URLSearchParams(location.hash.slice(1)).get("compiler")
+      ?? "";
+
+/** The execution engine a link asks for (`js` or `vm`), via query or hash. */
+export const engineInAddress = (): string =>
+  typeof location === "undefined"
+    ? ""
+    : new URLSearchParams(location.search).get("engine")
+      ?? new URLSearchParams(location.hash.slice(1)).get("engine")
+      ?? "";
 
 /** Read native text entered before hydration; Flick adopts it into its model. */
 export const sourceValue = (): string => {

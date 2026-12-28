@@ -97,6 +97,15 @@ pub(super) fn emit_raw_data_load(
     lower.fw.emit(&format!(
         "{slot} = getelementptr inbounds i8, ptr {data_ptr}, {sz} {byte_off}"
     ));
+    if elem_ty == LlvmType::I1 {
+        let raw = lower.fw.fresh_reg("eb8");
+        let out = lower.fw.fresh_reg("eval");
+        lower
+            .fw
+            .emit(&format!("{raw} = load i8, ptr {slot}, align 1"));
+        lower.fw.emit(&format!("{out} = trunc i8 {raw} to i1"));
+        return LlvmVal::new(LlvmType::I1, out);
+    }
     let out = lower.fw.fresh_reg("eval");
     lower
         .fw
@@ -157,6 +166,14 @@ pub(super) fn emit_raw_data_store(
     lower.fw.emit(&format!(
         "{slot} = getelementptr inbounds i8, ptr {data_ptr}, {sz} {byte_off}"
     ));
+    if val.ty == LlvmType::I1 {
+        let b8 = lower.fw.fresh_reg("eb8s");
+        lower.fw.emit(&format!("{b8} = zext i1 {} to i8", val.repr));
+        lower
+            .fw
+            .emit(&format!("store i8 {b8}, ptr {slot}, align 1"));
+        return;
+    }
     lower.fw.emit(&format!(
         "store {} {}, ptr {slot}",
         val.ty.ir_name(),
@@ -200,11 +217,23 @@ impl FnLower<'_> {
         for (e, lv) in elems.iter().zip(&live_vec) {
             vals.push(self.lower_expr_live(e, lv)?);
         }
-        let arr = self.fw.fresh_reg("list");
-        self.fw.emit(&format!(
-            "{arr} = call ptr @flick_array_new(i32 {len}, i32 {len}, i32 {elem_size}, i32 {elem_kind}, i16 {TAG_LIST})"
-        ));
-        let arr_val = LlvmVal::new(LlvmType::Ptr, arr);
+        let arr_val = if let Some((arena_reg, _)) = self.active_arena_for(whole) {
+            self.rt.emit_arena_array_new(
+                self.mw,
+                &mut self.fw,
+                &arena_reg,
+                len,
+                elem_size,
+                elem_kind,
+                TAG_LIST,
+            )
+        } else {
+            let arr = self.fw.fresh_reg("list");
+            self.fw.emit(&format!(
+                "{arr} = call ptr @flick_array_new(i32 {len}, i32 {len}, i32 {elem_size}, i32 {elem_kind}, i16 {TAG_LIST})"
+            ));
+            LlvmVal::new(LlvmType::Ptr, arr)
+        };
         for (idx, val) in vals.into_iter().enumerate() {
             let idx_val = LlvmVal::new(LlvmType::I32, idx.to_string());
             emit_array_element_store(self, &arr_val, &idx_val, val, elem_ty, elem_size, elem_kind);
@@ -311,16 +340,26 @@ impl FnLower<'_> {
         Ok(LlvmVal::unit())
     }
 
-    /// Lowers `SpecExprKind::Each { source, pat, body }` as a contiguous `0..len` loop.
+    /// Lowers `SpecExprKind::Each { stop, source, pat, body }` as a contiguous
+    /// `0..len` loop that exits early whenever `stop` evaluates to `true`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "emits contiguous Each loop with hoisted data/SIMD metadata and optional early-exit stop guard"
+    )]
     pub(super) fn lower_each(
         &mut self,
+        stop: Option<&SpecExpr>,
         source: &SpecExpr,
         pat: &SpecPat,
         body: &SpecExpr,
-        span: Span,
+        whole: &SpecExpr,
         live_after: &BTreeSet<String>,
     ) -> Result<LlvmVal, CodegenError> {
+        let span = whole.span;
         let mut src_live = live_after.clone();
+        if let Some(st) = stop {
+            collect_used_locals(st, &self.direct_closures, &mut src_live);
+        }
         collect_used_locals(body, &self.direct_closures, &mut src_live);
         let (src_val, rel_src) = self.borrow_expr(source, &src_live)?;
         let elem_ref = collection_item_type(source.ty.as_ref());
@@ -334,12 +373,28 @@ impl FnLower<'_> {
 
         let outer_snapshot: BTreeSet<String> = self.owned.keys().cloned().collect();
         self.loop_outer_owned.push(outer_snapshot);
+        let loop_arena = self.enter_loop_arena(whole);
 
         let len = self.fw.fresh_reg("elen");
         self.fw.emit(&format!(
             "{len} = call i32 @flick_array_len(ptr {})",
             src_val.repr
         ));
+        let hoisted_data = if elem_kind == 0 {
+            let d = self.fw.fresh_reg("edata");
+            self.fw.emit(&format!(
+                "{d} = call ptr @flick_array_data(ptr {})",
+                src_val.repr
+            ));
+            Some(d)
+        } else {
+            None
+        };
+        let loop_meta = if elem_kind == 0 && stop.is_none() {
+            self.dense_each_vector_meta(source, pat, body)
+        } else {
+            None
+        };
         let idx_slot = self.fw.fresh_reg("ei");
         self.fw.emit_alloca(&idx_slot, "i32");
         self.fw.emit(&format!("store i32 0, ptr {idx_slot}"));
@@ -354,34 +409,59 @@ impl FnLower<'_> {
         let cmp = self.fw.fresh_reg("ecmp");
         self.fw
             .emit(&format!("{cmp} = icmp ult i32 {i_reg}, {len}"));
-        self.fw.emit_term(&format!(
-            "br i1 {cmp}, label %{lbl_body}, label %{lbl_done}"
-        ));
+        if let Some(stop_expr) = stop {
+            let lbl_stop = self.fw.fresh_label("each.stop");
+            self.fw.emit_term(&format!(
+                "br i1 {cmp}, label %{lbl_stop}, label %{lbl_done}"
+            ));
+            self.fw.start_block(&lbl_stop);
+            let mut stop_live = live_after.clone();
+            collect_used_locals(stop_expr, &self.direct_closures, &mut stop_live);
+            collect_used_locals(body, &self.direct_closures, &mut stop_live);
+            let stop_val = self.lower_expr_live(stop_expr, &stop_live)?;
+            let stop_i1 = self.coerce(stop_val, LlvmType::I1);
+            self.fw.emit_term(&format!(
+                "br i1 {}, label %{lbl_done}, label %{lbl_body}",
+                stop_i1.repr
+            ));
+        } else {
+            self.fw.emit_term(&format!(
+                "br i1 {cmp}, label %{lbl_body}, label %{lbl_done}"
+            ));
+        }
 
         self.fw.start_block(&lbl_body);
-        let elem_val = emit_array_element_load(
-            self,
-            &src_val,
-            &LlvmVal::new(LlvmType::I32, i_reg.clone()),
-            elem_ty,
-            elem_size,
-            elem_kind,
-        );
+        let idx_val = LlvmVal::new(LlvmType::I32, i_reg.clone());
+        let elem_val = if let Some(ref data_ptr) = hoisted_data {
+            emit_raw_data_load(self, data_ptr, &idx_val, elem_ty, elem_size)
+        } else {
+            emit_array_element_load(self, &src_val, &idx_val, elem_ty, elem_size, elem_kind)
+        };
         let saved_locals = self.locals.clone();
         let mut body_live = live_after.clone();
+        if let Some(st) = stop {
+            collect_used_locals(st, &self.direct_closures, &mut body_live);
+        }
         collect_used_locals(body, &self.direct_closures, &mut body_live);
         self.bind_irrefutable_pat(pat, elem_val, elem_ref, &body_live, span)?;
         let res_v = self.lower_expr_live(body, &body_live)?;
         if !self.fw.terminated {
             emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &res_v);
             self.trim_owned(&BTreeSet::new());
+            self.reset_loop_arena_opt(loop_arena.as_deref());
             let next_i = self.fw.fresh_reg("enxt");
             self.fw.emit(&format!("{next_i} = add nuw i32 {i_reg}, 1"));
             self.fw.emit(&format!("store i32 {next_i}, ptr {idx_slot}"));
-            self.fw.emit_term(&format!("br label %{lbl_cond}"));
+            if let Some(meta) = loop_meta {
+                self.fw
+                    .emit_term(&format!("br label %{lbl_cond}, !llvm.loop !{meta}"));
+            } else {
+                self.fw.emit_term(&format!("br label %{lbl_cond}"));
+            }
         }
         self.locals = saved_locals;
         self.fw.start_block(&lbl_done);
+        self.exit_loop_arena_opt(loop_arena.as_deref());
         self.loop_outer_owned.pop();
         if rel_src {
             emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &src_val);

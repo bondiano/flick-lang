@@ -1,6 +1,7 @@
 //! `"flick:String"` and `"flick:rt"` `Bytes` kernel intrinsics plus shared
 //! `Option`/`Result`/tuple construction helpers for `flick/native`.
 
+use flick_backend_support::specialize::SpecExpr;
 use flick_ir::{IrType, ItemKind, TypeRef};
 
 use super::expr::FnLower;
@@ -203,8 +204,9 @@ impl FnLower<'_> {
         fmod: &str,
         fname: &str,
         evaled: &[LlvmVal],
-        ret_ty: Option<&TypeRef>,
+        whole: &SpecExpr,
     ) -> Option<LlvmVal> {
+        let ret_ty = whole.ty.as_ref();
         match (fmod, fname) {
             ("flick:String", "length") if evaled.len() == 1 => {
                 let out = self.rt.emit_utf16_len(self.mw, &mut self.fw, &evaled[0]);
@@ -212,19 +214,14 @@ impl FnLower<'_> {
                 Some(out)
             }
             ("flick:String", "slice" | "flickSlice") if evaled.len() == 3 => {
-                self.rt.require_utf16(self.mw);
                 let (s_val, start, end) = if evaled[0].ty == LlvmType::Ptr {
                     (&evaled[0], &evaled[1], &evaled[2])
                 } else {
                     (&evaled[2], &evaled[0], &evaled[1])
                 };
-                let out = self.fw.fresh_reg("sslice");
-                self.fw.emit(&format!(
-                    "{out} = call ptr @flick_utf16_slice_i32(ptr {}, i32 {}, i32 {})",
-                    s_val.repr, start.repr, end.repr
-                ));
+                let out = self.emit_utf16_slice_arena_or_rc(whole, s_val, start, end);
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, s_val);
-                Some(LlvmVal::new(LlvmType::Ptr, out))
+                Some(out)
             }
             ("flick:String", "charCodeAt" | "flickCharCodeAt") if evaled.len() == 2 => {
                 self.rt.require_utf16(self.mw);
@@ -279,12 +276,7 @@ impl FnLower<'_> {
             }
 
             ("flick:rt", "bytesEmpty") if evaled.is_empty() => {
-                self.rt.require_bytes(self.mw);
-                let out = self.fw.fresh_reg("bemp");
-                self.fw.emit(&format!(
-                    "{out} = call ptr @flick_bytes_new(ptr null, i32 0)"
-                ));
-                Some(LlvmVal::new(LlvmType::Ptr, out))
+                Some(self.emit_bytes_empty_arena_or_rc(whole))
             }
             ("flick:rt", "bytesLength") if evaled.len() == 1 => {
                 self.rt.require_bytes(self.mw);

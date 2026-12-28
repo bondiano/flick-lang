@@ -6,7 +6,6 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use flick_backend_support::specialize::{SpecArm, SpecExpr, SpecExprKind, SpecPat};
-use flick_ir::{Span, TypeRef};
 
 use super::CodegenError;
 use super::expr::{FnLower, expand_direct_closure_captures};
@@ -16,21 +15,30 @@ use super::ownership::{
     arm_unconditionally_constructs_heap_adt, collect_used_locals, emit_drop_reuse_ptr,
     emit_release_val, emit_retain_val,
 };
-use super::pattern::aggregate_field_types;
 use super::types::{LlvmType, llvm_type_of_rep_unboxed};
-use super::unboxed::emit_extract_unboxed_field;
 
 impl FnLower<'_> {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "coordinates scrutinee borrowing/ownership, short-circuiting pattern test, DropReuse, and phi join"
-    )]
     pub(super) fn lower_match(
         &mut self,
         scrut: &SpecExpr,
         arms: &[SpecArm],
         whole: &SpecExpr,
         live_after: &BTreeSet<String>,
+    ) -> Result<LlvmVal, CodegenError> {
+        self.lower_match_impl(scrut, arms, whole, live_after, None)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "coordinates scrutinee borrowing/ownership, short-circuiting pattern test, DropReuse, and phi join"
+    )]
+    pub(super) fn lower_match_impl(
+        &mut self,
+        scrut: &SpecExpr,
+        arms: &[SpecArm],
+        whole: &SpecExpr,
+        live_after: &BTreeSet<String>,
+        rethrow_err: Option<(&str, &str)>,
     ) -> Result<LlvmVal, CodegenError> {
         let mut arms_live = live_after.clone();
         for arm in arms {
@@ -66,11 +74,14 @@ impl FnLower<'_> {
         let saved_locals = self.locals.clone();
         let saved_owned = self.owned.clone();
         let saved_direct = self.direct_closures.clone();
+        let saved_arena_locals = self.arena_locals.clone();
         let mut post_owned: Option<_> = None;
 
+        let match_site = self.next_match_site();
         for (idx, arm) in arms.iter().enumerate() {
             let lbl_arm = self.fw.fresh_label(&format!("match.arm{idx}"));
             let lbl_next = self.fw.fresh_label(&format!("match.next{idx}"));
+            let match_arm_hint = u32::try_from(idx).ok().map(|arm_idx| (match_site, arm_idx));
 
             let mut binders = Vec::new();
             let mut moved_unboxed_slots: Vec<usize> = Vec::new();
@@ -81,6 +92,7 @@ impl FnLower<'_> {
                 whole.span,
                 &lbl_next,
                 true,
+                match_arm_hint,
                 &mut binders,
                 &mut moved_unboxed_slots,
             )?;
@@ -135,9 +147,20 @@ impl FnLower<'_> {
             let mut arm_outer_keep = live_after.clone();
             arm_outer_keep.extend(arm_body_used.iter().cloned());
             expand_direct_closure_captures(&mut arm_outer_keep, &self.direct_closures);
-            self.trim_owned(&arm_outer_keep);
+            for b in &binders {
+                if !live_after.contains(&b.name) {
+                    arm_outer_keep.remove(&b.name);
+                }
+            }
 
-            self.settle_arm_ownership(arm, &val, scrut_owned, &binders, &arm_body_used, live_after);
+            self.settle_arm_ownership(
+                arm,
+                &val,
+                scrut_owned,
+                &binders,
+                &arm_body_used,
+                &arm_outer_keep,
+            );
 
             let body_val = self.lower_expr_live(&arm.body, live_after)?;
             if let Some(unused_tok) = self.pending_reuse.take() {
@@ -154,15 +177,25 @@ impl FnLower<'_> {
                 self.fw.emit_term(&format!("br label %{lbl_done}"));
             }
 
-            self.locals = saved_locals.clone();
-            self.owned = saved_owned.clone();
-            self.direct_closures = saved_direct.clone();
+            self.locals.clone_from(&saved_locals);
+            self.owned.clone_from(&saved_owned);
+            self.direct_closures.clone_from(&saved_direct);
+            self.arena_locals.clone_from(&saved_arena_locals);
             self.fw.start_block(&lbl_next);
         }
 
-        self.rt.require_trap(self.mw);
-        self.fw.emit("call void @llvm.trap()");
-        self.fw.emit_term("unreachable");
+        self.emit_destroy_all_arenas();
+        if let Some((err_bits, err_is_ptr)) = rethrow_err {
+            self.rt.require_par_stream(self.mw);
+            self.fw.emit(&format!(
+                "call void @flick_err_throw(i64 {err_bits}, i32 {err_is_ptr})"
+            ));
+            self.fw.emit_term("unreachable");
+        } else {
+            self.rt.require_trap(self.mw);
+            self.fw.emit("call void @llvm.trap()");
+            self.fw.emit_term("unreachable");
+        }
 
         self.fw.start_block(&lbl_done);
         if let Some(joined_owned) = post_owned {
@@ -191,7 +224,7 @@ impl FnLower<'_> {
         if let SpecExprKind::Local(name) = &scrut.kind
             && let Some(val) = self.locals.get(name).cloned()
         {
-            if !self.catalog.is_managed(val.ty) {
+            if !self.catalog.is_managed(val.ty) || self.arena_locals.contains(name) {
                 return Ok((val, false));
             }
             if self.owned.contains_key(name) {
@@ -202,13 +235,16 @@ impl FnLower<'_> {
                 return Ok((val, false));
             }
         }
+        let is_arena = self.is_arena_value_expr(scrut);
         let val = self.lower_expr_live(scrut, arms_live)?;
-        let owned = self.catalog.is_managed(val.ty);
+        let owned = self.catalog.is_managed(val.ty) && !(is_arena && val.ty == LlvmType::Ptr);
         Ok((val, owned))
     }
 
-    /// Settles RC ownership for pattern binders and the scrutinee on arm entry,
-    /// retaining live child pointers before releasing/reusing a unique parent wrapper.
+    /// Settles RC ownership for pattern binders and the scrutinee on arm entry:
+    /// 1. Retains live extracted child pointers while parent scrutinee is still alive.
+    /// 2. Trims dead/shadowed outer owned locals (which may release a borrowed scrutinee local).
+    /// 3. Installs pattern binders and releases/reuses an owned scrutinee.
     fn settle_arm_ownership(
         &mut self,
         arm: &SpecArm,
@@ -216,43 +252,48 @@ impl FnLower<'_> {
         scrut_owned: bool,
         binders: &[ExtractedBinder],
         arm_body_used: &BTreeSet<String>,
-        live_after: &BTreeSet<String>,
+        arm_outer_keep: &BTreeSet<String>,
     ) {
         let mut whole_moved = false;
-        let mut live_arm_set = arm_body_used.clone();
-        live_arm_set.extend(live_after.iter().cloned());
+        let mut new_owned: Vec<(String, LlvmVal)> = Vec::new();
 
+        // Phase 1: retain live extracted children BEFORE any outer local or scrutinee release.
         for b in binders {
             let is_live = arm_body_used.contains(&b.name);
             if !self.catalog.is_managed(b.val.ty) {
-                self.locals.insert(b.name.clone(), b.val.clone());
                 continue;
             }
             if b.is_whole_scrutinee && scrut_owned && !whole_moved {
                 if is_live {
                     whole_moved = true;
-                    self.owned.insert(b.name.clone(), b.val.clone());
-                    self.locals.insert(b.name.clone(), b.val.clone());
-                } else {
-                    self.locals.insert(b.name.clone(), b.val.clone());
+                    new_owned.push((b.name.clone(), b.val.clone()));
                 }
                 continue;
             }
             if b.pre_owned {
                 if is_live {
-                    self.owned.insert(b.name.clone(), b.val.clone());
+                    new_owned.push((b.name.clone(), b.val.clone()));
                 } else {
                     emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &b.val);
                 }
-                self.locals.insert(b.name.clone(), b.val.clone());
                 continue;
             }
             if is_live {
-                // Retain extracted child BEFORE releasing/reusing parent (nested-ownership safe).
                 emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &b.val);
-                self.owned.insert(b.name.clone(), b.val.clone());
+                new_owned.push((b.name.clone(), b.val.clone()));
             }
+        }
+
+        // Phase 2: release dead outer locals (including any borrowed scrutinee local).
+        self.trim_owned(arm_outer_keep);
+
+        // Phase 3: install binders and release/reuse an owned scrutinee.
+        for b in binders {
+            self.arena_locals.remove(&b.name);
             self.locals.insert(b.name.clone(), b.val.clone());
+        }
+        for (name, val) in new_owned {
+            self.owned.insert(name, val);
         }
 
         if scrut_owned && !whole_moved {
@@ -265,65 +306,6 @@ impl FnLower<'_> {
             } else {
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, scrut_val);
             }
-        }
-    }
-
-    pub(super) fn bind_irrefutable_pat(
-        &mut self,
-        pat: &SpecPat,
-        val: LlvmVal,
-        ty: Option<&TypeRef>,
-        live_after: &BTreeSet<String>,
-        span: Span,
-    ) -> Result<(), CodegenError> {
-        match pat {
-            SpecPat::Wild => {
-                emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &val);
-                Ok(())
-            }
-            SpecPat::Bind(name) => {
-                self.bind_local_owned(name.clone(), val, live_after);
-                Ok(())
-            }
-            SpecPat::Tuple(pats) => {
-                if let LlvmType::Agg(agg_id) = val.ty {
-                    for (i, sub) in pats.iter().enumerate() {
-                        let fld = emit_extract_unboxed_field(
-                            self.catalog,
-                            &mut self.fw,
-                            &val,
-                            agg_id,
-                            0,
-                            i,
-                        );
-                        self.bind_irrefutable_pat(sub, fld, None, live_after, span)?;
-                    }
-                    return Ok(());
-                }
-                let ftypes =
-                    aggregate_field_types(self.program, self.catalog, ty).ok_or_else(|| {
-                        CodegenError::at(span, "cannot resolve tuple layout for destructuring")
-                    })?;
-                for (i, sub) in pats.iter().enumerate() {
-                    let fld = self.rt.emit_load_aggregate_field(
-                        &mut self.fw,
-                        self.catalog,
-                        &val,
-                        &ftypes,
-                        i,
-                    );
-                    if self.catalog.is_managed(fld.ty) {
-                        emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &fld);
-                    }
-                    self.bind_irrefutable_pat(sub, fld, None, live_after, span)?;
-                }
-                emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &val);
-                Ok(())
-            }
-            _ => Err(CodegenError::at(
-                span,
-                "unsupported irrefutable pattern on native target",
-            )),
         }
     }
 }

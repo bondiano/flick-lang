@@ -4,7 +4,7 @@ use std::mem;
 
 use flick_vm_core::{VALUE_SLOT_BYTES, value_inline_bytes};
 
-use super::hamt_ops::{FRAG_BITS, MAX_SHIFT, bit_pos, dup_pair, frag, is_leaf};
+use super::hamt_ops::{EditMode, FRAG_BITS, MAX_SHIFT, bit_pos, dup_pair, frag, is_leaf};
 use super::{Data, Error, Fuel, Heap, ObjectId, ObjectToken, Value, charge, unsupported};
 
 const MAX_BRANCH_CHILDREN: usize = 32;
@@ -48,10 +48,12 @@ pub(super) fn alloc_single_leaf(
     hash: u32,
     key: &Value,
     val: &Value,
+    mode: EditMode,
 ) -> Result<Value, Error> {
     let (k, v) = dup_pair(heap, key, val)?;
     heap.try_allocate(Data::HamtLeaf {
         hash,
+        edit_token: mode.token(),
         entries: vec![(k, v)],
     })
 }
@@ -74,6 +76,10 @@ pub(super) fn dup_entry_pairs(
     Ok(out)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "recursive HAMT leaf splitter threads shift, both leaf hashes, edit mode, and fuel"
+)]
 pub(super) fn split_leaves(
     heap: &mut Heap,
     shift: u32,
@@ -81,6 +87,7 @@ pub(super) fn split_leaves(
     h1: u32,
     new_leaf: Value,
     h2: u32,
+    mode: EditMode,
     fuel: Fuel<'_>,
 ) -> Result<Value, Error> {
     if let Err(err) = charge(fuel, 1) {
@@ -101,10 +108,12 @@ pub(super) fn split_leaves(
             h1,
             new_leaf,
             h2,
+            mode,
             fuel,
         )?;
         return heap.try_allocate(Data::HamtBranch {
             bitmap: bit_pos(f1),
+            edit_token: mode.token(),
             children: vec![kid],
         });
     }
@@ -121,14 +130,21 @@ pub(super) fn split_leaves(
     } else {
         vec![new_leaf, dup_existing]
     };
-    heap.try_allocate(Data::HamtBranch { bitmap, children })
+    heap.try_allocate(Data::HamtBranch {
+        bitmap,
+        edit_token: mode.token(),
+        children,
+    })
 }
 
 fn read_branch_children(
     heap: &Heap,
     branch_id: ObjectId,
 ) -> Result<(u32, usize, [Option<ObjectId>; MAX_BRANCH_CHILDREN]), Error> {
-    let Data::HamtBranch { bitmap, children } = &heap.object(branch_id)?.data else {
+    let Data::HamtBranch {
+        bitmap, children, ..
+    } = &heap.object(branch_id)?.data
+    else {
         return Err(unsupported("expected HAMT branch"));
     };
     if children.len() > MAX_BRANCH_CHILDREN {
@@ -153,6 +169,7 @@ fn dup_branch_copy(
     bitmap_clear: u32,
     skip_idx: Option<usize>,
     mut inserted: Option<(usize, Value)>,
+    mode: EditMode,
 ) -> Result<Value, Error> {
     let (bitmap, len, ids) = match read_branch_children(heap, branch_id) {
         Ok(snap) => snap,
@@ -203,8 +220,12 @@ fn dup_branch_copy(
             children[ins_idx] = val;
         }
     }
+    if mode.is_session() {
+        heap.record_transient_copied_node();
+    }
     heap.try_allocate(Data::HamtBranch {
         bitmap: (bitmap | bitmap_or) & !bitmap_clear,
+        edit_token: mode.token(),
         children,
     })
 }
@@ -216,13 +237,17 @@ pub(super) fn finish_branch_insert(
     bit: u32,
     idx: usize,
     inserted: Value,
+    mode: EditMode,
 ) -> Result<NodeUpdate, Error> {
     if node_unique {
         if let Err(err) = heap.reserve_growth_bytes(VALUE_SLOT_BYTES) {
             let _ = heap.drop_value(inserted);
             return Err(err);
         }
-        let Data::HamtBranch { bitmap, children } = &mut heap.object_mut(branch_id)?.data else {
+        let Data::HamtBranch {
+            bitmap, children, ..
+        } = &mut heap.object_mut(branch_id)?.data
+        else {
             let _ = heap.drop_value(inserted);
             return Err(unsupported("expected HAMT branch"));
         };
@@ -230,6 +255,9 @@ pub(super) fn finish_branch_insert(
         children.insert(idx, inserted);
         heap.refresh_object_bytes(branch_id)?;
         heap.record_reuse();
+        if mode.is_session() {
+            heap.record_transient_in_place_edit();
+        }
         return Ok(NodeUpdate::MutatedInPlace);
     }
     Ok(NodeUpdate::Replaced(dup_branch_copy(
@@ -239,6 +267,7 @@ pub(super) fn finish_branch_insert(
         0,
         None,
         Some((idx, inserted)),
+        mode,
     )?))
 }
 
@@ -248,6 +277,7 @@ pub(super) fn finish_branch_replace(
     node_unique: bool,
     idx: usize,
     replacement: Value,
+    mode: EditMode,
 ) -> Result<NodeUpdate, Error> {
     if node_unique {
         let old_child = {
@@ -260,6 +290,9 @@ pub(super) fn finish_branch_replace(
         heap.drop_value(old_child)?;
         heap.refresh_object_bytes(branch_id)?;
         heap.record_reuse();
+        if mode.is_session() {
+            heap.record_transient_in_place_edit();
+        }
         return Ok(NodeUpdate::MutatedInPlace);
     }
     Ok(NodeUpdate::Replaced(dup_branch_copy(
@@ -269,6 +302,7 @@ pub(super) fn finish_branch_replace(
         0,
         Some(idx),
         Some((idx, replacement)),
+        mode,
     )?))
 }
 
@@ -279,6 +313,7 @@ pub(super) fn finish_branch_delete(
     bit: u32,
     idx: usize,
     updated_child: Value,
+    mode: EditMode,
 ) -> Result<NodeUpdate, Error> {
     let (len, other_rep) = {
         let Data::HamtBranch { children, .. } = &heap.object(branch_id)?.data else {
@@ -299,7 +334,9 @@ pub(super) fn finish_branch_delete(
         }
         if node_unique {
             let old_child = {
-                let Data::HamtBranch { bitmap, children } = &mut heap.object_mut(branch_id)?.data
+                let Data::HamtBranch {
+                    bitmap, children, ..
+                } = &mut heap.object_mut(branch_id)?.data
                 else {
                     return Err(unsupported("expected HAMT branch"));
                 };
@@ -309,6 +346,9 @@ pub(super) fn finish_branch_delete(
             heap.drop_value(old_child)?;
             heap.refresh_object_bytes(branch_id)?;
             heap.record_reuse();
+            if mode.is_session() {
+                heap.record_transient_in_place_edit();
+            }
             return Ok(NodeUpdate::MutatedInPlace);
         }
         return Ok(NodeUpdate::Replaced(dup_branch_copy(
@@ -318,12 +358,13 @@ pub(super) fn finish_branch_delete(
             bit,
             Some(idx),
             None,
+            mode,
         )?));
     }
     if len == 1 && is_leaf(heap, &updated_child)? {
         return Ok(NodeUpdate::Replaced(updated_child));
     }
-    finish_branch_replace(heap, branch_id, node_unique, idx, updated_child)
+    finish_branch_replace(heap, branch_id, node_unique, idx, updated_child, mode)
 }
 
 pub(super) fn inplace_leaf_push(
@@ -331,6 +372,7 @@ pub(super) fn inplace_leaf_push(
     leaf_id: ObjectId,
     key: &Value,
     val: &Value,
+    mode: EditMode,
 ) -> Result<(), Error> {
     let extra = value_inline_bytes(key).saturating_add(value_inline_bytes(val));
     heap.reserve_growth_bytes(extra)?;
@@ -342,6 +384,9 @@ pub(super) fn inplace_leaf_push(
     entries.push((k, v));
     heap.refresh_object_bytes(leaf_id)?;
     heap.record_reuse();
+    if mode.is_session() {
+        heap.record_transient_in_place_edit();
+    }
     Ok(())
 }
 
@@ -351,6 +396,7 @@ pub(super) fn inplace_leaf_replace(
     idx: usize,
     key: &Value,
     val: &Value,
+    mode: EditMode,
 ) -> Result<(), Error> {
     let old_bytes = {
         let Data::HamtLeaf { entries, .. } = &heap.object(leaf_id)?.data else {
@@ -373,6 +419,9 @@ pub(super) fn inplace_leaf_replace(
     heap.drop_value(old_v)?;
     heap.refresh_object_bytes(leaf_id)?;
     heap.record_reuse();
+    if mode.is_session() {
+        heap.record_transient_in_place_edit();
+    }
     Ok(())
 }
 
@@ -380,6 +429,7 @@ pub(super) fn inplace_leaf_remove(
     heap: &mut Heap,
     leaf_id: ObjectId,
     idx: usize,
+    mode: EditMode,
 ) -> Result<(), Error> {
     let (old_k, old_v) = {
         let Data::HamtLeaf { entries, .. } = &mut heap.object_mut(leaf_id)?.data else {
@@ -391,6 +441,9 @@ pub(super) fn inplace_leaf_remove(
     heap.drop_value(old_v)?;
     heap.refresh_object_bytes(leaf_id)?;
     heap.record_reuse();
+    if mode.is_session() {
+        heap.record_transient_in_place_edit();
+    }
     Ok(())
 }
 

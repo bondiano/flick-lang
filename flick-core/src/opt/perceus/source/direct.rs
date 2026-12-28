@@ -129,7 +129,9 @@ impl<'a> Lower<'a> {
     pub(super) fn direct_body(&mut self, name: &Name) -> Result<(), LowerError> {
         let (dicts, function) = self.function(name).expect("a promised function");
         let span = function.span;
-        let (params, body) = parameters(function).expect("a promised function");
+        let (params, raw_body) = parameters(function).expect("a promised function");
+        let fused_body = self.maybe_fuse_list(name, raw_body);
+        let body = fused_body.as_ref().unwrap_or(raw_body);
         let given = abstract_params(dicts);
         let locals: Vec<Local> = (0..given.len() + params.len())
             .map(|index| u32::try_from(index).map_err(|_| LowerError::Limit(span)))

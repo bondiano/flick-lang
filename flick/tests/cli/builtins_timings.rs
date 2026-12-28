@@ -71,10 +71,7 @@ fn a_warm_repl_phrase_lowers_no_built_in_module() {
     };
     run();
     let warm = run();
-    assert!(
-        warm.contains("built-in modules read from their cache"),
-        "{warm}"
-    );
+    assert!(warm.contains("built-in IR index header read"), "{warm}");
     for phase in ["built-in modules checked", "built-in modules lowered"] {
         assert!(!warm.contains(phase), "{phase}: {warm}");
     }

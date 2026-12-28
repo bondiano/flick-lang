@@ -3,13 +3,14 @@
 use std::collections::BTreeSet;
 use std::ptr;
 
+use flick_backend_support::specialize::loop_range::NoWrapFlags;
 use flick_backend_support::specialize::{SpecExpr, SpecExprKind};
-use flick_ir::{BinOp, IrType, Lang, Lit};
+use flick_ir::{BinOp, IrType, Lang, Lit, Num};
 
 use super::CodegenError;
 use super::closure::{emit_partial_application, lower_lambda};
 use super::expr::FnLower;
-use super::expr_ctrl::expr_kind_name;
+use super::expr_util::expr_kind_name;
 use super::numeric::{LlvmVal, emit_binary_scalar_proven, emit_neg, emit_not, emit_scalar_lit};
 use super::ownership::{collect_used_locals, emit_release_val, emit_retain_val};
 use super::pattern::aggregate_field_types;
@@ -74,7 +75,12 @@ impl FnLower<'_> {
                 collect_used_locals(rhs, &self.direct_closures, &mut lhs_live);
                 let (l, rel_l) = self.borrow_expr(lhs, &lhs_live)?;
                 let (r, rel_r) = self.borrow_expr(rhs, live_after)?;
-                let out = self.rt.emit_utf16_concat(self.mw, &mut self.fw, &l, &r);
+                let out = if let Some((arena_reg, _)) = self.active_arena_for(expr) {
+                    self.rt
+                        .emit_arena_utf16_concat(self.mw, &mut self.fw, &arena_reg, &l, &r)
+                } else {
+                    self.rt.emit_utf16_concat(self.mw, &mut self.fw, &l, &r)
+                };
                 if rel_r {
                     emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &r);
                 }
@@ -104,17 +110,55 @@ impl FnLower<'_> {
                     }
                     return Ok(out);
                 }
-                let l = self.lower_expr_live(lhs, &lhs_live)?;
-                let r = self.lower_expr_live(rhs, live_after)?;
-                let operand_num = lhs.ty.as_ref().and_then(|t| num_of_type(self.program, t));
+                let raw_lhs = match &lhs.kind {
+                    SpecExprKind::Box { expr: inner, .. } => inner.as_ref(),
+                    _ => lhs.as_ref(),
+                };
+                let raw_rhs = match &rhs.kind {
+                    SpecExprKind::Box { expr: inner, .. } => inner.as_ref(),
+                    _ => rhs.as_ref(),
+                };
+                let mut l = self.lower_expr_live(raw_lhs, &lhs_live)?;
+                let mut r = self.lower_expr_live(raw_rhs, live_after)?;
+                let operand_num = raw_lhs
+                    .ty
+                    .as_ref()
+                    .or(lhs.ty.as_ref())
+                    .and_then(|t| num_of_type(self.program, t));
+                if l.ty == LlvmType::Ptr && r.ty != LlvmType::Ptr {
+                    l = self.coerce(l, r.ty);
+                } else if r.ty == LlvmType::Ptr && l.ty != LlvmType::Ptr {
+                    r = self.coerce(r, l.ty);
+                } else if l.ty == LlvmType::Ptr
+                    && r.ty == LlvmType::Ptr
+                    && let Some(num) = operand_num
+                {
+                    let sty = match num {
+                        Num::Int | Num::UInt32 => LlvmType::I32,
+                        Num::Int8 | Num::UInt8 => LlvmType::I8,
+                        Num::Int16 | Num::UInt16 => LlvmType::I16,
+                        Num::Int64 | Num::UInt64 => LlvmType::I64,
+                        Num::Float32 => LlvmType::F32,
+                        Num::Float => LlvmType::F64,
+                        Num::BigInt => LlvmType::Ptr,
+                    };
+                    l = self.coerce(l, sty);
+                    r = self.coerce(r, sty);
+                }
                 let node_id = ptr::from_ref(expr) as usize;
-                let (proven_urem, proven_no_wrap) = match &self.active_range_proof {
+                let (proven_urem, mut proven_no_wrap) = match &self.active_range_proof {
                     Some(proof) => (
                         proof.urem_nodes.contains(&node_id),
                         proof.no_wrap_nodes.get(&node_id).copied(),
                     ),
                     None => (false, None),
                 };
+                if proven_no_wrap.is_none() && self.is_dense_index_step_expr(expr) {
+                    proven_no_wrap = Some(NoWrapFlags {
+                        nsw: true,
+                        nuw: true,
+                    });
+                }
                 emit_binary_scalar_proven(
                     &mut self.fw,
                     *op,
@@ -135,11 +179,16 @@ impl FnLower<'_> {
                 Ok(emit_not(&mut self.fw, &v))
             }
             SpecExprKind::Ignore(inner) => {
+                let is_arena = self.is_arena_value_expr(inner);
                 let v = self.lower_expr_live(inner, live_after)?;
-                emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &v);
+                if !(is_arena && v.ty == LlvmType::Ptr) {
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &v);
+                }
                 Ok(LlvmVal::unit())
             }
-            SpecExprKind::Loop { condition, body } => self.lower_while(condition, body, live_after),
+            SpecExprKind::Loop { condition, body } => {
+                self.lower_while(condition, body, expr, live_after)
+            }
             SpecExprKind::ControlLoop {
                 id,
                 condition,
@@ -150,16 +199,18 @@ impl FnLower<'_> {
                 self.lower_loop_exit(id, value.as_deref(), expr)
             }
             SpecExprKind::Match(scrut, arms) => self.lower_match(scrut, arms, expr, live_after),
-            SpecExprKind::Tuple(elems) => self.lower_tuple(elems, expr.ty.as_ref(), live_after),
+            SpecExprKind::Tuple(elems) => self.lower_tuple(elems, expr, live_after),
             SpecExprKind::List(elems) => self.lower_list(elems, expr, live_after),
             SpecExprKind::Generate { body, .. } => self.lower_generate(body, expr, live_after),
             SpecExprKind::Yield(inner) => self.lower_yield(inner, expr.span, live_after),
             SpecExprKind::Each {
-                source, pat, body, ..
-            } => self.lower_each(source, pat, body, expr.span, live_after),
-            SpecExprKind::Record { fields, .. } => {
-                self.lower_record(fields, expr.ty.as_ref(), live_after)
-            }
+                stop,
+                source,
+                pat,
+                body,
+                ..
+            } => self.lower_each(stop.as_deref(), source, pat, body, expr, live_after),
+            SpecExprKind::Record { fields, .. } => self.lower_record(fields, expr, live_after),
             SpecExprKind::RecordOverlay(left, right) => {
                 self.lower_record_overlay(left, right, expr.ty.as_ref(), expr.span, live_after)
             }
@@ -245,7 +296,8 @@ impl FnLower<'_> {
             SpecExprKind::Construct { ctor, .. } => {
                 self.lower_nullary_ctor(ctor, expr.ty.as_ref(), expr.span)
             }
-            SpecExprKind::CallDirect { target, dicts } => {
+            SpecExprKind::CallDirect { target, dicts }
+            | SpecExprKind::CallFallback { target, dicts } => {
                 if !dicts.is_empty() {
                     return Err(CodegenError::at(
                         expr.span,
@@ -271,11 +323,26 @@ impl FnLower<'_> {
                     Ok(emit_partial_application(self, &sig, &[]))
                 }
             }
+            SpecExprKind::CallForeign {
+                module,
+                name,
+                dicts,
+                ..
+            } if dicts.is_empty() => self.lower_foreign_call(module, name, &[], expr, live_after),
             SpecExprKind::App { .. } => self.lower_app(expr, live_after),
             SpecExprKind::Lambda { params, body } => {
                 lower_lambda(self, params, body, expr, live_after)
             }
-            SpecExprKind::Handle(handler) => self.lower_handle(handler, expr.span, live_after),
+            SpecExprKind::Handle(handler) => self.lower_handle(handler, expr, live_after),
+            SpecExprKind::Task(body) => self.lower_task_expr(body, expr, live_after),
+            SpecExprKind::Await(inner) => self.lower_await_expr(inner, expr, live_after),
+            SpecExprKind::ReadOwnerEvidence => self.lower_read_owner_evidence(expr.span),
+            SpecExprKind::WithOwnerEvidence(owner, inner) => {
+                self.lower_with_owner_evidence(owner, inner, expr.span, live_after)
+            }
+            SpecExprKind::Within(owner, inner) => {
+                self.lower_within_owner(owner, inner, expr.span, live_after)
+            }
             SpecExprKind::Storage(op, args, _) => self.lower_storage(op, args, expr, live_after),
             SpecExprKind::Box { expr: inner, .. } => {
                 let v = self.lower_expr_live(inner, live_after)?;
@@ -290,7 +357,11 @@ impl FnLower<'_> {
             SpecExprKind::Unbox {
                 expr: inner, to_ty, ..
             } => {
-                let v = self.lower_expr_live(inner, live_after)?;
+                let raw_inner = match &inner.kind {
+                    SpecExprKind::Box { expr: raw, .. } => raw.as_ref(),
+                    _ => inner.as_ref(),
+                };
+                let v = self.lower_expr_live(raw_inner, live_after)?;
                 let target = self.catalog.resolve_type(self.program, to_ty);
                 if v.ty == target {
                     Ok(v)
@@ -329,5 +400,25 @@ impl FnLower<'_> {
                     if lang_of(self.program, module, name) == Some(Lang::String)
             )
         })
+    }
+
+    pub(super) fn eval_args(
+        &mut self,
+        args: &[&SpecExpr],
+        params: &[(String, LlvmType)],
+        live_after: &BTreeSet<String>,
+    ) -> Result<Vec<LlvmVal>, CodegenError> {
+        let mut live_after_arg = vec![BTreeSet::new(); args.len()];
+        let mut acc = live_after.clone();
+        for idx in (0..args.len()).rev() {
+            live_after_arg[idx].clone_from(&acc);
+            collect_used_locals(args[idx], &self.direct_closures, &mut acc);
+        }
+        let mut out = Vec::with_capacity(args.len());
+        for ((arg, (_, pty)), arg_live) in args.iter().zip(params).zip(&live_after_arg) {
+            let v = self.lower_expr_live(arg, arg_live)?;
+            out.push(self.coerce(v, *pty));
+        }
+        Ok(out)
     }
 }

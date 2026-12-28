@@ -13,9 +13,16 @@
 
 mod analyze;
 mod analyze_chains;
+pub mod materialize;
+mod materialize_emit;
+mod materialize_mut;
+mod materialize_tail;
+#[cfg(test)]
+mod materialize_tests;
 pub mod ops;
 mod safety;
 mod safety_escape;
+pub mod session;
 #[cfg(test)]
 mod tests;
 
@@ -26,6 +33,8 @@ use crate::Known;
 use crate::ir::{Expr, Module};
 
 pub use analyze::{analyze_module, analyze_module_stats};
+pub use materialize::{MaterializeResult, materialize_expr, materialize_module};
+pub use session::{SessionMarker, SessionOp, TRANSIENT_MODULE};
 
 /// Collection families for which a target backend provides edit-token transient
 /// sessions. Disabled (`TransientCaps::NONE`) by default so targets without
@@ -53,6 +62,22 @@ impl TransientCaps {
 
     /// Full Go backend transient session support (`HashMap`, `HashSet`, `Trie`, `HashRing`).
     pub const ALL_GO: Self = Self {
+        hashmap: true,
+        hashset: true,
+        trie: true,
+        hashring: true,
+    };
+
+    /// Full VM transient session support (`HashMap`, `HashSet`, `Trie`, `HashRing`).
+    pub const ALL_VM: Self = Self {
+        hashmap: true,
+        hashset: true,
+        trie: true,
+        hashring: true,
+    };
+
+    /// Full LLVM native transient session support (`HashMap`, `HashSet`, `Trie`, `HashRing`).
+    pub const ALL_NATIVE: Self = Self {
         hashmap: true,
         hashset: true,
         trie: true,
