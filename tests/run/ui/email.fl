@@ -9,21 +9,28 @@ import Ui.Html as Html
 type alias Order = { customer : String; items : List (String, Int) }
 
 line : (String, Int) -> N.Node Unit
-let line (name, count) =
-  N.element (N.Html "li") [] [] [N.text (name ++ " × " ++ show count)]
+let line (name, count) = N.element (N.Html "li") [] [] [N.text (name ++ " × " ++ show count)]
 
 email : Order -> N.Node Unit
 let email order =
   N.element (N.Html "div") [{ name = "class"; value = "mail" }] [] [
-    N.element (N.Html "h2") [
-      { name = "aria-label"; value = "Order \"7\"" },
-      { name = "data-order"; value = "7" },
-    ] [] [N.text "Your order"],
+    N.element
+      (N.Html "h2")
+      [
+        { name = "aria-label"; value = "Order \"7\"" },
+        { name = "data-order"; value = "7" },
+      ]
+      []
+      [N.text "Your order"],
     N.element (N.Html "p") [] [] [N.text ("Hello, " ++ order.customer ++ "!")],
     N.element N.ListNode [] [] (List.map line order.items),
-    N.element N.Link [
-      { name = "href"; value = "https://shop.example/orders?id=7&from=mail" },
-    ] [] [N.text "Track your order"],
+    N.element
+      N.Link
+      [
+        { name = "href"; value = "https://shop.example/orders?id=7&from=mail" },
+      ]
+      []
+      [N.text "Track your order"],
   ]
 
 main : Unit ->{Host.Console} Unit

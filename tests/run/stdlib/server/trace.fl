@@ -65,13 +65,17 @@ let page _ =
   let count =
     try stock "tea" with
     | Rpc.ClientError _ -> 0
-  let body = Tracer.with_span "flick.render" options (task {
-    let label =
-      try show count ++ " at " ++ show (price "jam") with
-      | Rpc.ClientError _ -> "no price"
-    let page_node : N.Node Unit = N.text label
-    Result.with_default "invalid" (Html.render page_node)
-  })
+  let body =
+    Tracer.with_span
+      "flick.render"
+      options
+      (task {
+        let label =
+          try show count ++ " at " ++ show (price "jam") with
+          | Rpc.ClientError _ -> "no price"
+        let page_node : N.Node Unit = N.text label
+        Result.with_default "invalid" (Html.render page_node)
+      })
   Http.ServerResponse.text body Http.ServerResponse.defaults
 
 same : String -> String ->{IO} String

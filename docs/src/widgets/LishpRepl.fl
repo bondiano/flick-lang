@@ -262,12 +262,16 @@ let header_view model m =
   }
 
 files_strip : Model -> Ui
-let files_strip m = if m.show_files then ui {
+let files_strip m =
+  if m.show_files then
+    ui {
       div { class_name = "lishp-repl-files" }
         span { class_name = "lishp-repl-presets-label" }
           text (if m.ru then "Виртуальная ФС:" else "In-memory FileSystem:")
         Ui.fragment (List.map render_file_badge m.files)
-    } else Ui.fragment []
+    }
+  else
+    Ui.fragment []
 
 prompt_row : Site.Port Model -> Model -> String -> Ui
 let prompt_row model m current_draft =
@@ -294,7 +298,10 @@ let prompt_row model m current_draft =
         textarea {
           value = current_draft
           placeholder
-          on_input = Ui.Event.latest (fun event -> task { Site.dispatch model ({ ..._; draft = event.value }) })
+          on_input =
+            Ui.Event.latest (fun event -> task {
+              Site.dispatch model ({ ..._; draft = event.value })
+            })
         }
       Ui.with_host
         { ...Ui.host; class_name = Some "lishp-repl-btn lishp-repl-btn-primary" }

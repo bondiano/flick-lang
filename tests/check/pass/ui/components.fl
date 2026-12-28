@@ -17,5 +17,9 @@ let family = {
   name = "Parent"
   init = 0
   update = fun _ n -> Core.stay n
-  view = fun n -> [Child.nodes [N.text (show n)], Child.child "a" child identity, Child.child "b" child identity]
+  view = fun n -> [
+    Child.nodes [N.text (show n)],
+    Child.child "a" child identity,
+    Child.child "b" child identity,
+  ]
 }
