@@ -4,10 +4,10 @@ type File (s : Region)
 
 service Files =
   open : forall s. String ->{Scope s} File s
-  read : forall s. File s ->{} String
+  read : forall s. File s -> String
 
 service Within (s : Region) =
-  get : Unit ->{} File s
+  get : Unit -> File s
 
 render : Unit ->{Files, Within s} String
 let render () = Files.read (Within.get ())

@@ -1,7 +1,7 @@
 ---
 title: Переход на версию 0.5
 description: Изменения после Flick 0.1.0 и инструкции по обновлению проекта до версии 0.5.
-source_hash: "915a2c26f0a5c307"
+source_hash: "f8064ae588a423b5"
 ---
 
 Проект на Flick 0.4 обновляйте по разделу [Изменения в 0.5](#изменения-в-05).
@@ -1083,7 +1083,7 @@ memory IR не становится новым полем сериализова
 | `[build] schema-aot = true` | `[target.js] schema-aot = true` |
 | `[build] effect = "rt"` | `[target.js] runtime = "rt"` (или не указывать; `"rt"` — по умолчанию) |
 | `[build] effect = "effect"` | `[target.js] runtime = "effect"` |
-| `[build] ui = "./renderer.mjs"` | `[target.js] ui = "./renderer.mjs"` |
+| `[build] ui = "./renderer.mjs"` | Удалите параметр и перейдите на [программы MVU](../../reference/ui/) |
 
 Запустите `flick <cmd> --help` (или `flick <cmd> --target <name> --help`), чтобы
 увидеть опции выбранного бэкенда для этой команды. Неизвестные или

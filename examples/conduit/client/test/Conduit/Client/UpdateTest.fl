@@ -13,6 +13,31 @@ step : Model -> Msg -> Model
 let step model msg = Core.next_model (update model msg)
 
 suite "client state" {
+  test "a transient failure keeps protected forms closed until a new visit" {
+    let opening = step State.init (Visit Settings (Some "token"))
+    let failure = update opening (Failed [("", ["Unavailable"])])
+    let blocked = Core.next_model failure
+    expect blocked.load_failed |> to.equal true
+    expect (List.length (Core.next_cmds failure)) |> to.equal 0
+    expect (List.length (Core.next_cmds (update blocked (Edit Fields.Submit)))) |> to.equal 0
+    let retry = update blocked (Visit Settings (Some "token"))
+    expect (Core.next_model retry).load_failed |> to.equal false
+    let restoring =
+      match Core.next_cmds retry with
+      | [Fetch (Some "token") Restore] -> true
+      | _ -> false
+    expect restoring |> to.equal true
+  }
+
+  test "a tags failure preserves the feed and differs from an empty tag list" {
+    let feed = { ...State.init.feed; articlesCount = 12 }
+    let previous = step State.init (Listed feed (Some ["old"]))
+    let unavailable = step previous (Listed feed None)
+    expect unavailable.feed.articlesCount |> to.equal 12
+    expect unavailable.popular |> to.equal None
+    expect (step unavailable (Listed feed (Some []))).popular |> to.equal (Some [])
+  }
+
   test "a protected deep link restores the session before loading the editor" {
     let next = update State.init (Visit (Editor (Some "example")) (Some "token"))
     let restoring =
@@ -48,7 +73,16 @@ suite "client state" {
   }
 
   test "the tag form trims, deduplicates and clears on navigation" {
-    let once = step (step State.init (Edit (Fields.Input "tags" " flick "))) AddTag
+    let user = {
+      email = "ada@example.com"
+      username = "ada"
+      token = "token"
+      bio = None
+      image = None
+    }
+    let restoring = step State.init (Visit (Editor None) (Some user.token))
+    let editor = step restoring (Restored (Some user))
+    let once = step (step editor (Edit (Fields.Input "tags" " flick "))) AddTag
     let twice = step (step once (Edit (Fields.Input "tags" "flick"))) AddTag
     expect twice.tags |> to.equal ["flick"]
     expect (State.value twice.form "tags") |> to.equal ""

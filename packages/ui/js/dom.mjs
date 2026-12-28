@@ -17,7 +17,7 @@ function readSnapshot(container, app, id) {
 // and an abort signal for any work started by its command sink.
 export function mount(container, app, {
   project, validate, hydrate = false, onError = console.error,
-  onCommand, onCommit, onRestart,
+  onCommand, onCommit, onRestart, deferCommandPaint = false,
 }) {
   if (live.has(container)) throw new Error('Root already mounted');
   const id = container.getAttribute('data-ui-root');
@@ -85,7 +85,13 @@ export function mount(container, app, {
           nextLog = app.record(msg)(started)(nextLog);
           for (const cmd of started) commands.push([cmd, source]);
         }
-        paint(next, nextLog);
+        // A task-backed input may accept its draft in a later message. Keep
+        // the live value and selection until that transition arrives.
+        if (deferCommandPaint && commands.length && Object.is(next, model)) {
+          commit(next, bindings, nextLog);
+        } else {
+          paint(next, nextLog);
+        }
         for (const [cmd, source] of commands) {
           if (!active) break;
           if (!onCommand) throw new Error('No command sink for this root');

@@ -22,6 +22,7 @@ import Conduit.Client.View as View exposing (Ui)
 import Conduit.Client.State as State exposing (Model, Msg(..), Command(..), Request)
 import Conduit.Client.Requests as Requests
 import Conduit.Client.Update as Update
+import Route as Url
 import Ui.Node as N
 import Ui.Web as Web
 import Ui.Html as Html
@@ -41,7 +42,18 @@ let body model =
 
 view : Model -> Ui
 let view model =
-  let page = if model.loading then View.box "container page" [N.text "Loading..."] else body model
+  let page =
+    if model.loading then
+      View.box "container page" [N.text "Loading..."]
+    else if model.load_failed then
+      // A regular link retries the entire visit, including session restoration.
+      let href = View.attr "href" (Url.print Page.url model.page)
+      View.box "container page" [
+        View.problems model.problems,
+        N.element N.Link [href] [] [N.text "Try again"],
+      ]
+    else
+      body model
   N.fragment [View.navbar model.reader, page, View.page_footer]
 
 /// Credentials and password keystrokes must not be retained in the event log.

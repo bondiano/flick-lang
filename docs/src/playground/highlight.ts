@@ -60,10 +60,16 @@ export const loadHighlighting = (): Promise<void> => {
         typescript.default,
       ],
     });
-    // The JS regex engine compiles the grammar lazily. Do this during idle
-    // initialization, before the first hover spends its line budget on it.
-    for (const lang of ["flick", "fln", "javascript", "typescript"]) {
-      ready.codeToTokensBase('let value = "text"', { lang, theme: "flick-signal" });
+    // Compile lazy regular expressions on a fixed, short sample. Only the
+    // bootstrap has no deadline. All user input keeps Shiki's line budget.
+    const samples = {
+      flick: 'let value = "text"',
+      fln: 'value = "text"',
+      javascript: 'const value = "text";',
+      typescript: 'export const value: string = "text";',
+    };
+    for (const [lang, sample] of Object.entries(samples)) {
+      ready.codeToTokensBase(sample, { lang, theme: "flick-signal", tokenizeTimeLimit: 0 });
     }
     highlighter = ready;
   })().catch((error: unknown) => {

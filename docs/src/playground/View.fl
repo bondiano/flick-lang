@@ -61,7 +61,10 @@ let result_pane model m =
         {
           ...Ui.host
           id = Some "fp-frame"
-          data = [("flick-preserve", ""), ("title", tr m.locale "Preview of the program" "Предпросмотр программы")]
+          data = [
+            ("flick-preserve", ""),
+            ("title", tr m.locale "Preview of the program" "Предпросмотр программы"),
+          ]
         }
         div {
           class_name =
@@ -193,18 +196,20 @@ let view model m = ui {
         else
           empty
       )
-      (keyed "panes" (div
-        { class_name = "fp-panes" }
-        (source_pane { model; m })
-        // The splitter owns its pointer capture and live accessibility state.
-        (Ui.with_host
-          {
-            ...Ui.host
-            data = [
-              ("flick-preserve", ""),
-              ("label", tr m.locale "Resize the panels" "Изменить размер панелей"),
-            ]
-          }
-          (div { class_name = "fp-split-host" }))
-        (result_pane model m)))
+      (keyed
+        "panes"
+        (div
+          { class_name = "fp-panes" }
+          (source_pane { model; m })
+          // The splitter owns its pointer capture and live accessibility state.
+          (Ui.with_host
+            {
+              ...Ui.host
+              data = [
+                ("flick-preserve", ""),
+                ("label", tr m.locale "Resize the panels" "Изменить размер панелей"),
+              ]
+            }
+            (div { class_name = "fp-split-host" }))
+          (result_pane model m)))
 }

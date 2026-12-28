@@ -34,6 +34,7 @@ api = [
 e2e = [
   "flick build --package server",
   "pnpm --dir client build",
+  "node --test client/test/session.test.mjs",
   """
   set -e
   trap 'kill $server 2>/dev/null; docker stop conduit-e2e-db >/dev/null' EXIT

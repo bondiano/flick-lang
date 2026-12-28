@@ -13,7 +13,6 @@ let request policy value = {
   value
 }
 
-
 main : Unit ->{Host.Console} Unit
 let main () =
   let first = C.submit (request Core.Latest "old") C.empty

@@ -101,8 +101,7 @@ let playground_button input model =
         [("aria-label", label), ("title", label)]
         button {
           disabled = false
-          on_click =
-            Ui.Event.latest (fun _ -> task { open_example input model })
+          on_click = Ui.Event.latest (fun _ -> task { open_example input model })
         }
           Elements.icon "external"
           span { class_name = "sr-only" } (text label)

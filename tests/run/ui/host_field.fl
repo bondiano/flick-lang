@@ -7,13 +7,17 @@ import Ui.Html as Html
 
 field : String -> N.Node String
 let field name =
-  N.element N.Input [
-    { name = "id"; value = "name" },
-    { name = "aria-describedby"; value = "hint" },
-    { name = "aria-label"; value = "Your name" },
-    { name = "placeholder"; value = "Name" },
-    { name = "value"; value = name },
-  ] [N.on_input identity] []
+  N.element
+    N.Input
+    [
+      { name = "id"; value = "name" },
+      { name = "aria-describedby"; value = "hint" },
+      { name = "aria-label"; value = "Your name" },
+      { name = "placeholder"; value = "Name" },
+      { name = "value"; value = name },
+    ]
+    [N.on_input identity]
+    []
 
 main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line (Result.with_default "invalid" (Html.render (field "Ann")))

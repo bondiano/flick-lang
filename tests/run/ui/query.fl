@@ -21,5 +21,6 @@ let main () =
   Platform.stdout_line (show (Q.lookup key stale == Some (Q.Pending 1)))
   let ready = cache.update stale (Q.Resolve key 1 (Ok 42))
   let idle = cache.update ready (Q.Release key)
-  Platform.stdout_line (show (Q.lookup key (cache.update idle (Q.Tick 49)) == Some (Q.Settled (Ok 42))))
+  Platform.stdout_line
+    (show (Q.lookup key (cache.update idle (Q.Tick 49)) == Some (Q.Settled (Ok 42))))
   Platform.stdout_line (show (Q.lookup key (cache.update idle (Q.Tick 50)) == None))

@@ -10,13 +10,13 @@ type alias Model = { count : Int; draft : String }
   deriving Schema
 
 app : Web.Application Model Unit Never
-let app = Web.application Model.schema {
-  name = "Page"
-  init = { count = 0; draft = "" }
-  update = fun model () -> Core.stay { ...model; count = model.count + 1 }
-  view = fun model -> N.stack [N.text (show model.count), N.input model.draft []]
-}
-
+let app =
+  Web.application Model.schema {
+    name = "Page"
+    init = { count = 0; draft = "" }
+    update = fun model () -> Core.stay { ...model; count = model.count + 1 }
+    view = fun model -> N.stack [N.text (show model.count), N.input model.draft []]
+  }
 
 main : Unit ->{Host.Console} Unit
 let main () =

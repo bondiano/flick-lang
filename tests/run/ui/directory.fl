@@ -20,7 +20,11 @@ view : Model -> N.Node Msg
 let view model =
   let options = List.filter (String.starts_with model.query) ["ada", "amy", "bob"]
   let row = fun name -> N.keyed name (N.button [N.on_click (Select name)] [N.text name])
-  N.stack [N.input model.query [N.on_input Search], N.fragment (List.map row options), if model.selected == "" then N.empty else N.text model.selected]
+  N.stack [
+    N.input model.query [N.on_input Search],
+    N.fragment (List.map row options),
+    if model.selected == "" then N.empty else N.text model.selected,
+  ]
 
 main : Unit ->{Host.Console, Alloc, State} Unit
 let main () =

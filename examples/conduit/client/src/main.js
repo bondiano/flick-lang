@@ -53,12 +53,15 @@ const container = document.getElementById("app");
 const run = promiseFacade(execute, 2);
 let router;
 let scope;
+const readToken = () => localStorage.getItem("jwtToken") ?? "";
+let sessionToken = readToken();
 const onCommand = dispatch({
   // connect publishes the initial route before returning its history driver.
   navigate: command => queueMicrotask(() => router.run(command)),
   store: token => {
     if (token) localStorage.setItem("jwtToken", token);
     else localStorage.removeItem("jwtToken");
+    sessionToken = token;
   },
   fetch: token => async action => {
     const signal = scope;
@@ -75,14 +78,28 @@ router = connect(container, {
   request, perform,
   onRoute(location, signal) {
     scope = signal;
-    root.send(visit(location)(localStorage.getItem("jwtToken") ?? ""));
+    sessionToken = readToken();
+    root.send(visit(location)(sessionToken));
   },
 });
 
+function dispose() {
+  window.removeEventListener("storage", syncSession);
+  router.close();
+  root.close();
+}
+
+// A different tab can sign in, sign out, switch accounts or clear storage.
+// Re-read the current value because more writes can precede this notification.
+function syncSession(event) {
+  if (event.storageArea !== localStorage || (event.key !== null && event.key !== "jwtToken")) return;
+  if (readToken() === sessionToken) return;
+  dispose();
+  window.location.reload();
+}
+window.addEventListener("storage", syncSession);
+
 if (import.meta.hot) {
-  import.meta.hot.dispose(() => {
-    router.close();
-    root.close();
-  });
+  import.meta.hot.dispose(dispose);
   import.meta.hot.accept();
 }

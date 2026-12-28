@@ -1023,7 +1023,7 @@ with `FLICK-P057` (exit code `2`) naming its exact replacement:
 | `[build] schema-aot = true` | `[target.js] schema-aot = true` |
 | `[build] effect = "rt"` | `[target.js] runtime = "rt"` (or omit; `"rt"` is default) |
 | `[build] effect = "effect"` | `[target.js] runtime = "effect"` |
-| `[build] ui = "./renderer.mjs"` | `[target.js] ui = "./renderer.mjs"` |
+| `[build] ui = "./renderer.mjs"` | Remove the setting and migrate to [MVU programs](../../reference/ui/) |
 
 Run `flick <cmd> --help` (or `flick <cmd> --target <name> --help`) to inspect
 the options declared by the selected backend for that command. Unknown or invalid

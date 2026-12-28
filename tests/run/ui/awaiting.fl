@@ -13,7 +13,6 @@ let request policy value = {
   value
 }
 
-
 main : Unit ->{Host.Console} Unit
 let main () =
   let submit = fun name -> C.submit (request (Core.Queue 1) name)

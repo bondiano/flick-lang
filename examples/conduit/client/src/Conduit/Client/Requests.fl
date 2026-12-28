@@ -43,7 +43,11 @@ let feed jwt followed tag number =
     else
       let query = { tag; author = None; favorited = None; limit = Some 10; offset }
       Session.call { path = (); query; headers; payload = () } Api.Articles.endpoints.list_articles
-  Listed body (Session.call (Session.asking None) Api.Public.endpoints.tags).tags
+  // A mismatched tags contract must not discard the article feed.
+  let popular =
+    try Some (Session.call (Session.asking None) Api.Public.endpoints.tags).tags with
+    | HttpApi.ClientError _ -> None
+  Listed body popular
 
 profile : Option String -> String -> Bool ->{Async; HttpApi.ClientError, Unauthorized, NotFound} Msg
 let profile jwt name favorites =

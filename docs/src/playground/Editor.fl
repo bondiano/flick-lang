@@ -174,35 +174,42 @@ let source_pane props =
 
       // CodeMirror opens in `#fp-cm` after the page; the native field serves until then
       div { class_name = if m.editor_open then "fp-editor fp-editor-open" else "fp-editor" }
-        (attributes
-          [("data-retry-fixes", tr m.locale "Quick fixes unavailable. Try again" "Не удалось загрузить исправления. Повторить")]
-          (Ui.with_host { ...Ui.host; id = Some "fp-cm"; data = [("flick-preserve", "")] } (div { class_name = "fp-cm" })))
-        (keyed
-          (show m.revision)
-          (Ui.with_host
-            {
-              ...Ui.host
-              aria_label = Some (tr m.locale "Flick source code" "Исходный код Flick")
-              aria_describedby = Some "fp-source-hint"
-              auto_capitalize = Some false
-              auto_correct = Some false
-              wrap = Some false
-            }
-            (textarea {
+        attributes [
+          (
+            "data-retry-fixes",
+            tr
+              m.locale
+              "Quick fixes unavailable. Try again"
+              "Не удалось загрузить исправления. Повторить",
+          ),
+        ]
+          Ui.with_host { ...Ui.host; id = Some "fp-cm"; data = [("flick-preserve", "")] }
+            div { class_name = "fp-cm" }
+        keyed
+          show m.revision
+          Ui.with_host {
+            ...Ui.host
+            aria_label = Some (tr m.locale "Flick source code" "Исходный код Flick")
+            aria_describedby = Some "fp-source-hint"
+            auto_capitalize = Some false
+            auto_correct = Some false
+            wrap = Some false
+          }
+            textarea {
               value = m.source
               placeholder = "module Main exposing (main)"
               on_input = Ui.Event.latest (fun snapshot -> task { edit props.model snapshot.value })
-            })))
+            }
 
       div { class_name = "fp-pane-footer" }
         Ui.with_host
           { ...Ui.host; id = Some "fp-source-hint" }
           span { class_name = "fp-sr-only" }
-            (text
+            text
               (tr
                 m.locale
                 "Checked on every edit, compiled locally. Press Esc then Tab to leave the editor."
-                "Проверка после каждого изменения, компиляция в браузере. Esc, затем Tab — выйти из редактора."))
+                "Проверка после каждого изменения, компиляция в браузере. Esc, затем Tab — выйти из редактора.")
         status_badge m
         (
           if m.storage_notice != "" then
