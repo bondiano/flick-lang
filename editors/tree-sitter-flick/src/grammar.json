@@ -116,6 +116,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "_packaged_import"
+        },
+        {
+          "type": "SYMBOL",
           "name": "_type_refinement_and"
         },
         {
@@ -1649,6 +1653,36 @@
           "value": "keyword"
         }
       ]
+    },
+    "_packaged_import": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "STRING",
+            "value": "import"
+          },
+          "named": true,
+          "value": "keyword"
+        },
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_package"
+          },
+          "named": true,
+          "value": "identifier"
+        }
+      ]
+    },
+    "_package": {
+      "type": "TOKEN",
+      "content": {
+        "type": "PATTERN",
+        "value": "[a-z][A-Za-z0-9_]*(-[A-Za-z0-9_]+)+"
+      }
     },
     "_type_refinement_and": {
       "type": "SEQ",

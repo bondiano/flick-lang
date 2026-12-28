@@ -1050,6 +1050,11 @@ shows no region. Only a value that holds nothing may leave: a `String`, an
 `ScopedRef.use r identity` gives back the string a `ScopedRef s String`
 holds.
 
+A function passed by name follows the same rules as a call of it. Its
+parameter must admit the lease, as `read : (Ref Int)^c ->{IO} Int` does:
+`ScopedRef.use r read` is accepted, and with `read : Ref Int ->{IO} Int` it
+is `FLICK-G001`.
+
 Generic code keeps a region bound written on a type variable in the same
 way: a value of type `a^{s}` fits `a^{s}`, not `a` (`FLICK-G001`). Three
 kinds of bound do not stop a value from passing as its type alone:

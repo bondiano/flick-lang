@@ -6,6 +6,7 @@ import Effect.Log as Log
 import Effect.Platform
 import Ui exposing (plugin ui)
 import std.Duration as Time
+import type-utils.Duration as Days
 
 /* block comments /* nest */ too */
 type alias Point = { x : Float; y : Float }
