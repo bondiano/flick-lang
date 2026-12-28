@@ -15,36 +15,32 @@ export const PROGRAMS = [
   },
 
   // A portable counter and store use the same commands on both JS runtimes.
-  { name: "counter", source: "tests/run/ui/counter.fl", budget: 118, unused: ["effect/dist/Graph.js"] },
+  { name: "counter", source: "tests/run/ui/counter.fl", dom: true, budget: 45, unused: ["effect/dist/Graph.js"] },
   // the same counter on Flick's own runtime: the kernel, no Effect at all
   {
-    name: "counter-rt", source: "tests/run/ui/counter.fl", rt: true, budget: 81, effectFree: true,
-    reason: "Buffering stdout on Node as the Go runtime does (#1075) adds about 0.3 KB, which the browser bundle carries unused; main was at 79.9 KB of the former 80 KB.",
+    name: "counter-rt", source: "tests/run/ui/counter.fl", dom: true, rt: true, budget: 22, effectFree: true,
   },
   {
-    name: "playground", source: "docs/src/playground/Playground.fl", budget: 150,
-    reason: "The exercise goal panel filled the former 129 KB; the owner set 150 KB as headroom for the playground's next browser interactions.",
+    name: "playground", source: "docs/src/playground/Playground.fl", module: "Playground.js", budget: 80,
     unused: ["effect/dist/Graph.js"],
   },
   // the same playground on Flick's own runtime: the kernel, no Effect at all
   {
     name: "playground-rt",
-    source: "docs/src/playground/Playground.fl",
+    source: "docs/src/playground/Playground.fl", module: "Playground.js",
     rt: true,
-    budget: 150,
+    budget: 52,
     effectFree: true,
-    reason: "The exercise goal panel filled the former 93 KB; the owner set 150 KB as headroom for the playground's next browser interactions.",
   },
 
-  { name: "store", source: "tests/run/ui/store.fl", budget: 117, unused: ["effect/dist/Graph.js"] },
+  { name: "store", source: "tests/run/ui/store.fl", budget: 21, unused: ["effect/dist/Graph.js"] },
   // the same store on Flick's own runtime, no Effect at all
   {
     name: "store-rt",
     source: "tests/run/ui/store.fl",
     rt: true,
-    budget: 81,
+    budget: 12,
     effectFree: true,
-    reason: "The trace-site installer of `flick run --resources` filled the former 80 KB: gzip 81,780 B before it, 81,965 B after. It is Node-only and runs only with FLICK_TRACE set, dead code in a browser; the owner set 81 KB, as for counter-rt.",
   },
   // a browser client of a procedure keeps no Node server
   {
