@@ -11,7 +11,7 @@ use flick_backend::{
 };
 use flick_backend_support::{opt::eval::ReviewedPrimitives, reach, sourcemap};
 use flick_ir::Module;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// The program's lang items, which count only in its built-in modules.
 fn known<'a>(request: &BuildRequest, data: &'a Data) -> Known<'a> {
@@ -103,25 +103,17 @@ pub(super) fn generate(
             artifacts,
         );
     }
-    let reached = (!data.declarations)
-        .then(|| reachable_builtin_items(request, data, &lang, &own, &optimized_own));
-    if data.declarations {
-        pending = builtins.iter().map(|m| (*m).to_owned()).collect();
-    }
-    let builtin_primitives = (!data.declarations)
-        .then_some(primitives.as_ref())
-        .flatten();
-    emit_builtins(
+    artifacts.extend(emit_library(
         request,
         data,
         &builtins,
         &options,
         &lang,
-        builtin_primitives,
-        reached.as_ref(),
-        &mut pending,
-        &mut artifacts,
-    )?;
+        primitives.as_ref(),
+        &own,
+        &optimized_own,
+        &pending,
+    )?);
     finish_app_build(request, data, &options, artifacts)
 }
 
@@ -192,8 +184,8 @@ fn inspect_result(
         && let Some(root) = request.module_root.as_deref()
         && builtins.contains(&root)
     {
-        let mut single = vec![root.to_owned()];
-        emit_builtins(
+        let single = vec![root.to_owned()];
+        (artifacts, _) = emit_builtins(
             request,
             data,
             builtins,
@@ -201,8 +193,8 @@ fn inspect_result(
             lang,
             primitives,
             None,
-            &mut single,
-            &mut artifacts,
+            single,
+            &mut HashMap::new(),
         )?;
         let expected = options.path(root);
         artifacts.retain(|a| a.path == expected);
@@ -224,6 +216,7 @@ fn reachable_builtin_items(
     lang: &Known<'_>,
     own: &dyn Fn(&str) -> bool,
     optimized_own: &HashMap<usize, Module>,
+    seeds: &[reach::Key],
 ) -> ReachedBuiltins {
     let modules: Vec<&Module> = data
         .program
@@ -240,14 +233,67 @@ fn reachable_builtin_items(
         .collect();
     let is_root =
         |name: &str| (own(name) && selected(request, name)) || runner_modules.contains(name);
-    let extra_seeds: Vec<reach::Key> = request
-        .exports
-        .iter()
-        .map(|e| (e.symbol.module.clone(), e.symbol.name.clone()))
-        .collect();
-    codegen::reachable_builtin_items(&modules, &is_root, &extra_seeds, lang)
+    codegen::reachable_builtin_items(&modules, &is_root, seeds, lang)
 }
 
+/// The library modules the program uses, or all of them with declarations.
+#[allow(clippy::too_many_arguments)]
+fn emit_library(
+    request: &BuildRequest,
+    data: &Data,
+    builtins: &[&str],
+    options: &Options<'_>,
+    lang: &Known<'_>,
+    primitives: Option<&ReviewedPrimitives>,
+    own: &dyn Fn(&str) -> bool,
+    optimized_own: &HashMap<usize, Module>,
+    pending: &[String],
+) -> Result<Vec<Artifact>, Vec<Diagnostic>> {
+    if data.declarations {
+        let all = builtins.iter().map(|m| (*m).to_owned()).collect();
+        let none = &mut HashMap::new();
+        let emitted = emit_builtins(
+            request, data, builtins, options, lang, None, None, all, none,
+        );
+        return Ok(emitted?.0);
+    }
+    let mut seeds: Vec<reach::Key> = (request.exports.iter())
+        .map(|e| (e.symbol.module.clone(), e.symbol.name.clone()))
+        .collect();
+    let mut done = HashMap::new();
+    // The optimizer can make a library module call a function that was left out:
+    // the modules that have more to keep then are emitted again.
+    loop {
+        let reached = reachable_builtin_items(request, data, lang, own, optimized_own, &seeds);
+        let (artifacts, missing) = emit_builtins(
+            request,
+            data,
+            builtins,
+            options,
+            lang,
+            primitives,
+            Some(&reached),
+            pending.to_vec(),
+            &mut done,
+        )?;
+        if missing.is_empty() {
+            return Ok(artifacts);
+        }
+        seeds.extend(missing);
+    }
+}
+
+/// A library module as it was emitted, with what it kept: its items and the
+/// names other modules use.
+struct Emitted {
+    kept: (Vec<usize>, BTreeSet<String>),
+    imports: Vec<String>,
+    artifact: Artifact,
+}
+
+/// The library modules `pending` leads to, and the functions the optimizer calls
+/// in them that `reached` does not have. A module that keeps what it did in
+/// `done` is taken from there.
 #[allow(clippy::too_many_arguments)]
 fn emit_builtins(
     request: &BuildRequest,
@@ -257,9 +303,11 @@ fn emit_builtins(
     lang: &Known<'_>,
     primitives: Option<&ReviewedPrimitives>,
     reached: Option<&ReachedBuiltins>,
-    pending: &mut Vec<String>,
-    artifacts: &mut Vec<Artifact>,
-) -> Result<(), Vec<Diagnostic>> {
+    mut pending: Vec<String>,
+    done: &mut HashMap<String, Emitted>,
+) -> Result<(Vec<Artifact>, Vec<reach::Key>), Vec<Diagnostic>> {
+    let mut artifacts = Vec::new();
+    let mut missing = Vec::new();
     let mut written = HashSet::new();
     while let Some(name) = pending.pop() {
         if !builtins.contains(&name.as_str()) || !written.insert(name.clone()) {
@@ -272,31 +320,39 @@ fn emit_builtins(
             .enumerate()
             .find(|(_, m)| m.name == name)
             .ok_or_else(|| failure("missing builtin IR"))?;
-        let pruned = reached.map(|r| {
-            let mut copy = module.clone();
-            copy.items = module
-                .items
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| r.items.contains(&(mod_idx, *i)))
-                .map(|(_, item)| item.clone())
-                .collect();
-            copy
+        let kept = reached.map_or_default(|r| r.of_module(mod_idx, module));
+        if let Some(same) = done.get(&name).filter(|m| m.kept == kept) {
+            pending.extend(same.imports.iter().cloned());
+            artifacts.push(same.artifact.clone());
+            continue;
+        }
+        let pruned = reached.map(|_| Module {
+            items: kept.0.iter().map(|&i| module.items[i].clone()).collect(),
+            ..module.clone()
         });
         let candidate = pruned.as_ref().unwrap_or(module);
         let extra = reached.map(|r| &r.external_refs);
         let optimized =
             primitives.map(|prims| optimize::module(request, data, candidate, lang, prims, extra));
         let emitted = optimized.as_ref().unwrap_or(candidate);
+        if let Some(reached) = reached {
+            missing.extend(reached.missing(emitted));
+        }
         let output = codegen::js(emitted, options);
-        pending.extend(output.imports);
-        artifacts.push(artifact(
-            options.path(&name),
-            ArtifactKind::Source,
-            output.code,
-        ));
+        pending.extend(output.imports.iter().cloned());
+        let artifact = artifact(options.path(&name), ArtifactKind::Source, output.code);
+        artifacts.push(artifact.clone());
+        let imports = output.imports;
+        done.insert(
+            name,
+            Emitted {
+                kept,
+                imports,
+                artifact,
+            },
+        );
     }
-    Ok(())
+    Ok((artifacts, missing))
 }
 
 fn schema_aot_steps(

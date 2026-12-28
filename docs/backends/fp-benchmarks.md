@@ -117,3 +117,23 @@ measured `1.57 ms` (`flick/go`) and `0.70 ms / 3840 KiB` (`flick/native`).
      continuations, and scoped parallel streams, while VM startup + runtime
      memory (`123–268 MiB` RSS under debug CLI) and recursive ADT traversal on
      Reference remain orders of magnitude slower than compiled Go/Native.
+
+## Post-`#2540` parity measurements (all 7/7 native workloads beat Manual Go)
+
+Recorded on the same host with release CLI (`target/release/flick`, `--runs 5 --no-opt`,
+`GOGC=100`, no training corpus; full scaling, concurrency, and startup analysis in
+[go-parity.md](go-parity.md)):
+
+| Workload | Manual Go (p95 / RSS) | Flick→Go | VM Ref | VM Engine (on) | Flick→Native (`x86_64`) | Direct Wasm (`wasm/node`) | Native Wasm32 (`wasm32-node`) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `adt_closure_transform` | 1.08 ms (1.63) / 2560 KiB | 1.11 ms / 2816 KiB | 43.00 ms / 47868 KiB | 25.29 ms / 48128 KiB | **0.48 ms (0.50) / 1280 KiB** | 1.06 ms (10.0/it, 0 leaks) | **0.19 ms** (4.0/it, 148 B peak, 0 leaks) |
+| `strict_pipeline_chain` | 1.06 ms (1.10) / 2304 KiB | 1.04 ms / 2304 KiB | 35.56 ms / 45308 KiB | 24.04 ms / 48900 KiB | **0.42 ms (0.48) / 1280 KiB** | 2.31 ms (13.0/it, 0 leaks) | **0.02 ms** (0.0/it, 0 B peak, 0 leaks) |
+| `persistent_map_retained` | 1.05 ms (1.07) / 2304 KiB | 1.11 ms / 3072 KiB | 36.48 ms / 48124 KiB | 31.94 ms / 47360 KiB | **0.47 ms (0.47) / 1280 KiB** | unsupported (`FLICK-P012`) | **0.07 ms** (0.4/it, 22.0 KiB peak, 0 leaks) |
+| `polymorphic_callback` | 1.05 ms (1.09) / 2304 KiB | 1.12 ms / 2816 KiB | 55.62 ms / 47612 KiB | 29.05 ms / 50688 KiB | **0.46 ms (0.54) / 1280 KiB** | 1.42 ms (9.0/it, 0 leaks) | **0.14 ms** (0.3/it, 23.6 KiB peak, 0 leaks) |
+| `local_control_handler` | 1.07 ms (1.15) / 2304 KiB | 3.90 ms / 6656 KiB | 39.09 ms / 47612 KiB | 26.86 ms / 55296 KiB | **0.43 ms (0.50) / 1280 KiB** | unsupported (`FLICK-P012`) | **0.02 ms** (0.0/it, 0 B peak, 0 leaks) |
+| `suspended_handler` | 0.99 ms (1.09) / 2304 KiB | 2.24 ms / 3328 KiB | 31.96 ms / 47100 KiB | 25.57 ms / 48640 KiB | **0.42 ms (0.45) / 1280 KiB** | unsupported (`FLICK-P012`) | **0.04 ms** (0.0/it, 0 B peak, 0 leaks) |
+| `scoped_parallel_stream` | 1.18 ms (1.28) / 2304 KiB | 2.14 ms / 3072 KiB | 57.31 ms / 49404 KiB | 54.21 ms / 49412 KiB | **0.66 ms (0.77) / 1280 KiB** | unsupported (`FLICK-P012`) | unsupported (`FLICK-P012`, POSIX threads) |
+
+All 7 native gaps in `tools/bench/fp/workloads.json` and all 6 freestanding
+`llvmWasm32` gaps are now closed (`null`), leaving only `scoped_parallel_stream`
+explicitly marked unsupported on freestanding `wasm32` (no POSIX threads).

@@ -25,10 +25,28 @@ pub(super) fn binder_reps_to_types(reps: &[(String, ValueRep)]) -> Vec<(String, 
 }
 
 /// Unwraps synthetic `($box_arg_0, ...) -> Box(f(Unbox($box_arg_0), ...))`
-/// wrappers emitted by `#743`'s `adapt_for_boxed_cell` when `f` is already a
-/// Go function value (`Lambda` or top-level `CallDirect` / `CallFallback`),
-/// because Go closures and `global_value` already use erased `flickrt.Value` ABI.
+/// (or `let $box_fn = e; ($box_arg_0, ...) -> Box($box_fn(Unbox($box_arg_0), ...))`)
+/// wrappers emitted by `#743`'s `adapt_for_boxed_cell`, because Go closures,
+/// constructors, and `global_value` adapt erased/typed ABIs directly.
 pub(super) fn unwrap_eta_box_lambda(expr: &SpecExpr) -> Option<&SpecExpr> {
+    if let SpecExprKind::Block(stmts, tail) = &expr.kind
+        && let [
+            SpecStmt::Let {
+                pat: SpecPat::Bind(bound),
+                value,
+                ..
+            },
+        ] = stmts.as_slice()
+        && bound == "$box_fn"
+        && let Some(inner) = unwrap_eta_box_target(tail)
+        && matches!(&inner.kind, SpecExprKind::Local(name) if name == bound)
+    {
+        return Some(value);
+    }
+    unwrap_eta_box_target(expr)
+}
+
+fn unwrap_eta_box_target(expr: &SpecExpr) -> Option<&SpecExpr> {
     let SpecExprKind::Lambda { params, body } = &expr.kind else {
         return None;
     };
@@ -74,6 +92,9 @@ pub(super) fn unwrap_eta_box_lambda(expr: &SpecExpr) -> Option<&SpecExpr> {
         SpecExprKind::Lambda { .. }
             | SpecExprKind::CallDirect { .. }
             | SpecExprKind::CallFallback { .. }
+            | SpecExprKind::CallForeign { .. }
+            | SpecExprKind::Construct { .. }
+            | SpecExprKind::Local(_)
     )
     .then_some(cur)
 }
