@@ -218,7 +218,7 @@ fn highlight_flick_line(line: &str) -> String {
 }
 
 fn token_ansi(kind: K) -> Option<&'static str> {
-    if kind.is_keyword() {
+    if kind.is_keyword() || kind == K::Backslash {
         return Some(ANSI_KEYWORD);
     }
     match kind {

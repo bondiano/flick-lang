@@ -2,7 +2,8 @@
 // compiler, so this tree only nests brackets and keeps every token flat.
 
 const KEYWORDS = [
-  'module', 'exposing', 'import', 'as', 'let', 'mut', 'rec', 'assert', 'fun', 'match', 'with',
+  'module', 'exposing', 'import', 'as', 'let', 'mut', 'rec', 'assert', token(choice('fun', '\\')),
+  'match', 'with',
   'try', 'catch', 'if', 'then', 'else', 'task', 'await', 'lazy', 'scope', 'provide', 'ignore',
   'todo', 'echo',
   'type', 'opaque', 'refined', 'where', 'kind', 'error', 'service', 'class',
@@ -38,6 +39,7 @@ module.exports = grammar({
     [$._ownership_type, $.identifier], [$._ownership_binder, $.identifier],
     [$._field_mode, $.identifier], [$._field_mode, $.keyword],
     [$.braces, $.operator], [$.braces, $._token],
+    [$.projection, $.operator], [$.projection, $._condition_token],
   ],
 
   rules: {
@@ -77,6 +79,7 @@ module.exports = grammar({
       $.keyword,
       $.boolean,
       $.member,
+      $.projection,
       $._optional_member,
       $.identifier,
       $.constructor,
@@ -89,7 +92,9 @@ module.exports = grammar({
 
     parens: $ => seq('(', optional($._ownership_binder), repeat($._token), ')'),
     brackets: $ => seq('[', repeat($._token), ']'),
-    braces: $ => seq('{', optional($._field_mode), repeat(choice(
+    // Both branches must accept a tight brace after a dot until the first
+    // name disambiguates a projection from a grouped import.
+    braces: $ => seq(choice('{', token.immediate('{')), optional($._field_mode), repeat(choice(
       seq(choice(alias(';', $.operator), $._newline), $._field_mode),
       $._token,
     )), '}'),
@@ -135,7 +140,7 @@ module.exports = grammar({
     )),
     _condition_token: $ => choice(
       $.parens, $.brackets, $.braces, $.char, $.label, $.identifier, $.constructor, $.boolean,
-      $.number, $.string, $.raw_string, $.multiline_string, $.member, $._optional_member,
+      $.number, $.string, $.raw_string, $.multiline_string, $.member, $.projection, $._optional_member,
       alias(choice(...KEYWORDS.filter(k => !['do', 'let', 'module', 'import', 'type', 'service', 'class', 'instance'].includes(k))), $.keyword),
       alias(choice(...OPERATORS.filter(k => ![',', ';', '='].includes(k))), $.operator),
     ),
@@ -188,6 +193,15 @@ module.exports = grammar({
 
     // `.name` is a field or module member even when it spells a keyword
     member: _ => token(seq('.', /[a-z_][A-Za-z0-9_]*/)),
+    projection: $ => prec.dynamic(1, seq(
+      alias('.', $.operator), token.immediate('{'),
+      repeat(choice(
+        $._newline,
+        alias(';', $.operator),
+        alias(choice($.identifier, 'catch', 'orelse'), $.projection_field),
+      )),
+      '}',
+    )),
     // `.?name`, an optional step: `.?` is an operator, the name right after it a member
     _optional_member: $ => seq(
       alias('.?', $.operator),

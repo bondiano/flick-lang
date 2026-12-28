@@ -29,6 +29,7 @@ mod fuel;
 mod matching;
 mod memo;
 mod profile;
+mod same;
 
 impl Checker<'_> {
     /// The checked body of a `type let`, of this module or from the
@@ -63,7 +64,7 @@ impl Checker<'_> {
     ) -> Result<Type, Stop> {
         let mut ty = self.normalize_index(ty, fuel)?;
         loop {
-            let expanded = self.unfold_aliases(&ty);
+            let expanded = self.unfold_aliases(&ty, false).into_owned();
             if expanded == ty {
                 return Ok(ty);
             }

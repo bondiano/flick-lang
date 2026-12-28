@@ -64,9 +64,8 @@ impl Ide<'_> {
                 let prefixes =
                     if source.name == m.name {
                         vec![String::new()]
-                    } else if let Some(import) = resolve::module_syntax(&m.tree, text, file)
-                        .imports
-                        .into_iter()
+                    } else if let Some(import) = (m.syntax(text).imports)
+                        .iter()
                         .find(|i| i.module == source.name)
                     {
                         let qualified = format!("{}.", import.qualifier());

@@ -163,7 +163,9 @@ impl Ide<'_> {
         let m = self.module(file)?;
         let path = tree::path_to(&m.tree, offset);
         let token = (path.last()?.child_tokens()).find(|t| {
-            matches!(t.kind, K::FunKw | K::LParen) && t.start <= offset && offset <= t.end
+            matches!(t.kind, K::FunKw | K::Backslash | K::LParen)
+                && t.start <= offset
+                && offset <= t.end
         })?;
         // the innermost report whose function the token begins: its `fun`,
         // or the `(` it starts with
@@ -171,7 +173,7 @@ impl Ide<'_> {
             .filter(|d| d.code == codes::T097)
             .filter_map(|d| Some((d, d.span.filter(|s| s.file == file)?)))
             .filter(|(_, s)| s.start <= token.start && token.end <= s.end)
-            .filter(|(_, s)| token.kind == K::FunKw || s.start == token.start)
+            .filter(|(_, s)| token.kind != K::LParen || s.start == token.start)
             .min_by_key(|(_, s)| s.end - s.start)
             .and_then(|(d, _)| (d.fixes.iter()).find_map(|f| Some((f, f.rewrite.as_ref()?))))?;
         let form = &fix.edits.first()?.replacement;
@@ -227,7 +229,9 @@ impl Ide<'_> {
         let text = self.text(file);
         let path = tree::path_to(&m.tree, offset);
         let fun = *path.last().filter(|n| n.kind == K::FunExpr)?;
-        let keyword = fun.child_tokens().find(|t| t.kind == K::FunKw)?;
+        let keyword = fun
+            .child_tokens()
+            .find(|t| matches!(t.kind, K::FunKw | K::Backslash))?;
         if !(keyword.start <= offset && offset <= keyword.end) {
             return None;
         }

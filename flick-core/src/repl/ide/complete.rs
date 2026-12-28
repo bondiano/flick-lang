@@ -141,11 +141,11 @@ impl Session {
         }
         for (iface, _) in &self.extra_interfaces {
             if !iface.private {
-                modules.insert(iface.module.clone());
+                modules.insert(self.import_path(&iface.module).into_owned());
             }
         }
         for (module, alias) in &self.scope.modules {
-            modules.insert(module.clone());
+            modules.insert(self.import_path(module).into_owned());
             if let Some(alias) = alias {
                 modules.insert(alias.clone());
             }

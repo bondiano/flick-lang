@@ -458,7 +458,7 @@ fn name_open_metas(
 }
 
 fn expand_transparent_call_aliases(checker: &Checker<'_>, ty: &Type) -> Type {
-    let unfolded = checker.unfold_aliases(ty);
+    let unfolded = checker.unfold_aliases(ty, false);
     unfolded.map_children(&mut |child| expand_transparent_call_aliases(checker, child))
 }
 

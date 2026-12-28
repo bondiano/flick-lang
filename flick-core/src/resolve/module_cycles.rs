@@ -56,32 +56,12 @@ pub(super) fn module_signature_cycles(tree: &Node, text: &str, file: FileId) -> 
                 .collect()
         })
         .collect();
-    let mut reported = vec![false; contracts.len()];
-    let mut diagnostics = Vec::new();
-    for start in 0..contracts.len() {
-        if reported[start] {
-            continue;
-        }
-        let Some(cycle) = shortest_cycle(start, &edges) else {
-            continue;
-        };
-        for &index in &cycle {
-            reported[index] = true;
-        }
-        let chain: Vec<_> = cycle
-            .iter()
-            .chain([&start])
-            .map(|&index| contracts[index].0)
-            .collect();
-        let (name, span, _) = &contracts[start];
-        diagnostics.push(Diagnostic::error(
-            codes::R007,
-            format!(
-                "module signature `{name}` is cyclic: {}",
-                chain.join(" -> ")
-            ),
-            *span,
-        ));
-    }
-    diagnostics
+    cycles(&edges, &|i| contracts[i].0)
+        .into_iter()
+        .map(|(cycle, chain)| {
+            let (name, span, _) = &contracts[cycle[0]];
+            let message = format!("module signature `{name}` is cyclic: {chain}");
+            Diagnostic::error(codes::R007, message, *span)
+        })
+        .collect()
 }
