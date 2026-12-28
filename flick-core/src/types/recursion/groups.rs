@@ -189,11 +189,11 @@ impl super::super::Typing {
     /// A lint suppressed by explicit recursion must not appear as a result
     /// of running only T149. Keep the marker and the original diagnostics.
     pub(in crate::types) fn keep_rec_for_lint(&mut self, range: Range) -> bool {
-        if !self.recursive_lets.contains(&range) {
-            return false;
-        }
+        let recursive = self.recursive_lets.contains(&range);
         #[cfg(feature = "ide")]
-        self.redundant_rec.remove(&range);
-        true
+        if recursive {
+            self.redundant_rec.remove(&range);
+        }
+        recursive
     }
 }
