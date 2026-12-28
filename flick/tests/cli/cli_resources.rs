@@ -5,6 +5,7 @@
 
 use crate::common;
 
+use std::env;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -67,8 +68,7 @@ fn same_with_the_report(name: &str, target: &str, main: &str, report: &str) {
 }
 
 fn check(target: &str) {
-    let report =
-        fixture("resources").replace("tests/run/runtime/resource_report.fl", "src/App/Main.fl");
+    let report = fixture("resources").replace("runtime/resource_report.fl", "src/App/Main.fl");
     let name = format!("resources_{target}");
     same_with_the_report(&name, target, &fixture("fl"), &report);
     let name = format!("resources_dying_{target}");
@@ -98,4 +98,25 @@ fn the_vm_target_refuses_the_report() {
     assert!(
         String::from_utf8_lossy(&out.stderr).contains("`--resources` needs the js or go target")
     );
+}
+
+#[test]
+#[ignore = "needs Go"]
+fn a_go_run_names_its_own_sources_and_ships_no_path_of_the_build() {
+    // Go's build cache answers the second project from the first
+    for name in ["go_paths_first", "go_paths_second"] {
+        let dir = project(name, &[("flick.toml", APP), ("src/App/Main.fl", DYING)]);
+        let out = run(&dir, &["run", "--quiet", "--target", "go", "--resources"]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.ends_with(DYING_REPORT), "{name}: {stderr}");
+        let built = run(&dir, &["build", "--target", "go"]);
+        assert!(built.status.success(), "{name}: {built:?}");
+        let exe = dir.join(format!("dist/flick-main{}", env::consts::EXE_SUFFIX));
+        let exe = fs::read(exe).expect("the executable");
+        let path = b"/go_paths_";
+        assert!(
+            !exe.windows(path.len()).any(|bytes| bytes == path),
+            "{name}: the executable has the path of the project"
+        );
+    }
 }
