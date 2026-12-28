@@ -380,6 +380,12 @@ higher-order static index calculus and its checked conversion boundary:
   Vec n a` in `Flick.Typ` and convert `Vec 3 String` to `Vec (Add 1 2) String`
   across a proved certificate.
 
+- **Explicit induction, an experiment**
+  (`Formal/TypeIndex/Induction/`, [index-induction.md](index-induction.md)).
+  `replay_sound` proves that a checked proof by induction over a natural or a
+  list holds at every value of its parameters. The checker of programs has no
+  such rule: `Add n 0` and `n` stay different to it for an unknown `n`.
+
 **Primitive assumptions and excluded scope.** The mechanized primitives cover
 closed structural records (`Row.{Labels,HasKey,Lookup,MapTypes}` in canonical
 UTF-16 label order), exact 128-bit `Flick.TypeLiterals` (`natSub`, `divRem`,
