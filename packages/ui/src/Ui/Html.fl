@@ -2,6 +2,7 @@
 module Ui.Html exposing (render, validate, safe_url)
 
 import Ui.Node exposing (Attr, Node)
+import Ui.Url as Url
 import Ui.Web as Web
 
 escape : String -> String
@@ -38,20 +39,8 @@ let known name =
   ]
     || extension name
 
-url_char : String -> Bool
-let url_char char =
-  match String.char_code_at 0 char with
-  | None -> false
-  | Some code -> code > 32 && code != 127 && char != "\\"
-
 safe_url : String -> Bool
-let safe_url value =
-  let lower = String.to_lower value
-  let allowed =
-    String.starts_with "https://" lower
-      || String.starts_with "http://" lower
-      || not (String.contains ":" value)
-  allowed && not (String.starts_with "//" value) && List.all url_char (String.chars value)
+let safe_url = Url.safe_url
 
 safe_attr : Attr -> Bool
 let safe_attr attr =

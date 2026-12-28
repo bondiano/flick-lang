@@ -8,6 +8,7 @@ Ui.Effects
 Ui.Form
 Ui.Kit
 Ui.Router
+Ui.Url
 Ui.Web
 Ui.Host
 Form

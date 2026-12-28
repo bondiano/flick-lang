@@ -41,6 +41,7 @@ pub const MOVED: &[(&str, &str)] = &[
     ("Ui.Form", "ui"),
     ("Ui.Kit", "ui"),
     ("Ui.Router", "ui"),
+    ("Ui.Url", "ui"),
     ("Ui.Web", "ui"),
     ("Ui.Host", "ui"),
     ("Form", "ui"),

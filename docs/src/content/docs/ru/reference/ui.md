@@ -1,6 +1,6 @@
 ---
 title: "Пользовательские интерфейсы"
-source_hash: "93daa8cd61603742"
+source_hash: "76a5c814409f37bd"
 ---
 
 У компонента есть начальная модель, тип сообщений, чистая функция обновления и представление. Добавьте пакет `ui` в зависимости проекта. Чтобы запустить счётчик, поместите на страницу элемент с идентификатором `app`.
@@ -21,8 +21,7 @@ view : Int -> N.Node Msg
 let view count = N.button [N.on_click Increment] [N.text (show count)]
 
 main : Unit ->{IO, Async} Unit
-let main () =
-  Browser.mount "app" { name = "Counter"; init = 0; update; view }
+let main () = Browser.mount "app" { name = "Counter"; init = 0; update; view }
 ```
 
 Каждый щелчок отправляет `Increment`. Функция обновления возвращает новое число. Браузер меняет текст той же кнопки. Тип `Never` означает, что программа не создаёт команд.

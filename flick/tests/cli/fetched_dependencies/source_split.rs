@@ -217,18 +217,37 @@ fn a_consumer_of_the_release_gets_what_it_declares_with_their_dependencies() {
     assert!(ran.status.success(), "{ran:?}");
     assert_eq!(String::from_utf8_lossy(&ran.stdout).trim(), "[2, 3, 5]");
 
-    // `ui` holds on `js` only: on `go` its modules are not available
-    let page = "module App.Main exposing (main)\n\nimport Ui exposing (Ui, plugin ui)\n\npage : Ui\nlet page = ui {\n  heading (text \"count\")\n}\n\nmain : Unit -> Unit\nlet main () = ()\n";
+    // The released markup plugin and portable views work on Go with only std.
+    let page = "module App.Main exposing (main)\n\nimport Ui exposing (Ui, plugin ui)\n\npage : Ui\nlet page = ui {\n  heading (text \"count\")\n}\n\nmain : Unit -> Unit\nlet main () =\n  let _ = page\n  ()\n";
     let go = "[tools]\n\"flick/go\" = [\"go\"]\n\n[build]\ntarget = \"go\"\n\n";
     let ui = consumer("std-release-ui", &format!("{go}{APP_TABLE}"), &["ui"], page);
     let installed = flick(&ui, &["install"]);
     assert!(installed.status.success(), "{installed:?}");
-    assert_eq!(locked_names(&ui), ["std", "stream", "ui"]);
+    assert_eq!(locked_names(&ui), ["std", "ui"]);
+    let checked = flick(&ui, &["check", "--offline"]);
+    assert!(checked.status.success(), "{checked:?}");
+
+    // Only the browser host requires JS, even when fetched from a release.
+    let browser = "module App.Main exposing (main)
+
+import Ui.Browser
+import Ui.Core as Core
+import Ui.Node as N
+
+main : Unit ->{IO, Async} Unit
+let main () = Ui.Browser.mount \"app\" {
+  name = \"Page\"
+  init = ()
+  update = fun model () -> Core.stay model
+  view = fun () -> N.text \"count\"
+}
+";
+    fs::write(ui.join("src/App/Main.fl"), browser).expect("write browser view");
     let checked = flick(&ui, &["check"]);
     let said = String::from_utf8_lossy(&checked.stderr);
     assert!(!checked.status.success(), "{said}");
     assert!(
-        said.contains("FLICK-P064") && said.contains("requires `js`"),
+        said.contains("FLICK-P064") && said.contains("`Ui.Browser`") && said.contains("requires `js`"),
         "{said}"
     );
 }

@@ -4,7 +4,7 @@ module Ui exposing (..)
 
 import Ui.Node as N
 import Ui.Event as Event
-import Ui.Html as Html
+import Ui.Url as Url
 
 /// A nominal child type lets the `ui` block group indented siblings. The
 /// wrapper contains a portable node and has no state or renderer of its own.
@@ -111,7 +111,7 @@ textarea : InputProps -> Ui
 let textarea = control (N.Html "textarea")
 
 safe_url : String -> Option String
-let safe_url href = if Html.safe_url href then Some href else None
+let safe_url href = if Url.safe_url href then Some href else None
 
 link : { href : String } -> List Ui -> Ui
 let link props = tag "a" [("href", props.href)]
