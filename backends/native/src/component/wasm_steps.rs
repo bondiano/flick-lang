@@ -111,6 +111,9 @@ pub(super) fn append_wasm_link(
                     || rel_path.ends_with("/host_posix.c")
                     || rel_path.ends_with("/par_scope.c")
                     || rel_path.ends_with("/par_stream.c")
+                    || rel_path.ends_with("/par_queue.c")
+                    || rel_path.ends_with("/host_http.c")
+                    || rel_path.ends_with("/host_http_router.c")
                 {
                     continue;
                 }

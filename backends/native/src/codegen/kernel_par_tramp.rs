@@ -147,7 +147,21 @@ impl FnLower<'_> {
         name
     }
 
-    pub(super) fn emit_fold_tramp(&mut self, acc_ty: LlvmType, elem_ty: LlvmType) -> String {
+    pub(super) fn emit_fold_tramp(
+        &mut self,
+        acc_ty: LlvmType,
+        elem_ty: LlvmType,
+        cb_expr: &SpecExpr,
+    ) -> String {
+        let cl_ret_ty = match &cb_expr.kind {
+            SpecExprKind::Lambda { body, .. } => match &body.rep {
+                ValueRep::Unboxed(t) => {
+                    super::types::llvm_type_of_ref_unboxed(self.program, self.catalog, t)
+                }
+                ValueRep::Boxed => LlvmType::Ptr,
+            },
+            _ => acc_ty,
+        };
         let name = self.fresh_tramp_name("fold_tramp", "<stream:fold>");
         let mut fw = FuncWriter::new();
         fw.start_block("entry");
@@ -166,16 +180,41 @@ impl FnLower<'_> {
             elem_ty,
             true,
         );
-        let nxt = fw.fresh_reg("fl.nxt");
+        let nxt_raw = fw.fresh_reg("fl.nxt");
         fw.emit(&format!(
-            "{nxt} = call {} {}(ptr %cl, {} {acc}, {} {})",
-            acc_ty.ir_name(),
+            "{nxt_raw} = call {} {}(ptr %cl, {} {acc}, {} {})",
+            cl_ret_ty.ir_name(),
             entry.repr,
             acc_ty.ir_name(),
             elem.ty.ir_name(),
             elem.repr
         ));
-        fw.emit(&format!("store {} {nxt}, ptr %acc_slot", acc_ty.ir_name()));
+        let nxt_val = if cl_ret_ty == acc_ty {
+            LlvmVal::new(acc_ty, nxt_raw)
+        } else if cl_ret_ty == LlvmType::Ptr {
+            emit_unbox_value(
+                self.catalog,
+                self.mw,
+                self.rt,
+                &mut fw,
+                &LlvmVal::new(LlvmType::Ptr, nxt_raw),
+                acc_ty,
+                true,
+            )
+        } else {
+            emit_box_value(
+                self.catalog,
+                self.mw,
+                self.rt,
+                &mut fw,
+                &LlvmVal::new(cl_ret_ty, nxt_raw),
+            )
+        };
+        fw.emit(&format!(
+            "store {} {}, ptr %acc_slot",
+            acc_ty.ir_name(),
+            nxt_val.repr
+        ));
         fw.emit_term("ret void");
         self.mw.push_function(&format!(
             "define internal void @{name}(ptr %cl, ptr %acc_slot, i64 %ebits) {{\n{}}}",
@@ -203,7 +242,7 @@ impl FnLower<'_> {
         format!("@{name}")
     }
 
-    fn fresh_tramp_name(&mut self, prefix: &str, file: &str) -> String {
+    pub(super) fn fresh_tramp_name(&mut self, prefix: &str, file: &str) -> String {
         let id = self.mw.source_map.len();
         let name = format!("__flick_{prefix}_{id}");
         self.mw.source_map.push(SourceMapEntry {
@@ -230,15 +269,22 @@ impl FnLower<'_> {
         whole: &SpecExpr,
         live_after: &BTreeSet<String>,
     ) -> Result<Option<LlvmVal>, CodegenError> {
+        let foreign_decl = self.program.modules.iter().find_map(|m| {
+            (m.name == module).then(|| {
+                m.items.iter().find_map(|item| match &item.kind {
+                    ItemKind::Foreign(f) if f.name == name => Some(f),
+                    _ => None,
+                })
+            })?
+        });
+        let max_missing = foreign_decl
+            .filter(|f| f.arity > 0)
+            .map(|f| f.arity.saturating_sub(args.len()));
+        if max_missing == Some(0) {
+            return Ok(None);
+        }
         let resolved_ty = whole.ty.clone().or_else(|| {
-            let mut ty = self.program.modules.iter().find_map(|m| {
-                (m.name == module).then(|| {
-                    m.items.iter().find_map(|item| match &item.kind {
-                        ItemKind::Foreign(f) if f.name == name => f.ty.clone(),
-                        _ => None,
-                    })
-                })?
-            })?;
+            let mut ty = foreign_decl?.ty.clone()?;
             for _ in 0..args.len() {
                 while let IrType::Forall { body, .. } = &*ty {
                     ty = body.clone();
@@ -257,7 +303,10 @@ impl FnLower<'_> {
             cursor = body.clone();
         }
         let mut missing_tys = Vec::new();
-        while let IrType::Fun { param, result, .. } = &*cursor {
+        let limit = max_missing.unwrap_or(usize::MAX);
+        while missing_tys.len() < limit
+            && let IrType::Fun { param, result, .. } = &*cursor
+        {
             missing_tys.push(param.clone());
             cursor = result.clone();
         }

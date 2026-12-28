@@ -389,19 +389,28 @@ pub(super) fn program_uses_par_stream(program: &Program, specialized: &Specializ
         .any(|def| expr_uses_par_stream(program, &def.body))
 }
 
+fn is_mt_foreign(module: &str, name: &str) -> bool {
+    matches!(
+        (module, name),
+        ("flick:Stream", "flickMapEffectPar")
+            | ("flick:rt", "fiberSpawn")
+            | ("flick:http/HttpServer", "flickServe")
+    )
+}
+
 fn expr_uses_par_stream(program: &Program, expr: &SpecExpr) -> bool {
     match &expr.kind {
         SpecExprKind::CallForeign { module, name, .. } => {
-            if module == "flick:Stream" && name == "flickMapEffectPar" {
+            if is_mt_foreign(module, name) {
                 return true;
             }
             program.modules.iter().any(|m| {
                 m.name == *module
                     && m.items.iter().any(|item| match &item.kind {
-                        ItemKind::Foreign(f) if f.name == *name => matches!(
-                            f.binding.module_export(),
-                            Some(("flick:Stream", "flickMapEffectPar"))
-                        ),
+                        ItemKind::Foreign(f) if f.name == *name => f
+                            .binding
+                            .module_export()
+                            .is_some_and(|(bm, bn)| is_mt_foreign(bm, bn)),
                         _ => false,
                     })
             })

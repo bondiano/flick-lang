@@ -17,6 +17,7 @@ const DIRECT_POSIX_SERVICES: &[&str] = &[
     "Host.Environment",
     "Host.Clock",
     "Host.Random",
+    "Http.Router.RouteContext",
 ];
 
 /// Returns the built-in POSIX host services that are NOT overridden by any
@@ -168,6 +169,10 @@ fn scan_overridden_services(expr: &SpecExpr, out: &mut BTreeSet<String>) {
 
 impl FnLower<'_> {
     /// Lowers an unhandled built-in POSIX `Host.*` service operation directly to C99.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "dispatches built-in POSIX Host and RouteContext operations"
+    )]
     pub(super) fn try_lower_direct_host_perform(
         &mut self,
         effect: &str,
@@ -267,6 +272,13 @@ impl FnLower<'_> {
                 self.fw
                     .emit(&format!("{out} = call double @flick_posix_random_next()"));
                 Ok(Some(LlvmVal::new(LlvmType::F64, out)))
+            }
+            ("Http.Router.RouteContext", "params") => {
+                for a in args {
+                    let v = self.lower_expr_live(a, live_after)?;
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &v);
+                }
+                Ok(Some(self.emit_http_route_params_list(whole.ty.as_ref())))
             }
             _ => Ok(None),
         }

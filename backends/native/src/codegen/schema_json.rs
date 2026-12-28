@@ -60,7 +60,7 @@ impl FnLower<'_> {
     }
 
     /// Lowers `Json.parse`, `Json.stringify`, `identity`, `markInert`,
-    /// `Codec.encode_result`, and `Codec.decode_result`.
+    /// `Codec.encode_result`, `Codec.decode_result`, `Codec.encode`, and `Codec.decode`.
     #[expect(
         clippy::too_many_lines,
         reason = "dispatches JSON parse/stringify and typed Codec encode/decode intrinsics"
@@ -75,6 +75,9 @@ impl FnLower<'_> {
     ) -> Option<LlvmVal> {
         if fmod != "flick:rt" {
             return None;
+        }
+        if let Some(val) = self.try_lower_effect_codec_foreign(fname, evaled, args, whole) {
+            return Some(val);
         }
         let ret_ty = whole.ty.as_ref();
         match fname {

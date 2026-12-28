@@ -316,6 +316,15 @@ fn emit_json_dec_body(
                 out,
             );
         }
-        _ => fw.emit_term("ret i1 false"),
+        NativeSchemaPlan::Adt {
+            variants,
+            adt_ty,
+            is_enum,
+        } => {
+            super::schema_json_adt::emit_json_dec_adt(
+                catalog, mw, rt, fw, variants, *adt_ty, *is_enum, doc, node, &kind, out,
+            );
+        }
+        NativeSchemaPlan::Result { .. } => fw.emit_term("ret i1 false"),
     }
 }

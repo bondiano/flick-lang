@@ -243,12 +243,30 @@ flick_utf16_t *flick_jbuf_finish_utf16(flick_json_buf_t *buf) {
     return out;
 }
 
+int32_t flick_json_obj_find_ascii(
+    const flick_json_doc_t *doc,
+    int32_t node,
+    const char *ascii,
+    uint32_t len
+) {
+    int32_t n = flick_json_node_len(doc, node);
+    for (int32_t i = 0; i < n; ++i) {
+        int32_t k = flick_json_obj_key(doc, node, i);
+        if (flick_json_key_eq_ascii(doc, k, ascii, len)) {
+            return flick_json_obj_val(doc, node, i);
+        }
+    }
+    return -1;
+}
+
 void flick_json_doc_drop(flick_header_t *hdr) {
     flick_json_doc_t *d = (flick_json_doc_t *)hdr;
     if (d->raw != NULL) { flick_rc_release(&d->raw->header); d->raw = NULL; }
     if (d->src != NULL) { flick_rc_release(&d->src->header); d->src = NULL; }
-    if (d->nodes != NULL) { jb_free(d->nodes); d->nodes = NULL; }
-    if (d->children != NULL) { jb_free(d->children); d->children = NULL; }
+    if (d->nodes != NULL && d->nodes != d->inline_nodes) { jb_free(d->nodes); }
+    d->nodes = NULL;
+    if (d->children != NULL && d->children != d->inline_children) { jb_free(d->children); }
+    d->children = NULL;
 }
 
 flick_json_doc_t *flick_jbuf_finish_json(flick_json_buf_t *buf) {

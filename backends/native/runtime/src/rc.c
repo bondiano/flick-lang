@@ -89,23 +89,16 @@ typedef struct flick_slab { struct flick_slab *next; uint64_t pad; } flick_slab_
 
 static const uint32_t g_pool_sizes[FLICK_RC_POOL_CLASSES] = { 32u, 48u, 64u, 96u, 128u, 256u, 512u };
 static flick_pool_node_t *g_pool_heads[FLICK_RC_POOL_CLASSES] = {0};
-static uint8_t *g_slab_cur[FLICK_RC_POOL_CLASSES] = {0};
-static uint8_t *g_slab_end[FLICK_RC_POOL_CLASSES] = {0};
+static uint8_t *g_slab_cur[FLICK_RC_POOL_CLASSES] = {0}, *g_slab_end[FLICK_RC_POOL_CLASSES] = {0};
 static flick_slab_t *g_slab_list = NULL;
 static int g_rc_mt = 0;
 
-void flick_rc_enable_mt(void) {
-    __atomic_store_n(&g_rc_mt, 1, __ATOMIC_RELEASE);
-}
+void flick_rc_enable_mt(void) { __atomic_store_n(&g_rc_mt, 1, __ATOMIC_RELEASE); }
 
 static int flick_pool_class(uint32_t size) {
-    if (size <= 64u) {
-        if (size <= 32u) { return 0; }
-        return size <= 48u ? 1 : 2;
-    }
-    if (size <= 128u) { return size <= 96u ? 3 : 4; }
-    if (size <= 256u) { return 5; }
-    return size <= 512u ? 6 : -1;
+    if (size <= 64u) return size <= 32u ? 0 : (size <= 48u ? 1 : 2);
+    if (size <= 128u) return size <= 96u ? 3 : 4;
+    return size <= 256u ? 5 : (size <= 512u ? 6 : -1);
 }
 
 static void *flick_native_alloc_raw(uint32_t size, uint16_t *out_flags) {
@@ -151,12 +144,27 @@ static void flick_native_free_raw(void *ptr, uint32_t size, uint16_t flags) {
     free(ptr);
 }
 
-static flick_header_t **g_drop_stack = NULL;
-static size_t g_drop_stack_len = 0u, g_drop_stack_cap = 0u;
-static uint32_t g_drop_depth = 0u;
+static __thread flick_header_t **g_drop_stack = NULL;
+static __thread size_t g_drop_stack_len = 0u, g_drop_stack_cap = 0u;
+static __thread uint32_t g_drop_depth = 0u;
+static __thread uint32_t g_tls_allocs = 0u, g_tls_frees = 0u;
+static __thread int64_t g_tls_bytes = 0;
+
+static void flush_tls_stats(void) {
+    uint32_t a = g_tls_allocs, f = g_tls_frees;
+    int64_t b = g_tls_bytes;
+    g_tls_allocs = 0u; g_tls_frees = 0u; g_tls_bytes = 0;
+    if (a != 0u) (void)__atomic_add_fetch(&g_stats.allocations, (uint64_t)a, __ATOMIC_RELAXED);
+    if (f != 0u) (void)__atomic_add_fetch(&g_stats.frees, (uint64_t)f, __ATOMIC_RELAXED);
+    if (a >= f) (void)__atomic_add_fetch(&g_stats.live_allocations, (uint64_t)(a - f), __ATOMIC_RELAXED);
+    else (void)__atomic_sub_fetch(&g_stats.live_allocations, (uint64_t)(f - a), __ATOMIC_RELAXED);
+    if (b >= 0) (void)__atomic_add_fetch(&g_stats.live_bytes, (uint64_t)b, __ATOMIC_RELAXED);
+    else (void)__atomic_sub_fetch(&g_stats.live_bytes, (uint64_t)(-b), __ATOMIC_RELAXED);
+}
 
 void flick_rc_pool_drain(void) {
-    if (__atomic_load_n(&g_rc_mt, __ATOMIC_RELAXED) == 0 && g_stats.live_allocations == 0u) {
+    if (__atomic_load_n(&g_rc_mt, __ATOMIC_RELAXED) != 0) flush_tls_stats();
+    else if (g_stats.live_allocations == 0u) {
         for (uint32_t i = 0u; i < FLICK_RC_POOL_CLASSES; ++i) {
             g_pool_heads[i] = NULL; g_slab_cur[i] = NULL; g_slab_end[i] = NULL;
         }
@@ -176,7 +184,12 @@ void flick_rc_pool_drain(void) {
 #endif
 
 uint32_t flick_native_abi_version(void) { return FLICK_NATIVE_ABI_VERSION; }
-flick_alloc_stats_t flick_alloc_stats(void) { return g_stats; }
+flick_alloc_stats_t flick_alloc_stats(void) {
+#ifndef __wasm__
+    if (__atomic_load_n(&g_rc_mt, __ATOMIC_RELAXED) != 0) flush_tls_stats();
+#endif
+    return g_stats;
+}
 void flick_alloc_stats_reset(void) { FLICK_MEMZERO(&g_stats, sizeof(g_stats)); }
 uint64_t flick_rc_arena_skips(void) { return g_arena_rc_skips; }
 void flick_rc_arena_skips_reset(void) { g_arena_rc_skips = 0u; }
@@ -185,32 +198,26 @@ void flick_rc_record_arena_skip(uint64_t count) { g_arena_rc_skips += count; }
 static void record_alloc(uint32_t size) {
 #ifndef __wasm__
     if (__builtin_expect(__atomic_load_n(&g_rc_mt, __ATOMIC_RELAXED), 0)) {
-        (void)__atomic_add_fetch(&g_stats.allocations, 1u, __ATOMIC_RELAXED);
-        uint64_t la = __atomic_add_fetch(&g_stats.live_allocations, 1u, __ATOMIC_RELAXED);
-        uint64_t lb = __atomic_add_fetch(&g_stats.live_bytes, (uint64_t)size, __ATOMIC_RELAXED);
-        uint64_t pa = __atomic_load_n(&g_stats.peak_live_allocations, __ATOMIC_RELAXED);
-        while (la > pa && !__atomic_compare_exchange_n(&g_stats.peak_live_allocations, &pa, la, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
-        uint64_t pb = __atomic_load_n(&g_stats.peak_live_bytes, __ATOMIC_RELAXED);
-        while (lb > pb && !__atomic_compare_exchange_n(&g_stats.peak_live_bytes, &pb, lb, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+        g_tls_allocs += 1u; g_tls_bytes += (int64_t)size;
+        if (g_tls_allocs + g_tls_frees >= 256u) flush_tls_stats();
         return;
     }
 #endif
     g_stats.allocations += 1u; g_stats.live_allocations += 1u; g_stats.live_bytes += (uint64_t)size;
-    if (g_stats.live_allocations > g_stats.peak_live_allocations) { g_stats.peak_live_allocations = g_stats.live_allocations; }
-    if (g_stats.live_bytes > g_stats.peak_live_bytes) { g_stats.peak_live_bytes = g_stats.live_bytes; }
+    if (g_stats.live_allocations > g_stats.peak_live_allocations) g_stats.peak_live_allocations = g_stats.live_allocations;
+    if (g_stats.live_bytes > g_stats.peak_live_bytes) g_stats.peak_live_bytes = g_stats.live_bytes;
 }
 
 static void record_free(uint32_t size) {
 #ifndef __wasm__
     if (__builtin_expect(__atomic_load_n(&g_rc_mt, __ATOMIC_RELAXED), 0)) {
-        (void)__atomic_add_fetch(&g_stats.frees, 1u, __ATOMIC_RELAXED);
-        (void)__atomic_sub_fetch(&g_stats.live_allocations, 1u, __ATOMIC_RELAXED);
-        (void)__atomic_sub_fetch(&g_stats.live_bytes, (uint64_t)size, __ATOMIC_RELAXED);
+        g_tls_frees += 1u; g_tls_bytes -= (int64_t)size;
+        if (g_tls_allocs + g_tls_frees >= 256u) flush_tls_stats();
         return;
     }
 #endif
     g_stats.frees += 1u;
-    if (g_stats.live_allocations > 0u) { g_stats.live_allocations -= 1u; }
+    if (g_stats.live_allocations > 0u) g_stats.live_allocations -= 1u;
     g_stats.live_bytes = g_stats.live_bytes >= (uint64_t)size ? g_stats.live_bytes - (uint64_t)size : 0u;
 }
 
@@ -280,13 +287,10 @@ static bool flick_drop_push(flick_header_t *obj) {
 #endif
 
 static void flick_rc_destroy_one(flick_header_t *obj) {
-    uint32_t sz = obj->size;
-    uint16_t flags = obj->flags;
-    flick_drop_fn drop = obj->drop;
+    uint32_t sz = obj->size; uint16_t flags = obj->flags; flick_drop_fn drop = obj->drop;
     obj->rc = 0u;
     if (drop != NULL) drop(obj);
-    record_free(sz);
-    FLICK_FREE_RAW(obj, sz, flags);
+    record_free(sz); FLICK_FREE_RAW(obj, sz, flags);
 }
 
 void flick_rc_release(flick_header_t *obj) {
@@ -322,15 +326,17 @@ flick_header_t *flick_rc_drop_reuse(flick_header_t *obj) {
 flick_header_t *flick_rc_reuse(flick_header_t *token, uint32_t total_size, uint16_t tag, flick_drop_fn drop) {
     if (total_size < (uint32_t)sizeof(flick_header_t)) total_size = (uint32_t)sizeof(flick_header_t);
     if (token != NULL && token->size == total_size) {
-        uint16_t slab_bit = token->flags & (uint16_t)FLICK_FLAG_SLAB;
-        token->rc = 1u; token->tag = tag; token->flags = (uint16_t)(FLICK_FLAG_UNIQUE_REUSED | slab_bit); token->drop = drop;
-        g_stats.reuses += 1u;
+        uint16_t sb = token->flags & (uint16_t)FLICK_FLAG_SLAB;
+        token->rc = 1u; token->tag = tag; token->flags = (uint16_t)(FLICK_FLAG_UNIQUE_REUSED | sb); token->drop = drop;
+#ifndef __wasm__
+        if (__builtin_expect(__atomic_load_n(&g_rc_mt, __ATOMIC_RELAXED) == 0, 1))
+#endif
+            g_stats.reuses += 1u;
         return token;
     }
     if (token != NULL) {
-        uint32_t old_size = token->size; uint16_t old_flags = token->flags;
-        record_free(old_size);
-        FLICK_FREE_RAW(token, old_size, old_flags);
+        uint32_t osz = token->size; uint16_t ofl = token->flags;
+        record_free(osz); FLICK_FREE_RAW(token, osz, ofl);
     }
     return flick_rc_alloc(total_size, tag, drop);
 }
@@ -378,97 +384,63 @@ static void drop_closure(flick_header_t *hdr) {
     flick_closure_t *cl = (flick_closure_t *)hdr;
     for (uint32_t i = 0u; i < cl->env_len; ++i) { flick_val_release(cl->env[i]); cl->env[i] = flick_val_unit(); }
 }
-
 flick_closure_t *flick_closure_new(flick_closure_fn entry, uint32_t arity, uint32_t env_len, const flick_val_t *captures) {
-    if (entry == NULL) { return NULL; }
+    if (entry == NULL) return NULL;
     size_t extra = env_len > 1u ? (size_t)(env_len - 1u) * sizeof(flick_val_t) : 0u;
     flick_closure_t *cl = (flick_closure_t *)flick_rc_alloc((uint32_t)(sizeof(flick_closure_t) + extra), FLICK_TAG_CLOSURE, drop_closure);
-    if (cl == NULL) { return NULL; }
+    if (cl == NULL) return NULL;
     cl->entry = entry; cl->arity = arity; cl->env_len = env_len;
-    for (uint32_t i = 0u; i < env_len; ++i) { cl->env[i] = captures != NULL ? captures[i] : flick_val_unit(); }
+    for (uint32_t i = 0u; i < env_len; ++i) cl->env[i] = captures != NULL ? captures[i] : flick_val_unit();
     return cl;
 }
-
 flick_val_t flick_closure_call(flick_closure_t *cl, flick_val_t arg, flick_error_t *err_out) {
-    if (err_out != NULL) { *err_out = flick_error_ok(); }
+    if (err_out != NULL) *err_out = flick_error_ok();
     if (cl == NULL || cl->entry == NULL) {
-        if (err_out != NULL) { *err_out = flick_error_make(FLICK_ERR_INVALID_ARG, 1, "null closure"); }
+        if (err_out != NULL) *err_out = flick_error_make(FLICK_ERR_INVALID_ARG, 1, "null closure");
         return flick_val_unit();
     }
     return cl->entry(cl, arg, err_out);
 }
-
 static void drop_ref(flick_header_t *hdr) {
     flick_ref_t *ref = (flick_ref_t *)hdr;
-    flick_val_t val = ref->value; ref->value = flick_val_unit();
-    flick_val_release(val);
+    flick_val_t val = ref->value; ref->value = flick_val_unit(); flick_val_release(val);
 }
-
 flick_ref_t *flick_ref_new(flick_val_t initial) {
     flick_ref_t *ref = (flick_ref_t *)flick_rc_alloc((uint32_t)sizeof(flick_ref_t), FLICK_TAG_REF, drop_ref);
     if (ref == NULL) { flick_val_release(initial); return NULL; }
-    ref->value = initial;
-    return ref;
+    ref->value = initial; return ref;
 }
-
-flick_val_t flick_ref_get_retained(const flick_ref_t *ref) {
-    return ref == NULL ? flick_val_unit() : flick_val_retain(ref->value);
-}
-
+flick_val_t flick_ref_get_retained(const flick_ref_t *ref) { return ref == NULL ? flick_val_unit() : flick_val_retain(ref->value); }
 void flick_ref_set(flick_ref_t *ref, flick_val_t next_value) {
     if (ref == NULL) { flick_val_release(next_value); return; }
-    flick_val_t old = ref->value; ref->value = next_value;
-    flick_val_release(old);
+    flick_val_t old = ref->value; ref->value = next_value; flick_val_release(old);
 }
-
-static bool reaches_target(const flick_header_t *root, const flick_header_t *target, uint32_t depth) {
-    if (root == NULL || depth > 256u) return false;
-    if (root == target) return true;
-    if (root->tag == FLICK_TAG_REF) {
-        const flick_ref_t *ref = (const flick_ref_t *)root;
-        return ref->value.kind == FLICK_VAL_OBJ && reaches_target(ref->value.as.obj, target, depth + 1u);
-    }
-    if (root->tag == FLICK_TAG_ADT) {
-        const flick_adt_t *adt = (const flick_adt_t *)root;
-        for (uint32_t i = 0u; i < adt->field_count; ++i) {
-            if (adt->fields[i].kind == FLICK_VAL_OBJ && reaches_target(adt->fields[i].as.obj, target, depth + 1u)) return true;
-        }
-        return false;
-    }
-    if (root->tag == FLICK_TAG_CLOSURE) {
-        const flick_closure_t *cl = (const flick_closure_t *)root;
-        for (uint32_t i = 0u; i < cl->env_len; ++i) {
-            if (cl->env[i].kind == FLICK_VAL_OBJ && reaches_target(cl->env[i].as.obj, target, depth + 1u)) return true;
-        }
-    }
+static bool reaches_target(const flick_header_t *r, const flick_header_t *t, uint32_t d) {
+    if (r == NULL || d > 256u) return false;
+    if (r == t) return true;
+    if (r->tag == FLICK_TAG_REF) { const flick_ref_t *x = (const flick_ref_t *)r; return x->value.kind == FLICK_VAL_OBJ && reaches_target(x->value.as.obj, t, d + 1u); }
+    if (r->tag == FLICK_TAG_ADT) { const flick_adt_t *x = (const flick_adt_t *)r; for (uint32_t i = 0u; i < x->field_count; ++i) if (x->fields[i].kind == FLICK_VAL_OBJ && reaches_target(x->fields[i].as.obj, t, d + 1u)) return true; }
+    if (r->tag == FLICK_TAG_CLOSURE) { const flick_closure_t *x = (const flick_closure_t *)r; for (uint32_t i = 0u; i < x->env_len; ++i) if (x->env[i].kind == FLICK_VAL_OBJ && reaches_target(x->env[i].as.obj, t, d + 1u)) return true; }
     return false;
 }
-
 flick_error_t flick_ref_set_acyclic(flick_ref_t *ref, flick_val_t next_value) {
     if (ref == NULL) { flick_val_release(next_value); return flick_error_make(FLICK_ERR_INVALID_ARG, 1, "null ref"); }
     if (next_value.kind == FLICK_VAL_OBJ && reaches_target(next_value.as.obj, &ref->header, 0u)) {
-        g_stats.ref_cycles_detected += 1u;
-        flick_val_release(next_value);
+        g_stats.ref_cycles_detected += 1u; flick_val_release(next_value);
         return flick_error_make(FLICK_ERR_CYCLE_POLICY, 1, "M3 cycle policy: Ref write would form a reference cycle");
     }
-    flick_ref_set(ref, next_value);
-    return flick_error_ok();
+    flick_ref_set(ref, next_value); return flick_error_ok();
 }
-
 void flick_ref_clear(flick_ref_t *ref) { flick_ref_set(ref, flick_val_unit()); }
-
 static void drop_foreign(flick_header_t *hdr) {
     flick_foreign_box_t *box = (flick_foreign_box_t *)hdr;
-    void *payload = box->payload; void (*fin)(void *) = box->finalizer;
+    void *p = box->payload; void (*fin)(void *) = box->finalizer;
     box->payload = NULL; box->finalizer = NULL;
-    if (fin != NULL) { fin(payload); }
+    if (fin != NULL) fin(p);
 }
-
 flick_foreign_box_t *flick_foreign_new(void *payload, void (*finalizer)(void *payload)) {
     flick_foreign_box_t *box = (flick_foreign_box_t *)flick_rc_alloc((uint32_t)sizeof(flick_foreign_box_t), FLICK_TAG_FOREIGN, drop_foreign);
-    if (box == NULL) { if (finalizer != NULL) { finalizer(payload); } return NULL; }
-    box->payload = payload; box->finalizer = finalizer;
-    return box;
+    if (box == NULL) { if (finalizer != NULL) finalizer(payload); return NULL; }
+    box->payload = payload; box->finalizer = finalizer; return box;
 }
-
 void *flick_foreign_payload(const flick_foreign_box_t *box) { return box != NULL ? box->payload : NULL; }

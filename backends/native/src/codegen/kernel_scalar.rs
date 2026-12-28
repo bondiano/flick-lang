@@ -21,6 +21,10 @@ use super::types::LlvmType;
 impl FnLower<'_> {
     /// Borrow-aware fast path for read-only collection kernels so fused scalar
     /// loops emit zero retain/release traffic per iteration (`#2561`).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "dispatches borrowed scalar, collection, Ref, and fused stream kernels"
+    )]
     pub(super) fn try_lower_borrowed_kernel_foreign(
         &mut self,
         fmod: &str,
@@ -37,8 +41,22 @@ impl FnLower<'_> {
         {
             return Ok(Some(val));
         }
+        if fmod == "flick:Stream"
+            && matches!(fname, "flickRunFold" | "flickRunFoldEffect")
+            && args.len() == 3
+            && let Some(val) =
+                self.try_lower_fused_stream_fold(args[0], args[1], args[2], whole, live_after)?
+        {
+            return Ok(Some(val));
+        }
+        if let Some(val) = self.try_lower_http_borrowed(fmod, fname, args, whole, live_after)? {
+            return Ok(Some(val));
+        }
         if fmod != "flick:rt" {
             return Ok(None);
+        }
+        if let Some(val) = self.try_lower_borrowed_ref_op(fname, args, whole, live_after)? {
+            return Ok(Some(val));
         }
         if let Some(val) = Self::try_lower_pure_schema_ctor(fname) {
             return Ok(Some(val));
@@ -153,6 +171,9 @@ impl FnLower<'_> {
             return Ok(None);
         };
 
+        if let Some(val) = self.try_lower_http_foreign(&fmod, &fname, evaled, raw_args, whole)? {
+            return Ok(Some(val));
+        }
         if let Some(val) = self.try_lower_par_foreign(&fmod, &fname, evaled, raw_args, whole)? {
             return Ok(Some(val));
         }

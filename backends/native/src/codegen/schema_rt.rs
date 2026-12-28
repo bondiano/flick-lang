@@ -134,6 +134,10 @@ impl RuntimeEmitter {
                 "declare i1 @flick_json_key_eq_ascii(ptr nocapture readonly, i32, ptr nocapture readonly, i32) nounwind willreturn",
             ),
             (
+                "flick_json_obj_find_ascii",
+                "declare i32 @flick_json_obj_find_ascii(ptr nocapture readonly, i32, ptr nocapture readonly, i32) nounwind willreturn",
+            ),
+            (
                 "flick_fln_parse",
                 "declare noalias ptr @flick_fln_parse(ptr nocapture readonly) nounwind",
             ),
@@ -204,13 +208,8 @@ impl FnLower<'_> {
         self.emit_result_ctor(name, fallback, payload, ret_ty)
     }
 
-    /// Constructs `Result.Err (SchemaError [{ message; path }])`.
-    pub(super) fn emit_schema_error_result(
-        &mut self,
-        msg_str: LlvmVal,
-        path: &str,
-        ret_ty: Option<&TypeRef>,
-    ) -> LlvmVal {
+    /// Constructs a `SchemaError [{ message; path }]` object.
+    pub(super) fn emit_schema_error_obj(&mut self, msg_str: LlvmVal, path: &str) -> LlvmVal {
         self.rt.require_array(self.mw);
         let path_str = self.rt.emit_utf16_literal(self.mw, &mut self.fw, path);
         let issue_obj = self.rt.emit_heap_aggregate(
@@ -238,14 +237,24 @@ impl FnLower<'_> {
             .registry
             .lookup("Prelude", "SchemaError")
             .map_or(0x10000, |c| c.tag);
-        let se_obj = self.rt.emit_heap_aggregate(
+        self.rt.emit_heap_aggregate(
             self.mw,
             &mut self.fw,
             self.catalog,
             TAG_ADT,
             se_tag,
             &[LlvmVal::new(LlvmType::Ptr, list)],
-        );
+        )
+    }
+
+    /// Constructs `Result.Err (SchemaError [{ message; path }])`.
+    pub(super) fn emit_schema_error_result(
+        &mut self,
+        msg_str: LlvmVal,
+        path: &str,
+        ret_ty: Option<&TypeRef>,
+    ) -> LlvmVal {
+        let se_obj = self.emit_schema_error_obj(msg_str, path);
         self.emit_schema_result(false, se_obj, ret_ty)
     }
 }

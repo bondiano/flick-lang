@@ -1,11 +1,5 @@
 //! Closure lifting, non-escaping closure scalar replacement (`#2534`), and
 //! indirect invocation over Perceus RC environments.
-//!
-//! - Non-escaping local closures lift directly to `@__flick_sroa_cl_<id>(caps..., args...)`
-//!   with zero heap allocation and zero indirect calls.
-//! - Escaping capturing lambdas allocate `{ %flick_header, i32 0, ptr @entry, caps... }`
-//!   via `flick_rc_alloc(TAG_CLOSURE)` with a drop helper releasing only captured slots
-//!   (`start_index = 1`) and invoke `@entry(ptr %closure, args...)`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -23,8 +17,7 @@ use super::pattern::{collect_pat_binders, simple_param_name};
 use super::tail_trampoline::FnSig;
 use super::types::{LlvmType, llvm_type_of_ref_unboxed, split_fun_type};
 
-/// Emits a Perceus RC partial-application closure wrapping a direct top-level function
-/// `sig` with `captured_args` already evaluated (`captured_args.len() < sig.params.len()`).
+/// Emits a Perceus RC partial-application closure wrapping `sig` with `captured_args`.
 pub fn emit_partial_application(
     lower: &mut FnLower<'_>,
     sig: &FnSig,
@@ -97,29 +90,61 @@ pub fn emit_partial_application(
     )
 }
 
-/// Lifts a proven non-escaping local lambda into a direct internal LLVM function
-/// receiving captured outer locals directly in registers (zero heap allocation).
+/// Lifts a non-escaping lambda into a direct internal LLVM function.
 pub fn lower_direct_lambda(
     lower: &mut FnLower<'_>,
     params: &[SpecParam],
     body: &SpecExpr,
     whole: &SpecExpr,
 ) -> Result<DirectClosure, CodegenError> {
-    lower_direct_lambda_named(lower, None, params, body, whole)
+    lower_direct_lambda_impl(lower, None, params, body, whole, CaptureOwnership::Owned)
 }
 
-/// Lifts a proven non-escaping local lambda, optionally binding `self_name`
-/// for direct self-recursion inside its own body.
-#[expect(
-    clippy::too_many_lines,
-    reason = "emits direct SROA lambda with optional LoopLocal self-tail-call header"
-)]
+/// Lifts a non-escaping lambda with borrowed captures (zero RC traffic per call).
+pub fn lower_direct_lambda_borrowed(
+    lower: &mut FnLower<'_>,
+    params: &[SpecParam],
+    body: &SpecExpr,
+    whole: &SpecExpr,
+) -> Result<DirectClosure, CodegenError> {
+    lower_direct_lambda_impl(lower, None, params, body, whole, CaptureOwnership::Borrowed)
+}
+
+/// Lifts a non-escaping lambda, optionally binding `self_name` for self-recursion.
 pub fn lower_direct_lambda_named(
     lower: &mut FnLower<'_>,
     self_name: Option<&str>,
     params: &[SpecParam],
     body: &SpecExpr,
     whole: &SpecExpr,
+) -> Result<DirectClosure, CodegenError> {
+    lower_direct_lambda_impl(
+        lower,
+        self_name,
+        params,
+        body,
+        whole,
+        CaptureOwnership::Owned,
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CaptureOwnership {
+    Owned,
+    Borrowed,
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "emits direct SROA lambda with optional LoopLocal self-tail-call header"
+)]
+fn lower_direct_lambda_impl(
+    lower: &mut FnLower<'_>,
+    self_name: Option<&str>,
+    params: &[SpecParam],
+    body: &SpecExpr,
+    whole: &SpecExpr,
+    cap_ownership: CaptureOwnership,
 ) -> Result<DirectClosure, CodegenError> {
     let LambdaSig {
         params: param_sig_vec,
@@ -178,10 +203,14 @@ pub fn lower_direct_lambda_named(
         collect_used_locals(body, &sub.direct_closures, &mut body_used);
         let mut capture_names = BTreeSet::new();
         for (idx, (cap_name, cap_ty)) in captures.iter().enumerate() {
-            sub.bind_param(
-                cap_name.clone(),
-                LlvmVal::new(*cap_ty, format!("%cap.{idx}")),
-            );
+            let cap_val = LlvmVal::new(*cap_ty, format!("%cap.{idx}"));
+            match cap_ownership {
+                CaptureOwnership::Owned => sub.bind_param(cap_name.clone(), cap_val),
+                CaptureOwnership::Borrowed => {
+                    sub.locals.insert(cap_name.clone(), cap_val);
+                    sub.borrowed_locals.insert(cap_name.clone());
+                }
+            }
             capture_names.insert(cap_name.clone());
         }
         if let Some(name) = self_name {

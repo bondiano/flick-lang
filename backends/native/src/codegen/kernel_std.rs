@@ -113,18 +113,7 @@ impl FnLower<'_> {
                 Some(LlvmVal::new(out_ty, final_v))
             }
             ("flick:rt", "refMake") if evaled.len() == 1 => {
-                self.rt.require_array(self.mw);
-                self.mw.declare_extern(
-                    "flick_ref_make_ptr",
-                    "declare noalias ptr @flick_ref_make_ptr(ptr) nounwind",
-                );
-                let boxed = self.coerce(evaled[0].clone(), LlvmType::Ptr);
-                let out = self.fw.fresh_reg("ref.new");
-                self.fw.emit(&format!(
-                    "{out} = call ptr @flick_ref_make_ptr(ptr {})",
-                    boxed.repr
-                ));
-                Some(LlvmVal::new(LlvmType::Ptr, out))
+                Some(self.emit_ref_make_typed(&evaled[0]))
             }
             ("flick:rt", "refGet") if evaled.len() == 1 => {
                 self.rt.require_array(self.mw);
