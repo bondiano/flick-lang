@@ -1,12 +1,12 @@
-//! Typed compile-time evaluation for lint conditions.
+//! Typed compile-time evaluation for conditions and call preconditions.
 //!
 //! Uses the checker's settled `Typing` records so `Int` truncating division,
 //! wrapping arithmetic, fixed-width integers, `BigInt`, and `Float` each follow
 //! Flick's runtime semantics. Returns `None` whenever semantics depend on
 //! polymorphism, implicit conversions, or non-constant expressions.
 
-use super::super::Checker;
-use super::super::typing::Range;
+use super::Checker;
+use super::typing::Range;
 use crate::consteval::{self, Const};
 use crate::numeric::{self, Arith, Num};
 use crate::syntax::cst::{Element, Node, Token};
@@ -14,7 +14,7 @@ use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::literal;
 
 #[derive(Debug, Clone, PartialEq)]
-enum Value {
+pub(super) enum Value {
     Int(i32),
     Const(Const),
 }
@@ -42,7 +42,7 @@ impl Checker<'_> {
     /// The value of a condition known before the program runs, using the
     /// checker's solved numeric types.
     pub(super) fn known_bool(&self, node: &Node) -> Option<bool> {
-        match self.eval_typed(node)? {
+        match self.eval_typed(node, &|_| None)? {
             Value::Const(Const::Bool(b)) => Some(b),
             _ => None,
         }
@@ -61,7 +61,27 @@ impl Checker<'_> {
             || self.typing.list_concat.contains(&range)
     }
 
-    fn eval_typed(&self, node: &Node) -> Option<Value> {
+    /// The caller can supply bindings for parameters and evaluate simple
+    /// predicate calls. No other names or functions are evaluated.
+    pub(super) fn eval_typed(
+        &self,
+        node: &Node,
+        resolve: &dyn Fn(&Node) -> Option<Value>,
+    ) -> Option<Value> {
+        self.eval_at_depth(node, resolve, 0)
+    }
+
+    fn eval_at_depth(
+        &self,
+        node: &Node,
+        resolve: &dyn Fn(&Node) -> Option<Value>,
+        depth: u8,
+    ) -> Option<Value> {
+        // Long, left-associated operator chains need not fit the compiler stack.
+        if depth >= 128 {
+            return None;
+        }
+        let eval = |child: &Node| self.eval_at_depth(child, resolve, depth + 1);
         let range = node.range();
         if self.has_eval_overlay(range) {
             return None;
@@ -69,20 +89,21 @@ impl Checker<'_> {
         let mut nodes = node.nodes();
         match node.kind {
             K::Literal => self.eval_literal(node, range),
-            K::ParenExpr => self.eval_typed(nodes.next()?),
+            K::NameExpr | K::AppExpr => resolve(node),
+            K::ParenExpr => eval(nodes.next()?),
             K::Block => {
                 let only = nodes.next()?;
                 (nodes.next().is_none() && !matches!(only.kind, K::LetDecl | K::Signature))
-                    .then(|| self.eval_typed(only))?
+                    .then(|| eval(only))?
             }
-            K::PrefixExpr => self.eval_prefix(node, range, nodes.next()?),
-            K::BinExpr => self.eval_binary(node, range, nodes.next()?, nodes.next()?),
+            K::PrefixExpr => self.eval_prefix(node, range, nodes.next()?, &eval),
+            K::BinExpr => self.eval_binary(node, range, eval(nodes.next()?)?, eval(nodes.next()?)?),
             K::IfExpr => {
-                let Value::Const(Const::Bool(condition)) = self.eval_typed(nodes.next()?)? else {
+                let Value::Const(Const::Bool(condition)) = eval(nodes.next()?)? else {
                     return None;
                 };
                 let (then, otherwise) = (nodes.next()?, nodes.next()?);
-                self.eval_typed(if condition { then } else { otherwise })
+                eval(if condition { then } else { otherwise })
             }
             _ => None,
         }
@@ -107,9 +128,15 @@ impl Checker<'_> {
         }
     }
 
-    fn eval_prefix(&self, node: &Node, range: Range, operand: &Node) -> Option<Value> {
+    fn eval_prefix(
+        &self,
+        node: &Node,
+        range: Range,
+        operand: &Node,
+        eval: &dyn Fn(&Node) -> Option<Value>,
+    ) -> Option<Value> {
         match first_token(node)?.kind {
-            K::NotKw => match self.eval_typed(operand)? {
+            K::NotKw => match eval(operand)? {
                 Value::Const(Const::Bool(b)) => Some(Value::Const(Const::Bool(!b))),
                 _ => None,
             },
@@ -138,7 +165,7 @@ impl Checker<'_> {
                     }
                     return typed_number(num, tok.text(self.text), true);
                 }
-                let value = self.eval_typed(operand)?;
+                let value = eval(operand)?;
                 if value.num() != Some(num) {
                     return None;
                 }
@@ -151,10 +178,8 @@ impl Checker<'_> {
         }
     }
 
-    fn eval_binary(&self, node: &Node, range: Range, left: &Node, right: &Node) -> Option<Value> {
+    fn eval_binary(&self, node: &Node, range: Range, lhs: Value, rhs: Value) -> Option<Value> {
         let op = operator(node)?;
-        let lhs = self.eval_typed(left)?;
-        let rhs = self.eval_typed(right)?;
         if let Some(arith) = arith_of(op) {
             let num = *self.typing.numeric.get(&range)?;
             if lhs.num() != Some(num) || rhs.num() != Some(num) {

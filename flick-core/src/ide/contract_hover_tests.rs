@@ -2,7 +2,7 @@ use super::tests::fixture_of;
 use crate::diagnostics::Diagnostic;
 
 #[test]
-fn contract_keyword_hover_explains_unchecked_status_and_flick_prove() {
+fn contract_keyword_hover_distinguishes_constant_calls_from_proofs() {
     let source = "module App.Inventory exposing (consume)
 
 consume : Int -> Int -> Int
@@ -28,6 +28,7 @@ where
     assert_eq!(req_range, (req_at, req_at + 7));
     assert!(req_md.contains("require …"), "{req_md}");
     assert!(req_md.contains("flick check"), "{req_md}");
+    assert!(req_md.contains("constant arguments"), "{req_md}");
     assert!(req_md.contains("flick prove"), "{req_md}");
 
     let ens_at = f.at("App.Inventory", "ensure", 0);
