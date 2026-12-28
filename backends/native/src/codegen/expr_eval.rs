@@ -34,9 +34,10 @@ impl FnLower<'_> {
         live_after: &BTreeSet<String>,
     ) -> Result<LlvmVal, CodegenError> {
         match &expr.kind {
-            SpecExprKind::Lit(Lit::String(s)) => {
-                Ok(self.rt.emit_utf16_literal(self.mw, &mut self.fw, s))
-            }
+            SpecExprKind::Lit(Lit::String(s))
+            | SpecExprKind::ServiceTag(s)
+            | SpecExprKind::Label(s) => Ok(self.rt.emit_utf16_literal(self.mw, &mut self.fw, s)),
+            SpecExprKind::Lit(Lit::BigInt(s)) => Ok(self.emit_bigint_lit(s)),
             SpecExprKind::Lit(lit) => emit_scalar_lit(lit, expr.span)?
                 .ok_or_else(|| CodegenError::at(expr.span, "unsupported literal on native target")),
             SpecExprKind::Local(name) => self.use_local_owned(name, live_after, expr.span),
@@ -78,16 +79,28 @@ impl FnLower<'_> {
                 }
                 let (r, rel_r) = self.borrow_expr(rhs, live_after)?;
                 self.wasm_truncate_temps(tmark);
-                let out = if let Some((arena_reg, _)) = self.active_arena_for(expr) {
-                    self.rt
-                        .emit_arena_utf16_concat(self.mw, &mut self.fw, &arena_reg, &l, &r)
+                let (out, consumed_l) = if let Some((arena_reg, _)) = self.active_arena_for(expr) {
+                    (
+                        self.rt
+                            .emit_arena_utf16_concat(self.mw, &mut self.fw, &arena_reg, &l, &r),
+                        false,
+                    )
+                } else if rel_l {
+                    (
+                        self.rt
+                            .emit_utf16_concat_owned(self.mw, &mut self.fw, &l, &r),
+                        true,
+                    )
                 } else {
-                    self.rt.emit_utf16_concat(self.mw, &mut self.fw, &l, &r)
+                    (
+                        self.rt.emit_utf16_concat(self.mw, &mut self.fw, &l, &r),
+                        false,
+                    )
                 };
                 if rel_r {
                     emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &r);
                 }
-                if rel_l {
+                if rel_l && !consumed_l {
                     emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &l);
                 }
                 Ok(out)
@@ -98,13 +111,18 @@ impl FnLower<'_> {
             SpecExprKind::Binary(op, lhs, rhs) => {
                 self.lower_binary_op(*op, lhs, rhs, expr, live_after)
             }
+            SpecExprKind::Neg(flick_ir::Num::BigInt, inner) => {
+                let v = self.lower_expr_live(inner, live_after)?;
+                Ok(self.emit_bigint_neg(&v))
+            }
             SpecExprKind::Neg(num, inner) => {
                 let v = self.lower_expr_live(inner, live_after)?;
                 emit_neg(&mut self.fw, *num, &v, expr.span)
             }
             SpecExprKind::Not(inner) => {
                 let v = self.lower_expr_live(inner, live_after)?;
-                Ok(emit_not(&mut self.fw, &v))
+                let b = self.coerce(v, LlvmType::I1);
+                Ok(emit_not(&mut self.fw, &b))
             }
             SpecExprKind::Ignore(inner) => {
                 let is_arena = self.is_arena_value_expr(inner);
@@ -226,12 +244,6 @@ impl FnLower<'_> {
             }
             SpecExprKind::CallDirect { target, dicts }
             | SpecExprKind::CallFallback { target, dicts } => {
-                if !dicts.is_empty() {
-                    return Err(CodegenError::at(
-                        expr.span,
-                        "runtime dictionary specialization calls are not yet supported on native",
-                    ));
-                }
                 let sig = self
                     .sigs
                     .get(target)
@@ -239,10 +251,15 @@ impl FnLower<'_> {
                         CodegenError::at(expr.span, format!("unknown direct target `{target}`"))
                     })?
                     .clone();
-                if sig.params.is_empty() {
+                let mut dvals = Vec::with_capacity(dicts.len());
+                for d in dicts {
+                    dvals.push(self.lower_spec_dict(d, live_after, expr.span)?);
+                }
+                if sig.params.len() == dvals.len() {
+                    let args_str = super::expr::format_call_args(&dvals);
                     let reg = self.fw.fresh_reg("call");
                     self.fw.emit(&format!(
-                        "{reg} = call {} @{}()",
+                        "{reg} = call {} @{}({args_str})",
                         sig.ret.ir_name(),
                         sig.llvm_name
                     ));
@@ -250,15 +267,22 @@ impl FnLower<'_> {
                     self.emit_wasm_err_check(callee_may_fail);
                     Ok(LlvmVal::new(sig.ret, reg))
                 } else {
-                    Ok(emit_partial_application(self, &sig, &[]))
+                    Ok(emit_partial_application(self, &sig, &dvals))
                 }
             }
-            SpecExprKind::CallForeign {
-                module,
-                name,
-                dicts,
-                ..
-            } if dicts.is_empty() => self.lower_foreign_call(module, name, &[], expr, live_after),
+            SpecExprKind::CallForeign { module, name, .. } => {
+                self.lower_foreign_call(module, name, &[], expr, live_after)
+            }
+            SpecExprKind::Dictionary(fields) => self.lower_dictionary(fields, live_after),
+            SpecExprKind::MethodCall { dict, name } => {
+                self.lower_method_call_value(dict, name, expr, live_after)
+            }
+            SpecExprKind::Abstract(names, body) => {
+                self.lower_abstract(names, body, expr, live_after)
+            }
+            SpecExprKind::Dicts(inner, dicts) => {
+                self.lower_dicts_expr(inner, dicts, expr, live_after)
+            }
             SpecExprKind::App { .. } => self.lower_app(expr, live_after),
             SpecExprKind::Lambda { params, body } => {
                 lower_lambda(self, params, body, expr, live_after)
@@ -307,8 +331,19 @@ impl FnLower<'_> {
                     ))
                 }
             }
+            SpecExprKind::Perform { effect, op, .. } => {
+                if let Some(val) =
+                    self.try_lower_direct_host_perform(effect, op, &[], expr, live_after)?
+                {
+                    return Ok(val);
+                }
+                Err(CodegenError::at(
+                    expr.span,
+                    format!("unhandled or non-inlineable effect perform `{effect}.{op}`"),
+                ))
+            }
             SpecExprKind::Lift(inner, _) => self.lower_expr_live(inner, live_after),
-            _ => Err(CodegenError::at(
+            SpecExprKind::Unwrap(_) => Err(CodegenError::at(
                 expr.span,
                 format!(
                     "expression form `{}` is not yet supported on native target `{}`",

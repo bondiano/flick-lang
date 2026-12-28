@@ -1,6 +1,6 @@
 //! Deterministic LLVM IR builder with DWARF line tables and UTF-16 interning.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use flick_ir::Span;
@@ -13,17 +13,18 @@ pub use super::ir_source::{SourceIndex, SourceMapEntry, WasmImportDecl, mangle_s
 
 /// Deterministic LLVM IR module assembler.
 pub struct ModuleWriter {
-    profile: TargetProfile,
+    pub(super) profile: TargetProfile,
     emit_debug: bool,
-    globals: String,
-    decls: BTreeMap<String, String>,
+    pub(super) globals: String,
+    pub(super) decls: BTreeMap<String, String>,
     wasm_attrs: Vec<(u32, String)>,
     wasm_import_map: BTreeMap<(String, String), String>,
     pub wasm_imports: Vec<WasmImportDecl>,
     pub wit_bridge_imports: Vec<(String, String)>,
     funcs: String,
     utf16_pool: BTreeMap<Vec<u16>, String>,
-    utf8_pool: BTreeMap<Vec<u8>, String>,
+    pub(super) utf8_pool: BTreeMap<Vec<u8>, String>,
+    pub(super) emitted_helpers: BTreeSet<String>,
     debug_subprograms: Vec<DebugSubprogram>,
     debug_locs: Vec<DebugLoc>,
     next_extra_meta: u32,
@@ -62,6 +63,7 @@ impl ModuleWriter {
             funcs: String::new(),
             utf16_pool: BTreeMap::new(),
             utf8_pool: BTreeMap::new(),
+            emitted_helpers: BTreeSet::new(),
             debug_subprograms: Vec::new(),
             debug_locs: Vec::new(),
             next_extra_meta: 1_000_000,

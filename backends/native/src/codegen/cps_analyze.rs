@@ -25,6 +25,8 @@ pub struct CpsPlan {
     pub fn_effects: BTreeMap<SymbolId, BTreeSet<EffectOp>>,
     /// Functions that may suspend via at least one unhandled/non-inlineable effect.
     pub may_suspend: BTreeSet<SymbolId>,
+    /// Built-in POSIX host services lowered directly without selective CPS frames.
+    pub direct_host_services: BTreeSet<String>,
     /// Suspension summary imported from `#2529` `TypedMemoryProgram::suspension_sites` when present.
     pub memory_ir_may_suspend_count: usize,
 }
@@ -36,6 +38,17 @@ impl CpsPlan {
     pub fn build(
         specialized: &SpecializedProgram,
         typed_memory: Option<&TypedMemoryProgram>,
+    ) -> Self {
+        Self::build_for_profile(specialized, typed_memory, BTreeSet::new())
+    }
+
+    /// Classifies every function while treating un-overridden `direct_host_services`
+    /// as direct synchronous host calls rather than CPS suspension points.
+    #[must_use]
+    pub fn build_for_profile(
+        specialized: &SpecializedProgram,
+        typed_memory: Option<&TypedMemoryProgram>,
+        direct_host_services: BTreeSet<String>,
     ) -> Self {
         let memory_ir_may_suspend_count = typed_memory.map_or(0, |tm| {
             tm.suspension_sites
@@ -56,7 +69,13 @@ impl CpsPlan {
             let mut covered = BTreeSet::new();
             let mut direct_ops = BTreeSet::new();
             let mut edges = Vec::new();
-            scan_expr_effects(body, &mut covered, &mut direct_ops, &mut edges);
+            scan_expr_effects(
+                body,
+                &direct_host_services,
+                &mut covered,
+                &mut direct_ops,
+                &mut edges,
+            );
             fn_effects.insert(sym.clone(), direct_ops);
             call_edges.insert(sym.clone(), edges);
         }
@@ -98,6 +117,7 @@ impl CpsPlan {
         Self {
             fn_effects,
             may_suspend,
+            direct_host_services,
             memory_ir_may_suspend_count,
         }
     }
@@ -112,7 +132,7 @@ impl CpsPlan {
     /// is not in `covered`.
     #[must_use]
     pub fn expr_may_suspend(&self, expr: &SpecExpr, covered: &BTreeSet<EffectOp>) -> bool {
-        expr_may_suspend_inner(expr, covered, &self.fn_effects)
+        expr_may_suspend_inner(expr, &self.direct_host_services, covered, &self.fn_effects)
     }
 
     /// Returns `true` if `expr` contains a direct call to any `may_suspend` function.
@@ -174,6 +194,7 @@ pub fn handler_is_inline_pure(handler: &SpecHandler, span: flick_ir::Span) -> bo
 )]
 fn scan_expr_effects(
     expr: &SpecExpr,
+    direct_host: &BTreeSet<String>,
     covered: &mut BTreeSet<EffectOp>,
     direct_ops: &mut BTreeSet<EffectOp>,
     edges: &mut Vec<(SymbolId, BTreeSet<EffectOp>)>,
@@ -181,7 +202,7 @@ fn scan_expr_effects(
     match &expr.kind {
         SpecExprKind::Perform { effect, op, .. } => {
             let key = (effect.clone(), op.clone());
-            if !covered.contains(&key) {
+            if !covered.contains(&key) && !direct_host.contains(effect) {
                 direct_ops.insert(key);
             }
         }
@@ -198,27 +219,27 @@ fn scan_expr_effects(
                     }
                 }
             }
-            scan_expr_effects(&h.body, covered, direct_ops, edges);
+            scan_expr_effects(&h.body, direct_host, covered, direct_ops, edges);
             for k in added {
                 covered.remove(&k);
             }
             if let Some(r) = &h.ret {
-                scan_expr_effects(r, covered, direct_ops, edges);
+                scan_expr_effects(r, direct_host, covered, direct_ops, edges);
             }
             for eff in &h.effects {
                 for op in &eff.operations {
-                    scan_expr_effects(&op.function, covered, direct_ops, edges);
+                    scan_expr_effects(&op.function, direct_host, covered, direct_ops, edges);
                 }
             }
             for arm in &h.errors {
-                scan_expr_effects(&arm.body, covered, direct_ops, edges);
+                scan_expr_effects(&arm.body, direct_host, covered, direct_ops, edges);
             }
         }
         SpecExprKind::App { func, arg, .. }
         | SpecExprKind::Binary(_, func, arg)
         | SpecExprKind::RecordOverlay(func, arg) => {
-            scan_expr_effects(func, covered, direct_ops, edges);
-            scan_expr_effects(arg, covered, direct_ops, edges);
+            scan_expr_effects(func, direct_host, covered, direct_ops, edges);
+            scan_expr_effects(arg, direct_host, covered, direct_ops, edges);
         }
         SpecExprKind::Not(e)
         | SpecExprKind::Neg(_, e)
@@ -232,57 +253,57 @@ fn scan_expr_effects(
         | SpecExprKind::Unbox { expr: e, .. }
         | SpecExprKind::FieldOffset { record: e, .. }
         | SpecExprKind::FieldByLabel { record: e, .. } => {
-            scan_expr_effects(e, covered, direct_ops, edges);
+            scan_expr_effects(e, direct_host, covered, direct_ops, edges);
         }
         SpecExprKind::If(c, t, e) => {
-            scan_expr_effects(c, covered, direct_ops, edges);
-            scan_expr_effects(t, covered, direct_ops, edges);
-            scan_expr_effects(e, covered, direct_ops, edges);
+            scan_expr_effects(c, direct_host, covered, direct_ops, edges);
+            scan_expr_effects(t, direct_host, covered, direct_ops, edges);
+            scan_expr_effects(e, direct_host, covered, direct_ops, edges);
         }
         SpecExprKind::Block(stmts, tail) => {
             for s in stmts {
                 let val = stmt_value(s);
-                scan_expr_effects(val, covered, direct_ops, edges);
+                scan_expr_effects(val, direct_host, covered, direct_ops, edges);
             }
-            scan_expr_effects(tail, covered, direct_ops, edges);
+            scan_expr_effects(tail, direct_host, covered, direct_ops, edges);
         }
         SpecExprKind::Match(scrut, arms) => {
-            scan_expr_effects(scrut, covered, direct_ops, edges);
+            scan_expr_effects(scrut, direct_host, covered, direct_ops, edges);
             for arm in arms {
                 if let Some(g) = &arm.guard {
-                    scan_expr_effects(g, covered, direct_ops, edges);
+                    scan_expr_effects(g, direct_host, covered, direct_ops, edges);
                 }
-                scan_expr_effects(&arm.body, covered, direct_ops, edges);
+                scan_expr_effects(&arm.body, direct_host, covered, direct_ops, edges);
             }
         }
         SpecExprKind::Loop { condition, body } => {
-            scan_expr_effects(condition, covered, direct_ops, edges);
-            scan_expr_effects(body, covered, direct_ops, edges);
+            scan_expr_effects(condition, direct_host, covered, direct_ops, edges);
+            scan_expr_effects(body, direct_host, covered, direct_ops, edges);
         }
         SpecExprKind::ControlLoop {
             condition, body, ..
         } => {
             if let Some(c) = condition {
-                scan_expr_effects(c, covered, direct_ops, edges);
+                scan_expr_effects(c, direct_host, covered, direct_ops, edges);
             }
-            scan_expr_effects(body, covered, direct_ops, edges);
+            scan_expr_effects(body, direct_host, covered, direct_ops, edges);
         }
         SpecExprKind::LoopExit { value: Some(v), .. } => {
-            scan_expr_effects(v, covered, direct_ops, edges);
+            scan_expr_effects(v, direct_host, covered, direct_ops, edges);
         }
         SpecExprKind::Tuple(es) | SpecExprKind::List(es) => {
             for e in es {
-                scan_expr_effects(e, covered, direct_ops, edges);
+                scan_expr_effects(e, direct_host, covered, direct_ops, edges);
             }
         }
         SpecExprKind::Record { fields, .. } | SpecExprKind::Dictionary(fields) => {
             for (_, e) in fields {
-                scan_expr_effects(e, covered, direct_ops, edges);
+                scan_expr_effects(e, direct_host, covered, direct_ops, edges);
             }
         }
         SpecExprKind::Storage(_, args, _) => {
             for a in args {
-                scan_expr_effects(a, covered, direct_ops, edges);
+                scan_expr_effects(a, direct_host, covered, direct_ops, edges);
             }
         }
         _ => {}
@@ -291,12 +312,13 @@ fn scan_expr_effects(
 
 fn expr_may_suspend_inner(
     expr: &SpecExpr,
+    direct_host: &BTreeSet<String>,
     covered: &BTreeSet<EffectOp>,
     fn_effects: &BTreeMap<SymbolId, BTreeSet<EffectOp>>,
 ) -> bool {
     match &expr.kind {
         SpecExprKind::Perform { effect, op, .. } => {
-            !covered.contains(&(effect.clone(), op.clone()))
+            !covered.contains(&(effect.clone(), op.clone())) && !direct_host.contains(effect)
         }
         SpecExprKind::CallDirect { target, .. } => fn_effects
             .get(target)
@@ -308,24 +330,24 @@ fn expr_may_suspend_inner(
                     next.insert((eff.effect.clone(), op.name.clone()));
                 }
             }
-            expr_may_suspend_inner(&h.body, &next, fn_effects)
+            expr_may_suspend_inner(&h.body, direct_host, &next, fn_effects)
                 || h.ret
                     .as_ref()
-                    .is_some_and(|r| expr_may_suspend_inner(r, covered, fn_effects))
+                    .is_some_and(|r| expr_may_suspend_inner(r, direct_host, covered, fn_effects))
                 || h.effects.iter().any(|eff| {
-                    eff.operations
-                        .iter()
-                        .any(|op| expr_may_suspend_inner(&op.function, covered, fn_effects))
+                    eff.operations.iter().any(|op| {
+                        expr_may_suspend_inner(&op.function, direct_host, covered, fn_effects)
+                    })
                 })
                 || h.errors
                     .iter()
-                    .any(|a| expr_may_suspend_inner(&a.body, covered, fn_effects))
+                    .any(|a| expr_may_suspend_inner(&a.body, direct_host, covered, fn_effects))
         }
         SpecExprKind::App { func, arg, .. }
         | SpecExprKind::Binary(_, func, arg)
         | SpecExprKind::RecordOverlay(func, arg) => {
-            expr_may_suspend_inner(func, covered, fn_effects)
-                || expr_may_suspend_inner(arg, covered, fn_effects)
+            expr_may_suspend_inner(func, direct_host, covered, fn_effects)
+                || expr_may_suspend_inner(arg, direct_host, covered, fn_effects)
         }
         SpecExprKind::Not(e)
         | SpecExprKind::Neg(_, e)
@@ -339,52 +361,51 @@ fn expr_may_suspend_inner(
         | SpecExprKind::Unbox { expr: e, .. }
         | SpecExprKind::FieldOffset { record: e, .. }
         | SpecExprKind::FieldByLabel { record: e, .. } => {
-            expr_may_suspend_inner(e, covered, fn_effects)
+            expr_may_suspend_inner(e, direct_host, covered, fn_effects)
         }
         SpecExprKind::If(c, t, e) => {
-            expr_may_suspend_inner(c, covered, fn_effects)
-                || expr_may_suspend_inner(t, covered, fn_effects)
-                || expr_may_suspend_inner(e, covered, fn_effects)
+            expr_may_suspend_inner(c, direct_host, covered, fn_effects)
+                || expr_may_suspend_inner(t, direct_host, covered, fn_effects)
+                || expr_may_suspend_inner(e, direct_host, covered, fn_effects)
         }
         SpecExprKind::Block(stmts, tail) => {
             stmts
                 .iter()
-                .any(|s| expr_may_suspend_inner(stmt_value(s), covered, fn_effects))
-                || expr_may_suspend_inner(tail, covered, fn_effects)
+                .any(|s| expr_may_suspend_inner(stmt_value(s), direct_host, covered, fn_effects))
+                || expr_may_suspend_inner(tail, direct_host, covered, fn_effects)
         }
         SpecExprKind::Match(scrut, arms) => {
-            expr_may_suspend_inner(scrut, covered, fn_effects)
+            expr_may_suspend_inner(scrut, direct_host, covered, fn_effects)
                 || arms.iter().any(|a| {
-                    a.guard
-                        .as_ref()
-                        .is_some_and(|g| expr_may_suspend_inner(g, covered, fn_effects))
-                        || expr_may_suspend_inner(&a.body, covered, fn_effects)
+                    a.guard.as_ref().is_some_and(|g| {
+                        expr_may_suspend_inner(g, direct_host, covered, fn_effects)
+                    }) || expr_may_suspend_inner(&a.body, direct_host, covered, fn_effects)
                 })
         }
         SpecExprKind::Loop { condition, body } => {
-            expr_may_suspend_inner(condition, covered, fn_effects)
-                || expr_may_suspend_inner(body, covered, fn_effects)
+            expr_may_suspend_inner(condition, direct_host, covered, fn_effects)
+                || expr_may_suspend_inner(body, direct_host, covered, fn_effects)
         }
         SpecExprKind::ControlLoop {
             condition, body, ..
         } => {
             condition
                 .as_ref()
-                .is_some_and(|c| expr_may_suspend_inner(c, covered, fn_effects))
-                || expr_may_suspend_inner(body, covered, fn_effects)
+                .is_some_and(|c| expr_may_suspend_inner(c, direct_host, covered, fn_effects))
+                || expr_may_suspend_inner(body, direct_host, covered, fn_effects)
         }
         SpecExprKind::LoopExit { value: Some(v), .. } => {
-            expr_may_suspend_inner(v, covered, fn_effects)
+            expr_may_suspend_inner(v, direct_host, covered, fn_effects)
         }
         SpecExprKind::Tuple(es) | SpecExprKind::List(es) => es
             .iter()
-            .any(|e| expr_may_suspend_inner(e, covered, fn_effects)),
+            .any(|e| expr_may_suspend_inner(e, direct_host, covered, fn_effects)),
         SpecExprKind::Record { fields, .. } | SpecExprKind::Dictionary(fields) => fields
             .iter()
-            .any(|(_, e)| expr_may_suspend_inner(e, covered, fn_effects)),
+            .any(|(_, e)| expr_may_suspend_inner(e, direct_host, covered, fn_effects)),
         SpecExprKind::Storage(_, args, _) => args
             .iter()
-            .any(|a| expr_may_suspend_inner(a, covered, fn_effects)),
+            .any(|a| expr_may_suspend_inner(a, direct_host, covered, fn_effects)),
         _ => false,
     }
 }

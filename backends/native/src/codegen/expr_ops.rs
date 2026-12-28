@@ -5,7 +5,7 @@ use std::ptr;
 
 use flick_backend_support::specialize::loop_range::NoWrapFlags;
 use flick_backend_support::specialize::{SpecExpr, SpecExprKind};
-use flick_ir::{BinOp, IrType, Lang, Lit, Num};
+use flick_ir::{Arith, BinOp, IrType, Lang, Lit, Num};
 
 use super::CodegenError;
 use super::expr::FnLower;
@@ -28,8 +28,17 @@ impl FnLower<'_> {
     ) -> Result<LlvmVal, CodegenError> {
         let mut lhs_live = live_after.clone();
         collect_used_locals(rhs, &self.direct_closures, &mut lhs_live);
-        if matches!(op, BinOp::Eq | BinOp::NotEq | BinOp::Same | BinOp::NotSame)
-            && self.is_string_expr(lhs)
+        if matches!(
+            op,
+            BinOp::Eq
+                | BinOp::NotEq
+                | BinOp::Same
+                | BinOp::NotSame
+                | BinOp::Lt
+                | BinOp::Le
+                | BinOp::Gt
+                | BinOp::Ge
+        ) && self.is_string_expr(lhs)
         {
             let tmark = self.wasm_temps_mark();
             let (l, rel_l) = self.borrow_expr(lhs, &lhs_live)?;
@@ -38,8 +47,26 @@ impl FnLower<'_> {
             }
             let (r, rel_r) = self.borrow_expr(rhs, live_after)?;
             self.wasm_truncate_temps(tmark);
-            let negate = matches!(op, BinOp::NotEq | BinOp::NotSame);
-            let out = self.rt.emit_utf16_eq(self.mw, &mut self.fw, &l, &r, negate);
+            let out = if matches!(op, BinOp::Eq | BinOp::NotEq | BinOp::Same | BinOp::NotSame) {
+                let negate = matches!(op, BinOp::NotEq | BinOp::NotSame);
+                self.rt.emit_utf16_eq(self.mw, &mut self.fw, &l, &r, negate)
+            } else {
+                self.rt.require_utf16(self.mw);
+                let cmp_i = self.fw.fresh_reg("scmp");
+                let pred = match op {
+                    BinOp::Lt => "slt",
+                    BinOp::Le => "sle",
+                    BinOp::Gt => "sgt",
+                    _ => "sge",
+                };
+                self.fw.emit(&format!(
+                    "{cmp_i} = call i32 @flick_utf16_cmp(ptr {}, ptr {})",
+                    l.repr, r.repr
+                ));
+                let res = self.fw.fresh_reg("scmpb");
+                self.fw.emit(&format!("{res} = icmp {pred} i32 {cmp_i}, 0"));
+                LlvmVal::new(LlvmType::I1, res)
+            };
             if rel_r {
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &r);
             }
@@ -83,6 +110,21 @@ impl FnLower<'_> {
             l = self.coerce(l, sty);
             r = self.coerce(r, sty);
         }
+        let is_bigint_op = matches!(op, BinOp::Arith(_, Num::BigInt))
+            || (matches!(
+                op,
+                BinOp::Eq
+                    | BinOp::NotEq
+                    | BinOp::Same
+                    | BinOp::NotSame
+                    | BinOp::Lt
+                    | BinOp::Le
+                    | BinOp::Gt
+                    | BinOp::Ge
+            ) && self.is_bigint_type(raw_lhs.ty.as_ref().or(lhs.ty.as_ref())));
+        if is_bigint_op {
+            return self.emit_bigint_binary(op, &l, &r, expr.span);
+        }
         if matches!(op, BinOp::Eq | BinOp::NotEq | BinOp::Same | BinOp::NotSame)
             && l.ty == LlvmType::Ptr
             && r.ty == LlvmType::Ptr
@@ -114,6 +156,26 @@ impl FnLower<'_> {
             emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &r);
             emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &l);
             return Ok(out);
+        }
+        if matches!(op, BinOp::Arith(Arith::Pow, Num::Float | Num::Float32)) {
+            let (ty, intr) = if matches!(op, BinOp::Arith(Arith::Pow, Num::Float32)) {
+                (LlvmType::F32, "llvm.pow.f32")
+            } else {
+                (LlvmType::F64, "llvm.pow.f64")
+            };
+            let lv = self.coerce(l, ty);
+            let rv = self.coerce(r, ty);
+            let ir = ty.ir_name();
+            self.mw.declare_extern(
+                intr,
+                &format!("declare {ir} @{intr}({ir}, {ir}) nounwind willreturn"),
+            );
+            let out = self.fw.fresh_reg("fpow");
+            self.fw.emit(&format!(
+                "{out} = call {ir} @{intr}({ir} {}, {ir} {})",
+                lv.repr, rv.repr
+            ));
+            return Ok(LlvmVal::new(ty, out));
         }
         let node_id = ptr::from_ref(expr) as usize;
         let (proven_urem, mut proven_no_wrap) = match &self.active_range_proof {

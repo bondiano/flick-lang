@@ -30,6 +30,8 @@ impl FnLower<'_> {
         let saved_vars = self.vars.clone();
         let saved_dense = self.dense_scope.clone();
         let saved_arena_locals = self.arena_locals.clone();
+        let saved_schemas = self.local_schemas.clone();
+        let saved_codecs = self.local_codecs.clone();
         let mut shadowed_owned: BTreeMap<String, LlvmVal> = BTreeMap::new();
         let mut block_locals: Vec<String> = Vec::new();
         self.var_scopes.push(Vec::new());
@@ -112,6 +114,8 @@ impl FnLower<'_> {
                 self.vars = saved_vars;
                 self.dense_scope = saved_dense;
                 self.arena_locals = saved_arena_locals;
+                self.local_schemas = saved_schemas;
+                self.local_codecs = saved_codecs;
                 for (k, v) in shadowed_owned {
                     self.owned.insert(k, v);
                 }
@@ -170,6 +174,8 @@ impl FnLower<'_> {
         self.vars = saved_vars;
         self.dense_scope = saved_dense;
         self.arena_locals = saved_arena_locals;
+        self.local_schemas = saved_schemas;
+        self.local_codecs = saved_codecs;
         Ok(res)
     }
 
@@ -198,6 +204,14 @@ impl FnLower<'_> {
                     }
                 }
                 let is_arena_rhs = self.is_arena_value_expr(value);
+                if let SpecPat::Bind(name) = pat {
+                    if let Some(sp) = self.resolve_schema_plan(value) {
+                        self.local_schemas.insert(name.clone(), sp);
+                    }
+                    if let Some(cp) = self.resolve_codec_plan(value) {
+                        self.local_codecs.insert(name.clone(), cp);
+                    }
+                }
                 let val = self.lower_expr_live(value, &val_live)?;
                 for b in &binders {
                     self.stash_shadowed_local(b, after_block, shadowed_owned);

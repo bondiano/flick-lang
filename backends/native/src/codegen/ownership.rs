@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SpecStmt};
+use flick_backend_support::specialize::{SpecDict, SpecExpr, SpecExprKind, SpecStmt};
 
 use super::escape::DirectClosure;
 use super::ir_writer::{FuncWriter, ModuleWriter};
@@ -349,7 +349,65 @@ fn collect_used_inner(
                 collect_used_inner(&err.body, bound, direct_closures, out);
             }
         }
+        SpecExprKind::MethodCall { dict, .. } => {
+            collect_used_dict(dict, bound, out);
+        }
+        SpecExprKind::Dicts(inner, dicts) => {
+            collect_used_inner(inner, bound, direct_closures, out);
+            for d in dicts {
+                collect_used_dict(d, bound, out);
+            }
+        }
+        SpecExprKind::Abstract(names, inner) => {
+            let mut sub = bound.clone();
+            for n in names {
+                sub.insert(n.clone());
+            }
+            collect_used_inner(inner, &mut sub, direct_closures, out);
+        }
+        SpecExprKind::CallDirect { dicts, .. }
+        | SpecExprKind::CallFallback { dicts, .. }
+        | SpecExprKind::CallForeign { dicts, .. }
+        | SpecExprKind::Perform { dicts, .. }
+        | SpecExprKind::Construct { dicts, .. } => {
+            for d in dicts {
+                collect_used_dict(d, bound, out);
+            }
+        }
         _ => {}
+    }
+}
+
+fn collect_used_dict(dict: &SpecDict, bound: &BTreeSet<String>, out: &mut BTreeSet<String>) {
+    match dict {
+        SpecDict::Given(n) | SpecDict::Field(n) | SpecDict::Opened { binder: n, .. } => {
+            if !bound.contains(n) {
+                out.insert(n.clone());
+            }
+        }
+        SpecDict::Instance { args, .. } | SpecDict::Structural { fields: args, .. } => {
+            for a in args {
+                collect_used_dict(a, bound, out);
+            }
+        }
+        SpecDict::Super { dict: inner, .. } => collect_used_dict(inner, bound, out),
+        SpecDict::Lambda { params, body } => {
+            let mut sub = bound.clone();
+            for p in params {
+                sub.insert(p.clone());
+            }
+            collect_used_dict(body, &sub, out);
+        }
+        SpecDict::Apply { func, args } => {
+            collect_used_dict(func, bound, out);
+            for a in args {
+                collect_used_dict(a, bound, out);
+            }
+        }
+        SpecDict::Value { .. }
+        | SpecDict::Primitive { .. }
+        | SpecDict::Site { .. }
+        | SpecDict::Error => {}
     }
 }
 
