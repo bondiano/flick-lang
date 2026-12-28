@@ -135,6 +135,22 @@ Imported by `Formal.Axioms` so `lake build --wfail` verifies every
 #guard_msgs in
 #print axioms Flick.TypeIndex.add_zero_right_conv
 
+/-- info: 'Flick.TypeIndex.checkConv_conv' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.TypeIndex.checkConv_conv
+
+/-- info: 'Flick.TypeIndex.Conv.subst' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.TypeIndex.Conv.subst
+
+/-- info: 'Flick.TypeIndex.checkProof_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.TypeIndex.checkProof_sound
+
+/-- info: 'Flick.TypeIndex.replay_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.TypeIndex.replay_sound
+
 /-- info: 'Flick.Replicate.vec_conv_of_cert' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.Replicate.vec_conv_of_cert

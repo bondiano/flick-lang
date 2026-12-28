@@ -1,0 +1,142 @@
+/// Two buffers for a sensor that writes into them by itself. The program holds
+/// a buffer while the sensor works, and counts its readings in a loop that
+/// takes no memory.
+module Cases.Sampling exposing (TooFew(..), high, enough, samples, weak)
+
+import Arena
+import Buffer
+import BufferPool exposing (BufferPool, Exhausted(..), Lease)
+import Device exposing (DeviceError)
+import Device.Host
+import Device.Timer
+import Fail
+import List
+import Result
+import Std.Base exposing (race_first)
+import String
+import UInt8
+
+type alias Pool s = BufferPool s Buffer.Managed 64 UInt8
+
+type alias Held t = Lease t Buffer.Managed 64 UInt8
+
+// Waits until the sensor has written its next block into the slot. A holder of
+// a lease cannot fail, so neither can this.
+fill_slot : Lease t m n UInt8 ->{Async, IO} Unit
+foreign effect fill_slot from "host:board/slots" "fill_slot"
+  retention call
+  reviewed "board-slots@1"
+
+/// How many readings of a sample reached the limit.
+type error TooFew = TooFew Int
+
+/// How many readings from `i` on are at `limit` or above.
+@no_alloc when wasm
+high : Int -> List UInt8 -> Int -> Int -> Int
+let rec high limit readings i found =
+  if i >= 0 && i < List.length readings then
+    let more = if UInt8.to_int (List.get_proven i readings) >= limit then 1 else 0
+    high limit readings (i + 1) (found + more)
+  else
+    found
+
+/// The same count, or a failure when it is below `least`. The error holds the
+/// count, so raising it takes memory.
+enough : Int -> List UInt8 ->{; TooFew} Int
+let enough least readings =
+  let found = high 128 readings 0 0
+  if found < least then Fail.fail (TooFew found) else found
+
+// Two slots of 64 bytes cost 16 for the pool and 64 + 16 for each slot.
+two : Unit ->{State, Scope s} Option (Pool s)
+let two () =
+  let size =
+    Buffer.double
+      (Buffer.double (Buffer.double (Buffer.double (Buffer.double (Buffer.double Buffer.one)))))
+  match (Arena.allocator Arena.managed_memory, Arena.budget 176) with
+  | (Ok source, Some limit) ->
+    match Arena.make_in source limit with
+    | Ok arena ->
+      Result.to_option
+        (BufferPool.make_in arena { element = Arena.u8; align = 1; capacity = size } 2 0)
+    | Err _ -> None
+  | _ -> None
+
+// The readings of the next block, by way of the slot.
+readings : Held t ->{Async, IO, State} (List UInt8, Held t)
+let readings lease =
+  fill_slot lease
+  let copy = BufferPool.borrow lease (BufferPool.copy_out _)
+  (copy, lease)
+
+// The next block in a slot of its own.
+sample : Pool s ->{Async, IO, State} String
+let sample pool = scope {
+  match BufferPool.acquire pool with
+  | Err Exhausted -> "exhausted"
+  | Ok lease ->
+    let (block, lease) = readings lease
+    BufferPool.release lease
+    show (high 128 block 0 0)
+}
+
+/// One slot is held with its block, and the wait for a block in the other is
+/// cancelled. The sensor keeps that slot until it has stopped, and what it wrote
+/// is dropped. Then the slot takes the next block.
+samples : Unit ->{Async, IO; DeviceError} String
+let samples () = provide Device.Host.timer {
+  scope {
+    match two () with
+    | None -> "no memory"
+    | Some pool ->
+      match BufferPool.acquire pool with
+      | Err Exhausted -> "exhausted"
+      | Ok kept ->
+        let (first, kept) = readings kept
+        let second =
+          race_first
+            (task { sample pool })
+            (task {
+              ignore (Device.Timer.sleep 500i64)
+              let third = sample pool
+              ignore (Device.Timer.sleep 500i64)
+              third ++ ", cancelled"
+            })
+        let taken = sample pool
+        let free = BufferPool.free pool
+        ignore (Device.Timer.sleep 1000i64)
+        let next = sample pool
+        BufferPool.release kept
+        String.join ", " [
+          show (high 128 first 0 0),
+          second,
+          taken,
+          show free,
+          next,
+          show (BufferPool.free pool),
+        ]
+  }
+}
+
+/// A sample with too few high readings fails after its slot went back, so both
+/// slots are free and the next sample succeeds.
+weak : Unit ->{Async, IO} String
+let weak () = scope {
+  match two () with
+  | None -> "no memory"
+  | Some pool ->
+    let failed =
+      try
+        scope {
+          match BufferPool.acquire pool with
+          | Err Exhausted -> "exhausted"
+          | Ok lease ->
+            let (block, lease) = readings lease
+            BufferPool.release lease
+            show (enough 64 block)
+        }
+      with
+      | TooFew found -> "only " ++ show found
+    let free = BufferPool.free pool
+    String.join ", " [failed, show free, sample pool]
+}

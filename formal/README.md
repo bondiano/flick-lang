@@ -200,6 +200,17 @@ signature and golden certificates.
   `TypeLiterals`, excludes runtime value binders, $\Pi$, $\Sigma$ and dependent
   erasure, and does not prove `flick-core`, interface loading or backends.
 
+- **Explicit induction over a static index, an experiment**
+  (`Formal/TypeIndex/Induction/{Scoped,SubstStep,Rule,Sound}.lean`,
+  [`index-induction.md`](../docs/formal/index-induction.md)): `Conv.subst` carries
+  conversion of open terms to every instance, `checkProof` checks a proof tree
+  with induction on a natural or a list, and `replay_sound` proves that replayed
+  evidence holds at every value of its parameters. `FormalCert/Gen/Induction.lean`
+  replays the evidence the compiler's tests export, and
+  `FormalCert/Induction.lean` reads it as `Add n 0 = n`, the equal lengths of a
+  `Vec`, `Down n = 0`, `Map Id xs = xs` and `Add n m = Add m n`. No checker of
+  programs uses the rule.
+
 - **Record spread** (`Formal/RecordSpread.lean`): finite field-map overlay
   selects the right input at every overlapping label, preserves field-map
   equivalence and unique labels, and associates by lookup. Its pointwise

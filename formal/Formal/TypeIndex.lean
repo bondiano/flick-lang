@@ -5,6 +5,7 @@ import Formal.TypeIndex.Reduce
 import Formal.TypeIndex.Cert
 import Formal.TypeIndex.Examples
 import Formal.TypeIndex.Replicate
+import Formal.TypeIndex.Induction.Sound
 
 /-!
 # Higher-Order Type-Level Index Reduction and Checked Conversion (`Formal.TypeIndex`)
@@ -38,4 +39,8 @@ Re-exports the mechanization of Flick's higher-order static index fragment
 - `Formal.TypeIndex.Replicate`: Peano `Add` conversion, canonical `Nat` boundary
   onto `Vec` (`vec_conv_of_cert`), and `replicate : ∀ n a. SNat n ->P a ->P Vec n a`
   (`replicate_typed`, `replicateRoots_typed`, `replicate_three_add_one_two_typed`).
+- `Formal.TypeIndex.Induction`: an experiment that no checker of programs uses
+  (`docs/formal/index-induction.md`): conversion of open terms at every instance
+  (`Conv.subst`), explicit induction over a natural or a list, and the soundness
+  of replayed evidence (`replay_sound`).
 -/
