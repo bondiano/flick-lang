@@ -100,7 +100,7 @@ pub(super) fn unpack_ahead(p: &Parser) -> bool {
                 }
                 K::MatchKw | K::TryKw | K::CatchKw => arms = true,
                 K::WithKw | K::Pipe if !arms => return false,
-                K::FunKw => {
+                K::FunKw | K::Backslash => {
                     lambda = true;
                     arms |= p.toks.get(i + 1).is_some_and(|t| t.kind == K::Pipe);
                 }

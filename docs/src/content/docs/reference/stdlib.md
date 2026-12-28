@@ -166,6 +166,34 @@ For example, `Clock` is in `std`, `Stream` in `stream`, and `HttpApi` in `http`:
 Every export of the pinned Effect is wrapped or decided in a manifest that
 a linter checks, see [Effect coverage](../runtime/#effect-coverage).
 
+## Grouping adjacent elements
+
+`List.group_on key xs` starts a new group when the key changes. It preserves
+input order and returns a list of non-empty groups. Only the key needs an
+`Eq` instance. An empty input yields `[]`.
+
++```flick
+import NonEmpty
+
+type alias Row = { article_id : Int; tag : String }
+
+rows : List Row
+let rows = [
+  { article_id = 2; tag = "b" },
+  { article_id = 2; tag = "a" },
+  { article_id = 1; tag = "c" },
+  { article_id = 2; tag = "d" },
+]
+
+groups : List (List String)
+let groups = rows |> List.group_on .article_id |> List.map (NonEmpty.to_list >> List.map .tag)
+```
+
+Here `groups` is `[["b", "a"], ["c"], ["d"]]`. The last row starts a new
+group even though its key appeared earlier. Use `List.group_with` for a custom
+comparison or `List.group_by` to collect all rows with the same string key
+in a single entry of a read-only record.
+
 ## Type-level functions
 
 Core gives type-level programs a library of ordinary `type let`s, which

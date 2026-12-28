@@ -58,6 +58,22 @@ let rec go = HashSet.with 0x1Fn 1.5e-3 true
   (boolean))
 
 ==================
+Record projection and grouped import
+==================
+
+import Prefix.{A, B}
+let pick = .{ id; email }
+. { id }
+
+---
+
+(source_file
+  (keyword) (constructor) (operator) (braces (constructor) (operator) (constructor))
+  (keyword) (identifier) (operator)
+  (projection (operator) (projection_field) (operator) (projection_field))
+  (operator) (braces (identifier)))
+
+==================
 Rest pattern
 ==================
 

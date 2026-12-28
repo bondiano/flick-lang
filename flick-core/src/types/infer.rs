@@ -18,7 +18,7 @@ use crate::source;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::literal::split_number_suffix;
-use crate::syntax::sugar::on_use_application;
+use crate::syntax::sugar::{on_projection_section, on_use_application};
 use crate::types::lang::Lang;
 
 mod matching;
@@ -83,6 +83,9 @@ impl<'c> Checker<'c> {
     }
 
     pub(super) fn check_value(&mut self, node: &Node, expected: &Type) -> Type {
+        if node.kind == K::ProjectionExpr {
+            return on_projection_section(node, |section| self.check_value(section, expected));
+        }
         if node.kind == K::UseStmt {
             return on_use_application(node, |app| self.check_value(app, expected));
         }
@@ -531,6 +534,9 @@ impl<'c> Checker<'c> {
     }
 
     fn infer_here(&mut self, node: &Node, hint: &StubHint<'_>) -> Type {
+        if node.kind == K::ProjectionExpr {
+            return on_projection_section(node, |section| self.infer(section));
+        }
         // `use p <- e` and the rest of its block are `e (fun p -> rest)`
         if node.kind == K::UseStmt {
             return on_use_application(node, |app| self.infer(app));

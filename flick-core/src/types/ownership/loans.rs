@@ -231,7 +231,7 @@ pub(super) fn callback_lambda(callback: &Node) -> Option<&Node> {
     while node.kind == K::ParenExpr {
         node = node.nodes().next()?;
     }
-    matches!(node.kind, K::FunExpr | K::SectionExpr).then_some(node)
+    matches!(node.kind, K::FunExpr | K::SectionExpr | K::ProjectionExpr).then_some(node)
 }
 
 /// The body of a lambda written as a callback argument.

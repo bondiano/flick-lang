@@ -11,7 +11,6 @@ use wasm_bindgen::prelude::*;
 
 use flick_core::ide::{Ide, TOKEN_TYPES, Target};
 use flick_core::project::{self, ModuleCache};
-use flick_core::resolve::module_syntax;
 use flick_core::source::SourceMap;
 use flick_core::types::{
     CostPlace, CostReport, EvalBudget, EvalStats, TypeQueryOptions, TypeQueryStatus,
@@ -327,7 +326,7 @@ impl Session {
             sources: &self.sources,
         };
         let lookup = |name: &str| ide.interface(name).cloned();
-        let syntax = module_syntax(&module.tree, &self.sources.get(file).text, file);
+        let syntax = module.syntax(&self.sources.get(file).text);
         let opts = TypeQueryOptions {
             own_declarations: Some(&module.typing.declarations),
             local_vars: &[],

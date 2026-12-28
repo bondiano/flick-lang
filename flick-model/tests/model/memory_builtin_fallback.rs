@@ -1,4 +1,4 @@
-//! Checked project roots override individual builtin entities, not whole modules.
+//! Modules of a program beside built-in modules of the same paths.
 use flick_core::iface::{Namespace, SupportType};
 use flick_model::run;
 use std::sync::Arc;
@@ -30,14 +30,14 @@ let main () = Platform.stdout_line "kept"
 }
 
 #[test]
-fn explicit_app_value_overrides_the_matching_builtin_entity() {
+fn an_own_value_stands_beside_the_builtin_one_of_its_path() {
     stdout(
         r"module App exposing (main)
 
 import Host
 import Platform
 fail : Int -> Int
-let fail value = value + 1
+let fail = (+ 1)
 main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line (show (fail 41))
 ",
@@ -46,10 +46,11 @@ let main () = Platform.stdout_line (show (fail 41))
 }
 
 #[test]
-fn same_module_builtin_scalar_fallback_keeps_its_checked_declaration() {
+fn a_module_reaches_the_builtin_module_of_its_path() {
     stdout(
         r"module BigInt exposing (main)
 
+import std.BigInt
 import Host
 import Platform
 main : Unit ->{Host.Console} Unit
@@ -60,10 +61,11 @@ let main () = Platform.stdout_line (show (BigInt.to_number 7n))
 }
 
 #[test]
-fn explicit_scalar_scheme_and_ir_override_together_without_losing_other_builtins() {
+fn an_own_foreign_value_stands_beside_the_builtin_one_of_its_path() {
     stdout(
         r#"module BigInt exposing (main)
 
+import std.BigInt
 import Host
 import Platform
 to_string : Int -> BigInt

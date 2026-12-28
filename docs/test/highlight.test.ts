@@ -87,6 +87,37 @@ test("interpolation uses standard embedded scopes in VS Code themes", async () =
   }
 });
 
+test("a projection scopes each field as a member, including contextual labels", async () => {
+  const highlighter = await createHighlighterCore({
+    engine: createJavaScriptRegexEngine(),
+    themes: [],
+    langs: [{ ...grammar, name: "flick" }],
+  });
+  try {
+    const language = highlighter.getLanguage("flick");
+    let line = "let rows = List.map .{ id; /* } */ email";
+    let result = language.tokenizeLine(line, null);
+    const scopes = (word: string): readonly string[] => {
+      const at = line.indexOf(word);
+      assert.ok(at >= 0, word);
+      return result.tokens.find(t => t.startIndex <= at && at < t.endIndex)?.scopes ?? [];
+    };
+    assert.ok(scopes(".{").includes("keyword.operator.flick"));
+    assert.ok(scopes("id").includes("variable.other.member.flick"));
+    assert.ok(scopes("email").includes("variable.other.member.flick"));
+    line = "  catch; orelse } users";
+    result = language.tokenizeLine(line, result.ruleStack);
+    assert.ok(scopes("catch").includes("variable.other.member.flick"));
+    assert.ok(scopes("orelse").includes("variable.other.member.flick"));
+    assert.ok(scopes("users").includes("variable.other.flick"));
+    line = "import Prefix.{A, B}";
+    result = language.tokenizeLine(line, result.ruleStack);
+    assert.ok(scopes("A").includes("entity.name.type.flick"));
+  } finally {
+    highlighter.dispose();
+  }
+});
+
 test("CLI clauses and parameter names are scoped without leaking through nested braces", async () => {
   const highlighter = await createHighlighterCore({
     engine: createJavaScriptRegexEngine(),
@@ -207,7 +238,7 @@ test("a hole of a string is code, and a brace in it does not close the hole", as
   });
   try {
     const language = highlighter.getLanguage("flick");
-    const line = 'let s = "total \\{sum { a = 1 }.a} for \\{"x"} done"';
+    const line = 'let s = "total \\{sum { a = 1 }.a} for \\{"x"} and \\{(\\x -> x * x) 3} done"';
     const { tokens } = language.tokenizeLine(line, null);
     const scopes = (word: string): readonly string[] => {
       const start = line.indexOf(word);
@@ -221,6 +252,8 @@ test("a hole of a string is code, and a brace in it does not close the hole", as
     assert.ok(scopes(".a}").includes("meta.interpolation.flick"));
     assert.ok(scopes(" for").includes("string.quoted.double.flick"));
     assert.ok(!scopes(" for").includes("meta.interpolation.flick"));
+    assert.ok(scopes("\\x").includes("keyword.other.flick"));
+    assert.ok(scopes("x ->").includes("variable.other.flick"));
     assert.ok(scopes("done").includes("string.quoted.double.flick"));
     assert.ok(!scopes("done").includes("meta.interpolation.flick"));
     // a hole left open ends with its line, as the compiler reads it

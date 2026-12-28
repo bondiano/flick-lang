@@ -13,3 +13,12 @@ let tuple = fun | (None | Empty, _) -> 0
 //                ^ punctuation.bracket
 //                      ^ operator
 //                             ^ punctuation.delimiter
+List.map (\user -> user.email) users
+//        ^ keyword
+//         ^ variable
+//              ^ operator
+let escaped = "\n"
+//             ^ string
+let keep = functor.fun
+//         ^ variable
+//                 ^ property

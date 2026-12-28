@@ -52,6 +52,7 @@ fn check_file_with(
         Some(_) => super::loader::with_std_prelude(&syntax, file),
         None => Arc::new(syntax),
     };
+    let syntax = syntax.with_ids(&|path| types::official_module(path).map(str::to_owned));
     let loaded = Loaded {
         path: PathBuf::from(&sources.get(file).path),
         file,

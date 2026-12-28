@@ -24,7 +24,7 @@ const GOLDEN: usize = 32;
 
 /// Programs of the fixed run whose certificates were once wrong, which
 /// `Kept.lean` keeps: 435 and 1929 put a closure over a region into the
-/// opaque `Fixture.Sealed`, data with hidden storage, 570 matches the `x`
+/// opaque `Fixtures.Sealed`, data with hidden storage, 570 matches the `x`
 /// of a `try` by an error its body does not raise, and 1090 calls a local
 /// generalized over the capture row such data takes, at an instance.
 const KEPT: [usize; 4] = [435, 570, 1090, 1929];
@@ -67,7 +67,7 @@ fn certify(decls: &Decls, sig: &Sig, name: &str, p: &Program) -> Result<String, 
 /// with a parameter, provided and asked at `Box Int`, so its certificate types the handler and
 /// the operation at the instance (`Cert.typ_provide`, `Cert.typ_op` at `us`).
 fn at_instance() -> Program {
-    let boxed = syntax::Path::new("Fixture", "Box");
+    let boxed = syntax::Path::new("Fixtures", "Box");
     let record = Term::Record(Rc::from([(
         Name::from("take"),
         Term::lam("u", Term::Lit(Lit::Int(1))),
