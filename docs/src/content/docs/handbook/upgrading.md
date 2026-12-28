@@ -549,7 +549,7 @@ effect `Async` in its row ([Effects](../../reference/effects/#what-may-suspend-a
 In `std` the functions that wait have it: `Effect.sleep`, `Fiber.join`,
 `Queue.take`, the operations of `Database`, `FileSystem` and `Terminal`,
 `Http.Client`, the servers and clients of `Http`, `Rpc` and `HttpApi`. The
-tasks of actions, events, atoms and tests take it, `Test.suite` takes a
+tasks run by UI commands and tests can use it. `Test.suite` takes a
 layer that may need it, and the `main` of a runner may have it.
 
 A `foreign` takes no `sync` or `async` word any more: without a mode word
@@ -823,11 +823,10 @@ the `flick-plugin` of the compiler it runs in.
 ## `CallSite` replaces the `_at` writes
 
 The core class `CallSite` gives a function the place of its use (see
-[Call sites](../../reference/classes/#call-sites)). `Atom.set`, `update` and
-`modify` take it themselves, so `Atom.set_at`, `update_at` and `modify_at`
-are gone (`FLICK-T001`): call `Atom.set atom value`, or give your own
-function `CallSite =>` to report its caller's place. A serializable atom's
-key is still `Module.name`, now its `CallSite.definition`.
+[Call sites](../../reference/classes/#call-sites)). Add a `CallSite =>`
+constraint to report the caller's location. Earlier UI code used explicit
+`_at` writes. In an MVU program, record the originating message and the
+commands returned by `update` with `Ui.Log.record` instead.
 
 ## Regions are checked by use
 
@@ -842,10 +841,6 @@ reads into the signature.
 
 - **`.iface` files** of the earlier discipline are rejected: their version is
   now 12. Rebuild the libraries.
-- **A component** may use its instance's region in its setup again: `Setup s`
-  keeps `s` live. Work that `Ui.on_mount` and `Ui.watch` start must use only
-  what outlives the instance (`FLICK-G003`); `Lifecycle` now names the
-  instance's region, `Lifecycle s`.
 - **A handler a program installs** for a service a region indexes needs the
   region live where it is installed (`FLICK-G002`).
 - **`Option.map`** returns `(Option b)^c`: what the callback returns holds

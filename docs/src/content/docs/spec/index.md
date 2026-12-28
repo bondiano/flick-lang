@@ -1,6 +1,6 @@
 ---
 title: "Flick Specification"
-source_hash: "a7b6f3e2fc7f772d"
+source_hash: "9683b973e3f30dcd"
 ---
 
 This specification is the normative description of the Flick language as implemented by this compiler. Its chapters state the rules every program follows, with the reasoning a reader needs to apply them. The [reference](../reference/syntax/) pages describe the same language in more detail: the exact grammar, the diagnostics of the checker, the standard library and the code each target generates. Where a chapter and a reference page cover one topic, the chapter states the rule and links the page.
@@ -34,7 +34,7 @@ This specification is the normative description of the Flick language as impleme
 - **FFI:** `foreign` uses the signature to distinguish synchronous calls from promises. Bindings can also specify `pure`, `effect` or `blocked` ([FFI modes](../reference/ffi/#modes)).
 - **Schema:** `deriving Schema`, explicit codecs, strict exporters ([schemas](../reference/schema/)).
 - **SQL:** a typed PostgreSQL eDSL whose queries are pure values ([SQL](../reference/sql/)).
-- **UI** uses a [model, messages and view](../../reference/ui/). The host runs commands and manages subscriptions.
+- **UI** uses a [model, messages and view](../reference/ui/). The host runs commands and manages subscriptions.
 - **Server functions:** `server fn`, a block of std's plugin `server`, declares a function that runs on the server and that a client calls by name, with the endpoint and codecs generated from one declaration ([server functions](../reference/server-fn/)).
 - **RPC and HTTP APIs:** `Rpc` and `HttpApi` describe a contract once as values that client and server share; a missing or extra handler is a type error ([RPC](../reference/rpc/), [HTTP APIs](../reference/http-api/)).
 - **Routes and forms:** `deriving Url` makes a page's URL a typed value, `deriving Form` a record a text form ([routes](../reference/route/), [forms](../reference/form/)).

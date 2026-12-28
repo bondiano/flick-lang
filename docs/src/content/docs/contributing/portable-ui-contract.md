@@ -7,60 +7,18 @@ description: "Design for per-component MVU, stores as services, compiled templat
 
 ## Components and messages
 
-Each component instance runs its own loop. It has a Model, a message type, a pure `update`, a `view` and its `subscriptions`. A message reaches only the `update` of the instance it was sent to. A parent never stores a child's Model and never sends a child a message: it passes props down and receives the child's emitted messages through a mapping it supplies. Each instance gets its own child scope. Its commands, subscriptions and provided services run in that scope, and closing the scope ends them. Every child is a failure boundary: a failed child shows its fallback until its key changes.
+A `Ui.Core.Program model msg view cmd` has a name, an initial model, an `update` and a `view`. Each instance owns its model. Children receive props and send outputs through a mapping supplied by the parent. The instance scope owns its commands, subscriptions and services.
 
-The sketch below is plugin syntax, so the [core syntax freeze](https://github.com/bondiano/flick-lang/issues/944) does not cover it. Model and Msg are ordinary types.
-
-```text
-type Model = { count : Int, pending : Bool }
-type Msg = Increment | ResetLater | ResetDone
-
-command reset_after (delay : Duration) : {Clock} Unit   // policy: exhaust
-
-component counter (start : Int) =
-  init = { count = start, pending = false }
-  update model msg = match msg
-    | Increment  -> { ...model; count = model.count + 1 }
-    | ResetLater -> ({ ...model; pending = true }, [reset_after 1s |> done ResetDone])
-    | ResetDone  -> { count = 0, pending = false }
-  view model = ui {
-    stack { gap = Space.s }
-      text (show model.count)
-      button { on_click = Increment } (text "+1")
-      button { on_click = ResetLater; disabled = model.pending } (text "Reset")
-  }
-```
-
-- **update.** Its type is `Model -> Msg -> Next Model Msg r`, where `Next` is either a Model alone or a Model with commands. It runs no effect. The plugin checks that the `match` is exhaustive.
-- **Handlers.** A handler in a view is pure: a message (`on_click = Increment`) or a function from the event's snapshot to a message (`on_input = fun e -> Typed e.value`). It starts no task, so the view's row stays free of `Async`.
-- **Commands.** A command is a named top-level declaration with an argument list, a result type, an effect row and a policy: `exhaust`, `latest`, `queue n` or `concurrent n`. Its name comes from the binding, and its result is mapped to a message. Policy state belongs to the instance and the command. `exhaust` ignores a new start while a run is busy. `latest` interrupts and joins the previous run, then starts the newest. `queue` and `concurrent` keep their bounds, and overflow is reported to the instance's supervisor. Removing the instance interrupts and joins its runs.
-- **Subscriptions.** `subscriptions model` returns a keyed list of sources such as timers, sockets, the URL or storage. The runtime compares the keys after each update. It starts new keys, stops removed keys, and keeps a source whose key stays. Each item a source yields is a message, so the log records it.
+- **Update.** The pure function `model -> msg -> Ui.Core.Next model cmd` returns `stay`, `with_cmd` or `with_cmds`. The host starts effects after committing the view.
+- **Events.** `Ui.Node.on_click` takes a message. `Ui.Node.on_input` maps an input snapshot to a message. Building the tree leaves the model unchanged.
+- **Commands.** Policies apply per instance and command name. `Exhaust` ignores a start while busy, `Latest` cancels the previous run, `Queue n` bounds the queue and `Concurrent n` bounds active runs.
+- **Subscriptions.** The host stops removed keys, starts new keys and keeps sources whose keys remain. Values from these sources enter the log as messages.
 
 ## Stores and services
 
-Flick has one state mechanism: a Model changed by messages. Shared state is a **store**: a service with a Model, messages and an `update`, but no view. A component reads a store in its view through the store's read effect, and it sends a store messages from commands. A provider component is a component that provides a store to its children.
+A `Ui.Store.Definition model msg` has a name, an initial model and a pure `model -> msg -> model` reducer. The host calls `Ui.Store.create` for the lifetime of a root, child, route or request. `with_provider` supplies the `Read` and `Write` services. After `close`, reads yield `None`, dispatch returns `false` and the release callback has run exactly once.
 
-```text
-store Cart =
-  init = { items = [] }
-  update model msg = match msg
-    | Added item -> { ...model; items = item :: model.items }
-
-Cart.count : () ->{Cart.Read} Int      // read in a view; holes track it
-Cart.send  : Cart.Msg ->{Cart.Write} Unit   // used inside commands
-
-component shop () =
-  view _ = ui {
-    provide Cart.layer
-      header ()      // reads Cart.count
-      catalog ()     // a command sends Cart.Added
-  }
-```
-
-- **Typed injection.** A component's type carries the effect row that its view reads, commands and subscriptions need. A parent satisfies part of that row with `provide` on its subtree, or the requirement passes into the parent's own row. `mount` and the server renderer receive what remains, so a missing service is a type error at the mount, not a failure at run time.
-- **Lifetime.** A store lives as long as the scope that provides it: an instance, a route, a root or a server request. It closes when that subtree unmounts. The nearest provider wins. Code reaches a store only through its effect, so no handle can outlive the scope.
-- **External sources.** The route, storage, search parameters and server streams arrive as subscriptions. The query cache is a store service. It keeps one entry per query and argument key, removes an entry an idle time after its last reader leaves, and accepts invalidation from commands. A failed fetch is a value; the cache never retries on its own.
-- **Routing and forms.** A typed router is a store fed by a URL subscription, with a link element. `deriving Form` generates the Model, messages and `update` of a form's fields and their validation. Both belong to the UI package, so a client application needs no server framework.
+The [router](../../reference/route/) receives addresses from a subscription and emits browser history commands. For [forms](../../reference/form/), `deriving Schema, Form` generates field descriptors and typed record validation. `Ui.Form` uses that specification for the model, messages, updates and submission. Both modules work without a server framework.
 
 ## Views
 
