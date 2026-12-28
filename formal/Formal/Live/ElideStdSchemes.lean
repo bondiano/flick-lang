@@ -1048,6 +1048,12 @@ theorem List.group :
       (.arrow (.dict 0 (Ty.spine [(.tvar 0)])) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 0)) .pure (.tapp (.adt "Prelude.List") (.tapp (.adt "NonEmpty.NonEmpty") (.tvar 0))) Caps.none) Caps.none) := by
   elide_eq
 
+/-- `List.group_on : forall k a c. Eq k => (a -> k)^c -> List a -> List (NonEmpty a)` -/
+theorem List.group_on :
+    Ty.Reads (Ty.elide (fun x => x = .v 2) (.arrow (.dict 0 (Ty.spine [(.tvar 0)])) .pure (.arrow (.arrow (.tvar 1) .pure (.tvar 0) (fun x => x = .v 2 ∨ x = .o)) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 1)) .pure (.tapp (.adt "Prelude.List") (.tapp (.adt "NonEmpty.NonEmpty") (.tvar 1))) Caps.none) Caps.none) Caps.none) Caps.none)
+      (.arrow (.dict 0 (Ty.spine [(.tvar 0)])) .pure (.arrow (.arrow (.tvar 1) .pure (.tvar 0) (fun x => x = .v 2 ∨ x = .o)) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 1)) .pure (.tapp (.adt "Prelude.List") (.tapp (.adt "NonEmpty.NonEmpty") (.tvar 1))) Caps.none) Caps.none) Caps.none) := by
+  elide_eq
+
 /-- `List.group_by : forall a c. (a -> String)^c -> List a -> ReadonlyRecord (NonEmpty a)` -/
 theorem List.group_by :
     Ty.Reads (Ty.elide (fun x => x = .v 1) (.arrow (.arrow (.tvar 0) .pure (.base .string) (fun x => x = .v 1 ∨ x = .o)) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 0)) .pure (.tapp (.adt "Record.ReadonlyRecord") (.tapp (.adt "NonEmpty.NonEmpty") (.tvar 0))) Caps.none) Caps.none) Caps.none)

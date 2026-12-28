@@ -14,7 +14,7 @@ func init_Repl_View() {
 			localFb := flickrt.LocalStateContext(nil)
 			var t1 flickrt.Value = flickrt.DirectOp1(
 				func(fb *flickrt.Fiber, l__x24_arg flickrt.Value) flickrt.Value {
-//line ../../../Repl/View.fl:4
+//line Repl/View.fl:4
 					return int32(41)
 					return flickrt.NoMatch()
 				},
@@ -25,7 +25,7 @@ func init_Repl_View() {
 					{Key: "Repl.P1.Ask", Arms: flickrt.Rec("ask", t1), Aborts: []string{}, Controls: []flickrt.Control{}},
 				},
 				flickrt.Eff(func(fb *flickrt.Fiber) flickrt.Value {
-//line ../../../Repl/View.fl:4
+//line Repl/View.fl:4
 					return flickrt.AddInt(
 						flickrt.AsInt(flickrt.Perform1(fb, K_Repl_View__0, flickrt.Unit)),
 						int32(1),

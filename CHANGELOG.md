@@ -185,6 +185,8 @@ break programs.
 - A Go executable names Flick sources by their path in the project, in the
   stack of a defect and in `flick run --resources`. It had the absolute path,
   and Go's build cache gave a second copy of a project the paths of the first.
+- The compiler no longer fails with `verified indexed stdlib declarations`
+  when another version of it runs at the same time and cleans the user cache.
 
 ## 0.5.0 — 2026-12-25
 
