@@ -71,6 +71,7 @@ module.exports = grammar({
       $._plugin,
       $._server_fn,
       $._private_module,
+      $._packaged_import,
       $._type_refinement_and,
       $._ownership_type,
       $.parens,
@@ -172,6 +173,10 @@ module.exports = grammar({
     _plugin: $ => seq(alias('plugin', $.keyword), $.identifier),
     _server_fn: $ => seq(alias('server', $.keyword), alias('fn', $.keyword)),
     _private_module: $ => seq(alias('private', $.keyword), alias('module', $.keyword)),
+    // `my-lib` in `import my-lib.Duration` is one name; its parts may spell
+    // keywords or numbers
+    _packaged_import: $ => seq(alias('import', $.keyword), alias($._package, $.identifier)),
+    _package: _ => token(/[a-z][A-Za-z0-9_]*(-[A-Za-z0-9_]+)+/),
     _type_refinement_and: $ => seq(alias('and', $.keyword), alias('type', $.keyword)),
     _ownership_type: $ => prec.dynamic(1, seq(
       alias(choice('linear', 'affine'), $.keyword),

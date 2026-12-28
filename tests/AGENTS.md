@@ -16,6 +16,9 @@ which behavior are in the
 - `syntax/` — grammar-only programs and `spec_examples.txt` pins.
 - `revisions/` — pairs of revisions and what a comparison of each must say
   (`manifest.json`); `flick/tests/cli/prove_revisions.rs` checks them.
+- `index_induction/` — definitions and exported proofs of the induction
+  experiment (`docs/formal/index-induction.md`); `just formal-proofs` writes
+  the `.json` files, and flick-core and the model replay them.
 - `ffi/` — packages for `flick ffi` and the `.d.ts` importer;
   `postgres/` — `just e2e-postgres`; `plugins/pairs/`,
   `backends/literal/` — the test plugin and backend crates.

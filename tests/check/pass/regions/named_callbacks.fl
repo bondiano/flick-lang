@@ -1,0 +1,70 @@
+// A named function is lent what its eta expansion is: `lend b 0 1 first` is
+// `lend b 0 1 (fun r -> first r)`. What leaves the loan is a copy, by the
+// type of the function's result.
+module App.NamedCallbacks exposing (..)
+
+import Arena
+import Buffer exposing (RangeError)
+import Buffer.Local as LocalBuffer
+import Buffer.Range as Range exposing (Range)
+import BufferPool exposing (Lease, Slot)
+
+first : Range u a ->{mut u} Option a
+let first range = Range.get range 0
+
+all : Slot u n a ->{mut u} List a
+let all slot = BufferPool.copy_out slot
+
+// every owner lends a range to it
+from_local : LocalBuffer.Mutable s m n a ->{mut s} Result RangeError (Option a)
+let from_local b = LocalBuffer.lend b 0 1 first
+
+from_arena : Arena.Buffer s m n a ->{State, Scope s} Result RangeError (Option a)
+let from_arena b = Arena.lend b 0 1 (first)
+
+from_slot : Slot u n a ->{mut u} Result RangeError (List a)
+let from_slot slot = BufferPool.lend slot 0 1 Range.to_list
+
+from_lease : Lease t m n a ->{State} (List a, List a, Lease t m n a)
+let from_lease lease =
+  let mine = BufferPool.borrow lease all
+  let theirs = BufferPool.borrow lease BufferPool.copy_out
+  (mine, theirs, lease)
+
+// a branch of the callback, and a local function
+either : Bool -> LocalBuffer.Mutable s m n a ->{mut s} Result RangeError (Option a)
+let either front b =
+  last : Range u a ->{mut u} Option a
+  let last range = Range.get range (Range.length range - 1)
+  LocalBuffer.lend b 0 1 (if front then first else last)
+
+local : Lease t m n a ->{State} (List a, Lease t m n a)
+let local lease =
+  let copy = all
+  let elements = BufferPool.borrow lease copy
+  (elements, lease)
+
+// a callback passed on by the function that takes it, reusable or one-shot
+lend_first :
+  LocalBuffer.Mutable s m n a ->
+  (forall (u : Region). Range u a ->{mut u} b)^c ->{mut s}
+  Result RangeError b
+let lend_first b f = LocalBuffer.lend b 0 1 f
+
+through : LocalBuffer.Mutable s m n a ->{mut s} Result RangeError (Option a)
+let through b = lend_first b first
+
+borrow_once :
+  Lease t m n a -> Once (forall (u : Region). Slot u n a ->{mut u} b) ->{State} (b, Lease t m n a)
+let borrow_once lease f =
+  let result = BufferPool.borrow lease f
+  (result, lease)
+
+once : Lease t m n a ->{State} (List a, Lease t m n a)
+let once lease = borrow_once lease all
+
+prepared : Once (forall (u : Region). Slot u n a ->{mut u} List a)
+let prepared = all
+
+once_prepared : Lease t m n a ->{State} (List a, Lease t m n a)
+let once_prepared lease = borrow_once lease prepared

@@ -19,6 +19,8 @@ mod debug;
 mod default_shape;
 mod defer;
 mod derived;
+#[cfg(not(target_arch = "wasm32"))]
+mod derived_types;
 mod dict_coercions;
 mod do_notation;
 mod enums;
@@ -112,7 +114,16 @@ fn lower_inner<'a>(
         let span = Span::new(module.file, info.span.0, info.span.1);
         let methods = match (&info.derived, &info.generic, &info.enumerates) {
             (Some((dicts, constructors)), _, _) => {
-                derived::methods(&info.class.1, dicts, constructors.as_deref(), span)
+                let constructors = constructors.as_deref();
+                #[cfg_attr(target_arch = "wasm32", expect(unused_mut))]
+                let mut methods = derived::methods(&info.class.1, dicts, constructors, span);
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(decl) = lower.deriving_decl(module.tree, info.span) {
+                    for (name, method) in &mut methods {
+                        derived_types::fill(module.name, decl, name, method);
+                    }
+                }
+                methods
             }
             (None, Some(generic), _) => generic::methods(generic, span),
             (None, None, Some(ty)) => enums::methods(&info.module, ty, span),
