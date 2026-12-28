@@ -116,7 +116,7 @@ mod tests {
         let file = FileId::default();
         let at = |start, end| Span::new(file, start, end);
         let site = |start, end, lacking: bool| CallSite {
-            module: "Atom".into(),
+            module: "Store".into(),
             name: "Read".into(),
             span: flick_plugin::Span { start, end },
             arguments: Vec::new(),
@@ -126,12 +126,12 @@ mod tests {
             tagged: None,
             lacking: lacking.then(|| Lacking {
                 allowed: Enclosing {
-                    services: vec!["Atom.Read".into()],
+                    services: vec!["Store.Read".into()],
                     open: false,
                 },
                 what: "service `Write`".into(),
                 services: vec!["Write".into()],
-                labels: vec!["Atom.Write".into()],
+                labels: vec!["Store.Write".into()],
                 errors: Vec::new(),
             }),
         };
@@ -145,7 +145,11 @@ mod tests {
         // the place as checked, in a plugin's code, and in the module's text
         let (sites, placed) = ([site(110, 115, true)], [site(10, 15, true)]);
         let mut checked = refusals();
-        let answer = Diagnostic::error(codes::U004, "only reads atoms", at(10, 15));
+        let answer = Diagnostic::error(
+            codes::plugin("checks", "C004").expect("plugin code"),
+            "only reads store values",
+            at(10, 15),
+        );
         answered(&mut checked, &[answer], &sites, &placed, file);
         let left: Vec<_> = checked.iter().map(|d| (d.code, d.span)).collect();
         assert_eq!(
@@ -156,16 +160,28 @@ mod tests {
             ]
         );
         // no answer, a warning, or an answer about a call: the refusal stays
-        let warning =
-            Diagnostic::new(codes::U002, Severity::Warning, "a handler").with_span(at(10, 15));
-        let elsewhere = Diagnostic::error(codes::U004, "only reads atoms", at(40, 45));
+        let warning = Diagnostic::new(
+            codes::plugin("checks", "C002").expect("plugin code"),
+            Severity::Warning,
+            "a handler",
+        )
+        .with_span(at(10, 15));
+        let elsewhere = Diagnostic::error(
+            codes::plugin("checks", "C004").expect("plugin code"),
+            "only reads store values",
+            at(40, 45),
+        );
         for answers in [Vec::new(), vec![warning], vec![elsewhere]] {
             let mut checked = refusals();
             answered(&mut checked, &answers, &sites, &placed, file);
             assert_eq!(checked.len(), 3);
         }
         let mut checked = refusals();
-        let answer = Diagnostic::error(codes::U001, "a capacity", at(10, 15));
+        let answer = Diagnostic::error(
+            codes::plugin("checks", "C001").expect("plugin code"),
+            "a capacity",
+            at(10, 15),
+        );
         answered(
             &mut checked,
             &[answer],
@@ -179,12 +195,16 @@ mod tests {
         cell.tagged = Some(Tagged {
             tag: "cell".into(),
             named: "Writable a".into(),
-            reaches: "Atom.Writable".into(),
+            reaches: "Store.Writable".into(),
             inside: Vec::new(),
         });
         let mut checked = refusals();
         checked.push(Diagnostic::error(codes::T072, "one cell", at(110, 115)));
-        let answer = Diagnostic::error(codes::U005, "the atom", at(10, 15));
+        let answer = Diagnostic::error(
+            codes::plugin("checks", "C005").expect("plugin code"),
+            "the cell",
+            at(10, 15),
+        );
         answered(&mut checked, &[answer], &[cell], &placed, file);
         assert!(checked.iter().all(|d| d.code != codes::T072));
         assert_eq!(checked.len(), 3);

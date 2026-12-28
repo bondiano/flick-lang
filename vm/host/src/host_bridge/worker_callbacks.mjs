@@ -150,7 +150,6 @@ export function invokeSyncCallback(exec, cbId, rawArgs, cbMeta) {
           throw new Error("execution closed");
         }
         if (msg.ok) {
-          exec.lastSyncCbWasInt = msg.value?.nodes?.[msg.value.root]?.[0] === "i";
           const resDecodeCtx = cbMeta?.bridged ? { ...wireCtx, bridged: true } : wireCtx;
           let val = decodeWire(msg.value, exec, resDecodeCtx);
           if (cbMeta?.retCopy) val = runtime.copyData(val);
@@ -254,9 +253,6 @@ export function invokeSyncOp(exec, payload) {
           releaseWireHandles(exec, payload.args, payload.host_ctx_handle);
           if (payload.value) releaseWireHandles(exec, [payload.value], undefined);
           throw new Error("execution closed");
-        }
-        if (msg.ok) {
-          exec.lastSyncCbWasInt = msg.value?.nodes?.[msg.value.root]?.[0] === "i";
         }
         return { ...msg, _reqId: reqId };
       }

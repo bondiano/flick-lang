@@ -286,4 +286,4 @@ fn live_on_std() {
 const NEEDS_EMPTY: &[&str] = &["OwnedArray.try_parallel_chunks"];
 
 /// The values of std, core and `ui` the model cannot type (`live_on_std`).
-const UNTYPED: &[&str] = &["Atom.local", "HttpApi.http_error", "Ui.element"];
+const UNTYPED: &[&str] = &["HttpApi.http_error"];

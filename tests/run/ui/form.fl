@@ -3,7 +3,7 @@
 module App.Main exposing (main)
 
 import Checks
-import Form exposing (Form)
+import Form
 import Host
 import Platform
 import Ui.Core as Core
@@ -16,7 +16,7 @@ refined type Name = String where Checks.non_empty
   deriving Eq, Show, Schema
 
 type alias Signup = { name : Name; age : Float; nick : Option String }
-  deriving Schema, Prelude.Form
+  deriving Schema, Form
 
 type alias Model = F.Model Form.Draft String
   deriving Schema

@@ -482,33 +482,7 @@ export function invokeTarget(spec, target, finalArgs) {
   return target(...finalArgs);
 }
 
-export function finishCallOk(exec, callId, spec, bridged, raw, rawWireArgs, finalArgs) {
-  if (raw && typeof raw === "object") {
-    if (
-      rawWireArgs &&
-      (spec.name === "atomState" || spec.name === "atomLocal" || spec.name === "flickState")
-    ) {
-      const firstArg = rawWireArgs[spec.dicts];
-      const rootKind = firstArg?.nodes?.[firstArg.root]?.[0];
-      if (rootKind === "i") exec.intAtoms.add(raw);
-    } else if (
-      finalArgs &&
-      (spec.name === "keepAlive" ||
-        spec.name === "flickReadonly" ||
-        spec.name === "flickWithLabel" ||
-        spec.name === "flickIdleTtl")
-    ) {
-      const src = finalArgs[finalArgs.length - 1];
-      if (src && typeof src === "object" && exec.intAtoms.has(src)) {
-        exec.intAtoms.add(raw);
-      }
-    } else if (
-      (spec.name === "atomDerived" || spec.name === "readable") &&
-      spec.arg_hints?.[0]?.Fun?.result === "Int"
-    ) {
-      exec.intAtoms.add(raw);
-    }
-  }
+export function finishCallOk(exec, callId, spec, bridged, raw) {
   const adapted = adaptResult(spec, bridged, raw);
   if (
     typeof adapted === "function" &&

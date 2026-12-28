@@ -38,7 +38,6 @@ import {
   initialFetch,
   ioWorker,
   ownerMod,
-  resetReactContexts,
   routeMap,
   runtime,
   send,
@@ -299,6 +298,7 @@ async function handleMessage(line) {
     }
     case "close_exec": {
       const exec = executions.get(msg.exec);
+      let liveHandles = 0;
       if (exec) {
         exec.closing = true;
         for (const pending of exec.pendingCbs.values()) {
@@ -329,30 +329,20 @@ async function handleMessage(line) {
         }
         exec.owners.clear();
         exec.closingOwners.clear();
-        const liveHandles = exec.handles.size;
+        liveHandles = exec.handles.size;
         exec.handles.clear();
         exec.objToId.clear();
         exec.callbacks.clear();
         exec.pendingCbs.clear();
         executions.delete(msg.exec);
-        if (globalThis.document?.body) {
-          globalThis.document.body.innerHTML = "";
-        }
-        await resetReactContexts();
-        globalThis.fetch = initialFetch;
-        console.error = initialConsoleError;
-        process.argv[1] = initialArgv1;
-        send({ type: "closed", live_handles: liveHandles });
-      } else {
-        if (globalThis.document?.body) {
-          globalThis.document.body.innerHTML = "";
-        }
-        await resetReactContexts();
-        globalThis.fetch = initialFetch;
-        console.error = initialConsoleError;
-        process.argv[1] = initialArgv1;
-        send({ type: "closed", live_handles: 0 });
       }
+      if (globalThis.document?.body) {
+        globalThis.document.body.innerHTML = "";
+      }
+      globalThis.fetch = initialFetch;
+      console.error = initialConsoleError;
+      process.argv[1] = initialArgv1;
+      send({ type: "closed", live_handles: liveHandles });
       break;
     }
     case "set_entry_script": {

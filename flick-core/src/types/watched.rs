@@ -80,15 +80,15 @@ mod tests {
 
     #[test]
     fn a_watched_name_is_of_a_module_or_of_any() {
-        let watched = Watched::new(["Ui.Event.queue", "*.parse"]);
-        assert!(watched.holds("Ui.Event", "queue"));
-        assert!(!watched.holds("Action", "queue"));
+        let watched = Watched::new(["Jobs.Pending.queue", "*.parse"]);
+        assert!(watched.holds("Jobs.Pending", "queue"));
+        assert!(!watched.holds("Jobs.Ready", "queue"));
         // the companion of a refined type is its `parse`, in any module
         assert!(watched.holds("App.Users", "Email$parse"));
         assert!(watched.holds("App.Users", "parse"));
         assert!(!watched.holds("App.Users", "parsed"));
         assert!(!watched.holds("App.Users", "Email$parsed"));
         assert!(Watched::none().is_empty());
-        assert!(!Watched::none().holds("Ui.Event", "queue"));
+        assert!(!Watched::none().holds("Jobs.Pending", "queue"));
     }
 }

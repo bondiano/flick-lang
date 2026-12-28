@@ -128,8 +128,8 @@ fn builtins_check_cleanly() {
     assert_eq!(names[..2], ["Prelude", "Instances"]);
 }
 
-/// `Live` in a row runs nothing: `Atom.value`, whose arrow needs the atom's
-/// qualifier live once elision reads it, is still read at once (Sync), and a
+/// `Live` in a row runs nothing: a synchronous reader whose arrow needs a live
+/// qualifier is still called at once (Sync), and a
 /// row of `Live` alone is no Sync stage, as the empty row is not.
 #[test]
 fn live_in_a_row_keeps_a_read_sync() {

@@ -200,10 +200,10 @@ fn class_rename_allows_resume_name_in_a_control_handler_guard() {
 }
 
 #[test]
-fn class_rename_refuses_private_component_collision() {
+fn class_rename_refuses_private_generated_function_collision() {
     use crate::iface::Namespace;
 
-    let user = "module App.Use exposing (result)\nimport App.Named exposing (describe)\nimport Ui exposing (plugin ui, plugin component)\ncomponent render_widget (label : String) = ui { text label }\nresult : String\nlet result = describe 1\n";
+    let user = "module App.Use exposing (result)\nimport App.Named exposing (describe)\nimport Server exposing (plugin server)\nrender_widget : String ->{Server.Server;} String\nserver fn render_widget label = label\nresult : String\nlet result = describe 1\n";
     let f = fixture_of(&[("src/App/Named.fl", NAMED), ("src/App/Use.fl", user)]);
     assert_clean(&f);
     let module = f.ide().analysis.module("App.Use").expect("use module");
@@ -212,13 +212,13 @@ fn class_rename_refuses_private_component_collision() {
             .interface
             .find(Namespace::Value, "render_widget")
             .is_none(),
-        "the component must be private in this regression"
+        "the generated function must be private in this regression"
     );
     assert!(
         module
             .expansion
             .as_ref()
-            .expect("component expansion")
+            .expect("server expansion")
             .declarations()
             .iter()
             .any(|d| d.name == "render_widget"),

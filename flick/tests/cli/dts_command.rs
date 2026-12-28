@@ -482,12 +482,12 @@ fn streams_services_and_sync_exports_cross_into_effect_typescript() {
     fs::write(dir.join("package.json"), "{\"type\":\"module\"}\n").expect("write");
     fs::write(
         dir.join("src/Lib/Bridge.fl"),
-        "module Lib.Bridge exposing (numbers, Greeter, greet, count, doubled)\n\nimport Stream\nimport Atom\n\n\
+        "module Lib.Bridge exposing (numbers, Greeter, greet, Read, doubled)\n\nimport Stream\n\n\
          numbers : Stream.Stream none none Int\nlet numbers = Stream.range 1 3\n\n\
          service Greeter =\n  hello : String ->{} String\n\n\
          greet : String ->{Greeter;} String\nlet greet name = Greeter.hello name\n\n\
-         count : Atom.Writable Float\nlet count = Atom.make 21\n\n\
-         doubled : Unit ->{Atom.Read;} Float\nlet doubled () = Atom.value count * 2\n",
+         @sync reader\nservice Read =\n  get : Unit -> Float\n\n\
+         doubled : Unit ->{Read;} Float\nlet doubled () = Read.get () * 2\n",
     )
     .expect("write");
     let build = flick_in(&dir, &["build", "--declarations"]);
@@ -504,7 +504,7 @@ fn streams_services_and_sync_exports_cross_into_effect_typescript() {
          });\n\
          // @ts-expect-error the greeting still needs its Greeter\n\
          const unprovided: Effect.Effect<string> = greet('ada');\n\
-         // a Sync export is an Effect that reads the atoms\n\
+         // a Sync export is an Effect requiring the reader service\n\
          const read = doubled(undefined);\n\
          // @ts-expect-error it is not a number\n\
          const wrong: number = doubled(undefined);\n\

@@ -41,7 +41,7 @@ does not read the new IR: the build stops with
 | Change | Automatic | What you see |
 | - | - | - |
 | [Effects name allocation, state and I/O](#effects-name-allocation-state-and-io) | mostly: `flick migrate unified-effects --write` | `FLICK-E001`, `FLICK-E002`, `FLICK-F001` |
-| [`ui` and `component` are imported](#ui-and-component-are-imported) | no | `FLICK-T001`, `FLICK-S007`, `FLICK-R011`, `FLICK-R022` |
+| [Migrating user interfaces](#migrating-user-interfaces) | no | `FLICK-T001`, `FLICK-S007`, `FLICK-R011`, `FLICK-R022` |
 | [Cells stay with their fiber](#cells-stay-with-their-fiber) | no | `FLICK-T120`, `FLICK-T121`, `FLICK-T117`, `FLICK-G001` |
 | [Nested `provide` is one list](#nested-provide-is-one-list) | yes: `flick check --fix` | `FLICK-T141` |
 | [Record fields are punned](#record-fields-are-punned) | yes: `flick fmt` | `flick fmt --check` fails |
@@ -95,14 +95,14 @@ One function now takes pure and effectful callbacks, so `List.map` replaces
 `List.map_effect`, and so on for the other `*_effect` names. The old names
 still work.
 
-### `ui` and `component` are imported
+### Migrating user interfaces
 
-The package `ui` now brings its own syntax. Name the type and the blocks a
-module uses:
-
-| 0.4 | 0.5 |
-| - | - |
-| `import Ui`, or no import | `import Ui exposing (Ui, plugin ui, plugin component)` |
+Add the `ui` dependency and import `plugin ui` in modules using
+`ui { … }` blocks. Replace component declarations with
+[MVU programs](../../reference/ui/). Move state into the model, changes
+into `update` and effects into commands. Use the [router](../../reference/route/)
+for navigation and [forms](../../reference/form/) for field validation.
+Remove the `ui` setting under `[target.js]` and the React dependencies.
 
 ```flick fail S007 T001
 greeting : String -> Ui
@@ -115,10 +115,6 @@ import Ui exposing (Ui, plugin ui)
 greeting : String -> Ui
 let greeting name = ui { text name }
 ```
-
-Without `plugin component` the parser does not know the block, so the first
-error is often `FLICK-S007: expected a declaration, found component`. The
-diagnostics of `ui` blocks are named `ui/U0…` instead of `std/U0…`.
 
 ### Cells stay with their fiber
 
