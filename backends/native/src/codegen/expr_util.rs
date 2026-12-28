@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SpecStmt, SpecializedProgram};
+use flick_backend_support::specialize::{
+    SpecDict, SpecExpr, SpecExprKind, SpecStmt, SpecializedProgram,
+};
 use flick_ir::{ItemKind, Program};
 
 use super::escape::DirectClosure;
@@ -19,6 +21,12 @@ impl FnLower<'_> {
             return val;
         }
         match (val.ty, target) {
+            (a, LlvmType::I1) if a.int_bits().is_some() => {
+                let reg = self.fw.fresh_reg("tobool");
+                self.fw
+                    .emit(&format!("{reg} = icmp ne {} {}, 0", a.ir_name(), val.repr));
+                LlvmVal::new(LlvmType::I1, reg)
+            }
             (a, b) if a.int_bits().is_some() && b.int_bits().is_some() => {
                 let ab = a.int_bits().unwrap_or(32);
                 let bb = b.int_bits().unwrap_or(32);
@@ -304,7 +312,70 @@ pub(super) fn collect_free_locals(
                 collect_free_locals(&arm.body, &inner, available, out);
             }
         }
+        SpecExprKind::MethodCall { dict, .. } => {
+            collect_free_dict(dict, bound, available, out);
+        }
+        SpecExprKind::Dicts(inner, dicts) => {
+            collect_free_locals(inner, bound, available, out);
+            for d in dicts {
+                collect_free_dict(d, bound, available, out);
+            }
+        }
+        SpecExprKind::Abstract(names, inner) => {
+            let mut sub = bound.clone();
+            for n in names {
+                sub.insert(n.clone());
+            }
+            collect_free_locals(inner, &sub, available, out);
+        }
+        SpecExprKind::CallDirect { dicts, .. }
+        | SpecExprKind::CallFallback { dicts, .. }
+        | SpecExprKind::CallForeign { dicts, .. }
+        | SpecExprKind::Perform { dicts, .. }
+        | SpecExprKind::Construct { dicts, .. } => {
+            for d in dicts {
+                collect_free_dict(d, bound, available, out);
+            }
+        }
         _ => {}
+    }
+}
+
+fn collect_free_dict(
+    dict: &SpecDict,
+    bound: &BTreeSet<String>,
+    available: &BTreeMap<String, LlvmVal>,
+    out: &mut BTreeSet<String>,
+) {
+    match dict {
+        SpecDict::Given(n) | SpecDict::Field(n) | SpecDict::Opened { binder: n, .. } => {
+            if !bound.contains(n) && available.contains_key(n) {
+                out.insert(n.clone());
+            }
+        }
+        SpecDict::Instance { args, .. } | SpecDict::Structural { fields: args, .. } => {
+            for a in args {
+                collect_free_dict(a, bound, available, out);
+            }
+        }
+        SpecDict::Super { dict: inner, .. } => collect_free_dict(inner, bound, available, out),
+        SpecDict::Lambda { params, body } => {
+            let mut sub = bound.clone();
+            for p in params {
+                sub.insert(p.clone());
+            }
+            collect_free_dict(body, &sub, available, out);
+        }
+        SpecDict::Apply { func, args } => {
+            collect_free_dict(func, bound, available, out);
+            for a in args {
+                collect_free_dict(a, bound, available, out);
+            }
+        }
+        SpecDict::Value { .. }
+        | SpecDict::Primitive { .. }
+        | SpecDict::Site { .. }
+        | SpecDict::Error => {}
     }
 }
 

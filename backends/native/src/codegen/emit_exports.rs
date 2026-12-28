@@ -259,6 +259,7 @@ pub(super) fn emit_main_wrapper(
     sigs: &BTreeMap<SymbolId, FnSig>,
     profile: TargetProfile,
     mw: &mut ModuleWriter,
+    rt: &mut RuntimeEmitter,
     only_syms: Option<&BTreeSet<SymbolId>>,
 ) -> Result<bool> {
     if !profile.supports_posix_host {
@@ -285,11 +286,27 @@ pub(super) fn emit_main_wrapper(
             ));
         }
     };
-    let body = format!(
-        "define dso_local i32 @main() {{\nentry:\n  %_ = call {} @{}({call_args})\n  ret i32 0\n}}",
-        sig.ret.ir_name(),
-        sig.llvm_name
-    );
+    let body = if rt.usage.has_posix() {
+        mw.declare_extern(
+            "flick_posix_set_argc_argv",
+            "declare void @flick_posix_set_argc_argv(i32, ptr) nounwind",
+        );
+        mw.declare_extern(
+            "flick_posix_flush_stdout",
+            "declare void @flick_posix_flush_stdout() nounwind",
+        );
+        format!(
+            "define dso_local i32 @main(i32 %argc, ptr %argv) {{\nentry:\n  call void @flick_posix_set_argc_argv(i32 %argc, ptr %argv)\n  %_ = call {} @{}({call_args})\n  call void @flick_posix_flush_stdout()\n  ret i32 0\n}}",
+            sig.ret.ir_name(),
+            sig.llvm_name
+        )
+    } else {
+        format!(
+            "define dso_local i32 @main() {{\nentry:\n  %_ = call {} @{}({call_args})\n  ret i32 0\n}}",
+            sig.ret.ir_name(),
+            sig.llvm_name
+        )
+    };
     mw.push_function(&body);
     Ok(true)
 }

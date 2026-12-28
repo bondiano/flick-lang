@@ -3,6 +3,7 @@
 
 mod arena_alloc;
 mod arena_prune;
+mod bigint;
 pub mod cgu;
 mod cgu_deps;
 pub mod closure;
@@ -18,6 +19,10 @@ mod dense_simd;
 mod dense_simd_access;
 mod dense_simd_pred;
 mod dense_simd_scan;
+mod dict;
+mod dict_app;
+mod dict_method;
+mod dict_structural;
 mod emit;
 mod emit_exports;
 pub mod escape;
@@ -34,11 +39,14 @@ mod expr_ops;
 mod expr_pat;
 mod expr_pat_bind;
 mod expr_record;
+mod expr_tail;
 mod expr_util;
 mod expr_wit;
 mod func_writer;
+mod hamt_key;
 mod hamt_promote;
 mod handle_fast;
+mod host_services;
 mod ir_source;
 pub mod ir_writer;
 mod kernel_bytes;
@@ -51,6 +59,9 @@ mod kernel_par_stream;
 mod kernel_par_tramp;
 mod kernel_prim;
 mod kernel_scalar;
+mod kernel_seq;
+mod kernel_std;
+mod kernel_string;
 mod kernel_transients;
 mod no_alloc;
 mod no_alloc_span;
@@ -64,6 +75,17 @@ mod pipeline_fuse;
 mod prepare;
 pub mod runtime_calls;
 mod runtime_calls_ext;
+mod schema_dec_common;
+mod schema_fln;
+mod schema_fln_dec;
+mod schema_fln_enc;
+mod schema_json;
+mod schema_json_adt;
+mod schema_json_dec;
+mod schema_json_enc;
+mod schema_plan;
+mod schema_plan_type;
+mod schema_rt;
 mod storage;
 mod storage_layout;
 mod storage_wasm;
@@ -118,6 +140,8 @@ mod tests_go_parity_fixtures;
 mod tests_managed;
 #[cfg(test)]
 mod tests_no_alloc;
+#[cfg(test)]
+mod tests_parity;
 #[cfg(test)]
 mod tests_range;
 #[cfg(test)]
@@ -498,8 +522,9 @@ pub fn emit_with_wit_world(
         catalog.force_boxed("HashMap", "HashMap");
     }
     let registry = TypeRegistry::build(program, &mut catalog);
-    let sigs = build_signatures(program, &specialized, &mut catalog)?;
-    let cps_plan = CpsPlan::build(&specialized, typed_memory);
+    let sigs = build_signatures(program, &specialized, &mut catalog);
+    let direct_host_services = host_services::collect_direct_host_services(&specialized, profile);
+    let cps_plan = CpsPlan::build_for_profile(&specialized, typed_memory, direct_host_services);
     let (arena_plan, arena_report) = arena_prune::build_arena_plan(
         options.auto_arenas,
         program,

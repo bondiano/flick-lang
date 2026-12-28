@@ -110,6 +110,10 @@ pub fn lower_direct_lambda(
 
 /// Lifts a proven non-escaping local lambda, optionally binding `self_name`
 /// for direct self-recursion inside its own body.
+#[expect(
+    clippy::too_many_lines,
+    reason = "emits direct SROA lambda with optional LoopLocal self-tail-call header"
+)]
 pub fn lower_direct_lambda_named(
     lower: &mut FnLower<'_>,
     self_name: Option<&str>,
@@ -172,21 +176,62 @@ pub fn lower_direct_lambda_named(
         sub.fw.start_block("entry");
         let mut body_used = BTreeSet::new();
         collect_used_locals(body, &sub.direct_closures, &mut body_used);
+        let mut capture_names = BTreeSet::new();
         for (idx, (cap_name, cap_ty)) in captures.iter().enumerate() {
             sub.bind_param(
                 cap_name.clone(),
                 LlvmVal::new(*cap_ty, format!("%cap.{idx}")),
             );
+            capture_names.insert(cap_name.clone());
         }
-        bind_lambda_params(
-            &mut sub,
-            params,
-            &param_sig_vec,
-            &param_type_refs,
-            &body_used,
-            whole.span,
-        )?;
-        sub.lower_tail(body, ret_ty)?;
+        if let Some(name) = self_name {
+            let mut param_slots = Vec::with_capacity(param_sig_vec.len());
+            for (idx, (_, pty)) in param_sig_vec.iter().enumerate() {
+                let slot = sub.fw.fresh_reg(&format!("lp.{idx}"));
+                sub.fw.emit_alloca(&slot, &pty.ir_name());
+                sub.fw
+                    .emit(&format!("store {} %p.{idx}, ptr {slot}", pty.ir_name()));
+                param_slots.push((slot, *pty));
+            }
+            let header_lbl = sub.fw.fresh_label("sroa.loop");
+            sub.fw.emit_term(&format!("br label %{header_lbl}"));
+            sub.fw.start_block(&header_lbl);
+            let mut loaded_vals = Vec::with_capacity(param_slots.len());
+            for (idx, (slot, pty)) in param_slots.iter().enumerate() {
+                let reg = sub.fw.fresh_reg(&format!("lv.{idx}"));
+                sub.fw
+                    .emit(&format!("{reg} = load {}, ptr {slot}", pty.ir_name()));
+                loaded_vals.push(LlvmVal::new(*pty, reg));
+            }
+            sub.loop_outer_owned.push(capture_names.clone());
+            bind_lambda_params_vals(
+                &mut sub,
+                params,
+                &param_sig_vec,
+                &param_type_refs,
+                &loaded_vals,
+                &body_used,
+                whole.span,
+            )?;
+            sub.tail_ctx = TailContext::LoopLocal {
+                self_name: name.to_owned(),
+                header_lbl,
+                param_slots,
+                capture_names,
+            };
+            sub.lower_tail(body, ret_ty)?;
+            sub.loop_outer_owned.pop();
+        } else {
+            bind_lambda_params(
+                &mut sub,
+                params,
+                &param_sig_vec,
+                &param_type_refs,
+                &body_used,
+                whole.span,
+            )?;
+            sub.lower_tail(body, ret_ty)?;
+        }
 
         let mut hdr = String::new();
         for (idx, (_, cap_ty)) in captures.iter().enumerate() {
@@ -412,14 +457,40 @@ fn bind_lambda_params(
     body_used: &BTreeSet<String>,
     span: flick_ir::Span,
 ) -> Result<(), CodegenError> {
-    for (idx, (p, (pname, pty))) in params.iter().zip(param_sig_vec).enumerate() {
-        let pval = LlvmVal::new(*pty, format!("%p.{idx}"));
+    let vals: Vec<LlvmVal> = param_sig_vec
+        .iter()
+        .enumerate()
+        .map(|(idx, (_, pty))| LlvmVal::new(*pty, format!("%p.{idx}")))
+        .collect();
+    bind_lambda_params_vals(
+        sub,
+        params,
+        param_sig_vec,
+        param_type_refs,
+        &vals,
+        body_used,
+        span,
+    )
+}
+
+fn bind_lambda_params_vals(
+    sub: &mut FnLower<'_>,
+    params: &[SpecParam],
+    param_sig_vec: &[(String, LlvmType)],
+    param_type_refs: &[Option<TypeRef>],
+    param_vals: &[LlvmVal],
+    body_used: &BTreeSet<String>,
+    span: flick_ir::Span,
+) -> Result<(), CodegenError> {
+    for (idx, ((p, (pname, _)), pval)) in
+        params.iter().zip(param_sig_vec).zip(param_vals).enumerate()
+    {
         if matches!(p.pat, SpecPat::Bind(_)) {
-            sub.bind_param(pname.clone(), pval);
+            sub.bind_param(pname.clone(), pval.clone());
         } else {
             sub.bind_irrefutable_pat(
                 &p.pat,
-                pval,
+                pval.clone(),
                 param_type_refs.get(idx).and_then(Option::as_ref),
                 body_used,
                 span,

@@ -132,21 +132,13 @@ pub(super) fn build_signatures(
     program: &Program,
     specialized: &SpecializedProgram,
     catalog: &mut UnboxedCatalog,
-) -> Result<BTreeMap<SymbolId, FnSig>> {
+) -> BTreeMap<SymbolId, FnSig> {
     let mut sigs = BTreeMap::new();
     for (sym, def) in &specialized.definitions {
-        if !def.runtime_dicts.is_empty() {
-            return Err(CodegenError::at(
-                def.span,
-                format!(
-                    "runtime dictionary parameter on `{}` is not yet supported on native",
-                    def.symbol
-                ),
-            ));
-        }
         let llvm_name = mangle_symbol(sym.as_str());
         let is_fallback = matches!(def.mode, DefMode::Fallback(_));
-        let (params, ret) = if let SpecExprKind::Lambda { params, body } = &def.body.kind {
+        let dict_count = def.runtime_dicts.len();
+        let (mut params, ret) = if let SpecExprKind::Lambda { params, body } = &def.body.kind {
             let (fun_param_tys, fun_ret_ty) = match def.ty.as_ref() {
                 Some(t) => {
                     let (ps, r) = split_fun_type(t, params.len());
@@ -154,7 +146,10 @@ pub(super) fn build_signatures(
                 }
                 None => (Vec::new(), None),
             };
-            let mut out_params = Vec::with_capacity(params.len());
+            let mut out_params = Vec::with_capacity(dict_count + params.len());
+            for dname in &def.runtime_dicts {
+                out_params.push((dname.clone(), LlvmType::Ptr));
+            }
             for (idx, p) in params.iter().enumerate() {
                 let pname = simple_param_name(&p.pat, idx);
                 let pty = if is_fallback {
@@ -180,21 +175,27 @@ pub(super) fn build_signatures(
             };
             (out_params, ret_ty)
         } else {
+            let mut out_params = Vec::with_capacity(dict_count);
+            for dname in &def.runtime_dicts {
+                out_params.push((dname.clone(), LlvmType::Ptr));
+            }
             let ret_ty = if is_fallback {
                 LlvmType::Ptr
             } else {
                 llvm_type_of_rep_unboxed(program, catalog, &def.rep, def.ty.as_ref())
             };
-            (Vec::new(), ret_ty)
+            (out_params, ret_ty)
         };
+        let _ = &mut params;
         sigs.insert(
             sym.clone(),
             FnSig {
                 llvm_name,
+                dict_count,
                 params,
                 ret,
             },
         );
     }
-    Ok(sigs)
+    sigs
 }
