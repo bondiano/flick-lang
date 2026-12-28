@@ -9,6 +9,7 @@
 
 mod loops;
 
+use super::proofs::{ArithExpr, ArithOp};
 use super::ty::Type;
 use super::typing::Ref;
 use super::{Checker, Local};
@@ -213,7 +214,7 @@ impl Checker<'_> {
                     if let Some(local) = self.cx.locals.last_mut() {
                         local.binding = Binding::Mut;
                     }
-                    self.proof_init_mut(at, Type::Error, None);
+                    self.proof_init_mut(at, Type::Error, None, None);
                     return;
                 }
                 self.check_binding_initializer(parts.body, ty)
@@ -221,13 +222,18 @@ impl Checker<'_> {
             None => parts.body.map_or(Type::Error, |b| self.infer(b)),
         };
         let init_value = parts.body.and_then(|b| self.proof_expr_value(b));
+        let init_arith = if init_value.is_none() {
+            parts.body.and_then(|b| self.proof_arith_expr(b))
+        } else {
+            None
+        };
         self.store.level -= 1;
         self.store.lower(&ty);
         self.push_local(name, at, ty.clone());
         if let Some(local) = self.cx.locals.last_mut() {
             local.binding = Binding::Mut;
         }
-        self.proof_init_mut(at, ty, init_value);
+        self.proof_init_mut(at, ty, init_value, init_arith);
     }
 
     /// `name = value` or `name op= value` (`+=`, `-=`, `*=`, `/=`, `%=`, `++=`).
@@ -276,31 +282,7 @@ impl Checker<'_> {
             self.settled_assignment(index, &name, span);
         }
         if let Some((base_op, op_str)) = compound {
-            if self.cx.locals[index].binding == Binding::LazyMut {
-                self.error(
-                    codes::T069,
-                    span,
-                    format!(
-                        "compound assignment `{op_str}` cannot be used on `let lazy mut` variable `{name}`: force it with `await` or assign with `=`"
-                    ),
-                );
-                if let Some(value) = value {
-                    self.infer(value);
-                }
-                return unit;
-            }
-            let ty = self.cx.locals[index].ty.clone();
-            self.note_type(span, &ty);
-            self.note_ir_value(target.range(), &ty);
-            self.record_compound_operator(node, &ty, base_op, op_str);
-            self.ownership_use_local(index, span);
-            if let Some(value) = value {
-                self.check_binding_store(value, &ty, index);
-                self.ownership_assign_local(index, span);
-                if let Some(at) = self.cx.locals[index].at {
-                    self.proof_write_mut(at, None);
-                }
-            }
+            self.assign_compound(node, target, value, index, &name, span, base_op, op_str);
             return unit;
         }
         let is_plain_mut = self.cx.locals[index].binding == Binding::Mut;
@@ -310,12 +292,69 @@ impl Checker<'_> {
         if let Some(value) = value {
             self.check_binding_store(value, &ty, index);
             let rhs_value = is_plain_mut.then(|| self.proof_expr_value(value)).flatten();
+            let rhs_arith = (is_plain_mut && rhs_value.is_none())
+                .then(|| self.proof_arith_expr(value))
+                .flatten();
             self.ownership_assign_local(index, span);
             if let Some(at) = self.cx.locals[index].at {
-                self.proof_write_mut(at, rhs_value);
+                self.proof_write_mut(at, rhs_value, rhs_arith);
             }
         }
         unit
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "shared local state from `assign`"
+    )]
+    fn assign_compound(
+        &mut self,
+        node: &Node,
+        target: &Node,
+        value: Option<&Node>,
+        index: usize,
+        name: &str,
+        span: Span,
+        base_op: K,
+        op_str: &'static str,
+    ) {
+        if self.cx.locals[index].binding == Binding::LazyMut {
+            self.error(
+                codes::T069,
+                span,
+                format!(
+                    "compound assignment `{op_str}` cannot be used on `let lazy mut` variable `{name}`: force it with `await` or assign with `=`"
+                ),
+            );
+            if let Some(value) = value {
+                self.infer(value);
+            }
+            return;
+        }
+        let ty = self.cx.locals[index].ty.clone();
+        self.note_type(span, &ty);
+        self.note_ir_value(target.range(), &ty);
+        self.record_compound_operator(node, &ty, base_op, op_str);
+        self.ownership_use_local(index, span);
+        if let Some(value) = value {
+            let pre_value = self.cx.locals[index]
+                .at
+                .and_then(|at| self.proof_mut_current_value(at));
+            self.check_binding_store(value, &ty, index);
+            let compound_arith = ArithOp::from_token(base_op)
+                .zip(pre_value)
+                .zip(self.proof_arith_expr(value))
+                .map(|((op, lhs), rhs)| ArithExpr::Bin {
+                    op,
+                    lhs: Box::new(ArithExpr::Val(lhs)),
+                    rhs: Box::new(rhs),
+                    at: node.range(),
+                });
+            self.ownership_assign_local(index, span);
+            if let Some(at) = self.cx.locals[index].at {
+                self.proof_write_mut(at, None, compound_arith);
+            }
+        }
     }
 
     pub(super) fn record_compound_operator(

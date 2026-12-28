@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use super::Checker;
+use super::arith::ArithExpr;
 use super::formula::{Fact, Raw, Value};
 use super::logic::Formula;
 use crate::syntax::cst::Node;
@@ -141,8 +142,23 @@ impl Checker<'_> {
         }
     }
 
+    /// The current proof `Value` of a tracked `let mut` local before a write.
+    pub(in crate::types) fn proof_mut_current_value(&self, at: u32) -> Option<Value> {
+        if !self.proofs.enabled() {
+            return None;
+        }
+        let ver = self.cx.proof_flow.version_of(at)?;
+        Some(self.proofs.mut_aliased(at, ver))
+    }
+
     /// Initializes SSA tracking for a newly declared `let mut` local at `at`.
-    pub(in crate::types) fn proof_init_mut(&mut self, at: u32, ty: Type, init: Option<Value>) {
+    pub(in crate::types) fn proof_init_mut(
+        &mut self,
+        at: u32,
+        ty: Type,
+        init: Option<Value>,
+        arith: Option<ArithExpr>,
+    ) {
         if !self.proofs.enabled() {
             return;
         }
@@ -151,12 +167,19 @@ impl Checker<'_> {
         self.cx.proof_flow.set_version(at, ver);
         if let Some(value) = init {
             self.proofs.mut_aliases.push(((at, ver), value));
+        } else if let Some(expr) = arith {
+            self.proofs.arith_defs.push((Value::Mut(at, ver), expr));
         }
     }
 
     /// Records a write to `let mut` local `at` on paths that complete the RHS.
     /// Does not apply the write if the RHS unconditionally exited (`!reachable`).
-    pub(in crate::types) fn proof_write_mut(&mut self, at: u32, rhs: Option<Value>) {
+    pub(in crate::types) fn proof_write_mut(
+        &mut self,
+        at: u32,
+        rhs: Option<Value>,
+        arith: Option<ArithExpr>,
+    ) {
         if !self.proofs.enabled() || !self.cx.proof_flow.reachable {
             return;
         }
@@ -164,6 +187,8 @@ impl Checker<'_> {
         self.cx.proof_flow.set_version(at, ver);
         if let Some(value) = rhs {
             self.proofs.mut_aliases.push(((at, ver), value));
+        } else if let Some(expr) = arith {
+            self.proofs.arith_defs.push((Value::Mut(at, ver), expr));
         }
     }
 

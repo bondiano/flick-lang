@@ -9,6 +9,7 @@ use super::bounds::emptiness;
 use super::formula::{Atom, Fact, Raw, Value, word};
 use super::interval::{Bound, Op};
 use super::logic::{Formula, Knowledge};
+use super::rel::RelDomain;
 use super::{Checker, Pending};
 use crate::diagnostics::codes;
 use crate::iface::{Entity, Namespace};
@@ -19,6 +20,72 @@ use crate::types::patterns::is_pattern;
 use crate::types::sugar_lints::unparen;
 use crate::types::ty::Stage;
 use crate::types::typing::{Range, Ref};
+
+/// Facts established on a path: propositional + single-variable interval
+/// knowledge paired with the bounded relational `Int` solver (`#2761`).
+pub(super) struct Established {
+    knowledge: Knowledge<Atom>,
+    rel: RelDomain,
+}
+
+impl Established {
+    pub(super) fn holds(&self, formula: &Formula<Atom>) -> Option<bool> {
+        match formula {
+            Formula::Const(b) => Some(*b),
+            Formula::Atom(atom) => self.decide_atom(atom),
+            Formula::Not(x) => self.holds(x).map(|b| !b),
+            Formula::And(x, y) | Formula::Or(x, y) => {
+                let decides = matches!(formula, Formula::Or(..));
+                if self.holds(x)? == decides {
+                    Some(decides)
+                } else {
+                    self.holds(y)
+                }
+            }
+            Formula::Opaque => None,
+        }
+    }
+
+    fn decide_atom(&self, atom: &Atom) -> Option<bool> {
+        if let Some(known) = self.knowledge.decide_atom(atom) {
+            return Some(known);
+        }
+        match atom {
+            Atom::Compare {
+                value,
+                op,
+                bound: Bound::Int(k),
+            } => self.rel.decide_compare(value, *op, *k),
+            Atom::Order {
+                left,
+                op: Op::Lt,
+                right,
+            } => self.rel.decide_order(left, right),
+            _ => None,
+        }
+    }
+
+    pub(super) fn missing<'f>(
+        &self,
+        formula: &'f Formula<Atom>,
+        wanted: bool,
+    ) -> Option<&'f Formula<Atom>> {
+        match formula {
+            Formula::Const(b) => (*b != wanted).then_some(formula),
+            Formula::Atom(_) => (self.holds(formula) != Some(wanted)).then_some(formula),
+            Formula::Not(x) => self.missing(x, !wanted),
+            Formula::And(x, y) | Formula::Or(x, y) => {
+                let decides = matches!(formula, Formula::Or(..));
+                if self.holds(x) == Some(!decides) {
+                    self.missing(y, wanted)
+                } else {
+                    self.missing(x, wanted)
+                }
+            }
+            Formula::Opaque => None,
+        }
+    }
+}
 
 impl Checker<'_> {
     /// Decides each obligation once the module is solved: its operators and
@@ -102,7 +169,7 @@ impl Checker<'_> {
         facts: &[Fact],
         subjects: &[&Value],
         summaries: &[Option<Formula<Atom>>],
-    ) -> Knowledge<Atom> {
+    ) -> Established {
         let mut facts: Vec<(Rc<Formula<Atom>>, bool)> = (facts.iter())
             .map(|(f, b)| (Rc::new(self.settle_fact(f)), *b))
             .collect();
@@ -163,7 +230,9 @@ impl Checker<'_> {
             };
             facts.push((Rc::new(Formula::Atom(atom)), true));
         }
-        Knowledge::of(&facts, &unfold)
+        let knowledge = Knowledge::of(&facts, &unfold);
+        let rel = self.build_rel_domain(&knowledge, subjects);
+        Established { knowledge, rel }
     }
 
     /// The atoms of `fact` that stay atoms once the module is solved: a call
@@ -229,7 +298,7 @@ impl Checker<'_> {
         })
     }
 
-    fn value_muts_are_int(&self, value: &Value) -> bool {
+    pub(super) fn value_muts_are_int(&self, value: &Value) -> bool {
         match value {
             Value::Mut(at, _) => self.is_mut_int(*at),
             Value::Projection(_, inner) | Value::Length(_, inner) => self.value_muts_are_int(inner),

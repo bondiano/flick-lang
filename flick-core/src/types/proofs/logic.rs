@@ -179,6 +179,17 @@ impl<A: Atomic> Knowledge<A> {
         }
     }
 
+    /// The settled atoms established on this path and the Boolean result each gave.
+    pub(super) fn atoms(&self) -> &[(A, bool)] {
+        &self.atoms
+    }
+
+    /// The result `atom` gives: as it gave it, by itself, or as every value
+    /// its subject may have compares.
+    pub(super) fn decide_atom(&self, atom: &A) -> Option<bool> {
+        self.atom(atom)
+    }
+
     /// The result `atom` gives: as it gave it, by itself, or as every value
     /// its subject may have compares.
     fn atom(&self, atom: &A) -> Option<bool> {
@@ -203,6 +214,7 @@ impl<A: Atomic> Knowledge<A> {
     /// The first part of `formula`, in the order it runs, that stops a proof
     /// that it gives `wanted`: an atom whose result is unknown, or one that
     /// gives the other result; none when only an opaque part stops it.
+    #[cfg(test)]
     pub fn missing<'f>(&self, formula: &'f Formula<A>, wanted: bool) -> Option<&'f Formula<A>> {
         match formula {
             Formula::Const(b) => (*b != wanted).then_some(formula),

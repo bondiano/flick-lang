@@ -8,6 +8,7 @@
 //! use other than applied to one argument is an error. The contract is
 //! `docs/formal/refinements.md`.
 
+mod arith;
 mod bounds;
 mod contract;
 mod discharge;
@@ -19,12 +20,16 @@ mod lengths;
 mod logic;
 #[cfg(test)]
 mod props;
+mod rel;
+#[cfg(test)]
+mod rel_tests;
 mod shown;
 
 use std::collections::{HashMap, HashSet};
 use std::mem;
 use std::rc::Rc;
 
+pub(in crate::types) use arith::{ArithExpr, ArithOp};
 pub(in crate::types) use flow::{ExitKind, Flow, LoopKind};
 pub(super) use formula::Fact;
 use formula::{Raw, Value};
@@ -99,6 +104,9 @@ pub(super) struct Proofs<'a> {
     /// Declared types of tracked `let mut` locals (by binder offset); only
     /// `Int` bindings participate in settled refinement proofs (`#2760`).
     mut_types: Vec<(u32, Type)>,
+    /// Bounded integer arithmetic definitions for immutable locals and SSA
+    /// versions (`#2761`).
+    arith_defs: Vec<(Value, ArithExpr)>,
     /// The lists whose length is another collection's, by their binder.
     counted: Vec<(u32, Value)>,
     /// The primitive comparisons, by their range, and the type they compare.
@@ -249,13 +257,29 @@ impl Checker<'_> {
             Some(_) => None,
             None => self.proof_counted(only),
         };
-        Some(Bound { value, counted })
+        let arith = match (&value, &counted) {
+            (None, None) => self.proof_arith_expr(only),
+            _ => None,
+        };
+        Some(Bound {
+            value,
+            counted,
+            arith,
+        })
     }
 
     pub(super) fn proof_alias(&mut self, at: u32, bound: Option<Bound>) {
-        if let Some(Bound { value, counted }) = bound {
+        if let Some(Bound {
+            value,
+            counted,
+            arith,
+        }) = bound
+        {
             self.proofs.aliases.extend(value.map(|v| (at, v)));
             self.proofs.counted.extend(counted.map(|v| (at, v)));
+            self.proofs
+                .arith_defs
+                .extend(arith.map(|e| (Value::Local(at), e)));
         }
     }
 

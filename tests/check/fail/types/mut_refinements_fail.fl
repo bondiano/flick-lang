@@ -123,7 +123,7 @@ let mutated_in_try start xs =
   } else
     0
 
-//~ FLICK-T142 @13:5-13:27 nothing here establishes `i >= 0` and `i < List.length xs`
+//~ FLICK-T142 @13:5-13:27 nothing here establishes `i < List.length xs`
 //~ FLICK-T142 @24:5-24:27 nothing here establishes `low >= 0` and `low < List.length xs`
 //~ FLICK-T142 @33:38-33:62 nothing here establishes `start < List.length xs`
 //~ FLICK-T142 @42:5-42:27 nothing here establishes `i >= 0` and `i < List.length xs`
