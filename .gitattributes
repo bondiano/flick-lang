@@ -67,5 +67,6 @@ packages/ui/src/Ui/Router.fl linguist-vendored=true
 packages/ui/src/Ui/Router/Load.fl linguist-vendored=true
 packages/ui/src/Ui/Store.fl linguist-vendored=true
 packages/ui/src/Ui/Tree.fl linguist-vendored=true
+packages/ui/src/Ui/Url.fl linguist-vendored=true
 packages/ui/src/Ui/Web.fl linguist-vendored=true
 packages/ui/src/Ui/Web/Root.fl linguist-vendored=true

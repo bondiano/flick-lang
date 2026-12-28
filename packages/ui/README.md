@@ -1,7 +1,7 @@
 # Portable UI
 
 This package distributes the MVU implementation from
-[flick-ui](https://github.com/bondiano/flick-ui/tree/1c3b4d8f4560c84421610f627f853841ab10d043/packages).
+[flick-ui](https://github.com/bondiano/flick-ui/tree/42632d3ee7ba465f319f1364e1fdcb07ac714757/packages).
 The files marked as vendored in the root `.gitattributes` are byte-for-byte copies
 of the corresponding paths under the upstream packages. Keep fixes and portable
 tests upstream, then refresh those files together. The browser bridge, plugin

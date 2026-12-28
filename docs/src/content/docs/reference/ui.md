@@ -20,8 +20,7 @@ view : Int -> N.Node Msg
 let view count = N.button [N.on_click Increment] [N.text (show count)]
 
 main : Unit ->{IO, Async} Unit
-let main () =
-  Browser.mount "app" { name = "Counter"; init = 0; update; view }
+let main () = Browser.mount "app" { name = "Counter"; init = 0; update; view }
 ```
 
 Each click sends `Increment`. The update returns a new count. The browser patches the text of the same button. `Never` means this program has no commands.
