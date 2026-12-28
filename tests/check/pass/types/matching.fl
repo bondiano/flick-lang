@@ -51,7 +51,7 @@ let lists items =
   | _ -> -1
 
 rests : List Float -> Float
-let rec rests items =
+let rests items =
   match items with
   | [] -> 0
   | [x, ...rest] -> x + rests rest

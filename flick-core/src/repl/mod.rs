@@ -120,7 +120,9 @@ use crate::diagnostics::{Diagnostic, Severity};
 use crate::iface::{Export, Interface};
 use crate::implicit_packages::STD;
 use crate::project::config::Config;
-use crate::project::{Compilation, Host, ModuleCache, PackageSelection, Project, TargetOverride};
+use crate::project::{
+    Compilation, Host, ModuleCache, PackageSelection, Project, ReplSchemes, TargetOverride,
+};
 use crate::source::{FileId, SourceMap, Span};
 use crate::syntax::parse_repl_phrase;
 use crate::types::{Type, with_uses};
@@ -137,6 +139,8 @@ pub struct Phrase {
     pub names: Vec<Export>,
     /// The checked interface of this phrase module (exports, instances, docs).
     pub interface: Interface,
+    /// Rechecking this source must preserve the types of values it captured.
+    imports_at_entry: ReplSchemes,
     /// Definition spans placed in `input` (`<repl:N>`), for multi-phrase errors.
     def_spans: BTreeMap<Name, Span>,
     /// External `(module, name)` global dependencies referenced by this phrase's IR.
@@ -243,6 +247,8 @@ pub struct Session {
     /// The text of each phrase module, by path.
     files: BTreeMap<PathBuf, String>,
     phrases: Vec<Phrase>,
+    /// The latest replacement schemes for new phrases and queries.
+    live_schemes: ReplSchemes,
     scope: Scope,
     handled_effects: Vec<String>,
     provided_services: Vec<String>,
@@ -306,6 +312,7 @@ impl Session {
             last_failed_reload_fingerprint: None,
             files: BTreeMap::new(),
             phrases: Vec::new(),
+            live_schemes: ReplSchemes::default(),
             scope: Scope::default(),
             handled_effects: Vec::new(),
             provided_services: Vec::new(),
@@ -356,22 +363,6 @@ impl Session {
         self.phrase_offset + self.phrases.len() + 1
     }
 
-    /// Creates a session configured to typecheck phrases against `target`
-    /// (for example `"vm"` for `vm/native`).
-    pub fn with_target(target: impl Into<String>) -> Self {
-        let target_name = target.into();
-        let mut session = Self::new();
-        let rt = (target_name != "vm").then_some(true).or(Some(false));
-        session.target = Some(TargetOverride {
-            target: Some(target_name),
-            target_overridden: true,
-            rt,
-            skip_backend_check_target: true,
-            ..TargetOverride::default()
-        });
-        session
-    }
-
     /// The inputs and phrase modules, for rendering diagnostics.
     pub fn sources(&self) -> &SourceMap {
         &self.sources
@@ -415,6 +406,7 @@ impl Session {
         }
         if let Some(popped) = self.phrases.pop() {
             self.focused_phrases.remove(&popped.module);
+            self.forget_redefinitions(&popped.module);
         }
         self.scope = undo.prev_scope;
         self.handled_effects.truncate(undo.prev_handled_len);

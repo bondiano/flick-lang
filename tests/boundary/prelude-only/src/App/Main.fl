@@ -13,7 +13,7 @@ let area shape =
   | Square side -> side * side
 
 total : List Int -> Int
-let rec total xs =
+let total xs =
   match xs with
   | [] -> 0
   | [x, ...rest] -> x + total rest

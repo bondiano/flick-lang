@@ -17,16 +17,16 @@ import Int
 import String
 
 counted : Int -> String -> String
-let rec counted n text =
+let counted n text =
   if n <= 0 then text else counted (n - 1) (text ++ show n ++ ", ")
 
 // the text is still used after it was joined
 doubled : Int -> String -> String
-let rec doubled n text =
+let doubled n text =
   if n <= 0 then text else doubled (n - 1) (text ++ "-" ++ text)
 
 place : Int -> String -> String -> Int
-let rec place n low high =
+let place n low high =
   if n > 0 then place (n - 1) high low
   else if low == high then 0
   else if low < high then 1
@@ -34,7 +34,7 @@ let rec place n low high =
   else 3
 
 ranked : Int -> String -> String -> Int
-let rec ranked n a b =
+let ranked n a b =
   if n > 0 then ranked (n - 1) (a ++ "x") b
   else match compare a b with
     | LT -> 1
@@ -42,7 +42,7 @@ let rec ranked n a b =
     | GT -> 3
 
 number : Int -> String -> Int
-let rec number turns word =
+let number turns word =
   if turns > 0 then number (turns - 1) word
   else
     match word with
@@ -52,7 +52,7 @@ let rec number turns word =
     | other -> String.length other + 10
 
 named : Int -> Int -> String
-let rec named n turns =
+let named n turns =
   if turns > 0 then named n (turns - 1)
   else if n == 1 then "one"
   else if n == 2 then "two"
@@ -63,14 +63,14 @@ type alias Named = { name : String; size : Int }
 type Names = End | Then String Names
 
 renamed : Int -> Named -> Names -> (Named, Names)
-let rec renamed turns item names =
+let renamed turns item names =
   if turns <= 0 then (item, names)
   else
     let next = { ...item; name = item.name ++ show turns }
     renamed (turns - 1) next (Then item.name names)
 
 deep : Int -> String
-let rec deep n = if n <= 0 then "" else show n ++ deep (n - 1)
+let deep n = if n <= 0 then "" else show n ++ deep (n - 1)
 
 made : Int ->{IO} (String, String, String, String)
 let made n =

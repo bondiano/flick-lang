@@ -30,7 +30,7 @@ weight : Int -> Int
 let weight i = if i < 0 then 0 else 1
 
 total : Int -> Int -> Int
-let rec total sum i =
+let total sum i =
   if i == 5000000 then sum
   else total (sum + weight i) (i + 1)
 

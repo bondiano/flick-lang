@@ -4,7 +4,7 @@ module Lishp.Parameters exposing (lambda_params)
 import Lishp.Value exposing (EvalError(..), Value(..), show_value)
 
 parse_params : List Value -> Result EvalError (List String, Option String)
-let rec parse_params = fun
+let parse_params = fun
   | [] -> Ok ([], None)
   | [VSymbol ".", VSymbol name] -> Ok ([], Some name)
   | [VSymbol ".", ..._] -> Err (EvalError "a `.` must be followed by one symbol")

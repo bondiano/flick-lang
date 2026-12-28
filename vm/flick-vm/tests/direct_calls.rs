@@ -132,24 +132,22 @@ import Int
 import Ref
 
 count : Int -> Int -> Int
-let rec count i acc =
+let count i acc =
   if i == 0 then acc else count (i - 1) (acc + i % 7)
 
 run_count : Int -> Int
 let run_count n = count n 0
 
 fib : Int -> Int
-let rec fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
+let fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
 
-rec {
-  even_acc : Int -> Int -> Int
-  let even_acc n acc =
-    if n == 0 then acc else odd_acc (n - 1) (acc + 1)
+even_acc : Int -> Int -> Int
+let even_acc n acc =
+  if n == 0 then acc else odd_acc (n - 1) (acc + 1)
 
-  odd_acc : Int -> Int -> Int
-  let odd_acc n acc =
-    if n == 0 then 0 - acc else even_acc (n - 1) (acc + 2)
-}
+odd_acc : Int -> Int -> Int
+let odd_acc n acc =
+  if n == 0 then 0 - acc else even_acc (n - 1) (acc + 2)
 
 run_fib_and_mutual : Int -> Int
 let run_fib_and_mutual n = fib 14 + even_acc n 0 + odd_acc (n + 1) 0
@@ -173,12 +171,12 @@ let run_arity34_and_partial x =
 run_local_let_rec : Int -> Int
 let run_local_let_rec n =
   plain : Int -> Int -> Int
-  let rec plain i acc =
+  let plain i acc =
     if i == 0 then acc else plain (i - 1) (acc + i % 5)
   let tag = show n ++ "-cap"
   let step = 3
   capped : Int -> Int -> Int
-  let rec capped i acc =
+  let capped i acc =
     if i == n then acc + (if tag == "" then 0 else 1)
     else capped (i + 1) (acc + step)
   plain n 0 + capped 0 0
@@ -284,7 +282,7 @@ fn local_let_rec_captureless_and_capturing_zero_loop_allocations() {
     let prep = engine::prepare(&prog, &entry).expect("prepare");
     assert!(
         prep.stats().tail_call_direct >= 2,
-        "expected TailCallDirect inside both local let rec loops: {:?}",
+        "expected TailCallDirect inside both local recursive loops: {:?}",
         prep.stats()
     );
 
@@ -299,10 +297,10 @@ fn local_let_rec_captureless_and_capturing_zero_loop_allocations() {
     assert_eq!(ff_b, ref_b);
     assert_eq!(m_b.guard_fallbacks, 0);
     assert!(m_ff.guard_fallbacks >= 2);
-    // Both captureless and heap-capturing `let rec` loops allocate 0 objects per iteration!
+    // Both captureless and heap-capturing recursive loops allocate 0 objects per iteration!
     assert_eq!(
         stats_b.allocations, stats_s.allocations,
-        "local let rec loops must allocate 0 objects per iteration: small={stats_s:?} big={stats_b:?}"
+        "local recursive loops must allocate 0 objects per iteration: small={stats_s:?} big={stats_b:?}"
     );
     assert_eq!(m_b.frames, m_s.frames);
 }
@@ -361,7 +359,7 @@ fn repl_hotswap_deoptimizes_direct_calls_cleanly() {
     let src_v1 = r"
 module Direct exposing (add_pair, run)
 add_pair : Int -> Int -> Int
-let rec add_pair a b = if a == 0 then b else add_pair (a - 1) (b + 1)
+let add_pair a b = if a == 0 then b else add_pair (a - 1) (b + 1)
 run : Int
 let run =
   let x = 1 + 2 + 3
@@ -370,7 +368,7 @@ let run =
     let src_v2 = r"
 module Direct exposing (add_pair, run)
 add_pair : Int -> Int -> Int
-let rec add_pair a b = if a == 0 then b * 2 else add_pair (a - 1) (b + 1)
+let add_pair a b = if a == 0 then b * 2 else add_pair (a - 1) (b + 1)
 run : Int
 let run = add_pair 6 10
 ";

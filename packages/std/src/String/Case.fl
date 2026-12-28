@@ -73,7 +73,7 @@ mapped : List Int -> Int -> Option Int
 let mapped runs cp =
   // the last run that starts at most at `cp`, by bisection
   search : Int -> Int -> Int
-  let rec search lo hi =
+  let search lo hi =
     if hi - lo <= 1 then
       lo
     else
@@ -90,7 +90,7 @@ let mapped runs cp =
 special : List (Int, String) -> Int -> Option String
 let special table cp =
   search : Int -> Int -> Option String
-  let rec search lo hi =
+  let search lo hi =
     if lo >= hi then
       None
     else
@@ -105,7 +105,7 @@ let special table cp =
 within : List Int -> Int -> Bool
 let within ranges cp =
   search : Int -> Int -> Bool
-  let rec search lo hi =
+  let search lo hi =
     if lo >= hi then
       false
     else
@@ -153,7 +153,7 @@ let cased_by runs specials context s =
 /// Whether a code point before the unit `i` of `s`, past the
 /// case-ignorable ones, is cased.
 cased_before : String -> Int -> Bool
-let rec cased_before s i =
+let cased_before s i =
   if i <= 0 then
     false
   else
@@ -166,7 +166,7 @@ let rec cased_before s i =
 /// Whether a code point from the unit `i` of `s` on, past the
 /// case-ignorable ones, is cased.
 cased_after : String -> Int -> Bool
-let rec cased_after s i =
+let cased_after s i =
   if i >= length_of s then
     false
   else
@@ -195,15 +195,14 @@ snake_to : Bool -> String -> String
 let snake_to pascal s =
   let n = length_of s
   all_underscores : Int -> Bool
-  let rec all_underscores i =
-    if i >= n then true else unit_at i s == Some 95 && all_underscores (i + 1)
+  let all_underscores i = if i >= n then true else unit_at i s == Some 95 && all_underscores (i + 1)
   if n == 0 || (n % 2 == 0 && all_underscores 0) then
     ""
   else
     let first = part 0 1 s
     let head = if pascal then upper first else first
     step : Int -> Builder String -> List String
-    let rec step i acc =
+    let step i acc =
       if i >= n then
         b_done acc
       else if unit_at i s == Some 95 then
@@ -250,7 +249,7 @@ let split_words split_digits s =
     | Some c -> c
     | None -> 0
   scan : Int -> Int -> Builder String -> List String
-  let rec scan start i acc =
+  let scan start i acc =
     if i >= n then
       b_done (if start >= 0 then b_add (part start n s) acc else acc)
     else

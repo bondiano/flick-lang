@@ -21,7 +21,7 @@ const REFUSED: [(&str, &str, &str); 20] = [
         "half x",
     ),
     (
-        "@no_alloc\ngrow : Int -> List Int -> List Int\nlet rec grow n xs = if n == 0 then xs else grow (n - 1) (List.append [n] xs)\n\nprobe : Int -> Int\nlet probe x = List.length (grow x [])\n",
+        "@no_alloc\ngrow : Int -> List Int -> List Int\nlet grow n xs = if n == 0 then xs else grow (n - 1) (List.append [n] xs)\n\nprobe : Int -> Int\nlet probe x = List.length (grow x [])\n",
         "`grow` allocates memory",
         "[n]",
     ),
@@ -81,7 +81,7 @@ const REFUSED: [(&str, &str, &str); 20] = [
         "0",
     ),
     (
-        "@no_alloc\nprobe : Int -> Int\nlet rec probe n = if n == 0 then 0 else 1 + probe (n - 1)\n",
+        "@no_alloc\nprobe : Int -> Int\nlet probe n = if n == 0 then 0 else 1 + probe (n - 1)\n",
         "`probe` calls itself before its last step, so its stack has no bound",
         "probe (n - 1)",
     ),

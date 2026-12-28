@@ -291,7 +291,7 @@ let compute n =
   pick_sum 0 s1 s2
 
 bench_loop : Int -> Int -> Int
-let rec bench_loop left acc =
+let bench_loop left acc =
   if left == 0 then acc else bench_loop (left - 1) (acc + compute left)
 
 main : Unit ->{Host.Console; AppError} Unit

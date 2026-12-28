@@ -191,7 +191,7 @@ fn explicit_unit_stages_have_zero_javascript_parameters() {
 fn release_inlines_single_use_constructor_fields_in_tree_traversal() {
     let source = "module App exposing (..)\n\
         type Tree a = Leaf | Node (Tree a) a (Tree a)\n\
-        to_list : Tree a -> List a\nlet rec to_list = fun\n  | Leaf -> []\n  | Node left value right -> to_list left ++ [value] ++ to_list right\n\
+        to_list : Tree a -> List a\nlet to_list = fun\n  | Leaf -> []\n  | Node left value right -> to_list left ++ [value] ++ to_list right\n\
         twice : Tree Int -> Int\nlet twice = fun\n  | Leaf -> 0\n  | Node _ value _ -> value + value\n";
     let debug = super::compile(source);
     assert!(debug.contains("const left = $clause._0;"), "{debug}");

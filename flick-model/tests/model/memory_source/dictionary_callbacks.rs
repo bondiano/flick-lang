@@ -55,13 +55,13 @@ foreign pure list_show from "flick:rt" "listShow"
 empty : String -> String
 let empty prefix =
   never : String -> String
-  let rec never text = never (text ++ prefix)
+  let never text = never (text ++ prefix)
   list_show never []
 
 nonempty : String -> String
 let nonempty prefix =
   never : String -> String
-  let rec never text = never (text ++ prefix)
+  let never text = never (text ++ prefix)
   list_show never ["first", "second"]
 "#;
     for release in [false, true] {

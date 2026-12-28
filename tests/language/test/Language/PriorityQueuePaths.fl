@@ -11,7 +11,7 @@ import Test
 shortest : List (Int, Int, Float) -> Int -> Int -> Option Float
 let shortest edges source target =
   go : PriorityQueue.PriorityQueue Float Int -> List Int -> Option Float
-  let rec go queue settled =
+  let go queue settled =
     match PriorityQueue.pop queue with
     | None -> None
     | Some ((cost, node), rest) ->

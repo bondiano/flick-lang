@@ -173,7 +173,7 @@ import Platform
 type alias Item = { id : Int; key : Int; label : String }
 
 check_tie_order : Int -> Int -> List Item -> Bool
-let rec check_tie_order prev_key prev_id items =
+let check_tie_order prev_key prev_id items =
   match items with
   | [] -> true
   | [x, ...rest] ->
@@ -235,7 +235,7 @@ import Platform
 type alias Row = {{ key : Int; seq : Int; tag : String }}
 
 check_stable : Int -> Int -> Int -> List Row -> Bool
-let rec check_stable prev_k prev_s count xs =
+let check_stable prev_k prev_s count xs =
   match xs with
   | [] -> count == {n}
   | [r, ...rest] ->

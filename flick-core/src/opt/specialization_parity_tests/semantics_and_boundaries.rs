@@ -235,10 +235,10 @@ import Host
 import Platform
 
 tri : Int -> Int
-let rec tri n = if n <= 0 then 0 else n + tri (n - 1)
+let tri n = if n <= 0 then 0 else n + tri (n - 1)
 
 grow : Int -> String -> String
-let rec grow n s = if n <= 0 then s else grow (n - 1) (s ++ s)
+let grow n s = if n <= 0 then s else grow (n - 1) (s ++ s)
 
 // One-shot non-recursive helper (> 8 nodes so it reaches evaluator cleanly).
 bump : Int -> Int

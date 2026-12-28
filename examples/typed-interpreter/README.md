@@ -54,7 +54,7 @@ type Expr a =
   | Named String (Expr a)
 
 eval : forall a. Expr a -> a
-let rec eval = fun
+let eval = fun
   | IntLit n -> n
   | BoolLit b -> b
   | Plus -> (+)

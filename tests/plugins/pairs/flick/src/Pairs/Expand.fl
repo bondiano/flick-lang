@@ -91,11 +91,11 @@ let bad at =
   Ok (Q.finish (Q.expr at (B.ExprAnnot { expr = n; ty }) b))
 
 spin : Unit -> Made
-let rec spin () = spin ()
+let spin () = spin ()
 
 /// A live, growing value exercises the store's memory limit.
 hog : String -> Made
-let rec hog held = hog (held ++ held)
+let hog held = hog (held ++ held)
 
 expand : B.Block -> Bytes.Bytes ->{B.ReadFile, B.Env, B.Fetch} Made
 let expand block state =

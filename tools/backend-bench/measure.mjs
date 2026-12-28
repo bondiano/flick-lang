@@ -220,7 +220,7 @@ import Host
 import Platform
 
 sum : Int -> Int -> Int
-let rec sum acc n =
+let sum acc n =
   if n <= 0 then acc else sum (acc + n) (n - 1)
 
 main : Unit ->{Host.Console} Unit

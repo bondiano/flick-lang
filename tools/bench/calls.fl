@@ -8,13 +8,13 @@ import Float
 import Int
 
 fib : Int -> Int
-let rec fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
+let fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
 
 mix : Float -> Float -> Float
 let mix x y = (x * x + y) / (x + 1.0)
 
 sum : Int -> Float -> Float
-let rec sum left acc =
+let sum left acc =
   if left == 0 then acc else sum (left - 1) (mix (Int.to_float (left % 100)) acc % 1000.0)
 
 main : Unit ->{Host.Console; AppError} Unit

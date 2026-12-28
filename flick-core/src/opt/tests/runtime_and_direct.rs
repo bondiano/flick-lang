@@ -415,13 +415,13 @@ fn single_entry_local_tail_loop_inlines_without_closure_and_non_tail_keeps_bindi
          sum_to : Int -> Int\n\
          let sum_to n =\n\
          \x20 go : Int -> Int -> Int\n\
-         \x20 let rec go i acc =\n\
+         \x20 let go i acc =\n\
          \x20   if i > n then acc else go (i + 1) (acc + i)\n\
          \x20 go 0 0\n\n\
          tree_count : Int -> Int\n\
          let tree_count n =\n\
          \x20 count : Int -> Int\n\
-         \x20 let rec count k =\n\
+         \x20 let count k =\n\
          \x20   if k <= 1 then 1 else count (k - 1) + count (k - 2)\n\
          \x20 count n\n",
     );

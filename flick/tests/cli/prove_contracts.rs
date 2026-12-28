@@ -290,7 +290,7 @@ where
   a / b
 
 rec_bad : Int -> Int
-let rec rec_bad n
+let rec_bad n
 where
   require (0 <= n)
   ensure (fun r -> 0 <= r)
@@ -306,21 +306,19 @@ where
 ";
     let cyclic = r"module App.Cyclic exposing (even_ish, odd_ish, caller)
 
-rec {
-  even_ish : Int -> Int
-  let even_ish n
-  where
-    ensure (fun r -> r > 0)
-  =
-    if n == 0 then 1 else odd_ish (n - 1)
+even_ish : Int -> Int
+let even_ish n
+where
+  ensure (fun r -> r > 0)
+=
+  if n == 0 then 1 else odd_ish (n - 1)
 
-  odd_ish : Int -> Int
-  let odd_ish n
-  where
-    ensure (fun r -> r > 0)
-  =
-    if n == 0 then 1 else even_ish (n - 1)
-}
+odd_ish : Int -> Int
+let odd_ish n
+where
+  ensure (fun r -> r > 0)
+=
+  if n == 0 then 1 else even_ish (n - 1)
 
 caller : Int -> Int
 let caller n

@@ -21,7 +21,7 @@ read_id : Data -> Option Int
 let read_id d = d.id
 
 open_id : forall r. Int -> { id : Option Int | r } -> Option Int
-let rec open_id depth d = if depth <= 0 then d.id else open_id (depth - 1) d
+let open_id depth d = if depth <= 0 then d.id else open_id (depth - 1) d
 
 pick : Int -> Data -> Data -> Data
 let pick n a b = if n % 2 == 0 then a else b

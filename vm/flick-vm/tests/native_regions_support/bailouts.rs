@@ -225,7 +225,7 @@ fn a_call_that_is_left_does_not_start_again() {
 module Regions.Left exposing (counted)
 import Host
 count : Int -> Int -> Int
-let rec count n acc = if n <= 0 then acc else count (n - 1) ((acc * 3 + n) % 1009)
+let count n acc = if n <= 0 then acc else count (n - 1) ((acc * 3 + n) % 1009)
 counted : Int ->{IO} Int
 let counted n =
   Host.raw_stdout_line "run"
@@ -259,7 +259,7 @@ let go =
   let step = fun n -> (n * 2 + 1) % 1009
   fun x -> step x + step (x + 1)
 use : Int -> Int -> Int
-let rec use n acc = if n <= 0 then acc else use (n - 1) ((acc + go n) % 1000003)
+let use n acc = if n <= 0 then acc else use (n - 1) ((acc + go n) % 1000003)
 given : Int ->{IO} (Int, Int)
 let given n =
   let first = go n
@@ -335,7 +335,7 @@ fn a_task_is_native_beside_others() {
 module Regions.Beside exposing (sums)
 import List
 work : Int -> Int -> Int
-let rec work n acc = if n <= 0 then acc else work (n - 1) ((acc * 3 + n) % 1009)
+let work n acc = if n <= 0 then acc else work (n - 1) ((acc * 3 + n) % 1009)
 sums : Int ->{IO} Int
 let sums n =
   List.sum (parallel_all 4 (List.map (fun k -> task { work 20000 (k + n) }) (List.range 1 20)))

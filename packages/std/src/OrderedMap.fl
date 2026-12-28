@@ -111,7 +111,7 @@ let balanced key value left right =
 
 /// The value bound to a key equivalent to `key`, if any, in `O(log n)`.
 get : Ord k => k -> OrderedMap k v -> Option v
-let rec get key tree =
+let get key tree =
   match tree with
   | Leaf -> None
   | Node n ->
@@ -123,7 +123,7 @@ let rec get key tree =
 /// The map with `key` bound to `value`, in `O(log n)`. The binding of an
 /// equivalent key is replaced, key and value.
 insert : Ord k => k -> v -> OrderedMap k v -> OrderedMap k v
-let rec insert key value tree =
+let insert key value tree =
   match tree with
   | Leaf -> node key value Leaf Leaf
   | Node n ->
@@ -135,7 +135,7 @@ let rec insert key value tree =
 /// The least binding of the node of `key` over `left` and `right`, and the
 /// rest of that node, balanced.
 least_of : k -> v -> OrderedMap k v -> OrderedMap k v -> (k, v, OrderedMap k v)
-let rec least_of key value left right =
+let least_of key value left right =
   match left with
   | Leaf -> (key, value, right)
   | Node l ->
@@ -145,7 +145,7 @@ let rec least_of key value left right =
 /// The greatest binding of the node of `key` over `left` and `right`, and
 /// the rest of that node, balanced.
 greatest_of : k -> v -> OrderedMap k v -> OrderedMap k v -> (k, v, OrderedMap k v)
-let rec greatest_of key value left right =
+let greatest_of key value left right =
   match right with
   | Leaf -> (key, value, left)
   | Node r ->
@@ -170,7 +170,7 @@ let glued left right =
 /// The map without the binding of a key equivalent to `key`, in `O(log n)`;
 /// the same bindings when there is none.
 remove : Ord k => k -> OrderedMap k v -> OrderedMap k v
-let rec remove key tree =
+let remove key tree =
   match tree with
   | Leaf -> Leaf
   | Node n ->
@@ -182,7 +182,7 @@ let rec remove key tree =
 /// The binding of the least key, or `None` when the map is empty, in
 /// `O(log n)`.
 min : OrderedMap k v -> Option (k, v)
-let rec min tree =
+let min tree =
   match tree with
   | Leaf -> None
   | Node n ->
@@ -193,7 +193,7 @@ let rec min tree =
 /// The binding of the greatest key, or `None` when the map is empty, in
 /// `O(log n)`.
 max : OrderedMap k v -> Option (k, v)
-let rec max tree =
+let max tree =
   match tree with
   | Leaf -> None
   | Node n ->
@@ -207,7 +207,7 @@ type Path k v = Done | Next k v (OrderedMap k v) (Path k v)
 
 /// `path` with the left spine of `tree` on top, its least key first.
 descended : OrderedMap k v -> Path k v -> Path k v
-let rec descended tree path =
+let descended tree path =
   match tree with
   | Leaf -> path
   | Node n -> descended n.left (Next n.key n.value n.right path)
@@ -233,7 +233,7 @@ let from_seq pairs = Seq.fold (fun tree (key, value) -> insert key value tree) L
 /// `path` with the bindings of `tree` whose keys are not before `minimum`
 /// on top, found along one way down the tree.
 from_bound : Ord k => k -> OrderedMap k v -> Path k v -> Path k v
-let rec from_bound minimum tree path =
+let from_bound minimum tree path =
   match tree with
   | Leaf -> path
   | Node n ->
@@ -256,7 +256,7 @@ let range bounds tree =
 /// Whether every node stores its size and neither side of a node holds more
 /// than three times the other, unless both hold at most one binding together.
 shaped : OrderedMap k v -> Bool
-let rec shaped tree =
+let shaped tree =
   match tree with
   | Leaf -> true
   | Node n ->
@@ -280,7 +280,7 @@ let valid tree =
 
 /// Each value mapped by `f`, with the keys and the shape of the tree kept.
 mapped : (v^u -> b)^c -> (OrderedMap k v)^d -> (OrderedMap k b)^(c + d)
-let rec mapped f tree =
+let mapped f tree =
   match tree with
   | Leaf -> Leaf
   | Node n ->
@@ -295,7 +295,7 @@ let rec mapped f tree =
 /// Each value mapped by `f` in ascending key order, with the keys and the
 /// shape of the tree kept.
 traversed : (a ->{r; e} b)^c -> OrderedMap k a ->{r; e} OrderedMap k b
-let rec traversed f tree =
+let traversed f tree =
   match tree with
   | Leaf -> Leaf
   | Node n ->

@@ -251,7 +251,7 @@ let entity_has def (Entity e) = has def e.components
 find_entity : String -> Scene -> Option Entity
 let find_entity target_id scene =
   find_in_list : List Entity -> Option Entity
-  let rec find_in_list xs =
+  let find_in_list xs =
     match xs with
     | [] -> None
     | [Entity e, ...rest] ->
@@ -285,7 +285,7 @@ let extract_inline_version node =
             List (String, Fln.Span, Fln.SpannedValue) ->
             List (String, Fln.Span, Fln.SpannedValue) ->
             List (String, Fln.Span, Fln.SpannedValue)
-          let rec go rem acc =
+          let go rem acc =
             match rem with
             | [] -> List.reverse acc
             | [(k, ks, fv), ...t] ->
@@ -363,7 +363,7 @@ merge_registries : Registry -> Registry -> Registry
 let merge_registries (Registry left) (Registry right) =
   let pairs = Seq.to_list (OrderedMap.to_seq right)
   go : Ord k => List (k, v) -> OrderedMap.OrderedMap k v -> OrderedMap.OrderedMap k v
-  let rec go rem acc =
+  let go rem acc =
     match rem with
     | [] -> acc
     | [(k, v), ...t] -> go t (OrderedMap.insert k v acc)

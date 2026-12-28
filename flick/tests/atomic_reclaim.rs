@@ -23,7 +23,7 @@ quiet : Failure e -> Unit
 let quiet _ = ()
 
 churn_writes : AtomicRef.AtomicRef String -> Int -> Int ->{State, Async} Unit
-let rec churn_writes ref current limit =
+let churn_writes ref current limit =
   if current > limit then
     ()
   else

@@ -118,8 +118,7 @@ fn alloc_list_map_range_1000_matches_standalone_reference_exact_counts() {
 #[test]
 fn profile_recursive_function_lists_it_first_with_source_line_is_deterministic_and_writes_folded() {
     let mut engine = VmReplEngine::with_print_options(PrintOptions::plain());
-    let def =
-        "fib : Int -> Int\nlet rec fib n =\n  if n <= 1 then n else fib (n - 1) + fib (n - 2)";
+    let def = "fib : Int -> Int\nlet fib n =\n  if n <= 1 then n else fib (n - 1) + fib (n - 2)";
     let def_resp = eval_plain(&mut engine, def);
     assert!(
         matches!(def_resp, EngineResponse::Output { .. }),
@@ -172,7 +171,7 @@ fn time_reports_vm_counts_replay_build_run_split_and_non_vm_unavailable_notices(
     assert!(matches!(
         eval_plain(
             &mut vm,
-            "let rec sum n acc = if n <= 0 then acc else sum (n - 1) (acc + n)"
+            "let sum n acc = if n <= 0 then acc else sum (n - 1) (acc + n)"
         ),
         EngineResponse::Output { .. }
     ));
@@ -328,7 +327,7 @@ fn measure_arg_parsers_support_quoted_folded_paths_end_of_options_and_comments()
 #[test]
 fn profile_creates_missing_parent_dirs_for_quoted_path_and_uses_one_based_lines() {
     let mut engine = VmReplEngine::with_print_options(PrintOptions::plain());
-    let def = "fib : Int -> Int\nlet rec fib n = if n <= 1 then n else fib (n - 1) + fib (n - 2)";
+    let def = "fib : Int -> Int\nlet fib n = if n <= 1 then n else fib (n - 1) + fib (n - 2)";
     let def_resp = eval_plain(&mut engine, def);
     assert!(
         matches!(def_resp, EngineResponse::Output { .. }),

@@ -87,7 +87,7 @@ let quiet_supervisor _ = ()
 
 split_owned_chunks :
   forall (affine a). Int -> OwnedArray a -> List (OwnedArray a) -> List (OwnedArray a)
-let rec split_owned_chunks size arr acc =
+let split_owned_chunks size arr acc =
   let (len, arr) = raw_length arr
   if len <= size then
     reverse_linear ([arr] ++ acc) []
@@ -98,7 +98,7 @@ let rec split_owned_chunks size arr acc =
 split_batch :
   forall (affine a).
   Int -> List (OwnedArray a) -> List (OwnedArray a) -> (List (OwnedArray a), List (OwnedArray a))
-let rec split_batch n remaining acc =
+let split_batch n remaining acc =
   if n <= 0 then
     (reverse_linear acc [], remaining)
   else
@@ -107,7 +107,7 @@ let rec split_batch n remaining acc =
     | [chunk, ...rest] -> split_batch (n - 1) rest ([chunk] ++ acc)
 
 join_chunk_fibers : List (Fiber.Fiber none b) -> List b ->{Async} List b
-let rec join_chunk_fibers fibers acc =
+let join_chunk_fibers fibers acc =
   match fibers with
   | [] -> List.reverse acc
   | [fiber, ...rest] ->
@@ -139,7 +139,7 @@ let parallel_chunks config arr f =
     let workers = worker_count config.schedule
     let (work_handle, owner_arr) = raw_lend_owner arr
     let chunks = split_owned_chunks size work_handle []
-    let rec run_seq idx remaining acc =
+    let run_seq idx remaining acc =
       match remaining with
       | [] -> List.reverse acc
       | [chunk, ...rest] ->
@@ -152,13 +152,13 @@ let parallel_chunks config arr f =
         run_seq 0 chunks []
       else
         scope sc {
-          let rec run_batches base_idx remaining acc =
+          let run_batches base_idx remaining acc =
             match remaining with
             | [] -> acc
             | [first, ...tail] ->
               let (more, rest_batches) = split_batch (workers - 1) tail []
               let batch = [first] ++ more
-              let rec spawn_batch idx items fibers =
+              let spawn_batch idx items fibers =
                 match items with
                 | [] -> (idx, reverse_linear fibers [])
                 | [chunk, ...rest] ->
@@ -181,7 +181,7 @@ let parallel_chunks config arr f =
     (results, owner_arr)
 
 split_worker_slices : Int -> WorkerSlice a -> List (WorkerSlice a) ->{State} List (WorkerSlice a)
-let rec split_worker_slices size ws acc =
+let split_worker_slices size ws acc =
   let len = raw_worker_len ws
   if len <= size then
     List.reverse ([ws] ++ acc)
@@ -191,7 +191,7 @@ let rec split_worker_slices size ws acc =
 
 run_tasks_seq :
   List ((Eff {State, Async} {ChunkAbort} b)^{}) -> List b ->{State, Async; ChunkAbort} List b
-let rec run_tasks_seq tasks acc =
+let run_tasks_seq tasks acc =
   match tasks with
   | [] -> List.reverse acc
   | [t, ...rest] ->
@@ -252,7 +252,7 @@ let try_parallel_chunks config arr f =
       List (WorkerSlice a) ->
       List ((Eff {State, Async} {ChunkAbort} b)^{}) ->
       List ((Eff {State, Async} {ChunkAbort} b)^{})
-    let rec build_tasks idx remaining acc =
+    let build_tasks idx remaining acc =
       match remaining with
       | [] -> List.reverse acc
       | [w, ...rest] ->

@@ -1,7 +1,7 @@
 ---
 title: "Монадический путь, часть I: строим монадический вычислитель"
 description: "Шаг за шагом превращаем арифметический вычислитель из трёх строк в монадический — с выводом, исключениями и счётчиком состояния."
-source_hash: "09b14b1f0b0e86ba"
+source_hash: "0275edeefa367975"
 ---
 
 В части I серии [Монадический путь](../) мы переносим во Flick
@@ -23,7 +23,7 @@ type Term =
   deriving Show
 
 eval : Term -> Int
-let rec eval = fun
+let eval = fun
   | Con a -> a
   | Add t u -> eval t + eval u
 
@@ -52,7 +52,7 @@ format_line : Term -> Int -> Output
 let format_line term value = "eval (\{show term}) <= \{value} - "
 
 eval_out_plain : Term -> MOut Int
-let rec eval_out_plain = fun
+let eval_out_plain = fun
   | Con a -> (a, format_line (Con a) a)
   | Add t u ->
     let (a, x) = eval_out_plain t
@@ -107,7 +107,7 @@ emit_out : Output -> MOut Unit
 let emit_out = ((), _)
 
 eval_out_manual : Term -> MOut Int
-let rec eval_out_manual = fun
+let eval_out_manual = fun
   | Con a -> combine_out (emit_out (format_line (Con a) a)) (mk_out a)
   | Add t u ->
     bind_out (eval_out_manual t) (fun a ->
@@ -181,7 +181,7 @@ print_out : Output -> EvalOut Unit
 let print_out text = EvalOut ((), text)
 
 eval_io : Term -> EvalOut Int
-let rec eval_io = fun
+let eval_io = fun
   | Con a -> do {
     print_out (format_line (Con a) a)
     pure a
@@ -227,7 +227,7 @@ type MaybeFail a =
   deriving Show
 
 eval_err_plain : Term -> MaybeFail Int
-let rec eval_err_plain = fun
+let eval_err_plain = fun
   | Con a -> Return a
   | Add t u ->
     match eval_err_plain t with
@@ -280,7 +280,7 @@ raise_err : Exception -> EvalErr a
 let raise_err = Except
 
 eval_err : Term -> EvalErr Int
-let rec eval_err = fun
+let eval_err = fun
   | Con a -> pure a
   | Add t u -> do {
     a <- eval_err t
@@ -340,7 +340,7 @@ print_oe : Output -> EvalOutErr Unit
 let print_oe text = DoneOut ((), text)
 
 eval_oe : Term -> EvalOutErr Int
-let rec eval_oe = fun
+let eval_oe = fun
   | Con a -> do {
     print_oe (format_line (Con a) a)
     pure a
@@ -378,7 +378,7 @@ type alias Count = Int
 type alias St a = Count -> (a, Count)
 
 eval_state_plain : Term -> St Int
-let rec eval_state_plain term count =
+let eval_state_plain term count =
   match term with
   | Con a -> (a, count + 1)
   | Add t u ->
@@ -460,7 +460,7 @@ inc_count : EvalState Unit
 let inc_count = EvalState ((), _ + 1)
 
 eval_counter : Term -> EvalState Int
-let rec eval_counter = fun
+let eval_counter = fun
   | Con a -> do {
     inc_count
     pure a
@@ -526,7 +526,7 @@ print_sio : Output -> EvalStateOut Unit
 let print_sio text = EvalStateOut ((), _, text)
 
 eval_sio : Term -> EvalStateOut Int
-let rec eval_sio = fun
+let eval_sio = fun
   | Con a -> do {
     inc_sio
     print_sio (format_line (Con a) a)
@@ -618,7 +618,7 @@ print_all : Output -> EvalAll Unit
 let print_all text = EvalAll (Good () _ text)
 
 eval_all : Term -> EvalAll Int
-let rec eval_all = fun
+let eval_all = fun
   | Con a -> do {
     inc_all
     print_all (format_line (Con a) a)

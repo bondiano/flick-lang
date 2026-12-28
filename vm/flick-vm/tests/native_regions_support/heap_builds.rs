@@ -19,12 +19,12 @@ import String
 type alias Item = { at : Int; name : String }
 
 items : Int -> List Item -> List Item
-let rec items n acc =
+let items n acc =
   if n <= 0 then acc else items (n - 1) (acc ++ [{ at = n; name = "item \{n}" }])
 
 // every bound from before the start to after the end
 parts : Int -> List Item -> List (List Item) -> List (List Item)
-let rec parts n xs acc =
+let parts n xs acc =
   if n > 6 then acc
   else
     parts (n + 1) xs
@@ -34,7 +34,7 @@ let rec parts n xs acc =
 
 // parts of parts
 shrink : List Item -> Int -> Int
-let rec shrink xs acc =
+let shrink xs acc =
   match xs with
   | [] -> acc
   | [first, ..._] ->
@@ -42,16 +42,16 @@ let rec shrink xs acc =
     shrink (List.take 40 inner) (acc * 3 % 1009 + first.at + List.length inner)
 
 turn : Int -> List Item -> List Item
-let rec turn n xs =
+let turn n xs =
   if n <= 0 then xs else turn (n - 1) (List.reverse (List.drop 1 xs ++ List.take 1 xs))
 
 change : Int -> List Item -> List Item
-let rec change n xs =
+let change n xs =
   if n < -2 then xs else change (n - 1) (List.set n { at = n * 100; name = "new" } xs)
 
 // some other value, or a part of the list, still has the items
 share : Int -> List Item -> List (List Item) -> List (List Item)
-let rec share n xs acc =
+let share n xs acc =
   if n < -2 then acc
   else
     let new = { at = n * 10; name = "new \{n}" }
@@ -61,26 +61,26 @@ let rec share n xs acc =
     share (n - 1) again (acc ++ [part, List.set 0 new next, xs])
 
 fill : Int -> List Int -> List Int
-let rec fill at xs =
+let fill at xs =
   if at < 0 then xs else fill (at - 1) (List.set at (at * 7 % 1000) xs)
 
 join : Int -> List (List Item) -> List Item
-let rec join n xss =
+let join n xss =
   if n <= 0 then List.concat xss else join (n - 1) (xss ++ [List.concat xss, List.take n (List.concat xss)])
 
 pair : Int -> List Item -> List (Item, Int)
-let rec pair n xs =
+let pair n xs =
   if n <= 0 then List.zip xs (List.range 0 100)
   else
     let (left, right) = List.unzip (List.zip xs (List.range n 5))
     pair (n - 1) (left ++ List.take (List.length right) xs)
 
 count : Int -> List Int -> List Int
-let rec count n acc =
+let count n acc =
   if n < -3 then acc else count (n - 1) (acc ++ List.range (-2) n ++ List.repeat n n)
 
 search : List String -> List String -> List (Bool, Bool)
-let rec search parts acc =
+let search parts acc =
   match parts with
   | [] -> List.map (fun text -> (String.contains "1" text, String.starts_with "é" text)) acc
   | [part, ...rest] ->
@@ -224,7 +224,7 @@ module Regions.Copied exposing (copied)
 import Host
 import List
 go : Int -> List Int -> Int -> Int
-let rec go n xs acc =
+let go n xs acc =
   if n <= 0 then acc
   else go (n - 1) xs (acc + List.length (List.set (n % 100) n xs) + List.length xs)
 copied : Int ->{IO} Int

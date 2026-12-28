@@ -36,7 +36,7 @@ foreign effect raw_wait_ready from "flick:vm/Host" "wait_ready"
   retention call
 
 wait_ready : Window^c ->{Async; GraphicsError} Unit
-let rec wait_ready window =
+let wait_ready window =
   if ready window then
     ()
   else

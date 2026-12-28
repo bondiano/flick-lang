@@ -1,18 +1,16 @@
 ---
 title: "FLICK-T017"
-source_hash: "6f3c5d518d67e320"
+source_hash: "d25cb1bf009329f8"
 ---
 
-Рекурсия является явной: функция, которая вызывает сама себя, определяется с помощью `let rec`,  
-а функции, которые вызывают друг друга, определяются вместе в одной группе `rec { … }`,  
-каждая со своей собственной сигнатурой.
+Выведена из употребления. Flick распознаёт саморекурсию и взаимную
+рекурсию функций верхнего уровня. Записи `let rec` и `rec { … }`
+по-прежнему допустимы. Как убрать лишние пометки, см. `FLICK-T149`.
 
 ```flick
-rec {
-  is_even : Float -> Bool
-  let is_even n = if n == 0 then true else is_odd (n - 1)
+is_even : Float -> Bool
+let is_even n = if n == 0 then true else is_odd (n - 1)
 
-  is_odd : Float -> Bool
-  let is_odd n = if n == 0 then false else is_even (n - 1)
-}
+is_odd : Float -> Bool
+let is_odd n = if n == 0 then false else is_even (n - 1)
 ```

@@ -56,7 +56,7 @@ instance Weight String =
   let bonus _ b = b + 3
 
 fold_list : (Int -> a -> Int) -> Int -> List a -> Int
-let rec fold_list step acc xs =
+let fold_list step acc xs =
   match xs with
   | [] -> acc
   | [head, ...tail] -> fold_list step (step acc head) tail

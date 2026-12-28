@@ -1,6 +1,6 @@
 ---
 title: "Доказательства"
-source_hash: "919fb74f0506225a"
+source_hash: "d606e57f124d7cff"
 ---
 
 `proof` формулирует свойство определений модуля и доказывает его.
@@ -156,7 +156,7 @@ proof add_zero (x : Int) where equal (x + 0) x = refl
 
 ```flick fail T082
 last : List a -> Option a
-let rec last = fun
+let last = fun
   | [] -> None
   | [x] -> Some x
   | [_, ...rest] -> last rest

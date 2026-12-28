@@ -93,7 +93,7 @@ let fill writer x = store_from writer 0 (fun _ -> x)
 
 // Sets each element from index `i` on to what `item` gives for its index.
 store_from : Writer u a -> Int -> (Int ->{mut u} a)^c ->{mut u} Unit
-let rec store_from writer i item =
+let store_from writer i item =
   match writer with
   | Writer w ->
     if i < w.length then

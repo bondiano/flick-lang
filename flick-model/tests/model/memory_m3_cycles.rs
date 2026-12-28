@@ -335,17 +335,17 @@ import Platform
 type IntList = Nil | Cons Int IntList
 
 build : Int -> IntList ->{} IntList
-let rec build n acc =
+let build n acc =
   if n <= 0 then acc else build (n - 1) (Cons n acc)
 
 inc_all : IntList ->{} IntList
-let rec inc_all xs =
+let inc_all xs =
   match xs with
   | Nil -> Nil
   | Cons h t -> Cons (h + 1) (inc_all t)
 
 sum : IntList -> Int ->{} Int
-let rec sum xs acc =
+let sum xs acc =
   match xs with
   | Nil -> acc
   | Cons h t -> sum t (acc + h)

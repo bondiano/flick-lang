@@ -18,7 +18,7 @@ import List
 import OwnedArray
 
 merge_stable : (a -> a -> Ordering)^c -> List a -> List a -> List a -> List a
-let rec merge_stable cmp left right acc =
+let merge_stable cmp left right acc =
   match (left, right) with
   | ([], []) -> List.reverse acc
   | ([], [r, ...rs]) -> merge_stable cmp [] rs ([r] ++ acc)
@@ -29,14 +29,14 @@ let rec merge_stable cmp left right acc =
     | _ -> merge_stable cmp ls ([r] ++ rs) ([l] ++ acc)
 
 merge_run_pairs_seq : (a -> a -> Ordering)^c -> List (List a) -> List (List a) -> List (List a)
-let rec merge_run_pairs_seq cmp runs acc =
+let merge_run_pairs_seq cmp runs acc =
   match runs with
   | [] -> List.reverse acc
   | [only] -> List.reverse ([only] ++ acc)
   | [a, b, ...rest] -> merge_run_pairs_seq cmp rest ([merge_stable cmp a b []] ++ acc)
 
 merge_all_runs_seq : (a -> a -> Ordering)^c -> List (List a) -> List a
-let rec merge_all_runs_seq cmp runs =
+let merge_all_runs_seq cmp runs =
   match runs with
   | [] -> []
   | [single] -> single
@@ -73,7 +73,7 @@ let merge_pair_slice cmp s =
 merge_runs_par :
   DeepImmutable a =>
   OwnedArray.Schedule -> (a -> a -> Ordering)^{} -> List (List a) ->{State, Async} List a
-let rec merge_runs_par sched cmp runs =
+let merge_runs_par sched cmp runs =
   match runs with
   | [] -> []
   | [single] -> single

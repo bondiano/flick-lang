@@ -1,22 +1,20 @@
-// What the domain keeps out of a proof: recursion, direct or through a
-// group, a diverging argument a function ignores, a partial function
+// What the domain keeps out of a proof: direct or mutual recursion,
+// a diverging argument a function ignores, a partial function
 // inside a value, `todo` and foreign code. The definitions themselves are
 // ordinary code; only the proofs that name them fail.
 module App.Diverging exposing (..)
 
 countdown : Int -> Bool
-let rec countdown n = countdown n
+let countdown n = countdown n
 
 forever : Unit -> Option Bool
-let rec forever () = forever ()
+let forever () = forever ()
 
-rec {
-  ping : Bool -> Bool
-  let ping b = pong b
+ping : Bool -> Bool
+let ping b = pong b
 
-  pong : Bool -> Bool
-  let pong b = ping b
-}
+pong : Bool -> Bool
+let pong b = ping b
 
 later : Unit -> Bool
 let later () = todo
@@ -37,16 +35,16 @@ where equal (Some (fun n -> countdown n)) (Some (fun n -> countdown n)) = refl
 
 proof through_ffi (b : Bool) where equal (flip (flip b)) b = refl
 
-//~ FLICK-T022 @22:16-22:20 `todo` is left in the code
-//~ FLICK-T082 @22:16-22:20 this form is outside the domain
-//~ FLICK-T082 @27:1-27:70 `App.Diverging.countdown` names itself
-//~ FLICK-T082 @29:1-29:61 `App.Diverging.ping` → `App.Diverging.pong` names itself
-//~ FLICK-T082 @31:1-31:69 `App.Diverging.forever` names itself
-//~ FLICK-T082 @35:1-36:79 `App.Diverging.countdown` names itself
-//~ FLICK-T082 @38:1-38:66 `App.Diverging.flip` is foreign code
+//~ FLICK-T022 @20:16-20:20 `todo` is left in the code
+//~ FLICK-T082 @20:16-20:20 this form is outside the domain
+//~ FLICK-T082 @25:1-25:70 `App.Diverging.countdown` names itself
+//~ FLICK-T082 @27:1-27:61 `App.Diverging.ping` → `App.Diverging.pong` names itself
+//~ FLICK-T082 @29:1-29:69 `App.Diverging.forever` names itself
+//~ FLICK-T082 @33:1-34:79 `App.Diverging.countdown` names itself
+//~ FLICK-T082 @36:1-36:66 `App.Diverging.flip` is foreign code
 
 flip_through : Bool -> Bool
 let flip_through b = flip b
 
 proof via (b : Bool) where equal (flip_through b) b = refl
-//~ FLICK-T082 @51:1-51:59 dependency chain `App.Diverging.flip_through` → `App.Diverging.flip`
+//~ FLICK-T082 @49:1-49:59 dependency chain `App.Diverging.flip_through` → `App.Diverging.flip`

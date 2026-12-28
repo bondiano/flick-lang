@@ -3,7 +3,7 @@ module App.Recursion exposing (..)
 type Nested a = Flat a | Nest (Nested (List a))
 
 depth : Nested a -> Float
-let rec depth value =
+let depth value =
   match value with
   | Flat _ -> 0
   | Nest inner -> 1 + depth inner
@@ -23,19 +23,17 @@ let a = b + 1
 
 let b = a + 1
 
-rec {
-  wrap : List a -> Float
-  let wrap xs =
-    match xs with
-    | [] -> 0
-    | [x, ..._] -> unwrap [[x]]
+wrap : List a -> Float
+let wrap xs =
+  match xs with
+  | [] -> 0
+  | [x, ..._] -> unwrap [[x]]
 
-  unwrap : List b -> Float
-  let unwrap xs =
-    match xs with
-    | [] -> 0
-    | [_, ...rest] -> wrap rest
-}
+unwrap : List b -> Float
+let unwrap xs =
+  match xs with
+  | [] -> 0
+  | [_, ...rest] -> wrap rest
 
 rec {
   swap_a : (a, b) -> Float
@@ -46,9 +44,7 @@ rec {
 }
 
 //~ FLICK-T015 @9:23-9:28 `depth` is used at type `Nested (List a) -> Float` inside
-//~ FLICK-T017 @12:14-12:18 `loop` uses itself: write `let rec` for a recursive function
-//~ FLICK-T017 @15:14-15:18 `ping`, `pong` use each other: define mutually recursive
 //~ FLICK-T012 @20:1-20:23 `xs` would be evaluated while it is being defined; only
 //~ FLICK-T012 @22:9-22:10 `a` and `b` would be evaluated while being defined; only
-//~ FLICK-T015 @31:20-31:26 `unwrap` is used at type `List (List a) -> Float` inside
-//~ FLICK-T015 @42:23-42:29 `swap_b` is used at type `(b, a) -> Float` inside
+//~ FLICK-T015 @30:18-30:24 `unwrap` is used at type `List (List a) -> Float` inside
+//~ FLICK-T015 @40:23-40:29 `swap_b` is used at type `(b, a) -> Float` inside

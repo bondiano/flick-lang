@@ -1,4 +1,4 @@
-use super::{Accepted, Session};
+use super::{Accepted, RedefPlan, Session};
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::types::show_signature;
 
@@ -31,6 +31,41 @@ pub(super) fn type_of(session: &Session, name: &str) -> String {
         .value(name)
         .unwrap_or_else(|| panic!("no value `{name}`"));
     show_signature(scheme)
+}
+
+fn redefine(session: &mut Session, input: &str) {
+    let RedefPlan::ValueSwap {
+        targets,
+        new_decl_source,
+        ..
+    } = session
+        .plan_redef(input)
+        .unwrap_or_else(|d| panic!("redef failed: {}", shown(&d)))
+    else {
+        panic!("expected a compatible replacement for `{input}`");
+    };
+    session.commit_redef_value(&targets, &new_decl_source);
+}
+
+#[test]
+fn redef_does_not_change_a_captured_value_or_a_reused_phrase_number() {
+    let mut session = Session::new();
+    accept(&mut session, "let f x = x + 1");
+    accept(&mut session, "let saved = f");
+    redefine(&mut session, "let f x = x");
+    let errors = reject(&mut session, "saved \"text\"");
+    assert!(errors.iter().any(|d| d.code == codes::T003), "{errors:?}");
+    assert!(matches!(
+        session.plan_redef("let f x = x + 2"),
+        Ok(RedefPlan::Incompatible { .. })
+    ));
+    accept(&mut session, "f \"text\"");
+    assert!(session.rollback_last());
+    assert!(session.rollback_last());
+    assert!(session.rollback_last());
+    accept(&mut session, "let f x = x + 1");
+    let ty = session.type_of_expr("f").expect("new f");
+    assert_eq!(show_signature(&ty), "Int -> Int");
 }
 
 /// The names a phrase brought in, each with its type when it has one.

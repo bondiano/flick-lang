@@ -35,11 +35,11 @@ let priv_gadt e =
 //~ FLICK-T057 @33:5-33:14
 
 poly_rec : a -> Int
-let rec poly_rec x = poly_rec [x]
-//~ FLICK-T015 @38:22-38:30 `poly_rec` is used at type `List a -> Int`
+let poly_rec x = poly_rec [x]
+//~ FLICK-T015 @38:18-38:26 `poly_rec` is used at type `List a -> Int`
 
-let rec priv_poly_rec x = priv_poly_rec [x]
-//~ FLICK-T016 @41:1-41:44
+let priv_poly_rec x = priv_poly_rec [x]
+//~ FLICK-T016 @41:1-41:40
 
 let rec bad_val = 1
 //~ FLICK-T012 @44:1-44:20 `bad_val` would be evaluated while it is being defined
@@ -47,16 +47,14 @@ let rec bad_val = 1
 let inline_priv : Int -> Int = (+ 1)
 //~ FLICK-T005 @47:1-47:37 write the type of function `inline_priv` as a signature above the `let`
 
-rec {
-  pure_even : Int -> Bool
-  let pure_even n = if n == 0 then true else eff_odd (n - 1)
+pure_even : Int -> Bool
+let pure_even n = if n == 0 then true else eff_odd (n - 1)
 
-  let eff_odd n =
-    Log.write (show n)
-    if n == 0 then false else pure_even (n - 1)
-}
-//~ FLICK-E001 @52:46-52:61 this expression requires service `Log`, but `pure_even` is pure
+let eff_odd n =
+  Log.write (show n)
+  if n == 0 then false else pure_even (n - 1)
+//~ FLICK-E001 @51:44-51:59 this expression requires service `Log`, but `pure_even` is pure
 
 let unresolved = Ref.make []
-//~ FLICK-E001 @60:18-60:29
-//~ FLICK-T013 @60:1-60:29 the type of `unresolved` is not fully known
+//~ FLICK-E001 @58:18-58:29
+//~ FLICK-T013 @58:1-58:29 the type of `unresolved` is not fully known

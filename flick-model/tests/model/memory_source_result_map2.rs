@@ -68,7 +68,7 @@ let pair left right = render (map2 (fun a b -> a ++ "/" ++ b) left right)
 matrix : Unit -> String
 let matrix () = pair (Ok "L") (Ok "R") ++ "|" ++ pair (Err "left") (Ok "R") ++ "|" ++ pair (Ok "L") (Err "right") ++ "|" ++ pair (Err "first") (Err "second")
 spin : Unit -> a
-let rec spin () = spin ()
+let spin () = spin ()
 wrong_first : String -> String -> String
 let wrong_first _ = spin ()
 wrong_second : String -> String -> String

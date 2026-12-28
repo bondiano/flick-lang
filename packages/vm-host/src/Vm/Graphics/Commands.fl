@@ -179,7 +179,7 @@ invalid : String ->{; GraphicsError} a
 let invalid message = Fail.fail (GraphicsError { reason = Invalid; message })
 
 fill_array : Local.Array.Array s a -> Int -> RevList a ->{mut s} Unit
-let rec fill_array arr idx rev =
+let fill_array arr idx rev =
   match rev with
   | RevNil -> ()
   | RevCons head tail ->
@@ -402,7 +402,7 @@ foreign effect raw_queue_last_submission from "flick:vm/Graphics" "queue_last_su
   retention call
 
 check_unique_from : List (CommandBuffer c) -> Int -> Ref Bool -> Int ->{; GraphicsError} Unit
-let rec check_unique_from buffers count target idx =
+let check_unique_from buffers count target idx =
   if idx >= count then
     ()
   else
@@ -415,7 +415,7 @@ let rec check_unique_from buffers count target idx =
     | None -> ()
 
 validate_batch : List (CommandBuffer c) -> Int -> Int ->{State; GraphicsError} Unit
-let rec validate_batch buffers count idx =
+let validate_batch buffers count idx =
   if idx >= count then
     ()
   else
@@ -429,7 +429,7 @@ let rec validate_batch buffers count idx =
     | None -> ()
 
 mark_submitted : List (CommandBuffer c) -> Int -> Int ->{State} Unit
-let rec mark_submitted buffers count idx =
+let mark_submitted buffers count idx =
   if idx >= count then
     ()
   else
@@ -460,7 +460,7 @@ foreign effect raw_wait_submission from "flick:vm/Host" "wait"
 
 /// Cooperatively waits until `submission` completes on the GPU.
 await_submission : Submission ->{Async; GraphicsError} Unit
-let rec await_submission submission =
+let await_submission submission =
   if raw_submission_poll submission then
     ()
   else

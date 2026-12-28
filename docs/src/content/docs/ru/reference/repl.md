@@ -1,6 +1,6 @@
 ---
 title: "Справочник REPL"
-source_hash: "a4169c11fda650c3"
+source_hash: "8af6673692bbcc04"
 ---
 
 `flick repl` запускает интерактивную сессию Flick фраза за фразой, сохраняя
@@ -263,7 +263,7 @@ User(Ada) : User
 ```text
 flick> /// The product of the integers from 1 through n.
 .. fac : Int -> Int
-.. let rec fac = fun
+.. let fac = fun
 ..   | 0 -> 1
 ..   | n -> n * fac (n - 1)
 ..
@@ -410,7 +410,7 @@ List.map : (a ->{b; c} d)^e -> List a ->{b; c} List d
 `flick[Repl.P1.fact:1]> `.
 
 ```text
-flick> let rec fact n = if n <= 1 then 1 else n * fact (n - 1)
+flick> let fact n = if n <= 1 then 1 else n * fact (n - 1)
 flick> :break fact
 breakpoint 1 at Repl.P1.fact
 flick> fact 3

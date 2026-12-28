@@ -21,7 +21,7 @@ use flick_backend_support::opt::eval::{EvalConfig, ReviewedPrimitives};
 pub(super) const HEAD: &str = "module App exposing (..)\n\nimport Host\nimport Platform\nimport Int\nimport List\n\ntype error Boom = Boom String\n\n\
 note : Int ->{Host.Console} Int\nlet note n =\n  Platform.stdout_line (show n)\n  n\n\n\
 boom : String ->{; Boom} Int\nlet boom label = Fail.fail (Boom label)\n\n\
-spin : Int -> Int\nlet rec spin n = spin n\n\n";
+spin : Int -> Int\nlet spin n = spin n\n\n";
 
 fn js_prims() -> ReviewedPrimitives {
     let table = lang_items();

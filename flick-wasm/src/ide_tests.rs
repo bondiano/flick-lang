@@ -398,7 +398,7 @@ module Main exposing (price, total, deep)
 type Formula = Input | Number Int | Add Formula Formula | Times Formula Formula
 
 eval : Formula -> Int -> Int
-let rec eval formula x =
+let eval formula x =
   match formula with
   | Input -> x
   | Number n -> n
@@ -413,7 +413,7 @@ total : Int
 let total = price 10
 
 depth : Int -> Int
-let rec depth n =
+let depth n =
   if n <= 0 then 0 else 1 + depth (n - 1)
 
 deep : Int

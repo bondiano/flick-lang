@@ -291,7 +291,7 @@ fn doc_runs_large_stdout_example_without_deadlocking() {
                      /// import Platform\n\
                      ///\n\
                      /// repeat : Int -> String -> String\n\
-                     /// let rec repeat n s =\n\
+                     /// let repeat n s =\n\
                      ///   if n <= 0 then s else repeat (n - 1) (s ++ s)\n\
                      ///\n\
                      /// main : Unit ->{Host.Console} Unit\n\

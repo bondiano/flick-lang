@@ -251,7 +251,7 @@ in a terminal with bracketed paste support to keep its line breaks and indentati
 ```text
 flick> /// The product of the integers from 1 through n.
 .. fac : Int -> Int
-.. let rec fac = fun
+.. let fac = fun
 ..   | 0 -> 1
 ..   | n -> n * fac (n - 1)
 ..
@@ -392,7 +392,7 @@ reads input in the paused frame. The prompt shows where the phrase stopped,
 `flick[Repl.P1.fact:1]> `.
 
 ```text
-flick> let rec fact n = if n <= 1 then 1 else n * fact (n - 1)
+flick> let fact n = if n <= 1 then 1 else n * fact (n - 1)
 flick> :break fact
 breakpoint 1 at Repl.P1.fact
 flick> fact 3

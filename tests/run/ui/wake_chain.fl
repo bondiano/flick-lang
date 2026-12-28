@@ -39,7 +39,7 @@ let increment = Action.exhaust (fun _ -> task { Atom.update count (+ 1) })
 /// `n` derived atoms after `last`, each one more than the one before and
 /// read once it is made, so that no read goes deep.
 chain : Int -> Atom.Atom Int ->{Atom.Registry} Atom.Atom Int
-let rec chain n last =
+let chain n last =
   if n == 0 then
     last
   else

@@ -60,7 +60,7 @@ let without_top queue =
 /// The queue rid of the dead orders on its top, and its first live order
 /// with what is left of it.
 top : Ord p => Live -> PriorityQueue p Resting -> (PriorityQueue p Resting, Option (Resting, Int))
-let rec top live queue =
+let top live queue =
   match PriorityQueue.peek queue with
   | None -> (queue, None)
   | Some (_, order) ->
@@ -73,7 +73,7 @@ let rec top live queue =
 sweep :
   Ord p =>
   (Int -> Bool) -> Int -> PriorityQueue p Resting -> Pass -> (Int, PriorityQueue p Resting, Pass)
-let rec sweep crosses qty queue pass =
+let sweep crosses qty queue pass =
   if qty == 0 then
     (0, queue, pass)
   else
@@ -191,7 +191,7 @@ let best_ask (Book book) = best_price book.live book.asks
 /// The price levels of a queue after `found`, newest level first, until
 /// there are `n` of them: each price with the quantity live there.
 gather : Ord p => Live -> Int -> PriorityQueue p Resting -> List (Int, Int) -> List (Int, Int)
-let rec gather live n queue found =
+let gather live n queue found =
   match top live queue with
   | (_, None) -> found
   | (cleaned, Some (order, left)) ->
