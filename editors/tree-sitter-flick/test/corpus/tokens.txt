@@ -539,6 +539,37 @@ server fn ping n = n
   (identifier))
 
 ==================
+A package before an imported module
+==================
+
+import type-utils.Json
+import lib-2.Trie
+import std.Duration
+let n = a-b
+
+---
+
+(source_file
+  (keyword)
+  (identifier)
+  (operator)
+  (constructor)
+  (keyword)
+  (identifier)
+  (operator)
+  (constructor)
+  (keyword)
+  (identifier)
+  (operator)
+  (constructor)
+  (keyword)
+  (identifier)
+  (operator)
+  (identifier)
+  (operator)
+  (identifier))
+
+==================
 Service-only arrow
 ==================
 

@@ -10,7 +10,8 @@ break programs.
   [two modules](docs/src/content/docs/reference/modules.md#imports):
   `import Duration` names the project's and `import std.Duration` the one of
   `std`. Before, the project's `Duration` stood for the one `std` uses, so a
-  value of the wrong type passed the check.
+  value of the wrong type passed the check. The name of a package may have
+  hyphens: `import my-lib.Duration`.
 - `refined type Knot = Knot where …`, and an `unboxed type` over itself, are
   [`FLICK-R007`](docs/src/content/docs/reference/errors/flick-r007.md): such
   a type has no values. `T.value`, `T.parse` and `T.check` of a refined type
@@ -176,6 +177,13 @@ break programs.
 - The VM frees what a layer gives when the program also answers the same
   operation in a `try`. Before, each `Layer.run` left an object in memory, so
   a long-running program grew.
+- A generic function can be passed by name as the callback of a loan:
+  `LocalBuffer.lend buffer 0 1 first` and `BufferPool.borrow lease all` were
+  [`FLICK-T007`](docs/src/content/docs/reference/errors/flick-t007.md) and
+  [`FLICK-T134`](docs/src/content/docs/reference/errors/flick-t134.md), while
+  `fun range -> first range` passed.
+- `Pool.use` takes a function that computes with a lent copy, as in
+  `Pool.use (fun text -> String.length text + 1) pool`. It was `FLICK-G001`.
 
 - **Breaking:** `Buffer.slice`, `Buffer.Local.fill` and `Buffer.Local.copy`
   say why they refuse a range: they return a `Result` with a
@@ -185,6 +193,12 @@ break programs.
 - A Go executable names Flick sources by their path in the project, in the
   stack of a defect and in `flick run --resources`. It had the absolute path,
   and Go's build cache gave a second copy of a project the paths of the first.
+- **Breaking:** a function passed by name to `ScopedRef.use`, `Resource.use` or
+  `Pool.use` could give back what it was lent, as `keep : Ref Int -> Ref Int`
+  did, and the program used it after its release. The parameter must now admit
+  [the lease](docs/src/content/docs/reference/regions.md), as in
+  `read : (Ref Int)^c ->{IO} Int`; else it is `FLICK-G001`, as it already was
+  for `fun cell -> read cell`.
 - The compiler no longer fails with `verified indexed stdlib declarations`
   when another version of it runs at the same time and cleans the user cache.
 

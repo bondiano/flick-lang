@@ -334,7 +334,8 @@ impl Checker<'_> {
         else {
             return ty;
         };
-        if !self.refinable_result(&result) {
+        // what a runtime step gives back its type says, as in an application
+        if effects.is_some() || !stage.is_pure() || !self.refinable_result(&result) {
             return Type::Fun {
                 param_name,
                 param,

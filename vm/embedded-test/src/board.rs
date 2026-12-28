@@ -1,11 +1,22 @@
 use std::collections::{BTreeMap, VecDeque};
 
-use flick_vm::embed::device::{Event, Memory, Problem};
+use flick_vm::embed::device::{Event, Memory, Problem, Service};
 use flick_vm::embed::memory::Direction;
-use flick_vm::embed::{EmbedValue, HostCallContext, HostCallOutcome, HostTaskId};
+use flick_vm::embed::{EmbedValue, HostCallContext, HostCallOutcome, HostLease, HostTaskId};
 
 use crate::scenario::Setup;
 use crate::trace::Trace;
+
+/// A device this board has besides those of the package: a sensor that fills a
+/// slot the program has leased. A program that holds a lease cannot fail, so the
+/// function has no errors.
+pub(crate) const SLOTS: Service = Service {
+    namespace: "host:board/slots",
+    functions: &[(
+        "fill_slot",
+        "forall t m n. Lease t m n UInt8 ->{Async, IO} Unit",
+    )],
+};
 
 /// What the board tells a program that waits.
 pub(crate) struct Answer {
@@ -13,6 +24,8 @@ pub(crate) struct Answer {
     pub(crate) result: Result<EmbedValue, Problem>,
     /// Whether the program had given up waiting.
     pub(crate) late: bool,
+    /// The slot the sensor has stopped writing to, and what it wrote.
+    pub(crate) filled: Option<(HostLease, Vec<u8>)>,
 }
 
 /// The devices. Each request of a program is answered at once or when a step
@@ -48,8 +61,15 @@ struct Pin {
 
 struct Reading {
     task: HostTaskId,
-    /// The block of memory the sensor writes to; without one it copies.
-    into: Option<i32>,
+    into: Place,
+}
+
+/// Where the sensor puts its next block.
+enum Place {
+    Copy,
+    /// A block of the memory of the board, by its number.
+    Block(i32),
+    Slot(HostLease),
 }
 
 type Outcome = Result<EmbedValue, Problem>;
@@ -128,8 +148,15 @@ impl Board {
                 Some(Ok(level(self.pins.entry(*pin).or_default().high)))
             }
             ("wait_change", [EmbedValue::Int(pin), from]) => self.watch(task, *pin, is_high(from)),
-            ("read_block", [EmbedValue::Int(bytes)]) => self.ask_sensor(task, *bytes, None),
+            ("read_block", [EmbedValue::Int(bytes)]) => self.ask_sensor(task, *bytes, Place::Copy),
             ("fill_block", [EmbedValue::Int(block)]) => self.fill(task, *block),
+            ("fill_slot", [EmbedValue::Lease(lease)]) => {
+                let bytes = i32::try_from(lease.bytes().len()).unwrap_or(i32::MAX);
+                match self.ask_sensor(task, bytes, Place::Slot(lease.clone())) {
+                    Some(Err(problem)) => return Err(format!("no slot to fill: {problem:?}")),
+                    answer => answer,
+                }
+            }
             _ => return Err(format!("`{function}` got {args:?}")),
         };
         Ok(answer.map_or(HostCallOutcome::Suspend(task), HostCallOutcome::from))
@@ -322,7 +349,7 @@ impl Board {
 
     fn fill(&mut self, task: HostTaskId, block: i32) -> Option<Outcome> {
         // the sensor writes to its last block until it has stopped
-        if self.given_up.as_ref().is_some_and(|it| it.into.is_some()) {
+        if self.still_writes() {
             self.trace.add("sensor busy");
             return Some(Err(Problem::Busy));
         }
@@ -332,7 +359,7 @@ impl Board {
         match memory.begin_transfer(block, "sensor", Direction::Receive) {
             Ok(bytes) => {
                 let bytes = i32::try_from(bytes.len()).unwrap_or(i32::MAX);
-                let refused = self.ask_sensor(task, bytes, Some(block));
+                let refused = self.ask_sensor(task, bytes, Place::Block(block));
                 if refused.is_some()
                     && let Some(memory) = &self.memory
                 {
@@ -344,7 +371,13 @@ impl Board {
         }
     }
 
-    fn ask_sensor(&mut self, task: HostTaskId, bytes: i32, into: Option<i32>) -> Option<Outcome> {
+    /// Whether the sensor writes to memory that nobody waits for any more.
+    fn still_writes(&self) -> bool {
+        let into = self.given_up.as_ref().map(|reading| &reading.into);
+        matches!(into, Some(Place::Block(_) | Place::Slot(_)))
+    }
+
+    fn ask_sensor(&mut self, task: HostTaskId, bytes: i32, into: Place) -> Option<Outcome> {
         if usize::try_from(bytes) != Ok(self.setup.block) {
             let block = self.setup.block;
             return Some(Err(Problem::Invalid(format!("a block has {block} bytes"))));
@@ -353,9 +386,11 @@ impl Board {
             self.trace.add("sensor busy");
             return Some(Err(Problem::Busy));
         }
-        let into_block = into.map(|block| format!(" into block {block}"));
-        self.trace
-            .add(format!("sensor asked{}", into_block.unwrap_or_default()));
+        self.trace.add(match &into {
+            Place::Copy => "sensor asked".to_owned(),
+            Place::Block(block) => format!("sensor asked into block {block}"),
+            Place::Slot(_) => "sensor asked into a slot".to_owned(),
+        });
         self.reading = Some(Reading { task, into });
         None
     }
@@ -370,17 +405,19 @@ impl Board {
         let reading = reading.ok_or("nobody asked the sensor for a block")?;
         let when = if late { "late" } else { "gives" };
         self.trace.add(format!("sensor {when} from {from}"));
-        let value = match (reading.into, &self.memory) {
-            (Some(block), Some(memory)) => {
+        let (value, filled) = match (reading.into, &self.memory) {
+            (Place::Block(block), Some(memory)) => {
                 memory.end_transfer(block, &readings);
-                EmbedValue::Unit
+                (EmbedValue::Unit, None)
             }
-            _ => EmbedValue::Bytes(readings),
+            (Place::Slot(lease), _) => (EmbedValue::Unit, Some((lease, readings))),
+            _ => (EmbedValue::Bytes(readings), None),
         };
         Ok(vec![Answer {
             task: reading.task,
             result: Ok(value),
             late,
+            filled,
         }])
     }
 
@@ -392,7 +429,7 @@ impl Board {
         };
         let task = match device {
             "sensor" => self.reading.take().map(|reading| {
-                if let (Some(block), Some(memory)) = (reading.into, &self.memory) {
+                if let (Place::Block(block), Some(memory)) = (reading.into, &self.memory) {
                     memory.end_transfer(block, &[]);
                 }
                 reading.task
@@ -411,6 +448,7 @@ fn in_time(task: HostTaskId, result: Outcome) -> Answer {
         task,
         result,
         late: false,
+        filled: None,
     }
 }
 

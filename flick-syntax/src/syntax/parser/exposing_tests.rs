@@ -111,10 +111,33 @@ fn an_import_may_name_the_package_of_its_module() {
         .collect();
     assert_eq!(paths, ["std.Duration", "ui.Reactivity"]);
 
+    let src = "import my-lib.Duration as D\nimport type-utils.Json.{Sub}\nimport lib-2.Trie\nimport base-64bit.B\n";
+    let hyphens = parse_str(src);
+    assert!(hyphens.diagnostics.is_empty(), "{:?}", hyphens.diagnostics);
+    let paths: Vec<String> = (hyphens.tree.nodes().filter(|n| n.kind == K::ImportDecl))
+        .filter_map(|n| n.nodes().find(|n| n.kind == K::ModulePath))
+        .map(|n| n.text(src).trim().to_owned())
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            "my-lib.Duration",
+            "type-utils.Json",
+            "lib-2.Trie",
+            "base-64bit.B"
+        ]
+    );
+
     for bad in [
         "import std",
         "import std.duration",
         "import a.b.C",
+        "import my - lib.C",
+        "import my -lib.C",
+        "import my- lib.C",
+        "import my-.C",
+        "import -my.C",
+        "module my-lib.M exposing (x)",
         "module std.M exposing (x)",
     ] {
         let parsed = parse_str(bad);
