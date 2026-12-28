@@ -88,7 +88,7 @@ pub struct Options<'a> {
     pub packages: &'a BTreeMap<String, String>,
     /// The import specifier the build gives a foreign module named in a
     /// module, by the two: one named relative to its module, shipped beside
-    /// it, or the renderer `[build] ui` stands for. Another is a package's,
+    /// it. Another is a package's,
     /// which the runtime decides (see [`Options::foreign`]).
     pub resolved: &'a [Resolved],
     /// Emit TypeScript (`--emit ts`) instead of JavaScript: with the types
@@ -105,7 +105,7 @@ pub struct Options<'a> {
     /// instance (see [`direct_methods`]): by module, instance and method.
     pub direct: &'a HashSet<(String, String, String)>,
     /// In release, which top-level values keep their label; debug labels
-    /// every atom, view and action.
+    /// every value whose type has a label annotation.
     pub labels: Labels,
     /// Compile for Flick's own runtime instead of Effect (see `js::kernel`).
     pub rt: bool,
@@ -205,11 +205,10 @@ pub fn module_path(builtins: &[&str], typescript: bool, module: &str) -> String 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Labels {
-    /// Atoms, views and actions.
+    /// Every declared label.
     #[default]
     All,
-    /// Those of kind `component`, views and actions; an atom's label
-    /// costs a stack trace when it is made.
+    /// Only labels declared as `@label component`.
     Components,
     None,
 }

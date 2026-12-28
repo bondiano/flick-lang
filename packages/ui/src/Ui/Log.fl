@@ -1,0 +1,83 @@
+/// Per-root message log and deterministic replay over `update`.
+/// Models are not copied into entries; any Model is recomputed by folding
+/// `update` from the initial snapshot.
+module Ui.Log exposing (
+  MsgSource(..),
+  LogEntry,
+  RecordInput,
+  MessageLog,
+  empty,
+  record,
+  entries,
+  length,
+  replay,
+)
+
+import Ui.Core exposing (InstancePath, Next, next_cmds, next_model)
+
+/// Origin of a recorded message.
+type MsgSource =
+  | FromHandler
+  | FromChild InstancePath
+  | FromCommand String
+  | FromSubscription String
+  | FromStore String
+  deriving Eq, Show
+
+/// One entry in a root's message log.
+type alias LogEntry msg cmd = {
+  seq : Int
+  path : InstancePath
+  source : MsgSource
+  msg : msg
+  commands : List cmd
+}
+
+/// Parameters for appending a new log entry.
+type alias RecordInput msg cmd = {
+  path : InstancePath
+  source : MsgSource
+  msg : msg
+  commands : List cmd
+}
+
+/// Ordered message log for a single mounted root.
+type alias MessageLog msg cmd = { entries : List (LogEntry msg cmd) }
+
+/// An empty message log.
+empty : MessageLog msg cmd
+let empty = { entries = [] }
+
+/// Appends an entry with the next monotonic sequence number.
+record : RecordInput msg cmd -> MessageLog msg cmd -> MessageLog msg cmd
+let record input log =
+  let seq = List.length log.entries
+  let entry = {
+    seq
+    path = input.path
+    source = input.source
+    msg = input.msg
+    commands = input.commands
+  }
+  { entries = List.append log.entries [entry] }
+
+/// Returns all recorded entries in delivery order.
+entries : MessageLog msg cmd -> List (LogEntry msg cmd)
+let entries = .entries
+
+/// Returns the number of recorded entries.
+length : MessageLog msg cmd -> Int
+let length log = List.length log.entries
+
+replay_step :
+  (model -> msg -> Next model cmd) -> (model, List cmd) -> LogEntry msg cmd -> (model, List cmd)
+let replay_step update acc entry =
+  let (current, cmds) = acc
+  let outcome = update current entry.msg
+  (next_model outcome, List.append cmds (next_cmds outcome))
+
+/// Replays a recorded log by folding `update` over its messages without running
+/// any effect. Returns the final Model and the requests returned by update.
+/// For policy-filtered starts and completions, use Ui.Test.Replay.managed.
+replay : (model -> msg -> Next model cmd) -> model -> MessageLog msg cmd -> (model, List cmd)
+let replay update initial log = List.fold_left (replay_step update) (initial, []) log.entries

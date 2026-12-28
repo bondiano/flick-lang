@@ -29,7 +29,7 @@ export const visit = async (url) => {
   return [
     `type: ${response.headers.get("content-type")}`,
     `shell before the task: ${shell.includes("waiting") && !shell.includes("hello")}`,
-    `state after it: ${rest.includes("data-flick-state") && rest.includes('"ada"')}`,
+    `state after it: ${rest.includes("data-ui-state") && rest.includes('"ada"')}`,
     `markup after it: ${rest.includes("hello ada")}`,
   ].join("\n");
 };

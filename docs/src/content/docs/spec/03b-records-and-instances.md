@@ -51,7 +51,7 @@ let merge left right = { ...left; ...right }
 
 Values of algebraic data types (including `unboxed` and `untagged` types), structural records, and tuples have **no observable storage identity**, and the written order of a structural record's labels is **not observable** from Flick code. Every language and standard-library operation that enumerates, formats, hashes, compares, generates, or encodes a structural record uses the canonical sorted order of `Record.labels`, never the source written order. A cache keyed by identity (such as a `WeakMap` or reference comparison inside a runtime) may affect cost only, never an observable result.
 
-A backend may copy, inline, or share the storage of such a value whenever every observable part is preserved — including hidden GADT evidence and the identity of any referenced mutable cells (`Ref`, `RcRef`, `ScopedRef`, `Atom`) and foreign values. Source equality `==` alone is not a license to substitute one value for another: for example, `0.0 == -0.0`, while `Float.same_value` and `show` distinguish them. Explicit mutable cells and foreign values have identity by design.
+A backend may copy, inline, or share the storage of such a value whenever every observable part is preserved — including hidden GADT evidence and the identity of any referenced mutable cells (`Ref`, `RcRef`, `ScopedRef`) and foreign values. Source equality `==` alone is not a license to substitute one value for another: for example, `0.0 == -0.0`, while `Float.same_value` and `show` distinguish them. Explicit mutable cells and foreign values have identity by design.
 
 ### Records, instances and FFI
 

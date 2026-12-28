@@ -57,13 +57,7 @@ fn unsupported(module: &str, mode: &str, diags: &Value, reason: &str) -> (String
 }
 
 fn is_ui_module(name: &str) -> bool {
-    name == "Ui"
-        || name.starts_with("Ui.")
-        || name == "Atom"
-        || name == "Action"
-        || name == "Form"
-        || name == "Reactivity"
-        || name.starts_with("Reactivity.")
+    name == "Ui.Browser"
 }
 
 fn is_js_only_module(name: &str) -> bool {
@@ -110,9 +104,7 @@ fn detect_source_unsupported(analysis: &Analysis) -> Option<String> {
                         ));
                     }
                     Binding::Module { from, .. }
-                        if !from.starts_with("flick:")
-                            || from.starts_with("flick:ui")
-                            || from == "flick:rt" =>
+                        if !from.starts_with("flick:") || from == "flick:rt" =>
                     {
                         return Some(format!(
                             "JS-only foreign `{}` from `{from}` is not supported on the Flick VM. Switch Engine to JS.",
@@ -134,11 +126,7 @@ fn detect_lowered_unsupported_block(block: &Block) -> Option<String> {
         };
         match value {
             Operation::ForeignCall { spec, .. } => {
-                if spec
-                    .from
-                    .as_deref()
-                    .is_some_and(|from| from.starts_with("flick:ui") || from.contains("/ui"))
-                {
+                if spec.name == "browserMount" {
                     return Some(format!(
                         "DOM/UI binding `{}.{}` requires the JavaScript browser engine. Switch Engine to JS.",
                         spec.module, spec.name
@@ -422,18 +410,17 @@ let main () = Platform.stdout_line "ok"
         session.select_packages(vec!["std".to_owned(), "ui".to_owned()]);
         let ui_src = r#"module Main exposing (main)
 
-import Atom
-import Ui exposing (plugin ui)
-import Ui.Dom
-import Host
-import App
+import Ui.Browser
+import Ui.Core as Core
+import Ui.Node as N
 
-main : Unit ->{IO, Host.Clock, Host.Console, Host.Random, Async; AppError} Unit
+main : Unit ->{IO, Async} Unit
 let main () =
-  match Ui.Dom.container "app" with
-  | None -> App.fail "missing"
-  | Some root -> provide Atom.layer {
-    ignore (Ui.Dom.mount root (fun _ -> ()) (ui { div { class_name = "x" } (text "hi") }))
+  Ui.Browser.mount "app" {
+    name = "page"
+    init = 0
+    update = fun model () -> Core.stay (model + 1)
+    view = fun count -> N.button [N.on_click ()] [N.text (show count)]
   }
 "#;
         assert_eq!(json(&session.update(ui_src)), serde_json::json!([]));

@@ -42,8 +42,9 @@ place : Order ->{Async; Rpc.ClientError, OutOfStock} String
 ```
 
 The client call can suspend, so it requires `Async`. The server supplies
-`Server.Server` and `App.Db.Db`. A client entry can therefore make the
-call inside an action or a task such as `Atom.task (task { place order })`. A declared error comes back as itself; `Rpc.ClientError` says
+`Server.Server` and `App.Db.Db`. In an MVU app, a command
+handler calls `place order` and returns a message with the result.
+A declared error comes back as itself; `Rpc.ClientError` says
 the call did not reach the server or its answer did not decode. A call goes
 to `Server.path` (`/_flick/fn`) at the origin of the innermost
 `Server.with_origin`, and without one at the page's origin in a browser
@@ -56,8 +57,7 @@ Secrets stay on the server the same way: `Config.redacted` needs
 While `Server.handler` serves a function in a process, a call of it made
 in that process, as a page rendered on the server makes, runs in memory:
 with the handler's services, the headers of the request being served, and
-what crosses written and read by its codecs, as over HTTP. A task an atom
-runs while the page renders is part of the request's trace too.
+what crosses written and read by its codecs, as over HTTP.
 
 ## Outside a browser
 

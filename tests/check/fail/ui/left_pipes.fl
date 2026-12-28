@@ -1,23 +1,8 @@
-// A call written with `<|` is the call: the lints of a render see it so.
 module App.LeftPipes exposing (..)
 
-import Atom
-import Ui exposing (plugin ui)
-import Ui.Event
+import Ui exposing (Ui, plugin ui)
 
-count : Atom.Writable Float
-let count = Atom.make 0
+bad : Ui
+let bad = ui { paragraph <| 1 }
 
-handler : Ui.View Float
-let handler =
-  Ui.view <| fun n -> ui {
-    button { disabled = false; on_click = Ui.Event.exhaust <| fun _ -> task { Atom.set count n } } (text "set")
-  }
-
-states : Ui.View Float
-let states =
-  Ui.view <| fun n ->
-    let local = Atom.make <| n
-    ui { text (show (Atom.value local)) }
-//~ ui/U002 @14:43-14:97 `Ui.Event.exhaust` of a `fun` makes a handler on every render
-//~ ui/U006 @20:17-20:26 `Atom.make` while rendering makes another one on every render
+//~ FLICK-T003 @6:29-6:30 expected `Ui`, found `Int`

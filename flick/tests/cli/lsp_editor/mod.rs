@@ -333,25 +333,27 @@ import Host
 import Platform
 import RawCause
 import Failure
-import Atom
-import Ui exposing (Ui)
-import Ui.Dom
-import App
+import Effect
+import Ui.Node exposing (Node)
+import Ui.Browser as Browser
+import Ui.Core as Core
 /// Reports a background failure.
 report : Failure e ->{Host.Console} Unit
 let report failure = Platform.stderr_line (RawCause.describe (Failure.inspect failure))
-view : Atom.Writable Float -> Float -> Ui
-let view model m = Ui.text (show m)
+view : Float -> Node Unit
+let view value = Ui.Node.text (show value)
 let seed = 0.0
-main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async} Unit
 let main () =
-  match Ui.Dom.container "playground" with
-  | None -> App.fail "missing root"
-  | Some root ->
-    let model = Atom.make seed
-    provide Atom.layer {
-      ignore (Ui.Dom.mount root report (Ui.render (Ui.view (fun () -> view model (Atom.value model))) ()))
-    }
+  let initial = seed
+  Effect.catch_cause report (task {
+    ignore (Browser.mount "playground" {
+      name = "Counter"
+      init = initial
+      view = view _
+      update = fun value () -> Core.stay (value + 1.0)
+    })
+  })
 "#;
     let dir = project(
         "lsp_private_hover",
@@ -368,14 +370,11 @@ let main () =
         "{diagnostics:?}"
     );
     for (needle, expected) in [
-        ("report (Ui", "report : Failure e ->{Host.Console} Unit"),
-        (
-            "view model (Atom",
-            "view : Atom.Writable Float -> Float -> Ui",
-        ),
+        ("report (task", "report : Failure e ->{Host.Console} Unit"),
+        ("view _", "view : Float -> Node Unit"),
         ("seed\n", "seed : Float"),
         ("seed =", "seed : Float"),
-        ("ignore (", "ignore : Never -> Unit"),
+        ("ignore (", "ignore : Unit -> Unit"),
     ] {
         let hover = lsp.request(
             "textDocument/hover",
@@ -396,7 +395,7 @@ let main () =
     }
     let report = lsp.request(
         "textDocument/hover",
-        &json!({ "textDocument": doc, "position": at(source, "report (Ui") }),
+        &json!({ "textDocument": doc, "position": at(source, "report (task") }),
     );
     assert!(
         report["result"]["contents"]["value"]
@@ -404,7 +403,7 @@ let main () =
             .is_some_and(|s| s.contains("Reports a background failure.")),
         "{report}"
     );
-    for name in ["report (Ui", "view model (Atom"] {
+    for name in ["report (task", "view _"] {
         let definition = lsp.request(
             "textDocument/definition",
             &json!({ "textDocument": doc, "position": at(source, name) }),
@@ -458,13 +457,17 @@ fn hover_distinguishes_errors_services_types_and_constructors() {
 }
 
 #[test]
-fn serializable_key_diagnostics_follow_edits() {
-    let valid = "module App.Main exposing (count)\n\nimport Atom\nimport Codec\nimport Schema\ncount : Atom.Writable String\nlet count = Atom.serializable (Codec.json Schema.string) (Atom.make \"\")\n";
-    let invalid = valid
-        .replace("count : Atom.Writable", "count : Unit -> Atom.Writable")
-        .replace("let count =", "let count _ =");
+fn mvu_view_diagnostics_follow_edits() {
+    let valid = r#"module App.Main exposing (view)
+
+import Ui exposing (Ui, plugin ui)
+
+view : Unit -> Ui
+let view () = ui { text "ready" }
+"#;
+    let invalid = valid.replace(r#""ready""#, "false");
     let dir = project(
-        "lsp_serializable_keys",
+        "lsp_mvu_views",
         &[("flick.toml", LIB), ("src/App/Main.fl", valid)],
     );
     let file = dir.join("src/App/Main.fl");
@@ -475,12 +478,12 @@ fn serializable_key_diagnostics_follow_edits() {
     lsp.notify("textDocument/didChange", &json!({ "textDocument": { "uri": document, "version": 2 }, "contentChanges": [{ "text": invalid }] }));
     let found = lsp.diagnostics(&document);
     assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0]["code"], "ui/U003");
-    let start = invalid.find("Atom.serializable").expect("reference");
+    assert_eq!(found[0]["code"], "FLICK-T003");
+    let start = invalid.find("false").expect("reference");
     assert_eq!(found[0]["range"]["start"], position(&invalid, start));
     assert_eq!(
         found[0]["range"]["end"],
-        position(&invalid, start + "Atom.serializable".len())
+        position(&invalid, start + "false".len())
     );
     lsp.notify("textDocument/didChange", &json!({ "textDocument": { "uri": document, "version": 3 }, "contentChanges": [{ "text": valid }] }));
     assert!(lsp.diagnostics(&document).is_empty());

@@ -192,9 +192,7 @@ sight. With the type of a child, a call in that body gives a last parameter
 that is a list of the type element by element: each argument from that
 parameter on is one, none is the empty list, one argument that is a list is
 the list itself, and a list literal is refused (`FLICK-T073`). With a
-function to apply values through, a value in that body whose type is that of
-the function's first parameter is applied through it: `badge props` is
-`Ui.component badge props` inside `ui`. With a function of a list of the
+function to apply values through, matching values are passed to it. With a function of a list of the
 child, a body of lines with more than one expression line is that function
 applied to the list of them, after the statements, and a statement after
 the first of them is refused (`FLICK-T085`): a `ui` of the lines `a` and
@@ -237,10 +235,10 @@ is told of those is below.
 
 ```toml
 [package]
-name = "ui"
+name = "limit"
 version = "1.0.0"
-plugin = "ui.wasm"
-watch = ["Ui.Event.queue", "*.parse"]
+plugin = "limit.wasm"
+watch = ["Limit.positive", "*.parse"]
 ```
 
 `check-calls` then gets every place of a checked module that applies one of
@@ -262,22 +260,15 @@ top-level value it stands in (none for a function), the span of that
 declaration, whether its scheme takes a dictionary, whether the reference is
 inside a function, and the count of arguments it is applied to. An applied
 name is so two places: the application, with its arguments, and the name,
-with its `binding`. The UI plugin reads these facts of the serializable
-atoms for `FLICK-U003`; they do not change type inference.
+with its `binding`. These facts do not change type inference.
 
 A watched service that the signature of a top-level function names is a place
 too: at the function's name, with no arguments and with `binding` saying
 which function it is and, in `gives`, the type it gives when all its arrows
-are applied. The UI plugin warns (`FLICK-U007`) where a function reads atoms
-to give a `Ui`.
-
-A handler made of a `fun` inside the render of a `Ui.view` is found the same
-way: the calls of `Ui.view` and of the constructors of `Ui.Event` are watched,
-and the plugin warns (`FLICK-U002`) where a constructor given a `fun` stands
-inside the first argument of a view the module itself writes.
+are applied.
 
 A plugin may also watch a tag, the attribute that marks values of a kind, as
-`@maker` marks what makes an atom, an action or a view. Each place inside a
+`@maker` might mark a resource factory. Each place inside a
 function that names a value the tag reaches, itself or through the functions
 it calls, is then a place with `tagged`: the tag, the name as written, the
 marked value it ends at, and in `inside` the functions around the place from
@@ -285,10 +276,7 @@ the nearest outwards, each with the services of its arrow and whether its
 row is open. The task of a handler runs later, so the functions around a
 `task` are not around what is inside it. A function that needs a service
 marked `@owner` reaches nothing to those that name it: what is made under
-such a service belongs to its handler, as what a component's setup makes
-belongs to the instance (`Setup` is marked so). The UI plugin refuses
-(`FLICK-U006`) a maker named in a render, a function whose services are
-`Atom.Read` alone.
+such a service belongs to its handler.
 
 A watched service is also a place where the function expected names it and
 the code given there asks for more: a service or an error its row does not
@@ -296,9 +284,7 @@ allow. The place carries `lacking`: the function expected, what is not
 allowed as the compiler words it, the services as shown and by qualified
 name, and the errors. The compiler refuses such code itself (`FLICK-E002`);
 an error the plugin gives at the span of the place stands for the
-compiler's, so the plugin can say where the code belongs. The UI plugin
-does so for a render that does more than read atoms (`FLICK-U004`) and for
-the setup of a component.
+compiler's, so the plugin can say where the code belongs.
 
 The tag `@cell` marks a type whose values hold one value each. Where a
 value that is no function would hold such a type at every type its
@@ -306,7 +292,7 @@ variables stand for, the compiler refuses it (`FLICK-T072`) and the place is
 one with `tagged`: the tag, in `named` the value's type as shown, in
 `reaches` the marked type, and nothing in `inside`; `binding` names the
 value, if it has a name. An error the plugin gives there stands for the
-compiler's, as above: the UI plugin says it of an atom (`FLICK-U005`).
+compiler's.
 
 ```rust
 fn check_calls(&self, calls: &[CallSite], state: &[u8]) -> Vec<Diagnostic> {
@@ -322,9 +308,7 @@ The plugin is asked once per module, with the calls of the names its
 package watches and the state its `collect` made; a module with no such
 call does not reach it, and a package without `watch` is asked nothing.
 `check-calls` only adds errors: the call itself the compiler has checked
-already. The checks of `std` work so, and keep the compiler's own codes: a
-policy bound that is not a positive integer is `FLICK-U001`, and a constant
-that fails the check of its refined type is `FLICK-D006`.
+already. For example, `std` reports `FLICK-D006` for a constant that fails the check of its refined type.
 
 ## Target facts projections
 

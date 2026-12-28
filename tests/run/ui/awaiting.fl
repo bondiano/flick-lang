@@ -1,73 +1,25 @@
-// `Ui.awaiting` over two tasks held by gates: both wait, then one loads,
-// then the other fails, each view showing its fallback, value or failure.
 module App.Main exposing (main)
 
 import Host
 import Platform
-import RawCause
-import Failure
-import Deferred
-import Atom
-import Ui.Dom
-import Ui exposing (plugin ui)
+import Ui.Core as Core
+import Ui.Command as C
 
-type error Offline = Offline
-  deriving Show
+request : Core.Policy -> String -> C.Request String
+let request policy value = {
+  owner = { path = Core.root_path "Search"; generation = 1 }
+  name = "load"
+  policy
+  value
+}
 
-setup : Unit ->{IO} Unit
-foreign setup from "./dom.mjs" "setup"
-  arity 0
 
-settle : Unit ->{Async} Unit
-foreign settle from "./dom.mjs" "settle"
-  arity 0
-
-text : Unit ->{IO} String
-foreign text from "./dom.mjs" "text"
-  arity 0
-
-report : Failure e ->{Host.Console} Unit
-let report failure =
-  Platform.stdout_line ("supervisor: " ++ RawCause.describe (Failure.inspect failure))
-
-main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
+main : Unit ->{Host.Console} Unit
 let main () =
-  setup ()
-  let name_gate : Deferred.Deferred none String = Deferred.make ()
-  let offline_gate : Deferred.Deferred {Offline} String = Deferred.make ()
-  let name = Atom.task (task { Deferred.await_ name_gate })
-  let offline = Atom.task (task { Deferred.await_ offline_gate })
-  match Ui.Dom.container "app" with
-  | None -> Platform.stdout_line "no container"
-  | Some root -> provide Atom.layer {
-    scope s {
-      let _mounted =
-        Fiber.spawn
-          s
-          report
-          (task {
-            let name_view =
-              Ui.awaiting (fun _ -> ui { text "[failed]" }) (ui { text "[waiting]" }) (fun n -> ui {
-                text ("[" ++ n ++ "]")
-              })
-            let offline_view =
-              Ui.awaiting
-                (fun _ -> ui { text "[offline]" })
-                (ui { text "[waiting]" })
-                (fun n -> ui { text ("[" ++ n ++ "]") })
-            let app = ui {
-              Ui.render name_view name
-              Ui.render offline_view offline
-            }
-            Ui.Dom.mount root report app
-          })
-      settle ()
-      Platform.stdout_line (text ())
-      let _ = Deferred.complete_with (task { "ada" }) name_gate
-      settle ()
-      Platform.stdout_line (text ())
-      let _ = Deferred.complete_with (task { Fail.fail Offline }) offline_gate
-      settle ()
-      Platform.stdout_line (text ())
-    }
-  }
+  let submit = fun name -> C.submit (request (Core.Queue 1) name)
+  let queued = C.empty |> submit "first" |> submit "second" |> submit "rejected"
+  Platform.stdout_line (String.join "," (List.map .value (C.waiting queued)))
+  let promoted = C.finish 0 queued
+  Platform.stdout_line (String.join "," (List.map .request.value (C.active promoted)))
+  let done = C.close promoted
+  Platform.stdout_line (show (List.is_empty (C.waiting done) && List.is_empty (C.active done)))

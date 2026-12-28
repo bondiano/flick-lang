@@ -318,12 +318,20 @@ test("nothing the runtime's index reaches imports Effect", () => {
   const visit = (url: URL): void => {
     if (seen.has(url.href)) return;
     seen.add(url.href);
-    for (const [, spec] of readFileSync(url, "utf8").matchAll(/from "([^"]+)"/g)) {
+    for (const [, spec] of readFileSync(url, "utf8").matchAll(/from ["']([^"']+)["']/g)) {
       if (spec === undefined || spec.startsWith("node:")) continue;
+      if (spec === "@flick-lang/runtime/browser") {
+        // Follow our own public export through the same package map as Node.
+        const browser = new URL(import.meta.resolve(spec));
+        assert.ok(browser.href.startsWith(new URL("../dist/browser/", import.meta.url).href));
+        visit(browser);
+        continue;
+      }
       assert.ok(spec.startsWith("."), `${url.pathname} imports ${spec}`);
       visit(new URL(spec, url));
     }
   };
   visit(new URL("../src/rt/index.ts", import.meta.url));
   assert.ok(seen.size > 10);
+  assert.ok(seen.has(new URL("../dist/browser/tree.mjs", import.meta.url).href));
 });

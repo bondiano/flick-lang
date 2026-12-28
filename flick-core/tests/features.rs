@@ -100,7 +100,7 @@ fn settings(release: bool) -> Settings<'static> {
         root: None,
         backend: Backend::Effect,
         effect_bridge: EffectBridge::Absent,
-        ui: None,
+
         runners: &[],
         environment: None,
     }

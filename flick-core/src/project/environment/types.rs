@@ -108,8 +108,6 @@ pub struct TargetOverride {
     pub options: BTreeMap<String, Vec<String>>,
     /// Explicit JS runtime override (`Some(true)` = `rt`, `Some(false)` = `effect`).
     pub rt: Option<bool>,
-    /// Explicit UI renderer override (`--ui` or `[target.js] ui`).
-    pub ui: Option<String>,
     /// Explicit Effect-adapter availability override (when the caller already computed it).
     pub effect_adapter: Option<bool>,
     /// True during `flick test` so reachability checks test suites rather than app entries.
@@ -145,8 +143,6 @@ pub struct ResolvedEnvironment {
     pub tags: BTreeSet<String>,
     /// True when `[build] environment` was explicitly set (enables `FLICK-E020` gated-service checks).
     pub explicit_environment: bool,
-    /// Custom UI renderer specifier (`[target.js] ui` or `--ui`), if configured.
-    pub ui: Option<String>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]

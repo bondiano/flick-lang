@@ -1,0 +1,189 @@
+/// Pure typed form updates. A draft can contain incomplete input. Only the
+/// validated payload is eligible for submission.
+module Ui.Form exposing (
+  Field,
+  Issue,
+  Spec,
+  Model,
+  Msg(..),
+  Submission,
+  init,
+  update,
+  field_error,
+  input,
+  submit,
+)
+
+import Ui.Node as N
+import Ui.Core as Core
+
+/// The key identifies a field in messages and validation results. The name
+/// is the HTML field name. Each mounted form supplies its own ID prefix.
+type alias Field draft key = {
+  key : key
+  name : String
+  label : String
+  input_type : String
+  read : draft -> String
+  write : String -> draft -> draft
+}
+
+type alias Issue key = { key : key; message : String }
+  deriving Schema
+
+type alias Spec draft key payload = {
+  initial : draft
+  fields : List (Field draft key)
+  validate : draft -> Result (List (Issue key)) payload
+}
+
+type alias Model draft key = {
+  draft : draft
+  touched : List key
+  submitted : Bool
+  errors : List (Issue key)
+  server : List (Issue key)
+  sequence : Int
+  pending : Option Int
+} deriving Schema
+
+type Msg key =
+  | Input key String
+  | Touch key
+  | Submit
+  | Accepted Int
+  | Rejected Int (List (Issue key))
+  | Reset
+
+/// Responses carry the same attempt number. An edit or reset invalidates
+/// an outstanding response without reusing its number.
+type alias Submission payload = { attempt : Int; payload : payload }
+
+init : Spec draft key payload -> Model draft key
+let init spec = {
+  draft = spec.initial
+  touched = []
+  submitted = false
+  errors = []
+  server = []
+  sequence = 0
+  pending = None
+}
+
+validate : Spec draft key payload -> draft -> List (Issue key)
+let validate spec draft =
+  match spec.validate draft with
+  | Err issues -> issues
+  | Ok _ -> []
+
+touch : Eq key => key -> Model draft key -> Model draft key
+let touch key model =
+  if List.contains key model.touched then
+    model
+  else
+    ({ ...model; touched = List.append model.touched [key] })
+
+edit : Eq key => Spec draft key payload -> Model draft key -> key -> String -> Model draft key
+let edit spec model key value =
+  match List.find (_.key == key) spec.fields with
+  | None -> model
+  | Some field ->
+    let draft = field.write value model.draft
+    let changed = {
+      ...model
+      draft
+      errors = validate spec draft
+      server = List.filter (_.key != key) model.server
+      pending = None
+    }
+    touch key changed
+
+send : Spec draft key payload -> Model draft key -> Core.Next (Model draft key) (Submission payload)
+let send spec model =
+  if Option.is_some model.pending then
+    Core.stay model
+  else
+    let next = { ...model; submitted = true; server = [] }
+    match spec.validate model.draft with
+    | Err errors -> Core.stay { ...next; errors }
+    | Ok payload ->
+      let attempt = model.sequence + 1
+      Core.with_cmd { ...next; errors = []; sequence = attempt; pending = Some attempt } {
+        attempt
+        payload
+      }
+
+finish : Int -> List (Issue key) -> Model draft key -> Model draft key
+let finish attempt issues model =
+  if model.pending == Some attempt then ({ ...model; server = issues; pending = None }) else model
+
+update :
+  Eq key =>
+  Spec draft key payload ->
+  Model draft key ->
+  Msg key ->
+  Core.Next (Model draft key) (Submission payload)
+let update spec model = fun
+  | Input key value -> Core.stay (edit spec model key value)
+  | Touch key -> Core.stay (touch key { ...model; errors = validate spec model.draft })
+  | Submit -> send spec model
+  | Accepted attempt -> Core.stay (finish attempt [] model)
+  | Rejected attempt issues -> Core.stay (finish attempt issues model)
+  | Reset -> Core.stay { ...init spec; sequence = model.sequence }
+
+/// Report only errors the user has touched, submitted or received from the server.
+field_error : Eq key => Model draft key -> key -> Option String
+let field_error model key =
+  let visible =
+    if model.submitted || List.contains key model.touched then
+      List.append model.server model.errors
+    else
+      model.server
+  List.find (_.key == key) visible |> Option.map .message
+
+attr : String -> String -> N.Attr
+let attr name value = { name; value }
+
+described : String -> Option String -> List N.Attr
+let described id = fun
+  | None -> [attr "aria-invalid" "false"]
+  | Some _ -> [attr "aria-invalid" "true", attr "aria-describedby" (id ++ "-error")]
+
+alert : String -> Option String -> N.Node msg
+let alert id = fun
+  | None -> N.empty
+  | Some message ->
+    N.element N.Stack [attr "id" (id ++ "-error"), attr "role" "alert"] [] [N.text message]
+
+/// A labelled field with a controlled value and a matching error description.
+input : Eq key => String -> (Msg key -> msg) -> Model draft key -> Field draft key -> N.Node msg
+let input prefix lift model field =
+  let id = prefix ++ "-" ++ field.name
+  let label = id ++ "-label"
+  let attrs = [
+    attr "id" id,
+    attr "aria-labelledby" label,
+    attr "type" field.input_type,
+    attr "name" field.name,
+    attr "value" (field.read model.draft),
+  ]
+  let issue = field_error model field.key
+  let binding = N.on_input (fun value -> lift (Input field.key value))
+  N.keyed
+    id
+    (N.stack [
+      N.element N.Stack [attr "id" label] [] [N.text field.label],
+      N.element
+        N.Input
+        (List.append attrs (described id issue))
+        [binding, N.on_blur (lift (Touch field.key))]
+        [],
+      alert id issue,
+    ])
+
+/// A primary action with synchronous default prevention for an enclosing form.
+submit : (Msg key -> msg) -> Model draft key -> String -> N.Node msg
+let submit lift model label =
+  let attrs = if Option.is_some model.pending then [attr "disabled" ""] else []
+  let binding = { ...N.on_click (lift Submit); prevent_default = fun _ -> N.PreventDefault }
+  N.element N.Button (List.append [attr "type" "submit"] attrs) [binding] [N.text label]

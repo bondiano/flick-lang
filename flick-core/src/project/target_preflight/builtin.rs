@@ -113,10 +113,10 @@ impl BuiltinPreflight {
 
     /// Whether item `at` is a foreign binding only the Effect adapter
     /// implements, with the UI renderer `ui`.
-    pub(super) fn needs_adapter(&self, at: usize, ui: Option<&str>) -> bool {
+    pub(super) fn needs_adapter(&self, at: usize) -> bool {
         let foreign = self.items[at].foreign.as_ref();
         (foreign.and_then(|f| Some((f.export.as_ref()?, f.effect))))
-            .is_some_and(|((from, export), effect)| needs_adapter_of(from, export, effect, ui))
+            .is_some_and(|((from, export), effect)| needs_adapter_of(from, export, effect))
     }
 
     /// The items of the modules that are not `unavailable`.

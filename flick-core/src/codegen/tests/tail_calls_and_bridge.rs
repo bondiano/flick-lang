@@ -134,15 +134,12 @@ fn a_loop_walks_a_list_by_offset_unless_its_rest_escapes() {
 }
 
 #[test]
-fn an_atom_write_names_its_place() {
-    let text = "module App.Counter exposing (..)\n\nimport Atom\nimport Action\nimport Ui\n\
-         count : Atom.Writable Float\nlet count = Atom.make 0\n\
-         reset : Action.Action Ui.ClickSnapshot\n\
-         let reset = Action.exhaust (fun _ -> task {\n  Atom.set count 0\n  Atom.update count (+ 1)\n})\n";
-    let code = compile(text);
-    // each write's `CallSite` is the record of its own place
-    assert!(code.contains("place: \"App.Counter:10\""), "{code}");
-    assert!(code.contains("place: \"App.Counter:11\""), "{code}");
+fn a_portable_view_needs_no_renderer_imports() {
+    let code = compile(
+        "module App.Counter exposing (view)\nimport Ui.Node as N\nview : Int -> N.Node Unit\nlet view n = N.button [N.on_click ()] [N.text (show n)]\n",
+    );
+    assert!(code.contains("button"), "{code}");
+    assert!(!code.contains("react-dom"), "{code}");
 }
 
 #[test]

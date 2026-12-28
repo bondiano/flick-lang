@@ -5,12 +5,9 @@ module Progress exposing (mount, mount_tour, mount_rail)
 import Elements exposing (icon)
 import Host
 import Platform
-import RawCause
-import Failure
 import Ui exposing (Ui, plugin ui)
-import Ui.Dom
 import App
-import Atom
+import Site
 
 type alias Exercise = {
   key : String
@@ -329,12 +326,12 @@ let tour_view input progress =
       tour_action input.ru progress.last_id input.lessons
   }
 
-report : Failure e ->{Host.Console} Unit
-let report failure = Platform.stderr_line (RawCause.describe (Failure.inspect failure))
+report : String ->{Host.Console} Unit
+let report = Platform.stderr_line
 
 mount : Input ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
 let mount input =
-  match Ui.Dom.container input.id with
+  match Site.container input.id with
   | None -> App.fail "Missing course progress container"
   | Some root ->
     let mut done_keys = []
@@ -347,16 +344,14 @@ let mount input =
       | Some ex -> ex.key
       | None -> ""
     sync_course_board finished next_key
-    provide Atom.layer {
-      ignore (Ui.Dom.mount
-        root
-        report
-        (Ui.render (Ui.view (fun () -> course_view input finished)) ()))
+    Site.mount root () (fun _ _ -> course_view input finished) {
+      report = fun _ -> report
+      boot = Site.idle
     }
 
 mount_tour : TourInput ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
 let mount_tour input =
-  match Ui.Dom.container input.id with
+  match Site.container input.id with
   | None -> App.fail "Missing tour progress container"
   | Some root ->
     let mut seen = []
@@ -368,11 +363,9 @@ let mount_tour input =
     }
     let progress = { seen_ids = seen; done_keys; last_id = tour_last () }
     sync_tour_board progress.seen_ids progress.done_keys progress.last_id
-    provide Atom.layer {
-      ignore (Ui.Dom.mount
-        root
-        report
-        (Ui.render (Ui.view (fun () -> tour_view input progress)) ()))
+    Site.mount root () (fun _ _ -> tour_view input progress) {
+      report = fun _ -> report
+      boot = Site.idle
     }
 
 mount_rail : RailInput ->{IO} Unit

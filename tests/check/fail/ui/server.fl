@@ -1,23 +1,8 @@
-// Server markup reads the registry of a request: rendering needs one
-// provided, and nothing renders with it once its `provide` ends.
-module App.Main exposing (outside, after)
+module App.Server exposing (..)
 
-import Atom
-import Ui exposing (Ui)
-import Ui.Server
+import Ui.Html as Html
 
-count : Atom.Writable Float
-let count = Atom.make 0
+bad : String -> Result String String
+let bad raw = Html.render raw
 
-page : Ui
-let page = Ui.render (Ui.view (fun () -> Ui.text (show (Atom.value count)))) ()
-
-outside : Unit ->{Async} String
-let outside () = Ui.Server.render page
-//               ^^^^^^^^^^^^^^^^^^^^^ FLICK-E002 does not allow service `Registry`
-
-after : Unit ->{Async} String
-let after () =
-  provide Atom.layer { Atom.set count 1 }
-  Ui.Server.render page
-//^^^^^^^^^^^^^^^^^^^^^ FLICK-E002 does not allow service `Registry`
+//~ FLICK-T003 @6:27-6:30 expected `Node _`, found `String`

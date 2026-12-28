@@ -1,29 +1,21 @@
-module App.Components exposing (..)
+module App.Components exposing (family)
 
-import Ui exposing (Ui, plugin ui)
+import Ui.Core as Core
+import Ui.Component as Child
+import Ui.Node as N
 
-type alias Props = { label : String }
-
-type alias Badge = Ui.Component Props
-
-render : Badge -> Props -> Ui
-let render badge props = ui {
-  let local = badge
-  let widgets = { badge = local }
-  let preserved : Badge = local
-  local props
-  widgets.badge props
-  (if props.label == "" then badge else preserved) props
-  ({ label = "piped" } |> local)
-  Ui.component preserved props
-  (fun (p : Props) -> local p) props
+child : Core.Program Int Unit (N.Node Unit) (Child.Action Never Int)
+let child = {
+  name = "Count"
+  init = 0
+  update = fun n () -> Core.with_cmd (n + 1) (Child.Emit (n + 1))
+  view = fun n -> N.button [N.on_click ()] [N.text (show n)]
 }
 
-choose : Badge -> Unit -> Badge
-let choose badge () = badge
-
-returned : Badge -> Props -> Ui
-let returned badge props = ui { choose badge () props }
-
-outside : Badge -> Props -> Ui
-let outside badge props = Ui.component badge props
+family : Child.Family Int Int Never Int Unit Never
+let family = {
+  name = "Parent"
+  init = 0
+  update = fun _ n -> Core.stay n
+  view = fun n -> [Child.nodes [N.text (show n)], Child.child "a" child identity, Child.child "b" child identity]
+}

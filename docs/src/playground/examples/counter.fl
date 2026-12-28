@@ -1,31 +1,22 @@
-// A counter: an atom holds the state, a click updates it, the view shows it.
+// The model is a number. The browser sends Increment on each click.
 module Main exposing (main)
 
-import Atom
-import Ui exposing (plugin ui, plugin component)
-import Ui.Event
-import Host
-import Ui.Dom
-import App
+import Ui.Browser as Browser
+import Ui.Core as Core
+import Ui.Node as N
 
-count : Atom.Writable Int
-let count = Atom.make 0
+type Msg = Increment
 
-component counter () = ui {
-  div { class_name = "counter" }
-    button
-      {
-        disabled = false
-        on_click = Ui.Event.exhaust (fun _ -> task { Atom.update count (+ 1) })
-      }
-      text "+1"
-    text " clicked \{Atom.value count} times"
-}
+update : Int -> Msg -> Core.Next Int Never
+let update count = fun
+  | Increment -> Core.stay (count + 1)
 
-main : Unit ->{IO, Host.Clock, Host.Console, Host.Random, Async; AppError} Unit
-let main () =
-  match Ui.Dom.container "app" with
-  | None -> App.fail "the page has no #app"
-  | Some root -> provide Atom.layer {
-    ignore (Ui.Dom.mount root (fun _ -> ()) (Ui.render counter ()))
-  }
+view : Int -> N.Node Msg
+let view count =
+  N.element (N.Html "div") [{ name = "class"; value = "counter" }] [] [
+    N.button [N.on_click Increment] [N.text "+1"],
+    N.text " clicked \{count} times",
+  ]
+
+main : Unit ->{IO, Async} Unit
+let main () = Browser.mount "app" { name = "Counter"; init = 0; update; view }

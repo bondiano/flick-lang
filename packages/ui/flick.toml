@@ -4,15 +4,11 @@ schema-version = 1
 name = "ui"
 version = "0.5.0"
 flick = ">=0.5, <0.6"
-when = "js"
-# its runtime half takes Flick values as the JS backend hands them over
-abi = { "flick.javascript-ffi" = "^0.1.0" }
 plugin = "plugin/component.wasm"
-plugin-sha256 = "24aac9d399765789b75820a21b9e9c1786a227dfd04d2d87c6f5948198036b7f"
+plugin-sha256 = "2397e1d431208dd593b9093b95030b2041d4857ce8df71fae8764a3143c0d1ee"
 
 [project]
 kind = "lib"
 
 [dependencies]
 std = "0.5.0"
-stream = "0.5.0"

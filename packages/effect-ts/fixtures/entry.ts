@@ -68,7 +68,7 @@ const programs: Readonly<Record<string, () => Effect.Effect<unknown, unknown, un
         yield* Effect.sleep(20);
       }),
     ),
-  devtools: () => Effect.withSpan(Effect.andThen(Effect.logDebug("atom App.count"), say("done")), "App.go"),
+  devtools: () => Effect.withSpan(Effect.andThen(Effect.logDebug("update App.count"), say("done")), "App.go"),
   "host-root": hostRoot,
   "host-own": () => provideFake(perform("Host.Console", "stdout_line", ["mine"])),
   "host-provide": () => perform("Host.Console", "stdout_line", ["provided"]),

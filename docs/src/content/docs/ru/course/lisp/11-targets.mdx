@@ -194,7 +194,7 @@ Flick есть два разных пути в Wasm:
 | **Flick VM** | `flick build --target vm` (`--exe`) | Быстрый цикл разработки, переносимый `.fvm`, песочница `flick-vm-wasm` | `File.node`, `App.Stdin.live` |
 | **Go (натив)** | `flick build --target go --profile release` | Автономный CLI-бинарник, мгновенный старт, интерактивный TTY REPL | `File.node`, нативный `TerminalNode` |
 | **Node.js** | `flick build --target js --runtime rt\|effect` | Интеграция с JS/TS, npm и serverless | `File.node`, `App.Stdin.live` |
-| **Браузер** | `Ui.Dom` + `@flick-lang/astro` / `js/browser` | Живые веб-REPL, интерактивная документация, песочницы без бэкенда | Виртуальные `FileSystem`, `Terminal`, `Console` |
+| **Браузер** | `Ui.Browser` + `@flick-lang/astro` / `js/browser` | Живые веб-REPL, интерактивная документация, песочницы без бэкенда | Виртуальные `FileSystem`, `Terminal`, `Console` |
 
 В финальной [Главе 12. Итоги и куда расти дальше](../12-conclusion/) подведём
 черту, соберём идеи для расширений и посмотрим, как развивают интерпретатор до

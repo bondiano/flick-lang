@@ -1,30 +1,27 @@
-// Serializable atoms take their keys from the bindings that define them:
-// `Module.name`, and `Module.name/key` for each atom of a family. The state
-// a server hands over lists each serializable atom of the registry with its
-// coded value, and no other atom.
 module App.Main exposing (main)
 
-import Atom
-import Codec
-import Schema
 import Host
 import Platform
-import Ui.Server
+import Ui.Core as Core
+import Ui.Node as N
+import Ui.Web as Web
 
-count : Atom.Writable Float
-let count = Atom.serializable (Codec.json Schema.number) (Atom.make 0)
+type alias Model = { count : Int; draft : String }
+  deriving Schema
 
-draft : String -> Atom.Writable String
-let draft = Atom.serializable_family (Codec.json Schema.string) (fun _ -> Atom.make "")
-
-local : Atom.Writable Float
-let local = Atom.make 7
-
-main : Unit ->{Host.Console; AppError} Unit
-let main () = provide Atom.layer {
-  Atom.set count 3
-  Atom.set (draft "intro") "hello"
-  Atom.set (draft "outro") "bye"
-  Atom.set local 8
-  Platform.stdout_line (Ui.Server.state "app")
+app : Web.Application Model Unit Never
+let app = Web.application Model.schema {
+  name = "Page"
+  init = { count = 0; draft = "" }
+  update = fun model () -> Core.stay { ...model; count = model.count + 1 }
+  view = fun model -> N.stack [N.text (show model.count), N.input model.draft []]
 }
+
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let value = { count = 3; draft = "</script> & hello" }
+  let text = Result.with_default "" (app.encode "A" value)
+  Platform.stdout_line (show (not (String.contains "<" text)))
+  Platform.stdout_line (show (app.decode "A" text == Ok value))
+  Platform.stdout_line (show (Result.is_err (app.decode "B" text)))

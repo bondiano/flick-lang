@@ -734,9 +734,7 @@ The core class `CallSite` of the module `CallSite` is the place of a use:
 `Module.name` of the top-level definition around it, or `Module`. The
 checker gives it, never an instance: a function with `CallSite =>` in its
 signature passes on its caller's, and any other use gets its own place.
-`Atom.set` names the place of the write in a debug log, a serializable
-atom takes its key from the definition, and `todo`, `echo` and `let
-assert` name their place this way.
+`todo`, `echo` and `let assert` use this information to report the call site.
 
 ```flick
 # import CallSite exposing (CallSite)

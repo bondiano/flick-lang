@@ -6,8 +6,8 @@
 /// `/profile/<name>/favorites` and `/article/<slug>`.
 module Conduit.Client.Route exposing (..)
 
-import Atom
-import Ui exposing (Ui, plugin ui)
+import Ui.Node as N
+import Ui.Router as Router
 
 /// The tab of a profile beside its own articles.
 type Tab = Favorites
@@ -32,10 +32,6 @@ type Page =
 home : Page
 let home = Home { feed = None; page = None }
 
-/// The page the browser shows; writing it navigates.
-current : Atom.Writable Page
-let current = Atom.route Page.url home
-
-/// A link to `target`, which navigates without a reload.
-to : Page -> List Ui -> Ui
-let to target children = ui { route_link { route = current; url = Page.url; to = target } children }
+/// A link to a typed page, intercepted by the history host.
+to : Page -> List (N.Node msg) -> N.Node msg
+let to = Router.link Page.url

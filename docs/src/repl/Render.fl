@@ -17,7 +17,7 @@ import State exposing (
   is_expanded,
   tr,
 )
-import Atom
+import Site
 import Ui exposing (Ui, plugin ui)
 import Ui.Event
 
@@ -47,7 +47,7 @@ let excerpt_line m line = ui {
     empty
 }
 
-fix_button : Atom.Writable Model -> Locale -> DiagFix -> Ui
+fix_button : Site.Port Model -> Locale -> DiagFix -> Ui
 let fix_button model locale fix =
   if fix.safe && fix.rewritten != "" then
     Ui.with_host
@@ -65,7 +65,7 @@ let fix_button model locale fix =
         Ui.fragment (render_inline_code "fr-inline-code" fix.message)
     }
 
-render_diagnostic : Atom.Writable Model -> Model -> DiagnosticView -> Ui
+render_diagnostic : Site.Port Model -> Model -> DiagnosticView -> Ui
 let render_diagnostic model m diag =
   let sev_cls = if diag.severity == "warning" then "fr-diag-warn" else "fr-diag-err"
   ui {
@@ -95,7 +95,7 @@ let render_streams stdout stderr = ui {
   if stderr != "" then pre { class_name = "fr-stderr" } (text stderr) else empty
 }
 
-render_value_body : Atom.Writable Model -> Model -> Cell -> Ui
+render_value_body : Site.Port Model -> Model -> Cell -> Ui
 let render_value_body model m cell =
   let out = cell.output
   let expanded = is_expanded cell.id m.expanded_cells
@@ -136,7 +136,7 @@ let render_value_body model m cell =
           empty
   }
 
-render_doc_section : Atom.Writable Model -> Locale -> DocSectionView -> Ui
+render_doc_section : Site.Port Model -> Locale -> DocSectionView -> Ui
 let render_doc_section model locale sec = ui {
   div { class_name = "fr-doc-section" }
     pre { class_name = "fr-doc-header" }
@@ -149,7 +149,7 @@ let render_doc_section model locale sec = ui {
         text (tr locale "(no documentation comment)" "(нет комментария документации)")
 }
 
-render_diagnostics_body : Atom.Writable Model -> Model -> CellOutput -> Ui
+render_diagnostics_body : Site.Port Model -> Model -> CellOutput -> Ui
 let render_diagnostics_body model m out = ui {
   div { class_name = "fr-diag-list" }
     Ui.fragment (List.map (render_diagnostic model m) out.diagnostics)
@@ -227,7 +227,7 @@ let declaration_note locale msg =
       "Added to the session; `:t <name>` shows its type."
       "Добавлено в сессию; `:t <имя>` покажет тип."
 
-render_pending_let_bang : Atom.Writable Model -> Model -> Cell -> Ui
+render_pending_let_bang : Site.Port Model -> Model -> Cell -> Ui
 let render_pending_let_bang model m cell =
   let note =
     if cell.output.message == "depends_on_pending" then
@@ -260,7 +260,7 @@ let render_pending_let_bang model m cell =
           text (tr m.locale "Run" "Запустить")
   }
 
-cell_body : Atom.Writable Model -> Model -> Cell -> Ui
+cell_body : Site.Port Model -> Model -> Cell -> Ui
 let cell_body model m cell =
   let out = cell.output
   match out.tag with
@@ -281,7 +281,7 @@ let cell_body model m cell =
   | "diagnostics" -> render_diagnostics_body model m out
   | _ -> render_runtime_outcome m.locale out
 
-render_cell_output : Atom.Writable Model -> Model -> Cell -> Ui
+render_cell_output : Site.Port Model -> Model -> Cell -> Ui
 let render_cell_output model m cell =
   let out = cell.output
   let cell_cls =

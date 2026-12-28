@@ -1,42 +1,30 @@
-// Server markup with a registry per request: two requests render at once,
-// each with its own value of the same atom, and a field shows its state.
 module App.Main exposing (main)
 
-import Atom
-import Ui.Server
 import Host
 import Platform
-import Ui exposing (plugin ui)
+import Ui.Core as Core
+import Ui.Node as N
+import Ui.Web as Web
+import Ui.Web.Root as Root
 
-settle : Unit ->{Async} Unit
-foreign settle from "./dom.mjs" "settle"
-  arity 0
+type alias Model = { count : Int; draft : String }
+  deriving Schema
 
-count : Atom.Writable Float
-let count = Atom.make 0
-
-name : Atom.Writable String
-let name = Atom.make ""
-
-page : Ui.View Unit
-let page =
-  Ui.view (fun () -> ui {
-    div { class_name = "page" }
-      paragraph (text ("count " ++ show (Atom.value count)))
-      Ui.field { bind = name; placeholder = "Name"; on_input = None }
-  })
-
-request : Float ->{Async} String
-let request n = provide Atom.layer {
-  Atom.set count n
-  Atom.set name ("user " ++ show n)
-  // the other request writes its own registry meanwhile
-  settle ()
-  Ui.Server.render (Ui.render page ())
+app : Web.Application Model Unit Never
+let app = Web.application Model.schema {
+  name = "Page"
+  init = { count = 0; draft = "" }
+  update = fun model () -> Core.stay { ...model; count = model.count + 1 }
+  view = fun model -> N.stack [N.text (show model.count), N.input model.draft []]
 }
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+
+main : Unit ->{Host.Console} Unit
 let main () =
-  let (first, second) = parallel (task { request 1 }) (task { request 2 })
-  Platform.stdout_line first
-  Platform.stdout_line second
+  let first = { count = 1; draft = "user 1" }
+  let second = { count = 2; draft = "user 2" }
+  let output = Result.with_default "" (Root.render app "A" first)
+  let other = Result.with_default "" (Root.render app "B" second)
+  Platform.stdout_line (show (String.contains "user 1" output && not (String.contains "user 2" output)))
+  Platform.stdout_line (show (String.contains "user 2" other && not (String.contains "user 1" other)))
+  Platform.stdout_line (show (Result.is_err (Root.render app "bad id" first)))

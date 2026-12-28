@@ -1,147 +1,89 @@
-/// The home page: the global feed, the feed of the authors the reader
-/// follows, or the articles of a tag, ten a page, and the popular tags.
-/// Each feed is a query of its own, one per reader, list and page, so
-/// going back to a page shows it at once.
-module Conduit.Client.Home exposing (Listing(..), Feed, page, tags, feeds)
+module Conduit.Client.Home exposing (page)
 
-import Conduit.Api as Api
-import Conduit.Model exposing (ArticlesBody)
-import Conduit.Problem exposing (Unauthorized(..))
 import Conduit.Client.Route as Route exposing (Page(..))
-import Conduit.Client.Session as Session
-import Conduit.Client.View as View
-import HttpApi
-import Atom
-import Ui exposing (Ui, plugin ui, plugin component)
+import Conduit.Client.State exposing (Model)
+import Conduit.Client.View as View exposing (Ui, box, el, anchor, tab)
+import Ui.Node as N exposing (text)
 
-/// Which articles a feed lists.
-type Listing = Global | Following | Tagged String
-  deriving Eq, Hash, Show
-
-/// A feed of a reader: their token, its listing and its page from 1.
-type Feed = Feed (Option String) Listing Int
-  deriving Eq, Hash, Show
-
-/// A page of every article, or of those of `tag`.
-listing_of :
-  Option String ->
-  Option String ->
-  Option Float ->{Async; HttpApi.ClientError, Unauthorized}
-  ArticlesBody
-let listing_of jwt tag offset =
-  let query = { tag; author = None; favorited = None; limit = Some 10; offset }
-  Session.call
-    { path = (); query; headers = Session.credentials jwt; payload = () }
-    Api.Articles.endpoints.list_articles
-
-/// The articles of a feed.
-load : Feed -> Eff {Async} {HttpApi.ClientError, Unauthorized} ArticlesBody
-let load feed = task {
-  match feed with
-  | Feed jwt listing number ->
-    let offset = Some (Int.to_float ((number - 1) * 10))
-    match listing with
-    | Following ->
-      let query = { limit = Some 10; offset }
-      Session.call
-        { path = (); query; headers = Session.credentials jwt; payload = () }
-        Api.Articles.endpoints.feed
-    | Global -> listing_of jwt None offset
-    | Tagged t -> listing_of jwt (Some t) offset
-}
-
-/// Every feed as a query that a change of articles loads again.
-feeds : Atom.Family Feed (Atom.Atom (Atom.Async ArticlesBody {HttpApi.ClientError, Unauthorized}))
-let feeds = Atom.family (fun feed -> Atom.query ["articles"] (load feed))
-
-/// The tags in use.
-tags : Atom.Atom (Atom.Async (List String) {HttpApi.ClientError})
-let tags =
-  Atom.query
-    ["articles"]
-    (task { (Session.call (Session.asking None) Api.Public.endpoints.tags).tags })
-
-/// The page of a listing at `n`.
-page_of : Listing -> Int -> Page
+page_of : Page -> Int -> Page
 let page_of listing n =
-  let number = if n == 1 then None else Some n
+  let page = if n == 1 then None else Some n
   match listing with
-  | Global -> Home { feed = None; page = number }
-  | Following -> Home { feed = Some "following"; page = number }
-  | Tagged t -> Tag t { page = number }
+  | Home query -> Home { ...query; page }
+  | Tag name _ -> Tag name { page }
+  | _ -> Route.home
 
-/// A tab of the feed toggle, `active` when it is the one shown.
-feed_tab : Bool -> Page -> String -> Ui
-let feed_tab active target label = ui {
-  View.classed
-    "nav-item"
-    item (View.anchor (if active then "nav-link active" else "nav-link") target (text label))
-}
+page_link : Page -> Int -> Int -> Ui
+let page_link listing current n =
+  let style = if n == current then "page-item active" else "page-item"
+  el "li" style [anchor "page-link" (page_of listing n) [text (Int.to_string n)]]
 
-/// The feed toggle: the reader's feed, the global one and the tag shown.
-toggle : Bool -> Listing -> Ui
-let toggle signed listing = ui {
-  let mine =
-    if signed then [feed_tab (listing == Following) (page_of Following 1) "Your Feed"] else []
+pagination : Model -> Ui
+let pagination model =
+  let current =
+    match model.page with
+    | Home listing -> listing.page
+    | Tag _ query -> query.page
+    | _ -> None
+  let pages = (model.feed.articlesCount + 9) / 10
+  let link = page_link model.page (Option.with_default 1 current)
+  if pages <= 1 then
+    N.empty
+  else
+    el "nav" "" [el "ul" "pagination" (List.map link (List.range 1 (pages + 1)))]
+
+following : Page
+let following = Home { feed = Some "following"; page = None }
+
+toggle : Bool -> Page -> Ui
+let toggle signed listing =
+  let mine = if signed then [tab (listing == following) following "Your Feed"] else []
   let tagged =
     match listing with
-    | Tagged t -> [feed_tab true (page_of listing 1) "# \{t}"]
-    | Global -> []
-    | Following -> []
-  div { class_name = "feed-toggle" }
-    View.classed
-      "nav nav-pills outline-active"
-      list (mine ++ [feed_tab (listing == Global) Route.home "Global Feed"] ++ tagged)
-}
+    | Tag name _ -> [tab true listing "# \{name}"]
+    | _ -> []
+  let global = tab (listing == Route.home) Route.home "Global Feed"
+  box "feed-toggle" [el "ul" "nav nav-pills outline-active" (mine ++ [global] ++ tagged)]
 
-/// The popular tags, each a link to its articles.
-component sidebar () = ui {
+sidebar : List String -> Ui
+let sidebar tags =
   let links =
-    match Atom.get tags with
-    | Atom.Loaded found ->
-      List.map (fun t -> View.anchor "tag-pill tag-default" (Tag t { page = None }) (text t)) found
-    | Atom.Loading -> [text "Loading tags..."]
-    | Atom.Failed _ -> [text "The tags cannot be loaded."]
-  div { class_name = "sidebar" }
-    paragraph (text "Popular Tags")
-    div { class_name = "tag-list" } links
-    div { class_name = "sidebar-note" }
-      paragraph
-        text "conduit is RealWorld's Conduit, written end to end in Flick: "
-        text "one typed contract, two targets, no glue."
-}
+    List.map (fun t -> anchor "tag-pill tag-default" (Tag t { page = None }) [text t]) tags
+  box "sidebar" [
+    el "p" "" [text "Popular Tags"],
+    box "tag-list" links,
+    box "sidebar-note" [
+      el "p" "" [
+        text
+          "conduit is RealWorld's Conduit, written end to end in Flick: one typed contract, two targets, no glue.",
+      ],
+    ],
+  ]
 
-/// The articles of the feed shown, and its pages.
-component listed (props : { listing : Listing; number : Int }) = ui {
-  let feed = Atom.at feeds (Feed (Atom.value Session.token) props.listing props.number)
-  match Atom.get feed with
-  | Atom.Loaded body ->
-    let shown =
-      if props.listing == Following then
-        View.followed body.articles
-      else
-        View.articles body.articles
-    fragment shown (View.pagination body.articlesCount props.number (page_of props.listing))
-  | Atom.Loading -> div { class_name = "article-preview" } (text "Loading articles...")
-  | Atom.Failed _ -> div { class_name = "article-preview" } (text "The articles cannot be loaded.")
-}
-
-/// The banner a visitor sees.
 banner : Ui
-let banner = ui {
-  div { class_name = "banner" }
-    div { class_name = "container" }
-      View.classed "logo-font" (heading_at H1 (text "conduit"))
-      paragraph (text "A place to share your knowledge.")
-}
+let banner =
+  box "banner" [
+    box "container" [
+      el "h1" "logo-font" [text "conduit"],
+      el "p" "" [text "A place to share your knowledge."],
+    ],
+  ]
 
-/// The home page of a listing at a page.
-component page (props : { listing : Listing; number : Int }) = ui {
-  let signed = Option.is_some (Session.signed_in ())
-  div { class_name = "home-page" }
-    if signed then empty else banner
-    div { class_name = "container page" }
-      div { class_name = "row" }
-        div { class_name = "col-md-9" } (toggle signed props.listing) (render listed props)
-        div { class_name = "col-md-3" } (render sidebar ())
-}
+page : Model -> Ui
+let page model =
+  let signed = Option.is_some model.reader
+  let listing = page_of model.page 1
+  box "home-page" [
+    if signed then N.empty else banner,
+    box "container page" [
+      box "row" [
+        box "col-md-9" [
+          toggle signed listing,
+          View.problems model.problems,
+          View.articles (listing == following) model.feed.articles,
+          pagination model,
+        ],
+        box "col-md-3" [sidebar model.tags],
+      ],
+    ],
+  ]

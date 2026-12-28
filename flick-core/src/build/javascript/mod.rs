@@ -13,11 +13,7 @@ pub use module::{map_dir, source_path, source_path_in};
 mod runner;
 pub use runner::{EntryFacts, entry_facts};
 
-use std::path::Path;
-
-use super::{
-    Backend, Settings, bindings, builtin_modules_of, effects, specifier, unconfirmed_no_alloc,
-};
+use super::{Backend, Settings, builtin_modules_of, effects, specifier, unconfirmed_no_alloc};
 use crate::codegen::{self, Resolved};
 use crate::diagnostics::{Diagnostic, codes};
 use crate::project::{Compilation, normalize};
@@ -111,13 +107,7 @@ pub fn foreign_specifier(
     module: &str,
     spec: &str,
 ) -> String {
-    // `[build] ui` stands for the renderer and the mount of `Ui` and `Action`.
-    let (spec, dir) = match settings.ui {
-        Some(ui) if bindings::UI_RENDERER.contains(&spec) => {
-            (ui, settings.root.map(Path::to_path_buf))
-        }
-        _ => (spec, (settings.source_dir)(module)),
-    };
+    let dir = (settings.source_dir)(module);
     let relative = spec.starts_with("./") || spec.starts_with("../");
     // a foreign module may have a version for Flick's own runtime beside it
     let beside = spec

@@ -33,17 +33,17 @@ import State exposing (
   source_template,
   tr,
 )
-import Atom
+import Site
 import Int
 import List
 import String
 
 /// Opens the source pane and mounts its editor with the text it last had;
 /// a guest's pane shows the host's watches and has no editor.
-open_source : Atom.Writable Model ->{Atom.Write, Async} Unit
+open_source : Site.Port Model ->{IO, Async} Unit
 let open_source model =
-  Atom.update model ({ ..._; source_open = true })
-  let m = Atom.current model
+  Site.dispatch model ({ ..._; source_open = true })
+  let m = Site.snapshot model
   let label = tr m.locale "Source module Scratch" "Исходный модуль Scratch"
   if m.peer.role != "guest" then
     ignore (
@@ -52,11 +52,11 @@ let open_source model =
     )
 
 /// Unmounts the pane's editor, keeping its text, while a host owns the session.
-park_source : Atom.Writable Model ->{IO, Atom.Write} Unit
+park_source : Site.Port Model ->{IO} Unit
 let park_source model =
   let text = source_editor_text ()
   unmount_source_editor ()
-  Atom.update model ({ ..._1; source_text = if text == "" then _1.source_text else text })
+  Site.dispatch model ({ ..._1; source_text = if text == "" then _1.source_text else text })
 
 /// The pane's text as a link or the autosave keeps it: empty while it is the template.
 pane_text : Model ->{IO} String
@@ -67,7 +67,7 @@ let pane_text m =
 
 /// Fills the pane and the watch list from a link or the autosave without
 /// saving or calculating anything: that waits for the user's Save.
-restore_pane : Atom.Writable Model -> String -> List String ->{IO, Atom.Write, Async} Unit
+restore_pane : Site.Port Model -> String -> List String ->{IO, Async} Unit
 let restore_pane model source exprs =
   let blank =
     ({
@@ -82,55 +82,55 @@ let restore_pane model source exprs =
     })
   let watches = List.map_indexed (fun i expr -> blank expr (i + 1)) exprs
   let text = if source == "" then source_template else source
-  Atom.update model ({ ..._; source_text = text; watches; next_watch = List.length exprs + 1 })
+  Site.dispatch model ({ ..._; source_text = text; watches; next_watch = List.length exprs + 1 })
   share model
   if source != "" || not (List.is_empty exprs) then open_source model
 
 /// Closes the source pane, keeping its text for the next time it opens.
-close_source : Atom.Writable Model ->{IO, Atom.Write} Unit
+close_source : Site.Port Model ->{IO} Unit
 let close_source model =
   park_source model
-  Atom.update model ({ ..._; source_open = false })
+  Site.dispatch model ({ ..._; source_open = false })
 
 /// Saves the pane's module. A save that checks is the next accepted
 /// revision and every watch is calculated again at it. One that does not,
 /// or that changes what committed phrases use in a way that cannot be
 /// swapped in place, leaves the revision and every watch's value as they
 /// were; the latter waits for Save anyway.
-save_pane : Atom.Writable Model ->{IO, Atom.Write, Async} Unit
+save_pane : Site.Port Model ->{IO, Async} Unit
 let save_pane model =
   let text = source_editor_text ()
-  Atom.update model ({ ..._; source_text = text; source_saving = true; source_note = "" })
+  Site.dispatch model ({ ..._; source_text = text; source_saving = true; source_note = "" })
   let saved =
     try Ok (save_source text) with
     | JsError err -> Err err.message
   match saved with
-  | Err message -> Atom.update model ({ ..._; source_saving = false; source_note = message })
+  | Err message -> Site.dispatch model ({ ..._; source_saving = false; source_note = message })
   | Ok saved -> accept_save model saved
 
 /// Saves the pane's module with a full reload, as `:reload!` does in the
 /// terminal: the session starts again at the next revision and replays its
 /// declarations against the new module, while every `let!` binding is lost.
 /// What a reload that saved did not bring back, for the transcript.
-reload_pane : Atom.Writable Model ->{IO, Atom.Write, Async} Option String
+reload_pane : Site.Port Model ->{IO, Async} Option String
 let reload_pane model =
   let text = source_editor_text ()
-  Atom.update model ({ ..._; source_text = text; source_saving = true; source_note = "" })
-  let locale = (Atom.current model).locale
+  Site.dispatch model ({ ..._; source_text = text; source_saving = true; source_note = "" })
+  let locale = (Site.snapshot model).locale
   let saved =
     try Ok (reload_source text (locale_code locale)) with
     | JsError err -> Err err.message
   match saved with
   | Err message ->
-    Atom.update model ({ ..._; source_saving = false; source_note = message })
+    Site.dispatch model ({ ..._; source_saving = false; source_note = message })
     None
   | Ok saved ->
     accept_save model saved
     if saved.ok then Some (reload_report locale saved) else None
 
-accept_save : Atom.Writable Model -> SourceSave ->{IO, Atom.Write, Async} Unit
+accept_save : Site.Port Model -> SourceSave ->{IO, Async} Unit
 let accept_save model saved =
-  Atom.update model (fun m -> {
+  Site.dispatch model (fun m -> {
     ...m
     source_saving = false
     source_revision = saved.revision
@@ -146,7 +146,7 @@ let accept_save model saved =
   if saved.ok then
     refresh_watches model
   else
-    Atom.update model ({ ..._1; watches = keep_watches reason _1.watches })
+    Site.dispatch model ({ ..._1; watches = keep_watches reason _1.watches })
   share model
 
 save_note : Locale -> SourceSave -> String
@@ -184,9 +184,9 @@ let reload_report locale saved =
   String.join "\n" ([head] ++ lost ++ failed)
 
 /// Calculates every watch at the accepted revision.
-refresh_watches : Atom.Writable Model ->{IO, Atom.Write, Async} Unit
+refresh_watches : Site.Port Model ->{IO, Async} Unit
 let refresh_watches model =
-  let watches = (Atom.current model).watches
+  let watches = (Site.snapshot model).watches
   if List.is_empty watches then
     ()
   else
@@ -194,21 +194,21 @@ let refresh_watches model =
 
 /// Calculates the watches `ids` with expressions `exprs` and shows what
 /// came back, unless a watch already shows a later calculation.
-calculate : Atom.Writable Model -> List Int -> List String ->{IO, Atom.Write, Async} Unit
+calculate : Site.Port Model -> List Int -> List String ->{IO, Async} Unit
 let calculate model ids exprs =
   let runs =
     try Ok (run_watches exprs) with
     | JsError err -> Err err.message
   match runs with
-  | Ok runs -> Atom.update model ({ ..._1; watches = apply_watch_runs ids runs _1.watches })
+  | Ok runs -> Site.dispatch model ({ ..._1; watches = apply_watch_runs ids runs _1.watches })
   | Err message ->
     let failed w = if List.contains w.id ids then ({ ...w; status = "failed"; message }) else w
-    Atom.update model ({ ..._1; watches = List.map failed _1.watches })
+    Site.dispatch model ({ ..._1; watches = List.map failed _1.watches })
   share model
 
 /// Calculates `expr` at the accepted revision and pins it, giving its
 /// line; an expression the watch rules refuse is not pinned.
-add_watch : Atom.Writable Model -> String ->{IO, Atom.Write, Async} Result String String
+add_watch : Site.Port Model -> String ->{IO, Async} Result String String
 let add_watch model expr =
   let runs =
     try Ok (run_watches [expr]) with
@@ -219,7 +219,7 @@ let add_watch model expr =
     match List.find (_.status == "refused") runs.results with
     | Some refused -> Err refused.message
     | None ->
-      let id = (Atom.current model).next_watch
+      let id = (Site.snapshot model).next_watch
       let watch = {
         id
         expr
@@ -231,29 +231,29 @@ let add_watch model expr =
         message = ""
       }
       let pinned = [watch]
-      Atom.update model (fun m -> {
+      Site.dispatch model (fun m -> {
         ...m
         watches = apply_watch_runs [id] runs (m.watches ++ pinned)
         next_watch = id + 1
       })
       share model
-      match List.find (_.id == id) (Atom.current model).watches with
+      match List.find (_.id == id) (Site.snapshot model).watches with
       | Some w -> Ok (watch_line w)
       | None -> Ok ""
 
 /// Unpins the watch `id`; whether there was one.
-remove_watch : Atom.Writable Model -> Int ->{IO, Atom.Write} Bool
+remove_watch : Site.Port Model -> Int ->{IO} Bool
 let remove_watch model id =
-  let had = List.any (_.id == id) (Atom.current model).watches
-  Atom.update model ({ ..._1; watches = List.filter (_.id != id) _1.watches })
+  let had = List.any (_.id == id) (Site.snapshot model).watches
+  Site.dispatch model ({ ..._1; watches = List.filter (_.id != id) _1.watches })
   share model
   had
 
 /// Hands the watches and the accepted revision to the guests of a shared
 /// session; nothing is sent when they did not change.
-share : Atom.Writable Model ->{IO, Atom.Write} Unit
+share : Site.Port Model ->{IO} Unit
 let share model =
-  let m = Atom.current model
+  let m = Site.snapshot model
   PeerIO.share_watches m.source_revision m.watches
 
 /// `#1 expr = value : Type (rev 2)`, with `rev 3 failed` and its message

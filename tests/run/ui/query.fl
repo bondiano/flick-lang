@@ -1,104 +1,25 @@
-// Queries and mutations: a mutation runs anew the queries of its keys that
-// the registry reads, not the others, and only when it succeeds; a stream
-// query shows its latest element.
 module App.Main exposing (main)
 
-import Atom
-import Stream
 import Host
-import Ui.Dom
 import Platform
-import Ui exposing (plugin ui)
+import Ui.Query as Q
+import Ui.Store as Store
 
-type error Refused = Refused
-  deriving Show
+key : Q.Key
+let key = { query = "stock"; argument = "tea" }
 
-setup : Unit ->{IO} Unit
-foreign setup from "./dom.mjs" "setup"
-  arity 0
+cache : Store.Definition (Q.Cache String Int) (Q.Message String Int)
+let cache = Q.definition 50
 
-settle : Unit ->{Async} Unit
-foreign settle from "./dom.mjs" "settle"
-  arity 0
-
-text : Unit ->{IO} String
-foreign text from "./dom.mjs" "text"
-  arity 0
-
-/// The `n`-th run of a query, counted per name.
-run_of : String ->{IO} Float
-foreign run_of from "./query.mjs" "run"
-  arity 1
-
-orders : Atom.Atom (Atom.Async Float none)
-let orders = Atom.query ["orders"] (task { run_of "orders" })
-
-stock : Atom.Atom (Atom.Async Float none)
-let stock = Atom.query ["stock"] (task { run_of "stock" })
-
-/// A query of both keys.
-both : Atom.Atom (Atom.Async Float none)
-let both = Atom.query ["orders", "stock"] (task { run_of "both" })
-
-/// The latest element of a stream.
-latest : Atom.Atom (Atom.Async Float none)
-let latest = Atom.query_stream ["stock"] (Stream.from_list [7, 8])
-
-shown : Atom.Atom (Atom.Async Float none) ->{Atom.Read} String
-let shown atom =
-  match Atom.get atom with
-  | Atom.Loaded n -> show n
-  | _ -> "-"
-
-counts : Ui.View Unit
-let counts =
-  Ui.view (fun () -> ui {
-    text
-      ("orders "
-        ++ shown orders
-        ++ " stock "
-        ++ shown stock
-        ++ " latest "
-        ++ shown latest
-        ++ " both "
-        ++ shown both)
-  })
-
-place : Bool ->{; Refused} Unit
-let place ok = if ok then () else Fail.fail Refused
-
-/// A placed order changes the orders, not the stock.
-placed : Bool ->{Atom.Write; Refused} Unit
-let placed = Atom.mutation ["orders"] place
-
-/// A delivery changes both: a query of both keys runs once.
-delivered : Unit ->{Atom.Write} Unit
-let delivered = Atom.mutation ["orders", "stock"] (fun () -> ())
-
-report : Failure e -> Unit
-let report _ = ()
-
-main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
+main : Unit ->{Host.Console} Unit
 let main () =
-  setup ()
-  match Ui.Dom.container "app" with
-  | None -> Platform.stdout_line "no container"
-  | Some root -> provide Atom.layer {
-    scope s {
-      let _mounted = Fiber.spawn s report (task { Ui.Dom.mount root report (Ui.render counts ()) })
-      settle ()
-      Platform.stdout_line (text ())
-      try
-        placed true
-        settle ()
-        Platform.stdout_line ("after a placed order: " ++ text ())
-        placed false
-      with
-      | Refused -> Platform.stdout_line "refused"
-      settle ()
-      Platform.stdout_line ("after a refused one: " ++ text ())
-      delivered ()
-      settle ()
-      Platform.stdout_line ("after a delivery: " ++ text ())
-    }
-  }
+  let pending = cache.update cache.init (Q.Acquire key)
+  let failed = cache.update pending (Q.Resolve key 0 (Err "offline"))
+  Platform.stdout_line (show (Q.lookup key failed == Some (Q.Settled (Err "offline"))))
+  let retry = cache.update failed (Q.Invalidate key)
+  let stale = cache.update retry (Q.Resolve key 0 (Ok 99))
+  Platform.stdout_line (show (Q.lookup key stale == Some (Q.Pending 1)))
+  let ready = cache.update stale (Q.Resolve key 1 (Ok 42))
+  let idle = cache.update ready (Q.Release key)
+  Platform.stdout_line (show (Q.lookup key (cache.update idle (Q.Tick 49)) == Some (Q.Settled (Ok 42))))
+  Platform.stdout_line (show (Q.lookup key (cache.update idle (Q.Tick 50)) == None))

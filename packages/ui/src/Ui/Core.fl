@@ -1,29 +1,87 @@
-/// Portable core UI lifecycle and component setup types.
-module Ui.Core exposing (..)
+/// Core MVU primitives: pure update results, command policies, instance paths,
+/// and component program records.
+module Ui.Core exposing (
+  Next(..),
+  Policy(..),
+  PathSegment,
+  InstancePath,
+  InstanceScope,
+  Program,
+  stay,
+  with_cmds,
+  with_cmd,
+  next_model,
+  next_cmds,
+  root_path,
+  child_path,
+  format_path,
+)
 
-/// A `foreign pure` React renderer factory. `mount_with` calls it for
-/// `render(node)` and `unmount()`. Importing it mounts nothing.
-@reviewed "ui@0.4.0 sha256:06ad005185a60a19cec5af91b484b4c0f13ac20c27a5fad8f70e729002f8b409"
-@capability Share
-type Renderer
+/// Outcome of a pure `update`: either a new Model alone, or a Model with
+/// commands to schedule under their declared policies.
+type Next model cmd = ModelOnly model | WithCmds model (List cmd)
+  deriving Eq, Show
 
-/// A `foreign pure` React component with props `p`. Flick only renders it.
-@reviewed "ui@0.4.0 sha256:06ad005185a60a19cec5af91b484b4c0f13ac20c27a5fad8f70e729002f8b409"
-@capability Share
-type Component p
+/// Concurrency policy of a named command declaration.
+type Policy = Exhaust | Latest | Queue Int | Concurrent Int
+  deriving Eq, Show
 
-/// Work of a component instance of region `s` that runs while it is
-/// mounted, which `Ui.on_mount` and `Ui.watch` describe: what it uses
-/// outlives `s`, as `Ui.mounted` and `Ui.watched` ask (`Fiber.Outlives`).
-type Lifecycle (s : Region)
+/// One segment of an instance's identity path from the root.
+type alias PathSegment = { component : String; key : Option String }
 
-@owner
-@sync
-/// The setup of a component instance, region `s`: it runs once when the
-/// instance mounts, and what it makes lives as long as the instance.
-service Setup (s : Region) =
-  /// `value`, which belongs to the instance from now on: it holds the
-  /// region `s`, so it cannot leave the instance.
-  own : forall a. a -> a^{s}
-  /// Runs `work` from the instance's mount to its unmount.
-  start : forall c. (Lifecycle s)^c -> Unit
+/// Chain of component names and optional keys from the root, formatted as
+/// `Name[key]` segments joined by `/`.
+type alias InstancePath = List PathSegment
+
+/// One lifetime at a path. Generations are allocated monotonically within a root.
+type alias InstanceScope = { path : InstancePath; generation : Int }
+
+/// Pure MVU component specification.
+type alias Program model msg view cmd = {
+  name : String
+  init : model
+  update : model -> msg -> Next model cmd
+  view : model -> view
+}
+
+/// Returns a new Model without scheduling any commands.
+stay : model -> Next model cmd
+let stay = ModelOnly
+
+/// Returns a new Model along with a list of commands.
+with_cmds : model -> List cmd -> Next model cmd
+let with_cmds = WithCmds
+
+/// Returns a new Model along with a single command.
+with_cmd : model -> cmd -> Next model cmd
+let with_cmd model cmd = WithCmds model [cmd]
+
+/// Extracts the Model from an update result.
+next_model : Next model cmd -> model
+let next_model = fun
+  | ModelOnly model -> model
+  | WithCmds model _ -> model
+
+/// Extracts the commands scheduled by an update result.
+next_cmds : Next model cmd -> List cmd
+let next_cmds = fun
+  | ModelOnly _ -> []
+  | WithCmds _ cmds -> cmds
+
+/// Builds the identity path of a root component instance.
+root_path : String -> InstancePath
+let root_path name = [{ component = name; key = None }]
+
+/// Appends a child segment to an existing instance path.
+child_path : InstancePath -> String -> Option String -> InstancePath
+let child_path parent name key = List.append parent [{ component = name; key }]
+
+format_segment : PathSegment -> String
+let format_segment seg =
+  match seg.key with
+  | Some k -> "\{seg.component}[\{k}]"
+  | None -> seg.component
+
+/// Formats an instance path using the contract notation `Parent/Child[key]`.
+format_path : InstancePath -> String
+let format_path segments = String.join "/" (List.map format_segment segments)

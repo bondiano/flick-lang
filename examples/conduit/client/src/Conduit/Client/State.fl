@@ -1,0 +1,125 @@
+/// The current page owns the draft and the loaded data. Commands carry
+/// immutable request inputs, never a reference to the model.
+module Conduit.Client.State exposing (..)
+
+import Conduit.Client.Route as Route exposing (Page)
+import Conduit.Model exposing (User, Article, ArticlesBody, Profile, Comment)
+import Ui.Form as Fields
+import Ui.Router as Router
+
+/// Each route displays a subset of these string fields. The API validates
+/// required and optional values and returns field-specific problems.
+type alias Draft = {
+  username : String
+  email : String
+  password : String
+  image : String
+  bio : String
+  title : String
+  description : String
+  body : String
+  comment : String
+  tag : String
+} deriving Schema
+
+type alias FormState = Fields.Model Draft String
+  deriving Schema
+
+field : String -> (Draft -> String) -> (String -> Draft -> Draft) -> Fields.Field Draft String
+let field name read write = { key = name; name; label = name; input_type = "text"; read; write }
+
+spec : Fields.Spec Draft String Draft
+let spec = {
+  initial = {
+    username = ""
+    email = ""
+    password = ""
+    image = ""
+    bio = ""
+    title = ""
+    description = ""
+    body = ""
+    comment = ""
+    tag = ""
+  }
+  fields = [
+    field "username" .username (fun value draft -> { ...draft; username = value }),
+    field "email" .email (fun value draft -> { ...draft; email = value }),
+    field "password" .password (fun value draft -> { ...draft; password = value }),
+    field "image" .image (fun value draft -> { ...draft; image = value }),
+    field "bio" .bio (fun value draft -> { ...draft; bio = value }),
+    field "title" .title (fun value draft -> { ...draft; title = value }),
+    field "description" .description (fun value draft -> { ...draft; description = value }),
+    field "body" .body (fun value draft -> { ...draft; body = value }),
+    field "comment" .comment (fun value draft -> { ...draft; comment = value }),
+    field "tags" .tag (fun value draft -> { ...draft; tag = value }),
+  ]
+  validate = Ok
+}
+
+type alias Model = {
+  page : Page
+  reader : Option User
+  loading : Bool
+  form : FormState
+  tags : List String
+  feed : ArticlesBody
+  profile : Option Profile
+  article : Option Article
+  comments : List Comment
+  problems : List (String, List String)
+  busy : Bool
+} deriving Schema
+
+type Action =
+  | Favorite String Bool
+  | Follow String Bool
+  | RemoveArticle String
+  | RemoveComment String Int
+
+type Request = Restore | Load Page | Submit Page Draft (List String) | Change Action
+
+type Command = Navigate Router.Command | Store (Option String) | Fetch (Option String) Request
+
+type Msg =
+  | Visit Page (Option String)
+  | Restored (Option User)
+  | Listed ArticlesBody (List String)
+  | Reading Article (List Comment)
+  | Editing Article
+  | Author Profile ArticlesBody
+  | Edit (Fields.Msg String)
+  | AddTag
+  | RemoveTag String
+  | Act Action
+  | SignedIn User
+  | Logout
+  | Published String
+  | Refresh
+  | Deleted
+  | Expired
+  | Failed (List (String, List String))
+
+init : Model
+let init = {
+  page = Route.home
+  reader = None
+  loading = true
+  form = Fields.init spec
+  tags = []
+  feed = { articles = []; articlesCount = 0 }
+  profile = None
+  article = None
+  comments = []
+  problems = []
+  busy = false
+}
+
+value : FormState -> String -> String
+let value form key =
+  match List.find (_.key == key) spec.fields with
+  | None -> ""
+  | Some field -> field.read form.draft
+
+token : Model -> Option String
+let token model = Option.map .token model.reader

@@ -2,7 +2,7 @@
 title: Серверные функции
 description: Серверные функции
 tableOfContents: false
-source_hash: b44dd20f7b6710b3
+source_hash: "7bf7216a9e08ce89"
 ---
 
 import TourLesson from "../../../../components/TourLesson.astro";
@@ -19,8 +19,9 @@ import TourLesson from "../../../../components/TourLesson.astro";
 программа читает адрес из окружения. `Server.handler [server place]`
 обслуживает функцию на `Server.path`.
 
-`order_button` — браузерный клиент: смонтируйте его через `Ui.Dom.mount` в
-точке входа UI. Нажатие вызывает `place` по origin страницы. Локальный
+В браузере нажатие на `order_button` создаёт команду. Её обработчик
+вызывает `place` по адресу страницы. Политика `Ui.Event.exhaust` игнорирует
+повторные нажатия до завершения вызова. Локальный
 `main` вызывает ту же функцию с явным адресом. Здесь проверяются оба
 клиента; CI не запускает их, поскольку нужен сервер приложения.
 

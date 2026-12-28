@@ -1,0 +1,366 @@
+/// Single-choice widgets. Stable item indices survive combobox filtering.
+/// Use custom to wrap or decorate each part while retaining its bindings.
+module Ui.Kit.Choice exposing (
+  Widget(..),
+  Config,
+  Model,
+  Msg(..),
+  Part(..),
+  Render,
+  program,
+  custom,
+  for_host,
+)
+
+import Ui.Core as Core
+import Ui.Kit as Kit exposing (Command(..), attribute)
+import Ui.Node as N
+
+type Widget = Select | Listbox | Tabs | Combobox | Menu | Radio
+  deriving Eq, Show
+
+type alias Config = { id : String; label : String; items : List String }
+
+type alias Model = {
+  active : Int
+  selected : Int
+  expanded : Bool
+  query : String
+  prefix : String
+} deriving Schema
+
+type Msg = Toggle | Dismiss | Leave | Edit String | Choose Int | Move Int | Search String
+  deriving Eq, Show
+
+type Part = Trigger | Group | Item Int | Panel Int
+  deriving Eq, Show
+
+type alias Render = Part -> N.ElementSpec Msg -> N.Node Msg
+
+type alias Options = { widget : Widget; config : Config; render : Render }
+type alias ItemData = { index : Int; label : String }
+type alias Program = Core.Program Model Msg (N.Node Msg) Command
+
+item_id : Config -> Int -> String
+let item_id config index = config.id ++ "-" ++ show index
+
+popup_id : Config -> String
+let popup_id config = config.id ++ "-popup"
+
+has_popup : Widget -> Bool
+let has_popup = List.contains _ [Select, Menu, Combobox]
+
+roving : Widget -> Bool
+let roving = List.contains _ [Tabs, Listbox, Radio]
+
+choices : Options -> Model -> List ItemData
+let choices options model =
+  let items = List.map_indexed (fun index label -> { index; label }) options.config.items
+  if options.widget == Combobox && model.selected < 0 then
+    List.filter
+      (fun item -> String.contains (String.to_lower model.query) (String.to_lower item.label))
+      items
+  else
+    items
+
+/// Preserve the selected option on Escape. Input filtering never changes
+/// the identity of a surviving option.
+dismiss : Model -> Model
+let dismiss model = { ...model; expanded = false; active = model.selected; prefix = "" }
+
+choose : Options -> Model -> Int -> Core.Next Model Command
+let choose options model index =
+  match List.get index options.config.items with
+  | None -> Core.stay model
+  | Some value ->
+    let focus = if has_popup options.widget then options.config.id else item_id options.config index
+    let query = if options.widget == Combobox then value else model.query
+    let next = { ...model; active = index; selected = index; expanded = false; query; prefix = "" }
+    Core.with_cmds next [Focus focus, Emit options.config.id value]
+
+move : Options -> Model -> Int -> Core.Next Model Command
+let move options model index =
+  let config = options.config
+  let next = { ...model; expanded = has_popup options.widget; active = index; prefix = "" }
+  match options.widget with
+  | Tabs -> choose options model index
+  | Radio -> choose options model index
+  | Listbox -> Core.with_cmd next (Focus (item_id config index))
+  | Menu ->
+    let position = if model.expanded then [] else [Position (popup_id config) config.id]
+    Core.with_cmds next (List.append position [Focus (item_id config index)])
+  | Select -> Core.stay next
+  | Combobox -> Core.stay next
+
+/// Match the whole prefix first. Repeat a single letter to cycle through
+/// matches. Navigation, activation and leaving the widget reset the prefix.
+search : Options -> Model -> String -> Core.Next Model Command
+let search options model key =
+  let items = choices options model
+  let (before, after) = List.split_at (model.active + 1) items
+  let rotated = List.append after before
+  let find prefix =
+    List.find (fun item -> String.starts_with prefix (String.to_lower item.label)) rotated
+  let letter = String.to_lower key
+  let full = model.prefix ++ letter
+  let prefix = if model.prefix == letter || find full == None then letter else full
+  match find prefix with
+  | None -> Core.stay { ...model; prefix = "" }
+  | Some item ->
+    let next = move options model item.index
+    Core.with_cmds { ...Core.next_model next; prefix } (Core.next_cmds next)
+
+toggle : Options -> Model -> Core.Next Model Command
+let toggle options model =
+  if model.expanded then
+    Core.with_cmd (dismiss model) (Focus options.config.id)
+  else
+    match List.head (choices options model) with
+    | None -> Core.stay model
+    | Some first ->
+      let index = if options.widget == Select then model.selected else first.index
+      move options model index
+
+/// Only current options accept deliveries. A delayed selection from a
+/// previous input filter must not commit an item the user can no longer see.
+available : Options -> Model -> Int -> Bool
+let available options model index = List.any (_.index == index) (choices options model)
+
+update : Options -> Model -> Msg -> Core.Next Model Command
+let update options model = fun
+  | Toggle -> toggle options model
+  | Dismiss -> Core.with_cmd (dismiss model) (Focus options.config.id)
+  | Leave -> Core.stay (dismiss model)
+  | Choose index ->
+    if available options model index then choose options model index else Core.stay model
+  | Move index ->
+    if available options model index then move options model index else Core.stay model
+  | Search key -> search options model key
+  | Edit query ->
+    let changed = { ...model; query; selected = -1; active = -1 }
+    Core.stay { ...changed; expanded = not (List.is_empty (choices options changed)) }
+
+direction : Widget -> String -> Option Int
+let direction widget key =
+  let horizontal = widget == Radio || widget == Tabs
+  let vertical = widget != Tabs
+  if (horizontal && key == "ArrowRight") || (vertical && key == "ArrowDown") then
+    Some 1
+  else if (horizontal && key == "ArrowLeft") || (vertical && key == "ArrowUp") then
+    Some (-1)
+  else
+    None
+
+advance : Options -> Model -> Int -> Option Msg
+let advance options model delta =
+  let items = choices options model
+  let count = List.length items
+  let offset = List.find_index (_.index == model.active) items |> Option.with_default (-1)
+  let opening = has_popup options.widget && not model.expanded
+  let index =
+    if offset < 0 || opening then
+      (if delta > 0 then 0 else count - 1)
+    else if offset + delta == count then
+      0
+    else if offset + delta < 0 then
+      count - 1
+    else
+      offset + delta
+  Option.map (Move _.index) (List.get index items)
+
+activate : Options -> Model -> Option Msg
+let activate options model =
+  if has_popup options.widget && not model.expanded then
+    if options.widget == Combobox then None else Some Toggle
+  else if model.active >= 0 then
+    Some (Choose model.active)
+  else
+    None
+
+list_key : Options -> Model -> String -> Option Msg
+let list_key options model value =
+  let widget = options.widget
+  if value == " " then
+    activate options model
+  else if value == "Home" then
+    Option.map (Move _.index) (List.head (choices options model))
+  else if value == "End" then
+    Option.map (Move _.index) (List.last (choices options model))
+  else if List.contains widget [Listbox, Select, Menu] && String.length value == 1 then
+    Some (Search value)
+  else
+    None
+
+key : Options -> Model -> String -> Option Msg
+let key options model value =
+  let widget = options.widget
+  match direction widget value with
+  | Some delta -> advance options model delta
+  | None ->
+    if value == "Escape" && model.expanded then
+      Some Dismiss
+    else if value == "Enter" && widget != Radio then
+      activate options model
+    else if widget == Combobox then
+      None
+    else
+      list_key options model value
+
+truth : Bool -> String
+let truth value = if value then "true" else "false"
+
+hidden : Bool -> List N.Attr
+let hidden visible = if visible then [] else [attribute "hidden" ""]
+
+semantics : Widget -> (String, String)
+let semantics = fun
+  | Menu -> ("menu", "menuitem")
+  | Radio -> ("radiogroup", "radio")
+  | Tabs -> ("tablist", "tab")
+  | Select -> ("listbox", "option")
+  | Listbox -> ("listbox", "option")
+  | Combobox -> ("listbox", "option")
+
+item_state : Options -> Model -> Int -> List N.Attr
+let item_state options model index =
+  let selected = attribute "aria-selected" (truth (model.selected == index))
+  match options.widget with
+  | Radio -> [attribute "aria-checked" (truth (model.selected == index))]
+  | Menu -> []
+  | Tabs -> [selected, attribute "aria-controls" (item_id options.config index ++ "-panel")]
+  | Listbox -> [selected]
+  | Select -> [selected]
+  | Combobox -> [attribute "aria-selected" (truth (model.active == index))]
+
+item_node : Options -> Model -> ItemData -> N.Node Msg
+let item_node options model item =
+  let (_, role) = semantics options.widget
+  let id = item_id options.config item.index
+  let tab = if roving options.widget && model.active == item.index then "0" else "-1"
+  let attrs = [
+    attribute "id" id,
+    attribute "role" role,
+    attribute "tabindex" tab,
+    attribute "data-active" (truth (model.active == item.index)),
+  ]
+  options.render (Item item.index) {
+    tag = N.Stack
+    key = Some id
+    attrs = List.append attrs (item_state options model item.index)
+    events = [N.on_click (Choose item.index), N.on_key (key options model)]
+    children = [N.text item.label]
+  }
+
+group : Options -> Model -> N.Node Msg
+let group options model =
+  let (role, _) = semantics options.widget
+  let config = options.config
+  let popup = has_popup options.widget
+  let id = if popup then popup_id config else config.id
+  let attrs = [attribute "id" id, attribute "role" role, attribute "aria-label" config.label]
+  options.render Group {
+    tag = N.Stack
+    key = None
+    attrs = List.append attrs (hidden (not popup || model.expanded))
+    events = if popup then [] else [N.on_blur Leave]
+    children = List.map (item_node options model) (choices options model)
+  }
+
+trigger_attrs : Options -> Model -> List N.Attr
+let trigger_attrs options model =
+  let config = options.config
+  let base = [
+    attribute "id" config.id,
+    attribute "aria-label" config.label,
+    attribute "aria-controls" (popup_id config),
+    attribute "aria-expanded" (truth model.expanded),
+  ]
+  let active =
+    if model.expanded && model.active >= 0 then
+      [attribute "aria-activedescendant" (item_id config model.active)]
+    else
+      []
+  let extra =
+    if options.widget == Menu then
+      [attribute "aria-haspopup" "menu", attribute "type" "button"]
+    else
+      List.append [attribute "role" "combobox", attribute "tabindex" "0"] active
+  List.append base extra
+
+trigger : Options -> Model -> N.Node Msg
+let trigger options model =
+  let config = options.config
+  let attrs = trigger_attrs options model
+  let events = [N.on_key (key options model), N.on_click Toggle]
+  let text =
+    if options.widget == Menu then
+      config.label
+    else
+      List.get model.selected config.items |> Option.with_default config.label
+  if options.widget == Combobox then
+    options.render Trigger {
+      tag = N.Input
+      key = None
+      attrs =
+        List.append attrs [attribute "value" model.query, attribute "aria-autocomplete" "list"]
+      events = List.append events [N.on_input Edit]
+      children = []
+    }
+  else
+    options.render Trigger {
+      tag = if options.widget == Menu then N.Button else N.Stack
+      key = None
+      attrs
+      events
+      children = [N.text text]
+    }
+
+panel : Options -> Model -> Int -> String -> N.Node Msg
+let panel options model index label =
+  let id = item_id options.config index
+  let attrs = [
+    attribute "id" (id ++ "-panel"),
+    attribute "role" "tabpanel",
+    attribute "aria-labelledby" id,
+    attribute "tabindex" "0",
+  ]
+  options.render (Panel index) {
+    tag = N.Stack
+    key = None
+    attrs = List.append attrs (hidden (model.selected == index))
+    events = []
+    children = [N.text label]
+  }
+
+view : Options -> Model -> N.Node Msg
+let view options model =
+  let items = group options model
+  if options.widget == Tabs then
+    N.fragment (List.append [items] (List.map_indexed (panel options model) options.config.items))
+  else if has_popup options.widget then
+    N.element N.Stack [attribute "id" (options.config.id ++ "-root")] [N.on_blur Leave] [
+      trigger options model,
+      items,
+    ]
+  else
+    items
+
+/// Replace the markup of any part, forwarding the provided ids, roles,
+/// attributes and event bindings. The default renderer is N.Element.
+custom : Widget -> Config -> Render -> Program
+let custom widget config render =
+  let options = { widget; config; render }
+  let selected = if List.is_empty config.items || widget == Combobox then -1 else 0
+  {
+    name = config.id
+    init = { active = selected; selected; expanded = false; query = ""; prefix = "" }
+    update = update options
+    view = view options
+  }
+
+program : Widget -> Config -> Program
+let program widget config = custom widget config (fun _ -> N.Element)
+
+for_host : Kit.Host -> Widget -> Config -> Result String Program
+let for_host host widget config =
+  Kit.supported host (String.to_lower (show widget)) |> Result.map (fun _ -> program widget config)

@@ -1,0 +1,156 @@
+/// Pure admission and completion for named commands. A lane belongs to one
+/// instance lifetime and one declaration. The host interprets events in order.
+module Ui.Command exposing (
+  Request,
+  Run,
+  End(..),
+  Event(..),
+  StateOf,
+  empty,
+  submit,
+  finish,
+  fail,
+  revoke,
+  close,
+  active,
+  waiting,
+  history,
+  starts,
+)
+
+import Ui.Core exposing (InstanceScope, Policy(..))
+
+/// The argument value is kept separate from the declaration and its owner.
+type alias Request cmd = { owner : InstanceScope; name : String; policy : Policy; value : cmd }
+
+/// Monotonic run IDs reject completions from interrupted or replaced runs.
+type alias Run cmd = { id : Int; request : Request cmd }
+
+type End = Completed | Interrupted | Failed String
+  deriving Eq, Show
+
+/// History contains actual starts, including promotions from a queue.
+type Event cmd = Started (Run cmd) | Ended Int End | Overflow (Request cmd) | Ignored (Request cmd)
+  deriving Eq, Show
+
+type alias Pool cmd = {
+  next : Int
+  running : List (Run cmd)
+  pending : List (Request cmd)
+  events : List (Event cmd)
+  closed : Bool
+}
+
+type StateOf cmd = Scheduler (Pool cmd)
+
+empty : StateOf cmd
+let empty = Scheduler { next = 0; running = []; pending = []; events = []; closed = false }
+
+active : StateOf cmd -> List (Run cmd)
+let active = fun
+  | Scheduler pool -> pool.running
+
+waiting : StateOf cmd -> List (Request cmd)
+let waiting = fun
+  | Scheduler pool -> pool.pending
+
+history : StateOf cmd -> List (Event cmd)
+let history = fun
+  | Scheduler pool -> List.reverse pool.events
+
+starts : List (Event cmd) -> List (Run cmd)
+let starts events =
+  List.filter_map
+    (fun
+      | Started run -> Some run
+      | Ended _ _ -> None
+      | Overflow _ -> None
+      | Ignored _ -> None
+    )
+    events
+
+same : Request cmd -> Request cmd -> Bool
+let same a b = a.owner == b.owner && a.name == b.name
+
+record : Event cmd -> Pool cmd -> Pool cmd
+let record event pool = { ...pool; events = List.append [event] pool.events }
+
+start : Request cmd -> Pool cmd -> Pool cmd
+let start request pool =
+  let run = { id = pool.next; request }
+  record (Started run) { ...pool; next = pool.next + 1; running = List.append pool.running [run] }
+
+stop : (Request cmd -> Bool) -> Pool cmd -> Pool cmd
+let stop matches pool =
+  let (cancelled, running) = List.partition (matches _.request) pool.running
+  let pending = List.filter (fun request -> not (matches request)) pool.pending
+  List.fold_left
+    (fun st run -> record (Ended run.id Interrupted) st)
+    { ...pool; running; pending }
+    cancelled
+
+admit : Request cmd -> Pool cmd -> Pool cmd
+let admit request pool =
+  let running = List.filter (same request _.request) pool.running
+  let busy = not (List.is_empty running)
+  match request.policy with
+  | Exhaust -> if busy then record (Ignored request) pool else start request pool
+  | Latest -> start request (stop (same request) pool)
+  | Concurrent limit ->
+    if List.length running < limit then start request pool else record (Overflow request) pool
+  | Queue limit ->
+    let used = List.length (List.filter (same request) pool.pending)
+    if not busy then
+      start request pool
+    else if used < limit then
+      { ...pool; pending = List.append pool.pending [request] }
+    else
+      record (Overflow request) pool
+
+/// Queue n permits one worker and at most n waiting values. Concurrent n
+/// permits n workers and never buffers. A declaration's policy is fixed while busy.
+submit : Request cmd -> StateOf cmd -> StateOf cmd
+let submit request state =
+  match state with
+  | Scheduler pool when pool.closed -> state
+  | Scheduler pool ->
+    match List.find (same request _.request) pool.running with
+    | Some run when run.request.policy != request.policy ->
+      Scheduler (record (Overflow request) pool)
+    | _ -> Scheduler (admit request pool)
+
+promote : Request cmd -> Pool cmd -> Pool cmd
+let promote request pool =
+  let (queue, others) = List.partition (same request) pool.pending
+  match queue with
+  | [] -> pool
+  | [next, ...rest] -> start next { ...pool; pending = List.append others rest }
+
+complete : Int -> End -> StateOf cmd -> StateOf cmd
+let complete id reason state =
+  match state with
+  | Scheduler pool ->
+    match List.find (_.id == id) pool.running with
+    | None -> state
+    | Some run ->
+      let running = List.filter (_.id != id) pool.running
+      let ended = record (Ended id reason) { ...pool; running }
+      Scheduler (promote run.request ended)
+
+/// Complete exactly once. A queue promotes its oldest waiting request.
+finish : Int -> StateOf cmd -> StateOf cmd
+let finish id state = complete id Completed state
+
+fail : Int -> String -> StateOf cmd -> StateOf cmd
+let fail id reason state = complete id (Failed reason) state
+
+/// Interrupt all runs owned by a removed lifetime and discard its backlog.
+revoke : InstanceScope -> StateOf cmd -> StateOf cmd
+let revoke owner state =
+  match state with
+  | Scheduler pool -> Scheduler (stop (_.owner == owner) pool)
+
+/// Close admission permanently. No queued request can start during teardown.
+close : StateOf cmd -> StateOf cmd
+let close = fun
+  | Scheduler pool -> Scheduler (stop (fun _ -> true) { ...pool; closed = true })

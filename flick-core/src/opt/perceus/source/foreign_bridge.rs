@@ -14,8 +14,8 @@ use flick_ir::{Dict, Expr, ExprKind, Foreign, ForeignMode, Item, ItemKind};
 
 use crate::codegen::EffectBridge;
 use crate::effects::{
-    bindings, effect_specifier, on_kernel_with_bridge, owned, rt_specifier, selected_on_kernel,
-    stream_binding, stream_family, ui_family, web_family,
+    effect_specifier, on_kernel_with_bridge, owned, rt_specifier, selected_on_kernel,
+    stream_binding, stream_family, web_family,
 };
 
 use super::{Code, Env, Local, Lower, LowerError, Name, Span};
@@ -84,7 +84,6 @@ fn mark_family_triggers(f: &mut BridgeFamilies, from: &str, name: &str) {
                 | "flick:devtools/DevTools"
                 | "flick:devtools/DevToolsNode"
                 | "flick:cli"
-                | "flick:ui/tracing"
         )
         || (from == "flick:Logger" && name == "flickToFile")
     {
@@ -112,8 +111,6 @@ fn mark_family_triggers(f: &mut BridgeFamilies, from: &str, name: &str) {
             from,
             "flick:FileSystem" | "flick:ChildProcess" | "flick:Stdio" | "flick:Terminal"
         )
-        || (from == "flick:ui/server" && name == "uiServerStream")
-        || (from == "flick:rt" && name == "atomQueryStream")
         || (from == "flick:Stream"
             && matches!(
                 name,
@@ -357,22 +354,21 @@ impl Lower<'_> {
 }
 
 /// Resolves every bridged `flick:*` foreign specifier onto the exact runtime or
-/// Effect-TS adapter module selected by the compiler's single-owner UI/web rules,
+/// Effect-TS adapter module selected by the compiler's single-owner web and stream rules,
 /// matching `flick_core::build::javascript_effect_bridge`.
 pub(super) fn resolve_routes(program: &mut Program, families: BridgeFamilies) {
-    let mut ui = false;
     let mut web = false;
     let mut stream = false;
     for func in program.functions.values() {
-        scan_block_families(&func.body, &mut ui, &mut web, &mut stream);
+        scan_block_families(&func.body, &mut web, &mut stream);
     }
-    let bridge = EffectBridge::owning(ui, web, stream);
+    let bridge = EffectBridge::owning(web, stream);
     for func in program.functions.values_mut() {
         rewrite_block_routes(&mut func.body, bridge, families);
     }
 }
 
-fn scan_block_families(block: &Block, ui: &mut bool, web: &mut bool, stream: &mut bool) {
+fn scan_block_families(block: &Block, web: &mut bool, stream: &mut bool) {
     for inst in &block.instructions {
         if let Instruction::Let {
             value: Operation::ForeignCall { spec, .. },
@@ -380,18 +376,6 @@ fn scan_block_families(block: &Block, ui: &mut bool, web: &mut bool, stream: &mu
         } = inst
             && let Some(source) = spec.from.as_deref()
         {
-            if bindings::UI_REQUIRED
-                .iter()
-                .any(|line| line.split_once(' ') == Some((source, spec.name.as_str())))
-            {
-                *ui = true;
-            }
-            if let Some(rt) = rt_specifier(source)
-                && ui_family(&rt, &spec.name)
-                && !on_kernel_with_bridge(&rt, &spec.name, true)
-            {
-                *ui = true;
-            }
             if web_family(source)
                 && !rt_specifier(source)
                     .is_some_and(|rt| on_kernel_with_bridge(&rt, &spec.name, true))
@@ -407,8 +391,8 @@ fn scan_block_families(block: &Block, ui: &mut bool, web: &mut bool, stream: &mu
         }
     }
     if let Exit::Branch { then_, else_, .. } = &block.exit {
-        scan_block_families(then_, ui, web, stream);
-        scan_block_families(else_, ui, web, stream);
+        scan_block_families(then_, web, stream);
+        scan_block_families(else_, web, stream);
     }
 }
 

@@ -62,11 +62,11 @@ max-params = 4
 | `build.out-dir` | base directory of artifacts; not the project's root, the directory of its sources or tests, or one above them (`FLICK-P028`, before anything is written) | `"dist"` |
 | `build.profile` | `"debug"` or `"release"` (see [codegen.md](../codegen/)); `--profile` of `build` and `test` overrides it | `"debug"` |
 | `build.backend-fuel` | Wasmtime fuel per code generation call. Use a positive integer such as `backend-fuel = 30_000_000_000`. The `--backend-fuel` flag takes precedence | `10_000_000_000` |
-| `build.target` | default target backend short name (`"js"`, `"go"`, `"vm"`, or the short name of a pinned `[build.backend]`); overridden by `--target <name>` on `build`, `run`, `dev`, `test`, `pack` and `inspect`. On `"go"`, Go must be on `PATH` and allowed in `[tools]` as `"flick/go" = ["go"]` (`FLICK-P029`), reachable uses of JS-only modules (`Ui`, `Atom`, `Action`, `Form`, `Otlp`, `DevTools`, `Js`, `Reactivity.*`, the `Node`/`Browser`/`Cloudflare` runners) or other gated modules report `FLICK-P064` in `flick check`, the editor and `flick build` (unused imports do not fail), and constructs the go target does not compile yet are `FLICK-P012` (see [Go target](../codegen/#go-target)). On `"vm"`, `flick build` emits standalone `.fvm` VM images, and `flick run` and `flick test` execute in process on the built-in VM without Node or Go | `"js"` (or the backend prefix of `build.environment`) |
+| `build.target` | default target backend short name (`"js"`, `"go"`, `"vm"`, or the short name of a pinned `[build.backend]`); overridden by `--target <name>` on `build`, `run`, `dev`, `test`, `pack` and `inspect`. On `"go"`, Go must be on `PATH` and allowed in `[tools]` as `"flick/go" = ["go"]` (`FLICK-P029`), reachable uses of JS-only modules (`Ui.Browser`, `Otlp`, `DevTools`, `Js`, the `Node`/`Browser`/`Cloudflare` runners) or other gated modules report `FLICK-P064` in `flick check`, the editor and `flick build` (unused imports do not fail), and constructs the go target does not compile yet are `FLICK-P012` (see [Go target](../codegen/#go-target)). On `"vm"`, `flick build` emits standalone `.fvm` VM images, and `flick run` and `flick test` execute in process on the built-in VM without Node or Go | `"js"` (or the backend prefix of `build.environment`) |
 | `build.environment` | `<backend>/<host>` pair such as `"js/node"`, `"js/browser"`, `"js/bun"`, `"js/cloudflare"`, `"go/native"`, `"vm/native"`, or a host provided by a `[host]` dependency package; resolves to the backend's active tags plus the host's tags. Unknown backends report `FLICK-P059`; unknown or incompatible hosts report `FLICK-P065`; unknown condition tags report `FLICK-P066`. `flick check`, the editor and `flick build` share reachable-use preflight: unavailable modules, packages or Effect-adapter bindings report `FLICK-P064` at the use site with the path from entry, and reachable gated effects without a root handler report `FLICK-E020`. Unused imports and unreachable functions do not fail; public library exports follow the export policy | the default environment of the selected backend |
 | `build.solver-steps` | instance resolution steps per definition | `100000` |
 | `build.solver-depth` | depth of nested class constraints | `256` |
-| `build.labels` | what a release build labels `Module.name` for debugging tools: `"all"` (the values of every type marked `@label`: atoms, views, actions), `"components"` (those of the kind `component`: views and actions) or `"none"`; debug labels all; `flick build --labels` overrides it | `"all"` |
+| `build.labels` | what a release build labels `Module.name` for debugging tools: `"all"` (the values of every type marked `@label`), `"components"` (those of the kind `component`) or `"none"`; debug labels all; `flick build --labels` overrides it | `"all"` |
 | `target.<name>.memory`, `target.<name>.limits` | the regions of the target's memory, what the program keeps in each and the most each use may take; a build that does not fit is `FLICK-P073` (see [Memory profile and report](../cli/#memory-profile-and-report)) | — |
 | `sql.dialect` | the SQL dialect of `sql table` and `sql { … }` (see [sql.md](../sql/)): `"postgresql"` or `"sqlite"`; `"mysql"`, `"clickhouse"` and `"oracle"` are recognized but not supported yet | `"postgresql"` |
 | `lint.allow` | warning codes not reported, such as `"FLICK-T021"`; errors cannot be turned off | `[]` |
@@ -117,7 +117,6 @@ virtual workspace root (`FLICK-P005`).
 | `target.js.schema-aot` | boolean; compile pure codecs ahead of use in entry runners (requires `"node"` in `[tools]`, or `--allow-tool node` outside a project) | `false` |
 | `target.js.runtime` | `"rt"` on Flick's own runtime, or `"effect"` through the Effect adapter; a library a project depends on is compiled with the project's `runtime` | `"rt"` |
 | `target.js.devtools` | boolean (`true` = `"ws://localhost:34437"`) or WebSocket URL string for `run` / `dev` | off |
-| `target.js.ui` | module specifier rendering and mounting views in place of React (exports every name `Ui` and `Action` bind from `@flick-lang/effect-ts/ui` and `@flick-lang/effect-ts/ui/react`; relative paths are from the project root) | React |
 | `target.go.cgo` | boolean; enable cgo (`CGO_ENABLED=1`) when building Go executables | `false` |
 | `target.go.kind` | `"app"` or `"library"` (`"library"` is declared and currently refused by `flick/go` with `FLICK-P012`) | `"app"` |
 | `target.go.sources-only` | boolean; emit Go source files under `go/<entry>/` (or `go/lib/` when there is no `main` entry) during `flick build` without invoking `go build` or requiring `go` in `[tools]` | `false` |
@@ -134,7 +133,7 @@ virtual workspace root (`FLICK-P005`).
 
 `flick new` takes its template files from the selected target backend (`--target js` by default creates an RT project with `[tools] "flick/js" = ["pnpm"]`, `@flick-lang/runtime` and no Effect dependency; `--target go` creates a Go project with `[build] target = "go"`, `[tools] "flick/go" = ["go"]`, and no `package.json`), or from a third-party package via `--from`. Pass `--runtime rt` to `build`, `run`, `dev`, `test` or `inspect` to select RT for one invocation of an Effect project. Set `[target.js] runtime = "effect"` explicitly when a project needs the Effect adapter and add `@flick-lang/effect-ts` to its dependencies.
 
-Legacy `[build]` keys (`emit`, `emit-dts`, `promise-facade`, `schema-aot`, `effect`, `ui`) and `[js]` / `[js.dependencies]` tables are removed with no compatibility aliases and fail with `FLICK-P057`, naming the replacement under `[build] target` or `[target.js]`:
+Legacy `[build]` keys (`emit`, `emit-dts`, `promise-facade`, `schema-aot`, `effect`) and `[js]` / `[js.dependencies]` tables are removed with no compatibility aliases and fail with `FLICK-P057`, naming the replacement under `[build] target` or `[target.js]`:
 
 | Removed key or table | Replacement |
 | - | - |
@@ -146,7 +145,6 @@ Legacy `[build]` keys (`emit`, `emit-dts`, `promise-facade`, `schema-aot`, `effe
 | `[build] schema-aot = true` | `[target.js] schema-aot = true` |
 | `[build] effect = "rt"` | `[target.js] runtime = "rt"` (or omit; `"rt"` is default) |
 | `[build] effect = "effect"` | `[target.js] runtime = "effect"` |
-| `[build] ui = "./renderer.mjs"` | `[target.js] ui = "./renderer.mjs"` |
 | `[js.dependencies]` | `[target.js.dependencies]` |
 
 Errors in the configuration exit with code `2`:
@@ -378,7 +376,7 @@ packages its template uses.
 | `std` | values, effects, resources and concurrency | compiler core |
 | `stream` | `Channel`, `Sink`, `Stream` and their parts | `std` |
 | `process` | `ChildProcess` | `std`, `stream` |
-| `ui` | reactivity, `Atom`, `Ui`, `Form`, `Action` | `std`, `stream` |
+| `ui` | MVU components, routes and forms, `Ui.Core`, `Ui.Router`, `Ui.Form` | `std` |
 | `http` | `Http.*`, `HttpApi` and `Runner.Cloudflare` | `std`, `stream` |
 | `rpc` | `Rpc`, `Server` and `Config` | `std`, `stream`, `http` |
 | `observability` | `Otlp`, `Prometheus`, `DevTools` | `std`, `http` |
@@ -472,7 +470,7 @@ condition holds) has its matching entry checked against the active backend's
 published `descriptor.value-abi`; an incompatible version fails with
 `FLICK-F014` at the manifest entry instead of issuing a silent foreign call.
 An official package built into the compiler is checked as well, at the
-dependency that brings it in: `ui` requires `flick.javascript-ffi` `^0.1.0`.
+dependency that brings it in.
 
 A library that provides a plugin names its WebAssembly component, a path
 inside the library (see [plugins.md](../plugins/)):
@@ -484,7 +482,7 @@ version = "1.0.0"
 plugin = "pairs.wasm"
 ```
 
-`watch = ["Ui.Event.queue", "*.parse"]` beside `plugin` names the calls its
+`watch = ["Ui.Event.latest", "*.parse"]` beside `plugin` names the calls its
 plugin is asked about in every module checked (see
 [plugins.md](../plugins/#checks-of-calls)); an entry that is no
 `Module.name`, `Module.Sub.name` or `*.name`, or a `watch` without a `plugin`,

@@ -2,7 +2,9 @@
 // row, `-` takes out of it, and the row that results is a plain row.
 module App.Sets exposing (..)
 
-import Atom
+@sync reader
+service Read =
+  get : Unit -> Float
 
 // the order of the declarations does not matter
 type alias Shop = {...Orders, ...Payments}
@@ -126,13 +128,10 @@ taken : Layer none none Services -> Int
 let taken _ = 1
 
 // a set of what runs at once keeps the stage
-type alias Reading = {Atom.Read}
-
-count : Atom.Writable Float
-let count = Atom.make 0
+type alias Reading = {Read}
 
 doubled : Unit ->Reading Float
-let doubled () = Atom.value count * 2
+let doubled () = Read.get () * 2
 
-halves : Atom.Atom Float
-let halves = Atom.derived doubled
+halves : Unit ->{Read} Float
+let halves = doubled

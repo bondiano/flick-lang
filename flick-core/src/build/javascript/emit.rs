@@ -9,7 +9,7 @@ use super::super::runner_file;
 #[cfg(not(target_arch = "wasm32"))]
 use super::super::target_preflight;
 use super::super::{
-    Artifact, Settings, bindings, bridge_select, builtin_modules_of, effects,
+    Artifact, Settings, bridge_select, builtin_modules_of, effects,
     optimized_builtin_with_primitives, published_interfaces,
 };
 use super::module::{compiled_module, declarations, dts_path};
@@ -78,7 +78,7 @@ pub fn emit(
                 .cloned()
         })
     };
-    let resolved = resolved(compilation, settings, by_class, &foreign);
+    let resolved = resolved(compilation, by_class, &foreign);
     let effect_bridge =
         bridge_select::select(compilation, settings.effect_bridge, settings.runners);
     let (workers, direct) = exports(
@@ -244,11 +244,9 @@ fn prune_for_settings(
 
 /// The specifiers of the foreign modules of `compilation` and the built-in
 /// modules that the build resolves, by module and specifier: one named
-/// relative to its module, shipped beside it, or the renderer `[build] ui`
-/// stands for. The JS backend resolves the others, a package's, itself.
+/// relative to its module or shipped beside it. The JS backend resolves the others, a package's, itself.
 fn resolved(
     compilation: &Compilation,
-    settings: &Settings,
     by_class: bool,
     foreign: &dyn Fn(&str, &str) -> String,
 ) -> Vec<Resolved> {
@@ -262,10 +260,9 @@ fn resolved(
             let Some(spec) = f.binding.from() else {
                 continue;
             };
-            let ui = settings.ui.is_some() && bindings::UI_RENDERER.contains(&spec);
             let relative = spec.starts_with("./") || spec.starts_with("../");
             let known = |r: &Resolved| r.module == module.name && r.spec == spec;
-            if (ui || relative || compilation.shipped_foreign(&module.name, spec).is_some())
+            if (relative || compilation.shipped_foreign(&module.name, spec).is_some())
                 && !out.iter().any(known)
             {
                 out.push(Resolved {

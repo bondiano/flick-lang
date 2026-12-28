@@ -3,19 +3,7 @@ title: "Portable UI and rendering contract"
 description: "Design for per-component MVU, stores as services, compiled templates, the host interface, and native metadata."
 ---
 
-**Proposed architecture.** The [UI guide](../../reference/ui/) describes the shipped API. This design replaces the decisions recorded for [#473](https://github.com/bondiano/flick-lang/issues/473): atoms as the state model, a renderer that receives whole trees, and a React DOM adapter. It specifies the interfaces and behavior for the work tracked in [epic #385](https://github.com/bondiano/flick-lang/issues/385) and the native metadata for [#496](https://github.com/bondiano/flick-lang/issues/496).
-
-The [flick-ui repository](https://github.com/bondiano/flick-ui) owns the [DOM host, server rendering and hydration](https://github.com/bondiano/flick-ui/issues/17), [Go HTML](https://github.com/bondiano/flick-ui/issues/18) and the [terminal host](https://github.com/bondiano/flick-ui/issues/19). Flick supplies the generic plugin facilities. The contract below describes the target behavior. Each host tracks its implementation and tests in flick-ui.
-
-## Problem
-
-A Flick UI today is a typed layer over React 19 that runs only on the JS target. State lives in atoms. A view becomes a memoized React component that subscribes to the atoms its render read, and a handler is a supervised task that writes atoms under an event policy. The node tree carries DOM tags and React props, `Ui.mount_with` takes a React renderer factory, and the runtime exists twice: once on the plain runtime and once on the Effect adapter. Go refuses UI. [JS tree](https://github.com/bondiano/flick-lang/blob/main/runtime/src/ui/react/nodes.ts) · [Views on rt](https://github.com/bondiano/flick-lang/blob/main/runtime/src/rt/ui/views.ts) · [Adapter copy](https://github.com/bondiano/flick-lang/tree/main/packages/effect-ts/src/ui) · [UI package](https://github.com/bondiano/flick-lang/blob/main/packages/ui/flick.toml)
-
-Three goals need a different core:
-
-- A typed message log: replay, time travel, tests without a browser, and devtools that agents can query.
-- Native SwiftUI and Compose applications, whose bridge should carry data, not live subscriptions.
-- One small core in Flick that runs on JS, Go and the VM. Only host operations stay platform code.
+**Implemented for the portable core and web hosts.** The [UI guide](../../reference/ui/) shows the packaged API. [flick-ui](https://github.com/bondiano/flick-ui) owns the reference implementation and cross-backend tests. Native platform targets remain separate milestones.
 
 ## Components and messages
 
@@ -200,39 +188,3 @@ The reference model executes the UI runtime: per-instance message delivery, comm
 - The consistency rule holds: hole updates give the same tree as a full view render.
 
 A model proof is not a proof of the compiler or the runtimes. Differential tests compare each runtime with the model.
-
-## Migration
-
-The new core, hosts and plugin are built beside the shipped API under internal names. One switch change then migrates every consumer: the site widgets, playground, landing, tour, course, the Conduit client, the fixtures and the SSR load test. The same change deletes atoms, React and the old plugin rules. There is no compatibility layer.
-
-| Shipped API | Replacement |
-| - | - |
-| `Atom.make`, `Atom.local`, setup in `Ui.stateful` | A Model field and `init` |
-| `Atom.derived` | An expression in the view, tracked by hole paths |
-| `Action.*`, `Ui.Event.*` | A command policy and a pure handler that returns a message |
-| `Atom.query`, `loader`, `mutation`, `query_stream` | The query store, commands and subscriptions |
-| `Atom.route`, `Ui.route_link` | The router store and its link |
-| `Atom.stored`, `search_param`, `on_server`, `client_only` | Host subscriptions and commands; `client_only` on a component |
-| `Atom.serializable*` | Codecs derived for Models and stores |
-| `Form` | `deriving Form` that generates Model, Msg and `update` |
-| `Ui.Document` (focus, scroll, measure) | Host commands |
-| `Ui.Dom.mount`, `Ui.Server.*` | Mount on a host and the server renderer |
-| `Ui.component`, `Ui.Renderer`, `Ui.mount_with`, `[target.js] ui` | Removed. React interop is not planned |
-
-The UI language items leave the compiler. A view's read effect and the setup region become ordinary services and effects. The plugin moves out of the standard plugin into the UI package. Diagnostics U001 to U007 are retired or replaced explicitly, and their codes are not reused for a different meaning. [Package extraction #474](https://github.com/bondiano/flick-lang/issues/474)
-
-## Alternatives considered
-
-**Atoms with read sets (the previous design).** Fine-grained and already shipped. Writes happen inside effectful tasks, so there is no complete message log, no replay without running effects, and a native bridge would have to carry dynamic subscriptions.
-
-**Depend on an existing TypeScript MVU library.** Effect UI implements per-component MVU, a public host interface, story tests and devtools with an MCP server, and it is the closest prior art for this design. As a dependency it would tie every UI program to one JS runtime, and it provides no checked facts for native or Go targets.
-
-**A virtual DOM per component.** Simple and proven: the view runs again and the result is compared, stopping at children with unchanged props. Templates with holes keep the same component boundary and skip both the rerun of static structure and the comparison.
-
-**Runtime signals derived from the Model.** Every field becomes a cell, with no compiler work. Tracking would be dynamic only, and the runtime heavier on every backend.
-
-**A single root Model.** The classic Elm layout is the easiest to formalize. Every message runs the view from the root, parents forward their children's messages, and parts of an application cannot load separately.
-
-**Keep a React adapter.** Foreign React components would keep working. React would remain in the core's bundles, and hydration and events would have two semantics.
-
-Prior art: Elm and its guide's advice against stateful components, Swift's Composable Architecture, Android's unidirectional data flow with Compose, and renderers that compile static templates with dynamic holes.

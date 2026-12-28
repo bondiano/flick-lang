@@ -16,7 +16,7 @@ cargo install cargo-machete --version 0.9.2 --locked
 | `just e2e` | `pnpm install --frozen-lockfile`, тесты среды выполнения, `tests/run/**` на Node, `flick test` на примерах проектов, `just language` |
 | `just language` | языковые тесты `tests/language` на Node и исполняемым файлом Go: оба запуска должны пройти с одинаковым отчётом |
 | `just bench` | release-сборки `tools/bench/*.fl` на rt, Effect и Go против рукописного JS в `tools/bench/native-js/<name>.mjs` и рукописного Go в `tools/bench/native/<name>/main.go`; падает при расхождении stdout или превышении бюджета отношения `rt / native` либо `Go / native` по времени CPU из `tools/bench/budgets.json` |
-| `just bundle-size` | release-сборки `tools/bundle-size/pure.fl`, `tests/run/ui/counter.fl`, `tests/run/ui/atoms.fl` и плейграунда, собранные для браузера через rolldown; падает, если размер в gzip превышает бюджет из `tools/bundle-size/programs.mjs` |
+| `just bundle-size` | release-сборки `tools/bundle-size/pure.fl`, `tests/run/ui/counter.fl`, `tests/run/ui/store.fl` и плейграунда, собранные для браузера через rolldown; падает, если размер в gzip превышает бюджет из `tools/bundle-size/programs.mjs` |
 | `just wasm` | сборки `flick_wasm.wasm` (компилятор плейграунда и `ReplSession`) и `flick_vm_wasm.wasm` (браузерная ВМ) с `wasm-opt -Oz`, печатью и проверкой сырых и gzip-бюджетов в `justfile`; затем компилятор сохраняет проверенные интерфейсы встроенных модулей в `builtin-interfaces.json` для воркеров браузера |
 
 Тесты сравнивают результаты с эталонными снимками через [`insta`](https://insta.rs).
@@ -315,10 +315,7 @@ Node ESM без зависимостей: она использует `Array`, `
 `just bundle-size` сравнивает один исходник с арифметикой и выводом на Effect
 (`pure`) и нативном рантайме (`pure-rt`), отдельно проверяя чистую библиотеку
 (`none`) без ввода-вывода и внешних объявлений. Также показываются минифицированные
-байты исходников рантайма, адаптера, Effect и UI/React. Категории описывают
-удержанный код; размеры gzip по категориям нельзя складывать. Спаны действий
-включаются через `Ui.Tracing`; регрессионный тест бандла проверяет удаление
-неиспользуемого кода создания спанов. `just ratchet` запрещает незаметно ослаблять
+байты исходников рантайма, адаптера, Effect и UI. Размеры gzip по категориям нельзя складывать. `just ratchet` запрещает незаметно ослаблять
 бюджеты в `justfile` (`just wasm`), `tools/perf/budgets.json`,
 `tools/bench/budgets.json` и `tools/bundle-size/programs.mjs`.
 

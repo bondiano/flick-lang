@@ -148,7 +148,7 @@ fn a_second_implicit_package_is_one_more_entry_and_directory() {
         root: None,
         backend: Backend::Effect,
         effect_bridge: EffectBridge::Absent,
-        ui: None,
+
         runners: &[],
         environment: None,
     };

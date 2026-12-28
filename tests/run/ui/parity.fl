@@ -1,70 +1,55 @@
-// Atoms of the browser on a server and in a hydrating root: both render
-// the server's value, so hydration finds no mismatch, and then the root
-// renders the browser's.
+// The first paint uses the serialized server value. Only after adoption
+// does the host publish the browser's search parameter to the reducer.
 module App.Main exposing (main)
 
-import Atom
 import Host
 import Platform
-import RawCause
-import Failure
-import Ui.Server
-import Ui.Dom
-import Ui exposing (plugin ui)
+import Ui.Core as Core
+import Ui.Html as Html
+import Ui.Node as N
+import Ui.Web as Web
+import Ui.Web.Root as Root
 
-serve_at : String -> String -> String ->{IO} Unit
-foreign serve_at from "./dom.mjs" "serveAt"
-  arity 3
+type alias Model = { query : String; client : Bool }
+  deriving Schema
 
-complaints : Unit ->{IO} String
-foreign complaints from "./dom.mjs" "complaints"
-  arity 0
+type Msg = Location String
 
-settle : Unit ->{Async} Unit
-foreign settle from "./dom.mjs" "settle"
-  arity 0
+update : Model -> Msg -> Core.Next Model Never
+let update _ (Location query) = Core.stay { query; client = true }
 
-markup : Unit ->{IO} String
-foreign markup from "./dom.mjs" "markup"
-  arity 0
+view : Model -> N.Node Msg
+let view model =
+  let paragraph = fun value -> N.element (N.Html "p") [] [] [N.text value]
+  let attrs = [{ name = "placeholder"; value = "Query" }, { name = "value"; value = model.query }]
+  N.element (N.Html "div") [{ name = "class"; value = "page" }] [] [
+    paragraph ("query " ++ model.query),
+    paragraph (if model.client then "client " ++ model.query else "server"),
+    N.element N.Input attrs [N.on_input Location] [],
+  ]
 
-query : Atom.Writable String
-let query = Atom.on_server "(none)" (Atom.search_param "q")
+type alias Harness = {
+  app : Web.Application Model Msg Never
+  project : Web.Renderer Msg Unknown -> N.Node Msg -> List Unknown
+  validate : String -> List N.Attr -> Bool -> Result String Unit
+  server : String
+  location : String -> Msg
+}
 
-seen : Atom.Atom (Option String)
-let seen = Atom.client_only (Atom.search_param "q")
+exercise : Harness ->{IO} String
+foreign exercise from "./dom.mjs" "parity"
+  arity 1
 
-page : Ui.View Unit
-let page =
-  Ui.view (fun () ->
-    let client =
-      match Atom.get seen with
-      | None -> "server"
-      | Some q -> "client " ++ q
-    ui {
-      div { class_name = "page" }
-        paragraph (text ("query " ++ Atom.value query))
-        paragraph (text client)
-        Ui.field { bind = query; placeholder = "Query"; on_input = None }
-    }
-  )
-
-report : Failure e ->{Host.Console} Unit
-let report failure =
-  Platform.stdout_line ("supervisor: " ++ RawCause.describe (Failure.inspect failure))
-
-main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console; AppError} Unit
 let main () =
-  let server = provide Atom.layer { Ui.Server.render (Ui.render page ()) }
-  Platform.stdout_line server
-  serve_at "http://localhost/?q=hi" server ""
-  match Ui.Dom.container "app" with
-  | None -> Platform.stdout_line "no container"
-  | Some root -> provide Atom.layer {
-    scope s {
-      let _ui = Fiber.spawn s report (task { Ui.Dom.mount root report (Ui.render page ()) })
-      settle ()
-      Platform.stdout_line (markup ())
-    }
-  }
-  Platform.stdout_line ("complaints: [" ++ complaints () ++ "]")
+  let init = { query = "(none)"; client = false }
+  let app = Web.application Model.schema { name = "Search"; init; update; view }
+  let server = Root.render app "app" init |> Result.with_default "invalid markup"
+  Platform.stdout_line
+    (exercise {
+      app
+      server
+      project = Web.project
+      validate = Html.validate
+      location = Location
+    })

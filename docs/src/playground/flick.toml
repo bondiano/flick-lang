@@ -5,10 +5,11 @@ kind = "lib"
 source-dir = "."
 
 [target.js]
-runtime = "effect"
+runtime = "rt"
 
 [dependencies]
 std = "0.5.0"
-ui = "0.5.0"
+ui = { path = "../../../packages/ui" }
+site = { path = "../site" }
 http = "0.5.0"
 js = "0.5.0"

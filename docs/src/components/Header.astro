@@ -2,10 +2,6 @@
 import Brand from "./Brand.astro";
 import Icon from "./Icon.astro";
 import DocNavigation from "./DocNavigation.astro";
-import { runPromise } from "@flick-lang/runtime/rt";
-import { uiRenderStatic } from "@flick-lang/runtime/rt/ui/react";
-import type { Ui } from "@flick-lang/runtime/ui/react/nodes";
-import { renderToString } from "react-dom/server";
 import { shell } from "../widgets/Controls.fl";
 
 const route = Astro.props.locale === undefined ? Astro.locals.starlightRoute : undefined;
@@ -27,7 +23,7 @@ const links = [
 const install = ru ? "Установить" : "Install";
 const installHref = `${prefix}/start/getting-started/#${ru ? "установка" : "install"}`;
 const sidebar = route?.hasSidebar ? route.sidebar : undefined;
-const controlsHtml = renderToString(uiRenderStatic(await runPromise<Ui>(() => shell(ru))));
+const controlsHtml = shell(ru);
 ---
 <div class="site-header" data-pagefind-ignore>
   <Brand href={`${prefix}/`} label={ru ? "Flick — главная" : "Flick home"} />

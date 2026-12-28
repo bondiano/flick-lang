@@ -7,7 +7,6 @@ import Http.ServerRequest exposing (ServerRequest)
 import Http.ServerResponse exposing (ServerResponse)
 import Server
 import Rpc
-import Atom
 
 type alias Order = { item : String; count : Float }
   deriving Schema
@@ -31,8 +30,8 @@ let refill = restock
 call : Order ->{Async; Rpc.ClientError, OutOfStock} String
 let call = place
 
-listing : Atom.Atom (Atom.Async (List String) {Rpc.ClientError})
-let listing = Atom.task (task { stock () })
+listing : Eff {Async} {Rpc.ClientError} (List String)
+let listing = task { stock () }
 
 serve : Unit ->{Scope s, Server.Server} (ServerRequest ->{Async} ServerResponse)^{s}
 let serve () = Server.handler [server place, server stock, server restock]

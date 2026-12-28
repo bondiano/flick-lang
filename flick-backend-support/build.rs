@@ -33,12 +33,9 @@ fn binding_policy(output: &Path) -> io::Result<()> {
     let mut out = String::new();
     for (key, name) in [
         ("packages", "PACKAGES"),
-        ("families", "FAMILIES"),
         ("web_family", "WEB_FAMILY"),
         ("stream_family", "STREAM_FAMILY"),
         ("stream_bindings", "STREAM_BINDINGS"),
-        ("ui_renderer", "UI_RENDERER"),
-        ("ui_requirements", "UI_REQUIRED"),
         ("zone_exports", "ZONE_EXPORTS"),
     ] {
         let values: Vec<_> = data[key]
@@ -58,7 +55,6 @@ fn binding_policy(output: &Path) -> io::Result<()> {
         ("adapter_prefix", "ADAPTER_PREFIX"),
         ("native_entry", "NATIVE_ENTRY"),
         ("adapter_bridge", "ADAPTER_BRIDGE"),
-        ("adapter_ui", "ADAPTER_UI"),
         ("zone_module", "ZONE_MODULE"),
     ] {
         if name == "ZONE_MODULE" {

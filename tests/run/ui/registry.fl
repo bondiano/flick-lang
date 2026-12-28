@@ -1,20 +1,24 @@
-// `Atom.Registry` is `Reactivity.Atom.Registry`, re-exported: its
-// operations are reached through `Atom`'s path, and the layer of `Atom`
-// provides it.
 module App.Main exposing (main)
 
-import Atom
 import Host
 import Platform
+import Ui.Store as Store
 
-count : Atom.Writable Float
-let count = Atom.make 1
+type Msg = Set Int
 
-read : Unit ->{Atom.Registry} Float
-let read () = Atom.Registry.get (Atom.readonly count)
+create : Int ->{Alloc} Store.Provider Int Msg
+let create n =
+  Store.create { name = "Request"; init = n; update = fun _ (Set next) -> next } (fun () -> ())
 
-main : Unit ->{Host.Console; AppError} Unit
-let main () = provide Atom.layer {
-  Atom.set count 2
-  Platform.stdout_line ("count " ++ show (read ()))
-}
+current : Unit ->{Store.Read Int} Int
+let current () = Option.with_default 0 (Store.read ())
+
+main : Unit ->{Host.Console, Alloc, State} Unit
+let main () =
+  let first = create 1
+  let second = create 2
+  ignore (Store.with_provider first (fun () -> Store.send (Set 3)))
+  Platform.stdout_line (show (Store.with_provider second current, Store.with_provider first current))
+  Store.close first
+  Platform.stdout_line (show (Store.with_provider first current, Store.with_provider second current))
+  Store.close second

@@ -29,7 +29,7 @@
   (#match? @variable.special "^_([1-9][0-9]*)?$"))
 
 ; Keywords are plain `keyword` nodes (aliased tokens), so select their text with
-; `#eq?`; an anonymous child such as `(keyword "component")` is a query error
+; `#eq?`; an anonymous child such as `(keyword "let")` is a query error
 ; that disables all highlighting. `cli` clause words stay `@variable`: capturing
 ; them as `@keyword` overlaps the generic identifier rule.
 (_ (keyword) @_let . (identifier) @function
@@ -46,8 +46,6 @@
   (#eq? @_rec "rec"))
 (_ (keyword) @_foreign . (keyword) . (identifier) @function
   (#eq? @_foreign "foreign"))
-(_ (keyword) @_component . (identifier) @function
-  (#eq? @_component "component"))
 ; captured as `@keyword` again, so the word keeps its colour whichever capture wins
 (_ (keyword) @keyword . (identifier) @function
   (#any-of? @keyword "proof" "law"))

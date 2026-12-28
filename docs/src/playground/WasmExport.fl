@@ -13,7 +13,7 @@ import State exposing (
   profile_name,
   tr,
 )
-import Atom
+import Site
 import Ui exposing (Ui, plugin ui)
 import Ui.Event
 
@@ -43,9 +43,9 @@ foreign from "./wasm-export.ts"
 }
 
 /// Deliberate "Build Wasm" action: never invoked automatically on load, edit, or shared links.
-build_wasm : Atom.Writable Model ->{IO, Async, Atom.Write} Unit
+build_wasm : Site.Port Model ->{IO, Async} Unit
 let build_wasm model =
-  let m = Atom.current model
+  let m = Site.snapshot model
   let source = m.source
   let profile = profile_name m.profile
   update model (fun cur -> {
@@ -74,9 +74,9 @@ let build_wasm model =
       error_message = failure.message
       built_source = source
     }
-  if (Atom.current model).source == source then update model ({ ..._; wasm_build = result })
+  if (Site.snapshot model).source == source then update model ({ ..._; wasm_build = result })
 
-cancel_wasm : Atom.Writable Model ->{IO, Atom.Write} Unit
+cancel_wasm : Site.Port Model ->{IO} Unit
 let cancel_wasm model =
   cancel_wasm_raw ()
   update model (fun cur -> {
@@ -85,15 +85,15 @@ let cancel_wasm model =
   })
 
 /// Separate explicit download of the validated `.wasm` artifact.
-download_wasm : Atom.Writable Model ->{IO, Atom.Write} Unit
+download_wasm : Site.Port Model ->{IO} Unit
 let download_wasm _model =
   let _ = download_wasm_raw "module.wasm"
   ()
 
 /// Separate explicit execution of the built `.wasm` module under preview policy.
-run_wasm : Atom.Writable Model ->{IO, Async, Atom.Write} Unit
+run_wasm : Site.Port Model ->{IO, Async} Unit
 let run_wasm model =
-  let m = Atom.current model
+  let m = Site.snapshot model
   if m.wasm_build.status != "ready" || m.wasm_build.built_source != m.source then
     ()
   else
@@ -112,7 +112,7 @@ let run_wasm model =
       }
     })
 
-wasm_actions : Atom.Writable Model -> Model -> Bool -> Bool -> Ui
+wasm_actions : Site.Port Model -> Model -> Bool -> Bool -> Ui
 let wasm_actions model m is_building is_ready =
   let build_disabled =
     is_building
@@ -191,8 +191,7 @@ let wasm_ready_view m =
 wasm_status_view : Model -> Bool -> Ui
 let wasm_status_view m is_ready =
   let wb = m.wasm_build
-  if wb.status == "" then
-    ui {
+  if wb.status == "" then ui {
       div { class_name = "fp-empty" }
         paragraph
           text
@@ -200,23 +199,15 @@ let wasm_status_view m is_ready =
               m.locale
               "Click Build Wasm to compile locally in an isolated worker. LLVM assets are never fetched unless requested."
               "Нажмите «Собрать Wasm» для локальной сборки в изолированном worker. Инструменты LLVM не загружаются без явного запроса.")
-    }
-  else if is_ready then
-    wasm_ready_view m
-  else if wb.status == "cancelled" then
-    ui {
+    } else if is_ready then wasm_ready_view m else if wb.status == "cancelled" then ui {
       div { class_name = "fp-empty" }
         paragraph (text (tr m.locale "Build Wasm cancelled." "Сборка Wasm отменена."))
-    }
-  else if wb.error_message != "" then
-    ui {
+    } else if wb.error_message != "" then ui {
       div { class_name = "fp-recovery" }
         pre { class_name = "fp-failure-detail" } (text wb.error_message)
-    }
-  else
-    ui { empty }
+    } else ui { empty }
 
-wasm_pane : Atom.Writable Model -> Model -> Ui
+wasm_pane : Site.Port Model -> Model -> Ui
 let wasm_pane model m =
   let wb = m.wasm_build
   let is_building = wb.status == "building"

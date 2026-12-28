@@ -8,11 +8,9 @@ import Http.ServerRequest exposing (ServerRequest)
 import Http.ServerResponse exposing (ServerResponse)
 import Server
 import Tracer
-import Atom
 import Rpc
-import Ui
-import Stream
-import Ui.Server
+import Ui.Html as Html
+import Ui.Node as N
 import Host
 import Http.FetchClient
 import Http.Server
@@ -60,24 +58,21 @@ server fn stock item = Int.to_float (String.length item)
 price : String ->{Server.Server} Float
 server fn price item = 2 * Int.to_float (String.length item)
 
-/// The price of jam, asked by a task the page's view reads.
-priced : Atom.Atom (Atom.Async Float {Rpc.ClientError})
-let priced = Atom.task (task { price "jam" })
-
-/// The page: the stock of tea, asked of the server function, and the price.
+/// Run server functions within the request span. The pure renderer receives
+/// completed data and never starts another request.
 page : ServerRequest ->{Async, Server.Server} ServerResponse
 let page _ =
   let count =
     try stock "tea" with
     | Rpc.ClientError _ -> 0
-  let shown =
-    Ui.suspended (fun _ -> Ui.text "no price") (Ui.text "...") (fun () ->
-      Ui.text (show count ++ " at " ++ show (Atom.ready priced))
-    )
-  let chunks = provide Atom.layer {
-    Stream.run_collect (Ui.Server.stream "app" (Ui.render shown ()))
-  }
-  Http.ServerResponse.text (String.join "" chunks) Http.ServerResponse.defaults
+  let body = Tracer.with_span "flick.render" options (task {
+    let label =
+      try show count ++ " at " ++ show (price "jam") with
+      | Rpc.ClientError _ -> "no price"
+    let page_node : N.Node Unit = N.text label
+    Result.with_default "invalid" (Html.render page_node)
+  })
+  Http.ServerResponse.text body Http.ServerResponse.defaults
 
 same : String -> String ->{IO} String
 let same a b = a ++ " and " ++ b ++ " in one trace: " ++ show (shares a b)

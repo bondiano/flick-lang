@@ -1,5 +1,6 @@
-component badge (p : P) = render p
-//        ^ function
+let badge (p : P) = ui { text p }
+//  ^ function
+//                  ^ keyword
 
 let shown = if visible then badge else badge
 //             ^ variable

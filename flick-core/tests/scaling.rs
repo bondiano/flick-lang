@@ -308,7 +308,7 @@ fn settings(entries: &[(String, String)]) -> Settings<'_> {
         root: None,
         backend: Backend::Effect,
         effect_bridge: EffectBridge::Absent,
-        ui: None,
+
         runners: &[],
         environment: None,
     }

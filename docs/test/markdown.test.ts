@@ -43,36 +43,22 @@ test("hover references find nested definitions and keep the first definition", (
 test("markdownToUi builds Flick Ui nodes with highlighted code and safe links", async () => {
   await loadHighlighting();
   const { markdownToUi } = await import("../src/playground/markdown.ts");
-  const ui = markdownToUi(
+  const ui = markdownToUi<Node>({
+    text: (value) => document.createTextNode(value),
+    tag: (name) => (attrs) => (children) => {
+      const element = document.createElement(name);
+      for (const [key, value] of attrs) element.setAttribute(key, value);
+      element.append(...children);
+      return element;
+    },
+  },
     '```flick\ninc : Int -> Int\n```\n\nCalls `inc` with **care**.\n\n[Guide](/guide/) [Bad](javascript:alert(1))',
-  ) as {
-    readonly kind: string;
-    readonly tag?: string;
-    readonly attrs?: Record<string, unknown>;
-    readonly children?: ReadonlyArray<unknown>;
-  };
-
-  const collectTags = (node: unknown, out: Array<string> = []): Array<string> => {
-    if (typeof node !== "object" || node === null) return out;
-    const rec = node as { kind?: string; tag?: string; children?: ReadonlyArray<unknown> };
-    if (rec.kind === "element" && typeof rec.tag === "string") out.push(rec.tag);
-    for (const child of rec.children ?? []) collectTags(child, out);
-    return out;
-  };
-  const collectTexts = (node: unknown, out: Array<string> = []): Array<string> => {
-    if (typeof node !== "object" || node === null) return out;
-    const rec = node as { kind?: string; value?: string; children?: ReadonlyArray<unknown> };
-    if (rec.kind === "text" && typeof rec.value === "string") out.push(rec.value);
-    for (const child of rec.children ?? []) collectTexts(child, out);
-    return out;
-  };
-
-  const tags = collectTags(ui);
-  const fullText = collectTexts(ui).join("");
-  assert.ok(tags.includes("pre"));
-  assert.ok(tags.includes("code"));
-  assert.ok(tags.includes("strong"));
-  assert.ok(tags.includes("a"));
-  assert.ok(fullText.includes("inc : Int -> Int"));
-  assert.ok(!fullText.includes("```"));
+  );
+  const fragment = document.createDocumentFragment();
+  fragment.append(ui);
+  assert.equal(fragment.querySelector("pre code")?.textContent, "inc : Int -> Int");
+  assert.ok(fragment.querySelector("pre .fp-token-keyword"));
+  assert.equal(fragment.querySelector("strong")?.textContent, "care");
+  assert.deepEqual([...fragment.querySelectorAll("a")].map((link) => link.getAttribute("href")), ["/guide/", null]);
+  assert.ok(!fragment.textContent?.includes("```"));
 });

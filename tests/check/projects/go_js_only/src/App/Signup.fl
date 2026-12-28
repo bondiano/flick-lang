@@ -1,8 +1,6 @@
-// A form needs `Form`, which is JS-only.
 module App.Signup exposing (Signup)
 
 import Form
 
 type alias Signup = { name : String }
   deriving Schema, Form
-//                 ^^^^ FLICK-P064 `Form` is not available in environment `go/native` (requires `js && (effect || effect-adapter)`; active tags: `go`, `native`; path: `App.Main.main` → `Form.make`)

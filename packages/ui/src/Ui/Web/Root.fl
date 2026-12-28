@@ -1,0 +1,37 @@
+/// Independent, ordered chunks for JS and Go servers. An adapter may stop
+/// after state without computing the view.
+module Ui.Web.Root exposing (state, markup, render)
+
+import Ui.Web exposing (Application)
+import Ui.Html as Html
+
+valid : String -> Bool
+let valid root =
+  let allowed = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:-"
+  root != "" && List.all (String.contains _ allowed) (String.chars root)
+
+/// The script is inert JSON. The encoder escapes every less-than sign,
+/// including a potential closing script tag inside the Model.
+state : Application a msg cmd -> String -> a -> Result String String
+let state app root model =
+  if valid root then
+    let start = "<script type=\"application/json\" data-ui-state=\"" ++ root ++ "\">"
+    app.encode root model |> Result.map (start ++ _ ++ "</script>")
+  else
+    Err "Invalid root identifier"
+
+/// Render only after the state chunk has been accepted by the writer.
+markup : Application a msg cmd -> String -> a -> Result String String
+let markup app root model =
+  if valid root then
+    let start = "<div data-ui-root=\"" ++ root ++ "\">"
+    Html.render (app.view model) |> Result.map (start ++ _ ++ "</div>")
+  else
+    Err "Invalid root identifier"
+
+/// A complete, independently hydratable root.
+render : Application a msg cmd -> String -> a -> Result String String
+let render app root model =
+  match state app root model with
+  | Err reason -> Err reason
+  | Ok script -> markup app root model |> Result.map (script ++)

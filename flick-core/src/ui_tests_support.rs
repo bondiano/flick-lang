@@ -13,10 +13,7 @@ use crate::implicit_packages::IMPLICIT_PACKAGES;
 use crate::ir;
 use crate::plugin::{Expander, Native};
 use crate::project::{self, Host, TargetOverride};
-use crate::resolve::{self, Module};
 use crate::source::SourceMap;
-use crate::syntax;
-use crate::types::{self, ForeignBackendSpec, Watched};
 
 /// Root directory of `packages/ui/src`.
 pub(crate) fn src_dir() -> PathBuf {
@@ -28,92 +25,40 @@ pub(crate) fn plugin() -> Arc<dyn Expander> {
     Arc::new(Native::new("ui", flick_plugin_ui::UiPlugin))
 }
 
-/// `PluginOf` callback resolving `ui` and `component` heads to `UiPlugin`.
+/// `PluginOf` callback resolving the `ui` head to `UiPlugin`.
 pub(crate) fn plugin_of(head: &str) -> Option<Arc<dyn Expander>> {
-    matches!(head, "ui" | "component").then(plugin)
+    (head == "ui").then(plugin)
 }
 
-/// Checked interfaces of all modules in `packages/ui/src` (in `modules.txt` order).
+/// Use normal project checking for derived record schemas, services and
+/// conditional host modules. The parser alone has no generated companions.
 pub(crate) fn interfaces() -> &'static [Interface] {
     static INTERFACES: OnceLock<Vec<Interface>> = OnceLock::new();
     INTERFACES.get_or_init(|| {
-        let dir = src_dir();
-        let order =
-            fs::read_to_string(dir.join("modules.txt")).expect("packages/ui/src/modules.txt");
-        let builtins = types::builtins();
-        let prelude = types::std_prelude();
-        let mut checked: Vec<Interface> = Vec::new();
+        let order = fs::read_to_string(src_dir().join("modules.txt")).expect("ui module order");
+        let mut text = String::from("module Probe exposing (probe)\n");
         for name in order
             .lines()
             .map(str::trim)
             .filter(|l| !l.is_empty() && !l.starts_with('#'))
         {
-            let file_path = dir.join(format!("{}.fl", name.replace('.', "/")));
-            let text = fs::read_to_string(&file_path)
-                .unwrap_or_else(|e| panic!("read {}: {e}", file_path.display()));
-            let mut sources = SourceMap::default();
-            let file = sources.add(file_path.display().to_string(), &text);
-            let parse = syntax::parse(&text, file);
-            assert!(
-                parse.diagnostics.is_empty(),
-                "ui module {name} parse errors: {:?}",
-                parse.diagnostics
-            );
-            let mut mod_syntax = resolve::module_syntax(&parse.tree, &text, file);
-            if prelude.is_some() {
-                mod_syntax.import_implicitly(types::STD_PRELUDE, file);
-            }
-            let module = Module {
-                name,
-                file,
-                text: &text,
-                tree: &parse.tree,
-                syntax: &mod_syntax,
-                generated: resolve::NO_GENERATED,
-            };
-            let lookup = |wanted: &str| {
-                checked
-                    .iter()
-                    .find(|i| i.module == wanted)
-                    .or_else(|| builtins.iter().chain(prelude).find(|i| i.module == wanted))
-                    .cloned()
-            };
-            let (mut interface, res_diags) = resolve::resolve(&module, &lookup);
-            assert!(
-                !res_diags.iter().any(|d| d.severity == Severity::Error),
-                "ui module {name} resolve errors: {res_diags:?}"
-            );
-            let local = |m: &str| m == name || checked.iter().any(|i| i.module == m);
-            let options = types::Options {
-                local: &local,
-                limits: types::Limits::default(),
-                no_let_assert: false,
-                thresholds: types::Thresholds::default(),
-                watched: Watched::none(),
-                stages_by_class: false,
-                foreign_backend: ForeignBackendSpec::default_js(),
-                validate_foreign_metadata: true,
-                native_overrides: None,
-                plugin_attributes: &[],
-            };
-            let (type_diags, _) =
-                types::check_typed(&module, &lookup, builtins, options, &mut interface);
-            assert!(
-                !type_diags.iter().any(|d| d.severity == Severity::Error),
-                "ui module {name} type errors: {type_diags:?}"
-            );
-            checked.push(interface);
+            text.push_str("import ");
+            text.push_str(name);
+            text.push('\n');
         }
-        checked
+        text.push_str("probe : Unit\nlet probe = ()\n");
+        compile_ui_project("Probe", &text, &TargetOverride::default())
+            .expect("portable package checks")
+            .modules
+            .into_iter()
+            .filter(|m| m.package.as_deref() == Some("ui"))
+            .map(|m| m.interface)
+            .collect()
     })
 }
 
-/// Whether `text` uses `ui {` or `component ` plugin blocks.
 pub(crate) fn has_ui_blocks(text: &str) -> bool {
     text.contains("ui {")
-        || text
-            .lines()
-            .any(|l| l.trim_start().starts_with("component "))
 }
 
 /// Checks a single module with virtual `packages/ui` and `UiPlugin` attached,

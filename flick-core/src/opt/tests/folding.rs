@@ -99,12 +99,12 @@ fn combinators_of_a_for_fuse_into_its_loop() {
 #[test]
 fn a_known_function_fuses_and_a_sync_for_is_left() {
     let js = release(
-        "module App exposing (doubled, read)\n\nimport List\nimport Seq\nimport Atom\n\n\
+        "module App exposing (doubled, read)\n\nimport List\nimport Seq\n\n@sync reader\nservice Read =\n  value : Float -> Float\n\n\
          double : Float -> Float\nlet double x = x * 2\n\n\
          doubled : List Float -> List Float\nlet doubled xs = List.map double [for x <- xs yield x + 1]\n\n\
-         count : Atom.Writable Float\nlet count = Atom.make 1\n\n\
-         read : Unit ->{Atom.Read;} List Float\n\
-         let read () = Seq.to_list (Seq.map double (for { x <- [1, 2] } yield x + Atom.value count))\n",
+         count : Float\nlet count = 1\n\n\
+         read : Unit ->{Read;} List Float\n\
+         let read () = Seq.to_list (Seq.map double (for { x <- [1, 2] } yield x + Read.value count))\n",
     );
     assert!(js.contains("$t2[$t3] = (x + 1) * 2;"), "{js}");
     // its steps read the services it captured, so they stay in its generator

@@ -104,9 +104,6 @@ pub(crate) fn resolved_from_settings(
     settings: &Settings<'_>,
 ) -> ResolvedEnvironment {
     if let Some(mut resolved) = compilation.environment.clone() {
-        if settings.ui.is_some() {
-            resolved.ui = settings.ui.map(str::to_owned);
-        }
         if settings.backend == Backend::Rt {
             resolved.tags.insert("rt".into());
             resolved.tags.remove("effect");
@@ -145,6 +142,5 @@ pub(crate) fn resolved_from_settings(
         host_package: None,
         tags,
         explicit_environment,
-        ui: settings.ui.map(str::to_owned),
     }
 }

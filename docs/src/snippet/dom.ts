@@ -1,12 +1,10 @@
 // Browser interop for the Flick-powered code image generator (`/snippet/`).
 // Widget state and presentation live in `State.fl`, `Actions.fl`, and `View.fl`.
-import { element, type Ui } from "@flick-lang/runtime/ui/react/nodes";
 import { encodeCodeParam } from "../playground/drafts.ts";
 import { analyzeSnippet, EMPTY_ANALYSIS, formatSnippetSource, type SnippetAnalysis, warmSnippetCompiler } from "./analyze.ts";
 import { copyCanvasPng, downloadCanvasPng, renderSnippetCanvas, type SnippetRenderSpec } from "./canvas.ts";
 import { parseSnippetDirectives } from "./directives.ts";
 
-export { attributes, inlineCode } from "../widgets/dom.ts";
 
 export interface RenderInput {
   readonly code: string;
@@ -37,8 +35,6 @@ export const configuration = (): { readonly locale: string } => {
   return { locale: root?.dataset.locale ?? "en" };
 };
 
-export const canvasNode = (id: string, className: string): Ui =>
-  element("canvas", { id, className }, {}, []);
 
 export const notify = (id: string): void => {
   queueMicrotask(() => document.getElementById(id)?.click());

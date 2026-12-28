@@ -1,6 +1,6 @@
 ---
 title: "Стандартная библиотека"
-source_hash: "a3422f198c9e6d70"
+source_hash: "d1dc5df52306a302"
 ---
 
 Стандартная библиотека написана на Flick и использует адаптер среды выполнения
@@ -91,8 +91,8 @@ source_hash: "a3422f198c9e6d70"
 | `Generic` | `Generic a rep` с `to_rep` и `from_rep`, который даёт типу `deriving Generic`, и его представление `Sum`, `Con`, `Field` (см. [автоматический вывод](../classes/#автоматический-вывод-экземпляров-классов)) |
 | `Validation` | `Validation e a` — `Result`, у которого `map2` объединяет ошибки обоих значений через их `Semigroup`: группа `and` в `do` сообщает обо всех ошибках; `valid`, `invalid`, `from_result`, `to_result` |
 | `Flick.Defect` | `defect`, останавливающая чистый код с сообщением, которое получает ближайший обработчик дефектов, как при `Int.unsafe_div` на ноль (см. [ядро](../kernel/#дефекты)) |
-| `Form` | формы типа-записи с `deriving Form`: `draft`, `input`, `validate`, `report` (см. [Формы](../form/)) |
-| `Route` | URL типа с `deriving Url`: `print` и `parse`; текущую страницу держит `Atom.route` (см. [Маршруты](../route/)) |
+| `Form`, `Ui.Form` | описание формы из `deriving Form`, черновик, проверка и отправка ([Формы](../form/)) |
+| `Route`, `Ui.Router` | URL типа с `deriving Url`: `print` и `parse`; `Ui.Router.request` определяет текущую страницу (см. [Маршруты](../route/)) |
 | `Option`, `Result` | `map`, `bind`, `with_default` и преобразования |
 | `NonEmpty` | списки как минимум с одним элементом |
 | `Chunk` | последовательности для многократной конкатенации |
@@ -118,7 +118,7 @@ source_hash: "a3422f198c9e6d70"
 | `ChildProcess` | дочерние процессы: команда `Command` (`make`, `set_cwd`, `set_env`, `set_stdin`, `prefix`, `pipe_to`, `inherit_output`) выполняется до конца через `string`, `lines` и `exit_code` или запускается `spawn` как `Process` scope'а, всё через `Host.Process`, с `stdout`, `stderr`, `output_string`, `output_lines`, `wait`, `is_running`, `kill` и `kill_with` |
 | `Resource` | `own` для значения класса `Close`, которое область закрывает один раз с исходом тела, и `make`, который получает значение, освобождаемое областью с этим исходом (а `Scope.defer` — для очистки без значения), см. [resources.md](../resources/); `acquire_release` с передачей ресурса владельцу области и `bracket` |
 | `Events` | политики `queue` и супервизор `log_failures` |
-| `Ui`, `Ui.Event` | пользовательские интерфейсы, отображаемые с помощью React, см. [пользовательские интерфейсы](../ui/) |
+| `Ui.Core`, `Ui.Node`, `Ui.Browser` | программа MVU, дерево узлов и подключение к браузеру ([Интерфейсы](../ui/)) |
 | `Sql`, `Database` | типизированные запросы PostgreSQL и сервис `Database`, см. [запросы SQL](../sql/) |
 | `Rpc` | типизированные удалённые вызовы: процедуры с кодеками, группы, серверы и клиенты поверх HTTP, WebSocket, TCP и стандартных потоков, см. [типизированные RPC](../rpc/) |
 | `Metric`, `Tracer` | метрики реестра программы и спаны вокруг её задач, см. [наблюдаемость](../observability/) |

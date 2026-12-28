@@ -12,7 +12,7 @@ const sources = readdirSync(new URL("packages/", repo), { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
   .map((entry) => new URL(`packages/${entry.name}/src/`, repo));
 
-/** The modules of the kernel's first tier, but `Ui` and `Atom`, which come later. */
+/** The modules of the kernel's first tier. */
 const MODULES = [
   "Cause",
   "Clock",
@@ -43,7 +43,7 @@ const source = (module: string): string => {
 };
 
 test("source lookup includes the split standard-library packages", () => {
-  for (const module of ["Stream.Core", "ChildProcess", "Ui", "HttpApi", "Rpc", "Otlp", "Cli"]) {
+  for (const module of ["Stream.Core", "ChildProcess", "Ui.Web", "HttpApi", "Rpc", "Otlp", "Cli"]) {
     assert.ok(source(module).includes(`module ${module} exposing (`), module);
   }
 });

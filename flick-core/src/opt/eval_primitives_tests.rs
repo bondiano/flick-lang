@@ -107,9 +107,7 @@ fn live_builtin_native_primitives_match_js_and_go_contracts() {
         for bridge in [
             EffectBridge::Absent,
             EffectBridge::Available,
-            EffectBridge::AvailableWithUi,
             EffectBridge::AvailableWithWeb,
-            EffectBridge::AvailableWithUiAndWeb,
         ] {
             let prims =
                 ReviewedPrimitives::for_js(builtins, &|_| true, &known, rt, bridge, &|_, _| None);

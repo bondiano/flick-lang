@@ -3,10 +3,7 @@ module App.HttpAsync exposing (..)
 import Http.ServerRequest
 import Http.Multipart
 import Http.ServerError
-import Atom
 import Stream
-import Ui exposing (Ui)
-import Ui.Server
 
 persisted :
   Http.ServerRequest.ServerRequest ->{Async, Scope s; Http.Multipart.MultipartError}
@@ -19,5 +16,5 @@ body :
   a
 let body codec request = Http.ServerRequest.schema_body_json codec request
 
-streamed : Ui ->{Async, Atom.Registry} List String
-let streamed content = Stream.run_collect (Ui.Server.stream "app" content)
+streamed : Eff {Async} none String ->{Async} List String
+let streamed content = Stream.run_collect (Stream.from_effect content)

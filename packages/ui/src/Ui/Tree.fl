@@ -1,0 +1,281 @@
+/// Recursive keyed component trees. The application uses sum types for
+/// heterogeneous Models, messages and command payloads. A parent's update
+/// receives only its own Model. Slots, generations and children stay private.
+module Ui.Tree exposing (
+  Spec,
+  App,
+  Part,
+  Message(..),
+  Work,
+  Snapshot,
+  content,
+  child,
+  root_scope,
+  mount,
+  managed,
+  subscriptions,
+  render,
+  replay,
+)
+
+import Effect
+import Ui.Core as C exposing (InstanceScope)
+import Ui.Component exposing (Action(..))
+import Ui.Host as H
+import Ui.Log as Log
+import Ui.Node as N exposing (Node)
+import Ui.Effects as Fx
+
+/// A failure is an explicit input too, so a failed run replays without a driver.
+type Message msg = At InstanceScope msg | Failure InstanceScope String
+  deriving Eq, Show
+
+type alias Work cmd = { owner : InstanceScope; value : cmd }
+
+/// Provide a fallback for each component. An update or view defect, or a
+/// Failure delivery, keeps the fallback mounted until that identity is removed.
+type alias Spec props model msg cmd = {
+  name : String
+  init : model
+  update : model -> msg -> C.Next model (Action cmd msg)
+  view : model -> List (Part props msg)
+  subscriptions : model -> List String
+  fallback : String -> Node msg
+}
+
+/// The program selects a definition from typed props. Props may contain
+/// a tag to distinguish kinds of children in a heterogeneous tree.
+type alias App props model msg cmd = { root : props; define : props -> Spec props model msg cmd }
+
+type alias Part props msg = { nodes : List (Node msg); children : List (String, props, msg -> msg) }
+
+content : List (Node msg) -> Part props msg
+let content nodes = { nodes; children = [] }
+
+/// Give each sibling a unique declaration name and key. Outputs can only
+/// travel one level at a time through the parent's mapping.
+child : String -> props -> (msg -> msg) -> Part props msg
+let child key props emit = { nodes = []; children = [(key, props, emit)] }
+
+type alias Instance props model msg cmd = {
+  owner : InstanceScope
+  parent : Option InstanceScope
+  model : model
+  spec : Spec props model msg cmd
+  emit : msg -> msg
+  failed : Option String
+}
+
+type alias Build props model msg cmd = {
+  define : props -> Spec props model msg cmd
+  next : Int
+  old : List (Instance props model msg cmd)
+  live : List (Instance props model msg cmd)
+}
+
+type alias Snapshot props model msg cmd =
+  (Int, List (Instance props model msg cmd), List (Node (Message msg)))
+
+root_scope : String -> InstanceScope
+let root_scope name = { path = C.root_path name; generation = -1 }
+
+resolve :
+  Build props model msg cmd ->
+  InstanceScope ->
+  (String, Spec props model msg cmd, msg -> msg) ->
+  (Build props model msg cmd, Instance props model msg cmd)
+let resolve build parent (key, spec, emit) =
+  let path = C.child_path parent.path spec.name (Some key)
+  let matches = fun item -> item.parent == Some parent && item.owner.path == path
+  match List.find matches build.old with
+  | Some item ->
+    let old = List.filter (_.owner != item.owner) build.old
+    ({ ...build; old }, { ...item; spec; emit })
+  | None ->
+    let owner = { path; generation = build.next }
+    let item = { owner; parent = Some parent; model = spec.init; spec; emit; failed = None }
+    ({ ...build; next = build.next + 1 }, item)
+
+attempt : (Unit -> a) -> Result String a
+let attempt run = Effect.catch_defect Err (task { Ok (run ()) })
+
+parts : Instance props model msg cmd -> Result String (List (Part props msg))
+let parts item =
+  match item.failed with
+  | Some reason -> Err reason
+  | None -> attempt (fun () -> item.spec.view item.model)
+
+build_instance :
+  forall props model msg cmd.
+  Build props model msg cmd ->
+  Instance props model msg cmd ->
+  (Build props model msg cmd, List (Node (Message msg)))
+let rec build_instance build item =
+  let remember = fun current -> { ...build; live = List.append [current] build.live }
+  match parts item with
+  | Err reason ->
+    let failed = { ...item; failed = Some reason }
+    let fallback = item.spec.fallback reason
+    (remember failed, N.map_nodes (At item.owner) [fallback])
+  | Ok children ->
+    let visit = fun state part ->
+      let visit_child = fun current (key, props, emit) ->
+        let spec = build.define props
+        let (next, child_item) = resolve current item.owner (key, spec, emit)
+        build_instance next child_item
+      let (updated, nested) = List.map_accum state visit_child part.children
+      (updated, List.append (N.map_nodes (At item.owner) part.nodes) (List.concat nested))
+    let (result, groups) = List.map_accum (remember item) visit children
+    let nodes = List.concat groups
+    match item.parent with
+    | None -> (result, nodes)
+    | Some _ -> (result, [N.Boundary item.owner nodes])
+
+rebuild :
+  (props -> Spec props model msg cmd) ->
+  Int ->
+  List (Instance props model msg cmd) ->
+  Snapshot props model msg cmd
+let rebuild define next instances =
+  match instances with
+  | [] -> (next, [], [])
+  | [root, ...old] ->
+    let (build, node) = build_instance { define; next; old; live = [] } root
+    (build.next, List.reverse build.live, node)
+
+initial : App props model msg cmd -> Snapshot props model msg cmd
+let initial app =
+  let spec = app.define app.root
+  let owner = root_scope spec.name
+  rebuild app.define 0 [
+    { owner; parent = None; model = spec.init; spec; emit = identity; failed = None },
+  ]
+
+render : Snapshot props model msg cmd -> Node (Message msg)
+let render = fun
+  | (_, _, nodes) -> N.fragment nodes
+
+/// Subscription ownership follows the same generations as event dispatch.
+subscriptions : Snapshot props model msg cmd -> List Fx.Key
+let subscriptions = fun
+  | (_, instances, _) ->
+    let keys = fun item ->
+      match item.failed with
+      | Some _ -> []
+      | None ->
+        List.map (fun name -> { owner = item.owner; name }) (item.spec.subscriptions item.model)
+    List.flat_map keys instances
+
+addressed : Message msg -> InstanceScope
+let addressed = fun
+  | At owner _ -> owner
+  | Failure owner _ -> owner
+
+step :
+  Instance props model msg cmd ->
+  Message msg ->
+  (Instance props model msg cmd, List (Action cmd msg))
+let step item input =
+  let fail = fun reason -> ({ ...item; failed = Some reason }, [])
+  match input with
+  | Failure _ reason -> fail reason
+  | At _ msg ->
+    Effect.catch_defect
+      fail
+      (task {
+        let result = item.spec.update item.model msg
+        ({ ...item; model = C.next_model result }, C.next_cmds result)
+      })
+
+type alias Delivery msg cmd = Log.RecordInput (Message msg) (Work cmd)
+
+transition :
+  (props -> Spec props model msg cmd) ->
+  Snapshot props model msg cmd ->
+  Message msg ->
+  (Snapshot props model msg cmd, List (Work cmd), List (Message msg))
+let transition define snapshot input =
+  let owner = addressed input
+  match snapshot with
+  | (next, instances, _) ->
+    match List.find (_.owner == owner) instances with
+    | Some item when Option.is_none item.failed ->
+      let (updated, actions) = step item input
+      let entries = List.map (fun old -> if old.owner == owner then updated else old) instances
+      let (work, outputs) =
+        List.partition_map
+          (fun
+            | Run value -> Ok { owner; value }
+            | Emit msg -> Err msg
+          )
+          actions
+      let sent =
+        match item.parent with
+        | None -> []
+        | Some parent -> List.map (fun msg -> At parent (item.emit msg)) outputs
+      (rebuild define next entries, work, sent)
+    | _ -> (snapshot, [], [])
+
+live : Snapshot props model msg cmd -> InstanceScope -> Bool
+let live snapshot owner =
+  match snapshot with
+  | (_, instances, _) ->
+    List.any (fun item -> item.owner == owner && Option.is_none item.failed) instances
+
+deliver :
+  forall props model msg cmd.
+  (props -> Spec props model msg cmd) ->
+  Log.MsgSource ->
+  Snapshot props model msg cmd ->
+  Message msg ->
+  (Snapshot props model msg cmd, List (Delivery msg cmd))
+let rec deliver define source state msg =
+  let owner = addressed msg
+  if not (live state owner) then
+    (state, [])
+  else
+    let path = owner.path
+    let (next, commands, emitted) = transition define state msg
+    let entry = { path; source; msg; commands }
+    let (final, entries) = List.map_accum next (deliver define (Log.FromChild path)) emitted
+    (final, List.append [entry] (List.concat entries))
+
+/// Mount a pure component tree without executing effects.
+mount :
+  App props model msg cmd ->{Alloc}
+  H.MountedRoot (Snapshot props model msg cmd) (Message msg) (Work cmd)
+let mount app =
+  let release = fun
+    | (next, _, _) -> (next, [], [])
+  H.mount_runtime
+    { view = render; deliver = deliver app.define Log.FromHandler; release }
+    (initial app)
+
+/// Attach named policies and a lifecycle driver to every instance in a tree.
+managed :
+  App props model msg cmd ->
+  (cmd -> (String, C.Policy)) ->
+  (Fx.Change (Work cmd) ->{State} Unit) ->{Alloc, State}
+  H.MountedRoot (Snapshot props model msg cmd) (Message msg) (Work cmd)
+let managed app declare perform =
+  let spec = app.define app.root
+  let root = mount app
+  let describe = fun value ->
+    let (name, policy) = declare value.value
+    { owner = value.owner; name; policy; value }
+  let owner = root_scope spec.name
+  let driver = { root = owner; describe; subscriptions; perform }
+  let _ = H.manage_scoped root driver (live _ owner)
+  root
+
+/// Replay the pure tree's command requests once per delivery. For the actual
+/// starts of a managed root use Ui.Test.Replay.tree and its completion receipts.
+replay :
+  App props model msg cmd ->
+  Log.MessageLog (Message msg) (Work cmd) ->
+  (Snapshot props model msg cmd, List (Work cmd))
+let replay app log =
+  let update = fun state msg ->
+    let (next, work, _) = transition app.define state msg
+    C.with_cmds next work
+  Log.replay update (initial app) log

@@ -6,9 +6,9 @@ use crate::source::SourceMap;
 use crate::types::Thresholds;
 
 #[test]
-fn component_complexity_is_measured_on_the_source_body() {
+fn view_complexity_is_measured_on_the_source_body() {
     let mut source = String::from(
-        "module App.Main exposing (..)\nimport Ui exposing (plugin component)\ncomponent badge (p : Bool) =\n",
+        "module App.Main exposing (..)\nimport Ui exposing (Ui)\nbadge : Bool -> Ui\nlet badge p =\n",
     );
     for _ in 0..11 {
         source.push_str("  if p then Ui.text \"да\" else ");
@@ -22,25 +22,22 @@ fn component_complexity_is_measured_on_the_source_body() {
         Some(&project),
         &[PathBuf::from("/p/src/App/Main.fl")],
     );
-    let ui_t038 = codes::plugin("ui", "T038").expect("ui/T038");
+    let ui_t038 = codes::T038;
     let found: Vec<_> = diagnostics.iter().filter(|d| d.code == ui_t038).collect();
     assert_eq!(found.len(), 1, "{diagnostics:?}");
     assert_eq!(
         found[0].message,
         "`badge` has a complexity of 12, more than 10"
     );
-    assert_eq!(
-        &source[found[0].span.expect("component name").range()],
-        "badge"
-    );
+    assert_eq!(&source[found[0].span.expect("view name").range()], "badge");
 }
 
 #[test]
-fn component_structure_uses_project_thresholds_and_suppression() {
-    let source = "module App.Main exposing (..)\n\nimport Ui exposing (plugin component)\ncomponent badge (p : Bool) =\n  let label = if p then \"да\" else \"нет\"\n  Ui.text (if p then label else \"—\")\n";
-    let ui_t036 = codes::plugin("ui", "T036").expect("ui/T036");
-    let ui_t037 = codes::plugin("ui", "T037").expect("ui/T037");
-    let ui_t038 = codes::plugin("ui", "T038").expect("ui/T038");
+fn view_structure_uses_project_thresholds_and_suppression() {
+    let source = "module App.Main exposing (..)\n\nimport Ui exposing (Ui)\nbadge : Bool -> Ui\nlet badge p =\n  let label = if p then \"да\" else \"нет\"\n  Ui.text (if p then label else \"—\")\n";
+    let ui_t036 = codes::T036;
+    let ui_t037 = codes::T037;
+    let ui_t038 = codes::T038;
     let is_struct = |code: Code| code == ui_t036 || code == ui_t037 || code == ui_t038;
     let run = |limits: Thresholds, allow: Vec<Code>| {
         let mut sources = SourceMap::default();

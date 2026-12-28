@@ -1,6 +1,8 @@
 module App.Hurried exposing (..)
 
-import Atom
+@sync reader
+service Read =
+  get : Unit -> Int
 
 type error Invalid = Invalid String
 
@@ -10,7 +12,7 @@ foreign effect wait from "./wait.mjs" "wait"
 /// A function that does not say it may suspend cannot wait.
 hurried : Unit ->{} Unit
 let hurried () = wait ()
-//~ FLICK-E002 @12:18-12:25 the signature of `hurried` does not allow service `Async`
+//~ FLICK-E002 @14:18-14:25 the signature of `hurried` does not allow service `Async`
 
 each : (Unit ->{} Unit) -> Unit ->{} Unit
 let each f () = f ()
@@ -18,23 +20,23 @@ let each f () = f ()
 /// A function that waits is no callback that runs at once.
 passed : Unit ->{} Unit
 let passed () = each wait ()
-//~ FLICK-E002 @20:22-20:26 the expected type `Unit -> Unit` does not allow service `Async`
+//~ FLICK-E002 @22:22-22:26 the expected type `Unit -> Unit` does not allow service `Async`
 
 /// `Async` is the scheduler's, which no record replaces.
 replaced : (Unit ->{Async} Unit) ->{} Unit
 let replaced body = provide Async ({}) { body () }
-//~ FLICK-E016 @25:21-25:28 `provide Async impl` takes a service, and `Async` is an effect
+//~ FLICK-E016 @27:21-27:28 `provide Async impl` takes a service, and `Async` is an effect
 
-/// A reader of atoms fails with nothing.
-read : Result Invalid Int ->{Atom.Read} Int
+/// A synchronous reader cannot fail.
+read : Result Invalid Int ->{Read} Int
 let read result = result?
-//~ FLICK-E002 @30:19-30:26 the signature of `read` does not allow error `Invalid`
+//~ FLICK-E002 @32:19-32:26 the signature of `read` does not allow error `Invalid`
 
 /// The mode words of before: the signature tells, `Async` for a promise.
 fetch : String ->{} String
 foreign async fetch from "./fetch.mjs" "fetch"
-//~ FLICK-F001 @35:1-35:47 `foreign async` is now `foreign`
+//~ FLICK-F001 @37:1-37:47 `foreign async` is now `foreign`
 
 later : (Unit ->{Async} Unit) ->{} Unit
 let later body = provide Layer.empty, Async ({}) { body () }
-//~ FLICK-E016 @39:39-39:49 `provide Async impl` takes a service, and `Async` is an effect
+//~ FLICK-E016 @41:39-41:49 `provide Async impl` takes a service, and `Async` is an effect

@@ -21,10 +21,6 @@ import Depot from "./landing/Depot.astro";
 import Seam from "./landing/Seam.astro";
 import { inlineCode, texts } from "./landing/copy.ts";
 import { highlight, sampleSources, shown } from "./highlight.ts";
-import { runPromise } from "@flick-lang/runtime/rt";
-import { uiRenderStatic } from "@flick-lang/runtime/rt/ui/react";
-import type { Ui } from "@flick-lang/runtime/ui/react/nodes";
-import { renderToString } from "react-dom/server";
 import { initial_view } from "../widgets/Hero.fl";
 
 const { locale = "en" } = Astro.props;
@@ -35,7 +31,7 @@ const prefix = `${base}${ru ? "/ru" : ""}`;
 const text = texts(locale);
 const title = text("Flick — Functions that do what they say", "Flick — сигнатура как контракт");
 const description = text("Flick checks the services and typed errors in function signatures. Compile to JavaScript, Go or WebAssembly. Run code directly on the built-in Flick VM.", "Flick проверяет зависимости и типизированные ошибки функций по их сигнатурам. Компилируйте код в JavaScript, Go или WebAssembly либо запускайте его на Flick VM.");
-const heroHtml = renderToString(uiRenderStatic(await runPromise<Ui>(() => initial_view(ru))));
+const heroHtml = initial_view(ru);
 
 const repository = "https://github.com/bondiano/flick-lang";
 const [loadView] = shown("load_view");
@@ -197,13 +193,13 @@ const names: Record<Stop, string> = {
           <h2 id="app-title">{text("One API contract for client and server", "Один контракт API для клиента и сервера")}</h2>
           <div class="illustrated-stop">
             <div class="split-text">
-              <p class="stop-lead">{text("In Conduit, the RealWorld demo app, a Go server backed by PostgreSQL and a React client share a single Flick package. It defines their API. Use a route that doesn’t exist on either side and the compiler catches it.", "В Conduit, примере из проекта RealWorld, сервер на Go с PostgreSQL и клиент на React используют общий пакет Flick с описанием API. Если в коде клиента или сервера указать несуществующий маршрут, компилятор сообщит об ошибке.")}</p>
+              <p class="stop-lead">{text("In Conduit, the RealWorld demo app, a Go server backed by PostgreSQL and an MVU client share a single Flick package. It defines their API. Use a route that doesn’t exist on either side and the compiler catches it.", "В Conduit, примере из проекта RealWorld, сервер на Go с PostgreSQL и клиент на Flick MVU используют общий пакет Flick с описанием API. Если в коде клиента или сервера указать несуществующий маршрут, компилятор сообщит об ошибке.")}</p>
               <Seam
-                label={text("One contract package, used by the Go server and the React client", "Общий пакет с контрактом API для сервера на Go и клиента на React")}
+                label={text("One contract package, used by the Go server and the MVU client", "Общий пакет с контрактом API для сервера на Go и клиента на Flick MVU")}
                 from="contract"
                 to={[
                   { name: "server", note: ["Go, PostgreSQL"] },
-                  { name: "client", note: [text("React, in the browser", "React в браузере")] },
+                  { name: "client", note: [text("MVU, in the browser", "MVU в браузере")] },
                 ]}
               />
             </div>

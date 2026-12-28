@@ -53,8 +53,9 @@ export const selectRange = (source: string, start: number, end: number): void =>
 
 /** Focuses the editor; false when it is not open. */
 export const focusEditor = (): boolean => {
-  view?.focus();
-  return view !== undefined;
+  const target = view ?? document.querySelector<HTMLTextAreaElement>("#flick-playground .fp-source textarea");
+  target?.focus();
+  return target != null;
 };
 
 /** Prompts CodeMirror's IDE plugin to refresh semantic tokens after switching compilers. */

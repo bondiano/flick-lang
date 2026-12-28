@@ -1,44 +1,12 @@
 module App.Serializable exposing (..)
 
-import Codec
+import Ui.Web as Web
+import Ui.Node as N
+import Ui.Core as Core
 import Schema
-import Atom
 
-numbers : PureCodec Json Float
-let numbers = Codec.json Schema.number
+page : Core.Program String Unit (N.Node Unit) Never -> Web.Application String Unit Never
+let page program = Web.application Schema.int program
 
-count : Atom.Writable Float
-let count = Atom.serializable numbers (Atom.make 0)
-
-piped : Atom.Writable Float
-let piped = Atom.make 0 |> Atom.serializable numbers
-
-left_piped : Atom.Writable Float
-let left_piped = Atom.serializable numbers <| Atom.make 0
-
-drafts : String -> Atom.Writable String
-let drafts = Atom.serializable_family (Codec.json Schema.string) (fun _ -> Atom.make "")
-
-made : Float -> Atom.Writable Float
-let made n = Atom.serializable numbers (Atom.make n)
-//           ^^^^^^^^^^^^^^^^^ ui/U003 `Atom.serializable` takes its key from the top-level binding it defines
-
-inside : Atom.Writable Float
-let inside =
-  mk : Float -> Atom.Writable Float
-  let mk n = Atom.serializable numbers (Atom.make n)
-  //~ ui/U003 @29:14-29:31 `Atom.serializable` inside a function would give its key to every atom
-  mk 1
-
-partial : Atom.Writable Float -> Atom.Writable Float
-let partial = Atom.serializable numbers
-//            ^^^^^^^^^^^^^^^^^ ui/U003 `Atom.serializable` is applied to its codec and state where it is defined
-
-pair : (Atom.Writable Float, Atom.Writable Float)
-let pair = (Atom.serializable numbers (Atom.make 1), Atom.serializable numbers (Atom.make 2))
-//                                                   ^^^^^^^^^^^^^^^^^ ui/U003 a second serializable atom in `pair` would share its key `App.Serializable.pair`
-
-/// Its scheme takes `CallSite`: each use would make an atom of its own key.
-anywhere : CallSite.CallSite => Atom.Writable Float
-let anywhere = Atom.serializable numbers (Atom.make 0)
-//             ^^^^^^^^^^^^^^^^^ ui/U003 `Atom.serializable` in `anywhere`, whose type takes a dictionary, would make an atom at each use of `anywhere`
+//~ FLICK-T003 @9:20-9:54 expected `Application String Unit Never`
+//~ FLICK-T003 @9:47-9:54 expected `{ init : Int

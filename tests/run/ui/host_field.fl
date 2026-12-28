@@ -1,21 +1,19 @@
-// Host attributes on a bound field land on its input: an id a label points
-// at, and ARIA, the same in server HTML.
 module App.Main exposing (main)
 
-import Atom
-import Ui exposing (Ui)
 import Host
 import Platform
-import Ui.Server
+import Ui.Node as N
+import Ui.Html as Html
 
-name : Atom.Writable String
-let name = Atom.make "Ann"
+field : String -> N.Node String
+let field name =
+  N.element N.Input [
+    { name = "id"; value = "name" },
+    { name = "aria-describedby"; value = "hint" },
+    { name = "aria-label"; value = "Your name" },
+    { name = "placeholder"; value = "Name" },
+    { name = "value"; value = name },
+  ] [N.on_input identity] []
 
-form : Ui
-let form =
-  let field = Ui.field { bind = name; placeholder = "Name"; on_input = None }
-  let hinted = Ui.with_host { ...Ui.host; id = Some "name"; aria_describedby = Some "hint" } field
-  Ui.with_host { ...Ui.host; aria_label = Some "Your name" } hinted
-
-main : Unit ->{Host.Console; AppError} Unit
-let main () = Platform.stdout_line (Ui.Server.to_html form)
+main : Unit ->{Host.Console} Unit
+let main () = Platform.stdout_line (Result.with_default "invalid" (Html.render (field "Ann")))

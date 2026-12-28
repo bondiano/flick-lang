@@ -1,0 +1,58 @@
+/// Exercise the MVU client without a browser, a database or a clock.
+module Conduit.Client.UpdateTest
+
+import Conduit.Client.State as State exposing (Msg(..), Command(..), Request(..), Model)
+import Conduit.Client.Update exposing (update)
+import Conduit.Client.Route exposing (Page(..), home)
+import Ui.Core as Core
+import Ui.Form as Fields
+import Ui.Router as Router
+import Test exposing (expect, to)
+
+step : Model -> Msg -> Model
+let step model msg = Core.next_model (update model msg)
+
+suite "client state" {
+  test "a protected deep link restores the session before loading the editor" {
+    let next = update State.init (Visit (Editor (Some "example")) (Some "token"))
+    let restoring =
+      match Core.next_cmds next with
+      | [Fetch (Some "token") Restore] -> true
+      | _ -> false
+    expect restoring |> to.equal true
+    let invalid = update (Core.next_model next) (Restored None)
+    let redirected =
+      match Core.next_cmds invalid with
+      | [Store None, Navigate (Router.Push "/login")] -> true
+      | _ -> false
+    expect redirected |> to.equal true
+  }
+
+  test "submitting twice starts one request, and rejection permits retry" {
+    let login = step State.init (Visit Login None)
+    let typed = step login (Edit (Fields.Input "email" "ada@example.com"))
+    let sent = update typed (Edit Fields.Submit)
+    let email =
+      match Core.next_cmds sent with
+      | [Fetch None (Submit Login draft _)] -> draft.email
+      | _ -> ""
+    expect email |> to.equal "ada@example.com"
+    let again = update (Core.next_model sent) (Edit Fields.Submit)
+    expect (List.length (Core.next_cmds again)) |> to.equal 0
+    let failed = step (Core.next_model again) (Failed [("email", ["is invalid"])])
+    expect (Fields.field_error failed.form "email") |> to.equal (Some "is invalid")
+    expect (List.length (Core.next_cmds (update failed (Edit Fields.Submit)))) |> to.equal 1
+    let left = step failed (Visit Register None)
+    expect left.problems |> to.equal []
+    expect (State.value left.form "email") |> to.equal ""
+  }
+
+  test "the tag form trims, deduplicates and clears on navigation" {
+    let once = step (step State.init (Edit (Fields.Input "tags" " flick "))) AddTag
+    let twice = step (step once (Edit (Fields.Input "tags" "flick"))) AddTag
+    expect twice.tags |> to.equal ["flick"]
+    expect (State.value twice.form "tags") |> to.equal ""
+    expect (step twice (RemoveTag "flick")).tags |> to.equal []
+    expect (step twice (Visit home None)).tags |> to.equal []
+  }
+}

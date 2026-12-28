@@ -1,29 +1,22 @@
 module App.Main exposing (main)
 
 import App.Signup exposing (Signup)
-import Atom
 import Js.Array
-import Otlp
-import Reactivity.AsyncResult
-import Ui exposing (Ui)
+import Ui.Node as N
+import Ui.Browser as Browser
+import Ui.Core as Core
 
-// Unused imports (`Atom`, `Otlp`) and unreachable functions do not fail.
-unused : Unit -> Ui
-let unused () = Ui.text "never called"
+// Portable markup and the derived form are available on Go.
+app : Core.Program Int Unit (N.Node Unit) Never
+let app = {
+  name = "Counter"
+  init = 0
+  update = fun n () -> Core.stay (n + 1)
+  view = fun n -> N.text (show n)
+}
 
-render : Unit -> Ui
-let render () = Ui.text "hello"
-//              ^^^^^^^ FLICK-P064 `Ui` is not available in environment `go/native` (requires `js`; active tags: `go`, `native`; path: `App.Main.main` → `App.Main.render` → `Ui.text`)
-
-check_async : Reactivity.AsyncResult.AsyncResult Int none -> Bool
-let check_async = Reactivity.AsyncResult.is_waiting
-//                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-P064 `Reactivity.AsyncResult` is not available in environment `go/native` (requires `js`; active tags: `go`, `native`; path: `App.Main.main` → `App.Main.check_async` → `Reactivity.AsyncResult.is_waiting`)
-
-main : Unit ->{Alloc} Unit
+main : Unit ->{IO, Alloc, Async} Unit
 let main () =
-  let _ = render ()
   let _ = Js.Array.make ()
-//        ^^^^^^^^^^^^^ FLICK-P064 `Js.Array` is not available in environment `go/native` (requires `js`; active tags: `go`, `native`; path: `App.Main.main` → `Js.Array.make`)
   let _ = Signup.form
-  let _ = check_async
-  ()
+  Browser.mount "app" app

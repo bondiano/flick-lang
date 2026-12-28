@@ -1,46 +1,35 @@
-// `component` without `setup` is a view of its props: one renders inside
-// another with `Ui.render`, and both read atoms as views do. With `setup`,
-// each instance makes its own state once and renders with it.
 module App.Main exposing (main)
 
-import Atom
-import Action
-import Platform
 import Host
-import Ui.Server
-import Ui exposing (plugin ui, plugin component)
+import Platform
+import Ui.Core as Core
+import Ui.Component as Child
+import Ui.Host as H
+import Ui.Node as N
 
-greeting : Atom.Writable String
-let greeting = Atom.make "Hello"
-
-type alias Person = { name : String; tags : List String }
-
-component salutation (name : String) = ui {
-  paragraph (text (Atom.value greeting ++ ", " ++ name ++ "!"))
+child : Core.Program Int Unit (N.Node Unit) (Child.Action Never Int)
+let child = {
+  name = "Count"
+  init = 0
+  update = fun n () -> Core.with_cmd (n + 1) (Child.Emit (n + 1))
+  view = fun n -> N.button [N.on_click ()] [N.text (show n)]
 }
 
-component card (person : Person) = ui {
-  div { class_name = "card" }
-    Ui.render salutation person.name
-    list (List.map (fun t -> ui { item (text t) }) person.tags)
+family : Child.Family Int Int Never Int Unit Never
+let family = {
+  name = "Parent"
+  init = 0
+  update = fun _ n -> Core.stay n
+  view = fun n -> [Child.nodes [N.text (show n)], Child.child "a" child identity, Child.child "b" child identity]
 }
 
-component counter (start : Float) =
-  let count = Atom.local (start + 1)
-  let bump = Action.exhaust (fun _ -> task { Atom.update count (+ 1) })
-  ui { button { on_click = bump; disabled = false } (text (show (Atom.value count))) }
-
-// a server renders without mounting: its work never starts there
-component mounted () =
-  let _started = Ui.on_mount (task { Platform.stdout_line "mounted on a server" })
-  ui { text "rendered" }
-
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{Host.Console, Alloc, State} Unit
 let main () =
-  Platform.stdout_line
-    (Ui.Server.to_html (Ui.render card { name = "Ada"; tags = ["math", "engines"] }))
-  provide Atom.layer {
-    Platform.stdout_line (Ui.Server.render (Ui.render counter 41))
-    Platform.stdout_line (Ui.Server.render (Ui.render counter 1))
-    Platform.stdout_line (Ui.Server.render (Ui.render mounted ()))
-  }
+  let root = Child.mount_family family
+  match List.head (H.binding_ids root) with
+  | None -> Platform.stdout_line "missing binding"
+  | Some button ->
+    ignore (H.dispatch root button N.ClickEvent)
+    Platform.stdout_line (String.join "," (H.texts root))
+    H.close root
+    Platform.stdout_line (show (H.dispatch root button N.ClickEvent == N.AllowDefault))

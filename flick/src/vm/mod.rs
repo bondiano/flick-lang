@@ -313,7 +313,7 @@ pub(super) fn target_override(
         backend: None,
         options: BTreeMap::new(),
         rt: Some(false),
-        ui: None,
+
         effect_adapter: None,
         for_tests,
         test_paths,

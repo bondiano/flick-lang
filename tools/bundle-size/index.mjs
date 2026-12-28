@@ -1,14 +1,7 @@
-// The bundle budget: builds the tracked programs with `flick build`, bundles
-// each emitted `flick-main.js`, or `flick-<entry>.js` of a project's
-// client entry, for the browser with rolldown (minified, React
-// in production mode), prints raw/min/gzip sizes and fails when a gzip size
-// exceeds its budget in programs.mjs, a bundle keeps a module none of them
-// uses, or a release bundle is larger than the debug one; a size more than
-// 10% under its budget prints a note that the budget can be lowered. It
-// also prints what labelling atoms costs: release with `labels = "all"`,
-// the default, against `"components"`. A program with `rt` is built for
-// Flick's own runtime (`--runtime rt`). Host foreign modules (`.ts`/`.mjs`
-// beside the source) are not Flick output and stay external.
+// Build each tracked program in debug and release, bundle the browser
+// entry with rolldown and report raw, minified and gzip sizes. A release
+// must stay within its budget, be no larger than debug and exclude unused
+// modules. Compare the same sources on Flick's runtime and the adapter.
 import { execFileSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import path from "node:path";
@@ -24,12 +17,17 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 /** Modules a tracked program does not use, unless it lists its own: a bundle that keeps one is an error. */
 const UNUSED = ["effect/dist/Graph.js", "effect/dist/Stream.js"];
 
-const host = (id) => id.startsWith("node:") || id === "jsdom" || (/^\.\.?\//.test(id) && /\.(m?ts|mjs)$/.test(id));
+const browserHost = (name) => /\/(?:runtime\/dist\/browser|packages\/ui\/js)\//.test(name.replaceAll("\\", "/"));
+
+// Count all imports of the DOM host, including relative .mjs siblings.
+// Only application-specific foreign modules remain external.
+const host = (id, importer) => id.startsWith("node:") ||
+  (!browserHost(importer ?? "") && /^\.\.?\//.test(id) && /\.(m?ts|mjs)$/.test(id));
 
 /** Coarse minified source attribution; gzip cannot be apportioned additively. */
 export const costGroup = (file) => {
   const name = file.replaceAll("\\", "/");
-  if (/\/node_modules\/(?:react|react-dom|scheduler)\//.test(name) || /\/runtime\/(?:src|dist)\/(?:rt\/)?ui\//.test(name)) return "ui";
+  if (browserHost(name) || /\/runtime\/(?:src|dist)\/rt\/browser\.(?:js|ts)$/.test(name)) return "ui";
   if (name.includes("/node_modules/effect/")) return "effect";
   if (name.includes("/packages/effect-ts/")) return "adapter";
   if (/\/runtime\/(?:src|dist)\//.test(name)) return "runtime";
@@ -123,12 +121,11 @@ export const measure = async (entry) => {
 };
 
 /**
- * Compiles `source` into `out` with `flick build`, labelling `labels` when
- * given; a directory is a project, built with its `flick.toml`.
+ * Compiles `source` into `out`. A directory uses its own `flick.toml`.
  */
-export const build = (flick, source, out, profile, labels, rt = false) => {
+export const build = (flick, source, out, profile, rt = false) => {
   rmSync(out, { recursive: true, force: true });
-  const options = [...(labels === undefined ? [] : ["--labels", labels]), "--runtime", rt ? "rt" : "effect"];
+  const options = ["--runtime", rt ? "rt" : "effect"];
   const project = !source.endsWith(".fl");
   const file = project ? [] : [path.join(root, source)];
   const projectArgs = project ? [] : ["--project", path.join(root, "tests/run/flick.toml")];
@@ -151,21 +148,17 @@ const main = async () => {
     const sizes = {};
     for (const profile of ["debug", "release"]) {
       const out = path.join(base, profile, program.name);
-      build(flick, program.source, out, profile, undefined, program.rt);
+      build(flick, program.source, out, profile, program.rt);
       sizes[profile] = await measure(path.join(out, runner(program)));
     }
-    const components = path.join(base, "components", program.name);
-    build(flick, program.source, components, "release", "components", program.rt);
-    sizes.components = await measure(path.join(components, runner(program)));
-    rows.push({ ...program, ...sizes.release, debug: sizes.debug, components: sizes.components });
+    rows.push({ ...program, ...sizes.release, debug: sizes.debug });
   }
-  console.log("| program | raw KB | min KB | gzip KB | budget KB | app min KB (debug) | atom labels gzip B |");
-  console.log("|---|---|---|---|---|---|---|");
+  console.log("| program | raw KB | min KB | gzip KB | budget KB | app min KB (debug) |");
+  console.log("|---|---|---|---|---|---|");
   for (const r of rows) {
-    const labels = r.gzip - r.components.gzip;
-    console.log(`| ${r.name} | ${kb(r.raw)} | ${kb(r.min)} | ${kb(r.gzip)} | ${r.budget} | ${kb(r.app)} (${kb(r.debug.app)}) | ${labels} |`);
+    console.log(`| ${r.name} | ${kb(r.raw)} | ${kb(r.min)} | ${kb(r.gzip)} | ${r.budget} | ${kb(r.app)} (${kb(r.debug.app)}) |`);
   }
-  console.log("\n| program | runtime min KB | adapter min KB | Effect min KB | UI/React min KB |");
+  console.log("\n| program | runtime min KB | adapter min KB | Effect min KB | DOM host min KB |");
   console.log("|---|---:|---:|---:|---:|");
   for (const r of rows) console.log(`| ${r.name} | ${kb(r.costs.runtime)} | ${kb(r.costs.adapter)} | ${kb(r.costs.effect)} | ${kb(r.costs.ui)} |`);
   const errors = rows.flatMap((r) => [
@@ -174,6 +167,9 @@ const main = async () => {
     ...(r.unused ?? UNUSED).filter((m) => r.modules.some((id) => id.replaceAll("\\", "/").endsWith(m))).map(
       (m) => `${r.name} keeps ${m}, which it does not use`,
     ),
+    ...(r.modules.some((id) => /\/node_modules\/(?:react|react-dom)\//.test(id.replaceAll("\\", "/")))
+      ? [`${r.name} includes the retired React renderer`]
+      : []),
     ...(r.effectFree && r.modules.some((id) => id.replaceAll("\\", "/").includes("/node_modules/effect/"))
       ? [`${r.name} is built without effects, but its bundle keeps Effect`]
       : []),

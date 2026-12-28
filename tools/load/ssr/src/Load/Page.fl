@@ -1,69 +1,53 @@
-// The pages of the SSR load, shared by the server that renders them and
-// the client that hydrates them. Each shows its request's id from a
-// serializable atom, so a page with another request's id is a registry
-// shared across requests, and the client hydrates it from the server's value.
-module Load.Page exposing (request, rows, suspended)
+/// One model per request. Only the server loads the item. The browser
+/// resumes from the record in the final stream chunk.
+module Load.Page exposing (Model, Msg(..), rows, application, loaded)
 
-import Atom
-import Codec
-import Schema
+import Ui.Core as Core
+import Ui.Web as Web
+import Ui.Node as N
 import Duration
 import Effect
-import Action
-import Ui exposing (Ui, plugin ui)
 
-/// Counts on the client how often the item's task ran: a hydrated page runs it 0 times.
+type alias Model = { request : String; item : String; clicks : Int }
+  deriving Schema
+
+type Msg = Increment
+
 mark : Unit ->{IO} Unit
 foreign mark from "./marks.mjs" "mark"
   arity 0
 
-/// The id of the page's request.
-request : Atom.Writable String
-let request = Atom.serializable (Codec.json Schema.string) (Atom.make "")
+loaded : String ->{Async, IO} Model
+let loaded request =
+  mark ()
+  Effect.sleep (Result.with_default Duration.zero (Duration.millis 5))
+  { request; item = "item of " ++ request; clicks = 0 }
 
-numbers : List Int
-let numbers = List.range 1 51
+rows : String -> N.Node Msg
+let rows request =
+  let row = fun n -> N.element (N.Html "p") [] [] [N.text ("row " ++ show n)]
+  N.element (N.Html "div") [{ name = "class"; value = "page" }] [] [
+    N.element (N.Html "h1") [] [] [N.text ("request " ++ request)],
+    N.element
+      (N.Html "div")
+      [{ name = "class"; value = "rows" }]
+      []
+      (List.map row (List.range 1 51)),
+  ]
 
-/// One page of 50 rows.
-rows : Ui.View Unit
-let rows =
-  Ui.view (fun () -> ui {
-    div { class_name = "page" }
-      heading (text ("request " ++ Atom.value request))
-      div { class_name = "rows" } (List.map (fun n -> paragraph (text ("row " ++ show n))) numbers)
-  })
+view : Model -> N.Node Msg
+let view model =
+  N.fragment [
+    rows model.request,
+    N.element (N.Html "p") [] [] [N.text model.item],
+    N.button [N.on_click Increment] [N.text ("clicks " ++ show model.clicks)],
+  ]
 
-wait : Duration.Duration
-let wait = Result.with_default Duration.zero (Duration.millis 5)
-
-/// The item of the request, after a wait as long as a query's.
-item : Atom.Atom (Atom.Async String none)
-let item =
-  Atom.serializable_task
-    (Codec.json Schema.string)
-    (Atom.loader request (fun n -> task {
-      mark ()
-      Effect.sleep wait
-      "item of " ++ n
-    }))
-
-clicks : Atom.Writable Int
-let clicks = Atom.make 0
-
-click : Action.Action Ui.ClickSnapshot
-let click = Action.exhaust (fun _ -> task { Atom.update clicks (+ 1) })
-
-shown : Ui.View Unit
-let shown =
-  Ui.suspended (fun _ -> Ui.text "failed") (Ui.text "loading") (fun () -> Ui.text (Atom.ready item))
-
-counter : Ui.View Unit
-let counter =
-  Ui.view (fun () -> ui {
-    button { disabled = false; on_click = click } (text ("clicks " ++ show (Atom.value clicks)))
-  })
-
-/// The rows, the request's item behind a suspended view, and a button the
-/// client answers once it has hydrated.
-suspended : Ui
-let suspended = Ui.fragment [Ui.render rows (), Ui.render shown (), Ui.render counter ()]
+application : Web.Application Model Msg Never
+let application =
+  Web.application Model.schema {
+    name = "Load"
+    init = { request = ""; item = ""; clicks = 0 }
+    update = fun model Increment -> Core.stay { ...model; clicks = model.clicks + 1 }
+    view
+  }

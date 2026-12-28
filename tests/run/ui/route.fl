@@ -1,127 +1,94 @@
-// A page whose route is its URL: the server renders the requested URL with
-// its loader's data, the client hydrates both without loading again, a write
-// of the route navigates and loads, the back button returns, and a typed
-// failure of the loader reaches the client as it is.
+// The server settles a typed route loader and ships its result. Hydration
+// must reuse both successful and failed results without loading again.
 module App.Main exposing (main)
 
-import Atom
-import Codec
-import Ui
 import Host
 import Platform
-import RawCause
-import Failure
-import Stream
-import Ui.Server
-import Ui.Dom
+import Ui.Core as Core
+import Ui.Html as Html
+import Ui.Node as N
+import Ui.Router as Router
+import Ui.Router.Load as Load
+import Ui.Web as Web
+import Ui.Web.Root as Root
 
-type error NotFound = NotFound
-  deriving Show, Schema
+type Problem = NotFound
+  deriving Schema
 
 type Page = Home | User Float
   deriving Eq, Show, Schema, Url
 
-name : Float ->{Async} String
-foreign name from "./route.mjs" "name"
+type alias Model = Load.Model Page Problem String
+  deriving Schema
+
+type Msg = Visit (Router.Model Page) | Loaded Int (Result Problem String)
+
+type alias Request = Load.Request Page
+
+load : Request -> Msg
+let load request =
+  let result =
+    match request.page with
+    | Home -> Ok "home"
+    | User 404 -> Err NotFound
+    | User id -> Ok ("user " ++ show id)
+  Loaded request.generation result
+
+view : Model -> N.Node Msg
+let view model =
+  match (model.route.page, model.result) with
+  | (Some page, Some (Ok name)) -> N.text (show page ++ ": " ++ name)
+  | (_, Some (Err NotFound)) -> N.text "not found"
+  | _ -> N.text "loading"
+
+update : Model -> Msg -> Core.Next Model Request
+let update model = fun
+  | Visit route -> Load.visit model route
+  | Loaded generation result -> Core.stay (Load.finish model generation result)
+
+request : String -> Router.Model Page
+let request = Router.request Page.url
+
+app : Web.Application Model Msg Request
+let app =
+  let init = Core.next_model (Load.start (request "/"))
+  Web.application Model.schema { name = "User"; init; update; view }
+
+serve : String -> (Int, String)
+let serve address =
+  let started = Load.start (request address)
+  let settle = fun model cmd -> Core.next_model (update model (load cmd))
+  let commands = Core.next_cmds started
+  let model = List.fold_left settle (Core.next_model started) commands
+  (List.length commands, Root.render app "user" model |> Result.with_default "invalid markup")
+
+type alias Harness = {
+  app : Web.Application Model Msg Request
+  project : Web.Renderer Msg Unknown -> N.Node Msg -> List Unknown
+  validate : String -> List N.Attr -> Bool -> Result String Unit
+  request : String -> Router.Model Page
+  perform : Router.History Unit -> Router.Command -> Unit
+  visit : Router.Model Page -> Msg
+  load : Request -> Msg
+  serve : String -> (Int, String)
+  next : Router.Command
+}
+
+exercise : Harness ->{Async} String
+foreign exercise from "./route.mjs" "exercise"
   arity 1
 
-loads : Unit ->{IO} Float
-foreign loads from "./route.mjs" "loads"
-  arity 0
-
-open : String -> String ->{Async} Unit
-foreign open from "./route.mjs" "open"
-  arity 2
-
-back : Unit ->{Async} Unit
-foreign back from "./route.mjs" "back"
-  arity 0
-
-path : Unit ->{IO} String
-foreign path from "./route.mjs" "path"
-  arity 0
-
-settle : Unit ->{Async} Unit
-foreign settle from "./route.mjs" "settle"
-  arity 0
-
-text : Unit ->{IO} String
-foreign text from "./route.mjs" "text"
-  arity 0
-
-complaints : Unit ->{IO} String
-foreign complaints from "./route.mjs" "complaints"
-  arity 0
-
-close : Unit ->{IO} Unit
-foreign close from "./route.mjs" "close"
-  arity 0
-
-page : Atom.Writable Page
-let page = Atom.route Page.url Home
-
-profile : Atom.Atom (Atom.Async String {NotFound})
-let profile =
-  Atom.serializable_result
-    (Codec.json Schema.string)
-    (Codec.json NotFound.schema)
-    (Atom.loader page (fun p -> task {
-      match p with
-      | Home -> "home"
-      | User 404 ->
-        let _ = name 404
-        Fail.fail NotFound
-      | User id -> name id
-    }))
-
-view : Ui.View Unit
-let view =
-  Ui.suspended (fun _ -> Ui.text "not found") (Ui.text "loading") (fun () ->
-    Ui.text (show (Atom.value page) ++ ": " ++ Atom.ready profile)
-  )
-
-report : Failure e ->{Host.Console} Unit
-let report failure =
-  Platform.stdout_line ("supervisor: " ++ RawCause.describe (Failure.inspect failure))
-
-/// The page the server streams for `url`.
-served : String ->{Async} String
-let served url =
-  let chunks = provide Atom.layer {
-    Atom.serving url
-    Stream.run_collect (Ui.Server.stream "app" (Ui.render view ()))
-  }
-  String.join "" chunks
-
-/// Opens the server's page for `url` and mounts the client on it.
-visit :
-  String ->
-  (Unit ->{IO, Host.Console, Async, Atom.Write} Unit) ->{IO, Host.Clock, Host.Random, Host.Console, Async}
-  Unit
-let visit url after =
-  open url (served url)
-  Platform.stdout_line (url ++ " served, loads " ++ show (loads ()))
-  match Ui.Dom.container "app" with
-  | None -> Platform.stdout_line "no container"
-  | Some root -> provide Atom.layer {
-    scope s {
-      let _ui = Fiber.spawn s report (task { Ui.Dom.mount root (fun _ -> ()) (Ui.render view ()) })
-      settle ()
-      Platform.stdout_line ("hydrated: " ++ text () ++ ", loads " ++ show (loads ()))
-      after ()
-    }
-  }
-
-main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
+main : Unit ->{Host.Console, Async; AppError} Unit
 let main () =
-  visit "http://localhost/user/42" (fun () ->
-    Atom.set page (User 7)
-    settle ()
-    Platform.stdout_line (path () ++ ": " ++ text () ++ ", loads " ++ show (loads ()))
-    back ()
-    settle ()
-    Platform.stdout_line (path () ++ ": " ++ text () ++ ", loads " ++ show (loads ()))
-  )
-  visit "http://localhost/user/404" (fun () -> ())
-  Platform.stdout_line ("complaints: [" ++ complaints () ++ "]")
-  close ()
+  Platform.stdout_line
+    (exercise {
+      app
+      project = Web.project
+      validate = Html.validate
+      request
+      perform = Router.perform
+      visit = Visit
+      load
+      serve
+      next = Router.push Page.url (User 7)
+    })

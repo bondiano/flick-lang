@@ -5,10 +5,9 @@ import Dom exposing (attributes)
 import Icons
 import State exposing (Model, SyntaxToken, errors, generated, status, tr, writable)
 import Toolbar exposing (choice)
-import Ui exposing (Ui, plugin ui, plugin component)
+import Ui exposing (Ui, plugin ui)
 import Ui.Event
-import Atom
-import Action
+import Site
 
 /// What the compiler writes for the current profile: `code`, painted with
 /// `tokens` when there are any, or why there is nothing to show.
@@ -81,7 +80,7 @@ let editor_info_view m =
   ui {
     div { class_name = "fp-info-wrap" }
       attributes
-        [("popoverTarget", info_popover_id), ("title", label)]
+        [("popovertarget", info_popover_id), ("title", label)]
         Ui.with_host {
           ...Ui.host
           class_name = Some "fp-info-btn"
@@ -130,7 +129,7 @@ let status_badge m =
   }
 
 /// The name of a single module, whose press focuses the editor.
-file_name : Model -> (Ui.Handler Ui.ClickSnapshot)^c -> Ui^c
+file_name : Model -> Ui.Handler Ui.ClickSnapshot -> Ui
 let file_name m on_click = ui {
   div { class_name = "fp-pane-header" }
     Ui.with_host { ...Ui.host; class_name = Some "fp-file" }
@@ -139,7 +138,7 @@ let file_name m on_click = ui {
 }
 
 /// The files of a project's step: the one in the editor is pressed.
-file_tabs : Atom.Writable Model -> Model -> Ui
+file_tabs : Site.Port Model -> Model -> Ui
 let file_tabs model m = ui {
   Ui.with_host
     {
@@ -162,17 +161,12 @@ let file_tabs model m = ui {
         span { class_name = "fp-pane-note" } (text (tr m.locale "Read only" "Только чтение"))
 }
 
-type alias Source = { model : Atom.Writable Model; m : Model }
+type alias Source = { model : Site.Port Model; m : Model }
 
 // the file name focuses the editor, as an editor's tab does
-component source_pane (props : Source) =
-  let field = Ui.element ()
-  let edit_here =
-    Action.exhaust (fun _ -> task {
-      if not (focus_editor ()) then
-        try Ui.focus field with
-        | Ui.Detached -> ()
-    })
+source_pane : Source -> Ui
+let source_pane props =
+  let edit_here = Ui.Event.exhaust (fun _ -> task { ignore (focus_editor ()) })
   ui {
     let m = props.m
     div { class_name = "fp-source" }
@@ -182,7 +176,7 @@ component source_pane (props : Source) =
       div { class_name = if m.editor_open then "fp-editor fp-editor-open" else "fp-editor" }
         (attributes
           [("data-retry-fixes", tr m.locale "Quick fixes unavailable. Try again" "Не удалось загрузить исправления. Повторить")]
-          (Ui.with_host { ...Ui.host; id = Some "fp-cm" } (div { class_name = "fp-cm" })))
+          (Ui.with_host { ...Ui.host; id = Some "fp-cm"; data = [("flick-preserve", "")] } (div { class_name = "fp-cm" })))
         (keyed
           (show m.revision)
           (Ui.with_host
@@ -194,7 +188,7 @@ component source_pane (props : Source) =
               auto_correct = Some false
               wrap = Some false
             }
-            (textarea_at field {
+            (textarea {
               value = m.source
               placeholder = "module Main exposing (main)"
               on_input = Ui.Event.latest (fun snapshot -> task { edit props.model snapshot.value })

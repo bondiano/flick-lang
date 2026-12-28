@@ -1,188 +1,30 @@
-/// The editor of a new article, or of one the reader wrote. Tags are added
-/// with Enter in a form of their own, so Enter there adds a tag rather than
-/// publishing the article.
+/// Pressing Enter in the tag field submits only the tag form.
 module Conduit.Client.Editor exposing (page)
 
-import Conduit.Api as Api
-import Conduit.Model exposing (Article)
-import Conduit.Problem exposing (
-  Forbidden(..),
-  NotFound(..),
-  Problems,
-  Unauthorized(..),
-  Unprocessable(..),
-)
-import Conduit.Route as Paths
-import Conduit.Client.Auth as Auth
-import Conduit.Client.Route as Route exposing (Page(..))
-import Conduit.Client.Session as Session
-import Conduit.Client.View as View
-import Atom
-import HttpApi
-import Action
-import Ui exposing (Ui, plugin ui, plugin component)
+import Conduit.Client.State exposing (Model, Msg(..))
+import Conduit.Client.View as View exposing (Ui, el, field)
+import Ui.Node exposing (text)
+import Ui.Form as Fields
 
-/// The fields of the article being written.
-title : Atom.Writable String
-let title = Atom.make ""
+pill : String -> Ui
+let pill tag =
+  el "li" "tag-default tag-pill" [
+    View.button "" (RemoveTag tag) [View.icon "ion-close-round"],
+    text " \{tag}",
+  ]
 
-description : Atom.Writable String
-let description = Atom.make ""
-
-body : Atom.Writable String
-let body = Atom.make ""
-
-/// The tag being written, and the tags of the article.
-tag : Atom.Writable String
-let tag = Atom.make ""
-
-tags : Atom.Writable (List String)
-let tags = Atom.make []
-
-/// The fields of `article`, or empty ones for a new article.
-fill : Option Article ->{Atom.Write} Unit
-let fill article =
-  match article with
-  | Some a ->
-    Atom.set title a.title
-    Atom.set description a.description
-    Atom.set body a.body
-    Atom.set tags a.tagList
-  | None ->
-    Atom.set title ""
-    Atom.set description ""
-    Atom.set body ""
-    Atom.set tags []
-  Atom.set tag ""
-
-/// The article at `slug`, to edit.
-load : Option String -> String ->{Async, Atom.Write} Unit
-let load jwt slug =
-  match Paths.Slug.parse slug with
-  | Ok path ->
-    let found =
-      try
-        Some
-          (Session.call (Session.at jwt { slug = path } ()) Api.Articles.endpoints.get_article).article
-      with
-      | NotFound _ -> None
-      | Unauthorized _ -> None
-      | HttpApi.ClientError _ -> None
-    fill found
-  | Err _ -> fill None
-
-/// Adds the tag written, once, and clears its field.
-add_tag : Action.Action Unit
-let add_tag =
-  Action.exhaust (fun _ -> task {
-    let entered = String.trim (Atom.current tag)
-    if entered != "" then
-      Atom.update tags (if List.any (== entered) _1 then _1 else _1 ++ [entered])
-    Atom.set tag ""
-  })
-
-/// Removes a tag of the article.
-remove_tag : Action.Action (String, Ui.ClickSnapshot)
-let remove_tag = Action.exhaust (fun (gone, _) -> task { Atom.update tags (List.filter (!= gone)) })
-
-/// The fields of the editor, as an article's.
-written :
-  Unit ->{Atom.Write} { title : Option String; description : Option String; body : Option String }
-let written () = {
-  title = Some (Atom.current title)
-  description = Some (Atom.current description)
-  body = Some (Atom.current body)
-}
-
-/// Sends the article: a new one, or a change of the one at `slug`.
-send :
-  Option String ->{Async, Atom.Write; Unprocessable, Unauthorized, Forbidden, NotFound, HttpApi.ClientError}
-  Article
-let send slug =
-  let jwt = Atom.current Session.token
-  let fields = written ()
-  match Option.map Paths.Slug.parse slug with
-  | Some (Ok path) ->
-    let change = {
-      article = {
-        title = fields.title
-        description = fields.description
-        body = fields.body
-        tagList = Some (Some (Atom.current tags))
-      }
-    }
-    (Session.call (Session.at jwt { slug = path } change) Api.Articles.endpoints.update_article).article
-  | _ ->
-    let draft = {
-      article = {
-        title = fields.title
-        description = fields.description
-        body = fields.body
-        tagList = Some (Atom.current tags)
-      }
-    }
-    (Session.call (Session.at jwt () draft) Api.Articles.endpoints.create_article).article
-
-/// The article written, shown once saved; else the problems the server named.
-publish : Option String ->{Async, Atom.Write} Unit
-let publish slug =
-  let outcome : Result Problems Article =
-    try Ok (send slug) with
-    | Unprocessable found | Unauthorized found | Forbidden found | NotFound found -> Err found
-    | HttpApi.ClientError e -> Err (Session.unreachable (HttpApi.ClientError e))
-  match outcome with
-  | Ok article ->
-    ignore (Atom.mutation ["articles"] (fun () -> ()) ())
-    Atom.set Route.current (Article article.slug)
-  | Err found -> Atom.set View.form_problems found
-
-/// Publishes from the form: Enter in a field.
-submitted : Action.Action (Option String, Unit)
-let submitted = Action.exhaust (fun (slug, _) -> task { publish slug })
-
-/// Publishes from its button.
-clicked : Action.Action (Option String, Ui.ClickSnapshot)
-let clicked = Action.exhaust (fun (slug, _) -> task { publish slug })
-
-/// The tags written, each with its remove button.
-component chosen () = ui { View.classed "tag-list" (list (List.map classed_tag (Atom.value tags))) }
-
-/// A tag of the article with its remove icon.
-classed_tag : String -> Ui
-let classed_tag t = ui {
-  View.classed
-    "tag-default tag-pill"
-    item
-      button { disabled = false; on_click = Action.with remove_tag t }
-        icon { class_name = "ion-close-round" }
-      text " \{t}"
-}
-
-/// The editor of a new article, or of the one at `slug`.
-component page (slug : Option String) =
-  let _fill =
-    Ui.on_mount
-      (task {
-        match slug with
-        | Some existing -> load (Atom.current Session.token) existing
-        | None -> fill None
-      })
-  ui {
-    div { class_name = "editor-page" }
-      div { class_name = "container page" }
-        div { class_name = "row" }
-          div { class_name = "col-md-10 offset-md-1 col-xs-12" }
-            render View.errors ()
-            form { on_submit = Action.with submitted slug }
-              Auth.form_input "title" TextInput "Article Title" title
-              Auth.form_input "description" TextInput "What's this article about?" description
-              Auth.form_area "body" "Write your article (in markdown)" body
-            form { on_submit = add_tag }
-              fieldset { class_name = "form-group" }
-                with_host { ...host; class_name = Some "form-control"; name = Some "tags" }
-                  field { bind = tag; placeholder = "Enter tags"; on_input = None }
-                render chosen ()
-            View.classed "btn btn-lg pull-xs-right btn-primary"
-              button { disabled = false; on_click = Action.with clicked slug }
-                text "Publish Article"
-  }
+page : Model -> Ui
+let page model =
+  View.layout "editor-page" "col-md-10 offset-md-1 col-xs-12" [
+    View.problems model.problems,
+    View.form "" (Edit Fields.Submit) [
+      field model.form "title" "text" "Article Title",
+      field model.form "description" "text" "What's this article about?",
+      field model.form "body" "textarea" "Write your article (in markdown)",
+    ],
+    View.form "" AddTag [field model.form "tags" "text" "Enter tags"],
+    el "ul" "tag-list" (List.map pill model.tags),
+    View.button "btn btn-lg pull-xs-right btn-primary" (Edit Fields.Submit) [
+      text "Publish Article",
+    ],
+  ]
