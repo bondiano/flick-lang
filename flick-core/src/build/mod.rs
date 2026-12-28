@@ -37,6 +37,7 @@ pub use interfaces::published_interfaces;
 pub use javascript::emit;
 pub use javascript::foreign_inputs as javascript_foreign_inputs;
 pub use javascript::foreign_specifier as javascript_foreign_specifier;
+pub use javascript::module_paths as javascript_module_paths;
 pub use javascript::shared_files as javascript_shared_files;
 pub use javascript::{
     EntryFacts, entry_facts as javascript_entries, preflight as javascript_preflight,

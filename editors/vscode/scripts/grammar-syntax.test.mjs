@@ -23,6 +23,14 @@ test("the labels of an accessor are members, keywords included, and its dots ope
   }
 });
 
+test("a projection starts at an adjacent dot and brace outside a grouped import", () => {
+  const begin = new RegExp(grammar.repository.projection.begin);
+  assert.ok(begin.test("List.map .{ id; email } users"));
+  assert.ok(begin.test("(.{ id })"));
+  assert.ok(!begin.test("import Prefix.{A, B}"));
+  assert.ok(!begin.test(". { id }"));
+});
+
 test("an optional step `.?label` reads `.?` as an operator and its label as a member", () => {
   const covering = (line, at) => tokenizeLine(line).find((t) => t.start <= at && at < t.end);
   for (const line of ["let c = user.address.?city", "let c = .?address.?city", "let c = maybe |> .?address.?city", "let c = user.?city?"]) {
@@ -151,10 +159,19 @@ test("clause functions highlight complete and incomplete rows", () => {
   assert.ok(scopesFor("  | Some x,", ",").includes("punctuation.separator.flick"));
 });
 
+test("lambda shorthand keeps its parameter separate and leaves string escapes alone", () => {
+  const call = "List.map (\\user -> user.email) users";
+  assert.ok(scopesFor(call, "\\").includes("keyword.other.flick"));
+  assert.ok(scopesFor(call, "user").includes("variable.other.flick"));
+  assert.ok(scopesFor(call, "->").includes("keyword.operator.flick"));
+  assert.ok(scopesFor('"\\n"', "\\").includes("string.quoted.double.flick"));
+});
+
 test("pressing Enter after fun or provide indents its rows", () => {
   const url = new URL("../language-configuration.json", import.meta.url);
   const pattern = new RegExp(JSON.parse(readFileSync(url, "utf8")).indentationRules.increaseIndentPattern);
   assert.match("let zip = fun", pattern);
+  assert.match("let zip = \\", pattern);
   assert.match("xs |> List.map (fun", pattern);
   assert.doesNotMatch("let f = config.fun", pattern);
   assert.match("let run () = provide", pattern);

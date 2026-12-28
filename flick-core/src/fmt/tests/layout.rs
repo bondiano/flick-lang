@@ -2,6 +2,25 @@
 
 use super::fmt;
 
+#[test]
+fn backslash_lambdas_touch_only_the_first_parameter() {
+    let src = r"let f = List.map ( \ user->user.email ) users
+let g = \ (x,y)  z -> fun w -> x+y+z+w
+let h = \ | Some x->x | None->0
+f : Map (\ x -> List x) [Int, String] -> Int
+";
+    assert_eq!(
+        fmt(src),
+        r"let f = List.map (\user -> user.email) users
+let g = \(x, y) z -> fun w -> x + y + z + w
+let h = \
+  | Some x -> x
+  | None -> 0
+f : Map (\x -> List x) [Int, String] -> Int
+"
+    );
+}
+
 /// A short body joins its `=`; spacing and blank lines are normalized.
 #[test]
 fn joins_short_bodies_and_normalizes_spacing() {

@@ -44,7 +44,7 @@ impl IrTypeLower<'_, '_> {
         for arg in args {
             let part = match self.convert(arg, depth + 1) {
                 Some(lowered) => lowered.to_string(),
-                None => self.checker.show(arg),
+                None => self.checker.show(&self.checker.spelled_out(arg)),
             };
             if part.contains(' ') {
                 write!(out, " ({part})").ok();

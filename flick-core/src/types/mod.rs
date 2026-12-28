@@ -76,6 +76,7 @@ mod irrefutable;
 mod kind_query;
 mod kinds;
 mod no_alloc;
+mod own;
 mod pure_impls;
 pub use kind_query::{
     TypeQueryOptions, TypeQueryReport, TypeQueryStatus, evaluate_type_query, format_kind_scheme,
@@ -216,6 +217,10 @@ pub(crate) use local_storage::{field_payload, stored_record};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use options::ModuleFileLookup;
 pub use options::{Limits, Options, PluginAttribute};
+pub use own::{
+    apart, official_module, official_qualifier, own_id, own_path, owner_of, packaged, reference,
+    written,
+};
 pub use ownership::Lends;
 pub use patterns::is_pattern;
 pub use pipes::{

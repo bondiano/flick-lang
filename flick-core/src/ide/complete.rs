@@ -5,6 +5,7 @@
 
 mod imported;
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::iter;
 
@@ -19,7 +20,7 @@ use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::lang;
-use crate::types::{Form, Type, has_hole, show_signature, show_type};
+use crate::types::{self, Form, Type, has_hole, show_signature, show_type};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CompletionKind {
@@ -169,7 +170,7 @@ impl Ide<'_> {
         if interface.private
             && self
                 .analysis
-                .module(module)
+                .by_id(module)
                 .is_none_or(|owner| owner.package != from.package)
         {
             return None;
@@ -214,6 +215,7 @@ impl Ide<'_> {
             self.after_dot(file, offset)
         } else if let Some(items) = self
             .import_group_modules(file, offset)
+            .or_else(|| self.projection_fields(file, offset))
             .or_else(|| self.update_fields(file, offset))
             .or_else(|| self.record_literal_fields(file, offset))
             .or_else(|| self.placeholder_names(file, offset))
@@ -228,6 +230,18 @@ impl Ide<'_> {
             items
         };
         self.enrich(&mut items);
+        for item in &mut items {
+            let shown = [
+                Some(&mut item.label),
+                item.detail.as_mut(),
+                item.snippet.as_mut(),
+            ];
+            for text in shown.into_iter().flatten() {
+                if let Cow::Owned(path) = types::written(text) {
+                    *text = path;
+                }
+            }
+        }
         items
     }
 

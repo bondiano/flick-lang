@@ -283,7 +283,7 @@ impl Refiner<'_, '_> {
             }
             (Type::Skolem(s), t) | (t, Type::Skolem(s)) => self.equate(*s, t),
             _ if let Some(equal) = neutral_call_equality(&a, &b) => {
-                if equal {
+                if equal || self.checker.same_call(&self.full(&a), &self.full(&b)) == Ok(true) {
                     Ok(())
                 } else {
                     Err(Stop::Unknown)

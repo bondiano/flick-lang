@@ -85,9 +85,7 @@ impl Checker<'_> {
             return;
         }
         if waits(ty) {
-            if !out.contains(ty) {
-                out.push(ty.clone());
-            }
+            self.add_call(self.reduce_calls(ty), out);
             return;
         }
         for call in self.waits_of(ty).unwrap_or_default() {
@@ -106,6 +104,14 @@ impl Checker<'_> {
             return;
         }
         ty.for_each_child(&mut |child| self.collect_waiting(child, out, depth + 1));
+    }
+
+    /// Adds `call` unless it is there: one call written in two ways is one
+    /// parameter.
+    fn add_call(&self, call: Type, calls: &mut Vec<Type>) {
+        if !(calls.iter()).any(|known| self.same_call(known, &call) == Ok(true)) {
+            calls.push(call);
+        }
     }
 
     /// The calls the declared type at the head of `ty` waits on, for the
@@ -192,8 +198,8 @@ impl Checker<'_> {
                     &mut |t| matches!(t, Type::Var(v) if !subst.iter().any(|(p, _)| p == v)),
                 );
                 let call = call.substitute(&subst);
-                if over_params && self.has_layout(&call) && !found.contains(&call) {
-                    found.push(call);
+                if over_params && self.has_layout(&call) {
+                    self.add_call(call, &mut found);
                 }
             }
         }

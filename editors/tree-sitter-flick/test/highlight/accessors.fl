@@ -10,3 +10,17 @@ let both = (.todo log, .log.todo entry)
 //                         ^ property
 let range = 0..echo x
 //             ^ keyword
+let rows = List.map .{ id; email } users
+//                  ^ operator
+//                     ^ property
+//                         ^ property
+//                                 ^ variable
+let pick = .{
+  catch
+//^ property
+  orelse
+//^ property
+}
+import Prefix.{A, B}
+//             ^ type
+//                ^ type

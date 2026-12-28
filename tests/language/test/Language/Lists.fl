@@ -157,6 +157,20 @@ let tests = [
         Option.map NonEmpty.to_list (Record.get_key "none" grouped),
       )
     ),
+    Test.test "group_on keeps adjacent runs and the order within each run" (fun () ->
+      let rows = [
+        { article_id = 2; tag = "b" },
+        { article_id = 2; tag = "a" },
+        { article_id = 1; tag = "c" },
+        { article_id = 2; tag = "d" },
+      ]
+      let runs = List.group_on .article_id (same rows)
+      Test.equal ([["b", "a"], ["c"], ["d"]], [], [[7]]) (
+        List.map (NonEmpty.to_list >> List.map .tag) runs,
+        List.map NonEmpty.to_list (List.group_on identity ([] : List Int)),
+        List.map NonEmpty.to_list (List.group_on identity (same [7])),
+      )
+    ),
     Test.test "group, group_with, and asymmetric equality argument order" (fun () ->
       let runs = List.group_with (_2 - _1 <= 1) (same [1, 2, 3, 5, 6])
       let exact = List.group (same [1, 1, 2, 3, 3, 3, 1])

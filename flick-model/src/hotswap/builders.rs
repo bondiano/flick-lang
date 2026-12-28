@@ -26,7 +26,7 @@ impl<'a> Cursor<'a> {
 }
 
 pub(super) const HOT_MOD: &str = "Hot";
-pub(super) const FIXTURE_MOD: &str = "Fixture";
+pub(super) const FIXTURE_MOD: &str = "Fixtures";
 
 pub(super) fn hot(name: &str) -> Path {
     Path::new(HOT_MOD, name)

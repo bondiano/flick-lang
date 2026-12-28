@@ -63,6 +63,10 @@ pub(super) fn fix(source: &str) -> String {
 fn each_family_is_fixed_to_its_shortest_form() {
     for (written, want) in [
         (
+            "f : List Item -> List String\nlet f users = List.map (\\user -> user.name) users\n",
+            "f : List Item -> List String\nlet f users = List.map .name users\n",
+        ),
+        (
             "f : Item -> Float\nlet f = fun item -> item.price\n",
             "f : Item -> Float\nlet f = .price\n",
         ),
