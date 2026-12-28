@@ -117,6 +117,9 @@ impl Checker<'_> {
                 trace = fuel.diag;
             }
         }
+        if let Err(Stop::Budget(kind)) = self.same_call(a, b) {
+            budget_hit.get_or_insert(kind);
+        }
         let (shown_a, shown_b) = (self.show(a), self.show(b));
         let (code, message) = if let Some(why) = limit_msg {
             (
@@ -168,15 +171,16 @@ impl Checker<'_> {
     pub(in crate::types) fn unify_index_with(&mut self, a: &Type, b: &Type) -> Unified {
         // an operation of the core library on records that waits is equal
         // only to itself, at once: what it returns says nothing of its inputs
+        let same = |this: &Self| a == b || this.same_call(a, b) == Ok(true);
         if (row_call(a) || row_call(b)) && (waits(a) || waits(b)) {
-            return if a == b {
+            return if same(self) {
                 Ok(())
             } else {
                 Err(Mismatch::Types(a.clone(), b.clone()))
             };
         }
         if waits(a) || waits(b) {
-            if a != b {
+            if !same(self) {
                 self.defer_index(a, b);
             }
             return Ok(());
