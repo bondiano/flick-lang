@@ -1,6 +1,8 @@
 //! Boxed-cell and boxed-callback ABI adapters for `LowerCtx`.
 
-use flick_ir::{Dict, IrType, Span, Stage, TypeRef};
+use std::mem;
+
+use flick_ir::{Dict, IrType, Lit, Span, Stage, TypeRef};
 
 use super::super::SpecializeError;
 use super::super::ir::{SpecDict, SpecExpr, SpecExprKind, SpecParam, SpecPat, SpecStmt};
@@ -99,9 +101,18 @@ impl LowerCtx<'_, '_> {
 
     /// Adapts a lowered expression (value or concrete function) to the uniform
     /// boxed-cell ABI when storing it in a runtime dictionary or packed module.
-    pub(super) fn adapt_for_boxed_cell(&mut self, expr: SpecExpr, span: Span) -> SpecExpr {
+    pub(super) fn adapt_for_boxed_cell(&mut self, mut expr: SpecExpr, span: Span) -> SpecExpr {
         if self.mode == LowerMode::Fallback {
             return coerce(expr, &ValueRep::Boxed, span);
+        }
+        if let SpecExprKind::Abstract(_, inner) = &mut expr.kind {
+            let placeholder = SpecExpr::boxed(SpecExprKind::Lit(Lit::Unit), span, None);
+            let old_inner = mem::replace(inner.as_mut(), placeholder);
+            let adapted = self.adapt_for_boxed_cell(old_inner, span);
+            let rep = adapted.rep.clone();
+            **inner = adapted;
+            expr.rep = rep;
+            return expr;
         }
         let already_boxed_abi = matches!(
             &expr.kind,
