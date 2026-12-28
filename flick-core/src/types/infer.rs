@@ -725,6 +725,7 @@ impl<'c> Checker<'c> {
         let fact = fact.as_ref();
         let Some(&otherwise) = children.get(2) else {
             let before = self.ownership_snapshot();
+            let before_proof = self.proof_snapshot();
             let (unit, span) = (Type::lang(Lang::Unit), self.span(node));
             let keyword = node.child_tokens().find(|t| t.kind == K::IfKw);
             let keyword = keyword.map_or(span, |t| self.token_span(t));
@@ -734,39 +735,52 @@ impl<'c> Checker<'c> {
             let fits = self.expect(&unit, expected, span);
             self.explain_since(since, expected, keyword, &why);
             if let Some(then) = children.get(1) {
+                self.proof_push_fact(fact, true);
                 if fits {
                     let since = self.diagnostics.len();
-                    self.with_fact(fact, true, |this| this.check(then, &unit));
+                    self.check(then, &unit);
                     self.explain_since(since, &unit, keyword, &why);
                 } else {
-                    self.with_fact(fact, true, |this| this.infer(then));
+                    self.infer(then);
                 }
             }
+            let then_proof = self.proof_snapshot();
+            self.proof_restore(&before_proof);
+            self.proof_push_fact(fact, false);
+            let else_proof = self.proof_snapshot();
+            self.proof_join_branches(&before_proof, &[then_proof, else_proof]);
             let then_snap = self.ownership_snapshot();
             self.ownership_join_branches(&before, &[then_snap, before.clone()], span);
             return;
         };
         self.redundant_else(node, &children, otherwise);
         let before = self.ownership_snapshot();
+        let before_proof = self.proof_snapshot();
         let mut branch_snaps = Vec::new();
+        let mut proof_snaps = Vec::new();
         // an inferred `if` takes the type of its `then` branch
         let open = matches!(self.store.resolve(expected), Type::Meta(_));
-        if let Some(then) = children.get(1)
-            && self.with_fact(fact, true, |this| {
-                this.check_if_branch(node, then, expected)
-            })
-        {
-            branch_snaps.push(self.ownership_snapshot());
+        if let Some(then) = children.get(1) {
+            self.proof_push_fact(fact, true);
+            if self.check_if_branch(node, then, expected) {
+                branch_snaps.push(self.ownership_snapshot());
+                proof_snaps.push(self.proof_snapshot());
+            } else {
+                // Ambiguous braced branch: stay conservative so it never looks like an exit.
+                proof_snaps.push(before_proof.clone());
+            }
         }
         for branch in children.iter().skip(2) {
             self.ownership_restore(&before);
+            self.proof_restore(&before_proof);
+            self.proof_push_fact(fact, false);
             let since = self.diagnostics.len();
-            if !self.with_fact(fact, false, |this| {
-                this.check_if_branch(node, branch, expected)
-            }) {
+            if !self.check_if_branch(node, branch, expected) {
+                proof_snaps.push(before_proof.clone());
                 continue;
             }
             branch_snaps.push(self.ownership_snapshot());
+            proof_snaps.push(self.proof_snapshot());
             if open {
                 let then = self.span(children[1]);
                 self.explain_since(since, expected, then, &|t| {
@@ -776,6 +790,11 @@ impl<'c> Checker<'c> {
         }
         if !branch_snaps.is_empty() {
             self.ownership_join_branches(&before, &branch_snaps, self.span(node));
+        }
+        if proof_snaps.is_empty() {
+            self.proof_restore(&before_proof);
+        } else {
+            self.proof_join_branches(&before_proof, &proof_snaps);
         }
     }
 

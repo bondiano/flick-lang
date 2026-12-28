@@ -1,3 +1,4 @@
+import Formal.LocalControl
 import Formal.Refine
 import Formal.Refine.Bounds
 import Formal.Refine.Numbers
@@ -28,3 +29,19 @@ import Formal.Refine.Order
 /-- info: 'Flick.Refine.repeated_sort' depends on axioms: [propext] -/
 #guard_msgs in
 #print axioms Flick.Refine.repeated_sort
+
+/-- info: 'Flick.LocalControl.guard_break_fallthrough' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Flick.LocalControl.guard_break_fallthrough
+
+/-- info: 'Flick.LocalControl.guard_continue_fallthrough' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Flick.LocalControl.guard_continue_fallthrough
+
+/-- info: 'Flick.LocalControl.guard_else_break_fallthrough' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Flick.LocalControl.guard_else_break_fallthrough
+
+/-- info: 'Flick.LocalControl.both_arms_exit_unreachable' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Flick.LocalControl.both_arms_exit_unreachable

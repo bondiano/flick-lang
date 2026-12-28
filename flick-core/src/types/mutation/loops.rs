@@ -5,6 +5,7 @@ use crate::diagnostics::{Diagnostic, codes};
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::lang::Lang;
+use crate::types::proofs::{ExitKind, LoopKind};
 use crate::types::ty::Type;
 
 impl Checker<'_> {
@@ -37,10 +38,18 @@ impl Checker<'_> {
             result,
             accepts_value: value,
         });
+        self.proof_enter_loop();
     }
 
     pub fn leave_loop(&mut self) {
-        self.cx.mutation.loops.pop();
+        if let Some(frame) = self.cx.mutation.loops.pop() {
+            let kind = if frame.accepts_value {
+                LoopKind::Infinite
+            } else {
+                LoopKind::Conditional
+            };
+            self.proof_leave_loop(kind);
+        }
     }
 
     pub fn control_loop(&mut self, node: &Node, expected: Option<&Type>) -> Type {
@@ -53,13 +62,18 @@ impl Checker<'_> {
         let loop_mark = self.cx.locals.len();
         self.enter_loop_node(node, result.clone(), node.kind == K::LoopExpr);
         self.ownership_enter_loop(loop_mark);
-        if node.kind == K::WhileExpr
+        let cond_fact = if node.kind == K::WhileExpr
             && let Some(c) = children.next()
         {
             self.check(c, &Type::lang(Lang::Bool));
-        }
+            self.proof_condition(c)
+        } else {
+            None
+        };
         if let Some(body) = children.next() {
-            self.check(body, &Type::lang(Lang::Unit));
+            self.with_fact(cond_fact.as_ref(), true, |this| {
+                this.check(body, &Type::lang(Lang::Unit));
+            });
         }
         self.ownership_leave_loop(node.kind == K::LoopExpr, self.span(node));
         self.leave_loop();
@@ -94,7 +108,7 @@ impl Checker<'_> {
                     self.diagnostics.push(d);
                     None
                 } else {
-                    Some(frame.clone())
+                    Some((idx, frame.clone()))
                 }
             } else {
                 self.error(
@@ -105,9 +119,12 @@ impl Checker<'_> {
                 None
             }
         } else {
-            let target = self.cx.mutation.loops.last().cloned().filter(|frame| {
-                frame.apart_depth == self.cx.mutation.apart.len()
-                    && frame.settled_depth == self.cx.mutation.settled.len()
+            let idx = self.cx.mutation.loops.len().checked_sub(1);
+            let target = idx.and_then(|i| {
+                let frame = &self.cx.mutation.loops[i];
+                (frame.apart_depth == self.cx.mutation.apart.len()
+                    && frame.settled_depth == self.cx.mutation.settled.len())
+                .then(|| (i, frame.clone()))
             });
             if target.is_none() {
                 let message = "`break` and `continue` need an enclosing loop in the same function";
@@ -121,8 +138,9 @@ impl Checker<'_> {
             target
         };
 
-        if let Some(frame) = target {
-            if node.kind == K::BreakExpr {
+        if let Some((target_idx, frame)) = target {
+            let is_break = node.kind == K::BreakExpr;
+            if is_break {
                 if let Some(e) = node.nodes().next() {
                     if !frame.accepts_value {
                         self.error(
@@ -136,7 +154,13 @@ impl Checker<'_> {
                     self.expect(&Type::lang(Lang::Unit), &frame.result, self.span(node));
                 }
             }
-            self.ownership_on_loop_exit(node.kind == K::BreakExpr, self.span(node));
+            let kind = if is_break {
+                ExitKind::Break
+            } else {
+                ExitKind::Continue
+            };
+            self.proof_on_loop_exit(target_idx, kind);
+            self.ownership_on_loop_exit(is_break, self.span(node));
         }
         self.fresh()
     }

@@ -309,6 +309,10 @@ At baseline, `List.get_proven middle values` fails with `FLICK-T142` for both bo
 
 ### Proof obligations (proposed)
 
+Status by step: fallthrough past `break`/`continue` (`#2759`) is **implemented** (`proofs/flow.rs`, `LocalControl.lean`); mutable value versioning (`#2760`), relational/midpoint arithmetic (`#2761`), and loop-invariant inference (`#2763`) remain proposed.
+
+**Fallthrough past `break` and `continue` (`#2759`, implemented).** Within a structured block, if one branch of an `if` (or all but one arm of a `match`) unconditionally exits via a resolved `break` or `continue`, the remaining branch's condition and path facts carry to the following statements in that block (for example, `if low >= high then break None` establishes `!(low >= high)`, i.e. `low < high`, while `if low > high then break None` establishes only `low <= high`). A conditional exit that can fall through on any path, or an inner `loop` whose `break` targets only that inner loop, does not suppress fallthrough. Leaving a loop drops all loop-local facts so they never escape into later iterations or after the loop; closures, tasks, lazy sequences, handler arms and `defer` clear facts as in §3.
+
 For a structured `loop` or `while` over signed 32-bit `Int` locals and immutable collections, a candidate header invariant `I` justifies a `get_proven i xs` read inside the loop only when all three obligations hold:
 
 1. **Loop entry.** Every fact in `I` is proved from the path facts and initializers before the loop header.
