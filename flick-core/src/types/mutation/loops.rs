@@ -71,9 +71,9 @@ impl Checker<'_> {
             None
         };
         if let Some(body) = children.next() {
-            self.with_fact(cond_fact.as_ref(), true, |this| {
-                this.check(body, &Type::lang(Lang::Unit));
-            });
+            self.proof_push_fact(cond_fact.as_ref(), true);
+            self.check(body, &Type::lang(Lang::Unit));
+            self.proof_finish_loop_body();
         }
         self.ownership_leave_loop(node.kind == K::LoopExpr, self.span(node));
         self.leave_loop();

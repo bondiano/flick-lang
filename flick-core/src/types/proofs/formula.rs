@@ -383,7 +383,7 @@ impl Checker<'_> {
                 if self.typing.names.get(&node.range()) != Some(&Ref::Local) {
                     return None;
                 }
-                if let Some(&(at, ver)) = self.proofs.mut_reads.get(&node.range()) {
+                if let Some((at, ver)) = self.proofs.mut_read_at(node.range()) {
                     return Some(self.proofs.mut_aliased(at, ver));
                 }
                 let name = word(node, self.text)?;

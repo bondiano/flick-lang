@@ -281,15 +281,15 @@ Checked by: `tests/check/{pass,fail}/types/length_{kept,lost_fail}.fl`, `flick-c
 
 Lean (`Formal/Refine/Order.lean`): `repeated_sort` is the rule of the optimizer, for `Int` as unbounded integers in one order; `kept_length` and `Sorts.length` are the column the checker reads; `filter_shortens`, `wrapping_reorders` and `map_repeats` are examples of what is not kept. That `List.sort` sorts, and that the emitted code is what the rule says, are not proved.
 
-## 10. Proven reads in loops (proposed, `#2758`)
+## 10. Proven reads in loops (`#2758–#2763`)
 
-Status: **proposed** (`#2758`; implementation tracked in `#2759–#2765`). Nothing in this section is enabled by the checker yet.
+Status: **implemented** (`#2758–#2763`; tests and docs follow-ups in `#2764–#2765`).
 
 ### Baseline and target
 
-In `docs/src/playground/examples/binary-search.fl`, the baseline handles `None` in two places: an empty interval (`if low >= high then break None`, an ordinary search miss) and the `None` arm of `match List.get middle values` (which would only run if the search interval invariant broke). Writing `values[middle]?` instead propagates a miss and can mask a broken invariant. Adding an explicit guard `if middle >= 0 && middle < List.length values` around `List.get_proven middle values` already passes (`tests/check/pass/types/loop_bounds_baseline.fl`).
+In `docs/src/playground/examples/binary-search.fl`, the baseline handled `None` in two places: an empty interval (`if low >= high then break None`, an ordinary search miss) and the `None` arm of `match List.get middle values` (which would only run if the search interval invariant broke). Writing `values[middle]?` instead propagates a miss and can mask a broken invariant. Adding an explicit guard `if middle >= 0 && middle < List.length values` around `List.get_proven middle values` also passes (`tests/check/pass/types/loop_bounds_baseline.fl`).
 
-The target program replaces the inner `match` with a single proven read and no repeated bounds check:
+With automatic loop-invariant inference (`proofs/loops.rs`), the inner `match` collapses to a single proven read with no repeated bounds check (`tests/check/pass/types/loop_bounds.fl`):
 
 ```flick
 binary_search : Int -> List Int -> Option Int
@@ -305,11 +305,13 @@ let binary_search target values =
   }
 ```
 
-At baseline, `List.get_proven middle values` fails with `FLICK-T142` for both bounds (`middle >= 0` and `middle < List.length values`). This exact case is pinned in `tests/check/fail/types/loop_bounds_fail.fl` (`binary_search_target`) and will be promoted to a pass fixture once loop invariant inference lands (`#2763`).
+At baseline, `List.get_proven middle values` failed with `FLICK-T142`; it is now proved in `tests/check/pass/types/loop_bounds.fl` (`binary_search_target`).
 
-### Proof obligations (proposed)
+### Proof obligations
 
-Status by step: fallthrough past `break`/`continue` (`#2759`), SSA-versioned mutable local tracking (`#2760`), relational signed 32-bit `Int` arithmetic (`#2761`), and the Lean/reference-model loop-invariant formalization (`#2762`) are **implemented** (`proofs/flow.rs`, `proofs/formula.rs`, `proofs/arith.rs`, `proofs/rel.rs`, `LocalControl.lean`, `Formal/Refine/{Store,Arith,LoopBounds}.lean`, `flick-model/tests/model/loop_bounds.rs`); automatic checker loop-invariant inference (`#2763`) remains proposed. Note that Lean model theorems prove the abstract loop and fixed-width arithmetic contract (under `(xs.length : Int) <= 2147483647`, `#2622`), not the Rust compiler or backends.
+Status by step: fallthrough past `break`/`continue` (`#2759`), SSA-versioned mutable local tracking (`#2760`), relational signed 32-bit `Int` arithmetic (`#2761`), Lean/reference-model formalization (`#2762`), and bounded inductive loop-invariant inference (`#2763`) are **implemented** (`proofs/{flow,formula,arith,rel,loops}.rs`, `LocalControl.lean`, `Formal/Refine/{Store,Arith,LoopBounds}.lean`, `flick-model/tests/model/loop_bounds.rs`). Lean model theorems prove the abstract loop and fixed-width arithmetic contract (under `(xs.length : Int) <= 2147483647`, `#2622`), not the Rust compiler or backends.
+
+**Loop-invariant inference (`#2763`, implemented).** Only structured `loop` and `while` frames enclosing at least one `get_proven` read run inference (`proofs/loops.rs`). Modified primitive `Int` locals are seeded with bounded candidate bounds (`MAX_MODIFIED_VARS = 8`, `MAX_ANCHORS = 8`, `MAX_CANDIDATES = 64`), filtered at loop entry, and narrowed to a Houdini fixed point (`MAX_HOUDINI_ROUNDS = 16`) across all recorded back-edges (normal end-of-body fallthrough and every reachable `continue` targeting that loop, with up to `MAX_LOOP_PATHS = 16` distinct branch paths and `MAX_BACK_EDGES = 64` back-edges per loop). Any budget exhaustion or unsupported loop form (such as `for … do`) fails closed with no inferred invariant. Validated invariants are attached to each enclosed read site at discharge; deferred bodies (`fun`, `task`, lazy `for`, handler arms, `defer`) never inherit enclosing loop invariants.
 
 **Fallthrough past `break` and `continue` (`#2759`, implemented).** Within a structured block, if one branch of an `if` (or all but one arm of a `match`) unconditionally exits via a resolved `break` or `continue`, the remaining branch's condition and path facts carry to the following statements in that block (for example, `if low >= high then break None` establishes `!(low >= high)`, i.e. `low < high`, while `if low > high then break None` establishes only `low <= high`). A conditional exit that can fall through on any path, or an inner `loop` whose `break` targets only that inner loop, does not suppress fallthrough. Leaving a loop drops all loop-local facts so they never escape into later iterations or after the loop; closures, tasks, lazy sequences, handler arms and `defer` clear facts as in §3.
 
@@ -349,4 +351,4 @@ Permanent failing counterexamples pinned in `tests/check/fail/types/loop_bounds_
 - bounding against `List.length values` while reading from a different list `other`;
 - assigning `low = -1` before a reachable `continue`, breaking the lower bound on a later iteration.
 
-Checked by (baseline): `tests/check/pass/types/loop_bounds_baseline.fl`, `tests/check/fail/types/loop_bounds_fail.fl`, `flick-wasm/src/ide_tests.rs`.
+Checked by: `tests/check/pass/types/loop_bounds.fl`, `tests/check/pass/types/loop_bounds_baseline.fl`, `tests/check/fail/types/loop_bounds_fail.fl`, `flick-model/tests/model/loop_bounds.rs`, `flick-wasm/src/ide_loop_bounds_tests.rs`.

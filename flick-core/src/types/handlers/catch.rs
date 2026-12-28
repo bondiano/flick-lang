@@ -24,7 +24,7 @@ impl Checker<'_> {
         if let Some(body) = catch_body {
             self.check(body, &ty);
         }
-        self.proof_restore(&before_proof);
+        self.proof_restore(before_proof);
         if let Some(body) = catch_body {
             self.proof_invalidate_assigned_in(body);
         }
@@ -42,12 +42,12 @@ impl Checker<'_> {
         let returns = self.cx.stage.returns.take();
         self.cx.catch_arm += 1;
         for arm in &arms {
-            self.proof_restore(&arm_proof);
+            self.proof_restore(arm_proof);
             if !self.reject_catch_arm(node, arm, &raised, &ty, &mut errors) {
                 self.error_arm(arm, &raised, &ty, &mut errors, ErrorArmMode::Catch);
             }
         }
-        self.proof_restore(&before_proof);
+        self.proof_restore(before_proof);
         self.proof_invalidate_assigned_in(node);
         self.cx.catch_arm -= 1;
         self.cx.stage.returns = returns;

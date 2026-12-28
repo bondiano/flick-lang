@@ -14,10 +14,13 @@ mod contract;
 mod discharge;
 mod exported;
 mod flow;
+#[cfg(test)]
+mod flow_tests;
 mod formula;
 mod interval;
 mod lengths;
 mod logic;
+mod loops;
 #[cfg(test)]
 mod props;
 mod rel;
@@ -27,12 +30,11 @@ mod shown;
 
 use std::collections::{HashMap, HashSet};
 use std::mem;
-use std::rc::Rc;
 
 pub(in crate::types) use arith::{ArithExpr, ArithOp};
 pub(in crate::types) use flow::{ExitKind, Flow, LoopKind};
 pub(super) use formula::Fact;
-use formula::{Raw, Value};
+use formula::Value;
 use lengths::Bound;
 use logic::Formula;
 
@@ -96,8 +98,9 @@ pub(super) struct Proofs<'a> {
     spelled: HashSet<Range>,
     /// The value an immutable `let y = x` binds `y` to, by `y`'s binder.
     aliases: Vec<(u32, Value)>,
-    /// The SSA `(binder_offset, version)` read at each `Binding::Mut` `NameExpr`.
-    mut_reads: HashMap<Range, (u32, u32)>,
+    /// The SSA `(binder_offset, version)` read at each `Binding::Mut` `NameExpr`
+    /// (a small list costs less code than a specialized `HashMap`).
+    mut_reads: Vec<(Range, u32, u32)>,
     /// Known equalities for `(binder_offset, version)` of `let mut` locals
     /// initialized or assigned from a known `Value` or literal.
     mut_aliases: Vec<((u32, u32), Value)>,
@@ -117,6 +120,8 @@ pub(super) struct Proofs<'a> {
     indexes: bool,
     /// The applications of those operations, each to be proved.
     reads: Vec<bounds::Read>,
+    /// Recorded loop metadata for inductive invariant inference (`#2763`).
+    loop_records: Vec<loops::LoopRecord>,
 }
 
 impl Proofs<'_> {
@@ -137,6 +142,14 @@ impl Proofs<'_> {
     fn aliased(&self, at: u32) -> Value {
         let alias = self.aliases.iter().rev().find(|(of, _)| *of == at);
         alias.map_or(Value::Local(at), |(_, v)| v.clone())
+    }
+
+    pub(super) fn mut_read_at(&self, at: Range) -> Option<(u32, u32)> {
+        self.mut_reads
+            .iter()
+            .rev()
+            .find(|(r, _, _)| *r == at)
+            .map(|&(_, binder, ver)| (binder, ver))
     }
 
     pub(super) fn mut_aliased(&self, at: u32, ver: u32) -> Value {
@@ -182,23 +195,6 @@ impl Checker<'_> {
         }
     }
 
-    /// Checks `body` with `fact` known to have run to `result`.
-    pub(super) fn with_fact<R>(
-        &mut self,
-        fact: Option<&Rc<Formula<Raw>>>,
-        result: bool,
-        body: impl FnOnce(&mut Self) -> R,
-    ) -> R {
-        let Some(fact) = fact else {
-            return body(self);
-        };
-        let mark = self.cx.facts.len();
-        self.cx.facts.push((Rc::clone(fact), result));
-        let r = body(self);
-        self.cx.facts.truncate(mark);
-        r
-    }
-
     /// A body that runs apart, a function's or a task's, starts with no
     /// facts: when it runs, the path that made it may tell nothing.
     pub(super) fn set_facts_aside(&mut self) {
@@ -206,11 +202,20 @@ impl Checker<'_> {
         self.cx.held_facts.push(facts);
         let reachable = mem::replace(&mut self.cx.proof_flow.reachable, true);
         self.cx.proof_flow.held_reachable.push(reachable);
+        let paths = mem::take(&mut self.cx.proof_flow.paths);
+        self.cx.proof_flow.held_paths.push(paths);
+        let floor = mem::replace(
+            &mut self.cx.proof_flow.loop_floor,
+            self.cx.proof_flow.loops.len(),
+        );
+        self.cx.proof_flow.held_loop_floors.push(floor);
     }
 
     pub(super) fn take_facts_back(&mut self) {
         self.cx.facts = self.cx.held_facts.pop().unwrap_or_default();
         self.cx.proof_flow.reachable = self.cx.proof_flow.held_reachable.pop().unwrap_or(true);
+        self.cx.proof_flow.paths = self.cx.proof_flow.held_paths.pop().unwrap_or_default();
+        self.cx.proof_flow.loop_floor = self.cx.proof_flow.held_loop_floors.pop().unwrap_or(0);
     }
 
     /// Whether the `let mut` binder at `at` settled to primitive `Int`.
@@ -355,7 +360,7 @@ impl Checker<'_> {
         };
         self.proofs.applied.insert(at);
         let arg_inner = unparen(argument);
-        let subject = if self.proofs.mut_reads.contains_key(&arg_inner.range()) {
+        let subject = if self.proofs.mut_read_at(arg_inner.range()).is_some() {
             Value::Once(arg_inner.range())
         } else {
             (self.proof_value(argument))

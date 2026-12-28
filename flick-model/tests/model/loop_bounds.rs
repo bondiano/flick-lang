@@ -60,6 +60,41 @@ let main () =
 }
 
 #[test]
+fn binary_search_target_proven_without_extra_guard_runs_in_model() {
+    let source = r"module App.LoopBoundsTargetModel exposing (main)
+
+import Host
+import List
+import Platform
+
+binary_search : Int -> List Int -> Option Int
+let binary_search target values =
+  let mut low = 0
+  let mut high = List.length values
+  loop {
+    if low >= high then break None
+    let middle = low + (high - low) / 2
+    let value = List.get_proven middle values
+    if value == target then break (Some middle)
+    if value < target then low = middle + 1 else high = middle
+  }
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let xs = [-1, 0, 3, 5, 9, 12]
+  Platform.stdout_line (show (binary_search 9 xs))
+  Platform.stdout_line (show (binary_search 2 xs))
+  Platform.stdout_line (show (binary_search (-1) xs))
+  Platform.stdout_line (show (binary_search 12 xs))
+  Platform.stdout_line (show (binary_search 7 [7]))
+  Platform.stdout_line (show (binary_search 8 [7]))
+  Platform.stdout_line (show (binary_search 1 []))
+";
+    let stdout = run_ok(source);
+    assert_eq!(stdout, "Some 4\nNone\nSome 0\nSome 5\nSome 0\nNone\nNone\n");
+}
+
+#[test]
 fn safe_midpoint_does_not_wrap_near_int_max_unlike_sum_midpoint() {
     let source = r"module App.MidpointModel exposing (main)
 

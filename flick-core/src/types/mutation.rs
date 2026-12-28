@@ -341,15 +341,20 @@ impl Checker<'_> {
                 .at
                 .and_then(|at| self.proof_mut_current_value(at));
             self.check_binding_store(value, &ty, index);
-            let compound_arith = ArithOp::from_token(base_op)
-                .zip(pre_value)
-                .zip(self.proof_arith_expr(value))
-                .map(|((op, lhs), rhs)| ArithExpr::Bin {
+            let compound_arith = if let (Some(op), Some(lhs), Some(rhs)) = (
+                ArithOp::from_token(base_op),
+                pre_value,
+                self.proof_arith_expr(value),
+            ) {
+                Some(ArithExpr::Bin {
                     op,
                     lhs: Box::new(ArithExpr::Val(lhs)),
                     rhs: Box::new(rhs),
                     at: node.range(),
-                });
+                })
+            } else {
+                None
+            };
             self.ownership_assign_local(index, span);
             if let Some(at) = self.cx.locals[index].at {
                 self.proof_write_mut(at, None, compound_arith);

@@ -1,0 +1,99 @@
+// Automatic loop-invariant inference and inductive checking for proven reads (#2763).
+module App.LoopBounds exposing (..)
+
+import Bytes
+import List
+
+// Target Binary Search promoted from #2758: no redundant bounds check inside the loop.
+binary_search_target : Int -> List Int -> Option Int
+let binary_search_target target values =
+  let mut low = 0
+  let mut high = List.length values
+  loop {
+    if low >= high then break None
+    let middle = low + (high - low) / 2
+    let value = List.get_proven middle values
+    if value == target then break (Some middle)
+    if value < target then low = middle + 1 else high = middle
+  }
+
+// Renamed variables, named `distance`, and commuted midpoint addition.
+binary_search_renamed : Int -> List Int -> Option Int
+let binary_search_renamed needle items =
+  let mut lo = 0
+  let mut hi = List.length items
+  loop {
+    if hi <= lo then break None
+    let distance = hi - lo
+    let mid = distance / 2 + lo
+    let current = List.get_proven mid items
+    if current == needle then break (Some mid)
+    if current < needle then lo = mid + 1 else hi = mid
+  }
+
+// Explicit `continue` back-edge combined with normal fallthrough.
+binary_search_continue : Int -> List Int -> Option Int
+let binary_search_continue target values =
+  let mut low = 0
+  let mut high = List.length values
+  loop {
+    if low >= high then break None
+    let middle = low + (high - low) / 2
+    let value = List.get_proven middle values
+    if value == target then break (Some middle)
+    if value < target then {
+      low = middle + 1
+      continue
+    }
+    high = middle
+  }
+
+// Forward `while` scan with immutable snapshot `let idx = i`.
+sum_while_forward : List Int -> Int
+let sum_while_forward xs =
+  let mut i = 0
+  let mut acc = 0
+  while i < List.length xs do {
+    let idx = i
+    acc = acc + List.get_proven idx xs
+    i = i + 1
+  }
+  acc
+
+// Forward `loop` with `continue` skipping zero elements.
+sum_nonzero_loop : List Int -> Int
+let sum_nonzero_loop xs =
+  let mut i = 0
+  let mut acc = 0
+  loop {
+    if i >= List.length xs then break acc
+    let idx = i
+    let v = List.get_proven idx xs
+    i = i + 1
+    if v == 0 then continue
+    acc = acc + v
+  }
+
+// Backward `while` scan decrementing from `List.length xs` down to `0`.
+sum_while_backward : List Int -> Int
+let sum_while_backward xs =
+  let mut i = List.length xs
+  let mut acc = 0
+  while i > 0 do {
+    i = i - 1
+    let idx = i
+    acc = acc + List.get_proven idx xs
+  }
+  acc
+
+// Works uniformly across proven collection types (`Bytes.get_proven`).
+sum_bytes : Bytes.Bytes -> Int
+let sum_bytes bs =
+  let mut i = 0
+  let mut acc = 0
+  while i < Bytes.length bs do {
+    let idx = i
+    acc = acc + Bytes.get_proven idx bs
+    i += 1
+  }
+  acc

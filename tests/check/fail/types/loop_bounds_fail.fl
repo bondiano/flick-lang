@@ -1,23 +1,8 @@
-// Baseline and permanent negative controls for proven reads in loops (#2758).
-// `binary_search_target` is the exact target case to promote to a pass fixture
-// when loop invariant inference lands (#2763). All other functions here are
-// permanent failing regression tests and must keep `FLICK-T142`.
+// Permanent negative controls for proven reads in loops (#2758, #2763).
+// Every function here must keep `FLICK-T142`.
 module App.LoopBoundsFail exposing (..)
 
 import List
-
-// Target case (#2758 -> promote to pass fixture in #2763).
-binary_search_target : Int -> List Int -> Option Int
-let binary_search_target target values =
-  let mut low = 0
-  let mut high = List.length values
-  loop {
-    if low >= high then break None
-    let middle = low + (high - low) / 2
-    let value = List.get_proven middle values
-    if value == target then break (Some middle)
-    if value < target then low = middle + 1 else high = middle
-  }
 
 // Permanent regression: `low > high` permits reading index 0 from `[]`.
 non_strict_guard : Int -> List Int -> Option Int
@@ -76,8 +61,35 @@ let negative_before_continue target values =
     if value < target then low = middle + 1 else high = middle
   }
 
-//~ FLICK-T142 @17:17-17:46 nothing here establishes `middle >= 0` and `middle < List.length values`
-//~ FLICK-T142 @30:17-30:46 nothing here establishes `middle >= 0` and `middle < List.length values`
-//~ FLICK-T142 @43:17-43:46 nothing here establishes `middle >= 0` and `middle < List.length values`
-//~ FLICK-T142 @56:17-56:45 nothing here establishes `middle >= 0` and `middle < List.length other`
-//~ FLICK-T142 @70:17-70:46 nothing here establishes `middle >= 0` and `middle < List.length values`
+// Permanent regression: missing lower bound on `low` allows `high - low` to wrap.
+negative_initial_low : Int -> List Int -> Option Int
+let negative_initial_low target values =
+  let mut low = -1
+  let mut high = List.length values
+  loop {
+    if low >= high then break None
+    let middle = low + (high - low) / 2
+    let value = List.get_proven middle values
+    if value == target then break (Some middle)
+    if value < target then low = middle + 1 else high = middle
+  }
+
+// Permanent regression: incrementing `high = middle + 2` can exceed `List.length values`.
+overshooting_high : Int -> List Int -> Option Int
+let overshooting_high target values =
+  let mut low = 0
+  let mut high = List.length values
+  loop {
+    if low >= high then break None
+    let middle = low + (high - low) / 2
+    let value = List.get_proven middle values
+    if value == target then break (Some middle)
+    if value < target then low = middle + 1 else high = middle + 2
+  }
+
+//~ FLICK-T142 @15:17-15:46 nothing here establishes `middle >= 0` and `middle < List.length values`
+//~ FLICK-T142 @28:17-28:46 nothing here establishes `middle >= 0` and `middle < List.length values`
+//~ FLICK-T142 @41:17-41:45 nothing here establishes `middle < List.length other`
+//~ FLICK-T142 @55:17-55:46 nothing here establishes `middle >= 0` and `middle < List.length values`
+//~ FLICK-T142 @72:17-72:46 nothing here establishes `middle >= 0` and `middle < List.length values`
+//~ FLICK-T142 @85:17-85:46 nothing here establishes `middle < List.length values`
