@@ -97,6 +97,7 @@ impl UnwindHost for Machine<'_, '_> {
         for reg in discard.frames.registers.drain(frame.base..) {
             KernelValue::push_roots(reg, roots);
         }
+        self.leave_scratch(roots);
         self.release_frame_resources(frame)
     }
 
@@ -198,9 +199,10 @@ impl Machine<'_, '_> {
                 (frame, roots)
             })
         };
-        let Some((mut frame, roots)) = frame else {
+        let Some((mut frame, mut roots)) = frame else {
             return kernel_unwind::discard_step(self);
         };
+        self.leave_scratch(&mut roots);
         let gen_frames = self.release_frame_resources(&mut frame)?;
         if !gen_frames.frames.is_empty() {
             let discard = self.attn.discard_mut().expect("active transfer");

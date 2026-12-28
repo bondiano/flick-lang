@@ -3,6 +3,7 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use flick_core::ir::cbor;
 use flick_core::ir::memory::{Name, Program};
 use flick_core::repl::{PrintLimits, PrintableValue};
 use serde::Deserialize;
@@ -97,8 +98,7 @@ pub fn decode_memory_program_b64(cbor_b64: &str) -> Result<Program, String> {
     let bytes = BASE64
         .decode(cbor_b64)
         .map_err(|err| format!("invalid base64 memory IR: {err}"))?;
-    let mut rest = bytes.as_slice();
-    ciborium::from_reader(&mut rest).map_err(|err| format!("invalid CBOR memory IR: {err}"))
+    cbor::read(&mut bytes.as_slice()).map_err(|err| format!("invalid CBOR memory IR: {err}"))
 }
 
 /// Applies opaque-type masking from `descriptor` onto `value`, preserving

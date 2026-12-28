@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use super::{cond, list, model, prelude};
+use super::{cond, data, list, model, prelude};
 use crate::syntax::{Arm, Lit, Pat, Prim, Term};
 
 pub(super) fn reverse(args: &[Term], _: &mut String) -> Result<Term, String> {
@@ -138,4 +138,84 @@ pub(super) fn sort_insert(args: &[Term], _: &mut String) -> Result<Term, String>
             },
         ]),
     ))
+}
+
+pub(super) fn length(args: &[Term], _: &mut String) -> Result<Term, String> {
+    let values = list(&args[0])?;
+    Ok(Term::Lit(Lit::Int(
+        values.iter().fold(0_i32, |n, _| n.wrapping_add(1)),
+    )))
+}
+
+/// `Some` of the element at the index, or `None` out of range.
+pub(super) fn get(args: &[Term], _: &mut String) -> Result<Term, String> {
+    let Term::Lit(Lit::Int(i)) = &args[0] else {
+        return Err(format!("{args:?}"));
+    };
+    let values = list(&args[1])?;
+    Ok(match usize::try_from(*i).ok().and_then(|i| values.get(i)) {
+        Some(x) => data(prelude("Option", "Some", 1), vec![x.clone()]),
+        None => data(prelude("Option", "None", 0), Vec::new()),
+    })
+}
+
+/// `eq x₁ y₁ && (eq x₂ y₂ && …)`, when the lengths agree.
+pub(super) fn equals(args: &[Term], _: &mut String) -> Result<Term, String> {
+    let (xs, ys) = (list(&args[1])?, list(&args[2])?);
+    if xs.len() != ys.len() {
+        return Ok(Term::bool(false));
+    }
+    let pairs = xs.iter().zip(ys).rev();
+    Ok(pairs.fold(Term::bool(true), |rest, (x, y)| {
+        cond(
+            Term::apps(args[0].clone(), [x.clone(), y.clone()]),
+            rest,
+            Term::bool(false),
+        )
+    }))
+}
+
+pub(super) fn map(args: &[Term], _: &mut String) -> Result<Term, String> {
+    let calls = list(&args[1])?
+        .iter()
+        .map(|x| Term::app(args[0].clone(), x.clone()));
+    Ok(Term::List(calls.collect()))
+}
+
+/// `f` on each element, one after another, for what it does.
+pub(super) fn each(args: &[Term], _: &mut String) -> Result<Term, String> {
+    let xs = list(&args[1])?;
+    Ok(xs.iter().rev().fold(Term::unit(), |rest, x| {
+        let call = Term::app(args[0].clone(), x.clone());
+        Term::Let("_".into(), None, Rc::new(call), Rc::new(rest))
+    }))
+}
+
+pub(super) fn flat_map(args: &[Term], _: &mut String) -> Result<Term, String> {
+    let calls = list(&args[1])?
+        .iter()
+        .map(|x| Term::app(args[0].clone(), x.clone()));
+    Ok(calls
+        .rev()
+        .reduce(|acc, x| Term::apps(Term::prim(Prim::ListConcat), [x, acc]))
+        .unwrap_or_else(|| Term::List(Rc::from([]))))
+}
+
+/// Every pair, the first list outermost.
+pub(super) fn map2(args: &[Term], _: &mut String) -> Result<Term, String> {
+    let (xs, ys) = (list(&args[1])?, list(&args[2])?);
+    let calls = xs.iter().flat_map(|x| {
+        ys.iter()
+            .map(|y| Term::apps(args[0].clone(), [x.clone(), y.clone()]))
+    });
+    Ok(Term::List(calls.collect()))
+}
+
+pub(super) fn range(args: &[Term], _: &mut String) -> Result<Term, String> {
+    match args {
+        [Term::Lit(Lit::Int(from)), Term::Lit(Lit::Int(until))] => Ok(Term::List(
+            (*from..*until).map(|x| Term::Lit(Lit::Int(x))).collect(),
+        )),
+        _ => Err(format!("{args:?}")),
+    }
 }

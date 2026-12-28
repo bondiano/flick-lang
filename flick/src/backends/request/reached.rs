@@ -6,6 +6,7 @@
 use std::collections::HashSet;
 
 use flick_backend::BuildRequest;
+use flick_backend_support::opt::CALLED_BY_REWRITES;
 use flick_backend_support::reach::{self, Key};
 use flick_ir::{Item, ItemKind, Module};
 
@@ -45,8 +46,9 @@ fn emits_only_reached(request: &BuildRequest, output: &BuildPlan) -> bool {
 
 /// The items to keep, by module and item index: those of the project's
 /// modules, of entry runners and of modules with an initialization order,
-/// every constructor and service, the lang items, exports and root handlers,
-/// and what any of them names.
+/// every constructor and service, the lang items and the other functions the
+/// optimizer can call by itself, exports and root handlers, and what any of
+/// them names.
 fn reached_items(program: &PreparedProgram, request: &BuildRequest) -> HashSet<(usize, usize)> {
     let modules: Vec<&Module> = program.modules().map(|(module, _)| module).collect();
     let index = reach::index(&modules);
@@ -56,6 +58,7 @@ fn reached_items(program: &PreparedProgram, request: &BuildRequest) -> HashSet<(
     let mut roots: Vec<Key> = (program.lang.iter())
         .map(|item| (item.module.clone(), item.name.clone()))
         .collect();
+    roots.extend(CALLED_BY_REWRITES.map(|(module, name)| (module.to_owned(), name.to_owned())));
     let exports = request.exports.iter().map(|export| &export.symbol);
     let handlers = request.root_handlers.iter().map(|root| &root.handler);
     roots.extend(

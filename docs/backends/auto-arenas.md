@@ -41,6 +41,10 @@ function or loop iteration, inference declines it explicitly under
 | `UnboundedGrowth` | Loop-carried accumulator or recursive TCO cycle (`target_reaches_self`) where temporary memory could grow without bound across iterations. | Ordinary RC allocation (recursively tail-called functions still admit iteration-local temporaries that die before the self-tail jump). |
 | `MixedChildNotFinalizable` | Arena-allocated node holds an ordinary RC child whose drop callback cannot be registered safely on the arena finalizer list. | Ordinary RC allocation. |
 
+The Engine VM reads an instruction it does not know as one that lets every
+operand escape (`Flows` in `opt_auto_arena_scan.rs`): an object stays in the
+arena only when each instruction that reads it is named there as harmless.
+
 ### Small-Slice Promotion
 
 When a request/parser function allocates a large temporary buffer (for example a
@@ -72,7 +76,7 @@ request-local parse tree node). To guarantee zero leaks:
    `record_update`, `list_append`, `DropReuse`) checks `rc == 1`, scratch values
    are automatically treated as non-unique without modifying existing flat-heap
    operations, while `dup_ptr`, `release_ref`, and `drop_reuse` bypass RC in
-   O(1). Objects with `needs_finalizer == true` register on the scope's LIFO
+   O(1). An object with a field outside the arena registers on the scope's LIFO
    `finalizable_ptrs` vector so ordinary RC children are released deterministically
    on `reset_scratch_scope` and `pop_scratch_scope` (including unwind, error,
    and cancellation paths).

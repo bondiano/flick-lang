@@ -79,6 +79,15 @@ pub use specialize::{Generic, names_only};
 /// Rounds of inlining: a body inlined in the first may inline again.
 const ROUNDS: usize = 2;
 
+/// Library functions a rewrite can call although the program does not, besides
+/// the lang items. What leaves unused functions out before the rewrites keeps them.
+pub const CALLED_BY_REWRITES: [(&str, &str); 4] = [
+    ("List.Core", "reverse"),
+    ("OwnedArray.Core", "raw_as_slice"),
+    ("OwnedArray.Core", "raw_slice_get"),
+    ("OwnedArray.Core", "raw_slice_length"),
+];
+
 /// How many functions in a row are inlined into each other where that
 /// spares an object, as a chain of combinators is.
 const STEPS: usize = 8;
