@@ -121,6 +121,7 @@ const WORKSPACE_WIDE_FILES = new Set([
   ".cargo/config.toml",
   ".config/nextest.toml",
   "justfile",
+  "just/aeneas.just",
   "just/backends.just",
   ".tool-versions",
 ]);

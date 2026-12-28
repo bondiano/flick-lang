@@ -38,7 +38,7 @@ finalizer/corrupted trace, and an unexpected interpreter fallback.
 | --- | --- | --- |
 | Core calculus, unified effects, local state, ownership & loans | Mechanized in Lean 4 (`formal/`, zero `sorry`) and mirrored in executable reference model (`flick-model/`) | `formal/README.md`, `just model`, `just lean` |
 | VM Engine bytecode scalar-handler translation (`#1825`) | Mechanized simulation proof in `formal/Formal/Bytecode/Opt/ScalarHandlers.lean` | `just lean` |
-| Scalar overflow/div/rem helpers (`flick-scalar/`) | Verified with Aeneas / Lean (`flick-scalar/proof/`) | `cargo test -p flick-scalar` |
+| Scalar overflow/div/rem helpers (`flick-scalar/`) | Verified with Aeneas / Lean (`flick-scalar/proof/`) | `just aeneas`, `cargo test -p flick-scalar` |
 | Suspension analysis & closed pure scalar tail-resume pass (`#2529`, `#2530`) | Checked by `validate_typed_memory_program` (exact Perceus token balance) + differential & independent oracle tests against Reference VM; Lean simulation certificate is future work | `flick-backend-support/src/suspension/`, `suspension_e2e_tests.rs` |
 | `backends/native` LLVM IR emission (`#490`, `#2533`) | Verified by `opt -passes=verify`, cross-engine independent oracles (`#2528`), and C99 consumer tests (`#491`); not formally proved in Lean | Trusted emitter + oracle suite |
 | LLVM 23 (`opt`, `llc`, `clang`, `wasm-ld`, `llvm-ar`), host libc/CRT, and modular C99 runtime | Trusted computing base (pinned via `devShells.<system>.llvm` in `flake.nix` and SHA-256 host tool pins in `flick/src/backends/tools_llvm.rs`) | Trusted native toolchain |

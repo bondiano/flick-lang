@@ -6,6 +6,7 @@ on:
       - flick-scalar/**
       - formal/Formal/NumericPolicy.lean
       - formal/lean-toolchain
+      - just/aeneas.just
       - .github/workflows/aeneas.yml
   push:
     branches: [main]
@@ -13,6 +14,7 @@ on:
       - flick-scalar/**
       - formal/Formal/NumericPolicy.lean
       - formal/lean-toolchain
+      - just/aeneas.just
       - .github/workflows/aeneas.yml
 
 concurrency:

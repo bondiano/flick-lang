@@ -19,7 +19,8 @@ All of `flick-scalar` (`just aeneas`, also the `Aeneas` CI job):
 
 Each theorem is about total correctness: for all arguments that meet its
 hypotheses the function returns, without a panic, an overflow or divergence,
-and the result is the specified one. The hypotheses are in the theorem, such as
+and the result is the specified one. Since no plain operation overflows, the build's
+overflow checks make no difference. The hypotheses are in the theorem, such as
 "the slot count fits its field"; the arithmetic of `Int` has none.
 
 `Proof/Coverage.lean` fails the build if a function of the crate has no theorem
@@ -54,7 +55,7 @@ The Lean toolchain of `flick-scalar/proof` is the one of `formal/`, and an
 Aeneas release works with one Lean version. To upgrade, take a release for the
 Lean version of `formal/lean-toolchain` and change together:
 
-- `aeneas_release` and `aeneas_sha256` in the `justfile`;
+- `aeneas_release` and `aeneas_sha256` in `just/aeneas.just`;
 - `rev` in `flick-scalar/proof/lakefile.toml`, then `lake update aeneas` there;
 - `flick-scalar/proof/lean-toolchain`.
 
