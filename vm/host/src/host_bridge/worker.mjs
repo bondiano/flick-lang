@@ -2,7 +2,7 @@
 // Wires runtime bootstrap, callback proxies, value adapters, and message handlers.
 import { Readable } from "node:stream";
 
-import { decodeWire, registerTag } from "./wire.mjs";
+import { copyWireData, decodeWire, registerTag } from "./wire.mjs";
 import {
   buildCallCtx,
   finishCallErr,
@@ -206,7 +206,7 @@ function dispatchSyncNested(msg) {
       exec.pendingCbs.delete(msg.req_id);
       if (msg.ok) {
         let val = decodeWire(msg.value, exec, wireCtx);
-        if (pending.retCopy) val = runtime.copyData(val);
+        if (pending.retCopy) val = copyWireData(runtime, val);
         pending.resolve(val);
       } else {
         pending.reject(decodeFailure(msg, exec));
@@ -417,7 +417,7 @@ async function handleMessage(line) {
         exec.pendingCbs.delete(msg.req_id);
         if (msg.ok) {
           let val = decodeWire(msg.value, exec, wireCtx);
-          if (pending.retCopy) val = runtime.copyData(val);
+          if (pending.retCopy) val = copyWireData(runtime, val);
           pending.resolve(val);
         } else {
           pending.reject(decodeFailure(msg, exec));

@@ -3,6 +3,9 @@
 
 export const tagHashToFull = new Map();
 const fullToTagHash = new Map();
+// Both numeric types become JS numbers. Keep the original Int fields on the
+// decoded record only, without exposing metadata to the host or retaining it.
+export const intFields = new WeakMap();
 export const tupleArrays = new WeakSet();
 export const opaqueObjects = new WeakSet();
 

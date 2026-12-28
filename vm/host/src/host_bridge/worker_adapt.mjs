@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { decodeWire, encodeWire } from "./wire.mjs";
+import { copyWireData, decodeWire, encodeWire } from "./wire.mjs";
 import {
   EContext,
   Effect,
@@ -264,7 +264,7 @@ export function crossValue(toward, shape, value) {
 export function adaptResult(spec, bridged, raw) {
   const trusted = isTrustedPackage(spec.from);
   const copyRes = !trusted && spec.adapter.copies.result;
-  let v = copyRes ? runtime.copyData(raw) : raw;
+  let v = copyRes ? copyWireData(runtime, raw) : raw;
   if (spec.adapter.result.nullable) {
     v = runtime.fromNullable(v);
   }
@@ -423,16 +423,16 @@ export function prepareArgs(exec, spec, rawWireArgs, bridged, controller) {
     let { val, alreadyCrossed, argShape } = decodedValueArgs[i];
     if (spec.adapter.optional.includes(i)) {
       if (bridged) {
-        if (copyArg) val = runtime.copyData(val);
+        if (copyArg) val = copyWireData(runtime, val);
         if (!alreadyCrossed) val = crossValue("host", argShape, val);
         val = runtime.optionalArg(val);
       } else {
         val = runtime.optionalArg(val);
-        if (copyArg) val = runtime.copyData(val);
+        if (copyArg) val = copyWireData(runtime, val);
       }
     } else {
       if (copyArg && !alreadyCrossed) {
-        val = runtime.copyData(val);
+        val = copyWireData(runtime, val);
       }
       if (bridged && !alreadyCrossed) {
         val = crossValue("host", argShape, val);

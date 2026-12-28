@@ -358,6 +358,7 @@ e2e-js: e2e-js-packages e2e-docs
 
 # Test every workspace package outside docs, whose tests need the browser WASM builds.
 e2e-js-packages: e2e-js-prepare
+    node --test vm/host/tests/wire.test.mjs
     # Avoid competing test files during the runtime's wall-clock scheduler checks.
     FLICK_BIN={{flick}} pnpm -C runtime test --test-concurrency=1
     FLICK_BIN={{flick}} pnpm -r --filter '!./docs' --filter '!./runtime' --workspace-concurrency=1 test
