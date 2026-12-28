@@ -51,14 +51,20 @@ fn help_shows_only_js_options_for_each_verb() {
         "--promise-facade",
         "--schema-aot",
         "--runtime",
-        "--ui",
     ] {
         assert!(
             js_build_text.contains(expected),
             "missing {expected} in:\n{js_build_text}"
         );
     }
-    for forbidden in ["--devtools", "--cgo", "--emit-dts", "--rt", "backend-opt:"] {
+    for forbidden in [
+        "--devtools",
+        "--cgo",
+        "--emit-dts",
+        "--rt",
+        "--ui",
+        "backend-opt:",
+    ] {
         assert!(
             !js_build_text.contains(forbidden),
             "unexpected {forbidden} in:\n{js_build_text}"
@@ -69,19 +75,20 @@ fn help_shows_only_js_options_for_each_verb() {
     assert!(js_help_build.status.success(), "{js_help_build:?}");
     assert_eq!(stdout(&js_help_build), js_build_text);
 
-    // JS `run --help` and `dev --help` show runtime/devtools/ui, not build-only flags.
+    // JS `run --help` and `dev --help` expose runtime and devtools.
     for verb in ["run", "dev"] {
         let out = flick_in(&js_dir, &[verb, "--help"]);
         assert!(out.status.success(), "{verb}: {out:?}");
         let text = stdout(&out);
         assert!(text.contains("Options of `flick/js`:"), "{verb}:\n{text}");
-        for expected in ["--target", "--runtime", "--devtools", "--ui"] {
+        for expected in ["--target", "--runtime", "--devtools"] {
             assert!(
                 text.contains(expected),
                 "{verb}: missing {expected}\n{text}"
             );
         }
         for forbidden in [
+            "--ui",
             "--typescript",
             "--declarations",
             "--promise-facade",
@@ -95,7 +102,7 @@ fn help_shows_only_js_options_for_each_verb() {
         }
     }
 
-    // JS `test --help` shows runtime and ui, not typescript/devtools/cgo.
+    // JS `test --help` exposes the runtime.
     let js_test = flick_in(&js_dir, &["test", "--help"]);
     assert!(js_test.status.success(), "{js_test:?}");
     let js_test_text = stdout(&js_test);
@@ -103,13 +110,19 @@ fn help_shows_only_js_options_for_each_verb() {
         js_test_text.contains("Options of `flick/js`:"),
         "{js_test_text}"
     );
-    for expected in ["--target", "--runtime", "--ui"] {
+    for expected in ["--target", "--runtime"] {
         assert!(
             js_test_text.contains(expected),
             "missing {expected} in:\n{js_test_text}"
         );
     }
-    for forbidden in ["--typescript", "--declarations", "--devtools", "--cgo"] {
+    for forbidden in [
+        "--typescript",
+        "--declarations",
+        "--devtools",
+        "--cgo",
+        "--ui",
+    ] {
         assert!(
             !js_test_text.contains(forbidden),
             "unexpected {forbidden} in:\n{js_test_text}"
