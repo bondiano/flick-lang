@@ -438,7 +438,7 @@ fn finalize_measured(
     measured: MeasuredResult,
 ) -> (ExecutionReport, RunStats) {
     let outcome = export_outcome_preserving_error(flat, heap, measured.outcome);
-    heap.merge_flat_heap(&flat);
+    heap.merge_flat_heap(flat);
     let mut stats = RunStats::from_parts(
         with_native,
         heap.stats(),

@@ -1,6 +1,6 @@
 #[cfg(test)]
 mod tests {
-    use super::{CellHandle, Data, Error, Heap, Lit, Value};
+    use super::{CellHandle, Data, Error, FlatHeap, Heap, Lit, Value};
 
     #[test]
     fn a_cached_zero_cannot_hide_an_occupied_allocation() {
@@ -17,6 +17,20 @@ mod tests {
         heap.stats.live_objects = 1;
         heap.drop_value(value).expect("explicit release");
         assert!(heap.finish().is_ok());
+    }
+
+    #[test]
+    fn objects_left_in_a_flat_heap_are_a_leak_of_the_heap_it_merges_into() {
+        let mut heap = Heap::new();
+        let mut flat = FlatHeap::new();
+        let text = flat.alloc_string("left".into());
+        flat.drop_val(text).expect("drop the text");
+        heap.merge_flat_heap(&flat);
+        heap.finish().expect("nothing is left");
+
+        flat.alloc_string("left".into());
+        heap.merge_flat_heap(&flat);
+        assert!(heap.finish().is_err());
     }
 
     #[test]
@@ -152,19 +166,5 @@ mod lease_tests {
         let global = Name::new("Main", "lease");
         let refused = HeapSnapper::new(&heap).snapshot_root(&global, &Value::ArenaView(lease));
         assert!(refused.is_err());
-    }
-
-    #[test]
-    fn objects_left_in_a_flat_heap_are_a_leak_of_the_heap_it_merges_into() {
-        let mut heap = Heap::new();
-        let mut flat = crate::flat::FlatHeap::new();
-        let text = flat.alloc_string("left".into());
-        flat.drop_val(text).expect("drop the text");
-        heap.merge_flat_heap(&flat);
-        heap.finish().expect("nothing is left");
-
-        flat.alloc_string("left".into());
-        heap.merge_flat_heap(&flat);
-        assert!(heap.finish().is_err());
     }
 }

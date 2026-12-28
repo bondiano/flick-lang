@@ -485,10 +485,10 @@ impl Heap {
         }
     }
 
-    /// Merges the counters of a finished [`crate::flat::FlatHeap`] execution into
+    /// Merges the counters of a finished [`FlatHeap`] execution into
     /// this heap's. Objects left in that heap stay in `live_objects`, so
     /// [`Heap::finish`] reports the leak.
-    pub fn merge_flat_heap(&mut self, flat: &crate::flat::FlatHeap) {
+    pub fn merge_flat_heap(&mut self, flat: &FlatHeap) {
         let ext = flat.stats();
         if let Err(Error::LiveObjects(left)) = flat.finish() {
             self.stats.live_objects += left;
