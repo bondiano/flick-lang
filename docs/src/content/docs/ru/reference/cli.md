@@ -1,6 +1,6 @@
 ---
 title: "Командная строка"
-source_hash: "b19d3fd45c53b773"
+source_hash: "6e479be6ebbf34bd"
 ---
 
 `flick` — исполняемый файл с командами компилятора. Все команды принимают
@@ -602,8 +602,7 @@ determinism replay generate #2`, все три одновременно, с ча
   `--allow-tool node` вне проекта), `--runtime rt|effect` (`build`, `run`,
   `dev`, `test`, `inspect`; по умолчанию `rt`), `--devtools[=url]` (`run`,
   `dev`; отправляет спаны серверного входа в Effect DevTools, URL по умолчанию
-  `ws://localhost:34437`, см. [наблюдаемость](../observability/#devtools)) и
-  `--ui <specifier>` (`build`, `run`, `dev`, `test`).
+  `ws://localhost:34437`, см. [наблюдаемость](../observability/#devtools)).
 - **Шаблоны проектов**: `app`, `cli` (вход с [блоком `cli`](../cli-dsl/)),
   `fullstack` (серверный и клиентский входы с общим модулем
   [`server fn`](../server-fn/) и Vite), `lib`, `plugin` (библиотека только на

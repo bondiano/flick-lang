@@ -585,10 +585,9 @@ backend when no target is configured.
   `--declarations` (`build`), `--promise-facade` (`build`), `--schema-aot`
   (`build`; runs a `node` toolchain step, requiring `"node"` in `[tools]` or
   `--allow-tool node` outside a project), `--runtime rt|effect` (`build`,
-  `run`, `dev`, `test`, `inspect`; default `rt`), `--devtools[=url]` (`run`,
+  `run`, `dev`, `test`, `inspect`; default `rt`), and `--devtools[=url]` (`run`,
   `dev`; sends server entry spans to the Effect DevTools, default URL
-  `ws://localhost:34437`, see [observability](../observability/#devtools)), and
-  `--ui <specifier>` (`build`, `run`, `dev`, `test`).
+  `ws://localhost:34437`, see [observability](../observability/#devtools)).
 - **Project templates**: `app`, `cli` (a [`cli` block](../cli-dsl/) entry),
   `fullstack` (server and client entries sharing a [`server fn`](../server-fn/)
   module with Vite), `lib`, `plugin` (a Prelude-only library with a
