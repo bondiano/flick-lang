@@ -23,13 +23,18 @@ pub(super) fn bind_def_params(
     sig: &FnSig,
     vals: &[LlvmVal],
 ) -> Result<(), CodegenError> {
+    let dcount = sig.dict_count.min(vals.len());
+    for ((dname, _), val) in sig.params[..dcount].iter().zip(&vals[..dcount]) {
+        lower.bind_param(dname.clone(), val.clone());
+    }
+    let val_sig = &sig.params[dcount..];
+    let val_args = &vals[dcount..];
     let (params, body): (&[SpecParam], &SpecExpr) = match &def.body.kind {
         SpecExprKind::Lambda { params, body } => (params.as_slice(), body.as_ref()),
         _ => (&[], &def.body),
     };
-    if params.len() != sig.params.len() || params.iter().all(|p| matches!(p.pat, SpecPat::Bind(_)))
-    {
-        for ((pname, _), val) in sig.params.iter().zip(vals) {
+    if params.len() != val_sig.len() || params.iter().all(|p| matches!(p.pat, SpecPat::Bind(_))) {
+        for ((pname, _), val) in val_sig.iter().zip(val_args) {
             lower.bind_param(pname.clone(), val.clone());
         }
         return Ok(());
@@ -41,7 +46,7 @@ pub(super) fn bind_def_params(
         .map_or_default(|t| split_fun_type(t, params.len()).0);
     let mut body_used = BTreeSet::new();
     collect_used_locals(body, &lower.direct_closures, &mut body_used);
-    for (idx, ((p, (pname, _)), val)) in params.iter().zip(&sig.params).zip(vals).enumerate() {
+    for (idx, ((p, (pname, _)), val)) in params.iter().zip(val_sig).zip(val_args).enumerate() {
         if matches!(p.pat, SpecPat::Bind(_)) {
             lower.bind_param(pname.clone(), val.clone());
         } else {
@@ -103,10 +108,8 @@ impl FnLower<'_> {
                     }
                     return Ok(());
                 }
-                let ftypes =
-                    aggregate_field_types(self.program, self.catalog, ty).ok_or_else(|| {
-                        CodegenError::at(span, "cannot resolve tuple layout for destructuring")
-                    })?;
+                let ftypes = aggregate_field_types(self.program, self.catalog, ty)
+                    .unwrap_or_else(|| vec![LlvmType::Ptr; pats.len()]);
                 for (i, sub) in pats.iter().enumerate() {
                     let fld = self.rt.emit_load_aggregate_field(
                         &mut self.fw,

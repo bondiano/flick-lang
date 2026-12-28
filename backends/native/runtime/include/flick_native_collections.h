@@ -133,6 +133,41 @@ int32_t flick_hamt_has_raw(
     uint32_t key_kind,
     uint64_t key_bits
 );
+typedef uint32_t (*flick_raw_hash_fn)(uint64_t key_bits);
+typedef bool (*flick_raw_eq_fn)(uint64_t a_bits, uint64_t b_bits);
+
+flick_hamt_t *flick_hamt_insert_raw_fn(
+    const flick_hamt_t *map,
+    uint32_t key_kind,
+    uint64_t key_bits,
+    uint32_t val_kind,
+    uint64_t val_bits,
+    flick_raw_hash_fn hash_fn,
+    flick_raw_eq_fn eq_fn
+);
+flick_hamt_t *flick_hamt_remove_raw_fn(
+    const flick_hamt_t *map,
+    uint32_t key_kind,
+    uint64_t key_bits,
+    flick_raw_hash_fn hash_fn,
+    flick_raw_eq_fn eq_fn
+);
+int32_t flick_hamt_get_raw_fn(
+    const flick_hamt_t *map,
+    uint32_t key_kind,
+    uint64_t key_bits,
+    uint64_t *val_bits_out,
+    flick_raw_hash_fn hash_fn,
+    flick_raw_eq_fn eq_fn
+);
+int32_t flick_hamt_has_raw_fn(
+    const flick_hamt_t *map,
+    uint32_t key_kind,
+    uint64_t key_bits,
+    flick_raw_hash_fn hash_fn,
+    flick_raw_eq_fn eq_fn
+);
+
 int32_t flick_hamt_insert_transient_raw(
     flick_hamt_transient_t *handle,
     uint32_t key_kind,

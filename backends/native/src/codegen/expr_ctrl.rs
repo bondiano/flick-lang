@@ -33,6 +33,7 @@ impl FnLower<'_> {
         cond_live.extend(else_used.iter().cloned());
 
         let c = self.lower_expr_live(cond, &cond_live)?;
+        let c = self.coerce(c, LlvmType::I1);
         let res_ty =
             llvm_type_of_rep_unboxed(self.program, self.catalog, &whole.rep, whole.ty.as_ref());
         let lbl_then = self.fw.fresh_label("if.t");
@@ -119,6 +120,7 @@ impl FnLower<'_> {
         expand_direct_closure_captures(&mut rhs_used, &self.direct_closures);
 
         let left = self.lower_expr_live(lhs, &rhs_used)?;
+        let left = self.coerce(left, LlvmType::I1);
         let lbl_rhs = self.fw.fresh_label("sc.rhs");
         let lbl_short = self.fw.fresh_label("sc.short");
         let lbl_done = self.fw.fresh_label("sc.done");
@@ -144,6 +146,7 @@ impl FnLower<'_> {
         self.owned = saved_owned;
         self.fw.start_block(&lbl_rhs);
         let right = self.lower_expr_live(rhs, live_after)?;
+        let right = self.coerce(right, LlvmType::I1);
         self.trim_owned(live_after);
         let right_blk = self.fw.current_block.clone();
         self.fw.emit_term(&format!("br label %{lbl_done}"));
@@ -186,6 +189,7 @@ impl FnLower<'_> {
         self.fw.emit_term(&format!("br label %{lbl_cond}"));
         self.fw.start_block(&lbl_cond);
         let c = self.lower_expr_live(cond, &loop_live)?;
+        let c = self.coerce(c, LlvmType::I1);
         self.emit_cond_br(&c.repr, &lbl_body, &lbl_done);
         self.fw.start_block(&lbl_body);
         let body_val = self.lower_expr_live(body, &loop_live)?;
@@ -273,6 +277,7 @@ impl FnLower<'_> {
         self.fw.start_block(&lbl_cond);
         if let Some(cond_expr) = cond {
             let c = self.lower_expr_live(cond_expr, &loop_live)?;
+            let c = self.coerce(c, LlvmType::I1);
             self.emit_cond_br(&c.repr, &lbl_body, &lbl_done);
         } else {
             self.fw.emit_term(&format!("br label %{lbl_body}"));

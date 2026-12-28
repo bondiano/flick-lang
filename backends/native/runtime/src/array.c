@@ -355,6 +355,19 @@ flick_header_t *flick_array_load_ptr_retained(const flick_array_t *arr, uint32_t
     return val;
 }
 
+flick_ref_t *flick_ref_make_ptr(flick_header_t *initial) {
+    return flick_ref_new(initial != NULL ? flick_val_obj(initial) : flick_val_unit());
+}
+
+flick_header_t *flick_ref_get_ptr(const flick_ref_t *ref) {
+    flick_val_t v = flick_ref_get_retained(ref);
+    return v.kind == FLICK_VAL_OBJ ? v.as.obj : NULL;
+}
+
+void flick_ref_set_ptr(flick_ref_t *ref, flick_header_t *next_val) {
+    flick_ref_set(ref, next_val != NULL ? flick_val_obj(next_val) : flick_val_unit());
+}
+
 static void drop_owned_array(flick_header_t *hdr) {
     flick_owned_array_t *oa = (flick_owned_array_t *)hdr;
     if (oa->backing != NULL) {

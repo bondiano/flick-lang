@@ -88,9 +88,23 @@ impl FnLower<'_> {
                         )
                     })?;
                 if info.is_enum || val.ty == LlvmType::I32 {
+                    let tag_repr = if val.ty == LlvmType::Ptr {
+                        super::unboxed::emit_unbox_value(
+                            self.catalog,
+                            self.mw,
+                            self.rt,
+                            &mut self.fw,
+                            val,
+                            LlvmType::I32,
+                            false,
+                        )
+                        .repr
+                    } else {
+                        val.repr.clone()
+                    };
                     let cmp = self.fw.fresh_reg("ptag");
                     self.fw
-                        .emit(&format!("{cmp} = icmp eq i32 {}, {}", val.repr, info.tag));
+                        .emit(&format!("{cmp} = icmp eq i32 {tag_repr}, {}", info.tag));
                     let cont = self.fw.fresh_label("pat.ok");
                     self.emit_match_br(&cmp, &cont, fail_lbl, match_arm_hint);
                     self.fw.start_block(&cont);
@@ -197,9 +211,7 @@ impl FnLower<'_> {
                     return Ok(());
                 }
                 let ftypes = aggregate_field_types(self.program, self.catalog, scrut_ty)
-                    .ok_or_else(|| {
-                        CodegenError::at(span, "cannot resolve tuple layout for pattern match")
-                    })?;
+                    .unwrap_or_else(|| vec![LlvmType::Ptr; pats.len()]);
                 for (i, sub) in pats.iter().enumerate() {
                     let fld = self.rt.emit_load_aggregate_field(
                         &mut self.fw,

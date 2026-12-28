@@ -82,10 +82,23 @@ impl FnLower<'_> {
                 let (kk, kb, kr) = self.pack_coll_val(&evaled[0]);
                 let (vk, vb, vr) = self.pack_coll_val(&evaled[1]);
                 let out = self.fw.fresh_reg("hm.ins");
-                self.fw.emit(&format!(
-                    "{out} = call ptr @flick_hamt_insert_raw(ptr {}, i32 {kk}, i64 {kb}, i32 {vk}, i64 {vb})",
-                    evaled[2].repr
-                ));
+                if let Some((hfn, efn)) =
+                    self.maybe_emit_hamt_key_fns(evaled[0].ty, raw_args[0].ty.as_ref())
+                {
+                    self.mw.declare_extern(
+                        "flick_hamt_insert_raw_fn",
+                        "declare noalias ptr @flick_hamt_insert_raw_fn(ptr, i32, i64, i32, i64, ptr, ptr) nounwind",
+                    );
+                    self.fw.emit(&format!(
+                        "{out} = call ptr @flick_hamt_insert_raw_fn(ptr {}, i32 {kk}, i64 {kb}, i32 {vk}, i64 {vb}, ptr @{hfn}, ptr @{efn})",
+                        evaled[2].repr
+                    ));
+                } else {
+                    self.fw.emit(&format!(
+                        "{out} = call ptr @flick_hamt_insert_raw(ptr {}, i32 {kk}, i64 {kb}, i32 {vk}, i64 {vb})",
+                        evaled[2].repr
+                    ));
+                }
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &vr);
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &kr);
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[2]);
@@ -95,10 +108,23 @@ impl FnLower<'_> {
                 self.rt.require_collections(self.mw);
                 let (kk, kb, kr) = self.pack_coll_val(&evaled[0]);
                 let out = self.fw.fresh_reg("hs.ins");
-                self.fw.emit(&format!(
-                    "{out} = call ptr @flick_hamt_insert_raw(ptr {}, i32 {kk}, i64 {kb}, i32 0, i64 0)",
-                    evaled[1].repr
-                ));
+                if let Some((hfn, efn)) =
+                    self.maybe_emit_hamt_key_fns(evaled[0].ty, raw_args[0].ty.as_ref())
+                {
+                    self.mw.declare_extern(
+                        "flick_hamt_insert_raw_fn",
+                        "declare noalias ptr @flick_hamt_insert_raw_fn(ptr, i32, i64, i32, i64, ptr, ptr) nounwind",
+                    );
+                    self.fw.emit(&format!(
+                        "{out} = call ptr @flick_hamt_insert_raw_fn(ptr {}, i32 {kk}, i64 {kb}, i32 0, i64 0, ptr @{hfn}, ptr @{efn})",
+                        evaled[1].repr
+                    ));
+                } else {
+                    self.fw.emit(&format!(
+                        "{out} = call ptr @flick_hamt_insert_raw(ptr {}, i32 {kk}, i64 {kb}, i32 0, i64 0)",
+                        evaled[1].repr
+                    ));
+                }
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &kr);
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[1]);
                 Some(LlvmVal::new(LlvmType::Ptr, out))
@@ -107,10 +133,23 @@ impl FnLower<'_> {
                 self.rt.require_collections(self.mw);
                 let (kk, kb, kr) = self.pack_coll_val(&evaled[0]);
                 let out = self.fw.fresh_reg("hm.rm");
-                self.fw.emit(&format!(
-                    "{out} = call ptr @flick_hamt_remove_raw(ptr {}, i32 {kk}, i64 {kb})",
-                    evaled[1].repr
-                ));
+                if let Some((hfn, efn)) =
+                    self.maybe_emit_hamt_key_fns(evaled[0].ty, raw_args[0].ty.as_ref())
+                {
+                    self.mw.declare_extern(
+                        "flick_hamt_remove_raw_fn",
+                        "declare noalias ptr @flick_hamt_remove_raw_fn(ptr, i32, i64, ptr, ptr) nounwind",
+                    );
+                    self.fw.emit(&format!(
+                        "{out} = call ptr @flick_hamt_remove_raw_fn(ptr {}, i32 {kk}, i64 {kb}, ptr @{hfn}, ptr @{efn})",
+                        evaled[1].repr
+                    ));
+                } else {
+                    self.fw.emit(&format!(
+                        "{out} = call ptr @flick_hamt_remove_raw(ptr {}, i32 {kk}, i64 {kb})",
+                        evaled[1].repr
+                    ));
+                }
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &kr);
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[1]);
                 Some(LlvmVal::new(LlvmType::Ptr, out))
@@ -122,10 +161,23 @@ impl FnLower<'_> {
                 let slot = self.fw.fresh_reg("hm.gs");
                 self.fw.emit_alloca(&slot, "i64");
                 let found = self.fw.fresh_reg("hm.gf");
-                self.fw.emit(&format!(
-                    "{found} = call i32 @flick_hamt_get_raw(ptr {}, i32 {kk}, i64 {kb}, ptr {slot})",
-                    evaled[1].repr
-                ));
+                if let Some((hfn, efn)) =
+                    self.maybe_emit_hamt_key_fns(evaled[0].ty, raw_args[0].ty.as_ref())
+                {
+                    self.mw.declare_extern(
+                        "flick_hamt_get_raw_fn",
+                        "declare i32 @flick_hamt_get_raw_fn(ptr, i32, i64, ptr, ptr, ptr) nounwind",
+                    );
+                    self.fw.emit(&format!(
+                        "{found} = call i32 @flick_hamt_get_raw_fn(ptr {}, i32 {kk}, i64 {kb}, ptr {slot}, ptr @{hfn}, ptr @{efn})",
+                        evaled[1].repr
+                    ));
+                } else {
+                    self.fw.emit(&format!(
+                        "{found} = call i32 @flick_hamt_get_raw(ptr {}, i32 {kk}, i64 {kb}, ptr {slot})",
+                        evaled[1].repr
+                    ));
+                }
                 let cond = self.fw.fresh_reg("hm.gc");
                 self.fw.emit(&format!("{cond} = icmp ne i32 {found}, 0"));
                 let out = self.emit_cond_option(&cond, ret_ty, |this| {
@@ -141,10 +193,23 @@ impl FnLower<'_> {
                 self.rt.require_collections(self.mw);
                 let (kk, kb, kr) = self.pack_coll_val(&evaled[0]);
                 let found = self.fw.fresh_reg("hm.hf");
-                self.fw.emit(&format!(
-                    "{found} = call i32 @flick_hamt_has_raw(ptr {}, i32 {kk}, i64 {kb})",
-                    evaled[1].repr
-                ));
+                if let Some((hfn, efn)) =
+                    self.maybe_emit_hamt_key_fns(evaled[0].ty, raw_args[0].ty.as_ref())
+                {
+                    self.mw.declare_extern(
+                        "flick_hamt_has_raw_fn",
+                        "declare i32 @flick_hamt_has_raw_fn(ptr, i32, i64, ptr, ptr) nounwind",
+                    );
+                    self.fw.emit(&format!(
+                        "{found} = call i32 @flick_hamt_has_raw_fn(ptr {}, i32 {kk}, i64 {kb}, ptr @{hfn}, ptr @{efn})",
+                        evaled[1].repr
+                    ));
+                } else {
+                    self.fw.emit(&format!(
+                        "{found} = call i32 @flick_hamt_has_raw(ptr {}, i32 {kk}, i64 {kb})",
+                        evaled[1].repr
+                    ));
+                }
                 let b = self.fw.fresh_reg("hm.hb");
                 self.fw.emit(&format!("{b} = icmp ne i32 {found}, 0"));
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &kr);

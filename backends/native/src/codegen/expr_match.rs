@@ -25,13 +25,20 @@ impl FnLower<'_> {
         whole: &SpecExpr,
         live_after: &BTreeSet<String>,
     ) -> Result<LlvmVal, CodegenError> {
-        self.lower_match_impl(scrut, arms, whole, live_after, None)
+        self.lower_match_core(scrut, arms, whole, live_after, None, None)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "coordinates scrutinee borrowing/ownership, short-circuiting pattern test, DropReuse, and phi join"
-    )]
+    pub(super) fn lower_match_tail(
+        &mut self,
+        scrut: &SpecExpr,
+        arms: &[SpecArm],
+        whole: &SpecExpr,
+        expected_ret: LlvmType,
+    ) -> Result<LlvmVal, CodegenError> {
+        let empty = BTreeSet::new();
+        self.lower_match_core(scrut, arms, whole, &empty, None, Some(expected_ret))
+    }
+
     pub(super) fn lower_match_impl(
         &mut self,
         scrut: &SpecExpr,
@@ -39,6 +46,22 @@ impl FnLower<'_> {
         whole: &SpecExpr,
         live_after: &BTreeSet<String>,
         rethrow_err: Option<(&str, &str)>,
+    ) -> Result<LlvmVal, CodegenError> {
+        self.lower_match_core(scrut, arms, whole, live_after, rethrow_err, None)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "coordinates scrutinee borrowing/ownership, short-circuiting pattern test, DropReuse, and phi join"
+    )]
+    fn lower_match_core(
+        &mut self,
+        scrut: &SpecExpr,
+        arms: &[SpecArm],
+        whole: &SpecExpr,
+        live_after: &BTreeSet<String>,
+        rethrow_err: Option<(&str, &str)>,
+        tail_ret: Option<LlvmType>,
     ) -> Result<LlvmVal, CodegenError> {
         let mut arms_live = live_after.clone();
         for arm in arms {
@@ -118,6 +141,7 @@ impl FnLower<'_> {
                     self.locals.insert(b.name.clone(), b.val.clone());
                 }
                 let gv = self.lower_expr_live(guard, &arms_live)?;
+                let gv = self.coerce(gv, LlvmType::I1);
                 for gname in guard_temps {
                     if let Some(v) = self.owned.remove(&gname) {
                         emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &v);
@@ -162,19 +186,28 @@ impl FnLower<'_> {
                 &arm_outer_keep,
             );
 
-            let body_val = self.lower_expr_live(&arm.body, live_after)?;
-            if let Some(unused_tok) = self.pending_reuse.take() {
-                // Safety net: never leak an unconsumed reuse token.
-                emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &unused_tok);
-            }
-            if !self.fw.terminated {
-                let coerced = self.coerce(body_val, res_ty);
-                self.trim_owned(live_after);
-                incoming.push((coerced.repr, self.fw.current_block.clone()));
-                if post_owned.is_none() {
-                    post_owned = Some(self.owned.clone());
+            if let Some(expected_ret) = tail_ret {
+                self.lower_tail(&arm.body, expected_ret)?;
+                if let Some(unused_tok) = self.pending_reuse.take()
+                    && !self.fw.terminated
+                {
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &unused_tok);
                 }
-                self.fw.emit_term(&format!("br label %{lbl_done}"));
+            } else {
+                let body_val = self.lower_expr_live(&arm.body, live_after)?;
+                if let Some(unused_tok) = self.pending_reuse.take() {
+                    // Safety net: never leak an unconsumed reuse token.
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &unused_tok);
+                }
+                if !self.fw.terminated {
+                    let coerced = self.coerce(body_val, res_ty);
+                    self.trim_owned(live_after);
+                    incoming.push((coerced.repr, self.fw.current_block.clone()));
+                    if post_owned.is_none() {
+                        post_owned = Some(self.owned.clone());
+                    }
+                    self.fw.emit_term(&format!("br label %{lbl_done}"));
+                }
             }
 
             self.locals.clone_from(&saved_locals);
@@ -200,6 +233,10 @@ impl FnLower<'_> {
             self.rt.require_trap(self.mw);
             self.fw.emit("call void @llvm.trap()");
             self.fw.emit_term("unreachable");
+        }
+
+        if let Some(expected_ret) = tail_ret {
+            return Ok(LlvmVal::new(expected_ret, expected_ret.zero_lit()));
         }
 
         self.fw.start_block(&lbl_done);

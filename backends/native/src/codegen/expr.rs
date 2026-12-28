@@ -23,7 +23,7 @@ use super::ownership::{collect_used_locals, emit_release_val, emit_retain_val};
 use super::pattern::{InlineOpArm, TypeRegistry};
 use super::pgo::CodegenProfile;
 use super::runtime_calls::RuntimeEmitter;
-use super::tail_trampoline::{FnSig, TailMode, TailPlan, extract_direct_call};
+use super::tail_trampoline::{FnSig, TailPlan, extract_direct_call};
 use super::types::LlvmType;
 use super::unboxed::UnboxedCatalog;
 use super::wasm_err::{WasmErrHandler, WasmFailPlan};
@@ -38,6 +38,12 @@ pub enum TailContext {
         self_sym: SymbolId,
         header_lbl: String,
         param_slots: Vec<(String, LlvmType)>,
+    },
+    LoopLocal {
+        self_name: String,
+        header_lbl: String,
+        param_slots: Vec<(String, LlvmType)>,
+        capture_names: BTreeSet<String>,
     },
     TrampolineScc {
         scc_id: usize,
@@ -128,6 +134,8 @@ pub struct FnLower<'a> {
     pub(super) current_source: Option<(String, String)>,
     pub(super) next_branch_site: u32,
     pub(super) next_match_site: u32,
+    pub(super) local_schemas: BTreeMap<String, super::schema_plan::NativeSchemaPlan>,
+    pub(super) local_codecs: BTreeMap<String, super::schema_plan::NativeCodecKind>,
 }
 
 impl<'a> FnLower<'a> {
@@ -190,6 +198,8 @@ impl<'a> FnLower<'a> {
             current_source: None,
             next_branch_site: 0,
             next_match_site: 0,
+            local_schemas: BTreeMap::new(),
+            local_codecs: BTreeMap::new(),
         }
     }
 
@@ -356,6 +366,7 @@ impl<'a> FnLower<'a> {
                 cond_live.extend(else_used.iter().cloned());
 
                 let c = self.lower_expr_live(cond, &cond_live)?;
+                let c = self.coerce(c, LlvmType::I1);
                 let lbl_t = self.fw.fresh_label("if.t");
                 let lbl_e = self.fw.fresh_label("if.e");
                 self.emit_cond_br(&c.repr, &lbl_t, &lbl_e);
@@ -378,10 +389,17 @@ impl<'a> FnLower<'a> {
             SpecExprKind::Box { expr: inner, .. } if expected_ret != LlvmType::Ptr => {
                 self.lower_tail(inner, expected_ret)
             }
+            SpecExprKind::Match(scrut, arms) => {
+                let _ = self.lower_match_tail(scrut, arms, expr, expected_ret)?;
+                Ok(())
+            }
             SpecExprKind::App { .. } => {
                 if let Some((target, args)) = extract_direct_call(expr, self.sigs)
                     && self.try_emit_tail_call(target, &args, expected_ret)?
                 {
+                    return Ok(());
+                }
+                if self.try_emit_local_tail_loop(expr)? {
                     return Ok(());
                 }
                 let val = self.lower_expr_live(expr, &empty)?;
@@ -401,82 +419,6 @@ impl<'a> FnLower<'a> {
                 }
                 Ok(())
             }
-        }
-    }
-
-    fn try_emit_tail_call(
-        &mut self,
-        target: &SymbolId,
-        args: &[&SpecExpr],
-        expected_ret: LlvmType,
-    ) -> Result<bool, CodegenError> {
-        let empty = BTreeSet::new();
-        match &self.tail_ctx {
-            TailContext::MustTail { scc_id } => {
-                if self.tail_plan.mode(target) != (TailMode::MustTail { scc_id: *scc_id }) {
-                    return Ok(false);
-                }
-                let sig = &self.sigs[target];
-                let evaled = self.eval_args(args, &sig.params, &empty)?;
-                self.release_all_owned_and_vars();
-                let callee = format!("@__flick_tail_{}", sig.llvm_name);
-                let res = self.fw.fresh_reg("tcall");
-                let args_str = format_call_args(&evaled);
-                self.fw.emit(&format!(
-                    "{res} = musttail call tailcc {} {callee}({args_str})",
-                    expected_ret.ir_name()
-                ));
-                self.fw.emit_ret(expected_ret, &res);
-                Ok(true)
-            }
-            TailContext::LoopSelf {
-                self_sym,
-                header_lbl,
-                param_slots,
-            } => {
-                if target != self_sym {
-                    return Ok(false);
-                }
-                let header = header_lbl.clone();
-                let slots = param_slots.clone();
-                let sig = &self.sigs[target];
-                let evaled = self.eval_args(args, &sig.params, &empty)?;
-                self.release_owned_and_vars_only();
-                self.emit_reset_for_self_tail();
-                for ((slot, ty), val) in slots.iter().zip(evaled) {
-                    let c = self.coerce(val, *ty);
-                    self.fw
-                        .emit(&format!("store {} {}, ptr {slot}", ty.ir_name(), c.repr));
-                }
-                self.fw.emit_term(&format!("br label %{header}"));
-                Ok(true)
-            }
-            TailContext::TrampolineScc {
-                scc_id,
-                dispatch_lbl,
-                tag_slot,
-                param_slots,
-            } => {
-                let Some(tag) = self.tail_plan.scc_tag(*scc_id, target) else {
-                    return Ok(false);
-                };
-                let dispatch = dispatch_lbl.clone();
-                let tslot = tag_slot.clone();
-                let slots = param_slots.clone();
-                let sig = &self.sigs[target];
-                let evaled = self.eval_args(args, &sig.params, &empty)?;
-                self.release_owned_and_vars_only();
-                self.emit_reset_for_self_tail();
-                for ((slot, ty), val) in slots.iter().zip(evaled) {
-                    let c = self.coerce(val, *ty);
-                    self.fw
-                        .emit(&format!("store {} {}, ptr {slot}", ty.ir_name(), c.repr));
-                }
-                self.fw.emit(&format!("store i32 {tag}, ptr {tslot}"));
-                self.fw.emit_term(&format!("br label %{dispatch}"));
-                Ok(true)
-            }
-            TailContext::None => Ok(false),
         }
     }
 }
