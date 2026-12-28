@@ -177,6 +177,11 @@ break programs.
 - The VM frees what a layer gives when the program also answers the same
   operation in a `try`. Before, each `Layer.run` left an object in memory, so
   a long-running program grew.
+- The Wasm target builds programs that compare values by a derived `Eq` of
+  their own types, or a record or tuple whose field type has its own `Eq`.
+  They were [`FLICK-P012`](docs/src/content/docs/reference/errors/flick-p012.md).
+  A derived `Default` builds too, and a derived `Show` without records and
+  tuples in the fields.
 - A generic function can be passed by name as the callback of a loan:
   `LocalBuffer.lend buffer 0 1 first` and `BufferPool.borrow lease all` were
   [`FLICK-T007`](docs/src/content/docs/reference/errors/flick-t007.md) and
