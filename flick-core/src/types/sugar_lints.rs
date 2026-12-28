@@ -487,3 +487,25 @@ pub(super) fn piped(node: &Node) -> Option<(&Node, &Node)> {
         _ => None,
     }
 }
+
+/// The function that `node` calls and its arguments, also through a pipe.
+pub(super) fn applied(node: &Node) -> Option<(&Node, Vec<&Node>)> {
+    match node.kind {
+        K::AppExpr => {
+            let mut parts = node.nodes();
+            let head = parts.next()?;
+            let args: Vec<_> = parts.collect();
+            (!args.iter().any(|a| a.kind == K::HoleExpr)).then_some((head, args))
+        }
+        K::BinExpr => {
+            let (function, argument) = piped(node)?;
+            let (head, mut args) = match unparen(function).kind {
+                K::AppExpr => applied(unparen(function))?,
+                _ => (function, Vec::new()),
+            };
+            args.push(argument);
+            Some((head, args))
+        }
+        _ => None,
+    }
+}

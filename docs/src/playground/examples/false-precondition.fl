@@ -1,0 +1,17 @@
+// This call violates `require` even though main has no contract (FLICK-T148).
+// Try `withdraw 1000 350` instead.
+module Main exposing (main)
+
+import Host
+import Platform
+
+withdraw : Int -> Int -> Int
+let withdraw balance amount
+where
+  require (0 <= amount && amount <= balance)
+  ensure (fun remaining -> 0 <= remaining && remaining + amount == balance)
+=
+  balance - amount
+
+main : Unit ->{Host.Console} Unit
+let main () = Platform.stdout_line (show (withdraw (-1000) 150505))

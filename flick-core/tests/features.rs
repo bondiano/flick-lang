@@ -321,8 +321,32 @@ fn an_explicit_build_package_qualifies_tags_without_project_discovery() {
     }
 }
 
-/// A contract type-checks in every build and no build proves one while
-/// checking; only a build with the capability that proves contracts can.
+#[test]
+fn all_builds_reject_false_preconditions_using_int_arithmetic() {
+    let source = r"module Main exposing (..)
+
+nonnegative : Int -> Int
+let nonnegative x where require (x >= 0) = x
+
+truncated : Int
+let truncated = nonnegative ((-1) / 2)
+
+wrapped : Int
+let wrapped = nonnegative (2147483647 + 1)
+";
+    let mut sources = SourceMap::default();
+    let file = sources.add("/Main.fl", source);
+    let checked = flick_core::check(&sources, file);
+    let errors: Vec<_> = checked
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "{checked:?}");
+    assert_eq!(errors[0].code, codes::T148, "{checked:?}");
+    assert!(errors[0].message.contains("x = -2147483648"), "{checked:?}");
+}
+
+/// Only the verifier proves the postcondition for every admissible input.
 #[test]
 fn a_false_contract_checks_in_every_build_and_is_proved_only_with_its_capability() {
     let source = r"module Main exposing (consume)

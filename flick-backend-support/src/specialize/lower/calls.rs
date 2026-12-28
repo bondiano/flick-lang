@@ -10,11 +10,9 @@ use super::super::classify::ItemEntry;
 use super::super::ir::{SpecExpr, SpecExprKind};
 use super::super::type_util::{
     contains_exists_or_module, contains_open_record, contains_quantified_forall,
-    has_free_type_vars, match_method_subst, subst_constructor, subst_dict, subst_type,
+    has_free_type_vars, subst_constructor, subst_dict, subst_type,
 };
-use super::super::types::{
-    CanonicalDict, DefKey, DictSpec, DirectMethodReq, FallbackReason, ValueRep,
-};
+use super::super::types::{CanonicalDict, DefKey, DictSpec, FallbackReason, ValueRep};
 use super::boxed_abi::peel_forall_fun_stages;
 use super::{LowerCtx, LowerMode, coerce};
 
@@ -208,87 +206,6 @@ impl LowerCtx<'_, '_> {
             ty: eff_ty,
             rep,
         })
-    }
-
-    pub(super) fn lower_method_ref(
-        &mut self,
-        raw_dict: &Dict,
-        method_name: &str,
-        raw_type_args: &[TypeRef],
-        extra_dicts: &[Dict],
-        span: Span,
-        ty: Option<TypeRef>,
-    ) -> Result<SpecExpr, SpecializeError> {
-        let resolved = self.resolve_dict(raw_dict);
-        let type_args: Vec<TypeRef> = raw_type_args.iter().map(|a| self.subst_ty(a)).collect();
-
-        // Replace dictionary calls with direct calls ONLY when exact dictionary
-        // evidence is statically known!
-        if self.spec.config.devirtualize_known_dicts
-            && type_args.iter().all(|a| self.spec.is_concrete(a))
-            && let Some(canon) = CanonicalDict::from_static_with(&resolved, &self.spec.index)
-            && let Some((inst_key, ctx_dicts)) = self.spec.index.resolve_static_instance(&canon)
-            && let Some(type_subst) = match_method_subst(
-                &self.spec.index,
-                &inst_key,
-                method_name,
-                ty.as_ref(),
-                &mut self.spec.interner,
-            )
-        {
-            let mut method_dict_specs = Vec::with_capacity(extra_dicts.len());
-            let mut runtime_extra = Vec::new();
-            for d in extra_dicts {
-                if let Some(c) = CanonicalDict::from_static_with(d, &self.spec.index) {
-                    method_dict_specs.push(DictSpec::Known(c));
-                } else {
-                    method_dict_specs.push(DictSpec::Runtime);
-                    runtime_extra.push(self.lower_runtime_dict(d)?);
-                }
-            }
-            let req = DirectMethodReq {
-                instance: inst_key,
-                method: method_name.to_owned(),
-                context_dicts: ctx_dicts,
-                type_args,
-                type_subst,
-                method_dict_specs,
-                call_ty: ty.clone(),
-            };
-            if let Some(sym) = self.spec.enqueue_direct_method(req)? {
-                self.spec.direct_dict_calls += 1;
-                let rep = self.rep_for_ty(ty.as_ref());
-                return Ok(SpecExpr {
-                    kind: SpecExprKind::CallDirect {
-                        target: sym,
-                        dicts: runtime_extra,
-                    },
-                    span,
-                    ty,
-                    rep,
-                });
-            }
-        }
-
-        let spec_dict = self.lower_runtime_dict(&resolved)?;
-        let base = SpecExpr::boxed(
-            SpecExprKind::MethodCall {
-                dict: spec_dict,
-                name: method_name.to_owned(),
-            },
-            span,
-            ty.clone(),
-        );
-        if extra_dicts.is_empty() {
-            Ok(base)
-        } else {
-            let extra = self.lower_runtime_dicts(extra_dicts)?;
-            Ok(SpecExpr::boxed(
-                SpecExprKind::Dicts(Box::new(base), extra),
-                span,
-                ty,
-            ))
-        }
     }
 
     pub(super) fn lower_con_ref(

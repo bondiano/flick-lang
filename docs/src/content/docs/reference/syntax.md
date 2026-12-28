@@ -546,8 +546,11 @@ A function's contract follows `where` between its parameters and its `=`:
 `require e`, a `Bool` of the parameters, and `ensure e`, a function of the
 result to a `Bool`, one entry a line or one inline. The compiler types a
 contract against the function's signature, in a context of its own, so it
-adds nothing to the function's type or its dictionaries; it runs nowhere.
-`flick prove` checks it.
+adds nothing to the function's type or its dictionaries. Neither clause
+runs at runtime. Ordinary compilation rejects calls that demonstrably
+violate `require` ([FLICK-T148](../errors/flick-t148/)). Use `flick prove`
+to [verify the contract](../proofs/#function-contracts).
+
 If checking the certificate rules out every input before reaching the body,
 `flick prove` reports `FLICK-T146`. The implication holds, but its `ensure`
 clauses give no guarantee for actual calls. A single reachable branch is

@@ -52,7 +52,10 @@ Flick separates those responsibilities over one shared semantic foundation:
   `TagId`/`FieldId`/`ShapeId` tables (zero string allocations on hot
   construct/match/field paths), marshaling to cold `Heap`/`Value` only at host,
   FFI, plugin, session, and `.fvm` image boundaries. Any optimization guard
-  miss falls back cleanly to unspecialized bytecode.
+  miss falls back cleanly to unspecialized bytecode. `List.set`,
+  `List.map` and `List.map_indexed` change a list that nothing else has instead
+  of making another one. A record update in the callback of a map then changes
+  the record too, if only the list had it. Reference always makes new ones.
 - **Engine native code (`vm/engine/src/native/`, `--native on`, default with
   `native-regions` and in `flick-vm-wasm`):** Compiles only
   `verify_bytecode`-verified 32-bit integer loops (`IntLoopPlan`, including

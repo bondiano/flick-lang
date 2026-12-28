@@ -336,6 +336,9 @@ let main () =
 
     // List-producing ops: delta allocations strictly bounded by output elements (0 extra objects).
     for expr in [
+        "List.length (List.map (+ 1) xs)",
+        // each pass changes the records of the first map
+        "List.length (List.fold_left (fun rows k -> List.map (fun r -> { ...r; b = r.a + k }) rows) (List.map (fun x -> { a = x; b = x }) xs) [1, 2, 3])",
         "List.length (List.map_indexed (+) xs)",
         "List.length (List.filter (>= 0) xs)",
         "List.length (List.filter_map (fun x -> Some (x + 1)) xs)",
