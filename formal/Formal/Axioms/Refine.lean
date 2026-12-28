@@ -2,6 +2,7 @@ import Formal.LocalControl
 import Formal.Refine
 import Formal.Refine.Arith
 import Formal.Refine.Bounds
+import Formal.Refine.LoopBounds
 import Formal.Refine.Numbers
 import Formal.Refine.Order
 import Formal.Refine.Store
@@ -95,3 +96,35 @@ import Formal.Refine.Store
 /-- info: 'Flick.Refine.safe_midpoint_at_int_max' does not depend on any axioms -/
 #guard_msgs in
 #print axioms Flick.Refine.safe_midpoint_at_int_max
+
+/-- info: 'Flick.Refine.reachable_header_preserves' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Flick.Refine.reachable_header_preserves
+
+/-- info: 'Flick.Refine.reachable_proven_read' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Refine.reachable_proven_read
+
+/-- info: 'Flick.Refine.bsInit_inv' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Refine.bsInit_inv
+
+/-- info: 'Flick.Refine.bsBody_backEdge_preserves' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Refine.bsBody_backEdge_preserves
+
+/-- info: 'Flick.Refine.binary_search_reads_proven' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Refine.binary_search_reads_proven
+
+/-- info: 'Flick.Refine.binary_search_never_out_of_reach' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Refine.binary_search_never_out_of_reach
+
+/-- info: 'Flick.Refine.non_strict_guard_counterexample' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Refine.non_strict_guard_counterexample
+
+/-- info: 'Flick.Refine.broken_continue_counterexample' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Refine.broken_continue_counterexample
