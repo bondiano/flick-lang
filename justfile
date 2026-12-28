@@ -209,9 +209,10 @@ model-reference:
 formal-schemes:
     FLICK_FORMAL_SCHEMES=1 cargo test -p flick-model --lib translate::lean
 
-# Regenerate formal/FormalCert/Gen/Proofs.lean, the Lean replay of core's Option proofs, from the compiler's kernel
+# Regenerate the Lean replays from the compiler's kernel: core's Option proofs, and the evidence of index induction
 formal-proofs:
     FLICK_STD_PATH="$PWD/packages/std" FLICK_FORMAL_PROOFS=1 cargo test -p flick-core --lib ir::lower::proofs::replay
+    FLICK_FORMAL_PROOFS=1 cargo test -p flick-core --lib induction::tests::the_evidence_is_kept
 
 # Regenerate formal/FormalCert/GenSig.lean and the golden certificates from the model
 formal-certs:

@@ -9,6 +9,7 @@
 
 mod admit;
 pub mod conversion;
+pub mod induction;
 pub mod kinds;
 mod matching;
 mod prims;

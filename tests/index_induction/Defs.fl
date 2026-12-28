@@ -1,0 +1,29 @@
+module App.IndexInduction exposing (Vec(..), Add, Down, Pred, Id, Map)
+
+type Vec (n : Nat) a =
+  | VNil : Vec 0 a
+  | VCons a (Vec m a) : Vec (Succ m) a
+
+type Add : Nat -> Nat -> Nat
+type let rec Add a b =
+  match a with
+  | 0 -> b
+  | Succ m -> Succ (Add m b)
+
+type Down : Nat -> Nat
+type let rec Down n =
+  match n with
+  | 0 -> 0
+  | Succ m -> Down m
+
+type Pred : Nat -> Nat
+type let Pred n = n - 1
+
+type Id : forall k. k -> k
+type let Id x = x
+
+type Map : forall k l. (k -> l) -> List k -> List l
+type let rec Map f xs =
+  match xs with
+  | [] -> []
+  | [x, ...rest] -> Cons (f x) (Map f rest)

@@ -86,6 +86,11 @@ impl FlatHeap {
         Ok((word0_refcount(w0) == 1 && word0_kind(w0) == OBJ_LIST).then_some(ptr))
     }
 
+    /// Whether [`Self::replace_item`] can change `list`.
+    pub fn is_own_list(&self, list: FlatVal) -> Result<bool, Error> {
+        Ok(self.reuse_enabled && self.is_unique_flat_list(list)?.is_some())
+    }
+
     /// Puts `item` in the place `at` of a list that nothing else has, and gives
     /// back what was there. `None` when something else has the list too.
     pub fn replace_item(

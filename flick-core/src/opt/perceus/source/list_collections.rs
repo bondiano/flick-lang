@@ -144,7 +144,7 @@ pub(super) fn expression(value: &Foreign, span: Span) -> Option<Expr> {
     let kind = kind(value)?;
     if matches!(
         kind,
-        Collection::FlatMap | Collection::Fold | Collection::FoldRight
+        Collection::Map | Collection::FlatMap | Collection::Fold | Collection::FoldRight
     ) {
         return None;
     }
@@ -161,6 +161,7 @@ pub(super) fn intrinsic(value: &Foreign) -> Option<Intrinsic> {
         return None;
     }
     let cb = match kind {
+        Collection::Map => ListCallbackIntrinsic::Map,
         Collection::Fold => ListCallbackIntrinsic::Fold,
         Collection::FoldRight => ListCallbackIntrinsic::FoldRight,
         Collection::FlatMap => ListCallbackIntrinsic::FlatMap,
@@ -272,48 +273,13 @@ impl Builder {
     }
     fn collection(&self, kind: Collection) -> Expr {
         match kind {
-            Collection::Map => self.map(),
             Collection::Map2 => self.map2(),
             Collection::Hash => self.hash(),
             Collection::Equals | Collection::Compare => self.compare(kind),
-            Collection::FlatMap | Collection::Fold | Collection::FoldRight => {
+            Collection::Map | Collection::FlatMap | Collection::Fold | Collection::FoldRight => {
                 unreachable!("collection lowered as Intrinsic::ListCallback")
             }
         }
-    }
-    fn map(&self) -> Expr {
-        // Explicit lets lock callback-before-recursion and once-per-element.
-        let more = self.block(
-            vec![
-                Stmt::let_bind(
-                    Self::bind("mapped"),
-                    self.apply("callback", vec![self.local("head")]),
-                ),
-                Stmt::let_bind(
-                    Self::bind("rest"),
-                    self.apply("loop", vec![self.local("tail")]),
-                ),
-            ],
-            self.binary(
-                BinOp::ListConcat,
-                self.at(ExprKind::List(vec![self.local("mapped")])),
-                self.local("rest"),
-            ),
-        );
-        let body = self.at(ExprKind::Match(
-            Box::new(self.local("items")),
-            vec![
-                Self::arm(Self::empty(), self.at(ExprKind::List(vec![]))),
-                Self::arm(Self::cons("head", "tail"), more),
-            ],
-        ));
-        self.lambda(
-            &["callback"],
-            self.block(
-                vec![self.function("loop", &["items"], body)],
-                self.lambda(&["input"], self.apply("loop", vec![self.local("input")])),
-            ),
-        )
     }
     fn hash(&self) -> Expr {
         let next = self.binary(
