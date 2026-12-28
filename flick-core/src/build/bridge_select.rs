@@ -57,6 +57,9 @@ mod tests {
         );
     }
 
+    const PROCEDURE: &str = "greet : Rpc.Rpc \"greet\" (String ->{r} String)\n\
+         let greet = Rpc.make (Record.label : Record.Label \"greet\") |> Rpc.with_payload (Codec.json Schema.string) |> Rpc.with_success (Codec.json Schema.string)\n";
+
     #[test]
     fn a_client_of_a_procedure_keeps_rpc_on_flicks_runtime() {
         let text = format!(
