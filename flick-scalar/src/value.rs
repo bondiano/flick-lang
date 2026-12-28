@@ -103,15 +103,12 @@ pub const fn val_reuse_null() -> u64 {
 
 #[inline]
 #[must_use]
-// a branch rather than `b as u64`: Anneal's symbolic runs cannot cast a `bool`
-#[allow(clippy::bool_to_int_with_if, reason = "verified with Anneal")]
 pub const fn val_bool(b: bool) -> u64 {
-    TAG_MASK | (TAG_BOOL << TAG_SHIFT) | if b { 1 } else { 0 }
+    TAG_MASK | (TAG_BOOL << TAG_SHIFT) | (b as u64)
 }
 
 #[inline]
 #[must_use]
-// `as` rather than `cast_unsigned`: Anneal admits casts but not that call
 #[allow(
     clippy::cast_sign_loss,
     reason = "the payload holds the Int's two's complement bits"

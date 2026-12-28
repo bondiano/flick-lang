@@ -1,0 +1,41 @@
+name: Aeneas
+
+on:
+  pull_request:
+    paths:
+      - flick-scalar/**
+      - formal/Formal/NumericPolicy.lean
+      - formal/lean-toolchain
+      - .github/workflows/aeneas.yml
+  push:
+    branches: [main]
+    paths:
+      - flick-scalar/**
+      - formal/Formal/NumericPolicy.lean
+      - formal/lean-toolchain
+      - .github/workflows/aeneas.yml
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Aeneas translates flick-scalar to Lean, where flick-scalar/proof proves each
+  # function. Mathlib comes prebuilt from its own cache: with several GB it
+  # would push the other jobs' caches out of the repository's.
+  prove:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: flick-scalar/proof
+          auto-config: false
+          use-mathlib-cache: false
+          use-github-cache: false
+      - run: just aeneas-setup
+      - run: just aeneas

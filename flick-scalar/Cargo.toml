@@ -1,6 +1,6 @@
 [package]
 name = "flick-scalar"
-description = "Dependency-free scalar code of the Flick VM, verified with Anneal against Lean specifications"
+description = "Dependency-free scalar code of the Flick VM, verified with Aeneas against Lean specifications"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
