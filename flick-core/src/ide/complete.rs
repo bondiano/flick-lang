@@ -214,6 +214,7 @@ impl Ide<'_> {
             self.after_dot(file, offset)
         } else if let Some(items) = self
             .import_group_modules(file, offset)
+            .or_else(|| self.projection_fields(file, offset))
             .or_else(|| self.update_fields(file, offset))
             .or_else(|| self.record_literal_fields(file, offset))
             .or_else(|| self.placeholder_names(file, offset))

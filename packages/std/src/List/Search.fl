@@ -159,6 +159,11 @@ let group_with same xs =
 group : Eq a => List a -> List (NonEmpty.NonEmpty a)
 let group xs = group_with eq xs
 
+/// Groups adjacent elements with equal keys, preserving input order.
+/// If a key reappears after a different key, it starts a new group.
+group_on : Eq k => (a -> k)^c -> List a -> List (NonEmpty.NonEmpty a)
+let group_on key xs = group_with (fun x y -> key x == key y) xs
+
 /// The elements under the key `f` gives each, in order.
 group_by : (a -> String)^c -> List a -> Record.ReadonlyRecord (NonEmpty.NonEmpty a)
 let group_by f xs =

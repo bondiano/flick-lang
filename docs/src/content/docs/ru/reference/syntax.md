@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: "17a16dc435a113dd"
+source_hash: "acd4196260f4e360"
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -139,7 +139,7 @@ let examples =
 ### Операторы и пунктуация
 
 ```text
-( ) [ ] { } , ; : . .. ..< = += -= *= /= %= ++= -> <- => | ^ _ ? @
+( ) [ ] { } , ; : . .. ..< = += -= *= /= %= ++= -> <- => \ | ^ _ ? @
 |> <| orelse >> << || && == != < <= > >= ++ + - * / % ** not
 ```
 
@@ -248,7 +248,7 @@ false in when for yield do break continue
 
 | Ключевое слово | Назначение | Пример |
 | - | - | - |
-| `fun` | Создаёт анонимную функцию | `fun x -> x + 1` |
+| `fun` | Создаёт анонимную функцию | `fun x -> x + 1`, `\x -> x + 1` |
 | `if` `then` `else` | Задают условное выражение; без `else` оно имеет тип `Unit` | `if n == 0 then 1 else n` |
 | `match` `with` | Задают сопоставление с образцом | `match shape with \| Circle r -> r` |
 | `when` | Задаёт дополнительное условие ветки сопоставления | `\| Rect w h when w == h -> "square"` |
@@ -371,7 +371,7 @@ false in when for yield do break continue
 | 9 | префиксные `-`, `not`, `await`, `ignore`, `echo` | — |
 | 9½ | `>>`, `<<` | `>>` левая, `<<` правая; не смешиваются: `f >> g << h` — ошибка |
 | 10 | применение функции `f x y` | левая |
-| 11 | `.field`, `.?field`, плотная индексация `[index]`, `Module.name`, постфиксный `?`; функция-поле `.a.b` или `.a.?b` — один атом | левая |
+| 11 | `.field`, `.?field`, плотная индексация `[index]`, `Module.name`, постфиксный `?`; каждое выражение `.a.b`, `.a.?b` или `.{ a; b }` — один атом | левая |
 
 `-x ** 2` означает `-(x ** 2)`; `-a * b` означает `(-a) * b`; `await f x`
 означает `await (f x)`; `0..n - 1` — это `0..(n - 1)`, а `i < 0..n` сравнивает с диапазоном.
@@ -897,10 +897,10 @@ type        = "forall" name { name } "." type
             | "exists" Con ":" contract "." type    // свидетель `unpack`
             | union "=>" type                  // constraint(s): `Show a =>`, `(Show a, Eq a) =>`
             | ["~" | "erased"] (named_param | union) ["->" [effects] type] // правоассоциативна; `~` помечает отложенный параметр, `erased` — стираемый свидетель
-named_param = "(" name ":" type ")"            // необязательное имя параметра слева от `->`
-            | "fun" atom_pattern { atom_pattern } "->" index_block
+            | lambda_head atom_pattern { atom_pattern } "->" index_block
             | "if" type "then" index_block "else" index_block
             | "match" type "with" { "|" pattern "->" index_block }
+named_param = "(" name ":" type ")"            // необязательное имя параметра слева от `->`
 effects     = "{" [services] [";" [row]] "}"   // пишется `->{` без пробела
             | Con { "." Con }                  // `->Orders`, `->Sets.Orders`
 services    = element { "," element } ["|" union]  // строка сервисов
@@ -1106,8 +1106,9 @@ statement   = "let" pattern "=" block "else" block
             | "defer" "{" block "}" | "errdefer" "{" block "}" | expr
             | "use" { atom_pattern } "<-" expr      // the statements after it are its body
 assign_op   = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "++="
-expr        = "fun" atom_pattern { atom_pattern } "->" block
-            | "fun" fun_clause { fun_clause }
+lambda_head = "fun" | "\"
+expr        = lambda_head atom_pattern { atom_pattern } "->" block
+            | lambda_head fun_clause { fun_clause }
             | [label [":"]] "loop" "{" block "}"
             | [label [":"]] "while" expr "do" block
             | "break" [label] [expr] | "continue" [label]
@@ -1126,7 +1127,7 @@ argument    = "_" | postfix                     // не больше одной 
 postfix     = atom { step | "[" expr "]" | "?" } // без пробела перед ними
 step        = "." name | ".?" name              // без пробелов внутри
 atom        = name | Con { "." Con } ["." name] | Float | BigInt | String
-            | accessor
+            | accessor | projection
             | "true" | "false" | "()" | "(" expr ")" | "(" expr ":" type ")"
             | "(" section_op ")" | "(" section_op operand ")" | "(" operand section_op ")"
                                             // у `-` нет правой секции: `(- x)` — отрицание; `FLICK-S023`
@@ -1147,12 +1148,38 @@ operand     = expr                              // связывается сил
 head_arg    = name | Con | Number | String | "." | "(" { token } ")"   // на строке головы
 record_entry = field "=" block | name | "..." expr
 accessor    = step { step }                     // без пробелов внутри
+projection  = ".{" field { (";" | line break) field } [";"] "}"
 do_stmt     = bind { "and" bind } | "if" expr | statement
 bind        = or_pattern "<-" expr
 clause_list = for_clause { ";" | line break | before "if" … for_clause }
 for_clause  = or_pattern "<-" expr | "if" expr | let_decl
 clause      = ("from" | "join" | "left_join") name "in" expr
             | clause_word expr { "," expr }
+```
+
+Вместо `fun` можно написать `\`. Правила для параметров и образцов те же.
+Например, `\x y -> x + y` принимает два аргумента, а `\(x, y) -> x + y` — одну пару.
+Так же можно записать функцию с ветвями (`\ | Some x -> x | None -> 0`)
+или функцию на уровне типов. `flick fmt --layout-only` сохраняет выбранную
+запись и ставит первый параметр вплотную к `\`.
+
+```flick
+sum_of_squares : List Int -> Int
+let sum_of_squares = List.fold_left (\sum x -> sum + x * x) 0
+```
+
+Если лямбда только читает поле, стандартное [правило `short-functions`](../project/)
+требует записать её короче. В примере ниже `flick check --fix` заменит вызов на
+`List.map .email users` и для `fun`, и для `\`.
+
+```flick keep
+type alias User = { email : String }
+
+users : List User
+let users = [{ email = "ada@example.org" }]
+
+emails : List String
+let emails = List.map (\user -> user.email) users
 ```
 
 `do { … }` выполняет инструкции через `Monad` из прелюдии: `p <- e` —
@@ -1321,6 +1348,29 @@ let cities = List.map .address.city _
 name_of : User -> String
 let name_of user = user |> .name
 ```
+
+Чтобы выбрать несколько полей одной записи, используйте проекцию
+`.{ id; email }`. Для каждого пользователя `contacts` создаёт запись с полями
+`id` и `email`. Поле `active` в результат не входит.
+
+```flick
+type alias User = { id : Int; email : String; active : Bool }
+type alias Contact = { id : Int; email : String }
+
+contacts : List User -> List Contact
+let contacts = List.map .{ id; email } _
+```
+
+Проекция — функция одного аргумента. Можно вызвать её напрямую
+(`.{ id; email } user`) или передать ей запись через конвейер
+(`user |> .{ id; email }`). Скобки определяют форму результата даже для
+одного поля. Выражение `.id user` возвращает значение, а `.{ id } user` —
+запись `{ id = user.id }`.
+
+Пишите точку и открывающую скобку слитно. Укажите хотя бы одно поле,
+разделяя имена точкой с запятой или переносом строки. Имена не должны
+повторяться. Для переименования или чтения вложенного поля используйте
+лямбду, например `\u -> { city = u.address.city }`.
 
 Шаг `.?name` необязательный: он читает поле `Option`, стоящего прямо перед
 ним. На `Some r` он читает `r.name`, и путь продолжается; на `None` весь путь

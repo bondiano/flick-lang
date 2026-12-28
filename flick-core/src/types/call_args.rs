@@ -29,7 +29,7 @@ impl Checker<'_> {
     /// accessor holds nothing and runs nothing, so checking it later changes
     /// no effect and no region.
     pub(super) fn late_accessor(&self, arg: &Node, param: &Type) -> bool {
-        unparen(arg).kind == K::AccessorExpr
+        matches!(unparen(arg).kind, K::AccessorExpr | K::ProjectionExpr)
             && matches!(
                 self.whnf(param),
                 Type::Fun { param: domain, effects, stage, .. }
@@ -121,7 +121,11 @@ pub(super) fn applied_where_written(head: &Node) -> bool {
     let head = unparen(head);
     match head.kind {
         // a section is the `fun` it stands for
-        K::AccessorExpr | K::SectionExpr | K::OperatorSection | K::ClauseFunExpr => true,
+        K::AccessorExpr
+        | K::ProjectionExpr
+        | K::SectionExpr
+        | K::OperatorSection
+        | K::ClauseFunExpr => true,
         K::FunExpr => head
             .nodes()
             .find(|n| super::patterns::is_pattern(n.kind))

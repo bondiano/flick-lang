@@ -37,6 +37,95 @@ fn main(text: &str) -> Fixture {
     fixture_of(&[("src/App/Main.fl", text)])
 }
 
+#[test]
+fn projection_labels_refer_to_the_input_and_protect_output_names() {
+    let text = "module App.Main exposing (..)
+
+type alias User = { id : Int; email : String; admin : Bool }
+
+contact : User -> { id : Int; email : String }
+let contact = .{ id; email }
+";
+    let f = main(text);
+    let ide = f.ide();
+    let file = f.file("App.Main");
+    let at = f.at("App.Main", ".{ id", 0);
+    let (shown, _) = ide.hover(file, at).expect("projection hover");
+    assert!(shown.contains(".{ id; email } : User ->"), "{shown}");
+    for (offset, label) in [(at + 3, "id : Int"), (at + 7, "email : String")] {
+        let (shown, _) = ide.hover(file, offset).expect("label hover");
+        assert!(
+            shown.contains(label) && shown.contains("field of `User`"),
+            "{shown}"
+        );
+        let defs = ide.field_definitions(file, offset);
+        assert_eq!(defs.len(), 1);
+        assert_eq!(defs[0].start, f.at("App.Main", label, 0));
+        assert!(
+            ide.semantic_tokens(file)
+                .iter()
+                .any(|&(s, _, kind)| { s == offset && TOKEN_TYPES[kind as usize] == "property" })
+        );
+    }
+    let declared = f.at("App.Main", "email : String", 0);
+    let why = ide
+        .rename(file, declared, "email_address")
+        .expect_err("output key");
+    assert!(why.contains("projection"), "{why}");
+}
+
+#[test]
+fn renaming_a_projected_output_field_cannot_leave_the_projection_behind() {
+    let f = main(
+        "module App.Main exposing (..)
+
+type alias User = { id : Int; email : String; admin : Bool }
+type alias Contact = { id : Int; email : String }
+
+contact : User -> Contact
+let contact = .{ id; email }
+",
+    );
+    let declared = f.at("App.Main", "email : String", 1);
+    let why = f
+        .ide()
+        .rename(f.file("App.Main"), declared, "email_address")
+        .expect_err("the output field shares its label with the input");
+    assert!(why.contains("projection"), "{why}");
+}
+
+#[test]
+fn projection_completion_uses_unselected_input_fields_even_in_a_map() {
+    for (written, expected) in [
+        (".{  }", vec!["admin", "email", "id"]),
+        (".{ id;  }", vec!["admin", "email"]),
+        (".{ email;  id }", vec!["admin"]),
+    ] {
+        let text = format!(
+            "module App.Main exposing (..)
+import List
+type alias User = {{ id : Int; email : String; admin : Bool }}
+contacts : List User -> List {{ id : Int; email : String }}
+let contacts users = List.map {written} users
+"
+        );
+        let f = main(&text);
+        let at = f.at("App.Main", "  ", 0) + 1;
+        let items: Vec<_> = f
+            .ide()
+            .complete(f.file("App.Main"), at, false)
+            .into_iter()
+            .map(|c| c.label)
+            .collect();
+        assert_eq!(
+            items,
+            expected,
+            "{written}: {:?}",
+            f.ide().analysis.diagnostics
+        );
+    }
+}
+
 /// The steps of the accessor at `offset`: each receiver and the field it
 /// reads, shown, and the accessor's type.
 fn steps(ide: &Ide<'_>, file: FileId, offset: u32) -> (Vec<(String, String)>, String) {

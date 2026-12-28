@@ -10,6 +10,27 @@ fn check(text: &str) -> Vec<Diagnostic> {
 }
 
 #[test]
+fn projection_generalizes_over_extra_fields_and_preserves_optional_values() {
+    let text = r#"module Probe exposing (..)
+
+type alias User = { id : Int; email? : String; active : Bool }
+
+contact : User -> { id : Int; email : Option String }
+let contact = .{ id; email }
+
+both : Unit -> ({ id : Int }, { id : String })
+let both () =
+  let project = .{ id }
+  (project { id = 1; extra = true }, project { id = "two"; name = "a" })
+
+read : User -> Int
+let read = .{ email; id } >> .id
+"#;
+    let diagnostics = check(text);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
 fn spreads_add_fields_and_take_the_rightmost_type() {
     let text = r#"module Probe exposing (result)
 result : { x : String; y : Bool; z : Int }

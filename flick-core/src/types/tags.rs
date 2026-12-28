@@ -298,7 +298,9 @@ impl Checker<'_> {
             return on_use_application(node, |app| self.tagged_under(app, heads, around, out));
         }
         let entered = matches!(node.kind, K::FunExpr | K::ClauseFunExpr)
-            .then(|| (node.child_tokens()).find(|t| matches!(t.kind, K::FunKw | K::UseKw)))
+            .then(|| {
+                (node.child_tokens()).find(|t| matches!(t.kind, K::FunKw | K::Backslash | K::UseKw))
+            })
             .flatten()
             .and_then(|keyword| heads.get(&(keyword.start, keyword.end)))
             .and_then(|ty| self.enclosing(ty));
