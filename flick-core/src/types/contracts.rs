@@ -1,7 +1,10 @@
 //! The contracts of functions, typed: each against its function's finished
 //! scheme, in a context of its own. A constraint a contract needs is solved
 //! there or reported there; it never enters the function's type, its
-//! dictionaries or its ABI. Whether the contract holds is `flick prove`'s.
+//! dictionaries or its ABI. Check statically false preconditions here.
+//! General contract verification belongs to `flick prove`.
+
+mod calls;
 
 use std::mem;
 
@@ -38,13 +41,16 @@ pub struct ContractInfo {
 
 impl Checker<'_> {
     pub(super) fn check_contracts(&mut self, decls: &[&Node]) {
+        let mut has_requirements = false;
+        let mut check = |decl: &Node, in_rec_group| {
+            if let Some(contract) = decl.nodes().find(|n| n.kind == K::Contract) {
+                self.check_contract(decl, contract, in_rec_group);
+                has_requirements |= contract.nodes().any(|n| n.kind == K::Requires);
+            }
+        };
         for decl in decls {
             match decl.kind {
-                K::LetDecl => {
-                    if let Some(contract) = decl.nodes().find(|n| n.kind == K::Contract) {
-                        self.check_contract(decl, contract, false);
-                    }
-                }
+                K::LetDecl => check(decl, false),
                 K::RecGroup => {
                     for member in decl
                         .nodes()
@@ -52,13 +58,14 @@ impl Checker<'_> {
                         .flat_map(Node::nodes)
                         .filter(|n| n.kind == K::LetDecl)
                     {
-                        if let Some(contract) = member.nodes().find(|n| n.kind == K::Contract) {
-                            self.check_contract(member, contract, true);
-                        }
+                        check(member, true);
                     }
                 }
                 _ => {}
             }
+        }
+        if has_requirements {
+            self.check_preconditions(decls);
         }
     }
 
@@ -124,7 +131,7 @@ impl Checker<'_> {
         self.solve_rows();
         self.solve_classes(true);
         self.settle_widened();
-        // only the verifier reads what a contract settles
+        // Only the verifier needs a translation to logic types.
         #[cfg(feature = "contracts")]
         {
             let mut data = logic::Data::new();
