@@ -78,7 +78,7 @@ let match_pair p =
   | (n, o) -> show n ++ ":" ++ describe_ord o
 
 fib_pair : Int -> (Int, Int) -> (Int, Int)
-let rec fib_pair n (a, b) = if n <= 0 then (a, b) else fib_pair (n - 1) (b, a + b)
+let fib_pair n (a, b) = if n <= 0 then (a, b) else fib_pair (n - 1) (b, a + b)
 
 mut_accum : List Int -> (Int, Ordering)
 let mut_accum xs =

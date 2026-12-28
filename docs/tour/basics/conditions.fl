@@ -7,7 +7,7 @@ sign : Int -> String
 let sign n = if n < 0 then "negative" else if n == 0 then "zero" else "positive"
 
 factorial : Int -> Int
-let rec factorial n = if n <= 1 then 1 else n * factorial (n - 1)
+let factorial n = if n <= 1 then 1 else n * factorial (n - 1)
 
 main : Unit ->{Host.Console} Unit
 let main () =

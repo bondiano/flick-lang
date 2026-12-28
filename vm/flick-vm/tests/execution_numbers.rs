@@ -14,13 +14,13 @@ const SRC: &str = "module Main exposing (plain, cells, closures)
 import Ref
 
 count : Int -> Int -> Int
-let rec count sum i = if i == 0 then sum else count (sum + i) (i - 1)
+let count sum i = if i == 0 then sum else count (sum + i) (i - 1)
 
 plain : Unit -> Int
 let plain () = count 0 1000
 
 fill : Ref Int -> Int ->{IO} Unit
-let rec fill cell i =
+let fill cell i =
   if i > 0 then
     Ref.set cell (Ref.get cell + i)
     fill cell (i - 1)
@@ -35,7 +35,7 @@ apply : (Int -> Int) -> Int -> Int
 let apply f x = f x
 
 add : Int -> Int -> Int
-let rec add sum i = if i == 0 then sum else add (apply (+ i) sum) (i - 1)
+let add sum i = if i == 0 then sum else add (apply (+ i) sum) (i - 1)
 
 closures : Unit -> Int
 let closures () = add 0 1000

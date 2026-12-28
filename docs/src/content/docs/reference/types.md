@@ -74,11 +74,11 @@ entry points (`main`, `tests`), `foreign` declarations, and functions with
 `@native` overrides must carry a full signature right above their `let` (see
 [Direct effectful calls](../../spec/01-direct-calls/)), including functions
 made by partial application. Private top-level functions and local functions
-(including local `let rec`) may omit it: their types and stages are inferred
+(including recursive ones) may omit it: their types and stages are inferred
 and generalized, while GADT refinement (`FLICK-T057`) and polymorphic
 recursion (`FLICK-T015`) still require an explicit signature. Setting
 `[lint] require-signatures = "all"` in `flick.toml` requires signatures on
-every top-level function and local `let rec`. An instance method takes its
+every top-level function and every recursive local function. An instance method takes its
 signature from the class; repeating it is `FLICK-T059`. A function missing a
 required signature is `FLICK-T004`, with the inferred type as a suggestion;
 types written in the `let` header are `FLICK-T005`; a signature without the
@@ -370,7 +370,7 @@ type Expr a =
   | Lit a
 
 eval : forall a. Expr a -> a
-let rec eval = fun
+let eval = fun
   | IntLit n -> n
   | BoolLit b -> b
   | Add x y -> eval x + eval y
@@ -396,7 +396,7 @@ type, and an arm for one is the warning `FLICK-T010`:
 #   | BoolLit Bool : Expr Bool
 #   | Add (Expr Int) (Expr Int) : Expr Int
 size : Expr Int -> Int
-let rec size = fun
+let size = fun
   | IntLit _ -> 1
   | Add x y -> size x + size y
 ```

@@ -1,0 +1,55 @@
+module App.Preconditions exposing (..)
+
+withdraw : Int -> Int -> Int
+let withdraw balance amount
+where
+  require (0 <= amount && amount <= balance)
+  ensure (fun remaining -> 0 <= remaining && remaining + amount == balance)
+=
+  balance - amount
+
+negative_balance : Int
+let negative_balance = withdraw (-1000) 150505
+//                     ^^^^^^^^^^^^^^^^^^^^^^^ FLICK-T148 withdraw
+
+overdraft : Int
+let overdraft = withdraw 1000 1500
+//              ^^^^^^^^^^^^^^^^^^ FLICK-T148 withdraw
+
+computed : Int
+let computed = withdraw 1000 (500 + 600)
+//             ^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-T148 withdraw
+
+parenthesized : Int
+let parenthesized = (withdraw 1000) 1500
+//                  ^^^^^^^^^^^^^^^^^^^^ FLICK-T148 withdraw
+
+piped : Int
+let piped = 1500 |> withdraw 1000
+//          ^^^^^^^^^^^^^^^^^^^^^ FLICK-T148 withdraw
+
+applied : Int
+let applied = withdraw 1000 <| 1500
+//            ^^^^^^^^^^^^^^^^^^^^^ FLICK-T148 withdraw
+
+fits : Int -> Int -> Bool
+let fits amount balance = amount <= balance
+
+debit : Int -> Int -> Int
+let debit balance amount
+where
+  require (amount >= 0)
+  require (fits amount balance)
+=
+  balance - amount
+
+bad_second_clause : Int
+let bad_second_clause = debit 5 6
+//                      ^^^^^^^^^ FLICK-T148 debit
+
+adder : Int -> Int -> Int
+let adder x where require (x >= 0) = (x +)
+
+returned_function : Int
+let returned_function = adder (-1) 3
+//                      ^^^^^^^^^^^^ FLICK-T148 adder

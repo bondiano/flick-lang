@@ -200,7 +200,7 @@ let sky =
 
 /// Only consecutive visits illuminate a link, even when both ends are lit.
 path : Chart -> List Int -> List Command
-let rec path board trail =
+let path board trail =
   match trail with
   | [a, b, ...rest] ->
     let p = point board a

@@ -19,7 +19,7 @@ const PROBE_WHILE_SRC: &str = r"
 module Regions.ProbeWhile exposing (probe_while)
 
 spin1 : Int -> Int
-let rec spin1 n =
+let spin1 n =
   if n <= 0 then 100 else 1 + spin1 (n - 1)
 
 g_while : { x : Int; y : Int }

@@ -22,7 +22,7 @@ type Shape = Dot | Line Int | Box { w : Int; label : String } | Many (List Shape
 type Chain = End | Link Int Chain
 
 shape : Int -> Shape
-let rec shape n =
+let shape n =
   match n % 6 with
   | 0 -> Dot
   | 1 -> Line (n / 6)
@@ -39,7 +39,7 @@ let float n = match n % 4 with
   | _ -> 1.5
 
 answers : Int -> Int -> List Bool -> List Bool
-let rec answers a b acc =
+let answers a b acc =
   if a <= 0 then acc
   else if b <= 0 then answers (a - 1) 13 acc
   else
@@ -50,7 +50,7 @@ let rec answers a b acc =
     answers a (b - 1) (acc ++ [same, wrapped, floats, records])
 
 chain : Int -> Chain -> Chain
-let rec chain n rest = if n <= 0 then rest else chain (n - 1) (Link n rest)
+let chain n rest = if n <= 0 then rest else chain (n - 1) (Link n rest)
 
 values : Int ->{IO} (List Bool, Bool)
 let values n =
@@ -60,7 +60,7 @@ let values n =
 
 // longer than any stack of calls
 compare : Int -> List Bool -> List Bool
-let rec compare n acc =
+let compare n acc =
   if n <= 0 then acc
   else
     let one = chain 50000 (Link n End)
@@ -101,10 +101,10 @@ type Chain = End | Link Int Chain
 type Tree = Tree { left : Option Tree; right : List Tree }
 
 chain : Int -> Chain -> Chain
-let rec chain n rest = if n <= 0 then rest else chain (n - 1) (Link n rest)
+let chain n rest = if n <= 0 then rest else chain (n - 1) (Link n rest)
 
 tree : Int -> Tree -> Tree
-let rec tree n rest =
+let tree n rest =
   if n <= 0 then rest
   else if n % 2 == 0 then tree (n - 1) (Tree { left = Some rest; right = [] })
   else tree (n - 1) (Tree { left = None; right = [rest, rest] })

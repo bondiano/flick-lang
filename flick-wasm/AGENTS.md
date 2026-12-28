@@ -16,9 +16,9 @@ and `ide.worker.ts` beside it.
 - Results are JSON strings: update the types in the playground workers in
   the same change as their shape.
 - The core is built with `embedded-std` and `ide` only: no file system,
-  Go backend, source maps or contract verification (the playground has no
-  `flick prove`; `require`/`ensure` still type-check). Workspace builds
-  unify the full feature set, so build this package on its own
+  Go backend, source maps or `flick prove`. The playground still type-checks
+  `require`/`ensure` and rejects statically false preconditions (FLICK-T148).
+  Workspace builds unify the full feature set, so build this package on its own
   ([Cargo features](../CONTRIBUTING.md#cargo-features)).
 - The playground compiles for Flick's own runtime as `flick build --rt`
   does; `flick/tests/cli/wasm_demo.rs` pins that parity.

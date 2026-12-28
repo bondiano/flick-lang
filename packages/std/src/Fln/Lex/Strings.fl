@@ -8,7 +8,7 @@ import String
 type Seg = SNil | SCons String Seg
 
 rev_segs : Int -> Seg -> (List String, Seg)
-let rec rev_segs n cur =
+let rev_segs n cur =
   if n <= 0 then
     ([], cur)
   else if n == 1 then
@@ -33,7 +33,7 @@ let parse_unicode_escape esc_start c =
   else
     let c1 = Text.bump c
     read_hex : Text.Cursor -> Int -> Int -> Result Text.LexError (String, Text.Cursor)
-    let rec read_hex cur count acc =
+    let read_hex cur count acc =
       let ch = Text.peek cur
       if ch == 125 then
         if count == 0 then
@@ -88,7 +88,7 @@ let parse_quoted_string_mode keep_spans opened =
   let start_line = opened.line
   let start_col = opened.col
   go : Int -> Int -> Int -> Seg -> Result Text.LexError (Text.Span, String, Text.Cursor)
-  let rec go pos seg_start count parts =
+  let go pos seg_start count parts =
     let ch = if pos >= len then -1 else Option.with_default (-1) (String.char_code_at pos src)
     if ch < 0 || ch == 10 || ch == 13 then
       let c = {
@@ -136,7 +136,7 @@ decode_escapes_in : Text.Cursor -> String -> Result Text.LexError String
 let decode_escapes_in origin text =
   let sub = Text.make_cursor text origin.line origin.col
   go : Text.Cursor -> Int -> Int -> Seg -> Result Text.LexError String
-  let rec go c seg_start count parts =
+  let go c seg_start count parts =
     let ch = Text.peek c
     if ch < 0 then
       let seg = Text.slice_cursor seg_start c.pos c
@@ -154,7 +154,7 @@ parse_multiline_string : Text.Cursor -> Result Text.LexError (Text.Span, String,
 let parse_multiline_string opened =
   let c0 = Text.bump_n 3 opened
   scan : Text.Cursor -> Result Text.LexError (Text.Span, String, Text.Cursor)
-  let rec scan c =
+  let scan c =
     let ch = Text.peek c
     if ch < 0 then
       Text.err_span opened c "unterminated multiline string literal"
@@ -179,10 +179,9 @@ parse_raw_string : Text.Cursor -> Int -> Result Text.LexError (Text.Span, String
 let parse_raw_string opened hashes =
   let c0 = Text.bump_n (hashes + 2) opened
   check_hashes : Int -> Text.Cursor -> Bool
-  let rec check_hashes k c =
-    if k <= 0 then true else Text.peek_at k c == 35 && check_hashes (k - 1) c
+  let check_hashes k c = if k <= 0 then true else Text.peek_at k c == 35 && check_hashes (k - 1) c
   scan : Text.Cursor -> Result Text.LexError (Text.Span, String, Text.Cursor)
-  let rec scan c =
+  let scan c =
     let ch = Text.peek c
     if ch < 0 then
       Text.err_span opened c "unterminated raw string literal"
@@ -200,7 +199,7 @@ let raw_string_hashes c =
     None
   else
     go : Int -> Option Int
-    let rec go k =
+    let go k =
       let ch = Text.peek_at (1 + k) c
       if ch == 35 then go (k + 1) else if ch == 34 then Some k else None
     go 0
@@ -209,7 +208,7 @@ strip_underscores : String -> String
 let strip_underscores s =
   let n = String.length s
   go : Int -> Int -> Int -> Seg -> String
-  let rec go i seg count parts =
+  let go i seg count parts =
     if i >= n then
       if count == 0 then s else join_rev_segs (count + 1) (SCons (String.slice seg n s) parts)
     else if String.char_code_at i s == Some 95 then
@@ -222,7 +221,7 @@ escape_string : String -> String
 let escape_string s =
   let n = String.length s
   go : Int -> Int -> Int -> Seg -> String
-  let rec go i seg count parts =
+  let go i seg count parts =
     if i >= n then
       if count == 0 then
         "\"" ++ s ++ "\""

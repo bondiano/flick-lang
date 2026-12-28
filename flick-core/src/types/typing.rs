@@ -53,6 +53,11 @@ pub use stages::{AdtCtorLift, DataLift};
 
 #[derive(Debug, Default)]
 pub struct Typing {
+    /// Includes inferred recursion, which lowering must also see.
+    pub recursive_lets: HashSet<Range>,
+    /// Whether a function stays recursive after its removable marker is dropped.
+    #[cfg(feature = "ide")]
+    pub(crate) redundant_rec: HashMap<Range, bool>,
     /// Every top-level entity of the module with its type (see
     /// [`Checker::declarations`]).
     pub declarations: Arc<Interface>,
@@ -318,32 +323,30 @@ pub struct Typing {
     #[cfg(feature = "ide")]
     pub(crate) pending_result_services: Vec<(Range, Vec<PendingResultService>)>,
     #[cfg(feature = "ide")]
-    /// The transparent aliases the module declares, exported or not: their
-    /// parameters and bodies.
+    /// Parameters and bodies of all transparent aliases, including private ones.
     pub aliases: HashMap<String, (Vec<String>, Type)>,
     /// Calls whose solved Scope requirement identifies a lexical owner.
     pub owners: HashMap<Range, Owner>,
     #[cfg(feature = "ide")]
-    /// Lexical owner and mode resolved for each `defer` / `errdefer` statement,
-    /// keyed by its keyword range.
+    /// Lexical owner and mode by defer or errdefer keyword range.
     pub defers: HashMap<Range, DeferInfo>,
     /// Pending: uses whose types are known once the module is solved.
     pending_labels: Vec<(Range, Type)>,
-    pub(in crate::types) forced_runtime: HashSet<u32>,
-    pub(in crate::types) pure_dispatched_tags: HashSet<u32>,
-    pub(in crate::types) widened_links: Vec<(u32, u32)>,
-    pub(in crate::types) pending_lifts: Vec<(Range, Type, Type, bool)>,
-    pub(in crate::types) pending_widened_calls: Vec<(Range, super::ty::Effects)>,
-    pub(in crate::types) pending_widened_stages: Vec<(Range, usize, super::ty::Effects)>,
+    pub(super) forced_runtime: HashSet<u32>,
+    pub(super) pure_dispatched_tags: HashSet<u32>,
+    pub(super) widened_links: Vec<(u32, u32)>,
+    pub(super) pending_lifts: Vec<(Range, Type, Type, bool)>,
+    pub(super) pending_widened_calls: Vec<(Range, super::ty::Effects)>,
+    pub(super) pending_widened_stages: Vec<(Range, usize, super::ty::Effects)>,
     pub(crate) specializations: HashMap<Range, String>,
     pub(crate) automatic: Option<Box<Typing>>,
     pub pure_impls: Vec<(String, Vec<(String, Type)>)>,
     pub pure_impl_dispatch: HashMap<Range, (String, String)>,
-    pub(in crate::types) pure_dispatched_apps: HashSet<Range>,
-    pub(in crate::types) pending_pure_impls: Vec<PendingPureImpl>,
-    pub(in crate::types) pending_pure_impl_chain: HashMap<Range, usize>,
-    pub(in crate::types) pending_forced_runtime: Vec<(u32, Vec<Range>)>,
-    pub(in crate::types) pending_widened_at_once: Vec<(Range, Vec<AtOnceSite>)>,
+    pub(super) pure_dispatched_apps: HashSet<Range>,
+    pub(super) pending_pure_impls: Vec<PendingPureImpl>,
+    pub(super) pending_pure_impl_chain: HashMap<Range, usize>,
+    pub(super) pending_forced_runtime: Vec<(u32, Vec<Range>)>,
+    pub(super) pending_widened_at_once: Vec<(Range, Vec<AtOnceSite>)>,
     /// The services of a call that needs, or whose row may still grow to
     /// need, `Scope r`, and the lexical evidence available at the call.
     pub(super) pending_owners: Vec<(Range, Type, OwnerContext)>,

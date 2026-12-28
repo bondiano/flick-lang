@@ -1,5 +1,5 @@
-// A local may use the module value it shadows: `let` is not recursive, so
-// its right side, and a function made before it, see the top-level value.
+// A local may use the module value it shadows. Its right side and a
+// function made before it both see the top-level value.
 module App.Main exposing (main)
 
 import Host

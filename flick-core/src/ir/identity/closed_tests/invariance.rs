@@ -14,11 +14,9 @@ use crate::ir::tests::lower_text;
 
 #[test]
 fn three_cycle_all_six_declaration_permutations_produce_identical_bytes_and_slots() {
-    const ALPHA: &str =
-        "  alpha : Int -> Int\n  let alpha n = if n <= 0 then 0 else beta (n - 1)\n";
-    const BETA: &str = "  beta : Int -> Int\n  let beta n = if n <= 0 then 1 else gamma (n - 1)\n";
-    const GAMMA: &str =
-        "  gamma : Int -> Int\n  let gamma n = if n <= 0 then 2 else alpha (n - 1)\n";
+    const ALPHA: &str = "alpha : Int -> Int\nlet alpha n = if n <= 0 then 0 else beta (n - 1)\n";
+    const BETA: &str = "beta : Int -> Int\nlet beta n = if n <= 0 then 1 else gamma (n - 1)\n";
+    const GAMMA: &str = "gamma : Int -> Int\nlet gamma n = if n <= 0 then 2 else alpha (n - 1)\n";
 
     let permutations = [
         [ALPHA, BETA, GAMMA],
@@ -30,7 +28,7 @@ fn three_cycle_all_six_declaration_permutations_produce_identical_bytes_and_slot
     ];
     let baseline = {
         let src = format!(
-            "module Cycle3 exposing (alpha, beta, gamma)\nrec {{\n{}{}{}}}\n",
+            "module Cycle3 exposing (alpha, beta, gamma)\n{}{}{}",
             permutations[0][0], permutations[0][1], permutations[0][2]
         );
         close_single_module("Cycle3", "workspace:cycle3", &src)
@@ -65,7 +63,7 @@ fn three_cycle_all_six_declaration_permutations_produce_identical_bytes_and_slot
 
     for perm in &permutations[1..] {
         let src = format!(
-            "module Cycle3 exposing (alpha, beta, gamma)\nrec {{\n{}{}{}}}\n",
+            "module Cycle3 exposing (alpha, beta, gamma)\n{}{}{}",
             perm[0], perm[1], perm[2]
         );
         let closed = close_single_module("Cycle3", "workspace:cycle3", &src);
@@ -268,22 +266,18 @@ fn iterative_kosaraju_handles_deep_chain_and_deep_cycle_without_stack_overflow()
 fn v1_member_rename_changes_def_id_slot_order_and_group_code_hash() {
     let original_src = "\
 module Rename exposing (even, odd)
-rec {
-  even : Bool -> Bool
-  let even b = if b then true else odd true
-  odd : Bool -> Bool
-  let odd b = if b then false else even true
-}
+even : Bool -> Bool
+let even b = if b then true else odd true
+odd : Bool -> Bool
+let odd b = if b then false else even true
 ";
     // Renaming `odd` -> `aaa_odd` changes its logical ID and flips UTF-8 member order.
     let renamed_src = "\
 module Rename exposing (even, aaa_odd)
-rec {
-  even : Bool -> Bool
-  let even b = if b then true else aaa_odd true
-  aaa_odd : Bool -> Bool
-  let aaa_odd b = if b then false else even true
-}
+even : Bool -> Bool
+let even b = if b then true else aaa_odd true
+aaa_odd : Bool -> Bool
+let aaa_odd b = if b then false else even true
 ";
     let before = close_single_module("Rename", "workspace:rename", original_src);
     let after = close_single_module("Rename", "workspace:rename", renamed_src);

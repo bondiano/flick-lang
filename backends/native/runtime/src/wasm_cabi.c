@@ -169,6 +169,38 @@ void flick_release(void *ptr) {
     flick_rc_release((flick_header_t *)ptr);
 }
 
+uint32_t flick_rc_unique(const void *ptr) {
+    return (ptr != NULL && ((const flick_header_t *)ptr)->rc == 1u) ? 1u : 0u;
+}
+
+static uint32_t g_wasm_err_active = 0u;
+static uint64_t g_wasm_err_bits = 0u;
+static uint32_t g_wasm_err_is_ptr = 0u;
+
+void flick_wasm_err_set(uint64_t err_bits, uint32_t err_is_ptr) {
+    g_wasm_err_active = 1u;
+    g_wasm_err_bits = err_bits;
+    g_wasm_err_is_ptr = err_is_ptr;
+}
+
+uint32_t flick_wasm_err_pending(void) {
+    return g_wasm_err_active;
+}
+
+uint32_t flick_wasm_err_take(uint64_t *bits_out, uint32_t *is_ptr_out) {
+    if (g_wasm_err_active == 0u) {
+        return 0u;
+    }
+    g_wasm_err_active = 0u;
+    if (bits_out != NULL) {
+        *bits_out = g_wasm_err_bits;
+    }
+    if (is_ptr_out != NULL) {
+        *is_ptr_out = g_wasm_err_is_ptr;
+    }
+    return 1u;
+}
+
 uint32_t flick_heap_live_objects(void) {
     return (uint32_t)flick_alloc_stats().live_allocations;
 }
@@ -222,19 +254,13 @@ flick_utf16_t *flick_cabi_lift_utf16(const uint16_t *units, uint32_t len) {
     return flick_utf16_from_units(units, len);
 }
 
-uint32_t flick_cabi_lower_utf16(flick_utf16_t *str, uint32_t *out_pair) {
+uint32_t flick_cabi_lower_utf16_borrowed(const flick_utf16_t *str, uint32_t *out_pair) {
     if (out_pair == NULL) {
-        if (str != NULL) {
-            flick_rc_release(&str->header);
-        }
         return 0u;
     }
     uint32_t len = str != NULL ? str->len : 0u;
     const uint16_t *src = str != NULL ? str->units : NULL;
     if (!flick_cabi_utf16_well_formed(src, len)) {
-        if (str != NULL) {
-            flick_rc_release(&str->header);
-        }
         out_pair[0] = 0u;
         out_pair[1] = 0u;
         return 0u;
@@ -243,9 +269,6 @@ uint32_t flick_cabi_lower_utf16(flick_utf16_t *str, uint32_t *out_pair) {
     if (len > 0u) {
         dst = (uint8_t *)cabi_realloc(NULL, 0u, 2u, (size_t)len * 2u);
         if (dst == NULL) {
-            if (str != NULL) {
-                flick_rc_release(&str->header);
-            }
             out_pair[0] = 0u;
             out_pair[1] = 0u;
             return 0u;
@@ -256,10 +279,15 @@ uint32_t flick_cabi_lower_utf16(flick_utf16_t *str, uint32_t *out_pair) {
     }
     out_pair[0] = (uint32_t)(uintptr_t)dst;
     out_pair[1] = len;
+    return 1u;
+}
+
+uint32_t flick_cabi_lower_utf16(flick_utf16_t *str, uint32_t *out_pair) {
+    uint32_t ok = flick_cabi_lower_utf16_borrowed(str, out_pair);
     if (str != NULL) {
         flick_rc_release(&str->header);
     }
-    return 1u;
+    return ok;
 }
 
 static void drop_str_list(flick_header_t *hdr) {

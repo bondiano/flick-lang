@@ -1,17 +1,12 @@
-//! Top-level recursion that is not declared: a function that uses itself
-//! without `let rec`, functions that use each other outside one `rec`
-//! group, and values that recurse at all.
+//! Even in a recursive group, a value cannot be evaluated while being defined.
 
 use std::collections::VecDeque;
 
-use super::Item;
-use crate::diagnostics::{Diagnostic, Edit, codes};
-use crate::source::Span;
-use crate::syntax::kind::SyntaxKind as K;
+use crate::diagnostics::{Diagnostic, codes};
 use crate::types::Checker;
 
 impl Checker<'_> {
-    /// Reports recursion that is not declared with `rec`.
+    /// Report cycles containing a strict value, using the actual resolved edges.
     pub(super) fn recursion(&mut self) {
         let n = self.top.items.len();
         let mut next: Vec<Vec<usize>> = vec![Vec::new(); n];
@@ -21,16 +16,13 @@ impl Checker<'_> {
             }
         }
         let mut reported = vec![false; n];
-        // Multi-item invalid cycles first, so a function that is both
-        // self-recursive and mutually recursive is reported as needing one
-        // `rec { … }` group rather than `let rec`.
         for start in 0..n {
-            if reported[start] {
+            let value_edge =
+                |u: usize, v: usize| !self.top.items[u].function || !self.top.items[v].function;
+            if reported[start] || !next[start].iter().any(|&to| value_edge(start, to)) {
                 continue;
             }
-            let Some(cycle) =
-                shortest_invalid_cycle(start, &next, |u, v| invalid_edge(&self.top.items, u, v))
-            else {
+            let Some(cycle) = shortest_invalid_cycle(start, &next, value_edge) else {
                 continue;
             };
             for &i in &cycle {
@@ -38,13 +30,8 @@ impl Checker<'_> {
             }
             self.report_cycle(&cycle);
         }
-        // Single-item invalid self-cycles (`let f = ... f ...` or recursive
-        // values not already reported at their `let rec` declaration).
         for start in 0..n {
-            if reported[start]
-                || !next[start].contains(&start)
-                || !invalid_edge(&self.top.items, start, start)
-            {
+            if reported[start] || !next[start].contains(&start) || self.top.items[start].function {
                 continue;
             }
             if self.top.items[start].rec_value_reported {
@@ -70,57 +57,15 @@ impl Checker<'_> {
             .iter()
             .map(|&i| format!("`{}`", items[i].names.join("`, `")))
             .collect();
-        let values = cycle.iter().any(|&i| !items[i].function);
-        let (code, message) = match (values, &names[..]) {
-            (true, _) => (
-                codes::T012,
-                format!(
-                    "{} would be evaluated while being defined; only functions can be recursive",
-                    names.join(" and ")
-                ),
+        self.diagnostics.push(Diagnostic::error(
+            codes::T012,
+            format!(
+                "{} would be evaluated while being defined; only functions can be recursive",
+                names.join(" and ")
             ),
-            (false, [one]) => (
-                codes::T017,
-                format!("{one} uses itself: write `let rec` for a recursive function"),
-            ),
-            (false, _) => (
-                codes::T017,
-                format!(
-                    "{} use each other: define mutually recursive functions in one `rec {{ … }}` group",
-                    names.join(", ")
-                ),
-            ),
-        };
-        let mut diagnostic = Diagnostic::error(code, message, span);
-        if let ([only], false) = (cycle, values) {
-            let let_kw = items[*only]
-                .decl
-                .child_tokens()
-                .find(|t| t.kind == K::LetKw);
-            if let Some(kw) = let_kw {
-                diagnostic = diagnostic.with_fix(|| {
-                    (
-                        "write `let rec`",
-                        vec![Edit {
-                            span: Span::new(span.file, kw.end, kw.end),
-                            replacement: " rec".to_owned(),
-                        }],
-                    )
-                });
-            }
-        }
-        self.diagnostics.push(diagnostic);
+            span,
+        ));
     }
-}
-
-/// Whether `from -> to` is NOT declared recursion within a single `rec` group
-/// of functions. Every invalid cycle contains at least one such edge, and any
-/// cycle containing such an edge is invalid.
-fn invalid_edge(items: &[Item<'_>], from: usize, to: usize) -> bool {
-    !(items[from].function
-        && items[to].function
-        && items[from].group.is_some()
-        && items[from].group == items[to].group)
 }
 
 /// Shortest simple cycle `start -> v -> … -> start` whose first step
@@ -173,7 +118,7 @@ mod tests {
     }
 
     #[test]
-    fn issue_686_self_and_mutually_recursive_let_rec_reports_single_t017() {
+    fn self_recursive_lets_can_also_call_each_other() {
         let diagnostics = errors(
             "\
 f : List Int -> Result String Int
@@ -192,46 +137,35 @@ let rec g n =
   | Ok m -> f [n + m]
 ",
         );
-        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
-        assert_eq!(diagnostics[0].code, codes::T017);
-        assert!(
-            diagnostics[0].message.contains("`f`, `g` use each other"),
-            "{}",
-            diagnostics[0].message
-        );
-        assert!(diagnostics[0].fixes.is_empty(), "{diagnostics:?}");
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
     }
 
     #[test]
-    fn single_self_recursive_let_keeps_quick_fix() {
-        let body = "\
-loop : Int -> Int
-let loop n = loop n
-";
-        let text = format!("module App.CycleProbe exposing (..)\n\n{body}");
-        let mut sources = SourceMap::default();
-        let file = sources.add("CycleProbe.fl", text.clone());
-        let diagnostics: Vec<_> = crate::check(&sources, file)
-            .into_iter()
-            .filter(|d| d.severity == Severity::Error)
-            .collect();
-        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
-        assert_eq!(diagnostics[0].code, codes::T017);
-        assert!(
-            diagnostics[0].message.contains("`loop` uses itself"),
-            "{}",
-            diagnostics[0].message
-        );
-        assert_eq!(diagnostics[0].fixes.len(), 1, "{diagnostics:?}");
-        assert_eq!(diagnostics[0].fixes[0].message, "write `let rec`");
-        let edit = &diagnostics[0].fixes[0].edits[0];
-        let mut fixed = text;
-        fixed.replace_range(edit.span.range(), &edit.replacement);
-        assert!(fixed.contains("let rec loop n = loop n"), "{fixed}");
+    fn plain_let_infers_a_single_recursive_function() {
+        let diagnostics = errors("loop : Int -> Int\nlet loop n = loop n\n");
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
     }
 
     #[test]
-    fn figure_eight_across_groups_reports_simple_cycle_without_duplicate_names() {
+    fn local_function_without_an_outer_binding_sees_itself() {
+        let diagnostics = errors(
+            "count : Int -> Int\nlet count n =\n  let go k = if k == 0 then 0 else go (k - 1) + 1\n  go n\n",
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    }
+
+    #[test]
+    fn polymorphic_recursion_still_requires_forall() {
+        let body = "type T a = Leaf a | Next (T (List a))\ndepth : T a -> Int\nlet depth x = match x with\n  | Leaf _ -> 0\n  | Next t -> 1 + depth t\n";
+        let diagnostics = errors(body);
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert_eq!(diagnostics[0].code, codes::T015);
+        let explicit = errors(&body.replace("depth : ", "depth : forall a. "));
+        assert!(explicit.is_empty(), "{explicit:?}");
+    }
+
+    #[test]
+    fn explicit_group_merges_with_external_cycle() {
         let diagnostics = errors(
             "\
 rec {
@@ -246,17 +180,11 @@ c : Int -> Int
 let rec c n = c n + b n
 ",
         );
-        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
-        assert_eq!(diagnostics[0].code, codes::T017);
-        assert!(
-            diagnostics[0].message.contains("`b`, `c` use each other"),
-            "{}",
-            diagnostics[0].message
-        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
     }
 
     #[test]
-    fn mutual_functions_and_value_cycle_both_reported() {
+    fn only_the_value_cycle_remains_invalid() {
         let diagnostics = errors(
             "\
 f : Int -> Int
@@ -268,19 +196,9 @@ let rec g n = if n <= 0 then v else g (n - 1) + f n
 let v = f 1
 ",
         );
-        assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
-        assert!(
-            diagnostics
-                .iter()
-                .any(|d| d.code == codes::T017 && d.message.contains("`f`, `g` use each other")),
-            "{diagnostics:?}"
-        );
-        assert!(
-            diagnostics
-                .iter()
-                .any(|d| d.code == codes::T012 && d.message.contains("`v`")),
-            "{diagnostics:?}"
-        );
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert_eq!(diagnostics[0].code, codes::T012);
+        assert!(diagnostics[0].message.contains("`v`"));
     }
 
     #[test]
@@ -344,7 +262,7 @@ rec {
     }
 
     #[test]
-    fn plain_lets_that_are_self_and_mutually_recursive_report_mutual_t017() {
+    fn plain_lets_can_be_both_self_and_mutually_recursive() {
         let diagnostics = errors(
             "\
 f : Int -> Int
@@ -354,13 +272,6 @@ g : Int -> Int
 let g n = if n <= 0 then 0 else g (n - 1) + f n
 ",
         );
-        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
-        assert_eq!(diagnostics[0].code, codes::T017);
-        assert!(
-            diagnostics[0].message.contains("`f`, `g` use each other"),
-            "{}",
-            diagnostics[0].message
-        );
-        assert!(diagnostics[0].fixes.is_empty(), "{diagnostics:?}");
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
     }
 }

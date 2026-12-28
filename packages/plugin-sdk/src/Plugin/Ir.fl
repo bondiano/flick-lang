@@ -33,7 +33,7 @@ let compatible_version version =
     let end_ = String.length part
     let start = if String.starts_with "+" part then 1 else 0
     digits : Int -> UInt64 -> Option UInt64
-    let rec digits i value =
+    let digits i value =
       if i == end_ then
         Some value
       else
@@ -105,7 +105,7 @@ let fold_modules f init snapshot =
 /// Visits expressions in a value or instance body. Patterns, dictionaries,
 /// spans and layout records remain original nodes in the snapshot.
 walk : (a -> Expression -> a) -> a -> Snapshot -> C.Node -> a
-let rec walk f state snapshot n =
+let walk f state snapshot n =
   if n.major != 4 && n.major != 5 then
     state
   else

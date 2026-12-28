@@ -40,8 +40,18 @@ fn let_binders(decl: &Node, text: &str) -> Vec<(String, (u32, u32))> {
 }
 
 /// Every name in scope at `offset`, innermost last: what completion offers.
-#[allow(clippy::too_many_lines)]
 pub fn in_scope(root: &Node, offset: u32, text: &str) -> Vec<(String, (u32, u32))> {
+    in_scope_with(root, offset, text, &|_| false)
+}
+
+/// Include inferred recursive functions when checked binding information is available.
+#[allow(clippy::too_many_lines)]
+pub fn in_scope_with(
+    root: &Node,
+    offset: u32,
+    text: &str,
+    recursive: &dyn Fn((u32, u32)) -> bool,
+) -> Vec<(String, (u32, u32))> {
     let path = path_to(root, offset);
     let mut out = Vec::new();
     for pair in path.windows(2) {
@@ -90,7 +100,7 @@ pub fn in_scope(root: &Node, offset: u32, text: &str) -> Vec<(String, (u32, u32)
                 let own = patterns.first().is_some_and(|p| p.range() == child.range());
                 if !own {
                     // a recursive local sees itself; its parameters follow its name
-                    if scope.has_token(K::RecKw) {
+                    if scope.has_token(K::RecKw) || recursive(scope.range()) {
                         out.extend(let_binders(scope, text));
                     }
                     for p in patterns.iter().skip(1).filter(|p| before(p)) {

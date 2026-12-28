@@ -16,7 +16,7 @@ let four = Buffer.double (Buffer.double Buffer.one)
 // one reader for the ranges of every owner
 sum : Range u Int32 ->{mut u} Int
 let sum range =
-  let rec go i total =
+  let go i total =
     match Range.get range i with
     | Some x -> go (i + 1) (total + x)
     | None -> total
@@ -111,7 +111,7 @@ let shared_by c =
 
 // the copies inside four elements that are answered wrongly: none
 wrong_copies : Writer u Int32 -> List Copy ->{mut u} List Copy
-let rec wrong_copies w left =
+let wrong_copies w left =
   match left with
   | [] -> []
   | [c, ...rest] ->

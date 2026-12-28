@@ -3,7 +3,7 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use super::{accept, reject, shown};
+use super::{accept, redefine, reject, shown, type_of};
 use crate::project::{Config, Host, Project, normalize};
 use crate::repl::{ProjectRevision, ReloadPlan, Session, format_incompatible_report};
 use crate::source::SourceMap;
@@ -94,6 +94,16 @@ let label s = s
     assert_eq!(loaded.revision, ProjectRevision::INITIAL);
     assert_eq!(session.project_revision(), ProjectRevision::INITIAL);
     (session, math_path, util_path)
+}
+
+#[test]
+fn redef_generalizes_explicit_and_qualified_project_imports() {
+    let (mut session, _, _) = make_project_session(&MemHost::default());
+    accept(&mut session, "import App.Math exposing (scale)");
+    redefine(&mut session, "let scale x = x");
+    assert_eq!(type_of(&session, "scale"), "a -> a");
+    accept(&mut session, "let text = scale \"abc\"");
+    accept(&mut session, "App.Math.scale text");
 }
 
 #[test]

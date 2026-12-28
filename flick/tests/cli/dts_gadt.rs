@@ -19,7 +19,7 @@ type Expr a =
   | If (Expr Bool) (Expr a) (Expr a) : Expr a
 
 eval : forall a. Expr a -> a
-let rec eval e =
+let eval e =
   match e with
   | NatLit n -> n
   | BoolLit b -> b

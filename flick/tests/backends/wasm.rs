@@ -24,12 +24,19 @@ fn a_flick_export_runs_as_a_typed_component_on_runtime_inputs() {
             ),
         ],
     );
-    let check = flick_in(&root, &["check", "--offline"]);
-    assert!(
-        check.status.success(),
-        "{}",
-        String::from_utf8_lossy(&check.stderr)
-    );
+    // Both checks need the type of the exported value for the component ABI,
+    // even when a migration also requests editor information for source edits.
+    for args in [
+        &["check", "--offline"][..],
+        &["check", "--offline", "--fix", "--only", "T149"],
+    ] {
+        let check = flick_in(&root, args);
+        assert!(
+            check.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&check.stderr)
+        );
+    }
     let build = flick_in(&root, &["build", "--offline"]);
     assert!(
         build.status.success(),

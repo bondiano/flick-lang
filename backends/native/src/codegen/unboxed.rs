@@ -18,10 +18,12 @@ use super::unboxed_util::{
     type_cache_key,
 };
 
+pub use super::unboxed_coerce::emit_coerce_agg;
 pub use super::unboxed_emit::{
     emit_box_value, emit_construct_unboxed, emit_extract_unboxed_field, emit_test_unboxed_tag,
     emit_unbox_value,
 };
+pub use super::unboxed_eq::emit_unboxed_eq;
 
 /// Maximum number of payload fields admitted for unboxed aggregate unboxing.
 pub const MAX_UNBOXED_FIELDS: usize = 4;
@@ -32,8 +34,8 @@ pub const MAX_UNBOXED_BYTES: u32 = 32;
 /// Maximum packed 64-bit scalar payload words for heterogeneous scalar sums.
 pub const MAX_PACKED_WORDS: usize = 3;
 
-/// Maximum nesting depth when recursively unboxing fields inside aggregates.
-const MAX_UNBOX_DEPTH: u8 = 2;
+/// Maximum recursive type-alias expansion hops to guard against cyclic aliases.
+const MAX_ALIAS_DEPTH: u8 = 16;
 
 /// Structural encoding of one registered `%flick_agg_<id>` LLVM struct type.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -83,6 +85,7 @@ pub struct UnboxedCatalog {
     layouts: Vec<AggLayout>,
     by_key: BTreeMap<AggKey, AggId>,
     type_cache: BTreeMap<String, LlvmType>,
+    resolving: BTreeSet<String>,
 }
 
 impl UnboxedCatalog {
@@ -97,6 +100,7 @@ impl UnboxedCatalog {
             layouts: Vec::new(),
             by_key: BTreeMap::new(),
             type_cache: BTreeMap::new(),
+            resolving: BTreeSet::new(),
         }
     }
 
@@ -153,14 +157,18 @@ impl UnboxedCatalog {
         }
     }
 
-    /// Resolves a concrete Flick [`TypeRef`] to its LLVM representation (scalar,
-    /// unboxed `Agg`, or boxed `Ptr`).
+    /// Resolves a concrete Flick [`TypeRef`] to its canonical, depth-independent
+    /// LLVM representation (scalar, unboxed `Agg`, or boxed `Ptr`).
     pub fn resolve_type(&mut self, program: &Program, ty: &TypeRef) -> LlvmType {
         let key = type_cache_key(ty);
         if let Some(&cached) = self.type_cache.get(&key) {
             return cached;
         }
-        let resolved = self.resolve_type_depth(program, ty, 0);
+        if !self.resolving.insert(key.clone()) {
+            return LlvmType::Ptr;
+        }
+        let resolved = self.resolve_type_uncached(program, ty, 0);
+        self.resolving.remove(&key);
         self.type_cache.insert(key, resolved);
         resolved
     }
@@ -238,7 +246,12 @@ impl UnboxedCatalog {
         out
     }
 
-    fn resolve_type_depth(&mut self, program: &Program, ty: &TypeRef, depth: u8) -> LlvmType {
+    fn resolve_type_uncached(
+        &mut self,
+        program: &Program,
+        ty: &TypeRef,
+        alias_depth: u8,
+    ) -> LlvmType {
         match &**ty {
             IrType::Named { module, name, args } => {
                 if let Some(lang) = lang_of(program, module, name) {
@@ -256,10 +269,19 @@ impl UnboxedCatalog {
                         _ => return LlvmType::Ptr,
                     }
                 }
+                if let Some(decl) = find_type_decl(program, module, name)
+                    && let Some(alias_body) = &decl.alias
+                    && decl.params.len() == args.len()
+                    && alias_depth < MAX_ALIAS_DEPTH
+                {
+                    let subst = build_subst(&decl.params, args);
+                    let expanded = substitute_type(alias_body, &subst);
+                    return self.resolve_type_uncached(program, &expanded, alias_depth + 1);
+                }
                 if args.is_empty() && is_payload_free_enum(program, module, name) {
                     return LlvmType::I32;
                 }
-                if depth >= MAX_UNBOX_DEPTH || !is_monomorphic(ty) {
+                if !is_monomorphic(ty) {
                     return LlvmType::Ptr;
                 }
                 if self
@@ -268,12 +290,11 @@ impl UnboxedCatalog {
                 {
                     return LlvmType::Ptr;
                 }
-                self.try_unbox_nominal(program, module, name, args, depth)
+                self.try_unbox_nominal(program, module, name, args)
                     .unwrap_or(LlvmType::Ptr)
             }
             IrType::Tuple(elems) => {
-                if depth >= MAX_UNBOX_DEPTH
-                    || elems.is_empty()
+                if elems.is_empty()
                     || elems.len() > MAX_UNBOXED_FIELDS
                     || !elems.iter().all(is_monomorphic)
                 {
@@ -281,14 +302,13 @@ impl UnboxedCatalog {
                 }
                 let field_tys: Vec<LlvmType> = elems
                     .iter()
-                    .map(|e| self.resolve_type_depth(program, e, depth + 1))
+                    .map(|e| self.resolve_type(program, e))
                     .collect();
                 self.try_register_product(field_tys)
                     .unwrap_or(LlvmType::Ptr)
             }
             IrType::Record { fields, tail } => {
                 if tail.is_some()
-                    || depth >= MAX_UNBOX_DEPTH
                     || fields.is_empty()
                     || fields.len() > MAX_UNBOXED_FIELDS
                     || !fields.iter().all(|(_, t)| is_monomorphic(t))
@@ -300,7 +320,7 @@ impl UnboxedCatalog {
                 sorted.sort_by(|(a, _), (b, _)| cmp_utf16(a, b));
                 let field_tys: Vec<LlvmType> = sorted
                     .into_iter()
-                    .map(|(_, t)| self.resolve_type_depth(program, t, depth + 1))
+                    .map(|(_, t)| self.resolve_type(program, t))
                     .collect();
                 self.try_register_product(field_tys)
                     .unwrap_or(LlvmType::Ptr)
@@ -323,7 +343,6 @@ impl UnboxedCatalog {
         module: &str,
         name: &str,
         args: &[TypeRef],
-        depth: u8,
     ) -> Option<LlvmType> {
         let decl = find_type_decl(program, module, name)?;
         if decl.constructors.is_empty() || decl.params.len() != args.len() {
@@ -348,7 +367,7 @@ impl UnboxedCatalog {
             let mut ftys = Vec::with_capacity(ctor.fields.len());
             for f in &ctor.fields {
                 let inst = substitute_type(f, &subst);
-                ftys.push(self.resolve_type_depth(program, &inst, depth + 1));
+                ftys.push(self.resolve_type(program, &inst));
             }
             ctor_field_tys.push((tag, ftys));
         }

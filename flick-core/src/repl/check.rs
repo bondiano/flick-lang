@@ -338,6 +338,7 @@ impl Session {
             self.focused_phrases.insert(module.clone(), focus);
         }
         self.phrases.push(Phrase {
+            imports_at_entry: self.live_schemes.clone(),
             module,
             input,
             names,

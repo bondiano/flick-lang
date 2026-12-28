@@ -225,7 +225,7 @@ let group_with same xs =
     Support.Builder a ->
     { first : Option (NonEmpty a); rest : Support.Builder (NonEmpty a) } ->
     NonEmpty (NonEmpty a)
-  let rec step i cur_h cur_rest groups =
+  let step i cur_h cur_rest groups =
     if i >= n then
       let final_group = cons cur_h (Support.b_done cur_rest)
       match groups.first with
@@ -256,7 +256,7 @@ let max_by ord xs =
   let raw = to_list xs
   let n = length xs
   step : Int -> a -> a
-  let rec step i best =
+  let step i best =
     if i >= n then
       best
     else
@@ -272,7 +272,7 @@ let min_by ord xs =
   let raw = to_list xs
   let n = length xs
   step : Int -> a -> a
-  let rec step i best =
+  let step i best =
     if i >= n then
       best
     else

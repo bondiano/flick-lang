@@ -9,6 +9,7 @@ import {
   coldStart,
   expectedMtlChecksum,
   expectedNumericChecksum,
+  expectedRowsChecksum,
   expectedValidationChecksum,
   parsePerfArgs,
   parseVmStats,
@@ -133,6 +134,7 @@ test("VM benchmark checksums reject any stdout mismatch", () => {
   assert.equal(expectedNumericChecksum(), "2999998");
   assert.equal(expectedValidationChecksum(), "12824623 59485230");
   assert.equal(expectedMtlChecksum(), "574135");
+  assert.equal(expectedRowsChecksum(), "49484470");
   assert.doesNotThrow(() => assertChecksum("numeric", "vm", "2999998\n", "2999998"));
   assert.throws(
     () => assertChecksum("numeric", "vm", "2999997\n", "2999998"),

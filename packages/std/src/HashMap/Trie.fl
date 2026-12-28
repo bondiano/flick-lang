@@ -41,7 +41,7 @@ let child i children =
 find : (k -> (k -> Bool)^c)^c -> k -> Int -> Node k v -> Option (k, v)
 let find eq key hash node =
   find_at : Int -> Node k v -> Option (k, v)
-  let rec find_at shift node =
+  let find_at shift node =
     match node with
     | Empty -> None
     | Leaf h entries -> if h == hash then List.find (fun (k, _) -> eq k key) entries else None
@@ -64,7 +64,7 @@ insert :
 let insert eq { hash; keep } entry (root, size) =
   let (key, _) = entry
   insert_at : Int -> Node k v -> (Node k v, Bool)
-  let rec insert_at shift node =
+  let insert_at shift node =
     match node with
     | Empty -> (Leaf hash [entry], true)
     | Leaf h entries ->
@@ -102,7 +102,7 @@ let insert eq { hash; keep } entry (root, size) =
 remove : (k -> (k -> Bool)^c)^c -> k -> Int -> Node k v -> (Node k v, Bool)
 let remove eq key hash node =
   remove_at : Int -> Node k v -> (Node k v, Bool)
-  let rec remove_at shift node =
+  let remove_at shift node =
     match node with
     | Empty -> (Empty, false)
     | Leaf h entries ->
@@ -139,7 +139,7 @@ let without bitmap bit i children =
 
 /// Folds the entries in the order of a walk.
 fold : (z -> k -> v -> z)^c -> z -> Node k v -> z
-let rec fold f z node =
+let fold f z node =
   match node with
   | Empty -> z
   | Leaf _ entries -> List.fold_left (fun acc (k, v) -> f acc k v) z entries
@@ -147,7 +147,7 @@ let rec fold f z node =
 
 /// The first entry of a walk for which `p` holds; `p` sees none after it.
 first : (k -> v -> Bool)^c -> Node k v -> Option (k, v)
-let rec first p node =
+let first p node =
   match node with
   | Empty -> None
   | Leaf _ entries -> List.find (fun (k, v) -> p k v) entries
@@ -163,7 +163,7 @@ let rec first p node =
 
 /// The entries in the order of a walk.
 entries : Node k v -> List (k, v)
-let rec entries node =
+let entries node =
   match node with
   | Empty -> []
   | Leaf _ found -> found
@@ -171,7 +171,7 @@ let rec entries node =
 
 /// The entries as a lazy, restartable sequence in traversal order.
 to_seq : Node k v -> Seq (k, v)
-let rec to_seq node =
+let to_seq node =
   match node with
   | Empty -> Seq.empty
   | Leaf _ found -> Seq.of_list found
@@ -179,7 +179,7 @@ let rec to_seq node =
 
 /// `to_seq`, preserving any region the trie's entries hold.
 to_seq_held : (Node k v)^d -> (Seq (k, v))^d
-let rec to_seq_held node =
+let to_seq_held node =
   match node with
   | Empty -> Seq.empty
   | Leaf _ found -> iter found
@@ -200,7 +200,7 @@ bounded :
   List a ->
   Result EqHash.LimitError t
 let bounded limit { key_of; has; step } initial entries =
-  let rec go i counters acc =
+  let go i counters acc =
     match List.get i entries with
     | None -> Ok acc
     | Some entry ->

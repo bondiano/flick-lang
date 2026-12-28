@@ -38,7 +38,7 @@ pair : a -> b -> (a, b)
 let pair a b = (a, b)
 
 size : Tree a -> Float
-let rec size tree =
+let size tree =
   match tree with
   | Leaf -> 0
   | Node l _ r -> size l + 1 + size r

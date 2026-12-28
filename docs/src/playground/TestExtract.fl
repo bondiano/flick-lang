@@ -29,7 +29,7 @@ let empty_preview = { start_line = 0; end_line = 0; snippet = ""; tags = []; hoo
 
 /// Advance past the closing quote of a string literal starting at `i` (after opening `"`).
 skip_string : String -> Int -> Int -> Bool -> Int
-let rec skip_string line i n esc =
+let skip_string line i n esc =
   if i >= n then
     n
   else
@@ -48,7 +48,7 @@ line_brace_delta : String -> (Int, Bool)
 let line_brace_delta line =
   let n = String.length line
   scan : Int -> Int -> Bool -> (Int, Bool)
-  let rec scan i delta saw_open =
+  let scan i delta saw_open =
     if i >= n then
       (delta, saw_open)
     else
@@ -73,7 +73,7 @@ let first_quoted line =
   | Some start ->
     let n = String.length line
     walk : Int -> Bool -> String
-    let rec walk i esc =
+    let walk i esc =
       if i >= n then
         ""
       else
@@ -173,7 +173,7 @@ let matches_case trimmed case_name pattern =
 type alias SuiteFrame = { name : String; depth : Int; hooks : List String }
 
 pop_closed : Int -> List SuiteFrame -> List SuiteFrame
-let rec pop_closed depth stack =
+let pop_closed depth stack =
   match stack with
   | [] -> []
   | [top, ...rest] -> if depth < top.depth then pop_closed depth rest else stack
@@ -197,7 +197,7 @@ let stack_hooks stack = List.flat_map .hooks (List.reverse stack)
 
 /// Brace depth is relative to the start of this test, regardless of enclosing suites.
 take_block : Int -> Bool -> List String -> List String -> (List String, Int)
-let rec take_block depth opened rest acc =
+let take_block depth opened rest acc =
   match rest with
   | [] -> (acc, 0)
   | [line, ...tail] ->
@@ -211,7 +211,7 @@ let rec take_block depth opened rest acc =
       take_block next_depth next_opened tail next_acc
 
 drop_last : List a -> List a
-let rec drop_last xs =
+let drop_last xs =
   match xs with
   | [] -> []
   | [_] -> []
@@ -233,7 +233,7 @@ let inspect source full_name =
   let (wanted_suites, case_name) = split_full_name full_name
   let lines = String.split "\n" source
   walk : Int -> Int -> List SuiteFrame -> List String -> TestPreview
-  let rec walk line_no depth stack rest =
+  let walk line_no depth stack rest =
     match rest with
     | [] -> empty_preview
     | [line, ...tail] ->
@@ -303,7 +303,7 @@ let outcomes lines =
   let raw = String.join "" (List.map .text (List.filter (_.stream == "stdout") lines))
   let all_lines = String.split "\n" raw
   walk : List String -> Bool -> List TestOutcome -> List TestOutcome
-  let rec walk rest in_failure acc =
+  let walk rest in_failure acc =
     match rest with
     | [] -> acc
     | [line, ...tail] ->

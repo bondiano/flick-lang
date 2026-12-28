@@ -9,7 +9,7 @@ type alias Column = { label : String; ty : B.Span; value : B.Span }
 type alias Columns = Result (List B.Diagnostic) (List Column)
 
 read_columns : B.Block -> List B.Token -> List Column -> Columns
-let rec read_columns block tokens cols =
+let read_columns block tokens cols =
   match tokens with
   | [key, ...rest] when key.kind_ == B.TokenKindIdent ->
     match C.eat ":" block rest with

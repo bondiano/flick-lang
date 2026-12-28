@@ -405,9 +405,10 @@ fn trie_and_hashring_transient_sessions_work_and_reduce_allocations() {
         true,
         true,
     );
+    // without a session `List.map` changes its list in place, which saves most
     assert!(
-        e_ring_on.allocations * 2 < e_ring_off.allocations,
-        "expected >2x allocation drop on HashRing session: on={}, off={}",
+        e_ring_on.allocations < 2_600 && e_ring_on.allocations * 3 < e_ring_off.allocations * 2,
+        "expected a third fewer allocations on HashRing session: on={}, off={}",
         e_ring_on.allocations,
         e_ring_off.allocations
     );

@@ -10,7 +10,6 @@
 pub(crate) mod canonical;
 mod collections;
 mod conditions;
-mod const_eval;
 mod hygiene;
 mod providers;
 mod scope;

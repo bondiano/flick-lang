@@ -180,7 +180,7 @@ let bind_res r f =
     | Err e -> Err e
 
 flag_lookup : String -> List String -> Option String
-let rec flag_lookup flag args =
+let flag_lookup flag args =
   match List.head args with
     | Some a ->
       let rest = match List.tail args with | Some t -> t | None -> []

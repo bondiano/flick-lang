@@ -1,6 +1,6 @@
 ---
 title: "Генерация кода"
-source_hash: "495ed2fd0e1ad2fa"
+source_hash: "b2e2a6f72c029a6a"
 ---
 
 `flick build` компилирует каждый модуль в ES-модуль (см. [Генерация TypeScript и граница FFI](../../spec/06-typescript-and-ffi/), [Архитектура компилятора](../../contributing/implementation-decisions/#архитектура-компилятора)).
@@ -207,7 +207,7 @@ export const load_name = (id) => Effect.gen(function* () {
 
 ```flick
 sum : Float -> List Float -> Float
-let rec sum = fun
+let sum = fun
   | acc, [] -> acc
   | acc, [x, ...rest] -> sum (acc + x) rest
 ```
@@ -241,13 +241,11 @@ let rec sum = fun
 функция входит в него со своего состояния:
 
 ```flick
-rec {
-  is_even : Float -> Bool
-  let is_even n = if n == 0 then true else is_odd (n - 1)
+is_even : Float -> Bool
+let is_even n = if n == 0 then true else is_odd (n - 1)
 
-  is_odd : Float -> Bool
-  let is_odd n = if n == 0 then false else is_even (n - 1)
-}
+is_odd : Float -> Bool
+let is_odd n = if n == 0 then false else is_even (n - 1)
 ```
 
 Эти функции проверки чётности рассчитаны на неотрицательное целое число:

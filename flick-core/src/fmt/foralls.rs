@@ -4,15 +4,20 @@
 
 use std::collections::HashSet;
 
+use crate::resolve::{NO_GENERATED, free_values};
+use crate::source::FileId;
 use crate::syntax::cst::{Element, Node, foreign_words};
 use crate::syntax::kind::SyntaxKind as K;
-use crate::types::is_type;
+use crate::types::{FunctionGroups, is_type};
 
 pub(super) fn drop_redundant_foralls(tree: &mut Node, text: &str) {
-    visit(tree, text, &HashSet::new(), true);
+    if !text.contains("forall") {
+        return;
+    }
+    visit(tree, text, &HashSet::new(), true, K::SourceFile);
 }
 
-fn visit(node: &mut Node, text: &str, outer: &HashSet<String>, scope_known: bool) {
+fn visit(node: &mut Node, text: &str, outer: &HashSet<String>, scope_known: bool, parent: K) {
     // Instance methods can generalize their own signature variables, but
     // those variables must not shadow the instance head or its constraints.
     if node.kind == K::InstanceDecl {
@@ -20,7 +25,7 @@ fn visit(node: &mut Node, text: &str, outer: &HashSet<String>, scope_known: bool
         for child in &mut node.children {
             if let Element::Node(child) = child {
                 if child.kind == K::Members {
-                    visit(child, text, &scoped, scope_known);
+                    visit(child, text, &scoped, scope_known, node.kind);
                 } else if child.kind == K::Context || is_type(child.kind) {
                     scoped.extend(type_names(child, text));
                 }
@@ -34,6 +39,13 @@ fn visit(node: &mut Node, text: &str, outer: &HashSet<String>, scope_known: bool
         return;
     }
     if matches!(node.kind, K::SourceFile | K::Block | K::Members) {
+        // Only modules form recursive groups. Inside an instance a reference
+        // to the method name may select a different implementation.
+        let groups = if node.kind == K::SourceFile || parent == K::InlineModuleDecl {
+            FunctionGroups::of(node, text, FileId::default(), NO_GENERATED, None)
+        } else {
+            FunctionGroups::default()
+        };
         let positions: Vec<usize> = node
             .children
             .iter()
@@ -47,7 +59,12 @@ fn visit(node: &mut Node, text: &str, outer: &HashSet<String>, scope_known: bool
                 continue;
             };
             let signs = match decl.kind {
-                K::LetDecl => !decl.has_token(K::RecKw) && same_name(sig, decl, text),
+                K::LetDecl => {
+                    same_name(sig, decl, text)
+                        && !decl.has_token(K::RecKw)
+                        && !groups.members.contains_key(&decl.range())
+                        && (node.kind != K::Block || !local_self_reference(sig, decl, text))
+                }
                 K::ForeignDecl => {
                     foreign_words(decl).1.map(|t| t.text(text)) == signature_name(sig, text)
                 }
@@ -86,15 +103,23 @@ fn visit(node: &mut Node, text: &str, outer: &HashSet<String>, scope_known: bool
                 scoped.extend(names.iter().cloned());
             }
             let known = scope_known && (child.kind != K::LetDecl || sig_vars.is_some());
-            visit(child, text, &scoped, known);
+            visit(child, text, &scoped, known, node.kind);
         }
         return;
     }
     for child in &mut node.children {
         if let Element::Node(child) = child {
-            visit(child, text, outer, scope_known);
+            visit(child, text, outer, scope_known, node.kind);
         }
     }
+}
+
+// Formatting has no import environment. Keep the quantifier whenever a
+// local reference could be recursive, even if an outer binding might win.
+fn local_self_reference(sig: &Node, decl: &Node, text: &str) -> bool {
+    let name = signature_name(sig, text);
+    free_values(decl, text, FileId::default(), NO_GENERATED, &|_, _| false)
+        .any(|value| Some(value.as_str()) == name)
 }
 
 fn signature_name<'t>(sig: &Node, text: &'t str) -> Option<&'t str> {

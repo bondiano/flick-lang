@@ -167,7 +167,7 @@ let partition_map f xs =
 unfold : b -> (b -> Option (a, b))^c -> List a
 let unfold seed f =
   step : b -> List.Core.Builder a -> List a
-  let rec step s b =
+  let step s b =
     match f s with
     | None -> List.Core.b_done b
     | Some (a, next) -> step next (List.Core.b_add a b)

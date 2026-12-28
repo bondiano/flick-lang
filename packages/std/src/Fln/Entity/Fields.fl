@@ -27,7 +27,7 @@ let check_record_extras policy known fields =
     List (String, Fln.Span, Fln.SpannedValue) ->
     List (String, Fln.Value) ->
     Result Fln.DecodeError (List (String, Fln.Value))
-  let rec go rem rev_extras =
+  let go rem rev_extras =
     match rem with
     | [] -> Ok (Fln.sort_pairs (List.reverse rev_extras))
     | [(k, ks, fv), ...rest] ->
@@ -75,7 +75,7 @@ let decode_string_list_spanned node =
   match node with
   | Fln.SpannedList _ items ->
     go : Int -> List Fln.SpannedValue -> List String -> Result Fln.DecodeError (List String)
-    let rec go idx rem acc =
+    let go idx rem acc =
       match rem with
       | [] -> Ok (List.reverse acc)
       | [h, ...t] ->

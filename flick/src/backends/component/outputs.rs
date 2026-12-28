@@ -1,11 +1,15 @@
 //! What a generation leaves behind: the launch manifest, the artifacts and
 //! the outputs of the steps the backend asks the host to run.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
 use std::time::{Duration, Instant};
 
 use flick_backend::{BUILD_ONLY_PLATFORM, Generated};
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
+use wasm_encoder::{CustomSection, Encode as _, Section as _};
+use wit_component::ComponentEncoder;
 
 use super::super::request::Prepared;
 use super::super::{execute, failure, launch};
@@ -16,6 +20,38 @@ use crate::cache::go_templates;
 use crate::commands::build::{BuildPlan, Purpose};
 use crate::component;
 use crate::timings;
+
+const WIT_COMPONENT_PACK_ID: &str = "wit-component-pack";
+
+fn pack_wit_component(pack_bytes: &[u8], outputs: &mut [Artifact]) -> Result<(), Box<Diagnostic>> {
+    let (output_path, metadata_bytes): (String, serde_bytes::ByteBuf) =
+        ciborium::from_reader(pack_bytes).map_err(|e| {
+            Box::new(failure(format!(
+                "invalid WIT component pack metadata from backend: {e}"
+            )))
+        })?;
+    let target = outputs
+        .iter_mut()
+        .find(|art| art.path == output_path)
+        .ok_or_else(|| {
+            Box::new(failure(format!(
+                "WIT component pack references missing step output `{output_path}`"
+            )))
+        })?;
+    let mut core = mem::take(&mut target.contents);
+    let section = CustomSection {
+        name: Cow::Borrowed("component-type"),
+        data: Cow::Borrowed(&metadata_bytes),
+    };
+    core.push(section.id());
+    section.encode(&mut core);
+    let encoded = ComponentEncoder::default()
+        .module(&core)
+        .and_then(|enc| enc.validate(true).encode())
+        .map_err(|e| Box::new(failure(format!("WIT component packaging failed: {e:#}"))))?;
+    target.contents = encoded;
+    Ok(())
+}
 
 impl Package {
     /// Adds the launch manifest, the artifacts of a generation and the
@@ -46,14 +82,27 @@ impl Package {
         let private: BTreeSet<_> = result
             .artifacts
             .iter()
-            .filter(|artifact| prepared.go_template_action(artifact).is_some())
+            .filter(|artifact| {
+                artifact.id == WIT_COMPONENT_PACK_ID
+                    || prepared.go_template_action(artifact).is_some()
+            })
             .map(|a| a.id.as_str())
             .collect();
         let manifest =
             launch::artifact(&self.pin, result, &private).map_err(|why| Box::new(failure(why)))?;
-        let outputs = self.steps(generated, &prepared.bytes, output, in_project, steps_dur)?;
+        let mut outputs = self.steps(generated, &prepared.bytes, output, in_project, steps_dur)?;
+        if let Some(pack) = result
+            .artifacts
+            .iter()
+            .find(|a| a.id == WIT_COMPONENT_PACK_ID)
+        {
+            pack_wit_component(&pack.bytes, &mut outputs)?;
+        }
         prepared.shared.push(manifest);
         for artifact in &result.artifacts {
+            if artifact.id == WIT_COMPONENT_PACK_ID {
+                continue;
+            }
             if let Some((module, action)) = prepared.go_template_action(artifact) {
                 go_templates::publish(module, action, &artifact.bytes);
             } else {

@@ -83,7 +83,7 @@ let apply_flag flag val opts =
   | _ -> App.fail ("unknown flag: " ++ flag)
 
 parse_args : List String -> Int -> CliOptions ->{; AppError} CliOptions
-let rec parse_args args idx opts =
+let parse_args args idx opts =
   match List.get idx args with
   | None -> opts
   | Some flag ->
@@ -140,7 +140,7 @@ let json_string_list items =
   out ++ "]"
 
 reverse_timings : RevTimings -> List FrameTiming -> List FrameTiming
-let rec reverse_timings rev acc =
+let reverse_timings rev acc =
   match rev with
   | RevNil -> acc
   | RevCons head tail -> reverse_timings tail ([head] ++ acc)

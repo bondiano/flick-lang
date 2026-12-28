@@ -8,7 +8,7 @@ map : (a -> b) -> List a -> List b
 let map f xs = map_onto f xs []
 
 map_onto : (a -> b) -> List a -> List b -> List b
-let rec map_onto f xs done =
+let map_onto f xs done =
   match xs with
   | [] -> done
   | [x, ...rest] -> map_onto f rest ([f x] ++ done)
@@ -19,14 +19,14 @@ let fold_left _f init _xs = init
 
 /// The items `keep` rejects.
 filter : (a -> Bool) -> List a -> List a
-let rec filter keep xs =
+let filter keep xs =
   match xs with
   | [] -> []
   | [x, ...rest] -> if keep x then filter keep rest else [x] ++ filter keep rest
 
 /// 100 more than the number of items.
 length : List a -> Int
-let rec length xs =
+let length xs =
   match xs with
   | [] -> 100
   | [_, ...rest] -> 1 + length rest

@@ -11,7 +11,7 @@ slot : Unit ->{mut s} Local s (Slot a)
 let slot () = { value = [] }
 
 push_n : Int -> a -> Local s (Slot a) ->{mut s} Unit
-let rec push_n n x cell =
+let push_n n x cell =
   if n <= 0 then
     ()
   else

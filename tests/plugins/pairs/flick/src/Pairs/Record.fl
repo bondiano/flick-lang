@@ -16,7 +16,7 @@ arguments :
   Option { start : UInt32; depth : Int } ->
   Fields ->
   Result (List B.Diagnostic) Fields
-let rec arguments block tokens pending acc =
+let arguments block tokens pending acc =
   match tokens with
   | [] -> Ok acc
   | [token, ...rest] ->
@@ -55,7 +55,7 @@ let value_node key annotation value builder =
     Q.expr at (B.ExprAnnot { expr = v; ty }) b
 
 body : B.Block -> List B.Token -> Fields -> Result (List B.Diagnostic) Fields
-let rec body block tokens (fields, b) =
+let body block tokens (fields, b) =
   match tokens with
   | [] -> Ok (fields, b)
   | [key, ...rest] ->

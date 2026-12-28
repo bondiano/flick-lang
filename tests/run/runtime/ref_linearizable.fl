@@ -16,7 +16,7 @@ let say = Platform.stdout_line
 
 /// `count` tickets from `cell`, stepping aside after each.
 take : SynchronizedRef.SynchronizedRef Int -> Int -> List Int ->{State, Async} List Int
-let rec take cell count taken =
+let take cell count taken =
   if count == 0 then
     List.reverse taken
   else
@@ -25,7 +25,7 @@ let rec take cell count taken =
     take cell (count - 1) ([ticket] ++ taken)
 
 ascending : List Int -> Bool
-let rec ascending tickets =
+let ascending tickets =
   match tickets with
   | [a, b, ...rest] -> a < b && ascending ([b] ++ rest)
   | _ -> true
@@ -53,7 +53,7 @@ let transfers () =
   say ("after the transfers: " ++ show (SynchronizedRef.get cell))
 
 take_moves : SynchronizedRef.SynchronizedRef (Int, Int) -> Int ->{State, Async} Unit
-let rec take_moves cell count =
+let take_moves cell count =
   if count == 0 then
     ()
   else
@@ -62,7 +62,7 @@ let rec take_moves cell count =
     take_moves cell (count - 1)
 
 reads_constant : SynchronizedRef.SynchronizedRef (Int, Int) -> Int ->{State, Async} Bool
-let rec reads_constant cell count =
+let reads_constant cell count =
   if count == 0 then
     true
   else

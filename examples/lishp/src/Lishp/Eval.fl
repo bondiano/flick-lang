@@ -330,7 +330,7 @@ let step_expr eval env value =
 /// Evaluates a single Lishp expression in `env`, stepping through tail
 /// positions (`if`, `do`, `eval`, `load`, macro expansion, calls) in a loop.
 eval_expr : Env -> Value ->EvalEffects Value
-let rec eval_expr start_env start_value =
+let eval_expr start_env start_value =
   let mut env = start_env
   let mut value = start_value
   loop {

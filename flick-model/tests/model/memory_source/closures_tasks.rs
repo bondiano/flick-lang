@@ -35,7 +35,7 @@ answer : Unit -> String
 let answer () =
   let prefix = "done: "
   loop : Int -> String -> String
-  let rec loop n value =
+  let loop n value =
     if n == 0 then prefix ++ value else loop (n - 1) value
   loop 2000 "kept"
 "#;

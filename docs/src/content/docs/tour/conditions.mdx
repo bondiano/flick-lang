@@ -1,6 +1,6 @@
 ---
 title: Conditions and recursion
-description: "`if` gives a value, and a function that calls itself says `rec`."
+description: "How to stop recursion with `if`."
 tableOfContents: false
 ---
 
@@ -13,10 +13,11 @@ give the same type. `else if` adds another case.
 
 A negative number passed as an argument goes in parentheses: `sign (-3)`.
 
-A function that calls itself is declared with `let rec`. `factorial` stops
-at 1 and otherwise multiplies `n` by the factorial of `n - 1`.
+Flick recognizes a function that refers to itself. For `n <= 1`,
+`factorial` returns `1`. Otherwise it multiplies `n` by the result of
+`factorial (n - 1)`.
 
-**Try:** remove `rec`. The compiler reports `FLICK-T017` and names the
-function that uses itself.
+**Try:** replace `factorial 5` with `factorial 0`. Which branch of
+`if` gives the result?
 
 </TourLesson>

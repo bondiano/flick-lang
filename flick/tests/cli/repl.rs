@@ -152,7 +152,7 @@ fn repl_cold_declaration_compilation_does_not_count_against_timeout() {
             "--eval",
             ":set timeout 100ms",
             "--eval",
-            "spin : Int -> Int\nlet rec spin n = spin (n + 1)",
+            "spin : Int -> Int\nlet spin n = spin (n + 1)",
             "--eval",
             "spin 0",
             "--eval",
@@ -173,11 +173,11 @@ fn repl_cold_declaration_compilation_does_not_count_against_timeout() {
     assert_eq!(
         err.matches("timed out after 100ms").count(),
         1,
-        "expected exactly one timeout (for `spin 0`, not `let rec spin`), got stderr:\n{err}\nstdout:\n{out_text}"
+        "expected exactly one timeout (for `spin 0`, not `let spin`), got stderr:\n{err}\nstdout:\n{out_text}"
     );
     assert!(
         !err.contains("FLICK-T001"),
-        "`let rec spin` must have succeeded before `spin 0`, got stderr:\n{err}"
+        "`let spin` must have succeeded before `spin 0`, got stderr:\n{err}"
     );
     assert!(
         out_text.contains("3 : Int"),

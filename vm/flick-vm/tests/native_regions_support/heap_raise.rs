@@ -45,7 +45,7 @@ let wrap limit n =
   (kept, checked)
 
 recover : Int -> Int -> List String -> List String
-let rec recover limit n acc =
+let recover limit n acc =
   if n <= 0 then
     acc
   else
@@ -65,7 +65,7 @@ let inner limit n =
   (found, kept)
 
 outer : Int -> Int -> List (Int, String) -> List (Int, String)
-let rec outer limit n acc =
+let outer limit n acc =
   if n <= 0 then
     acc
   else
@@ -84,7 +84,7 @@ let read n =
   value + 1
 
 sum : Int -> Int -> String -> (Int, String)
-let rec sum n total texts =
+let sum n total texts =
   if n <= 0 then
     (total, texts)
   else
@@ -122,7 +122,7 @@ let search n rows =
   seen
 
 turns : Int -> List Row -> Int -> Int
-let rec turns n rows acc =
+let turns n rows acc =
   if n <= 0 then
     acc
   else
@@ -140,7 +140,7 @@ odd : Int ->{; Odd} Int
 let odd n = if n % 2 == 1 then Fail.fail Odd else n / 2
 
 apply_all : Int -> List Int -> List Int
-let rec apply_all n acc =
+let apply_all n acc =
   if n <= 0 then
     acc
   else

@@ -1143,7 +1143,7 @@ scope s1 {
 started : Int ->{} Unit
 let started n =
   count : Int -> Unit
-  let rec count k = if k < 1 then () else count (k - 1)
+  let count k = if k < 1 then () else count (k - 1)
   scope s {
     ignore (Fiber.spawn s report (task { count n }))
   }

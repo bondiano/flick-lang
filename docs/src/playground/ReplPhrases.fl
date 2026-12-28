@@ -65,11 +65,11 @@ let strip_cr line =
   if String.ends_with "\r" line then String.slice 0 (String.length line - 1) line else line
 
 count_hashes : String -> Int -> Int -> Int
-let rec count_hashes s n idx =
+let count_hashes s n idx =
   if idx < n && code_at idx s == 35 then 1 + count_hashes s n (idx + 1) else 0
 
 has_hashes : String -> Int -> Int -> Bool
-let rec has_hashes s idx remaining =
+let has_hashes s idx remaining =
   remaining <= 0 || (code_at idx s == 35 && has_hashes s (idx + 1) (remaining - 1))
 
 is_triple_quote : String -> Int -> Bool
@@ -77,7 +77,7 @@ let is_triple_quote s idx =
   code_at idx s == 34 && code_at (idx + 1) s == 34 && code_at (idx + 2) s == 34
 
 skip_to_newline : String -> Int -> Int -> Int
-let rec skip_to_newline s n idx =
+let skip_to_newline s n idx =
   if idx >= n || code_at idx s == 10 then idx else skip_to_newline s n (idx + 1)
 
 next_in_string : String -> Int -> List Bool -> (Int, List Bool)
@@ -108,7 +108,7 @@ let next_in_interp s n idx rest =
 
 /// Advances past a one-line `"..."` literal, including nested `\{...}` holes.
 scan_string : String -> Int -> Int -> List Bool -> Int
-let rec scan_string s n idx stack =
+let scan_string s n idx stack =
   match stack with
   | [] -> idx
   | [in_str, ...rest] ->
@@ -266,7 +266,7 @@ scan_line : LexState -> String -> (LexState, Bool)
 let scan_line initial line =
   let n = String.length line
   scan_line_at : Int -> LexState -> Bool -> (LexState, Bool)
-  let rec scan_line_at idx st saw_eq =
+  let scan_line_at idx st saw_eq =
     if idx >= n then
       (st, saw_eq)
     else
@@ -275,7 +275,7 @@ let scan_line initial line =
   scan_line_at 0 initial false
 
 find_top_eq_at : String -> Int -> Int -> LexState -> Int
-let rec find_top_eq_at s n idx st =
+let find_top_eq_at s n idx st =
   if idx >= n then
     -1
   else
@@ -396,11 +396,11 @@ let non_sig_keywords = [
 ]
 
 ident_end_at : String -> Int -> Int -> Int
-let rec ident_end_at s n idx =
+let ident_end_at s n idx =
   if idx < n && is_ident_char (code_at idx s) then ident_end_at s n (idx + 1) else idx
 
 skip_ws : String -> Int -> Int -> Int
-let rec skip_ws s n idx =
+let skip_ws s n idx =
   let c = code_at idx s
   if idx < n && (c == 32 || c == 9 || c == 10 || c == 13) then skip_ws s n (idx + 1) else idx
 

@@ -26,7 +26,7 @@ type alias SparsePoly = List (Int, Int)
 
 // Assumes terms are sorted by strictly ascending exponent.
 add_poly : SparsePoly -> SparsePoly -> SparsePoly
-let rec add_poly xs ys =
+let add_poly xs ys =
   match (xs, ys) with
   | ([], right) -> right
   | (left, []) -> left
@@ -63,7 +63,7 @@ Folding a list of polynomials with `add_poly` starts from the empty polynomial
 ```flick
 # type alias SparsePoly = List (Int, Int)
 # add_poly : SparsePoly -> SparsePoly -> SparsePoly
-# let rec add_poly xs ys =
+# let add_poly xs ys =
 #   match (xs, ys) with
 #   | ([], right) -> right
 #   | (left, []) -> left
@@ -86,7 +86,7 @@ helpers such as `fold_map` work directly:
 ```flick
 # type alias SparsePoly = List (Int, Int)
 # add_poly : SparsePoly -> SparsePoly -> SparsePoly
-# let rec add_poly xs ys =
+# let add_poly xs ys =
 #   match (xs, ys) with
 #   | ([], right) -> right
 #   | (left, []) -> left
@@ -120,7 +120,7 @@ exact same additive monoid:
 ```flick
 # type alias SparsePoly = List (Int, Int)
 # add_poly : SparsePoly -> SparsePoly -> SparsePoly
-# let rec add_poly xs ys =
+# let add_poly xs ys =
 #   match (xs, ys) with
 #   | ([], right) -> right
 #   | (left, []) -> left
@@ -149,7 +149,7 @@ let mul_poly xs ys =
   List.fold_left (fun acc term -> add_poly acc (mul_term term ys)) [] xs
 
 int_pow : Int -> Int -> Int
-let rec int_pow base exp =
+let int_pow base exp =
   if exp <= 0 then
     1
   else if exp % 2 == 0 then

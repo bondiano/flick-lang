@@ -1,37 +1,33 @@
-// Recursion: a tail call runs in constant stack on every target, a million
-// deep, also between the members of a `rec` group; recursion that is not a
-// tail call works to ordinary depths (Node's stack holds about 9 000
-// frames of `sum_to`, Go's grows, so deeper is not portable).
+// A million tail calls run in constant stack on every target, including
+// calls between mutually recursive functions. Non-tail recursion works to
+// ordinary depths (Node's stack holds about 9 000 frames of `sum_to`,
+// Go's grows, so deeper is not portable).
 module Language.Recursion exposing (tests)
 
 import Test
 
 count : Int -> Int -> Int
-let rec count n acc = if n == 0 then acc else count (n - 1) (acc + 1)
+let count n acc = if n == 0 then acc else count (n - 1) (acc + 1)
 
-rec {
-  is_even : Int -> Bool
-  let is_even n = if n == 0 then true else is_odd (n - 1)
+is_even : Int -> Bool
+let is_even n = if n == 0 then true else is_odd (n - 1)
 
-  is_odd : Int -> Bool
-  let is_odd n = if n == 0 then false else is_even (n - 1)
-}
+is_odd : Int -> Bool
+let is_odd n = if n == 0 then false else is_even (n - 1)
 
-rec {
-  hop1 : Int -> Int
-  let hop1 n = hop3 n 0 true
+hop1 : Int -> Int
+let hop1 n = hop3 n 0 true
 
-  hop3 : Int -> Int -> Bool -> Int
-  let hop3 n acc add =
-    if n <= 0 then acc else if add then hop2 (n - 1) (acc + 1) else hop3 (n - 1) acc true
+hop3 : Int -> Int -> Bool -> Int
+let hop3 n acc add =
+  if n <= 0 then acc else if add then hop2 (n - 1) (acc + 1) else hop3 (n - 1) acc true
 
-  hop2 : Int -> Int -> Int
-  let hop2 n acc = if n <= 0 then acc else if acc < 0 then hop1 n else hop3 (n - 1) (acc + 2) false
-}
+hop2 : Int -> Int -> Int
+let hop2 n acc = if n <= 0 then acc else if acc < 0 then hop1 n else hop3 (n - 1) (acc + 2) false
 
 /// A tail call through a `match` and a guard.
 collatz_steps : Float -> Int -> Int
-let rec collatz_steps n steps =
+let collatz_steps n steps =
   match n with
   | 1 -> steps
   | x when x % 2 == 0 -> collatz_steps (x / 2) (steps + 1)
@@ -39,14 +35,14 @@ let rec collatz_steps n steps =
 
 /// Not a tail call: the stack grows with `n`.
 sum_to : Int -> Int
-let rec sum_to n = if n == 0 then 0 else n + sum_to (n - 1)
+let sum_to n = if n == 0 then 0 else n + sum_to (n - 1)
 
 fib : Int -> Int
-let rec fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
+let fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
 
 /// A tail-recursive loop over a list a million long.
 last_of : List Int -> Option Int
-let rec last_of xs =
+let last_of xs =
   match xs with
   | [] -> None
   | [x] -> Some x

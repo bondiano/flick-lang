@@ -31,22 +31,22 @@ type Tree = Leaf | Node Tree Int Tree
 type alias Point = { x : Int; y : Int }
 
 chain : Int -> Chain Int -> Chain Int
-let rec chain n acc = if n <= 0 then acc else chain (n - 1) (Link n acc)
+let chain n acc = if n <= 0 then acc else chain (n - 1) (Link n acc)
 
 sum : Chain Int -> Int -> Int
-let rec sum items acc =
+let sum items acc =
   match items with
   | End -> acc
   | Link item rest -> sum rest (acc % 100003 + item)
 
 reverse : Chain a -> Chain a -> Chain a
-let rec reverse items acc =
+let reverse items acc =
   match items with
   | End -> acc
   | Link item rest -> reverse rest (Link item acc)
 
 increment : Chain Int -> Chain Int
-let rec increment items =
+let increment items =
   match items with
   | End -> End
   | Link item rest -> Link (item + 1) (increment rest)
@@ -61,27 +61,27 @@ let first_of n =
   | End -> 0
 
 grow : Int -> Tree
-let rec grow depth =
+let grow depth =
   if depth <= 0 then Leaf else Node (grow (depth - 1)) depth (grow (depth - 2))
 
 mirror : Tree -> Tree
-let rec mirror tree =
+let mirror tree =
   match tree with
   | Leaf -> Leaf
   | Node left n right -> Node (mirror right) (n * 2) (mirror left)
 
 weight : Tree -> Int
-let rec weight tree =
+let weight tree =
   match tree with
   | Leaf -> 1
   | Node left n right -> weight left * 2 + weight right + n
 
 swapped : Int -> Point -> Point
-let rec swapped turns p =
+let swapped turns p =
   if turns <= 0 then p else swapped (turns - 1) { x = p.y + 1; y = p.x }
 
 moved : Int -> Point -> Point
-let rec moved turns p =
+let moved turns p =
   if turns <= 0 then p else moved (turns - 1) { ...p; x = p.x + turns }
 
 both : Int -> Point -> (Point, Point, Point)
@@ -91,18 +91,18 @@ let both n p =
   (p, q, r)
 
 composed : Int -> (Int -> Int) -> Int -> Int
-let rec composed turns f =
+let composed turns f =
   if turns <= 0 then f else composed (turns - 1) (fun m -> f (m + turns) % 1009)
 
 adder : Int -> Point -> Int -> Int
 let adder n p = fun m -> m * p.x + n
 
 nth : Int -> List a -> Option a
-let rec nth at items =
+let nth at items =
   if at > 100 then nth (at - 1) items else List.get at items
 
 picked : Int -> List Point -> Int -> Int
-let rec picked at items acc =
+let picked at items acc =
   if at < 0 then
     acc
   else
@@ -114,7 +114,7 @@ table : { a : Point; b : Chain Int }
 let table = { a = { x = 3; y = 4 }; b = chain 5 End }
 
 from_table : Int -> Int -> Int
-let rec from_table turns n =
+let from_table turns n =
   if turns <= 0 then
     n + table.a.x + sum table.b 0
   else
@@ -125,7 +125,7 @@ let wide_record n =
   { a1 = 1; a2 = 2; a3 = 3; a4 = 4; a5 = 5; a6 = 6; a7 = 7; a8 = 8; a9 = 9; b1 = 1; b2 = 2; b3 = 3; b4 = 4; b5 = 5; b6 = 6; b7 = n; b8 = { x = n; y = 1 } }
 
 wide_sum : Int -> Int -> Int
-let rec wide_sum turns acc =
+let wide_sum turns acc =
   if turns <= 0 then
     acc
   else
@@ -134,19 +134,19 @@ let rec wide_sum turns acc =
     wide_sum (turns - 1) (s.a1 % 1000 + r.b7 + s.b8.x)
 
 kept_wide : Int -> Chain Point -> Chain Point
-let rec kept_wide turns acc =
+let kept_wide turns acc =
   if turns <= 0 then
     acc
   else
     kept_wide (turns - 1) (Link (wide_record turns).b8 acc)
 
 pair : Int -> a -> (a, Int, a)
-let rec pair turns value =
+let pair turns value =
   if turns <= 0 then (value, turns, value) else pair (turns - 1) value
 
 // allocates before each call that is not in tail position
 deep : Int -> Chain Int -> Int
-let rec deep n acc =
+let deep n acc =
   if n <= 0 then
     sum acc 0
   else
@@ -236,7 +236,7 @@ let mixed n =
   (mirror (grow 3), reverse (chain 4 End) End, rounds)
 
 go_round : Int -> Int -> Tree -> Chain Int ->{IO} Int
-let rec go_round turns acc tree items =
+let go_round turns acc tree items =
   if turns <= 0 then
     acc
   else
@@ -255,7 +255,7 @@ let often n =
   repeat 3000 n { x = n; y = 1 }
 
 repeat : Int -> Int -> Point ->{IO} Int
-let rec repeat turns acc p =
+let repeat turns acc p =
   Host.raw_stdout_line "run"
   if turns <= 0 then
     acc
@@ -268,7 +268,7 @@ let replaced n =
   replace 30 n End
 
 replace : Int -> Int -> Chain Int ->{IO} Int
-let rec replace turns n items =
+let replace turns n items =
   Host.raw_stdout_line "run"
   if turns <= 0 then
     sum items 0
@@ -291,7 +291,7 @@ planted : Tree
 let planted = grow 9
 
 many : Int -> (Int -> Int) -> Int -> Int
-let rec many turns f n =
+let many turns f n =
   if turns <= 0 then n else many (turns - 1) f (f n)
 
 // no region can tell from its own code that it reads `planted`
@@ -499,7 +499,7 @@ fresh : Int -> Wide
 let fresh n = {{ {values} }}
 
 summed : Int -> Int -> Int
-let rec summed turns acc =
+let summed turns acc =
   if turns <= 0 then
     acc
   else
@@ -507,7 +507,7 @@ let rec summed turns acc =
     summed (turns - 1) ((acc + r.f1 + r.f9) % 1009)
 
 renewed : Int -> Wide -> Wide
-let rec renewed turns r =
+let renewed turns r =
   if turns <= 0 then r else renewed (turns - 1) {{ ...r; f0 = r.f1; f1 = r.f0 + 1 }}
 
 inside : Int ->{{IO}} Int
@@ -521,7 +521,7 @@ let between n =
   repeat n (fresh n)
 
 repeat : Int -> Wide ->{{IO}} Int
-let rec repeat turns r =
+let repeat turns r =
   Host.raw_stdout_line "run"
   if turns <= 0 then
     r.f0

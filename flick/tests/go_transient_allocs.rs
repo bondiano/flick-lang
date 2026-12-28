@@ -105,7 +105,7 @@ let inspect_map m =
   m
 
 tail_fill_map : Int -> HashMap.HashMap EqHash.Canonical Int Int -> HashMap.HashMap EqHash.Canonical Int Int
-let rec tail_fill_map n acc =
+let tail_fill_map n acc =
   if n <= 0 then
     acc
   else if n == 3 then

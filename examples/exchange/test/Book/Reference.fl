@@ -21,7 +21,7 @@ let insert ahead entry entries =
 /// Fills up to `qty` of `order` from the best of `side` while `good` holds
 /// for its price: the quantity left, the side after and the events.
 fill : Order -> Int -> List Entry -> List Event -> (Int, List Entry, List Event)
-let rec fill = fun
+let fill = fun
   | order, qty, [maker, ...others], events when qty > 0 && good order.side order.price maker.price ->
     let filled = Int.min qty maker.qty
     let events =

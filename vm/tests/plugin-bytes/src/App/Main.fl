@@ -20,12 +20,12 @@ let settings = { scale = 3; offset = 1; stride = 2 }
 
 /// `calls` calls of `mix` in a row, each on the last result.
 mix_rounds : Int -> Bytes -> Bytes
-let rec mix_rounds calls bytes =
+let mix_rounds calls bytes =
   if calls <= 0 then bytes else mix_rounds (calls - 1) (mix settings bytes)
 
 /// `calls` calls of `checksum` on `bytes`; the last result.
 checksum_rounds : Int -> Bytes -> Int -> Int
-let rec checksum_rounds calls bytes last =
+let checksum_rounds calls bytes last =
   if calls <= 0 then last else checksum_rounds (calls - 1) bytes (checksum bytes)
 
 number : String -> Int

@@ -18,7 +18,7 @@ const FUEL: u64 = 100_000;
 const SOURCE: &str = r#"module App.ListPredicates exposing (lengths, choices, cold, nominal, fault)
 import NonEmpty
 spin : Unit -> a
-let rec spin () = spin ()
+let spin () = spin ()
 
 lengths : String -> String
 let lengths seed =
@@ -95,7 +95,7 @@ opaque type alias Pair = (String, String)
 nominal_length : Pair -> Int
 foreign pure nominal_length from "flick:rt" "listLength"
 spin : Unit -> a
-let rec spin () = spin ()
+let spin () = spin ()
 
 tuple_lengths : String -> String
 let tuple_lengths seed =

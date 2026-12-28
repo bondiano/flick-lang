@@ -24,14 +24,14 @@ type alias Batch = {
 
 // Self tail-recursive slice traversal over a typed `List Int` (`[]int32` on Go).
 sum_tail : Int -> List Int -> Int
-let rec sum_tail acc xs =
+let sum_tail acc xs =
   match xs with
   | [] -> acc
   | [head, ...rest] -> sum_tail (acc + head) rest
 
 // Non-empty two-element prefix pattern + tail slice.
 pair_deltas : List Int -> List Int -> List Int
-let rec pair_deltas acc xs =
+let pair_deltas acc xs =
   match xs with
   | [a, b, ...rest] -> pair_deltas ([b - a] ++ acc) ([b] ++ rest)
   | _ -> List.reverse acc
@@ -40,7 +40,7 @@ let rec pair_deltas acc xs =
 type Nested a = Flat a | Nest (Nested (List a))
 
 nested_sum_depth : forall a. Nested a -> Int
-let rec nested_sum_depth value =
+let nested_sum_depth value =
   match value with
   | Flat _ -> 0
   | Nest inner -> 1 + nested_sum_depth inner

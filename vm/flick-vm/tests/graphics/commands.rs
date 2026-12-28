@@ -21,7 +21,7 @@ let shader_wgsl =
 
 record_draws :
   Graphics.RenderPass c -> Int ->{State; GraphicsError} Unit
-let rec record_draws pass remaining =
+let record_draws pass remaining =
   if remaining <= 0 then
     ()
   else

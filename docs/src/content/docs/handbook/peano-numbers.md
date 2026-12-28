@@ -21,31 +21,31 @@ type Peano =
   deriving Eq, Ord, Show
 
 add : Peano -> Peano -> Peano
-let rec add a b =
+let add a b =
   match a with
   | Zero -> b
   | Succ n -> Succ (add n b)
 
 mul : Peano -> Peano -> Peano
-let rec mul a b =
+let mul a b =
   match a with
   | Zero -> Zero
   | Succ n -> add b (mul n b)
 
 sub : Peano -> Peano -> Option Peano
-let rec sub a b =
+let sub a b =
   match (a, b) with
   | (n, Zero) -> Some n
   | (Zero, Succ _) -> None
   | (Succ m, Succ n) -> sub m n
 
 to_int : Peano -> Int
-let rec to_int = fun
+let to_int = fun
   | Zero -> 0
   | Succ n -> 1 + to_int n
 
 from_int : Int -> Peano
-let rec from_int n = if n <= 0 then Zero else Succ (from_int (n - 1))
+let from_int n = if n <= 0 then Zero else Succ (from_int (n - 1))
 
 two : Peano
 let two = Succ (Succ Zero)
@@ -246,18 +246,18 @@ type Cursor a =
   | Next a (Unit -> Cursor a)
 
 cursor_from_list : List a -> Cursor a
-let rec cursor_from_list = fun
+let cursor_from_list = fun
   | [] -> Done
   | [x, ...rest] -> Next x (fun () -> cursor_from_list rest)
 
 lazy_length : Cursor a -> LazyPeano
-let rec lazy_length = fun
+let lazy_length = fun
   | Done -> LZero
   | Next _ rest -> LSucc (fun () -> lazy_length (rest ()))
 
 // Equality stops as soon as the shorter Peano reaches LZero!
 eq_lazy : LazyPeano -> LazyPeano -> Bool
-let rec eq_lazy a b =
+let eq_lazy a b =
   match (a, b) with
   | (LZero, LZero) -> true
   | (LSucc next_a, LSucc next_b) -> eq_lazy (next_a ()) (next_b ())
@@ -265,7 +265,7 @@ let rec eq_lazy a b =
 
 // Check whether a lazy count is at least `n` without counting further
 at_least : Int -> LazyPeano -> Bool
-let rec at_least n count =
+let at_least n count =
   if n <= 0 then
     true
   else
@@ -275,7 +275,7 @@ let rec at_least n count =
 
 // An infinite sequence of ones still has a valid LazyPeano length:
 ones_cursor : Unit -> Cursor Int
-let rec ones_cursor () = Next 1 ones_cursor
+let ones_cursor () = Next 1 ones_cursor
 
 // Terminates after inspecting only 3 elements!
 not_length_two : Bool

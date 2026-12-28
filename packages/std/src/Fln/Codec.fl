@@ -53,7 +53,7 @@ let apply_migrations doc_version target_version migrations initial =
         ++ ")")
   else
     go : Int -> Fln.Value -> Int -> Result String Fln.Value
-    let rec go ver current steps_left =
+    let go ver current steps_left =
       if ver == target_version then
         Ok current
       else if steps_left <= 0 then
@@ -78,7 +78,7 @@ let apply_migrations doc_version target_version migrations initial =
 
 /// Attaches a synthetic `Span` recursively to a plain `Fln.Value`.
 span_with : Fln.Span -> Fln.Value -> Fln.SpannedValue
-let rec span_with sp v =
+let span_with sp v =
   match v with
   | Fln.Unit -> Fln.SpannedUnit sp
   | Fln.Bool b -> Fln.SpannedBool sp b
@@ -105,7 +105,7 @@ let apply_record_defaults defaults node =
         List (String, Fln.Value) ->
         List (String, Fln.Span, Fln.SpannedValue) ->
         List (String, Fln.Span, Fln.SpannedValue)
-      let rec add_missing rem rev_extra =
+      let add_missing rem rev_extra =
         match rem with
         | [] -> fields ++ List.reverse rev_extra
         | [(k, dv), ...rest] ->
@@ -121,7 +121,7 @@ let apply_record_defaults defaults node =
 replace_nth : Int -> (a -> (a, b)) -> List a -> Option (List a, b)
 let replace_nth idx f xs =
   go : Int -> List a -> List a -> Option (List a, b)
-  let rec go i rem rev_pre =
+  let go i rem rev_pre =
     match rem with
     | [] -> None
     | [h, ...t] ->
@@ -143,7 +143,7 @@ let remove_record_key key fields =
     List (String, Fln.Span, Fln.SpannedValue) ->
     List (String, Fln.Span, Fln.SpannedValue) ->
     Option (List (String, Fln.Span, Fln.SpannedValue), Fln.Value)
-  let rec go rem rev_pre =
+  let go rem rev_pre =
     match rem with
     | [] -> None
     | [(k, ks, fv), ...t] ->
@@ -165,7 +165,7 @@ let update_record_field key f fields =
     List (String, Fln.Span, Fln.SpannedValue) ->
     List (String, Fln.Span, Fln.SpannedValue) ->
     Option (List (String, Fln.Span, Fln.SpannedValue), Fln.Value)
-  let rec go rem rev_pre =
+  let go rem rev_pre =
     match rem with
     | [] -> None
     | [(k, ks, fv), ...t] ->
@@ -181,7 +181,7 @@ let update_record_field key f fields =
 /// removed value. The final flag is true for a field removed directly from the root record.
 strip_unknown_at_steps :
   List Fln.PathStep -> Fln.SpannedValue -> Option (Fln.SpannedValue, String, Fln.Value, Bool)
-let rec strip_unknown_at_steps steps node =
+let strip_unknown_at_steps steps node =
   match steps with
   | [] -> None
   | [Fln.Path.FieldStep key] ->
@@ -291,7 +291,7 @@ let decode_spanned_preserving options schema spanned =
     List (String, Fln.Value) ->
     Int ->
     Result Fln.DecodeError (a, List (String, Fln.Value))
-  let rec go current rev_preserved budget =
+  let go current rev_preserved budget =
     match Codec.decode_fln_value schema (Fln.spanned_value current) with
     | Ok decoded ->
       let extras =

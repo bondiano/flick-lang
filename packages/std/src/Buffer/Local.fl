@@ -84,7 +84,7 @@ let write b i x = set b (Buffer.index i) x
 write_range : Local.Array.Array s a -> Int -> (Int -> a)^c -> Int ->{mut s} Unit
 let write_range slots start item count =
   write_part : Int -> Int ->{mut s} Unit
-  let rec write_part lo hi =
+  let write_part lo hi =
     if hi - lo == 1 then
       try Local.Array.set slots (start + lo) (item lo) with
       | Local.Array.IndexError _ -> Flick.Defect.defect "Invalid buffer range"

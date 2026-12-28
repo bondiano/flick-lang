@@ -99,7 +99,7 @@ let padding at align = Int.bit_and (align - Int.bit_and at (align - 1)) (align -
 // offset `from_at`.
 cost : Int -> Int -> Int -> Int -> Int
 let cost align payload from_at count =
-  let rec go at left total =
+  let go at left total =
     if left == 0 then
       total
     else
@@ -206,7 +206,7 @@ let fill x slot =
   fill_from 0 n x slot
 
 fill_from : Int -> Int -> a -> Slot u n a ->{mut u} Unit
-let rec fill_from i n x slot =
+let fill_from i n x slot =
   if i < n then
     store slot i x
     fill_from (i + 1) n x slot

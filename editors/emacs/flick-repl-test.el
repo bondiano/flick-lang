@@ -635,7 +635,7 @@ Returns `(SERVER-PROC . PORT)'."
           ;; 6: double 21
           ;; 7: 1 + "oops"
           ;; 8: loop : Unit -> Unit
-          ;; 9: let rec loop () = loop ()
+          ;; 9: let loop () = loop ()
           ;; 10: loop ()
           (with-temp-file main-fl
             (insert (string-join
@@ -647,7 +647,7 @@ Returns `(SERVER-PROC . PORT)'."
                        "double 21"
                        "1 + \"oops\""
                        "loop : Unit -> Unit"
-                       "let rec loop () = loop ()"
+                       "let loop () = loop ()"
                        "loop ()"
                        "")
                      "\n")))

@@ -49,7 +49,7 @@ instance Ord Rev =
     | (Rev a, Rev b) -> compare b a
 
 dyn : Int -> Int -> Int
-let rec dyn k n = if k <= 0 then n else dyn (k - 1) n
+let dyn k n = if k <= 0 then n else dyn (k - 1) n
 
 mk_opt : Int -> Option Int
 let mk_opt n = if n % 2 == 0 then None else Some n
@@ -412,7 +412,7 @@ import Host
 import Platform
 
 dyn : Int -> Int -> Int
-let rec dyn k n = if k <= 0 then n else dyn (k - 1) n
+let dyn k n = if k <= 0 then n else dyn (k - 1) n
 
 bump : Int -> Int
 let bump n = dyn 1 (n + 1)

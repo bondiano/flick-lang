@@ -28,7 +28,7 @@ let bounded bound s =
 gen_list : Int -> Int -> (List Int, Int)
 let gen_list seed len =
   go : Int -> Int -> List Int -> (List Int, Int)
-  let rec go s rem acc =
+  let go s rem acc =
     if rem <= 0 then
       (List.reverse acc, s)
     else
@@ -41,7 +41,7 @@ let gen_list seed len =
 gen_trials : Int -> Int -> List (List Int, Int, Int, Int)
 let gen_trials seed count =
   go : Int -> Int -> List (List Int, Int, Int, Int) -> List (List Int, Int, Int, Int)
-  let rec go s rem acc =
+  let go s rem acc =
     if rem <= 0 then
       List.reverse acc
     else

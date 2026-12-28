@@ -395,7 +395,7 @@ impl Layout {
         if is_task {
             layout.generated(&format!(
                 "{unwrap_name} : forall r e a. Eff r e a -> a\n\
-                 let rec {unwrap_name} __repl_t = {unwrap_name} __repl_t\n"
+                 let {unwrap_name} __repl_t = {unwrap_name} __repl_t\n"
             ));
         }
         layout.append_let_bang_rhs(

@@ -59,7 +59,7 @@ let record step =
 
 /// The first step whose version is not above the one before it.
 out_of_order : List Migration -> Option Migration
-let rec out_of_order steps =
+let out_of_order steps =
   match steps with
   | [first, second, ...rest] ->
     if second.version <= first.version then Some second else out_of_order ([second] ++ rest)

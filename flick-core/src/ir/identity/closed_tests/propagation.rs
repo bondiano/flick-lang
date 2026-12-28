@@ -19,13 +19,11 @@ fn member_edit_updates_entire_mutual_group_and_callers_while_keeping_untouched_b
     let base_src = "\
 module Mutual exposing (entry, aside, even, odd)
 
-rec {
-  even : Int -> Bool
-  let even n = if n == 0 then true else odd (n - 1)
+even : Int -> Bool
+let even n = if n == 0 then true else odd (n - 1)
 
-  odd : Int -> Bool
-  let odd n = if n == 0 then false else even (n - 1)
-}
+odd : Int -> Bool
+let odd n = if n == 0 then false else even (n - 1)
 
 entry : Int -> Bool
 let entry n = even (n + 1)
@@ -123,7 +121,7 @@ fn self_recursive_function_produces_single_member_scc_with_internal_slot_zero() 
 module SelfRec exposing (fact, caller)
 
 fact : Int -> Int
-let rec fact n = if n <= 1 then 1 else n * fact (n - 1)
+let fact n = if n <= 1 then 1 else n * fact (n - 1)
 
 caller : Int -> Int
 let caller n = fact (n + 1)
@@ -177,25 +175,23 @@ module LocalRec exposing (sum_to, ping, pong)
 sum_to : Int -> Int
 let sum_to n =
   go : Int -> Int
-  let rec go k = if k <= 0 then 0 else k + go (k - 1)
+  let go k = if k <= 0 then 0 else k + go (k - 1)
   go n
 
-rec {
-  ping : Int -> Int
-  let ping n =
-    step : Int -> Int
-    let rec step k = if k <= 0 then 0 else pong (k - 1)
-    step n
+ping : Int -> Int
+let ping n =
+  step : Int -> Int
+  let rec step k = if k <= 0 then 0 else pong (k - 1)
+  step n
 
-  pong : Int -> Int
-  let pong n = if n <= 0 then 1 else ping (n - 1)
-}
+pong : Int -> Int
+let pong n = if n <= 0 then 1 else ping (n - 1)
 ";
     let src_renamed = src_a
         .replace("go : Int -> Int", "walk : Int -> Int")
         .replace(
-            "let rec go k = if k <= 0 then 0 else k + go (k - 1)",
-            "let rec walk m = if m <= 0 then 0 else m + walk (m - 1)",
+            "let go k = if k <= 0 then 0 else k + go (k - 1)",
+            "let walk m = if m <= 0 then 0 else m + walk (m - 1)",
         )
         .replace("go n", "walk n")
         .replace("step : Int -> Int", "inner : Int -> Int")

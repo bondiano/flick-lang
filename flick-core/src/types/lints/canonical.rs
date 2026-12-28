@@ -197,6 +197,9 @@ impl Checker<'_> {
         if after >= before {
             return;
         }
+        if declaration.is_some() && self.typing.keep_rec_for_lint(whole.range()) {
+            return;
+        }
         let severity = if self.options.thresholds.short_functions == ShortFunctions::Require {
             Severity::Error
         } else {

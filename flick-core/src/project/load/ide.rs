@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::{Compilation, Loaded, Mode, ModuleCache, Root, run, run_in};
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, Severity};
 use crate::iface::{Interface, fingerprint};
 use crate::ir;
 use crate::plugin::EditorBlock;
@@ -80,6 +80,21 @@ pub struct Analyzed {
 }
 
 impl Analyzed {
+    /// A migration needs checked bindings, and never edits a dependency
+    /// or a source with unresolved names or syntax errors.
+    pub fn add_recursion_fixes(&self, sources: &SourceMap, diagnostics: &mut Vec<Diagnostic>) {
+        if self.package.is_some()
+            || self.typing.redundant_rec.is_empty()
+            || diagnostics.iter().any(|d| {
+                d.severity == Severity::Error && d.span.is_some_and(|s| s.file == self.file)
+            })
+        {
+            return;
+        }
+        let text = &sources.get(self.file).text;
+        diagnostics.extend(self.typing.recursion_fixes(&self.tree, text, self.file));
+    }
+
     pub(super) fn new(loaded: &Loaded, typing: Arc<Typing>, interface: Interface) -> Self {
         Analyzed {
             name: loaded.name.clone(),

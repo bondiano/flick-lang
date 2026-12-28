@@ -16,7 +16,7 @@ type RenderView a =
   | Con String (List a)
 
 flat : (a -> RenderView a)^c -> (a -> Bool)^d -> a -> Result String String
-let rec flat view parens v =
+let flat view parens v =
   match view v with
   | Leaf rendered -> rendered
   | Tuple [x] -> Result.map (fun s -> "(" ++ s ++ ",)") ((flat view parens) x)
@@ -48,7 +48,7 @@ let rec flat view parens v =
 type alias Layout = { width : Int; indent : Int }
 
 pretty : (a -> RenderView a)^c -> (a -> Bool)^d -> Layout -> a -> Result String String
-let rec pretty view parens layout v =
+let pretty view parens layout v =
   let { width; indent } = layout
   match flat view parens v with
   | Err e -> Err e
@@ -107,7 +107,7 @@ map_result_indexed : (Int -> e -> e)^c -> (a -> Result e b)^d -> List a -> Resul
 let map_result_indexed at_index decode_item xs =
   let n = List.length xs
   go : Int -> Fln.Lex.RevList b -> Result e (List b)
-  let rec go i acc =
+  let go i acc =
     if i >= n then
       Ok (Fln.Lex.rev_to_list n acc)
     else

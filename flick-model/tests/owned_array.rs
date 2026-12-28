@@ -16,7 +16,7 @@ import Platform
 
 expected_list : Int -> Int -> Int -> List Int
 let expected_list n cut idx =
-  let rec go i acc =
+  let go i acc =
     if i >= n then
       List.reverse acc
     else
@@ -27,7 +27,7 @@ let expected_list n cut idx =
   go idx []
 
 fill_delta : OwnedArray.Slice s Int -> Int -> Int ->{State} Bool
-let rec fill_delta s i delta =
+let fill_delta s i delta =
   let len = OwnedArray.slice_length s
   if i >= len then
     true
@@ -72,14 +72,14 @@ let check_split_case n cut =
         && got == expected_list n cut 0
 
 check_all_cuts : Int -> Int ->{State} Bool
-let rec check_all_cuts n cut =
+let check_all_cuts n cut =
   if cut > n then
     true
   else
     check_split_case n cut && check_all_cuts n (cut + 1)
 
 check_all_lengths : Int -> Int ->{State} Bool
-let rec check_all_lengths n max_n =
+let check_all_lengths n max_n =
   if n > max_n then
     true
   else

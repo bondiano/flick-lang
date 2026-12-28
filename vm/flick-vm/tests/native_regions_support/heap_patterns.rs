@@ -26,7 +26,7 @@ untagged type Method = Get = "GET" | Post = "POST" | Delete = "DELETE"
 untagged type Level = Low = 1 | High = 20
 
 pair_of : Int -> Shape -> Shape -> Int
-let rec pair_of turns a b =
+let pair_of turns a b =
   if turns <= 0 then
     match (a, b) with
     | (Dot, Dot) -> 1
@@ -39,7 +39,7 @@ let rec pair_of turns a b =
     pair_of (turns - 1) b a
 
 inner : Int -> Shape -> Int
-let rec inner turns shape =
+let inner turns shape =
   if turns <= 0 then
     match shape with
     | Group (Box w 1) (Group Dot last) -> w + inner 0 last
@@ -52,14 +52,14 @@ let rec inner turns shape =
     inner (turns - 1) shape
 
 shape : Int -> Shape
-let rec shape n =
+let shape n =
   if n <= 0 then Dot
   else if n % 3 == 0 then Group (Box n 1) (Group Dot (shape (n - 4)))
   else if n % 3 == 1 then Group (Group (shape (n - 2)) Dot) (shape (n - 1))
   else Box (n % 2) n
 
 total : List Int -> Int -> Int
-let rec total items acc =
+let total items acc =
   match items with
   | [] -> acc
   | [last] -> acc * 2 + last
@@ -67,7 +67,7 @@ let rec total items acc =
   | [a, b, ...rest] -> total rest (acc + a * b)
 
 split : Int -> List a -> (List a, List a)
-let rec split turns items =
+let split turns items =
   if turns > 0 then split (turns - 1) items
   else
     match items with
@@ -76,7 +76,7 @@ let rec split turns items =
     | [] -> (items, items)
 
 corner : Int -> (Point, Shape) -> Int
-let rec corner turns at =
+let corner turns at =
   match at with
   | ({ x = 0; y }, _) -> y
   | ({ x; y = 0 }, Box w _) -> x * w
@@ -84,7 +84,7 @@ let rec corner turns at =
     if turns <= 0 then x * 1000 + y else corner (turns - 1) ({ x = x - 1; y = y - 1 }, other)
 
 chosen : Int -> Shape -> Int
-let rec chosen turns shape =
+let chosen turns shape =
   if turns > 0 then chosen (turns - 1) shape
   else
     match shape with
@@ -94,7 +94,7 @@ let rec chosen turns shape =
     | _ -> 9
 
 sized : Float -> UInt8 -> Int -> Int
-let rec sized f b turns =
+let sized f b turns =
   if turns > 0 then sized f b (turns - 1)
   else
     match (f, b, turns) with
@@ -104,7 +104,7 @@ let rec sized f b turns =
     | _ -> 4
 
 whole : Int -> Shape -> (Shape, Shape)
-let rec whole turns shape =
+let whole turns shape =
   if turns > 0 then whole (turns - 1) shape
   else
     match (shape, turns) with
@@ -112,7 +112,7 @@ let rec whole turns shape =
     | (all, _) -> (all, all)
 
 spent : Int -> List Minutes -> Method -> Level -> Int
-let rec spent acc times method level =
+let spent acc times method level =
   match (times, method, level) with
   | ([], Get, _) -> acc
   | ([], Post, Low) -> acc + 1
@@ -122,7 +122,7 @@ let rec spent acc times method level =
   | ([Minutes n, ...rest], _, Low) -> spent (acc * 2 + n) rest method High
 
 widths : Int -> List Shape -> Int
-let rec widths acc shapes =
+let widths acc shapes =
   match shapes with
   | [Box w _] -> acc + w
   | [Box w _, ...rest] -> widths (acc * 2 + w) rest

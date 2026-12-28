@@ -293,7 +293,7 @@ wrap : a -> Option a
 let wrap x = Some x
 
 fact : Int -> Int
-let rec fact n =
+let fact n =
   if n <= 1 then 1 else n * fact (n - 1)
 
 folded : Unit -> (Option Int, Int)
@@ -436,7 +436,7 @@ fn recursive_local_helpers_pass_their_own_region() {
                slot : a ->{mut s} Local s (Slot a)\n\
                let slot x = { value = x }\n\
                fill : Int -> (Int -> a)^c -> Cells s a ->{mut s} Cells s a\n\
-               let rec fill i f acc = if i < 0 then acc else fill (i - 1) f (More (slot (f i)) acc)\n\
+               let fill i f acc = if i < 0 then acc else fill (i - 1) f (More (slot (f i)) acc)\n\
                count : Unit -> Int\n\
                let count () = mut {\n  match fill 1 (fun i -> i) Done with\n  | Done -> 0\n  | More _ _ -> 1\n}\n";
     let module = lower_text("App", src).expect("a recursive generic local helper");

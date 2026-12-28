@@ -95,11 +95,11 @@ let yielded n =
 
 type Tree = Leaf | Node Tree Int Tree
 
-let rec insert x tree = match tree with
+let insert x tree = match tree with
   | Leaf -> Node Leaf x Leaf
   | Node l y r -> if x < y then Node (insert x l) y r else Node l y (insert x r)
 
-let rec total tree = match tree with
+let total tree = match tree with
   | Leaf -> 0
   | Node l y r -> step (step (total l) y) (total r)
 

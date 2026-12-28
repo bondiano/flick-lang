@@ -229,6 +229,8 @@ fn try_lower_specialized_callee(
         lower.rt,
         tail_ctx,
     );
+    sub.fn_ret_ty = sig.ret;
+    sub.wasm_fail_plan = lower.wasm_fail_plan;
     sub.inline_handlers = lower.inline_handlers.clone();
     sub.inline_handlers.extend(
         added

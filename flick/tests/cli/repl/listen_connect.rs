@@ -75,7 +75,7 @@ fn repl_connect_streams_broadcasts_runs_zed_tasks_and_survives_sigint() {
     // 8: double 21
     // 9: 1 + "oops"
     // 10: loop : Unit -> Unit
-    // 11: let rec loop () = loop ()
+    // 11: let loop () = loop ()
     // 12: loop ()
     let main_text = "\
 module App.Main exposing (..)
@@ -88,7 +88,7 @@ let double x =
 double 21
 1 + \"oops\"
 loop : Unit -> Unit
-let rec loop () = loop ()
+let loop () = loop ()
 loop ()
 ";
     fs::write(&main_fl, main_text).expect("write Main.fl");

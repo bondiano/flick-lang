@@ -65,7 +65,7 @@
         { "id": "prove", "expect": "run" },
         { "id": "prove-fails", "expect": "fail FLICK-T077" },
         { "id": "invariants", "expect": "run" },
-        { "id": "fn-contracts", "expect": "run" },
+        { "id": "fn-contracts", "expect": "run", "compiler": "main", "local": {"command": "prove", "source": "src", "exit": 0, "contains": []} },
         { "id": "proofs", "expect": "run", "local": {"command": "prove", "exit": 0, "contains": []} },
         { "id": "laws", "expect": "run", "compiler": "main", "local": {"command": "prove", "exit": 0, "contains": []} },
         { "id": "guards", "exercise": "guarantees/01" }

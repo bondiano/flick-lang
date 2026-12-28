@@ -5,7 +5,7 @@ use super::eval_primitives_tests::emit_js_with_reviewed_primitives;
 use flick_backend_support::opt::eval::EvalConfig;
 
 const HEAD: &str = "module App exposing (..)\n\nimport List\n\n\
-helper : List Int -> List Int\nlet rec helper xs = if List.length xs > 9 then helper xs else xs\n\n\
+helper : List Int -> List Int\nlet helper xs = if List.length xs > 9 then helper xs else xs\n\n\
 type Down = Down Int\n\ninstance Eq Down =\n  let eq (Down a) (Down b) = a == b\n\n\
 instance Ord Down =\n  let compare (Down a) (Down b) = compare b a\n\n";
 

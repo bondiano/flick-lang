@@ -161,13 +161,13 @@ let let_b seed =
 rec_a : Int -> Int
 let rec_a n =
   fact : Int -> Int
-  let rec fact k = if k <= 1 then 1 else k * fact (k - 1)
+  let fact k = if k <= 1 then 1 else k * fact (k - 1)
   fact n
 
 rec_b : Int -> Int
 let rec_b limit =
   go : Int -> Int
-  let rec go m = if m <= 1 then 1 else m * go (m - 1)
+  let go m = if m <= 1 then 1 else m * go (m - 1)
   go limit
 
 helper_a : Int -> Int

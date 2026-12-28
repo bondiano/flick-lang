@@ -35,6 +35,7 @@ pub(crate) mod children;
 mod class_members;
 mod classes;
 mod comprehension;
+mod const_eval;
 mod convert;
 mod debug;
 mod decls;
@@ -121,6 +122,8 @@ pub(crate) use qualified::unknown_module_named;
 mod implicit;
 mod question;
 mod ranges;
+#[cfg(feature = "ide")]
+mod rec_edits;
 mod record_spread;
 mod records;
 mod recursion;
@@ -234,6 +237,7 @@ pub use proof_decls::{
 pub use question::Question;
 pub use ranges::range_list;
 pub use records::accessor_keys;
+pub(crate) use recursion::groups::FunctionGroups;
 pub use schemas::companion_name;
 pub use sections::{section_arity, section_holes};
 pub(crate) use services::impl_def;

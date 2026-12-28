@@ -153,6 +153,33 @@ pub(super) fn native_options() -> Vec<OptionDescriptor> {
             choices: Vec::new(),
             verbs: vec![Verb::Build, Verb::Run],
         },
+        OptionDescriptor {
+            parameter: Parameter {
+                name: "wit".into(),
+                kind: ValueKind::Path,
+                help: "WIT file or package directory describing a wasm32 component.".into(),
+                required: false,
+                multiple: false,
+            },
+            default: None,
+            implicit_value: None,
+            choices: Vec::new(),
+            verbs: vec![Verb::Build, Verb::Run],
+        },
+        OptionDescriptor {
+            parameter: Parameter {
+                name: "world".into(),
+                kind: ValueKind::Text,
+                help: "WIT world exported by a wasm32 component (built-in worlds include plugin and backend)."
+                    .into(),
+                required: false,
+                multiple: false,
+            },
+            default: None,
+            implicit_value: None,
+            choices: Vec::new(),
+            verbs: vec![Verb::Build, Verb::Run],
+        },
     ];
     opts.extend(policy::option_descriptors());
     opts

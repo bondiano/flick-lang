@@ -220,7 +220,7 @@ let borrow_owned_with_nested_read_and_capture t =
   total
 
 drain_tickets : List Ticket -> Int
-let rec drain_tickets items =
+let drain_tickets items =
   match items with
   | [] -> 0
   | [t, ...rest] -> close_ticket t + drain_tickets rest

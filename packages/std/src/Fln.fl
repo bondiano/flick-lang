@@ -45,7 +45,7 @@ type Value =
 
 /// Compares structure, including numeric suffixes, constructor paths, and field order.
 eq_value : Value -> Value -> Bool
-let rec eq_value a b =
+let eq_value a b =
   match (a, b) with
   | (Unit, Unit) -> true
   | (Bool x, Bool y) -> x == y
@@ -145,7 +145,7 @@ let spanned_span node =
 
 /// Strips spans from a `SpannedValue`.
 spanned_value : SpannedValue -> Value
-let rec spanned_value node =
+let spanned_value node =
   match node with
   | SpannedUnit _ -> Unit
   | SpannedBool _ b -> Bool b
@@ -253,7 +253,7 @@ let sort_pairs pairs = Path.sort_pairs pairs
 
 /// Returns a canonical `Value` with all record fields sorted in UTF-16 key order.
 canonicalize : Value -> Value
-let rec canonicalize v =
+let canonicalize v =
   match v with
   | Tuple xs -> Tuple (Lex.map_list canonicalize xs)
   | List xs -> List (Lex.map_list canonicalize xs)
@@ -314,7 +314,7 @@ let arg_needs_parens v =
 
 /// Formats a `Value` in one pass; returns `""` if any float is non-finite.
 stringify_checked : Value -> String
-let rec stringify_checked v =
+let stringify_checked v =
   match v with
   | Unit -> "()"
   | Bool b -> if b then "true" else "false"

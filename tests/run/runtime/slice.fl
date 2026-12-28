@@ -39,7 +39,7 @@ let scaled k = fun s ->
   | Rect w h -> Rect (w * k) (h * k)
 
 count_down : Int -> Int -> Int
-let rec count_down acc n = if n == 0 then acc else count_down (acc + 1) (n - 1)
+let count_down acc n = if n == 0 then acc else count_down (acc + 1) (n - 1)
 
 nap : Float ->{Async} Unit
 let nap millis =

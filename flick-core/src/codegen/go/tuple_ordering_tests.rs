@@ -356,7 +356,7 @@ poly_node : { code : Int; entry : Option (String, v) } -> { code : Int; entry : 
 let poly_node n = { ...n; code = n.code + 1 }
 
 step_loop : Int -> (Int, Int) -> (Int, Int)
-let rec step_loop n (a, b) =
+let step_loop n (a, b) =
   if n <= 0 then (a, b) else step_loop (n - 1) (b, a + b)
 
 opt_pair_roundtrip : Option (Option (Int, String)) -> Option (Int, String)
@@ -456,7 +456,7 @@ poly_id : a -> a
 let poly_id x = x
 
 use_helpers : Int -> Option (Int, String) -> Option Ordering -> (String, Int, Ordering)
-let rec use_helpers depth mp mo =
+let use_helpers depth mp mo =
   if depth > 0 then use_helpers (depth - 1) mp mo
   else
     let p = Option.with_default (0, "none") mp

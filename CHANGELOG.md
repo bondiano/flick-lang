@@ -16,6 +16,10 @@ break programs.
   [`FLICK-R007`](docs/src/content/docs/reference/errors/flick-r007.md): such
   a type has no values. `T.value`, `T.parse` and `T.check` of a refined type
   can be used above its declaration and in its own check.
+- Flick rejects a direct call in the same module when constant arguments
+  violate a [precondition](docs/src/content/docs/reference/proofs.md)
+  (`FLICK-T148`). The caller needs no contract. Calls with unknown arguments
+  still type-check, and `flick prove` checks them when proving the caller.
 - The new official package `machine` declares
   [state machines](docs/src/content/docs/reference/machine.md). A `machine`
   block with states, events and one rule for a pair gives types and a pure
@@ -94,7 +98,9 @@ break programs.
   `Int.shift_left` and the like runs in native code to its end. It used to go on
   in the interpreter.
 - On the VM, `List.set` changes a list in place when nothing else has it. It
-  used to copy the list each time.
+  used to copy the list each time. `List.map` does so too, with the list and the
+  records in it: a pass over 10,000 rows makes no new objects for them and is
+  four times faster.
 - [`Stream.Keyed`](docs/src/content/docs/reference/ui.md) keeps the rows a
   query selects, their count and their totals up to date from changes of
   single rows, without reading the others again. `Atom.keyed` shows such a

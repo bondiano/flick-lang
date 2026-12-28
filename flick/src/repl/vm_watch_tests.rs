@@ -315,7 +315,7 @@ rounds : Int
 let rounds = 10
 
 count : Int -> Int -> Int
-let rec count n acc = if n == 0 then acc else count (n - 1) (acc + 1)
+let count n acc = if n == 0 then acc else count (n - 1) (acc + 1)
 
 run : Int -> Int
 let run k = count (rounds + k) 0

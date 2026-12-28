@@ -70,7 +70,7 @@ let sort_by_degree size board squares =
   |> List.map (fun (_, sq) -> sq)
 
 solve_list : Int -> Board -> Int -> Square -> List Board
-let rec solve_list size board step sq = do {
+let solve_list size board step sq = do {
   if is_valid size board sq
   let next_board = OrderedMap.insert sq step board
   if step == size * size then
@@ -176,7 +176,7 @@ let mark size board sq value =
   Ref.update board (List.set (index_of size sq) value)
 
 search_abort : Int -> Ref (List Int) -> Int -> Square ->{State, Found} Unit
-let rec search_abort size board step sq =
+let search_abort size board step sq =
   if step > size * size then
     Found.found (Ref.get board)
   else
@@ -249,7 +249,7 @@ let successors size board sq =
   |> List.map (fun (_, next) -> next)
 
 tour_seq : Int -> Int -> Square -> Board -> Seq Board
-let rec tour_seq size step sq board =
+let tour_seq size step sq board =
   if step > size * size then
     pure board
   else

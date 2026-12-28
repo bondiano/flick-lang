@@ -107,7 +107,7 @@ let global c t =
 /// The declarations the value mentions that the global scope has, each
 /// with its name there.
 globals : Value -> List (String, String)
-let rec globals v =
+let globals v =
   match v with
   | JArray items -> List.flat_map globals items
   | JObject fields ->
@@ -121,7 +121,7 @@ let rec globals v =
 
 /// The named types the value mentions, with where each is declared.
 sites : Value -> List (String, String)
-let rec sites v =
+let sites v =
   match v with
   | JArray items -> List.flat_map sites items
   | JObject fields ->
@@ -136,7 +136,7 @@ let rec sites v =
 /// The value without `site` and `global`, as the fingerprint and
 /// `flick ffi import` see it.
 unsited : Value -> Value
-let rec unsited v =
+let unsited v =
   match v with
   | JArray items -> JArray (List.map unsited items)
   | JObject fields ->
@@ -149,7 +149,7 @@ let rec unsited v =
 /// The value without the aliases of unions, as the fingerprint sees it: a
 /// union that gains a name changes no binding a review vouches for.
 unaliased : Value -> Value
-let rec unaliased v =
+let unaliased v =
   match v with
   | JArray items -> JArray (List.map unaliased items)
   | JObject fields ->
@@ -157,140 +157,138 @@ let rec unaliased v =
       (List.filter_map (fun (k, x) -> if k == "alias" then None else Some (k, unaliased x)) fields)
   | other -> other
 
-rec {
-  /// The shape of a type, `depth` levels deep.
-  shape : Ts.Checker -> Float -> Ts.Type -> Value
-  let shape c depth t =
-    if depth > max_depth then
+/// The shape of a type, `depth` levels deep.
+shape : Ts.Checker -> Float -> Ts.Type -> Value
+let shape c depth t =
+  if depth > max_depth then
+    other c t
+  else
+    match List.find (fun (flag, _) -> Ts.type_has flag t) simple with
+    | Some (_, k) -> tag k
+    | None ->
+      if is_literal t then
+        JObject [("k", JString "literal"), ("text", JString (Ts.text c t))]
+      else if Ts.type_has "TypeParameter" t then
+        parameter_shape c t
+      else if Ts.type_has "Union" t then
+        let alias =
+          match symbol_name (Ts.alias_symbol t) with
+          | Some a -> List.concat [[("alias", JString a), ("site", site t)], global c t]
+          | None -> []
+        JObject
+          (List.concat [
+            [
+              ("k", JString "union"),
+              ("types", JArray (List.map (shape c (depth + 1)) (Ts.members t))),
+            ],
+            alias,
+          ])
+      else if Ts.type_has "Object" t then
+        object_shape c depth t
+      else
+        other c t
+
+object_shape : Ts.Checker -> Float -> Ts.Type -> Value
+let object_shape c depth t =
+  deeper : Ts.Type -> Value
+  let deeper = shape c (depth + 1) _
+  if Ts.is_tuple c t then
+    if Ts.tuple_has_rest t || Ts.tuple_min_length t != Ts.tuple_fixed_length t then
       other c t
     else
-      match List.find (fun (flag, _) -> Ts.type_has flag t) simple with
-      | Some (_, k) -> tag k
-      | None ->
-        if is_literal t then
-          JObject [("k", JString "literal"), ("text", JString (Ts.text c t))]
-        else if Ts.type_has "TypeParameter" t then
-          parameter_shape c t
-        else if Ts.type_has "Union" t then
-          let alias =
-            match symbol_name (Ts.alias_symbol t) with
-            | Some a -> List.concat [[("alias", JString a), ("site", site t)], global c t]
-            | None -> []
-          JObject
-            (List.concat [
-              [
-                ("k", JString "union"),
-                ("types", JArray (List.map (shape c (depth + 1)) (Ts.members t))),
-              ],
-              alias,
-            ])
-        else if Ts.type_has "Object" t then
-          object_shape c depth t
-        else
-          other c t
-
-  object_shape : Ts.Checker -> Float -> Ts.Type -> Value
-  let object_shape c depth t =
-    deeper : Ts.Type -> Value
-    let deeper = shape c (depth + 1) _
-    if Ts.is_tuple c t then
-      if Ts.tuple_has_rest t || Ts.tuple_min_length t != Ts.tuple_fixed_length t then
-        other c t
-      else
+      JObject [
+        ("k", JString "tuple"),
+        ("elements", JArray (List.map deeper (Ts.type_arguments c t))),
+      ]
+  else if Ts.is_array c t then
+    match List.head (Ts.type_arguments c t) with
+    | Some element -> JObject [("k", JString "array"), ("element", deeper element)]
+    | None -> other c t
+  else
+    let name = symbol_name (Ts.type_symbol t)
+    let args = arguments c t
+    let calls = Ts.call_signatures t
+    let promise = name == Some "Promise" || name == Some "PromiseLike"
+    let is_class =
+      match Ts.type_symbol t with
+      | Some s -> Ts.symbol_has "Class" s
+      | None -> false
+    match (promise, args) with
+    | (true, [arg]) -> JObject [("k", JString "promise"), ("type", deeper arg)]
+    | _ ->
+      if not (List.is_empty calls) && Ts.property_count t == 0 then
         JObject [
-          ("k", JString "tuple"),
-          ("elements", JArray (List.map deeper (Ts.type_arguments c t))),
+          ("k", JString "function"),
+          ("signatures", JArray (List.map (signature c (depth + 1)) calls)),
         ]
-    else if Ts.is_array c t then
-      match List.head (Ts.type_arguments c t) with
-      | Some element -> JObject [("k", JString "array"), ("element", deeper element)]
-      | None -> other c t
-    else
-      let name = symbol_name (Ts.type_symbol t)
-      let args = arguments c t
-      let calls = Ts.call_signatures t
-      let promise = name == Some "Promise" || name == Some "PromiseLike"
-      let is_class =
-        match Ts.type_symbol t with
-        | Some s -> Ts.symbol_has "Class" s
-        | None -> false
-      match (promise, args) with
-      | (true, [arg]) -> JObject [("k", JString "promise"), ("type", deeper arg)]
-      | _ ->
-        if not (List.is_empty calls) && Ts.property_count t == 0 then
-          JObject [
-            ("k", JString "function"),
-            ("signatures", JArray (List.map (signature c (depth + 1)) calls)),
-          ]
-        else
-          match name with
-          | Some n ->
-            if is_class || List.contains n handles then
-              // `typeof C` has the symbol of `C` too: only an instance is the handle
-              if List.is_empty args && List.is_empty (Ts.construct_signatures t) then
-                JObject
-                  (List.concat [
-                    [("k", JString "handle"), ("name", JString n), ("site", site t)],
-                    global c t,
-                  ])
-              else
-                other c t
-            else if List.is_empty calls
-              && List.is_empty (Ts.construct_signatures t)
-              && List.is_empty args then
+      else
+        match name with
+        | Some n ->
+          if is_class || List.contains n handles then
+            // `typeof C` has the symbol of `C` too: only an instance is the handle
+            if List.is_empty args && List.is_empty (Ts.construct_signatures t) then
               JObject
                 (List.concat [
-                  [
-                    ("k", JString "object"),
-                    ("name", object_name n t),
-                    ("text", JString (Ts.text c t)),
-                    ("site", site t),
-                  ],
+                  [("k", JString "handle"), ("name", JString n), ("site", site t)],
                   global c t,
                 ])
             else
               other c t
-          | None -> other c t
+          else if List.is_empty calls
+            && List.is_empty (Ts.construct_signatures t)
+            && List.is_empty args then
+            JObject
+              (List.concat [
+                [
+                  ("k", JString "object"),
+                  ("name", object_name n t),
+                  ("text", JString (Ts.text c t)),
+                  ("site", site t),
+                ],
+                global c t,
+              ])
+          else
+            other c t
+        | None -> other c t
 
-  parameter : Ts.Checker -> Float -> Ts.Symbol -> Value
-  let parameter c depth p =
-    is : String -> Bool
-    let is field =
-      match Ts.value_declaration p with
-      | Some d -> Ts.declaration_is "Parameter" d && Ts.declaration_has field d
-      | None -> false
-    let optional = is "questionToken" || is "initializer"
-    let declared = Ts.type_of_symbol c p
-    // an optional parameter's type carries `| undefined`; the flag says it already
-    let type_ =
-      if optional && Ts.type_has "Union" declared then
-        match List.filter (fun m -> not (Ts.type_has "Undefined" m)) (Ts.members declared) with
-        | [single] -> single
-        | _ -> declared
-      else
-        declared
-    JObject [
-      ("name", JString (Ts.symbol_name p)),
-      ("optional", JBool optional),
-      ("rest", JBool (is "dotDotDotToken")),
-      ("type", shape c depth type_),
-    ]
+parameter : Ts.Checker -> Float -> Ts.Symbol -> Value
+let parameter c depth p =
+  is : String -> Bool
+  let is field =
+    match Ts.value_declaration p with
+    | Some d -> Ts.declaration_is "Parameter" d && Ts.declaration_has field d
+    | None -> false
+  let optional = is "questionToken" || is "initializer"
+  let declared = Ts.type_of_symbol c p
+  // an optional parameter's type carries `| undefined`; the flag says it already
+  let type_ =
+    if optional && Ts.type_has "Union" declared then
+      match List.filter (fun m -> not (Ts.type_has "Undefined" m)) (Ts.members declared) with
+      | [single] -> single
+      | _ -> declared
+    else
+      declared
+  JObject [
+    ("name", JString (Ts.symbol_name p)),
+    ("optional", JBool optional),
+    ("rest", JBool (is "dotDotDotToken")),
+    ("type", shape c depth type_),
+  ]
 
-  signature : Ts.Checker -> Float -> Ts.Signature -> Value
-  let signature c depth s =
-    JObject [
-      ("params", JArray (List.map (parameter c depth) (Ts.parameters s))),
-      ("this", JBool (Ts.has_this s)),
-      (
-        "typeParams",
-        JArray
-          (List.map
-            (fun t -> JString (Option.with_default "" (symbol_name (Ts.type_symbol t))))
-            (Ts.type_parameters s)),
-      ),
-      ("result", shape c depth (Ts.return_type c s)),
-    ]
-}
+signature : Ts.Checker -> Float -> Ts.Signature -> Value
+let signature c depth s =
+  JObject [
+    ("params", JArray (List.map (parameter c depth) (Ts.parameters s))),
+    ("this", JBool (Ts.has_this s)),
+    (
+      "typeParams",
+      JArray
+        (List.map
+          (fun t -> JString (Option.with_default "" (symbol_name (Ts.type_symbol t))))
+          (Ts.type_parameters s)),
+    ),
+    ("result", shape c depth (Ts.return_type c s)),
+  ]
 
 /// The description of an export after its name and local name, if it is a value.
 describe : Ts.Checker -> Ts.Symbol -> Option (List (String, Value))

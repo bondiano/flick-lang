@@ -32,7 +32,7 @@ triple : Float -> Float
 let triple = scale 3
 
 spin : Float ->{State} Float
-let rec spin n = spin (n + 1)
+let spin n = spin (n + 1)
 
 size_of : Shape -> Float
 let size_of s =

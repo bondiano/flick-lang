@@ -9,7 +9,7 @@ let counter value = { value }
 
 sum_to : Int -> Int
 let sum_to n = mut {
-  let rec go k =
+  let go k =
     if k == 0 then
       0
     else

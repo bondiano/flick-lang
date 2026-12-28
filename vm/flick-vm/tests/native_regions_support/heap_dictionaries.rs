@@ -47,27 +47,27 @@ instance Weigh a => Weigh (Box a) =
 type Nest a = Flat a | Deep (Nest (Box a))
 
 nest : forall a. Int -> a -> Nest a
-let rec nest depth value =
+let nest depth value =
   if depth <= 0 then Flat value else Deep (nest (depth - 1) (Box value depth))
 
 size_of : forall a. Size a => Nest a -> Int
-let rec size_of items =
+let size_of items =
   match items with
   | Flat value -> size (grown value)
   | Deep inner -> size_of inner + 1
 
 weight_of : forall a. Weigh a => Nest a -> Int -> Int
-let rec weight_of items unit =
+let weight_of items unit =
   match items with
   | Flat value -> weigh value unit + size value
   | Deep inner -> weight_of inner (unit + 1) + unit
 
 grown_in : Weigh a => Int -> a -> a
-let rec grown_in turns value =
+let grown_in turns value =
   if turns <= 0 then value else grown_in (turns - 1) (grown value)
 
 sizer : Weigh a => Int -> a -> a -> Int
-let rec sizer turns value =
+let sizer turns value =
   if turns > 0 then sizer (turns - 1) value
   else fun other -> size other * 10 + weigh value 2
 

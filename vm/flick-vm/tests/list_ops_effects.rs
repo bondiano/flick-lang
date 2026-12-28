@@ -399,6 +399,12 @@ fn callbacks_performing_resumable_effect_and_abort_match_with_zero_leaks() {
             "([2, 3, 4], [1])",
         ),
         (
+            ListCallbackIntrinsic::Map,
+            None,
+            false,
+            "[false, true, true, true]",
+        ),
+        (
             ListCallbackIntrinsic::MapIndexed,
             None,
             false,
@@ -411,6 +417,7 @@ fn callbacks_performing_resumable_effect_and_abort_match_with_zero_leaks() {
         (ListCallbackIntrinsic::Partition, None, true, "300"),
         (ListCallbackIntrinsic::Fold, Some(10), true, "300"),
         (ListCallbackIntrinsic::FoldRight, Some(10), true, "300"),
+        (ListCallbackIntrinsic::Map, None, true, "300"),
         (ListCallbackIntrinsic::MapIndexed, None, true, "300"),
     ];
 

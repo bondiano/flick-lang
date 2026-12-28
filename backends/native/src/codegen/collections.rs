@@ -213,10 +213,14 @@ impl FnLower<'_> {
             live_vec[i].clone_from(&acc);
             collect_used_locals(&elems[i], &self.direct_closures, &mut acc);
         }
+        let tmark = self.wasm_temps_mark();
         let mut vals = Vec::with_capacity(elems.len());
         for (e, lv) in elems.iter().zip(&live_vec) {
-            vals.push(self.lower_expr_live(e, lv)?);
+            let v = self.lower_expr_live(e, lv)?;
+            self.wasm_push_temp(&v);
+            vals.push(v);
         }
+        self.wasm_truncate_temps(tmark);
         let arr_val = if let Some((arena_reg, _)) = self.active_arena_for(whole) {
             self.rt.emit_arena_array_new(
                 self.mw,
@@ -250,8 +254,13 @@ impl FnLower<'_> {
     ) -> Result<LlvmVal, CodegenError> {
         let mut lhs_live = live_after.clone();
         collect_used_locals(rhs, &self.direct_closures, &mut lhs_live);
+        let tmark = self.wasm_temps_mark();
         let (l, rel_l) = self.borrow_expr(lhs, &lhs_live)?;
+        if rel_l {
+            self.wasm_push_temp(&l);
+        }
         let (r, rel_r) = self.borrow_expr(rhs, live_after)?;
+        self.wasm_truncate_temps(tmark);
         self.rt.require_array(self.mw);
         let out = self.fw.fresh_reg("lcat");
         self.fw.emit(&format!(
