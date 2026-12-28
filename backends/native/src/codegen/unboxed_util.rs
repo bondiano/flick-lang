@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use flick_ir::{IrType, Program, TypeDecl, TypeRef, cmp_utf16};
 
-pub(super) fn find_type_decl<'a>(
+pub(crate) fn find_type_decl<'a>(
     program: &'a Program,
     module: &str,
     name: &str,
@@ -17,7 +17,7 @@ pub(super) fn find_type_decl<'a>(
         .and_then(|m| m.types.iter().find(|t| t.name == name))
 }
 
-pub(super) fn build_subst(params: &[String], args: &[TypeRef]) -> BTreeMap<String, TypeRef> {
+pub(crate) fn build_subst(params: &[String], args: &[TypeRef]) -> BTreeMap<String, TypeRef> {
     params
         .iter()
         .zip(args)
@@ -25,7 +25,7 @@ pub(super) fn build_subst(params: &[String], args: &[TypeRef]) -> BTreeMap<Strin
         .collect()
 }
 
-pub(super) fn substitute_type(ty: &TypeRef, subst: &BTreeMap<String, TypeRef>) -> TypeRef {
+pub(crate) fn substitute_type(ty: &TypeRef, subst: &BTreeMap<String, TypeRef>) -> TypeRef {
     if subst.is_empty() {
         return ty.clone();
     }
@@ -128,6 +128,9 @@ pub(super) fn find_recursive_nominal_types(program: &Program) -> BTreeSet<(Strin
                 for field in &ctor.fields {
                     collect_named_refs(field, &mut refs);
                 }
+            }
+            if let Some(alias) = &decl.alias {
+                collect_named_refs(alias, &mut refs);
             }
             edges.insert(key, refs);
         }

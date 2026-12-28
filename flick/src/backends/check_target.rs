@@ -303,7 +303,10 @@ fn build_check_request(
         project,
         Some(&environment.backend_id),
     ));
-    if environment.backend_id == options::OFFICIAL_WASM {
+    if matches!(
+        environment.backend_id.as_str(),
+        options::OFFICIAL_WASM | options::OFFICIAL_NATIVE
+    ) {
         req_options.extend(request::plugin_effects(Some(project), compilation));
     }
     let headers = super::request::check_header_request(&req_options, &environment.backend_id);

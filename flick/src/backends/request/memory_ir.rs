@@ -65,10 +65,16 @@ impl Prepared {
         ) {
             Ok(lowered) => lowered,
             Err(err) => {
+                // WIT component imports (`wit:...`) are lowered directly by
+                // wasm32 LLVM codegen and have no VM Memory IR lowering.
+                let msg = err.to_string();
+                if msg.contains("from: \"wit:") {
+                    return;
+                }
                 self.diagnostics.push(Diagnostic::new(
                     codes::P056,
                     Severity::Error,
-                    format!("cannot build `{TYPED_MEMORY_IR_SCHEMA}` projection: {err}"),
+                    format!("cannot build `{TYPED_MEMORY_IR_SCHEMA}` projection: {msg}"),
                 ));
                 return;
             }

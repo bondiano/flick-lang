@@ -259,12 +259,17 @@ impl FnLower<'_> {
                 self.fw
                     .emit_term(&format!("br i1 {cmp}, label %{lbl_b}, label %{lbl_d}"));
                 self.fw.start_block(&lbl_b);
+                let tmark = self.wasm_temps_mark();
+                self.wasm_push_temp(&arr_val);
+                self.wasm_push_temp(cb);
                 let item = lower_closure_call(
                     self,
                     cb,
                     &[LlvmVal::new(LlvmType::I32, i_reg.clone())],
                     elem_ty,
                 );
+                self.emit_wasm_err_check(true);
+                self.wasm_truncate_temps(tmark);
                 emit_array_element_store(
                     self,
                     &arr_val,

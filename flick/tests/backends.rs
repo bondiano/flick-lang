@@ -59,6 +59,9 @@ mod library_exports;
 #[path = "backends/library_exports_diag.rs"]
 mod library_exports_diag;
 #[cfg(feature = "wasm-backends")]
+#[path = "backends/llvm_wasm_migration.rs"]
+mod llvm_wasm_migration;
+#[cfg(feature = "wasm-backends")]
 #[path = "backends/native_overrides.rs"]
 mod native_overrides;
 #[cfg(feature = "wasm-backends")]

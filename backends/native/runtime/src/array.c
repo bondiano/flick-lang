@@ -5,6 +5,8 @@
 #include "flick_native.h"
 
 #ifdef __wasm__
+static void *arr_calloc(size_t count, size_t size) { return flick_wasm_calloc(count, size); }
+static void arr_free(void *ptr) { flick_wasm_free(ptr); }
 static void arr_memcpy(void *dst, const void *src, size_t n) {
     uint8_t *d = (uint8_t *)dst;
     const uint8_t *s = (const uint8_t *)src;
@@ -20,7 +22,10 @@ static void arr_memzero(void *dst, size_t n) {
     }
 }
 #else
+#include <stdlib.h>
 #include <string.h>
+static void *arr_calloc(size_t count, size_t size) { return calloc(count, size); }
+static void arr_free(void *ptr) { free(ptr); }
 static void arr_memcpy(void *dst, const void *src, size_t n) {
     if (n > 0u) {
         memcpy(dst, src, n);
@@ -33,6 +38,91 @@ static void arr_memzero(void *dst, size_t n) {
     }
 }
 #endif
+
+#define FLICK_LOCAL_INLINE_CAP 128u
+static uint32_t g_local_region_depth = 0u;
+static flick_array_t *g_local_inline[FLICK_LOCAL_INLINE_CAP];
+static flick_array_t **g_local_extra = NULL;
+static uint32_t g_local_len = 0u;
+static uint32_t g_local_extra_cap = 0u;
+
+static void local_region_track(flick_array_t *arr) {
+    if (g_local_region_depth == 0u || arr == NULL || arr->elem_kind != (uint32_t)FLICK_ELEM_PTR) {
+        return;
+    }
+    if ((arr->header.flags & (uint16_t)FLICK_FLAG_LOCAL_TRACKED) != 0u) {
+        return;
+    }
+    arr->header.flags |= (uint16_t)FLICK_FLAG_LOCAL_TRACKED;
+    (void)flick_rc_retain(&arr->header);
+    if (g_local_len < FLICK_LOCAL_INLINE_CAP) {
+        g_local_inline[g_local_len++] = arr;
+        return;
+    }
+    uint32_t extra_idx = g_local_len - FLICK_LOCAL_INLINE_CAP;
+    if (extra_idx >= g_local_extra_cap) {
+        uint32_t next_cap = g_local_extra_cap == 0u ? 128u : g_local_extra_cap * 2u;
+        flick_array_t **next = (flick_array_t **)arr_calloc((size_t)next_cap, sizeof(flick_array_t *));
+        if (next == NULL) {
+            return;
+        }
+        if (g_local_extra != NULL && extra_idx > 0u) {
+            arr_memcpy(next, g_local_extra, (size_t)extra_idx * sizeof(flick_array_t *));
+            arr_free(g_local_extra);
+        }
+        g_local_extra = next;
+        g_local_extra_cap = next_cap;
+    }
+    g_local_extra[extra_idx] = arr;
+    g_local_len += 1u;
+}
+
+void flick_local_region_enter(void) {
+    g_local_region_depth += 1u;
+}
+
+void flick_local_region_exit(void) {
+    if (g_local_region_depth == 0u) {
+        return;
+    }
+    g_local_region_depth -= 1u;
+    if (g_local_region_depth > 0u) {
+        return;
+    }
+    /* Detach all managed slots in tracked mutable storage to break local handle cycles. */
+    uint32_t count = g_local_len;
+    g_local_len = 0u;
+    for (uint32_t i = 0u; i < count; ++i) {
+        flick_array_t *arr = i < FLICK_LOCAL_INLINE_CAP
+            ? g_local_inline[i]
+            : g_local_extra[i - FLICK_LOCAL_INLINE_CAP];
+        if (i < FLICK_LOCAL_INLINE_CAP) {
+            g_local_inline[i] = NULL;
+        } else {
+            g_local_extra[i - FLICK_LOCAL_INLINE_CAP] = NULL;
+        }
+        if (arr == NULL) {
+            continue;
+        }
+        arr->header.flags &= (uint16_t)~(uint16_t)FLICK_FLAG_LOCAL_TRACKED;
+        if (arr->owner == NULL && arr->elem_kind == (uint32_t)FLICK_ELEM_PTR && arr->data != NULL) {
+            flick_header_t **slots = (flick_header_t **)arr->data;
+            for (uint32_t j = 0u; j < arr->len; ++j) {
+                flick_header_t *old = slots[j];
+                slots[j] = NULL;
+                if (old != NULL) {
+                    flick_rc_release(old);
+                }
+            }
+        }
+        flick_rc_release(&arr->header);
+    }
+    if (g_local_extra != NULL) {
+        arr_free(g_local_extra);
+        g_local_extra = NULL;
+        g_local_extra_cap = 0u;
+    }
+}
 
 static size_t aligned_array_header_bytes(void) {
     return (sizeof(flick_array_t) + 7u) & ~(size_t)7u;
@@ -244,6 +334,7 @@ void flick_array_store_ptr(flick_array_t *arr, uint32_t index, flick_header_t *v
         }
         return;
     }
+    local_region_track(arr);
     flick_header_t **slots = (flick_header_t **)arr->data;
     flick_header_t *old = slots[index];
     slots[index] = val;

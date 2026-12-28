@@ -139,11 +139,15 @@ pub fn lower_direct_lambda_named(
         line: 0,
         column: 0,
     });
+    let may_fail = lower
+        .wasm_fail_plan
+        .is_some_and(|p| p.expr_may_fail(lower.program, body));
     let dc = DirectClosure {
         llvm_name: fn_name.clone(),
         captures: captures.clone(),
         param_tys: param_sig_vec.iter().map(|(_, t)| *t).collect(),
         ret_ty,
+        may_fail,
     };
 
     {
@@ -160,6 +164,8 @@ pub fn lower_direct_lambda_named(
             TailContext::None,
         );
         sub.range_opt_enabled = lower.range_opt_enabled;
+        sub.fn_ret_ty = ret_ty;
+        sub.wasm_fail_plan = lower.wasm_fail_plan;
         if let Some(name) = self_name {
             sub.direct_closures.insert(name.to_owned(), dc.clone());
         }
@@ -208,12 +214,25 @@ pub fn lower_direct_lambda_named(
 
 /// Lifts an escaping `SpecExprKind::Lambda` into a top-level LLVM closure entry function
 /// and returns the allocated Perceus RC closure pointer (owning captured references).
+pub fn lower_lambda(
+    lower: &mut FnLower<'_>,
+    params: &[SpecParam],
+    body: &SpecExpr,
+    whole: &SpecExpr,
+    live_after: &BTreeSet<String>,
+) -> Result<LlvmVal, CodegenError> {
+    lower_lambda_named(lower, None, params, body, whole, live_after)
+}
+
+/// Lifts an escaping `SpecExprKind::Lambda`, optionally binding `self_name`
+/// to the closure's own `%cl.env` pointer for recursive local functions (`let rec`).
 #[expect(
     clippy::too_many_lines,
     reason = "curries multi-stage lambdas, captures outer locals, and emits closure entry + env"
 )]
-pub fn lower_lambda(
+pub fn lower_lambda_named(
     lower: &mut FnLower<'_>,
+    self_name: Option<&str>,
     params: &[SpecParam],
     body: &SpecExpr,
     whole: &SpecExpr,
@@ -232,14 +251,24 @@ pub fn lower_lambda(
             ty: inner_ty,
             rep: ValueRep::Boxed,
         };
-        return lower_lambda(lower, &params[..split], &inner_lambda, whole, live_after);
+        return lower_lambda_named(
+            lower,
+            self_name,
+            &params[..split],
+            &inner_lambda,
+            whole,
+            live_after,
+        );
     }
     let LambdaSig {
         params: param_sig_vec,
         param_types: param_type_refs,
         ret_ty,
-        free,
+        mut free,
     } = analyze_lambda_signature(lower, params, body, whole);
+    if let Some(name) = self_name {
+        free.remove(name);
+    }
 
     let capture_names: Vec<String> = free
         .into_iter()
@@ -288,8 +317,16 @@ pub fn lower_lambda(
             lower.rt,
             TailContext::None,
         );
+        sub.fn_ret_ty = ret_ty;
+        sub.wasm_fail_plan = lower.wasm_fail_plan;
         sub.fw.start_block("entry");
         let env_ptr = LlvmVal::new(LlvmType::Ptr, "%cl.env");
+        if let Some(name) = self_name
+            && body_used.contains(name)
+        {
+            emit_retain_val(sub.catalog, sub.mw, sub.rt, &mut sub.fw, &env_ptr);
+            sub.bind_param(name.to_owned(), env_ptr.clone());
+        }
         for (idx, (cap_name, _)) in captures.iter().enumerate() {
             let loaded = sub.rt.emit_load_aggregate_field(
                 &mut sub.fw,
@@ -416,7 +453,7 @@ fn analyze_lambda_signature(
     let mut free = BTreeSet::new();
     collect_free_locals(body, &bound, &lower.locals, &mut free);
 
-    let (fun_param_tys, _fun_ret_ty) = match whole.ty.as_ref() {
+    let (fun_param_tys, fun_ret_ty) = match whole.ty.as_ref() {
         Some(t) => {
             let (ps, r) = split_fun_type(t, params.len());
             (ps, Some(r))
@@ -440,7 +477,18 @@ fn analyze_lambda_signature(
     }
     let ret_ty = match &body.rep {
         ValueRep::Unboxed(t) => llvm_type_of_ref_unboxed(lower.program, lower.catalog, t),
-        ValueRep::Boxed => LlvmType::Ptr,
+        ValueRep::Boxed => {
+            if matches!(body.kind, SpecExprKind::Box { .. }) {
+                LlvmType::Ptr
+            } else {
+                body.ty
+                    .as_ref()
+                    .or(fun_ret_ty.as_ref())
+                    .map_or(LlvmType::Ptr, |t| {
+                        llvm_type_of_ref_unboxed(lower.program, lower.catalog, t)
+                    })
+            }
+        }
     };
     LambdaSig {
         params: param_sig_vec,

@@ -110,7 +110,17 @@ impl FnLower<'_> {
         if let Some(t) = ret_ty
             && let LlvmType::Agg(agg_id) = self.catalog.resolve_type(self.program, t)
         {
-            return emit_construct_unboxed(self.catalog, &mut self.fw, agg_id, tag, &[val]);
+            let layout = self.catalog.get(agg_id).clone();
+            let field_ty = match &layout.kind {
+                super::unboxed::AggKind::TaggedPacked { ctor_fields } => ctor_fields
+                    .get(&tag)
+                    .and_then(|fs| fs.first())
+                    .copied()
+                    .unwrap_or(val.ty),
+                _ => layout.fields.last().copied().unwrap_or(val.ty),
+            };
+            let coerced = self.coerce(val, field_ty);
+            return emit_construct_unboxed(self.catalog, &mut self.fw, agg_id, tag, &[coerced]);
         }
         self.rt
             .emit_heap_aggregate(self.mw, &mut self.fw, self.catalog, TAG_ADT, tag, &[val])
