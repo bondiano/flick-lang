@@ -1,3 +1,5 @@
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use wasmtime::{Caller, Config, Engine, Linker, Module};
@@ -176,4 +178,27 @@ fn the_words_outlive_the_heap_while_an_instance_uses_them() {
     drop(heap);
     drop(instance);
     assert_eq!(PIN_RESERVATION_BYTES, 4 << 30);
+}
+
+/// The memory of this process that is in use, in KiB.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn resident_kib() -> usize {
+    let status = fs::read_to_string("/proc/self/status").expect("status");
+    let line = status.lines().find(|line| line.starts_with("VmRSS:"));
+    let size = line.and_then(|line| line.split_whitespace().nth(1));
+    size.and_then(|size| size.parse().ok()).expect("VmRSS")
+}
+
+#[test]
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn freed_memory_goes_back_to_the_system() {
+    let mut blocks: Vec<_> = (0..64 << 10).map(|_| vec![1_u8; 1 << 10]).collect();
+    // a block at the end keeps the allocator from giving the rest back by itself
+    let last = blocks.pop();
+    drop(blocks);
+    let kept = resident_kib();
+    super::release_free_memory();
+    let after = resident_kib();
+    assert!(after + (48 << 10) < kept, "{kept} KiB, then {after} KiB");
+    drop(last);
 }

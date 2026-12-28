@@ -145,6 +145,23 @@ impl Reservation {
     }
 }
 
+/// Gives freed memory back to the system. Compiling a module takes much more of
+/// it than the code needs after, and glibc would keep it for the process's life.
+#[cfg(all(feature = "wasmtime", not(target_arch = "wasm32")))]
+pub fn release_free_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        use std::ffi::c_int;
+
+        // SAFETY: this is glibc's declaration. The function takes any `pad`, locks
+        // what it reads, and leaves every live block as it is.
+        unsafe extern "C" {
+            safe fn malloc_trim(pad: usize) -> c_int;
+        }
+        malloc_trim(0);
+    }
+}
+
 /// The words of a pinned heap as the linear memory of an instance.
 #[cfg(all(feature = "wasmtime", not(target_arch = "wasm32")))]
 pub(crate) struct HeapMemory {
