@@ -86,7 +86,7 @@ unit-crates *args:
     just unit --workspace --exclude flick-model --exclude flick {{args}}
 
 # Run unit tests only for selected crates (changed-scope CI). When `flick-ir`
-# is selected, also exercise its `json` feature tests.
+# is selected, also exercise the tests of its `json` and `cbor` features.
 unit-crates-targeted +crates:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -100,7 +100,7 @@ unit-crates-targeted +crates:
     done
     cargo test "${args[@]}"
     if [ "$has_ir" = 1 ]; then
-        cargo test -p flick-ir --features json
+        cargo test -p flick-ir --features json,cbor
     fi
 
 # Fast PR/main `flick-core` tests: excludes `scaling` (cron perf) and `fuzz`

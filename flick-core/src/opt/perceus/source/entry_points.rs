@@ -13,11 +13,10 @@ use crate::ir::Module;
 use crate::ir::memory::{self, Name, Program, TargetMemoryProfile, TypedMemoryProgram};
 
 #[cfg(not(target_arch = "wasm32"))]
+use super::lower_roots_with_aggregates;
+#[cfg(not(target_arch = "wasm32"))]
 use super::specialize_bridge;
-use super::{
-    AggregatePolicy, LowerError, LowerFlags, lower_in_with_typed, lower_roots_with_aggregates,
-    scalar_context,
-};
+use super::{AggregatePolicy, LowerError, LowerFlags, lower_in_with_typed, scalar_context};
 
 pub(super) fn lower_in<'a>(
     modules: impl IntoIterator<Item = &'a Module>,

@@ -9,6 +9,7 @@ mod doc_official;
 mod doc_run;
 mod projection;
 mod vm_profile;
+#[cfg(feature = "wasm-backends")]
 pub use projection::{interface_of, projection_of};
 
 use std::mem;

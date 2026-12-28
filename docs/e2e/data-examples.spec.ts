@@ -123,7 +123,7 @@ test("a pending PokéAPI request can be stopped", async ({ page, network }) => {
     await promise;
     await page.getByRole("button", { name: "Stop", exact: true }).click();
     await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
-    await expect(page.locator(".fp-exit")).toHaveText("Stopped · debug");
+    await expect(page.locator(".fp-exit-text")).toHaveText("Stopped · debug");
     await expect(page.locator(".fp-output")).not.toContainText("Serialized:");
   } finally {
     response.resolve();

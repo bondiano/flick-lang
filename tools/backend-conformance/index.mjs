@@ -20,7 +20,7 @@ const { identity } = JSON.parse(readFileSync(join(root, "backends/js/package/bac
 const configuration = readFileSync(join(root, "tests/language/flick.toml"), "utf8");
 
 // The release optimizer processes every module in a project. Split the input
-// at a module boundary so each launch stays within the normal fuel limit.
+// at module boundaries so each launch stays within the normal fuel limit.
 // Run debug as one project to check the complete release report against it.
 function prepare(name, files) {
   const project = join(artifacts, name);
@@ -50,9 +50,9 @@ function run(project, runtime, profile, label) {
 }
 
 const files = readdirSync(join(language, "test"), { recursive: true }).filter(file => file.endsWith(".fl")).sort();
-const middle = Math.ceil(files.length / 2);
+const part = Math.ceil(files.length / 3);
 const debug = prepare("debug", files);
-const release = [prepare("first", files.slice(0, middle)), prepare("second", files.slice(middle))];
+const release = ["first", "second", "third"].map((name, at) => prepare(name, files.slice(at * part, (at + 1) * part)));
 let baseline;
 for (const runtime of ["effect", "rt"]) {
   for (const profile of ["debug", "release"]) {

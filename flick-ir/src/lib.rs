@@ -3,6 +3,7 @@
 //! the reference model and tools read it.
 
 pub mod bridge_plan;
+pub mod cbor;
 mod data;
 mod dict;
 mod exports;

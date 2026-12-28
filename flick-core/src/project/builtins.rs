@@ -5,13 +5,13 @@ use std::sync::OnceLock;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ir::builtins::bundle_loaded;
-#[cfg(not(target_arch = "wasm32"))]
-pub use crate::ir::builtins::try_builtin_bundle;
 pub use crate::ir::builtins::{
-    BuiltinModules, BuiltinSource, LoadBuiltinEdges, LoadOneBuiltin, LoweredBuiltin,
-    builtin_bundle_of, builtin_declarations, builtin_edges_cached, builtin_laws, builtin_module_at,
-    builtin_module_of, builtin_modules, builtin_modules_of,
+    BuiltinModules, BuiltinSource, LoadBuiltinEdges, LoweredBuiltin, builtin_bundle_of,
+    builtin_declarations, builtin_edges_cached, builtin_laws, builtin_module_at, builtin_module_of,
+    builtin_modules, builtin_modules_of,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use crate::ir::builtins::{LoadOneBuiltin, try_builtin_bundle};
 use crate::ir::builtins::{ModuleStore, keep_module_store};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::project::target_preflight::BuiltinPreflight;
@@ -45,6 +45,7 @@ pub fn builtin_preflight_of(stages_by_class: bool) -> &'static BuiltinPreflight 
 pub struct BuiltinStore {
     pub load: fn(bool) -> Option<BuiltinModules>,
     pub save: fn(bool, &BuiltinModules),
+    #[cfg(not(target_arch = "wasm32"))]
     pub load_one: Option<LoadOneBuiltin>,
     pub load_edges: Option<LoadBuiltinEdges>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -59,6 +60,7 @@ pub fn keep_builtin_modules(store: BuiltinStore) -> bool {
     let modules = ModuleStore {
         load: store.load,
         save: store.save,
+        #[cfg(not(target_arch = "wasm32"))]
         load_one: store.load_one,
         load_edges: store.load_edges,
     };
