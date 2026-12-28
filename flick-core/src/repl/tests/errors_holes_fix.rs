@@ -278,6 +278,19 @@ fn typed_hole_reports_expected_type_ranks_locals_session_imports_and_never_commi
         &mut session,
         "type Tag = Tag Int\ninstance Show Tag =\n  let show _ = \"<tag>\"",
     );
+
+    // Parenthesized application sections like `(show _)` are valid lambdas, not typed holes.
+    accept(&mut session, "let apply_int f = f 42");
+    accept(&mut session, "apply_int (show _)");
+    assert_eq!(type_of(&session, "it"), "String");
+
+    // Signed partial-application declarations like `let doubled = List.map (* 2) _` check cleanly.
+    accept(
+        &mut session,
+        "doubled : List Int -> List Int\nlet doubled = List.map (* 2) _",
+    );
+    accept(&mut session, "doubled [1, 2, 3]");
+    assert_eq!(type_of(&session, "it"), "List Int");
 }
 
 #[test]

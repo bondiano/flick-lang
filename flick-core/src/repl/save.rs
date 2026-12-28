@@ -41,10 +41,12 @@ impl Session {
     /// so `:image save` can bundle full `:t`/environment interfaces.
     #[must_use]
     pub fn phrase_interfaces(&self) -> Vec<Interface> {
-        self.phrases
-            .iter()
-            .filter_map(|p| self.phrase_interface(&p.module).cloned())
-            .collect()
+        let mut out = Vec::new();
+        for phrase in &self.phrases {
+            out.push(phrase.interface.clone());
+            out.extend(phrase.sub_modules.iter().cloned());
+        }
+        out
     }
 
     /// Creates a clean scratch [`Session`] sharing this session's external

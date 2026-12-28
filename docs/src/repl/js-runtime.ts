@@ -3,7 +3,7 @@
 // `@flick-lang/runtime/rt` (`repl_value.ts`, `fiber.ts`, `layer.ts`, `owner.ts`,
 // `handle.ts`, `cause.ts`, `entry.ts`) — never forks the runtime.
 
-import { type Cause, type Exit, hasInterruptsOnly, isDie, isFail } from "@flick-lang/runtime/rt/cause";
+import { type Cause, type Exit, flushStdout, hasInterruptsOnly, isDie, isFail } from "@flick-lang/runtime/rt/cause";
 import { pretty } from "@flick-lang/runtime/rt/entry";
 import { type Fiber, currentCtx, fork } from "@flick-lang/runtime/rt/fiber";
 import { service } from "@flick-lang/runtime/rt/handle";
@@ -51,6 +51,7 @@ interface InstalledHandler {
 const HOST_CONSOLE_TAG = /*#__PURE__*/ service("Host.Console");
 const HOST_CLOCK_TAG = /*#__PURE__*/ service("Host.Clock");
 const HOST_RANDOM_TAG = /*#__PURE__*/ service("Host.Random");
+const HOST_ENVIRONMENT_TAG = /*#__PURE__*/ service("Host.Environment");
 const UNHANDLED_RE = /^no handler of `([^`]+)` is in effect$/;
 
 const callCallable = (fn: CallableFunction, args: ReadonlyArray<unknown>): unknown =>
@@ -114,6 +115,14 @@ export const createJsReplRuntime = (options: JsReplRuntimeOptions): JsReplRuntim
     stderr: { write: (text: string): boolean => { emitStderr(text); return true; }, on: (): void => {} },
     argv: ["flick-repl"],
     env: {},
+    on: (): void => {},
+    once: (): void => {},
+    off: (): void => {},
+  };
+
+  const flushedStdout = (): string => {
+    flushStdout();
+    return captureStdout;
   };
 
   const baseHostServices: Services = [
@@ -137,6 +146,13 @@ export const createJsReplRuntime = (options: JsReplRuntimeOptions): JsReplRuntim
       HOST_RANDOM_TAG,
       {
         next: (): number => browserRandomNext(),
+      },
+    ],
+    [
+      HOST_ENVIRONMENT_TAG,
+      {
+        env: (): { readonly _tag: "None" } => ({ _tag: "None" }),
+        vars: (): ReadonlyArray<readonly [string, string]> => [],
       },
     ],
   ];
@@ -221,7 +237,7 @@ export const createJsReplRuntime = (options: JsReplRuntimeOptions): JsReplRuntim
       const imported = (await import(/* @vite-ignore */ moduleUrl)) as Record<string, unknown>;
 
       if (compiled.kind === "declaration" || compiled.js.entry_symbol === null) {
-        return { kind: "declaration", stdout: captureStdout, stderr: captureStderr };
+        return { kind: "declaration", stdout: flushedStdout(), stderr: captureStderr };
       }
 
       const entryName = compiled.js.entry_symbol;
@@ -229,7 +245,7 @@ export const createJsReplRuntime = (options: JsReplRuntimeOptions): JsReplRuntim
         return {
           kind: "fault",
           message: `export \`${entryName}\` not found in ${compiled.module}`,
-          stdout: captureStdout,
+          stdout: flushedStdout(),
           stderr: captureStderr,
         };
       }
@@ -240,7 +256,7 @@ export const createJsReplRuntime = (options: JsReplRuntimeOptions): JsReplRuntim
           return {
             kind: "fault",
             message: "`:handle` expression did not evaluate to a function",
-            stdout: captureStdout,
+            stdout: flushedStdout(),
             stderr: captureStderr,
           };
         }
@@ -250,7 +266,7 @@ export const createJsReplRuntime = (options: JsReplRuntimeOptions): JsReplRuntim
           returnsTask: compiled.handler_style?.returns_task ?? false,
         });
         const label = `handling ${(compiled.handled_effects ?? []).map((e) => e.split(".").pop() ?? e).join(", ")}`;
-        return { kind: "declaration", label, stdout: captureStdout, stderr: captureStderr };
+        return { kind: "declaration", label, stdout: flushedStdout(), stderr: captureStderr };
       }
 
       if (compiled.kind === "provide") {
@@ -262,11 +278,11 @@ export const createJsReplRuntime = (options: JsReplRuntimeOptions): JsReplRuntim
           (f) => { activeFiber = f; },
         );
         if (exit.cause !== undefined) {
-          return mapExitFailure(exit.cause, compiled.err_type, captureStdout, captureStderr);
+          return mapExitFailure(exit.cause, compiled.err_type, flushedStdout(), captureStderr);
         }
         for (const entry of servicesOf(exit.value)) activeServices.push(entry);
         const label = `provided ${(compiled.provided_services ?? []).map((s) => s.split(".").pop() ?? s).join(", ")}`;
-        return { kind: "declaration", label, stdout: captureStdout, stderr: captureStderr };
+        return { kind: "declaration", label, stdout: flushedStdout(), stderr: captureStderr };
       }
 
       const runExpr = (): unknown =>
@@ -276,7 +292,7 @@ export const createJsReplRuntime = (options: JsReplRuntimeOptions): JsReplRuntim
 
       const exit = await runFiber(wrapWithSession(runExpr), (f) => { activeFiber = f; });
       if (exit.cause !== undefined) {
-        return mapExitFailure(exit.cause, compiled.err_type, captureStdout, captureStderr);
+        return mapExitFailure(exit.cause, compiled.err_type, flushedStdout(), captureStderr);
       }
 
       if (compiled.kind === "let_bang") {
@@ -295,7 +311,7 @@ export const createJsReplRuntime = (options: JsReplRuntimeOptions): JsReplRuntim
         return {
           kind: "let_bang",
           binders,
-          stdout: captureStdout,
+          stdout: flushedStdout(),
           stderr: captureStderr,
         };
       }
@@ -319,13 +335,14 @@ export const createJsReplRuntime = (options: JsReplRuntimeOptions): JsReplRuntim
         formatted: formatWireValue(wireValue, compiled.display_type),
         displayType: compiled.display_type,
         typeLinks: [],
-        stdout: captureStdout,
+        stdout: flushedStdout(),
         stderr: captureStderr,
       };
     } catch (error) {
       const message = error instanceof Error ? (error.stack ?? error.message) : String(error);
-      return { kind: "fault", message, stdout: captureStdout, stderr: captureStderr };
+      return { kind: "fault", message, stdout: flushedStdout(), stderr: captureStderr };
     } finally {
+      flushStdout();
       if (ephemeral) {
         delete files[compiled.js.path];
         const linkedUrl = linkCache.linked.get(compiled.js.path);

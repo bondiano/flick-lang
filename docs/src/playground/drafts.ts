@@ -208,16 +208,23 @@ export const replPageUrl = (currentHref: string, ru: boolean): string => {
   return url.href;
 };
 
+const JS_ONLY_REPL_PACKAGES: ReadonlySet<string> = new Set(["ui", "js", "observability"]);
+const JS_ONLY_HTTP_CLIENT_RE = /\bHttp\.(?:Client|ClientRequest|ClientResponse|FetchClient)\b/;
+
 export const openReplSession = async (
   ru: boolean,
   phrases: ReadonlyArray<string>,
   packages: ReadonlyArray<string>,
 ): Promise<string> => {
   const baseUrl = replPageUrl(location.href, ru);
+  const needsJs =
+    packages.some((pkg) => JS_ONLY_REPL_PACKAGES.has(pkg)) ||
+    phrases.some((phrase) => JS_ONLY_HTTP_CLIENT_RE.test(phrase));
+  const backend = needsJs ? "js" : "vm";
   let url = baseUrl;
-  if (phrases.length > 0 || packages.join(",") !== "std") {
+  if (phrases.length > 0 || packages.join(",") !== "std" || backend !== "vm") {
     try {
-      url = await buildReplShareUrl(baseUrl, { backend: "vm", phrases, packages, source: "", watches: [] });
+      url = await buildReplShareUrl(baseUrl, { backend, phrases, packages, source: "", watches: [] });
     } catch (error) {
       return error instanceof RangeError ? "too-large" : "unavailable";
     }

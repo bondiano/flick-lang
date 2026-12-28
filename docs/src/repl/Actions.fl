@@ -1553,7 +1553,7 @@ let switch_backend model target =
         else
           ""
       let msg = base ++ restored_note ++ lost_note ++ breakpoints_note
-      update model ({ ..._; backend = target; status_note = msg })
+      update model ({ ..._; backend = target; offered = res.offered; packages = res.packages; status_note = msg })
       info_output "info" msg
     with
     | JsError err -> info_output "fault" err.message

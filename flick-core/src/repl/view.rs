@@ -9,12 +9,12 @@ use std::collections::BTreeSet;
 use super::analysis::inspect_task;
 use super::deps::{each_reference, item_names};
 use super::let_bang::{has_top_let_bang, is_internal_binding};
-use super::render::{Layout, Space, starts_declaration};
+use super::render::{Layout, Space, is_expression_phrase, starts_declaration};
 use super::{PhraseOwn, Session};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::iface::Namespace;
 use crate::ir::Item;
-use crate::project::{Compilation, ModuleCache, TargetOverride};
+use crate::project::{Compilation, ModuleCache, TargetOverride, normalize};
 use crate::source::FileId;
 use crate::syntax::parse_repl_phrase;
 use crate::types::lang::Lang;
@@ -69,10 +69,10 @@ impl Session {
                 "`let!` bindings cannot be inspected as standalone code views".to_owned(),
             )]);
         }
-        let expression = !parsed.diagnostics.is_empty() && !starts_declaration(input, file);
+        let expression = is_expression_phrase(&parsed, input, file);
         let PhraseOwn { imports, own, .. } = self.phrase_own(&parsed.tree, input, file, expression);
         let mut cache = ModuleCache::default();
-        let (_, _, compilation) = self.check_phrase_inner(
+        let (_, extras, _, compilation) = self.check_phrase_inner(
             VIEW_MODULE,
             &path,
             file,
@@ -84,6 +84,9 @@ impl Session {
             Some(&mut cache),
         )?;
         self.files.remove(&path);
+        for extra in &extras {
+            self.files.remove(&normalize(&extra.path));
+        }
 
         let value_type = if expression {
             Self::binding_scheme(&compilation, VIEW_MODULE, "it")

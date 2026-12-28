@@ -55,6 +55,13 @@ pub(super) fn is_internal_binding(name: &str) -> bool {
     name.starts_with("__repl_")
 }
 
+/// Returns `true` for internal REPL bindings or compiler-synthesized `$` companions
+/// (such as `T$schema`, `Port$parse`, `$test_*`) that must not appear in user scope
+/// listings or generated `exposing (...)` clauses.
+pub(super) fn is_hidden_binding(name: &str) -> bool {
+    is_internal_binding(name) || name.contains('$')
+}
+
 impl Session {
     pub(super) fn enter_let_bang(
         &mut self,
@@ -124,6 +131,7 @@ impl Session {
             module,
             file,
             &layout,
+            &[],
             &compilation,
             &[],
             Vec::new(),
@@ -134,15 +142,13 @@ impl Session {
         } else {
             value_type.as_ref()
         };
-        let snapshots = {
-            let committed = self.phrases.last().expect("the let! phrase just entered");
-            Self::build_let_bang_snapshots(
-                &log_module,
-                &committed.names,
-                &parts.binders,
-                fallback_ty,
-            )
-        };
+        let committed = self.phrases.last().expect("the let! phrase just entered");
+        let snapshots = Self::build_let_bang_snapshots(
+            &log_module,
+            &committed.names,
+            &parts.binders,
+            fallback_ty,
+        );
         self.push_phrase_log(
             log_module,
             SessionPhraseKind::LetBang,

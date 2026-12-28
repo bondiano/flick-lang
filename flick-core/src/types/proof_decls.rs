@@ -429,15 +429,27 @@ impl Checker<'_> {
             _ => {
                 // a proof before this one: a function of its parameters; the
                 // logic checks what its arguments and its instance are
-                let arity = self
+                if let Some(arity) = self
                     .typing
                     .proofs
                     .iter()
-                    .find(|p| p.name == name)?
-                    .params
-                    .len();
-                let ty = (0..arity).fold(p(a), |ty, _| fun(self.store.fresh(), ty));
-                (LEMMAS, ty)
+                    .find(|p| p.name == name)
+                    .map(|p| p.params.len())
+                {
+                    let ty = (0..arity).fold(p(a), |ty, _| fun(self.store.fresh(), ty));
+                    (LEMMAS, ty)
+                } else {
+                    let module = self.env.repl_lemma(name)?;
+                    let lemma = format!("{module}.{name}");
+                    self.typing.names.insert(
+                        at,
+                        Ref::Value {
+                            module: LEMMAS.into(),
+                            name: lemma,
+                        },
+                    );
+                    return Some(self.store.fresh());
+                }
             }
         };
         self.typing.names.insert(

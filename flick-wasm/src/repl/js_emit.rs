@@ -133,10 +133,16 @@ fn emit_native_js_phrase(
     chunk_seq: u64,
     program_bytes: Vec<u8>,
 ) -> Result<PreparedJs, String> {
-    let mut options = vec![OptionValue {
-        key: "session.chunk_seq".to_owned(),
-        value: chunk_seq.to_string(),
-    }];
+    let mut options = vec![
+        OptionValue {
+            key: "session.chunk_seq".to_owned(),
+            value: chunk_seq.to_string(),
+        },
+        OptionValue {
+            key: "session.effect_bridge".to_owned(),
+            value: "available".to_owned(),
+        },
+    ];
     if !let_bang_binders.is_empty() {
         options.push(OptionValue {
             key: "session.let_bang_binders".to_owned(),
@@ -231,10 +237,16 @@ fn build_wasm_js_request(
     phrase_path: String,
     emitted_builtin_names: &[String],
 ) -> PreparedJs {
-    let mut options = vec![json!({
-        "key": "session.chunk_seq",
-        "value": chunk_seq.to_string(),
-    })];
+    let mut options = vec![
+        json!({
+            "key": "session.chunk_seq",
+            "value": chunk_seq.to_string(),
+        }),
+        json!({
+            "key": "session.effect_bridge",
+            "value": "available",
+        }),
+    ];
     if !let_bang_binders.is_empty() {
         options.push(json!({
             "key": "session.let_bang_binders",

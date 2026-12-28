@@ -19,7 +19,7 @@ impl Lower<'_> {
         span: Span,
         block: &mut Code,
     ) -> Option<Result<Local, LowerError>> {
-        if value.mode != ForeignMode::Pure || !has_standard_shape(value) {
+        if !has_standard_shape(value) {
             return None;
         }
         let from = value.binding.from()?;
@@ -29,6 +29,30 @@ impl Lower<'_> {
         let bind = value.binding.export_name().unwrap_or("");
         let stages = value.stages.len();
         let b = ExprBuilder::new(span, "$tg");
+
+        if value.mode == ForeignMode::Effect && value.dicts == 0 && bind == "testUse" && stages == 1
+        {
+            let expr = b.lam(
+                &["die", "f"],
+                b.task(b.app(
+                    b.loc("die"),
+                    b.str_("test fixtures are not supported in the VM test runner"),
+                )),
+            );
+            return Some(self.expr(&expr, &Env::new(), block).and_then(|f| {
+                let die = self.intrinsic(Intrinsic::EffectDie, false, vec![], block, span)?;
+                block.emit(
+                    Operation::Apply {
+                        function: f,
+                        argument: die,
+                    },
+                    span,
+                )
+            }));
+        }
+        if value.mode != ForeignMode::Pure {
+            return None;
+        }
 
         if value.dicts == 1 && bind == "genFunction" && stages == 1 {
             let expr = gen_function_template(&b);

@@ -372,27 +372,17 @@ let is_file_module_header chunk =
 non_sig_keywords : List String
 let non_sig_keywords = [
   "module",
-  "private",
   "import",
   "let",
   "type",
   "opaque",
-  "unboxed",
-  "untagged",
-  "refined",
   "service",
-  "effect",
   "class",
   "instance",
   "deriving",
   "foreign",
   "kind",
-  "proof",
-  "component",
-  "suite",
-  "test",
-  "sql",
-  "server",
+  "rec",
 ]
 
 ident_end_at : String -> Int -> Int -> Int
@@ -483,6 +473,180 @@ let step_merge acc chunk =
     let phrase = String.join "\n" (acc.prefixes ++ [chunk.text])
     ({ ...acc; prefixes = []; declarations = acc.declarations ++ [phrase] })
 
+type alias DeclInfo = {
+  text : String
+  defs : List String
+  refs : List String
+}
+
+type alias GroupAcc = {
+  prior : List String
+  texts : List String
+  defs : List String
+  refs : List String
+}
+
+is_upper_start : Int -> Bool
+let is_upper_start c = c >= 65 && c <= 90
+
+is_ident_start : Int -> Bool
+let is_ident_start c = is_lower_start c || is_upper_start c
+
+next_word_after : String -> Int -> String
+let next_word_after line start =
+  let n = String.length line
+  let i = skip_ws line n start
+  if i < n && is_ident_start (code_at i line) then
+    String.slice i (ident_end_at line n (i + 1)) line
+  else
+    ""
+
+decl_prefixes : List String
+let decl_prefixes = [
+  "let rec ",
+  "let ",
+  "type alias ",
+  "type error ",
+  "type ",
+  "opaque type ",
+  "unboxed type ",
+  "untagged type ",
+  "refined type ",
+  "linear type ",
+  "affine type ",
+  "class ",
+  "service ",
+  "effect ",
+  "kind ",
+  "proof ",
+  "component ",
+  "module ",
+  "private module ",
+]
+
+ignored_def_names : List String
+let ignored_def_names = ["", "_", "assert", "mut", "module", "let"]
+
+matched_def_name : String -> Option String
+let matched_def_name line =
+  match List.find (String.starts_with _ line) decl_prefixes with
+  | None -> None
+  | Some prefix ->
+    let w = next_word_after line (String.length prefix)
+    if List.contains w ignored_def_names then None else Some w
+
+line_defined_name : String -> Option String
+let line_defined_name line =
+  if String.starts_with " " line || String.starts_with "//" line || String.starts_with "@" line then
+    None
+  else
+    matched_def_name line
+
+add_unique : List String -> String -> List String
+let add_unique items item = if List.contains item items then items else items ++ [item]
+
+union_unique : List String -> List String -> List String
+let union_unique acc items = List.fold_left add_unique acc items
+
+phrase_defs : String -> List String
+let phrase_defs text =
+  List.fold_left
+    (fun acc line ->
+      match line_defined_name line with
+      | Some name -> add_unique acc name
+      | None -> acc
+    )
+    []
+    (String.split "\n" text)
+
+scan_code_idents : String -> List String
+let scan_code_idents s =
+  let n = String.length s
+  let mut idx = 0
+  let mut st = initial_lex
+  let mut acc = []
+  loop {
+    if idx >= n then break
+    if st.block_comment > 0 || st.triple_string || st.raw_hashes >= 0 then
+      let step = step_lex s n idx st
+      idx = step.next_idx
+      st = step.lex
+    else
+      let c = code_at idx s
+      let raw_k = raw_string_hashes_at s n idx
+      if raw_k < 0 && is_ident_start c then
+        let end_id = ident_end_at s n (idx + 1)
+        let prev = if idx > 0 then code_at (idx - 1) s else -1
+        if prev != 46 then acc = add_unique acc (String.slice idx end_id s)
+        idx = end_id
+      else
+        let step = step_code_token s n idx st
+        idx = step.next_idx
+        st = step.lex
+  }
+  acc
+
+decl_info : String -> DeclInfo
+let decl_info text = { text; defs = phrase_defs text; refs = scan_code_idents text }
+
+has_forward_match : GroupAcc -> List String -> Bool
+let has_forward_match group candidate_defs =
+  List.any
+    (fun name ->
+      not (List.contains name group.prior)
+        && not (List.contains name group.defs)
+        && List.contains name group.refs
+    )
+    candidate_defs
+
+last_forward_index : GroupAcc -> List DeclInfo -> Int
+let last_forward_index group rest =
+  let mut idx = 0
+  let mut best = -1
+  for item <- rest do {
+    if has_forward_match group item.defs then best = idx
+    idx = idx + 1
+  }
+  best
+
+take_count : Int -> List a -> (List a, List a)
+let take_count count items =
+  if count <= 0 then
+    ([], items)
+  else
+    match items with
+    | [] -> ([], [])
+    | [x, ...xs] ->
+      let (taken, rest) = take_count (count - 1) xs
+      ([x] ++ taken, rest)
+
+expand_group : GroupAcc -> List DeclInfo -> (String, List String, List DeclInfo)
+let expand_group group tail =
+  let target = last_forward_index group tail
+  if target < 0 then
+    (String.join "\n\n" group.texts, group.defs, tail)
+  else
+    let (absorbed, rest) = take_count (target + 1) tail
+    let next_group = {
+      ...group
+      texts = group.texts ++ List.map .text absorbed
+      defs = List.fold_left (fun acc d -> union_unique acc d.defs) group.defs absorbed
+      refs = List.fold_left (fun acc d -> union_unique acc d.refs) group.refs absorbed
+    }
+    expand_group next_group rest
+
+group_forward_items : List String -> List DeclInfo -> List String -> List String
+let group_forward_items prior items acc =
+  match items with
+  | [] -> acc
+  | [head, ...tail] ->
+    let group = { prior; texts = [head.text]; defs = head.defs; refs = head.refs }
+    let (merged_text, merged_defs, rest) = expand_group group tail
+    group_forward_items (union_unique prior merged_defs) rest (acc ++ [merged_text])
+
+group_forward_refs : List String -> List String
+let group_forward_refs decls = group_forward_items [] (List.map decl_info decls) []
+
 split_for_repl : String -> SplitSession
 let split_for_repl source =
   let initial = { prefixes = []; declarations = []; main_phrase = None }
@@ -492,7 +656,10 @@ let split_for_repl source =
       []
     else
       [String.join "\n" merged.prefixes]
-  { declarations = merged.declarations ++ trailing; main_phrase = merged.main_phrase }
+  {
+    declarations = group_forward_refs (merged.declarations ++ trailing)
+    main_phrase = merged.main_phrase
+  }
 
 to_repl_phrases : String -> List String
 let to_repl_phrases source =

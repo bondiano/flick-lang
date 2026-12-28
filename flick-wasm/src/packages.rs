@@ -55,14 +55,14 @@ pub(crate) fn selection(offered: &[&'static str], names: &[String]) -> Vec<&'sta
             }
         }
     }
-    let mut selected = with_uses(seeds);
-    for pkg in source_selected {
-        if !selected.contains(&pkg) {
-            selected.push(pkg);
+    let selected = with_uses(seeds);
+    let mut ordered = Vec::with_capacity(selected.len() + source_selected.len());
+    for &pkg in offered {
+        if selected.contains(&pkg) || source_selected.contains(&pkg) {
+            ordered.push(pkg);
         }
     }
-    selected.sort_by_key(|pkg| offered.iter().position(|o| o == pkg).unwrap_or(usize::MAX));
-    selected
+    ordered
 }
 
 /// The names of `packages`, as a selection goes back to the page.

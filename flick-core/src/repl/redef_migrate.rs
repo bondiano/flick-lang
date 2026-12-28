@@ -307,6 +307,7 @@ impl Session {
             module.clone(),
             file,
             &layout,
+            &[],
             &compilation,
             &own_info.imports,
             own_info.brought,

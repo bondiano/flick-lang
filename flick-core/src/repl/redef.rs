@@ -15,6 +15,7 @@ use crate::diagnostics::{Diagnostic, Severity};
 use crate::iface::{Export, Interface, Namespace};
 use crate::project::Compilation;
 use crate::resolve::declarations;
+use crate::sort::sort_unstable_dyn;
 use crate::source::FileId;
 use crate::syntax::parse_repl_phrase;
 use crate::types::hot_swap::check_scheme_subsumes;
@@ -337,7 +338,9 @@ impl Session {
             }
             all_proj_deps.extend(proj_deps);
         }
-        all_deps.sort_by_key(|d| d.phrase_number);
+        sort_unstable_dyn(&mut all_deps, &mut |a, b| {
+            a.phrase_number.cmp(&b.phrase_number)
+        });
 
         Ok(RedefPlan::ValueSwap {
             new_decl_source: decl_src.to_owned(),
@@ -427,7 +430,11 @@ impl Session {
     }
 
     pub(super) fn all_session_interfaces(&self) -> Vec<Interface> {
-        let mut out: Vec<Interface> = self.phrases.iter().map(|p| p.interface.clone()).collect();
+        let mut out: Vec<Interface> = Vec::new();
+        for p in &self.phrases {
+            out.push(p.interface.clone());
+            out.extend(p.sub_modules.iter().cloned());
+        }
         for state in self.loaded_modules.values() {
             out.push(build_private_view(&state.interface, &state.declarations));
         }

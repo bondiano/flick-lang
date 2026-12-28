@@ -6,7 +6,7 @@ use std::cell::RefMut;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use flick_core::build;
 use flick_core::diagnostics::{Diagnostic, Severity};
@@ -14,14 +14,15 @@ use flick_core::ide::CompletionKind;
 use flick_core::implicit_packages::is_official_package;
 use flick_core::plugin::Expander;
 use flick_core::project::{self, Analysis, Host, PackageSelection};
-use flick_core::sort::filled;
 use flick_core::source::SourceMap;
 use serde_json::{Value, json};
+use wasm_bindgen::JsValue;
 
 use crate::Session;
+use crate::plugins::{JsCompilerPlugin, JsPlugin};
 
 /// Host-registered virtual source packages and Wasm compiler plugins in a
-/// browser playground [`Session`].
+/// browser playground [`Session`] or [`crate::ReplSession`].
 #[derive(Default)]
 pub(crate) struct VirtualPackages {
     /// Virtual files per package, keyed by absolute path (`/packages/<pkg>/src/<Rel>`).
@@ -31,16 +32,143 @@ pub(crate) struct VirtualPackages {
 }
 
 impl VirtualPackages {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.sources.is_empty() && self.plugins.is_empty()
+    }
+
     pub(crate) fn register_package(&mut self, package: &str, files: BTreeMap<String, String>) {
         let root = PathBuf::from(format!("/packages/{package}/src"));
-        let mapped = filled(
-            (files.into_iter()).map(|(rel, content)| (root.join(rel), content.into_bytes())),
-        );
+        let mut mapped = BTreeMap::new();
+        for (rel, content) in files {
+            mapped.insert(root.join(rel), content.into_bytes());
+        }
         self.sources.insert(package.to_owned(), mapped);
+    }
+
+    pub(crate) fn register_package_json(
+        &mut self,
+        package: &str,
+        files_json: &str,
+    ) -> Result<(), JsValue> {
+        let files: BTreeMap<String, String> = serde_json::from_str(files_json).map_err(|e| {
+            JsValue::from_str(&format!("invalid package bundle for `{package}`: {e}"))
+        })?;
+        self.register_package(package, files);
+        Ok(())
     }
 
     pub(crate) fn register_plugin(&mut self, package: &str, plugin: Arc<dyn Expander>) {
         self.plugins.insert(package.to_owned(), plugin);
+    }
+
+    pub(crate) fn register_js_plugin(&mut self, package: &str, plugin: JsCompilerPlugin) {
+        self.register_plugin(package, Arc::new(JsPlugin::register(plugin)));
+    }
+
+    fn package_selected(packages: &[&'static str], package: &str) -> bool {
+        packages.contains(&package) || !is_official_package(package)
+    }
+
+    pub(crate) fn read_virtual(&self, packages: &[&'static str], path: &Path) -> Option<Vec<u8>> {
+        for (pkg, files) in &self.sources {
+            if Self::package_selected(packages, pkg)
+                && let Some(bytes) = files.get(path)
+            {
+                return Some(bytes.clone());
+            }
+        }
+        None
+    }
+
+    pub(crate) fn plugin_for(
+        &self,
+        packages: &[&'static str],
+        package: &str,
+    ) -> Result<Arc<dyn Expander>, String> {
+        if Self::package_selected(packages, package)
+            && let Some(plugin) = self.plugins.get(package)
+        {
+            return Ok(Arc::clone(plugin));
+        }
+        Err(format!("no dependency provides plugin \"{package}\""))
+    }
+
+    pub(crate) fn candidates_for(
+        &self,
+        packages: &[&'static str],
+    ) -> Vec<(String, Option<PathBuf>)> {
+        let mut out = Vec::new();
+        for pkg in self.plugins.keys() {
+            if Self::package_selected(packages, pkg) {
+                out.push((pkg.clone(), None));
+            }
+        }
+        out
+    }
+
+    pub(crate) fn sources_for(&self, packages: &[&'static str]) -> Vec<(String, PathBuf)> {
+        let mut out = Vec::new();
+        for pkg in self.sources.keys() {
+            if Self::package_selected(packages, pkg) {
+                out.push((pkg.clone(), PathBuf::from(format!("/packages/{pkg}/src"))));
+            }
+        }
+        out
+    }
+}
+
+/// Overlay [`Host`] providing browser-registered virtual source packages and
+/// Wasm compiler plugins to a [`flick_core::repl::Session`].
+pub(crate) struct VirtualHost {
+    packages: Vec<&'static str>,
+    virtual_pkgs: Arc<Mutex<VirtualPackages>>,
+}
+
+impl VirtualHost {
+    pub(crate) fn new(
+        packages: Vec<&'static str>,
+        virtual_pkgs: Arc<Mutex<VirtualPackages>>,
+    ) -> Self {
+        Self {
+            packages,
+            virtual_pkgs,
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, VirtualPackages> {
+        self.virtual_pkgs.lock().expect("virtual packages lock")
+    }
+}
+
+impl Host for VirtualHost {
+    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        self.lock()
+            .read_virtual(&self.packages, path)
+            .ok_or_else(|| io::ErrorKind::NotFound.into())
+    }
+
+    fn display(&self, path: &Path) -> String {
+        path.strip_prefix("/").unwrap_or(path).display().to_string()
+    }
+
+    fn plugin(
+        &self,
+        package: &str,
+        _component: Option<&Path>,
+    ) -> Result<Arc<dyn Expander>, String> {
+        self.lock().plugin_for(&self.packages, package)
+    }
+
+    fn plugin_candidates(&self) -> Vec<(String, Option<PathBuf>)> {
+        self.lock().candidates_for(&self.packages)
+    }
+
+    fn virtual_package_sources(&self) -> Vec<(String, PathBuf)> {
+        self.lock().sources_for(&self.packages)
+    }
+
+    fn virtual_package_trusted(&self, package: &str) -> bool {
+        is_official_package(package)
     }
 }
 
@@ -259,10 +387,6 @@ impl<'a> Demo<'a> {
             virtual_pkgs: None,
         }
     }
-
-    fn package_selected(&self, package: &str) -> bool {
-        self.packages.contains(&package) || !is_official_package(package)
-    }
 }
 
 impl Host for Demo<'_> {
@@ -270,14 +394,10 @@ impl Host for Demo<'_> {
         if path == self::path() {
             return Ok(self.text.as_bytes().to_vec());
         }
-        if let Some(vp) = self.virtual_pkgs {
-            for (pkg, files) in &vp.sources {
-                if self.package_selected(pkg)
-                    && let Some(bytes) = files.get(path)
-                {
-                    return Ok(bytes.clone());
-                }
-            }
+        if let Some(vp) = self.virtual_pkgs
+            && let Some(bytes) = vp.read_virtual(self.packages, path)
+        {
+            return Ok(bytes);
         }
         Err(io::ErrorKind::NotFound.into())
     }
@@ -291,13 +411,10 @@ impl Host for Demo<'_> {
         package: &str,
         _component: Option<&Path>,
     ) -> Result<Arc<dyn Expander>, String> {
-        if let Some(vp) = self.virtual_pkgs
-            && self.package_selected(package)
-            && let Some(plugin) = vp.plugins.get(package)
-        {
-            return Ok(Arc::clone(plugin));
+        match self.virtual_pkgs {
+            Some(vp) => vp.plugin_for(self.packages, package),
+            None => Err(format!("no dependency provides plugin \"{package}\"")),
         }
-        Err(format!("no dependency provides plugin \"{package}\""))
     }
 
     fn packages(&self) -> Option<&[&'static str]> {
@@ -309,25 +426,13 @@ impl Host for Demo<'_> {
     }
 
     fn plugin_candidates(&self) -> Vec<(String, Option<PathBuf>)> {
-        let Some(vp) = self.virtual_pkgs else {
-            return Vec::new();
-        };
-        vp.plugins
-            .keys()
-            .filter(|pkg| self.package_selected(pkg))
-            .map(|pkg| (pkg.clone(), None))
-            .collect()
+        self.virtual_pkgs
+            .map_or_else(Vec::new, |vp| vp.candidates_for(self.packages))
     }
 
     fn virtual_package_sources(&self) -> Vec<(String, PathBuf)> {
-        let Some(vp) = self.virtual_pkgs else {
-            return Vec::new();
-        };
-        vp.sources
-            .keys()
-            .filter(|pkg| self.package_selected(pkg))
-            .map(|pkg| (pkg.clone(), PathBuf::from(format!("/packages/{pkg}/src"))))
-            .collect()
+        self.virtual_pkgs
+            .map_or_else(Vec::new, |vp| vp.sources_for(self.packages))
     }
 
     fn virtual_package_trusted(&self, package: &str) -> bool {

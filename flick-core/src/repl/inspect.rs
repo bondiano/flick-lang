@@ -21,28 +21,10 @@ mod doc_and_format;
 mod info;
 mod list;
 
-use doc_and_format::format_doc_body;
 pub(super) use doc_and_format::phrase_number_of;
+pub use doc_and_format::{DocSection, format_doc_sections};
 
 const TYPE_QUERY_BINDING: &str = "__repl_type";
-
-/// One resolved section of `:doc <name>`, pairing its plain signature/header
-/// with its raw Markdown documentation comment (if documented).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DocSection {
-    pub header: String,
-    pub markdown: Option<String>,
-}
-
-/// Formats resolved `:doc` sections into terminal text within `options.width`.
-#[must_use]
-pub fn format_doc_sections(sections: &[DocSection], options: &PrintOptions) -> String {
-    sections
-        .iter()
-        .map(|s| format_doc_body(&written(&s.header), s.markdown.as_deref(), options))
-        .collect::<Vec<_>>()
-        .join("\n\n")
-}
 
 /// A resolved target of `:i` or `:doc`.
 pub(super) enum ResolvedSymbol {
@@ -295,10 +277,15 @@ impl Session {
         {
             return Some(&phrase.interface);
         }
-        self.phrases
-            .iter()
-            .find(|p| p.module == module)
-            .map(|p| &p.interface)
+        for phrase in &self.phrases {
+            if phrase.module == module {
+                return Some(&phrase.interface);
+            }
+            if let Some(sub) = phrase.sub_modules.iter().find(|m| m.module == module) {
+                return Some(sub);
+            }
+        }
+        None
     }
 
     pub(super) fn find_module_interface(&self, module: &str) -> Option<&Interface> {
