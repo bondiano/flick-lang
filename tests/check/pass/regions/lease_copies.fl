@@ -4,7 +4,9 @@
 // a lent value through keeps its signature.
 module App.LeaseCopies exposing (..)
 
+import Pool exposing (Pool)
 import Ref
+import Resource exposing (Resource)
 import ScopedRef exposing (ScopedRef)
 
 copied : ScopedRef s String ->{IO} String
@@ -25,3 +27,20 @@ let bounded _ x = x
 
 lend : ScopedRef s a -> (forall t. a^{t} ->{r; e} b)^c ->{r; e} b
 let lend = ScopedRef.use
+
+// a copy also when the owner that says what is lent comes after the callback
+measured : Pool s e String ->{State, Async, Scope s; e} Int
+let measured pool = Pool.use (fun text -> String.length text + 1) pool
+
+length : Pool s e String ->{State, Async, Scope s; e} Int
+let length pool = Pool.use String.length pool
+
+// a named function takes a lease its parameter admits
+read_lent : (Ref Int)^c ->{IO} Int
+let read_lent cell = Ref.get cell
+
+from_ref : ScopedRef s (Ref Int) ->{IO} Int
+let from_ref r = ScopedRef.use r read_lent
+
+from_resource : Resource s e (Ref Int) ->{IO, State; e} Int
+let from_resource r = Resource.use r Ref.get
