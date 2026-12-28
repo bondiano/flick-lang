@@ -156,7 +156,8 @@ let alert id = fun
     N.element N.Stack [attr "id" (id ++ "-error"), attr "role" "alert"] [] [N.text message]
 
 /// A labelled field with a controlled value and a matching error description.
-input : Eq key => String -> (Msg key -> msg) -> Model draft key -> Field draft key -> N.Node msg
+input :
+  Eq key => String -> (Msg key -> parent) -> Model draft key -> Field draft key -> N.Node parent
 let input prefix lift model field =
   let id = prefix ++ "-" ++ field.name
   let label = id ++ "-label"
@@ -182,7 +183,7 @@ let input prefix lift model field =
     ])
 
 /// A primary action with synchronous default prevention for an enclosing form.
-submit : (Msg key -> msg) -> Model draft key -> String -> N.Node msg
+submit : (Msg key -> parent) -> Model draft key -> String -> N.Node parent
 let submit lift model label =
   let attrs = if Option.is_some model.pending then [attr "disabled" ""] else []
   let binding = { ...N.on_click (lift Submit); prevent_default = fun _ -> N.PreventDefault }
