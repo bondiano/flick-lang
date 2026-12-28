@@ -1,0 +1,67 @@
+module Main exposing (main)
+
+import Host
+import Platform
+
+kind Truth = Yes | No
+
+type Verdict (b : Truth) = Verdict
+
+type Tag (n : Nat) = Tag
+
+type Raises (r : ErrorRow) = Raises
+
+type error Missing = Missing
+
+type alias Text = String
+
+type Id : Type -> Type
+type let Id t = t
+
+type On : Truth -> Type -> Type
+type let On b t = if b then t else Int
+
+type Nth : Truth -> List Type -> Type
+type let Nth b ts =
+  match (b, ts) with
+  | (Yes, [t, _]) -> t
+  | (_, _) -> Int
+
+type Sized : Truth -> Nat -> Type -> Type
+type let Sized b n t = if b then t else Int
+
+type Failing : Truth -> ErrorRow -> Type -> Type
+type let Failing b r t = if b then t else Int
+
+// one call written in two ways is one hidden type parameter
+computed : Verdict b -> On b (Id t) -> t -> On b t
+let computed _ x _ = x
+
+aliased : Verdict b -> Nth b [Text, Bool] -> Nth b [String, Bool]
+let aliased _ x = x
+
+counted : Verdict b -> Tag n -> Sized b (n + 1) t -> t -> Sized b (n + 1) t
+let counted _ _ x _ = x
+
+reordered : Verdict b -> Raises r -> Failing b (r + {Missing}) t -> t -> Failing b {Missing | r} t
+let reordered _ _ x _ = x
+
+yes : Verdict Yes
+let yes = Verdict
+
+no : Verdict No
+let no = Verdict
+
+three : Tag 3
+let three = Tag
+
+raises : Raises none
+let raises = Raises
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  Platform.stdout_line (computed yes "computed" "")
+  Platform.stdout_line (show (computed no 1 ""))
+  Platform.stdout_line (aliased yes "aliased")
+  Platform.stdout_line (counted yes three "counted" "")
+  Platform.stdout_line (reordered yes raises "reordered" "")

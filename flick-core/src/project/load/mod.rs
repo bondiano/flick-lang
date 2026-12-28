@@ -26,6 +26,7 @@ mod lexical;
 mod loader;
 mod official;
 mod output;
+mod own;
 mod plugins;
 // the plugin of a module is its package's, which needs packages
 #[cfg(all(test, feature = "native-project"))]
@@ -492,6 +493,7 @@ fn run_in(
     {
         target::validate_official_exports(&compilation, &fallback_backend_id, &mut diagnostics);
     }
+    own::show_paths(&mut diagnostics);
     // by path, not by load order, which follows the order of imports
     sort_dyn(&mut diagnostics, &mut |a, b| {
         let key = |d: &Diagnostic| {

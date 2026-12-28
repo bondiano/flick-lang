@@ -7,12 +7,14 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use super::specialization_parity_tests::project_of;
 use super::tests::{builtin_arity, builtin_generic, release};
 use crate::build::{self, Artifact, Settings};
 use crate::codegen::go::fixture_tests::run_emitted_go;
 use crate::codegen::test_options::resolved_by;
 use crate::codegen::{EffectBridge, Known, Labels, Options, js};
 use crate::diagnostics::Severity;
+use crate::implicit_packages::IMPLICIT_PACKAGES;
 use crate::ir::tests::check_text;
 use crate::ir::{Module, lang_items};
 use crate::project::{self, Host};
@@ -25,6 +27,10 @@ struct MemHost {
 }
 
 impl Host for MemHost {
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        Some(IMPLICIT_PACKAGES)
+    }
+
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         self.files
             .get(path)
@@ -49,8 +55,9 @@ fn build_project(
     }
     let host = MemHost { files: map };
     let mut sources = SourceMap::default();
+    let project = project_of(&mut sources);
     let root = PathBuf::from(entry_path);
-    let (diags, compilation) = project::compile(&host, &mut sources, None, &[root]);
+    let (diags, compilation) = project::compile(&host, &mut sources, Some(&project), &[root]);
     let errs: Vec<_> = diags
         .iter()
         .filter(|d| d.severity == Severity::Error)
@@ -266,7 +273,7 @@ inner_x : Lens { x : Int; y : Int } Int
 let inner_x = make_lens .x (fun x p -> { x = x; y = p.y })
 ";
     let app_source = "\
-module App exposing (main, update_x, pass_dynamically)
+module Main exposing (main, update_x, pass_dynamically)
 import Host
 import Lib exposing (Lens)
 import Platform
@@ -287,12 +294,12 @@ let main () =
   Platform.stdout_line (show (updated.inner.x, updated.inner.y, updated.tag, dyn))
 ";
     let (js_rel, go_rel) = build_project(
-        "App",
-        "src/App.fl",
-        &[("src/Lib.fl", lib_source), ("src/App.fl", app_source)],
+        "Main",
+        "src/Main.fl",
+        &[("src/Lib.fl", lib_source), ("src/Main.fl", app_source)],
         true,
     );
-    let js_code = find_artifact(&js_rel, "App.js");
+    let js_code = find_artifact(&js_rel, "Main.js");
     let update_js = definition_slice(js_code, "update_x$2");
     assert!(
         !update_js.contains("$m_Lib") && !update_js.contains("=> {\n"),

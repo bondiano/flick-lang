@@ -1,6 +1,6 @@
 ---
 title: "Records and instances"
-source_hash: 99ee940a4b4ca5f2
+source_hash: "9c1bd07d5278eb81"
 ---
 
 ## Record structurality
@@ -22,6 +22,18 @@ let project_name value =
 ```
 
 `name` allows extra fields through `fields`. `project_name` creates an object with only the field `name`; this is not a cast that hides keys.
+
+`project_name` can also be written as `.{ name }`. The projection
+`.{ id; email }` means `\u -> { id = u.id; email = u.email }`. The argument
+is evaluated once. The projection reads fields of that same record in the
+order written and builds a closed record with exactly those fields. Local
+bindings with the same names have no effect on field selection.
+
+```flick
+contact :
+  forall fields. { id : Int; email : String | fields } -> { id : Int; email : String }
+let contact = .{ id; email }
+```
 
 A record literal can spread structural records with `...`: `{ ...base; field = value; ...overrides }`. Entries are evaluated once, from left to right. Later entries replace earlier fields, including their types, and may add fields. Every expression still runs when its value is overwritten. Two explicitly written fields with the same label are an error (`FLICK-T014`), even when a spread separates them. The result is a shallow immutable record; referenced mutable cells retain their identity. Foreign objects and `Record.ReadonlyRecord` are not structural records and cannot be spread.
 

@@ -342,10 +342,10 @@ let main () = ()
     .expect("valid json");
     let entries = report.as_array().expect("entries array");
     assert_eq!(entries.len(), 2, "{report}");
-    assert_eq!(entries[0]["module"], "App");
+    assert_eq!(entries[0]["module"], "App__own");
     assert!(entries[0]["name"].is_null());
     assert_eq!(entries[0]["code"], "preamble line 1\npreamble line 2");
-    assert_eq!(entries[1]["module"], "App");
+    assert_eq!(entries[1]["module"], "App__own");
     assert_eq!(entries[1]["name"], "custom");
     assert_eq!(entries[1]["code"], "inline body");
 

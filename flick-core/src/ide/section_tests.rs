@@ -163,6 +163,21 @@ fn a_numbered_section_passed_on_gets_its_type_and_its_operator_a_token() {
 }
 
 #[test]
+fn backslash_lambda_hover_covers_only_the_introducer() {
+    let text = r"module App.Main exposing (..)
+
+square : Int -> Int
+let square = \x -> x * x
+";
+    let f = fixture_of(&[("src/App/Main.fl", text)]);
+    let file = f.file("App.Main");
+    let at = f.at("App.Main", r"\x", 0);
+    let (markdown, range) = f.ide().hover(file, at).expect("a hover");
+    assert_eq!(range, (at, at + 1));
+    assert!(markdown.contains(r"\… -> … : Int -> Int"), "{markdown}");
+}
+
+#[test]
 fn a_hover_names_the_instance_and_why_a_fun_stays_long() {
     let text = "module App.Main exposing (..)
 

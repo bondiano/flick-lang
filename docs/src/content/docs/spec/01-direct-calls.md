@@ -1,6 +1,6 @@
 ---
 title: "Direct effectful calls"
-source_hash: "fb67a271a58cf716"
+source_hash: "64b030e733cc204c"
 ---
 
 An effectful function is called in an ordinary expression, and `let` binds its result. A sequence of operations is written with ordinary expressions and bindings.
@@ -90,7 +90,7 @@ let hello =
   greet "Hello"
 ```
 
-For an anonymous lambda, the kind of each arrow and both rows are inferred, or it is checked against the expected type. `fun x -> normalize_name x` is a pure function, `fun x -> task { Users.get x }` is a pure `Eff` builder, and `fun x -> Users.get x` is a runtime function. With nested lambdas, the effect belongs to the stage that performs it. Bindings that are not functions do not have to have a separate signature; local type hints remain available.
+An anonymous function can start with either `fun` or `\`. The expressions `\x y -> x + y` and `fun x y -> x + y` define the same function. In both cases the compiler infers the kind of each arrow and both rows or checks the function against the expected type. `fun x -> normalize_name x` is a pure function, `fun x -> task { Users.get x }` is a pure `Eff` builder, and `fun x -> Users.get x` is a runtime function. With nested lambdas, the effect belongs to the stage that performs it. Bindings that are not functions do not have to have a separate signature; local type hints remain available.
 
 A single `_` hole in direct argument position of a call is shorthand for a one-parameter anonymous function: `f a _ c` means `fun h -> f a h c`, so `x |> f a _ c` and `f a _ c <| x` pass `x` into the hole position, evaluating `x` before the capture body; a nested call `f (g _) _` desugars independently (`fun h -> f (fun k -> g k) h`). Typing, effects, regions and captures match the equivalent `fun`: the closure follows the same generalization rules as an anonymous function, and the passed value remains a parameter. A second `_` in one call is `FLICK-S017`, and `_` outside a direct call argument is `FLICK-S018`.
 

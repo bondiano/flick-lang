@@ -62,3 +62,4 @@ type Tied = Untied | Tied Knot
 type alias Tie = { knot : Knot }
   deriving Schema, Form
 //~ std/D010 @63:20-63:24 `Tie.knot`: a form field is a `String`, a `Float`, a `Bool`, a refined type over them or an `Option` of one
+//~ FLICK-R007 @55:14-55:18 refined type `Knot` is cyclic: Knot -> Knot
