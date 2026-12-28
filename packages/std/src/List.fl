@@ -85,6 +85,7 @@ module List exposing (
   union,
   group_with,
   group,
+  group_on,
   group_by,
   join,
   cartesian,

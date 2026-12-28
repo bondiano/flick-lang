@@ -1,5 +1,19 @@
 pub(super) fn module_path(p: &mut Parser) {
+    path_of(p, false);
+}
+
+/// The module an import names, after its package where the path alone is
+/// another module's: `std.Duration`.
+fn imported_path(p: &mut Parser) {
+    path_of(p, true);
+}
+
+fn path_of(p: &mut Parser, packaged: bool) {
     let m = p.start();
+    if packaged && p.at(K::Ident) && p.nth(1) == K::Dot && p.nth(2) == K::Con {
+        p.bump();
+        p.bump();
+    }
     if p.expect(K::Con) {
         while expr::path_continues(p) && p.toks[p.pos + 1].kind == K::Con {
             p.bump();
@@ -195,7 +209,7 @@ fn module_signature(p: &mut Parser) -> Option<Done> {
 fn import(p: &mut Parser) {
     let m = p.start();
     p.bump();
-    module_path(p);
+    imported_path(p);
     let at_group = p.at(K::Dot)
         && p.adjacent()
         && p.toks

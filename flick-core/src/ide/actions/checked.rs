@@ -1,4 +1,6 @@
 //! Validate source edits in the current module's interface environment.
+use std::sync::Arc;
+
 use super::super::Ide;
 use crate::diagnostics::{Diagnostic, Edit, Severity, apply_fixes, codes};
 use crate::source::{FileId, Span};
@@ -73,7 +75,7 @@ impl Ide<'_> {
         }
         // Re-parsing recovers only written imports. Keep the project's package
         // selection and implicit qualifiers such as `Int` from Std.Prelude.
-        let mut syntax = resolve::module_syntax(&parsed.tree, candidate, file);
+        let mut syntax = Arc::unwrap_or_clone(m.syntax_of(&parsed.tree, candidate));
         syntax.packages.clone_from(&m.packages);
         for name in &m.implicit {
             syntax.import_implicitly(name, file);

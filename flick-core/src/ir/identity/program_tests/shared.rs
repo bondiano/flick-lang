@@ -32,7 +32,7 @@ fn modules_with_the_same_code_share_its_objects_and_initialize_apart() {
             ),
         ],
     );
-    let build = build_program(&app, &[("App", "main")]).expect("a program");
+    let build = build_program(&app, &[("App__own", "main")]).expect("a program");
     let store = ContentStore::new(MemoryHost::default());
     let root = publish_program(&store, &build).expect("published");
     let closure = resolve_program(&store, root, DecodeLimits::DEFAULT).expect("a closure");

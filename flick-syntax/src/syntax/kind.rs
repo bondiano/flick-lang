@@ -184,6 +184,8 @@ syntax_kinds! {
         SlashEq,
         PercentEq,
         PlusPlusEq,
+        /// `\` introduces a lambda wherever `fun` does.
+        Backslash,
         Arrow,
         FatArrow,
         /// `<-` of a `do` binding.
@@ -346,6 +348,10 @@ syntax_kinds! {
         AccessorExpr,
         /// `.label` of an accessor; without the label when it is missing.
         AccessorStep,
+        /// `.{ id; email }`: a function building a record from sibling fields.
+        ProjectionExpr,
+        /// A single input and output label in a record projection.
+        ProjectionField,
         /// `e?`.
         QuestionExpr,
         /// `a..b`, `a..<b`, `a..`.

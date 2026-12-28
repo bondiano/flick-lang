@@ -14,6 +14,7 @@ pub mod kinds;
 mod matching;
 mod prims;
 mod reduce;
+mod same;
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -164,6 +165,20 @@ pub enum Pat {
     Lit(Type),
     Tuple(Vec<Pat>),
     Eff(Vec<Pat>),
+}
+
+impl Pat {
+    /// How many names the pattern binds.
+    fn binds(&self) -> usize {
+        match self {
+            Self::Var => 1,
+            Self::Succ(inner) => inner.binds(),
+            Self::Con(_, fields) | Self::Tuple(fields) | Self::Eff(fields) => {
+                fields.iter().map(Self::binds).sum()
+            }
+            Self::Any | Self::Or(_) | Self::Zero | Self::Lit(_) => 0,
+        }
+    }
 }
 
 /// Translates a `fc::Body` into the model's higher-order representation.

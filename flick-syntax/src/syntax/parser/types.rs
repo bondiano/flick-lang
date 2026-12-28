@@ -28,7 +28,7 @@ pub(super) fn type_(p: &mut Parser) -> Option<Done> {
             }
         }
         Some(p.complete(m, K::ExistsType))
-    } else if p.at(K::FunKw) {
+    } else if matches!(p.current(), K::FunKw | K::Backslash) {
         Some(fun_type(p))
     } else if p.at(K::IfKw) {
         Some(if_type(p))
@@ -162,7 +162,7 @@ fn named_effect_ahead(p: &Parser) -> bool {
     at_type_arg(p, offset)
         || matches!(
             p.nth(offset),
-            K::ForallKw | K::Tilde | K::FunKw | K::IfKw | K::MatchKw
+            K::ForallKw | K::Tilde | K::FunKw | K::Backslash | K::IfKw | K::MatchKw
         )
 }
 

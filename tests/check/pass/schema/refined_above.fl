@@ -1,0 +1,35 @@
+module Schema.RefinedAbove exposing (..)
+
+// declarations use each other in any order, a refined type's members too
+read : Small -> Int
+let read = Small.value
+
+first : Result SchemaError Small
+let first = Small.parse 3
+
+refined type Small = Int where fun n -> n < 10
+
+type Tree = Node Int (List Heap)
+
+root : Tree -> Int
+let root = fun t ->
+  match t with
+  | Node n _ -> n
+
+// the children passed the check, so it reads one level
+ordered : Tree -> Bool
+let ordered = fun t ->
+  match t with
+  | Node n kids -> List.all (fun k -> n <= root (Heap.value k)) kids
+
+refined type Heap = Tree where ordered
+
+refined type Inline = Tree where fun t ->
+  match t with
+  | Node n kids -> List.all (fun k -> n <= root (Heap.value k)) kids
+
+// a check may parse a smaller value of its own type
+refined type Even = Int where even
+
+even : Int -> Bool
+let even = fun n -> n == 0 || n > 1 && Result.is_ok (Even.parse (n - 2))

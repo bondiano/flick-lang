@@ -335,8 +335,9 @@ A module of `std` that its `src/modules.txt` does not list, such as
 `std` imports it (`import Monoids`). Naming it without the import is
 `FLICK-R022`, and naming it without `std` in `[dependencies]` is
 `FLICK-R021`; the safe fix of each adds the import or the dependency. A
-module of the project named like a module of a package it declares is
-`FLICK-R002`: module paths are unique in a project and its packages.
+module of the project named like a module of a library it declares is
+`FLICK-R002`. One named like a module of an official package is a module of
+its own: see [imports](../modules/#imports).
 `FLICK_STD_PATH` stands for a declared `std` too, whatever its source.
 `flick install` fetches an official package once, for the project: its
 declaration serves the libraries that declare the package too, and while

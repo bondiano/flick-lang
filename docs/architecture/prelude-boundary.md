@@ -29,10 +29,13 @@ for the epic [#1751](https://github.com/bondiano/flick-lang/issues/1751).
 | `std` | `std`, official source | the library, `Std.Prelude` and the moved core modules | `Std.Prelude` imported implicitly when declared (or in the host graph); the rest by `import` |
 | Optional | `stream`, `process`, `ui`, `http`, `rpc`, `observability`, `cli`, `js` | domain packages | by `import` when declared in `[dependencies]`; each declares its own `[dependencies]` |
 
-Module paths stay unique within a graph. A user module `List` next to a
-declared `std` is a duplicate-module error instead of shadowing. Without
-`std`, a user module `List` is ordinary and cannot match a std role, because
-roles bind to package identity.
+A module is identified by its package and its path. A user module `List` next
+to a declared `std` is a second module: `import List` names the user's and
+`import std.List` the official one. Inside the compiler the user's has the id
+`List__own`, a function of the module and its package alone, so a library
+checked on its own keeps its ids in every graph. Two libraries, or a library
+and the project, still cannot both have a module `List` (`FLICK-R002`). A user
+module `List` cannot match a std role, because roles bind to package identity.
 
 ### What leaves `Prelude.fl`
 

@@ -8,7 +8,7 @@ use flick_model::check::Checker;
 use flick_model::run;
 use flick_model::syntax::{Lit, Path, Term};
 
-const SOURCE: &str = r"module App exposing (..)
+const SOURCE: &str = r"module Main exposing (..)
 
 variable : a^{} -> (Unit -> Int)^{}
 let variable _ = fun () -> 0
@@ -41,7 +41,7 @@ fn captures() -> Term {
 fn check(name: &str) -> bool {
     let modules = run::compile_source(SOURCE).expect("flick-core accepts the signatures");
     let decls = run::decls(&modules);
-    let scheme = &decls.values[&Path::new("App", name)];
+    let scheme = &decls.values[&Path::new("Main", name)];
     Checker::new(&decls).check_top(&captures(), scheme).is_ok()
 }
 

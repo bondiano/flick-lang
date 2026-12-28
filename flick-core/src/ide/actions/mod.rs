@@ -28,9 +28,12 @@ mod to_ref;
 mod unreachable;
 mod unwrap;
 
+use std::borrow::Cow;
+
 use super::Ide;
 use crate::diagnostics::{Diagnostic, Edit};
 use crate::source::{FileId, SourceMap, Span};
+use crate::types;
 
 type AnalyzeEdit<'a> = dyn FnMut(&str) -> Option<(SourceMap, Vec<Diagnostic>)> + 'a;
 
@@ -114,6 +117,14 @@ impl Ide<'_> {
         out.extend(self.expand_optional_path(file, start));
         out.extend(self.to_optional_step(file, start));
         out.extend(self.to_plain_step(file, start));
+        for action in &mut out {
+            let edits = action.edits.iter_mut().map(|e| &mut e.replacement);
+            for text in edits.chain([&mut action.title]) {
+                if let Cow::Owned(path) = types::written(text) {
+                    *text = path;
+                }
+            }
+        }
         out
     }
 }

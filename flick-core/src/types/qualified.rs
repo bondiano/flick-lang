@@ -371,6 +371,7 @@ impl Checker<'_> {
             namespace: Namespace::Value,
             name: super::companion_name(&e.name, name),
         };
+        self.check_below(&entity);
         let scheme = self.env.value(&entity).cloned()?;
         let live = self.live_scheme(&scheme);
         let (mut ty, type_args) = self.instantiate_args(&live, span);
