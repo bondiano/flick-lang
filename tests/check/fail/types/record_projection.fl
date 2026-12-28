@@ -1,0 +1,25 @@
+module App.RecordProjection exposing (..)
+
+type alias User = { id : Int; email : String }
+
+missing : User -> { id : Int; name : String }
+let missing = .{ id; name }
+//                   ^^^^ FLICK-T003 `User` has no field `name`
+
+duplicate : User -> { id : Int }
+let duplicate = .{ id; id }
+//                     ^^ FLICK-T014 field `id` is given more than once
+
+mapped : List User -> List { email : String; age : Int }
+let mapped users = List.map .{ email; age } users
+//                                    ^^^ FLICK-T003 has no field `age`
+
+// A shared loan has a pure callback. Selecting a mutable field still needs local state.
+type alias Counter = { label : String; mut count : Int }
+
+borrowed : Owned Counter ->{State} { label : String; count : Int }
+let borrowed counter =
+  let result = borrow_read counter .{ label; count }
+//                                           ^^^^^ FLICK-E001 requires local state
+  ignore counter
+  result

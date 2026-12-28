@@ -1,0 +1,115 @@
+// Two calls that wait are one call when their arguments have one normal
+// form, however each argument came to be written and wherever it stands.
+module App.TypeCalls exposing (..)
+
+kind Truth = Yes | No
+
+type Tag (n : Nat) = Tag
+
+type Many (ns : List Nat) = Many
+
+type Vec (n : Nat) a =
+  | VNil : Vec 0 a
+  | VCons a (Vec k a) : Vec (Succ k) a
+
+type Add : Nat -> Nat -> Nat
+type let rec Add n m =
+  match n with
+  | 0 -> m
+  | Succ k -> Add k (Succ m)
+
+type Id : Type -> Type
+type let Id t = t
+
+type Pick : Truth -> Nat -> Nat
+type let Pick b n = if b then n else 0
+
+type On : Truth -> Type -> Type
+type let On b t = if b then t else Unit
+
+type alias Text = String
+
+type Labels (ls : List Symbol) = Labels
+
+type error Missing = Missing
+
+type Raises (r : ErrorRow) = Raises
+
+type Kept : Truth -> ErrorRow -> ErrorRow
+type let Kept b r = if b then r else none
+
+// `Succ m` as the body of `Add` builds it against the written one
+grow : Vec (Add (Succ k) m) a -> Vec (Add k (Succ m)) a
+let grow xs = xs
+
+shrink : Vec (Add k (Succ m)) a -> Vec (Add (Succ k) m) a
+let shrink xs = xs
+
+// the same under the equality of a branch
+reverse_onto : forall n m a. Vec n a -> Vec m a -> Vec (Add n m) a
+let rec reverse_onto xs ys =
+  match xs with
+  | VNil -> ys
+  | VCons x rest -> reverse_onto rest (VCons x ys)
+
+// calls, aliases and arithmetic inside an argument reduce too
+computed : Tag (Pick b (Add 1 2)) -> Tag (Pick b 3)
+let computed t = t
+
+nested : Tag (Pick b (Pick c (1 + 1))) -> Tag (Pick b (Pick c 2))
+let nested t = t
+
+renamed : On b (Text, Id a) -> On b (String, a)
+let renamed v = v
+
+// an expression that waits does not depend on the names around it
+kept : a -> Tag (n + 1) -> c -> Tag (n + 1)
+let kept _ t _ = t
+
+chosen : Tag (Pick b (n + 1)) -> a -> Tag (Pick b (n + 1))
+let chosen t _ = t
+
+mapped : Many (List.Map (fun x -> x + k) ns) -> a -> Many (List.Map (fun y -> y + k) ns)
+let mapped t _ = t
+
+branches :
+  Tag k ->
+  Tag
+    (match n with
+    | 0 -> k
+    | Succ m -> m + k) ->
+  a ->
+  Tag
+    (match n with
+    | 0 -> k
+    | Succ i -> i + k)
+let branches _ t _ = t
+
+add : Tag m -> Tag n -> Tag (m + n)
+let add _ _ = Tag
+
+double : Tag n -> Tag (n + n)
+let double t = add t t
+
+sum : Tag a -> Tag b -> Tag c -> Tag (a + b + c)
+let sum x y z = add (add x y) z
+
+// the index a constructor builds against the one of the matched value
+type Cell (b : Truth) (n : Nat) (p : Nat) =
+  | Cell : Cell b n (Pick b (Add 1 n))
+
+opened : Cell b n (Pick b (Succ n)) -> Unit
+let opened cell =
+  match cell with
+  | Cell -> ()
+
+// an operation on records that waits is equal to itself at once
+labels : Labels (Row.Labels (On b { x : Text })) -> Labels (Row.Labels (On b { x : String }))
+let labels v = v
+
+// a row of errors is one whatever the order it is written in
+raised : Raises (Kept b (r + {Missing})) -> s -> Raises (Kept b {Missing | r})
+let raised v _ = v
+
+either : Raises (Kept b (r + s)) -> Raises (Kept b (s + r))
+let either v = v

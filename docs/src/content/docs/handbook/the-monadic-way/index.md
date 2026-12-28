@@ -96,7 +96,7 @@ To follow the series comfortably, you only need four core Flick tools:
   ([Kinds and types](../../reference/types/)).
 - **Constructors and pattern matching:** constructing values (`Add (Con 5) (Con 6)`)
   and unpacking them with `match ... with` or function clauses (`fun | ... -> ...`).
-- **Anonymous functions:** `fun x -> ...` and curried application.
+- **Anonymous functions:** `fun x -> ...` or `\x -> ...` and curried application.
 - **Type classes:** `Functor` (`map`), `Applicative` (`pure`, `map2`) and
   `Monad` (`flat_map`), which live in Flick's Prelude
   ([Classes and instances](../../reference/classes/)).

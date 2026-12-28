@@ -77,6 +77,10 @@
           "named": true
         },
         {
+          "type": "projection",
+          "named": true
+        },
+        {
           "type": "raw_string",
           "named": true
         },
@@ -153,6 +157,10 @@
         },
         {
           "type": "parens",
+          "named": true
+        },
+        {
+          "type": "projection",
           "named": true
         },
         {
@@ -237,6 +245,10 @@
         },
         {
           "type": "parens",
+          "named": true
+        },
+        {
+          "type": "projection",
           "named": true
         },
         {
@@ -334,6 +346,10 @@
           "named": true
         },
         {
+          "type": "projection",
+          "named": true
+        },
+        {
           "type": "raw_string",
           "named": true
         },
@@ -343,6 +359,30 @@
         }
       ]
     }
+  },
+  {
+    "type": "projection",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "operator",
+          "named": true
+        },
+        {
+          "type": "projection_field",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "projection_field",
+    "named": true,
+    "fields": {}
   },
   {
     "type": "source_file",
@@ -411,6 +451,10 @@
         },
         {
           "type": "parens",
+          "named": true
+        },
+        {
+          "type": "projection",
           "named": true
         },
         {
@@ -743,10 +787,6 @@
   },
   {
     "type": "forall",
-    "named": false
-  },
-  {
-    "type": "fun",
     "named": false
   },
   {

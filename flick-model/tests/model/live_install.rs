@@ -26,7 +26,7 @@ fn handled_touch() -> Term {
     };
     Term::Handler(Rc::new(Handler {
         effects: vec![Handled {
-            effect: Path::new("Fixture", "Within"),
+            effect: Path::new("Fixtures", "Within"),
             ops: vec![get],
         }],
         body: Term::app(g("touch"), Term::unit()),

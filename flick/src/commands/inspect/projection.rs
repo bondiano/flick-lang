@@ -46,7 +46,7 @@ pub fn projection_of(
 ) -> Result<Projected, String> {
     let fingerprint = project::analysis_fingerprint(&analysis.compilation)?;
     let lookup = |m: &str| interface_of(analysis, m);
-    let package = |m: &str| match analysis.module(m) {
+    let package = |m: &str| match analysis.by_id(m) {
         Some(found) if found.package.is_some() => found.package.clone(),
         Some(_) => project.and_then(|p| project::project_name(host, p)),
         None => None,
@@ -61,10 +61,10 @@ pub fn projection_of(
     ))
 }
 
-/// The interface of `module`: the analysis's own, a loaded package's, or a built-in.
+/// The interface of the module of the id `module`: the analysis's own, a loaded package's, or a built-in.
 pub fn interface_of(analysis: &Analysis, module: &str) -> Option<Interface> {
     analysis
-        .module(module)
+        .by_id(module)
         .map(|a| a.interface.clone())
         .or_else(|| analysis.packages.get(module).map(|(i, _)| i.clone()))
         .or_else(|| builtins().iter().find(|i| i.module == module).cloned())

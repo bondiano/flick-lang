@@ -111,7 +111,7 @@ fn shadowed_builtin_module_foreign_homonym_is_never_folded_in_optimized_ir() {
     let int_mod = compilation
         .modules
         .iter()
-        .find(|m| m.name == "Int")
+        .find(|m| m.name == "Int__own")
         .expect("Int module");
     let main_mod = compilation
         .modules
@@ -127,7 +127,7 @@ fn shadowed_builtin_module_foreign_homonym_is_never_folded_in_optimized_ir() {
                 &result_body.kind,
                 ExprKind::App { func, .. }
                     if matches!(&func.kind, ExprKind::Local(n) if n == "parse")
-                        || matches!(&func.kind, ExprKind::Global { module, name, .. } if module == "Int" && name == "parse")
+                        || matches!(&func.kind, ExprKind::Global { module, name, .. } if module == "Int__own" && name == "parse")
             ),
             "shadowed Int.parse must stay a call (by_class={by_class}): {result_body:?}"
         );
@@ -137,7 +137,7 @@ fn shadowed_builtin_module_foreign_homonym_is_never_folded_in_optimized_ir() {
             matches!(
                 &caller_body.kind,
                 ExprKind::App { func, .. }
-                    if matches!(&func.kind, ExprKind::Global { module, name, .. } if module == "Int" && name == "parse")
+                    if matches!(&func.kind, ExprKind::Global { module, name, .. } if module == "Int__own" && name == "parse")
             ),
             "caller Int.parse must stay a call (by_class={by_class}): {caller_body:?}"
         );
@@ -217,7 +217,7 @@ let main () =
         go_diags.iter().all(|d| d.severity != Severity::Error),
         "{go_diags:?}"
     );
-    let entries = vec![("main".to_owned(), "Int".to_owned())];
+    let entries = vec![("main".to_owned(), "Int__own".to_owned())];
     let (go_artifacts, _) = super::go::emit(
         &go_comp,
         &go_sources,
@@ -228,8 +228,8 @@ let main () =
     );
     let go_code = go_artifacts
         .iter()
-        .find(|a| a.path.ends_with("m_Int.go"))
-        .expect("m_Int.go")
+        .find(|a| a.path.ends_with("m_Int__own-.go"))
+        .expect("m_Int__own-.go")
         .contents
         .as_str();
     assert!(
@@ -237,7 +237,7 @@ let main () =
         "Go release miscompiled shadowed Int.parse to Some(36):\n{go_code}"
     );
     assert!(
-        go_code.contains("F_Int__parse(fb, \"36\")"),
+        go_code.contains("F_Int__own__parse(fb, \"36\")"),
         "Go release must keep shadowed Int.parse call:\n{go_code}"
     );
     assert!(

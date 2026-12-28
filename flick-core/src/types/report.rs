@@ -3,7 +3,7 @@
 use super::Checker;
 use super::ty::Type;
 use super::unify::Mismatch;
-use crate::types::{Atom, Elem};
+use crate::types::{Atom, Elem, apart};
 mod async_place;
 mod coercions;
 mod hints;
@@ -146,10 +146,11 @@ impl Checker<'_> {
             if a == e {
                 // Distinct nominal types from different modules, including
                 // virtual parameterized module results, can share the same short name.
-                return (
+                return apart([
                     self.show_qualified(&plain(actual)),
                     self.show_qualified(&plain(expected)),
-                );
+                ])
+                .into();
             }
             return (a, e);
         }

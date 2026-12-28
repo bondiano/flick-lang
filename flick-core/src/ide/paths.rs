@@ -132,13 +132,25 @@ impl Ide<'_> {
     pub(super) fn accessor_hover(&self, file: FileId, offset: u32) -> Option<(String, (u32, u32))> {
         let m = self.module(file)?;
         let path = tree::path_to(&m.tree, offset);
-        let accessor = path.iter().rev().find(|n| n.kind == K::AccessorExpr)?;
+        let accessor = path
+            .iter()
+            .rev()
+            .find(|n| matches!(n.kind, K::AccessorExpr | K::ProjectionExpr))?;
         let ty = m.typing.types.get(&accessor.range())?;
         let Type::Fun { result, .. } = strip(ty) else {
             return None;
         };
         let (start, end) = accessor.range();
         let written = &self.text(file)[start as usize..end as usize];
+        if accessor.kind == K::ProjectionExpr {
+            return Some((
+                format!(
+                    "```flick\n{written} : {}\n```\n\nBuilds a record with the selected fields of its argument.",
+                    m.typing.shown(accessor.range(), ty)
+                ),
+                accessor.range(),
+            ));
+        }
         Some((
             format!(
                 "```flick\n{written} : {}\n```\n\nA function reading `{written}` of its argument: a `{}`.",

@@ -27,6 +27,26 @@ fn kinds(text: &str) -> (Vec<(SyntaxKind, &str)>, Vec<String>) {
 }
 
 #[test]
+fn backslash_lambdas_are_distinct_from_string_escapes() {
+    let (tokens, errors) = kinds(r#""\\x \{(\x -> x) 1}""#);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(
+        tokens,
+        [
+            (K::StringStart, r#""\\x \{"#),
+            (K::LParen, "("),
+            (K::Backslash, "\\"),
+            (K::Ident, "x"),
+            (K::Arrow, "->"),
+            (K::Ident, "x"),
+            (K::RParen, ")"),
+            (K::Number, "1"),
+            (K::StringEnd, r#"}""#),
+        ]
+    );
+}
+
+#[test]
 fn numbers_follow_js_grammar_without_dot_forms() {
     for ok in [
         "0",

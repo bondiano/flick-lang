@@ -14,10 +14,11 @@ use flick_backend_support::opt::eval::{
 use flick_backend_support::opt::{NoInlineCost, OptimizeTelemetryReport};
 use flick_ir::{ExprKind, Module};
 
-use super::{build_project, find_artifact, item_shape, run_emitted_go};
+use super::{build_project, find_artifact, item_shape, project_of, run_emitted_go};
 use crate::build::builtin_modules;
 use crate::codegen::Known;
 use crate::diagnostics::Severity;
+use crate::implicit_packages::IMPLICIT_PACKAGES;
 use crate::ir::lang_items;
 use crate::opt;
 use crate::project::{self, Host};
@@ -27,6 +28,10 @@ use crate::types;
 struct MemHost(BTreeMap<PathBuf, Vec<u8>>);
 
 impl Host for MemHost {
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        Some(IMPLICIT_PACKAGES)
+    }
+
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         self.0
             .get(path)
@@ -42,11 +47,12 @@ impl Host for MemHost {
 fn optimize_app_with_lib(lib_src: &str, app_src: &str) -> (Module, OptimizeTelemetryReport) {
     let mut files = BTreeMap::new();
     files.insert(PathBuf::from("src/Lib.fl"), lib_src.as_bytes().to_vec());
-    files.insert(PathBuf::from("src/App.fl"), app_src.as_bytes().to_vec());
+    files.insert(PathBuf::from("src/Main.fl"), app_src.as_bytes().to_vec());
     let host = MemHost(files);
     let mut sources = SourceMap::default();
-    let (diags, compiled) =
-        project::compile(&host, &mut sources, None, &[PathBuf::from("src/App.fl")]);
+    let project = project_of(&mut sources);
+    let roots = [PathBuf::from("src/Main.fl")];
+    let (diags, compiled) = project::compile(&host, &mut sources, Some(&project), &roots);
     let errs: Vec<_> = diags
         .iter()
         .filter(|d| d.severity == Severity::Error)
@@ -61,15 +67,15 @@ fn optimize_app_with_lib(lib_src: &str, app_src: &str) -> (Module, OptimizeTelem
     let app = compiled
         .modules
         .iter()
-        .find(|m| m.name == "App")
-        .expect("App");
+        .find(|m| m.name == "Main")
+        .expect("Main");
     let mut app_ir: Module = (*app.ir).clone();
     let table = lang_items();
     let lang = Known::of(&table);
     let builtins: Vec<Module> = builtin_modules().to_vec();
     let mut all_mods: Vec<Module> = compiled.modules.iter().map(|m| (*m.ir).clone()).collect();
     all_mods.extend(builtins.iter().cloned());
-    let is_builtin = |owner: &str| owner != "App" && owner != "Lib";
+    let is_builtin = |owner: &str| owner != "Main" && owner != "Lib";
     let primitives = ReviewedPrimitives::for_js(
         &all_mods,
         &is_builtin,
@@ -166,7 +172,7 @@ let rec rec_always n = if n <= 0 then 0 else n + rec_always (n - 1)
 ";
 
 const MODES_APP: &str = "\
-module App exposing (closed_plain, dyn_plain, closed_prefer, dyn_prefer, closed_always, dyn_always, closed_never, dyn_never, closed_priv_inline, dyn_priv_inline, closed_priv_never, dyn_priv_trap, closed_priv_trap, dyn_rec)
+module Main exposing (closed_plain, dyn_plain, closed_prefer, dyn_prefer, closed_always, dyn_always, closed_never, dyn_never, closed_priv_inline, dyn_priv_inline, closed_priv_never, dyn_priv_trap, closed_priv_trap, dyn_rec)
 
 import Lib
 
@@ -291,7 +297,7 @@ fn closed_eval_and_dynamic_inlining_decisions_stay_independent_across_all_hint_m
         }),
         _ => false,
     });
-    assert!(!leaked_private, "private Lib symbol leaked into App IR");
+    assert!(!leaked_private, "private Lib symbol leaked into Main IR");
 }
 
 const SEMANTICS_LIB: &str = "\
@@ -348,7 +354,7 @@ let run_effect f = f () + 1
 ";
 
 const SEMANTICS_APP: &str = "\
-module App exposing (main)
+module Main exposing (main)
 
 import Host
 import Lib exposing (Maybe(..))
@@ -400,9 +406,12 @@ let main () =
 
 #[test]
 fn inline_hints_preserve_closures_dicts_lazy_sharing_and_effect_traces_in_js_and_go() {
-    let files = [("src/Lib.fl", SEMANTICS_LIB), ("src/App.fl", SEMANTICS_APP)];
-    let (_, go_dbg) = build_project("App", "src/App.fl", &files, false);
-    let (js_rel, go_rel) = build_project("App", "src/App.fl", &files, true);
+    let files = [
+        ("src/Lib.fl", SEMANTICS_LIB),
+        ("src/Main.fl", SEMANTICS_APP),
+    ];
+    let (_, go_dbg) = build_project("Main", "src/Main.fl", &files, false);
+    let (js_rel, go_rel) = build_project("Main", "src/Main.fl", &files, true);
 
     let zero_expected = "\
 ((10, 100), 0, -1, 0, 7)
@@ -421,7 +430,7 @@ L>R>E>D>H
 
     // Effectful `@inline always` functions (`force_twice`, `run_effect`) must not
     // execute at build time; `Ref` effects stay in generated JS release code.
-    let js_app = find_artifact(&js_rel, "_flick/App.js");
+    let js_app = find_artifact(&js_rel, "Main.js");
     assert!(js_app.contains("Lib.run_effect"), "{js_app}");
     assert!(js_app.contains("Lib.force_twice"), "{js_app}");
 }

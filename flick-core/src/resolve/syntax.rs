@@ -34,7 +34,12 @@ pub struct ModuleSyntax {
     /// its manifest declares, with those they use, or the host's. `None`,
     /// all of them: a built-in module, or a file checked on its own.
     pub packages: Option<Vec<&'static str>>,
+    /// The module paths its imports write whose ids are others.
+    pub ids: Ids,
 }
+
+/// Module paths as a source writes them, each with the id of its module.
+pub type Ids = Arc<[(String, String)]>;
 
 impl ModuleSyntax {
     /// Imports `module` with `exposing (..)` among the imports the module
@@ -134,7 +139,7 @@ impl ModuleSyntax {
     /// generated code, which names a module by its path, says the alias.
     pub fn aliases(&self) -> Vec<(String, String)> {
         let imports = &self.imports;
-        (imports.iter())
+        (imports.iter().chain(&self.implicit))
             .filter(|i| !(imports.iter()).any(|j| j.module == i.module && j.alias.is_none()))
             .filter_map(|i| Some((i.module.clone(), i.alias.clone()?)))
             .collect()
@@ -491,6 +496,7 @@ pub fn module_syntax(tree: &Node, text: &str, file: FileId) -> ModuleSyntax {
         tests: test_blocks(tree, text, file),
         implicit: Vec::new(),
         packages: None,
+        ids: Ids::default(),
     }
 }
 
