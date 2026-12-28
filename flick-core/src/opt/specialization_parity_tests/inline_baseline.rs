@@ -46,7 +46,7 @@ let with_default fallback m =
 ";
 
 pub(super) const APP_SRC: &str = "\
-module App exposing (same, other, known, via_field, via_private, partial_call, maybe_known, maybe_runtime, main)
+module Main exposing (same, other, known, via_field, via_private, partial_call, maybe_known, maybe_runtime, main)
 
 import Host
 import Lib exposing (Maybe(..))
@@ -166,7 +166,7 @@ fn js_export<'a>(src: &'a str, name: &str) -> &'a str {
 }
 
 fn go_fn<'a>(src: &'a str, name: &str) -> &'a str {
-    let marker = format!("func F_App__{name}(");
+    let marker = format!("func F_Main__{name}(");
     let start = src
         .find(&marker)
         .unwrap_or_else(|| panic!("missing `{marker}` in:\n{src}"));
@@ -237,7 +237,7 @@ fn assert_js_baseline(js_dbg_app: &str, js_rel_app: &str) {
 
 fn assert_go_baseline(go_dbg_app: &str, go_rel_app: &str) {
     assert!(
-        go_fn(go_dbg_app, "same").contains("F_App__inc("),
+        go_fn(go_dbg_app, "same").contains("F_Main__inc("),
         "{go_dbg_app}"
     );
     assert!(
@@ -251,7 +251,7 @@ fn assert_go_baseline(go_dbg_app: &str, go_rel_app: &str) {
 
     let go_main = go_fn(go_rel_app, "main");
     assert!(
-        !go_main.contains("F_App__inc(") && go_main.contains("flickrt.AddInt(l_n, int32(1))"),
+        !go_main.contains("F_Main__inc(") && go_main.contains("flickrt.AddInt(l_n, int32(1))"),
         "expected inlined local AddInt:\n{go_main}"
     );
     assert!(
@@ -290,9 +290,9 @@ fn assert_go_baseline(go_dbg_app: &str, go_rel_app: &str) {
 
 #[test]
 fn unannotated_two_module_baseline_separates_inline_eval_and_retained_calls() {
-    let files = [("src/Lib.fl", LIB_SRC), ("src/App.fl", APP_SRC)];
-    let (js_dbg, go_dbg) = build_project("App", "src/App.fl", &files, false);
-    let (js_rel, go_rel) = build_project("App", "src/App.fl", &files, true);
+    let files = [("src/Lib.fl", LIB_SRC), ("src/Main.fl", APP_SRC)];
+    let (js_dbg, go_dbg) = build_project("Main", "src/Main.fl", &files, false);
+    let (js_rel, go_rel) = build_project("Main", "src/Main.fl", &files, true);
 
     assert_eq!(run_emitted_go(&go_dbg, &[]), EXPECTED_ZERO_ARGS);
     assert_eq!(run_emitted_go(&go_rel, &[]), EXPECTED_ZERO_ARGS);
@@ -306,11 +306,11 @@ fn unannotated_two_module_baseline_separates_inline_eval_and_retained_calls() {
     );
 
     assert_js_baseline(
-        find_artifact(&js_dbg, "_flick/App.js"),
-        find_artifact(&js_rel, "_flick/App.js"),
+        find_artifact(&js_dbg, "Main.js"),
+        find_artifact(&js_rel, "Main.js"),
     );
     assert_go_baseline(
-        find_artifact(&go_dbg, "go/main/m_App.go"),
-        find_artifact(&go_rel, "go/main/m_App.go"),
+        find_artifact(&go_dbg, "go/main/m_Main.go"),
+        find_artifact(&go_rel, "go/main/m_Main.go"),
     );
 }

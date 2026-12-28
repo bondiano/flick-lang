@@ -5,9 +5,7 @@ use super::super::{Ide, Symbol, tree};
 use super::{Action, edit, lexical, to_u32};
 use crate::iface::{Entity, Interface, Namespace};
 use crate::project::Analyzed;
-use crate::resolve::{
-    Import, Item, ItemKind, declarations, import_entries, item_removal, module_syntax,
-};
+use crate::resolve::{Import, Item, ItemKind, declarations, item_removal};
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -23,7 +21,7 @@ impl Ide<'_> {
         if entity.namespace == Namespace::Type && entity.module == m.name {
             return None;
         }
-        let syntax = module_syntax(&m.tree, text, file);
+        let syntax = m.syntax(text);
         let qualified = start > 0 && text.as_bytes()[start as usize - 1] == b'.';
         // the import that brings the entity
         let brings = |import: &&Import| {
@@ -103,7 +101,7 @@ impl Ide<'_> {
                 .tree
                 .nodes()
                 .filter(|n| n.kind == K::ImportDecl)
-                .flat_map(|n| import_entries(n, text))
+                .flat_map(|n| m.import_entries(n, text))
                 .find(|e| e.path.range() == (import.span.start, import.span.end))?
                 .owner()
                 .range()
@@ -237,7 +235,7 @@ fn module_level_conflict(ide: &Ide<'_>, m: &Analyzed, entity: &Entity, open_only
     {
         return true;
     }
-    let syntax = module_syntax(&m.tree, text, m.file);
+    let syntax = m.syntax(text);
     let mut open_conflict = false;
     for other in &syntax.imports {
         let Some(other_iface) = ide.interface(&other.module) else {
@@ -294,7 +292,7 @@ fn module_level_conflict(ide: &Ide<'_>, m: &Analyzed, entity: &Entity, open_only
         {
             return true;
         }
-        let parent_syntax = module_syntax(&parent.tree, parent_text, parent.file);
+        let parent_syntax = parent.syntax(parent_text);
         for other in &parent_syntax.imports {
             let Some(iface) = ide.interface(&other.module) else {
                 if other

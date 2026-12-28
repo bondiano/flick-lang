@@ -147,7 +147,7 @@ let tests = [Test.test \"score\" (fun () -> Test.equal 42 (score 20 20))]
     let go_main = app_root.join("dist/go/main");
     assert!(go_main.join("go.mod").is_file());
     assert!(go_main.join("main.go").is_file());
-    assert!(go_main.join("m_App.go").is_file());
+    assert!(go_main.join("m_App__own-.go").is_file());
     assert!(go_main.join("flickrt").is_dir());
     let exe_path = app_root.join("dist").join(executable("main"));
     assert!(!exe_path.exists(), "sources-only must not produce binary");

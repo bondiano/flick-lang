@@ -3,6 +3,7 @@
 use std::fmt::Write;
 
 use super::{Checker, Elem, Lang, Type, uncaptured};
+use crate::types::apart;
 
 impl Checker<'_> {
     /// Prefer suggestions that address the whole expression before explaining
@@ -120,11 +121,10 @@ impl Checker<'_> {
                     _ => self.show(t),
                 };
                 let (sa, sb) = (show(a), show(b));
-                if sa == sb && self.show_qualified(a) != self.show_qualified(b) {
+                let [qa, qb] = apart([self.show_qualified(a), self.show_qualified(b)]);
+                if sa == sb && qa != qb {
                     format!(
-                        "`{}` and `{}` are distinct nominal types; use one module result or convert the values explicitly",
-                        self.show_qualified(a),
-                        self.show_qualified(b)
+                        "`{qa}` and `{qb}` are distinct nominal types; use one module result or convert the values explicitly"
                     )
                 } else if sa == actual && sb == expected || sa == expected && sb == actual {
                     String::new()

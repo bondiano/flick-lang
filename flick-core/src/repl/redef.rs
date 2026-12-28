@@ -265,10 +265,9 @@ impl Session {
         let path = self.repl_module_path(&check_module);
         let PhraseOwn { imports, own, .. } =
             self.phrase_own(&parsed.tree, decl_src, decl_file, false);
-        let again: Vec<String> = imports.iter().map(|i| i.module.clone()).collect();
         let head = format!(
             "module {check_module} exposing (..)\n{}",
-            self.scope_imports(&own, &again)
+            self.scope_imports(&own, &imports)
         );
         let initial_layout = Layout::declarations(&head, decl_src);
         let (layout, diagnostics, compilation) = self.check_and_sign(&path, initial_layout);

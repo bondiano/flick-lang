@@ -9,6 +9,7 @@ use crate::diagnostics::{Diagnostic, codes};
 use crate::resolve::{self, Import, Item, ItemKind, ModuleApplication};
 use crate::source::Span;
 use crate::syntax::{self, cst::Node, kind::SyntaxKind as K};
+use crate::types;
 
 impl Loader<'_> {
     fn expression_name(&mut self, parent: usize, desired: Option<&str>) -> String {
@@ -249,6 +250,7 @@ impl Loader<'_> {
         let text = &self.sources.get(file).text;
         let parse = Arc::new(syntax::parse(text, file));
         let syntax = Arc::new(resolve::module_syntax(&parse.tree, text, file));
+        let syntax = self.with_ids(&self.modules[parent].root, syntax);
         self.by_name.insert(name.clone(), self.modules.len());
         let inherited = self.modules[parent].virtual_of.as_ref();
         let mut capture = inherited.map_or_else(StaticCapture::default, |v| v.capture.clone());
@@ -412,8 +414,8 @@ impl Loader<'_> {
                 }
             }
             imports.push_str("import ");
-            imports.push_str(&import.module);
-            if let Some(alias) = &import.alias {
+            imports.push_str(&types::reference(&import.module));
+            if let Some(alias) = import.alias.as_ref().filter(|_| !import.plain()) {
                 imports.push_str(" as ");
                 imports.push_str(alias);
             }
