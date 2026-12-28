@@ -141,20 +141,35 @@ impl Checker<'_> {
         if args.iter().any(|a| a.kind == K::HoleExpr) {
             return;
         }
+        // Direct reads of a `let mut` index or collection remain unsupported
+        // (`docs/formal/refinements.md` §10, preserving `opt/bounds.rs`
+        // immutability preconditions); bind an immutable snapshot with `let`.
         let value = |node: &Node| {
+            let inner = unparen(node);
+            if self.proofs.mut_reads.contains_key(&inner.range()) {
+                return Value::Once(inner.range());
+            }
             (self.proof_value(node))
                 .or_else(|| self.proof_literal(node).map(Value::Lit))
-                .unwrap_or_else(|| Value::Once(unparen(node).range()))
+                .unwrap_or_else(|| Value::Once(inner.range()))
         };
         let read = value(collection);
+        let counted = if self
+            .proofs
+            .mut_reads
+            .contains_key(&unparen(collection).range())
+        {
+            read.clone()
+        } else {
+            self.proof_counted(collection)
+                .unwrap_or_else(|| read.clone())
+        };
         self.proofs.reads.push(Read {
             operation,
             proof: length.map_or_else(|| Proof::Member(of.clone()), Proof::Within),
             at,
             key: value(key),
-            counted: self
-                .proof_counted(collection)
-                .unwrap_or_else(|| read.clone()),
+            counted,
             collection: read,
             facts: self.cx.facts.clone(),
             span: Span::new(self.file, at.0, collection.range().1),

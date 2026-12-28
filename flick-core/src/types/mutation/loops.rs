@@ -38,7 +38,7 @@ impl Checker<'_> {
             result,
             accepts_value: value,
         });
-        self.proof_enter_loop();
+        self.proof_enter_loop(node);
     }
 
     pub fn leave_loop(&mut self) {

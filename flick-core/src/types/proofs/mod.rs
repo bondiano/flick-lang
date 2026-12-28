@@ -33,6 +33,7 @@ use logic::Formula;
 
 use super::Checker;
 use super::Rep;
+use super::lang::Lang;
 use super::sugar_lints::unparen;
 use super::ty::Type;
 use super::typing::{Constructor, Range, Ref, range};
@@ -90,6 +91,14 @@ pub(super) struct Proofs<'a> {
     spelled: HashSet<Range>,
     /// The value an immutable `let y = x` binds `y` to, by `y`'s binder.
     aliases: Vec<(u32, Value)>,
+    /// The SSA `(binder_offset, version)` read at each `Binding::Mut` `NameExpr`.
+    mut_reads: HashMap<Range, (u32, u32)>,
+    /// Known equalities for `(binder_offset, version)` of `let mut` locals
+    /// initialized or assigned from a known `Value` or literal.
+    mut_aliases: Vec<((u32, u32), Value)>,
+    /// Declared types of tracked `let mut` locals (by binder offset); only
+    /// `Int` bindings participate in settled refinement proofs (`#2760`).
+    mut_types: Vec<(u32, Type)>,
     /// The lists whose length is another collection's, by their binder.
     counted: Vec<(u32, Value)>,
     /// The primitive comparisons, by their range, and the type they compare.
@@ -120,6 +129,15 @@ impl Proofs<'_> {
     fn aliased(&self, at: u32) -> Value {
         let alias = self.aliases.iter().rev().find(|(of, _)| *of == at);
         alias.map_or(Value::Local(at), |(_, v)| v.clone())
+    }
+
+    pub(super) fn mut_aliased(&self, at: u32, ver: u32) -> Value {
+        let alias = self
+            .mut_aliases
+            .iter()
+            .rev()
+            .find(|((of, v), _)| *of == at && *v == ver);
+        alias.map_or(Value::Mut(at, ver), |(_, v)| v.clone())
     }
 
     /// The collection whose length `value` has: itself, or another.
@@ -185,6 +203,32 @@ impl Checker<'_> {
     pub(super) fn take_facts_back(&mut self) {
         self.cx.facts = self.cx.held_facts.pop().unwrap_or_default();
         self.cx.proof_flow.reachable = self.cx.proof_flow.held_reachable.pop().unwrap_or(true);
+    }
+
+    /// Whether the `let mut` binder at `at` settled to primitive `Int`.
+    pub(super) fn is_mut_int(&self, at: u32) -> bool {
+        self.proofs
+            .mut_types
+            .iter()
+            .rev()
+            .find(|(of, _)| *of == at)
+            .is_some_and(|(_, ty)| self.whnf(ty).is_lang(Lang::Int))
+    }
+
+    /// The resolved proof `Value` (or literal) of a single-expression RHS,
+    /// read in the current state before updating a `let` or `let mut` binding.
+    pub(in crate::types) fn proof_expr_value(&self, node: &Node) -> Option<Value> {
+        if !self.proofs.enabled() {
+            return None;
+        }
+        let body = unparen(node);
+        let mut statements = body.nodes();
+        let only = match (statements.next(), statements.next()) {
+            (Some(only), None) => only,
+            _ => body,
+        };
+        self.proof_value(only)
+            .or_else(|| self.proof_literal(only).map(Value::Lit))
     }
 
     /// The value `let` binds to the binder at `at` when it names another:
@@ -286,9 +330,14 @@ impl Checker<'_> {
             return;
         };
         self.proofs.applied.insert(at);
-        let subject = (self.proof_value(argument))
-            .or_else(|| self.proof_literal(argument).map(Value::Lit))
-            .unwrap_or_else(|| Value::Once(unparen(argument).range()));
+        let arg_inner = unparen(argument);
+        let subject = if self.proofs.mut_reads.contains_key(&arg_inner.range()) {
+            Value::Once(arg_inner.range())
+        } else {
+            (self.proof_value(argument))
+                .or_else(|| self.proof_literal(argument).map(Value::Lit))
+                .unwrap_or_else(|| Value::Once(arg_inner.range()))
+        };
         let span = Span::new(self.file, at.0, argument.range().1);
         self.proofs.pending.push(Pending {
             contract,
