@@ -41,6 +41,9 @@ let left_pipeline xs =
 composed : List Float -> String
 let composed = List.map (* 2) >> List.sum >> show
 
+emails : List { email : String } -> List String
+let emails users = List.map (\user -> user.email) users
+
 backward : List Float -> String
 let backward = show << List.sum << List.map ((+ 1) >> (* 2))
 
@@ -203,6 +206,8 @@ let unfinished = todo
 
 accessors : List User -> List String
 let accessors users =
+  let contacts = List.map .{ id; email } users
+  let projected = user |> .{ email }
   let cities = List.map .address.city users
   let get_city = .address.city
   let names = users |> List.map .name

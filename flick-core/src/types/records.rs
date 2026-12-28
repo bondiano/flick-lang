@@ -219,6 +219,12 @@ impl Checker<'_> {
                     continue;
                 };
                 entry
+            } else if child.kind == K::ProjectionField {
+                let (Some(label), Some(read)) = (child.record_field_label(), child.nodes().next())
+                else {
+                    continue;
+                };
+                (label, read)
             } else if child.kind == K::RecordField {
                 let path = child.record_field_path();
                 if path.len() > 1 {
@@ -249,7 +255,9 @@ impl Checker<'_> {
                 continue;
             };
             #[cfg(feature = "ide")]
-            labels.push(self.token_span(label));
+            if child.kind != K::ProjectionField {
+                labels.push(self.token_span(label));
+            }
             let name = label.text(self.text).to_owned();
             let ty = match expected.and_then(|row| row.get(&name)) {
                 Some(ty) => {

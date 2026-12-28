@@ -436,6 +436,7 @@ impl Lexer<'_> {
             b',' => (1, K::Comma),
             b';' => (1, K::Semi),
             b':' => (1, K::Colon),
+            b'\\' => (1, K::Backslash),
             b'/' => match self.peek(1) {
                 b'=' => (2, K::SlashEq),
                 _ => (1, K::Slash),

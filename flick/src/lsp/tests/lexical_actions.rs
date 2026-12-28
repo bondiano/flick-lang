@@ -129,6 +129,45 @@ fn assert_edited_checks_clean_but(
 }
 
 #[test]
+fn projection_action_uses_utf16_and_refreshes_after_the_edit() {
+    let written = Written::default();
+    let mut server = server(Box::new(written.clone()));
+    let path = env::temp_dir()
+        .join(format!("flick-lsp-projection-{}", process::id()))
+        .join("Projection.fl");
+    let prefix = r#"let contacts users = ("Почта 📬", List.map "#;
+    let lambda = r"(\u -> { id = u.id; email = u.email })";
+    let source = format!(
+        "module Projection exposing (contacts)
+import List
+type alias User = {{ id : Int; email : String; active : Bool }}
+contacts : List User -> (String, List {{ id : Int; email : String }})
+{prefix}{lambda} users)
+"
+    );
+    server.notify("textDocument/didOpen", &opened(&path, &source));
+    settle(&mut server);
+    let cursor = (
+        4,
+        u32::try_from(prefix.encode_utf16().count()).expect("short line") + 3,
+    );
+    let actions = code_actions_range(&mut server, &path, cursor, cursor);
+    let action = find_action(&actions, "use the projection").unwrap_or_else(|| panic!("{actions}"));
+    let edited = apply_lsp_action(&source, &path, action);
+    assert_eq!(edited, source.replace(lambda, ".{ id; email }"));
+    assert_edited_checks_clean(&mut server, &written, &path, &edited);
+    let actions = code_actions_range(&mut server, &path, cursor, cursor);
+    assert!(find_action(&actions, "use the projection").is_none());
+    assert!(find_action(&actions, "write `.{ id; email }` as a function").is_some());
+    server.notify(
+        "textDocument/didClose",
+        &json!({
+            "textDocument": { "uri": protocol::uri_of(&path) }
+        }),
+    );
+}
+
+#[test]
 fn lsp_inline_refuses_parameter_capture_and_allows_unshadowed_control() {
     let written = Written::default();
     let mut server = server(Box::new(written.clone()));

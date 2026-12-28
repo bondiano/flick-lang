@@ -149,6 +149,7 @@ pub fn describe(kind: SyntaxKind) -> &'static str {
         K::SlashEq => "`/=`",
         K::PercentEq => "`%=`",
         K::PlusPlusEq => "`++=`",
+        K::Backslash => "`\\`",
         K::Arrow => "`->`",
         K::LArrow => "`<-`",
         K::Question => "`?`",

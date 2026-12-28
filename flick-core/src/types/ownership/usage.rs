@@ -208,7 +208,7 @@ impl Checker<'_> {
     /// handle without moving it (while still rejecting access after move).
     pub(in crate::types) fn infer_field_receiver(&mut self, target: &Node) -> Type {
         self.ownership_sync();
-        let direct = self.direct_local_target(target);
+        let direct = self.field_receiver_local(target);
         let prev = direct.and_then(|i| self.cx.ownership.states.get(i).copied());
         let ty = self.infer(target);
         if let (Some(i), Some(MoveState::Live)) = (direct, prev)
