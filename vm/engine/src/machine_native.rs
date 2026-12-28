@@ -180,10 +180,8 @@ pub(super) fn execute_prepared_with_runtime<'p>(
         (outcome, counters, machine.stdout, machine.stderr)
     };
     let outcome = export_outcome_preserving_error(&mut flat, heap, k_outcome);
-    match flat.finish() {
-        Ok(stats) => heap.merge_external_stats(&stats, flat.peak_live_bytes()),
-        Err(_) => counters.left_objects = flat.stats().live_objects,
-    }
+    heap.merge_flat_heap(&flat);
+    counters.left_objects = flat.stats().live_objects;
     (
         ExecutionReport {
             outcome,

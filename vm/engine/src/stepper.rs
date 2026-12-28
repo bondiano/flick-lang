@@ -149,9 +149,7 @@ impl SuspendedEngine {
         let (state, initializing_globals) = match setup {
             Ok(s) => s,
             Err(err) => {
-                if let Ok(stats) = flat_heap.finish() {
-                    heap.merge_external_stats(&stats, flat_heap.peak_live_bytes());
-                }
+                heap.merge_flat_heap(&flat_heap);
                 return Err(err);
             }
         };
@@ -224,9 +222,7 @@ impl SuspendedEngine {
         let (state, initializing_globals) = match setup {
             Ok(s) => s,
             Err(err) => {
-                if let Ok(stats) = flat_heap.finish() {
-                    heap.merge_external_stats(&stats, flat_heap.peak_live_bytes());
-                }
+                heap.merge_flat_heap(&flat_heap);
                 return Err(err);
             }
         };
@@ -392,10 +388,7 @@ impl SuspendedEngine {
                 let state = self.persist_sync.build_out_state(heap);
                 let outcome = export_outcome_with_seen(&mut self.flat_heap, heap, k_outcome, state);
                 let finished_flat = mem::replace(&mut self.flat_heap, Box::new(FlatHeap::new()));
-                let peak = finished_flat.peak_live_bytes();
-                if let Ok(stats) = finished_flat.finish() {
-                    heap.merge_external_stats(&stats, peak);
-                }
+                heap.merge_flat_heap(&finished_flat);
                 EngineStepResult::Finished(ExecutionReport {
                     outcome,
                     stdout,
@@ -493,9 +486,8 @@ impl SuspendedEngine {
             drop_flat_persistent_roots(&mut machine);
             machine.cleanup()
         };
-        let peak = self.flat_heap.peak_live_bytes();
-        let stats = self.flat_heap.finish()?;
-        heap.merge_external_stats(&stats, peak);
+        self.flat_heap.finish()?;
+        heap.merge_flat_heap(&self.flat_heap);
         res
     }
 }

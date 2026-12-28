@@ -1,7 +1,12 @@
-//! Compact object header bit layout shared between the Engine's `FlatHeap` and
-//! native Wasm regions; the NaN-boxed value encoding is `flick_scalar::value`,
-//! re-exported here.
+//! Object kinds, flags and word offsets shared between the Engine's `FlatHeap`
+//! and native Wasm regions. The header words are `flick_scalar::header` and the
+//! NaN-boxed value encoding is `flick_scalar::value`, both re-exported here.
 
+pub use flick_scalar::header::{
+    EXACT_WORDS, HEADER_WORDS, PLAIN_CAP, block_class, block_size, cap_code, inline_slots,
+    pack_word0, pack_word1, with_aux, word0_flags, word0_kind, word0_refcount, word0_slot_count,
+    word0_with_flags, word0_with_refcount, word1_aux_id, word1_cap_words, word1_meta,
+};
 pub use flick_scalar::value::{
     GEN14_MASK, PAYLOAD_MASK, PAYLOAD32_MASK, SMALL_FLOAT32, SMALL_INT8, SMALL_INT16, SMALL_UINT8,
     SMALL_UINT16, SMALL_UINT32, SUBTAG_SHIFT, TAG_ARENA_VIEW, TAG_BOOL, TAG_EXTERNAL_CELL,
@@ -59,7 +64,6 @@ pub const OBJ_FLAG_REORDERED_RECORD: u8 = 0x40;
 /// released deterministically when the owning scope resets or closes.
 pub const OBJ_FLAG_SCRATCH_ARENA: u8 = 0x80;
 
-pub const HEADER_WORDS: usize = 2;
 pub const SCALAR64_WORDS: usize = 2;
 /// The cell of a variable or a `Ref`: a slot, then the two words below.
 pub const CELL_WORDS: usize = 5;
@@ -77,42 +81,6 @@ pub const ITER_ITEMS: usize = 5;
 pub const ITER_END: usize = 6;
 pub const LIST_SLICE_WORDS: usize = 4;
 
-/// `slots` as a header counts them; `None` when no block has room for that many.
-#[expect(clippy::cast_possible_truncation, reason = "checked before")]
-#[inline]
-#[must_use]
-pub const fn inline_slots(slots: usize) -> Option<u16> {
-    if slots <= u16::MAX as usize - HEADER_WORDS {
-        Some(slots as u16)
-    } else {
-        None
-    }
-}
-
-#[inline]
-#[must_use]
-pub const fn pack_word0(kind: u8, flags: u8, slot_count: u16, refcount: u32) -> u64 {
-    (kind as u64) | ((flags as u64) << 8) | ((slot_count as u64) << 16) | ((refcount as u64) << 32)
-}
-
-#[inline]
-#[must_use]
-pub const fn word0_kind(w0: u64) -> u8 {
-    (w0 & 0xFF) as u8
-}
-
-#[inline]
-#[must_use]
-pub const fn word0_flags(w0: u64) -> u8 {
-    ((w0 >> 8) & 0xFF) as u8
-}
-
-#[inline]
-#[must_use]
-pub const fn word0_slot_count(w0: u64) -> u16 {
-    ((w0 >> 16) & 0xFFFF) as u16
-}
-
 /// The count of slots of the object with these two words.
 #[inline]
 #[must_use]
@@ -122,107 +90,4 @@ pub const fn object_slots(w0: u64, w1: u64) -> usize {
     } else {
         word0_slot_count(w0) as usize
     }
-}
-
-#[inline]
-#[must_use]
-pub const fn word0_refcount(w0: u64) -> u32 {
-    (w0 >> 32) as u32
-}
-
-#[inline]
-#[must_use]
-pub const fn word0_with_refcount(w0: u64, rc: u32) -> u64 {
-    (w0 & 0x0000_0000_FFFF_FFFF) | ((rc as u64) << 32)
-}
-
-#[inline]
-#[must_use]
-pub const fn word0_with_flags(w0: u64, flags: u8) -> u64 {
-    (w0 & !0xFF00) | ((flags as u64) << 8)
-}
-
-/// Up to this many words each number is a size of blocks. The larger sizes are
-/// the powers of two and the numbers halfway between them.
-pub const EXACT_WORDS: usize = 16;
-/// Up to this many words the header of a block has its size. For a larger block
-/// it has this number plus [`block_class`], which fits the same 16 bits.
-pub const PLAIN_CAP: usize = 1 << 15;
-
-/// The position of `words`, a size of blocks, among all the sizes.
-#[must_use]
-pub const fn block_class(words: usize) -> usize {
-    if words <= EXACT_WORDS {
-        return words - HEADER_WORDS;
-    }
-    let log = words.ilog2() as usize;
-    2 * log + ((words >> (log - 1)) & 1) + 6
-}
-
-/// The smallest size of blocks that has `needed` words.
-#[inline]
-#[must_use]
-pub const fn block_size(needed: usize) -> usize {
-    if needed <= EXACT_WORDS {
-        return if needed < HEADER_WORDS {
-            HEADER_WORDS
-        } else {
-            needed
-        };
-    }
-    let power = needed.next_power_of_two();
-    let halfway = power / 4 * 3;
-    if needed <= halfway { halfway } else { power }
-}
-
-/// `cap_words` as a header has it.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "there are fewer classes than numbers above PLAIN_CAP"
-)]
-#[inline]
-#[must_use]
-pub const fn cap_code(cap_words: usize) -> u16 {
-    if cap_words <= PLAIN_CAP {
-        cap_words as u16
-    } else {
-        (PLAIN_CAP + block_class(cap_words)) as u16
-    }
-}
-
-/// Packs the second word of a header; `cap_words` is the size of the block.
-#[inline]
-#[must_use]
-pub const fn pack_word1(aux_id: u32, cap_words: usize, meta: u16) -> u64 {
-    (aux_id as u64) | ((cap_code(cap_words) as u64) << 32) | ((meta as u64) << 48)
-}
-
-#[inline]
-#[must_use]
-pub const fn word1_aux_id(w1: u64) -> u32 {
-    (w1 & 0xFFFF_FFFF) as u32
-}
-
-/// `w1` with another tag, length or offset.
-#[inline]
-#[must_use]
-pub const fn with_aux(w1: u64, aux_id: u32) -> u64 {
-    (w1 & !0xFFFF_FFFF) | aux_id as u64
-}
-
-#[inline]
-#[must_use]
-pub const fn word1_cap_words(w1: u64) -> usize {
-    let code = ((w1 >> 32) & 0xFFFF) as usize;
-    if code <= PLAIN_CAP {
-        return code;
-    }
-    let class = code - PLAIN_CAP;
-    (2 + (class & 1)) << ((class - 6) / 2 - 1)
-}
-
-#[inline]
-#[must_use]
-pub const fn word1_meta(w1: u64) -> u16 {
-    ((w1 >> 48) & 0xFFFF) as u16
 }

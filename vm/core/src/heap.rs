@@ -20,6 +20,7 @@ use crate::arena_block::ArenaBlock;
 use crate::causes::{self, CauseToken, DefectSpec};
 use crate::cli_data::{CliMultiplicity, CliSpec};
 use crate::dict_labels::DictLabelId;
+use crate::flat::FlatHeap;
 use crate::native_handle::NativeHandle;
 use crate::record_shapes::{RecordShapeConfig, ShapeTransitions};
 use crate::ref_collection::RefSchedule;

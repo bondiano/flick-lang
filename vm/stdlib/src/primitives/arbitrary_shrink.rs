@@ -12,7 +12,7 @@ use super::arbitrary_ops::{
 };
 use super::bigint_ops::parse_operand;
 use super::decimal_round::{Dec, dec_compare, pow10};
-use super::{Data, Error, Fuel, Heap, Value, charge};
+use super::{Data, Error, Fuel, Heap, Value, charge, construct_parts};
 
 fn opt_num(heap: &Heap, val: &Value) -> Result<Option<f64>, Error> {
     let Value::Object(tok) = val else {
@@ -533,14 +533,10 @@ pub(super) fn number_bounds(heap: &mut Heap, args: &[Value]) -> Result<Value, Er
     {
         return fail(heap);
     }
-    let min_opt = match min_v {
-        Some(v) => heap.construct("Prelude.Option.Some", vec![Value::Float(v)])?,
-        None => heap.construct("Prelude.Option.None", vec![])?,
-    };
-    let max_opt = match max_v {
-        Some(v) => heap.construct("Prelude.Option.Some", vec![Value::Float(v)])?,
-        None => heap.construct("Prelude.Option.None", vec![])?,
-    };
-    let pair = heap.construct("$tuple", vec![min_opt, max_opt])?;
+    let bounds = [min_v, max_v].map(|bound| match bound {
+        Some(v) => heap.construct("Prelude.Option.Some", vec![Value::Float(v)]),
+        None => heap.construct("Prelude.Option.None", vec![]),
+    });
+    let pair = construct_parts(heap, "$tuple", bounds.into())?;
     heap.construct("Prelude.Result.Ok", vec![pair])
 }

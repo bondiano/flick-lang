@@ -486,9 +486,7 @@ pub fn execute_session_prepared_measured(
         )
     };
     let outcome = export_outcome_with_seen(&mut flat, heap, k_outcome, out_st);
-    if let Ok(stats) = flat.finish() {
-        heap.merge_external_stats(&stats, flat.peak_live_bytes());
-    }
+    heap.merge_flat_heap(&flat);
     (
         ExecutionReport {
             outcome,

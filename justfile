@@ -12,6 +12,9 @@ flick := justfile_directory() + "/target/e2e/flick"
 # The official backend components
 import 'just/backends.just'
 
+# The proofs about flick-scalar
+import 'just/aeneas.just'
+
 # Show available recipes
 [private]
 default:
@@ -229,12 +232,6 @@ model-certs: lean
 # Build the Lean 4 mechanization of λFlick in formal/ as CI does; --wfail fails on a `sorry`
 lean:
     cd formal && lake build --wfail
-
-# Verify flick-scalar with Anneal against its Lean specifications and write the
-# receipt to target/anneal/; needs x86-64 Linux and `cargo anneal setup` (see flick-scalar/AGENTS.md)
-anneal:
-    mkdir -p target/anneal
-    cd flick-scalar/proof && cargo anneal verify --request request.json --shard-min-bodies 100 --receipt-out ../../target/anneal/receipt.json
 
 # Check each capability independently, without workspace feature unification
 feature-check: feature-check-core feature-check-vm

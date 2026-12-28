@@ -5,7 +5,9 @@ use std::mem;
 use flick_core::ir::memory::ListIntrinsic;
 
 use super::list_ops_extra;
-use super::{Data, Error, Fuel, Heap, ObjectId, ObjectToken, Value, charge, tagged_boundary};
+use super::{
+    Data, Error, Fuel, Heap, ObjectId, ObjectToken, Value, charge, construct_parts, tagged_boundary,
+};
 
 pub(super) fn run(
     heap: &mut Heap,
@@ -334,13 +336,9 @@ fn list_unzip(heap: &mut Heap, pairs_list: &Value, fuel: Fuel<'_>) -> Result<Val
             }
         }
     }
-    let left_list = heap.construct("$list", firsts)?;
-    let right_list = match heap.construct("$list", seconds) {
-        Ok(v) => v,
-        Err(err) => {
-            heap.drop_value(left_list)?;
-            return Err(err);
-        }
-    };
-    heap.construct("$tuple", vec![left_list, right_list])
+    let lists = vec![
+        heap.construct("$list", firsts),
+        heap.construct("$list", seconds),
+    ];
+    construct_parts(heap, "$tuple", lists)
 }

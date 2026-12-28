@@ -147,9 +147,9 @@ impl UnwindHost for Machine<'_, '_> {
         self.heap.drop_values(roots)?;
         let gen_frames = self.release_frame_resources(&mut frame)?;
         self.restore_evidence();
-        self.complete_cutoff_end(frame.end)?;
+        let delivered = self.complete_cutoff_end(frame.end);
         self.queue_discard_frames(gen_frames);
-        Ok(())
+        delivered
     }
 }
 

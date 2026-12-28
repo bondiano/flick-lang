@@ -397,18 +397,28 @@ pub(super) fn session_freeze(
     alloc_tagged(heap, RING_TAG, vec![rec])
 }
 
-fn rebuild_points(
+/// A point of the ring being rebuilt: its hash, the node's name, the node and its weight.
+type RingPoint = (i32, String, Value, f64);
+
+fn drop_points(heap: &mut Heap, points: Vec<RingPoint>) {
+    let _ = heap.drop_values(points.into_iter().map(|(_, _, v, _)| v).collect());
+}
+
+/// Appends the kept points and those of the new nodes. On an error `pts` holds
+/// the nodes taken so far, and the caller releases them.
+fn collect_points(
     heap: &mut Heap,
     base: f64,
     orig_points: &Value,
     removed_names: &[String],
     dirty_nodes: &[(String, Value, f64)],
+    pts: &mut Vec<RingPoint>,
     fuel: Fuel<'_>,
-) -> Result<(Value, Value), Error> {
+) -> Result<(), Error> {
     let removed: BTreeSet<&str> = removed_names.iter().map(String::as_str).collect();
     let orig_items = slice_reps(heap, orig_points)?;
     charge(fuel, orig_items.len().max(1))?;
-    let mut pts: Vec<(i32, String, Value, f64)> = Vec::with_capacity(orig_items.len());
+    pts.reserve(orig_items.len());
     for item in &orig_items {
         let name = heap.string_lossy(heap.field(item, 1)?)?;
         if removed.contains(name.as_str()) {
@@ -417,36 +427,39 @@ fn rebuild_points(
         let h = expect_int(heap.field(item, 0)?)?;
         let val_rep = heap.field(item, 2)?.representation();
         let w = expect_float(heap.field(item, 3)?)?;
-        let owned_v = match heap.dup(&val_rep) {
-            Ok(v) => v,
-            Err(err) => {
-                let _ = heap.drop_values(pts.into_iter().map(|(_, _, v, _)| v).collect());
-                return Err(err);
-            }
-        };
-        pts.push((h, name, owned_v, w));
+        pts.push((h, name, heap.dup(&val_rep)?, w));
     }
     for (name, val, weight) in dirty_nodes {
         let count = point_count(*weight, base);
         charge(fuel, count.max(1))?;
         for at in 0..count {
-            let label = format!("{name}:{}", at + 1);
-            let h = match hash_str_ascii_or_utf16(&label, fuel) {
-                Ok(h) => h,
-                Err(err) => {
-                    let _ = heap.drop_values(pts.into_iter().map(|(_, _, v, _)| v).collect());
-                    return Err(err);
-                }
-            };
-            let owned_v = match heap.dup(val) {
-                Ok(v) => v,
-                Err(err) => {
-                    let _ = heap.drop_values(pts.into_iter().map(|(_, _, v, _)| v).collect());
-                    return Err(err);
-                }
-            };
-            pts.push((h, name.clone(), owned_v, *weight));
+            let h = hash_str_ascii_or_utf16(&format!("{name}:{}", at + 1), fuel)?;
+            pts.push((h, name.clone(), heap.dup(val)?, *weight));
         }
+    }
+    Ok(())
+}
+
+fn rebuild_points(
+    heap: &mut Heap,
+    base: f64,
+    orig_points: &Value,
+    removed_names: &[String],
+    dirty_nodes: &[(String, Value, f64)],
+    fuel: Fuel<'_>,
+) -> Result<(Value, Value), Error> {
+    let mut pts = Vec::new();
+    if let Err(err) = collect_points(
+        heap,
+        base,
+        orig_points,
+        removed_names,
+        dirty_nodes,
+        &mut pts,
+        fuel,
+    ) {
+        drop_points(heap, pts);
+        return Err(err);
     }
     pts.sort_by(|(h1, n1, _, _), (h2, n2, _, _)| {
         h1.cmp(h2)
