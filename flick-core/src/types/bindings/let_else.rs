@@ -99,7 +99,7 @@ impl Checker<'_> {
         let ok_proof = self.proof_snapshot();
         self.cx.locals.truncate(arm_mark);
         self.ownership_restore(&before_ownership);
-        self.proof_restore(&before_proof);
+        self.proof_restore(before_proof);
 
         let else_kw = decl.child_tokens().find(|t| t.kind == K::ElseKw);
         let else_span = match (else_kw, parts.fallback) {
@@ -119,14 +119,14 @@ impl Checker<'_> {
         let fb_proof = self.proof_snapshot();
         if dead {
             self.ownership_join_branches(&before_ownership, &[fb_ownership], else_span);
-            self.proof_join_branches(&before_proof, &[fb_proof]);
+            self.proof_join_branches(before_proof, &[fb_proof]);
         } else {
             self.ownership_join_branches(
                 &before_ownership,
                 &[ok_ownership, fb_ownership],
                 else_span,
             );
-            self.proof_join_branches(&before_proof, &[ok_proof, fb_proof]);
+            self.proof_join_branches(before_proof, &[ok_proof, fb_proof]);
         }
         self.explain_let_else_scope(
             since_fallback,

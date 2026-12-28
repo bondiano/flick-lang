@@ -745,10 +745,10 @@ impl<'c> Checker<'c> {
                 }
             }
             let then_proof = self.proof_snapshot();
-            self.proof_restore(&before_proof);
+            self.proof_restore(before_proof);
             self.proof_push_fact(fact, false);
             let else_proof = self.proof_snapshot();
-            self.proof_join_branches(&before_proof, &[then_proof, else_proof]);
+            self.proof_join_branches(before_proof, &[then_proof, else_proof]);
             let then_snap = self.ownership_snapshot();
             self.ownership_join_branches(&before, &[then_snap, before.clone()], span);
             return;
@@ -767,16 +767,16 @@ impl<'c> Checker<'c> {
                 proof_snaps.push(self.proof_snapshot());
             } else {
                 // Ambiguous braced branch: stay conservative so it never looks like an exit.
-                proof_snaps.push(before_proof.clone());
+                proof_snaps.push(before_proof);
             }
         }
         for branch in children.iter().skip(2) {
             self.ownership_restore(&before);
-            self.proof_restore(&before_proof);
+            self.proof_restore(before_proof);
             self.proof_push_fact(fact, false);
             let since = self.diagnostics.len();
             if !self.check_if_branch(node, branch, expected) {
-                proof_snaps.push(before_proof.clone());
+                proof_snaps.push(before_proof);
                 continue;
             }
             branch_snaps.push(self.ownership_snapshot());
@@ -792,9 +792,9 @@ impl<'c> Checker<'c> {
             self.ownership_join_branches(&before, &branch_snaps, self.span(node));
         }
         if proof_snaps.is_empty() {
-            self.proof_restore(&before_proof);
+            self.proof_restore(before_proof);
         } else {
-            self.proof_join_branches(&before_proof, &proof_snaps);
+            self.proof_join_branches(before_proof, &proof_snaps);
         }
     }
 

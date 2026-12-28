@@ -66,7 +66,7 @@ let different_list start xs ys =
   } else
     0
 
-// Pre-loop facts about a loop-modified `let mut` must not leak into the loop header.
+// Pre-loop facts about a loop-modified `let mut` must not leak across a back-edge.
 modified_at_loop_header : Int -> List Int -> Option Int
 let modified_at_loop_header start xs =
   let mut i = start
@@ -75,7 +75,7 @@ let modified_at_loop_header start xs =
       let idx = i
       let v = List.get_proven idx xs
       i = i + 1
-      break (Some v)
+      if v == 0 then break (Some v)
     }
   } else
     None

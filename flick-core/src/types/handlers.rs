@@ -178,7 +178,7 @@ impl Checker<'_> {
         if let Some(body) = try_body {
             self.check(body, &value);
         }
-        self.proof_restore(&before_proof);
+        self.proof_restore(before_proof);
         if let Some(body) = try_body {
             self.proof_invalidate_assigned_in(body);
         }
@@ -227,7 +227,7 @@ impl Checker<'_> {
                     handled[*index].covered.push(op.name.clone());
                 }
             } else if arm.has_token(K::ReturnKw) {
-                self.proof_restore(&arm_proof);
+                self.proof_restore(arm_proof);
                 let (pat, guarded, span) = self.arm(arm, &value, &ty);
                 if returned || guarded || !self.covers_all(&pat) {
                     self.error(
@@ -238,14 +238,14 @@ impl Checker<'_> {
                 }
                 returned = true;
             } else if arm_pattern(arm).is_some_and(|p| operation_path(p, self.text).is_some()) {
-                self.proof_restore(&arm_proof);
+                self.proof_restore(arm_proof);
                 self.unknown_operation_arm(arm, &ty);
             } else {
-                self.proof_restore(&arm_proof);
+                self.proof_restore(arm_proof);
                 self.error_arm(arm, &raised, &ty, &mut errors, ErrorArmMode::Try);
             }
         }
-        self.proof_restore(&before_proof);
+        self.proof_restore(before_proof);
         self.proof_invalidate_assigned_in(node);
         if region.is_some() {
             self.leave_resume(&ty, node);

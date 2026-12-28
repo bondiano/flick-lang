@@ -43,8 +43,7 @@ impl ArithOp {
 }
 
 /// A bounded arithmetic tree defining a local or SSA version.
-#[derive(Clone, PartialEq, Eq)]
-#[cfg_attr(test, derive(Debug))]
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub(in crate::types) enum ArithExpr {
     Val(Value),
     IntLit(i32, Range),
@@ -59,6 +58,7 @@ pub(in crate::types) enum ArithExpr {
 
 impl Checker<'_> {
     /// Parses a bounded `+`/`-`/`/` expression in the current proof state.
+    #[inline(never)]
     pub(in crate::types) fn proof_arith_expr(&self, node: &Node) -> Option<ArithExpr> {
         if !self.proofs.enabled() {
             return None;
@@ -73,10 +73,13 @@ impl Checker<'_> {
         }
         *budget -= 1;
         let node = unparen(node);
-        let children: Vec<&Node> = node.nodes().collect();
-        match (node.kind, children.as_slice()) {
-            (K::Block, [only]) => self.parse_arith(only, budget),
-            (K::BinExpr, [lhs, rhs]) => {
+        let mut it = node.nodes();
+        let first = it.next();
+        let second = it.next();
+        let third = it.next();
+        match (node.kind, first, second, third) {
+            (K::Block, Some(only), None, None) => self.parse_arith(only, budget),
+            (K::BinExpr, Some(lhs), Some(rhs), None) => {
                 let op_tok = node.child_tokens().find(|t| t.kind.is_binary_op())?;
                 let op = ArithOp::from_token(op_tok.kind)?;
                 let lhs = Box::new(self.parse_arith(lhs, budget)?);
@@ -103,6 +106,7 @@ impl Checker<'_> {
     /// Builds and closes a [`RelDomain`] from settled `Int` facts in `knowledge`
     /// plus verified primitive `Int` arithmetic definitions reachable from
     /// `subjects` and those facts.
+    #[inline(never)]
     pub(super) fn build_rel_domain(
         &self,
         knowledge: &Knowledge<Atom>,
@@ -202,52 +206,10 @@ impl Checker<'_> {
                 }
             }
             ArithExpr::Bin { op, lhs, rhs, at } => {
-                if !self.is_primitive_int_range(*at) {
-                    return;
-                }
-                match op {
-                    ArithOp::Div => {
-                        let Some(divisor) = self
-                            .resolve_int_const(rhs, MAX_CONST_DEPTH)
-                            .filter(|&k| k >= 1)
-                        else {
-                            return;
-                        };
-                        let Some(lhs_var) = self.lower_arith_operand(lhs, rel) else {
-                            return;
-                        };
-                        rel.add_op(RelOp::DivConst {
-                            dst,
-                            lhs: lhs_var,
-                            divisor,
-                        });
-                    }
-                    ArithOp::Add => {
-                        let Some(lhs_var) = self.lower_arith_operand(lhs, rel) else {
-                            return;
-                        };
-                        let Some(rhs_var) = self.lower_arith_operand(rhs, rel) else {
-                            return;
-                        };
-                        rel.add_op(RelOp::Add {
-                            dst,
-                            lhs: lhs_var,
-                            rhs: rhs_var,
-                        });
-                    }
-                    ArithOp::Sub => {
-                        let Some(lhs_var) = self.lower_arith_operand(lhs, rel) else {
-                            return;
-                        };
-                        let Some(rhs_var) = self.lower_arith_operand(rhs, rel) else {
-                            return;
-                        };
-                        rel.add_op(RelOp::Sub {
-                            dst,
-                            lhs: lhs_var,
-                            rhs: rhs_var,
-                        });
-                    }
+                if self.is_primitive_int_range(*at)
+                    && let Some(rel_op) = self.build_rel_op(dst, *op, lhs, rhs, rel)
+                {
+                    rel.add_op(rel_op);
                 }
             }
         }
@@ -264,43 +226,50 @@ impl Checker<'_> {
                 if !self.is_primitive_int_range(*at) {
                     return None;
                 }
-                match op {
-                    ArithOp::Div => {
-                        let divisor = self
-                            .resolve_int_const(rhs, MAX_CONST_DEPTH)
-                            .filter(|&k| k >= 1)?;
-                        let lhs_var = self.lower_arith_operand(lhs, rel)?;
-                        let tmp = rel.fresh_temp()?;
-                        rel.add_op(RelOp::DivConst {
-                            dst: tmp,
-                            lhs: lhs_var,
-                            divisor,
-                        });
-                        Some(tmp)
+                let tmp = rel.fresh_temp()?;
+                let rel_op = self.build_rel_op(tmp, *op, lhs, rhs, rel)?;
+                rel.add_op(rel_op);
+                Some(tmp)
+            }
+        }
+    }
+
+    fn build_rel_op(
+        &self,
+        dst: usize,
+        op: ArithOp,
+        lhs: &ArithExpr,
+        rhs: &ArithExpr,
+        rel: &mut RelDomain,
+    ) -> Option<RelOp> {
+        match op {
+            ArithOp::Div => {
+                let divisor = self
+                    .resolve_int_const(rhs, MAX_CONST_DEPTH)
+                    .filter(|&k| k >= 1)?;
+                let lhs_var = self.lower_arith_operand(lhs, rel)?;
+                Some(RelOp::DivConst {
+                    dst,
+                    lhs: lhs_var,
+                    divisor,
+                })
+            }
+            ArithOp::Add | ArithOp::Sub => {
+                let lhs_var = self.lower_arith_operand(lhs, rel)?;
+                let rhs_var = self.lower_arith_operand(rhs, rel)?;
+                Some(if op == ArithOp::Add {
+                    RelOp::Add {
+                        dst,
+                        lhs: lhs_var,
+                        rhs: rhs_var,
                     }
-                    ArithOp::Add => {
-                        let lhs_var = self.lower_arith_operand(lhs, rel)?;
-                        let rhs_var = self.lower_arith_operand(rhs, rel)?;
-                        let tmp = rel.fresh_temp()?;
-                        rel.add_op(RelOp::Add {
-                            dst: tmp,
-                            lhs: lhs_var,
-                            rhs: rhs_var,
-                        });
-                        Some(tmp)
+                } else {
+                    RelOp::Sub {
+                        dst,
+                        lhs: lhs_var,
+                        rhs: rhs_var,
                     }
-                    ArithOp::Sub => {
-                        let lhs_var = self.lower_arith_operand(lhs, rel)?;
-                        let rhs_var = self.lower_arith_operand(rhs, rel)?;
-                        let tmp = rel.fresh_temp()?;
-                        rel.add_op(RelOp::Sub {
-                            dst: tmp,
-                            lhs: lhs_var,
-                            rhs: rhs_var,
-                        });
-                        Some(tmp)
-                    }
-                }
+                })
             }
         }
     }

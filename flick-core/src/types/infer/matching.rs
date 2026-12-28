@@ -93,7 +93,7 @@ impl Checker<'_> {
         let local = subject.and_then(|s| self.variant_local(s));
         for arm in node.nodes().filter(|n| n.kind == K::MatchArm) {
             self.ownership_restore(&before_ownership);
-            self.proof_restore(&before_proof);
+            self.proof_restore(before_proof);
             let since = self.diagnostics.len();
             let arm_info = self.check_arm(
                 arm,
@@ -123,9 +123,9 @@ impl Checker<'_> {
             self.ownership_join_branches(&before_ownership, &arm_snapshots, self.span(node));
         }
         if arm_proofs.is_empty() {
-            self.proof_restore(&before_proof);
+            self.proof_restore(before_proof);
         } else {
-            self.proof_join_branches(&before_proof, &arm_proofs);
+            self.proof_join_branches(before_proof, &arm_proofs);
         }
         let rows = mem::replace(&mut self.error_rows, outer).unwrap_or_default();
         self.close_error_rows(rows, &arms, scrutinee);

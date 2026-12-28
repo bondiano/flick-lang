@@ -100,7 +100,7 @@ impl Checker<'_> {
         if strict {
             self.leave_settled();
             if let Some(before) = before_proof {
-                self.proof_restore(&before);
+                self.proof_restore(before);
             }
         } else {
             self.leave_apart();

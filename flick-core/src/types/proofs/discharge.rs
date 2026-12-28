@@ -8,7 +8,7 @@ use std::rc::Rc;
 use super::bounds::emptiness;
 use super::formula::{Atom, Fact, Raw, Value, word};
 use super::interval::{Bound, Op};
-use super::logic::{Formula, Knowledge};
+use super::logic::{Formula, Knowledge, eval_formula, missing_in_formula};
 use super::rel::RelDomain;
 use super::{Checker, Pending};
 use crate::diagnostics::codes;
@@ -30,20 +30,7 @@ pub(super) struct Established {
 
 impl Established {
     pub(super) fn holds(&self, formula: &Formula<Atom>) -> Option<bool> {
-        match formula {
-            Formula::Const(b) => Some(*b),
-            Formula::Atom(atom) => self.decide_atom(atom),
-            Formula::Not(x) => self.holds(x).map(|b| !b),
-            Formula::And(x, y) | Formula::Or(x, y) => {
-                let decides = matches!(formula, Formula::Or(..));
-                if self.holds(x)? == decides {
-                    Some(decides)
-                } else {
-                    self.holds(y)
-                }
-            }
-            Formula::Opaque => None,
-        }
+        eval_formula(formula, &|atom| self.decide_atom(atom))
     }
 
     fn decide_atom(&self, atom: &Atom) -> Option<bool> {
@@ -70,20 +57,7 @@ impl Established {
         formula: &'f Formula<Atom>,
         wanted: bool,
     ) -> Option<&'f Formula<Atom>> {
-        match formula {
-            Formula::Const(b) => (*b != wanted).then_some(formula),
-            Formula::Atom(_) => (self.holds(formula) != Some(wanted)).then_some(formula),
-            Formula::Not(x) => self.missing(x, !wanted),
-            Formula::And(x, y) | Formula::Or(x, y) => {
-                let decides = matches!(formula, Formula::Or(..));
-                if self.holds(x) == Some(!decides) {
-                    self.missing(y, wanted)
-                } else {
-                    self.missing(x, wanted)
-                }
-            }
-            Formula::Opaque => None,
-        }
+        missing_in_formula(formula, wanted, &|atom| self.decide_atom(atom))
     }
 }
 
@@ -170,8 +144,21 @@ impl Checker<'_> {
         subjects: &[&Value],
         summaries: &[Option<Formula<Atom>>],
     ) -> Established {
+        self.established_with(facts, &[], subjects, summaries)
+    }
+
+    /// Like [`Self::established`], additionally assuming already-settled
+    /// formulas in `extra` (such as validated loop-header invariants).
+    pub(super) fn established_with(
+        &self,
+        facts: &[Fact],
+        extra: &[Formula<Atom>],
+        subjects: &[&Value],
+        summaries: &[Option<Formula<Atom>>],
+    ) -> Established {
         let mut facts: Vec<(Rc<Formula<Atom>>, bool)> = (facts.iter())
             .map(|(f, b)| (Rc::new(self.settle_fact(f)), *b))
+            .chain(extra.iter().map(|f| (Rc::new(f.clone()), true)))
             .collect();
         // each `T.value v` the facts name holds the invariant of `T`
         let (mut projections, mut lengths) = (Vec::new(), Vec::new());
