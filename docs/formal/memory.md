@@ -139,11 +139,12 @@ boundary. List tail patterns (`[x, ...rest]`) and slice intrinsics
 `List.range` lowers to linear `Intrinsic::ListRange`, `List.sort` /
 `List.sort_by` / `List.sort_with` lower to linear `Intrinsic::ListSortBy`
 (resumable native merge sort over comparator closures across Reference and
-Engine frames), callback list operations (`map_indexed`, `filter`, `filter_map`,
+Engine frames), callback list operations (`map`, `map_indexed`, `filter`, `filter_map`,
 `flat_map`, `find`, `find_index`, `any`, `all`, `partition`, `fold_left`,
 `fold_right`) lower to linear `Intrinsic::ListCallback` (resumable continuation
 state machines supporting early exit, algebraic effects, and direct Engine frame
-reuse), and consuming `++` (`BinOp::ListConcat`) appends in place in amortized
+reuse; on the Engine `map` and `map_indexed` move each item out of a uniquely
+owned list and put the result in its place), and consuming `++` (`BinOp::ListConcat`) appends in place in amortized
 O(1) time when the receiver has a uniquely owned backing while preserving
 immutable slice semantics when shared. `flick-model/tests/model/memory_stage2.rs`
 pins 89/91 `tests/run/model.txt` cases (all except the two dynamic `Layer.effect`
