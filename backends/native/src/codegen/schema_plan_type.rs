@@ -123,7 +123,7 @@ impl FnLower<'_> {
         let IrType::Named { name, args, .. } = &*u else {
             return None;
         };
-        let (wire_ty, val_ty) = if name == "PureCodec" && args.len() == 2 {
+        let (wire_ty, val_ty) = if (name == "PureCodec" || name == "Codec") && args.len() == 2 {
             (&args[0], &args[1])
         } else if name == "Codec" && args.len() == 4 {
             (&args[2], &args[3])

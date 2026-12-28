@@ -43,7 +43,7 @@ static int32_t jp_add_node(json_parser_t *p, flick_json_node_t nd) {
         if (d->node_len > 0u) {
             jp_copy_bytes(arr, d->nodes, (size_t)d->node_len * sizeof(flick_json_node_t));
         }
-        if (d->nodes != NULL) jp_free(d->nodes);
+        if (d->nodes != NULL && d->nodes != d->inline_nodes) jp_free(d->nodes);
         d->nodes = arr;
         d->node_cap = nc;
     }
@@ -64,7 +64,7 @@ static uint32_t jp_reserve_children(json_parser_t *p, const int32_t *vals, uint3
         if (d->child_len > 0u) {
             jp_copy_bytes(arr, d->children, (size_t)d->child_len * sizeof(int32_t));
         }
-        if (d->children != NULL) jp_free(d->children);
+        if (d->children != NULL && d->children != d->inline_children) jp_free(d->children);
         d->children = arr;
         d->child_cap = nc;
     }
@@ -339,11 +339,19 @@ static bool jp_parse_into(flick_json_doc_t *doc, const flick_utf16_t *text, cons
     p.err = NULL;
     p.depth = 0u;
     uint32_t est = p.len / 10u + 16u;
-    doc->nodes = (flick_json_node_t *)jp_alloc((size_t)est * sizeof(flick_json_node_t));
-    doc->node_cap = doc->nodes != NULL ? est : 0u;
+    if (est <= FLICK_JSON_INLINE_NODES) {
+        doc->nodes = doc->inline_nodes; doc->node_cap = FLICK_JSON_INLINE_NODES;
+    } else {
+        doc->nodes = (flick_json_node_t *)jp_alloc((size_t)est * sizeof(flick_json_node_t));
+        doc->node_cap = doc->nodes != NULL ? est : 0u;
+    }
     doc->node_len = 0u;
-    doc->children = (int32_t *)jp_alloc((size_t)(est * 2u) * sizeof(int32_t));
-    doc->child_cap = doc->children != NULL ? est * 2u : 0u;
+    if (est * 2u <= FLICK_JSON_INLINE_CHILDREN) {
+        doc->children = doc->inline_children; doc->child_cap = FLICK_JSON_INLINE_CHILDREN;
+    } else {
+        doc->children = (int32_t *)jp_alloc((size_t)(est * 2u) * sizeof(int32_t));
+        doc->child_cap = doc->children != NULL ? est * 2u : 0u;
+    }
     doc->child_len = 0u;
     int32_t root = jp_parse_value(&p);
     if (root >= 0) {

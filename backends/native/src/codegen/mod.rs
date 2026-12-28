@@ -62,6 +62,8 @@ mod kernel_collections_fuse;
 mod kernel_collections_hashring_ext;
 mod kernel_collections_trie_ext;
 mod kernel_collections_trie_ring;
+mod kernel_http;
+mod kernel_http_resp;
 mod kernel_instances;
 mod kernel_list;
 mod kernel_list_cb;
@@ -71,12 +73,16 @@ mod kernel_list_scan;
 mod kernel_list_zip;
 mod kernel_owned_array;
 mod kernel_par;
+mod kernel_par_queue;
 mod kernel_par_stream;
 mod kernel_par_tramp;
 mod kernel_prim;
+mod kernel_ref;
 mod kernel_scalar;
 mod kernel_seq;
 mod kernel_std;
+mod kernel_stream_fuse;
+mod kernel_stream_fuse_queue;
 mod kernel_string;
 mod kernel_transients;
 mod no_alloc;
@@ -98,6 +104,7 @@ mod schema_fln_enc;
 mod schema_json;
 mod schema_json_adt;
 mod schema_json_dec;
+mod schema_json_eff;
 mod schema_json_enc;
 mod schema_plan;
 mod schema_plan_type;
@@ -122,6 +129,8 @@ mod wit_types;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_adt_json;
 #[cfg(test)]
 mod tests_arena;
 #[cfg(test)]
@@ -152,6 +161,8 @@ mod tests_fusion_fixtures;
 mod tests_go_parity;
 #[cfg(test)]
 mod tests_go_parity_fixtures;
+#[cfg(test)]
+mod tests_http_streams;
 #[cfg(test)]
 mod tests_ir_opt_regressions;
 #[cfg(test)]

@@ -51,6 +51,17 @@ flick_array_t *flick_list_sort_i32(const flick_array_t *xs);
 flick_array_t *flick_list_sort_f64(const flick_array_t *xs);
 flick_array_t *flick_list_sort_utf16(const flick_array_t *xs);
 
+/* Zero-allocation unboxed scalar Ref operations (`runtime/src/list_ops.c`). */
+flick_ref_t *flick_ref_make_i32(int32_t initial);
+int32_t flick_ref_get_i32(const flick_ref_t *ref);
+void flick_ref_set_i32(flick_ref_t *ref, int32_t next_val);
+flick_ref_t *flick_ref_make_i64(int64_t initial);
+int64_t flick_ref_get_i64(const flick_ref_t *ref);
+void flick_ref_set_i64(flick_ref_t *ref, int64_t next_val);
+flick_ref_t *flick_ref_make_f64(double initial);
+double flick_ref_get_f64(const flick_ref_t *ref);
+void flick_ref_set_f64(flick_ref_t *ref, double next_val);
+
 #ifdef __cplusplus
 }
 #endif

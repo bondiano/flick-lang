@@ -51,6 +51,9 @@ typedef struct flick_json_node {
     double num;
 } flick_json_node_t;
 
+#define FLICK_JSON_INLINE_NODES 48u
+#define FLICK_JSON_INLINE_CHILDREN 96u
+
 typedef struct flick_json_doc {
     flick_header_t header;
     flick_utf16_t *raw;
@@ -62,6 +65,8 @@ typedef struct flick_json_doc {
     uint32_t child_len;
     uint32_t child_cap;
     int32_t root;
+    flick_json_node_t inline_nodes[FLICK_JSON_INLINE_NODES];
+    int32_t inline_children[FLICK_JSON_INLINE_CHILDREN];
 } flick_json_doc_t;
 
 typedef struct flick_fln_node {
@@ -121,6 +126,9 @@ int32_t flick_json_obj_key(const flick_json_doc_t *doc, int32_t node, int32_t pa
 int32_t flick_json_obj_val(const flick_json_doc_t *doc, int32_t node, int32_t pair_idx);
 bool flick_json_key_eq_ascii(
     const flick_json_doc_t *doc, int32_t key_node, const char *ascii, uint32_t len
+);
+int32_t flick_json_obj_find_ascii(
+    const flick_json_doc_t *doc, int32_t node, const char *ascii, uint32_t len
 );
 
 /* Flat-arena canonical FLN fast parser and zero-copy node accessors. */

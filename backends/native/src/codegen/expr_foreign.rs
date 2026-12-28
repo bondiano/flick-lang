@@ -68,6 +68,17 @@ impl FnLower<'_> {
                     })?
                     .clone();
                 if dicts.is_empty()
+                    && args.len() == 1
+                    && (target.0 == "Http.Router.param"
+                        || target.0.starts_with("Http.Router.param$"))
+                    && self
+                        .cps_plan
+                        .direct_host_services
+                        .contains("Http.Router.RouteContext")
+                {
+                    return self.lower_http_route_param_direct(args[0], expr, live_after);
+                }
+                if dicts.is_empty()
                     && let Some(fast) =
                         self.try_lower_string_direct_call(target, &args, &sig, live_after)?
                 {

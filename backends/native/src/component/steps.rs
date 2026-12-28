@@ -267,7 +267,14 @@ fn append_native_link(
                 cc_inputs.push(InputRef::Source(id.clone()));
             }
         }
-        if rel_path == "runtime/src/par_stream.c" || rel_path == "runtime/src/par_scope.c" {
+        if matches!(
+            rel_path.as_str(),
+            "runtime/src/par_stream.c"
+                | "runtime/src/par_scope.c"
+                | "runtime/src/par_queue.c"
+                | "runtime/src/host_http.c"
+                | "runtime/src/host_http_router.c"
+        ) {
             cc_args.push("-pthread".into());
         }
         cc_args.extend([

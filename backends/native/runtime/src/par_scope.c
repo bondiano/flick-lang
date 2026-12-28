@@ -153,6 +153,7 @@ static void drop_par_stream(flick_header_t *hdr) {
     flick_par_stream_t *s = (flick_par_stream_t *)hdr;
     if (s->src != NULL) { flick_rc_release(&s->src->header); s->src = NULL; }
     if (s->closure_ptr != NULL) { flick_rc_release((flick_header_t *)s->closure_ptr); s->closure_ptr = NULL; }
+    if (s->queue_ptr != NULL) { flick_rc_release((flick_header_t *)s->queue_ptr); s->queue_ptr = NULL; }
 }
 
 static flick_par_stream_t *alloc_stream(uint32_t kind) {
@@ -160,7 +161,7 @@ static flick_par_stream_t *alloc_stream(uint32_t kind) {
         (uint32_t)sizeof(flick_par_stream_t), (uint16_t)FLICK_TAG_FOREIGN, drop_par_stream);
     if (s == NULL) { abort(); }
     s->kind = kind; s->out_is_ptr = 0u; s->lo = 0; s->hi = -1; s->concurrency = 1; s->unordered = 0;
-    s->src = NULL; s->closure_ptr = NULL; s->pred_fn = NULL; s->map_fn = NULL;
+    s->src = NULL; s->closure_ptr = NULL; s->queue_ptr = NULL; s->pred_fn = NULL; s->map_fn = NULL;
     return s;
 }
 
@@ -171,6 +172,19 @@ flick_par_stream_t *flick_par_stream_filter(flick_par_stream_t *src, flick_par_p
     flick_par_stream_t *s = alloc_stream(FLICK_ST_FILTER);
     s->src = src; s->pred_fn = pred_fn; s->closure_ptr = pred_cl;
     s->out_is_ptr = src != NULL ? src->out_is_ptr : 0u;
+    return s;
+}
+flick_par_stream_t *flick_par_stream_map(
+    flick_par_stream_t *src, flick_par_map_fn map_fn, void *map_cl, uint32_t out_is_ptr
+) {
+    flick_par_stream_t *s = alloc_stream(FLICK_ST_MAP);
+    s->src = src; s->map_fn = map_fn; s->closure_ptr = map_cl; s->out_is_ptr = out_is_ptr;
+    return s;
+}
+flick_par_stream_t *flick_par_stream_from_queue(void *queue) {
+    flick_par_stream_t *s = alloc_stream(FLICK_ST_QUEUE);
+    s->queue_ptr = queue;
+    s->out_is_ptr = flick_par_queue_elem_is_ptr((const flick_par_queue_t *)queue);
     return s;
 }
 flick_par_stream_t *flick_par_stream_map_par(
@@ -188,7 +202,7 @@ flick_par_iter_t *flick_par_iter_open(flick_par_stream_t *node) {
     if (it == NULL) { abort(); }
     it->node = node;
     if (node->kind == FLICK_ST_RANGE) { it->cur = (int64_t)node->lo; it->end = (int64_t)node->hi; }
-    else if (node->kind == FLICK_ST_FILTER) { it->up = flick_par_iter_open(node->src); }
+    else if (node->kind == FLICK_ST_FILTER || node->kind == FLICK_ST_MAP) { it->up = flick_par_iter_open(node->src); }
     else if (node->kind == FLICK_ST_MAP_PAR) { it->pool = flick_par_pool_open(node); }
     return it;
 }
@@ -197,6 +211,32 @@ int flick_par_iter_next(flick_par_iter_t *it, uint64_t *val_out, uint64_t *err_o
     if (it->node->kind == FLICK_ST_RANGE) {
         if (it->cur > it->end) { return 0; }
         *val_out = (uint64_t)(uint32_t)(int32_t)(it->cur++);
+        return 1;
+    }
+    if (it->node->kind == FLICK_ST_MAP) {
+        uint64_t elem = 0u;
+        int rc = flick_par_iter_next(it->up, &elem, err_out, err_is_ptr_out);
+        if (rc <= 0) { return rc; }
+        *val_out = it->node->map_fn(it->node->closure_ptr, elem);
+        return 1;
+    }
+    if (it->node->kind == FLICK_ST_QUEUE) {
+        if (it->batch_pos < it->batch_len) {
+            *val_out = it->batch[it->batch_pos++];
+            return 1;
+        }
+        size_t got = flick_par_queue_take_batch(
+            (flick_par_queue_t *)it->node->queue_ptr,
+            it->batch,
+            (size_t)FLICK_QUEUE_BATCH,
+            err_out,
+            err_is_ptr_out
+        );
+        if (got == 0u) { return 0; }
+        if (got == (size_t)-1) { return -1; }
+        it->batch_pos = 1u;
+        it->batch_len = got;
+        *val_out = it->batch[0];
         return 1;
     }
     if (it->node->kind == FLICK_ST_FILTER) {
@@ -213,8 +253,13 @@ int flick_par_iter_next(flick_par_iter_t *it, uint64_t *val_out, uint64_t *err_o
 
 void flick_par_iter_close(flick_par_iter_t *it) {
     if (it == NULL) { return; }
-    if (it->node->kind == FLICK_ST_FILTER) { flick_par_iter_close(it->up); }
+    if (it->node->kind == FLICK_ST_FILTER || it->node->kind == FLICK_ST_MAP) { flick_par_iter_close(it->up); }
     else if (it->node->kind == FLICK_ST_MAP_PAR) { flick_par_pool_close(it->pool); }
+    else if (it->node->kind == FLICK_ST_QUEUE && it->node->out_is_ptr != 0u) {
+        for (size_t i = it->batch_pos; i < it->batch_len; ++i) {
+            if (it->batch[i] != 0u) { flick_rc_release((flick_header_t *)(uintptr_t)it->batch[i]); }
+        }
+    }
     free(it);
 }
 

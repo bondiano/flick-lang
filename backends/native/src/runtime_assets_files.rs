@@ -69,6 +69,14 @@ pub(super) const ALL_HEADERS: &[(&str, &str)] = &[
         "runtime/include/flick_par_internal.h",
         include_str!("../runtime/include/flick_par_internal.h"),
     ),
+    (
+        "runtime/include/flick_native_http.h",
+        include_str!("../runtime/include/flick_native_http.h"),
+    ),
+    (
+        "runtime/include/flick_http_internal.h",
+        include_str!("../runtime/include/flick_http_internal.h"),
+    ),
 ];
 
 pub(super) const NATIVE_UNITS: &[(&str, &str)] = &[
@@ -181,6 +189,18 @@ pub(super) const NATIVE_UNITS: &[(&str, &str)] = &[
     (
         "runtime/src/par_stream.c",
         include_str!("../runtime/src/par_stream.c"),
+    ),
+    (
+        "runtime/src/par_queue.c",
+        include_str!("../runtime/src/par_queue.c"),
+    ),
+    (
+        "runtime/src/host_http_router.c",
+        include_str!("../runtime/src/host_http_router.c"),
+    ),
+    (
+        "runtime/src/host_http.c",
+        include_str!("../runtime/src/host_http.c"),
     ),
 ];
 

@@ -250,3 +250,51 @@ flick_array_t *flick_list_sort_utf16(const flick_array_t *xs) {
     }
     return out;
 }
+
+flick_ref_t *flick_ref_make_i32(int32_t initial) { return flick_ref_new(flick_val_i32(initial)); }
+int32_t flick_ref_get_i32(const flick_ref_t *ref) {
+    if (ref == NULL) return 0;
+    if (ref->value.kind == FLICK_VAL_I32) return ref->value.as.i32;
+    if (ref->value.kind == FLICK_VAL_OBJ && ref->value.as.obj != NULL) {
+        const struct { flick_header_t h; int32_t tag; int32_t v; } *box = (const void *)ref->value.as.obj;
+        return box->v;
+    }
+    return 0;
+}
+void flick_ref_set_i32(flick_ref_t *ref, int32_t next_val) {
+    if (ref == NULL) return;
+    if (ref->value.kind == FLICK_VAL_I32) { ref->value.as.i32 = next_val; return; }
+    flick_ref_set(ref, flick_val_i32(next_val));
+}
+
+flick_ref_t *flick_ref_make_i64(int64_t initial) { return flick_ref_new(flick_val_i64(initial)); }
+int64_t flick_ref_get_i64(const flick_ref_t *ref) {
+    if (ref == NULL) return 0;
+    if (ref->value.kind == FLICK_VAL_I64) return ref->value.as.i64;
+    if (ref->value.kind == FLICK_VAL_OBJ && ref->value.as.obj != NULL) {
+        const struct { flick_header_t h; int32_t tag; int64_t v; } *box = (const void *)ref->value.as.obj;
+        return box->v;
+    }
+    return 0;
+}
+void flick_ref_set_i64(flick_ref_t *ref, int64_t next_val) {
+    if (ref == NULL) return;
+    if (ref->value.kind == FLICK_VAL_I64) { ref->value.as.i64 = next_val; return; }
+    flick_ref_set(ref, flick_val_i64(next_val));
+}
+
+flick_ref_t *flick_ref_make_f64(double initial) { return flick_ref_new(flick_val_f64(initial)); }
+double flick_ref_get_f64(const flick_ref_t *ref) {
+    if (ref == NULL) return 0.0;
+    if (ref->value.kind == FLICK_VAL_F64) return ref->value.as.f64;
+    if (ref->value.kind == FLICK_VAL_OBJ && ref->value.as.obj != NULL) {
+        const struct { flick_header_t h; int32_t tag; double v; } *box = (const void *)ref->value.as.obj;
+        return box->v;
+    }
+    return 0.0;
+}
+void flick_ref_set_f64(flick_ref_t *ref, double next_val) {
+    if (ref == NULL) return;
+    if (ref->value.kind == FLICK_VAL_F64) { ref->value.as.f64 = next_val; return; }
+    flick_ref_set(ref, flick_val_f64(next_val));
+}

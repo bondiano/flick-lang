@@ -54,6 +54,15 @@ impl FnLower<'_> {
                         | "flick:Scope"
                         | "flick:Exit"
                         | "flick:Effect"
+                        | "flick:Queue"
+                        | "flick:Fiber"
+                        | "flick:Deferred"
+                        | "flick:Layer"
+                        | "flick:http/HttpRouter"
+                        | "flick:http/HttpServer"
+                        | "flick:http/HttpServerResponse"
+                        | "flick:http/Etag"
+                        | "flick:http/HttpPlatform"
                 )
             });
         // Kernel intrinsics are lowered directly to typed LLVM operations and
@@ -214,7 +223,7 @@ impl FnLower<'_> {
 
 /// Strips outer `Box` coercions and synthetic `adapt_lambda_for_boxed_abi`
 /// (`$box_arg_cb_*` / `$box_arg_*`) wrappers around kernel callback arguments.
-fn unwrap_kernel_arg(mut expr: &SpecExpr) -> &SpecExpr {
+pub(super) fn unwrap_kernel_arg(mut expr: &SpecExpr) -> &SpecExpr {
     loop {
         match &expr.kind {
             SpecExprKind::Box { expr: inner, .. } => {

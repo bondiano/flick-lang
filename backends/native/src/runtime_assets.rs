@@ -61,6 +61,7 @@ impl RuntimeUsage {
     const BIGINT: u32 = 1 << 13;
     const DICT: u32 = 1 << 14;
     const JSON: u32 = 1 << 15;
+    const HTTP: u32 = 1 << 16;
 
     #[must_use]
     pub const fn empty() -> Self {
@@ -112,7 +113,7 @@ impl RuntimeUsage {
     }
 
     pub fn mark_par_stream(&mut self) {
-        self.0 |= Self::RC | Self::PAR_STREAM;
+        self.0 |= Self::RC | Self::ARRAY | Self::PAR_STREAM;
     }
 
     pub fn mark_string_ops(&mut self) {
@@ -129,6 +130,15 @@ impl RuntimeUsage {
 
     pub fn mark_json(&mut self) {
         self.0 |= Self::RC | Self::UTF16 | Self::ARRAY | Self::JSON;
+    }
+
+    pub fn mark_http(&mut self) {
+        self.0 |= Self::RC | Self::UTF16 | Self::ARRAY | Self::JSON | Self::PAR_STREAM | Self::HTTP;
+    }
+
+    #[must_use]
+    pub const fn has_http(self) -> bool {
+        (self.0 & Self::HTTP) != 0
     }
 
     #[must_use]
@@ -441,6 +451,28 @@ impl RuntimeUsage {
             files.push((
                 "runtime/src/par_stream.c",
                 include_str!("../runtime/src/par_stream.c"),
+            ));
+            files.push((
+                "runtime/src/par_queue.c",
+                include_str!("../runtime/src/par_queue.c"),
+            ));
+        }
+        if self.has_http() {
+            files.push((
+                "runtime/include/flick_native_http.h",
+                include_str!("../runtime/include/flick_native_http.h"),
+            ));
+            files.push((
+                "runtime/include/flick_http_internal.h",
+                include_str!("../runtime/include/flick_http_internal.h"),
+            ));
+            files.push((
+                "runtime/src/host_http_router.c",
+                include_str!("../runtime/src/host_http_router.c"),
+            ));
+            files.push((
+                "runtime/src/host_http.c",
+                include_str!("../runtime/src/host_http.c"),
             ));
         }
         files
