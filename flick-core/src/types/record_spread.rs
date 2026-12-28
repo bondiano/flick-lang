@@ -427,7 +427,7 @@ impl Checker<'_> {
 
     /// Proves field absence without registering a use or inferring an operand early.
     pub(super) fn spread_may_supply(&self, node: &Node, name: &str) -> bool {
-        if let Some(ty) = self.known_spread_type(node) {
+        if let Some(ty) = self.known_type(node) {
             let mut head = self.whnf(&ty);
             while let Type::Forall { body, .. } = head {
                 head = self.whnf(&body);
@@ -458,12 +458,14 @@ impl Checker<'_> {
         })
     }
 
-    fn known_spread_type(&self, node: &Node) -> Option<Type> {
+    /// The type of a name, or of a field of one, as it is declared, before it
+    /// is inferred.
+    pub(super) fn known_type(&self, node: &Node) -> Option<Type> {
         if node.kind == K::ParenExpr {
-            return self.known_spread_type(node.nodes().next()?);
+            return self.known_type(node.nodes().next()?);
         }
         if node.kind == K::FieldExpr {
-            let base = self.known_spread_type(node.nodes().next()?)?;
+            let base = self.known_type(node.nodes().next()?)?;
             let Type::Record(row) = self.whnf(&base) else {
                 return None;
             };
