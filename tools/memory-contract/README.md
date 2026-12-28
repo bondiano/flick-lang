@@ -65,8 +65,10 @@ allocates freely and refuses to run the program.
 | VM Engine with native enabled | — | debug, release |
 
 Direct Wasm has no arena allocator, so `Owners.fl` runs on every host but
-those two. There the suite checks that the build is refused. `NoAlloc.fl` runs
-on direct Wasm core and on the Engine.
+those two. There the suite checks that the build is refused. The native LLVM
+backend refuses it with the same `FLICK-P013` at the same place and writes no
+file; the suite does not run that backend. `NoAlloc.fl` runs on direct Wasm core
+and on the Engine.
 
 The smoke run takes the first six queries from each table (24 total).
 Each command prints the path to
@@ -107,6 +109,40 @@ The board made of software runs the same readings by scripted events:
 [its scenarios](../../vm/embedded-test/scenarios) with the formula and the
 table here. A pool that is exhausted, a wait that is cancelled and a slot that
 is acquired again are in both.
+
+### What a turn over a pool takes
+
+Tests pin these exact counts for a pool that already exists, in debug and
+release alike. A turn is one round of a loop, and the round of an empty loop is
+subtracted. The slot is far larger than any other object, so a request of its
+size is a new block or a copy of the slot.
+
+| On the VM, 4,096-byte slots | Requests to the allocator, Reference | Engine, native off | VM objects, Reference | Engine | New blocks and copies |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `acquire`, `release` | 61 | 8 | 6 | 3 | 0 |
+| `acquire`, a loan that writes one element, `release` | 146 | 18 | 17 | 7 | 0 |
+| `acquire` answers `Exhausted` | 60 | 6 | 8 | 2 | 0 |
+
+| In a host that embeds the VM, 16,384-byte slots | Requests to the allocator | Copies of the slot |
+| --- | ---: | ---: |
+| a host function without a lease | 13 | 0 |
+| `acquire`, `release` | 66 | 0 |
+| a host function gets the lease and answers at once | 84 | 1 |
+| the host keeps the lease, waits and answers with `complete_lease` | 90 | 2 |
+| `Exhausted`, because the host still has the slot | 65 | 0 |
+
+A lease crosses to the host as one copy. The second is the test's: it clones the
+`HostLease` to keep it. `complete_lease` writes into the slot itself.
+
+The Go runtime allocates once for a slot it lends, the `Some` around the lease,
+and not at all for a refusal; what compiled code adds is not measured. On
+JavaScript a returned slot is lent again as the same object over the same block.
+Its engines count no single allocation, so how many small objects a turn makes
+there is not measured.
+
+`cargo test -p flick-vm-host --test pool_allocations`,
+`cargo test -p flick-vm-c --test lease_costs`, `go test ./flickrt -run BufferPool`
+in `runtime-go` and `node --test test/rt-arena.test.ts` in `runtime` repeat them.
 
 ### Full run with bounded buffers
 
@@ -217,7 +253,8 @@ the results.
   программа получает и заполняет заново.
 
 В прямом Wasm нет аллокатора арен, поэтому там проверяется отказ сборки, а
-на остальных хостах программа выполняется.
+на остальных хостах программа выполняется. Нативный бэкенд LLVM отказывает с тем
+же `FLICK-P013` на том же месте и не пишет файлов, но в этот набор он не входит.
 
 [NoAlloc.fl](NoAlloc.fl) считает те же префиксы и пишет в буфер из четырёх
 ячеек в функциях с пометкой `@no_alloc`. Прямой Wasm и Engine это
@@ -263,6 +300,41 @@ VM считает выделения и освобождения в управл
 [её сценариях](../../vm/embedded-test/scenarios) с формулой и с таблицей
 отсюда. Исчерпанный пул, отменённое ожидание и повторно взятая ячейка есть и
 там, и здесь.
+
+### Сколько берёт один круг по пулу
+
+Тесты закрепляют эти точные числа для уже созданного пула, одинаковые в debug и
+release. Круг — это один проход цикла, проход пустого цикла вычтен. Слот намного
+больше любого другого объекта, поэтому запрос такого размера — это новый блок
+или копия слота.
+
+| На VM, слоты по 4096 байтов | Запросы к аллокатору, Reference | Engine без native | Объекты VM, Reference | Engine | Новые блоки и копии |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `acquire`, `release` | 61 | 8 | 6 | 3 | 0 |
+| `acquire`, заём с записью одного элемента, `release` | 146 | 18 | 17 | 7 | 0 |
+| `acquire` отвечает `Exhausted` | 60 | 6 | 8 | 2 | 0 |
+
+| В программе, которая встраивает VM, слоты по 16 384 байта | Запросы к аллокатору | Копии слота |
+| --- | ---: | ---: |
+| функция хоста без аренды | 13 | 0 |
+| `acquire`, `release` | 66 | 0 |
+| функция хоста получает аренду и отвечает сразу | 84 | 1 |
+| хост оставляет аренду себе, ждёт и отвечает через `complete_lease` | 90 | 2 |
+| `Exhausted`, потому что слот ещё у хоста | 65 | 0 |
+
+К хосту аренда приходит одной копией. Вторую делает сам тест: он клонирует
+`HostLease`, чтобы оставить его себе. `complete_lease` пишет прямо в слот.
+
+Рантайм Go делает одно выделение на выданный слот, `Some` вокруг аренды, и ни
+одного на отказ. Что добавляет скомпилированный код, не измерено. В JavaScript
+возвращённый слот выдаётся снова тем же объектом поверх того же блока. Движки не
+считают отдельные выделения, поэтому число мелких объектов за круг там не
+измерено.
+
+Повторить измерения можно командами
+`cargo test -p flick-vm-host --test pool_allocations`,
+`cargo test -p flick-vm-c --test lease_costs`, `go test ./flickrt -run BufferPool`
+в `runtime-go` и `node --test test/rt-arena.test.ts` в `runtime`.
 
 ### Полный прогон с буферами
 

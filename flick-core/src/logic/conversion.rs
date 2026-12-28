@@ -11,6 +11,9 @@
 //! runs out of budget proves nothing, and two calls that wait are the same
 //! only when they are the same call.
 
+#[cfg(test)]
+#[path = "conversion/induction.rs"]
+mod induction;
 #[path = "conversion/reduce.rs"]
 mod reduce;
 #[path = "conversion/rows.rs"]
