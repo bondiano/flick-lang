@@ -1,0 +1,28 @@
+{
+  "name": "the sensor keeps the slot of a cancelled wait until it has stopped",
+  "steps": [
+    { "start": "Cases.Sampling.samples" },
+    { "block": 0 },
+    { "advance": 1000 },
+    { "block": 64 },
+    { "advance": 1000 },
+    { "block": 0 },
+    { "end": "returned 28, exhausted, cancelled, exhausted, 0, 28, 2" }
+  ],
+  "trace": [
+    "0 sensor asked into a slot",
+    "0 sensor gives from 0",
+    "0 sensor asked into a slot",
+    "0 timer set 500",
+    "500 timer",
+    "500 timer set 1000",
+    "1000 timer",
+    "1000 sensor cancelled",
+    "1000 timer set 2000",
+    "1000 sensor late from 64",
+    "1000 late answer refused",
+    "2000 timer",
+    "2000 sensor asked into a slot",
+    "2000 sensor gives from 0"
+  ]
+}
