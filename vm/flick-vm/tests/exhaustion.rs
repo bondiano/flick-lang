@@ -25,6 +25,7 @@ import List
 import Option
 import RegExp
 import Scope
+import String
 import Trie
 
 map_session : Int -> Int
