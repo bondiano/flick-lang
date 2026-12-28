@@ -9,7 +9,7 @@ use flick_core::opt::perceus::LowerError;
 use flick_vm_engine::{PrepareError, prepare};
 
 /// Each program, the message and the place in its source.
-const REFUSED: [(&str, &str, &str); 18] = [
+const REFUSED: [(&str, &str, &str); 20] = [
     (
         "@no_alloc\nboth : List Int -> List Int -> Int\nlet both xs ys = List.length (List.append xs ys)\n\nprobe : Int -> Int\nlet probe x = both [x] [x]\n",
         "`both` allocates memory",
@@ -100,13 +100,25 @@ const REFUSED: [(&str, &str, &str); 18] = [
         "the function is the value of an expression, not one with parameters",
         "double",
     ),
+    // a pool lends the slots it has, but each lease comes in a wrapper
+    (
+        "@no_alloc\nprobe : BufferPool.BufferPool s Buffer.Managed 2 Int ->{State, Scope s} Result BufferPool.Exhausted (BufferPool.Lease s Buffer.Managed 2 Int)\nlet probe pool = BufferPool.acquire pool\n",
+        "`probe` allocates memory",
+        "BufferPool.acquire pool",
+    ),
+    // reading an element may box it, and what an element is stays unknown here
+    (
+        "@no_alloc\nprobe : Buffer.Fin 2 -> BufferPool.Slot u 2 Int ->{mut u} Int\nlet probe i slot = BufferPool.read i slot\n",
+        "`probe` calls `load`, which allocates memory",
+        "BufferPool.read i slot",
+    ),
 ];
 
 /// The message of the refusal and the source it points at; `None` when the
 /// Engine confirms the program.
 fn refusal(declarations: &str, release: bool) -> Option<(String, String)> {
     let text = format!(
-        "module Entry exposing (..)\n\nimport BigInt\nimport Bytes\nimport Clock\nimport Fail\nimport Host\nimport Int64\nimport List\nimport Option\n\n{declarations}"
+        "module Entry exposing (..)\n\nimport Arena\nimport BigInt\nimport Buffer\nimport BufferPool\nimport Bytes\nimport Clock\nimport Fail\nimport Host\nimport Int64\nimport List\nimport Option\n\n{declarations}"
     );
     let entry = Name::new("Entry", "probe");
     let compilation = support::compiled("Entry", &text);

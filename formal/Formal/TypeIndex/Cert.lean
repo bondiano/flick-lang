@@ -122,7 +122,7 @@ theorem Conv.liftEnv {E₁ E₂ : Env}
     (fun _ _ ih₁ ih₂ => .cons ih₁ ih₂)
     _ _ hConv
 
-private theorem certEnv_lookupEq_sound {E : Env} {ceqs : List CertEq}
+theorem certEnv_lookupEq_sound {E : Env} {ceqs : List CertEq}
     (hAll : ceqs.all (checkCertEq E) = true) :
     ∀ name eq,
       (ceqs.map (·.eq)).find? (fun e => e.name == name) = some eq →
@@ -146,11 +146,8 @@ private theorem certEnv_lookupEq_sound {E : Env} {ceqs : List CertEq}
     · simp only [hname] at hfind
       exact ih hTail name eq hfind
 
-/-- **Soundness of checked conversion (`checkConv_sound`)**: whenever independent
-certificate replay over a valid environment `E` returns `.proved`, the two
-certificate endpoints are declaratively convertible (`Conv E cert.lhs cert.rhs`). -/
-theorem checkConv_sound {E : Env} {fuel : Nat} {cert : ConvCert}
-    (_hValid : E.Valid)
+/-- `checkConv_sound` for any environment: that conversion holds needs no kinding. -/
+theorem checkConv_conv {E : Env} {fuel : Nat} {cert : ConvCert}
     (hCheck : checkConv E fuel cert = .proved) :
     Conv E cert.lhs cert.rhs := by
   simp only [checkConv] at hCheck
@@ -183,6 +180,15 @@ theorem checkConv_sound {E : Env} {fuel : Nat} {cert : ConvCert}
             split at hCheck <;> cases hCheck
         · simp [hTr] at hCheck
   · simp [hEqs] at hCheck
+
+/-- **Soundness of checked conversion (`checkConv_sound`)**: whenever independent
+certificate replay over a valid environment `E` returns `.proved`, the two
+certificate endpoints are declaratively convertible (`Conv E cert.lhs cert.rhs`). -/
+theorem checkConv_sound {E : Env} {fuel : Nat} {cert : ConvCert}
+    (_hValid : E.Valid)
+    (hCheck : checkConv E fuel cert = .proved) :
+    Conv E cert.lhs cert.rhs :=
+  checkConv_conv hCheck
 
 /-- Multi-step conversion also preserves kinding in the forward direction for any
 step sequence, and `normTraced` over a valid certificate environment preserves the

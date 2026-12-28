@@ -3,6 +3,7 @@
 // a value a region bounds keeps its bound in generic code.
 module App.LeaseEscape exposing (..)
 
+import Pool exposing (Pool)
 import Ref
 import Resource exposing (Resource)
 import ScopedRef exposing (ScopedRef)
@@ -101,3 +102,50 @@ let second _ y = y
 beside : ScopedRef s a -> List a ->{IO} List (List (Unit -> a))
 let beside r xs = ScopedRef.use r (fun y -> List.map (fun x -> [fun () -> x, fun () -> second x y]) xs)
 //                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-T007 found `List (List (Unit -> a))`: the type variable `t` would escape the scope of its `forall`
+
+// Nothing in `Ref Int` says it was lent, so a named function takes a lease
+// only where its parameter admits a region, as a call of it would.
+same : Ref Int -> Ref Int
+let same cell = cell
+
+same_run : Ref Int ->{IO} Ref Int
+let same_run cell =
+  ignore (Ref.get cell)
+  cell
+
+read_later : Ref Int ->{IO} (Unit ->{IO} Int)
+let read_later cell =
+  ignore (Ref.get cell)
+  fun () -> Ref.get cell
+
+lent : (Ref Int)^c ->{IO} (Ref Int)^c
+let lent cell =
+  ignore (Ref.get cell)
+  cell
+
+named_cell : ScopedRef s (Ref Int) ->{IO} Ref Int
+let named_cell r = ScopedRef.use r same
+//                                 ^^^^ FLICK-G001 this value holds `t`, but the expected type `Ref Int` holds no captures
+
+called_cell : ScopedRef s (Ref Int) ->{IO} (Unit, Ref Int)
+let called_cell r = ((), ScopedRef.use r (fun x -> same (identity x)))
+//                                                       ^^^^^^^^^^ FLICK-G001 this value holds `t`, but the expected type `Ref Int` holds no captures
+
+named_run : ScopedRef s (Ref Int) ->{IO} Ref Int
+let named_run r = ScopedRef.use r same_run
+//                                ^^^^^^^^ FLICK-G001 this value holds `t`, but the expected type `Ref Int` holds no captures
+
+named_reader : Resource s e (Ref Int) ->{IO, State; e} (Unit ->{IO} Int)
+let named_reader r = Resource.use r read_later
+//                                  ^^^^^^^^^^ FLICK-G001 this value holds `t`, but the expected type `Ref Int` holds no captures
+
+named_shown : ScopedRef s (Ref Int) ->{IO} Int
+let named_shown r =
+  let cell = ScopedRef.use r lent
+//                           ^^^^ FLICK-G002 this value holds `t`, so it cannot leave the `scope` that owns the region
+  Ref.get cell
+
+// also when the owner that says what is lent comes after the callback
+named_late : Pool s e (Ref Int) ->{State, Async, Scope s; e} Ref Int
+let named_late pool = Pool.use same pool
+//                             ^^^^ FLICK-G001 this value holds `t`, but the expected type `Ref Int` holds no captures

@@ -1,6 +1,6 @@
 ---
 title: "Модули и имена"
-source_hash: "b701f59b0bc49f08"
+source_hash: "0a6d087f51d088f7"
 ---
 
 Каждый файл `.fl` — отдельный модуль.
@@ -146,7 +146,8 @@ import Effect.Log as Log
 - `import Duration` означает модуль проекта, если он есть, иначе официальный.
   Модуль библиотеки сначала видит модули своей библиотеки.
 - Имя пакета перед путём указывает модуль точно: `import std.Duration`. `std`
-  означает и модули самого языка: `import std.Scope`.
+  означает и модули самого языка: `import std.Scope`. Имя с дефисами пишется
+  как есть: `import my-lib.Duration`, без пробелов вокруг дефисов.
 - Имя без импорта, например `Scope.close`, относится к модулю языка.
 
 ```flick ignore the project has a module Duration

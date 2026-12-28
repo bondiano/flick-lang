@@ -144,7 +144,9 @@ A project may have a module with the path of an official one, such as its own
 - `import Duration` names the project's module when it has one, else the
   official one. A module of a library sees its own library's first.
 - A package's name before the path decides: `import std.Duration`. `std` names
-  the language's modules too, as in `import std.Scope`.
+  the language's modules too, as in `import std.Scope`. A name with hyphens is
+  written as it is: `import my-lib.Duration`, with no spaces around the
+  hyphens.
 - A name used without an import, such as `Scope.close`, is the language's.
 
 ```flick ignore the project has a module Duration

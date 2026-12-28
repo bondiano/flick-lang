@@ -14,6 +14,8 @@ formal/Formal/Live/ElideStdSchemes.lean linguist-generated=true
 formal/FormalCert/GenSig.lean linguist-generated=true
 formal/FormalCert/Gen/Golden.lean linguist-generated=true
 formal/FormalCert/Gen/Kept.lean linguist-generated=true
+# just formal-proofs writes the evidence of index induction from the compiler's kernel
+formal/FormalCert/Gen/Induction.lean linguist-generated=true
 # tools/rt-exports.mjs generates the native export manifests
 runtime/rt_exports.txt linguist-generated=true
 runtime/rt_export_files.txt linguist-generated=true

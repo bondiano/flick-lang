@@ -71,3 +71,35 @@ func TestBufferPoolZeroedLeaseRetiresBeforeOwnArena(t *testing.T) {
 		t.Fatal("wipe before retiring the owner's own arena")
 	}
 }
+
+// A turn over a ready pool allocates the wrapper of the lease and nothing else:
+// no slot, no record of the owner and no copy.
+func TestBufferPoolTurnAllocations(t *testing.T) {
+	a := newPlacedArena(2*4096 + 48)
+	pool := UnwrapSome(BufferPoolMake(a, int32(8), []Value{int32(4096), int32(2)}, uint8(0)))
+	fb := &Fiber{owner: newOwner()}
+	defer fb.owner.closeArenas()
+	block := &a.block[0]
+	held := UnwrapSome(BufferPoolAcquire(fb, pool)).(*arenaBuffer)
+	var last Value
+	take := func() {
+		last = UnwrapSome(BufferPoolAcquire(fb, pool))
+		last.(*arenaBuffer).write(0, uint8(1))
+		BufferPoolRelease(last)
+	}
+	if n := testing.AllocsPerRun(100, take); n != 1 {
+		t.Errorf("taking and returning a slot: %v allocations, want 1", n)
+	}
+	again := UnwrapSome(BufferPoolAcquire(fb, pool))
+	if again != last || &a.block[0] != block {
+		t.Error("the same slot in the same block must be lent again")
+	}
+	if n := testing.AllocsPerRun(100, func() { last = BufferPoolAcquire(fb, pool) }); n != 0 {
+		t.Errorf("an exhausted pool: %v allocations, want 0", n)
+	}
+	if !IsNone(last) {
+		t.Error("the pool must be exhausted")
+	}
+	BufferPoolRelease(again)
+	BufferPoolRelease(held)
+}

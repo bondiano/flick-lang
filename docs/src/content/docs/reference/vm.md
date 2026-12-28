@@ -339,6 +339,7 @@ interprets the function: a marked function is not compiled to native code.
 | a list pattern, or alternatives, that give names | refused |
 | recursion before the last step | refused: its stack has no bound |
 | a function value, a partial application, a method of an instance not known here | refused |
+| an arena or a buffer pool, also `acquire`, `release` and access to a leased slot | refused: the lease comes in an object of its own, and reading an element may make one |
 | other effects, host functions, plugins and C functions | refused |
 | a top-level value that is computed at its first read | refused if computing it allocates |
 
