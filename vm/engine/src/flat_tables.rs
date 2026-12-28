@@ -12,6 +12,7 @@ use flick_vm_core::flat::{
 };
 use flick_vm_core::record_shapes::canonical_record_key_cmp;
 
+use super::no_alloc::reads_items;
 use super::opcode::{Instr, PoolNodeKind, Prepared, SwitchTagOp};
 
 #[derive(Debug, Clone, Copy)]
@@ -153,6 +154,8 @@ pub struct FlatPreparedTables {
     pub switches: Vec<CompiledSwitchTag>,
     /// The resolved `Prepared::c_structs`, indexed by `ValueRep::CStruct`.
     pub c_layouts: Vec<Arc<CLayout>>,
+    /// What [`sole_tags`] gives.
+    pub sole_tags: Option<Arc<[TagId]>>,
 }
 
 impl FlatPreparedTables {
@@ -160,6 +163,8 @@ impl FlatPreparedTables {
     pub fn matches(&self, prepared: &Prepared) -> bool {
         self.tag_ids.len() == prepared.tags.len()
             && self.c_layouts.len() == prepared.c_structs.len()
+            && self.sole_tags.is_none() == reads_items(prepared)
+            && (self.sole_tags.as_ref()).is_none_or(|tags| tags.len() == prepared.sole_tags.len())
             && self.field_sites.len() == prepared.record_read_sites
             && self.pool_records.len() == prepared.dict_pool.len()
             && self.fn_aux.len() == prepared.functions.len()
@@ -195,6 +200,7 @@ impl FlatPreparedTables {
             patterns: Vec::new(),
             switches: Vec::new(),
             c_layouts: c_struct::resolve(&prepared.c_structs),
+            sole_tags: sole_tags(prepared),
         };
         for func in &prepared.functions {
             let mut aux_row = Vec::with_capacity(func.instructions.len());
@@ -251,6 +257,19 @@ impl FlatPreparedTables {
         }
         tables
     }
+}
+
+/// The interned `Prepared::sole_tags`, in the order of the ids, or `None` when
+/// all lists have to hold objects.
+pub(super) fn sole_tags(prepared: &Prepared) -> Option<Arc<[TagId]>> {
+    (!reads_items(prepared)).then(|| sorted_tags(&prepared.sole_tags))
+}
+
+/// The tags with these names, in the order of their numbers.
+pub(super) fn sorted_tags(names: &[String]) -> Arc<[TagId]> {
+    let mut tags: Vec<TagId> = names.iter().map(|name| intern_tag(name)).collect();
+    tags.sort_unstable();
+    tags.into()
 }
 
 pub(super) fn dictionary_shape(

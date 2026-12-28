@@ -46,6 +46,11 @@ pub const OBJ_COLD: u8 = 29;
 /// A list. Its length has the place of the tag, and its first word counts no
 /// slots.
 pub const OBJ_LIST: u8 = 30;
+/// A list whose items are side by side. Its length has the place of the tag, as
+/// in [`OBJ_LIST`], and its first word counts the words of an item. The two
+/// words after the header are the header of an item as an object of its own;
+/// they read as numbers, so all words after the header count as slots.
+pub const OBJ_FLAT_LIST: u8 = 31;
 
 pub const OBJ_FLAG_AGGREGATE: u8 = 0x01;
 pub const OBJ_FLAG_STRING_ASCII: u8 = 0x02;
@@ -68,14 +73,21 @@ pub const CELL_WORDS: usize = 5;
 pub const CELL_NEXT: usize = 3;
 /// The word of a cell with what it held before the first of those writes.
 pub const CELL_BEFORE: usize = 4;
-/// The iterator of a list: a cell with the index of the next item, then the two
+/// The iterator of a list: a cell with the index of the next item, then the three
 /// words below.
-pub const ITER_WORDS: usize = 7;
+pub const ITER_WORDS: usize = 8;
 /// The word of an iterator with the object that has the items.
 pub const ITER_ITEMS: usize = 5;
 /// The word of an iterator with the index after the last item.
 pub const ITER_END: usize = 6;
+/// The word of an iterator over a flat list with the object of an earlier item,
+/// for the next one, or the unit value.
+pub const ITER_SPARE: usize = 7;
 pub const LIST_SLICE_WORDS: usize = 4;
+/// The words between the header of a flat list and its first item.
+pub const ITEM_HEADER_WORDS: usize = HEADER_WORDS;
+/// The items of a flat list have no more fields than this.
+pub const MAX_ITEM_FIELDS: u16 = 8;
 
 /// `slots` as a header counts them; `None` when no block has room for that many.
 #[expect(clippy::cast_possible_truncation, reason = "checked before")]
@@ -117,10 +129,34 @@ pub const fn word0_slot_count(w0: u64) -> u16 {
 #[inline]
 #[must_use]
 pub const fn object_slots(w0: u64, w1: u64) -> usize {
-    if word0_kind(w0) == OBJ_LIST {
-        word1_aux_id(w1) as usize
+    match word0_kind(w0) {
+        OBJ_LIST => word1_aux_id(w1) as usize,
+        OBJ_FLAT_LIST => {
+            ITEM_HEADER_WORDS + word1_aux_id(w1) as usize * word0_slot_count(w0) as usize
+        }
+        _ => word0_slot_count(w0) as usize,
+    }
+}
+
+/// Whether the object with this first word is a list that has its items itself.
+#[inline]
+#[must_use]
+pub const fn is_list(w0: u64) -> bool {
+    matches!(word0_kind(w0), OBJ_LIST | OBJ_FLAT_LIST)
+}
+
+/// The word of the first item, counted from the start of the list with this
+/// first word, and the words of an item.
+#[inline]
+#[must_use]
+pub const fn item_words(w0: u64) -> (usize, usize) {
+    if word0_kind(w0) == OBJ_FLAT_LIST {
+        (
+            HEADER_WORDS + ITEM_HEADER_WORDS,
+            word0_slot_count(w0) as usize,
+        )
     } else {
-        word0_slot_count(w0) as usize
+        (HEADER_WORDS, 1)
     }
 }
 

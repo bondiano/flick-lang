@@ -7,8 +7,8 @@ use flick_core::ir::memory::{Name, Program};
 use flick_core::ir::vm_profile::VmProfile;
 use flick_vm_core::flat::cold::ColdObject;
 use flick_vm_core::flat::{
-    FlatHeap, FlatVal, OBJ_BYTES, OBJ_LIST, OBJ_LIST_SLICE, OBJ_LOCAL_ARRAY, OBJ_STRING, OBJ_UTF16,
-    object_slots, word0_kind, word1_aux_id,
+    FlatHeap, FlatVal, OBJ_BYTES, OBJ_FLAT_LIST, OBJ_LIST, OBJ_LIST_SLICE, OBJ_LOCAL_ARRAY,
+    OBJ_STRING, OBJ_UTF16, word0_kind, word1_aux_id,
 };
 use flick_vm_core::{ExecutionReport, Heap, StringRef, next_execution_id};
 use flick_vm_stdlib::{ConsoleSink, HostMode};
@@ -232,8 +232,9 @@ fn flat_collection_len(heap: &FlatHeap, val: FlatVal) -> Option<usize> {
     let w0 = heap.word0(ptr);
     let w1 = heap.word1(ptr);
     match word0_kind(w0) {
-        OBJ_LIST => Some(object_slots(w0, w1)),
-        OBJ_LIST_SLICE => heap.list_view(val).ok().map(|(_, _, len)| len),
+        OBJ_LIST | OBJ_FLAT_LIST | OBJ_LIST_SLICE => {
+            heap.list_view(val).ok().map(|(_, _, len)| len)
+        }
         OBJ_BYTES => heap.bytes_len(val).ok(),
         OBJ_STRING | OBJ_UTF16 => heap.string_ref(val).ok().map(|s| match s {
             StringRef::Utf8(text, _) => text.len(),

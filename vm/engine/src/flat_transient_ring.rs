@@ -13,8 +13,7 @@ use flick_vm_core::flat::{FlatHeap, FlatVal, TAG_NONE, TAG_SOME, intern_field, i
 use flick_vm_stdlib::primitives::{hash_signed, hash_utf16_units};
 
 use super::flat_hamt_hash::{
-    alloc_list, alloc_tagged_checked, alloc_tuple, flat_charge, read_tuple_3, slice_vals,
-    unsupported,
+    alloc_list, alloc_tagged_checked, alloc_tuple, flat_charge, tuple_fields, unsupported,
 };
 
 const RING_TAG: &str = "HashRing.HashRing.HashRing";
@@ -112,11 +111,10 @@ pub(super) fn session_begin(
     let orig_points = heap.record_field_by_id(rec, intern_field("points"), None)?;
     let orig_hashes = heap.record_field_by_id(rec, intern_field("hashes"), None)?;
 
-    let node_items = slice_vals(heap, nodes_val)?;
+    let node_items = tuple_fields(heap, nodes_val)?;
     flat_charge(fuel, node_items.len().max(1))?;
     let mut nodes = Vec::with_capacity(node_items.len());
-    for item in node_items {
-        let (name_v, node_v, w_v) = read_tuple_3(heap, item)?;
+    for [name_v, node_v, w_v] in node_items {
         let name = string_lossy(heap, name_v)?;
         let w = expect_float(heap, w_v)?;
         let owned = heap.dup(node_v)?;
@@ -362,19 +360,16 @@ fn rebuild_points(
     fuel: &mut u64,
 ) -> Result<(FlatVal, FlatVal), Error> {
     let removed: BTreeSet<&str> = removed_names.iter().map(String::as_str).collect();
-    let orig_items = slice_vals(heap, orig_points)?;
+    let orig_items = tuple_fields(heap, orig_points)?;
     flat_charge(fuel, orig_items.len().max(1))?;
     let mut pts: Vec<(i32, String, FlatVal, f64)> = Vec::with_capacity(orig_items.len());
-    for item in orig_items {
-        let name_v = read_tagged_field(heap, item, 1)?;
+    for [h_v, name_v, val_rep, w_v] in orig_items {
         let name = string_lossy(heap, name_v)?;
         if removed.contains(name.as_str()) {
             continue;
         }
-        let h_v = read_tagged_field(heap, item, 0)?;
         let h = h_v.as_int().ok_or(Error::ExpectedInt)?;
-        let val_rep = read_tagged_field(heap, item, 2)?;
-        let w = expect_float(heap, read_tagged_field(heap, item, 3)?)?;
+        let w = expect_float(heap, w_v)?;
         let owned = heap.dup(val_rep)?;
         pts.push((h, name, owned, w));
     }

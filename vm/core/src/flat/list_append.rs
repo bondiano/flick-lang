@@ -1,11 +1,11 @@
 //! O(1) amortized in-place `$list` concatenation for unaliased [`FlatHeap`]
 //! backings and unique zero-offset `OBJ_LIST_SLICE` prefixes.
 
-use std::mem;
+use std::ops::Range;
 
 use super::heap::{FlatHeap, FlatId};
 use super::layout::{
-    HEADER_WORDS, OBJ_LIST, OBJ_LIST_SLICE, block_class, block_size, object_slots, pack_word1,
+    HEADER_WORDS, OBJ_LIST_SLICE, block_class, block_size, is_list, item_words, pack_word1,
     with_aux, word0_kind, word0_refcount, word1_aux_id, word1_cap_words,
 };
 use super::val::FlatVal;
@@ -14,12 +14,20 @@ use crate::sandbox::LimitKind;
 
 #[derive(Clone, Copy)]
 enum FlatAppendTarget {
-    Flat(u32),
+    Whole(u32),
     PrefixSlice {
         slice_ptr: u32,
         backing_ptr: u32,
         prefix_len: usize,
     },
+}
+
+/// Items on their way to the end of a list: objects or, side by side, the words
+/// they have in a list of that layout.
+pub(super) struct Tail {
+    values: Vec<FlatVal>,
+    len: usize,
+    are_words: bool,
 }
 
 impl FlatHeap {
@@ -55,7 +63,7 @@ impl FlatHeap {
             return Ok(None);
         }
         match word0_kind(w0) {
-            OBJ_LIST => Ok(Some(FlatAppendTarget::Flat(ptr))),
+            _ if is_list(w0) => Ok(Some(FlatAppendTarget::Whole(ptr))),
             OBJ_LIST_SLICE => {
                 let offset = word1_aux_id(self.word1(ptr)) as usize;
                 if offset != 0 {
@@ -66,7 +74,7 @@ impl FlatHeap {
                 let backing = FlatVal::from_raw(self.words[ptr as usize + HEADER_WORDS]);
                 let backing_ptr = self.check_ptr(backing)?;
                 let bw0 = self.word0(backing_ptr);
-                let is_unique = word0_refcount(bw0) == 1 && word0_kind(bw0) == OBJ_LIST;
+                let is_unique = word0_refcount(bw0) == 1 && is_list(bw0);
                 Ok(is_unique.then_some(FlatAppendTarget::PrefixSlice {
                     slice_ptr: ptr,
                     backing_ptr,
@@ -83,43 +91,26 @@ impl FlatHeap {
         }
         let ptr = self.check_ptr(value)?;
         let w0 = self.word0(ptr);
-        Ok((word0_refcount(w0) == 1 && word0_kind(w0) == OBJ_LIST).then_some(ptr))
+        Ok((word0_refcount(w0) == 1 && is_list(w0)).then_some(ptr))
     }
 
-    /// Whether [`Self::replace_item`] can change `list`.
+    /// Whether the items of `list` can change, as nothing else has it.
     pub fn is_own_list(&self, list: FlatVal) -> Result<bool, Error> {
         Ok(self.reuse_enabled && self.is_unique_flat_list(list)?.is_some())
     }
 
-    /// Puts `item` in the place `at` of a list that nothing else has, and gives
-    /// back what was there. `None` when something else has the list too.
-    pub fn replace_item(
-        &mut self,
-        list: FlatVal,
-        at: usize,
-        item: FlatVal,
-    ) -> Result<Option<FlatVal>, Error> {
-        if !self.reuse_enabled {
-            return Ok(None);
-        }
-        let Some(ptr) = self.is_unique_flat_list(list)? else {
-            return Ok(None);
-        };
-        let word = &mut self.words[ptr as usize + HEADER_WORDS + at];
-        Ok(Some(FlatVal::from_raw(mem::replace(word, item.raw()))))
-    }
-
-    /// Takes the items out of the list at `ptr`, which has one owner.
-    pub(super) fn take_unique_flat_list_fields(&mut self, ptr: u32) -> Vec<FlatVal> {
-        let first = ptr as usize + HEADER_WORDS;
-        let items = &self.words[first..first + self.list_len(ptr)];
-        let items = items.iter().map(|&item| FlatVal::from_raw(item)).collect();
+    /// Takes the words of all items out of the list at `ptr`, which has one
+    /// owner.
+    fn take_item_words(&mut self, ptr: u32) -> Vec<FlatVal> {
+        let (first, stride) = self.item_place(ptr, 0);
+        let words = &self.words[first..first + self.list_len(ptr) * stride];
+        let words = words.iter().map(|&word| FlatVal::from_raw(word)).collect();
         self.set_list_len(ptr, 0);
-        items
+        words
     }
 
     pub(super) fn list_len(&self, ptr: u32) -> usize {
-        object_slots(self.word0(ptr), self.word1(ptr))
+        word1_aux_id(self.word1(ptr)) as usize
     }
 
     #[expect(
@@ -130,23 +121,25 @@ impl FlatHeap {
         self.words[ptr as usize + 1] = with_aux(self.word1(ptr), len as u32);
     }
 
-    pub(super) fn copy_flat_slice_values(
+    /// The words of `len` items from `offset` on, counted for one more owner.
+    pub(super) fn copy_item_words(
         &mut self,
         src_ptr: u32,
         offset: usize,
         len: usize,
     ) -> Result<Vec<FlatVal>, Error> {
+        let (first, stride) = self.item_place(src_ptr, offset);
+        let count = len * stride;
         let mut out = Vec::new();
-        if out.try_reserve(len).is_err() {
+        if out.try_reserve(count).is_err() {
             self.byte_limit_exceeded = true;
             return Err(Error::LimitExceeded(LimitKind::HeapMemory));
         }
         if offset + len > self.list_len(src_ptr) {
             return Err(Error::PatternKind("list"));
         }
-        for i in offset..offset + len {
-            let raw = self.slot(src_ptr, i);
-            match self.dup(raw) {
+        for at in first..first + count {
+            match self.dup(FlatVal::from_raw(self.words[at])) {
                 Ok(v) => out.push(v),
                 Err(err) => {
                     self.drop_values(out)?;
@@ -155,6 +148,22 @@ impl FlatHeap {
             }
         }
         Ok(out)
+    }
+
+    /// Lets the `items` of the list at `right` go to the end of the one at
+    /// `left`: both get the same layout, unless only `left` is flat and could
+    /// take those items apart.
+    fn align_layouts(&mut self, left: u32, right: u32, mut items: Range<usize>) {
+        let header = self.items_header(left);
+        let other = self.items_header(right);
+        let fits = header == other
+            || other.is_none()
+                && header
+                    .is_some_and(|header| items.all(|at| self.fits(header, self.slot(right, at))));
+        if !fits {
+            self.box_items(left);
+            self.box_items(right);
+        }
     }
 
     /// Consumes `left` and `right` to evaluate `left ++ right`.
@@ -193,7 +202,7 @@ impl FlatHeap {
                 return Err(err);
             }
         };
-        let (_, _, left_len) = left_view;
+        let (left_id, _, left_len) = left_view;
         let (right_id, right_off, right_len) = right_view;
 
         if left_len == 0 {
@@ -204,6 +213,8 @@ impl FlatHeap {
             self.drop_val(right)?;
             return Ok(left);
         }
+        let right_items = right_off..right_off + right_len;
+        self.align_layouts(left_id.word_idx, right_id.word_idx, right_items);
 
         if let Some(target) = self.unique_list_append_target(left)? {
             return self
@@ -223,7 +234,7 @@ impl FlatHeap {
         right_len: usize,
     ) -> Result<FlatVal, Error> {
         let (target_ptr, old_len, slice) = match target {
-            FlatAppendTarget::Flat(ptr) => (ptr, self.list_len(ptr), None),
+            FlatAppendTarget::Whole(ptr) => (ptr, self.list_len(ptr), None),
             FlatAppendTarget::PrefixSlice {
                 slice_ptr,
                 backing_ptr,
@@ -233,11 +244,12 @@ impl FlatHeap {
         let new_len = old_len
             .checked_add(right_len)
             .ok_or(Error::ConstructorFieldOverflow)?;
-        let needed = HEADER_WORDS + new_len;
+        let (first, stride) = item_words(self.word0(target_ptr));
+        let needed = first + new_len * stride;
         let mut words = word1_cap_words(self.word1(target_ptr));
         if needed > words {
             // room for as many items again, unless only less fits
-            words = block_size(needed + old_len);
+            words = block_size(needed + old_len * stride);
             if !self.has_room_for(words * 8) {
                 words = block_size(needed);
             }
@@ -247,27 +259,19 @@ impl FlatHeap {
             }
         }
 
-        let tail_vals = if let Some(r_ptr) = self.is_unique_flat_list(right)? {
-            let vals = self.take_unique_flat_list_fields(r_ptr);
-            self.drop_val(right)?;
-            vals
-        } else {
-            let vals = match self.copy_flat_slice_values(right_id.word_idx, right_off, right_len) {
-                Ok(v) => v,
-                Err(err) => {
-                    self.drop_values(vec![left, right])?;
-                    return Err(err);
-                }
-            };
-            self.drop_val(right)?;
-            vals
+        let tail = match self.take_tail(right, (right_id, right_off, right_len), target_ptr) {
+            Ok(tail) => tail,
+            Err(err) => {
+                self.drop_val(left)?;
+                return Err(err);
+            }
         };
 
         let result_val = if let Some(slice_ptr) = slice {
             match self.unwrap_flat_prefix_slice(left, slice_ptr, target_ptr, old_len) {
                 Ok(v) => v,
                 Err(err) => {
-                    let _ = self.drop_values(tail_vals);
+                    let _ = self.drop_values(tail.values);
                     return Err(err);
                 }
             }
@@ -275,41 +279,72 @@ impl FlatHeap {
             left
         };
 
-        Ok(self.extend_unique_list(target_ptr, old_len, &tail_vals, words, result_val))
+        self.stats.reuses += 1;
+        Ok(self.extend_unique_list(target_ptr, old_len, &tail, words, result_val))
+    }
+
+    /// The items that `view` shows of `list`, which this takes, for the end of
+    /// the list at `target`.
+    pub(super) fn take_tail(
+        &mut self,
+        list: FlatVal,
+        (backing, offset, len): (FlatId, usize, usize),
+        target: u32,
+    ) -> Result<Tail, Error> {
+        let are_words = self.items_header(backing.word_idx) == self.items_header(target);
+        let values = if let Some(ptr) = self.is_unique_flat_list(list)? {
+            Ok(self.take_item_words(ptr))
+        } else {
+            self.copy_item_words(backing.word_idx, offset, len)
+        };
+        let dropped = self.drop_val(list);
+        let values = values?;
+        dropped?;
+        Ok(Tail {
+            values,
+            len,
+            are_words,
+        })
     }
 
     /// Adds `tail` to the `old_len` items of `list`, which is at `ptr` and has
     /// one owner, in a block of at least `words`.
-    fn extend_unique_list(
+    pub(super) fn extend_unique_list(
         &mut self,
         mut ptr: u32,
         old_len: usize,
-        tail: &[FlatVal],
+        tail: &Tail,
         words: usize,
         mut list: FlatVal,
     ) -> FlatVal {
-        let new_len = old_len + tail.len();
+        let (first, stride) = item_words(self.word0(ptr));
+        let old_words = first + old_len * stride;
         if words > word1_cap_words(self.word1(ptr)) {
-            ptr = self.move_to_larger_block(ptr, old_len, words);
+            ptr = self.move_to_larger_block(ptr, old_words, words);
             let gen14 = self.stamp_gen(ptr);
             list = FlatVal::ptr(ptr, gen14);
         }
-        let first = ptr as usize + HEADER_WORDS + old_len;
-        for (slot, item) in self.words[first..first + tail.len()].iter_mut().zip(tail) {
-            *slot = item.raw();
+        let first = ptr as usize + old_words;
+        if tail.are_words {
+            let to = &mut self.words[first..first + tail.values.len()];
+            for (word, value) in to.iter_mut().zip(&tail.values) {
+                *word = value.raw();
+            }
+        } else {
+            for (at, &item) in tail.values.iter().enumerate() {
+                self.take_apart(item, first + at * stride);
+            }
         }
-        self.set_list_len(ptr, new_len);
-        self.stats.reuses += 1;
+        self.set_list_len(ptr, old_len + tail.len);
         list
     }
 
-    /// Moves the list at `ptr`, which has `len` items and one owner, to a block
-    /// of `words`, and frees its own.
-    fn move_to_larger_block(&mut self, ptr: u32, len: usize, words: usize) -> u32 {
+    /// Moves the list at `ptr`, which has one owner, with its first `used` words
+    /// to a block of `words`, and frees its own.
+    pub(super) fn move_to_larger_block(&mut self, ptr: u32, used: usize, words: usize) -> u32 {
         let (from, cap) = (ptr as usize, word1_cap_words(self.word1(ptr)));
         let larger = self.alloc_block(words);
-        self.words
-            .copy_within(from..from + HEADER_WORDS + len, larger as usize);
+        self.words.copy_within(from..from + used, larger as usize);
         self.words[larger as usize + 1] = pack_word1(0, words, 0);
         self.free_block(ptr, cap);
         self.add_live_bytes((words - cap) * 8);
