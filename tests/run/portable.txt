@@ -439,3 +439,6 @@ codegen/library_loops
 runtime/use_leases
 runtime/resource_report
 machine/upload
+ui/registry
+ui/store
+ui/sync_data

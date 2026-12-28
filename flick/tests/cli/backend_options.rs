@@ -293,7 +293,10 @@ fn removed_build_manifest_keys_fail_with_p057_and_replacement() {
         ("schema-aot = true", "[target.js]"),
         ("effect = \"rt\"", "[target.js]"),
         ("effect = \"effect\"", "runtime = \"effect\""),
-        ("ui = \"./renderer.mjs\"", "[target.js]"),
+        (
+            "ui = \"./renderer.mjs\"",
+            "mount a program with Ui.Browser.mount",
+        ),
     ];
     for (idx, (line, expected)) in cases.iter().enumerate() {
         let dir = project(

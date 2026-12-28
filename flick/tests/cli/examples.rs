@@ -7,8 +7,6 @@
 use crate::common;
 
 use flick_core::build::{go::executable, runner_path};
-use flick_core::project::config;
-use flick_core::source::FileId;
 #[cfg(unix)]
 use std::os::unix::fs as unix_fs;
 use std::path::Path;
@@ -49,43 +47,6 @@ const code = await new Promise((resolve) => child.on("close", resolve));
 console.log(`exit ${code}\n${out}\n${received()}`);
 await stop();
 "#;
-
-/// The contract, the server and the client of Conduit, under the tight
-/// `[lint]` thresholds of each.
-#[test]
-fn the_conduit_workspace_checks_and_is_formatted() {
-    let dir = common::example("conduit", "examples/conduit-check");
-    success(&dir, &["check", "--warnings-as-errors"]);
-    success(&dir, &["fmt", "--check"]);
-}
-
-/// The page's script starts the client's `main` with the runner of the
-/// runtime the client is built for; the runner of the other one leaves the
-/// page empty without an error.
-#[test]
-fn the_conduit_client_starts_with_the_runner_of_its_runtime() {
-    let client = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/conduit/client");
-    let text = fs::read_to_string(client.join("flick.toml")).expect("the client's flick.toml");
-    let config = config::parse(&text, FileId::default()).expect("a valid flick.toml");
-    let is_rt = !matches!(
-        config
-            .targets
-            .get("js")
-            .and_then(|t| t.get("runtime"))
-            .map(|o| &o.value),
-        Some(config::TargetValue::String(v)) if v == "effect"
-    );
-    let runner = if is_rt {
-        "@flick-lang/runtime/rt/runner/browser"
-    } else {
-        "@flick-lang/effect-ts/runner/browser"
-    };
-    let script = fs::read_to_string(client.join("src/main.js")).expect("the page's script");
-    assert!(
-        script.contains(&format!("from \"{runner}\"")),
-        "the client builds for is_rt={is_rt}, so its script imports `run` from {runner}:\n{script}",
-    );
-}
 
 #[test]
 fn the_observability_example_checks_and_is_formatted() {
@@ -570,6 +531,8 @@ fn exchange_runs(emit: &str) {
     );
 }
 
+#[path = "examples/conduit.rs"]
+mod conduit;
 #[path = "examples/monad_choice.rs"]
 mod monad_choice;
 #[path = "examples/quantities.rs"]
