@@ -104,16 +104,18 @@ pub(super) fn session_begin(
         return Err(unsupported("expected HashRing.HashRing.HashRing"));
     }
     let rec = read_tagged_field(heap, ring, 0)?;
-    let key_fn = heap.record_field_by_id(rec, intern_field("key"), None)?;
     let base_v = heap.record_field_by_id(rec, intern_field("base"), None)?;
     let base = expect_float(heap, base_v)?;
     heap.drop_val(base_v)?;
     let nodes_val = heap.record_field_by_id(rec, intern_field("nodes"), None)?;
+    let node_items = slice_vals(heap, nodes_val)?;
+    if let Err(err) = flat_charge(fuel, node_items.len().max(1)) {
+        let _ = heap.drop_val(nodes_val);
+        return Err(err);
+    }
+    let key_fn = heap.record_field_by_id(rec, intern_field("key"), None)?;
     let orig_points = heap.record_field_by_id(rec, intern_field("points"), None)?;
     let orig_hashes = heap.record_field_by_id(rec, intern_field("hashes"), None)?;
-
-    let node_items = slice_vals(heap, nodes_val)?;
-    flat_charge(fuel, node_items.len().max(1))?;
     let mut nodes = Vec::with_capacity(node_items.len());
     for item in node_items {
         let (name_v, node_v, w_v) = read_tuple_3(heap, item)?;
@@ -335,13 +337,13 @@ pub(super) fn session_freeze(
         }
         (orig_points, orig_hashes)
     };
-    let mut node_tuples = Vec::with_capacity(nodes.len());
-    for (name, val, weight) in nodes {
-        let name_v = heap.alloc_string(name);
-        let w_v = heap.from_float(weight);
-        node_tuples.push(alloc_tuple(heap, &[name_v, val, w_v])?);
-    }
-    let nodes_list = alloc_list(heap, &node_tuples)?;
+    let nodes_list = match alloc_nodes(heap, nodes) {
+        Ok(list) => list,
+        Err(err) => {
+            let _ = heap.drop_values(vec![key_fn, points_val, hashes_val]);
+            return Err(err);
+        }
+    };
     let base_v = heap.from_float(base);
     let rec = heap.alloc_record_named(vec![
         (intern_field("key"), key_fn),
@@ -353,18 +355,42 @@ pub(super) fn session_freeze(
     alloc_tagged_checked(heap, intern_tag(RING_TAG), &[rec])
 }
 
-fn rebuild_points(
+fn alloc_nodes(heap: &mut FlatHeap, nodes: Vec<(String, FlatVal, f64)>) -> Result<FlatVal, Error> {
+    let mut tuples = Vec::with_capacity(nodes.len());
+    let mut rest = nodes.into_iter();
+    while let Some((name, val, weight)) = rest.next() {
+        let name_v = heap.alloc_string(name);
+        let w_v = heap.from_float(weight);
+        match alloc_tuple(heap, &[name_v, val, w_v]) {
+            Ok(tuple) => tuples.push(tuple),
+            Err(err) => {
+                tuples.extend(rest.map(|(_, v, _)| v));
+                let _ = heap.drop_values(tuples);
+                return Err(err);
+            }
+        }
+    }
+    alloc_list(heap, &tuples)
+}
+
+/// A point of the ring being rebuilt: its hash, the node's name, the node and its weight.
+type RingPoint = (i32, String, FlatVal, f64);
+
+/// Appends the kept points and those of the new nodes. On an error `pts` holds
+/// the nodes taken so far, and the caller releases them.
+fn collect_points(
     heap: &mut FlatHeap,
     base: f64,
     orig_points: FlatVal,
     removed_names: &[String],
     dirty_nodes: &[(String, FlatVal, f64)],
+    pts: &mut Vec<RingPoint>,
     fuel: &mut u64,
-) -> Result<(FlatVal, FlatVal), Error> {
+) -> Result<(), Error> {
     let removed: BTreeSet<&str> = removed_names.iter().map(String::as_str).collect();
     let orig_items = slice_vals(heap, orig_points)?;
     flat_charge(fuel, orig_items.len().max(1))?;
-    let mut pts: Vec<(i32, String, FlatVal, f64)> = Vec::with_capacity(orig_items.len());
+    pts.reserve(orig_items.len());
     for item in orig_items {
         let name_v = read_tagged_field(heap, item, 1)?;
         let name = string_lossy(heap, name_v)?;
@@ -375,33 +401,39 @@ fn rebuild_points(
         let h = h_v.as_int().ok_or(Error::ExpectedInt)?;
         let val_rep = read_tagged_field(heap, item, 2)?;
         let w = expect_float(heap, read_tagged_field(heap, item, 3)?)?;
-        let owned = heap.dup(val_rep)?;
-        pts.push((h, name, owned, w));
+        pts.push((h, name, heap.dup(val_rep)?, w));
     }
     for (name, val, weight) in dirty_nodes {
         let count = point_count(*weight, base);
-        if let Err(err) = flat_charge(fuel, count.max(1)) {
-            let _ = heap.drop_values(pts.into_iter().map(|(_, _, v, _)| v).collect());
-            return Err(err);
-        }
+        flat_charge(fuel, count.max(1))?;
         for at in 0..count {
-            let label = format!("{name}:{}", at + 1);
-            let h = match hash_str(&label, fuel) {
-                Ok(h) => h,
-                Err(err) => {
-                    let _ = heap.drop_values(pts.into_iter().map(|(_, _, v, _)| v).collect());
-                    return Err(err);
-                }
-            };
-            let owned = match heap.dup(*val) {
-                Ok(v) => v,
-                Err(err) => {
-                    let _ = heap.drop_values(pts.into_iter().map(|(_, _, v, _)| v).collect());
-                    return Err(err);
-                }
-            };
-            pts.push((h, name.clone(), owned, *weight));
+            let h = hash_str(&format!("{name}:{}", at + 1), fuel)?;
+            pts.push((h, name.clone(), heap.dup(*val)?, *weight));
         }
+    }
+    Ok(())
+}
+
+fn rebuild_points(
+    heap: &mut FlatHeap,
+    base: f64,
+    orig_points: FlatVal,
+    removed_names: &[String],
+    dirty_nodes: &[(String, FlatVal, f64)],
+    fuel: &mut u64,
+) -> Result<(FlatVal, FlatVal), Error> {
+    let mut pts = Vec::new();
+    if let Err(err) = collect_points(
+        heap,
+        base,
+        orig_points,
+        removed_names,
+        dirty_nodes,
+        &mut pts,
+        fuel,
+    ) {
+        let _ = heap.drop_values(pts.into_iter().map(|(_, _, v, _)| v).collect());
+        return Err(err);
     }
     pts.sort_by(|(h1, n1, _, _), (h2, n2, _, _)| {
         h1.cmp(h2)

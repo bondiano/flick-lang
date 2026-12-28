@@ -460,9 +460,10 @@ pub fn update_fields(
         flat.drop_values(overwritten)?;
         return Ok(base_owned);
     }
+    // Charged before `next` takes any value: exhaustion leaves them all in `operands`.
+    charge(fuel, replacement_for_slot.len())?;
     let mut next = Vec::with_capacity(replacement_for_slot.len());
     for (slot_idx, maybe_rep) in replacement_for_slot.into_iter().enumerate() {
-        charge(fuel, 1)?;
         if let Some(rep_idx) = maybe_rep {
             next.push(mem::replace(&mut operands[rep_idx], FlatVal::UNIT));
         } else {

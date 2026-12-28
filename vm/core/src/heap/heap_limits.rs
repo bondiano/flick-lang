@@ -485,9 +485,14 @@ impl Heap {
         }
     }
 
-    /// Merges counters from an isolated [`crate::flat::FlatHeap`] execution into
-    /// this heap's cumulative statistics (with `ext.live_objects == 0`).
-    pub fn merge_external_stats(&mut self, ext: &Stats, ext_peak_bytes: usize) {
+    /// Merges the counters of a finished [`crate::flat::FlatHeap`] execution into
+    /// this heap's. Objects left in that heap stay in `live_objects`, so
+    /// [`Heap::finish`] reports the leak.
+    pub fn merge_flat_heap(&mut self, flat: &crate::flat::FlatHeap) {
+        let ext = flat.stats();
+        if let Err(Error::LiveObjects(left)) = flat.finish() {
+            self.stats.live_objects += left;
+        }
         self.stats.allocations += ext.allocations;
         self.stats.frees += ext.frees;
         self.stats.dups += ext.dups;
@@ -503,6 +508,6 @@ impl Heap {
         self.stats.transient_sessions_entered += ext.transient_sessions_entered;
         self.stats.transient_in_place_edits += ext.transient_in_place_edits;
         self.stats.transient_copied_nodes += ext.transient_copied_nodes;
-        self.peak_live_bytes = self.peak_live_bytes.max(ext_peak_bytes);
+        self.peak_live_bytes = self.peak_live_bytes.max(flat.peak_live_bytes());
     }
 }

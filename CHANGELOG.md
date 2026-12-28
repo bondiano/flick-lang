@@ -6,6 +6,10 @@ break programs.
 
 ## Unreleased
 
+- The VM leaves no objects behind when a program runs out of fuel or memory in
+  a record update, a finalizer, a handler of a failure, a generator, a fold
+  over a `HashRing` or `Trie`, or a function such as `List.unzip`. The leak
+  report of the Engine counted nothing in such runs; now it does.
 - A project's module and an official one may have the same path. They are
   [two modules](docs/src/content/docs/reference/modules.md#imports):
   `import Duration` names the project's and `import std.Duration` the one of

@@ -146,6 +146,32 @@ pub use numeric::{
 };
 pub use outcome_ops::describe_defect;
 
+/// Takes parts that may have failed to allocate. On an error the parts already
+/// made are released: nobody else holds them.
+fn all_parts(heap: &mut Heap, parts: Vec<Result<Value, Error>>) -> Result<Vec<Value>, Error> {
+    let mut made = Vec::with_capacity(parts.len());
+    let mut failed = None;
+    for part in parts {
+        match part {
+            Ok(value) => made.push(value),
+            Err(err) => failed = failed.or(Some(err)),
+        }
+    }
+    let Some(err) = failed else { return Ok(made) };
+    heap.drop_values(made)?;
+    Err(err)
+}
+
+/// Constructs `tag` from [`all_parts`].
+fn construct_parts(
+    heap: &mut Heap,
+    tag: &str,
+    parts: Vec<Result<Value, Error>>,
+) -> Result<Value, Error> {
+    let fields = all_parts(heap, parts)?;
+    heap.construct(tag, fields)
+}
+
 /// Reports whether `kind` is handled by the tier-neutral pure primitive dispatcher.
 pub fn is_metered_primitive(kind: Intrinsic) -> bool {
     matches!(

@@ -11,6 +11,7 @@ use super::super::check_ops::{pair_fields, rec_field};
 use super::super::list_ops::slice_reps;
 use super::{Data, Error, Heap, Value};
 use crate::FuelCounter;
+use crate::primitives::construct_parts;
 
 // Constraint representation: Tagged("Arbitrary.$Constraint.$Constraint", 11 fields):
 // [0] order: String ("number" | "bigint" | "")
@@ -55,35 +56,22 @@ fn opt_float(heap: &mut Heap, v: Option<f64>) -> Result<Value, Error> {
 }
 
 fn pack_constraint(heap: &mut Heap, c: RawConstraint) -> Result<Value, Error> {
-    let order = heap.literal(&Lit::String(c.order))?;
-    let min_v = opt_val(heap, c.minimum)?;
-    let max_v = opt_val(heap, c.maximum)?;
-    let min_len = opt_float(heap, c.min_len)?;
-    let max_len = opt_float(heap, c.max_len)?;
-    let min_cp = opt_float(heap, c.min_cp)?;
-    let max_cp = opt_float(heap, c.max_cp)?;
-    let mut pats = Vec::with_capacity(c.patterns.len());
-    for p in c.patterns {
-        pats.push(heap.literal(&Lit::String(p))?);
-    }
-    let plist = heap.construct("$list", pats)?;
-    let number = heap.literal(&Lit::String(c.number))?;
-    heap.construct(
-        "Arbitrary.$Constraint.$Constraint",
-        vec![
-            order,
-            min_v,
-            max_v,
-            Value::Bool(c.ex_min),
-            Value::Bool(c.ex_max),
-            min_len,
-            max_len,
-            min_cp,
-            max_cp,
-            plist,
-            number,
-        ],
-    )
+    let patterns = c.patterns.into_iter();
+    let patterns = patterns.map(|p| heap.literal(&Lit::String(p))).collect();
+    let fields = vec![
+        heap.literal(&Lit::String(c.order)),
+        opt_val(heap, c.minimum),
+        opt_val(heap, c.maximum),
+        Ok(Value::Bool(c.ex_min)),
+        Ok(Value::Bool(c.ex_max)),
+        opt_float(heap, c.min_len),
+        opt_float(heap, c.max_len),
+        opt_float(heap, c.min_cp),
+        opt_float(heap, c.max_cp),
+        construct_parts(heap, "$list", patterns),
+        heap.literal(&Lit::String(c.number)),
+    ];
+    construct_parts(heap, "Arbitrary.$Constraint.$Constraint", fields)
 }
 
 fn unwrap_opt(heap: &Heap, val: &Value) -> Result<Option<Value>, Error> {

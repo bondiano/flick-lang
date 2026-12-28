@@ -254,8 +254,12 @@ pub fn unwind_catch_defect<H: ResourceHost>(
     handler: H::Val,
     binding: H::Binding,
 ) -> Result<(), Error> {
-    if host.rs_skip_interrupted_handler()? {
-        return host.rs_drop_val(handler);
+    match host.rs_skip_interrupted_handler() {
+        Ok(false) => {}
+        skipped => {
+            host.rs_drop_val(handler)?;
+            return skipped.map(|_| ());
+        }
     }
     let defect_msg = host
         .rs_failure_ref()

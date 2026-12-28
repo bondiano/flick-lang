@@ -335,8 +335,9 @@ impl Machine<'_, '_> {
                 let mut frame = self.frames.pop().expect("returning frame");
                 let gen_frames = self.release_frame_resources(&mut frame)?;
                 self.restore_evidence();
-                self.returned_frame(frame.destination)?;
+                let delivered = self.returned_frame(frame.destination);
                 self.queue_discard_frames(gen_frames);
+                delivered?;
                 self.trace_finish_step(rule, snap);
             }
             Exit::Branch { condition, .. } => {

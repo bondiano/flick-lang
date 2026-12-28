@@ -330,9 +330,7 @@ pub(super) fn execute_prepared_sandboxed_with_services<'p>(
         (outcome, machine.stdout, machine.stderr)
     };
     let outcome = export_outcome_preserving_error(&mut flat, heap, k_outcome);
-    if let Ok(stats) = flat.finish() {
-        heap.merge_external_stats(&stats, flat.peak_live_bytes());
-    }
+    heap.merge_flat_heap(&flat);
     ExecutionReport {
         outcome,
         stdout,
@@ -440,9 +438,7 @@ fn finalize_measured(
     measured: MeasuredResult,
 ) -> (ExecutionReport, RunStats) {
     let outcome = export_outcome_preserving_error(flat, heap, measured.outcome);
-    if let Ok(stats) = flat.finish() {
-        heap.merge_external_stats(&stats, flat.peak_live_bytes());
-    }
+    heap.merge_flat_heap(&flat);
     let mut stats = RunStats::from_parts(
         with_native,
         heap.stats(),

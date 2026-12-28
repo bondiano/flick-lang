@@ -307,9 +307,9 @@ impl Machine<'_, '_> {
         self.heap.drop_values(roots)?;
         let gen_frames = self.release_frame_resources(&mut frame)?;
         self.restore_evidence();
-        self.fail_end(frame.end)?;
+        let delivered = self.fail_end(frame.end);
         self.queue_discard_frames(gen_frames);
-        Ok(())
+        delivered
     }
 
     pub(super) fn fail_end(&mut self, end: End) -> Result<(), Error> {
