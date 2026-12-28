@@ -6,4 +6,5 @@ import Ui.Node as N
 view : Float -> N.Node Unit
 let view n =
   let _ = App.State.fresh n
+//        ^^^^^^^^^^^^^^^^^ FLICK-E001 this expression requires service `Alloc`, but `view` is pure
   N.text (show (App.State.pick true))

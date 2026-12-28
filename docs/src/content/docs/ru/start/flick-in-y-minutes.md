@@ -1,7 +1,7 @@
 ---
 title: Flick за несколько минут
 description: От первой функции до эффектов, библиотек и инструментов Flick на коротких примерах.
-source_hash: "104a0b1f7bce30ea"
+source_hash: "401898cc63baea1c"
 ---
 
 Начнём со списка станций и напишем приложение командной строки.
@@ -1132,7 +1132,7 @@ type alias Booking = { passenger : String; stop : String }
   deriving Schema, Form
 ```
 
-[Компоненты](../../reference/ui/#компоненты) · [Действия](../../reference/ui/#действия) · [Серверная отрисовка](../../reference/ui/#серверное-представление-при-открытии) · [Маршруты](../../reference/route/) · [Формы](../../reference/form/)
+[Компоненты и команды](../../reference/ui/) · [Маршруты](../../reference/route/) · [Формы](../../reference/form/)
 
 В пакете `rpc` плагин по объявлению `server fn` генерирует код клиента и сервера. В браузере достаточно вызвать `stops ()`. На сервере выражение `server stops` выбирает реализацию для `Server.handler`.
 

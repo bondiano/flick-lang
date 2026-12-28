@@ -18,5 +18,7 @@ let app = {
 main : Unit ->{IO, Alloc, Async} Unit
 let main () =
   let _ = Js.Array.make ()
+//        ^^^^^^^^^^^^^ FLICK-P064 `Js.Array` is not available in environment `go/native`
   let _ = Signup.form
   Browser.mount "app" app
+//^^^^^^^^^^^^^ FLICK-P064 `Ui.Browser` is not available in environment `go/native`

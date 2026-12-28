@@ -1,6 +1,6 @@
 ---
 title: "Type-level programming and eDSLs"
-source_hash: "5a31397e2b6d7860"
+source_hash: "005773e0052249f0"
 ---
 
 Flick's SQL, UI and CLI DSLs — `sql params { … }`, `ui { … }`, and `cli "name" { … }` — are libraries over one type core: rows, labels, finite kinds, HKT and multiparameter classes with functional dependencies. Their backends are PostgreSQL, React (in the browser and on the server) and Effect CLI.

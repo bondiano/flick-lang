@@ -592,7 +592,7 @@ load-ssr-build:
     cd tools/load/ssr && ../../../target/debug/flick build
     node tools/load/bundle.mjs tools/load/ssr/dist/flick-client.js tools/load/ssr/dist/client.js
 
-# Closed-loop HTTP load on the SSR server, React in production mode: path is render, stream, collect, suspended or html
+# Closed-loop HTTP load on the MVU server: path is render, stream, collect, suspended or html
 load-ssr path="render" soak="60" port="3918": load-ssr-build
     NODE_ENV=production PORT={{port}} CLIENT_JS=tools/load/ssr/dist/client.js node tools/load/ssr/dist/flick-server.js & pid=$!; sleep 2; \
       node tools/load/index.mjs --url "http://127.0.0.1:{{port}}/{{path}}/{id}" \

@@ -1,6 +1,6 @@
 ---
 title: "Flick Specification"
-source_hash: "6fbb67eda2eca5d6"
+source_hash: "a7b6f3e2fc7f772d"
 ---
 
 This specification is the normative description of the Flick language as implemented by this compiler. Its chapters state the rules every program follows, with the reasoning a reader needs to apply them. The [reference](../reference/syntax/) pages describe the same language in more detail: the exact grammar, the diagnostics of the checker, the standard library and the code each target generates. Where a chapter and a reference page cover one topic, the chapter states the rule and links the page.

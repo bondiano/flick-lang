@@ -1,6 +1,6 @@
 ---
 title: "Типизированные HTTP API"
-source_hash: "bc3bab5427ff339c"
+source_hash: "6af167227f23a30a"
 ---
 
 `HttpApi` позволяет описать HTTP API значениями программы: эндпоинты
@@ -189,7 +189,7 @@ type alias Users = {
   конструктор типа маршрутов с `deriving Url` из другого модуля, где на месте
   каждого параметра стоит его тип: `Post (Profiles Username (Some Follow))` —
   это `/profiles/:username/follow` (см.
-  [Маршруты как пути API](../route/#маршруты-как-пути-api)).
+  [Маршруты как пути API](../route/)).
 - Успешный ответ отправляется с 200, `Created a` — с 201, а `Unit` — с 204 и
   без тела.
 - Часть или ответ декодирует значение, названное по типу в snake case в

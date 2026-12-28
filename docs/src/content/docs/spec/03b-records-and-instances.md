@@ -1,6 +1,6 @@
 ---
 title: "Records and instances"
-source_hash: "9c1bd07d5278eb81"
+source_hash: "1ee26bab2d9a3a12"
 ---
 
 ## Record structurality

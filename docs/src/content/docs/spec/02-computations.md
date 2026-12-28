@@ -1,6 +1,6 @@
 ---
 title: "Values of computations and their execution"
-source_hash: "76328e2a465271bd"
+source_hash: "8d66725e498b82ce"
 ---
 
 ## Two different kinds of functions

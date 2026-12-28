@@ -1,6 +1,6 @@
 ---
 title: "Higher-order functions and collection traversal"
-source_hash: "c1ffbe700bf14bfb"
+source_hash: "34e5969cebb8ca28"
 ---
 
 ## Pure and effectful traversal

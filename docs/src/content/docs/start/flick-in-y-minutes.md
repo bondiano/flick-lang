@@ -1120,7 +1120,7 @@ type alias Booking = { passenger : String; stop : String }
   deriving Schema, Form
 ```
 
-[Components](../../reference/ui/#components) · [Actions](../../reference/ui/#actions) · [Server rendering](../../reference/ui/#server-rendered-initial-views) · [Routes](../../reference/route/) · [Forms](../../reference/form/)
+[Components and commands](../../reference/ui/) · [Routes](../../reference/route/) · [Forms](../../reference/form/)
 
 With `rpc`, a `server fn` declaration generates both sides of the call. The browser calls `stops ()`. On the server, `server stops` selects the implementation for `Server.handler`.
 

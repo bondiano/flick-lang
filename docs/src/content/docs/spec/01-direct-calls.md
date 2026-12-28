@@ -1,6 +1,6 @@
 ---
 title: "Direct effectful calls"
-source_hash: "64b030e733cc204c"
+source_hash: "de6c51e582577223"
 ---
 
 An effectful function is called in an ordinary expression, and `let` binds its result. A sequence of operations is written with ordinary expressions and bindings.
