@@ -6,7 +6,7 @@ import Platform
 type Value = VSymbol String | VInt Int
 
 parse_params : List Value -> Result String (List String, Option String)
-let rec parse_params = fun
+let parse_params = fun
   | [] -> Ok ([], None)
   | [VSymbol ".", VSymbol name] -> Ok ([], Some name)
   | [VSymbol ".", ..._] -> Err "a `.` must be followed by one symbol"

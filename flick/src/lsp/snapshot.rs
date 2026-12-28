@@ -312,6 +312,9 @@ pub fn analyze(docs: &HashMap<PathBuf, String>, path: &Path, caches: &mut Caches
     roots.retain(|root| seen.insert(canonical(root)));
     let cache = caches.entry(context.clone()).or_default();
     let mut analysis = project::analyze_with(&host, &mut sources, found.as_ref(), &roots, cache);
+    for module in &analysis.modules {
+        module.add_recursion_fixes(&sources, &mut analysis.diagnostics);
+    }
     analysis.diagnostics.extend(unread);
     analysis.diagnostics.extend(unfit);
     #[cfg(feature = "wasm-backends")]

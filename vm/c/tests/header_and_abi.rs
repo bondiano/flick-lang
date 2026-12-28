@@ -185,7 +185,7 @@ let fetch_sum seed =
     a + b
 
 sum_loop : Int -> Int -> Int
-let rec sum_loop n acc =
+let sum_loop n acc =
     if n <= 0 then acc else sum_loop (n - 1) (acc + n)
 
 work : Int -> Int
@@ -193,11 +193,11 @@ let work n =
     sum_loop n 0
 
 spin : Int -> Int
-let rec spin n =
+let spin n =
     if n <= 0 then 0 else spin (n - 1) + 1
 
 alloc_big : Int -> List Int -> List Int
-let rec alloc_big n acc =
+let alloc_big n acc =
     if n <= 0 then acc else alloc_big (n - 1) ([n] ++ acc)
 
 may_fail_call : Int ->{IO} Int

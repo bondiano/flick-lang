@@ -112,6 +112,9 @@ struct Virtual {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Check,
+    /// Like `Check`, also retaining the information for optional edits.
+    #[cfg(feature = "ide")]
+    Fix,
     /// Like [`Mode::Check`], also verifying contracts in selected roots.
     Prove,
     /// Also lowers every module to the IR when nothing has errors.
@@ -189,8 +192,7 @@ struct Loader<'a> {
     /// Per-REPL-module private-view grants (`repl_module -> focused_module`)
     /// for `:module <M>` exploration.
     repl_private_access: BTreeMap<String, String>,
-    /// Whether this run verifies contracts (`Mode::Prove`).
-    prove_contracts: bool,
+    mode: Mode,
     /// Normalized root paths selected for this run (used to narrow contract
     /// verification to selected modules in `flick prove <path>`).
     selected_roots: HashSet<PathBuf>,
@@ -302,6 +304,8 @@ fn run_in(
     // a check lowers the modules of source packages only to save them;
     // a selected target or environment also needs IR for reachable-use preflight
     let check_only = matches!(mode, Mode::Check | Mode::Prove);
+    #[cfg(feature = "ide")]
+    let check_only = check_only || mode == Mode::Fix;
     let lower_packages_only = check_only && saved.is_some() && !environment_preflight;
     #[cfg(feature = "ide")]
     let ide_foreign_backend = env_ctx.foreign_backend.clone();
@@ -328,7 +332,7 @@ fn run_in(
         lower_packages_only,
         precompiled,
         #[cfg(feature = "ide")]
-        ide: (mode == Mode::Analyze).then(Vec::new),
+        ide: matches!(mode, Mode::Analyze | Mode::Fix).then(Vec::new),
         cache,
         watchers: plugins::Watchers::default(),
         projectors: Vec::new(),
@@ -338,7 +342,7 @@ fn run_in(
         plugin_attributes: Arc::from([]),
         privates: target_override.map_or_default(|o| o.external_privates.clone()),
         repl_private_access: target_override.map_or_default(|o| o.repl_private_access.clone()),
-        prove_contracts: mode == Mode::Prove,
+        mode,
         selected_roots: HashSet::new(),
         all_contracted: HashSet::new(),
         verified_contracts: Vec::new(),

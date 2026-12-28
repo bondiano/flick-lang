@@ -42,13 +42,11 @@ import Platform
 answer : Int -> {result}
 let answer x = {body}
 
-rec {{
-  is_even : Int -> Bool
-  let is_even n = if n == 0 then true else is_odd (n - 1)
+is_even : Int -> Bool
+let is_even n = if n == 0 then true else is_odd (n - 1)
 
-  is_odd : Int -> Bool
-  let is_odd n = if n == 0 then false else is_even (n - 1)
-}}
+is_odd : Int -> Bool
+let is_odd n = if n == 0 then false else is_even (n - 1)
 
 base : List Int
 let base = [1, 2, 3]

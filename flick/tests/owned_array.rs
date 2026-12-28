@@ -117,7 +117,7 @@ let check_provenance_errors () =
       | Some whole -> u_ok && r_ok && g_ok && OwnedArray.into_list whole == [1, 2, 3]
 
 sum_counters : List (Owned Counter) -> Int ->{State} Int
-let rec sum_counters xs acc =
+let sum_counters xs acc =
   match xs with
   | [] -> acc
   | [c, ...rest] -> sum_counters rest (acc + bump_and_read c)

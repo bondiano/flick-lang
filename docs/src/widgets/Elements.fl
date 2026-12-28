@@ -21,7 +21,7 @@ let render_inline_code class_name source =
   else
     let limit = if total % 2 == 0 then total - 2 else total
     walk : Int -> List String -> List Ui -> List Ui
-    let rec walk idx rest acc =
+    let walk idx rest acc =
       match rest with
       | [] -> acc
       | [seg, ...tail] ->

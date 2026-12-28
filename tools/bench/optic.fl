@@ -56,7 +56,7 @@ let one shape =
   read + Optic.get corner_x tagged + List.fold_left (+) 0 (Optic.get_all tags tagged)
 
 rounds : Int -> Int -> Int
-let rec rounds left acc =
+let rounds left acc =
   if left == 0 then
     acc
   else

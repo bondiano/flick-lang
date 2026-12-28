@@ -16,7 +16,7 @@ holds : Bool
 let holds = equal refl 2
 
 countdown : Int -> Int
-let rec countdown n = if n > 0 then countdown (n - 1) else 0
+let countdown n = if n > 0 then countdown (n - 1) else 0
 
 first : List Int -> Int
 let first xs =

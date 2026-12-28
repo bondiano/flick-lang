@@ -229,7 +229,7 @@ impl Session {
             let _ = writeln!(
                 body,
                 "{MIGRATED_CELL_STUB} : forall a. Unit -> a\n\
-                 let rec {MIGRATED_CELL_STUB} __repl_u = {MIGRATED_CELL_STUB} __repl_u"
+                 let {MIGRATED_CELL_STUB} __repl_u = {MIGRATED_CELL_STUB} __repl_u"
             );
             for cell in cells {
                 if cell.is_ref {
@@ -272,7 +272,7 @@ impl Session {
         };
         let body = format!(
             "{MIGRATED_CELL_STUB} : forall a. Unit -> a\n\
-             let rec {MIGRATED_CELL_STUB} __repl_u = {MIGRATED_CELL_STUB} __repl_u\n\
+             let {MIGRATED_CELL_STUB} __repl_u = {MIGRATED_CELL_STUB} __repl_u\n\
              {cell_name} : {ty_src}\n\
              let {cell_name} = {MIGRATED_CELL_STUB} ()\n"
         );

@@ -125,7 +125,7 @@ impl Ide<'_> {
             || decl.has_token(K::MutKw)
             || decl.has_token(K::ElseKw)
             || decl.has_token(K::LazyKw)
-            || decl.has_token(K::RecKw)
+            || m.typing.recursive_lets.contains(&decl.range())
             || self.has_error_in(file, decl.range())
         {
             return None;

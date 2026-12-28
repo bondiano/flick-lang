@@ -23,7 +23,7 @@ import UInt64
 type Entry = Entry BigInt Int
 
 products : Int -> BigInt -> List BigInt -> List BigInt
-let rec products n x acc =
+let products n x acc =
   if n < (-2) then acc
   else
     let by = into n
@@ -31,7 +31,7 @@ let rec products n x acc =
     products (n - 1) next (acc ++ [next, x - by, x / by, x % by, x / (-7n), x % 7n, -by, 3n ** (by + 2n)])
 
 compared : Int -> BigInt -> Int
-let rec compared n x =
+let compared n x =
   if n <= 0 then 0
   else
     let first = if x < 0n then 1 else if x >= 0x10n then 2 else 3
@@ -44,7 +44,7 @@ let rec compared n x =
     first + second + third + fourth + compared (n - 1) (4n - x * 3n)
 
 named : Int -> BigInt -> Int
-let rec named n x =
+let named n x =
   if n <= 0 then 0
   else
     let first = match x with
@@ -58,13 +58,13 @@ let rec named n x =
     first + second + named (n - 1) (x - 1n)
 
 entries : Int -> Entry -> List Entry -> (Entry, List Entry)
-let rec entries n entry acc =
+let entries n entry acc =
   if n <= 0 then (entry, acc)
   else match entry with
     | Entry x at -> entries (n - 1) (Entry (x + 1n) at) ([entry, Entry x (at + 1)] ++ acc)
 
 texts : Int -> BigInt -> String -> String
-let rec texts n x acc =
+let texts n x acc =
   if n <= 0 then acc
   else
     let wide = Int64.to_bigint (Int64.from_int n * (-3000000019i64))
@@ -72,7 +72,7 @@ let rec texts n x acc =
     texts (n - 1) (x * wide) (acc ++ show x ++ " " ++ BigInt.to_string unsigned ++ ";")
 
 lost : Int -> BigInt -> Int
-let rec lost n x =
+let lost n x =
   if n <= 0 then 0
   else
     let unused = [x * x, x + 1n]
@@ -119,12 +119,12 @@ let parsed n =
   [BigInt.parse ("-9007199254740993" ++ text), BigInt.parse text, BigInt.parse "+x"]
 
 masks : Int -> List BigInt -> List BigInt
-let rec masks n acc =
+let masks n acc =
   if n <= 0 then acc
   else masks (n - 1) (acc ++ [if n % 2 == 0 then 0xffn else -0b101n])
 
 mixed : Int -> BigInt -> BigInt -> BigInt
-let rec mixed n x by =
+let mixed n x by =
   if n <= 0 then x
   else mixed (n - 1) ((x * by) % 99999999999999999999999999999999999999999999999999999989n) by
 
@@ -139,7 +139,7 @@ let written n =
   masks n [0o17n]
 
 lengths : Int -> BigInt -> Int -> Int
-let rec lengths n x acc =
+let lengths n x acc =
   if n <= 0 then acc
   else lengths (n - 1) x (acc + String.length (BigInt.to_string x))
 

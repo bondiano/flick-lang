@@ -115,7 +115,7 @@ effect Ask =
   control ask : Int ->{} Int
 
 score : Tree -> Int
-let rec score tree =
+let score tree =
   match tree with
   | Leaf n text -> n + String.length text
   | Pair text left right -> String.length text + score left + score right
@@ -125,7 +125,7 @@ type Nest =
   | Both Nest Nest
 
 total : Nest -> Int
-let rec total nest =
+let total nest =
   match nest with
   | End n -> n
   | Both left right -> total left + total right
@@ -214,7 +214,7 @@ let compared n =
   found
 
 stopping : Int -> Int ->{Stop} Int
-let rec stopping depth n =
+let stopping depth n =
   if depth <= 0 then Stop.stop n else 1 + stopping (depth - 1) n
 
 live_across_stop : Int ->{Stop} Int
@@ -238,7 +238,7 @@ let stopped n =
   sum
 
 asking : Int -> Int ->{Ask} Int
-let rec asking depth n =
+let asking depth n =
   if depth <= 0 then Ask.ask n else 1 + asking (depth - 1) n
 
 live_across_ask : Int ->{Ask} Int

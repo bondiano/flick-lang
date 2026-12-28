@@ -9,8 +9,20 @@ pub(crate) fn check_file(
     syntax: ModuleSyntax,
     expansion: Option<Expansion>,
     derived: Vec<Diagnostic>,
+    fixes: bool,
 ) -> Vec<Diagnostic> {
-    check_file_with(sources, file, parse, syntax, expansion, derived, false)
+    #[cfg(feature = "ide")]
+    let mode = if fixes {
+        super::Mode::Fix
+    } else {
+        super::Mode::Check
+    };
+    #[cfg(not(feature = "ide"))]
+    let mode = {
+        let _ = fixes;
+        super::Mode::Check
+    };
+    check_file_with(sources, file, parse, syntax, expansion, derived, mode)
 }
 
 /// [`check_file`], also proving any function contracts in `PureTotalV2`.
@@ -23,7 +35,7 @@ pub(crate) fn prove_file(
     expansion: Option<Expansion>,
     derived: Vec<Diagnostic>,
 ) -> Vec<Diagnostic> {
-    check_file_with(sources, file, parse, syntax, expansion, derived, true)
+    check_file_with(sources, file, parse, syntax, expansion, derived, super::Mode::Prove)
 }
 
 #[allow(clippy::too_many_lines)]
@@ -34,8 +46,9 @@ fn check_file_with(
     syntax: ModuleSyntax,
     expansion: Option<Expansion>,
     mut derived: Vec<Diagnostic>,
-    prove_contracts: bool,
+    mode: super::Mode,
 ) -> Vec<Diagnostic> {
+    let prove_contracts = mode == super::Mode::Prove;
     let name = syntax
         .header
         .as_ref()
@@ -149,7 +162,8 @@ fn check_file_with(
             })
             .cloned()
     };
-    let mut diagnostics = checking.check(&modules[0], &builtin, &builtin).diagnostics;
+    let output = checking.check(&modules[0], &builtin, &builtin);
+    let mut diagnostics = output.diagnostics;
     super::unknown::official_qualifiers(
         &modules[0].parse.tree,
         file,
@@ -192,6 +206,14 @@ fn check_file_with(
                 ),
                 import.span,
             ));
+        }
+    }
+    #[cfg(feature = "ide")]
+    if mode == super::Mode::Fix {
+        Analyzed::new(&modules[0], output.typing, output.interface)
+            .add_recursion_fixes(sources, &mut diagnostics);
+        for module in output.inline_ide {
+            module.add_recursion_fixes(sources, &mut diagnostics);
         }
     }
     Diagnostic::sort_by_span(&mut diagnostics);

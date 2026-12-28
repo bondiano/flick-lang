@@ -262,11 +262,11 @@ effect Ctrl =
   control ask : String -> String
 
 build_list : Int -> Node
-let rec build_list n =
+let build_list n =
   if n <= 0 then Empty else Node n (build_list (n - 1))
 
 fallible_map : Node ->{; Boom} Node
-let rec fallible_map xs =
+let fallible_map xs =
   match xs with
   | Empty -> Empty
   | Node h t ->

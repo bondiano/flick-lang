@@ -13,7 +13,7 @@ use flick_vm::reference::{Error, Heap, ProgramOutcome, execute_program_outcome};
 
 const SOURCE: &str = r#"module App.FoldRight exposing (answer, cold, fault)
 spin : Unit -> a
-let rec spin () = spin ()
+let spin () = spin ()
 
 answer : String -> String
 let answer seed =

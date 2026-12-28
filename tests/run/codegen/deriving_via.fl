@@ -62,7 +62,7 @@ class WireCodec a =
 unboxed type OmitMissing = OmitMissing { name : String; note : Option String }
 
 lookup : String -> List (String, String) -> Option String
-let rec lookup key entries =
+let lookup key entries =
   match entries with
   | [] -> None
   | [(k, v), ...rest] -> if k == key then Some v else lookup key rest

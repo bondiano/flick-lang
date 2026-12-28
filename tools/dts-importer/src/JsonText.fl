@@ -20,7 +20,7 @@ let quote s =
   | Err _ -> "\"\""
 
 render : Value -> String
-let rec render v =
+let render v =
   match v with
   | JString s -> quote s
   | JBool b -> if b then "true" else "false"

@@ -65,7 +65,7 @@ let command_name = fun
   | Commit bytes -> "Commit \{show bytes}"
 
 command_names : List Command -> String
-let rec command_names = fun
+let command_names = fun
   | [] -> ""
   | [command] -> command_name command
   | [command, ...rest] -> "\{command_name command}, \{command_names rest}"

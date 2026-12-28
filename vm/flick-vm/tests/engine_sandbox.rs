@@ -149,7 +149,7 @@ import Host
 import Platform
 
 spin : Int -> Int
-let rec spin n = spin (n + 1)
+let spin n = spin (n + 1)
 
 main : Unit ->{Host.Console, Async} Unit
 let main () =
@@ -215,7 +215,7 @@ import Host
 import Platform
 
 depth : Int -> Int
-let rec depth n = if n <= 0 then 0 else 1 + depth (n - 1)
+let depth n = if n <= 0 then 0 else 1 + depth (n - 1)
 
 main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line (show (depth 400))
@@ -249,7 +249,7 @@ import Host
 import Platform
 
 grow : Int -> String -> String
-let rec grow n s = if n <= 0 then s else grow (n - 1) (s ++ s)
+let grow n s = if n <= 0 then s else grow (n - 1) (s ++ s)
 
 main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line (grow 16 \"abcdefgh\")

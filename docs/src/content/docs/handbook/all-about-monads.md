@@ -388,7 +388,7 @@ let map_m f xs = sequence_m (List.map f xs)
 
 // Monadic left fold
 fold_m : Monad m => (b -> a -> m b) -> b -> List a -> m b
-let rec fold_m step acc xs =
+let fold_m step acc xs =
   match xs with
   | [] -> pure acc
   | [x, ...rest] -> do {
@@ -548,7 +548,7 @@ parse_hex : String -> Result ParseError Int
 let parse_hex input =
   let chars = String.split "" input
   go : List String -> Int -> Int -> Result ParseError Int
-  let rec go rest acc idx =
+  let go rest acc idx =
     match rest with
     | [] -> pure acc
     | [c, ...cs] -> do {
@@ -588,7 +588,7 @@ type Parsed =
 #   | "d" | "D" -> Some 13 | "e" | "E" -> Some 14 | "f" | "F" -> Some 15
 #   | _ -> None
 # fold_m : Monad m => (b -> a -> m b) -> b -> List a -> m b
-# let rec fold_m step acc xs =
+# let fold_m step acc xs =
 #   match xs with
 #   | [] -> pure acc
 #   | [x, ...rest] -> do {
@@ -652,7 +652,7 @@ import Host
 import Platform
 
 translate_char : List String -> List String -> String -> String
-let rec translate_char from_chars to_chars ch =
+let translate_char from_chars to_chars ch =
   match (from_chars, to_chars) with
   | ([], _) -> ch
   | ([x, ...xs], []) -> if x == ch then " " else translate_char xs [] ch
@@ -823,7 +823,7 @@ let add_defs defs env =
 # map_m : Applicative m => (a -> m b) -> List a -> m (List b)
 # let map_m f xs = sequence_m (List.map f xs)
 resolve : Template -> Reader TemplateEnv String
-let rec resolve = fun
+let resolve = fun
   | Text s -> pure s
   | Var name_tpl -> do {
     name <- resolve name_tpl
@@ -1147,7 +1147,7 @@ xor_pred : Predicate -> Predicate -> Predicate
 let xor_pred a b = Or (And a (Not b)) (And (Not a) b)
 
 check_pred : Predicate -> Vars -> Option Bool
-let rec check_pred pred vars =
+let check_pred pred vars =
   match pred with
   | Is v expected -> map (== expected) (OrderedMap.get v vars)
   | Equal v1 v2 -> map2 (==) (OrderedMap.get v1 vars) (OrderedMap.get v2 vars)

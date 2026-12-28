@@ -168,7 +168,7 @@ c_non_alpha_unboxed_score : NonAlphaUnboxed -> Float
 foreign pure c_non_alpha_unboxed_score from "__FIXTURE_LIB__" "c_non_alpha_score"
 
 pure_hot_sum : Int -> Int -> Int
-let rec pure_hot_sum n acc =
+let pure_hot_sum n acc =
   if n <= 0 then acc else pure_hot_sum (n - 1) (acc + n)
 
 main : Unit -> Int

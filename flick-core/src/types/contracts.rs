@@ -29,7 +29,7 @@ pub struct ContractInfo {
     pub has_dicts: bool,
     /// True if any arrow of the function carries an effect row (`Sync`/`Runtime`).
     pub has_effects: bool,
-    /// True if the function is syntactic `let rec` or inside `rec { ... }`.
+    /// True for both explicit and inferred recursion.
     pub recursive: bool,
     /// Parameter types in order, lowered to `logic::Ty`.
     pub params: Vec<logic::Ty>,
@@ -42,15 +42,15 @@ pub struct ContractInfo {
 impl Checker<'_> {
     pub(super) fn check_contracts(&mut self, decls: &[&Node]) {
         let mut has_requirements = false;
-        let mut check = |decl: &Node, in_rec_group| {
+        let mut check = |decl: &Node| {
             if let Some(contract) = decl.nodes().find(|n| n.kind == K::Contract) {
-                self.check_contract(decl, contract, in_rec_group);
+                self.check_contract(decl, contract);
                 has_requirements |= contract.nodes().any(|n| n.kind == K::Requires);
             }
         };
         for decl in decls {
             match decl.kind {
-                K::LetDecl => check(decl, false),
+                K::LetDecl => check(decl),
                 K::RecGroup => {
                     for member in decl
                         .nodes()
@@ -58,7 +58,7 @@ impl Checker<'_> {
                         .flat_map(Node::nodes)
                         .filter(|n| n.kind == K::LetDecl)
                     {
-                        check(member, true);
+                        check(member);
                     }
                 }
                 _ => {}
@@ -69,7 +69,7 @@ impl Checker<'_> {
         }
     }
 
-    fn check_contract(&mut self, decl: &Node, contract: &Node, in_rec_group: bool) {
+    fn check_contract(&mut self, decl: &Node, contract: &Node) {
         let Some(name) = decl.nodes().find(|n| n.kind == K::VarPat) else {
             return;
         };
@@ -141,7 +141,7 @@ impl Checker<'_> {
                 .collect();
             let result = self.contract_logic_type(&ty, &mut data);
             self.contract_constructors_named(decl, &mut data);
-            let recursive = in_rec_group || decl.has_token(K::RecKw);
+            let recursive = self.typing.recursive_lets.contains(&decl.range());
             self.typing.contracts.push(ContractInfo {
                 name: entity.name,
                 at: decl.range(),
@@ -155,7 +155,7 @@ impl Checker<'_> {
             });
         }
         #[cfg(not(feature = "contracts"))]
-        let _ = (in_rec_group, has_dicts, has_effects, param_types, entity);
+        let _ = (has_dicts, has_effects, param_types, entity);
         self.leave_cx(outer);
         (self.store.level, self.classes.wanted, self.classes.givens) = saved;
     }

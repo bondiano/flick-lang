@@ -101,7 +101,7 @@ fn escaping_lazies_into_tasks_closures_and_handlers_stay_synchronized() {
 
     let ir_local_fun = optimized(&format!(
         "{MARK}run : Unit ->{{State}} Int\nlet run () =\n  let l = lazy {{ mark 7 }}\n  \
-         go : Int ->{{State}} Int\n  let rec go n = if n <= 0 then 0 else await l + go (n - 1)\n  go 2\n"
+         go : Int ->{{State}} Int\n  let go n = if n <= 0 then 0 else await l + go (n - 1)\n  go 2\n"
     ));
     assert_eq!(sync_makes(&ir_local_fun), 1, "{ir_local_fun}");
     assert_eq!(local_makes(&ir_local_fun), 0, "{ir_local_fun}");
@@ -184,7 +184,7 @@ fn escaping_lazies_into_data_refs_returns_and_calls_stay_synchronized() {
             "non-inlined call",
             format!(
                 "{MARK}consume : Int -> Lazy {{State}} none Int ->{{State}} Int\n\
-                 let rec consume n l = if n <= 0 then 0 else await l + consume (n - 1) l\n\
+                 let consume n l = if n <= 0 then 0 else await l + consume (n - 1) l\n\
                  run : Unit ->{{State}} Int\n\
                  let run () =\n  let l = lazy {{ mark 7 }}\n  consume 2 l\n"
             ),

@@ -61,7 +61,7 @@ let socket_base server =
 /// The socket of `/ws/:id`: `boom` fails it with `Boom`, `crash` kills it
 /// with a defect, and any other message is answered with the route's `id`.
 socket : String -> WebSocket ->{IO, Async; Boom, Http.WebSocket.WebSocketError} Unit
-let rec socket id connection =
+let socket id connection =
   match Http.WebSocket.receive connection with
   | Some (Http.WebSocket.Text "boom") -> Fail.fail Boom
   | Some (Http.WebSocket.Text "crash") ->

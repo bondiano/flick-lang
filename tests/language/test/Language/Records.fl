@@ -100,7 +100,7 @@ sum_point : Point -> Int
 let sum_point { x; y } = x + y
 
 step_vec_loop : Int -> Vec2 -> Vec2
-let rec step_vec_loop n acc =
+let step_vec_loop n acc =
   if n <= 0 then acc else step_vec_loop (n - 1) { ...acc; x = acc.x + 0.5; y = acc.y + 1.0 }
 
 with_x : Point -> Int -> Point

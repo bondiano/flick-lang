@@ -35,7 +35,7 @@ let has_preview commands =
 draw : Model -> List (Int, Int) -> Model
 let draw model path =
   follow : Model -> List (Int, Int) -> Model
-  let rec follow current points =
+  let follow current points =
     match points with
     | [] -> current
     | [(x, y)] -> update (DragEnd x y) current
@@ -49,7 +49,7 @@ solve : Model -> String -> List (Int, Int) -> String ->{; Test.AssertionFailed} 
 let solve model title path button =
   let total = List.length path
   walk : Model -> Int -> List (Int, Int) ->{; Test.AssertionFailed} Model
-  let rec walk current count remaining =
+  let walk current count remaining =
     let commands = view current
     let text = labels commands
     expect text |> to.contain title

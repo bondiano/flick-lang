@@ -10,10 +10,10 @@ effect Probe =
   tail ping : Unit -> Unit
 
 empty_loop : Int ->{State} Int
-let rec empty_loop n = empty_loop (n + 1)
+let empty_loop n = empty_loop (n + 1)
 
 tail_loop : Int ->{Probe} Int
-let rec tail_loop n = tail_loop (n + 1)
+let tail_loop n = tail_loop (n + 1)
 
 main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =

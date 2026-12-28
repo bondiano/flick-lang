@@ -45,7 +45,7 @@ take_while_filter : (a -> Result e b)^c -> List a -> List b
 let take_while_filter f xs =
   let n = List.Core.length xs
   step : Int -> List.Core.Builder b -> List b
-  let rec step i b =
+  let step i b =
     if i >= n then
       List.Core.b_done b
     else
@@ -64,7 +64,7 @@ drop_while_filter : (a -> Result e b)^c -> List a -> List a
 let drop_while_filter f xs =
   let n = List.Core.length xs
   step : Int -> List a
-  let rec step i =
+  let step i =
     if i >= n then
       []
     else
@@ -148,7 +148,7 @@ let window n xs =
 chop : (NonEmpty.NonEmpty a -> (b, List a))^c -> List a -> List b
 let chop f xs =
   step : List a -> List.Core.Builder b -> List b
-  let rec step rest b =
+  let step rest b =
     match NonEmpty.from_list rest with
     | None -> List.Core.b_done b
     | Some ne ->

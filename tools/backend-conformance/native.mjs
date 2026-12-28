@@ -79,7 +79,7 @@ std = "0.5.0"
     `module Math exposing (step_sum, eval_order)
 
 step_sum : Int -> Int -> Int
-let rec step_sum n acc =
+let step_sum n acc =
   if n <= 0 then acc else step_sum (n - 1) (acc + n)
 
 eval_order : Int -> Int

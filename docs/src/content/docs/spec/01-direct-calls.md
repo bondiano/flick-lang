@@ -1,6 +1,6 @@
 ---
 title: "Direct effectful calls"
-source_hash: "64b030e733cc204c"
+source_hash: "63ec10a0b89f0969"
 ---
 
 An effectful function is called in an ordinary expression, and `let` binds its result. A sequence of operations is written with ordinary expressions and bindings.
@@ -44,11 +44,13 @@ The result of the expression `Users.get id` is a `User`, and the effect of compu
 
 `let` binds the value of the expression without any additional transformation: a value of type `Eff` stays `Eff`, `Option` stays `Option`, `List` stays `List`, `Result` stays `Result`. The effect of the right-hand side is determined by the original signature of the called function.
 
-Function blocks and `match` are delimited by indentation. `in` is not needed; the last expression is the result of the block. A standalone intermediate expression must have type `Unit`; any other result is discarded explicitly with `ignore`. Curly braces delimit records and the blocks of `task`, `scope`, `provide`, `sql`, `ui`, `cli`, `codec`, `do`, `for` and `rec` (see [Layout](../../reference/syntax/#layout)). Inside them, line breaks separate bindings and expressions; `;` is allowed for compact notation. Arguments and fields are evaluated left to right. Self-recursion is marked with `let rec`; mutual recursion of functions uses `rec { ... }`, where each definition has its own full signature. A recursive value that would be evaluated while it is defined is an error (`FLICK-T012`).
+Function blocks and `match` are delimited by indentation. `in` is not needed; the last expression is the result of the block. A standalone intermediate expression must have type `Unit`; any other result is discarded explicitly with `ignore`. Curly braces delimit records and the blocks of `task`, `scope`, `provide`, `sql`, `ui`, `cli`, `codec`, `do`, `for` and `rec` (see [Layout](../../reference/syntax/#layout)). Inside them, line breaks separate bindings and expressions; `;` is allowed for compact notation. Arguments and fields are evaluated left to right.
 
-## A full signature above every top-level function
+Top-level functions may refer to themselves and to other functions in the module in any declaration order. Mutually recursive functions are checked together. Local declarations come into scope in order. A local function can refer to itself by name if no outer binding has that name. Otherwise `let` preserves the reference to the outer binding and `let rec` binds the function itself. Explicit `let rec` and `rec { … }` remain valid. A cycle that would evaluate a value during its own definition is an error (`FLICK-T012`).
 
-Every named function at the top level has a full signature directly above its definition. The rule is the same for public and internal functions and for functions obtained by partial application. A non-recursive local function may omit it: nothing outside the enclosing body sees it, and its type is inferred and generalized as a lambda's is; a recursive local function needs a signature. An instance method may omit its signature: it has the signature of its class, with the instance's types in place of the class parameters. The `let` header keeps the argument names; a second style with parameter and result types in the header is not used.
+## Function signatures
+
+By default, exported functions, entry points, `foreign` declarations and functions with `@native` require a full signature directly above the definition. The compiler can infer the types of private and local functions, including recursive ones. Setting `[lint] require-signatures = "all"` requires a signature on every top-level function and every recursive local function. An instance method may omit its signature: it has the signature of its class, with the instance's types in place of the class parameters. The `let` header keeps the argument names; a second style with parameter and result types in the header is not used.
 
 ```flick
 # type UserId = UserId String

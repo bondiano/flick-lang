@@ -91,7 +91,7 @@ same_shape : Shape -> Shape -> Bool
 let same_shape a b = a == b
 
 loop_status : Int -> Status -> Int
-let rec loop_status n acc =
+let loop_status n acc =
   if n <= 0 then
     match acc with
     | Pending -> 0

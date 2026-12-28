@@ -23,7 +23,7 @@ let line (label, xs) = Platform.stdout_line (label ++ ": " ++ show xs)
 
 /// Counts down from `n`, built by recursion.
 countdown : Float -> Stream.Stream none none Float
-let rec countdown n =
+let countdown n =
   if n <= 0 then
     Stream.empty
   else

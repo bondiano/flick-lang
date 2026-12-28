@@ -1,7 +1,7 @@
 ---
 title: "Алгебра многочленов"
 description: "Разреженные многочлены как отсортированные пары (степень, коэффициент): линейное сложение слиянием и объединение через Monoid."
-source_hash: "77edc918356e0cdb"
+source_hash: "26b863c97658c1db"
 ---
 
 Эта короткая глава переносит во Flick заметку с HaskellWiki
@@ -28,7 +28,7 @@ type alias SparsePoly = List (Int, Int)
 
 // Assumes terms are sorted by strictly ascending exponent.
 add_poly : SparsePoly -> SparsePoly -> SparsePoly
-let rec add_poly xs ys =
+let add_poly xs ys =
   match (xs, ys) with
   | ([], right) -> right
   | (left, []) -> left
@@ -65,7 +65,7 @@ let example_sum = add_poly [(0, 1), (2, 1)] [(0, 1), (2, -1), (5, 3)]
 ```flick
 # type alias SparsePoly = List (Int, Int)
 # add_poly : SparsePoly -> SparsePoly -> SparsePoly
-# let rec add_poly xs ys =
+# let add_poly xs ys =
 #   match (xs, ys) with
 #   | ([], right) -> right
 #   | (left, []) -> left
@@ -88,7 +88,7 @@ let add_many_polys = List.fold_left add_poly [] _
 ```flick
 # type alias SparsePoly = List (Int, Int)
 # add_poly : SparsePoly -> SparsePoly -> SparsePoly
-# let rec add_poly xs ys =
+# let add_poly xs ys =
 #   match (xs, ys) with
 #   | ([], right) -> right
 #   | (left, []) -> left
@@ -122,7 +122,7 @@ let sum_polys = fold_map identity _
 ```flick
 # type alias SparsePoly = List (Int, Int)
 # add_poly : SparsePoly -> SparsePoly -> SparsePoly
-# let rec add_poly xs ys =
+# let add_poly xs ys =
 #   match (xs, ys) with
 #   | ([], right) -> right
 #   | (left, []) -> left
@@ -151,7 +151,7 @@ let mul_poly xs ys =
   List.fold_left (fun acc term -> add_poly acc (mul_term term ys)) [] xs
 
 int_pow : Int -> Int -> Int
-let rec int_pow base exp =
+let int_pow base exp =
   if exp <= 0 then
     1
   else if exp % 2 == 0 then

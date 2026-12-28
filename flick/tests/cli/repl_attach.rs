@@ -189,7 +189,7 @@ fn assert_http_attach_fuel_and_sigint(
             "--attach",
             sock_path,
             "--eval",
-            "spin : Int -> Int\nlet rec spin n = spin (n + 1)",
+            "spin : Int -> Int\nlet spin n = spin (n + 1)",
             "--eval",
             "spin 0",
         ])
@@ -230,7 +230,7 @@ fn assert_http_attach_fuel_and_sigint(
         let stdin = repl_child.stdin.as_mut().expect("repl stdin");
         writeln!(
             stdin,
-            "hang : Int -> Int\nlet rec hang n = hang (n + 1)\n\nhang 0"
+            "hang : Int -> Int\nlet hang n = hang (n + 1)\n\nhang 0"
         )
         .expect("write hang phrase");
         stdin.flush().expect("flush hang phrase");
@@ -316,7 +316,7 @@ greeting : String
 let greeting = "hello"
 
 keep_alive : Unit ->{Async, Host.Clock} Unit
-let rec keep_alive () =
+let keep_alive () =
   Effect.sleep (Result.with_default Duration.zero (Duration.millis 1000))
   keep_alive ()
 

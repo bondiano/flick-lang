@@ -1,7 +1,7 @@
 ---
 title: "08. Файловый ввод-вывод и слои"
 description: "Связываем print, read и load с сервисами хоста Flick, добавляем поиск std.lsp через переменные окружения и пишем переносимый слой Terminal для VM, Node и Go."
-source_hash: "8d1205c251ba402e"
+source_hash: "93780af882480bbf"
 ---
 
 import CourseChapter from "../../../../../components/CourseChapter.astro";
@@ -136,7 +136,7 @@ let std_candidates () =
     | None -> ["std.lsp", "../std.lsp"]
 
 first_readable : List String ->{Async, File.FileSystem} Option (String, String)
-let rec first_readable = fun
+let first_readable = fun
   | [] -> None
   | [path, ...rest] ->
     match read_file_option path with

@@ -94,7 +94,7 @@ let long n =
   List.length items + List.fold_left (fun a x -> (a * 3 + x) % 1009) 0 items
 
 spread : Int -> List Int
-let rec spread n =
+let spread n =
   if n <= 0 then [] else [for { x <- spread (n - 1) } yield x + n] ++ [n]
 "#;
 

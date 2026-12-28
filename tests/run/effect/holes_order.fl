@@ -13,7 +13,7 @@ label : String -> String -> String -> String
 let label open mid close = open ++ mid ++ close
 
 join_with : String -> List String -> String
-let rec join_with sep items =
+let join_with sep items =
   match items with
   | [] -> ""
   | [x] -> x

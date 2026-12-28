@@ -125,7 +125,7 @@ effect PairOps =
 type error Boom = Boom String
 
 deep_count : Int ->{Step} Int
-let rec deep_count n =
+let deep_count n =
   if n == 0 then 0 else deep_count (Step.step n)
 
 run_tail : Unit ->{} Int
@@ -300,7 +300,7 @@ fn a_child_that_never_waits_is_interrupted_after_its_first_turn() {
 import Fiber
 
 spin : Int ->{Async} Int
-let rec spin n = spin (n + 1)
+let spin n = spin (n + 1)
 
 main : Unit ->{Async} String
 let main () = scope s {

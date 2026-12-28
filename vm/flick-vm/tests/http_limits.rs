@@ -52,7 +52,7 @@ upload : ServerRequest ->{Async; Http.ServerError.HttpServerError} ServerRespons
 let upload request = Http.ServerResponse.text (Http.ServerRequest.text request) ok
 
 spin : Int -> Int
-let rec spin n = if n < 0 then n else spin (n + 1)
+let spin n = if n < 0 then n else spin (n + 1)
 
 spinning : ServerRequest ->{} ServerResponse
 let spinning _ = Http.ServerResponse.text (show (spin 0)) ok

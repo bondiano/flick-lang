@@ -175,7 +175,7 @@ let open_pool name salt =
 
 work_item : Pool^{s} -> Int -> Int
 let work_item (Pool info) x =
-  let rec spin k v =
+  let spin k v =
     if k <= 0 then v else spin (k - 1) ((v * 37 + info.salt + k) % 1009)
   spin 16 x
 
@@ -200,7 +200,7 @@ let run_cancel_burst () = scope {
 }
 
 run_bursts : Int -> Int -> Int -> Int ->{IO, Async} (Int, Int, Int)
-let rec run_bursts rem acc kept errs =
+let run_bursts rem acc kept errs =
   if rem <= 0 then (acc, kept, errs)
   else
     let (c, k) = run_ok_burst ()

@@ -41,7 +41,7 @@ let queue_part () =
           let batch_size = 256
           let total = 100000
           feed : Int ->{Async, State} Unit
-          let rec feed i =
+          let feed i =
             if i > total then
               ignore (Queue.end q)
             else

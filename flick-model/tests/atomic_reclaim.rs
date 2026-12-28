@@ -16,7 +16,7 @@ import Host
 import Platform
 
 churn : AtomicRef.AtomicRef String -> Int -> Int ->{State} Unit
-let rec churn ref current limit =
+let churn ref current limit =
   if current > limit then
     ()
   else

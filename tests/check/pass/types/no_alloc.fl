@@ -9,7 +9,7 @@ let twice x = x + x
 @no_alloc when wasm || (vm && !js)
 /// Adds the numbers from `n` down.
 sum : Int -> Int -> Int
-let rec sum n total = if n == 0 then total else sum (n - 1) (total + n)
+let sum n total = if n == 0 then total else sum (n - 1) (total + n)
 
 @inline never
 quad : Int -> Int

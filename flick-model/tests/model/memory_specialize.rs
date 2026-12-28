@@ -210,7 +210,7 @@ let opt_map f opt =
   | Some x -> Some (f x)
 
 sum_list : Int -> List Int -> Int
-let rec sum_list acc xs =
+let sum_list acc xs =
   match xs with
   | [] -> acc
   | [h, ...t] -> sum_list (acc + h) t
@@ -343,7 +343,7 @@ type Inner = Inner String Int
 type Outer = Outer Inner Int
 
 poly_bounce : forall a. Int -> a -> a
-let rec poly_bounce n x =
+let poly_bounce n x =
   if n <= 0 then x
   else
     let pair = poly_bounce (n - 1) (x, x)
@@ -471,13 +471,13 @@ module Main exposing (main)
 type IntList = Nil | Cons Int IntList
 
 bump : IntList -> IntList
-let rec bump xs =
+let bump xs =
   match xs with
   | Nil -> Nil
   | Cons h t -> Cons (h + 1) (bump t)
 
 sum : IntList -> Int
-let rec sum xs =
+let sum xs =
   match xs with
   | Nil -> 0
   | Cons h t -> h + sum t

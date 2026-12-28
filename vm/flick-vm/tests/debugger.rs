@@ -17,7 +17,7 @@ use debugger_support::{
 const FACT: &str = "module Main exposing (run)
 
 fact : Int -> Int
-let rec fact n =
+let fact n =
   if n <= 1 then 1
   else n * fact (n - 1)
 
@@ -252,7 +252,7 @@ fn a_breakpoint_on_a_line_without_code_moves_to_the_next_line_with_code() {
 const REGION: &str = "module Main exposing (run)
 
 sum_to : Int -> Int -> Int
-let rec sum_to acc n =
+let sum_to acc n =
   if n <= 0 then acc
   else sum_to (acc + n) (n - 1)
 

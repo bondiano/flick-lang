@@ -29,7 +29,7 @@ let inspect_trie t =
   t
 
 tail_fill_trie : Int -> Trie.Trie Int -> Trie.Trie Int
-let rec tail_fill_trie n acc =
+let tail_fill_trie n acc =
   if n <= 0 then acc else tail_fill_trie (n - 1) (Trie.insert ("k" ++ show n) n acc)
 
 fail_if_two : Int ->{; Boom} Int

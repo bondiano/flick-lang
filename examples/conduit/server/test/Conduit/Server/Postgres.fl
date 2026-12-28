@@ -22,7 +22,7 @@ let docker = ChildProcess.make "docker" _
 /// Waits until the server in the container answers over TCP: while it
 /// initializes it listens on its socket only.
 ready : String -> Int ->{Host.Process, Async; PlatformError.PlatformError, NotReady} Unit
-let rec ready id tries =
+let ready id tries =
   let probe = ["exec", id, "psql", "-h", "127.0.0.1", "-U", "postgres", "-c", "select 1"]
   if ChildProcess.exit_code (docker probe) == 0 then
     ()

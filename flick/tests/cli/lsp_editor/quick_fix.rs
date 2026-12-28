@@ -161,7 +161,7 @@ fn signature_quick_fix_makes_the_module_check() {
 
 #[test]
 fn rec_quick_fix_and_diagnostics_update_on_change() {
-    let text = "module App.Fib exposing (..)\n\nfib : Float -> Float\nlet fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)\n";
+    let text = "module App.Fib exposing (..)\n\nfib : Float -> Float\nlet rec fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)\n";
     let dir = project(
         "lsp_rec_fix",
         &[("flick.toml", LIB), ("src/App/Fib.fl", text)],
@@ -171,21 +171,21 @@ fn rec_quick_fix_and_diagnostics_update_on_change() {
     let mut lsp = Lsp::start(&dir);
     lsp.notify("textDocument/didOpen", &json!({ "textDocument": { "uri": uri(&file), "languageId": "flick", "version": 1, "text": text } }));
     let reported = lsp.diagnostics(&uri(&file));
-    let t017 = reported
+    let t149 = reported
         .iter()
-        .find(|d| d["code"] == "FLICK-T017")
+        .find(|d| d["code"] == "FLICK-T149")
         .unwrap_or_else(|| panic!("{reported:?}"));
     let actions = lsp.request(
         "textDocument/codeAction",
-        &json!({ "textDocument": doc, "range": t017["range"], "context": { "diagnostics": [t017] } }),
+        &json!({ "textDocument": doc, "range": t149["range"], "context": { "diagnostics": [t149] } }),
     );
     let edit = &actions["result"][0]["edit"]["changes"][uri(&file)][0];
     let mut fixed = text.to_owned();
-    fixed.insert_str(
-        offset(text, &edit["range"]["start"]),
+    fixed.replace_range(
+        offset(text, &edit["range"]["start"])..offset(text, &edit["range"]["end"]),
         edit["newText"].as_str().expect("text"),
     );
-    assert!(fixed.contains("let rec fib n ="), "{fixed}");
+    assert_eq!(fixed, text.replace("let rec fib", "let fib"));
 
     // The incomplete edit reports an error, then the completed edit clears it.
     let typing = text.replace("fib (n - 2)", "fib (n -");

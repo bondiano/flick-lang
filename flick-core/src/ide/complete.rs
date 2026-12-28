@@ -271,7 +271,12 @@ impl Ide<'_> {
         };
         // a hole after a space, as at the end of `f x `, is in the scope of `x`
         let scope = hole(text, offset).unwrap_or(offset);
-        for (name, binder) in locals::in_scope(&m.tree, scope, text).into_iter().rev() {
+        for (name, binder) in locals::in_scope_with(&m.tree, scope, text, &|range| {
+            m.typing.recursive_lets.contains(&range)
+        })
+        .into_iter()
+        .rev()
+        {
             let ty = m
                 .typing
                 .types

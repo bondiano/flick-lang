@@ -79,7 +79,7 @@ fn indexed_module(functions: usize, grows: bool) -> String {
     for i in 0..functions {
         let _ = write!(
             out,
-            "\nturn{i} : Expr Bool -> Expr Bool\nlet rec turn{i} e =\n  match e with\n  | Flag b -> Flag (not b)\n  | If c t f -> If c (turn{i} t) (turn{i} f)\n  | Apply _ _ -> If e (Flag false) (Flag true)\n"
+            "\nturn{i} : Expr Bool -> Expr Bool\nlet turn{i} e =\n  match e with\n  | Flag b -> Flag (not b)\n  | If c t f -> If c (turn{i} t) (turn{i} f)\n  | Apply _ _ -> If e (Flag false) (Flag true)\n"
         );
     }
     out

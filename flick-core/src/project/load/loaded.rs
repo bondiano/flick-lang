@@ -172,7 +172,7 @@ impl Loader<'_> {
 
     #[cfg(feature = "contracts")]
     pub(super) fn has_selected_contracts(&self) -> bool {
-        self.prove_contracts
+        self.mode == Mode::Prove
             && self
                 .modules
                 .iter()

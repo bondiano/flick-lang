@@ -19,20 +19,20 @@ let cons xs = xs
 
 // each arm says which case of `Add` runs
 append : forall n m a. Vec n a -> Vec m a -> Vec (Add n m) a
-let rec append xs ys =
+let append xs ys =
   match xs with
   | VNil -> ys
   | VCons x rest -> VCons x (append rest ys)
 
 append_cons_first : forall n m a. Vec n a -> Vec m a -> Vec (Add n m) a
-let rec append_cons_first xs ys =
+let append_cons_first xs ys =
   match xs with
   | VCons x rest -> VCons x (append_cons_first rest ys)
   | VNil -> ys
 
 // an inner arm computes with what the outer one learned
 append_three : forall n m o a. Vec n a -> Vec m a -> Vec o a -> Vec (Add n (Add m o)) a
-let rec append_three xs ys zs =
+let append_three xs ys zs =
   match xs with
   | VNil ->
     match ys with
@@ -57,7 +57,7 @@ sized : Vec (Add i j) a -> Vec i a -> Vec j a -> Vec (Add i j) a
 let sized out _ _ = out
 
 append_late : forall n m a. Vec n a -> Vec m a -> Vec (Add n m) a
-let rec append_late xs ys =
+let append_late xs ys =
   match xs with
   | VNil -> sized ys xs ys
   | VCons x rest -> sized (VCons x (append_late rest ys)) xs ys

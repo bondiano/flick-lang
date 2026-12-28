@@ -163,7 +163,7 @@ let safe stops =
   name
 
 later : String -> String
-let rec later s = if s == "" then missing 0 else later ""
+let later s = if s == "" then missing 0 else later ""
 
 alias : List String -> String
 let alias = Route.first

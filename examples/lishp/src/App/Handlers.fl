@@ -27,7 +27,7 @@ let std_candidates () =
     | None -> ["std.lsp", "../std.lsp"]
 
 first_readable : List String ->{Async, File.FileSystem} Option (String, String)
-let rec first_readable = fun
+let first_readable = fun
   | [] -> None
   | [path, ...rest] ->
     match read_file_option path with

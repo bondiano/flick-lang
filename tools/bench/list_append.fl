@@ -14,7 +14,7 @@ let rounds = 4
 
 /// Append `n` values one at a time via `acc ++ [x]`.
 grow : Int -> Int -> Int -> List Int -> List Int
-let rec grow i n base acc = if i == n then acc else grow (i + 1) n base (acc ++ [base + i])
+let grow i n base acc = if i == n then acc else grow (i + 1) n base (acc ++ [base + i])
 
 sum : List Int -> Int
 let sum = List.fold_left (+) 0
@@ -23,7 +23,7 @@ main : Unit ->{Host.Console} Unit
 let main () =
   let shared = grow 0 500 1 []
   loop : Int -> Int -> Int
-  let rec loop r acc =
+  let loop r acc =
     if r == rounds then
       acc
     else

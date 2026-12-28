@@ -167,13 +167,13 @@ from_owned_list : Send (Owned r) => List (Owned r) ->{Alloc} OwnedArray (Owned r
 let from_owned_list xs = raw_from_list xs
 
 reverse_linear : forall (linear a). List a -> List a -> List a
-let rec reverse_linear xs acc =
+let reverse_linear xs acc =
   match xs with
   | [] -> acc
   | [x, ...rest] -> reverse_linear rest ([x] ++ acc)
 
 build_owned : Int -> Int -> (Int ->{Alloc} Owned r)^c -> List (Owned r) ->{Alloc} List (Owned r)
-let rec build_owned i n f acc =
+let build_owned i n f acc =
   if i >= n then
     reverse_linear acc []
   else

@@ -1,7 +1,7 @@
 ---
 title: "GADT для чайников"
 description: "Разбираем GADT шаг за шагом: от псевдонимов типов через функции на уровне типов и классы типов к конструкторам, которые сами задают свой тип результата."
-source_hash: "33f574953514f30a"
+source_hash: "b8c6618cbc6ac962"
 ---
 
 Обобщённые алгебраические типы данных (GADT) поначалу кажутся загадочными: те,
@@ -460,7 +460,7 @@ type Term a =
   | If (Term Bool) (Term a) (Term a) : Term a
 
 eval : forall a. Term a -> a
-let rec eval = fun
+let eval = fun
   | Lit n -> n
   | IsZero x -> eval x == 0
   | Pair x y -> (eval x, eval y)
@@ -508,13 +508,13 @@ let bad = IsZero (IsZero (Lit 0))
 #   | Pair (Term x) (Term y) : Term (x, y)
 #   | If (Term Bool) (Term a) (Term a) : Term a
 # eval : forall a. Term a -> a
-# let rec eval = fun
+# let eval = fun
 #   | Lit n -> n
 #   | IsZero x -> eval x == 0
 #   | Pair x y -> (eval x, eval y)
 #   | If cond yes no -> if eval cond then eval yes else eval no
 eval_int : Term Int -> Int
-let rec eval_int = fun
+let eval_int = fun
   | Lit n -> n
   | If cond yes no -> if eval cond then eval_int yes else eval_int no
 ```

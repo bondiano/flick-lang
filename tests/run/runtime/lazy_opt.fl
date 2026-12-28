@@ -18,7 +18,7 @@ let counted runs n =
   n * 2
 
 work : Int -> Int
-let rec work n = if n <= 0 then 1 else n + work (n - 1)
+let work n = if n <= 0 then 1 else n + work (n - 1)
 
 dropped : Lazy r e Int -> Int -> Int
 let dropped _ n = n
@@ -56,7 +56,7 @@ let main () =
   Platform.stdout_line "\{picked} \{unpicked}"
   Platform.stdout_line "runs: \{Ref.get runs}"
 
-  // O4: pure loop-invariant lazies hoisted out of while, for, let rec, nested, branch, direct
+  // O4: pure loop-invariant lazies hoisted out of while, for, recursion, nested, branch, direct
   let mut wi = 0
   let mut wsum = 0
   while wi < 3 do {
@@ -70,7 +70,7 @@ let main () =
     fsum = fsum + item + await l
   }
   go : Int -> Int ->{State, Async} Int
-  let rec go n acc =
+  let go n acc =
     if n <= 0 then
       acc
     else

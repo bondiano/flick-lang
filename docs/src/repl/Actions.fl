@@ -130,7 +130,7 @@ let open_invitation old peer visible =
   visible || (room_invitation peer && not (room_invitation old))
 
 max_cell_id : List Cell -> Int
-let rec max_cell_id cells =
+let max_cell_id cells =
   match cells with
   | [] -> 0
   | [c, ...rest] ->
@@ -414,7 +414,7 @@ let split_first_word s =
   let trimmed = String.trim_start s
   let len = String.length trimmed
   find_end : Int -> Int
-  let rec find_end idx =
+  let find_end idx =
     if idx >= len then
       len
     else
@@ -462,7 +462,7 @@ let parse_bc_args locale rest =
       "usage: `:bc [--all] [--debug|--release] <phrase>`"
       "использование: `:bc [--all] [--debug|--release] <фраза>`"
   step : String -> BcFlags -> Result String { phrase : String; release : Bool; bc_scope : String }
-  let rec step current flags =
+  let step current flags =
     let trimmed = String.trim_start current
     if trimmed == "" then
       Err usage
@@ -490,7 +490,7 @@ let parse_alloc_args locale rest =
       "usage: `:alloc [--check-leaks] <expr>`"
       "использование: `:alloc [--check-leaks] <выражение>`"
   step : String -> Bool -> Result String { expr : String; check_leaks : Bool }
-  let rec step current check_leaks =
+  let step current check_leaks =
     let trimmed = String.trim_start current
     if trimmed == "" then
       Err usage
@@ -527,7 +527,7 @@ let parse_time_args locale rest =
   let usage =
     tr locale "usage: `:time [--runs <N>] <expr>`" "использование: `:time [--runs <N>] <выражение>`"
   step : String -> Int -> Result String { expr : String; runs : Int }
-  let rec step current runs =
+  let step current runs =
     let trimmed = String.trim_start current
     if trimmed == "" then
       Err usage
@@ -571,7 +571,7 @@ let parse_search_args locale rest =
       "usage: `:search [--all] <type-or-name>`"
       "использование: `:search [--all] <тип-или-имя>`"
   step : String -> Bool -> Result String { query : String; all : Bool }
-  let rec step current all =
+  let step current all =
     let trimmed = String.trim_start current
     if trimmed == "" then
       Err usage
@@ -597,7 +597,7 @@ let parse_ir_args locale rest =
   let usage =
     tr locale "usage: `:ir [--opt] [--all] <phrase>`" "использование: `:ir [--opt] [--all] <фраза>`"
   step : String -> Bool -> Bool -> Result String { phrase : String; opt : Bool; all : Bool }
-  let rec step current opt all =
+  let step current opt all =
     let trimmed = String.trim_start current
     if trimmed == "" then
       Err usage
@@ -825,7 +825,7 @@ let parse_pos_int raw =
   let trimmed = String.trim raw
   let len = String.length trimmed
   step : Int -> Int -> Option Int
-  let rec step idx acc =
+  let step idx acc =
     if idx >= len then
       if acc > 0 then Some acc else None
     else
@@ -1032,7 +1032,7 @@ let edit_distance_capped a b =
   let la = String.length a
   let lb = String.length b
   step : Int -> Int -> Int -> Int
-  let rec step i j budget =
+  let step i j budget =
     if budget < 0 then
       3
     else if i >= la then
@@ -1053,7 +1053,7 @@ let suggest_commands cmd =
   let scored = List.map (_1, edit_distance_capped cmd _1) web_repl_commands
   let close = List.filter (fun (_, d) -> d <= 2) scored
   min_dist : List (String, Int) -> Int -> Int
-  let rec min_dist items best =
+  let min_dist items best =
     match items with
     | [] -> best
     | [(_, d), ...rest] -> min_dist rest (min_int d best)

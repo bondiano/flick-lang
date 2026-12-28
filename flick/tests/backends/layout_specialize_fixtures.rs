@@ -19,7 +19,7 @@ let opt_map f opt =
   | Some x -> Some (f x)
 
 fold_sum : (a -> a -> a) -> a -> List a -> a
-let rec fold_sum add acc xs =
+let fold_sum add acc xs =
   match xs with
   | [] -> acc
   | [h, ...t] -> fold_sum add (add acc h) t
@@ -60,7 +60,7 @@ import Std.Base exposing (identity)
 
 // 1. Polymorphic recursion (compiles once over boxed cells)
 poly_bounce : forall a. Int -> a -> a
-let rec poly_bounce n x =
+let poly_bounce n x =
   if n <= 0 then x
   else
     let pair = poly_bounce (n - 1) (x, x)

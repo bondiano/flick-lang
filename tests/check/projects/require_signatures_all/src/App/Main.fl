@@ -10,9 +10,9 @@ let priv_add a b = a + b + 1
 
 sum_to : Int -> Int
 let sum_to n =
-  let rec count k = if k == 0 then 0 else priv_add k (count (k - 1))
+  let count k = if k == 0 then 0 else priv_add k (count (k - 1))
   let mut_sum = mut {
-    let rec go k =
+    let go k =
       if k == 0 then
         0
       else
@@ -21,5 +21,5 @@ let sum_to n =
     go n
   }
   count n + mut_sum
-//~ FLICK-T004 @13:3-13:69 function `count` needs a signature right above its `let`
+//~ FLICK-T004 @13:3-13:65 function `count` needs a signature right above its `let`
 //~ FLICK-T004 @15:5-20:29 function `go` needs a signature right above its `let`

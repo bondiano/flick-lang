@@ -38,10 +38,10 @@ let super_equal () =
 type Trap = Trap
 
 spin_bool : Unit -> Bool
-let rec spin_bool () = spin_bool ()
+let spin_bool () = spin_bool ()
 
 spin_order : Unit -> Ordering
-let rec spin_order () = spin_order ()
+let spin_order () = spin_order ()
 
 instance Eq Trap =
   let eq _ _ = spin_bool ()

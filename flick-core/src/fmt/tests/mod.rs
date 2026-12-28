@@ -24,6 +24,7 @@ mod orelse;
 mod plugins;
 mod provide;
 mod record_punning;
+mod recursion;
 mod sections;
 mod storage;
 mod type_let;
