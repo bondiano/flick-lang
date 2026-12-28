@@ -1,0 +1,11 @@
+empty: None == None
+single_hit: Some 0 == Some 0
+single_lo: None == None
+single_hi: None == None
+first: Some 0 == Some 0
+last: Some 5 == Some 5
+mid: Some 4 == Some 4
+miss_lo: None == None
+miss_mid: None == None
+miss_hi: None == None
+dups: true true

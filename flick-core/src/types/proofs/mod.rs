@@ -20,6 +20,8 @@ mod formula;
 mod interval;
 mod lengths;
 mod logic;
+#[cfg(test)]
+mod loop_props;
 mod loops;
 #[cfg(test)]
 mod props;

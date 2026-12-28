@@ -1,0 +1,63 @@
+// Binary Search using `List.get_proven` matches `List.get` across empty,
+// singleton, endpoints, middle, missing, and duplicate inputs (#2764).
+module App.Main exposing (main)
+
+import Host
+import List
+import Platform
+
+binary_search_get : Int -> List Int -> Option Int
+let binary_search_get target values =
+  let mut low = 0
+  let mut high = List.length values
+  loop {
+    if low >= high then break None
+    let middle = low + (high - low) / 2
+    match List.get middle values with
+    | None -> break None
+    | Some value ->
+      if value == target then break (Some middle)
+      if value < target then low = middle + 1 else high = middle
+  }
+
+binary_search_proven : Int -> List Int -> Option Int
+let binary_search_proven target values =
+  let mut low = 0
+  let mut high = List.length values
+  loop {
+    if low >= high then break None
+    let middle = low + (high - low) / 2
+    let value = List.get_proven middle values
+    if value == target then break (Some middle)
+    if value < target then low = middle + 1 else high = middle
+  }
+
+valid_duplicate_hit : Int -> List Int -> Option Int -> Bool
+let valid_duplicate_hit target values hit =
+  match hit with
+  | None -> false
+  | Some idx -> idx >= 0 && idx < List.length values && List.get idx values == Some target
+
+check_pair : String -> Int -> List Int -> String
+let check_pair label target values =
+  let a = binary_search_get target values
+  let b = binary_search_proven target values
+  label ++ ": " ++ show a ++ " == " ++ show b
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let xs = [-1, 0, 3, 5, 9, 12]
+  Platform.stdout_line (check_pair "empty" 1 [])
+  Platform.stdout_line (check_pair "single_hit" 7 [7])
+  Platform.stdout_line (check_pair "single_lo" 5 [7])
+  Platform.stdout_line (check_pair "single_hi" 9 [7])
+  Platform.stdout_line (check_pair "first" (-1) xs)
+  Platform.stdout_line (check_pair "last" 12 xs)
+  Platform.stdout_line (check_pair "mid" 9 xs)
+  Platform.stdout_line (check_pair "miss_lo" (-10) xs)
+  Platform.stdout_line (check_pair "miss_mid" 2 xs)
+  Platform.stdout_line (check_pair "miss_hi" 100 xs)
+  let dups = [1, 2, 2, 2, 3]
+  let dup_get = valid_duplicate_hit 2 dups (binary_search_get 2 dups)
+  let dup_proven = valid_duplicate_hit 2 dups (binary_search_proven 2 dups)
+  Platform.stdout_line ("dups: " ++ show dup_get ++ " " ++ show dup_proven)
