@@ -69,7 +69,7 @@ fn same_with_the_report(name: &str, target: &str, main: &str, report: &str) {
 
 fn check(target: &str) {
     let report =
-        fixture("resources").replace("tests/run/runtime/resource_report.fl", "src/App/Main.fl");
+        fixture("resources").replace("runtime/resource_report.fl", "src/App/Main.fl");
     let name = format!("resources_{target}");
     same_with_the_report(&name, target, &fixture("fl"), &report);
     let name = format!("resources_dying_{target}");
