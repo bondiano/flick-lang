@@ -35,6 +35,7 @@ pub(crate) mod children;
 mod class_members;
 mod classes;
 mod comprehension;
+mod const_eval;
 mod convert;
 mod debug;
 mod decls;

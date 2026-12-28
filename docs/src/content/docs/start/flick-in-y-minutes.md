@@ -477,7 +477,7 @@ let trace x = CallSite.place ++ " " ++ label x
 
 ## 12. Contracts, proofs and laws
 
-`flick prove` checks function contracts. `flick check` only type-checks these clauses. They add no runtime checks.
+`flick check` rejects `spend 10 12` because `12 <= 10` is false. To [verify the contract](../../reference/proofs/#function-contracts) for all allowed inputs, run `flick prove`. Neither clause adds a runtime check.
 
 ```flick
 spend : Int -> Int -> Int

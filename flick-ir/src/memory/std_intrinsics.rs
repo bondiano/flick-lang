@@ -309,6 +309,7 @@ impl ListIntrinsic {
 /// `packages/core/src/Instances.fl`, and `packages/std/src/Std/Base.fl`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ListCallbackIntrinsic {
+    Map,
     MapIndexed,
     Filter,
     FilterMap,
@@ -326,7 +327,8 @@ impl ListCallbackIntrinsic {
     pub const fn arity(self) -> usize {
         match self {
             Self::Fold | Self::FoldRight => 3,
-            Self::MapIndexed
+            Self::Map
+            | Self::MapIndexed
             | Self::Filter
             | Self::FilterMap
             | Self::FlatMap
@@ -341,7 +343,8 @@ impl ListCallbackIntrinsic {
     pub const fn callback_arity(self) -> usize {
         match self {
             Self::MapIndexed | Self::Fold | Self::FoldRight => 2,
-            Self::Filter
+            Self::Map
+            | Self::Filter
             | Self::FilterMap
             | Self::FlatMap
             | Self::Find

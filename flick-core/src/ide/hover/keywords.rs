@@ -132,12 +132,14 @@ impl Ide<'_> {
             K::RequireKw => (
                 "require …",
                 "Contract precondition (`Bool` of the function's parameters). \
-                 Unchecked by `flick check`; run `flick prove` to verify.",
+                 `flick check` rejects direct calls in this module when constant arguments \
+                 violate this condition. Use `flick prove` to verify calls in contracted functions.",
             ),
             K::EnsureKw => (
                 "ensure …",
                 "Contract postcondition (`Result -> Bool`). \
-                 Unchecked by `flick check`; run `flick prove` to verify.",
+                 `flick check` checks the type. Use `flick prove` to verify the result \
+                 for all inputs that meet the preconditions.",
             ),
             _ => return None,
         };

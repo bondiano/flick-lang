@@ -74,6 +74,62 @@ fn a_playground_program_runs_on_flicks_own_runtime() {
 }
 
 #[test]
+fn playground_checks_constant_preconditions_across_edits() {
+    let source = r"module Main exposing (..)
+
+import Host
+import Platform
+
+// 💰
+withdraw : Int -> Int -> Int
+let withdraw balance amount where require (0 <= amount && amount <= balance) =
+  balance - amount
+
+main : Unit ->{Host.Console} Unit
+let main () = Platform.stdout_line (show (withdraw 1000 350))
+";
+    let mut session = Session::new();
+    assert_eq!(session.update(source), "[]");
+
+    let call = "withdraw (-1000) 150505";
+    let invalid = source.replace("withdraw 1000 350", call);
+    let diagnostics: Value = serde_json::from_str(&session.update(&invalid)).expect("JSON");
+    let assert_span = |location: &Value, text: &str| {
+        let start = invalid
+            .split_once(text)
+            .expect("span")
+            .0
+            .encode_utf16()
+            .count();
+        assert_eq!(location["from"], start, "{diagnostics}");
+        assert_eq!(
+            location["to"],
+            start + text.encode_utf16().count(),
+            "{diagnostics}"
+        );
+    };
+    let error = &diagnostics[0];
+    assert_eq!(error["code"], "FLICK-T148", "{diagnostics}");
+    assert_eq!(error["severity"], "error");
+    let message = error["message"].as_str().expect("message");
+    assert!(message.contains("balance = -1000"), "{message}");
+    assert!(message.contains("amount = 150505"), "{message}");
+    assert_span(error, call);
+    assert_span(
+        &error["related"][0],
+        "require (0 <= amount && amount <= balance)",
+    );
+
+    assert_eq!(
+        session.update(&invalid.replace(call, "withdraw 1000 (500 + 500)")),
+        "[]"
+    );
+    let dynamic = source.replace("withdraw 1000 350", "spend 350")
+        + "\nspend : Int -> Int\nlet spend amount = withdraw 1000 amount\n";
+    assert_eq!(session.update(&dynamic), "[]");
+}
+
+#[test]
 fn callback_note_tracks_utf16_positions_across_edits() {
     let source = "module Main exposing (..)\n\n// 🌙\nlabels : List Int -> List Int\nlet labels xs = xs |> List.map (fun _ -> \"ошибка🌙\")\n";
     let literal = "\"ошибка🌙\"";

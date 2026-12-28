@@ -61,6 +61,8 @@ pub struct GenericListCbState<H: ListVmHeap> {
     pub(super) offset: usize,
     pub(super) len: usize,
     pub(super) idx: usize,
+    /// Whether a map changes `list` itself, which nothing else has.
+    pub(super) in_place: bool,
     pub(super) acc: Option<H::Val>,
     pub(super) out: Vec<H::Val>,
     pub(super) out_second: Vec<H::Val>,
@@ -112,7 +114,7 @@ impl<H: ListVmHeap> GenericListCbState<H> {
         self.call = CallStage::Second;
         match self.op {
             ListCallbackIntrinsic::MapIndexed | ListCallbackIntrinsic::Fold => {
-                self.elem_dup(heap, self.idx)
+                self.elem(heap, self.idx)
             }
             ListCallbackIntrinsic::FoldRight => Ok(self.acc.take().expect("fold_right acc")),
             _ => unreachable!("verified binary callback"),
@@ -152,7 +154,11 @@ impl<H: ListVmHeap> GenericListCbState<H> {
         self.drop_all_mut(heap)
     }
 
-    pub(super) fn elem_dup(&self, heap: &mut H, index: usize) -> Result<H::Val, Error> {
+    /// The item at `index`, which the list keeps unless a map changes it in place.
+    pub(super) fn elem(&self, heap: &mut H, index: usize) -> Result<H::Val, Error> {
+        if self.in_place {
+            return heap.swap_item(&self.list, index, H::unit_val());
+        }
         heap.elem_dup(self.backing, self.offset + index)
     }
 
@@ -257,7 +263,12 @@ pub fn start_list_cb_on<H: ListVmHeap>(
         return empty_result(heap, op, acc).map(GenericListCbStep::Return);
     }
 
-    let out = if op == ListCallbackIntrinsic::MapIndexed {
+    let is_map = matches!(
+        op,
+        ListCallbackIntrinsic::Map | ListCallbackIntrinsic::MapIndexed
+    );
+    let in_place = is_map && heap.is_own_list(&list)?;
+    let out = if is_map && !in_place {
         Vec::with_capacity(len)
     } else {
         Vec::new()
@@ -275,6 +286,7 @@ pub fn start_list_cb_on<H: ListVmHeap>(
         offset,
         len,
         idx,
+        in_place,
         acc,
         out,
         out_second: Vec::new(),
@@ -312,7 +324,7 @@ pub fn resume_list_cb_on<H: ListVmHeap>(
     if state.is_binary_callback() && state.call == CallStage::First {
         let second_arg = match state.op {
             ListCallbackIntrinsic::MapIndexed | ListCallbackIntrinsic::Fold => {
-                match state.elem_dup(heap, state.idx) {
+                match state.elem(heap, state.idx) {
                     Ok(arg) => arg,
                     Err(err) => {
                         let _ = heap.drop_val(returned);

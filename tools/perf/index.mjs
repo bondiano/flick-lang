@@ -39,6 +39,7 @@ export {
   benchCounterValues,
   expectedMtlChecksum,
   expectedNumericChecksum,
+  expectedRowsChecksum,
   expectedValidationChecksum,
   formatVmComparisonTable,
   parseVmStats,

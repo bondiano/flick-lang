@@ -9,9 +9,9 @@ use super::super::emit_ops_arith::{emit_box_i32, push_ops};
 use super::super::layout::TAG_INT;
 use super::super::layout::{GL_FUEL, mem0};
 use super::callbacks::{
-    Locals, emit_add, emit_add_all, emit_empty, emit_find, emit_item, emit_times,
+    Locals, emit_add, emit_add_all, emit_empty, emit_find, emit_is_own, emit_item, emit_put,
+    emit_times,
 };
-use super::counts::{COUNT, address, is_new};
 use super::emit::{
     AUX, FIRST_SLOT, SLOTS, bail_if, emit_expect_object, emit_has_tag, emit_view_of, set_slot,
 };
@@ -157,40 +157,14 @@ fn emit_set(em: &mut FnEmitter<'_, '_>, args: &[u32]) {
         unreachable!("`List.set` takes three arguments");
     };
     emit_count(em, kind, args, &l);
-    is_new(&mut em.f, list);
-    em.push_if(BlockType::Result(ValType::I32));
-    // a slice has its items somewhere else
-    address(&mut em.f, list);
-    push_ops(
-        em,
-        &[
-            I::LocalGet(l.first),
-            I::I32Eq,
-            I::LocalGet(l.first),
-            I::I32Load(mem0(COUNT, 2)),
-            I::I32Const(1),
-            I::I32Eq,
-            I::I32And,
-        ],
-    );
-    em.push_else();
-    em.f.instruction(&I::I32Const(0));
-    em.pop_end();
+    emit_is_own(em, list, l.first);
     let is_clean = em.f.is_clean;
     em.push_if(BlockType::Result(ValType::I64));
     push_ops(em, &[I::LocalGet(index), I::I32WrapI64, I::LocalTee(l.at)]);
     push_ops(em, &[I::LocalGet(l.len), I::I32LtU]);
     em.push_if(BlockType::Empty);
     emit_item(em, l.first, l.at, l.result);
-    em.heap_store(&[
-        I::LocalGet(l.first),
-        I::LocalGet(l.at),
-        I::I32Const(3),
-        I::I32Shl,
-        I::I32Add,
-        I::LocalGet(item),
-        I::I64Store(mem0(FIRST_SLOT, 3)),
-    ]);
+    emit_put(em, l.first, l.at, item);
     push_ops(em, &[I::LocalGet(l.result), I::LocalSet(item)]);
     em.pop_end();
     em.drop_value(item);

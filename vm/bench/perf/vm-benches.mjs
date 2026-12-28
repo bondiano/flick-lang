@@ -1,4 +1,4 @@
-// Ported VM benchmark workloads (`numeric`, `validation`, `mtl`): builds and
+// Ported VM benchmark workloads (`numeric`, `validation`, `mtl`, `rows`): builds and
 // runs each workload on VM (default tier via standalone `flick-vm run`), JS
 // release, Go, and the non-budgeted TypeScript + Effect comparison scripts,
 // verifying every target's stdout against an independent checksum and
@@ -81,6 +81,16 @@ export const expectedMtlChecksum = (rounds = 1000) => {
     checksum = (checksum + (ok ? 1000 : 0) + completed * 100 + Math.trunc(remaining)) | 0;
   }
   return String(checksum);
+};
+
+/** Independent reference for `Bench.Rows`: each row on its own, since a pass reads no other row. */
+export const expectedRowsChecksum = (rows = 10_000, passes = 100) => {
+  let sum = 0;
+  for (let i = 0; i < rows; i++) {
+    const added = ((i * 7) % 100) * (i % 13);
+    sum += (added * passes + (passes * (passes + 1)) / 2) % 10007;
+  }
+  return String(sum);
 };
 
 /** Throws immediately if `actualStdout.trim()` does not match `expected`. */
@@ -194,7 +204,7 @@ const stageMtlProject = (root) => {
   return dir;
 };
 
-/** Builds and measures `numeric`, `validation`, and `mtl` across VM, JS, Go, and TS+Effect. */
+/** Builds and measures each workload across VM, JS, Go, and TS+Effect. */
 export const runVmBenchmarks = ({ root, flick, vmRuntime, withGo, vmRuns = 11, compareRuns = 5 }) => {
   const mtlProject = stageMtlProject(root);
   const workloads = [
@@ -215,6 +225,12 @@ export const runVmBenchmarks = ({ root, flick, vmRuntime, withGo, vmRuns = 11, c
       projectDir: mtlProject,
       expected: expectedMtlChecksum(),
       tsEffect: path.join(root, "vm/bench/perf/vm-benches/ts-effect/mtl.mts"),
+    },
+    {
+      name: "rows",
+      projectDir: path.join(root, "vm/bench/perf/vm-benches/rows"),
+      expected: expectedRowsChecksum(),
+      tsEffect: path.join(root, "vm/bench/perf/vm-benches/ts-effect/rows.mts"),
     },
   ];
 
