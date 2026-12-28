@@ -27,7 +27,7 @@ import Monoids
 import std.Monoids as Std
 import App.Both
 import Box
-import box.Trie as Pins
+import my-box.Trie as Pins
 
 type alias User = { name : String; age : Int }
   deriving Schema
@@ -57,7 +57,7 @@ fn files(target: &str) -> Vec<(String, String)> {
         (
             "app/flick.toml",
             format!(
-                "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n[build]\ntarget = \"{target}\"\n\n[tools]\n\"flick/go\" = [\"go\"]\n\n[dependencies]\n{std}box = {{ path = \"../box\" }}\n"
+                "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\n[build]\ntarget = \"{target}\"\n\n[tools]\n\"flick/go\" = [\"go\"]\n\n[dependencies]\n{std}my-box = {{ path = \"../my-box\" }}\n"
             ),
         ),
         ("app/src/App/Main.fl", MAIN.to_owned()),
@@ -82,17 +82,17 @@ fn files(target: &str) -> Vec<(String, String)> {
             "module App.Both exposing (Own, Official)\n\nimport Int\nimport std.Int as Std\nimport App.Twice\n\nmodule Own = App.Twice(Int)\n\nmodule Official = App.Twice(Std)\n".to_owned(),
         ),
         (
-            "box/flick.toml",
+            "my-box/flick.toml",
             format!(
-                "schema-version = 1\n\n[project]\nkind = \"lib\"\n\n[package]\nname = \"box\"\nversion = \"0.1.0\"\n\n[dependencies]\n{std}"
+                "schema-version = 1\n\n[project]\nkind = \"lib\"\n\n[package]\nname = \"my-box\"\nversion = \"0.1.0\"\n\n[dependencies]\n{std}"
             ),
         ),
         (
-            "box/src/Trie.fl",
+            "my-box/src/Trie.fl",
             "module Trie exposing (Trie(..), text)\n\ntype Trie = Pins Int\n\ntext : Trie -> String\nlet text m = match m with\n  | Pins n -> \"\\{n} pins\"\n".to_owned(),
         ),
         (
-            "box/src/Box.fl",
+            "my-box/src/Box.fl",
             "module Box exposing (Box(..), text, wait)\n\nimport Trie exposing (Trie)\nimport std.Duration as Time\nimport std.Trie as Std\n\ntype Box = Box Trie\n\ntext : Box -> String\nlet text b = match b with\n  | Box m -> Trie.text m\n\nsize : Std.Trie Int -> Int\nlet size = Std.size\n\nwait : Time.Duration\nlet wait = Time.zero\n".to_owned(),
         ),
     ];
@@ -173,10 +173,10 @@ fn types_of_one_path_do_not_mix() {
 #[test]
 fn a_package_before_the_path_must_have_the_module() {
     let dir = app("package-modules-unknown", "js");
-    let main = MAIN.replace("import std.Duration as", "import box.Mpa as");
+    let main = MAIN.replace("import std.Duration as", "import my-box.Mpa as");
     fs::write(dir.join("src/App/Main.fl"), main).expect("the entry");
     let shown = text(&flick_in(&dir, &["check", "--offline"]).stderr);
-    assert!(shown.contains("unknown module `box.Mpa`"), "{shown}");
+    assert!(shown.contains("unknown module `my-box.Mpa`"), "{shown}");
 }
 
 /// The files a build writes for JavaScript keep the paths sources write.
@@ -228,7 +228,7 @@ fn the_repl_and_inspect_name_modules_by_path() {
         .stderr(Stdio::piped())
         .spawn()
         .expect("the REPL starts");
-    let lines = "import std.Duration as Time\n:browse Duration\nDuration.Mine \"a\"\nTime.to_millis Time.zero\n:browse Time\nMonoids.name\nimport std.Duration\nDuration.to_millis Duration.infinity\n";
+    let lines = "import std.Duration as Time\n:browse Duration\nDuration.Mine \"a\"\nTime.to_millis Time.zero\n:browse Time\nMonoids.name\nimport std.Duration\nDuration.to_millis Duration.infinity\nimport my-box.Trie as Pins\nPins.text (Pins.Pins 7)\n";
     let mut input = repl.stdin.take().expect("its input");
     input.write_all(lines.as_bytes()).expect("the phrases");
     drop(input);
@@ -241,6 +241,7 @@ fn the_repl_and_inspect_name_modules_by_path() {
         "to_millis :",
         "own Monoids",
         "None : Option Float",
+        "7 pins",
     ] {
         assert!(shown.contains(part), "no {part:?} in {shown}");
     }
