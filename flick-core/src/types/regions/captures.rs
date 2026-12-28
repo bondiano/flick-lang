@@ -70,10 +70,13 @@ impl Checker<'_> {
         match &*t {
             Type::Bounded { ty, captures } => {
                 if self.holds_nothing(ty) {
-                    self.lease_atoms(captures, out);
                     self.collect_hidden_storage(ty, captures, out);
-                    if !has_owner(out) && self.reaches_owner(ty, true) {
-                        push_owner(out);
+                    // a copy holds no lease: no release changes it
+                    if self.reaches_owner(ty, true) {
+                        self.lease_atoms(captures, out);
+                        if !has_owner(out) {
+                            push_owner(out);
+                        }
                     }
                     return;
                 }
