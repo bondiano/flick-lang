@@ -36,7 +36,7 @@
         { "id": "options", "example": "options" },
         { "id": "lists", "expect": "run" },
         { "id": "for-loops", "example": "stock-profit" },
-        { "id": "break", "example": "binary-search" },
+        { "id": "break", "example": "binary-search", "compiler": "main" },
         { "id": "labels", "expect": "run" },
         { "id": "coins", "exercise": "data/01" }
       ]

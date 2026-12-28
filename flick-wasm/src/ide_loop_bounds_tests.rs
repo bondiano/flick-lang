@@ -1,4 +1,4 @@
-//! Browser compiler session tests for proven loop-bound reads (#2758, #2763, #2764).
+//! Browser compiler session tests for proven loop-bound reads (#2758, #2763, #2764, #2765).
 
 use serde_json::Value;
 
@@ -7,22 +7,16 @@ use crate::Session;
 
 #[test]
 fn binary_search_loop_bounds_diagnostics() {
-    let original = include_str!("../../docs/src/playground/examples/binary-search.fl");
+    let proven = include_str!("../../docs/src/playground/examples/binary-search.fl");
+    assert!(
+        proven.contains("List.get_proven middle values"),
+        "playground binary-search example should use List.get_proven"
+    );
     let mut session = Session::new();
     assert_eq!(
-        json(&session.update(original)),
+        json(&session.update(proven)),
         Value::Array(Vec::new()),
-        "original playground binary-search checks cleanly"
-    );
-
-    let proven = original.replace(
-        "    match List.get middle values with\n    | None -> break None\n    | Some value ->\n      if value == target then break (Some middle)\n      if value < target then low = middle + 1 else high = middle",
-        "    let value = List.get_proven middle values\n    if value == target then break (Some middle)\n    if value < target then low = middle + 1 else high = middle",
-    );
-    assert_eq!(
-        json(&session.update(&proven)),
-        Value::Array(Vec::new()),
-        "proven get_proven in binary-search checks cleanly via loop invariant inference"
+        "playground binary-search checks cleanly via loop invariant inference"
     );
 
     // Weakening `>=` to `>` breaks the invariant and reports FLICK-T142 at the read.
@@ -57,7 +51,7 @@ fn binary_search_loop_bounds_diagnostics() {
 
     // Restoring `>=` clears the diagnostic cleanly in the same live session.
     assert_eq!(
-        json(&session.update(&proven)),
+        json(&session.update(proven)),
         Value::Array(Vec::new()),
         "restoring >= clears FLICK-T142"
     );
@@ -74,7 +68,7 @@ fn binary_search_loop_bounds_diagnostics() {
 
     // Reverting restores zero diagnostics in the same session.
     assert_eq!(
-        json(&session.update(&proven)),
+        json(&session.update(proven)),
         Value::Array(Vec::new()),
         "reverting bad continue clears FLICK-T142"
     );
