@@ -73,6 +73,29 @@ fn editors_keep_modules_of_one_path_apart() {
     assert!(!shown.iter().any(|s| s.contains("__")), "{shown:#?}");
 }
 
+/// The project's `zero` is a type away from the official one it wraps.
+#[test]
+fn a_hover_shows_the_official_value_inside_the_module_of_its_path() {
+    let wrapper = "module Duration exposing (zero)
+
+import std.Duration as Time
+
+zero : String
+let zero = if Time.zero == Time.zero then \"none\" else \"some\"
+";
+    let f = fixture_of(&[("src/Duration.fl", wrapper)]);
+    let shown = |needle: &str, by| {
+        let at = f.at("Duration", needle, 0) + by;
+        (f.ide().hover(f.file("Duration"), at).expect("hover")).0
+    };
+    let (own, official) = (shown("zero : String", 0), shown("Time.zero ==", 5));
+    assert!(own.contains("String"), "{own}");
+    assert!(
+        official.contains("Duration") && !official.contains("String"),
+        "{official}"
+    );
+}
+
 #[cfg(feature = "native-project")]
 #[test]
 fn moving_a_module_leaves_the_official_one_of_its_path() {
