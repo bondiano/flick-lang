@@ -38,6 +38,12 @@ fn binary_search_loop_bounds_diagnostics() {
         "expected one T142 on weakened guard: {errors}"
     );
     assert_eq!(arr[0]["code"], "FLICK-T142", "{errors}");
+    let message = arr[0]["message"].as_str().expect("message");
+    assert!(
+        message.contains("`middle >= 0` and `middle < List.length values`"),
+        "{message}"
+    );
+    assert!(message.contains("`List.get middle values`"), "{message}");
     let read = "List.get_proven middle values";
     let expected_from = broken.find(read).expect("read");
     assert_eq!(
@@ -54,5 +60,22 @@ fn binary_search_loop_bounds_diagnostics() {
         json(&session.update(&proven)),
         Value::Array(Vec::new()),
         "restoring >= clears FLICK-T142"
+    );
+
+    // Injecting `low = -1; continue` breaks the invariant on a later iteration.
+    let bad_continue = proven.replace(
+        "    if value < target then low = middle + 1 else high = middle",
+        "    if value == 0 then {\n      low = -1\n      continue\n    }\n    if value < target then low = middle + 1 else high = middle",
+    );
+    let cont_errors = json(&session.update(&bad_continue));
+    let cont_arr = cont_errors.as_array().expect("diagnostics array");
+    assert_eq!(cont_arr.len(), 1, "{cont_errors}");
+    assert_eq!(cont_arr[0]["code"], "FLICK-T142", "{cont_errors}");
+
+    // Reverting restores zero diagnostics in the same session.
+    assert_eq!(
+        json(&session.update(&proven)),
+        Value::Array(Vec::new()),
+        "reverting bad continue clears FLICK-T142"
     );
 }
