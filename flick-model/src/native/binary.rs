@@ -68,6 +68,71 @@ pub(super) fn bytes_to_list(args: &[Term], _: &mut String) -> Result<Term, Strin
     Ok(args[0].clone())
 }
 
+pub(super) fn bytes_slice(args: &[Term], _: &mut String) -> Result<Term, String> {
+    let [Term::Lit(Lit::Int(start)), Term::Lit(Lit::Int(end)), items] = args else {
+        return Err(format!("expected (Int, Int, Bytes), got {args:?}"));
+    };
+    let items = list(items)?;
+    let Ok(start) = usize::try_from(*start) else {
+        return Ok(data(prelude("Option", "None", 0), Vec::new()));
+    };
+    let Ok(end) = usize::try_from(*end) else {
+        return Ok(data(prelude("Option", "None", 0), Vec::new()));
+    };
+    if start <= end && end <= items.len() {
+        Ok(data(
+            prelude("Option", "Some", 1),
+            vec![Term::List(Rc::from(&items[start..end]))],
+        ))
+    } else {
+        Ok(data(prelude("Option", "None", 0), Vec::new()))
+    }
+}
+
+pub(super) fn bytes_encode_utf8(args: &[Term], _: &mut String) -> Result<Term, String> {
+    let [Term::Lit(Lit::String(text))] = args else {
+        return Err(format!("expected one String, got {args:?}"));
+    };
+    let bytes: Vec<Term> = text
+        .as_bytes()
+        .iter()
+        .map(|&b| Term::Lit(Lit::Int(i32::from(b))))
+        .collect();
+    Ok(Term::List(Rc::from(bytes)))
+}
+
+pub(super) fn bytes_decode_utf8(args: &[Term], _: &mut String) -> Result<Term, String> {
+    let items = list(&args[0])?;
+    let mut raw = Vec::with_capacity(items.len());
+    for item in items {
+        let Term::Lit(Lit::Int(value)) = item else {
+            return Err(format!("expected a byte value, got {item:?}"));
+        };
+        let Ok(byte) = u8::try_from(*value) else {
+            return Ok(data(prelude("Option", "None", 0), Vec::new()));
+        };
+        raw.push(byte);
+    }
+    match String::from_utf8(raw) {
+        Ok(text) => Ok(data(
+            prelude("Option", "Some", 1),
+            vec![Term::Lit(Lit::String(text.into()))],
+        )),
+        Err(_) => Ok(data(prelude("Option", "None", 0), Vec::new())),
+    }
+}
+
+pub(super) fn bytes_equal_constant_time(args: &[Term], _: &mut String) -> Result<Term, String> {
+    let left = list(&args[0])?;
+    let right = list(&args[1])?;
+    let equal = left.len() == right.len()
+        && left.iter().zip(right.iter()).all(|(a, b)| match (a, b) {
+            (Term::Lit(Lit::Int(x)), Term::Lit(Lit::Int(y))) => x == y,
+            _ => false,
+        });
+    Ok(Term::Lit(Lit::Bool(equal)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Lit, Rc, Term, bytes_from_list, shift_left, shift_right_unsigned};

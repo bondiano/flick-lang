@@ -1,9 +1,11 @@
 //! Boxed-cell and boxed-callback ABI adapters for `LowerCtx`.
 
-use flick_ir::{Dict, IrType, Span, Stage, TypeRef};
+use std::mem;
+
+use flick_ir::{Dict, IrType, Lit, Span, Stage, TypeRef};
 
 use super::super::SpecializeError;
-use super::super::ir::{SpecDict, SpecExpr, SpecExprKind, SpecParam, SpecPat};
+use super::super::ir::{SpecDict, SpecExpr, SpecExprKind, SpecParam, SpecPat, SpecStmt};
 use super::super::types::{SymbolId, ValueRep};
 use super::{LowerCtx, LowerMode, coerce};
 
@@ -99,9 +101,18 @@ impl LowerCtx<'_, '_> {
 
     /// Adapts a lowered expression (value or concrete function) to the uniform
     /// boxed-cell ABI when storing it in a runtime dictionary or packed module.
-    pub(super) fn adapt_for_boxed_cell(&mut self, expr: SpecExpr, span: Span) -> SpecExpr {
+    pub(super) fn adapt_for_boxed_cell(&mut self, mut expr: SpecExpr, span: Span) -> SpecExpr {
         if self.mode == LowerMode::Fallback {
             return coerce(expr, &ValueRep::Boxed, span);
+        }
+        if let SpecExprKind::Abstract(_, inner) = &mut expr.kind {
+            let placeholder = SpecExpr::boxed(SpecExprKind::Lit(Lit::Unit), span, None);
+            let old_inner = mem::replace(inner.as_mut(), placeholder);
+            let adapted = self.adapt_for_boxed_cell(old_inner, span);
+            let rep = adapted.rep.clone();
+            **inner = adapted;
+            expr.rep = rep;
+            return expr;
         }
         let already_boxed_abi = matches!(
             &expr.kind,
@@ -133,7 +144,7 @@ impl LowerCtx<'_, '_> {
         let ret_rep = self.rep_for_ty(Some(&ret_ty));
         let last_idx = params.len().saturating_sub(1);
         let mut spec_params = Vec::with_capacity(params.len());
-        let mut call = expr;
+        let (hoisted, mut call) = hoist_boxed_fn(expr, ty.clone(), span);
         for (i, (pty, stage)) in params.into_iter().enumerate() {
             let pname = format!("$box_arg_{i}");
             spec_params.push(SpecParam {
@@ -169,14 +180,15 @@ impl LowerCtx<'_, '_> {
             };
         }
         let boxed_ret = coerce(call, &ValueRep::Boxed, span);
-        SpecExpr::boxed(
+        let lambda = SpecExpr::boxed(
             SpecExprKind::Lambda {
                 params: spec_params,
                 body: Box::new(boxed_ret),
             },
             span,
             None,
-        )
+        );
+        wrap_hoisted_boxed_fn(hoisted, lambda, span)
     }
 
     /// Adapts a `Specialized`-mode lambda literal passed across a boxed ABI
@@ -277,4 +289,53 @@ pub(super) fn peel_forall_fun_stages(mut ty: &IrType) -> (Vec<(&TypeRef, Stage)>
         }
     }
     (params, ty)
+}
+
+fn hoist_boxed_fn(
+    expr: SpecExpr,
+    ty: TypeRef,
+    span: Span,
+) -> (Option<(String, ValueRep, SpecExpr)>, SpecExpr) {
+    if matches!(
+        &expr.kind,
+        SpecExprKind::CallDirect { .. }
+            | SpecExprKind::CallFallback { .. }
+            | SpecExprKind::CallForeign { .. }
+            | SpecExprKind::Construct { .. }
+            | SpecExprKind::Local(_)
+            | SpecExprKind::Lambda { .. }
+    ) {
+        return (None, expr);
+    }
+    let fn_name = "$box_fn".to_owned();
+    let fn_rep = expr.rep.clone();
+    let local_ref = SpecExpr {
+        kind: SpecExprKind::Local(fn_name.clone()),
+        span,
+        ty: Some(ty),
+        rep: fn_rep.clone(),
+    };
+    (Some((fn_name, fn_rep, expr)), local_ref)
+}
+
+fn wrap_hoisted_boxed_fn(
+    hoisted: Option<(String, ValueRep, SpecExpr)>,
+    lambda: SpecExpr,
+    span: Span,
+) -> SpecExpr {
+    let Some((fn_name, fn_rep, value)) = hoisted else {
+        return lambda;
+    };
+    SpecExpr::boxed(
+        SpecExprKind::Block(
+            vec![SpecStmt::Let {
+                pat: SpecPat::Bind(fn_name.clone()),
+                binder_reps: vec![(fn_name, fn_rep)],
+                value,
+            }],
+            Box::new(lambda),
+        ),
+        span,
+        None,
+    )
 }
