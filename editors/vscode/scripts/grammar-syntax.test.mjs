@@ -31,6 +31,16 @@ test("a projection starts at an adjacent dot and brace outside a grouped import"
   assert.ok(!begin.test(". { id }"));
 });
 
+test("a hyphenated package before an imported module is one name", () => {
+  for (const name of ["my-lib", "type-utils", "lib-2", "base-64bit"]) {
+    const line = `import ${name}.Duration as D`;
+    assert.ok(scopesFor(line, "import").includes("keyword.other.flick"), name);
+    assert.ok(scopesFor(line, name).includes("variable.other.flick"), name);
+    assert.ok(scopesFor(line, "Duration").includes("entity.name.type.flick"), name);
+  }
+  assert.ok(scopesFor("let n = a-b", "-").includes("keyword.operator.flick"));
+});
+
 test("an optional step `.?label` reads `.?` as an operator and its label as a member", () => {
   const covering = (line, at) => tokenizeLine(line).find((t) => t.start <= at && at < t.end);
   for (const line of ["let c = user.address.?city", "let c = .?address.?city", "let c = maybe |> .?address.?city", "let c = user.?city?"]) {
