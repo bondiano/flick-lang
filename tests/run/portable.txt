@@ -434,6 +434,7 @@ codegen/optional_fields_default
 codegen/record_punning
 codegen/record_spread
 codegen/use_callbacks
+codegen/library_loops
 runtime/use_leases
 runtime/resource_report
 machine/upload

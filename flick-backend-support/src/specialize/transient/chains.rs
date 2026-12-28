@@ -541,6 +541,17 @@ impl SpecRewriter<'_> {
                 );
                 continue;
             }
+            if let SpecStmt::Expr(e)
+            | SpecStmt::Let {
+                pat: SpecPat::Wild | SpecPat::Lit(Lit::Unit),
+                value: e,
+                ..
+            } = stmt
+                && check_spec_no_mention(e, var, true).is_err()
+            {
+                out.push(SpecStmt::Expr(self.rewrite_mut_expr(e, var, active)));
+                continue;
+            }
             out.push(self.rewrite_stmt(stmt));
         }
         SpecExprKind::Block(out, Box::new(self.rewrite_mut_expr(res, var, active)))

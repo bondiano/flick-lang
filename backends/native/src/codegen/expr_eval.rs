@@ -1,17 +1,16 @@
 //! Expression evaluation dispatch (`lower_expr` / `lower_expr_live`) for `FnLower`.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
+use std::collections::BTreeSet;
 use std::ptr;
 
 use flick_backend_support::specialize::loop_range::NoWrapFlags;
 use flick_backend_support::specialize::{SpecExpr, SpecExprKind};
-use flick_ir::{BinOp, IrType, Lang, Lit};
+use flick_ir::{BinOp, IrType, Lang, Lit, Num};
 
 use super::CodegenError;
 use super::closure::{emit_partial_application, lower_lambda};
-use super::escape::DirectClosure;
 use super::expr::FnLower;
+use super::expr_util::expr_kind_name;
 use super::numeric::{LlvmVal, emit_binary_scalar_proven, emit_neg, emit_not, emit_scalar_lit};
 use super::ownership::{collect_used_locals, emit_release_val, emit_retain_val};
 use super::pattern::aggregate_field_types;
@@ -111,9 +110,41 @@ impl FnLower<'_> {
                     }
                     return Ok(out);
                 }
-                let l = self.lower_expr_live(lhs, &lhs_live)?;
-                let r = self.lower_expr_live(rhs, live_after)?;
-                let operand_num = lhs.ty.as_ref().and_then(|t| num_of_type(self.program, t));
+                let raw_lhs = match &lhs.kind {
+                    SpecExprKind::Box { expr: inner, .. } => inner.as_ref(),
+                    _ => lhs.as_ref(),
+                };
+                let raw_rhs = match &rhs.kind {
+                    SpecExprKind::Box { expr: inner, .. } => inner.as_ref(),
+                    _ => rhs.as_ref(),
+                };
+                let mut l = self.lower_expr_live(raw_lhs, &lhs_live)?;
+                let mut r = self.lower_expr_live(raw_rhs, live_after)?;
+                let operand_num = raw_lhs
+                    .ty
+                    .as_ref()
+                    .or(lhs.ty.as_ref())
+                    .and_then(|t| num_of_type(self.program, t));
+                if l.ty == LlvmType::Ptr && r.ty != LlvmType::Ptr {
+                    l = self.coerce(l, r.ty);
+                } else if r.ty == LlvmType::Ptr && l.ty != LlvmType::Ptr {
+                    r = self.coerce(r, l.ty);
+                } else if l.ty == LlvmType::Ptr
+                    && r.ty == LlvmType::Ptr
+                    && let Some(num) = operand_num
+                {
+                    let sty = match num {
+                        Num::Int | Num::UInt32 => LlvmType::I32,
+                        Num::Int8 | Num::UInt8 => LlvmType::I8,
+                        Num::Int16 | Num::UInt16 => LlvmType::I16,
+                        Num::Int64 | Num::UInt64 => LlvmType::I64,
+                        Num::Float32 => LlvmType::F32,
+                        Num::Float => LlvmType::F64,
+                        Num::BigInt => LlvmType::Ptr,
+                    };
+                    l = self.coerce(l, sty);
+                    r = self.coerce(r, sty);
+                }
                 let node_id = ptr::from_ref(expr) as usize;
                 let (proven_urem, mut proven_no_wrap) = match &self.active_range_proof {
                     Some(proof) => (
@@ -302,7 +333,16 @@ impl FnLower<'_> {
             SpecExprKind::Lambda { params, body } => {
                 lower_lambda(self, params, body, expr, live_after)
             }
-            SpecExprKind::Handle(handler) => self.lower_handle(handler, expr.span, live_after),
+            SpecExprKind::Handle(handler) => self.lower_handle(handler, expr, live_after),
+            SpecExprKind::Task(body) => self.lower_task_expr(body, expr, live_after),
+            SpecExprKind::Await(inner) => self.lower_await_expr(inner, expr, live_after),
+            SpecExprKind::ReadOwnerEvidence => self.lower_read_owner_evidence(expr.span),
+            SpecExprKind::WithOwnerEvidence(owner, inner) => {
+                self.lower_with_owner_evidence(owner, inner, expr.span, live_after)
+            }
+            SpecExprKind::Within(owner, inner) => {
+                self.lower_within_owner(owner, inner, expr.span, live_after)
+            }
             SpecExprKind::Storage(op, args, _) => self.lower_storage(op, args, expr, live_after),
             SpecExprKind::Box { expr: inner, .. } => {
                 let v = self.lower_expr_live(inner, live_after)?;
@@ -317,7 +357,11 @@ impl FnLower<'_> {
             SpecExprKind::Unbox {
                 expr: inner, to_ty, ..
             } => {
-                let v = self.lower_expr_live(inner, live_after)?;
+                let raw_inner = match &inner.kind {
+                    SpecExprKind::Box { expr: raw, .. } => raw.as_ref(),
+                    _ => inner.as_ref(),
+                };
+                let v = self.lower_expr_live(raw_inner, live_after)?;
                 let target = self.catalog.resolve_type(self.program, to_ty);
                 if v.ty == target {
                     Ok(v)
@@ -376,100 +420,5 @@ impl FnLower<'_> {
             out.push(self.coerce(v, *pty));
         }
         Ok(out)
-    }
-
-    pub(super) fn coerce(&mut self, val: LlvmVal, target: LlvmType) -> LlvmVal {
-        if val.ty == target {
-            return val;
-        }
-        match (val.ty, target) {
-            (a, b) if a.int_bits().is_some() && b.int_bits().is_some() => {
-                let ab = a.int_bits().unwrap_or(32);
-                let bb = b.int_bits().unwrap_or(32);
-                let reg = self.fw.fresh_reg("cast");
-                let op = if ab < bb { "sext" } else { "trunc" };
-                self.fw.emit(&format!(
-                    "{reg} = {op} {} {} to {}",
-                    a.ir_name(),
-                    val.repr,
-                    b.ir_name()
-                ));
-                LlvmVal::new(b, reg)
-            }
-            (_, LlvmType::Ptr) => {
-                emit_box_value(self.catalog, self.mw, self.rt, &mut self.fw, &val)
-            }
-            (LlvmType::Ptr, target) => emit_unbox_value(
-                self.catalog,
-                self.mw,
-                self.rt,
-                &mut self.fw,
-                &val,
-                target,
-                true,
-            ),
-            _ => val,
-        }
-    }
-}
-
-pub(super) fn strip_noop_lift(mut expr: &SpecExpr) -> &SpecExpr {
-    while let SpecExprKind::Lift(inner, _) = &expr.kind {
-        expr = inner;
-    }
-    expr
-}
-
-pub(super) fn expand_direct_closure_captures(
-    live: &mut BTreeSet<String>,
-    direct_closures: &BTreeMap<String, DirectClosure>,
-) {
-    let extras: Vec<String> = live
-        .iter()
-        .filter_map(|name| direct_closures.get(name))
-        .flat_map(|dc| dc.captures.iter().map(|(c, _)| c.clone()))
-        .collect();
-    live.extend(extras);
-}
-
-pub fn format_call_args(args: &[LlvmVal]) -> String {
-    let mut s = String::new();
-    for (i, a) in args.iter().enumerate() {
-        if i > 0 {
-            s.push_str(", ");
-        }
-        let _ = write!(s, "{} {}", a.ty.ir_name(), a.repr);
-    }
-    s
-}
-
-pub(super) fn expr_kind_name(kind: &SpecExprKind) -> &'static str {
-    match kind {
-        SpecExprKind::Box { .. } => "Box",
-        SpecExprKind::Unbox { .. } => "Unbox",
-        SpecExprKind::CallFallback { .. } => "CallFallback",
-        SpecExprKind::MethodCall { .. } => "MethodCall",
-        SpecExprKind::FieldByLabel { .. } => "FieldByLabel",
-        SpecExprKind::UpdateOffset { .. } => "UpdateOffset",
-        SpecExprKind::UpdateByLabel { .. } => "UpdateByLabel",
-        SpecExprKind::RecordOverlay(..) => "RecordOverlay",
-        SpecExprKind::Perform { .. } => "Perform",
-        SpecExprKind::ServiceTag(_) => "ServiceTag",
-        SpecExprKind::Label(_) => "Label",
-        SpecExprKind::Generate { .. } => "Generate",
-        SpecExprKind::Each { .. } => "Each",
-        SpecExprKind::Yield(_) => "Yield",
-        SpecExprKind::Dicts(..) => "Dicts",
-        SpecExprKind::Abstract(..) => "Abstract",
-        SpecExprKind::List(_) => "List",
-        SpecExprKind::Dictionary(_) => "Dictionary",
-        SpecExprKind::Unwrap(_) => "Unwrap",
-        SpecExprKind::Await(_) => "Await",
-        SpecExprKind::Task(_) => "Task",
-        SpecExprKind::Within(..) => "Within",
-        SpecExprKind::Storage(..) => "Storage",
-        SpecExprKind::ReadOwnerEvidence => "ReadOwnerEvidence",
-        SpecExprKind::WithOwnerEvidence(..) => "WithOwnerEvidence",
-        _ => "Expr",
     }
 }

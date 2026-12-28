@@ -8,11 +8,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 )
 
 type stats struct {
@@ -50,20 +48,7 @@ func withEnv(gogc string) []string {
 }
 
 func runOnce(bin string, args []string, env []string) ([]byte, float64, float64, int64, error) {
-	var stdout, stderr bytes.Buffer
-	cmd := exec.Command(bin, args...)
-	cmd.Env = env
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	started := time.Now()
-	err := cmd.Run()
-	wall := time.Since(started)
-	if err != nil {
-		return nil, 0, 0, 0, fmt.Errorf("%s %s failed (%v):\n%s", bin, strings.Join(args, " "), err, stderr.String())
-	}
-	cpu := cmd.ProcessState.UserTime() + cmd.ProcessState.SystemTime()
-	rss := maxRssKiB(cmd.ProcessState)
-	return stdout.Bytes(), float64(cpu.Nanoseconds()) / 1e6, float64(wall.Nanoseconds()) / 1e6, rss, nil
+	return runOncePlatform(bin, args, env)
 }
 
 func summarize(stdout []byte, cpu, wall []float64, rss []int64) stats {
@@ -215,6 +200,7 @@ func usage() {
 }
 
 func main() {
+	defer cleanupRssShim()
 	runs := 7
 	gogc := ""
 	pair := false

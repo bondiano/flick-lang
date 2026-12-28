@@ -1,0 +1,42 @@
+// The release optimizer turns each of these into a loop that calls functions of
+// the standard library which the program itself never names.
+module Main exposing (main)
+
+import Bytes
+import Collections
+import HashMap
+import Host
+import List
+import OwnedArray
+import Platform
+
+has_either : Collections.Member c Int => Int -> Int -> c -> Bool
+let has_either x y xs = Collections.member x xs || Collections.member y xs
+
+odd_bytes : Bytes.Bytes -> Int
+let odd_bytes bytes =
+  Bytes.to_list bytes |> List.map (* 3) |> List.filter (_ % 2 == 1) |> List.fold_left (+) 0
+
+even_items : Int ->{Alloc, State} Int
+let even_items n =
+  let array = OwnedArray.initialize n (fun i -> i * 5 - 10)
+  let (total, _) =
+    OwnedArray.borrow array (fun items ->
+      OwnedArray.slice_to_list items
+      |> List.map (* 3)
+      |> List.filter (_ % 2 == 0)
+      |> List.fold_left (+) 0
+    )
+  total
+
+doubled : List Int -> List (Int, Int)
+let doubled xs =
+  HashMap.to_list (List.fold_right (fun x map -> HashMap.insert x (x * 2) map) HashMap.empty xs)
+
+main : Unit ->{Host.Console, Alloc, State} Unit
+let main () =
+  let bytes = Bytes.encode_utf8 "abc"
+  Platform.stdout_line (show (has_either 98 120 bytes) ++ " " ++ show (has_either 120 121 bytes))
+  Platform.stdout_line (show (odd_bytes bytes))
+  Platform.stdout_line (show (even_items 9))
+  Platform.stdout_line (show (List.sort (doubled [3, 1, 2, 3])))

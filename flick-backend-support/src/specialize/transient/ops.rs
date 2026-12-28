@@ -61,6 +61,19 @@ pub(super) fn resolve_head<'a>(
     }
 }
 
+fn resolve_foreign_head(head: &SpecExpr) -> Option<(&str, &str)> {
+    match &head.kind {
+        SpecExprKind::CallForeign {
+            module,
+            name,
+            dicts,
+            ..
+        } if dicts.is_empty() => Some((module.as_str(), name.as_str())),
+        SpecExprKind::Dicts(inner, dicts) if dicts.is_empty() => resolve_foreign_head(inner),
+        _ => None,
+    }
+}
+
 pub(super) fn classify_spec_update(
     module: &str,
     name: &str,
@@ -102,7 +115,7 @@ pub(super) fn classify_spec_update(
 
 pub(super) fn match_spec_update_call<'a>(
     e: &'a SpecExpr,
-    defs: &'a BTreeMap<SymbolId, SpecializedDef>,
+    _defs: &'a BTreeMap<SymbolId, SpecializedDef>,
     current_module: &str,
 ) -> Option<SpecUpdateCall<'a>> {
     let (head_expr, piped_arg, outer_stage) = match &e.kind {
@@ -120,7 +133,7 @@ pub(super) fn match_spec_update_call<'a>(
         _ => return None,
     };
     let (head, spine) = spec_spine(head_expr);
-    let (module, name) = resolve_head(head, defs)?;
+    let (module, name) = resolve_foreign_head(head)?;
     if module == current_module {
         return None;
     }

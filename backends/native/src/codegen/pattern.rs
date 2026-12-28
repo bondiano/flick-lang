@@ -31,9 +31,14 @@ impl TypeRegistry {
     #[must_use]
     pub fn build(program: &Program, catalog: &mut UnboxedCatalog) -> Self {
         let mut ctors = BTreeMap::new();
+        let mut next_error_tag: u32 = 0x10000;
         for module in &program.modules {
             for decl in &module.types {
-                let is_enum = !decl.constructors.is_empty()
+                if decl.error {
+                    catalog.force_boxed(&module.name, &decl.name);
+                }
+                let is_enum = !decl.error
+                    && !decl.constructors.is_empty()
                     && decl.constructors.iter().all(|c| c.fields.is_empty());
                 for (idx, ctor) in decl.constructors.iter().enumerate() {
                     let field_types = ctor
@@ -41,7 +46,13 @@ impl TypeRegistry {
                         .iter()
                         .map(|ty| catalog.resolve_type(program, ty))
                         .collect();
-                    let tag = u32::try_from(idx).unwrap_or(0);
+                    let tag = if decl.error {
+                        let t = next_error_tag;
+                        next_error_tag = next_error_tag.saturating_add(1);
+                        t
+                    } else {
+                        u32::try_from(idx).unwrap_or(0)
+                    };
                     ctors.insert(
                         (module.name.clone(), ctor.name.clone()),
                         CtorInfo {
@@ -88,8 +99,9 @@ pub fn match_inline_op_arm(arm: &SpecOpArm) -> Option<InlineOpArm> {
             if params.len() != 1 {
                 return None;
             }
-            let (param_pat, final_body) =
+            let (param_pat, collapsed) =
                 collapse_param_match(&params[0].pat, strip_coercions(body).clone());
+            let final_body = strip_coercions(&collapsed).clone();
             if !is_pure_total_expr(&final_body) {
                 return None;
             }
@@ -121,12 +133,31 @@ pub fn match_inline_op_arm(arm: &SpecOpArm) -> Option<InlineOpArm> {
     }
 }
 
+/// Unwraps a body whose every control-flow exit is `resume <expr>` with zero
+/// work after `resume` and no other mention of `resume`, allowing general
+/// (possibly allocating or calling) expressions inside `<expr>`.
+#[must_use]
+pub(super) fn unwrap_tail_resume_any(expr: &SpecExpr, resume_name: &str) -> Option<SpecExpr> {
+    let unwrapped = unwrap_tail_resume_inner(expr, resume_name, false)?;
+    (!expr_mentions_local(&unwrapped, resume_name)).then_some(unwrapped)
+}
+
 /// Unwraps a body whose every control-flow exit is `resume <pure_expr>` with zero work after `resume`.
 fn unwrap_single_tail_resume(expr: &SpecExpr, resume_name: &str) -> Option<SpecExpr> {
+    unwrap_tail_resume_inner(expr, resume_name, true)
+}
+
+fn unwrap_tail_resume_inner(
+    expr: &SpecExpr,
+    resume_name: &str,
+    require_pure: bool,
+) -> Option<SpecExpr> {
     match &expr.kind {
         SpecExprKind::Box { expr: inner, .. }
         | SpecExprKind::Unbox { expr: inner, .. }
-        | SpecExprKind::Lift(inner, _) => unwrap_single_tail_resume(inner, resume_name),
+        | SpecExprKind::Lift(inner, _) => {
+            unwrap_tail_resume_inner(inner, resume_name, require_pure)
+        }
         SpecExprKind::App {
             func,
             arg,
@@ -143,27 +174,31 @@ fn unwrap_single_tail_resume(expr: &SpecExpr, resume_name: &str) -> Option<SpecE
             if expr_mentions_local(cond, resume_name) {
                 return None;
             }
-            let t_unwrapped = unwrap_single_tail_resume(t, resume_name)?;
-            let e_unwrapped = unwrap_single_tail_resume(e, resume_name)?;
+            let t_unwrapped = unwrap_tail_resume_inner(t, resume_name, require_pure)?;
+            let e_unwrapped = unwrap_tail_resume_inner(e, resume_name, require_pure)?;
+            let ty = t_unwrapped.ty.clone().or_else(|| e_unwrapped.ty.clone());
+            let rep = t_unwrapped.rep.clone();
             Some(SpecExpr {
                 kind: SpecExprKind::If(cond.clone(), Box::new(t_unwrapped), Box::new(e_unwrapped)),
                 span: expr.span,
-                ty: expr.ty.clone(),
-                rep: expr.rep.clone(),
+                ty,
+                rep,
             })
         }
         SpecExprKind::Block(stmts, tail) => {
             for stmt in stmts {
-                if stmt_mentions_local(stmt, resume_name) || !is_pure_total_stmt(stmt) {
+                if stmt_mentions_local(stmt, resume_name)
+                    || (require_pure && !is_pure_total_stmt(stmt))
+                {
                     return None;
                 }
             }
-            let tail_unwrapped = unwrap_single_tail_resume(tail, resume_name)?;
+            let tail_unwrapped = unwrap_tail_resume_inner(tail, resume_name, require_pure)?;
             Some(SpecExpr {
-                kind: SpecExprKind::Block(stmts.clone(), Box::new(tail_unwrapped)),
+                kind: SpecExprKind::Block(stmts.clone(), Box::new(tail_unwrapped.clone())),
                 span: expr.span,
-                ty: expr.ty.clone(),
-                rep: expr.rep.clone(),
+                ty: tail_unwrapped.ty.clone(),
+                rep: tail_unwrapped.rep.clone(),
             })
         }
         SpecExprKind::Match(scrut, arms) => {
@@ -172,14 +207,13 @@ fn unwrap_single_tail_resume(expr: &SpecExpr, resume_name: &str) -> Option<SpecE
             }
             let mut new_arms = Vec::with_capacity(arms.len());
             for arm in arms {
-                if arm
-                    .guard
-                    .as_ref()
-                    .is_some_and(|g| expr_mentions_local(g, resume_name) || !is_pure_total_expr(g))
-                {
+                if arm.guard.as_ref().is_some_and(|g| {
+                    expr_mentions_local(g, resume_name) || (require_pure && !is_pure_total_expr(g))
+                }) {
                     return None;
                 }
-                let unwrapped_body = unwrap_single_tail_resume(&arm.body, resume_name)?;
+                let unwrapped_body =
+                    unwrap_tail_resume_inner(&arm.body, resume_name, require_pure)?;
                 let mut cloned = arm.clone();
                 cloned.body = unwrapped_body;
                 new_arms.push(cloned);
