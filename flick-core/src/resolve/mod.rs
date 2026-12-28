@@ -4,6 +4,7 @@
 
 mod dead;
 mod defs;
+mod ids;
 mod scope;
 pub(crate) mod specializations;
 mod syntax;
@@ -11,9 +12,9 @@ mod unexported;
 mod unused;
 mod uses;
 
-pub(crate) use defs::{alias_names, shortest_cycle};
+pub(crate) use defs::{alias_names, cycles, shortest_cycle};
 pub use syntax::{
-    Header, Import, ImportEntry, Item, ItemKind, ModuleApplication, ModuleParam, ModuleSyntax,
+    Header, Ids, Import, ImportEntry, Item, ItemKind, ModuleApplication, ModuleParam, ModuleSyntax,
     TESTS, import_edit, import_entries, import_line_edit, module_syntax,
 };
 #[cfg(feature = "ide")]

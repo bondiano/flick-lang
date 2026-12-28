@@ -87,11 +87,11 @@ fn compatibility_accepts_generalization_and_rejects_narrowing() {
 #[test]
 fn compatibility_rejects_effect_widening_and_accepts_effect_narrowing() {
     GEN.with(|(decls, _)| {
-        let log = Row::one(Path::new("Fixture", "Log"));
-        let counter = Row::one(Path::new("Fixture", "Counter"));
+        let log = Row::one(Path::new("Fixtures", "Log"));
+        let counter = Row::one(Path::new("Fixtures", "Counter"));
         let log_and_counter = log.sum(&counter).expect("distinct services");
-        let oops = Row::one(Path::new("Fixture", "Oops"));
-        let bad = Row::one(Path::new("Fixture", "Bad"));
+        let oops = Row::one(Path::new("Fixtures", "Oops"));
+        let bad = Row::one(Path::new("Fixtures", "Bad"));
         let oops_and_bad = oops.sum(&bad).expect("distinct errors");
 
         let pure_fn = mono(Type::fun(int_ty(), Stage::Pure, int_ty()));

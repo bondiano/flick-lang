@@ -181,7 +181,7 @@ fn an_entry_its_module_does_not_export_is_refused() {
     }];
     match refused(&[&build], manifest) {
         ProgramError::Entry { module, name } => {
-            assert_eq!((module.as_str(), name.as_str()), ("App", "missing"));
+            assert_eq!((module.as_str(), name.as_str()), ("App__own", "missing"));
         }
         other => panic!("{other}"),
     }
