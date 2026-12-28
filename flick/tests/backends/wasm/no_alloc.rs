@@ -140,7 +140,7 @@ const REFUSED: [(&str, &str, &str, &str); 7] = [
         "growing_collection",
         "@no_alloc\ngrow : Int -> List Int -> List Int\nlet grow n xs = if n == 0 then xs else grow (n - 1) (List.append [n] xs)\n\nprobe : Int -> Int\nlet probe x = List.length (grow x [])\n",
         "`grow` allocates memory",
-        "Entry.fl:7:70",
+        "Entry.fl:7:66",
     ),
     (
         "unknown_callback",
