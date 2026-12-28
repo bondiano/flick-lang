@@ -67,6 +67,8 @@ struct ItemCx {
     facts: Vec<proofs::Fact>,
     /// The facts around each body that runs apart, set aside.
     held_facts: Vec<Vec<proofs::Fact>>,
+    /// Control-flow reachability and loop exit targets for refinement proofs.
+    proof_flow: proofs::Flow,
     /// Nesting depth inside postfix `catch` arms, where `resume` is never bound.
     catch_arm: u32,
     /// Type-level equalities that wait for an unknown.

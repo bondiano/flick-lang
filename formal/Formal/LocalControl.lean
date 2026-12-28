@@ -348,4 +348,46 @@ theorem iterateL_scopeFinalize_break_miss {σ β ε : Type} (lbl target : ι) (n
       some (.break_ target v (runFinalizers fins s)) := by
   simp [iterateL, hne]
 
+/-! ## Guarded Loop-Exit Fallthrough Laws (#2759) -/
+
+/-- Guarded `break` fallthrough: if `c` exits with `break_`, the continuation `k` runs if and
+only if `c = false` (receiving the store `s`). -/
+theorem guard_break_fallthrough {ι σ α β ε : Type} (c : Bool) (target : ι) (v : β) (s : σ)
+    (k : σ → Unit → LabeledCompletion ι σ α β ε) :
+    (if c then (.break_ target v s : LabeledCompletion ι σ Unit β ε) else .normal () s).bind k =
+      if c then .break_ target v s else k s () := by
+  cases c <;> rfl
+
+/-- Guarded `continue` fallthrough: if `c` exits with `continue_`, the continuation `k` runs if
+and only if `c = false`. -/
+theorem guard_continue_fallthrough {ι σ α β ε : Type} (c : Bool) (target : ι) (s : σ)
+    (k : σ → Unit → LabeledCompletion ι σ α β ε) :
+    (if c then (.continue_ target s : LabeledCompletion ι σ Unit β ε) else .normal () s).bind k =
+      if c then .continue_ target s else k s () := by
+  cases c <;> rfl
+
+/-- Swapped-arm guarded `break`: if the `else` arm exits with `break_`, `k` runs iff `c = true`. -/
+theorem guard_else_break_fallthrough {ι σ α β ε : Type} (c : Bool) (target : ι) (v : β) (s : σ)
+    (k : σ → Unit → LabeledCompletion ι σ α β ε) :
+    (if c then (.normal () s : LabeledCompletion ι σ Unit β ε) else .break_ target v s).bind k =
+      if c then k s () else .break_ target v s := by
+  cases c <;> rfl
+
+/-- When both arms of a branch exit (with `break_`, `continue_` or `raised`), the continuation
+is unreachable and never affects the result regardless of `c`. -/
+theorem both_arms_exit_unreachable {ι σ α β ε : Type} (c : Bool)
+    (t e : LabeledCompletion ι σ Unit β ε)
+    (ht : ∀ v s, t ≠ .normal v s) (he : ∀ v s, e ≠ .normal v s)
+    (k₁ k₂ : σ → Unit → LabeledCompletion ι σ α β ε) :
+    (if c then t else e).bind k₁ = (if c then t else e).bind k₂ := by
+  cases c with
+  | true =>
+    cases t with
+    | normal v s => exact False.elim (ht v s rfl)
+    | break_ _ _ _ | continue_ _ _ | raised _ _ => rfl
+  | false =>
+    cases e with
+    | normal v s => exact False.elim (he v s rfl)
+    | break_ _ _ _ | continue_ _ _ | raised _ _ => rfl
+
 end Flick.LocalControl
