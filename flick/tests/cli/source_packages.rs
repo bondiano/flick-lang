@@ -210,9 +210,25 @@ fn a_source_package_module_is_checked_for_the_target_of_its_dependent() {
     )
     .expect("write");
     let out = flick_in(dir.join("app"), &["check"]);
+    assert!(
+        out.status.success(),
+        "portable markup is available on Go: {out:?}"
+    );
+
+    let browser = "module Shared.View exposing (hello)
+
+import Ui.Browser
+import Ui.Core as Core
+import Ui.Node as N
+
+hello : Core.Program Int Unit (N.Node Unit) Never ->{IO, Async} Unit
+let hello app = Ui.Browser.mount \"app\" app
+";
+    fs::write(dir.join("contract/src/Shared/View.fl"), browser).expect("write browser view");
+    let out = flick_in(dir.join("app"), &["check"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("FLICK-P064") && stderr.contains("`Ui`"),
+        !out.status.success() && stderr.contains("FLICK-P064") && stderr.contains("`Ui.Browser`"),
         "{stderr}"
     );
 }
