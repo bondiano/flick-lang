@@ -1,17 +1,17 @@
 //! Encodes the regions of a program into one module.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use wasm_encoder::{
     BranchHints, CodeSection, ConstExpr, EntityType, ExportKind, ExportSection, FunctionSection,
-    GlobalSection, GlobalType, ImportSection, MemorySection, MemoryType, Module, TypeSection,
-    ValType,
+    GlobalSection, GlobalType, ImportSection, Instruction, MemorySection, MemoryType, Module,
+    TypeSection, ValType,
 };
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use wasmparser::{Operator, Parser, Payload, Validator};
 
-use super::super::body::SHARES_MEMORY;
+use super::super::body::{Body, SHARES_MEMORY};
 use super::super::emit::{EmitContext, build_entry_wrapper, build_reset_state};
 use super::super::emit_calls::emit_function_body;
 use super::super::facts::RegionFacts;
@@ -28,10 +28,10 @@ use super::item_views::{self, Version};
 use super::select::HeapPlan;
 use super::{
     FN_ADD, FN_ALLOC, FN_APPEND, FN_BOX, FN_COPY, FN_EMPTY, FN_EQUAL, FN_FITS, FN_FLATTEN, FN_ITEM,
-    FN_JOIN, FN_LOG_CELL, FN_PICK, FN_PUT, FN_RELEASE, FN_REUSE, FN_SPLIT, FN_START, FN_STRING,
-    FN_UNIQUE, FN_VERSION, FN_WIDE, HeapContext, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, IMP_GROW,
-    IMP_KEEP, IMP_LOG_FULL, IMP_METHOD, IMP_NUMBER, IMP_TEXT, cells, equality, flat_items,
-    flat_lists, item_calls, joins, lists, objects, strings, wide,
+    FN_JOIN, FN_LOG_CELL, FN_NO_CODE, FN_PICK, FN_PUT, FN_RELEASE, FN_REUSE, FN_SPLIT, FN_START,
+    FN_STRING, FN_UNIQUE, FN_VERSION, FN_WIDE, HeapContext, IMP_CLOSURE_CODE, IMP_FIELD_SLOT,
+    IMP_GROW, IMP_KEEP, IMP_LOG_FULL, IMP_METHOD, IMP_NUMBER, IMP_TEXT, cells, equality,
+    flat_items, flat_lists, item_calls, joins, lists, objects, strings, wide,
 };
 use crate::flat_tables::sorted_tags;
 use crate::native::backend::RegionImage;
@@ -133,13 +133,6 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
         (hot, first_cache + u32::from(!plan.hot.is_empty()))
     };
 
-    let mut code = CodeSection::new();
-    code.function(&no_code());
-    code.raw(&strings::order(!helpers.is_empty()).finish());
-    code.raw(&equality::equal().finish());
-    for (_, _, helper) in &helpers {
-        code.raw(helper);
-    }
     let mut ctx = EmitContext {
         bytecode,
         facts,
@@ -165,15 +158,28 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
         },
     };
     let mut hints = BranchHints::new();
+    let known = [strings::order(!helpers.is_empty()), equality::equal()];
+    let mut calls: BTreeSet<u32> = known.iter().flat_map(|body| &body.calls).copied().collect();
+    let mut bodies = Vec::new();
     let for_objects = plan.functions.iter().map(|&function| (function, None));
     let versions =
         (versions.into_iter()).map(|(function, version)| (function, Some(version.slots)));
     for (at, (function, item)) in for_objects.chain(versions).enumerate() {
         let body = emit_function_body(&mut ctx, function, item);
         hints.function_hints(index(first, at), body.hints());
-        code.raw(&body.finish());
+        calls.extend(&body.calls);
+        bodies.push(body);
     }
     let heap = ctx.heap;
+    let mut code = CodeSection::new();
+    code.function(&no_code());
+    for body in known
+        .into_iter()
+        .chain(called(helpers, calls))
+        .chain(bodies)
+    {
+        code.raw(&body.finish());
+    }
     for entry in &plan.entries {
         let target = func_index_by_code[&entry.code];
         code.raw(&build_entry_wrapper(target, entry.param_count, entry.yields).finish());
@@ -210,7 +216,7 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
         .section(&code);
     let wasm = module.finish();
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-    check(&wasm, helpers.len() + 3, heap.stores)?;
+    check(&wasm, first - FN_NO_CODE, heap.stores)?;
     let image = RegionImage {
         wasm: Arc::new(wasm),
         entries: (plan.entries.iter())
@@ -332,8 +338,32 @@ fn used_sole_tags(bytecode: &Prepared) -> Option<Vec<u32>> {
     Some(used.map(|tag| tag.raw()).collect())
 }
 
+/// The bodies of the `helpers`, without that of one that no function with these
+/// `calls` leads to. It would only take time to compile.
+fn called(helpers: Vec<(u32, u32, Body)>, mut calls: BTreeSet<u32>) -> impl Iterator<Item = Body> {
+    let mut known = 0;
+    while known < calls.len() {
+        known = calls.len();
+        for (at, _, body) in &helpers {
+            if calls.contains(at) {
+                calls.extend(&body.calls);
+            }
+        }
+    }
+    helpers.into_iter().map(move |(at, _, body)| {
+        if calls.contains(&at) {
+            return body;
+        }
+        let mut nothing = Body::new(0, []);
+        nothing
+            .instruction(&Instruction::Unreachable)
+            .instruction(&Instruction::End);
+        nothing
+    })
+}
+
 /// The functions that manage blocks: the index, the type and the body of each.
-fn helpers(bytecode: &Prepared, versions: &BTreeMap<usize, Version>) -> Vec<(u32, u32, Vec<u8>)> {
+fn helpers(bytecode: &Prepared, versions: &BTreeMap<usize, Version>) -> Vec<(u32, u32, Body)> {
     let [reading, changing] = [false, true].map(|changes| {
         let codes = versions.iter().filter(|(_, it)| it.changes == changes);
         codes.map(|(&code, _)| index(0, code)).collect::<Vec<_>>()
@@ -368,8 +398,7 @@ fn helpers(bytecode: &Prepared, versions: &BTreeMap<usize, Version>) -> Vec<(u32
             TY_NUMBER,
             item_calls::version(&reading, &changing),
         ),
-    ]
-    .map(|(at, ty, body)| (at, ty, body.finish()));
+    ];
     debug_assert!(
         (FN_ALLOC..)
             .zip(&helpers)
@@ -451,7 +480,7 @@ fn globals(program_globals: usize, end: u32) -> GlobalSection {
 /// Checks a module. A store to a wrong address would corrupt the heap, so all
 /// stores after the first `known` functions have to be the `expected` ones.
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-fn check(bytes: &[u8], known: usize, expected: usize) -> Result<(), String> {
+fn check(bytes: &[u8], known: u32, expected: usize) -> Result<(), String> {
     Validator::new()
         .validate_all(bytes)
         .map_err(|err| format!("generated region is invalid: {err}"))?;
