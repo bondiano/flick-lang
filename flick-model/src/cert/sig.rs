@@ -346,7 +346,7 @@ impl Sig {
         for (p, s) in values {
             globs.push((Key::Value(p.clone()), elided(decls, s)));
         }
-        // after the Fixture values, so that their indices stay
+        // after the values of `Fixtures`, so that their indices stay
         for (module, name) in EXTRA {
             let p = Path::new(module, name);
             if let Some(s) = decls.values.get(&p) {

@@ -9,7 +9,7 @@ use super::expect::Expected;
 use super::tree;
 use crate::iface::{Entity, Namespace};
 use crate::project::Analyzed;
-use crate::resolve::{import_edit, import_entries};
+use crate::resolve::import_edit;
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -121,7 +121,7 @@ impl Ide<'_> {
                 && iface.private
                 && self
                     .analysis
-                    .module(module)
+                    .by_id(module)
                     .is_none_or(|owner| owner.package != m.package)
             {
                 continue;
@@ -179,7 +179,8 @@ impl Ide<'_> {
                 .into_iter()
                 .map(|i| {
                     let mut c = completion(i.export);
-                    c.detail = Some(format!("import {} exposing ({})", i.module, c.label));
+                    let path = self.import_path(i.module);
+                    c.detail = Some(format!("import {path} exposing ({})", c.label));
                     c.sort = ELSEWHERE;
                     c.edits.push(i.edit);
                     c
@@ -190,7 +191,7 @@ impl Ide<'_> {
             .tree
             .nodes()
             .filter(|n| n.kind == K::ImportDecl)
-            .flat_map(|n| import_entries(n, text))
+            .flat_map(|n| m.import_entries(n, text))
             .map(|e| e.module)
             .collect();
         let local: HashSet<&str> = in_scope.iter().map(|c| c.label.as_str()).collect();
@@ -210,10 +211,11 @@ impl Ide<'_> {
                 let mut c = item(
                     module,
                     CompletionKind::Module,
-                    Some(format!("import {module}")),
+                    Some(format!("import {}", self.import_path(module))),
                 );
                 c.sort = ELSEWHERE;
-                c.edits.push(import_edit(&m.tree, file, module));
+                c.edits
+                    .push(import_edit(&m.tree, file, &self.import_path(module)));
                 out.push(c);
             }
             for e in &interface.exports {
@@ -237,7 +239,8 @@ impl Ide<'_> {
                 c.sort =
                     ELSEWHERE + expected.map_or(0, |x| x.misfit(self, c.kind, e.scheme.as_ref()));
                 if needs_import {
-                    c.edits.push(import_edit(&m.tree, file, module));
+                    c.edits
+                        .push(import_edit(&m.tree, file, &self.import_path(module)));
                 }
                 out.push(c);
             }

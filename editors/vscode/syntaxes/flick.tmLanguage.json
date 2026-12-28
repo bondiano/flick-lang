@@ -10,6 +10,7 @@
     { "include": "#numbers" },
     { "include": "#attributes" },
     { "include": "#effect-row" },
+    { "include": "#projection" },
     { "include": "#definitions" },
     { "include": "#keywords" },
     { "include": "#names" },
@@ -173,6 +174,20 @@
         { "include": "#effect-row" },
         { "begin": "\\{", "end": "\\}", "patterns": [{ "include": "#row-item" }] },
         { "include": "#names" },
+        { "include": "#operators" }
+      ]
+    },
+    "projection": {
+      "begin": "(?<![.\\w])(\\.)(\\{)",
+      "beginCaptures": {
+        "1": { "name": "keyword.operator.flick" },
+        "2": { "name": "punctuation.definition.projection.begin.flick" }
+      },
+      "end": "\\}",
+      "endCaptures": { "0": { "name": "punctuation.definition.projection.end.flick" } },
+      "patterns": [
+        { "include": "#comments" },
+        { "name": "variable.other.member.flick", "match": "\\b[a-z_][A-Za-z0-9_]*\\b" },
         { "include": "#operators" }
       ]
     },
@@ -393,6 +408,7 @@
     },
     "keywords": {
       "patterns": [
+        { "name": "keyword.other.flick", "match": "\\\\" },
         { "name": "constant.language.boolean.flick", "match": "(?<![.\\w])(?:true|false)\\b" },
         { "name": "keyword.control.flick", "match": "(?<![.\\w])(?:(?:loop|defer|errdefer|result)\\b(?=[ \\t]*\\{)|while\\b(?=[^,;\\r\\n]*\\bdo\\b))" },
         {

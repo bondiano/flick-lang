@@ -1,3 +1,12 @@
+pub(super) fn with_dicts(expr: Expr, dicts: Vec<Dict>) -> Expr {
+    if dicts.is_empty() {
+        return expr;
+    }
+    let span = expr.span;
+    let ty = expr.ty.clone();
+    Expr::with_ty(ExprKind::Dicts(Box::new(expr), dicts), span, ty)
+}
+
 /// `body` run at once: local code of a pure or Sync context that raises or
 /// handles errors.
 pub(super) fn at_once(body: Expr) -> Expr {

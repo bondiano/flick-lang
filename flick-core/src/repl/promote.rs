@@ -126,6 +126,8 @@ impl Session {
 
     fn plan_promotion(&mut self, name: &str, module: &str) -> Result<Plan, String> {
         let selected = self.selected_phrase(name)?;
+        let id = self.module_id(module);
+        let module = id.as_deref().unwrap_or(module);
         let state = (self.loaded_modules.get(module))
             .filter(|s| s.package.is_none() && !s.attached)
             .ok_or_else(|| format!("no module `{module}` in the project"))?;
@@ -315,13 +317,14 @@ impl Session {
         }
         for from in used {
             let project = (self.loaded_modules.get(from)).is_some_and(|s| s.package.is_none());
-            if project && have.insert(from.to_owned()) {
+            let path = self.import_path(from);
+            if project && have.insert(path.to_string()) {
                 imports.push(match named.get(from) {
                     Some(exposed) => {
                         let exposed: Vec<&str> = exposed.iter().map(String::as_str).collect();
-                        format!("import {from} exposing ({})", exposed.join(", "))
+                        format!("import {path} exposing ({})", exposed.join(", "))
                     }
-                    None => format!("import {from}"),
+                    None => format!("import {path}"),
                 });
             }
         }

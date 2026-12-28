@@ -117,7 +117,7 @@ fn a_backend_package_selection_cannot_fall_through_to_native_codegen() {
     );
     let native = flick_in(&root, &["build"]);
     assert!(native.status.success(), "{native:?}");
-    let old = fs::read(root.join("dist/_flick/App.js")).expect("old output");
+    let old = fs::read(root.join("dist/App.js")).expect("old output");
     fs::write(root.join("flick.toml"), pinned()).expect("select a backend");
     for command in ["build", "run", "test", "build"] {
         let selected = flick_in(&root, &[command, "--diagnostics", "json"]);
@@ -131,10 +131,7 @@ fn a_backend_package_selection_cannot_fall_through_to_native_codegen() {
         );
         #[cfg(feature = "wasm-backends")]
         assert!(errors.contains("digest"), "{errors}");
-        assert_eq!(
-            fs::read(root.join("dist/_flick/App.js")).expect("old output"),
-            old
-        );
+        assert_eq!(fs::read(root.join("dist/App.js")).expect("old output"), old);
     }
 }
 
@@ -167,7 +164,7 @@ fn a_pinned_component_builds_runs_and_restores_binary_output() {
                 [0, 255, 128]
             );
             assert_eq!(
-                fs::read_to_string(root.join("dist/_flick/App.js")).expect("source"),
+                fs::read_to_string(root.join("dist/App.js")).expect("source"),
                 "export const main = (_) => undefined;\n"
             );
             assert!(
@@ -291,7 +288,7 @@ fn component_preflight_refusals_preserve_spans_and_existing_output() {
     fs::write(root.join("flick.toml"), &config).expect("pin");
     let build = flick_in(&root, &["build"]);
     assert!(build.status.success(), "{build:?}");
-    let old = fs::read(root.join("dist/_flick/App.js")).expect("previous output");
+    let old = fs::read(root.join("dist/App.js")).expect("previous output");
     let source = "module App exposing (main)\n// π preserves UTF-8 byte offsets\nmain : Unit -> Unit\nlet main unit = unit\n";
     fs::write(root.join("src/App.fl"), source).expect("unsupported identity function");
     let rejected = flick_in(&root, &["build", "--diagnostics", "json"]);
@@ -317,7 +314,7 @@ fn component_preflight_refusals_preserve_spans_and_existing_output() {
             .contains("test/literal@1.0.0#")
     );
     assert_eq!(
-        fs::read(root.join("dist/_flick/App.js")).expect("previous output"),
+        fs::read(root.join("dist/App.js")).expect("previous output"),
         old
     );
     fs::write(
@@ -345,7 +342,7 @@ fn component_preflight_refusals_preserve_spans_and_existing_output() {
             String::from_utf8_lossy(&rejected.stderr)
         );
         assert_eq!(
-            fs::read(root.join("dist/_flick/App.js")).expect("previous output"),
+            fs::read(root.join("dist/App.js")).expect("previous output"),
             old
         );
     }
@@ -370,7 +367,7 @@ fn the_selected_backend_rejects_an_unsupported_environment() {
     .expect("node");
     let node = flick_in(&root, &["build"]);
     assert!(node.status.success(), "{node:?}");
-    let old = fs::read(root.join("dist/_flick/App.js")).expect("node output");
+    let old = fs::read(root.join("dist/App.js")).expect("node output");
     fs::write(
         root.join("flick.toml"),
         format!("{CONFIG}\n[build]\nenvironment = \"js/unsupported\"\n"),
@@ -386,7 +383,7 @@ fn the_selected_backend_rejects_an_unsupported_environment() {
         "{errors}"
     );
     assert_eq!(
-        fs::read(root.join("dist/_flick/App.js")).expect("node output"),
+        fs::read(root.join("dist/App.js")).expect("node output"),
         old
     );
 }
@@ -494,8 +491,8 @@ fn official_js_component_builds_runs_and_tests_with_independent_results() {
             root.join("dist/.flick-backend.cbor").is_file(),
             "the common component driver owns the launch"
         );
-        assert!(root.join("dist/_flick/App.js.map").is_file());
-        assert!(root.join("dist/App.iface").is_file());
+        assert!(root.join("dist/App.js.map").is_file());
+        assert!(root.join("dist/App__own.iface").is_file());
         for _ in 0..2 {
             let run = flick_in(&root, &["run", "--profile", profile, "--offline"]);
             assert!(run.status.success(), "{run:?}");

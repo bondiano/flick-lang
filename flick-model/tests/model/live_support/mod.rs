@@ -7,6 +7,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use flick_core::diagnostics::Severity;
+use flick_core::fmt::canonical;
 use flick_core::source::SourceMap;
 use flick_model::check::Checker;
 use flick_model::decls::Decls;
@@ -56,7 +57,7 @@ pub fn run(p: &Program) -> Outcome {
 }
 
 pub fn g(name: &str) -> Term {
-    Term::Global(Global::new("Fixture", name))
+    Term::Global(Global::new("Fixtures", name))
 }
 
 pub fn v(x: &str) -> Term {
@@ -87,7 +88,8 @@ pub fn core(p: &Program) -> Vec<String> {
     let file = sources.add("Gen.fl", generate::source(p));
     flick_core::check(&sources, file)
         .into_iter()
-        .filter(|d| d.severity == Severity::Error)
+        // the generator writes functions longer than the style asks
+        .filter(|d| d.severity == Severity::Error && !canonical::CODES.contains(&d.code))
         .map(|d| format!("{}: {}", d.code, d.message))
         .collect()
 }

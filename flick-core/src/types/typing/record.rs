@@ -156,6 +156,7 @@ impl Checker<'_> {
             K::MatchExpr => K::MatchKw,
             K::IfExpr => K::IfKw,
             K::FunExpr if node.has_token(K::UseKw) => K::UseKw,
+            K::FunExpr | K::ClauseFunExpr if node.has_token(K::Backslash) => K::Backslash,
             K::FunExpr | K::ClauseFunExpr => K::FunKw,
             _ => return,
         };

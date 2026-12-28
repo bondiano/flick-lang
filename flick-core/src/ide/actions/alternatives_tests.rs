@@ -75,6 +75,80 @@ fn a_chain_of_calls_of_its_parameter_is_a_composition() {
 }
 
 #[test]
+fn composition_starts_with_a_path_from_the_parameter() {
+    let text = r"module App.Main exposing (..)
+
+import List
+import String
+
+type alias User = { email : String; address : { city : String } }
+
+emails : List User -> List String
+let emails users = List.map (\u -> String.trim u.email) users
+
+city : User -> String
+let city = fun u -> u.address.city |> String.trim
+";
+    let fixed = rewritten(
+        text,
+        r"\u ->",
+        0,
+        "write as the composition `.email >> String.trim`",
+    );
+    assert!(
+        fixed.contains("List.map (.email >> String.trim) users"),
+        "{fixed}"
+    );
+    let fixed = rewritten(text, "u.address.city", 2, "write as the composition");
+    assert!(
+        fixed.contains("let city = .address.city >> String.trim\n"),
+        "{fixed}"
+    );
+}
+
+#[test]
+fn composition_needs_one_complete_path_and_keeps_comments() {
+    let text = r"module App.Main exposing (..)
+
+import String
+
+type alias User = { email : String }
+
+join : Show a => a -> String -> String
+let join a b = show a ++ b
+
+other : User -> User -> String
+let other v = \u -> String.trim v.email
+
+twice : User -> String
+let twice = \u -> join u.email u.email
+
+computed : (Unit -> User) -> User -> String
+let computed lookup = \u -> join (lookup ()).email u.email
+
+indexed : List String -> (Unit -> Int) -> User -> String
+let indexed items next = \u -> join items[next ()] u.email
+
+comment : User -> String
+let comment = \u -> String.trim /* keep */ u.email
+
+access : User -> String
+let access = \u -> u.email
+
+unfinished : User -> String
+let unfinished = \u -> String.trim u.email.
+";
+    let (f, _) = main(text);
+    for (offset, _) in text.match_indices(r"\u ->") {
+        let at = super::to_u32(offset);
+        assert!(
+            action(&f, at, at, "write as the composition").is_none(),
+            "{offset}"
+        );
+    }
+}
+
+#[test]
 fn a_stray_hole_is_wrapped_into_a_section() {
     let broken = format!("{PROGRAM}\nhalf : Float -> Float\nlet half = _ * 0.5\n");
     let fixed = rewritten(&broken, "_ * 0.5", 0, "make `_ * 0.5` a function");
