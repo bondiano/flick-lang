@@ -4,5 +4,5 @@ module App.WhenSyntax exposing (..)
 @when "js"
 let misplaced = 1
 
-//~ FLICK-P066 @1:15-1:22 unknown environment tag `browzer` in condition `js && !browzer`; known tags: `browser`, `bun`, `cgo`, `cloudflare`, `component`, `effect`, `effect-adapter`, `go`, `js`, `linux-aarch64`, `linux-x86_64`, `native`, `node`, `rt`, `vm`, `wasi`, `wasm`, `wasm32`, `wasm32-browser`, `wasm32-node`: did you mean `browser`?
+//~ FLICK-P066 @1:15-1:22 unknown environment tag `browzer` in condition `js && !browzer`; known tags: `browser`, `bun`, `cgo`, `cloudflare`, `component`, `effect`, `effect-adapter`, `go`, `js`, `linux-aarch64`, `linux-x86_64`, `native`, `node`, `rt`, `vm`, `wasi`, `wasm`, `wasm32`, `wasm32-browser`, `wasm32-component`, `wasm32-node`, `wasm32-wasi`: did you mean `browser`?
 //~ FLICK-S014 @4:1-4:11 `@when` belongs before the module header

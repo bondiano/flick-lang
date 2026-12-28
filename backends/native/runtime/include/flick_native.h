@@ -48,7 +48,8 @@ enum {
     FLICK_FLAG_NONE = 0u,
     FLICK_FLAG_STATIC = 1u << 0,
     FLICK_FLAG_ARENA = 1u << 1,
-    FLICK_FLAG_UNIQUE_REUSED = 1u << 2
+    FLICK_FLAG_UNIQUE_REUSED = 1u << 2,
+    FLICK_FLAG_LOCAL_TRACKED = 1u << 3
 };
 
 typedef enum flick_error_kind {
@@ -338,6 +339,8 @@ uint32_t flick_array_len(const flick_array_t *arr);
 uint8_t *flick_array_data(const flick_array_t *arr);
 void flick_array_store_ptr(flick_array_t *arr, uint32_t index, flick_header_t *val);
 flick_header_t *flick_array_load_ptr_retained(const flick_array_t *arr, uint32_t index);
+void flick_local_region_enter(void);
+void flick_local_region_exit(void);
 
 typedef struct flick_owned_array {
     flick_header_t header;

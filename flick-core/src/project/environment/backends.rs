@@ -17,6 +17,8 @@ const NATIVE_PLATFORMS: &[&str] = &[
     "wasm32",
     "wasm32-node",
     "wasm32-browser",
+    "wasm32-wasi",
+    "wasm32-component",
 ];
 
 fn native_backend_tags() -> BackendTags {
