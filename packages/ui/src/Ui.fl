@@ -17,7 +17,13 @@ let to_node (Tree node) = node
 type alias Handler snapshot = Event.Handler snapshot
 type alias ClickSnapshot = Unit
 type alias InputSnapshot = { value : String }
-type alias ElementProps = { class_name : String }
+
+/// The props of `div`, `span` and `pre`.
+type alias ElementProps = {
+  /// The CSS classes of the element, separated by spaces.
+  class_name : String
+}
+
 type alias ButtonProps = { disabled : Bool; on_click : Handler ClickSnapshot }
 type alias InputProps = { value : String; placeholder : String; on_input : Handler InputSnapshot }
 

@@ -78,7 +78,7 @@ fn removed_build_keys_fail_with_p057_and_replacement_hint() {
         (
             "ui = \"./renderer.mjs\"",
             "\"./renderer.mjs\"",
-            "[target.js] ui = \"./renderer.mjs\"",
+            "mount a program with Ui.Browser.mount",
         ),
     ];
     for (line, spanned, expected_hint) in cases {

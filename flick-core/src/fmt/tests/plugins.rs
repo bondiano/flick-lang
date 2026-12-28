@@ -302,7 +302,7 @@ fn an_unloaded_external_plugin_block_inside_nested_calls_formats_idempotently() 
 
 #[test]
 fn a_commented_function_with_nested_ui_block_keeps_its_body_indent() {
-    let source = "module App.Main exposing (shell)\n\nimport Ui exposing (plugin ui)\n\nlet shell () =\n  // comment before body\n  let x = 1\n  ui {\n    text (show x)\n  }\n";
+    let source = "module App.Main exposing (shell)\n\nimport Ui exposing (plugin ui)\n\nlet shell () =\n  // comment before body\n  let x = 1\n  ui {\n    text (show x)\n    text (show (x + 1))\n  }\n";
     let mut map = SourceMap::default();
     let file = map.add("App/Main.fl", source);
     let (out, kept) = format_reporting(source, file, &test_ui::plugin_of).expect("formats");

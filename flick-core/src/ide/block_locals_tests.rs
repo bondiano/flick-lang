@@ -65,10 +65,7 @@ fn a_ui_block_is_code_of_the_user_to_an_editor() {
     assert!(head.contains("Describes a user interface"), "{head}");
     // an element whose children are the lines under it
     let (element, _) = ide.hover(file, at("paragraph") + 1).expect("an element");
-    assert!(
-        element.contains("paragraph : List (Ui^c) -> Ui^c"),
-        "{element}"
-    );
+    assert!(element.contains("paragraph : List Ui -> Ui"), "{element}");
     // a name of the open module, by what it is
     let (text, _) = ide
         .hover(file, at("text shown") + 1)
