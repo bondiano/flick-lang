@@ -11,9 +11,7 @@ use super::super::layout::mem0;
 use super::counts::{COUNT, address, is_new};
 use super::emit::{AUX, FIRST_SLOT, bail_if, emit_expect_object, emit_view_of, set_slot};
 use super::flat_items::{emit_read_item_at, is_flat};
-use super::item_calls::{
-    emit_call, emit_first_mode, emit_mode, emit_step_in_list, has_own_closures,
-};
+use super::item_calls::{emit_any_step, emit_call, emit_first_mode, emit_mode, has_own_closures};
 use super::make::{emit_constructor, push_pointer};
 use super::strings::emit_return_after_bailout;
 use super::{FN_ADD, FN_APPEND, FN_PUT, FN_START};
@@ -37,7 +35,7 @@ pub(super) struct Locals {
     pub(super) second: u32,
     /// `first` of the other list.
     pub(super) second_first: u32,
-    /// How the closure gets the item, and the code of the closure that is for.
+    /// How the closure gets the item, and the code of the closure.
     pub(super) mode: u32,
     pub(super) version: u32,
     /// The depth of the block that an answer found early leaves.
@@ -94,8 +92,8 @@ pub(super) fn emit(em: &mut FnEmitter<'_, '_>, dst: usize, op: Op, args: &[usize
         emit_empty(em, l.acc);
         em.pop_end();
     }
-    emit_start(em, op, &l, args);
     emit_first_mode(em, op, &l, closure, list);
+    emit_start(em, op, &l, args);
 
     // an answer found early leaves the block
     em.push_block(BlockType::Empty);
@@ -137,29 +135,15 @@ fn emit_turn(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals, closure: u32, list:
         em.dup_value(closure);
         emit_indirect_apply(em, l.result, closure, first);
         applied = l.result;
-        em.f.instruction(&I::LocalGet(l.mode));
-        em.push_if(BlockType::Empty);
         emit_mode(em, op, l, applied, list);
-        em.pop_end();
     } else {
         em.dup_value(closure);
     }
-    em.f.instruction(&I::LocalGet(l.mode));
-    em.push_if(BlockType::Empty);
-    emit_call(em, l, applied);
-    emit_step_in_list(em, op, l);
-    em.push_else();
-    emit_item(em, l, is_map(op).then_some(l.second));
-    // the step after it can still use the item
-    if matches!(op, Op::Filter | Op::Partition | Op::Find) {
-        em.dup_value(l.item);
-    }
-    emit_indirect_apply(em, l.result, applied, l.item);
+    emit_call(em, op, l, applied);
     if op == Op::FoldRight {
         emit_indirect_apply(em, l.result, l.result, l.acc);
     }
-    emit_step(em, op, l);
-    em.pop_end();
+    emit_any_step(em, op, l);
 }
 
 pub(super) const fn is_map(op: Op) -> bool {

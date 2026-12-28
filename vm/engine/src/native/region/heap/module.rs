@@ -21,6 +21,8 @@ use super::super::layout::{
     GL_BAILOUT_CODE, GL_CACHE_BASE, GL_FUEL, GL_HEAP_BASE, GL_NOTES, GL_UNWIND_LOOP, val_uninit,
 };
 use super::super::select::RegionPlan;
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+use super::FN_NO_CODE;
 use super::closures::{closure_table, no_code};
 use super::exits::{self, Place};
 use super::host::RegionHost;
@@ -28,10 +30,10 @@ use super::item_views::{self, Version};
 use super::select::HeapPlan;
 use super::{
     FN_ADD, FN_ALLOC, FN_APPEND, FN_BOX, FN_COPY, FN_EMPTY, FN_EQUAL, FN_FITS, FN_FLATTEN, FN_ITEM,
-    FN_JOIN, FN_LOG_CELL, FN_NO_CODE, FN_PICK, FN_PUT, FN_RELEASE, FN_REUSE, FN_SPLIT, FN_START,
-    FN_STRING, FN_UNIQUE, FN_VERSION, FN_WIDE, HeapContext, IMP_CLOSURE_CODE, IMP_FIELD_SLOT,
-    IMP_GROW, IMP_KEEP, IMP_LOG_FULL, IMP_METHOD, IMP_NUMBER, IMP_TEXT, cells, equality,
-    flat_items, flat_lists, item_calls, joins, lists, objects, strings, wide,
+    FN_JOIN, FN_LOG_CELL, FN_PICK, FN_PUT, FN_RELEASE, FN_REUSE, FN_SPLIT, FN_START, FN_STRING,
+    FN_UNIQUE, FN_VERSION, FN_WIDE, HeapContext, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, IMP_GROW,
+    IMP_KEEP, IMP_LOG_FULL, IMP_METHOD, IMP_NUMBER, IMP_TEXT, cells, equality, flat_items,
+    flat_lists, item_calls, joins, lists, objects, strings, wide,
 };
 use crate::flat_tables::sorted_tags;
 use crate::native::backend::RegionImage;

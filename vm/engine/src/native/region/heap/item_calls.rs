@@ -14,7 +14,7 @@ use super::callbacks::{
     Locals, emit_add, emit_empty, emit_item, emit_put_flat, emit_step, if_answered, is_map,
 };
 use super::counts::{address, push};
-use super::emit::emit_closure_index;
+use super::emit::{bail_if, emit_closure_index};
 use super::flat_items::{emit_read_item_at, is_flat};
 use super::flat_lists::is_one_of;
 use super::item_views::{ITEM_POINTER, push_header, push_item_in_list};
@@ -32,6 +32,9 @@ const READS: i32 = 1;
 const CHANGES: i32 = 2;
 /// The closure is not known yet.
 const UNKNOWN: i32 = 3;
+
+/// The code of no closure, not even of one whose code is not known.
+const NO_CLOSURE: i32 = -2;
 
 /// Takes the code of a closure and returns which version it has.
 pub(super) fn version(reading: &[u32], changing: &[u32]) -> Body {
@@ -58,42 +61,48 @@ pub(super) fn emit_first_mode(
     closure: u32,
     list: u32,
 ) {
-    let unknown = UNKNOWN_TABLE_IDX.cast_signed();
-    push_ops(em, &[I::I32Const(unknown), I::LocalSet(l.version)]);
-    push_ops(em, &is_flat(l.object));
-    push_ops(em, &[I::I32Const(UNKNOWN), I::I32Mul, I::LocalTee(l.mode)]);
-    // a fold from the right gives the closure the item first, which keeps it
-    if has_own_closures(op) || op == Op::FoldRight {
-        em.f.instruction(&I::Drop);
-        if op == Op::FoldRight {
-            push_ops(em, &[I::I32Const(OBJECT), I::LocalSet(l.mode)]);
-        }
-        return;
+    push_ops(em, &[I::I32Const(NO_CLOSURE), I::LocalSet(l.version)]);
+    if op == Op::FoldRight {
+        // it gives the closure the item first, which keeps it
+        push_ops(em, &[I::I32Const(OBJECT), I::LocalSet(l.mode)]);
+    } else {
+        push_ops(em, &is_flat(l.object));
+        push_ops(em, &[I::I32Const(UNKNOWN), I::I32Mul, I::LocalSet(l.mode)]);
     }
-    em.push_if(BlockType::Empty);
-    emit_mode(em, op, l, closure, list);
-    em.pop_end();
+    if !has_own_closures(op) {
+        emit_mode(em, op, l, closure, list);
+    }
 }
 
-/// Sets `l.mode` for the next item, which `closure` is applied to.
+/// Sets `l.version` to the code of `closure`, which the next item goes to, and
+/// `l.mode` to how it gets that.
 pub(super) fn emit_mode(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals, closure: u32, list: u32) {
+    let code = em.s_i32_2;
     emit_closure_index(em, closure);
-    push_ops(
-        em,
-        &[I::LocalTee(em.s_i32_2), I::LocalGet(l.version), I::I32Ne],
-    );
+    push_ops(em, &[I::LocalTee(code), I::LocalGet(l.version), I::I32Ne]);
     em.push_if(BlockType::Empty);
     push_ops(
         em,
         &[
-            I::LocalGet(em.s_i32_2),
+            I::LocalGet(code),
             I::LocalTee(l.version),
-            I::Call(FN_VERSION),
+            I::I32Const(UNKNOWN_TABLE_IDX.cast_signed()),
+            I::I32Eq,
         ],
     );
+    bail_if(em);
+    em.f.instruction(&I::LocalGet(l.mode));
+    em.push_if(BlockType::Empty);
+    emit_new_mode(em, op, l, list);
+    em.pop_end();
+    em.pop_end();
+}
+
+/// Sets `l.mode` when the list was flat so far and `l.version` is another closure.
+fn emit_new_mode(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals, list: u32) {
+    push_ops(em, &[I::LocalGet(l.version), I::Call(FN_VERSION)]);
     if !is_map(op) {
         push_ops(em, &[I::I32Const(READS), I::I32Eq, I::LocalSet(l.mode)]);
-        em.pop_end();
         return;
     }
     push_ops(
@@ -148,22 +157,35 @@ pub(super) fn emit_mode(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals, closure:
         ],
     );
     em.pop_end();
-    em.pop_end();
 }
 
-/// Applies the version of `closure` that `l.version` tells for `l.result`.
-pub(super) fn emit_call(em: &mut FnEmitter<'_, '_>, l: &Locals, closure: u32) {
-    emit_fuel_tick(em);
-    emit_stack_enter(em);
-    em.f.instruction(&I::LocalGet(closure));
+/// Applies `closure`, which has the code `l.version`, to the item at `l.at` for
+/// `l.result`.
+pub(super) fn emit_call(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals, closure: u32) {
+    em.f.instruction(&I::LocalGet(l.mode));
+    em.push_if(BlockType::Empty);
     let at = [I::LocalGet(l.first), I::LocalGet(l.at), I::I32Add];
     push_item_in_list(em, l.object, &at);
+    em.f.instruction(&I::LocalSet(l.item));
+    em.push_else();
+    emit_item(em, l, is_map(op).then_some(l.second));
+    if keeps_item(op) {
+        em.dup_value(l.item);
+    }
+    em.pop_end();
+    emit_fuel_tick(em);
+    emit_stack_enter(em);
     let functions = i32::try_from(em.ctx.bytecode.functions.len()).expect("functions fit i32");
     push_ops(
         em,
         &[
+            I::LocalGet(closure),
+            I::LocalGet(l.item),
             I::LocalGet(l.version),
             I::I32Const(functions),
+            I::I32Const(0),
+            I::LocalGet(l.mode),
+            I::Select,
             I::I32Add,
             I::CallIndirect {
                 type_index: em.ctx.apply_type_idx,
@@ -176,9 +198,28 @@ pub(super) fn emit_call(em: &mut FnEmitter<'_, '_>, l: &Locals, closure: u32) {
     emit_check_call(em);
 }
 
+/// Whether the step of `op` still uses the item.
+const fn keeps_item(op: Op) -> bool {
+    matches!(op, Op::Filter | Op::Partition | Op::Find)
+}
+
+/// Emits the step of `op` for the answer `l.result`.
+pub(super) fn emit_any_step(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals) {
+    if is_map(op) || keeps_item(op) {
+        em.f.instruction(&I::LocalGet(l.mode));
+        em.push_if(BlockType::Empty);
+        emit_step_in_list(em, op, l);
+        em.push_else();
+        emit_step(em, op, l);
+        em.pop_end();
+    } else {
+        emit_step(em, op, l);
+    }
+}
+
 /// What `op` does with `l.result`, the answer for an item that is still in its
 /// list.
-pub(super) fn emit_step_in_list(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals) {
+fn emit_step_in_list(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals) {
     match op {
         Op::Map | Op::MapIndexed => {
             push_ops(em, &[I::LocalGet(l.mode), I::I32Const(READS), I::I32Eq]);

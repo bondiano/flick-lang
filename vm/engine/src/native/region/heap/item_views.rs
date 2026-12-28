@@ -30,7 +30,7 @@ pub(super) const ITEM_POINTER: i64 = FlatVal::ptr(0, NEW_OBJECT_GEN ^ 1).raw().c
 
 /// The longest function that is worth a second version: the others spend their time
 /// on something else than the item.
-const MOST_INSTRUCTIONS: usize = 100;
+const MOST_INSTRUCTIONS: usize = 40;
 
 /// The item in the version of a function for one that stays in its list.
 pub(in super::super) struct ItemInList {
