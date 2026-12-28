@@ -20,7 +20,7 @@ use super::loop_entries::{LoopEntries, add_loops};
 use super::loops::leaving;
 use super::make::{is_nominal, makes_object};
 use super::raise::raising;
-use super::{bigs, numbers, patterns, wide};
+use super::{bigs, numbers, pattern_facts, wide};
 use crate::opcode::{Instr, Prepared as EnginePrepared, ValueSource};
 use crate::opt_pc::compute_live_ref_counts;
 
@@ -40,6 +40,8 @@ pub(crate) struct HeapPlan {
     pub(super) ref_makers: BTreeSet<usize>,
     /// The functions that can meet new objects: those a maker can run.
     pub(super) counting: BTreeSet<usize>,
+    /// The functions with an instruction that makes them a maker.
+    pub(super) making: BTreeSet<usize>,
     /// The functions that can leave a loop they do not run.
     pub(super) leaving: BTreeSet<usize>,
     /// The functions that add items to a list they do not make.
@@ -117,6 +119,12 @@ impl HeapPlan {
             #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
             hot,
         );
+        let is_making = |code: &usize| {
+            let instructions = &bytecode.functions[*code].instructions;
+            instructions.iter().any(|instr| makes(bytecode, instr))
+        };
+        let making = regions.functions.iter().copied().filter(is_making);
+        let making = making.collect();
         let leaving = leaving(bytecode, &regions.functions);
         let yielding = yielding(bytecode, &regions.functions);
         let raising = raising(bytecode, &regions.functions);
@@ -130,6 +138,7 @@ impl HeapPlan {
             makers,
             ref_makers,
             counting,
+            making,
             leaving,
             yielding,
             raising,
@@ -145,7 +154,8 @@ impl HeapPlan {
 }
 
 /// Whether `instr` needs the state the heap keeps for a call: it can make an
-/// object or write to a cell.
+/// object or write to a cell. An item of a list can be an object made for the
+/// reader, and other code reads one only after a test for its place.
 fn makes(bytecode: &EnginePrepared, instr: &Instr) -> bool {
     if let Some(split) = split(instr, 0) {
         return split.updated.is_some() || makes(bytecode, &split.instr);
@@ -164,10 +174,16 @@ fn makes(bytecode: &EnginePrepared, instr: &Instr) -> bool {
                 | Instr::SeqNextBranch { .. }
                 | Instr::GenerateStrict { .. }
                 | Instr::Yield { .. }
+                | Instr::ListGetBranch { dst: Some(_), .. }
                 | Instr::Primitive {
                     kind: Intrinsic::List(ListIntrinsic::Get),
                     ..
                 }
+        )
+        || matches!(
+            instr,
+            Instr::MatchFlag { pattern, .. } | Instr::MatchBranch { pattern, .. }
+                if pattern_facts::finds_items(pattern)
         )
 }
 
@@ -244,7 +260,7 @@ fn admits(bytecode: &EnginePrepared, instr: &Instr) -> bool {
         } if is_inline_op(*op) => is_plain(*left) && is_plain(*right),
         Instr::IntBit { left, right, .. } => is_plain(*left) && right.is_none_or(is_plain),
         Instr::MatchFlag { pattern, .. } | Instr::MatchBranch { pattern, .. } => {
-            patterns::is_covered(pattern)
+            pattern_facts::is_covered(pattern)
         }
         Instr::Closure { captures, .. } if captures.is_empty() => true,
         Instr::ClosureSpec(op) if op.hit_pc != 0 || op.captures.is_empty() => true,

@@ -15,8 +15,10 @@ use super::callbacks::{
 use super::emit::{
     AUX, FIRST_SLOT, SLOTS, bail_if, emit_expect_object, emit_has_tag, emit_view_of, set_slot,
 };
+use super::flat_items::{emit_read_item_at, is_flat};
 use super::make::{emit_constructor, push_pointer};
 use super::slices::emit_rest;
+use super::{FN_FITS, FN_PUT};
 
 /// Whether there is code for `kind` here.
 pub(super) const fn is_covered(kind: Intrinsic) -> bool {
@@ -157,15 +159,31 @@ fn emit_set(em: &mut FnEmitter<'_, '_>, args: &[u32]) {
         unreachable!("`List.set` takes three arguments");
     };
     emit_count(em, kind, args, &l);
-    emit_is_own(em, list, l.first);
+    emit_is_own(em, list, l.object);
+    // an item that does not fit needs another list
+    push_ops(em, &is_flat(l.object));
+    em.push_if(BlockType::Result(ValType::I32));
+    push_ops(em, &[I::LocalGet(item), I::LocalGet(l.object)]);
+    em.f.instruction(&I::Call(FN_FITS));
+    em.push_else();
+    em.f.instruction(&I::I32Const(1));
+    em.pop_end();
+    em.f.instruction(&I::I32And);
     let is_clean = em.f.is_clean;
     em.push_if(BlockType::Result(ValType::I64));
     push_ops(em, &[I::LocalGet(index), I::I32WrapI64, I::LocalTee(l.at)]);
     push_ops(em, &[I::LocalGet(l.len), I::I32LtU]);
     em.push_if(BlockType::Empty);
-    emit_item(em, l.first, l.at, l.result);
-    emit_put(em, l.first, l.at, item);
-    push_ops(em, &[I::LocalGet(l.result), I::LocalSet(item)]);
+    push_ops(em, &[I::I32Const(1), I::LocalSet(l.second)]);
+    emit_item(em, &l, Some(l.second));
+    push_ops(em, &is_flat(l.object));
+    em.push_if(BlockType::Empty);
+    push_ops(em, &[I::LocalGet(list), I::LocalGet(l.at)]);
+    push_ops(em, &[I::LocalGet(item), I::Call(FN_PUT), I::Drop]);
+    em.push_else();
+    emit_put(em, l.object, l.at, item);
+    em.pop_end();
+    push_ops(em, &[I::LocalGet(l.item), I::LocalSet(item)]);
     em.pop_end();
     em.drop_value(item);
     em.f.instruction(&I::LocalGet(list));
@@ -238,7 +256,8 @@ fn emit_count(em: &mut FnEmitter<'_, '_>, kind: Intrinsic, args: &[u32], l: &Loc
         Intrinsic::List(Op::Zip) => {
             let other = l.at;
             emit_find(em, args[1], l);
-            push_ops(em, &[I::LocalGet(l.first), I::LocalSet(l.second)]);
+            push_ops(em, &[I::LocalGet(l.object), I::LocalSet(l.second)]);
+            push_ops(em, &[I::LocalGet(l.first), I::LocalSet(l.second_first)]);
             push_ops(em, &[I::LocalGet(l.len), I::LocalSet(other)]);
             emit_find(em, args[0], l);
             push_ops(em, &[I::LocalGet(l.len), I::LocalGet(other)]);
@@ -256,7 +275,7 @@ fn emit_count(em: &mut FnEmitter<'_, '_>, kind: Intrinsic, args: &[u32], l: &Loc
 /// One step: adds what belongs there to the list or lists.
 fn emit_one(em: &mut FnEmitter<'_, '_>, kind: Intrinsic, args: &[u32], l: &Locals) {
     if !matches!(kind, Intrinsic::ListRange | Intrinsic::List(Op::Repeat)) {
-        emit_item(em, l.first, l.at, l.item);
+        emit_item(em, l, None);
     }
     match kind {
         Intrinsic::ListRange => {
@@ -267,17 +286,20 @@ fn emit_one(em: &mut FnEmitter<'_, '_>, kind: Intrinsic, args: &[u32], l: &Local
         }
         Intrinsic::List(Op::Repeat) => {
             push_ops(em, &[I::LocalGet(args[1]), I::LocalSet(l.item)]);
+            em.dup_value(l.item);
         }
         Intrinsic::List(Op::Set) => {
-            push_ops(em, &[I::LocalGet(args[1]), I::LocalGet(l.item)]);
             push_ops(em, &[I::LocalGet(l.at), I::LocalGet(args[0])]);
-            push_ops(em, &[I::I32WrapI64, I::I32Eq, I::Select]);
-            em.f.instruction(&I::LocalSet(l.item));
+            push_ops(em, &[I::I32WrapI64, I::I32Eq]);
+            em.push_if(BlockType::Empty);
+            em.drop_value(l.item);
+            push_ops(em, &[I::LocalGet(args[1]), I::LocalSet(l.item)]);
+            em.dup_value(l.item);
+            em.pop_end();
         }
         Intrinsic::List(Op::Zip) => {
-            emit_item(em, l.second, l.at, l.result);
-            em.dup_value(l.item);
-            em.dup_value(l.result);
+            let at = [I::LocalGet(l.second_first), I::LocalGet(l.at), I::I32Add];
+            emit_read_item_at(em, l.second, &at, l.result, None);
             emit_constructor(em, TAG_TUPLE, 2, &[l.item, l.result]);
             push_pointer(em);
             em.f.instruction(&I::LocalSet(l.item));
@@ -285,18 +307,18 @@ fn emit_one(em: &mut FnEmitter<'_, '_>, kind: Intrinsic, args: &[u32], l: &Local
         }
         Intrinsic::List(Op::Unzip) => {
             emit_expect_pair(em, l.item);
-            for (at, to) in [(FIRST_SLOT, l.item), (FIRST_SLOT + 8, l.result)] {
+            let fields = [(FIRST_SLOT, em.s_i64_0), (FIRST_SLOT + 8, l.result)];
+            for (at, to) in fields {
                 push_ops(em, &[I::LocalGet(em.s_i32_1), I::I64Load(mem0(at, 3))]);
                 em.f.instruction(&I::LocalSet(to));
+                em.dup_value(to);
             }
-            em.dup_value(l.result);
-            em.dup_value(l.item);
+            em.drop_value(l.item);
             emit_add(em, l.others, l.result);
-            return emit_add(em, l.acc, l.item);
+            return emit_add(em, l.acc, em.s_i64_0);
         }
         _ => {}
     }
-    em.dup_value(l.item);
     if kind == Intrinsic::List(Op::Concat) {
         emit_add_all(em, l.acc, l.item);
     } else {

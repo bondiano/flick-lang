@@ -16,6 +16,8 @@ mod heap_callbacks;
 mod heap_dictionaries;
 #[path = "native_regions_support/heap_equality.rs"]
 mod heap_equality;
+#[path = "native_regions_support/heap_flat_lists.rs"]
+mod heap_flat_lists;
 #[path = "native_regions_support/heap_generators.rs"]
 mod heap_generators;
 #[path = "native_regions_support/heap_lists.rs"]

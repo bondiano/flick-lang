@@ -10,9 +10,10 @@ use super::super::emit_ops_arith::{emit_box_i32, push_ops};
 use super::super::layout::mem0;
 use super::counts::{COUNT, address, is_new};
 use super::emit::{AUX, FIRST_SLOT, bail_if, emit_expect_object, emit_view_of, set_slot};
+use super::flat_items::{emit_read_item_at, is_flat};
 use super::make::{emit_constructor, push_pointer};
 use super::strings::emit_return_after_bailout;
-use super::{FN_ADD, FN_APPEND};
+use super::{FN_ADD, FN_APPEND, FN_PUT, FN_START};
 
 /// The locals of a list function. Its arguments stay in their slots.
 #[derive(Clone, Copy)]
@@ -23,18 +24,32 @@ pub(super) struct Locals {
     pub(super) others: u32,
     pub(super) item: u32,
     pub(super) result: u32,
-    /// The address of the first item.
+    /// The address of the object with the items.
+    pub(super) object: u32,
+    /// The index of the first item there.
     pub(super) first: u32,
     pub(super) len: u32,
     pub(super) at: u32,
-    /// The address of the first item of another list, or whether a map changes its
-    /// list in place.
+    /// `object` of another list, or whether a map changes its list in place.
     pub(super) second: u32,
+    /// `first` of the other list.
+    pub(super) second_first: u32,
 }
 
 impl Locals {
     pub(super) fn of(em: &FnEmitter<'_, '_>) -> Self {
-        let [others, acc, item, result, first, len, at, second] = em
+        let [
+            others,
+            acc,
+            item,
+            result,
+            object,
+            first,
+            len,
+            at,
+            second,
+            second_first,
+        ] = em
             .cb_locals
             .expect("a function with a list function has them");
         Self {
@@ -42,10 +57,12 @@ impl Locals {
             others,
             item,
             result,
+            object,
             first,
             len,
             at,
             second,
+            second_first,
         }
     }
 }
@@ -56,7 +73,7 @@ pub(super) fn emit(em: &mut FnEmitter<'_, '_>, dst: usize, op: Op, args: &[usize
     let l = Locals::of(em);
     emit_find(em, list, &l);
     if is_map(op) {
-        emit_is_own(em, list, l.first);
+        emit_is_own(em, list, l.object);
         push_ops(em, &[I::LocalTee(l.second)]);
         em.push_if(BlockType::Empty);
         push_ops(em, &[I::LocalGet(list), I::LocalSet(l.acc)]);
@@ -69,7 +86,7 @@ pub(super) fn emit(em: &mut FnEmitter<'_, '_>, dst: usize, op: Op, args: &[usize
     // an answer found early leaves the block
     em.push_block(BlockType::Empty);
     emit_times(em, &l, op == Op::FoldRight, |em| {
-        emit_item(em, l.first, l.at, l.item);
+        emit_item(em, &l, is_map(op).then_some(l.second));
         emit_apply(em, op, &l, closure);
         emit_step(em, op, &l);
     });
@@ -92,9 +109,9 @@ const fn is_map(op: Op) -> bool {
     matches!(op, Op::Map | Op::MapIndexed)
 }
 
-/// Leaves whether the code can change the local `list`, whose items start at
-/// `first`: it is a new list, not a part of one, and nothing else has it.
-pub(super) fn emit_is_own(em: &mut FnEmitter<'_, '_>, list: u32, first: u32) {
+/// Leaves whether the code can change the local `list`, whose items `object`
+/// has: it is a new list, not a part of one, and nothing else has it.
+pub(super) fn emit_is_own(em: &mut FnEmitter<'_, '_>, list: u32, object: u32) {
     is_new(&mut em.f, list);
     em.push_if(BlockType::Result(ValType::I32));
     // a slice has its items somewhere else
@@ -102,9 +119,9 @@ pub(super) fn emit_is_own(em: &mut FnEmitter<'_, '_>, list: u32, first: u32) {
     push_ops(
         em,
         &[
-            I::LocalGet(first),
+            I::LocalGet(object),
             I::I32Eq,
-            I::LocalGet(first),
+            I::LocalGet(object),
             I::I32Load(mem0(COUNT, 2)),
             I::I32Const(1),
             I::I32Eq,
@@ -116,10 +133,10 @@ pub(super) fn emit_is_own(em: &mut FnEmitter<'_, '_>, list: u32, first: u32) {
     em.pop_end();
 }
 
-/// Stores the local `item` at `at` of the items that start at `first`.
-pub(super) fn emit_put(em: &mut FnEmitter<'_, '_>, first: u32, at: u32, item: u32) {
+/// Stores the local `item` at `at` of the list at `object`, which is not flat.
+pub(super) fn emit_put(em: &mut FnEmitter<'_, '_>, object: u32, at: u32, item: u32) {
     em.heap_store(&[
-        I::LocalGet(first),
+        I::LocalGet(object),
         I::LocalGet(at),
         I::I32Const(3),
         I::I32Shl,
@@ -129,8 +146,8 @@ pub(super) fn emit_put(em: &mut FnEmitter<'_, '_>, first: u32, at: u32, item: u3
     ]);
 }
 
-/// Sets `l.first` and `l.len` to where the items of the local `list` are and
-/// their count.
+/// Sets `l.object`, `l.first` and `l.len` to where the items of the local `list`
+/// are and their count.
 pub(super) fn emit_find(em: &mut FnEmitter<'_, '_>, list: u32, l: &Locals) {
     em.f.instruction(&I::LocalGet(list));
     emit_view_of(em);
@@ -138,10 +155,8 @@ pub(super) fn emit_find(em: &mut FnEmitter<'_, '_>, list: u32, l: &Locals) {
         em,
         &[
             I::LocalGet(em.s_i32_1),
+            I::LocalSet(l.object),
             I::LocalGet(em.s_i32_2),
-            I::I32Const(3),
-            I::I32Shl,
-            I::I32Add,
             I::LocalSet(l.first),
             I::LocalGet(em.s_i32_3),
             I::LocalSet(l.len),
@@ -184,20 +199,11 @@ pub(super) fn emit_times(
     em.pop_end();
 }
 
-/// Sets the local `to` to the item at `at` of those that start at `first`.
-pub(super) fn emit_item(em: &mut FnEmitter<'_, '_>, first: u32, at: u32, to: u32) {
-    push_ops(
-        em,
-        &[
-            I::LocalGet(first),
-            I::LocalGet(at),
-            I::I32Const(3),
-            I::I32Shl,
-            I::I32Add,
-            I::I64Load(mem0(FIRST_SLOT, 3)),
-            I::LocalSet(to),
-        ],
-    );
+/// Sets `l.item` to the item at `l.at`, which the code owns then. The list loses
+/// it when the local `takes` is not 0.
+pub(super) fn emit_item(em: &mut FnEmitter<'_, '_>, l: &Locals, takes: Option<u32>) {
+    let at = [I::LocalGet(l.first), I::LocalGet(l.at), I::I32Add];
+    emit_read_item_at(em, l.object, &at, l.item, takes);
 }
 
 /// Sets the local `list` to a new list, which a closure or a step fills.
@@ -223,15 +229,12 @@ fn emit_start(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals, args: &[usize]) {
     }
 }
 
-/// Applies the closure to the item, which the list keeps unless it is changed in
-/// place, for `l.result`.
+/// Applies the closure to the item for `l.result`. The step after it can still
+/// use the item when it needs that.
 fn emit_apply(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals, closure: u32) {
     em.dup_value(closure);
-    if is_map(op) {
-        push_ops(em, &[I::LocalGet(l.second), I::I32Eqz]);
-        em.push_if(BlockType::Empty);
+    if matches!(op, Op::Filter | Op::Partition | Op::Find) {
         em.dup_value(l.item);
-        em.pop_end();
     }
     match op {
         Op::MapIndexed => {
@@ -241,21 +244,15 @@ fn emit_apply(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals, closure: u32) {
             emit_indirect_apply(em, l.result, closure, l.result);
             emit_indirect_apply(em, l.result, l.result, l.item);
         }
-        Op::Map => emit_indirect_apply(em, l.result, closure, l.item),
         Op::Fold => {
             emit_indirect_apply(em, l.result, closure, l.acc);
-            em.dup_value(l.item);
             emit_indirect_apply(em, l.result, l.result, l.item);
         }
         Op::FoldRight => {
-            em.dup_value(l.item);
             emit_indirect_apply(em, l.result, closure, l.item);
             emit_indirect_apply(em, l.result, l.result, l.acc);
         }
-        _ => {
-            em.dup_value(l.item);
-            emit_indirect_apply(em, l.result, closure, l.item);
-        }
+        _ => emit_indirect_apply(em, l.result, closure, l.item),
     }
 }
 
@@ -301,6 +298,60 @@ pub(super) fn emit_add_all(em: &mut FnEmitter<'_, '_>, list: u32, items: u32) {
     emit_return_after_bailout(em);
 }
 
+/// Puts `l.result` in the place of the item at `l.at` in the flat list `l.acc`,
+/// which nothing else has. The other items go to a new list when the first does
+/// not fit there any more.
+fn emit_put_flat(em: &mut FnEmitter<'_, '_>, l: &Locals) {
+    push_ops(
+        em,
+        &[
+            I::LocalGet(l.acc),
+            I::LocalGet(l.at),
+            I::LocalGet(l.result),
+            I::Call(FN_PUT),
+            I::LocalSet(l.result),
+        ],
+    );
+    emit_return_after_bailout(em);
+    push_ops(
+        em,
+        &[
+            I::LocalGet(l.result),
+            I::LocalGet(l.acc),
+            I::I64Eq,
+            I::LocalSet(l.second),
+            I::LocalGet(l.result),
+            I::LocalSet(l.acc),
+        ],
+    );
+}
+
+/// Goes on with a flat list when the first of the results starts one, as the
+/// list `l.acc` that would keep them is not flat.
+fn emit_start_flat(em: &mut FnEmitter<'_, '_>, l: &Locals) {
+    push_ops(em, &[I::LocalGet(l.at), I::I32Eqz]);
+    em.push_if(BlockType::Empty);
+    push_ops(
+        em,
+        &[
+            I::LocalGet(l.result),
+            I::LocalGet(l.len),
+            I::Call(FN_START),
+            I::LocalSet(em.s_i32_1),
+        ],
+    );
+    emit_return_after_bailout(em);
+    em.f.instruction(&I::LocalGet(em.s_i32_1));
+    em.push_if(BlockType::Empty);
+    push_pointer(em);
+    push_ops(
+        em,
+        &[I::LocalSet(l.acc), I::I32Const(0), I::LocalSet(l.second)],
+    );
+    em.pop_end();
+    em.pop_end();
+}
+
 fn emit_step(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals) {
     // from inside of an `if` in the loop
     let found = I::Br(3);
@@ -311,7 +362,18 @@ fn emit_step(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals) {
         Op::Map | Op::MapIndexed => {
             em.f.instruction(&I::LocalGet(l.second));
             em.push_if(BlockType::Empty);
-            emit_put(em, l.first, l.at, l.result);
+            push_ops(em, &is_flat(l.object));
+            em.push_if(BlockType::Empty);
+            emit_put_flat(em, l);
+            em.push_else();
+            emit_start_flat(em, l);
+            em.f.instruction(&I::LocalGet(l.second));
+            em.push_if(BlockType::Empty);
+            emit_put(em, l.object, l.at, l.result);
+            em.push_else();
+            emit_add(em, l.acc, l.result);
+            em.pop_end();
+            em.pop_end();
             em.push_else();
             emit_add(em, l.acc, l.result);
             em.pop_end();
@@ -319,12 +381,12 @@ fn emit_step(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals) {
         Op::FlatMap => emit_add_all(em, l.acc, l.result),
         Op::Filter => {
             if_answered(em, l, true);
-            em.dup_value(l.item);
             emit_add(em, l.acc, l.item);
+            em.push_else();
+            em.drop_value(l.item);
             em.pop_end();
         }
         Op::Partition => {
-            em.dup_value(l.item);
             if_answered(em, l, true);
             emit_add(em, l.acc, l.item);
             em.push_else();
@@ -362,9 +424,7 @@ fn emit_step(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals) {
         }
         Op::Find | Op::FindIndex => {
             if_answered(em, l, true);
-            if op == Op::Find {
-                em.dup_value(l.item);
-            } else {
+            if op == Op::FindIndex {
                 em.f.instruction(&I::LocalGet(l.at));
                 emit_box_i32(em);
                 em.f.instruction(&I::LocalSet(l.item));
@@ -373,6 +433,9 @@ fn emit_step(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals) {
             push_pointer(em);
             push_ops(em, &[I::LocalSet(l.result), found]);
             em.pop_end();
+            if op == Op::Find {
+                em.drop_value(l.item);
+            }
         }
         // the answer that ends the search is the result
         Op::Any | Op::All => {

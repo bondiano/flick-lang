@@ -3,8 +3,8 @@
 
 use flick_core::ir::memory::{Intrinsic, ListIntrinsic};
 use flick_vm_core::flat::{
-    FieldId, FlatVal, OBJ_AGGREGATE, OBJ_CLOSURE, OBJ_FLAG_COLD_PAYLOAD, OBJ_LIST, OBJ_LIST_SLICE,
-    OBJ_RECORD, OBJ_STRING, OBJ_TAGGED, OBJ_UTF16, TAG_TUPLE,
+    FieldId, FlatVal, OBJ_AGGREGATE, OBJ_CLOSURE, OBJ_FLAG_COLD_PAYLOAD, OBJ_FLAT_LIST, OBJ_LIST,
+    OBJ_LIST_SLICE, OBJ_RECORD, OBJ_STRING, OBJ_TAGGED, OBJ_UTF16, TAG_TUPLE,
 };
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
@@ -16,6 +16,7 @@ use super::super::layout::{
     TAG_STATIC_CLOSURE, mem0,
 };
 use super::dictionaries::emit_method;
+use super::flat_items::emit_read_item;
 use super::generators;
 use super::patterns::emit_match;
 use super::strings::{self, emit_ordering};
@@ -287,7 +288,17 @@ fn emit_project(em: &mut FnEmitter<'_, '_>, dst: usize, object: usize, field: us
             I::I32Or,
         ],
     );
-    em.push_if(BlockType::Result(ValType::I64));
+    push_ops(
+        em,
+        &[
+            I::LocalGet(em.s_i32_2),
+            I::I32Const(i32::from(OBJ_FLAT_LIST)),
+            I::I32Eq,
+            I::I32Or,
+        ],
+    );
+    let is_clean = em.f.is_clean;
+    em.push_if(BlockType::Empty);
     em.f.instruction(&I::LocalGet(object));
     emit_view_of(em);
     push_ops(
@@ -298,15 +309,15 @@ fn emit_project(em: &mut FnEmitter<'_, '_>, dst: usize, object: usize, field: us
     push_ops(
         em,
         &[
-            I::LocalGet(em.s_i32_1),
             I::LocalGet(em.s_i32_2),
-            I::I32Const(3),
-            I::I32Shl,
+            I::I32Const(index),
             I::I32Add,
-            I::I64Load(mem0(FIRST_SLOT + 8 * field, 3)),
+            I::LocalSet(em.s_i32_2),
         ],
     );
+    emit_read_item(em, em.slot(dst));
     em.push_else();
+    em.f.is_clean = is_clean;
     emit_no_constructor(em);
     push_ops(
         em,
@@ -330,8 +341,8 @@ fn emit_project(em: &mut FnEmitter<'_, '_>, dst: usize, object: usize, field: us
             I::I64Load(mem0(FIRST_SLOT + 8 * field, 3)),
         ],
     );
-    em.pop_end();
     set_copy(em, dst);
+    em.pop_end();
 }
 
 fn emit_field(em: &mut FnEmitter<'_, '_>, dst: usize, object: usize, field: &str) {
@@ -457,6 +468,22 @@ pub(in super::super) fn emit_tag(em: &mut FnEmitter<'_, '_>, object: u32) {
     em.pop_end();
 }
 
+/// Leaves whether the kind in `s_i32_2` is not that of a list with its own items.
+fn emit_no_list(em: &mut FnEmitter<'_, '_>) {
+    push_ops(
+        em,
+        &[
+            I::LocalGet(em.s_i32_2),
+            I::I32Const(i32::from(OBJ_LIST)),
+            I::I32Ne,
+            I::LocalGet(em.s_i32_2),
+            I::I32Const(i32::from(OBJ_FLAT_LIST)),
+            I::I32Ne,
+            I::I32And,
+        ],
+    );
+}
+
 /// Reads the list on the stack: `s_i64_2` points to the object with its items,
 /// whose address is `s_i32_1`, `s_i32_2` is the index of the first of them and
 /// `s_i32_3` their count.
@@ -477,17 +504,13 @@ pub(super) fn emit_view_of(em: &mut FnEmitter<'_, '_>) {
             I::I64Load(mem0(FIRST_SLOT, 3)),
         ],
     );
-    emit_expect_object(em, OBJ_LIST);
+    emit_object_kind(em);
+    em.f.instruction(&I::Drop);
+    emit_no_list(em);
+    bail_if(em);
     em.f.instruction(&I::LocalSet(em.s_i32_2));
     em.push_else();
-    push_ops(
-        em,
-        &[
-            I::LocalGet(em.s_i32_2),
-            I::I32Const(i32::from(OBJ_LIST)),
-            I::I32Ne,
-        ],
-    );
+    emit_no_list(em);
     bail_if(em);
     push_ops(
         em,

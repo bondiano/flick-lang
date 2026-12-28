@@ -18,6 +18,8 @@ mod direct;
 pub(super) mod emit;
 mod equality;
 pub(crate) mod exits;
+mod flat_items;
+mod flat_lists;
 pub(super) mod generators;
 pub(crate) mod host;
 pub(super) mod linear;
@@ -28,7 +30,8 @@ mod make;
 pub(crate) mod module;
 pub(super) mod numbers;
 mod objects;
-pub(super) mod patterns;
+mod pattern_facts;
+mod patterns;
 pub(super) mod raise;
 mod reads;
 pub(crate) mod run;
@@ -75,15 +78,26 @@ const FN_APPEND: u32 = FN_JOIN + 1;
 const FN_ADD: u32 = FN_APPEND + 1;
 const FN_WIDE: u32 = FN_ADD + 1;
 const FN_LOG_CELL: u32 = FN_WIDE + 1;
+/// The functions of `flat_items` and `flat_lists`.
+const FN_ITEM: u32 = FN_LOG_CELL + 1;
+const FN_FITS: u32 = FN_ITEM + 1;
+const FN_SPLIT: u32 = FN_FITS + 1;
+const FN_START: u32 = FN_SPLIT + 1;
+const FN_BOX: u32 = FN_START + 1;
+const FN_PUT: u32 = FN_BOX + 1;
+const FN_FLATTEN: u32 = FN_PUT + 1;
 
 /// Whether calling `function` changes nothing a region could notice.
 pub(super) const fn reads_only(function: u32) -> bool {
-    matches!(function, IMP_FIELD_SLOT | IMP_CLOSURE_CODE | IMP_METHOD)
+    matches!(
+        function,
+        IMP_FIELD_SLOT | IMP_CLOSURE_CODE | IMP_METHOD | FN_FITS
+    )
 }
 
 /// The locals `function` needs over the heap besides those it has.
 pub(super) fn locals(function: &CompiledFunction) -> usize {
-    patterns::locals(function) + cells::locals(function)
+    pattern_facts::locals(function) + cells::locals(function)
 }
 
 /// The most fields of an object made here; the size of its block fits a class.
@@ -95,6 +109,8 @@ pub(crate) struct HeapContext<'a> {
     next_cache: u32,
     /// The functions that can meet new objects.
     counting: &'a BTreeSet<usize>,
+    /// The functions with code that makes objects itself.
+    making: &'a BTreeSet<usize>,
     /// The fields of dictionaries that can have a getter.
     getters: &'a BTreeSet<usize>,
     /// The functions that can leave a loop they do not run.

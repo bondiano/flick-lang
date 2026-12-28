@@ -35,7 +35,7 @@ pub(crate) struct FnEmitter<'a, 'b> {
     pub(crate) s_f64_1: u32,
     /// The first of the locals for patterns.
     pub(crate) pattern_locals: u32,
-    pub(crate) cb_locals: Option<[u32; 8]>,
+    pub(crate) cb_locals: Option<[u32; 10]>,
     pub(crate) pc_local: u32,
     pub(crate) blocks_count: usize,
     /// What the slots still hold where the function is left.
@@ -163,7 +163,7 @@ fn new_fn_emitter<'a, 'b>(
         _ => false,
     });
     let extra_i64: u32 = if has_list_cb { 4 } else { 0 };
-    let extra_i32: u32 = if has_list_cb { 4 } else { 0 };
+    let extra_i32: u32 = if has_list_cb { 6 } else { 0 };
     let i64_scratches = 3 + extra_i64;
     let i32_base = scratch_base + i64_scratches;
     let i32_locals = 5 + extra_i32;
@@ -191,6 +191,8 @@ fn new_fn_emitter<'a, 'b>(
             cb_i32_base + 1,
             cb_i32_base + 2,
             cb_i32_base + 3,
+            cb_i32_base + 4,
+            cb_i32_base + 5,
         ]
     });
 

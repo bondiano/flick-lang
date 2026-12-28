@@ -1,8 +1,8 @@
 //! `==` on values of any type.
 
 use flick_vm_core::flat::{
-    FlatVal, OBJ_BIGINT, OBJ_LIST, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_STRING, OBJ_TAGGED, TAG_LIST,
-    TagId,
+    FlatVal, OBJ_BIGINT, OBJ_FLAT_LIST, OBJ_LIST, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_STRING,
+    OBJ_TAGGED, TAG_LIST, TagId,
 };
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
@@ -15,6 +15,7 @@ use super::super::layout::{
 };
 use super::counts::{address, charge_items, push};
 use super::emit::{AUX, FIRST_SLOT, INLINE_KIND, META, SLOTS};
+use super::flat_items::{FIRST_ITEM, has_same_items, is_flat};
 use super::objects::give_up;
 use super::strings::{emit_return_after_bailout, push_texts};
 use super::texts::op;
@@ -22,6 +23,7 @@ use super::wide::is_wide_kind;
 use super::{FN_EQUAL, IMP_TEXT};
 
 const EMPTY: BlockType = BlockType::Empty;
+const NUMBER: BlockType = BlockType::Result(ValType::I32);
 
 /// Records decoded from JSON, whose fields have an order of their own.
 const UTF16_RECORD: &str = "$utf16_record";
@@ -105,6 +107,7 @@ pub(super) fn equal() -> Body {
         find_fields(&mut f, parts, kind);
     }
     return_for_shapes(&mut f, left, right);
+    count_words(&mut f, left, right, [kind, at]);
     charge_items(&mut f, left.len);
     push(&mut f, &[I::I32Const(0), I::LocalSet(at)]);
     return_for_fields(&mut f, left, right, at, next);
@@ -151,6 +154,59 @@ fn return_for_shapes(f: &mut Body, left: Parts, right: Parts) {
             I::If(EMPTY),
             I::I32Const(1),
             I::Return,
+            I::End,
+        ],
+    );
+}
+
+/// Compares the fields of all items when both objects are flat lists. Gives up
+/// when the items of only one have an object each, or the others other headers.
+/// Clobbers `lists`.
+fn count_words(f: &mut Body, left: Parts, right: Parts, lists: [u32; 2]) {
+    push(
+        f,
+        &[
+            I::LocalGet(left.name),
+            I::I32Const(TAG_LIST.raw().cast_signed()),
+            I::I32Eq,
+            I::If(EMPTY),
+        ],
+    );
+    for (parts, list) in [left, right].into_iter().zip(lists) {
+        address(f, parts.value);
+        f.instruction(&I::LocalSet(list));
+    }
+    let [a, b] = lists;
+    push(f, &is_flat(a));
+    push(f, &is_flat(b));
+    push(f, &[I::I32Or, I::If(EMPTY)]);
+    push(f, &is_flat(a));
+    push(f, &is_flat(b));
+    f.instruction(&I::I32And);
+    has_same_items(f, a, b);
+    push(f, &[I::I32And, I::I32Eqz, I::If(EMPTY)]);
+    give_up(f, I::I32Const(0));
+    f.instruction(&I::End);
+    for parts in [left, right] {
+        push(
+            f,
+            &[
+                I::LocalGet(parts.object),
+                I::I32Const((FIRST_ITEM - FIRST_SLOT) as i32),
+                I::I32Add,
+                I::LocalSet(parts.object),
+            ],
+        );
+    }
+    push(
+        f,
+        &[
+            I::LocalGet(left.len),
+            I::LocalGet(a),
+            I::I32Load16U(mem0(SLOTS, 1)),
+            I::I32Mul,
+            I::LocalSet(left.len),
+            I::End,
             I::End,
         ],
     );
@@ -414,19 +470,26 @@ fn find_items(f: &mut Body, parts: Parts) {
         f,
         &[
             I::LocalTee(object),
-            I::I32Load(mem0(0, 2)),
-            I::I32Const(INLINE_KIND),
-            I::I32And,
+            I::I32Load8U(mem0(0, 0)),
             I::I32Const(i32::from(OBJ_LIST)),
             I::I32Ne,
-            I::If(EMPTY),
         ],
     );
+    push(f, &is_flat(object));
+    push(f, &[I::I32Eqz, I::I32And, I::If(EMPTY)]);
     give_up(f, I::I32Const(0));
+    f.instruction(&I::End);
+    push(f, &is_flat(object));
     push(
         f,
         &[
+            I::If(NUMBER),
+            I::LocalGet(object),
+            I::I32Load16U(mem0(SLOTS, 1)),
+            I::Else,
+            I::I32Const(1),
             I::End,
+            I::I32Mul,
             I::LocalGet(object),
             I::I32Add,
             I::LocalSet(object),
@@ -437,7 +500,8 @@ fn find_items(f: &mut Body, parts: Parts) {
 }
 
 /// Finds the fields of a constructor, a list or a record of the given `kind`.
-/// The first is a header after the address `object`.
+/// The first is a header after the address `object`. For a list, `value` points to
+/// the object with its items then.
 fn find_fields(f: &mut Body, parts: Parts, kind: u32) {
     let Parts {
         object, name, len, ..
@@ -453,10 +517,17 @@ fn find_fields(f: &mut Body, parts: Parts, kind: u32) {
     push(f, &is_kind(OBJ_LIST_SLICE));
     find_items(f, parts);
     f.instruction(&I::Else);
-    push(f, &is_kind(OBJ_LIST));
     push(
         f,
         &[
+            I::LocalGet(kind),
+            I::I32Const(i32::from(OBJ_LIST)),
+            I::I32Eq,
+            I::LocalGet(kind),
+            I::I32Const(i32::from(OBJ_FLAT_LIST)),
+            I::I32Eq,
+            I::I32Or,
+            I::If(EMPTY),
             I::I32Const(TAG_LIST.raw().cast_signed()),
             I::LocalSet(name),
             I::LocalGet(object),

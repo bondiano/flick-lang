@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use flick_vm_core::flat::UNKNOWN_TABLE_IDX;
+use flick_vm_core::flat::{TagId, UNKNOWN_TABLE_IDX};
 use wasm_encoder::{
     BlockType, BranchHints, CodeSection, ConstExpr, ElementSection, Elements, EntityType,
     ExportKind, ExportSection, Function, FunctionSection, GlobalSection, GlobalType, ImportSection,
@@ -28,12 +28,15 @@ use super::exits::{self, Place};
 use super::host::RegionHost;
 use super::select::HeapPlan;
 use super::{
-    FN_ADD, FN_ALLOC, FN_APPEND, FN_EMPTY, FN_EQUAL, FN_JOIN, FN_LOG_CELL, FN_NO_CODE, FN_RELEASE,
-    FN_REUSE, FN_STRING, FN_UNIQUE, FN_WIDE, HeapContext, IMP_CLOSURE_CODE, IMP_FIELD_SLOT,
-    IMP_GROW, IMP_KEEP, IMP_LOG_FULL, IMP_METHOD, IMP_NUMBER, IMP_TEXT, cells, emit, equality,
+    FN_ADD, FN_ALLOC, FN_APPEND, FN_BOX, FN_EMPTY, FN_EQUAL, FN_FITS, FN_FLATTEN, FN_ITEM, FN_JOIN,
+    FN_LOG_CELL, FN_NO_CODE, FN_PUT, FN_RELEASE, FN_REUSE, FN_SPLIT, FN_START, FN_STRING,
+    FN_UNIQUE, FN_WIDE, HeapContext, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, IMP_GROW, IMP_KEEP,
+    IMP_LOG_FULL, IMP_METHOD, IMP_NUMBER, IMP_TEXT, cells, emit, equality, flat_items, flat_lists,
     lists, objects, strings, wide,
 };
+use crate::flat_tables::sorted_tags;
 use crate::native::backend::RegionImage;
+use crate::opcode::Prepared;
 
 const TY_FIELD_SLOT: u32 = 0;
 /// From one number to another: `alloc` and most imports.
@@ -49,7 +52,10 @@ const TY_ORDER: u32 = 9;
 const TY_STRING: u32 = 10;
 const TY_NUMBER_OP: u32 = 11;
 const TY_WIDE: u32 = 12;
-const TYPES: u32 = 13;
+const TY_ITEM: u32 = 13;
+const TY_SPLIT: u32 = 14;
+const TY_PUT: u32 = 15;
+const TYPES: u32 = 16;
 
 /// The heap commits its own pages, so the module may reach all of them.
 const HEAP_PAGES: u64 = 1 << 16;
@@ -72,7 +78,7 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
     let helpers = if heap_plan.makers.is_empty() {
         Vec::new()
     } else {
-        helpers()
+        helpers(bytecode)
     };
     let first = index(FN_EQUAL + 1, helpers.len());
     let mut types = fixed_types();
@@ -140,6 +146,7 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
         heap: HeapContext {
             next_cache: first_cache,
             counting: &heap_plan.counting,
+            making: &heap_plan.making,
             getters: &heap_plan.getters,
             leaving: &heap_plan.leaving,
             first_loop: heap_plan.first_loop,
@@ -296,11 +303,26 @@ fn fixed_types() -> TypeSection {
     types
         .ty()
         .function([ValType::I64, ValType::I32], [ValType::I64]);
+    types.ty().function([ValType::I32; 3], [ValType::I64]);
+    types.ty().function([ValType::I64, ValType::I32], []);
+    types
+        .ty()
+        .function([ValType::I64, ValType::I32, ValType::I64], [ValType::I64]);
     types
 }
 
+/// The constructors of `bytecode` that are the only one of their type, in the order
+/// of their numbers, or `None` when all lists have to hold objects.
+fn used_sole_tags(bytecode: &Prepared) -> Option<Vec<TagId>> {
+    let used = sorted_tags(&bytecode.tags);
+    // `cut` leaves out the code that says whether there are any
+    let sole = bytecode.flat_tables.sole_tags.as_ref()?;
+    let used = sole.iter().filter(|tag| used.binary_search(tag).is_ok());
+    Some(used.copied().collect())
+}
+
 /// The functions that manage blocks: the index, the type and the body of each.
-fn helpers() -> Vec<(u32, u32, Vec<u8>)> {
+fn helpers(bytecode: &Prepared) -> Vec<(u32, u32, Vec<u8>)> {
     let helpers = [
         (FN_ALLOC, TY_NUMBER, objects::alloc()),
         (FN_RELEASE, TY_RELEASE, objects::release()),
@@ -313,6 +335,17 @@ fn helpers() -> Vec<(u32, u32, Vec<u8>)> {
         (FN_ADD, TY_APPLY, lists::add()),
         (FN_WIDE, TY_WIDE, wide::wide()),
         (FN_LOG_CELL, TY_RELEASE, cells::log()),
+        (FN_ITEM, TY_ITEM, flat_items::item()),
+        (FN_FITS, TY_REUSE, flat_items::fits()),
+        (FN_SPLIT, TY_SPLIT, flat_items::split()),
+        (
+            FN_START,
+            TY_REUSE,
+            flat_lists::start(used_sole_tags(bytecode).as_deref()),
+        ),
+        (FN_BOX, TY_NUMBER, flat_lists::boxed()),
+        (FN_PUT, TY_PUT, flat_lists::put()),
+        (FN_FLATTEN, TY_EMPTY, flat_lists::flattened()),
     ]
     .map(|(at, ty, body)| (at, ty, body.finish()));
     debug_assert!(
