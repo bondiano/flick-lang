@@ -7,16 +7,19 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use flick_backend_support::specialize::{SpecExpr, SpecStmt};
+use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SpecStmt, SpecializedDef};
 
 use super::CodegenError;
 use super::cgu::FnLinkage;
 use super::cps::{lower_cps_block, lower_cps_expr};
+use super::cps_analyze::effect_op_ids;
+use super::cps_handle_util::strip_coercions_expr;
 use super::cps_pack::{
     collect_stmt_used, collect_stmt_vars, collect_used_vars, emit_cps_drop_slots,
     emit_cps_ret_suspend, pack_val_to_i64, unpack_i64_to_val,
 };
 use super::expr::{FnLower, TailContext};
+use super::expr_pat_bind::bind_def_params;
 use super::ir_writer::{FuncWriter, SourceMapEntry};
 use super::numeric::LlvmVal;
 use super::ownership::{collect_used_locals, emit_release_val};
@@ -29,6 +32,7 @@ type SubCapList = Vec<(String, LlvmType, bool)>;
 /// plus a direct wrapper `@<llvm_name>(...)` for top-level / non-CPS callers.
 pub fn emit_cps_definition(
     lower_builder: &mut FnLower<'_>,
+    def: &SpecializedDef,
     sig: &FnSig,
     body: &SpecExpr,
     linkage: FnLinkage,
@@ -48,9 +52,13 @@ pub fn emit_cps_definition(
         TailContext::None,
     );
     sub.fw.start_block("entry");
-    for (idx, (pname, pty)) in sig.params.iter().enumerate() {
-        sub.bind_param(pname.clone(), LlvmVal::new(*pty, format!("%p.{idx}")));
-    }
+    let entry_vals: Vec<LlvmVal> = sig
+        .params
+        .iter()
+        .enumerate()
+        .map(|(idx, (_, pty))| LlvmVal::new(*pty, format!("%p.{idx}")))
+        .collect();
+    bind_def_params(&mut sub, def, sig, &entry_vals)?;
     lower_cps_expr(&mut sub, body, "%cps.out", sig.ret)?;
 
     let mut hdr = String::new();
@@ -171,11 +179,20 @@ pub(super) fn split_and_continue(
         );
         sub.inline_handlers = lower.inline_handlers.clone();
         sub.fw.start_block("entry");
+        let slots_base = if live_slots.is_empty() {
+            String::new()
+        } else {
+            let base = sub.fw.fresh_reg("sbase");
+            sub.fw.emit(&format!(
+                "{base} = getelementptr inbounds %flick_cps_frame, ptr %frame, i32 1"
+            ));
+            base
+        };
         for (slot_idx, (vname, vty, is_var)) in live_slots.iter().enumerate() {
             let sp = sub.fw.fresh_reg("sp");
             let raw = sub.fw.fresh_reg("sv");
             sub.fw.emit(&format!(
-                "{sp} = call ptr @flick_cps_frame_slot_ptr(ptr %frame, i32 {slot_idx})"
+                "{sp} = getelementptr inbounds i64, ptr {slots_base}, i32 {slot_idx}"
             ));
             sub.fw.emit(&format!("{raw} = load i64, ptr {sp}"));
             if *is_var {
@@ -210,6 +227,51 @@ pub(super) fn split_and_continue(
 
     // 3. Emit LIFO drop callback releasing owned heap slots on cancel/abort.
     let drop_fn = emit_cps_drop_slots(lower.mw, lower.rt, cont_id, &live_slots);
+
+    // 3b. Direct-perform single-frame fast path: when `sub_expr` is directly
+    //     `Eff.op arg` (with pure `arg`), allocate ONLY the continuation frame
+    //     and attach suspend metadata inline (eliminates the identity frame,
+    //     subexpression thunk, and `push_parent` trampoline hop).
+    let covered: BTreeSet<(String, String)> = lower.inline_handlers.keys().cloned().collect();
+    if let Some((eff_name, op_name, arg_opt)) =
+        direct_perform_parts(sub_expr, &covered, lower.cps_plan)
+    {
+        let arg_val = if let Some(arg_expr) = arg_opt {
+            let raw_arg = match &arg_expr.kind {
+                SpecExprKind::Box { expr: inner, .. } => inner.as_ref(),
+                _ => arg_expr,
+            };
+            lower.lower_expr_live(raw_arg, &cont_used)?
+        } else {
+            LlvmVal::unit()
+        };
+        let arg_bits = pack_val_to_i64(lower.catalog, lower.mw, lower.rt, &mut lower.fw, &arg_val);
+        let slot_count = u32::try_from(live_slots.len()).unwrap_or(0);
+        let outer_fr = lower.fw.fresh_reg("cps.pfr");
+        lower.fw.emit(&format!(
+            "{outer_fr} = call ptr @flick_cps_frame_alloc(ptr @{cont_fn}, i32 {cont_id}, i32 {slot_count}, ptr {drop_fn})"
+        ));
+        emit_store_live_slots(lower, &outer_fr, &live_slots, tail.span)?;
+        lower.release_all_owned_and_vars();
+        let (eff_id, op_id) = effect_op_ids(eff_name, op_name);
+        let eff_p = lower.fw.fresh_reg("peff");
+        let arg_p = lower.fw.fresh_reg("parg");
+        let op_p = lower.fw.fresh_reg("pop");
+        lower.fw.emit(&format!(
+            "{eff_p} = getelementptr inbounds %flick_cps_frame, ptr {outer_fr}, i32 0, i32 6"
+        ));
+        lower.fw.emit(&format!("store i64 {eff_id}, ptr {eff_p}"));
+        lower.fw.emit(&format!(
+            "{arg_p} = getelementptr inbounds %flick_cps_frame, ptr {outer_fr}, i32 0, i32 7"
+        ));
+        lower.fw.emit(&format!("store i64 {arg_bits}, ptr {arg_p}"));
+        lower.fw.emit(&format!(
+            "{op_p} = getelementptr inbounds %flick_cps_frame, ptr {outer_fr}, i32 0, i32 8"
+        ));
+        lower.fw.emit(&format!("store i32 {op_id}, ptr {op_p}"));
+        emit_cps_ret_suspend(&mut lower.fw, out_ptr, &arg_bits, &outer_fr);
+        return Ok(());
+    }
 
     // 4. Lower `sub_expr` into a step helper so we can branch cleanly on DONE vs SUSPEND.
     let (sub_step_fn, sub_caps) = emit_cps_subexpr_thunk(lower, sub_expr, sub_ty)?;
@@ -289,30 +351,7 @@ pub(super) fn split_and_continue(
     lower.fw.emit(&format!(
         "{outer_fr} = call ptr @flick_cps_frame_alloc(ptr @{cont_fn}, i32 {cont_id}, i32 {slot_count}, ptr {drop_fn})"
     ));
-    for (slot_idx, (vname, _, is_var)) in live_slots.iter().enumerate() {
-        let packed = if *is_var {
-            let (slot, _) = &lower.vars[vname];
-            let p2i = lower.fw.fresh_reg("vp2i");
-            lower
-                .fw
-                .emit(&format!("{p2i} = ptrtoint ptr {slot} to i64"));
-            p2i
-        } else {
-            let mut rem_live = BTreeSet::new();
-            for (later, _, iv) in &live_slots[slot_idx + 1..] {
-                if !*iv {
-                    rem_live.insert(later.clone());
-                }
-            }
-            let val = lower.use_local_owned(vname, &rem_live, tail.span)?;
-            pack_val_to_i64(lower.catalog, lower.mw, lower.rt, &mut lower.fw, &val)
-        };
-        let sp = lower.fw.fresh_reg("osp");
-        lower.fw.emit(&format!(
-            "{sp} = call ptr @flick_cps_frame_slot_ptr(ptr {outer_fr}, i32 {slot_idx})"
-        ));
-        lower.fw.emit(&format!("store i64 {packed}, ptr {sp}"));
-    }
+    emit_store_live_slots(lower, &outer_fr, &live_slots, tail.span)?;
     lower.release_all_owned_and_vars();
     let ifrp = lower.fw.fresh_reg("ifrp");
     let ifr = lower.fw.fresh_reg("ifr");
@@ -341,6 +380,77 @@ pub(super) fn split_and_continue(
         .fw
         .emit(&format!("store %flick_cps_res {loaded_err}, ptr {out_ptr}"));
     lower.fw.emit_term("ret i32 2");
+    Ok(())
+}
+
+fn direct_perform_parts<'a>(
+    sub_expr: &'a SpecExpr,
+    covered: &BTreeSet<(String, String)>,
+    cps_plan: &super::cps_analyze::CpsPlan,
+) -> Option<(&'a str, &'a str, Option<&'a SpecExpr>)> {
+    match &strip_coercions_expr(sub_expr).kind {
+        SpecExprKind::Perform { effect, op, .. }
+            if !covered.contains(&(effect.clone(), op.clone())) =>
+        {
+            Some((effect.as_str(), op.as_str(), None))
+        }
+        SpecExprKind::App {
+            func,
+            arg,
+            arg_first: false,
+            ..
+        } => {
+            let SpecExprKind::Perform { effect, op, .. } = &strip_coercions_expr(func).kind else {
+                return None;
+            };
+            if covered.contains(&(effect.clone(), op.clone()))
+                || cps_plan.expr_may_suspend(arg, covered)
+            {
+                return None;
+            }
+            Some((effect.as_str(), op.as_str(), Some(arg.as_ref())))
+        }
+        _ => None,
+    }
+}
+
+fn emit_store_live_slots(
+    lower: &mut FnLower<'_>,
+    frame_reg: &str,
+    live_slots: &[(String, LlvmType, bool)],
+    span: flick_ir::Span,
+) -> Result<(), CodegenError> {
+    if live_slots.is_empty() {
+        return Ok(());
+    }
+    let slots_base = lower.fw.fresh_reg("osbase");
+    lower.fw.emit(&format!(
+        "{slots_base} = getelementptr inbounds %flick_cps_frame, ptr {frame_reg}, i32 1"
+    ));
+    for (slot_idx, (vname, _, is_var)) in live_slots.iter().enumerate() {
+        let packed = if *is_var {
+            let (slot, _) = &lower.vars[vname];
+            let p2i = lower.fw.fresh_reg("vp2i");
+            lower
+                .fw
+                .emit(&format!("{p2i} = ptrtoint ptr {slot} to i64"));
+            p2i
+        } else {
+            let mut rem_live = BTreeSet::new();
+            for (later, _, iv) in &live_slots[slot_idx + 1..] {
+                if !*iv {
+                    rem_live.insert(later.clone());
+                }
+            }
+            let val = lower.use_local_owned(vname, &rem_live, span)?;
+            pack_val_to_i64(lower.catalog, lower.mw, lower.rt, &mut lower.fw, &val)
+        };
+        let sp = lower.fw.fresh_reg("osp");
+        lower.fw.emit(&format!(
+            "{sp} = getelementptr inbounds i64, ptr {slots_base}, i32 {slot_idx}"
+        ));
+        lower.fw.emit(&format!("store i64 {packed}, ptr {sp}"));
+    }
     Ok(())
 }
 

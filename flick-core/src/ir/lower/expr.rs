@@ -12,7 +12,7 @@ use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::fields::FieldMode;
 use crate::syntax::kind::SyntaxKind as K;
-use crate::syntax::sugar::on_use_application;
+use crate::syntax::sugar::{on_projection_section, on_use_application};
 use crate::types::handle::{arm_pattern, failed_pattern, operation_path};
 use crate::types::lang::{self, Lang};
 use crate::types::{
@@ -24,6 +24,9 @@ use crate::types::{
 impl Lower<'_> {
     /// An expression with the lift and the dictionaries its position gives it.
     pub(super) fn expr(&mut self, node: &Node) -> Expr {
+        if node.kind == K::ProjectionExpr {
+            return on_projection_section(node, |section| self.expr(section));
+        }
         // as the checker read it: `e (fun p -> rest)`
         if node.kind == K::UseStmt {
             return on_use_application(node, |app| self.expr(app));
@@ -477,12 +480,3 @@ include!("binary.rs");
 include!("block.rs");
 include!("expr_tail.rs");
 include!("record_expr.rs");
-
-pub(super) fn with_dicts(expr: Expr, dicts: Vec<Dict>) -> Expr {
-    if dicts.is_empty() {
-        return expr;
-    }
-    let span = expr.span;
-    let ty = expr.ty.clone();
-    Expr::with_ty(ExprKind::Dicts(Box::new(expr), dicts), span, ty)
-}

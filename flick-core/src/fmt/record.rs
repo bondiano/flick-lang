@@ -186,7 +186,7 @@ impl<'a> Printer<'a> {
         })
     }
 
-    /// `{ a = 1; b = 2 }`, `{ ...r; a = 1 }`, `{ a : T | r }`, `{ a; b = p }`.
+    /// `{ a = 1; b = 2 }`, `{ ...r; a = 1 }`, `{ a : T | r }`, `{ a; b = p }`, `.{ a; b }`.
     /// Broken, one field per line with no `;`, as statements are.
     pub fn record(&mut self, n: &'a Node, suffix: &[Part]) -> Doc<'a> {
         let (Some(open), (_, Some(close))) = (position(n, K::LBrace), last_two(n)) else {
@@ -201,7 +201,7 @@ impl<'a> Printer<'a> {
         let lined = items.first().is_some_and(|first| {
             self.text[opener.end as usize..first.range().0 as usize].contains('\n')
         });
-        let opener = self.tok(opener);
+        let opener = self.elements(n, &n.children[..=open]);
         let has_field_attr = n.kind == K::RecordType
             && items
                 .iter()

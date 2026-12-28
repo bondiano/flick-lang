@@ -394,14 +394,24 @@ impl<'a> Reducer<'a> {
     }
 
     pub(crate) fn force(&self, t: &Type) -> Result<Type, Stop> {
+        self.nested(|| self.head(t))
+    }
+
+    /// `step` one frame deeper.
+    pub(super) fn nested<T>(&self, step: impl FnOnce() -> Result<T, Stop>) -> Result<T, Stop> {
         let next = self.depth.get() + 1;
         if next > self.max_depth {
             return Err(Stop::Budget);
         }
         self.depth.set(next);
-        let res = self.head(t);
+        let res = step();
         self.depth.set(next - 1);
         res
+    }
+
+    /// How deep the reduction is nested now.
+    pub(super) fn level(&self) -> u32 {
+        self.depth.get()
     }
 }
 

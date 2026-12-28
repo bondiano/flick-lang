@@ -146,9 +146,9 @@ pub fn runnable(e: Term) -> Term {
     })
 }
 
-/// The module of `Gen.fl`: not `Gen`, which would shadow the module of std
-/// for the programs.
-const MODULE: &str = "Fixture";
+/// The module of `Gen.fl`: a path no module of std has, or the names of its
+/// declarations would have the id of a module beside that one.
+const MODULE: &str = "Fixtures";
 
 /// The services of `Gen.fl`.
 const SERVICES: [&str; 2] = ["Log", "Counter"];

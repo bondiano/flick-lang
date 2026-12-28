@@ -29,6 +29,7 @@ pub const TAG_OWNED_ARRAY: u16 = 12;
 pub struct RuntimeEmitter {
     pub profile: TargetProfile,
     pub usage: RuntimeUsage,
+    pub mt_rc: bool,
     next_drop_id: u32,
     drop_helpers: BTreeMap<String, String>,
 }
@@ -39,6 +40,7 @@ impl RuntimeEmitter {
         Self {
             profile,
             usage: RuntimeUsage::empty(),
+            mt_rc: false,
             next_drop_id: 0,
             drop_helpers: BTreeMap::new(),
         }
@@ -70,7 +72,64 @@ impl RuntimeEmitter {
             "flick_rc_reuse",
             "declare ptr @flick_rc_reuse(ptr, i32, i16, ptr) nounwind willreturn",
         );
-        Self::ensure_rc_fast_helpers(mw);
+        Self::ensure_rc_fast_helpers(mw, self.mt_rc);
+    }
+
+    pub fn require_par_stream(&mut self, mw: &mut ModuleWriter) {
+        self.require_rc(mw);
+        self.usage.mark_par_stream();
+        for (sym, decl) in [
+            (
+                "flick_err_try_call",
+                "declare i32 @flick_err_try_call(ptr, ptr, ptr, ptr)",
+            ),
+            (
+                "flick_err_throw",
+                "declare void @flick_err_throw(i64, i32) noreturn",
+            ),
+            (
+                "flick_par_exit_is_success",
+                "declare i1 @flick_par_exit_is_success(ptr) nounwind willreturn",
+            ),
+            (
+                "flick_par_exit_has_interrupts",
+                "declare i1 @flick_par_exit_has_interrupts(ptr) nounwind willreturn",
+            ),
+            (
+                "flick_par_scope_current",
+                "declare ptr @flick_par_scope_current() nounwind",
+            ),
+            (
+                "flick_par_scope_swap",
+                "declare ptr @flick_par_scope_swap(ptr) nounwind",
+            ),
+            (
+                "flick_par_scope_add_close",
+                "declare void @flick_par_scope_add_close(ptr, ptr, ptr) nounwind",
+            ),
+            (
+                "flick_par_scope_run",
+                "declare void @flick_par_scope_run(ptr, ptr, ptr)",
+            ),
+            (
+                "flick_par_stream_range",
+                "declare noalias ptr @flick_par_stream_range(i32, i32) nounwind",
+            ),
+            (
+                "flick_par_stream_filter",
+                "declare noalias ptr @flick_par_stream_filter(ptr, ptr, ptr) nounwind",
+            ),
+            (
+                "flick_par_stream_map_par",
+                "declare noalias ptr @flick_par_stream_map_par(ptr, i32, i32, ptr, ptr, i32) nounwind",
+            ),
+            (
+                "flick_par_stream_run_fold",
+                "declare void @flick_par_stream_run_fold(ptr, ptr, ptr, ptr, ptr)",
+            ),
+        ] {
+            mw.declare_extern(sym, decl);
+        }
     }
 
     pub fn require_utf16(&mut self, mw: &mut ModuleWriter) {
@@ -422,53 +481,6 @@ impl RuntimeEmitter {
         (s, total)
     }
 
-    /// Emits (or reuses) a type-specialized drop callback releasing every managed field
-    /// inside a heap aggregate (skipping slot 0 for closures where slot 0 is a function pointer).
-    pub fn emit_closure_heap_aggregate(
-        &mut self,
-        mw: &mut ModuleWriter,
-        fw: &mut FuncWriter,
-        catalog: &UnboxedCatalog,
-        entry_fn: &LlvmVal,
-        captures: &[LlvmVal],
-    ) -> LlvmVal {
-        self.require_rc(mw);
-        let mut field_types = Vec::with_capacity(1 + captures.len());
-        field_types.push(LlvmType::Ptr); // entry fn pointer (non-RC!)
-        for c in captures {
-            field_types.push(c.ty);
-        }
-        let (struct_ty, total_bytes) = self.aggregate_llvm_type(catalog, &field_types);
-        let drop_fn = self.emit_drop_helper_from(mw, catalog, &struct_ty, &field_types, 1);
-        let obj = fw.fresh_reg("clobj");
-        fw.emit(&format!(
-            "{obj} = call ptr @flick_rc_alloc(i32 {total_bytes}, i16 {TAG_CLOSURE}, ptr {drop_fn})"
-        ));
-        let tag_ptr = fw.fresh_reg("tagp");
-        fw.emit(&format!(
-            "{tag_ptr} = getelementptr inbounds {struct_ty}, ptr {obj}, i32 0, i32 1"
-        ));
-        fw.emit(&format!("store i32 0, ptr {tag_ptr}"));
-        let entry_ptr = fw.fresh_reg("entp");
-        fw.emit(&format!(
-            "{entry_ptr} = getelementptr inbounds {struct_ty}, ptr {obj}, i32 0, i32 2"
-        ));
-        fw.emit(&format!("store ptr {}, ptr {entry_ptr}", entry_fn.repr));
-        for (idx, cap) in captures.iter().enumerate() {
-            let fptr = fw.fresh_reg("capp");
-            fw.emit(&format!(
-                "{fptr} = getelementptr inbounds {struct_ty}, ptr {obj}, i32 0, i32 {}",
-                idx + 3
-            ));
-            fw.emit(&format!(
-                "store {} {}, ptr {fptr}",
-                cap.ty.ir_name(),
-                cap.repr
-            ));
-        }
-        LlvmVal::new(LlvmType::Ptr, obj)
-    }
-
     pub(super) fn emit_drop_helper(
         &mut self,
         mw: &mut ModuleWriter,
@@ -479,7 +491,7 @@ impl RuntimeEmitter {
         self.emit_drop_helper_from(mw, catalog, struct_ty, field_types, 0)
     }
 
-    fn emit_drop_helper_from(
+    pub(super) fn emit_drop_helper_from(
         &mut self,
         mw: &mut ModuleWriter,
         catalog: &UnboxedCatalog,

@@ -8,15 +8,17 @@ use super::safety::{ExprSafety, classify_expr_safety};
 use super::{Step, StepKind};
 use crate::Known;
 use crate::ir::{
-    Constructor, Dict, Expr, ExprKind, IrType, Lang, Param, Pat, Rep, Stage, Stmt, TypeRef,
+    Constructor, Dict, Expr, ExprKind, IrType, Lang, Lit, Param, Pat, Rep, Stage, Stmt, TypeRef,
 };
 use crate::opt::fuse::{fresh_name, total};
-use crate::opt::inline::{exits, simple};
+use crate::opt::inline::exits;
 
 pub(super) struct Lambda2 {
     pub(super) pat1: Pat,
+    pub(super) bt1: Vec<(String, TypeRef)>,
     pub(super) ty1: Option<TypeRef>,
     pub(super) pat2: Pat,
+    pub(super) bt2: Vec<(String, TypeRef)>,
     pub(super) ty2: Option<TypeRef>,
     pub(super) body: Expr,
 }
@@ -29,11 +31,13 @@ pub(super) enum Function2 {
 
 impl Function2 {
     pub(super) fn of(f: Expr, in_place: bool, fresh: &mut usize, hoisted: &mut Vec<Stmt>) -> Self {
-        if in_place && let Some((p1, p2, body)) = two_param_lambda(&f) {
+        if in_place && let Some((p1, p2, body)) = two_param_irrefutable(&f) {
             return Self::Lambda(Box::new(Lambda2 {
                 pat1: p1.pat.clone(),
+                bt1: p1.binder_types.clone(),
                 ty1: pat_param_ty(p1),
                 pat2: p2.pat.clone(),
+                bt2: p2.binder_types.clone(),
                 ty2: pat_param_ty(p2),
                 body: body.clone(),
             }));
@@ -61,8 +65,8 @@ impl Function2 {
         match self {
             Self::Lambda(inner) => {
                 let stmts = vec![
-                    bind_or_eval(&inner.pat1, inner.ty1.as_ref(), acc),
-                    bind_or_eval(&inner.pat2, inner.ty2.as_ref(), elem),
+                    bind_or_eval(&inner.pat1, &inner.bt1, inner.ty1.as_ref(), acc),
+                    bind_or_eval(&inner.pat2, &inner.bt2, inner.ty2.as_ref(), elem),
                 ];
                 let res_ty = inner.body.ty.clone();
                 Expr::with_ty(
@@ -122,15 +126,25 @@ impl Function2 {
     }
 }
 
-fn bind_or_eval(pat: &Pat, p_ty: Option<&TypeRef>, val: Expr) -> Stmt {
-    if let Pat::Bind(n) = pat {
-        let bt = p_ty
-            .cloned()
-            .or_else(|| val.ty.clone())
-            .map_or_default(|t| vec![(n.clone(), t)]);
-        Stmt::let_typed(Pat::Bind(n.clone()), bt, val)
-    } else {
-        Stmt::Expr(val)
+fn bind_or_eval(
+    pat: &Pat,
+    binder_types: &[(String, TypeRef)],
+    p_ty: Option<&TypeRef>,
+    val: Expr,
+) -> Stmt {
+    match pat {
+        Pat::Bind(n) => {
+            let bt = if binder_types.is_empty() {
+                p_ty.cloned()
+                    .or_else(|| val.ty.clone())
+                    .map_or_default(|t| vec![(n.clone(), t)])
+            } else {
+                binder_types.to_vec()
+            };
+            Stmt::let_typed(Pat::Bind(n.clone()), bt, val)
+        }
+        Pat::Wild | Pat::Lit(Lit::Unit) => Stmt::Expr(val),
+        _ => Stmt::let_typed(pat.clone(), binder_types.to_vec(), val),
     }
 }
 
@@ -171,11 +185,6 @@ pub(super) fn two_param_irrefutable(f: &Expr) -> Option<(&Param, &Param, &Expr)>
         }
         _ => None,
     }
-}
-
-pub(super) fn two_param_lambda(f: &Expr) -> Option<(&Param, &Param, &Expr)> {
-    let (p1, p2, body) = two_param_irrefutable(f)?;
-    (simple(&p1.pat) && simple(&p2.pat)).then_some((p1, p2, body))
 }
 
 pub(super) fn generated_total_ok(e: &Expr, lang: &Known<'_>) -> bool {

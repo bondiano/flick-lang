@@ -86,11 +86,12 @@ fn literal_fixture_covers_declared_and_undeclared_interface_inputs() {
         "{plain_report}"
     );
     assert!(
-        plain_report["own_modules"]["App"].is_null(),
+        plain_report["own_modules"]["App__own"].is_null(),
         "{plain_report}"
     );
-    let app_iface_plain = fs::read(plain_root.join("dist/App.iface")).expect("App.iface written");
-    iface::read(&app_iface_plain, "App").expect("valid own .iface artifact");
+    let app_iface_plain =
+        fs::read(plain_root.join("dist/App__own.iface")).expect("App.iface written");
+    iface::read(&app_iface_plain, "App__own").expect("valid own .iface artifact");
     let plain_metrics = plain_timings["metrics"].as_array().expect("metrics");
     assert!(
         !plain_metrics
@@ -126,10 +127,10 @@ fn literal_fixture_covers_declared_and_undeclared_interface_inputs() {
         "{declared_report}"
     );
     let app_iface_declared =
-        fs::read(declared_root.join("dist/App.iface")).expect("App.iface written");
+        fs::read(declared_root.join("dist/App__own.iface")).expect("App.iface written");
     assert_eq!(app_iface_plain, app_iface_declared);
     assert_eq!(
-        declared_report["own_modules"]["App"]["sha256"].as_str(),
+        declared_report["own_modules"]["App__own"]["sha256"].as_str(),
         Some(flick_backend::sha256(&app_iface_declared).as_str()),
         "{declared_report}"
     );

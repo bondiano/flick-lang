@@ -3,9 +3,11 @@
 
 use std::mem;
 
+use super::producers::ListInitMatch;
 use super::recognize::list_elem_ty;
 use super::rewrite::PreparedStep;
 use super::rewrite_emit::emit_pipeline;
+use super::zip::StepFn1;
 use crate::Known;
 use crate::ir::{Arith, BinOp, Expr, ExprKind, IrType, Lang, Lit, Num, Pat, Span, Stmt, TypeRef};
 use crate::opt::fuse::{fresh_name, map_yields, yields};
@@ -186,6 +188,102 @@ pub(super) fn wrap_generate_or_scalar(
             out_ty.cloned(),
         )
     }
+}
+
+pub(super) fn emit_list_init_driver(
+    im: ListInitMatch,
+    ctx: &DriverCtx<'_>,
+    fresh: &mut usize,
+    pre_stmts: &mut Vec<Stmt>,
+) -> Expr {
+    let span = ctx.span;
+    let tys = ctx.tys;
+    let n_val = hoist_non_atom(im.count, fresh, pre_stmts);
+    let init_fn = StepFn1::of(im.func, true, false, fresh, pre_stmts);
+    let i_var = fresh_name(fresh);
+    let i_ty = tys.int.clone();
+    let elem = init_fn.apply(Expr::with_ty(
+        ExprKind::Var(i_var.clone()),
+        span,
+        i_ty.clone(),
+    ));
+    let step_body = emit_pipeline(ctx.prepared, elem, ctx.done_var, fresh, tys);
+    let next_i = Expr::with_ty(
+        ExprKind::Binary(
+            BinOp::Arith(Arith::Add, Num::Int),
+            Box::new(Expr::with_ty(
+                ExprKind::Var(i_var.clone()),
+                span,
+                i_ty.clone(),
+            )),
+            Box::new(tys.int_expr(1, span)),
+        ),
+        span,
+        i_ty.clone(),
+    );
+    let loop_body = Expr::with_ty(
+        ExprKind::Block(
+            vec![Stmt::Expr(step_body), Stmt::Assign(i_var.clone(), next_i)],
+            Box::new(tys.unit_expr(span)),
+        ),
+        span,
+        tys.unit.clone(),
+    );
+    let lt_cond = Expr::with_ty(
+        ExprKind::Binary(
+            BinOp::Lt,
+            Box::new(Expr::with_ty(
+                ExprKind::Var(i_var.clone()),
+                span,
+                i_ty.clone(),
+            )),
+            Box::new(n_val),
+        ),
+        span,
+        tys.bool_ty.clone(),
+    );
+    let loop_cond = if let Some(d) = ctx.done_var {
+        Expr::with_ty(
+            ExprKind::Binary(
+                BinOp::And,
+                Box::new(lt_cond),
+                Box::new(Expr::with_ty(
+                    ExprKind::Not(Box::new(Expr::with_ty(
+                        ExprKind::Var(d.to_owned()),
+                        span,
+                        tys.bool_ty.clone(),
+                    ))),
+                    span,
+                    tys.bool_ty.clone(),
+                )),
+            ),
+            span,
+            tys.bool_ty.clone(),
+        )
+    } else {
+        lt_cond
+    };
+    let loop_expr = Expr::with_ty(
+        ExprKind::Loop {
+            condition: Box::new(loop_cond),
+            body: Box::new(loop_body),
+        },
+        span,
+        tys.unit.clone(),
+    );
+    let block = Expr::with_ty(
+        ExprKind::Block(
+            vec![Stmt::Var {
+                name: i_var,
+                ty: i_ty,
+                value: tys.int_expr(0, span),
+            }],
+            Box::new(loop_expr),
+        ),
+        span,
+        tys.unit.clone(),
+    );
+    wrap_generate_or_scalar(block, ctx.is_scalar, ctx.out_ty.as_ref(), span)
 }
 
 pub(super) fn emit_range_driver(

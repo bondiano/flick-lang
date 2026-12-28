@@ -314,7 +314,6 @@ impl Lower<'_> {
     /// `label = value` fields of a record literal or update, in order.
     fn fields(&mut self, node: &Node) -> Vec<(String, Expr)> {
         node.nodes()
-            .filter(|n| n.kind == K::RecordField)
             .filter_map(|field| {
                 let label = field.record_field_label()?.text(self.text).to_owned();
                 let value = field.nodes().next()?;

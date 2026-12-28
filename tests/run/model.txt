@@ -26,6 +26,7 @@ codegen/local_generic
 codegen/bounded_buffer
 codegen/implicit_regions
 codegen/local_array
+stdlib/map_proven
 stdlib/mutable_array
 stdlib/index_proven
 codegen/local_helper_region
@@ -79,6 +80,7 @@ codegen/gadt
 codegen/gadt_rows
 codegen/type_literals
 codegen/waiting_fields
+codegen/waiting_calls
 codegen/computed_patch
 codegen/gadt_dicts
 codegen/gadt_index_calls
@@ -190,4 +192,5 @@ stdlib/effect/trie
 codegen/as_patterns
 codegen/compound_assign
 codegen/private_recursion
+codegen/library_loops
 machine/upload

@@ -53,7 +53,8 @@ impl Scope {
         &self,
         phrases: &[String],
         own: &BTreeSet<Name>,
-        again: &[String],
+        again: &[Import],
+        path: &dyn Fn(&str) -> String,
     ) -> String {
         let mut live: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for (name, (_, module)) in &self.names {
@@ -68,13 +69,9 @@ impl Scope {
         }
         for (module, alias) in &self.modules {
             let redefined = (alias.clone()).is_some_and(|a| own.contains(&(Space::Module, a)));
-            if !again.contains(module) && !redefined {
-                line(
-                    &mut out,
-                    module,
-                    alias.as_deref(),
-                    live.get(module.as_str()),
-                );
+            if !again.iter().any(|i| i.module == *module) && !redefined {
+                let names = live.get(module.as_str());
+                line(&mut out, &path(module), alias.as_deref(), names);
             }
         }
         out

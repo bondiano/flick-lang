@@ -51,6 +51,7 @@ pub mod module_store;
 pub mod pack_command;
 pub mod package_cache;
 pub mod package_js;
+pub mod package_modules;
 pub mod package_ts;
 pub mod prelude_boundary;
 pub mod project_check;

@@ -47,7 +47,7 @@ impl Loader<'_> {
             format!("{visibility}module {name}{groups}{result}{exposed}{expression_body}\n");
         for (parameter, argument) in header.parameters.iter().zip(&application.arguments) {
             generated.push_str("import ");
-            generated.push_str(argument);
+            generated.push_str(&types::reference(argument));
             generated.push_str(" as ");
             generated.push_str(&parameter.name);
             generated.push('\n');
@@ -142,6 +142,7 @@ impl Loader<'_> {
         let generated = &self.sources.get(file).text;
         let parse = Arc::new(syntax::parse(generated, file));
         let syntax = Arc::new(resolve::module_syntax(&parse.tree, generated, file));
+        let syntax = self.with_ids(&self.modules[template].root, syntax);
         let index = self.modules.len();
         self.by_name.insert(name.clone(), index);
         let context =

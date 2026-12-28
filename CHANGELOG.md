@@ -6,6 +6,15 @@ break programs.
 
 ## Unreleased
 
+- A project's module and an official one may have the same path. They are
+  [two modules](docs/src/content/docs/reference/modules.md#imports):
+  `import Duration` names the project's and `import std.Duration` the one of
+  `std`. Before, the project's `Duration` stood for the one `std` uses, so a
+  value of the wrong type passed the check.
+- `refined type Knot = Knot where …`, and an `unboxed type` over itself, are
+  [`FLICK-R007`](docs/src/content/docs/reference/errors/flick-r007.md): such
+  a type has no values. `T.value`, `T.parse` and `T.check` of a refined type
+  can be used above its declaration and in its own check.
 - The new official package `machine` declares
   [state machines](docs/src/content/docs/reference/machine.md). A `machine`
   block with states, events and one rule for a pair gives types and a pure
@@ -153,6 +162,11 @@ break programs.
 - A type-level computation over its budget
   ([`FLICK-T100`](docs/src/content/docs/reference/errors/flick-t100.md)) names
   the limit that ran out, and its notes point at the calls that spent it.
+- Two type-level calls that wait for a type are equal when their arguments
+  reduce to the same, so a value of type `Vec (Add (Succ k) m) a` is one of
+  `Vec (Add k (Succ m)) a` when that is what `Add` computes. The checker refused
+  it with [`FLICK-T101`](docs/src/content/docs/reference/errors/flick-t101.md),
+  or the build with `FLICK-P013`.
 - A program where nothing determines the type of what a loan or a local helper
   returns, as in `lend buffer 0 1 (fun _ -> [])`, builds for JavaScript, Go and
   the Rust runtime. They refused it with

@@ -14,7 +14,7 @@ use super::{Action, edit, indent_at};
 use crate::diagnostics::Severity;
 use crate::iface::Namespace;
 use crate::project::Analyzed;
-use crate::resolve::{ItemKind, declarations, module_syntax};
+use crate::resolve::{ItemKind, declarations};
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -202,7 +202,7 @@ impl Ide<'_> {
         let local_shadow = declarations(&m.tree, text, file).into_iter().any(|d| {
             d.namespace == Namespace::Constructor && matches!(d.name.as_str(), "Some" | "None")
         });
-        let syntax = module_syntax(&m.tree, text, file);
+        let syntax = m.syntax(text);
         let import_shadow = syntax.imports.iter().any(|imp| {
             imp.module != "Option"
                 && imp.module != lang::prelude()

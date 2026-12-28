@@ -7,6 +7,7 @@
 (number) @number
 (boolean) @boolean
 
+; Both `fun` and its backslash shorthand introduce lambdas.
 (keyword) @keyword
 (field_mode) @keyword
 (optimize_mode) @keyword
@@ -20,7 +21,7 @@
 (label) @label
 (char) @string.special
 (constructor) @type
-(member) @property
+[(member) (projection_field)] @property
 (identifier) @variable
 ; `_`, a placeholder or a wildcard, and a numbered placeholder `_1`, `_2`, …;
 ; `_0`, `_01` and `_name` stay names

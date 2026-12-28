@@ -68,6 +68,7 @@ codegen/gadt_rows
 codegen/type_literals
 codegen/symbol_strings
 codegen/waiting_fields
+codegen/waiting_calls
 codegen/computed_patch
 codegen/gadt_derive
 codegen/gadt_dicts
@@ -433,6 +434,7 @@ codegen/optional_fields_default
 codegen/record_punning
 codegen/record_spread
 codegen/use_callbacks
+codegen/library_loops
 runtime/use_leases
 runtime/resource_report
 machine/upload
