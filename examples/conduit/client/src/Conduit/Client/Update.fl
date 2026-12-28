@@ -131,7 +131,7 @@ let loaded model = fun
   | Author profile feed -> Core.stay { ...model; profile = Some profile; feed }
   | Reading article comments -> Core.stay { ...model; article = Some article; comments }
   | Editing article -> editing model article
-  | Listed feed tags -> Core.stay { ...model; feed; tags }
+  | Listed feed popular -> Core.stay { ...model; feed; popular }
   | _ -> Core.stay model
 
 completed : Model -> Msg -> Next

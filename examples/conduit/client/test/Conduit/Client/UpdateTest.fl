@@ -13,6 +13,15 @@ step : Model -> Msg -> Model
 let step model msg = Core.next_model (update model msg)
 
 suite "client state" {
+  test "a tags failure preserves the feed and differs from an empty tag list" {
+    let feed = { ...State.init.feed; articlesCount = 12 }
+    let previous = step State.init (Listed feed (Some ["old"]))
+    let unavailable = step previous (Listed feed None)
+    expect unavailable.feed.articlesCount |> to.equal 12
+    expect unavailable.popular |> to.equal None
+    expect (step unavailable (Listed feed (Some []))).popular |> to.equal (Some [])
+  }
+
   test "a protected deep link restores the session before loading the editor" {
     let next = update State.init (Visit (Editor (Some "example")) (Some "token"))
     let restoring =

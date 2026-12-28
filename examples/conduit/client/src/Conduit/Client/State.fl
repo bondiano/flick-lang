@@ -62,6 +62,7 @@ type alias Model = {
   reader : Option User
   loading : Bool
   form : FormState
+  popular : Option (List String)
   tags : List String
   feed : ArticlesBody
   profile : Option Profile
@@ -84,7 +85,7 @@ type Command = Navigate Router.Command | Store (Option String) | Fetch (Option S
 type Msg =
   | Visit Page (Option String)
   | Restored (Option User)
-  | Listed ArticlesBody (List String)
+  | Listed ArticlesBody (Option (List String))
   | Reading Article (List Comment)
   | Editing Article
   | Author Profile ArticlesBody
@@ -106,6 +107,7 @@ let init = {
   reader = None
   loading = true
   form = Fields.init spec
+  popular = None
   tags = []
   feed = { articles = []; articlesCount = 0 }
   profile = None

@@ -45,10 +45,13 @@ let toggle signed listing =
   let global = tab (listing == Route.home) Route.home "Global Feed"
   box "feed-toggle" [el "ul" "nav nav-pills outline-active" (mine ++ [global] ++ tagged)]
 
-sidebar : List String -> Ui
-let sidebar tags =
+sidebar : Model -> Ui
+let sidebar model =
   let links =
-    List.map (fun t -> anchor "tag-pill tag-default" (Tag t { page = None }) [text t]) tags
+    match model.popular with
+    | Some tags ->
+      List.map (fun t -> anchor "tag-pill tag-default" (Tag t { page = None }) [text t]) tags
+    | None -> [text (if model.loading then "Loading tags..." else "The tags cannot be loaded.")]
   box "sidebar" [
     el "p" "" [text "Popular Tags"],
     box "tag-list" links,
@@ -83,7 +86,7 @@ let page model =
           View.articles (listing == following) model.feed.articles,
           pagination model,
         ],
-        box "col-md-3" [sidebar model.tags],
+        box "col-md-3" [sidebar model],
       ],
     ],
   ]
