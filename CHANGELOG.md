@@ -168,6 +168,8 @@ break programs.
   [`Buffer.RangeError`](docs/src/content/docs/reference/buffers.md) instead of
   an `Option` or a `Bool`. Match on `Ok` and `Err`, or drop the reason with
   `Result.to_option` and `Result.is_ok`.
+- The compiler no longer fails with `verified indexed stdlib declarations`
+  when another version of it runs at the same time and cleans the user cache.
 
 ## 0.5.0 — 2026-12-25
 
