@@ -22,17 +22,24 @@ first_error : SchemaError -> String
 let first_error (SchemaError issues) =
   List.head issues |> Option.map .message |> Option.with_default "Invalid value"
 
-/// Preserve text that happens to be valid JSON. Only try a JSON scalar
-/// when the field's own schema rejected the text representation.
+/// Only numbers and booleans need a second representation. Parsing a
+/// rejected quoted string would strip its quotes before validation.
+numeric_or_bool : String -> Bool
+let numeric_or_bool text =
+  let token = String.trim text
+  token == "true" || token == "false" || String.contains (String.take_left 1 token) "-0123456789"
+
+/// Preserve text that happens to be valid JSON.
 scalar : Schema a -> String -> Result SchemaError a
 let scalar schema text =
   let codec = Codec.json schema
   match Codec.decode_result codec (Codec.value_to_unknown text) with
   | Ok value -> Ok value
-  | Err problems ->
+  | Err problems when numeric_or_bool text ->
     match Json.parse text with
     | Err _ -> Err problems
     | Ok raw -> Codec.decode_result codec raw
+  | Err problems -> Err problems
 
 encode_value : Schema a -> String -> Result String String
 let encode_value schema text =

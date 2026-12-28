@@ -71,7 +71,7 @@ export function adopt(parent, items, bindings, inputs) {
     if (multiline && node.defaultValue !== (item.attrs.get('value') ?? '')) return false;
     if (item.handlers.size) bindings.set(node, item.handlers);
     if ((item.tag === 'input' || multiline) && node.value !== node.defaultValue && item.handlers.has('input')) {
-      inputs.push([item.handlers.get('input'), node.value]);
+      inputs.push([item.handlers.get('input'), node.value, node]);
     }
     return multiline || (item.attrs.has('data-flick-preserve') && !item.children.length) ||
       adopt(node, item.children, bindings, inputs);

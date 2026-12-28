@@ -63,9 +63,13 @@ export function mount(container, app, {
     commit(next, listeners, nextLog);
   }
 
-  // Reentrant messages wait for the current commit. A batch builds one
-  // view, attaches one binding table and flushes commands only afterwards.
   function send(...messages) {
+    dispatch(messages.map(msg => [msg]));
+  }
+
+  // Keep the bound element with each message through reentrant dispatch.
+  // It belongs to the command sink only, never the model or replay log.
+  function dispatch(messages) {
     if (!active || !messages.length) return;
     pending.push(...messages);
     if (flushing) return;
@@ -75,17 +79,17 @@ export function mount(container, app, {
         let next = model;
         let nextLog = log;
         const commands = [];
-        for (const msg of pending.splice(0)) {
+        for (const [msg, source] of pending.splice(0)) {
           const [updated, started] = app.update(next)(msg);
           next = updated;
           nextLog = app.record(msg)(started)(nextLog);
-          commands.push(...started);
+          for (const cmd of started) commands.push([cmd, source]);
         }
         paint(next, nextLog);
-        for (const cmd of commands) {
+        for (const [cmd, source] of commands) {
           if (!active) break;
           if (!onCommand) throw new Error('No command sink for this root');
-          onCommand(cmd, scope.signal);
+          onCommand(cmd, scope.signal, source);
         }
       }
     } catch (error) {
@@ -118,7 +122,7 @@ export function mount(container, app, {
       if (event.relatedTarget?.nodeType && node.contains(event.relatedTarget)) break;
       const [prevent, msg] = handler(value);
       if (prevent) event.preventDefault();
-      if (msg._tag === 'Some') send(msg.value);
+      if (msg._tag === 'Some') dispatch([[msg.value, node]]);
       break;
     }
     if (key) trapTab(container, event);
@@ -155,8 +159,12 @@ export function mount(container, app, {
     }
     commit(model, listeners);
     if (hydrate && !matched) onRestart?.();
-    const messages = inputs.map(([handler, value]) => handler(value)[1]);
-    send(...messages.filter(msg => msg._tag === 'Some').map(msg => msg.value));
+    const messages = [];
+    for (const [handler, value, node] of inputs) {
+      const msg = handler(value)[1];
+      if (msg._tag === 'Some') messages.push([msg.value, node]);
+    }
+    dispatch(messages);
   }
 
   function applyChunk(text) {

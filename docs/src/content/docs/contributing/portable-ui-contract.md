@@ -3,7 +3,7 @@ title: "Portable UI and rendering contract"
 description: "Design for per-component MVU, stores as services, compiled templates, the host interface, and native metadata."
 ---
 
-**Implemented for the portable core and web hosts.** The [UI guide](../../reference/ui/) shows the packaged API. [flick-ui](https://github.com/bondiano/flick-ui) owns the reference implementation and cross-backend tests. Native platform targets remain separate milestones.
+**The portable MVU core and web hosts are implemented.** The [UI guide](../../reference/ui/) documents the public API. [flick-ui](https://github.com/bondiano/flick-ui) contains the reference implementation and cross-backend tests. This contract also describes future optimizations and native targets.
 
 ## Components and messages
 
@@ -26,13 +26,13 @@ A view returns a tree of portable elements. The core vocabulary is what every ho
 
 Layout and style are typed props: direction, gap, padding, alignment, and color and size tokens. Each host maps them: the DOM to CSS variables and classes, the terminal to box properties, SwiftUI to modifiers, and Compose to `Modifier`. A `class` string or a stylesheet is a `Web` feature. A constraint solver can later supply layout through the same props. [Constraint systems #386](https://github.com/bondiano/flick-lang/issues/386)
 
-**Templates with holes.** The UI plugin compiles each `ui {}` block into a static template and a list of holes. A hole is a text, an attribute or prop, an event binding, a child or a keyed list. Each hole records the paths it reads in the Model, the props and the stores. A field access such as `model.count` gives a static path. Any other expression is traced when the hole is evaluated. After an update, the runtime compares the old and new values along the recorded paths, which costs a reference check per field because models are immutable. It then evaluates only the holes whose paths changed. A keyed list compares its rows by key and updates only the changed rows. Static structure is never compared.
+**Current renderer.** The markup plugin expands `ui {}` into Flick expressions. The DOM host projects a complete view after each batch, reuses keyed nodes and updates the changed text, attributes and children. Event bindings become active when the patch commits.
 
-**Consistency rule.** For every Model, store and props value, applying the changed holes to a mounted template gives the same tree as rendering the view again from scratch. Path tracking is an optimization that must never change what the user sees.
+**Future optimization.** Static templates with dynamic holes could skip expressions whose input paths have not changed. For every model, store and props value, the result must match a fresh render of the complete view.
 
 ## Host interface
 
-A host implements node operations. The runtime drives them from templates and holes.
+The following operations describe the host contract. Each renderer maps them to its platform.
 
 ```text
 Host<Node>
@@ -67,11 +67,11 @@ The imperative hosts are the DOM, the server HTML writer, the in-memory test hos
 
 ## Server rendering and hydration
 
-The server renders templates directly to markup. Static parts are serialized ahead of time, and holes are written as they are evaluated. A server render evaluates `init`, the updates triggered by server-side loads, and views. Client handlers, subscriptions and mount commands start only on the client. The request owns its store scope and any stream work.
+The server renders the view of the root model to escaped HTML. A request owns its data loads and stream. Event handlers, browser subscriptions and mount commands start on the client.
 
-The **snapshot** for an identified root contains the Model of every server-rendered instance by path, the Models of the stores provided in that root, and the query cache entries that the render read. The codecs come from the types, so the author writes none. A Model or store field that cannot be serialized, such as a function or a handle, is a compile error at the component's use under a server render. A component marked `client_only` renders a placeholder on the server and starts with `init` on the client. A streamed result delivers state before the markup that uses it. Ending or cancelling the stream releases its subscriptions.
+The **snapshot** contains a version, root identifier, application name and the state encoded by the application’s model schema. Include any store data or query results needed for hydration in that model. A streamed response sends the snapshot before the markup that uses it. Automatic collection of per-instance models, stores and query caches is a future extension.
 
-The client validates the root's snapshot before applying any entry. It applies the snapshot once, before the first render, and it uses the same props and keys as the server. Hydration walks the existing nodes with `adopt` and checks their structure against the templates.
+The client validates the snapshot before its first render. Hydration walks the server nodes with `adopt` and compares them with the projected tree. A host that opts into markup-only hydration uses its supplied initial model.
 
 | Result | Root behavior |
 | - | - |

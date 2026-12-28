@@ -16,14 +16,10 @@ export function listen(element, program, signal) {
   const app = program(connection);
   const perform = promiseFacade(app.perform, 1);
   const pending = new Map();
-  let source;
-  const capture = (event) => {
-    source = event.target.closest("button,input,textarea,form") ?? event.target;
-    queueMicrotask(() => { source = undefined; });
-  };
-  const names = ["click", "input", "submit"];
-  for (const name of names) element.addEventListener(name, capture, true);
-  const run = (command, key = source ?? command) => {
+  // The host passes the bound element through the same dispatch as the
+  // command. Independent jobs sent by Site.launch have no source element.
+  const run = (command, source) => {
+    const key = source ?? command;
     const previous = pending.get(key);
     if (previous && !app.latest(command)) return;
     previous?.controller.abort();
@@ -39,12 +35,11 @@ export function listen(element, program, signal) {
     project: app.project,
     validate: app.validate,
     hydrate: element.hasAttribute("data-flick-ssr") ? "markup" : false,
-    onCommand: command => run(command),
+    onCommand: (command, _signal, source) => run(command, source),
   });
   run(app.boot, connection);
   return new Promise(resolve => {
     const close = () => {
-      for (const name of names) element.removeEventListener(name, capture, true);
       connection.root.close();
       for (const job of pending.values()) job.controller.abort();
       Promise.allSettled([...pending.values()].map(job => job.done)).then(() => resolve());
