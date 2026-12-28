@@ -136,6 +136,9 @@ fn entry_for<'a>(
 const RICH_WORKLOAD_SRC: &str = r#"
 module ProfileDemo exposing (main)
 
+import List
+import String
+
 type Op =
   | Fast Int
   | Slow Int Int

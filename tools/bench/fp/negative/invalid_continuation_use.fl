@@ -6,12 +6,12 @@ module Bench.Fp.Negative.InvalidContinuationUse exposing (..)
 import Ref
 
 effect Emit =
-  control emit : Int ->{} Unit
+  control emit : Int -> Unit
 
-zero : Unit ->{} Int
+zero : Unit -> Int
 let zero () = 0
 
-escaped_resume : (Unit ->{Emit; none} Int) ->{State} Int
+escaped_resume : (Unit ->{Emit} Int) ->{State} Int
 let escaped_resume body =
   let slot = Ref.make zero
   try body () with
@@ -19,7 +19,7 @@ let escaped_resume body =
     Ref.set slot resume
     0
 
-detached_control : Unit ->{} Int
+detached_control : Unit -> Int
 let detached_control () =
   try
     let _ = parallel (task { Emit.emit 1 }) (task { 2 })

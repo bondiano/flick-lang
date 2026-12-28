@@ -21,7 +21,6 @@ vm-plugins = ["flick-vm/vm-plugins"]
 
 [dependencies]
 base64 = "0.22.1"
-ciborium = "0.2.2"
 flick-core = { path = "../../flick-core", default-features = false }
 flick-vm = { path = "../flick-vm", default-features = false, features = ["record-shapes", "wasm-region-emit"] }
 serde = { version = "1.0.229", features = ["derive"] }
@@ -29,4 +28,5 @@ serde_json = { workspace = true }
 wasm-bindgen = "0.2.130"
 
 [dev-dependencies]
+ciborium = "0.2.2"
 flick-core = { path = "../../flick-core", default-features = false, features = ["embedded-std"] }

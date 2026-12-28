@@ -31,25 +31,16 @@ let run_workload mid =
   let overwrite_end = mid / 2
   let remove_end = overwrite_end + mid / 4
   let snapshot =
-    List.fold_left
-      (fun m k -> HashMap.insert k (phase1_value k) m)
-      HashMap.empty
-      (List.range 0 mid)
+    List.fold_left (fun m k -> HashMap.insert k (phase1_value k) m) HashMap.empty (List.range 0 mid)
   let overwritten =
     List.fold_left
       (fun m k -> HashMap.insert k (phase2_overwrite k) m)
       snapshot
       (List.range 0 overwrite_end)
   let pruned =
-    List.fold_left
-      (fun m k -> HashMap.remove k m)
-      overwritten
-      (List.range overwrite_end remove_end)
+    List.fold_left (fun m k -> HashMap.remove k m) overwritten (List.range overwrite_end remove_end)
   let latest =
-    List.fold_left
-      (fun m k -> HashMap.insert k (phase2_new k) m)
-      pruned
-      (List.range mid total)
+    List.fold_left (fun m k -> HashMap.insert k (phase2_new k) m) pruned (List.range mid total)
   let (snap_checksum, snap_unchanged) =
     List.fold_left
       (fun (acc, ok) k ->
@@ -72,11 +63,11 @@ let run_workload mid =
       (List.range 0 total)
   {
     snap_size = HashMap.size snapshot
-    snap_checksum = snap_checksum
-    snap_unchanged = snap_unchanged
+    snap_checksum
+    snap_unchanged
     final_size = HashMap.size latest
-    final_checksum = final_checksum
-    final_present = final_present
+    final_checksum
+    final_present
   }
 
 @export "bench_checksum"
@@ -90,14 +81,14 @@ let main () =
   let r = run_workload 256
   Host.raw_stdout_line
     ("snap_size="
-    ++ Int.to_string r.snap_size
-    ++ " snap_checksum="
-    ++ Int.to_string r.snap_checksum
-    ++ " snap_unchanged="
-    ++ Int.to_string r.snap_unchanged
-    ++ " final_size="
-    ++ Int.to_string r.final_size
-    ++ " final_checksum="
-    ++ Int.to_string r.final_checksum
-    ++ " final_present="
-    ++ Int.to_string r.final_present)
+      ++ Int.to_string r.snap_size
+      ++ " snap_checksum="
+      ++ Int.to_string r.snap_checksum
+      ++ " snap_unchanged="
+      ++ Int.to_string r.snap_unchanged
+      ++ " final_size="
+      ++ Int.to_string r.final_size
+      ++ " final_checksum="
+      ++ Int.to_string r.final_checksum
+      ++ " final_present="
+      ++ Int.to_string r.final_present)

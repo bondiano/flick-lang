@@ -46,7 +46,7 @@ impl Rewriter<'_> {
                 ExprKind::App {
                     func: Box::new(Expr::new(
                         ExprKind::Global {
-                            module: "List".to_owned(),
+                            module: "List.Core".to_owned(),
                             name: "reverse".to_owned(),
                             type_args: Vec::new(),
                         },
