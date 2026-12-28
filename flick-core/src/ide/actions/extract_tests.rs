@@ -73,7 +73,10 @@ let answer () =
         action(&f, at, at, "inline `saved`").is_none(),
         "must not inline `Ref.get r` even into the immediately next statement"
     );
+}
 
+#[test]
+fn inline_refuses_sync_reads_and_effectful_expressions() {
     // `Stage::Sync` call must also not be inlined across a write.
     let sync_call = "\
 module App.Main exposing (answer)

@@ -3,13 +3,14 @@
 use super::super::{Projection, imports::beside};
 use super::checked;
 use crate::iface::Namespace;
+use crate::test_ui;
 use crate::types;
 use crate::types::lang::Lang;
 
 #[test]
 fn a_portable_view_imports_only_its_node_type_when_used() {
     let lookup = |m: &str| {
-        crate::test_ui::interfaces()
+        test_ui::interfaces()
             .iter()
             .chain(types::builtins())
             .find(|i| i.module == m)
