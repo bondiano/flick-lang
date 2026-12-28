@@ -1314,9 +1314,11 @@ without committing to a target-specific physical ABI layout:
   fields, so reading it twice gives two objects. An iterator keeps the object
   it made for an item and uses it for the next one, unless something else has
   kept it too. A list with one owner is mapped in place, item by item, and
-  grows in place. An item with another header turns the list into an
-  ordinary one at the same address and with the same count, so all other owners
-  keep a valid list with the same items. The Reference has ordinary lists only.
+  grows in place. Native code that uses only fields of an item reads them in the
+  list, and replaces them there when the list has one owner. An item with
+  another header turns the list into an ordinary one at the same address and
+  with the same count, so all other owners keep a valid list with the same
+  items. The Reference has ordinary lists only.
   In Lean, `FlatPayload.flatList` models the payload and
   `Formal/FlatHeap/FlatList.lean` the operations. As the Reference has an object
   for each item and a flat list has none, no bijection of objects with equal
