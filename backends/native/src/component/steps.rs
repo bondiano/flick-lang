@@ -267,6 +267,9 @@ fn append_native_link(
                 cc_inputs.push(InputRef::Source(id.clone()));
             }
         }
+        if rel_path == "runtime/src/par_stream.c" || rel_path == "runtime/src/par_scope.c" {
+            cc_args.push("-pthread".into());
+        }
         cc_args.extend([
             "-Iruntime/include".into(),
             "-c".into(),
@@ -315,6 +318,9 @@ fn append_native_link(
     }
     if strip {
         args.push("-Wl,-s".into());
+    }
+    if emitted.runtime_usage.has_par_stream() {
+        args.push("-pthread".into());
     }
     if let Some((source_id, flag)) = &pgo_input {
         args.push(flag.clone());
@@ -521,6 +527,7 @@ fn serialize_exports(
             "arena": emitted.runtime_usage.has_arena(),
             "numeric": emitted.runtime_usage.has_numeric(),
             "posix": emitted.runtime_usage.has_posix(),
+            "par_stream": emitted.runtime_usage.has_par_stream(),
             "wasm_cabi": emitted.runtime_usage.has_wasm_cabi(),
         },
         "imports": imports,

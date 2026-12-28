@@ -311,6 +311,20 @@ impl<'a, 'p> LowerCtx<'a, 'p> {
                         && let Pat::Bind(n) = pat
                     {
                         self.local_reps.insert(n.clone(), ValueRep::Boxed);
+                        let is_boxed_fn = matches!(
+                            &val.kind,
+                            SpecExprKind::CallFallback { .. }
+                                | SpecExprKind::CallForeign {
+                                    polymorphic: true,
+                                    ..
+                                }
+                                | SpecExprKind::MethodCall { .. }
+                                | SpecExprKind::App { .. }
+                        );
+                        if is_boxed_fn {
+                            saved_funs
+                                .push((n.clone(), self.boxed_local_funs.insert(n.clone(), true)));
+                        }
                     }
                     saved_locals.extend(saved);
                     spec_stmts.push(SpecStmt::Let {

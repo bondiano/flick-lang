@@ -1,0 +1,57 @@
+/* Internal shared definitions between par_scope.c and par_stream.c (#2540). */
+#ifndef FLICK_PAR_INTERNAL_H
+#define FLICK_PAR_INTERNAL_H
+
+#include "flick_native.h"
+#include "flick_native_par.h"
+
+#ifndef __wasm__
+
+enum {
+    FLICK_ST_RANGE = 0u,
+    FLICK_ST_FILTER = 1u,
+    FLICK_ST_MAP_PAR = 2u,
+    FLICK_PAR_MAX_WORKERS = 64u
+};
+
+typedef void (*flick_par_job_fn)(void *arg);
+int flick_par_worker_spawn_one(flick_par_job_fn fn, void *arg, int allow_spawn);
+
+struct flick_par_stream {
+    flick_header_t header;
+    uint32_t kind, out_is_ptr;
+    int32_t lo, hi, concurrency, unordered;
+    flick_par_stream_t *src;
+    void *closure_ptr;
+    flick_par_pred_fn pred_fn;
+    flick_par_map_fn map_fn;
+};
+
+typedef struct flick_par_pool flick_par_pool_t;
+typedef struct flick_par_iter {
+    flick_par_stream_t *node;
+    int64_t cur, end;
+    struct flick_par_iter *up;
+    flick_par_pool_t *pool;
+} flick_par_iter_t;
+
+flick_par_iter_t *flick_par_iter_open(flick_par_stream_t *node);
+int flick_par_iter_next(
+    flick_par_iter_t *it,
+    uint64_t *val_out,
+    uint64_t *err_out,
+    uint32_t *err_is_ptr_out
+);
+void flick_par_iter_close(flick_par_iter_t *it);
+
+flick_par_pool_t *flick_par_pool_open(flick_par_stream_t *node);
+int flick_par_pool_next(
+    flick_par_pool_t *p,
+    uint64_t *val_out,
+    uint64_t *err_out,
+    uint32_t *err_is_ptr_out
+);
+void flick_par_pool_close(flick_par_pool_t *p);
+
+#endif
+#endif

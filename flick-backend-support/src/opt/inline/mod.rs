@@ -67,7 +67,7 @@ pub(super) fn simple(p: &Pat) -> bool {
 }
 
 /// Whether `e` has an `o?` of its own function, outside nested ones.
-pub(super) fn exits(e: &Expr) -> bool {
+pub fn exits(e: &Expr) -> bool {
     let mut stack = vec![e];
     while let Some(cur) = stack.pop() {
         if matches!(cur.kind, ExprKind::Unwrap(_)) {
