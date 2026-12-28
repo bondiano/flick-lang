@@ -213,18 +213,21 @@ impl Checker<'_> {
                     if let Some(local) = self.cx.locals.last_mut() {
                         local.binding = Binding::Mut;
                     }
+                    self.proof_init_mut(at, Type::Error, None);
                     return;
                 }
                 self.check_binding_initializer(parts.body, ty)
             }
             None => parts.body.map_or(Type::Error, |b| self.infer(b)),
         };
+        let init_value = parts.body.and_then(|b| self.proof_expr_value(b));
         self.store.level -= 1;
         self.store.lower(&ty);
-        self.push_local(name, at, ty);
+        self.push_local(name, at, ty.clone());
         if let Some(local) = self.cx.locals.last_mut() {
             local.binding = Binding::Mut;
         }
+        self.proof_init_mut(at, ty, init_value);
     }
 
     /// `name = value` or `name op= value` (`+=`, `-=`, `*=`, `/=`, `%=`, `++=`).
@@ -294,15 +297,23 @@ impl Checker<'_> {
             if let Some(value) = value {
                 self.check_binding_store(value, &ty, index);
                 self.ownership_assign_local(index, span);
+                if let Some(at) = self.cx.locals[index].at {
+                    self.proof_write_mut(at, None);
+                }
             }
             return unit;
         }
+        let is_plain_mut = self.cx.locals[index].binding == Binding::Mut;
         let ty =
             (self.lazy_assigned(index, node)).unwrap_or_else(|| self.cx.locals[index].ty.clone());
         self.note_type(span, &ty);
         if let Some(value) = value {
             self.check_binding_store(value, &ty, index);
+            let rhs_value = is_plain_mut.then(|| self.proof_expr_value(value)).flatten();
             self.ownership_assign_local(index, span);
+            if let Some(at) = self.cx.locals[index].at {
+                self.proof_write_mut(at, rhs_value);
+            }
         }
         unit
     }

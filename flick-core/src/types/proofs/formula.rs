@@ -23,6 +23,8 @@ use crate::types::typing::{Range, Ref};
 pub enum Value {
     /// An immutable local, by where its binder is written.
     Local(u32),
+    /// A specific SSA snapshot of a `let mut` local: `(binder_offset, version)`.
+    Mut(u32, u32),
     /// `T.value v`: the invariant at this index of the checker's, and `v`.
     Projection(usize, Rc<Value>),
     /// How many elements the collection has: the lang item that counts them,
@@ -372,13 +374,17 @@ impl Checker<'_> {
     }
 
     /// The value `node` evaluates to where the walk is now, when facts may
-    /// be about it: an immutable local, or `T.value` of one.
+    /// be about it: an immutable local, a versioned snapshot of a `let mut`
+    /// local, or `T.value` / length of one.
     pub(in crate::types) fn proof_value(&self, node: &Node) -> Option<Value> {
         let node = unparen(node);
         match node.kind {
             K::NameExpr => {
                 if self.typing.names.get(&node.range()) != Some(&Ref::Local) {
                     return None;
+                }
+                if let Some(&(at, ver)) = self.proofs.mut_reads.get(&node.range()) {
+                    return Some(self.proofs.mut_aliased(at, ver));
                 }
                 let name = word(node, self.text)?;
                 let generated = node.range().0 >= self.generated;

@@ -171,54 +171,86 @@ impl Checker<'_> {
     /// whose arrow is not pure (`effects: None`) can observe or change state
     /// between evaluations.
     fn settle_fact(&self, fact: &Formula<Raw>) -> Formula<Atom> {
-        fact.map(&mut |raw: &Raw| match &raw.atom {
-            Atom::Call { module, name, .. }
-                if self.proofs.given.contains(&raw.at) || !self.is_pure_call(module, name) =>
-            {
-                Formula::Opaque
+        fact.map(&mut |raw: &Raw| {
+            if !self.atom_muts_are_int(&raw.atom) {
+                return Formula::Opaque;
             }
-            // a comparison an `Ord` decides, or of a constant the type does not
-            // hold, is none the logic reads
-            Atom::Compare { value, op, bound } => {
-                let c = bound.value();
-                let bound = match self.proofs.compared.get(&raw.at) {
-                    Some(Num::Int) if c.fract() == 0.0 => {
-                        let within = (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&c);
-                        #[allow(clippy::cast_possible_truncation, reason = "an integer within i32")]
-                        within.then_some(Bound::Int(c as i32))
+            match &raw.atom {
+                Atom::Call { module, name, .. }
+                    if self.proofs.given.contains(&raw.at) || !self.is_pure_call(module, name) =>
+                {
+                    Formula::Opaque
+                }
+                // a comparison an `Ord` decides, or of a constant the type does not
+                // hold, is none the logic reads
+                Atom::Compare { value, op, bound } => {
+                    let c = bound.value();
+                    let bound = match self.proofs.compared.get(&raw.at) {
+                        Some(Num::Int) if c.fract() == 0.0 => {
+                            let within = (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&c);
+                            #[allow(
+                                clippy::cast_possible_truncation,
+                                reason = "an integer within i32"
+                            )]
+                            within.then_some(Bound::Int(c as i32))
+                        }
+                        Some(Num::Float) if c.is_finite() => Some(*bound),
+                        _ => None,
+                    };
+                    bound.map_or(Formula::Opaque, |bound| {
+                        Formula::Atom(Atom::Compare {
+                            value: value.clone(),
+                            op: *op,
+                            bound,
+                        })
+                    })
+                }
+                // one atom for the four comparisons: `a >= b` is `not (a < b)`
+                Atom::Order { left, op, right } => {
+                    if self.proofs.compared.get(&raw.at) != Some(&Num::Int) {
+                        return Formula::Opaque;
                     }
-                    Some(Num::Float) if c.is_finite() => Some(*bound),
-                    _ => None,
-                };
-                bound.map_or(Formula::Opaque, |bound| {
-                    Formula::Atom(Atom::Compare {
-                        value: value.clone(),
-                        op: *op,
-                        bound,
-                    })
-                })
-            }
-            // one atom for the four comparisons: `a >= b` is `not (a < b)`
-            Atom::Order { left, op, right } => {
-                if self.proofs.compared.get(&raw.at) != Some(&Num::Int) {
-                    return Formula::Opaque;
+                    let less = |left: &Value, right: &Value| {
+                        Formula::Atom(Atom::Order {
+                            left: left.clone(),
+                            op: Op::Lt,
+                            right: right.clone(),
+                        })
+                    };
+                    match op {
+                        Op::Lt => less(left, right),
+                        Op::Gt => less(right, left),
+                        Op::Ge => Formula::Not(Box::new(less(left, right))),
+                        Op::Le => Formula::Not(Box::new(less(right, left))),
+                    }
                 }
-                let less = |left: &Value, right: &Value| {
-                    Formula::Atom(Atom::Order {
-                        left: left.clone(),
-                        op: Op::Lt,
-                        right: right.clone(),
-                    })
-                };
-                match op {
-                    Op::Lt => less(left, right),
-                    Op::Gt => less(right, left),
-                    Op::Ge => Formula::Not(Box::new(less(left, right))),
-                    Op::Le => Formula::Not(Box::new(less(right, left))),
-                }
+                atom => Formula::Atom(atom.clone()),
             }
-            atom => Formula::Atom(atom.clone()),
         })
+    }
+
+    fn value_muts_are_int(&self, value: &Value) -> bool {
+        match value {
+            Value::Mut(at, _) => self.is_mut_int(*at),
+            Value::Projection(_, inner) | Value::Length(_, inner) => self.value_muts_are_int(inner),
+            Value::Local(_) | Value::Once(_) | Value::Param | Value::Lit(_) => true,
+        }
+    }
+
+    fn atom_muts_are_int(&self, atom: &Atom) -> bool {
+        match atom {
+            Atom::Call { argument: v, .. }
+            | Atom::Truth(v)
+            | Atom::Compare { value: v, .. }
+            | Atom::Equals { value: v, .. } => self.value_muts_are_int(v),
+            Atom::Member {
+                key: left,
+                map: right,
+            }
+            | Atom::Order { left, right, .. } => {
+                self.value_muts_are_int(left) && self.value_muts_are_int(right)
+            }
+        }
     }
 
     /// Whether `module.name` is a top-level value whose first arrow is pure
