@@ -50,7 +50,7 @@ export const loadHighlighting = (): Promise<void> => {
     if (typeof requestIdleCallback === "function") requestIdleCallback(() => resolve(), { timeout: 1000 });
     else setTimeout(resolve, 0);
     await promise;
-    highlighter = await createHighlighterCore({
+    const ready = await createHighlighterCore({
       engine: createJavaScriptRegexEngine(),
       themes: [theme],
       langs: [
@@ -60,6 +60,12 @@ export const loadHighlighting = (): Promise<void> => {
         typescript.default,
       ],
     });
+    // The JS regex engine compiles the grammar lazily. Do this during idle
+    // initialization, before the first hover spends its line budget on it.
+    for (const lang of ["flick", "fln", "javascript", "typescript"]) {
+      ready.codeToTokensBase('let value = "text"', { lang, theme: "flick-signal" });
+    }
+    highlighter = ready;
   })().catch((error: unknown) => {
     loading = undefined;
     throw error;
