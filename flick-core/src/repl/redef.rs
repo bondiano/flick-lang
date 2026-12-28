@@ -12,7 +12,7 @@ use super::reload::DependentPhrase;
 use super::render::{Layout, Space, starts_declaration};
 use super::{PhraseOwn, Session};
 use crate::diagnostics::{Diagnostic, Severity};
-use crate::iface::{Interface, Namespace};
+use crate::iface::{Export, Interface, Namespace};
 use crate::project::Compilation;
 use crate::resolve::declarations;
 use crate::source::FileId;
@@ -27,6 +27,19 @@ pub struct ValueRedefTarget {
     pub name: String,
     pub old_scheme: Type,
     pub new_scheme: Type,
+}
+
+impl ValueRedefTarget {
+    fn update_exports(&self, exports: &mut [Export]) {
+        for export in exports {
+            if export.entity.namespace == Namespace::Value
+                && export.entity.module == self.target_module
+                && export.entity.name == self.name
+            {
+                export.scheme = Some(self.new_scheme.clone());
+            }
+        }
+    }
 }
 
 /// One live state cell selected for atomic migration during `:redef type ... with <fn>`.
@@ -340,39 +353,22 @@ impl Session {
     pub fn commit_redef_value(&mut self, targets: &[ValueRedefTarget], new_decl_source: &str) {
         let mut touched_loaded = false;
         for t in targets {
+            if t.new_scheme != t.old_scheme {
+                Arc::make_mut(&mut self.live_schemes)
+                    .entry(t.target_module.clone())
+                    .or_default()
+                    .insert(t.name.clone(), t.new_scheme.clone());
+            }
             for phrase in &mut self.phrases {
-                if phrase.module != t.target_module {
-                    continue;
-                }
-                for exp in &mut phrase.names {
-                    if exp.entity.name == t.name && exp.entity.namespace == Namespace::Value {
-                        exp.scheme = Some(t.new_scheme.clone());
-                    }
-                }
-                for exp in &mut phrase.interface.exports {
-                    if exp.entity.name == t.name && exp.entity.namespace == Namespace::Value {
-                        exp.scheme = Some(t.new_scheme.clone());
-                    }
-                }
+                // An explicit import also keeps a copy of the exported name.
+                t.update_exports(&mut phrase.names);
+                t.update_exports(&mut phrase.interface.exports);
             }
             if let Some(state) = self.loaded_modules.get_mut(&t.target_module) {
                 touched_loaded = true;
-                for exp in &mut state.interface.exports {
-                    if exp.entity.name == t.name && exp.entity.namespace == Namespace::Value {
-                        exp.scheme = Some(t.new_scheme.clone());
-                    }
-                }
-                for exp in &mut state.private_view.exports {
-                    if exp.entity.name == t.name && exp.entity.namespace == Namespace::Value {
-                        exp.scheme = Some(t.new_scheme.clone());
-                    }
-                }
-                let decls = Arc::make_mut(&mut state.declarations);
-                for exp in &mut decls.exports {
-                    if exp.entity.name == t.name && exp.entity.namespace == Namespace::Value {
-                        exp.scheme = Some(t.new_scheme.clone());
-                    }
-                }
+                t.update_exports(&mut state.interface.exports);
+                t.update_exports(&mut state.private_view.exports);
+                t.update_exports(&mut Arc::make_mut(&mut state.declarations).exports);
             }
         }
         if touched_loaded {
@@ -385,6 +381,13 @@ impl Session {
             new_decl_source.to_owned(),
             Vec::new(),
         );
+    }
+
+    /// An unloaded or reloaded module may reuse the same name for new code.
+    pub(super) fn forget_redefinitions(&mut self, module: &str) {
+        if self.live_schemes.contains_key(module) {
+            Arc::make_mut(&mut self.live_schemes).remove(module);
+        }
     }
 
     pub(super) fn lookup_existing_value(&self, name: &str) -> Option<(String, Type)> {

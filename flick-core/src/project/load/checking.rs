@@ -44,7 +44,7 @@ use crate::project::builtins::builtin_modules_of;
 #[cfg(feature = "native-project")]
 use crate::project::cache::Key as Hashed;
 use crate::project::config::{Checked, Config};
-use crate::project::{COMPANIONS, Project, companion_of};
+use crate::project::{COMPANIONS, Project, ReplSchemes, companion_of};
 use crate::resolve::{self, Interface, ModuleSyntax};
 use crate::resolve::{Header, Import, Item, ItemKind};
 use crate::sort::{sort_str_pairs, sort_strings, sort_unstable_dyn};
@@ -72,6 +72,8 @@ pub(super) use graph::levels;
 /// the same.
 #[derive(Default)]
 pub struct ModuleCache {
+    /// The live imports of each synthetic phrase during a REPL check.
+    pub(crate) repl_imports: BTreeMap<String, ReplSchemes>,
     #[cfg(not(target_arch = "wasm32"))]
     proof_search: Option<(PathBuf, types::ProofSearchRequest)>,
     entries: HashMap<PathBuf, (Key, Output, MemoryReads)>,
@@ -223,6 +225,7 @@ impl ModuleCache {
 struct Key {
     file: FileId,
     text: String,
+    repl_imports: Option<ReplSchemes>,
     /// The effective configuration, including programmatically supplied values.
     config: Option<Config>,
     /// The official packages whose built-in modules it sees.

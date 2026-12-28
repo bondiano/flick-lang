@@ -93,6 +93,7 @@ impl Key {
         let flags = [
             (self.file != current.file, "file"),
             (self.text != current.text, "source"),
+            (self.repl_imports != current.repl_imports, "REPL imports"),
             (
                 self.config != current.config || self.packages != current.packages || env_changed,
                 "config",
@@ -145,6 +146,7 @@ impl Checking<'_> {
         let names = reads::value_names(loaded, self.text_of(loaded));
         Key {
             file: loaded.file,
+            repl_imports: self.repl_imports(loaded).cloned(),
             // the code of its blocks too, which other modules' blocks change
             text: self.text_of(loaded).to_owned(),
             config: self.project.map(|p| p.config.clone()),

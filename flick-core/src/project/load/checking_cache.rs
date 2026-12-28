@@ -28,6 +28,29 @@ impl ModuleCache {
 }
 
 impl Checking<'_> {
+    fn repl_imports(&self, loaded: &Loaded) -> Option<&ReplSchemes> {
+        self.cache?.repl_imports.get(&loaded.name)
+    }
+
+    /// Only the importer sees the replacement. Keep the defining module's
+    /// source, IR, and the types captured by earlier phrases intact.
+    fn imported_interface(&self, loaded: &Loaded, source: &Interface) -> Interface {
+        let mut interface = source.clone();
+        if let Some(schemes) = self
+            .repl_imports(loaded)
+            .and_then(|imports| imports.get(&source.module))
+        {
+            for export in &mut interface.exports {
+                if export.entity.namespace == Namespace::Value
+                    && let Some(scheme) = schemes.get(&export.entity.name)
+                {
+                    export.scheme = Some(scheme.clone());
+                }
+            }
+        }
+        interface
+    }
+
     fn package_key(&self, name: &str) -> Option<Arc<Interface>> {
         self.cache?.package_keys.get(name).cloned()
     }
@@ -44,7 +67,7 @@ impl Checking<'_> {
     ) -> Outcome {
         let loaded = &self.modules[i];
         let known = |name: &str| self.visible_interface(loaded, interfaces, name);
-        let lookup = |name: &str| known(name).cloned();
+        let lookup = |name: &str| known(name).map(|view| self.imported_interface(loaded, view));
         let contracts = |name: &str| self.raw_interface(interfaces, name).cloned();
         let check = |recorder: Option<&Recorder>| {
             let tracked = |name: &str| {
