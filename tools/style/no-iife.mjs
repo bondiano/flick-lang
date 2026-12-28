@@ -9,7 +9,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const skipDirs = new Set(["target", "node_modules", ".git", "dist", "vendor"]);
+const skipDirs = new Set(["target", "node_modules", ".git", ".lake", "dist", "vendor"]);
 
 export function rustFiles(dir = root, out = []) {
   collectRustFiles(dir, out, path.join(dir, "docs", "research"));

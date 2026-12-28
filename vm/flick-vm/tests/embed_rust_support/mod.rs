@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use flick_core::diagnostics::Severity;
+use flick_core::diagnostics::{Diagnostic, Severity};
 use flick_core::iface::{Decl, Interface, Namespace};
 use flick_core::ir::memory::Name;
 use flick_core::project;
@@ -30,9 +30,8 @@ impl project::Host for MemHost {
     }
 }
 
-/// Compiles one or more virtual Flick modules into a standalone `.fvm` image
-/// using the exact library lowering path as `flick build --target vm`.
-pub fn compile_library_image(files: &[(&str, &str)]) -> VmImage {
+/// Checks one or more virtual Flick modules.
+pub fn check_modules(files: &[(&str, &str)]) -> (Vec<Diagnostic>, project::Compilation) {
     let mut map = BTreeMap::new();
     let mut roots = Vec::with_capacity(files.len());
     for &(path, src) in files {
@@ -42,7 +41,13 @@ pub fn compile_library_image(files: &[(&str, &str)]) -> VmImage {
     }
     let host = MemHost { files: map };
     let mut sources = SourceMap::default();
-    let (diags, comp) = project::compile(&host, &mut sources, None, &roots);
+    project::compile(&host, &mut sources, None, &roots)
+}
+
+/// Compiles one or more virtual Flick modules into a standalone `.fvm` image
+/// using the exact library lowering path as `flick build --target vm`.
+pub fn compile_library_image(files: &[(&str, &str)]) -> VmImage {
+    let (diags, comp) = check_modules(files);
     assert!(
         diags.iter().all(|d| d.severity != Severity::Error),
         "compile failed: {diags:?}"

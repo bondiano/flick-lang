@@ -1,0 +1,15 @@
+{
+  "name": "a sample that fails its check has given its slot back",
+  "steps": [
+    { "start": "Cases.Sampling.weak" },
+    { "block": 0 },
+    { "block": 0 },
+    { "end": "returned only 28, 2, 28" }
+  ],
+  "trace": [
+    "0 sensor asked into a slot",
+    "0 sensor gives from 0",
+    "0 sensor asked into a slot",
+    "0 sensor gives from 0"
+  ]
+}
