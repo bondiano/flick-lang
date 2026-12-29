@@ -345,6 +345,29 @@ pub enum ContractFailure {
 }
 
 impl ContractFailure {
+    pub(crate) fn each_span_mut(&mut self, f: &mut dyn FnMut(&mut Span)) {
+        match self {
+            Self::Postcondition {
+                span, decl_span, ..
+            } => {
+                f(span);
+                f(decl_span);
+            }
+            Self::Precondition {
+                span,
+                callee_require,
+                ..
+            } => {
+                f(span);
+                callee_require.iter_mut().for_each(f);
+            }
+            Self::Overflow { span, .. }
+            | Self::Refused(Refused { span, .. })
+            | Self::Invalid { span, .. }
+            | Self::Exhausted { span } => f(span),
+        }
+    }
+
     pub fn diagnostic(&self, function: &str) -> Diagnostic {
         let ce = |counterexample: &Option<Counterexample>| {
             counterexample

@@ -19,15 +19,18 @@ struct Checking<'a> {
     observe_proofs: bool,
     /// The run has proofs or selected contracts: its modules keep their IR for them.
     proving: bool,
-    /// Whether this run verifies contracts (`Mode::Prove` / `prove_file`).
+    /// Whether this run verifies contracts (`Mode::Prove`, `Mode::Evidence`, `prove_file`).
     prove_contracts: bool,
     /// When `Some`, only modules whose normalized path is in this set have
     /// their contracts verified.
     selected: Option<&'a HashSet<PathBuf>>,
     /// Every `(module, name)` declared with a contract across all loaded modules.
     all_contracted: &'a HashSet<(String, String)>,
-    /// Verified contracts produced per module earlier in this run.
-    verified_contracts: &'a [Vec<ir::ProvenContract>],
+    /// Whether a contract that is not verified is left to its verdict, and
+    /// is no error of the module.
+    keeps_verdicts: bool,
+    /// The contracts checked per module earlier in this run.
+    checked_contracts: &'a [Vec<ir::CheckedContract>],
     cached_ir: CachedIr,
     lower_packages_only: bool,
     /// The files whose loading found an error, as an import of a module
@@ -342,8 +345,8 @@ struct Output {
     declarations: Arc<Interface>,
     /// The proofs it declares, which a proof of an importer replays.
     proofs: Vec<ir::Proven>,
-    /// The verified contracts certified for this module in this run.
-    contracts: Vec<ir::ProvenContract>,
+    /// The contracts of this module that this run checked.
+    contracts: Vec<ir::CheckedContract>,
     /// Target-facing facts projected by plugins for this module.
     projections: Vec<flick_plugin::ProjectionFact>,
 }

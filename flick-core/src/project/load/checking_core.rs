@@ -204,7 +204,7 @@ impl Checking<'_> {
         // about something
         let whole = clean && !self.unloaded.contains(&loaded.file);
         let mut proofs = Vec::new();
-        let mut verified_contracts = Vec::new();
+        let mut checked_contracts = Vec::new();
         #[cfg(all(feature = "ide", not(target_arch = "wasm32")))]
         let mut proof_evidence = Vec::new();
         #[cfg(all(feature = "ide", not(target_arch = "wasm32")))]
@@ -239,7 +239,7 @@ impl Checking<'_> {
                 contracts: &|name| {
                     self.by_name
                         .get(name)
-                        .and_then(|&idx| self.verified_contracts.get(idx))
+                        .and_then(|&idx| self.checked_contracts.get(idx))
                         .map_or(&[], Vec::as_slice)
                 },
             };
@@ -275,9 +275,11 @@ impl Checking<'_> {
                 ir::observe_proofs(&module, &typing, &run, &diagnostics, evidence, search);
             }
             if whole && self.proves_contracts(loaded) {
-                let (contract_diags, summaries) = ir::check_contracts(&module, &typing, &run);
-                diagnostics.extend(contract_diags);
-                verified_contracts = summaries;
+                checked_contracts = ir::check_contracts(&module, &typing, &run);
+                if !self.keeps_verdicts {
+                    let found = checked_contracts.iter();
+                    diagnostics.extend(found.filter_map(ir::CheckedContract::diagnostic));
+                }
             }
         }
         #[cfg(all(feature = "ide", not(target_arch = "wasm32")))]
@@ -336,6 +338,9 @@ impl Checking<'_> {
         if let Some(expansion) = &loaded.expansion {
             expansion.restore(&mut diagnostics, ir.as_mut());
             expansion.place_interface(&mut interface);
+            for contract in &mut checked_contracts {
+                contract.each_span_mut(&mut |span| *span = expansion.place(*span));
+            }
         }
         #[cfg(feature = "ide")]
         let typing = match &loaded.expansion {
@@ -366,7 +371,7 @@ impl Checking<'_> {
                 .map(Arc::new),
             declarations,
             proofs,
-            contracts: verified_contracts,
+            contracts: checked_contracts,
             projections,
         }
     }

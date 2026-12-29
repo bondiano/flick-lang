@@ -5,6 +5,8 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
+#[cfg(feature = "contracts")]
+use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -15,6 +17,8 @@ use crate::sort::{sort_dyn, sort_unstable_dyn};
 mod checking;
 #[cfg(test)]
 mod checking_tests;
+#[cfg(feature = "contracts")]
+mod definitions;
 mod entry;
 mod expressions;
 mod files;
@@ -46,6 +50,8 @@ pub(crate) use checking::check_file;
 pub(crate) use checking::prove_file;
 #[cfg(feature = "native-project")]
 pub use checking::{ModuleStore, SavedModule};
+#[cfg(feature = "contracts")]
+pub use definitions::{Definitions, definitions};
 pub use entry::{MainKind, host_services, main_kind};
 pub use format_plugins::FormatPlugins;
 #[cfg(feature = "ide")]
@@ -108,37 +114,6 @@ struct Virtual {
     capture: StaticCapture,
 }
 
-/// How far a run goes past checking.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode {
-    Check,
-    /// Like `Check`, also retaining the information for optional edits.
-    #[cfg(feature = "ide")]
-    Fix,
-    /// Like [`Mode::Check`], also verifying contracts in selected roots.
-    Prove,
-    /// Also lowers every module to the IR when nothing has errors.
-    Compile,
-    #[cfg(feature = "ide")]
-    /// [`Mode::Compile`], keeping what editors need of each module.
-    Analyze,
-}
-
-struct Output {
-    diagnostics: Vec<Diagnostic>,
-    compilation: Compilation,
-    /// The modules of source packages to save, after a clean run.
-    fresh: Vec<Fresh>,
-    #[cfg(feature = "ide")]
-    analyzed: Vec<Analyzed>,
-    #[cfg(all(feature = "ide", feature = "native-project"))]
-    ide_packages: BTreeMap<String, (Interface, Option<PathBuf>)>,
-    #[cfg(feature = "ide")]
-    foreign_backend: types::ForeignBackendSpec,
-    #[cfg(feature = "ide")]
-    plugin_attributes: Arc<[types::PluginAttribute]>,
-}
-
 struct Loader<'a> {
     expression_serial: usize,
     expressions_active: HashSet<String>,
@@ -199,8 +174,8 @@ struct Loader<'a> {
     /// Every `(module, name)` declared with a `where` contract across all
     /// loaded modules in this run.
     all_contracted: HashSet<(String, String)>,
-    /// Verified contracts produced per module during this run.
-    verified_contracts: Vec<Vec<ir::ProvenContract>>,
+    /// The contracts checked per module during this run.
+    checked_contracts: Vec<Vec<ir::CheckedContract>>,
 }
 
 /// A module's IR, model declarations, proofs, and plugin-projected target facts.
@@ -345,7 +320,7 @@ fn run_in(
         mode,
         selected_roots: HashSet::new(),
         all_contracted: HashSet::new(),
-        verified_contracts: Vec::new(),
+        checked_contracts: Vec::new(),
     };
     loader.init_plugin_metadata();
     let mut roots: Vec<(Root, PathBuf)> = roots
@@ -447,6 +422,10 @@ fn run_in(
         }
     }
     let mut diagnostics = loader.reported();
+    #[cfg(feature = "contracts")]
+    let contracts = mem::take(&mut loader.checked_contracts);
+    #[cfg(feature = "contracts")]
+    let contracted = mem::take(&mut loader.all_contracted);
     #[cfg(feature = "ide")]
     let analyzed = loader.ide.take().unwrap_or_default();
     #[cfg(all(feature = "ide", feature = "native-project"))]
@@ -512,6 +491,10 @@ fn run_in(
         diagnostics,
         compilation,
         fresh,
+        #[cfg(feature = "contracts")]
+        contracts: contracts.into_iter().flatten().collect(),
+        #[cfg(feature = "contracts")]
+        contracted,
         #[cfg(feature = "ide")]
         analyzed,
         #[cfg(all(feature = "ide", feature = "native-project"))]
