@@ -271,15 +271,7 @@ impl TypedMemoryProgram {
     /// relying on its metadata for code generation.
     #[cfg(feature = "cbor")]
     pub fn from_cbor(bytes: &[u8]) -> Result<Self, TypedMemoryError> {
-        let mut slice = bytes;
-        let program: Self = ciborium::from_reader(&mut slice)
-            .map_err(|err| TypedMemoryError::Codec(err.to_string()))?;
-        if !slice.is_empty() {
-            return Err(TypedMemoryError::Codec(format!(
-                "trailing {} bytes after typed memory IR payload",
-                slice.len()
-            )));
-        }
-        Ok(program)
+        use crate::program::from_cbor_exact;
+        from_cbor_exact(bytes).map_err(TypedMemoryError::Codec)
     }
 }

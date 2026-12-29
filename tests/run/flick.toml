@@ -5,6 +5,7 @@ schema-version = 1
 [tools]
 "flick/go" = ["go"]
 "flick/js" = ["pnpm"]
+"flick/native" = ["clang", "opt", "llc"]
 
 [project]
 kind = "lib"

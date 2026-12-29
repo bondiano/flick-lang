@@ -3,13 +3,57 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 
+use flick_backend_support::specialize::dense_loop::collect_ownership_evidence;
 use flick_backend_support::specialize::templates::Templates;
 use flick_backend_support::specialize::{
     DefMode, SpecExpr, SpecExprKind, SpecializeConfig, SpecializedProgram, SymbolId, ValueRep,
     specialize, specialize_with_profile, specialize_with_templates,
     specialize_with_templates_and_profile,
 };
-use flick_ir::{Lit, Program};
+use flick_ir::memory::{SuspensionClass, TypedMemoryProgram};
+use flick_ir::{Lit, OwnershipEvidence, Program};
+
+/// Compact facts extracted from a validated [`TypedMemoryProgram`] so the full
+/// VM memory-IR payload can be dropped before decoding or specializing `Program`.
+#[derive(Debug, Clone, Default)]
+pub struct TypedMemorySummary {
+    pub may_suspend_count: usize,
+    pub ownership_evidence: Vec<OwnershipEvidence>,
+}
+
+impl TypedMemorySummary {
+    /// Extracts suspension counts and validated ownership claims from `tm`.
+    #[must_use]
+    pub fn from_program(tm: &TypedMemoryProgram) -> Self {
+        let may_suspend_count = tm
+            .suspension_sites
+            .values()
+            .filter(|s| s.class == SuspensionClass::MaySuspend)
+            .count();
+        let ownership_evidence = collect_ownership_evidence(Some(tm), &[]);
+        Self {
+            may_suspend_count,
+            ownership_evidence,
+        }
+    }
+}
+
+pub(super) fn merge_ownership_evidence(
+    summary: Option<&TypedMemorySummary>,
+    program: &Program,
+) -> Vec<OwnershipEvidence> {
+    let mut out = summary.map_or_default(|tm| tm.ownership_evidence.clone());
+    for claim in program
+        .modules
+        .iter()
+        .flat_map(|m| &m.exports.ownership_evidence)
+    {
+        if claim.validate_shape().is_ok() && !out.contains(claim) {
+            out.push(claim.clone());
+        }
+    }
+    out
+}
 
 use crate::runtime_assets::RuntimeUsage;
 
@@ -18,12 +62,13 @@ use super::ir_writer::{SourceMapEntry, WasmImportDecl, mangle_symbol};
 use super::pattern::{collect_pat_binders, simple_param_name};
 use super::tail_trampoline::FnSig;
 use super::target::TargetProfile;
-use super::types::{LlvmType, llvm_type_of_ref_unboxed, llvm_type_of_rep_unboxed, split_fun_type};
+use super::types::{LlvmType, llvm_type_of_rep_unboxed, split_fun_type};
 use super::unboxed::UnboxedCatalog;
 use super::{CodegenError, Result, kernel_par_tramp, pgo};
 
 pub(super) fn merge_cgu_outputs(
     cgus: &[CguUnit],
+    combine_ir: bool,
 ) -> (
     RuntimeUsage,
     Vec<SourceMapEntry>,
@@ -47,13 +92,26 @@ pub(super) fn merge_cgu_outputs(
             }
         }
     }
-    let llvm_ir = if cgus.len() == 1 {
+    let llvm_ir = if !combine_ir {
+        String::new()
+    } else if cgus.len() == 1 {
         cgus[0].llvm_ir.clone()
     } else {
-        cgus.iter()
-            .map(|u| format!("; === {} ===\n{}", u.filename, u.llvm_ir))
-            .collect::<Vec<_>>()
-            .join("\n")
+        let cap: usize = cgus
+            .iter()
+            .map(|u| u.filename.len() + u.llvm_ir.len() + 14)
+            .sum();
+        let mut combined = String::with_capacity(cap);
+        for (i, u) in cgus.iter().enumerate() {
+            if i > 0 {
+                combined.push('\n');
+            }
+            combined.push_str("; === ");
+            combined.push_str(&u.filename);
+            combined.push_str(" ===\n");
+            combined.push_str(&u.llvm_ir);
+        }
+        combined
     };
     (runtime_usage, source_map, wasm_imports, llvm_ir)
 }
@@ -65,11 +123,21 @@ pub(super) fn specialize_for_target(
     templates: Option<&Templates>,
     vm_profile: Option<&pgo::CodegenProfile>,
     max_instances: Option<usize>,
+    optimize_ir: bool,
 ) -> Result<SpecializedProgram> {
     let primitives = profile.primitive_table();
-    let mut config = SpecializeConfig::default();
+    let mut config = SpecializeConfig {
+        compute_layouts: false,
+        fallback_on_budget: vm_profile.is_none(),
+        ..SpecializeConfig::default()
+    };
     if let Some(limit) = max_instances {
         config.max_instances = limit;
+    } else if !optimize_ir && vm_profile.is_none() {
+        // Debug builds bound polymorphic monomorphization so large test suites
+        // compile rapidly via uniform `$boxed` fallback beyond the first 128
+        // polymorphic instantiations while keeping monomorphic code unboxed.
+        config.max_instances = 128;
     }
     let validated = vm_profile.map(pgo::CodegenProfile::validated);
     let mut specialized = match (templates, validated) {
@@ -162,16 +230,12 @@ pub(super) fn build_signatures(
             let ret_ty = if is_fallback {
                 LlvmType::Ptr
             } else {
-                match &body.rep {
-                    ValueRep::Unboxed(t) => llvm_type_of_ref_unboxed(program, catalog, t),
-                    ValueRep::Boxed => body
-                        .ty
-                        .as_ref()
-                        .or(fun_ret_ty.as_ref())
-                        .map_or(LlvmType::I32, |t| {
-                            llvm_type_of_ref_unboxed(program, catalog, t)
-                        }),
-                }
+                llvm_type_of_rep_unboxed(
+                    program,
+                    catalog,
+                    &body.rep,
+                    body.ty.as_ref().or(fun_ret_ty.as_ref()),
+                )
             };
             (out_params, ret_ty)
         } else {

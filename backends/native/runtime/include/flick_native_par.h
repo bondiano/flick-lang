@@ -24,6 +24,7 @@ int32_t flick_err_try_call(
     uint32_t *err_is_ptr_out
 );
 void flick_err_throw(uint64_t err_bits, uint32_t err_is_ptr);
+int32_t flick_err_report_uncaught(uint64_t err_bits, uint32_t err_is_ptr);
 
 /* Static Perceus-safe Exit handles (0 = succeeded, 1 = failed, 2 = interrupted). */
 bool flick_par_exit_is_success(const void *exit_ptr);
@@ -83,12 +84,23 @@ flick_par_stream_t *flick_par_stream_from_queue(void *queue);
 
 /* Bounded/unbounded MPMC queue (`Queue.*`). */
 typedef struct flick_par_queue flick_par_queue_t;
+flick_par_queue_t *flick_par_queue_make(int32_t has_cap, int32_t cap, int32_t strategy, uint32_t elem_is_ptr);
 flick_par_queue_t *flick_par_queue_bounded(int32_t cap, uint32_t elem_is_ptr);
 flick_par_queue_t *flick_par_queue_unbounded(uint32_t elem_is_ptr);
 bool flick_par_queue_offer(flick_par_queue_t *q, uint64_t val_bits);
+int32_t flick_par_queue_offer_owned(flick_par_queue_t *q, uint64_t val_bits);
+int32_t flick_par_queue_offer_owned_or_cancel(
+    flick_par_queue_t *q,
+    uint64_t val_bits,
+    void (*cancel_fn)(void *, uint64_t),
+    void *cancel_cl
+);
 /* Consumes `arr`; borrows `q` (caller releases `q` if owned). Returns unaccepted items. */
 void *flick_par_queue_offer_all_array(flick_par_queue_t *q, void *arr);
+bool flick_par_queue_fail(flick_par_queue_t *q, uint64_t err_bits, uint32_t err_is_ptr);
+bool flick_par_queue_fail_cause(flick_par_queue_t *q, void *cause_ptr);
 bool flick_par_queue_end(flick_par_queue_t *q);
+bool flick_par_queue_interrupt(flick_par_queue_t *q);
 bool flick_par_queue_shutdown(flick_par_queue_t *q);
 bool flick_par_queue_take_one(
     flick_par_queue_t *q,
@@ -97,8 +109,20 @@ bool flick_par_queue_take_one(
     uint32_t *err_is_ptr_out,
     int32_t *has_err_out
 );
+int32_t flick_par_queue_take_opt(flick_par_queue_t *q, uint64_t *val_out);
+int32_t flick_par_queue_poll(flick_par_queue_t *q, uint64_t *val_out);
+int32_t flick_par_queue_peek(flick_par_queue_t *q, uint64_t *val_out);
+void *flick_par_queue_clear(flick_par_queue_t *q, uint32_t elem_size, uint32_t elem_kind, void *elem_drop, void *elem_ret, void *elem_box, void *elem_unbox);
+void *flick_par_queue_take_all(flick_par_queue_t *q, uint32_t elem_size, uint32_t elem_kind, void *elem_drop, void *elem_ret, void *elem_box, void *elem_unbox);
+void *flick_par_queue_collect(flick_par_queue_t *q, uint32_t elem_size, uint32_t elem_kind, void *elem_drop, void *elem_ret, void *elem_box, void *elem_unbox);
+void *flick_par_queue_take_between(flick_par_queue_t *q, int32_t min_n, int32_t max_n, uint32_t elem_size, uint32_t elem_kind, void *elem_drop, void *elem_ret, void *elem_box, void *elem_unbox);
+void flick_par_queue_flush(flick_par_queue_t *q);
+void flick_par_queue_await(flick_par_queue_t *q);
+int32_t flick_par_queue_size(const flick_par_queue_t *q);
+bool flick_par_queue_is_full(const flick_par_queue_t *q);
+bool flick_par_queue_into(flick_par_queue_t *q, uint64_t (*task_fn)(void *), void *task_cl, uint32_t val_is_ptr);
 
-/* Scoped async fibers (`Fiber.spawn`, `Fiber.join`, `Fiber.interrupt`). */
+/* Scoped async fibers (`Fiber.spawn`, `Fiber.join`, `Fiber.await_`, `Fiber.interrupt`). */
 typedef struct flick_par_fiber flick_par_fiber_t;
 typedef uint64_t (*flick_par_task_fn)(void *closure_ptr);
 flick_par_fiber_t *flick_par_fiber_spawn(
@@ -109,7 +133,12 @@ flick_par_fiber_t *flick_par_fiber_spawn(
     uint32_t res_is_ptr
 );
 uint64_t flick_par_fiber_join(flick_par_fiber_t *fiber);
+void *flick_par_fiber_await(flick_par_fiber_t *fiber);
+void *flick_par_fiber_await_all(void *fibers_arr);
+void *flick_par_fiber_join_all(void *fibers_arr, uint32_t elem_size, uint32_t elem_kind, void *elem_drop, void *elem_ret, void *elem_box, void *elem_unbox);
 void flick_par_fiber_interrupt(flick_par_fiber_t *fiber);
+void flick_par_fiber_interrupt_as(flick_par_fiber_t *fiber, int32_t has_fid, double fid);
+void flick_par_fiber_interrupt_all(void *fibers_arr, int32_t has_fid, double fid);
 
 /* One-shot Deferred (`Deferred.make`, `await_`, `succeed`, `fail`, `is_done`). */
 typedef struct flick_par_deferred flick_par_deferred_t;

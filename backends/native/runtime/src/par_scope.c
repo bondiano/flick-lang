@@ -1,43 +1,45 @@
-/* POSIX structured scopes (LIFO finalizers), typed errors, and stream combinators (#2540). */
+/* POSIX structured scopes (C0-C6, LIFO finalizers, R8 cause joining) and typed errors (#2540). */
 #define _POSIX_C_SOURCE 200809L
+#include "flick_native_effect.h"
+#include "flick_native_posix.h"
 #include "flick_par_internal.h"
 
 #ifndef __wasm__
 #include <pthread.h>
 #include <setjmp.h>
+#include <stdio.h>
 #include <stdlib.h>
-
-typedef struct flick_par_exit { flick_header_t header; int32_t code; } flick_par_exit_t;
-static flick_par_exit_t g_exit_ok = {
-    { 1u, (uint16_t)FLICK_TAG_FOREIGN, (uint16_t)FLICK_FLAG_STATIC, (uint32_t)sizeof(flick_par_exit_t), 0u, NULL }, 0
-};
-static flick_par_exit_t g_exit_fail = {
-    { 1u, (uint16_t)FLICK_TAG_FOREIGN, (uint16_t)FLICK_FLAG_STATIC, (uint32_t)sizeof(flick_par_exit_t), 0u, NULL }, 1
-};
-static flick_par_exit_t g_exit_int = {
-    { 1u, (uint16_t)FLICK_TAG_FOREIGN, (uint16_t)FLICK_FLAG_STATIC, (uint32_t)sizeof(flick_par_exit_t), 0u, NULL }, 2
-};
-
-bool flick_par_exit_is_success(const void *p) { return p != NULL && ((const flick_par_exit_t *)p)->code == 0; }
-bool flick_par_exit_has_interrupts(const void *p) { return p != NULL && ((const flick_par_exit_t *)p)->code == 2; }
 
 typedef struct flick_err_frame {
     jmp_buf env;
     struct flick_err_frame *prev;
     void *saved_scope;
+    void *saved_dyn_top;
     uint64_t err_bits;
     uint32_t err_is_ptr;
 } flick_err_frame_t;
 
 static pthread_once_t g_tls_once = PTHREAD_ONCE_INIT;
-static pthread_key_t g_err_key, g_scope_key;
+static pthread_key_t g_err_key, g_scope_key, g_dyn_top_key;
+
+static void par_defect_hook(const struct flick_utf16 *msg) {
+    flick_err_frame_t *top = (flick_err_frame_t *)pthread_getspecific(g_err_key);
+    if (top != NULL) {
+        if (msg != NULL) (void)flick_rc_retain((flick_header_t *)msg);
+        flick_err_throw((uint64_t)(uintptr_t)msg, FLICK_ERR_PTR_BIT | FLICK_ERR_DIE_BIT);
+    }
+}
 
 static void par_tls_init(void) {
     (void)pthread_key_create(&g_err_key, NULL);
     (void)pthread_key_create(&g_scope_key, NULL);
+    (void)pthread_key_create(&g_dyn_top_key, NULL);
+    flick_posix_set_defect_hook(par_defect_hook);
 }
 static void par_tls_ensure(void) { (void)pthread_once(&g_tls_once, par_tls_init); }
 
+void *flick_dyn_top_get(void) { par_tls_ensure(); return pthread_getspecific(g_dyn_top_key); }
+void flick_dyn_top_set(void *top) { par_tls_ensure(); (void)pthread_setspecific(g_dyn_top_key, top); }
 void *flick_par_scope_current(void) { par_tls_ensure(); return pthread_getspecific(g_scope_key); }
 void *flick_par_scope_swap(void *next_scope) {
     par_tls_ensure();
@@ -51,6 +53,7 @@ int32_t flick_err_try_call(flick_err_body_fn body, void *ctx, uint64_t *err_out,
     flick_err_frame_t frame;
     frame.prev = (flick_err_frame_t *)pthread_getspecific(g_err_key);
     frame.saved_scope = pthread_getspecific(g_scope_key);
+    frame.saved_dyn_top = pthread_getspecific(g_dyn_top_key);
     frame.err_bits = 0u;
     frame.err_is_ptr = 0u;
     (void)pthread_setspecific(g_err_key, &frame);
@@ -61,6 +64,7 @@ int32_t flick_err_try_call(flick_err_body_fn body, void *ctx, uint64_t *err_out,
     }
     (void)pthread_setspecific(g_err_key, frame.prev);
     (void)pthread_setspecific(g_scope_key, frame.saved_scope);
+    (void)pthread_setspecific(g_dyn_top_key, frame.saved_dyn_top);
     if (err_out != NULL) { *err_out = frame.err_bits; }
     if (err_is_ptr_out != NULL) { *err_is_ptr_out = frame.err_is_ptr; }
     return 1;
@@ -74,8 +78,73 @@ void flick_err_throw(uint64_t err_bits, uint32_t err_is_ptr) {
         top->err_is_ptr = err_is_ptr;
         longjmp(top->env, 1);
     }
-    if (err_is_ptr != 0u && err_bits != 0u) { flick_rc_release((flick_header_t *)(uintptr_t)err_bits); }
-    abort();
+    exit(flick_err_report_uncaught(err_bits, err_is_ptr));
+}
+
+typedef struct flick_adt2 {
+    flick_header_t header;
+    int32_t tag;
+    void *f0;
+    void *f1;
+} flick_adt2_t;
+
+static void write_utf16_stderr(const flick_utf16_t *s) {
+    for (uint32_t i = 0u; i < s->len; ) {
+        uint32_t cp = s->units[i++];
+        if (cp >= 0xD800u && cp <= 0xDBFFu && i < s->len && s->units[i] >= 0xDC00u && s->units[i] <= 0xDFFFu)
+            cp = 0x10000u + (((cp - 0xD800u) << 10) | (s->units[i++] - 0xDC00u));
+        unsigned char b[4]; size_t n = 0u;
+        if (cp < 0x80u) b[n++] = (unsigned char)cp;
+        else if (cp < 0x800u) { b[n++] = (unsigned char)(0xC0u | (cp >> 6)); b[n++] = (unsigned char)(0x80u | (cp & 63u)); }
+        else if (cp < 0x10000u) { b[n++] = (unsigned char)(0xE0u | (cp >> 12)); b[n++] = (unsigned char)(0x80u | ((cp >> 6) & 63u)); b[n++] = (unsigned char)(0x80u | (cp & 63u)); }
+        else { b[n++] = (unsigned char)(0xF0u | (cp >> 18)); b[n++] = (unsigned char)(0x80u | ((cp >> 12) & 63u)); b[n++] = (unsigned char)(0x80u | ((cp >> 6) & 63u)); b[n++] = (unsigned char)(0x80u | (cp & 63u)); }
+        (void)fwrite(b, 1u, n, stderr);
+    }
+}
+
+static const flick_utf16_t *extract_err_msg(const flick_header_t *h) {
+    if (h == NULL) { return NULL; }
+    if (h->tag == FLICK_TAG_UTF16) { return (const flick_utf16_t *)h; }
+    if (h->tag == FLICK_TAG_ADT && h->size >= offsetof(flick_adt2_t, f0) + sizeof(void *)) {
+        const flick_adt2_t *a = (const flick_adt2_t *)h;
+        if (a->f0 != NULL) {
+            const flick_header_t *c0 = (const flick_header_t *)a->f0;
+            if (c0->tag == FLICK_TAG_UTF16) { return (const flick_utf16_t *)c0; }
+            if (c0->tag == FLICK_TAG_ADT) {
+                const flick_adt2_t *p = (const flick_adt2_t *)c0;
+                if (c0->size >= offsetof(flick_adt2_t, f1) + sizeof(void *) && p->f1 != NULL &&
+                    ((const flick_header_t *)p->f1)->tag == FLICK_TAG_UTF16) {
+                    return (const flick_utf16_t *)p->f1;
+                }
+                if (c0->size >= offsetof(flick_adt2_t, f0) + sizeof(void *) && p->f0 != NULL &&
+                    ((const flick_header_t *)p->f0)->tag == FLICK_TAG_UTF16) {
+                    return (const flick_utf16_t *)p->f0;
+                }
+            }
+        }
+    }
+    return NULL;
+}
+
+int32_t flick_err_report_uncaught(uint64_t err_bits, uint32_t err_is_ptr) {
+    const flick_utf16_t *msg = NULL;
+    if ((err_is_ptr & 1u) != 0u && err_bits != 0u) {
+        msg = extract_err_msg((const flick_header_t *)(uintptr_t)err_bits);
+    }
+    if ((err_is_ptr & FLICK_ERR_DIE_BIT) != 0u) {
+        if (msg != NULL) { write_utf16_stderr(msg); }
+        else { (void)fputs("defect", stderr); }
+    } else if ((err_is_ptr & FLICK_ERR_INT_BIT) != 0u) {
+        (void)fputs("interrupted", stderr);
+    } else {
+        (void)fputs("error: ", stderr);
+        if (msg != NULL) { write_utf16_stderr(msg); }
+        else { (void)fputs("unhandled error", stderr); }
+    }
+    (void)fputc('\n', stderr);
+    (void)fflush(stderr);
+    if ((err_is_ptr & 1u) != 0u && err_bits != 0u) { flick_rc_release((flick_header_t *)(uintptr_t)err_bits); }
+    return 1;
 }
 
 typedef struct flick_scope_fin {
@@ -86,27 +155,110 @@ typedef struct flick_scope_fin {
 
 typedef struct flick_par_scope {
     flick_header_t header;
+    pthread_mutex_t mu;
+    int32_t state; /* 0=OPEN, 1=CLOSING, 2=FINALIZING, 3=CLOSED */
+    void *exit_obj;
+    flick_scope_fin_t *child_head;
     flick_scope_fin_t *head;
+    flick_scope_fin_t *post_head;
     struct flick_par_scope *parent;
 } flick_par_scope_t;
 
-void flick_par_scope_add_close(void *scope_ptr, flick_par_close_fn fn, void *closure_ptr) {
+static void init_scope_fields(flick_par_scope_t *sc) {
+    sc->header.rc = 1u;
+    sc->header.tag = (uint16_t)FLICK_TAG_FOREIGN;
+    sc->header.flags = (uint16_t)FLICK_FLAG_STATIC;
+    sc->header.size = (uint32_t)sizeof(flick_par_scope_t);
+    sc->header.arena_gen = 0u;
+    sc->header.drop = NULL;
+    pthread_mutex_init(&sc->mu, NULL);
+    sc->state = 0;
+    sc->exit_obj = NULL;
+    sc->child_head = NULL;
+    sc->head = NULL;
+    sc->post_head = NULL;
+    sc->parent = NULL;
+}
+
+int32_t flick_par_scope_add_child(void *scope_ptr, flick_par_close_fn fn, void *closure_ptr) {
     flick_par_scope_t *sc = scope_ptr != NULL
         ? (flick_par_scope_t *)scope_ptr
         : (flick_par_scope_t *)flick_par_scope_current();
     if (sc == NULL || fn == NULL) {
-        if (closure_ptr != NULL) { flick_rc_release((flick_header_t *)closure_ptr); }
-        return;
+        if (closure_ptr != NULL) flick_rc_release((flick_header_t *)closure_ptr);
+        return 1;
+    }
+    pthread_mutex_lock(&sc->mu);
+    if (sc->state != 0) {
+        pthread_mutex_unlock(&sc->mu);
+        if (closure_ptr != NULL) flick_rc_release((flick_header_t *)closure_ptr);
+        return 0;
     }
     flick_scope_fin_t *node = (flick_scope_fin_t *)malloc(sizeof(flick_scope_fin_t));
     if (node == NULL) {
-        if (closure_ptr != NULL) { flick_rc_release((flick_header_t *)closure_ptr); }
+        pthread_mutex_unlock(&sc->mu);
+        if (closure_ptr != NULL) flick_rc_release((flick_header_t *)closure_ptr);
         abort();
     }
     node->fn = fn;
     node->closure_ptr = closure_ptr;
-    node->next = sc->head;
-    sc->head = node;
+    node->next = sc->child_head;
+    sc->child_head = node;
+    pthread_mutex_unlock(&sc->mu);
+    return 1;
+}
+
+typedef struct scope_fin_ctx {
+    flick_par_close_fn fn;
+    void *cl;
+    void *exit_obj;
+} scope_fin_ctx_t;
+
+static void scope_fin_tramp(void *raw) {
+    scope_fin_ctx_t *fc = (scope_fin_ctx_t *)raw;
+    fc->fn(fc->cl, fc->exit_obj);
+}
+
+static void scope_push_fin(void *scope_ptr, flick_par_close_fn fn, void *closure_ptr, int post) {
+    flick_par_scope_t *sc = scope_ptr != NULL
+        ? (flick_par_scope_t *)scope_ptr
+        : (flick_par_scope_t *)flick_par_scope_current();
+    if (sc == NULL || fn == NULL) {
+        if (closure_ptr != NULL) flick_rc_release((flick_header_t *)closure_ptr);
+        return;
+    }
+    pthread_mutex_lock(&sc->mu);
+    if (!post && sc->state >= 2) {
+        void *ex = sc->exit_obj != NULL ? sc->exit_obj : flick_par_exit_static(0);
+        pthread_mutex_unlock(&sc->mu);
+        fn(closure_ptr, ex);
+        if (closure_ptr != NULL) flick_rc_release((flick_header_t *)closure_ptr);
+        return;
+    }
+    flick_scope_fin_t *node = (flick_scope_fin_t *)malloc(sizeof(flick_scope_fin_t));
+    if (node == NULL) {
+        pthread_mutex_unlock(&sc->mu);
+        if (closure_ptr != NULL) flick_rc_release((flick_header_t *)closure_ptr);
+        abort();
+    }
+    node->fn = fn;
+    node->closure_ptr = closure_ptr;
+    if (post) {
+        node->next = sc->post_head;
+        sc->post_head = node;
+    } else {
+        node->next = sc->head;
+        sc->head = node;
+    }
+    pthread_mutex_unlock(&sc->mu);
+}
+
+void flick_par_scope_add_close(void *scope_ptr, flick_par_close_fn fn, void *closure_ptr) {
+    scope_push_fin(scope_ptr, fn, closure_ptr, 0);
+}
+
+void flick_par_scope_add_post_close(void *scope_ptr, flick_par_close_fn fn, void *closure_ptr) {
+    scope_push_fin(scope_ptr, fn, closure_ptr, 1);
 }
 
 typedef struct scope_call_ctx {
@@ -119,15 +271,91 @@ static void scope_body_tramp(void *raw) {
     c->body_fn(c->closure_ptr, c->scope_ptr, c->out_slot);
 }
 
+static int32_t is_sig_flag(uint32_t ef) {
+    return (ef & (FLICK_ERR_ABORT_BIT | FLICK_ERR_ARM_FAIL_BIT | FLICK_ERR_LOOP_EXIT_BIT)) != 0u ? 1 : 0;
+}
+
+static void record_fin_failure(void **acc_cause, uint64_t eb, uint32_t ef) {
+    if (is_sig_flag(ef)) {
+        flick_dyn_discard_signal(eb, ef);
+        return;
+    }
+    void *cur = flick_par_cause_from_thrown(eb, ef);
+    if (*acc_cause == NULL) {
+        *acc_cause = cur;
+    } else {
+        void *comb = flick_par_cause_combine(cur, *acc_cause);
+        flick_rc_release((flick_header_t *)*acc_cause);
+        flick_rc_release((flick_header_t *)cur);
+        *acc_cause = comb;
+    }
+}
+
+static void run_fin_list(flick_scope_fin_t *list, void *exit_obj, void **acc_cause) {
+    for (flick_scope_fin_t *cur = list; cur != NULL; ) {
+        flick_scope_fin_t *next = cur->next;
+        scope_fin_ctx_t fctx = { cur->fn, cur->closure_ptr, exit_obj };
+        uint64_t eb = 0u; uint32_t ef = 0u;
+        int32_t ff = flick_err_try_call(scope_fin_tramp, &fctx, &eb, &ef);
+        if (ff != 0) record_fin_failure(acc_cause, eb, ef);
+        if (cur->closure_ptr != NULL) flick_rc_release((flick_header_t *)cur->closure_ptr);
+        free(cur);
+        cur = next;
+    }
+}
+
+static void *run_scope_fins(flick_par_scope_t *sc, void *exit_obj) {
+    void *acc_cause = NULL;
+    void *prev_sc = flick_par_scope_swap(sc);
+    (void)flick_par_unint_delta(1);
+
+    pthread_mutex_lock(&sc->mu);
+    sc->state = 1;
+    sc->exit_obj = exit_obj;
+    flick_scope_fin_t *children = sc->child_head;
+    sc->child_head = NULL;
+    pthread_mutex_unlock(&sc->mu);
+    run_fin_list(children, exit_obj, &acc_cause);
+
+    pthread_mutex_lock(&sc->mu);
+    sc->state = 2;
+    flick_scope_fin_t *user_fins = sc->head;
+    sc->head = NULL;
+    pthread_mutex_unlock(&sc->mu);
+    run_fin_list(user_fins, exit_obj, &acc_cause);
+
+    pthread_mutex_lock(&sc->mu);
+    sc->state = 3;
+    flick_scope_fin_t *post_fins = sc->post_head;
+    sc->post_head = NULL;
+    pthread_mutex_unlock(&sc->mu);
+    run_fin_list(post_fins, exit_obj, &acc_cause);
+
+    (void)flick_par_unint_delta(-1);
+    (void)flick_par_scope_swap(prev_sc);
+    return acc_cause;
+}
+
+void *flick_par_scope_open_detached(void) {
+    flick_par_scope_t *s = (flick_par_scope_t *)calloc(1u, sizeof(flick_par_scope_t));
+    if (s == NULL) abort();
+    init_scope_fields(s);
+    return s;
+}
+
+void flick_par_scope_close_detached(void *scope_ptr, void *exit_obj) {
+    if (scope_ptr == NULL) return;
+    flick_par_scope_t *sc = (flick_par_scope_t *)scope_ptr;
+    void *ex = exit_obj != NULL ? exit_obj : flick_par_exit_static(0);
+    void *fin_cause = run_scope_fins(sc, ex);
+    pthread_mutex_destroy(&sc->mu);
+    free(sc);
+    if (fin_cause != NULL) flick_effect_fail_cause(fin_cause);
+}
+
 void flick_par_scope_run(flick_par_scope_body_fn body_fn, void *closure_ptr, void *out_slot) {
     flick_par_scope_t scope;
-    scope.header.rc = 1u;
-    scope.header.tag = (uint16_t)FLICK_TAG_FOREIGN;
-    scope.header.flags = (uint16_t)FLICK_FLAG_STATIC;
-    scope.header.size = (uint32_t)sizeof(flick_par_scope_t);
-    scope.header.arena_gen = 0u;
-    scope.header.drop = NULL;
-    scope.head = NULL;
+    init_scope_fields(&scope);
     scope.parent = (flick_par_scope_t *)flick_par_scope_swap(&scope);
 
     scope_call_ctx_t ctx = { body_fn, closure_ptr, &scope, out_slot };
@@ -136,257 +364,35 @@ void flick_par_scope_run(flick_par_scope_body_fn body_fn, void *closure_ptr, voi
     int32_t failed = flick_err_try_call(scope_body_tramp, &ctx, &err_bits, &err_is_ptr);
     (void)flick_par_scope_swap(scope.parent);
 
-    void *exit_obj = failed != 0 ? (void *)&g_exit_fail : (void *)&g_exit_ok;
-    if (exit_obj == (void *)&g_exit_int) { /* reserved for interrupt exit */ }
-    for (flick_scope_fin_t *cur = scope.head; cur != NULL; ) {
-        flick_scope_fin_t *next = cur->next;
-        cur->fn(cur->closure_ptr, exit_obj);
-        if (cur->closure_ptr != NULL) { flick_rc_release((flick_header_t *)cur->closure_ptr); }
-        free(cur);
-        cur = next;
-    }
-    if (closure_ptr != NULL) { flick_rc_release((flick_header_t *)closure_ptr); }
-    if (failed != 0) { flick_err_throw(err_bits, err_is_ptr); }
-}
+    int32_t exit_code = failed == 0 ? 0
+        : ((err_is_ptr & (FLICK_ERR_INT_BIT | FLICK_ERR_ABORT_BIT | FLICK_ERR_LOOP_EXIT_BIT)) != 0u ? 2
+        : ((err_is_ptr & FLICK_ERR_DIE_BIT) != 0u ? 3 : 1));
+    void *exit_obj = flick_par_exit_static(exit_code);
+    void *fin_cause = run_scope_fins(&scope, exit_obj);
+    pthread_mutex_destroy(&scope.mu);
+    if (closure_ptr != NULL) flick_rc_release((flick_header_t *)closure_ptr);
 
-static void drop_par_stream(flick_header_t *hdr) {
-    flick_par_stream_t *s = (flick_par_stream_t *)hdr;
-    if (s->src != NULL) { flick_rc_release(&s->src->header); s->src = NULL; }
-    if (s->closure_ptr != NULL) { flick_rc_release((flick_header_t *)s->closure_ptr); s->closure_ptr = NULL; }
-    if (s->queue_ptr != NULL) { flick_rc_release((flick_header_t *)s->queue_ptr); s->queue_ptr = NULL; }
-}
-
-static flick_par_stream_t *alloc_stream(uint32_t kind) {
-    flick_par_stream_t *s = (flick_par_stream_t *)flick_rc_alloc(
-        (uint32_t)sizeof(flick_par_stream_t), (uint16_t)FLICK_TAG_FOREIGN, drop_par_stream);
-    if (s == NULL) { abort(); }
-    s->kind = kind; s->out_is_ptr = 0u; s->lo = 0; s->hi = -1; s->concurrency = 1; s->unordered = 0;
-    s->src = NULL; s->closure_ptr = NULL; s->queue_ptr = NULL; s->pred_fn = NULL; s->map_fn = NULL;
-    return s;
-}
-
-flick_par_stream_t *flick_par_stream_range(int32_t lo, int32_t hi) {
-    flick_par_stream_t *s = alloc_stream(FLICK_ST_RANGE); s->lo = lo; s->hi = hi; return s;
-}
-flick_par_stream_t *flick_par_stream_filter(flick_par_stream_t *src, flick_par_pred_fn pred_fn, void *pred_cl) {
-    flick_par_stream_t *s = alloc_stream(FLICK_ST_FILTER);
-    s->src = src; s->pred_fn = pred_fn; s->closure_ptr = pred_cl;
-    s->out_is_ptr = src != NULL ? src->out_is_ptr : 0u;
-    return s;
-}
-flick_par_stream_t *flick_par_stream_map(
-    flick_par_stream_t *src, flick_par_map_fn map_fn, void *map_cl, uint32_t out_is_ptr
-) {
-    flick_par_stream_t *s = alloc_stream(FLICK_ST_MAP);
-    s->src = src; s->map_fn = map_fn; s->closure_ptr = map_cl; s->out_is_ptr = out_is_ptr;
-    return s;
-}
-flick_par_stream_t *flick_par_stream_from_queue(void *queue) {
-    flick_par_stream_t *s = alloc_stream(FLICK_ST_QUEUE);
-    s->queue_ptr = queue;
-    s->out_is_ptr = flick_par_queue_elem_is_ptr((const flick_par_queue_t *)queue);
-    return s;
-}
-flick_par_stream_t *flick_par_stream_map_par(
-    flick_par_stream_t *src, int32_t concurrency, int32_t unordered,
-    flick_par_map_fn map_fn, void *map_cl, uint32_t out_is_ptr
-) {
-    flick_par_stream_t *s = alloc_stream(FLICK_ST_MAP_PAR);
-    s->src = src; s->concurrency = concurrency; s->unordered = unordered;
-    s->map_fn = map_fn; s->closure_ptr = map_cl; s->out_is_ptr = out_is_ptr;
-    return s;
-}
-
-flick_par_iter_t *flick_par_iter_open(flick_par_stream_t *node) {
-    flick_par_iter_t *it = (flick_par_iter_t *)calloc(1u, sizeof(flick_par_iter_t));
-    if (it == NULL) { abort(); }
-    it->node = node;
-    if (node->kind == FLICK_ST_RANGE) { it->cur = (int64_t)node->lo; it->end = (int64_t)node->hi; }
-    else if (node->kind == FLICK_ST_FILTER || node->kind == FLICK_ST_MAP) { it->up = flick_par_iter_open(node->src); }
-    else if (node->kind == FLICK_ST_MAP_PAR) { it->pool = flick_par_pool_open(node); }
-    return it;
-}
-
-int flick_par_iter_next(flick_par_iter_t *it, uint64_t *val_out, uint64_t *err_out, uint32_t *err_is_ptr_out) {
-    if (it->node->kind == FLICK_ST_RANGE) {
-        if (it->cur > it->end) { return 0; }
-        *val_out = (uint64_t)(uint32_t)(int32_t)(it->cur++);
-        return 1;
-    }
-    if (it->node->kind == FLICK_ST_MAP) {
-        uint64_t elem = 0u;
-        int rc = flick_par_iter_next(it->up, &elem, err_out, err_is_ptr_out);
-        if (rc <= 0) { return rc; }
-        *val_out = it->node->map_fn(it->node->closure_ptr, elem);
-        return 1;
-    }
-    if (it->node->kind == FLICK_ST_QUEUE) {
-        if (it->batch_pos < it->batch_len) {
-            *val_out = it->batch[it->batch_pos++];
-            return 1;
+    if (failed != 0) {
+        if (fin_cause != NULL) {
+            if ((err_is_ptr & (FLICK_ERR_ABORT_BIT | FLICK_ERR_LOOP_EXIT_BIT)) != 0u) {
+                if (flick_par_exit_has_dies(fin_cause)) {
+                    flick_dyn_discard_signal(err_bits, err_is_ptr);
+                    flick_effect_fail_cause(fin_cause);
+                }
+                flick_rc_release((flick_header_t *)fin_cause);
+                flick_err_throw(err_bits, err_is_ptr);
+            }
+            if (!is_sig_flag(err_is_ptr)) {
+                void *body_cause = flick_par_cause_from_thrown(err_bits, err_is_ptr);
+                void *joined = flick_par_cause_join_body_fin(body_cause, fin_cause);
+                flick_rc_release((flick_header_t *)body_cause);
+                flick_rc_release((flick_header_t *)fin_cause);
+                flick_effect_fail_cause(joined);
+            }
+            flick_rc_release((flick_header_t *)fin_cause);
         }
-        size_t got = flick_par_queue_take_batch(
-            (flick_par_queue_t *)it->node->queue_ptr,
-            it->batch,
-            (size_t)FLICK_QUEUE_BATCH,
-            err_out,
-            err_is_ptr_out
-        );
-        if (got == 0u) { return 0; }
-        if (got == (size_t)-1) { return -1; }
-        it->batch_pos = 1u;
-        it->batch_len = got;
-        *val_out = it->batch[0];
-        return 1;
-    }
-    if (it->node->kind == FLICK_ST_FILTER) {
-        for (;;) {
-            uint64_t elem = 0u;
-            int rc = flick_par_iter_next(it->up, &elem, err_out, err_is_ptr_out);
-            if (rc <= 0) { return rc; }
-            if (it->node->pred_fn(it->node->closure_ptr, elem) != 0) { *val_out = elem; return 1; }
-            if (it->node->out_is_ptr != 0u && elem != 0u) { flick_rc_release((flick_header_t *)(uintptr_t)elem); }
-        }
-    }
-    return flick_par_pool_next(it->pool, val_out, err_out, err_is_ptr_out);
-}
-
-void flick_par_iter_close(flick_par_iter_t *it) {
-    if (it == NULL) { return; }
-    if (it->node->kind == FLICK_ST_FILTER || it->node->kind == FLICK_ST_MAP) { flick_par_iter_close(it->up); }
-    else if (it->node->kind == FLICK_ST_MAP_PAR) { flick_par_pool_close(it->pool); }
-    else if (it->node->kind == FLICK_ST_QUEUE && it->node->out_is_ptr != 0u) {
-        for (size_t i = it->batch_pos; i < it->batch_len; ++i) {
-            if (it->batch[i] != 0u) { flick_rc_release((flick_header_t *)(uintptr_t)it->batch[i]); }
-        }
-    }
-    free(it);
-}
-
-typedef struct fold_loop_ctx {
-    flick_par_iter_t *it;
-    flick_par_fold_fn fold_fn;
-    void *fold_cl, *acc_slot;
-    uint64_t err_bits;
-    uint32_t err_is_ptr;
-    int stream_err;
-} fold_loop_ctx_t;
-
-static void fold_loop_tramp(void *raw) {
-    fold_loop_ctx_t *c = (fold_loop_ctx_t *)raw;
-    for (;;) {
-        uint64_t elem = 0u;
-        int rc = flick_par_iter_next(c->it, &elem, &c->err_bits, &c->err_is_ptr);
-        if (rc == 0) { break; }
-        if (rc < 0) { c->stream_err = 1; break; }
-        c->fold_fn(c->fold_cl, c->acc_slot, elem);
-    }
-}
-
-void flick_par_stream_run_fold(
-    flick_par_stream_t *stream, void *acc_slot, flick_par_acc_drop_fn acc_drop,
-    flick_par_fold_fn fold_fn, void *fold_cl
-) {
-    flick_par_iter_t *it = flick_par_iter_open(stream);
-    fold_loop_ctx_t fc = { it, fold_fn, fold_cl, acc_slot, 0u, 0u, 0 };
-    uint64_t err_bits = 0u;
-    uint32_t err_is_ptr = 0u;
-    int failed = flick_err_try_call(fold_loop_tramp, &fc, &err_bits, &err_is_ptr) != 0;
-    if (!failed && fc.stream_err) { failed = 1; err_bits = fc.err_bits; err_is_ptr = fc.err_is_ptr; }
-    flick_par_iter_close(it);
-    if (fold_cl != NULL) { flick_rc_release((flick_header_t *)fold_cl); }
-    if (stream != NULL) { flick_rc_release(&stream->header); }
-    if (failed) {
-        if (acc_drop != NULL) { acc_drop(acc_slot); }
         flick_err_throw(err_bits, err_is_ptr);
     }
-}
-
-typedef struct par_bg_worker {
-    pthread_mutex_t mu;
-    pthread_cond_t cv;
-    flick_par_job_fn fn;
-    void *arg;
-    uint32_t idx;
-    int started;
-} par_bg_worker_t;
-
-static pthread_mutex_t g_bg_mu = PTHREAD_MUTEX_INITIALIZER;
-static uint64_t g_bg_busy = 0u;
-static par_bg_worker_t g_bg_workers[FLICK_PAR_MAX_WORKERS];
-
-static void *par_bg_loop(void *raw) {
-    par_bg_worker_t *w = (par_bg_worker_t *)raw;
-    for (;;) {
-        pthread_mutex_lock(&w->mu);
-        while (w->fn == NULL) { pthread_cond_wait(&w->cv, &w->mu); }
-        flick_par_job_fn fn = w->fn;
-        void *arg = w->arg;
-        w->fn = NULL;
-        w->arg = NULL;
-        pthread_mutex_unlock(&w->mu);
-        fn(arg);
-        pthread_mutex_lock(&g_bg_mu);
-        g_bg_busy &= ~((uint64_t)1u << w->idx);
-        pthread_mutex_unlock(&g_bg_mu);
-    }
-    return NULL;
-}
-
-int flick_par_worker_spawn_one(flick_par_job_fn fn, void *arg, int allow_spawn) {
-    par_bg_worker_t *w = NULL;
-    int fresh = 0;
-    pthread_mutex_lock(&g_bg_mu);
-    for (uint32_t i = 0u; i < FLICK_PAR_MAX_WORKERS; ++i) {
-        if ((g_bg_busy & ((uint64_t)1u << i)) == 0u && g_bg_workers[i].started) {
-            g_bg_busy |= ((uint64_t)1u << i);
-            w = &g_bg_workers[i];
-            break;
-        }
-    }
-    if (w == NULL && allow_spawn) {
-        for (uint32_t i = 0u; i < FLICK_PAR_MAX_WORKERS; ++i) {
-            if ((g_bg_busy & ((uint64_t)1u << i)) == 0u) {
-                g_bg_busy |= ((uint64_t)1u << i);
-                w = &g_bg_workers[i];
-                fresh = 1;
-                w->idx = i;
-                w->fn = fn;
-                w->arg = arg;
-                pthread_mutex_init(&w->mu, NULL);
-                pthread_cond_init(&w->cv, NULL);
-                break;
-            }
-        }
-    }
-    pthread_mutex_unlock(&g_bg_mu);
-    if (w == NULL) { return 0; }
-    if (fresh) {
-        pthread_attr_t attr;
-        pthread_attr_init(&attr);
-        (void)pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-        (void)pthread_attr_setstacksize(&attr, (size_t)(128u * 1024u));
-        pthread_t tid;
-        if (pthread_create(&tid, &attr, par_bg_loop, w) != 0) {
-            pthread_attr_destroy(&attr);
-            pthread_mutex_lock(&g_bg_mu);
-            w->fn = NULL;
-            w->arg = NULL;
-            g_bg_busy &= ~((uint64_t)1u << w->idx);
-            pthread_mutex_unlock(&g_bg_mu);
-            return 0;
-        }
-        pthread_attr_destroy(&attr);
-        pthread_mutex_lock(&g_bg_mu);
-        w->started = 1;
-        pthread_mutex_unlock(&g_bg_mu);
-    } else {
-        pthread_mutex_lock(&w->mu);
-        w->fn = fn;
-        w->arg = arg;
-        pthread_cond_signal(&w->cv);
-        pthread_mutex_unlock(&w->mu);
-    }
-    return 1;
+    if (fin_cause != NULL) flick_effect_fail_cause(fin_cause);
 }
 #endif

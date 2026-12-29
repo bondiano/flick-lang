@@ -1,7 +1,7 @@
 //! Perceus ownership liveness, `retain`/`release` emission, last-use move elision,
 //! and in-place `DropReuse`/`Reuse` detection for the LLVM native backend (`#2534`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use flick_backend_support::specialize::{SpecDict, SpecExpr, SpecExprKind, SpecStmt};
 
@@ -25,10 +25,7 @@ pub fn emit_retain_val(
     match val.ty {
         LlvmType::Ptr => {
             rt.require_rc(mw);
-            fw.emit(&format!(
-                "call void @__flick_rc_retain_fast(ptr {})",
-                val.repr
-            ));
+            fw.emit_str3("call void @__flick_rc_retain_fast(ptr ", &val.repr, ")");
         }
         LlvmType::Agg(agg_id) => {
             let layout = catalog.get(agg_id);
@@ -67,10 +64,7 @@ pub fn emit_release_val(
     match val.ty {
         LlvmType::Ptr => {
             rt.require_rc(mw);
-            fw.emit(&format!(
-                "call void @__flick_rc_release_fast(ptr {})",
-                val.repr
-            ));
+            fw.emit_str3("call void @__flick_rc_release_fast(ptr ", &val.repr, ")");
         }
         LlvmType::Agg(agg_id) => {
             let layout = catalog.get(agg_id);
@@ -143,7 +137,11 @@ pub fn compute_block_liveness(
                 live.remove(name);
                 collect_used_locals(value, direct_closures, &mut live);
             }
-            SpecStmt::Assign(_, value) | SpecStmt::Expr(value) => {
+            SpecStmt::Assign(name, value) => {
+                live.insert(name.clone());
+                collect_used_locals(value, direct_closures, &mut live);
+            }
+            SpecStmt::Expr(value) => {
                 collect_used_locals(value, direct_closures, &mut live);
             }
         }
@@ -158,7 +156,13 @@ pub fn collect_used_locals(
     direct_closures: &BTreeMap<String, DirectClosure>,
     out: &mut BTreeSet<String>,
 ) {
-    let mut bound = BTreeSet::new();
+    if matches!(
+        expr.kind,
+        SpecExprKind::Lit(_) | SpecExprKind::ServiceTag(_) | SpecExprKind::Label(_)
+    ) {
+        return;
+    }
+    let mut bound: HashSet<&str> = HashSet::new();
     collect_used_inner(expr, &mut bound, direct_closures, out);
 }
 
@@ -166,19 +170,19 @@ pub fn collect_used_locals(
     clippy::too_many_lines,
     reason = "AST free-variable liveness walk across all SpecExprKind variants"
 )]
-fn collect_used_inner(
-    expr: &SpecExpr,
-    bound: &mut BTreeSet<String>,
+fn collect_used_inner<'a>(
+    expr: &'a SpecExpr,
+    bound: &mut HashSet<&'a str>,
     direct_closures: &BTreeMap<String, DirectClosure>,
     out: &mut BTreeSet<String>,
 ) {
     match &expr.kind {
         SpecExprKind::Local(name) | SpecExprKind::Var(name) => {
-            if !bound.contains(name) {
+            if !bound.contains(name.as_str()) {
                 out.insert(name.clone());
                 if let Some(dc) = direct_closures.get(name) {
                     for (cap, _) in &dc.captures {
-                        if !bound.contains(cap) {
+                        if !bound.contains(cap.as_str()) {
                             out.insert(cap.clone());
                         }
                     }
@@ -195,7 +199,7 @@ fn collect_used_inner(
             collect_used_inner(r, bound, direct_closures, out);
         }
         SpecExprKind::Within(owner, inner) => {
-            if !bound.contains(owner) {
+            if !bound.contains(owner.as_str()) {
                 out.insert(owner.clone());
             }
             collect_used_inner(inner, bound, direct_closures, out);
@@ -220,41 +224,59 @@ fn collect_used_inner(
             collect_used_inner(e, bound, direct_closures, out);
         }
         SpecExprKind::Block(stmts, tail) => {
-            let mut inner = bound.clone();
+            let mut added: Vec<&'a str> = Vec::new();
             for s in stmts {
                 match s {
                     SpecStmt::Let { pat, value, .. } => {
-                        collect_used_inner(value, &mut inner, direct_closures, out);
+                        collect_used_inner(value, bound, direct_closures, out);
                         let mut names = Vec::new();
                         collect_pat_binders(pat, &mut names);
                         for n in names {
-                            inner.insert(n.to_owned());
+                            if bound.insert(n) {
+                                added.push(n);
+                            }
                         }
                     }
                     SpecStmt::Var { name, value, .. } | SpecStmt::Fun { name, value, .. } => {
-                        collect_used_inner(value, &mut inner, direct_closures, out);
-                        inner.insert(name.clone());
+                        collect_used_inner(value, bound, direct_closures, out);
+                        if bound.insert(name.as_str()) {
+                            added.push(name.as_str());
+                        }
                     }
-                    SpecStmt::Assign(_, value) | SpecStmt::Expr(value) => {
-                        collect_used_inner(value, &mut inner, direct_closures, out);
+                    SpecStmt::Assign(name, value) => {
+                        if !bound.contains(name.as_str()) {
+                            out.insert(name.clone());
+                        }
+                        collect_used_inner(value, bound, direct_closures, out);
+                    }
+                    SpecStmt::Expr(value) => {
+                        collect_used_inner(value, bound, direct_closures, out);
                     }
                 }
             }
-            collect_used_inner(tail, &mut inner, direct_closures, out);
+            collect_used_inner(tail, bound, direct_closures, out);
+            for n in added {
+                bound.remove(n);
+            }
         }
         SpecExprKind::Match(scrut, arms) => {
             collect_used_inner(scrut, bound, direct_closures, out);
             for arm in arms {
-                let mut inner = bound.clone();
                 let mut names = Vec::new();
                 collect_pat_binders(&arm.pat, &mut names);
+                let mut added: Vec<&'a str> = Vec::new();
                 for n in names {
-                    inner.insert(n.to_owned());
+                    if bound.insert(n) {
+                        added.push(n);
+                    }
                 }
                 if let Some(g) = &arm.guard {
-                    collect_used_inner(g, &mut inner, direct_closures, out);
+                    collect_used_inner(g, bound, direct_closures, out);
                 }
-                collect_used_inner(&arm.body, &mut inner, direct_closures, out);
+                collect_used_inner(&arm.body, bound, direct_closures, out);
+                for n in added {
+                    bound.remove(n);
+                }
             }
         }
         SpecExprKind::Tuple(es) | SpecExprKind::List(es) => {
@@ -285,15 +307,20 @@ fn collect_used_inner(
             }
         }
         SpecExprKind::Lambda { params, body } => {
-            let mut inner = bound.clone();
+            let mut added: Vec<&'a str> = Vec::new();
             for p in params {
                 let mut names = Vec::new();
                 collect_pat_binders(&p.pat, &mut names);
                 for n in names {
-                    inner.insert(n.to_owned());
+                    if bound.insert(n) {
+                        added.push(n);
+                    }
                 }
             }
-            collect_used_inner(body, &mut inner, direct_closures, out);
+            collect_used_inner(body, bound, direct_closures, out);
+            for n in added {
+                bound.remove(n);
+            }
         }
         SpecExprKind::Loop { condition, body } => {
             collect_used_inner(condition, bound, direct_closures, out);
@@ -327,13 +354,18 @@ fn collect_used_inner(
                 collect_used_inner(st, bound, direct_closures, out);
             }
             collect_used_inner(source, bound, direct_closures, out);
-            let mut inner = bound.clone();
             let mut names = Vec::new();
             collect_pat_binders(pat, &mut names);
+            let mut added: Vec<&'a str> = Vec::new();
             for n in names {
-                inner.insert(n.to_owned());
+                if bound.insert(n) {
+                    added.push(n);
+                }
             }
-            collect_used_inner(body, &mut inner, direct_closures, out);
+            collect_used_inner(body, bound, direct_closures, out);
+            for n in added {
+                bound.remove(n);
+            }
         }
         SpecExprKind::Handle(h) => {
             collect_used_inner(&h.body, bound, direct_closures, out);
@@ -359,11 +391,16 @@ fn collect_used_inner(
             }
         }
         SpecExprKind::Abstract(names, inner) => {
-            let mut sub = bound.clone();
+            let mut added: Vec<&'a str> = Vec::new();
             for n in names {
-                sub.insert(n.clone());
+                if bound.insert(n.as_str()) {
+                    added.push(n.as_str());
+                }
             }
-            collect_used_inner(inner, &mut sub, direct_closures, out);
+            collect_used_inner(inner, bound, direct_closures, out);
+            for n in added {
+                bound.remove(n);
+            }
         }
         SpecExprKind::CallDirect { dicts, .. }
         | SpecExprKind::CallFallback { dicts, .. }
@@ -378,10 +415,14 @@ fn collect_used_inner(
     }
 }
 
-fn collect_used_dict(dict: &SpecDict, bound: &BTreeSet<String>, out: &mut BTreeSet<String>) {
+fn collect_used_dict<'a>(
+    dict: &'a SpecDict,
+    bound: &mut HashSet<&'a str>,
+    out: &mut BTreeSet<String>,
+) {
     match dict {
         SpecDict::Given(n) | SpecDict::Field(n) | SpecDict::Opened { binder: n, .. } => {
-            if !bound.contains(n) {
+            if !bound.contains(n.as_str()) {
                 out.insert(n.clone());
             }
         }
@@ -392,11 +433,16 @@ fn collect_used_dict(dict: &SpecDict, bound: &BTreeSet<String>, out: &mut BTreeS
         }
         SpecDict::Super { dict: inner, .. } => collect_used_dict(inner, bound, out),
         SpecDict::Lambda { params, body } => {
-            let mut sub = bound.clone();
+            let mut added: Vec<&'a str> = Vec::new();
             for p in params {
-                sub.insert(p.clone());
+                if bound.insert(p.as_str()) {
+                    added.push(p.as_str());
+                }
             }
-            collect_used_dict(body, &sub, out);
+            collect_used_dict(body, bound, out);
+            for p in added {
+                bound.remove(p);
+            }
         }
         SpecDict::Apply { func, args } => {
             collect_used_dict(func, bound, out);

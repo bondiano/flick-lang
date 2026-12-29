@@ -98,6 +98,7 @@ impl Checker<'_> {
     }
 
     pub fn leave_apart(&mut self) {
+        self.resolve_current_adaptive_reads();
         self.cx.mutation.apart.pop();
         self.take_facts_back();
     }

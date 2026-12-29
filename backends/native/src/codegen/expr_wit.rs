@@ -1,11 +1,10 @@
 //! WIT core-Wasm foreign import lowering (`foreign pure ... from "wit:..." "..."`)
 //! via LLVM `wasm-import-module` and `wasm-import-name` attributes (`#2537`).
 
-use std::fmt::Write as _;
-
-use flick_ir::{ItemKind, Span, TypeRef};
+use flick_ir::{Span, TypeRef};
 
 use super::CodegenError;
+use super::closure_abi::{closure_abi_tag, emit_boxed_closure_thunk, emit_dual_abi_closure};
 use super::expr::{FnLower, format_call_args};
 use super::ir_writer::{FuncWriter, SourceMapEntry};
 use super::numeric::LlvmVal;
@@ -32,17 +31,9 @@ impl FnLower<'_> {
             )
         };
         let foreign = self
-            .program
-            .modules
-            .iter()
-            .find_map(|m| {
-                (m.name == module).then(|| {
-                    m.items.iter().find_map(|item| match &item.kind {
-                        ItemKind::Foreign(f) if f.name == name => Some(f),
-                        _ => None,
-                    })
-                })?
-            })
+            .catalog
+            .index
+            .find_foreign(self.program, module, name)
             .ok_or_else(unsupported)?;
         let (wit_mod, wit_name) = foreign.binding.module_export().ok_or_else(unsupported)?;
         if !wit_mod.starts_with("wit:") {
@@ -186,8 +177,53 @@ impl FnLower<'_> {
             .zip(internal_params)
             .map(|(val, &ity)| self.coerce(val.clone(), ity))
             .collect();
-        let closure_id = self.mw.source_map.len();
-        let fn_name = format!("__flick_wit_cl_{closure_id}");
+        let base_id = self.mw.source_map.len();
+        let cap_tys: Vec<LlvmType> = captured.iter().map(|v| v.ty).collect();
+        let (abi_tag, boxed_sym, spec_sym) = self.emit_wit_pap_step(
+            sym,
+            &cap_tys,
+            internal_params,
+            abi_params,
+            internal_ret,
+            abi_ret,
+            base_id,
+            0,
+        );
+        let boxed_fn = LlvmVal::new(LlvmType::Ptr, format!("@{boxed_sym}"));
+        let spec_fn = LlvmVal::new(LlvmType::Ptr, format!("@{spec_sym}"));
+        emit_dual_abi_closure(
+            self.mw,
+            &mut self.fw,
+            self.catalog,
+            self.rt,
+            abi_tag,
+            &boxed_fn,
+            &spec_fn,
+            &captured,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "emits one 1-arg curried WIT import partial-application step"
+    )]
+    fn emit_wit_pap_step(
+        &mut self,
+        sym: &str,
+        cap_tys: &[LlvmType],
+        internal_params: &[LlvmType],
+        abi_params: &[LlvmType],
+        internal_ret: LlvmType,
+        abi_ret: LlvmType,
+        base_id: usize,
+        step: usize,
+    ) -> (u32, String, String) {
+        let fn_name = if step == 0 {
+            format!("__flick_wit_cl_{base_id}")
+        } else {
+            format!("__flick_wit_cl_{base_id}_{step}")
+        };
         self.mw.source_map.push(SourceMapEntry {
             symbol: fn_name.clone(),
             file: "<closure:wit>".into(),
@@ -195,86 +231,121 @@ impl FnLower<'_> {
             column: 0,
         });
 
-        let mut env_field_types = Vec::with_capacity(1 + captured.len());
-        env_field_types.push(LlvmType::Ptr);
-        for val in &captured {
-            env_field_types.push(val.ty);
+        let remaining = &internal_params[cap_tys.len()..];
+        let next_ity = remaining[0];
+        let is_last = remaining.len() == 1;
+        let step_ret = if is_last { internal_ret } else { LlvmType::Ptr };
+        let abi_tag = closure_abi_tag(self.catalog, Some(next_ity), step_ret);
+        let header_ptrs = if abi_tag == 0 { 1 } else { 2 };
+
+        let mut env_field_types = Vec::with_capacity(header_ptrs + cap_tys.len());
+        for _ in 0..header_ptrs {
+            env_field_types.push(LlvmType::Ptr);
         }
+        env_field_types.extend_from_slice(cap_tys);
+
+        let next_step = if is_last {
+            None
+        } else {
+            let mut next_cap_tys = cap_tys.to_vec();
+            next_cap_tys.push(next_ity);
+            Some(self.emit_wit_pap_step(
+                sym,
+                &next_cap_tys,
+                internal_params,
+                abi_params,
+                internal_ret,
+                abi_ret,
+                base_id,
+                step + 1,
+            ))
+        };
 
         let mut sub_fw = FuncWriter::new();
         sub_fw.start_block("entry");
         let env_ptr = LlvmVal::new(LlvmType::Ptr, "%cl.env");
-        let mut call_vals = Vec::with_capacity(internal_params.len());
-        for (idx, &abi_ty) in abi_params.iter().enumerate().take(captured.len()) {
+        let mut raw_vals = Vec::with_capacity(cap_tys.len() + 1);
+        for idx in 0..cap_tys.len() {
             let loaded = self.rt.emit_load_aggregate_field(
                 &mut sub_fw,
                 self.catalog,
                 &env_ptr,
                 &env_field_types,
-                idx + 1,
+                idx + header_ptrs,
             );
             if self.catalog.is_managed(loaded.ty) {
                 emit_retain_val(self.catalog, self.mw, self.rt, &mut sub_fw, &loaded);
             }
-            let boxed = if loaded.ty == abi_ty {
-                loaded
-            } else {
-                emit_box_value(self.catalog, self.mw, self.rt, &mut sub_fw, &loaded)
-            };
-            call_vals.push(boxed);
+            raw_vals.push(loaded);
         }
-        let remaining = &internal_params[captured.len()..];
-        for (idx, &ity) in remaining.iter().enumerate() {
-            let arg = LlvmVal::new(ity, format!("%p.{idx}"));
-            let abi_ty = abi_params[captured.len() + idx];
-            let boxed = if ity == abi_ty {
-                arg
+        raw_vals.push(LlvmVal::new(next_ity, "%p.0"));
+
+        if let Some((next_tag, next_box, next_spec)) = next_step {
+            let next_b = LlvmVal::new(LlvmType::Ptr, format!("@{next_box}"));
+            let next_s = LlvmVal::new(LlvmType::Ptr, format!("@{next_spec}"));
+            let next_cl = emit_dual_abi_closure(
+                self.mw,
+                &mut sub_fw,
+                self.catalog,
+                self.rt,
+                next_tag,
+                &next_b,
+                &next_s,
+                &raw_vals,
+            );
+            sub_fw.emit_ret(LlvmType::Ptr, &next_cl.repr);
+        } else {
+            let mut call_vals = Vec::with_capacity(raw_vals.len());
+            for (val, &abi_ty) in raw_vals.into_iter().zip(abi_params) {
+                let boxed = if val.ty == abi_ty {
+                    val
+                } else {
+                    emit_box_value(self.catalog, self.mw, self.rt, &mut sub_fw, &val)
+                };
+                call_vals.push(boxed);
+            }
+            let args_str = format_call_args(&call_vals);
+            let res = sub_fw.fresh_reg("wit");
+            sub_fw.emit(&format!(
+                "{res} = call {} @{sym}({args_str})",
+                abi_ret.ir_name()
+            ));
+            let raw_ret = LlvmVal::new(abi_ret, res);
+            let final_ret = if internal_ret == abi_ret {
+                raw_ret
             } else {
-                emit_box_value(self.catalog, self.mw, self.rt, &mut sub_fw, &arg)
+                emit_unbox_value(
+                    self.catalog,
+                    self.mw,
+                    self.rt,
+                    &mut sub_fw,
+                    &raw_ret,
+                    internal_ret,
+                    true,
+                )
             };
-            call_vals.push(boxed);
+            sub_fw.emit_ret(internal_ret, &final_ret.repr);
         }
 
-        let args_str = format_call_args(&call_vals);
-        let res = sub_fw.fresh_reg("wit");
-        sub_fw.emit(&format!(
-            "{res} = call {} @{sym}({args_str})",
-            abi_ret.ir_name()
-        ));
-        let raw_ret = LlvmVal::new(abi_ret, res);
-        let final_ret = if internal_ret == abi_ret {
-            raw_ret
+        let fn_ir = format!(
+            "define internal {} @{fn_name}(ptr %cl.env, {} %p.0) {{\n{}}}",
+            step_ret.ir_name(),
+            next_ity.ir_name(),
+            sub_fw
+        );
+        self.mw.push_function(&fn_ir);
+        let boxed_name = if abi_tag == 0 {
+            fn_name.clone()
         } else {
-            emit_unbox_value(
+            emit_boxed_closure_thunk(
                 self.catalog,
                 self.mw,
                 self.rt,
-                &mut sub_fw,
-                &raw_ret,
-                internal_ret,
-                true,
+                &fn_name,
+                Some(next_ity),
+                step_ret,
             )
         };
-        sub_fw.emit_ret(internal_ret, &final_ret.repr);
-
-        let mut hdr = String::from("ptr %cl.env");
-        for (idx, &ity) in remaining.iter().enumerate() {
-            let _ = write!(hdr, ", {} %p.{idx}", ity.ir_name());
-        }
-        let fn_ir = format!(
-            "define internal {} @{fn_name}({hdr}) {{\n{}}}",
-            internal_ret.ir_name(),
-            sub_fw.buf
-        );
-        self.mw.push_function(&fn_ir);
-
-        let entry_fn = LlvmVal::new(LlvmType::Ptr, format!("@{fn_name}"));
-        self.rt.emit_closure_heap_aggregate(
-            self.mw,
-            &mut self.fw,
-            self.catalog,
-            &entry_fn,
-            &captured,
-        )
+        (abi_tag, boxed_name, fn_name)
     }
 }

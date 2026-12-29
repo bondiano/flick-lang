@@ -3,20 +3,18 @@
 
 use std::collections::BTreeSet;
 
-use flick_backend_support::specialize::{SpecExpr, SpecExprKind, ValueRep};
+use flick_backend_support::specialize::SpecExpr;
 use flick_ir::TypeRef;
 
 use super::CodegenError;
-use super::closure::lower_closure_call;
 use super::collections::{collection_elem_layout, collection_item_type, emit_array_element_store};
 use super::expr::FnLower;
-use super::expr_foreign_call::unwrap_kernel_arg;
 use super::kernel_par_tramp::pack_to_i64;
 use super::numeric::LlvmVal;
-use super::ownership::{collect_used_locals, emit_release_val, emit_retain_val};
+use super::ownership::{emit_release_val, emit_retain_val};
 use super::runtime_calls::{TAG_ADT, TAG_LIST};
 use super::types::{LlvmType, llvm_type_of_rep_unboxed};
-use super::unboxed::{emit_box_value, emit_construct_unboxed};
+use super::unboxed::emit_construct_unboxed;
 
 impl FnLower<'_> {
     pub(super) fn require_http_decls(&mut self) {
@@ -83,50 +81,6 @@ impl FnLower<'_> {
         ] {
             self.mw.declare_extern(sym, decl);
         }
-    }
-
-    /// Zero-overhead inline lowering for `provide layer { body }` (`Layer.run`).
-    pub(super) fn try_lower_http_borrowed(
-        &mut self,
-        fmod: &str,
-        fname: &str,
-        args: &[&SpecExpr],
-        whole: &SpecExpr,
-        live_after: &BTreeSet<String>,
-    ) -> Result<Option<LlvmVal>, CodegenError> {
-        if fmod != "flick:rt" || fname != "layerRun" || args.len() != 2 {
-            return Ok(None);
-        }
-        let SpecExprKind::Lambda { params, body } = &unwrap_kernel_arg(args[1]).kind else {
-            return Ok(None);
-        };
-        if params.len() != 1 {
-            return Ok(None);
-        }
-        let mut layer_live = live_after.clone();
-        collect_used_locals(body, &self.direct_closures, &mut layer_live);
-        let layer_v = self.lower_expr_live(args[0], &layer_live)?;
-        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &layer_v);
-        let saved_locals = self.locals.clone();
-        let unit_arg = if matches!(params[0].rep, ValueRep::Boxed) {
-            emit_box_value(
-                self.catalog,
-                self.mw,
-                self.rt,
-                &mut self.fw,
-                &LlvmVal::unit(),
-            )
-        } else {
-            LlvmVal::unit()
-        };
-        let mut body_live = live_after.clone();
-        collect_used_locals(body, &self.direct_closures, &mut body_live);
-        self.bind_irrefutable_pat(&params[0].pat, unit_arg, None, &body_live, whole.span)?;
-        let out = self.lower_expr_live(body, live_after)?;
-        self.locals = saved_locals;
-        let ret_ty =
-            llvm_type_of_rep_unboxed(self.program, self.catalog, &whole.rep, whole.ty.as_ref());
-        Ok(Some(self.coerce(out, ret_ty)))
     }
 
     /// Zero-list-allocation fast path for `Http.Router.param name`.
@@ -273,20 +227,12 @@ impl FnLower<'_> {
         let ret_ty =
             llvm_type_of_rep_unboxed(self.program, self.catalog, &whole.rep, whole.ty.as_ref());
         match (fmod, fname) {
-            ("flick:rt", "layerSucceed" | "layerMerge" | "layerOverride")
-            | ("flick:Layer", "empty")
-            | ("flick:http/Etag", "flickLayer" | "flickLayerWeak")
+            ("flick:http/Etag", "flickLayer" | "flickLayerWeak")
             | ("flick:http/HttpPlatform", "flickNode") => {
                 for v in evaled {
                     emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, v);
                 }
                 Ok(Some(LlvmVal::new(LlvmType::Ptr, "null")))
-            }
-            ("flick:rt", "layerRun") if evaled.len() == 2 => {
-                emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[0]);
-                let out = lower_closure_call(self, &evaled[1], &[LlvmVal::unit()], ret_ty);
-                emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[1]);
-                Ok(Some(out))
             }
             ("flick:rt", "appFail") if evaled.len() == 1 => {
                 let msg = self.coerce(evaled[0].clone(), LlvmType::Ptr);

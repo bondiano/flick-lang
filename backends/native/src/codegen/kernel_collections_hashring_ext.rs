@@ -209,14 +209,12 @@ impl FnLower<'_> {
             ring_or_handle.repr
         ));
         let kf_val = LlvmVal::new(LlvmType::Ptr, kf.clone());
-        let expected_ty =
-            node_ir_ty.map_or(node.ty, |t| self.catalog.resolve_type(self.program, t));
-        if expected_ty != LlvmType::Ptr {
+        if node.ty != LlvmType::Ptr {
             if self.catalog.is_managed(node.ty) {
                 emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, node);
             }
-            let arg_v = self.coerce(node.clone(), expected_ty);
-            return lower_closure_call(self, &kf_val, slice::from_ref(&arg_v), LlvmType::Ptr);
+            let boxed_node = self.emit_box_large_agg_if_needed(node.clone(), node_ir_ty);
+            return lower_closure_call(self, &kf_val, slice::from_ref(&boxed_node), LlvmType::Ptr);
         }
         let has_kf = self.fw.fresh_reg("hr.hkf");
         self.fw.emit(&format!("{has_kf} = icmp ne ptr {kf}, null"));
@@ -227,7 +225,8 @@ impl FnLower<'_> {
             .emit_term(&format!("br i1 {has_kf}, label %{l_call}, label %{l_id}"));
         self.fw.start_block(&l_call);
         emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, node);
-        let called = lower_closure_call(self, &kf_val, slice::from_ref(node), LlvmType::Ptr);
+        let boxed_node = self.emit_box_large_agg_if_needed(node.clone(), node_ir_ty);
+        let called = lower_closure_call(self, &kf_val, slice::from_ref(&boxed_node), LlvmType::Ptr);
         let cb = self.fw.current_block.clone();
         self.fw.emit_term(&format!("br label %{l_done}"));
         self.fw.start_block(&l_id);

@@ -29,22 +29,25 @@ impl FnLower<'_> {
                 Some(out)
             }
             ("flick:String", "slice" | "flickSlice") if evaled.len() == 3 => {
-                let (s_val, start, end) = if evaled[0].ty == LlvmType::Ptr {
-                    (&evaled[0], &evaled[1], &evaled[2])
-                } else {
+                let (s_val, start_raw, end_raw) = if fname == "flickSlice" {
                     (&evaled[2], &evaled[0], &evaled[1])
+                } else {
+                    (&evaled[0], &evaled[1], &evaled[2])
                 };
-                let out = self.emit_utf16_slice_arena_or_rc(whole, s_val, start, end);
+                let start = self.coerce(start_raw.clone(), LlvmType::I32);
+                let end = self.coerce(end_raw.clone(), LlvmType::I32);
+                let out = self.emit_utf16_slice_arena_or_rc(whole, s_val, &start, &end);
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, s_val);
                 Some(out)
             }
             ("flick:String", "charCodeAt" | "flickCharCodeAt") if evaled.len() == 2 => {
                 self.rt.require_utf16(self.mw);
-                let (idx, s_val) = if evaled[0].ty == LlvmType::Ptr {
-                    (&evaled[1], &evaled[0])
-                } else {
+                let (idx_raw, s_val) = if fname == "flickCharCodeAt" {
                     (&evaled[0], &evaled[1])
+                } else {
+                    (&evaled[1], &evaled[0])
                 };
+                let idx = self.coerce(idx_raw.clone(), LlvmType::I32);
                 let len = self.rt.emit_utf16_len(self.mw, &mut self.fw, s_val);
                 let ge0 = self.fw.fresh_reg("cge");
                 let ltl = self.fw.fresh_reg("clt");
@@ -105,22 +108,24 @@ impl FnLower<'_> {
             }
             ("flick:rt", "bytesAt") if evaled.len() == 2 => {
                 self.rt.require_bytes(self.mw);
+                let idx = self.coerce(evaled[0].clone(), LlvmType::I32);
                 let out = self.fw.fresh_reg("bat");
                 self.fw.emit(&format!(
                     "{out} = call i32 @flick_bytes_at(ptr {}, i32 {})",
-                    evaled[1].repr, evaled[0].repr
+                    evaled[1].repr, idx.repr
                 ));
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[1]);
                 Some(LlvmVal::new(LlvmType::I32, out))
             }
             ("flick:rt", "bytesGet") if evaled.len() == 2 => {
                 self.rt.require_bytes(self.mw);
+                let idx = self.coerce(evaled[0].clone(), LlvmType::I32);
                 let slot = self.fw.fresh_reg("bget.out");
                 self.fw.emit_alloca(&slot, "i32");
                 let ok = self.fw.fresh_reg("bget.ok");
                 self.fw.emit(&format!(
                     "{ok} = call i1 @flick_bytes_get(ptr {}, i32 {}, ptr {slot})",
-                    evaled[1].repr, evaled[0].repr
+                    evaled[1].repr, idx.repr
                 ));
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[1]);
                 let out = self.emit_cond_option(&ok, ret_ty, |this| {
@@ -132,10 +137,12 @@ impl FnLower<'_> {
             }
             ("flick:rt", "bytesSlice") if evaled.len() == 3 => {
                 self.rt.require_bytes(self.mw);
+                let start = self.coerce(evaled[0].clone(), LlvmType::I32);
+                let end = self.coerce(evaled[1].clone(), LlvmType::I32);
                 let sl = self.fw.fresh_reg("bsl");
                 self.fw.emit(&format!(
                     "{sl} = call ptr @flick_bytes_slice(ptr {}, i32 {}, i32 {})",
-                    evaled[2].repr, evaled[0].repr, evaled[1].repr
+                    evaled[2].repr, start.repr, end.repr
                 ));
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[2]);
                 let ok = self.fw.fresh_reg("bsl.ok");
@@ -174,6 +181,30 @@ impl FnLower<'_> {
                 ));
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[0]);
                 let ok = self.fw.fresh_reg("bdec.ok");
+                self.fw.emit(&format!("{ok} = icmp ne ptr {dec}, null"));
+                let out = self
+                    .emit_cond_option(&ok, ret_ty, |_| LlvmVal::new(LlvmType::Ptr, dec.clone()));
+                Some(out)
+            }
+            ("flick:rt", "bytesEncodeBase64Url") if evaled.len() == 1 => {
+                self.rt.require_bytes(self.mw);
+                let out = self.fw.fresh_reg("bb64e");
+                self.fw.emit(&format!(
+                    "{out} = call ptr @flick_bytes_encode_base64url(ptr {})",
+                    evaled[0].repr
+                ));
+                emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[0]);
+                Some(LlvmVal::new(LlvmType::Ptr, out))
+            }
+            ("flick:rt", "bytesDecodeBase64Url") if evaled.len() == 1 => {
+                self.rt.require_bytes(self.mw);
+                let dec = self.fw.fresh_reg("bb64d");
+                self.fw.emit(&format!(
+                    "{dec} = call ptr @flick_bytes_decode_base64url(ptr {})",
+                    evaled[0].repr
+                ));
+                emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[0]);
+                let ok = self.fw.fresh_reg("bb64d.ok");
                 self.fw.emit(&format!("{ok} = icmp ne ptr {dec}, null"));
                 let out = self
                     .emit_cond_option(&ok, ret_ty, |_| LlvmVal::new(LlvmType::Ptr, dec.clone()));

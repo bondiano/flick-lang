@@ -1,14 +1,23 @@
 //! Source span index, source-map entries, core-Wasm import descriptors, and symbol mangling.
 
 use std::fmt::Write as _;
+use std::rc::Rc;
 
 use flick_ir::Span;
 
 /// Maps source spans to `(file_index, 1-based line, 1-based column)` for DWARF metadata
 /// and `sourcemap.json`.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct SourceIndex {
-    files: Vec<SourceFileLines>,
+    files: Rc<[SourceFileLines]>,
+}
+
+impl Default for SourceIndex {
+    fn default() -> Self {
+        Self {
+            files: Rc::from([]),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -17,28 +26,45 @@ struct SourceFileLines {
     line_starts: Vec<u32>,
 }
 
+fn index_file_lines(path: String, text: &str) -> SourceFileLines {
+    let mut line_starts = vec![0u32];
+    for (idx, b) in text.bytes().enumerate() {
+        if b == b'\n'
+            && let Ok(next) = u32::try_from(idx + 1)
+        {
+            line_starts.push(next);
+        }
+    }
+    SourceFileLines { path, line_starts }
+}
+
 impl SourceIndex {
     /// Builds a line-start index from `(file_path, source_text)` pairs in `request.sources` order.
     #[must_use]
     pub fn new(sources: &[(String, String)]) -> Self {
-        let files = sources
+        let files: Vec<SourceFileLines> = sources
             .iter()
-            .map(|(path, text)| {
-                let mut line_starts = vec![0u32];
-                for (idx, b) in text.bytes().enumerate() {
-                    if b == b'\n'
-                        && let Ok(next) = u32::try_from(idx + 1)
-                    {
-                        line_starts.push(next);
-                    }
-                }
-                SourceFileLines {
-                    path: path.clone(),
-                    line_starts,
-                }
-            })
+            .map(|(path, text)| index_file_lines(path.clone(), text))
             .collect();
-        Self { files }
+        Self {
+            files: Rc::from(files),
+        }
+    }
+
+    /// Streams `(file_path, source_text)` pairs one at a time without retaining
+    /// all source file contents in memory simultaneously.
+    #[must_use]
+    pub fn from_iter_streaming<I>(iter: I) -> Self
+    where
+        I: IntoIterator<Item = (String, String)>,
+    {
+        let files: Vec<SourceFileLines> = iter
+            .into_iter()
+            .map(|(path, text)| index_file_lines(path, &text))
+            .collect();
+        Self {
+            files: Rc::from(files),
+        }
     }
 
     /// Resolves a byte offset span to `(file_index, 1-based line, 1-based column)`.

@@ -193,9 +193,13 @@ Laws:
 
 ### `Prelude.Index c k (r : ServiceRow) v | c -> k r v` and `IndexMut`
 
-Tight indexing `c[k]` resolves through `Index` and returns `Option v` in
+Tight indexing `c[k]` resolves through `Index` and defaults to `Option v` in
 service row `r` (`none` for immutable collections, `{mut s}` for
-`Local.Array.Array s a`). The functional dependency `c -> k r v` determines
+`Local.Array.Array s a`). On concrete proof-capable collections (`List`,
+`Bytes`, `Chunk`, `Buffer`, `HashMap`), `c[k]` is proof-adaptive: when the
+path or enclosing loop invariant proves the read and context does not demand
+`Option v`, `c[k]` infers `v` directly and lowers to the proven `get`;
+otherwise it falls back to `Option v`. The functional dependency `c -> k r v` determines
 key, service row, and element type from the container alone, preventing
 ambiguity between positional and keyed collections under coherence
 (`FLICK-C003`/`FLICK-C004`).
@@ -210,8 +214,8 @@ Shipped instances:
 
 - `Index` (`r = none`): `List a` (`Int -> a`), `NonEmpty a` (`Int -> a`),
   `Chunk a` (`Int -> a`), `NonEmptyChunk a` (`Int -> a`), `Bytes`
-  (`Int -> Int`), `HashMap w k v` (`k -> v`), `Ord k => OrderedMap k v`
-  (`k -> v`), `Trie v` (`String -> v`).
+  (`Int -> Int`), `Buffer m n a` (`Int -> a`), `HashMap w k v` (`k -> v`),
+  `Ord k => OrderedMap k v` (`k -> v`), `Trie v` (`String -> v`).
 - `Index` (`r = {mut s}`) and `IndexMut` (`r = {mut s}`, `e = {IndexError}`):
   `Local.Array.Array s a` (`Int -> a`).
 
@@ -222,14 +226,17 @@ dictionary dispatch on concrete types.
 
 Indexed collections expose three read shapes with distinct roles:
 
-- `values[i]` (or `List.at i values`) returns `Option a`: use it when the
-  index is unchecked or an out-of-bounds read is an expected miss.
+- `List.at i values` (or unproved `values[i]`) returns `Option a`: use it when
+  the index is unchecked or an out-of-bounds read is an expected miss.
 - `values[i]?` propagates `None` out of an `Option`-returning function: useful
   when absence is part of normal control flow, but it can hide a broken index
   invariant as an ordinary miss.
-- `List.get i values` returns the element `a` itself where the path to
-  the call proves `i >= 0` and `i < List.length values`, keeping an ordinary
-  miss (such as an empty search interval) separate from an invalid index:
+- Proved `values[i]` or explicit `List.get i values` returns the element `a`
+  itself where the path or loop invariant proves `i >= 0` and
+  `i < List.length values`, keeping an ordinary miss (such as an empty search
+  interval) separate from an invalid index. When context expects `Option a`
+  (`values[i] orelse d`, `match values[i] with | Some …`, `values[i]?`,
+  `values[i].?field`), `values[i]` stays `Option a` even under a proof:
 
 ```flick
 module App.Example exposing (..)
@@ -239,7 +246,7 @@ import List
 pick : Int -> List Int -> Int -> Int
 let pick i xs fallback =
   let n = List.length xs
-  if i >= 0 && i < n then List.get i xs else fallback
+  if i >= 0 && i < n then xs[i] else fallback
 ```
 
 `List`, `Bytes`, `Chunk` and `Buffer` have proven `get`, each with its own
@@ -277,7 +284,7 @@ let binary_search target values =
   loop {
     if low >= high then break None
     let middle = low + (high - low) / 2
-    let value = List.get middle values
+    let value = values[middle]
     if value == target then break (Some middle)
     if value < target then low = middle + 1 else high = middle
   }
@@ -287,7 +294,7 @@ Wrapping expressions such as `(low + high) / 2`, division by variables or
 non-positive constants, overloaded `Numeric`/`Ord` operators, shadowed or
 different collections, unsupported loops (`for … do`), any back-edge that
 breaks an invariant, or an exhausted analysis budget leave the obligation open
-and report `FLICK-T142`; fall back to `List.at` / `values[i]` where no proof
+and report `FLICK-T142`; fall back to `List.at` / `values[i] orelse …` where no proof
 holds.
 
 Source proofs and runtime check elimination are distinct: `get` keeps

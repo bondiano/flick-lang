@@ -28,7 +28,7 @@ pub(super) fn emit_lift_fn(
     let ir = format!(
         "define internal {} @{fn_name}(ptr %src) {{\n{}}}",
         shape.llvm_ty.ir_name(),
-        fw.buf
+        fw
     );
     mw.push_function(&ir);
 }
@@ -330,6 +330,7 @@ fn emit_lift_list(
 
 #[expect(
     clippy::too_many_arguments,
+    clippy::too_many_lines,
     reason = "emits canonical discriminant switch lifting variant/option/result/enum"
 )]
 fn emit_lift_variant(
@@ -419,7 +420,17 @@ fn emit_lift_variant(
                 emit_construct_unboxed(catalog, fw, agg_id, case.flick_tag, &adapted)
             }
             LlvmType::Ptr => {
-                rt.emit_heap_aggregate(mw, fw, catalog, TAG_ADT, case.flick_tag, &fields)
+                let adapted: Vec<LlvmVal> = fields
+                    .into_iter()
+                    .enumerate()
+                    .map(|(idx, v)| {
+                        case.flick_field_tys
+                            .get(idx)
+                            .copied()
+                            .map_or(v.clone(), |tty| adapt_llvm_val(catalog, mw, rt, fw, v, tty))
+                    })
+                    .collect();
+                rt.emit_heap_aggregate(mw, fw, catalog, TAG_ADT, case.flick_tag, &adapted)
             }
             other => LlvmVal::new(other, other.zero_lit()),
         };

@@ -103,6 +103,7 @@ impl Checker<'_> {
                         IndexWorker::ListGet => Lang::ListItemAt,
                         IndexWorker::LocalArrayGet => Lang::LocalArrayGetOption,
                         IndexWorker::LocalArrayMut => Lang::LocalArraySet,
+                        IndexWorker::Proven(op) => *op,
                     };
                     return lang::table().find(lang).and_then(|e| {
                         self.env.value(&Entity {
