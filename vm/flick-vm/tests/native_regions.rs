@@ -22,6 +22,8 @@ mod heap_flat_lists;
 mod heap_generators;
 #[path = "native_regions_support/heap_items_in_lists.rs"]
 mod heap_items_in_lists;
+#[path = "native_regions_support/heap_known_closures.rs"]
+mod heap_known_closures;
 #[path = "native_regions_support/heap_lists.rs"]
 mod heap_lists;
 #[path = "native_regions_support/heap_loop_entries.rs"]

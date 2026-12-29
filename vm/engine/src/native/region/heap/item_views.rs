@@ -6,7 +6,7 @@
 //! time, for an item that stays in its list: instead of a pointer to it they take
 //! the address of its fields with that of the header all items have.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use flick_vm_core::flat::native_objects::NEW_OBJECT_GEN;
 use flick_vm_core::flat::{FieldId, FlatVal, OBJ_RECORD, OBJ_TAGGED};
@@ -15,6 +15,7 @@ use wasm_encoder::Instruction as I;
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::push_ops;
 use super::super::layout::mem0;
+use super::callees::callee;
 use super::emit::{
     FIRST_SLOT, SLOTS, bail_if, emit_expect_object, emit_field_index, push_field, set_copy,
     set_slot,
@@ -41,40 +42,93 @@ pub(in super::super) struct ItemInList {
     pub(in super::super) place: u32,
 }
 
-/// The second version of a function.
-pub(super) struct Version {
-    /// The slots that can hold the item.
-    pub(super) slots: Vec<usize>,
-    /// Whether it replaces fields of the item or returns the item.
-    pub(super) changes: bool,
+/// How a version of a function takes its arguments. The function itself takes
+/// objects, which it drops.
+#[derive(Clone, Default)]
+pub(in super::super) struct Takes {
+    /// The slots that can hold the item, when that stays in its list.
+    pub(in super::super) item: Option<Vec<usize>>,
+    /// The slot of the closure, when that stays with the caller.
+    pub(in super::super) closure: Option<usize>,
 }
 
-/// The functions of closures that have a second version, by their codes, when some
-/// list function can use it.
-pub(super) fn versions(plan: &HeapPlan) -> BTreeMap<usize, Version> {
+/// Which version of a function: its code, whether the item stays in its list and
+/// whether the closure stays with the caller.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Kind {
+    pub(super) code: usize,
+    pub(super) item: bool,
+    pub(super) closure: bool,
+}
+
+/// Another version of a function.
+pub(super) struct Version {
+    pub(super) takes: Takes,
+    /// Whether it replaces fields of an item in a list or returns that.
+    pub(super) changes: bool,
+    /// Its place in the module.
+    pub(super) function: u32,
+}
+
+/// The versions of functions that some list function can use. They have no place in
+/// the module yet.
+pub(super) fn versions(plan: &HeapPlan) -> BTreeMap<Kind, Version> {
     let functions = &plan.bytecode.functions;
     let codes = || plan.regions.functions.iter().copied();
-    let applies = |code: usize| {
-        let mut instructions = functions[code].instructions.iter();
-        instructions.any(|instr| matches!(instr, Instr::ListCb { .. }))
-    };
-    if !codes().any(applies) {
-        return BTreeMap::new();
-    }
-    let mut versions = BTreeMap::new();
-    for code in codes().filter(|code| !plan.cut.at_start.contains(code)) {
-        if let Some(slots) = item_slots(&functions[code]) {
-            let changes = changes(&functions[code], &slots);
-            versions.insert(code, Version { slots, changes });
+    let mut kinds = BTreeSet::new();
+    let mut applies_any = false;
+    for function in codes().map(|code| &functions[code]) {
+        for instr in &function.instructions {
+            let Instr::ListCb { op, args, .. } = instr else {
+                continue;
+            };
+            if let Some(callee) = callee(&plan.bytecode, function, *op, args[0]) {
+                let closure = callee.can_lend(&functions[callee.code]);
+                kinds.extend([false, true].map(|item| Kind {
+                    code: callee.code,
+                    item,
+                    closure,
+                }));
+            } else {
+                applies_any = true;
+            }
         }
     }
-    versions
+    if applies_any {
+        let closures = codes().filter(|code| functions[*code].params.len() == 2);
+        kinds.extend(closures.map(|code| Kind {
+            code,
+            item: true,
+            closure: false,
+        }));
+    }
+    kinds
+        .into_iter()
+        .filter(|kind| (kind.item || kind.closure) && !plan.cut.at_start.contains(&kind.code))
+        .filter_map(|kind| {
+            let function = &functions[kind.code];
+            let item = if kind.item {
+                Some(item_slots(function)?)
+            } else {
+                None
+            };
+            let version = Version {
+                changes: item.as_ref().is_some_and(|item| changes(function, item)),
+                takes: Takes {
+                    item,
+                    closure: kind.closure.then_some(function.params[0]),
+                },
+                function: 0,
+            };
+            Some((kind, version))
+        })
+        .collect()
 }
 
 /// The slots of `function` that hold the item it is applied to, `None` when it has
 /// to be an object.
 fn item_slots(function: &CompiledFunction) -> Option<Vec<usize>> {
-    let [_, item] = *function.params.as_slice() else {
+    let [_, .., item] = *function.params.as_slice() else {
         return None;
     };
     if function.instructions.len() > MOST_INSTRUCTIONS {

@@ -165,11 +165,11 @@ reached : Int -> (Int, String, Int)
 let reached n =
   let items = rows n
   let total at =
-    match List.get at items with
+    match List.at at items with
     | Some r -> r.total * 10 + r.id
     | None -> -1
   let name at =
-    match List.get at (pairs n) with
+    match List.at at (pairs n) with
     | Some (Pair _ name) -> name
     | None -> "none"
   (total 1 + total n + total (0 - 1), name 2 ++ name n, total (n - 1))

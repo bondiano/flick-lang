@@ -11,6 +11,7 @@ use super::super::hot::HotSet;
 use super::super::select::RegionPlan;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use super::super::select::hot_call;
+use super::callees::callee;
 use super::cells::split;
 use super::cut::{Cut, cut};
 use super::dictionaries::getters;
@@ -95,7 +96,7 @@ impl HeapPlan {
             })
             .collect();
         for entry in &entries {
-            let reached = reachable(bytecode, &closures, &getters, entry.code);
+            let reached = reachable(bytecode, &closures, &getters, &cut, entry.code);
             let has = |is_wanted: &dyn Fn(&Instr) -> bool| {
                 (reached.iter()).any(|&code| {
                     let instructions = &bytecode.functions[code].instructions;
@@ -333,6 +334,7 @@ fn reachable(
     bytecode: &EnginePrepared,
     closures: &[usize],
     getters: &BTreeSet<usize>,
+    cut: &Cut,
     code: usize,
 ) -> BTreeSet<usize> {
     let mut reached = BTreeSet::from([code]);
@@ -340,7 +342,15 @@ fn reachable(
     let mut any_closure = false;
     while let Some(code) = work.pop() {
         let mut found = Vec::new();
-        for instr in &bytecode.functions[code].instructions {
+        let function = &bytecode.functions[code];
+        for instr in &function.instructions {
+            if let Instr::ListCb { op, args, .. } = instr
+                && let Some(callee) = callee(bytecode, function, *op, args[0])
+                && !cut.at_start.contains(&callee.code)
+            {
+                found.push(callee.code);
+                continue;
+            }
             let applies = match instr {
                 Instr::Apply { .. }
                 | Instr::TailApply { .. }

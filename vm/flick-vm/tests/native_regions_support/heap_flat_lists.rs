@@ -173,7 +173,7 @@ let matched n =
     ends items,
     ends (List.drop 1 items),
     firsts (List.map (fun x -> (x, pair x)) (List.range 0 n)) 1,
-    List.get (n / 2) items,
+    List.at (n / 2) items,
     List.last (List.map pair (List.range 0 n)),
   )
 

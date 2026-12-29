@@ -10,6 +10,7 @@
 mod bigs;
 mod builds;
 mod callbacks;
+mod callees;
 mod cells;
 mod closures;
 mod counts;
@@ -37,6 +38,7 @@ pub(super) mod numbers;
 mod objects;
 mod pattern_facts;
 mod patterns;
+pub(super) mod projects;
 pub(super) mod raise;
 mod reads;
 pub(crate) mod run;
@@ -46,7 +48,7 @@ pub(super) mod strings;
 mod texts;
 pub(super) mod wide;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use self::cut::Cut;
 use self::direct::Origins;
@@ -70,9 +72,11 @@ const FN_NO_CODE: u32 = IMP_KEEP + 1;
 const FN_ORDER: u32 = FN_NO_CODE + 1;
 /// Whether two values are equal.
 const FN_EQUAL: u32 = FN_ORDER + 1;
+/// The item of a list at an index.
+const FN_LIST_ITEM: u32 = FN_EQUAL + 1;
 /// The functions of `objects`, `strings` and `lists` that only a module that makes
 /// objects has.
-const FN_ALLOC: u32 = FN_EQUAL + 1;
+const FN_ALLOC: u32 = FN_LIST_ITEM + 1;
 const FN_RELEASE: u32 = FN_ALLOC + 1;
 const FN_EMPTY: u32 = FN_RELEASE + 1;
 const FN_REUSE: u32 = FN_EMPTY + 1;
@@ -131,6 +135,10 @@ pub(crate) struct HeapContext<'a> {
     /// The functions that an error can leave.
     raising: &'a BTreeSet<usize>,
     pub(super) cut: &'a Cut,
+    /// The functions of closures that have values.
+    pub(super) with_values: BTreeSet<usize>,
+    /// The versions of functions that take what others keep.
+    versions: &'a BTreeMap<item_views::Kind, item_views::Version>,
     /// The stores into the heap emitted so far.
     stores: usize,
     /// Where the instructions of a function were before its calls were taken, if

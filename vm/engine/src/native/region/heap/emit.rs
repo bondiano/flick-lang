@@ -16,13 +16,12 @@ use super::super::layout::{
     TAG_STATIC_CLOSURE, mem0,
 };
 use super::dictionaries::emit_method;
-use super::flat_items::emit_read_item;
 use super::generators;
 use super::patterns::emit_match;
 use super::strings::{self, emit_ordering};
 use super::{
-    IMP_CLOSURE_CODE, IMP_FIELD_SLOT, bigs, cells, item_views, loops, make, numbers, raise, reads,
-    wide,
+    IMP_CLOSURE_CODE, IMP_FIELD_SLOT, bigs, callees, cells, found_items, item_views, loops, make,
+    numbers, projects, raise, reads, wide,
 };
 use crate::opcode::Instr;
 
@@ -40,7 +39,11 @@ pub(super) const INLINE_KIND: i32 = 0xFF | (OBJ_FLAG_COLD_PAYLOAD as i32) << 8;
 
 /// Emits `instr` if its code differs over the heap.
 pub(in super::super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr) -> bool {
-    if item_views::emit_instr(em, instr) {
+    if callees::emit_lent(em, instr)
+        || item_views::emit_instr(em, instr)
+        || found_items::emit_instr(em, instr)
+        || projects::emit_instr(em, instr)
+    {
         return true;
     }
     match instr {
@@ -61,12 +64,6 @@ pub(in super::super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr:
             emit_global_load(em, *dst, *global);
             let value = em.slot(*dst);
             em.dup_value(value);
-        }
-        Instr::Project { dst, object, field } => emit_project(em, *dst, *object, *field),
-        Instr::ProjectOwned { dst, object, field } => {
-            let kept = keep_value(em, *object);
-            emit_project(em, *dst, *object, *field);
-            em.drop_value(kept);
         }
         Instr::Field {
             dst, object, field, ..
@@ -150,7 +147,7 @@ pub(super) fn emit_two_ways(em: &mut FnEmitter<'_, '_>, then_pc: usize, else_pc:
 }
 
 /// Copies `slot`, which `dst` can take the place of, into a local.
-fn keep_value(em: &mut FnEmitter<'_, '_>, slot: usize) -> u32 {
+pub(super) fn keep_value(em: &mut FnEmitter<'_, '_>, slot: usize) -> u32 {
     let kept = em.s_i64_0;
     let value = em.slot(slot);
     push_ops(em, &[I::LocalGet(value), I::LocalSet(kept)]);
@@ -270,80 +267,6 @@ pub(in super::super) fn emit_note(em: &mut FnEmitter<'_, '_>, note: i32) {
         I::GlobalSet(GL_NOTES),
     ];
     push_ops(em, &ops);
-}
-
-fn emit_project(em: &mut FnEmitter<'_, '_>, dst: usize, object: usize, field: usize) {
-    let field = u64::try_from(field).expect("field fits u64");
-    let index = i32::try_from(field).expect("field fits i32");
-    let object = em.slot(object);
-    em.f.instruction(&I::LocalGet(object));
-    emit_object_kind(em);
-    push_ops(
-        em,
-        &[
-            I::I32Const(i32::from(OBJ_LIST_SLICE)),
-            I::I32Eq,
-            I::LocalGet(em.s_i32_2),
-            I::I32Const(i32::from(OBJ_LIST)),
-            I::I32Eq,
-            I::I32Or,
-        ],
-    );
-    push_ops(
-        em,
-        &[
-            I::LocalGet(em.s_i32_2),
-            I::I32Const(i32::from(OBJ_FLAT_LIST)),
-            I::I32Eq,
-            I::I32Or,
-        ],
-    );
-    let is_clean = em.f.is_clean;
-    em.push_if(BlockType::Empty);
-    em.f.instruction(&I::LocalGet(object));
-    emit_view_of(em);
-    push_ops(
-        em,
-        &[I::I32Const(index), I::LocalGet(em.s_i32_3), I::I32GeU],
-    );
-    bail_if(em);
-    push_ops(
-        em,
-        &[
-            I::LocalGet(em.s_i32_2),
-            I::I32Const(index),
-            I::I32Add,
-            I::LocalSet(em.s_i32_2),
-        ],
-    );
-    emit_read_item(em, em.slot(dst));
-    em.push_else();
-    em.f.is_clean = is_clean;
-    emit_no_constructor(em);
-    push_ops(
-        em,
-        &[
-            I::LocalGet(em.s_i32_2),
-            I::I32Const(i32::from(OBJ_CLOSURE)),
-            I::I32Ne,
-            I::I32And,
-            I::I32Const(index),
-            I::LocalGet(em.s_i32_1),
-            I::I32Load16U(mem0(SLOTS, 1)),
-            I::I32GeU,
-            I::I32Or,
-        ],
-    );
-    bail_if(em);
-    push_ops(
-        em,
-        &[
-            I::LocalGet(em.s_i32_1),
-            I::I64Load(mem0(FIRST_SLOT + 8 * field, 3)),
-        ],
-    );
-    set_copy(em, dst);
-    em.pop_end();
 }
 
 fn emit_field(em: &mut FnEmitter<'_, '_>, dst: usize, object: usize, field: &str) {

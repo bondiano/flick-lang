@@ -4,14 +4,17 @@ use flick_core::ir::memory::ListCallbackIntrinsic as Op;
 use flick_vm_core::flat::{FlatVal, OBJ_TAGGED, TAG_LIST, TAG_NONE, TAG_SOME, TAG_TUPLE};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
-use super::super::emit_call_ops::emit_indirect_apply;
+use super::super::emit_call_ops::{emit_indirect_apply, emit_stack_enter, emit_stack_leave};
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::{emit_box_i32, push_ops};
 use super::super::layout::mem0;
+use super::callees::{self, Known};
 use super::counts::{COUNT, address, is_new};
 use super::emit::{AUX, FIRST_SLOT, bail_if, emit_expect_object, emit_view_of, set_slot};
 use super::flat_items::{emit_read_item_at, is_flat};
-use super::item_calls::{emit_any_step, emit_call, emit_first_mode, emit_mode, has_own_closures};
+use super::item_calls::{
+    OBJECT, emit_any_step, emit_call, emit_first_mode, emit_mode, has_own_closures,
+};
 use super::make::{emit_constructor, push_pointer};
 use super::strings::emit_return_after_bailout;
 use super::{FN_ADD, FN_APPEND, FN_PUT, FN_START};
@@ -40,9 +43,16 @@ pub(super) struct Locals {
     pub(super) version: u32,
     /// The depth of the block that an answer found early leaves.
     found: u32,
+    /// What the closure runs, when the code tells.
+    pub(super) known: Option<Known>,
 }
 
 impl Locals {
+    /// Whether no item can stay in its list.
+    pub(super) fn is_object_needed(&self) -> bool {
+        self.known.is_some_and(|known| known.mode == OBJECT)
+    }
+
     pub(super) fn of(em: &FnEmitter<'_, '_>) -> Self {
         let [
             others,
@@ -74,6 +84,7 @@ impl Locals {
             mode,
             version,
             found: 0,
+            known: None,
         }
     }
 }
@@ -81,7 +92,10 @@ impl Locals {
 pub(super) fn emit(em: &mut FnEmitter<'_, '_>, dst: usize, op: Op, args: &[usize]) {
     let closure = em.slot(args[0]);
     let list = em.slot(*args.last().expect("a list"));
-    let l = Locals::of(em);
+    let l = Locals {
+        known: callees::known(em, op, args[0]),
+        ..Locals::of(em)
+    };
     emit_find(em, list, &l);
     if is_map(op) {
         emit_is_own(em, list, l.object);
@@ -95,6 +109,7 @@ pub(super) fn emit(em: &mut FnEmitter<'_, '_>, dst: usize, op: Op, args: &[usize
     emit_first_mode(em, op, &l, closure, list);
     emit_start(em, op, &l, args);
 
+    emit_stack_enter(em);
     // an answer found early leaves the block
     em.push_block(BlockType::Empty);
     let l = Locals {
@@ -106,6 +121,7 @@ pub(super) fn emit(em: &mut FnEmitter<'_, '_>, dst: usize, op: Op, args: &[usize
     });
     emit_end(em, op, &l);
     em.pop_end();
+    emit_stack_leave(em);
     em.drop_value(closure);
     if is_map(op) {
         push_ops(em, &[I::LocalGet(l.second), I::I32Eqz]);
@@ -122,6 +138,11 @@ pub(super) fn emit(em: &mut FnEmitter<'_, '_>, dst: usize, op: Op, args: &[usize
 /// Applies the closure to the item at `l.at`, where the list has it if the closure
 /// can do with that.
 fn emit_turn(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals, closure: u32, list: u32) {
+    if let Some(known) = &l.known {
+        callees::emit_call(em, op, l, closure, known);
+        emit_any_step(em, op, l);
+        return;
+    }
     let mut applied = closure;
     if has_own_closures(op) {
         let first = if op == Op::Fold {

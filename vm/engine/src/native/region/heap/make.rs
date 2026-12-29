@@ -553,7 +553,7 @@ pub(super) fn emit_list_find(
     em.push_if(BlockType::Empty);
     let is_clean = em.f.is_clean;
     if let Some(dst) = dst {
-        emit_go_on(em, some_pc, dst, list, kept);
+        emit_go_on(em, some_pc, dst, kept);
     } else {
         em.drop_value(kept);
         em.go_to(some_pc);

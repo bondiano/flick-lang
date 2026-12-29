@@ -185,7 +185,7 @@ pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr) -
             em.push_if(BlockType::Empty);
             emit_next(em, kept);
             if let Some(dst) = dst {
-                emit_go_on(em, some_pc, dst, iterator, kept);
+                emit_go_on(em, some_pc, dst, kept);
             } else {
                 em.drop_value(kept);
                 em.go_to(some_pc);

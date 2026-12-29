@@ -11,17 +11,15 @@ use wasm_encoder::{
 use super::super::layout::{
     BAILOUT_LEAVE, GL_BAILOUT_CODE, GL_HEAP_BASE, TAG_MASK, TAG_SHIFT, TAG_STATIC_CLOSURE, mem0,
 };
-use super::item_views::Version;
+use super::item_views::{Kind, Version};
 use super::select::HeapPlan;
 use super::{FN_NO_CODE, IMP_CLOSURE_CODE, IMP_KEEP, emit};
 
-/// The function of each code, and after them the `versions` for items in lists, whose
-/// functions start at `first_version`.
+/// The function of each code, and after them the `versions` for items in lists.
 pub(super) fn closure_table(
     plan: &HeapPlan,
     func_index_by_code: &BTreeMap<usize, u32>,
-    versions: &BTreeMap<usize, Version>,
-    first_version: u32,
+    versions: &BTreeMap<Kind, Version>,
 ) -> (TableSection, ElementSection) {
     let bytecode = &plan.bytecode;
     // every code has a place, so a closure leads to its own without a search
@@ -44,8 +42,10 @@ pub(super) fn closure_table(
         })
         .collect();
     targets.resize(2 * functions, FN_NO_CODE);
-    for (function, code) in (first_version..).zip(versions.keys()) {
-        targets[functions + code] = function;
+    for (kind, version) in versions {
+        if !kind.closure && bytecode.functions[kind.code].params.len() == 2 {
+            targets[functions + kind.code] = version.function;
+        }
     }
     let mut elements = ElementSection::new();
     elements.active(

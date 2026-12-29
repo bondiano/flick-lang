@@ -26,14 +26,14 @@ use super::FN_NO_CODE;
 use super::closures::{closure_table, no_code};
 use super::exits::{self, Place};
 use super::host::RegionHost;
-use super::item_views::{self, Version};
+use super::item_views::{self, Kind, Takes, Version};
 use super::select::HeapPlan;
 use super::{
-    FN_ADD, FN_ALLOC, FN_APPEND, FN_BOX, FN_COPY, FN_EMPTY, FN_EQUAL, FN_FITS, FN_FLATTEN, FN_ITEM,
-    FN_JOIN, FN_LOG_CELL, FN_PICK, FN_PUT, FN_RELEASE, FN_REUSE, FN_SPLIT, FN_START, FN_STRING,
-    FN_UNIQUE, FN_VERSION, FN_WIDE, HeapContext, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, IMP_GROW,
-    IMP_KEEP, IMP_LOG_FULL, IMP_METHOD, IMP_NUMBER, IMP_TEXT, cells, equality, flat_items,
-    flat_lists, item_calls, joins, lists, objects, strings, wide,
+    FN_ADD, FN_ALLOC, FN_APPEND, FN_BOX, FN_COPY, FN_EMPTY, FN_FITS, FN_FLATTEN, FN_ITEM, FN_JOIN,
+    FN_LIST_ITEM, FN_LOG_CELL, FN_PICK, FN_PUT, FN_RELEASE, FN_REUSE, FN_SPLIT, FN_START,
+    FN_STRING, FN_UNIQUE, FN_VERSION, FN_WIDE, HeapContext, IMP_CLOSURE_CODE, IMP_FIELD_SLOT,
+    IMP_GROW, IMP_KEEP, IMP_LOG_FULL, IMP_METHOD, IMP_NUMBER, IMP_TEXT, cells, equality,
+    flat_items, flat_lists, item_calls, joins, lists, objects, projects, strings, wide,
 };
 use crate::flat_tables::sorted_tags;
 use crate::native::backend::RegionImage;
@@ -77,13 +77,17 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
     let bytecode = &*heap_plan.bytecode;
     let plan = &heap_plan.regions;
     let facts = &RegionFacts::analyze(&heap_plan.program, bytecode, plan, &heap_plan.cut);
-    let versions = item_views::versions(heap_plan);
+    let mut versions = item_views::versions(heap_plan);
     let helpers = if heap_plan.makers.is_empty() {
         Vec::new()
     } else {
         helpers(bytecode, &versions)
     };
-    let first = index(FN_EQUAL + 1, helpers.len());
+    let first = index(FN_LIST_ITEM + 1, helpers.len());
+    let first_version = index(first, plan.functions.len());
+    for (version, function) in versions.values_mut().zip(first_version..) {
+        version.function = function;
+    }
     let mut types = fixed_types();
     let mut type_by_arity = BTreeMap::new();
     type_by_arity.insert(2, TY_APPLY);
@@ -101,7 +105,8 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
     functions
         .function(TY_APPLY)
         .function(TY_ORDER)
-        .function(TY_ORDER);
+        .function(TY_ORDER)
+        .function(TY_WIDE);
     for (_, ty, _) in &helpers {
         functions.function(*ty);
     }
@@ -110,9 +115,9 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
         func_index_by_code.insert(code, index(first, at));
         functions.function(type_of(&mut types, bytecode.functions[code].params.len()));
     }
-    let first_version = index(first, plan.functions.len());
-    for _ in &versions {
-        functions.function(TY_APPLY);
+    for kind in versions.keys() {
+        let arity = bytecode.functions[kind.code].params.len();
+        functions.function(type_of(&mut types, arity));
     }
     let entry_base = index(first_version, versions.len());
     for entry in &plan.entries {
@@ -121,7 +126,7 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
     let reset = index(entry_base, plan.entries.len());
     functions.function(TY_RESET);
 
-    let (table, elements) = closure_table(heap_plan, &func_index_by_code, &versions, first_version);
+    let (table, elements) = closure_table(heap_plan, &func_index_by_code, &versions);
     let mut global_slot_by_idx: BTreeMap<usize, u32> = BTreeMap::new();
     for (at, &global) in plan.referenced_globals.iter().enumerate() {
         global_slot_by_idx.insert(global, index(GL_CACHE_BASE, at));
@@ -153,6 +158,8 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
             yielding: &heap_plan.yielding,
             raising: &heap_plan.raising,
             cut: &heap_plan.cut,
+            with_values: projects::with_values(bytecode),
+            versions: &versions,
             stores: 0,
             origins: &heap_plan.origins,
             places: exits::closure_places(bytecode),
@@ -160,14 +167,18 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
         },
     };
     let mut hints = BranchHints::new();
-    let known = [strings::order(!helpers.is_empty()), equality::equal()];
+    let makes = !helpers.is_empty();
+    let known = [
+        strings::order(makes),
+        equality::equal(),
+        projects::list_item(makes),
+    ];
     let mut calls: BTreeSet<u32> = known.iter().flat_map(|body| &body.calls).copied().collect();
     let mut bodies = Vec::new();
-    let for_objects = plan.functions.iter().map(|&function| (function, None));
-    let versions =
-        (versions.into_iter()).map(|(function, version)| (function, Some(version.slots)));
-    for (at, (function, item)) in for_objects.chain(versions).enumerate() {
-        let body = emit_function_body(&mut ctx, function, item);
+    let own = plan.functions.iter().map(|&code| (code, Takes::default()));
+    let others = (versions.iter()).map(|(kind, version)| (kind.code, version.takes.clone()));
+    for (at, (function, takes)) in own.chain(others).enumerate() {
+        let body = emit_function_body(&mut ctx, function, takes);
         hints.function_hints(index(first, at), body.hints());
         calls.extend(&body.calls);
         bodies.push(body);
@@ -365,10 +376,12 @@ fn called(helpers: Vec<(u32, u32, Body)>, mut calls: BTreeSet<u32>) -> impl Iter
 }
 
 /// The functions that manage blocks: the index, the type and the body of each.
-fn helpers(bytecode: &Prepared, versions: &BTreeMap<usize, Version>) -> Vec<(u32, u32, Body)> {
+fn helpers(bytecode: &Prepared, versions: &BTreeMap<Kind, Version>) -> Vec<(u32, u32, Body)> {
     let [reading, changing] = [false, true].map(|changes| {
-        let codes = versions.iter().filter(|(_, it)| it.changes == changes);
-        codes.map(|(&code, _)| index(0, code)).collect::<Vec<_>>()
+        (versions.iter())
+            .filter(|(kind, version)| kind.item && !kind.closure && version.changes == changes)
+            .map(|(kind, _)| index(0, kind.code))
+            .collect::<Vec<_>>()
     });
     let helpers = [
         (FN_ALLOC, TY_NUMBER, objects::alloc()),
