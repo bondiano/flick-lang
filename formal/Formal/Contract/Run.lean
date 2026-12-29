@@ -9,7 +9,7 @@ and a clause read as an expression whose every result must be an `Int` has no va
 not. A definition a clause names is a function of the program, so it wraps; a method of an
 instance is read as the clause is, as the compiler reads `+` through `Numeric Int`.
 
-`Meets` is the meaning of a contract: for every arguments of the parameters' types at which each
+`Meets` is the meaning of a contract: for all arguments of the parameters' types at which each
 `require` is true, the body has a value, of the result type, and each `ensure` is true of it.
 -/
 
