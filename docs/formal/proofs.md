@@ -238,11 +238,42 @@ What stays trusted:
   - Lean checks every annotation it infers;
   - it translates `refl`, `symm`, `trans`, splits and premises.
 
-## 12. The arithmetic of contracts
+## 12. The contracts of `PureTotalV2`
 
-`flick prove` checks a contract (`require`, `ensure`) in the domain `PureTotalV2`: it reasons over the integers, and each fact about them that is not plain from the path has a certificate. The Omega test finds the certificate (`logic/omega/search.rs`), and `check` in `logic/omega/mod.rs` checks it alone. `formal/Formal/Omega/` mechanizes that checker and the step from the integers to `Int`.
+`flick prove` checks a contract (`require`, `ensure`) in the domain `PureTotalV2`. The prover runs the clauses and the body on unknown arguments and searches for a certificate; the checker (`logic/contract/verify/`) runs them again, takes one part of the certificate for each thing it must know, and searches for nothing. `formal/Formal/Contract/` mechanizes that checker, and `formal/Formal/Omega/` the arithmetic under it.
 
-**The certificate.** A fact is a linear form read as `>= 0`. A certificate derives facts and ends in a negative constant.
+### What a contract means
+
+`Meets` (`Contract/Run.lean`): for all arguments of the parameters' types at which every `require` is true, the body has a value of the result type, and every `ensure` is true of it.
+
+- **The body** computes as the program does: `+`, `-` and negation wrap to signed 32 bits ([numeric policy](../backends/numeric-policy.md)).
+- **A clause** computes over the integers: `x + 1 > x` is true at every `x`. That a result is an `Int` is an obligation of the body, never of a clause. A definition that a clause names is a function of the program and would wrap, so arithmetic in it is refused (`FLICK-T082`). A method of a known instance, as `+` of `Numeric Int`, is read as the clause is, also one that a user wrote.
+- **A comparison of two revisions asks for more.** There a clause to be shown must also have a value, with every intermediate result an `Int` ([revision-comparison.md](revision-comparison.md) §3). One contract does not need that. `HoldsOf.wrapped` (`Contract/Ranged.lean`) joins the two readings: an `ensure` clause that has a value in that sense at the arguments and the result, and that the contract promises, is true as the program itself would compute it.
+
+### The checker
+
+| Form | The certificate has | Without it |
+| - | - | - |
+| `+`, `-`, negation in the body | a refutation of each side of the range | `range`, `lowerBound`, `upperBound` |
+| `if`, `&&`, `\|\|`, a pattern of `Bool` or `Int` | both branches, unless the condition is known | `ifBranches`, `boolBranches`, `patternBranches` |
+| `match` on data | one branch for each constructor of the declaration, in order | `constructorCount`, `constructorName` |
+| the end of a `match` | a refutation: no value is left | `fallthrough`, `fallthroughLive` |
+| an assumed condition | nothing, or a refutation that closes the path | `contradiction` |
+| the same, where it is a `\|\|`, a negated `&&` or a `!=` | both branches | `orBranches`, `andBranches`, `neBranches` |
+| a call of a function with a contract | its name, its `require` clauses at the arguments, and the rest under its `ensure` clauses | `call`, `callee`, `preconditions` |
+| the same in a clause | besides, the range of each integer it passes, also inside a constructor or a tuple | `argument` |
+| each `ensure`, and each `require` of a callee | a refutation of its opposite; `&&` one part for each side | `fact`, `conjunction`, `postconditionCount` |
+
+The last column names the obligation in the model; the Rust checker reports `FLICK-T083` with its own words.
+
+- **`checkFn_sound`:** a function whose certificate is accepted meets its contract, if each function known to the checker by its contract meets that one. It covers every form of the extracted terms: `let`, lambdas, constructors, nested patterns, unfolded definitions, methods of known instances.
+- **`session_sound`:** the functions of a project are checked one after another, in any order. Each that is answered `ok` meets its contract, with no premise left. A function may be assumed only after its own certificate was accepted: before that a call of it is refused (`no_own_contract`), so neither a function nor a circle of functions uses its own conclusion. The compiler finds the order of the calls and refuses a cycle first; the theorem does not rely on either.
+- **`vacuous_sound`:** when no path reaches the body, no arguments satisfy the `require` clauses. The answer is then `vacuous` and not `reached`: the contract holds and promises nothing (`FLICK-T146`).
+- **`session_never`:** a contract that is false for some arguments is never accepted, whatever the certificate.
+
+### Arithmetic
+
+A fact is a linear form read as `>= 0`. The Omega test finds a refutation (`logic/omega/search.rs`), and `check` in `logic/omega/mod.rs` checks it alone. It derives facts and ends in a negative constant.
 
 | Form | Gives | When |
 | - | - | - |
@@ -256,19 +287,37 @@ What stays trusted:
 - **Limits.** A coefficient is an `i128` in Rust. Each operation that can overflow is a checked one there, and in the model the same operation gives nothing outside `[-2^127, 2^127 - 1]`. So a certificate that leaves `i128` is refused, though its facts may have no integer point. Fresh variables past the largest `usize` are refused too; the largest `usize` is a parameter of the model, since hosts differ. The search has a budget of its own: when it runs out there is no certificate, and nothing here says that one is found.
 - **Reports.** `check` answers only yes or no. Around it, a certificate that is missing or does not check is `FLICK-T083`, a form that leaves `i128` is `FLICK-T084`, and a literal outside `Int` is `FLICK-T082` (`Failure` in the model).
 
-**From integers to `Int`.** `Int` wraps to 32 bits ([numeric policy](../backends/numeric-policy.md)). So each `+`, `-` and negation a body evaluates has two certificates, that its result is not below `-2147483648` and not above `2147483647` on its path (`logic/contract/verify/ops.rs`).
+**From integers to `Int`.** Each `+`, `-` and negation a body evaluates has two certificates, that its result is not below `-2147483648` and not above `2147483647` on its path (`logic/contract/verify/ops.rs`). `formal/Formal/Omega/Range.lean` states what they give for an expression alone:
 
 - **`range_sound`:** one accepted pair bounds the result at every point of the path.
 - **`verify_sound`:** in an accepted expression of literals, names, `+`, `-` and negation, every intermediate result is in range, and the linear form has its value.
 - **`body_wrapped`:** for every `Int` arguments that satisfy the facts the contract assumes, wrapping arithmetic computes the value over the integers. An accepted comparison of two such values is therefore the program's.
 - **`never_accepted`:** if some allowed arguments take an intermediate result out of range, no certificate gets the body accepted. The last result may still look right: `x + 1 - 1` wraps back to `x` at every `x` (`looks_right`).
 
-Each theorem is about one body under the facts of one contract. A comparison of two revisions ([revision-comparison.md](revision-comparison.md) §8) uses it once for each side, and neither side gives the other a fact.
+### Replays
 
-**Replays.** `just formal-proofs` writes `formal/FormalCert/Gen/Omega.lean` (`logic/contract/tests/replay.rs`, test-only). It has certificates of the search and of the contract prover, and altered ones: a wrong divisor, a fresh variable that is not fresh, a split with a gap, an omitted branch, a missing range check, a number past `i128`. Lean's checker gives each the answer the Rust checker gave. Beside a refused certificate of facts that hold somewhere stands an integer point where they do, with values written by hand. A test fails when the file is stale.
+`just formal-proofs` writes two files from the compiler, and a test fails when one is stale.
 
-**What stays trusted:**
-- that the Rust code does what the model does. The replays compare the two on examples; no theorem relates them. Two readings are ours: a term is found by binary search in Rust and from the left in the model, and Rust's division by a positive number is the model's;
-- the facts of a path and the order of its operations, which the contract checker derives from the body.
+- **`FormalCert/Gen/Omega.lean`** (`logic/contract/tests/replay.rs`) has certificates of the search and of range obligations, and altered ones: a wrong divisor, a fresh variable that is not fresh, a split with a gap, an omitted branch, a missing range check, a number past `i128`. Beside a refused certificate of facts that hold somewhere stands an integer point where they do, with values written by hand.
+- **`FormalCert/Gen/Contract.lean`** (`ir/lower/contracts/replay_tests.rs`) has a small project, checked and lowered from source: a `consume`, an increment that would overflow, a caller that has to guard its call, a state machine with a closed state, and contracts called in clauses.
+  - Each function with an accepted certificate has the theorem that it meets its contract.
+  - Eleven altered certificates are refused, each on its own and with the obligation it fails. Six omit a part: a branch (`ifBranches`), a constructor (`constructorCount`), a range (`range`), the range of an argument (`argument`), a call (`call`), a postcondition (`postconditionCount`). Five claim what is not shown: a fact the path does not have (`fact`), an impossible path (`leaf`), a bound (`upperBound`), a precondition (`fact`), another callee (`callee`).
+  - Two functions whose certificates assume each other's contracts are refused in a session, though each certificate is right once the other contract is known.
+  - Six changes of the source are checked with the old certificates: of a body, of a guard, of a `require`, of a helper that a clause names, of the promise a caller relies on, and of the state machine. Where the prover finds other certificates for the change, those are checked too. With a callee that promises less, the callee is then accepted and its caller is not.
+  - Where a contract is false, arguments written by hand show it. So no certificate of it can be accepted, not only the old one.
 
-**Not covered yet (#2435):** `let`, branches, dead paths, calls of a contracted function, matches, and what a clause itself evaluates to. The budgets of steps and depth are not in the model; they only refuse more.
+Lean's checker gives each certificate the answer the Rust checker gave. The replays belong to this repository: `flick prove` neither needs nor runs Lean.
+
+### What stays trusted
+
+- **The Rust code.** That it does what the model does is compared on the replays, and no theorem relates them. Four readings are ours: names are numbers; a certificate names a callee with its module, which Rust leaves out and takes from the term; a coefficient is found by binary search in Rust and from the left in the model; and Rust undoes the changes of a branch where the model copies the state.
+- **What comes before the checker:** the parser, the type checker, the lowering to IR, the extraction of terms from it (`logic/contract/term/`), the types of the data, and which instance a method belongs to.
+- **What comes after:** the compiler and the runtimes that run the program.
+
+### Limits
+
+- **Budgets.** Steps and depth are not in the model, which has fuel instead. Both only refuse more (`FLICK-T084`).
+- **Types.** The model checks the arguments of a call and the result of a body against the types of the contract, where Rust relies on the type checker. So the theorems assume nothing of the body.
+- **Refusals before the certificate.** A function with effects, dictionaries, recursion or a foreign part is refused before any certificate is read (`FLICK-T082`). The model has no such functions, and nothing here says that one is accepted.
+- **Types applied through a class parameter** have no form in the model. No contract admits one.
+- **The search.** Nothing here says that a true contract gets a certificate.

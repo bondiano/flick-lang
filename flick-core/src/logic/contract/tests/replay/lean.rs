@@ -2,13 +2,14 @@
 
 use std::fmt::Write as _;
 
+use super::super::super::lean::{int, linear, list, proof_of, range, terms_of};
 use super::super::super::state::{
     BoolFormula, PathState, SymVal, eval_int_cmp, expect_int, lin_add, lin_const, lin_sub,
 };
-use super::super::super::{ContractFailure, IntBinOp, LeafCert, RangeCert, Term, TermKind};
+use super::super::super::{ContractFailure, IntBinOp, Term, TermKind};
 use super::super::{lang, span};
 use super::{Body, Refutation};
-use crate::logic::omega::{Linear, Proof, Step};
+use crate::logic::omega::Linear;
 
 pub(super) fn header() -> String {
     format!(
@@ -227,52 +228,6 @@ fn exp(term: &Term, params: &[&str]) -> String {
     }
 }
 
-fn range(cert: &RangeCert) -> String {
-    let leaf = |leaf: &LeafCert| match leaf {
-        LeafCert::Trivial => ".trivial".to_owned(),
-        LeafCert::Omega(proof) => format!("(.omega {})", proof_of(proof)),
-    };
-    format!("⟨{}, {}⟩", leaf(&cert.lower), leaf(&cert.upper))
-}
-
-fn proof_of(proof: &Proof) -> String {
-    match proof {
-        Proof::Absurd(i) => format!("(.absurd {i})"),
-        Proof::Derive(steps, rest) => format!("(.derive {} {})", list(steps, step), proof_of(rest)),
-        Proof::Split(form, left, right) => format!(
-            "(.split {} {} {})",
-            linear(form),
-            proof_of(left),
-            proof_of(right)
-        ),
-    }
-}
-
-fn step(step: &Step) -> String {
-    match step {
-        Step::Comb(parts) => format!(
-            ".comb {}",
-            list(parts, |(i, c)| format!("({i}, {})", int(*c)))
-        ),
-        Step::Tighten(i, d) => format!(".tighten {i} {}", int(*d)),
-        Step::Fresh { eq, neg, m, form } => {
-            format!(".fresh {eq} {neg} {} {}", int(*m), linear(form))
-        }
-    }
-}
-
-fn linear(f: &Linear) -> String {
-    format!(
-        "⟨{}, {}⟩",
-        terms_of(&f.coeffs),
-        int(f.constant).trim_matches(['(', ')'])
-    )
-}
-
-fn terms_of(terms: &[(usize, i128)]) -> String {
-    list(terms, |(x, a)| format!("({x}, {a})"))
-}
-
 /// A fact as one reads it.
 fn read(f: &Linear) -> String {
     let mut out = String::new();
@@ -290,19 +245,4 @@ fn read(f: &Linear) -> String {
         (false, c) => write!(out, " + {c}"),
     };
     format!("`{out} >= 0`")
-}
-
-fn int(n: i128) -> String {
-    if n < 0 {
-        format!("({n})")
-    } else {
-        n.to_string()
-    }
-}
-
-fn list<T>(items: &[T], show: impl Fn(&T) -> String) -> String {
-    format!(
-        "[{}]",
-        items.iter().map(show).collect::<Vec<_>>().join(", ")
-    )
 }

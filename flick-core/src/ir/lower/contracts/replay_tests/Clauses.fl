@@ -1,0 +1,31 @@
+module Shop.Clauses exposing (..)
+
+bounded : Int -> Int
+let bounded x
+where
+  ensure (fun r -> r == 0 && x <= 2147483647)
+=
+  0
+
+within : Int -> Int
+let within y
+where
+  require (y <= 100)
+  ensure (fun r -> bounded (y + 1) == r)
+=
+  0
+
+wrong : Int -> Int
+let wrong y
+where
+  ensure (fun r -> r == 0 && bounded (y + 1) == 0 && y <= 2147483646)
+=
+  0
+
+absurd : Int -> Int
+let absurd z
+where
+  require (z == 2147483647)
+  ensure (fun r -> r == 1)
+=
+  wrong z
