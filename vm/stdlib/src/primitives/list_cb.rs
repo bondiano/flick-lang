@@ -64,8 +64,10 @@ pub struct GenericListCbState<H: ListVmHeap> {
     /// Whether a map changes `list` itself, which nothing else has.
     pub(super) in_place: bool,
     pub(super) acc: Option<H::Val>,
-    pub(super) out: Vec<H::Val>,
-    pub(super) out_second: Vec<H::Val>,
+    /// The object of an earlier item, for the next one.
+    pub(super) spare: H::Val,
+    pub(super) out: H::Out,
+    pub(super) out_second: H::Out,
     pub(super) call: CallStage,
     pub(super) direct_entry: Option<(usize, bool)>,
 }
@@ -123,30 +125,22 @@ impl<H: ListVmHeap> GenericListCbState<H> {
 
     /// Transfers all owned heap roots kept alive by this state into `roots` for
     /// error, exception, effect-discard, or interruption unwinding.
-    pub fn drain_roots(self, roots: &mut Vec<H::Val>) {
-        roots.push(self.cb);
-        roots.push(self.list);
-        if let Some(acc) = self.acc {
-            roots.push(acc);
-        }
-        roots.extend(self.out);
-        roots.extend(self.out_second);
+    pub fn drain_roots(mut self, roots: &mut Vec<H::Val>) {
+        self.take_owned_roots(roots);
     }
 
-    pub(super) fn take_owned_roots(&mut self) -> Vec<H::Val> {
-        let mut roots = Vec::with_capacity(3 + self.out.len() + self.out_second.len());
-        roots.push(mem::replace(&mut self.cb, H::unit_val()));
-        roots.push(mem::replace(&mut self.list, H::unit_val()));
-        if let Some(acc) = self.acc.take() {
-            roots.push(acc);
+    fn take_owned_roots(&mut self, roots: &mut Vec<H::Val>) {
+        for root in [&mut self.cb, &mut self.list, &mut self.spare] {
+            roots.push(mem::replace(root, H::unit_val()));
         }
-        roots.append(&mut self.out);
-        roots.append(&mut self.out_second);
-        roots
+        roots.extend(self.acc.take());
+        H::drain_out(&mut self.out, roots);
+        H::drain_out(&mut self.out_second, roots);
     }
 
     pub(super) fn drop_all_mut(&mut self, heap: &mut H) -> Result<(), Error> {
-        let roots = self.take_owned_roots();
+        let mut roots = Vec::with_capacity(4);
+        self.take_owned_roots(&mut roots);
         heap.drop_vals(roots)
     }
 
@@ -155,11 +149,11 @@ impl<H: ListVmHeap> GenericListCbState<H> {
     }
 
     /// The item at `index`, which the list keeps unless a map changes it in place.
-    pub(super) fn elem(&self, heap: &mut H, index: usize) -> Result<H::Val, Error> {
+    pub(super) fn elem(&mut self, heap: &mut H, index: usize) -> Result<H::Val, Error> {
         if self.in_place {
-            return heap.swap_item(&self.list, index, H::unit_val());
+            return heap.take_item(&self.list, index, &mut self.spare);
         }
-        heap.elem_dup(self.backing, self.offset + index)
+        heap.elem_dup(self.backing, self.offset + index, &mut self.spare)
     }
 
     /// Resumes `self` in place after a cached unary or binary direct callback returns.
@@ -268,11 +262,7 @@ pub fn start_list_cb_on<H: ListVmHeap>(
         ListCallbackIntrinsic::Map | ListCallbackIntrinsic::MapIndexed
     );
     let in_place = is_map && heap.is_own_list(&list)?;
-    let out = if is_map && !in_place {
-        Vec::with_capacity(len)
-    } else {
-        Vec::new()
-    };
+    let room = if is_map && !in_place { len } else { 0 };
     let idx = if op == ListCallbackIntrinsic::FoldRight {
         len
     } else {
@@ -288,8 +278,9 @@ pub fn start_list_cb_on<H: ListVmHeap>(
         idx,
         in_place,
         acc,
-        out,
-        out_second: Vec::new(),
+        spare: H::unit_val(),
+        out: H::new_out(room),
+        out_second: H::new_out(0),
         call: CallStage::First,
         direct_entry: None,
     });

@@ -7,7 +7,7 @@ use flick_vm_core::flat::cold::{FlatQueueState, FlatQueueStatus};
 use flick_vm_core::flat::{FlatHeap, FlatVal, TAG_NONE, TAG_SOME};
 use flick_vm_core::{Error, QueueStrategy};
 
-use super::flat_hamt_hash::{alloc_list, alloc_tuple, flat_charge, slice_vals};
+use super::flat_hamt_hash::{alloc_list, alloc_tuple, flat_charge};
 use super::flat_list::make_slice;
 use super::flat_queue_take;
 
@@ -169,20 +169,6 @@ fn offer_park(
     Ok(FlatVal::from_int(wid))
 }
 
-fn dup_slice_checked(heap: &mut FlatHeap, vals: &[FlatVal]) -> Result<Vec<FlatVal>, Error> {
-    let mut owned = Vec::with_capacity(vals.len());
-    for &v in vals {
-        match heap.dup(v) {
-            Ok(dv) => owned.push(dv),
-            Err(err) => {
-                heap.drop_values(owned)?;
-                return Err(err);
-            }
-        }
-    }
-    Ok(owned)
-}
-
 #[inline(never)]
 fn offer_all_fast(
     heap: &mut FlatHeap,
@@ -215,8 +201,7 @@ fn offer_all_fast(
             flat_charge(fuel, len)?;
             let extra = len.saturating_mul(8);
             heap.check_queue_growth(extra)?;
-            let vals = slice_vals(heap, xs)?;
-            let owned = dup_slice_checked(heap, &vals)?;
+            let owned = heap.items(xs)?;
             heap.with_queue_mut(ptr, |q| q.items.extend(owned))?;
             heap.check_byte_limit()?;
             let empty = alloc_list(heap, &[])?;
@@ -235,8 +220,7 @@ fn offer_all_fast(
             let push_cnt = len - push_from;
             flat_charge(fuel, push_cnt)?;
             let evict_cnt = cur_len.saturating_add(push_cnt).saturating_sub(cap_n);
-            let all_vals = slice_vals(heap, xs)?;
-            let owned = dup_slice_checked(heap, &all_vals[push_from..push_from + push_cnt])?;
+            let owned = heap.items_in(xs, push_from..len)?;
             let evicted = heap.with_queue_mut(ptr, |q| {
                 let take_n = evict_cnt.min(q.items.len());
                 let evicted: Vec<FlatVal> = q.items.drain(..take_n).collect();
@@ -254,8 +238,7 @@ fn offer_all_fast(
             if push_cnt > 0 {
                 flat_charge(fuel, push_cnt)?;
                 heap.check_queue_growth(push_cnt.saturating_mul(8))?;
-                let all_vals = slice_vals(heap, xs)?;
-                let owned = dup_slice_checked(heap, &all_vals[..push_cnt])?;
+                let owned = heap.items_in(xs, 0..push_cnt)?;
                 heap.with_queue_mut(ptr, |q| q.items.extend(owned))?;
                 heap.check_byte_limit()?;
             }

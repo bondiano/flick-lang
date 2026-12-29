@@ -19,7 +19,7 @@ use super::super::layout::{
 use super::counts::{NEW_POINTER, address, push};
 use super::emit::{FIRST_SLOT, SLOTS};
 use super::loops::NO_LOOP;
-use super::sections::TY_APPLY;
+use super::types::TY_APPLY;
 use super::{FN_ANSWER, FN_RELEASE, FN_SETTLE, IMP_KEEP};
 
 /// Stands for the code of a closure, as no closure has it.

@@ -3,9 +3,9 @@
 use flick_core::ir::BinOp;
 use flick_core::ir::memory::{FloatIntrinsic, Intrinsic, ValueRep};
 use flick_vm_core::flat::{
-    FieldId, FlatVal, HEADER_WORDS, OBJ_AGGREGATE, OBJ_CLOSURE, OBJ_RECORD, TAG_NONE, TAG_SOME,
-    TagId, UNKNOWN_TABLE_IDX, block_size, pack_word0, pack_word1, tagged_header, word1_aux_id,
-    word1_meta,
+    FieldId, FlatVal, HEADER_WORDS, OBJ_AGGREGATE, OBJ_CLOSURE, OBJ_RECORD, TAG_LIST, TAG_NONE,
+    TAG_SOME, TagId, UNKNOWN_TABLE_IDX, block_size, pack_word0, pack_word1, tagged_header,
+    word1_aux_id, word1_meta,
 };
 use wasm_encoder::{BlockType, Instruction as I};
 
@@ -16,14 +16,20 @@ use super::super::layout::{TAG_INT, TAG_PTR};
 use super::counts::{NEW_POINTER, address};
 use super::dictionaries::{self, emit_dictionary};
 use super::emit::{
-    AUX, FIRST_SLOT, META, bail_if, emit_constant, emit_expect_object, emit_field_slot,
-    emit_has_tag, emit_view_of, set_slot,
+    AUX, FIRST_SLOT, META, bail_if, emit_constant, emit_expect_object, emit_field_index,
+    emit_has_tag, emit_view_of, push_field, set_slot,
 };
-use super::lists::emit_append;
-use super::patterns::{emit_bindings, is_covered};
-use super::strings::{self, emit_join, emit_literal, emit_number, emit_show};
+use super::flat_items::emit_read_item;
+use super::found_items::emit_go_on;
+use super::joins::emit_append;
+use super::pattern_facts::is_covered;
+use super::patterns::emit_bindings;
+use super::strings::{
+    self, emit_join, emit_literal, emit_number, emit_return_after_bailout, emit_show,
+};
 use super::{
-    FN_ALLOC, FN_REUSE, FN_UNIQUE, MOST_FIELDS, bigs, builds, callbacks, reads, sorts, wide,
+    FN_ALLOC, FN_FLATTEN, FN_REUSE, FN_UNIQUE, MOST_FIELDS, bigs, builds, callbacks, reads, sorts,
+    wide,
 };
 use crate::flat_tables::compile_record_names;
 use crate::opcode::{Instr, Prepared as EnginePrepared, ValueSource};
@@ -111,7 +117,7 @@ pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, instr: &Instr) -> bool {
             } else {
                 let values: Vec<_> = fields.iter().chain(dicts).map(|&at| em.slot(at)).collect();
                 emit_constructor(em, tag, fields.len(), &values);
-                set_pointer(em, *dst);
+                set_constructed(em, *dst, tag, &values);
             }
         }
         Instr::Reuse {
@@ -391,7 +397,26 @@ fn emit_reuse(
     emit_reused(em, token, values.len());
     let header = constructor_header(tag, fields.len(), values.len());
     fill_reused(em, header, &values);
+    set_constructed(em, dst, tag, &values);
+}
+
+/// Sets `dst` to a pointer to the new object at `s_i32_1`, which was made of
+/// `values`. A list gets the layout for its items.
+fn set_constructed(em: &mut FnEmitter<'_, '_>, dst: usize, tag: TagId, values: &[u32]) {
     set_pointer(em, dst);
+    if tag != TAG_LIST || values.is_empty() {
+        return;
+    }
+    push_ops(
+        em,
+        &[I::LocalGet(em.s_i32_1), I::I64Load(mem0(FIRST_SLOT, 3))],
+    );
+    emit_has_tag(em, TAG_PTR);
+    em.push_if(BlockType::Empty);
+    push_ops(em, &[I::LocalGet(em.slot(dst)), I::Call(FN_FLATTEN)]);
+    set_slot(em, dst);
+    emit_return_after_bailout(em);
+    em.pop_end();
 }
 
 /// Bails out when the local `value` points to an aggregate, which is no
@@ -448,9 +473,22 @@ fn emit_update(
     emit_expect_object(em, OBJ_RECORD);
     push_ops(em, &[I::LocalGet(object), I::Call(FN_UNIQUE)]);
     keep_block(em);
+    emit_set_fields(em, em.s_i32_1, labels, values);
+    set_pointer(em, dst);
+}
+
+/// Replaces the fields `labels` of the record at `record`, which nothing else has.
+/// The record has the header at `s_i32_1`.
+pub(super) fn emit_set_fields(
+    em: &mut FnEmitter<'_, '_>,
+    record: u32,
+    labels: &[String],
+    values: &[usize],
+) {
     let (field, old) = (em.s_i32_2, em.s_i64_0);
     for (label, &value) in labels.iter().zip(values) {
-        emit_field_slot(em, FieldId::intern(label));
+        emit_field_index(em, FieldId::intern(label));
+        push_field(em, record);
         push_ops(
             em,
             &[
@@ -467,11 +505,10 @@ fn emit_update(
         ]);
         em.drop_value(old);
     }
-    set_pointer(em, dst);
 }
 
-/// Leaves whether the item at `index` of `list` is there, with the list in
-/// `s_i64_0` and the address of the item, short of a header, in `s_i32_1`.
+/// Leaves whether the item at `index` of `list` is there, for [`emit_read_item`], with
+/// the list in `s_i64_0`.
 fn emit_find_item(em: &mut FnEmitter<'_, '_>, index: usize, list: usize) {
     let (index, value) = (em.slot(index), em.slot(list));
     em.f.instruction(&I::LocalGet(index));
@@ -485,15 +522,11 @@ fn emit_find_item(em: &mut FnEmitter<'_, '_>, index: usize, list: usize) {
         &[
             I::LocalGet(value),
             I::LocalSet(em.s_i64_0),
-            I::LocalGet(em.s_i32_1),
             I::LocalGet(em.s_i32_2),
             I::LocalGet(index),
             I::I32WrapI64,
             I::I32Add,
-            I::I32Const(3),
-            I::I32Shl,
-            I::I32Add,
-            I::LocalSet(em.s_i32_1),
+            I::LocalSet(em.s_i32_2),
             // no list has 2^31 items, so this also refuses a negative index
             I::LocalGet(index),
             I::I32WrapI64,
@@ -508,15 +541,7 @@ pub(super) fn emit_list_get(em: &mut FnEmitter<'_, '_>, dst: usize, index: usize
     let (kept, item) = (em.s_i64_0, em.s_i64_1);
     emit_find_item(em, index, list);
     em.push_if(BlockType::Empty);
-    push_ops(
-        em,
-        &[
-            I::LocalGet(em.s_i32_1),
-            I::I64Load(mem0(FIRST_SLOT, 3)),
-            I::LocalSet(item),
-        ],
-    );
-    em.dup_value(item);
+    emit_read_item(em, item);
     emit_constructor(em, TAG_SOME, 1, &[item]);
     set_pointer(em, dst);
     em.push_else();
@@ -525,29 +550,26 @@ pub(super) fn emit_list_get(em: &mut FnEmitter<'_, '_>, dst: usize, index: usize
     em.drop_value(kept);
 }
 
-/// The test of `Instr::ListGetBranch`, which leaves whether the item is there
-/// and puts it into `dst`.
+/// Emits `Instr::ListGetBranch`.
 pub(super) fn emit_list_find(
     em: &mut FnEmitter<'_, '_>,
     dst: Option<usize>,
-    index: usize,
-    list: usize,
+    (index, list): (usize, usize),
+    (some_pc, none_pc): (usize, usize),
 ) {
     let kept = em.s_i64_0;
     emit_find_item(em, index, list);
-    let found = em.s_i32_2;
-    em.f.instruction(&I::LocalTee(found));
     em.push_if(BlockType::Empty);
+    let is_clean = em.f.is_clean;
     if let Some(dst) = dst {
-        push_ops(
-            em,
-            &[I::LocalGet(em.s_i32_1), I::I64Load(mem0(FIRST_SLOT, 3))],
-        );
-        set_slot(em, dst);
-        let item = em.slot(dst);
-        em.dup_value(item);
+        emit_go_on(em, some_pc, dst, kept);
+    } else {
+        em.drop_value(kept);
+        em.go_to(some_pc);
     }
-    em.pop_end();
+    em.push_else();
+    em.f.is_clean = is_clean;
     em.drop_value(kept);
-    em.f.instruction(&I::LocalGet(found));
+    em.go_to(none_pc);
+    em.pop_end();
 }

@@ -18,8 +18,14 @@ mod heap_control;
 mod heap_dictionaries;
 #[path = "native_regions_support/heap_equality.rs"]
 mod heap_equality;
+#[path = "native_regions_support/heap_flat_lists.rs"]
+mod heap_flat_lists;
 #[path = "native_regions_support/heap_generators.rs"]
 mod heap_generators;
+#[path = "native_regions_support/heap_items_in_lists.rs"]
+mod heap_items_in_lists;
+#[path = "native_regions_support/heap_known_closures.rs"]
+mod heap_known_closures;
 #[path = "native_regions_support/heap_lists.rs"]
 mod heap_lists;
 #[path = "native_regions_support/heap_loop_entries.rs"]

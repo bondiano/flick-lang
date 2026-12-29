@@ -107,7 +107,15 @@ inductive ObjKind where
   | reuseToken
   | cold
   | free
+  | flatList
   deriving DecidableEq, Repr, BEq
+
+/-- The header an item of a flat list would have as an object of its own, with
+its count of fields. A flat list has it once, for all of its items. -/
+inductive ItemHeader where
+  | tagged (tagId ordCount arity : Nat)
+  | record (shapeId arity : Nat)
+  deriving DecidableEq, Repr
 
 /-- How a C struct appears as a Flick value (Rust `CKind`), with its tag or
 shape interned. A tagged-record struct is the record inside a tagged wrapper. -/
@@ -135,7 +143,9 @@ deriving instance Repr for CTy, CLay
 
 /-- Inline / cold payload stored at a flat word slot `p`. A `cStruct` is a
 plain-data C struct (Rust `CStructData`): its C bytes, and per field the owned
-heap object of a field a register cannot hold unboxed, else `unit`. -/
+heap object of a field a register cannot hold unboxed, else `unit`. A
+`flatList` keeps the fields of its `len` items side by side in `words` (Rust
+`OBJ_FLAT_LIST`). -/
 inductive FlatPayload where
   | i64 (v : Int)
   | u64 (v : Nat)
@@ -147,6 +157,7 @@ inductive FlatPayload where
   | reuseToken (kind : ReuseKind) (cap : Nat) (layout : Option CellLayout)
   | cold (obj : HeapObj)
   | cStruct (layout : CLay) (bytes : List UInt8) (boxed : List FlatVal)
+  | flatList (header : ItemHeader) (len : Nat) (words : List FlatVal)
   deriving Repr
 
 /-- Flat heap slot holding a compact 2-word-equivalent header (`kind`, `rc`) and payload. -/
@@ -208,6 +219,7 @@ def FlatPayload.children : FlatPayload → List FlatVal
   | .closure _ cs => cs
   | .aggregate _ _ fs => fs
   | .cStruct _ _ boxed => boxed
+  | .flatList _ _ words => words
   | _ => []
 
 def FlatHeap.dropVal (fuel : Nat) (h : FlatHeap) : FlatVal → FlatHeap

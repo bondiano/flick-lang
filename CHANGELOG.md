@@ -152,6 +152,19 @@ break programs.
   used to copy the list each time. `List.map` does so too, with the list and the
   records in it: a pass over 10,000 rows makes no new objects for them and is
   four times faster.
+- On the VM, a list of records, of tuples or of values of a type with one
+  constructor [keeps their fields side by side](docs/src/content/docs/handbook/vm-tiers.md),
+  without an object for each item, if an item has up to 8 fields and none of
+  them is a `Ref`. 10,000 rows are 25 objects in all and were 20,025. Native
+  code reads and changes the fields in the list: a pass that changes a field of
+  each row and sums them up is twice as fast, and a loop that reads a field of an
+  item found by `List.at` 1.7 times. `List.set` with a new record and `List.sort`
+  of such a list are 1.2 times slower, and interpreted code that goes through one
+  up to 1.2 times.
+- On the VM, native code calls a function that `List.fold_left`, `List.map` and
+  the like are given directly when it is known there, with both arguments at
+  once in a fold. A fold over numbers is 2.9 times faster. A call with an `if`
+  in an argument makes no closures any more.
 - [`Stream.Keyed`](docs/src/content/docs/reference/ui.md) keeps the rows a
   query selects, their count and their totals up to date from changes of
   single rows, without reading the others again. `Atom.keyed` shows such a

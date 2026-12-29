@@ -110,6 +110,8 @@ impl RegionFacts {
                 unknown.extend(closures_made(function));
             }
         }
+        // a list function applies them to its items
+        unknown.extend(bytecode.binary_closures.values());
         unknown.extend(plan.entries.iter().map(|entry| entry.code));
         // the part after a call that was suspended knows nothing of what came before
         let is_suspended = |code: &usize| rests.contains(*code) || rests.of(*code).next().is_some();

@@ -6,8 +6,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use flick_core::ir::memory::{DebugFunction, MemorySpan, NoAllocCode, Program};
 
+use super::flat_tables::sole_tags;
 use super::no_alloc_steps::{Refusal, Step, steps};
-use super::opcode::{PrepareError, Prepared, StackNeed};
+use super::opcode::{Instr, PrepareError, Prepared, StackNeed};
 
 /// The calls of each function that a marked one reaches.
 type Calls = BTreeMap<usize, Vec<(Option<MemorySpan>, Step)>>;
@@ -45,7 +46,18 @@ pub fn confirm_no_alloc(program: &Program, prepared: &mut Prepared) -> Result<()
     for (code, need) in needs {
         prepared.functions[code].reserve = Some(need);
     }
+    prepared.flat_tables.sole_tags = sole_tags(prepared);
     Ok(())
+}
+
+/// Whether a confirmed function reads an item of a list as a value. A list that
+/// keeps the fields of its items side by side would need an object for that, so no
+/// list of such a program does.
+pub(super) fn reads_items(prepared: &Prepared) -> bool {
+    (prepared.functions.iter())
+        .filter(|function| function.reserve.is_some())
+        .flat_map(|function| &function.instructions)
+        .any(|instr| matches!(instr, Instr::ListGetBranch { dst: Some(_), .. }))
 }
 
 fn walk(

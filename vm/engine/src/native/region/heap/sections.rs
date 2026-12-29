@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use wasm_encoder::{
-    ConstExpr, ElementSection, Elements, EntityType, ExportKind, ExportSection, GlobalSection,
-    GlobalType, ImportSection, MemoryType, RefType, TableSection, TableType, TypeSection, ValType,
+    ConstExpr, EntityType, ExportKind, ExportSection, GlobalSection, GlobalType, ImportSection,
+    MemoryType, ValType,
 };
 
 use super::super::body::SHARES_MEMORY;
@@ -12,29 +12,11 @@ use super::super::layout::{
     GL_BAILOUT_CODE, GL_CACHE_BASE, GL_FUEL, GL_HEAP_BASE, GL_NOTES, GL_UNWIND_LOOP, val_uninit,
 };
 use super::super::select::RegionPlan;
-use super::select::HeapPlan;
+use super::types::{TY_FIELD_SLOT, TY_NUMBER, TY_NUMBER_OP, TY_TEXT};
 use super::{
-    FN_NO_CODE, IMP_CLOSURE_CODE, IMP_FIELD_SLOT, IMP_GROW, IMP_KEEP, IMP_LOG_FULL, IMP_METHOD,
-    IMP_NUMBER, IMP_TEXT,
+    IMP_CLOSURE_CODE, IMP_FIELD_SLOT, IMP_GROW, IMP_KEEP, IMP_LOG_FULL, IMP_METHOD, IMP_NUMBER,
+    IMP_TEXT,
 };
-
-pub(super) const TY_FIELD_SLOT: u32 = 0;
-/// From one number to another: `alloc` and most imports.
-pub(super) const TY_NUMBER: u32 = 1;
-pub(super) const TY_APPLY: u32 = 2;
-pub(super) const TY_RESET: u32 = 3;
-pub(super) const TY_RELEASE: u32 = 4;
-pub(super) const TY_EMPTY: u32 = 5;
-pub(super) const TY_REUSE: u32 = 6;
-pub(super) const TY_UNIQUE: u32 = 7;
-pub(super) const TY_TEXT: u32 = 8;
-pub(super) const TY_ORDER: u32 = 9;
-pub(super) const TY_STRING: u32 = 10;
-pub(super) const TY_NUMBER_OP: u32 = 11;
-pub(super) const TY_WIDE: u32 = 12;
-pub(super) const TY_SORT: u32 = 13;
-pub(super) const TY_SETTLE: u32 = 14;
-pub(super) const TYPES: u32 = 15;
 
 /// The heap commits its own pages, so the module may reach all of them.
 pub(super) const HEAP_PAGES: u64 = 1 << 16;
@@ -74,94 +56,6 @@ pub(super) fn imports() -> ImportSection {
         imports.import("flick_vm", "memory", memory(None));
     }
     imports
-}
-
-/// The types whose indices are constants.
-pub(super) fn fixed_types() -> TypeSection {
-    let mut types = TypeSection::new();
-    types
-        .ty()
-        .function([ValType::I32, ValType::I32], [ValType::I32]);
-    types.ty().function([ValType::I32], [ValType::I32]);
-    types
-        .ty()
-        .function([ValType::I64, ValType::I64], [ValType::I64]);
-    types.ty().function(
-        [
-            ValType::I32,
-            ValType::I32,
-            ValType::I64,
-            ValType::I32,
-            ValType::I32,
-        ],
-        [],
-    );
-    types.ty().function([ValType::I32], []);
-    types.ty().function([ValType::I64], [ValType::I64]);
-    types
-        .ty()
-        .function([ValType::I64, ValType::I32], [ValType::I32]);
-    types.ty().function([ValType::I64], [ValType::I32]);
-    types
-        .ty()
-        .function([ValType::I32, ValType::I64, ValType::I64], [ValType::I32]);
-    types
-        .ty()
-        .function([ValType::I64, ValType::I64], [ValType::I32]);
-    types.ty().function([ValType::I32], [ValType::I64]);
-    types
-        .ty()
-        .function([ValType::I32, ValType::I64, ValType::I64], [ValType::I64]);
-    types
-        .ty()
-        .function([ValType::I64, ValType::I32], [ValType::I64]);
-    types.ty().function(
-        [
-            ValType::I64,
-            ValType::I64,
-            ValType::I64,
-            ValType::I32,
-            ValType::I32,
-        ],
-        [ValType::I64],
-    );
-    types
-        .ty()
-        .function([ValType::I32, ValType::I64], [ValType::I64]);
-    types
-}
-
-pub(super) fn closure_table(
-    plan: &HeapPlan,
-    func_index_by_code: &BTreeMap<usize, u32>,
-) -> (TableSection, ElementSection) {
-    let bytecode = &plan.bytecode;
-    // every code has a place, so a closure leads to its own without a search
-    let table_len = u64::try_from(bytecode.functions.len()).expect("functions fit u64");
-    let mut tables = TableSection::new();
-    tables.table(TableType {
-        element_type: RefType::FUNCREF,
-        minimum: table_len,
-        maximum: Some(table_len),
-        table64: false,
-        shared: false,
-    });
-    let targets: Vec<u32> = (bytecode.functions.iter().enumerate())
-        .map(|(code, function)| match func_index_by_code.get(&code) {
-            Some(&index) if plan.rests.contains(code) => index,
-            Some(&index) if function.params.len() == 2 && !plan.cut.at_start.contains(&code) => {
-                index
-            }
-            _ => FN_NO_CODE,
-        })
-        .collect();
-    let mut elements = ElementSection::new();
-    elements.active(
-        Some(0),
-        &ConstExpr::i32_const(0),
-        Elements::Functions(targets.into()),
-    );
-    (tables, elements)
 }
 
 pub(super) fn exports(

@@ -2,6 +2,7 @@
 
 #![cfg(feature = "wasm-region-emit")]
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use wasm_encoder::{BlockType, BranchHint, Encode, Function, Instruction as I, ValType};
@@ -30,6 +31,8 @@ pub(crate) struct Body {
     pub(crate) slots: Range<u32>,
     /// Whether the instruction that is emitted has changed nothing so far.
     pub(crate) is_clean: bool,
+    /// The functions it calls by their indices.
+    pub(super) calls: BTreeSet<u32>,
 }
 
 /// What an instruction takes after the address.
@@ -60,6 +63,7 @@ impl Body {
             unlikely: Vec::new(),
             slots: 0..0,
             is_clean: false,
+            calls: BTreeSet::new(),
         }
     }
 
@@ -67,6 +71,9 @@ impl Body {
         let access = access(instruction);
         if SHARES_MEMORY && let Some(access) = &access {
             self.add_base(access);
+        }
+        if let I::Call(function) | I::ReturnCall(function) = instruction {
+            self.calls.insert(*function);
         }
         match instruction {
             I::If(_) | I::Block(_) => self.depth += 1,

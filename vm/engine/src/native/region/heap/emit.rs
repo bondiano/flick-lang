@@ -3,8 +3,8 @@
 
 use flick_core::ir::memory::{Intrinsic, ListIntrinsic};
 use flick_vm_core::flat::{
-    FieldId, FlatVal, OBJ_AGGREGATE, OBJ_CLOSURE, OBJ_FLAG_COLD_PAYLOAD, OBJ_LIST, OBJ_LIST_SLICE,
-    OBJ_RECORD, OBJ_STRING, OBJ_TAGGED, OBJ_UTF16, TAG_TUPLE,
+    FieldId, FlatVal, OBJ_AGGREGATE, OBJ_CLOSURE, OBJ_FLAG_COLD_PAYLOAD, OBJ_FLAT_LIST, OBJ_LIST,
+    OBJ_LIST_SLICE, OBJ_RECORD, OBJ_STRING, OBJ_TAGGED, OBJ_UTF16, TAG_TUPLE,
 };
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
@@ -20,8 +20,8 @@ use super::generators;
 use super::patterns::emit_match;
 use super::strings::{self, emit_ordering};
 use super::{
-    IMP_CLOSURE_CODE, IMP_FIELD_SLOT, bigs, cells, loops, make, numbers, operations, raise, reads,
-    suspend, wide,
+    IMP_CLOSURE_CODE, IMP_FIELD_SLOT, bigs, callees, cells, found_items, item_views, loops, make,
+    numbers, operations, projects, raise, reads, suspend, wide,
 };
 use crate::opcode::Instr;
 
@@ -39,6 +39,13 @@ pub(super) const INLINE_KIND: i32 = 0xFF | (OBJ_FLAG_COLD_PAYLOAD as i32) << 8;
 
 /// Emits `instr` if its code differs over the heap.
 pub(in super::super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr) -> bool {
+    if callees::emit_lent(em, instr)
+        || item_views::emit_instr(em, instr)
+        || found_items::emit_instr(em, instr)
+        || projects::emit_instr(em, instr)
+    {
+        return true;
+    }
     match instr {
         Instr::Dup { dst, src } | Instr::Move { dst, src } if wide::is_number(em, *src) => {
             wide::emit_copy(em, *dst, *src);
@@ -57,12 +64,6 @@ pub(in super::super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr:
             emit_global_load(em, *dst, *global);
             let value = em.slot(*dst);
             em.dup_value(value);
-        }
-        Instr::Project { dst, object, field } => emit_project(em, *dst, *object, *field),
-        Instr::ProjectOwned { dst, object, field } => {
-            let kept = keep_value(em, *object);
-            emit_project(em, *dst, *object, *field);
-            em.drop_value(kept);
         }
         Instr::Field {
             dst, object, field, ..
@@ -116,10 +117,7 @@ pub(in super::super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr:
             list,
             some_pc,
             none_pc,
-        } => {
-            make::emit_list_find(em, *dst, *index, *list);
-            emit_two_ways(em, *some_pc, *none_pc);
-        }
+        } => make::emit_list_find(em, *dst, (*index, *list), (*some_pc, *none_pc)),
         Instr::Method {
             dst,
             dictionary,
@@ -151,7 +149,7 @@ pub(super) fn emit_two_ways(em: &mut FnEmitter<'_, '_>, then_pc: usize, else_pc:
 }
 
 /// Copies `slot`, which `dst` can take the place of, into a local.
-fn keep_value(em: &mut FnEmitter<'_, '_>, slot: usize) -> u32 {
+pub(super) fn keep_value(em: &mut FnEmitter<'_, '_>, slot: usize) -> u32 {
     let kept = em.s_i64_0;
     let value = em.slot(slot);
     push_ops(em, &[I::LocalGet(value), I::LocalSet(kept)]);
@@ -159,7 +157,7 @@ fn keep_value(em: &mut FnEmitter<'_, '_>, slot: usize) -> u32 {
 }
 
 /// Sets `slot` to one more pointer like the value on the stack.
-fn set_copy(em: &mut FnEmitter<'_, '_>, slot: usize) {
+pub(super) fn set_copy(em: &mut FnEmitter<'_, '_>, slot: usize) {
     set_slot(em, slot);
     let value = em.slot(slot);
     em.dup_value(value);
@@ -247,7 +245,7 @@ pub(super) fn emit_expect_text(em: &mut FnEmitter<'_, '_>) {
 }
 
 /// Leaves whether the kind in `s_i32_2` is that of no constructor.
-fn emit_no_constructor(em: &mut FnEmitter<'_, '_>) {
+pub(super) fn emit_no_constructor(em: &mut FnEmitter<'_, '_>) {
     push_ops(
         em,
         &[
@@ -273,70 +271,6 @@ pub(in super::super) fn emit_note(em: &mut FnEmitter<'_, '_>, note: i32) {
     push_ops(em, &ops);
 }
 
-fn emit_project(em: &mut FnEmitter<'_, '_>, dst: usize, object: usize, field: usize) {
-    let field = u64::try_from(field).expect("field fits u64");
-    let index = i32::try_from(field).expect("field fits i32");
-    let object = em.slot(object);
-    em.f.instruction(&I::LocalGet(object));
-    emit_object_kind(em);
-    push_ops(
-        em,
-        &[
-            I::I32Const(i32::from(OBJ_LIST_SLICE)),
-            I::I32Eq,
-            I::LocalGet(em.s_i32_2),
-            I::I32Const(i32::from(OBJ_LIST)),
-            I::I32Eq,
-            I::I32Or,
-        ],
-    );
-    em.push_if(BlockType::Result(ValType::I64));
-    em.f.instruction(&I::LocalGet(object));
-    emit_view_of(em);
-    push_ops(
-        em,
-        &[I::I32Const(index), I::LocalGet(em.s_i32_3), I::I32GeU],
-    );
-    bail_if(em);
-    push_ops(
-        em,
-        &[
-            I::LocalGet(em.s_i32_1),
-            I::LocalGet(em.s_i32_2),
-            I::I32Const(3),
-            I::I32Shl,
-            I::I32Add,
-            I::I64Load(mem0(FIRST_SLOT + 8 * field, 3)),
-        ],
-    );
-    em.push_else();
-    emit_no_constructor(em);
-    push_ops(
-        em,
-        &[
-            I::LocalGet(em.s_i32_2),
-            I::I32Const(i32::from(OBJ_CLOSURE)),
-            I::I32Ne,
-            I::I32And,
-            I::I32Const(index),
-            I::LocalGet(em.s_i32_1),
-            I::I32Load16U(mem0(SLOTS, 1)),
-            I::I32GeU,
-            I::I32Or,
-        ],
-    );
-    bail_if(em);
-    push_ops(
-        em,
-        &[
-            I::LocalGet(em.s_i32_1),
-            I::I64Load(mem0(FIRST_SLOT + 8 * field, 3)),
-        ],
-    );
-    em.pop_end();
-    set_copy(em, dst);
-}
-
 fn emit_field(em: &mut FnEmitter<'_, '_>, dst: usize, object: usize, field: &str) {
     let object = em.slot(object);
     if field == strings::NAME_FIELD {
@@ -351,13 +285,29 @@ fn emit_field(em: &mut FnEmitter<'_, '_>, dst: usize, object: usize, field: &str
 pub(in super::super) fn emit_field_of(em: &mut FnEmitter<'_, '_>, object: u32, field: &str) {
     em.f.instruction(&I::LocalGet(object));
     emit_expect_object(em, OBJ_RECORD);
-    emit_field_slot(em, FieldId::intern(field));
+    emit_field_index(em, FieldId::intern(field));
+    push_field(em, em.s_i32_1);
     em.f.instruction(&I::I64Load(mem0(FIRST_SLOT, 3)));
 }
 
-/// Leaves the address of `field` in the record at `s_i32_1`, short of a header.
-/// Clobbers `s_i32_2` and `s_i32_3`.
-pub(super) fn emit_field_slot(em: &mut FnEmitter<'_, '_>, field: FieldId) {
+/// Leaves the address in the local `record` with the offset of the field that
+/// [`emit_field_index`] found.
+pub(super) fn push_field(em: &mut FnEmitter<'_, '_>, record: u32) {
+    push_ops(
+        em,
+        &[
+            I::LocalGet(record),
+            I::LocalGet(em.s_i32_2),
+            I::I32Const(3),
+            I::I32Shl,
+            I::I32Add,
+        ],
+    );
+}
+
+/// Sets `s_i32_2` to the index of `field` in records with the header at `s_i32_1`.
+/// Clobbers `s_i32_3`.
+pub(super) fn emit_field_index(em: &mut FnEmitter<'_, '_>, field: FieldId) {
     let field = field.raw().cast_signed();
     push_ops(em, &[I::LocalGet(em.s_i32_1), I::I32Load(mem0(AUX, 2))]);
     emit_cached(em, |em| {
@@ -365,16 +315,6 @@ pub(super) fn emit_field_slot(em: &mut FnEmitter<'_, '_>, field: FieldId) {
     });
     push_ops(em, &[I::LocalTee(em.s_i32_2), I::I32Const(-1), I::I32Eq]);
     bail_if(em);
-    push_ops(
-        em,
-        &[
-            I::LocalGet(em.s_i32_1),
-            I::LocalGet(em.s_i32_2),
-            I::I32Const(3),
-            I::I32Shl,
-            I::I32Add,
-        ],
-    );
 }
 
 /// Replaces the key on the stack with what `lookup` answers for it. Each place
@@ -460,6 +400,22 @@ pub(in super::super) fn emit_tag(em: &mut FnEmitter<'_, '_>, object: u32) {
     em.pop_end();
 }
 
+/// Leaves whether the kind in `s_i32_2` is not that of a list with its own items.
+fn emit_no_list(em: &mut FnEmitter<'_, '_>) {
+    push_ops(
+        em,
+        &[
+            I::LocalGet(em.s_i32_2),
+            I::I32Const(i32::from(OBJ_LIST)),
+            I::I32Ne,
+            I::LocalGet(em.s_i32_2),
+            I::I32Const(i32::from(OBJ_FLAT_LIST)),
+            I::I32Ne,
+            I::I32And,
+        ],
+    );
+}
+
 /// Reads the list on the stack: `s_i64_2` points to the object with its items,
 /// whose address is `s_i32_1`, `s_i32_2` is the index of the first of them and
 /// `s_i32_3` their count.
@@ -480,17 +436,13 @@ pub(super) fn emit_view_of(em: &mut FnEmitter<'_, '_>) {
             I::I64Load(mem0(FIRST_SLOT, 3)),
         ],
     );
-    emit_expect_object(em, OBJ_LIST);
+    emit_object_kind(em);
+    em.f.instruction(&I::Drop);
+    emit_no_list(em);
+    bail_if(em);
     em.f.instruction(&I::LocalSet(em.s_i32_2));
     em.push_else();
-    push_ops(
-        em,
-        &[
-            I::LocalGet(em.s_i32_2),
-            I::I32Const(i32::from(OBJ_LIST)),
-            I::I32Ne,
-        ],
-    );
+    emit_no_list(em);
     bail_if(em);
     push_ops(
         em,

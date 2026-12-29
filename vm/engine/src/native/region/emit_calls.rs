@@ -15,7 +15,10 @@ use super::emit_call_ops::{emit_apply, emit_direct_call, emit_self_tail_call, em
 use super::emit_ops::emit_op_instr;
 use super::heap;
 use super::heap::exits::{Exits, emit_exits};
+use super::heap::found_items::Found;
+use super::heap::item_views::{self, ItemInList, Takes};
 use super::heap::linear::{Held, left_over};
+use super::heap::projects::without_lists;
 use super::layout::{BAILOUT_GUARD, GL_BAILOUT_CODE, val_unit};
 use crate::opcode::Instr;
 
@@ -35,8 +38,14 @@ pub(crate) struct FnEmitter<'a, 'b> {
     pub(crate) s_f64_1: u32,
     /// The first of the locals for patterns.
     pub(crate) pattern_locals: u32,
-    pub(crate) cb_locals: Option<[u32; 8]>,
+    pub(crate) cb_locals: Option<[u32; 12]>,
     pub(crate) pc_local: u32,
+    /// The item it is applied to, when that stays in its list.
+    pub(super) view: Option<ItemInList>,
+    pub(super) found: Found,
+    pub(super) without_lists: BTreeSet<usize>,
+    /// The slot of its closure, when that stays with the caller.
+    pub(super) lent: Option<usize>,
     pub(crate) blocks_count: usize,
     /// What the slots still hold where the function is left.
     pub(crate) left_over: BTreeMap<usize, Held>,
@@ -102,8 +111,11 @@ impl FnEmitter<'_, '_> {
     }
 
     /// Goes to `target_pc` for a unit of fuel. The instruction is over, so the
-    /// function can always be left there.
+    /// function can always be left there, unless an item stays in its list.
     pub(crate) fn go_to(&mut self, target_pc: usize) {
+        if self.found.is_in_use(target_pc) {
+            return self.jump_to_pc(target_pc);
+        }
         let before = mem::replace(&mut self.exits.pc, target_pc);
         let was_clean = mem::replace(&mut self.f.is_clean, true);
         emit_fuel_tick(self);
@@ -122,8 +134,9 @@ impl FnEmitter<'_, '_> {
     }
 }
 
-pub(crate) fn emit_function_body(ctx: &mut EmitContext<'_>, code: usize) -> Body {
-    let (blocks, mut em) = new_fn_emitter(ctx, code);
+/// The body of the version of the function `code` that `takes` its arguments so.
+pub(crate) fn emit_function_body(ctx: &mut EmitContext<'_>, code: usize, takes: Takes) -> Body {
+    let (blocks, mut em) = new_fn_emitter(ctx, code, takes);
     let params = em.ctx.bytecode.functions[code].params.clone();
     if em.ctx.heap.rests.contains(code) {
         heap::suspend::emit_start(&mut em, &params);
@@ -133,6 +146,7 @@ pub(crate) fn emit_function_body(ctx: &mut EmitContext<'_>, code: usize) -> Body
             em.f.instruction(&Instruction::LocalSet(em.slot(*slot)));
         }
     }
+    item_views::emit_start(&mut em);
 
     emit_body_blocks(&mut em, &blocks);
     em.f.instruction(&Instruction::I64Const(0));
@@ -145,6 +159,7 @@ pub(crate) fn emit_function_body(ctx: &mut EmitContext<'_>, code: usize) -> Body
 fn new_fn_emitter<'a, 'b>(
     ctx: &'a mut EmitContext<'b>,
     code: usize,
+    Takes { item, closure }: Takes,
 ) -> (Vec<(usize, usize)>, FnEmitter<'a, 'b>) {
     let func = &ctx.bytecode.functions[code];
     let params = heap::params(ctx, code);
@@ -153,31 +168,24 @@ fn new_fn_emitter<'a, 'b>(
     let scratch_base = slots_base + u32::try_from(func.slots).expect("slots fits u32");
 
     let (blocks, bb_of_pc) = build_basic_blocks(&func.instructions);
-    let has_self_tail = func.instructions.iter().enumerate().any(|(pc, instr)| {
-        matches!(instr, Instr::TailCall { code: t, .. } if *t == code)
-            || (matches!(instr, Instr::TailApply { .. })
-                && ctx.facts.devirtualized_apply.get(&(code, pc)) == Some(&code))
-    });
+    // the next turn can have arguments of its own
+    let has_self_tail = item.is_none()
+        && closure.is_none()
+        && func.instructions.iter().enumerate().any(|(pc, instr)| {
+            matches!(instr, Instr::TailCall { code: t, .. } if *t == code)
+                || (matches!(instr, Instr::TailApply { .. })
+                    && ctx.facts.devirtualized_apply.get(&(code, pc)) == Some(&code))
+        });
 
-    let has_list_cb = func.instructions.iter().any(|instr| match instr {
-        Instr::ListCb { .. }
-        | Instr::ListSortBy { .. }
-        | Instr::Try { .. }
-        | Instr::RefModify { .. }
-        | Instr::GenerateStrict { .. }
-        | Instr::Handle { .. }
-        | Instr::Perform { .. }
-        | Instr::PerformScalar { .. }
-        | Instr::PerformUnitMemo { .. } => true,
-        Instr::Primitive { kind, .. } => matches!(kind, Intrinsic::List(_) | Intrinsic::ListRange),
-        _ => false,
-    });
+    let has_list_cb = func.instructions.iter().any(needs_locals);
     let extra_i64: u32 = if has_list_cb { 4 } else { 0 };
-    let extra_i32: u32 = if has_list_cb { 4 } else { 0 };
+    let extra_i32: u32 = if has_list_cb { 8 } else { 0 };
     let i64_scratches = 3 + extra_i64;
     let i32_base = scratch_base + i64_scratches;
     let i32_locals = 5 + extra_i32;
     let pattern_locals = u32::try_from(heap::locals(func)).expect("locals fit u32");
+    let mut found = Found::of(func, ctx.heap.cut.contains(code));
+    let without_lists = without_lists(func, ctx.heap.with_values.contains(&code));
     let locals = [
         (
             u32::try_from(func.slots).expect("slots") + i64_scratches,
@@ -186,6 +194,8 @@ fn new_fn_emitter<'a, 'b>(
         (i32_locals, ValType::I32),
         (2, ValType::F64),
         (pattern_locals, ValType::I64),
+        (u32::from(item.is_some()) + found.count(), ValType::I32),
+        (found.count(), ValType::I64),
     ];
     let mut f = Body::new(params, locals);
     f.slots = slots_base..scratch_base;
@@ -201,10 +211,21 @@ fn new_fn_emitter<'a, 'b>(
             cb_i32_base + 1,
             cb_i32_base + 2,
             cb_i32_base + 3,
+            cb_i32_base + 4,
+            cb_i32_base + 5,
+            cb_i32_base + 6,
+            cb_i32_base + 7,
         ]
     });
 
     let stops = heap::stops(ctx, code);
+    let mut left_over = left_over(func);
+    for held in left_over.values_mut() {
+        held.retain(|slot| Some(*slot) != closure);
+    }
+    let place = i32_base + i32_locals + 2 + pattern_locals;
+    found.places = place + u32::from(item.is_some());
+    found.headers = found.places + found.count();
     let em = FnEmitter {
         ctx,
         code,
@@ -222,8 +243,12 @@ fn new_fn_emitter<'a, 'b>(
         s_f64_1: i32_base + i32_locals + 1,
         pattern_locals: i32_base + i32_locals + 2,
         cb_locals,
+        view: item.map(|slots| ItemInList { slots, place }),
+        found,
+        without_lists,
+        lent: closure,
         blocks_count: blocks.len(),
-        left_over: left_over(func),
+        left_over,
         exits: Exits::of(func, stops),
         bb_of_pc,
         dispatch_depth: 0,
@@ -231,6 +256,23 @@ fn new_fn_emitter<'a, 'b>(
         self_tail_loop_depth: 0,
     };
     (blocks, em)
+}
+
+/// Whether the code of `instr` needs the locals for what runs functions.
+const fn needs_locals(instr: &Instr) -> bool {
+    match instr {
+        Instr::ListCb { .. }
+        | Instr::ListSortBy { .. }
+        | Instr::Try { .. }
+        | Instr::RefModify { .. }
+        | Instr::GenerateStrict { .. }
+        | Instr::Handle { .. }
+        | Instr::Perform { .. }
+        | Instr::PerformScalar { .. }
+        | Instr::PerformUnitMemo { .. } => true,
+        Instr::Primitive { kind, .. } => matches!(kind, Intrinsic::List(_) | Intrinsic::ListRange),
+        _ => false,
+    }
 }
 
 fn emit_body_blocks(em: &mut FnEmitter<'_, '_>, blocks: &[(usize, usize)]) {
@@ -277,7 +319,7 @@ fn emit_body_blocks(em: &mut FnEmitter<'_, '_>, blocks: &[(usize, usize)]) {
 
 fn build_basic_blocks(instructions: &[Instr]) -> (Vec<(usize, usize)>, BTreeMap<usize, usize>) {
     let len = instructions.len();
-    let mut leaders = BTreeSet::new();
+    let mut leaders: BTreeSet<usize> = BTreeSet::new();
     if len > 0 {
         leaders.insert(0);
     }
