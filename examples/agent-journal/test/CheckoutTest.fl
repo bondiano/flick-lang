@@ -1,0 +1,32 @@
+module CheckoutTest
+
+import Shop.Cart exposing (Cart, emails)
+import Shop.Checkout exposing (preview, submit)
+import Shop.Journal exposing (Journal)
+import Ref
+import Test exposing (expect, to)
+
+cart : Cart
+let cart = {
+  customer = { email = "ada@example.com" }
+  lines = [{ price = 3; quantity = 2 }, { price = 5; quantity = 1 }]
+}
+
+suite "checkout" {
+  test "emails are those of the customers" {
+    expect (emails [cart.customer]) |> to.equal ["ada@example.com"]
+  }
+
+  test "a preview shows the receipt" {
+    expect (preview cart) |> to.equal "ada@example.com pays 11"
+  }
+
+  // The type of `submit` allows any number of entries, so only a test counts them.
+  test "an order is written down once" {
+    let entries = Ref.make []
+    provide Journal ({ append = \entry -> Ref.update entries (++ [entry]) }) {
+      expect (submit cart) |> to.equal "ada@example.com pays 11"
+    }
+    expect (Ref.get entries) |> to.equal [{ customer = "ada@example.com"; total = 11 }]
+  }
+}

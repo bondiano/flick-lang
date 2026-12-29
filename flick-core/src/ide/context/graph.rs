@@ -56,6 +56,9 @@ pub struct Definition {
     pub decl: Option<Decl>,
     /// Its name, or the whole of an instance.
     pub selection: Range,
+    /// The whole declaration and the signature written for it.
+    pub range: Range,
+    pub signature: Option<Range>,
     /// Whether its type is written: errors in what it uses do not reach
     /// those who use it.
     pub annotated: bool,
@@ -198,15 +201,16 @@ fn module(ide: &Ide<'_>, m: &Analyzed) -> Module {
     for d in declared.iter().filter(|d| !d.signature && !nested(d)) {
         let at = (d.span.start, d.span.end);
         let owner = definitions.len();
-        own(enclosing(&ranges, at), owner, d.decl != Decl::Let);
+        let range = enclosing(&ranges, at);
+        own(range, owner, d.decl != Decl::Let);
         let signatures = (declared.iter())
             .filter(|s| s.signature && s.parent.is_none())
             .filter(|s| s.namespace == d.namespace && s.name == d.name);
-        let mut annotated = d.decl != Decl::Let;
-        for signature in signatures {
-            annotated = true;
-            let at = (signature.span.start, signature.span.end);
-            own(enclosing(&ranges, at), owner, true);
+        let mut signature = None;
+        for written in signatures {
+            let at = enclosing(&ranges, (written.span.start, written.span.end));
+            own(at, owner, true);
+            signature = Some(at);
         }
         let kind = match d.namespace {
             Namespace::Type => NameKind::Type,
@@ -216,7 +220,9 @@ fn module(ide: &Ide<'_>, m: &Analyzed) -> Module {
             name: Name::new(&m.name, &d.name, kind),
             decl: Some(d.decl),
             selection: at,
-            annotated,
+            range,
+            signature,
+            annotated: signature.is_some() || d.decl != Decl::Let,
             broken: false,
             uses: Vec::new(),
         });
@@ -279,6 +285,8 @@ fn written_instances(m: &Analyzed) -> impl Iterator<Item = Definition> {
             name: Name::new(&m.name, &instance.name, NameKind::Instance),
             decl: None,
             selection: instance.span,
+            range: instance.span,
+            signature: None,
             annotated: true,
             broken: false,
             uses: Vec::new(),
@@ -353,7 +361,7 @@ fn references(ide: &Ide<'_>, m: &Analyzed) -> Vec<(Range, Name)> {
 }
 
 /// The type of the constructor `name` of `module`, as `m` sees it.
-fn constructed(ide: &Ide<'_>, m: &Analyzed, module: &str, name: &str) -> Option<String> {
+pub(super) fn constructed(ide: &Ide<'_>, m: &Analyzed, module: &str, name: &str) -> Option<String> {
     let export = if module == m.name {
         m.typing.declarations.find(Namespace::Constructor, name)
     } else {

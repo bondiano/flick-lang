@@ -536,4 +536,8 @@ pub struct McpArguments {
     /// Talk the protocol over stdin and stdout, the only transport.
     #[arg(long, required = true)]
     pub stdio: bool,
+
+    /// Offer the tool `flick_fix`, the only one that changes a file.
+    #[arg(long)]
+    pub allow_fix: bool,
 }

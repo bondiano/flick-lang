@@ -56,7 +56,7 @@ tachyonfx = { version = "0.25.2", default-features = false, features = ["std-dur
 wasmtime = { workspace = true, optional = true }
 wasm-encoder = { version = "=0.262.0", optional = true }
 wit-component = { version = "=0.262.0", optional = true }
-serde_json = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_bytes = "0.11"
 semver = "1.0.28"

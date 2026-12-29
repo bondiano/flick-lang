@@ -3,10 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::describe::operations;
-use super::{ContextOptions, Graph, Miss, ModuleContext, Name, NameKind, Standing, graph};
+use super::impact::Way;
+use super::{ContextOptions, Graph, Miss, ModuleContext, Name, NameKind, Standing, cut, graph};
 use crate::diagnostics::Diagnostic;
 use crate::diagnostics::suggest::closest_all;
-use crate::ide::Ide;
+use crate::ide::{Ide, Symbol};
 use crate::iface::Namespace;
 use crate::project::Analyzed;
 use crate::types::{builtins, written};
@@ -72,9 +73,10 @@ impl<'a> Ide<'a> {
         let declarations: Vec<_> = (selected.iter())
             .map(|name| self.declaration(graph, name, options.limit))
             .collect();
-        let (names, omitted_dependencies) = self.dependencies(graph, &selected, options);
-        let dependencies: Vec<_> = (names.iter())
-            .map(|name| self.declaration(graph, name, options.limit))
+        let (used, omitted_dependencies) =
+            self.used(graph, &selected, options.depth, options.limit);
+        let dependencies: Vec<_> = (used.iter())
+            .map(|(name, _)| self.declaration(graph, name, options.limit))
             .collect();
         let partial = own.is_none_or(|m| m.loose)
             || (declarations.iter().chain(&dependencies)).any(|d| d.standing != Standing::Checked);
@@ -86,6 +88,29 @@ impl<'a> Ide<'a> {
             dependencies,
             omitted_dependencies,
         })
+    }
+
+    /// The declaration the name at `offset` of `m` is or belongs to; `None`
+    /// for a local, a module and what no declaration of its own has.
+    pub fn declaration_at(&self, m: &Analyzed, offset: u32) -> Option<Name> {
+        let (symbol, _) = self.symbol_at(m.file, offset)?;
+        match symbol {
+            Symbol::Operation {
+                module,
+                service,
+                name,
+            } => {
+                let operation = format!("{service}.{name}");
+                Some(Name::new(&module, &operation, NameKind::Operation))
+            }
+            Symbol::Entity(e) => match e.namespace {
+                Namespace::Value => Some(Name::new(&e.module, &e.name, NameKind::Value)),
+                Namespace::Type => Some(Name::new(&e.module, &e.name, NameKind::Type)),
+                Namespace::Constructor => graph::constructed(self, m, &e.module, &e.name)
+                    .map(|ty| Name::new(&e.module, &ty, NameKind::Type)),
+            },
+            _ => None,
+        }
     }
 
     /// The errors an answer about `m` can depend on: those of the manifest,
@@ -110,28 +135,48 @@ impl<'a> Ide<'a> {
     }
 
     /// Up to `limit` names the selected ones reach in `depth` steps, nearest
-    /// first, and how many more were met.
-    fn dependencies(
+    /// first, each with how, and how many more were met.
+    pub(super) fn used(
         &self,
         graph: &Graph,
         selected: &[Name],
-        options: ContextOptions<'_>,
-    ) -> (Vec<Name>, usize) {
+        depth: usize,
+        limit: usize,
+    ) -> (Vec<(Name, Way)>, usize) {
         let mut seen: BTreeSet<Name> = selected.iter().cloned().collect();
-        let mut out: Vec<Name> = Vec::new();
+        let mut out: Vec<(Name, Way)> = Vec::new();
         let mut omitted = 0;
         let mut step = selected.to_vec();
-        for _ in 0..options.depth {
-            let mut next: Vec<Name> = (step.iter())
-                .flat_map(|name| self.uses(graph, name))
-                .filter(|name| seen.insert(name.clone()))
-                .collect();
+        for distance in 1..=depth {
+            let mut from: BTreeMap<Name, &Name> = BTreeMap::new();
+            let mut next: Vec<Name> = Vec::new();
+            for user in &step {
+                for name in self.uses(graph, user) {
+                    if seen.insert(name.clone()) {
+                        from.insert(name.clone(), user);
+                        next.push(name);
+                    }
+                }
+            }
             self.order(&mut next);
-            let room = options.limit - out.len();
-            omitted += next.len().saturating_sub(room);
-            next.truncate(room);
-            out.extend_from_slice(&next);
+            omitted += cut(&mut next, limit - out.len());
+            out.extend(next.iter().filter_map(|name| {
+                let via = (*from.get(name)?).clone();
+                let (_, user) = graph.definition(&via)?;
+                let (at, _) = user.uses.iter().find(|(_, used)| used == name)?;
+                Some((
+                    name.clone(),
+                    Way {
+                        distance,
+                        via,
+                        at: *at,
+                    },
+                ))
+            }));
             step = next;
+            if step.is_empty() {
+                break;
+            }
         }
         (out, omitted)
     }
