@@ -60,10 +60,10 @@ pub use load::{
     check, check_for, check_with, compile, compile_for, compile_with, host_services, main_kind,
     stages_by_class,
 };
+#[cfg(feature = "contracts")]
+pub use load::{Definitions, definitions, prove, prove_for, prove_with};
 #[cfg(feature = "native-project")]
 pub use load::{ModuleStore, SavedModule, SidecarMetadataMode, SidecarOptions};
-#[cfg(feature = "contracts")]
-pub use load::{prove, prove_for, prove_with};
 #[cfg(feature = "native-project")]
 pub use package_manifests::package_manifests;
 #[cfg(feature = "native-project")]

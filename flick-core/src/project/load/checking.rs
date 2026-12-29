@@ -318,7 +318,7 @@ impl Loader<'_> {
     }
 
     fn checking<'a>(&'a self, known: &'a Known) -> Checking<'a> {
-        let prove_contracts = self.mode == super::Mode::Prove;
+        let prove_contracts = self.mode.proves_contracts();
         Checking {
             modules: &self.modules,
             sources: self.sources,
@@ -342,7 +342,8 @@ impl Loader<'_> {
             prove_contracts,
             selected: prove_contracts.then_some(&self.selected_roots),
             all_contracted: &self.all_contracted,
-            verified_contracts: &self.verified_contracts,
+            keeps_verdicts: self.mode.keeps_verdicts(),
+            checked_contracts: &self.checked_contracts,
             // a failed import leaves names unresolved, and the build fails anyway;
             // during proving, clean helper modules still lower so one failed
             // contract does not cascade spurious `T082` into unrelated modules
@@ -418,8 +419,8 @@ impl Loader<'_> {
         output.diagnostics.retain(|d| !said(d));
         self.provider_rules(i, &mut output.diagnostics);
         self.diagnostics.extend(output.diagnostics);
-        if i < self.verified_contracts.len() {
-            self.verified_contracts[i] = output.contracts;
+        if i < self.checked_contracts.len() {
+            self.checked_contracts[i] = output.contracts;
         }
         if let (Some(lowered), Some(ir)) = (&mut self.lowered, output.ir) {
             lowered[i] = Some((ir, output.declarations, output.proofs, output.projections));

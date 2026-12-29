@@ -17,6 +17,8 @@ use flick_test_pairs::Pairs;
 mod block_derive;
 mod calls;
 mod cli;
+#[cfg(feature = "contracts")]
+mod definitions;
 mod derive;
 mod forms;
 mod invariants;

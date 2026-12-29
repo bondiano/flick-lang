@@ -26,15 +26,9 @@ use crate::types::lang::{self, Lang};
 use crate::types::{ContractInfo, Range, Typing};
 use flick_ir::Stage;
 
-/// A contract that passed kernel verification in this `flick prove` run, stored
-/// in a thread-safe (`Send + Sync`) form so downstream modules checked in later
-/// parallel levels can import its summary without unfolding its body.
-#[derive(Debug, Clone)]
-pub struct ProvenContract {
-    pub module: String,
-    pub contract: LoweredContract,
-    pub info: ContractInfo,
-}
+mod checked;
+
+pub use checked::CheckedContract;
 
 /// One function's contract, lowered on demand with the function's parameters in
 /// scope.
@@ -182,16 +176,15 @@ fn lang_types() -> LangTypes {
 /// checking cleanly) in `PureTotalV2`, in callee-before-caller order.
 ///
 /// Failed, refused, and cyclic contracts are never added to
-/// [`VerifiedContracts`] and are never assumed by callers. Returns the
-/// diagnostics alongside the verified [`ProvenContract`] values certified for
-/// `module` in this run.
+/// [`VerifiedContracts`] and are never assumed by callers. Returns each
+/// contract with its verdict, in the order they were verified.
 pub fn check_contracts(
     module: &resolve::Module,
     typing: &Typing,
     run: &Run,
-) -> (Vec<Diagnostic>, Vec<ProvenContract>) {
+) -> Vec<CheckedContract> {
     if typing.contracts.is_empty() {
-        return (Vec::new(), Vec::new());
+        return Vec::new();
     }
     let lowered = lower_contracts(module, typing);
     let paired: Vec<(LoweredContract, &ContractInfo)> = typing
@@ -203,7 +196,7 @@ pub fn check_contracts(
         })
         .collect();
     if paired.is_empty() {
-        return (Vec::new(), Vec::new());
+        return Vec::new();
     }
 
     let own = super::lower(module, typing).ok();
@@ -246,47 +239,32 @@ pub fn check_contracts(
         .map(|(contract, info)| (info.name.as_str(), (contract, *info)))
         .collect();
 
-    let schedule = order_contracts(&dep_nodes);
-    let mut diagnostics = Vec::new();
-    let mut proven_out = Vec::new();
-
-    for entry in schedule {
-        match entry {
-            ContractOrder::Cyclic(name) => {
-                let Some((contract, info)) = by_name.get(name.as_str()) else {
-                    continue;
-                };
-                // Explicitly keep cyclic contracts unverified so callers never assume them.
-                verified.mark_unverified(module.name.to_owned(), info.name.clone());
-                let failure = ContractFailure::Refused(Refused {
-                    span: contract.decl_span,
-                    why: format!("`{name}` is on a cycle: recursion is outside the domain"),
-                });
-                diagnostics.push(failure.diagnostic(&info.name));
-            }
-            ContractOrder::Acyclic(name) => {
-                let Some((contract, info)) = by_name.get(name.as_str()) else {
-                    continue;
-                };
-                match verify_one(module.name, contract, info, &program, &mut verified, &lang) {
-                    Ok(warning) => {
-                        diagnostics.extend(warning);
-                        proven_out.push(ProvenContract {
-                            module: module.name.to_owned(),
-                            contract: (*contract).clone(),
-                            info: (*info).clone(),
-                        });
-                    }
-                    Err(failure) => {
-                        verified.mark_unverified(module.name.to_owned(), info.name.clone());
-                        diagnostics.push(failure.diagnostic(&info.name));
-                    }
-                }
-            }
+    let mut checked = Vec::new();
+    for entry in order_contracts(&dep_nodes) {
+        let (ContractOrder::Cyclic(name) | ContractOrder::Acyclic(name)) = &entry;
+        let Some((contract, info)) = by_name.get(name.as_str()) else {
+            continue;
+        };
+        let verdict = if matches!(entry, ContractOrder::Cyclic(_)) {
+            Err(ContractFailure::Refused(Refused {
+                span: contract.decl_span,
+                why: format!("`{name}` is on a cycle: recursion is outside the domain"),
+            }))
+        } else {
+            verify_one(module.name, contract, info, &program, &mut verified, &lang)
+        };
+        if verdict.is_err() {
+            // so that callers never assume it
+            verified.mark_unverified(module.name.to_owned(), info.name.clone());
         }
+        checked.push(CheckedContract {
+            module: module.name.to_owned(),
+            contract: (*contract).clone(),
+            info: (*info).clone(),
+            verdict,
+        });
     }
-
-    (diagnostics, proven_out)
+    checked
 }
 
 fn seed_verified(
@@ -308,7 +286,8 @@ fn seed_verified(
     }
     // Import verified summaries ONLY from modules certified earlier in this same run.
     for other_mod in other_modules {
-        for proven in (run.contracts)(other_mod) {
+        let checked = (run.contracts)(other_mod).iter();
+        for proven in checked.filter(|c| c.verdict.is_ok()) {
             if let Ok(spec) = build_spec(
                 &proven.module,
                 &proven.contract,
