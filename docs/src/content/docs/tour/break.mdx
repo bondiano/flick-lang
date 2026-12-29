@@ -17,14 +17,15 @@ half-open range `[low, high)` is empty. Past that line, the compiler knows
 `low < high`. Because the loop preserves `0 <= low <= high <= List.length values`
 across both updates (`low = middle + 1` and `high = middle`), and
 `low + (high - low) / 2` cannot overflow 32-bit `Int`, the compiler proves
-`0 <= low <= middle < high <= List.length values`. That lets
-`List.get middle values` return the element directly instead of an
-inner `Option`.
+`0 <= low <= middle < high <= List.length values`. Because the read is proved,
+`values[middle]` returns the element `Int` directly (lowering to `List.get`)
+instead of an inner `Option`; without a proof, `values[middle]` falls back to
+`Option Int`.
 
 **Try:** remove `=` from `if low >= high` so it reads `if low > high`. An
 empty range (`low == high == 0` on `[]`) can now pass the guard and reach
 index `0`, so the compiler reports `FLICK-T142` on
-`List.get middle values`. Put `=` back to restore the runnable
+`values[middle]`. Put `=` back to restore the runnable
 example. You can also try `break 0` in place of `break None` to see
 `FLICK-T003`: every `break` of a loop gives the same type.
 

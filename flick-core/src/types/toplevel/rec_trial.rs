@@ -1,6 +1,7 @@
 //! Snapshot and rollback of non-store checker state for speculative recursive
 //! stage passes (`unsigned_rec.rs`).
 
+use crate::types::proofs::ProofTrialMark;
 use crate::types::typing::{Range, TypingMark};
 use crate::types::{Checker, effects, ownership};
 
@@ -24,6 +25,7 @@ pub(super) struct RecTrialMark {
     evidence: usize,
     steps: u32,
     pending_indices: usize,
+    proofs: ProofTrialMark,
     typing: TypingMark,
     local_cx: Option<LocalCxMark>,
 }
@@ -92,6 +94,7 @@ impl Checker<'_> {
             evidence: self.classes.evidence.len(),
             steps: self.classes.steps,
             pending_indices: self.indices.pending.len(),
+            proofs: self.mark_proof_trial(),
             typing: self.typing.mark(),
             local_cx: local.then(|| LocalCxMark {
                 locals: self.cx.locals.len(),
@@ -156,6 +159,7 @@ impl Checker<'_> {
         self.classes.evidence.truncate(mark.evidence);
         self.classes.steps = mark.steps;
         self.indices.pending.truncate(mark.pending_indices);
+        self.rollback_proof_trial(mark.proofs);
         self.typing.rollback(mark.typing, ranges);
         if let Some(cx) = mark.local_cx {
             self.cx.locals.truncate(cx.locals);

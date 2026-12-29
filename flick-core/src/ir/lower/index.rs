@@ -105,6 +105,9 @@ impl Lower<'_> {
                 let step1 = app_expr(global, container, Stage::Pure, span, inner_ty);
                 app_expr(step1, index, Stage::Sync, span, result_ty)
             }
+            Some(IndexWorker::Proven(op)) => {
+                self.proven_index_call(key, op, container, index, span, result_ty)
+            }
             _ => {
                 let c_ty = container.ty.clone();
                 let k_ty = index.ty.clone();
@@ -245,6 +248,48 @@ impl Lower<'_> {
         );
         let step1 = app_expr(global, arr, Stage::Pure, span, inner_ty);
         app_expr(step1, idx, Stage::Runtime, span, elem_ty)
+    }
+
+    fn proven_index_call(
+        &mut self,
+        key: Range,
+        op: Lang,
+        container: Expr,
+        index: Expr,
+        span: Span,
+        result_ty: Option<flick_ir::TypeRef>,
+    ) -> Expr {
+        let item = lang::item(op);
+        let c_ty = container.ty.clone();
+        let idx_ty = index.ty.clone();
+        let inner_ty = fun_ty(c_ty.as_ref(), Stage::Pure, result_ty.as_ref());
+        let fn_ty = fun_ty(idx_ty.as_ref(), Stage::Pure, inner_ty.as_ref());
+        let global = Expr::with_ty(
+            ExprKind::Global {
+                module: item.module.clone(),
+                name: item.name.clone(),
+                type_args: self.ir_type_args(key),
+            },
+            span,
+            fn_ty,
+        );
+        if matches!(container.kind, ExprKind::Local(_)) {
+            let step1 = app_expr(global, index, Stage::Pure, span, inner_ty);
+            app_expr(step1, container, Stage::Pure, span, result_ty)
+        } else {
+            // Preserve left-to-right evaluation (`container` before `index`).
+            let xs_name = self.hidden("$xs");
+            let xs_bt = c_ty.clone().map_or_default(|t| vec![(xs_name.clone(), t)]);
+            let bind_xs = Stmt::let_typed(Pat::Bind(xs_name.clone()), xs_bt, container);
+            let step1 = app_expr(global, index, Stage::Pure, span, inner_ty);
+            let xs_ref = Expr::with_ty(ExprKind::Local(xs_name), span, c_ty);
+            let step2 = app_expr(step1, xs_ref, Stage::Pure, span, result_ty.clone());
+            Expr::with_ty(
+                ExprKind::Block(vec![bind_xs], Box::new(step2)),
+                span,
+                result_ty,
+            )
+        }
     }
 
     fn local_array_set_call(

@@ -212,6 +212,12 @@ The invariant of §1 holds for values made by `C`'s applications, which are `T.p
 - The facts end where §3 says they do. The length bound to a name outside a closure stays the length of that collection inside it; a guard outside the closure tells nothing there.
 - A budget that ran out proves nothing: a condition of more than 64 parts is opaque past them, and learning stops at its number of steps.
 
+**Proof-adaptive tight indexing (`xs[i]`, `m[k]`).** When tight indexing targets one of the five concrete proof-capable built-in collections (`List`, `Bytes`, `Chunk`, `Buffer`, `HashMap`) via its built-in `Index` instance (`proofs/adaptive.rs`, `proofs/adaptive_context.rs`), the read's result type adapts at the end of its enclosing scope:
+- If the surrounding context demands `Option v` (for example `xs[i] orelse d`, `match xs[i] with | Some …`, `xs[i]?`, `xs[i].?field`, or an `Option`-typed return/branch), the read resolves to `Option v` via `Index` (`at`/`lookup`) even when a proof holds.
+- Otherwise, if the path or enclosing loop invariant proves the read, it resolves to `v` and lowers directly to the proven `get` operation (`IndexWorker::Proven`). For `List` with an immutable local container, this exposes `List.Core.get i xs` directly to `opt/bounds.rs`.
+- If no proof holds and the context accepts `Option v`, it falls back cleanly to `Option v`. If the context requires `v` directly (for example `xs[i] + 1`, `users[i].name`, `matrix[i][j]`, or `let value = values[middle]` compared with `Int`) without a proof, it reports `FLICK-T142`.
+- Polymorphic indexing (`Index c k r v => c -> k ->{r} Option v`) and other collections always return `Option v`.
+
 **When the program runs.** The key is looked up twice, by `has` and by `get`; the keys are evaluated as written. `get i xs` is `at i xs` with its `None` branch never reached. The check of the bounds stays; a run that a broken proof let through does not return, so it gives no wrong element.
 
 Checked by: `tests/check/{pass,fail}/types/{index,map}_proven*.fl`, `proofs/props.rs` (random `x < y` of two integers beside the other atoms), `tests/run/stdlib/{index,map}_proven.fl` on the model, JS, Go, the VM and Flick's runtime, and `HashRing`, whose lookup reads through it.
@@ -330,7 +336,7 @@ For a structured `loop` or `while` over signed 32-bit `Int` locals and immutable
 
 ### Preserved contracts and non-goals
 
-- `List.at` and `xs[i]` continue to return `Option a`.
+- `List.at`, `Bytes.at`, `Chunk.at`, `Buffer.at`, and `HashMap.lookup` always return `Option a`. Tight indexing `xs[i]` / `m[k]` adapts to `a` when proved and falls back to `Option a` when unproven or demanded by an `Option` context (§8).
 - `List.get` keeps its runtime bounds check (`Proven.out_of_reach ()`) in debug and release builds; physical check elimination remains separate (`#2479`) and its preconditions are unchanged.
 - Unsupported control flow, unknown or escaped writes, overloaded operators or an exhausted analysis budget leave the obligation open and report `FLICK-T142`.
 - Sortedness of `values`, finding the right target, loop termination and new surface syntax are out of scope.

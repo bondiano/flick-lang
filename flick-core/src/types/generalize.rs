@@ -96,6 +96,7 @@ impl Checker<'_> {
     ) -> Type {
         self.settle_rows(true);
         self.solve_classes(false);
+        self.lower_adaptive_metas();
         let overlays = self.generalizable_overlays(ty, wanted);
         // A pending operator keeps its operand monomorphic while settling
         // an overload or an Ord constraint. List concatenation depends only
