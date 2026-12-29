@@ -232,3 +232,32 @@ can break alignment, and a smaller range can have different permissions.
 `receive` requires exclusive writable storage. Read-only flash cannot be
 opened for writing. These checks belong to the embedding host. Flick code
 does not receive a raw address or a certificate for the underlying hardware.
+
+## Host stack and bounded frame buffers
+
+`Buffer.Stack` requests physical host task-stack storage
+(`Memory.Placement.HostStack`, capability `memory.host-stack`) with a constant
+scalar `Arena.Element`, power-of-two alignment (element width up to 4,096
+bytes), static `Nat` capacity, scoped non-escaping lifetime and a proven byte
+budget covering backing bytes, alignment padding, nested local calls and 4,096
+bytes of cleanup headroom (64 KiB default, 16 KiB inside concurrent fibers).
+Dynamic sizes (`Buffer.with_size`), recursion cycles, escapes through returns,
+closures, foreign calls, transfers, tail calls or suspension boundaries, and
+unsupported targets are refused with `FLICK-T150` without silent heap
+promotion.
+
+`Buffer.Frame` provides a distinct portable bounded frame contract
+(`Memory.Placement.VmFrame`) that checks the same byte budget and 4,096-byte
+cleanup headroom before allocating, independently of the VM
+`max_stack_depth` frame-count limit. It never claims physical host stack
+placement and cannot be passed where `Buffer.Stack.StackBuffer` is required.
+
+| Target | `Buffer.Stack` (`HostStack`) | `Buffer.Frame` (`VmFrame`) & `Buffer` | Notes |
+| - | - | - | - |
+| `flick/native` (`linux-x86_64`) | **Admitted** (`alloca [N x T], align A`, `-O0` & `-O2` verified) | **Admitted** | Physical stack address, alignment, loop slot reuse and `@no_alloc` verified |
+| `flick/native` (`linux-aarch64`) | **Admitted** (cross-codegen `alloca [N x T], align A` verified) | **Admitted** | Cross-IR verified; requires `aarch64-linux` runner for runtime execution |
+| `flick/native` (`wasm32*`) | **Refused** (`FLICK-T150`) | **Admitted** | Wasm linear scratch is not proof of physical host stack placement |
+| `flick/wasm` (direct Wasm) | **Refused** (`FLICK-T150`) | **Admitted** | Wasm linear scratch is not proof of physical host stack placement |
+| `flick/vm` (Reference & Engine) | **Refused** (`FLICK-T150`) | **Admitted** | VM frames and heap-backed frame vectors are distinct from `HostStack` |
+| `flick/js` | **Refused** (`FLICK-T150`) | **Admitted** | JS local bindings cannot certify physical host stack placement |
+| `flick/go` | **Refused** (`FLICK-T150`) | **Admitted** | Go fixed arrays and escape analysis cannot certify physical stack placement |

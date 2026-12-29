@@ -284,6 +284,11 @@ lang_items! {
     // A reservation of `Static`: allowed only as the whole body of a top-level `let`.
     StaticArea = "static_area" in "std",
     StaticTable = "static_table" in "std",
+    // Host stack buffer handle and checked constructors (`#2038`).
+    StackBuffer = "stack_buffer" in "std",
+    StackBufferMake = "stack_buffer_make" in "std",
+    StackBufferWith = "stack_buffer_with" in "std",
+    StackBufferWithBudget = "stack_buffer_with_budget" in "std",
     Queue = "queue" in "std",
     Dup = "dup",
     Discard = "discard",

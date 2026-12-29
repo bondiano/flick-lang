@@ -69,11 +69,11 @@ pub use stage::{Lift, Stage};
 pub use storage::{
     ARENA_MODULE, ATOMIC_PROGRESS_COOPERATIVE, ATOMIC_PROGRESS_SCALAR_LOCK_FREE,
     ATOMIC_PROGRESS_SNAPSHOT_CONDITIONAL, AtomicAccess, BUFFER_POOL_MODULE, ByteOrder,
-    DeviceDirection, MEMORY_EVIDENCE_VERSION, MemoryEvidence, MemoryPlace, MemoryProperty,
-    MemoryRange, NO_ALLOC_CAPABILITY, PRIVATE_STORAGE_CAPABILITIES, STORAGE_CAPABILITY_VERSION,
-    STORAGE_PUBLICATION_CAPABILITY, STORAGE_PUBLICATION_GC_STRATEGY,
+    DeviceDirection, HOST_STACK_CAPABILITY, MEMORY_EVIDENCE_VERSION, MemoryEvidence, MemoryPlace,
+    MemoryProperty, MemoryRange, NO_ALLOC_CAPABILITY, PRIVATE_STORAGE_CAPABILITIES,
+    STORAGE_CAPABILITY_VERSION, STORAGE_PUBLICATION_CAPABILITY, STORAGE_PUBLICATION_GC_STRATEGY,
     STORAGE_PUBLICATION_RC_STRATEGY, StorageExpr, StorageFieldMode, StorageLayout, StorageOp,
-    StorageOrder, StorageOwner,
+    StorageOrder, StorageOwner, VM_FRAME_CAPABILITY,
 };
 pub use ty::{Constraint, IrType, Quantified, TypeInterner, TypeRef};
 pub use validate::{validate, validate_view};

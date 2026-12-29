@@ -493,6 +493,7 @@ pub(super) fn emit_test_main_cgu(
         wasm_imports,
         wit_bridge_imports,
         runtime_usage: rt.usage,
+        host_stack_records: Vec::new(),
         has_exports: false,
         has_main,
     })

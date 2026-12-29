@@ -188,6 +188,10 @@ fn scan_wasm_arenas(
                 ),
             ))
         }
+        SpecExprKind::Storage(op, _, _) if op.is_stack_buffer() => Err(CodegenError::host_stack(
+            expr.span,
+            "WebAssembly linear scratch cannot certify physical host stack placement",
+        )),
         SpecExprKind::Storage(
             StorageOp::SlotLength
             | StorageOp::SlotLoad { .. }
