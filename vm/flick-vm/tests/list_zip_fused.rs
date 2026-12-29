@@ -536,8 +536,8 @@ fn vm_zip_fusion_gating_and_allocation_drop() {
     // lists only, and the others a pair or a closure for each call
     for (name, plain) in [
         ("zip_map_fold", 0.0),
-        ("zip_with_fold", 2.0),
-        ("bytes_equal_probe", 2.0),
+        ("zip_with_fold", 1.0),
+        ("bytes_equal_probe", 1.0),
         ("lists_bench_gaps", 0.0),
     ] {
         let before = alloc_delta(name, false);
