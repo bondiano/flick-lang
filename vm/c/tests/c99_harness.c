@@ -1,4 +1,5 @@
 #include "flick_vm.h"
+#include "flick_ui.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

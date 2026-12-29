@@ -490,6 +490,7 @@ vm-embed: e2e-cli
     cc -std=c99 -Wall -Wextra -Werror -I vm/c/include examples/embed-c/main.c "${CARGO_TARGET_DIR:-target}/debug/libflick_vm_c.a" -lpthread -ldl -lm -o target/embed-examples/c/embed-c-host
     ./target/embed-examples/c/embed-c-host target/embed-examples/c/Game.Score.fvm
     cargo test -p flick-vm-c
+    cargo test --locked -p flick-vm-c --features dist-mobile --test ui
     FLICK_BIN="{{flick}}" vm/mobile/build.sh test examples/vm-mobile Starloom
 
 # Run the device scenarios on a board made of software, offline and without board tools
