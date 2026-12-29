@@ -7,9 +7,7 @@ use flick_core::ir::memory::{CodeId, MemorySpan};
 
 use super::block_table::compute_block_lengths;
 use super::opcode::{DirectCallOp, Instr, PoolNodeKind, Prepared};
-use super::opt_direct_binary::{
-    collect_static_closure_globals, is_hoistable_arg, synth_chain_entry,
-};
+use super::opt_direct_binary::{Hoistable, synth_chain_entry};
 use super::opt_direct_body::{CurriedChain, analyze_curried_chain, is_unary_perform_shim};
 use super::opt_direct_call::{GlobalTarget, LocalTarget};
 use super::opt_list_get_inline::is_option_match_helper_stub;
@@ -45,7 +43,7 @@ struct ScanCtx<'a> {
     fallbacks: &'a [bool],
     only_pool: bool,
     allow_spans: bool,
-    static_globals: &'a BTreeSet<usize>,
+    hoistable: &'a Hoistable,
 }
 
 struct OutBuf {
@@ -125,7 +123,7 @@ pub(super) fn optimize_direct_pool_and_nested(
         pool_chains.push((pool_id, chain));
     }
 
-    let static_globals = collect_static_closure_globals(prepared, session_mode);
+    let hoistable = Hoistable::of(prepared, session_mode);
     let mut pool_targets: Vec<(usize, usize, usize)> = Vec::new();
     let rounds = if session_mode { 1 } else { 3 };
 
@@ -145,7 +143,7 @@ pub(super) fn optimize_direct_pool_and_nested(
                 fallbacks: &fallback_pcs,
                 only_pool,
                 allow_spans,
-                static_globals: &static_globals,
+                hoistable: &hoistable,
             };
             for (pc, &is_fb) in fallback_pcs
                 .iter()
@@ -223,7 +221,7 @@ pub(super) fn optimize_direct_pool_and_nested(
                 &pool_targets,
                 only_pool,
                 allow_spans,
-                &static_globals,
+                &hoistable,
             ) {
                 any_changed = true;
             }
@@ -309,12 +307,12 @@ fn match_curried_with_spans(
     outer_fb_slots: &BTreeSet<usize>,
     arity: usize,
 ) -> Option<RawMatch> {
-    let (instrs, target_counts, fallback_pcs, allow_spans, static_globals) = (
+    let (instrs, target_counts, fallback_pcs, allow_spans, hoistable) = (
         ctx.instrs,
         ctx.targets,
         ctx.fallbacks,
         ctx.allow_spans,
-        ctx.static_globals,
+        ctx.hoistable,
     );
     if arity == 0 {
         return None;
@@ -422,7 +420,7 @@ fn match_curried_with_spans(
             }
             _ => {
                 let hoist_apply = allow_spans && matches!(ins, Instr::Apply { .. });
-                if !(is_hoistable_arg(ins, static_globals) || hoist_apply)
+                if !(hoistable.admits(ins) || hoist_apply)
                     || forbidden
                         .iter()
                         .any(|&s| instr_reads_slot(ins, s) || instr_writes_slot(ins, s))
@@ -451,7 +449,7 @@ fn rewrite_fn_span_sites(
     pool_targets: &[(usize, usize, usize)],
     only_pool: bool,
     allow_spans: bool,
-    static_globals: &BTreeSet<usize>,
+    hoistable: &Hoistable,
 ) -> bool {
     let func = &prepared.functions[func_idx];
     let old_len = func.instructions.len();
@@ -464,7 +462,7 @@ fn rewrite_fn_span_sites(
         fallbacks: &fallback_pcs,
         only_pool,
         allow_spans,
-        static_globals,
+        hoistable,
     };
     let mut sites: Vec<SpanCallSite> = Vec::new();
     let mut pc = 0usize;

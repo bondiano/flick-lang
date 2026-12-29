@@ -1,56 +1,48 @@
 //! Encodes the regions of a program into one module.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use flick_vm_core::flat::UNKNOWN_TABLE_IDX;
 use wasm_encoder::{
-    BlockType, BranchHints, CodeSection, ConstExpr, ElementSection, Elements, EntityType,
-    ExportKind, ExportSection, Function, FunctionSection, GlobalSection, GlobalType, ImportSection,
-    Instruction, MemorySection, MemoryType, Module, RefType, TableSection, TableType, TypeSection,
-    ValType,
+    BranchHints, CodeSection, ConstExpr, EntityType, ExportKind, ExportSection, FunctionSection,
+    GlobalSection, GlobalType, ImportSection, Instruction, MemorySection, MemoryType, Module,
+    TypeSection, ValType,
 };
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use wasmparser::{Operator, Parser, Payload, Validator};
 
-use super::super::body::SHARES_MEMORY;
+use super::super::body::{Body, SHARES_MEMORY};
 use super::super::emit::{EmitContext, build_entry_wrapper, build_reset_state};
 use super::super::emit_calls::emit_function_body;
 use super::super::facts::RegionFacts;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use super::super::hot::HotCall;
 use super::super::layout::{
-    BAILOUT_LEAVE, GL_BAILOUT_CODE, GL_CACHE_BASE, GL_FUEL, GL_HEAP_BASE, GL_NOTES, GL_UNWIND_LOOP,
-    TAG_MASK, TAG_SHIFT, TAG_STATIC_CLOSURE, mem0, val_uninit,
+    GL_BAILOUT_CODE, GL_CACHE_BASE, GL_FUEL, GL_HEAP_BASE, GL_NOTES, GL_UNWIND_LOOP, val_uninit,
 };
 use super::super::select::RegionPlan;
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+use super::FN_NO_CODE;
+use super::closures::{closure_table, no_code};
 use super::exits::{self, Place};
 use super::host::RegionHost;
+use super::item_views::{self, Kind, Takes, Version};
 use super::select::HeapPlan;
-use super::{
-    FN_ADD, FN_ALLOC, FN_APPEND, FN_EMPTY, FN_EQUAL, FN_JOIN, FN_LOG_CELL, FN_NO_CODE, FN_RELEASE,
-    FN_REUSE, FN_STRING, FN_UNIQUE, FN_WIDE, HeapContext, IMP_CLOSURE_CODE, IMP_FIELD_SLOT,
-    IMP_GROW, IMP_KEEP, IMP_LOG_FULL, IMP_METHOD, IMP_NUMBER, IMP_TEXT, cells, comparers, emit,
-    equality, lists, objects, sorts, strings, wide,
+use super::types::{
+    self, TY_APPLY, TY_EMPTY, TY_FIELD_SLOT, TY_ITEM, TY_NUMBER, TY_NUMBER_OP, TY_ORDER, TY_PICK,
+    TY_PUT, TY_RELEASE, TY_RESET, TY_REUSE, TY_SORT, TY_SPLIT, TY_STRING, TY_TEXT, TY_UNIQUE,
+    TY_WIDE, TYPES,
 };
+use super::{
+    FN_ADD, FN_ALLOC, FN_APPEND, FN_BOX, FN_COPY, FN_EMPTY, FN_FITS, FN_FLATTEN, FN_ITEM, FN_JOIN,
+    FN_LIST_ITEM, FN_LOG_CELL, FN_PICK, FN_PUT, FN_RELEASE, FN_REUSE, FN_SPLIT, FN_START,
+    FN_STRING, FN_UNIQUE, FN_VERSION, FN_WIDE, HeapContext, IMP_CLOSURE_CODE, IMP_FIELD_SLOT,
+    IMP_GROW, IMP_KEEP, IMP_LOG_FULL, IMP_METHOD, IMP_NUMBER, IMP_TEXT, cells, comparers, equality,
+    flat_items, flat_lists, item_calls, joins, lists, objects, projects, sorts, strings, wide,
+};
+use crate::flat_tables::sorted_tags;
 use crate::native::backend::RegionImage;
-
-const TY_FIELD_SLOT: u32 = 0;
-/// From one number to another: `alloc` and most imports.
-const TY_NUMBER: u32 = 1;
-const TY_APPLY: u32 = 2;
-const TY_RESET: u32 = 3;
-const TY_RELEASE: u32 = 4;
-const TY_EMPTY: u32 = 5;
-const TY_REUSE: u32 = 6;
-const TY_UNIQUE: u32 = 7;
-const TY_TEXT: u32 = 8;
-const TY_ORDER: u32 = 9;
-const TY_STRING: u32 = 10;
-const TY_NUMBER_OP: u32 = 11;
-const TY_WIDE: u32 = 12;
-const TY_SORT: u32 = 13;
-const TYPES: u32 = 14;
+use crate::opcode::Prepared;
 
 /// The heap commits its own pages, so the module may reach all of them.
 const HEAP_PAGES: u64 = 1 << 16;
@@ -70,13 +62,18 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
     let bytecode = &*heap_plan.bytecode;
     let plan = &heap_plan.regions;
     let facts = &RegionFacts::analyze(&heap_plan.program, bytecode, plan, &heap_plan.cut);
+    let mut versions = item_views::versions(heap_plan);
     let helpers = if heap_plan.makers.is_empty() {
         Vec::new()
     } else {
-        helpers()
+        helpers(bytecode, &versions)
     };
-    let first = index(FN_EQUAL + 1, helpers.len());
-    let mut types = fixed_types();
+    let first = index(FN_LIST_ITEM + 1, helpers.len());
+    let first_version = index(first, plan.functions.len());
+    for (version, function) in versions.values_mut().zip(first_version..) {
+        version.function = function;
+    }
+    let mut types = types::fixed();
     let mut type_by_arity = BTreeMap::new();
     type_by_arity.insert(2, TY_APPLY);
     let mut type_of = |types: &mut TypeSection, arity: usize| {
@@ -93,7 +90,8 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
     functions
         .function(TY_APPLY)
         .function(TY_ORDER)
-        .function(TY_ORDER);
+        .function(TY_ORDER)
+        .function(TY_WIDE);
     for (_, ty, _) in &helpers {
         functions.function(*ty);
     }
@@ -102,7 +100,11 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
         func_index_by_code.insert(code, index(first, at));
         functions.function(type_of(&mut types, bytecode.functions[code].params.len()));
     }
-    let entry_base = index(first, plan.functions.len());
+    for kind in versions.keys() {
+        let arity = bytecode.functions[kind.code].params.len();
+        functions.function(type_of(&mut types, arity));
+    }
+    let entry_base = index(first_version, versions.len());
     for entry in &plan.entries {
         functions.function(type_of(&mut types, entry.param_count));
     }
@@ -113,7 +115,6 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
         functions.function(type_of(&mut types, 4)).function(TY_SORT);
     }
 
-    let (table, elements) = closure_table(heap_plan, &func_index_by_code);
     let mut global_slot_by_idx: BTreeMap<usize, u32> = BTreeMap::new();
     for (at, &global) in plan.referenced_globals.iter().enumerate() {
         global_slot_by_idx.insert(global, index(GL_CACHE_BASE, at));
@@ -128,13 +129,6 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
         (hot, first_cache + u32::from(!plan.hot.is_empty()))
     };
 
-    let mut code = CodeSection::new();
-    code.function(&no_code());
-    code.raw(&strings::order(!helpers.is_empty()).finish());
-    code.raw(&equality::equal().finish());
-    for (_, _, helper) in &helpers {
-        code.raw(helper);
-    }
     let mut ctx = EmitContext {
         bytecode,
         facts,
@@ -146,6 +140,7 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
         heap: HeapContext {
             next_cache: first_cache,
             counting: &heap_plan.counting,
+            making: &heap_plan.making,
             getters: &heap_plan.getters,
             leaving: &heap_plan.leaving,
             first_loop: heap_plan.first_loop,
@@ -155,6 +150,8 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
             comparers: &heap_plan.comparers,
             compare: reset + 1,
             sort: reset + 2,
+            with_values: projects::with_values(bytecode),
+            versions: &versions,
             stores: 0,
             origins: &heap_plan.origins,
             places: exits::closure_places(bytecode),
@@ -162,23 +159,47 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
         },
     };
     let mut hints = BranchHints::new();
-    for (at, &function) in plan.functions.iter().enumerate() {
-        let body = emit_function_body(&mut ctx, function);
+    let makes = !helpers.is_empty();
+    let known = [
+        strings::order(makes),
+        equality::equal(),
+        projects::list_item(makes),
+    ];
+    let mut calls: BTreeSet<u32> = known.iter().flat_map(|body| &body.calls).copied().collect();
+    let mut bodies = Vec::new();
+    let own = plan.functions.iter().map(|&code| (code, Takes::default()));
+    let others = (versions.iter()).map(|(kind, version)| (kind.code, version.takes.clone()));
+    for (at, (function, takes)) in own.chain(others).enumerate() {
+        let body = emit_function_body(&mut ctx, function, takes);
         hints.function_hints(index(first, at), body.hints());
+        calls.extend(&body.calls);
+        bodies.push(body);
+    }
+    let sort = sorting.map(|code| {
+        let sort = sorts::sort(&mut ctx, code);
+        let (compare, stores) = comparers::compare(&heap_plan.comparers, &func_index_by_code);
+        ctx.heap.stores += stores;
+        calls.extend(&sort.calls);
+        [compare, sort]
+    });
+    let heap = ctx.heap;
+    let mut code = CodeSection::new();
+    code.function(&no_code());
+    for body in known
+        .into_iter()
+        .chain(called(helpers, calls))
+        .chain(bodies)
+    {
         code.raw(&body.finish());
     }
-    let sort = sorting.map(|code| sorts::sort(&mut ctx, code));
-    let mut heap = ctx.heap;
     for entry in &plan.entries {
         let target = func_index_by_code[&entry.code];
         code.raw(&build_entry_wrapper(target, entry.param_count, entry.yields).finish());
     }
     code.raw(&build_reset_state(plan.referenced_globals.len()).finish());
-    if let Some(sort) = sort {
-        let (compare, stores) = comparers::compare(&heap_plan.comparers, &func_index_by_code);
-        hints.function_hints(heap.sort, sort.hints());
-        code.raw(&compare.finish()).raw(&sort.finish());
-        heap.stores += stores;
+    for (function, body) in (heap.compare..).zip(sort.into_iter().flatten()) {
+        hints.function_hints(function, body.hints());
+        code.raw(&body.finish());
     }
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
     for call in &ctx.hot {
@@ -191,6 +212,7 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
         );
     }
 
+    let (table, elements) = closure_table(heap_plan, &func_index_by_code, &versions);
     let exports = exports(plan, &global_slot_by_idx, entry_base, reset);
     let mut module = Module::new();
     module
@@ -211,7 +233,7 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
         .section(&code);
     let wasm = module.finish();
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-    check(&wasm, helpers.len() + 3, heap.stores)?;
+    check(&wasm, first - FN_NO_CODE, heap.stores)?;
     let image = RegionImage {
         wasm: Arc::new(wasm),
         entries: (plan.entries.iter())
@@ -273,60 +295,48 @@ fn imports() -> ImportSection {
     imports
 }
 
-/// The types whose indices are constants.
-fn fixed_types() -> TypeSection {
-    let mut types = TypeSection::new();
-    types
-        .ty()
-        .function([ValType::I32, ValType::I32], [ValType::I32]);
-    types.ty().function([ValType::I32], [ValType::I32]);
-    types
-        .ty()
-        .function([ValType::I64, ValType::I64], [ValType::I64]);
-    types.ty().function(
-        [
-            ValType::I32,
-            ValType::I32,
-            ValType::I64,
-            ValType::I32,
-            ValType::I32,
-        ],
-        [],
-    );
-    types.ty().function([ValType::I32], []);
-    types.ty().function([ValType::I64], [ValType::I64]);
-    types
-        .ty()
-        .function([ValType::I64, ValType::I32], [ValType::I32]);
-    types.ty().function([ValType::I64], [ValType::I32]);
-    types
-        .ty()
-        .function([ValType::I32, ValType::I64, ValType::I64], [ValType::I32]);
-    types
-        .ty()
-        .function([ValType::I64, ValType::I64], [ValType::I32]);
-    types.ty().function([ValType::I32], [ValType::I64]);
-    types
-        .ty()
-        .function([ValType::I32, ValType::I64, ValType::I64], [ValType::I64]);
-    types
-        .ty()
-        .function([ValType::I64, ValType::I32], [ValType::I64]);
-    types.ty().function(
-        [
-            ValType::I64,
-            ValType::I64,
-            ValType::I64,
-            ValType::I32,
-            ValType::I32,
-        ],
-        [ValType::I64],
-    );
-    types
+/// The constructors of `bytecode` that are the only one of their type, in the order
+/// of their numbers, or `None` when all lists have to hold objects.
+fn used_sole_tags(bytecode: &Prepared) -> Option<Vec<u32>> {
+    let used = sorted_tags(&bytecode.tags);
+    // `cut` leaves out the code that says whether there are any
+    let sole = bytecode.flat_tables.sole_tags.as_ref()?;
+    let used = sole.iter().filter(|tag| used.binary_search(tag).is_ok());
+    Some(used.map(|tag| tag.raw()).collect())
+}
+
+/// The bodies of the `helpers`, without that of one that no function with these
+/// `calls` leads to. It would only take time to compile.
+fn called(helpers: Vec<(u32, u32, Body)>, mut calls: BTreeSet<u32>) -> impl Iterator<Item = Body> {
+    let mut known = 0;
+    while known < calls.len() {
+        known = calls.len();
+        for (at, _, body) in &helpers {
+            if calls.contains(at) {
+                calls.extend(&body.calls);
+            }
+        }
+    }
+    helpers.into_iter().map(move |(at, _, body)| {
+        if calls.contains(&at) {
+            return body;
+        }
+        let mut nothing = Body::new(0, []);
+        nothing
+            .instruction(&Instruction::Unreachable)
+            .instruction(&Instruction::End);
+        nothing
+    })
 }
 
 /// The functions that manage blocks: the index, the type and the body of each.
-fn helpers() -> Vec<(u32, u32, Vec<u8>)> {
+fn helpers(bytecode: &Prepared, versions: &BTreeMap<Kind, Version>) -> Vec<(u32, u32, Body)> {
+    let [reading, changing] = [false, true].map(|changes| {
+        (versions.iter())
+            .filter(|(kind, version)| kind.item && !kind.closure && version.changes == changes)
+            .map(|(kind, _)| index(0, kind.code))
+            .collect::<Vec<_>>()
+    });
     let helpers = [
         (FN_ALLOC, TY_NUMBER, objects::alloc()),
         (FN_RELEASE, TY_RELEASE, objects::release()),
@@ -335,12 +345,29 @@ fn helpers() -> Vec<(u32, u32, Vec<u8>)> {
         (FN_UNIQUE, TY_UNIQUE, objects::unique()),
         (FN_STRING, TY_STRING, strings::string()),
         (FN_JOIN, TY_APPLY, strings::join()),
-        (FN_APPEND, TY_APPLY, lists::append()),
+        (FN_APPEND, TY_APPLY, joins::append()),
         (FN_ADD, TY_APPLY, lists::add()),
         (FN_WIDE, TY_WIDE, wide::wide()),
         (FN_LOG_CELL, TY_RELEASE, cells::log()),
-    ]
-    .map(|(at, ty, body)| (at, ty, body.finish()));
+        (FN_ITEM, TY_ITEM, flat_items::item()),
+        (FN_FITS, TY_REUSE, flat_items::fits()),
+        (FN_SPLIT, TY_SPLIT, flat_items::split()),
+        (
+            FN_START,
+            TY_REUSE,
+            flat_lists::start(used_sole_tags(bytecode).as_deref()),
+        ),
+        (FN_BOX, TY_NUMBER, flat_lists::boxed()),
+        (FN_PUT, TY_PUT, flat_lists::put()),
+        (FN_FLATTEN, TY_EMPTY, flat_lists::flattened()),
+        (FN_PICK, TY_PICK, flat_items::pick()),
+        (FN_COPY, TY_EMPTY, joins::copied()),
+        (
+            FN_VERSION,
+            TY_NUMBER,
+            item_calls::version(&reading, &changing),
+        ),
+    ];
     debug_assert!(
         (FN_ALLOC..)
             .zip(&helpers)
@@ -351,38 +378,6 @@ fn helpers() -> Vec<(u32, u32, Vec<u8>)> {
 
 fn index(base: u32, at: usize) -> u32 {
     base + u32::try_from(at).expect("indices fit u32")
-}
-
-fn closure_table(
-    plan: &HeapPlan,
-    func_index_by_code: &BTreeMap<usize, u32>,
-) -> (TableSection, ElementSection) {
-    let bytecode = &plan.bytecode;
-    // every code has a place, so a closure leads to its own without a search
-    let table_len = u64::try_from(bytecode.functions.len()).expect("functions fit u64");
-    let mut tables = TableSection::new();
-    tables.table(TableType {
-        element_type: RefType::FUNCREF,
-        minimum: table_len,
-        maximum: Some(table_len),
-        table64: false,
-        shared: false,
-    });
-    let targets: Vec<u32> = (bytecode.functions.iter().enumerate())
-        .map(|(code, function)| match func_index_by_code.get(&code) {
-            Some(&index) if function.params.len() == 2 && !plan.cut.at_start.contains(&code) => {
-                index
-            }
-            _ => FN_NO_CODE,
-        })
-        .collect();
-    let mut elements = ElementSection::new();
-    elements.active(
-        Some(0),
-        &ConstExpr::i32_const(0),
-        Elements::Functions(targets.into()),
-    );
-    (tables, elements)
 }
 
 fn exports(
@@ -451,52 +446,10 @@ fn globals(program_globals: usize, end: u32) -> GlobalSection {
     section
 }
 
-/// What a closure runs whose function is not compiled: the interpreter goes on at
-/// the start of that. Its number is that of its place, as `exits::closure_places`
-/// has them.
-fn no_code() -> Function {
-    let (closure, argument) = (0, 1);
-    let mut function = Function::new([]);
-    for instruction in [
-        Instruction::I32Const(BAILOUT_LEAVE),
-        Instruction::GlobalSet(GL_BAILOUT_CODE),
-        Instruction::LocalGet(closure),
-        Instruction::I64Const(i64::from(TAG_SHIFT)),
-        Instruction::I64ShrU,
-        Instruction::I64Const(((TAG_MASK >> TAG_SHIFT) | TAG_STATIC_CLOSURE).cast_signed()),
-        Instruction::I64Eq,
-        Instruction::If(BlockType::Result(ValType::I32)),
-        Instruction::LocalGet(closure),
-        Instruction::I32WrapI64,
-        Instruction::Else,
-        Instruction::LocalGet(closure),
-        Instruction::I32WrapI64,
-        // a pointer counts words
-        Instruction::I32Const(3),
-        Instruction::I32Shl,
-        // which `Body` adds in the other functions
-        Instruction::GlobalGet(GL_HEAP_BASE),
-        Instruction::I32Add,
-        Instruction::I32Load(mem0(emit::AUX, 2)),
-        Instruction::Call(IMP_CLOSURE_CODE),
-        Instruction::End,
-        Instruction::LocalGet(closure),
-        Instruction::LocalGet(argument),
-        Instruction::ReturnCall(IMP_KEEP),
-        Instruction::End,
-    ] {
-        function.instruction(&instruction);
-    }
-    function
-}
-
-/// The place in the table of closures whose code the image does not have.
-pub(super) const NO_CODE: u32 = UNKNOWN_TABLE_IDX;
-
 /// Checks a module. A store to a wrong address would corrupt the heap, so all
 /// stores after the first `known` functions have to be the `expected` ones.
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-fn check(bytes: &[u8], known: usize, expected: usize) -> Result<(), String> {
+fn check(bytes: &[u8], known: u32, expected: usize) -> Result<(), String> {
     Validator::new()
         .validate_all(bytes)
         .map_err(|err| format!("generated region is invalid: {err}"))?;

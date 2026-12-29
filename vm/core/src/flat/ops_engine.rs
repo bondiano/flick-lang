@@ -143,7 +143,8 @@ impl FlatHeap {
         self.admit_ordinary_slice(values)?;
         let total = values.len();
         tagged_boundary_id(tag, ordinary_fields, total)?;
-        if !self.reuse_enabled || candidate.is_reuse_null() {
+        let is_flat = tag == TAG_LIST && self.shared_header(values).is_some();
+        if !self.reuse_enabled || is_flat || candidate.is_reuse_null() {
             return Ok(None);
         }
         let Ok(ptr) = self.check_ptr(candidate) else {
