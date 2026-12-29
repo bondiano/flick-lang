@@ -10,8 +10,8 @@ use wasmtime::{Engine, Store};
 
 use super::super::runtime::on_call_stack;
 use super::super::session as host_session;
-use super::{Budget, State, bindings};
-use crate::CallTimings;
+use super::{Budget, State, bindings, convert};
+use crate::{BackendPin, CallTimings, Descriptor};
 
 pub(super) struct Image {
     sha256: String,
@@ -71,6 +71,29 @@ impl Image {
         images.insert(0, image.clone());
         images.truncate(8);
         Ok(image)
+    }
+
+    pub(super) fn resolve_descriptor(
+        &self,
+        pin: &BackendPin,
+        cached: Option<Descriptor>,
+        budget: Budget,
+        cancellation: &Cancellation,
+    ) -> Result<Descriptor, String> {
+        if let Some(d) = cached
+            && d.identity == pin.identity
+            && crate::validate_options(&d).is_ok()
+        {
+            return Ok(d);
+        }
+        let state = State::empty(budget, cancellation)?;
+        let d =
+            convert::descriptor(self.call(state, budget, cancellation, |i, s| i.call_describe(s))?);
+        if d.identity != pin.identity {
+            return Err("backend descriptor does not match its pinned id and version".into());
+        }
+        crate::validate_options(&d)?;
+        Ok(d)
     }
 
     pub(super) fn call<T: Send>(

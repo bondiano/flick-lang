@@ -151,6 +151,12 @@ impl ProgramIndex {
 
 fn compute_foreign_arity(f: &Foreign) -> Option<usize> {
     if !f.stages.is_empty() {
+        // An effectful foreign executes at its first effectful arrow; any
+        // trailing stages belong to the function value it returns (e.g.
+        // `Http.Router.router : Config -> List Route ->{Alloc} Handler`).
+        if let Some(first_eff) = f.stages.iter().position(|&is_eff| is_eff) {
+            return Some(first_eff + 1);
+        }
         return Some(f.stages.len());
     }
     let mut cur = f.ty.as_ref()?;

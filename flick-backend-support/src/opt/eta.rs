@@ -14,8 +14,8 @@ use super::walk::{self, Arity};
 use crate::ir::{Expr, ExprKind, IrType, ItemKind, Lit, Module, Param, Pat, Stage};
 
 /// [`values`], with the arities of `module`'s own functions and of the
-/// functions `elsewhere` knows.
-pub fn module(module: &mut Module, elsewhere: Arity) -> bool {
+/// functions `elsewhere` knows, returning the indices of items whose bodies changed.
+pub(super) fn module_changed(module: &mut Module, elsewhere: Arity) -> Vec<usize> {
     let own: HashMap<String, usize> = (module.items.iter())
         .filter_map(walk::arity)
         .map(|(n, a)| (n.to_owned(), a))
@@ -31,10 +31,10 @@ pub fn module(module: &mut Module, elsewhere: Arity) -> bool {
     values(module, &arity)
 }
 
-/// Gives each such value of `module` its parameters; whether any changed.
-fn values(module: &mut Module, arity: Arity) -> bool {
-    let mut changed = false;
-    for item in &mut module.items {
+/// Gives each such value of `module` its parameters; indices of items changed.
+fn values(module: &mut Module, arity: Arity) -> Vec<usize> {
+    let mut changed = Vec::new();
+    for (idx, item) in module.items.iter_mut().enumerate() {
         if !item.allows_optimization() {
             continue;
         }
@@ -106,7 +106,7 @@ fn values(module: &mut Module, arity: Arity) -> bool {
             span,
             Some(ty.clone()),
         );
-        changed = true;
+        changed.push(idx);
     }
     changed
 }

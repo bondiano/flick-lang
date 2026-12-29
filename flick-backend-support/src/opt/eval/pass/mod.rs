@@ -72,7 +72,7 @@ pub fn run_module_pass(
     let mod_name = module.name.clone();
     let inliner = cost::CostRound::foreign_only(&mod_name, generics);
     let mut fresh = 0;
-    run_module_pass_with_opt(
+    !run_module_pass_with_opt(
         module,
         exported,
         lookup,
@@ -89,9 +89,14 @@ pub fn run_module_pass(
         None,
         &mut fresh,
         true,
+        None,
     )
+    .is_empty()
 }
 
+/// Runs one bounded concrete evaluation round across `module` (or only items
+/// marked active in `active_items`), returning the exact indices of items whose
+/// bodies were rewritten (#2554).
 #[allow(clippy::too_many_arguments, reason = "pass state across rounds")]
 pub(crate) fn run_module_pass_with_opt(
     module: &mut Module,
@@ -110,9 +115,15 @@ pub(crate) fn run_module_pass_with_opt(
     telemetry: Option<&mut EvalTelemetry>,
     fresh: &mut usize,
     preserve_types: bool,
-) -> bool {
+    active_items: Option<&[bool]>,
+) -> Vec<usize> {
     if *module_steps_remaining == 0 {
-        return false;
+        return Vec::new();
+    }
+    if let Some(mask) = active_items
+        && mask.iter().all(|&active| !active)
+    {
+        return Vec::new();
     }
     let defs = DefTable::build_with_exports(module, lookup, definitions, export_generics, lang);
     let body_labels = telemetry.as_ref().map(|_| defs.body_labels());
@@ -146,9 +157,14 @@ pub(crate) fn run_module_pass_with_opt(
         changed: false,
     };
 
-    for item in &mut module.items {
+    let mut changed_items = Vec::new();
+    for (idx, item) in module.items.iter_mut().enumerate() {
+        if active_items.is_some_and(|mask| !mask.get(idx).copied().unwrap_or(true)) {
+            continue;
+        }
         ctx.compact = item.optimize_mode() == Some(OptimizeMode::Size);
         let is_destructure = matches!(item.kind, ItemKind::Destructure { .. });
+        ctx.changed = false;
         for body in bodies(item) {
             let hint = ctx.visit_expr(body, &Env::default(), false, 0);
             if is_destructure
@@ -158,8 +174,11 @@ pub(crate) fn run_module_pass_with_opt(
                 let _ = ctx.try_eval_and_replace(body, &Env::default());
             }
         }
+        if ctx.changed {
+            changed_items.push(idx);
+        }
     }
-    ctx.changed
+    changed_items
 }
 
 pub(super) struct PassCtx<'a, 'b> {

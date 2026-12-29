@@ -2,6 +2,7 @@
 
 mod doctor;
 mod metadata;
+mod native_inputs;
 mod options;
 pub mod policy;
 mod steps;
@@ -206,6 +207,7 @@ impl Backend for Native {
     ) -> Result<TargetSupport> {
         let (program, profile) = prepare_program(request)?;
         let build_policy = policy::BuildPolicy::resolve(request, profile.kind)?;
+        let _ = native_inputs::resolve(request)?;
         let cgu_mode = resolve_cgu_mode(request)?;
         let wit_world = world::WitWorld::requested(request, inputs)?;
         if let Some(world) = &wit_world {
@@ -289,8 +291,7 @@ impl Backend for Native {
         {
             emitted.runtime_usage.mark_wasm_cabi();
         }
-        let prebuilt_runtime =
-            read_prebuilt_runtime_archive(request, inputs, &profile, &build_policy);
+        let prebuilt_runtime = prebuilt_runtime_archive_id(request, &profile, &build_policy);
         drop(typed_memory);
         drop(sources);
         drop(wit_world);
@@ -365,12 +366,11 @@ fn resolve_cgu_mode(request: &BuildRequest) -> Result<CguMode> {
     }
 }
 
-fn read_prebuilt_runtime_archive(
+fn prebuilt_runtime_archive_id(
     request: &BuildRequest,
-    inputs: &mut dyn Inputs,
     profile: &TargetProfile,
     policy: &policy::BuildPolicy,
-) -> Option<Vec<u8>> {
+) -> Option<String> {
     let is_wasm = profile.kind == TargetKind::Wasm32;
     let lto = if is_wasm { "none" } else { policy.lto.as_str() };
     let debug = if is_wasm {
@@ -389,12 +389,8 @@ fn read_prebuilt_runtime_archive(
     let present = request
         .inputs
         .iter()
-        .any(|i| i.kind == InputKind::Resource && i.id == expected_id);
-    if !present {
-        return None;
-    }
-    let bytes = inputs.read(&expected_id).ok()?;
-    (bytes.len() >= 8 && &bytes[..8] == b"!<arch>\n").then_some(bytes)
+        .any(|i| i.kind == InputKind::Resource && i.id == expected_id && i.size >= 8);
+    present.then_some(expected_id)
 }
 
 fn read_vm_profile(

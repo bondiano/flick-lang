@@ -94,6 +94,29 @@ impl FnLower<'_> {
             .collect();
         let args = unboxed_args.as_slice();
 
+        // Fused `Stream.range` / `Stream.from_queue` fold pipelines work for both
+        // direct calls and `|>` pipelines (`arg_first_flags[2] == true`), honoring
+        // source evaluation order (`stream_first`).
+        if let Some((fmod, fname)) = binding.as_ref()
+            && fmod == "flick:Stream"
+            && matches!(fname.as_str(), "flickRunFold" | "flickRunFoldEffect")
+            && args.len() == 3
+            && !arg_first_flags.first().copied().unwrap_or(false)
+            && !arg_first_flags.get(1).copied().unwrap_or(false)
+        {
+            let stream_first = arg_first_flags.get(2).copied().unwrap_or(false);
+            if let Some(val) = self.try_lower_fused_stream_fold(
+                args[0],
+                args[1],
+                args[2],
+                stream_first,
+                whole,
+                live_after,
+            )? {
+                return Ok(val);
+            }
+        }
+
         // Strictly borrowing read-only kernels avoid retain+release pairs on live
         // locals inside tight fused loops (`#2561`).
         if !has_arg_first

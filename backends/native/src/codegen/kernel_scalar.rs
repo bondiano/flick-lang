@@ -18,10 +18,6 @@ use super::runtime_calls::TAG_LIST;
 use super::types::LlvmType;
 
 impl FnLower<'_> {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "dispatches borrowed scalar/collection kernels"
-    )]
     pub(super) fn try_lower_borrowed_kernel_foreign(
         &mut self,
         fmod: &str,
@@ -35,14 +31,6 @@ impl FnLower<'_> {
             && args.len() == 3
             && let Some(val) =
                 self.try_lower_hamt_modify_direct(args[0], args[1], args[2], live_after)?
-        {
-            return Ok(Some(val));
-        }
-        if fmod == "flick:Stream"
-            && matches!(fname, "flickRunFold" | "flickRunFoldEffect")
-            && args.len() == 3
-            && let Some(val) =
-                self.try_lower_fused_stream_fold(args[0], args[1], args[2], whole, live_after)?
         {
             return Ok(Some(val));
         }

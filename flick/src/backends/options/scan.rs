@@ -55,6 +55,7 @@ impl Scan {
             warnings_as_errors: false,
             offline: self.offline,
             allow_tool: Vec::new(),
+            session: None,
         }
     }
 }
@@ -74,13 +75,14 @@ fn scan_global_value(
     arg: &str,
     next: Option<&str>,
 ) -> Option<(&'static str, Option<String>, bool)> {
-    const FLAGS: [(&str, &str); 6] = [
+    const FLAGS: [(&str, &str); 7] = [
         ("--diagnostics", "diagnostics"),
         ("--color", "color"),
         ("--project", "project"),
         ("--package", "package"),
         ("-p", "package"),
         ("--allow-tool", "allow-tool"),
+        ("--session", "session"),
     ];
     for (prefix, key) in FLAGS {
         if arg == prefix {

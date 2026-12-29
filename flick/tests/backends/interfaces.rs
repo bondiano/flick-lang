@@ -78,11 +78,16 @@ fn literal_fixture_covers_declared_and_undeclared_interface_inputs() {
         plain_report["builtin_with_interface_count"], 0,
         "{plain_report}"
     );
+    let plain_module_count = plain_report["module_count"]
+        .as_u64()
+        .expect("plain module_count");
     assert!(
-        plain_report["builtin_without_interface_count"]
-            .as_u64()
-            .expect("builtin count")
-            >= 90,
+        plain_module_count >= 10,
+        "core reachable modules must be present: {plain_report}"
+    );
+    assert_eq!(
+        plain_report["builtin_without_interface_count"].as_u64(),
+        Some(plain_module_count - 1),
         "{plain_report}"
     );
     assert!(
@@ -111,7 +116,10 @@ fn literal_fixture_covers_declared_and_undeclared_interface_inputs() {
     let module_count = declared_report["module_count"]
         .as_u64()
         .expect("module_count");
-    assert!(module_count >= 90, "{declared_report}");
+    assert_eq!(
+        module_count, plain_module_count,
+        "declared and undeclared backends must see the same reachable module set: {declared_report}"
+    );
     assert_eq!(
         declared_report["modules_with_interface"].as_u64(),
         Some(module_count),

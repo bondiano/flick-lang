@@ -459,11 +459,30 @@ fn repeated_failing_trials_hit_retry_cap_and_zero_budget_preserves_ir() {
         5,
         15,
     );
+    // Sibling constant fold marks `looping` dirty in round 1 so round 2 revisits
+    // the body and verifies `RetryCap` still skips the unchanged `spin 0` site.
+    let body_with_sibling = ex_at(
+        ExprKind::Binary(
+            BinOp::Arith(Arith::Add, Num::Int),
+            Box::new(call_spin.clone()),
+            Box::new(ex_at(
+                ExprKind::Binary(
+                    BinOp::Arith(Arith::Add, Num::Int),
+                    Box::new(int(1)),
+                    Box::new(int(2)),
+                ),
+                20,
+                25,
+            )),
+        ),
+        5,
+        25,
+    );
     let original_module = empty_module(
         "App",
         vec![
-            val_item("spin", spin_body),
-            val_item("looping", call_spin.clone()),
+            val_item("spin", spin_body.clone()),
+            val_item("looping", body_with_sibling),
         ],
     );
     let known = Known::of(&[]);
@@ -488,10 +507,13 @@ fn repeated_failing_trials_hit_retry_cap_and_zero_budget_preserves_ir() {
         c1.retries_skipped, 1,
         "should skip unchanged failing call in round 2: {c1:?}"
     );
-    assert_eq!(m1.items[1].kind, original_module.items[1].kind);
 
     // Forced zero budget changes neither diagnostics nor program IR.
-    let mut m2 = original_module.clone();
+    let bare_module = empty_module(
+        "App",
+        vec![val_item("spin", spin_body), val_item("looping", call_spin)],
+    );
+    let mut m2 = bare_module.clone();
     let c2 = optimize_with_eval(
         &mut m2,
         &|name| name == "looping",
@@ -506,7 +528,7 @@ fn repeated_failing_trials_hit_retry_cap_and_zero_budget_preserves_ir() {
         &NoPrimitives,
     );
     assert_eq!(c2.success, 0);
-    assert_eq!(m2.items[1].kind, original_module.items[1].kind);
+    assert_eq!(m2.items[1].kind, bare_module.items[1].kind);
 }
 
 #[test]

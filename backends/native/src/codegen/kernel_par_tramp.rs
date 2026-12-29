@@ -262,9 +262,11 @@ impl FnLower<'_> {
         live_after: &BTreeSet<String>,
     ) -> Result<Option<LlvmVal>, CodegenError> {
         let foreign_decl = self.catalog.index.find_foreign(self.program, module, name);
-        let max_missing = foreign_decl
-            .filter(|f| !f.stages.is_empty())
-            .map(|f| f.stages.len().saturating_sub(args.len()));
+        let max_missing = self
+            .catalog
+            .index
+            .declared_foreign_arity(module, name)
+            .map(|a| a.saturating_sub(args.len()));
         if max_missing == Some(0) {
             return Ok(None);
         }

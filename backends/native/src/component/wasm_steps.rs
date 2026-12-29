@@ -68,7 +68,7 @@ pub(super) fn append_wasm_link(
     policy: &BuildPolicy,
     strip: bool,
     wasm_async_callbacks: bool,
-    prebuilt_runtime: Option<Vec<u8>>,
+    prebuilt_runtime: Option<String>,
     unit_inputs: &[UnitLinkInput],
     artifacts: &mut Vec<Artifact>,
     steps: &mut Vec<ToolchainStep>,
@@ -87,15 +87,9 @@ pub(super) fn append_wasm_link(
     // otherwise compile only the needed freestanding C99 slices.
     if !emitted.runtime_usage.is_empty() {
         let use_prebuilt = emitted.profile.llvm_mattr() != Some("+simd128");
-        if use_prebuilt && let Some(archive_bytes) = prebuilt_runtime {
-            artifacts.push(Artifact {
-                id: "wasm-rt-archive".into(),
-                path: "libflick_rt.a".into(),
-                kind: ArtifactKind::Object,
-                bytes: archive_bytes,
-            });
-            link_inputs.push(InputRef::Artifact("wasm-rt-archive".into()));
-            link_objs.push("libflick_rt.a".into());
+        if use_prebuilt && let Some(archive_id) = prebuilt_runtime {
+            link_objs.push(format!(".flick-inputs/{archive_id}"));
+            link_inputs.push(InputRef::Source(archive_id));
         } else {
             let clang_tool = find_tool(request, "clang")?;
             let mut header_inputs = Vec::new();

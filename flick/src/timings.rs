@@ -86,6 +86,16 @@ pub fn install() {
     let _ = set_global_default(registry().with(Collect));
 }
 
+/// Resets timing records for a bounded local compiler session request.
+pub fn begin_session_request(collect: bool) {
+    drop(collected());
+    if collect {
+        install();
+    } else {
+        ENABLED.store(false, Ordering::Relaxed);
+    }
+}
+
 /// A phase of the command begins; it lasts until the next one or the report.
 pub fn stage(label: &str) {
     debug!(stage = label);
@@ -406,12 +416,10 @@ fn collected() -> Records {
     mem::replace(&mut *records(), empty)
 }
 
-/// With `--timings`, writes what was collected since the last report on
-/// stderr and starts anew: a watching command reports each of its runs,
-/// and keeps the records of none.
-pub fn report(global: &GlobalArguments) {
+/// Formats what was collected since the last report and clears the buffer.
+pub fn take_formatted(global: &GlobalArguments) -> Option<String> {
     if !global.timings {
-        return;
+        return None;
     }
     let collected = collected();
     // a watching command that reported its last run has nothing more to say
@@ -420,15 +428,24 @@ pub fn report(global: &GlobalArguments) {
         && collected.reasons.is_empty()
         && collected.counters.is_empty()
     {
-        return;
+        return None;
     }
     let report = Report::of(collected, Instant::now());
     let out = match global.diagnostics {
         DiagnosticsFormat::Human => report.human(),
         DiagnosticsFormat::Json => report.json(),
     };
-    // stderr closed: nothing useful left to do with the error
-    let _ = io::stderr().lock().write_all(out.as_bytes());
+    Some(out)
+}
+
+/// With `--timings`, writes what was collected since the last report on
+/// stderr and starts anew: a watching command reports each of its runs,
+/// and keeps the records of none.
+pub fn report(global: &GlobalArguments) {
+    if let Some(out) = take_formatted(global) {
+        // stderr closed: nothing useful left to do with the error
+        let _ = io::stderr().lock().write_all(out.as_bytes());
+    }
 }
 
 /// Forgets what was collected since the last report: what a watching

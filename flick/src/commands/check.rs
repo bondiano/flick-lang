@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use flick_core::diagnostics::{Code, Diagnostic, Edit, Severity, apply_fixes, codes};
 use flick_core::implicit_packages::STD;
@@ -134,8 +135,41 @@ impl CheckCommand {
         outcome
     }
 
+    /// Runs this check against an explicit [`FsHost`] and optional session-owned
+    /// disk [`ModuleCache`]. Unsaved overlay hosts (`host.has_edits()`) always
+    /// bypass the shared disk cache so editor buffers never contaminate disk builds.
+    pub(crate) fn run_in(
+        &self,
+        host: &FsHost,
+        shared: Option<&Rc<RefCell<ModuleCache>>>,
+    ) -> Outcome {
+        let (_, rest): (Vec<String>, Vec<String>) =
+            (self.options.paths.iter().cloned()).partition(|p| pages::is_page(p));
+        let (_, paths): (Vec<String>, Vec<String>) =
+            rest.into_iter().partition(|p| fln_files::is_fln_str(p));
+        if let Some(cache) = shared
+            && !host.has_edits()
+        {
+            let prev = self.modules.replace(cache.take());
+            let (outcome, _) = self.check_with_cache(host, &paths, true);
+            cache.replace(self.modules.replace(prev));
+            return outcome;
+        }
+        let (outcome, _) = self.check_with_cache(host, &paths, false);
+        outcome
+    }
+
     /// The diagnostics of the files selected by `paths`, and those files.
     pub(super) fn check(&self, host: &FsHost, paths: &[String]) -> (Outcome, Vec<PathBuf>) {
+        self.check_with_cache(host, paths, self.options.watch || self.options.fix)
+    }
+
+    fn check_with_cache(
+        &self,
+        host: &FsHost,
+        paths: &[String],
+        reuse_modules: bool,
+    ) -> (Outcome, Vec<PathBuf>) {
         let mut sources = SourceMap::default();
         timings::stage("Resolving project");
         let (project, roots) = match select(host, &mut sources, self.project.as_deref(), paths) {
@@ -181,9 +215,8 @@ impl CheckCommand {
         timings::stage("Checking Flick modules");
         // one check keeps nothing in memory, which no later check reads; it
         // saves its modules for the next process instead
-        let again = self.options.watch || self.options.fix;
         let mut modules = self.modules.borrow_mut();
-        let kept = again.then_some(&mut *modules);
+        let kept = reuse_modules.then_some(&mut *modules);
         let diagnostics = package_cache::with_modules(kept, |kept| {
             package_cache::with_saved(|saved| {
                 if self.prove {

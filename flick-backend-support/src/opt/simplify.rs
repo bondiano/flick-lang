@@ -15,17 +15,21 @@ pub fn simplify(e: &mut Expr, lang: &crate::Known<'_>) {
 }
 
 /// [`simplify`], knowing how many arguments the functions `arity` names take.
+/// Returns whether any simplification pass rewrote `e`.
 pub(super) fn simplify_with(
     e: &mut Expr,
     arity: Arity,
     lang: &crate::Known<'_>,
     preserve_types: bool,
-) {
+) -> bool {
+    let mut changed = false;
     for _ in 0..8 {
         if !pass(e, arity, lang, preserve_types) {
-            return;
+            return changed;
         }
+        changed = true;
     }
+    changed
 }
 
 pub(super) fn pass(

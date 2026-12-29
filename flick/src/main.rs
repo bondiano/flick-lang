@@ -1,5 +1,6 @@
 use std::env;
 use std::ffi::OsString;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
@@ -39,6 +40,7 @@ mod repl;
 mod report;
 mod revision;
 mod saved;
+mod session;
 mod sources;
 mod stdlib;
 mod timings;
@@ -93,6 +95,18 @@ fn main() -> ExitCode {
         backends::options::ParseOutcome::Parsed(args) => *args,
         backends::options::ParseOutcome::Exit(code) => return code,
     };
+    let session_socket = args.global.session.clone().or_else(|| {
+        env::var_os("FLICK_SESSION")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    });
+    if let Some(socket) = &session_socket
+        && (matches!(&args.cmd, Commands::Build(b) if !b.watch)
+            || matches!(&args.cmd, Commands::Check(c) if !c.watch && !c.fix))
+        && let Some(code) = session::client::try_execute(socket, &raw_argv)
+    {
+        return code;
+    }
     builtins::keep_modules();
     let global = args.global.clone();
     // a server sets its own subscriber for its log
@@ -202,6 +216,7 @@ fn needs_upfront_std(cmd: &Commands) -> bool {
             | Commands::Plugins
             | Commands::Explain(_)
             | Commands::Doctor(_)
+            | Commands::Session(_)
             | Commands::External(_)
             | Commands::Agent(AgentArguments {
                 query: AgentQuery::Init(_) | AgentQuery::Fix(_),
@@ -235,6 +250,7 @@ fn needs_upfront_builtins(cmd: &Commands) -> bool {
             | Commands::Plugins
             | Commands::Explain(_)
             | Commands::Doctor(_)
+            | Commands::Session(_)
             | Commands::External(_)
             | Commands::Agent(AgentArguments {
                 query: AgentQuery::Init(_) | AgentQuery::Fix(_),
@@ -363,6 +379,7 @@ fn dispatch(args: CommandArguments) -> ExitCode {
         Commands::Lsp(_) => lsp::serve(),
         Commands::Mcp(o) => mcp::serve(&o, global),
         Commands::Repl(o) => commands::repl(&o, global),
+        Commands::Session(o) => session::dispatch(&o),
         Commands::External(words) => external(&words, global),
     }
 }

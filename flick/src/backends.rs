@@ -28,7 +28,7 @@ mod runtimes;
 #[cfg(feature = "wasm-backends")]
 mod scaffold;
 #[cfg(feature = "wasm-backends")]
-mod stamps;
+pub(crate) mod stamps;
 #[cfg(feature = "wasm-backends")]
 mod tools;
 #[cfg(feature = "wasm-backends")]

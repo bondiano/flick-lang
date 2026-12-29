@@ -180,6 +180,88 @@ pub(super) fn native_options() -> Vec<OptionDescriptor> {
             choices: Vec::new(),
             verbs: vec![Verb::Build, Verb::Run],
         },
+        OptionDescriptor {
+            parameter: Parameter {
+                name: "stubs".into(),
+                kind: ValueKind::Path,
+                help: "Project-relative C99 stub source files compiled as isolated cacheable toolchain steps."
+                    .into(),
+                required: false,
+                multiple: true,
+            },
+            default: None,
+            implicit_value: None,
+            choices: Vec::new(),
+            verbs: vec![Verb::Build, Verb::Run],
+        },
+        OptionDescriptor {
+            parameter: Parameter {
+                name: "include".into(),
+                kind: ValueKind::Path,
+                help: "Project-relative header include directories exposed to declared C99 stub steps."
+                    .into(),
+                required: false,
+                multiple: true,
+            },
+            default: None,
+            implicit_value: None,
+            choices: Vec::new(),
+            verbs: vec![Verb::Build, Verb::Run],
+        },
+        OptionDescriptor {
+            parameter: Parameter {
+                name: "link".into(),
+                kind: ValueKind::Text,
+                help: "Structural system library names linked via -l<name>.".into(),
+                required: false,
+                multiple: true,
+            },
+            default: None,
+            implicit_value: None,
+            choices: Vec::new(),
+            verbs: vec![Verb::Build, Verb::Run],
+        },
+        OptionDescriptor {
+            parameter: Parameter {
+                name: "pkg-config".into(),
+                kind: ValueKind::Text,
+                help: "Structural pkg-config module names declared for native linking.".into(),
+                required: false,
+                multiple: true,
+            },
+            default: None,
+            implicit_value: None,
+            choices: Vec::new(),
+            verbs: vec![Verb::Build, Verb::Run],
+        },
+        OptionDescriptor {
+            parameter: Parameter {
+                name: "cflags".into(),
+                kind: ValueKind::Text,
+                help: "Raw C compiler flags passed to stub compile steps (root project only; refused in dependencies)."
+                    .into(),
+                required: false,
+                multiple: true,
+            },
+            default: None,
+            implicit_value: None,
+            choices: Vec::new(),
+            verbs: vec![Verb::Build, Verb::Run],
+        },
+        OptionDescriptor {
+            parameter: Parameter {
+                name: "ldflags".into(),
+                kind: ValueKind::Text,
+                help: "Raw linker flags passed to the native link step (root project only; refused in dependencies)."
+                    .into(),
+                required: false,
+                multiple: true,
+            },
+            default: None,
+            implicit_value: None,
+            choices: Vec::new(),
+            verbs: vec![Verb::Build, Verb::Run],
+        },
     ];
     opts.extend(policy::option_descriptors());
     opts

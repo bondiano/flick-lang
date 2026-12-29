@@ -254,6 +254,13 @@ int flick_par_pool_next(
     uint64_t *err_out,
     uint32_t *err_is_ptr_out
 );
+size_t flick_par_pool_next_batch(
+    flick_par_pool_t *p,
+    uint64_t *dst,
+    size_t max_n,
+    uint64_t *err_out,
+    uint32_t *err_is_ptr_out
+);
 void flick_par_pool_close(flick_par_pool_t *p);
 
 #endif

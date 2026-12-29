@@ -17,7 +17,9 @@ use flick_core::source::{FileId, SourceMap};
 use flick_core::{ir, types};
 use flick_ir::{FileMap, LangItem, ModuleView, ProgramView, VERSION};
 
-use super::edges::{cached_builtin_edges_of, collect_builtin_edges, referenced_builtins};
+use super::edges::{
+    cached_builtin_edges_of, collect_builtin_edges, referenced_builtins, select_builtins_parallel,
+};
 use super::reached::with_items;
 use crate::commands::build::BuildPlan;
 use crate::toolchain;
@@ -225,6 +227,20 @@ pub(super) fn select_builtins(
         .map(|(i, &name)| (name, i))
         .collect();
     let mut in_set: HashSet<&str> = own_names;
+    if let Some(edge_rows) = edges
+        && env.is_none()
+    {
+        return select_builtins_parallel(
+            stages_by_class,
+            interfaces,
+            compilation,
+            reachability,
+            &builtin_names,
+            &builtin_index,
+            edge_rows,
+            in_set,
+        );
+    }
     let mut pending: Vec<usize> = Vec::new();
 
     let mark = |name: &str,
@@ -251,7 +267,9 @@ pub(super) fn select_builtins(
         mark(root, &mut selected, &mut in_set, &mut pending);
     }
     for item in &reachability.lang {
-        mark(&item.module, &mut selected, &mut in_set, &mut pending);
+        if item.package.is_none() {
+            mark(&item.module, &mut selected, &mut in_set, &mut pending);
+        }
     }
     for module in &compilation.modules {
         for imp in &module.imports {
@@ -414,7 +432,12 @@ pub(super) fn build_program(
         });
     }
 
-    let mut lang = reachability.lang.clone();
+    let mut lang: Vec<LangItem> = reachability
+        .lang
+        .iter()
+        .filter(|item| names.contains(&item.module))
+        .cloned()
+        .collect();
     lang.sort_by(|a, b| a.lang.cmp(&b.lang));
 
     (

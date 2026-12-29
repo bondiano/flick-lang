@@ -1,6 +1,6 @@
 use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use flick_wasmtime_host::{Cancellation, MemoryLimits, memory_limits, verify_sha256_pin};
 use wasmtime::{Engine, Error, Store};
@@ -219,30 +219,40 @@ impl WasmBackend {
         budget: Budget,
         cancellation: Cancellation,
     ) -> Result<Self, String> {
+        Self::load_with_descriptor(engine, pin, bytes, None, budget, cancellation)
+            .map(|(backend, _)| backend)
+    }
+
+    pub fn load_with_descriptor(
+        engine: &Engine,
+        pin: BackendPin,
+        bytes: &[u8],
+        cached_descriptor: Option<Descriptor>,
+        budget: Budget,
+        cancellation: Cancellation,
+    ) -> Result<(Self, Duration), String> {
         if cancellation.is_cancelled() {
             return Err("component call cancelled".into());
         }
+        let digest_started = Instant::now();
         verify_sha256_pin(bytes, &pin.sha256)
             .map_err(|_| "backend component digest does not match its project pin".to_owned())?;
+        let digest_took = digest_started.elapsed();
         let image = Image::load(engine, &pin.sha256, bytes)?;
-        let state = State::empty(budget, &cancellation)?;
         let descriptor =
-            convert::descriptor(image.call(state, budget, &cancellation, |i, store| {
-                i.call_describe(store)
-            })?);
-        if descriptor.identity != pin.identity {
-            return Err("backend descriptor does not match its pinned id and version".into());
-        }
-        crate::validate_options(&descriptor)?;
-        Ok(Self {
-            pin,
-            descriptor,
-            image,
-            budget,
-            generation_fuel: budget.fuel,
-            cancellation,
-            last_call: Mutex::new(None),
-        })
+            image.resolve_descriptor(&pin, cached_descriptor, budget, &cancellation)?;
+        Ok((
+            Self {
+                pin,
+                descriptor,
+                image,
+                budget,
+                generation_fuel: budget.fuel,
+                cancellation,
+                last_call: Mutex::new(None),
+            },
+            digest_took,
+        ))
     }
 
     pub fn cancellation(&self) -> Cancellation {
