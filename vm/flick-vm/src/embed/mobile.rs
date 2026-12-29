@@ -49,9 +49,7 @@ pub struct MobileApp {
 impl MobileApp {
     /// Find exactly one module implementing the mobile contract and draw it.
     pub fn from_image(bytes: &[u8]) -> Result<Self, EmbedError> {
-        let mut vm = EmbeddedVm::new(SandboxConfig::untrusted());
-        vm.session
-            .set_runtime(Runtime::select(Distribution::Mobile).map_err(EmbedError::HostError)?);
+        let mut vm = mobile_vm()?;
         let report = vm.load_image_bytes(bytes)?;
         let mut candidates = report.loaded_modules.iter().filter(|name| {
             vm.session.module_interface(name).is_some_and(|iface| {
@@ -77,24 +75,7 @@ impl MobileApp {
             Type::con("Prelude", "List"),
             Type::con("Vm.Canvas", "Command"),
         );
-        // A curried export may perform effects even if its result isn't an Eff.
-        for export in [&viewport, &init, &update, &view] {
-            let mut ty = normalize(&export.scheme);
-            while let Type::Fun {
-                effects: None,
-                result,
-                ..
-            } = ty
-            {
-                ty = normalize(&result);
-            }
-            if matches!(ty, Type::Fun { .. }) || export.returns_eff() {
-                return Err(EmbedError::HostError(format!(
-                    "{module}.{} must be a pure function",
-                    export.name
-                )));
-            }
-        }
+        require_pure(&vm, &[&viewport, &init, &update, &view])?;
         if !matches!(update.param_types(), [event, model]
                 if normalize(event) == Type::con("Vm.Touch", "Touch") && &normalize(model) == model_type)
             || update.return_type() != model_type
@@ -262,7 +243,40 @@ fn touch(tag: &str, x: i32, y: i32) -> Value {
     Value::variant(tag, vec![Value::Int(x), Value::Int(y)])
 }
 
-fn call(
+pub(super) fn mobile_vm() -> Result<EmbeddedVm, EmbedError> {
+    let mut vm = EmbeddedVm::new(SandboxConfig::untrusted());
+    vm.session
+        .set_runtime(Runtime::select(Distribution::Mobile).map_err(EmbedError::HostError)?);
+    Ok(vm)
+}
+
+pub(super) fn require_pure(
+    vm: &EmbeddedVm,
+    exports: &[&ExportedFunction],
+) -> Result<(), EmbedError> {
+    let normalize = |ty: &Type| normalize_type(ty, &vm.session.modules);
+    // A curried export may perform effects even if its result isn't an Eff.
+    for export in exports {
+        let mut ty = normalize(&export.scheme);
+        while let Type::Fun {
+            effects: None,
+            result,
+            ..
+        } = ty
+        {
+            ty = normalize(&result);
+        }
+        if matches!(ty, Type::Fun { .. }) || export.returns_eff() {
+            return Err(EmbedError::HostError(format!(
+                "{}.{} must be a pure function",
+                export.module, export.name
+            )));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn call(
     vm: &mut EmbeddedVm,
     export: &ExportedFunction,
     args: &[Value],

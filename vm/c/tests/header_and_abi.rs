@@ -100,7 +100,9 @@ fn header_declares_exact_exported_abi_symbols_and_safety_comments() {
     assert!(header.contains("#ifdef __cplusplus"));
     assert!(header.contains("extern \"C\" {"));
 
-    let header_syms = extract_header_functions(&header);
+    let mut header_syms = extract_header_functions(&header);
+    let ui_header = fs::read_to_string(root.join("include/flick_ui.h")).expect("read flick_ui.h");
+    header_syms.extend(extract_header_functions(&ui_header));
     let rust_syms = extract_rust_exports(&root.join("src"));
     assert!(
         header_syms.len() >= 40,
@@ -109,7 +111,7 @@ fn header_declares_exact_exported_abi_symbols_and_safety_comments() {
     );
     assert_eq!(
         header_syms, rust_syms,
-        "flick_vm.h declarations must match #[unsafe(no_mangle)] Rust exports 1-to-1"
+        "C header declarations must match #[unsafe(no_mangle)] Rust exports 1-to-1"
     );
 
     // Every `unsafe {` block in `vm/c/src/*.rs` must carry a preceding `// SAFETY:` comment.

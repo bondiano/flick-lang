@@ -9,6 +9,8 @@ mod config;
 mod handles;
 #[cfg(feature = "dist-mobile")]
 mod mobile;
+#[cfg(feature = "dist-mobile")]
+mod ui;
 mod values;
 mod vm;
 
@@ -29,6 +31,11 @@ pub use handles::{FlickConfig, FlickFn, FlickVal, FlickVm};
 pub use mobile::{
     FlickMobile, flick_mobile_frame, flick_mobile_free, flick_mobile_new, flick_mobile_pointer,
     flick_mobile_tap,
+};
+#[cfg(feature = "dist-mobile")]
+pub use ui::{
+    FlickUi, flick_ui_abi_version, flick_ui_close, flick_ui_free, flick_ui_new, flick_ui_send,
+    flick_ui_snapshot,
 };
 pub use values::{
     flick_val_as_bool, flick_val_as_bytes, flick_val_as_float, flick_val_as_int,
