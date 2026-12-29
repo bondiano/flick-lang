@@ -4,6 +4,7 @@
 //! changes a file, and only when `--allow-fix` lets it.
 
 mod answer;
+mod effects;
 mod fix;
 mod hook;
 mod questions;

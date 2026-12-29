@@ -1,9 +1,15 @@
 //! A compact view of a module or of one definition for tools that read
 //! rather than edit: signatures, types, effect rows and direct dependencies
 //! with their places, never the bodies. `flick agent context` prints it.
+//! Beside it, what one definition requires and who is affected by it.
 
+mod body;
+mod carried;
 mod describe;
+mod effects;
 mod graph;
+mod impact;
+mod reader;
 mod row;
 mod select;
 
@@ -12,8 +18,11 @@ use serde::{Serialize, Serializer};
 
 use crate::types::Range;
 
+pub use body::HandledBy;
+pub use effects::{Conflict, Effects, Handled, Reason, Requirement, Step, Unknown};
 pub use graph::{Definition, Graph, Module, Name, NameKind};
-pub use row::EffectRow;
+pub use impact::{Dependencies, Dependency, Impact, Reached, Reaching, Requiring};
+pub use row::{Effect, EffectKind, EffectRow};
 
 /// How far the checker's answer for a declaration can be trusted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -115,6 +124,13 @@ fn start_and_end<S: Serializer>(range: &Range, serializer: S) -> Result<S::Ok, S
     out.serialize_field("start", &range.0)?;
     out.serialize_field("end", &range.1)?;
     out.end()
+}
+
+/// Keeps the first `limit` of `items`; how many that leaves out.
+fn cut<T>(items: &mut Vec<T>, limit: usize) -> usize {
+    let omitted = items.len().saturating_sub(limit);
+    items.truncate(limit);
+    omitted
 }
 
 /// Where `range` of `text` is.
