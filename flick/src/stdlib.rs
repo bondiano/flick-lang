@@ -33,10 +33,10 @@ use crate::sources::FsHost;
 
 mod dirs;
 
-pub use dirs::{checkout_provides, official_source_dir, package_dir, stands_for, std_dir};
-use dirs::{
-    local_package, outside_project_std, overridden, overridden_dir, stored, stored_verified,
+pub use dirs::{
+    checkout_provides, official_source_dir, overridden, package_dir, stands_for, std_dir,
 };
+use dirs::{local_package, outside_project_std, overridden_dir, stored, stored_verified};
 
 fn dependency(name: &str) -> Dependency {
     Dependency {

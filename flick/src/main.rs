@@ -36,6 +36,7 @@ mod progress;
 mod publish;
 mod repl;
 mod report;
+mod revision;
 mod saved;
 mod sources;
 mod stdlib;

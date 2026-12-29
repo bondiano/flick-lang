@@ -35,7 +35,7 @@ mod watch;
 mod watch_tests;
 
 pub use build::BuildCommand;
-pub use check::CheckCommand;
+pub use check::{CheckCommand, select};
 pub use clean::clean;
 pub use deps::{Verb, deps};
 pub use dev::dev;

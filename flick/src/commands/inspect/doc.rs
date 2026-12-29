@@ -15,7 +15,7 @@ use flick_core::types::{builtin_sources, builtins, implicit_package_of};
 
 use super::doc_official::load_official_source_docs;
 use super::doc_run::{DocOrigin, check_doc_examples};
-use super::{Checked, compile, compile_with_extra, failure, write};
+use super::{Checked, compile_with_extra, failure, write};
 use crate::args::DocArguments;
 use crate::builtins as builtin_cache;
 use crate::command::Outcome;
@@ -50,7 +50,8 @@ fn prepare_project_doc(
     explicit: Option<&str>,
 ) -> Result<(Checked, Option<PreparedTarget>), Outcome> {
     if !options.check_examples {
-        return Ok((compile(explicit)?, None));
+        let checked = compile_with_extra(explicit, &[], &[], None, true)?;
+        return Ok((checked, None));
     }
     let host = FsHost::new();
     let mut sources = SourceMap::default();
