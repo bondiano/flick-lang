@@ -1,12 +1,13 @@
 //! Worklist-driven deterministic specialization engine, layout integration,
 //! and instantiation/output-size budget enforcement.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ptr;
 
 use flick_ir::vm_profile::ValidatedVmProfile;
 use flick_ir::{Dict, ExprKind, Foreign, IrType, LangItem, Module, Program, TypeInterner, TypeRef};
 
+use crate::fast_hash::FastMap;
 use crate::layout::{LayoutEngine, PrimitiveTable, TypeLayout};
 
 use super::classify::{Classification, ItemEntry, ProgramIndex, classify_program};
@@ -35,10 +36,10 @@ pub(crate) struct Specializer<'p> {
     pub config: SpecializeConfig,
     pub templates: Option<&'p Templates>,
 
-    seen_keys: HashMap<InstanceKey, SymbolId>,
-    seen_runtime_instances: HashMap<DefKey, SymbolId>,
-    seen_foreigns: HashMap<(DefKey, bool), SymbolId>,
-    concrete_cache: HashMap<usize, (TypeRef, bool)>,
+    seen_keys: FastMap<InstanceKey, SymbolId>,
+    seen_runtime_instances: FastMap<DefKey, SymbolId>,
+    seen_foreigns: FastMap<(DefKey, bool), SymbolId>,
+    concrete_cache: FastMap<usize, (TypeRef, bool)>,
     pending: WorkQueue,
     profile_priority: Option<ProfilePriority<'p>>,
 
@@ -151,10 +152,10 @@ fn run_with<'p>(
         interner: TypeInterner::new(),
         config: config.clone(),
         templates,
-        seen_keys: HashMap::new(),
-        seen_runtime_instances: HashMap::new(),
-        seen_foreigns: HashMap::new(),
-        concrete_cache: HashMap::new(),
+        seen_keys: FastMap::default(),
+        seen_runtime_instances: FastMap::default(),
+        seen_foreigns: FastMap::default(),
+        concrete_cache: FastMap::default(),
         pending: WorkQueue::default(),
         profile_priority,
         definitions: BTreeMap::new(),

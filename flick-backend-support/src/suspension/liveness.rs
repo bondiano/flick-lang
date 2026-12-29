@@ -1,7 +1,9 @@
 //! Pre-order site indexing, backward liveness, perform-wrapper detection,
 //! closure provenance, and structural fingerprinting for suspension analysis.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::fast_hash::FastSet;
 use std::io::{self, Write};
 
 use flick_ir::memory::{
@@ -306,8 +308,8 @@ pub(crate) fn collect_root_codes(
     program: &Program,
     closures_by_fn: &BTreeMap<CodeId, BTreeMap<Local, (CodeId, Vec<Local>)>>,
 ) -> BTreeSet<CodeId> {
-    let mut handle_bodies = HashSet::new();
-    let mut called_by_other = HashSet::new();
+    let mut handle_bodies = FastSet::default();
+    let mut called_by_other = FastSet::default();
     for (&code, func) in &program.functions {
         collect_root_facts_block(
             &func.body,
@@ -330,8 +332,8 @@ fn collect_root_facts_block(
     block: &Block,
     owner: CodeId,
     closures: &BTreeMap<Local, (CodeId, Vec<Local>)>,
-    handle_bodies: &mut HashSet<CodeId>,
-    called_by_other: &mut HashSet<CodeId>,
+    handle_bodies: &mut FastSet<CodeId>,
+    called_by_other: &mut FastSet<CodeId>,
 ) {
     for instr in &block.instructions {
         let Instruction::Let { value, .. } = instr else {

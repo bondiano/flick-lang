@@ -6,7 +6,7 @@
 //! callbacks, packed modules / existentials, GADT constructors holding
 //! dictionaries or existentials, and polymorphic `foreign` bindings.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use flick_ir::{
     Constructor, ConstructorDecl, Dict, Expr, ExprKind, Foreign, InlineHint, InstanceInfo, IrType,
@@ -21,6 +21,7 @@ use super::types::{CanonicalDict, DefKey, FallbackReason};
 use crate::dict_norm::{
     InstanceLookup, InstanceSummary, NormLimits, is_instance_construction_pure,
 };
+use crate::fast_hash::{FastMap, FastSet};
 use crate::reach;
 
 /// Indexed reference to one top-level item in a [`Program`].
@@ -57,7 +58,7 @@ pub(crate) struct ProgramIndex<'p> {
     pub type_decls: BTreeMap<DefKey, &'p TypeDecl>,
     pub ctor_decls: BTreeMap<(String, String, String), (&'p TypeDecl, &'p ConstructorDecl)>,
     pub ownership_summaries: BTreeMap<DefKey, &'p flick_ir::OwnershipSummary>,
-    pub instance_summaries: HashMap<DefKey, InstanceSummary>,
+    pub instance_summaries: FastMap<DefKey, InstanceSummary>,
     pub module_type_key: Option<DefKey>,
 }
 
@@ -74,13 +75,13 @@ impl<'p> ProgramIndex<'p> {
 
     fn build_filtered(
         modules: &[&'p Module],
-        reachable: &HashSet<(usize, usize)>,
+        reachable: &FastSet<(usize, usize)>,
     ) -> ProgramIndex<'p> {
         let mut items = BTreeMap::new();
         let mut type_decls = BTreeMap::new();
         let mut ctor_decls = BTreeMap::new();
         let mut ownership_summaries = BTreeMap::new();
-        let mut instance_summaries = HashMap::new();
+        let mut instance_summaries = FastMap::default();
         let mut module_type_key = None;
 
         for (m_idx, &module) in modules.iter().enumerate() {
@@ -247,8 +248,8 @@ impl InstanceLookup for ProgramIndex<'_> {
     }
 }
 
-fn reachable_item_slots(modules: &[&Module], roots: &[DefKey]) -> HashSet<(usize, usize)> {
-    let mut loc_map: HashMap<DefKey, (usize, usize)> = HashMap::new();
+fn reachable_item_slots(modules: &[&Module], roots: &[DefKey]) -> FastSet<(usize, usize)> {
+    let mut loc_map: FastMap<DefKey, (usize, usize)> = FastMap::default();
     for (m_idx, module) in modules.iter().enumerate() {
         for (i_idx, item) in module.items.iter().enumerate() {
             for name in reach::defined(item) {
@@ -256,7 +257,7 @@ fn reachable_item_slots(modules: &[&Module], roots: &[DefKey]) -> HashSet<(usize
             }
         }
     }
-    let mut seen = HashSet::new();
+    let mut seen = FastSet::default();
     let mut pending: Vec<DefKey> = roots.to_vec();
     while let Some(key) = pending.pop() {
         if let Some(&slot) = loc_map.get(&key)

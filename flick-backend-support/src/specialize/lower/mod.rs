@@ -7,10 +7,12 @@ mod data;
 mod methods;
 mod pat;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::ptr;
 
 use flick_ir::{Arm, Dict, Expr, ExprKind, IrType, Param, Pat, Span, Stmt, TypeRef};
+
+use crate::fast_hash::FastMap;
 
 use super::SpecializeError;
 use super::engine::Specializer;
@@ -35,10 +37,10 @@ pub(crate) struct LowerCtx<'a, 'p> {
     /// Static dictionary substitutions for enclosing `Dict::Given` params.
     pub dict_env: BTreeMap<String, Dict>,
     /// Representation of locals in scope (`Unboxed(ty)` or `Boxed`).
-    pub local_reps: HashMap<String, ValueRep>,
+    pub local_reps: FastMap<String, ValueRep>,
     /// Local functions (`Stmt::Fun`) forced into boxed fallback.
-    pub boxed_local_funs: HashMap<String, bool>,
-    subst_cache: HashMap<usize, (TypeRef, TypeRef)>,
+    pub boxed_local_funs: FastMap<String, bool>,
+    subst_cache: FastMap<usize, (TypeRef, TypeRef)>,
 }
 
 impl<'a, 'p> LowerCtx<'a, 'p> {
@@ -53,9 +55,9 @@ impl<'a, 'p> LowerCtx<'a, 'p> {
             mode,
             type_subst,
             dict_env,
-            local_reps: HashMap::new(),
-            boxed_local_funs: HashMap::new(),
-            subst_cache: HashMap::new(),
+            local_reps: FastMap::default(),
+            boxed_local_funs: FastMap::default(),
+            subst_cache: FastMap::default(),
         }
     }
 

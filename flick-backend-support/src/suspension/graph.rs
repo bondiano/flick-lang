@@ -1,12 +1,14 @@
 //! Call-graph handler environment propagation and monotone fixed-point summary
 //! computation for conservative suspension analysis (`#2529`).
 
-use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
 use flick_ir::memory::{
     Block, CodeId, Exit, HandlerEffect, Instruction, Intrinsic, Local, Operation, Program,
 };
+
+use crate::fast_hash::FastSet;
 
 use super::arm::{PureScalarArm, recognize_pure_scalar_arm};
 use super::liveness::{PerformWrapper, PreorderSite, collect_root_codes, function_has_cleanup};
@@ -83,12 +85,12 @@ pub(crate) fn propagate_handler_envs(
     closures_by_fn: &BTreeMap<CodeId, BTreeMap<Local, (CodeId, Vec<Local>)>>,
     sites_by_fn: &BTreeMap<CodeId, Vec<PreorderSite<'_>>>,
     perform_wrappers: &BTreeMap<CodeId, PerformWrapper>,
-    cleanup_fns: &HashSet<CodeId>,
+    cleanup_fns: &FastSet<CodeId>,
     config: &SuspensionConfig,
 ) -> BTreeMap<CodeId, HandlerEnv> {
     let mut envs: BTreeMap<CodeId, HandlerEnv> = BTreeMap::new();
     let mut worklist: VecDeque<CodeId> = VecDeque::new();
-    let mut in_worklist: HashSet<CodeId> = HashSet::new();
+    let mut in_worklist: FastSet<CodeId> = FastSet::default();
 
     for root in collect_root_codes(program, closures_by_fn) {
         envs.insert(root, HandlerEnv::empty_root());
@@ -144,7 +146,7 @@ fn propagate_site_env(
     config: &SuspensionConfig,
     envs: &mut BTreeMap<CodeId, HandlerEnv>,
     worklist: &mut VecDeque<CodeId>,
-    in_worklist: &mut HashSet<CodeId>,
+    in_worklist: &mut FastSet<CodeId>,
 ) {
     match value {
         Operation::Handle {
@@ -260,7 +262,7 @@ fn build_handle_child_env(
 fn join_env(
     envs: &mut BTreeMap<CodeId, HandlerEnv>,
     worklist: &mut VecDeque<CodeId>,
-    in_worklist: &mut HashSet<CodeId>,
+    in_worklist: &mut FastSet<CodeId>,
     target: CodeId,
     incoming: &HandlerEnv,
     extra_cleanup: bool,
@@ -286,7 +288,7 @@ pub(crate) fn init_summaries(
     closures_by_fn: &BTreeMap<CodeId, BTreeMap<Local, (CodeId, Vec<Local>)>>,
     perform_wrappers: &BTreeMap<CodeId, PerformWrapper>,
     handler_envs: &BTreeMap<CodeId, HandlerEnv>,
-    cleanup_fns: &HashSet<CodeId>,
+    cleanup_fns: &FastSet<CodeId>,
     hashes: Option<&BTreeMap<CodeId, u64>>,
 ) -> BTreeMap<CodeId, FunctionSummary> {
     let mut summaries = BTreeMap::new();
@@ -308,7 +310,7 @@ pub(crate) fn init_summaries(
     summaries
 }
 
-pub(crate) fn collect_cleanup_fns(program: &Program) -> HashSet<CodeId> {
+pub(crate) fn collect_cleanup_fns(program: &Program) -> FastSet<CodeId> {
     program
         .functions
         .iter()
@@ -452,7 +454,7 @@ pub(crate) fn iterate_summaries_fixed_point(
         edges_by_fn.insert(caller, edges);
     }
     let mut worklist: VecDeque<CodeId> = program.functions.keys().copied().collect();
-    let mut in_worklist: HashSet<CodeId> = program.functions.keys().copied().collect();
+    let mut in_worklist: FastSet<CodeId> = program.functions.keys().copied().collect();
 
     while let Some(code) = worklist.pop_front() {
         in_worklist.remove(&code);
