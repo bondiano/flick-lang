@@ -1,7 +1,7 @@
 //! Bounded inductive loop-invariant inference and verification for proven
 //! collection reads (`docs/formal/refinements.md` §10, `#2763`).
 //!
-//! Only loops enclosing at least one `get_proven` read pay inference cost. For
+//! Only loops enclosing at least one proven `get` read pay inference cost. For
 //! each eligible `loop` / `while`, candidate bounds over modified primitive
 //! `Int` locals are filtered against entry facts and then iteratively narrowed
 //! (Houdini fixed point) until every surviving invariant is preserved on every

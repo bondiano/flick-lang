@@ -10,7 +10,7 @@ let fresh_guard_snapshot start xs =
   i = i + 1
   if i >= 0 && i < List.length xs then {
     let idx = i
-    List.get_proven idx xs
+    List.get idx xs
   } else
     0
 
@@ -21,7 +21,7 @@ let snapshot_survives_update start middle xs =
   if low >= 0 && low < List.length xs then {
     let previous = low
     low = middle + 1
-    List.get_proven previous xs
+    List.get previous xs
   } else
     0
 
@@ -34,7 +34,7 @@ let unrelated_write_preserves_facts start middle xs =
   if low >= 0 && low < high then {
     high = middle
     let snap = low
-    List.get_proven snap xs
+    List.get snap xs
   } else
     0
 
@@ -50,7 +50,7 @@ let unmodified_survives_loop start xs =
       break ()
     }
     let idx = i
-    List.get_proven idx xs
+    List.get idx xs
   } else
     0
 
@@ -67,6 +67,6 @@ let fallthrough_with_snapshot start values =
     loop {
       if low >= high then break None
       let snap = low
-      break (Some (List.get_proven snap values))
+      break (Some (List.get snap values))
     }
   }

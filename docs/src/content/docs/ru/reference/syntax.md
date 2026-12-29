@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: "752ccdb59525aed2"
+source_hash: "eea891ad66c6e463"
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -839,7 +839,7 @@ import Bytes
 count_high : Bytes.Bytes -> Int -> Int -> Int
 let count_high bytes i total =
   if i >= 0 && i < Bytes.length bytes then
-    let found = if Bytes.get_proven i bytes >= 128 then 1 else 0
+    let found = if Bytes.get i bytes >= 128 then 1 else 0
     count_high bytes (i + 1) (total + found)
   else
     total
@@ -870,9 +870,9 @@ let count_high bytes i total =
 | место на стеке | нет: `@no_alloc` не ограничивает стек |
 | то, что ведёт только к дефекту, например сборка его сообщения | на ВМ — нет, ведь функция уже не вернётся; прямой WebAssembly это учитывает |
 
-Поэтому `Bytes.get_proven` читает только байт, `Buffer.Local.set` пишет на место,
-а `Bytes.get` выделяет память под `Some`. Прямой WebAssembly не создаёт его, когда
-`match` сразу разбирает результат `Bytes.get` ветками вроде `Some byte`,
+Поэтому `Bytes.get` читает только байт, `Buffer.Local.set` пишет на место,
+а `Bytes.at` выделяет память под `Some`. Прямой WebAssembly не создаёт его, когда
+`match` сразу разбирает результат `Bytes.at` ветками вроде `Some byte`,
 `Some 10 | Some 13`, `None` и `_`; результат, у которого есть имя, в том числе
 через `as`, или который уходит в другую функцию, создаётся.
 Требование ничего не говорит о времени работы, приостановке и копировании.

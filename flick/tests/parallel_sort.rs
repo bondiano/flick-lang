@@ -134,7 +134,7 @@ let check_priority_lookup () =
   ]
   cmp : ((String, Int) -> (String, Int) -> Ordering)^{}
   let cmp (k1, _) (k2, _) =
-    compare (Option.with_default 99 (HashMap.get k1 prio)) (Option.with_default 99 (HashMap.get k2 prio))
+    compare (Option.with_default 99 (HashMap.lookup k1 prio)) (Option.with_default 99 (HashMap.lookup k2 prio))
   let exp = List.sort_by cmp items
   Parallel.sort_by (Parallel.sequential 2) cmp items == exp
     && Parallel.sort_by (Parallel.workers 2 2) cmp items == exp

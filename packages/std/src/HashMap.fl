@@ -53,8 +53,8 @@ let remove key m =
   @native "flick:rt" "hashMapRemove" when js || go || vm
 
 /// The value of `key`, if the map has it.
-get : k -> HashMap w k v -> Option v
-let get key m =
+lookup : k -> HashMap w k v -> Option v
+let lookup key m =
   match m with
   | MapTrie witness root _ ->
     match witness with
@@ -67,11 +67,11 @@ let get key m =
 @lang hash_map_get_proven
 /// The value of `key`, where the code around the call proves that this map
 /// has it: `if HashMap.has key m then …`. Any other call is `FLICK-T142`, and
-/// so is one on a map whose witness is not `EqHash.Canonical`; `get` answers
+/// so is one on a map whose witness is not `EqHash.Canonical`; `lookup` answers
 /// for them.
-get_proven : k -> HashMap w k v -> v
-let get_proven key m =
-  match get key m with
+get : k -> HashMap w k v -> v
+let get key m =
+  match lookup key m with
   | Some value -> value
   | None -> Proven.out_of_reach ()
 
@@ -191,7 +191,7 @@ let from_list_bounded limit entries =
     empty
     entries
 
-/// `get` with the key's hash already computed by the map's witness; another
+/// `lookup` with the key's hash already computed by the map's witness; another
 /// hash finds nothing.
 get_hash : k -> Int -> HashMap w k v -> Option v
 let get_hash key key_hash m =
@@ -506,7 +506,7 @@ instance Eq v => Eq (HashMap w k v) =
     size left == size right
       && every
         (fun value key ->
-          match get key right with
+          match lookup key right with
           | Some other -> eq value other
           | None -> false
         )
@@ -540,8 +540,8 @@ instance Collections.Sized (HashMap w k v) =
   let is_empty m = is_empty m
 
 instance Collections.Keyed (HashMap w k v) k v =
-  let lookup key m = get key m
+  let lookup key m = lookup key m
   let has_key key m = has key m
 
 instance Index (HashMap w k v) k none v =
-  let index_get m key = get key m
+  let index_get m key = lookup key m

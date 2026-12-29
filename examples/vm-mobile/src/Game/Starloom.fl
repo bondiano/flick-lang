@@ -56,7 +56,7 @@ init : Unit -> Model
 let init () = start 1
 
 point : Chart -> Int -> Point
-let point board i = Option.with_default (0, 0) (List.get i board.stars)
+let point board i = Option.with_default (0, 0) (List.at i board.stars)
 
 can_light : Chart -> Model -> Int -> Bool
 let can_light board model i =

@@ -46,7 +46,7 @@ let high bytes n i total =
   if n == 0 then
     total
   else if i >= 0 && i < Bytes.length bytes then
-    high bytes (n - 1) (i + 1) (if Bytes.get_proven i bytes >= 128 then total + 1 else total)
+    high bytes (n - 1) (i + 1) (if Bytes.get i bytes >= 128 then total + 1 else total)
   else
     high bytes n 0 total
 
@@ -63,7 +63,7 @@ let matched bytes n i total =
   if n == 0 then
     total
   else
-    match Bytes.get i bytes with
+    match Bytes.at i bytes with
     | Some byte -> matched bytes (n - 1) (i + 1) (if byte >= 128 then total + 1 else total)
     | None -> matched bytes n 0 total
 
@@ -156,7 +156,7 @@ const REFUSED: [(&str, &str, &str, &str); 7] = [
     ),
     (
         "returned_option",
-        "import Bytes\n\n@no_alloc\nlast : Bytes.Bytes -> Option Int\nlet last bytes = Bytes.get (Bytes.length bytes - 1) bytes\n\nprobe : Int -> Int\nlet probe x =\n  match Bytes.from_list [x] with\n  | Ok bytes -> Option.with_default 0 (last bytes)\n  | Err _ -> 0\n",
+        "import Bytes\n\n@no_alloc\nlast : Bytes.Bytes -> Option Int\nlet last bytes = Bytes.at (Bytes.length bytes - 1) bytes\n\nprobe : Int -> Int\nlet probe x =\n  match Bytes.from_list [x] with\n  | Ok bytes -> Option.with_default 0 (last bytes)\n  | Err _ -> 0\n",
         "`last` allocates memory",
         "Entry.fl:9:18",
     ),

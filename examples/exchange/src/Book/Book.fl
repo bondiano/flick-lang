@@ -46,7 +46,7 @@ let empty =
 /// What is left of a queue's entry, if it is the live order of its id.
 left_of : Live -> Resting -> Option Int
 let left_of live order =
-  match HashMap.get order.id live with
+  match HashMap.lookup order.id live with
   | Some left when left.ticket == order.ticket -> Some left.qty
   | _ -> None
 
@@ -142,7 +142,7 @@ refusal : Live -> Order -> Option Reason
 let refusal live order =
   if order.qty <= 0 then
     Some NonPositiveQuantity
-  else if Option.is_some (HashMap.get order.id live) then
+  else if Option.is_some (HashMap.lookup order.id live) then
     Some DuplicateId
   else
     match order.price with
@@ -153,7 +153,7 @@ let refusal live order =
 step : Command -> Book -> (Book, List Event)
 let step = fun
   | Cancel id, (Book book) ->
-    match HashMap.get id book.live with
+    match HashMap.lookup id book.live with
     | Some left -> (Book { ...book; live = HashMap.remove id book.live }, [Cancelled id left.qty])
     | None -> (Book book, [Refused id UnknownOrder])
   | Place order, (Book book) ->

@@ -136,7 +136,7 @@ let memory_fs files =
     open = fun path -> Fail.fail (File.OpenError "open unsupported: \{path}")
     read_handle = fun _ -> Fail.fail (File.ReadError "read_handle unsupported")
     read_file = fun path ->
-      match HashMap.get path table with
+      match HashMap.lookup path table with
       | Some content -> content
       | None -> Fail.fail (File.ReadError "virtual file not found: \{path}")
     write_file = fun path _ -> Fail.fail (File.WriteError "read-only fs: \{path}")

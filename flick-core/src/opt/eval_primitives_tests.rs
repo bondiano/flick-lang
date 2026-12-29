@@ -89,7 +89,7 @@ fn expected_live_primitives()
             NativePrimitive::StringContains,
         ),
         ("List.Core", "length", NativePrimitive::ListLength),
-        ("List.Core", "get", NativePrimitive::ListGet),
+        ("List.Core", "at", NativePrimitive::ListGet),
     ]
 }
 

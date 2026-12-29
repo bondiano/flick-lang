@@ -281,7 +281,7 @@ that overflows are `Err (DurationError …)`; an unbounded duration is
 ## Packed bytes
 
 `Bytes.Bytes` stores one byte per element in the JS and Go runtimes.
-`Bytes.empty` is empty and `Bytes.length` counts bytes. `Bytes.get` takes a
+`Bytes.empty` is empty and `Bytes.length` counts bytes. `Bytes.at` takes a
 zero-based index. `Bytes.slice start end` takes a half-open byte range.
 Both return `None` for invalid bounds. An empty range within the bounds
 returns `Some Bytes.empty`.

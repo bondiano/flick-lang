@@ -18,7 +18,7 @@ let squares n = HashMap.from_list EqHash.canonical (List.initialize n (_1, _1 * 
 bound : (Int -> Bool) -> Int -> HashMap.HashMap EqHash.Canonical Int Int -> Bool
 let bound kept n m =
   List.all
-    (fun i -> if kept i then HashMap.get i m == Some (i * i) else not (HashMap.has i m))
+    (fun i -> if kept i then HashMap.lookup i m == Some (i * i) else not (HashMap.has i m))
     (List.range 0 n)
 
 /// The entries of `m` by key.
@@ -146,8 +146,8 @@ let tests = [
         let gone = List.fold_left (HashMap.remove _2 _1) m (List.range 0 60)
         Test.all [
           Test.equal 100 (HashMap.size m),
-          Test.equal (Some "77") (HashMap.get 77 gone),
-          Test.equal None (HashMap.get 12 gone),
+          Test.equal (Some "77") (HashMap.lookup 77 gone),
+          Test.equal None (HashMap.lookup 12 gone),
           Test.equal (List.map (_1, Int.to_string _1) (List.range 60 100)) (sorted gone),
         ]
       )
@@ -202,7 +202,7 @@ let tests = [
       let short = HashMap.filter_map (fun v _ -> if String.length v < 3 then Ok v else Err ()) m
       let present = HashMap.compact (HashMap.map (if _2 == 2 then None else Some _1) m)
       Test.all [
-        Test.equal (Some 3) (HashMap.get 3 lengths),
+        Test.equal (Some 3) (HashMap.lookup 3 lengths),
         Test.equal [(1, "a"), (3, "ccc")] (sorted odd),
         Test.equal [(1, "a"), (2, "bb")] (sorted short),
         Test.equal [(1, "a"), (3, "ccc")] (sorted present),
@@ -230,7 +230,7 @@ let tests = [
       Test.all [
         Test.equal [(1, "a"), (2, "b"), (3, "c")] (sorted added),
         Test.equal [(2, "b")] (sorted dropped),
-        Test.equal (Some "b!") (HashMap.get 2 upper),
+        Test.equal (Some "b!") (HashMap.lookup 2 upper),
         Test.equal (Some "d") (HashMap.get_hash 4 (hash 4) hashed),
         Test.is_true "has_hash" (HashMap.has_hash 4 (hash 4) hashed),
       ]

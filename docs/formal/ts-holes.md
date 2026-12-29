@@ -260,7 +260,7 @@ const s: number = scores["ann"]; // without noUncheckedIndexedAccess
 s.toFixed(1); // TypeError: Cannot read properties of undefined
 ```
 
-- A lookup by key or by index returns `Option`: `HashMap.get`, `List.get`, `Record.get_key`, `String.at`. These are the types of constants of Γ₀.
+- A lookup by key or by index returns `Option`: `HashMap.lookup`, `List.at`, `Record.get_key`, `String.at`. These are the types of constants of Γ₀.
 - The importer does not read index signatures. `Record<K, V>` is outside the supported subset.
 - Closed: core and boundary.
 - Tests:
@@ -398,7 +398,7 @@ accept the changed program together or reject it together. The bindings are in `
 | 2.9 spread | `{ ...r; a = e }` | record spread on `Shape` and `JsValue` |
 | 2.10 setter | a member through a call of `shape_name` | a field of `Shape` |
 | 2.12 optional property | records with `Option` fields | a field missing from a literal |
-| 2.13 index signature | `List.get i [e, e']` gives `Option` | a subterm replaced by a term of another type |
+| 2.13 index signature | `List.at i [e, e']` gives `Option` | a subterm replaced by a term of another type |
 
 2.11 and 2.14 do not fit in one generator program. 2.11 needs another reference from JS: the run
 test of [§3.1](#31-flick-data-is-copied-at-the-foreign-boundary). 2.14 needs errors with one name

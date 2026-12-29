@@ -63,7 +63,7 @@ where
 pick : Int -> List Int -> Int
 let pick i xs =
   let ys = doubled xs
-  if i >= 0 && i < List.length xs then List.get_proven i ys else 0
+  if i >= 0 && i < List.length xs then List.get i ys else 0
 ```
 
 `doubled` still returns a list. A client sees the same arrow, dictionary

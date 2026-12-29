@@ -43,7 +43,7 @@ pub(super) fn slot_of(
         ("String", "ends_with") => Some((BIT_STR_ENDS, NativePrimitive::StringEndsWith)),
         ("List", "map_pure") => Some((BIT_LIST_MAP, NativePrimitive::ListMap)),
         ("List.Core", "length") => Some((BIT_LIST_LEN, NativePrimitive::ListLength)),
-        ("List.Core", "get") => Some((BIT_LIST_GET, NativePrimitive::ListGet)),
+        ("List.Core", "at") => Some((BIT_LIST_GET, NativePrimitive::ListGet)),
         ("List.Core", "map_indexed") => {
             Some((BIT_LIST_MAP_INDEXED, NativePrimitive::ListMapIndexed))
         }

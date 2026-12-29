@@ -1,7 +1,7 @@
 ---
 title: "Задача о ходе коня"
 description: "Три решения задачи о ходе коня во Flick: монада List с правилом Варнсдорфа, алгебраический эффект abort над локальным изменяемым состоянием и ленивый поиск с возвратом в Seq."
-source_hash: "254cf814dc8d7ff9"
+source_hash: "c74fcd2845b0a67b"
 ---
 
 В [задаче о ходе коня](https://ru.wikipedia.org/wiki/%D0%97%D0%B0%D0%B4%D0%B0%D1%87%D0%B0_%D0%BE_%D1%85%D0%BE%D0%B4%D0%B5_%D0%BA%D0%BE%D0%BD%D1%8F)
@@ -151,7 +151,7 @@ let is_open size cells (x, y) =
   if x < 0 || x >= size || y < 0 || y >= size then
     false
   else
-    match List.get (index_of size (x, y)) cells with
+    match List.at (index_of size (x, y)) cells with
     | Some 0 -> true
     | _ -> false
 

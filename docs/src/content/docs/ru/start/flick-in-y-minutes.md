@@ -1,7 +1,7 @@
 ---
 title: Flick за несколько минут
 description: От первой функции до эффектов, библиотек и инструментов Flick на коротких примерах.
-source_hash: "b3447e956237143e"
+source_hash: "35adaa50a9965294"
 ---
 
 Начнём со списка станций и напишем приложение командной строки.
@@ -982,7 +982,7 @@ let stops = [" Oslo", "Voss "]
 let line = stops |> List.map String.trim |> String.join "/"
 let wire = Bytes.encode_utf8 line
 let size = Bytes.length wire   // 9
-let first = Bytes.get 0 wire   // Some 79
+let first = Bytes.at 0 wire   // Some 79
 ```
 
 В `HashMap` удобно искать станцию по коду, а в `Chunk` — объединять порции данных. У `Buffer m n a` ёмкость входит в тип. Пакет `stream` обрабатывает данные порциями. Для JavaScript проверьте [настройки адаптера Effect](../../reference/backends/#2-переключение-между-rt-и-effect). Здесь функция собирает в список только первые два названия.

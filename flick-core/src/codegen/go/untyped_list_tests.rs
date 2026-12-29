@@ -1,5 +1,5 @@
 //! Issue #1852 tests: convert untyped `List T` bindings once at binding instead
-//! of calling `AsList*` on every `List.get` / `List.length`, type local
+//! of calling `AsList*` on every `List.at` / `List.length`, type local
 //! `Stmt::Fun` functions directly, and keep O(1) `listLength` / `listGet`
 //! allocation-free on untyped values.
 
@@ -95,7 +95,7 @@ let sum_bytes s =
   let mut i = 0
   let mut acc = 0
   while i < List.length bs do {
-    acc = acc + Option.with_default 0 (List.get i bs)
+    acc = acc + Option.with_default 0 (List.at i bs)
     i = i + 1
   }
   acc
@@ -130,7 +130,7 @@ let sum_mapped n =
   let mut i = 0
   let mut acc = 0
   while i < List.length xs do {
-    acc = acc + Option.with_default 0 (List.get i xs)
+    acc = acc + Option.with_default 0 (List.at i xs)
     i = i + 1
   }
   acc
@@ -163,7 +163,7 @@ import Platform
 sum_via_at : String -> Int
 let sum_via_at s =
   let cs = Bytes.from_string s
-  let at xs i = Option.with_default 0 (List.get i xs)
+  let at xs i = Option.with_default 0 (List.at i xs)
   let mut i = 0
   let mut acc = 0
   while i < List.length cs do {
@@ -220,8 +220,8 @@ let len_loop s =
 
 get_direct : String -> Int
 let get_direct s =
-  let a = Option.with_default 0 (List.get 1 (Bytes.from_string s))
-  let b = Option.with_default 0 (Bytes.from_string s |> List.get 2)
+  let a = Option.with_default 0 (List.at 1 (Bytes.from_string s))
+  let b = Option.with_default 0 (Bytes.from_string s |> List.at 2)
   a + b
 
 main : Unit ->{Host.Console; AppError} Unit
@@ -294,7 +294,7 @@ let sum_pair s =
   let mut i = 0
   let mut acc = 0
   while i < n do {
-    acc = acc + Option.with_default 0 (List.get i xs)
+    acc = acc + Option.with_default 0 (List.at i xs)
     i = i + 1
   }
   acc
@@ -307,7 +307,7 @@ let sum_opt s =
     let mut i = 0
     let mut acc = 0
     while i < List.length xs do {
-      acc = acc + Option.with_default 0 (List.get i xs)
+      acc = acc + Option.with_default 0 (List.at i xs)
       i = i + 1
     }
     acc
@@ -321,7 +321,7 @@ let sum_lambda s =
     let mut i = 0
     let mut acc = 0
     while i < List.length xs do {
-      acc = acc + Option.with_default 0 (List.get i xs)
+      acc = acc + Option.with_default 0 (List.at i xs)
       i = i + 1
     }
     acc
@@ -365,7 +365,7 @@ import Platform
 use_funs : String -> (Int, Int, List Int, List Int, Int)
 let use_funs s =
   let cs = Bytes.from_string s
-  let at xs i = Option.with_default 0 (List.get i xs)
+  let at xs i = Option.with_default 0 (List.at i xs)
   let double_plus_one x = x * 2 + 1
   tail_sum : Int -> Int -> Int
   let tail_sum i acc =
@@ -422,7 +422,7 @@ let sum_erased_pair s =
   let mut i = 0
   let mut acc = 0
   while i < n do {
-    acc = acc + Option.with_default 0 (List.get i xs)
+    acc = acc + Option.with_default 0 (List.at i xs)
     i = i + 1
   }
   acc
@@ -435,7 +435,7 @@ let sum_erased_opt s =
     let mut i = 0
     let mut acc = 0
     while i < List.length xs do {
-      acc = acc + Option.with_default 0 (List.get i xs)
+      acc = acc + Option.with_default 0 (List.at i xs)
       i = i + 1
     }
     acc
@@ -444,17 +444,17 @@ get_all_reprs : Unit ->{State} String
 let get_all_reprs () =
   let r0 = Ref.make 7
   let r1 = Ref.make 9
-  let gi = Option.with_default 0 (List.get 1 (id_erased [10, 20]))
-  let gf = Option.with_default 0.0 (List.get 0 (id_erased [1.5, 2.5]))
-  let gs = Option.with_default "" (List.get 1 (id_erased ["x", "ok"]))
-  let gb = Option.with_default false (List.get 1 (id_erased [false, true]))
-  let go_ = Option.with_default EQ (List.get 0 (id_erased [LT, GT]))
-  let gbig = Option.with_default 0n (List.get 1 (id_erased [1n, 99n]))
-  let gtup = Option.with_default (0, "") (List.get 0 (id_erased [(3, "t")]))
-  let glist = Option.with_default [] (List.get 1 (id_erased [[1], [2, 3]]))
-  let gopt = Option.with_default None (List.get 0 (id_erased [Some 4, None]))
-  let gref = match List.get 1 (id_erased [r0, r1]) with | Some r -> Ref.get r | None -> 0
-  let gi64 = Option.with_default 0i64 (List.get 1 (id_erased [1i64, 42i64]))
+  let gi = Option.with_default 0 (List.at 1 (id_erased [10, 20]))
+  let gf = Option.with_default 0.0 (List.at 0 (id_erased [1.5, 2.5]))
+  let gs = Option.with_default "" (List.at 1 (id_erased ["x", "ok"]))
+  let gb = Option.with_default false (List.at 1 (id_erased [false, true]))
+  let go_ = Option.with_default EQ (List.at 0 (id_erased [LT, GT]))
+  let gbig = Option.with_default 0n (List.at 1 (id_erased [1n, 99n]))
+  let gtup = Option.with_default (0, "") (List.at 0 (id_erased [(3, "t")]))
+  let glist = Option.with_default [] (List.at 1 (id_erased [[1], [2, 3]]))
+  let gopt = Option.with_default None (List.at 0 (id_erased [Some 4, None]))
+  let gref = match List.at 1 (id_erased [r0, r1]) with | Some r -> Ref.get r | None -> 0
+  let gi64 = Option.with_default 0i64 (List.at 1 (id_erased [1i64, 42i64]))
   show (gi, gf, gs, gb, go_, gbig, gtup, glist, gopt, gref, gi64)
 
 main : Unit ->{State, Host.Console; AppError} Unit
@@ -502,7 +502,7 @@ let run_eff s =
     x + 1
   let mut i = 0
   while i < List.length cs do {
-    ignore (bump (Option.with_default 0 (List.get i cs)))
+    ignore (bump (Option.with_default 0 (List.at i cs)))
     i = i + 1
   }
   let mapped = List.map_effect bump [10, 20]

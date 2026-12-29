@@ -52,7 +52,7 @@ A refused range gives a `Buffer.RangeError` with the numbers of the call:
 
 `Buffer.fin` checks `0 <= i < n`, so it never produces a `Fin 0`.
 Even across module boundaries, `Buffer.read` can skip the sign check in
-`Buffer.get` in debug and release. It still checks the visible length.
+`Buffer.at` in debug and release. It still checks the visible length.
 Index 3 fits the capacity but reads nothing from either the original prefix
 or the view. The backing list also keeps its own bounds checks.
 

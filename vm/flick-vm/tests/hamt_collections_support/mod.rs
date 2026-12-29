@@ -179,7 +179,7 @@ let map_ops n =
   let mut found = 0
   let mut j = 0
   while j < n do
-    match HashMap.get j m with
+    match HashMap.lookup j m with
     | Some v -> if v == j * 2 then found = found + 1
     | None -> ()
     j = j + 1
@@ -200,7 +200,7 @@ let custom_collide n =
     let mut found = 0
     let mut j = 0
     while j < n do
-      match HashMap.get j m with
+      match HashMap.lookup j m with
       | Some v -> if v == j + 1 then found = found + 1
       | None -> ()
       j = j + 1
@@ -293,23 +293,23 @@ let check_all () =
   let inter = HashSet.size (HashSet.intersection a b)
   let diff = HashSet.size (HashSet.difference b a)
   let sub = HashSet.is_subset a (HashSet.intersection a b)
-  let mapped = HashMap.get 2 (HashMap.map (fun v _ -> v ++ "!") m0)
+  let mapped = HashMap.lookup 2 (HashMap.map (fun v _ -> v ++ "!") m0)
   let filtered = HashMap.size (HashMap.filter (fun _ k -> k > 1) m1)
   let compacted = HashMap.size (HashMap.compact (HashMap.insert 1 None (HashMap.insert 2 (Some 9) HashMap.empty)))
 
   show (
-    HashMap.get 1 m0,
-    HashMap.get 1 m1,
-    HashMap.get 2 m0,
-    HashMap.get 2 m2,
+    HashMap.lookup 1 m0,
+    HashMap.lookup 1 m1,
+    HashMap.lookup 2 m0,
+    HashMap.lookup 2 m2,
     HashSet.member 10 s0,
     HashSet.member 10 s1,
     set_keep,
     map_replace,
     HashMap.size um1,
-    HashMap.get (Tag "foo") um1,
+    HashMap.lookup (Tag "foo") um1,
     HashSet.size us,
-    HashMap.get () unit_m,
+    HashMap.lookup () unit_m,
     (u, inter, diff, sub, mapped, filtered, compacted)
   )
 "#;

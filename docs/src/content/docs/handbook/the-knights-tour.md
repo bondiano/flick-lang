@@ -153,7 +153,7 @@ let is_open size cells (x, y) =
   if x < 0 || x >= size || y < 0 || y >= size then
     false
   else
-    match List.get (index_of size (x, y)) cells with
+    match List.at (index_of size (x, y)) cells with
     | Some 0 -> true
     | _ -> false
 

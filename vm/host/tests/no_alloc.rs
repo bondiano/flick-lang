@@ -36,9 +36,9 @@ const REFUSED: [(&str, &str, &str); 20] = [
         "need 0 x",
     ),
     (
-        "@no_alloc\nprobe : Int -> Int\nlet probe x = match Bytes.get 0 Bytes.empty with | Some n -> n | None -> x\n",
+        "@no_alloc\nprobe : Int -> Int\nlet probe x = match Bytes.at 0 Bytes.empty with | Some n -> n | None -> x\n",
         "`probe` allocates memory",
-        "Bytes.get 0 Bytes.empty",
+        "Bytes.at 0 Bytes.empty",
     ),
     (
         "add : Int -> Int -> Int\nlet add x y = x * y + 1\n\n@no_alloc\nprobe : Int -> Int\nlet probe x =\n  let more = add x\n  more 1 + more 2\n",

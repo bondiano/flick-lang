@@ -117,18 +117,16 @@ let hash_password password =
 verify_password : String -> String ->{Async; CryptoError} Bool
 let verify_password password stored =
   let parts = String.split "$" stored
-  let rounds = Option.with_default "" (List.get 2 parts)
+  let rounds = Option.with_default "" (List.at 2 parts)
   let count =
     if String.starts_with "i=" rounds then
       Int.parse (String.slice 2 (String.length rounds) rounds)
     else
       None
-  let salt = Option.bind Bytes.from_base64url (List.get 3 parts)
-  let hash = Option.bind Bytes.from_base64url (List.get 4 parts)
+  let salt = Option.bind Bytes.from_base64url (List.at 3 parts)
+  let hash = Option.bind Bytes.from_base64url (List.at 4 parts)
   let shape =
-    List.length parts == 5
-      && List.get 0 parts == Some ""
-      && List.get 1 parts == Some "pbkdf2-sha256"
+    List.length parts == 5 && List.at 0 parts == Some "" && List.at 1 parts == Some "pbkdf2-sha256"
   match (count, salt, hash) with
   | (Some n, Some s, Some h) ->
     if shape && n > 0 && not (List.is_empty h) then

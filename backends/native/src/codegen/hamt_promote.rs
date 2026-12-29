@@ -14,7 +14,7 @@ fn supported_hashmap_op(name: &str) -> Option<NativeOp> {
         "empty" => ("flick:rt", "hashMapEmpty", 0),
         "insert" => ("flick:rt", "hashMapInsert", 3),
         "remove" => ("flick:rt", "hashMapRemove", 2),
-        "get" => ("flick:rt", "hashMapGet", 2),
+        "lookup" => ("flick:rt", "hashMapGet", 2),
         "has" => ("flick:rt", "hashMapHas", 2),
         "size" => ("flick:rt", "hashMapSize", 1),
         "is_empty" => ("flick:HashMap", "flickIsEmpty", 1),

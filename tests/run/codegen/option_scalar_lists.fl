@@ -27,39 +27,39 @@ let main () =
   Platform.stdout_line (show (List.find (> 10i64) i64s))
   Platform.stdout_line (show (List.find (> 99i64) i64s))
   Platform.stdout_line (show (List.find_last (< 10i64) i64s))
-  Platform.stdout_line (show (List.get 1 i64s))
-  Platform.stdout_line (show (List.get 2 i64s))
+  Platform.stdout_line (show (List.at 1 i64s))
+  Platform.stdout_line (show (List.at 2 i64s))
   Platform.stdout_line (show (List.head i64s, List.last i64s))
   Platform.stdout_line (show (Option.with_default 0i64 (Int64.parse "5")))
   let sorted = List.sort [3i64, 1i64, 2i64]
-  Platform.stdout_line (show (Option.with_default 0i64 (List.get 1 sorted)))
-  Platform.stdout_line (show (List.get 0 (List.sort_by descending [3i64, 1i64, 2i64])))
-  match List.get 1 (List.map (* 10i64) [1i64, 2i64]) with
+  Platform.stdout_line (show (Option.with_default 0i64 (List.at 1 sorted)))
+  Platform.stdout_line (show (List.at 0 (List.sort_by descending [3i64, 1i64, 2i64])))
+  match List.at 1 (List.map (* 10i64) [1i64, 2i64]) with
   | Some x -> Platform.stdout_line (show x)
   | None -> Platform.stdout_line "none"
   let floats = List.filter_map Float.parse ["1.5", "y", "2.25"]
   Platform.stdout_line (show floats)
   Platform.stdout_line (show (List.find (> 2.0) floats))
   Platform.stdout_line (show (List.find_last (< 2.0) floats))
-  Platform.stdout_line (show (List.get 0 floats))
+  Platform.stdout_line (show (List.at 0 floats))
   let bools = List.filter_map flag ["t", "?", "f"]
   Platform.stdout_line (show bools)
   Platform.stdout_line (show (List.find not bools))
   Platform.stdout_line (show (List.find_last identity bools))
-  Platform.stdout_line (show (List.get 1 bools))
+  Platform.stdout_line (show (List.at 1 bools))
   let i8s = List.filter_map Int8.parse ["5", "300", "12"]
   Platform.stdout_line (show i8s)
   Platform.stdout_line (show (List.find (> 5i8) i8s))
   Platform.stdout_line (show (List.find_last (< 12i8) i8s))
-  Platform.stdout_line (show (List.get 1 i8s))
+  Platform.stdout_line (show (List.at 1 i8s))
   let u64s = List.filter_map UInt64.parse ["18446744073709551615", "-1", "4"]
   Platform.stdout_line (show u64s)
   Platform.stdout_line (show (List.find (< 5u64) u64s))
   Platform.stdout_line (show (List.find_last (> 5u64) u64s))
-  Platform.stdout_line (show (List.get 0 u64s))
+  Platform.stdout_line (show (List.at 0 u64s))
   let f32s = List.filter_map Float32.parse ["0.5", "z", "2.5"]
   Platform.stdout_line (show f32s)
   Platform.stdout_line (show (List.find (> 1.0f32) f32s))
   Platform.stdout_line (show (List.find_last (< 1.0f32) f32s))
-  Platform.stdout_line (show (List.get 1 f32s))
-  Platform.stdout_line (show (List.get 7 f32s))
+  Platform.stdout_line (show (List.at 1 f32s))
+  Platform.stdout_line (show (List.at 7 f32s))

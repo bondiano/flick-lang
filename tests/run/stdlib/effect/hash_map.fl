@@ -29,7 +29,8 @@ let main () =
         HashMap.is_empty (HashMap.empty : HashMap.HashMap EqHash.Canonical String Float),
       ))
   Platform.stdout_line
-    ("has: " ++ show (HashMap.has "pear" stock, HashMap.has "kiwi" stock, HashMap.get "plum" stock))
+    ("has: "
+      ++ show (HashMap.has "pear" stock, HashMap.has "kiwi" stock, HashMap.lookup "plum" stock))
   Platform.stdout_line
     ("by hash: "
       ++ show (

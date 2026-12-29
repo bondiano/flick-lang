@@ -12,7 +12,7 @@ let count bytes i total =
   if i == Bytes.length bytes then
     total
   else
-    match Bytes.get i bytes with
+    match Bytes.at i bytes with
     | Some value -> count bytes (i + 1) (if value >= 128 then total + 1 else total)
     | None -> -3
 
@@ -114,7 +114,7 @@ let wire i padding =
       let expected = [V8 171u8, V16 4660u16, V32 2147483903u32, V16 65535u16, V32 305419896u32]
       if values == expected then
         match Layout.encode schema values with
-        | Some encoded -> Option.with_default (-3) (Bytes.get i encoded)
+        | Some encoded -> Option.with_default (-3) (Bytes.at i encoded)
         | None -> -4
       else
         -5

@@ -406,7 +406,7 @@ let check_unique_from buffers count target idx =
   if idx >= count then
     ()
   else
-    match List.get idx buffers with
+    match List.at idx buffers with
     | Some (CommandBuffer other) ->
       if Ref.same target other.submitted then
         invalid "command buffer appears more than once in the same submission batch"
@@ -419,7 +419,7 @@ let validate_batch buffers count idx =
   if idx >= count then
     ()
   else
-    match List.get idx buffers with
+    match List.at idx buffers with
     | Some (CommandBuffer item) ->
       if Ref.get item.submitted then
         invalid "command buffer has already been submitted"
@@ -433,7 +433,7 @@ let mark_submitted buffers count idx =
   if idx >= count then
     ()
   else
-    match List.get idx buffers with
+    match List.at idx buffers with
     | Some (CommandBuffer item) ->
       Ref.set item.submitted true
       mark_submitted buffers count (idx + 1)

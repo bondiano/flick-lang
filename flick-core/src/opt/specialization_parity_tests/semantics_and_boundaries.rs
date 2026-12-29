@@ -97,10 +97,10 @@ let parse_age raw =
 main : Unit ->{Host.Console, Host.Arguments; AppError} Unit
 let main () =
   let args = Platform.args ()
-  let dyn_s = Option.with_default \"a😀b\" (List.get 0 args)
-  let raw_ok = Option.with_default \"36\" (List.get 1 args)
-  let raw_neg = Option.with_default \"-1\" (List.get 2 args)
-  let raw_bad = Option.with_default \"ada\" (List.get 3 args)
+  let dyn_s = Option.with_default \"a😀b\" (List.at 0 args)
+  let raw_ok = Option.with_default \"36\" (List.at 1 args)
+  let raw_neg = Option.with_default \"-1\" (List.at 2 args)
+  let raw_bad = Option.with_default \"ada\" (List.at 3 args)
   Platform.stdout_line (show closed_utf16)
   Platform.stdout_line (show (String.length lone_slice))
   Platform.stdout_line (show (runtime_utf16 dyn_s))

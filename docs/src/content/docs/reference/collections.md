@@ -3,8 +3,8 @@ title: "Collection type classes"
 ---
 
 Flick shares collection operations across two layers while keeping every
-qualified module API (`List.map`, `Chunk.get`, `HashMap.get`, `HashSet.member`,
-`Trie.get`, `Bytes.get`, `Seq.take`, `NonEmpty.head`) intact:
+qualified module API (`List.map`, `Chunk.at`, `HashMap.lookup`, `HashSet.member`,
+`Trie.get`, `Bytes.at`, `Seq.take`, `NonEmpty.head`) intact:
 
 - **The classes of the Prelude and `Std.Prelude`** ([classes](../classes/#classes))
   cover compatible mapping (`Functor`), left folding (`Foldable`), sequential
@@ -222,12 +222,12 @@ dictionary dispatch on concrete types.
 
 Indexed collections expose three read shapes with distinct roles:
 
-- `values[i]` (or `List.get i values`) returns `Option a`: use it when the
+- `values[i]` (or `List.at i values`) returns `Option a`: use it when the
   index is unchecked or an out-of-bounds read is an expected miss.
 - `values[i]?` propagates `None` out of an `Option`-returning function: useful
   when absence is part of normal control flow, but it can hide a broken index
   invariant as an ordinary miss.
-- `List.get_proven i values` returns the element `a` itself where the path to
+- `List.get i values` returns the element `a` itself where the path to
   the call proves `i >= 0` and `i < List.length values`, keeping an ordinary
   miss (such as an empty search interval) separate from an invalid index:
 
@@ -239,15 +239,15 @@ import List
 pick : Int -> List Int -> Int -> Int
 let pick i xs fallback =
   let n = List.length xs
-  if i >= 0 && i < n then List.get_proven i xs else fallback
+  if i >= 0 && i < n then List.get i xs else fallback
 ```
 
-`List`, `Bytes`, `Chunk` and `Buffer` have `get_proven`, each with its own
+`List`, `Bytes`, `Chunk` and `Buffer` have proven `get`, each with its own
 length: `List.length`, `Bytes.length`, `Chunk.size` and the visible
 `Buffer.length`. Both `i >= 0` and `i < n` must hold on the path of the call,
 for that exact index and that exact collection; otherwise the call fails with
 `FLICK-T142`, naming the missing inequality. It must be applied to both
-arguments where it is written. `HashMap.get_proven key m` works the same way
+arguments where it is written. `HashMap.get key m` works the same way
 under `HashMap.has key m`, for a map with the canonical witness; a map after
 `insert` or `remove` needs its own test.
 
@@ -259,7 +259,7 @@ locals and immutable collections, the checker also tracks:
 - **Inductive loop invariants:** bounds on `let mut` `Int` locals proved at
   loop entry and preserved on every back-edge (normal body fallthrough and
   every reachable `continue`). Pass an immutable `let` binding (such as
-  `let middle = …` or a snapshot `let idx = i`) to `get_proven`; passing a
+  `let middle = …` or a snapshot `let idx = i`) to `get`; passing a
   `let mut` variable directly remains rejected with `FLICK-T142`.
 - **Overflow-safe signed 32-bit `Int` arithmetic:** `+`, `-`, and `/` by a
   positive integer constant (`>= 1`) when every intermediate step is proved not
@@ -277,7 +277,7 @@ let binary_search target values =
   loop {
     if low >= high then break None
     let middle = low + (high - low) / 2
-    let value = List.get_proven middle values
+    let value = List.get middle values
     if value == target then break (Some middle)
     if value < target then low = middle + 1 else high = middle
   }
@@ -287,10 +287,10 @@ Wrapping expressions such as `(low + high) / 2`, division by variables or
 non-positive constants, overloaded `Numeric`/`Ord` operators, shadowed or
 different collections, unsupported loops (`for … do`), any back-edge that
 breaks an invariant, or an exhausted analysis budget leave the obligation open
-and report `FLICK-T142`; fall back to `List.get` / `values[i]` where no proof
+and report `FLICK-T142`; fall back to `List.at` / `values[i]` where no proof
 holds.
 
-Source proofs and runtime check elimination are distinct: `get_proven` keeps
+Source proofs and runtime check elimination are distinct: `get` keeps
 its runtime bounds check in both debug and release builds, so a proof changes
 the result type from `Option a` to `a` rather than removing runtime checks in
 general. Separately, a release build collapses a direct `List` guard of the

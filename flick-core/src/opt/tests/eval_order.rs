@@ -84,10 +84,10 @@ fn piped_and_reordered_builtin_calls_run_their_operands_in_the_order_written() {
          let piped_default () = note \"o\" (Some 1) |> Option.with_default (note \"fallback\" 0)\n\n\
          piped_get_default : Unit -> Int\n\
          let piped_get_default () =\n\
-         \x20 note \"xs\" [1, 2] |> List.get (note \"i\" 1) |> Option.with_default (note \"fallback\" 0)\n\n\
+         \x20 note \"xs\" [1, 2] |> List.at (note \"i\" 1) |> Option.with_default (note \"fallback\" 0)\n\n\
          get_piped_default : Unit -> Int\n\
          let get_piped_default () =\n\
-         \x20 List.get (note \"i\" 1) (note \"xs\" [1, 2]) |> Option.with_default (note \"fallback\" 0)\n",
+         \x20 List.at (note \"i\" 1) (note \"xs\" [1, 2]) |> Option.with_default (note \"fallback\" 0)\n",
         functions.join(", ")
     ));
     assert_eq!(

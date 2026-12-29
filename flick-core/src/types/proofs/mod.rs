@@ -130,7 +130,7 @@ impl Proofs<'_> {
     /// The proofs of a module with this text.
     pub(super) fn of(text: &str) -> Self {
         Proofs {
-            indexes: text.contains(bounds::PROVEN),
+            indexes: contains_ident(text, bounds::PROVEN),
             ..Proofs::default()
         }
     }
@@ -140,7 +140,30 @@ impl Proofs<'_> {
     pub(super) fn enabled(&self) -> bool {
         self.indexes || self.contracts.iter().any(|c| c.active)
     }
+}
 
+/// Whether `text` contains `ident` as a standalone identifier token.
+fn contains_ident(text: &str, ident: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut pos = 0;
+    while let Some(rel) = text[pos..].find(ident) {
+        let start = pos + rel;
+        let end = start + ident.len();
+        let before_ok = start == 0 || !is_ident_byte(bytes[start - 1]);
+        let after_ok = end == bytes.len() || !is_ident_byte(bytes[end]);
+        if before_ok && after_ok {
+            return true;
+        }
+        pos = start + 1;
+    }
+    false
+}
+
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'\''
+}
+
+impl Proofs<'_> {
     fn aliased(&self, at: u32) -> Value {
         let alias = self.aliases.iter().rev().find(|(of, _)| *of == at);
         alias.map_or(Value::Local(at), |(_, v)| v.clone())

@@ -10,7 +10,7 @@ let changed_between_guard_and_read start xs =
   if i >= 0 && i < List.length xs then {
     i = i + 1
     let idx = i
-    List.get_proven idx xs
+    List.get idx xs
   } else
     0
 
@@ -21,7 +21,7 @@ let stale_after_low_update start middle xs =
   if low >= 0 && low < List.length xs then {
     low = middle + 1
     let idx = low
-    List.get_proven idx xs
+    List.get idx xs
   } else
     0
 
@@ -30,7 +30,7 @@ stale_after_high_update : Int -> Int -> List Int -> Int
 let stale_after_high_update start middle xs =
   let mut high = List.length xs
   high = middle
-  if start >= 0 && start < high then List.get_proven start xs else 0
+  if start >= 0 && start < high then List.get start xs else 0
 
 // Write on one branch only invalidates `i` at the join.
 write_on_one_branch : Bool -> Int -> Int -> List Int -> Int
@@ -39,7 +39,7 @@ let write_on_one_branch flag start other xs =
   if i >= 0 && i < List.length xs then {
     if flag then i = other
     let idx = i
-    List.get_proven idx xs
+    List.get idx xs
   } else
     0
 
@@ -53,7 +53,7 @@ let shadowed_does_not_prove start xs =
     i = i + 1
     if i >= 0 && i < List.length xs then i else 0
   let idx = i
-  List.get_proven idx xs
+  List.get idx xs
 
 // Different list of the same type cannot justify the read.
 different_list : Int -> List Int -> List Int -> Int
@@ -62,7 +62,7 @@ let different_list start xs ys =
   i = i + 1
   if i >= 0 && i < List.length ys then {
     let idx = i
-    List.get_proven idx xs
+    List.get idx xs
   } else
     0
 
@@ -73,7 +73,7 @@ let modified_at_loop_header start xs =
   if i >= 0 && i < List.length xs then {
     loop {
       let idx = i
-      let v = List.get_proven idx xs
+      let v = List.get idx xs
       i = i + 1
       if v == 0 then break (Some v)
     }
@@ -87,7 +87,7 @@ let effectful_not_equated next xs =
   if i >= 0 && i < List.length xs then {
     i = next ()
     let idx = i
-    List.get_proven idx xs
+    List.get idx xs
   } else
     0
 
@@ -99,7 +99,7 @@ let mutated_between_bounds start xs =
     i = -1
     if i < List.length xs then {
       let idx = i
-      List.get_proven idx xs
+      List.get idx xs
     } else
       0
   } else
@@ -119,18 +119,18 @@ let mutated_in_try start xs =
       with
       | Boom -> ()
     let idx = i
-    List.get_proven idx xs
+    List.get idx xs
   } else
     0
 
-//~ FLICK-T142 @13:5-13:27 nothing here establishes `i < List.length xs`
-//~ FLICK-T142 @24:5-24:27 nothing here establishes `low >= 0` and `low < List.length xs`
-//~ FLICK-T142 @33:38-33:62 nothing here establishes `start < List.length xs`
-//~ FLICK-T142 @42:5-42:27 nothing here establishes `i >= 0` and `i < List.length xs`
+//~ FLICK-T142 @13:5-13:20 nothing here establishes `i < List.length xs`
+//~ FLICK-T142 @24:5-24:20 nothing here establishes `low >= 0` and `low < List.length xs`
+//~ FLICK-T142 @33:38-33:55 nothing here establishes `start < List.length xs`
+//~ FLICK-T142 @42:5-42:20 nothing here establishes `i >= 0` and `i < List.length xs`
 //~ FLICK-R015 @52:13-52:14 `i` shadows the local `i`
-//~ FLICK-T142 @56:3-56:25 nothing here establishes `i >= 0` and `i < List.length xs`
-//~ FLICK-T142 @65:5-65:27 nothing here establishes `i < List.length xs`
-//~ FLICK-T142 @76:15-76:37 nothing here establishes `i >= 0` and `i < List.length xs`
-//~ FLICK-T142 @90:5-90:27 nothing here establishes `i >= 0` and `i < List.length xs`
-//~ FLICK-T142 @102:7-102:29 nothing here establishes `-1 >= 0`
-//~ FLICK-T142 @122:5-122:27 nothing here establishes `i >= 0` and `i < List.length xs`
+//~ FLICK-T142 @56:3-56:18 nothing here establishes `i >= 0` and `i < List.length xs`
+//~ FLICK-T142 @65:5-65:20 nothing here establishes `i < List.length xs`
+//~ FLICK-T142 @76:15-76:30 nothing here establishes `i >= 0` and `i < List.length xs`
+//~ FLICK-T142 @90:5-90:20 nothing here establishes `i >= 0` and `i < List.length xs`
+//~ FLICK-T142 @102:7-102:22 nothing here establishes `-1 >= 0`
+//~ FLICK-T142 @122:5-122:20 nothing here establishes `i >= 0` and `i < List.length xs`
