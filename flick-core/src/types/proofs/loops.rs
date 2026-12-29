@@ -215,6 +215,44 @@ impl Checker<'_> {
         validated
     }
 
+    /// Infers header invariants only for the requested loops and their
+    /// ancestors (used when resolving adaptive `xs[i]` reads per scope).
+    #[inline(never)]
+    pub(super) fn infer_loop_invariants_for(
+        &self,
+        needed: &[LoopId],
+        summaries: &[Option<Formula<Atom>>],
+    ) -> Vec<Vec<Formula<Atom>>> {
+        let count = self.proofs.loop_records.len();
+        let mut validated: Vec<Vec<Formula<Atom>>> = vec![Vec::new(); count];
+        if needed.is_empty() {
+            return validated;
+        }
+        let mut active = vec![false; count];
+        for &id in needed {
+            let mut cur = Some(id);
+            while let Some(c) = cur {
+                if c >= count || active[c] {
+                    break;
+                }
+                active[c] = true;
+                cur = self.proofs.loop_records[c].parent;
+            }
+        }
+        for id in 0..count {
+            if !active[id] {
+                continue;
+            }
+            let rec = &self.proofs.loop_records[id];
+            if !rec.supported || !rec.has_reads {
+                continue;
+            }
+            let parent_invs = rec.parent.map_or_default(|p| validated[p].as_slice());
+            validated[id] = self.infer_single_loop(rec, parent_invs, summaries);
+        }
+        validated
+    }
+
     fn infer_single_loop(
         &self,
         rec: &LoopRecord,

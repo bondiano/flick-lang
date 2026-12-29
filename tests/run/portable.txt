@@ -266,6 +266,7 @@ stdlib/http/inject
 stdlib/markdown
 stdlib/mutable_array
 stdlib/index_proven
+stdlib/adaptive_index
 stdlib/binary_search_proven
 stdlib/map_proven
 stdlib/sort_once

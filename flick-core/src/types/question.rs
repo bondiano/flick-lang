@@ -31,6 +31,7 @@ impl Checker<'_> {
     #[allow(clippy::too_many_lines)]
     pub fn question(&mut self, node: &Node, operand: &Node) -> Type {
         let ty = self.infer(operand);
+        self.adapt_question_operand(&ty);
         let span = self.span(node);
         let (resolved, captures) = self.whnf_captured(&ty);
         let (head, args) = resolved.spine();
