@@ -13,7 +13,10 @@ pub use module::{map_dir, source_path, source_path_in};
 mod runner;
 pub use runner::{EntryFacts, entry_facts};
 
-use super::{Backend, Settings, builtin_modules_of, effects, specifier, unconfirmed_no_alloc};
+use super::{
+    Backend, Settings, builtin_modules_of, effects, specifier, unconfirmed_host_stack,
+    unconfirmed_no_alloc,
+};
 use crate::codegen::{self, Resolved};
 use crate::diagnostics::{Diagnostic, codes};
 use crate::project::{Compilation, normalize};
@@ -33,6 +36,8 @@ pub fn preflight(
         module.each_storage_requirement_in(&items, |name, span| {
             if name == flick_ir::NO_ALLOC_CAPABILITY {
                 diagnostics.push(unconfirmed_no_alloc("flick/js", span));
+            } else if name == flick_ir::HOST_STACK_CAPABILITY {
+                diagnostics.push(unconfirmed_host_stack("flick/js", span));
             } else if !flick_ir::PRIVATE_STORAGE_CAPABILITIES.contains(&name) {
                 diagnostics.push(Diagnostic::error(
                     codes::P012,
@@ -42,6 +47,9 @@ pub fn preflight(
             }
         });
         module.each_unsupported_private_storage_in(&items, |name, span| {
+            if name == flick_ir::HOST_STACK_CAPABILITY {
+                return;
+            }
             diagnostics.push(Diagnostic::error(
                 codes::P012,
                 format!("unsupported JavaScript storage capability `{name}`"),

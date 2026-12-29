@@ -10,7 +10,9 @@
 mod bigs;
 mod builds;
 mod callbacks;
+mod callees;
 mod cells;
+mod closures;
 mod comparers;
 mod counts;
 pub(super) mod cut;
@@ -19,8 +21,14 @@ mod direct;
 pub(super) mod emit;
 mod equality;
 pub(crate) mod exits;
+mod flat_items;
+mod flat_lists;
+pub(super) mod found_items;
 pub(super) mod generators;
 pub(crate) mod host;
+mod item_calls;
+pub(super) mod item_views;
+mod joins;
 pub(super) mod linear;
 mod lists;
 pub(crate) mod loop_entries;
@@ -30,7 +38,9 @@ pub(crate) mod module;
 pub(super) mod numbers;
 mod objects;
 pub(super) mod operations;
-pub(super) mod patterns;
+mod pattern_facts;
+mod patterns;
+pub(super) mod projects;
 pub(super) mod raise;
 mod reads;
 pub(crate) mod run;
@@ -39,9 +49,10 @@ mod slices;
 pub(super) mod sorts;
 pub(super) mod strings;
 mod texts;
+mod types;
 pub(super) mod wide;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use self::comparers::Comparer;
 use self::cut::Cut;
@@ -66,9 +77,11 @@ const FN_NO_CODE: u32 = IMP_KEEP + 1;
 const FN_ORDER: u32 = FN_NO_CODE + 1;
 /// Whether two values are equal.
 const FN_EQUAL: u32 = FN_ORDER + 1;
+/// The item of a list at an index.
+const FN_LIST_ITEM: u32 = FN_EQUAL + 1;
 /// The functions of `objects`, `strings` and `lists` that only a module that makes
 /// objects has.
-const FN_ALLOC: u32 = FN_EQUAL + 1;
+const FN_ALLOC: u32 = FN_LIST_ITEM + 1;
 const FN_RELEASE: u32 = FN_ALLOC + 1;
 const FN_EMPTY: u32 = FN_RELEASE + 1;
 const FN_REUSE: u32 = FN_EMPTY + 1;
@@ -79,15 +92,30 @@ const FN_APPEND: u32 = FN_JOIN + 1;
 const FN_ADD: u32 = FN_APPEND + 1;
 const FN_WIDE: u32 = FN_ADD + 1;
 const FN_LOG_CELL: u32 = FN_WIDE + 1;
+/// The functions of `flat_items` and `flat_lists`.
+const FN_ITEM: u32 = FN_LOG_CELL + 1;
+const FN_FITS: u32 = FN_ITEM + 1;
+const FN_SPLIT: u32 = FN_FITS + 1;
+const FN_START: u32 = FN_SPLIT + 1;
+const FN_BOX: u32 = FN_START + 1;
+const FN_PUT: u32 = FN_BOX + 1;
+const FN_FLATTEN: u32 = FN_PUT + 1;
+const FN_PICK: u32 = FN_FLATTEN + 1;
+const FN_COPY: u32 = FN_PICK + 1;
+/// The versions of functions that `item_views` makes.
+const FN_VERSION: u32 = FN_COPY + 1;
 
 /// Whether calling `function` changes nothing a region could notice.
 pub(super) const fn reads_only(function: u32) -> bool {
-    matches!(function, IMP_FIELD_SLOT | IMP_CLOSURE_CODE | IMP_METHOD)
+    matches!(
+        function,
+        IMP_FIELD_SLOT | IMP_CLOSURE_CODE | IMP_METHOD | FN_FITS
+    )
 }
 
 /// The locals `function` needs over the heap besides those it has.
 pub(super) fn locals(function: &CompiledFunction) -> usize {
-    patterns::locals(function) + cells::locals(function)
+    pattern_facts::locals(function) + cells::locals(function)
 }
 
 /// The most fields of an object made here; the size of its block fits a class.
@@ -99,6 +127,8 @@ pub(crate) struct HeapContext<'a> {
     next_cache: u32,
     /// The functions that can meet new objects.
     counting: &'a BTreeSet<usize>,
+    /// The functions with code that makes objects itself.
+    making: &'a BTreeSet<usize>,
     /// The fields of dictionaries that can have a getter.
     getters: &'a BTreeSet<usize>,
     /// The functions that can leave a loop they do not run.
@@ -115,6 +145,10 @@ pub(crate) struct HeapContext<'a> {
     comparers: &'a [Comparer],
     compare: u32,
     sort: u32,
+    /// The functions of closures that have values.
+    pub(super) with_values: BTreeSet<usize>,
+    /// The versions of functions that take what others keep.
+    versions: &'a BTreeMap<item_views::Kind, item_views::Version>,
     /// The stores into the heap emitted so far.
     stores: usize,
     /// Where the instructions of a function were before its calls were taken, if

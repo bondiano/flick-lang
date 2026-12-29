@@ -119,6 +119,7 @@ fn build_builtin_module(idx: usize, stages_by_class: bool) -> LoweredBuiltin {
         types::check_one_for_lowering(idx, stages_by_class, |module, typing, interface| {
             let mut lowered = ir::lower(module, typing).expect("built-in modules compile");
             let declarations = typing.declarations.clone();
+            lowered.builtin = true;
             lowered.each_span_mut(&mut |span| span.file = FileId::new(0));
             ir::fill_exports(&mut lowered, interface);
             LoweredBuiltin {
@@ -175,6 +176,7 @@ fn build_builtin_module(idx: usize, stages_by_class: bool) -> LoweredBuiltin {
         if !local_schemes.is_empty() {
             Arc::make_mut(&mut declarations).local_schemes = local_schemes;
         }
+        lowered.builtin = true;
         lowered.each_span_mut(&mut |span| span.file = FileId::new(0));
         ir::fill_exports(&mut lowered, &interfaces[idx]);
         let mut alternatives =
@@ -482,6 +484,7 @@ fn lower_builtins(stages_by_class: bool) -> Result<BuiltinModules, String> {
                 module.name, checked.interface.module,
                 "a module and its interface"
             );
+            module.builtin = true;
             ir::fill_exports(&mut module, &checked.interface);
             modules.push(module);
             sources.push(source);

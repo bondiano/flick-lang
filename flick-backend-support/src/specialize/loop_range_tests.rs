@@ -5,9 +5,10 @@ use std::collections::BTreeMap;
 use flick_ir::{Arith, BinOp, FileId, Lit, Num, Span, Stage};
 
 use super::loop_range::{
-    InlineOpBody, IntInterval, MAX_SPECIALIZE_LOOP_NODES, NoWrapFlags, prove_while_loop_invariant,
+    InlineOpBody, IntInterval, MAX_SPECIALIZE_LOOP_NODES, NoWrapFlags, prove_self_tail_invariant,
+    prove_while_loop_invariant,
 };
-use super::{SpecExpr, SpecExprKind, SpecPat, SpecStmt, ValueRep};
+use super::{SpecExpr, SpecExprKind, SpecPat, SpecStmt, SymbolId, ValueRep};
 
 fn sp() -> Span {
     Span::new(FileId::new(0), 0, 0)
@@ -228,4 +229,56 @@ fn refuses_oversized_loop_body_to_bound_code_duplication() {
         Box::new(se(SpecExprKind::Lit(Lit::Unit))),
     ));
     assert!(prove_while_loop_invariant(&cond_i_lt_n(), &body, &BTreeMap::new()).is_none());
+}
+
+#[test]
+fn proves_self_tail_modular_loop_and_refuses_overflow() {
+    let sym = SymbolId("M.burn".into());
+    let mk_body = |mul_k: i32, add_k: i32, mod_k: i32| {
+        let next_v = bin(
+            BinOp::Arith(Arith::Rem, Num::Int),
+            bin(
+                BinOp::Arith(Arith::Add, Num::Int),
+                bin(BinOp::Arith(Arith::Mul, Num::Int), local("v"), lit_i(mul_k)),
+                lit_i(add_k),
+            ),
+            lit_i(mod_k),
+        );
+        let call1 = se(SpecExprKind::App {
+            func: Box::new(se(SpecExprKind::CallDirect {
+                target: sym.clone(),
+                dicts: Vec::new(),
+            })),
+            arg: Box::new(bin(
+                BinOp::Arith(Arith::Sub, Num::Int),
+                local("k"),
+                lit_i(1),
+            )),
+            stage: Stage::Pure,
+            arg_first: false,
+        });
+        let call2 = se(SpecExprKind::App {
+            func: Box::new(call1),
+            arg: Box::new(next_v),
+            stage: Stage::Pure,
+            arg_first: false,
+        });
+        se(SpecExprKind::If(
+            Box::new(bin(BinOp::Le, local("k"), lit_i(0))),
+            Box::new(local("v")),
+            Box::new(call2),
+        ))
+    };
+
+    let safe = mk_body(37, 13, 1009);
+    let (idx, proof) = prove_self_tail_invariant(&sym, &[Some("k"), Some("v")], &safe)
+        .expect("bounded modular self-tail loop must prove");
+    assert_eq!(idx, 1);
+    assert_eq!(proof.var_name, "v");
+    assert_eq!(proof.invariant, IntInterval { lo: 0, hi: 1008 });
+    assert_eq!(proof.urem_nodes.len(), 1);
+
+    // Overflowing multiplication (1000000006 * 1664525 > i32::MAX) must fail closed.
+    let overflowing = mk_body(1_664_525, 1_013_904_223, 1_000_000_007);
+    assert!(prove_self_tail_invariant(&sym, &[Some("k"), Some("v")], &overflowing).is_none());
 }

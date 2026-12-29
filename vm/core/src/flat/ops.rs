@@ -6,10 +6,10 @@ use super::heap::{FlatHeap, FlatId};
 use super::interners::{TAG_LIST, TAG_TUPLE, TagId};
 use super::layout::{
     HEADER_WORDS, LIST_SLICE_WORDS, OBJ_AGGREGATE, OBJ_BOXED_F64, OBJ_CLOSURE, OBJ_COLD,
-    OBJ_FLAG_COLD_PAYLOAD, OBJ_FLAG_ORDINARY_TAG, OBJ_FLAG_SCRATCH_ARENA, OBJ_I64, OBJ_LIST,
-    OBJ_LIST_SLICE, OBJ_RECORD, OBJ_REUSE_TOKEN, OBJ_SEQ, OBJ_TAGGED, OBJ_U64, OBJ_VAR_CELL,
-    inline_slots, object_slots, pack_word0, pack_word1, word0_flags, word0_kind, word0_refcount,
-    word0_slot_count, word0_with_refcount, word1_aux_id, word1_meta,
+    OBJ_FLAG_COLD_PAYLOAD, OBJ_FLAG_ORDINARY_TAG, OBJ_FLAG_SCRATCH_ARENA, OBJ_FLAT_LIST, OBJ_I64,
+    OBJ_LIST, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_REUSE_TOKEN, OBJ_SEQ, OBJ_TAGGED, OBJ_U64,
+    OBJ_VAR_CELL, inline_slots, is_list, object_slots, pack_word0, pack_word1, word0_flags,
+    word0_kind, word0_refcount, word0_slot_count, word0_with_refcount, word1_aux_id, word1_meta,
 };
 use super::val::FlatVal;
 use crate::heap::{Error, ObjectId};
@@ -192,6 +192,9 @@ impl FlatHeap {
     ///
     /// When there are more items than a list can have.
     pub fn alloc_list(&mut self, items: &[FlatVal]) -> FlatVal {
+        if let Some(header) = self.shared_header(items) {
+            return self.alloc_flat_items(header, items);
+        }
         let len = u32::try_from(items.len()).expect("the length of a list");
         let words = HEADER_WORDS + items.len();
         let list = self.alloc_inline_header(OBJ_LIST, 0, 0, len, words, 0);
@@ -210,8 +213,8 @@ impl FlatHeap {
         let ptr = self.check_ptr(val)?;
         let w0 = self.words[ptr as usize];
         let w1 = self.words[ptr as usize + 1];
-        if word0_kind(w0) == OBJ_LIST {
-            let len = object_slots(w0, w1);
+        if is_list(w0) {
+            let len = word1_aux_id(w1) as usize;
             return Ok((TAG_LIST, len, len));
         }
         if word0_kind(w0) != OBJ_TAGGED {
@@ -313,6 +316,13 @@ impl FlatHeap {
                         }
                     }
                 }
+            }
+            OBJ_FLAT_LIST if index < self.list_len(ptr) => return self.item(ptr, index),
+            OBJ_FLAT_LIST => {
+                return Err(Error::MissingField {
+                    object: ObjectId::from_raw(self.identity as usize, ptr as usize, 0),
+                    field: index,
+                });
             }
             OBJ_COLD | OBJ_SEQ => {
                 let w1 = self.words[ptr as usize + 1];
@@ -437,8 +447,8 @@ impl FlatHeap {
                 let len = self.words[ptr as usize + HEADER_WORDS + 1] as usize;
                 Ok((backing_id, offset, len))
             }
-            OBJ_LIST => {
-                let len = object_slots(w0, self.words[ptr as usize + 1]);
+            OBJ_LIST | OBJ_FLAT_LIST => {
+                let len = self.list_len(ptr);
                 Ok((FlatId::from_ptr_val(val).expect("ptr"), 0, len))
             }
             _ => Err(Error::PatternKind("list")),

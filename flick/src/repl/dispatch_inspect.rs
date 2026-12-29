@@ -12,6 +12,8 @@ use super::dispatch::finish_response;
 use super::engine::{EngineResponse, ReplEngine};
 use super::pager;
 #[cfg(feature = "vm")]
+use super::spinner::{WaitSpinner, with_spinner};
+#[cfg(feature = "vm")]
 use super::terminal;
 use super::view::{CodeViewKind, parse_view_args};
 use super::{DispatchOutcome, DispatchState, InterruptHandle, tui};
@@ -139,13 +141,17 @@ pub(super) fn open_inspector(
 pub(super) fn browse_bytecode(
     engine: &mut impl ReplEngine,
     args: &str,
+    spinner: WaitSpinner,
     state: &mut DispatchState,
     stdout: &mut impl Write,
     stderr: &mut impl Write,
     interrupt: &InterruptHandle,
 ) -> io::Result<DispatchOutcome> {
-    let result = parse_view_args(CodeViewKind::Bytecode, args)
-        .and_then(|(phrase, options)| engine.inspect_bytecode(phrase, options));
+    let result = parse_view_args(CodeViewKind::Bytecode, args).and_then(|(phrase, options)| {
+        with_spinner(spinner, "compiling", || {
+            engine.inspect_bytecode(phrase, options)
+        })
+    });
     let mut view = match result {
         Ok(view) => view,
         Err(message) => {

@@ -143,6 +143,11 @@ pub struct Program {
     /// [`ValueRep::CStruct`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub c_structs: Vec<CStructLayout>,
+    /// Tags of the constructors that are the only one of their type, in
+    /// order. An engine may store their values without a tag of each; no
+    /// result depends on this list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sole_tags: Vec<String>,
     /// The functions marked `@no_alloc`, whose engine confirms them or
     /// refuses the program.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

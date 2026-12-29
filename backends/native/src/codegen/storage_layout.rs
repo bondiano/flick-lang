@@ -13,7 +13,8 @@ use super::CodegenError;
 /// Closes lexical region binders before monomorphization so local storage helpers
 /// called at distinct element types get distinct concrete specializations.
 pub(super) fn for_layout(mut program: Cow<'_, Program>) -> Cow<'_, Program> {
-    if !program.storage_requirements().contains("storage.local") {
+    let reqs = program.storage_requirements();
+    if !reqs.contains("storage.local") && !reqs.contains(flick_ir::HOST_STACK_CAPABILITY) {
         return program;
     }
     let concrete = program.to_mut();

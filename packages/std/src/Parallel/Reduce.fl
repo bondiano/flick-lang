@@ -1,4 +1,4 @@
-/// Deterministic fixed-grouping parallel reduction and prefix scans (`#1308`).
+/// Deterministic fixed-grouping parallel reduction and prefix scans (`#1308`, `#2569`).
 ///
 /// Both `reduce` and `scan_inclusive` / `scan_exclusive` depend only on the
 /// logical `config.chunk_size` and never on the worker count (`Sequential`,
@@ -20,12 +20,6 @@ import OwnedArray
 norm_chunk : Int -> Int
 let norm_chunk size = if size < 1 then 1 else size
 
-fold_non_empty : (a -> a -> a)^c -> a -> List a -> a
-let fold_non_empty combine acc xs =
-  match xs with
-  | [] -> acc
-  | [x, ...rest] -> fold_non_empty combine (combine acc x) rest
-
 reduce_slice : DeepImmutable a => (a -> a -> a)^{} -> OwnedArray.Slice s a ->{State} Option a
 let reduce_slice combine s =
   let len = OwnedArray.slice_length s
@@ -43,26 +37,65 @@ let reduce_slice combine s =
     | Ok first -> Some (loop 1 first)
     | Err _ -> None
 
-unwrap_somes : List (Option a) -> List a -> List a
-let unwrap_somes xs acc =
-  match xs with
-  | [] -> List.reverse acc
-  | [Some x, ...rest] -> unwrap_somes rest ([x] ++ acc)
-  | [None, ...rest] -> unwrap_somes rest acc
+unwrap_somes_loop : List (Option a) -> Int -> Int -> List a -> List a
+let unwrap_somes_loop xs i n acc =
+  if i >= n then
+    acc
+  else
+    match List.at i xs with
+    | Some (Some x) -> unwrap_somes_loop xs (i + 1) n (acc ++ [x])
+    | _ -> unwrap_somes_loop xs (i + 1) n acc
+
+unwrap_somes : List (Option a) -> List a
+let unwrap_somes xs = unwrap_somes_loop xs 0 (List.length xs) []
+
+reduce_pairs_seq : (a -> a -> a)^c -> List a -> List a
+let reduce_pairs_seq combine xs =
+  let n = List.length xs
+  let loop i acc =
+    if i >= n then
+      acc
+    else if i + 1 >= n then
+      match List.at i xs with
+      | Some single -> acc ++ [single]
+      | None -> acc
+    else
+      match (List.at i xs, List.at (i + 1) xs) with
+      | (Some a, Some b) -> loop (i + 2) (acc ++ [combine a b])
+      | _ -> acc
+  loop 0 []
+
+reduce_tree_seq : a -> (a -> a -> a)^c -> List a -> a
+let reduce_tree_seq zero combine level =
+  let n = List.length level
+  if n == 0 then
+    zero
+  else if n == 1 then
+    match List.at 0 level with
+    | Some single -> single
+    | None -> zero
+  else
+    reduce_tree_seq zero combine (reduce_pairs_seq combine level)
 
 reduce_tree_par :
   DeepImmutable a => OwnedArray.Schedule -> a -> (a -> a -> a)^{} -> List a ->{State, Async} a
 let reduce_tree_par sched zero combine level =
-  match level with
-  | [] -> zero
-  | [single] -> single
-  | _ ->
+  let n = List.length level
+  if n == 0 then
+    zero
+  else if n == 1 then
+    match List.at 0 level with
+    | Some single -> single
+    | None -> zero
+  else if n <= 128 then
+    reduce_tree_seq zero combine level
+  else
     let arr = OwnedArray.from_list level
     let pair_cfg = { schedule = sched; chunk_size = 2 }
     let (opts, back) =
       OwnedArray.parallel_chunks pair_cfg arr (fun (_, s) -> reduce_slice combine s)
     ignore back
-    reduce_tree_par sched zero combine (unwrap_somes opts [])
+    reduce_tree_par sched zero combine (unwrap_somes opts)
 
 /// Reduces `xs` using a fixed logical grouping tree determined solely by
 /// `config.chunk_size`:
@@ -83,54 +116,49 @@ let reduce config zero combine xs =
     let arr = OwnedArray.from_list xs
     let (opts, back) = OwnedArray.parallel_chunks config arr (fun (_, s) -> reduce_slice combine s)
     ignore back
-    reduce_tree_par config.schedule zero combine (unwrap_somes opts [])
+    reduce_tree_par config.schedule zero combine (unwrap_somes opts)
 
-take_chunk : Int -> List a -> List a -> (List a, List a)
-let take_chunk n xs acc =
-  if n <= 0 then
-    (List.reverse acc, xs)
+reduce_leaf_range : (a -> a -> a)^c -> List a -> Int -> Int -> Option a
+let reduce_leaf_range combine xs lo hi =
+  let loop i acc =
+    if i >= hi then
+      acc
+    else
+      match List.at i xs with
+      | Some x -> loop (i + 1) (combine acc x)
+      | None -> acc
+  if lo >= hi then
+    None
   else
-    match xs with
-    | [] -> (List.reverse acc, [])
-    | [x, ...rest] -> take_chunk (n - 1) rest ([x] ++ acc)
+    match List.at lo xs with
+    | Some first -> Some (loop (lo + 1) first)
+    | None -> None
 
-chunk_list : Int -> List a -> List (List a) -> List (List a)
-let chunk_list size xs acc =
-  match xs with
-  | [] -> List.reverse acc
-  | _ ->
-    let (head, rest) = take_chunk size xs []
-    chunk_list size rest ([head] ++ acc)
-
-reduce_pairs_seq : (a -> a -> a)^c -> List a -> List a -> List a
-let reduce_pairs_seq combine xs acc =
-  match xs with
-  | [] -> List.reverse acc
-  | [single] -> List.reverse ([single] ++ acc)
-  | [a, b, ...rest] -> reduce_pairs_seq combine rest ([combine a b] ++ acc)
-
-reduce_tree_seq : a -> (a -> a -> a)^c -> List a -> a
-let reduce_tree_seq zero combine level =
-  match level with
-  | [] -> zero
-  | [single] -> single
-  | _ -> reduce_tree_seq zero combine (reduce_pairs_seq combine level [])
-
-reduce_leaf_seq : (a -> a -> a)^c -> List a -> Option a
-let reduce_leaf_seq combine chunk =
-  match chunk with
-  | [] -> None
-  | [first, ...rest] -> Some (fold_non_empty combine first rest)
+reduce_leaves_seq : (a -> a -> a)^c -> List a -> Int -> List a
+let reduce_leaves_seq combine xs size =
+  let n = List.length xs
+  let loop lo acc =
+    if lo >= n then
+      acc
+    else
+      let hi = if lo + size < n then lo + size else n
+      let next_acc =
+        match reduce_leaf_range combine xs lo hi with
+        | Some v -> acc ++ [v]
+        | None -> acc
+      loop hi next_acc
+  loop 0 []
 
 /// Sequential oracle implementing the exact same logical grouping tree as
 /// `Parallel.reduce`.
 reduce_reference : OwnedArray.ChunkConfig -> a -> (a -> a -> a)^c -> List a -> a
 let reduce_reference config zero combine xs =
-  match xs with
-  | [] -> zero
-  | _ ->
+  let n = List.length xs
+  if n == 0 then
+    zero
+  else
     let size = norm_chunk config.chunk_size
-    let leaves = unwrap_somes (List.map (reduce_leaf_seq combine) (chunk_list size xs [])) []
+    let leaves = reduce_leaves_seq combine xs size
     reduce_tree_seq zero combine leaves
 
 local_scan_slice :
@@ -139,13 +167,13 @@ let local_scan_slice combine s =
   let len = OwnedArray.slice_length s
   let loop i running acc =
     if i >= len then
-      (List.reverse acc, running)
+      (acc, running)
     else
       match OwnedArray.slice_get s i with
       | Ok x ->
         let next = combine running x
-        loop (i + 1) next ([next] ++ acc)
-      | Err _ -> (List.reverse acc, running)
+        loop (i + 1) next (acc ++ [next])
+      | Err _ -> (acc, running)
   if len <= 0 then
     None
   else
@@ -153,21 +181,22 @@ let local_scan_slice combine s =
     | Ok first -> Some (loop 1 first [first])
     | Err _ -> None
 
-build_block_carries :
-  (a -> a -> a)^c ->
-  List (List a, a) ->
-  Option a ->
-  List (Option a, List a) ->
-  List (Option a, List a)
-let build_block_carries combine blocks carry acc =
-  match blocks with
-  | [] -> List.reverse acc
-  | [(prefixes, block_total), ...rest] ->
-    let next_carry =
-      match carry with
-      | None -> Some block_total
-      | Some prev -> Some (combine prev block_total)
-    build_block_carries combine rest next_carry ([(carry, prefixes)] ++ acc)
+build_block_carries : (a -> a -> a)^c -> List (List a, a) -> List (Option a, List a)
+let build_block_carries combine blocks =
+  let n = List.length blocks
+  let loop i carry acc =
+    if i >= n then
+      acc
+    else
+      match List.at i blocks with
+      | Some (prefixes, block_total) ->
+        let next_carry =
+          match carry with
+          | None -> Some block_total
+          | Some prev -> Some (combine prev block_total)
+        loop (i + 1) next_carry (acc ++ [(carry, prefixes)])
+      | None -> acc
+  loop 0 None []
 
 shift_block : (a -> a -> a)^c -> (Option a, List a) -> List a
 let shift_block combine (carry, prefixes) =
@@ -201,8 +230,8 @@ let scan_inclusive config combine xs =
     let (opts, back) =
       OwnedArray.parallel_chunks config arr (fun (_, s) -> local_scan_slice combine s)
     ignore back
-    let blocks = unwrap_somes opts []
-    let entries = build_block_carries combine blocks None []
+    let blocks = unwrap_somes opts
+    let entries = build_block_carries combine blocks
     let entries_arr = OwnedArray.from_list entries
     let shift_cfg = { schedule = config.schedule; chunk_size = 1 }
     let (shifted, back2) =
@@ -210,44 +239,61 @@ let scan_inclusive config combine xs =
     ignore back2
     List.concat shifted
 
-local_scan_list_loop : (a -> a -> a)^c -> List a -> a -> List a -> (List a, a)
-let local_scan_list_loop combine xs running acc =
-  match xs with
-  | [] -> (List.reverse acc, running)
-  | [x, ...rest] ->
-    let next = combine running x
-    local_scan_list_loop combine rest next ([next] ++ acc)
+local_scan_range : (a -> a -> a)^c -> List a -> Int -> Int -> Option (List a, a)
+let local_scan_range combine xs lo hi =
+  let loop i running acc =
+    if i >= hi then
+      (acc, running)
+    else
+      match List.at i xs with
+      | Some x ->
+        let next = combine running x
+        loop (i + 1) next (acc ++ [next])
+      | None -> (acc, running)
+  if lo >= hi then
+    None
+  else
+    match List.at lo xs with
+    | Some first -> Some (loop (lo + 1) first [first])
+    | None -> None
 
-local_scan_list : (a -> a -> a)^c -> List a -> Option (List a, a)
-let local_scan_list combine xs =
-  match xs with
-  | [] -> None
-  | [first, ...rest] -> Some (local_scan_list_loop combine rest first [first])
+scan_blocks_seq : (a -> a -> a)^c -> List a -> Int -> List (List a, a)
+let scan_blocks_seq combine xs size =
+  let n = List.length xs
+  let loop lo acc =
+    if lo >= n then
+      acc
+    else
+      let hi = if lo + size < n then lo + size else n
+      let next_acc =
+        match local_scan_range combine xs lo hi with
+        | Some blk -> acc ++ [blk]
+        | None -> acc
+      loop hi next_acc
+  loop 0 []
 
 /// Sequential oracle implementing the exact same fixed-block grouping as
 /// `Parallel.scan_inclusive`.
 scan_inclusive_reference : OwnedArray.ChunkConfig -> (a -> a -> a)^c -> List a -> List a
 let scan_inclusive_reference config combine xs =
-  match xs with
-  | [] -> []
-  | _ ->
+  let n = List.length xs
+  if n == 0 then
+    []
+  else
     let size = norm_chunk config.chunk_size
-    let blocks = unwrap_somes (List.map (local_scan_list combine) (chunk_list size xs [])) []
-    let entries = build_block_carries combine blocks None []
+    let blocks = scan_blocks_seq combine xs size
+    let entries = build_block_carries combine blocks
     List.concat (List.map (shift_block combine) entries)
-
-split_init_last : List a -> List a -> Option (List a, a)
-let split_init_last xs acc =
-  match xs with
-  | [] -> None
-  | [last] -> Some (List.reverse acc, last)
-  | [x, ...rest] -> split_init_last rest ([x] ++ acc)
 
 exclusive_from_inclusive : a -> List a -> (List a, a)
 let exclusive_from_inclusive zero inc =
-  match split_init_last inc [] with
-  | None -> ([], zero)
-  | Some (init, total) -> ([zero] ++ init, total)
+  let n = List.length inc
+  if n == 0 then
+    ([], zero)
+  else
+    match List.at (n - 1) inc with
+    | Some total -> ([zero] ++ List.take (n - 1) inc, total)
+    | None -> ([], zero)
 
 /// Fixed-block deterministic parallel exclusive prefix scan returning
 /// `(prefixes, total)`:

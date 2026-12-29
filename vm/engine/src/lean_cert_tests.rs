@@ -58,6 +58,7 @@ fn image() -> Prepared {
         pure_unit_arms: BTreeMap::new(),
         binary_closures: BTreeMap::new(),
         c_structs: Vec::new(),
+        sole_tags: Vec::new(),
         arena_plans: BTreeMap::new(),
         arena_report: super::opt_auto_arena::VmArenaReport::default(),
         flat_tables: super::flat_tables::FlatPreparedTables::default(),

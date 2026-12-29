@@ -9,8 +9,8 @@ use flick_vm_core::debug::{
 };
 use flick_vm_core::flat::cold::ColdObject;
 use flick_vm_core::flat::{
-    FlatHeap, MarshalOutState, OBJ_CLOSURE, OBJ_COLD, OBJ_LIST, OBJ_TAGGED, TagId, export_value,
-    word0_kind, word1_aux_id,
+    FlatHeap, MarshalOutState, OBJ_CLOSURE, OBJ_COLD, OBJ_FLAT_LIST, OBJ_LIST, OBJ_TAGGED, TagId,
+    export_value, word0_kind, word1_aux_id,
 };
 use flick_vm_stdlib::format::render_value;
 
@@ -227,7 +227,7 @@ fn register_preview(heap: &FlatHeap, reg: RegVal) -> String {
     let w1 = heap.word1(ptr);
     match word0_kind(w0) {
         // through `tagged_info`, which reads cold payloads such as C structs
-        OBJ_TAGGED | OBJ_LIST => heap.tagged_info(reg).map_or_else(
+        OBJ_TAGGED | OBJ_LIST | OBJ_FLAT_LIST => heap.tagged_info(reg).map_or_else(
             |_| "<heap value>".to_owned(),
             |(tag, _, n)| format!("{} ({n} fields)", tag.as_str()),
         ),

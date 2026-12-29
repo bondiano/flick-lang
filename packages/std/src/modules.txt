@@ -79,6 +79,8 @@ Log
 File
 Resource
 Arena
+Buffer.Frame
+Buffer.Stack
 BufferPool
 Static
 Events

@@ -3,10 +3,15 @@
 //! interning preserve both the owner and every slot mode through polymorphic calls.
 
 mod evidence;
+mod layout;
 mod locations;
 mod requirements;
 
 pub use evidence::*;
+pub use layout::StorageLayout;
+pub(crate) use layout::{
+    is_storage_handle, local_region, malformed_storage_type, slot_type, substitute_local_payload,
+};
 pub use locations::ARENA_MODULE;
 
 /// The built-in module whose `Lease` lends its `Slot` in a `Borrow`. A
@@ -15,7 +20,7 @@ pub const BUFFER_POOL_MODULE: &str = "BufferPool";
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Expr, IrType, TypeInterner, TypeRef};
+use crate::{Expr, TypeInterner, TypeRef};
 
 /// Impossible as a Flick module name.
 const STORAGE: &str = "$storage";
@@ -183,6 +188,34 @@ pub enum StorageOp {
         field: String,
         access: AtomicAccess,
     },
+    /// A fixed-capacity scalar buffer placed on the physical host task stack
+    /// (`#2038`): one operand (`fill`), evaluated once and replicated `count`
+    /// times into `align`-aligned stack bytes of `elem_width`-byte elements.
+    StackBufferMake {
+        owner: StorageOwner,
+        elem_width: u8,
+        align: u32,
+        count: u32,
+    },
+    /// Element count of a host stack buffer.
+    StackBufferLength,
+    /// Host stack buffer, then zero-based index.
+    StackBufferLoad {
+        owner: StorageOwner,
+    },
+    /// Host stack buffer, zero-based index, then scalar value. Result is Unit.
+    StackBufferStore {
+        owner: StorageOwner,
+    },
+    /// Explicit copy of a host stack buffer's elements into a managed `List`.
+    StackBufferCopyOut {
+        owner: StorageOwner,
+    },
+    /// Physical backing-byte address of slot 0 on the host stack (`Int64`), for
+    /// independent layout and alignment instrumentation.
+    StackBufferAddr {
+        owner: StorageOwner,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -229,7 +262,90 @@ impl StorageOp {
             Self::Atomic { .. } => "storage.atomic",
             Self::Transfer => "storage.transfer",
             Self::Borrow { .. } => "storage.borrow",
+            Self::StackBufferMake { .. }
+            | Self::StackBufferLength
+            | Self::StackBufferLoad { .. }
+            | Self::StackBufferStore { .. }
+            | Self::StackBufferCopyOut { .. }
+            | Self::StackBufferAddr { .. } => HOST_STACK_CAPABILITY,
         }
+    }
+
+    /// Returns a mutable handle to the local region name carried by `self`, if any.
+    pub fn local_region_mut(&mut self) -> Option<&mut String> {
+        match self {
+            Self::RegionParam { region }
+            | Self::ArrayMake {
+                owner: StorageOwner::Local(region),
+            }
+            | Self::ArrayFromList {
+                owner: StorageOwner::Local(region),
+            }
+            | Self::ArrayLoad {
+                owner: StorageOwner::Local(region),
+            }
+            | Self::ArrayStore {
+                owner: StorageOwner::Local(region),
+            }
+            | Self::ArrayToList {
+                owner: StorageOwner::Local(region),
+            }
+            | Self::SlotLoad {
+                owner: StorageOwner::Local(region),
+            }
+            | Self::SlotStore {
+                owner: StorageOwner::Local(region),
+            }
+            | Self::SlotToList {
+                owner: StorageOwner::Local(region),
+            }
+            | Self::StackBufferMake {
+                owner: StorageOwner::Local(region),
+                ..
+            }
+            | Self::StackBufferLoad {
+                owner: StorageOwner::Local(region),
+            }
+            | Self::StackBufferStore {
+                owner: StorageOwner::Local(region),
+            }
+            | Self::StackBufferCopyOut {
+                owner: StorageOwner::Local(region),
+            }
+            | Self::StackBufferAddr {
+                owner: StorageOwner::Local(region),
+            }
+            | Self::Alloc {
+                owner: StorageOwner::Local(region),
+                ..
+            }
+            | Self::Load {
+                owner: StorageOwner::Local(region),
+                ..
+            }
+            | Self::Store {
+                owner: StorageOwner::Local(region),
+                ..
+            }
+            | Self::Atomic {
+                owner: StorageOwner::Local(region),
+                ..
+            } => Some(region),
+            _ => None,
+        }
+    }
+
+    /// Whether this is a physical host-stack buffer operation (`#2038`).
+    pub fn is_stack_buffer(&self) -> bool {
+        matches!(
+            self,
+            Self::StackBufferMake { .. }
+                | Self::StackBufferLength
+                | Self::StackBufferLoad { .. }
+                | Self::StackBufferStore { .. }
+                | Self::StackBufferCopyOut { .. }
+                | Self::StackBufferAddr { .. }
+        )
     }
 
     /// Whether this is an operation on a local array.
@@ -283,7 +399,14 @@ impl StorageOp {
                 access: AtomicAccess::Load(_),
                 ..
             } => !matches!(owner, StorageOwner::Shared),
-            Self::Transfer | Self::Atomic { .. } => false,
+            Self::Transfer
+            | Self::Atomic { .. }
+            | Self::StackBufferMake { .. }
+            | Self::StackBufferLength
+            | Self::StackBufferLoad { .. }
+            | Self::StackBufferStore { .. }
+            | Self::StackBufferCopyOut { .. }
+            | Self::StackBufferAddr { .. } => false,
         }
     }
 
@@ -299,6 +422,10 @@ impl StorageOp {
             | Self::ArrayToList { .. }
             | Self::SlotLength
             | Self::SlotToList { .. }
+            | Self::StackBufferMake { .. }
+            | Self::StackBufferLength
+            | Self::StackBufferCopyOut { .. }
+            | Self::StackBufferAddr { .. }
             | Self::Atomic {
                 access: AtomicAccess::Load(_) | AtomicAccess::Observe(_),
                 ..
@@ -307,6 +434,7 @@ impl StorageOp {
             Self::ArrayMake { .. }
             | Self::ArrayLoad { .. }
             | Self::SlotLoad { .. }
+            | Self::StackBufferLoad { .. }
             | Self::Store { .. }
             | Self::Borrow { .. }
             | Self::Atomic {
@@ -316,6 +444,7 @@ impl StorageOp {
             } => 2,
             Self::ArrayStore { .. }
             | Self::SlotStore { .. }
+            | Self::StackBufferStore { .. }
             | Self::Atomic {
                 access: AtomicAccess::CompareExchange { .. } | AtomicAccess::ComparePublish { .. },
                 ..
@@ -373,142 +502,6 @@ impl TypeInterner {
             StorageOwner::Shared => self.named(STORAGE, "Shared", vec![row]),
         }
     }
-}
-
-/// Abstract payloads can be forwarded without granting field access.
-pub(crate) fn local_region(ty: &IrType) -> Option<&str> {
-    let IrType::Named { module, name, args } = ty else {
-        return None;
-    };
-    let [region, _] = args.as_slice() else {
-        return None;
-    };
-    let IrType::Var(region) = &**region else {
-        return None;
-    };
-    (module == STORAGE && name == "Local").then_some(region)
-}
-
-fn is_exclusive_var(ty: &IrType) -> bool {
-    matches!(
-        ty,
-        IrType::Named { module, name, args }
-            if module == STORAGE
-                && name == "Exclusive"
-                && matches!(args.as_slice(), [arg] if matches!(&**arg, IrType::Var(_)))
-    )
-}
-
-pub(crate) fn is_storage_handle(ty: &IrType) -> bool {
-    local_region(ty).is_some() || is_exclusive_var(ty) || StorageLayout::from_type(ty).is_some()
-}
-
-/// In a standalone type argument a mutable record carries its confined owner.
-/// A Local or Exclusive handle already supplies an owner, so substitute its
-/// unqualified layout.
-pub(crate) fn substitute_local_payload(original: &IrType, args: &mut [TypeRef]) {
-    let IrType::Named { args: previous, .. } = original else {
-        return;
-    };
-    let payload = if local_region(original).is_some()
-        && matches!(&*previous[1], IrType::Var(_))
-        && let [_, payload] = args
-    {
-        payload
-    } else if is_exclusive_var(original)
-        && let [payload] = args
-    {
-        payload
-    } else {
-        return;
-    };
-    if let IrType::Named {
-        module,
-        name,
-        args: wrapped,
-    } = &**payload
-        && module == STORAGE
-        && name == "Confined"
-        && let [row] = wrapped.as_slice()
-        && matches!(&**row, IrType::Record { .. })
-    {
-        *payload = row.clone();
-    }
-}
-
-pub(crate) fn malformed_storage_type(ty: &IrType) -> bool {
-    let IrType::Named { module, name, args } = ty else {
-        return false;
-    };
-    if module != STORAGE {
-        return false;
-    }
-    match name.as_str() {
-        "Local" if local_region(ty).is_some() && matches!(&*args[1], IrType::Var(_)) => false,
-        "Exclusive" if is_exclusive_var(ty) => false,
-        "AtomicSlot" | "MutableSlot" | "PublicationSlot" | "Publication" => args.len() != 1,
-        _ => StorageLayout::from_type(ty).is_none(),
-    }
-}
-
-pub struct StorageLayout<'a> {
-    pub owner: StorageOwner,
-    pub fields: &'a [(String, TypeRef)],
-    pub tail: Option<&'a str>,
-}
-
-impl<'a> StorageLayout<'a> {
-    pub fn from_type(ty: &'a IrType) -> Option<Self> {
-        let IrType::Named { module, name, args } = ty else {
-            return None;
-        };
-        if module != STORAGE {
-            return None;
-        }
-        let (owner, row) = match (name.as_str(), args.as_slice()) {
-            ("Local", [region, row]) => {
-                let IrType::Var(s) = &**region else {
-                    return None;
-                };
-                (StorageOwner::Local(s.clone()), row)
-            }
-            ("Confined", [row]) => (StorageOwner::Confined, row),
-            ("Exclusive", [row]) => (StorageOwner::Exclusive, row),
-            ("Shared", [row]) => (StorageOwner::Shared, row),
-            _ => return None,
-        };
-        let IrType::Record { fields, tail } = &**row else {
-            return None;
-        };
-        Some(Self {
-            owner,
-            fields,
-            tail: tail.as_deref(),
-        })
-    }
-
-    pub fn slot(&self, label: &str) -> Option<(StorageFieldMode, &'a TypeRef)> {
-        let position = self
-            .fields
-            .binary_search_by(|(name, _)| crate::cmp_utf16(name, label))
-            .ok()?;
-        Some(slot_type(&self.fields[position].1))
-    }
-}
-
-fn slot_type(ty: &TypeRef) -> (StorageFieldMode, &TypeRef) {
-    if let IrType::Named { module, name, args } = &**ty
-        && module == STORAGE
-        && let [value] = args.as_slice()
-    {
-        match name.as_str() {
-            "MutableSlot" => return (StorageFieldMode::Mutable, value),
-            "AtomicSlot" => return (StorageFieldMode::Atomic, value),
-            "PublicationSlot" => return (StorageFieldMode::Publication, value),
-            _ => {}
-        }
-    }
-    (StorageFieldMode::Plain, ty)
 }
 
 /// Capabilities used by the official JS, Go, and VM backends with private storage objects.

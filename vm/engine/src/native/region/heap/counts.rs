@@ -124,6 +124,11 @@ impl FnEmitter<'_, '_> {
         self.ctx.heap.counting.contains(&self.code)
     }
 
+    /// Whether every call that runs this function can make objects.
+    pub(super) fn makes_objects(&self) -> bool {
+        self.ctx.heap.making.contains(&self.code)
+    }
+
     /// Counts one more pointer like the one in the local `value`. Clobbers
     /// `s_i32_0`.
     pub(super) fn dup_value(&mut self, value: u32) {

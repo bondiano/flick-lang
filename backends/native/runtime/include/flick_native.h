@@ -319,6 +319,7 @@ typedef enum flick_elem_kind {
 
 typedef void (*flick_elem_fn)(void *elem);
 typedef flick_header_t *(*flick_elem_box_fn)(const void *elem);
+typedef void (*flick_elem_unbox_fn)(uint64_t bits, void *dst);
 
 typedef struct flick_array {
     flick_header_t header;
@@ -332,6 +333,7 @@ typedef struct flick_array {
     flick_elem_fn elem_retain;
     flick_elem_box_fn elem_box;
     const char *const *field_keys;
+    flick_elem_unbox_fn elem_unbox;
 } flick_array_t;
 
 flick_array_t *flick_array_new(uint32_t len, uint32_t cap, uint32_t elem_size, uint32_t elem_kind, uint16_t tag);

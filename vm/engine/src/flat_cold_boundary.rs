@@ -21,6 +21,8 @@ pub(crate) fn new_flat_heap_like(cold: &Heap) -> FlatHeap {
     flat.set_reuse_enabled(cold.is_reuse_enabled());
     flat.set_record_shape_config(cold.record_shape_config());
     flat.set_drop_budget(cold.drop_budget());
+    // the program tells what its lists can be like
+    flat.set_sole_tags(None);
     flat
 }
 

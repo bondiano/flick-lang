@@ -2,10 +2,9 @@
 //! [`super::list_append`].
 
 use super::heap::{FlatHeap, FlatId};
-use super::layout::{HEADER_WORDS, block_size};
+use super::layout::{HEADER_WORDS, OBJ_LIST, block_size, item_words};
 use super::val::FlatVal;
 use crate::heap::Error;
-use crate::sandbox::LimitKind;
 
 impl FlatHeap {
     pub(super) fn unwrap_flat_prefix_slice(
@@ -20,8 +19,9 @@ impl FlatHeap {
         self.words[slice_ptr as usize + HEADER_WORDS + 1] = 0;
         self.drop_val(left)?;
 
-        let first = backing_ptr as usize + HEADER_WORDS;
-        let dead = &self.words[first + prefix_len..first + self.list_len(backing_ptr)];
+        let (first, _) = self.item_place(backing_ptr, prefix_len);
+        let (end, _) = self.item_place(backing_ptr, self.list_len(backing_ptr));
+        let dead = &self.words[first..end];
         let dead = dead.iter().map(|&item| FlatVal::from_raw(item)).collect();
         self.set_list_len(backing_ptr, prefix_len);
         if let Err(err) = self.drop_values(dead) {
@@ -38,52 +38,36 @@ impl FlatHeap {
         left_view: (FlatId, usize, usize),
         right_view: (FlatId, usize, usize),
     ) -> Result<FlatVal, Error> {
-        let (left_id, left_off, left_len) = left_view;
-        let (right_id, right_off, right_len) = right_view;
-        let total_len = left_len
-            .checked_add(right_len)
+        let (left_id, _, left_len) = left_view;
+        let total = left_len
+            .checked_add(right_view.2)
             .ok_or(Error::ConstructorFieldOverflow)?;
-        let alloc_bytes = block_size(HEADER_WORDS + total_len).saturating_mul(8);
-        if let Err(err) = self.reserve_growth_bytes(alloc_bytes) {
+        let (first, stride) = item_words(self.word0(left_id.word_idx));
+        let words = block_size(first + total * stride);
+        if let Err(err) = self.reserve_growth_bytes(words * 8) {
             self.drop_values(vec![left, right])?;
             return Err(err);
         }
 
-        let mut fields = Vec::new();
-        if fields.try_reserve(total_len).is_err() {
-            self.drop_values(vec![left, right])?;
-            self.byte_limit_exceeded = true;
-            return Err(Error::LimitExceeded(LimitKind::HeapMemory));
-        }
-
-        let left_copy = match self.copy_flat_slice_values(left_id.word_idx, left_off, left_len) {
-            Ok(vals) => vals,
-            Err(err) => {
-                self.drop_values(vec![left, right])?;
-                return Err(err);
-            }
+        let out = match self.items_header(left_id.word_idx) {
+            Some(header) => self.alloc_flat_list(header, total),
+            None => self.alloc_inline_header(OBJ_LIST, 0, 0, 0, words, 0),
         };
-        fields.extend(left_copy);
-        self.drop_val(left)?;
-
-        let right_copy = if let Some(r_ptr) = self.is_unique_flat_list(right)? {
-            let vals = self.take_unique_flat_list_fields(r_ptr);
-            self.drop_val(right)?;
-            vals
-        } else {
-            let vals = match self.copy_flat_slice_values(right_id.word_idx, right_off, right_len) {
-                Ok(v) => v,
+        let ptr = self.check_ptr(out)?;
+        let mut len = 0;
+        for (list, view) in [(left, left_view), (right, right_view)] {
+            match self.take_tail(list, view, ptr) {
+                Ok(tail) => self.extend_unique_list(ptr, len, &tail, words, out),
                 Err(err) => {
-                    self.drop_values(fields)?;
-                    self.drop_val(right)?;
+                    if len == 0 {
+                        self.drop_val(right)?;
+                    }
+                    self.drop_val(out)?;
                     return Err(err);
                 }
             };
-            self.drop_val(right)?;
-            vals
-        };
-        fields.extend(right_copy);
-        let out = self.alloc_list(&fields);
+            len += view.2;
+        }
         if let Err(err) = self.check_byte_limit() {
             let _ = self.drop_val(out);
             return Err(err);
@@ -96,6 +80,7 @@ impl FlatHeap {
 mod list_append_tests {
     use super::super::interners::TAG_LIST;
     use super::*;
+    use crate::sandbox::LimitKind;
 
     fn int_list(heap: &mut FlatHeap, values: &[i32]) -> FlatVal {
         let vals: Vec<FlatVal> = values.iter().copied().map(FlatVal::from_int).collect();

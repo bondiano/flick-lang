@@ -9,6 +9,8 @@ pub mod cold;
 mod compare;
 mod deferred_drop;
 pub mod dictionaries;
+mod flat_item_edits;
+mod flat_items;
 pub mod heap;
 pub mod interners;
 mod iterators;
@@ -59,11 +61,14 @@ mod abi_bridge_tests;
 #[cfg(test)]
 mod c_struct_tests;
 #[cfg(test)]
+mod flat_items_tests;
+#[cfg(test)]
 mod marshal_deep_tests;
 #[cfg(test)]
 mod tests;
 
 pub use dictionaries::{DictEntries, DictShapeId};
+pub use flat_item_edits::ListOut;
 pub use heap::{FlatCause, FlatHeap, FlatId, FlatStats, HeapIdentity};
 pub use interners::{
     FieldId, FlatRecordShape, ShapeId, TAG_ERR, TAG_LIST, TAG_MATCH, TAG_NONE, TAG_OK,

@@ -1,28 +1,36 @@
-//! The debugger's frame, a function of its model, and the transitions over
-//! it: the screen settles in, a step sweeps the instruction it stops at, and
-//! a result settles into the output.
+//! The debugger's frame, a function of its model, and targeted micro-animations
+//! over it: a step sweeps the instruction it stops at and highlights changed
+//! registers/locals, `Running` pulses while active, breakpoint/error/return
+//! stops flash, and completion flashes the Output border and status chip.
 
 use std::fmt::Write as _;
-use std::mem;
 use std::time::Instant;
 
+use flick_vm::debug::StopReason;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::{Debugger, Outcome, Pane};
 use crate::repl::tui::kit::{
-    self, Palette, Transitions, chips, header, highlight, reveal, select, sweep, terminal_text,
+    self, GREEN, Palette, ROSE, Transitions, border_flash, changed_row, chips, flash, header,
+    highlight, pulse, select, sweep, terminal_text,
 };
 
-/// Where the last frame put the panes, their tabs and the current instruction.
+const RUNNING_PULSE: Color = Color::Rgb(25, 135, 85);
+
+/// Where the last frame put the panes, their tabs, and animated regions.
 #[derive(Debug, Default)]
 pub(in crate::repl::tui) struct Drawn {
     tabs: Vec<(Rect, Pane)>,
     panes: Vec<(Rect, Pane)>,
     current: Option<Rect>,
-    output: Rect,
+    status: Option<Rect>,
+    stop: Option<Rect>,
+    output_pane: Option<Rect>,
+    register_rows: Vec<(usize, Rect)>,
 }
 
 impl Drawn {
@@ -46,16 +54,20 @@ pub(in crate::repl::tui) fn draw(frame: &mut Frame<'_>, model: &Debugger, color:
     let mut drawn = Drawn::default();
     let labels = Pane::ALL.map(Pane::label);
     let focus = Pane::ALL.iter().position(|&pane| pane == model.focus);
-    let columns = header(
+    let (status_spans, status_width) = status(model, palette);
+    let top_layout = header(
         frame,
         top,
         "Debugger",
         &labels,
         focus.unwrap_or_default(),
-        status(model, palette),
+        status_spans,
         palette,
     );
-    for (columns, pane) in columns.into_iter().zip(Pane::ALL) {
+    drawn.status = top_layout
+        .chips_x
+        .map(|x| Rect::new(x, top.y, status_width, 1));
+    for (columns, pane) in top_layout.tabs.into_iter().zip(Pane::ALL) {
         let start = u16::try_from(columns.start).unwrap_or(u16::MAX);
         let width = u16::try_from(columns.len()).unwrap_or(u16::MAX);
         drawn.tabs.push((
@@ -71,7 +83,21 @@ pub(in crate::repl::tui) fn draw(frame: &mut Frame<'_>, model: &Debugger, color:
         ),
     ];
     if let Some(stop) = model.stop() {
-        line.push(Span::styled(format!("   · {stop}"), palette.dim));
+        let prefix = "   · ";
+        let start = line.iter().map(Span::width).sum::<usize>() + prefix.chars().count();
+        let stop_len = stop.chars().count();
+        line.push(Span::styled(prefix, palette.dim));
+        line.push(Span::styled(stop, stop_style(model, palette)));
+        if let Some(x) = u16::try_from(start)
+            .ok()
+            .and_then(|dx| expression.x.checked_add(dx))
+            && x < expression.right()
+        {
+            let width = u16::try_from(stop_len)
+                .unwrap_or(u16::MAX)
+                .min(expression.right().saturating_sub(x));
+            drawn.stop = Some(Rect::new(x, expression.y, width, 1));
+        }
     }
     frame.render_widget(Line::from(line), expression);
 
@@ -102,8 +128,9 @@ pub(in crate::repl::tui) fn draw(frame: &mut Frame<'_>, model: &Debugger, color:
     drawn
 }
 
-/// The state in its color, then the tier, fiber and fuel.
-fn status(model: &Debugger, palette: Palette) -> Vec<Span<'static>> {
+/// The state in its color, then the tier, fiber and fuel; also returns the
+/// display width of the leading state badge for targeted animations.
+fn status(model: &Debugger, palette: Palette) -> (Vec<Span<'static>>, u16) {
     let (state, style) = match (&model.outcome, model.running) {
         (Some((_, Outcome::Finished)), _) => ("Finished", palette.green),
         (Some((_, Outcome::Failed)), _) => ("Failed", palette.rose),
@@ -117,7 +144,27 @@ fn status(model: &Debugger, palette: Palette) -> Vec<Span<'static>> {
             let _ = write!(rest, " · fuel {fuel}");
         }
     }
-    vec![Span::styled(state, style), Span::styled(rest, palette.dim)]
+    let width = u16::try_from(state.len()).unwrap_or(u16::MAX);
+    (
+        vec![Span::styled(state, style), Span::styled(rest, palette.dim)],
+        width,
+    )
+}
+
+fn stop_style(model: &Debugger, palette: Palette) -> Style {
+    match model.snapshot.stop {
+        Some(StopReason::Failure { .. }) => palette.rose,
+        Some(StopReason::Breakpoint(_)) => palette.amber,
+        _ if model.snapshot.returned.is_some() => palette.green,
+        _ => palette.dim,
+    }
+}
+
+fn is_notable_stop(model: &Debugger) -> bool {
+    matches!(
+        model.snapshot.stop,
+        Some(StopReason::Breakpoint(_) | StopReason::Failure { .. })
+    ) || model.snapshot.returned.is_some()
 }
 
 fn draw_pane(
@@ -155,13 +202,17 @@ fn draw_pane(
         Pane::Stack => stack(frame, inner, model, palette),
         Pane::Registers => {
             let lines = registers(model, palette);
-            frame.render_widget(
-                Paragraph::new(lines).scroll(model.register_scroll.offset()),
-                inner,
-            );
+            let (top, column) = model.register_scroll.offset();
+            let top_index = usize::from(top);
+            if !model.values().is_empty() || !model.snapshot.registers.is_empty() {
+                for (row_area, idx) in inner.rows().zip(top_index..lines.len()) {
+                    drawn.register_rows.push((idx, row_area));
+                }
+            }
+            frame.render_widget(Paragraph::new(lines).scroll((top, column)), inner);
         }
         Pane::Output => {
-            drawn.output = inner;
+            drawn.output_pane = Some(area);
             let output = model.output();
             frame.render_widget(
                 Paragraph::new(output).scroll(model.output_scroll.offset()),
@@ -242,10 +293,11 @@ fn stack(frame: &mut Frame<'_>, area: Rect, model: &Debugger, palette: Palette) 
 /// The frame's source values, `name = value : Type`, then its live registers.
 fn registers(model: &Debugger, palette: Palette) -> Vec<Line<'static>> {
     if model.values().is_empty() && model.snapshot.registers.is_empty() {
-        return vec![Line::styled("No live registers.", palette.dim)];
+        return vec![Line::styled("  No live registers.", palette.dim)];
     }
     let values = model.values().iter().map(|value| {
         let mut spans = vec![
+            Span::raw("  "),
             Span::styled(terminal_text(&value.name), palette.violet),
             Span::raw(format!(" = {}", terminal_text(&value.value))),
         ];
@@ -259,6 +311,7 @@ fn registers(model: &Debugger, palette: Palette) -> Vec<Line<'static>> {
     });
     let registers = model.snapshot.registers.iter().map(|(slot, value)| {
         Line::from(vec![
+            Span::raw("  "),
             Span::styled(format!("r{slot:<4} "), palette.cobalt),
             Span::raw(terminal_text(value)),
         ])
@@ -269,32 +322,48 @@ fn registers(model: &Debugger, palette: Palette) -> Vec<Line<'static>> {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 enum Slot {
     #[default]
-    Body,
     Current,
-    Output,
+    Status,
+    Stop,
+    OutputBorder,
+    Register(usize),
 }
 
-/// Where the evaluation is, as far as a transition cares.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// Where the evaluation is, as far as micro-animations care.
+#[derive(Clone, PartialEq, Eq)]
 struct Glance {
+    frame: usize,
     at: Option<(usize, usize)>,
-    ended: bool,
+    outcome: Option<Outcome>,
+    notable_stop: Option<String>,
+    locals: Vec<(String, String)>,
+    registers: Vec<(usize, String)>,
 }
 
 impl Glance {
     fn of(model: &Debugger) -> Self {
         let snapshot = &model.snapshot;
+        let locals = model
+            .values()
+            .iter()
+            .map(|value| (value.name.clone(), value.value.clone()))
+            .collect();
+        let notable_stop = is_notable_stop(model).then(|| model.stop()).flatten();
         Self {
+            frame: snapshot.selected_frame,
             at: (snapshot.frames.get(snapshot.selected_frame))
                 .map(|frame| (snapshot.selected_frame, frame.next_pc)),
-            ended: model.outcome.is_some(),
+            outcome: model.outcome.as_ref().map(|&(_, outcome)| outcome),
+            notable_stop,
+            locals,
+            registers: snapshot.registers.clone(),
         }
     }
 }
 
 pub(in crate::repl::tui) struct Motion {
     transitions: Transitions<Slot>,
-    opening: bool,
+    running_pulse: Option<Rect>,
     before: Option<Glance>,
 }
 
@@ -302,13 +371,13 @@ impl Motion {
     pub(in crate::repl::tui) fn new(enabled: bool) -> Self {
         Self {
             transitions: Transitions::new(enabled),
-            opening: enabled,
+            running_pulse: None,
             before: None,
         }
     }
 
     pub(in crate::repl::tui) fn running(&self) -> bool {
-        self.transitions.running() || self.opening || self.before.is_some()
+        self.transitions.running() || self.before.is_some()
     }
 
     pub(in crate::repl::tui) fn before(&mut self, model: &Debugger) {
@@ -324,23 +393,87 @@ impl Motion {
         drawn: &Drawn,
         now: Instant,
     ) {
-        if mem::take(&mut self.opening) {
-            self.transitions.play(Slot::Body, reveal(260), frame.area());
+        if self.transitions.enabled() {
+            self.sync_running_pulse(model.running, drawn.status);
         }
         if let Some(before) = self.before.take() {
-            let after = Glance::of(model);
-            // a run moves too often to sweep each stop
-            if !model.running
-                && before.at != after.at
-                && let Some(row) = drawn.current
-            {
-                self.transitions.play(Slot::Current, sweep(220), row);
-            }
-            if after.ended && !before.ended {
-                self.transitions
-                    .play(Slot::Output, reveal(240), drawn.output);
-            }
+            self.react(&before, &Glance::of(model), model.running, drawn);
         }
         self.transitions.render(frame, now);
+    }
+
+    fn sync_running_pulse(&mut self, running: bool, status: Option<Rect>) {
+        if running {
+            if self.running_pulse != status {
+                if let Some(area) = status {
+                    self.transitions
+                        .play(Slot::Status, pulse(RUNNING_PULSE, 700), area);
+                    self.running_pulse = Some(area);
+                } else if self.running_pulse.take().is_some() {
+                    self.transitions.cancel(Slot::Status);
+                }
+            }
+        } else if self.running_pulse.take().is_some() {
+            self.transitions.cancel(Slot::Status);
+        }
+    }
+
+    fn react(&mut self, before: &Glance, after: &Glance, running: bool, drawn: &Drawn) {
+        // a run moves too often to sweep each stop
+        if !running && before.at != after.at {
+            if let Some(row) = drawn.current {
+                self.transitions.play(Slot::Current, sweep(220), row);
+            }
+            if before.frame == after.frame {
+                self.flash_changed_registers(before, after, drawn);
+            }
+        }
+        if after.notable_stop.is_some()
+            && after.notable_stop != before.notable_stop
+            && let Some(stop) = drawn.stop
+        {
+            self.transitions.play(Slot::Stop, flash(340), stop);
+        }
+        if let Some(outcome) = after.outcome
+            && before.outcome != after.outcome
+        {
+            let accent = match outcome {
+                Outcome::Finished => GREEN,
+                Outcome::Failed => ROSE,
+            };
+            if let Some(pane_area) = drawn.output_pane {
+                self.transitions
+                    .play(Slot::OutputBorder, border_flash(accent, 420), pane_area);
+            }
+            if let Some(status) = drawn.status {
+                self.transitions.play(Slot::Status, flash(380), status);
+            }
+        }
+    }
+
+    fn flash_changed_registers(&mut self, before: &Glance, after: &Glance, drawn: &Drawn) {
+        let local_count = after.locals.len();
+        for &(row_idx, area) in &drawn.register_rows {
+            let changed = if row_idx < local_count {
+                let (name, value) = &after.locals[row_idx];
+                before
+                    .locals
+                    .iter()
+                    .find(|(prev_name, _)| prev_name == name)
+                    .is_none_or(|(_, prev_value)| prev_value != value)
+            } else if let Some((slot, value)) = after.registers.get(row_idx - local_count) {
+                before
+                    .registers
+                    .iter()
+                    .find(|(prev_slot, _)| prev_slot == slot)
+                    .is_none_or(|(_, prev_value)| prev_value != value)
+            } else {
+                false
+            };
+            if changed {
+                self.transitions
+                    .play(Slot::Register(row_idx), changed_row(420), area);
+            }
+        }
     }
 }

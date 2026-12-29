@@ -1,5 +1,4 @@
-//! Official `flick/native` R3 backend component over LLVM IR for native
-//! (`x86_64-unknown-linux-gnu`) and freestanding core `wasm32`.
+//! Official `flick/native` R3 backend component over LLVM IR.
 
 mod doctor;
 mod metadata;
@@ -63,6 +62,19 @@ fn codegen_err(error: CodegenError) -> Vec<Diagnostic> {
     }]
 }
 
+const NATIVE_STORAGE_CAPS: [&str; 10] = [
+    "storage.local",
+    "storage.confined",
+    "storage.exclusive",
+    "storage.borrow",
+    "storage.atomic",
+    flick_ir::STORAGE_PUBLICATION_CAPABILITY,
+    flick_ir::STORAGE_PUBLICATION_RC_STRATEGY,
+    "memory.no-alloc",
+    "memory.alignment",
+    flick_ir::HOST_STACK_CAPABILITY,
+];
+
 fn range(min: &str, max: &str) -> VersionRange {
     VersionRange {
         minimum: min.into(),
@@ -107,7 +119,7 @@ impl Backend for Native {
                 version: env!("CARGO_PKG_VERSION").into(),
             },
             backend_api: range("0.1.0", "0.2.0"),
-            ir: range("0.35.0", "0.36.0"),
+            ir: range("0.36.0", "0.37.0"),
             language: range("0.5.0", "0.6.0"),
             runtime_abis: vec![
                 NamedRange {
@@ -138,28 +150,22 @@ impl Backend for Native {
             profiles: vec![Profile::Debug, Profile::Release],
             modes: vec![Mode::WholeProgram],
             capabilities: {
-                let mut caps: Vec<Capability> = [
-                    CHECK_TARGET_CAPABILITY,
-                    "storage.local",
-                    "storage.confined",
-                    "storage.exclusive",
-                    "storage.borrow",
-                    "storage.atomic",
-                    flick_ir::STORAGE_PUBLICATION_CAPABILITY,
-                    flick_ir::STORAGE_PUBLICATION_RC_STRATEGY,
-                    "memory.no-alloc",
-                    "flick.build-only.wasm32",
-                    "flick.build-only.linux-aarch64",
-                    "flick.build-only.wasm32-browser",
-                    "flick.build-only.wasm32-component",
-                    "flick.launch-runtime.wasm32-node.node",
-                    "flick.launch-runtime.wasm32-wasi.wasmtime",
-                ]
-                .map(|name| Capability {
-                    name: name.into(),
-                    version: "0.1.0".into(),
-                })
-                .into();
+                let mut caps: Vec<Capability> = [CHECK_TARGET_CAPABILITY]
+                    .into_iter()
+                    .chain(NATIVE_STORAGE_CAPS)
+                    .chain([
+                        "flick.build-only.wasm32",
+                        "flick.build-only.linux-aarch64",
+                        "flick.build-only.wasm32-browser",
+                        "flick.build-only.wasm32-component",
+                        "flick.launch-runtime.wasm32-node.node",
+                        "flick.launch-runtime.wasm32-wasi.wasmtime",
+                    ])
+                    .map(|name| Capability {
+                        name: name.into(),
+                        version: "0.1.0".into(),
+                    })
+                    .collect();
                 caps.push(Capability {
                     name: TEMPLATE_CAPABILITY.into(),
                     version: "1.0.0".into(),
@@ -206,13 +212,13 @@ impl Backend for Native {
             world.check_contract(&program, request)?;
         }
         let roots = collect_roots(request, &program, profile)?;
-        let needs_codegen_check = profile.kind == TargetKind::Wasm32
+        let needs_check = profile.kind == TargetKind::Wasm32
             || wit_world.is_some()
             || program
                 .modules
                 .iter()
                 .any(|m| !m.exports.no_alloc.is_empty());
-        if needs_codegen_check {
+        if needs_check {
             let typed_memory = read_typed_memory(request, inputs)?;
             let sources = read_sources(request, inputs);
             let options = emit_options(request, &build_policy).with_cgu_mode(cgu_mode);
@@ -233,8 +239,10 @@ impl Backend for Native {
                 !matches!(
                     c.name.as_str(),
                     "storage.atomic"
+                        | "memory.alignment"
                         | flick_ir::STORAGE_PUBLICATION_CAPABILITY
                         | flick_ir::STORAGE_PUBLICATION_RC_STRATEGY
+                        | flick_ir::HOST_STACK_CAPABILITY
                 )
             });
         }
@@ -479,21 +487,12 @@ fn read_sources(request: &BuildRequest, inputs: &mut dyn Inputs) -> SourceIndex 
 fn prepare_program(request: &BuildRequest) -> Result<(Program, TargetProfile)> {
     let profile = resolve_profile(request)?;
     let program = Program::from_cbor(&request.program).map_err(|e| failure(e.to_string()))?;
-    let storage_caps: &[&str] = if profile.kind == TargetKind::Wasm32 {
+    let caps: &[&str] = if profile.kind == TargetKind::Wasm32 {
         &["storage.local", "memory.no-alloc"]
     } else {
-        &[
-            "storage.local",
-            "storage.confined",
-            "storage.exclusive",
-            "storage.borrow",
-            "storage.atomic",
-            flick_ir::STORAGE_PUBLICATION_CAPABILITY,
-            flick_ir::STORAGE_PUBLICATION_RC_STRATEGY,
-            "memory.no-alloc",
-        ]
+        &NATIVE_STORAGE_CAPS
     };
-    flick_backend::check_storage(request, &program, storage_caps)?;
+    flick_backend::check_storage(request, &program, caps)?;
     Ok((program, profile))
 }
 

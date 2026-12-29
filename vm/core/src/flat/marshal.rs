@@ -16,10 +16,10 @@ use super::dictionaries::DictShapeId;
 use super::heap::{FlatCause, FlatHeap, FlatId};
 use super::interners::{FieldId, ShapeId, TAG_LIST, TagId};
 use super::layout::{
-    OBJ_AGGREGATE, OBJ_BOXED_F64, OBJ_CELL, OBJ_CLOSURE, OBJ_DICT, OBJ_FLAG_COLD_PAYLOAD, OBJ_I64,
-    OBJ_LIST, OBJ_LIST_ITER, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_TAGGED, OBJ_U64, OBJ_UTF16,
-    OBJ_VAR_CELL, object_slots, word0_flags, word0_kind, word0_slot_count, word1_aux_id,
-    word1_meta,
+    OBJ_AGGREGATE, OBJ_BOXED_F64, OBJ_CELL, OBJ_CLOSURE, OBJ_DICT, OBJ_FLAG_COLD_PAYLOAD,
+    OBJ_FLAT_LIST, OBJ_I64, OBJ_LIST, OBJ_LIST_ITER, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_TAGGED,
+    OBJ_U64, OBJ_UTF16, OBJ_VAR_CELL, object_slots, word0_flags, word0_kind, word0_slot_count,
+    word1_aux_id, word1_meta,
 };
 use super::marshal_cold::import_cold_object;
 use super::marshal_deep::{
@@ -440,6 +440,15 @@ fn export_object(
         OBJ_LIST => {
             let len = object_slots(w0, w1);
             let out = export_ptr_slots(flat, cold, ptr, len, state)?;
+            alloc_cold_tagged(cold, TAG_LIST.as_str(), len, out)
+        }
+        OBJ_FLAT_LIST => {
+            let len = word1_aux_id(w1) as usize;
+            let mut out = Vec::with_capacity(len);
+            for at in 0..len {
+                let (item, [w0, w1]) = flat.item_object(ptr, at).expect("an item of a flat list");
+                out.push(export_object(flat, cold, item, (w0, w1), state)?);
+            }
             alloc_cold_tagged(cold, TAG_LIST.as_str(), len, out)
         }
         OBJ_TAGGED

@@ -180,6 +180,7 @@ fn find_function(model: &mut Model<'_>, next: bool) {
         model.functions.select(row);
         model.instruction = Cursor::default();
         model.reference = 0;
+        model.find_hits = model.find_hits.wrapping_add(1);
     } else {
         model.notice = Some(format!("No function matching \"{}\"", model.last_find));
     }

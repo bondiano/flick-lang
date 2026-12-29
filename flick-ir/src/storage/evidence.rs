@@ -13,6 +13,14 @@ pub const MEMORY_EVIDENCE_VERSION: u8 = 1;
 /// storage operation that requires [`MemoryProperty::NoAlloc`].
 pub const NO_ALLOC_CAPABILITY: &str = "memory.no-alloc";
 
+/// The backend certifies physical host task-stack placement (`#2038`) with no
+/// silent heap promotion: native LLVM targets only (not Wasm linear scratch,
+/// JS locals, Go fixed arrays, or VM frame vectors).
+pub const HOST_STACK_CAPABILITY: &str = "memory.host-stack";
+
+/// Bounded VM frame-area storage (`#2038`), distinct from physical host stack.
+pub const VM_FRAME_CAPABILITY: &str = "memory.vm-frame";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MemoryPlace {
     Managed,
@@ -20,6 +28,8 @@ pub enum MemoryPlace {
     InternalRam,
     ExternalRam,
     ReadOnlyFlash,
+    HostStack,
+    VmFrame,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,6 +75,8 @@ impl MemoryProperty {
                 MemoryPlace::InternalRam => "memory.internal-ram",
                 MemoryPlace::ExternalRam => "memory.external-ram",
                 MemoryPlace::ReadOnlyFlash => "memory.read-only-flash",
+                MemoryPlace::HostStack => HOST_STACK_CAPABILITY,
+                MemoryPlace::VmFrame => VM_FRAME_CAPABILITY,
             },
             Self::Alignment(_) => "memory.alignment",
             Self::Layout { .. } => "memory.layout",
@@ -114,13 +126,19 @@ impl MemoryRange {
         Some(match op {
             StorageOp::Alloc { .. }
             | StorageOp::ArrayMake { .. }
-            | StorageOp::ArrayFromList { .. } => Self::Result,
+            | StorageOp::ArrayFromList { .. }
+            | StorageOp::StackBufferMake { .. } => Self::Result,
             StorageOp::Load { .. } | StorageOp::Store { .. } => Self::Field,
             StorageOp::ArrayLoad { .. }
             | StorageOp::ArrayStore { .. }
             | StorageOp::SlotLoad { .. }
-            | StorageOp::SlotStore { .. } => Self::Element,
-            StorageOp::ArrayToList { .. } | StorageOp::SlotToList { .. } => Self::Contents,
+            | StorageOp::SlotStore { .. }
+            | StorageOp::StackBufferLoad { .. }
+            | StorageOp::StackBufferStore { .. } => Self::Element,
+            StorageOp::ArrayToList { .. }
+            | StorageOp::SlotToList { .. }
+            | StorageOp::StackBufferCopyOut { .. }
+            | StorageOp::StackBufferAddr { .. } => Self::Contents,
             _ => return None,
         })
     }
@@ -148,7 +166,10 @@ impl MemoryEvidence {
             | StorageOp::ArrayLoad { .. }
             | StorageOp::ArrayToList { .. }
             | StorageOp::SlotLoad { .. }
-            | StorageOp::SlotToList { .. } => MemoryProperty::Readable,
+            | StorageOp::SlotToList { .. }
+            | StorageOp::StackBufferLoad { .. }
+            | StorageOp::StackBufferCopyOut { .. }
+            | StorageOp::StackBufferAddr { .. } => MemoryProperty::Readable,
             _ => MemoryProperty::Writable,
         };
         Some(Self {
@@ -173,7 +194,12 @@ impl MemoryEvidence {
         | StorageOp::ArrayToList { owner }
         | StorageOp::SlotLoad { owner }
         | StorageOp::SlotStore { owner }
-        | StorageOp::SlotToList { owner }) = &mut self.operation
+        | StorageOp::SlotToList { owner }
+        | StorageOp::StackBufferMake { owner, .. }
+        | StorageOp::StackBufferLoad { owner }
+        | StorageOp::StackBufferStore { owner }
+        | StorageOp::StackBufferCopyOut { owner }
+        | StorageOp::StackBufferAddr { owner }) = &mut self.operation
         else {
             return;
         };
@@ -239,6 +265,7 @@ impl MemoryEvidence {
                     | StorageOp::ArrayFromList { .. }
                     | StorageOp::ArrayToList { .. }
                     | StorageOp::SlotToList { .. }
+                    | StorageOp::StackBufferCopyOut { .. }
             )
         {
             return Err("an allocating operation cannot satisfy no-alloc");

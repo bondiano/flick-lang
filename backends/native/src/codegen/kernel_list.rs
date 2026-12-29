@@ -95,6 +95,23 @@ impl FnLower<'_> {
                 }
                 Ok(Some(LlvmVal::new(LlvmType::Ptr, out)))
             }
+            ("concat", 1) if dicts.is_empty() => {
+                let (xss, rel_xss) = self.borrow_expr(args[0], live_after)?;
+                self.rt.require_array(self.mw);
+                self.mw.declare_extern(
+                    "flick_list_concat",
+                    "declare noalias ptr @flick_list_concat(ptr nocapture readonly) nounwind willreturn",
+                );
+                let out = self.fw.fresh_reg("lcat");
+                self.fw.emit(&format!(
+                    "{out} = call ptr @flick_list_concat(ptr {})",
+                    xss.repr
+                ));
+                if rel_xss {
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &xss);
+                }
+                Ok(Some(LlvmVal::new(LlvmType::Ptr, out)))
+            }
             ("sort", 1) => {
                 let elem_ty = collection_item_type(args[0].ty.as_ref().or(whole.ty.as_ref()));
                 let sort_sym = match elem_ty.map(|t| &**t) {

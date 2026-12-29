@@ -44,6 +44,9 @@ mod go_record;
 #[path = "backends/go_sources_only.rs"]
 mod go_sources_only;
 #[cfg(feature = "wasm-backends")]
+#[path = "backends/host_stack_buffers.rs"]
+mod host_stack_buffers;
+#[cfg(feature = "wasm-backends")]
 #[path = "backends/interfaces.rs"]
 mod interfaces;
 #[cfg(feature = "wasm-backends")]

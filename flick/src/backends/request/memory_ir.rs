@@ -13,6 +13,7 @@ use flick_core::ir::memory::{
     DebugInfo, Name as MemoryName, SuspensionClass, TYPED_MEMORY_IR_SCHEMA,
     TYPED_MEMORY_IR_VERSION, TargetMemoryProfile,
 };
+use flick_core::opt::perceus::LowerError;
 use flick_core::project::Compilation;
 use flick_core::repl::memory_lower;
 
@@ -66,10 +67,10 @@ impl Prepared {
         ) {
             Ok(lowered) => lowered,
             Err(err) => {
-                // WIT component imports (`wit:...`) are lowered directly by
-                // wasm32 LLVM codegen and have no VM Memory IR lowering.
+                // WIT component imports (`wit:...`) and native host stack buffers
+                // are lowered directly by LLVM codegen and have no VM Memory IR lowering.
                 let msg = err.to_string();
-                if msg.contains("from: \"wit:") {
+                if msg.contains("from: \"wit:") || matches!(err, LowerError::HostStack { .. }) {
                     return;
                 }
                 self.diagnostics.push(Diagnostic::new(
