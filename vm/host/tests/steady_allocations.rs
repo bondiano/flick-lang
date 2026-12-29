@@ -315,7 +315,7 @@ let rec move pairs b n =
   if n == 0 then
     0
   else
-    match List.get (n % 256) pairs with
+    match List.at (n % 256) pairs with
     | None -> n
     | Some pair -> if LocalBuffer.set b (n % 256) pair then move pairs b (n - 1) else n
 
