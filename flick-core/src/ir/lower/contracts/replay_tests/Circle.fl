@@ -1,0 +1,17 @@
+module Shop.Circle exposing (..)
+
+rec {
+  ping : Int -> Int
+  let ping n
+  where
+    ensure (fun r -> r == 1)
+  =
+    pong n
+
+  pong : Int -> Int
+  let pong n
+  where
+    ensure (fun r -> r == 1)
+  =
+    ping n
+}

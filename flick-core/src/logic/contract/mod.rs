@@ -459,4 +459,6 @@ impl ContractFailure {
 }
 
 #[cfg(test)]
+pub(crate) mod lean;
+#[cfg(test)]
 mod tests;

@@ -20,6 +20,7 @@ use super::generators::yielding;
 use super::loop_entries::{LoopEntries, add_loops};
 use super::loops::leaving;
 use super::make::{is_nominal, makes_object};
+use super::operations::{Operations, performed};
 use super::raise::raising;
 use super::{bigs, numbers, patterns, wide};
 use crate::opcode::{Instr, Prepared as EnginePrepared, ValueSource};
@@ -51,6 +52,8 @@ pub(crate) struct HeapPlan {
     pub(super) getters: BTreeSet<usize>,
     /// The functions that a sort can call.
     pub(super) comparers: Vec<Comparer>,
+    /// The operations whose arm it can run.
+    pub(super) operations: Operations,
     pub(super) cut: Cut,
 }
 
@@ -78,7 +81,10 @@ impl HeapPlan {
             }
             admits(bytecode, instr)
         };
-        let cut = cut(&mut taken, &mut origins, covers);
+        let operations = Operations::of(&taken, covers);
+        let cut = cut(&mut taken, &mut origins, |bytecode, instr| {
+            covers(bytecode, instr) || operations.covers(instr)
+        });
         let bytecode = &*taken;
         let can_enter = |code| !cut.at_start.contains(&code);
         let mut entries = RegionPlan::entries(bytecode, first_loop, can_enter);
@@ -98,7 +104,8 @@ impl HeapPlan {
         comparers.retain(|comparer| called.contains(&comparer.direct));
         let directs: Vec<_> = comparers.iter().map(|comparer| comparer.direct).collect();
         for entry in &entries {
-            let reached = reachable(bytecode, &closures, &directs, &getters, entry.code);
+            let runs = |op| operations.runs(op);
+            let reached = reachable(bytecode, &closures, &directs, &getters, runs, entry.code);
             let has = |is_wanted: &dyn Fn(&Instr) -> bool| {
                 (reached.iter()).any(|&code| {
                     let instructions = &bytecode.functions[code].instructions;
@@ -140,6 +147,7 @@ impl HeapPlan {
             raising,
             getters,
             comparers,
+            operations,
             cut,
         }
     }
@@ -322,12 +330,13 @@ fn called(program: &EnginePrepared, loops: &LoopEntries) -> BTreeSet<usize> {
 }
 
 /// The functions `code` can run, itself included, when a closure can be any of
-/// `closures` and a sort calls any of `comparers`.
-fn reachable(
+/// `closures`, a sort calls any of `comparers` and an operation those of `performs`.
+fn reachable<Runs: Iterator<Item = usize>>(
     bytecode: &EnginePrepared,
     closures: &[usize],
     comparers: &[usize],
     getters: &BTreeSet<usize>,
+    performs: impl Fn(usize) -> Runs,
     code: usize,
 ) -> BTreeSet<usize> {
     let mut reached = BTreeSet::from([code]);
@@ -354,6 +363,9 @@ fn reachable(
                 Instr::Global { global, .. } => found.push(bytecode.globals[*global]),
                 Instr::ListSortBy { .. } => found.extend(comparers),
                 _ => {}
+            }
+            if let Some((_, op, _)) = performed(instr) {
+                found.extend(performs(op));
             }
             if applies && !any_closure {
                 any_closure = true;

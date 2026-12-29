@@ -29,6 +29,7 @@ mod make;
 pub(crate) mod module;
 pub(super) mod numbers;
 mod objects;
+pub(super) mod operations;
 pub(super) mod patterns;
 pub(super) mod raise;
 mod reads;

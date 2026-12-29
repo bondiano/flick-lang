@@ -49,6 +49,8 @@ pub(super) fn collect_escaping_closures(
                 | Instr::RefSet { value, .. }
                 | Instr::RefModify { func: value, .. }
                 | Instr::ListSortBy { cmp: value, .. }
+                | Instr::PerformScalar { arg: value, .. }
+                | Instr::PerformUnitMemo { unit: value, .. }
                 | Instr::WriteCell { value, .. }
                 | Instr::Recovery {
                     selected: Some(value),
@@ -91,6 +93,7 @@ pub(super) fn collect_escaping_closures(
                 | Instr::Loop { args, .. }
                 | Instr::GenerateStrict { args, .. }
                 | Instr::ListCb { args, .. }
+                | Instr::Perform { args, .. }
                 | Instr::Primitive { args, .. } => {
                     for &s in args {
                         mark_slot(s, &mut escaping);

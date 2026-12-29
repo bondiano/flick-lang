@@ -159,7 +159,10 @@ fn new_fn_emitter<'a, 'b>(
         | Instr::ListSortBy { .. }
         | Instr::Try { .. }
         | Instr::RefModify { .. }
-        | Instr::GenerateStrict { .. } => true,
+        | Instr::GenerateStrict { .. }
+        | Instr::Perform { .. }
+        | Instr::PerformScalar { .. }
+        | Instr::PerformUnitMemo { .. } => true,
         Instr::Primitive { kind, .. } => matches!(kind, Intrinsic::List(_) | Intrinsic::ListRange),
         _ => false,
     });

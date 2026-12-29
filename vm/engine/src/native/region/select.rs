@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use super::RegionEntryMeta;
 use super::heap::generators::yielding;
+use super::heap::operations::{arm_global, performed};
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use super::hot::{HotFunction, HotSet};
 use super::select_pure::{globals_read, is_entry_worthy};
@@ -18,6 +19,8 @@ use crate::opcode::{Instr, Prepared as EnginePrepared};
 pub(crate) struct RegionPlan {
     pub(crate) functions: BTreeSet<usize>,
     pub(crate) entries: Vec<RegionEntryMeta>,
+    /// The globals that the functions read, then the arms of the operations they
+    /// perform.
     pub(crate) referenced_globals: Vec<usize>,
     /// The hot intrinsics the functions call, as the region takes them in.
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
@@ -76,6 +79,8 @@ impl RegionPlan {
         for instr in instructions() {
             if let Instr::Global { global, .. } = instr {
                 globals.insert(*global);
+            } else if let Some((_, op, _)) = performed(instr) {
+                globals.insert(arm_global(bytecode, op));
             }
         }
         #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
