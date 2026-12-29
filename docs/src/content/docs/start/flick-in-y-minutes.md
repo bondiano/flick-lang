@@ -972,7 +972,7 @@ let stops = [" Oslo", "Voss "]
 let line = stops |> List.map String.trim |> String.join "/"
 let wire = Bytes.encode_utf8 line
 let size = Bytes.length wire   // 9
-let first = Bytes.get 0 wire   // Some 79
+let first = Bytes.at 0 wire   // Some 79
 ```
 
 Use `HashMap` to look up a stop by code, `Chunk` to join batches, and `Buffer m n a` when capacity belongs in the type. The `stream` package consumes a source one batch at a time. On JS, check the [Effect adapter settings](../../reference/backends/#2-switching-between-rt-and-effect). This function takes only the first two names before collecting them.

@@ -71,13 +71,13 @@ answer : Int -> List Point -> Option Point
 let answer n items =
   let mut at = 0
   let found = loop {
-    let here = List.get at items
+    let here = List.at at items
     if here == None then break here
     let next = match here with
       | Some point -> [{ ...point; y = n }]
       | None -> []
     at += 1
-    if at == n then break (List.get 0 next)
+    if at == n then break (List.at 0 next)
   }
   if n > 5 then answer (n - 1) items else found
 

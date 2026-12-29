@@ -10,8 +10,10 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use crate::builtins::PREPARE_COMMAND;
 
+mod agent;
 mod tools;
 
+pub use agent::*;
 pub use tools::*;
 
 /// The Flick compiler and toolchain.
@@ -96,6 +98,8 @@ pub enum Commands {
         #[arg(long)]
         seed: Option<PathBuf>,
     },
+    /// Answer coding agents about the project's code.
+    Agent(AgentArguments),
     /// Run the language server.
     Lsp(LspArguments),
     /// Start an interactive Flick REPL session.

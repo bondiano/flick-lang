@@ -12,7 +12,7 @@ let binary_search_target target values =
   loop {
     if low >= high then break None
     let middle = low + (high - low) / 2
-    let value = List.get_proven middle values
+    let value = List.get middle values
     if value == target then break (Some middle)
     if value < target then low = middle + 1 else high = middle
   }
@@ -26,7 +26,7 @@ let binary_search_renamed needle items =
     if hi <= lo then break None
     let distance = hi - lo
     let mid = distance / 2 + lo
-    let current = List.get_proven mid items
+    let current = List.get mid items
     if current == needle then break (Some mid)
     if current < needle then lo = mid + 1 else hi = mid
   }
@@ -39,7 +39,7 @@ let binary_search_continue target values =
   loop {
     if low >= high then break None
     let middle = low + (high - low) / 2
-    let value = List.get_proven middle values
+    let value = List.get middle values
     if value == target then break (Some middle)
     if value < target then {
       low = middle + 1
@@ -55,7 +55,7 @@ let sum_while_forward xs =
   let mut acc = 0
   while i < List.length xs do {
     let idx = i
-    acc = acc + List.get_proven idx xs
+    acc = acc + List.get idx xs
     i = i + 1
   }
   acc
@@ -68,7 +68,7 @@ let sum_nonzero_loop xs =
   loop {
     if i >= List.length xs then break acc
     let idx = i
-    let v = List.get_proven idx xs
+    let v = List.get idx xs
     i = i + 1
     if v == 0 then continue
     acc = acc + v
@@ -82,18 +82,18 @@ let sum_while_backward xs =
   while i > 0 do {
     i = i - 1
     let idx = i
-    acc = acc + List.get_proven idx xs
+    acc = acc + List.get idx xs
   }
   acc
 
-// Works uniformly across proven collection types (`Bytes.get_proven`).
+// Works uniformly across proven collection types (`Bytes.get`).
 sum_bytes : Bytes.Bytes -> Int
 let sum_bytes bs =
   let mut i = 0
   let mut acc = 0
   while i < Bytes.length bs do {
     let idx = i
-    acc = acc + Bytes.get_proven idx bs
+    acc = acc + Bytes.get idx bs
     i += 1
   }
   acc

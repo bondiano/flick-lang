@@ -12,7 +12,7 @@ let non_strict_guard target values =
   loop {
     if low > high then break None
     let middle = low + (high - low) / 2
-    let value = List.get_proven middle values
+    let value = List.get middle values
     if value == target then break (Some middle)
     if value < target then low = middle + 1 else high = middle
   }
@@ -25,7 +25,7 @@ let overflowing_midpoint target values =
   loop {
     if low >= high then break None
     let middle = (low + high) / 2
-    let value = List.get_proven middle values
+    let value = List.get middle values
     if value == target then break (Some middle)
     if value < target then low = middle + 1 else high = middle
   }
@@ -38,7 +38,7 @@ let another_list target values other =
   loop {
     if low >= high then break None
     let middle = low + (high - low) / 2
-    let value = List.get_proven middle other
+    let value = List.get middle other
     if value == target then break (Some middle)
     if value < target then low = middle + 1 else high = middle
   }
@@ -52,7 +52,7 @@ let negative_before_continue target values =
   loop {
     if low >= high then break None
     let middle = low + (high - low) / 2
-    let value = List.get_proven middle values
+    let value = List.get middle values
     if value == target then break (Some middle)
     if value == 0 then {
       low = -1
@@ -69,7 +69,7 @@ let negative_initial_low target values =
   loop {
     if low >= high then break None
     let middle = low + (high - low) / 2
-    let value = List.get_proven middle values
+    let value = List.get middle values
     if value == target then break (Some middle)
     if value < target then low = middle + 1 else high = middle
   }
@@ -82,7 +82,7 @@ let overshooting_high target values =
   loop {
     if low >= high then break None
     let middle = low + (high - low) / 2
-    let value = List.get_proven middle values
+    let value = List.get middle values
     if value == target then break (Some middle)
     if value < target then low = middle + 1 else high = middle + 2
   }
@@ -97,7 +97,7 @@ let shadowed_shorter_list target values =
     if low >= high then break None
     let middle = low + (high - low) / 2
     let values = []
-    let value = List.get_proven middle values
+    let value = List.get middle values
     if value == target then break (Some middle)
     if value < target then low = middle + 1 else high = middle
   }
@@ -111,18 +111,18 @@ let preserves_unrelated_diagnostic target values =
   loop {
     if low > high then break None
     let middle = low + (high - low) / 2
-    let value = List.get_proven middle values
+    let value = List.get middle values
     if value == target + bad then break (Some middle)
     if value < target then low = middle + 1 else high = middle
   }
 
-//~ FLICK-T142 @15:17-15:46 nothing here establishes `middle >= 0` and `middle < List.length values`
-//~ FLICK-T142 @28:17-28:46 nothing here establishes `middle >= 0` and `middle < List.length values`
-//~ FLICK-T142 @41:17-41:45 nothing here establishes `middle < List.length other`
-//~ FLICK-T142 @55:17-55:46 nothing here establishes `middle >= 0` and `middle < List.length values`
-//~ FLICK-T142 @72:17-72:46 nothing here establishes `middle >= 0` and `middle < List.length values`
-//~ FLICK-T142 @85:17-85:46 nothing here establishes `middle < List.length values`
+//~ FLICK-T142 @15:17-15:39 nothing here establishes `middle >= 0` and `middle < List.length values`
+//~ FLICK-T142 @28:17-28:39 nothing here establishes `middle >= 0` and `middle < List.length values`
+//~ FLICK-T142 @41:17-41:38 nothing here establishes `middle < List.length other`
+//~ FLICK-T142 @55:17-55:39 nothing here establishes `middle >= 0` and `middle < List.length values`
+//~ FLICK-T142 @72:17-72:39 nothing here establishes `middle >= 0` and `middle < List.length values`
+//~ FLICK-T142 @85:17-85:39 nothing here establishes `middle < List.length values`
 //~ FLICK-R015 @99:9-99:15 `values` shadows the local `values`
-//~ FLICK-T142 @100:17-100:46 nothing here establishes `middle < List.length values`
+//~ FLICK-T142 @100:17-100:39 nothing here establishes `middle < List.length values`
 //~ FLICK-T003 @108:19-108:31
-//~ FLICK-T142 @114:17-114:46 nothing here establishes `middle >= 0` and `middle < List.length values`
+//~ FLICK-T142 @114:17-114:39 nothing here establishes `middle >= 0` and `middle < List.length values`

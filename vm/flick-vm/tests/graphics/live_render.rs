@@ -69,7 +69,7 @@ let f_p2 = [0, 0, 0, 64]
 
 byte_at : List Int -> Int -> Int
 let byte_at xs i =
-  match List.get i xs with
+  match List.at i xs with
   | Some v -> v
   | None -> -999
 

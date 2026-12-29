@@ -78,7 +78,7 @@ let tests = [
           (HashMap.insert (negative_zero ()) "b" (HashMap.insert 0.0 "a" HashMap.empty)))
     ),
     Test.test "NaN finds itself" (fun () ->
-      Test.equal (Some "n") (HashMap.get (nan ()) (HashMap.insert (nan ()) "n" HashMap.empty))
+      Test.equal (Some "n") (HashMap.lookup (nan ()) (HashMap.insert (nan ()) "n" HashMap.empty))
     ),
     Test.test "hash of -0 and 0" (fun () -> Test.equal (hash 0.0) (hash (negative_zero ()))),
   ],

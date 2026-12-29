@@ -298,9 +298,9 @@ let main () =
   show (
     HashMap.size global_map,
     HashMap.size m1,
-    HashMap.get 10 global_map,
-    HashMap.get 10 m1,
-    HashMap.get 64 m1,
+    HashMap.lookup 10 global_map,
+    HashMap.lookup 10 m1,
+    HashMap.lookup 64 m1,
     HashSet.size global_set,
     HashSet.size s1,
     HashSet.member 5 global_set,

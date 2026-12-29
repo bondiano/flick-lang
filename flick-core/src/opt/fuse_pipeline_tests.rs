@@ -124,7 +124,7 @@ let seq_unfold_take_while limit =
         "Seq producers should be fused out of IR"
     );
     assert!(
-        ir.contains("\"get_proven\"") && ir.contains("\"raw_slice_get\""),
+        ir.contains("\"get\"") && ir.contains("\"raw_slice_get\""),
         "expected scalar view reads in fused IR"
     );
 

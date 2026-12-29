@@ -76,7 +76,7 @@ let signed block at =
       match C.parse B.compiler_parse_expr block (C.body block) with
       | Err issues -> Err issues
       | Ok (value, _) ->
-        let start = Option.with_default 0u32 (Option.map .span.start (List.get 2 sig.tokens))
+        let start = Option.with_default 0u32 (Option.map .span.start (List.at 2 sig.tokens))
         let span = { start; end = (Source.whole_bytes (Bytes.encode_utf8 sig.text)).end }
         let (ty, a) = Q.ty at (B.TySigned span) Q.empty
         let (signature, b) = Q.decl at (B.DeclSignature { name; ty }) a

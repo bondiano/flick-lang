@@ -278,7 +278,7 @@ let dedent_multiline raw =
       raw
   let lines = split_lines_lf trimmed_lead
   let count = List.length lines
-  let last_line = Option.with_default "" (List.get (count - 1) lines)
+  let last_line = Option.with_default "" (List.at (count - 1) lines)
   let last_spaces = count_leading_spaces last_line
   let closing_only_spaces = count > 1 && last_spaces == String.length last_line
   let body_lines = if closing_only_spaces then List.take (count - 1) lines else lines

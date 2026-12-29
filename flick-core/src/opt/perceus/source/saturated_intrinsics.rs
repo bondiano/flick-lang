@@ -167,11 +167,11 @@ impl Lower<'_> {
         let Some(item_kind) = self.sources.get(&Name::new(module, name)).map(|i| &i.kind) else {
             return Ok(None);
         };
-        // Canonical `Bytes.get_proven` lowers directly to `BytesIntrinsic::At`
+        // Canonical `Bytes.get` lowers directly to `BytesIntrinsic::At`
         // even when stdlib modules were built without `--target vm`.
         #[cfg(not(target_arch = "wasm32"))]
         if module == "Bytes"
-            && name == "get_proven"
+            && name == "get"
             && matches!(item_kind, ItemKind::Value { dicts, .. } if dicts.is_empty())
             && self
                 .list_fuse

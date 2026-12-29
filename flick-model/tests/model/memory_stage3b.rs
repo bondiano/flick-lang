@@ -242,7 +242,7 @@ let main () =
   let prefix = Seq.to_list (Seq.take 2 (HashSet.to_seq s))
   let r = Reducer.combine_all Reducer.number_sum [1, 2, 3]
   Platform.stdout_line
-    (b64 ++ "|" ++ show (Chunk.to_list c) ++ "|" ++ show (HashMap.get "a" m) ++ "|" ++ show (Seq.to_list (Seq.take 1 ms)) ++ "|" ++ show prefix ++ "|" ++ show r)
+    (b64 ++ "|" ++ show (Chunk.to_list c) ++ "|" ++ show (HashMap.lookup "a" m) ++ "|" ++ show (Seq.to_list (Seq.take 1 ms)) ++ "|" ++ show prefix ++ "|" ++ show r)
 "#;
     assert_fuel_prefix_zero_leaks(
         source,

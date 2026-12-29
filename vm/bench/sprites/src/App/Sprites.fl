@@ -383,7 +383,7 @@ let render_steady_frame scene frame =
 
 byte_at : Bytes.Bytes -> Int -> Int
 let byte_at bytes idx =
-  match Bytes.get idx bytes with
+  match Bytes.at idx bytes with
   | Some v -> v
   | None -> -999
 

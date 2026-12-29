@@ -587,7 +587,7 @@ fn sql_template_splice(b: &ExprBuilder) -> Expr {
         &["n"],
         b.match_(
             b.app2(
-                b.global("List.Core", "get"),
+                b.global("List.Core", "at"),
                 b.sub_i(b.loc("n"), b.int(1)),
                 b.var("texts"),
             ),

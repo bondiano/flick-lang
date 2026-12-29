@@ -52,7 +52,7 @@ let check_tabulate_case n chunk_size =
   let f i =
     // Earlier indices do heavier pure work so later chunks finish first on Go.
     let rounds = if i < 6 then 400 else 2
-    let w = Option.with_default 1 (List.get (i % List.length weights) weights)
+    let w = Option.with_default 1 (List.at (i % List.length weights) weights)
     spin_hash rounds (i * w + 1)
   let expected = Parallel.tabulate_reference n f
   Parallel.tabulate (Parallel.sequential chunk_size) n f == expected
@@ -67,7 +67,7 @@ let check_map_filter_case xs chunk_size =
   mapper : (Int -> (Int, Int))^{}
   let mapper x =
     let bucket = (x % 4 + 4) % 4
-    let bonus = Option.with_default 0 (HashMap.get bucket bonuses)
+    let bonus = Option.with_default 0 (HashMap.lookup bucket bonuses)
     (x, x * 3 + bonus)
   pred : (Int -> Bool)^{}
   let pred x = x % 2 == 0 || x > 5

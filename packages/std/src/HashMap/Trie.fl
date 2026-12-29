@@ -33,7 +33,7 @@ let slot bitmap f = popcount (Int.bit_and bitmap (Int.shift_left 1 f - 1))
 /// The child at `i`.
 child : Int -> List (Node k v) -> Node k v
 let child i children =
-  match List.get i children with
+  match List.at i children with
   | Some node -> node
   | None -> Empty
 
@@ -201,7 +201,7 @@ bounded :
   Result EqHash.LimitError t
 let bounded limit { key_of; has; step } initial entries =
   let go i counters acc =
-    match List.get i entries with
+    match List.at i entries with
     | None -> Ok acc
     | Some entry ->
       let key = key_of entry

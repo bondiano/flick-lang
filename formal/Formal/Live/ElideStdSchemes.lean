@@ -688,14 +688,14 @@ theorem List.is_empty :
       (.arrow (.tapp (.adt "Prelude.List") (.tvar 0)) .pure (.base .bool) Caps.none) := by
   elide_eq
 
-/-- `List.get : forall a. Int -> List a -> Option a` -/
-theorem List.get :
+/-- `List.at : forall a. Int -> List a -> Option a` -/
+theorem List.«at» :
     Ty.Reads (Ty.elide Caps.none (.arrow (.base .int) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 0)) .pure (.tapp (.adt "Prelude.Option") (.tvar 0)) Caps.none) Caps.none) Caps.none)
       (.arrow (.base .int) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 0)) .pure (.tapp (.adt "Prelude.Option") (.tvar 0)) Caps.none) Caps.none) := by
   elide_eq
 
-/-- `List.get_proven : forall a. Int -> List a -> a` -/
-theorem List.get_proven :
+/-- `List.get : forall a. Int -> List a -> a` -/
+theorem List.get :
     Ty.Reads (Ty.elide Caps.none (.arrow (.base .int) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 0)) .pure (.tvar 0) Caps.none) Caps.none) Caps.none)
       (.arrow (.base .int) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 0)) .pure (.tvar 0) Caps.none) Caps.none) := by
   elide_eq

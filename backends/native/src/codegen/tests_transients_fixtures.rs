@@ -134,7 +134,7 @@ pub(super) fn build_transient_program() -> Program {
                     "snap_v",
                     unwrap_opt_int(
                         app2(
-                            global("HashMap", "get", map_get.clone()),
+                            global("HashMap", "lookup", map_get.clone()),
                             int_lit(10),
                             local("snap", m_ii.clone()),
                             opt_ty(i.clone()),
@@ -147,7 +147,7 @@ pub(super) fn build_transient_program() -> Program {
                     "m2_v",
                     unwrap_opt_int(
                         app2(
-                            global("HashMap", "get", map_get),
+                            global("HashMap", "lookup", map_get),
                             int_lit(10),
                             var_ref("m2", m_ii.clone()),
                             opt_ty(i.clone()),

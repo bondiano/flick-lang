@@ -66,7 +66,8 @@ let main () =
       TxHashMap.set "ann" 0 scores
       TxHashMap.union other scores
     })
-  Platform.stdout_line ("snapshot kept: " ++ show (HashMap.get "ann" frozen, HashMap.size frozen))
+  Platform.stdout_line
+    ("snapshot kept: " ++ show (HashMap.lookup "ann" frozen, HashMap.size frozen))
   Platform.stdout_line ("union: " ++ show (Tx.atomically (task { entries_of scores })))
   let derived =
     Tx.atomically

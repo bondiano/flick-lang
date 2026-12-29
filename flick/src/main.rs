@@ -328,6 +328,7 @@ fn dispatch(args: CommandArguments) -> ExitCode {
         Commands::Explain(o) => report(commands::explain(&o), global),
         Commands::Expand(o) => report(commands::expand(&o, project), global),
         Commands::Doctor(o) => report(commands::doctor(&o, global), global),
+        Commands::Agent(o) => commands::agent(&o, global),
         Commands::Inspect(o) => report(commands::inspect(&o, project), global),
         Commands::InspectBatch(o) => report(commands::inspect_batch(&o), global),
         // every command prepares them before it is dispatched

@@ -84,12 +84,12 @@ let env_define (Env e) name value = Ref.update e.frame (HashMap.insert name valu
 
 /// Looks up `name` in the current frame only (without walking parents).
 env_get_local : Env -> String ->{State} Option Value
-let env_get_local (Env e) name = HashMap.get name (Ref.get e.frame)
+let env_get_local (Env e) name = HashMap.lookup name (Ref.get e.frame)
 
 /// Looks up `name` through the current frame and its enclosing parents.
 env_get : Env -> String ->{State} Option Value
 let env_get (Env e) name =
-  match HashMap.get name (Ref.get e.frame) with
+  match HashMap.lookup name (Ref.get e.frame) with
   | Some value -> Some value
   | None ->
     match e.parent with

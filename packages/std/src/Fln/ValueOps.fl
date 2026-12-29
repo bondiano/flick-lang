@@ -111,7 +111,7 @@ let map_result_indexed at_index decode_item xs =
     if i >= n then
       Ok (Fln.Lex.rev_to_list n acc)
     else
-      match List.get i xs with
+      match List.at i xs with
       | Some h ->
         match decode_item h with
         | Ok y -> go (i + 1) (Fln.Lex.RCons y acc)

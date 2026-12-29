@@ -57,7 +57,7 @@ let hashes_of points = List.map (fun (h, _, _, _) -> h) points
 
 /// The hash of the point at `at`.
 hash_at : List Int -> Int -> Int
-let hash_at hashes at = Option.with_default 0 (List.get at hashes)
+let hash_at hashes at = Option.with_default 0 (List.at at hashes)
 
 /// How far the point at `at` is from `hash`.
 distance : List Int -> Int -> Int -> Float
@@ -70,7 +70,7 @@ let lower hashes target low high =
     low
   else
     let middle = (low + high) / 2
-    let mid_hash = Option.with_default 0 (List.get middle hashes)
+    let mid_hash = Option.with_default 0 (List.at middle hashes)
     if mid_hash >= target then
       lower hashes target low (middle - 1)
     else
@@ -79,7 +79,7 @@ let lower hashes target low high =
 /// Whether `name` has reached its shard share in `counts` (`-1` marks full nodes).
 is_full_node : String -> HashMap.HashMap EqHash.Canonical String Int -> Bool
 let is_full_node name counts =
-  match HashMap.get name counts with
+  match HashMap.lookup name counts with
   | Some c -> c < 0
   | None -> false
 
@@ -91,7 +91,7 @@ let around points counts low =
   available : Int -> Bool
   let available at =
     if at >= 0 && at < length then
-      let (_, name, _, _) = List.get_proven at points
+      let (_, name, _, _) = List.get at points
       not (is_full_node name counts)
     else
       false
@@ -116,8 +116,8 @@ let nearest_any hashes target =
   if low - 1 < 0 then
     first
   else
-    let first_hash = Option.with_default 0 (List.get first hashes)
-    let prev_hash = Option.with_default 0 (List.get (low - 1) hashes)
+    let first_hash = Option.with_default 0 (List.at first hashes)
+    let prev_hash = Option.with_default 0 (List.at (low - 1) hashes)
     let target_f = Int.to_float target
     if Float.abs (Int.to_float first_hash - target_f)
       <= Float.abs (Int.to_float prev_hash - target_f) then
@@ -137,7 +137,7 @@ let nearest points hashes target excluding =
     let low = lower hashes target 0 (length - 1)
     let first = if low == length then low - 1 else low
     let first_excluded =
-      match List.get first points with
+      match List.at first points with
       | Some (_, name, _, _) -> is_full_node name counts
       | None -> false
     if first_excluded then around points counts low else first
@@ -167,10 +167,10 @@ let fmax = (if _1 >= _2 then _1 else _2)
 /// shard in the first pass, but can take it as a fallback in the second.
 given : Plan a -> Spread -> Int -> { at : Int; allow_full : Bool } -> (Spread, (Int, Option a))
 let given plan spread shard { at; allow_full } =
-  match List.get at plan.points with
+  match List.at at plan.points with
   | None -> (spread, (shard, None))
   | Some (_, name, node, weight) ->
-    let prev = Option.with_default 0 (HashMap.get name spread.counts)
+    let prev = Option.with_default 0 (HashMap.lookup name spread.counts)
     if prev < 0 then
       (spread, (shard, if allow_full then Some node else None))
     else
@@ -289,7 +289,7 @@ let get input (HashRing self) =
   if List.is_empty self.points then
     None
   else
-    match List.get (nearest_any self.hashes (hash input)) self.points with
+    match List.at (nearest_any self.hashes (hash input)) self.points with
     | Some (_, _, node, _) -> Some node
     | None -> None
   @native "flick:rt" "hashRingGet" when go

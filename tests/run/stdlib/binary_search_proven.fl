@@ -1,4 +1,4 @@
-// Binary Search using `List.get_proven` matches `List.get` across empty,
+// Binary Search using `List.get` matches `List.at` across empty,
 // singleton, endpoints, middle, missing, and duplicate inputs (#2764).
 module App.Main exposing (main)
 
@@ -13,7 +13,7 @@ let binary_search_get target values =
   loop {
     if low >= high then break None
     let middle = low + (high - low) / 2
-    match List.get middle values with
+    match List.at middle values with
     | None -> break None
     | Some value ->
       if value == target then break (Some middle)
@@ -27,7 +27,7 @@ let binary_search_proven target values =
   loop {
     if low >= high then break None
     let middle = low + (high - low) / 2
-    let value = List.get_proven middle values
+    let value = List.get middle values
     if value == target then break (Some middle)
     if value < target then low = middle + 1 else high = middle
   }
@@ -36,7 +36,7 @@ valid_duplicate_hit : Int -> List Int -> Option Int -> Bool
 let valid_duplicate_hit target values hit =
   match hit with
   | None -> false
-  | Some idx -> idx >= 0 && idx < List.length values && List.get idx values == Some target
+  | Some idx -> idx >= 0 && idx < List.length values && List.at idx values == Some target
 
 check_pair : String -> Int -> List Int -> String
 let check_pair label target values =

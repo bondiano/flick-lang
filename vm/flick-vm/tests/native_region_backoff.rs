@@ -150,7 +150,7 @@ fn list_get_sweep_backs_off_with_bounded_bailouts_and_zero_leaks() {
                 r"
 lookup : Int -> List Int -> Int
 let lookup i xs =
-  match List.get i xs with
+  match List.at i xs with
   | Some v -> v
   | None -> 0
 
@@ -174,7 +174,7 @@ let main () =
   let mut i = 0
   let mut acc = 0
   while i < {iters} do
-    match List.get (i * 7919 % {n}) xs with
+    match List.at (i * 7919 % {n}) xs with
     | Some v -> acc = acc + v
     | None -> ()
     i = i + 1
@@ -233,13 +233,13 @@ import Ref
 
 read : List (Ref Int) -> Int ->{{State}} Int
 let read cells i =
-  match List.get i cells with
+  match List.at i cells with
   | Some c -> Ref.get c
   | None -> 0
 
 write : List (Ref Int) -> Int -> Int ->{{State}} Unit
 let write cells i v =
-  match List.get i cells with
+  match List.at i cells with
   | Some c -> Ref.set c v
   | None -> ()
 
@@ -314,11 +314,11 @@ bump_all : List (Ref Int) -> Int ->{{State}} Int
 let bump_all cells n =
   let mut i = 0
   while i < 2000 do
-    match List.get (i * 7919 % n) cells with
+    match List.at (i * 7919 % n) cells with
     | Some c -> Ref.set c (Ref.get c + 1)
     | None -> ()
     i = i + 1
-  match List.get 0 cells with
+  match List.at 0 cells with
   | Some c -> Ref.get c
   | None -> 0
 
@@ -404,7 +404,7 @@ let main () =
         );
     }
 
-    // 2. Medium list (40 elements <= HEAVY_BOUNDARY_NODES=64) doing O(1) work (`List.get`)
+    // 2. Medium list (40 elements <= HEAVY_BOUNDARY_NODES=64) doing O(1) work (`List.at`)
     //    triggers the work-to-boundary-copy ratio check after 4 calls, so `pick` backs off
     //    and any inner tiny leaf backs off at `MIN_CALLS_FOR_TINY_WORK` (zero scaling past 13k).
     let med_src = |iters: usize| -> String {
@@ -418,7 +418,7 @@ import Platform
 
 pick : Int -> List Int -> Int
 let pick i xs =
-  match List.get i xs with
+  match List.at i xs with
   | Some v -> v
   | None -> 0
 

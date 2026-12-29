@@ -23,7 +23,7 @@ let update_slice_with_table table s i =
   if i >= len then
     len
   else
-    let scale = Option.with_default 1 (List.get (i % List.length table) table)
+    let scale = Option.with_default 1 (List.at (i % List.length table) table)
     let _ = OwnedArray.slice_update s i (* scale)
     update_slice_with_table table s (i + 1)
 

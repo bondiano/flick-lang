@@ -593,7 +593,7 @@ let loeb formulas =
 
 cell_at : Int -> a -> List (Unit -> a) -> a
 let cell_at index fallback sheet =
-  match List.get index sheet with
+  match List.at index sheet with
   | Some thunk -> thunk ()
   | None -> fallback
 

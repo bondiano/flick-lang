@@ -271,8 +271,8 @@ let main () =
     hash Leaf == hash leaf_rt,
     show leaf_rt,
     show t2,
-    HashMap.get Leaf m,
-    HashMap.get t2 m,
+    HashMap.lookup Leaf m,
+    HashMap.lookup t2 m,
     roundtrip_json Leaf,
     roundtrip_json t1
   ))

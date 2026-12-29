@@ -73,7 +73,7 @@ let total items at acc =
   if at < 0 then
     acc
   else
-    total items (at - 1) (acc * 3 + Option.with_default 1 (List.get at items))
+    total items (at - 1) (acc * 3 + Option.with_default 1 (List.at at items))
 
 count_from : Int -> List Int -> Int
 let count_from turns items =
