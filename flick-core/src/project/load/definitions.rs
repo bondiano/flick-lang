@@ -21,7 +21,7 @@ pub struct Definitions {
     /// Every module of the project and its libraries, with its bodies, types
     /// and package.
     pub compilation: Compilation,
-    builtins: &'static BuiltinModules,
+    pub(in crate::project) builtins: &'static BuiltinModules,
     /// By the module and name the IR has them under.
     functions: BTreeMap<(String, String), CheckedContract>,
     contracted: HashSet<(String, String)>,
@@ -86,7 +86,14 @@ impl Definitions {
         self.functions.get(&self.key(module, name)?)
     }
 
-    fn key(&self, module: &str, name: &str) -> Option<(String, String)> {
+    /// The names of the functions that `module` of the IR has the logic read.
+    pub(in crate::project) fn functions_of(&self, module: &str) -> impl Iterator<Item = &str> {
+        let own = self.functions.keys().filter(move |(m, _)| m == module);
+        own.map(|(_, name)| &**name)
+    }
+
+    /// The module and name the IR has it under.
+    pub(in crate::project) fn key(&self, module: &str, name: &str) -> Option<(String, String)> {
         let (ir, name) = self.home(module, name)?;
         Some((ir.name.clone(), name))
     }

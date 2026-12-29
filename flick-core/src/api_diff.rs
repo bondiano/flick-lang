@@ -280,7 +280,7 @@ fn context(inst: &Instance) -> String {
 
 /// `e` as it is compared: without its place in the source, its variables
 /// named by the order they are bound in, so renaming one is no change.
-fn canonical(e: &Export) -> Export {
+pub(crate) fn canonical(e: &Export) -> Export {
     let next = &mut 0;
     let scheme = e.scheme.as_ref().map(|t| rename(t, &[], next));
     let definition = e.definition.as_ref().map(|d| {

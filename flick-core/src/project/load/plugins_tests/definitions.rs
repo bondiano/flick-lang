@@ -12,12 +12,12 @@ use crate::project::{Definitions, definitions, prove};
 use crate::source::SourceMap;
 
 /// A function that is `body`, with `clauses` for its contract.
-fn contracted(name: &str, clauses: &[&str], body: &str) -> String {
+pub(super) fn contracted(name: &str, clauses: &[&str], body: &str) -> String {
     let clauses = clauses.join("\n  ");
     format!("{name} : Int -> Int\nlet {name} n\nwhere\n  {clauses}\n=\n  {body}\n\n")
 }
 
-fn main_with(exposed: &str, rest: &str) -> String {
+pub(super) fn main_with(exposed: &str, rest: &str) -> String {
     format!("module App.Main exposing ({exposed})\n\n{rest}")
 }
 
@@ -25,7 +25,7 @@ fn defined(host: &Memory) -> Definitions {
     defined_of(host, &roots())
 }
 
-fn defined_of(host: &Memory, roots: &[PathBuf]) -> Definitions {
+pub(super) fn defined_of(host: &Memory, roots: &[PathBuf]) -> Definitions {
     let mut sources = SourceMap::default();
     let project = library(&mut sources);
     let (diagnostics, found) = definitions(host, &mut sources, Some(&project), roots, None);
