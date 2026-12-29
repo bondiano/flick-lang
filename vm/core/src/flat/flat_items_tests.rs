@@ -94,7 +94,7 @@ fn the_first_item_picks_the_layout() {
 #[test]
 fn records_with_a_ref_stay_objects() {
     let mut heap = FlatHeap::new();
-    let mut counter = |heap: &mut FlatHeap| {
+    let counter = |heap: &mut FlatHeap| {
         let (_, count) = heap.alloc_cell(0, int(1));
         heap.alloc_record_shaped(shape(), &[int(2), count])
     };
