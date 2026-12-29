@@ -198,6 +198,7 @@ codes! {
     T147 = Types 147, "invalid target or conflicting hints for `@optimize`";
     T148 = Types 148, "a call violates a precondition";
     T149 = Types 149, "redundant recursion marker";
+    T150 = Types 150, "a host stack buffer that violates placement, bounds, lifetime, budget or target requirements";
     E001 = Effects 1, "runtime call in a pure position";
     E002 = Effects 2, "services or errors not allowed by the bound";
     E003 = Effects 3, "argument runs before the function that takes an Eff";

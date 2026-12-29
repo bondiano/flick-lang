@@ -284,7 +284,7 @@ impl Backend for Javascript {
                 version: env!("CARGO_PKG_VERSION").into(),
             },
             backend_api: range("0.1.0", "0.2.0"),
-            ir: range("0.35.0", "0.36.0"),
+            ir: range("0.36.0", "0.37.0"),
             language: range("0.5.0", "0.6.0"),
             runtime_abis: runtime_abis(),
             environments: ["node", "browser", "bun", "cloudflare"]

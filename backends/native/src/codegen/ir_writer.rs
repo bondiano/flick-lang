@@ -36,6 +36,7 @@ pub struct ModuleWriter {
     prof_map: HashMap<String, u32>,
     pub source_map: Vec<SourceMapEntry>,
     pub sources: SourceIndex,
+    pub host_stack_records: Vec<super::storage_stack::HostStackRecord>,
 }
 
 struct DebugSubprogram {
@@ -79,6 +80,7 @@ impl ModuleWriter {
             prof_map: HashMap::new(),
             source_map: Vec::new(),
             sources: SourceIndex::default(),
+            host_stack_records: Vec::new(),
         }
     }
 

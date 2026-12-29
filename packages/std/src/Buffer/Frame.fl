@@ -1,0 +1,118 @@
+/// Bounded frame-scoped buffers (`Memory.Placement.VmFrame`, `#2038`).
+///
+/// Distinct from `Buffer.Stack` (`Memory.Placement.HostStack`): `Buffer.Frame`
+/// enforces an explicit byte budget for its elements, alignment padding and
+/// cleanup headroom, while remaining portable across the VM (Reference and
+/// Engine), direct WebAssembly, JavaScript, Go and native targets. It never
+/// claims physical host task-stack placement.
+module Buffer.Frame exposing (
+  FrameBuffer,
+  cleanup_headroom_bytes,
+  required_bytes,
+  with_frame,
+  length,
+  capacity,
+  read,
+  write,
+  get,
+  set,
+  copy_out,
+)
+
+import Arena exposing (Failure(..), Layout)
+import Buffer exposing (Fin)
+import Int
+
+/// Reserved cleanup and unwinding headroom bytes charged to every bounded frame
+/// request, independent of the VM `max_stack_depth` frame-count limit.
+cleanup_headroom_bytes : Int
+let cleanup_headroom_bytes = 4096
+
+/// Bounded frame-scoped buffer carrying the `VmFrame` storage contract.
+opaque type FrameBuffer (s : Region) (n : Nat) a = FrameBuffer (Local.Array.Array s a)
+
+/// Exact byte charge for `layout` (backing payload + alignment padding + cleanup
+/// headroom), or `Err` when the layout is invalid or overflows `Int`.
+required_bytes : Layout a n -> Result Failure Int
+let required_bytes layout =
+  let align = layout.align
+  let w = Arena.width layout.element
+  match Buffer.size layout.capacity with
+  | None -> Err Overflow
+  | Some n ->
+    if align < Arena.alignment layout.element || align > 4096 || Int.bit_and align (align - 1) != 0 then
+      Err InvalidLayout
+    else
+      let pad = if align > 16 then align - 16 else 0
+      if n > (Int.max_value - cleanup_headroom_bytes - pad) / w then
+        Err Overflow
+      else
+        Ok (n * w + pad + cleanup_headroom_bytes)
+
+/// Run `body` with a bounded frame buffer when `budget_bytes` covers its
+/// required bytes; otherwise refuse before touching storage.
+with_frame :
+  Int ->
+  Layout a n ->
+  a ->
+  (forall (s : Region). FrameBuffer s n a ->{mut s; e} b)^c ->{; e}
+  Result Failure b
+let with_frame budget_bytes layout fill body =
+  match required_bytes layout with
+  | Err e -> Err e
+  | Ok need ->
+    if budget_bytes < need then
+      Err (Exhausted { requested = need; remaining = if budget_bytes < 0 then 0 else budget_bytes })
+    else
+      match Buffer.size layout.capacity with
+      | None -> Err Overflow
+      | Some n ->
+        Ok
+          (mut {
+            let b = FrameBuffer (Local.Array.make n fill)
+            body b
+          })
+
+/// The number of elements in the frame buffer.
+length : FrameBuffer s n a -> Int
+let length b =
+  match b with
+  | FrameBuffer slots -> Local.Array.length slots
+
+/// The capacity in elements (equal to `length`).
+capacity : FrameBuffer s n a -> Int
+let capacity b = length b
+
+/// Read the element at a statically bounded index.
+read : FrameBuffer s n a -> Fin n ->{mut s} a
+let read b i =
+  match b with
+  | FrameBuffer slots ->
+    try Local.Array.get slots (Buffer.index i) with
+    | Local.Array.IndexError _ -> Flick.Defect.defect "Buffer.Frame.read: index out of bounds"
+
+/// Write the element at a statically bounded index in place.
+write : FrameBuffer s n a -> Fin n -> a ->{mut s} Unit
+let write b i x =
+  match b with
+  | FrameBuffer slots ->
+    try Local.Array.set slots (Buffer.index i) x with
+    | Local.Array.IndexError _ -> Flick.Defect.defect "Buffer.Frame.write: index out of bounds"
+
+/// Checked read by a dynamic index.
+get : FrameBuffer s n a -> Int ->{mut s} Option a
+let get b i =
+  match b with
+  | FrameBuffer slots -> Local.Array.get_option slots i
+
+/// Checked write by a dynamic index.
+set : FrameBuffer s n a -> Int -> a ->{mut s} Bool
+let set b i x =
+  match b with
+  | FrameBuffer slots -> Local.Array.try_set slots i x
+
+/// Copy the elements into an ordinary managed `List`.
+copy_out : FrameBuffer s n a ->{mut s} List a
+let copy_out b =
+  match b with
+  | FrameBuffer slots -> Local.Array.to_list slots

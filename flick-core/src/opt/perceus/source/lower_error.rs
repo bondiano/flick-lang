@@ -19,6 +19,11 @@ pub enum LowerError {
         why: &'static str,
         span: Span,
     },
+    /// A `Buffer.Stack` physical host stack request that the VM cannot certify (`#2038`).
+    HostStack {
+        why: &'static str,
+        span: Span,
+    },
     UnboundLocal {
         name: String,
         span: Span,
@@ -51,6 +56,9 @@ impl fmt::Display for LowerError {
                 write!(f, "memory lowering does not yet support {form} at {span:?}")
             }
             Self::NoAlloc { why, .. } => write!(f, "cannot confirm `@no_alloc`: {why}"),
+            Self::HostStack { why, .. } => {
+                write!(f, "cannot certify physical host stack placement: {why}")
+            }
             Self::UnboundLocal { name, span } => {
                 write!(f, "unbound memory source local {name} at {span:?}")
             }

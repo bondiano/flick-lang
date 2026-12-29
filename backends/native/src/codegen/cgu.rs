@@ -107,6 +107,7 @@ pub struct CguUnit {
     pub wit_bridge_imports: Vec<(String, String)>,
     /// Runtime C99 slices required by this unit.
     pub runtime_usage: RuntimeUsage,
+    pub host_stack_records: Vec<super::storage_stack::HostStackRecord>,
     pub has_exports: bool,
     pub has_main: bool,
 }
@@ -318,6 +319,7 @@ pub(super) fn emit_cgu_units(
         let source_map = mem::take(&mut mw.source_map);
         let wasm_imports = mem::take(&mut mw.wasm_imports);
         let wit_bridge_imports = mem::take(&mut mw.wit_bridge_imports);
+        let host_stack_records = mem::take(&mut mw.host_stack_records);
         let llvm_ir = mw.finish(sources, emit_header, emit_cps, agg_defs);
 
         let has_exports = !unit_exports.is_empty();
@@ -335,6 +337,7 @@ pub(super) fn emit_cgu_units(
             wasm_imports,
             wit_bridge_imports,
             runtime_usage: rt.usage,
+            host_stack_records,
             has_exports,
             has_main: unit_main,
         });
@@ -408,6 +411,7 @@ pub(super) fn emit_cgu_units(
             wasm_imports,
             wit_bridge_imports,
             runtime_usage: rt.usage,
+            host_stack_records: Vec::new(),
             has_exports: false,
             has_main: false,
         });
