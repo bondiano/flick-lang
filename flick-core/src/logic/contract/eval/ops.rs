@@ -230,11 +230,7 @@ impl<'a> Solver<'a> {
             );
         };
         let is_local = self.defs.is_local(def);
-        let next_mode = match (mode, def.as_ref()) {
-            (EvalMode::Body, _) => EvalMode::Body,
-            (EvalMode::Spec | EvalMode::SpecHelper, Def::Value { .. }) => EvalMode::SpecHelper,
-            (m, Def::Method { .. }) => m,
-        };
+        let next_mode = mode.of_def(def, self.lang);
         let saved_foreign = self.in_foreign;
         let saved_caller = self.caller_span;
         if !is_local {

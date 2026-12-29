@@ -270,6 +270,8 @@ fn a_clause_that_reaches_arithmetic_of_a_helper_is_not_assumed() {
     let total = "total : Int -> Int -> Int\nlet total a b = a + b + b\n\n";
     let less = "less : Int -> Int -> Int\nlet less a b = a - b - b\n\n";
     let turned = "turned : Int -> Int\nlet turned n = -n\n\n";
+    let class = "class Weighed a =\n  weight : a -> Int\n\n\
+                 instance Weighed Int =\n  let weight n = n + n\n\n";
     for (helper, clauses) in [
         (total, &["require (total n 1 <= 10)"][..]),
         // the first path has none and decides whether an input is allowed
@@ -280,6 +282,7 @@ fn a_clause_that_reaches_arithmetic_of_a_helper_is_not_assumed() {
         (total, &["require (0 <= n)", "require (total n 1 <= 10)"]),
         (less, &["require (0 <= less n 1)"]),
         (turned, &["require (turned n <= 10)"]),
+        (class, &["require (weight n <= 10)"]),
     ] {
         let why = not_assumed(&format!("{helper}{}", contracted("f", clauses, "n")));
         let ContractFailure::Refused(refused) = why else {
