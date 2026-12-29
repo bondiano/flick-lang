@@ -7,7 +7,8 @@ mod graph;
 mod row;
 mod select;
 
-use serde::Serialize;
+use serde::ser::SerializeStruct;
+use serde::{Serialize, Serializer};
 
 use crate::types::Range;
 
@@ -32,6 +33,7 @@ pub enum Standing {
 pub struct Place {
     pub path: String,
     /// UTF-8 byte offsets, the end exclusive.
+    #[serde(serialize_with = "start_and_end")]
     pub range: Range,
     /// 1-based, in lines and characters.
     pub line: u32,
@@ -101,6 +103,18 @@ pub enum Miss {
     Unknown(Vec<String>),
     /// With each candidate as it can be asked for.
     Ambiguous(Vec<String>),
+}
+
+/// `range` as JSON diagnostics write theirs.
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference; the lint asks for a value on 64 bits only"
+)]
+fn start_and_end<S: Serializer>(range: &Range, serializer: S) -> Result<S::Ok, S::Error> {
+    let mut out = serializer.serialize_struct("Range", 2)?;
+    out.serialize_field("start", &range.0)?;
+    out.serialize_field("end", &range.1)?;
+    out.end()
 }
 
 /// Where `range` of `text` is.

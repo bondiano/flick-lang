@@ -1,6 +1,6 @@
 ---
 title: "Агенты"
-source_hash: "ac691faa54ed8a01"
+source_hash: "8242efe5e72c9595"
 ---
 
 `flick agent` отвечает на вопросы, которые возникают у агента перед правкой:
@@ -75,3 +75,88 @@ dispatch : List Int ->{Users, Mail; Timeout} (List String)
 Неполный ответ завершается с кодом `0`: верен ли проект, проверяет
 `flick check`. Неизвестная или неоднозначная цель даёт код `1`, неверная опция
 или конфигурация — `2`.
+
+## JSON
+
+С флагом `--json`, до или после подкоманды, `flick agent` вместо текста выводит в
+stdout одно значение JSON, чем бы ни закончился запуск:
+
+```sh
+flick agent --json context src/App/Checkout.fl --symbol dispatch
+```
+
+```json
+{
+  "schema-version": 1,
+  "command": "context",
+  "outcome": "success",
+  "payload": {
+    "module": "App.Checkout",
+    "path": "src/App/Checkout.fl",
+    "partial": false,
+    "declarations": [
+      {
+        "module": "App.Checkout",
+        "name": "dispatch",
+        "kind": "value",
+        "exposed": true,
+        "signature": "dispatch : List Int ->{Users, Mail; Timeout} (List String)",
+        "annotated": true,
+        "standing": "checked",
+        "effects": {
+          "state": "known",
+          "services": ["App.Store.Mail", "App.Store.Users"],
+          "errors": ["App.Store.Timeout"],
+          "open": []
+        },
+        "place": {
+          "path": "src/App/Checkout.fl",
+          "range": { "start": 317, "end": 325 },
+          "line": 12,
+          "column": 5
+        },
+        "uses": [{ "module": "App.Checkout", "name": "emails", "kind": "value" }],
+        "omitted-uses": 0
+      }
+    ],
+    "dependencies": [],
+    "omitted-dependencies": 0
+  },
+  "diagnostics": []
+}
+```
+
+Все поля описывает [JSON Schema](https://flick-lang.dev/schemas/agent-v1.json).
+В примере `uses` и `dependencies` сокращены.
+
+`outcome` сообщает, чем закончился запуск. У каждого значения свой код выхода, и
+текстовый вывод завершается с теми же кодами.
+
+| `outcome` | Код выхода | `payload` |
+| - | - | - |
+| `success` | `0` | ответ |
+| `partial` | `0` | ответ; из-за ошибок в проекте часть его помечена `unconfirmed` или `unknown` |
+| `missing` | `1` | `candidates`: ближайшие имена, список может быть пустым |
+| `ambiguous` | `1` | `candidates`: полные имена, из которых можно выбрать |
+| `invalid` | `2` | `null`: неверные опции или проект, который не удалось загрузить |
+| `internal` | `3` | `null`: ошибка самого Flick |
+
+- В `diagnostics` попадает то, что текстовый вывод пишет в stderr. Каждая запись
+  совпадает с событием `diagnostic` из
+  [`--diagnostics json`](../cli/#потоки-и-коды-выхода). В stderr остаются только
+  служебные сообщения, например от `--timings`.
+- Пути указаны от рабочего каталога. `range` считает байты UTF-8 от начала файла и
+  не включает конец. `line` и `column` считаются с 1, столбец — в символах.
+- `effects.state` равен `pure`, если ни у одной стрелки нет строки эффектов,
+  `known`, если списки полны, и `unknown`, если строку скрывают ошибки. У типов и
+  экземпляров `effects` равен `null`.
+- `--json` меняет только вывод и не влияет на то, пишет ли команда файлы.
+  `--help` остаётся текстом.
+
+### Совместимость
+
+`schema-version` — версия всего значения. Новое поле или новая подкоманда её не
+меняют, поэтому незнакомые поля пропускайте. Версия растёт, если поле удалено или
+переименовано, если изменился его смысл или тип и если у поля с перечислением,
+например `outcome`, появилось новое значение. Такое изменение описывает список
+изменений.

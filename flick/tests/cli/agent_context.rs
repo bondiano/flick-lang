@@ -38,7 +38,7 @@ let dispatch ids =
   found
 ";
 
-fn project(name: &str) -> PathBuf {
+pub fn project(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join("agent_context")
         .join(name);

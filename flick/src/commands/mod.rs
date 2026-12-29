@@ -1,4 +1,4 @@
-mod agent;
+pub(crate) mod agent;
 pub(crate) mod build;
 pub(crate) mod check;
 mod clean;
@@ -35,7 +35,6 @@ mod watch;
 #[cfg(test)]
 mod watch_tests;
 
-pub use agent::agent;
 pub use build::BuildCommand;
 pub use check::CheckCommand;
 pub use clean::clean;
