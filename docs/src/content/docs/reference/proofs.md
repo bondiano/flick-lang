@@ -438,7 +438,7 @@ are trusted; [the proof contract](https://github.com/bondiano/flick-lang/blob/ma
 gives the rules and the boundary.
 
 For function contracts, Lean proves the rules of the checker sound: when it
-accepts a contract, the function meets it for every arguments that `require`
+accepts a contract, the function meets it for all arguments that `require`
 allows, in the program's own 32-bit `Int` arithmetic. A function can rely on
 the contract of another only after that one is checked, and never on its own.
 The proof is about a model of those rules, not about the compiler's code.
