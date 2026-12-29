@@ -8,7 +8,16 @@ use super::parse::{self, E, Query, Tok};
 use super::{BlockHeader, FragmentKind, FragmentTables, parse_header};
 
 /// The clause words, with what each does.
-pub const CLAUSES: [(&str, &str); 30] = [
+pub const CLAUSES: [(&str, &str); 33] = [
+    (
+        "with",
+        "Introduces one or more CTEs: `with name as (sql { … })`, `with name as $(tpl)`, or `with recursive name as (sql { … union[_all] … })`.",
+    ),
+    ("distinct", "Removes duplicate rows from the result set."),
+    (
+        "distinct_on",
+        "PostgreSQL `DISTINCT ON (…)`: keeps the first row for each unique value of the expressions.",
+    ),
     ("from", "Introduces a table alias: `from alias in Table`."),
     ("join", "Joins a table; followed by `on condition`."),
     (
@@ -99,7 +108,7 @@ pub const CLAUSES: [(&str, &str); 30] = [
 ];
 
 /// The functions a query may call, with what each does.
-pub const FUNCTIONS: [(&str, &str); 13] = [
+pub const FUNCTIONS: [(&str, &str); 20] = [
     ("is_null", "Tests whether a SQL value is NULL."),
     ("is_not_null", "Tests whether a SQL value is not NULL."),
     (
@@ -107,12 +116,40 @@ pub const FUNCTIONS: [(&str, &str); 13] = [
         "Null-safe equality of two SQL values.",
     ),
     ("coalesce", "The first non-NULL value."),
+    (
+        "like",
+        "Case-sensitive SQL `LIKE` pattern match (`like a.title $p` or `a.title like $p`).",
+    ),
+    (
+        "ilike",
+        "PostgreSQL case-insensitive `ILIKE` pattern match (`ilike a.title $p` or `a.title ilike $p`).",
+    ),
     ("count", "Counts non-NULL values in a group."),
     ("count_all", "Counts all rows in a group; result: BigInt."),
     ("sum", "The sum of a group's values."),
     ("avg", "The average of a group's values."),
     ("min", "The minimum of a group's values."),
     ("max", "The maximum of a group's values."),
+    (
+        "row_number",
+        "Window function: sequential row number within each partition (`row_number () over (…)`).",
+    ),
+    (
+        "rank",
+        "Window function: rank with gaps for ties (`rank () over (…)`).",
+    ),
+    (
+        "dense_rank",
+        "Window function: rank without gaps for ties (`dense_rank () over (…)`).",
+    ),
+    (
+        "lag",
+        "Window function: value from an earlier row in the partition (`lag expr [offset [default]] over (…)`).",
+    ),
+    (
+        "lead",
+        "Window function: value from a later row in the partition (`lead expr [offset [default]] over (…)`).",
+    ),
     (
         "exists",
         "Tests whether a subquery returns any rows. An inline query may refer to enclosing aliases.",
@@ -183,9 +220,38 @@ fn subqueries<'q>(e: &'q E, out: &mut Vec<Named<'q>>, tables: &mut Vec<Span>) {
             subqueries(l, out, tables);
             subqueries(r, out, tables);
         }
-        E::Apply(_, args, _) => args.iter().for_each(|a| subqueries(a, out, tables)),
+        E::Apply(_, args, _) | E::FnCall { args, .. } => {
+            for a in args {
+                subqueries(a, out, tables);
+            }
+        }
         E::Record(fields, _) => fields.iter().for_each(|(_, v)| subqueries(v, out, tables)),
-        E::Path(..) | E::Capture { .. } | E::Literal(_) => {}
+        E::Case {
+            branches, else_, ..
+        } => {
+            for (c, v) in branches {
+                subqueries(c, out, tables);
+                subqueries(v, out, tables);
+            }
+            if let Some(el) = else_ {
+                subqueries(el, out, tables);
+            }
+        }
+        E::Filter { agg, cond, .. } => {
+            subqueries(agg, out, tables);
+            subqueries(cond, out, tables);
+        }
+        E::Over { func, spec, .. } => {
+            subqueries(func, out, tables);
+            spec.partition_by
+                .iter()
+                .for_each(|p| subqueries(p, out, tables));
+            spec.order_by
+                .iter()
+                .for_each(|o| subqueries(o, out, tables));
+        }
+        E::Cte { body, .. } => subqueries(body, out, tables),
+        E::Path(..) | E::Capture { .. } | E::Literal(_) | E::Unit(_) => {}
     }
 }
 
@@ -198,9 +264,34 @@ fn walk_paths<'q>(e: &'q E, out: &mut Vec<&'q [Tok]>) {
             walk_paths(l, out);
             walk_paths(r, out);
         }
-        E::Apply(_, args, _) => args.iter().for_each(|a| walk_paths(a, out)),
+        E::Apply(_, args, _) | E::FnCall { args, .. } => {
+            for a in args {
+                walk_paths(a, out);
+            }
+        }
         E::Record(fields, _) => fields.iter().for_each(|(_, v)| walk_paths(v, out)),
-        E::Capture { .. } | E::Literal(_) => {}
+        E::Case {
+            branches, else_, ..
+        } => {
+            for (c, v) in branches {
+                walk_paths(c, out);
+                walk_paths(v, out);
+            }
+            if let Some(el) = else_ {
+                walk_paths(el, out);
+            }
+        }
+        E::Filter { agg, cond, .. } => {
+            walk_paths(agg, out);
+            walk_paths(cond, out);
+        }
+        E::Over { func, spec, .. } => {
+            walk_paths(func, out);
+            spec.partition_by.iter().for_each(|p| walk_paths(p, out));
+            spec.order_by.iter().for_each(|o| walk_paths(o, out));
+        }
+        E::Cte { body, .. } => walk_paths(body, out),
+        E::Capture { .. } | E::Literal(_) | E::Unit(_) => {}
     }
 }
 
@@ -299,20 +390,30 @@ pub fn hover(block: &Block, offset: u32, facts: &[Fact]) -> Option<Hover> {
     let mut tables = Vec::new();
     let mut all = Vec::new();
     let order_items;
+    let expr_ast;
     let query_ast;
-    if let BlockHeader::Fragment(FragmentKind::Order, header_tables) = &header {
-        push_header_tables(header_tables, &mut named, &mut tables);
-        order_items = parse::order_items(&toks, block.whole()).ok()?;
-        for e in &order_items {
-            walk_paths(e, &mut all);
-        }
-    } else {
-        if let BlockHeader::Fragment(_, header_tables) = &header {
+    match &header {
+        BlockHeader::Fragment(FragmentKind::Order, header_tables) => {
             push_header_tables(header_tables, &mut named, &mut tables);
+            order_items = parse::order_items(&toks, block.whole()).ok()?;
+            for e in &order_items {
+                walk_paths(e, &mut all);
+            }
         }
-        query_ast = parsed(block)?;
-        aliases(&query_ast, &mut named, &mut tables);
-        paths(&query_ast, &mut all);
+        BlockHeader::Fragment(FragmentKind::Expr, header_tables) => {
+            push_header_tables(header_tables, &mut named, &mut tables);
+            expr_ast = parse::expr_body(&toks, block.whole()).ok()?;
+            subqueries(&expr_ast, &mut named, &mut tables);
+            walk_paths(&expr_ast, &mut all);
+        }
+        _ => {
+            if let BlockHeader::Fragment(_, header_tables) = &header {
+                push_header_tables(header_tables, &mut named, &mut tables);
+            }
+            query_ast = parsed(block)?;
+            aliases(&query_ast, &mut named, &mut tables);
+            paths(&query_ast, &mut all);
+        }
     }
     if let Some(table) = tables.iter().find(|s| s.start <= offset && offset < s.end) {
         let cols = columns(facts, *table)?;

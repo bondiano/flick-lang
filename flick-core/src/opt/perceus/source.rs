@@ -155,6 +155,7 @@ mod std_scoped_res;
 mod std_sink_core;
 mod std_sink_folds;
 mod std_sql;
+mod std_sql_splice;
 mod std_sql_sqlite;
 mod std_stream_combine;
 mod std_stream_core;

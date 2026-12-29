@@ -1,11 +1,12 @@
 //! Elaboration of reusable `sql scope` and `sql order` fragment blocks.
 
+use super::expr::value;
 use super::filters::{OrderEntry, collect_filters, guarded, order_entry};
 use super::header::{FragmentKind, FragmentTables, declared_fragment_tables};
 use super::parse::{self, E};
 use super::select::{alias_of, condition, lookup_table};
 use super::text::{Sql, quote};
-use super::{Cx, FragmentTarget, OrderDef, Phase, PolyAlias, Scope, ScopeDef, TWICE};
+use super::{Cx, ExprDef, FragmentTarget, OrderDef, Phase, PolyAlias, Scope, ScopeDef, TWICE};
 use crate::table::MALFORMED;
 
 /// Build the initial `Scope` and `FragmentTarget` for a `sql scope` or `sql order`.
@@ -48,7 +49,8 @@ fn fragment_scope(
                     continue;
                 };
                 names.push(alias.name.clone());
-                target.push((alias.name.clone(), alias.var, alias.table));
+                let (table, var) = alias.table_var().expect("table alias");
+                target.push((alias.name.clone(), var, table));
                 scope.aliases.push(alias);
             }
             Some((scope, FragmentTarget::Concrete(target)))
@@ -57,10 +59,12 @@ fn fragment_scope(
             let kw = match kind {
                 FragmentKind::Scope => "scope",
                 FragmentKind::Order => "order",
+                FragmentKind::Expr => "expr",
             };
             let ty_name = match kind {
                 FragmentKind::Scope => "Sql.Scope",
                 FragmentKind::Order => "Sql.Order",
+                FragmentKind::Expr => "Sql.Expr",
             };
             let Some(fields) = declared_fragment_tables(cx.block, kind) else {
                 cx.error(
@@ -89,7 +93,8 @@ fn fragment_scope(
                 else {
                     continue;
                 };
-                target.push((alias.name.clone(), alias.var, alias.table));
+                let (table, var) = alias.table_var().expect("table alias");
+                target.push((alias.name.clone(), var, table));
                 scope.aliases.push(alias);
             }
             Some((scope, FragmentTarget::Concrete(target)))
@@ -119,7 +124,8 @@ fn scope_joins(cx: &mut Cx, scope: &mut Scope, clauses: &[parse::Clause]) -> Sql
                     continue;
                 }
                 let keyword = if alias.nullable { "LEFT JOIN" } else { "JOIN" };
-                let table = &cx.tables[alias.table].shown.sql;
+                let (table_idx, _) = alias.table_var().expect("table alias");
+                let table = &cx.tables[table_idx].shown.sql;
                 let prefix = format!(" {keyword} {} AS {} ON ", quote(table), quote(&alias.name));
                 names.push(alias.name.clone());
                 scope.aliases.push(alias);
@@ -227,4 +233,16 @@ pub fn order_block(cx: &mut Cx, tables: &FragmentTables, items: &[E]) -> Option<
         }
     }
     Some(OrderDef { items: out, target })
+}
+
+/// Elaborate a `sql expr [...] { … }` block.
+pub fn expr_block(cx: &mut Cx, tables: &FragmentTables, expr: &E) -> Option<ExprDef> {
+    let (scope, target) = fragment_scope(cx, FragmentKind::Expr, tables)?;
+    let val = value(cx, &scope, expr, Phase::Row);
+    Some(ExprDef {
+        sql: val.sql,
+        w: val.w,
+        null: val.null,
+        target,
+    })
 }

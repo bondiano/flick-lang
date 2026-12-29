@@ -104,6 +104,7 @@ schema/route_nested # no native for `non_empty` (flick:rt checkNonEmpty)
 sql/queries # no native for `codec` (flick:sql sqlCodec)
 sql/scopes # no native for `column` (flick:sql sqlColumn)
 sql/on_conflict # no native for `column` (flick:sql sqlColumn)
+sql/analytics # no native for `column` (flick:sql sqlColumn)
 ui/async # no native for `find` (flick:rt listFind)
 ui/awaiting # no native for `find` (flick:rt listFind)
 ui/component # the instance `Hash` of a record or tuple

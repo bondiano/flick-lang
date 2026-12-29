@@ -1,6 +1,6 @@
 ---
 title: "Запросы SQL"
-source_hash: "255fbb14545a1862"
+source_hash: "6c8fb0fdd6d5d290"
 ---
 
 Flick проверяет запросы к PostgreSQL и SQLite по объявлениям таблиц
@@ -502,6 +502,91 @@ Int` равно `Option Int`. Столбцы `id` (`Sql.NonNull`) и `nickname`
 `is_in`, ветви объединения и отдельно построенного шаблона свои псевдонимы.
 За пределами подзапроса его псевдонимы недоступны (`std/Q002`).
 
+## Расширяемые функции и выражения
+
+Специфичные для диалекта функции и операторы вне встроенного набора
+типизируются через `Sql.Fn d n args ret`, создаются функциями
+`Sql.unsafe_fn` (0-арный `Unit`, 1-арный `a` или N-кортеж) и
+`Sql.unsafe_infix` (бинарная пара `(a, b)`) и вызываются в `sql { … }` как
+`$fn(a, b)`. Nullability аргументов проверяется строго без автоматического
+проброса `NULL`: передача nullable-выражения в слот без `Option` — ошибка
+типов (оберните значение в `coalesce` или укажите `Option a` в `args`).
+Nullability результата задаётся явно параметром `n` (`Sql.NonNull` или
+`Sql.Nullable`), а диалект функции `d` (`Pg` или `Sqlite`) должен совпадать с
+диалектом блока.
+
+Переиспользуемые SQL-выражения над псевдонимами таблиц имеют тип
+`Sql.Expr d tables n t` и создаются блоками `sql expr (a in T) { … }`,
+кратким `sql expr { … }` при явной сигнатуре или таблично-полиморфным
+`sql expr on row { … }`. Подстановка `$(dim)` работает в `group_by`, `select`,
+`where`, `having` и `order_by` (включая `asc`/`desc $(dim)`), сохраняет
+проверку группировки `std/Q005`, отображает `Sql.NonNull` в `t` и
+`Sql.Nullable` в `Option t`, а также запрещает `is_null $(dim)` на
+`Sql.NonNull`-выражениях.
+
+## CTE, выражения и аналитика
+
+- **Обобщённые табличные выражения (CTE)**: `with name as (sql { … })`,
+  подстановка шаблона `with name as $(tpl)`, несколько CTE через запятую и
+  рекурсивные CTE `with recursive name as (sql { … union[_all] … })` работают
+  и в PostgreSQL, и в SQLite.
+- **Выражения `case`**: `case when cond then e1 [when …] [else e2] end`
+  требует условия типа `Bool` и совместимые ветки; отсутствие `else` или
+  nullable-ветка делает результат `Option`.
+- **Скалярные подзапросы**: одноколоночный `(sql { … })` в `select` может
+  обращаться к внешним псевдонимам; безусловный `count_all ()` остаётся
+  non-null, а остальные скалярные подзапросы читаются как `Option`.
+- **`distinct` и `distinct_on`**: `distinct` работает в PostgreSQL и SQLite;
+  `distinct_on (e1, …)` поддерживается только в PostgreSQL (`std/Q014` в
+  SQLite).
+- **`like` и `ilike`**: поддерживаются обе формы — префиксная
+  (`like a.title $p`, `ilike a.title $p`) и инфиксная (`a.title like $p`,
+  `a.title ilike $p`); `ilike` работает только в PostgreSQL (`std/Q014` в
+  SQLite).
+- **Фильтрация агрегатов**: `count_all () filter (where cond)` и
+  `sum a.x filter (where cond)` работают в PostgreSQL и SQLite.
+- **Оконные функции и рамки**: `row_number ()`, `rank ()`, `dense_rank ()`,
+  `lag`, `lead` и оконные агрегаты (`sum`, `count`, `count_all`, `avg`, `min`,
+  `max`) принимают `over (partition_by … order_by … [frame])` с поддержкой
+  подстановок `$(dim)` и `$(sort)`. Оконные функции допускаются только в
+  `select` и `order_by` (`std/Q006` в остальных клаузах). Рамки поддерживают
+  `rows`, `range` и `groups` в полной (`between <start> and <end>`) и короткой
+  (`<unit> <start>`) формах с SQL-границами через пробел
+  (`unbounded preceding`, `current row`, `unbounded following`,
+  `<N> preceding`, `<N> following`), проверяя порядок границ и неотрицательные
+  целые смещения при компиляции.
+
+```flick
+# import Sql exposing (Pg)
+# sql table Posts "posts" {
+#   id : bigint primary key generated always as BigInt
+#   category : text not null as String
+#   title : text not null as String
+#   views : integer not null as Int
+#   published : boolean not null as Bool
+# }
+pg_lower : Sql.Fn Pg Sql.NonNull String String
+let pg_lower = Sql.unsafe_fn "lower"
+
+cat_key : Sql.Expr Pg { p : Posts } Sql.NonNull String
+let cat_key = sql expr (p in Posts) { $pg_lower(p.category) }
+
+ranked : Sql.Template Pg Sql.ReadOnly {} { cat : String; title : String; rn : BigInt }
+let ranked = sql {
+  with live as (sql {
+    from p in Posts
+    where p.published && p.title ilike "%flick%"
+    select { id = p.id; cat = $(cat_key); title = p.title; views = p.views }
+  })
+  from l in live
+  select {
+    cat = l.cat
+    title = l.title
+    rn = row_number () over (partition_by l.cat order_by desc l.views rows between unbounded preceding and current row)
+  }
+}
+```
+
 ## Выполнение запросов
 
 ```flick
@@ -749,11 +834,13 @@ TEXT`; параметр, отклонённый кодеком, — `Sql.EncodeE
 отклонил SQLite, — `Vm.Sqlite.SqliteError`. Инструкции используют одно
 соединение и транзакции `Vm.Sqlite.transaction`.
 
-Первая версия поддержки SQLite не включает `sum` и `avg`, `union`
-и `union_all`, шаблон программы в роли подзапроса (`exists $(t)`,
-`is_in e $(t)`) и `sql migration`, где используется DDL PostgreSQL:
-каждая из этих конструкций отклоняется с `std/Q014`. Произвольные
-инструкции выполняются через `Vm.Sqlite.query` и `Vm.Sqlite.execute`.
+Диалект SQLite поддерживает `union`, `union_all`, `with`, `with recursive`,
+`case`, коррелированные скалярные подзапросы, `distinct`, `like`,
+`filter (where …)` и оконные функции/рамки. Вне поддержки остаются `sum` и
+`avg`, `distinct_on`, `ilike`, шаблон программы в `exists $(t)` /
+`is_in e $(t)` и `sql migration` (DDL PostgreSQL): каждая из этих конструкций
+отклоняется с `std/Q014`. Произвольные инструкции выполняются через
+`Vm.Sqlite.query` и `Vm.Sqlite.execute`.
 
 <div id="непосредственный-sql"></div>
 
@@ -786,6 +873,5 @@ let count_rows table =
     (Codec.json Count.schema)
 ```
 
-Не поддерживаются коррелированные подзапросы, подзапросы `LATERAL`,
-рекурсивные CTE, оконные функции, соединения `RIGHT` и `FULL` и DDL вне
+Не поддерживаются подзапросы `LATERAL`, соединения `RIGHT` и `FULL` и DDL вне
 `sql migration`.

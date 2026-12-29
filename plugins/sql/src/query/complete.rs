@@ -193,12 +193,31 @@ fn in_capture(q: &Query, offset: u32) -> bool {
     fn walk(e: &E, offset: u32) -> bool {
         match e {
             E::Capture { inner, .. } => inner.start <= offset && offset <= inner.end,
+            E::FnCall { inner, args, .. } => {
+                (inner.start <= offset && offset <= inner.end)
+                    || args.iter().any(|a| walk(a, offset))
+            }
             E::Sub(q) => in_capture(q, offset),
             E::Paren(inner, _) | E::Not(inner, _) | E::Neg(inner, _) => walk(inner, offset),
             E::Binary(_, l, r, _) => walk(l, offset) || walk(r, offset),
             E::Apply(_, args, _) => args.iter().any(|a| walk(a, offset)),
             E::Record(fields, _) => fields.iter().any(|(_, v)| walk(v, offset)),
-            E::Path(..) | E::Literal(_) => false,
+            E::Case {
+                branches, else_, ..
+            } => {
+                branches
+                    .iter()
+                    .any(|(c, v)| walk(c, offset) || walk(v, offset))
+                    || else_.as_deref().is_some_and(|el| walk(el, offset))
+            }
+            E::Filter { agg, cond, .. } => walk(agg, offset) || walk(cond, offset),
+            E::Over { func, spec, .. } => {
+                walk(func, offset)
+                    || spec.partition_by.iter().any(|p| walk(p, offset))
+                    || spec.order_by.iter().any(|o| walk(o, offset))
+            }
+            E::Cte { body, .. } => walk(body, offset),
+            E::Path(..) | E::Literal(_) | E::Unit(_) => false,
         }
     }
     (q.clauses.iter()).any(|c| c.items.iter().any(|e| walk(e, offset)))

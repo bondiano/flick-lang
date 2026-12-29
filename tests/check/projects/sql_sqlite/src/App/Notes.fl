@@ -50,7 +50,12 @@ let total = sql { from n in Notes; select { s = sum n.score } }
 //                                              ^^^ std/Q014 `sum` is not supported for SQLite
 
 let both = sql { from n in Notes; select n.body; union_all (sql { from m in Notes; select m.body }) }
-//                                               ^^^^^^^^^ std/Q014 `union_all` is not supported for SQLite
+
+let no_distinct_on = sql { from n in Notes; distinct_on n.body; select n.body }
+//                                          ^^^^^^^^^^^ std/Q014 `distinct_on` is not supported for SQLite
+
+let no_ilike = sql { from n in Notes; where n.body ilike "%a%"; select n.body }
+//                                          ^^^^^^^^^^^^^^^^^^ std/Q014 `ilike` is not supported for SQLite
 
 wrong_database : Unit ->{Async, Database; Sql.EncodeError, Sql.DbError, Sql.DecodeError} List { n : Int64 }
 let wrong_database () = Database.query (Sql.bind counted {})

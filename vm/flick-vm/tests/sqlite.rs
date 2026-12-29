@@ -20,13 +20,21 @@ use flick_vm::stdlib::ConsoleSink;
 const APP: &str = include_str!("fixtures/sqlite_app.fl");
 const TYPED: &str = include_str!("fixtures/sqlite_typed_app.fl");
 #[cfg(feature = "sqlite")]
+const ANALYTICS: &str = include_str!("fixtures/sqlite_analytics_app.fl");
+#[cfg(feature = "sqlite")]
 const MANIFEST: &str = "[sql]\ndialect = \"sqlite\"\n";
 
 struct MemHost;
 
 impl project::Host for MemHost {
     fn read(&self, p: &Path) -> io::Result<Vec<u8>> {
-        [("App/Main.fl", APP), ("src/App/Main.fl", TYPED)]
+        let files: &[(&str, &str)] = &[
+            ("App/Main.fl", APP),
+            ("src/App/Main.fl", TYPED),
+            #[cfg(feature = "sqlite")]
+            ("analytics/App/Main.fl", ANALYTICS),
+        ];
+        files
             .iter()
             .find(|(path, _)| p == Path::new(path))
             .map(|(_, source)| source.as_bytes().to_vec())
@@ -56,6 +64,17 @@ fn lower() -> (Program, Name) {
 /// The typed fixture lowered in its SQLite project.
 #[cfg(feature = "sqlite")]
 fn lower_typed() -> (Program, Name) {
+    lower_sqlite_fixture("src/App/Main.fl")
+}
+
+/// The analytics fixture lowered in its SQLite project.
+#[cfg(feature = "sqlite")]
+fn lower_analytics() -> (Program, Name) {
+    lower_sqlite_fixture("analytics/App/Main.fl")
+}
+
+#[cfg(feature = "sqlite")]
+fn lower_sqlite_fixture(root_path: &str) -> (Program, Name) {
     use flick_core::project::Config;
 
     let mut sources = SourceMap::default();
@@ -68,7 +87,7 @@ fn lower_typed() -> (Program, Name) {
         config_file: sources.add("flick.toml", MANIFEST),
         workspace: None,
     };
-    let roots = [PathBuf::from("src/App/Main.fl")];
+    let roots = [PathBuf::from(root_path)];
     lowered(&mut sources, Some(&project), &roots)
 }
 

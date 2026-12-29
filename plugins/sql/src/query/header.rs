@@ -11,6 +11,7 @@ use crate::table::MALFORMED;
 pub enum FragmentKind {
     Scope,
     Order,
+    Expr,
 }
 
 /// Table bindings declared in the header of `sql scope` or `sql order`.
@@ -39,6 +40,7 @@ pub fn parse_header(block: &Block) -> Result<BlockHeader, Diagnostic> {
     let fragment = match first.text.as_str() {
         "scope" => Some(FragmentKind::Scope),
         "order" => Some(FragmentKind::Order),
+        "expr" => Some(FragmentKind::Expr),
         _ => None,
     };
     if let Some(kind) = fragment {
@@ -83,7 +85,7 @@ pub fn parse_header(block: &Block) -> Result<BlockHeader, Diagnostic> {
     }
     let span = toks.get(1).map_or(first.span, |t| t.span);
     Err(Diagnostic::error(
-        "expected a parameter binder, `scope`, or `order` after `sql`",
+        "expected a parameter binder, `scope`, `order`, or `expr` after `sql`",
         span,
     )
     .with_code(MALFORMED))
@@ -237,11 +239,13 @@ pub fn declared_fragment_tables(
     let at = tokens.iter().rposition(|t| match kind {
         FragmentKind::Scope => matches!(text(t.span), "Scope" | "JoinScope" | "Scoped"),
         FragmentKind::Order => text(t.span) == "Order",
+        FragmentKind::Expr => text(t.span) == "Expr",
     })?;
-    // `Order d tables` skips 1 arg; `Scope d tags tables` and `JoinScope d tags tables`
-    // skip 2 args; `Scoped d m tags tables` skips 3 args.
+    // `Order d tables` and `Expr d tables n t` skip 1 arg;
+    // `Scope d tags tables` and `JoinScope d tags tables` skip 2 args;
+    // `Scoped d m tags tables` skips 3 args.
     let skip_count = match text(tokens[at].span) {
-        "Order" => 1,
+        "Order" | "Expr" => 1,
         "Scoped" => 3,
         _ => 2,
     };

@@ -1,0 +1,15 @@
+fn=public|alpha|Alpha!|None
+group=news:2n:Some(370)
+group=tech:2n:Some(350)
+cte=news:Some(250)
+cte=tech:Some(250)
+rec=1,2,3,4
+like=Alpha,Beta,Draft
+don=news:Gamma:top:Some(yes):0n:None
+don=tech:Beta:top:Some(yes):1n:Some(c3)
+filter=news:2n:2n:Some(370)
+filter=tech:3n:2n:Some(350)
+win=Gamma:1n:1n:1n:0:Some(250)
+win=Delta:2n:3n:2n:250:Some(370)
+win=Beta:1n:1n:1n:0:Some(250)
+win=Alpha:2n:4n:3n:250:Some(350)

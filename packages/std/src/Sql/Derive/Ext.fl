@@ -1,0 +1,300 @@
+/// Compiler-emitted witnesses and pure runtime assembly helpers for
+/// `Sql.Fn`, `Sql.Expr`, CTEs, `like`/`ilike`, and window clauses.
+module Sql.Derive.Ext exposing (..)
+
+import Sql
+import Sql.Derive exposing (Erased, Part(..))
+import List
+import Record
+
+/// Phantom proxy carrying a `Sql.Nullability` index.
+type NullProxy (n : Sql.Nullability) = NullProxy Unit
+
+/// Runtime nullability flag for `Sql.Nullability` indices.
+class NullFlag (n : Sql.Nullability) =
+  null_flag : NullProxy n -> Bool
+
+instance NullFlag Sql.NonNull =
+  let null_flag _ = false
+
+instance NullFlag Sql.Nullable =
+  let null_flag _ = true
+
+/// Static `NonNull` witness proxy.
+non_null_proxy : NullProxy Sql.NonNull
+let non_null_proxy = NullProxy ()
+
+/// Static `Nullable` witness proxy.
+nullable_proxy : NullProxy Sql.Nullable
+let nullable_proxy = NullProxy ()
+
+/// Joins two `Nullability` proxies (`Nullable` if either is `Nullable`).
+join_null_proxy :
+  forall (a : Sql.Nullability) (b : Sql.Nullability).
+  NullProxy a -> NullProxy b -> NullProxy (Sql.JoinNull a b)
+let join_null_proxy _ _ = NullProxy ()
+
+/// Meets two `Nullability` proxies (`NonNull` if either is `NonNull`).
+meet_null_proxy :
+  forall (a : Sql.Nullability) (b : Sql.Nullability).
+  NullProxy a -> NullProxy b -> NullProxy (Sql.MeetNull a b)
+let meet_null_proxy _ _ = NullProxy ()
+
+/// Phantom projection of `a` into `Sql.ValueOf n a` (`a` or `Option a`).
+maybe_by : forall (n : Sql.Nullability) a. NullProxy n -> a -> Sql.ValueOf n a
+let maybe_by _ _ = Sql.Derive.phantom ()
+
+/// Enforces that a `Nullability` proxy is `Sql.Nullable` (for `is_null` / `is_not_null`).
+require_nullable : NullProxy Sql.Nullable -> Bool
+let require_nullable _ = true
+
+/// Runtime representation of `Sql.Fn`.
+type alias FnData = { name : String; infix : Bool }
+
+unwrap_fn : Erased -> FnData
+foreign pure unwrap_fn from "flick:rt" "identity"
+
+/// Checks that a `$fn(...)` call matches the enclosing query dialect.
+fn_dialect : forall (n : Sql.Nullability) d args ret. Sql.Proxy d -> Sql.Fn d n args ret -> Bool
+let fn_dialect _ _ = true
+
+/// Phantom application of `Sql.Fn` to its exact argument tuple, yielding base `ret`.
+fn_call : forall (n : Sql.Nullability) d args ret. Sql.Fn d n args ret -> args -> ret
+let fn_call _ _ = Sql.Derive.phantom ()
+
+/// Extracts the result nullability proxy from a `Sql.Fn`.
+fn_null : forall (n : Sql.Nullability) d args ret. Sql.Fn d n args ret -> NullProxy n
+let fn_null _ = NullProxy ()
+
+/// Renders a `$fn(...)` call or binary infix operator into SQL `Part`s.
+apply_fn : Erased -> List (List Part) -> List Part
+let apply_fn raw args =
+  let data = unwrap_fn raw
+  if data.infix then
+    match args with
+    | [lhs, rhs] -> [Words "("] ++ lhs ++ [Words (" " ++ data.name ++ " ")] ++ rhs ++ [Words ")"]
+    | _ ->
+      [Words (data.name ++ "(")] ++ List.concat (List.intersperse [Words ", "] args) ++ [Words ")"]
+  else
+    [Words (data.name ++ "(")] ++ List.concat (List.intersperse [Words ", "] args) ++ [Words ")"]
+
+/// Runtime representation of a `Sql.Expr`.
+type alias ExprData = { parts : List Part; tables : List Erased }
+
+wrap_expr : forall (n : Sql.Nullability) d tables t. ExprData -> Sql.Expr d tables n t
+foreign pure wrap_expr from "flick:rt" "identity"
+
+unwrap_expr : Erased -> ExprData
+foreign pure unwrap_expr from "flick:rt" "identity"
+
+@inline
+/// Builds a checked `Sql.Expr d tables n t` from a `sql expr` block.
+expr :
+  forall (n : Sql.Nullability) d tables t.
+  Sql.Proxy d -> NullProxy n -> (tables -> t) -> ExprData -> Sql.Expr d tables n t
+let expr _ _ _ data = wrap_expr data
+
+/// Splices a concrete `Sql.Expr` into SQL `Part`s.
+expr_parts : Erased -> List Part
+let expr_parts raw =
+  let data = unwrap_expr raw
+  [Fragment data.parts data.tables]
+
+/// Splices a polymorphic `Sql.Expr` bound to a target table alias.
+expr_parts_bound : String -> Int -> List String -> Erased -> List Part
+let expr_parts_bound alias table via_cols raw =
+  let data = unwrap_expr raw
+  [Bound alias table via_cols data.parts data.tables]
+
+/// Disjoint tag distinguishing a spliced SQL fragment from a plain value.
+kind SpliceKind = IsSpliced | IsPlain
+
+/// Phantom proxy carrying a `SpliceKind` index.
+type SpliceProxy (flag : SpliceKind) = SpliceProxy Unit
+
+/// Whether `x` is a `Sql.Expr` (`IsSpliced`) or a plain captured value (`IsPlain`).
+type IsExpr : Type -> SpliceKind
+type let IsExpr x =
+  match x with
+  | Sql.Expr _ _ _ _ -> IsSpliced
+  | _ -> IsPlain
+
+/// Base SQL value type of `x`: `t` for `Sql.Expr`, `a` for `Option a`, `x` otherwise.
+type ExprBase : Type -> Type
+type let ExprBase x =
+  match x with
+  | Sql.Expr _ _ _ t -> t
+  | Option a -> a
+  | other -> other
+
+/// `Sql.Nullability` of `x`: `n` for `Sql.Expr`, `Nullable` for `Option`, `NonNull` otherwise.
+type ExprNull : Type -> Sql.Nullability
+type let ExprNull x =
+  match x with
+  | Sql.Expr _ _ n _ -> n
+  | Option _ -> Sql.Nullable
+  | _ -> Sql.NonNull
+
+/// Proxy for `IsExpr x`.
+is_expr_of : x -> SpliceProxy (IsExpr x)
+let is_expr_of _ = SpliceProxy ()
+
+/// Proxy for `ExprNull x`.
+expr_null_of : x -> NullProxy (ExprNull x)
+let expr_null_of _ = NullProxy ()
+
+/// Plain-value nullability (`Nullable` for `Option`, `NonNull` for everything else,
+/// including `Sql.Expr` with an abstract nullability index).
+type PlainNull : Type -> Sql.Nullability
+type let PlainNull x =
+  match x with
+  | Option _ -> Sql.Nullable
+  | _ -> Sql.NonNull
+
+/// Proxy for `PlainNull x`.
+plain_null_of : x -> NullProxy (PlainNull x)
+let plain_null_of _ = NullProxy ()
+
+/// Phantom base value of `x`.
+expr_base_of : x -> ExprBase x
+let expr_base_of _ = Sql.Derive.phantom ()
+
+/// Disjoint runtime rendering for spliced fragments vs plain values.
+/// Kept separate from `SpliceExpr`/`OrderSplice` so `d` and `provided` are
+/// never ambiguous at render sites.
+class RenderSplice (flag : SpliceKind) =
+  render_splice_expr :
+    SpliceProxy flag -> ((Erased -> List Part), (Erased -> List Part)) -> x -> List Part
+  render_order_splice :
+    SpliceProxy flag ->
+    ((Erased -> List (List Part)), (Erased -> List Part)) ->
+    x ->
+    List (List Part)
+
+instance RenderSplice IsSpliced =
+  let render_splice_expr _ (on_expr, _) x = on_expr (Sql.Derive.erase x)
+  let render_order_splice _ (on_order, _) x = on_order (Sql.Derive.erase x)
+
+instance RenderSplice IsPlain =
+  let render_splice_expr _ (_, on_value) x = on_value (Sql.Derive.erase x)
+  let render_order_splice _ (_, on_expr) x = [on_expr (Sql.Derive.erase x)]
+
+/// Disjoint typing check for `$(e)` in expression position: splices `Sql.Expr` or
+/// binds a plain Flick value (including `via` codec types without `Sql.Param`).
+class SpliceExpr (flag : SpliceKind) d provided x =
+  check_splice_expr : SpliceProxy flag -> Sql.Proxy d -> provided -> x -> Bool
+
+instance Record.Project provided required =>
+  SpliceExpr IsSpliced d provided (Sql.Expr d required n t) =
+  let check_splice_expr _ _ _ _ = true
+
+instance SpliceExpr IsPlain d provided x =
+  let check_splice_expr _ _ _ _ = true
+
+/// Disjoint `Sql.Param` / `Sql.SqliteParam` check for `$(e)` without a column form.
+class SpliceParam (flag : SpliceKind) d x t | flag d x -> t =
+  check_splice_param : SpliceProxy flag -> Sql.Proxy d -> Sql.Proxy t -> x -> Bool
+  splice_kind : SpliceProxy flag -> Sql.Proxy d -> x -> String
+  splice_cast_open : SpliceProxy flag -> Sql.Proxy d -> x -> String
+  splice_cast_close : SpliceProxy flag -> Sql.Proxy d -> x -> String
+
+instance SpliceParam IsSpliced d (Sql.Expr d required n t) t =
+  let check_splice_param _ _ _ _ = true
+  let splice_kind _ _ _ = "text"
+  let splice_cast_open _ _ _ = ""
+  let splice_cast_close _ _ _ = ""
+
+instance Sql.Param x t => SpliceParam IsPlain Sql.Pg x t =
+  let check_splice_param _ _ _ _ = true
+  let splice_kind _ _ x = Sql.kind_of (Sql.Derive.like (proxy_of x))
+  let splice_cast_open _ _ x = Sql.cast_open (Sql.Derive.like (proxy_of x))
+  let splice_cast_close _ _ x = Sql.cast_close (Sql.Derive.like (proxy_of x))
+
+instance Sql.SqliteParam x t => SpliceParam IsPlain Sql.Sqlite x t =
+  let check_splice_param _ _ _ _ = true
+  let splice_kind _ _ x = Sql.sqlite_kind_of (Sql.Derive.like (proxy_of x))
+  let splice_cast_open _ _ _ = ""
+  let splice_cast_close _ _ _ = ""
+
+proxy_of : a -> Sql.Proxy a
+let proxy_of _ = Sql.Proxy ()
+
+/// Disjoint dispatch for bare `order_by $(x)` accepting both `Sql.Order` and `Sql.Expr`.
+type IsOrder : Type -> SpliceKind
+type let IsOrder x =
+  match x with
+  | Sql.Order _ _ -> IsSpliced
+  | _ -> IsPlain
+
+is_order_of : x -> SpliceProxy (IsOrder x)
+let is_order_of _ = SpliceProxy ()
+
+class OrderSplice (flag : SpliceKind) d provided x =
+  check_order_splice : SpliceProxy flag -> Sql.Proxy d -> provided -> x -> Bool
+
+instance Record.Project provided required =>
+  OrderSplice IsSpliced d provided (Sql.Order d required) =
+  let check_order_splice _ _ _ _ = true
+
+instance Record.Project provided required =>
+  OrderSplice IsPlain d provided (Sql.Expr d required n t) =
+  let check_order_splice _ _ _ _ = true
+
+/// Strict `Sql.Expr`-only check for `group_by $(dim)` and `partition_by $(dim)`.
+use_expr_dialect :
+  forall (n : Sql.Nullability) d required t. Sql.Proxy d -> Sql.Expr d required n t -> Bool
+let use_expr_dialect _ _ = true
+
+use_expr_tables :
+  forall (n : Sql.Nullability) d provided required t.
+  Record.Project provided required => provided -> Sql.Expr d required n t -> Bool
+let use_expr_tables _ _ = true
+
+/// Typing witness for `like` and `ilike` (both operands `String`, result `Bool`).
+text_match : String -> String -> Bool
+let text_match _ _ = true
+
+/// Checks a spliced CTE template's dialect and returns its phantom row record.
+subquery_dialect : Sql.Proxy d -> Sql.Template d (Sql.Contract Sql.Read Sql.HasRows tags) {} r -> r
+let subquery_dialect _ _ = Sql.Derive.phantom ()
+
+/// Extracts the nullability proxy of one column of a spliced CTE template
+/// without reading any field on the phantom value at runtime.
+subquery_col_null :
+  Sql.Proxy d ->
+  Sql.Template d (Sql.Contract Sql.Read Sql.HasRows tags) {} r ->
+  (r -> a) ->
+  NullProxy (ExprNull a)
+let subquery_col_null _ _ _ = NullProxy ()
+
+/// Join active `ORDER BY` items inside `OVER (...)` (no leading space).
+window_order : List (List Part) -> List Part
+let window_order items =
+  let active = List.filter (fun parts -> not (List.is_empty parts)) items
+  if List.is_empty active then
+    []
+  else
+    [Words "ORDER BY "] ++ List.concat (List.intersperse [Words ", "] active)
+
+/// Explicit PostgreSQL type cast suffix for non-null non-text placeholders
+/// projected in CTEs or bare `CASE` branches where PG has no column context.
+pg_type_cast : Sql.Param a t => Sql.Proxy a -> String
+let pg_type_cast p =
+  if Sql.nullable_of p then
+    ""
+  else
+    match Sql.kind_of p with
+    | "int" -> "::integer"
+    | "bigint" -> "::bigint"
+    | "number" -> "::double precision"
+    | "numeric" -> "::numeric"
+    | "bool" -> "::boolean"
+    | "json" -> "::json"
+    | _ -> ""
+
+/// Join non-empty clauses of `OVER (...)` (`PARTITION BY`, `ORDER BY`, frame).
+window_spec : List Part -> List Part -> String -> List Part
+let window_spec partition order frame =
+  let frame_parts = if frame == "" then [] else [Words frame]
+  let pieces = List.filter (fun parts -> not (List.is_empty parts)) [partition, order, frame_parts]
+  [Words " OVER ("] ++ List.concat (List.intersperse [Words " "] pieces) ++ [Words ")"]

@@ -5,8 +5,9 @@
 
 use flick_plugin::{Expr, Field, NodeId, Pat};
 
+use super::super::null::Null;
 use super::super::text::Piece;
-use super::super::{At, CaptureRole, Form, OrderDef, Out, Query, ScopeDef};
+use super::super::{At, CaptureRole, ExprDef, Form, OrderDef, Out, Query, ScopeDef};
 use super::{Emit, field};
 use crate::dialect::Dialect;
 
@@ -46,6 +47,16 @@ impl Emit<'_, '_, '_> {
         let tables = self.erased_tables();
         self.b.expr(Expr::Record(vec![
             field("items", items),
+            field("tables", tables),
+        ]))
+    }
+
+    /// Runtime `ExprData` record `{ parts; tables }`.
+    pub(super) fn expr_data(&mut self, def: &ExprDef) -> NodeId {
+        let parts = self.parts(&def.sql);
+        let tables = self.erased_tables();
+        self.b.expr(Expr::Record(vec![
+            field("parts", parts),
             field("tables", tables),
         ]))
     }
@@ -164,6 +175,11 @@ impl Emit<'_, '_, '_> {
                     flush(self, &mut text, &mut parts);
                     parts.push(self.method(method, *proxy));
                 }
+                Piece::ExtCast(method, proxy) => {
+                    flush(self, &mut text, &mut parts);
+                    let px = self.name(&format!("px{proxy}"));
+                    parts.push(self.apply(&format!("Sql.Derive.Ext.{method}"), vec![px]));
+                }
                 _ => unreachable!("a dynamic query uses parts"),
             }
         }
@@ -238,6 +254,11 @@ impl Emit<'_, '_, '_> {
             let record = self.b.expr(Expr::Record(fields));
             return self.apply("Sql.Derive.erase", vec![record]);
         }
+        if let At::Capture(k) = at
+            && self.cx.captures[k].role == CaptureRole::SpliceExpr
+        {
+            return self.splice_slot_record(k, in_ctx);
+        }
         let (name, nullable, form, proxy, value) = match at {
             At::Param(i) => {
                 let p = &self.cx.params[i];
@@ -310,10 +331,41 @@ impl Emit<'_, '_, '_> {
         self.apply("Sql.Derive.erase", vec![record])
     }
 
+    /// Slot record for the plain-value branch of a `$(e)` `SpliceExpr` capture.
+    fn splice_slot_record(&mut self, k: usize, in_ctx: bool) -> NodeId {
+        let c = &self.cx.captures[k];
+        let (name, form) = (c.text.clone(), c.form.clone());
+        let cap_null = self.name(&format!("c{k}"));
+        let plain_null = self.apply("Sql.Derive.Ext.plain_null_of", vec![cap_null]);
+        let nullable = self.apply("Sql.Derive.Ext.null_flag", vec![plain_null]);
+        let mut fields = vec![field("name", self.text(&name)), field("nullable", nullable)];
+        if form.is_some() {
+            self.form(&mut fields, form.as_ref(), None, None, in_ctx);
+        } else {
+            let cap_flag = self.name(&format!("c{k}"));
+            let flag = self.apply("Sql.Derive.Ext.is_expr_of", vec![cap_flag]);
+            let dialect = self.dialect_proxy();
+            let cap_val = self.name(&format!("c{k}"));
+            let kind = self.apply("Sql.Derive.Ext.splice_kind", vec![flag, dialect, cap_val]);
+            fields.push(field("sql_kind", kind));
+        }
+        let value = self.name(&format!("c{k}"));
+        fields.push(field("value", value));
+        let record = self.b.expr(Expr::Record(fields));
+        self.apply("Sql.Derive.erase", vec![record])
+    }
+
     /// A result as the runtime reads it.
     fn result(&mut self, c: &Out, proxy: Option<usize>) -> NodeId {
         let name = self.text(&c.label);
-        let nullable = self.b.expr(Expr::Boolean(c.null));
+        let nullable = match &c.null {
+            Null::NonNull => self.b.expr(Expr::Boolean(false)),
+            Null::Nullable => self.b.expr(Expr::Boolean(true)),
+            Null::Dynamic(_) => {
+                let null_p = self.null_proxy(&c.null);
+                self.apply("Sql.Derive.Ext.null_flag", vec![null_p])
+            }
+        };
         let mut fields = vec![field("name", name), field("nullable", nullable)];
         self.form(&mut fields, c.form.as_ref(), c.known.kind(), proxy, false);
         let record = self.b.expr(Expr::Record(fields));

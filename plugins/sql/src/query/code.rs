@@ -19,7 +19,8 @@ use std::mem;
 
 use flick_plugin::{Arena, Builder, Expr, Field, NodeId, Pat, Span, Ty};
 
-use super::{CaptureRole, Cx, FragmentTarget, OrderDef, Out, ProvidedTables, Query, ScopeDef, W};
+use super::null::Null;
+use super::{CaptureRole, Cx, ExprDef, FragmentTarget, OrderDef, Out, Query, ScopeDef, W};
 use crate::dialect::Dialect;
 
 /// The arena of `query`, the template's parameters declared as `declared`.
@@ -46,6 +47,15 @@ pub fn order_arena(cx: &mut Cx, def: &OrderDef) -> Arena {
     let mut b = Builder::new(whole);
     let mut e = Emit { cx, b: &mut b };
     let root = e.order_expr(def);
+    b.finish(root)
+}
+
+/// The arena of a `sql expr` block.
+pub fn expr_arena(cx: &mut Cx, def: &ExprDef) -> Arena {
+    let whole = cx.block.whole();
+    let mut b = Builder::new(whole);
+    let mut e = Emit { cx, b: &mut b };
+    let root = e.expr_fragment(def);
     b.finish(root)
 }
 
@@ -135,7 +145,7 @@ impl Emit<'_, '_, '_> {
             let cap = self.name(&format!("c{capture}"));
             tags = self.apply("Sql.Derive.add_scope_tags", vec![tags, cap]);
         }
-        let typing = self.fragment_typing(&def.target);
+        let typing = self.fragment_typing(&def.target, None);
         let data = self.scope_data(def);
         let builder = if def.has_joins {
             "Sql.Derive.scope_join"
@@ -147,13 +157,22 @@ impl Emit<'_, '_, '_> {
     }
 
     fn order_expr(&mut self, def: &OrderDef) -> NodeId {
-        let typing = self.fragment_typing(&def.target);
+        let typing = self.fragment_typing(&def.target, None);
         let data = self.order_data(def);
         let builder = match self.cx.dialect {
             Dialect::Postgres => "Sql.Derive.order_pg",
             Dialect::Sqlite => "Sql.Derive.order_sqlite",
         };
         let expr = self.apply(builder, vec![typing, data]);
+        self.wrap_bindings(expr)
+    }
+
+    fn expr_fragment(&mut self, def: &ExprDef) -> NodeId {
+        let dialect = self.dialect_proxy();
+        let null = self.null_proxy(&def.null);
+        let typing = self.fragment_typing(&def.target, Some(&def.w));
+        let data = self.expr_data(def);
+        let expr = self.apply("Sql.Derive.Ext.expr", vec![dialect, null, typing, data]);
         self.wrap_bindings(expr)
     }
 
@@ -233,6 +252,22 @@ impl Emit<'_, '_, '_> {
                     "typed_by",
                     vec![W::Proxy(c.proxy), W::Raw(self.capture_name(k))],
                 ));
+            } else if c.role == CaptureRole::SpliceExpr && c.form.is_none() {
+                checks.push(W::At(
+                    Box::new(W::ExtCall(
+                        "check_splice_param",
+                        vec![
+                            W::ExtCall("is_expr_of", vec![W::Raw(format!("c{k}"))]),
+                            W::Raw(match self.cx.dialect {
+                                Dialect::Postgres => "Sql.Derive.pg_dialect".into(),
+                                Dialect::Sqlite => "Sql.Derive.sqlite_dialect".into(),
+                            }),
+                            W::Proxy(c.proxy),
+                            W::Raw(format!("c{k}")),
+                        ],
+                    )),
+                    c.span,
+                ));
             }
         }
         for (k, l) in self.cx.literals.iter().enumerate() {
@@ -263,57 +298,9 @@ impl Emit<'_, '_, '_> {
         self.bind(bound, body)
     }
 
-    /// Construct a record value of the exact row type of table `table` using `a{var}`.
-    fn row_record(&mut self, var: usize, table: usize) -> NodeId {
-        let cols: Vec<(String, bool)> = self
-            .cx
-            .columns(table)
-            .iter()
-            .map(|c| (c.name.clone(), c.nullable))
-            .collect();
-        let fields = cols
-            .into_iter()
-            .map(|(name, nullable)| {
-                let alias = self.name(&format!("a{var}"));
-                let get = self.b.expr(Expr::Get {
-                    record: alias,
-                    label: name.clone(),
-                });
-                let mut val = self.apply("Sql.Derive.value", vec![get]);
-                if nullable {
-                    val = self.apply("Sql.Derive.maybe", vec![val]);
-                }
-                field(&name, val)
-            })
-            .collect();
-        self.b.expr(Expr::Record(fields))
-    }
-
-    fn provided_tables(&mut self, provided: &ProvidedTables) -> NodeId {
-        match provided {
-            ProvidedTables::Poly => self.name("row"),
-            ProvidedTables::Columns(var) => self.name(&format!("a{var}")),
-            ProvidedTables::SingleTable { var, alias, table } => {
-                let cols = self.name(&format!("a{var}"));
-                let row = self.row_record(*var, *table);
-                let alias_rec = self.b.expr(Expr::Record(vec![field(alias, row)]));
-                self.apply("Sql.Derive.overlay_tables", vec![cols, alias_rec])
-            }
-            ProvidedTables::Aliases(entries) => {
-                let fields = entries
-                    .iter()
-                    .map(|(alias, var, table)| {
-                        let row = self.row_record(*var, *table);
-                        field(alias, row)
-                    })
-                    .collect();
-                self.b.expr(Expr::Record(fields))
-            }
-        }
-    }
-
-    /// Phantom typing lambda `(tables -> Unit)` for `sql scope` and `sql order`.
-    fn fragment_typing(&mut self, target: &FragmentTarget) -> NodeId {
+    /// Phantom typing lambda `(tables -> Unit)` for `sql scope` / `sql order`,
+    /// or `(tables -> t)` for `sql expr`.
+    fn fragment_typing(&mut self, target: &FragmentTarget, result: Option<&W>) -> NodeId {
         let mut checks = mem::take(&mut self.cx.checks);
         self.push_value_checks(&mut checks);
         let whole = self.cx.block.whole();
@@ -333,13 +320,22 @@ impl Emit<'_, '_, '_> {
             matches!(
                 w,
                 W::At(inner, _)
-                    if matches!(inner.as_ref(), W::UseScope { .. } | W::UseOrder { .. })
+                    if matches!(
+                        inner.as_ref(),
+                        W::UseScope { .. }
+                            | W::UseOrder { .. }
+                            | W::SpliceExpr { .. }
+                            | W::UseExpr { .. }
+                    )
             )
         });
         check_nodes.extend(checks.iter().map(|w| self.w(w, whole)));
         let checks = self.b.expr(Expr::Items(check_nodes));
-        let unit = self.b.expr(Expr::Unit);
-        let checked = self.apply("Sql.Derive.checked", vec![checks, unit]);
+        let out_node = match result {
+            Some(w) => self.w(w, whole),
+            None => self.b.expr(Expr::Unit),
+        };
+        let checked = self.apply("Sql.Derive.checked", vec![checks, out_node]);
         let body = self.bind_table_columns(checked);
         let (param_name, labels): (&str, Vec<String>) = match target {
             FragmentTarget::Concrete(entries) => (
@@ -372,7 +368,11 @@ impl Emit<'_, '_, '_> {
                 .collect();
             self.b.ty(Ty::Record(fields))
         };
-        let output = self.b.ty(Ty::Name("Unit".into()));
+        let output = if result.is_some() {
+            self.b.ty(Ty::Wildcard)
+        } else {
+            self.b.ty(Ty::Name("Unit".into()))
+        };
         let ty = self.b.arrow(input, output);
         self.b.expr(Expr::Annot { expr: function, ty })
     }
@@ -439,7 +439,7 @@ impl Emit<'_, '_, '_> {
     }
 
     /// The row: each result, in `Option` when it may be `NULL`.
-    fn row(&mut self, columns: &[Out]) -> NodeId {
+    pub(super) fn row(&mut self, columns: &[Out]) -> NodeId {
         if columns.is_empty() {
             return self.name("Sql.Derive.nothing");
         }
@@ -447,8 +447,15 @@ impl Emit<'_, '_, '_> {
             .map(|c| {
                 let whole = self.cx.block.whole();
                 let mut value = self.w(&c.w, whole);
-                if c.null {
-                    value = self.apply("Sql.Derive.maybe", vec![value]);
+                match &c.null {
+                    Null::NonNull => {}
+                    Null::Nullable => {
+                        value = self.apply("Sql.Derive.maybe", vec![value]);
+                    }
+                    Null::Dynamic(_) => {
+                        let proxy = self.null_proxy(&c.null);
+                        value = self.apply("Sql.Derive.Ext.maybe_by", vec![proxy, value]);
+                    }
                 }
                 field(&c.label, value)
             })
