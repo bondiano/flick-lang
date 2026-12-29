@@ -1,11 +1,15 @@
-//! `flick agent`: what coding agents ask about a project, and what the
-//! project's `AGENTS.md` tells them about Flick. An answer goes to
-//! stdout, and the errors behind an incomplete one to stderr; with `--json`
-//! both are one value on stdout.
+//! `flick agent`: what coding agents ask about a project, the fixes they
+//! need no model for, and what the project tells them about Flick. An answer
+//! goes to stdout, and the errors behind an incomplete one to stderr; with
+//! `--json` both are one value on stdout.
 
+mod claude;
 mod context;
+pub(crate) mod diff;
 pub(crate) mod envelope;
+mod fix;
 mod init;
+mod insert;
 mod render;
 mod section;
 
@@ -85,6 +89,15 @@ pub fn agent(options: &AgentArguments, global: &GlobalArguments) -> ExitCode {
         AgentQuery::Init(options) => {
             let done = guarded(|| init::init(options, global));
             respond(name, json, global, done, render::init)
+        }
+        AgentQuery::Fix(options) if options.hook => {
+            let done = guarded(|| fix::hook(global));
+            // the form of the hook, whatever `--json` says
+            respond(name, false, global, done, render::hook)
+        }
+        AgentQuery::Fix(options) => {
+            let done = guarded(|| fix::fix(options, global));
+            respond(name, json, global, done, render::fix)
         }
     }
 }

@@ -184,7 +184,8 @@ fn refuse(outcome: Outcome, args: &CommandArguments) -> ExitCode {
     }
 }
 
-/// Commands that edit dependencies or check no module need no upfront `std`.
+/// Commands that edit dependencies, check no module or prepare it themselves
+/// need no upfront `std`.
 fn needs_upfront_std(cmd: &Commands) -> bool {
     !matches!(
         cmd,
@@ -203,7 +204,7 @@ fn needs_upfront_std(cmd: &Commands) -> bool {
             | Commands::Doctor(_)
             | Commands::External(_)
             | Commands::Agent(AgentArguments {
-                query: AgentQuery::Init(_),
+                query: AgentQuery::Init(_) | AgentQuery::Fix(_),
                 ..
             })
             | Commands::Migrate(MigrateArguments {
@@ -236,7 +237,7 @@ fn needs_upfront_builtins(cmd: &Commands) -> bool {
             | Commands::Doctor(_)
             | Commands::External(_)
             | Commands::Agent(AgentArguments {
-                query: AgentQuery::Init(_),
+                query: AgentQuery::Init(_) | AgentQuery::Fix(_),
                 ..
             })
             | Commands::Migrate(MigrateArguments {
@@ -360,7 +361,7 @@ fn dispatch(args: CommandArguments) -> ExitCode {
             }
         },
         Commands::Lsp(_) => lsp::serve(),
-        Commands::Mcp(_) => mcp::serve(global),
+        Commands::Mcp(o) => mcp::serve(&o, global),
         Commands::Repl(o) => commands::repl(&o, global),
         Commands::External(words) => external(&words, global),
     }

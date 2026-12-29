@@ -28,7 +28,7 @@ const FILES: [(&str, &str); 4] = [
 ];
 
 /// The one value of a run and its exit code.
-fn ask(dir: &Path, args: &[&str]) -> (Option<i32>, Value) {
+pub fn ask(dir: &Path, args: &[&str]) -> (Option<i32>, Value) {
     let out = flick_in(dir, args);
     let stdout = String::from_utf8(out.stdout).expect("utf-8");
     assert_eq!(stdout.matches('\n').count(), 1, "{args:?}: {stdout}");
@@ -44,7 +44,7 @@ fn context(dir: &Path, args: &[&str]) -> Value {
     value
 }
 
-fn schema() -> Value {
+pub fn schema() -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/public/schemas/agent-v1.json");
     serde_json::from_str(&fs::read_to_string(path).expect("schema")).expect("JSON")
 }
@@ -52,7 +52,7 @@ fn schema() -> Value {
 /// Where `value` is not what `schema` says, with the keywords the published
 /// one uses. A field it does not describe is an error here, though readers
 /// skip it: the schema would be out of date.
-fn mismatch(root: &Value, schema: &Value, value: &Value, at: &str) -> Option<String> {
+pub fn mismatch(root: &Value, schema: &Value, value: &Value, at: &str) -> Option<String> {
     let wrong = |why: &str| Some(format!("{at}: {why}: {value}"));
     if let Some(name) = schema["$ref"].as_str() {
         let name = name.strip_prefix("#/$defs/").expect("a definition");
