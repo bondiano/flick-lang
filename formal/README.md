@@ -596,8 +596,11 @@ signature and golden certificates.
   every statement, so none depends on how an assumed clause is read. The theorems start from the
   obligations: the checker of their certificates does not exist yet, and nothing here is replayed
   from the compiler. A term does not carry the types of its parts, which the compiler compares
-  too. Host files, modules with parameters, the shared standard library, the hash of a
-  definition's form and the match of the Rust code with the model are trusted.
+  too. There is one body for each name: the clauses of `@native`, and which of them a target
+  takes, are outside the model, and in the standard library the compiler compares them all, so
+  more than the model and never less. Host files, modules with parameters, the shared standard
+  library, that `canonical_body` forgets only names, places and what changes no value, as
+  `@inline`, and the match of the Rust code with the model are trusted.
 - **Early return from a Result function** (`Formal/Elab/Conversions.lean`).
   `typ_returnResult` types the two-arm core match after a pure error method
   has been selected, or with equal error types. `returnResult_ok` and

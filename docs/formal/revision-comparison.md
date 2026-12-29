@@ -261,7 +261,8 @@ With `--diagnostics json` the same is one event of the stream on standard error:
 - **The checker of the obligations.** The theorems start from the obligations. That an accepted certificate shows `domain`, `guarantee` or `body` needs that checker first (#2227, #2228).
 - **The range of each intermediate result.** `own` in the model speaks of the value. The checker also shows the ranges, and `hidden_range` is why it must: `x + 1 - 1` agrees with `x` at every `Int` and leaves the range on the way.
 - **Functions as values.** The results are about arguments and results without a function in them. With one they are the same up to the code in it (`Unchanged.returns_alike`).
-- **The Rust code of the comparison.** The model follows its rule for definitions, contracts and data types. The terms of the model do not carry the types of their parts, which the compiler compares too. The files of the host, modules with parameters, the shared standard library and the hash of a definition's form are outside the model.
+- **The Rust code of the comparison.** The model follows its rule for definitions, contracts and data types. The terms of the model do not carry the types of their parts, which the compiler compares too. The files of the host, modules with parameters and the shared standard library are outside the model. So is the canonical form of a definition: that `canonical_body` forgets only names, places and what changes no value, as `@inline`, is trusted.
+- **Clauses for the host.** The model has one body for each name. The clauses of `@native`, and which of them a target takes, are outside it; of a function in the standard library the compiler compares every clause and the Flick body, so more than the model there and never less.
 
 ## 9. Relation to other work
 
