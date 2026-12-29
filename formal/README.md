@@ -746,6 +746,26 @@ signature and golden certificates.
   equivalent in the core. The checker binds the parameter only to the dictionaries of closed
   derivations, and eta holds of each of them. Nor is a primitive dictionary whose global is no
   record covered.
+- **A function and its copy for known instances** (`Formal/Equiv/StepMatch.lean`,
+  `Formal/Equiv/Steps.lean`, `Formal/Equiv/Specialize.lean`, `Formal/Axioms/Specialize.lean`): a
+  compiler that specializes calls a copy of a function whose body has the dictionaries of known
+  instances in the places of its dictionary parameters. A `Rewrite` is one pure step of a closed
+  term anywhere in a program, under binders as well and in any number of places at once: a global
+  unfolds, a dictionary parameter gets its record, a method is projected (`DStep`). It keeps a typed
+  program typed (`Typ.fill`) and the literals it ends with (`Rewrite.prog`), so two closed terms
+  that rewrite to one term are contextually equivalent (`Equiv.ctxEquiv_of_rewrites`).
+  `Equiv.specialize` proves `f d₁ … dₖ` and the global `c` of the copy contextually equivalent when
+  every typed root gives `f` a function `λ δ₁ … λ δₖ. b` with a value `b`, the dictionaries step to
+  records `v₁ … vₖ`, and the body of `c` is a value that rewrites to a term `b[v₁ … vₖ]` rewrites to:
+  with methods projected, dictionaries made and other copies called. `Equiv.specialize_method` is
+  the case of a method of an instance and a global with its body. Types are erased in the core, so a
+  copy for types alone has the body of the function. Typing of the terms between the two needs that a
+  value matches the same typed patterns whatever stands in its holes (`PatTy.match_ctx`,
+  `Typ.arm_match_ctx`): a pattern reads no dictionary record. Not covered: a constant with
+  constraints whose body is no value (`b` runs when the dictionaries are passed); structural
+  `eq`, `compare`, `hash` and `show` as code over fields, whose dictionaries are globals the core
+  does not define; and the choice of copies by the compiler, which tests compare with the reference
+  VM.
 - **Module initialization** (`Formal/Equiv/Init.lean`, `Formal/Equiv/EtaInit.lean`,
   `Formal/Equiv/Gives.lean`): `docs/formal/core.md` makes top-level declarations nested lets,
   initialized once in dependency order at the pure stage, as both runtimes do, while the core
@@ -865,6 +885,9 @@ only `propext` and `Quot.sound` (no `Classical.choice`). `Formal/Axioms.lean` pi
 `Elab.Witness.lzSig`, `Equiv.o1a`, `Equiv.o1b`, `Equiv.o1c`, `Equiv.o1a_all`, `Equiv.o1c_all`,
 `Equiv.o2a_all`, `Equiv.EverySim.has`, `Equiv.o4`, `Equiv.o4_open`, `Equiv.eta`, `Equiv.eta_glob`, `Equiv.eta_glob_app`, `Equiv.eta_meth`, `Equiv.eta_meth_inst`, `Equiv.eta_meth_dict`, `Equiv.eta_meth_super`, `Equiv.Ends.init`, `Equiv.eta_glob_init`, `Equiv.eta_meth_init`, `Equiv.PSteps.det` and `Typ.pure_eval` with
 `#guard_msgs`, so `lake build` fails on a `sorry` or a new axiom.
+
+`Formal/Axioms/Specialize.lean` (imported by `Formal/Axioms.lean`) pins `Equiv.ctxEquiv_of_rewrites`,
+`Equiv.specialize` and `Equiv.specialize_method`.
 
 `Formal/Axioms/Leases.lean` (imported by `Formal/Axioms.lean`) pins `canonical_lease`,
 `useLease_preservation`, `lease_no_use_after_close`, `lease_result_free` and `lease_not_result`.
