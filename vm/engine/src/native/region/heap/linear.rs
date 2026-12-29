@@ -55,6 +55,10 @@ pub(in super::super) fn left_over(function: &CompiledFunction) -> BTreeMap<usize
             | Instr::GenerateStrict { dst, .. }
             | Instr::Apply { dst, .. }
             | Instr::Try { dst, .. }
+            | Instr::Handle { dst, .. }
+            | Instr::Perform { dst, .. }
+            | Instr::PerformScalar { dst, .. }
+            | Instr::PerformUnitMemo { dst, .. }
             | Instr::FromResult { dst, .. } => {
                 held.remove(dst);
             }
@@ -263,6 +267,17 @@ fn step_slots(instr: &Instr, slots: usize, held: &mut Held) -> Next {
             body,
             selector,
         } => return falls(take(&[*body, *selector]) && held.insert(*dst)),
+        Instr::Handle {
+            dst,
+            body,
+            operations,
+            ret,
+            errors: None,
+        } => {
+            let arms = operations.iter().map(|op| op.function);
+            let mut taken = arms.chain([*body]).chain(*ret);
+            return falls(taken.all(|slot| take(&[slot])) && held.insert(*dst));
+        }
         Instr::Recovery { dst, selected } => {
             return falls(selected.is_none_or(|body| take(&[body])) && held.insert(*dst));
         }

@@ -455,14 +455,27 @@ native builds (`native-regions` Cargo feature) without introducing `unsafe` in
   and the heap adopts them when the call returns. Any guard miss, trap or fuel
   boundary forgets the new objects and replays on the interpreted Engine
   (`vm/flick-vm/tests/native_regions.rs`, `flick/tests/cli/vm_native.rs`).
-  Performing an operation of class `tail` calls the closure of its arm. The
-  Engine looks the arm up before the call of the region, with the lookup of the
-  interpreter, and no handler can come or go during the call, since a region
-  leaves before `handle`. A region runs only arms from which no `perform` can be
-  reached: in the interpreter the handlers inside of the arm's own do not answer
-  there. Such an arm has no frame of its own, and what stops it in the middle
-  replays the whole call
-  (`vm/flick-vm/tests/native_regions_support/heap_operations.rs`).
+  Performing an operation of class `tail` calls the closure of its arm. For a
+  handler of the interpreter the Engine looks the arm up before the call of the
+  region, with the lookup of the interpreter; none of these can come or go during
+  the call. A region runs only arms from which no `perform` can be reached: in the
+  interpreter the handlers inside of the arm's own do not answer there. Such an
+  arm has no frame of its own, and what stops it in the middle replays the whole
+  call (`vm/flick-vm/tests/native_regions_support/heap_operations.rs`).
+  A region installs a handler itself when it is known which closures `handle`
+  gets. The handler is a new object, and an operation looks for one of these
+  before it asks for the arms above. For an arm of class `abort` or `control` the
+  functions up to the handler return one after the other, and each keeps what its
+  slots hold in a new object. The list of these objects, with the handler as the
+  last one, is the continuation. Going on with it runs, for each object, a copy of
+  the function that starts after the call. A continuation has one owner: the arm
+  may only call or drop the slot that holds it, or else the interpreter installs
+  the handler, as it does when a `try`, a strict generator or a list function can
+  be between an operation and its handler. A call that leaves native code turns
+  handlers, functions and continuations into those of the interpreter; one with
+  more than 64 continuations inside of each other is replayed instead
+  (`vm/flick-vm/tests/native_regions_support/heap_control.rs`, which leaves at
+  each point and compares with the Reference).
 - **Live hot-swap invalidation**: `NativeRegionCache` implements
   `RegionInvalidator`, evicting compiled native regions whenever a referenced
   binding is hot-swapped, rolled back, or unloaded (`vm/flick-vm/tests/hot_swap.rs`).

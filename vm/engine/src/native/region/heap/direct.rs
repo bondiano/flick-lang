@@ -10,6 +10,11 @@ use crate::opt_scalar_pass::match_static_global_closure;
 /// Where each instruction of a changed function was before, by its code.
 pub(super) type Origins = BTreeMap<usize, Vec<usize>>;
 
+/// Where the instruction at `pc` of the function `code` was before.
+pub(super) fn origin(origins: &Origins, code: usize, pc: usize) -> usize {
+    origins.get(&code).map_or(pc, |origins| origins[pc])
+}
+
 /// `bytecode` with every direct call taken, or the calls it falls back to when
 /// the guards may not hold or the function returns several values at once. A call
 /// under `try` always takes those.
@@ -56,11 +61,14 @@ fn direct(
             ])
         }
         Instr::TailCallDirect(op) if holds(bytecode, constants, op) => {
-            Some(vec![Instr::TailCall {
+            let call = Instr::TailCall {
                 dst: op.dsts[0],
                 code: op.code,
                 args: op.args.clone(),
-            }])
+            };
+            // never reached, but it ends the block, so that the fallback goes away
+            let after = (op.hit_pc > pc + 1).then_some(Instr::MatchFail);
+            Some([call].into_iter().chain(after).collect())
         }
         // the body is here already, and nothing but a debugger refuses it
         Instr::CallDirect(_)

@@ -17,11 +17,13 @@ use super::cut::{Cut, cut};
 use super::dictionaries::getters;
 use super::direct::{Origins, take_direct_calls};
 use super::generators::yielding;
+use super::handlers::Handlers;
 use super::loop_entries::{LoopEntries, add_loops};
 use super::loops::leaving;
 use super::make::{is_nominal, makes_object};
 use super::operations::{Operations, performed};
 use super::raise::raising;
+use super::rests::Rests;
 use super::{bigs, numbers, patterns, wide};
 use crate::opcode::{Instr, Prepared as EnginePrepared, ValueSource};
 use crate::opt_pc::compute_live_ref_counts;
@@ -54,6 +56,8 @@ pub(crate) struct HeapPlan {
     pub(super) comparers: Vec<Comparer>,
     /// The operations whose arm it can run.
     pub(super) operations: Operations,
+    pub(super) handlers: Handlers,
+    pub(super) rests: Rests,
     pub(super) cut: Cut,
 }
 
@@ -82,30 +86,49 @@ impl HeapPlan {
             admits(bytecode, instr)
         };
         let operations = Operations::of(&taken, covers);
-        let cut = cut(&mut taken, &mut origins, |bytecode, instr| {
-            covers(bytecode, instr) || operations.covers(instr)
-        });
+        let mut handlers = Handlers::of(&taken, &origins, covers);
+        let roots = roots(program);
+        let called = called(program, &loops, roots.clone());
+        let (whole, whole_origins) = (Arc::clone(&taken), origins.clone());
+        let (cut, closures, entries, rests) = loop {
+            let cut = cut(&mut taken, &mut origins, |bytecode, at, instr| {
+                covers(bytecode, instr)
+                    || operations.covers(instr)
+                    || handlers.covers(&whole_origins, at, instr)
+            });
+            let can_enter = |code: usize| called.contains(&code) && !cut.at_start.contains(&code);
+            let closures: BTreeSet<_> = (0..taken.functions.len())
+                .filter(|&code| taken.functions[code].params.len() == 2 && can_enter(code))
+                .collect();
+            let entries = RegionPlan::entries(&taken, first_loop, can_enter);
+            match Rests::add(&mut taken, &mut origins, &cut, &handlers, &closures, &roots) {
+                Ok(rests) => break (cut, closures, entries, rests),
+                Err(uncovered) => {
+                    handlers = handlers.without(&uncovered);
+                    (taken, origins) = (Arc::clone(&whole), whole_origins.clone());
+                }
+            }
+        };
         let bytecode = &*taken;
-        let can_enter = |code| !cut.at_start.contains(&code);
-        let mut entries = RegionPlan::entries(bytecode, first_loop, can_enter);
-        let called = called(program, &loops);
-        entries.retain(|entry| called.contains(&entry.code));
         // others make dictionaries as well
         let getters = getters(program);
         let mut needed = BTreeSet::new();
         let mut makers = BTreeSet::new();
         let mut ref_makers = BTreeSet::new();
         let mut counting = BTreeSet::new();
-        let closures: Vec<_> = (0..bytecode.functions.len())
-            .filter(|code| bytecode.functions[*code].params.len() == 2)
-            .filter(|code| called.contains(code) && !cut.at_start.contains(code))
-            .collect();
         let mut comparers = comparers(bytecode, &cut);
         comparers.retain(|comparer| called.contains(&comparer.direct));
         let directs: Vec<_> = comparers.iter().map(|comparer| comparer.direct).collect();
         for entry in &entries {
             let runs = |op| operations.runs(op);
-            let reached = reachable(bytecode, &closures, &directs, &getters, runs, entry.code);
+            let is_own = |op| handlers.answers(op).next().is_some();
+            let reached = reachable(
+                bytecode,
+                (&closures, &directs, &getters),
+                (&runs, &is_own),
+                &rests,
+                entry.code,
+            );
             let has = |is_wanted: &dyn Fn(&Instr) -> bool| {
                 (reached.iter()).any(|&code| {
                     let instructions = &bytecode.functions[code].instructions;
@@ -113,7 +136,9 @@ impl HeapPlan {
                 })
             };
             // the state of a call also has the share of the fuel a loop may take
-            if entry.code >= first_loop || has(&|instr| makes(bytecode, instr)) {
+            if entry.code >= first_loop
+                || has(&|instr| makes(bytecode, instr) || handlers.runs(instr))
+            {
                 makers.insert(entry.code);
                 counting.extend(reached.iter().copied());
             }
@@ -148,6 +173,8 @@ impl HeapPlan {
             getters,
             comparers,
             operations,
+            handlers,
+            rests,
             cut,
         }
     }
@@ -301,14 +328,18 @@ const fn is_inline_op(op: BinOp) -> bool {
     }
 }
 
-/// The functions that a run from the entry still calls, and those of `loops` that it
-/// runs. A function that became a part of all its callers stays in the program, and
-/// so does a global that no code reads.
-fn called(program: &EnginePrepared, loops: &LoopEntries) -> BTreeSet<usize> {
-    let mut roots: Vec<_> = (program.root.iter().chain([&program.entry]))
+/// The functions that a run starts with.
+fn roots(program: &EnginePrepared) -> Vec<usize> {
+    (program.root.iter().chain([&program.entry]))
         .map(|&global| program.globals[global])
         .chain(program.held.iter().copied())
-        .collect();
+        .collect()
+}
+
+/// The functions that a run from `roots` still calls, and those of `loops` that it
+/// runs. A function that became a part of all its callers stays in the program, and
+/// so does a global that no code reads.
+fn called(program: &EnginePrepared, loops: &LoopEntries, mut roots: Vec<usize>) -> BTreeSet<usize> {
     let counts = loop {
         let counts = compute_live_ref_counts(program, &roots);
         let before = roots.len();
@@ -330,20 +361,20 @@ fn called(program: &EnginePrepared, loops: &LoopEntries) -> BTreeSet<usize> {
 }
 
 /// The functions `code` can run, itself included, when a closure can be any of
-/// `closures`, a sort calls any of `comparers` and an operation those of `performs`.
+/// `closures`, a sort calls any of `comparers` and an operation those of `performs`, or
+/// any closure if native code can answer it itself, as `is_own` says.
 fn reachable<Runs: Iterator<Item = usize>>(
     bytecode: &EnginePrepared,
-    closures: &[usize],
-    comparers: &[usize],
-    getters: &BTreeSet<usize>,
-    performs: impl Fn(usize) -> Runs,
+    (closures, comparers, getters): (&BTreeSet<usize>, &[usize], &BTreeSet<usize>),
+    (performs, is_own): (impl Fn(usize) -> Runs, impl Fn(usize) -> bool),
+    rests: &Rests,
     code: usize,
 ) -> BTreeSet<usize> {
     let mut reached = BTreeSet::from([code]);
     let mut work = vec![code];
     let mut any_closure = false;
     while let Some(code) = work.pop() {
-        let mut found = Vec::new();
+        let mut found: Vec<_> = rests.of(code).collect();
         for instr in &bytecode.functions[code].instructions {
             let applies = match instr {
                 Instr::Apply { .. }
@@ -351,9 +382,10 @@ fn reachable<Runs: Iterator<Item = usize>>(
                 | Instr::ListCb { .. }
                 | Instr::ListSortBy { .. }
                 | Instr::RefModify { .. }
+                | Instr::Handle { .. }
                 | Instr::Try { .. } => true,
                 Instr::Method { field, .. } => getters.contains(field),
-                _ => false,
+                _ => performed(instr).is_some_and(|(_, op, _)| is_own(op)),
             };
             match instr {
                 Instr::Call { code, .. }

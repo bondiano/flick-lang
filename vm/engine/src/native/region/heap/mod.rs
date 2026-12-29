@@ -20,7 +20,9 @@ pub(super) mod emit;
 mod equality;
 pub(crate) mod exits;
 pub(super) mod generators;
+mod handlers;
 pub(crate) mod host;
+pub(crate) mod left;
 pub(super) mod linear;
 mod lists;
 pub(crate) mod loop_entries;
@@ -33,21 +35,29 @@ pub(super) mod operations;
 pub(super) mod patterns;
 pub(super) mod raise;
 mod reads;
+pub(super) mod rests;
+mod resume;
 pub(crate) mod run;
+mod sections;
 pub(super) mod select;
 mod slices;
 pub(super) mod sorts;
 pub(super) mod strings;
+pub(super) mod suspend;
 mod texts;
 pub(super) mod wide;
 
 use std::collections::BTreeSet;
+use std::ops::Range;
 
 use self::comparers::Comparer;
 use self::cut::Cut;
 use self::direct::Origins;
 use self::exits::Place;
+use self::handlers::Handlers;
 use self::host::RegionHost;
+use self::rests::Rests;
+use super::emit::EmitContext;
 use crate::opcode::CompiledFunction;
 
 /// Imports of a region module, in the order of their indices.
@@ -79,6 +89,11 @@ const FN_APPEND: u32 = FN_JOIN + 1;
 const FN_ADD: u32 = FN_APPEND + 1;
 const FN_WIDE: u32 = FN_ADD + 1;
 const FN_LOG_CELL: u32 = FN_WIDE + 1;
+/// Those of `resume`, which a module has if it installs handlers.
+const FN_FIND: u32 = FN_LOG_CELL + 1;
+const FN_ANSWER: u32 = FN_FIND + 1;
+const FN_SETTLE: u32 = FN_ANSWER + 1;
+const FN_RESUME: u32 = FN_SETTLE + 1;
 
 /// Whether calling `function` changes nothing a region could notice.
 pub(super) const fn reads_only(function: u32) -> bool {
@@ -88,6 +103,19 @@ pub(super) const fn reads_only(function: u32) -> bool {
 /// The locals `function` needs over the heap besides those it has.
 pub(super) fn locals(function: &CompiledFunction) -> usize {
     patterns::locals(function) + cells::locals(function)
+}
+
+/// How many parameters the native code of the function `code` has.
+pub(super) fn params(ctx: &EmitContext<'_>, code: usize) -> usize {
+    if ctx.heap.rests.contains(code) {
+        return 2;
+    }
+    ctx.bytecode.functions[code].params.len()
+}
+
+/// Where the function `code` can be suspended.
+pub(super) fn stops(ctx: &EmitContext<'_>, code: usize) -> BTreeSet<usize> {
+    ctx.heap.rests.stops(ctx.bytecode, ctx.heap.origins, code)
 }
 
 /// The most fields of an object made here; the size of its block fits a class.
@@ -103,8 +131,10 @@ pub(crate) struct HeapContext<'a> {
     getters: &'a BTreeSet<usize>,
     /// The functions that can leave a loop they do not run.
     leaving: &'a BTreeSet<usize>,
-    /// The first of the functions that only run a loop, which come last.
-    first_loop: usize,
+    /// The functions that only run a loop.
+    loops: Range<usize>,
+    handlers: &'a Handlers,
+    pub(super) rests: &'a Rests,
     /// The functions that add items to a list they do not make.
     yielding: &'a BTreeSet<usize>,
     /// The functions that an error can leave.

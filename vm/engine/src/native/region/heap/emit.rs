@@ -21,7 +21,7 @@ use super::patterns::emit_match;
 use super::strings::{self, emit_ordering};
 use super::{
     IMP_CLOSURE_CODE, IMP_FIELD_SLOT, bigs, cells, loops, make, numbers, operations, raise, reads,
-    wide,
+    suspend, wide,
 };
 use crate::opcode::Instr;
 
@@ -130,7 +130,8 @@ pub(in super::super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr:
                 || generators::emit_instr(em, pc, instr)
                 || raise::emit_instr(em, pc, instr)
                 || cells::emit_instr(em, pc, instr)
-                || operations::emit_instr(em, instr)
+                || operations::emit_instr(em, pc, instr)
+                || suspend::emit_instr(em, pc, instr)
                 || make::emit_instr(em, instr)
                 || bigs::emit_instr(em, instr)
                 || numbers::emit_instr(em, instr)

@@ -51,7 +51,7 @@ pub(in super::super) fn yielding(
 /// Starts a list for the items of the loop that runs `code` when the machine enters
 /// it, which adds them to those it has. `scratch` is a free local.
 pub(super) fn emit_own_items(em: &mut FnEmitter<'_, '_>, code: usize, scratch: u32) {
-    if em.code >= em.ctx.heap.first_loop && em.ctx.heap.yielding.contains(&code) {
+    if em.ctx.heap.loops.contains(&em.code) && em.ctx.heap.yielding.contains(&code) {
         emit_empty(em, scratch);
         push_ops(em, &[I::LocalGet(scratch), I::GlobalSet(GL_ITEMS)]);
     }

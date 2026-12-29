@@ -125,9 +125,13 @@ impl FnEmitter<'_, '_> {
 pub(crate) fn emit_function_body(ctx: &mut EmitContext<'_>, code: usize) -> Body {
     let (blocks, mut em) = new_fn_emitter(ctx, code);
     let params = em.ctx.bytecode.functions[code].params.clone();
-    for (pidx, slot) in params.iter().enumerate() {
-        em.f.instruction(&Instruction::LocalGet(u32::try_from(pidx).expect("pidx")));
-        em.f.instruction(&Instruction::LocalSet(em.slot(*slot)));
+    if em.ctx.heap.rests.contains(code) {
+        heap::suspend::emit_start(&mut em, &params);
+    } else {
+        for (pidx, slot) in params.iter().enumerate() {
+            em.f.instruction(&Instruction::LocalGet(u32::try_from(pidx).expect("pidx")));
+            em.f.instruction(&Instruction::LocalSet(em.slot(*slot)));
+        }
     }
 
     emit_body_blocks(&mut em, &blocks);
@@ -143,7 +147,8 @@ fn new_fn_emitter<'a, 'b>(
     code: usize,
 ) -> (Vec<(usize, usize)>, FnEmitter<'a, 'b>) {
     let func = &ctx.bytecode.functions[code];
-    let param_count = u32::try_from(func.params.len()).expect("param_count fits u32");
+    let params = heap::params(ctx, code);
+    let param_count = u32::try_from(params).expect("param_count fits u32");
     let slots_base = param_count;
     let scratch_base = slots_base + u32::try_from(func.slots).expect("slots fits u32");
 
@@ -160,6 +165,7 @@ fn new_fn_emitter<'a, 'b>(
         | Instr::Try { .. }
         | Instr::RefModify { .. }
         | Instr::GenerateStrict { .. }
+        | Instr::Handle { .. }
         | Instr::Perform { .. }
         | Instr::PerformScalar { .. }
         | Instr::PerformUnitMemo { .. } => true,
@@ -181,7 +187,7 @@ fn new_fn_emitter<'a, 'b>(
         (2, ValType::F64),
         (pattern_locals, ValType::I64),
     ];
-    let mut f = Body::new(func.params.len(), locals);
+    let mut f = Body::new(params, locals);
     f.slots = slots_base..scratch_base;
 
     let cb_locals = has_list_cb.then(|| {
@@ -198,6 +204,7 @@ fn new_fn_emitter<'a, 'b>(
         ]
     });
 
+    let stops = heap::stops(ctx, code);
     let em = FnEmitter {
         ctx,
         code,
@@ -217,7 +224,7 @@ fn new_fn_emitter<'a, 'b>(
         cb_locals,
         blocks_count: blocks.len(),
         left_over: left_over(func),
-        exits: Exits::of(func),
+        exits: Exits::of(func, stops),
         bb_of_pc,
         dispatch_depth: 0,
         has_self_tail,

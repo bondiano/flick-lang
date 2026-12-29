@@ -5,10 +5,8 @@ use std::sync::Arc;
 
 use flick_vm_core::flat::UNKNOWN_TABLE_IDX;
 use wasm_encoder::{
-    BlockType, BranchHints, CodeSection, ConstExpr, ElementSection, Elements, EntityType,
-    ExportKind, ExportSection, Function, FunctionSection, GlobalSection, GlobalType, ImportSection,
-    Instruction, MemorySection, MemoryType, Module, RefType, TableSection, TableType, TypeSection,
-    ValType,
+    BlockType, BranchHints, CodeSection, Function, FunctionSection, Instruction, MemorySection,
+    Module, TypeSection, ValType,
 };
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use wasmparser::{Operator, Parser, Payload, Validator};
@@ -20,40 +18,26 @@ use super::super::facts::RegionFacts;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use super::super::hot::HotCall;
 use super::super::layout::{
-    BAILOUT_LEAVE, GL_BAILOUT_CODE, GL_CACHE_BASE, GL_FUEL, GL_HEAP_BASE, GL_NOTES, GL_UNWIND_LOOP,
-    TAG_MASK, TAG_SHIFT, TAG_STATIC_CLOSURE, mem0, val_uninit,
+    BAILOUT_LEAVE, GL_BAILOUT_CODE, GL_CACHE_BASE, GL_HEAP_BASE, TAG_MASK, TAG_SHIFT,
+    TAG_STATIC_CLOSURE, mem0,
 };
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use super::super::select::RegionPlan;
 use super::exits::{self, Place};
 use super::host::RegionHost;
+use super::sections::{
+    HEAP_PAGES, TY_APPLY, TY_EMPTY, TY_NUMBER, TY_ORDER, TY_RELEASE, TY_RESET, TY_REUSE, TY_SETTLE,
+    TY_SORT, TY_STRING, TY_UNIQUE, TY_WIDE, TYPES, closure_table, exports, fixed_types, globals,
+    imports, index, memory,
+};
 use super::select::HeapPlan;
 use super::{
-    FN_ADD, FN_ALLOC, FN_APPEND, FN_EMPTY, FN_EQUAL, FN_JOIN, FN_LOG_CELL, FN_NO_CODE, FN_RELEASE,
-    FN_REUSE, FN_STRING, FN_UNIQUE, FN_WIDE, HeapContext, IMP_CLOSURE_CODE, IMP_FIELD_SLOT,
-    IMP_GROW, IMP_KEEP, IMP_LOG_FULL, IMP_METHOD, IMP_NUMBER, IMP_TEXT, cells, comparers, emit,
-    equality, lists, objects, sorts, strings, wide,
+    FN_ADD, FN_ALLOC, FN_ANSWER, FN_APPEND, FN_EMPTY, FN_EQUAL, FN_FIND, FN_JOIN, FN_LOG_CELL,
+    FN_RELEASE, FN_RESUME, FN_REUSE, FN_SETTLE, FN_STRING, FN_UNIQUE, FN_WIDE, HeapContext,
+    IMP_CLOSURE_CODE, IMP_KEEP, cells, comparers, emit, equality, lists, objects, resume, sorts,
+    strings, wide,
 };
 use crate::native::backend::RegionImage;
-
-const TY_FIELD_SLOT: u32 = 0;
-/// From one number to another: `alloc` and most imports.
-const TY_NUMBER: u32 = 1;
-const TY_APPLY: u32 = 2;
-const TY_RESET: u32 = 3;
-const TY_RELEASE: u32 = 4;
-const TY_EMPTY: u32 = 5;
-const TY_REUSE: u32 = 6;
-const TY_UNIQUE: u32 = 7;
-const TY_TEXT: u32 = 8;
-const TY_ORDER: u32 = 9;
-const TY_STRING: u32 = 10;
-const TY_NUMBER_OP: u32 = 11;
-const TY_WIDE: u32 = 12;
-const TY_SORT: u32 = 13;
-const TYPES: u32 = 14;
-
-/// The heap commits its own pages, so the module may reach all of them.
-const HEAP_PAGES: u64 = 1 << 16;
 
 /// Encodes the regions of a plan, and tells where their functions can be left.
 ///
@@ -69,11 +53,19 @@ const HEAP_PAGES: u64 = 1 << 16;
 pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), String> {
     let bytecode = &*heap_plan.bytecode;
     let plan = &heap_plan.regions;
-    let facts = &RegionFacts::analyze(&heap_plan.program, bytecode, plan, &heap_plan.cut);
+    let facts = &RegionFacts::analyze(
+        &heap_plan.program,
+        bytecode,
+        plan,
+        &heap_plan.cut,
+        &heap_plan.rests,
+    );
+    let places = exits::first_places(bytecode);
     let helpers = if heap_plan.makers.is_empty() {
         Vec::new()
     } else {
-        helpers()
+        // the last place is that of a part of a continuation
+        helpers((!heap_plan.handlers.is_empty()).then_some(places.len() - 1))
     };
     let first = index(FN_EQUAL + 1, helpers.len());
     let mut types = fixed_types();
@@ -100,7 +92,11 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
     let mut func_index_by_code = BTreeMap::new();
     for (at, &code) in plan.functions.iter().enumerate() {
         func_index_by_code.insert(code, index(first, at));
-        functions.function(type_of(&mut types, bytecode.functions[code].params.len()));
+        functions.function(if heap_plan.rests.contains(code) {
+            TY_APPLY
+        } else {
+            type_of(&mut types, bytecode.functions[code].params.len())
+        });
     }
     let entry_base = index(first, plan.functions.len());
     for entry in &plan.entries {
@@ -148,7 +144,9 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
             counting: &heap_plan.counting,
             getters: &heap_plan.getters,
             leaving: &heap_plan.leaving,
-            first_loop: heap_plan.first_loop,
+            loops: heap_plan.first_loop..heap_plan.first_loop + heap_plan.loops.len(),
+            handlers: &heap_plan.handlers,
+            rests: &heap_plan.rests,
             yielding: &heap_plan.yielding,
             raising: &heap_plan.raising,
             cut: &heap_plan.cut,
@@ -157,7 +155,7 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
             sort: reset + 2,
             stores: 0,
             origins: &heap_plan.origins,
-            places: exits::closure_places(bytecode),
+            places,
             host: RegionHost::new(bytecode),
         },
     };
@@ -240,94 +238,10 @@ fn hot_calls(plan: &RegionPlan, mut bases: (u32, u32), budget: u32) -> Vec<HotCa
     calls.collect()
 }
 
-const fn memory(maximum: Option<u64>) -> MemoryType {
-    MemoryType {
-        minimum: 0,
-        maximum,
-        memory64: false,
-        shared: false,
-        page_size_log2: None,
-    }
-}
-
-fn imports() -> ImportSection {
-    debug_assert_eq!((IMP_FIELD_SLOT, IMP_CLOSURE_CODE), (0, 1));
-    debug_assert_eq!((IMP_GROW, IMP_LOG_FULL), (2, 3));
-    debug_assert_eq!((IMP_METHOD, IMP_TEXT, IMP_NUMBER, IMP_KEEP), (4, 5, 6, 7));
-    let mut imports = ImportSection::new();
-    for (name, ty) in [
-        ("field_slot", TY_FIELD_SLOT),
-        ("closure_code", TY_NUMBER),
-        ("grow", TY_NUMBER),
-        ("log_full", TY_NUMBER),
-        ("method", TY_FIELD_SLOT),
-        ("text", TY_TEXT),
-        ("number", TY_NUMBER_OP),
-        ("keep", TY_NUMBER_OP),
-    ] {
-        imports.import("flick_vm", name, EntityType::Function(ty));
-    }
-    if SHARES_MEMORY {
-        imports.import("flick_vm", "memory", memory(None));
-    }
-    imports
-}
-
-/// The types whose indices are constants.
-fn fixed_types() -> TypeSection {
-    let mut types = TypeSection::new();
-    types
-        .ty()
-        .function([ValType::I32, ValType::I32], [ValType::I32]);
-    types.ty().function([ValType::I32], [ValType::I32]);
-    types
-        .ty()
-        .function([ValType::I64, ValType::I64], [ValType::I64]);
-    types.ty().function(
-        [
-            ValType::I32,
-            ValType::I32,
-            ValType::I64,
-            ValType::I32,
-            ValType::I32,
-        ],
-        [],
-    );
-    types.ty().function([ValType::I32], []);
-    types.ty().function([ValType::I64], [ValType::I64]);
-    types
-        .ty()
-        .function([ValType::I64, ValType::I32], [ValType::I32]);
-    types.ty().function([ValType::I64], [ValType::I32]);
-    types
-        .ty()
-        .function([ValType::I32, ValType::I64, ValType::I64], [ValType::I32]);
-    types
-        .ty()
-        .function([ValType::I64, ValType::I64], [ValType::I32]);
-    types.ty().function([ValType::I32], [ValType::I64]);
-    types
-        .ty()
-        .function([ValType::I32, ValType::I64, ValType::I64], [ValType::I64]);
-    types
-        .ty()
-        .function([ValType::I64, ValType::I32], [ValType::I64]);
-    types.ty().function(
-        [
-            ValType::I64,
-            ValType::I64,
-            ValType::I64,
-            ValType::I32,
-            ValType::I32,
-        ],
-        [ValType::I64],
-    );
-    types
-}
-
-/// The functions that manage blocks: the index, the type and the body of each.
-fn helpers() -> Vec<(u32, u32, Vec<u8>)> {
-    let helpers = [
+/// The functions that manage blocks: the index, the type and the body of each. With them
+/// come those for handlers, if there are any: their parts are left at `place`.
+fn helpers(place: Option<usize>) -> Vec<(u32, u32, Vec<u8>)> {
+    let mut helpers = vec![
         (FN_ALLOC, TY_NUMBER, objects::alloc()),
         (FN_RELEASE, TY_RELEASE, objects::release()),
         (FN_EMPTY, TY_EMPTY, objects::empty()),
@@ -339,121 +253,29 @@ fn helpers() -> Vec<(u32, u32, Vec<u8>)> {
         (FN_ADD, TY_APPLY, lists::add()),
         (FN_WIDE, TY_WIDE, wide::wide()),
         (FN_LOG_CELL, TY_RELEASE, cells::log()),
-    ]
-    .map(|(at, ty, body)| (at, ty, body.finish()));
+    ];
+    if let Some(place) = place {
+        let place = i32::try_from(place).expect("places fit i32");
+        helpers.extend([
+            (FN_FIND, TY_NUMBER, resume::find()),
+            (FN_ANSWER, TY_STRING, resume::answer()),
+            (FN_SETTLE, TY_SETTLE, resume::settle(place)),
+            (FN_RESUME, TY_APPLY, resume::resume(place)),
+        ]);
+    }
     debug_assert!(
         (FN_ALLOC..)
             .zip(&helpers)
             .all(|(at, helper)| at == helper.0)
     );
-    helpers.into()
-}
-
-fn index(base: u32, at: usize) -> u32 {
-    base + u32::try_from(at).expect("indices fit u32")
-}
-
-fn closure_table(
-    plan: &HeapPlan,
-    func_index_by_code: &BTreeMap<usize, u32>,
-) -> (TableSection, ElementSection) {
-    let bytecode = &plan.bytecode;
-    // every code has a place, so a closure leads to its own without a search
-    let table_len = u64::try_from(bytecode.functions.len()).expect("functions fit u64");
-    let mut tables = TableSection::new();
-    tables.table(TableType {
-        element_type: RefType::FUNCREF,
-        minimum: table_len,
-        maximum: Some(table_len),
-        table64: false,
-        shared: false,
-    });
-    let targets: Vec<u32> = (bytecode.functions.iter().enumerate())
-        .map(|(code, function)| match func_index_by_code.get(&code) {
-            Some(&index) if function.params.len() == 2 && !plan.cut.at_start.contains(&code) => {
-                index
-            }
-            _ => FN_NO_CODE,
-        })
-        .collect();
-    let mut elements = ElementSection::new();
-    elements.active(
-        Some(0),
-        &ConstExpr::i32_const(0),
-        Elements::Functions(targets.into()),
-    );
-    (tables, elements)
-}
-
-fn exports(
-    plan: &RegionPlan,
-    global_slot_by_idx: &BTreeMap<usize, u32>,
-    entry_base: u32,
-    reset: u32,
-) -> ExportSection {
-    let mut exports = ExportSection::new();
-    exports.export("memory", ExportKind::Memory, 0);
-    exports.export("__reset_state", ExportKind::Func, reset);
-    exports.export("__bailout_code", ExportKind::Global, GL_BAILOUT_CODE);
-    exports.export("__unwind_loop", ExportKind::Global, GL_UNWIND_LOOP);
-    exports.export("__fuel", ExportKind::Global, GL_FUEL);
-    exports.export("__notes", ExportKind::Global, GL_NOTES);
-    if SHARES_MEMORY {
-        exports.export("__heap_base", ExportKind::Global, GL_HEAP_BASE);
-    }
-    for (global, slot) in global_slot_by_idx {
-        exports.export(&format!("__g_{global}"), ExportKind::Global, *slot);
-    }
-    for (at, entry) in plan.entries.iter().enumerate() {
-        exports.export(
-            &format!("entry_{}", entry.code),
-            ExportKind::Func,
-            index(entry_base, at),
-        );
-    }
-    exports
-}
-
-/// The globals every region has, in the order of `layout`, then the globals of
-/// the program and the caches.
-fn globals(program_globals: usize, end: u32) -> GlobalSection {
-    let mut section = GlobalSection::new();
-    let mut add = |val_type: ValType, value: &ConstExpr| {
-        let ty = GlobalType {
-            val_type,
-            mutable: true,
-            shared: false,
-        };
-        section.global(ty, value);
-    };
-    add(ValType::I32, &ConstExpr::i32_const(0)); // GL_EXECUTION
-    add(ValType::I32, &ConstExpr::i32_const(0)); // GL_STATE
-    add(ValType::I32, &ConstExpr::i32_const(0)); // GL_BAILOUT_CODE
-    add(ValType::I64, &ConstExpr::i64_const(0)); // GL_FUEL
-    add(ValType::I32, &ConstExpr::i32_const(0)); // GL_HOOK_FLAGS
-    add(ValType::I32, &ConstExpr::i32_const(-1)); // GL_UNWIND_LOOP
-    add(ValType::I32, &ConstExpr::i32_const(0)); // GL_UNWIND_HAS_VAL
-    add(ValType::I64, &ConstExpr::i64_const(0)); // GL_UNWIND_VAL
-    add(ValType::I32, &ConstExpr::i32_const(i32::MAX)); // GL_STACK_BUDGET
-    add(ValType::I32, &ConstExpr::i32_const(0)); // GL_HEAP_BASE
-    add(ValType::I64, &ConstExpr::i64_const(0)); // GL_ITEMS
-    for _ in 0..program_globals {
-        add(
-            ValType::I64,
-            &ConstExpr::i64_const(val_uninit().cast_signed()),
-        );
-    }
-    let first_cache = GL_CACHE_BASE as usize + program_globals;
-    for _ in first_cache..end as usize {
-        // no shape and no code has this key
-        add(ValType::I64, &ConstExpr::i64_const(-1));
-    }
-    section
+    (helpers.into_iter())
+        .map(|(at, ty, body)| (at, ty, body.finish()))
+        .collect()
 }
 
 /// What a closure runs whose function is not compiled: the interpreter goes on at
-/// the start of that. Its number is that of its place, as `exits::closure_places`
-/// has them.
+/// the start of that. Its number is that of its place, as `exits::first_places` has
+/// them.
 fn no_code() -> Function {
     let (closure, argument) = (0, 1);
     let mut function = Function::new([]);

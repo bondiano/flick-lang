@@ -12,6 +12,8 @@ mod heap_bigs;
 mod heap_builds;
 #[path = "native_regions_support/heap_callbacks.rs"]
 mod heap_callbacks;
+#[path = "native_regions_support/heap_control.rs"]
+mod heap_control;
 #[path = "native_regions_support/heap_dictionaries.rs"]
 mod heap_dictionaries;
 #[path = "native_regions_support/heap_equality.rs"]

@@ -9,11 +9,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::{mem, slice};
 
-use flick_vm_core::Error;
-use flick_vm_core::flat::native_objects::Kept;
-use flick_vm_core::flat::{
-    FlatHeap, FlatVal, OBJ_LIST_ITER, OBJ_REUSE_TOKEN, OBJ_VAR_CELL, word0_kind,
-};
 use wasm_encoder::Instruction as I;
 
 use super::super::emit_calls::FnEmitter;
@@ -21,10 +16,11 @@ use super::super::emit_ops_arith::push_ops;
 use super::super::layout::{BAILOUT_LEAVE, GL_BAILOUT_CODE};
 use super::IMP_KEEP;
 use super::cells::without_value;
+use super::direct::origin;
 use super::linear::{Held, held_before};
+use super::operations::performed;
+use super::suspend::{Stop, emit_stop};
 use super::wide::is_number;
-use crate::flat_list::take_items;
-use crate::machine_state::{ColdEnd, End, LoopState};
 use crate::opcode::{CompiledFunction, Instr, Prepared as EnginePrepared};
 
 /// The most slots a function can hold where it is left. Each way out has code
@@ -34,20 +30,22 @@ pub(super) const MOST_HELD: usize = 64;
 /// Where a function can be left.
 #[derive(Debug)]
 pub(crate) struct Place {
-    code: usize,
+    pub(super) code: usize,
     /// Where the interpreter goes on.
-    pc: usize,
-    waits: Waits,
+    pub(super) pc: usize,
+    pub(super) waits: Waits,
     /// The slots that hold something, and whether that is the number of an
     /// `Int64`. The arguments of a loop, or the list of a generator, come after
     /// the others.
-    slots: Vec<(usize, bool)>,
+    pub(super) slots: Vec<(usize, bool)>,
 }
 
 /// What a function that is left waits for.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Waits {
+pub(super) enum Waits {
     Nothing,
+    /// It is no function but a part of a continuation.
+    Part,
     Call {
         dst: usize,
     },
@@ -63,8 +61,15 @@ enum Waits {
 }
 
 /// The start of each function of a closure, by its code, for the closures that lead
-/// to no code here. The others have a place that nothing uses.
-pub(super) fn closure_places(bytecode: &EnginePrepared) -> Vec<Place> {
+/// to no code here. The others have a place that nothing uses. The last place is that of
+/// each part of a continuation.
+pub(super) fn first_places(bytecode: &EnginePrepared) -> Vec<Place> {
+    let part = Place {
+        code: 0,
+        pc: 0,
+        waits: Waits::Part,
+        slots: vec![(0, false)],
+    };
     (bytecode.functions.iter().enumerate())
         .map(|(code, function)| Place {
             code,
@@ -75,6 +80,7 @@ pub(super) fn closure_places(bytecode: &EnginePrepared) -> Vec<Place> {
                 _ => Vec::new(),
             },
         })
+        .chain([part])
         .collect()
 }
 
@@ -87,19 +93,25 @@ pub(in super::super) struct Exits {
     /// By twice the place in the bytecode, and one more for a call that is
     /// running.
     numbers: BTreeMap<usize, usize>,
-    /// Their numbers among all places.
-    places: Vec<usize>,
+    places: Vec<Stop>,
+    /// Where the function can be suspended.
+    stops: BTreeSet<usize>,
 }
 
 impl Exits {
-    pub(in super::super) fn of(function: &CompiledFunction) -> Self {
+    pub(in super::super) fn of(function: &CompiledFunction, stops: BTreeSet<usize>) -> Self {
         Self {
             pc: 0,
             before: held_before(function, MOST_HELD),
-            without_value: without_value(function),
+            without_value: without_value(function, &stops),
             numbers: BTreeMap::new(),
             places: Vec::new(),
+            stops,
         }
+    }
+
+    pub(super) const fn stops(&self) -> &BTreeSet<usize> {
+        &self.stops
     }
 
     /// Whether a variable can be without its value at `pc`.
@@ -123,7 +135,12 @@ impl FnEmitter<'_, '_> {
     /// when that is only a part of an instruction.
     pub(super) fn way_out_after(&mut self, pc: usize) -> Option<u32> {
         let waits = match self.ctx.bytecode.functions[self.code].instructions[pc] {
-            Instr::Call { dst, .. } | Instr::Apply { dst, .. } => Waits::Call { dst },
+            Instr::Call { dst, .. }
+            | Instr::Apply { dst, .. }
+            | Instr::Handle { dst, .. }
+            | Instr::Perform { dst, .. }
+            | Instr::PerformScalar { dst, .. }
+            | Instr::PerformUnitMemo { dst, .. } => Waits::Call { dst },
             Instr::Loop {
                 dst,
                 id,
@@ -150,9 +167,19 @@ impl FnEmitter<'_, '_> {
             return Some(self.f.exit_label(exit));
         }
         let place = self.place(pc, next, waits)?;
-        let places = &mut self.ctx.heap.places;
-        self.exits.places.push(places.len());
-        places.push(place);
+        let heap = &mut self.ctx.heap;
+        let at = origin(heap.origins, self.code, pc);
+        let instr = &self.ctx.bytecode.functions[self.code].instructions[pc];
+        self.exits.places.push(Stop {
+            place: heap.places.len(),
+            rest: heap.rests.after(place.code, at),
+            is_first: performed(instr).is_some(),
+            turns: match *instr {
+                Instr::Loop { id, .. } => Some(id),
+                _ => None,
+            },
+        });
+        heap.places.push(place);
         let exit = self.f.add_exit();
         self.exits.numbers.insert(key, exit);
         Some(self.f.exit_label(exit))
@@ -178,14 +205,13 @@ impl FnEmitter<'_, '_> {
             Instr::Jump { target } => target,
             _ => next,
         };
-        let origins = self.ctx.heap.origins.get(&self.code);
         let mut slots = Vec::with_capacity(held.len() + args.len());
         for &slot in held.iter().chain(args) {
             slots.push((slot, is_number(self, slot)));
         }
         Some(Place {
-            code: self.code,
-            pc: origins.map_or(next, |origins| origins[next]),
+            code: self.ctx.heap.rests.base(self.code),
+            pc: origin(self.ctx.heap.origins, self.code, next),
             waits,
             slots,
         })
@@ -194,11 +220,18 @@ impl FnEmitter<'_, '_> {
 
 /// Emits the code after the body, where the labels lead.
 pub(in super::super) fn emit_exits(em: &mut FnEmitter<'_, '_>) {
-    for at in mem::take(&mut em.exits.places) {
+    for stop in mem::take(&mut em.exits.places) {
         em.f.close_exit();
-        let place = &em.ctx.heap.places[at];
+        let place = &em.ctx.heap.places[stop.place];
         let (slots, waits) = (place.slots.clone(), place.waits);
-        let number = i32::try_from(at).expect("places fit i32");
+        let number = i32::try_from(stop.place).expect("places fit i32");
+        if waits != Waits::Nothing && !em.ctx.heap.handlers.is_empty() {
+            emit_stop(em, stop, &slots);
+            if stop.is_first {
+                push_ops(em, &[I::I64Const(0), I::Return]);
+                continue;
+            }
+        }
         // a call that was left, or forgotten, said so itself
         if waits == Waits::Nothing {
             let ops = [I::I32Const(BAILOUT_LEAVE), I::GlobalSet(GL_BAILOUT_CODE)];
@@ -221,159 +254,5 @@ pub(in super::super) fn emit_exits(em: &mut FnEmitter<'_, '_>) {
                 push_ops(em, &[I::Call(IMP_KEEP), I::Drop]);
             }
         }
-    }
-}
-
-/// A function that the interpreter goes on with.
-pub(crate) struct LeftFrame {
-    pub(crate) code: usize,
-    pub(crate) pc: usize,
-    pub(crate) slots: Vec<(usize, FlatVal)>,
-    /// The variables and the iterators it made.
-    pub(crate) vars: Vec<FlatVal>,
-    pub(crate) iterators: Vec<FlatVal>,
-    /// What gets the result of the next frame.
-    pub(crate) next: Option<End>,
-}
-
-/// The functions that were left, the outermost first, with what they kept.
-pub(super) struct Left<'a> {
-    functions: Vec<(&'a Place, Vec<u64>)>,
-}
-
-impl<'a> Left<'a> {
-    pub(super) fn new(places: &'a [Place], kept: Vec<Kept>) -> Self {
-        let mut functions: Vec<(&Place, Vec<u64>)> = Vec::new();
-        for (place, pair) in kept {
-            let is_next =
-                (functions.last()).is_none_or(|(place, values)| values.len() == place.slots.len());
-            if is_next {
-                functions.push((&places[place as usize], Vec::new()));
-            }
-            let (place, values) = functions.last_mut().expect("the function");
-            for value in pair {
-                // there are two even for an odd slot or none
-                if values.len() < place.slots.len() {
-                    values.push(value);
-                }
-            }
-        }
-        functions.reverse();
-        Self { functions }
-    }
-
-    /// The values they kept that the heap can count.
-    pub(super) fn values(&self) -> Vec<FlatVal> {
-        let mut found = Vec::new();
-        for (place, values) in &self.functions {
-            for (&(_, is_number), &value) in place.slots.iter().zip(values) {
-                let value = FlatVal::from_raw(value);
-                if !is_number && !value.is_reuse_null() {
-                    found.push(value);
-                }
-            }
-        }
-        found
-    }
-
-    /// Makes the frames. `owned` are the [`Self::values`], which the heap counts
-    /// now, each with whether the call made its object. The functions from
-    /// `first_loop` on only run a loop, for which the machine has a frame.
-    pub(super) fn into_frames(
-        self,
-        heap: &mut FlatHeap,
-        owned: impl IntoIterator<Item = (FlatVal, bool)>,
-        first_loop: usize,
-    ) -> Result<Vec<LeftFrame>, Error> {
-        let mut owned = owned.into_iter();
-        let mut known = BTreeSet::new();
-        let mut frames = Vec::with_capacity(self.functions.len());
-        for (place, values) in self.functions {
-            let mut frame = LeftFrame {
-                code: place.code,
-                pc: place.pc,
-                slots: Vec::with_capacity(values.len()),
-                vars: Vec::new(),
-                iterators: Vec::new(),
-                next: None,
-            };
-            for (&(slot, is_number), bits) in place.slots.iter().zip(values) {
-                let value = if is_number {
-                    heap.from_int64(bits.cast_signed())
-                } else if FlatVal::from_raw(bits).is_reuse_null() {
-                    FlatVal::REUSE_NULL
-                } else {
-                    let (value, is_new) = owned.next().expect("each value");
-                    frame.take(heap, value, is_new, &mut known)?
-                };
-                frame.slots.push((slot, value));
-            }
-            if place.code >= first_loop {
-                for (_, value) in frame.slots {
-                    heap.drop_val(value)?;
-                }
-                continue;
-            }
-            frame.next = match place.waits {
-                Waits::Nothing => None,
-                Waits::Call { dst } => Some(End::Store(dst)),
-                Waits::Loop {
-                    dst,
-                    id,
-                    code,
-                    args,
-                } => {
-                    let args = frame.slots.split_off(frame.slots.len() - args);
-                    let args = args.into_iter().map(|(_, value)| value).collect();
-                    let state = LoopState {
-                        id,
-                        code,
-                        args,
-                        dst,
-                    };
-                    Some(End::cold(ColdEnd::Loop(state)))
-                }
-                Waits::Items { dst } => {
-                    let (_, list) = frame.slots.pop().expect("the list");
-                    Some(End::cold(ColdEnd::GenerateStrict {
-                        items: take_items(heap, list)?,
-                        remaining: None,
-                        dst,
-                    }))
-                }
-            };
-            frames.push(frame);
-        }
-        Ok(frames)
-    }
-}
-
-impl LeftFrame {
-    /// What the interpreter has in place of `value`. The first frame with a
-    /// variable that the call made has to close it.
-    fn take(
-        &mut self,
-        heap: &mut FlatHeap,
-        value: FlatVal,
-        is_new: bool,
-        known: &mut BTreeSet<usize>,
-    ) -> Result<FlatVal, Error> {
-        let Some(object) = value.ptr_word_idx().filter(|_| is_new) else {
-            return Ok(value);
-        };
-        let resources = match word0_kind(heap.word0(object)) {
-            // it does not tell what it was, and the interpreter asks for that
-            OBJ_REUSE_TOKEN => {
-                heap.drop_val(value)?;
-                return Ok(FlatVal::REUSE_NULL);
-            }
-            OBJ_VAR_CELL => &mut self.vars,
-            OBJ_LIST_ITER => &mut self.iterators,
-            _ => return Ok(value),
-        };
-        if known.insert(object as usize) {
-            resources.push(heap.dup(value)?);
-        }
-        Ok(value)
     }
 }
