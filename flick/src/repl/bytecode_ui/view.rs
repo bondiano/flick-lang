@@ -14,14 +14,23 @@ use super::view_metrics::metrics;
 use crate::repl::tui::kit::{Palette, chips, clean, header, highlight, pane, select};
 use crate::repl::view::ViewScope;
 
-/// Where the last frame put what transitions animate.
+/// Where the last frame put what micro-animations highlight.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Areas {
-    pub(super) body: Rect,
     /// The instructions of the selected function and their details.
     pub(super) code: Rect,
     /// The selected instruction's row, when the instructions have focus.
     pub(super) selected: Option<Rect>,
+    /// The selected function's row, when the function list has focus.
+    pub(super) selected_function: Option<Rect>,
+    /// The chosen target row in the wide Details pane.
+    pub(super) detail_target: Option<Rect>,
+    /// The `Debug`/`Release` chip in the header.
+    pub(super) profile_chip: Option<Rect>,
+    /// The `Phrase`/`All` chip in the header.
+    pub(super) scope_chip: Option<Rect>,
+    /// The `[a Show all]` / `[a Phrase only]` button in the summary line.
+    pub(super) scope_button: Option<Rect>,
     pub(super) notice: Rect,
 }
 
@@ -53,11 +62,10 @@ pub(super) fn draw(frame: &mut Frame<'_>, model: &mut Model<'_>, color: bool) ->
         Constraint::Length(footer_height),
     ])
     .areas(area);
-    areas.body = body;
     areas.notice = notice;
 
-    header_line(frame, header, model, palette, &mut mouse);
-    summary_lines(frame, summary, model, palette, &mut mouse);
+    header_line(frame, header, model, palette, &mut mouse, &mut areas);
+    summary_lines(frame, summary, model, palette, &mut mouse, &mut areas);
     match model.mode {
         Mode::Code => code(frame, body, model, palette, &mut mouse, &mut areas),
         Mode::Text => {
@@ -84,6 +92,7 @@ fn header_line(
     model: &Model<'_>,
     palette: Palette,
     mouse: &mut MouseMap,
+    areas: &mut Areas,
 ) {
     let profile = if model.view.release {
         "Release"
@@ -97,7 +106,7 @@ fn header_line(
     let mut chips = vec![
         Span::styled(profile, palette.amber),
         Span::styled(" · ", palette.dim),
-        Span::raw(scope),
+        Span::styled(scope, palette.violet),
     ];
     if model.view.is_task {
         chips.extend([
@@ -107,7 +116,7 @@ fn header_line(
     }
     let labels = Mode::ALL.map(Mode::label);
     let active = Mode::ALL.iter().position(|&mode| mode == model.mode);
-    let tabs = header(
+    let top_layout = header(
         frame,
         area,
         "Bytecode",
@@ -116,7 +125,18 @@ fn header_line(
         chips,
         palette,
     );
-    for (columns, mode) in tabs.into_iter().zip(Mode::ALL) {
+    if let Some(chips_x) = top_layout.chips_x {
+        let profile_len = u16::try_from(profile.len()).unwrap_or(u16::MAX);
+        let scope_len = u16::try_from(scope.len()).unwrap_or(u16::MAX);
+        areas.profile_chip = Some(Rect::new(chips_x, area.y, profile_len, 1));
+        areas.scope_chip = Some(Rect::new(
+            chips_x.saturating_add(profile_len).saturating_add(3),
+            area.y,
+            scope_len,
+            1,
+        ));
+    }
+    for (columns, mode) in top_layout.tabs.into_iter().zip(Mode::ALL) {
         mouse.text(area, columns, 0, Action::Mode(mode));
     }
 }
@@ -127,6 +147,7 @@ fn summary_lines(
     model: &Model<'_>,
     palette: Palette,
     mouse: &mut MouseMap,
+    areas: &mut Areas,
 ) {
     let description = (model.view.signature.as_deref())
         .unwrap_or(&model.view.phrase)
@@ -149,6 +170,10 @@ fn summary_lines(
         };
         let row = Rect::new(area.x, area.y + 1, area.width, 1);
         mouse.text(row, 0..button.len(), 0, Action::Scope);
+        let width = u16::try_from(button.len())
+            .unwrap_or(u16::MAX)
+            .min(area.width);
+        areas.scope_button = Some(Rect::new(area.x, area.y + 1, width, 1));
         Line::from(vec![
             Span::styled(button, palette.amber.add_modifier(Modifier::UNDERLINED)),
             Span::styled(format!("  {details}"), palette.dim),
@@ -273,7 +298,8 @@ fn notice_line(frame: &mut Frame<'_>, area: Rect, model: &Model<'_>, palette: Pa
         frame.render_widget(
             Line::from(vec![
                 Span::styled("Enter", palette.amber),
-                Span::raw(format!(" → {kind} {}", selected.label())),
+                Span::raw(format!(" → {kind} ")),
+                Span::styled(selected.label(), palette.amber),
                 Span::styled(choices, palette.dim),
             ]),
             area,

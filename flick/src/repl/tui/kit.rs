@@ -1,10 +1,11 @@
 //! The look the REPL's full-screen views share: colors, rounded panes, tabs,
-//! key chips, selected rows, mouse capture, and the short tachyonfx
-//! transitions played over a frame.
+//! key chips, selected rows, mouse capture, and targeted tachyonfx
+//! micro-animations played over a frame.
 //!
-//! Transitions run only with color. Text in the terminal's own color is
-//! revealed character by character, never recolored, so light and dark
-//! themes look the same; color fades touch only cells that bring their own.
+//! Animations run only with color and never hide or recolor default-colored
+//! terminal text: color effects touch only cells that bring their own color,
+//! and sweeps play only over explicitly styled rows, so light and dark
+//! themes look the same.
 
 use std::fmt::Debug;
 use std::io;
@@ -27,8 +28,9 @@ use tachyonfx::{CellFilter, Effect, EffectManager, Interpolation, Motion, fx};
 pub(crate) const VIOLET: Color = Color::Rgb(183, 165, 255);
 pub(crate) const AMBER: Color = Color::Rgb(255, 194, 14);
 pub(crate) const COBALT: Color = Color::Rgb(91, 157, 255);
-const GREEN: Color = Color::Rgb(53, 201, 134);
-const ROSE: Color = Color::Rgb(255, 121, 168);
+pub(crate) const GREEN: Color = Color::Rgb(53, 201, 134);
+pub(crate) const ROSE: Color = Color::Rgb(255, 121, 168);
+const FLASH_FG: Color = Color::Rgb(255, 245, 210);
 // a selected row brings its own background and text, readable on light and dark themes
 const SELECTED_BG: Color = Color::Rgb(58, 50, 96);
 const SELECTED_FG: Color = Color::Rgb(242, 238, 255);
@@ -95,9 +97,16 @@ pub(crate) fn pane(
     body
 }
 
+/// Where [`header`] placed the clickable tabs and the right-aligned chips.
+pub(crate) struct HeaderLayout {
+    pub(crate) tabs: Vec<Range<usize>>,
+    pub(crate) chips_x: Option<u16>,
+}
+
 /// The top line: `◆ title`, then `tabs` (each clickable, the active one
 /// bright) when the line has room for them, and `chips` on the right when
-/// they still fit. Gives the columns of each tab drawn.
+/// they still fit. Gives the columns of each tab drawn and the starting
+/// column of `chips` when rendered.
 pub(crate) fn header(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -106,7 +115,7 @@ pub(crate) fn header(
     active: usize,
     chips: Vec<Span<'static>>,
     palette: Palette,
-) -> Vec<Range<usize>> {
+) -> HeaderLayout {
     let width = |spans: &[Span<'_>]| spans.iter().map(Span::width).sum::<usize>();
     let mut spans = vec![
         Span::styled(format!("◆ {title}"), palette.violet),
@@ -133,10 +142,20 @@ pub(crate) fn header(
     }
     let room = usize::from(area.width).saturating_sub(width(&spans));
     frame.render_widget(Line::from(spans), area);
-    if width(&chips) + 2 <= room {
+    let chips_width = width(&chips);
+    let chips_x = if chips_width + 2 <= room {
         frame.render_widget(Line::from(chips).right_aligned(), area);
+        let offset = usize::from(area.width).saturating_sub(chips_width);
+        u16::try_from(offset)
+            .ok()
+            .map(|dx| area.x.saturating_add(dx))
+    } else {
+        None
+    };
+    HeaderLayout {
+        tabs: columns,
+        chips_x,
     }
-    columns
 }
 
 /// Key hints `key label` separated by two spaces: the key bright, the label dim.
@@ -294,6 +313,12 @@ impl<K: Clone + Debug + Default + Ord + 'static> Transitions<K> {
         }
     }
 
+    pub(crate) fn cancel(&mut self, slot: K) {
+        if self.enabled {
+            self.effects.cancel_unique_effect(slot);
+        }
+    }
+
     /// Plays this frame's part of every transition over what was drawn.
     pub(crate) fn render(&mut self, frame: &mut Frame<'_>, now: Instant) {
         // a transition starts at its first frame, however long the view sat still
@@ -306,32 +331,74 @@ impl<K: Clone + Debug + Default + Ord + 'static> Transitions<K> {
     }
 }
 
-/// Text settles in character by character.
-pub(crate) fn reveal(ms: u32) -> Effect {
-    fx::coalesce((ms, Interpolation::QuadOut))
-}
-
 /// Colored text fades in from a muted shade.
 pub(crate) fn fade_colored(ms: u32) -> Effect {
     fx::fade_from_fg(Color::Rgb(90, 90, 110), (ms, Interpolation::QuadOut))
         .with_filter(own_colors())
 }
 
-/// A row lights up from the left, as where a jump lands.
+/// A row lights up from the left, as where a jump or step lands.
 pub(crate) fn sweep(ms: u32) -> Effect {
-    fx::sweep_in(
-        Motion::LeftToRight,
-        12,
-        0,
-        AMBER,
-        (ms, Interpolation::QuadOut),
-    )
+    sweep_direction(Motion::LeftToRight, ms)
+}
+
+/// A row lights up from the right, as when returning along navigation history.
+pub(crate) fn sweep_back(ms: u32) -> Effect {
+    sweep_direction(Motion::RightToLeft, ms)
+}
+
+fn sweep_direction(direction: Motion, ms: u32) -> Effect {
+    fx::sweep_in(direction, 12, 0, AMBER, (ms, Interpolation::QuadOut))
 }
 
 /// Colored text flashes bright, then returns.
 pub(crate) fn flash(ms: u32) -> Effect {
-    fx::fade_from_fg(Color::Rgb(255, 245, 210), (ms, Interpolation::QuadOut))
-        .with_filter(own_colors())
+    flash_from(FLASH_FG, ms)
+}
+
+/// Colored text flashes from `color`, then returns to its own color.
+pub(crate) fn flash_from(color: Color, ms: u32) -> Effect {
+    fx::fade_from_fg(color, (ms, Interpolation::QuadOut)).with_filter(own_colors())
+}
+
+/// A pane's outer border and title flash from `color` without touching its body.
+pub(crate) fn border_flash(color: Color, ms: u32) -> Effect {
+    fx::fade_from_fg(color, (ms, Interpolation::QuadOut)).with_filter(CellFilter::AllOf(vec![
+        CellFilter::Outer(Margin::new(1, 1)),
+        own_colors(),
+    ]))
+}
+
+/// Colored text breathes smoothly between its own color and `target` until cancelled.
+pub(crate) fn pulse(target: Color, ms: u32) -> Effect {
+    fx::repeating(fx::ping_pong(
+        fx::fade_to_fg(target, (ms, Interpolation::SineInOut)).with_filter(own_colors()),
+    ))
+}
+
+/// Marks a mutated row with a fading amber dot in its leading gutter while
+/// flashing its colored label from amber back to its own color.
+pub(crate) fn changed_row(ms: u32) -> Effect {
+    let gutter = fx::effect_fn((), (ms, Interpolation::QuadOut), |(), ctx, cells| {
+        let alpha = ctx.alpha();
+        let glyph = if alpha < 0.35 {
+            "◆"
+        } else if alpha < 0.7 {
+            "•"
+        } else if alpha < 0.92 {
+            "·"
+        } else {
+            return;
+        };
+        let origin_x = ctx.area.x;
+        for (pos, cell) in cells {
+            if pos.x == origin_x {
+                cell.set_symbol(glyph);
+                cell.set_fg(AMBER);
+            }
+        }
+    });
+    fx::parallel(&[gutter, flash_from(AMBER, ms)])
 }
 
 /// Cells that set their own text color: fading the terminal's default

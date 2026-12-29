@@ -247,6 +247,24 @@ pub(super) fn emit_definition(
                 .sccs
                 .get(*scc_id)
                 .is_some_and(|s| s.members.len() == 1);
+            if is_singleton
+                && lower.try_emit_range_guarded_self_tail(
+                    sym,
+                    def,
+                    sig,
+                    body,
+                    arena_plan.for_fn(sym),
+                )?
+            {
+                let fn_ir = format!(
+                    "define {lk} {} @{}({param_sig}){fn_attrs} {{\n{}}}",
+                    sig.ret.ir_name(),
+                    sig.llvm_name,
+                    lower.fw
+                );
+                mw.push_function(&fn_ir);
+                return Ok(());
+            }
             let ro_params = if is_singleton {
                 super::expr_borrow::find_readonly_tail_params(program, lower.catalog, sym, def, sig)
             } else {
@@ -318,6 +336,22 @@ pub(super) fn emit_definition(
             }
         }
         TailMode::LoopSelf => {
+            if lower.try_emit_range_guarded_self_tail(
+                sym,
+                def,
+                sig,
+                body,
+                arena_plan.for_fn(sym),
+            )? {
+                let fn_ir = format!(
+                    "define {lk} {} @{}({param_sig}){fn_attrs} {{\n{}}}",
+                    sig.ret.ir_name(),
+                    sig.llvm_name,
+                    lower.fw
+                );
+                mw.push_function(&fn_ir);
+                return Ok(());
+            }
             lower.fw.start_block("entry");
             lower.init_fn_arena(arena_plan.for_fn(sym));
             for (idx, (slot, pty)) in param_slots.iter().enumerate() {

@@ -28,7 +28,8 @@ pub fn check_contracts(
     module: &resolve::Module,
     typing: &Typing,
     run: &Run,
+    verify: bool,
 ) -> Vec<CheckedContract> {
-    let _ = (module, typing, run);
+    let _ = (module, typing, run, verify);
     Vec::new()
 }

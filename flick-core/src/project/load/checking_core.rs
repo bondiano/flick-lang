@@ -129,6 +129,7 @@ impl Checking<'_> {
                     expansion: loaded.expansion.as_deref(),
                     skip_ir_types: !self.lower
                         || (self.cache.is_some() && self.cached_ir != CachedIr::Kept),
+                    logic_types: self.keeps_verdicts,
                 },
             )
         });
@@ -274,8 +275,9 @@ impl Checking<'_> {
             if !whole && let Some(evidence) = evidence {
                 ir::observe_proofs(&module, &typing, &run, &diagnostics, evidence, search);
             }
-            if whole && self.proves_contracts(loaded) {
-                checked_contracts = ir::check_contracts(&module, &typing, &run);
+            let verify = self.proves_contracts(loaded);
+            if whole && (verify || self.keeps_verdicts) {
+                checked_contracts = ir::check_contracts(&module, &typing, &run, verify);
                 if !self.keeps_verdicts {
                     let found = checked_contracts.iter();
                     diagnostics.extend(found.filter_map(ir::CheckedContract::diagnostic));

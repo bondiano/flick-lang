@@ -76,6 +76,7 @@ fn checker_in<'a>(
         capability_arg_kinds: Vec::new(),
         send_capture_vars: Vec::new(),
         skip_ir_types: context.skip_ir_types,
+        logic_types: context.logic_types,
         mode: BuiltinCheckMode::Full,
     }
 }

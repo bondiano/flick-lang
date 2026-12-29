@@ -588,6 +588,28 @@ signature and golden certificates.
   for the budgets of steps and depth, and a value that does not have the type of the contract is
   refused where Rust relies on the type checker. The type checker, the lowering, the extraction
   and the match of the Rust code with the model are trusted.
+- **Two revisions of a program** (`Formal/Revision/`,
+  [`revision-comparison.md` §8](../docs/formal/revision-comparison.md#8-trust-boundary)): what a
+  comparison may conclude, over the terms and programs of `Formal/Contract/`. `Run.alike`
+  (`Same.lean`): programs whose definitions match pair by pair, up to the names they bind,
+  compute the same, recursion included. `unchanged_sound` (`Decide.lean`) with
+  `Unchanged.returns`, `Unchanged.allows` and `Unchanged.promises` (`Unchanged.lean`): a function
+  that the search finds unchanged with all it reaches gives the same values under the same
+  contract. `preserved` and `still_promised` (`Obligations.lean`): what the obligations of a
+  pair give together, and what is left without equal bodies. `Run.kept` (`Context.lean`): a
+  term that calls each changed function inside its old contract keeps its value. `Run.unfolded`
+  and `Own.unfolded` (`Unfolded.lean`): a callee may be unfolded for the one obligation and known
+  by its contract for the other. `Den.unique` (`Symbolic.lean`): the same symbolic result is the
+  same value. `Examples.lean` has pairs that fail one obligation alone, found by evaluation, and
+  `Bools.lean` compares two bodies at every `Bool`. The arithmetic of a clause is a parameter of
+  every statement, so none depends on how an assumed clause is read. The theorems start from the
+  obligations: the checker of their certificates does not exist yet, and nothing here is replayed
+  from the compiler. A term does not carry the types of its parts, which the compiler compares
+  too. There is one body for each name: the clauses of `@native`, and which of them a target
+  takes, are outside the model, and in the standard library the compiler compares them all, so
+  more than the model and never less. Host files, modules with parameters, the shared standard
+  library, that `canonical_body` forgets only names, places and what changes no value, as
+  `@inline`, and the match of the Rust code with the model are trusted.
 - **Early return from a Result function** (`Formal/Elab/Conversions.lean`).
   `typ_returnResult` types the two-arm core match after a pure error method
   has been selected, or with equal error types. `returnResult_ok` and

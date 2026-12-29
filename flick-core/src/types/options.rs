@@ -103,4 +103,7 @@ pub(crate) struct StaticContext<'a> {
     pub expansion: Option<&'a Expansion>,
     /// Skip building interned IR types (for `flick check` / LSP runs that do not lower).
     pub skip_ir_types: bool,
+    /// Give the types of every function to the logic, also of one without a
+    /// contract.
+    pub logic_types: bool,
 }

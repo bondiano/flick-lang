@@ -107,6 +107,7 @@ mod kernel_list_scan;
 mod kernel_list_zip;
 mod kernel_nonempty_result;
 mod kernel_owned_array;
+mod kernel_owned_slice;
 mod kernel_par;
 mod kernel_par_fiber_ext;
 mod kernel_par_queue;

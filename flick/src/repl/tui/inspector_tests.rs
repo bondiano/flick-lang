@@ -1,13 +1,11 @@
-use std::time::{Duration, Instant};
-
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use ratatui::buffer::{Buffer, Cell};
+use ratatui::buffer::Cell;
 
-use super::{BYTECODE_TAB, Command, Drawn, Model, Motion, Msg, draw, message, update};
+use super::{BYTECODE_TAB, Command, Drawn, Model, Msg, draw, message, update};
 
 fn model() -> Model {
     let session = (1..=40)
@@ -130,53 +128,13 @@ fn the_mouse_picks_a_tab_and_the_wheel_stops_at_the_end() {
 }
 
 #[test]
-fn transitions_settle_into_the_frame_the_view_draws() {
+fn opening_and_switching_tabs_render_target_contents_immediately() {
     let mut model = model();
     let mut terminal = Terminal::new(TestBackend::new(100, 12)).expect("test terminal");
-    let still = colored(&mut terminal, &model, None);
+    frame(&mut terminal, &model, true);
+    assert!(screen_text(&terminal).contains("[1] let x1 = 1"));
 
-    let mut motion = Motion::new(true);
-    let start = Instant::now();
-    assert_ne!(
-        colored(&mut terminal, &model, Some((&mut motion, start))),
-        still
-    );
-    let later = start + Duration::from_secs(1);
-    assert_eq!(
-        colored(&mut terminal, &model, Some((&mut motion, later))),
-        still
-    );
-    assert!(!motion.running());
-
-    motion.before(&model);
     update(&mut model, Msg::Tab { back: false });
-    assert!(motion.running());
-    let still = colored(&mut terminal, &model, None);
-    colored(&mut terminal, &model, Some((&mut motion, later)));
-    let done = later + Duration::from_secs(1);
-    assert_eq!(
-        colored(&mut terminal, &model, Some((&mut motion, done))),
-        still
-    );
-
-    let mut plain = Motion::new(false);
-    plain.before(&model);
-    assert!(!plain.running());
-}
-
-/// The colored frame, with this frame of `motion` played over it.
-fn colored(
-    terminal: &mut Terminal<TestBackend>,
-    model: &Model,
-    motion: Option<(&mut Motion, Instant)>,
-) -> Buffer {
-    terminal
-        .draw(|frame| {
-            let drawn = draw(frame, model, true);
-            if let Some((motion, now)) = motion {
-                motion.render(frame, model, &drawn, now);
-            }
-        })
-        .expect("draw a colored frame");
-    terminal.backend().buffer().clone()
+    frame(&mut terminal, &model, true);
+    assert!(screen_text(&terminal).contains("x1 : Int"));
 }

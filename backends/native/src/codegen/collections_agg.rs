@@ -13,7 +13,9 @@ use super::expr::FnLower;
 use super::expr_pat_helpers::is_irrefutable_pat;
 use super::ir_writer::{FuncWriter, ModuleWriter};
 use super::kernel_list::strip_wrappers;
-use super::kernel_seq_tramp::{ensure_agg_elem_box, ensure_agg_elem_helpers};
+use super::kernel_seq_tramp::{
+    ensure_agg_elem_box, ensure_agg_elem_helpers, ensure_agg_elem_unbox_write,
+};
 use super::numeric::LlvmVal;
 use super::ownership::{collect_used_locals, emit_release_val, emit_retain_val};
 use super::runtime_calls::{RuntimeEmitter, TAG_LIST};
@@ -60,12 +62,20 @@ pub(super) fn emit_array_new_layout(
         && let LlvmType::Agg(agg_id) = elem_ty
     {
         let box_fn = ensure_agg_elem_box(catalog, mw, rt, agg_id);
+        let unbox_fn = ensure_agg_elem_unbox_write(catalog, mw, rt, agg_id);
         mw.declare_extern(
             "flick_array_set_box",
             "declare void @flick_array_set_box(ptr, ptr) nounwind",
         );
+        mw.declare_extern(
+            "flick_array_set_unbox",
+            "declare void @flick_array_set_unbox(ptr, ptr) nounwind",
+        );
         fw.emit(&format!(
             "call void @flick_array_set_box(ptr {arr}, ptr @{box_fn})"
+        ));
+        fw.emit(&format!(
+            "call void @flick_array_set_unbox(ptr {arr}, ptr @{unbox_fn})"
         ));
     }
     arr
