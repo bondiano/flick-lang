@@ -10,8 +10,8 @@ use crate::logic::contract::closed::{Closed, Nothing};
 use crate::logic::contract::equality::{Statement, statement};
 use crate::logic::contract::{
     AdmittedV2, Budgets, ContractCert, ContractFailure, Difference, IntCmpOp, LeafCert, PathCert,
-    Term, Value, Verdict, VerifiedContracts, admit_v2, check_contract_cert, prove_contract,
-    same_value,
+    RangeCert, Term, Value, Verdict, VerifiedContracts, admit_v2, check_contract_cert,
+    prove_contract, same_value,
 };
 use crate::logic::{Data, Ty};
 use crate::source::Span;
@@ -134,6 +134,26 @@ fn evidence_holds_of_the_statement_it_was_made_for_alone() {
     };
     **then_branch = PathCert::Dead(LeafCert::Trivial);
     assert!(!accepts(&proved, &dropped));
+
+    // the difference is in range only with what is assumed
+    let mut loose = cert;
+    let trivial = || LeafCert::Trivial;
+    let (lower, upper) = (trivial(), trivial());
+    *range(&mut loose.root).expect("a difference is taken") = RangeCert { lower, upper };
+    assert!(!accepts(&proved, &loose));
+}
+
+/// The first proof that an `Int` stays in its range.
+fn range(at: &mut PathCert) -> Option<&mut RangeCert> {
+    match at {
+        PathCert::Range { cert, .. } => Some(cert),
+        PathCert::Branch {
+            then_branch,
+            else_branch,
+        } => range(then_branch).or_else(|| range(else_branch)),
+        PathCert::And(all) => all.iter_mut().find_map(range),
+        _ => None,
+    }
 }
 
 #[test]
