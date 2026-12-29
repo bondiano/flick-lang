@@ -25,8 +25,8 @@ module List exposing (
   minimum,
   length,
   is_empty,
+  at,
   get,
-  get_proven,
   set,
   head,
   last,
@@ -167,7 +167,7 @@ let map f xs =
   | [] -> []
   | [first, ..._] ->
     initialize (length xs) (fun i ->
-      match get i xs with
+      match at i xs with
       | Some x -> f x
       | None -> f first
     )

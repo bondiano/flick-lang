@@ -20,7 +20,7 @@ let step_chooser items =
     | idx, [head, ...rest] -> if idx <= 0 then Some head else nth (idx - 1) rest
   do {
     (cursors, depth, visits) <- StateT.get
-    let idx = Option.with_default 0 (List.get depth cursors)
+    let idx = Option.with_default 0 (List.at depth cursors)
     match nth idx items with
     | Some picked -> do {
       StateT.put (List.take depth cursors ++ [idx + 1], depth + 1, visits + 1)
@@ -63,9 +63,9 @@ suite "berry and combinators" {
     expect (Choices.length cov_berries) |> to.equal 45
     expect inv_berries |> to.equal cov_berries
     expect (List.head list) |> to.equal (Some "redberry")
-    expect (List.get 1 list) |> to.equal (Some "sweetberry")
-    expect (List.get 2 list) |> to.equal (Some "red-sweetberry")
-    expect (List.get 44 list) |> to.equal (Some "black-bitterberry")
+    expect (List.at 1 list) |> to.equal (Some "sweetberry")
+    expect (List.at 2 list) |> to.equal (Some "red-sweetberry")
+    expect (List.at 44 list) |> to.equal (Some "black-bitterberry")
   }
 
   test "choose_m flattens a choice of dependent sub-computations" {

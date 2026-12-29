@@ -4,8 +4,8 @@ module Bytes exposing (
   ByteError(..),
   empty,
   length,
+  at,
   get,
-  get_proven,
   slice,
   from_list,
   to_list,
@@ -53,16 +53,16 @@ length : Bytes -> Int
 foreign pure length from "flick:rt" "bytesLength"
 
 /// The byte at the zero-based index, or `None` outside the sequence.
-get : Int -> Bytes -> Option Int
-foreign pure get from "flick:rt" "bytesGet"
+at : Int -> Bytes -> Option Int
+foreign pure at from "flick:rt" "bytesGet"
 
 @lang bytes_get_proven
 /// The byte at `index`, where the code around the call proves that `index`
 /// is within the sequence: `if i >= 0 && i < Bytes.length bytes then …`. Any other
-/// call is `FLICK-T142`; `get` answers for an index that is not proven.
-get_proven : Int -> Bytes -> Int
-let get_proven index bytes =
-  match get index bytes with
+/// call is `FLICK-T142`; `at` answers for an index that is not proven.
+get : Int -> Bytes -> Int
+let get index bytes =
+  match at index bytes with
   | Some x -> x
   | None -> Proven.out_of_reach ()
   @native "flick:rt" "bytesAt" when wasm || vm || (native && !go)
@@ -143,7 +143,7 @@ let equal a b =
 
 bytes_to_seq : Bytes -> Seq Int
 let bytes_to_seq bs =
-  Seq.unfold (fun index -> Option.map (fun value -> (value, index + 1)) (get index bs)) 0
+  Seq.unfold (fun index -> Option.map (fun value -> (value, index + 1)) (at index bs)) 0
 
 instance Eq Bytes =
   let eq left right = equal_constant_time left right
@@ -156,16 +156,16 @@ instance Monoid Bytes =
 
 instance Collections.ToSeq Bytes Int =
   let to_seq bs = bytes_to_seq bs
-  let first bs = get 0 bs
+  let first bs = at 0 bs
 
 instance Collections.Sized Bytes =
   let size bs = length bs
 
 instance Collections.Indexed Bytes Int =
-  let at index bs = get index bs
+  let at index bs = at index bs
 
 instance Index Bytes Int none Int =
-  let index_get bs index = get index bs
+  let index_get bs index = at index bs
 
 instance Collections.Member Bytes Int =
   let member byte bs =

@@ -40,10 +40,10 @@ let run_batch _seed iters =
 main : Unit ->{Host.Console, Host.Arguments; AppError} Unit
 let main () =
   let args = Platform.args ()
-  let seed = match List.get 0 args with
+  let seed = match List.at 0 args with
     | Some s -> Option.with_default 7 (Int.parse s)
     | None -> 7
-  let iters = match List.get 1 args with
+  let iters = match List.at 1 args with
     | Some s -> Option.with_default 4000 (Int.parse s)
     | None -> 4000
   Platform.stdout_line (show (run_batch seed iters))
@@ -85,10 +85,10 @@ let run_batch seed iters =
 main : Unit ->{Host.Console, Host.Arguments; AppError} Unit
 let main () =
   let args = Platform.args ()
-  let seed = match List.get 0 args with
+  let seed = match List.at 0 args with
     | Some s -> Option.with_default 7 (Int.parse s)
     | None -> 7
-  let iters = match List.get 1 args with
+  let iters = match List.at 1 args with
     | Some s -> Option.with_default 4000 (Int.parse s)
     | None -> 4000
   Platform.stdout_line (show (run_batch seed iters))
@@ -136,10 +136,10 @@ let run_batch seed iters =
 main : Unit ->{Host.Console, Host.Arguments; AppError} Unit
 let main () =
   let args = Platform.args ()
-  let seed = match List.get 0 args with
+  let seed = match List.at 0 args with
     | Some s -> Option.with_default 7 (Int.parse s)
     | None -> 7
-  let iters = match List.get 1 args with
+  let iters = match List.at 1 args with
     | Some s -> Option.with_default 4000 (Int.parse s)
     | None -> 4000
   Platform.stdout_line (show (run_batch seed iters))
@@ -175,10 +175,10 @@ let run_batch _seed iters =
 main : Unit ->{Host.Console, Host.Arguments; AppError} Unit
 let main () =
   let args = Platform.args ()
-  let seed = match List.get 0 args with
+  let seed = match List.at 0 args with
     | Some s -> Option.with_default 7 (Int.parse s)
     | None -> 7
-  let iters = match List.get 1 args with
+  let iters = match List.at 1 args with
     | Some s -> Option.with_default 4000 (Int.parse s)
     | None -> 4000
   Platform.stdout_line (show (run_batch seed iters))
@@ -211,10 +211,10 @@ let run_batch seed iters =
 main : Unit ->{Host.Console, Host.Arguments; AppError} Unit
 let main () =
   let args = Platform.args ()
-  let seed = match List.get 0 args with
+  let seed = match List.at 0 args with
     | Some s -> Option.with_default 7 (Int.parse s)
     | None -> 7
-  let iters = match List.get 1 args with
+  let iters = match List.at 1 args with
     | Some s -> Option.with_default 4000 (Int.parse s)
     | None -> 4000
   Platform.stdout_line (show (run_batch seed iters))
@@ -251,10 +251,10 @@ let run_batch seed iters =
 main : Unit ->{Host.Console, Host.Arguments; AppError} Unit
 let main () =
   let args = Platform.args ()
-  let seed = match List.get 0 args with
+  let seed = match List.at 0 args with
     | Some s -> Option.with_default 7 (Int.parse s)
     | None -> 7
-  let iters = match List.get 1 args with
+  let iters = match List.at 1 args with
     | Some s -> Option.with_default 4000 (Int.parse s)
     | None -> 4000
   Platform.stdout_line (show (run_batch seed iters))
@@ -287,10 +287,10 @@ let run_batch _seed iters =
 main : Unit ->{Host.Console, Host.Arguments; AppError} Unit
 let main () =
   let args = Platform.args ()
-  let seed = match List.get 0 args with
+  let seed = match List.at 0 args with
     | Some s -> Option.with_default 7 (Int.parse s)
     | None -> 7
-  let iters = match List.get 1 args with
+  let iters = match List.at 1 args with
     | Some s -> Option.with_default 300 (Int.parse s)
     | None -> 300
   Platform.stdout_line (show (run_batch seed iters))

@@ -216,7 +216,7 @@ pub(super) fn finish_collection_program(app_mod: Module) -> Program {
                 fun_ty(&[i.clone(), m_ii.clone()], m_ii.clone()),
             ),
             foreign_item(
-                "get",
+                "lookup",
                 "flick:rt",
                 "hashMapGet",
                 2,
@@ -400,7 +400,7 @@ pub(super) fn build_declined_safety_program() -> Program {
                         ExprKind::Lambda {
                             params: vec![param("k", i.clone())],
                             body: Box::new(app2(
-                                global("HashMap", "get", hm_get.clone()),
+                                global("HashMap", "lookup", hm_get.clone()),
                                 local("k", i.clone()),
                                 local("m0", m_ii.clone()),
                                 opt_ty(i.clone()),
@@ -431,7 +431,7 @@ pub(super) fn build_declined_safety_program() -> Program {
                                 guard: None,
                                 body: unwrap_opt_int(
                                     app2(
-                                        global("HashMap", "get", hm_get.clone()),
+                                        global("HashMap", "lookup", hm_get.clone()),
                                         int_lit(1),
                                         local("snap", m_ii.clone()),
                                         opt_ty(i.clone()),
@@ -457,7 +457,7 @@ pub(super) fn build_declined_safety_program() -> Program {
                     "from_new",
                     unwrap_opt_int(
                         app2(
-                            global("HashMap", "get", hm_get),
+                            global("HashMap", "lookup", hm_get),
                             int_lit(1),
                             local("m1", m_ii),
                             opt_ty(i.clone()),

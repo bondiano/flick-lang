@@ -431,8 +431,8 @@ let main () =
   Platform.stdout_line (show (List.length (List.filter_map Int64.parse ["1", "2"])))
   Platform.stdout_line (show (List.filter_map (fun _ -> Some 5i8) ["a"]))
   Platform.stdout_line (show (List.find (> 1i64) xs, List.find_last (< 9i64) xs))
-  Platform.stdout_line (show (List.get 1 xs, List.get 2 xs))
-  Platform.stdout_line (show (Option.with_default 0i64 (List.get 1 (List.sort [3i64, 1i64, 2i64]))))
+  Platform.stdout_line (show (List.at 1 xs, List.at 2 xs))
+  Platform.stdout_line (show (Option.with_default 0i64 (List.at 1 (List.sort [3i64, 1i64, 2i64]))))
 "#;
     let expected = "2\n[5]\n(Some 20, Some 1)\n(Some 20, None)\n2";
     for release in [false, true] {

@@ -30,9 +30,9 @@ let main () =
     else
       let updated = HashMap.insert_many batch base
       let s = HashMap.size updated
-      let v1 = Option.with_default 0 (HashMap.get (r * 137) updated)
-      let v2 = Option.with_default 0 (HashMap.get (5000 + r * 251) updated)
+      let v1 = Option.with_default 0 (HashMap.lookup (r * 137) updated)
+      let v2 = Option.with_default 0 (HashMap.lookup (5000 + r * 251) updated)
       loop (r + 1) (acc + s + v1 + v2)
   let total = loop 0 0
-  let base_check = HashMap.size base + Option.with_default 0 (HashMap.get 5000 base)
+  let base_check = HashMap.size base + Option.with_default 0 (HashMap.lookup 5000 base)
   Platform.stdout_line (show [total, base_check])

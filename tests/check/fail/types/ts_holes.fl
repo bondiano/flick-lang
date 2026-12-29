@@ -47,7 +47,7 @@ field_of_handle : Handle -> String
 let field_of_handle handle = handle.value
 
 index_lookup : List Int -> Int
-let index_lookup xs = List.get 0 xs
+let index_lookup xs = List.at 0 xs
 
 //~ FLICK-T003 @18:41-18:46 expected `String`, found `JsValue`
 //~ FLICK-T003 @21:16-21:17 expected `String`, found `Int`
@@ -59,4 +59,4 @@ let index_lookup xs = List.get 0 xs
 //~ FLICK-T003 @41:10-41:16 expected `Named`, found `{ age : Int; name : String }`
 //~ FLICK-T003 @44:33-44:39 record spread requires a structural record, found `Handle`
 //~ FLICK-T003 @47:30-47:42 `Handle` has no field `value`
-//~ FLICK-T003 @50:23-50:36 expected `Int`, found `Option Int`
+//~ FLICK-T003 @50:23-50:35 expected `Int`, found `Option Int`

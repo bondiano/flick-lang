@@ -135,7 +135,7 @@ let map_result f xs =
     if i >= n then
       Ok (rev_to_list n acc)
     else
-      match List.get i xs with
+      match List.at i xs with
       | Some h ->
         match f h with
         | Ok y -> go (i + 1) (RCons y acc)

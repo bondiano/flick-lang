@@ -55,8 +55,8 @@ let size chunk =
   @native "flick:rt" "chunkSize" when js || go || vm
 
 /// The element at `index`, counting from 0.
-get : Int -> Chunk a -> Option a
-let get index chunk =
+at : Int -> Chunk a -> Option a
+let at index chunk =
   match chunk with
   | ChunkTree t -> Tree.get index t
   @native "flick:rt" "chunkGet" when js || go || vm
@@ -64,10 +64,10 @@ let get index chunk =
 @lang chunk_get_proven
 /// The element at `index`, where the code around the call proves that `index`
 /// is within the chunk: `if i >= 0 && i < Chunk.size chunk then …`. Any other
-/// call is `FLICK-T142`; `get` answers for an index that is not proven.
-get_proven : Int -> Chunk a -> a
-let get_proven index chunk =
-  match get index chunk with
+/// call is `FLICK-T142`; `at` answers for an index that is not proven.
+get : Int -> Chunk a -> a
+let get index chunk =
+  match at index chunk with
   | Some x -> x
   | None -> Proven.out_of_reach ()
 

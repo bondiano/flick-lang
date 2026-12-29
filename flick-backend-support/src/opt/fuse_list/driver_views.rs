@@ -9,7 +9,7 @@ use crate::ir::{Arith, BinOp, Expr, ExprKind, IrType, Lang, Num, Pat, Span, Stag
 use crate::opt::fuse::fresh_name;
 
 /// Emits a single-pass `0..Bytes.length bs` scalar byte loop reading elements
-/// via `Bytes.get_proven i bs` (zero `List Int` or `Option` allocation).
+/// via `Bytes.get i bs` (zero `List Int` or `Option` allocation).
 pub(super) fn emit_bytes_driver(
     bm: BytesMatch,
     ctx: &DriverCtx<'_>,

@@ -18,7 +18,7 @@ let env_define (Env e) name value = Ref.update e.frame (HashMap.insert name valu
 
 env_get : Env -> String ->{State} Option Int
 let env_get (Env e) name =
-  match HashMap.get name (Ref.get e.frame) with
+  match HashMap.lookup name (Ref.get e.frame) with
   | Some value -> Some value
   | None ->
     match e.parent with

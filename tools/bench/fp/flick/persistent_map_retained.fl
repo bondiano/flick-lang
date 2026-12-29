@@ -44,7 +44,7 @@ let run_workload mid =
   let (snap_checksum, snap_unchanged) =
     List.fold_left
       (fun (acc, ok) k ->
-        match HashMap.get k snapshot with
+        match HashMap.lookup k snapshot with
         | Some v ->
           let match_ok = if v == phase1_value k then ok + 1 else ok
           ((acc * 31 + v) % 1000003, match_ok)
@@ -55,7 +55,7 @@ let run_workload mid =
   let (final_checksum, final_present) =
     List.fold_left
       (fun (acc, cnt) k ->
-        match HashMap.get k latest with
+        match HashMap.lookup k latest with
         | Some v -> ((acc * 31 + v) % 1000003, cnt + 1)
         | None -> (acc, cnt)
       )

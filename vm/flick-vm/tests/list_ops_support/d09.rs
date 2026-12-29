@@ -19,7 +19,7 @@ let compact_list files_rev gaps =
       match List.find_index (_1.pos < f.pos && _1.len >= f.len) gs with
       | None -> step rest gs (acc + checksum_seg f)
       | Some idx ->
-        match List.get idx gs with
+        match List.at idx gs with
         | None -> step rest gs (acc + checksum_seg f)
         | Some g ->
           let moved = { pos = g.pos; len = f.len; id = f.id }

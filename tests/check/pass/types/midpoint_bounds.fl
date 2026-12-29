@@ -9,7 +9,7 @@ probe : Int -> Int -> List Int -> Int
 let probe low high values =
   if low >= 0 && low < high && high <= List.length values then {
     let middle = low + (high - low) / 2
-    List.get_proven middle values
+    List.get middle values
   } else
     0
 
@@ -18,7 +18,7 @@ probe_commuted : Int -> Int -> List Int -> Int
 let probe_commuted low high values =
   if low >= 0 && high > low && List.length values >= high then {
     let middle = (high - low) / 2 + low
-    List.get_proven middle values
+    List.get middle values
   } else
     0
 
@@ -30,7 +30,7 @@ let probe_named_distance low high values =
     let half = distance / 2
     let middle = low + half
     let next = middle + 1
-    if next < high then List.get_proven next values else List.get_proven middle values
+    if next < high then List.get next values else List.get middle values
   } else
     0
 
@@ -41,7 +41,7 @@ let probe_zero_start values =
   let high = List.length values
   if low < high then {
     let middle = low + (high - low) / 2
-    List.get_proven middle values
+    List.get middle values
   } else
     0
 
@@ -53,7 +53,7 @@ let probe_compound_increment start xs =
     i += 1
     if i < List.length xs then {
       let idx = i
-      List.get_proven idx xs
+      List.get idx xs
     } else
       0
   } else
@@ -71,6 +71,6 @@ let probe_with_break start values =
     loop {
       if low >= high then break None
       let middle = low + (high - low) / 2
-      break (Some (List.get_proven middle values))
+      break (Some (List.get middle values))
     }
   }

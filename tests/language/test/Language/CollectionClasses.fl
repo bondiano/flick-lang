@@ -511,10 +511,10 @@ let tests = [
         List.length xs,
         NonEmpty.length ne,
         Chunk.size ch,
-        HashMap.get "a" hm,
+        HashMap.lookup "a" hm,
         HashSet.member "a" hs,
         Trie.get "a" tr,
-        Bytes.get 0 bs,
+        Bytes.at 0 bs,
       )
     ),
   ],

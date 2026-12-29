@@ -196,7 +196,7 @@ let shadow_list xs = (Shadow.head xs, Shadow.is_empty xs)
 
 main : Unit ->{Host.Arguments, Host.Console} Unit
 let main () =
-  let raw = Option.with_default \"\" (List.get 0 (Platform.args ()))
+  let raw = Option.with_default \"\" (List.at 0 (Platform.args ()))
   let parsed = Int.parse raw
   let m =
     match parsed with

@@ -8,7 +8,7 @@ const MAIN: &str = "module App.Main exposing (..)
 import List
 
 pick : Int -> List Int -> (String, Int)
-let pick i xs = (\"🦔\", if i >= 0 then List.get_proven i xs else 0)
+let pick i xs = (\"🦔\", if i >= 0 then List.get i xs else 0)
 ";
 
 #[test]
@@ -26,7 +26,7 @@ fn an_unproven_index_is_reported_until_its_bound_is_checked() {
     let message = error["message"].as_str().expect("a message");
     assert!(message.contains("`i < List.length xs`"), "{message}");
     assert!(!message.contains("`i >= 0`"), "{message}");
-    let read = "List.get_proven i xs";
+    let read = "List.get i xs";
     let at = MAIN.find(read).expect("the read");
     assert_eq!(
         error["range"],
@@ -54,7 +54,7 @@ let binary_search target values =
   loop {
     if low >= high then break None
     let middle = low + (high - low) / 2
-    let value = List.get_proven middle values
+    let value = List.get middle values
     if value == target then break (Some middle)
     if value < target then low = middle + 1 else high = middle
   }
@@ -93,8 +93,8 @@ fn binary_search_loop_bounds_edit_cycle() {
         message.contains("`middle >= 0` and `middle < List.length values`"),
         "{message}"
     );
-    assert!(message.contains("`List.get middle values`"), "{message}");
-    let read = "List.get_proven middle values";
+    assert!(message.contains("`List.at middle values`"), "{message}");
+    let read = "List.get middle values";
     let at = weak.find(read).expect("read");
     assert_eq!(
         error["range"],

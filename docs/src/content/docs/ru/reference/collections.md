@@ -1,11 +1,11 @@
 ---
 title: "Классы типов для коллекций"
-source_hash: "244b8d2a4407b06e"
+source_hash: "69058f8a93c238fd"
 ---
 
 Flick разделяет общие операции над коллекциями на два уровня, полностью
-сохраняя квалифицированные API модулей (`List.map`, `Chunk.get`, `HashMap.get`,
-`HashSet.member`, `Trie.get`, `Bytes.get`, `Seq.take`, `NonEmpty.head`):
+сохраняя квалифицированные API модулей (`List.map`, `Chunk.at`, `HashMap.lookup`,
+`HashSet.member`, `Trie.get`, `Bytes.at`, `Seq.take`, `NonEmpty.head`):
 
 - **Классы из `Prelude` и `Std.Prelude`** ([классы](../classes/#классы))
   покрывают совместимое отображение (`Functor`), левую свёртку (`Foldable`),
@@ -228,12 +228,12 @@ let check_to_seq = Collections.to_seq _
 
 У индексируемых коллекций есть три формы чтения с разными ролями:
 
-- `values[i]` (или `List.get i values`) возвращает `Option a`: используйте,
+- `values[i]` (или `List.at i values`) возвращает `Option a`: используйте,
   когда индекс не проверен или выход за границы является ожидаемым промахом.
 - `values[i]?` пробрасывает `None` наружу из функции с результатом `Option`:
   удобно, когда отсутствие элемента входит в обычный сценарий, но может
   скрыть сломанный инвариант индекса под видом обычного промаха.
-- `List.get_proven i values` возвращает сам элемент `a` там, где путь к вызову
+- `List.get i values` возвращает сам элемент `a` там, где путь к вызову
   доказывает `i >= 0` и `i < List.length values`, отделяя обычный промах
   (например, пустой интервал поиска) от неверного индекса:
 
@@ -245,15 +245,15 @@ import List
 pick : Int -> List Int -> Int -> Int
 let pick i xs fallback =
   let n = List.length xs
-  if i >= 0 && i < n then List.get_proven i xs else fallback
+  if i >= 0 && i < n then List.get i xs else fallback
 ```
 
-`get_proven` есть у `List`, `Bytes`, `Chunk` и `Buffer`, у каждого со своей
+Доказательное чтение `get` есть у `List`, `Bytes`, `Chunk` и `Buffer`, у каждого со своей
 длиной: `List.length`, `Bytes.length`, `Chunk.size` и видимая
 `Buffer.length`. На пути вызова должны выполняться и `i >= 0`, и `i < n` для
 этого самого индекса и этой самой коллекции; иначе вызов отклоняется с
 `FLICK-T142`, и ошибка называет недостающее неравенство. Операцию нужно сразу
-применить к обоим аргументам. `HashMap.get_proven key m` работает так же под
+применить к обоим аргументам. `HashMap.get key m` работает так же под
 условием `HashMap.has key m` для карты с каноническим свидетельством; карте
 после `insert` или `remove` нужна своя проверка.
 
@@ -265,7 +265,7 @@ let pick i xs fallback =
   `low < high`.
 - **Индуктивные инварианты цикла:** границы для `let mut`-переменных `Int`,
   доказанные на входе в цикл и сохраняющиеся на каждом обратном ребре
-  (обычном завершении тела и каждом достижимом `continue`). В `get_proven`
+  (обычном завершении тела и каждом достижимом `continue`). В `get`
   нужно передавать неизменяемое связывание `let` (например, `let middle = …`
   или снимок `let idx = i`); прямая передача `let mut`-переменной по-прежнему
   отклоняется с `FLICK-T142`.
@@ -286,7 +286,7 @@ let binary_search target values =
   loop {
     if low >= high then break None
     let middle = low + (high - low) / 2
-    let value = List.get_proven middle values
+    let value = List.get middle values
     if value == target then break (Some middle)
     if value < target then low = middle + 1 else high = middle
   }
@@ -297,10 +297,10 @@ let binary_search target values =
 затенённые или другие коллекции, неподдерживаемые циклы (`for … do`), любое
 обратное ребро, нарушающее инвариант, или исчерпание бюджета анализа
 оставляют обязательство недоказанным и выдают `FLICK-T142`; в таких случаях
-используйте `List.get` / `values[i]`.
+используйте `List.at` / `values[i]`.
 
 Доказательство в исходном коде и удаление проверок во время выполнения —
-разные вещи: `get_proven` сохраняет проверку границ во время выполнения и в
+разные вещи: `get` сохраняет проверку границ во время выполнения и в
 debug-, и в release-сборках, поэтому доказательство меняет тип результата с
 `Option a` на `a`, а не убирает проверки в общем случае. Отдельно от этого
 release-сборка объединяет в одну проверку прямой защитный `if` для `List`

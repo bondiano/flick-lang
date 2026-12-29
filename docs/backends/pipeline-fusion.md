@@ -21,7 +21,7 @@ Canonical stdlib modules are verified via `Known::builtin(module)` and
 | - | - | - | - |
 | `List` | `List.range`, `List.zip`, `List.zip_with`, strict `Generate`, existing `List` values | `ScalarIndexLoop`, `TwoInputIndexLoop`, `GeneratorLoop`, `CollectionEachLoop`, `SharedMultiFoldLoop` | `i`, `listGet`, `Yield`, or `Each` |
 | `OwnedArray` / `Slice` | `OwnedArray.into_list`, `OwnedArray.slice_to_list` (and `OwnedArray.Core.raw_*`) for non-affine element types | `OwnedArrayScalarLoop` | `OwnedArray.Core.raw_as_slice` (if owned) + `0..raw_slice_length` + `raw_slice_get` |
-| `Bytes` | `Bytes.to_list`, `Bytes.bytes_to_seq`, `Collections.ToSeq(Bytes).to_seq` | `BytesScalarLoop` | `0..Bytes.length` + `Bytes.get_proven` (VM `BytesIntrinsic::At`, LLVM `@flick_bytes_at`) |
+| `Bytes` | `Bytes.to_list`, `Bytes.bytes_to_seq`, `Collections.ToSeq(Bytes).to_seq` | `BytesScalarLoop` | `0..Bytes.length` + `Bytes.get` (VM `BytesIntrinsic::At`, LLVM `@flick_bytes_at`) |
 | `Seq` iterators | `Seq.range`, `Seq.range_to`, `Seq.from`, `Seq.of_list`, `Seq.unfold`, `Seq.singleton`, `Seq.empty`, lazy `Generate { strict: false, sync: false, limit: None }` | `ScalarIndexLoop`, `IteratorStateLoop`, `CollectionEachLoop`, `GeneratorLoop` | `start..until`, overflow-safe `start..=end` (`i == end` stop for `i32::MAX`), scalarized `unfold` state loop (eliding `Some((elem, next))` when single-branch), or `Each` |
 
 A build leaves out the library functions a program does not use, and does so
@@ -89,8 +89,8 @@ Total < PartialPure < UnresolvedEffect < IteratorCleanup < VisibleMutation < Ali
 ## Target Integration Notes
 
 - **VM (`flick-core/src/opt/perceus/`)**:
-  - `list_fuse.rs` validates canonical stdlib modules via `builtin_module_of` (preserving lazy stdlib loading `#2551`) and handles target-conditional `@native "flick:*"` foreigns (e.g., `Bytes.get_proven`).
-  - `saturated_intrinsics.rs` lowers saturated `Bytes.length`, `Bytes.get_proven`, `OwnedArray.Core.raw_slice_length`, and `OwnedArray.Core.raw_slice_get` directly without curried closures or `Option` boxing, and `direct.rs` enables pipeline fusion in `@no_alloc` functions.
+  - `list_fuse.rs` validates canonical stdlib modules via `builtin_module_of` (preserving lazy stdlib loading `#2551`) and handles target-conditional `@native "flick:*"` foreigns (e.g., `Bytes.get`).
+  - `saturated_intrinsics.rs` lowers saturated `Bytes.length`, `Bytes.get`, `OwnedArray.Core.raw_slice_length`, and `OwnedArray.Core.raw_slice_get` directly without curried closures or `Option` boxing, and `direct.rs` enables pipeline fusion in `@no_alloc` functions.
 - **LLVM (`backends/native/`)**:
   - `pipeline_fuse.rs` runs when `policy.flick_opt` is true (`--profile release`/`fast`/`max`) and is skipped under `--profile debug`.
   - `collections.rs` and `ownership.rs` honor `SpecExprKind::Each { stop }` for early-exit loops.
@@ -106,7 +106,7 @@ Reproduced with:
 | Workload | Traversals (before -> after) | Intermediates (before -> after) | Bytecode instrs | Dispatches / elem | Heap allocs / elem | T1 Engine (ns/elem) | T2 Native (ns/elem) |
 | - | -: | -: | -: | -: | -: | -: | -: |
 | `bytes_pipeline` (`Bytes.to_list \|> map \|> filter \|> map \|> fold_left`) | `4 -> 1` | `4 -> 0` | `493 -> 403` | `28.70 -> 16.59` | `4.52 -> 0.01*` | `2168.4 -> 524.2` (4.1x) | `394.5 -> 321.2` (1.2x) |
-| `bytes_control` (hand-written `while` + `Bytes.get_proven`) | `1 -> 1` | `0 -> 0` | `529 -> 439` | `34.09 -> 30.09` | `1.01 -> 0.01*` | `1023.0 -> 739.4` | `637.5 -> 416.2` |
+| `bytes_control` (hand-written `while` + `Bytes.get`) | `1 -> 1` | `0 -> 0` | `529 -> 439` | `34.09 -> 30.09` | `1.01 -> 0.01*` | `1023.0 -> 739.4` | `637.5 -> 416.2` |
 | `owned_slice_pipeline` (`slice_to_list \|> map \|> filter \|> map \|> fold_left`) | `4 -> 1` | `4 -> 0` | `378 -> 200` | `27.72 -> 19.59` | `4.53 -> 0.01*` | `1876.5 -> 635.8` (3.0x) | `349.3 -> 406.0` |
 | `owned_slice_control` (hand-written `while` + `OwnedArray.slice_get`) | `1 -> 1` | `0 -> 0` | `359 -> 359` | `42.61 -> 42.61` | `0.01* -> 0.01*` | `1161.8 -> 1358.6` | `547.1 -> 559.3` |
 | `seq_range_pipeline` (`Seq.range \|> map \|> filter \|> fold`) | `1 -> 1` | `3 Seq -> 0` | `234 -> 63` | `57.82 -> 14.07` | `8.04 -> 0.01*` | `2762.3 -> 359.2` (7.7x) | `3579.8 -> 15.0` (239x) |
@@ -122,7 +122,7 @@ Reproduced with:
 | Workload | Runtime | Heap allocations | Live leaks | Notes |
 | - | -: | -: | -: | - |
 | `bytes_sum` (`500k reps × 4 B = 2M` bytes, `Bytes.to_list \|> map \|> filter \|> fold_left`) | `1.24 ns/elem` | `1` total (`0.000/elem`) | `0` | Single allocation is the `encode_utf8` input before the loop |
-| `bytes_sum_loop` (hand-written `while` + `Bytes.get_proven` control) | `1.12 ns/elem` | `1` total (`0.000/elem`) | `0` | Fused pipeline matches hand-written scalar loop within ~10% |
+| `bytes_sum_loop` (hand-written `while` + `Bytes.get` control) | `1.12 ns/elem` | `1` total (`0.000/elem`) | `0` | Fused pipeline matches hand-written scalar loop within ~10% |
 | `seq_pipeline(10000)` (`Seq.range \|> map \|> take_while (< 20) \|> fold`, `500k` calls) | `1.92 ns/call` | `0` total (`0.000/elem`) | `0` | Early exit terminates after 10 elements with zero heap traffic |
 | `owned_pipeline(256)` (`raw_make \|> raw_into_list \|> take 5 \|> fold_left`, `10k` calls) | `286.90 ns/call` | `3` O(1)/call (`0/elem`) | `0` | Allocates only `OwnedArray` input + view; zero intermediate `List` |
 

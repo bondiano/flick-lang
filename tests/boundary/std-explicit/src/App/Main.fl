@@ -13,6 +13,6 @@ main : Unit ->{Host.Console} Unit
 let main () =
   Platform.stdout_line (show (List.map square [1..4]))
   let ages = HashMap.insert "ada" 36 (HashMap.insert "bob" 41 HashMap.empty)
-  Platform.stdout_line (show (HashMap.get "ada" ages, HashMap.get "eve" ages))
+  Platform.stdout_line (show (HashMap.lookup "ada" ages, HashMap.lookup "eve" ages))
   Platform.stdout_line (String.to_upper "std")
   Platform.stdout_line (show (identity 7))

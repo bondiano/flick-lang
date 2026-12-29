@@ -79,7 +79,7 @@ let cursor_chooser options =
     | idx, [head, ...rest] -> if idx <= 0 then Some head else nth_option (idx - 1) rest
   do {
     state <- StateT.get
-    let index = Option.with_default 0 (List.get state.depth state.cursors)
+    let index = Option.with_default 0 (List.at state.depth state.cursors)
     match nth_option index options with
     | Some value -> do {
       StateT.put {

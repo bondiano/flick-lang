@@ -20,7 +20,7 @@ type Uart
 type alias Packet m = DmaCapable Uart ToDevice (Aligned 32 (Buffer m 64 UInt8))
 
 first : (Packet m -> Buffer m 64 UInt8) -> Packet m -> Option UInt8
-let first view packet = Buffer.get 0 (view packet)
+let first view packet = Buffer.at 0 (view packet)
 ";
 
 const IMPORTS: &str = r"module Client exposing (..)

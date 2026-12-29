@@ -1,4 +1,4 @@
-//! `List.length`, `List.get` and `List.head` of a list literal, folded in
+//! `List.length`, `List.at` and `List.head` of a list literal, folded in
 //! release through the reviewed list primitives: each element that is not
 //! data still runs once, in order, whether it is selected or not.
 
@@ -66,12 +66,12 @@ pub(super) fn decl<'a>(js: &'a str, name: &str) -> &'a str {
 const KNOWN: &str = "\
 len : Int -> Int -> Int\nlet len x y = List.length [x, y]\n\n\
 zero : Int\nlet zero = List.length []\n\n\
-sel : Int -> Option Int\nlet sel x = List.get 1 [10, x, 20]\n\n\
-empty : Option Int\nlet empty = List.get 0 []\n\n\
-neg : Int -> Option Int\nlet neg x = List.get (-1) [x]\n\n\
-beyond : Int -> Option Int\nlet beyond x = List.get 3 [x, 1, 2]\n\n\
+sel : Int -> Option Int\nlet sel x = List.at 1 [10, x, 20]\n\n\
+empty : Option Int\nlet empty = List.at 0 []\n\n\
+neg : Int -> Option Int\nlet neg x = List.at (-1) [x]\n\n\
+beyond : Int -> Option Int\nlet beyond x = List.at 3 [x, 1, 2]\n\n\
 hd : String -> Option String\nlet hd s = List.head [s, \"b\"]\n\n\
-dyn_index : Int -> Int -> Option Int\nlet dyn_index i x = List.get i [x]\n\n\
+dyn_index : Int -> Int -> Option Int\nlet dyn_index i x = List.at i [x]\n\n\
 dyn_list : List Int -> Int\nlet dyn_list xs = List.length xs\n";
 
 #[test]
@@ -88,7 +88,7 @@ fn lengths_and_lookups_of_list_literals_are_known() {
     ] {
         assert_eq!(decl(&js, name), format!("export const {name} = {body}"));
     }
-    assert!(decl(&js, "dyn_index").contains("get("), "{js}");
+    assert!(decl(&js, "dyn_index").contains("at("), "{js}");
     assert!(decl(&js, "dyn_list").contains("length(xs)"), "{js}");
     assert_eq!(ir(KNOWN, "sel"), "let sel = (fun x -> (Some x))");
     assert_eq!(ir(KNOWN, "len"), "let len = (fun x y -> 2)");
@@ -98,31 +98,31 @@ fn lengths_and_lookups_of_list_literals_are_known() {
 fn without_reviewed_primitives_the_calls_stay() {
     let js = release(&format!("{HEAD}{KNOWN}"));
     assert!(decl(&js, "len").contains("length(["), "{js}");
-    assert!(decl(&js, "sel").contains("get(1)"), "{js}");
+    assert!(decl(&js, "sel").contains("at(1)"), "{js}");
 }
 
 #[test]
 fn every_element_runs_once_in_order_selected_or_not() {
     let js = js("\
-traced : Int ->{Host.Console} Option Int\nlet traced x = List.get 1 [note 1, x, note 3]\n\n\
-missed : Int ->{Host.Console} Option Int\nlet missed x = List.get 5 [note 4, x]\n\n\
+traced : Int ->{Host.Console} Option Int\nlet traced x = List.at 1 [note 1, x, note 3]\n\n\
+missed : Int ->{Host.Console} Option Int\nlet missed x = List.at 5 [note 4, x]\n\n\
 counted : Int ->{Host.Console} Int\nlet counted x = List.length [x, note 5]\n\n\
-divided : Int -> Int -> Option Int\nlet divided x y = List.get 0 [x, Int.unsafe_div 1 y]\n\n\
-failed : Int ->{; Boom} Option Int\nlet failed x = List.get 0 [x, boom \"late\"]\n\n\
-spun : Int -> Option Int\nlet spun x = List.get 0 [x, spin 0]\n\n\
+divided : Int -> Int -> Option Int\nlet divided x y = List.at 0 [x, Int.unsafe_div 1 y]\n\n\
+failed : Int ->{; Boom} Option Int\nlet failed x = List.at 0 [x, boom \"late\"]\n\n\
+spun : Int -> Option Int\nlet spun x = List.at 0 [x, spin 0]\n\n\
 headed : Int ->{Host.Console} Option Int\nlet headed x = List.head [note 6, x]\n");
     let traced = decl(&js, "traced");
     let (one, three) = (traced.find("note(1)"), traced.find("note(3)"));
     assert!(one.is_some() && one < three, "{traced}");
     assert_eq!(traced.matches("note(").count(), 2, "{traced}");
     assert!(
-        traced.contains("$rt.some(x)") && !traced.contains("get("),
+        traced.contains("$rt.some(x)") && !traced.contains("at("),
         "{traced}"
     );
     let missed = decl(&js, "missed");
     assert_eq!(missed.matches("note(4)").count(), 1, "{missed}");
     assert!(
-        missed.contains("$rt.none") && !missed.contains("get("),
+        missed.contains("$rt.none") && !missed.contains("at("),
         "{missed}"
     );
     let counted = decl(&js, "counted");
@@ -131,7 +131,7 @@ headed : Int ->{Host.Console} Option Int\nlet headed x = List.head [note 6, x]\n
     let headed = decl(&js, "headed");
     assert_eq!(headed.matches("note(6)").count(), 1, "{headed}");
     assert!(
-        headed.contains("$rt.some($p") && !headed.contains("get("),
+        headed.contains("$rt.some($p") && !headed.contains("at("),
         "{headed}"
     );
     for (name, kept) in [
@@ -141,7 +141,7 @@ headed : Int ->{Host.Console} Option Int\nlet headed x = List.head [note 6, x]\n
     ] {
         let d = decl(&js, name);
         assert_eq!(d.matches(kept).count(), 1, "{d}");
-        assert!(d.contains("$rt.some(x)") && !d.contains("get("), "{d}");
+        assert!(d.contains("$rt.some(x)") && !d.contains("at("), "{d}");
     }
 }
 
@@ -149,13 +149,13 @@ headed : Int ->{Host.Console} Option Int\nlet headed x = List.head [note 6, x]\n
 fn a_folded_option_is_typed_by_its_element() {
     let printed = validated(&format!(
         "{HEAD}type alias Mon = {{ name : String; hp : Int }}\n\n\
-         named : String -> Option String\nlet named s = List.get 1 [\"a\", s]\n\n\
-         nameless : String -> Option String\nlet nameless s = List.get 2 [\"a\", s]\n\n\
+         named : String -> Option String\nlet named s = List.at 1 [\"a\", s]\n\n\
+         nameless : String -> Option String\nlet nameless s = List.at 2 [\"a\", s]\n\n\
          mon : String ->{{Host.Console}} Option Mon\n\
          let mon n = List.head [{{ name = n; hp = note 2 }}]\n\n\
-         any : a -> Option a\nlet any x = List.get 0 [x]\n"
+         any : a -> Option a\nlet any x = List.at 0 [x]\n"
     ));
-    assert!(!printed.contains("List.Core.get"), "{printed}");
+    assert!(!printed.contains("List.Core.at"), "{printed}");
 }
 
 /// The printed IR of `text` optimized with the reviewed JS primitives,
@@ -201,7 +201,7 @@ fn option_constructors_stay_validated_for_get_without_int_parse() {
             p != NativePrimitive::IntParse
         });
     assert_eq!(
-        without_parse.list_primitive("List.Core", "get"),
+        without_parse.list_primitive("List.Core", "at"),
         Some(NativePrimitive::ListGet)
     );
     let (some, none) = without_parse.option_constructors().expect("Option kept");
@@ -286,19 +286,19 @@ fn go_builds_the_option_of_the_element_type() {
     let go = go_main(
         "\
 named : Int -> String -> Option String\n\
-let named n s = if n > 0 then named (n - 1) s else List.get 1 [\"a\", s]\n\n\
+let named n s = if n > 0 then named (n - 1) s else List.at 1 [\"a\", s]\n\n\
 nameless : Int -> String -> Option String\n\
-let nameless n s = if n > 0 then nameless (n - 1) s else List.get 2 [\"a\", s]\n\n\
+let nameless n s = if n > 0 then nameless (n - 1) s else List.at 2 [\"a\", s]\n\n\
 type alias Mon = { name : String; hp : Int }\n\n\
 second : Int -> String ->{Host.Console} Option Mon\n\
-let second k n =\n  if k > 0 then second (k - 1) n else List.get 1 [{ name = \"a\"; hp = 1 }, { name = n; hp = note 2 }]\n\n\
+let second k n =\n  if k > 0 then second (k - 1) n else List.at 1 [{ name = \"a\"; hp = 1 }, { name = n; hp = note 2 }]\n\n\
 shown : Option Mon -> String\nlet shown m =\n  match m with\n  | Some { name; hp } -> name ++ show hp\n  | None -> \"none\"\n",
         "show (named (note 1) \"b\", nameless (note 1) \"c\") ++ shown (second 1 \"m\")",
     );
     for name in ["named", "nameless", "second"] {
         let f = go_fn(&go, name);
         assert!(
-            !f.contains("ListGet") && !f.contains("List__Core__get"),
+            !f.contains("ListGet") && !f.contains("List__Core__at"),
             "{f}"
         );
         assert!(!f.contains("int32]"), "{f}");

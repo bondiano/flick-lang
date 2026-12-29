@@ -35,7 +35,7 @@ type error TooFew = TooFew Int
 high : Int -> List UInt8 -> Int -> Int -> Int
 let rec high limit readings i found =
   if i >= 0 && i < List.length readings then
-    let more = if UInt8.to_int (List.get_proven i readings) >= limit then 1 else 0
+    let more = if UInt8.to_int (List.get i readings) >= limit then 1 else 0
     high limit readings (i + 1) (found + more)
   else
     found

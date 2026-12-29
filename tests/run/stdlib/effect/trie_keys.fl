@@ -22,7 +22,7 @@ let next seed =
   if n < 0 then 0 - n else n
 
 letter : Int -> String
-let letter seed = Option.with_default "a" (List.get (seed % 5) alphabet)
+let letter seed = Option.with_default "a" (List.at (seed % 5) alphabet)
 
 /// `left` more letters after `text`, and the seed after them.
 letters : Int -> Int -> String -> (String, Int)

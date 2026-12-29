@@ -111,7 +111,7 @@ let write_from writer start source =
     | Some e -> Err e
     | None ->
       store_from (Writer { ...w; offset = w.offset + start; length = count }) 0 (fun i ->
-        match Buffer.get i source with
+        match Buffer.at i source with
         | Some x -> x
         | None -> Flick.Defect.defect "Invalid buffer view"
       )

@@ -12,7 +12,7 @@ For `scan(start, end)`, the end is exclusive. The 64 bytes follow `(73 * i + 19)
 inside a valid slice fails the test. The host checks empty, offset, last-byte,
 reversed, negative and oversized ranges too.
 Direct Wasm also counts every prefix from 0 to 64 bytes: `scan` matches each
-`Bytes.get` at once, so all of them must take the same number of allocations.
+`Bytes.at` at once, so all of them must take the same number of allocations.
 
 The `read(capacity, index)` queries create a size at run time, initialize
 `[19, 92, 165]` and take a two-element view at offset 1. One generic reader

@@ -140,7 +140,7 @@ let tests = [
       let s = HashMap.to_seq m
       Test.equal (12, Some 70, List.sort (Seq.to_list s), List.sort (Seq.to_list s)) (
         HashMap.size m,
-        HashMap.get 7 m,
+        HashMap.lookup 7 m,
         List.sort (Seq.to_list input),
         List.sort (Seq.to_list s),
       )

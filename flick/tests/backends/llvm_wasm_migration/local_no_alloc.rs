@@ -371,7 +371,7 @@ let rec high bytes n i total =
   if n == 0 then
     total
   else if i >= 0 && i < Bytes.length bytes then
-    high bytes (n - 1) (i + 1) (if Bytes.get_proven i bytes >= 128 then total + 1 else total)
+    high bytes (n - 1) (i + 1) (if Bytes.get i bytes >= 128 then total + 1 else total)
   else
     high bytes n 0 total
 
@@ -388,7 +388,7 @@ let rec matched bytes n i total =
   if n == 0 then
     total
   else
-    match Bytes.get i bytes with
+    match Bytes.at i bytes with
     | Some byte -> matched bytes (n - 1) (i + 1) (if byte >= 128 then total + 1 else total)
     | None -> matched bytes n 0 total
 

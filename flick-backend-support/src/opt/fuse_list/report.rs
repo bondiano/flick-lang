@@ -68,7 +68,7 @@ pub enum FusedLoopKind {
     ScalarIndexLoop,
     /// Two-input counted index loop (`0..min(len_a, len_b)`).
     TwoInputIndexLoop,
-    /// Allocation-free byte-view loop (`0..Bytes.length` using `Bytes.get_proven`).
+    /// Allocation-free byte-view loop (`0..Bytes.length` using `Bytes.get`).
     BytesScalarLoop,
     /// Contiguous `OwnedArray` / `Slice` loop (`0..raw_slice_length` using `raw_slice_get`).
     OwnedArrayScalarLoop,
