@@ -326,7 +326,8 @@ with what the keyword does:
 
 Other keywords show nothing on hover; the names around them show their types.
 Hovering on the brackets of tight indexing (`xs[i]`, `arr[i] = v`) shows the
-result or slot type (`Option v` for reads) and the resolved `Index` or
+result or slot type (`v` for proved reads on concrete proof-capable
+collections, `Option v` otherwise) and the resolved `proven …get`, `Index`, or
 `IndexMut` instance.
 
 ## Operator table
@@ -822,7 +823,7 @@ import Bytes
 count_high : Bytes.Bytes -> Int -> Int -> Int
 let count_high bytes i total =
   if i >= 0 && i < Bytes.length bytes then
-    let found = if Bytes.get_proven i bytes >= 128 then 1 else 0
+    let found = if Bytes.get i bytes >= 128 then 1 else 0
     count_high bytes (i + 1) (total + found)
   else
     total
@@ -853,9 +854,9 @@ guarantee.
 | stack space | no: `@no_alloc` does not bound the stack |
 | what leads only to a defect, such as building its message | not on the VM, since the function never returns; direct WebAssembly counts it |
 
-So `Bytes.get_proven` reads the byte alone, and `Buffer.Local.set` writes in place,
-where `Bytes.get` allocates its `Some`. Direct WebAssembly builds none when a
-`match` takes the result of `Bytes.get` apart at once, with arms such as
+So `Bytes.get` reads the byte alone, and `Buffer.Local.set` writes in place,
+where `Bytes.at` allocates its `Some`. Direct WebAssembly builds none when a
+`match` takes the result of `Bytes.at` apart at once, with arms such as
 `Some byte`, `Some 10 | Some 13`, `None` and `_`; a result that has a name, also by
 `as`, or goes to another function is built. The demand says nothing about
 running time, suspension or copying. The optimizer never expands such a function
@@ -1359,9 +1360,13 @@ postfix `?` followed by a plain field, so a `None` returns from the function;
 applies to its result: `value.?field?` is `(value.?field)?`.
 
 An adjacent `[expr]` with no intervening space indexes a collection through the
-`Prelude` class `Index c k r v` and always returns `Option v` without hidden
+`Prelude` class `Index c k r v` and defaults to `Option v` without hidden
 out-of-bounds defects: `xs[0]`, `config["port"] orelse 8080`, `users[0]?.name`,
 `users[0].?name`, `matrix[i]?[j]`, `state.items[k]`, `List.map (_[0]) rows`.
+On concrete proof-capable collections (`List`, `Bytes`, `Chunk`, `Buffer`,
+`HashMap`), when path facts or loop invariants prove the read and context does
+not expect an `Option`, `c[k]` infers `v` directly and lowers to the proven
+`get` operation.
 Keeping a space before `[` preserves function application to a list literal:
 `f [1, 2]` calls `f` on `[1, 2]`, and `flick fmt` keeps `xs[i]` tight and
 `f [1, 2]` spaced.

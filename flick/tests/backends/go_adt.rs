@@ -398,7 +398,7 @@ let main () =
     "ord:" ++ show (compare Dot c_pos) ++ "|" ++ show (compare c_pos c_neg) ++ "|" ++ show (compare c_inf c_nan1) ++ "|" ++ show (Dot < rect) ++ "|" ++ show (err_v < ok_v) ++ "|" ++ show (ok_pos0 <= ok_neg0) ++ "|" ++ show (compare err_v ok_v),
     "hash:" ++ show (hash c_pos == hash c_neg) ++ "|" ++ show (hash c_nan1 == hash c_nan2) ++ "|" ++ show (hash rect == hash (id_poly rect)) ++ "|" ++ show (hash ok_v == hash (id_poly ok_v)) ++ "|" ++ show (hash err_v == hash (id_poly err_v)) ++ "|" ++ show (hash ok_v == hash 42) ++ "|" ++ show (hash err_v == 1 + hash "boom"),
     "show:" ++ show Dot ++ "|" ++ show c_neg ++ "|" ++ show c_nan1 ++ "|" ++ show rect ++ "|" ++ show ok_v ++ "|" ++ show err_v ++ "|" ++ show env1 ++ "|" ++ show env2,
-    "map:" ++ show (HashMap.get c_pos smap) ++ "|" ++ show (HashMap.get c_nan2 smap) ++ "|" ++ show (HashMap.get ffi_rect smap) ++ "|" ++ show (HashMap.get ffi_ok rmap) ++ "|" ++ show (HashMap.get ffi_err rmap),
+    "map:" ++ show (HashMap.lookup c_pos smap) ++ "|" ++ show (HashMap.lookup c_nan2 smap) ++ "|" ++ show (HashMap.lookup ffi_rect smap) ++ "|" ++ show (HashMap.lookup ffi_ok rmap) ++ "|" ++ show (HashMap.lookup ffi_err rmap),
     "note:" ++ show note.color ++ "|" ++ describe_shape note.shape ++ "|" ++ describe_res note.outcome,
     "ffi:" ++ go_inspect Dot ++ "|" ++ go_inspect rect ++ "|" ++ go_inspect ok_v ++ "|" ++ go_inspect err_v,
     "codec:" ++ dec_rect ++ "|" ++ dec_dot,

@@ -13,7 +13,7 @@ let above bytes until i total =
   if i >= until then
     total
   else if i >= 0 && i < Bytes.length bytes then
-    above bytes until (i + 1) (if Bytes.get_proven i bytes >= 128 then total + 1 else total)
+    above bytes until (i + 1) (if Bytes.get i bytes >= 128 then total + 1 else total)
   else
     -1
 

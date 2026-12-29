@@ -25,7 +25,7 @@ let read_rev i values =
   loop {
     if 0 > i then break None
     if List.length values <= i then break None
-    break (Some (List.get_proven i values))
+    break (Some (List.get i values))
   }
 ";
     assert_eq!(errors(source), Vec::<(String, String)>::new());
@@ -45,7 +45,7 @@ let read_match ok i values =
     | true ->
       if i < 0 then break None
     if i >= List.length values then break None
-    break (Some (List.get_proven i values))
+    break (Some (List.get i values))
   }
 ";
     assert_eq!(errors(source), Vec::<(String, String)>::new());
@@ -63,7 +63,7 @@ let bad low values =
   loop {
     if low < 0 then break None
     if low > high then break None
-    break (Some (List.get_proven low values))
+    break (Some (List.get low values))
   }
 ";
     let errs = errors(source);
@@ -88,7 +88,7 @@ let shadow a b xs =
       let mut i = b
       i = i - 1
       i
-    List.get_proven outer xs
+    List.get outer xs
   } else
     0
 ";
@@ -109,7 +109,7 @@ let aborted_write flag start xs =
     if i < 0 || i >= List.length xs then break None
     if flag then i = break None
     let snap = i
-    break (Some (List.get_proven snap xs))
+    break (Some (List.get snap xs))
   }
 ";
     assert_eq!(errors(source), Vec::<(String, String)>::new());
@@ -126,7 +126,7 @@ let bad_closure j xs =
   let mut i = 0
   loop {
     if i >= List.length xs then break (fun () -> 0)
-    let f = fun () -> List.get_proven j xs
+    let f = fun () -> List.get j xs
     i = i + 1
     break f
   }

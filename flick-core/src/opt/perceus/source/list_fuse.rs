@@ -157,7 +157,7 @@ fn item_matches_builtin(a: &Item, b: &Item) -> bool {
         ) => na == nb && da.len() == db.len(),
         // `@native "flick:*" "..." when vm` replaces a stdlib Value with a
         // canonical kernel Foreign when compiled for the VM target (e.g.
-        // `Bytes.get_proven` -> `flick:rt/bytesAt`).
+        // `Bytes.get` -> `flick:rt/bytesAt`).
         (
             ItemKind::Foreign(fa),
             ItemKind::Value {

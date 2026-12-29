@@ -38,7 +38,8 @@ mod written;
 
 use companions::enum_literal;
 use kinds::kind_description;
-use written::{as_written, signature_as_written};
+pub(super) use written::as_written;
+use written::signature_as_written;
 
 fn local_code(name: &str, ty: &str, mutable: bool) -> String {
     let mut code = String::from(if mutable { "mut " } else { "" });
@@ -106,7 +107,7 @@ impl Ide<'_> {
         Some((format!("{method} : {ty}"), Some(note)))
     }
 
-    fn operation_hover(
+    pub(in crate::ide) fn operation_hover(
         &self,
         module: &str,
         service: &str,

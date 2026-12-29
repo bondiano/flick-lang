@@ -17,7 +17,7 @@ type alias Node = {
 type alias Head = { payload : Int; count : Int; major : Int }
 
 byte : Bytes.Bytes -> Int -> Int
-let byte bytes i = Option.with_default (-1) (Bytes.get i bytes)
+let byte bytes i = Option.with_default (-1) (Bytes.at i bytes)
 
 /// Lengths and indices must fit the nonnegative wasm32/Flick Int range.
 unsigned : Bytes.Bytes -> Int -> Int -> Int

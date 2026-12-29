@@ -28,8 +28,8 @@ let tests = [
       Test.equal (0, 3, [None, Some 0, Some 255, None], None) (
         Bytes.length Bytes.empty,
         Bytes.length bytes,
-        List.map (Bytes.get _ bytes) [-1, 0, 2, 3],
-        Bytes.get 0 Bytes.empty,
+        List.map (Bytes.at _ bytes) [-1, 0, 2, 3],
+        Bytes.at 0 Bytes.empty,
       )
     ),
     Test.test "checks half-open slices without changing the original" (fun () ->

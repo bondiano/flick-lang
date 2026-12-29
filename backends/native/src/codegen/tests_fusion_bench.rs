@@ -313,7 +313,7 @@ fn bytes_control_inner_body(
                         BinOp::Arith(Arith::Mul, Num::Int),
                         app(
                             app(
-                                global("Bytes", "get_proven", get_byte_ty),
+                                global("Bytes", "get", get_byte_ty),
                                 expr(ExprKind::Var("k".into()), i.clone()),
                                 b2i.clone(),
                             ),

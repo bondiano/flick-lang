@@ -30,6 +30,8 @@ impl Checker<'_> {
                     return Type::Error;
                 };
                 value = payload;
+            } else {
+                self.adapt_field_receiver(&value);
             }
             if self.option_receiver(&value, step, label) {
                 return Type::Error;

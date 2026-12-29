@@ -242,6 +242,13 @@ impl FnLower<'_> {
                 }
                 Ok(Some(out))
             }
+            ("Host.Environment", "vars") => {
+                for a in args {
+                    let v = self.lower_expr_live(a, live_after)?;
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &v);
+                }
+                Ok(Some(self.emit_posix_env_vars(whole.ty.as_ref())))
+            }
             ("Host.Clock", "current_time_millis") => {
                 for a in args {
                     let v = self.lower_expr_live(a, live_after)?;
@@ -257,6 +264,15 @@ impl FnLower<'_> {
                     "{out} = call double @flick_posix_current_time_millis()"
                 ));
                 Ok(Some(LlvmVal::new(LlvmType::F64, out)))
+            }
+            ("Host.Clock", "current_time_nanos" | "monotonic_time_nanos") => {
+                for a in args {
+                    let v = self.lower_expr_live(a, live_after)?;
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &v);
+                }
+                Ok(Some(
+                    self.emit_posix_time_nanos(op == "monotonic_time_nanos"),
+                ))
             }
             ("Host.Random", "next") => {
                 for a in args {

@@ -10,7 +10,8 @@ use flick_backend_support::suspension::{TailResumeConfig, optimize_typed_memory}
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::ir::ItemKind;
 use flick_core::ir::memory::{
-    Name as MemoryName, TYPED_MEMORY_IR_SCHEMA, TYPED_MEMORY_IR_VERSION, TargetMemoryProfile,
+    DebugInfo, Name as MemoryName, SuspensionClass, TYPED_MEMORY_IR_SCHEMA,
+    TYPED_MEMORY_IR_VERSION, TargetMemoryProfile,
 };
 use flick_core::project::Compilation;
 use flick_core::repl::memory_lower;
@@ -86,6 +87,20 @@ impl Prepared {
                 ..TailResumeConfig::default()
             },
         );
+        // Strip VM-only debugger tables, redundant per-local type copies, and
+        // default `Direct` suspension sites (when suspension facts are optional)
+        // before crossing the backend component boundary while keeping global
+        // types, signatures, identities, ownership, and non-trivial suspension facts.
+        lowered.typed.program.debug = DebugInfo::default();
+        lowered.typed.program.op_spans.clear();
+        lowered.typed.local_facts.clear();
+        if !lowered.typed.target_profile.require_suspension_facts {
+            lowered.typed.suspension_sites.retain(|_, fact| {
+                fact.class != SuspensionClass::Direct
+                    || !fact.live_locals.is_empty()
+                    || !fact.unwind_targets.is_empty()
+            });
+        }
         let bytes = match lowered.typed.to_cbor() {
             Ok(bytes) => bytes,
             Err(err) => {

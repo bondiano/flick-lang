@@ -591,7 +591,7 @@ let history_prev m =
     m
   else if m.history_index < 0 then
     let idx = total - 1
-    match List.get idx m.history with
+    match List.at idx m.history with
     | Some item -> {
       ...m
       history_index = idx
@@ -602,7 +602,7 @@ let history_prev m =
     | None -> m
   else if m.history_index > 0 then
     let idx = m.history_index - 1
-    match List.get idx m.history with
+    match List.at idx m.history with
     | Some item -> { ...m; history_index = idx; pending = item; revision = m.revision + 1 }
     | None -> m
   else
@@ -618,7 +618,7 @@ let history_next m =
     if next >= total then
       ({ ...m; history_index = -1; pending = m.history_draft; revision = m.revision + 1 })
     else
-      match List.get next m.history with
+      match List.at next m.history with
       | Some item -> { ...m; history_index = next; pending = item; revision = m.revision + 1 }
       | None -> m
 

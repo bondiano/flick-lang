@@ -84,10 +84,10 @@ let apply_flag flag val opts =
 
 parse_args : List String -> Int -> CliOptions ->{; AppError} CliOptions
 let parse_args args idx opts =
-  match List.get idx args with
+  match List.at idx args with
   | None -> opts
   | Some flag ->
-    match List.get (idx + 1) args with
+    match List.at (idx + 1) args with
     | None -> App.fail ("missing value for flag " ++ flag)
     | Some val -> parse_args args (idx + 2) (apply_flag flag val opts)
 
@@ -133,7 +133,7 @@ let json_string_list items =
   let mut out = "["
   while i < count do
     if i > 0 then out = out ++ ","
-    match List.get i items with
+    match List.at i items with
     | Some item -> out = out ++ json_escape item
     | None -> ()
     i = i + 1
@@ -152,7 +152,7 @@ let json_bigint_array items pick =
   let mut out = "["
   while i < count do
     if i > 0 then out = out ++ ","
-    match List.get i items with
+    match List.at i items with
     | Some item -> out = out ++ BigInt.to_string (pick item)
     | None -> ()
     i = i + 1

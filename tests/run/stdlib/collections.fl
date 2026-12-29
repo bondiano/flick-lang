@@ -30,7 +30,7 @@ let main () =
       )
   Platform.stdout_line (show counted)
   let ages = HashMap.insert "ada" 36 (HashMap.insert "bob" 41 HashMap.empty)
-  Platform.stdout_line (show (HashMap.get "ada" ages, HashMap.get "eve" ages))
+  Platform.stdout_line (show (HashMap.lookup "ada" ages, HashMap.lookup "eve" ages))
   let secret = Redacted.make "hunter2"
   Platform.stdout_line ("password: " ++ show secret)
   Platform.stdout_line (show (String.length (Redacted.reveal secret)))

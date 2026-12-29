@@ -177,7 +177,7 @@ let factors =
 
 /// The bytes of the unit at a place.
 factor_at : Int -> BigInt
-let factor_at at = Option.with_default 1n (List.get at factors)
+let factor_at at = Option.with_default 1n (List.at at factors)
 
 /// The bytes of a unit.
 factor : ByteUnit -> BigInt
@@ -185,7 +185,7 @@ let factor unit = factor_at (place unit)
 
 /// How the unit at a place is written after a number.
 symbol_at : Int -> String
-let symbol_at at = Option.with_default "B" (List.get at symbols)
+let symbol_at at = Option.with_default "B" (List.at at symbols)
 
 /// The bytes of the unit named by `unit`: its symbol, its word or its plural.
 unit_factor : String -> Option BigInt
@@ -236,7 +236,7 @@ let tens = List.map (fun n -> 10n ** Numeric.bigint_of n) (List.range 0 31)
 
 ten_to : Int -> BigInt
 let ten_to n =
-  match List.get n tens with
+  match List.at n tens with
   | Some power -> power
   | None -> 10n ** Numeric.bigint_of n
 

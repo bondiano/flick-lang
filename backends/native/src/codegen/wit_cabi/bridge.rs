@@ -198,7 +198,7 @@ pub(super) fn emit_import_bridge(
         "define dso_local {} @{bridge_sym}({}) {{\n{}}}",
         bridge_ret.ir_name(),
         param_sig.join(", "),
-        fw.buf
+        fw
     );
     mw.push_function(&ir);
     Ok(())

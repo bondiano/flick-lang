@@ -27,7 +27,7 @@ let spell left seed text =
   if left == 0 then
     text
   else
-    spell (left - 1) (next seed) (text ++ Option.with_default "a" (List.get (seed % 26) letters))
+    spell (left - 1) (next seed) (text ++ Option.with_default "a" (List.at (seed % 26) letters))
 
 /// A word of three to eight letters.
 word : Int -> String

@@ -8,6 +8,8 @@
 //! use other than applied to one argument is an error. The contract is
 //! `docs/formal/refinements.md`.
 
+mod adaptive;
+mod adaptive_context;
 mod arith;
 mod bounds;
 mod contract;
@@ -33,6 +35,7 @@ mod shown;
 use std::collections::{HashMap, HashSet};
 use std::mem;
 
+pub(in crate::types) use adaptive::ProofTrialMark;
 pub(in crate::types) use arith::{ArithExpr, ArithOp};
 pub(in crate::types) use flow::{ExitKind, Flow, LoopKind};
 pub(super) use formula::Fact;
@@ -122,15 +125,22 @@ pub(super) struct Proofs<'a> {
     indexes: bool,
     /// The applications of those operations, each to be proved.
     reads: Vec<bounds::Read>,
+    /// Tight-indexing reads `container[index]` whose result adapts between
+    /// `elem_ty` and `Option elem_ty` at scope end.
+    adaptive_reads: Vec<adaptive::AdaptiveRead>,
+    /// Saved `adaptive_reads` marks for enclosing `apart` scopes.
+    held_adaptive_marks: Vec<usize>,
     /// Recorded loop metadata for inductive invariant inference (`#2763`).
     loop_records: Vec<loops::LoopRecord>,
 }
 
 impl Proofs<'_> {
-    /// The proofs of a module with this text.
-    pub(super) fn of(text: &str) -> Self {
+    /// The proofs of a module with this text and CST.
+    pub(super) fn of(text: &str, tree: &Node) -> Self {
+        let indexes = contains_ident(text, bounds::PROVEN)
+            || (text.as_bytes().contains(&b'[') && adaptive::contains_index_expr(tree));
         Proofs {
-            indexes: text.contains(bounds::PROVEN),
+            indexes,
             ..Proofs::default()
         }
     }
@@ -140,7 +150,30 @@ impl Proofs<'_> {
     pub(super) fn enabled(&self) -> bool {
         self.indexes || self.contracts.iter().any(|c| c.active)
     }
+}
 
+/// Whether `text` contains `ident` as a standalone identifier token.
+fn contains_ident(text: &str, ident: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut pos = 0;
+    while let Some(rel) = text[pos..].find(ident) {
+        let start = pos + rel;
+        let end = start + ident.len();
+        let before_ok = start == 0 || !is_ident_byte(bytes[start - 1]);
+        let after_ok = end == bytes.len() || !is_ident_byte(bytes[end]);
+        if before_ok && after_ok {
+            return true;
+        }
+        pos = start + 1;
+    }
+    false
+}
+
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'\''
+}
+
+impl Proofs<'_> {
     fn aliased(&self, at: u32) -> Value {
         let alias = self.aliases.iter().rev().find(|(of, _)| *of == at);
         alias.map_or(Value::Local(at), |(_, v)| v.clone())
@@ -211,6 +244,9 @@ impl Checker<'_> {
             self.cx.proof_flow.loops.len(),
         );
         self.cx.proof_flow.held_loop_floors.push(floor);
+        self.proofs
+            .held_adaptive_marks
+            .push(self.proofs.adaptive_reads.len());
     }
 
     pub(super) fn take_facts_back(&mut self) {

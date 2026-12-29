@@ -18,7 +18,7 @@ let restore_binding env name = fun
 
 expand_macro : Ref Frame -> Int ->{State; EvalError} Int
 let expand_macro env shadowed =
-  let previous = HashMap.get "x" (Ref.get env)
+  let previous = HashMap.lookup "x" (Ref.get env)
   Ref.update env (HashMap.insert "x" shadowed)
   let _ = restore_binding env "x" previous
   if shadowed > 50 then Fail.fail (EvalError "boom") else "replace with scope/defer"
@@ -29,7 +29,7 @@ let run_macro_restore arg =
   let status =
     try "ok:\{show (expand_macro env arg)}" with
     | EvalError msg -> "failed:\{msg}"
-  let outer = Option.with_default (-1) (HashMap.get "x" (Ref.get env))
+  let outer = Option.with_default (-1) (HashMap.lookup "x" (Ref.get env))
   "\{status} | outer=\{show outer}"
 
 main : Unit ->{State, Host.Console} Unit

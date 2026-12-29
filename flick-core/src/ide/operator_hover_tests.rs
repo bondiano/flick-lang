@@ -183,6 +183,20 @@ fn hover_on_index_bracket_shows_option_type_and_instance() {
 }
 
 #[test]
+fn hover_on_proven_index_bracket_shows_element_type_and_proven_op() {
+    let src = "module App.Main exposing (first)\n\nimport List\n\nfirst : List Int -> Int\nlet first xs = if List.length xs > 0 then xs[0] else 0\n";
+    let f = fixture_of(&[("src/App/Main.fl", src)]);
+    let ide = f.ide();
+    let file = f.file("App.Main");
+    let offset = u32::try_from(src.find('[').expect("bracket")).expect("u32");
+    let (markdown, _) = ide.hover(file, offset).expect("hover on `[`");
+    assert!(
+        markdown.contains("x[i] : Int") && markdown.contains("proven List.get"),
+        "unexpected proven hover markdown: {markdown}"
+    );
+}
+
+#[test]
 fn grouped_foreign_supports_symbols_hover_and_completion() {
     let text = r#"module App.Main exposing (check, version)
 

@@ -76,6 +76,10 @@ pub use types::{
 
 /// Configuration and budgets for [`specialize`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent orthogonal specialization flags configured per backend"
+)]
 pub struct SpecializeConfig {
     /// Maximum number of distinct specialized instances allowed across the
     /// program before reporting [`SpecializeError::BudgetExceeded`].
@@ -93,6 +97,11 @@ pub struct SpecializeConfig {
     /// offsets on record projections/constructors) are computed (`true` by
     /// default; `false` skips `LayoutEngine` for struct-typed backends like Go).
     pub compute_layouts: bool,
+    /// When `true`, polymorphic specializations beyond `max_instances` fall
+    /// back to uniform boxed `$boxed` definitions instead of returning
+    /// [`SpecializeError::BudgetExceeded`], and monomorphic definitions remain
+    /// unrestricted.
+    pub fallback_on_budget: bool,
 }
 
 impl Default for SpecializeConfig {
@@ -103,6 +112,7 @@ impl Default for SpecializeConfig {
             devirtualize_known_dicts: true,
             retain_fallback_bodies: true,
             compute_layouts: true,
+            fallback_on_budget: false,
         }
     }
 }

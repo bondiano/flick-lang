@@ -1,5 +1,5 @@
 //! Regression tests for #2113: extend VM checked-read fusion to `List.head`,
-//! `List.last`, and `List.get (List.length xs - 1) xs` with immediate `Option`
+//! `List.last`, and `List.at (List.length xs - 1) xs` with immediate `Option`
 //! consumers (`match`, presence checks, `Option.with_default`, pipes, wrappers).
 
 #[path = "native_regions_support/mod.rs"]
@@ -48,7 +48,7 @@ let bench_get_0 n reps =
   while r < reps do
     let mut i = 0
     while i < n do
-      total = total + Option.with_default 0 (List.get 0 xs)
+      total = total + Option.with_default 0 (List.at 0 xs)
       i = i + 1
     r = r + 1
   total
@@ -74,7 +74,7 @@ let bench_get_last_known n reps =
   while r < reps do
     let mut i = 0
     while i < n do
-      total = total + Option.with_default 0 (List.get (n - 1) xs)
+      total = total + Option.with_default 0 (List.at (n - 1) xs)
       i = i + 1
     r = r + 1
   total
@@ -100,7 +100,7 @@ let bench_get_len_sub_1 n reps =
   while r < reps do
     let mut i = 0
     while i < n do
-      total = total + Option.with_default 0 (List.get (List.length xs - 1) xs)
+      total = total + Option.with_default 0 (List.at (List.length xs - 1) xs)
       i = i + 1
     r = r + 1
   total
@@ -114,15 +114,15 @@ let run variant n reps =
     let mut i = 0
     while i < n do
       if variant == 0 then
-        total = total + Option.with_default 0 (List.get 0 xs)
+        total = total + Option.with_default 0 (List.at 0 xs)
       else if variant == 1 then
         total = total + Option.with_default 0 (List.head xs)
       else if variant == 2 then
-        total = total + Option.with_default 0 (List.get (n - 1) xs)
+        total = total + Option.with_default 0 (List.at (n - 1) xs)
       else if variant == 3 then
         total = total + Option.with_default 0 (List.last xs)
       else if variant == 4 then
-        total = total + Option.with_default 0 (List.get (List.length xs - 1) xs)
+        total = total + Option.with_default 0 (List.at (List.length xs - 1) xs)
       else if variant == 5 then
         total = total + (xs |> List.head |> Option.with_default 0)
       else if variant == 6 then
@@ -173,7 +173,7 @@ let slices_and_boundaries n =
   let check_pair ys =
     let h = Option.with_default (-1) (List.head ys)
     let l = Option.with_default (-1) (List.last ys)
-    let g = Option.with_default (-1) (List.get (List.length ys - 1) ys)
+    let g = Option.with_default (-1) (List.at (List.length ys - 1) ys)
     show h ++ "/" ++ show l ++ "/" ++ show g
   String.join "," [
     check_pair xs,

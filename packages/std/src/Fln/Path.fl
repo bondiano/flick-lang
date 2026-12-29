@@ -41,10 +41,10 @@ let pairs_sorted xs =
     if i >= n then
       true
     else
-      match List.get i xs with
+      match List.at i xs with
       | Some (k, _) -> if prev <= k then go (i + 1) k else false
       | None -> true
-  match List.get 0 xs with
+  match List.at 0 xs with
   | Some (first, _) -> go 1 first
   | None -> true
 
@@ -176,7 +176,7 @@ let resolve_path_span_with view path message root =
             else
               match parse_arg_index key with
               | Some idx ->
-                match List.get idx args with
+                match List.at idx args with
                 | Some arg -> walk rest arg
                 | None -> con_span
               | None -> con_span
@@ -184,7 +184,7 @@ let resolve_path_span_with view path message root =
         | IndexStep idx ->
           match v with
           | ViewSeq seq_span items ->
-            match List.get idx items with
+            match List.at idx items with
             | Some item -> walk rest item
             | None -> seq_span
           | _ -> node_span node

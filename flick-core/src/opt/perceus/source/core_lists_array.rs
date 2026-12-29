@@ -289,7 +289,7 @@ fn modify_at(b: &ExprBuilder) -> Expr {
     b.lam(
         &["i", "f", "xs"],
         b.match_(
-            b.app2(b.global("List.Core", "get"), b.loc("i"), b.loc("xs")),
+            b.app2(b.global("List.Core", "at"), b.loc("i"), b.loc("xs")),
             vec![
                 arm(
                     b.some_pat("v"),

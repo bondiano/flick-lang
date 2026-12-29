@@ -47,7 +47,7 @@ let map_default_mixed n reps =
   while r < reps do
     i = 0
     while i < n do
-      total = total + Option.with_default 66 (Option.map (+ 1) (List.get (i * 2) xs))
+      total = total + Option.with_default 66 (Option.map (+ 1) (List.at (i * 2) xs))
       i = i + 1
     r = r + 1
   total
@@ -61,7 +61,7 @@ let control_match_mixed n reps =
   while r < reps do
     i = 0
     while i < n do
-      match List.get (i * 2) xs with
+      match List.at (i * 2) xs with
       | Some v -> total = total + (v + 1)
       | None -> total = total + 66
       i = i + 1
@@ -77,7 +77,7 @@ let map_match_hits n reps =
   while r < reps do
     i = 0
     while i < n do
-      match Option.map (+ 1) (List.get i xs) with
+      match Option.map (+ 1) (List.at i xs) with
       | Some v -> total = total + v
       | None -> ()
       i = i + 1
@@ -93,7 +93,7 @@ let map_default_misses n reps =
   while r < reps do
     i = 0
     while i < n do
-      total = total + Option.with_default 66 (Option.map (+ 1) (List.get (i + n) xs))
+      total = total + Option.with_default 66 (Option.map (+ 1) (List.at (i + n) xs))
       i = i + 1
     r = r + 1
   total
@@ -107,7 +107,7 @@ let filter_default_hits n reps =
   while r < reps do
     i = 0
     while i < n do
-      total = total + Option.with_default 66 (Option.filter (> 0) (List.get i xs))
+      total = total + Option.with_default 66 (Option.filter (> 0) (List.at i xs))
       i = i + 1
     r = r + 1
   total
@@ -121,7 +121,7 @@ let filter_default_mixed n reps =
   while r < reps do
     i = 0
     while i < n do
-      total = total + Option.with_default 66 (Option.filter (_ % 2 == 0) (List.get i xs))
+      total = total + Option.with_default 66 (Option.filter (_ % 2 == 0) (List.at i xs))
       i = i + 1
     r = r + 1
   total
@@ -135,7 +135,7 @@ let bind_default_hits n reps =
   while r < reps do
     i = 0
     while i < n do
-      total = total + Option.with_default 66 (Option.bind bump (List.get i xs))
+      total = total + Option.with_default 66 (Option.bind bump (List.at i xs))
       i = i + 1
     r = r + 1
   total
@@ -149,7 +149,7 @@ let bind_default_none n reps =
   while r < reps do
     i = 0
     while i < n do
-      total = total + Option.with_default 66 (Option.bind bump (List.get i xs))
+      total = total + Option.with_default 66 (Option.bind bump (List.at i xs))
       i = i + 1
     r = r + 1
   total
@@ -163,7 +163,7 @@ let is_some_mixed n reps =
   while r < reps do
     i = 0
     while i < n do
-      if Option.is_some (List.get (i * 2) xs) then total = total + 1
+      if Option.is_some (List.at (i * 2) xs) then total = total + 1
       i = i + 1
     r = r + 1
   total
@@ -177,7 +177,7 @@ let is_none_mixed n reps =
   while r < reps do
     i = 0
     while i < n do
-      if Option.is_none (List.get (i * 2) xs) then total = total + 1
+      if Option.is_none (List.at (i * 2) xs) then total = total + 1
       i = i + 1
     r = r + 1
   total
@@ -191,7 +191,7 @@ let pipe_chain_mixed n reps =
   while r < reps do
     i = 0
     while i < n do
-      total = total + (List.get (i * 2) xs |> Option.map (+ 1) |> Option.filter (> 60) |> Option.with_default 66)
+      total = total + (List.at (i * 2) xs |> Option.map (+ 1) |> Option.filter (> 60) |> Option.with_default 66)
       i = i + 1
     r = r + 1
   total
@@ -243,30 +243,30 @@ let captures_and_heap_payloads () =
   let words = ["alpha", "b", "gamma"]
   let prefix = "pre:"
   let k = 100
-  let a = Option.with_default "none" (Option.map (prefix ++) (List.get 0 words))
-  let b = Option.with_default "none" (Option.map (prefix ++) (List.get 9 words))
-  let c = Option.with_default "none" (Option.filter (fun s -> String.length s > 2) (List.get 0 words))
-  let d = Option.with_default "none" (Option.filter (fun s -> String.length s > 2) (List.get 1 words))
-  let e = Option.with_default "none" (Option.filter (fun s -> String.length s > 2) (List.get 9 words))
-  let f = Option.with_default "none" (Option.bind (fun s -> if String.length s > 2 then Some (prefix ++ s) else None) (List.get 2 words))
-  let g = Option.with_default "none" (Option.bind (fun s -> if String.length s > 2 then Some (prefix ++ s) else None) (List.get 1 words))
-  let h = Option.with_default 0 (Option.map (+ k) (List.get 1 [5, 7]))
+  let a = Option.with_default "none" (Option.map (prefix ++) (List.at 0 words))
+  let b = Option.with_default "none" (Option.map (prefix ++) (List.at 9 words))
+  let c = Option.with_default "none" (Option.filter (fun s -> String.length s > 2) (List.at 0 words))
+  let d = Option.with_default "none" (Option.filter (fun s -> String.length s > 2) (List.at 1 words))
+  let e = Option.with_default "none" (Option.filter (fun s -> String.length s > 2) (List.at 9 words))
+  let f = Option.with_default "none" (Option.bind (fun s -> if String.length s > 2 then Some (prefix ++ s) else None) (List.at 2 words))
+  let g = Option.with_default "none" (Option.bind (fun s -> if String.length s > 2 then Some (prefix ++ s) else None) (List.at 1 words))
+  let h = Option.with_default 0 (Option.map (+ k) (List.at 1 [5, 7]))
   a ++ "|" ++ b ++ "|" ++ c ++ "|" ++ d ++ "|" ++ e ++ "|" ++ f ++ "|" ++ g ++ "|" ++ show h
 
 keep_opt : Int -> List Int -> Option Int
-let keep_opt i xs = Option.map (+ 1) (List.get i xs)
+let keep_opt i xs = Option.map (+ 1) (List.at i xs)
 
 escaping_shared_and_shadowed : Unit -> String
 let escaping_shared_and_shadowed () =
   let xs = [10, 20]
   let e1 = keep_opt 0 xs
-  let shared = Option.map (+ 5) (List.get 1 xs)
+  let shared = Option.map (+ 5) (List.at 1 xs)
   let s1 = Option.with_default 0 shared
   let s2 = match shared with | Some v -> v | None -> -1
   let map _ _ = Some 777
   let with_default _ _ = 888
-  let sh1 = Option.with_default 0 (map (+ 1) (List.get 0 xs))
-  let sh2 = with_default 0 (Option.map (+ 1) (List.get 0 xs))
+  let sh1 = Option.with_default 0 (map (+ 1) (List.at 0 xs))
+  let sh2 = with_default 0 (Option.map (+ 1) (List.at 0 xs))
   show (Option.with_default 0 e1) ++ "|" ++ show s1 ++ "|" ++ show s2 ++ "|" ++ show sh1 ++ "|" ++ show sh2
 
 consume_unknown : Option String -> String
@@ -281,8 +281,8 @@ let arm_orders_and_unknown_opt () =
   let s = consume_unknown (Some "hi")
   let t = consume_unknown (Some "x")
   let n = consume_unknown None
-  let is1 = if Option.is_some (Option.map (+ 1) (List.get 0 [1])) then "T" else "F"
-  let is2 = if Option.is_none (Option.filter (> 10) (List.get 0 [1])) then "T" else "F"
+  let is1 = if Option.is_some (Option.map (+ 1) (List.at 0 [1])) then "T" else "F"
+  let is2 = if Option.is_none (Option.filter (> 10) (List.at 0 [1])) then "T" else "F"
   s ++ "|" ++ t ++ "|" ++ n ++ "|" ++ is1 ++ "|" ++ is2
 
 competing_fail_prefix : Unit ->{} String
@@ -318,7 +318,7 @@ let competing_fail_pipe () =
 competing_fail_filter : Unit ->{} String
 let competing_fail_filter () =
   let words = ["owned-string"]
-  Option.with_default "fallback" (Option.filter (fun s -> Int.unsafe_div (String.length s) 0 > 0) (List.get 0 words))
+  Option.with_default "fallback" (Option.filter (fun s -> Int.unsafe_div (String.length s) 0 > 0) (List.at 0 words))
 "#;
 
 #[derive(Debug, PartialEq, Eq)]

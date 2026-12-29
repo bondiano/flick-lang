@@ -114,7 +114,7 @@
         "HashMap.empty",
         "HashMap.insert",
         "HashMap.remove",
-        "HashMap.get",
+        "HashMap.lookup",
         "HashMap.size",
         "snapshot"
       ],

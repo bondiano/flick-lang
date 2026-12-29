@@ -29,6 +29,7 @@ codegen/local_array
 stdlib/map_proven
 stdlib/mutable_array
 stdlib/index_proven
+stdlib/adaptive_index
 stdlib/binary_search_proven
 codegen/local_helper_region
 codegen/local_helpers

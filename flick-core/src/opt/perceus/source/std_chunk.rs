@@ -130,7 +130,7 @@ fn chunk_core_rt(b: &ExprBuilder, from: &str, bind: &str, stages: usize) -> Opti
         ("chunkGet", 2) => Some(b.lam(
             &["i", "c"],
             b.app2(
-                b.global("List.Core", "get"),
+                b.global("List.Core", "at"),
                 b.loc("i"),
                 unwrap(b, b.loc("c")),
             ),
@@ -191,11 +191,7 @@ fn chunk_core_build(b: &ExprBuilder, bind: &str, stages: usize) -> Option<Expr> 
         )),
         ("head", 1) => Some(b.lam(
             &["c"],
-            b.app2(
-                b.global("List.Core", "get"),
-                b.int(0),
-                unwrap(b, b.loc("c")),
-            ),
+            b.app2(b.global("List.Core", "at"), b.int(0), unwrap(b, b.loc("c"))),
         )),
         ("headNonEmpty", 1) => Some(b.lam(
             &["c"],

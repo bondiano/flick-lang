@@ -1,17 +1,5 @@
-/*
- * Freestanding C99 bounded slab bump-pointer arena (#2564).
- *
- * - Geometric slab growth from initial_slab_bytes (default 8 KiB) up to
- *   max_retained_bytes (default 256 KiB).
- * - Oversized spike slabs (> max_retained_bytes) are freed immediately on
- *   flick_bump_arena_reset() so sustained workloads recover after spikes.
- * - Every typed object receives FLICK_FLAG_ARENA in flick_header_t so RC
- *   retain/release/uniqueness skip refcount traffic in O(1).
- * - Mixed objects holding ordinary RC children register a drop callback on a
- *   chunked LIFO stack that runs deterministically on reset and destroy.
- * - Compiles cleanly on native Linux/macOS and freestanding wasm32 with zero
- *   libc/WASI imports.
- */
+/* Freestanding C99 bounded slab bump-pointer arena (#2564): 8-256 KiB slabs,
+ * FLICK_FLAG_ARENA objects with LIFO RC finalizer stack, zero libc under __wasm__. */
 #include "flick_native.h"
 
 #ifdef __wasm__
@@ -516,6 +504,7 @@ flick_array_t *flick_bump_arena_array_new(
     if (arr == NULL) return NULL;
     arr->len = len; arr->elem_size = elem_size; arr->elem_kind = elem_kind;
     arr->cap = cap; arr->data = ((uint8_t *)arr) + hdr_bytes; arr->owner = NULL;
+    arr->elem_drop = arr->elem_retain = NULL; arr->elem_box = NULL; arr->field_keys = NULL;
     if (elem_kind == (uint32_t)FLICK_ELEM_PTR && payload_bytes > 0u) ba_memzero(arr->data, payload_bytes);
     return arr;
 }

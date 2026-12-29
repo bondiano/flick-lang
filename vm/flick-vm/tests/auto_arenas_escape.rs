@@ -164,8 +164,8 @@ let append_loop n =
 list_item : Int -> Tree
 let list_item n =
   let items = [Leaf n ("a" ++ show n), Leaf 2 "b", Leaf 3 "c"]
-  let first = Option.with_default (Leaf 0 "") (List.get (n % 3) items)
-  let other = Option.with_default (Leaf 0 "") (List.get 1 items)
+  let first = Option.with_default (Leaf 0 "") (List.at (n % 3) items)
+  let other = Option.with_default (Leaf 0 "") (List.at 1 items)
   Pair "items" first other
 
 whole_match : Int -> Tree

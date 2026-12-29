@@ -1,15 +1,19 @@
 //! Extended `Trie` (`keys_with_prefix`, `longest_prefix_of`, `remove_many`,
 //! `modify`, `reduce`, `map`, `filter`) kernel lowering for `flick/native` (`#2563`).
 
-use flick_backend_support::specialize::SpecExpr;
+use std::collections::BTreeSet;
+
+use flick_backend_support::specialize::{SpecExpr, SpecExprKind};
 use flick_ir::{IrType, TypeRef};
 
-use super::closure::lower_closure_call;
+use super::CodegenError;
+use super::closure::{emit_curried_closure_call_in_fw, lower_closure_call};
 use super::expr::FnLower;
 use super::ir_writer::FuncWriter;
 use super::kernel_collections_bits::{callback_uses_second_param, val_kind_of};
+use super::kernel_list::strip_wrappers;
 use super::numeric::LlvmVal;
-use super::ownership::{emit_release_val, emit_retain_val};
+use super::ownership::{collect_used_locals, emit_release_val, emit_retain_val};
 use super::types::LlvmType;
 
 impl FnLower<'_> {
@@ -205,31 +209,20 @@ impl FnLower<'_> {
         let a0 = self.coerce_in_fw(&mut tfw, acc_v, p0);
         let a1 = self.coerce_in_fw(&mut tfw, val_v, p1);
         let a2 = self.coerce_in_fw(&mut tfw, LlvmVal::new(LlvmType::Ptr, "%key_p"), p2);
-        let entry_ptr = self.rt.emit_load_aggregate_field(
-            &mut tfw,
+        let next_called = emit_curried_closure_call_in_fw(
             self.catalog,
+            self.mw,
+            self.rt,
+            &mut tfw,
             &env_val,
-            &[LlvmType::Ptr],
-            0,
+            &[a0, a1, a2],
+            cl_ret,
         );
-        let next_reg = tfw.fresh_reg("tr.rn");
-        tfw.emit(&format!(
-            "{next_reg} = call {} {}(ptr %env, {} {}, {} {}, {} {})",
-            cl_ret.ir_name(),
-            entry_ptr.repr,
-            a0.ty.ir_name(),
-            a0.repr,
-            a1.ty.ir_name(),
-            a1.repr,
-            a2.ty.ir_name(),
-            a2.repr
-        ));
-        let next_acc = self.coerce_in_fw(&mut tfw, LlvmVal::new(cl_ret, next_reg), acc_ty);
+        let next_acc = self.coerce_in_fw(&mut tfw, next_called, acc_ty);
         let next_bits = self.pack_bits_in_fw(&mut tfw, &next_acc);
         tfw.emit_term(&format!("ret i64 {next_bits}"));
         self.mw.push_function(&format!(
-            "define internal i64 @{tramp_name}(ptr %env, i64 %acc_b, i64 %val_b, ptr %key_p) nounwind {{\n{}}}",
-            tfw.buf
+            "define internal i64 @{tramp_name}(ptr %env, i64 %acc_b, i64 %val_b, ptr %key_p) nounwind {{\n{tfw}}}"
         ));
         let init_c = self.coerce(evaled[0].clone(), acc_ty);
         let (_, init_bits, _) = self.pack_coll_val(&init_c);
@@ -274,29 +267,20 @@ impl FnLower<'_> {
         let val_v = self.unpack_bits_in_fw(&mut tfw, "%val_b", in_val_ty);
         let a0 = self.coerce_in_fw(&mut tfw, val_v, p0);
         let a1 = self.coerce_in_fw(&mut tfw, LlvmVal::new(LlvmType::Ptr, "%key_p"), p1);
-        let entry_ptr = self.rt.emit_load_aggregate_field(
-            &mut tfw,
+        let mapped_called = emit_curried_closure_call_in_fw(
             self.catalog,
+            self.mw,
+            self.rt,
+            &mut tfw,
             &env_val,
-            &[LlvmType::Ptr],
-            0,
+            &[a0, a1],
+            cl_ret,
         );
-        let mapped_reg = tfw.fresh_reg("tr.mn");
-        tfw.emit(&format!(
-            "{mapped_reg} = call {} {}(ptr %env, {} {}, {} {})",
-            cl_ret.ir_name(),
-            entry_ptr.repr,
-            a0.ty.ir_name(),
-            a0.repr,
-            a1.ty.ir_name(),
-            a1.repr
-        ));
-        let mapped = self.coerce_in_fw(&mut tfw, LlvmVal::new(cl_ret, mapped_reg), out_val_ty);
+        let mapped = self.coerce_in_fw(&mut tfw, mapped_called, out_val_ty);
         let mapped_bits = self.pack_bits_in_fw(&mut tfw, &mapped);
         tfw.emit_term(&format!("ret i64 {mapped_bits}"));
         self.mw.push_function(&format!(
-            "define internal i64 @{tramp_name}(ptr %env, i64 %val_b, ptr %key_p) nounwind {{\n{}}}",
-            tfw.buf
+            "define internal i64 @{tramp_name}(ptr %env, i64 %val_b, ptr %key_p) nounwind {{\n{tfw}}}"
         ));
         let out = self.fw.fresh_reg("tr.map");
         self.fw.emit(&format!(
@@ -332,30 +316,21 @@ impl FnLower<'_> {
         let val_v = self.unpack_bits_in_fw(&mut tfw, "%val_b", in_val_ty);
         let a0 = self.coerce_in_fw(&mut tfw, val_v, p0);
         let a1 = self.coerce_in_fw(&mut tfw, LlvmVal::new(LlvmType::Ptr, "%key_p"), p1);
-        let entry_ptr = self.rt.emit_load_aggregate_field(
-            &mut tfw,
+        let pred_called = emit_curried_closure_call_in_fw(
             self.catalog,
+            self.mw,
+            self.rt,
+            &mut tfw,
             &env_val,
-            &[LlvmType::Ptr],
-            0,
+            &[a0, a1],
+            cl_ret,
         );
-        let pred_reg = tfw.fresh_reg("tr.fn");
-        tfw.emit(&format!(
-            "{pred_reg} = call {} {}(ptr %env, {} {}, {} {})",
-            cl_ret.ir_name(),
-            entry_ptr.repr,
-            a0.ty.ir_name(),
-            a0.repr,
-            a1.ty.ir_name(),
-            a1.repr
-        ));
-        let pred_b = self.coerce_in_fw(&mut tfw, LlvmVal::new(cl_ret, pred_reg), LlvmType::I1);
+        let pred_b = self.coerce_in_fw(&mut tfw, pred_called, LlvmType::I1);
         let keep_i32 = tfw.fresh_reg("tr.fk");
         tfw.emit(&format!("{keep_i32} = zext i1 {} to i32", pred_b.repr));
         tfw.emit_term(&format!("ret i32 {keep_i32}"));
         self.mw.push_function(&format!(
-            "define internal i32 @{tramp_name}(ptr %env, i64 %val_b, ptr %key_p) nounwind {{\n{}}}",
-            tfw.buf
+            "define internal i32 @{tramp_name}(ptr %env, i64 %val_b, ptr %key_p) nounwind {{\n{tfw}}}"
         ));
         let out = self.fw.fresh_reg("tr.flt");
         self.fw.emit(&format!(
@@ -365,4 +340,65 @@ impl FnLower<'_> {
         emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[0]);
         LlvmVal::new(LlvmType::Ptr, out)
     }
+
+    pub(super) fn lower_trie_count_with_prefix(
+        &mut self,
+        prefix_e: &SpecExpr,
+        trie_e: &SpecExpr,
+        live_after: &BTreeSet<String>,
+    ) -> Result<LlvmVal, CodegenError> {
+        let mut p_live = live_after.clone();
+        collect_used_locals(trie_e, &self.direct_closures, &mut p_live);
+        let (pv, rel_p) = self.borrow_expr(prefix_e, &p_live)?;
+        let mut t_live = live_after.clone();
+        if !rel_p {
+            collect_used_locals(prefix_e, &self.direct_closures, &mut t_live);
+        }
+        let (tv, rel_t) = self.borrow_expr(trie_e, &t_live)?;
+        self.rt.require_collections(self.mw);
+        self.mw.declare_extern(
+            "flick_trie_count_with_prefix",
+            "declare i32 @flick_trie_count_with_prefix(ptr nocapture readonly, ptr nocapture readonly) nounwind",
+        );
+        let out = self.fw.fresh_reg("tr.cnt");
+        self.fw.emit(&format!(
+            "{out} = call i32 @flick_trie_count_with_prefix(ptr {}, ptr {})",
+            tv.repr, pv.repr
+        ));
+        if rel_t {
+            emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &tv);
+        }
+        if rel_p {
+            emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &pv);
+        } else {
+            self.trim_owned(live_after);
+        }
+        Ok(LlvmVal::new(LlvmType::I32, out))
+    }
+}
+
+pub(super) fn extract_trie_keys_with_prefix_args(
+    expr: &SpecExpr,
+) -> Option<(&SpecExpr, &SpecExpr)> {
+    let SpecExprKind::App {
+        func: inner,
+        arg: trie,
+        ..
+    } = &strip_wrappers(expr).kind
+    else {
+        return None;
+    };
+    let SpecExprKind::App {
+        func: head,
+        arg: prefix,
+        ..
+    } = &strip_wrappers(inner).kind
+    else {
+        return None;
+    };
+    let SpecExprKind::CallForeign { module, name, .. } = &strip_wrappers(head).kind else {
+        return None;
+    };
+    (module == "flick:rt" && name == "trieKeysWithPrefix")
+        .then_some((prefix.as_ref(), trie.as_ref()))
 }

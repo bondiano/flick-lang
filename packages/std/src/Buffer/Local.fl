@@ -122,7 +122,7 @@ let fill b start count x = replace b start count (fun _ -> x)
 copy : Mutable s Managed n a -> Int -> Buffer m k a ->{mut s} Result RangeError Unit
 let copy b start source =
   replace b start (Buffer.length source) (fun i ->
-    match Buffer.get i source with
+    match Buffer.at i source with
     | Some x -> x
     | None -> Flick.Defect.defect "Invalid buffer view"
   )

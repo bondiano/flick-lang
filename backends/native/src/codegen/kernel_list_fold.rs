@@ -111,6 +111,7 @@ impl FnLower<'_> {
             xs.repr
         ));
         let xs_data = self.hoist_array_data(&xs.repr, "lfl.xd");
+        let xs_ek = self.hoist_array_elem_kind(&xs.repr, elem_kind, "lfl.ek");
         let i_slot = self.fw.fresh_reg("lfl.ip");
         let acc_slot = self.fw.fresh_reg("lfl.ap");
         self.fw.emit_alloca(&i_slot, "i32");
@@ -142,7 +143,16 @@ impl FnLower<'_> {
         ));
         let cur_acc = LlvmVal::new(acc_ty, cur_acc_reg);
         let iv = LlvmVal::new(LlvmType::I32, i.clone());
-        let el = self.load_elem_hoisted(&xs_data, &iv, storage_ty, elem_ty, elem_size, elem_kind);
+        let el = self.load_elem_hoisted(
+            &xs,
+            &xs_data,
+            xs_ek.as_deref(),
+            &iv,
+            storage_ty,
+            elem_ty,
+            elem_size,
+            elem_kind,
+        );
 
         let next_raw = match &target {
             FoldTarget::DirectLambda(dc) => {

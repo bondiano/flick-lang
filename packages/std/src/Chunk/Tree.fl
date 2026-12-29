@@ -95,7 +95,7 @@ let concat left right =
 at : Int -> Node a -> Option a
 let at index node =
   match node with
-  | Leaf xs -> List.get index xs
+  | Leaf xs -> List.at index xs
   | Branch _ _ left_len left right ->
     if index < left_len then at index left else at (index - left_len) right
 

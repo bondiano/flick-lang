@@ -1,8 +1,8 @@
 //! Reads of a map at a key, or of a collection at an index, that the path
-//! proves is in it. `HashMap.get_proven k m` needs `HashMap.has k m` to have
+//! proves is in it. `HashMap.get k m` needs `HashMap.has k m` to have
 //! given `true` for that key and that map.
 //! Each
-//! `get_proven i xs` of the standard library is an obligation: the facts of
+//! `get i xs` of the standard library is an obligation: the facts of
 //! its path prove `i >= 0` and `i < length xs`, with the length of that very
 //! collection. The operation is no function: a use not applied to both
 //! arguments is an error, as nothing would prove what it is given later.
@@ -27,7 +27,7 @@ use crate::types::ty::Type;
 use crate::types::typing::{Range, Ref};
 
 /// What the operations are named, wherever they are.
-pub(super) const PROVEN: &str = "get_proven";
+pub(super) const PROVEN: &str = "get";
 
 /// Each operation, and what counts the elements of its collection.
 const OPERATIONS: [(Lang, Lang); 4] = [
@@ -37,21 +37,22 @@ const OPERATIONS: [(Lang, Lang); 4] = [
     (Lang::BufferGetProven, Lang::BufferLength),
 ];
 
-/// `get_proven key collection`, and the facts of its path.
+/// `get key collection`, and the facts of its path.
+#[derive(Clone)]
 pub(super) struct Read {
-    operation: Lang,
-    proof: Proof,
-    at: Range,
-    key: Value,
-    collection: Value,
+    pub(super) operation: Lang,
+    pub(super) proof: Proof,
+    pub(super) at: Range,
+    pub(super) key: Value,
+    pub(super) collection: Value,
     /// The collection it has the length of.
-    counted: Value,
-    facts: Vec<Fact>,
+    pub(super) counted: Value,
+    pub(super) facts: Vec<Fact>,
     /// Enclosing loops visible from this read site, outermost to innermost.
-    enclosing_loops: Vec<LoopId>,
-    span: Span,
+    pub(super) enclosing_loops: Vec<LoopId>,
+    pub(super) span: Span,
     /// The two arguments as written.
-    arguments: [Span; 2],
+    pub(super) arguments: [Span; 2],
 }
 
 /// What `is_empty xs` of a module that counts is: `length xs < 1`.
@@ -71,11 +72,18 @@ pub(super) fn emptiness(module: &str, name: &str, of: &Value) -> Option<Formula<
 }
 
 /// What proves a read.
-enum Proof {
+#[derive(Clone)]
+pub(super) enum Proof {
     /// The index is from zero and below this length of the collection.
     Within(Lang),
     /// The map, of this type, has the key.
     Member(Type),
+}
+
+/// Why a proven read's obligation did not discharge.
+pub(super) enum ProofFailure {
+    NonCanonicalHashMap,
+    Missing(Vec<String>),
 }
 
 impl Checker<'_> {
@@ -144,6 +152,32 @@ impl Checker<'_> {
         if args.iter().any(|a| a.kind == K::HoleExpr) {
             return;
         }
+        let read = self.build_read(
+            operation,
+            length,
+            at,
+            Span::new(self.file, at.0, collection.range().1),
+            key,
+            collection,
+            of,
+        );
+        self.proofs.reads.push(read);
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "shared read-site constructor for `get` and adaptive `xs[i]`"
+    )]
+    pub(super) fn build_read(
+        &mut self,
+        operation: Lang,
+        length: Option<Lang>,
+        at: Range,
+        span: Span,
+        key: &Node,
+        collection: &Node,
+        collection_ty: &Type,
+    ) -> Read {
         // Direct reads of a `let mut` index or collection remain unsupported
         // (`docs/formal/refinements.md` §10, preserving `opt/bounds.rs`
         // immutability preconditions); bind an immutable snapshot with `let`.
@@ -173,18 +207,18 @@ impl Checker<'_> {
             let lengths = read_length_values(length, &counted, &read);
             self.note_loop_read(&enclosing_loops, &lengths);
         }
-        self.proofs.reads.push(Read {
+        Read {
             operation,
-            proof: length.map_or_else(|| Proof::Member(of.clone()), Proof::Within),
+            proof: length.map_or_else(|| Proof::Member(collection_ty.clone()), Proof::Within),
             at,
             key: key_value,
             counted,
             collection: read,
             facts: self.cx.facts.clone(),
             enclosing_loops,
-            span: Span::new(self.file, at.0, collection.range().1),
+            span,
             arguments: [self.span(key), self.span(collection)],
-        });
+        }
     }
 
     /// Decides each read once the module is solved.
@@ -206,18 +240,21 @@ impl Checker<'_> {
             );
             self.error(codes::T142, Span::new(self.file, start, end), message);
         }
+        if reads.is_empty() {
+            return;
+        }
         let loop_invariants = self.infer_loop_invariants(summaries);
         for read in reads {
             self.decide_read(&read, summaries, &loop_invariants);
         }
     }
 
-    fn decide_read(
-        &mut self,
+    pub(super) fn check_read_proof(
+        &self,
         read: &Read,
         summaries: &[Option<Formula<Atom>>],
         loop_invariants: &[Vec<Formula<Atom>>],
-    ) {
+    ) -> Result<(), ProofFailure> {
         // each goal, and how it reads of the collection as written
         let goals = match &read.proof {
             Proof::Within(length) => within(*length, &read.key, &read.counted)
@@ -231,9 +268,7 @@ impl Checker<'_> {
                         if lang::is(Lang::EqHashCanonical, &module, &name))
                 });
                 if !canonical {
-                    let message = "cannot prove this key is in the map: only a map of `EqHash.Canonical` keys is read by proof, and this one has another witness; `HashMap.get` returns an `Option` instead";
-                    self.error(codes::T142, read.span, message.to_owned());
-                    return;
+                    return Err(ProofFailure::NonCanonicalHashMap);
                 }
                 let has = Formula::Atom(Atom::Member {
                     key: read.key.clone(),
@@ -262,30 +297,52 @@ impl Checker<'_> {
             .map(|(_, shown)| format!("`{}`", self.proof_shown(shown)))
             .collect();
         if missing.is_empty() {
-            return;
+            Ok(())
+        } else {
+            Err(ProofFailure::Missing(missing))
         }
-        let shown = lang_shown(read.operation);
-        let checked = shown.replace(PROVEN, "get");
-        let [key, collection] = read
-            .arguments
-            .map(|s| &self.text[s.start as usize..s.end as usize]);
-        // an expression is evaluated again where it is compared again
-        let (what, of) = match read.proof {
-            Proof::Within(_) => ("index", "within the collection"),
-            Proof::Member(_) => ("key", "in the map"),
+    }
+
+    fn decide_read(
+        &mut self,
+        read: &Read,
+        summaries: &[Option<Formula<Atom>>],
+        loop_invariants: &[Vec<Formula<Atom>>],
+    ) {
+        let Err(failure) = self.check_read_proof(read, summaries, loop_invariants) else {
+            return;
         };
-        let once = [(&read.key, what), (&read.collection, "collection")]
-            .into_iter()
-            .find(|(v, _)| matches!(v, Value::Once(_)))
-            .map_or_else(String::new, |(_, what)| {
-                format!("; bind the {what} with `let` and compare that name")
-            });
-        let message = format!(
-            "cannot prove this {what} is {of}: nothing here establishes {}{once}; `{checked} {key} {collection}` returns an `Option` instead",
-            missing.join(" and ")
-        );
+        let message = match failure {
+            ProofFailure::NonCanonicalHashMap => {
+                "cannot prove this key is in the map: only a map of `EqHash.Canonical` keys is read by proof, and this one has another witness; `HashMap.lookup` returns an `Option` instead".to_owned()
+            }
+            ProofFailure::Missing(missing) => {
+                let checked = checked_fallback(read.operation);
+                let [key, collection] = read
+                    .arguments
+                    .map(|s| &self.text[s.start as usize..s.end as usize]);
+                let (what, of) = match read.proof {
+                    Proof::Within(_) => ("index", "within the collection"),
+                    Proof::Member(_) => ("key", "in the map"),
+                };
+                let once = read_once_hint(read, what);
+                format!(
+                    "cannot prove this {what} is {of}: nothing here establishes {}{once}; `{checked} {key} {collection}` returns an `Option` instead",
+                    missing.join(" and ")
+                )
+            }
+        };
         self.error(codes::T142, read.span, message);
     }
+}
+
+pub(super) fn read_once_hint(read: &Read, what: &str) -> String {
+    [(&read.key, what), (&read.collection, "collection")]
+        .into_iter()
+        .find(|(v, _)| matches!(v, Value::Once(_)))
+        .map_or_else(String::new, |(_, what)| {
+            format!("; bind the {what} with `let` and compare that name")
+        })
 }
 
 /// `key >= 0` and `key < length collection`.
@@ -311,6 +368,18 @@ fn within(length: Lang, key: &Value, collection: &Value) -> Vec<Formula<Atom>> {
         },
     };
     vec![Formula::Atom(from_zero), Formula::Atom(below)]
+}
+
+/// The checked `Option`-returning counterpart of a proven read operation.
+fn checked_fallback(item: Lang) -> &'static str {
+    match item {
+        Lang::ListGetProven => "List.at",
+        Lang::BytesGetProven => "Bytes.at",
+        Lang::ChunkGetProven => "Chunk.at",
+        Lang::BufferGetProven => "Buffer.at",
+        Lang::HashMapGetProven => "HashMap.lookup",
+        _ => unreachable!("not a proven read operation"),
+    }
 }
 
 /// The name of a lang item as a program writes it.

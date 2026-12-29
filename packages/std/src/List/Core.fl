@@ -10,7 +10,7 @@ let map_indexed f xs =
   | [] -> []
   | [first, ..._] ->
     initialize (length xs) (fun i ->
-      match get i xs with
+      match at i xs with
       | Some x -> f i x
       | None -> f i first
     )
@@ -59,7 +59,7 @@ let fold_left f init xs =
     if i >= n then
       acc
     else
-      match get i xs with
+      match at i xs with
       | Some x -> step (i + 1) (f acc x)
       | None -> acc
   step 0 init
@@ -75,7 +75,7 @@ let fold_right f init xs =
     if i < 0 then
       acc
     else
-      match get i xs with
+      match at i xs with
       | Some x -> step (i - 1) (f x acc)
       | None -> acc
   step (length xs - 1) init
@@ -133,7 +133,7 @@ let flat_map f xs =
     if lo >= hi then
       []
     else if hi - lo == 1 then
-      match get lo xs with
+      match at lo xs with
       | Some x -> f x
       | None -> []
     else
@@ -149,7 +149,7 @@ let flat_map f xs =
 find : (a -> Bool)^c -> List a -> Option a
 let find p xs =
   match find_index p xs with
-  | Some i -> get i xs
+  | Some i -> at i xs
   | None -> None
   @native "flick:rt" "listFind" when js || go || vm
     arity 2
@@ -164,7 +164,7 @@ let find_index p xs =
     if i >= n then
       None
     else
-      match get i xs with
+      match at i xs with
       | Some x -> if p x then Some i else search (i + 1)
       | None -> None
   search 0
@@ -219,7 +219,7 @@ let sort_by order xs =
     else
       below : Int -> Int -> Bool
       let below p q =
-        match (get p ys, get q ys) with
+        match (at p ys, at q ys) with
         | (Some x, Some y) -> order x y == LT
         | _ -> false
       // where the `k`th merged element is in `ys`: of the first `k - base`
@@ -298,16 +298,16 @@ let is_empty xs = length xs == 0
 
 @lang list_get
 /// The element at `index`, counting from 0.
-get : Int -> List a -> Option a
-foreign pure get from "flick:rt" "listGet"
+at : Int -> List a -> Option a
+foreign pure at from "flick:rt" "listGet"
 
 @lang list_get_proven
 /// The element at `index`, where the code around the call proves that `index`
 /// is within the list: `if i >= 0 && i < List.length xs then …`. Any other
-/// call is `FLICK-T142`; `get` answers for an index that is not proven.
-get_proven : Int -> List a -> a
-let get_proven index xs =
-  match get index xs with
+/// call is `FLICK-T142`; `at` answers for an index that is not proven.
+get : Int -> List a -> a
+let get index xs =
+  match at index xs with
   | Some x -> x
   | None -> Proven.out_of_reach ()
 
@@ -315,7 +315,7 @@ let get_proven index xs =
 set : Int -> a -> List a -> List a
 let set i x xs =
   initialize (length xs) (fun j ->
-    match get j xs with
+    match at j xs with
     | Some y -> if j == i then x else y
     | None -> x
   )
@@ -324,12 +324,12 @@ let set i x xs =
 @inline
 /// The first element.
 head : List a -> Option a
-let head xs = get 0 xs
+let head xs = at 0 xs
 
 @inline
 /// The last element.
 last : List a -> Option a
-let last xs = get (length xs - 1) xs
+let last xs = at (length xs - 1) xs
 
 @inline
 /// The list of one element.
@@ -390,15 +390,15 @@ let within n xs =
   let count = length xs
   if n < 0 then 0 else if n > count then count else n
 
-/// `[xs[at 0], …, xs[at (n - 1)]]`, each index one of `xs`: the Flick body
+/// `[xs[pos 0], …, xs[pos (n - 1)]]`, each index one of `xs`: the Flick body
 /// of the functions that copy elements by their position.
 picked : Int -> (Int -> Int)^c -> List a -> List a
-let picked n at xs =
+let picked n pos xs =
   match xs with
   | [] -> []
   | [first, ..._] ->
     initialize n (fun i ->
-      match get (at i) xs with
+      match at (pos i) xs with
       | Some x -> x
       | None -> first
     )
@@ -449,7 +449,7 @@ let unzip pairs =
 /// Element at `i`, or `fallback` when out of bounds.
 at_or : a -> Int -> List a -> a
 let at_or fallback i xs =
-  match get i xs with
+  match at i xs with
   | Some x -> x
   | None -> fallback
 

@@ -434,9 +434,11 @@ impl<'a> Checker<'a> {
             for &j in &members {
                 self.top.current = Some(j);
                 self.check_definition(j);
+                self.resolve_adaptive_reads_since(0);
                 self.settle_operators();
             }
         }
+        self.resolve_adaptive_reads_since(0);
         self.settle_rows(false);
         self.solve_classes(false);
         self.solve_rows();

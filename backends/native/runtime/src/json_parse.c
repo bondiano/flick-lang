@@ -2,7 +2,8 @@
  * Flat-arena RFC 8259 JSON parser and zero-copy node accessors for `flick/native`.
  * Freestanding-safe on both native x86_64 and wasm32.
  */
-#include "flick_native_json.h"
+#include "flick_native_dict.h"
+#include "flick_native_schema.h"
 #include "flick_native_ext.h"
 
 #ifdef __wasm__
@@ -101,32 +102,33 @@ static int32_t jp_parse_string(json_parser_t *p) {
             flick_json_node_t nd = { FLICK_JK_STRING, escaped, 0u, start, slen, 0.0 };
             return jp_add_node(p, nd);
         }
-        if (c < 0x20u) { p->err = "unescaped control character in string"; return -1; }
+        if (c < 0x20u) { p->err = "Bad control character in string literal"; return -1; }
         if (c == '\\') {
             escaped = 1u;
             p->pos += 1u;
-            if (p->pos >= p->len) { p->err = "unterminated escape"; return -1; }
+            if (p->pos >= p->len) { p->err = "Unterminated string"; return -1; }
             uint16_t e = p->u[p->pos];
             if (e == '"' || e == '\\' || e == '/' || e == 'b' || e == 'f'
                 || e == 'n' || e == 'r' || e == 't') {
                 p->pos += 1u;
             } else if (e == 'u') {
-                if (p->pos + 4u >= p->len
-                    || !jp_is_hex(p->u[p->pos + 1u]) || !jp_is_hex(p->u[p->pos + 2u])
-                    || !jp_is_hex(p->u[p->pos + 3u]) || !jp_is_hex(p->u[p->pos + 4u])) {
-                    p->err = "invalid unicode escape";
-                    return -1;
+                p->pos += 1u;
+                for (uint32_t k = 0u; k < 4u; ++k) {
+                    if (p->pos >= p->len || !jp_is_hex(p->u[p->pos])) {
+                        p->err = "Bad Unicode escape";
+                        return -1;
+                    }
+                    p->pos += 1u;
                 }
-                p->pos += 5u;
             } else {
-                p->err = "invalid escape sequence";
+                p->err = "Bad escaped character";
                 return -1;
             }
         } else {
             p->pos += 1u;
         }
     }
-    p->err = "unterminated string";
+    p->err = "Unterminated string";
     return -1;
 }
 
@@ -134,12 +136,16 @@ static int32_t jp_parse_number(json_parser_t *p) {
     uint32_t start = p->pos;
     bool neg = false;
     if (p->pos < p->len && p->u[p->pos] == '-') { neg = true; p->pos += 1u; }
-    if (p->pos >= p->len) { p->err = "unexpected end in number"; return -1; }
+    if (p->pos >= p->len) { p->err = "No number after minus sign"; return -1; }
     uint64_t fast_int = 0u;
     bool fast_ok = true;
     uint32_t digits = 0u;
     if (p->u[p->pos] == '0') {
         p->pos += 1u;
+        if (p->pos < p->len && p->u[p->pos] >= '0' && p->u[p->pos] <= '9') {
+            p->err = "Unexpected number";
+            return -1;
+        }
         digits = 1u;
     } else if (p->u[p->pos] >= '1' && p->u[p->pos] <= '9') {
         while (p->pos < p->len && p->u[p->pos] >= '0' && p->u[p->pos] <= '9') {
@@ -149,7 +155,7 @@ static int32_t jp_parse_number(json_parser_t *p) {
             p->pos += 1u;
         }
     } else {
-        p->err = "invalid number";
+        p->err = neg ? "No number after minus sign" : NULL;
         return -1;
     }
     bool is_float = false;
@@ -161,7 +167,7 @@ static int32_t jp_parse_number(json_parser_t *p) {
             fdigits += 1u;
             p->pos += 1u;
         }
-        if (fdigits == 0u) { p->err = "expected fractional digits"; return -1; }
+        if (fdigits == 0u) { p->err = "Unterminated fractional number"; return -1; }
     }
     if (p->pos < p->len && (p->u[p->pos] == 'e' || p->u[p->pos] == 'E')) {
         is_float = true;
@@ -172,7 +178,7 @@ static int32_t jp_parse_number(json_parser_t *p) {
             edigits += 1u;
             p->pos += 1u;
         }
-        if (edigits == 0u) { p->err = "expected exponent digits"; return -1; }
+        if (edigits == 0u) { p->err = "Exponent part is missing a number"; return -1; }
     }
     double val = 0.0;
     if (!is_float && fast_ok) {
@@ -254,13 +260,20 @@ static int32_t jp_parse_object(json_parser_t *p) {
     int32_t *pairs = stack_buf;
     uint32_t len = 0u;
     uint32_t cap = 32u;
+    bool first = true;
     for (;;) {
+        if (p->pos >= p->len || p->u[p->pos] != '"') {
+            if (pairs != stack_buf) jp_free(pairs);
+            p->err = first ? "Expected property name or '}'" : "Expected double-quoted property name";
+            return -1;
+        }
+        first = false;
         int32_t k = jp_parse_string(p);
         if (k < 0) { if (pairs != stack_buf) jp_free(pairs); return -1; }
         jp_skip_ws(p);
         if (p->pos >= p->len || p->u[p->pos] != ':') {
             if (pairs != stack_buf) jp_free(pairs);
-            p->err = "expected ':'";
+            p->err = "Expected ':' after property name";
             return -1;
         }
         p->pos += 1u;
@@ -286,7 +299,7 @@ static int32_t jp_parse_object(json_parser_t *p) {
         if (p->pos < p->len && p->u[p->pos] == ',') { p->pos += 1u; jp_skip_ws(p); continue; }
         if (p->pos < p->len && p->u[p->pos] == '}') { p->pos += 1u; break; }
         if (pairs != stack_buf) jp_free(pairs);
-        p->err = "expected ',' or '}'";
+        p->err = "Expected ',' or '}' after property value";
         return -1;
     }
     uint32_t start = jp_reserve_children(p, pairs, len);
@@ -297,40 +310,47 @@ static int32_t jp_parse_object(json_parser_t *p) {
 }
 
 static bool jp_match_lit(json_parser_t *p, const char *lit, uint32_t n) {
-    if (p->pos + n > p->len) return false;
-    for (uint32_t i = 0u; i < n; ++i) {
-        if (p->u[p->pos + i] != (uint16_t)(uint8_t)lit[i]) return false;
+    for (uint32_t i = 1u; i < n; ++i) {
+        p->pos += 1u;
+        if (p->pos >= p->len) return false;
+        uint16_t c = p->u[p->pos];
+        if (c == (uint16_t)(uint8_t)lit[i]) continue;
+        if (c == '"') p->err = "Unexpected string";
+        else if (c == '-' || (c >= '0' && c <= '9')) p->err = "Unexpected number";
+        return false;
     }
-    p->pos += n;
+    p->pos += 1u;
     return true;
 }
 
 static int32_t jp_parse_value(json_parser_t *p) {
     if (p->depth >= 512u) { p->err = "JSON nesting too deep"; return -1; }
     jp_skip_ws(p);
-    if (p->pos >= p->len) { p->err = "unexpected end of JSON input"; return -1; }
+    if (p->pos >= p->len) return -1;
     uint16_t c = p->u[p->pos];
     if (c == '"') return jp_parse_string(p);
     if (c == '{') { p->depth += 1u; int32_t r = jp_parse_object(p); p->depth -= 1u; return r; }
     if (c == '[') { p->depth += 1u; int32_t r = jp_parse_array(p); p->depth -= 1u; return r; }
-    if (c == 't' && jp_match_lit(p, "true", 4u)) {
+    if (c == 't') {
+        if (!jp_match_lit(p, "true", 4u)) return -1;
         flick_json_node_t nd = { FLICK_JK_BOOL, 1u, 0u, 0u, 0u, 0.0 };
         return jp_add_node(p, nd);
     }
-    if (c == 'f' && jp_match_lit(p, "false", 5u)) {
+    if (c == 'f') {
+        if (!jp_match_lit(p, "false", 5u)) return -1;
         flick_json_node_t nd = { FLICK_JK_BOOL, 0u, 0u, 0u, 0u, 0.0 };
         return jp_add_node(p, nd);
     }
-    if (c == 'n' && jp_match_lit(p, "null", 4u)) {
+    if (c == 'n') {
+        if (!jp_match_lit(p, "null", 4u)) return -1;
         flick_json_node_t nd = { FLICK_JK_NULL, 0u, 0u, 0u, 0u, 0.0 };
         return jp_add_node(p, nd);
     }
     if (c == '-' || (c >= '0' && c <= '9')) return jp_parse_number(p);
-    p->err = "unexpected token in JSON";
     return -1;
 }
 
-static bool jp_parse_into(flick_json_doc_t *doc, const flick_utf16_t *text, const char **err_out) {
+static bool jp_parse_into(flick_json_doc_t *doc, const flick_utf16_t *text, flick_utf16_t **err_out) {
     json_parser_t p;
     p.u = text != NULL ? text->units : NULL;
     p.len = text != NULL ? text->len : 0u;
@@ -356,10 +376,10 @@ static bool jp_parse_into(flick_json_doc_t *doc, const flick_utf16_t *text, cons
     int32_t root = jp_parse_value(&p);
     if (root >= 0) {
         jp_skip_ws(&p);
-        if (p.pos != p.len) { p.err = "unexpected trailing characters in JSON"; root = -1; }
+        if (p.pos != p.len) { p.err = "Unexpected non-whitespace character after JSON"; root = -1; }
     }
     if (root < 0) {
-        if (err_out != NULL) *err_out = p.err != NULL ? p.err : "invalid JSON";
+        if (err_out != NULL) *err_out = flick_json_v8_err(p.u, p.len, p.pos, p.err);
         return false;
     }
     doc->root = root;
@@ -367,6 +387,7 @@ static bool jp_parse_into(flick_json_doc_t *doc, const flick_utf16_t *text, cons
 }
 
 flick_json_doc_t *flick_json_parse(const flick_utf16_t *text, flick_utf16_t **err_out) {
+    flick_register_json_eq(flick_json_doc_eq);
     flick_json_doc_t *doc = (flick_json_doc_t *)flick_rc_alloc(
         (uint32_t)sizeof(flick_json_doc_t), FLICK_TAG_JSON, flick_json_doc_drop
     );
@@ -377,13 +398,7 @@ flick_json_doc_t *flick_json_parse(const flick_utf16_t *text, flick_utf16_t **er
     doc->nodes = NULL; doc->node_len = 0u; doc->node_cap = 0u;
     doc->children = NULL; doc->child_len = 0u; doc->child_cap = 0u;
     doc->root = -1;
-    const char *err = NULL;
-    if (!jp_parse_into(doc, text, &err)) {
-        if (err_out != NULL) {
-            uint32_t elen = 0u;
-            while (err[elen] != '\0') ++elen;
-            *err_out = flick_utf16_from_ascii(err, elen);
-        }
+    if (!jp_parse_into(doc, text, err_out)) {
         flick_rc_release(&doc->header);
         return NULL;
     }
@@ -504,29 +519,4 @@ int32_t flick_json_obj_val(const flick_json_doc_t *doc, int32_t node, int32_t pa
     const flick_json_node_t *nd = &doc->nodes[node];
     if (pair_idx < 0 || (uint32_t)pair_idx >= nd->len) return -1;
     return doc->children[nd->start + (uint32_t)pair_idx * 2u + 1u];
-}
-
-bool flick_json_key_eq_ascii(
-    const flick_json_doc_t *doc, int32_t key_node, const char *ascii, uint32_t len
-) {
-    if (doc == NULL || doc->src == NULL || key_node < 0 || (uint32_t)key_node >= doc->node_len) {
-        return false;
-    }
-    const flick_json_node_t *nd = &doc->nodes[key_node];
-    if (nd->kind != FLICK_JK_STRING) return false;
-    if (nd->flags == 0u) {
-        if (nd->len != len) return false;
-        const uint16_t *u = doc->src->units + nd->start;
-        for (uint32_t i = 0u; i < len; ++i) {
-            if (u[i] != (uint16_t)(uint8_t)ascii[i]) return false;
-        }
-        return true;
-    }
-    flick_utf16_t *s = flick_json_node_utf16(doc, key_node);
-    bool ok = s != NULL && s->len == len;
-    for (uint32_t i = 0u; ok && i < len; ++i) {
-        if (s->units[i] != (uint16_t)(uint8_t)ascii[i]) ok = false;
-    }
-    if (s != NULL) flick_rc_release(&s->header);
-    return ok;
 }

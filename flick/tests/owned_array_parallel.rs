@@ -47,7 +47,7 @@ let update_chunk weights (chunk_idx, s) =
     if i >= len then
       acc
     else
-      let w = Option.with_default 1 (List.get ((off + i) % List.length weights) weights)
+      let w = Option.with_default 1 (List.at ((off + i) % List.length weights) weights)
       let _ = OwnedArray.slice_update s i (fun x -> x * w + chunk_idx)
       let cur =
         match OwnedArray.slice_get s i with
