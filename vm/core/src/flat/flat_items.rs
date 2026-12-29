@@ -2,7 +2,9 @@
 //!
 //! The first item of a list picks its layout: when it is a record, a tuple or
 //! the only constructor of a type and has a few plain fields, and all others
-//! have the same header, the list takes the items apart. The header they share
+//! have the same header, the list takes the items apart. One with a `Ref` stays
+//! an object: what changes is in its cells, and code that writes to them needs
+//! it as a whole. The header they share
 //! follows that of the list, so an item can become an object again without
 //! knowing its type. An item with another header turns the whole list back into
 //! an [`OBJ_LIST`], in the same block, which its slices and iterators cannot
@@ -14,7 +16,7 @@ use std::sync::Arc;
 use super::heap::FlatHeap;
 use super::interners::{TAG_TUPLE, TagId};
 use super::layout::{
-    HEADER_WORDS, ITEM_HEADER_WORDS, MAX_ITEM_FIELDS, OBJ_FLAG_ORDINARY_TAG,
+    HEADER_WORDS, ITEM_HEADER_WORDS, MAX_ITEM_FIELDS, OBJ_CELL, OBJ_FLAG_ORDINARY_TAG,
     OBJ_FLAG_REORDERED_RECORD, OBJ_FLAG_REUSE_ELIGIBLE, OBJ_FLAG_SCRATCH_ARENA, OBJ_FLAT_LIST,
     OBJ_LIST, OBJ_RECORD, OBJ_TAGGED, item_words, pack_word0, pack_word1, word0_flags, word0_kind,
     word0_refcount, word0_slot_count, word0_with_refcount, word1_aux_id, word1_cap_words,
@@ -70,12 +72,21 @@ impl FlatHeap {
     /// The header of the items of a list that starts with `item`, if it is flat.
     pub(super) fn flat_header(&self, item: FlatVal) -> Option<ItemHeader> {
         let sole_tags = self.sole_tags.as_ref()?;
-        let (_, header) = self.item_header(item)?;
+        let (ptr, header) = self.item_header(item)?;
         let tag = TagId::from_raw(word1_aux_id(header[1]));
         let is_flat = word0_kind(header[0]) == OBJ_RECORD
             || tag == TAG_TUPLE
             || sole_tags.binary_search(&tag).is_ok();
-        is_flat.then_some(header)
+        (is_flat && !self.has_ref(ptr)).then_some(header)
+    }
+
+    fn has_ref(&self, ptr: u32) -> bool {
+        let first = ptr as usize + HEADER_WORDS;
+        let fields = usize::from(word0_slot_count(self.word0(ptr)));
+        self.words[first..first + fields].iter().any(|&field| {
+            let field = FlatVal::from_raw(field).ptr_word_idx();
+            field.is_some_and(|cell| word0_kind(self.word0(cell)) == OBJ_CELL)
+        })
     }
 
     pub(super) fn fits(&self, header: ItemHeader, item: FlatVal) -> bool {

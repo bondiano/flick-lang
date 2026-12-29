@@ -33,12 +33,14 @@ module Regions.Flat exposing (
   generated,
   recomputed,
   grown,
+  counted,
 )
 
 import Fail
 import Host
 import Int
 import List
+import Ref
 
 type error Bad = Bad Row
 
@@ -316,6 +318,19 @@ let grown n =
   let items = add 0 []
   Host.raw_stdout_line "run"
   List.fold_left (fun sum (a, b) -> (sum * 3 + a + b) % 10007) 0 items
+
+type alias Counter = { id : Int; count : Ref Int }
+
+counted : Int ->{State, IO} Int
+let counted n =
+  let counts = List.map_effect Ref.make (List.range 0 1000)
+  let counters = List.map ({ id = n; count = _ }) counts
+  let mut sum = 0
+  for counter <- counters do
+    Ref.set counter.count (Ref.get counter.count + counter.id)
+    sum = (sum * 3 + Ref.get counter.count) % 10007
+  Host.raw_stdout_line "run"
+  sum
 "#;
 
 const FUNCTIONS: [&str; 17] = [
@@ -339,9 +354,11 @@ const FUNCTIONS: [&str; 17] = [
 ];
 
 static PROGRAM: LazyLock<Program> = LazyLock::new(|| {
-    let entries: Vec<_> = (FUNCTIONS.into_iter().chain(["recomputed", "grown"]))
-        .map(|function| Name::new(MODULE, function))
-        .collect();
+    let entries: Vec<_> = (FUNCTIONS
+        .into_iter()
+        .chain(["recomputed", "grown", "counted"]))
+    .map(|function| Name::new(MODULE, function))
+    .collect();
     lower_source(SRC, &entries)
 });
 /// What leaves every call of native code to the interpreter.
@@ -403,5 +420,22 @@ fn a_change_of_every_record_of_an_own_list_takes_a_few_objects() {
         );
         let (_, peak) = count_objects("grown", 10, hook);
         assert!(peak <= FEW, "{hook:?}: 10,000 pairs are {peak} objects");
+    }
+}
+
+#[test]
+fn records_with_a_ref_stay_objects() {
+    let mut hooks = vec![INTERPRETED];
+    if native::is_native_regions_enabled() {
+        hooks.push(RegionBailoutHook::None);
+    }
+    for hook in hooks {
+        let mut heap = Heap::new();
+        Case::new(&PROGRAM, MODULE, "counted", 3).run(&mut heap, hook);
+        let peak = heap.stats().peak_live_objects;
+        assert!(
+            peak >= 2000,
+            "{hook:?}: 1,000 records with a Ref are {peak} objects"
+        );
     }
 }

@@ -92,6 +92,19 @@ fn the_first_item_picks_the_layout() {
 }
 
 #[test]
+fn records_with_a_ref_stay_objects() {
+    let mut heap = FlatHeap::new();
+    let mut counter = |heap: &mut FlatHeap| {
+        let (_, count) = heap.alloc_cell(0, int(1));
+        heap.alloc_record_shaped(shape(), &[int(2), count])
+    };
+    let items = [counter(&mut heap), counter(&mut heap)];
+    let list = heap.alloc_list(&items);
+    assert_eq!(kind(&heap, list), OBJ_LIST);
+    finish(heap, &[list]);
+}
+
+#[test]
 fn items_something_else_has_are_copied() {
     let mut heap = FlatHeap::new();
     let kept = row(&mut heap, 7);

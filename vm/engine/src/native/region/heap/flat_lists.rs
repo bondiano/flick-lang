@@ -2,14 +2,14 @@
 //! them back into ordinary ones.
 
 use flick_vm_core::flat::{
-    FlatVal, HEADER_WORDS, ITEM_HEADER_WORDS, MAX_ITEM_FIELDS, OBJ_FLAG_ORDINARY_TAG,
+    FlatVal, HEADER_WORDS, ITEM_HEADER_WORDS, MAX_ITEM_FIELDS, OBJ_CELL, OBJ_FLAG_ORDINARY_TAG,
     OBJ_FLAG_REORDERED_RECORD, OBJ_FLAT_LIST, OBJ_LIST, OBJ_RECORD, OBJ_TAGGED, TAG_TUPLE,
     pack_word0, pack_word1,
 };
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use super::super::body::Body;
-use super::super::layout::mem0;
+use super::super::layout::{TAG_MASK, TAG_PTR, TAG_SHIFT, mem0};
 use super::counts::{address, push};
 use super::emit::{AUX, FIRST_SLOT, SLOTS};
 use super::flat_items::{
@@ -53,14 +53,62 @@ pub(super) fn is_one_of(f: &mut Body, number: u32, numbers: &[u32]) {
     f.instruction(&I::End);
 }
 
+/// Returns `false` if one of the `fields` of `object` is a `Ref`.
+fn return_for_ref(f: &mut Body, item: [u32; 2], [from, end]: [u32; 2], value: u32) {
+    let [object, fields] = item;
+    push(
+        f,
+        &[
+            I::LocalGet(object),
+            I::I32Const(FIRST_SLOT as i32),
+            I::I32Add,
+            I::LocalTee(from),
+            I::LocalGet(fields),
+            I::I32Const(3),
+            I::I32Shl,
+            I::I32Add,
+            I::LocalSet(end),
+        ],
+    );
+    each_word(f, from, end, |f| {
+        push(
+            f,
+            &[
+                I::LocalGet(from),
+                I::I64Load(mem0(0, 3)),
+                I::LocalTee(value),
+                I::I64Const(i64::from(TAG_SHIFT)),
+                I::I64ShrU,
+                I::I64Const(((TAG_MASK >> TAG_SHIFT) | TAG_PTR).cast_signed()),
+                I::I64Eq,
+                I::If(EMPTY),
+            ],
+        );
+        address(f, value);
+        push(
+            f,
+            &[
+                I::I32Load8U(mem0(0, 0)),
+                I::I32Const(i32::from(OBJ_CELL)),
+                I::I32Eq,
+                I::If(EMPTY),
+                I::I32Const(0),
+                I::Return,
+                I::End,
+                I::End,
+            ],
+        );
+    });
+}
+
 /// Takes a value, which the caller keeps, and a count of items. Returns the
 /// address of a new list without items, which has room for as many like that one,
 /// or 0 when a list that starts with it is not flat. `sole` are the constructors
 /// that are the only one of their type; without them no list is flat.
 pub(super) fn start(sole: Option<&[u32]>) -> Body {
     let (item, room) = (0, 1);
-    let (object, word, fields, kind, tag, list) = (2, 3, 4, 5, 6, 7);
-    let mut f = Body::new(2, [(6, ValType::I32)]);
+    let (object, word, fields, kind, tag, list, value) = (2, 3, 4, 5, 6, 7, 8);
+    let mut f = Body::new(2, [(6, ValType::I32), (1, ValType::I64)]);
     let Some(sole) = sole else {
         push(&mut f, &[I::I32Const(0), I::End]);
         return f;
@@ -117,6 +165,13 @@ pub(super) fn start(sole: Option<&[u32]>) -> Body {
             I::I32Const(0),
             I::Return,
             I::End,
+        ],
+    );
+    let (from, end) = (tag, kind);
+    return_for_ref(&mut f, [object, fields], [from, end], value);
+    push(
+        &mut f,
+        &[
             I::LocalGet(room),
             I::LocalGet(fields),
             I::I32Mul,
