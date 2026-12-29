@@ -7,6 +7,8 @@ use std::path::PathBuf;
 
 use flick_ir::{Expr, InstanceInfo, Item, ItemKind};
 
+#[cfg(feature = "native-project")]
+use super::host_files::HostFiles;
 use super::{Compilation, Mode, Project, TargetOverride, run_in, stages_by_class};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::ir::{self, CheckedContract, ProofLookup};
@@ -25,6 +27,8 @@ pub struct Definitions {
     /// By the module and name the IR has them under.
     functions: BTreeMap<(String, String), CheckedContract>,
     contracted: HashSet<(String, String)>,
+    #[cfg(feature = "native-project")]
+    pub(in crate::project) host_files: HostFiles,
 }
 
 /// Checks `roots` as [`super::prove_for`] does and keeps what it settled. A
@@ -53,6 +57,8 @@ pub fn definitions(
     }
     let stages = stages_by_class(host, project, target.and_then(|t| t.rt));
     let mut definitions = Definitions {
+        #[cfg(feature = "native-project")]
+        host_files: HostFiles::read(host, &output.compilation),
         compilation: output.compilation,
         builtins: builtin_bundle_of(stages),
         functions: BTreeMap::new(),

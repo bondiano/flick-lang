@@ -23,6 +23,8 @@ mod entry;
 mod expressions;
 mod files;
 mod format_plugins;
+#[cfg(all(feature = "contracts", feature = "native-project"))]
+mod host_files;
 #[cfg(feature = "ide")]
 mod ide;
 mod imports;
@@ -54,6 +56,8 @@ pub use checking::{ModuleStore, SavedModule};
 pub use definitions::{Definitions, definitions};
 pub use entry::{MainKind, host_services, main_kind};
 pub use format_plugins::FormatPlugins;
+#[cfg(all(feature = "contracts", feature = "native-project"))]
+pub(super) use host_files::HostFiles;
 #[cfg(feature = "ide")]
 pub use ide::{
     Analysis, Analyzed, SourceTree, analysis_fingerprint, analyze, analyze_rt,
