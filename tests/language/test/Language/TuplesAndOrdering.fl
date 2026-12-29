@@ -133,9 +133,9 @@ let tests = [
       Test.equal ["less", "equal", "greater"] (List.map describe_ord [poly_lt, poly_eq_v, poly_gt]),
       Test.equal ("LT", "EQ", "GT") (show LT, poly_show poly_eq_v, show poly_gt),
       Test.equal (Some "lt", Some "eq", Some "gt") (
-        HashMap.get poly_lt hmap,
-        HashMap.get poly_eq_v hmap,
-        HashMap.get poly_gt hmap,
+        HashMap.lookup poly_lt hmap,
+        HashMap.lookup poly_eq_v hmap,
+        HashMap.lookup poly_gt hmap,
       ),
       Test.equal (Some LT, None, Some None) (opt_some, opt_none, opt_nested),
       Test.equal ("Some LT", "None", "Some None") (
@@ -192,9 +192,9 @@ let tests = [
         Test.equal EQ (poly_cmp (3, "same") (3, "same")),
         Test.equal [(1, "a"), (1, "b"), (2, "a")] (List.sort [(2, "a"), (1, "b"), (1, "a")]),
         Test.equal (Some 10, Some 20, None) (
-          HashMap.get (poly_id (1, "one")) hmap,
-          HashMap.get (2, "two") hmap,
-          HashMap.get (3, "three") hmap,
+          HashMap.lookup (poly_id (1, "one")) hmap,
+          HashMap.lookup (2, "two") hmap,
+          HashMap.lookup (3, "three") hmap,
         ),
         Test.equal
           "{\"nested\":[[3,true],\"tag\"],\"opt_pair\":[9,\"nine\"],\"pair\":[7,\"seven\"]}"

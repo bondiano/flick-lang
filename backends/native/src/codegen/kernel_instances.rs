@@ -142,12 +142,27 @@ impl FnLower<'_> {
             "br i1 {is_some}, label %{l_some}, label %{l_none}"
         ));
         self.fw.start_block(&l_some);
-        let pay =
-            self.rt
-                .emit_load_aggregate_field(&mut self.fw, self.catalog, &opt_v, &[ret_ty], 0);
-        if self.catalog.is_managed(pay.ty) {
-            emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &pay);
-        }
+        let raw_pay = self.rt.emit_load_aggregate_field(
+            &mut self.fw,
+            self.catalog,
+            &opt_v,
+            &[LlvmType::Ptr],
+            0,
+        );
+        let pay = if ret_ty == LlvmType::Ptr {
+            emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &raw_pay);
+            raw_pay
+        } else {
+            super::unboxed::emit_unbox_value(
+                self.catalog,
+                self.mw,
+                self.rt,
+                &mut self.fw,
+                &raw_pay,
+                ret_ty,
+                false,
+            )
+        };
         emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &opt_v);
         if self.catalog.is_managed(def_v.ty) {
             emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &def_v);

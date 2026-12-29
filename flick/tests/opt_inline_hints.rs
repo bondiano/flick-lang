@@ -146,7 +146,7 @@ type error Boom = Boom
 
 main : Unit ->{State, Host.Arguments, Host.Console} Unit
 let main () =
-  let mode = Option.with_default \"ok\" (List.get 0 (Platform.args ()))
+  let mode = Option.with_default \"ok\" (List.at 0 (Platform.args ()))
   match mode with
   | \"unused_trap\" ->
     Platform.stdout_line (show (App.Lib.keep_first 7 (2n ** (-1n))))
@@ -282,7 +282,7 @@ import Result
 
 main : Unit ->{Host.Arguments, Host.Console} Unit
 let main () =
-  let raw = Option.with_default \"\" (List.get 0 (Platform.args ()))
+  let raw = Option.with_default \"\" (List.at 0 (Platform.args ()))
   let parsed = Int.parse raw
   let m =
     match parsed with

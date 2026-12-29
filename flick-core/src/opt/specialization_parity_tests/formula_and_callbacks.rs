@@ -48,7 +48,7 @@ let runtime_eval tag x = eval (build_formula tag) x
 
 parse_arg : Int -> Int -> List String -> Int
 let parse_arg idx fallback args =
-  match List.get idx args with
+  match List.at idx args with
   | Some text -> Option.with_default fallback (Int.parse text)
   | None -> fallback
 
@@ -219,7 +219,7 @@ let declined_case = sum_with (+ 1) 120 0
 
 parse_arg : Int -> Int -> List String -> Int
 let parse_arg idx fallback args =
-  match List.get idx args with
+  match List.at idx args with
   | Some text -> Option.with_default fallback (Int.parse text)
   | None -> fallback
 
@@ -350,7 +350,7 @@ let closed_pair =
 
 main : Unit ->{Host.Console, Host.Arguments; AppError} Unit
 let main () =
-  let x = match List.get 0 (Platform.args ()) with
+  let x = match List.at 0 (Platform.args ()) with
     | Some s -> Option.with_default 6 (Int.parse s)
     | None -> 6
   let f = make_affine 3 4

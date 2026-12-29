@@ -99,7 +99,7 @@ fn is_canonical_hamt_get_call(prepared: &Prepared, op: &DirectCallOp) -> bool {
         return false;
     };
     name.module == "HashMap"
-        && name.name == "get"
+        && name.name == "lookup"
         && prepared
             .functions
             .get(op.code)

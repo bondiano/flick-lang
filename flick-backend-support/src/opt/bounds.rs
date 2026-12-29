@@ -1,6 +1,6 @@
 //! A guard that is exactly the bounds check of a read is that read:
-//! `if i >= 0 && i < List.length xs then … List.get_proven i xs … else e` is
-//! `match List.get i xs with | Some x -> … x … | _ -> e`. The read that stays
+//! `if i >= 0 && i < List.length xs then … List.get i xs … else e` is
+//! `match List.at i xs with | Some x -> … x … | _ -> e`. The read that stays
 //! is checked, so no unchecked operation appears.
 //!
 //! `i` and `xs` are immutable locals, so the guard and every read see the same
@@ -136,7 +136,7 @@ fn length_of<'e>(e: &'e Expr, lang: &Known<'_>) -> Option<&'e str> {
     }
 }
 
-/// The type arguments and the type of `List.get_proven i xs`.
+/// The type arguments and the type of `List.get i xs`.
 fn proven_read(e: &Expr, read: &Read, lang: &Known<'_>) -> Option<(Vec<TypeRef>, Option<TypeRef>)> {
     let (head, args) = e.pure_spine();
     match (&head.kind, &args[..]) {
@@ -178,7 +178,7 @@ fn fuse(e: &mut Expr, read: &Read, fresh: &mut usize, lang: &Known<'_>) -> bool 
         lang.get(Lang::ListGet),
         lang.get(Lang::Option),
     ) else {
-        unreachable!("the items of `Option` and `List`, which come with `List.get_proven`")
+        unreachable!("the items of `Option` and `List`, which come with `List.get`")
     };
     *fresh += 1;
     let span = guard.span;

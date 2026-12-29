@@ -39,7 +39,7 @@ pub(super) fn ensure_fln_text_enc(
         def,
         "define internal i1 @{name}({} %val, ptr %jbuf) nounwind {{\n{}}}",
         val_ty.ir_name(),
-        fw.buf
+        fw
     );
     mw.push_function(&def);
     name

@@ -16,7 +16,7 @@ let tabulate_with_table () =
   let weights = [3, 5, 7]
   let cfg = Parallel.workers 4 3
   Parallel.tabulate cfg 10 (fun i ->
-    let w = Option.with_default 1 (List.get (i % List.length weights) weights)
+    let w = Option.with_default 1 (List.at (i % List.length weights) weights)
     i * w
   )
 
@@ -27,7 +27,7 @@ let map_with_immutable_lookup () =
   Parallel.map
     cfg
     (fun item ->
-      let bonus = Option.with_default 0 (HashMap.get item.key lookup)
+      let bonus = Option.with_default 0 (HashMap.lookup item.key lookup)
       { key = item.key; value = item.value + bonus }
     )
     [{ key = "a"; value = 1 }, { key = "b"; value = 2 }, { key = "c"; value = 3 }]

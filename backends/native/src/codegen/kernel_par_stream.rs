@@ -67,10 +67,10 @@ impl FnLower<'_> {
                     ValueRep::Unboxed(t) => llvm_type_of_ref_unboxed(self.program, self.catalog, t),
                     ValueRep::Boxed => LlvmType::Ptr,
                 };
-                let out = lower_closure_call(self, &evaled[0], &[], thunk_ret_ty);
+                let raw = lower_closure_call(self, &evaled[0], &[], LlvmType::Ptr);
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[0]);
                 self.emit_wasm_err_check(true);
-                Ok(Some(out))
+                Ok(Some(self.coerce(raw, thunk_ret_ty)))
             }
             ("flick:rt", "fromResult") if evaled.len() == 1 => {
                 if self.rt.profile.supports_posix_host {
@@ -91,7 +91,8 @@ impl FnLower<'_> {
             }
             ("flick:rt", "scopeRun") if evaled.len() == 1 => {
                 self.ensure_posix_par(whole.span)?;
-                let tramp = self.emit_scope_body_tramp(ret_ty);
+                let (_, cb_ret) = self.resolve_cb_param_ret(raw_args[0], LlvmType::Ptr, ret_ty);
+                let tramp = self.emit_scope_body_tramp(cb_ret, ret_ty);
                 let out_slot = self.fw.fresh_reg("sc.out");
                 self.fw.emit_alloca(&out_slot, &ret_ty.ir_name());
                 self.fw.emit(&format!(
@@ -107,7 +108,9 @@ impl FnLower<'_> {
             }
             ("flick:Scope", "flickAddClose") if evaled.len() == 1 => {
                 self.ensure_posix_par(whole.span)?;
-                let tramp = self.emit_close_tramp();
+                let (_, cb_ret) =
+                    self.resolve_cb_param_ret(raw_args[0], LlvmType::Ptr, LlvmType::I32);
+                let tramp = self.emit_close_tramp(cb_ret);
                 self.fw.emit(&format!(
                     "call void @flick_par_scope_add_close(ptr null, ptr @{tramp}, ptr {})",
                     evaled[0].repr
@@ -185,11 +188,23 @@ impl FnLower<'_> {
                 ));
                 Ok(Some(self.coerce(LlvmVal::new(acc_ty, res), ret_ty)))
             }
-            _ => self.try_lower_par_queue_foreign(fmod, fname, evaled, raw_args, whole),
+            _ => {
+                if let Some(val) =
+                    self.try_lower_par_stream_ops_foreign(fmod, fname, evaled, raw_args, whole)?
+                {
+                    return Ok(Some(val));
+                }
+                if let Some(val) =
+                    self.try_lower_par_queue_foreign(fmod, fname, evaled, raw_args, whole)?
+                {
+                    return Ok(Some(val));
+                }
+                self.try_lower_effect_foreign(fmod, fname, evaled, raw_args, whole)
+            }
         }
     }
 
-    fn lower_from_result(
+    pub(super) fn lower_from_result(
         &mut self,
         res_val: &LlvmVal,
         res_ty_ref: Option<&TypeRef>,
@@ -221,14 +236,35 @@ impl FnLower<'_> {
 
         self.fw.start_block(&lbl_err);
         let err_val = if let LlvmType::Agg(agg_id) = res_val.ty {
-            emit_extract_unboxed_field(self.catalog, &mut self.fw, res_val, agg_id, err_tag, 0)
+            let v =
+                emit_extract_unboxed_field(self.catalog, &mut self.fw, res_val, agg_id, err_tag, 0);
+            if self.catalog.is_managed(v.ty) {
+                emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &v);
+            }
+            v
         } else {
-            self.rt
-                .emit_load_aggregate_field(&mut self.fw, self.catalog, res_val, &[err_ty], 0)
+            let raw = self.rt.emit_load_aggregate_field(
+                &mut self.fw,
+                self.catalog,
+                res_val,
+                &[LlvmType::Ptr],
+                0,
+            );
+            if err_ty == LlvmType::Ptr {
+                emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &raw);
+                raw
+            } else {
+                super::unboxed::emit_unbox_value(
+                    self.catalog,
+                    self.mw,
+                    self.rt,
+                    &mut self.fw,
+                    &raw,
+                    err_ty,
+                    false,
+                )
+            }
         };
-        if self.catalog.is_managed(err_val.ty) {
-            emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &err_val);
-        }
         emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, res_val);
         let (ebits, eptr) = pack_to_i64(self.catalog, self.mw, self.rt, &mut self.fw, &err_val);
         if self.rt.profile.supports_posix_host {
@@ -242,14 +278,35 @@ impl FnLower<'_> {
 
         self.fw.start_block(&lbl_ok);
         let ok_val = if let LlvmType::Agg(agg_id) = res_val.ty {
-            emit_extract_unboxed_field(self.catalog, &mut self.fw, res_val, agg_id, ok_tag, 0)
+            let v =
+                emit_extract_unboxed_field(self.catalog, &mut self.fw, res_val, agg_id, ok_tag, 0);
+            if self.catalog.is_managed(v.ty) {
+                emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &v);
+            }
+            v
         } else {
-            self.rt
-                .emit_load_aggregate_field(&mut self.fw, self.catalog, res_val, &[ret_ty], 0)
+            let raw = self.rt.emit_load_aggregate_field(
+                &mut self.fw,
+                self.catalog,
+                res_val,
+                &[LlvmType::Ptr],
+                0,
+            );
+            if ret_ty == LlvmType::Ptr {
+                emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &raw);
+                raw
+            } else {
+                super::unboxed::emit_unbox_value(
+                    self.catalog,
+                    self.mw,
+                    self.rt,
+                    &mut self.fw,
+                    &raw,
+                    ret_ty,
+                    false,
+                )
+            }
         };
-        if self.catalog.is_managed(ok_val.ty) {
-            emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &ok_val);
-        }
         emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, res_val);
         self.coerce(ok_val, ret_ty)
     }

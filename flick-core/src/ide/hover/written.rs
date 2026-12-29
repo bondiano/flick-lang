@@ -19,7 +19,7 @@ pub(super) fn signature_as_written(node: &Node, text: &str, outer: &HashSet<Stri
 
 /// `node` as its source lays it out, one written line per line, its
 /// continuation lines dedented by the indentation of its first line.
-pub(super) fn as_written(node: &Node, text: &str) -> String {
+pub(in crate::ide) fn as_written(node: &Node, text: &str) -> String {
     let (start, end) = node.range();
     let line_start = text[..start as usize].rfind('\n').map_or(0, |i| i + 1);
     let indent = text[line_start..start as usize]
@@ -41,7 +41,7 @@ pub(super) fn as_written(node: &Node, text: &str) -> String {
 
 impl Ide<'_> {
     /// The signature of a top-level value as its source writes it.
-    pub(super) fn signature(&self, module: &str, name: &str) -> Option<String> {
+    pub(in crate::ide) fn signature(&self, module: &str, name: &str) -> Option<String> {
         let source = self.source(module)?;
         let mut nodes = source.tree.nodes();
         if let Some(sig) = nodes.find(|d| {

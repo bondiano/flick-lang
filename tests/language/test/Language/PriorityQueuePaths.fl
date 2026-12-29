@@ -31,7 +31,7 @@ let shortest edges source target =
 /// The costs `dist` with the edge from `s` to `t` of weight `w` relaxed.
 relax : List (Option Float) -> (Int, Int, Float) -> List (Option Float)
 let relax dist (s, t, w) =
-  match (List.get s dist, List.get t dist) with
+  match (List.at s dist, List.at t dist) with
   | (Some (Some d), Some None) -> List.set t (Some (d + w)) dist
   | (Some (Some d), Some (Some e)) -> if d + w < e then List.set t (Some (d + w)) dist else dist
   | _ -> dist
@@ -43,7 +43,7 @@ let relaxed edges count source target =
   let start = List.set source (Some 0.0) (List.repeat count None)
   let costs =
     List.fold_left (fun dist _ -> List.fold_left relax dist edges) start (List.range 0 count)
-  Option.with_default None (List.get target costs)
+  Option.with_default None (List.at target costs)
 
 /// Both costs for every pair of nodes `0 .. count - 1`.
 all_costs : Int -> List (Int, Int, Float) -> (List (Option Float), List (Option Float))

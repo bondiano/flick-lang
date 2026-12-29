@@ -8,7 +8,9 @@ use crate::source::Span;
 
 use super::super::ContractFailure;
 use super::super::term::{Pat, Term, TermKind};
-use super::{BoolFormula, INT_MAX, INT_MIN, PathState, SymId, SymVal, lin_add_const, refuse};
+use super::{
+    BoolFormula, INT_MAX, INT_MIN, LinExpr, PathState, SymId, SymVal, lin_add_const, refuse,
+};
 
 /// Checks whether a value contains an escaping function value (a closure, a
 /// partially applied contracted function, or an unresolved application), none
@@ -21,6 +23,17 @@ pub fn contains_unsat_contracted(val: &SymVal, state: &PathState) -> bool {
             .any(|field| contains_unsat_contracted(field, state)),
         _ => false,
     }
+}
+
+/// The integers of `vals`, also inside constructors and tuples, in order. A
+/// symbol stands for a value of its type, so its integers are `Int`s already.
+pub fn int_parts(vals: &[SymVal]) -> Vec<LinExpr> {
+    let parts = |val: &SymVal| match val {
+        SymVal::Int(lin) => vec![lin.clone()],
+        SymVal::Con(_, fields) => int_parts(fields),
+        _ => Vec::new(),
+    };
+    vals.iter().flat_map(parts).collect()
 }
 
 /// Flattens syntactic top-level `And`s into a left-to-right list of conjuncts.

@@ -20,7 +20,7 @@ let main () =
     List.fold_left (fun m i -> HashMap.insert (key i) i m) HashMap.empty (List.range 0 size)
   let found =
     List.fold_left
-      (fun acc i -> acc + Option.with_default 0 (HashMap.get (key (i * 3)) filled))
+      (fun acc i -> acc + Option.with_default 0 (HashMap.lookup (key (i * 3)) filled))
       0
       (List.range 0 size)
   let updated =

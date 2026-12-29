@@ -21,7 +21,7 @@ fn zip_lang_table() -> Vec<LangItem> {
         package: Some("std".to_owned()),
     };
     items.push(val("list_length", "List.Core", "length"));
-    items.push(val("list_get", "List.Core", "get"));
+    items.push(val("list_get", "List.Core", "at"));
     items.push(val("list_zip", "List.Core", "zip"));
     items.push(val("list_zip_with", "List.Transform", "zip_with"));
     items
@@ -135,7 +135,7 @@ fn fuses_zip_fold_on_all_mode_but_keeps_single_step_zip_on_vm_mode() {
     assert!(has_loop(&js_expr));
     assert!(!has_global(&js_expr, "List.Core", "zip"));
     assert!(!has_global(&js_expr, "List.Core", "fold_left"));
-    assert!(has_global(&js_expr, "List.Core", "get"));
+    assert!(has_global(&js_expr, "List.Core", "at"));
     assert!(!has_tuple(&js_expr));
 
     let mut vm_expr = expr;

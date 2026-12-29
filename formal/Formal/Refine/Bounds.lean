@@ -3,7 +3,7 @@ import Formal.Refine.Numbers
 /-!
 # Reads at a proven index (refinements.md §8)
 
-`get_proven i xs` is accepted where the facts of its path prove `i >= 0` and `i < length xs`.
+`get i xs` is accepted where the facts of its path prove `i >= 0` and `i < length xs`.
 This file adds the one atom that needs, `a < b` of two subjects, to the knowledge of atoms and
 numbers, proves the result sound, and concludes that a read whose two bounds are proved finds
 an element. A key of a map needs no more than an atom (`proven_member`).
@@ -143,7 +143,7 @@ theorem proven_member {κ μ β : Type} (find : κ → μ → Option β) (k : κ
   exact Option.isSome_iff_exists.mp (by simpa using p)
 
 /-- **A proven read finds an element.** Where the atoms `i >= 0` and `i < length xs` both give
-`true`, `xs` has an element at `i`: the branch of `get_proven` without one never runs. -/
+`true`, `xs` has an element at `i`: the branch of `get` without one never runs. -/
 theorem proven_read {β : Type} (xs : List β) (i : Int) {from0 within : α}
     (h0 : w.atom from0 = some (intNum.cmp .ge (some i) 0))
     (hn : w.atom within = some (intNum.less (some i) (some (xs.length : Int))))

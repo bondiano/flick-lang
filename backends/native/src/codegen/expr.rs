@@ -49,7 +49,7 @@ pub enum TailContext {
         scc_id: usize,
         dispatch_lbl: String,
         tag_slot: String,
-        param_slots: Vec<(String, LlvmType)>,
+        member_slots: Vec<Vec<(String, LlvmType)>>,
     },
 }
 
@@ -65,6 +65,13 @@ pub(super) struct LoopTarget {
     pub loop_arena_reg: Option<String>,
 }
 
+/// Calling-convention ABI mode of the function currently being lowered.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FnAbiMode {
+    Specialized,
+    Fallback,
+}
+
 /// Per-function lowering environment shared across expression helper modules.
 pub struct FnLower<'a> {
     pub program: &'a Program,
@@ -78,72 +85,51 @@ pub struct FnLower<'a> {
     pub rt: &'a mut RuntimeEmitter,
     pub fw: FuncWriter,
     pub locals: BTreeMap<String, LlvmVal>,
-    /// Currently live locals holding owned heap references (`Ptr` or `Agg` with `has_ptr`).
     pub owned: BTreeMap<String, LlvmVal>,
-    /// Scalar-replaced (non-escaping) local closures in scope.
     pub direct_closures: BTreeMap<String, DirectClosure>,
-    /// Mutable `var` stack slots: `name -> (alloca_ptr, LlvmType)`.
     pub vars: BTreeMap<String, (String, LlvmType)>,
-    /// Lexical stack of `var` names declared per active block for deterministic LIFO drop.
+    pub boxed_vars: BTreeMap<String, LlvmType>,
     pub var_scopes: Vec<Vec<String>>,
-    /// Outer-loop owned local sets (protected from moves/trims inside loop iterations).
     pub loop_outer_owned: Vec<BTreeSet<String>>,
-    /// Guaranteed-consumed Perceus `DropReuse` token inside a matched heap-ADT arm.
     pub pending_reuse: Option<LlvmVal>,
-    /// Active direct one-shot `resume` handles inside selective-CPS handler arms.
     pub resume_handles: BTreeMap<String, ResumeHandle>,
     pub tail_ctx: TailContext,
     pub(super) loops: BTreeMap<String, LoopTarget>,
+    pub(super) loop_stack: Vec<(String, bool)>,
+    pub(super) current_inst: Option<(SymbolId, Vec<String>, String)>,
     pub(super) inline_handlers: BTreeMap<(String, String), Rc<InlineOpArm>>,
-    /// Whether `#2535` bounded `Int` loop range specialization is enabled.
     pub range_opt_enabled: bool,
-    /// Active `#2535` loop range proof while lowering a guarded fast-path loop body.
     pub active_range_proof: Option<LoopRangeProof>,
-    /// Whether `#2562` dense collection SIMD loop lowering is enabled.
     pub dense_simd_enabled: bool,
-    /// Whether release-mode direct single-perform handler reduction is enabled.
     pub handler_fast_path: bool,
-    /// Active `#2562` dense loop state while lowering a proved fast-path loop body.
     pub(super) active_dense_loop: Option<ActiveDenseLoop>,
-    /// Lexical facts (`zero_vars`, `len_bindings`, `fresh_buffers`) for `#2562` proofs.
     pub(super) dense_scope: DenseScope,
-    /// Validated ownership evidence from `TypedMemoryProgram` and module exports.
     pub ownership_evidence: &'a [OwnershipEvidence],
-    /// Current top-level Flick item name for matching `OwnershipEvidence`.
     pub current_item: Option<String>,
-    /// Active `Generate` list-builder stack for `Yield` expressions.
     pub(super) gen_stack: Vec<GenAccumulator>,
-    /// Inferred bounded-arena plan for the current function (`#2564`).
     pub(super) fn_arena_plan: Option<FnArenaPlan>,
-    /// Active bump arenas in lexical nesting order: `(scope_id, llvm_ptr_reg)`.
     pub(super) active_arenas: Vec<(usize, String)>,
-    /// Local variables provably holding `FLICK_FLAG_ARENA` pointers.
     pub(super) arena_locals: BTreeSet<String>,
-    /// Active `storage.local` region nesting depth for balanced unwind cleanup.
     pub local_region_depth: usize,
-    /// Active freestanding `wasm32` `try` error-handler targets in lexical order.
     pub(super) wasm_err_handlers: Vec<WasmErrHandler>,
-    /// In-flight managed temporary operands awaiting a potentially failing subexpression.
     pub(super) wasm_err_temps: Vec<LlvmVal>,
-    /// LLVM return type of the current function (for freestanding `wasm32` error unwind `ret`).
     pub fn_ret_ty: LlvmType,
-    /// Static set of top-level functions that may raise a synchronous typed error on `wasm32`.
     pub wasm_fail_plan: Option<&'a WasmFailPlan>,
-    /// Optional validated `#2565` VM profile attached to this build.
     pub(super) vm_profile: Option<&'a CodegenProfile>,
     pub(super) current_source: Option<(String, String)>,
     pub(super) next_branch_site: u32,
     pub(super) next_match_site: u32,
     pub(super) local_schemas: BTreeMap<String, super::schema_plan::NativeSchemaPlan>,
     pub(super) local_codecs: BTreeMap<String, super::schema_plan::NativeCodecKind>,
-    /// One-shot moved `MutVar` values for `SetVar(v, f(..., v, ...))` Perceus uniqueness.
     pub(super) moved_vars: BTreeMap<String, LlvmVal>,
-    /// One-shot moved field for last-use unboxed record updates `{ ...r; f = g(r.f) }`.
     pub(super) moved_record_field: Option<(String, String, usize, LlvmVal)>,
-    /// Strictly read-only borrowed locals inside a self-tail-recursive worker.
     pub(super) borrowed_locals: BTreeSet<String>,
-    /// Self symbol + read-only borrowed parameter indices for `MustTail` self-calls.
     pub(super) readonly_tail_self: Option<(SymbolId, BTreeSet<usize>)>,
+    pub(super) abi_mode: FnAbiMode,
+    pub(super) boxed_params: BTreeSet<String>,
+    pub(super) local_lambda_abis: BTreeMap<String, (LlvmType, LlvmType)>,
+    pub(super) loop_scope_prefix: String,
+    pub(super) iterable_loop_catch: Vec<(String, String, LlvmType)>,
 }
 
 impl<'a> FnLower<'a> {
@@ -178,12 +164,15 @@ impl<'a> FnLower<'a> {
             owned: BTreeMap::new(),
             direct_closures: BTreeMap::new(),
             vars: BTreeMap::new(),
+            boxed_vars: BTreeMap::new(),
             var_scopes: Vec::new(),
             loop_outer_owned: Vec::new(),
             pending_reuse: None,
             resume_handles: BTreeMap::new(),
             tail_ctx,
             loops: BTreeMap::new(),
+            loop_stack: Vec::new(),
+            current_inst: None,
             inline_handlers: BTreeMap::new(),
             range_opt_enabled: true,
             active_range_proof: None,
@@ -212,7 +201,24 @@ impl<'a> FnLower<'a> {
             moved_record_field: None,
             borrowed_locals: BTreeSet::new(),
             readonly_tail_self: None,
+            abi_mode: FnAbiMode::Specialized,
+            boxed_params: BTreeSet::new(),
+            local_lambda_abis: BTreeMap::new(),
+            loop_scope_prefix: String::new(),
+            iterable_loop_catch: Vec::new(),
         }
+    }
+
+    pub(super) fn loop_scope_key(&self, id: &str) -> String {
+        if self.loop_scope_prefix.is_empty() {
+            id.to_owned()
+        } else {
+            format!("{}::{id}", self.loop_scope_prefix)
+        }
+    }
+
+    pub(super) const fn is_fallback_abi(&self) -> bool {
+        matches!(self.abi_mode, FnAbiMode::Fallback)
     }
 
     /// Configures loop specialization toggles and ownership evidence for this function.
@@ -403,6 +409,9 @@ impl<'a> FnLower<'a> {
                 self.lower_tail(else_br, expected_ret)?;
                 Ok(())
             }
+            SpecExprKind::Binary(op @ (flick_ir::BinOp::And | flick_ir::BinOp::Or), lhs, rhs) => {
+                self.lower_tail_short_circuit(*op, lhs, rhs, expected_ret)
+            }
             SpecExprKind::Storage(StorageOp::AtOnce, args, _) if args.len() == 1 => {
                 self.lower_tail(&args[0], expected_ret)
             }
@@ -441,5 +450,42 @@ impl<'a> FnLower<'a> {
                 Ok(())
             }
         }
+    }
+
+    fn lower_tail_short_circuit(
+        &mut self,
+        op: flick_ir::BinOp,
+        lhs: &SpecExpr,
+        rhs: &SpecExpr,
+        expected_ret: LlvmType,
+    ) -> Result<(), CodegenError> {
+        let mut rhs_used = BTreeSet::new();
+        collect_used_locals(rhs, &self.direct_closures, &mut rhs_used);
+        let l = self.lower_expr_live(lhs, &rhs_used)?;
+        let l = self.coerce(l, LlvmType::I1);
+        let lbl_rhs = self.fw.fresh_label("sc.rhs");
+        let lbl_short = self.fw.fresh_label("sc.short");
+        if matches!(op, flick_ir::BinOp::And) {
+            self.emit_cond_br(&l.repr, &lbl_rhs, &lbl_short);
+        } else {
+            self.emit_cond_br(&l.repr, &lbl_short, &lbl_rhs);
+        }
+        let saved_owned = self.owned.clone();
+        let saved_reuse = self.pending_reuse.take();
+        self.fw.start_block(&lbl_short);
+        let short_lit = if matches!(op, flick_ir::BinOp::And) {
+            "false"
+        } else {
+            "true"
+        };
+        let coerced = self.coerce(LlvmVal::new(LlvmType::I1, short_lit), expected_ret);
+        self.release_all_owned_and_vars();
+        self.fw.emit_ret(expected_ret, &coerced.repr);
+
+        self.owned = saved_owned;
+        self.pending_reuse = saved_reuse;
+        self.fw.start_block(&lbl_rhs);
+        self.trim_owned(&rhs_used);
+        self.lower_tail(rhs, expected_ret)
     }
 }

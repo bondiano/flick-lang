@@ -310,6 +310,22 @@ impl FnLower<'_> {
         if scrut_borrowed {
             self.trim_owned(arm_outer_keep);
             for b in binders {
+                if b.pre_owned {
+                    if !b.name.is_empty() && arm_body_used.contains(&b.name) {
+                        self.arena_locals.remove(&b.name);
+                        self.borrowed_locals.remove(&b.name);
+                        self.locals.insert(b.name.clone(), b.val.clone());
+                        if self.catalog.is_managed(b.val.ty) {
+                            self.owned.insert(b.name.clone(), b.val.clone());
+                        }
+                    } else if self.catalog.is_managed(b.val.ty) {
+                        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &b.val);
+                    }
+                    continue;
+                }
+                if b.name.is_empty() {
+                    continue;
+                }
                 self.arena_locals.remove(&b.name);
                 self.owned.remove(&b.name);
                 self.locals.insert(b.name.clone(), b.val.clone());
@@ -352,6 +368,9 @@ impl FnLower<'_> {
 
         // Phase 3: install binders and release/reuse an owned scrutinee.
         for b in binders {
+            if b.name.is_empty() {
+                continue;
+            }
             self.arena_locals.remove(&b.name);
             self.locals.insert(b.name.clone(), b.val.clone());
         }

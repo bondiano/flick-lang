@@ -232,8 +232,8 @@ let indexed_control n reps =
     let mut total = 0
     let mut i = 0
     while i < limit do
-      let x = Option.with_default 0 (List.get i xs)
-      let y = Option.with_default 0 (List.get i xs)
+      let x = Option.with_default 0 (List.at i xs)
+      let y = Option.with_default 0 (List.at i xs)
       total = total + x - y + 65
       i = i + 1
     acc_all = acc_all + total

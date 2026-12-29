@@ -369,7 +369,12 @@ pub fn emit_safe_rem(
     }
 }
 
-/// Emits unsafe division/remainder: traps on zero divisor, preserves `MIN / -1 = MIN` (`0` for rem).
+/// Emits unsafe division/remainder: invokes `defect_msg_ptr` (or traps on freestanding)
+/// on zero divisor, and preserves `MIN / -1 = MIN` (`0` for rem).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "parameterizes bit width, signedness, rem vs div, and optional POSIX defect message"
+)]
 pub fn emit_unsafe_div_rem(
     fw: &mut FuncWriter,
     ty: LlvmType,
@@ -378,6 +383,7 @@ pub fn emit_unsafe_div_rem(
     is_rem: bool,
     lhs: &str,
     rhs: &str,
+    defect_msg_ptr: Option<&str>,
 ) -> LlvmVal {
     let ir = ty.ir_name();
     let is_zero = fw.fresh_reg("udivz");
@@ -389,7 +395,11 @@ pub fn emit_unsafe_div_rem(
     ));
 
     fw.start_block(&lbl_trap);
-    fw.emit("call void @llvm.trap()");
+    if let Some(msg_ptr) = defect_msg_ptr {
+        fw.emit(&format!("call void @flick_defect_cstr(ptr {msg_ptr})"));
+    } else {
+        fw.emit("call void @llvm.trap()");
+    }
     fw.emit_term("unreachable");
 
     fw.start_block(&lbl_ok);

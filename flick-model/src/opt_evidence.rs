@@ -1,7 +1,7 @@
 //! Replays what the release optimizer did to the guarded reads of a function.
 //!
 //! The optimizer turns `if i >= 0 && i < List.length xs then A else B`, where
-//! `A` reads `List.get_proven i xs`, into `match List.get i xs with | Some x ->
+//! `A` reads `List.get i xs`, into `match List.at i xs with | Some x ->
 //! A' | _ -> B`. [`verify`] takes the function before and after and trusts
 //! nothing the pass concluded. It finds each change itself, reads the guard and
 //! what the names in it hold, and proves, with a certificate `logic::omega`
@@ -10,7 +10,7 @@
 //! for the same indices. Then it does the substitution again and compares the
 //! results. A guard with arithmetic is refused, since an `Int` may wrap where
 //! the integers of the proof do not. What it trusts is that the function before
-//! is well scoped and that `List.length` and `List.get` agree on what an index
+//! is well scoped and that `List.length` and `List.at` agree on what an index
 //! of a list is.
 
 use flick_core::ir::{Arm, BinOp, Expr, ExprKind, LangItem, Lit, Pat, Stmt};
@@ -44,7 +44,7 @@ pub enum Verdict {
 const BUDGET: u32 = 1_000;
 
 /// Whether `rewrite` keeps what the function computes. `items` are the lang
-/// items of the compiler and `definition` is the body of `List.get_proven`.
+/// items of the compiler and `definition` is the body of `List.get`.
 pub fn verify(rewrite: &Rewrite, items: &[LangItem], definition: &Expr) -> Verdict {
     let (before, after) = (&rewrite.before, &rewrite.after);
     if before == after {
@@ -57,7 +57,7 @@ pub fn verify(rewrite: &Rewrite, items: &[LangItem], definition: &Expr) -> Verdi
     match changes(before, after, &names) {
         Err(verdict) => verdict,
         Ok(()) if names.reads_checked(definition) => Verdict::Verified,
-        Ok(()) => rejected("`List.get_proven` is not the element `List.get` gives"),
+        Ok(()) => rejected("`List.get` is not the element `List.at` gives"),
     }
 }
 
@@ -105,7 +105,7 @@ fn guarded_read(
     names: &Names<'_>,
 ) -> Result<(), Verdict> {
     let (index, list) = (names.call(read, Lang::ListGet))
-        .ok_or_else(|| rejected("the `match` is not on `List.get` of two locals"))?;
+        .ok_or_else(|| rejected("the `match` is not on `List.at` of two locals"))?;
     let [found, absent] = arms else {
         return Err(rejected("the `match` has not two arms"));
     };

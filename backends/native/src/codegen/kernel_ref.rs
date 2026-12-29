@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use flick_backend_support::specialize::SpecExpr;
+use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SpecStmt};
 
 use super::CodegenError;
 use super::expr::FnLower;
@@ -98,7 +98,7 @@ impl FnLower<'_> {
         LlvmVal::new(LlvmType::Ptr, out)
     }
 
-    fn emit_ref_get_typed(&mut self, r: &LlvmVal, rty: LlvmType) -> LlvmVal {
+    pub(super) fn emit_ref_get_typed(&mut self, r: &LlvmVal, rty: LlvmType) -> LlvmVal {
         let out = self.fw.fresh_reg("ref.get");
         match rty {
             LlvmType::I32 => {
@@ -178,7 +178,7 @@ impl FnLower<'_> {
         }
     }
 
-    fn emit_ref_set_typed(&mut self, r: &LlvmVal, val: &LlvmVal) {
+    pub(super) fn emit_ref_set_typed(&mut self, r: &LlvmVal, val: &LlvmVal) {
         match val.ty {
             LlvmType::I32 => {
                 self.mw.declare_extern(
@@ -247,5 +247,164 @@ impl FnLower<'_> {
                 ));
             }
         }
+    }
+}
+
+/// Returns `true` iff mutable variable `name` is read or assigned inside any
+/// nested `Lambda`, `Task`, or `Handle` within `stmts` / `tail`, requiring a
+/// Perceus-RC heap ref cell instead of a stack `alloca`.
+pub(super) fn var_is_captured_in_block(name: &str, stmts: &[SpecStmt], tail: &SpecExpr) -> bool {
+    for s in stmts {
+        match s {
+            SpecStmt::Let { value, .. }
+            | SpecStmt::Assign(_, value)
+            | SpecStmt::Expr(value)
+            | SpecStmt::Fun { value, .. } => {
+                if expr_captures_var(name, value, false) {
+                    return true;
+                }
+            }
+            SpecStmt::Var { name: v, value, .. } => {
+                if expr_captures_var(name, value, false) {
+                    return true;
+                }
+                if v == name {
+                    return false;
+                }
+            }
+        }
+    }
+    expr_captures_var(name, tail, false)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "structural AST walk over SpecExprKind to detect captured mutable vars"
+)]
+fn expr_captures_var(name: &str, expr: &SpecExpr, in_closure: bool) -> bool {
+    match &expr.kind {
+        SpecExprKind::Var(v) => in_closure && v == name,
+        SpecExprKind::Lambda { body, .. } | SpecExprKind::Task(body) => {
+            expr_captures_var(name, body, true)
+        }
+        SpecExprKind::Handle(h) => {
+            expr_captures_var(name, &h.body, true)
+                || h.ret
+                    .as_ref()
+                    .is_some_and(|r| expr_captures_var(name, r, true))
+                || h.effects.iter().any(|ef| {
+                    ef.operations
+                        .iter()
+                        .any(|op| expr_captures_var(name, &op.function, true))
+                })
+                || h.errors.iter().any(|arm| {
+                    arm.guard
+                        .as_ref()
+                        .is_some_and(|g| expr_captures_var(name, g, in_closure))
+                        || expr_captures_var(name, &arm.body, in_closure)
+                })
+        }
+        SpecExprKind::Block(stmts, tail) => {
+            for s in stmts {
+                match s {
+                    SpecStmt::Assign(v, value) => {
+                        if (in_closure && v == name) || expr_captures_var(name, value, in_closure) {
+                            return true;
+                        }
+                    }
+                    SpecStmt::Var { name: v, value, .. } => {
+                        if expr_captures_var(name, value, in_closure) {
+                            return true;
+                        }
+                        if v == name {
+                            return false;
+                        }
+                    }
+                    SpecStmt::Let { value, .. }
+                    | SpecStmt::Expr(value)
+                    | SpecStmt::Fun { value, .. } => {
+                        if expr_captures_var(name, value, in_closure) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            expr_captures_var(name, tail, in_closure)
+        }
+        SpecExprKind::If(c, t, e) => {
+            expr_captures_var(name, c, in_closure)
+                || expr_captures_var(name, t, in_closure)
+                || expr_captures_var(name, e, in_closure)
+        }
+        SpecExprKind::Binary(_, a, b)
+        | SpecExprKind::App {
+            func: a, arg: b, ..
+        }
+        | SpecExprKind::RecordOverlay(a, b)
+        | SpecExprKind::WithOwnerEvidence(a, b)
+        | SpecExprKind::Loop {
+            condition: a,
+            body: b,
+        } => expr_captures_var(name, a, in_closure) || expr_captures_var(name, b, in_closure),
+        SpecExprKind::ControlLoop {
+            condition, body, ..
+        } => {
+            condition
+                .as_ref()
+                .is_some_and(|c| expr_captures_var(name, c, in_closure))
+                || expr_captures_var(name, body, in_closure)
+        }
+        SpecExprKind::LoopExit { value: Some(e), .. }
+        | SpecExprKind::Not(e)
+        | SpecExprKind::Neg(_, e)
+        | SpecExprKind::Ignore(e)
+        | SpecExprKind::Unwrap(e)
+        | SpecExprKind::Await(e)
+        | SpecExprKind::Yield(e)
+        | SpecExprKind::Lift(e, _)
+        | SpecExprKind::Within(_, e)
+        | SpecExprKind::Box { expr: e, .. }
+        | SpecExprKind::Unbox { expr: e, .. }
+        | SpecExprKind::FieldOffset { record: e, .. }
+        | SpecExprKind::FieldByLabel { record: e, .. }
+        | SpecExprKind::Dicts(e, _)
+        | SpecExprKind::Abstract(_, e)
+        | SpecExprKind::Generate { body: e, .. } => expr_captures_var(name, e, in_closure),
+        SpecExprKind::Match(s, arms) => {
+            expr_captures_var(name, s, in_closure)
+                || arms.iter().any(|a| {
+                    a.guard
+                        .as_ref()
+                        .is_some_and(|g| expr_captures_var(name, g, in_closure))
+                        || expr_captures_var(name, &a.body, in_closure)
+                })
+        }
+        SpecExprKind::Each {
+            stop, source, body, ..
+        } => {
+            stop.as_ref()
+                .is_some_and(|s| expr_captures_var(name, s, in_closure))
+                || expr_captures_var(name, source, in_closure)
+                || expr_captures_var(name, body, in_closure)
+        }
+        SpecExprKind::Tuple(es) | SpecExprKind::List(es) | SpecExprKind::Storage(_, es, _) => {
+            es.iter().any(|e| expr_captures_var(name, e, in_closure))
+        }
+        SpecExprKind::Record { fields, .. } | SpecExprKind::Dictionary(fields) => fields
+            .iter()
+            .any(|(_, e)| expr_captures_var(name, e, in_closure)),
+        SpecExprKind::UpdateByLabel { record, fields } => {
+            expr_captures_var(name, record, in_closure)
+                || fields
+                    .iter()
+                    .any(|(_, e)| expr_captures_var(name, e, in_closure))
+        }
+        SpecExprKind::UpdateOffset { record, fields } => {
+            expr_captures_var(name, record, in_closure)
+                || fields
+                    .iter()
+                    .any(|(_, _, _, e)| expr_captures_var(name, e, in_closure))
+        }
+        _ => false,
     }
 }

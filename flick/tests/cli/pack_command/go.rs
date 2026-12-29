@@ -4,15 +4,17 @@
 
 use std::fs;
 #[cfg(unix)]
+use std::io::{BufRead, BufReader};
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 #[cfg(unix)]
 use flick_core::build::go::executable;
 
 #[cfg(unix)]
-use super::{git, serve_tarball, stderr, stdout, tar_entries};
+use super::{ended, git, interrupt, serve_tarball, stderr, stdout, tar_entries};
 use crate::common::{flick_in, local_std, project};
 
 /// AC #3 & AC #4: In a Go project (lib and app), `flick pack` writes only the
@@ -205,23 +207,11 @@ fn go_pack_enforces_p024_p032_and_target_flags_without_node_or_pnpm() {
     assert!(!cross.join("bad").exists());
 }
 
-/// AC #3 & AC #4: API-diff breaking-change warning works on a Go project with
-/// PATH containing only `git` (no `node`, no `pnpm`, no `go`).
+/// A library whose API breaks importers since its tag `v0.1.0`.
 #[cfg(unix)]
-#[test]
-fn go_pack_emits_api_diff_warning_without_node_or_pnpm() {
-    use std::os::unix::fs::symlink;
-
-    let git_path = Command::new("which")
-        .arg("git")
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()))
-        .expect("git on PATH");
-
+fn breaking_since_tag(name: &str) -> PathBuf {
     let dir = project(
-        "pack_go_api_diff",
+        name,
         &[
             (
                 "flick.toml",
@@ -244,6 +234,25 @@ fn go_pack_emits_api_diff_warning_without_node_or_pnpm() {
         "module GoApi exposing (greet)\n\ngreet : Int -> Int\nlet greet n = n\n",
     )
     .expect("breaking edit");
+    dir
+}
+
+/// AC #3 & AC #4: API-diff breaking-change warning works on a Go project with
+/// PATH containing only `git` (no `node`, no `pnpm`, no `go`).
+#[cfg(unix)]
+#[test]
+fn go_pack_emits_api_diff_warning_without_node_or_pnpm() {
+    use std::os::unix::fs::symlink;
+
+    let git_path = Command::new("which")
+        .arg("git")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()))
+        .expect("git on PATH");
+
+    let dir = breaking_since_tag("pack_go_api_diff");
 
     let git_only_bin = dir.join("git-only-bin");
     fs::create_dir_all(&git_only_bin).expect("bin");
@@ -266,6 +275,34 @@ fn go_pack_emits_api_diff_warning_without_node_or_pnpm() {
     );
     let line = stdout(&packed);
     assert!(line.trim().ends_with("goapi-0.2.0.tgz"), "{line}");
+}
+
+/// A signal still ends `flick pack` after it compared the API: the archive
+/// here is a pipe, whose reader never comes.
+#[cfg(unix)]
+#[test]
+fn go_pack_ends_on_a_signal_after_the_api_diff() {
+    let dir = breaking_since_tag("pack_go_interrupted");
+    fs::create_dir_all(dir.join("artifacts")).expect("a directory");
+    let made = Command::new("mkfifo")
+        .arg(dir.join("artifacts/goapi-0.2.0.tgz"))
+        .status();
+    assert!(made.expect("mkfifo runs").success());
+
+    let mut pack = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args(["pack", "--out-dir", "artifacts"])
+        .current_dir(&dir)
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("flick pack");
+    let mut said = BufReader::new(pack.stderr.take().expect("piped")).lines();
+    let warned = said.any(|line| {
+        let line = line.expect("text");
+        line.contains("breaks importers since v0.1.0")
+    });
+    assert!(warned, "the comparison is over when it warns");
+    interrupt(&pack);
+    assert_eq!(ended(&mut pack).code(), Some(130));
 }
 
 /// Regression: stale files left in `.flick/pack/out/` from an earlier interrupted

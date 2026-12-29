@@ -444,7 +444,7 @@ pub(super) fn direct_get_call<'e>(e: &'e Expr, lang: &Known<'_>) -> Option<Direc
     let (ExprKind::Global { module, name, .. }, [idx, src]) = (&head.kind, args.as_slice()) else {
         return None;
     };
-    if matches!(module.as_str(), "List.Core" | "List") && name == "get" {
+    if matches!(module.as_str(), "List.Core" | "List") && name == "at" {
         return Some(DirectGet::List { idx, src, piped });
     }
     if module == "String" && name == "char_code_at" {

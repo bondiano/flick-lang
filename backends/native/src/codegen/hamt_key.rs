@@ -75,8 +75,7 @@ impl FnLower<'_> {
         emit_release_val(self.catalog, self.mw, self.rt, &mut hfw, &agg);
         hfw.emit_term(&format!("ret i32 {}", h.repr));
         self.mw.push_function(&format!(
-            "define internal i32 @{hname}(i64 %bits) nounwind {{\n{}}}",
-            hfw.buf
+            "define internal i32 @{hname}(i64 %bits) nounwind {{\n{hfw}}}"
         ));
 
         let mut efw = FuncWriter::new();
@@ -108,8 +107,7 @@ impl FnLower<'_> {
         emit_release_val(self.catalog, self.mw, self.rt, &mut efw, &va);
         efw.emit_term(&format!("ret i1 {}", eq.repr));
         self.mw.push_function(&format!(
-            "define internal i1 @{ename}(i64 %a, i64 %b) nounwind {{\n{}}}",
-            efw.buf
+            "define internal i1 @{ename}(i64 %a, i64 %b) nounwind {{\n{efw}}}"
         ));
         (hname, ename)
     }

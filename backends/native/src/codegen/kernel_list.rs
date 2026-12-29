@@ -158,6 +158,10 @@ impl FnLower<'_> {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "single-pass dense List.filter LLVM loop with Perceus ownership"
+    )]
     fn lower_list_filter_fast(
         &mut self,
         pred_expr: &SpecExpr,
@@ -200,6 +204,7 @@ impl FnLower<'_> {
         );
         let out_val = LlvmVal::new(LlvmType::Ptr, out_arr.clone());
         let xs_data = self.hoist_array_data(&xs.repr, "lf.xd");
+        let xs_ek = self.hoist_array_elem_kind(&xs.repr, elem_kind, "lf.ek");
         let out_data = self.hoist_array_data(&out_arr, "lf.od");
         let i_slot = self.fw.fresh_reg("lf.ip");
         let o_slot = self.fw.fresh_reg("lf.op");
@@ -223,7 +228,16 @@ impl FnLower<'_> {
             .emit_term(&format!("br i1 {lt}, label %{l_body}, label %{l_done}"));
         self.fw.start_block(&l_body);
         let iv = LlvmVal::new(LlvmType::I32, i.clone());
-        let el = self.load_elem_hoisted(&xs_data, &iv, storage_ty, elem_ty, elem_size, elem_kind);
+        let el = self.load_elem_hoisted(
+            &xs,
+            &xs_data,
+            xs_ek.as_deref(),
+            &iv,
+            storage_ty,
+            elem_ty,
+            elem_size,
+            elem_kind,
+        );
         if self.catalog.is_managed(el.ty) {
             emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &el);
         }
@@ -319,6 +333,7 @@ impl FnLower<'_> {
         );
         let out_val = LlvmVal::new(LlvmType::Ptr, out_arr);
         let in_data = self.hoist_array_data(&xs.repr, "lm.id");
+        let in_ek = self.hoist_array_elem_kind(&xs.repr, in_kind, "lm.ek");
         let out_data = self.hoist_array_data(&out_val.repr, "lm.od");
         let i_slot = self.fw.fresh_reg("lm.ip");
         self.fw.emit_alloca(&i_slot, "i32");
@@ -336,7 +351,16 @@ impl FnLower<'_> {
             .emit_term(&format!("br i1 {lt}, label %{l_body}, label %{l_done}"));
         self.fw.start_block(&l_body);
         let iv = LlvmVal::new(LlvmType::I32, i.clone());
-        let el = self.load_elem_hoisted(&in_data, &iv, in_storage, in_ty, in_bytes, in_kind);
+        let el = self.load_elem_hoisted(
+            &xs,
+            &in_data,
+            in_ek.as_deref(),
+            &iv,
+            in_storage,
+            in_ty,
+            in_bytes,
+            in_kind,
+        );
         let mapped = self.invoke_unary_callback(&cb, el, out_ty);
         self.store_elem_hoisted(&out_data, &iv, mapped, out_storage, out_bytes);
         let ni = self.fw.fresh_reg("lm.ni");

@@ -339,7 +339,7 @@ mod tests {
                 ..NativeOverrideEnv::official_js()
             };
             assert_eq!(
-                kind_in(&env, "Bytes", "get_proven"),
+                kind_in(&env, "Bytes", "get"),
                 expected,
                 "{backend} with {host}"
             );

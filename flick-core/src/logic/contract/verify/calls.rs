@@ -5,7 +5,8 @@ use crate::source::Span;
 
 use super::super::cert::PathCert;
 use super::super::state::{
-    EvalMode, PathState, SymEnv, SymVal, contains_unsat_contracted, refuse, to_bool_formula,
+    EvalMode, PathState, SymEnv, SymVal, contains_unsat_contracted, int_parts, refuse,
+    to_bool_formula,
 };
 use super::super::term::{Term, TermKind};
 use super::super::{ContractFailure, ContractSummary};
@@ -27,6 +28,7 @@ impl<'a> Verifier<'a> {
                     return self.verify_contracted_call(
                         summary,
                         Vec::new(),
+                        mode,
                         span,
                         state,
                         cert,
@@ -180,7 +182,7 @@ impl<'a> Verifier<'a> {
                         cert,
                     )
                 } else {
-                    self.verify_contracted_call(summary, args, span, state, cert, cont)
+                    self.verify_contracted_call(summary, args, mode, span, state, cert, cont)
                 }
             }
             _ => {
@@ -195,10 +197,12 @@ impl<'a> Verifier<'a> {
         res
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn verify_contracted_call(
         &mut self,
         summary: &'a ContractSummary,
         args: Vec<SymVal>,
+        mode: EvalMode,
         call_span: Span,
         state: &mut PathState,
         cert: &PathCert,
@@ -227,6 +231,12 @@ impl<'a> Verifier<'a> {
                     summary.name
                 ),
             );
+        }
+        let mut pre: &PathCert = pre;
+        if mode != EvalMode::Body {
+            for arg in int_parts(&args) {
+                pre = self.verify_range(&arg, "argument", call_span, state, pre)?;
+            }
         }
         let mut callee_env = SymEnv::default();
         for ((param_name, _), arg_val) in summary.params.iter().zip(args) {

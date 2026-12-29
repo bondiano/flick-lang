@@ -102,7 +102,7 @@ sum_all : List BigInt -> BigInt
 let sum_all xs =
   total : BigInt -> Int -> BigInt
   let total out i =
-    match List.get i xs with
+    match List.at i xs with
     | Some n -> total (out + n) (i + 1)
     | None -> out
   total 0n 0
@@ -113,7 +113,7 @@ multiply_all : List BigInt -> BigInt
 let multiply_all xs =
   product : BigInt -> Int -> BigInt
   let product out i =
-    match List.get i xs with
+    match List.at i xs with
     | Some n -> product (out * n) (i + 1)
     | None -> out
   product 1n 0

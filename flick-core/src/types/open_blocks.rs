@@ -41,7 +41,10 @@ impl Checker<'_> {
     /// applies values through a helper function, a value of the type that
     /// helper takes first is applied through it.
     pub fn callable_through(&mut self, ty: &Type, call: Range, span: Span) -> Type {
-        let target = self.whnf(ty);
+        let mut target = self.whnf(ty);
+        if matches!(target, Type::Meta(_)) && self.adapt_callable(ty) {
+            target = self.whnf(ty);
+        }
         if matches!(target, Type::Fun { .. }) {
             return target;
         }

@@ -399,10 +399,10 @@ let tests = [
         display UInt64.max_value,
         Int64.parse "-9223372036854775808",
         UInt8.parse "256",
-        HashMap.get 4000000000u32 u32_map,
-        HashMap.get Int64.min_value i64_map,
-        HashMap.get 0.0f32 f32_map,
-        HashMap.get Float32.nan f32_map,
+        HashMap.lookup 4000000000u32 u32_map,
+        HashMap.lookup Int64.min_value i64_map,
+        HashMap.lookup 0.0f32 f32_map,
+        HashMap.lookup Float32.nan f32_map,
       )
   ),
   Test.effect_test

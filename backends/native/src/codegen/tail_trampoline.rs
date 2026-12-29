@@ -41,7 +41,7 @@ pub enum TailMode {
 pub struct TailScc {
     pub id: usize,
     pub members: Vec<SymbolId>,
-    pub param_types: Vec<LlvmType>,
+    pub member_params: Vec<Vec<LlvmType>>,
     pub ret: LlvmType,
 }
 
@@ -81,25 +81,33 @@ impl TailPlan {
                 continue;
             }
             let first_sig = &sigs[&comp[0]];
+            let same_ret = comp.iter().all(|s| sigs[s].ret == first_sig.ret);
+            if !same_ret {
+                continue;
+            }
             let same_sig = comp.iter().all(|s| {
                 let sig = &sigs[s];
-                sig.ret == first_sig.ret
-                    && sig.params.len() == first_sig.params.len()
+                sig.params.len() == first_sig.params.len()
                     && sig
                         .params
                         .iter()
                         .zip(&first_sig.params)
                         .all(|(a, b)| a.1 == b.1)
             });
-            if !same_sig {
-                continue;
-            }
 
             let scc_id = plan.sccs.len();
-            let param_types: Vec<LlvmType> = first_sig.params.iter().map(|(_, t)| *t).collect();
+            let member_params: Vec<Vec<LlvmType>> = comp
+                .iter()
+                .map(|s| sigs[s].params.iter().map(|(_, t)| *t).collect())
+                .collect();
             let ret = first_sig.ret;
+            let has_agg = matches!(ret, LlvmType::Agg(_))
+                || member_params
+                    .iter()
+                    .flatten()
+                    .any(|t| matches!(t, LlvmType::Agg(_)));
             match strategy {
-                TailStrategy::MustTail => {
+                TailStrategy::MustTail if same_sig && !has_agg => {
                     for sym in &comp {
                         plan.modes
                             .insert(sym.clone(), TailMode::MustTail { scc_id });
@@ -107,11 +115,11 @@ impl TailPlan {
                     plan.sccs.push(TailScc {
                         id: scc_id,
                         members: comp,
-                        param_types,
+                        member_params,
                         ret,
                     });
                 }
-                TailStrategy::LoopTrampoline => {
+                TailStrategy::MustTail | TailStrategy::LoopTrampoline => {
                     if comp.len() == 1 {
                         plan.modes.insert(comp[0].clone(), TailMode::LoopSelf);
                     } else {
@@ -123,7 +131,7 @@ impl TailPlan {
                         plan.sccs.push(TailScc {
                             id: scc_id,
                             members: comp,
-                            param_types,
+                            member_params,
                             ret,
                         });
                     }
@@ -190,6 +198,10 @@ fn collect_tail_callees(
             collect_tail_callees(else_br, sigs, out);
         }
         SpecExprKind::Block(_, tail) => collect_tail_callees(tail, sigs, out),
+        SpecExprKind::Binary(flick_ir::BinOp::And | flick_ir::BinOp::Or, _, rhs) => {
+            collect_tail_callees(rhs, sigs, out);
+        }
+        SpecExprKind::Lift(inner, _) => collect_tail_callees(inner, sigs, out),
         SpecExprKind::Match(_, arms) => {
             for arm in arms {
                 collect_tail_callees(&arm.body, sigs, out);

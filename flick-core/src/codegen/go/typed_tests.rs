@@ -294,7 +294,7 @@ fn bindings_admitting_go_types_without_typed_signatures_only_shrink() {
         ("List.Search", "contains_with"),
         ("List.Search", "join"),
         ("Bytes", "length"),
-        ("Bytes", "get"),
+        ("Bytes", "at"),
         ("Bytes", "decode_utf8"),
         ("HashMap", "size"),
         ("HashMap", "is_empty"),

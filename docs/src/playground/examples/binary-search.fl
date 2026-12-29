@@ -12,7 +12,7 @@ let binary_search target values =
   loop {
     if low >= high then break None
     let middle = low + (high - low) / 2
-    let value = List.get_proven middle values
+    let value = values[middle]
     if value == target then break (Some middle)
     if value < target then low = middle + 1 else high = middle
   }

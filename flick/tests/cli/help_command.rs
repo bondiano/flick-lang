@@ -140,7 +140,9 @@ fn core_help_mentions_no_target_ecosystem() {
         Some("expand"),
         Some("doctor"),
         Some("inspect"),
+        Some("agent"),
         Some("lsp"),
+        Some("mcp"),
     ];
     let forbidden_substrings = [
         "npm",

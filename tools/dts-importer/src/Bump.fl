@@ -89,7 +89,7 @@ let report old next capabilities =
   let core_map = HashMap.insert_many core HashMap.empty
   changed : (String, String) -> Bool
   let changed (k, v) =
-    match HashMap.get k before with
+    match HashMap.lookup k before with
     | Some w -> w != v
     | None -> false
   let lines =
@@ -111,7 +111,7 @@ let report old next capabilities =
         "capability matrix missing"
         (List.filter
           (fun c ->
-            not (String.starts_with "value" (Option.with_default "" (HashMap.get c core_map)))
+            not (String.starts_with "value" (Option.with_default "" (HashMap.lookup c core_map)))
           )
           capabilities),
     ]

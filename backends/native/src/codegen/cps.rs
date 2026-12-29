@@ -432,6 +432,28 @@ pub(super) fn lower_cps_block(
                     expected_ret,
                 );
             }
+            SpecStmt::Assign(name, value) => {
+                let mut synth_stmts = Vec::with_capacity(rest_stmts.len() + 1);
+                synth_stmts.push(SpecStmt::Assign(
+                    name.clone(),
+                    SpecExpr {
+                        kind: SpecExprKind::Local("$cps_asn".into()),
+                        span: value.span,
+                        ty: value.ty.clone(),
+                        rep: value.rep.clone(),
+                    },
+                ));
+                synth_stmts.extend_from_slice(rest_stmts);
+                return split_and_continue(
+                    lower,
+                    value,
+                    "$cps_asn",
+                    &synth_stmts,
+                    tail,
+                    out_ptr,
+                    expected_ret,
+                );
+            }
             _ => {
                 return Err(CodegenError::at(
                     tail.span,

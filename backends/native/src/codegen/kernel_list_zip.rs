@@ -28,7 +28,11 @@ impl FnLower<'_> {
         let mut lhs_live = live_after.clone();
         collect_used_locals(rhs_expr, &self.direct_closures, &mut lhs_live);
         let (lhs_arr, drop_lhs) = self.borrow_expr(lhs_expr, &lhs_live)?;
-        let (rhs_arr, drop_rhs) = self.borrow_expr(rhs_expr, live_after)?;
+        let mut rhs_live = live_after.clone();
+        if !drop_lhs {
+            collect_used_locals(lhs_expr, &self.direct_closures, &mut rhs_live);
+        }
+        let (rhs_arr, drop_rhs) = self.borrow_expr(rhs_expr, &rhs_live)?;
         let left_ref = collection_item_type(lhs_expr.ty.as_ref());
         let right_ref = collection_item_type(rhs_expr.ty.as_ref());
         let left_ty = left_ref.map_or(LlvmType::Ptr, |t| {
@@ -111,27 +115,22 @@ impl FnLower<'_> {
             right_bytes,
             right_kind,
         );
-        let pair = match pair_ty {
-            LlvmType::Agg(id) => {
-                let expected = self.catalog.get(id).fields.clone();
-                let c0 = expected
-                    .first()
-                    .copied()
-                    .map_or(av.clone(), |t| self.coerce(av, t));
-                let c1 = expected
-                    .get(1)
-                    .copied()
-                    .map_or(bv.clone(), |t| self.coerce(bv, t));
-                emit_construct_unboxed(self.catalog, &mut self.fw, id, 0, &[c0, c1])
-            }
-            _ => self.rt.emit_heap_aggregate(
-                self.mw,
-                &mut self.fw,
-                self.catalog,
-                TAG_ADT,
-                0,
-                &[av, bv],
-            ),
+        let pair = if let LlvmType::Agg(id) = pair_ty {
+            let expected = self.catalog.get(id).fields.clone();
+            let c0 = expected
+                .first()
+                .copied()
+                .map_or(av.clone(), |t| self.coerce(av, t));
+            let c1 = expected
+                .get(1)
+                .copied()
+                .map_or(bv.clone(), |t| self.coerce(bv, t));
+            emit_construct_unboxed(self.catalog, &mut self.fw, id, 0, &[c0, c1])
+        } else {
+            let pa = self.coerce(av, LlvmType::Ptr);
+            let pb = self.coerce(bv, LlvmType::Ptr);
+            self.rt
+                .emit_heap_aggregate(self.mw, &mut self.fw, self.catalog, TAG_ADT, 0, &[pa, pb])
         };
         self.store_elem_boxed(&out_val, &iv, pair, out_storage, out_bytes, out_kind);
         let ni = self.fw.fresh_reg("lz.ni");
@@ -144,6 +143,8 @@ impl FnLower<'_> {
         }
         if drop_lhs {
             emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &lhs_arr);
+        } else {
+            self.trim_owned(live_after);
         }
         Ok(out_val)
     }

@@ -183,7 +183,7 @@ let bytes_control n reps =
     let mut i = 0
     while i < len do
       let idx = i
-      let b = if idx >= 0 && idx < Bytes.length bs then Bytes.get_proven idx bs else 0
+      let b = if idx >= 0 && idx < Bytes.length bs then Bytes.get idx bs else 0
       let x = b * 3 + 1
       if x % 2 == 0 then
         s = s + x + 5

@@ -145,7 +145,9 @@ impl Package {
     }
 
     /// Legacy descriptors require every launch runtime. A multi-platform backend
-    /// can identify the subset needed for one platform without granting new tools.
+    /// can identify the subset needed for one platform without granting new tools;
+    /// once a backend declares platform-scoped launch runtimes, platforms with no
+    /// matching capability need zero external launch runtimes (e.g. native ELF).
     fn missing_runtime<'a>(&self, descriptor: &'a Descriptor, platform: &str) -> Option<&'a str> {
         let prefix = format!("{LAUNCH_RUNTIME_PLATFORM}{platform}.");
         let selected = || {
@@ -155,7 +157,10 @@ impl Package {
                 .filter(|c| c.version == "0.1.0")
                 .filter_map(|c| c.name.strip_prefix(&prefix))
         };
-        let scoped = selected().next().is_some();
+        let scoped = descriptor
+            .capabilities
+            .iter()
+            .any(|c| c.version == "0.1.0" && c.name.starts_with(LAUNCH_RUNTIME_PLATFORM));
         descriptor
             .launch_runtimes
             .iter()

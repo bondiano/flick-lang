@@ -118,7 +118,7 @@ impl LoopProgramSpec {
                 "  loop {{\n",
                 "    if {guard_cond} then break None\n",
                 "{mid_lines}\n",
-                "    let value = List.get_proven middle values\n",
+                "    let value = List.get middle values\n",
                 "    if value == target then break (Some middle){extra_cont}\n",
                 "    if value < target then {right_stmt} else {left_stmt}\n",
                 "  }}\n"
@@ -368,7 +368,7 @@ let many_paths target values =
   loop {
     if low >= high then break None
     let middle = low + (high - low) / 2
-    let value = List.get_proven middle values
+    let value = List.get middle values
     if value == target then break (Some middle)
     if value < 1 then low = middle + 1 else high = middle
     if value < 2 then low = middle + 1 else high = middle
@@ -396,7 +396,7 @@ fn back_edge_budget_exhaustion_fails_closed_without_hanging() {
         "  loop {\n",
         "    if low >= high then break None\n",
         "    let middle = low + (high - low) / 2\n",
-        "    let value = List.get_proven middle values\n",
+        "    let value = List.get middle values\n",
         "    if value == target then break (Some middle)\n",
     ));
     for k in 0..66 {
@@ -429,7 +429,7 @@ fn rel_var_budget_exhaustion_fails_closed_without_hanging() {
         let prev = i - 1;
         let _ = writeln!(src, "    let v{i} = v{prev} + 0");
     }
-    src.push_str("    List.get_proven v69 values\n  } else\n    0\n");
+    src.push_str("    List.get v69 values\n  } else\n    0\n");
     let errs = check_errors(&src);
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert_eq!(errs[0].0, codes::T142.to_string(), "{errs:?}");

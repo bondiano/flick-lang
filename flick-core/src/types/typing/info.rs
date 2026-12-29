@@ -94,6 +94,8 @@ pub enum IndexWorker {
     LocalArrayGet,
     /// Checked `Local.Array.set` / `Local.Array.get` (`{mut s; IndexError}`).
     LocalArrayMut,
+    /// Proven direct read (`List.get`, `Bytes.get`, `Chunk.get`, `Buffer.get`, `HashMap.get`).
+    Proven(Lang),
 }
 
 /// Shape of a compiler-generated structural `Default` instance for tuples or

@@ -1,7 +1,7 @@
 ---
 title: "05. Окружения, замыкания и хвостовые вызовы"
 description: "Строим цепочку лексических кадров на Ref и HashMap, разбираем списки параметров (a . rest), реализуем замыкания с каррированием и цикл хвостовых вызовов Step."
-source_hash: "ae6df2e181647b20"
+source_hash: "c96d8e4f8492cb5a"
 ---
 
 import CourseChapter from "../../../../../components/CourseChapter.astro";
@@ -66,11 +66,11 @@ env_define : Env -> String -> Value ->{State} Unit
 let env_define (Env e) name value = Ref.update e.frame (HashMap.insert name value)
 
 env_get_local : Env -> String ->{State} Option Value
-let env_get_local (Env e) name = HashMap.get name (Ref.get e.frame)
+let env_get_local (Env e) name = HashMap.lookup name (Ref.get e.frame)
 
 env_get : Env -> String ->{State} Option Value
 let env_get (Env e) name =
-  match HashMap.get name (Ref.get e.frame) with
+  match HashMap.lookup name (Ref.get e.frame) with
   | Some value -> Some value
   | None ->
     match e.parent with

@@ -584,13 +584,13 @@ def List.is_empty (list bool : Nat) : Scheme :=
   ⟨1, [],
     .arr .P (.app (.con list) (.var 0)) (.con bool) .cnil, .cnil, []⟩
 
-/-- `List.get : forall a. Int -> List a -> Option a` -/
-def List.get (int list option : Nat) : Scheme :=
+/-- `List.at : forall a. Int -> List a -> Option a` -/
+def List.«at» (int list option : Nat) : Scheme :=
   ⟨1, [],
     .arr .P (.con int) (.arr .P (.app (.con list) (.var 0)) (.app (.con option) (.var 0)) .cnil) .cnil, .cnil, []⟩
 
-/-- `List.get_proven : forall a. Int -> List a -> a` -/
-def List.get_proven (int list : Nat) : Scheme :=
+/-- `List.get : forall a. Int -> List a -> a` -/
+def List.get (int list : Nat) : Scheme :=
   ⟨1, [],
     .arr .P (.con int) (.arr .P (.app (.con list) (.var 0)) (.var 0) .cnil) .cnil, .cnil, []⟩
 

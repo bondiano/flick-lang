@@ -47,7 +47,7 @@ fn insert_many_bench_drops_list_from_go_and_uses_typed_int_hamt() {
         "ListFromGo",
         "Box_Tup_",
         "UnwrapSome",
-        "F_HashMap__get",
+        "F_HashMap__lookup",
         "F_HashMap__from_list",
         "F_HashMap__insert_many",
     ] {
@@ -99,7 +99,7 @@ fn hashmap_bench_uses_typed_string_hamt_and_streaming_reduce() {
     for forbidden in [
         "HashMapEmptyDirect",
         "UnwrapSome",
-        "F_HashMap__get",
+        "F_HashMap__lookup",
         "F_HashMap__modify",
         "F_HashMap__reduce",
     ] {
@@ -186,32 +186,32 @@ let main () =
   // 1. All OptRepr value families (Int, Bool, String, BigInt, Record, ADT, Tuple, List, Option, Ordering)
   let m_bool = HashMap.empty |> HashMap.insert 1 false |> HashMap.insert 2 true
   let r_bool =
-    show (HashMap.get 1 m_bool) ++ "," ++ show (HashMap.get 2 m_bool) ++ "," ++ show (HashMap.get 3 m_bool)
+    show (HashMap.lookup 1 m_bool) ++ "," ++ show (HashMap.lookup 2 m_bool) ++ "," ++ show (HashMap.lookup 3 m_bool)
 
   let m_rec = HashMap.empty |> HashMap.insert "p" { a = 7; b = "hi" }
   let r_rec =
-    match HashMap.get "p" m_rec with
+    match HashMap.lookup "p" m_rec with
     | Some p -> show p.a ++ p.b
     | None -> "none"
 
   let m_adt = HashMap.empty |> HashMap.insert 1 Green
-  let r_adt = show (HashMap.get 1 m_adt) ++ "," ++ show (HashMap.get 2 m_adt)
+  let r_adt = show (HashMap.lookup 1 m_adt) ++ "," ++ show (HashMap.lookup 2 m_adt)
 
   let m_tup = HashMap.empty |> HashMap.insert "t" (10, "x")
-  let r_tup = show (HashMap.get "t" m_tup)
+  let r_tup = show (HashMap.lookup "t" m_tup)
 
   let m_list = HashMap.empty |> HashMap.insert 1 [1, 2, 3]
-  let r_list = show (HashMap.get 1 m_list)
+  let r_list = show (HashMap.lookup 1 m_list)
 
   let m_nested = HashMap.empty |> HashMap.insert 1 None |> HashMap.insert 2 (Some 9)
   let r_nested =
-    show (HashMap.get 1 m_nested) ++ "," ++ show (HashMap.get 2 m_nested) ++ "," ++ show (HashMap.get 3 m_nested)
+    show (HashMap.lookup 1 m_nested) ++ "," ++ show (HashMap.lookup 2 m_nested) ++ "," ++ show (HashMap.lookup 3 m_nested)
 
   let m_ord = HashMap.empty |> HashMap.insert 1 LT
-  let r_ord = show (HashMap.get 1 m_ord)
+  let r_ord = show (HashMap.lookup 1 m_ord)
 
   let m_big = HashMap.empty |> HashMap.insert 1 123456789012345678901234567890n
-  let r_big = show (HashMap.get 1 m_big)
+  let r_big = show (HashMap.lookup 1 m_big)
 
   // 2. remove_many, has, streaming some/every/find_first/flat_map/reduce
   let m_ops =
@@ -238,7 +238,7 @@ let main () =
           HashMap.from_list w [("Abc", 1), ("ABC", 2)]
             |> HashMap.insert "aBc" 5
             |> HashMap.modify "abc" (+ 10)
-        show (HashMap.size m) ++ ":" ++ show (Option.with_default 0 (HashMap.get "ABC" m))
+        show (HashMap.size m) ++ ":" ++ show (Option.with_default 0 (HashMap.lookup "ABC" m))
       )
 
   // 4. Custom Eq/Hash instance on comparable ADT
@@ -248,7 +248,7 @@ let main () =
       |> HashMap.insert (ModKey 4) 40
       |> HashMap.insert (ModKey 2) 20
   let r_mod =
-    show (HashMap.size m_mod) ++ ":" ++ show (Option.with_default 0 (HashMap.get (ModKey 7) m_mod))
+    show (HashMap.size m_mod) ++ ":" ++ show (Option.with_default 0 (HashMap.lookup (ModKey 7) m_mod))
 
   // 5. Non-comparable keys: Float (-0.0 == 0.0), from_list/insert_many with Dynamic key + scalar val, List Int
   let m_flt =
@@ -258,9 +258,9 @@ let main () =
   let r_noncomp =
     show (HashMap.size m_flt)
       ++ ":"
-      ++ Option.with_default "" (HashMap.get 0.0 m_flt)
+      ++ Option.with_default "" (HashMap.lookup 0.0 m_flt)
       ++ ":"
-      ++ show (Option.with_default 0 (HashMap.get [1, 2] m_listk))
+      ++ show (Option.with_default 0 (HashMap.lookup [1, 2] m_listk))
 
   // 6. Typed HashSet + streaming subset/some/every/map/reduce
   let s1 = HashSet.from_list EqHash.canonical [1, 2, 3, 2] |> HashSet.insert 4 |> HashSet.remove 1
@@ -295,8 +295,8 @@ fn typed_hashmap_and_hashset_cover_opt_reprs_custom_witness_custom_instance_and_
 
     let main_go = find_go(&rel_art, "m_App_Main.go");
     assert!(
-        !main_go.contains("F_HashMap__get"),
-        "expected all HashMap.get calls to use typed Opt helpers:\n{main_go}"
+        !main_go.contains("F_HashMap__lookup"),
+        "expected all HashMap.lookup calls to use typed Opt helpers:\n{main_go}"
     );
     assert!(
         main_go.contains("flickrt.HashMapGetIntBool"),

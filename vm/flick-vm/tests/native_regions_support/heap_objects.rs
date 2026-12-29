@@ -99,14 +99,14 @@ let adder n p = fun m -> m * p.x + n
 
 nth : Int -> List a -> Option a
 let nth at items =
-  if at > 100 then nth (at - 1) items else List.get at items
+  if at > 100 then nth (at - 1) items else List.at at items
 
 picked : Int -> List Point -> Int -> Int
 let picked at items acc =
   if at < 0 then
     acc
   else
-    match List.get at items with
+    match List.at at items with
     | Some p -> picked (at - 1) items (acc * 3 + p.x)
     | None -> picked (at - 1) items (acc + 1)
 

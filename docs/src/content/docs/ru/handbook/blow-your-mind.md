@@ -1,7 +1,7 @@
 ---
 title: "Идиомы, которые взрывают мозг"
 description: "Короткие выразительные идиомы Flick для списков, ленивых последовательностей, коиндуктивных потоков, монадического поиска, табличных неподвижных точек и плотных многочленов."
-source_hash: "f3a574ff72a29bf9"
+source_hash: "dc137a149a5e52b7"
 ---
 
 Эта подборка переносит во Flick классическую страницу с HaskellWiki
@@ -597,7 +597,7 @@ let loeb formulas =
 
 cell_at : Int -> a -> List (Unit -> a) -> a
 let cell_at index fallback sheet =
-  match List.get index sheet with
+  match List.at index sheet with
   | Some thunk -> thunk ()
   | None -> fallback
 

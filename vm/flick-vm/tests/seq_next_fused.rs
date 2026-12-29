@@ -53,7 +53,7 @@ let while_get n reps =
   while r < reps do
     let mut i = 0
     while i < n do
-      match List.get i xs with
+      match List.at i xs with
       | Some v -> total = total + v
       | None -> ()
       i = i + 1

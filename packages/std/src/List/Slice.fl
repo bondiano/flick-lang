@@ -49,7 +49,7 @@ let take_while_filter f xs =
     if i >= n then
       List.Core.b_done b
     else
-      match List.Core.get i xs with
+      match List.Core.at i xs with
       | Some x ->
         match f x with
         | Ok y -> step (i + 1) (List.Core.b_add y b)
@@ -68,7 +68,7 @@ let drop_while_filter f xs =
     if i >= n then
       []
     else
-      match List.Core.get i xs with
+      match List.Core.at i xs with
       | Some x ->
         match f x with
         | Ok _ -> step (i + 1)
@@ -203,7 +203,7 @@ let insert_at i x xs =
   else if i == 0 then
     Some (NonEmpty.cons x xs)
   else
-    match List.Core.get 0 xs with
+    match List.Core.at 0 xs with
     | None -> Some (NonEmpty.singleton x)
     | Some first ->
       let rest =
@@ -231,7 +231,7 @@ let remove i xs =
 /// The element at index `i` replaced by `f` of it; `None` out of range.
 modify : Int -> (a -> a)^c -> List a -> Option (List a)
 let modify i f xs =
-  match List.Core.get i xs with
+  match List.Core.at i xs with
   | None -> None
   | Some cur -> Some (List.Core.set i (f cur) xs)
   @native "flick:Array" "flickModify" when js || go || vm

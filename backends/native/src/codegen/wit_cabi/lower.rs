@@ -30,7 +30,7 @@ pub(super) fn emit_lower_fn(
     let ir = format!(
         "define internal void @{fn_name}({} %val, ptr %dst) {{\n{}}}",
         shape.llvm_ty.ir_name(),
-        fw.buf
+        fw
     );
     mw.push_function(&ir);
 }
@@ -217,7 +217,8 @@ pub(super) fn emit_lower_body(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "emits counted loop lowering flick_array_t into canonical list"
+    clippy::too_many_lines,
+    reason = "emits counted loop lowering boxed or unboxed flick_array_t into canonical list"
 )]
 fn emit_lower_list(
     fw: &mut FuncWriter,
@@ -259,6 +260,18 @@ fn emit_lower_list(
     let idx_slot = fw.fresh_reg("lw.is");
     fw.emit_alloca(&idx_slot, "i32");
     fw.emit(&format!("store i32 0, ptr {idx_slot}"));
+    let dyn_box = if elem_kind == 1 {
+        None
+    } else {
+        let ek = fw.fresh_reg("lw.ek");
+        let is_box = fw.fresh_reg("lw.isb");
+        fw.emit(&format!(
+            "{ek} = call i32 @flick_array_elem_kind(ptr {})",
+            val.repr
+        ));
+        fw.emit(&format!("{is_box} = icmp eq i32 {ek}, 1"));
+        Some(is_box)
+    };
     let lbl_cond = fw.fresh_label("lw.cond");
     let lbl_body = fw.fresh_label("lw.body");
     let lbl_done = fw.fresh_label("lw.done");
@@ -302,7 +315,32 @@ fn emit_lower_list(
             emit_release_val(catalog, mw, rt, fw, &elem_val);
         }
         emit_release_val(catalog, mw, rt, fw, &ptr_val);
-    } else {
+    } else if let Some(is_box) = dyn_box {
+        let lbl_box = fw.fresh_label("lw.box");
+        let lbl_raw = fw.fresh_label("lw.raw");
+        let lbl_step = fw.fresh_label("lw.step");
+        fw.emit_term(&format!(
+            "br i1 {is_box}, label %{lbl_box}, label %{lbl_raw}"
+        ));
+
+        fw.start_block(&lbl_box);
+        let p = fw.fresh_reg("lw.bp");
+        fw.emit(&format!(
+            "{p} = call ptr @flick_array_load_ptr_retained(ptr {}, i32 {idx})",
+            val.repr
+        ));
+        let ptr_val = LlvmVal::new(LlvmType::Ptr, p);
+        let box_val = emit_unbox_value(catalog, mw, rt, fw, &ptr_val, elem.llvm_ty, false);
+        fw.emit(&format!(
+            "call void @{lower_sym}({} {}, ptr {elem_dst})",
+            box_val.ty.ir_name(),
+            box_val.repr
+        ));
+        emit_release_val(catalog, mw, rt, fw, &box_val);
+        emit_release_val(catalog, mw, rt, fw, &ptr_val);
+        fw.emit_term(&format!("br label %{lbl_step}"));
+
+        fw.start_block(&lbl_raw);
         let src_off = fw.fresh_reg("lw.soff");
         let src_p = fw.fresh_reg("lw.sp");
         let loaded = fw.fresh_reg("lw.ev");
@@ -318,6 +356,9 @@ fn emit_lower_list(
             "call void @{lower_sym}({} {loaded}, ptr {elem_dst})",
             storage_ty.ir_name()
         ));
+        fw.emit_term(&format!("br label %{lbl_step}"));
+
+        fw.start_block(&lbl_step);
     }
     let next_i = fw.fresh_reg("lw.ni");
     fw.emit(&format!("{next_i} = add i32 {idx}, 1"));

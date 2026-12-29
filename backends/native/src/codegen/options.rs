@@ -40,6 +40,9 @@ pub struct EmitOptions {
     pub transient_sessions: bool,
     pub auto_arenas: bool,
     pub cgu_mode: CguMode,
+    pub test_mode: bool,
+    /// Whether `EmittedModule::llvm_ir` should materialize a combined single string across CGUs.
+    pub combine_cgu_ir: bool,
     /// Optional override for `SpecializeConfig::max_instances` (budgeted experiments & tests).
     pub max_specialize_instances: Option<usize>,
 }
@@ -58,6 +61,8 @@ impl EmitOptions {
             transient_sessions: true,
             auto_arenas: true,
             cgu_mode: CguMode::WholeProgram,
+            test_mode: false,
+            combine_cgu_ir: true,
             max_specialize_instances: None,
         }
     }
@@ -107,6 +112,18 @@ impl EmitOptions {
     #[must_use]
     pub const fn with_cgu_mode(mut self, cgu_mode: CguMode) -> Self {
         self.cgu_mode = cgu_mode;
+        self
+    }
+
+    #[must_use]
+    pub const fn with_test_mode(mut self, test_mode: bool) -> Self {
+        self.test_mode = test_mode;
+        self
+    }
+
+    #[must_use]
+    pub const fn with_combine_cgu_ir(mut self, combine_cgu_ir: bool) -> Self {
+        self.combine_cgu_ir = combine_cgu_ir;
         self
     }
 

@@ -1,10 +1,4 @@
-/*
- * Flick Native Runtime C99 ABI (version 1).
- *
- * Portable C99 surface shared by AOT native binaries and foreign C consumers.
- * Platform/POSIX host bindings live separately in <flick_native_posix.h> so
- * pure scalar and freestanding builds link zero OS symbols.
- */
+/* Flick Native Runtime C99 ABI v1 (POSIX bindings in <flick_native_posix.h>). */
 #ifndef FLICK_NATIVE_H
 #define FLICK_NATIVE_H
 
@@ -41,7 +35,8 @@ typedef enum flick_tag {
     FLICK_TAG_TRIE = 18,
     FLICK_TAG_TRIE_TRANSIENT = 19,
     FLICK_TAG_HASHRING = 20,
-    FLICK_TAG_HASHRING_TRANSIENT = 21
+    FLICK_TAG_HASHRING_TRANSIENT = 21,
+    FLICK_TAG_SEQ = 22
 } flick_tag_t;
 
 enum {
@@ -323,6 +318,7 @@ typedef enum flick_elem_kind {
 } flick_elem_kind_t;
 
 typedef void (*flick_elem_fn)(void *elem);
+typedef flick_header_t *(*flick_elem_box_fn)(const void *elem);
 
 typedef struct flick_array {
     flick_header_t header;
@@ -334,15 +330,19 @@ typedef struct flick_array {
     struct flick_array *owner;
     flick_elem_fn elem_drop;
     flick_elem_fn elem_retain;
+    flick_elem_box_fn elem_box;
+    const char *const *field_keys;
 } flick_array_t;
 
 flick_array_t *flick_array_new(uint32_t len, uint32_t cap, uint32_t elem_size, uint32_t elem_kind, uint16_t tag);
 flick_array_t *flick_array_new_agg(uint32_t len, uint32_t cap, uint32_t elem_size, flick_elem_fn elem_drop, flick_elem_fn elem_retain, uint16_t tag);
+void flick_array_set_field_keys(flick_array_t *arr, const char *const *keys);
 flick_array_t *flick_array_clone(const flick_array_t *src, uint16_t tag);
 flick_array_t *flick_array_concat(const flick_array_t *lhs, const flick_array_t *rhs);
 flick_array_t *flick_array_tail_slice(flick_array_t *src, uint32_t skip);
 flick_array_t *flick_array_push_bytes(flick_array_t *arr, const void *elem_ptr);
 uint32_t flick_array_len(const flick_array_t *arr);
+uint32_t flick_array_elem_kind(const flick_array_t *arr);
 uint8_t *flick_array_data(const flick_array_t *arr);
 void flick_array_store_ptr(flick_array_t *arr, uint32_t index, flick_header_t *val);
 flick_header_t *flick_array_load_ptr_retained(const flick_array_t *arr, uint32_t index);

@@ -50,6 +50,53 @@ pub(crate) fn replace(
     result
 }
 
+/// Replaces the text file `path`, which held `before`, or creates it when it
+/// was not there. Staged privately, then checked again just before it is
+/// published: a file that changed meanwhile, a link and a file with other
+/// names stay as they are. The owner and the permissions are kept.
+pub(crate) fn rewrite(path: &Path, before: Option<&str>, out: &str) -> io::Result<()> {
+    let Some(before) = before else {
+        return replace(path, File::options(), |file| {
+            file.write_all(out.as_bytes())?;
+            match fs::symlink_metadata(path) {
+                Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+                Err(err) => Err(err),
+                Ok(_) => Err(io::Error::other("it was created meanwhile")),
+            }
+        });
+    };
+    let options = File::options();
+    #[cfg(unix)]
+    let options = {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut private = options;
+        private.mode(0o600);
+        private
+    };
+    replace(path, options, |file| {
+        file.write_all(out.as_bytes())?;
+        let source = fs::symlink_metadata(path)?;
+        if !source.is_file() {
+            return Err(io::Error::other("expected a regular file, not a link"));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, fchown};
+            if source.nlink() != 1 {
+                return Err(io::Error::other("the file has multiple hard links"));
+            }
+            let staged = file.metadata()?;
+            if (source.uid(), source.gid()) != (staged.uid(), staged.gid()) {
+                fchown(&*file, Some(source.uid()), Some(source.gid()))?;
+            }
+        }
+        if fs::read_to_string(path)? != before {
+            return Err(io::Error::other("it changed after it was read"));
+        }
+        file.set_permissions(source.permissions())
+    })
+}
+
 /// Collect abandoned staging files only when their writer no longer holds
 /// the lock. The age threshold also covers the interval between create and lock.
 fn collect_staging(path: &Path) {
@@ -146,7 +193,7 @@ mod tests {
     use std::time::{Duration, SystemTime};
     use std::{env, process};
 
-    use super::{REMOVED_AT_ONCE, evict_others, keep_newest, keep_newest_dirs, write};
+    use super::{REMOVED_AT_ONCE, evict_others, keep_newest, keep_newest_dirs, rewrite, write};
 
     fn names(dir: &Path) -> Vec<String> {
         let mut names: Vec<String> = fs::read_dir(dir)
@@ -171,6 +218,21 @@ mod tests {
         write(&path, b"two").expect("written over");
         assert_eq!(fs::read(&path).expect("the file"), b"two");
         assert_eq!(names(&dir.join("deep")), ["a.json"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_that_changed_or_appeared_meanwhile_is_kept() {
+        let dir = env::temp_dir().join(format!("flick-saved-rewrite-{}", process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("a.md");
+        rewrite(&path, None, "one").expect("created");
+        assert!(rewrite(&path, None, "two").is_err(), "it is there");
+        assert!(rewrite(&path, Some("other"), "two").is_err(), "it changed");
+        assert_eq!(fs::read_to_string(&path).expect("the file"), "one");
+        rewrite(&path, Some("one"), "two").expect("replaced");
+        assert_eq!(fs::read_to_string(&path).expect("the file"), "two");
+        assert_eq!(names(&dir), ["a.md"], "nothing staged is left");
         let _ = fs::remove_dir_all(&dir);
     }
 

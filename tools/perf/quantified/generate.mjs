@@ -233,7 +233,7 @@ ${body}
 
 arg_int : List String -> Int -> Int -> Int
 let arg_int args index fallback =
-  Option.with_default fallback (Option.bind Int.parse (List.get index args))
+  Option.with_default fallback (Option.bind Int.parse (List.at index args))
 
 main : Unit ->{Host.Arguments, Host.Console; AppError} Unit
 let main () =

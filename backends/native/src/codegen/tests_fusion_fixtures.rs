@@ -112,7 +112,7 @@ pub(super) fn bytes_module(bt: &TypeRef, li: &TypeRef) -> flick_ir::Module {
                 fun_ty(slice::from_ref(bt), i.clone()),
             ),
             foreign_item(
-                "get_proven",
+                "get",
                 ForeignMode::Pure,
                 "flick:rt",
                 "bytesAt",
@@ -548,7 +548,7 @@ pub(super) fn build_fusion_program() -> flick_ir::Program {
         ty("list", "Prelude", "List"),
         ty("bytes", "Bytes", "Bytes"),
         val("bytes_length", "Bytes", "length"),
-        val("bytes_get_proven", "Bytes", "get_proven"),
+        val("bytes_get_proven", "Bytes", "get"),
         ty("seq", "Seq", "Seq"),
         val("seq_range", "Seq", "range"),
         val("seq_map", "Seq", "map"),

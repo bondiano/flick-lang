@@ -16,24 +16,38 @@ use super::types::{LlvmType, lang_of};
 /// C99 `FLICK_TAG_BIGINT` matching `runtime/include/flick_native_bigint.h`.
 pub const TAG_BIGINT: u16 = 22;
 
-/// Parses a signed decimal string into `(sign, little-endian base-2^32 limbs)`.
 fn parse_decimal_limbs(text: &str) -> (i32, Vec<u32>) {
-    let trimmed = text.trim();
-    let (neg, digits) = if let Some(rest) = trimmed.strip_prefix('-') {
-        (true, rest)
-    } else if let Some(rest) = trimmed.strip_prefix('+') {
-        (false, rest)
+    let t = text.trim();
+    let t = t.strip_suffix('n').unwrap_or(t);
+    let (neg, rest) = if let Some(r) = t.strip_prefix('-') {
+        (true, r)
     } else {
-        (false, trimmed)
+        (false, t.strip_prefix('+').unwrap_or(t))
     };
+    let (radix, digits) =
+        if let Some(r) = rest.strip_prefix("0x").or_else(|| rest.strip_prefix("0X")) {
+            (16u64, r)
+        } else if let Some(r) = rest.strip_prefix("0b").or_else(|| rest.strip_prefix("0B")) {
+            (2u64, r)
+        } else if let Some(r) = rest.strip_prefix("0o").or_else(|| rest.strip_prefix("0O")) {
+            (8u64, r)
+        } else {
+            (10u64, rest)
+        };
     let mut limbs: Vec<u32> = Vec::new();
     for ch in digits.bytes() {
-        if !ch.is_ascii_digit() {
+        let d = match ch {
+            b'0'..=b'9' => u64::from(ch - b'0'),
+            b'a'..=b'f' if radix == 16 => u64::from(ch - b'a' + 10),
+            b'A'..=b'F' if radix == 16 => u64::from(ch - b'A' + 10),
+            _ => continue,
+        };
+        if d >= radix {
             continue;
         }
-        let mut carry = u64::from(ch - b'0');
+        let mut carry = d;
         for limb in &mut limbs {
-            let cur = u64::from(*limb) * 10 + carry;
+            let cur = u64::from(*limb) * radix + carry;
             *limb = u32::try_from(cur & 0xFFFF_FFFF).unwrap_or(0);
             carry = cur >> 32;
         }
@@ -111,6 +125,10 @@ impl RuntimeEmitter {
                 "declare double @flick_bigint_to_f64(ptr nocapture readonly) nounwind willreturn",
             ),
             (
+                "flick_bigint_to_f32",
+                "declare float @flick_bigint_to_f32(ptr nocapture readonly) nounwind willreturn",
+            ),
+            (
                 "flick_bigint_to_i64_wrap",
                 "declare i64 @flick_bigint_to_i64_wrap(ptr nocapture readonly) nounwind willreturn",
             ),
@@ -142,52 +160,17 @@ impl RuntimeEmitter {
                 "flick_bigint_hash",
                 "declare i32 @flick_bigint_hash(ptr nocapture readonly) nounwind willreturn",
             ),
-            (
-                "flick_bigint_add",
-                "declare noalias ptr @flick_bigint_add(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
-            ),
-            (
-                "flick_bigint_sub",
-                "declare noalias ptr @flick_bigint_sub(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
-            ),
-            (
-                "flick_bigint_mul",
-                "declare noalias ptr @flick_bigint_mul(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
-            ),
-            (
-                "flick_bigint_div",
-                "declare noalias ptr @flick_bigint_div(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
-            ),
-            (
-                "flick_bigint_rem",
-                "declare noalias ptr @flick_bigint_rem(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
-            ),
-            (
-                "flick_bigint_pow",
-                "declare noalias ptr @flick_bigint_pow(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
-            ),
-            (
-                "flick_bigint_bitand",
-                "declare noalias ptr @flick_bigint_bitand(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
-            ),
-            (
-                "flick_bigint_bitor",
-                "declare noalias ptr @flick_bigint_bitor(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
-            ),
-            (
-                "flick_bigint_bitxor",
-                "declare noalias ptr @flick_bigint_bitxor(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
-            ),
-            (
-                "flick_bigint_shl",
-                "declare noalias ptr @flick_bigint_shl(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
-            ),
-            (
-                "flick_bigint_shr",
-                "declare noalias ptr @flick_bigint_shr(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
-            ),
         ] {
             mw.declare_extern(sym, decl);
+        }
+        for op in [
+            "add", "sub", "mul", "div", "rem", "pow", "bitand", "bitor", "bitxor", "shl", "shr",
+        ] {
+            let sym = format!("flick_bigint_{op}");
+            let decl = format!(
+                "declare noalias ptr @{sym}(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn"
+            );
+            mw.declare_extern(&sym, &decl);
         }
     }
 }
@@ -231,6 +214,9 @@ impl FnLower<'_> {
         r: &LlvmVal,
         span: flick_ir::Span,
     ) -> Result<LlvmVal, CodegenError> {
+        if self.fw.terminated {
+            return Ok(LlvmVal::new(LlvmType::Ptr, "null"));
+        }
         self.rt.require_bigint(self.mw);
         let lp = self.coerce(l.clone(), LlvmType::Ptr);
         let rp = self.coerce(r.clone(), LlvmType::Ptr);
@@ -249,6 +235,29 @@ impl FnLower<'_> {
                     "{res} = call ptr @{sym}(ptr {}, ptr {})",
                     lp.repr, rp.repr
                 ));
+                if matches!(arith, Arith::Pow) {
+                    let is_null = self.fw.fresh_reg("bipow.null");
+                    let l_bad = self.fw.fresh_label("bipow.neg");
+                    let l_ok = self.fw.fresh_label("bipow.ok");
+                    self.fw
+                        .emit(&format!("{is_null} = icmp eq ptr {res}, null"));
+                    self.fw
+                        .emit_term(&format!("br i1 {is_null}, label %{l_bad}, label %{l_ok}"));
+                    self.fw.start_block(&l_bad);
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &rp);
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &lp);
+                    if self.rt.profile.supports_posix_host {
+                        self.rt.require_posix(self.mw);
+                        let msg = self.intern_cstr("RangeError: Exponent must be positive");
+                        self.fw
+                            .emit(&format!("call void @flick_defect_cstr(ptr {msg})"));
+                    } else {
+                        self.rt.require_trap(self.mw);
+                        self.fw.emit("call void @llvm.trap()");
+                    }
+                    self.fw.emit_term("unreachable");
+                    self.fw.start_block(&l_ok);
+                }
                 LlvmVal::new(LlvmType::Ptr, res)
             }
             BinOp::Eq | BinOp::NotEq | BinOp::Same | BinOp::NotSame => {
@@ -301,6 +310,8 @@ impl FnLower<'_> {
         src_ty: Option<&TypeRef>,
     ) -> LlvmVal {
         self.rt.require_bigint(self.mw);
+        let src_owned = self.unbox_scalar_if_ptr(src, src_ty);
+        let src = &src_owned;
         let unsigned = src_ty.is_some_and(|t| {
             matches!(
                 &**t,
@@ -388,23 +399,19 @@ impl FnLower<'_> {
         self.rt.require_bigint(self.mw);
         let p = self.coerce(val.clone(), LlvmType::Ptr);
         let out = match op {
-            "toFloat64" => {
-                let r = self.fw.fresh_reg("bif64");
+            "toFloat64" | "toFloat32" => {
+                let (ty, sym) = if op == "toFloat32" {
+                    (LlvmType::F32, "flick_bigint_to_f32")
+                } else {
+                    (LlvmType::F64, "flick_bigint_to_f64")
+                };
+                let r = self.fw.fresh_reg("bif");
                 self.fw.emit(&format!(
-                    "{r} = call double @flick_bigint_to_f64(ptr {})",
+                    "{r} = call {} @{sym}(ptr {})",
+                    ty.ir_name(),
                     p.repr
                 ));
-                LlvmVal::new(LlvmType::F64, r)
-            }
-            "toFloat32" => {
-                let d = self.fw.fresh_reg("bif64");
-                let r = self.fw.fresh_reg("bif32");
-                self.fw.emit(&format!(
-                    "{d} = call double @flick_bigint_to_f64(ptr {})",
-                    p.repr
-                ));
-                self.fw.emit(&format!("{r} = fptrunc double {d} to float"));
-                LlvmVal::new(LlvmType::F32, r)
+                LlvmVal::new(ty, r)
             }
             _ => {
                 let w = self.fw.fresh_reg("biw");

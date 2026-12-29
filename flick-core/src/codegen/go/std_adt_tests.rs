@@ -215,7 +215,7 @@ blank : Entry
 let blank = { a = -1; b = "" }
 
 read_a : Int -> List Entry -> Int
-let read_a i xs = (Option.with_default blank (List.get i xs)).a
+let read_a i xs = (Option.with_default blank (List.at i xs)).a
 
 opt_entry : Bool -> Entry -> Option Entry
 let opt_entry ok e = if ok then Some e else None
@@ -246,7 +246,7 @@ let main () =
     let read_a = fn_body(app_go, "F_App__read_a");
     assert!(
         read_a.contains("flickrt.ListGetOpt("),
-        "List.get on List Record must use flickrt.ListGetOpt:\n{read_a}"
+        "List.at on List Record must use flickrt.ListGetOpt:\n{read_a}"
     );
     assert!(
         read_a.contains("flickrt.WithDefaultOpt("),
@@ -254,7 +254,7 @@ let main () =
     );
     assert!(
         !read_a.contains("flickrt.ListGetRef("),
-        "List.get on List Record must not box via ListGetRef:\n{read_a}"
+        "List.at on List Record must not box via ListGetRef:\n{read_a}"
     );
     assert!(
         app_go.contains("func F_App__opt_entry(fb *flickrt.Fiber, l_ok bool, l_e R_a_b_")

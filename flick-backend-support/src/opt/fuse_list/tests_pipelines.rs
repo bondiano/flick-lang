@@ -36,7 +36,7 @@ pub(super) fn extended_lang_table() -> Vec<LangItem> {
         con("none", "Prelude", "None"),
         ty("bytes", "Bytes", "Bytes"),
         val("bytes_length", "Bytes", "length"),
-        val("bytes_get_proven", "Bytes", "get_proven"),
+        val("bytes_get_proven", "Bytes", "get"),
         ty("seq", "Seq", "Seq"),
         val("seq_from", "Seq", "from"),
         val("seq_range", "Seq", "range"),
@@ -171,7 +171,7 @@ fn fuses_bytes_to_list_and_bytes_to_seq_into_allocation_free_byte_loops() {
     assert!(has_loop(&expr));
     assert!(!has_global(&expr, "Bytes", "to_list"));
     assert!(has_global(&expr, "Bytes", "length"));
-    assert!(has_global(&expr, "Bytes", "get_proven"));
+    assert!(has_global(&expr, "Bytes", "get"));
     assert_eq!(report.fused_count, 1);
     assert_eq!(report.loop_count(FusedLoopKind::BytesScalarLoop), 1);
 
@@ -200,7 +200,7 @@ fn fuses_bytes_to_list_and_bytes_to_seq_into_allocation_free_byte_loops() {
     ));
     assert!(!has_global(&seq_expr, "Bytes", "bytes_to_seq"));
     assert!(!has_global(&seq_expr, "Seq", "take_while"));
-    assert!(has_global(&seq_expr, "Bytes", "get_proven"));
+    assert!(has_global(&seq_expr, "Bytes", "get"));
     assert_eq!(seq_report.loop_count(FusedLoopKind::BytesScalarLoop), 1);
 }
 

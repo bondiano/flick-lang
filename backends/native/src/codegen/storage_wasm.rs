@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SpecStmt, SpecializedProgram};
-use flick_ir::{IrType, ItemKind, Program, StorageLayout, StorageOp, StorageOwner, TypeRef};
+use flick_ir::{ItemKind, Program, StorageOp, TypeRef};
 
 use super::CodegenError;
 use super::collections::{emit_array_element_load, emit_array_element_store};
@@ -16,21 +16,10 @@ impl FnLower<'_> {
         let Some(ty) = rec_ty else {
             return true;
         };
-        let IrType::Named { args, .. } = &**ty else {
+        let Some(layout) = super::storage_layout::storage_layout_of(ty) else {
             return true;
         };
-        let Some(row) = args.get(1) else {
-            return true;
-        };
-        let IrType::Record { fields, .. } = &**row else {
-            return true;
-        };
-        let layout = StorageLayout {
-            owner: StorageOwner::Local(String::new()),
-            fields,
-            tail: None,
-        };
-        fields.iter().any(|(label, t)| {
+        layout.fields.iter().any(|(label, t)| {
             let fty = layout.slot(label).map_or(t, |(_, inner)| inner);
             !self.catalog.resolve_type(self.program, fty).is_scalar()
         })
@@ -134,6 +123,7 @@ impl FnLower<'_> {
     }
 
     pub(super) fn emit_array_bounds_check(&mut self, arr: &LlvmVal, idx: &LlvmVal) {
+        let idx_i32 = self.coerce(idx.clone(), LlvmType::I32);
         let len = self.fw.fresh_reg("blen");
         let ok = self.fw.fresh_reg("bok");
         self.fw.emit(&format!(
@@ -141,7 +131,7 @@ impl FnLower<'_> {
             arr.repr
         ));
         self.fw
-            .emit(&format!("{ok} = icmp ult i32 {}, {len}", idx.repr));
+            .emit(&format!("{ok} = icmp ult i32 {}, {len}", idx_i32.repr));
         let lbl_ok = self.fw.fresh_label("bchk.ok");
         let lbl_trap = self.fw.fresh_label("bchk.trap");
         self.fw

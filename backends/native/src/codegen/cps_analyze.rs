@@ -1,10 +1,4 @@
 //! Selective suspension classification and deterministic effect/op ID hashing (`#2532`).
-//!
-//! Computes the exact set of unhandled `(effect, op)` pairs reachable from each
-//! function in a [`SpecializedProgram`], incorporating
-//! [`TypedMemoryProgram::suspension_sites`] from `#2529`/`#2530` when attached.
-//! Functions whose unhandled effect set is empty stay 100% direct with zero CPS
-//! frame overhead — including functions that locally handle suspending callees.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,6 +8,7 @@ use flick_backend_support::specialize::{
 use flick_ir::TypeRef;
 use flick_ir::memory::{SuspensionClass, TypedMemoryProgram};
 
+use super::dyn_analyze::{peel_sync_lambda, stmt_value, strip_perform_head};
 use super::pattern::collect_inline_handlers;
 
 /// `(effect_name, op_name)` key identifying a single algebraic effect operation.
@@ -22,16 +17,26 @@ pub type EffectOp = (String, String);
 /// Module-wide selective CPS classification plan.
 #[derive(Debug, Default)]
 pub struct CpsPlan {
-    /// Exact unhandled `(effect, op)` pairs reachable from each function.
+    /// Exact unhandled `(effect, op)` pairs reachable from each function (CPS-only).
     pub fn_effects: BTreeMap<SymbolId, BTreeSet<EffectOp>>,
-    /// Functions that may suspend via at least one unhandled/non-inlineable effect.
+    /// All unhandled `(effect, op)` pairs reachable from each function (including dynamic POSIX).
+    pub raw_fn_effects: BTreeMap<SymbolId, BTreeSet<EffectOp>>,
+    /// Functions that may suspend via at least one unhandled/non-inlineable CPS effect.
     pub may_suspend: BTreeSet<SymbolId>,
     /// Built-in POSIX host services lowered directly without selective CPS frames.
     pub direct_host_services: BTreeSet<String>,
+    /// Whether POSIX dynamic stack handles `Tail`/`Abort`/`ControlTailOrAbort` effects.
+    pub dynamic_posix: bool,
+    /// Effects handled dynamically on POSIX (excluding `control_effects`).
+    pub dyn_effects: BTreeSet<String>,
+    /// Effects with at least one general (non-tail-or-abort) `OpClass::Control` handler.
+    pub control_effects: BTreeSet<String>,
     /// Consistent unboxed argument type observed at `Perform` sites per `(effect, op)`.
     pub op_arg_types: BTreeMap<EffectOp, Option<TypeRef>>,
     /// Suspension summary imported from `#2529` `TypedMemoryProgram::suspension_sites` when present.
     pub memory_ir_may_suspend_count: usize,
+    /// Whether the POSIX program spawns/cancels fibers or runs `timeout*`, needing loop interrupt polls.
+    pub has_async_cancel: bool,
 }
 
 impl CpsPlan {
@@ -42,29 +47,69 @@ impl CpsPlan {
         specialized: &SpecializedProgram,
         typed_memory: Option<&TypedMemoryProgram>,
     ) -> Self {
-        Self::build_for_profile(specialized, typed_memory, BTreeSet::new())
+        Self::build_for_target(specialized, typed_memory, BTreeSet::new(), false)
     }
 
-    /// Classifies every function while treating un-overridden `direct_host_services`
-    /// as direct synchronous host calls rather than CPS suspension points.
+    /// Classifies every function with direct synchronous host services.
     #[must_use]
     pub fn build_for_profile(
         specialized: &SpecializedProgram,
         typed_memory: Option<&TypedMemoryProgram>,
         direct_host_services: BTreeSet<String>,
     ) -> Self {
-        let memory_ir_may_suspend_count = typed_memory.map_or(0, |tm| {
+        Self::build_for_target(specialized, typed_memory, direct_host_services, false)
+    }
+
+    /// Classifies every function; with `dynamic_posix`, only non-tail-or-abort `Control` enters CPS.
+    #[must_use]
+    pub fn build_for_target(
+        specialized: &SpecializedProgram,
+        typed_memory: Option<&TypedMemoryProgram>,
+        direct_host_services: BTreeSet<String>,
+        dynamic_posix: bool,
+    ) -> Self {
+        let count = typed_memory.map_or(0, |tm| {
             tm.suspension_sites
                 .values()
                 .filter(|s| s.class == SuspensionClass::MaySuspend)
                 .count()
         });
+        Self::build_for_target_with_count(specialized, count, direct_host_services, dynamic_posix)
+    }
+
+    /// Classifies every function using a pre-extracted suspension count.
+    #[must_use]
+    pub fn build_for_target_with_count(
+        specialized: &SpecializedProgram,
+        memory_ir_may_suspend_count: usize,
+        direct_host_services: BTreeSet<String>,
+        dynamic_posix: bool,
+    ) -> Self {
+        let mut dyn_effects = BTreeSet::new();
+        let mut control_effects = BTreeSet::new();
+        if dynamic_posix {
+            for &svc in super::dyn_analyze::BUILTIN_DYN_SERVICES {
+                dyn_effects.insert(svc.to_owned());
+            }
+            for def in specialized.definitions.values() {
+                super::dyn_analyze::collect_dyn_and_control_effects(
+                    &def.body,
+                    &mut dyn_effects,
+                    &mut control_effects,
+                );
+            }
+            for ctrl in &control_effects {
+                dyn_effects.remove(ctrl);
+            }
+        }
 
         let mut fn_effects: BTreeMap<SymbolId, BTreeSet<EffectOp>> = BTreeMap::new();
+        let mut raw_fn_effects: BTreeMap<SymbolId, BTreeSet<EffectOp>> = BTreeMap::new();
         let mut call_edges: BTreeMap<SymbolId, Vec<(SymbolId, BTreeSet<EffectOp>)>> =
             BTreeMap::new();
         let mut op_arg_types: BTreeMap<EffectOp, Option<TypeRef>> = BTreeMap::new();
 
+        let mut has_async_cancel = false;
         for (sym, def) in &specialized.definitions {
             let body = match &def.body.kind {
                 SpecExprKind::Lambda { body, .. } => body.as_ref(),
@@ -72,43 +117,25 @@ impl CpsPlan {
             };
             let mut ctx = ScanCtx {
                 direct_host: &direct_host_services,
+                dyn_effects: &dyn_effects,
                 covered: BTreeSet::new(),
                 direct_ops: BTreeSet::new(),
+                raw_ops: BTreeSet::new(),
                 edges: Vec::new(),
                 op_args: &mut op_arg_types,
+                has_async_cancel: false,
             };
             ctx.scan(body);
+            if ctx.has_async_cancel {
+                has_async_cancel = true;
+            }
             fn_effects.insert(sym.clone(), ctx.direct_ops);
+            raw_fn_effects.insert(sym.clone(), ctx.raw_ops);
             call_edges.insert(sym.clone(), ctx.edges);
         }
 
-        // Fixed-point propagation: callee's unhandled effects minus the handler set
-        // active at the call site propagate into the caller.
-        loop {
-            let mut changed = false;
-            for (sym, edges) in &call_edges {
-                let mut additions = Vec::new();
-                for (callee, covered_at_call) in edges {
-                    if let Some(callee_ops) = fn_effects.get(callee) {
-                        for op in callee_ops {
-                            if !covered_at_call.contains(op) {
-                                additions.push(op.clone());
-                            }
-                        }
-                    }
-                }
-                if let Some(caller_ops) = fn_effects.get_mut(sym) {
-                    for op in additions {
-                        if caller_ops.insert(op) {
-                            changed = true;
-                        }
-                    }
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
+        super::dyn_analyze::propagate_effects(&mut fn_effects, &call_edges);
+        super::dyn_analyze::propagate_effects(&mut raw_fn_effects, &call_edges);
 
         let may_suspend: BTreeSet<SymbolId> = fn_effects
             .iter()
@@ -118,17 +145,47 @@ impl CpsPlan {
 
         Self {
             fn_effects,
+            raw_fn_effects,
             may_suspend,
             direct_host_services,
+            dynamic_posix,
+            dyn_effects,
+            control_effects,
             op_arg_types,
             memory_ir_may_suspend_count,
+            has_async_cancel: dynamic_posix && has_async_cancel,
         }
+    }
+
+    /// Returns `true` if `effect` uses the POSIX dynamic stack instead of selective CPS.
+    #[must_use]
+    pub fn is_dyn_effect(&self, effect: &str) -> bool {
+        self.dynamic_posix && self.dyn_effects.contains(effect)
+    }
+
+    /// Returns `true` if `sym` has any unhandled effect (CPS or dynamic POSIX).
+    #[must_use]
+    pub fn fn_has_any_effect(&self, sym: &SymbolId) -> bool {
+        self.raw_fn_effects
+            .get(sym)
+            .is_some_and(|ops| !ops.is_empty())
     }
 
     /// Returns `true` if `sym` may suspend and requires a selective-CPS step entry.
     #[must_use]
     pub fn fn_may_suspend(&self, sym: &SymbolId) -> bool {
         self.may_suspend.contains(sym)
+    }
+
+    /// Returns `true` if `expr` may call a function/closure reaching an effect dynamically.
+    #[must_use]
+    pub fn expr_calls_effectful_fn(&self, expr: &SpecExpr, covered: &BTreeSet<EffectOp>) -> bool {
+        super::dyn_analyze::expr_may_call_dynamic_effect(
+            expr,
+            &self.raw_fn_effects,
+            covered,
+            &self.direct_host_services,
+        )
     }
 
     /// Returns `true` if `expr` may reach a genuine suspension point whose effect
@@ -141,7 +198,7 @@ impl CpsPlan {
     /// Returns `true` if `expr` contains a direct call to any `may_suspend` function.
     #[must_use]
     pub fn expr_calls_cps_fn(&self, expr: &SpecExpr) -> bool {
-        self.has_cps(expr)
+        super::dyn_handle_arms::expr_calls_cps_fn(expr, &self.may_suspend)
     }
 
     /// Returns `true` if `stmt` may reach a genuine suspension point not in `covered`.
@@ -157,31 +214,7 @@ impl CpsPlan {
     }
 }
 
-/// Deterministic FNV-1a 64-bit effect ID and 32-bit operation ID matching runtime dispatch.
-#[must_use]
-pub fn effect_op_ids(effect: &str, op: &str) -> (u64, u32) {
-    let eff_id = fnv1a_64(effect.as_bytes());
-    let op_id = fnv1a_32(op.as_bytes());
-    (eff_id, op_id)
-}
-
-fn fnv1a_64(bytes: &[u8]) -> u64 {
-    let mut hash: u64 = 14_695_981_039_346_656_037;
-    for &b in bytes {
-        hash ^= u64::from(b);
-        hash = hash.wrapping_mul(1_099_511_628_211);
-    }
-    hash
-}
-
-fn fnv1a_32(bytes: &[u8]) -> u32 {
-    let mut hash: u32 = 2_166_136_261;
-    for &b in bytes {
-        hash ^= u32::from(b);
-        hash = hash.wrapping_mul(16_777_619);
-    }
-    hash
-}
+pub use super::dyn_analyze::effect_op_ids;
 
 /// Checks if a `Handle` qualifies for zero-allocation closed pure scalar inline lowering.
 #[must_use]
@@ -193,10 +226,13 @@ pub fn handler_is_inline_pure(handler: &SpecHandler, span: flick_ir::Span) -> bo
 
 struct ScanCtx<'a> {
     direct_host: &'a BTreeSet<String>,
+    dyn_effects: &'a BTreeSet<String>,
     covered: BTreeSet<EffectOp>,
     direct_ops: BTreeSet<EffectOp>,
+    raw_ops: BTreeSet<EffectOp>,
     edges: Vec<(SymbolId, BTreeSet<EffectOp>)>,
     op_args: &'a mut BTreeMap<EffectOp, Option<TypeRef>>,
+    has_async_cancel: bool,
 }
 
 impl ScanCtx<'_> {
@@ -233,11 +269,26 @@ impl ScanCtx<'_> {
             SpecExprKind::Perform { effect, op, .. } => {
                 let key = (effect.clone(), op.clone());
                 if !self.covered.contains(&key) && !self.direct_host.contains(effect) {
-                    self.direct_ops.insert(key);
+                    self.raw_ops.insert(key.clone());
+                    if !self.dyn_effects.contains(effect) {
+                        self.direct_ops.insert(key);
+                    }
                 }
             }
-            SpecExprKind::CallDirect { target, .. } => {
+            SpecExprKind::CallDirect { target, .. } | SpecExprKind::CallFallback { target, .. } => {
+                if super::dyn_analyze::is_async_cancel_sym(target.as_str()) {
+                    self.has_async_cancel = true;
+                }
                 self.edges.push((target.clone(), self.covered.clone()));
+            }
+            SpecExprKind::CallForeign { module, name, .. } => {
+                if super::dyn_analyze::is_async_cancel_foreign(module, name) {
+                    self.has_async_cancel = true;
+                }
+                self.raw_ops.insert(("*".to_owned(), "*".to_owned()));
+            }
+            SpecExprKind::MethodCall { .. } => {
+                self.raw_ops.insert(("*".to_owned(), "*".to_owned()));
             }
             SpecExprKind::Handle(h) => {
                 let mut added = Vec::new();
@@ -254,23 +305,33 @@ impl ScanCtx<'_> {
                     self.covered.remove(&k);
                 }
                 if let Some(r) = &h.ret {
-                    self.scan(r);
+                    self.scan(peel_sync_lambda(r));
                 }
                 for eff in &h.effects {
                     for op in &eff.operations {
-                        self.scan(&op.function);
+                        self.scan(peel_sync_lambda(&op.function));
                     }
                 }
                 for arm in &h.errors {
+                    if let Some(g) = &arm.guard {
+                        self.scan(g);
+                    }
                     self.scan(&arm.body);
                 }
             }
             SpecExprKind::App { func, arg, .. } => {
-                if let SpecExprKind::Perform { effect, op, .. } = &strip_perform_head(func).kind {
+                let head = strip_perform_head(func);
+                if let SpecExprKind::Perform { effect, op, .. } = &head.kind {
                     self.record_perform_arg(effect, op, arg);
+                } else if !super::dyn_analyze::is_direct_app_head(head) {
+                    self.raw_ops.insert(("*".to_owned(), "*".to_owned()));
                 }
                 self.scan(func);
                 self.scan(arg);
+            }
+            SpecExprKind::Await(e) | SpecExprKind::Task(e) => {
+                self.raw_ops.insert(("*".to_owned(), "*".to_owned()));
+                self.scan(e);
             }
             SpecExprKind::Binary(_, func, arg) | SpecExprKind::RecordOverlay(func, arg) => {
                 self.scan(func);
@@ -280,14 +341,40 @@ impl ScanCtx<'_> {
             | SpecExprKind::Neg(_, e)
             | SpecExprKind::Ignore(e)
             | SpecExprKind::Unwrap(e)
-            | SpecExprKind::Await(e)
-            | SpecExprKind::Task(e)
             | SpecExprKind::Yield(e)
             | SpecExprKind::Lift(e, _)
+            | SpecExprKind::Dicts(e, _)
+            | SpecExprKind::Within(_, e)
+            | SpecExprKind::Generate { body: e, .. }
             | SpecExprKind::Box { expr: e, .. }
             | SpecExprKind::Unbox { expr: e, .. }
             | SpecExprKind::FieldOffset { record: e, .. }
             | SpecExprKind::FieldByLabel { record: e, .. } => self.scan(e),
+            SpecExprKind::WithOwnerEvidence(a, b) => {
+                self.scan(a);
+                self.scan(b);
+            }
+            SpecExprKind::Each {
+                stop, source, body, ..
+            } => {
+                if let Some(s) = stop {
+                    self.scan(s);
+                }
+                self.scan(source);
+                self.scan(body);
+            }
+            SpecExprKind::UpdateByLabel { record, fields } => {
+                self.scan(record);
+                for (_, e) in fields {
+                    self.scan(e);
+                }
+            }
+            SpecExprKind::UpdateOffset { record, fields } => {
+                self.scan(record);
+                for (_, _, _, e) in fields {
+                    self.scan(e);
+                }
+            }
             SpecExprKind::If(c, t, e) => {
                 self.scan(c);
                 self.scan(t);
@@ -341,24 +428,13 @@ impl ScanCtx<'_> {
     }
 }
 
-fn strip_perform_head(mut expr: &SpecExpr) -> &SpecExpr {
-    loop {
-        match &expr.kind {
-            SpecExprKind::Box { expr: inner, .. }
-            | SpecExprKind::Unbox { expr: inner, .. }
-            | SpecExprKind::Lift(inner, _)
-            | SpecExprKind::Dicts(inner, _) => expr = inner,
-            _ => return expr,
-        }
-    }
-}
-
 impl CpsPlan {
     fn susp(&self, expr: &SpecExpr, cov: &BTreeSet<EffectOp>) -> bool {
         match &expr.kind {
             SpecExprKind::Perform { effect, op, .. } => {
                 !cov.contains(&(effect.clone(), op.clone()))
                     && !self.direct_host_services.contains(effect)
+                    && !self.dyn_effects.contains(effect)
             }
             SpecExprKind::CallDirect { target, .. } => self
                 .fn_effects
@@ -422,58 +498,5 @@ impl CpsPlan {
             SpecExprKind::Storage(_, args, _) => args.iter().any(|a| self.susp(a, cov)),
             _ => false,
         }
-    }
-
-    fn has_cps(&self, expr: &SpecExpr) -> bool {
-        match &expr.kind {
-            SpecExprKind::CallDirect { target, .. } => self.may_suspend.contains(target),
-            SpecExprKind::App { func, arg, .. }
-            | SpecExprKind::Binary(_, func, arg)
-            | SpecExprKind::RecordOverlay(func, arg) => self.has_cps(func) || self.has_cps(arg),
-            SpecExprKind::Not(e)
-            | SpecExprKind::Neg(_, e)
-            | SpecExprKind::Ignore(e)
-            | SpecExprKind::Unwrap(e)
-            | SpecExprKind::Await(e)
-            | SpecExprKind::Task(e)
-            | SpecExprKind::Yield(e)
-            | SpecExprKind::Lift(e, _)
-            | SpecExprKind::Box { expr: e, .. }
-            | SpecExprKind::Unbox { expr: e, .. }
-            | SpecExprKind::FieldOffset { record: e, .. }
-            | SpecExprKind::FieldByLabel { record: e, .. }
-            | SpecExprKind::Dicts(e, _) => self.has_cps(e),
-            SpecExprKind::If(c, t, e) => self.has_cps(c) || self.has_cps(t) || self.has_cps(e),
-            SpecExprKind::Block(stmts, tail) => {
-                stmts.iter().any(|s| self.has_cps(stmt_value(s))) || self.has_cps(tail)
-            }
-            SpecExprKind::Match(s, arms) => {
-                self.has_cps(s)
-                    || arms.iter().any(|a| {
-                        a.guard.as_ref().is_some_and(|g| self.has_cps(g)) || self.has_cps(&a.body)
-                    })
-            }
-            SpecExprKind::Loop { condition, body } => self.has_cps(condition) || self.has_cps(body),
-            SpecExprKind::ControlLoop {
-                condition, body, ..
-            } => condition.as_ref().is_some_and(|c| self.has_cps(c)) || self.has_cps(body),
-            SpecExprKind::LoopExit { value: Some(v), .. } => self.has_cps(v),
-            SpecExprKind::Tuple(es) | SpecExprKind::List(es) => es.iter().any(|e| self.has_cps(e)),
-            SpecExprKind::Record { fields, .. } | SpecExprKind::Dictionary(fields) => {
-                fields.iter().any(|(_, e)| self.has_cps(e))
-            }
-            SpecExprKind::Storage(_, args, _) => args.iter().any(|a| self.has_cps(a)),
-            _ => false,
-        }
-    }
-}
-
-fn stmt_value(stmt: &SpecStmt) -> &SpecExpr {
-    match stmt {
-        SpecStmt::Let { value, .. }
-        | SpecStmt::Var { value, .. }
-        | SpecStmt::Assign(_, value)
-        | SpecStmt::Expr(value)
-        | SpecStmt::Fun { value, .. } => value,
     }
 }

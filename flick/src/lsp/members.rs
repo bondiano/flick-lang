@@ -11,11 +11,12 @@ use flick_core::project::{self, workspace::Workspace};
 use flick_core::source::{FileId, SourceMap};
 use serde_json::{Value, json};
 
-use super::requests::{REQUEST_FAILED, Reply, ide, location};
+use super::location::location;
+use super::requests::{REQUEST_FAILED, Reply, ide};
 use super::{Context, Server, Snapshot, analyze, canonical, features, overlay};
 
 /// The workspace `dir` lies in, read through the open buffers.
-fn find(docs: &HashMap<PathBuf, String>, dir: &Path) -> Option<Workspace> {
+pub(super) fn find(docs: &HashMap<PathBuf, String>, dir: &Path) -> Option<Workspace> {
     let host = overlay(docs);
     project::workspace::find(&host, &mut SourceMap::default(), dir)
         .ok()
@@ -217,7 +218,7 @@ fn spot(snapshot: &Snapshot, file: FileId, start: u32, end: u32) -> Result<Spot,
         start,
         end,
     };
-    let found = location(snapshot, &at)?;
+    let found = location(snapshot, &at, false)?;
     Ok((
         found["uri"].as_str().unwrap_or_default().to_owned(),
         found["range"].clone(),

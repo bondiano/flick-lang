@@ -9,6 +9,7 @@ use crate::resolve::{Declared, declarations};
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
+use crate::types::Range;
 
 /// A declaration as an outline entry; `kind` is an LSP `SymbolKind`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,27 +36,8 @@ impl Ide<'_> {
             .filter(|d| !d.signature)
             .collect();
         decls.sort_by_key(|d| d.span.start);
-        let mut tops: Vec<(u32, u32)> = Vec::new();
-        for node in m.tree.nodes() {
-            if matches!(node.kind, K::RecGroup | K::ForeignGroup) {
-                for member in node
-                    .nodes()
-                    .filter(|n| n.kind == K::Members)
-                    .flat_map(Node::nodes)
-                {
-                    tops.push(member.range());
-                }
-            } else {
-                tops.push(node.range());
-            }
-        }
-        let enclosing = |d: &Declared| {
-            tops.iter()
-                .copied()
-                .filter(|(s, e)| *s <= d.span.start && d.span.end <= *e)
-                .min_by_key(|(s, e)| e.saturating_sub(*s))
-                .unwrap_or((d.span.start, d.span.end))
-        };
+        let tops = declaration_ranges(&m.tree);
+        let enclosing = |d: &Declared| enclosing(&tops, (d.span.start, d.span.end));
         let outline = |d: &Declared, children| Outline {
             // a companion as the user names it
             name: d.name.replace('$', "."),
@@ -128,6 +110,29 @@ impl Ide<'_> {
             })
             .collect()
     }
+}
+
+/// The range of each top-level declaration of `tree` in source order, the
+/// members of a group apart.
+pub(super) fn declaration_ranges(tree: &Node) -> Vec<Range> {
+    let mut out = Vec::new();
+    for node in tree.nodes() {
+        if matches!(node.kind, K::RecGroup | K::ForeignGroup) {
+            let members = node.nodes().filter(|n| n.kind == K::Members);
+            out.extend(members.flat_map(Node::nodes).map(Node::range));
+        } else {
+            out.push(node.range());
+        }
+    }
+    out
+}
+
+/// The smallest of `ranges` around `at`, or `at` itself.
+pub(super) fn enclosing(ranges: &[Range], at: Range) -> Range {
+    (ranges.iter().copied())
+        .filter(|(start, end)| *start <= at.0 && at.1 <= *end)
+        .min_by_key(|(start, end)| end.saturating_sub(*start))
+        .unwrap_or(at)
 }
 
 fn proof_outline(node: &Node, text: &str) -> Option<Outline> {
