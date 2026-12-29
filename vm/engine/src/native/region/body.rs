@@ -72,7 +72,7 @@ impl Body {
         if SHARES_MEMORY && let Some(access) = &access {
             self.add_base(access);
         }
-        if let I::Call(function) = instruction {
+        if let I::Call(function) | I::ReturnCall(function) = instruction {
             self.calls.insert(*function);
         }
         match instruction {

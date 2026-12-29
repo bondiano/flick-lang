@@ -507,6 +507,15 @@ got from elsewhere; its state can be in a `Ref`. A loop of a million such
 operations takes 0.36 s instead of 0.80 s, as long as the same loop without the
 effect, and 0.15 s instead of 1.28 s with a counter in a `Ref` (2026-12-29).
 
+Native code also runs `try … with` for an effect itself, with operations declared
+`control` and `abort`. An arm may call `resume` at any place, once or not at all;
+it may not store it or pass it on. A million operations under 62,500 handlers,
+whose arms still have work to do after `resume`, take 0.31 s instead of 1.25 s
+(2026-12-29). The interpreter does the rest: a handler that also catches errors,
+an operation performed inside of `try` for errors, of a comprehension or of a
+function that `List.map` and the like call, and a handler that was installed
+before its function had native code, such as one around the whole program.
+
 A release build (`--profile release`) copies a generic function for the instances
 it is called with, and calls the copy. `List.sort` of tuples then compares their
 fields, not through the methods of a dictionary, and the whole sort is native

@@ -3,7 +3,7 @@
 //! The arm of a plain operation gives its result back to where the operation was
 //! performed, so running it is a call of its closure. The machine says before each
 //! call of native code which closure that is, and it stays the same during the call:
-//! native code covers nothing that installs a handler.
+//! the handlers that native code installs itself are looked at first.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::slice;
@@ -18,6 +18,7 @@ use super::super::layout::{BAILOUT_GUARD, GL_FUEL, NOTE_EVALUATED, val_initializ
 use super::callbacks::Locals;
 use super::emit::{bail_if, emit_note, set_slot};
 use super::linear::is_linear;
+use super::suspend::{emit_find, emit_suspend};
 use crate::opcode::{CompiledFunction, Instr, Prepared as EnginePrepared};
 
 /// The fuel an arm gets at least. It cannot be left in the middle, so one that ran
@@ -25,7 +26,7 @@ use crate::opcode::{CompiledFunction, Instr, Prepared as EnginePrepared};
 const ARM_FUEL: i64 = 500;
 
 /// How far to look for where a closure comes from.
-const MOST_STEPS: usize = 12;
+pub(super) const MOST_STEPS: usize = 12;
 
 /// The most calls to look at in an arm.
 const MOST_RUNS: usize = 64;
@@ -138,7 +139,7 @@ fn closures_in(function: &CompiledFunction, slot: usize) -> BTreeSet<usize> {
 /// The functions that the arm `code` of an operation with `arity` arguments can run;
 /// `None` when native code could have to leave it, or when it could perform an
 /// operation: another handler answers that than the one that does outside of the arm.
-fn runs_to_its_end(
+pub(super) fn runs_to_its_end(
     bytecode: &EnginePrepared,
     covers: impl Fn(&EnginePrepared, &Instr) -> bool,
     code: usize,
@@ -274,17 +275,42 @@ const fn can_run_anything(instr: &Instr) -> bool {
 }
 
 /// Emits `instr` if it performs an operation.
-pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, instr: &Instr) -> bool {
+pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr) -> bool {
     let Some((dst, op, args)) = performed(instr) else {
         return false;
     };
-    let known = em.ctx.global_slot_by_idx[&arm_global(em.ctx.bytecode, op)];
-    let arm = Locals::of(em).result;
+    let l = Locals::of(em);
+    let (arm, class) = (l.result, l.first);
     push_ops(
         em,
         &[I::GlobalGet(GL_FUEL), I::I64Const(ARM_FUEL), I::I64LtS],
     );
     bail_if(em);
+    let answers: Vec<_> = em.ctx.heap.handlers.answers(op).collect();
+    if answers.is_empty() {
+        emit_known(em, op, arm);
+    } else {
+        emit_find(em, op, (arm, class), |em| emit_known(em, op, arm));
+    }
+    let (&last, others) = args.split_last().expect("an argument");
+    for &arg in others {
+        emit_indirect_apply(em, arm, arm, em.slot(arg));
+    }
+    if answers.contains(&OpClass::Abort) {
+        emit_suspend(em, pc, OpClass::Abort, (arm, class), Some(last));
+    }
+    emit_indirect_apply(em, arm, arm, em.slot(last));
+    if answers.contains(&OpClass::Control) {
+        emit_suspend(em, pc, OpClass::Control, (arm, class), None);
+    }
+    em.f.instruction(&I::LocalGet(arm));
+    set_slot(em, dst);
+    true
+}
+
+/// Puts the arm that the machine found for `op` into the local `arm`.
+fn emit_known(em: &mut FnEmitter<'_, '_>, op: usize, arm: u32) {
+    let known = em.ctx.global_slot_by_idx[&arm_global(em.ctx.bytecode, op)];
     push_ops(
         em,
         &[
@@ -307,10 +333,4 @@ pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, instr: &Instr) -> bool {
     emit_note(em, NOTE_EVALUATED);
     em.emit_bail(BAILOUT_GUARD);
     em.pop_end();
-    for &arg in args {
-        emit_indirect_apply(em, arm, arm, em.slot(arg));
-    }
-    em.f.instruction(&I::LocalGet(arm));
-    set_slot(em, dst);
-    true
 }

@@ -29,6 +29,8 @@ pub(crate) const BAILOUT_GUARD: i32 = 1;
 pub(crate) const BAILOUT_RAISE: i32 = 2;
 /// Each function kept its slots, and the interpreter goes on from there.
 pub(crate) const BAILOUT_LEAVE: i32 = 3;
+/// Each function up to a handler keeps what it still needs for the continuation.
+pub(crate) const BAILOUT_SUSPEND: i32 = 4;
 
 pub(crate) const HOOK_FORCE_TRAP: i32 = 1 << 0;
 pub(crate) const HOOK_FORCE_GUARD: i32 = 1 << 1;
@@ -56,8 +58,19 @@ pub(crate) const GL_STACK_BUDGET: u32 = 8;
 pub(crate) const GL_HEAP_BASE: u32 = 9;
 /// The list that the running generator makes.
 pub(crate) const GL_ITEMS: u32 = 10;
+/// The address of the innermost handler that native code installed, or 0.
+pub(crate) const GL_HANDLER: u32 = 11;
+/// The addresses of the handler and of the arm that `heap::resume::find` found.
+pub(crate) const GL_TARGET: u32 = 12;
+pub(crate) const GL_ARM: u32 = 13;
+/// The addresses of the first and the last part of the continuation so far.
+pub(crate) const GL_FIRST: u32 = 14;
+pub(crate) const GL_LAST: u32 = 15;
+/// What runs in the place of the handler, and what it gets instead of a continuation.
+pub(crate) const GL_ANSWER: u32 = 16;
+pub(crate) const GL_ARGUMENT: u32 = 17;
 /// The globals of the program, then the caches.
-pub(crate) const GL_CACHE_BASE: u32 = 11;
+pub(crate) const GL_CACHE_BASE: u32 = 18;
 
 pub(crate) const fn mem0(offset: u64, align: u32) -> MemArg {
     MemArg {

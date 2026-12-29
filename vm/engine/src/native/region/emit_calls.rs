@@ -138,9 +138,13 @@ impl FnEmitter<'_, '_> {
 pub(crate) fn emit_function_body(ctx: &mut EmitContext<'_>, code: usize, takes: Takes) -> Body {
     let (blocks, mut em) = new_fn_emitter(ctx, code, takes);
     let params = em.ctx.bytecode.functions[code].params.clone();
-    for (pidx, slot) in params.iter().enumerate() {
-        em.f.instruction(&Instruction::LocalGet(u32::try_from(pidx).expect("pidx")));
-        em.f.instruction(&Instruction::LocalSet(em.slot(*slot)));
+    if em.ctx.heap.rests.contains(code) {
+        heap::suspend::emit_start(&mut em, &params);
+    } else {
+        for (pidx, slot) in params.iter().enumerate() {
+            em.f.instruction(&Instruction::LocalGet(u32::try_from(pidx).expect("pidx")));
+            em.f.instruction(&Instruction::LocalSet(em.slot(*slot)));
+        }
     }
     item_views::emit_start(&mut em);
 
@@ -158,7 +162,8 @@ fn new_fn_emitter<'a, 'b>(
     Takes { item, closure }: Takes,
 ) -> (Vec<(usize, usize)>, FnEmitter<'a, 'b>) {
     let func = &ctx.bytecode.functions[code];
-    let param_count = u32::try_from(func.params.len()).expect("param_count fits u32");
+    let params = heap::params(ctx, code);
+    let param_count = u32::try_from(params).expect("param_count fits u32");
     let slots_base = param_count;
     let scratch_base = slots_base + u32::try_from(func.slots).expect("slots fits u32");
 
@@ -172,18 +177,7 @@ fn new_fn_emitter<'a, 'b>(
                     && ctx.facts.devirtualized_apply.get(&(code, pc)) == Some(&code))
         });
 
-    let has_list_cb = func.instructions.iter().any(|instr| match instr {
-        Instr::ListCb { .. }
-        | Instr::ListSortBy { .. }
-        | Instr::Try { .. }
-        | Instr::RefModify { .. }
-        | Instr::GenerateStrict { .. }
-        | Instr::Perform { .. }
-        | Instr::PerformScalar { .. }
-        | Instr::PerformUnitMemo { .. } => true,
-        Instr::Primitive { kind, .. } => matches!(kind, Intrinsic::List(_) | Intrinsic::ListRange),
-        _ => false,
-    });
+    let has_list_cb = func.instructions.iter().any(needs_locals);
     let extra_i64: u32 = if has_list_cb { 4 } else { 0 };
     let extra_i32: u32 = if has_list_cb { 8 } else { 0 };
     let i64_scratches = 3 + extra_i64;
@@ -203,7 +197,7 @@ fn new_fn_emitter<'a, 'b>(
         (u32::from(item.is_some()) + found.count(), ValType::I32),
         (found.count(), ValType::I64),
     ];
-    let mut f = Body::new(func.params.len(), locals);
+    let mut f = Body::new(params, locals);
     f.slots = slots_base..scratch_base;
 
     let cb_locals = has_list_cb.then(|| {
@@ -224,6 +218,7 @@ fn new_fn_emitter<'a, 'b>(
         ]
     });
 
+    let stops = heap::stops(ctx, code);
     let mut left_over = left_over(func);
     for held in left_over.values_mut() {
         held.retain(|slot| Some(*slot) != closure);
@@ -254,13 +249,30 @@ fn new_fn_emitter<'a, 'b>(
         lent: closure,
         blocks_count: blocks.len(),
         left_over,
-        exits: Exits::of(func),
+        exits: Exits::of(func, stops),
         bb_of_pc,
         dispatch_depth: 0,
         has_self_tail,
         self_tail_loop_depth: 0,
     };
     (blocks, em)
+}
+
+/// Whether the code of `instr` needs the locals for what runs functions.
+const fn needs_locals(instr: &Instr) -> bool {
+    match instr {
+        Instr::ListCb { .. }
+        | Instr::ListSortBy { .. }
+        | Instr::Try { .. }
+        | Instr::RefModify { .. }
+        | Instr::GenerateStrict { .. }
+        | Instr::Handle { .. }
+        | Instr::Perform { .. }
+        | Instr::PerformScalar { .. }
+        | Instr::PerformUnitMemo { .. } => true,
+        Instr::Primitive { kind, .. } => matches!(kind, Intrinsic::List(_) | Intrinsic::ListRange),
+        _ => false,
+    }
 }
 
 fn emit_body_blocks(em: &mut FnEmitter<'_, '_>, blocks: &[(usize, usize)]) {

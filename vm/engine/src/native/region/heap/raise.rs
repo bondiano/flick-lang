@@ -33,7 +33,10 @@ pub(super) fn raising(bytecode: &EnginePrepared, functions: &BTreeSet<usize>) ->
             | Instr::TailCall { code, .. }
             | Instr::Loop { code, .. }
             | Instr::GenerateStrict { code, .. } => raising.contains(code),
-            Instr::Apply { .. } | Instr::TailApply { .. } | Instr::Try { .. } => from_closures,
+            Instr::Apply { .. }
+            | Instr::TailApply { .. }
+            | Instr::Try { .. }
+            | Instr::Handle { .. } => from_closures,
             _ => false,
         };
         let more: Vec<_> = functions
