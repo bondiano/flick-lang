@@ -408,6 +408,12 @@ Every `+`, `-` and negation in the body must also stay within `Int`, not
 only the last result. `x + 1 - 1` gives `x` back for every `x`, but without
 `require (x < 2147483647)` it is [FLICK-T089](../errors/flick-t089/).
 
+A clause itself computes over the integers: `x + 1 > x` holds in a clause
+at every `x`. A function with a contract takes only `Int`s, so when a clause
+calls one, `flick prove` shows that each integer it passes is an `Int`. With
+`double (x + 1)` in a clause and nothing that bounds `x`, it reports
+[FLICK-T088](../errors/flick-t088/).
+
 ## Proof modules and `flick prove`
 
 Proofs may stand beside the definitions in any module, or in proof modules
