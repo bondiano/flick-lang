@@ -1297,6 +1297,56 @@ without committing to a target-specific physical ABI layout:
   value model has no floats or small fixed-width integers, so the
   simulation covers `Bool`, `Int32`, `Int64` and nested fields; the
   encodings of the rest are proved on their own.
+- **Flat lists (`vm/core/src/flat/{flat_items,flat_item_edits,list_append}.rs`)**:
+  a list of the Engine has one of two layouts. An ordinary one has its length
+  and then a pointer to an object for each item. A flat one keeps the fields of
+  its items side by side in one block: a header with its length and the number
+  of fields `k` of an item, two words with the header an item would have as an
+  object of its own, then `k` words for each item, so item `i` is the words
+  `[i * k, i * k + k)`. The list owns these values itself, and a drop of the
+  list releases each of them once. A list is flat only when all items have the
+  same header with one to eight fields: they are records of one shape, tuples of
+  one size, or values of a type with one constructor. The ordinary layout is
+  always allowed, and two lists with the same items are equal whichever layouts
+  they have. Building a flat list moves the fields out of items that nothing
+  else has and frees those objects; it copies the fields of the others and
+  counts each once more. Reading an item makes a new object with copies of its
+  fields, so reading it twice gives two objects. An iterator keeps the object
+  it made for an item and uses it for the next one, unless something else has
+  kept it too. A list with one owner is mapped in place, item by item, and
+  grows in place. Native code that uses only fields of an item reads them in the
+  list, and replaces them there when the list has one owner. An item with
+  another header turns the list into an ordinary one at the same address and
+  with the same count, so all other owners keep a valid list with the same
+  items. The Reference has ordinary lists only.
+  In Lean, `FlatPayload.flatList` models the payload and
+  `Formal/FlatHeap/FlatList.lean` the operations. As the Reference has an object
+  for each item and a flat list has none, no bijection of objects with equal
+  counts relates the two, and `FlatSim` leaves flat lists out. The proofs
+  compare what values stand for instead: `view` gives the immutable data of a
+  value to any depth, the same for both layouts, and `Means` relates it to a
+  Reference value. `Formal/FlatHeap/ItemWords.lean` proves the facts about words:
+  an item is where it was put, a put changes no other item, and appended words
+  are the items of both lists. `makeList_ok`, `readItem_ok`, `lendItem_ok`,
+  `takeItem_ok`, `putItem_ok`, `append_ok` and `boxItems_ok` prove for each
+  operation that the result is the right list or item, that every other owner
+  of any value sees the same data as before, and that the counts stay exact:
+  the count of each object is the number of pointers to it from fields and from
+  outside (`Counted`), so no object is left without a pointer to it, and none is
+  freed while there is one.
+  `takeItem_ok` needs the fields of the spare object to be no pointers, since
+  the words of the item replace them without a release; `putItem_ok` hands back
+  such an object. `Formal/FlatHeap/FlatListRef.lean` states the results in terms
+  of the ordinary lists of the Reference, starting from any heaps that `FlatSim`
+  relates (`means_of_flatSim`). Lean says nothing about the Rust code or the
+  native code itself; the tests in `flat_items_tests.rs` and the differential
+  suites check those. The model also leaves out block sizes and the move to a
+  larger block, memory limits, slices of lists, the builder that adds items to
+  a list one by one (`ListOut`), and scratch arenas. In an append it looks at the
+  count of the first list after it has released the second, and Rust before, so
+  the model may change a list in place where Rust copies it, such as one
+  appended to itself. It holds the words of a list with
+  one owner outside of the heap while they change.
 - **Explicit abstract lowering (`AggregatePolicy`)**:
   `perceus::lower_with_aggregates` and `perceus::lower_roots_with_aggregates`
   lower caller-selected types/constructors as `ValueRep::Aggregate` and attach
@@ -1663,6 +1713,7 @@ axioms `propext`, `Classical.choice`, `Quot.sound` only):
 | `Formal/Bytecode.lean` (`Syntax`, `Step`, `Translate`, `Run`, `Sim/*`) | `translate_correct`, `run_forward`, `run_backward`, `step_rel`, `stepOp_rel`, `start_rel` | Every memory program `p` with `translate p = .ok bp` (the base, unfused Engine translation), every state relation `StateRel p bp s b`, every host oracle, and every run: one step of `stepPure p` and one of `stepByte bp` are both stuck, both pure to related states, or the same host request with related continuations for every response (`step_rel`, over all 50 `MemOp` variants in `stepOp_rel`, `Dup`/`Drop`, `Return`/`Branch` and all non-running modes); runs of either machine are matched by runs of the other with the same host trace to related states (`run_forward`, `run_backward`); a call of any function from a state without frames, continuations or fibers starts both machines in related states (`start_rel`), so they halt with the same outcome after the same host trace (`translate_correct`). Intra-block peephole fusion, Rust's `prepare` itself (checked per program by `just model-certs`), and the Rust Engine executor are outside. |
 | `Formal/Bytecode/Opt/*` (`Sim/*`, `ClosedDict`, `ClosureSpec`, `ShortApply/*`, `OwnedProj`, `ScalarHandlers/*`, `TryUnitArm/*`, `Pipeline`) | `PassSim.compose_translate`, `poolClosedDicts_{sim,translate_correct}`, `specializeClosures_{sim,translate_correct}`, `shortApply_{sim,translate_correct}`, `ownedProjection_{sim,translate_correct}`, `scalarHandlers_{sim,translate_correct}`, `tryUnitArm_{sim,translate_correct}`, `optimizeAll_{sim,translate_correct}` (pinned in `Formal/Axioms/Bytecode.lean`) | Fuel-erased bidirectional trace-and-outcome simulation (`PassSim`) for all six Engine preparation optimization passes (`#981`) and their full 6-pass pipeline `optimizeAll`, composing directly with `translate_correct` from `#980` so any translated program and its optimized bytecode emit identical host traces and halt with the same outcome. Covers the Lean model passes; the Rust preparation passes, runtime guard implementations, and executor are validated by `vm/flick-vm/tests/engine_opt_benches.rs` and differential suites. |
 | `Formal/FlatHeap.lean` (`FlatHeap/{Layout,Sim}.lean`) | `FlatVal.taggedWord_tag_inj`, `flat{Construct,Match,Field,FieldSlot}_zero_string_allocs`, `{alloc,constructTagged,allocRecordShaped,allocClosure,flatDup}_preserves_flatSim`, `flatBytecode_{step,run}_refines` (pinned in `Formal/Axioms/Memory.lean`) | `#1820` Engine flat value/heap refinement: injective 8-byte NaN-boxed `FlatVal` encoding (`taggedWord_tag_inj`), zero heap string allocations for interned construct/match/field/field-slot operations, and a `FlatSim` simulation relation between `FlatHeap` and Reference `MemoryMachine.Heap` preserved by allocation, tagged construction, shaped records, closures, duplication, and bytecode execution (`flatBytecode_run_refines`). Covers the Lean model of flat layout and simulation; the Rust `FlatVal`/`FlatHeap` in `vm/core/src/flat/` and Engine executor are checked by unit and differential suites. |
+| `Formal/FlatHeap.lean` (`FlatHeap/{ItemWords,Counts,CountSteps,Data}.lean`, `FlatHeap/FlatList*.lean`) | `chunks_flatten`, `flatten_chunks`, `chunks_getElem?`, `chunks_putAt`, `chunks_append`, `itemAt_putAt_{self,ne}`, `box_in_place_reads`, `{release,takeApart}_counted`, `Counted.same_view`, `{makeList,readItem,lendItem,takeItem,putItem,append,boxItems}_ok`, `dropVal_flatList`, `means_of_flatSim`, `{makeList,readItem,lendItem,takeItem,putItem,mapItem,append,boxItems}_means`, `{makeList,readItem,lendItem,takeItem,putItem,append,boxItems}_zero_string_allocs` (pinned in `Formal/Axioms/FlatLists.lean`) | Lists that keep the fields of their items side by side: for every heap whose counts are exact and every set of other roots, each operation gives the list or item that the ordinary layout would, leaves the data of all other roots alone, keeps the count of every object equal to the number of pointers to it, and allocates no string. `takeItem_ok` and `putItem_ok` assume that the list has one owner, that the index is in range, and that the spare object holds no pointers. Covers the Lean model of the operations; the Rust in `vm/core/src/flat/` and the native code are checked by unit and differential suites. |
 | `Formal/HotSwap.lean` (`HotSwap/{Compat,Transfer,Migrate,Session}.lean`) | `subsumes_generalize_mono`, `not_subsumes_{narrow_poly,widen_effect,narrow_param_cap}`, `swap_preserves_cfgTy`, `swap_old_frame_and_new_call`, `migration_preserves_cfgTy`, `migration_in_place_preserves_cfgTy`, `migration_rollback_atomic`, `SessionOk.{exec,swap,migrate}`, `old_frame_well_typed_under_extended_store`, `hotSwap_progress_unaffected` | λFlick live-session calculus (`#989`): scheme-subsumption compatibility, two-version execution of suspended frames vs. new calls, typing preservation across compatible swaps and pure `Old -> New` state-cell migrations, and atomic rollback on migration failure or divergence. Covers the λFlick session model; Rust `VmSession` hot swap, cache invalidation, and `.fvm` images are checked differentially (see [sessions.md](sessions.md#3-live-hot-swap-and-typed-state-cell-migrations)). |
 
 ### 6.2 Translation & implementation assumptions, unsupported constructs, and executable counterexample regressions

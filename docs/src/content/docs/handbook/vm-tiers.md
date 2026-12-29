@@ -55,7 +55,12 @@ Flick separates those responsibilities over one shared semantic foundation:
   miss falls back cleanly to unspecialized bytecode. `List.set`,
   `List.map` and `List.map_indexed` change a list that nothing else has instead
   of making another one. A record update in the callback of a map then changes
-  the record too, if only the list had it. Reference always makes new ones.
+  the record too, if only the list had it. A list of records, of tuples or of
+  values of a type with one constructor, with up to 8 fields each, keeps the
+  fields of all items side by side, without an object for each item. The Engine
+  picks this layout from the first item while the program runs, so generic
+  functions work on such lists too. An item that looks different turns the list
+  into an ordinary one. Reference always makes new objects.
 - **Engine native code (`vm/engine/src/native/`, `--native on`, default with
   `native-regions` and in `flick-vm-wasm`):** Compiles only
   `verify_bytecode`-verified 32-bit integer loops (`IntLoopPlan`, including
@@ -494,6 +499,17 @@ variables, `Ref`, typed errors under `try` and iterators over lists are part of
 native code. So is a loop of a function that performs effects itself, as long as
 the turns of the loop do not: the Engine enters the loop natively and gets it
 back about every million units of fuel, which keeps interruption prompt.
+
+In a list that keeps the fields of its items side by side, native code reads
+and replaces them in place. That covers short functions given to `List.map`,
+`List.filter`, `List.fold_left` and the like that only use fields of the item,
+record and tuple patterns inside a list pattern, and the field reads that follow
+a step of a `for` loop or a `match` on `List.get` directly. An item that is
+needed as a whole, to be kept or passed on, gets an object of its own then. This
+costs time: 10,000 records are 25 objects instead of 20,025, and changing a
+field of each is about 1.1 times faster over 1,000 passes, but reading single
+records with `List.get` is 1.3 times slower. Without native code, work on such
+lists is up to 1.2 times slower.
 
 These stay in the interpreter:
 

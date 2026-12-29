@@ -152,6 +152,7 @@ pub(super) fn optimize_shared_suspension<'a>(
             .map(|(k, v)| (*k, v.clone()))
             .collect(),
         c_structs: program.c_structs.clone(),
+        sole_tags: program.sole_tags.clone(),
         no_alloc: program
             .no_alloc
             .iter()

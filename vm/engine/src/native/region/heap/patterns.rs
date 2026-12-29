@@ -4,6 +4,7 @@
 //! its type could meet is a bailout, which leaves the error to the interpreter.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use flick_core::ir::{EnumLit, Lit, Pat, Rep};
 use flick_core::types::Constructor;
@@ -14,143 +15,29 @@ use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::push_ops;
-use super::super::layout::TAG_MASK;
-use super::super::layout::mem0;
+use super::super::layout::{TAG_MASK, TAG_PTR, mem0};
+use super::FN_ITEM;
 use super::bigs::emit_is_big;
 use super::counts::address;
 use super::emit::{
-    FIRST_SLOT, bail_if, emit_expect_object, emit_field_slot, emit_tag, emit_view_of,
+    AUX, FIRST_SLOT, INLINE_KIND, SLOTS, bail_if, emit_expect_object, emit_field_index,
+    emit_has_tag, emit_no_constructor, emit_tag, emit_view_of, push_field, set_slot,
 };
-use super::make::{emit_constructor, set_pointer};
+use super::flat_items::is_flat;
+use super::item_views::{emit_find_fields, push_item_in_list};
+use super::make::{emit_constructor, push_pointer};
+use super::pattern_facts::{Bound, names, read_items};
 use super::slices::emit_rest;
-use super::strings::emit_is_literal;
+use super::strings::{emit_is_literal, emit_return_after_bailout};
 use super::wide::emit_is;
-use crate::opcode::{CompiledFunction, Instr};
-
-/// Whether there is code for `pattern`.
-pub(super) fn is_covered(pattern: &Pat) -> bool {
-    is_tested(pattern) && names(pattern).is_some()
-}
-
-fn is_tested(pattern: &Pat) -> bool {
-    match pattern {
-        Pat::Wild | Pat::Bind(_) => true,
-        Pat::As(inner, _) => is_tested(inner),
-        Pat::Lit(lit) => {
-            matches!(
-                lit,
-                Lit::String(_) | Lit::BigInt(_) | Lit::Int64(_) | Lit::UInt64(_)
-            ) || constant(lit).is_some()
-        }
-        Pat::Or(items) | Pat::Tuple(items) => items.iter().all(is_tested),
-        Pat::List(items, rest) => {
-            let is_whole = |rest: &Pat| matches!(rest, Pat::Wild | Pat::Bind(_));
-            items.iter().all(is_tested) && rest.as_deref().is_none_or(is_whole)
-        }
-        Pat::Record(fields) => fields.iter().all(|(_, field)| is_tested(field)),
-        Pat::Con(con, items) => {
-            let fits = match con.rep {
-                Rep::Tagged => items.len() == con.arity + con.dicts,
-                Rep::Unboxed => con.arity == 1 && con.dicts == 0 && items.len() == 1,
-                Rep::Literal(_) => items.is_empty(),
-                Rep::Typeof(_) => false,
-            };
-            fits && items.iter().all(is_tested)
-        }
-    }
-}
-
-/// What a name stands for.
-#[derive(Clone, Copy, PartialEq)]
-enum Bound {
-    Value,
-    /// The last items of a list.
-    Rest,
-}
-
-/// The names `pattern` binds, in order; `None` when it binds one twice, or the
-/// alternatives of a choice bind different ones.
-fn names(pattern: &Pat) -> Option<BTreeMap<&str, Bound>> {
-    let mut found = BTreeMap::new();
-    match pattern {
-        Pat::Wild | Pat::Lit(_) => {}
-        Pat::Bind(name) => {
-            found.insert(name.as_str(), Bound::Value);
-        }
-        Pat::As(inner, name) => {
-            found = names(inner)?;
-            if found.insert(name, Bound::Value).is_some() {
-                return None;
-            }
-        }
-        Pat::Or(alternatives) => {
-            let mut all = alternatives.iter().map(names);
-            found = all.next()??;
-            if !all.all(|other| other.as_ref() == Some(&found)) {
-                return None;
-            }
-        }
-        Pat::Tuple(items) | Pat::Con(_, items) => join_names(&mut found, items)?,
-        Pat::Record(fields) => join_names(&mut found, fields.iter().map(|(_, field)| field))?,
-        Pat::List(items, rest) => {
-            join_names(&mut found, items)?;
-            if let Some(Pat::Bind(name)) = rest.as_deref()
-                && found.insert(name, Bound::Rest).is_some()
-            {
-                return None;
-            }
-        }
-    }
-    Some(found)
-}
-
-fn join_names<'p>(
-    found: &mut BTreeMap<&'p str, Bound>,
-    patterns: impl IntoIterator<Item = &'p Pat>,
-) -> Option<()> {
-    for pattern in patterns {
-        for (name, bound) in names(pattern)? {
-            if found.insert(name, bound).is_some() {
-                return None;
-            }
-        }
-    }
-    Some(())
-}
-
-/// The numbers `function` needs locals for to run its tests.
-pub(in super::super) fn locals(function: &CompiledFunction) -> usize {
-    let patterns = function
-        .instructions
-        .iter()
-        .filter_map(|instr| match instr {
-            Instr::Match { pattern, .. }
-            | Instr::MatchFlag { pattern, .. }
-            | Instr::MatchBranch { pattern, .. } => Some(&**pattern),
-            _ => None,
-        });
-    patterns.map(most_locals).max().unwrap_or(0)
-}
-
-/// A local for each value inside, and two for each name.
-fn most_locals(pattern: &Pat) -> usize {
-    let inside = |patterns: &[Pat]| patterns.iter().map(|item| 1 + most_locals(item)).sum();
-    match pattern {
-        Pat::Wild | Pat::Lit(_) => 0,
-        Pat::Bind(_) => 2,
-        Pat::As(inner, _) => 2 + most_locals(inner),
-        Pat::Or(items) | Pat::Tuple(items) | Pat::Con(_, items) => inside(items),
-        Pat::List(items, rest) => {
-            inside(items) + rest.as_deref().map_or(0, |rest| 1 + most_locals(rest))
-        }
-        Pat::Record(fields) => fields.iter().map(|(_, field)| 1 + most_locals(field)).sum(),
-    }
-}
 
 /// The locals of one test.
 struct Locals<'p> {
     /// The first local for each name. A rest has one more, for its place.
     names: BTreeMap<&'p str, (Bound, u32)>,
+    /// The items of flat lists, which are objects of their own for the test. One
+    /// that is not there yet is 0.
+    items: Range<u32>,
     next: u32,
 }
 
@@ -159,15 +46,28 @@ impl Locals<'_> {
         self.next += 1;
         self.next - 1
     }
+
+    /// Drops the objects made for the test.
+    fn drop_items(self, em: &mut FnEmitter<'_, '_>) {
+        for item in self.items {
+            em.drop_value(item);
+        }
+    }
 }
 
 /// Leaves whether the value in `object` matches `pattern`, and if so, puts what
 /// the pattern binds into locals.
 fn emit_test<'p>(em: &mut FnEmitter<'_, '_>, object: usize, pattern: &'p Pat) -> Locals<'p> {
+    let first = em.pattern_locals;
+    let end = first + read_items(pattern);
     let mut locals = Locals {
         names: BTreeMap::new(),
-        next: em.pattern_locals,
+        items: first..first,
+        next: end,
     };
+    for item in first..end {
+        push_ops(em, &[I::I64Const(0), I::LocalSet(item)]);
+    }
     for (name, bound) in names(pattern).expect("a covered pattern") {
         let first = locals.take();
         if bound == Bound::Rest {
@@ -189,7 +89,7 @@ fn emit_test<'p>(em: &mut FnEmitter<'_, '_>, object: usize, pattern: &'p Pat) ->
 
 /// Leaves whether the value in `object` matches `pattern`.
 pub(super) fn emit_match(em: &mut FnEmitter<'_, '_>, object: usize, pattern: &Pat) {
-    emit_test(em, object, pattern);
+    emit_test(em, object, pattern).drop_items(em);
 }
 
 /// Makes what `Instr::Match` gives: whether `pattern` matches, then the values
@@ -221,7 +121,11 @@ pub(super) fn emit_bindings(em: &mut FnEmitter<'_, '_>, dst: usize, object: usiz
     em.push_else();
     emit_constructor(em, TAG_MATCH, 1, &[matches]);
     em.pop_end();
-    set_pointer(em, dst);
+    push_pointer(em);
+    em.f.instruction(&I::LocalSet(matches));
+    locals.drop_items(em);
+    em.f.instruction(&I::LocalGet(matches));
+    set_slot(em, dst);
 }
 
 /// Goes on when the local `value` matches `pattern`, and otherwise leaves the
@@ -304,24 +208,143 @@ fn test<'p>(
         }
         Pat::List(items, rest) => {
             test_list(em, locals, value, items.len(), rest.as_deref(), failed);
-            test_items(em, locals, items, failed);
+            test_list_items(em, locals, items, failed);
         }
         Pat::Record(fields) => {
             em.f.instruction(&I::LocalGet(value));
             emit_expect_object(em, OBJ_RECORD);
-            let read = (fields.iter())
-                .filter(|(_, field)| !matches!(field, Pat::Wild))
-                .map(|(name, field)| {
-                    let local = locals.take();
-                    emit_field_slot(em, FieldId::intern(name));
-                    push_ops(em, &[I::I64Load(mem0(FIRST_SLOT, 3)), I::LocalSet(local)]);
-                    (local, field)
-                })
-                .collect::<Vec<_>>();
-            for (value, field) in read {
-                test(em, locals, value, field, failed);
-            }
+            test_fields(em, locals, fields, em.s_i32_1, failed);
         }
+    }
+}
+
+/// Tests the `fields` of the record at `record`, which has the header at `s_i32_1`.
+fn test_fields<'p>(
+    em: &mut FnEmitter<'_, '_>,
+    locals: &mut Locals<'p>,
+    fields: &'p [(String, Pat)],
+    record: u32,
+    failed: u32,
+) {
+    let read = (fields.iter())
+        .filter(|(_, field)| !matches!(field, Pat::Wild))
+        .map(|(name, field)| {
+            let local = locals.take();
+            emit_field_index(em, FieldId::intern(name));
+            push_field(em, record);
+            push_ops(em, &[I::I64Load(mem0(FIRST_SLOT, 3)), I::LocalSet(local)]);
+            (local, field)
+        })
+        .collect::<Vec<_>>();
+    for (value, field) in read {
+        test(em, locals, value, field, failed);
+    }
+}
+
+/// Whether a test of `pattern` only reads the fields of an item, which then needs no
+/// object.
+fn reads_fields(pattern: &Pat) -> bool {
+    match pattern {
+        Pat::Record(_) => true,
+        Pat::Tuple(items) => !items.is_empty(),
+        _ => false,
+    }
+}
+
+/// Sets the local `value` to where the item `at` of the list at `object` is, as
+/// [`push_item_in_list`] has it, also when the item is an object.
+fn emit_find_in_list(em: &mut FnEmitter<'_, '_>, object: u32, at: &[I<'_>], value: u32) {
+    push_ops(em, &is_flat(object));
+    em.push_if(BlockType::Result(ValType::I64));
+    push_item_in_list(em, object, at);
+    em.push_else();
+    push_slot(em, object, at);
+    em.f.instruction(&I::LocalTee(value));
+    emit_has_tag(em, TAG_PTR);
+    em.f.instruction(&I::I32Eqz);
+    bail_if(em);
+    push_ops(
+        em,
+        &[
+            I::LocalGet(value),
+            I::I64Const(32),
+            I::I64Shl,
+            I::LocalGet(value),
+            I::I32WrapI64,
+            I::I64ExtendI32U,
+            I::I64Or,
+        ],
+    );
+    em.pop_end();
+    em.f.instruction(&I::LocalSet(value));
+}
+
+/// Leaves the word `at` of the list at `object`.
+fn push_slot(em: &mut FnEmitter<'_, '_>, object: u32, at: &[I<'_>]) {
+    em.f.instruction(&I::LocalGet(object));
+    push_ops(em, at);
+    push_ops(
+        em,
+        &[
+            I::I32Const(3),
+            I::I32Shl,
+            I::I32Add,
+            I::I64Load(mem0(FIRST_SLOT, 3)),
+        ],
+    );
+}
+
+/// Like [`test`] for a pattern that [`reads_fields`] and an item that
+/// [`emit_find_in_list`] found.
+fn test_in_list<'p>(
+    em: &mut FnEmitter<'_, '_>,
+    locals: &mut Locals<'p>,
+    item: u32,
+    pattern: &'p Pat,
+    failed: u32,
+) {
+    let (header, place) = (em.s_i32_1, em.s_i32_0);
+    emit_find_fields(em, item, place);
+    address(&mut em.f, item);
+    push_ops(
+        em,
+        &[
+            I::LocalTee(header),
+            I::I32Load(mem0(0, 2)),
+            I::I32Const(INLINE_KIND),
+            I::I32And,
+            I::LocalSet(em.s_i32_2),
+        ],
+    );
+    match pattern {
+        Pat::Record(fields) => {
+            let kind = I::I32Const(i32::from(OBJ_RECORD));
+            push_ops(em, &[I::LocalGet(em.s_i32_2), kind, I::I32Ne]);
+            bail_if(em);
+            test_fields(em, locals, fields, place, failed);
+        }
+        Pat::Tuple(items) => {
+            emit_no_constructor(em);
+            push_ops(
+                em,
+                &[
+                    I::LocalGet(header),
+                    I::I32Load(mem0(AUX, 2)),
+                    I::I32Const(TAG_TUPLE.raw().cast_signed()),
+                    I::I32Ne,
+                    I::I32Or,
+                    I::LocalGet(header),
+                    I::I32Load16U(mem0(SLOTS, 1)),
+                    I::I32Const(i32::try_from(items.len()).expect("items fit i32")),
+                    I::I32Ne,
+                    I::I32Or,
+                ],
+            );
+            bail_if(em);
+            push_ops(em, &[I::LocalGet(place), I::LocalSet(em.s_i32_1)]);
+            test_items(em, locals, items, failed);
+        }
+        _ => unreachable!("a pattern that reads fields"),
     }
 }
 
@@ -363,6 +386,56 @@ fn test_items<'p>(
     }
 }
 
+/// Like [`test_items`] for the list with its items at `s_i32_1`, from the one with
+/// the index `s_i32_2` on.
+fn test_list_items<'p>(
+    em: &mut FnEmitter<'_, '_>,
+    locals: &mut Locals<'p>,
+    items: &'p [Pat],
+    failed: u32,
+) {
+    let (object, first) = (em.s_i32_1, em.s_i32_2);
+    let read = ((0..).zip(items))
+        .filter(|(_, item)| !matches!(item, Pat::Wild))
+        .map(|(at, item)| {
+            let value = locals.take();
+            let at = [I::LocalGet(first), I::I32Const(at), I::I32Add];
+            if reads_fields(item) {
+                emit_find_in_list(em, object, &at, value);
+                return (value, item);
+            }
+            let made = locals.items.end;
+            locals.items.end += 1;
+            push_ops(em, &is_flat(object));
+            em.push_if(BlockType::Empty);
+            em.f.instruction(&I::LocalGet(object));
+            push_ops(em, &at);
+            push_ops(
+                em,
+                &[
+                    I::I32Const(0),
+                    I::Call(FN_ITEM),
+                    I::LocalTee(made),
+                    I::LocalSet(value),
+                ],
+            );
+            emit_return_after_bailout(em);
+            em.push_else();
+            push_slot(em, object, &at);
+            em.f.instruction(&I::LocalSet(value));
+            em.pop_end();
+            (value, item)
+        })
+        .collect::<Vec<_>>();
+    for (value, item) in read {
+        if reads_fields(item) {
+            test_in_list(em, locals, value, item, failed);
+        } else {
+            test(em, locals, value, item, failed);
+        }
+    }
+}
+
 fn test_constructor(em: &mut FnEmitter<'_, '_>, value: u32, con: &Constructor, failed: u32) {
     let tag = TagId::intern(&format!("{}.{}.{}", con.module, con.ty, con.name));
     emit_tag(em, value);
@@ -392,8 +465,9 @@ fn test_constructor(em: &mut FnEmitter<'_, '_>, value: u32, con: &Constructor, f
     bail_if(em);
 }
 
-/// Tests the length of the list in `value` for `items` of them and a `rest`, and
-/// puts the address of the first item, short of a header, into `s_i32_1`.
+/// Tests the length of the list in `value` for `items` of them and a `rest`. The
+/// address of the object with the items is in `s_i32_1` then, and the index of the
+/// first of them in `s_i32_2`.
 fn test_list(
     em: &mut FnEmitter<'_, '_>,
     locals: &Locals<'_>,
@@ -432,29 +506,18 @@ fn test_list(
             ],
         );
     }
-    push_ops(
-        em,
-        &[
-            I::LocalGet(em.s_i32_1),
-            I::LocalGet(em.s_i32_2),
-            I::I32Const(3),
-            I::I32Shl,
-            I::I32Add,
-            I::LocalSet(em.s_i32_1),
-        ],
-    );
 }
 
 /// What a value is compared with.
 #[derive(Clone, Copy)]
-enum Constant {
+pub(super) enum Constant {
     /// A value whose low half tells it from the others of its type.
     Bits(FlatVal),
     Float(f64),
     Float32(f32),
 }
 
-fn constant(lit: &Lit) -> Option<Constant> {
+pub(super) fn constant(lit: &Lit) -> Option<Constant> {
     Some(Constant::Bits(match *lit {
         Lit::Unit => FlatVal::UNIT,
         Lit::Bool(value) => FlatVal::from_bool(value),

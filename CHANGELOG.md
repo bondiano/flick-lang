@@ -115,6 +115,13 @@ break programs.
   used to copy the list each time. `List.map` does so too, with the list and the
   records in it: a pass over 10,000 rows makes no new objects for them and is
   four times faster.
+- On the VM, a list of records, of tuples or of values of a type with one
+  constructor [keeps their fields side by side](docs/src/content/docs/handbook/vm-tiers.md),
+  without an object for each item, if an item has up to 8 fields. 10,000 rows
+  are 25 objects in all and were 20,025. Native code that changes a long list of
+  records many times is about 1.1 times faster. Programs that take single records
+  out of a list as a whole are up to 1.3 times slower, and interpreted code on
+  such lists up to 1.2 times.
 - [`Stream.Keyed`](docs/src/content/docs/reference/ui.md) keeps the rows a
   query selects, their count and their totals up to date from changes of
   single rows, without reading the others again. `Atom.keyed` shows such a

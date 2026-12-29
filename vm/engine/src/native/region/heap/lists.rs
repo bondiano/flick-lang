@@ -1,48 +1,39 @@
-//! Joining lists, adding items to new ones and leaving items out.
+//! Where the items of lists are, and adding items to new lists.
 
-use flick_vm_core::flat::{EXACT_WORDS, HEADER_WORDS, OBJ_LIST, OBJ_LIST_SLICE, pack_word0};
+use flick_vm_core::flat::{
+    EXACT_WORDS, HEADER_WORDS, ITEM_HEADER_WORDS, OBJ_LIST, OBJ_LIST_SLICE, pack_word0,
+};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use super::super::body::Body;
-use super::super::emit_calls::FnEmitter;
-use super::super::emit_ops_arith::push_ops;
 use super::super::layout::mem0;
-use super::counts::{COUNT, NEW_POINTER, address, charge_items, drop, dup, is_new, push};
-use super::emit::{AUX, FIRST_SLOT, set_slot};
+use super::counts::{NEW_POINTER, address, dup, push};
+use super::emit::{AUX, FIRST_SLOT, SLOTS};
+use super::flat_items::{FIRST_ITEM, is_flat};
 use super::objects::{expect_pointer, find_cap, give_up};
-use super::strings::emit_return_after_bailout;
-use super::{FN_ALLOC, FN_APPEND, FN_RELEASE};
+use super::{FN_ALLOC, FN_BOX, FN_FITS, FN_RELEASE, FN_SPLIT, FN_START};
 
 const EMPTY: BlockType = BlockType::Empty;
-/// Puts the address of the first item of the list in the local `list` into
-/// `first` and their count into `len`. The object with the items goes to
-/// `object`. Clobbers `items`.
-fn find_items(f: &mut Body, list: u32, object: u32, first: u32, len: u32, items: u32) {
-    let is_slice = [
-        I::LocalGet(object),
-        I::I32Load8U(mem0(0, 0)),
-        I::I32Const(i32::from(OBJ_LIST_SLICE)),
-        I::I32Eq,
-    ];
+
+/// Puts the address of the object with the items of the list in the local `list`
+/// into `object`, the index of the first of them into `first` and their count
+/// into `len`. Clobbers `items`.
+pub(super) fn find_items(f: &mut Body, list: u32, object: u32, first: u32, len: u32, items: u32) {
     expect_pointer(f, list, object, I::I64Const(0));
     push(
         f,
         &[
             I::I32Const(0),
             I::LocalSet(first),
-            I::I32Const(-1),
-            I::LocalSet(len),
-        ],
-    );
-    push(f, &is_slice);
-    push(
-        f,
-        &[
-            I::If(EMPTY),
             I::LocalGet(object),
             I::I32Load(mem0(AUX, 2)),
-            I::I32Const(3),
-            I::I32Shl,
+            I::LocalSet(len),
+            I::LocalGet(object),
+            I::I32Load8U(mem0(0, 0)),
+            I::I32Const(i32::from(OBJ_LIST_SLICE)),
+            I::I32Eq,
+            I::If(EMPTY),
+            I::LocalGet(len),
             I::LocalSet(first),
             I::LocalGet(object),
             I::I32Load(mem0(FIRST_SLOT + 8, 2)),
@@ -53,43 +44,78 @@ fn find_items(f: &mut Body, list: u32, object: u32, first: u32, len: u32, items:
         ],
     );
     expect_pointer(f, items, object, I::I64Const(0));
+    f.instruction(&I::End);
     push(
         f,
         &[
-            I::End,
             I::LocalGet(object),
             I::I32Load8U(mem0(0, 0)),
             I::I32Const(i32::from(OBJ_LIST)),
             I::I32Ne,
-            I::If(EMPTY),
         ],
     );
+    push(f, &is_flat(object));
+    push(f, &[I::I32Eqz, I::I32And, I::If(EMPTY)]);
     give_up(f, I::I64Const(0));
+    f.instruction(&I::End);
+}
+
+/// The locals that tell where the items of a list are.
+#[derive(Clone, Copy)]
+pub(super) struct Items {
+    pub(super) list: u32,
+    pub(super) object: u32,
+    pub(super) first: u32,
+    pub(super) len: u32,
+}
+
+/// Puts the words of an item of the list at `object` into `stride`.
+pub(super) fn find_stride(f: &mut Body, object: u32, stride: u32) {
+    push(f, &is_flat(object));
     push(
         f,
         &[
-            I::End,
-            I::LocalGet(len),
-            I::I32Const(-1),
-            I::I32Eq,
-            I::If(EMPTY),
+            I::If(BlockType::Result(ValType::I32)),
             I::LocalGet(object),
-            I::I32Load(mem0(AUX, 2)),
-            I::LocalSet(len),
+            I::I32Load16U(mem0(SLOTS, 1)),
+            I::Else,
+            I::I32Const(1),
             I::End,
-            I::LocalGet(object),
-            I::I32Const(FIRST_SLOT as i32),
-            I::I32Add,
-            I::LocalGet(first),
-            I::I32Add,
-            I::LocalSet(first),
+            I::LocalSet(stride),
         ],
     );
 }
 
-/// Copies `len` items from the address `from` to `to`, and leaves both after the
+/// Leaves the count of words between the header of the list at `object` and its
+/// first item.
+pub(super) fn push_words_before(f: &mut Body, object: u32) {
+    push(f, &is_flat(object));
+    push(f, &[I::I32Const(1), I::I32Shl]);
+}
+
+/// Leaves the address of the item `at` of the list at `object`.
+pub(super) fn push_item(f: &mut Body, object: u32, stride: u32, at: u32) {
+    push_words_before(f, object);
+    push(
+        f,
+        &[
+            I::LocalGet(at),
+            I::LocalGet(stride),
+            I::I32Mul,
+            I::I32Add,
+            I::I32Const(HEADER_WORDS as i32),
+            I::I32Add,
+            I::I32Const(3),
+            I::I32Shl,
+            I::LocalGet(object),
+            I::I32Add,
+        ],
+    );
+}
+
+/// Copies `len` values from the address `from` to `to`, and leaves both after the
 /// last. Clobbers `len`, `item` and `object`.
-fn copy_items(f: &mut Body, from: u32, to: u32, len: u32, item: u32, object: u32) {
+pub(super) fn copy_items(f: &mut Body, from: u32, to: u32, len: u32, item: u32, object: u32) {
     push(
         f,
         &[
@@ -122,7 +148,7 @@ fn copy_items(f: &mut Body, from: u32, to: u32, len: u32, item: u32, object: u32
 
 /// Rounds the local `words` up to a size of blocks: `block_size`. Clobbers
 /// `power`.
-fn round_up(f: &mut Body, words: u32, power: u32) {
+pub(super) fn round_up(f: &mut Body, words: u32, power: u32) {
     let halfway = [
         I::LocalGet(power),
         I::I32Const(2),
@@ -157,7 +183,7 @@ fn round_up(f: &mut Body, words: u32, power: u32) {
 
 /// Takes a block of the size `words`, whose address goes to `object`, or
 /// returns.
-fn take_block(f: &mut Body, object: u32, words: u32) {
+pub(super) fn take_block(f: &mut Body, object: u32, words: u32) {
     push(
         f,
         &[
@@ -173,123 +199,64 @@ fn take_block(f: &mut Body, object: u32, words: u32) {
     );
 }
 
-/// Makes a list with room for `total` items, which are not there yet. Its
-/// address goes to `object`. Rounds up `words`, the size it needs, and clobbers
-/// `scratch`.
-fn emit_new(f: &mut Body, object: u32, words: u32, total: u32, scratch: u32) {
-    round_up(f, words, scratch);
-    take_block(f, object, words);
+/// Makes a list without items, whose address goes to `object`, or returns.
+pub(super) fn emit_new_empty(f: &mut Body, object: u32) {
+    push(f, &[I::I32Const(HEADER_WORDS as i32), I::LocalSet(object)]);
+    take_block(f, object, object);
     push(
         f,
         &[
             I::LocalGet(object),
             I::I64Const(pack_word0(OBJ_LIST, 0, 0, 1).cast_signed()),
             I::I64Store(mem0(0, 3)),
-        ],
-    );
-    set_len(f, object, total);
-}
-
-/// Takes two lists and returns the items of both. They are added to the first
-/// one when it is new and nothing else has it.
-pub(super) fn append() -> Body {
-    let (left, right) = (0, 1);
-    let (object, left_first, left_len, right_first, right_len) = (2, 3, 4, 5, 6);
-    let (to, total, words, scratch, count) = (7, 8, 9, 10, 11);
-    let item = 12;
-    let mut f = Body::new(2, [(10, ValType::I32), (1, ValType::I64)]);
-    find_items(&mut f, right, object, right_first, right_len, item);
-    find_items(&mut f, left, object, left_first, left_len, item);
-    for (len, empty, other) in [(right_len, right, left), (left_len, left, right)] {
-        push(&mut f, &[I::LocalGet(len), I::I32Eqz, I::If(EMPTY)]);
-        drop(&mut f, empty, scratch, count);
-        push(&mut f, &[I::LocalGet(other), I::Return, I::End]);
-    }
-    push(
-        &mut f,
-        &[
-            I::LocalGet(left_len),
-            I::LocalGet(right_len),
-            I::I32Add,
-            I::LocalTee(total),
-            I::I32Const(HEADER_WORDS as i32),
-            I::I32Add,
-            I::LocalSet(words),
-        ],
-    );
-
-    // nothing else has the first list
-    is_new(&mut f, left);
-    f.instruction(&I::If(BlockType::Result(ValType::I32)));
-    address(&mut f, left);
-    push(
-        &mut f,
-        &[
             I::LocalGet(object),
-            I::I32Eq,
-            I::LocalGet(object),
-            I::I32Load(mem0(COUNT, 2)),
-            I::I32Const(1),
-            I::I32Eq,
-            I::I32And,
-            I::Else,
             I::I32Const(0),
-            I::End,
-            I::If(EMPTY),
+            I::I32Store(mem0(AUX, 2)),
         ],
     );
-    make_room(&mut f, object, words, to, scratch);
-    push(
-        &mut f,
-        &[
-            I::LocalGet(object),
-            I::I32Const(FIRST_SLOT as i32),
-            I::I32Add,
-            I::LocalGet(left_len),
-            I::I32Const(3),
-            I::I32Shl,
-            I::I32Add,
-            I::LocalSet(to),
-        ],
-    );
-    charge_items(&mut f, right_len);
-    copy_items(&mut f, right_first, to, right_len, item, scratch);
-    set_len(&mut f, object, total);
-    drop(&mut f, right, scratch, count);
-    push_pointer_to(&mut f, object);
-    push(&mut f, &[I::Return, I::End]);
-
-    emit_new(&mut f, object, words, total, scratch);
-    push(
-        &mut f,
-        &[
-            I::LocalGet(object),
-            I::I32Const(FIRST_SLOT as i32),
-            I::I32Add,
-            I::LocalSet(to),
-        ],
-    );
-    charge_items(&mut f, total);
-    copy_items(&mut f, left_first, to, left_len, item, scratch);
-    copy_items(&mut f, right_first, to, right_len, item, scratch);
-    drop(&mut f, left, scratch, count);
-    drop(&mut f, right, scratch, count);
-    push_pointer_to(&mut f, object);
-    f.instruction(&I::End);
-    f
 }
 
 /// Adds an item to a list that nothing else has, and returns the list.
 pub(super) fn add() -> Body {
     let (list, item) = (0, 1);
-    let (object, len, words, bigger, scratch) = (2, 3, 4, 5, 6);
-    let mut f = Body::new(2, [(5, ValType::I32)]);
+    let (object, len, words, bigger, scratch, used) = (2, 3, 4, 5, 6, 7);
+    let mut f = Body::new(2, [(6, ValType::I32)]);
     address(&mut f, list);
     push(
         &mut f,
         &[
             I::LocalTee(object),
             I::I32Load(mem0(AUX, 2)),
+            I::LocalTee(len),
+            I::I32Eqz,
+        ],
+    );
+    // the first item tells the layout
+    push(&mut f, &is_flat(object));
+    push(
+        &mut f,
+        &[
+            I::I32Eqz,
+            I::I32And,
+            I::If(EMPTY),
+            I::LocalGet(item),
+            I::I32Const(1),
+            I::Call(FN_START),
+            I::LocalTee(bigger),
+            I::If(EMPTY),
+            I::LocalGet(object),
+            I::Call(FN_RELEASE),
+            I::LocalGet(bigger),
+            I::LocalSet(object),
+            I::End,
+            I::End,
+        ],
+    );
+    add_to_flat(&mut f, item, object, len, [words, bigger, scratch, used]);
+    push(
+        &mut f,
+        &[
+            I::LocalGet(len),
             I::I32Const(1),
             I::I32Add,
             I::LocalTee(len),
@@ -298,7 +265,7 @@ pub(super) fn add() -> Body {
             I::LocalSet(words),
         ],
     );
-    make_room(&mut f, object, words, bigger, scratch);
+    make_room(&mut f, object, words, bigger, [scratch, used]);
     push(
         &mut f,
         &[
@@ -318,7 +285,72 @@ pub(super) fn add() -> Body {
     f
 }
 
-fn set_len(f: &mut Body, object: u32, len: u32) {
+/// Returns the list at `object` with the local `item` added when it is flat and
+/// the item fits. Otherwise the list is ordinary after this.
+fn add_to_flat(f: &mut Body, item: u32, object: u32, len: u32, scratch: [u32; 4]) {
+    let [words, bigger, scratch, used] = scratch;
+    push(f, &is_flat(object));
+    push(
+        f,
+        &[
+            I::If(EMPTY),
+            I::LocalGet(item),
+            I::LocalGet(object),
+            I::Call(FN_FITS),
+            I::If(EMPTY),
+            I::LocalGet(object),
+            I::I32Load16U(mem0(SLOTS, 1)),
+            I::LocalGet(len),
+            I::I32Const(1),
+            I::I32Add,
+            I::I32Mul,
+            I::I32Const((HEADER_WORDS + ITEM_HEADER_WORDS) as i32),
+            I::I32Add,
+            I::LocalSet(words),
+        ],
+    );
+    make_room(f, object, words, bigger, [scratch, used]);
+    push(
+        f,
+        &[
+            I::LocalGet(item),
+            I::LocalGet(object),
+            I::LocalGet(object),
+            I::I32Load16U(mem0(SLOTS, 1)),
+            I::LocalGet(len),
+            I::I32Mul,
+            I::I32Const(3),
+            I::I32Shl,
+            I::I32Add,
+            I::I32Const(FIRST_ITEM as i32),
+            I::I32Add,
+            I::Call(FN_SPLIT),
+            I::LocalGet(len),
+            I::I32Const(1),
+            I::I32Add,
+            I::LocalSet(len),
+        ],
+    );
+    set_len(f, object, len);
+    push_pointer_to(f, object);
+    push(
+        f,
+        &[
+            I::Return,
+            I::End,
+            I::LocalGet(object),
+            I::Call(FN_BOX),
+            I::I32Eqz,
+            I::If(EMPTY),
+            I::I64Const(0),
+            I::Return,
+            I::End,
+            I::End,
+        ],
+    );
+}
+
+pub(super) fn set_len(f: &mut Body, object: u32, len: u32) {
     push(
         f,
         &[
@@ -330,7 +362,7 @@ fn set_len(f: &mut Body, object: u32, len: u32) {
 }
 
 /// Leaves a pointer to the new object at the address in the local `object`.
-fn push_pointer_to(f: &mut Body, object: u32) {
+pub(super) fn push_pointer_to(f: &mut Body, object: u32) {
     push(
         f,
         &[
@@ -348,7 +380,13 @@ fn push_pointer_to(f: &mut Body, object: u32) {
 /// its own has `words` of them. The new one has room for as many items again, so
 /// a list that grows is not copied each time. The caller sets its length.
 /// Clobbers the locals after `object`.
-fn make_room(f: &mut Body, object: u32, words: u32, bigger: u32, scratch: u32) {
+pub(super) fn make_room(
+    f: &mut Body,
+    object: u32,
+    words: u32,
+    bigger: u32,
+    [scratch, used]: [u32; 2],
+) {
     find_cap(f, object, scratch);
     push(
         f,
@@ -357,9 +395,20 @@ fn make_room(f: &mut Body, object: u32, words: u32, bigger: u32, scratch: u32) {
             I::LocalGet(words),
             I::I32LtU,
             I::If(EMPTY),
-            I::LocalGet(words),
+        ],
+    );
+    find_stride(f, object, used);
+    push_words_before(f, object);
+    push(
+        f,
+        &[
             I::LocalGet(object),
             I::I32Load(mem0(AUX, 2)),
+            I::LocalGet(used),
+            I::I32Mul,
+            I::I32Add,
+            I::LocalTee(used),
+            I::LocalGet(words),
             I::I32Add,
             I::LocalSet(words),
         ],
@@ -369,7 +418,7 @@ fn make_room(f: &mut Body, object: u32, words: u32, bigger: u32, scratch: u32) {
     push(
         f,
         &[
-            // the first word tells the kind and the count of pointers, one
+            // the first word tells the layout and the count of pointers, one
             I::LocalGet(bigger),
             I::LocalGet(object),
             I::I64Load(mem0(0, 3)),
@@ -380,8 +429,7 @@ fn make_room(f: &mut Body, object: u32, words: u32, bigger: u32, scratch: u32) {
             I::LocalGet(object),
             I::I32Const(FIRST_SLOT as i32),
             I::I32Add,
-            I::LocalGet(object),
-            I::I32Load(mem0(AUX, 2)),
+            I::LocalGet(used),
             I::I32Const(3),
             I::I32Shl,
             I::MemoryCopy {
@@ -399,15 +447,4 @@ fn make_room(f: &mut Body, object: u32, words: u32, bigger: u32, scratch: u32) {
             I::End,
         ],
     );
-}
-
-/// `left ++ right`.
-pub(super) fn emit_append(em: &mut FnEmitter<'_, '_>, dst: usize, left: usize, right: usize) {
-    let (left, right) = (em.slot(left), em.slot(right));
-    push_ops(
-        em,
-        &[I::LocalGet(left), I::LocalGet(right), I::Call(FN_APPEND)],
-    );
-    set_slot(em, dst);
-    emit_return_after_bailout(em);
 }

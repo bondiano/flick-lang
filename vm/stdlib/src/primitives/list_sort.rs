@@ -222,6 +222,7 @@ pub fn start_sort_by_on<H: ListVmHeap>(
         let _ = heap.drop_vals(vec![cmp, list]);
         return Err(err);
     }
+    let list = heap.list_of_objects(list)?;
     let reps = match heap.slice_reps(&list) {
         Ok(reps) => reps,
         Err(err) => {
