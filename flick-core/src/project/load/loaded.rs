@@ -162,8 +162,8 @@ impl Loaded {
 }
 
 impl Loader<'_> {
-    /// Whether this run is in `Mode::Prove` and at least one selected root
-    /// module declares a contract.
+    /// Whether this run proves contracts and at least one selected root module
+    /// declares one.
     #[cfg(not(feature = "contracts"))]
     #[expect(clippy::unused_self, reason = "the signature of the capability")]
     pub(super) fn has_selected_contracts(&self) -> bool {
@@ -172,7 +172,7 @@ impl Loader<'_> {
 
     #[cfg(feature = "contracts")]
     pub(super) fn has_selected_contracts(&self) -> bool {
-        self.mode == Mode::Prove
+        self.mode.proves_contracts()
             && self
                 .modules
                 .iter()
@@ -192,7 +192,7 @@ impl Loader<'_> {
                 .map_or(self.sources.get(m.file).text.as_str(), |e| e.text.as_str());
             m.collect_contract_names(text, &mut self.all_contracted);
         }
-        self.verified_contracts
+        self.checked_contracts
             .resize_with(self.modules.len(), Vec::new);
         if self.modules.iter().any(Loaded::has_proofs) || self.has_selected_contracts() {
             self.lowered.get_or_insert_with(Vec::new);

@@ -208,8 +208,8 @@ pub type Proven = (LoweredProof, ProofInfo);
 
 /// What a proof or contract check reads: the built-in modules, the IR of the
 /// modules of the run, the proofs of its proof modules, every contracted
-/// function declared in the run, and the verified contract summaries of
-/// modules checked before this one.
+/// function declared in the run, and the contracts of modules checked before
+/// this one, of which only the verified ones may be assumed.
 pub struct Run<'p> {
     pub builtins: &'p dyn Fn() -> &'static [Module],
     /// The laws of the built-in classes.
@@ -217,7 +217,7 @@ pub struct Run<'p> {
     pub project: &'p dyn Fn(&str) -> Option<&'p Module>,
     pub proven: &'p dyn Fn(&str) -> Option<&'p [Proven]>,
     pub all_contracted: &'p HashSet<(String, String)>,
-    pub contracts: &'p dyn Fn(&str) -> &'p [super::contracts::ProvenContract],
+    pub contracts: &'p dyn Fn(&str) -> &'p [super::contracts::CheckedContract],
 }
 
 /// Each proof of `module`, which checked without errors, checked: what
