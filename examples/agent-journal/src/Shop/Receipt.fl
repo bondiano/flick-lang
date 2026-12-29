@@ -1,0 +1,9 @@
+/// What a customer reads about a cart.
+module Shop.Receipt exposing (receipt)
+
+import Shop.Cart exposing (Cart, entry)
+
+receipt : Cart -> String
+let receipt cart =
+  let order = entry cart
+  "\{order.customer} pays \{order.total}"

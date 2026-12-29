@@ -31,7 +31,16 @@ break programs.
 - [`flick mcp --stdio`](docs/src/content/docs/reference/agents.md#mcp-server)
   is a Model Context Protocol server: a coding agent asks the language server
   for types, definitions, references, diagnostics and fixes, also over the
-  unsaved text of a file. It changes no files.
+  unsaved text of a file. It also
+  [traces effects](docs/src/content/docs/reference/agents.md#following-an-effect):
+  which calls bring a service or an error into a function, which signature
+  forbids it, where it is handled and which callers a change affects. It changes
+  no files without `--allow-fix`.
+- [`flick agent fix`](docs/src/content/docs/reference/agents.md#safe-fixes-after-an-edit)
+  makes the safe fixes of one file and checks it again: all of them, or none
+  when they bring a new error, and never in a signature. The tool `flick_fix` of
+  `flick mcp --stdio --allow-fix` does the same, and `flick agent init --claude`
+  adds a hook to a project that runs it after each edit of Claude Code.
 - [`@specialize pure` and `@specialize sync`](docs/src/content/docs/reference/syntax.md#effect-specialization)
   need no signature of their own: Flick derives it from the general one. A
   `foreign` binding names its variant for a pure callback on one more line,

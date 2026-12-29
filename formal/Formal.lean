@@ -118,6 +118,7 @@ import Formal.Proofs.CheckSound
 import Formal.Proofs.Examples
 import Formal.Proofs.Bundles
 import Formal.Proofs.BundleExamples
+import Formal.Omega.Range
 import Formal.RecordHandler
 import Formal.Examples
 import Formal.RowEquivExamples

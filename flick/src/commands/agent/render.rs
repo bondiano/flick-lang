@@ -2,11 +2,14 @@
 //! paragraph, its signature first.
 
 use std::fmt::Write as _;
+use std::iter;
 
 use flick_core::ide::context::{Declaration, EffectRow, ModuleContext, Standing};
 use flick_core::types::STD_PRELUDE;
+use serde_json::Value;
 
-use super::init::{Action, Initialized};
+use super::init::{Action, Edited, Initialized};
+use crate::mcp::{Repair, Verdict};
 
 /// Signatures are Flick code and everything about them is a comment, so
 /// neither reads as the other.
@@ -34,12 +37,40 @@ pub fn context(context: &ModuleContext) -> String {
     out
 }
 
-/// The file, what was or would be done to it and, when nothing is written,
+/// What was done to the file and the diff of it, which `patch -R` takes to
+/// undo it: that skips the line above.
+pub fn fix(done: &Repair) -> String {
+    let path = &done.path;
+    let said = match (done.result, &done.refusal) {
+        (_, Some(refused)) => format!("Left {path} as it is: {}", refused.message),
+        (Verdict::Fixed, _) if done.written => format!("Fixed {path}"),
+        (Verdict::Fixed, _) => format!("Would fix {path}"),
+        _ => format!("{path} has no safe fix to make"),
+    };
+    format!("{said}\n{}", done.diff)
+}
+
+/// The JSON a hook answers; nothing when it has nothing to say.
+pub fn hook(answer: &Value) -> String {
+    match answer.as_object() {
+        Some(fields) if fields.is_empty() => String::new(),
+        _ => format!("{answer}\n"),
+    }
+}
+
+/// Each file, what was or would be done to it and, when nothing is written,
 /// the diff: `patch` and `git apply` skip the line above it.
 pub fn init(done: &Initialized) -> String {
+    (iter::once(&done.file).chain(&done.claude))
+        .map(edited)
+        .collect()
+}
+
+fn edited(done: &Edited) -> String {
     let path = &done.path;
     let (did, would) = match done.action {
         Action::Created => ("Created", "create"),
+        Action::Added => ("Added Flick to", "add Flick to"),
         Action::Appended => ("Added the Flick section to", "add the Flick section to"),
         Action::Updated => (
             "Updated the Flick section of",

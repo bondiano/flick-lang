@@ -209,9 +209,10 @@ model-reference:
 formal-schemes:
     FLICK_FORMAL_SCHEMES=1 cargo test -p flick-model --lib translate::lean
 
-# Regenerate the Lean replays from the compiler's kernel: core's Option proofs, and the evidence of index induction
+# Regenerate the Lean replays from the compiler's kernel: core's Option proofs, the arithmetic certificates of contracts, and the evidence of index induction
 formal-proofs:
     FLICK_STD_PATH="$PWD/packages/std" FLICK_FORMAL_PROOFS=1 cargo test -p flick-core --lib ir::lower::proofs::replay
+    FLICK_FORMAL_PROOFS=1 cargo test -p flick-core --lib logic::contract::tests::replay
     FLICK_FORMAL_PROOFS=1 cargo test -p flick-core --lib induction::tests::the_evidence_is_kept
 
 # Regenerate formal/FormalCert/GenSig.lean and the golden certificates from the model
@@ -522,6 +523,11 @@ bundle-size: e2e-compiler
 # o200k_base, and Claude's tokenizer when ANTHROPIC_API_KEY or OPENROUTER_API_KEY is set
 tokens:
     node tools/tokens/index.mjs
+
+# Compare what an agent spends on the same edits with more and more help from Flick, without a model
+agent-bench:
+    cargo build --release -p flick
+    FLICK_STD_PATH="$PWD/packages/std" node tools/agent-bench/index.mjs target/release/flick
 
 # Time the language server on a file: opens, hovers and a hover after an edit
 lsp-bench file="examples/mtl/src/Mtl/StateT.fl" +positions="22:5":
