@@ -1,8 +1,4 @@
-//! What code generation needs to know from type checking, recorded by the
-//! source range of the node it is about: what a name refers to, which
-//! application stages run through the runtime, where a pure function is lifted
-//! into a runtime position, and which dictionaries a use of a constrained
-//! value receives.
+//! Type-checking results recorded by CST source range for lowering and IDE queries.
 
 pub use flick_ir::{Constructor, GenericInfo, InstanceInfo, Lift, default_method};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -31,7 +27,7 @@ pub(crate) use info::PendingResultService;
 pub(super) use info::{AtOnceSite, OpenScopes, PendingPureImpl};
 pub use info::{
     Coercion, DefaultShape, ForeignInfo, FunctionMarks, Identity, IndexWorker, Range, Ref,
-    StorageSpreadInfo, passes_dictionary, range,
+    StackBufferCallKind, StackBufferSite, StorageSpreadInfo, passes_dictionary, range,
 };
 mod owner_productivity;
 mod owner_templates;
@@ -87,6 +83,8 @@ pub struct Typing {
     /// Bounded callback borrows `borrow_owned` (`exclusive = true`) / `borrow_read` (`false`),
     /// keyed by 2-arg call range.
     pub storage_borrows: HashMap<Range, (String, bool)>,
+    /// Statically verified `Buffer.Stack.{make,with_buffer,with_budget}` call sites (`#2038`).
+    pub stack_buffers: HashMap<Range, StackBufferSite>,
     /// Fresh skolem region names assigned to rank-2 callback borrows.
     pub borrow_regions: HashMap<u32, String>,
     /// The public runtime values captured by each `pack M as Sig`.

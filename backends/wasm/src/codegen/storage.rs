@@ -429,6 +429,12 @@ impl Body {
 /// allocator.
 fn refuse_slot(op: &StorageOp, span: Span) -> Result<()> {
     use StorageOp as S;
+    if op.is_stack_buffer() {
+        return Err(CodegenError::at(
+            span,
+            "direct Wasm linear scratch cannot certify physical host stack placement (`FLICK-T150`)",
+        ));
+    }
     if matches!(
         op,
         S::SlotLength | S::SlotLoad { .. } | S::SlotStore { .. } | S::SlotToList { .. }

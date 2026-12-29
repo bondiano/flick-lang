@@ -252,6 +252,7 @@ pub fn emit_wit_cabi_cgu(
         wasm_imports,
         wit_bridge_imports: Vec::new(),
         runtime_usage: rt.usage,
+        host_stack_records: Vec::new(),
         has_exports: true,
         has_main: false,
     };

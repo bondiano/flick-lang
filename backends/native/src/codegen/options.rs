@@ -1,8 +1,67 @@
-//! Codegen feature flags and optimization toggles for `flick/native`.
+//! Codegen feature flags, error types, and optimization toggles for `flick/native`.
+
+use std::{error, fmt, result};
 
 use flick_backend_support::specialize::defunc::DispatchStrategy;
+use flick_ir::Span;
 
 use super::cgu::CguMode;
+
+/// A target limitation or invalid input anchored to a Flick source span when known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodegenError {
+    pub code: &'static str,
+    pub span: Option<Span>,
+    pub message: String,
+}
+
+impl CodegenError {
+    #[must_use]
+    pub fn at(span: Span, message: impl Into<String>) -> Self {
+        Self {
+            code: "P012",
+            span: Some(span),
+            message: message.into(),
+        }
+    }
+
+    #[must_use]
+    pub fn no_alloc(span: Span, message: impl Into<String>) -> Self {
+        Self {
+            code: "T145",
+            span: Some(span),
+            message: message.into(),
+        }
+    }
+
+    #[must_use]
+    pub fn host_stack(span: Span, message: impl Into<String>) -> Self {
+        Self {
+            code: "T150",
+            span: Some(span),
+            message: message.into(),
+        }
+    }
+
+    #[must_use]
+    pub fn program(message: impl Into<String>) -> Self {
+        Self {
+            code: "P012",
+            span: None,
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for CodegenError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl error::Error for CodegenError {}
+
+pub type Result<T> = result::Result<T, CodegenError>;
 
 /// Whether `#2562` dense collection loop hoisting and SIMD codegen is enabled.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

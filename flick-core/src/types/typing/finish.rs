@@ -21,6 +21,7 @@ impl Checker<'_> {
             typing.storage_blocks.contains_key(at)
                 || typing.storage_helpers.contains_key(at)
                 || typing.storage_borrows.contains_key(at)
+                || typing.stack_buffers.contains_key(at)
         };
         for (at, ty) in typing.pending_ir_values.iter().chain(&typing.pending_types) {
             if is_storage(at) {

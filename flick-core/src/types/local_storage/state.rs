@@ -89,7 +89,12 @@ pub(in crate::types) fn without_region_state(
 
 /// The modules whose primitives are storage operations: local arrays, the
 /// slots a buffer pool lends and the ranges of either.
-const STORAGE_MODULES: [&str; 3] = ["Local.Array", "BufferPool", "Buffer.Range.Core"];
+const STORAGE_MODULES: [&str; 4] = [
+    "Local.Array",
+    "BufferPool",
+    "Buffer.Range.Core",
+    "Buffer.Stack",
+];
 
 impl Checker<'_> {
     /// Whether the foreign `decl` is a storage primitive: a binding of the

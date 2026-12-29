@@ -163,6 +163,7 @@ impl Typing {
         self.storage_helpers.retain(|r, _| drop_range(r));
         self.storage_at_once.retain(drop_range);
         self.storage_borrows.retain(|r, _| drop_range(r));
+        self.stack_buffers.retain(|r, _| drop_range(r));
         self.packs.retain(|r, _| drop_range(r));
         self.binders.retain(|r, _| drop_range(r));
         self.runtime.retain(drop_range);

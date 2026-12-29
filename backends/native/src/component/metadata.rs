@@ -38,6 +38,21 @@ pub(super) fn serialize_exports(
             })
         })
         .collect();
+    let host_stack_buffers: Vec<serde_json::Value> = emitted
+        .host_stack_records
+        .iter()
+        .map(|r| {
+            serde_json::json!({
+                "function": r.fn_name,
+                "elem_width": r.elem_width,
+                "elem_ir": r.elem_ir,
+                "align": r.align,
+                "count": r.count,
+                "payload_bytes": r.payload_bytes,
+                "backing_reg": r.backing_reg,
+            })
+        })
+        .collect();
     let doc = serde_json::json!({
         "triple": emitted.profile.triple,
         "platform": emitted.profile.platform,
@@ -48,6 +63,7 @@ pub(super) fn serialize_exports(
         "vm_profile": emitted.vm_profile_summary,
         "cgu_plan": cgu_manifest_json(emitted.cgu_mode, &emitted.cgus),
         "pipeline_fusion": emitted.fusion_report.to_json(),
+        "host_stack_buffers": host_stack_buffers,
         "wasm_cabi": emitted.runtime_usage.has_wasm_cabi(),
         "wasm_async_callbacks": wasm_async_callbacks,
         "runtime_slices": {
