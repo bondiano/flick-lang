@@ -91,6 +91,14 @@ fn a_difference_is_shown_at_an_input_with_both_values() {
     assert_eq!(differs(&bound), witness(&["7"], "false", "true"));
     let one = bodies("Int -> Int", "n = n", "n = if n == 41 then 0 else n");
     assert_eq!(differs(&one), witness(&["41"], "41", "0"));
+    let owed = "paid n = if paid then n else 0";
+    let off = "paid n = if paid then n else if n == -8 then 1 else 0";
+    assert_eq!(
+        differs(&bodies("Bool -> Int -> Int", owed, off)),
+        witness(&["false", "-8"], "0", "1")
+    );
+    let least = bodies("Int -> Bool", "n = n < -2147483647", "_ = false");
+    assert_eq!(differs(&least), witness(&["-2147483648"], "true", "false"));
     // the result may keep a weak promise and still differ
     let clamp = "low high n = if n < low then low else if high < n then low else n";
     let Verdict::Refuted(found) = bodies("Int -> Int -> Int -> Int", CLAMP, clamp) else {
@@ -269,5 +277,21 @@ fn a_function_outside_the_domain_is_refused_with_its_reason() {
             let said = refused(&rest);
             assert!(said.contains("`@native` code"), "{target}: {said}");
         }
+    }
+}
+
+#[test]
+fn a_refusal_is_at_the_bytes_of_its_own_revision() {
+    let source = |comment: &str| {
+        let rest = format!("// {comment}\nf : Int -> Int\nlet f n = 1 + n * 2\n");
+        main_with("f", &rest)
+    };
+    for text in [source("price"), source("цена в €, 価格 🧾")] {
+        let found = defined(&[(MAIN, &text)]);
+        let Err(ContractFailure::Refused(refused)) = closed(&found, "candidate") else {
+            panic!("{text}");
+        };
+        let span = refused.span;
+        assert_eq!(&text[span.start as usize..span.end as usize], "n * 2");
     }
 }
