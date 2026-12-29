@@ -5,7 +5,12 @@ use crate::ir::{Expr, ExprKind, ItemKind, Module};
 
 /// Replaces the uses of a top-level value of the module bound to a literal
 /// with the literal, as `ReScript` does; `unused_items` drops it if private.
-pub(super) fn constants(module: &mut Module, lang: &crate::Known<'_>, preserve_types: bool) {
+/// Returns the indices of items whose bodies were rewritten.
+pub(super) fn constants(
+    module: &mut Module,
+    lang: &crate::Known<'_>,
+    preserve_types: bool,
+) -> Vec<usize> {
     let literals: Vec<(String, Expr)> = module
         .items
         .iter()
@@ -19,16 +24,28 @@ pub(super) fn constants(module: &mut Module, lang: &crate::Known<'_>, preserve_t
         })
         .collect();
     if literals.is_empty() {
-        return;
+        return Vec::new();
     }
-    for item in &mut module.items {
+    let mut changed_items = Vec::new();
+    for (idx, item) in module.items.iter_mut().enumerate() {
+        let mut changed = false;
         for body in bodies(item) {
-            replace_globals(body, &module.name, &literals, preserve_types);
+            changed |= replace_globals(body, &module.name, &literals, preserve_types);
+        }
+        if changed {
+            changed_items.push(idx);
         }
     }
+    changed_items
 }
 
-fn replace_globals(e: &mut Expr, module: &str, literals: &[(String, Expr)], preserve_types: bool) {
+fn replace_globals(
+    e: &mut Expr,
+    module: &str,
+    literals: &[(String, Expr)],
+    preserve_types: bool,
+) -> bool {
+    let mut changed = false;
     let mut stack = vec![e];
     let mut children = Vec::new();
     while let Some(cur) = stack.pop() {
@@ -42,9 +59,11 @@ fn replace_globals(e: &mut Expr, module: &str, literals: &[(String, Expr)], pres
                 .then(|| cur.ty.clone().or_else(|| value.ty.clone()))
                 .flatten();
             *cur = Expr::with_ty(value.kind.clone(), cur.span, ty);
+            changed = true;
             continue;
         }
         cur.each_child_mut(&mut |c| children.push(c));
         stack.extend(children.drain(..).rev());
     }
+    changed
 }

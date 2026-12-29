@@ -7,6 +7,7 @@
 //! bounded transient session and freeze cleanly on exit.
 
 use std::collections::BTreeSet;
+use std::ptr;
 
 use flick_backend_support::Known;
 use flick_backend_support::opt::transient::{TransientCaps, materialize_expr};
@@ -97,7 +98,7 @@ fn mentions_collection_update(expr: &Expr) -> bool {
 }
 
 fn module_matches_builtin(module: &Module, builtin: &Module) -> bool {
-    if module == builtin {
+    if ptr::eq(module, builtin) || module == builtin {
         return true;
     }
     if module.items.len() != builtin.items.len()

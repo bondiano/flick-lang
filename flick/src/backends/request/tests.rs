@@ -174,7 +174,7 @@ fn assert_root_handlers(environment: &str, prepared: &Prepared) {
                 .request
                 .root_handlers
                 .iter()
-                .any(|h| h.service.name == "Server"),
+                .any(|h| h.service.module == "Database" && h.handler.name == "pg"),
             "{:?}",
             prepared.request.root_handlers
         );

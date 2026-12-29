@@ -32,6 +32,7 @@ pub(crate) mod go_templates;
 mod signed;
 #[cfg(feature = "wasm-backends")]
 pub(crate) mod step_cache;
+pub(crate) mod trivia;
 pub(crate) mod verified;
 pub use cleanup::{remove_recorded, validate_record};
 
@@ -335,20 +336,37 @@ fn entry_path(root: &Path, key: &str) -> PathBuf {
         .join(format!("{key}.entry"))
 }
 
+pub(crate) const TRIVIA_DIR: &str = "trivia-cache";
+
+fn trivia_entry_path(root: &Path, key: &str) -> PathBuf {
+    root.join(cache::DIR)
+        .join(TRIVIA_DIR)
+        .join(format!("{key}.entry"))
+}
+
 const BUILD_ARTIFACTS: &str = "build-artifacts-cbor-v1";
 
-/// The artifacts cached under `key`.
-pub fn load(root: &Path, key: &str) -> Option<Vec<Artifact>> {
-    let path = entry_path(root, key);
-    let bytes = verified::read(
-        &path,
-        BUILD_ARTIFACTS,
-        key,
-        artifact::EXECUTABLE_CACHE_BYTES,
-    )?;
+fn load_from(path: &Path, key: &str) -> Option<Vec<Artifact>> {
+    let bytes = verified::read(path, BUILD_ARTIFACTS, key, artifact::EXECUTABLE_CACHE_BYTES)?;
     let files: Vec<Artifact> = ciborium::from_reader(bytes.as_slice()).ok()?;
     artifact::validate(&files).ok()?;
     Some(files)
+}
+
+/// The artifacts cached under `key`.
+pub fn load(root: &Path, key: &str) -> Option<Vec<Artifact>> {
+    load_from(&entry_path(root, key), key)
+}
+
+/// Whether an exact cache file exists for `key` (even if damaged), so callers
+/// do not mask a corrupted exact entry with a trivia-invariant fallback.
+pub(crate) fn entry_exists(root: &Path, key: &str) -> bool {
+    entry_path(root, key).exists()
+}
+
+/// The artifacts cached under a trivia-invariant fallback key (`#2550`).
+pub(crate) fn load_trivia(root: &Path, key: &str) -> Option<Vec<Artifact>> {
+    load_from(&trivia_entry_path(root, key), key)
 }
 
 /// How many files of builds a project keeps: each state of its inputs
@@ -374,23 +392,36 @@ pub fn store_built(
     current
 }
 
-/// Caches `artifacts` under `key`; a cache that cannot be written is only
-/// slower.
-pub fn store(root: &Path, key: &Signed, artifacts: &[Artifact]) {
+fn store_at(root: &Path, path: &Path, key: &Signed, artifacts: &[Artifact], record_signed: bool) {
     if artifact::validate(artifacts).is_err() {
         return;
     }
-    let path = entry_path(root, key);
     let mut bytes = Vec::new();
     if ciborium::into_writer(artifacts, &mut bytes).is_ok()
         && bytes.len() <= artifact::EXECUTABLE_CACHE_BYTES
-        && verified::write(&path, BUILD_ARTIFACTS, key, bytes).is_ok()
+        && verified::write(path, BUILD_ARTIFACTS, key, bytes).is_ok()
     {
-        signed::save(root, key);
+        if record_signed {
+            signed::save(root, key);
+        }
         if let Some(dir) = path.parent() {
             saved::keep_newest(dir, KEPT);
         }
     }
+}
+
+/// Caches `artifacts` under `key`; a cache that cannot be written is only
+/// slower.
+pub fn store(root: &Path, key: &Signed, artifacts: &[Artifact]) {
+    let path = entry_path(root, key);
+    store_at(root, &path, key, artifacts, true);
+}
+
+/// Caches `artifacts` under a trivia-invariant fallback key in `.flick/trivia-cache/`
+/// so `.flick/cache/` keeps exact 1:1 entries per exact build key (`#2550`).
+pub(crate) fn store_trivia(root: &Path, key: &Signed, artifacts: &[Artifact]) {
+    let path = trivia_entry_path(root, key);
+    store_at(root, &path, key, artifacts, false);
 }
 
 /// Whether all cached files still have the bytes we published.

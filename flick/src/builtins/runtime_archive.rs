@@ -6,21 +6,33 @@
 //! C99 runtime sources, and host `clang` identity. Any mismatch or corruption
 //! is refused cleanly so builds fall back to compiling embedded C99 sources.
 
-use std::path::Path;
+#[cfg(feature = "wasm-backends")]
+use std::collections::HashMap;
+use std::num::NonZero;
+use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::{env, fs, process};
+#[cfg(feature = "wasm-backends")]
+use std::sync::OnceLock;
+use std::sync::{Mutex, PoisonError};
+use std::{env, fs, process, thread};
 
 #[cfg(feature = "wasm-backends")]
 use flick_core::project::store;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+#[cfg(feature = "wasm-backends")]
+use crate::backends::stamps;
 use crate::cache::verified;
 use crate::{fetch, toolchain};
 
+#[path = "runtime_archive_files.rs"]
+mod runtime_archive_files;
 #[cfg(test)]
 #[path = "runtime_archive_tests.rs"]
 mod tests;
+
+use runtime_archive_files::{NATIVE_RUNTIME_UNITS, RUNTIME_HEADERS, WASM32_RUNTIME_UNITS};
 
 const ARCHIVE_KIND: &str = "native-runtime-archive-v1";
 #[cfg(any(feature = "wasm-backends", test))]
@@ -31,187 +43,6 @@ const AR_MAGIC: &[u8; 8] = b"!<arch>\n";
 /// Resource input ID prefix recognized by `backends/native` (`steps.rs` / `wasm_steps.rs`).
 #[cfg(feature = "wasm-backends")]
 pub(crate) const RUNTIME_ARCHIVE_INPUT_PREFIX: &str = "runtime-archive/";
-
-/// Embedded C99 runtime headers shared across all native and wasm32 archives.
-const RUNTIME_HEADERS: &[(&str, &str)] = &[
-    (
-        "runtime/include/flick_native.h",
-        include_str!("../../../backends/native/runtime/include/flick_native.h"),
-    ),
-    (
-        "runtime/include/flick_native_cps.h",
-        include_str!("../../../backends/native/runtime/include/flick_native_cps.h"),
-    ),
-    (
-        "runtime/include/flick_native_boundary.h",
-        include_str!("../../../backends/native/runtime/include/flick_native_boundary.h"),
-    ),
-    (
-        "runtime/include/flick_native_posix.h",
-        include_str!("../../../backends/native/runtime/include/flick_native_posix.h"),
-    ),
-    (
-        "runtime/include/flick_wasm_cabi.h",
-        include_str!("../../../backends/native/runtime/include/flick_wasm_cabi.h"),
-    ),
-    (
-        "runtime/include/flick_native_collections.h",
-        include_str!("../../../backends/native/runtime/include/flick_native_collections.h"),
-    ),
-    (
-        "runtime/include/collections_hamt_internal.h",
-        include_str!("../../../backends/native/runtime/include/collections_hamt_internal.h"),
-    ),
-    (
-        "runtime/include/flick_native_arena.h",
-        include_str!("../../../backends/native/runtime/include/flick_native_arena.h"),
-    ),
-    (
-        "runtime/include/flick_native_par.h",
-        include_str!("../../../backends/native/runtime/include/flick_native_par.h"),
-    ),
-    (
-        "runtime/include/flick_par_internal.h",
-        include_str!("../../../backends/native/runtime/include/flick_par_internal.h"),
-    ),
-];
-
-/// Native host C99 runtime units packed as separate `.o` members in `libflick_rt.a`
-/// so the linker extracts only referenced slices.
-const NATIVE_RUNTIME_UNITS: &[(&str, &str)] = &[
-    (
-        "runtime/src/rc.c",
-        include_str!("../../../backends/native/runtime/src/rc.c"),
-    ),
-    (
-        "runtime/src/string_utf16.c",
-        include_str!("../../../backends/native/runtime/src/string_utf16.c"),
-    ),
-    (
-        "runtime/src/array.c",
-        include_str!("../../../backends/native/runtime/src/array.c"),
-    ),
-    (
-        "runtime/src/bytes.c",
-        include_str!("../../../backends/native/runtime/src/bytes.c"),
-    ),
-    (
-        "runtime/src/cps_frame.c",
-        include_str!("../../../backends/native/runtime/src/cps_frame.c"),
-    ),
-    (
-        "runtime/src/effects.c",
-        include_str!("../../../backends/native/runtime/src/effects.c"),
-    ),
-    (
-        "runtime/src/arena.c",
-        include_str!("../../../backends/native/runtime/src/arena.c"),
-    ),
-    (
-        "runtime/src/numeric.c",
-        include_str!("../../../backends/native/runtime/src/numeric.c"),
-    ),
-    (
-        "runtime/src/boundary.c",
-        include_str!("../../../backends/native/runtime/src/boundary.c"),
-    ),
-    (
-        "runtime/src/host_posix.c",
-        include_str!("../../../backends/native/runtime/src/host_posix.c"),
-    ),
-    (
-        "runtime/src/collections_common.c",
-        include_str!("../../../backends/native/runtime/src/collections_common.c"),
-    ),
-    (
-        "runtime/src/collections.c",
-        include_str!("../../../backends/native/runtime/src/collections.c"),
-    ),
-    (
-        "runtime/src/collections_hamt_remove.c",
-        include_str!("../../../backends/native/runtime/src/collections_hamt_remove.c"),
-    ),
-    (
-        "runtime/src/collections_trie.c",
-        include_str!("../../../backends/native/runtime/src/collections_trie.c"),
-    ),
-    (
-        "runtime/src/collections_hashring.c",
-        include_str!("../../../backends/native/runtime/src/collections_hashring.c"),
-    ),
-    (
-        "runtime/src/bump_arena.c",
-        include_str!("../../../backends/native/runtime/src/bump_arena.c"),
-    ),
-    (
-        "runtime/src/par_scope.c",
-        include_str!("../../../backends/native/runtime/src/par_scope.c"),
-    ),
-    (
-        "runtime/src/par_stream.c",
-        include_str!("../../../backends/native/runtime/src/par_stream.c"),
-    ),
-];
-
-/// Freestanding `wasm32` C99 runtime units (zero libc/WASI imports).
-const WASM32_RUNTIME_UNITS: &[(&str, &str)] = &[
-    (
-        "runtime/src/rc.c",
-        include_str!("../../../backends/native/runtime/src/rc.c"),
-    ),
-    (
-        "runtime/src/string_utf16.c",
-        include_str!("../../../backends/native/runtime/src/string_utf16.c"),
-    ),
-    (
-        "runtime/src/array.c",
-        include_str!("../../../backends/native/runtime/src/array.c"),
-    ),
-    (
-        "runtime/src/bytes.c",
-        include_str!("../../../backends/native/runtime/src/bytes.c"),
-    ),
-    (
-        "runtime/src/cps_frame.c",
-        include_str!("../../../backends/native/runtime/src/cps_frame.c"),
-    ),
-    (
-        "runtime/src/numeric.c",
-        include_str!("../../../backends/native/runtime/src/numeric.c"),
-    ),
-    (
-        "runtime/src/boundary.c",
-        include_str!("../../../backends/native/runtime/src/boundary.c"),
-    ),
-    (
-        "runtime/src/wasm_cabi.c",
-        include_str!("../../../backends/native/runtime/src/wasm_cabi.c"),
-    ),
-    (
-        "runtime/src/collections_common.c",
-        include_str!("../../../backends/native/runtime/src/collections_common.c"),
-    ),
-    (
-        "runtime/src/collections.c",
-        include_str!("../../../backends/native/runtime/src/collections.c"),
-    ),
-    (
-        "runtime/src/collections_hamt_remove.c",
-        include_str!("../../../backends/native/runtime/src/collections_hamt_remove.c"),
-    ),
-    (
-        "runtime/src/collections_trie.c",
-        include_str!("../../../backends/native/runtime/src/collections_trie.c"),
-    ),
-    (
-        "runtime/src/collections_hashring.c",
-        include_str!("../../../backends/native/runtime/src/collections_hashring.c"),
-    ),
-    (
-        "runtime/src/bump_arena.c",
-        include_str!("../../../backends/native/runtime/src/bump_arena.c"),
-    ),
-];
 
 /// Full binding key for one prebuilt minimal C99 runtime archive.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -285,11 +116,28 @@ fn valid_archive_bytes(bytes: &[u8]) -> bool {
     bytes.len() >= AR_MAGIC.len() && &bytes[..AR_MAGIC.len()] == AR_MAGIC
 }
 
-/// Loads a verified prebuilt runtime archive from user cache or release seed.
-/// Returns `None` on absence, mismatch, or corruption (triggering source fallback).
 #[cfg(feature = "wasm-backends")]
-pub(crate) fn load_verified(spec: &RuntimeArchiveSpec) -> Option<Vec<u8>> {
+type ArchiveMemoryCache = Mutex<HashMap<String, (Vec<u8>, String)>>;
+
+#[cfg(feature = "wasm-backends")]
+fn memory_cache() -> &'static ArchiveMemoryCache {
+    static CACHE: OnceLock<ArchiveMemoryCache> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Loads a verified prebuilt runtime archive and its precomputed SHA-256 digest
+/// from RAM cache, user cache, or release seed.
+#[cfg(feature = "wasm-backends")]
+pub(crate) fn load_verified_hashed(spec: &RuntimeArchiveSpec) -> Option<(Vec<u8>, String)> {
     let name = spec.storage_name();
+    if let Some(hit) = memory_cache()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&name)
+        .cloned()
+    {
+        return Some(hit);
+    }
     let from_cache = store::cache_dir()
         .map(|d| d.join("runtime-archives").join(&name))
         .and_then(|p| verified::read(&p, ARCHIVE_KIND, &name, ARCHIVE_LIMIT));
@@ -303,17 +151,93 @@ pub(crate) fn load_verified(spec: &RuntimeArchiveSpec) -> Option<Vec<u8>> {
             )
         })
     })?;
-    valid_archive_bytes(&bytes).then_some(bytes)
+    if !valid_archive_bytes(&bytes) {
+        return None;
+    }
+    let sha = flick_backend::sha256(&bytes);
+    memory_cache()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(name, (bytes.clone(), sha.clone()));
+    Some((bytes, sha))
 }
 
-/// Detects the first-line `clang --version` string when `clang` is on PATH.
+/// Loads a verified runtime archive and its SHA-256 digest, or builds and
+/// caches it once in `XDG_CACHE_HOME/flick/runtime-archives/` when host `clang`
+/// and `llvm-ar` are available for the host native target (or freestanding `wasm32`).
+#[cfg(feature = "wasm-backends")]
+pub(crate) fn load_or_build_verified(spec: &RuntimeArchiveSpec) -> Option<(Vec<u8>, String)> {
+    static HAS_LLVM_AR: OnceLock<bool> = OnceLock::new();
+    if let Some(hit) = load_verified_hashed(spec) {
+        return Some(hit);
+    }
+    let host_native_match = (cfg!(all(target_os = "linux", target_arch = "x86_64"))
+        && spec.triple == "x86_64-unknown-linux-gnu")
+        || (cfg!(all(target_os = "linux", target_arch = "aarch64"))
+            && spec.triple == "aarch64-unknown-linux-gnu");
+    if !spec.is_wasm && !host_native_match {
+        return None;
+    }
+    let has_ar = *HAS_LLVM_AR.get_or_init(|| resolve_on_path(Path::new("llvm-ar")).is_some());
+    if !has_ar {
+        return None;
+    }
+    let cache_dir = store::cache_dir()?.join("runtime-archives");
+    let bytes = build_archive(spec, Path::new("clang"), Path::new("llvm-ar")).ok()?;
+    let sha = flick_backend::sha256(&bytes);
+    let name = spec.storage_name();
+    let _ = fs::create_dir_all(&cache_dir);
+    let _ = verified::write(&cache_dir.join(&name), ARCHIVE_KIND, &name, bytes.clone());
+    memory_cache()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(name, (bytes.clone(), sha.clone()));
+    Some((bytes, sha))
+}
+
+#[cfg(feature = "wasm-backends")]
+fn resolve_on_path(bin: &Path) -> Option<PathBuf> {
+    if bin.components().count() > 1 || bin.is_absolute() {
+        return fs::canonicalize(bin).ok();
+    }
+    let path_var = env::var_os("PATH")?;
+    for dir in env::split_paths(&path_var) {
+        let cand = dir.join(bin);
+        if cand.is_file()
+            && let Ok(canon) = fs::canonicalize(&cand)
+        {
+            return Some(canon);
+        }
+    }
+    None
+}
+
+/// Detects the first-line `clang --version` string when `clang` is on PATH,
+/// caching the probe by the binary's canonical path and settled file stamp.
 pub(crate) fn host_clang_version(clang_path: &Path) -> Option<String> {
+    #[cfg(feature = "wasm-backends")]
+    let stamp_info = resolve_on_path(clang_path).and_then(|canon| {
+        let meta = fs::metadata(&canon).ok()?;
+        let stamp = stamps::of(&meta)?;
+        Some((canon.to_string_lossy().into_owned(), stamp))
+    });
+    #[cfg(feature = "wasm-backends")]
+    if let Some((canon, stamp)) = &stamp_info
+        && let Some(cached) = stamps::recall("clang-version", canon, stamp)
+    {
+        return Some(cached);
+    }
     let out = Command::new(clang_path).arg("--version").output().ok()?;
     if !out.status.success() {
         return None;
     }
     let text = String::from_utf8_lossy(&out.stdout);
-    text.lines().next().map(|s| s.trim().to_owned())
+    let version = text.lines().next().map(|s| s.trim().to_owned())?;
+    #[cfg(feature = "wasm-backends")]
+    if let Some((canon, stamp)) = &stamp_info {
+        stamps::remember("clang-version", canon, stamp, &version);
+    }
+    Some(version)
 }
 
 /// Builds a deterministic static archive `libflick_rt.a` for `spec` using
@@ -336,6 +260,73 @@ pub(crate) fn build_archive(
     result
 }
 
+fn compile_runtime_unit(
+    work: &Path,
+    spec: &RuntimeArchiveSpec,
+    clang: &Path,
+    idx: usize,
+    rel: &str,
+) -> Result<PathBuf, String> {
+    let obj = work.join(format!("rt_{idx}.o"));
+    let mut cmd = Command::new(clang);
+    cmd.env("NIX_HARDENING_ENABLE", "");
+    if spec.is_wasm {
+        cmd.args([
+            "--target=wasm32-unknown-unknown",
+            "-std=c99",
+            "-ffreestanding",
+            "-fno-builtin",
+            "-Wno-unused-command-line-argument",
+            spec.clang_opt.as_str(),
+        ]);
+    } else {
+        cmd.args([
+            spec.clang_opt.as_str(),
+            "-std=c99",
+            "-fPIC",
+            "-pthread",
+            "-Wno-unused-command-line-argument",
+        ]);
+        match spec.debug_info.as_str() {
+            "full" => {
+                cmd.arg("-g");
+            }
+            "line-tables" => {
+                cmd.arg("-gline-tables-only");
+            }
+            _ => {}
+        }
+        match spec.lto.as_str() {
+            "thin" => {
+                cmd.arg("-flto=thin");
+            }
+            "full" => {
+                cmd.arg("-flto=full");
+            }
+            _ => {}
+        }
+    }
+    cmd.args([
+        "-I",
+        &work.join("runtime/include").to_string_lossy(),
+        "-c",
+        &work.join(rel).to_string_lossy(),
+        "-o",
+        &obj.to_string_lossy(),
+    ]);
+    let status = cmd
+        .output()
+        .map_err(|e| format!("cannot invoke {}: {e}", clang.display()))?;
+    if !status.status.success() {
+        return Err(format!(
+            "compiling `{rel}` for `{}` failed: {}",
+            spec.triple,
+            String::from_utf8_lossy(&status.stderr).trim()
+        ));
+    }
+    Ok(obj)
+}
+
 fn build_archive_in(
     work: &Path,
     spec: &RuntimeArchiveSpec,
@@ -355,66 +346,33 @@ fn build_archive_in(
         fs::write(&dest, content).map_err(|e| format!("write {}: {e}", dest.display()))?;
     }
 
+    let workers = thread::available_parallelism()
+        .map_or(4, NonZero::get)
+        .clamp(1, 8)
+        .min(units.len().max(1));
+    let mut results: Vec<Option<Result<PathBuf, String>>> =
+        (0..units.len()).map(|_| None).collect();
+    if workers > 1 {
+        let out_lock = Mutex::new(&mut results);
+        thread::scope(|scope| {
+            for w in 0..workers {
+                let lock = &out_lock;
+                scope.spawn(move || {
+                    for idx in (w..units.len()).step_by(workers) {
+                        let res = compile_runtime_unit(work, spec, clang, idx, units[idx].0);
+                        lock.lock().unwrap_or_else(PoisonError::into_inner)[idx] = Some(res);
+                    }
+                });
+            }
+        });
+    } else {
+        for (idx, (rel, _)) in units.iter().enumerate() {
+            results[idx] = Some(compile_runtime_unit(work, spec, clang, idx, rel));
+        }
+    }
     let mut objs = Vec::with_capacity(units.len());
-    for (idx, (rel, _)) in units.iter().enumerate() {
-        let obj = work.join(format!("rt_{idx}.o"));
-        let mut cmd = Command::new(clang);
-        cmd.env("NIX_HARDENING_ENABLE", "");
-        if spec.is_wasm {
-            cmd.args([
-                "--target=wasm32-unknown-unknown",
-                "-std=c99",
-                "-ffreestanding",
-                "-fno-builtin",
-                "-Wno-unused-command-line-argument",
-                spec.clang_opt.as_str(),
-            ]);
-        } else {
-            cmd.args([
-                spec.clang_opt.as_str(),
-                "-std=c99",
-                "-fPIC",
-                "-pthread",
-                "-Wno-unused-command-line-argument",
-            ]);
-            match spec.debug_info.as_str() {
-                "full" => {
-                    cmd.arg("-g");
-                }
-                "line-tables" => {
-                    cmd.arg("-gline-tables-only");
-                }
-                _ => {}
-            }
-            match spec.lto.as_str() {
-                "thin" => {
-                    cmd.arg("-flto=thin");
-                }
-                "full" => {
-                    cmd.arg("-flto=full");
-                }
-                _ => {}
-            }
-        }
-        cmd.args([
-            "-I",
-            &work.join("runtime/include").to_string_lossy(),
-            "-c",
-            &work.join(rel).to_string_lossy(),
-            "-o",
-            &obj.to_string_lossy(),
-        ]);
-        let status = cmd
-            .output()
-            .map_err(|e| format!("cannot invoke {}: {e}", clang.display()))?;
-        if !status.status.success() {
-            return Err(format!(
-                "compiling `{rel}` for `{}` failed: {}",
-                spec.triple,
-                String::from_utf8_lossy(&status.stderr).trim()
-            ));
-        }
-        objs.push(obj);
+    for entry in results {
+        objs.push(entry.expect("every runtime unit compiled")?);
     }
 
     let archive_path = work.join("libflick_rt.a");

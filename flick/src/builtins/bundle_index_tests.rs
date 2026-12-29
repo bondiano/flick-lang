@@ -37,7 +37,7 @@ fn indexed_bundle_decodes_single_module_and_matches_source() {
     assert_eq!(single.module.name, "Prelude");
     assert_eq!(single.source.name, bundle.sources[prelude_idx].name);
     assert_eq!(single.source.text, bundle.sources[prelude_idx].text);
-    assert_eq!(*single.declarations, *bundle.declarations[prelude_idx]);
+    assert_eq!(**single.declarations, *bundle.declarations[prelude_idx]);
 
     let meta = &reader.header.sections[prelude_idx];
     let single_bytes = u64::from(meta.ir_len) + u64::from(meta.decl_len);

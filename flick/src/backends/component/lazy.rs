@@ -9,7 +9,7 @@ use std::io::Read;
 use std::num::NonZeroU64;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use flick_backend::command::Dependency;
 use flick_backend::host::{Budget, WasmBackend};
@@ -64,7 +64,7 @@ impl Lazy {
         let descriptor = if let Some(descriptor) = described {
             descriptor
         } else {
-            let backend = load(&pin, &source).map_err(|why| refusal(&pin, &why))?;
+            let backend = load(&pin, &source, None).map_err(|why| refusal(&pin, &why))?;
             let descriptor = backend.describe();
             options::save_descriptor(&pin.sha256, &descriptor);
             let _ = loaded.set(Ok(backend));
@@ -85,7 +85,7 @@ impl Lazy {
     /// The loaded component: read, checked against its pin and compiled once.
     pub(crate) fn wasm(&self) -> Result<&Arc<WasmBackend>, String> {
         self.loaded
-            .get_or_init(|| load(&self.pin, &self.source))
+            .get_or_init(|| load(&self.pin, &self.source, Some(self.descriptor.clone())))
             .as_ref()
             .map_err(|why| refusal(&self.pin, why))
     }
@@ -122,9 +122,13 @@ fn refusal(pin: &BackendPin, why: &str) -> String {
     format!("backend {}@{}#{}: {why}", id.id, id.version, pin.sha256)
 }
 
-/// The component of `pin` in `source`: read, checked against its pin and
-/// compiled, once a process.
-fn load(pin: &BackendPin, source: &Source) -> Result<Arc<WasmBackend>, String> {
+/// The component of `pin` in `source`: verified against its pin once and
+/// compiled once a process (reusing a cached verified descriptor when present).
+fn load(
+    pin: &BackendPin,
+    source: &Source,
+    cached_descriptor: Option<Descriptor>,
+) -> Result<Arc<WasmBackend>, String> {
     if let Some(loaded) = runtimes::find(pin) {
         return Ok(loaded);
     }
@@ -136,19 +140,23 @@ fn load(pin: &BackendPin, source: &Source) -> Result<Arc<WasmBackend>, String> {
             &read
         }
     };
-    let digest = timings::timed("backend component digest", || flick_backend::sha256(bytes));
-    if digest != pin.sha256 {
-        return Err("backend component digest does not match its project pin".into());
+    let started = timings::enabled().then(Instant::now);
+    let (loaded, digest_took) = WasmBackend::load_with_descriptor(
+        component::engine()?,
+        pin.clone(),
+        bytes,
+        cached_descriptor,
+        Budget::default(),
+        component::cancellation()?.clone(),
+    )?;
+    if let Some(started) = started {
+        let total = started.elapsed();
+        timings::phase("backend component digest", digest_took);
+        timings::phase(
+            "backend component init (wasmtime load)",
+            total.saturating_sub(digest_took),
+        );
     }
-    let loaded = timings::timed("backend component init (wasmtime load)", || {
-        WasmBackend::load_with_cancellation(
-            component::engine()?,
-            pin.clone(),
-            bytes,
-            Budget::default(),
-            component::cancellation()?.clone(),
-        )
-    })?;
     let loaded = Arc::new(loaded);
     runtimes::loaded(pin, &loaded);
     Ok(loaded)

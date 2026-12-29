@@ -184,26 +184,10 @@ impl FnLower<'_> {
             "flick_par_check_interrupt",
             "declare void @flick_par_check_interrupt() cold",
         );
-        let slot = self.fw.get_or_init_ip_ctr();
-        let c0 = self.fw.fresh_reg("ip.c0");
-        let c1 = self.fw.fresh_reg("ip.c1");
-        let mask = self.fw.fresh_reg("ip.m");
-        let due = self.fw.fresh_reg("ip.due");
         let p = self.fw.fresh_reg("ip.v");
         let nz = self.fw.fresh_reg("ip.nz");
-        let lbl_poll = self.fw.fresh_label("ip.poll");
         let lbl_chk = self.fw.fresh_label("ip.chk");
         let lbl_ok = self.fw.fresh_label("ip.ok");
-        self.fw
-            .emit(&format!("{c0} = load i32, ptr {slot}, align 4"));
-        self.fw.emit(&format!("{c1} = add i32 {c0}, 1"));
-        self.fw
-            .emit(&format!("store i32 {c1}, ptr {slot}, align 4"));
-        self.fw.emit(&format!("{mask} = and i32 {c1}, 255"));
-        self.fw.emit(&format!("{due} = icmp eq i32 {mask}, 0"));
-        self.fw
-            .emit_term(&format!("br i1 {due}, label %{lbl_poll}, label %{lbl_ok}"));
-        self.fw.start_block(&lbl_poll);
         self.fw.emit(&format!(
             "{p} = load atomic i32, ptr @flick_par_int_pending monotonic, align 4"
         ));

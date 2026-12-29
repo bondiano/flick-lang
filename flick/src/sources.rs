@@ -51,9 +51,13 @@ impl FsHost {
     }
 
     pub fn snapshot() -> Self {
+        Self::snapshot_in(env::current_dir().unwrap_or_default())
+    }
+
+    pub fn snapshot_in(cwd: PathBuf) -> Self {
         Self {
             snapshot: Some(snapshot::Snapshot::default()),
-            ..Self::new()
+            ..Self::in_dir(cwd)
         }
     }
 
@@ -64,6 +68,10 @@ impl FsHost {
             revision: Some(revision),
             ..Self::in_dir(tree)
         }
+    }
+
+    pub fn has_edits(&self) -> bool {
+        !self.edits.is_empty()
     }
 
     pub fn inputs_current(&self) -> bool {

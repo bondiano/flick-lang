@@ -15,11 +15,16 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::Read;
+#[cfg(not(unix))]
+use std::io::{Seek, SeekFrom};
+#[cfg(unix)]
+use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 
 use flick_core::build::{BuiltinModules, BuiltinSource, LoweredBuiltin};
+use flick_core::iface::Interface;
 use flick_core::source::FileId;
 use flick_core::{ir, opt, types};
 use flick_ir::LangItem;
@@ -240,6 +245,8 @@ pub(super) fn encode_indexed(
 /// Positioned random-access reader for an `FLKBIR02` indexed stdlib bundle.
 pub(super) struct IndexedBundleReader {
     path: PathBuf,
+    #[cfg(unix)]
+    file: Arc<File>,
     payload_base: u64,
     file_len: u64,
     header: IndexedHeader,
@@ -307,6 +314,8 @@ impl IndexedBundleReader {
         debug!(counter = "stdlib.ir.bundle_bytes", max = file_len);
         Some(Self {
             path: path.to_path_buf(),
+            #[cfg(unix)]
+            file: Arc::new(file),
             payload_base,
             file_len,
             header,
@@ -332,10 +341,17 @@ impl IndexedBundleReader {
         if abs_end > self.file_len {
             return None;
         }
-        let mut file = File::open(&self.path).ok()?;
-        file.seek(SeekFrom::Start(abs_start)).ok()?;
         let mut buf = vec![0u8; len_usize];
-        file.read_exact(&mut buf).ok()?;
+        #[cfg(unix)]
+        {
+            self.file.read_exact_at(&mut buf, abs_start).ok()?;
+        }
+        #[cfg(not(unix))]
+        {
+            let mut file = File::open(&self.path).ok()?;
+            file.seek(SeekFrom::Start(abs_start)).ok()?;
+            file.read_exact(&mut buf).ok()?;
+        }
         Some(buf)
     }
 
@@ -380,15 +396,40 @@ impl IndexedBundleReader {
         Some(bytes)
     }
 
-    /// Reads, verifies, and decodes ONLY module `idx` on demand.
+    /// Reads, verifies, and decodes ONLY module `idx` on demand, deferring
+    /// declaration CBOR decoding until a caller actually reads `.declarations`.
     pub(super) fn load_module(&self, idx: usize) -> Option<LoweredBuiltin> {
         let (section, ir_bytes) = self.read_ir_section(idx)?;
-        let declared = self.read_decl_bytes(idx)?;
-        let declarations = Arc::new(flick_ir::from_cbor_slice(&declared).ok()?);
-        debug!(
-            counter = "stdlib.ir.decoded_bytes",
-            count = ir_bytes.saturating_add(declared.len() as u64)
-        );
+        let meta = self.header.sections.get(idx)?.clone();
+        let abs_decl = self.payload_base.checked_add(meta.decl_offset)?;
+        let decl_end = abs_decl.checked_add(u64::from(meta.decl_len))?;
+        if decl_end > self.file_len || usize::try_from(meta.decl_len).ok()? > MAX_SECTION_BYTES {
+            return None;
+        }
+        #[cfg(unix)]
+        let file = Arc::clone(&self.file);
+        #[cfg(not(unix))]
+        let path = self.path.clone();
+        let declarations = LazyLock::new(Box::new(move || {
+            let mut buf = vec![0u8; meta.decl_len as usize];
+            #[cfg(unix)]
+            let ok = file.read_exact_at(&mut buf, abs_decl).is_ok();
+            #[cfg(not(unix))]
+            let ok = File::open(&path)
+                .and_then(|mut f| {
+                    f.seek(SeekFrom::Start(abs_decl))?;
+                    f.read_exact(&mut buf)
+                })
+                .is_ok();
+            if ok
+                && section_digest(b"decl", idx, &buf) == meta.decl_sha256
+                && let Ok(iface) = flick_ir::from_cbor_slice(&buf)
+            {
+                return Arc::new(iface);
+            }
+            Arc::new(types::builtins_of(false)[idx].clone())
+        }) as Box<dyn FnOnce() -> Arc<Interface> + Send>);
+        debug!(counter = "stdlib.ir.decoded_bytes", count = ir_bytes);
         debug!(counter = "stdlib.ir.decoded_modules", count = 1_u64);
         Some(LoweredBuiltin {
             module: section.module,

@@ -2,28 +2,32 @@
 
 use std::collections::BTreeSet;
 
-use flick_backend_support::specialize::SpecExpr;
+use flick_backend_support::specialize::{SpecExpr, SpecExprKind};
 
-use super::CodegenError;
 use super::expr::FnLower;
+use super::kernel_list::strip_wrappers;
 use super::kernel_par_tramp::unpack_from_i64;
-use super::kernel_stream_fuse::{FoldTarget2, StreamStage};
+use super::kernel_stream_fuse::{FoldTarget2, StageTarget, StreamStage};
 use super::numeric::LlvmVal;
 use super::ownership::emit_release_val;
 use super::types::LlvmType;
 
 impl FnLower<'_> {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "fused queue loop receives pre-evaluated queue value and fold state"
+    )]
     pub(super) fn emit_fused_queue_loop(
         &mut self,
         q_expr: &SpecExpr,
+        q_val: &LlvmVal,
+        rel_q: bool,
         stages: &[StreamStage],
         fold_target: &FoldTarget2,
         acc_slot: &str,
         acc_ty: LlvmType,
-        cap_live: &BTreeSet<String>,
-    ) -> Result<(), CodegenError> {
+    ) {
         self.require_par_queue_decls();
-        let (q_val, rel_q) = self.borrow_expr(q_expr, cap_live)?;
         let elem_ty = self.resolve_stream_elem_ty(q_expr.ty.as_ref(), None, 0);
 
         let batch_buf = self.fw.fresh_reg("sq.buf");
@@ -61,7 +65,7 @@ impl FnLower<'_> {
         self.fw.emit(&format!("{eb} = load i64, ptr {ebits_slot}"));
         self.fw.emit(&format!("{ep} = load i32, ptr {eptr_slot}"));
         if rel_q {
-            emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &q_val);
+            emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, q_val);
         }
         if self.catalog.is_managed(acc_ty) {
             let cur_a = self.fw.fresh_reg("sq.dropa");
@@ -123,8 +127,41 @@ impl FnLower<'_> {
 
         self.fw.start_block(&l_end);
         if rel_q {
-            emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &q_val);
+            emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, q_val);
         }
-        Ok(())
+    }
+}
+
+pub(super) fn flatten_spec_app(expr: &SpecExpr) -> (&SpecExpr, Vec<&SpecExpr>) {
+    let mut args = Vec::new();
+    let mut cur = expr;
+    loop {
+        cur = strip_wrappers(cur);
+        if let SpecExprKind::App { func, arg, .. } = &cur.kind {
+            args.push(arg.as_ref());
+            cur = func;
+        } else {
+            args.reverse();
+            return (cur, args);
+        }
+    }
+}
+
+pub(super) fn collect_stage_caps(stage: &StreamStage, out: &mut BTreeSet<String>) {
+    let target = match stage {
+        StreamStage::Map(t) | StreamStage::Filter(t) => t,
+    };
+    if let StageTarget::DirectLambda(dc) = target {
+        for (cname, _) in &dc.captures {
+            out.insert(cname.clone());
+        }
+    }
+}
+
+pub(super) fn collect_fold2_caps(target: &FoldTarget2, out: &mut BTreeSet<String>) {
+    if let FoldTarget2::DirectLambda(dc) = target {
+        for (cname, _) in &dc.captures {
+            out.insert(cname.clone());
+        }
     }
 }
