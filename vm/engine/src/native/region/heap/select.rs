@@ -52,6 +52,8 @@ pub(crate) struct HeapPlan {
     /// The fields of dictionaries that can have a getter.
     pub(super) getters: BTreeSet<usize>,
     pub(super) cut: Cut,
+    /// The functions that a run still calls.
+    pub(super) called: BTreeSet<usize>,
 }
 
 impl HeapPlan {
@@ -145,6 +147,7 @@ impl HeapPlan {
             raising,
             getters,
             cut,
+            called,
         }
     }
 

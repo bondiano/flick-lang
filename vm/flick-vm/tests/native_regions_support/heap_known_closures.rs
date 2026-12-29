@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 use flick_core::ir::memory::{Name, Program};
 use flick_vm::engine::native::{self, RegionBailoutHook, RegionBailoutKind};
 use flick_vm::reference::Heap;
+use wasmparser::{Parser, Payload};
 
 use super::heap_objects::{Case, run_program};
 use super::native_regions_support::lower_source;
@@ -26,6 +27,8 @@ module Regions.Known exposing (
   longs,
   found,
   chosen,
+  of_records,
+  of_objects,
 )
 
 import BigInt
@@ -194,9 +197,20 @@ let chosen n =
   for r <- items do
     if r.total > n then kept = [r] ++ kept else if r.id != 1 then count = count * 3 + r.id
   (walk 0 1, names 0 "", count, kept)
+
+// what `change` is depends on `n`, but it is none of the closures before it
+of_records : Int -> (List Int, List Int)
+let of_records n =
+  let change = if n > 2 then (+ n) else (* 2)
+  (List.map (fun r -> r.total * n + r.id) (rows n), List.map change (List.range 0 n))
+
+of_objects : Int -> (List (Row, Int), List Int)
+let of_objects n =
+  let change = if n > 2 then (+ n) else (* 2)
+  (List.map (_, n) (rows n), List.map change (List.range 0 n))
 "#;
 
-const FUNCTIONS: [&str; 12] = [
+const FUNCTIONS: [&str; 14] = [
     "folded",
     "folded_back",
     "numbered",
@@ -209,6 +223,8 @@ const FUNCTIONS: [&str; 12] = [
     "longs",
     "found",
     "chosen",
+    "of_records",
+    "of_objects",
 ];
 
 static PROGRAM: LazyLock<Program> = LazyLock::new(|| {
@@ -249,4 +265,23 @@ fn code_leaves_known_closures_anywhere() {
             case.run(&mut Heap::new(), RegionBailoutHook::LimitFuel(fuel));
         }
     }
+}
+
+#[test]
+fn a_known_closure_has_one_more_version() {
+    if !native::is_native_regions_enabled() {
+        return;
+    }
+    let versions = ["of_records", "of_objects"].map(|function| {
+        let prepared = native::prepare(&PROGRAM, &Name::new(MODULE, function)).expect("prepare");
+        let codes = 0..prepared.bytecode.functions.len();
+        let compiled = codes.filter(|&code| prepared.regions.has_entry(code));
+        let bodies = Parser::new(0)
+            .parse_all(prepared.region_wasm_bytes())
+            .filter(|payload| matches!(payload, Ok(Payload::CodeSectionEntry(_))));
+        // the interpreter calls each function through another one
+        bodies.count() - 2 * compiled.count()
+    });
+    // the tuple takes the place of the other closure, so the caller cannot keep that
+    assert_eq!(versions[0], versions[1] + 1);
 }

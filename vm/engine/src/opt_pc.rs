@@ -318,7 +318,7 @@ fn referenced_code(instr: &Instr) -> Option<usize> {
     }
 }
 
-fn collect_pool_entry_codes(prepared: &Prepared, root_id: usize, out: &mut Vec<usize>) {
+pub(super) fn collect_pool_entry_codes(prepared: &Prepared, root_id: usize, out: &mut Vec<usize>) {
     let mut stack = vec![root_id];
     let mut seen = vec![false; prepared.dict_pool.len()];
     while let Some(id) = stack.pop() {

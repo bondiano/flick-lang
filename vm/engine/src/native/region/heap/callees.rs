@@ -4,6 +4,8 @@
 //! for each item. A closure of two arguments mostly has code that takes both at
 //! once, so that no item needs a closure of its own.
 
+use std::collections::BTreeSet;
+
 use flick_core::ir::memory::ListCallbackIntrinsic as Op;
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
@@ -15,9 +17,11 @@ use super::callbacks::Locals;
 use super::counts::address;
 use super::emit::{FIRST_SLOT, set_copy};
 use super::item_calls::{OBJECT, emit_next_item, mode};
-use super::item_views::Kind;
+use super::item_views::{Kind, MOST_INSTRUCTIONS, Version};
 use super::loops::emit_check_call;
+use super::select::HeapPlan;
 use crate::opcode::{CompiledFunction, Instr, Prepared as EnginePrepared};
+use crate::opt_pc::collect_pool_entry_codes;
 use crate::opt_scalar_pass::match_static_global_closure;
 
 /// The code that a list function runs for each item.
@@ -36,6 +40,8 @@ pub(super) struct Known {
     callee: Callee,
     /// Whether it drops the closure, which is an object.
     is_counted: bool,
+    /// Whether `version` does.
+    is_counted_in_list: bool,
     /// How it gets an item of a flat list.
     pub(super) mode: i32,
     /// The version for an item that stays in its list.
@@ -65,6 +71,57 @@ pub(super) fn callee(
     })
 }
 
+/// The functions of the closures that native code may apply without knowing them. One
+/// that is not among them works there too, but gets objects for the items.
+pub(super) fn applied_elsewhere(plan: &HeapPlan) -> BTreeSet<usize> {
+    let mut found = Vec::from_iter(plan.program.held.iter().copied());
+    for pool_id in 0..plan.program.dict_pool.len() {
+        collect_pool_entry_codes(&plan.program, pool_id, &mut found);
+    }
+    let is_compiled = |code| plan.regions.functions.contains(&code);
+    for &code in plan.called.range(..plan.first_loop) {
+        // `bytecode` lacks the functions that are not compiled
+        let bytecode = if is_compiled(code) {
+            &plan.bytecode
+        } else {
+            &plan.program
+        };
+        let function = &bytecode.functions[code];
+        for instr in &function.instructions {
+            let (slot, codes) = match instr {
+                Instr::Closure { dst, code, .. } => (*dst, [*code, *code]),
+                Instr::ClosureSpec(op) => (op.dst, [op.base_code, op.spec_code]),
+                Instr::Global { dst, global } => {
+                    match match_static_global_closure(bytecode, *global) {
+                        Some((_, code)) => (*dst, [code, code]),
+                        None => continue,
+                    }
+                }
+                _ => continue,
+            };
+            let is_run = |callee: Callee| is_compiled(callee.code);
+            let is_known = |instr: &Instr| match instr {
+                Instr::ListCb { op, args, .. } if args[0] == slot => {
+                    callee(bytecode, function, *op, slot).is_some_and(is_run)
+                }
+                // a sort has code of its own for each
+                Instr::ListSortBy { .. } | Instr::Drop { .. } => true,
+                _ => !reads(instr, slot),
+            };
+            if !is_compiled(code) || !function.instructions.iter().all(is_known) {
+                found.extend(codes);
+            }
+        }
+    }
+    found.into_iter().collect()
+}
+
+fn reads(instr: &Instr, slot: usize) -> bool {
+    let mut found = false;
+    instr.for_each_read_slot(|read| found |= read == slot);
+    found
+}
+
 impl Callee {
     /// Whether the caller can keep the closure, of which `function`, the code, only
     /// reads the captures then. That needs no counting for each item.
@@ -80,7 +137,10 @@ impl Callee {
             );
             writes == 0 && (reads == 0 || is_read)
         };
-        !self.takes_both && self.captures > 0 && function.instructions.iter().all(only_reads)
+        !self.takes_both
+            && self.captures > 0
+            && function.instructions.len() <= MOST_INSTRUCTIONS
+            && function.instructions.iter().all(only_reads)
     }
 }
 
@@ -162,12 +222,17 @@ pub(super) fn known(em: &FnEmitter<'_, '_>, op: Op, slot: usize) -> Option<Known
             closure,
         })
     };
+    let is_counted = |version: Option<&Version>| {
+        let is_lent = version.is_some_and(|version| version.takes.closure.is_some());
+        !is_lent && !callee.takes_both && callee.captures > 0
+    };
     let &itself = em.ctx.func_index_by_code.get(&callee.code)?;
     // the versions for an item take it last
     let in_list = version(true).filter(|_| op != Op::FoldRight);
     Some(Known {
+        is_counted: is_counted(version(false)),
+        is_counted_in_list: is_counted(in_list),
         callee,
-        is_counted: !closure && !callee.takes_both && callee.captures > 0,
         function: version(false).map_or(itself, |version| version.function),
         mode: in_list.map_or(OBJECT, |version| mode(op, version.changes)),
         version: in_list.map_or(itself, |version| version.function),
@@ -199,8 +264,6 @@ pub(super) fn emit_call(
     if captures > 0 {
         address(&mut em.f, closure);
         em.f.instruction(&I::LocalSet(object));
-    } else if known.is_counted {
-        em.dup_value(closure);
     }
     for at in 0..captures {
         push_ops(em, &[I::LocalGet(object), capture(at)]);
@@ -220,9 +283,15 @@ pub(super) fn emit_call(
     if known.mode != OBJECT {
         em.f.instruction(&I::LocalGet(l.mode));
         em.push_if(BlockType::Result(ValType::I64));
+        if known.is_counted_in_list {
+            em.dup_value(closure);
+        }
         push_ops(em, &given);
         em.f.instruction(&I::Call(known.version));
         em.push_else();
+    }
+    if known.is_counted {
+        em.dup_value(closure);
     }
     push_ops(em, &given);
     em.f.instruction(&I::Call(known.function));

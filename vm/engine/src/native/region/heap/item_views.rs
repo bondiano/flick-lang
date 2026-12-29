@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use flick_core::ir::memory::ListCallbackIntrinsic as Op;
 use flick_vm_core::flat::native_objects::NEW_OBJECT_GEN;
 use flick_vm_core::flat::{FieldId, FlatVal, OBJ_RECORD, OBJ_TAGGED};
 use wasm_encoder::Instruction as I;
@@ -15,11 +16,12 @@ use wasm_encoder::Instruction as I;
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::push_ops;
 use super::super::layout::mem0;
-use super::callees::callee;
+use super::callees::{applied_elsewhere, callee};
 use super::emit::{
     FIRST_SLOT, SLOTS, bail_if, emit_expect_object, emit_field_index, push_field, set_copy,
     set_slot,
 };
+use super::item_calls::{OBJECT, mode};
 use super::make::emit_set_fields;
 use super::select::HeapPlan;
 use super::strings::NAME_FIELD;
@@ -30,8 +32,8 @@ use crate::opcode::{CompiledFunction, Instr};
 pub(super) const ITEM_POINTER: i64 = FlatVal::ptr(0, NEW_OBJECT_GEN ^ 1).raw().cast_signed();
 
 /// The longest function that is worth a second version: the others spend their time
-/// on something else than the item.
-const MOST_INSTRUCTIONS: usize = 24;
+/// on something else than what they take.
+pub(super) const MOST_INSTRUCTIONS: usize = 24;
 
 /// The item in the version of a function for one that stays in its list.
 pub(in super::super) struct ItemInList {
@@ -83,19 +85,23 @@ pub(super) fn versions(plan: &HeapPlan) -> BTreeMap<Kind, Version> {
                 continue;
             };
             if let Some(callee) = callee(&plan.bytecode, function, *op, args[0]) {
-                let closure = callee.can_lend(&functions[callee.code]);
-                kinds.extend([false, true].map(|item| Kind {
+                let function = &functions[callee.code];
+                // an item that is an object goes to the function itself then
+                let in_list = |item: Vec<_>| mode(*op, changes(function, &item)) != OBJECT;
+                kinds.insert(Kind {
                     code: callee.code,
-                    item,
-                    closure,
-                }));
+                    item: *op != Op::FoldRight && item_slots(function).is_some_and(in_list),
+                    closure: callee.can_lend(function),
+                });
             } else {
                 applies_any = true;
             }
         }
     }
     if applies_any {
-        let closures = codes().filter(|code| functions[*code].params.len() == 2);
+        let elsewhere = applied_elsewhere(plan);
+        let closures =
+            codes().filter(|code| functions[*code].params.len() == 2 && elsewhere.contains(code));
         kinds.extend(closures.map(|code| Kind {
             code,
             item: true,
