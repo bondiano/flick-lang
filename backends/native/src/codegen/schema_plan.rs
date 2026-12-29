@@ -47,6 +47,11 @@ pub(super) enum NativeSchemaPlan {
         inner_ty: LlvmType,
         opt_ty: LlvmType,
     },
+    TaggedOption {
+        inner: Box<Self>,
+        inner_ty: LlvmType,
+        opt_ty: LlvmType,
+    },
     Result {
         err: Box<Self>,
         ok: Box<Self>,
@@ -63,9 +68,14 @@ pub(super) enum NativeSchemaPlan {
         tup_ty: LlvmType,
     },
     Adt {
+        rec_key: Option<String>,
         variants: Vec<NativeAdtVariant>,
         adt_ty: LlvmType,
         is_enum: bool,
+    },
+    RecRef {
+        key: String,
+        llvm_ty: LlvmType,
     },
 }
 
@@ -87,11 +97,12 @@ impl NativeSchemaPlan {
             Self::Float => LlvmType::F64,
             Self::Float32 => LlvmType::F32,
             Self::String | Self::BigInt | Self::Unknown | Self::List { .. } => LlvmType::Ptr,
-            Self::Option { opt_ty, .. } => *opt_ty,
+            Self::Option { opt_ty, .. } | Self::TaggedOption { opt_ty, .. } => *opt_ty,
             Self::Result { res_ty, .. } => *res_ty,
             Self::Record { rec_ty, .. } => *rec_ty,
             Self::Tuple { tup_ty, .. } => *tup_ty,
             Self::Adt { adt_ty, .. } => *adt_ty,
+            Self::RecRef { llvm_ty, .. } => *llvm_ty,
         }
     }
 
@@ -138,6 +149,15 @@ impl NativeSchemaPlan {
                 inner.write_key(out);
                 out.push(')');
             }
+            Self::TaggedOption {
+                inner,
+                inner_ty,
+                opt_ty,
+            } => {
+                let _ = write!(out, "TO({},{},", opt_ty.ir_name(), inner_ty.ir_name());
+                inner.write_key(out);
+                out.push(')');
+            }
             Self::Result {
                 err, ok, res_ty, ..
             } => {
@@ -166,11 +186,13 @@ impl NativeSchemaPlan {
                 out.push(')');
             }
             Self::Adt {
+                rec_key,
                 variants,
                 adt_ty,
                 is_enum,
             } => {
-                let _ = write!(out, "A({},{is_enum},", adt_ty.ir_name());
+                let rk = rec_key.as_deref().unwrap_or("");
+                let _ = write!(out, "A({rk},{},{is_enum},", adt_ty.ir_name());
                 for v in variants {
                     let _ = write!(out, "{}#{}(", v.name, v.tag);
                     for (p, lt) in &v.fields {
@@ -181,6 +203,9 @@ impl NativeSchemaPlan {
                     out.push(')');
                 }
                 out.push(')');
+            }
+            Self::RecRef { key, llvm_ty } => {
+                let _ = write!(out, "Rec({key},{})", llvm_ty.ir_name());
             }
         }
     }
@@ -211,31 +236,43 @@ fn split_spine(expr: &SpecExpr) -> (&SpecExpr, Vec<&SpecExpr>) {
 }
 
 impl FnLower<'_> {
-    pub(super) fn resolve_schema_plan(&mut self, expr: &SpecExpr) -> Option<NativeSchemaPlan> {
-        if let Some(from_ty) = self.plan_from_schema_expr_ty(expr) {
-            return Some(from_ty);
-        }
+    pub(super) fn resolve_schema_structural(
+        &mut self,
+        expr: &SpecExpr,
+    ) -> Option<NativeSchemaPlan> {
         let mut vis = BTreeSet::new();
         self.resolve_schema_rec(expr, 0, &mut vis)
     }
 
-    pub(super) fn resolve_codec_plan(&mut self, expr: &SpecExpr) -> Option<NativeCodecKind> {
-        if let Some(from_ty) = self.plan_from_codec_expr_ty(expr) {
-            return Some(from_ty);
-        }
+    pub(super) fn resolve_codec_structural(&mut self, expr: &SpecExpr) -> Option<NativeCodecKind> {
         let mut vis = BTreeSet::new();
-        self.resolve_codec_rec(expr, 0, &mut vis)
+        let top_val_ty = self.unwrap_codec_val_type(expr.ty.as_ref());
+        self.resolve_codec_rec(expr, top_val_ty.as_ref(), 0, &mut vis)
     }
 
+    pub(super) fn resolve_codec_plan(&mut self, expr: &SpecExpr) -> Option<NativeCodecKind> {
+        if let Some(structural) = self.resolve_codec_structural(expr) {
+            return Some(structural);
+        }
+        self.plan_from_codec_expr_ty(expr)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "structural codec plan resolution across combinators"
+    )]
     fn resolve_codec_rec(
         &mut self,
         expr: &SpecExpr,
+        expected_val_ty: Option<&flick_ir::TypeRef>,
         depth: usize,
         vis: &mut BTreeSet<String>,
     ) -> Option<NativeCodecKind> {
         if depth > 16 {
             return None;
         }
+        let own_val_ty = self.unwrap_codec_val_type(expr.ty.as_ref());
+        let eff_val_ty = own_val_ty.as_ref().or(expected_val_ty);
         let (head, args) = split_spine(expr);
         match &head.kind {
             SpecExprKind::Local(n) if args.is_empty() => self.local_codecs.get(n).cloned(),
@@ -248,7 +285,7 @@ impl FnLower<'_> {
                     .definitions
                     .get(target)
                     .map(|d| &d.body)
-                    .and_then(|b| self.resolve_codec_rec(b, depth + 1, vis));
+                    .and_then(|b| self.resolve_codec_rec(b, eff_val_ty, depth + 1, vis));
                 vis.remove(&target.0);
                 out
             }
@@ -256,18 +293,43 @@ impl FnLower<'_> {
                 let b = self.lookup_foreign_binding(module, name);
                 let fname = b.as_ref().map_or(name.as_str(), |(_, n)| n.as_str());
                 match (fname, args.as_slice()) {
-                    ("schemaJsonCodec" | "json", [s]) => Some(NativeCodecKind::Json(
-                        self.resolve_schema_rec(s, depth + 1, vis)
-                            .or_else(|| self.plan_from_schema_expr_ty(s))?,
-                    )),
+                    ("schemaJsonCodec" | "json", [s]) => {
+                        let plan = self.resolve_schema_rec(s, depth + 1, vis).or_else(|| {
+                            matches!(strip_expr(s).kind, SpecExprKind::Lit(_))
+                                .then(|| self.plan_from_codec_expr_ty(expr))
+                                .flatten()
+                                .and_then(|k| match k {
+                                    NativeCodecKind::Json(p) => Some(p),
+                                    NativeCodecKind::Fln(_) => None,
+                                })
+                        })?;
+                        Some(NativeCodecKind::Json(plan))
+                    }
                     ("schemaFlnCodec" | "fln", [s]) => Some(NativeCodecKind::Fln(
-                        self.resolve_schema_rec(s, depth + 1, vis)
-                            .or_else(|| self.plan_from_schema_expr_ty(s))?,
+                        self.resolve_schema_rec(s, depth + 1, vis)?,
                     )),
-                    ("identity", [inner]) => self.resolve_codec_rec(inner, depth + 1, vis),
+                    ("identity", [inner]) => {
+                        self.resolve_codec_rec(inner, eff_val_ty, depth + 1, vis)
+                    }
                     ("codecBool", []) => Some(NativeCodecKind::Json(NativeSchemaPlan::Bool)),
+                    ("codecString", []) => Some(NativeCodecKind::Json(NativeSchemaPlan::String)),
+                    ("codecInt", []) => Some(NativeCodecKind::Json(NativeSchemaPlan::Int)),
+                    ("codecNumberFinite" | "codecNumberLossless", []) => {
+                        Some(NativeCodecKind::Json(NativeSchemaPlan::Float))
+                    }
                     ("codecList", [inner]) => {
-                        match self.resolve_codec_rec(inner, depth + 1, vis)? {
+                        let inner_expected = eff_val_ty.and_then(|t| match &*self.unfold_ty(t) {
+                            flick_ir::IrType::Named { args, .. } if args.len() == 1 => {
+                                Some(args[0].clone())
+                            }
+                            _ => None,
+                        });
+                        match self.resolve_codec_rec(
+                            inner,
+                            inner_expected.as_ref(),
+                            depth + 1,
+                            vis,
+                        )? {
                             NativeCodecKind::Json(it) => {
                                 Some(NativeCodecKind::Json(self.make_list_plan(it)))
                             }
@@ -275,6 +337,28 @@ impl FnLower<'_> {
                                 Some(NativeCodecKind::Fln(self.make_list_plan(it)))
                             }
                         }
+                    }
+                    ("codecTaggedOption", [inner]) => {
+                        let inner_expected = eff_val_ty.and_then(|t| match &*self.unfold_ty(t) {
+                            flick_ir::IrType::Named { args, .. } if args.len() == 1 => {
+                                Some(args[0].clone())
+                            }
+                            _ => None,
+                        });
+                        let NativeCodecKind::Json(inner_plan) =
+                            self.resolve_codec_rec(inner, inner_expected.as_ref(), depth + 1, vis)?
+                        else {
+                            return None;
+                        };
+                        let opt_ty = eff_val_ty.map_or(LlvmType::Ptr, |t| {
+                            self.catalog.resolve_type(self.program, t)
+                        });
+                        let inner_ty = inner_plan.llvm_type();
+                        Some(NativeCodecKind::Json(NativeSchemaPlan::TaggedOption {
+                            inner: Box::new(inner_plan),
+                            inner_ty,
+                            opt_ty,
+                        }))
                     }
                     _ => None,
                 }

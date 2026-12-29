@@ -166,8 +166,7 @@ impl FnLower<'_> {
         ));
         fw.emit_term(&format!("ret ptr {res}"));
         self.mw.push_function(&format!(
-            "define internal ptr @{name}(ptr %cl, ptr %req) {{\n{}}}",
-            fw.buf
+            "define internal ptr @{name}(ptr %cl, ptr %req) {{\n{fw}}}"
         ));
         name
     }

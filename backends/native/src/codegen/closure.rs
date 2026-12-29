@@ -8,87 +8,18 @@ use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SpecParam, SpecP
 use flick_ir::TypeRef;
 
 use super::CodegenError;
+use super::closure_abi::{closure_abi_tag, emit_boxed_closure_thunk, emit_dual_abi_closure};
 use super::escape::DirectClosure;
-use super::expr::{FnLower, TailContext, format_call_args};
+use super::expr::{FnLower, TailContext};
 use super::expr_util::collect_free_locals;
 use super::numeric::LlvmVal;
 use super::ownership::{collect_used_locals, emit_retain_val};
 use super::pattern::{collect_pat_binders, simple_param_name};
-use super::tail_trampoline::FnSig;
 use super::types::{LlvmType, llvm_type_of_ref_unboxed, split_fun_type};
 
-/// Emits a Perceus RC partial-application closure wrapping `sig` with `captured_args`.
-pub fn emit_partial_application(
-    lower: &mut FnLower<'_>,
-    sig: &FnSig,
-    captured_args: &[LlvmVal],
-) -> LlvmVal {
-    let closure_id = lower.mw.source_map.len();
-    let fn_name = format!("__flick_pap_{closure_id}");
-    lower.mw.source_map.push(super::ir_writer::SourceMapEntry {
-        symbol: fn_name.clone(),
-        file: "<closure:pap>".into(),
-        line: 0,
-        column: 0,
-    });
-
-    let mut env_field_types = Vec::with_capacity(1 + captured_args.len());
-    env_field_types.push(LlvmType::Ptr);
-    for val in captured_args {
-        env_field_types.push(val.ty);
-    }
-
-    let remaining = &sig.params[captured_args.len()..];
-    let mut sub_fw = super::ir_writer::FuncWriter::new();
-    sub_fw.start_block("entry");
-    let env_ptr = LlvmVal::new(LlvmType::Ptr, "%cl.env");
-
-    let mut call_args = Vec::with_capacity(sig.params.len());
-    for idx in 0..captured_args.len() {
-        let loaded = lower.rt.emit_load_aggregate_field(
-            &mut sub_fw,
-            lower.catalog,
-            &env_ptr,
-            &env_field_types,
-            idx + 1,
-        );
-        if lower.catalog.is_managed(loaded.ty) {
-            emit_retain_val(lower.catalog, lower.mw, lower.rt, &mut sub_fw, &loaded);
-        }
-        call_args.push(loaded);
-    }
-    for (idx, (_, pty)) in remaining.iter().enumerate() {
-        call_args.push(LlvmVal::new(*pty, format!("%p.{idx}")));
-    }
-    let args_str = format_call_args(&call_args);
-    let res = sub_fw.fresh_reg("pap");
-    sub_fw.emit(&format!(
-        "{res} = call {} @{}({args_str})",
-        sig.ret.ir_name(),
-        sig.llvm_name
-    ));
-    sub_fw.emit_ret(sig.ret, &res);
-
-    let mut hdr = String::from("ptr %cl.env");
-    for (idx, (_, pty)) in remaining.iter().enumerate() {
-        let _ = write!(hdr, ", {} %p.{idx}", pty.ir_name());
-    }
-    let fn_ir = format!(
-        "define internal {} @{fn_name}({hdr}) {{\n{}}}",
-        sig.ret.ir_name(),
-        sub_fw.buf
-    );
-    lower.mw.push_function(&fn_ir);
-
-    let entry_fn = LlvmVal::new(LlvmType::Ptr, format!("@{fn_name}"));
-    lower.rt.emit_closure_heap_aggregate(
-        lower.mw,
-        &mut lower.fw,
-        lower.catalog,
-        &entry_fn,
-        captured_args,
-    )
-}
+pub use super::closure_curry::{
+    emit_curried_closure_call_in_fw, emit_partial_application, lower_closure_call,
+};
 
 /// Lifts a non-escaping lambda into a direct internal LLVM function.
 pub fn lower_direct_lambda(
@@ -194,6 +125,8 @@ fn lower_direct_lambda_impl(
         );
         sub.range_opt_enabled = lower.range_opt_enabled;
         sub.fn_ret_ty = ret_ty;
+        sub.abi_mode = lower.abi_mode;
+        sub.loop_scope_prefix.clone_from(&lower.loop_scope_prefix);
         sub.wasm_fail_plan = lower.wasm_fail_plan;
         if let Some(name) = self_name {
             sub.direct_closures.insert(name.to_owned(), dc.clone());
@@ -210,6 +143,15 @@ fn lower_direct_lambda_impl(
                     sub.locals.insert(cap_name.clone(), cap_val);
                     sub.borrowed_locals.insert(cap_name.clone());
                 }
+            }
+            if let Some(&bty) = lower.boxed_vars.get(cap_name) {
+                sub.boxed_vars.insert(cap_name.clone(), bty);
+            }
+            if lower.boxed_params.contains(cap_name) {
+                sub.boxed_params.insert(cap_name.clone());
+            }
+            if let Some(&abi) = lower.local_lambda_abis.get(cap_name) {
+                sub.local_lambda_abis.insert(cap_name.clone(), abi);
             }
             capture_names.insert(cap_name.clone());
         }
@@ -278,7 +220,7 @@ fn lower_direct_lambda_impl(
         let fn_ir = format!(
             "define internal {} @{fn_name}({hdr}) nounwind {{\n{}}}",
             ret_ty.ir_name(),
-            sub.fw.buf
+            sub.fw
         );
         sub.mw.push_function(&fn_ir);
     }
@@ -312,13 +254,11 @@ pub fn lower_lambda_named(
     whole: &SpecExpr,
     live_after: &BTreeSet<String>,
 ) -> Result<LlvmVal, CodegenError> {
-    if params.len() > 1
-        && let Some(split) = params.iter().position(|p| p.stage != params[0].stage)
-    {
-        let inner_ty = whole.ty.as_ref().map(|t| split_fun_type(t, split).1);
+    if params.len() > 1 {
+        let inner_ty = whole.ty.as_ref().map(|t| split_fun_type(t, 1).1);
         let inner_lambda = SpecExpr {
             kind: SpecExprKind::Lambda {
-                params: params[split..].to_vec(),
+                params: params[1..].to_vec(),
                 body: Box::new(body.clone()),
             },
             span: whole.span,
@@ -328,7 +268,7 @@ pub fn lower_lambda_named(
         return lower_lambda_named(
             lower,
             self_name,
-            &params[..split],
+            &params[..1],
             &inner_lambda,
             whole,
             live_after,
@@ -367,8 +307,13 @@ pub fn lower_lambda_named(
         column: 0,
     });
 
-    let mut env_field_types = Vec::with_capacity(1 + captures.len());
-    env_field_types.push(LlvmType::Ptr); // entry function pointer at field index 0
+    let param_ty = param_sig_vec.first().map(|(_, t)| *t);
+    let abi_tag = closure_abi_tag(lower.catalog, param_ty, ret_ty);
+    let header_ptrs = if abi_tag == 0 { 1 } else { 2 };
+    let mut env_field_types = Vec::with_capacity(header_ptrs + captures.len());
+    for _ in 0..header_ptrs {
+        env_field_types.push(LlvmType::Ptr);
+    }
     for (_, val) in &captures {
         env_field_types.push(val.ty);
     }
@@ -392,6 +337,8 @@ pub fn lower_lambda_named(
             TailContext::None,
         );
         sub.fn_ret_ty = ret_ty;
+        sub.abi_mode = lower.abi_mode;
+        sub.loop_scope_prefix.clone_from(&lower.loop_scope_prefix);
         sub.wasm_fail_plan = lower.wasm_fail_plan;
         sub.fw.start_block("entry");
         let env_ptr = LlvmVal::new(LlvmType::Ptr, "%cl.env");
@@ -407,7 +354,7 @@ pub fn lower_lambda_named(
                 sub.catalog,
                 &env_ptr,
                 &env_field_types,
-                idx + 1,
+                idx + header_ptrs,
             );
             if sub.catalog.is_managed(loaded.ty) {
                 if body_used.contains(cap_name) {
@@ -416,6 +363,15 @@ pub fn lower_lambda_named(
                 }
             } else {
                 sub.locals.insert(cap_name.clone(), loaded);
+            }
+            if let Some(&bty) = lower.boxed_vars.get(cap_name) {
+                sub.boxed_vars.insert(cap_name.clone(), bty);
+            }
+            if lower.boxed_params.contains(cap_name) {
+                sub.boxed_params.insert(cap_name.clone());
+            }
+            if let Some(&abi) = lower.local_lambda_abis.get(cap_name) {
+                sub.local_lambda_abis.insert(cap_name.clone(), abi);
             }
         }
         bind_lambda_params(
@@ -435,47 +391,36 @@ pub fn lower_lambda_named(
         let fn_ir = format!(
             "define internal {} @{fn_name}({hdr}) {{\n{}}}",
             ret_ty.ir_name(),
-            sub.fw.buf
+            sub.fw
         );
         sub.mw.push_function(&fn_ir);
     }
 
-    let entry_fn = LlvmVal::new(LlvmType::Ptr, format!("@{fn_name}"));
+    let spec_fn = LlvmVal::new(LlvmType::Ptr, format!("@{fn_name}"));
+    let boxed_fn = if abi_tag == 0 {
+        spec_fn.clone()
+    } else {
+        let bname = emit_boxed_closure_thunk(
+            lower.catalog,
+            lower.mw,
+            lower.rt,
+            &fn_name,
+            param_ty,
+            ret_ty,
+        );
+        LlvmVal::new(LlvmType::Ptr, format!("@{bname}"))
+    };
     let cap_vals: Vec<LlvmVal> = captures.into_iter().map(|(_, v)| v).collect();
-    Ok(lower.rt.emit_closure_heap_aggregate(
+    Ok(emit_dual_abi_closure(
         lower.mw,
         &mut lower.fw,
         lower.catalog,
-        &entry_fn,
+        lower.rt,
+        abi_tag,
+        &boxed_fn,
+        &spec_fn,
         &cap_vals,
     ))
-}
-
-/// Emits an indirect call through a borrowed closure value `cl(args...)`.
-pub fn lower_closure_call(
-    lower: &mut FnLower<'_>,
-    cl_val: &LlvmVal,
-    args: &[LlvmVal],
-    ret_ty: LlvmType,
-) -> LlvmVal {
-    let entry_ptr = lower.rt.emit_load_aggregate_field(
-        &mut lower.fw,
-        lower.catalog,
-        cl_val,
-        &[LlvmType::Ptr],
-        0,
-    );
-    let mut call_args = Vec::with_capacity(1 + args.len());
-    call_args.push(cl_val.clone());
-    call_args.extend_from_slice(args);
-    let args_str = format_call_args(&call_args);
-    let res = lower.fw.fresh_reg("clcall");
-    lower.fw.emit(&format!(
-        "{res} = call {} {}({args_str})",
-        ret_ty.ir_name(),
-        entry_ptr.repr
-    ));
-    LlvmVal::new(ret_ty, res)
 }
 
 fn bind_lambda_params(
@@ -516,14 +461,19 @@ fn bind_lambda_params_vals(
     {
         if matches!(p.pat, SpecPat::Bind(_)) {
             sub.bind_param(pname.clone(), pval.clone());
+            if sub.is_fallback_abi() || matches!(p.rep, ValueRep::Boxed) {
+                sub.boxed_params.insert(pname.clone());
+            }
         } else {
-            sub.bind_irrefutable_pat(
-                &p.pat,
-                pval.clone(),
-                param_type_refs.get(idx).and_then(Option::as_ref),
-                body_used,
-                span,
-            )?;
+            let pty_ref = param_type_refs.get(idx).and_then(Option::as_ref);
+            sub.bind_irrefutable_pat(&p.pat, pval.clone(), pty_ref, body_used, span)?;
+            if matches!(p.rep, ValueRep::Boxed) && pty_ref.is_none() {
+                let mut names = Vec::new();
+                collect_pat_binders(&p.pat, &mut names);
+                for n in names {
+                    sub.boxed_params.insert(n.to_owned());
+                }
+            }
         }
     }
     Ok(())

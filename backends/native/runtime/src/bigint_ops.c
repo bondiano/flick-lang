@@ -185,7 +185,7 @@ flick_bigint_t *flick_bigint_rem(const flick_bigint_t *a, const flick_bigint_t *
 }
 
 flick_bigint_t *flick_bigint_pow(const flick_bigint_t *base, const flick_bigint_t *exp) {
-    if (exp == NULL || exp->sign < 0) return flick_bi_alloc(1u);
+    if (exp == NULL || exp->sign < 0) return NULL;
     if (exp->len == 0u) return flick_bi_from_u64_sign(1u, 1);
     if (base == NULL || base->len == 0u) return flick_bi_alloc(1u);
     flick_bigint_t *result = flick_bi_from_u64_sign(1u, 1);
@@ -329,4 +329,50 @@ flick_bigint_t *flick_bigint_shr(const flick_bigint_t *a, const flick_bigint_t *
         return adj;
     }
     return q;
+}
+
+/* Exact IEEE-754 single-rounding conversion from BigInt to binary32 (round-to-nearest-even). */
+float flick_bigint_to_f32(const flick_bigint_t *a) {
+    union { uint32_t u; float f; } out;
+    if (a == NULL || a->sign == 0 || a->len == 0u) return 0.0f;
+    uint32_t sign_bit = a->sign < 0 ? 0x80000000u : 0u;
+    uint32_t top = a->limbs[a->len - 1u];
+    uint32_t top_bits = 32u - bi_clz32(top);
+    uint32_t bit_len = (a->len - 1u) * 32u + top_bits;
+    uint32_t exp = bit_len - 1u;
+    if (exp > 127u) {
+        out.u = sign_bit | 0x7F800000u;
+        return out.f;
+    }
+    if (bit_len <= 24u) {
+        float mag = (float)(a->limbs[0]);
+        return a->sign < 0 ? -mag : mag;
+    }
+    uint32_t shift = bit_len - 24u;
+    uint32_t w = shift / 32u;
+    uint32_t b = shift % 32u;
+    uint64_t hi = (uint64_t)a->limbs[w];
+    if (w + 1u < a->len) hi |= ((uint64_t)a->limbs[w + 1u]) << 32u;
+    uint32_t mant = (uint32_t)(hi >> b) & 0x00FFFFFFu;
+    uint32_t rem_bit_idx = shift - 1u;
+    uint32_t rw = rem_bit_idx / 32u;
+    uint32_t rb = rem_bit_idx % 32u;
+    uint32_t half = (a->limbs[rw] >> rb) & 1u;
+    uint32_t sticky = (rb > 0u && (a->limbs[rw] & ((1u << rb) - 1u)) != 0u) ? 1u : 0u;
+    for (uint32_t i = 0u; i < rw && sticky == 0u; ++i) {
+        if (a->limbs[i] != 0u) sticky = 1u;
+    }
+    if (half != 0u && (sticky != 0u || (mant & 1u) != 0u)) {
+        mant += 1u;
+        if (mant >= 0x01000000u) {
+            mant >>= 1u;
+            exp += 1u;
+            if (exp > 127u) {
+                out.u = sign_bit | 0x7F800000u;
+                return out.f;
+            }
+        }
+    }
+    out.u = sign_bit | ((exp + 127u) << 23u) | (mant & 0x007FFFFFu);
+    return out.f;
 }

@@ -1,7 +1,7 @@
 //! Constructor layout registry, pattern matching, and strict closed pure
 //! scalar tail-resume handler recognition (`#2530`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use flick_backend_support::specialize::{
     SpecExpr, SpecExprKind, SpecHandled, SpecOpArm, SpecPat, SpecStmt,
@@ -17,20 +17,24 @@ use super::unboxed::UnboxedCatalog;
 pub struct CtorInfo {
     pub tag: u32,
     pub is_enum: bool,
+    pub rep: flick_ir::Rep,
     pub field_types: Vec<LlvmType>,
+    pub dict_count: usize,
 }
 
 /// Deterministic lookup table of constructors and closed record field layouts.
 #[derive(Debug, Default)]
 pub struct TypeRegistry {
-    pub ctors: BTreeMap<(String, String), CtorInfo>,
+    pub ctors: HashMap<String, HashMap<String, CtorInfo>>,
+    fallback_tags: HashMap<String, u32>,
 }
 
 impl TypeRegistry {
     /// Indexes every nominal data type constructor across all modules of `program`.
     #[must_use]
     pub fn build(program: &Program, catalog: &mut UnboxedCatalog) -> Self {
-        let mut ctors = BTreeMap::new();
+        let mut ctors: HashMap<String, HashMap<String, CtorInfo>> = HashMap::new();
+        let mut fallback_tags: HashMap<String, u32> = HashMap::new();
         let mut next_error_tag: u32 = 0x10000;
         for module in &program.modules {
             for decl in &module.types {
@@ -39,13 +43,23 @@ impl TypeRegistry {
                 }
                 let is_enum = !decl.error
                     && !decl.constructors.is_empty()
-                    && decl.constructors.iter().all(|c| c.fields.is_empty());
+                    && decl.constructors.iter().all(|c| {
+                        c.fields.is_empty()
+                            && c.constraints.is_empty()
+                            && !matches!(
+                                c.rep,
+                                flick_ir::Rep::Literal(flick_ir::EnumLit::String(_))
+                            )
+                    });
                 for (idx, ctor) in decl.constructors.iter().enumerate() {
-                    let field_types = ctor
-                        .fields
-                        .iter()
-                        .map(|ty| catalog.resolve_type(program, ty))
-                        .collect();
+                    let field_types = if !decl.params.is_empty() && !decl.error {
+                        vec![LlvmType::Ptr; ctor.fields.len()]
+                    } else {
+                        ctor.fields
+                            .iter()
+                            .map(|ty| catalog.resolve_type(program, ty))
+                            .collect()
+                    };
                     let tag = if decl.error {
                         let t = next_error_tag;
                         next_error_tag = next_error_tag.saturating_add(1);
@@ -53,23 +67,39 @@ impl TypeRegistry {
                     } else {
                         u32::try_from(idx).unwrap_or(0)
                     };
-                    ctors.insert(
-                        (module.name.clone(), ctor.name.clone()),
+                    fallback_tags.entry(ctor.name.clone()).or_insert(tag);
+                    ctors.entry(module.name.clone()).or_default().insert(
+                        ctor.name.clone(),
                         CtorInfo {
                             tag,
                             is_enum,
+                            rep: ctor.rep.clone(),
                             field_types,
+                            dict_count: ctor.constraints.len(),
                         },
                     );
                 }
             }
         }
-        Self { ctors }
+        Self {
+            ctors,
+            fallback_tags,
+        }
     }
 
     #[must_use]
     pub fn lookup(&self, module: &str, name: &str) -> Option<&CtorInfo> {
-        self.ctors.get(&(module.to_owned(), name.to_owned()))
+        self.ctors.get(module)?.get(name)
+    }
+
+    #[must_use]
+    pub fn tag_for_name(&self, preferred_modules: &[&str], name: &str) -> Option<u32> {
+        for &m in preferred_modules {
+            if let Some(info) = self.lookup(m, name) {
+                return Some(info.tag);
+            }
+        }
+        self.fallback_tags.get(name).copied()
     }
 }
 

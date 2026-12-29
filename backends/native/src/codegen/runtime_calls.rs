@@ -4,7 +4,7 @@
 //! and unboxed-aggregate modules emit zero runtime declarations and link zero
 //! C99 files.
 
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 
 use crate::runtime_assets::RuntimeUsage;
 
@@ -24,6 +24,7 @@ pub const TAG_BYTES: u16 = 9;
 pub const TAG_ARRAY: u16 = 10;
 pub const TAG_LIST: u16 = 11;
 pub const TAG_OWNED_ARRAY: u16 = 12;
+pub const TAG_SEQ: u16 = 22;
 
 /// Stateful helper tracking runtime slice usage while declaring C99 externs on demand.
 pub struct RuntimeEmitter {
@@ -31,7 +32,7 @@ pub struct RuntimeEmitter {
     pub usage: RuntimeUsage,
     pub mt_rc: bool,
     next_drop_id: u32,
-    drop_helpers: BTreeMap<String, String>,
+    drop_helpers: HashMap<String, String>,
 }
 
 impl RuntimeEmitter {
@@ -42,16 +43,21 @@ impl RuntimeEmitter {
             usage: RuntimeUsage::empty(),
             mt_rc: false,
             next_drop_id: 0,
-            drop_helpers: BTreeMap::new(),
+            drop_helpers: HashMap::new(),
         }
     }
 
     pub fn require_trap(&mut self, mw: &mut ModuleWriter) {
-        mw.declare_extern("llvm.trap", "declare void @llvm.trap()");
+        if mw.mark_rt_slice(1 << 0) {
+            mw.declare_extern("llvm.trap", "declare void @llvm.trap()");
+        }
     }
 
     pub fn require_rc(&mut self, mw: &mut ModuleWriter) {
         self.usage.mark_rc();
+        if !mw.mark_rt_slice(1 << 1) {
+            return;
+        }
         mw.declare_extern(
             "flick_rc_alloc",
             "declare noalias ptr @flick_rc_alloc(i32, i16, ptr) nounwind willreturn",
@@ -78,6 +84,9 @@ impl RuntimeEmitter {
     pub fn require_par_stream(&mut self, mw: &mut ModuleWriter) {
         self.require_rc(mw);
         self.usage.mark_par_stream();
+        if !mw.mark_rt_slice(1 << 2) {
+            return;
+        }
         for (sym, decl) in [
             (
                 "flick_err_try_call",
@@ -132,100 +141,36 @@ impl RuntimeEmitter {
         }
     }
 
+    pub fn require_test(&mut self, mw: &mut ModuleWriter) {
+        self.require_par_stream(mw);
+        self.usage.mark_test();
+    }
+
     pub fn require_utf16(&mut self, mw: &mut ModuleWriter) {
         self.usage.mark_utf16();
-        mw.declare_extern(
-            "flick_utf16_from_units",
-            "declare noalias ptr @flick_utf16_from_units(ptr nocapture readonly, i32) nounwind willreturn",
-        );
-        mw.declare_extern(
-            "flick_utf16_len",
-            "declare i32 @flick_utf16_len(ptr nocapture readonly) nounwind willreturn",
-        );
-        mw.declare_extern(
-            "flick_utf16_concat",
-            "declare noalias ptr @flick_utf16_concat(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
-        );
-        mw.declare_extern(
-            "flick_utf16_concat_owned",
-            "declare ptr @flick_utf16_concat_owned(ptr, ptr nocapture readonly) nounwind willreturn",
-        );
-        mw.declare_extern(
-            "flick_utf16_eq",
-            "declare i1 @flick_utf16_eq(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
-        );
-        mw.declare_extern(
-            "flick_utf16_cmp",
-            "declare i32 @flick_utf16_cmp(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
-        );
-        mw.declare_extern(
-            "flick_utf16_from_i64",
-            "declare noalias ptr @flick_utf16_from_i64(i64) nounwind willreturn",
-        );
-        mw.declare_extern(
-            "flick_utf16_from_u64",
-            "declare noalias ptr @flick_utf16_from_u64(i64) nounwind willreturn",
-        );
-        mw.declare_extern(
-            "flick_utf16_slice_i32",
-            "declare noalias ptr @flick_utf16_slice_i32(ptr nocapture readonly, i32, i32) nounwind willreturn",
-        );
-        mw.declare_extern(
-            "flick_utf16_unit_at",
-            "declare zeroext i16 @flick_utf16_unit_at(ptr nocapture readonly, i32) nounwind willreturn",
-        );
-        mw.declare_extern(
-            "flick_utf16_index_of",
-            "declare i32 @flick_utf16_index_of(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
-        );
-        mw.declare_extern(
-            "flick_utf16_last_index_of",
-            "declare i32 @flick_utf16_last_index_of(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
-        );
+        if !mw.mark_rt_slice(1 << 3) {
+            return;
+        }
+        for &(sym, decl) in super::runtime_decls::UTF16_DECLS {
+            mw.declare_extern(sym, decl);
+        }
     }
 
     pub fn require_cps(&mut self, mw: &mut ModuleWriter) {
         self.usage.mark_effects();
-        mw.declare_extern(
-            "flick_cps_frame_alloc",
-            "declare ptr @flick_cps_frame_alloc(ptr, i32, i32, ptr)",
-        );
-        mw.declare_extern(
-            "flick_cps_frame_slot_ptr",
-            "declare ptr @flick_cps_frame_slot_ptr(ptr, i32)",
-        );
-        mw.declare_extern(
-            "flick_cps_frame_set_suspend",
-            "declare void @flick_cps_frame_set_suspend(ptr, i64, i32, i64)",
-        );
-        mw.declare_extern(
-            "flick_cps_frame_effect_id",
-            "declare i64 @flick_cps_frame_effect_id(ptr)",
-        );
-        mw.declare_extern(
-            "flick_cps_frame_op_id",
-            "declare i32 @flick_cps_frame_op_id(ptr)",
-        );
-        mw.declare_extern(
-            "flick_cps_frame_arg_bits",
-            "declare i64 @flick_cps_frame_arg_bits(ptr)",
-        );
-        mw.declare_extern(
-            "flick_cps_frame_push_parent",
-            "declare ptr @flick_cps_frame_push_parent(ptr, ptr)",
-        );
-        mw.declare_extern(
-            "flick_cps_frame_drive",
-            "declare i32 @flick_cps_frame_drive(ptr, i64, ptr)",
-        );
-        mw.declare_extern(
-            "flick_cps_frame_drop",
-            "declare void @flick_cps_frame_drop(ptr)",
-        );
+        if !mw.mark_rt_slice(1 << 4) {
+            return;
+        }
+        for &(sym, decl) in super::runtime_decls::CPS_DECLS {
+            mw.declare_extern(sym, decl);
+        }
     }
 
     pub fn require_posix(&mut self, mw: &mut ModuleWriter) {
         self.usage.mark_posix();
+        if !mw.mark_rt_slice(1 << 5) {
+            return;
+        }
         let sz = self.profile.usize_ir();
         mw.declare_extern(
             "flick_posix_write_stdout",
@@ -236,6 +181,14 @@ impl RuntimeEmitter {
             "declare i32 @flick_posix_println_utf16(ptr nocapture readonly) nounwind",
         );
         mw.declare_extern("flick_posix_exit", "declare void @flick_posix_exit(i32)");
+        mw.declare_extern(
+            "flick_defect_cstr",
+            "declare void @flick_defect_cstr(ptr nocapture readonly) noreturn",
+        );
+        mw.declare_extern(
+            "flick_defect_utf16",
+            "declare void @flick_defect_utf16(ptr nocapture readonly) noreturn",
+        );
     }
 
     /// Emits a static `FLICK_FLAG_STATIC` UTF-16 string literal global (zero malloc/free).
@@ -408,6 +361,7 @@ impl RuntimeEmitter {
                 field.repr
             ));
         }
+        super::adt_eq::mark_all_ptr_adt_flag(fw, &obj, tag_kind, fields);
         LlvmVal::new(LlvmType::Ptr, obj)
     }
 
@@ -553,10 +507,7 @@ impl RuntimeEmitter {
             }
         }
         drop_fw.emit_term("ret void");
-        let body = format!(
-            "define internal void {name}(ptr %obj) {{\n{}}}",
-            drop_fw.buf
-        );
+        let body = format!("define internal void {name}(ptr %obj) {{\n{drop_fw}}}");
         mw.push_function(&body);
         name
     }

@@ -7,6 +7,7 @@ use std::ptr;
 use flick_ir::vm_profile::ValidatedVmProfile;
 use flick_ir::{Dict, ExprKind, Foreign, IrType, LangItem, Module, Program, TypeInterner, TypeRef};
 
+use crate::fast_hash::FastMap;
 use crate::layout::{LayoutEngine, PrimitiveTable, TypeLayout};
 
 use super::classify::{Classification, ItemEntry, ProgramIndex, classify_program};
@@ -35,10 +36,10 @@ pub(crate) struct Specializer<'p> {
     pub config: SpecializeConfig,
     pub templates: Option<&'p Templates>,
 
-    seen_keys: BTreeMap<InstanceKey, SymbolId>,
-    seen_runtime_instances: BTreeMap<DefKey, SymbolId>,
-    seen_foreigns: BTreeMap<(DefKey, bool), SymbolId>,
-    concrete_cache: BTreeMap<usize, (TypeRef, bool)>,
+    seen_keys: FastMap<InstanceKey, SymbolId>,
+    seen_runtime_instances: FastMap<DefKey, SymbolId>,
+    seen_foreigns: FastMap<(DefKey, bool), SymbolId>,
+    concrete_cache: FastMap<usize, (TypeRef, bool)>,
     pending: WorkQueue,
     profile_priority: Option<ProfilePriority<'p>>,
 
@@ -151,10 +152,10 @@ fn run_with<'p>(
         interner: TypeInterner::new(),
         config: config.clone(),
         templates,
-        seen_keys: BTreeMap::new(),
-        seen_runtime_instances: BTreeMap::new(),
-        seen_foreigns: BTreeMap::new(),
-        concrete_cache: BTreeMap::new(),
+        seen_keys: FastMap::default(),
+        seen_runtime_instances: FastMap::default(),
+        seen_foreigns: FastMap::default(),
+        concrete_cache: FastMap::default(),
         pending: WorkQueue::default(),
         profile_priority,
         definitions: BTreeMap::new(),
@@ -241,7 +242,6 @@ fn run_with<'p>(
 }
 
 impl Specializer<'_> {
-    /// Cached concreteness check keyed by `TypeRef` allocation address.
     pub(crate) fn is_concrete(&mut self, ty: &TypeRef) -> bool {
         let key = ptr::from_ref::<IrType>(&**ty) as usize;
         if let Some(&(_, ok)) = self.concrete_cache.get(&key) {
@@ -252,8 +252,6 @@ impl Specializer<'_> {
         ok
     }
 
-    /// Enqueues a monomorphized top-level value definition, enforcing
-    /// [`SpecializeConfig::max_instances`].
     pub(crate) fn enqueue_specialized_value(
         &mut self,
         def: &DefKey,
@@ -268,11 +266,16 @@ impl Specializer<'_> {
         if let Some(existing) = self.seen_keys.get(&key) {
             return Ok(existing.clone());
         }
-        self.check_instance_budget(def)?;
+        let is_mono_root = type_args.is_empty() && dict_specs.is_empty();
+        if !(self.config.fallback_on_budget && is_mono_root) {
+            self.check_instance_budget(def)?;
+        }
         let symbol = mangle_key(&key);
         self.seen_keys.insert(key, symbol.clone());
         self.stream_index.insert_specialized(&symbol, &def.0);
-        self.total_specialized += 1;
+        if !(self.config.fallback_on_budget && is_mono_root) {
+            self.total_specialized += 1;
+        }
         *self.instances_per_def.entry(def.clone()).or_insert(0) += 1;
         let priority = if let Some(pp) = self.profile_priority.as_mut() {
             pp.mark_admitted(def);
@@ -292,8 +295,6 @@ impl Specializer<'_> {
         Ok(symbol)
     }
 
-    /// Admits a specialization or returns `Ok(None)` under a VM profile when
-    /// budget is saturated or reserved for hotter call sites.
     pub(crate) fn try_enqueue_specialized_value(
         &mut self,
         def: &DefKey,
@@ -308,6 +309,12 @@ impl Specializer<'_> {
         if let Some(existing) = self.seen_keys.get(&key) {
             return Ok(Some(existing.clone()));
         }
+        if self.config.fallback_on_budget
+            && (!type_args.is_empty() || !dict_specs.is_empty())
+            && self.total_specialized >= self.config.max_instances
+        {
+            return Ok(None);
+        }
         if let Some(pp) = self.profile_priority.as_ref()
             && pp.should_defer_to_fallback(def, self.total_specialized, self.config.max_instances)
         {
@@ -317,8 +324,6 @@ impl Specializer<'_> {
             .map(Some)
     }
 
-    /// Enqueues a uniform boxed-cell fallback definition (compiled at most once
-    /// per `def`).
     pub(crate) fn enqueue_fallback(&mut self, def: &DefKey, reason: FallbackReason) -> SymbolId {
         let key = InstanceKey::Fallback { def: def.clone() };
         if let Some(existing) = self.seen_keys.get(&key) {
@@ -348,7 +353,6 @@ impl Specializer<'_> {
         symbol
     }
 
-    /// Enqueues a devirtualized direct call to a known class instance method.
     pub(crate) fn enqueue_direct_method(
         &mut self,
         req: DirectMethodReq,
@@ -369,6 +373,9 @@ impl Specializer<'_> {
         };
         if let Some(existing) = self.seen_keys.get(&key) {
             return Ok(Some(existing.clone()));
+        }
+        if self.config.fallback_on_budget && self.total_specialized >= self.config.max_instances {
+            return Ok(None);
         }
         if let Some(pp) = self.profile_priority.as_ref()
             && pp.should_defer_to_fallback(
@@ -428,7 +435,6 @@ impl Specializer<'_> {
         Ok(Some(symbol))
     }
 
-    /// Enqueues a runtime class instance table (for dynamic dictionaries).
     pub(crate) fn enqueue_runtime_instance(&mut self, module: &str, name: &str) -> SymbolId {
         let def = (module.to_owned(), name.to_owned());
         if let Some(existing) = self.seen_runtime_instances.get(&def) {
@@ -450,7 +456,6 @@ impl Specializer<'_> {
         symbol
     }
 
-    /// Registers a reachable `foreign` binding.
     pub(crate) fn enqueue_foreign(
         &mut self,
         def: &DefKey,

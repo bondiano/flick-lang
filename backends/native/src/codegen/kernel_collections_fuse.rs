@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use flick_backend_support::specialize::{SpecExpr, SpecExprKind};
 
 use super::CodegenError;
-use super::closure::lower_direct_lambda;
+use super::closure::{emit_curried_closure_call_in_fw, lower_direct_lambda};
 use super::expr::FnLower;
 use super::ir_writer::FuncWriter;
 use super::kernel_collections_bits::{callback_uses_second_param, val_kind_of};
@@ -153,32 +153,23 @@ impl FnLower<'_> {
             let a0 = self.coerce_in_fw(&mut tfw, val_v, p0);
             let a1 = self.coerce_in_fw(&mut tfw, key_v, p1);
             let env_p = LlvmVal::new(LlvmType::Ptr, "%env");
-            let entry_ptr = self.rt.emit_load_aggregate_field(
-                &mut tfw,
+            let r_val = emit_curried_closure_call_in_fw(
                 self.catalog,
+                self.mw,
+                self.rt,
+                &mut tfw,
                 &env_p,
-                &[LlvmType::Ptr],
-                0,
+                &[a0, a1],
+                cl_ret,
             );
-            let r = tfw.fresh_reg("tcm.r");
-            tfw.emit(&format!(
-                "{r} = call {} {}(ptr %env, {} {}, {} {})",
-                cl_ret.ir_name(),
-                entry_ptr.repr,
-                a0.ty.ir_name(),
-                a0.repr,
-                a1.ty.ir_name(),
-                a1.repr
-            ));
             let cl_v = self.lower_expr_live(map_fn, live_after)?;
-            (Some(cl_v), LlvmVal::new(cl_ret, r))
+            (Some(cl_v), r_val)
         };
         let mapped = self.coerce_in_fw(&mut tfw, mapped_raw, out_val_ty);
         let bits = self.pack_bits_in_fw(&mut tfw, &mapped);
         tfw.emit_term(&format!("ret i64 {bits}"));
         self.mw.push_function(&format!(
-            "define internal i64 @{tramp_name}(ptr %env, i64 %val_b, ptr %key_p) nounwind {{\n{}}}",
-            tfw.buf
+            "define internal i64 @{tramp_name}(ptr %env, i64 %val_b, ptr %key_p) nounwind {{\n{tfw}}}"
         ));
         Ok(TrieCbSpec {
             tramp_name,
@@ -236,33 +227,24 @@ impl FnLower<'_> {
             let a0 = self.coerce_in_fw(&mut tfw, val_v, p0);
             let a1 = self.coerce_in_fw(&mut tfw, key_v, p1);
             let env_p = LlvmVal::new(LlvmType::Ptr, "%env");
-            let entry_ptr = self.rt.emit_load_aggregate_field(
-                &mut tfw,
+            let r_val = emit_curried_closure_call_in_fw(
                 self.catalog,
+                self.mw,
+                self.rt,
+                &mut tfw,
                 &env_p,
-                &[LlvmType::Ptr],
-                0,
+                &[a0, a1],
+                cl_ret,
             );
-            let r = tfw.fresh_reg("tcf.r");
-            tfw.emit(&format!(
-                "{r} = call {} {}(ptr %env, {} {}, {} {})",
-                cl_ret.ir_name(),
-                entry_ptr.repr,
-                a0.ty.ir_name(),
-                a0.repr,
-                a1.ty.ir_name(),
-                a1.repr
-            ));
             let cl_v = self.lower_expr_live(flt_fn, live_after)?;
-            (Some(cl_v), LlvmVal::new(cl_ret, r))
+            (Some(cl_v), r_val)
         };
         let pred_b = self.coerce_in_fw(&mut tfw, pred_raw, LlvmType::I1);
         let keep_i32 = tfw.fresh_reg("tcf.k");
         tfw.emit(&format!("{keep_i32} = zext i1 {} to i32", pred_b.repr));
         tfw.emit_term(&format!("ret i32 {keep_i32}"));
         self.mw.push_function(&format!(
-            "define internal i32 @{tramp_name}(ptr %env, i64 %val_b, ptr %key_p) nounwind {{\n{}}}",
-            tfw.buf
+            "define internal i32 @{tramp_name}(ptr %env, i64 %val_b, ptr %key_p) nounwind {{\n{tfw}}}"
         ));
         Ok(TrieCbSpec {
             tramp_name,
@@ -345,8 +327,7 @@ impl FnLower<'_> {
         let new_bits = self.pack_bits_in_fw(&mut tfw, &new_v);
         tfw.emit_term(&format!("ret i64 {new_bits}"));
         self.mw.push_function(&format!(
-            "define internal i64 @{tramp_name}(ptr %env, i64 %old_b) nounwind {{\n{}}}",
-            tfw.buf
+            "define internal i64 @{tramp_name}(ptr %env, i64 %old_b) nounwind {{\n{tfw}}}"
         ));
 
         let mut key_live = live_after.clone();

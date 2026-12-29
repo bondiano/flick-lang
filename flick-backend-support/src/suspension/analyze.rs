@@ -11,7 +11,8 @@ use flick_ir::memory::{
 };
 
 use super::graph::{
-    ActiveArm, HandlerEnv, init_summaries, iterate_summaries_fixed_point, propagate_handler_envs,
+    ActiveArm, HandlerEnv, collect_cleanup_fns, init_summaries, iterate_summaries_fixed_point,
+    propagate_handler_envs,
 };
 use super::liveness::{
     PerformWrapper, PreorderSite, collect_all_direct_callees, collect_known_closures,
@@ -28,7 +29,7 @@ use super::{
 pub fn analyze(typed: &mut TypedMemoryProgram, config: &SuspensionConfig) -> SuspensionReport {
     #[cfg(not(target_arch = "wasm32"))]
     let started = Instant::now();
-    let report = run_analysis(typed, config, BTreeSet::new());
+    let report = run_analysis(typed, config, BTreeSet::new(), None);
     #[cfg(not(target_arch = "wasm32"))]
     let elapsed_micros = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
     #[cfg(target_arch = "wasm32")]
@@ -92,7 +93,7 @@ pub fn analyze_incremental(
         }
     }
 
-    let mut report = run_analysis(typed, config, invalidated);
+    let mut report = run_analysis(typed, config, invalidated, Some(&new_hashes));
 
     let mut fresh_callers: BTreeMap<CodeId, BTreeSet<CodeId>> = BTreeMap::new();
     for (&caller, summary) in &report.summaries {
@@ -118,9 +119,11 @@ fn run_analysis(
     typed: &mut TypedMemoryProgram,
     config: &SuspensionConfig,
     invalidated_codes: BTreeSet<CodeId>,
+    hashes: Option<&BTreeMap<CodeId, u64>>,
 ) -> SuspensionReport {
     let program = &typed.program;
     let perform_wrappers = detect_perform_wrappers(program);
+    let cleanup_fns = collect_cleanup_fns(program);
     let closures_by_fn: BTreeMap<CodeId, BTreeMap<Local, (CodeId, Vec<Local>)>> = program
         .functions
         .iter()
@@ -142,9 +145,17 @@ fn run_analysis(
         &closures_by_fn,
         &sites_by_fn,
         &perform_wrappers,
+        &cleanup_fns,
         config,
     );
-    let mut summaries = init_summaries(program, &closures_by_fn, &perform_wrappers, &handler_envs);
+    let mut summaries = init_summaries(
+        program,
+        &closures_by_fn,
+        &perform_wrappers,
+        &handler_envs,
+        &cleanup_fns,
+        hashes,
+    );
     iterate_summaries_fixed_point(program, &closures_by_fn, &perform_wrappers, &mut summaries);
 
     let mut decisions = BTreeMap::new();
@@ -175,7 +186,15 @@ fn run_analysis(
             {
                 candidates.push(cand);
             }
-            let live_locals = live.get(site.index).cloned().unwrap_or_default();
+            let needs_live = matches!(
+                class,
+                SuspensionClass::MaySuspend | SuspensionClass::Unknown
+            );
+            let live_locals = if needs_live {
+                live.get(site.index).cloned().unwrap_or_default()
+            } else {
+                Vec::new()
+            };
             let unwind_targets = site.unwind_targets.clone();
             typed.suspension_sites.insert(
                 (code, site.index),
@@ -376,7 +395,7 @@ fn classify_perform_site(
                 via_wrapper_apply,
                 handle_code: *handle_code,
                 handle_site: *handle_site,
-                arm: arm.clone(),
+                arm: (**arm).clone(),
             };
             (
                 SuspensionClass::ClosedTailResume {

@@ -11,91 +11,20 @@ impl RuntimeEmitter {
     pub fn require_array(&mut self, mw: &mut ModuleWriter) {
         self.require_rc(mw);
         self.usage.mark_array();
-        mw.declare_extern(
-            "flick_array_new",
-            "declare noalias ptr @flick_array_new(i32, i32, i32, i32, i16) nounwind willreturn",
-        );
-        mw.declare_extern(
-            "flick_array_clone",
-            "declare noalias ptr @flick_array_clone(ptr nocapture readonly, i16) nounwind willreturn",
-        );
-        mw.declare_extern(
-            "flick_array_concat",
-            "declare noalias ptr @flick_array_concat(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
-        );
-        mw.declare_extern(
-            "flick_array_tail_slice",
-            "declare noalias ptr @flick_array_tail_slice(ptr, i32) nounwind willreturn",
-        );
-        mw.declare_extern(
-            "flick_array_push_bytes",
-            "declare ptr @flick_array_push_bytes(ptr, ptr nocapture readonly) nounwind",
-        );
-        mw.declare_extern(
-            "flick_array_len",
-            "declare i32 @flick_array_len(ptr nocapture readonly) nounwind willreturn",
-        );
-        mw.declare_extern(
-            "flick_array_data",
-            "declare ptr @flick_array_data(ptr nocapture readonly) nounwind willreturn",
-        );
-        mw.declare_extern(
-            "flick_array_store_ptr",
-            "declare void @flick_array_store_ptr(ptr, i32, ptr) nounwind",
-        );
-        mw.declare_extern(
-            "flick_array_load_ptr_retained",
-            "declare ptr @flick_array_load_ptr_retained(ptr nocapture readonly, i32) nounwind willreturn",
-        );
-        mw.declare_extern(
-            "flick_owned_new",
-            "declare noalias ptr @flick_owned_new(ptr, i32, i32) nounwind willreturn",
-        );
-        mw.declare_extern(
-            "flick_owned_len",
-            "declare i32 @flick_owned_len(ptr nocapture readonly) nounwind willreturn",
-        );
-        mw.declare_extern(
-            "flick_owned_start",
-            "declare i32 @flick_owned_start(ptr nocapture readonly) nounwind willreturn",
-        );
-        mw.declare_extern(
-            "flick_owned_end",
-            "declare i32 @flick_owned_end(ptr nocapture readonly) nounwind willreturn",
-        );
-        mw.declare_extern(
-            "flick_owned_backing",
-            "declare ptr @flick_owned_backing(ptr nocapture readonly) nounwind willreturn",
-        );
-        mw.declare_extern(
-            "flick_owned_data_ptr",
-            "declare ptr @flick_owned_data_ptr(ptr nocapture readonly) nounwind willreturn",
-        );
-        mw.declare_extern(
-            "flick_owned_slice_view",
-            "declare noalias ptr @flick_owned_slice_view(ptr nocapture readonly) nounwind willreturn",
-        );
-        mw.declare_extern(
-            "flick_owned_to_list",
-            "declare noalias ptr @flick_owned_to_list(ptr nocapture readonly) nounwind willreturn",
-        );
-        mw.declare_extern(
-            "flick_owned_join_check",
-            "declare i32 @flick_owned_join_check(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
-        );
-        mw.declare_extern(
-            "flick_local_region_enter",
-            "declare void @flick_local_region_enter() nounwind",
-        );
-        mw.declare_extern(
-            "flick_local_region_exit",
-            "declare void @flick_local_region_exit() nounwind",
-        );
+        if !mw.mark_rt_slice(1 << 6) {
+            return;
+        }
+        for &(sym, decl) in super::runtime_decls::ARRAY_DECLS {
+            mw.declare_extern(sym, decl);
+        }
     }
 
     pub fn require_wasm_err(&mut self, mw: &mut ModuleWriter) {
         self.require_rc(mw);
         self.usage.mark_wasm_cabi();
+        if !mw.mark_rt_slice(1 << 7) {
+            return;
+        }
         mw.declare_extern(
             "flick_wasm_err_set",
             "declare void @flick_wasm_err_set(i64, i32) nounwind willreturn",
@@ -113,6 +42,9 @@ impl RuntimeEmitter {
     pub fn require_wit_cabi(&mut self, mw: &mut ModuleWriter) {
         self.require_rc(mw);
         self.usage.mark_wasm_cabi();
+        if !mw.mark_rt_slice(1 << 8) {
+            return;
+        }
         mw.declare_extern(
             "cabi_realloc",
             "declare ptr @cabi_realloc(ptr, i32, i32, i32) nounwind",
@@ -147,6 +79,9 @@ impl RuntimeEmitter {
         self.require_utf16(mw);
         self.require_array(mw);
         self.usage.mark_bytes();
+        if !mw.mark_rt_slice(1 << 9) {
+            return;
+        }
         mw.declare_extern(
             "flick_bytes_new",
             "declare noalias ptr @flick_bytes_new(ptr nocapture readonly, i32) nounwind willreturn",
@@ -184,6 +119,14 @@ impl RuntimeEmitter {
             "declare noalias ptr @flick_bytes_decode_utf8(ptr nocapture readonly) nounwind willreturn",
         );
         mw.declare_extern(
+            "flick_bytes_encode_base64url",
+            "declare noalias ptr @flick_bytes_encode_base64url(ptr nocapture readonly) nounwind willreturn",
+        );
+        mw.declare_extern(
+            "flick_bytes_decode_base64url",
+            "declare noalias ptr @flick_bytes_decode_base64url(ptr nocapture readonly) nounwind willreturn",
+        );
+        mw.declare_extern(
             "flick_bytes_to_list",
             "declare noalias ptr @flick_bytes_to_list(ptr nocapture readonly) nounwind willreturn",
         );
@@ -201,6 +144,9 @@ impl RuntimeEmitter {
         self.require_utf16(mw);
         self.require_array(mw);
         self.usage.mark_collections();
+        if !mw.mark_rt_slice(1 << 10) {
+            return;
+        }
         for (sym, decl) in [
             (
                 "flick_hamt_empty_raw",
@@ -347,24 +293,13 @@ impl RuntimeEmitter {
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "emits paired single-threaded or thread-safe inline RC retain/release fast helpers"
-    )]
     pub(super) fn ensure_rc_fast_helpers(mw: &mut ModuleWriter, mt_rc: bool) {
-        if mw
-            .source_map
-            .iter()
-            .any(|e| e.symbol == "__flick_rc_retain_fast")
+        if !mw
+            .emitted_helpers
+            .insert("__flick_rc_retain_fast".to_owned())
         {
             return;
         }
-        mw.source_map.push(super::ir_writer::SourceMapEntry {
-            symbol: "__flick_rc_retain_fast".into(),
-            file: "<runtime>".into(),
-            line: 0,
-            column: 0,
-        });
         if mt_rc {
             mw.push_function(
                 "\
@@ -458,8 +393,7 @@ done:
         mw.push_function(release_helper);
     }
 
-    /// Emits a heap closure aggregate whose slot 0 holds the entry function pointer
-    /// and remaining slots hold managed/unboxed captures released on drop.
+    /// Emits a boxed-ABI (`abi_tag == 0`) Perceus heap closure aggregate.
     pub fn emit_closure_heap_aggregate(
         &mut self,
         mw: &mut ModuleWriter,

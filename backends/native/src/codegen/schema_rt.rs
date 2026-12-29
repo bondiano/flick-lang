@@ -1,5 +1,8 @@
 //! C99 JSON/FLN runtime extern declarations and shared IR builder helpers.
 
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
 use flick_ir::TypeRef;
 
 use super::expr::FnLower;
@@ -208,31 +211,73 @@ impl FnLower<'_> {
         self.emit_result_ctor(name, fallback, payload, ret_ty)
     }
 
-    /// Constructs a `SchemaError [{ message; path }]` object.
-    pub(super) fn emit_schema_error_obj(&mut self, msg_str: LlvmVal, path: &str) -> LlvmVal {
+    /// Constructs a `SchemaError [{ message; path }]` object from dynamic strings.
+    pub(super) fn emit_schema_error_obj_vals(
+        &mut self,
+        msg_str: LlvmVal,
+        path_str: LlvmVal,
+    ) -> LlvmVal {
         self.rt.require_array(self.mw);
-        let path_str = self.rt.emit_utf16_literal(self.mw, &mut self.fw, path);
-        let issue_obj = self.rt.emit_heap_aggregate(
-            self.mw,
-            &mut self.fw,
+        let str_ty = TypeRef::new(flick_ir::IrType::Named {
+            module: "Prelude".into(),
+            name: "String".into(),
+            args: Vec::new(),
+        });
+        let issue_ty = TypeRef::new(flick_ir::IrType::Record {
+            fields: vec![("message".into(), str_ty.clone()), ("path".into(), str_ty)],
+            tail: None,
+        });
+        let (elem_ty, elem_size, elem_kind) = super::collections::collection_elem_layout(
+            self.program,
             self.catalog,
-            TAG_ADT,
-            0,
-            &[msg_str, path_str],
+            Some(&issue_ty),
+            self.rt.profile.pointer_bits,
         );
-        let ptr_sz = if self.rt.profile.pointer_bits == 32 {
-            4
+        let list = super::collections_agg::emit_array_new_layout(
+            self.catalog,
+            self.mw,
+            self.rt,
+            &mut self.fw,
+            "1",
+            "1",
+            elem_ty,
+            elem_size,
+            elem_kind,
+            TAG_LIST,
+            "se.list",
+        );
+        if let LlvmType::Agg(agg_id) = elem_ty {
+            let issue_val = super::unboxed::emit_construct_unboxed(
+                self.catalog,
+                &mut self.fw,
+                agg_id,
+                0,
+                &[msg_str, path_str],
+            );
+            let data = self.fw.fresh_reg("se.data");
+            self.fw
+                .emit(&format!("{data} = call ptr @flick_array_data(ptr {list})"));
+            super::collections::emit_raw_data_store(
+                self,
+                &data,
+                &LlvmVal::new(LlvmType::I32, "0"),
+                &issue_val,
+                elem_size,
+            );
         } else {
-            8
-        };
-        let list = self.fw.fresh_reg("se.list");
-        self.fw.emit(&format!(
-            "{list} = call ptr @flick_array_new(i32 1, i32 1, i32 {ptr_sz}, i32 1, i16 {TAG_LIST})"
-        ));
-        self.fw.emit(&format!(
-            "call void @flick_array_store_ptr(ptr {list}, i32 0, ptr {})",
-            issue_obj.repr
-        ));
+            let issue_obj = self.rt.emit_heap_aggregate(
+                self.mw,
+                &mut self.fw,
+                self.catalog,
+                TAG_ADT,
+                0,
+                &[msg_str, path_str],
+            );
+            self.fw.emit(&format!(
+                "call void @flick_array_store_ptr(ptr {list}, i32 0, ptr {})",
+                issue_obj.repr
+            ));
+        }
         let se_tag = self
             .registry
             .lookup("Prelude", "SchemaError")
@@ -247,6 +292,23 @@ impl FnLower<'_> {
         )
     }
 
+    /// Constructs a `SchemaError [{ message; path }]` object.
+    pub(super) fn emit_schema_error_obj(&mut self, msg_str: LlvmVal, path: &str) -> LlvmVal {
+        let path_str = self.rt.emit_utf16_literal(self.mw, &mut self.fw, path);
+        self.emit_schema_error_obj_vals(msg_str, path_str)
+    }
+
+    /// Constructs `Result.Err (SchemaError [{ message; path }])` from dynamic strings.
+    pub(super) fn emit_schema_error_result_vals(
+        &mut self,
+        msg_str: LlvmVal,
+        path_str: LlvmVal,
+        ret_ty: Option<&TypeRef>,
+    ) -> LlvmVal {
+        let se_obj = self.emit_schema_error_obj_vals(msg_str, path_str);
+        self.emit_schema_result(false, se_obj, ret_ty)
+    }
+
     /// Constructs `Result.Err (SchemaError [{ message; path }])`.
     pub(super) fn emit_schema_error_result(
         &mut self,
@@ -257,4 +319,122 @@ impl FnLower<'_> {
         let se_obj = self.emit_schema_error_obj(msg_str, path);
         self.emit_schema_result(false, se_obj, ret_ty)
     }
+
+    #[expect(dead_code, reason = "kept for static fast-path codec emission")]
+    fn emit_static_json_codec_global(
+        &mut self,
+        plan: &super::schema_plan::NativeSchemaPlan,
+    ) -> LlvmVal {
+        self.rt.require_rc(self.mw);
+        self.rt.require_json(self.mw);
+        let enc_box =
+            super::schema_json_enc::ensure_json_encoder_boxed(self.catalog, self.mw, self.rt, plan);
+        let dec_box =
+            super::schema_json_dec::ensure_json_decoder_boxed(self.catalog, self.mw, self.rt, plan);
+        let sym = format!("__flick_jcodec_{}", plan.short_hash());
+        if self.mw.emitted_helpers.insert(sym.clone()) {
+            let sz = self.rt.profile.header_bytes() + 24;
+            let _ = writeln!(
+                self.mw.globals,
+                "@{sym} = internal constant {{ %flick_header, i32, ptr, ptr }} {{ %flick_header {{ i32 -1, i16 {TAG_ADT}, i16 1, i32 {sz}, i32 0, ptr null }}, i32 0, ptr @{enc_box}, ptr @{dec_box} }}"
+            );
+        }
+        LlvmVal::new(LlvmType::Ptr, format!("@{sym}"))
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "option encoder supports unboxed OptionTag and boxed Ptr"
+)]
+pub(super) fn emit_json_enc_option(
+    catalog: &super::unboxed::UnboxedCatalog,
+    mw: &mut super::ir_writer::ModuleWriter,
+    rt: &mut super::runtime_calls::RuntimeEmitter,
+    fw: &mut super::ir_writer::FuncWriter,
+    inner: &super::schema_plan::NativeSchemaPlan,
+    inner_ty: LlvmType,
+    opt_ty: LlvmType,
+    val: &LlvmVal,
+    jbuf: &str,
+    tagged: bool,
+    rec_fns: &BTreeMap<String, String>,
+) -> String {
+    let l_some = fw.fresh_label("jo.some");
+    let l_null = fw.fresh_label("jo.null");
+    let l_end = fw.fresh_label("jo.end");
+    let ok_slot = fw.fresh_reg("jo.ok");
+    fw.emit_alloca(&ok_slot, "i1");
+    fw.emit(&format!("store i1 true, ptr {ok_slot}"));
+    let (is_some, payload) = if let LlvmType::Agg(id) = val.ty {
+        let flag = fw.fresh_reg("jo.flg");
+        let pay = fw.fresh_reg("jo.pay");
+        fw.emit(&format!(
+            "{flag} = extractvalue {} {}, 0",
+            val.ty.ir_name(),
+            val.repr
+        ));
+        fw.emit(&format!(
+            "{pay} = extractvalue {} {}, 1",
+            val.ty.ir_name(),
+            val.repr
+        ));
+        let pty = match &catalog.get(id).kind {
+            super::unboxed::AggKind::OptionTag { payload_ty, .. } => *payload_ty,
+            _ => inner_ty,
+        };
+        (flag, Some(LlvmVal::new(pty, pay)))
+    } else {
+        let _ = opt_ty;
+        let tag = rt.emit_load_ctor_tag(fw, val);
+        let flg = fw.fresh_reg("jo.flg");
+        fw.emit(&format!("{flg} = icmp eq i32 {}, 1", tag.repr));
+        (flg, None)
+    };
+    fw.emit_term(&format!(
+        "br i1 {is_some}, label %{l_some}, label %{l_null}"
+    ));
+    fw.start_block(&l_some);
+    let (pv, rel_pv) = if let Some(v) = payload {
+        (v, false)
+    } else {
+        let raw = rt.emit_load_aggregate_field(fw, catalog, val, &[LlvmType::Ptr], 0);
+        if inner_ty == LlvmType::Ptr {
+            (raw, false)
+        } else {
+            (
+                super::unboxed::emit_unbox_value(catalog, mw, rt, fw, &raw, inner_ty, false),
+                true,
+            )
+        }
+    };
+    if tagged {
+        push_ascii(mw, fw, jbuf, "{\"_tag\":\"Some\",\"value\":");
+    }
+    let sok =
+        super::schema_json_enc::emit_json_enc_body(catalog, mw, rt, fw, inner, &pv, jbuf, rec_fns);
+    if tagged {
+        push_ascii(mw, fw, jbuf, "}");
+    }
+    if rel_pv && catalog.is_managed(pv.ty) {
+        super::ownership::emit_release_val(catalog, mw, rt, fw, &pv);
+    }
+    fw.emit(&format!("store i1 {sok}, ptr {ok_slot}"));
+    fw.emit_term(&format!("br label %{l_end}"));
+    fw.start_block(&l_null);
+    push_ascii(
+        mw,
+        fw,
+        jbuf,
+        if tagged {
+            "{\"_tag\":\"None\"}"
+        } else {
+            "null"
+        },
+    );
+    fw.emit_term(&format!("br label %{l_end}"));
+    fw.start_block(&l_end);
+    let out = fw.fresh_reg("jo.res");
+    fw.emit(&format!("{out} = load i1, ptr {ok_slot}"));
+    out
 }

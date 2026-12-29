@@ -122,97 +122,100 @@ impl InstanceLookup for NativeInstanceLookup<'_> {
 
 /// Runs the shared portable release optimizer over user modules when `enabled`.
 pub(super) fn maybe_optimize_program<'p>(
-    program: &'p Program,
+    mut program: Cow<'p, Program>,
     roots: &[(String, String)],
     enabled: bool,
 ) -> (Cow<'p, Program>, FusionReport) {
     if !enabled {
-        return (Cow::Borrowed(program), FusionReport::default());
+        return (program, FusionReport::default());
     }
-    let has_builtin_flag = program.modules.iter().any(|m| m.builtin);
-    let has_std_pkg = program
-        .modules
-        .iter()
-        .any(|m| m.package.as_deref() == Some("std"));
-    let own: Vec<&str> = program
-        .modules
-        .iter()
-        .filter(|m| is_user_module(m, has_builtin_flag, has_std_pkg))
-        .map(|m| m.name.as_str())
-        .collect();
-    if own.is_empty() {
-        return (Cow::Borrowed(program), FusionReport::default());
-    }
-    let own_set: BTreeSet<&str> = own.iter().copied().collect();
-    let known = Known::of_program(&program.lang, &own);
-    let index = OptimizeIndex::new(program, &own_set);
-    let builtin = |owner: &str| index.builtin_set.contains(owner);
-    let primitives = opt::eval::ReviewedPrimitives::build(
-        &program.modules,
-        &builtin,
-        &known,
-        &|_, foreign, prim| foreign.binding.module_export() == Some(prim.binding()),
-    );
-    let eval_config = opt::eval::EvalConfig::default();
-    let inline_cost = NativeInlineCost;
-
-    let mut fusion_report = FusionReport::default();
-    let mut rewritten: Vec<(usize, Module)> = Vec::new();
-    for (idx, module) in program.modules.iter().enumerate() {
-        if !own_set.contains(module.name.as_str()) {
-            continue;
+    let (rewritten, fusion_report) = {
+        let program_ref = program.as_ref();
+        let has_builtin_flag = program_ref.modules.iter().any(|m| m.builtin);
+        let has_std_pkg = program_ref
+            .modules
+            .iter()
+            .any(|m| m.package.as_deref() == Some("std"));
+        let own: Vec<&str> = program_ref
+            .modules
+            .iter()
+            .filter(|m| is_user_module(m, has_builtin_flag, has_std_pkg))
+            .map(|m| m.name.as_str())
+            .collect();
+        if own.is_empty() {
+            return (program, FusionReport::default());
         }
-        let mut local_exported: BTreeSet<&str> = index
-            .exports_by_mod
-            .get(module.name.as_str())
-            .cloned()
-            .unwrap_or_default();
-        for (rmod, rname) in roots {
-            if rmod == &module.name {
-                local_exported.insert(rname.as_str());
-            }
-        }
-        local_exported.extend(
-            module
-                .initialization
-                .prefixes
-                .iter()
-                .flat_map(|p| p.bindings.iter().map(String::as_str)),
+        let own_set: BTreeSet<&str> = own.iter().copied().collect();
+        let known = Known::of_program(&program_ref.lang, &own);
+        let index = OptimizeIndex::new(program_ref, &own_set);
+        let builtin = |owner: &str| index.builtin_set.contains(owner);
+        let primitives = opt::eval::ReviewedPrimitives::build(
+            &program_ref.modules,
+            &builtin,
+            &known,
+            &|_, foreign, prim| foreign.binding.module_export() == Some(prim.binding()),
         );
-        let exported = |name: &str| local_exported.contains(name);
-        let generics = |owner: &str, name: &str| index.lookup_generic(owner, name);
-        let definitions = |owner: &str, name: &str| index.lookup_definition(owner, name);
-        let arity = |owner: &str, name: &str| index.arities.get(&(owner, name)).copied();
-        let instances = NativeInstanceLookup {
-            index: &index,
-            current_module: &module.name,
-        };
-        let ctx = OptimizeContext {
-            exported: &exported,
-            generics: &generics,
-            definitions: &definitions,
-            arity: &arity,
-            lang: &known,
-            builtin: &builtin,
-            eval_config: &eval_config,
-            primitives: &primitives,
-            inline_cost: &inline_cost,
-            instances: &instances,
-        };
-        let mut out_mod = module.clone();
-        let telem = opt::optimize_with_telemetry(&mut out_mod, &ctx);
-        fusion_report.merge(telem.telemetry.fusion);
-        rewritten.push((idx, out_mod));
-    }
+        let eval_config = opt::eval::EvalConfig::default();
+        let inline_cost = NativeInlineCost;
 
-    if rewritten.is_empty() {
-        return (Cow::Borrowed(program), fusion_report);
+        let mut fusion_report = FusionReport::default();
+        let mut rewritten: Vec<(usize, Module)> = Vec::new();
+        for (idx, module) in program_ref.modules.iter().enumerate() {
+            if !own_set.contains(module.name.as_str()) {
+                continue;
+            }
+            let mut local_exported: BTreeSet<&str> = index
+                .exports_by_mod
+                .get(module.name.as_str())
+                .cloned()
+                .unwrap_or_default();
+            for (rmod, rname) in roots {
+                if rmod == &module.name {
+                    local_exported.insert(rname.as_str());
+                }
+            }
+            local_exported.extend(
+                module
+                    .initialization
+                    .prefixes
+                    .iter()
+                    .flat_map(|p| p.bindings.iter().map(String::as_str)),
+            );
+            let exported = |name: &str| local_exported.contains(name);
+            let generics = |owner: &str, name: &str| index.lookup_generic(owner, name);
+            let definitions = |owner: &str, name: &str| index.lookup_definition(owner, name);
+            let arity = |owner: &str, name: &str| index.arities.get(&(owner, name)).copied();
+            let instances = NativeInstanceLookup {
+                index: &index,
+                current_module: &module.name,
+            };
+            let ctx = OptimizeContext {
+                exported: &exported,
+                generics: &generics,
+                definitions: &definitions,
+                arity: &arity,
+                lang: &known,
+                builtin: &builtin,
+                eval_config: &eval_config,
+                primitives: &primitives,
+                inline_cost: &inline_cost,
+                instances: &instances,
+            };
+            let mut out_mod = module.clone();
+            let telem = opt::optimize_with_telemetry(&mut out_mod, &ctx);
+            fusion_report.merge(telem.telemetry.fusion);
+            rewritten.push((idx, out_mod));
+        }
+        (rewritten, fusion_report)
+    };
+
+    if !rewritten.is_empty() {
+        let out = program.to_mut();
+        for (idx, m) in rewritten {
+            out.modules[idx] = m;
+        }
     }
-    let mut out = program.clone();
-    for (idx, m) in rewritten {
-        out.modules[idx] = m;
-    }
-    (Cow::Owned(out), fusion_report)
+    (program, fusion_report)
 }
 
 fn is_native_kernel_item(owner: &str, name: &str) -> bool {

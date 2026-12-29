@@ -5,15 +5,14 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use flick_backend_support::specialize::{SpecExpr, SpecExprKind, ValueRep};
-use flick_ir::Span;
 
 use super::CodegenError;
 use super::closure::{emit_partial_application, lower_closure_call, lower_direct_lambda};
-use super::escape::DirectClosure;
 use super::expr::{FnLower, format_call_args};
+use super::expr_foreign_call::ArgAdapt;
 use super::numeric::LlvmVal;
 use super::ownership::{collect_used_locals, emit_release_val};
-use super::types::{LlvmType, llvm_type_of_ref_unboxed, split_fun_type};
+use super::types::{LlvmType, llvm_type_of_ref_unboxed};
 
 impl FnLower<'_> {
     #[expect(
@@ -68,6 +67,49 @@ impl FnLower<'_> {
                     })?
                     .clone();
                 if dicts.is_empty()
+                    && args.len() == 2
+                    && matches!(
+                        target.0.as_str(),
+                        "Int.unsafe_div"
+                            | "Int.unsafe_rem"
+                            | "Int32.unsafe_div"
+                            | "Int32.unsafe_rem"
+                    )
+                {
+                    let is_rem = target.0.ends_with("unsafe_rem");
+                    let evaled = self.eval_args_ordered(
+                        &args,
+                        &sig.params[..2],
+                        &arg_first_flags,
+                        live_after,
+                    )?;
+                    let msg_ptr =
+                        if self.rt.profile.supports_posix_host {
+                            self.rt.require_posix(self.mw);
+                            let kind = if is_rem { "unsafe_rem" } else { "unsafe_div" };
+                            let loc = self
+                                .mw
+                                .format_span_location(expr.span)
+                                .map_or_else(String::new, |l| format!("\n  at {l}"));
+                            Some(self.intern_cstr(&format!(
+                                "RangeError: Int.{kind}: division by zero{loc}"
+                            )))
+                        } else {
+                            self.rt.require_trap(self.mw);
+                            None
+                        };
+                    return Ok(super::numeric::emit_unsafe_div_rem(
+                        &mut self.fw,
+                        LlvmType::I32,
+                        32,
+                        true,
+                        is_rem,
+                        &evaled[0].repr,
+                        &evaled[1].repr,
+                        msg_ptr.as_deref(),
+                    ));
+                }
+                if dicts.is_empty()
                     && args.len() == 1
                     && (target.0 == "Http.Router.param"
                         || target.0.starts_with("Http.Router.param$"))
@@ -78,15 +120,19 @@ impl FnLower<'_> {
                 {
                     return self.lower_http_route_param_direct(args[0], expr, live_after);
                 }
-                if dicts.is_empty()
+                let has_arg_first = arg_first_flags.iter().any(|&f| f);
+                if !has_arg_first
+                    && dicts.is_empty()
                     && let Some(fast) =
                         self.try_lower_string_direct_call(target, &args, &sig, live_after)?
                 {
                     return Ok(fast);
                 }
-                if let Some(fast) = self.try_lower_list_or_bigint_direct_call(
-                    target, dicts, &args, expr, &sig, live_after,
-                )? {
+                if !has_arg_first
+                    && let Some(fast) = self.try_lower_list_or_bigint_direct_call(
+                        target, dicts, &args, expr, &sig, live_after,
+                    )?
+                {
                     return Ok(fast);
                 }
                 if dicts.is_empty()
@@ -116,15 +162,42 @@ impl FnLower<'_> {
                         ));
                     }
                     let split = val_param_count;
+                    let rest = &args[split..];
+                    let rest_first = arg_first_flags.get(split).copied().unwrap_or(false);
+                    let tmark = self.wasm_temps_mark();
+                    let first_rest_val = if rest_first {
+                        let mut pre_live = live_after.clone();
+                        for a in &args[..split] {
+                            collect_used_locals(a, &self.direct_closures, &mut pre_live);
+                        }
+                        for a in &rest[1..] {
+                            collect_used_locals(a, &self.direct_closures, &mut pre_live);
+                        }
+                        let v = self.lower_expr_live(rest[0], &pre_live)?;
+                        self.wasm_push_temp(&v);
+                        Some(v)
+                    } else {
+                        None
+                    };
                     let mut first_live = live_after.clone();
-                    for a in &args[split..] {
+                    for a in &rest[usize::from(rest_first)..] {
                         collect_used_locals(a, &self.direct_closures, &mut first_live);
                     }
-                    let head_args = self.eval_args(
+                    let mode = if matches!(head.kind, SpecExprKind::CallFallback { .. }) {
+                        ArgAdapt::BoxBoundary
+                    } else {
+                        ArgAdapt::Coerce
+                    };
+                    let mut head_args = self.eval_args_with_mode(
                         &args[..split],
                         &sig.params[dict_vals.len()..dict_vals.len() + split],
+                        &arg_first_flags[..split],
                         &first_live,
+                        mode,
                     )?;
+                    if matches!(head.kind, SpecExprKind::CallDirect { .. }) {
+                        self.adapt_direct_call_closure_args(target, &args[..split], &mut head_args);
+                    }
                     let mut all_head = dict_vals;
                     all_head.extend(head_args);
                     let head_str = format_call_args(&all_head);
@@ -136,42 +209,76 @@ impl FnLower<'_> {
                     let head_may_fail = self.fn_may_fail(target);
                     self.emit_wasm_err_check(head_may_fail);
                     let cl_val = LlvmVal::new(LlvmType::Ptr, cl_reg);
-                    let rest = &args[split..];
-                    let mut rest_live = vec![BTreeSet::new(); rest.len()];
-                    let mut acc = live_after.clone();
-                    for i in (0..rest.len()).rev() {
-                        rest_live[i].clone_from(&acc);
-                        collect_used_locals(rest[i], &self.direct_closures, &mut acc);
-                    }
-                    let tmark = self.wasm_temps_mark();
                     self.wasm_push_temp(&cl_val);
                     let mut rest_vals = Vec::with_capacity(rest.len());
-                    for (a, lv) in rest.iter().zip(&rest_live) {
+                    if let Some(v0) = first_rest_val {
+                        rest_vals.push(v0);
+                    }
+                    let rem_rest = &rest[usize::from(rest_first)..];
+                    let mut rest_live = vec![BTreeSet::new(); rem_rest.len()];
+                    let mut acc = live_after.clone();
+                    for i in (0..rem_rest.len()).rev() {
+                        rest_live[i].clone_from(&acc);
+                        collect_used_locals(rem_rest[i], &self.direct_closures, &mut acc);
+                    }
+                    for (a, lv) in rem_rest.iter().zip(&rest_live) {
                         let v = self.lower_expr_live(a, lv)?;
                         self.wasm_push_temp(&v);
                         rest_vals.push(v);
                     }
                     self.wasm_truncate_temps(tmark);
-                    let ret_ty = match &expr.rep {
+                    let expr_ret_ty = match &expr.rep {
                         ValueRep::Unboxed(t) => {
                             llvm_type_of_ref_unboxed(self.program, self.catalog, t)
                         }
                         ValueRep::Boxed => LlvmType::Ptr,
                     };
-                    let out = lower_closure_call(self, &cl_val, &rest_vals, ret_ty);
+                    let call_ret_ty = if matches!(head.kind, SpecExprKind::CallDirect { .. }) {
+                        if let Some(ht) = head.ty.as_ref().or_else(|| {
+                            self.specialized
+                                .definitions
+                                .get(target)
+                                .and_then(|d| d.ty.as_ref())
+                        }) {
+                            let (_, rref) = super::types::split_fun_type(ht, args.len());
+                            self.catalog.resolve_type(self.program, &rref)
+                        } else if let Some(et) = expr.ty.as_ref() {
+                            self.catalog.resolve_type(self.program, et)
+                        } else {
+                            expr_ret_ty
+                        }
+                    } else {
+                        expr_ret_ty
+                    };
+                    let raw_out = lower_closure_call(self, &cl_val, &rest_vals, call_ret_ty);
                     emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &cl_val);
                     self.emit_wasm_err_check(true);
-                    return Ok(out);
+                    return Ok(self.coerce(raw_out, expr_ret_ty));
                 }
-                let evaled = self.eval_args(
+                let is_fallback_call = matches!(head.kind, SpecExprKind::CallFallback { .. });
+                let mode = if is_fallback_call {
+                    ArgAdapt::BoxBoundary
+                } else {
+                    ArgAdapt::Coerce
+                };
+                let mut evaled = self.eval_args_with_mode(
                     &args,
                     &sig.params[dict_vals.len()..dict_vals.len() + args.len()],
+                    &arg_first_flags,
                     live_after,
+                    mode,
                 )?;
+                if matches!(head.kind, SpecExprKind::CallDirect { .. }) {
+                    self.adapt_direct_call_closure_args(target, &args, &mut evaled);
+                }
                 let mut all_args = dict_vals;
                 all_args.extend(evaled);
                 if all_args.len() < sig.params.len() {
-                    return Ok(emit_partial_application(self, &sig, &all_args));
+                    let pap_ty = (matches!(head.kind, SpecExprKind::CallDirect { .. })
+                        && matches!(expr.rep, ValueRep::Unboxed(_)))
+                    .then_some(expr.ty.as_ref())
+                    .flatten();
+                    return Ok(emit_partial_application(self, &sig, &all_args, pap_ty));
                 }
                 let args_str = format_call_args(&all_args);
                 let res = self.fw.fresh_reg("call");
@@ -182,7 +289,16 @@ impl FnLower<'_> {
                 ));
                 let callee_may_fail = self.fn_may_fail(target);
                 self.emit_wasm_err_check(callee_may_fail);
-                Ok(LlvmVal::new(sig.ret, res))
+                let out = LlvmVal::new(sig.ret, res);
+                if is_fallback_call
+                    && !self.is_fallback_abi()
+                    && sig.ret == LlvmType::Ptr
+                    && let Some(ety) = expr.ty.as_ref()
+                    && self.catalog.resolve_type(self.program, ety) == LlvmType::Ptr
+                {
+                    return Ok(self.emit_unbox_ptr_container(out, ety));
+                }
+                Ok(out)
             }
             SpecExprKind::MethodCall { dict, name } => {
                 self.lower_method_call_app(dict, name, &args, expr, live_after)
@@ -215,16 +331,26 @@ impl FnLower<'_> {
                 let dc = lower_direct_lambda(self, params, body, head)?;
                 self.emit_direct_closure_call(&dc, &args, "immcl", expr.span, live_after)
             }
-            SpecExprKind::Construct { ctor, .. } => {
-                self.lower_ctor_apply(ctor, &args, expr, live_after)
+            SpecExprKind::Construct { ctor, dicts, .. } => {
+                self.lower_ctor_apply(ctor, dicts, &args, expr, live_after)
             }
-            SpecExprKind::Perform { effect, op, .. } => {
+            SpecExprKind::Perform {
+                effect,
+                op,
+                stages: op_stages,
+                dicts,
+            } => {
                 let key = (effect.clone(), op.clone());
                 let Some(inline_arm) = self.inline_handlers.get(&key).map(Rc::clone) else {
                     if let Some(val) =
                         self.try_lower_direct_host_perform(effect, op, &args, expr, live_after)?
                     {
                         return Ok(val);
+                    }
+                    if self.cps_plan.is_dyn_effect(effect) {
+                        return super::dyn_perform::lower_dyn_perform(
+                            self, effect, op, op_stages, dicts, &args, expr, live_after,
+                        );
                     }
                     return Err(CodegenError::at(
                         expr.span,
@@ -252,157 +378,31 @@ impl FnLower<'_> {
                 self.locals = saved_locals;
                 Ok(out)
             }
-            SpecExprKind::CallForeign { module, name, .. } => {
-                self.lower_foreign_call(module, name, &args, expr, live_after)
-            }
+            SpecExprKind::CallForeign {
+                module,
+                name,
+                dicts,
+                ..
+            } => self.lower_foreign_call(
+                module,
+                name,
+                dicts,
+                &args,
+                &arg_first_flags,
+                expr,
+                live_after,
+            ),
             _ => {
-                let expected_ptys: Vec<LlvmType> =
-                    if matches!(expr.rep, ValueRep::Boxed) && matches!(head.rep, ValueRep::Boxed) {
-                        vec![LlvmType::Ptr; args.len()]
-                    } else {
-                        head.ty.as_ref().map_or_default(|t| {
-                            let (ps, _) = split_fun_type(t, args.len());
-                            ps.iter()
-                                .map(|pt| self.catalog.resolve_type(self.program, pt))
-                                .collect()
-                        })
-                    };
-                let tmark = self.wasm_temps_mark();
-                let evaled_args;
-                let (cl_val, rel_cl) = if arg_first_flags.first().copied().unwrap_or(false) {
-                    let mut acc = live_after.clone();
-                    collect_used_locals(head, &self.direct_closures, &mut acc);
-                    evaled_args = self.eval_closure_args(&args, &expected_ptys, &acc)?;
-                    self.borrow_expr(head, live_after)?
-                } else {
-                    let mut head_live = live_after.clone();
-                    for a in &args {
-                        collect_used_locals(a, &self.direct_closures, &mut head_live);
-                    }
-                    let borrowed = self.borrow_expr(head, &head_live)?;
-                    if borrowed.1 {
-                        self.wasm_push_temp(&borrowed.0);
-                    }
-                    evaled_args = self.eval_closure_args(&args, &expected_ptys, live_after)?;
-                    borrowed
-                };
-                self.wasm_truncate_temps(tmark);
-                let ret_ty = match &expr.rep {
-                    ValueRep::Unboxed(t) => llvm_type_of_ref_unboxed(self.program, self.catalog, t),
-                    ValueRep::Boxed => LlvmType::Ptr,
-                };
-                let mut cur_cl = cl_val;
-                let mut cur_rel = rel_cl;
-                let mut start = 0;
-                let out = loop {
-                    let st = stages[start];
-                    let mut end = start + 1;
-                    while end < stages.len() && stages[end] == st {
-                        end += 1;
-                    }
-                    let is_last = end == stages.len();
-                    let call_ret = if is_last { ret_ty } else { LlvmType::Ptr };
-                    let stage_tmark = self.wasm_temps_mark();
-                    for remaining in &evaled_args[end..] {
-                        self.wasm_push_temp(remaining);
-                    }
-                    let next =
-                        lower_closure_call(self, &cur_cl, &evaled_args[start..end], call_ret);
-                    if cur_rel {
-                        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &cur_cl);
-                    }
-                    self.emit_wasm_err_check(true);
-                    self.wasm_truncate_temps(stage_tmark);
-                    if is_last {
-                        break next;
-                    }
-                    cur_cl = next;
-                    cur_rel = true;
-                    start = end;
-                };
-                Ok(out)
+                let _ = &stages;
+                super::closure_curry::lower_indirect_apply(
+                    self,
+                    head,
+                    &args,
+                    &arg_first_flags,
+                    expr,
+                    live_after,
+                )
             }
         }
-    }
-
-    fn emit_direct_closure_call(
-        &mut self,
-        dc: &DirectClosure,
-        args: &[&SpecExpr],
-        tag: &str,
-        span: Span,
-        live_after: &BTreeSet<String>,
-    ) -> Result<LlvmVal, CodegenError> {
-        let mut arg_live = vec![BTreeSet::new(); args.len()];
-        let mut acc = live_after.clone();
-        for (cap_name, _) in &dc.captures {
-            acc.insert(cap_name.clone());
-        }
-        for i in (0..args.len()).rev() {
-            arg_live[i].clone_from(&acc);
-            collect_used_locals(args[i], &self.direct_closures, &mut acc);
-        }
-        let tmark = self.wasm_temps_mark();
-        let mut evaled_args = Vec::with_capacity(args.len());
-        for ((a, &pty), lv) in args.iter().zip(&dc.param_tys).zip(&arg_live) {
-            let v = self.lower_expr_live(a, lv)?;
-            let c = self.coerce(v, pty);
-            self.wasm_push_temp(&c);
-            evaled_args.push(c);
-        }
-        let mut call_vals = Vec::with_capacity(dc.captures.len() + evaled_args.len());
-        for (idx, (cap_name, cap_ty)) in dc.captures.iter().enumerate() {
-            let mut cap_live = live_after.clone();
-            for (later, _) in &dc.captures[idx + 1..] {
-                cap_live.insert(later.clone());
-            }
-            let cv = self.use_local_owned(cap_name, &cap_live, span)?;
-            call_vals.push(self.coerce(cv, *cap_ty));
-        }
-        self.wasm_truncate_temps(tmark);
-        call_vals.extend(evaled_args);
-        let args_str = format_call_args(&call_vals);
-        let res = self.fw.fresh_reg(tag);
-        self.fw.emit(&format!(
-            "{res} = call {} @{}({args_str})",
-            dc.ret_ty.ir_name(),
-            dc.llvm_name
-        ));
-        self.emit_wasm_err_check(dc.may_fail);
-        Ok(LlvmVal::new(dc.ret_ty, res))
-    }
-
-    fn eval_closure_args(
-        &mut self,
-        args: &[&SpecExpr],
-        expected_ptys: &[LlvmType],
-        base_live: &BTreeSet<String>,
-    ) -> Result<Vec<LlvmVal>, CodegenError> {
-        let mut arg_live = vec![BTreeSet::new(); args.len()];
-        let mut acc = base_live.clone();
-        for i in (0..args.len()).rev() {
-            arg_live[i].clone_from(&acc);
-            collect_used_locals(args[i], &self.direct_closures, &mut acc);
-        }
-        let mut out = Vec::with_capacity(args.len());
-        for (idx, (a, lv)) in args.iter().zip(&arg_live).enumerate() {
-            let expected = expected_ptys.get(idx).copied();
-            let raw_a = match &a.kind {
-                SpecExprKind::Box { expr: inner, .. }
-                    if expected.is_some_and(|t| t != LlvmType::Ptr) =>
-                {
-                    inner.as_ref()
-                }
-                _ => *a,
-            };
-            let v = self.lower_expr_live(raw_a, lv)?;
-            let c = match expected {
-                Some(t) => self.coerce(v, t),
-                None => v,
-            };
-            self.wasm_push_temp(&c);
-            out.push(c);
-        }
-        Ok(out)
     }
 }

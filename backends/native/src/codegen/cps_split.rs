@@ -68,7 +68,7 @@ pub fn emit_cps_definition(
     hdr.push_str("ptr %cps.out");
     sub.mw.push_function(&format!(
         "define {lk} i32 @__flick_cps_{}({hdr}) {{\n{}}}",
-        sig.llvm_name, sub.fw.buf
+        sig.llvm_name, sub.fw
     ));
 
     // Direct wrapper invokes CPS entry; if DONE returns value, otherwise traps.
@@ -107,7 +107,7 @@ pub fn emit_cps_definition(
         "define {lk} {} @{}({p_sig}) {{\n{}}}",
         sig.ret.ir_name(),
         sig.llvm_name,
-        w_fw.buf
+        w_fw
     ));
     Ok(())
 }
@@ -178,6 +178,7 @@ pub(super) fn split_and_continue(
             TailContext::None,
         );
         sub.inline_handlers = lower.inline_handlers.clone();
+        sub.boxed_vars = lower.boxed_vars.clone();
         sub.fw.start_block("entry");
         let slots_base = if live_slots.is_empty() {
             String::new()
@@ -221,7 +222,7 @@ pub(super) fn split_and_continue(
         lower_cps_block(&mut sub, rest_stmts, tail, "%cps.out", expected_ret)?;
         sub.mw.push_function(&format!(
             "define internal i32 @{cont_fn}(ptr %frame, i64 %resume_bits, ptr %cps.out) {{\n{}}}",
-            sub.fw.buf
+            sub.fw
         ));
     }
 
@@ -495,6 +496,7 @@ fn emit_cps_subexpr_thunk(
         TailContext::None,
     );
     sub.inline_handlers = lower.inline_handlers.clone();
+    sub.boxed_vars = lower.boxed_vars.clone();
     sub.fw.start_block("entry");
     for (idx, (cname, cty, is_var)) in sub_caps.iter().enumerate() {
         if *is_var {
@@ -513,7 +515,7 @@ fn emit_cps_subexpr_thunk(
     hdr.push_str("ptr %cps.out");
     sub.mw.push_function(&format!(
         "define internal i32 @{fn_name}({hdr}) {{\n{}}}",
-        sub.fw.buf
+        sub.fw
     ));
     Ok((fn_name, sub_caps))
 }
