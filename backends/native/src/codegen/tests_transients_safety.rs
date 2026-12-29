@@ -216,7 +216,7 @@ pub(super) fn finish_collection_program(app_mod: Module) -> Program {
                 fun_ty(&[i.clone(), m_ii.clone()], m_ii.clone()),
             ),
             foreign_item(
-                "get",
+                "lookup",
                 "flick:rt",
                 "hashMapGet",
                 2,
