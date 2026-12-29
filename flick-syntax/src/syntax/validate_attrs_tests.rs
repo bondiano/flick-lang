@@ -59,7 +59,7 @@ fn inline_takes_one_mode_before_a_top_level_declaration() {
 }
 
 #[test]
-fn specialize_takes_one_mode_before_a_signature_or_foreign_entry() {
+fn specialize_takes_one_mode_before_a_signature_or_definition() {
     use crate::syntax::attr::{SpecializeMode, specialize_mode};
 
     for (src, mode) in [
@@ -69,6 +69,14 @@ fn specialize_takes_one_mode_before_a_signature_or_foreign_entry() {
         ),
         (
             "@specialize sync\nf : Int -> Int\nforeign pure f from \"./m\" \"f\"\n",
+            Some(SpecializeMode::Sync),
+        ),
+        (
+            "@specialize pure\nlet f x = x\n",
+            Some(SpecializeMode::Pure),
+        ),
+        (
+            "@specialize sync\nforeign pure f from \"./m\" \"fast\"\n",
             Some(SpecializeMode::Sync),
         ),
         ("@specialize.plugin pure\nlet f x = x\n", None),
@@ -108,14 +116,14 @@ fn specialize_rejects_bad_modes_and_placements_at_the_attribute() {
         assert!(parsed.tree.nodes().any(|n| n.kind == K::LetDecl));
     }
     for src in [
-        "@specialize pure\nlet f x = x\n",
+        "@specialize pure\nimport Foo\n",
         "@specialize sync\ntype T = T\n",
         "type T = @specialize pure A | B\n",
         "instance Show Int =\n  @specialize pure\n  let show _ = \"\"\n",
     ] {
         assert_eq!(
             messages(src),
-            ["`@specialize` belongs before a top-level value signature"],
+            ["`@specialize` belongs before a top-level value signature or definition"],
             "{src}"
         );
     }
@@ -123,6 +131,64 @@ fn specialize_rejects_bad_modes_and_placements_at_the_attribute() {
         messages("rec {\n  @specialize pure\n  f : Int -> Int\n  let f x = x\n}\n"),
         ["declare the `@specialize` variant outside the `rec` group"]
     );
+}
+
+#[test]
+fn foreign_specializations_are_attached_to_their_own_binding() {
+    use crate::syntax::attr::SpecializeMode;
+    use crate::syntax::cst::{foreign_group_entries, foreign_specializations};
+
+    let src = r#"foreign effect f from "./m" "slow"
+  arity 2
+  @specialize pure "fast"
+  retention call
+
+foreign pure from "./n" {
+  g : (a ->{r; e} b) -> a ->{r; e} b
+    @specialize sync "eager"
+  h : Int
+}
+"#;
+    let parsed = parse(src, FileId::default());
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    assert_eq!(parsed.tree.text(src), src);
+    let mut decls = parsed.tree.nodes();
+    let binding = decls.next().expect("foreign");
+    let mut entries = foreign_group_entries(decls.next().expect("group"));
+    for (node, mode, host) in [
+        (binding, SpecializeMode::Pure, "\"fast\""),
+        (
+            entries.next().expect("entry"),
+            SpecializeMode::Sync,
+            "\"eager\"",
+        ),
+    ] {
+        let mut clauses = foreign_specializations(node, src);
+        let (attr, found, symbol) = clauses.next().expect("specialization");
+        assert_eq!(attr.kind, K::Attribute);
+        assert_eq!(found, mode);
+        assert_eq!(symbol.text(src), host);
+        assert!(clauses.next().is_none());
+    }
+    assert_eq!(
+        foreign_specializations(entries.next().expect("h"), src).count(),
+        0
+    );
+}
+
+#[test]
+fn foreign_specialization_requires_a_mode_and_one_host_symbol() {
+    for suffix in ["pure", "fast \"host\"", "\"host\"", "pure \"a\" \"b\""] {
+        let attr = format!("@specialize {suffix}");
+        let src = format!("foreign pure f from \"./m\" \"f\"\n  {attr}\nlet g = 1\n");
+        let parsed = parse(&src, FileId::default());
+        assert_eq!(parsed.diagnostics.len(), 1, "{:?}", parsed.diagnostics);
+        let diagnostic = &parsed.diagnostics[0];
+        assert_eq!(diagnostic.code, codes::S014);
+        let span = diagnostic.span.expect("attribute");
+        assert_eq!(&src[span.start as usize..span.end as usize], attr);
+        assert!(parsed.tree.nodes().any(|n| n.kind == K::LetDecl));
+    }
 }
 
 #[test]

@@ -1,6 +1,6 @@
 ---
 title: "Внешние функции"
-source_hash: "89b7bdd4d05e31a3"
+source_hash: "77e16ed0779547ef"
 ---
 
 Объявление `foreign` связывает функцию JS с сигнатурой Flick
@@ -95,6 +95,44 @@ foreign pure from global "Math"
   `FLICK-F001` на самой записи со связанной ссылкой на строку в шапке блока.
   Документация `///` и атрибуты `@` перед отдельными записями сохраняются в
   подсказках при наведении, `flick doc` и `.iface`.
+
+## Специализация внешних функций
+
+Если в одном модуле хоста есть два символа с одинаковыми метаданными,
+укажите второй с отступом под общей привязкой. Компилятор выведет его
+сигнатуру по [правилам специализации](../syntax/#специализация-по-эффектам).
+
+```flick
+# import SynchronizedRef exposing (SynchronizedRef)
+#
+update : (a ->{r; e} a)^c -> SynchronizedRef a ->{Async | r; e} Unit
+foreign effect update from "./ref.js" "updateEffect"
+  arity 1
+  retention call
+  @specialize pure "update"
+```
+
+С чистой функцией вызывается `update` из `./ref.js`. Обновлению по-прежнему
+нужен `Async`. Оба символа используют `arity 1` и `retention call`.
+Для функции, которая может завершиться ошибкой без обращения к сервисам,
+есть форма `@specialize sync "имя"`. Запись `reviewed` относится к одному
+символу. Для каждого проверенного экспорта укажите отдельное объявление
+и его отпечаток.
+
+Если у варианта другой контракт или общая реализация написана на Flick,
+запишите отдельное объявление `foreign`. Например, к функции `apply` из
+[примера](../syntax/#специализация-по-эффектам) можно добавить привязку
+с арностью 2. Сигнатуру `(a -> b) -> a -> b` компилятор выведет сам.
+
+```flick
+# apply : (a ->{r; e} b) -> a ->{r; e} b
+# let apply f x = f x
+#
+@specialize pure
+foreign pure apply from "./callbacks.js" "applyPure"
+  arity 2
+  retention call
+```
 
 ## Встроенный внешний код
 
@@ -513,6 +551,21 @@ let hypot a b = Float.sqrt (a * a + b * b)
 `cancel signal`, `variadic`, `arity`, `nullable`, `optional`, `catch`,
 `retention`, `owned`) могут идти с дополнительным отступом под строкой `@native`
 по тем же правилам.
+
+Если нужно заменить только реализацию для чистой переданной функции,
+добавьте `pure` после `@native`. Сигнатура и тело на Flick остаются общими.
+
+```flick
+twice : (Int ->{r; e} Int) -> Int ->{r; e} Int
+let twice f x = f (f x)
+  @native pure "./callbacks.js" "twicePure" when js
+    arity 2
+    retention call
+```
+
+На JS вызов `twice (+ 1) 3` использует `twicePure`. С эффектной функцией,
+на других платформах и с флагом `--no-native-overrides` выполняется
+тело на Flick. Так устроены `List.filter` и `List.filter_map`.
 
 Тело на Flick всегда проходит проверку типов и задаёт семантику функции. Если
 ни одна строка `@native` не подходит к активному окружению (например, на цели

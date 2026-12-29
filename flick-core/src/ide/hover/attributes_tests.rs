@@ -35,6 +35,30 @@ fn attribute_hover_explains_all_attributes_and_derive_providers() {
 }
 
 #[test]
+fn specialization_hover_keeps_the_host_symbol() {
+    for (definition, header) in [
+        (
+            r#"foreign effect apply from "./m" "run""#,
+            r#"@specialize pure "fast""#,
+        ),
+        (
+            "let apply f x = f x",
+            r#"@native pure "./m" "fast" when js"#,
+        ),
+    ] {
+        let source = format!(
+            "module App.Main exposing (apply)\n\napply : (a ->{{r; e}} b) -> a ->{{r; e}} b\n{definition}\n  {header}\n"
+        );
+        let f = fixture_of(&[("src/App/Main.fl", &source)]);
+        let ide = f.ide();
+        let start = u32::try_from(source.find("pure").expect("mode")).expect("small");
+        let (markdown, range) = ide.hover(f.file("App.Main"), start).expect("hover");
+        assert_eq!(range, (start, start + 4));
+        assert!(markdown.contains(header), "{markdown}");
+    }
+}
+
+#[test]
 fn specialize_hover_explains_the_attribute_and_mode() {
     for mode in ["pure", "sync"] {
         let attr = format!("@specialize {mode}");

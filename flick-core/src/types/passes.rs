@@ -14,7 +14,7 @@ use super::{Checker, Elem};
 use crate::diagnostics::codes;
 use crate::iface::{Entity, Namespace};
 use crate::source::Span;
-use crate::syntax::cst::Node;
+use crate::syntax::cst::{Node, foreign_specializations};
 use crate::syntax::kind::SyntaxKind as K;
 
 #[derive(Default)]
@@ -270,6 +270,25 @@ impl Checker<'_> {
             }
         }
         if !rows.is_empty() {
+            // An alternate symbol forwards only rows still open after
+            // specializing. The metadata belongs to the original signature.
+            for (attr, _, _) in foreign_specializations(decl, self.text) {
+                let Some(helper) = self.typing.specializations.get(&attr.range()) else {
+                    continue;
+                };
+                let entity = self.env.entity(Namespace::Value, helper);
+                if let Some(scheme) = self.env.value(&entity) {
+                    let binders = row_binders(scheme);
+                    let forwarded: Vec<_> = rows
+                        .iter()
+                        .filter(|r| binders.contains(r))
+                        .cloned()
+                        .collect();
+                    if !forwarded.is_empty() {
+                        self.typing.passes.push((helper.clone(), forwarded));
+                    }
+                }
+            }
             self.typing.passes.push((name.to_owned(), rows));
         }
     }

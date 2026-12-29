@@ -94,6 +94,43 @@ foreign pure from global "Math"
   comments and `@` attributes on individual entries are preserved in hover,
   `flick doc`, and `.iface`.
 
+## Specializing foreign functions
+
+When two exports of the same host module share their metadata, name the
+second export on an indented line under the general binding. The compiler
+derives its signature using the [specialization rules](../syntax/#effect-specialization).
+
+```flick
+# import SynchronizedRef exposing (SynchronizedRef)
+#
+update : (a ->{r; e} a)^c -> SynchronizedRef a ->{Async | r; e} Unit
+foreign effect update from "./ref.js" "updateEffect"
+  arity 1
+  retention call
+  @specialize pure "update"
+```
+
+With a pure callback, the call goes to `update` in `./ref.js`. The update
+itself still needs `Async`. Both exports use `arity 1` and `retention call`.
+For a callback that can fail without requiring services, the corresponding
+form is `@specialize sync "name"`. A `reviewed` entry covers one host
+symbol. Give each reviewed export its own declaration and fingerprint.
+
+If the variant has a different contract or the general implementation is in
+Flick, write a separate `foreign` declaration. For instance, you can give
+`apply` from the [example](../syntax/#effect-specialization) a host binding
+of arity 2. The compiler infers `(a -> b) -> a -> b`.
+
+```flick
+# apply : (a ->{r; e} b) -> a ->{r; e} b
+# let apply f x = f x
+#
+@specialize pure
+foreign pure apply from "./callbacks.js" "applyPure"
+  arity 2
+  retention call
+```
+
 ## Inline foreign code
 
 Small host adapters can live directly inside a `.fl` module without a separate
@@ -493,6 +530,21 @@ comes from the function's signature, and backend-declared adapter words or
 metadata lines (`this`, `cancel signal`, `variadic`, `arity`, `nullable`,
 `optional`, `catch`, `retention`, `owned`) may follow indented under the
 `@native` line under the rules above.
+
+To override just the implementation for a pure callback, add `pure` after
+`@native`. Both variants share one Flick signature and body.
+
+```flick
+twice : (Int ->{r; e} Int) -> Int ->{r; e} Int
+let twice f x = f (f x)
+  @native pure "./callbacks.js" "twicePure" when js
+    arity 2
+    retention call
+```
+
+On JS, `twice (+ 1) 3` uses `twicePure`. Calls with effectful callbacks,
+other targets and builds with `--no-native-overrides` use the Flick body.
+This is how `List.filter` and `List.filter_map` work.
 
 The Flick body is always type-checked and defines the function's semantics. When
 no `@native` clause matches the active environment (for instance on a target

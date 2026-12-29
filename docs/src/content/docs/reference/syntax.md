@@ -154,7 +154,7 @@ Contextual words are ordinary names everywhere except in one position:
 - foreign modes `pure`, `effect`, `blocked`, the sources `global` and `inline`
   after `from`, and `inline` after `foreign module`;
 - `always` and `never` after `@inline` (see [inline hints](#inline-hints)),
-  `pure` and `sync` after `@specialize`, and `when` after `@no_alloc`;
+  `pure` and `sync` after `@specialize`, `pure` after `@native`, and `when` after `@no_alloc`;
 - foreign metadata: core contract words (`arity`, `catch`, `retention`,
   `nullable`, `optional`, `reviewed`, `owned`) plus adapter words declared by
   the active backend (such as `this`, `cancel`, `variadic` on `flick/js` and
@@ -581,9 +581,9 @@ two. Writing `of` before the fields is `FLICK-S010`.
 error with fields is `type error E = E T …`. A constructor named otherwise is
 `FLICK-S007`.
 Every named function has its full signature right above its `let` (see [Direct effectful calls](../../spec/01-direct-calls/)),
-except an instance method, whose signature comes from its class; the
-parser accepts a signature without a definition, and later phases check the
-pairing.
+except that an instance method may take its signature from its class and
+a [specialization](#effect-specialization) from the general declaration.
+The parser accepts a signature without a definition. Later phases check the pairing.
 
 ```flick
 module App.Shapes exposing (Shape(..), area)
@@ -662,10 +662,10 @@ type Gauge = Gauge Float
 | `@implicit` | an instance | the instance converts between two types where the expected type is known | [implicit conversions](../classes/#implicit-conversions) |
 | `@derive` | a class | a plugin derives it: that of the class's package, or of the package named, `@derive std` | [deriving](../classes/#deriving) |
 | `@ts` (and backend type-form attributes such as `@go`) | a type or a service | backend-declared foreign type form, `none`, or `import` of a type of a package | [the form of a type](../codegen/#the-form-of-a-type) |
-| `@native` | indented after a top-level `let` body | environment-conditional native binding override over the Flick fallback body | [native overrides](../ffi/#native-overrides) |
+| `@native`, `@native pure` | indented after a top-level `let` body | environment-conditional native binding override over the Flick fallback body | [native overrides](../ffi/#native-overrides) |
 | `@export "name"` | a top-level `let` function | exports the function to host callers under `"name"`; validated by the target backend | [host exports and libraries](../codegen/#host-exports-and-libraries) |
 | `@inline`, `@inline always`, `@inline never` | the signature or `let` of a top-level function | a hint for the release optimizer, one per function | [inline hints](#inline-hints) |
-| `@specialize pure`, `@specialize sync` | a top-level value signature or a grouped foreign entry | an alternative implementation of the same function for a narrower callback type | [effect specialization](#effect-specialization) |
+| `@specialize pure`, `@specialize sync` | a top-level signature, `let` or `foreign`, a grouped foreign entry, or a metadata line on a foreign binding | an alternative implementation of the same function for a narrower callback type | [effect specialization](#effect-specialization) |
 | `@optimize(speed)`, `@optimize(size)`, `@optimize(none)` | the signature or `let` of a top-level function | favors speed, compact code or minimal optimization in release | [optimization goals](#optimization-goals) |
 | `@no_alloc`, `@no_alloc when wasm` | the signature or `let` of a top-level function | the target confirms that the function allocates no memory while it runs, or the build fails | [functions that do not allocate](#functions-that-do-not-allocate) |
 | `@stores` | a type without constructors or a body, or a native type | its values keep the functions they are given | [qualifiers](../regions/#qualifiers) |
@@ -684,10 +684,10 @@ Hovering an attribute in the editor shows what it says.
 
 ### Effect specialization
 
-A top-level Flick function can pass the callback's service and error rows
-through to its final arrow. When both rows are empty, the compiler can
-specialize the same body for a direct, pure call. For example, `bump` uses
-`apply` with `r = none` and `e = none`. This is how `Option.map` works.
+A higher-order function needs only one public signature. The compiler can
+check the same Flick body with both the general and the pure callback type.
+This is how `Option.map` works. Here `bump` calls `apply` with empty service
+and error rows (`r = none`, `e = none`).
 
 ```flick
 apply : (a ->{r; e} b) -> a ->{r; e} b
@@ -697,21 +697,27 @@ bump : Int -> Int
 let bump = apply (+ 1)
 ```
 
-For a different algorithm or a separate foreign binding, put `@specialize pure`
-before a second signature with the same name in the same module, outside any
-`rec` group. Either declaration can come first. Callers see only the general
-signature. For example, the following variant could accompany `apply` above.
+A pure callback leaves the operation's own effects in place. For example,
+the row `{Async | r; e}` of `SynchronizedRef.update` becomes `{Async}`.
+In the result of `Stream.map`, the sums `r + r2` and `e + e2` simplify
+to the source stream's `r` and `e` when the callback is pure.
+
+For a different algorithm, put `@specialize pure` before another `let` of
+the same name in the same module, outside any `rec` group. The compiler
+derives the variant's type from the general signature. For `apply` it gets
+`(a -> b) -> a -> b`. Callers see only the general signature.
 
 ```flick
 # apply : (a ->{r; e} b) -> a ->{r; e} b
 # let apply f x = f x
 #
 @specialize pure
-apply : (a -> b) -> a -> b
 let apply f x = x |> f
 ```
 
-The compiler checks each body against its signature. The author must ensure
+If a variant needs stricter ownership bounds, you can write its signature
+between `@specialize pure` and `let`. The compiler checks it against the
+general signature and checks each body. The author must ensure
 that both implementations give the same result and preserve callback order
 and error handling. For `List.map`, the pure implementation requires elements
 that can be copied. A list of linear values uses the general implementation
@@ -721,6 +727,10 @@ even when the callback is pure.
 fail. For example, `Codec.transform` handles a decoder of type
 `a ->{; SchemaError} b` this way. It uses the pure variant for `a -> b`
 and the general one when the decoder needs services.
+
+A [foreign binding](../ffi/#specializing-foreign-functions) can name just the
+second host symbol. To share the Flick body and override only its pure
+variant on some targets, use [`@native pure`](../ffi/#native-overrides).
 
 ### Inline hints
 

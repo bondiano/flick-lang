@@ -1,6 +1,6 @@
 //! Session emitters for folds, nested pipelines, and `let` chains (`#2563`).
 
-use crate::ir::{Expr, ExprKind, Param, Pat, Span, Stage, Stmt};
+use crate::ir::{Expr, ExprKind, Lang, Param, Pat, Span, Stage, Stmt};
 
 use super::materialize::{Rewriter, let_bind, let_bind_typed, local_expr, marker_call, unit_expr};
 use super::ops::{match_fold_call, match_update_call};
@@ -14,6 +14,16 @@ impl Rewriter<'_> {
         };
         let Some((elem_param, body)) = peel_fold_elem_param(fold.cb, plan.right) else {
             return e.clone();
+        };
+        // The public List module can re-export reverse. Lowering needs
+        // its defining global, and cannot use a user module in its place.
+        let reverse = if plan.right {
+            let Some(binding) = self.lang.get(Lang::ListReverse) else {
+                return e.clone();
+            };
+            Some(binding)
+        } else {
+            None
         };
         self.changed = true;
         let span = e.span;
@@ -41,13 +51,13 @@ impl Rewriter<'_> {
                 None,
             ),
         ));
-        let source = if plan.right {
+        let source = if let Some((module, name)) = reverse {
             Expr::new(
                 ExprKind::App {
                     func: Box::new(Expr::new(
                         ExprKind::Global {
-                            module: "List.Core".to_owned(),
-                            name: "reverse".to_owned(),
+                            module: module.to_owned(),
+                            name: name.to_owned(),
                             type_args: Vec::new(),
                         },
                         span,

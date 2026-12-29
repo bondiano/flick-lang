@@ -7,7 +7,7 @@ use super::{Ide, documentation, tree};
 use crate::doc;
 use crate::source::FileId;
 use crate::syntax::attr::attr_parts;
-use crate::syntax::cst::Node;
+use crate::syntax::cst::{Node, native_is_pure};
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::describe_targets;
 use crate::types::lang::{self, Lang};
@@ -24,29 +24,33 @@ const IMPLICIT: &str = "Opts an instance into automatic conversion between two d
 const WHEN: &str = "Restricts the module to environments whose active backend and host tags satisfy the boolean condition (`&&`, `||`, `!`, and parentheses), for example `@when \"js && !browser\"`. Unused imports of the module are allowed in other environments; reachable uses report `FLICK-P064`. Belongs before the module header.";
 const EXPORT: &str = "Exports a top-level function to the host under an explicit name, for example `@export \"addNumbers\"`. The target backend validates the host name, enforces uniqueness across the package, and rejects generic or dictionary-taking functions.";
 const INLINE: &str = "Hints how release builds treat calls of the top-level function declared next: `@inline` lets its body be expanded at calls in other modules where that pays, `@inline always` prefers expansion even where the size heuristic declines, and `@inline never` keeps calls of the body. A function takes one hint, before its signature or its `let`. The hint is checked but does not change generated code yet; a selected `@native` override still wins, and the hint promises nothing about purity, termination or a host compiler.";
-const SPECIALIZE: &str = "Marks a specialized implementation of the same top-level function. Callers see only the general signature. Use `@specialize pure` for a pure callback or `@specialize sync` for a synchronous variant that can handle typed errors. Both implementations must preserve the same behavior.";
+const SPECIALIZE: &str = "Marks a specialized implementation of the same top-level function. Callers see only the general signature. The compiler derives the specialized signature when omitted. Inside a foreign declaration, the quoted symbol inherits the binding’s metadata. Use `@specialize pure` for a pure callback or `@specialize sync` for a synchronous variant that can handle typed errors. Both implementations must preserve the same behavior.";
 const OPTIMIZE: &str = "Sets the optimization preference for the next top-level function in release builds. `@optimize(speed)` favors faster execution, `@optimize(size)` favors smaller code, and `@optimize(none)` limits optimization for debugging and keeps the function out of line. Write one mode before the signature or the `let`.";
 const NO_ALLOC: &str = "Demands that the top-level function declared next allocates no memory from entry to return, also when it fails. The build for a target proves it or stops with `FLICK-T145`; direct WebAssembly and the Engine of the VM can prove it, JavaScript and Go refuse. `@no_alloc when wasm` limits the demand to the targets the condition holds for. The function is never expanded at its calls. The demand says nothing about stack depth, running time or copying into existing memory.";
 const CAPABILITY: &str = "Claims a storage capability, `Send`, `Share` or `DeepImmutable`, for the type declared next, whose representation typing cannot see: a type without a body, or a native type. `when` lists the class each parameter needs, as `@capability Send when Send k, Send v`; a `Share` or `DeepImmutable` claim gives `Send` too. A native type's covering body must derive the claim (`FLICK-T120`, `FLICK-T121`, `FLICK-T122`). Outside the built-in modules a claim needs `@reviewed` (`FLICK-R016`).";
 const REVIEWED: &str = "Vouches for the `@capability` claims of the type declared next: names the package whose representation was reviewed and the SHA-256 of its version, as `@reviewed \"pkg@1.2.0 sha256:…\"`. Outside the built-in modules a claim needs it (`FLICK-R016`).";
-const NATIVE: &str = "Attaches a target-specific native binding override to a top-level Flick function while keeping the Flick body as its reference semantics and fallback. When multiple `@native` clauses match the active environment, the one whose `when` condition implies every other matching clause wins; incomparable or equivalent matching pairs report `FLICK-F012`.";
+const NATIVE: &str = "Attaches a target-specific native binding override to a top-level Flick function while keeping the Flick body as its reference semantics and fallback. Use `@native pure` to override only the pure implementation. When multiple `@native` clauses match the active environment, the one whose `when` condition implies every other matching clause wins; incomparable or equivalent matching pairs report `FLICK-F012`.";
 
 impl Ide<'_> {
     fn native_override_hover(ov: &Node, text: &str, offset: u32) -> Option<(String, (u32, u32))> {
         let at = ov.child_tokens().find(|t| t.kind == K::At)?;
         let name = ov.child_tokens().find(|t| t.kind == K::Ident)?;
-        if offset >= at.start && offset < name.end {
-            let end = ov
-                .nodes()
-                .find(|n| n.kind == K::WhenCond)
-                .map_or_else(|| ov.range().1, |w| w.range().1);
-            let header = text[at.start as usize..end as usize].trim();
-            return Some((
-                format!("```flick\n{header}\n```\n\n{NATIVE}"),
-                (at.start, name.end),
-            ));
-        }
-        None
+        let range = if (at.start..name.end).contains(&offset) {
+            (at.start, name.end)
+        } else if native_is_pure(ov, text) {
+            let mode = ov.child_tokens().nth(2)?;
+            (mode.start..mode.end)
+                .contains(&offset)
+                .then_some((mode.start, mode.end))?
+        } else {
+            return None;
+        };
+        let end = ov
+            .nodes()
+            .find(|n| n.kind == K::WhenCond)
+            .map_or_else(|| ov.range().1, |w| w.range().1);
+        let header = text[at.start as usize..end as usize].trim();
+        Some((format!("```flick\n{header}\n```\n\n{NATIVE}"), range))
     }
 
     fn custom_attribute_description(&self, attr_name: &str, namespaced: bool) -> Option<String> {
@@ -145,6 +149,7 @@ impl Ide<'_> {
             "when",
             "export",
             "optimize",
+            "specialize",
             "no_alloc",
             "capability",
             "reviewed",

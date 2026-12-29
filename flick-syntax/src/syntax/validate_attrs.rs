@@ -24,6 +24,7 @@ pub(super) enum Placement {
         duplicate_when: bool,
     },
     RecGroup,
+    ForeignMeta,
     Nested,
     Variant,
     RecordField,
@@ -56,7 +57,10 @@ pub(super) fn check(
             duplicate_when,
         } => (true, before_module_header, duplicate_when),
         Placement::RecGroup => (true, false, false),
-        Placement::Nested | Placement::Variant | Placement::RecordField => (false, false, false),
+        Placement::Nested
+        | Placement::Variant
+        | Placement::RecordField
+        | Placement::ForeignMeta => (false, false, false),
     };
     let Some(parts) = attr_parts(node, src) else {
         return;
@@ -235,18 +239,26 @@ pub(super) fn check(
         ("lang", [(K::Ident, item)]) if Lang::from_name(item).is_some() => return,
         ("lang", [(K::Ident, item)]) => format!("unknown lang item `{item}`"),
         ("lang", _) => "`@lang` names one lang item".to_owned(),
+        ("specialize", _) if placement == Placement::ForeignMeta => {
+            if matches!(super::attr::specialization(node, src), Some((_, Some(_)))) {
+                return;
+            }
+            "a foreign `@specialize` takes `pure` or `sync` and one quoted host symbol".to_owned()
+        }
         ("specialize", _) => {
             if specialize_mode(node, src).is_none() {
                 "`@specialize` takes one mode, `pure` or `sync`".to_owned()
             } else if placement == Placement::RecGroup {
                 "declare the `@specialize` variant outside the `rec` group".to_owned()
             } else if top_level
-                && (matches!(next, Some(K::Signature | K::ForeignEntry))
-                    || (next.is_none() && allow_trailing_attribute))
+                && (matches!(
+                    next,
+                    Some(K::Signature | K::LetDecl | K::ForeignDecl | K::ForeignEntry)
+                ) || (next.is_none() && allow_trailing_attribute))
             {
                 return;
             } else {
-                "`@specialize` belongs before a top-level value signature".to_owned()
+                "`@specialize` belongs before a top-level value signature or definition".to_owned()
             }
         }
         ("pure_impl", [(K::Ident, _)]) => {

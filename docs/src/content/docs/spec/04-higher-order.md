@@ -1,6 +1,6 @@
 ---
 title: "Higher-order functions and collection traversal"
-source_hash: "6fe0e2c5011be200"
+source_hash: "03187ffc00eec639"
 ---
 
 ## Pure and effectful traversal
@@ -46,6 +46,8 @@ List.map_effect :
 Partial application keeps the callback: a later runtime stage needs live what its earlier parameters reach, which elision reads into the signature, so the signature need not write it. After an eager traversal, the resulting `List b` keeps the captures of `b` itself, but need not retain the already executed callback. This is more precise than the general `Functor.map`, which remains pure and allows deferred application.
 
 Since `a ->{} b` and `a -> b` are the same type, a single public signature covers both cases. After inferring the rows and checking ownership, the compiler can select a [specialized implementation](../../reference/syntax/#effect-specialization). For example, it can derive the pure variant of `Option.map` from its body. The explicit `@specialize pure` variant of `List.map` requires copyable elements, so linear elements keep the general implementation.
+
+If an `@specialize` implementation omits its signature, the compiler derives it from the general one. For `pure` the callback becomes pure. For `sync` the callback needs no services and may still fail. Empty rows simplify even inside other types. For instance, when `Stream.map` takes a pure callback, `Stream (r + r2) (e + e2) b` becomes `Stream r e b`. The operation `SynchronizedRef.update` keeps its own `Async` service. When the error row is also a parameter of the input data, it stays polymorphic. For example, the pure callback of `RequestResolver.from_function` still accepts `Entry p e a` for any `e`.
 
 Some `*_effect` functions have distinct semantics (for example `Effect.filter_map_effect`, `Effect.replicate_effect`, `DateTime.zone_make_named_effect`, `Request.complete_effect`, `Logger.write_effect`, `Codec.catch_decoding_effect`, `Codec.catch_encoding_effect`, `Codec.check_effect`, and distinct `Stream`/`Channel`/`Sink` combinators).
 

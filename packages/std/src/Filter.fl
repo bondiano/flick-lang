@@ -33,11 +33,7 @@ type alias FilterEffect (r : ServiceRow) (e : ErrorRow) i p f = i ->{r; e} Resul
 make : (i ->{r; e} Result f p) -> FilterEffect r e i p f
 foreign pure make from "flick:Filter" "makeEffect"
   arity 1
-
-@specialize pure
-make : (i -> Result f p) -> Filter i p f
-foreign pure make from "flick:Filter" "make"
-  arity 1
+  @specialize pure "make"
 
 /// Deprecated alias for `Filter.make`.
 make_effect : (i ->{r; e} Result f p) -> FilterEffect r e i p f

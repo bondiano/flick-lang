@@ -196,15 +196,9 @@ transform : (a ->{r; SchemaError} b)^c -> (b -> a)^c -> (PureCodec Json a -> Cod
 foreign pure transform from "flick:rt" "codecTransformEffect"
   arity 3
   retention call
-
-@specialize pure
-transform : (a -> b)^c -> (b -> a)^c -> (PureCodec Json a -> PureCodec Json b)^c
-foreign pure transform from "flick:rt" "codecTransformPure"
-  arity 3
-  retention call
+  @specialize pure "codecTransformPure"
 
 @specialize sync
-transform : (a ->{; SchemaError} b)^c -> (b -> a)^c -> (PureCodec Json a -> PureCodec Json b)^c
 let transform decode_fn encode_fn codec =
   transform_result (fun x -> result { decode_fn x }) encode_fn codec
 
@@ -238,7 +232,6 @@ let check predicate message codec =
     codec
 
 @specialize pure
-check : (a -> Bool)^c -> String -> (PureCodec Json a -> PureCodec Json a)^c
 foreign pure check from "flick:rt" "codecCheckWhole"
   arity 3
   retention call

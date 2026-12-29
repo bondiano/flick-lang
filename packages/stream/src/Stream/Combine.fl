@@ -411,15 +411,7 @@ partition :
 foreign effect partition from "flick:Stream" "partitionEffect"
   arity 1
   retention owner
-
-@specialize pure
-partition :
-  Filter.Filter a p f ->
-  (Stream r e a)^c ->{Scope s | r}
-  ((Stream none e p)^{s}, (Stream none e f)^{s})
-foreign effect partition from "flick:Stream" "partition"
-  arity 1
-  retention owner
+  @specialize pure "partition"
 
 /// Deprecated alias for `Stream.partition`.
 partition_effect :

@@ -1,6 +1,6 @@
 ---
 title: "Direct effectful calls"
-source_hash: "0218e5e25b6e3dbe"
+source_hash: "0689a86d94e658d8"
 ---
 
 An effectful function is called in an ordinary expression, and `let` binds its result. A sequence of operations is written with ordinary expressions and bindings.
@@ -50,7 +50,7 @@ Top-level functions may refer to themselves and to other functions in the module
 
 ## Function signatures
 
-By default, exported functions, entry points, `foreign` declarations and functions with `@native` require a full signature directly above the definition. The compiler can infer the types of private and local functions, including recursive ones. Setting `[lint] require-signatures = "all"` requires a signature on every top-level function and every recursive local function. An instance method may omit its signature: it has the signature of its class, with the instance's types in place of the class parameters. The `let` header keeps the argument names; a second style with parameter and result types in the header is not used.
+By default, exported functions, entry points, `foreign` declarations and functions with `@native` require a full signature directly above the definition. The compiler can infer the types of private and local functions, including recursive ones. Setting `[lint] require-signatures = "all"` requires a signature on every top-level function and every recursive local function. An additional `@specialize` implementation of the same function can derive its type from the [general signature](../04-higher-order/). An instance method may omit its signature: it has the signature of its class, with the instance's types in place of the class parameters. The `let` header keeps the argument names; a second style with parameter and result types in the header is not used.
 
 ```flick
 # type UserId = UserId String

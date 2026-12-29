@@ -157,6 +157,32 @@ let partly x = Box x
 }
 
 #[test]
+fn a_pure_override_does_not_cover_the_general_body_or_vice_versa() {
+    for (general, pure) in [
+        (None, "js || go"),
+        (Some("js"), "go"),
+        (Some("js || go"), "js"),
+    ] {
+        let general = general.map_or_else(String::new, |cond| {
+            format!(
+                "  @native \"./box.mjs\" \"build\" when {cond}\n    arity 2\n    retention call\n"
+            )
+        });
+        let source = format!(
+            r#"{BOX}
+build : (a ->{{r; e}} b) -> a ->{{r; e}} Box b
+let build f x = Box (f x)
+{general}  @native pure "./box.mjs" "buildPure" when {pure}
+    arity 2
+    retention call
+"#
+        );
+        let (diags, _) = check(&source, &env(&["js", "rt", "node"]));
+        assert_eq!(coded(&diags, codes::F017), 1, "{source}\n{diags:#?}");
+    }
+}
+
+#[test]
 fn a_native_type_derives_nothing() {
     let source = BOX.replace("  | Box a\n", "  | Box a\n  deriving Eq\n");
     let (diags, _) = check(&source, &env(&["lua"]));

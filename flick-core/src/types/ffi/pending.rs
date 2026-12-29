@@ -4,6 +4,10 @@ use std::{fmt, mem};
 
 use super::{Checker, ForeignInfo, ForeignMode, Node, Retention, Span, Type, codes};
 use crate::diagnostics::Diagnostic;
+use crate::iface::Namespace;
+use crate::syntax::cst::foreign_specializations;
+use crate::syntax::kind::SyntaxKind as K;
+use crate::syntax::literal;
 use crate::types::typing::Range;
 
 pub(in crate::types) struct PendingForeign {
@@ -43,6 +47,56 @@ impl PendingForeign {
 }
 
 impl Checker<'_> {
+    /// Share the parsed metadata, but finalize each ABI against its own
+    /// signature. The attribute's span is the private binding's identity.
+    pub(super) fn queue_foreign_bindings(&mut self, pending: PendingForeign) {
+        for (attr, _, host) in foreign_specializations(&pending.decl, self.text) {
+            let Some(name) = self.typing.specializations.get(&attr.range()) else {
+                continue;
+            };
+            let span = self.span(attr);
+            if pending.info.adapter.has_word("reviewed") {
+                self.error(codes::S014, span, "a review covers one host symbol. Declare the specialization as a separate `foreign` with its own review");
+                continue;
+            }
+            let inline = pending
+                .decl
+                .nodes()
+                .filter(|n| n.kind == K::ForeignSource)
+                .any(|s| {
+                    s.child_tokens()
+                        .any(|t| t.kind == K::Ident && t.text(self.text) == "inline")
+                });
+            if inline
+                || literal::string_value(host.text(self.text)).is_empty()
+                || self
+                    .typing
+                    .specializations
+                    .contains_key(&pending.decl.range())
+            {
+                self.error(codes::S014, span, "a specialized host symbol needs a general module or global binding and a non-empty name");
+                continue;
+            }
+            let entity = self.env.entity(Namespace::Value, name);
+            if let Some(scheme) = self.env.value(&entity) {
+                self.typing.pending_foreigns.push(PendingForeign {
+                    decl: pending.decl.clone(),
+                    group: pending.group.clone(),
+                    scheme: scheme.clone(),
+                    info: pending.info.clone(),
+                    retention: pending.retention,
+                    arity: pending.arity.clone(),
+                    catch: pending.catch.clone(),
+                    name: name.clone(),
+                    span,
+                    unknown: None,
+                    native_override: None,
+                });
+            }
+        }
+        self.typing.pending_foreigns.push(pending);
+    }
+
     pub(in crate::types) fn finish_foreigns(&mut self) {
         for pending in mem::take(&mut self.typing.pending_foreigns) {
             let scheme = self.resolved_witness_type(&pending.scheme);

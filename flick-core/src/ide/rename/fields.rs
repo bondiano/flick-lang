@@ -243,8 +243,7 @@ impl Ide<'_> {
                 K::ForeignDecl | K::ForeignEntry => foreign_words(decl).1.map(|t| t.text(text)),
                 K::LetDecl
                     if m.typing
-                        .native_overrides
-                        .iter()
+                        .all_native_overrides()
                         .any(|(r, _)| *r == decl.range()) =>
                 {
                     decl.nodes()

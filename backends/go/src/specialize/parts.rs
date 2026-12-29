@@ -53,19 +53,17 @@ fn unwrap_eta_box_target(expr: &SpecExpr) -> Option<&SpecExpr> {
     if params.is_empty() {
         return None;
     }
-    let param_names: Vec<&str> = params
-        .iter()
-        .map(|p| match &p.pat {
-            SpecPat::Bind(n) if n.starts_with("$box_arg_") => Some(n.as_str()),
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>()?;
-
     let mut cur: &SpecExpr = body;
     if let SpecExprKind::Box { expr: inner, .. } = &cur.kind {
         cur = inner;
     }
-    for &expected in param_names.iter().rev() {
+    for param in params.iter().rev() {
+        let SpecPat::Bind(expected) = &param.pat else {
+            return None;
+        };
+        if !expected.starts_with("$box_arg_") {
+            return None;
+        }
         let SpecExprKind::App {
             func,
             arg,

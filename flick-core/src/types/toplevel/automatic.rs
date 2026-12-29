@@ -6,12 +6,11 @@
 use std::collections::HashSet;
 
 use super::{Checker, K, Namespace, State, Type};
+use crate::diagnostics::codes;
 use crate::resolve::specializations::fresh_name;
 use crate::syntax::attr::{SpecializeMode, no_alloc, optimize_mode};
-use crate::syntax::cst::Node;
+use crate::syntax::cst::{Node, native_is_pure};
 use crate::types::kinds::Kind;
-use crate::types::pure_impls::collapse_repeated_capture;
-use crate::types::ty::{ArrowStage, Effects};
 use crate::types::{Range, StaticContext, Typing};
 use flick_ir::OptimizeMode;
 
@@ -26,22 +25,35 @@ impl Checker<'_> {
             .map(|(name, _)| name.clone())
             .collect();
         let excluded = self.specialization_exclusions();
+        let mut invalid = Vec::new();
         for item in &self.top.items {
+            let decl = item.decl;
+            if decl.kind != K::LetDecl {
+                continue;
+            }
+            let overrides = || decl.nodes().filter(|n| n.kind == K::NativeOverride);
+            let direct = overrides().find(|n| native_is_pure(n, self.text));
             let ([name], Some((scheme, _))) = (&item.names[..], &item.scheme) else {
                 continue;
             };
-            if item.decl.kind != K::LetDecl
-                || item.group.is_some()
-                || !item.function
-                || self.typing.specializations.contains_key(&item.decl.range())
-                || explicit.contains(name)
-                || excluded.contains(&item.decl.range())
-                || item.decl.nodes().any(|n| n.kind == K::NativeOverride)
-                || !has_effect_parameters(scheme)
-            {
-                continue;
-            }
-            let Some(pure) = pure_scheme(&self.exported(scheme)) else {
+            let candidate = item.group.is_none()
+                && item.function
+                && !self.typing.specializations.contains_key(&decl.range())
+                && !explicit.contains(name)
+                && !excluded.contains(&decl.range());
+            let pure = if !candidate {
+                None
+            } else if direct.is_some() {
+                self.projected_specialization(&self.exported(scheme), SpecializeMode::Pure)
+            } else if has_effect_parameters(scheme) && overrides().next().is_none() {
+                self.automatic_specialization(&self.exported(scheme))
+            } else {
+                None
+            };
+            let Some(pure) = pure else {
+                if let Some(ov) = direct {
+                    invalid.push(self.span(ov));
+                }
                 continue;
             };
             let helper = fresh_name(name, SpecializeMode::Pure, |n| self.top.declares(n));
@@ -55,6 +67,9 @@ impl Checker<'_> {
             self.typing
                 .pure_impls
                 .push((name.clone(), vec![(helper, pure)]));
+        }
+        for span in invalid {
+            self.error(codes::S014, span, "`@native pure` needs a signed, non-recursive function with a callback to specialize and no separate pure implementation");
         }
     }
 
@@ -125,9 +140,14 @@ impl Checker<'_> {
                 .value(&entity)
                 .expect("registered pure scheme")
                 .clone();
+            let decl = item.decl;
             item.scheme = Some((scheme, true));
             item.state = State::Waiting;
             self.check_item(index);
+            if decl.nodes().any(|n| n.kind == K::NativeOverride) {
+                let scheme = self.top.items[index].scheme.clone();
+                self.check_native_overrides(decl, scheme.as_ref().map(|(s, _)| s), true);
+            }
         }
         self.check_local_passes();
         self.func_ref_dictionaries();
@@ -140,95 +160,4 @@ impl Checker<'_> {
 fn has_effect_parameters(scheme: &Type) -> bool {
     matches!(scheme, Type::Forall { vars, .. } if vars.iter().any(|v|
         matches!(v.kind, Kind::ServiceRow | Kind::ErrorRow)))
-}
-
-/// Specialize only rows shared by the final application and a callback.
-/// An unrelated row in a task, a constraint or a nested quantifier is not
-/// evidence that a call can use the pure convention.
-fn pure_scheme(scheme: &Type) -> Option<Type> {
-    let Type::Forall {
-        vars,
-        constraints,
-        body,
-    } = scheme
-    else {
-        return None;
-    };
-    let mut args = Vec::new();
-    let mut arrow = body.as_ref();
-    let effects = loop {
-        match arrow {
-            Type::Captured { ty, .. } | Type::Bounded { ty, .. } => arrow = ty,
-            Type::Fun {
-                param,
-                effects,
-                result,
-                ..
-            } => {
-                args.push(param.as_ref());
-                if let Some(e) = effects {
-                    break e;
-                }
-                arrow = result;
-            }
-            _ => return None,
-        }
-    };
-    let rows = [&effects.services, &effects.errors];
-    if effects.sync
-        || effects.direct
-        || effects.provides.is_some()
-        || !rows
-            .iter()
-            .all(|row| matches!(row, Type::Var(_)) || **row == Type::empty_row())
-        || !args
-            .iter()
-            .any(|p| p.contains(&mut |t| same_rows(t, effects)))
-    {
-        return None;
-    }
-    let bound = |name: &str| rows.iter().any(|r| matches!(r, Type::Var(n) if n == name));
-    let residual = |ty: &Type| {
-        ty.contains(&mut |t| match t {
-            Type::Var(n) => bound(n),
-            Type::Forall { vars, .. } => vars.iter().any(|v| bound(&v.name)),
-            _ => false,
-        })
-    };
-    let keep: Vec<_> = vars.iter().filter(|v| !bound(&v.name)).cloned().collect();
-    if keep.len() == vars.len() || constraints.iter().any(residual) {
-        return None;
-    }
-    let pure = specialize_arrows(body, effects);
-    if residual(&pure) {
-        return None;
-    }
-    if keep.is_empty() && constraints.is_empty() {
-        return Some(pure);
-    }
-    Some(Type::Forall {
-        vars: keep,
-        constraints: constraints.clone(),
-        body: Box::new(pure),
-    })
-}
-
-fn same_rows(ty: &Type, rows: &Effects) -> bool {
-    matches!(ty, Type::Fun { effects: Some(e), .. }
-        if e.services == rows.services && e.errors == rows.errors
-        && !e.sync && !e.direct && e.provides.is_none())
-}
-
-fn specialize_arrows(ty: &Type, rows: &Effects) -> Type {
-    let mut specialized = ty.map_children(&mut |t| specialize_arrows(t, rows));
-    if same_rows(ty, rows)
-        && let Type::Fun { effects, stage, .. } = &mut specialized
-    {
-        *effects = None;
-        *stage = ArrowStage::Pure;
-    }
-    if matches!(ty, Type::Captured { .. }) && ty.contains(&mut |t| same_rows(t, rows)) {
-        collapse_repeated_capture(&mut specialized);
-    }
-    specialized
 }

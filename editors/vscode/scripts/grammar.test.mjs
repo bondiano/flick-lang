@@ -112,6 +112,14 @@ test("contextual effect, sql, and control keywords receive expected TextMate sco
   assert.ok(scopesFor("@inline never", "never").includes("keyword.other.flick"));
   for (const mode of ["pure", "sync"]) {
     assert.ok(scopesFor(`@specialize ${mode}`, "@specialize").includes("entity.other.attribute-name.flick"));
+    const binding = `  @specialize ${mode} "fast"`;
+    assert.ok(scopesFor(binding, mode).includes("keyword.other.flick"));
+    assert.ok(scopesFor(binding, '"fast"').includes("string.quoted.double.flick"));
+    assert.ok(!scopesFor(`let ${mode} x = x`, mode).includes("keyword.other.flick"));
+  }
+  const native = '  @native pure global "Math.abs" when js';
+  for (const word of ["pure", "global"]) {
+    assert.ok(scopesFor(native, word).includes("keyword.other.flick"));
   }
   for (const mode of ["speed", "size", "none"]) {
     for (const attr of [`@optimize(${mode})`, `@optimize ${mode}`]) {

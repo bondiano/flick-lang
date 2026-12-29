@@ -137,9 +137,6 @@ let map_both cases result =
   | Ok x -> Ok (cases.onSuccess x)
 
 @specialize pure
-map_both :
-  forall (linear e) (linear e2) (linear a) (linear a2).
-  { onFailure : e -> e2; onSuccess : a -> a2 } -> Result e a -> Result e2 a2
 foreign pure map_both from "flick:Result" "flickMapBoth"
   owned 1
 
@@ -153,9 +150,6 @@ let match_ cases result =
   | Ok x -> cases.onSuccess x
 
 @specialize pure
-match_ :
-  forall (linear e) (linear a) (linear b).
-  { onFailure : e -> b; onSuccess : a -> b } -> Result e a -> b
 foreign pure match_ from "flick:Result" "flickMatch"
   owned 1
 
@@ -174,9 +168,6 @@ let or_else that result =
   | Ok x -> Ok x
 
 @specialize pure
-or_else :
-  forall (c : CaptureRow) (linear e) (linear e2) (linear a).
-  (e -> Result e2 a)^c -> Result e a -> Result e2 a
 foreign pure or_else from "flick:Result" "flickOrElse"
   retention call
   owned 1

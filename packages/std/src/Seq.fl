@@ -196,7 +196,6 @@ foreign effect fold from "flick:rt" "seqFoldEffect"
   retention call
 
 @specialize pure
-fold : (b -> a -> b)^c -> b -> ((Seq a)^d -> b)^c
 foreign pure fold from "flick:rt" "seqFold"
   arity 3
   retention call

@@ -73,7 +73,7 @@ impl Checking<'_> {
                 );
             }
         }
-        for (_, ov) in &typing.native_overrides {
+        for (_, ov) in typing.all_native_overrides() {
             if ov.info.adapter.words.is_empty() || !is_checked_official_backend(&ov.backend_id) {
                 continue;
             }
@@ -200,8 +200,7 @@ impl Checking<'_> {
                 return;
             }
             let selected_backend = typing
-                .native_overrides
-                .iter()
+                .all_native_overrides()
                 .find(|(range, ov_info)| {
                     *range == decl_range && ov_info.override_range == ov.range()
                 })

@@ -154,7 +154,9 @@ impl Validator<'_> {
                 .nodes()
                 .take(index)
                 .any(|n| n.kind == K::Attribute && when::is_when(n, self.src));
-            let placement = if node.kind == K::RecordTypeField {
+            let placement = if node.kind == K::ForeignMeta {
+                super::validate_attrs::Placement::ForeignMeta
+            } else if node.kind == K::RecordTypeField {
                 super::validate_attrs::Placement::RecordField
             } else if node.kind == K::Variant {
                 super::validate_attrs::Placement::Variant

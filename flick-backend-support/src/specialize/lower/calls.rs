@@ -315,8 +315,7 @@ impl LowerCtx<'_, '_> {
         let mut acc = head;
         for (i, (arg_expr, stage, arg_first, app_span, step_ty)) in spine.into_iter().enumerate() {
             let lowered_arg = if head_is_boxed_abi {
-                let arg_val = self.lower_boxed_boundary_arg(arg_expr, head_param_tys.get(i))?;
-                self.adapt_for_boxed_cell(arg_val, arg_expr.span)
+                self.lower_boxed_boundary_arg(arg_expr, head_param_tys.get(i))?
             } else if let Some(bf) = &gadt_boxed_fields {
                 let arg_val = self.lower_expr(arg_expr)?;
                 if bf.contains(&i) {
@@ -423,13 +422,16 @@ impl LowerCtx<'_, '_> {
             ExprKind::Lambda { .. } | ExprKind::Abstract(..) | ExprKind::Task(..)
         );
         if is_higher_rank || (is_fn_literal && self.mode == LowerMode::Specialized) {
+            // Fallback already uses the boxed calling convention. Wrapping a
+            // dictionary abstraction again would reorder its arguments.
             let prev = self.mode;
             self.mode = LowerMode::Fallback;
-            let res = self.lower_expr(arg_expr);
+            let res = self.lower_as(arg_expr, &ValueRep::Boxed);
             self.mode = prev;
             return res;
         }
-        self.lower_expr(arg_expr)
+        let arg = self.lower_expr(arg_expr)?;
+        Ok(self.adapt_for_boxed_cell(arg, arg_expr.span))
     }
 }
 

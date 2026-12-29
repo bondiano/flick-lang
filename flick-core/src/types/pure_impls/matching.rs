@@ -6,8 +6,30 @@ use super::arrows::{strip_wrapper, subst_type};
 use crate::types::classes::{Dict, Outcome};
 use crate::types::kinds::Kind;
 use crate::types::lang::{self, Lang};
+use crate::types::local_storage::STATE;
 use crate::types::ty::{ArrowStage, Binder, Effects, Norm, Ownership, Type};
+use crate::types::typing::PendingPureImpl;
 use crate::types::{Checker, Elem};
+
+/// Only callbacks actually supplied at this call site can narrow fixed
+/// effect bounds. A partial application still accepts effectful callbacks.
+#[derive(Clone, Copy)]
+pub(super) enum Application {
+    Callee { tag: u32, remaining: usize },
+    Callback(u32),
+}
+
+impl Application {
+    pub(super) fn of(item: &PendingPureImpl) -> Option<Self> {
+        if item.steps.is_empty() || item.steps.iter().any(|&(_, _, hole)| hole) {
+            return None;
+        }
+        Some(Self::Callee {
+            tag: item.tag_id?,
+            remaining: item.steps.len(),
+        })
+    }
+}
 
 impl Checker<'_> {
     /// Matches a zonked instantiated type `actual` against a `@pure_impl`
@@ -19,7 +41,7 @@ impl Checker<'_> {
         actual: &Type,
         scheme: &Type,
         raw_givens: &[Type],
-        applied_tag: Option<u32>,
+        application: Option<Application>,
     ) -> Option<(Type, Vec<(Kind, Type)>)> {
         let mut binders: Vec<Binder> = Vec::new();
         let mut body = scheme;
@@ -35,7 +57,7 @@ impl Checker<'_> {
         let mut subst: HashMap<String, Type> = HashMap::new();
         let binder_set: HashMap<&str, &Binder> =
             binders.iter().map(|b| (b.name.as_str(), b)).collect();
-        if !self.match_type(actual, body, &binder_set, applied_tag, &mut subst) {
+        if !self.match_type(actual, body, &binder_set, application, &mut subst) {
             return None;
         }
         let givens = self.ownership_givens(raw_givens);
@@ -107,7 +129,7 @@ impl Checker<'_> {
         actual: &Type,
         pat: &Type,
         binders: &HashMap<&str, &Binder>,
-        applied_tag: Option<u32>,
+        application: Option<Application>,
         subst: &mut HashMap<String, Type>,
     ) -> bool {
         let actual_whnf;
@@ -146,11 +168,11 @@ impl Checker<'_> {
                     ..
                 },
             ) => {
-                self.match_type(at, pt, binders, applied_tag, subst)
-                    && self.match_row(ac, pc, binders, applied_tag, subst)
+                self.match_type(at, pt, binders, application, subst)
+                    && self.match_row(ac, pc, binders, subst)
             }
             (Type::Captured { ty: at, .. }, pt) => {
-                self.match_type(at, pt, binders, applied_tag, subst)
+                self.match_type(at, pt, binders, application, subst)
             }
             (
                 at,
@@ -160,8 +182,8 @@ impl Checker<'_> {
                     ..
                 },
             ) => {
-                self.match_type(at, pt, binders, applied_tag, subst)
-                    && self.match_row(&Type::empty_row(), pc, binders, applied_tag, subst)
+                self.match_type(at, pt, binders, application, subst)
+                    && self.match_row(&Type::empty_row(), pc, binders, subst)
             }
             (
                 Type::Forall {
@@ -192,7 +214,7 @@ impl Checker<'_> {
                 } else {
                     subst_type(p_body, &inner_subst)
                 };
-                self.match_type(a_body, &p_body_renamed, binders, applied_tag, subst)
+                self.match_type(a_body, &p_body_renamed, binders, application, subst)
             }
             (
                 Type::Fun {
@@ -209,15 +231,21 @@ impl Checker<'_> {
                     ..
                 },
             ) => {
-                self.match_effects(
-                    ae.as_deref(),
-                    *as_,
-                    pe.as_deref(),
-                    binders,
-                    applied_tag,
-                    subst,
-                ) && self.match_type(ap, pp, binders, applied_tag, subst)
-                    && self.match_type(ar, pr, binders, applied_tag, subst)
+                let (callback, param, result) = match application {
+                    Some(Application::Callee { tag, remaining }) => (
+                        None,
+                        Some(Application::Callback(tag)),
+                        (remaining > 1).then_some(Application::Callee {
+                            tag,
+                            remaining: remaining - 1,
+                        }),
+                    ),
+                    Some(Application::Callback(tag)) => (Some(tag), None, application),
+                    None => (None, None, None),
+                };
+                self.match_effects(ae.as_deref(), *as_, pe.as_deref(), binders, callback, subst)
+                    && self.match_type(ap, pp, binders, param, subst)
+                    && self.match_type(ar, pr, binders, result, subst)
             }
             (
                 Type::Con {
@@ -230,31 +258,28 @@ impl Checker<'_> {
                 },
             ) => am == pm && an == pn,
             (Type::App { head: af, arg: aa }, Type::App { head: pf, arg: pa }) => {
-                self.match_type(af, pf, binders, applied_tag, subst)
-                    && self.match_type(aa, pa, binders, applied_tag, subst)
+                self.match_type(af, pf, binders, None, subst)
+                    && self.match_type(aa, pa, binders, None, subst)
             }
             (Type::Tuple(as_), Type::Tuple(ps)) => {
                 as_.len() == ps.len()
                     && as_
                         .iter()
                         .zip(ps)
-                        .all(|(a, p)| self.match_type(a, p, binders, applied_tag, subst))
+                        .all(|(a, p)| self.match_type(a, p, binders, None, subst))
             }
             (Type::Record(ar), Type::Record(pr)) => self.match_row(
                 &Type::Row(ar.clone()),
                 &Type::Row(pr.clone()),
                 binders,
-                applied_tag,
                 subst,
             ),
-            (Type::Row(_), Type::Row(_)) => {
-                self.match_row(actual, pat, binders, applied_tag, subst)
-            }
+            (Type::Row(_), Type::Row(_)) => self.match_row(actual, pat, binders, subst),
             (Type::Var(a), Type::Var(p)) | (Type::Symbol(a), Type::Symbol(p)) => a == p,
             (Type::Skolem(a), Type::Skolem(p)) => a == p,
             (Type::Meta(a), Type::Meta(p)) => a == p,
             (Type::Erased(a), Type::Erased(p)) => {
-                self.match_type(a, p, binders, applied_tag, subst)
+                self.match_type(a, p, binders, application, subst)
             }
             _ => false,
         }
@@ -274,26 +299,14 @@ impl Checker<'_> {
             Some(pe) => {
                 let Some(ae) = actual else {
                     return !pe.sync
-                        && self.match_row(
-                            &Type::empty_row(),
-                            &pe.services,
-                            binders,
-                            applied_tag,
-                            subst,
-                        )
-                        && self.match_row(
-                            &Type::empty_row(),
-                            &pe.errors,
-                            binders,
-                            applied_tag,
-                            subst,
-                        );
+                        && self.match_row(&Type::empty_row(), &pe.services, binders, subst)
+                        && self.match_row(&Type::empty_row(), &pe.errors, binders, subst);
                 };
                 if ae.sync != pe.sync {
                     return false;
                 }
-                self.match_row(&ae.services, &pe.services, binders, applied_tag, subst)
-                    && self.match_row(&ae.errors, &pe.errors, binders, applied_tag, subst)
+                self.match_row(&ae.services, &pe.services, binders, subst)
+                    && self.match_row(&ae.errors, &pe.errors, binders, subst)
             }
         }
     }
@@ -317,23 +330,18 @@ impl Checker<'_> {
                 {
                     return false;
                 }
-                if !self.is_closed_empty_effect_row(&e.services) {
-                    return false;
+                // A supplied callback can be pure under a fixed service
+                // (RequestResolver) or error (Codec) upper bound. Actual
+                // service calls force its tag above. Local mutation is
+                // tracked by its region instead, even in a solved row.
+                if applied_tag.is_some() && e.widened_from_pure == applied_tag {
+                    let services = self.store.normalize(&e.services);
+                    return services.tails.is_empty()
+                        && services.get(STATE).is_none()
+                        && self.store.normalize(&e.errors).tails.is_empty();
                 }
-                if self.is_closed_empty_effect_row(&e.errors) {
-                    return true;
-                }
-                // Fixed error upper bounds (e.g. `Codec.transform`'s `{r; SchemaError}`
-                // or `Config.map`'s `{; ConfigError}`) collapse to pure when the
-                // callback argument was supplied and never forced this tag runtime.
-                if let Some(id) = applied_tag
-                    && e.widened_from_pure == Some(id)
-                    && !self.is_forced_runtime_dyn(id)
-                {
-                    let err_norm = self.store.normalize(&e.errors);
-                    return err_norm.tails.is_empty();
-                }
-                false
+                self.is_closed_empty_effect_row(&e.services)
+                    && self.is_closed_empty_effect_row(&e.errors)
             }
         }
     }
@@ -343,7 +351,6 @@ impl Checker<'_> {
         actual: &Type,
         pat: &Type,
         binders: &HashMap<&str, &Binder>,
-        applied_tag: Option<u32>,
         subst: &mut HashMap<String, Type>,
     ) -> bool {
         let pat_subst = subst_type(pat, subst);
@@ -379,7 +386,7 @@ impl Checker<'_> {
             let Some(at) = an.get(pl) else {
                 return false;
             };
-            if !self.match_type(at, pt, binders, applied_tag, subst) {
+            if !self.match_type(at, pt, binders, None, subst) {
                 return false;
             }
         }

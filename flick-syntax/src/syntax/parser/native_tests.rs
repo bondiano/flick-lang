@@ -16,6 +16,35 @@ fn parse_src(src: &str) -> (Node, Vec<String>) {
 }
 
 #[test]
+fn pure_native_overrides_keep_the_mode_out_of_the_binding() {
+    use crate::syntax::cst::native_is_pure;
+    let src = r#"let apply f x = f x
+  @native pure "./m" "fast" when js || go
+    arity 2
+  @native "slow" when vm
+"#;
+    let (tree, diags) = parse_src(src);
+    assert!(diags.is_empty(), "{diags:?}");
+    let mut clauses = tree
+        .nodes()
+        .next()
+        .expect("let")
+        .nodes()
+        .filter(|n| n.kind == K::NativeOverride);
+    let fast = clauses.next().expect("pure native");
+    assert!(native_is_pure(fast, src));
+    assert_eq!(
+        fast.nodes()
+            .find(|n| n.kind == K::ForeignSource)
+            .expect("source")
+            .text(src)
+            .trim(),
+        "\"./m\" \"fast\""
+    );
+    assert!(!native_is_pure(clauses.next().expect("native"), src));
+}
+
+#[test]
 fn parses_single_line_let_with_native_overrides() {
     let src = "\
 hypot : Float -> Float -> Float

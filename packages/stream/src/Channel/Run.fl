@@ -59,12 +59,7 @@ run_fold :
 foreign effect run_fold from "flick:Channel" "runFoldEffect"
   arity 2
   retention call
-
-@specialize pure
-run_fold : (Unit -> z) -> (z -> o -> z) -> (Channel r e i o d none Unit)^c ->{r; e} z
-foreign effect run_fold from "flick:Channel" "runFold"
-  arity 2
-  retention call
+  @specialize pure "runFold"
 
 /// Deprecated alias for `Channel.run_fold`.
 run_fold_effect :
