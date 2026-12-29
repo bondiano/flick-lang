@@ -234,10 +234,17 @@ fn a_function_outside_the_domain_is_refused_with_its_reason() {
             other => panic!("{rest}: {other:?}"),
         }
     };
-    let host = "outer : Int -> Int\nforeign pure outer from inline \"(n) => n\"\n\n";
+    let bound = |from: &str| format!("outer : Int -> Int\nforeign pure outer from {from}\n\n");
+    let host = bound("inline \"(n) => n\"");
+    let file = bound("\"./host.mjs\" \"outer\"");
+    let helper = "helper : Int -> Int\nlet helper n = outer n + 1\n\n";
     for (rest, why) in [
         (
             format!("{host}f : Int -> Int\nlet f n = outer n\n"),
+            "foreign",
+        ),
+        (
+            format!("{file}{helper}f : Int -> Int\nlet f n = helper n + 2\n"),
             "foreign",
         ),
         (

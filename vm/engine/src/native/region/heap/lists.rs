@@ -89,7 +89,7 @@ fn find_items(f: &mut Body, list: u32, object: u32, first: u32, len: u32, items:
 
 /// Copies `len` items from the address `from` to `to`, and leaves both after the
 /// last. Clobbers `len`, `item` and `object`.
-fn copy_items(f: &mut Body, from: u32, to: u32, len: u32, item: u32, object: u32) {
+pub(super) fn copy_items(f: &mut Body, from: u32, to: u32, len: u32, item: u32, object: u32) {
     push(
         f,
         &[
@@ -176,7 +176,7 @@ fn take_block(f: &mut Body, object: u32, words: u32) {
 /// Makes a list with room for `total` items, which are not there yet. Its
 /// address goes to `object`. Rounds up `words`, the size it needs, and clobbers
 /// `scratch`.
-fn emit_new(f: &mut Body, object: u32, words: u32, total: u32, scratch: u32) {
+pub(super) fn emit_new(f: &mut Body, object: u32, words: u32, total: u32, scratch: u32) {
     round_up(f, words, scratch);
     take_block(f, object, words);
     push(

@@ -404,6 +404,10 @@ conditions on the path to the call to establish the verified callee's
 preconditions. If those facts are insufficient, see
 [FLICK-T088](../errors/flick-t088/).
 
+Every `+`, `-` and negation in the body must also stay within `Int`, not
+only the last result. `x + 1 - 1` gives `x` back for every `x`, but without
+`require (x < 2147483647)` it is [FLICK-T089](../errors/flick-t089/).
+
 A clause itself computes over the integers: `x + 1 > x` holds in a clause
 at every `x`. A function with a contract takes only `Int`s, so when a clause
 calls one, `flick prove` shows that each integer it passes is an `Int`. With
@@ -432,3 +436,9 @@ read, for every value of the domain. The kernel, its reading of the
 compiled definitions, and the compiler and runtimes that run the program
 are trusted; [the proof contract](https://github.com/bondiano/flick-lang/blob/main/docs/formal/proofs.md)
 gives the rules and the boundary.
+
+For function contracts, Lean proves the rules of the checker sound: when it
+accepts a contract, the function meets it for all arguments that `require`
+allows, in the program's own 32-bit `Int` arithmetic. A function can rely on
+the contract of another only after that one is checked, and never on its own.
+The proof is about a model of those rules, not about the compiler's code.

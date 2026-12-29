@@ -1,0 +1,44 @@
+// Stream benchmark: 200 answers of a chat arrive in 500 pieces each, four
+// answers at a time. A plain operation takes the next piece, and a `control`
+// one paints it: its handler goes on after the rest of the answer is there.
+module Bench.Stream exposing (main, answer, painted)
+
+import Host
+import List
+import Platform
+
+effect Source =
+  piece : Int -> Int
+
+effect View =
+  control paint : Int -> Int
+
+answer : Int -> Int ->{Source, View} Int
+let answer id length =
+  let mut state = id
+  let mut at = 0
+  while at < length do
+    let piece = Source.piece (state + at)
+    let width = View.paint piece
+    state = (state * 31 + piece + width) % 1000003
+    at = at + 1
+  state
+
+received : Int -> Int ->{View} Int
+let received id length =
+  try answer id length with
+  | Source.piece at -> (at * 173 + 13849) % 65521
+
+/// The checksum of the answer and of all that was painted, the last piece first.
+painted : Int -> Int -> Int
+let painted id length =
+  try received id length with
+  | View.paint piece ->
+    let line = [piece % 7, piece % 11, piece % 13]
+    let rest = resume (List.fold_left (+) 0 line)
+    (rest * 3 + piece) % 1000003
+
+main : Unit ->{Host.Console, Async; AppError} Unit
+let main () =
+  let answers = parallel_all 4 (List.map (fun id -> task { painted id 500 }) (List.range 0 200))
+  Platform.stdout_line (show (List.fold_left (fun sum n -> (sum * 31 + n) % 1000003) 0 answers))

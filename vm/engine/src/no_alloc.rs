@@ -63,7 +63,7 @@ fn walk(
         PrepareError::NoAlloc {
             message: format!(
                 "`{}` is marked `@no_alloc`, but {chain} {why}",
-                demand.name.name
+                written(&demand.name.name)
             ),
             span: entered.unwrap_or(demand.span),
         }
@@ -153,6 +153,16 @@ fn stack_need(
     need
 }
 
+/// The name in the source: a method is named after its instance, and a copy
+/// for known instances after its function and a `$`.
+fn written(name: &str) -> &str {
+    let name = name.rsplit('.').next().unwrap_or(name);
+    match name.split_once('$') {
+        Some((source, _)) if !source.is_empty() => source,
+        _ => name,
+    }
+}
+
 /// The Flick functions on the way from the marked one to `last`.
 fn chain(
     program: &Program,
@@ -163,9 +173,7 @@ fn chain(
 ) -> String {
     let name = |code: usize| {
         let function = debug(program, prepared, code);
-        let name = function.map_or(&demand.name.name, |function| &function.name.name);
-        // a method is named after its instance
-        name.rsplit('.').next().unwrap_or(name)
+        written(function.map_or(&demand.name.name, |function| &function.name.name))
     };
     let mut at = last;
     let mut names = vec![name(at)];

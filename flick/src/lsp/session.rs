@@ -168,6 +168,27 @@ impl Session {
         dirs
     }
 
+    /// The manifests of the other members of the workspace that compile the
+    /// project of `path`.
+    pub fn dependents(&self, path: &Path) -> Vec<PathBuf> {
+        let docs = &self.server.docs;
+        let Context::Project(dir) = Context::of(docs, path) else {
+            return Vec::new();
+        };
+        (members::dependents(docs, &dir).into_iter())
+            .map(|member| canonical(&member).join(project::CONFIG_FILE))
+            .collect()
+    }
+
+    /// Why the manifest of the project of `path` does not read: its modules
+    /// are then analyzed with the settings of no project.
+    pub fn unread(&self, path: &Path) -> Option<(SourceMap, Diagnostic)> {
+        let host = overlay(&self.server.docs);
+        let mut sources = SourceMap::default();
+        let found = project::discover(&host, &mut sources, path.parent()?, None);
+        Some((sources, found.err()?))
+    }
+
     /// The current analysis of the project of `path`, a module or a manifest.
     pub fn snapshot(&mut self, path: &Path, cancelled: &AtomicBool) -> Result<Arc<Snapshot>, Stop> {
         self.settle(cancelled)?;
