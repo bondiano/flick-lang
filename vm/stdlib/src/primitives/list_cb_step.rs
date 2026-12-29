@@ -47,10 +47,16 @@ pub(super) fn advance_element<H: ListVmHeap>(
 ) -> Result<Option<H::Val>, Error> {
     match state.op {
         ListCallbackIntrinsic::Map | ListCallbackIntrinsic::MapIndexed => {
+            // the other items will not fit either
+            if state.in_place && state.idx == 0 && !heap.has_place_for(&state.list, &returned) {
+                state.in_place = false;
+                state.out = H::new_out(state.len);
+            }
             if state.in_place {
-                heap.swap_item(&state.list, state.idx, returned)?;
+                heap.put_item(&state.list, state.idx, returned, &mut state.spare)?;
             } else {
-                state.out.push(returned);
+                let pushed = heap.push_out(&mut state.out, returned);
+                or_drop_all(state, heap, pushed)?;
             }
             state.idx += 1;
             Ok(None)
@@ -70,7 +76,8 @@ pub(super) fn advance_element<H: ListVmHeap>(
         }
         ListCallbackIntrinsic::FilterMap => {
             if let Some(mapped) = unpack_option(heap, state, returned)? {
-                state.out.push(mapped);
+                let pushed = heap.push_out(&mut state.out, mapped);
+                or_drop_all(state, heap, pushed)?;
             }
             state.idx += 1;
             Ok(None)
@@ -106,6 +113,18 @@ pub(super) fn advance_element<H: ListVmHeap>(
     }
 }
 
+/// Gives `result` back, after an error with all values of `state` released.
+fn or_drop_all<H: ListVmHeap>(
+    state: &mut GenericListCbState<H>,
+    heap: &mut H,
+    result: Result<(), Error>,
+) -> Result<(), Error> {
+    if result.is_err() {
+        let _ = state.drop_all_mut(heap);
+    }
+    result
+}
+
 fn advance_filter_partition<H: ListVmHeap>(
     state: &mut GenericListCbState<H>,
     heap: &mut H,
@@ -113,18 +132,13 @@ fn advance_filter_partition<H: ListVmHeap>(
 ) -> Result<Option<H::Val>, Error> {
     let keep = expect_bool(heap, state, returned)?;
     if keep || state.op == ListCallbackIntrinsic::Partition {
-        let elem = match state.elem(heap, state.idx) {
-            Ok(v) => v,
-            Err(err) => {
-                let _ = state.drop_all_mut(heap);
-                return Err(err);
-            }
-        };
-        if keep {
-            state.out.push(elem);
+        let out = if keep {
+            &mut state.out
         } else {
-            state.out_second.push(elem);
-        }
+            &mut state.out_second
+        };
+        let pushed = heap.push_elem(out, state.backing, state.offset + state.idx);
+        or_drop_all(state, heap, pushed)?;
     }
     state.idx += 1;
     Ok(None)
@@ -294,14 +308,14 @@ fn finish_state<H: ListVmHeap>(
         };
     }
     let acc = state.acc.take();
-    let out = mem::take(&mut state.out);
-    let out_second = mem::take(&mut state.out_second);
+    let mut out = mem::replace(&mut state.out, H::new_out(0));
+    let mut out_second = mem::replace(&mut state.out_second, H::new_out(0));
     if let Err(err) = state.drop_all_mut(heap) {
-        if let Some(a) = acc {
-            let _ = heap.drop_val(a);
-        }
-        let _ = heap.drop_vals(out);
-        let _ = heap.drop_vals(out_second);
+        let mut roots = Vec::new();
+        roots.extend(acc);
+        H::drain_out(&mut out, &mut roots);
+        H::drain_out(&mut out_second, &mut roots);
+        let _ = heap.drop_vals(roots);
         return Err(err);
     }
     match op {
@@ -309,16 +323,18 @@ fn finish_state<H: ListVmHeap>(
         | ListCallbackIntrinsic::MapIndexed
         | ListCallbackIntrinsic::Filter
         | ListCallbackIntrinsic::FilterMap
-        | ListCallbackIntrinsic::FlatMap => heap.construct_list(out),
+        | ListCallbackIntrinsic::FlatMap => heap.finish_out(&mut out),
         ListCallbackIntrinsic::Partition => {
-            let yes = match heap.construct_list(out) {
+            let yes = match heap.finish_out(&mut out) {
                 Ok(v) => v,
                 Err(err) => {
-                    let _ = heap.drop_vals(out_second);
+                    let mut roots = Vec::new();
+                    H::drain_out(&mut out_second, &mut roots);
+                    let _ = heap.drop_vals(roots);
                     return Err(err);
                 }
             };
-            let no = match heap.construct_list(out_second) {
+            let no = match heap.finish_out(&mut out_second) {
                 Ok(v) => v,
                 Err(err) => {
                     let _ = heap.drop_val(yes);

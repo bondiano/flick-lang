@@ -1,6 +1,6 @@
 use std::iter;
 
-use super::{FlatHeap, FlatVal, OBJ_CELL, object_slots, word0_kind, word0_refcount};
+use super::{FlatHeap, FlatVal, HEADER_WORDS, OBJ_CELL, object_slots, word0_kind, word0_refcount};
 use crate::Error;
 use crate::ref_collection::{RefGraph, unreachable};
 
@@ -66,7 +66,7 @@ impl RefGraph for FlatHeap {
         // Same physical edges as deferred_drop::release_newest, without
         // decrementing counts or removing any slot from the cold slab.
         for i in 0..object_slots(w0, w1) {
-            visit(self.slot(ptr, i));
+            visit(FlatVal::from_raw(self.words[key + HEADER_WORDS + i]));
         }
         if let Some(obj) = Self::cold_idx_of_header(w0, w1).and_then(|i| self.cold_get(i)) {
             obj.each_child(&mut visit);

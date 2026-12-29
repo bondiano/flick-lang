@@ -3,6 +3,7 @@
 //! local `let rec` uncurrying, partial applications, evaluation order, and
 //! REPL hot-swap deoptimization.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -121,6 +122,7 @@ fn run_guard_fail(prepared: &Prepared, args: Vec<Value>) -> (String, EngineMetri
 const DIRECT_SRC: &str = r#"
 module Direct exposing (
   run_count,
+  run_steps,
   run_fib_and_mutual,
   run_arity34_and_partial,
   run_local_let_rec,
@@ -137,6 +139,15 @@ let count i acc =
 
 run_count : Int -> Int
 let run_count n = count n 0
+
+// the last argument has an `if`, and one in that
+steps : Int -> Int -> Int
+let steps i acc =
+  if i == 0 then acc
+  else steps (i - 1) (acc + (if i % 2 == 0 then 1 else if acc > 50 then 0 - i else i))
+
+run_steps : Int -> Int
+let run_steps n = steps n 0
 
 fib : Int -> Int
 let fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
@@ -235,6 +246,65 @@ fn count_tail_loop_allocates_zero_closures_and_reuses_frame() {
         m_big.frames, m_small.frames,
         "count tail loop must reuse frame with 0 frame increments: small={m_small:?} big={m_big:?}"
     );
+}
+
+#[test]
+fn an_if_between_the_arguments_makes_no_closures() {
+    let entry = Name::new("Direct", "run_steps");
+    let prog = lower(DIRECT_SRC, &[&entry]);
+    let prep = engine::prepare(&prog, &entry).expect("prepare");
+    let [few, many] = [100, 5_000].map(|n| {
+        let args = || vec![Value::Int(n)];
+        let expected = run_ref(&prog, &entry, args());
+        assert_eq!(run_guard_fail(&prep, args()).0, expected);
+        let (out, stats, _) = run_engine(&prep, args());
+        assert_eq!(out, expected);
+        stats.allocations
+    });
+    assert_eq!(few, many);
+}
+
+const SHARED_SRC: &str = r"
+module Direct exposing (run_shared)
+
+import List
+
+mix : Int -> Int -> Int
+let rec mix sum x =
+  if x > 1000 then sum else if x % 2 == 0 then mix (sum * 3 % 1009) (x + 1001) else (sum + x) % 1009
+
+type alias Pair = { x : Int; y : Int }
+
+walk : Int -> List Pair -> Int -> Int
+let rec walk at items sum =
+  match List.at at items with
+  | None -> sum
+  | Some pair -> walk (at + 1) items (mix sum (pair.x + pair.y))
+
+run_shared : Int -> Int
+let run_shared n =
+  let numbers = List.range 0 n
+  List.fold_left mix (mix n 1) numbers + walk 0 (List.map (fun x -> { x; y = n }) numbers) 1
+";
+
+#[test]
+fn a_function_has_one_direct_version() {
+    let entry = Name::new("Direct", "run_shared");
+    let prog = lower(SHARED_SRC, &[&entry]);
+    let prep = engine::prepare(&prog, &entry).expect("prepare");
+    let text = engine::disassemble(&prep, "Direct", engine::DisasmScope::All);
+    let mut bodies = BTreeSet::new();
+    for function in text.split("\n\n") {
+        let (_, body) = function.split_once('\n').expect("a header and a body");
+        // others can have the same few instructions
+        assert!(body.lines().count() < 4 || bodies.insert(body), "{text}");
+    }
+    // the item that `walk` finds goes to its arm without an `Option`
+    assert!(prep.stats().list_get_branch >= 1, "{:?}", prep.stats());
+    for n in [0, 1, 7, 40] {
+        let expected = run_ref(&prog, &entry, vec![Value::Int(n)]);
+        assert_eq!(run_engine(&prep, vec![Value::Int(n)]).0, expected);
+    }
 }
 
 #[test]

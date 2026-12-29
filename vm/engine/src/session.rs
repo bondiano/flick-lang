@@ -201,6 +201,7 @@ fn prepare_session_inner(
         pure_unit_arms: BTreeMap::new(),
         binary_closures: BTreeMap::new(),
         c_structs: program.c_structs.clone(),
+        sole_tags: program.sole_tags.clone(),
         arena_plans: BTreeMap::new(),
         arena_report: super::opt_auto_arena::VmArenaReport::default(),
         flat_tables: super::flat_tables::FlatPreparedTables::default(),
@@ -225,12 +226,7 @@ pub fn extend_prepared(
 ) -> Result<(), PrepareError> {
     memory::validate_program(program).map_err(PrepareError::Invalid)?;
     let initializers = initializers(program);
-    for name in &prepared.global_names {
-        if !initializers.contains_key(name) {
-            return Err(PrepareError::UnknownEntry(name.clone()));
-        }
-    }
-    for name in target_globals {
+    for name in prepared.global_names.iter().chain(target_globals) {
         if !initializers.contains_key(name) {
             return Err(PrepareError::UnknownEntry(name.clone()));
         }
@@ -312,6 +308,7 @@ pub fn extend_prepared(
         pure_unit_arms: prepared.pure_unit_arms.clone(),
         binary_closures: prepared.binary_closures.clone(),
         c_structs: program.c_structs.clone(),
+        sole_tags: program.sole_tags.clone(),
         arena_plans: prepared.arena_plans.clone(),
         arena_report: prepared.arena_report,
         flat_tables: super::flat_tables::FlatPreparedTables::default(),

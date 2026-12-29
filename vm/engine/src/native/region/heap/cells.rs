@@ -11,9 +11,9 @@ use std::iter;
 use flick_vm_core::flat::native_cells::TAKEN;
 use flick_vm_core::flat::native_objects::state;
 use flick_vm_core::flat::{
-    CELL_BEFORE, CELL_NEXT, CELL_WORDS, FlatVal, HEADER_WORDS, ITER_END, ITER_ITEMS, ITER_WORDS,
-    OBJ_CELL, OBJ_LIST_ITER, OBJ_TAGGED, OBJ_VAR_CELL, TAG_NONE, TAG_SOME, TAG_TUPLE, block_size,
-    pack_word0, pack_word1,
+    CELL_BEFORE, CELL_NEXT, CELL_WORDS, FlatVal, HEADER_WORDS, ITER_END, ITER_ITEMS, ITER_SPARE,
+    ITER_WORDS, OBJ_CELL, OBJ_LIST_ITER, OBJ_TAGGED, OBJ_VAR_CELL, TAG_NONE, TAG_SOME, TAG_TUPLE,
+    block_size, pack_word0, pack_word1,
 };
 use wasm_encoder::{BlockType, Instruction as I, MemArg};
 
@@ -25,11 +25,12 @@ use super::super::layout::{GL_EXECUTION, GL_STATE, mem0};
 use super::callbacks::Locals;
 use super::counts::{is_new, push};
 use super::emit::{
-    AUX, FIRST_SLOT, SLOTS, bail_if, emit_constant, emit_expect_object, emit_two_ways,
-    emit_view_of, set_slot,
+    AUX, FIRST_SLOT, SLOTS, bail_if, emit_constant, emit_expect_object, emit_view_of, set_slot,
 };
+use super::flat_items::emit_read_item;
+use super::found_items::emit_go_on;
 use super::make::{emit_block, emit_constructor, push_pointer, set_pointer};
-use super::{FN_LOG_CELL, patterns};
+use super::{FN_LOG_CELL, pattern_facts};
 use crate::opcode::{CompiledFunction, Instr, ValueSource};
 use crate::opt_slots::{instr_reads_slot, instr_writes_slot};
 
@@ -158,8 +159,8 @@ pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr) -
             let (kept, item) = (em.slot(iterator), em.s_i64_0);
             emit_has_next(em, kept);
             em.push_if(BlockType::Empty);
-            emit_next(em, item, kept);
-            em.dup_value(item);
+            emit_next(em, kept);
+            emit_read_item(em, item);
             emit_constructor(em, TAG_SOME, 1, &[item]);
             push_pointer(em);
             em.f.instruction(&I::LocalSet(item));
@@ -179,25 +180,20 @@ pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr) -
             none_pc,
             ..
         } => {
-            let (kept, item, more) = (em.slot(iterator), em.s_i64_0, em.s_i64_1);
+            let kept = em.slot(iterator);
             emit_has_next(em, kept);
-            push_ops(em, &[I::I64ExtendI32U, I::LocalTee(more), I::I32WrapI64]);
             em.push_if(BlockType::Empty);
-            emit_next(em, item, kept);
-            if dst.is_some() {
-                em.dup_value(item);
-            }
-            em.pop_end();
-            em.drop_value(kept);
-            push_ops(em, &[I::LocalGet(more), I::I32WrapI64]);
+            emit_next(em, kept);
             if let Some(dst) = dst {
-                em.push_if(BlockType::Empty);
-                em.f.instruction(&I::LocalGet(item));
-                set_slot(em, dst);
-                em.pop_end();
-                push_ops(em, &[I::LocalGet(more), I::I32WrapI64]);
+                emit_go_on(em, some_pc, dst, kept);
+            } else {
+                em.drop_value(kept);
+                em.go_to(some_pc);
             }
-            emit_two_ways(em, some_pc, none_pc);
+            em.push_else();
+            em.drop_value(kept);
+            em.go_to(none_pc);
+            em.pop_end();
         }
         _ => return emit_split(em, pc, instr),
     }
@@ -208,7 +204,7 @@ fn emit_split(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr) -> bool {
     if split(instr, 0).is_none() {
         return false;
     }
-    let patterns = patterns::locals(&em.ctx.bytecode.functions[em.code]);
+    let patterns = pattern_facts::locals(&em.ctx.bytecode.functions[em.code]);
     let spare = (em.pattern_locals - em.slots_base) as usize + patterns;
     let split = split(instr, spare).expect("an instruction with cells");
     for (slot, var) in split.reads {
@@ -514,11 +510,15 @@ fn emit_open(em: &mut FnEmitter<'_, '_>, dst: usize, source: usize) {
         I::I64Const(index),
         I::I64Or,
     ];
-    let fields: [(usize, &[I<'_>]); 4] = [
+    let fields: [(usize, &[I<'_>]); 5] = [
         (HEADER_WORDS, &next),
         (CELL_BEFORE, &[I::I64Const(0)]),
         (ITER_ITEMS, &[I::LocalGet(items)]),
         (ITER_END, &end),
+        (
+            ITER_SPARE,
+            &[I::I64Const(FlatVal::UNIT.raw().cast_signed())],
+        ),
     ];
     for (at, value) in fields {
         let store = I::I64Store(word(at));
@@ -547,34 +547,31 @@ fn emit_has_next(em: &mut FnEmitter<'_, '_>, iterator: u32) {
     );
 }
 
-/// Sets the local `item` to the next item, which the list keeps, and moves on the
-/// iterator in the local `iterator`, whose address is `s_i32_1`.
-fn emit_next(em: &mut FnEmitter<'_, '_>, item: u32, iterator: u32) {
+/// Moves on the iterator in the local `iterator`, whose address is `s_i32_1`. The next
+/// item is the item `s_i32_2` of the list at `s_i32_1` then.
+fn emit_next(em: &mut FnEmitter<'_, '_>, iterator: u32) {
     let at = em.s_i32_1;
     emit_unlogged(em, iterator);
     em.push_if(BlockType::Empty);
     push_ops(em, &[I::LocalGet(at), I::Call(FN_LOG_CELL)]);
     em.pop_end();
-    push_ops(em, &[I::LocalGet(at), I::I64Load(word(ITER_ITEMS))]);
-    em.emit_object_address();
+    let index = em.s_i32_2;
     push_ops(
         em,
         &[
             I::LocalGet(at),
             I::I32Load(word32(HEADER_WORDS)),
-            I::I32Const(3),
-            I::I32Shl,
-            I::I32Add,
-            I::I64Load(mem0(FIRST_SLOT, 3)),
-            I::LocalSet(item),
+            I::LocalSet(index),
         ],
     );
     em.heap_store(&[
         I::LocalGet(at),
-        I::LocalGet(at),
-        I::I32Load(word32(HEADER_WORDS)),
+        I::LocalGet(index),
         I::I32Const(1),
         I::I32Add,
         I::I32Store(word32(HEADER_WORDS)),
     ]);
+    push_ops(em, &[I::LocalGet(at), I::I64Load(word(ITER_ITEMS))]);
+    em.emit_object_address();
+    em.f.instruction(&I::LocalSet(at));
 }
