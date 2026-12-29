@@ -18,10 +18,10 @@ const submit = {
 
 /**
  * `stub` is the project before the task and `first` the edit that every mode
- * starts with, after reading `read`. A step of `then` answers what matches its
- * `when`: it reads `read` and edits the files to their versions in `to`. When
- * the mode has the tool of `ask`, the script calls that instead and goes on
- * from its answer.
+ * starts with, after reading `read`. The last step of `then` whose `when`
+ * matches what the script was told comes next: it reads `read` and edits the
+ * files to their versions in `to`. When the mode has the tool of `ask`, the
+ * script calls that instead and goes on from its answer.
  */
 export const scenarios = {
   // A lambda that only repeats a field access.
@@ -58,7 +58,7 @@ export const scenarios = {
         },
       },
       {
-        when: /`preview` is pure|"name":"preview"/,
+        when: /`preview` is pure|"preview : Cart -> String"/,
         read: [CHECKOUT],
         to: { [CART]: [], [RECEIPT]: [], [CHECKOUT]: [] },
       },

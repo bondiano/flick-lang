@@ -85,20 +85,22 @@ async function solve(session, scenario, mode, project, afterFirst) {
     return session.turn([call("shell", { command: `flick check && ${TEST}` })]);
   };
 
+  const next = (told) => scenario.then.findLast((step) => step.when.test(told));
+
   await read(scenario.read);
   let told = await edit(scenario.first);
   await afterFirst();
   for (;;) {
-    let step = scenario.then.find((step) => step.when.test(told));
+    let step = next(told);
     if (!step) {
       told = (await verify()).join("\n");
       if (/ 0 failed/.test(told) && !/FLICK-[A-Z]\d/.test(told)) break;
-      step = scenario.then.find((step) => step.when.test(told));
+      step = next(told);
     }
     if (!step) throw new Error(`the script has no answer to: ${told}`);
     if (step.ask && mode.tools.includes(step.ask.tool)) {
       [told] = await session.turn([call(step.ask.tool, step.ask.arguments)]);
-      step = scenario.then.find((step) => step.when.test(told));
+      step = next(told);
       if (!step) throw new Error(`the script has no answer to: ${told}`);
     }
     if (step.read.length > 0) await read(step.read);
