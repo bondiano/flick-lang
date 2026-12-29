@@ -1,10 +1,13 @@
-//! `flick agent`: what coding agents ask about a project. An answer goes to
+//! `flick agent`: what coding agents ask about a project, and what the
+//! project's `AGENTS.md` tells them about Flick. An answer goes to
 //! stdout, and the errors behind an incomplete one to stderr; with `--json`
 //! both are one value on stdout.
 
 mod context;
 mod envelope;
+mod init;
 mod render;
+mod section;
 
 use std::any::Any;
 use std::ffi::OsString;
@@ -76,6 +79,10 @@ pub fn agent(options: &AgentArguments, global: &GlobalArguments) -> ExitCode {
         AgentQuery::Context(options) => {
             let found = guarded(|| context::context(options, global));
             respond(name, json, global, found, render::context)
+        }
+        AgentQuery::Init(options) => {
+            let done = guarded(|| init::init(options, global));
+            respond(name, json, global, done, render::init)
         }
     }
 }

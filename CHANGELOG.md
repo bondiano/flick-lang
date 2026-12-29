@@ -12,6 +12,10 @@ break programs.
   marks what they leave unknown. `flick agent --json` prints one JSON value
   with a [published schema](docs/public/schemas/agent-v1.json) for every
   outcome, errors included.
+- [`flick agent init`](docs/src/content/docs/reference/agents.md#the-section-in-agentsmd)
+  creates or refreshes one Flick section in the `AGENTS.md` of an existing
+  project: its scripts, its lint policy and a module of checked examples. The
+  rest of the file stays as it is, and `--dry-run` prints the diff.
 - [`@specialize pure` and `@specialize sync`](docs/src/content/docs/reference/syntax.md#effect-specialization)
   need no signature of their own: Flick derives it from the general one. A
   `foreign` binding names its variant for a pure callback on one more line,

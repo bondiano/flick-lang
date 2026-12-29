@@ -9,7 +9,7 @@
     "schema-version": { "const": 1 },
     "command": {
       "description": "The subcommand, null when the arguments name none.",
-      "enum": ["context", null]
+      "enum": ["context", "init", null]
     },
     "outcome": {
       "description": "Exit code 0 for success and partial, 1 for missing and ambiguous, 2 for invalid, 3 for internal.",
@@ -19,6 +19,7 @@
       "description": "The answer for success and partial, the candidates for missing and ambiguous, else null.",
       "oneOf": [
         { "$ref": "#/$defs/context" },
+        { "$ref": "#/$defs/init" },
         { "$ref": "#/$defs/candidates" },
         { "type": "null" }
       ]
@@ -159,6 +160,26 @@
           "description": "How many more were reached than the limit lists.",
           "$ref": "#/$defs/count"
         }
+      }
+    },
+    "init": {
+      "description": "The answer of `init`.",
+      "type": "object",
+      "required": ["path", "action", "written", "diff"],
+      "properties": {
+        "path": {
+          "description": "The `AGENTS.md`, from the working directory; absolute when it is not below it.",
+          "type": "string"
+        },
+        "action": {
+          "description": "What was done to the file, or with `--dry-run` would be. created: it was absent. appended: it had no Flick section. updated: the section was replaced.",
+          "enum": ["created", "appended", "updated", "unchanged"]
+        },
+        "written": {
+          "description": "false with `--dry-run` and when nothing changes.",
+          "type": "boolean"
+        },
+        "diff": { "description": "A unified diff, empty when nothing changes.", "type": "string" }
       }
     },
     "candidates": {

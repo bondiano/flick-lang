@@ -2,10 +2,11 @@
 title: "Coding agents"
 ---
 
-`flick agent` answers what a coding agent needs to know about a project
+`flick agent context` answers what a coding agent needs to know about a project
 before it edits: the types and signatures of a module, the services and errors
 each function needs, and what it uses. It runs the analysis of `flick check`,
-executes none of the project's code and changes no files.
+executes none of the project's code and changes no files. `flick agent init`
+keeps a short section about Flick in the project's `AGENTS.md`.
 
 ## Context of a module
 
@@ -76,6 +77,59 @@ A partial answer exits with `0`: whether the project is correct is a question
 for `flick check`. An unknown or ambiguous target exits with `1`, a wrong
 option or configuration with `2`.
 
+## The section in `AGENTS.md`
+
+`flick agent init` creates `AGENTS.md`, or adds a Flick section to the one the
+project has. `--dry-run` prints the file and a unified diff, and writes nothing:
+
+```sh
+flick agent init --dry-run
+flick agent init
+```
+
+The section has the project's scripts, or `flick fmt`, `flick check` and
+`flick test` where no script runs them, the `[lint]` settings of `flick.toml`,
+when to run `flick agent context` and `flick check --fix`, and a module of
+examples. Run the command again after you change the scripts or update Flick.
+When nothing changed, it says so and does not write the file.
+
+### Markers
+
+The section stands between two lines:
+
+```text
+<!-- flick:begin -->
+<!-- flick:end -->
+```
+
+The command replaces only what is between them, so keep notes of your own
+outside. The rest of the file stays byte for byte, with its line endings, a byte
+order mark and a missing last newline. The markers do not change between
+releases. You may move the section, and a file without markers gets a new one at
+its end. A marker counts only on a line of its own.
+
+### Which file
+
+- In a [workspace](../project/#workspaces) it is the `AGENTS.md` beside the
+  `flick.toml` of the workspace, also when you run the command in a member.
+- Elsewhere it is the one beside the nearest `flick.toml`.
+- `--package <name>` or `--project <path>` picks one package instead, with its
+  own scripts and `[lint]` settings.
+
+The command touches no other file: neither the settings in your home directory
+nor the instructions of a particular agent.
+
+### When it refuses
+
+Nothing is written, and the command exits with `2`, when:
+
+- a marker has no pair, the end comes before the beginning, or there is a second
+  section. The diagnostic points at the line. Leave one marker of each kind
+  around the section, or remove them all;
+- `AGENTS.md` is a symbolic link, a directory or not UTF-8. On Unix a file with
+  several hard links is refused too;
+- the file changed while the command ran.
+
 ## JSON
 
 With `--json`, before or after the subcommand, `flick agent` prints one JSON
@@ -129,6 +183,11 @@ flick agent --json context src/App/Checkout.fl --symbol dispatch
 The [JSON Schema](https://flick-lang.dev/schemas/agent-v1.json) describes every
 field. The example shortens `uses` and `dependencies`.
 
+The payload of `init` has the `path`, the `action` (`created`, `appended`,
+`updated` or `unchanged`), whether the file was `written`, and the `diff`, which
+is empty when nothing changes. With `--dry-run` the action is what the command
+would do, and `written` is `false`.
+
 `outcome` says what came of the run, and each value has its exit code. The text
 output uses the same codes.
 
@@ -138,15 +197,15 @@ output uses the same codes.
 | `partial` | `0` | the answer; errors in the project leave some of it `unconfirmed` or `unknown` |
 | `missing` | `1` | `candidates`: the nearest names, maybe none |
 | `ambiguous` | `1` | `candidates`: the full names to choose from |
-| `invalid` | `2` | `null`: wrong options, or a project that cannot be loaded |
+| `invalid` | `2` | `null`: wrong options, a project that cannot be loaded, or an `AGENTS.md` that cannot be edited |
 | `internal` | `3` | `null`: an error of Flick itself |
 
 - `diagnostics` holds what the text output writes to stderr, each entry the same
   as a `diagnostic` of [`--diagnostics json`](../cli/#streams-and-exit-codes).
   stderr keeps only service messages, such as those of `--timings`.
-- Paths are relative to the working directory. A `range` counts UTF-8 bytes from
-  the start of the file and excludes its end. `line` and `column` count from 1,
-  the column in characters.
+- Paths are relative to the working directory, or absolute when they are not
+  below it. A `range` counts UTF-8 bytes from the start of the file and excludes
+  its end. `line` and `column` count from 1, the column in characters.
 - `effects.state` is `pure` when no arrow has a row, `known` when the lists are
   complete, and `unknown` when errors hide the row. `effects` is `null` for a
   type or an instance.

@@ -261,6 +261,58 @@ fn text_and_json_say_the_same_and_stay_the_same() {
 }
 
 #[test]
+fn init_says_what_it_did_and_a_dry_run_the_same_unwritten() {
+    let dir = project("json_init");
+    let file = dir.join("AGENTS.md");
+    let schema = schema();
+    let init = |args: &[&str], code: i32, outcome: &str| {
+        let (exit, value) = ask(&dir, &[&["agent", "init", "--json"], args].concat());
+        assert_eq!(exit, Some(code), "{args:?}: {value:#}");
+        assert_eq!(value["command"], "init");
+        assert_eq!(value["outcome"], outcome);
+        assert_eq!(mismatch(&schema, &schema, &value, "$"), None, "{args:?}");
+        value
+    };
+    for (before, action) in [
+        (None, "created"),
+        (Some("# Ours\n"), "appended"),
+        (
+            Some("<!-- flick:begin -->\n<!-- flick:end -->\n"),
+            "updated",
+        ),
+    ] {
+        if let Some(text) = before {
+            fs::write(&file, text).expect("write");
+        }
+        let text = flick_in(&dir, &["agent", "init", "--dry-run"]);
+        let text = String::from_utf8(text.stdout).expect("utf-8");
+        let planned = init(&["--dry-run"], 0, "success");
+        let mut done = init(&[], 0, "success");
+        assert_eq!(planned["payload"]["path"], "AGENTS.md");
+        assert_eq!(planned["payload"]["action"], action);
+        assert_eq!(planned["payload"]["written"], false);
+        assert_eq!(done["payload"]["written"], true);
+        done["payload"]["written"] = false.into();
+        assert_eq!(planned, done);
+        let diff = planned["payload"]["diff"].as_str().expect("a diff");
+        assert!(diff.starts_with("--- "), "{diff}");
+        assert_eq!(text.split_once('\n').map(|(_, rest)| rest), Some(diff));
+        assert_eq!(
+            init(&[], 0, "success")["payload"],
+            serde_json::json!({ "path": "AGENTS.md", "action": "unchanged", "written": false, "diff": "" })
+        );
+    }
+    let broken = "# Ours\n<!-- flick:begin -->\n";
+    fs::write(&file, broken).expect("write");
+    let said = &init(&[], 2, "invalid")["diagnostics"][0];
+    assert_eq!(said["path"], "AGENTS.md");
+    assert_eq!(said["range"], serde_json::json!({ "start": 7, "end": 27 }));
+    assert_eq!(fs::read_to_string(&file).expect("kept"), broken);
+    init(&["--package", "x"], 2, "invalid");
+    init(&["--write"], 2, "invalid");
+}
+
+#[test]
 fn an_unknown_row_is_not_an_empty_one() {
     let dir = with_more_files("json_rows");
     let value = context(&dir, &["App.Broken"]);

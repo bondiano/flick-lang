@@ -6,8 +6,8 @@ use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::source::SourceMap;
 
 use crate::args::{
-    CheckArguments, CommandArguments, Commands, GlobalArguments, MigrateArguments, Migration,
-    ProveArguments, StoreCommand,
+    AgentArguments, AgentQuery, CheckArguments, CommandArguments, Commands, GlobalArguments,
+    MigrateArguments, Migration, ProveArguments, StoreCommand,
 };
 use crate::command::{Command, Outcome, finish as report, run_command};
 use crate::commands::{
@@ -200,6 +200,10 @@ fn needs_upfront_std(cmd: &Commands) -> bool {
             | Commands::Explain(_)
             | Commands::Doctor(_)
             | Commands::External(_)
+            | Commands::Agent(AgentArguments {
+                query: AgentQuery::Init(_),
+                ..
+            })
             | Commands::Migrate(MigrateArguments {
                 migration: Migration::ExplicitStd(_),
             })
@@ -229,6 +233,10 @@ fn needs_upfront_builtins(cmd: &Commands) -> bool {
             | Commands::Explain(_)
             | Commands::Doctor(_)
             | Commands::External(_)
+            | Commands::Agent(AgentArguments {
+                query: AgentQuery::Init(_),
+                ..
+            })
             | Commands::Migrate(MigrateArguments {
                 migration: Migration::ExplicitStd(_),
             })
