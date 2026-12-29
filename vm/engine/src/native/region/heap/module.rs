@@ -30,8 +30,8 @@ use super::select::HeapPlan;
 use super::{
     FN_ADD, FN_ALLOC, FN_APPEND, FN_EMPTY, FN_EQUAL, FN_JOIN, FN_LOG_CELL, FN_NO_CODE, FN_RELEASE,
     FN_REUSE, FN_STRING, FN_UNIQUE, FN_WIDE, HeapContext, IMP_CLOSURE_CODE, IMP_FIELD_SLOT,
-    IMP_GROW, IMP_KEEP, IMP_LOG_FULL, IMP_METHOD, IMP_NUMBER, IMP_TEXT, cells, emit, equality,
-    lists, objects, sorts, strings, wide,
+    IMP_GROW, IMP_KEEP, IMP_LOG_FULL, IMP_METHOD, IMP_NUMBER, IMP_TEXT, cells, comparers, emit,
+    equality, lists, objects, sorts, strings, wide,
 };
 use crate::native::backend::RegionImage;
 
@@ -49,7 +49,8 @@ const TY_ORDER: u32 = 9;
 const TY_STRING: u32 = 10;
 const TY_NUMBER_OP: u32 = 11;
 const TY_WIDE: u32 = 12;
-const TYPES: u32 = 13;
+const TY_SORT: u32 = 13;
+const TYPES: u32 = 14;
 
 /// The heap commits its own pages, so the module may reach all of them.
 const HEAP_PAGES: u64 = 1 << 16;
@@ -107,10 +108,9 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
     }
     let reset = index(entry_base, plan.entries.len());
     functions.function(TY_RESET);
-    let compare = sorts::sorts(bytecode, &plan.functions)
-        .then(|| sorts::compare(&heap_plan.comparers, &func_index_by_code));
-    if compare.is_some() {
-        functions.function(type_of(&mut types, 4));
+    let sorting = sorts::sorting(bytecode, &plan.functions);
+    if sorting.is_some() {
+        functions.function(type_of(&mut types, 4)).function(TY_SORT);
     }
 
     let (table, elements) = closure_table(heap_plan, &func_index_by_code);
@@ -122,7 +122,7 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
     let (hot, first_cache) = {
         // their types and functions follow those of the region
-        let own = reset + 1 + u32::from(compare.is_some());
+        let own = reset + 1 + 2 * u32::from(sorting.is_some());
         let bases = (index(TYPES, type_by_arity.len() - 1), own);
         let hot = hot_calls(plan, bases, first_cache);
         (hot, first_cache + u32::from(!plan.hot.is_empty()))
@@ -154,6 +154,7 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
             cut: &heap_plan.cut,
             comparers: &heap_plan.comparers,
             compare: reset + 1,
+            sort: reset + 2,
             stores: 0,
             origins: &heap_plan.origins,
             places: exits::closure_places(bytecode),
@@ -166,14 +167,17 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
         hints.function_hints(index(first, at), body.hints());
         code.raw(&body.finish());
     }
+    let sort = sorting.map(|code| sorts::sort(&mut ctx, code));
     let mut heap = ctx.heap;
     for entry in &plan.entries {
         let target = func_index_by_code[&entry.code];
         code.raw(&build_entry_wrapper(target, entry.param_count, entry.yields).finish());
     }
     code.raw(&build_reset_state(plan.referenced_globals.len()).finish());
-    if let Some((compare, stores)) = compare {
-        code.raw(&compare.finish());
+    if let Some(sort) = sort {
+        let (compare, stores) = comparers::compare(&heap_plan.comparers, &func_index_by_code);
+        hints.function_hints(heap.sort, sort.hints());
+        code.raw(&compare.finish()).raw(&sort.finish());
         heap.stores += stores;
     }
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
@@ -308,6 +312,16 @@ fn fixed_types() -> TypeSection {
     types
         .ty()
         .function([ValType::I64, ValType::I32], [ValType::I64]);
+    types.ty().function(
+        [
+            ValType::I64,
+            ValType::I64,
+            ValType::I64,
+            ValType::I32,
+            ValType::I32,
+        ],
+        [ValType::I64],
+    );
     types
 }
 

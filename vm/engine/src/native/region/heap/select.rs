@@ -12,6 +12,7 @@ use super::super::select::RegionPlan;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use super::super::select::hot_call;
 use super::cells::split;
+use super::comparers::{Comparer, comparers};
 use super::cut::{Cut, cut};
 use super::dictionaries::getters;
 use super::direct::{Origins, take_direct_calls};
@@ -20,7 +21,6 @@ use super::loop_entries::{LoopEntries, add_loops};
 use super::loops::leaving;
 use super::make::{is_nominal, makes_object};
 use super::raise::raising;
-use super::sorts::{Comparer, comparers};
 use super::{bigs, numbers, patterns, wide};
 use crate::opcode::{Instr, Prepared as EnginePrepared, ValueSource};
 use crate::opt_pc::compute_live_ref_counts;
@@ -91,11 +91,11 @@ impl HeapPlan {
         let mut ref_makers = BTreeSet::new();
         let mut counting = BTreeSet::new();
         let closures: Vec<_> = (0..bytecode.functions.len())
-            .filter(|code| {
-                bytecode.functions[*code].params.len() == 2 && !cut.at_start.contains(code)
-            })
+            .filter(|code| bytecode.functions[*code].params.len() == 2)
+            .filter(|code| called.contains(code) && !cut.at_start.contains(code))
             .collect();
-        let comparers = comparers(bytecode, &cut);
+        let mut comparers = comparers(bytecode, &cut);
+        comparers.retain(|comparer| called.contains(&comparer.direct));
         let directs: Vec<_> = comparers.iter().map(|comparer| comparer.direct).collect();
         for entry in &entries {
             let reached = reachable(bytecode, &closures, &directs, &getters, entry.code);
@@ -293,10 +293,14 @@ const fn is_inline_op(op: BinOp) -> bool {
     }
 }
 
-/// The functions that something still calls, and those of `loops` that it runs. A
-/// function that became a part of all its callers stays in the program.
+/// The functions that a run from the entry still calls, and those of `loops` that it
+/// runs. A function that became a part of all its callers stays in the program, and
+/// so does a global that no code reads.
 fn called(program: &EnginePrepared, loops: &LoopEntries) -> BTreeSet<usize> {
-    let mut roots: Vec<_> = program.held.iter().copied().collect();
+    let mut roots: Vec<_> = (program.root.iter().chain([&program.entry]))
+        .map(|&global| program.globals[global])
+        .chain(program.held.iter().copied())
+        .collect();
     let counts = loop {
         let counts = compute_live_ref_counts(program, &roots);
         let before = roots.len();
