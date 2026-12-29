@@ -15,7 +15,17 @@ break programs.
 - [`flick agent context`](docs/src/content/docs/reference/agents.md) prints
   the signatures, types, effects and direct dependencies of a module or of one
   declaration, without the bodies. It answers in a project with errors too and
-  marks what they leave unknown.
+  marks what they leave unknown. `flick agent --json` prints one JSON value
+  with a [published schema](docs/public/schemas/agent-v1.json) for every
+  outcome, errors included.
+- [`flick agent init`](docs/src/content/docs/reference/agents.md#the-section-in-agentsmd)
+  creates or refreshes one Flick section in the `AGENTS.md` of an existing
+  project: its scripts, its lint policy and a module of checked examples. The
+  rest of the file stays as it is, and `--dry-run` prints the diff.
+- [`flick mcp --stdio`](docs/src/content/docs/reference/agents.md#mcp-server)
+  is a Model Context Protocol server: a coding agent asks the language server
+  for types, definitions, references, diagnostics and fixes, also over the
+  unsaved text of a file. It changes no files.
 - [`@specialize pure` and `@specialize sync`](docs/src/content/docs/reference/syntax.md#effect-specialization)
   need no signature of their own: Flick derives it from the general one. A
   `foreign` binding names its variant for a pure callback on one more line,
@@ -44,6 +54,12 @@ break programs.
   [state machines](docs/src/content/docs/reference/machine.md). A `machine`
   block with states, events and one rule for a pair gives types and a pure
   `step`: the next state and the commands of an event, or why it is refused.
+- `flick diff` reads the revision with the `std` and the other packages that
+  its own `flick.toml` and lock name, not with the working tree's, and shows
+  its errors as `v1.2.0:src/App.fl`. It runs no checkout hook, adds no git
+  worktree and leaves nothing behind when it is stopped. A revision that takes
+  a library by a path outside the repository is
+  [`FLICK-P025`](docs/src/content/docs/reference/errors/flick-p025.md).
 - The user cache no longer grows with every build: it keeps the last 256
   answers of each of the last 8 backends, and all output directories share
   256 lock files. Each run removes up to 1000 files of a cache that is

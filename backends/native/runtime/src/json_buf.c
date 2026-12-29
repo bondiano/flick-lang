@@ -2,7 +2,8 @@
  * Streaming UTF-16 JSON/FLN output buffer and O(1) `Json.stringify` runtime.
  * Freestanding-safe on both native x86_64 and wasm32.
  */
-#include "flick_native_json.h"
+#include "flick_native_dict.h"
+#include "flick_native_schema.h"
 #include "flick_native_ext.h"
 
 #ifdef __wasm__
@@ -124,11 +125,36 @@ static bool jbuf_push_f64_impl(flick_json_buf_t *buf, double val, bool fln_dot) 
     }
 #else
     char tmp[64];
-    int len = snprintf(tmp, sizeof(tmp), "%.15g", val);
-    if (len > 0 && strtod(tmp, NULL) != val) {
-        len = snprintf(tmp, sizeof(tmp), "%.17g", val);
+    double av = val < 0.0 ? -val : val;
+    int len = 0;
+    if (av >= 1e-6 && av < 1e21) {
+        len = snprintf(tmp, sizeof(tmp), "%.15g", val);
+        if (len > 0 && strtod(tmp, NULL) != val) len = snprintf(tmp, sizeof(tmp), "%.16g", val);
+        if (len > 0 && strtod(tmp, NULL) != val) len = snprintf(tmp, sizeof(tmp), "%.17g", val);
+        if (len > 0 && strchr(tmp, 'e') != NULL) {
+            len = snprintf(tmp, sizeof(tmp), "%.20f", val);
+            while (len > 1 && tmp[len - 1] == '0') --len;
+            if (len > 1 && tmp[len - 1] == '.') --len;
+            tmp[len] = '\0';
+        }
+    } else {
+        len = snprintf(tmp, sizeof(tmp), "%.15g", val);
+        if (len > 0 && strtod(tmp, NULL) != val) len = snprintf(tmp, sizeof(tmp), "%.16g", val);
+        if (len > 0 && strtod(tmp, NULL) != val) len = snprintf(tmp, sizeof(tmp), "%.17g", val);
     }
-    if (len > 0) flick_jbuf_push_ascii(buf, tmp, (uint32_t)len);
+    char norm[64];
+    int nlen = 0;
+    for (int i = 0; i < len && nlen < 62; ++i) {
+        norm[nlen++] = tmp[i];
+        if ((tmp[i] == 'e' || tmp[i] == 'E') && i + 2 < len
+            && (tmp[i + 1] == '+' || tmp[i + 1] == '-')) {
+            norm[nlen++] = tmp[i + 1];
+            i += 2;
+            while (i + 1 < len && tmp[i] == '0') ++i;
+            norm[nlen++] = tmp[i];
+        }
+    }
+    if (nlen > 0) flick_jbuf_push_ascii(buf, norm, (uint32_t)nlen);
 #endif
     if (fln_dot) {
         bool has_dot_or_exp = false;
@@ -158,7 +184,14 @@ void flick_jbuf_push_json_str(flick_json_buf_t *buf, const flick_utf16_t *s) {
     static const char hex[] = "0123456789abcdef";
     for (uint32_t i = 0u; i < len; ++i) {
         uint16_t c = u[i];
-        if (c >= 0x20u && c != '"' && c != '\\') continue;
+        bool lone_surr = false;
+        if (c >= 0xD800u && c <= 0xDBFFu) {
+            if (i + 1u < len && u[i + 1u] >= 0xDC00u && u[i + 1u] <= 0xDFFFu) { ++i; continue; }
+            lone_surr = true;
+        } else if (c >= 0xDC00u && c <= 0xDFFFu) {
+            lone_surr = true;
+        }
+        if (!lone_surr && c >= 0x20u && c != '"' && c != '\\') continue;
         if (i > run_start) {
             uint32_t chunk = i - run_start;
             jbuf_grow(buf, chunk);
@@ -174,7 +207,9 @@ void flick_jbuf_push_json_str(flick_json_buf_t *buf, const flick_utf16_t *s) {
         else if (c == '\r') { *dst++ = '\\'; *dst++ = 'r'; buf->len += 2u; }
         else if (c == '\t') { *dst++ = '\\'; *dst++ = 't'; buf->len += 2u; }
         else {
-            *dst++ = '\\'; *dst++ = 'u'; *dst++ = '0'; *dst++ = '0';
+            *dst++ = '\\'; *dst++ = 'u';
+            *dst++ = (uint16_t)(uint8_t)hex[(c >> 12u) & 0xFu];
+            *dst++ = (uint16_t)(uint8_t)hex[(c >> 8u) & 0xFu];
             *dst++ = (uint16_t)(uint8_t)hex[(c >> 4u) & 0xFu];
             *dst++ = (uint16_t)(uint8_t)hex[c & 0xFu];
             buf->len += 6u;
@@ -270,6 +305,7 @@ void flick_json_doc_drop(flick_header_t *hdr) {
 }
 
 flick_json_doc_t *flick_jbuf_finish_json(flick_json_buf_t *buf) {
+    flick_register_json_eq(flick_json_doc_eq);
     flick_utf16_t *raw = flick_jbuf_finish_utf16(buf);
     flick_json_doc_t *doc = (flick_json_doc_t *)flick_rc_alloc(
         (uint32_t)sizeof(flick_json_doc_t), FLICK_TAG_JSON, flick_json_doc_drop
@@ -288,6 +324,20 @@ flick_json_doc_t *flick_jbuf_finish_json(flick_json_buf_t *buf) {
     doc->child_cap = 0u;
     doc->root = -1;
     return doc;
+}
+
+static bool parse_js_idx_key(const flick_utf16_t *k, uint32_t *out) {
+    if (k == NULL || k->len == 0u || k->len > 10u) return false;
+    if (k->len == 1u && k->units[0] == '0') { *out = 0u; return true; }
+    if (k->units[0] < '1' || k->units[0] > '9') return false;
+    uint64_t v = 0u;
+    for (uint32_t i = 0u; i < k->len; ++i) {
+        if (k->units[i] < '0' || k->units[i] > '9') return false;
+        v = v * 10u + (uint64_t)(k->units[i] - '0');
+    }
+    if (v >= UINT64_C(0xFFFFFFFF)) return false;
+    *out = (uint32_t)v;
+    return true;
 }
 
 static void stringify_node(const flick_json_doc_t *doc, int32_t idx, flick_json_buf_t *b) {
@@ -313,16 +363,44 @@ static void stringify_node(const flick_json_doc_t *doc, int32_t idx, flick_json_
             }
             flick_jbuf_push_ascii(b, "]", 1u);
             break;
-        case FLICK_JK_OBJECT:
+        case FLICK_JK_OBJECT: {
             flick_jbuf_push_ascii(b, "{", 1u);
-            for (uint32_t i = 0u; i < nd->len; ++i) {
-                if (i > 0u) flick_jbuf_push_ascii(b, ",", 1u);
-                stringify_node(doc, doc->children[nd->start + i * 2u], b);
-                flick_jbuf_push_ascii(b, ":", 1u);
-                stringify_node(doc, doc->children[nd->start + i * 2u + 1u], b);
+            uint32_t n = nd->len;
+            if (n > 0u) {
+                flick_utf16_t **ks = (flick_utf16_t **)jb_alloc((size_t)n * sizeof(flick_utf16_t *));
+                int32_t *vs = (int32_t *)jb_alloc((size_t)n * sizeof(int32_t));
+                uint32_t *ix = (uint32_t *)jb_alloc((size_t)n * sizeof(uint32_t));
+                uint8_t *is_ix = (uint8_t *)jb_alloc((size_t)n);
+                uint32_t ulen = 0u;
+                for (uint32_t i = 0u; i < n; ++i) {
+                    flick_utf16_t *k = flick_json_node_utf16(doc, doc->children[nd->start + i * 2u]);
+                    int32_t v = doc->children[nd->start + i * 2u + 1u];
+                    uint32_t found = ulen;
+                    for (uint32_t j = 0u; j < ulen; ++j) if (flick_utf16_eq(ks[j], k)) { found = j; break; }
+                    if (found < ulen) { flick_rc_release(&k->header); vs[found] = v; }
+                    else { ks[ulen] = k; vs[ulen] = v; is_ix[ulen] = parse_js_idx_key(k, &ix[ulen]) ? 1u : 0u; ulen += 1u; }
+                }
+                uint32_t *ord = (uint32_t *)jb_alloc((size_t)ulen * sizeof(uint32_t));
+                uint32_t olen = 0u;
+                for (uint32_t i = 0u; i < ulen; ++i) if (is_ix[i]) ord[olen++] = i;
+                for (uint32_t i = 1u; i < olen; ++i) {
+                    uint32_t cur = ord[i], j = i;
+                    while (j > 0u && ix[ord[j - 1u]] > ix[cur]) { ord[j] = ord[j - 1u]; --j; }
+                    ord[j] = cur;
+                }
+                for (uint32_t i = 0u; i < ulen; ++i) if (!is_ix[i]) ord[olen++] = i;
+                for (uint32_t i = 0u; i < olen; ++i) {
+                    if (i > 0u) flick_jbuf_push_ascii(b, ",", 1u);
+                    flick_jbuf_push_json_str(b, ks[ord[i]]);
+                    flick_jbuf_push_ascii(b, ":", 1u);
+                    stringify_node(doc, vs[ord[i]], b);
+                }
+                for (uint32_t i = 0u; i < ulen; ++i) flick_rc_release(&ks[i]->header);
+                jb_free(ord); jb_free(is_ix); jb_free(ix); jb_free(vs); jb_free(ks);
             }
             flick_jbuf_push_ascii(b, "}", 1u);
             break;
+        }
     }
 }
 

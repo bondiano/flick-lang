@@ -47,10 +47,10 @@ impl FnLower<'_> {
             let val = self.use_local_owned(name, &cap_live, whole.span)?;
             captures.push((name.clone(), val));
         }
-        let ret_ty = match &body.rep {
-            ValueRep::Unboxed(t) => llvm_type_of_ref_unboxed(self.program, self.catalog, t),
-            ValueRep::Boxed => LlvmType::Ptr,
-        };
+        // Every `Eff` closure uses one uniform ABI `ptr(ptr %cl.env)` returning
+        // a uniformly boxed value so polymorphic and specialized combinators
+        // (`Resource.acquire_release`, `Effect.ensuring`, `Lazy.make`, etc.)
+        // can invoke any `Eff` thunk without return-type mismatches.
         let id = self.mw.source_map.len();
         let fn_name = format!("__flick_task_{id}");
         self.mw.source_map.push(SourceMapEntry {
@@ -77,7 +77,7 @@ impl FnLower<'_> {
                 self.rt,
                 TailContext::None,
             );
-            sub.fn_ret_ty = ret_ty;
+            sub.fn_ret_ty = LlvmType::Ptr;
             sub.wasm_fail_plan = self.wasm_fail_plan;
             sub.fw.start_block("entry");
             let env_ptr = LlvmVal::new(LlvmType::Ptr, "%cl.env");
@@ -97,12 +97,14 @@ impl FnLower<'_> {
                 } else {
                     sub.locals.insert(cap_name.clone(), loaded);
                 }
+                if let Some(&bty) = self.boxed_vars.get(cap_name) {
+                    sub.boxed_vars.insert(cap_name.clone(), bty);
+                }
             }
-            sub.lower_tail(body, ret_ty)?;
+            sub.lower_tail(body, LlvmType::Ptr)?;
             sub.mw.push_function(&format!(
-                "define internal {} @{fn_name}(ptr %cl.env) {{\n{}}}",
-                ret_ty.ir_name(),
-                sub.fw.buf
+                "define internal ptr @{fn_name}(ptr %cl.env) {{\n{}}}",
+                sub.fw
             ));
         }
         let entry_fn = LlvmVal::new(LlvmType::Ptr, format!("@{fn_name}"));
@@ -128,10 +130,10 @@ impl FnLower<'_> {
             ValueRep::Unboxed(t) => llvm_type_of_ref_unboxed(self.program, self.catalog, t),
             ValueRep::Boxed => LlvmType::Ptr,
         };
-        let out = lower_closure_call(self, &thunk, &[], ret_ty);
+        let raw = lower_closure_call(self, &thunk, &[], LlvmType::Ptr);
         emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &thunk);
         self.emit_wasm_err_check(true);
-        Ok(out)
+        Ok(self.coerce(raw, ret_ty))
     }
 
     pub(super) fn lower_read_owner_evidence(
@@ -219,13 +221,17 @@ impl FnLower<'_> {
 
         let mut free = BTreeSet::new();
         collect_free_locals(&handler.body, &BTreeSet::new(), &self.locals, &mut free);
-        let caps: Vec<(String, LlvmVal)> = free
-            .into_iter()
-            .filter_map(|n| self.locals.get(&n).cloned().map(|v| (n, v)))
-            .collect();
+        let mut used_vars = BTreeSet::new();
+        super::cps_pack::collect_used_vars(&handler.body, &mut used_vars);
+        super::dyn_handle::add_direct_closure_caps(self, &handler.body, &mut free, &mut used_vars);
+        let caps = super::cps_handle_util::resolve_capture_slots(self, &free, &used_vars);
         let mut ctx_ty = String::from("{ ptr");
-        for (_, v) in &caps {
-            let _ = write!(ctx_ty, ", {}", v.ty.ir_name());
+        for (_, ty, is_var) in &caps {
+            let _ = write!(
+                ctx_ty,
+                ", {}",
+                if *is_var { "ptr".into() } else { ty.ir_name() }
+            );
         }
         ctx_ty.push_str(" }");
 
@@ -239,7 +245,10 @@ impl FnLower<'_> {
         });
         {
             let mut body_used = BTreeSet::new();
-            collect_used_locals(&handler.body, &BTreeMap::new(), &mut body_used);
+            collect_used_locals(&handler.body, &self.direct_closures, &mut body_used);
+            let parent_boxed = self.boxed_vars.clone();
+            let parent_direct = self.direct_closures.clone();
+            let parent_prefix = self.loop_scope_prefix.clone();
             let mut sub = FnLower::new(
                 self.program,
                 self.specialized,
@@ -253,27 +262,19 @@ impl FnLower<'_> {
                 TailContext::None,
             );
             sub.fn_ret_ty = ret_ty;
+            sub.loop_scope_prefix = parent_prefix;
             sub.wasm_fail_plan = self.wasm_fail_plan;
+            sub.direct_closures = parent_direct;
             sub.fw.start_block("entry");
-            for (idx, (name, val)) in caps.iter().enumerate() {
-                let fp = sub.fw.fresh_reg("tc.p");
-                let fv = sub.fw.fresh_reg("tc.v");
-                sub.fw.emit(&format!(
-                    "{fp} = getelementptr inbounds {ctx_ty}, ptr %ctx, i32 0, i32 {}",
-                    idx + 1
-                ));
-                sub.fw
-                    .emit(&format!("{fv} = load {}, ptr {fp}", val.ty.ir_name()));
-                let loaded = LlvmVal::new(val.ty, fv);
-                if sub.catalog.is_managed(loaded.ty) {
-                    if body_used.contains(name) {
-                        emit_retain_val(sub.catalog, sub.mw, sub.rt, &mut sub.fw, &loaded);
-                        sub.bind_param(name.clone(), loaded);
-                    }
-                } else {
-                    sub.locals.insert(name.clone(), loaded);
-                }
-            }
+            super::dyn_handle_arms::load_caps_in_sub(
+                &parent_boxed,
+                &mut sub,
+                "%ctx",
+                &ctx_ty,
+                &caps,
+                1,
+                &body_used,
+            );
             let raw = sub.lower_expr(&handler.body)?;
             let coerced = sub.coerce(raw, body_ty);
             if !sub.fw.terminated {
@@ -293,7 +294,7 @@ impl FnLower<'_> {
             }
             sub.mw.push_function(&format!(
                 "define internal void @{helper}(ptr %ctx) {{\n{}}}",
-                sub.fw.buf
+                sub.fw
             ));
         }
 
@@ -311,17 +312,20 @@ impl FnLower<'_> {
             "{p0} = getelementptr inbounds {ctx_ty}, ptr {ctx_slot}, i32 0, i32 0"
         ));
         self.fw.emit(&format!("store ptr {ok_slot}, ptr {p0}"));
-        for (idx, (_, val)) in caps.iter().enumerate() {
+        for (idx, (name, ty, is_var)) in caps.iter().enumerate() {
             let pi = self.fw.fresh_reg("ctx.pi");
             self.fw.emit(&format!(
                 "{pi} = getelementptr inbounds {ctx_ty}, ptr {ctx_slot}, i32 0, i32 {}",
                 idx + 1
             ));
-            self.fw.emit(&format!(
-                "store {} {}, ptr {pi}",
-                val.ty.ir_name(),
-                val.repr
-            ));
+            if *is_var {
+                if let Some((slot, _)) = self.vars.get(name) {
+                    self.fw.emit(&format!("store ptr {slot}, ptr {pi}"));
+                }
+            } else if let Some(val) = self.locals.get(name) {
+                self.fw
+                    .emit(&format!("store {} {}, ptr {pi}", ty.ir_name(), val.repr));
+            }
         }
 
         let failed = self.fw.fresh_reg("try.failed");
@@ -371,11 +375,31 @@ impl FnLower<'_> {
         self.fw.start_block(&lbl_err);
         let eb = self.fw.fresh_reg("try.eb");
         let ep = self.fw.fresh_reg("try.ep");
-        let eptr = self.fw.fresh_reg("try.eobj");
         self.fw
             .emit(&format!("{eb} = load i64, ptr {err_bits_slot}"));
         self.fw
             .emit(&format!("{ep} = load i32, ptr {err_ptr_slot}"));
+        // Typed-error `try ... with` must never swallow defects (2), interrupts (4),
+        // effect handler aborts (8), arm failures (16), non-local loop exits (32),
+        // or multi-reason causes (64).
+        let uncatch = self.fw.fresh_reg("try.uncatch");
+        let is_uncatch = self.fw.fresh_reg("try.isuncatch");
+        let lbl_rethrow = self.fw.fresh_label("try.rethrow");
+        let lbl_typed = self.fw.fresh_label("try.typed");
+        self.fw.emit(&format!("{uncatch} = and i32 {ep}, 126"));
+        self.fw
+            .emit(&format!("{is_uncatch} = icmp ne i32 {uncatch}, 0"));
+        self.fw.emit_term(&format!(
+            "br i1 {is_uncatch}, label %{lbl_rethrow}, label %{lbl_typed}"
+        ));
+        self.fw.start_block(&lbl_rethrow);
+        self.trim_owned(&BTreeSet::new());
+        self.fw
+            .emit(&format!("call void @flick_err_throw(i64 {eb}, i32 {ep})"));
+        self.fw.emit_term("unreachable");
+
+        self.fw.start_block(&lbl_typed);
+        let eptr = self.fw.fresh_reg("try.eobj");
         self.fw.emit(&format!("{eptr} = inttoptr i64 {eb} to ptr"));
         let err_local = format!("$err_caught_{id}");
         let err_val = LlvmVal::new(LlvmType::Ptr, eptr);

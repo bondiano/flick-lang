@@ -5,6 +5,9 @@ use std::collections::BTreeSet;
 
 use flick_backend_support::specialize::{SpecDict, SpecExpr, SpecExprKind, SpecStmt, SymbolId};
 
+use super::ir_writer::ModuleWriter;
+use super::tail_trampoline::FnSig;
+
 #[expect(
     clippy::too_many_lines,
     reason = "exhaustive SpecExprKind traversal collecting cross-CGU symbol references"
@@ -195,5 +198,68 @@ fn collect_dict_symbols(dict: &SpecDict, out: &mut BTreeSet<SymbolId>) {
         | SpecDict::Primitive { .. }
         | SpecDict::Site { .. }
         | SpecDict::Error => {}
+    }
+}
+
+pub(super) fn uf_find(parent: &mut [usize], mut x: usize) -> usize {
+    while parent[x] != x {
+        parent[x] = parent[parent[x]];
+        x = parent[x];
+    }
+    x
+}
+
+pub(super) fn uf_union(parent: &mut [usize], a: usize, b: usize) {
+    let ra = uf_find(parent, a);
+    let rb = uf_find(parent, b);
+    if ra != rb {
+        if ra < rb {
+            parent[rb] = ra;
+        } else {
+            parent[ra] = rb;
+        }
+    }
+}
+
+pub(super) fn sanitize_stem(module: &str) -> String {
+    let mut out = String::with_capacity(module.len().min(32));
+    for ch in module.chars() {
+        if out.len() >= 32 {
+            break;
+        }
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else if !out.ends_with('_') {
+            out.push('_');
+        }
+    }
+    let trimmed = out.trim_matches('_');
+    if trimmed.is_empty() {
+        "unit".into()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+pub(super) fn declare_external_symbol(mw: &mut ModuleWriter, sig: &FnSig, may_suspend: bool) {
+    let mut params = String::new();
+    for (idx, (_, pty)) in sig.params.iter().enumerate() {
+        if idx > 0 {
+            params.push_str(", ");
+        }
+        params.push_str(&pty.ir_name());
+    }
+    mw.declare_extern(
+        &sig.llvm_name,
+        &format!("declare {} @{}({params})", sig.ret.ir_name(), sig.llvm_name),
+    );
+    if may_suspend {
+        let cps_name = format!("__flick_cps_{}", sig.llvm_name);
+        let mut cps_params = params;
+        if !cps_params.is_empty() {
+            cps_params.push_str(", ");
+        }
+        cps_params.push_str("ptr");
+        mw.declare_extern(&cps_name, &format!("declare i32 @{cps_name}({cps_params})"));
     }
 }

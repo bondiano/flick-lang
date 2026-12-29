@@ -1,16 +1,24 @@
 //! Lower reachable, specialized Flick definitions into verified LLVM IR for
 //! native (`x86_64-unknown-linux-gnu`) and freestanding core `wasm32`.
 
+mod adt_eq;
 mod arena_alloc;
 mod arena_prune;
 mod bigint;
+mod boundary_adt;
+mod boundary_box;
+mod boundary_multi;
 pub mod cgu;
 mod cgu_deps;
 pub mod closure;
+mod closure_abi;
+mod closure_curry;
 mod coll_promote;
+mod coll_promote_rw;
 mod collections;
 mod collections_agg;
 mod collections_eq;
+mod collections_seq;
 pub mod cps;
 pub mod cps_analyze;
 pub mod cps_handle;
@@ -23,8 +31,14 @@ mod dense_simd_pred;
 mod dense_simd_scan;
 mod dict;
 mod dict_app;
+mod dict_lambda;
 mod dict_method;
 mod dict_structural;
+mod dict_structural_rt;
+mod dyn_analyze;
+mod dyn_handle;
+mod dyn_handle_arms;
+mod dyn_perform;
 mod emit;
 mod emit_exports;
 pub mod escape;
@@ -36,11 +50,14 @@ mod expr_ctrl;
 mod expr_eval;
 mod expr_foreign;
 mod expr_foreign_call;
+mod expr_loop_exit;
 mod expr_loop_range;
+mod expr_loop_scan;
 mod expr_match;
 mod expr_ops;
 mod expr_pat;
 mod expr_pat_bind;
+mod expr_pat_helpers;
 mod expr_record;
 mod expr_tail;
 mod expr_util;
@@ -54,7 +71,10 @@ mod ir_opt;
 mod ir_source;
 pub mod ir_writer;
 mod kernel_adt_helpers;
+mod kernel_arena;
+mod kernel_atomic;
 mod kernel_bytes;
+mod kernel_cause;
 mod kernel_collections;
 mod kernel_collections_bits;
 mod kernel_collections_ext;
@@ -62,28 +82,65 @@ mod kernel_collections_fuse;
 mod kernel_collections_hashring_ext;
 mod kernel_collections_trie_ext;
 mod kernel_collections_trie_ring;
+mod kernel_duration;
+mod kernel_duration_ops;
+mod kernel_effect;
+mod kernel_effect_cells;
+mod kernel_effect_err;
+mod kernel_effect_monad;
+mod kernel_effect_par;
+mod kernel_effect_tramp;
+mod kernel_exit;
+mod kernel_file;
 mod kernel_http;
 mod kernel_http_resp;
 mod kernel_instances;
+mod kernel_json_patch_arb;
+mod kernel_layer;
+mod kernel_layer_box;
 mod kernel_list;
 mod kernel_list_cb;
+mod kernel_list_eff;
 mod kernel_list_fold;
 mod kernel_list_init;
 mod kernel_list_scan;
 mod kernel_list_zip;
+mod kernel_nonempty_result;
 mod kernel_owned_array;
 mod kernel_par;
+mod kernel_par_fiber_ext;
 mod kernel_par_queue;
+mod kernel_par_queue_ext;
 mod kernel_par_stream;
+mod kernel_par_stream_comb;
+mod kernel_par_stream_ops;
+mod kernel_par_stream_tramp;
 mod kernel_par_tramp;
 mod kernel_prim;
+mod kernel_record_dict;
+mod kernel_record_dict_ops;
+mod kernel_record_row;
 mod kernel_ref;
+mod kernel_result;
 mod kernel_scalar;
+mod kernel_schedule;
+mod kernel_schema_bridges;
+mod kernel_schema_codec_ops;
+mod kernel_schema_fln_inspect;
+mod kernel_schema_fln_ops;
+mod kernel_schema_ops;
+mod kernel_schema_rt;
 mod kernel_seq;
+mod kernel_seq_ops;
+mod kernel_seq_tramp;
+mod kernel_seq_tramp_ext;
 mod kernel_std;
 mod kernel_stream_fuse;
 mod kernel_stream_fuse_queue;
 mod kernel_string;
+mod kernel_syncref;
+mod kernel_test;
+mod kernel_test_box;
 mod kernel_transients;
 mod no_alloc;
 mod no_alloc_span;
@@ -95,8 +152,11 @@ pub mod pattern;
 pub mod pgo;
 mod pipeline_fuse;
 mod prepare;
+mod program_index;
+mod record_dict;
 pub mod runtime_calls;
 mod runtime_calls_ext;
+mod runtime_decls;
 mod schema_dec_common;
 mod schema_fln;
 mod schema_fln_dec;
@@ -110,15 +170,18 @@ mod schema_plan;
 mod schema_plan_type;
 mod schema_rt;
 mod storage;
+mod storage_atomic;
 mod storage_layout;
 mod storage_wasm;
 pub mod tail_trampoline;
 pub mod target;
 pub mod types;
 pub mod unboxed;
+mod unboxed_box;
 mod unboxed_coerce;
 mod unboxed_emit;
 mod unboxed_eq;
+mod unboxed_unbox;
 mod unboxed_util;
 pub mod wasm_err;
 mod wasm_err_plan;
@@ -206,6 +269,7 @@ mod tests_vm_profile_fixtures;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests_wasm_abi;
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::{error, fmt, result};
 
@@ -214,12 +278,11 @@ use flick_backend_support::opt::fuse_list::FusionReport;
 use flick_backend_support::opt::transient::{TransientCaps, TransientStats};
 use flick_backend_support::specialize::arena_infer::ArenaReport;
 use flick_backend_support::specialize::defunc::{DefuncConfig, DefuncReport, defunctionalize};
-use flick_backend_support::specialize::dense_loop::collect_ownership_evidence;
 use flick_backend_support::specialize::templates::Templates;
 use flick_backend_support::specialize::transient::materialize_specialized_transients;
 use flick_backend_support::specialize::{SpecExpr, SymbolId};
 use flick_ir::memory::TypedMemoryProgram;
-use flick_ir::{OwnershipEvidence, Program, Span};
+use flick_ir::{Program, Span};
 
 use crate::component::world::WitWorld;
 use crate::runtime_assets::RuntimeUsage;
@@ -229,7 +292,10 @@ use self::cps_analyze::CpsPlan;
 use self::emit::unwrap_lambda_body;
 use self::ir_writer::{SourceIndex, SourceMapEntry, WasmImportDecl};
 use self::pattern::TypeRegistry;
-use self::prepare::{build_signatures, merge_cgu_outputs, specialize_for_target};
+pub use self::prepare::TypedMemorySummary;
+use self::prepare::{
+    build_signatures, merge_cgu_outputs, merge_ownership_evidence, specialize_for_target,
+};
 use self::tail_trampoline::TailPlan;
 use self::target::TargetProfile;
 use self::unboxed::UnboxedCatalog;
@@ -331,11 +397,11 @@ pub fn check(
 
 pub use options::{DenseSimdMode, EmitOptions};
 
-/// Validates with explicit [`EmitOptions`], optional [`TypedMemoryProgram`],
+/// Validates with explicit [`EmitOptions`], optional [`TypedMemorySummary`],
 /// and optional WIT world contract (`wasm32-component` / `wasm32-wasi`).
 pub fn check_with_wit_world(
-    program: &Program,
-    typed_memory: Option<&TypedMemoryProgram>,
+    program: Cow<'_, Program>,
+    typed_memory: Option<&TypedMemorySummary>,
     roots: &[(String, String)],
     profile: TargetProfile,
     sources: &SourceIndex,
@@ -483,9 +549,10 @@ pub fn emit_with_templates_and_profile(
     sources: &SourceIndex,
     options: EmitOptions,
 ) -> Result<EmittedModule> {
+    let summary = typed_memory.map(TypedMemorySummary::from_program);
     emit_with_wit_world(
-        program,
-        typed_memory,
+        Cow::Borrowed(program),
+        summary.as_ref(),
         templates,
         vm_profile,
         roots,
@@ -504,8 +571,8 @@ pub fn emit_with_templates_and_profile(
     reason = "full native codegen entry threading templates, memory IR, VM profile, and WIT world"
 )]
 pub fn emit_with_wit_world(
-    program: &Program,
-    typed_memory: Option<&TypedMemoryProgram>,
+    program: Cow<'_, Program>,
+    typed_memory: Option<&TypedMemorySummary>,
     templates: Option<&Templates>,
     vm_profile: Option<&pgo::CodegenProfile>,
     roots: &[(String, String)],
@@ -517,9 +584,9 @@ pub fn emit_with_wit_world(
     let (opt_cow, mut fusion_report) =
         ir_opt::maybe_optimize_program(program, roots, options.optimize_ir);
     let (fused_cow, post_fusion) =
-        pipeline_fuse::maybe_fuse_program(opt_cow.as_ref(), options.fuse_pipelines);
+        pipeline_fuse::maybe_fuse_program(opt_cow, options.fuse_pipelines);
     fusion_report.merge(post_fusion);
-    let program_cow = storage_layout::for_layout(fused_cow.as_ref());
+    let program_cow = storage_layout::for_layout(fused_cow);
     let program = program_cow.as_ref();
     let active_vm_profile = vm_profile.filter(|p| p.has_usable_entries());
     let mut specialized = specialize_for_target(
@@ -529,6 +596,7 @@ pub fn emit_with_wit_world(
         templates,
         active_vm_profile,
         options.max_specialize_instances,
+        options.optimize_ir,
     )?;
     if profile.kind == target::TargetKind::Wasm32 {
         storage_wasm::reject_wasm_arenas(program, &specialized)?;
@@ -564,10 +632,18 @@ pub fn emit_with_wit_world(
     if promoted_ring {
         catalog.force_boxed("HashRing", "HashRing");
     }
+    if options.test_mode {
+        catalog.force_boxed("Test", "AssertionFailed");
+    }
     let registry = TypeRegistry::build(program, &mut catalog);
     let sigs = build_signatures(program, &specialized, &mut catalog);
     let direct_host_services = host_services::collect_direct_host_services(&specialized, profile);
-    let cps_plan = CpsPlan::build_for_profile(&specialized, typed_memory, direct_host_services);
+    let cps_plan = CpsPlan::build_for_target_with_count(
+        &specialized,
+        typed_memory.map_or(0, |tm| tm.may_suspend_count),
+        direct_host_services,
+        profile.supports_posix_host,
+    );
     let (arena_plan, arena_report) = arena_prune::build_arena_plan(
         options.auto_arenas,
         program,
@@ -584,13 +660,12 @@ pub fn emit_with_wit_world(
         .map(|(sym, def)| (sym.clone(), unwrap_lambda_body(&def.body)))
         .collect();
     let tail_plan = TailPlan::build(&sigs, &bodies, profile.tail_strategy);
-    let module_ev: Vec<OwnershipEvidence> = program
-        .modules
-        .iter()
-        .flat_map(|m| m.exports.ownership_evidence.iter().cloned())
-        .collect();
-    let ownership_evidence = collect_ownership_evidence(typed_memory, &module_ev);
-    let wasm_fail_plan = WasmFailPlan::build(program, &specialized);
+    let ownership_evidence = merge_ownership_evidence(typed_memory, program);
+    let wasm_fail_plan = if profile.kind == target::TargetKind::Wasm32 {
+        WasmFailPlan::build(program, &specialized)
+    } else {
+        WasmFailPlan::default()
+    };
 
     let (mut cgus, exports, has_main_entry) = emit_cgu_units(
         program,
@@ -639,7 +714,19 @@ pub fn emit_with_wit_world(
         (Vec::new(), None)
     };
 
-    let (runtime_usage, source_map, wasm_imports, llvm_ir) = merge_cgu_outputs(&cgus);
+    drop(specialized);
+    drop(sigs);
+    drop(tail_plan);
+    drop(registry);
+    drop(cps_plan);
+    drop(arena_plan);
+    drop(wasm_fail_plan);
+    drop(catalog);
+    drop(ownership_evidence);
+    drop(program_cow);
+
+    let (runtime_usage, source_map, wasm_imports, llvm_ir) =
+        merge_cgu_outputs(&cgus, options.combine_cgu_ir);
 
     Ok(EmittedModule {
         profile,

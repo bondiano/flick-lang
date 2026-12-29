@@ -195,18 +195,18 @@ fn str_len(arg: Expr) -> Expr {
 fn str_slice(src: Expr, start: Expr, end: Expr) -> Expr {
     let i = int_ty();
     let st = str_ty();
-    let fn_ty = fun_ty(&[st.clone(), i.clone(), i.clone()], st.clone());
+    let fn_ty = fun_ty(&[i.clone(), i.clone(), st.clone()], st.clone());
     app(
         app(
             app(
                 global("String", "slice", fn_ty),
-                src,
-                fun_ty(&[i.clone(), i], st.clone()),
+                start,
+                fun_ty(&[i, st.clone()], st.clone()),
             ),
-            start,
-            fun_ty(&[int_ty()], st.clone()),
+            end,
+            fun_ty(slice::from_ref(&st), st.clone()),
         ),
-        end,
+        src,
         st,
     )
 }
@@ -267,7 +267,7 @@ fn std_modules() -> Vec<flick_ir::Module> {
                     "flick:String",
                     "flickSlice",
                     3,
-                    fun_ty(&[st.clone(), i.clone(), i.clone()], st.clone()),
+                    fun_ty(&[i.clone(), i.clone(), st.clone()], st.clone()),
                 ),
             ],
             Vec::new(),

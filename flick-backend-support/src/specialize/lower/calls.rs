@@ -13,11 +13,18 @@ use super::super::type_util::{
     has_free_type_vars, subst_constructor, subst_dict, subst_type,
 };
 use super::super::types::{CanonicalDict, DefKey, DictSpec, FallbackReason, ValueRep};
-use super::boxed_abi::peel_forall_fun_stages;
+use super::boxed_abi::{peel_forall_fun_stages, unwrap_task_body};
 use super::{LowerCtx, LowerMode, coerce};
 
 impl LowerCtx<'_, '_> {
     pub(crate) fn resolve_dict(&self, raw: &Dict) -> Dict {
+        if self.dict_env.is_empty() {
+            return if CanonicalDict::is_already_normal(raw) {
+                raw.clone()
+            } else {
+                normalize_dict(raw, &self.spec.index, NormLimits::default()).dict
+            };
+        }
         let substituted = subst_dict(raw, &self.dict_env);
         normalize_dict(&substituted, &self.spec.index, NormLimits::default()).dict
     }
@@ -113,14 +120,14 @@ impl LowerCtx<'_, '_> {
 
         let static_fallback = self.spec.classification.fallback_reason(&def);
         let non_concrete_arg = type_args.iter().find_map(|a| {
-            if contains_open_record(a) {
+            if self.spec.is_concrete(a) {
+                None
+            } else if contains_open_record(a) || has_free_type_vars(a) {
                 Some(FallbackReason::OpenRowPolymorphic)
             } else if contains_exists_or_module(a, &self.spec.index) {
                 Some(FallbackReason::PackedOrExistential)
             } else if contains_quantified_forall(a) {
                 Some(FallbackReason::HigherRankCallback)
-            } else if has_free_type_vars(a) {
-                Some(FallbackReason::OpenRowPolymorphic)
             } else {
                 None
             }
@@ -159,7 +166,7 @@ impl LowerCtx<'_, '_> {
         let mut runtime_dicts = Vec::new();
         for d in resolved_dicts {
             if self.spec.config.devirtualize_known_dicts
-                && let Some(canon) = CanonicalDict::from_static_with(d, &self.spec.index)
+                && let Some(canon) = CanonicalDict::from_normalized(d)
             {
                 dict_specs.push(DictSpec::Known(canon));
             } else {
@@ -277,15 +284,25 @@ impl LowerCtx<'_, '_> {
         let is_scope_run = matches!(
             &head.kind,
             SpecExprKind::CallForeign { module, name, .. }
-                if self.spec.index.items.get(&(module.clone(), name.clone())).is_some_and(|e| {
-                    matches!(
-                        e,
-                        ItemEntry::Foreign { foreign }
-                            if foreign.binding.module_export() == Some(("flick:rt", "scopeRun"))
-                    )
-                })
+                if matches!(
+                    self.spec.index.items.get(&(module.clone(), name.clone())),
+                    Some(ItemEntry::Foreign { foreign })
+                        if foreign.binding.module_export() == Some(("flick:rt", "scopeRun"))
+                )
         );
+        let is_concrete_ctor = self.mode == LowerMode::Specialized
+            && matches!(
+                &head.kind,
+                SpecExprKind::Construct { ctor, .. }
+                    if !self.spec.index.is_gadt_dict_or_existential(ctor)
+            )
+            && final_ty.is_some_and(|t| self.spec.is_concrete(t));
+        let mut head = head;
+        if is_concrete_ctor && let SpecExprKind::Construct { boxed, .. } = &mut head.kind {
+            *boxed = false;
+        }
         let head_is_boxed_abi = !is_scope_run
+            && !is_concrete_ctor
             && (matches!(
                 head.kind,
                 SpecExprKind::CallFallback { .. }
@@ -438,15 +455,5 @@ impl LowerCtx<'_, '_> {
         }
         let arg = self.lower_expr(arg_expr)?;
         Ok(self.adapt_for_boxed_cell(arg, arg_expr.span))
-    }
-}
-
-fn unwrap_task_body(mut expr: &Expr) -> Option<&Expr> {
-    loop {
-        match &expr.kind {
-            ExprKind::Task(body) => return Some(body),
-            ExprKind::Lift(inner, _) => expr = inner,
-            _ => return None,
-        }
     }
 }

@@ -8,6 +8,7 @@ mod adt;
 mod arith;
 mod branch;
 mod calls;
+mod clause_calls;
 mod extract;
 mod soundness;
 

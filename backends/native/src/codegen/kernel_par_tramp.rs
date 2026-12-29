@@ -6,10 +6,10 @@ use std::mem;
 use flick_backend_support::specialize::{
     SpecExpr, SpecExprKind, SpecParam, SpecPat, SpecializedDef, SymbolId, ValueRep,
 };
-use flick_ir::{IrType, ItemKind, Lit, Stage};
+use flick_ir::{IrType, Lit, Stage};
 
 use super::CodegenError;
-use super::closure::lower_lambda;
+use super::closure::{emit_curried_closure_call_in_fw, lower_lambda};
 use super::expr::FnLower;
 use super::ir_writer::{FuncWriter, ModuleWriter, SourceMapEntry};
 use super::numeric::LlvmVal;
@@ -19,53 +19,60 @@ use super::types::LlvmType;
 use super::unboxed::{UnboxedCatalog, emit_box_value, emit_unbox_value};
 
 impl FnLower<'_> {
-    pub(super) fn emit_scope_body_tramp(&mut self, ret_ty: LlvmType) -> String {
+    pub(super) fn emit_scope_body_tramp(&mut self, cb_ret: LlvmType, ret_ty: LlvmType) -> String {
         let name = self.fresh_tramp_name("scope_tramp", "<scope:tramp>");
         let mut fw = FuncWriter::new();
         fw.start_block("entry");
         let cl = LlvmVal::new(LlvmType::Ptr, "%cl");
-        let entry =
-            self.rt
-                .emit_load_aggregate_field(&mut fw, self.catalog, &cl, &[LlvmType::Ptr], 0);
-        let res = fw.fresh_reg("sc.res");
-        fw.emit(&format!(
-            "{res} = call {} {}(ptr %cl, ptr %scope)",
-            ret_ty.ir_name(),
-            entry.repr
-        ));
-        fw.emit(&format!("store {} {res}, ptr %out_slot", ret_ty.ir_name()));
-        fw.emit_term("ret void");
-        self.mw.push_function(&format!(
-            "define internal void @{name}(ptr %cl, ptr %scope, ptr %out_slot) {{\n{}}}",
-            fw.buf
-        ));
-        name
-    }
-
-    pub(super) fn emit_close_tramp(&mut self) -> String {
-        let name = self.fresh_tramp_name("close_tramp", "<scope:close>");
-        let mut fw = FuncWriter::new();
-        fw.start_block("entry");
-        let cl = LlvmVal::new(LlvmType::Ptr, "%cl");
-        let entry =
-            self.rt
-                .emit_load_aggregate_field(&mut fw, self.catalog, &cl, &[LlvmType::Ptr], 0);
-        let res = fw.fresh_reg("cl.ret");
-        fw.emit(&format!(
-            "{res} = call ptr {}(ptr %cl, ptr %exit)",
-            entry.repr
-        ));
-        emit_release_val(
+        let raw = emit_curried_closure_call_in_fw(
             self.catalog,
             self.mw,
             self.rt,
             &mut fw,
-            &LlvmVal::new(LlvmType::Ptr, res),
+            &cl,
+            &[LlvmVal::new(LlvmType::Ptr, "%scope")],
+            cb_ret,
         );
+        let val = super::kernel_effect_tramp::coerce_in_fw(
+            self.catalog,
+            self.mw,
+            self.rt,
+            &mut fw,
+            raw,
+            ret_ty,
+        );
+        fw.emit(&format!(
+            "store {} {}, ptr %out_slot",
+            ret_ty.ir_name(),
+            val.repr
+        ));
         fw.emit_term("ret void");
         self.mw.push_function(&format!(
-            "define internal void @{name}(ptr %cl, ptr %exit) {{\n{}}}",
-            fw.buf
+            "define internal void @{name}(ptr %cl, ptr %scope, ptr %out_slot) {{\n{fw}}}"
+        ));
+        name
+    }
+
+    pub(super) fn emit_close_tramp(&mut self, cb_ret: LlvmType) -> String {
+        let name = self.fresh_tramp_name("close_tramp", "<scope:close>");
+        let mut fw = FuncWriter::new();
+        fw.start_block("entry");
+        let cl = LlvmVal::new(LlvmType::Ptr, "%cl");
+        let res = emit_curried_closure_call_in_fw(
+            self.catalog,
+            self.mw,
+            self.rt,
+            &mut fw,
+            &cl,
+            &[LlvmVal::new(LlvmType::Ptr, "%exit")],
+            cb_ret,
+        );
+        if self.catalog.is_managed(cb_ret) {
+            emit_release_val(self.catalog, self.mw, self.rt, &mut fw, &res);
+        }
+        fw.emit_term("ret void");
+        self.mw.push_function(&format!(
+            "define internal void @{name}(ptr %cl, ptr %exit) {{\n{fw}}}"
         ));
         name
     }
@@ -75,9 +82,6 @@ impl FnLower<'_> {
         let mut fw = FuncWriter::new();
         fw.start_block("entry");
         let cl = LlvmVal::new(LlvmType::Ptr, "%cl");
-        let entry =
-            self.rt
-                .emit_load_aggregate_field(&mut fw, self.catalog, &cl, &[LlvmType::Ptr], 0);
         let elem = unpack_from_i64(
             self.catalog,
             self.mw,
@@ -90,19 +94,20 @@ impl FnLower<'_> {
         if self.catalog.is_managed(elem.ty) {
             emit_retain_val(self.catalog, self.mw, self.rt, &mut fw, &elem);
         }
-        let b = fw.fresh_reg("pr.b");
+        let b = emit_curried_closure_call_in_fw(
+            self.catalog,
+            self.mw,
+            self.rt,
+            &mut fw,
+            &cl,
+            &[elem],
+            LlvmType::I1,
+        );
         let z = fw.fresh_reg("pr.z");
-        fw.emit(&format!(
-            "{b} = call i1 {}(ptr %cl, {} {})",
-            entry.repr,
-            elem.ty.ir_name(),
-            elem.repr
-        ));
-        fw.emit(&format!("{z} = zext i1 {b} to i32"));
+        fw.emit(&format!("{z} = zext i1 {} to i32", b.repr));
         fw.emit_term(&format!("ret i32 {z}"));
         self.mw.push_function(&format!(
-            "define internal i32 @{name}(ptr %cl, i64 %ebits) {{\n{}}}",
-            fw.buf
+            "define internal i32 @{name}(ptr %cl, i64 %ebits) {{\n{fw}}}"
         ));
         name
     }
@@ -112,9 +117,6 @@ impl FnLower<'_> {
         let mut fw = FuncWriter::new();
         fw.start_block("entry");
         let cl = LlvmVal::new(LlvmType::Ptr, "%cl");
-        let entry =
-            self.rt
-                .emit_load_aggregate_field(&mut fw, self.catalog, &cl, &[LlvmType::Ptr], 0);
         let arg = unpack_from_i64(
             self.catalog,
             self.mw,
@@ -124,25 +126,19 @@ impl FnLower<'_> {
             in_ty,
             true,
         );
-        let res = fw.fresh_reg("mp.res");
-        fw.emit(&format!(
-            "{res} = call {} {}(ptr %cl, {} {})",
-            out_ty.ir_name(),
-            entry.repr,
-            arg.ty.ir_name(),
-            arg.repr
-        ));
-        let (bits, _) = pack_to_i64(
+        let res = emit_curried_closure_call_in_fw(
             self.catalog,
             self.mw,
             self.rt,
             &mut fw,
-            &LlvmVal::new(out_ty, res),
+            &cl,
+            &[arg],
+            out_ty,
         );
+        let (bits, _) = pack_to_i64(self.catalog, self.mw, self.rt, &mut fw, &res);
         fw.emit_term(&format!("ret i64 {bits}"));
         self.mw.push_function(&format!(
-            "define internal i64 @{name}(ptr %cl, i64 %ebits) {{\n{}}}",
-            fw.buf
+            "define internal i64 @{name}(ptr %cl, i64 %ebits) {{\n{fw}}}"
         ));
         name
     }
@@ -166,9 +162,6 @@ impl FnLower<'_> {
         let mut fw = FuncWriter::new();
         fw.start_block("entry");
         let cl = LlvmVal::new(LlvmType::Ptr, "%cl");
-        let entry =
-            self.rt
-                .emit_load_aggregate_field(&mut fw, self.catalog, &cl, &[LlvmType::Ptr], 0);
         let acc = fw.fresh_reg("fl.acc");
         fw.emit(&format!("{acc} = load {}, ptr %acc_slot", acc_ty.ir_name()));
         let elem = unpack_from_i64(
@@ -180,15 +173,16 @@ impl FnLower<'_> {
             elem_ty,
             true,
         );
-        let nxt_raw = fw.fresh_reg("fl.nxt");
-        fw.emit(&format!(
-            "{nxt_raw} = call {} {}(ptr %cl, {} {acc}, {} {})",
-            cl_ret_ty.ir_name(),
-            entry.repr,
-            acc_ty.ir_name(),
-            elem.ty.ir_name(),
-            elem.repr
-        ));
+        let nxt_called = emit_curried_closure_call_in_fw(
+            self.catalog,
+            self.mw,
+            self.rt,
+            &mut fw,
+            &cl,
+            &[LlvmVal::new(acc_ty, acc), elem],
+            cl_ret_ty,
+        );
+        let nxt_raw = nxt_called.repr;
         let nxt_val = if cl_ret_ty == acc_ty {
             LlvmVal::new(acc_ty, nxt_raw)
         } else if cl_ret_ty == LlvmType::Ptr {
@@ -217,8 +211,7 @@ impl FnLower<'_> {
         ));
         fw.emit_term("ret void");
         self.mw.push_function(&format!(
-            "define internal void @{name}(ptr %cl, ptr %acc_slot, i64 %ebits) {{\n{}}}",
-            fw.buf
+            "define internal void @{name}(ptr %cl, ptr %acc_slot, i64 %ebits) {{\n{fw}}}"
         ));
         name
     }
@@ -236,8 +229,7 @@ impl FnLower<'_> {
         emit_release_val(self.catalog, self.mw, self.rt, &mut fw, &val);
         fw.emit_term("ret void");
         self.mw.push_function(&format!(
-            "define internal void @{name}(ptr %acc_slot) {{\n{}}}",
-            fw.buf
+            "define internal void @{name}(ptr %acc_slot) {{\n{fw}}}"
         ));
         format!("@{name}")
     }
@@ -269,17 +261,10 @@ impl FnLower<'_> {
         whole: &SpecExpr,
         live_after: &BTreeSet<String>,
     ) -> Result<Option<LlvmVal>, CodegenError> {
-        let foreign_decl = self.program.modules.iter().find_map(|m| {
-            (m.name == module).then(|| {
-                m.items.iter().find_map(|item| match &item.kind {
-                    ItemKind::Foreign(f) if f.name == name => Some(f),
-                    _ => None,
-                })
-            })?
-        });
+        let foreign_decl = self.catalog.index.find_foreign(self.program, module, name);
         let max_missing = foreign_decl
-            .filter(|f| f.arity > 0)
-            .map(|f| f.arity.saturating_sub(args.len()));
+            .filter(|f| !f.stages.is_empty())
+            .map(|f| f.stages.len().saturating_sub(args.len()));
         if max_missing == Some(0) {
             return Ok(None);
         }
@@ -353,11 +338,27 @@ impl FnLower<'_> {
                     _ => None,
                 };
             }
+            let param_boxed =
+                matches!(whole.rep, ValueRep::Boxed) || !super::unboxed_util::is_monomorphic(&pty);
+            let param_rep = if param_boxed {
+                ValueRep::Boxed
+            } else {
+                ValueRep::Unboxed(pty.clone())
+            };
             let arg_expr = SpecExpr {
                 kind: SpecExprKind::Local(pname.clone()),
                 span,
-                ty: Some(pty.clone()),
-                rep: ValueRep::Unboxed(pty.clone()),
+                ty: (!param_boxed).then(|| pty.clone()),
+                rep: param_rep.clone(),
+            };
+            let is_last = idx + 1 == params.capacity();
+            let call_rep = if matches!(whole.rep, ValueRep::Boxed) || !is_last {
+                ValueRep::Boxed
+            } else {
+                cur_ty
+                    .as_ref()
+                    .filter(|t| super::unboxed_util::is_monomorphic(t))
+                    .map_or(ValueRep::Boxed, |t| ValueRep::Unboxed(t.clone()))
             };
             call = SpecExpr {
                 kind: SpecExprKind::App {
@@ -368,15 +369,13 @@ impl FnLower<'_> {
                 },
                 span,
                 ty: cur_ty.clone(),
-                rep: cur_ty
-                    .as_ref()
-                    .map_or(ValueRep::Boxed, |t| ValueRep::Unboxed(t.clone())),
+                rep: call_rep,
             };
             params.push(SpecParam {
                 boxed_ty: None,
                 pat: SpecPat::Bind(pname),
                 stage: Stage::Runtime,
-                rep: ValueRep::Unboxed(pty),
+                rep: param_rep,
                 binder_reps: Vec::new(),
             });
         }

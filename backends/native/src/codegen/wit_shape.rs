@@ -370,10 +370,14 @@ impl<'a> WitShapeBuilder<'a> {
                 .iter()
                 .map(|f| substitute_type(f, &subst))
                 .collect();
-            let flick_field_tys: Vec<LlvmType> = concrete_fields
-                .iter()
-                .map(|f| self.catalog.resolve_type(self.program, f))
-                .collect();
+            let flick_field_tys: Vec<LlvmType> = if !decl.params.is_empty() && !decl.error {
+                vec![LlvmType::Ptr; concrete_fields.len()]
+            } else {
+                concrete_fields
+                    .iter()
+                    .map(|f| self.catalog.resolve_type(self.program, f))
+                    .collect()
+            };
             let payload = match (exp.ty, exp.unit_field, concrete_fields.as_slice()) {
                 (Some(wit), false, [field_ty]) => Some(WitMember {
                     canonical_offset: canonical_payload,

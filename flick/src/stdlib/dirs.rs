@@ -23,7 +23,8 @@ pub fn std_dir() -> Option<PathBuf> {
     overridden_dir(IMPLICIT_PACKAGES[0]).or_else(|| READ_FROM.get().cloned())
 }
 
-pub(super) fn overridden() -> bool {
+/// Whether `FLICK_STD_PATH` stands for the implicit packages of every project.
+pub fn overridden() -> bool {
     env::var_os("FLICK_STD_PATH").is_some_and(|d| !d.is_empty())
 }
 

@@ -1,8 +1,9 @@
 //! Structural equality for unboxed aggregates.
 
+use super::adt_eq::emit_deep_ptr_eq;
 use super::ir_writer::{FuncWriter, ModuleWriter};
 use super::numeric::LlvmVal;
-use super::runtime_calls::{RuntimeEmitter, TAG_UTF16};
+use super::runtime_calls::RuntimeEmitter;
 use super::types::{AggId, LlvmType};
 use super::unboxed::{AggKind, UnboxedCatalog};
 use super::unboxed_emit::emit_extract_unboxed_field;
@@ -75,70 +76,7 @@ fn emit_ptr_eq(
     lhs: &LlvmVal,
     rhs: &LlvmVal,
 ) -> LlvmVal {
-    let slot = fw.fresh_reg("peq.slot");
-    fw.emit_alloca(&slot, "i1");
-    fw.emit(&format!("store i1 false, ptr {slot}"));
-    let same = fw.fresh_reg("peq.same");
-    let lbl_true = fw.fresh_label("peq.true");
-    let lbl_chk_null = fw.fresh_label("peq.null");
-    let lbl_chk_tag = fw.fresh_label("peq.tag");
-    let lbl_str = fw.fresh_label("peq.str");
-    let lbl_done = fw.fresh_label("peq.done");
-    fw.emit(&format!("{same} = icmp eq ptr {}, {}", lhs.repr, rhs.repr));
-    fw.emit_term(&format!(
-        "br i1 {same}, label %{lbl_true}, label %{lbl_chk_null}"
-    ));
-
-    fw.start_block(&lbl_true);
-    fw.emit(&format!("store i1 true, ptr {slot}"));
-    fw.emit_term(&format!("br label %{lbl_done}"));
-
-    fw.start_block(&lbl_chk_null);
-    let ln = fw.fresh_reg("peq.ln");
-    let rn = fw.fresh_reg("peq.rn");
-    let any_n = fw.fresh_reg("peq.anyn");
-    fw.emit(&format!("{ln} = icmp eq ptr {}, null", lhs.repr));
-    fw.emit(&format!("{rn} = icmp eq ptr {}, null", rhs.repr));
-    fw.emit(&format!("{any_n} = or i1 {ln}, {rn}"));
-    fw.emit_term(&format!(
-        "br i1 {any_n}, label %{lbl_done}, label %{lbl_chk_tag}"
-    ));
-
-    fw.start_block(&lbl_chk_tag);
-    rt.require_rc(mw);
-    let lt_ptr = fw.fresh_reg("peq.ltp");
-    let rt_ptr = fw.fresh_reg("peq.rtp");
-    let lt = fw.fresh_reg("peq.lt");
-    let rtv = fw.fresh_reg("peq.rt");
-    let l_str = fw.fresh_reg("peq.ls");
-    let r_str = fw.fresh_reg("peq.rs");
-    let both_str = fw.fresh_reg("peq.bs");
-    fw.emit(&format!(
-        "{lt_ptr} = getelementptr inbounds %flick_header, ptr {}, i32 0, i32 1",
-        lhs.repr
-    ));
-    fw.emit(&format!(
-        "{rt_ptr} = getelementptr inbounds %flick_header, ptr {}, i32 0, i32 1",
-        rhs.repr
-    ));
-    fw.emit(&format!("{lt} = load i16, ptr {lt_ptr}"));
-    fw.emit(&format!("{rtv} = load i16, ptr {rt_ptr}"));
-    fw.emit(&format!("{l_str} = icmp eq i16 {lt}, {TAG_UTF16}"));
-    fw.emit(&format!("{r_str} = icmp eq i16 {rtv}, {TAG_UTF16}"));
-    fw.emit(&format!("{both_str} = and i1 {l_str}, {r_str}"));
-    fw.emit_term(&format!(
-        "br i1 {both_str}, label %{lbl_str}, label %{lbl_done}"
-    ));
-
-    fw.start_block(&lbl_str);
-    let seq = rt.emit_utf16_eq(mw, fw, lhs, rhs, false);
-    fw.emit(&format!("store i1 {}, ptr {slot}", seq.repr));
-    fw.emit_term(&format!("br label %{lbl_done}"));
-
-    fw.start_block(&lbl_done);
-    let out = fw.fresh_reg("peq.res");
-    fw.emit(&format!("{out} = load i1, ptr {slot}"));
-    LlvmVal::new(LlvmType::I1, out)
+    emit_deep_ptr_eq(mw, rt, fw, lhs, rhs)
 }
 
 #[expect(

@@ -409,6 +409,31 @@ pub fn from_cbor_slice<'de, T: Deserialize<'de>>(bytes: &'de [u8]) -> Result<T, 
     from_slice(bytes).map_err(|e| Error::Format(e.to_string()))
 }
 
+/// Decodes CBOR from `bytes` via `cbor4ii` (borrowing map keys from `bytes`),
+/// rejecting trailing bytes and falling back to `ciborium` only if needed.
+#[cfg(feature = "cbor")]
+pub(crate) fn from_cbor_exact<T: de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
+    let reader = DeepSlice {
+        buf: bytes,
+        left: DEPTH,
+    };
+    let mut de = Deserializer::new(reader);
+    if let Ok(value) = T::deserialize(&mut de) {
+        let rem = de.into_inner().buf.len();
+        if rem != 0 {
+            return Err(format!("trailing {rem} bytes after payload"));
+        }
+        return Ok(value);
+    }
+    let mut slice = bytes;
+    let value: T =
+        from_reader_with_recursion_limit(&mut slice, DEPTH).map_err(|e| e.to_string())?;
+    if !slice.is_empty() {
+        return Err(format!("trailing {} bytes after payload", slice.len()));
+    }
+    Ok(value)
+}
+
 #[cfg(feature = "cbor")]
 fn from_slice<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, DecodeError<Never>> {
     let reader = DeepSlice {

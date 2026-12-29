@@ -235,6 +235,9 @@ fn typed_memory_program_validates_and_round_trips() {
     #[cfg(feature = "cbor")]
     {
         let cbor = typed.to_cbor().expect("encode cbor");
+        let fast: TypedMemoryProgram =
+            crate::from_cbor_slice(&cbor).expect("cbor4ii slice decode succeeds without fallback");
+        assert_eq!(fast, typed);
         let decoded = TypedMemoryProgram::from_cbor(&cbor).expect("decode cbor");
         assert_eq!(decoded, typed);
         validate_typed_memory_program(&decoded).expect("decoded cbor validates");

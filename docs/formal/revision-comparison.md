@@ -74,7 +74,7 @@ An affected function is compared when both definitions and everything they reach
 
 - **types:** `Bool`, `Int`, `Unit`, tuples, data types without recursion, type parameters;
 - **expressions:** literals, `let` of a name, `if`, `match` without guards, `not`, `&&`, `||`, comparison and `+`, `-`, unary `-` of `Int`, `==` of `Bool` and of data types whose constructors have no fields, constructors, total calls of admitted functions;
-- **calls:** a function without a contract is unfolded. One with a contract is known by its contract in `own`, as in `flick prove`, and is unfolded in `body`: a summary does not say which value it returns.
+- **calls:** a function without a contract is unfolded. One with a contract is known by its contract in `own`, as in `flick prove`, and is unfolded in `body`: a summary does not say which value it returns. Its contract holds of `Int` arguments only, so a clause that calls it must show that each integer it passes is one.
 
 Anything else that an affected function reaches makes it `incomplete` with `outside-fragment`, the place and the engine's reason:
 

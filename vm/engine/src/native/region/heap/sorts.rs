@@ -5,7 +5,8 @@
 //! What a function sees that does not order the items is the same then, too.
 //!
 //! The function is called with both items at once. Closures that have no code for
-//! that leave the sort to the interpreter.
+//! that leave the sort to the interpreter. A module has one function that sorts,
+//! whatever the number of places that do.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,115 +15,33 @@ use flick_vm_stdlib::SORT_RUN;
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use super::super::body::Body;
-use super::super::emit::emit_fuel_tick;
+use super::super::emit::{EmitContext, emit_fuel_tick};
 use super::super::emit_call_ops::{emit_stack_enter, emit_stack_leave};
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::push_ops;
 use super::super::layout::{BAILOUT_GUARD, mem0};
+use super::FN_RELEASE;
 use super::callbacks::{Locals, emit_find, emit_is_own};
-use super::counts::{address, charge_items, dup, push};
+use super::counts::charge_items;
 use super::emit::{AUX, FIRST_SLOT, bail_if, emit_closure_index, set_slot};
+use super::exits::Exits;
 use super::lists::{copy_items, emit_new};
 use super::loops::emit_check_call;
 use super::make::push_pointer;
-use super::{FN_RELEASE, cut::Cut};
 use crate::opcode::{Instr, Prepared as EnginePrepared};
 
 const EMPTY: BlockType = BlockType::Empty;
 const ITEM: i32 = 8;
 const RUN: i32 = SORT_RUN as i32 * ITEM;
 
-/// The `i32` locals of a sort besides those of a list function.
-pub(in super::super) const LOCALS: u32 = 8;
-
-/// A function that compares two items, for the closures with one code.
-pub(super) struct Comparer {
-    /// The code of the closures.
-    closure: usize,
-    captures: usize,
-    /// The code that takes the captures and both items.
-    pub(super) direct: usize,
-}
-
-/// Whether `bytecode` sorts in one of `functions`.
-pub(in super::super) fn sorts(bytecode: &EnginePrepared, functions: &BTreeSet<usize>) -> bool {
-    functions.iter().any(|&code| {
-        let instructions = &bytecode.functions[code].instructions;
-        (instructions.iter()).any(|instr| matches!(instr, Instr::ListSortBy { .. }))
-    })
-}
-
-/// The comparers that native code can call.
-pub(super) fn comparers(bytecode: &EnginePrepared, cut: &Cut) -> Vec<Comparer> {
-    let mut found: BTreeMap<usize, Comparer> = BTreeMap::new();
-    for (&(closure, captures), &direct) in &bytecode.binary_closures {
-        let takes = bytecode.functions[direct].params.len();
-        if takes == captures + 2 && !cut.at_start.contains(&direct) {
-            let comparer = Comparer {
-                closure,
-                captures,
-                direct,
-            };
-            found.insert(closure, comparer);
-        }
-    }
-    found.into_values().collect()
-}
-
-/// The function that compares two items: it takes a closure, which it leaves, the
-/// items and the place of the closure's code in `comparers`. Also returns how many
-/// stores it has.
-pub(super) fn compare(
-    comparers: &[Comparer],
-    func_index_by_code: &BTreeMap<usize, u32>,
-) -> (Body, usize) {
-    let (closure, left, right, which) = (0, 1, 2, 3);
-    let (object, counted, value) = (4, 5, 6);
-    let mut f = Body::new(4, [(2, ValType::I32), (1, ValType::I64)]);
-    for _ in 0..=comparers.len() {
-        f.instruction(&I::Block(EMPTY));
-    }
-    let count = u32::try_from(comparers.len()).expect("functions fit u32");
-    let targets: Vec<u32> = (0..count).collect();
-    push(
-        &mut f,
-        &[
-            I::LocalGet(which),
-            I::I32WrapI64,
-            I::BrTable(targets.into(), count),
-            I::End,
-        ],
-    );
-    let mut stores = 0;
-    for comparer in comparers {
-        if comparer.captures > 0 {
-            address(&mut f, closure);
-            f.instruction(&I::LocalSet(object));
-        }
-        for at in 0..comparer.captures {
-            push(
-                &mut f,
-                &[
-                    I::LocalGet(object),
-                    I::I64Load(mem0(FIRST_SLOT + 8 * at as u64, 3)),
-                    I::LocalTee(value),
-                ],
-            );
-            dup(&mut f, value, counted);
-            stores += 1;
-        }
-        push(
-            &mut f,
-            &[
-                I::LocalGet(left),
-                I::LocalGet(right),
-                I::ReturnCall(func_index_by_code[&comparer.direct]),
-                I::End,
-            ],
-        );
-    }
-    push(&mut f, &[I::Unreachable, I::End]);
-    (f, stores)
+/// One of `functions` that sorts a list, if any does.
+pub(in super::super) fn sorting(
+    bytecode: &EnginePrepared,
+    functions: &BTreeSet<usize>,
+) -> Option<usize> {
+    let sorts = |instr: &Instr| matches!(instr, Instr::ListSortBy { .. });
+    (functions.iter().copied())
+        .find(|&code| bytecode.functions[code].instructions.iter().any(sorts))
 }
 
 /// The locals of a sort. The addresses are those of items.
@@ -151,29 +70,6 @@ struct Sort {
     next: u32,
 }
 
-impl Sort {
-    fn of(em: &FnEmitter<'_, '_>, closure: u32, l: &Locals) -> Self {
-        let own = |at: u32| em.sort_locals + at;
-        Self {
-            closure,
-            which: l.others,
-            left: l.acc,
-            right: l.item,
-            result: l.result,
-            from: l.first,
-            to: l.second,
-            size: l.at,
-            last: own(0),
-            width: own(1),
-            middle: own(2),
-            end: own(3),
-            first: own(4),
-            second: own(5),
-            next: own(6),
-        }
-    }
-}
-
 /// Sets `dst` to the items of `list` in the order of the closure `cmp`.
 pub(super) fn emit(em: &mut FnEmitter<'_, '_>, dst: usize, cmp: usize, list: usize) {
     if em.ctx.heap.comparers.is_empty() {
@@ -182,41 +78,117 @@ pub(super) fn emit(em: &mut FnEmitter<'_, '_>, dst: usize, cmp: usize, list: usi
     }
     let (closure, list) = (em.slot(cmp), em.slot(list));
     let l = Locals::of(em);
-    let s = Sort::of(em, closure, &l);
-    emit_which(em, &s);
+    emit_which(em, closure, l.others);
     emit_find(em, list, &l);
     push_ops(em, &[I::LocalGet(l.len), I::I32Const(1), I::I32GtU]);
     em.push_if(EMPTY);
     emit_stack_enter(em);
     charge_items(&mut em.f, l.len);
-    emit_own(em, list, &s, l.len);
-    emit_runs(em, &s);
-    push_ops(em, &[I::LocalGet(s.size), I::LocalGet(s.width), I::I32GtU]);
-    em.push_if(EMPTY);
-    emit_passes(em, &s);
-    em.pop_end();
-    emit_stack_leave(em);
+    let sort = em.ctx.heap.sort;
     push_ops(
         em,
         &[
-            I::LocalGet(s.from),
-            I::I32Const(FIRST_SLOT as i32),
-            I::I32Sub,
-            I::LocalSet(em.s_i32_1),
+            I::LocalGet(closure),
+            I::LocalGet(list),
+            I::LocalGet(l.others),
+            I::LocalGet(l.first),
+            I::LocalGet(l.len),
+            I::Call(sort),
+            I::LocalSet(list),
         ],
     );
-    push_pointer(em);
-    em.f.instruction(&I::LocalSet(list));
+    emit_check_call(em);
+    emit_stack_leave(em);
     em.pop_end();
     em.drop_value(closure);
     em.f.instruction(&I::LocalGet(list));
     set_slot(em, dst);
 }
 
-/// Finds the comparer for the closure, or leaves the sort to the interpreter.
-fn emit_which(em: &mut FnEmitter<'_, '_>, s: &Sort) {
+/// The function that sorts: it takes a closure, which it leaves, a list, which it
+/// drops, the place of the closure's code in `comparers`, and the address and the
+/// count of the items. It counts objects like `code`, which calls it.
+pub(super) fn sort(ctx: &mut EmitContext<'_>, code: usize) -> Body {
+    debug_assert!(ctx.heap.counting.contains(&code), "a sort makes a list");
+    let (wide, narrow, float) = (5, 5 + 6, 5 + 6 + 13);
+    let f = Body::new(
+        5,
+        [(6, ValType::I64), (13, ValType::I32), (2, ValType::F64)],
+    );
+    let exits = Exits::of(&ctx.bytecode.functions[code]);
+    let mut em = FnEmitter {
+        ctx,
+        code,
+        f,
+        slots_base: 0,
+        s_i64_0: wide,
+        s_i64_1: wide + 1,
+        s_i64_2: wide + 2,
+        s_i32_0: narrow,
+        s_i32_1: narrow + 1,
+        s_i32_2: narrow + 2,
+        s_i32_3: narrow + 3,
+        s_f64_0: float,
+        s_f64_1: float + 1,
+        pattern_locals: 0,
+        cb_locals: None,
+        pc_local: narrow,
+        blocks_count: 0,
+        left_over: BTreeMap::new(),
+        exits,
+        bb_of_pc: BTreeMap::new(),
+        dispatch_depth: 0,
+        has_self_tail: false,
+        self_tail_loop_depth: 0,
+    };
+    let (list, len) = (1, 4);
+    let own = |at: u32| narrow + 4 + at;
+    let s = Sort {
+        closure: 0,
+        which: 2,
+        left: wide + 3,
+        right: wide + 4,
+        result: wide + 5,
+        from: 3,
+        to: own(0),
+        size: own(1),
+        last: own(2),
+        width: own(3),
+        middle: own(4),
+        end: own(5),
+        first: own(6),
+        second: own(7),
+        next: own(8),
+    };
+    emit_own(&mut em, list, &s, len);
+    emit_runs(&mut em, &s);
+    push_ops(
+        &mut em,
+        &[I::LocalGet(s.size), I::LocalGet(s.width), I::I32GtU],
+    );
+    em.push_if(EMPTY);
+    emit_passes(&mut em, &s);
+    em.pop_end();
+    let object = em.s_i32_1;
+    push_ops(
+        &mut em,
+        &[
+            I::LocalGet(s.from),
+            I::I32Const(FIRST_SLOT as i32),
+            I::I32Sub,
+            I::LocalSet(object),
+        ],
+    );
+    push_pointer(&mut em);
+    em.f.instruction(&I::End);
+    em.f
+}
+
+/// Sets `to` to the place of the comparer for the closure, or leaves the sort to the
+/// interpreter.
+fn emit_which(em: &mut FnEmitter<'_, '_>, closure: u32, to: u32) {
     let (code, which) = (em.s_i32_2, em.s_i32_0);
-    emit_closure_index(em, s.closure);
+    emit_closure_index(em, closure);
     push_ops(
         em,
         &[I::LocalSet(code), I::I32Const(-1), I::LocalSet(which)],
@@ -240,10 +212,7 @@ fn emit_which(em: &mut FnEmitter<'_, '_>, s: &Sort) {
     }
     push_ops(em, &[I::LocalGet(which), I::I32Const(0), I::I32LtS]);
     bail_if(em);
-    push_ops(
-        em,
-        &[I::LocalGet(which), I::I64ExtendI32U, I::LocalSet(s.which)],
-    );
+    push_ops(em, &[I::LocalGet(which), I::I64ExtendI32U, I::LocalSet(to)]);
 }
 
 /// Sets `s.from` to the items of a list that nothing else has: those of the local

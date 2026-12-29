@@ -1,7 +1,7 @@
 //! `Schema` / `Codec` / `Json` foreign call dispatch for `flick/native`.
 
 use flick_backend_support::specialize::SpecExpr;
-use flick_ir::TypeRef;
+use flick_ir::{IrType, TypeRef};
 
 use super::expr::FnLower;
 use super::numeric::LlvmVal;
@@ -12,58 +12,11 @@ use super::schema_plan::{NativeCodecKind, NativeSchemaPlan};
 use super::types::LlvmType;
 
 impl FnLower<'_> {
-    /// Zero-cost short-circuit for pure static `Schema.*` / `Codec.json` / `Codec.fln`
-    /// witness constructors before evaluating their sub-expressions.
-    pub(super) fn try_lower_pure_schema_ctor(fname: &str) -> Option<LlvmVal> {
-        match fname {
-            "schemaUnit"
-            | "schemaBool"
-            | "schemaInt"
-            | "schemaInt8"
-            | "schemaInt16"
-            | "schemaInt64"
-            | "schemaUInt8"
-            | "schemaUInt16"
-            | "schemaUInt32"
-            | "schemaUInt64"
-            | "schemaNumber"
-            | "schemaFloat32"
-            | "schemaString"
-            | "schemaBigint"
-            | "schemaNever"
-            | "schemaUnknown"
-            | "schemaList"
-            | "schemaOption"
-            | "schemaResult"
-            | "schemaRedacted"
-            | "schemaOpaque"
-            | "schemaWithGenerator"
-            | "schemaField"
-            | "schemaRecordOf"
-            | "schemaItem"
-            | "schemaTupleOf"
-            | "schemaCase"
-            | "schemaAdtOf"
-            | "schemaLazyOf"
-            | "schemaRecursive"
-            | "schemaUnboxed"
-            | "schemaLiterals"
-            | "schemaEnumTags"
-            | "schemaRefinedOf"
-            | "schemaJsonCodec"
-            | "schemaFlnCodec"
-            | "codecBool"
-            | "codecList"
-            | "codecTaggedOption" => Some(LlvmVal::new(LlvmType::Ptr, "null")),
-            _ => None,
-        }
-    }
-
     /// Lowers `Json.parse`, `Json.stringify`, `identity`, `markInert`,
     /// `Codec.encode_result`, `Codec.decode_result`, `Codec.encode`, and `Codec.decode`.
     #[expect(
         clippy::too_many_lines,
-        reason = "dispatches JSON parse/stringify and typed Codec encode/decode intrinsics"
+        reason = "dispatches JSON parse/stringify and static/dynamic Codec encode/decode"
     )]
     pub(super) fn try_lower_schema_foreign(
         &mut self,
@@ -84,6 +37,16 @@ impl FnLower<'_> {
             "identity" | "markInert" if evaled.len() == 1 => {
                 let target =
                     ret_ty.map_or(evaled[0].ty, |t| self.catalog.resolve_type(self.program, t));
+                if target == LlvmType::Ptr {
+                    return Some(
+                        self.emit_box_large_agg_if_needed(evaled[0].clone(), args[0].ty.as_ref()),
+                    );
+                }
+                if evaled[0].ty == LlvmType::Ptr
+                    && let Some(rt) = ret_ty
+                {
+                    return Some(self.emit_unbox_large_agg_if_needed(evaled[0].clone(), rt));
+                }
                 Some(self.coerce(evaled[0].clone(), target))
             }
             "jsonStringify" if evaled.len() == 1 => {
@@ -116,9 +79,9 @@ impl FnLower<'_> {
                 });
                 let res_slot = self.fw.fresh_reg("jp.res");
                 self.fw.emit_alloca(&res_slot, &out_ty.ir_name());
-                let l_ok = self.fw.fresh_label("jp.ok");
-                let l_err = self.fw.fresh_label("jp.err");
-                let l_end = self.fw.fresh_label("jp.done");
+                let l_ok = self.fw.fresh_label("jp.bb.ok");
+                let l_err = self.fw.fresh_label("jp.bb.err");
+                let l_end = self.fw.fresh_label("jp.bb.done");
                 self.fw
                     .emit_term(&format!("br i1 {ok_b}, label %{l_ok}, label %{l_err}"));
                 self.fw.start_block(&l_ok);
@@ -148,61 +111,89 @@ impl FnLower<'_> {
                     .emit(&format!("{fv} = load {}, ptr {res_slot}", out_ty.ir_name()));
                 Some(LlvmVal::new(out_ty, fv))
             }
-            "codecEncodeResult" if evaled.len() == 2 => {
-                emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[0]);
-                match self.resolve_codec_plan(args[0]) {
-                    Some(NativeCodecKind::Json(fallback_plan)) => {
-                        let plan = self.plan_from_val_expr_ty(args[1]).unwrap_or(fallback_plan);
-                        Some(self.emit_json_encode_call(&plan, &evaled[1], ret_ty))
-                    }
-                    Some(NativeCodecKind::Fln(fallback_plan)) => {
-                        let plan = self.plan_from_val_expr_ty(args[1]).unwrap_or(fallback_plan);
-                        Some(self.emit_fln_val_encode_call(&plan, &evaled[1], ret_ty))
-                    }
-                    None => {
-                        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[1]);
-                        let msg = self.rt.emit_utf16_literal(
-                            self.mw,
-                            &mut self.fw,
-                            "dynamic codec encode fallback",
-                        );
-                        Some(self.emit_schema_error_result(msg, "(root)", ret_ty))
-                    }
+            "codecEncodeResult" | "codecDecodeResult" if evaled.len() == 2 => {
+                let is_enc = fname == "codecEncodeResult";
+                let structural = self.resolve_codec_structural(args[0]);
+                if matches!(structural, Some(NativeCodecKind::Fln(_)))
+                    || self.codec_expr_is_fln(args[0], ret_ty)
+                {
+                    return Some(if is_enc {
+                        self.emit_rt_fln_encode_call(
+                            &evaled[0],
+                            &evaled[1],
+                            args[1].ty.as_ref(),
+                            ret_ty,
+                        )
+                    } else {
+                        self.emit_rt_fln_decode_call(&evaled[0], &evaled[1], ret_ty)
+                    });
                 }
-            }
-            "codecDecodeResult" if evaled.len() == 2 => {
-                emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[0]);
-                match self.resolve_codec_plan(args[0]) {
-                    Some(NativeCodecKind::Json(fallback_plan)) => {
-                        let plan = self.plan_from_result_ok_ty(ret_ty).unwrap_or(fallback_plan);
-                        Some(self.emit_json_decode_call(&plan, &evaled[1], ret_ty))
-                    }
-                    Some(NativeCodecKind::Fln(fallback_plan)) => {
-                        let plan = self.plan_from_result_ok_ty(ret_ty).unwrap_or(fallback_plan);
-                        Some(self.emit_fln_val_decode_call(&plan, &evaled[1], ret_ty))
-                    }
-                    None => {
-                        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[1]);
-                        let msg = self.rt.emit_utf16_literal(
-                            self.mw,
-                            &mut self.fw,
-                            "dynamic codec decode fallback",
-                        );
-                        Some(self.emit_schema_error_result(msg, "(root)", ret_ty))
-                    }
+                if let Some(NativeCodecKind::Json(plan)) = structural {
+                    return Some(if is_enc {
+                        self.emit_json_encode_fast_or_rt(
+                            &evaled[0],
+                            &plan,
+                            &evaled[1],
+                            args[1].ty.as_ref(),
+                            ret_ty,
+                        )
+                    } else {
+                        self.emit_json_decode_fast_or_rt(&evaled[0], &plan, &evaled[1], ret_ty)
+                    });
                 }
+                Some(if is_enc {
+                    self.emit_rt_json_encode_call(
+                        &evaled[0],
+                        &evaled[1],
+                        args[1].ty.as_ref(),
+                        ret_ty,
+                    )
+                } else {
+                    self.emit_rt_json_decode_call(&evaled[0], &evaled[1], ret_ty)
+                })
             }
             _ => None,
         }
     }
 
-    fn emit_json_encode_call(
+    pub(super) fn codec_expr_is_fln(
+        &self,
+        codec_expr: &SpecExpr,
+        ret_ty: Option<&TypeRef>,
+    ) -> bool {
+        if let Some(ct) = codec_expr.ty.as_ref()
+            && let IrType::Named { args, .. } = &*self.unfold_ty(ct)
+            && args.iter().any(|a| {
+                matches!(
+                    &*self.unfold_ty(a),
+                    IrType::Named { module, name, .. } if module == "Fln" && name == "Value"
+                )
+            })
+        {
+            return true;
+        }
+        if let Some(rt) = ret_ty
+            && let IrType::Named { args, .. } = &*self.unfold_ty(rt)
+            && args.len() == 2
+            && matches!(
+                &*self.unfold_ty(&args[1]),
+                IrType::Named { module, name, .. } if module == "Fln" && name == "Value"
+            )
+        {
+            return true;
+        }
+        false
+    }
+
+    fn emit_json_encode_fast_or_rt(
         &mut self,
+        codec_val: &LlvmVal,
         plan: &NativeSchemaPlan,
         val: &LlvmVal,
+        val_ty: Option<&TypeRef>,
         ret_ty: Option<&TypeRef>,
     ) -> LlvmVal {
-        self.rt.require_json(self.mw);
+        self.rt.require_schema_rt(self.mw);
         let enc_fn = ensure_json_encoder(self.catalog, self.mw, self.rt, plan);
         let coerced = self.coerce(val.clone(), plan.llvm_type());
         let stack = self.fw.fresh_reg("je.stk");
@@ -218,18 +209,19 @@ impl FnLower<'_> {
             coerced.ty.ir_name(),
             coerced.repr
         ));
-        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &coerced);
         let out_ty = ret_ty.map_or(LlvmType::Ptr, |t| {
             self.catalog.resolve_type(self.program, t)
         });
         let res_slot = self.fw.fresh_reg("je.res");
         self.fw.emit_alloca(&res_slot, &out_ty.ir_name());
-        let l_ok = self.fw.fresh_label("je.ok");
-        let l_err = self.fw.fresh_label("je.err");
-        let l_end = self.fw.fresh_label("je.done");
+        let l_ok = self.fw.fresh_label("je.bb.ok");
+        let l_err = self.fw.fresh_label("je.bb.err");
+        let l_end = self.fw.fresh_label("je.bb.done");
         self.fw
             .emit_term(&format!("br i1 {ok}, label %{l_ok}, label %{l_err}"));
         self.fw.start_block(&l_ok);
+        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &coerced);
+        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, codec_val);
         let doc = self.fw.fresh_reg("je.doc");
         self.fw.emit(&format!(
             "{doc} = call ptr @flick_jbuf_finish_json(ptr {jbuf})"
@@ -245,15 +237,12 @@ impl FnLower<'_> {
         self.fw.start_block(&l_err);
         self.fw
             .emit(&format!("call void @flick_jbuf_dispose(ptr {jbuf})"));
-        let msg = self
-            .rt
-            .emit_utf16_literal(self.mw, &mut self.fw, "JSON encode failed");
-        let err_v = self.emit_schema_error_result(msg, "", ret_ty);
-        let err_c = self.coerce(err_v, out_ty);
+        let fb = self.emit_rt_json_encode_call(codec_val, &coerced, val_ty, ret_ty);
+        let fb_c = self.coerce(fb, out_ty);
         self.fw.emit(&format!(
             "store {} {}, ptr {res_slot}",
             out_ty.ir_name(),
-            err_c.repr
+            fb_c.repr
         ));
         self.fw.emit_term(&format!("br label %{l_end}"));
         self.fw.start_block(&l_end);
@@ -263,13 +252,14 @@ impl FnLower<'_> {
         LlvmVal::new(out_ty, fv)
     }
 
-    fn emit_json_decode_call(
+    fn emit_json_decode_fast_or_rt(
         &mut self,
+        codec_val: &LlvmVal,
         plan: &NativeSchemaPlan,
         input: &LlvmVal,
         ret_ty: Option<&TypeRef>,
     ) -> LlvmVal {
-        self.rt.require_json(self.mw);
+        self.rt.require_schema_rt(self.mw);
         let dec_fn = ensure_json_decoder(self.catalog, self.mw, self.rt, plan);
         let doc = self.coerce(input.clone(), LlvmType::Ptr);
         let root = self.fw.fresh_reg("jd.root");
@@ -285,18 +275,19 @@ impl FnLower<'_> {
             "{ok} = call i1 @{dec_fn}(ptr {}, i32 {root}, ptr {val_slot})",
             doc.repr
         ));
-        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &doc);
         let out_ty = ret_ty.map_or(LlvmType::Ptr, |t| {
             self.catalog.resolve_type(self.program, t)
         });
         let res_slot = self.fw.fresh_reg("jd.res");
         self.fw.emit_alloca(&res_slot, &out_ty.ir_name());
-        let l_ok = self.fw.fresh_label("jd.ok");
-        let l_err = self.fw.fresh_label("jd.err");
-        let l_end = self.fw.fresh_label("jd.done");
+        let l_ok = self.fw.fresh_label("jd.bb.ok");
+        let l_err = self.fw.fresh_label("jd.bb.err");
+        let l_end = self.fw.fresh_label("jd.bb.done");
         self.fw
             .emit_term(&format!("br i1 {ok}, label %{l_ok}, label %{l_err}"));
         self.fw.start_block(&l_ok);
+        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &doc);
+        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, codec_val);
         let loaded = self.fw.fresh_reg("jd.lv");
         self.fw.emit(&format!(
             "{loaded} = load {}, ptr {val_slot}",
@@ -311,15 +302,12 @@ impl FnLower<'_> {
         ));
         self.fw.emit_term(&format!("br label %{l_end}"));
         self.fw.start_block(&l_err);
-        let msg = self
-            .rt
-            .emit_utf16_literal(self.mw, &mut self.fw, "JSON decode failed");
-        let err_v = self.emit_schema_error_result(msg, "", ret_ty);
-        let err_c = self.coerce(err_v, out_ty);
+        let fb = self.emit_rt_json_decode_call(codec_val, &doc, ret_ty);
+        let fb_c = self.coerce(fb, out_ty);
         self.fw.emit(&format!(
             "store {} {}, ptr {res_slot}",
             out_ty.ir_name(),
-            err_c.repr
+            fb_c.repr
         ));
         self.fw.emit_term(&format!("br label %{l_end}"));
         self.fw.start_block(&l_end);
@@ -327,5 +315,121 @@ impl FnLower<'_> {
         self.fw
             .emit(&format!("{fv} = load {}, ptr {res_slot}", out_ty.ir_name()));
         LlvmVal::new(out_ty, fv)
+    }
+
+    pub(super) fn emit_rt_json_encode_call(
+        &mut self,
+        codec: &LlvmVal,
+        val: &LlvmVal,
+        val_ty: Option<&TypeRef>,
+        ret_ty: Option<&TypeRef>,
+    ) -> LlvmVal {
+        self.rt.require_schema_rt(self.mw);
+        let cp = self.coerce(codec.clone(), LlvmType::Ptr);
+        let boxed = self.emit_box_large_agg_if_needed(val.clone(), val_ty);
+        let stack = self.fw.fresh_reg("rje.stk");
+        let jbuf = self.fw.fresh_reg("rje.buf");
+        let ps = self.fw.fresh_reg("rje.p");
+        let ms = self.fw.fresh_reg("rje.m");
+        self.fw.emit_alloca(&stack, "[2048 x i16]");
+        self.fw.emit_alloca(&jbuf, "{ ptr, i32, i32, i32 }");
+        self.fw.emit_alloca(&ps, "ptr");
+        self.fw.emit_alloca(&ms, "ptr");
+        self.fw.emit(&format!("store ptr null, ptr {ps}"));
+        self.fw.emit(&format!("store ptr null, ptr {ms}"));
+        self.fw.emit(&format!(
+            "call void @flick_jbuf_init(ptr {jbuf}, ptr {stack}, i32 2048)"
+        ));
+        let ok = self.fw.fresh_reg("rje.ok");
+        self.fw.emit(&format!(
+            "{ok} = call i1 @flick_codec_rt_encode_json(ptr {}, ptr {}, ptr {jbuf}, ptr {ps}, ptr {ms})",
+            cp.repr, boxed.repr
+        ));
+        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &cp);
+        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &boxed);
+        let out_ty = ret_ty.map_or(LlvmType::Ptr, |t| {
+            self.catalog.resolve_type(self.program, t)
+        });
+        let slot = self.fw.fresh_reg("rje.res");
+        self.fw.emit_alloca(&slot, &out_ty.ir_name());
+        let l_ok = self.fw.fresh_label("rje.ok");
+        let l_err = self.fw.fresh_label("rje.err");
+        let l_end = self.fw.fresh_label("rje.end");
+        self.fw
+            .emit_term(&format!("br i1 {ok}, label %{l_ok}, label %{l_err}"));
+        self.fw.start_block(&l_ok);
+        let doc = self.fw.fresh_reg("rje.doc");
+        self.fw.emit(&format!(
+            "{doc} = call ptr @flick_jbuf_finish_json(ptr {jbuf})"
+        ));
+        let ok_v = self.emit_schema_result(true, LlvmVal::new(LlvmType::Ptr, doc), ret_ty);
+        let ok_c = self.coerce(ok_v, out_ty);
+        self.fw.emit(&format!(
+            "store {} {}, ptr {slot}",
+            out_ty.ir_name(),
+            ok_c.repr
+        ));
+        self.fw.emit_term(&format!("br label %{l_end}"));
+        self.fw.start_block(&l_err);
+        self.fw
+            .emit(&format!("call void @flick_jbuf_dispose(ptr {jbuf})"));
+        let pm = self.fw.fresh_reg("rje.pm");
+        let pp = self.fw.fresh_reg("rje.pp");
+        self.fw.emit(&format!("{pm} = load ptr, ptr {ms}"));
+        self.fw.emit(&format!("{pp} = load ptr, ptr {ps}"));
+        let err_v = self.emit_schema_error_result_vals(
+            LlvmVal::new(LlvmType::Ptr, pm),
+            LlvmVal::new(LlvmType::Ptr, pp),
+            ret_ty,
+        );
+        let err_c = self.coerce(err_v, out_ty);
+        self.fw.emit(&format!(
+            "store {} {}, ptr {slot}",
+            out_ty.ir_name(),
+            err_c.repr
+        ));
+        self.fw.emit_term(&format!("br label %{l_end}"));
+        self.fw.start_block(&l_end);
+        let fv = self.fw.fresh_reg("rje.v");
+        self.fw
+            .emit(&format!("{fv} = load {}, ptr {slot}", out_ty.ir_name()));
+        LlvmVal::new(out_ty, fv)
+    }
+
+    pub(super) fn emit_rt_json_decode_call(
+        &mut self,
+        codec: &LlvmVal,
+        input: &LlvmVal,
+        ret_ty: Option<&TypeRef>,
+    ) -> LlvmVal {
+        self.rt.require_schema_rt(self.mw);
+        let cp = self.coerce(codec.clone(), LlvmType::Ptr);
+        let doc = self.coerce(input.clone(), LlvmType::Ptr);
+        let root = self.fw.fresh_reg("rjd.rt");
+        self.fw.emit(&format!(
+            "{root} = call i32 @flick_json_root(ptr {})",
+            doc.repr
+        ));
+        let os = self.fw.fresh_reg("rjd.o");
+        let ps = self.fw.fresh_reg("rjd.p");
+        let ms = self.fw.fresh_reg("rjd.m");
+        self.fw.emit_alloca(&os, "ptr");
+        self.fw.emit_alloca(&ps, "ptr");
+        self.fw.emit_alloca(&ms, "ptr");
+        self.fw.emit(&format!("store ptr null, ptr {os}"));
+        self.fw.emit(&format!("store ptr null, ptr {ps}"));
+        self.fw.emit(&format!("store ptr null, ptr {ms}"));
+        let ok = self.fw.fresh_reg("rjd.ok");
+        self.fw.emit(&format!(
+            "{ok} = call i1 @flick_codec_rt_decode_json(ptr {}, ptr {}, i32 {root}, ptr {os}, ptr {ps}, ptr {ms})",
+            cp.repr, doc.repr
+        ));
+        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &cp);
+        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &doc);
+        let ok_ty = ret_ty.and_then(|t| match &*self.unfold_ty(t) {
+            IrType::Named { args, .. } if args.len() == 2 => Some(args[1].clone()),
+            _ => None,
+        });
+        self.emit_rt_codec_result(&ok, &os, &ps, &ms, ok_ty.as_ref(), ret_ty)
     }
 }

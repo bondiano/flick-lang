@@ -2,7 +2,6 @@
 //! `Ref`, `Math.*`, `Number`, `intTruncate`, `Host.*`) for `flick/native`.
 
 use flick_backend_support::specialize::SpecExpr;
-use flick_ir::{Binding, ItemKind};
 
 use super::closure::lower_closure_call;
 use super::expr::FnLower;
@@ -13,17 +12,10 @@ use super::unboxed::emit_extract_unboxed_field;
 
 impl FnLower<'_> {
     fn lookup_foreign_global(&self, module: &str, name: &str) -> Option<String> {
-        self.program.modules.iter().find_map(|m| {
-            (m.name == module).then(|| {
-                m.items.iter().find_map(|item| match &item.kind {
-                    ItemKind::Foreign(f) if f.name == name => match &f.binding {
-                        Binding::Global { name: g } => Some(g.clone()),
-                        _ => None,
-                    },
-                    _ => None,
-                })
-            })?
-        })
+        self.catalog
+            .index
+            .lookup_foreign_global(module, name)
+            .map(str::to_owned)
     }
 
     /// Lowers extended stdlib & global math foreigns (`seqOfList`, `stringToNumber`,
@@ -37,22 +29,63 @@ impl FnLower<'_> {
         module: &str,
         name: &str,
         evaled: &[LlvmVal],
+        raw_args: &[&SpecExpr],
         whole: &SpecExpr,
     ) -> Option<LlvmVal> {
         let ret_ty = whole.ty.as_ref();
         if let Some(global) = self.lookup_foreign_global(module, name)
-            && let Some(val) = self.try_lower_global_math(&global, evaled)
+            && let Some(val) = self.try_lower_global_math(&global, evaled, raw_args)
         {
             return Some(val);
         }
         let (fmod, fname) = self.lookup_foreign_binding(module, name)?;
         match (fmod.as_str(), fname.as_str()) {
-            ("flick:rt", "seqOfList") if evaled.len() == 1 => Some(evaled[0].clone()),
+            ("flick:Clock", "flickCurrentTimeNanos" | "flickMonotonicTimeNanos")
+                if evaled.len() <= 1 && self.rt.profile.supports_posix_host =>
+            {
+                Some(self.emit_posix_time_nanos(fname == "flickMonotonicTimeNanos"))
+            }
+            ("flick:Random", "withSeed") if evaled.len() == 2 => {
+                if !self.rt.profile.supports_posix_host {
+                    return None;
+                }
+                self.rt.require_par_stream(self.mw);
+                self.mw.declare_extern(
+                    "flick_effect_with_seed",
+                    "declare i64 @flick_effect_with_seed(double, ptr, ptr)",
+                );
+                let seed = self.coerce(evaled[0].clone(), LlvmType::F64);
+                let out_ty = ret_ty.map_or(LlvmType::Ptr, |t| {
+                    self.catalog.resolve_type(self.program, t)
+                });
+                let tr = self.emit_eff_thunk_tramp(out_ty);
+                let bits = self.fw.fresh_reg("ws.bits");
+                self.fw.emit(&format!(
+                    "{bits} = call i64 @flick_effect_with_seed(double {}, ptr @{tr}, ptr {})",
+                    seed.repr, evaled[1].repr
+                ));
+                Some(super::kernel_par_tramp::unpack_from_i64(
+                    self.catalog,
+                    self.mw,
+                    self.rt,
+                    &mut self.fw,
+                    &bits,
+                    out_ty,
+                    true,
+                ))
+            }
             ("flick:rt", "intTruncate") if evaled.len() == 1 => {
                 let f = self.coerce(evaled[0].clone(), LlvmType::F64);
+                self.rt.usage.mark_numeric();
+                self.mw.declare_extern(
+                    "flick_f64_to_i32_wrap",
+                    "declare i32 @flick_f64_to_i32_wrap(double) nounwind willreturn",
+                );
                 let out = self.fw.fresh_reg("itrunc");
-                self.fw
-                    .emit(&format!("{out} = fptosi double {} to i32", f.repr));
+                self.fw.emit(&format!(
+                    "{out} = call i32 @flick_f64_to_i32_wrap(double {})",
+                    f.repr
+                ));
                 Some(LlvmVal::new(LlvmType::I32, out))
             }
             ("flick:rt", "stringToNumber" | "numberParse") if evaled.len() == 1 => {
@@ -117,34 +150,18 @@ impl FnLower<'_> {
             }
             ("flick:rt", "refGet") if evaled.len() == 1 => {
                 self.rt.require_array(self.mw);
-                self.mw.declare_extern(
-                    "flick_ref_get_ptr",
-                    "declare ptr @flick_ref_get_ptr(ptr nocapture readonly) nounwind",
-                );
                 let r = self.coerce(evaled[0].clone(), LlvmType::Ptr);
-                let out = self.fw.fresh_reg("ref.get");
-                self.fw.emit(&format!(
-                    "{out} = call ptr @flick_ref_get_ptr(ptr {})",
-                    r.repr
-                ));
-                emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &r);
                 let rty = ret_ty.map_or(LlvmType::Ptr, |t| {
                     self.catalog.resolve_type(self.program, t)
                 });
-                Some(self.coerce(LlvmVal::new(LlvmType::Ptr, out), rty))
+                let out = self.emit_ref_get_typed(&r, rty);
+                emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &r);
+                Some(out)
             }
             ("flick:rt", "refSet") if evaled.len() == 2 => {
                 self.rt.require_array(self.mw);
-                self.mw.declare_extern(
-                    "flick_ref_set_ptr",
-                    "declare void @flick_ref_set_ptr(ptr, ptr) nounwind",
-                );
                 let r = self.coerce(evaled[0].clone(), LlvmType::Ptr);
-                let v = self.coerce(evaled[1].clone(), LlvmType::Ptr);
-                self.fw.emit(&format!(
-                    "call void @flick_ref_set_ptr(ptr {}, ptr {})",
-                    r.repr, v.repr
-                ));
+                self.emit_ref_set_typed(&r, &evaled[1]);
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &r);
                 Some(LlvmVal::unit())
             }
@@ -160,27 +177,12 @@ impl FnLower<'_> {
             }
             ("flick:rt", "refModify") if evaled.len() == 2 => {
                 self.rt.require_array(self.mw);
-                self.mw.declare_extern(
-                    "flick_ref_get_ptr",
-                    "declare ptr @flick_ref_get_ptr(ptr nocapture readonly) nounwind",
-                );
-                self.mw.declare_extern(
-                    "flick_ref_set_ptr",
-                    "declare void @flick_ref_set_ptr(ptr, ptr) nounwind",
-                );
                 let r = self.coerce(evaled[0].clone(), LlvmType::Ptr);
                 let f = self.coerce(evaled[1].clone(), LlvmType::Ptr);
-                let cur = self.fw.fresh_reg("ref.cur");
-                self.fw.emit(&format!(
-                    "{cur} = call ptr @flick_ref_get_ptr(ptr {})",
-                    r.repr
-                ));
-                let pair = lower_closure_call(
-                    self,
-                    &f,
-                    &[LlvmVal::new(LlvmType::Ptr, cur)],
-                    LlvmType::Ptr,
-                );
+                let (cb_param, cb_ret) =
+                    self.resolve_cb_param_ret(raw_args[1], LlvmType::Ptr, LlvmType::Ptr);
+                let cur = self.emit_ref_get_typed(&r, cb_param);
+                let pair = lower_closure_call(self, &f, &[cur], cb_ret);
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &f);
                 let (res_v, next_v) = if let LlvmType::Agg(agg_id) = pair.ty {
                     let a =
@@ -216,11 +218,7 @@ impl FnLower<'_> {
                     emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &pair);
                     (a, b)
                 };
-                let next_ptr = self.coerce(next_v, LlvmType::Ptr);
-                self.fw.emit(&format!(
-                    "call void @flick_ref_set_ptr(ptr {}, ptr {})",
-                    r.repr, next_ptr.repr
-                ));
+                self.emit_ref_set_typed(&r, &next_v);
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &r);
                 let rty = ret_ty.map_or(LlvmType::Ptr, |t| {
                     self.catalog.resolve_type(self.program, t)
@@ -280,6 +278,9 @@ impl FnLower<'_> {
             ("flick:rt", "platformArgs") if self.rt.profile.supports_posix_host => {
                 Some(self.emit_posix_args())
             }
+            ("flick:rt", "platformVars") if self.rt.profile.supports_posix_host => {
+                Some(self.emit_posix_env_vars(ret_ty))
+            }
             ("flick:Clock", "flickCurrentTimeMillis") if self.rt.profile.supports_posix_host => {
                 self.rt.usage.mark_posix();
                 self.mw.declare_extern(
@@ -307,15 +308,22 @@ impl FnLower<'_> {
         }
     }
 
-    fn try_lower_global_math(&mut self, global: &str, evaled: &[LlvmVal]) -> Option<LlvmVal> {
+    fn try_lower_global_math(
+        &mut self,
+        global: &str,
+        evaled: &[LlvmVal],
+        raw_args: &[&SpecExpr],
+    ) -> Option<LlvmVal> {
+        let arg0_ty = raw_args.first().and_then(|a| a.ty.as_ref());
         if global == "BigInt" && evaled.len() == 1 {
-            return Some(self.emit_int_to_bigint(&evaled[0], None));
+            return Some(self.emit_int_to_bigint(&evaled[0], arg0_ty));
         }
         if global == "String" && evaled.len() == 1 && evaled[0].ty == LlvmType::Ptr {
             return Some(self.emit_bigint_to_string(&evaled[0]));
         }
         if global == "Number" && evaled.len() == 1 {
-            let v = &evaled[0];
+            let v_owned = self.unbox_scalar_if_ptr(&evaled[0], arg0_ty);
+            let v = &v_owned;
             return match v.ty {
                 LlvmType::Ptr => Some(self.emit_bigint_to_f64(v)),
                 LlvmType::F64 => Some(v.clone()),
@@ -337,14 +345,29 @@ impl FnLower<'_> {
                 _ => None,
             };
         }
+        if matches!(global, "Math.log" | "Math.round") && evaled.len() == 1 {
+            let x = self.coerce(evaled[0].clone(), LlvmType::F64);
+            let sym = if global == "Math.log" {
+                "flick_f64_log"
+            } else {
+                "flick_f64_round"
+            };
+            self.rt.usage.mark_numeric();
+            self.mw.declare_extern(
+                sym,
+                &format!("declare double @{sym}(double) nounwind willreturn"),
+            );
+            let r = self.fw.fresh_reg("mfn");
+            self.fw
+                .emit(&format!("{r} = call double @{sym}(double {})", x.repr));
+            return Some(LlvmVal::new(LlvmType::F64, r));
+        }
         let unary_intrinsic = match global {
             "Math.floor" => Some("llvm.floor.f64"),
             "Math.ceil" => Some("llvm.ceil.f64"),
-            "Math.round" => Some("llvm.round.f64"),
             "Math.trunc" => Some("llvm.trunc.f64"),
             "Math.abs" => Some("llvm.fabs.f64"),
             "Math.sqrt" => Some("llvm.sqrt.f64"),
-            "Math.log" => Some("llvm.log.f64"),
             "Math.exp" => Some("llvm.exp.f64"),
             "Math.sin" => Some("llvm.sin.f64"),
             "Math.cos" => Some("llvm.cos.f64"),

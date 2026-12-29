@@ -61,7 +61,7 @@ pub(super) fn emit_dec_list(
         fw,
         &len,
         &len,
-        elem_ty,
+        elem_storage,
         elem_size,
         elem_kind,
         TAG_LIST,

@@ -2,9 +2,10 @@
 //! lowering for the LLVM native backend.
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 
 use flick_backend_support::specialize::{SpecExpr, SpecExprKind};
-use flick_ir::StorageOp;
+use flick_ir::{AtomicAccess, Stage, StorageOp};
 
 use super::CodegenError;
 use super::collections::{
@@ -14,7 +15,9 @@ use super::expr::FnLower;
 use super::numeric::LlvmVal;
 use super::ownership::{collect_used_locals, emit_release_val};
 use super::runtime_calls::{TAG_ARRAY, TAG_LIST};
-use super::storage_layout::{array_elem_type_from_expr, local_record_slot};
+use super::storage_layout::{
+    array_elem_type_from_expr, is_atomic_record_layout, local_record_slot, storage_layout_of,
+};
 use super::types::LlvmType;
 
 impl FnLower<'_> {
@@ -52,6 +55,9 @@ impl FnLower<'_> {
         if let Some(val) = self.try_lower_dense_storage_access(op, args, whole, live_after)? {
             return Ok(val);
         }
+        if let Some(val) = self.try_lower_slot_storage(op, args, whole, live_after)? {
+            return Ok(val);
+        }
         match (op, args) {
             (StorageOp::Region { .. }, [body]) => {
                 self.rt.require_array(self.mw);
@@ -64,8 +70,29 @@ impl FnLower<'_> {
                 }
                 Ok(out)
             }
-            (StorageOp::RegionParam { .. } | StorageOp::AtOnce, [body]) => {
+            (StorageOp::RegionParam { .. } | StorageOp::AtOnce | StorageOp::Transfer, [body]) => {
                 self.lower_expr_live(body, live_after)
+            }
+            (StorageOp::Borrow { .. }, [val_expr, cb_expr]) => {
+                let call = SpecExpr {
+                    kind: SpecExprKind::App {
+                        func: Box::new(cb_expr.clone()),
+                        arg: Box::new(val_expr.clone()),
+                        stage: Stage::Runtime,
+                        arg_first: false,
+                    },
+                    span: whole.span,
+                    ty: whole.ty.clone(),
+                    rep: whole.rep.clone(),
+                };
+                let out = self.lower_app(&call, live_after)?;
+                let target_ty = super::types::llvm_type_of_rep_unboxed(
+                    self.program,
+                    self.catalog,
+                    &whole.rep,
+                    whole.ty.as_ref(),
+                );
+                Ok(self.coerce(out, target_ty))
             }
             (StorageOp::Alloc { labels, .. }, values) if labels.len() == values.len() => {
                 // Store each field in an 8-byte slot inside a `flick_array_t` (using boxed ptrs
@@ -85,6 +112,9 @@ impl FnLower<'_> {
                     evaled.push(ev);
                 }
                 self.wasm_truncate_temps(tmark);
+                if is_atomic_record_layout(whole.ty.as_ref()) {
+                    return self.lower_atomic_record_alloc(labels, evaled, whole);
+                }
                 let boxed_slots = self.local_record_boxed_slots(whole.ty.as_ref());
                 let elem_size = 8u32;
                 let elem_kind = u32::from(boxed_slots);
@@ -94,6 +124,30 @@ impl FnLower<'_> {
                     "{arr} = call ptr @flick_array_new(i32 {count}, i32 {count}, i32 {elem_size}, i32 {elem_kind}, i16 {TAG_ARRAY})"
                 ));
                 let arr_val = LlvmVal::new(LlvmType::Ptr, arr);
+                if boxed_slots
+                    && let Some(ty) = whole.ty.as_ref()
+                    && let Some(layout) = storage_layout_of(ty)
+                    && layout.tail.is_none()
+                    && layout.fields.len() == values.len()
+                {
+                    let cstrs: Vec<String> = layout
+                        .fields
+                        .iter()
+                        .map(|(fname, _)| format!("ptr {}", self.intern_cstr(fname)))
+                        .collect();
+                    let tbl_id = self.mw.source_map.len() + self.mw.globals.len();
+                    let tbl_sym = format!("@.lrlbl.{tbl_id}");
+                    let _ = writeln!(
+                        self.mw.globals,
+                        "{tbl_sym} = private unnamed_addr constant [{} x ptr] [{}]",
+                        cstrs.len(),
+                        cstrs.join(", ")
+                    );
+                    self.fw.emit(&format!(
+                        "call void @flick_array_set_field_keys(ptr {}, ptr {tbl_sym})",
+                        arr_val.repr
+                    ));
+                }
                 for (label, val) in labels.iter().zip(evaled) {
                     let (slot_idx, fty_ref) =
                         local_record_slot(whole.ty.as_ref(), label, false, whole.span)?;
@@ -121,7 +175,28 @@ impl FnLower<'_> {
                 }
                 Ok(arr_val)
             }
-            (StorageOp::Load { field, .. }, [receiver]) => {
+            (
+                StorageOp::Load { field, .. }
+                | StorageOp::Atomic {
+                    field,
+                    access: AtomicAccess::Load(_),
+                    ..
+                },
+                [receiver],
+            ) => {
+                if is_atomic_record_layout(receiver.ty.as_ref()) {
+                    let (rec, rel_rec) = self.borrow_expr(receiver, live_after)?;
+                    let out = self.lower_atomic_record_load(
+                        &rec,
+                        receiver.ty.as_ref(),
+                        field,
+                        whole.span,
+                    )?;
+                    if rel_rec {
+                        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &rec);
+                    }
+                    return Ok(out);
+                }
                 let (slot_idx, fty_ref) =
                     local_record_slot(receiver.ty.as_ref(), field, false, whole.span)?;
                 let target_ty = self.catalog.resolve_type(self.program, &fty_ref);
@@ -134,7 +209,38 @@ impl FnLower<'_> {
                 }
                 Ok(out)
             }
-            (StorageOp::Store { field, .. }, [receiver, value]) => {
+            (
+                StorageOp::Store { field, .. }
+                | StorageOp::Atomic {
+                    field,
+                    access: AtomicAccess::Store(_),
+                    ..
+                },
+                [receiver, value],
+            ) => {
+                if is_atomic_record_layout(receiver.ty.as_ref()) {
+                    let mut rec_live = live_after.clone();
+                    collect_used_locals(value, &self.direct_closures, &mut rec_live);
+                    let (rec, rel_rec) = self.borrow_expr(receiver, &rec_live)?;
+                    let mut val_live = live_after.clone();
+                    if !rel_rec {
+                        collect_used_locals(receiver, &self.direct_closures, &mut val_live);
+                    }
+                    let val = self.lower_expr_live(value, &val_live)?;
+                    self.lower_atomic_record_store(
+                        &rec,
+                        receiver.ty.as_ref(),
+                        field,
+                        val,
+                        whole.span,
+                    )?;
+                    if rel_rec {
+                        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &rec);
+                    } else {
+                        self.trim_owned(live_after);
+                    }
+                    return Ok(LlvmVal::unit());
+                }
                 let (slot_idx, fty_ref) =
                     local_record_slot(receiver.ty.as_ref(), field, true, whole.span)?;
                 let target_ty = self.catalog.resolve_type(self.program, &fty_ref);
@@ -161,94 +267,9 @@ impl FnLower<'_> {
                 Ok(LlvmVal::unit())
             }
             (StorageOp::ArrayMake { .. }, [len_expr, init_expr]) => {
-                let mut len_live = live_after.clone();
-                collect_used_locals(init_expr, &self.direct_closures, &mut len_live);
-                let len_raw = self.lower_expr_live(len_expr, &len_live)?;
-                let init_val = self.lower_expr_live(init_expr, live_after)?;
-                let elem_ref =
-                    array_elem_type_from_expr(whole.ty.as_ref()).or(init_expr.ty.as_ref());
-                let (elem_ty, elem_size, elem_kind) = collection_elem_layout(
-                    self.program,
-                    self.catalog,
-                    elem_ref,
-                    self.rt.profile.pointer_bits,
-                );
-                self.rt.require_array(self.mw);
-
-                // Clamp negative length to 0.
-                let neg = self.fw.fresh_reg("aneg");
-                let clen = self.fw.fresh_reg("alen");
-                self.fw
-                    .emit(&format!("{neg} = icmp slt i32 {}, 0", len_raw.repr));
-                self.fw.emit(&format!(
-                    "{clen} = select i1 {neg}, i32 0, i32 {}",
-                    len_raw.repr
-                ));
-                let arr = self.emit_array_new_for_layout(
-                    &clen, &clen, elem_ty, elem_size, elem_kind, TAG_ARRAY, "arr",
-                );
-                let arr_val = LlvmVal::new(LlvmType::Ptr, arr);
-
-                // Fill 0..clen with `init_val` (retaining each copy if managed).
-                let idx_slot = self.fw.fresh_reg("am.i");
-                self.fw.emit_alloca(&idx_slot, "i32");
-                self.fw.emit(&format!("store i32 0, ptr {idx_slot}"));
-                let lbl_c = self.fw.fresh_label("am.cond");
-                let lbl_b = self.fw.fresh_label("am.body");
-                let lbl_d = self.fw.fresh_label("am.done");
-                self.fw.emit_term(&format!("br label %{lbl_c}"));
-                self.fw.start_block(&lbl_c);
-                let i_reg = self.fw.fresh_reg("am.idx");
-                self.fw.emit(&format!("{i_reg} = load i32, ptr {idx_slot}"));
-                let cmp = self.fw.fresh_reg("am.cmp");
-                self.fw
-                    .emit(&format!("{cmp} = icmp ult i32 {i_reg}, {clen}"));
-                self.fw
-                    .emit_term(&format!("br i1 {cmp}, label %{lbl_b}, label %{lbl_d}"));
-                self.fw.start_block(&lbl_b);
-                let store_v = if elem_kind == 1 {
-                    let boxed = self.coerce(init_val.clone(), LlvmType::Ptr);
-                    super::ownership::emit_retain_val(
-                        self.catalog,
-                        self.mw,
-                        self.rt,
-                        &mut self.fw,
-                        &boxed,
-                    );
-                    boxed
-                } else {
-                    let c = self.coerce(init_val.clone(), elem_ty);
-                    if elem_kind == 2 {
-                        super::ownership::emit_retain_val(
-                            self.catalog,
-                            self.mw,
-                            self.rt,
-                            &mut self.fw,
-                            &c,
-                        );
-                    }
-                    c
-                };
-                emit_array_element_store(
-                    self,
-                    &arr_val,
-                    &LlvmVal::new(LlvmType::I32, i_reg.clone()),
-                    store_v,
-                    elem_ty,
-                    elem_size,
-                    elem_kind,
-                );
-                let next_i = self.fw.fresh_reg("am.next");
-                self.fw.emit(&format!("{next_i} = add nuw i32 {i_reg}, 1"));
-                self.fw.emit(&format!("store i32 {next_i}, ptr {idx_slot}"));
-                self.fw.emit_term(&format!("br label %{lbl_c}"));
-                self.fw.start_block(&lbl_d);
-                if self.catalog.is_managed(init_val.ty) {
-                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &init_val);
-                }
-                Ok(arr_val)
+                self.lower_storage_array_make(len_expr, init_expr, whole, live_after)
             }
-            (StorageOp::ArrayLength | StorageOp::SlotLength, [arr_expr]) => {
+            (StorageOp::ArrayLength, [arr_expr]) => {
                 let (arr, rel) = self.borrow_expr(arr_expr, live_after)?;
                 self.rt.require_array(self.mw);
                 let out = self.fw.fresh_reg("alen");
@@ -261,7 +282,7 @@ impl FnLower<'_> {
                 }
                 Ok(LlvmVal::new(LlvmType::I32, out))
             }
-            (StorageOp::ArrayLoad { .. } | StorageOp::SlotLoad { .. }, [arr_expr, idx_expr]) => {
+            (StorageOp::ArrayLoad { .. }, [arr_expr, idx_expr]) => {
                 let mut arr_live = live_after.clone();
                 collect_used_locals(idx_expr, &self.direct_closures, &mut arr_live);
                 let tmark = self.wasm_temps_mark();
@@ -273,7 +294,8 @@ impl FnLower<'_> {
                 if !rel {
                     collect_used_locals(arr_expr, &self.direct_closures, &mut idx_live);
                 }
-                let idx = self.lower_expr_live(idx_expr, &idx_live)?;
+                let idx_raw = self.lower_expr_live(idx_expr, &idx_live)?;
+                let idx = self.coerce(idx_raw, LlvmType::I32);
                 self.wasm_truncate_temps(tmark);
                 let elem_ref = whole
                     .ty
@@ -300,10 +322,7 @@ impl FnLower<'_> {
                     .map_or(elem_ty, |t| self.catalog.resolve_type(self.program, t));
                 Ok(self.coerce(loaded, target_ty))
             }
-            (
-                StorageOp::ArrayStore { .. } | StorageOp::SlotStore { .. },
-                [arr_expr, idx_expr, val_expr],
-            ) => {
+            (StorageOp::ArrayStore { .. }, [arr_expr, idx_expr, val_expr]) => {
                 let mut arr_live = live_after.clone();
                 collect_used_locals(idx_expr, &self.direct_closures, &mut arr_live);
                 collect_used_locals(val_expr, &self.direct_closures, &mut arr_live);
@@ -318,7 +337,8 @@ impl FnLower<'_> {
                 }
                 let mut idx_live = val_live.clone();
                 collect_used_locals(val_expr, &self.direct_closures, &mut idx_live);
-                let idx = self.lower_expr_live(idx_expr, &idx_live)?;
+                let idx_raw = self.lower_expr_live(idx_expr, &idx_live)?;
+                let idx = self.coerce(idx_raw, LlvmType::I32);
                 let val = self.lower_expr_live(val_expr, &val_live)?;
                 self.wasm_truncate_temps(tmark);
                 let elem_ref =
@@ -355,12 +375,7 @@ impl FnLower<'_> {
                 }
                 Ok(LlvmVal::unit())
             }
-            (
-                StorageOp::ArrayFromList { .. }
-                | StorageOp::ArrayToList { .. }
-                | StorageOp::SlotToList { .. },
-                [src_expr],
-            ) => {
+            (StorageOp::ArrayFromList { .. } | StorageOp::ArrayToList { .. }, [src_expr]) => {
                 let (src, rel) = self.borrow_expr(src_expr, live_after)?;
                 self.rt.require_array(self.mw);
                 let tag = if matches!(op, StorageOp::ArrayFromList { .. }) {
