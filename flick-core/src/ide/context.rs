@@ -106,9 +106,9 @@ pub enum Miss {
 }
 
 /// `range` as JSON diagnostics write theirs.
-#[expect(
+#[allow(
     clippy::trivially_copy_pass_by_ref,
-    reason = "serde passes a reference"
+    reason = "serde passes a reference; the lint asks for a value on 64 bits only"
 )]
 fn start_and_end<S: Serializer>(range: &Range, serializer: S) -> Result<S::Ok, S::Error> {
     let mut out = serializer.serialize_struct("Range", 2)?;
