@@ -16,6 +16,10 @@ break programs.
   creates or refreshes one Flick section in the `AGENTS.md` of an existing
   project: its scripts, its lint policy and a module of checked examples. The
   rest of the file stays as it is, and `--dry-run` prints the diff.
+- [`flick mcp --stdio`](docs/src/content/docs/reference/agents.md#mcp-server)
+  is a Model Context Protocol server: a coding agent asks the language server
+  for types, definitions, references, diagnostics and fixes, also over the
+  unsaved text of a file. It changes no files.
 - [`@specialize pure` and `@specialize sync`](docs/src/content/docs/reference/syntax.md#effect-specialization)
   need no signature of their own: Flick derives it from the general one. A
   `foreign` binding names its variant for a pure callback on one more line,

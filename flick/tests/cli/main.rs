@@ -50,6 +50,7 @@ pub mod fmt_command;
 pub mod forwarding_timing;
 pub mod help_command;
 pub mod lsp_command;
+pub mod mcp_command;
 pub mod migrate_command;
 pub mod module_store;
 pub mod pack_command;

@@ -29,6 +29,7 @@ mod component;
 mod fetch;
 mod fln_files;
 mod lsp;
+mod mcp;
 mod memory_report;
 mod package_cache;
 mod plugins;
@@ -93,8 +94,8 @@ fn main() -> ExitCode {
     };
     builtins::keep_modules();
     let global = args.global.clone();
-    // the language server sets its own subscriber for its log
-    if global.timings && !matches!(args.cmd, Commands::Lsp(_)) {
+    // a server sets its own subscriber for its log
+    if global.timings && !matches!(args.cmd, Commands::Lsp(_) | Commands::Mcp(_)) {
         timings::install();
     }
     let code = run(args, &raw_argv);
@@ -242,6 +243,7 @@ fn needs_upfront_builtins(cmd: &Commands) -> bool {
             })
             // after its logging starts
             | Commands::Lsp(_)
+            | Commands::Mcp(_)
     )
 }
 
@@ -357,6 +359,7 @@ fn dispatch(args: CommandArguments) -> ExitCode {
             }
         },
         Commands::Lsp(_) => lsp::serve(),
+        Commands::Mcp(_) => mcp::serve(global),
         Commands::Repl(o) => commands::repl(&o, global),
         Commands::External(words) => external(&words, global),
     }

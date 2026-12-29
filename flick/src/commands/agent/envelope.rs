@@ -1,5 +1,6 @@
 //! The JSON of `flick agent --json`: every run prints one value, whatever
-//! came of it. `docs/public/schemas/agent-v1.json` describes it.
+//! came of it. `docs/public/schemas/agent-v1.json` describes it. An answer
+//! of `flick mcp` is the same value with what a server adds.
 
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -52,12 +53,24 @@ impl Outcome {
 
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
-struct Envelope<'a, P> {
-    schema_version: u32,
-    command: Option<&'a str>,
-    outcome: Outcome,
-    payload: Option<P>,
-    diagnostics: Vec<renderers::Event<'a>>,
+pub struct Envelope<'a, P, D> {
+    pub schema_version: u32,
+    pub command: Option<&'a str>,
+    pub outcome: Outcome,
+    #[serde(flatten)]
+    pub live: Option<Live>,
+    pub payload: Option<P>,
+    pub diagnostics: Vec<D>,
+}
+
+/// What only an answer of a server says, whose files change between two.
+#[derive(Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct Live {
+    /// The state of the files it was computed from; `None` when it read none.
+    pub revision: Option<String>,
+    /// How many diagnostics `diagnostics` leaves out.
+    pub omitted_diagnostics: usize,
 }
 
 /// What a target that selected nothing could have meant.
@@ -79,8 +92,9 @@ pub fn print(
         schema_version: SCHEMA_VERSION,
         command,
         outcome,
+        live: None,
         payload,
-        diagnostics: renderers::json_events(sources, diagnostics).collect(),
+        diagnostics: renderers::json_events(sources, diagnostics).collect::<Vec<_>>(),
     };
     let mut text = serde_json::to_string(&envelope).expect("an answer serializes");
     text.push('\n');

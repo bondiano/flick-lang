@@ -22,19 +22,28 @@ enum Event {
     Wake,
 }
 
-#[allow(clippy::too_many_lines)]
-pub fn serve() -> ExitCode {
+/// Starts the log of a server and checks the built-in packages; false when
+/// they do not check, which the log explains.
+pub fn start() -> bool {
     logging::init();
     // the server cannot check a file without them; the editor shows the log
     if let Err(diagnostic) = builtins::validate_fallback() {
         error!(code = %diagnostic.code, "{}", diagnostic.message);
-        return ExitCode::FAILURE;
+        return false;
     }
     info!(
         version = env!("CARGO_PKG_VERSION"),
         pid = process::id(),
         "language server started"
     );
+    true
+}
+
+#[allow(clippy::too_many_lines)]
+pub fn serve() -> ExitCode {
+    if !start() {
+        return ExitCode::FAILURE;
+    }
     let (tx, events) = mpsc::channel::<Event>();
     let wake_tx = tx.clone();
     let wake = Arc::new(move || {

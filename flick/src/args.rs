@@ -102,6 +102,9 @@ pub enum Commands {
     Agent(AgentArguments),
     /// Run the language server.
     Lsp(LspArguments),
+    /// Answer coding agents from the language server over the Model Context
+    /// Protocol; it changes no files.
+    Mcp(McpArguments),
     /// Start an interactive Flick REPL session.
     Repl(Box<ReplArguments>),
     /// A command the project's backend or one of its plugins adds, flat or
