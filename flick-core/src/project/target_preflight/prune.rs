@@ -65,7 +65,6 @@ pub(crate) fn prune_compilation_for_env(
 
     let (tainted_keys, tainted_items) = compute_tainted(
         compilation,
-        env,
         by_class,
         check_adapter,
         &unavailable,
@@ -119,7 +118,6 @@ fn collect_unavailable_modules(
 /// surviving user modules.
 fn compute_tainted(
     compilation: &Compilation,
-    env: &ResolvedEnvironment,
     by_class: bool,
     check_adapter: bool,
     unavailable: &HashSet<String>,
@@ -137,7 +135,7 @@ fn compute_tainted(
             }
             for (idx, item) in compiled.ir.items.iter().enumerate() {
                 if let ItemKind::Foreign(foreign) = &item.kind
-                    && needs_adapter(foreign, env.ui.as_deref())
+                    && needs_adapter(foreign)
                 {
                     tainted_items.insert((compiled.name.clone(), idx));
                     for name in reach::defined(item) {
@@ -147,7 +145,7 @@ fn compute_tainted(
             }
         }
         for at in builtins.available(unavailable) {
-            if builtins.needs_adapter(at, env.ui.as_deref()) {
+            if builtins.needs_adapter(at) {
                 tainted_keys.extend(builtins.defined(at));
             }
         }

@@ -166,7 +166,7 @@ local_rec_capture : Unit ->{IO} Unit
 let local_rec_capture () = scope s {
   let h = open_res "held"
   go : Int ->{IO} Unit
-  let rec go n =
+  let go n =
     if n <= 0 then ()
     else
       Host.raw_stdout_line h

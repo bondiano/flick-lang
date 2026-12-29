@@ -33,11 +33,10 @@ pub fn checked(out_dir: &Path) -> Result<String, String> {
 }
 
 /// The resource report of the trace in `out_dir`, its sites relative to
-/// the repository, which holds both the cases and their builds, or why the
-/// trace is not one.
+/// `tests/run`, the project of the cases, or why the trace is not one.
 pub fn resources(out_dir: &Path) -> String {
     let text = fs::read_to_string(out_dir.join(FILE)).unwrap_or_default();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/run");
     let root = fs::canonicalize(&root).unwrap_or(root);
     parse(&text).map_or_else(
         |e| e,

@@ -16,7 +16,7 @@ type let rec Add n m =
   | Succ k -> Succ (Add k m)
 
 append : forall n m a. Vec n a -> Vec m a -> Vec (Add n m) a
-let rec append xs ys =
+let append xs ys =
   match xs with
   | VNil -> ys
   | VCons x rest -> VCons x (append rest ys)
@@ -28,7 +28,7 @@ let first xs =
   | VCons x _ -> x
 
 shown : forall n. Vec n Int -> String
-let rec shown xs =
+let shown xs =
   match xs with
   | VNil -> "end"
   | VCons x rest -> show x ++ ", " ++ shown rest

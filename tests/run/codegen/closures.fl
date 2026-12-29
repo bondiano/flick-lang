@@ -41,7 +41,7 @@ let main () =
   let make = Pair 7
   Platform.stdout_line (show (List.map make ["a", "b"]))
   count_down : Int -> List Int -> List Int
-  let rec count_down n acc = if n == 0 then acc else count_down (n - 1) (acc ++ [n])
+  let count_down n acc = if n == 0 then acc else count_down (n - 1) (acc ++ [n])
   Platform.stdout_line (show (count_down 3 []))
   let point = { x = 1; y = 2; name = "p" }
   let moved = { ...point; x = 10 }

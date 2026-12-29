@@ -32,6 +32,7 @@ pub mod project;
 pub mod projection;
 pub mod repl;
 pub mod resolve;
+mod scc;
 pub mod sort {
     //! Non-generic sort helpers to reduce `core::slice::sort` monomorphization.
 
@@ -101,7 +102,18 @@ pub fn check_with_packages(
     packages: &[&str],
 ) -> Vec<diagnostics::Diagnostic> {
     let (parse, syntax, expansion, derived) = read(sources, file, packages);
-    project::check_file(sources, file, parse, syntax, expansion, derived)
+    project::check_file(sources, file, parse, syntax, expansion, derived, false)
+}
+
+/// Like [`check_with_packages`], also requesting optional source migrations.
+#[cfg(feature = "ide")]
+pub fn check_with_fixes(
+    sources: &source::SourceMap,
+    file: source::FileId,
+    packages: &[&str],
+) -> Vec<diagnostics::Diagnostic> {
+    let (parse, syntax, expansion, derived) = read(sources, file, packages);
+    project::check_file(sources, file, parse, syntax, expansion, derived, true)
 }
 
 /// Checks one source file on its own, seeing only the language prelude and

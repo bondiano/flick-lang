@@ -210,7 +210,7 @@ eq_nested_opt : Option (Option Int) -> Option (Option Int) -> Bool
 let eq_nested_opt a b = a == b
 
 loop_opt : Int -> Option Int -> Int
-let rec loop_opt n acc =
+let loop_opt n acc =
   if n <= 0 then
     match acc with
     | Some v -> v
@@ -356,7 +356,7 @@ import Host
 import Platform
 
 find_opt : Int -> Option Int
-let rec find_opt n =
+let find_opt n =
   if n <= 0 then None
   else if n == 3 then Some n
   else find_opt (n - 1)

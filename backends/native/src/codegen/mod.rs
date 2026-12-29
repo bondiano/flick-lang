@@ -3,10 +3,14 @@
 
 mod arena_alloc;
 mod arena_prune;
+mod bigint;
 pub mod cgu;
 mod cgu_deps;
 pub mod closure;
+mod coll_promote;
 mod collections;
+mod collections_agg;
+mod collections_eq;
 pub mod cps;
 pub mod cps_analyze;
 pub mod cps_handle;
@@ -17,36 +21,72 @@ mod dense_simd;
 mod dense_simd_access;
 mod dense_simd_pred;
 mod dense_simd_scan;
+mod dict;
+mod dict_app;
+mod dict_method;
+mod dict_structural;
 mod emit;
+mod emit_exports;
 pub mod escape;
 pub mod expr;
 mod expr_block;
+mod expr_borrow;
+mod expr_ctor;
 mod expr_ctrl;
 mod expr_eval;
 mod expr_foreign;
 mod expr_foreign_call;
 mod expr_loop_range;
 mod expr_match;
+mod expr_ops;
 mod expr_pat;
 mod expr_pat_bind;
 mod expr_record;
+mod expr_tail;
 mod expr_util;
 mod expr_wit;
+mod func_writer;
+mod hamt_key;
 mod hamt_promote;
 mod handle_fast;
+mod host_services;
+mod ir_opt;
+mod ir_source;
 pub mod ir_writer;
+mod kernel_adt_helpers;
 mod kernel_bytes;
 mod kernel_collections;
+mod kernel_collections_bits;
+mod kernel_collections_ext;
+mod kernel_collections_fuse;
+mod kernel_collections_hashring_ext;
+mod kernel_collections_trie_ext;
 mod kernel_collections_trie_ring;
+mod kernel_http;
+mod kernel_http_resp;
+mod kernel_instances;
+mod kernel_list;
+mod kernel_list_cb;
+mod kernel_list_fold;
 mod kernel_list_init;
+mod kernel_list_scan;
+mod kernel_list_zip;
 mod kernel_owned_array;
 mod kernel_par;
+mod kernel_par_queue;
 mod kernel_par_stream;
 mod kernel_par_tramp;
 mod kernel_prim;
+mod kernel_ref;
 mod kernel_scalar;
+mod kernel_seq;
+mod kernel_std;
+mod kernel_stream_fuse;
+mod kernel_stream_fuse_queue;
+mod kernel_string;
 mod kernel_transients;
 mod no_alloc;
+mod no_alloc_span;
 pub mod numeric;
 mod numeric_pow;
 mod options;
@@ -54,19 +94,43 @@ pub mod ownership;
 pub mod pattern;
 pub mod pgo;
 mod pipeline_fuse;
+mod prepare;
 pub mod runtime_calls;
 mod runtime_calls_ext;
+mod schema_dec_common;
+mod schema_fln;
+mod schema_fln_dec;
+mod schema_fln_enc;
+mod schema_json;
+mod schema_json_adt;
+mod schema_json_dec;
+mod schema_json_eff;
+mod schema_json_enc;
+mod schema_plan;
+mod schema_plan_type;
+mod schema_rt;
 mod storage;
 mod storage_layout;
+mod storage_wasm;
 pub mod tail_trampoline;
 pub mod target;
 pub mod types;
 pub mod unboxed;
+mod unboxed_coerce;
 mod unboxed_emit;
+mod unboxed_eq;
 mod unboxed_util;
+pub mod wasm_err;
+mod wasm_err_plan;
+pub mod wit_cabi;
+pub mod wit_flat;
+pub mod wit_shape;
+mod wit_types;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_adt_json;
 #[cfg(test)]
 mod tests_arena;
 #[cfg(test)]
@@ -98,9 +162,17 @@ mod tests_go_parity;
 #[cfg(test)]
 mod tests_go_parity_fixtures;
 #[cfg(test)]
+mod tests_http_streams;
+#[cfg(test)]
+mod tests_ir_opt_regressions;
+#[cfg(test)]
 mod tests_managed;
 #[cfg(test)]
 mod tests_no_alloc;
+#[cfg(test)]
+mod tests_parity;
+#[cfg(test)]
+mod tests_perf_runtime;
 #[cfg(test)]
 mod tests_range;
 #[cfg(test)]
@@ -135,8 +207,9 @@ mod tests_vm_profile_fixtures;
 mod tests_wasm_abi;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::{error, fmt, mem, result};
+use std::{error, fmt, result};
 
+use flick_backend::BuildRequest;
 use flick_backend_support::opt::fuse_list::FusionReport;
 use flick_backend_support::opt::transient::{TransientCaps, TransientStats};
 use flick_backend_support::specialize::arena_infer::ArenaReport;
@@ -144,26 +217,23 @@ use flick_backend_support::specialize::defunc::{DefuncConfig, DefuncReport, defu
 use flick_backend_support::specialize::dense_loop::collect_ownership_evidence;
 use flick_backend_support::specialize::templates::Templates;
 use flick_backend_support::specialize::transient::materialize_specialized_transients;
-use flick_backend_support::specialize::{
-    DefMode, SpecExpr, SpecExprKind, SpecializeConfig, SpecializedProgram, SymbolId, ValueRep,
-    specialize, specialize_with_profile, specialize_with_templates,
-    specialize_with_templates_and_profile,
-};
+use flick_backend_support::specialize::{SpecExpr, SymbolId};
 use flick_ir::memory::TypedMemoryProgram;
-use flick_ir::{Lit, OwnershipEvidence, Program, Span};
+use flick_ir::{OwnershipEvidence, Program, Span};
 
+use crate::component::world::WitWorld;
 use crate::runtime_assets::RuntimeUsage;
 
 use self::cgu::{CguMode, CguUnit, emit_cgu_units};
 use self::cps_analyze::CpsPlan;
-
 use self::emit::unwrap_lambda_body;
-use self::ir_writer::{SourceIndex, SourceMapEntry, WasmImportDecl, mangle_symbol};
-use self::pattern::{TypeRegistry, collect_pat_binders, simple_param_name};
-use self::tail_trampoline::{FnSig, TailPlan};
+use self::ir_writer::{SourceIndex, SourceMapEntry, WasmImportDecl};
+use self::pattern::TypeRegistry;
+use self::prepare::{build_signatures, merge_cgu_outputs, specialize_for_target};
+use self::tail_trampoline::TailPlan;
 use self::target::TargetProfile;
-use self::types::{LlvmType, llvm_type_of_ref_unboxed, llvm_type_of_rep_unboxed, split_fun_type};
 use self::unboxed::UnboxedCatalog;
+use self::wasm_err::WasmFailPlan;
 
 /// A target limitation or invalid input anchored to a Flick source span when known.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -178,6 +248,15 @@ impl CodegenError {
     pub fn at(span: Span, message: impl Into<String>) -> Self {
         Self {
             code: "P012",
+            span: Some(span),
+            message: message.into(),
+        }
+    }
+
+    #[must_use]
+    pub fn no_alloc(span: Span, message: impl Into<String>) -> Self {
+        Self {
+            code: "T145",
             span: Some(span),
             message: message.into(),
         }
@@ -224,6 +303,10 @@ pub struct EmittedModule {
     pub cgus: Vec<CguUnit>,
     pub cgu_mode: CguMode,
     pub exports: Vec<ExportedSymbol>,
+    /// LLVM symbol names to export for a WIT component (`cm32p2_realloc`, exports, post-returns).
+    pub wit_exports: Vec<String>,
+    /// Encoded WIT component-type metadata when targeting `wasm32-component` / `wasm32-wasi`.
+    pub wit_component_pack: Option<wit_cabi::WitComponentPack>,
     pub wasm_imports: Vec<WasmImportDecl>,
     pub has_main_entry: bool,
     pub source_map: Vec<SourceMapEntry>,
@@ -247,6 +330,31 @@ pub fn check(
 }
 
 pub use options::{DenseSimdMode, EmitOptions};
+
+/// Validates with explicit [`EmitOptions`], optional [`TypedMemoryProgram`],
+/// and optional WIT world contract (`wasm32-component` / `wasm32-wasi`).
+pub fn check_with_wit_world(
+    program: &Program,
+    typed_memory: Option<&TypedMemoryProgram>,
+    roots: &[(String, String)],
+    profile: TargetProfile,
+    sources: &SourceIndex,
+    options: EmitOptions,
+    wit_world: Option<(&WitWorld, &BuildRequest)>,
+) -> Result<()> {
+    emit_with_wit_world(
+        program,
+        typed_memory,
+        None,
+        None,
+        roots,
+        profile,
+        sources,
+        options,
+        wit_world,
+    )
+    .map(drop)
+}
 
 /// Validates with explicit [`EmitOptions`] and optional [`TypedMemoryProgram`].
 pub fn check_with_options(
@@ -375,8 +483,42 @@ pub fn emit_with_templates_and_profile(
     sources: &SourceIndex,
     options: EmitOptions,
 ) -> Result<EmittedModule> {
-    let (fused_cow, fusion_report) =
-        pipeline_fuse::maybe_fuse_program(program, options.fuse_pipelines);
+    emit_with_wit_world(
+        program,
+        typed_memory,
+        templates,
+        vm_profile,
+        roots,
+        profile,
+        sources,
+        options,
+        None,
+    )
+}
+
+/// Emits deterministic textual LLVM IR with optional `#2565` VM-profile guidance
+/// and optional `#2542` WIT Canonical ABI component lowering.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "full native codegen entry threading templates, memory IR, VM profile, and WIT world"
+)]
+pub fn emit_with_wit_world(
+    program: &Program,
+    typed_memory: Option<&TypedMemoryProgram>,
+    templates: Option<&Templates>,
+    vm_profile: Option<&pgo::CodegenProfile>,
+    roots: &[(String, String)],
+    profile: TargetProfile,
+    sources: &SourceIndex,
+    options: EmitOptions,
+    wit_world: Option<(&WitWorld, &BuildRequest)>,
+) -> Result<EmittedModule> {
+    let (opt_cow, mut fusion_report) =
+        ir_opt::maybe_optimize_program(program, roots, options.optimize_ir);
+    let (fused_cow, post_fusion) =
+        pipeline_fuse::maybe_fuse_program(opt_cow.as_ref(), options.fuse_pipelines);
+    fusion_report.merge(post_fusion);
     let program_cow = storage_layout::for_layout(fused_cow.as_ref());
     let program = program_cow.as_ref();
     let active_vm_profile = vm_profile.filter(|p| p.has_usable_entries());
@@ -388,7 +530,13 @@ pub fn emit_with_templates_and_profile(
         active_vm_profile,
         options.max_specialize_instances,
     )?;
-    let promoted_hamt = hamt_promote::promote_canonical_hashmaps(&mut specialized);
+    if profile.kind == target::TargetKind::Wasm32 {
+        storage_wasm::reject_wasm_arenas(program, &specialized)?;
+    }
+    let promoted_hamt =
+        hamt_promote::promote_canonical_hashmaps(program, profile, &mut specialized);
+    let promoted_trie = hamt_promote::promote_tries(&mut specialized);
+    let promoted_ring = hamt_promote::promote_hashrings(&mut specialized);
     let transient_stats = if options.transient_sessions {
         materialize_specialized_transients(
             &mut specialized,
@@ -410,9 +558,16 @@ pub fn emit_with_templates_and_profile(
     if promoted_hamt {
         catalog.force_boxed("HashMap", "HashMap");
     }
+    if promoted_trie {
+        catalog.force_boxed("Trie", "Trie");
+    }
+    if promoted_ring {
+        catalog.force_boxed("HashRing", "HashRing");
+    }
     let registry = TypeRegistry::build(program, &mut catalog);
-    let sigs = build_signatures(program, &specialized, &mut catalog)?;
-    let cps_plan = CpsPlan::build(&specialized, typed_memory);
+    let sigs = build_signatures(program, &specialized, &mut catalog);
+    let direct_host_services = host_services::collect_direct_host_services(&specialized, profile);
+    let cps_plan = CpsPlan::build_for_profile(&specialized, typed_memory, direct_host_services);
     let (arena_plan, arena_report) = arena_prune::build_arena_plan(
         options.auto_arenas,
         program,
@@ -435,8 +590,9 @@ pub fn emit_with_templates_and_profile(
         .flat_map(|m| m.exports.ownership_evidence.iter().cloned())
         .collect();
     let ownership_evidence = collect_ownership_evidence(typed_memory, &module_ev);
+    let wasm_fail_plan = WasmFailPlan::build(program, &specialized);
 
-    let (cgus, exports, has_main_entry) = emit_cgu_units(
+    let (mut cgus, exports, has_main_entry) = emit_cgu_units(
         program,
         &specialized,
         &sigs,
@@ -444,6 +600,7 @@ pub fn emit_with_templates_and_profile(
         &registry,
         &cps_plan,
         &arena_plan,
+        &wasm_fail_plan,
         &catalog,
         &ownership_evidence,
         roots,
@@ -452,7 +609,35 @@ pub fn emit_with_templates_and_profile(
         options,
         active_vm_profile,
     )?;
-    no_alloc::confirm_no_alloc(program, &specialized, &sigs, &cgus)?;
+    no_alloc::confirm_no_alloc(program, &specialized, &sigs, &exports, &cgus)?;
+
+    let (wit_exports, wit_component_pack) = if let Some((world, request)) = wit_world {
+        let mut seen_wit = BTreeSet::new();
+        let mut imported_wit = Vec::new();
+        for unit in &cgus {
+            for pair in &unit.wit_bridge_imports {
+                if seen_wit.insert(pair.clone()) {
+                    imported_wit.push(pair.clone());
+                }
+            }
+        }
+        let emitted_wit = wit_cabi::emit_wit_cabi_cgu(
+            world,
+            request,
+            program,
+            &specialized,
+            &sigs,
+            &wasm_fail_plan,
+            &mut catalog,
+            profile,
+            sources,
+            &imported_wit,
+        )?;
+        cgus.push(emitted_wit.cgu);
+        (emitted_wit.exports, Some(emitted_wit.pack))
+    } else {
+        (Vec::new(), None)
+    };
 
     let (runtime_usage, source_map, wasm_imports, llvm_ir) = merge_cgu_outputs(&cgus);
 
@@ -462,6 +647,8 @@ pub fn emit_with_templates_and_profile(
         cgus,
         cgu_mode: options.cgu_mode,
         exports,
+        wit_exports,
+        wit_component_pack,
         wasm_imports,
         has_main_entry,
         source_map,
@@ -472,181 +659,4 @@ pub fn emit_with_templates_and_profile(
         arena_report,
         vm_profile_summary: vm_profile.map(pgo::CodegenProfile::summary_json),
     })
-}
-
-fn merge_cgu_outputs(
-    cgus: &[CguUnit],
-) -> (
-    RuntimeUsage,
-    Vec<SourceMapEntry>,
-    Vec<WasmImportDecl>,
-    String,
-) {
-    let mut runtime_usage = RuntimeUsage::default();
-    let mut source_map = Vec::new();
-    let mut wasm_imports = Vec::new();
-    let mut seen_imports = BTreeSet::new();
-    for unit in cgus {
-        runtime_usage.merge(unit.runtime_usage);
-        source_map.extend(unit.source_map.iter().cloned());
-        for imp in &unit.wasm_imports {
-            if seen_imports.insert((
-                imp.module.clone(),
-                imp.name.clone(),
-                imp.llvm_symbol.clone(),
-            )) {
-                wasm_imports.push(imp.clone());
-            }
-        }
-    }
-    let llvm_ir = if cgus.len() == 1 {
-        cgus[0].llvm_ir.clone()
-    } else {
-        cgus.iter()
-            .map(|u| format!("; === {} ===\n{}", u.filename, u.llvm_ir))
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-    (runtime_usage, source_map, wasm_imports, llvm_ir)
-}
-
-fn specialize_for_target(
-    program: &Program,
-    roots: &[(String, String)],
-    profile: TargetProfile,
-    templates: Option<&Templates>,
-    vm_profile: Option<&pgo::CodegenProfile>,
-    max_instances: Option<usize>,
-) -> Result<SpecializedProgram> {
-    let primitives = profile.primitive_table();
-    let mut config = SpecializeConfig::default();
-    if let Some(limit) = max_instances {
-        config.max_instances = limit;
-    }
-    let validated = vm_profile.map(pgo::CodegenProfile::validated);
-    let mut specialized = match (templates, validated) {
-        (Some(cache), Some(prof)) => specialize_with_templates_and_profile(
-            program,
-            roots,
-            &primitives,
-            &config,
-            Some(cache),
-            Some(prof),
-        ),
-        (Some(cache), None) => {
-            specialize_with_templates(program, roots, &primitives, &config, cache)
-        }
-        (None, Some(prof)) => specialize_with_profile(program, roots, &primitives, &config, prof),
-        (None, None) => specialize(program, roots, &primitives, &config),
-    }
-    .map_err(|err| CodegenError::program(err.to_string()))?;
-    for def in specialized.definitions.values_mut() {
-        kernel_par_tramp::eta_expand_bare_alias(def);
-        join_lambdas(&mut def.body);
-    }
-    Ok(specialized)
-}
-
-fn join_lambdas(body: &mut SpecExpr) {
-    let SpecExprKind::Lambda { params, body } = &mut body.kind else {
-        return;
-    };
-    let mut names = Vec::new();
-    for p in params.iter() {
-        collect_pat_binders(&p.pat, &mut names);
-    }
-    let mut seen: BTreeSet<String> = names.into_iter().map(str::to_owned).collect();
-    while let SpecExprKind::Lambda {
-        params: inner,
-        body: rest,
-    } = &mut body.kind
-    {
-        let mut more = Vec::new();
-        for p in inner.iter() {
-            collect_pat_binders(&p.pat, &mut more);
-        }
-        if !more.into_iter().all(|n| seen.insert(n.to_owned())) {
-            return;
-        }
-        params.append(inner);
-        let unit = SpecExpr {
-            kind: SpecExprKind::Lit(Lit::Unit),
-            span: rest.span,
-            ty: None,
-            rep: ValueRep::Boxed,
-        };
-        let rest_expr = mem::replace(&mut **rest, unit);
-        **body = rest_expr;
-    }
-}
-
-fn build_signatures(
-    program: &Program,
-    specialized: &SpecializedProgram,
-    catalog: &mut UnboxedCatalog,
-) -> Result<BTreeMap<SymbolId, FnSig>> {
-    let mut sigs = BTreeMap::new();
-    for (sym, def) in &specialized.definitions {
-        if !def.runtime_dicts.is_empty() {
-            return Err(CodegenError::at(
-                def.span,
-                format!(
-                    "runtime dictionary parameter on `{}` is not yet supported on native",
-                    def.symbol
-                ),
-            ));
-        }
-        let llvm_name = mangle_symbol(sym.as_str());
-        let is_fallback = matches!(def.mode, DefMode::Fallback(_));
-        let (params, ret) = if let SpecExprKind::Lambda { params, body } = &def.body.kind {
-            let (fun_param_tys, fun_ret_ty) = match def.ty.as_ref() {
-                Some(t) => {
-                    let (ps, r) = split_fun_type(t, params.len());
-                    (ps, Some(r))
-                }
-                None => (Vec::new(), None),
-            };
-            let mut out_params = Vec::with_capacity(params.len());
-            for (idx, p) in params.iter().enumerate() {
-                let pname = simple_param_name(&p.pat, idx);
-                let pty = if is_fallback {
-                    LlvmType::Ptr
-                } else {
-                    llvm_type_of_rep_unboxed(program, catalog, &p.rep, fun_param_tys.get(idx))
-                };
-                out_params.push((pname, pty));
-            }
-            let ret_ty = if is_fallback {
-                LlvmType::Ptr
-            } else {
-                match &body.rep {
-                    ValueRep::Unboxed(t) => llvm_type_of_ref_unboxed(program, catalog, t),
-                    ValueRep::Boxed => body
-                        .ty
-                        .as_ref()
-                        .or(fun_ret_ty.as_ref())
-                        .map_or(LlvmType::I32, |t| {
-                            llvm_type_of_ref_unboxed(program, catalog, t)
-                        }),
-                }
-            };
-            (out_params, ret_ty)
-        } else {
-            let ret_ty = if is_fallback {
-                LlvmType::Ptr
-            } else {
-                llvm_type_of_rep_unboxed(program, catalog, &def.rep, def.ty.as_ref())
-            };
-            (Vec::new(), ret_ty)
-        };
-        sigs.insert(
-            sym.clone(),
-            FnSig {
-                llvm_name,
-                params,
-                ret,
-            },
-        );
-    }
-    Ok(sigs)
 }

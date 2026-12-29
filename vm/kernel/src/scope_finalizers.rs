@@ -66,26 +66,12 @@ pub fn run_single_finalizer<H: ScopeCloseHost>(
             host.start_finalizer_await(task, services, next_state, dst, saved_mask)
         }
         Finalizer::WithCause { func, services } => {
-            let arg = match exit_cause {
-                Some(cause) => {
-                    let dup = host.scope_heap_mut().k_dup_cause_as_val(cause)?;
-                    host.scope_heap_mut().k_construct_option(Some(dup))?
-                }
-                None => host.scope_heap_mut().k_construct_option(None)?,
-            };
-            host.bump_handler_epoch();
-            host.start_finalizer_apply(func, arg, services, next_state, dst, saved_mask)
+            let arg = option_of_cause(host.scope_heap_mut(), exit_cause);
+            start_finalizer_with(host, func, arg, services, next_state, dst, saved_mask)
         }
         Finalizer::WithExit { func, services } => {
-            let exit = match exit_cause {
-                Some(cause) => {
-                    let dup = host.scope_heap_mut().k_dup_cause_as_val(cause)?;
-                    host.scope_heap_mut().k_alloc_exit(false, dup)
-                }
-                None => host.scope_heap_mut().k_alloc_exit(true, H::Val::unit()),
-            };
-            host.bump_handler_epoch();
-            host.start_finalizer_apply(func, exit, services, next_state, dst, saved_mask)
+            let exit = exit_of_cause(host.scope_heap_mut(), exit_cause);
+            start_finalizer_with(host, func, exit, services, next_state, dst, saved_mask)
         }
         Finalizer::Release {
             value,
@@ -97,6 +83,55 @@ pub fn run_single_finalizer<H: ScopeCloseHost>(
         }
         Finalizer::CloseChildOwner(_) | Finalizer::ReleaseMemo { .. } => {
             unreachable!("structural finalizers handled in step_close_finalizer")
+        }
+    }
+}
+
+fn option_of_cause<K: KernelHeap>(heap: &mut K, cause: Option<&K::Cause>) -> Result<K::Val, Error> {
+    let cause = cause.map(|c| heap.k_dup_cause_as_val(c)).transpose()?;
+    heap.k_construct_option(cause)
+}
+
+fn exit_of_cause<K: KernelRuntimeHeap>(
+    heap: &mut K,
+    cause: Option<&K::Cause>,
+) -> Result<K::Val, Error> {
+    Ok(match cause {
+        Some(cause) => {
+            let dup = heap.k_dup_cause_as_val(cause)?;
+            heap.k_alloc_exit(false, dup)
+        }
+        None => heap.k_alloc_exit(true, K::Val::unit()),
+    })
+}
+
+/// Applies a finalizer to the outcome it reads. Without memory for that value
+/// the finalizer and the scope it closes are released here: nobody else holds them.
+fn start_finalizer_with<H: ScopeCloseHost>(
+    host: &mut H,
+    func: H::Val,
+    arg: Result<H::Val, Error>,
+    services: Vec<H::Val>,
+    next_state: Option<BoxedClosingScope<H>>,
+    dst: Option<H::Binding>,
+    saved_mask: Option<usize>,
+) -> Result<(), Error> {
+    match arg {
+        Ok(arg) => {
+            host.bump_handler_epoch();
+            host.start_finalizer_apply(func, arg, services, next_state, dst, saved_mask)
+        }
+        Err(err) => {
+            let mut roots = services;
+            roots.push(func);
+            if let Some(state) = next_state {
+                host.drain_closing_scope_roots(*state, &mut roots);
+            }
+            host.scope_heap_mut().k_drop_values(roots)?;
+            if let Some(depth) = saved_mask {
+                *host.mask_depth_mut() = depth;
+            }
+            Err(err)
         }
     }
 }

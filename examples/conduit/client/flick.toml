@@ -4,14 +4,13 @@ schema-version = 1
 # endpoints, built for js and served by Vite in development and by the Go
 # server (`STATIC_DIR`) in production.
 [project]
-kind = "app"
-entries = { web = { module = "Conduit.Client.Main", runner = "Runner.Browser", target = "client" } }
+kind = "lib"
 source-dir = "src"
 test-dir = "test"
 
 [dependencies]
 std = "0.5.0"
-ui = "0.5.0"
+ui = { path = "../../../packages/ui" }
 http = "0.5.0"
 contract = { path = "../contract" }
 

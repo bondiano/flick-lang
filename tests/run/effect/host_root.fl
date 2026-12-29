@@ -5,7 +5,7 @@ import Ref
 
 /// Whether `vars` has a variable `name`.
 lists : String -> List (String, String) -> Bool
-let rec lists name vars =
+let lists name vars =
   match vars with
   | [] -> false
   | [(key, _), ...rest] -> key == name || lists name rest

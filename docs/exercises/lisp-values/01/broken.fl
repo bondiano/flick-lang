@@ -7,7 +7,7 @@ import Platform
 type Value = VNil | VInt BigInt | VBool Bool | VSymbol String | VList (List Value)
 
 show_value : Value -> String
-let rec show_value = fun
+let show_value = fun
   | VNil -> "nil"
   | VInt n -> BigInt.to_string n
   | VBool true -> "true"

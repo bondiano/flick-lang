@@ -4,7 +4,9 @@ module App.Shapes exposing (Shape(..), area, Nullability, .., module Effect.Plat
 import App.Domain exposing (User, Role(..))
 import Effect.Log as Log
 import Effect.Platform
-import Ui exposing (plugin component, plugin ui)
+import Ui exposing (plugin ui)
+import std.Duration as Time
+import type-utils.Duration as Days
 
 /* block comments /* nest */ too */
 type alias Point = { x : Float; y : Float }
@@ -118,11 +120,13 @@ let area shape =
   | Rect { origin = _; size } -> size.x * size.y
   | Empty -> 0
 
-component badge (props : { label : String }) = ui { text props.label }
+badge : { label : String } -> Ui.Ui
+let badge props = ui { text props.label }
 
-component counter (props : { start : Float }) =
-  let count = Atom.local props.start
-  ui { text (show (Atom.get count)) }
+counter : { start : Float } -> Ui.Ui
+let counter props =
+  let count = props.start
+  ui { text (show count) }
 
 effect Emit a =
   control emit : a -> Unit

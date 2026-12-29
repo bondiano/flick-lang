@@ -48,7 +48,7 @@ use crate::plugin::reach::Outside;
 use crate::plugin::source::BlockSource;
 use crate::plugin::{Expander, Failure, Native};
 use crate::project::config::{Build, Config, Dependency, Kind, Source, TestConfig};
-use crate::project::{Host, Project};
+use crate::project::{Host, PackageSelection, Project};
 use crate::source::{FileId, SourceMap, Span};
 use crate::types::Thresholds;
 
@@ -154,6 +154,15 @@ impl Host for Memory {
 
     fn packages(&self) -> Option<&'static [&'static str]> {
         Some(IMPLICIT_PACKAGES)
+    }
+
+    // Virtual UI sources depend on the selected std in place of a package manifest.
+    fn package_selection(&self) -> Option<PackageSelection> {
+        self.files
+            .borrow()
+            .values()
+            .any(|source| test_ui::has_ui_blocks(source))
+            .then_some(PackageSelection::Picker)
     }
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {

@@ -75,7 +75,7 @@ export function checkoutBody({ variant, depth, repeats }) {
     lines.push(`run_loop : Int -> Int -> Int -> Int`);
     lines.push(`let run_loop iterations base fee =`);
     lines.push(`  go : Int -> Int -> Int`);
-    lines.push(`  let rec go i acc =`);
+    lines.push(`  let go i acc =`);
     lines.push(`    if i >= iterations then`);
     lines.push(`      acc`);
     lines.push(`    else`);
@@ -120,7 +120,7 @@ export function checkoutBody({ variant, depth, repeats }) {
     lines.push(`run_loop : Int -> Int -> Int -> Int`);
     lines.push(`let run_loop iterations base fee =`);
     lines.push(`  go : Int -> Int -> Int`);
-    lines.push(`  let rec go i acc =`);
+    lines.push(`  let go i acc =`);
     lines.push(`    if i >= iterations then`);
     lines.push(`      acc`);
     lines.push(`    else`);
@@ -157,7 +157,7 @@ export function checkoutBody({ variant, depth, repeats }) {
     lines.push(`run_loop : Int -> Int -> Int -> Int`);
     lines.push(`let run_loop iterations base fee =`);
     lines.push(`  go : Int -> Int -> Int`);
-    lines.push(`  let rec go i acc =`);
+    lines.push(`  let go i acc =`);
     lines.push(`    if i >= iterations then`);
     lines.push(`      acc`);
     lines.push(`    else`);
@@ -235,7 +235,7 @@ export function checkoutBody({ variant, depth, repeats }) {
     lines.push(`run_loop : Int -> Int -> Int -> Int`);
     lines.push(`let run_loop iterations base fee =`);
     lines.push(`  go : Int -> Int -> Int`);
-    lines.push(`  let rec go i acc =`);
+    lines.push(`  let go i acc =`);
     lines.push(`    if i >= iterations then`);
     lines.push(`      acc`);
     lines.push(`    else`);

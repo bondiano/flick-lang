@@ -161,22 +161,18 @@ impl<A: Atomic> Knowledge<A> {
 
     /// The result `formula` gives, when what is known proves it gives one.
     pub fn holds(&self, formula: &Formula<A>) -> Option<bool> {
-        match formula {
-            Formula::Const(b) => Some(*b),
-            Formula::Atom(atom) => self.atom(atom),
-            Formula::Not(x) => self.holds(x).map(|b| !b),
-            // the second runs only after the first gave its result; a first
-            // that gives `false` to `&&`, `true` to `||`, decides alone
-            Formula::And(x, y) | Formula::Or(x, y) => {
-                let decides = matches!(formula, Formula::Or(..));
-                if self.holds(x)? == decides {
-                    Some(decides)
-                } else {
-                    self.holds(y)
-                }
-            }
-            Formula::Opaque => None,
-        }
+        eval_formula(formula, &|atom| self.atom(atom))
+    }
+
+    /// The settled atoms established on this path and the Boolean result each gave.
+    pub(super) fn atoms(&self) -> &[(A, bool)] {
+        &self.atoms
+    }
+
+    /// The result `atom` gives: as it gave it, by itself, or as every value
+    /// its subject may have compares.
+    pub(super) fn decide_atom(&self, atom: &A) -> Option<bool> {
+        self.atom(atom)
     }
 
     /// The result `atom` gives: as it gave it, by itself, or as every value
@@ -203,22 +199,53 @@ impl<A: Atomic> Knowledge<A> {
     /// The first part of `formula`, in the order it runs, that stops a proof
     /// that it gives `wanted`: an atom whose result is unknown, or one that
     /// gives the other result; none when only an opaque part stops it.
+    #[cfg(test)]
     pub fn missing<'f>(&self, formula: &'f Formula<A>, wanted: bool) -> Option<&'f Formula<A>> {
-        match formula {
-            Formula::Const(b) => (*b != wanted).then_some(formula),
-            Formula::Atom(_) => (self.holds(formula) != Some(wanted)).then_some(formula),
-            Formula::Not(x) => self.missing(x, !wanted),
-            Formula::And(x, y) | Formula::Or(x, y) => {
-                // past a first part that does not decide alone, the second
-                let decides = matches!(formula, Formula::Or(..));
-                if self.holds(x) == Some(!decides) {
-                    self.missing(y, wanted)
-                } else {
-                    self.missing(x, wanted)
-                }
+        missing_in_formula(formula, wanted, &|atom| self.atom(atom))
+    }
+}
+
+/// Evaluates `formula` left-to-right using `decide_atom`, short-circuiting
+/// only on parts whose evaluation is justified.
+pub(super) fn eval_formula<A>(
+    formula: &Formula<A>,
+    decide_atom: &dyn Fn(&A) -> Option<bool>,
+) -> Option<bool> {
+    match formula {
+        Formula::Const(b) => Some(*b),
+        Formula::Atom(atom) => decide_atom(atom),
+        Formula::Not(x) => eval_formula(x, decide_atom).map(|b| !b),
+        Formula::And(x, y) | Formula::Or(x, y) => {
+            let decides = matches!(formula, Formula::Or(..));
+            if eval_formula(x, decide_atom)? == decides {
+                Some(decides)
+            } else {
+                eval_formula(y, decide_atom)
             }
-            Formula::Opaque => None,
         }
+        Formula::Opaque => None,
+    }
+}
+
+/// Returns the first subformula preventing `formula` from proving `wanted`.
+pub(super) fn missing_in_formula<'f, A>(
+    formula: &'f Formula<A>,
+    wanted: bool,
+    decide_atom: &dyn Fn(&A) -> Option<bool>,
+) -> Option<&'f Formula<A>> {
+    match formula {
+        Formula::Const(b) => (*b != wanted).then_some(formula),
+        Formula::Atom(_) => (eval_formula(formula, decide_atom) != Some(wanted)).then_some(formula),
+        Formula::Not(x) => missing_in_formula(x, !wanted, decide_atom),
+        Formula::And(x, y) | Formula::Or(x, y) => {
+            let decides = matches!(formula, Formula::Or(..));
+            if eval_formula(x, decide_atom) == Some(!decides) {
+                missing_in_formula(y, wanted, decide_atom)
+            } else {
+                missing_in_formula(x, wanted, decide_atom)
+            }
+        }
+        Formula::Opaque => None,
     }
 }
 

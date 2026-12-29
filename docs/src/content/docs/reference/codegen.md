@@ -199,7 +199,7 @@ because the addition still has to run after the call returns.
 
 ```flick
 sum : Float -> List Float -> Float
-let rec sum = fun
+let sum = fun
   | acc, [] -> acc
   | acc, [x, ...rest] -> sum (acc + x) rest
 ```
@@ -230,13 +230,11 @@ Pure top-level functions whose tail calls form a cycle share a loop with a
 member selector. Each public function enters that loop at its own member:
 
 ```flick
-rec {
-  is_even : Float -> Bool
-  let is_even n = if n == 0 then true else is_odd (n - 1)
+is_even : Float -> Bool
+let is_even n = if n == 0 then true else is_odd (n - 1)
 
-  is_odd : Float -> Bool
-  let is_odd n = if n == 0 then false else is_even (n - 1)
-}
+is_odd : Float -> Bool
+let is_odd n = if n == 0 then false else is_even (n - 1)
 ```
 
 These parity functions expect a non-negative integer; the loop transform
@@ -367,7 +365,7 @@ exported values with their projected types (see [Public TypeScript interfaces](.
 | `Option a`, `Result e a` | Effect `Option.Option<A>`, `Result.Result<A, E>` |
 | `a -> b` | `(arg: A) => B`, one arrow per stage |
 | `a ->{r; e} b`, `Eff r e a` | `(arg: A) => Effect.Effect<B, E, R>`, `Effect.Effect<A, E, R>`; an empty row is `never` |
-| an exported function whose last stage is Sync, `a ->{Atom.Read} b` | `(arg: A) => Effect.Effect<B, never, Atom.Read>`: a Flick caller still gets the value at once; a TypeScript one gets an Effect that reads the fiber's services, so a direct call no longer fails |
+| an exported function whose last stage is Sync, `a ->{App.Read} b` | `(arg: A) => Effect.Effect<B, never, App.Read>`: a Flick caller still gets the value at once; a TypeScript one gets an Effect that reads the fiber's services, so a direct call no longer fails |
 | `Stream r e a` | Effect `Stream.Stream<A, E, R>`, the value itself |
 | a variant type, an error | a union of `{ readonly _tag: "<constructor id>"; readonly _0: … }` |
 | an enum; an opaque one | the union of its literals, `"GET" \| "POST"`; `string` or `number` branded with its qualified name |
@@ -561,8 +559,8 @@ linked nor initialized at startup. The step
 runs on a copy that holds only what this build wrote, so a file an earlier
 build left in `go/<entry>/` never reaches the compiler. Only what `main` reaches is compiled, and a construct the
 target does not compile yet is `FLICK-P012` with what it names, never a
-runtime stub; for now that is a lazy `for` that reads services,
-schemas deriving `Form`, and a `foreign` binding without a
+runtime stub; for now that is a lazy `for` that reads services
+and a `foreign` binding without a
 Go implementation: in the runtime for the standard library, part of which
 has none yet beyond the core (most of `Stream`, queues, schedules beyond
 `recurs`, parts of `Codec`), or beside the program for its own bindings

@@ -280,27 +280,12 @@ pub(super) fn alias_cycles(tree: &Node, text: &str, file: FileId) -> Vec<Diagnos
                 .collect()
         })
         .collect();
-    let mut reported = vec![false; aliases.len()];
     let mut out = Vec::new();
-    for start in 0..aliases.len() {
-        if reported[start] {
-            continue;
-        }
-        let Some(cycle) = shortest_cycle(start, &edges) else {
-            continue;
-        };
-        for &i in &cycle {
-            reported[i] = true;
-        }
-        let chain: Vec<&str> = cycle
-            .iter()
-            .chain([&start])
-            .map(|&i| aliases[i].0.as_str())
-            .collect();
-        let (name, span, _) = &aliases[start];
+    for (cycle, chain) in cycles(&edges, &|i| &aliases[i].0) {
+        let (name, span, _) = &aliases[cycle[0]];
         let mut diagnostic = Diagnostic::error(
             codes::R007,
-            format!("type alias `{name}` is cyclic: {}", chain.join(" -> ")),
+            format!("type alias `{name}` is cyclic: {chain}"),
             *span,
         );
         for &i in cycle.iter().skip(1) {
@@ -355,6 +340,32 @@ fn type_names(node: &Node, text: &str, out: &mut Vec<String>) {
             type_names(child, text, out);
         }
     }
+}
+
+/// The cycles of a graph, each node in one at most, with the names of its
+/// nodes as `A -> B -> A`.
+pub(crate) fn cycles<'a>(
+    edges: &[Vec<usize>],
+    name: &dyn Fn(usize) -> &'a str,
+) -> Vec<(Vec<usize>, String)> {
+    let mut found = Vec::new();
+    let mut seen = vec![false; edges.len()];
+    for start in 0..edges.len() {
+        if seen[start] {
+            continue;
+        }
+        if let Some(cycle) = shortest_cycle(start, edges) {
+            let mut chain = String::new();
+            for &i in &cycle {
+                seen[i] = true;
+                chain.push_str(name(i));
+                chain.push_str(" -> ");
+            }
+            chain.push_str(name(start));
+            found.push((cycle, chain));
+        }
+    }
+    found
 }
 
 /// Nodes of the shortest path `start -> … -> start`, beginning with `start`.

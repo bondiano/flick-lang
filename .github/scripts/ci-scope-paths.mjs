@@ -121,6 +121,7 @@ const WORKSPACE_WIDE_FILES = new Set([
   ".cargo/config.toml",
   ".config/nextest.toml",
   "justfile",
+  "just/aeneas.just",
   "just/backends.just",
   ".tool-versions",
 ]);
@@ -380,6 +381,10 @@ function classifyNonCrateFile(file, state) {
     else if (file.startsWith("tests/revisions/")) {
       flags.run_unit_flick = true;
       flags.run_unit_core = true;
+    }
+    else if (file.startsWith("tests/index_induction/")) {
+      flags.run_unit_core = true;
+      flags.run_model_reference = true;
     }
     else {
       flags.run_e2e_tests = true;

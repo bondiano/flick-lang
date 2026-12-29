@@ -1,13 +1,20 @@
-// `Setup s` keeps the instance's region `s` live, as `Scope s` does: the
-// runtime provides `Setup s` only while the instance's region is open, and
-// a handler a program installs for it needs `s` live where it is installed
-// (`../../fail/regions/install.fl`). So the task `Ui.on_mount` starts may use `s`.
 module App.SetupRegion exposing (..)
 
-import Atom
-import Ui exposing (plugin ui, plugin component)
+type File (s : Region)
 
-component search () =
-  let found = Atom.local 0
-  let _mounted = Ui.on_mount (task { Atom.set found 0 })
-  ui { text (show (Atom.value found)) }
+service Files =
+  open : forall s. String ->{Scope s} File s
+  read : forall s. File s -> String
+
+service Within (s : Region) =
+  get : Unit -> File s
+
+render : Unit ->{Files, Within s} String
+let render () = Files.read (Within.get ())
+
+scoped : Unit ->{Files} String
+let scoped () = scope s {
+  let file = Files.open "notes"
+  let provider = { get = fun () -> file }
+  provide Within provider { render () }
+}

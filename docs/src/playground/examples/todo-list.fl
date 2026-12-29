@@ -1,50 +1,44 @@
-// An interactive task list written in Flick's `ui` DSL: reactive Atoms hold the
-// tasks, draft input and active filter.
 module Main exposing (main)
 
-import Atom
-import Ui exposing (Ui, plugin ui, plugin component)
-import Ui.Event
-import Host
-import Ui.Dom
-import App
+import Ui.Browser as Browser
+import Ui.Core as Core
+import Ui.Node as N
 
 type Filter = All | Active | Done
   deriving Eq
 
 type alias Task = { id : Int; title : String; done : Bool }
 
-tasks : Atom.Writable (List Task)
-let tasks =
-  Atom.make [
+type alias Model = { tasks : List Task; next_id : Int; draft : String; filter : Filter }
+
+type Msg = Edit String | Add | Toggle Int | Select Filter
+
+initial : Model
+let initial = {
+  tasks = [
     { id = 1; title = "Try the Flick tour"; done = true },
     { id = 2; title = "Write a typed service"; done = false },
     { id = 3; title = "Run tests in the browser"; done = false },
   ]
+  next_id = 4
+  draft = ""
+  filter = All
+}
 
-next_id : Atom.Writable Int
-let next_id = Atom.make 4
-
-draft : Atom.Writable String
-let draft = Atom.make ""
-
-filter : Atom.Writable Filter
-let filter = Atom.make All
-
-add_task : String ->{Atom.Write} Unit
-let add_task raw =
-  let title = String.trim raw
-  if title != "" then
-    let id = Atom.current next_id
-    Atom.update next_id (+ 1)
-    Atom.update tasks (++ [{ id; title; done = false }])
-    Atom.set draft ""
-
-toggle_task : Int ->{Atom.Write} Unit
-let toggle_task target =
-  Atom.update
-    tasks
-    (List.map (fun t -> if t.id == target then ({ ...t; done = not t.done }) else t))
+update : Model -> Msg -> Core.Next Model Never
+let update m = fun
+  | Edit draft -> Core.stay { ...m; draft }
+  | Select filter -> Core.stay { ...m; filter }
+  | Toggle id ->
+    let tasks = List.map (fun t -> if t.id == id then ({ ...t; done = not t.done }) else t) m.tasks
+    Core.stay { ...m; tasks }
+  | Add ->
+    let title = String.trim m.draft
+    if title == "" then
+      Core.stay m
+    else
+      let tasks = m.tasks ++ [{ id = m.next_id; title; done = false }]
+      Core.stay { ...m; tasks; next_id = m.next_id + 1; draft = "" }
 
 matches : Filter -> Task -> Bool
 let matches = fun
@@ -52,57 +46,47 @@ let matches = fun
   | Active, t -> not t.done
   | Done, t -> t.done
 
-filter_button : Filter -> Filter -> String -> Ui
-let filter_button current target label = ui {
-  button
-    {
-      disabled = current == target
-      on_click = Ui.Event.exhaust (fun _ -> task { Atom.set filter target })
-    }
-    text label
-}
+button : Bool -> Msg -> String -> N.Node Msg
+let button disabled msg label =
+  let attrs = if disabled then [{ name = "disabled"; value = "" }] else []
+  N.element N.Button attrs [N.on_click msg] [N.text label]
 
-component task_row (t : Task) = ui {
-  item
-    button
-      {
-        disabled = false
-        on_click = Ui.Event.exhaust (fun _ -> task { toggle_task t.id })
-      }
-      text (if t.done then "[x] " else "[ ] ")
-    text t.title
-}
+task_row : Task -> N.Node Msg
+let task_row t =
+  N.keyed
+    (show t.id)
+    (N.element (N.Html "li") [] [] [
+      button false (Toggle t.id) (if t.done then "[x] " else "[ ] "),
+      N.text t.title,
+    ])
 
-component todo_app () = ui {
-  let all = Atom.value tasks
-  let current_draft = Atom.value draft
-  let active_filter = Atom.value filter
-  let visible = List.filter (matches active_filter) all
-  let remaining = List.length (List.filter (not _.done) all)
-  div { class_name = "todo-app" }
-    div { class_name = "todo-add" }
-      input {
-        value = current_draft
-        placeholder = "Add a task…"
-        on_input = Ui.Event.latest (fun event -> task { Atom.set draft event.value })
-      }
-      button {
-        disabled = String.trim current_draft == ""
-        on_click = Ui.Event.exhaust (fun _ -> task { add_task current_draft })
-      }
-        text "Add"
-    div { class_name = "todo-filters" }
-      filter_button active_filter All "All"
-      filter_button active_filter Active "Active"
-      filter_button active_filter Done "Done"
-    list [for t <- visible yield Ui.keyed (show t.id) (Ui.render task_row t)]
-    paragraph (text "\{show remaining} left of \{show (List.length all)}")
-}
+group : String -> List (N.Node Msg) -> N.Node Msg
+let group name = N.element (N.Html "div") [{ name = "class"; value = name }] []
 
-main : Unit ->{IO, Host.Clock, Host.Console, Host.Random, Async; AppError} Unit
-let main () =
-  match Ui.Dom.container "app" with
-  | None -> App.fail "the page has no #app"
-  | Some root -> provide Atom.layer {
-    ignore (Ui.Dom.mount root (fun _ -> ()) (Ui.render todo_app ()))
-  }
+view : Model -> N.Node Msg
+let view m =
+  let visible = List.filter (matches m.filter) m.tasks
+  let remaining = List.length (List.filter (not _.done) m.tasks)
+  group "todo-app" [
+    group "todo-add" [
+      N.element
+        N.Input
+        [
+          { name = "value"; value = m.draft },
+          { name = "placeholder"; value = "Add a task…" },
+        ]
+        [N.on_input Edit]
+        [],
+      button (String.trim m.draft == "") Add "Add",
+    ],
+    group "todo-filters" [
+      button (m.filter == All) (Select All) "All",
+      button (m.filter == Active) (Select Active) "Active",
+      button (m.filter == Done) (Select Done) "Done",
+    ],
+    N.element N.ListNode [] [] (List.map task_row visible),
+    N.element (N.Html "p") [] [] [N.text "\{remaining} left of \{List.length m.tasks}"],
+  ]
+
+main : Unit ->{IO, Async} Unit
+let main () = Browser.mount "app" { name = "Todo"; init = initial; update; view }

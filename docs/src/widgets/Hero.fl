@@ -2,15 +2,12 @@ module Hero exposing (main, initial_view, honest_source, lying_source)
 
 import Elements exposing (attributes, render_inline_code)
 import JsError exposing (JsError(..))
-import Atom
+import Site
 import Ui exposing (Ui, plugin ui)
 import Ui.Event
 import Effect
 import Host
 import Platform
-import RawCause
-import Failure
-import Ui.Dom
 import App
 
 type alias Diagnostic = { code : String; severity : String; message : String; at : String }
@@ -74,11 +71,11 @@ lying_source : String
 let lying_source = program "load_view : UserId ->{Users; NotFound} UserView"
 
 /// Only the compiler's answer breaks the line on the map: nothing is shown ahead of it.
-press : Atom.Writable Model ->{IO, Async, Atom.Write} Unit
+press : Site.Port Model ->{IO, Async} Unit
 let press model =
-  let m = Atom.current model
+  let m = Site.snapshot model
   let lying = not m.lying
-  Atom.set model { ...m; lying; answer = Asking }
+  Site.dispatch model (fun _ -> { ...m; lying; answer = Asking })
   notify "flick-hero-refresh"
   let answer =
     try
@@ -90,15 +87,15 @@ let press model =
     with
     | JsError _ -> Unavailable
     | TimeoutError -> Unavailable
-  let current = Atom.current model
+  let current = Site.snapshot model
   match answer with
   | Caught _ ->
     show_break true
-    Atom.set model { ...current; lying; answer }
-  | Unavailable -> Atom.set model { ...current; lying = m.lying; answer }
+    Site.dispatch model (fun _ -> { ...current; lying; answer })
+  | Unavailable -> Site.dispatch model (fun _ -> { ...current; lying = m.lying; answer })
   | Untested | Asking | Holds ->
     show_break false
-    Atom.set model { ...current; lying; answer }
+    Site.dispatch model (fun _ -> { ...current; lying; answer })
 
 part : String -> String -> Ui
 let part class_name value = ui { span { class_name } (text value) }
@@ -176,7 +173,7 @@ let status m =
         span { class_name = "status-message" } msg_view
     }
 
-view : Atom.Writable Model -> Model -> Ui
+view : Site.Port Model -> Model -> Ui
 let view model m =
   let asking =
     match m.answer with
@@ -206,34 +203,28 @@ let view model m =
         [("role", "status"), ("aria-live", "polite")]
         div { class_name = "hero-status" } (status m)
       attributes
-        [("id", "flick-hero-refresh"), ("hidden", "hidden"), ("tabIndex", "-1")]
+        [("id", "flick-hero-refresh"), ("hidden", "hidden"), ("tabindex", "-1")]
         button { disabled = false; on_click = Ui.Event.latest (fun _ -> Effect.void) }
   }
 
 initial_model : Bool -> Model
 let initial_model ru = { ru; ready = false; lying = false; answer = Untested }
 
-initial_view : Bool -> Ui
+initial_view : Bool -> String
 let initial_view ru =
   let initial = initial_model ru
-  view (Atom.make initial) initial
+  Site.render view initial
 
-report : Failure e ->{Host.Console} Unit
-let report failure = Platform.stderr_line (RawCause.describe (Failure.inspect failure))
+report : String ->{Host.Console} Unit
+let report = Platform.stderr_line
 
 main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
 let main () =
   let initial = initial_model (is_russian ())
-  match Ui.Dom.container "flick-hero" with
+  match Site.container "flick-hero" with
   | None -> App.fail "Missing homepage example container"
   | Some root ->
-    let model = Atom.make initial
-    provide Atom.layer {
-      // the first render, synchronous, shows the server's markup; ready renders again
-      ignore (parallel
-        (task {
-          let app = Ui.render (Ui.view (fun () -> view model (Atom.value model))) ()
-          ignore (Ui.Dom.mount root report app)
-        })
-        (task { Atom.set model { ...initial; ready = true } }))
+    Site.mount root initial view {
+      report = fun _ -> report
+      boot = (fun port -> Site.dispatch port ({ ..._; ready = true }))
     }

@@ -2,14 +2,11 @@ module Elements exposing (attributes, inline_code, render_inline_code, icon, rou
 
 import Ui exposing (Ui)
 
-attributes : List (String, String) -> Ui^c -> Ui^c
-foreign pure attributes from "./dom.ts" "attributes"
-  arity 2
-  retention call
+attributes : List (String, String) -> Ui -> Ui
+let attributes = Ui.attributes
 
 inline_code : String -> String -> Ui
-foreign pure inline_code from "./dom.ts" "inlineCode"
-  arity 2
+let inline_code = Ui.inline_code
 
 /// Splits paired backtick spans into `<code>` elements, keeping unpaired text intact.
 render_inline_code : String -> String -> List Ui
@@ -21,7 +18,7 @@ let render_inline_code class_name source =
   else
     let limit = if total % 2 == 0 then total - 2 else total
     walk : Int -> List String -> List Ui -> List Ui
-    let rec walk idx rest acc =
+    let walk idx rest acc =
       match rest with
       | [] -> acc
       | [seg, ...tail] ->
@@ -40,23 +37,47 @@ icon : String -> Ui
 let icon name =
   let path =
     match name with
-    | "search" -> "<circle cx='10.5' cy='10.5' r='6.5'/><path d='m16 16 4.5 4.5'/>"
-    | "sun" ->
-      "<circle cx='12' cy='12' r='4'/><path d='M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5'/>"
-    | "moon" -> "<path d='M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z'/>"
-    | "menu" -> "<path d='M4 6h16M4 12h16M4 18h16'/>"
-    | "close" -> "<path d='m6 6 12 12M6 18 18 6'/>"
-    | "copy" -> "<rect x='8' y='8' width='12' height='13' rx='2'/><path d='M16 8V3H3v13h5'/>"
-    | "check" -> "<path d='m5 12 4 4L20 5'/>"
-    | "play" -> "<path d='m8 4 12 8-12 8Z'/>"
-    | "external" ->
-      "<path d='M14 4h6v6'/><path d='M20 4 11 13'/><path d='M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5'/>"
-    | _ -> "<path d='M5 12h14m-6-6 6 6-6 6'/>"
-  Ui.html
-    (Ui.trusted_html
-      ("<svg class='flick-icon' xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='20' height='20' fill='none' stroke='currentColor' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'>"
-        ++ path
-        ++ "</svg>"))
+    | "search" -> [
+      Ui.tag "circle" [("cx", "10.5"), ("cy", "10.5"), ("r", "6.5")] [],
+      Ui.tag "path" [("d", "m16 16 4.5 4.5")] [],
+    ]
+    | "sun" -> [
+      Ui.tag "circle" [("cx", "12"), ("cy", "12"), ("r", "4")] [],
+      Ui.tag
+        "path"
+        [("d", "M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5")]
+        [],
+    ]
+    | "moon" -> [Ui.tag "path" [("d", "M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z")] []]
+    | "menu" -> [Ui.tag "path" [("d", "M4 6h16M4 12h16M4 18h16")] []]
+    | "close" -> [Ui.tag "path" [("d", "m6 6 12 12M6 18 18 6")] []]
+    | "copy" -> [
+      Ui.tag "rect" [("x", "8"), ("y", "8"), ("width", "12"), ("height", "13"), ("rx", "2")] [],
+      Ui.tag "path" [("d", "M16 8V3H3v13h5")] [],
+    ]
+    | "check" -> [Ui.tag "path" [("d", "m5 12 4 4L20 5")] []]
+    | "play" -> [Ui.tag "path" [("d", "m8 4 12 8-12 8Z")] []]
+    | "external" -> [
+      Ui.tag "path" [("d", "M14 4h6v6")] [],
+      Ui.tag "path" [("d", "M20 4 11 13")] [],
+      Ui.tag "path" [("d", "M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5")] [],
+    ]
+    | _ -> [Ui.tag "path" [("d", "M5 12h14m-6-6 6 6-6 6")] []]
+  Ui.tag
+    "svg"
+    [
+      ("class", "flick-icon"),
+      ("viewBox", "0 0 24 24"),
+      ("width", "20"),
+      ("height", "20"),
+      ("fill", "none"),
+      ("stroke", "currentColor"),
+      ("stroke-width", "1.6"),
+      ("stroke-linecap", "round"),
+      ("stroke-linejoin", "round"),
+      ("aria-hidden", "true"),
+    ]
+    path
 
 route : String -> String -> Ui
 let route href label =

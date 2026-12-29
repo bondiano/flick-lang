@@ -133,6 +133,41 @@ int32_t flick_hamt_has_raw(
     uint32_t key_kind,
     uint64_t key_bits
 );
+typedef uint32_t (*flick_raw_hash_fn)(uint64_t key_bits);
+typedef bool (*flick_raw_eq_fn)(uint64_t a_bits, uint64_t b_bits);
+
+flick_hamt_t *flick_hamt_insert_raw_fn(
+    const flick_hamt_t *map,
+    uint32_t key_kind,
+    uint64_t key_bits,
+    uint32_t val_kind,
+    uint64_t val_bits,
+    flick_raw_hash_fn hash_fn,
+    flick_raw_eq_fn eq_fn
+);
+flick_hamt_t *flick_hamt_remove_raw_fn(
+    const flick_hamt_t *map,
+    uint32_t key_kind,
+    uint64_t key_bits,
+    flick_raw_hash_fn hash_fn,
+    flick_raw_eq_fn eq_fn
+);
+int32_t flick_hamt_get_raw_fn(
+    const flick_hamt_t *map,
+    uint32_t key_kind,
+    uint64_t key_bits,
+    uint64_t *val_bits_out,
+    flick_raw_hash_fn hash_fn,
+    flick_raw_eq_fn eq_fn
+);
+int32_t flick_hamt_has_raw_fn(
+    const flick_hamt_t *map,
+    uint32_t key_kind,
+    uint64_t key_bits,
+    flick_raw_hash_fn hash_fn,
+    flick_raw_eq_fn eq_fn
+);
+
 int32_t flick_hamt_insert_transient_raw(
     flick_hamt_transient_t *handle,
     uint32_t key_kind,
@@ -150,6 +185,58 @@ int32_t flick_hamt_get_transient_raw(
     uint32_t key_kind,
     uint64_t key_bits,
     uint64_t *val_bits_out
+);
+int32_t flick_hamt_insert_transient_raw_fn(
+    flick_hamt_transient_t *handle,
+    uint32_t key_kind,
+    uint64_t key_bits,
+    uint32_t val_kind,
+    uint64_t val_bits,
+    flick_raw_hash_fn hash_fn,
+    flick_raw_eq_fn eq_fn
+);
+int32_t flick_hamt_remove_transient_raw_fn(
+    flick_hamt_transient_t *handle,
+    uint32_t key_kind,
+    uint64_t key_bits,
+    flick_raw_hash_fn hash_fn,
+    flick_raw_eq_fn eq_fn
+);
+int32_t flick_hamt_get_transient_raw_fn(
+    const flick_hamt_transient_t *handle,
+    uint32_t key_kind,
+    uint64_t key_bits,
+    uint64_t *val_bits_out,
+    flick_raw_hash_fn hash_fn,
+    flick_raw_eq_fn eq_fn
+);
+typedef uint64_t (*flick_hamt_reduce_fn)(
+    void *env,
+    uint64_t acc_bits,
+    uint64_t val_bits,
+    uint64_t key_bits
+);
+uint64_t flick_hamt_reduce_raw(
+    const flick_hamt_t *map,
+    uint64_t init_bits,
+    flick_hamt_reduce_fn cb,
+    void *env
+);
+typedef uint64_t (*flick_hamt_modify_fn)(void *env, uint64_t old_val_bits);
+flick_hamt_t *flick_hamt_replace_owned_raw(
+    flick_hamt_t *map,
+    uint32_t key_kind,
+    uint64_t key_bits,
+    uint32_t val_kind,
+    uint64_t val_bits
+);
+flick_hamt_t *flick_hamt_modify_owned_raw(
+    flick_hamt_t *map,
+    uint32_t key_kind,
+    uint64_t key_bits,
+    uint32_t val_kind,
+    flick_hamt_modify_fn cb,
+    void *env
 );
 
 /* --------------------------------------------------------------------------
@@ -216,6 +303,62 @@ int32_t flick_trie_get_transient_raw(
     const flick_utf16_t *key,
     uint64_t *val_bits_out
 );
+int32_t flick_trie_count_with_prefix(const flick_trie_t *trie, const flick_utf16_t *prefix);
+flick_array_t *flick_trie_keys_with_prefix(const flick_trie_t *trie, const flick_utf16_t *prefix);
+int32_t flick_trie_longest_prefix_of_raw(
+    const flick_trie_t *trie,
+    const flick_utf16_t *key,
+    flick_utf16_t **out_key,
+    uint64_t *out_val
+);
+flick_trie_t *flick_trie_remove_many(const flick_trie_t *trie, const flick_array_t *keys);
+typedef uint64_t (*flick_trie_reduce_fn)(
+    void *env,
+    uint64_t acc_bits,
+    uint64_t val_bits,
+    flick_utf16_t *key
+);
+typedef uint64_t (*flick_trie_map_fn)(void *env, uint64_t val_bits, flick_utf16_t *key);
+typedef int32_t (*flick_trie_filter_fn)(void *env, uint64_t val_bits, flick_utf16_t *key);
+uint64_t flick_trie_reduce_raw(
+    const flick_trie_t *trie,
+    uint64_t init_bits,
+    flick_trie_reduce_fn cb,
+    void *env
+);
+flick_trie_t *flick_trie_map_raw(
+    const flick_trie_t *trie,
+    uint32_t out_kind,
+    flick_trie_map_fn cb,
+    void *env
+);
+flick_trie_t *flick_trie_map_raw_ex(
+    const flick_trie_t *trie,
+    uint32_t out_kind,
+    uint32_t pass_key,
+    flick_trie_map_fn cb,
+    void *env
+);
+flick_trie_t *flick_trie_filter_raw(
+    const flick_trie_t *trie,
+    flick_trie_filter_fn cb,
+    void *env
+);
+flick_trie_t *flick_trie_filter_owned_raw(
+    flick_trie_t *trie,
+    uint32_t pass_key,
+    flick_trie_filter_fn cb,
+    void *env
+);
+int32_t flick_trie_count_filter_raw(
+    const flick_trie_t *trie,
+    uint32_t map_pass_key,
+    flick_trie_map_fn map_cb,
+    void *map_env,
+    uint32_t flt_pass_key,
+    flick_trie_filter_fn flt_cb,
+    void *flt_env
+);
 
 /* --------------------------------------------------------------------------
  * Consistent-Hashing Ring (`HashRing`)
@@ -281,6 +424,15 @@ int32_t flick_hashring_add_transient_raw(
 int32_t flick_hashring_remove_transient_raw(
     flick_hashring_transient_t *handle,
     const flick_utf16_t *name
+);
+flick_hashring_t *flick_hashring_make_with_key(int32_t base_weight, flick_header_t *key_fn);
+flick_header_t *flick_hashring_key_fn(const flick_hashring_t *ring);
+flick_header_t *flick_hashring_transient_key_fn(const flick_hashring_transient_t *handle);
+flick_array_t *flick_hashring_get_shards(
+    const flick_hashring_t *ring,
+    int32_t requested,
+    int32_t elem_size,
+    int32_t elem_kind
 );
 
 /* Shared helper converting scalar-ABI `(kind, bits)` pairs to/from `flick_val_t`. */

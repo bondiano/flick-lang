@@ -205,6 +205,7 @@ impl Machine<'_, '_> {
         for reg in captured.registers {
             KernelValue::push_roots(reg, roots);
         }
+        self.leave_scratch(roots);
         for frame in captured.frames {
             if let Some(mut extras) = frame.extras {
                 self.detach_frame_vars(mem::take(&mut extras.vars), roots);
@@ -328,6 +329,12 @@ impl Machine<'_, '_> {
         res
     }
 
+    /// Takes the values of scratch arenas out of `roots`, which are released
+    /// only after the arenas of their frames are gone.
+    pub(super) fn leave_scratch(&self, roots: &mut Vec<FlatVal>) {
+        roots.retain(|&val| !self.heap.is_scratch(val));
+    }
+
     pub(super) fn ensure_frame_scratch_scope(&mut self) -> u64 {
         if let Some(sid) = self.frame().scratch_scope() {
             return sid;
@@ -404,9 +411,8 @@ impl Machine<'_, '_> {
                 }
             }
         }
-        delivered?;
         self.queue_discard_frames(gen_frames);
-        Ok(())
+        delivered
     }
 
     fn can_use_scratch_plan(&self, guard_globals: &[(usize, usize)]) -> bool {
@@ -427,14 +433,13 @@ impl Machine<'_, '_> {
         ordinary_fields: usize,
     ) -> Option<FlatVal> {
         let plan = self.image.arena_plans.get(&code)?;
-        let &needs_fin = plan.sites.get(&pc)?;
-        if !self.can_use_scratch_plan(&plan.guard_globals) {
+        if !plan.sites.contains(&pc) || !self.can_use_scratch_plan(&plan.guard_globals) {
             return None;
         }
         let sid = self.ensure_frame_scratch_scope();
-        let val =
-            self.heap
-                .alloc_scratch_tagged(sid, tag_id, ordinary_fields, &self.scratch, needs_fin);
+        let val = self
+            .heap
+            .alloc_scratch_tagged(sid, tag_id, ordinary_fields, &self.scratch);
         self.scratch.clear();
         Some(val)
     }
@@ -447,13 +452,11 @@ impl Machine<'_, '_> {
         fields: &[FlatVal],
     ) -> FlatVal {
         if let Some(plan) = self.image.arena_plans.get(&code)
-            && let Some(&needs_fin) = plan.sites.get(&pc)
+            && plan.sites.contains(&pc)
             && self.can_use_scratch_plan(&plan.guard_globals)
         {
             let sid = self.ensure_frame_scratch_scope();
-            return self
-                .heap
-                .alloc_scratch_record(sid, shape, fields, needs_fin);
+            return self.heap.alloc_scratch_record(sid, shape, fields);
         }
         self.heap.alloc_record_shaped(shape, fields)
     }

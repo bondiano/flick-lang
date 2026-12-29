@@ -14,6 +14,7 @@ use flick_ir::{OwnershipEvidence, Program};
 
 use super::cgu_deps::collect_referenced_symbols;
 use super::cps_analyze::CpsPlan;
+use super::dict::emit_specialized_instance;
 use super::emit::{emit_definition, emit_host_exports, emit_main_wrapper, emit_scc_trampoline};
 use super::ir_writer::{ModuleWriter, SourceIndex, SourceMapEntry, WasmImportDecl};
 use super::pattern::TypeRegistry;
@@ -22,6 +23,7 @@ use super::runtime_calls::RuntimeEmitter;
 use super::tail_trampoline::{FnSig, TailMode, TailPlan};
 use super::target::TargetProfile;
 use super::unboxed::UnboxedCatalog;
+use super::wasm_err::WasmFailPlan;
 use super::{ExportedSymbol, Result};
 use crate::runtime_assets::RuntimeUsage;
 
@@ -96,6 +98,8 @@ pub struct CguUnit {
     pub source_map: Vec<SourceMapEntry>,
     /// External WebAssembly imports referenced by definitions in this unit.
     pub wasm_imports: Vec<WasmImportDecl>,
+    /// `(wit_module, wit_name)` foreign imports routed through the WIT CABI bridge CGU.
+    pub wit_bridge_imports: Vec<(String, String)>,
     /// Runtime C99 slices required by this unit.
     pub runtime_usage: RuntimeUsage,
     pub has_exports: bool,
@@ -125,6 +129,7 @@ pub(super) fn emit_cgu_units(
     registry: &TypeRegistry,
     cps_plan: &CpsPlan,
     arena_plan: &ArenaPlan,
+    wasm_fail_plan: &WasmFailPlan,
     base_catalog: &UnboxedCatalog,
     ownership_evidence: &[OwnershipEvidence],
     roots: &[(String, String)],
@@ -135,7 +140,8 @@ pub(super) fn emit_cgu_units(
 ) -> Result<(Vec<CguUnit>, Vec<ExportedSymbol>, bool)> {
     let partitions = build_partitions(specialized, tail_plan, options.cgu_mode);
     let multi = partitions.len() > 1;
-    let linkage = if multi {
+    let is_wit_component = matches!(profile.platform, "wasm32-component" | "wasm32-wasi");
+    let linkage = if multi || is_wit_component {
         FnLinkage::Hidden
     } else {
         FnLinkage::Internal
@@ -179,6 +185,8 @@ pub(super) fn emit_cgu_units(
                 }
                 if let Some(owner) = sym_to_cgu.get(&dep_sym) {
                     dep_cgus.insert(owner.clone());
+                } else if specialized.instances.contains_key(&dep_sym) {
+                    dep_cgus.insert("cgu_zz_instances".to_owned());
                 }
             }
         }
@@ -197,6 +205,7 @@ pub(super) fn emit_cgu_units(
                     registry,
                     cps_plan,
                     arena_plan,
+                    wasm_fail_plan,
                     &mut catalog,
                     &mut mw,
                     &mut rt,
@@ -220,6 +229,7 @@ pub(super) fn emit_cgu_units(
                 registry,
                 cps_plan,
                 arena_plan,
+                wasm_fail_plan,
                 &mut catalog,
                 &mut mw,
                 &mut rt,
@@ -235,24 +245,52 @@ pub(super) fn emit_cgu_units(
             )?;
         }
 
+        if !multi {
+            for inst in specialized.instances.values() {
+                emit_specialized_instance(
+                    program,
+                    specialized,
+                    sigs,
+                    tail_plan,
+                    registry,
+                    cps_plan,
+                    arena_plan,
+                    wasm_fail_plan,
+                    &mut catalog,
+                    &mut mw,
+                    &mut rt,
+                    inst,
+                    linkage,
+                )?;
+            }
+        }
+
         let filter = multi.then_some(&owned_set);
-        let unit_exports = emit_host_exports(
-            program,
-            specialized,
-            sigs,
-            profile,
-            &catalog,
-            &mut mw,
-            &mut rt,
-            filter,
-        );
-        let unit_main = emit_main_wrapper(roots, specialized, sigs, profile, &mut mw, filter)?;
+        let (unit_exports, unit_main) = if is_wit_component {
+            (Vec::new(), false)
+        } else {
+            let ex = emit_host_exports(
+                program,
+                specialized,
+                sigs,
+                wasm_fail_plan,
+                profile,
+                &catalog,
+                &mut mw,
+                &mut rt,
+                filter,
+            );
+            let main =
+                emit_main_wrapper(roots, specialized, sigs, profile, &mut mw, &mut rt, filter)?;
+            (ex, main)
+        };
 
         let emit_header = rt.usage.needs_header_type();
         let emit_cps = rt.usage.has_effects();
         let agg_defs = catalog.format_type_defs();
         let source_map = mw.source_map.clone();
         let wasm_imports = mw.wasm_imports.clone();
+        let wit_bridge_imports = mw.wit_bridge_imports.clone();
         let llvm_ir = mw.finish(sources, emit_header, emit_cps, &agg_defs);
 
         let has_exports = !unit_exports.is_empty();
@@ -268,9 +306,73 @@ pub(super) fn emit_cgu_units(
             llvm_ir,
             source_map,
             wasm_imports,
+            wit_bridge_imports,
             runtime_usage: rt.usage,
             has_exports,
             has_main: unit_main,
+        });
+    }
+
+    if multi && !specialized.instances.is_empty() {
+        let mut mw = ModuleWriter::new(profile, options.emit_debug);
+        let mut rt = RuntimeEmitter::new(profile);
+        rt.mt_rc = program_uses_mt_rc;
+        let mut catalog = base_catalog.clone();
+        let mut ext_syms = BTreeSet::new();
+        for inst in specialized.instances.values() {
+            for mexpr in inst.methods.values() {
+                collect_referenced_symbols(mexpr, &mut ext_syms);
+            }
+        }
+        let mut dep_cgus = BTreeSet::new();
+        for dep_sym in ext_syms {
+            if let Some(sig) = sigs.get(&dep_sym) {
+                declare_external_symbol(&mut mw, sig, cps_plan.fn_may_suspend(&dep_sym));
+            }
+            if let Some(owner) = sym_to_cgu.get(&dep_sym) {
+                dep_cgus.insert(owner.clone());
+            }
+        }
+        for inst in specialized.instances.values() {
+            emit_specialized_instance(
+                program,
+                specialized,
+                sigs,
+                tail_plan,
+                registry,
+                cps_plan,
+                arena_plan,
+                wasm_fail_plan,
+                &mut catalog,
+                &mut mw,
+                &mut rt,
+                inst,
+                linkage,
+            )?;
+        }
+        for inst in specialized.instances.values() {
+            mw.decls.remove(&super::dict::inst_llvm_name(&inst.symbol));
+        }
+        let emit_header = rt.usage.needs_header_type();
+        let emit_cps = rt.usage.has_effects();
+        let agg_defs = catalog.format_type_defs();
+        let source_map = mw.source_map.clone();
+        let wasm_imports = mw.wasm_imports.clone();
+        let wit_bridge_imports = mw.wit_bridge_imports.clone();
+        let llvm_ir = mw.finish(sources, emit_header, emit_cps, &agg_defs);
+        units.push(CguUnit {
+            id: "cgu_zz_instances".to_owned(),
+            filename: "cgu_zz_instances.ll".to_owned(),
+            modules: vec!["<instances>".to_owned()],
+            symbol_count: specialized.instances.len(),
+            deps: dep_cgus.into_iter().collect(),
+            llvm_ir,
+            source_map,
+            wasm_imports,
+            wit_bridge_imports,
+            runtime_usage: rt.usage,
+            has_exports: false,
+            has_main: false,
         });
     }
 

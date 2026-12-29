@@ -3,7 +3,7 @@
 
 use super::{State, covers, foreign_name, next_non_attr};
 use crate::diagnostics::codes;
-use crate::iface::Namespace;
+use crate::iface::{Entity, Namespace};
 use crate::source::Span;
 use crate::syntax::cst::{Node, foreign_group_entries, foreign_specializations};
 use crate::syntax::kind::SyntaxKind as K;
@@ -89,11 +89,16 @@ impl<'a> Checker<'a> {
         self.top.current.map(|i| self.top.items[i].decl.range().1)
     }
 
+    /// The definition of a value resolved to this module.
+    pub(in crate::types) fn value_decl(&self, name: &str) -> Option<&'a Node> {
+        self.top.by_name.get(name).map(|&i| self.top.items[i].decl)
+    }
+
     /// The number of parameters written on the declaration of this
     /// module's top-level value `name`: `let f a b = …` names two, `let f = …`
     /// none.
     pub(in crate::types) fn written_params(&self, name: &str) -> usize {
-        let decl = self.top.by_name.get(name).map(|&i| self.top.items[i].decl);
+        let decl = self.value_decl(name);
         let params = decl.and_then(|d| d.nodes().find(|n| n.kind == K::Params));
         params.map_or(0, |p| p.nodes().count())
     }
@@ -136,6 +141,18 @@ impl<'a> Checker<'a> {
         None
     }
 
+    /// Checks the top-level value `entity` of this module before a use that
+    /// stands above its declaration.
+    pub(in crate::types) fn check_below(&mut self, entity: &Entity) {
+        if entity.module == self.env.module
+            && self.env.value(entity).is_none()
+            && let Some(&i) = self.top.by_name.get(&entity.name)
+            && self.top.items[i].state == State::Waiting
+        {
+            self.check_item(i);
+        }
+    }
+
     /// The type of a top-level value of this module at a use, along with its
     /// instantiated type arguments.
     pub(in crate::types) fn top_value_args(
@@ -168,9 +185,7 @@ impl<'a> Checker<'a> {
             self.recs[rec].uses.push((ty.clone(), span, own));
             return (ty, args);
         }
-        if self.env.value(&entity).is_none() && self.top.items[i].state == State::Waiting {
-            self.check_item(i);
-        }
+        self.check_below(&entity);
         let scheme = self.env.value(&entity).cloned();
         scheme.map_or((Type::Error, Vec::new()), |s| {
             self.instantiate_args(&s, span)

@@ -112,6 +112,31 @@ const MANUAL: &[(&str, &str, &str)] = &[
         "measure_large_tagged_matches",
         "a decision-graph timing probe; run alone in the e2e profile with `--nocapture`",
     ),
+    (
+        "flick-backend-native",
+        "measure_dense_simd_benchmarks",
+        "the measurements of `docs/backends/dense-simd.md`, which need clang; run in release",
+    ),
+    (
+        "flick-backend-native",
+        "measure_llvm_pipeline_fusion",
+        "the measurements of the fused pipelines, which need clang; run in release",
+    ),
+    (
+        "flick-backend-native",
+        "measure_native_transients_before_after",
+        "the measurements of `docs/backends/transients.md`, which need clang; run in release",
+    ),
+    (
+        "flick-backend-native",
+        "measure_native_auto_arenas_before_after",
+        "the measurements of `docs/backends/auto-arenas.md`, which need clang; run in release",
+    ),
+    (
+        "flick-backend-native",
+        "measure_native_defunc_before_after",
+        "the measurements of `docs/backends/defunctionalization.md`, which need clang; run in release",
+    ),
 ];
 
 /// The recipe that runs each kind, and what its body must contain to do so.
@@ -202,7 +227,16 @@ fn runner(test: &Ignored) -> Runner {
         )
         | ("flick", "flick", "measure_typed_dsl_plugins")
         | ("flick-pretty", _, "printing_time_grows_linearly")
-        | ("flick-backend-support", _, "measure_large_tagged_matches") => Runner::Manual,
+        | ("flick-backend-support", _, "measure_large_tagged_matches")
+        | (
+            "flick-backend-native",
+            _,
+            "measure_dense_simd_benchmarks"
+            | "measure_llvm_pipeline_fusion"
+            | "measure_native_transients_before_after"
+            | "measure_native_auto_arenas_before_after"
+            | "measure_native_defunc_before_after",
+        ) => Runner::Manual,
         _ => Runner::E2eTests,
     }
 }

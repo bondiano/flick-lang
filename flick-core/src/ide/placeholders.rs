@@ -187,7 +187,7 @@ impl Ide<'_> {
             Symbol::Field { module, record, .. } => (module, record),
             _ => return false,
         };
-        let Some(m) = self.analysis.module(module) else {
+        let Some(m) = self.analysis.by_id(module) else {
             return false;
         };
         let text = &self.sources.get(m.file).text;

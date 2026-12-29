@@ -15,7 +15,7 @@ use super::{PendingAnalysis, Session};
 use crate::iface::Interface;
 use crate::project::{self, Analysis, Analyzed, Compilation, Host, PackageSelection};
 use crate::repl::ROOT;
-use crate::resolve::{self, NO_GENERATED, module_syntax};
+use crate::resolve::{self, Ids, NO_GENERATED, module_syntax};
 use crate::source::{FileId, SourceMap};
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -96,7 +96,7 @@ impl Session {
 
         let catalog = std_head_catalog_arc();
         let parse = parse_with_catalog(&layout.text, pending_file, catalog).into_module();
-        let mut syntax = module_syntax(&parse.tree, &layout.text, pending_file);
+        let mut syntax = self.with_ids(module_syntax(&parse.tree, &layout.text, pending_file));
         let prelude = self.session_prelude();
         if let Some(iface) = prelude {
             syntax.import_implicitly(&iface.module, pending_file);
@@ -172,6 +172,7 @@ impl Session {
                 .map(|import| import.module)
                 .collect(),
             packages: self.selected_packages().map(<[_]>::to_vec),
+            ids: syntax.ids,
         });
         self.push_cached_module_stubs(&mut sources, empty_file, &mut modules);
 
@@ -271,7 +272,10 @@ impl Session {
         };
         let mut sources = SourceMap::default();
         let roots = [pending_path.to_path_buf()];
-        let analysis = project::analyze(&host, &mut sources, Some(&self.project), &roots);
+        let mut cache = project::ModuleCache::default();
+        self.set_repl_imports(&mut cache, "Repl.Pending".to_owned());
+        let analysis =
+            project::analyze_with(&host, &mut sources, Some(&self.project), &roots, &mut cache);
         let file = analysis
             .modules
             .iter()
@@ -319,5 +323,6 @@ fn stub_analyzed(
         expansion: None,
         implicit: Vec::new(),
         packages: None,
+        ids: Ids::default(),
     }
 }

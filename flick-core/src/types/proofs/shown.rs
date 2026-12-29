@@ -75,7 +75,7 @@ impl Checker<'_> {
 
     pub(super) fn proof_value_shown(&self, value: &Value) -> String {
         match value {
-            Value::Local(at) => {
+            Value::Local(at) | Value::Mut(at, _) => {
                 let rest = &self.text[*at as usize..];
                 let end = rest
                     .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '\''))

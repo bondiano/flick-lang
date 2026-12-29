@@ -25,7 +25,7 @@ type error Odd = Odd Int
 
 // an older cell with a number, written many times in a call
 count : Ref Int -> Int ->{State} Int
-let rec count total n =
+let count total n =
   if n <= 0 then
     Ref.get total
   else
@@ -42,7 +42,7 @@ let counted n =
 
 // the older cell keeps objects of the call, and drops most of them again
 push : Ref (List String) -> Int ->{State} Unit
-let rec push texts n =
+let push texts n =
   if n > 0 then
     let text = "text" ++ Int.to_string n
     Ref.set texts (Ref.get texts ++ [text])
@@ -61,7 +61,7 @@ let pushed n =
   (some, Ref.get texts)
 
 swap : Ref (List Int) -> Ref (List Int) -> Int ->{State} Bool
-let rec swap one other n =
+let swap one other n =
   if n <= 0 then
     Ref.same one other
   else
@@ -80,7 +80,7 @@ let aliased n =
 
 // cells made in the call, some of which stay
 make : Int -> List (Ref Int) ->{Alloc, State} List (Ref Int)
-let rec make n cells =
+let make n cells =
   if n <= 0 then
     cells
   else
@@ -103,7 +103,7 @@ type Node = Node Int (Ref (Option Node))
 
 // each node is in a cycle of its own, which only the machine can free
 tie : Int -> Int ->{Alloc, State} Int
-let rec tie n acc =
+let tie n acc =
   if n <= 0 then
     acc
   else
@@ -121,7 +121,7 @@ let tied n =
   tie (n * 20) 0
 
 modify : Ref (Int, List Int) -> Int -> Int ->{State} Int
-let rec modify state n acc =
+let modify state n acc =
   if n <= 0 then
     acc
   else
@@ -137,7 +137,7 @@ let modified n =
   (sum, Ref.get state)
 
 fail_at : Ref (List Int) -> Int ->{State; Odd} Unit
-let rec fail_at seen n =
+let fail_at seen n =
   Ref.set seen (Ref.get seen ++ [n])
   if n % 7 == 0 then Fail.fail (Odd n)
   fail_at seen (n - 1)
@@ -215,7 +215,7 @@ type Knot = Knot String (Ref (Option Knot))
 
 // cells that hold themselves, which only the machine can free
 knot : String -> Int -> Int ->{State} Int
-let rec knot text n acc =
+let knot text n acc =
   if n <= 0 then
     acc
   else
@@ -232,7 +232,7 @@ let knotted n =
 
 // cells that are gone at the end of a turn
 pass : String -> Int -> Int ->{State} Int
-let rec pass text n acc =
+let pass text n acc =
   if n <= 0 then
     acc
   else

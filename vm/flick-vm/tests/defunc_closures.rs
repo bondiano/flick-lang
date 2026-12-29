@@ -156,7 +156,7 @@ let choose_mapper cond bias =
     (* 2)
 
 fold_n : (Int -> Int) -> Int -> Int -> Int
-let rec fold_n f n acc =
+let fold_n f n acc =
   if n <= 0 then acc else fold_n f (n - 1) (acc + f n)
 
 run_factory_worker : Bool -> Int -> Int -> Int
@@ -204,7 +204,7 @@ let run_fallbacks cond n =
   let esc = make_escaping cond 5
   let opq = apply_opaque cond (+ 11) n
   step_rec : Int -> Int
-  let rec step_rec k =
+  let step_rec k =
     if k <= 0 then 0 else k + step_rec (k - 1)
   let rec_f = if cond then step_rec else (* 4)
   esc n + opq + rec_f 5

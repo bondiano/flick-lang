@@ -1,15 +1,12 @@
 module Controls exposing (main, shell)
 
 import Elements exposing (attributes)
-import Atom
+import Site
 import Ui exposing (Ui, plugin ui)
 import Ui.Event
 import Effect
 import Host
 import Platform
-import RawCause
-import Failure
-import Ui.Dom
 import App
 
 type alias Model = { ru : Bool; dark : Bool }
@@ -26,7 +23,7 @@ open_search : Unit ->{IO} Unit
 foreign open_search from "./browser.ts" "openSearch"
   arity 0
 
-view : Atom.Writable Model -> Model -> Ui
+view : Site.Port Model -> Model -> Ui
 let view model m =
   let search_label = if m.ru then "Поиск" else "Search"
   let theme_label = if m.ru then "Переключить тему" else "Toggle color theme"
@@ -51,7 +48,7 @@ let view model m =
               Ui.Event.latest (fun _ -> task {
                 let dark = not m.dark
                 set_dark dark
-                Atom.set model { ...m; dark }
+                Site.dispatch model (fun _ -> { ...m; dark })
               })
           }
             span { class_name = "theme-light-icon" } (Elements.icon "moon")
@@ -60,31 +57,23 @@ let view model m =
       span { class_name = "icon-control mobile-menu-control" }
         attributes [
           ("aria-label", if m.ru then "Навигация" else "Navigation"),
-          ("popoverTarget", "flick-navigation"),
+          ("popovertarget", "flick-navigation"),
         ]
           button { disabled = false; on_click = Ui.Event.latest (fun _ -> Effect.void) }
             Elements.icon "menu"
   }
 
-shell : Bool -> Ui
+shell : Bool -> String
 let shell ru =
   let initial = { ru; dark = false }
-  let model = Atom.make initial
-  view model initial
+  Site.render view initial
 
-report : Failure e ->{Host.Console} Unit
-let report failure = Platform.stderr_line (RawCause.describe (Failure.inspect failure))
+report : String ->{Host.Console} Unit
+let report = Platform.stderr_line
 
 main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
 let main () =
   let initial = preferences ()
-  match Ui.Dom.container "flick-site-controls" with
+  match Site.container "flick-site-controls" with
   | None -> App.fail "Missing site controls container"
-  | Some root ->
-    let model = Atom.make initial
-    provide Atom.layer {
-      ignore (Ui.Dom.mount
-        root
-        report
-        (Ui.render (Ui.view (fun () -> view model (Atom.value model))) ()))
-    }
+  | Some root -> Site.mount root initial view { report = fun _ -> report; boot = Site.idle }

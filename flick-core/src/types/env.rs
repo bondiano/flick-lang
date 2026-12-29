@@ -20,7 +20,7 @@ mod shared;
 mod support;
 mod witness;
 
-use crate::types::{absent_package_of, implicit_package_of, lang, official_modules_named};
+use crate::types::{absent_package_of, implicit_package_of, lang, official_modules_named, written};
 pub use shared::Builtins;
 use shared::learn_exports;
 
@@ -451,6 +451,31 @@ include!("env_impl.rs");
 impl<'b> Env<'b> {
     pub(super) fn builtins(&self) -> &'b Builtins {
         self.builtins
+    }
+
+    /// Finds the newest imported `Repl.P<n>` phrase module exporting a `proof`
+    /// named `name`, so cross-phrase REPL proofs can cite earlier lemmas
+    /// unqualified without changing non-REPL module scoping.
+    pub(super) fn repl_lemma(&self, name: &str) -> Option<&str> {
+        if !self.module.starts_with("Repl.") {
+            return None;
+        }
+        let mut best: Option<(usize, &str)> = None;
+        for (module, iface) in &self.interfaces {
+            let Some(n) = module
+                .strip_prefix("Repl.P")
+                .and_then(|rest| rest.parse::<usize>().ok())
+            else {
+                continue;
+            };
+            let Some(iface) = iface else {
+                continue;
+            };
+            if iface.proofs.iter().any(|p| p == name) && best.is_none_or(|(prev, _)| n > prev) {
+                best = Some((n, module.as_str()));
+            }
+        }
+        best.map(|(_, module)| module)
     }
 
     /// Builds a standalone type environment from loaded module interfaces and

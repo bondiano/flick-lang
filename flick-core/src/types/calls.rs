@@ -84,13 +84,16 @@ impl Checker<'_> {
                 .rposition(|l| l.name == name && l.generated == (span.start >= self.generated))
         {
             self.record_name(span, Ref::Local);
-            if let Some(at) = self.cx.locals[i].at
-                && span.start < self.generated
-            {
-                let end = at + u32::try_from(name.len()).expect("source fits in u32");
-                self.typing
-                    .binders
-                    .insert((span.start, span.end), (at, end));
+            if let Some(at) = self.cx.locals[i].at {
+                if span.start < self.generated {
+                    let end = at + u32::try_from(name.len()).expect("source fits in u32");
+                    self.typing
+                        .binders
+                        .insert((span.start, span.end), (at, end));
+                }
+                if self.cx.locals[i].binding == super::mutation::Binding::Mut {
+                    self.proof_note_mut_read(node.range(), at);
+                }
             }
             self.gadt.declared = self.declared_local(i);
             return self.use_local(i, span);

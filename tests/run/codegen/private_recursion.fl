@@ -11,39 +11,49 @@ let counter value = { value }
 
 let add_pair a b = a + b + 1
 
-let rec poly_len xs =
+let poly_len xs =
   match xs with
   | [] -> 0
   | [_, ...rest] -> 1 + poly_len rest
 
-rec {
-  let even n = if n == 0 then true else odd (n - 1)
+let even n = if n == 0 then true else odd (n - 1)
 
-  let odd n = if n == 0 then false else even (n - 1)
-}
+let odd n = if n == 0 then false else even (n - 1)
 
-rec {
-  let bump_a r n =
-    if n == 0 then
-      ()
-    else
-      Ref.set r (Ref.get r + n)
-      bump_b r (n - 1)
+let bump_a r n =
+  if n == 0 then
+    ()
+  else
+    Ref.set r (Ref.get r + n)
+    bump_b r (n - 1)
 
-  let bump_b r n =
-    if n == 0 then
-      ()
-    else
-      Ref.set r (Ref.get r + n * 10)
-      bump_a r (n - 1)
-}
+let bump_b r n =
+  if n == 0 then
+    ()
+  else
+    Ref.set r (Ref.get r + n * 10)
+    bump_a r (n - 1)
+
+// Only explicit recursion takes precedence over an existing name.
+step : Int -> Int
+let step = (+ 10)
+
+with_shadow : Int -> Int
+let with_shadow x =
+  let step n = if n == 0 then 0 else step (n - 1) + 1
+  step x
+
+with_rec : Int -> Int
+let with_rec x =
+  let rec step n = if n == 0 then 0 else step (n - 1) + 1
+  step x
 
 main : Unit ->{State, Host.Console} Unit
 let main () =
   let ints = poly_len [10, 20, 30]
   let strs = poly_len ["a", "b"]
   let local_mut = mut {
-    let rec go k =
+    let go k =
       if k == 0 then
         0
       else
@@ -53,7 +63,7 @@ let main () =
   }
   let r = Ref.make 0
   bump_a r 4
-  let rec local_bump k =
+  let local_bump k =
     if k == 0 then
       ()
     else
@@ -64,3 +74,4 @@ let main () =
   Platform.stdout_line (show (even 6 && not (odd 6)))
   Platform.stdout_line (show local_mut)
   Platform.stdout_line (show (Ref.get r))
+  Platform.stdout_line (show [with_shadow 3, with_rec 3])

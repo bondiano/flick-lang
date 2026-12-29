@@ -1,4 +1,4 @@
 body
 input
 detached
-supervisor: interrupt
+after close: body

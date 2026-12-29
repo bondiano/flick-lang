@@ -1,35 +1,12 @@
 module App.Components exposing (..)
 
-import Ui exposing (Ui, plugin ui)
+import Ui.Component as Child
+import Ui.Core as Core
+import Ui.Node as N
 
-type alias Props = { label : String }
+bad :
+  Core.Program Int Unit (N.Node Unit) (Child.Action Never String) ->
+  Child.Part Int Int Unit Never
+let bad program = Child.child "count" program identity
 
-type Component p = Component p
-
-outside : Ui.Component Props -> Props -> Ui
-let outside badge props = badge props
-//~ FLICK-T003 @10:27-10:38 not a function
-
-wrong : Ui.Component Props -> Ui
-let wrong badge = ui { badge { label = 1 } }
-//~ FLICK-T003 @14:40-14:41 expected `String`, found `Int`
-
-missing : Ui.Component Props -> Ui
-let missing badge = ui { badge {} }
-//~ FLICK-T003 @18:32-18:34 field `label` is missing
-
-extra : Ui.Component Props -> Ui
-let extra badge = ui { badge { label = "ok"; extra = true } }
-//~ FLICK-T003 @22:30-22:60 the value has field `extra`
-
-bare : Ui.Component Props -> Ui
-let bare badge = ui { badge }
-//~ FLICK-T003 @26:18-26:30 expected `Ui`, found `Component Props`
-
-unrelated : Component Props -> Props -> Ui
-let unrelated badge props = ui { badge props }
-//~ FLICK-T003 @30:34-30:45 not a function
-
-captured : (Ui.Component Props)^c -> Props -> Ui
-let captured badge props = ui { badge props }
-//~ FLICK-G001 @34:33-34:38 holds `c`
+//~ FLICK-T003 @10:19-10:55 expected `Part Int Int Unit Never`, found `Part String Int Unit Never`

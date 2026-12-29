@@ -196,6 +196,8 @@ codes! {
     T145 = Types 145, "a `@no_alloc` function that may allocate or that the target cannot confirm";
     T146 = Types 146, "no input satisfies the contract's preconditions";
     T147 = Types 147, "invalid target or conflicting hints for `@optimize`";
+    T148 = Types 148, "a call violates a precondition";
+    T149 = Types 149, "redundant recursion marker";
     E001 = Effects 1, "runtime call in a pure position";
     E002 = Effects 2, "services or errors not allowed by the bound";
     E003 = Effects 3, "argument runs before the function that takes an Eff";

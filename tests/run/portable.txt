@@ -68,6 +68,7 @@ codegen/gadt_rows
 codegen/type_literals
 codegen/symbol_strings
 codegen/waiting_fields
+codegen/waiting_calls
 codegen/computed_patch
 codegen/gadt_derive
 codegen/gadt_dicts
@@ -193,6 +194,7 @@ runtime/arena_budget_release
 runtime/arena_budget_cancel
 runtime/buffer_pool
 runtime/buffer_ranges
+runtime/named_callbacks
 runtime/buffer_ranges_failure
 runtime/buffer_pool_reclaim
 runtime/static_area
@@ -264,6 +266,7 @@ stdlib/http/inject
 stdlib/markdown
 stdlib/mutable_array
 stdlib/index_proven
+stdlib/binary_search_proven
 stdlib/map_proven
 stdlib/sort_once
 stdlib/index_proven_chunks
@@ -433,6 +436,10 @@ codegen/optional_fields_default
 codegen/record_punning
 codegen/record_spread
 codegen/use_callbacks
+codegen/library_loops
 runtime/use_leases
 runtime/resource_report
 machine/upload
+ui/registry
+ui/store
+ui/sync_data

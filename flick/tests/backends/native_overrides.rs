@@ -96,8 +96,7 @@ let main () =
         "js build failed: {}",
         String::from_utf8_lossy(&js_build.stderr)
     );
-    let emitted_js =
-        fs::read_to_string(js_root.join("dist/_flick/App.js")).expect("emitted App.js");
+    let emitted_js = fs::read_to_string(js_root.join("dist/App.js")).expect("emitted App.js");
     assert!(
         emitted_js.contains("Math.hypot"),
         "expected JS override Math.hypot in:\n{emitted_js}"
@@ -197,7 +196,7 @@ fn a_built_in_native_clause_is_selected_for_the_build_environment() {
 module App exposing (main)\n\nimport List
 
 main : Unit -> Unit
-let main () = ignore (List.map (fun x -> x + 1) [1, 2])
+let main () = ignore (List.map (+ 1) [1, 2])
 ";
     let root = project(
         "native_ov_builtin",
@@ -267,7 +266,7 @@ let main () = ignore (pick 1)
         "bun implication build failed: {}",
         String::from_utf8_lossy(&built.stderr)
     );
-    let emitted = fs::read_to_string(bun_root.join("dist/_flick/App.js")).expect("App.js");
+    let emitted = fs::read_to_string(bun_root.join("dist/App.js")).expect("App.js");
     assert!(
         emitted.contains("x + 20") && !emitted.contains("x + 10"),
         "expected `bun` override to win over `js` in:\n{emitted}"

@@ -1,42 +1,51 @@
-// A lazy `for` that reads atoms reads them through the reader of the
-// function that builds it, when it is iterated: the sequence cannot leave
-// that function, by its result, a closure or an atom.
+// A sequence that borrows a reader cannot escape the lending function,
+// whether returned directly, wrapped in a closure or partially applied.
 module App.Reader exposing (..)
 
-import Atom
+@sync reader
+service Read =
+  value : Float -> Float
 
-count : Atom.Writable Float
-let count = Atom.make 7
+count : Float
+let count = 7
 
-leaked : Atom.Atom (Seq Float)
-let leaked = Atom.derived (fun () -> for n <- [1] yield Atom.value count + n)
+type Thunk a = Thunk (Unit ->{Read} a)
 
-signed : Unit ->{Atom.Read} Seq Float
-let signed () = for n <- [1] yield Atom.value count + n
+apply_reader : (Unit ->{Read} a) -> Thunk a
+let apply_reader f = Thunk f
 
-held : Atom.Atom (Unit -> List Float)
-let held =
-  Atom.derived (fun () ->
-    let xs = for n <- [1] yield Atom.value count + n
+leaked : Thunk (Seq Float)
+let leaked = apply_reader (fun () -> for n <- [1] yield Read.value count + n)
+
+signed : Unit ->{Read} Seq Float
+let signed () = for n <- [1] yield Read.value count + n
+
+held : Unit -> Unit
+let held () =
+  let _ = apply_reader (fun () ->
+    let xs = for n <- [1] yield Read.value count + n
     fun () -> Seq.to_list xs
   )
+  ()
 
-clause_capture : Atom.Atom (Unit -> List Float)
-let clause_capture =
-  Atom.derived (fun () ->
-    let xs = for n <- [1] yield Atom.value count + n
+clause_capture : Unit -> Unit
+let clause_capture () =
+  let _ = apply_reader (fun () ->
+    let xs = for n <- [1] yield Read.value count + n
     fun | () -> Seq.to_list xs
   )
+  ()
 
-partial : Atom.Atom (Unit -> List Float)
-let partial =
-  Atom.derived (fun () ->
-    let xs = for n <- [1] yield Atom.value count + n
+partial : Unit -> Unit
+let partial () =
+  let _ = apply_reader (fun () ->
+    let xs = for n <- [1] yield Read.value count + n
     (fun | ys, () -> Seq.to_list ys) xs
   )
+  ()
 
-//~ FLICK-G001 @12:38-12:77 holds the reader of a lazy `for`
-//~ FLICK-G001 @15:17-15:56 holds the reader of a lazy `for`
-//~ FLICK-G002 @21:5-21:29 cannot leave the function that lent the reader
-//~ FLICK-G002 @28:5-28:31 this function uses `xs`, which holds the reader
-//~ FLICK-G002 @35:6-35:36 this function holds the reader
+//~ FLICK-G001 @18:38-18:77 holds the reader of a lazy `for`
+//~ FLICK-G001 @21:17-21:56 holds the reader of a lazy `for`
+//~ FLICK-G002 @27:5-27:29 cannot leave the function that lent the reader
+//~ FLICK-G002 @35:5-35:31 this function uses `xs`, which holds the reader
+//~ FLICK-G002 @43:6-43:36 this function holds the reader

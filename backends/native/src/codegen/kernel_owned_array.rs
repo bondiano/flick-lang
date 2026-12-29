@@ -45,10 +45,9 @@ impl FnLower<'_> {
                     "{clen} = select i1 {neg}, i32 0, i32 {}",
                     evaled[0].repr
                 ));
-                let backing = self.fw.fresh_reg("oabak");
-                self.fw.emit(&format!(
-                    "{backing} = call ptr @flick_array_new(i32 {clen}, i32 {clen}, i32 {elem_size}, i32 {elem_kind}, i16 {TAG_ARRAY})"
-                ));
+                let backing = self.emit_array_new_for_layout(
+                    &clen, &clen, elem_ty, elem_size, elem_kind, TAG_ARRAY, "oabak",
+                );
                 let bval = LlvmVal::new(LlvmType::Ptr, backing);
                 let idx_slot = self.fw.fresh_reg("oam.i");
                 self.fw.emit_alloca(&idx_slot, "i32");
@@ -71,7 +70,11 @@ impl FnLower<'_> {
                     emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &boxed);
                     boxed
                 } else {
-                    self.coerce(evaled[1].clone(), elem_ty)
+                    let c = self.coerce(evaled[1].clone(), elem_ty);
+                    if elem_kind == 2 {
+                        emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &c);
+                    }
+                    c
                 };
                 emit_array_element_store(
                     self,
@@ -195,6 +198,13 @@ impl FnLower<'_> {
                     elem_ref,
                     self.rt.profile.pointer_bits,
                 );
+                if elem_kind == 2 {
+                    let old = self.emit_owned_elem_load(
+                        &evaled[0], &evaled[1], elem_ty, elem_size, elem_kind,
+                    );
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &old);
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &old);
+                }
                 self.emit_owned_elem_store(
                     &evaled[0],
                     &evaled[1],
@@ -217,6 +227,9 @@ impl FnLower<'_> {
                 );
                 let old = self
                     .emit_owned_elem_load(&evaled[0], &evaled[1], elem_ty, elem_size, elem_kind);
+                if elem_kind == 2 {
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &old);
+                }
                 self.emit_owned_elem_store(
                     &evaled[0],
                     &evaled[1],
@@ -386,40 +399,34 @@ impl FnLower<'_> {
             }
             "ownedArraySliceGet" if evaled.len() == 2 => {
                 self.rt.require_array(self.mw);
-                let elem_ref = collection_item_type(raw_args[0].ty.as_ref()).or(ret_ty);
-                let (elem_ty, elem_size, elem_kind) = collection_elem_layout(
-                    self.program,
-                    self.catalog,
-                    elem_ref,
-                    self.rt.profile.pointer_bits,
-                );
-                let loaded = self
-                    .emit_owned_elem_load(&evaled[0], &evaled[1], elem_ty, elem_size, elem_kind);
+                let (et, es, ek) = self.owned_elem_layout(raw_args[0].ty.as_ref(), ret_ty);
+                let loaded = self.emit_owned_elem_load(&evaled[0], &evaled[1], et, es, ek);
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[0]);
                 Some(loaded)
             }
             "ownedArraySliceSet" if evaled.len() == 3 => {
                 self.rt.require_array(self.mw);
-                let elem_ref =
-                    collection_item_type(raw_args[0].ty.as_ref()).or(raw_args[2].ty.as_ref());
-                let (elem_ty, elem_size, elem_kind) = collection_elem_layout(
-                    self.program,
-                    self.catalog,
-                    elem_ref,
-                    self.rt.profile.pointer_bits,
-                );
-                self.emit_owned_elem_store(
-                    &evaled[0],
-                    &evaled[1],
-                    evaled[2].clone(),
-                    elem_ty,
-                    elem_size,
-                    elem_kind,
-                );
+                let (et, es, ek) =
+                    self.owned_elem_layout(raw_args[0].ty.as_ref(), raw_args[2].ty.as_ref());
+                self.emit_owned_elem_store(&evaled[0], &evaled[1], evaled[2].clone(), et, es, ek);
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[0]);
                 Some(LlvmVal::unit())
             }
             _ => None,
         }
+    }
+
+    fn owned_elem_layout(
+        &mut self,
+        container_ty: Option<&TypeRef>,
+        fallback_elem: Option<&TypeRef>,
+    ) -> (LlvmType, u32, u32) {
+        let elem_ref = collection_item_type(container_ty).or(fallback_elem);
+        collection_elem_layout(
+            self.program,
+            self.catalog,
+            elem_ref,
+            self.rt.profile.pointer_bits,
+        )
     }
 }

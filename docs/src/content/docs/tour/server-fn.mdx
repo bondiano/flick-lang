@@ -18,8 +18,9 @@ origin: `Server.with_origin` gives one, and the program reads it from the
 environment itself. `Server.handler [server place]` serves the function on
 `Server.path`.
 
-`order_button` is the browser client: mount it with `Ui.Dom.mount` in a UI
-entry. Its click calls `place` at the page's origin. The local `main` calls
+Clicking `order_button` in the browser requests a command. Its handler
+calls `place` at the page's origin. `Ui.Event.exhaust` ignores further
+clicks until the call completes. The local `main` calls
 the same function with an explicit origin. Both clients are checked here;
 neither is run in CI, because it needs the application's server.
 

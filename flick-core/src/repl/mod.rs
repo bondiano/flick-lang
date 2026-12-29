@@ -14,11 +14,13 @@ mod analysis;
 mod buffer_check;
 mod check;
 mod commands;
+mod commit;
 pub mod debug_command;
 mod debug_lookup;
 mod deps;
 mod deps_report;
 mod doc_render;
+mod enter;
 mod errors;
 mod fix;
 pub mod framing;
@@ -27,10 +29,12 @@ mod holes_scan;
 mod holes_unify;
 #[cfg(feature = "ide")]
 pub mod ide;
+mod inline_modules;
 mod inspect;
 mod let_bang;
 pub mod links;
 pub mod memory_lower;
+mod module_ids;
 mod phrase_log;
 mod pretty;
 mod project_attach;
@@ -48,6 +52,7 @@ mod reload;
 mod render;
 mod save;
 mod save_helpers;
+mod scope;
 pub mod search;
 mod session_host;
 #[cfg(test)]
@@ -65,7 +70,6 @@ use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 pub use affected_tests::AffectedTests;
 pub use analysis::HandlerStyle;
-use analysis::inspect_task;
 pub use buffer_check::{BufferDiagnostic, CheckedBuffer, SaveRefusal, SavedBuffer};
 use check::PhraseOwn;
 pub use commands::{AcceptedBg, AcceptedHandle, AcceptedProvide};
@@ -73,20 +77,17 @@ pub use debug_lookup::DebugSource;
 pub use deps::{Via, each_reference, item_names};
 pub use deps_report::DependencyQuery;
 pub use doc_render::render_doc_markdown;
-use errors::collect_def_spans;
 pub use errors::{collapse_repeated_notes, render_diagnostics};
 pub use fix::{FailedPhrase, FixPlan, UnsafeFixNote, format_fix_diff, format_fix_report};
 #[cfg(feature = "ide")]
 pub use ide::{REPL_TOKEN_TYPES, ReplCompletion};
 pub use inspect::{DocSection, format_doc_sections};
 pub use let_bang::LetBang;
-use let_bang::has_top_let_bang;
 pub use links::{DocLink, DocLinkKind};
 pub use memory_lower::{
     LoweredProgram, lower_compilation, lower_compilation_against_externals,
     lower_compilation_for_vm_run, prepare_builtin,
 };
-use phrase_log::classify_declaration_kind;
 pub use phrase_log::{LetBangSnapshot, LoggedPhrase, LostBinding, SessionPhraseKind};
 pub use pretty::{escape_flick_string, format_printable, format_value, format_value_with_type};
 pub use project_attach::AttachedModuleSpec;
@@ -103,7 +104,7 @@ pub use reload::{
     DependentPhrase, HotSwapTarget, IncompatibleDef, ProjectRevision, ReloadPlan,
     format_incompatible_report,
 };
-use render::{Layout, Name, Scope, Space, starts_declaration};
+use render::{Layout, Name, Scope};
 pub use save_helpers::split_fl_declarations;
 pub use search::{
     DEFAULT_SEARCH_LIMIT, InterfaceSource, MatchDistance, MatchKind, ModuleOrigin, SearchCache,
@@ -115,13 +116,14 @@ pub use view::{CheckedView, VIEW_MODULE};
 pub use watch_cover::{RevisionPrints, WatchCover, WatchRefresh};
 pub use watch_views::{WatchView, WatchViews};
 
-use crate::diagnostics::{Diagnostic, Severity};
+use crate::diagnostics::Diagnostic;
 use crate::iface::{Export, Interface};
-use crate::implicit_packages::STD;
+use crate::implicit_packages::{OFFICIAL_SOURCE_PACKAGES, STD};
 use crate::project::config::Config;
-use crate::project::{Compilation, Host, ModuleCache, PackageSelection, Project, TargetOverride};
+use crate::project::{
+    Compilation, Host, ModuleCache, PackageSelection, Project, ReplSchemes, TargetOverride,
+};
 use crate::source::{FileId, SourceMap, Span};
-use crate::syntax::parse_repl_phrase;
 use crate::types::{Type, with_uses};
 
 /// One accepted input.
@@ -136,6 +138,11 @@ pub struct Phrase {
     pub names: Vec<Export>,
     /// The checked interface of this phrase module (exports, instances, docs).
     pub interface: Interface,
+    /// Interfaces of companion modules declared by this phrase (`Repl.P<n>.*`),
+    /// such as extracted inline modules and functor applications.
+    pub sub_modules: Vec<Interface>,
+    /// Rechecking this source must preserve the types of values it captured.
+    imports_at_entry: ReplSchemes,
     /// Definition spans placed in `input` (`<repl:N>`), for multi-phrase errors.
     def_spans: BTreeMap<Name, Span>,
     /// External `(module, name)` global dependencies referenced by this phrase's IR.
@@ -187,6 +194,8 @@ impl Accepted<'_> {
 struct UndoState {
     path: PathBuf,
     mod_file: Option<FileId>,
+    extra_paths: Vec<PathBuf>,
+    extra_mod_files: Vec<FileId>,
     prev_scope: Scope,
     prev_handled_len: usize,
     prev_provided_len: usize,
@@ -242,6 +251,8 @@ pub struct Session {
     /// The text of each phrase module, by path.
     files: BTreeMap<PathBuf, String>,
     phrases: Vec<Phrase>,
+    /// The latest replacement schemes for new phrases and queries.
+    live_schemes: ReplSchemes,
     scope: Scope,
     handled_effects: Vec<String>,
     provided_services: Vec<String>,
@@ -305,6 +316,7 @@ impl Session {
             last_failed_reload_fingerprint: None,
             files: BTreeMap::new(),
             phrases: Vec::new(),
+            live_schemes: ReplSchemes::default(),
             scope: Scope::default(),
             handled_effects: Vec::new(),
             provided_services: Vec::new(),
@@ -332,7 +344,18 @@ impl Session {
     /// those they use; a name that is no official package is left out. The
     /// session starts with `std`.
     pub fn select_packages<'a>(&mut self, names: impl IntoIterator<Item = &'a str>) {
-        self.packages = with_uses(names);
+        let input: Vec<&str> = names.into_iter().collect();
+        self.select_packages_slice(&input);
+    }
+
+    fn select_packages_slice(&mut self, input: &[&str]) {
+        let mut selected = with_uses(input.iter().copied());
+        for &pkg in OFFICIAL_SOURCE_PACKAGES {
+            if input.contains(&pkg) {
+                selected.push(pkg);
+            }
+        }
+        self.packages = selected;
     }
 
     /// The official packages the phrases see outside a project.
@@ -346,6 +369,26 @@ impl Session {
         self.package_selection = PackageSelection::Picker;
     }
 
+    /// Installs or clears an external host for virtual packages and plugins
+    /// without marking the session as a disk-backed project.
+    pub fn set_external_host(&mut self, host: Option<Arc<dyn Host + Send + Sync>>) {
+        self.external_host = host;
+    }
+
+    /// Configures the target name (`"vm"`, `"js"`, etc.) used when checking
+    /// phrases (controlling `@when` visibility and runtime lowering flags).
+    pub fn set_target_name(&mut self, target: impl Into<String>) {
+        let target_name = target.into();
+        let rt = Some(target_name != "vm");
+        self.target = Some(TargetOverride {
+            target: Some(target_name),
+            target_overridden: true,
+            rt,
+            skip_backend_check_target: true,
+            ..TargetOverride::default()
+        });
+    }
+
     pub(super) fn next_query_id(&mut self) -> usize {
         self.query_counter += 1;
         self.query_counter
@@ -353,22 +396,6 @@ impl Session {
 
     pub(super) fn next_phrase_number(&self) -> usize {
         self.phrase_offset + self.phrases.len() + 1
-    }
-
-    /// Creates a session configured to typecheck phrases against `target`
-    /// (for example `"vm"` for `vm/native`).
-    pub fn with_target(target: impl Into<String>) -> Self {
-        let target_name = target.into();
-        let mut session = Self::new();
-        let rt = (target_name != "vm").then_some(true).or(Some(false));
-        session.target = Some(TargetOverride {
-            target: Some(target_name),
-            target_overridden: true,
-            rt,
-            skip_backend_check_target: true,
-            ..TargetOverride::default()
-        });
-        session
     }
 
     /// The inputs and phrase modules, for rendering diagnostics.
@@ -391,142 +418,5 @@ impl Session {
 
     pub fn provided_services(&self) -> &[String] {
         &self.provided_services
-    }
-
-    /// The type of the newest value `name`.
-    pub fn value(&self, name: &str) -> Option<&Type> {
-        let (phrase, _) = self.scope.names.get(&(Space::Value, name.to_owned()))?;
-        (self.phrases[*phrase].names.iter())
-            .find(|e| e.entity.name == name && Space::of(e.entity.namespace) == Space::Value)?
-            .scheme
-            .as_ref()
-    }
-
-    /// Reverts the most recently accepted phrase or session command, restoring
-    /// `phrases`, `scope`, `files`, and installed effect/service records.
-    pub fn rollback_last(&mut self) -> bool {
-        let Some(undo) = self.undo_stack.pop() else {
-            return false;
-        };
-        self.files.remove(&undo.path);
-        if let Some(mod_file) = undo.mod_file {
-            self.module_layouts.remove(&mod_file);
-        }
-        if let Some(popped) = self.phrases.pop() {
-            self.focused_phrases.remove(&popped.module);
-        }
-        self.scope = undo.prev_scope;
-        self.handled_effects.truncate(undo.prev_handled_len);
-        self.provided_services.truncate(undo.prev_provided_len);
-        self.phrase_log.truncate(undo.prev_phrase_log_len);
-        self.lost_bindings = undo.prev_lost_bindings;
-        self.lost_modules = undo.prev_lost_modules;
-        self.lost_only_modules = undo.prev_lost_only_modules;
-        self.clear_failed();
-        true
-    }
-
-    /// Checks and lowers `input` against the earlier phrases. On success it
-    /// is the newest phrase; its errors are placed in `input`.
-    pub fn enter(&mut self, input: &str) -> Result<Accepted<'_>, Vec<Diagnostic>> {
-        let n = self.next_phrase_number();
-        let module = format!("Repl.P{n}");
-        let path = self.repl_module_path(&module);
-        let file = self.sources.add(format!("<repl:{n}>"), input);
-        let parsed = parse_repl_phrase(input, file);
-        if has_top_let_bang(&parsed.tree) {
-            if parsed
-                .diagnostics
-                .iter()
-                .any(|d| d.severity == Severity::Error)
-            {
-                self.record_failed(input, file, &parsed.diagnostics);
-                return Err(parsed.diagnostics);
-            }
-            if let Some(holes) = self.check_expression_holes(input, file, false, &module, &path) {
-                self.record_failed(input, file, &holes);
-                return Err(holes);
-            }
-            return self.enter_let_bang(module, &path, file, input, &parsed.tree);
-        }
-        let expression = !parsed.diagnostics.is_empty() && !starts_declaration(input, file);
-        if let Some(holes) = self.check_expression_holes(input, file, expression, &module, &path) {
-            self.record_failed(input, file, &holes);
-            return Err(holes);
-        }
-        let PhraseOwn {
-            imports,
-            own,
-            brought,
-        } = self.phrase_own(&parsed.tree, input, file, expression);
-        let (layout, placed, mut compilation) =
-            self.check_phrase(&module, &path, file, input, expression, &imports, &own)?;
-        let value_type = if expression {
-            Self::binding_scheme(&compilation, &module, "it")
-        } else {
-            None
-        };
-        let task_info = value_type
-            .as_ref()
-            .and_then(|ty| inspect_task(ty, &self.handled_effects, &self.provided_services));
-        let (is_task, ok_type, err_type, effects, all_effects) = match task_info {
-            Some(info) => (
-                true,
-                Some(info.ok_type),
-                info.err_type,
-                info.effects,
-                info.all_effects,
-            ),
-            None => (false, None, None, Vec::new(), Vec::new()),
-        };
-        let show_fn = if expression {
-            let display_ty = if is_task {
-                ok_type.as_ref().or(value_type.as_ref())
-            } else {
-                value_type.as_ref()
-            };
-            self.try_compile_explicit_show(
-                &path,
-                &module,
-                &layout,
-                display_ty,
-                is_task,
-                &mut compilation,
-            )
-        } else {
-            None
-        };
-        let def_spans = collect_def_spans(&parsed.tree, input, file, expression);
-        let log_kind = if expression {
-            SessionPhraseKind::Expression
-        } else {
-            classify_declaration_kind(&parsed.tree, input, file, &imports)
-        };
-        let log_module = module.clone();
-        self.commit_phrase(
-            &path,
-            module,
-            file,
-            &layout,
-            &compilation,
-            &imports,
-            brought,
-            def_spans,
-        );
-        self.push_phrase_log(log_module, log_kind, input.to_owned(), Vec::new());
-        Ok(Accepted {
-            phrase: self.phrases.last().expect("the phrase just entered"),
-            compilation,
-            diagnostics: placed,
-            expression,
-            value_type,
-            effects,
-            all_effects,
-            is_task,
-            ok_type,
-            err_type,
-            show_fn,
-            let_bang: None,
-        })
     }
 }

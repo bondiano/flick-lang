@@ -5,7 +5,6 @@
 import { type Exit } from "../cause.ts";
 import { conclude } from "../entry.ts";
 import { type Fiber, currentCtx, fork } from "../fiber.ts";
-import { hotCarryTo, hotStates } from "../hot.ts";
 import { withServices } from "../layer.ts";
 import { reportedDefects, withOwner } from "../owner.ts";
 import { browserLiveServices } from "./host.ts";
@@ -31,20 +30,9 @@ export const run = async <I>(main: (input: I) => unknown, input?: I): Promise<vo
   if (current === fiber) conclude(exit, undefined, reportedDefects());
 };
 
-/**
- * Development: stops the running program, which unmounts its roots and
- * ends their watchers, and gives the values of its labelled states for the
- * next one. A page's entry calls it from `import.meta.hot.dispose`.
- */
-export const hotDispose = (): Map<string, unknown> => {
-  const states = hotStates();
+/** Stop the running program when its module is replaced. */
+export const hotDispose = (): void => {
   const fiber = current;
   current = undefined;
   fiber?.interrupt(-1);
-  return states;
-};
-
-/** Development: the next program's roots start from `states`, what `hotDispose` gave. */
-export const hotCarry = (states: ReadonlyMap<string, unknown> | undefined): void => {
-  if (states !== undefined) hotCarryTo(states);
 };

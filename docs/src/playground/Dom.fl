@@ -47,22 +47,26 @@ engine_in_address : Unit ->{IO} String
 foreign engine_in_address from "./dom.ts" "engineInAddress"
   arity 0
 
-/// Host attributes `Ui.Host` does not type, such as `popover`.
-attributes : List (String, String) -> Ui^c -> Ui^c
-foreign pure attributes from "./dom.ts" "attributes"
-  arity 2
-  retention call
+/// Additional host attributes such as `popover`.
+attributes : List (String, String) -> Ui -> Ui
+let attributes = Ui.attributes
 
 inline_code : String -> String -> Ui
-foreign pure inline_code from "./dom.ts" "inlineCode"
-  arity 2
+let inline_code = Ui.inline_code
 
 load_markdown : Unit ->{Async; JsError} Unit
 foreign load_markdown from "./dom.ts" "loadMarkdown"
   arity 0
   catch JsError.from_js
 
-render_markdown : String -> Ui^c
-foreign pure render_markdown from "./dom.ts" "renderMarkdown"
-  arity 1
-  retention call
+type alias Markup = {
+  tag : String -> List (String, String) -> List Ui -> Ui
+  text : String -> Ui
+}
+
+markdown : Markup -> String -> Ui
+foreign pure markdown from "./dom.ts" "renderMarkdown"
+  arity 2
+
+render_markdown : String -> Ui
+let render_markdown = markdown { tag = Ui.tag; text = Ui.text }

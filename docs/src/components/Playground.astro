@@ -4,10 +4,6 @@ import "../styles/playground.css";
 import "../styles/hover.css";
 import "../styles/goal.css";
 import { loadExercise } from "../../exercises/load.ts";
-import { runPromise } from "@flick-lang/runtime/rt";
-import { uiRenderStatic } from "@flick-lang/runtime/rt/ui/react";
-import type { Ui } from "@flick-lang/runtime/ui/react/nodes";
-import { renderToString } from "react-dom/server";
 import { initial_view } from "../playground/Playground.fl";
 import { examples } from "./gallery.ts";
 import { releaseCompiler } from "./release-compiler.ts";
@@ -48,7 +44,7 @@ const configuration = {
   next_href: nextHref,
   next_title: nextTitle,
 };
-const markup = renderToString(uiRenderStatic(await runPromise<Ui>(() => initial_view(configuration))));
+const markup = initial_view(configuration);
 // the browser reads the same examples back; `<` cannot end the script early
 const embedded = JSON.stringify(gallery).replaceAll("<", "\\u003c");
 ---
@@ -63,13 +59,6 @@ const embedded = JSON.stringify(gallery).replaceAll("<", "\\u003c");
 <script>
   import { run } from "@flick-lang/runtime/rt/runner/browser";
   import { main } from "../playground/Playground.fl";
-  import { bindSplit } from "../playground/split.ts";
 
   void run(main);
-  const root = document.getElementById("flick-playground");
-  if (root !== null) {
-    const dispose = bindSplit(root);
-    window.addEventListener("pagehide", dispose, { once: true });
-    import.meta.hot?.dispose(dispose);
-  }
 </script>

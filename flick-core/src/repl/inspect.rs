@@ -14,35 +14,17 @@ use crate::resolve::module_syntax;
 use crate::syntax::parse;
 use crate::types::{
     EvalBudget, Form, Kind, Operation, STD_PRELUDE, Type, TypeDef, TypeQueryOptions,
-    TypeQueryReport, builtins, evaluate_type_query, std_prelude,
+    TypeQueryReport, builtins, evaluate_type_query, std_prelude, written,
 };
 
 mod doc_and_format;
 mod info;
 mod list;
 
-use doc_and_format::format_doc_body;
 pub(super) use doc_and_format::phrase_number_of;
+pub use doc_and_format::{DocSection, format_doc_sections};
 
 const TYPE_QUERY_BINDING: &str = "__repl_type";
-
-/// One resolved section of `:doc <name>`, pairing its plain signature/header
-/// with its raw Markdown documentation comment (if documented).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DocSection {
-    pub header: String,
-    pub markdown: Option<String>,
-}
-
-/// Formats resolved `:doc` sections into terminal text within `options.width`.
-#[must_use]
-pub fn format_doc_sections(sections: &[DocSection], options: &PrintOptions) -> String {
-    sections
-        .iter()
-        .map(|s| format_doc_body(&s.header, s.markdown.as_deref(), options))
-        .collect::<Vec<_>>()
-        .join("\n\n")
-}
 
 /// A resolved target of `:i` or `:doc`.
 pub(super) enum ResolvedSymbol {
@@ -160,7 +142,7 @@ impl Session {
         let head = self.command_head(&module, &BTreeSet::new());
         let head_file = self.sources.add(format!("repl:kind-head:{q}"), &head);
         let parsed_head = parse(&head, head_file);
-        let mut syntax = module_syntax(&parsed_head.tree, &head, head_file);
+        let mut syntax = self.with_ids(module_syntax(&parsed_head.tree, &head, head_file));
         let prelude = self.session_prelude();
         if prelude.is_some() {
             syntax.import_implicitly(STD_PRELUDE, head_file);
@@ -230,7 +212,7 @@ impl Session {
                 }
             }
         }
-        Ok(sections.join("\n\n"))
+        Ok(written(&sections.join("\n\n")).into_owned())
     }
 
     /// Formats `:browse <Module>` grouping exports by kind with signatures and
@@ -249,7 +231,7 @@ impl Session {
             return Err(vec![self.unknown_module_diagnostic(file, trimmed)]);
         };
 
-        Ok(self.format_interface_browse(iface))
+        Ok(written(&self.format_interface_browse(iface)).into_owned())
     }
 
     /// Resolves `:doc <name>` into structured signature headers and raw Markdown
@@ -295,10 +277,15 @@ impl Session {
         {
             return Some(&phrase.interface);
         }
-        self.phrases
-            .iter()
-            .find(|p| p.module == module)
-            .map(|p| &p.interface)
+        for phrase in &self.phrases {
+            if phrase.module == module {
+                return Some(&phrase.interface);
+            }
+            if let Some(sub) = phrase.sub_modules.iter().find(|m| m.module == module) {
+                return Some(sub);
+            }
+        }
+        None
     }
 
     pub(super) fn find_module_interface(&self, module: &str) -> Option<&Interface> {
@@ -368,7 +355,7 @@ impl Session {
                 };
             }
         }
-        name.to_owned()
+        self.module_id(name).unwrap_or_else(|| name.to_owned())
     }
 
     pub(super) fn resolve_symbol(&self, query: &str) -> Option<ResolvedSymbol> {

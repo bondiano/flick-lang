@@ -1,13 +1,10 @@
-// A query whose loaded value a server hands to the client: its key is the
-// binding's name, as for any serializable task.
-module App.Orders exposing (..)
+module App.Query exposing (..)
 
-import Atom
-import Codec
-import Schema
+import Ui.Query as Q
+import Ui.Store as Store
 
-count : Atom.Atom (Atom.Async Float none)
-let count = Atom.serializable_task (Codec.json Schema.number) (Atom.query ["orders"] (task { 3 }))
+cache : Store.Definition (Q.Cache String Int) (Q.Message String Int)
+let cache = Q.definition 500
 
-add : Float ->{Atom.Write} Unit
-let add = Atom.mutation ["orders"] (fun (_n : Float) -> ())
+load : Q.Key ->{Store.Write (Q.Message String Int)} Bool
+let load key = Store.send (Q.Acquire key)

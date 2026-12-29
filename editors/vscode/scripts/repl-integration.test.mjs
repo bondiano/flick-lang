@@ -39,7 +39,7 @@ test(
     // 5: double 21
     // 6: 1 + "oops"
     // 7: loop : Unit -> Unit
-    // 8: let rec loop () = loop ()
+    // 8: let loop () = loop ()
     // 9: loop ()
     const content = [
       "module App.Main exposing (..)",
@@ -50,7 +50,7 @@ test(
       "double 21",
       '1 + "oops"',
       "loop : Unit -> Unit",
-      "let rec loop () = loop ()",
+      "let loop () = loop ()",
       "loop ()",
       "",
     ].join("\n");

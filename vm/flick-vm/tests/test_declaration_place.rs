@@ -72,7 +72,7 @@ import Test
 type error Boom = Boom String
 
 spin : Int -> BigInt ->{Host.Clock} Unit
-let rec spin remaining deadline =
+let spin remaining deadline =
   if remaining > 0 && Clock.monotonic_time_nanos () < deadline then
     spin (remaining - 1) deadline
 

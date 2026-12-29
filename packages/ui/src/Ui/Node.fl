@@ -1,8 +1,228 @@
-/// React UI node representation on JavaScript targets.
-@when "js"
-module Ui.Node exposing (Ui)
+/// Host-neutral portable element vocabulary and pure event bindings.
+module Ui.Node exposing (
+  ElementKind(..),
+  EventKind(..),
+  EventSnapshot(..),
+  DefaultAction(..),
+  Attr,
+  EventBinding,
+  ElementSpec,
+  Node(..),
+  empty,
+  text,
+  fragment,
+  element,
+  keyed,
+  map_nodes,
+  on_click,
+  on_input,
+  on_submit,
+  on_key,
+  on_focus,
+  on_blur,
+  on_enter,
+  on_leave,
+  stack,
+  row,
+  button,
+  input,
+)
 
-@ts "$Ui"
-@ts import "@flick-lang/runtime/ui/react/nodes" "Ui"
-/// A user interface: see the module `Ui`.
-type Ui
+import Ui.Core exposing (InstanceScope)
+
+/// Portable element kinds shared across DOM, terminal, desktop and test hosts.
+type ElementKind = Stack | Row | ListNode | Button | Input | Image | Link | Scroll | Html String
+  deriving Eq, Show
+
+/// Portable host event kinds.
+type EventKind =
+  | Click
+  | InputChanged
+  | Submit
+  | KeyDown
+  | FocusIn
+  | FocusOut
+  | PointerEnter
+  | PointerLeave
+  deriving Eq, Show
+
+/// Immutable event payload copied by the host before dispatching to Flick.
+type EventSnapshot =
+  | ClickEvent
+  | InputEvent String
+  | SubmitEvent
+  | KeyEvent String
+  | FocusEvent
+  | BlurEvent
+  | EnterEvent
+  | LeaveEvent
+  deriving Eq, Show
+
+/// Synchronous default-action decision returned by event dispatch.
+type DefaultAction = AllowDefault | PreventDefault
+  deriving Eq, Show
+
+/// Typed element attribute pair.
+type alias Attr = { name : String; value : String }
+
+/// Pure event binding: turns a host snapshot into a message without effects.
+type alias EventBinding msg = {
+  event : EventKind
+  to_msg : EventSnapshot -> Option msg
+  prevent_default : EventSnapshot -> DefaultAction
+}
+
+/// Description of one portable element node.
+type alias ElementSpec msg = {
+  tag : ElementKind
+  key : Option String
+  attrs : List Attr
+  events : List (EventBinding msg)
+  children : List (Node msg)
+}
+
+/// Host-neutral UI tree produced by a pure view.
+type Node msg =
+  | Empty
+  | Text String
+  | Element (ElementSpec msg)
+  | Fragment (List (Node msg))
+  | Boundary InstanceScope (List (Node msg))
+
+/// An empty node producing no host elements.
+empty : Node msg
+let empty = Empty
+
+/// Escaped text node.
+text : String -> Node msg
+let text = Text
+
+/// Groups sibling nodes without introducing a wrapper element.
+fragment : List (Node msg) -> Node msg
+let fragment = Fragment
+
+/// Constructs a portable element node with attributes, events and children.
+element : ElementKind -> List Attr -> List (EventBinding msg) -> List (Node msg) -> Node msg
+let element tag attrs events children = Element { tag; key = None; attrs; events; children }
+
+/// Attaches a stable identity key to an element node.
+keyed : String -> Node msg -> Node msg
+let keyed key = fun
+  | Element spec -> Element { ...spec; key = Some key }
+  | Empty -> Empty
+  | Text value -> Text value
+  | Fragment children -> Fragment children
+  | Boundary owner child -> Boundary owner child
+
+map_binding : (a -> b) -> EventBinding a -> EventBinding b
+let map_binding f binding = {
+  event = binding.event
+  to_msg = fun snapshot -> Option.map f (binding.to_msg snapshot)
+  prevent_default = binding.prevent_default
+}
+
+/// Lift subtrees into their enclosing message type without evaluating any handler.
+map_nodes : forall a b. (a -> b) -> List (Node a) -> List (Node b)
+let rec map_nodes f nodes =
+  List.map
+    (fun node ->
+      match node with
+      | Empty -> Empty
+      | Text value -> Text value
+      | Fragment children -> Fragment (map_nodes f children)
+      | Boundary owner children -> Boundary owner (map_nodes f children)
+      | Element spec ->
+        Element {
+          tag = spec.tag
+          key = spec.key
+          attrs = spec.attrs
+          events = List.map (map_binding f) spec.events
+          children = map_nodes f spec.children
+        }
+    )
+    nodes
+
+always_allow : EventSnapshot -> DefaultAction
+let always_allow _ = AllowDefault
+
+constant : EventKind -> EventSnapshot -> msg -> EventBinding msg
+let constant event expected msg = {
+  event
+  to_msg = fun snapshot -> if snapshot == expected then Some msg else None
+  prevent_default = always_allow
+}
+
+value_of : EventKind -> (String -> Option msg) -> EventSnapshot -> Option msg
+let value_of event accept = fun
+  | InputEvent value -> if event == InputChanged then accept value else None
+  | KeyEvent value -> if event == KeyDown then accept value else None
+  | ClickEvent -> None
+  | SubmitEvent -> None
+  | FocusEvent -> None
+  | BlurEvent -> None
+  | EnterEvent -> None
+  | LeaveEvent -> None
+
+/// Pure click binding returning `msg` on a click event.
+on_click : msg -> EventBinding msg
+let on_click = constant Click ClickEvent
+
+/// Submit the form through the MVU program without leaving the document.
+on_submit : msg -> EventBinding msg
+let on_submit msg = {
+  ...constant Submit SubmitEvent msg
+  prevent_default = fun event -> if event == SubmitEvent then PreventDefault else AllowDefault
+}
+
+/// Pure input binding mapping typed text into a message.
+on_input : (String -> msg) -> EventBinding msg
+let on_input to_msg = {
+  event = InputChanged
+  to_msg = value_of InputChanged (fun value -> Some (to_msg value))
+  prevent_default = always_allow
+}
+
+/// Consume only handled keys. Reverse tab traversal is spelled "Shift+Tab".
+on_key : (String -> Option msg) -> EventBinding msg
+let on_key accept =
+  let to_msg = value_of KeyDown accept
+  {
+    event = KeyDown
+    to_msg
+    prevent_default = fun snapshot ->
+      match to_msg snapshot with
+      | Some _ -> PreventDefault
+      | None -> AllowDefault
+  }
+
+/// Focus crossed into the bound subtree.
+on_focus : msg -> EventBinding msg
+let on_focus = constant FocusIn FocusEvent
+
+/// Focus crossed out of the bound subtree.
+on_blur : msg -> EventBinding msg
+let on_blur = constant FocusOut BlurEvent
+
+/// The pointer entered the bound subtree.
+on_enter : msg -> EventBinding msg
+let on_enter = constant PointerEnter EnterEvent
+
+/// The pointer left the bound subtree.
+on_leave : msg -> EventBinding msg
+let on_leave = constant PointerLeave LeaveEvent
+
+/// Vertical stack container.
+stack : List (Node msg) -> Node msg
+let stack = element Stack [] []
+
+/// Horizontal row container.
+row : List (Node msg) -> Node msg
+let row = element Row [] []
+
+/// Interactive button element.
+button : List (EventBinding msg) -> List (Node msg) -> Node msg
+let button = element Button []
+
+/// Controlled text input element.
+input : String -> List (EventBinding msg) -> Node msg
+let input value events = element Input [{ name = "value"; value }] events []

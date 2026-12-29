@@ -186,7 +186,7 @@ See [effects and errors](../../reference/effects/),
 ## One language for the whole app
 
 The same modules build for two targets. JavaScript gives ES modules for the
-browser and Node: `ui` views render with React, and effects run on a small
+browser and Node: `ui` views render through the DOM host, and effects run on a small
 runtime of Flick's own. Streams, the command line and parts of HTTP and RPC
 still run on [Effect](https://effect.website/) through an adapter package (see
 [the runtime](../../reference/runtime/)). Go gives one executable that needs no
@@ -233,10 +233,7 @@ check.
   release may break programs before 1.0.
 - **Teams that expect a large ecosystem.** Beyond the standard library there are
   few Flick packages.
-- **Pages that must ship little JavaScript.** A UI program carries React and
-  Flick's runtime. Measured with `just bundle-size` on 2026-11-18, the UI
-  programs this repository tracks were 80–92 KB gzipped, and 116–128 KB with
-  the Effect adapter.
+- **Pages with a strict JavaScript budget.** Measure the program together with its runtime using `just bundle-size`.
 - **Other platforms.** The [native VM](../../reference/vm/#native-windows) can open a window, read input and clear a frame. Flick has no desktop widget toolkit or mobile target. A WebAssembly
   target is planned and not on `main` yet.
 - **Teams already productive with TypeScript and Effect.** On JavaScript, Flick

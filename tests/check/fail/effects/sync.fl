@@ -1,9 +1,11 @@
 module App.SyncForeign exposing (..)
 
-import Atom
+@sync reader
+service Read =
+  get : Unit -> Int
 
-peek : Atom.Atom a ->{Atom.Read} a
+peek : Unit ->{Read} Int
 foreign effect peek from "./peek.mjs" "peek"
   arity 1
 
-//~ FLICK-F001 @6:1-7:10 its arrows cannot be Sync
+//~ FLICK-F001 @8:1-9:10 its arrows cannot be Sync

@@ -19,8 +19,9 @@ impl Machine<'_, '_> {
         self.heap
             .drop_values(mem::take(&mut frame.locals).into_values_vec())?;
         let gen_frames = self.release_frame_resources(&mut frame)?;
-        self.fail_destination(destination)?;
+        let delivered = self.fail_destination(destination);
         self.queue_discard_frames(gen_frames);
+        delivered?;
         let rule = if self.failure.is_some()
             && matches!(
                 unwind_kind,

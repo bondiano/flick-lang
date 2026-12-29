@@ -58,7 +58,7 @@ let parse_radix_int base start c neg =
   let c_line = c.line
   let c_col = c.col
   go : Int -> BigInt -> Bool -> Result Fln.Lex.LexError (BigInt, Fln.Lex.Cursor)
-  let rec go pos acc has_digit =
+  let go pos acc has_digit =
     let ch = if pos >= len then -1 else Option.with_default (-1) (String.char_code_at pos src)
     if ch == 95 then
       go (pos + 1) acc has_digit
@@ -95,7 +95,7 @@ let parse_suffix start c allow_f32 =
     let src = c.src
     let len = c.len
     scan : Int -> Int
-    let rec scan pos =
+    let scan pos =
       if pos < len && Fln.Lex.is_ident_cont (Option.with_default (-1) (String.char_code_at pos src)) then
         scan (pos + 1)
       else
@@ -262,7 +262,7 @@ let parse_number_mode keep_spans b start =
       col = start_col + (pos - start_pos)
     }
     scan_big : Int -> BigInt -> (Int, BigInt)
-    let rec scan_big pos acc =
+    let scan_big pos acc =
       let ch = if pos >= len then -1 else Option.with_default (-1) (String.char_code_at pos src)
       if Fln.Lex.is_digit ch then
         scan_big (pos + 1) (acc * 10n + into (ch - 48))
@@ -271,7 +271,7 @@ let parse_number_mode keep_spans b start =
       else
         (pos, acc)
     scan_small : Int -> Int -> Int -> (Int, BigInt)
-    let rec scan_small pos digits acc =
+    let scan_small pos digits acc =
       let ch = if pos >= len then -1 else Option.with_default (-1) (String.char_code_at pos src)
       if Fln.Lex.is_digit ch then
         if digits < 9 then
@@ -283,7 +283,7 @@ let parse_number_mode keep_spans b start =
       else
         (pos, into acc)
     skip_dec : Int -> Int
-    let rec skip_dec pos =
+    let skip_dec pos =
       let ch = if pos >= len then -1 else Option.with_default (-1) (String.char_code_at pos src)
       if Fln.Lex.is_digit ch || ch == 95 then skip_dec (pos + 1) else pos
     let (p_int, int_abs) = scan_small c0.pos 0 0

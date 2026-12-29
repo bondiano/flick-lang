@@ -1,6 +1,6 @@
 // Re-entrant synchronous and asynchronous Rust callback, task, and mutable-cell
 // proxies for the persistent host/FFI bridge worker.
-import { decodeWire, encodeWire } from "./wire.mjs";
+import { copyWireData, decodeWire, encodeWire } from "./wire.mjs";
 import { crossValue } from "./worker_adapt.mjs";
 import {
   EContext,
@@ -106,7 +106,7 @@ export function invokeSyncCallback(exec, cbId, rawArgs, cbMeta) {
   const reqId = exec.nextCbReq++;
   const argsWire = rawArgs.map((arg, idx) => {
     const copy = cbMeta?.argCopies?.[idx] === true;
-    const val = copy ? runtime.copyData(arg) : arg;
+    const val = copy ? copyWireData(runtime, arg) : arg;
     const hint = cbMeta?.argHints?.[idx] ?? "Any";
     return encodeWire(val, hint, copy, exec, wireCtx);
   });
@@ -150,10 +150,9 @@ export function invokeSyncCallback(exec, cbId, rawArgs, cbMeta) {
           throw new Error("execution closed");
         }
         if (msg.ok) {
-          exec.lastSyncCbWasInt = msg.value?.nodes?.[msg.value.root]?.[0] === "i";
           const resDecodeCtx = cbMeta?.bridged ? { ...wireCtx, bridged: true } : wireCtx;
           let val = decodeWire(msg.value, exec, resDecodeCtx);
-          if (cbMeta?.retCopy) val = runtime.copyData(val);
+          if (cbMeta?.retCopy) val = copyWireData(runtime, val);
           return val;
         }
         if (msg.kind === "async_needed") {
@@ -196,7 +195,7 @@ export function invokeAsyncCallback(exec, cbId, rawArgs, cbMeta, mode, effCtx, r
   if (reqIdOut) reqIdOut.id = reqId;
   const argsWire = rawArgs.map((arg, idx) => {
     const copy = cbMeta?.argCopies?.[idx] === true;
-    const val = copy ? runtime.copyData(arg) : arg;
+    const val = copy ? copyWireData(runtime, arg) : arg;
     const hint = cbMeta?.argHints?.[idx] ?? "Any";
     return encodeWire(val, hint, copy, exec, wireCtx);
   });
@@ -254,9 +253,6 @@ export function invokeSyncOp(exec, payload) {
           releaseWireHandles(exec, payload.args, payload.host_ctx_handle);
           if (payload.value) releaseWireHandles(exec, [payload.value], undefined);
           throw new Error("execution closed");
-        }
-        if (msg.ok) {
-          exec.lastSyncCbWasInt = msg.value?.nodes?.[msg.value.root]?.[0] === "i";
         }
         return { ...msg, _reqId: reqId };
       }
@@ -402,7 +398,7 @@ export function makeCallback(exec, cbId, arity, runtimeFlag, syncFlag, cbMeta) {
         });
         if (msg.ok) {
           let val = decodeWire(msg.value, exec, wireCtx);
-          if (cbMeta?.retCopy) val = runtime.copyData(val);
+          if (cbMeta?.retCopy) val = copyWireData(runtime, val);
           if (bridged && funShape?.result) val = crossValue("host", funShape.result, val);
           return { sync: true, value: val };
         }

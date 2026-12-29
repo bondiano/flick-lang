@@ -8,7 +8,7 @@ import List
 import Memory.Layout as Layout exposing (Endian(..), Field(..), Value(..))
 
 count : Bytes.Bytes -> Int -> Int -> Int
-let rec count bytes i total =
+let count bytes i total =
   if i == Bytes.length bytes then
     total
   else

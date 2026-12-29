@@ -87,8 +87,8 @@ the full hierarchy, laws, instance matrix and complexity bounds.
 | `Generic` | `Generic a rep` with `to_rep` and `from_rep`, which `deriving Generic` gives a type, and its representation `Sum`, `Con`, `Field` (see [Deriving](../classes/#deriving)) |
 | `Validation` | `Validation e a`, a `Result` whose `map2` combines the errors of both with their `Semigroup`: an `and` group of `do` reports every error; `valid`, `invalid`, `from_result`, `to_result` |
 | `Flick.Defect` | `defect`, which stops pure code with a message the nearest handler of defects receives, as `Int.unsafe_div` by zero does (see [the kernel](../kernel/#defects)) |
-| `Form` | forms of a record type that derives `Form`: `draft`, `input`, `validate`, `report` (see [Forms](../form/)) |
-| `Route` | URLs of a type that derives `Url`: `print` and `parse`; `Atom.route` holds the current page (see [Routes](../route/)) |
+| `Form`, `Ui.Form` | a spec from `deriving Form`, draft state, validation and submission ([Forms](../form/)) |
+| `Route`, `Ui.Router` | URLs of a type that derives `Url`: `print` and `parse`; `Ui.Router.request` decodes the current page (see [Routes](../route/)) |
 | `NonEmpty` | lists with at least one element |
 | `Chunk` | sequences for repeated concatenation |
 | `String` | `split`, `join`, `slice`, `index_of`, `to_number`, … over UTF-16 code units |
@@ -113,7 +113,7 @@ the full hierarchy, laws, instance matrix and complexity bounds.
 | `ChildProcess` | child processes: a `Command` (`make`, `set_cwd`, `set_env`, `set_stdin`, `prefix`, `pipe_to`, `inherit_output`) run to its end by `string`, `lines` and `exit_code`, or started by `spawn` as a `Process` of a scope, all through `Host.Process`, with `stdout`, `stderr`, `output_string`, `output_lines`, `wait`, `is_running`, `kill` and `kill_with` |
 | `Resource` | `own` of a value of `Close`, which its scope closes once with the outcome of the body, and `make`, which acquires a value its scope releases with that outcome (with `Scope.defer` for cleanup without a value), see [resources.md](../resources/); `acquire_release` into a scope's owner, and `bracket` |
 | `Events` | `queue` policies and the `log_failures` supervisor |
-| `Ui`, `Ui.Event` | user interfaces rendered with React, see [ui.md](../ui/) |
+| `Ui.Core`, `Ui.Node`, `Ui.Browser` | MVU programs, portable nodes and browser mounting ([User interfaces](../ui/)) |
 | `Sql`, `Database` | typed PostgreSQL queries and the `Database` service, see [sql.md](../sql/) |
 | `Rpc` | typed remote procedure calls — procedures with codecs, groups, servers and clients over HTTP, WebSocket, TCP and standard streams, see [rpc.md](../rpc/) |
 | `Metric`, `Tracer` | metrics of the program's registry and spans around its tasks, see [observability.md](../observability/) |
@@ -165,6 +165,34 @@ For example, `Clock` is in `std`, `Stream` in `stream`, and `HttpApi` in `http`:
 
 Every export of the pinned Effect is wrapped or decided in a manifest that
 a linter checks, see [Effect coverage](../runtime/#effect-coverage).
+
+## Grouping adjacent elements
+
+`List.group_on key xs` starts a new group when the key changes. It preserves
+input order and returns a list of non-empty groups. Only the key needs an
+`Eq` instance. An empty input yields `[]`.
+
++```flick
+import NonEmpty
+
+type alias Row = { article_id : Int; tag : String }
+
+rows : List Row
+let rows = [
+  { article_id = 2; tag = "b" },
+  { article_id = 2; tag = "a" },
+  { article_id = 1; tag = "c" },
+  { article_id = 2; tag = "d" },
+]
+
+groups : List (List String)
+let groups = rows |> List.group_on .article_id |> List.map (NonEmpty.to_list >> List.map .tag)
+```
+
+Here `groups` is `[["b", "a"], ["c"], ["d"]]`. The last row starts a new
+group even though its key appeared earlier. Use `List.group_with` for a custom
+comparison or `List.group_by` to collect all rows with the same string key
+in a single entry of a read-only record.
 
 ## Type-level functions
 

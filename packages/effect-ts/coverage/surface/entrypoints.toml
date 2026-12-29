@@ -17,7 +17,7 @@
 "effect/observability" = { modules = "observability" }
 "effect/persistence" = { excluded = "persistence backends are outside 0.1.0" }
 "effect/process" = { modules = "process" }
-"effect/reactivity" = { modules = "reactivity" }
+"effect/reactivity" = { excluded = "UI state belongs to portable MVU programs; the adapter exposes no reactive store" }
 "effect/rpc" = { modules = "rpc" }
 "effect/schema" = { excluded = "Flick's Schema and codecs cover schemas; this entrypoint's extras are outside 0.1.0" }
 "effect/socket" = { excluded = "sockets are outside the 0.1.0 standard library" }

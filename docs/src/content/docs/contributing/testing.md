@@ -15,7 +15,7 @@ cargo install cargo-machete --version 0.9.2 --locked
 | `just e2e` | `pnpm install --frozen-lockfile`, runtime tests, `tests/run/**` on Node, `flick test` on sample projects, `just language` |
 | `just language` | the language tests of `tests/language` on Node and as a Go executable, which must pass with the same report |
 | `just bench` | release builds of `tools/bench/*.fl` on rt, Effect and Go, against hand-written JS in `tools/bench/native-js/<name>.mjs` and hand-written Go in `tools/bench/native/<name>/main.go`; fails when stdout differs or a `rt / native` or `Go / native` CPU-time ratio exceeds its budget in `tools/bench/budgets.json` |
-| `just bundle-size` | release builds of `tools/bundle-size/pure.fl`, `tests/run/ui/counter.fl`, `tests/run/ui/atoms.fl` and the playground, bundled for the browser with rolldown; fails when a gzip size exceeds its budget in `tools/bundle-size/programs.mjs` |
+| `just bundle-size` | release builds of `tools/bundle-size/pure.fl`, `tests/run/ui/counter.fl`, `tests/run/ui/store.fl` and the playground, bundled for the browser with rolldown; fails when a gzip size exceeds its budget in `tools/bundle-size/programs.mjs` |
 | `just wasm` | `wasm-opt -Oz` builds of `flick_wasm.wasm` (playground compiler and `ReplSession`) and `flick_vm_wasm.wasm` (browser VM), printing and enforcing raw and gzipped byte budgets in `justfile`; the compiler then saves the checked interfaces of its built-in modules to `builtin-interfaces.json` for the browser workers |
 
 Snapshot tests use [`insta`](https://insta.rs); review changes with
@@ -288,10 +288,8 @@ hold.
 `just bundle-size` compares the same arithmetic-and-output source on Effect
 (`pure`) and the native runtime (`pure-rt`), and checks a separate pure library
 (`none`) with no host I/O or foreign declarations. It also reports minified source
-bytes attributed to the runtime, adapter, Effect and UI/React. Those categories
-describe retained code; gzip sizes cannot be added per category. Action spans
-are opt-in through `Ui.Tracing`; a bundle regression checks that unused span
-construction is removed. `just ratchet` prevents silently loosening budgets in `justfile` (`just wasm`),
+bytes attributed to the runtime, adapter, Effect and UI. Gzip sizes cannot be added per category.
+`just ratchet` prevents silently loosening budgets in `justfile` (`just wasm`),
 `tools/perf/budgets.json`, `tools/bench/budgets.json` and
 `tools/bundle-size/programs.mjs`.
 

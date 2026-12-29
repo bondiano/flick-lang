@@ -1,6 +1,6 @@
 ---
 title: "Генерация кода"
-source_hash: "495ed2fd0e1ad2fa"
+source_hash: "8f70b17166b4b016"
 ---
 
 `flick build` компилирует каждый модуль в ES-модуль (см. [Генерация TypeScript и граница FFI](../../spec/06-typescript-and-ffi/), [Архитектура компилятора](../../contributing/implementation-decisions/#архитектура-компилятора)).
@@ -207,7 +207,7 @@ export const load_name = (id) => Effect.gen(function* () {
 
 ```flick
 sum : Float -> List Float -> Float
-let rec sum = fun
+let sum = fun
   | acc, [] -> acc
   | acc, [x, ...rest] -> sum (acc + x) rest
 ```
@@ -241,13 +241,11 @@ let rec sum = fun
 функция входит в него со своего состояния:
 
 ```flick
-rec {
-  is_even : Float -> Bool
-  let is_even n = if n == 0 then true else is_odd (n - 1)
+is_even : Float -> Bool
+let is_even n = if n == 0 then true else is_odd (n - 1)
 
-  is_odd : Float -> Bool
-  let is_odd n = if n == 0 then false else is_even (n - 1)
-}
+is_odd : Float -> Bool
+let is_odd n = if n == 0 then false else is_even (n - 1)
 ```
 
 Эти функции проверки чётности рассчитаны на неотрицательное целое число:
@@ -383,7 +381,7 @@ Effect, где один аргумент возвращает функцию с�
 | `Option a`, `Result e a` | `Option.Option<A>`, `Result.Result<A, E>` из Effect |
 | `a -> b` | `(arg: A) => B`, одна стрелка на стадию |
 | `a ->{r; e} b`, `Eff r e a` | `(arg: A) => Effect.Effect<B, E, R>`, `Effect.Effect<A, E, R>`; пустая строка — `never` |
-| экспортируемая функция с последней Sync-стадией, `a ->{Atom.Read} b` | `(arg: A) => Effect.Effect<B, never, Atom.Read>`: вызывающий код на Flick по-прежнему сразу получает значение, а TypeScript — Effect, читающий сервисы файбера, так что прямой вызов больше не падает |
+| экспортируемая функция с последней Sync-стадией, `a ->{App.Read} b` | `(arg: A) => Effect.Effect<B, never, App.Read>`: вызывающий код на Flick по-прежнему сразу получает значение, а TypeScript — Effect, читающий сервисы файбера, так что прямой вызов больше не падает |
 | `Stream r e a` | `Stream.Stream<A, E, R>` Effect, само значение |
 | вариантный тип, ошибка | объединение `{ readonly _tag: "<constructor id>"; readonly _0: … }` |
 | перечисление; непрозрачное перечисление | объединение его литералов, `"GET" \| "POST"`; `string` или `number` с меткой его полного имени |
@@ -594,7 +592,7 @@ Flick и пакетом runtime `flickrt` рядом, и объявляет ша
 только то, до чего доходит `main`; конструкция, которую target ещё не
 компилирует, — `FLICK-P012` с её названием, а не заглушка во время
 выполнения. Пока это ленивый `for`, который читает сервисы,
-схемы с `deriving Form`, а также привязка `foreign` без
+а также привязка `foreign` без
 Go-реализации: в runtime для стандартной библиотеки — у её части
 за пределами ядра такой реализации пока нет (большая часть `Stream`, очереди, расписания
 сверх `recurs`, часть `Codec`) — или рядом с программой для её собственных

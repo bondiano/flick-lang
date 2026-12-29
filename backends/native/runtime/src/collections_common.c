@@ -45,14 +45,17 @@ void flick_coll_stat_node_free(void) {
 }
 
 uint32_t flick_hash_optimize_u32(uint32_t h) {
-    return (h & 0xC0000000u) | ((h >> 1) & 0x3FFFFFFFu);
+    return (h & 0xBFFFFFFFu) | ((h >> 1) & 0x40000000u);
 }
 
 static uint32_t hash_utf16_u32(const flick_utf16_t *s) {
     uint32_t h = 5381u;
-    uint32_t n = flick_utf16_len(s);
-    for (uint32_t i = n; i > 0u; --i) {
-        h = (h * 33u) ^ (uint32_t)flick_utf16_unit_at(s, i - 1u);
+    if (s == NULL) {
+        return flick_hash_optimize_u32(h);
+    }
+    const uint16_t *u = s->units;
+    for (uint32_t i = s->len; i > 0u; --i) {
+        h = (h * 33u) ^ (uint32_t)u[i - 1u];
     }
     return flick_hash_optimize_u32(h);
 }
@@ -172,6 +175,209 @@ uint64_t flick_val_to_raw_bits(flick_val_t val) {
         case FLICK_VAL_OBJ: return (uint64_t)(uintptr_t)val.as.obj;
     }
     return 0u;
+}
+
+/* --------------------------------------------------------------------------
+ * Custom raw-callback HAMT adapters for structural/dictionary key types.
+ * -------------------------------------------------------------------------- */
+
+#ifdef __wasm__
+static flick_raw_hash_fn g_raw_hash_cb = NULL;
+static flick_raw_eq_fn g_raw_eq_cb = NULL;
+#else
+static __thread flick_raw_hash_fn g_raw_hash_cb = NULL;
+static __thread flick_raw_eq_fn g_raw_eq_cb = NULL;
+#endif
+
+static uint32_t raw_hash_adapter(flick_val_t key) {
+    if (g_raw_hash_cb != NULL) {
+        return flick_hash_optimize_u32(g_raw_hash_cb(flick_val_to_raw_bits(key)));
+    }
+    return flick_val_hash_default(key);
+}
+
+static bool raw_eq_adapter(flick_val_t a, flick_val_t b) {
+    if (g_raw_eq_cb != NULL) {
+        return g_raw_eq_cb(flick_val_to_raw_bits(a), flick_val_to_raw_bits(b));
+    }
+    return flick_val_eq_default(a, b);
+}
+
+flick_hamt_t *flick_hamt_insert_raw_fn(
+    const flick_hamt_t *map,
+    uint32_t key_kind,
+    uint64_t key_bits,
+    uint32_t val_kind,
+    uint64_t val_bits,
+    flick_raw_hash_fn hash_fn,
+    flick_raw_eq_fn eq_fn
+) {
+    flick_raw_hash_fn prev_h = g_raw_hash_cb;
+    flick_raw_eq_fn prev_e = g_raw_eq_cb;
+    g_raw_hash_cb = hash_fn;
+    g_raw_eq_cb = eq_fn;
+    flick_hamt_t *res = flick_hamt_insert(
+        map,
+        flick_val_from_raw(key_kind, key_bits),
+        flick_val_from_raw(val_kind, val_bits),
+        raw_hash_adapter,
+        raw_eq_adapter
+    );
+    g_raw_hash_cb = prev_h;
+    g_raw_eq_cb = prev_e;
+    return res;
+}
+
+flick_hamt_t *flick_hamt_remove_raw_fn(
+    const flick_hamt_t *map,
+    uint32_t key_kind,
+    uint64_t key_bits,
+    flick_raw_hash_fn hash_fn,
+    flick_raw_eq_fn eq_fn
+) {
+    flick_raw_hash_fn prev_h = g_raw_hash_cb;
+    flick_raw_eq_fn prev_e = g_raw_eq_cb;
+    g_raw_hash_cb = hash_fn;
+    g_raw_eq_cb = eq_fn;
+    flick_hamt_t *res = flick_hamt_remove(
+        map,
+        flick_val_from_raw(key_kind, key_bits),
+        raw_hash_adapter,
+        raw_eq_adapter
+    );
+    g_raw_hash_cb = prev_h;
+    g_raw_eq_cb = prev_e;
+    return res;
+}
+
+int32_t flick_hamt_get_raw_fn(
+    const flick_hamt_t *map,
+    uint32_t key_kind,
+    uint64_t key_bits,
+    uint64_t *val_bits_out,
+    flick_raw_hash_fn hash_fn,
+    flick_raw_eq_fn eq_fn
+) {
+    flick_raw_hash_fn prev_h = g_raw_hash_cb;
+    flick_raw_eq_fn prev_e = g_raw_eq_cb;
+    g_raw_hash_cb = hash_fn;
+    g_raw_eq_cb = eq_fn;
+    flick_val_t out;
+    out.kind = FLICK_VAL_UNIT;
+    out.reserved = 0u;
+    out.as.u64 = 0u;
+    bool ok = flick_hamt_get(
+        map,
+        flick_val_from_raw(key_kind, key_bits),
+        raw_hash_adapter,
+        raw_eq_adapter,
+        &out
+    );
+    g_raw_hash_cb = prev_h;
+    g_raw_eq_cb = prev_e;
+    if (ok && val_bits_out != NULL) {
+        *val_bits_out = flick_val_to_raw_bits(out);
+    }
+    return ok ? 1 : 0;
+}
+
+int32_t flick_hamt_has_raw_fn(
+    const flick_hamt_t *map,
+    uint32_t key_kind,
+    uint64_t key_bits,
+    flick_raw_hash_fn hash_fn,
+    flick_raw_eq_fn eq_fn
+) {
+    flick_raw_hash_fn prev_h = g_raw_hash_cb;
+    flick_raw_eq_fn prev_e = g_raw_eq_cb;
+    g_raw_hash_cb = hash_fn;
+    g_raw_eq_cb = eq_fn;
+    bool ok = flick_hamt_has(
+        map,
+        flick_val_from_raw(key_kind, key_bits),
+        raw_hash_adapter,
+        raw_eq_adapter
+    );
+    g_raw_hash_cb = prev_h;
+    g_raw_eq_cb = prev_e;
+    return ok ? 1 : 0;
+}
+
+int32_t flick_hamt_insert_transient_raw_fn(
+    flick_hamt_transient_t *handle,
+    uint32_t key_kind,
+    uint64_t key_bits,
+    uint32_t val_kind,
+    uint64_t val_bits,
+    flick_raw_hash_fn hash_fn,
+    flick_raw_eq_fn eq_fn
+) {
+    flick_raw_hash_fn prev_h = g_raw_hash_cb;
+    flick_raw_eq_fn prev_e = g_raw_eq_cb;
+    g_raw_hash_cb = hash_fn;
+    g_raw_eq_cb = eq_fn;
+    bool ok = flick_hamt_insert_transient(
+        handle,
+        flick_val_from_raw(key_kind, key_bits),
+        flick_val_from_raw(val_kind, val_bits),
+        raw_hash_adapter,
+        raw_eq_adapter
+    );
+    g_raw_hash_cb = prev_h;
+    g_raw_eq_cb = prev_e;
+    return ok ? 1 : 0;
+}
+
+int32_t flick_hamt_remove_transient_raw_fn(
+    flick_hamt_transient_t *handle,
+    uint32_t key_kind,
+    uint64_t key_bits,
+    flick_raw_hash_fn hash_fn,
+    flick_raw_eq_fn eq_fn
+) {
+    flick_raw_hash_fn prev_h = g_raw_hash_cb;
+    flick_raw_eq_fn prev_e = g_raw_eq_cb;
+    g_raw_hash_cb = hash_fn;
+    g_raw_eq_cb = eq_fn;
+    bool ok = flick_hamt_remove_transient(
+        handle,
+        flick_val_from_raw(key_kind, key_bits),
+        raw_hash_adapter,
+        raw_eq_adapter
+    );
+    g_raw_hash_cb = prev_h;
+    g_raw_eq_cb = prev_e;
+    return ok ? 1 : 0;
+}
+
+int32_t flick_hamt_get_transient_raw_fn(
+    const flick_hamt_transient_t *handle,
+    uint32_t key_kind,
+    uint64_t key_bits,
+    uint64_t *val_bits_out,
+    flick_raw_hash_fn hash_fn,
+    flick_raw_eq_fn eq_fn
+) {
+    flick_raw_hash_fn prev_h = g_raw_hash_cb;
+    flick_raw_eq_fn prev_e = g_raw_eq_cb;
+    g_raw_hash_cb = hash_fn;
+    g_raw_eq_cb = eq_fn;
+    flick_val_t out = flick_val_unit();
+    bool ok = flick_hamt_get_transient(
+        handle,
+        flick_val_from_raw(key_kind, key_bits),
+        raw_hash_adapter,
+        raw_eq_adapter,
+        &out
+    );
+    g_raw_hash_cb = prev_h;
+    g_raw_eq_cb = prev_e;
+    if (ok && val_bits_out != NULL) {
+        *val_bits_out = flick_val_to_raw_bits(out);
+    } else if (ok) {
+        flick_val_release(out);
+    }
+    return ok ? 1 : 0;
 }
 
 /* --------------------------------------------------------------------------

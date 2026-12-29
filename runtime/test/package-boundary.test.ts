@@ -18,3 +18,10 @@ test("the Flick runtime package has no Effect dependency or imports", () => {
     assert.doesNotMatch(text, /\bfrom\s+["'](?:effect(?:\/|["'])|@effect\/)/, file.pathname);
   }
 });
+
+test("the runtime exposes no renderer or reactive state package", () => {
+  assert.doesNotMatch(JSON.stringify(runtime), /react(?:-dom)?["/]|dist\/ui\//);
+  for (const file of files(source)) {
+    assert.doesNotMatch(file.pathname, /\/src\/(?:rt\/)?(?:ui|atoms|effect\/reactivity)(?:\/|\.ts)/);
+  }
+});

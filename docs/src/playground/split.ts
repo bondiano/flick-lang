@@ -15,13 +15,19 @@ const stored = (stacked: boolean): number => {
 /** Binds the splitter of `root`; the returned function unbinds it. */
 export const bindSplit = (root: HTMLElement): (() => void) => {
   const panes = root.querySelector<HTMLElement>(".fp-panes");
-  const split = root.querySelector<HTMLElement>(".fp-split");
-  if (panes === null || split === null) return () => {};
+  const host = root.querySelector<HTMLElement>(".fp-split-host");
+  if (panes === null || host === null) return () => {};
+  const split = document.createElement("div");
+  split.className = "fp-split";
+  split.role = "separator";
+  split.tabIndex = 0;
+  split.setAttribute("aria-label", host.dataset.label ?? "");
+  host.replaceChildren(split);
   let stacked = false;
   let pointer: number | undefined;
   const set = (percent: number, save: boolean): void => {
     const share = clamp_share(Math.round(percent));
-    panes.style.setProperty("--fp-split", `${share}%`);
+    root.style.setProperty("--fp-split", `${share}%`);
     split.setAttribute("aria-valuenow", String(share));
     if (!save) return;
     try {
@@ -52,14 +58,14 @@ export const bindSplit = (root: HTMLElement): (() => void) => {
     split.focus();
     pointer = event.pointerId;
     split.setPointerCapture(event.pointerId);
-    panes.classList.add("fp-resizing");
+    root.classList.add("fp-resizing");
     split.addEventListener("pointermove", move);
   };
   const up = (event: PointerEvent): void => {
     if (pointer !== event.pointerId) return;
     pointer = undefined;
     if (split.hasPointerCapture(event.pointerId)) split.releasePointerCapture(event.pointerId);
-    panes.classList.remove("fp-resizing");
+    root.classList.remove("fp-resizing");
     split.removeEventListener("pointermove", move);
   };
   const keys = (event: KeyboardEvent): void => {
@@ -81,12 +87,13 @@ export const bindSplit = (root: HTMLElement): (() => void) => {
   return () => {
     observer.disconnect();
     if (pointer !== undefined && split.hasPointerCapture(pointer)) split.releasePointerCapture(pointer);
-    panes.classList.remove("fp-resizing");
+    root.classList.remove("fp-resizing");
     split.removeEventListener("pointerdown", down);
     split.removeEventListener("pointerup", up);
     split.removeEventListener("pointercancel", up);
     split.removeEventListener("lostpointercapture", up);
     split.removeEventListener("pointermove", move);
     split.removeEventListener("keydown", keys);
+    split.remove();
   };
 };

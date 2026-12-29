@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use flick_backend_support::specialize::{SpecExpr, SpecExprKind};
-use flick_ir::{IrType, StorageOp, TypeRef};
+use flick_ir::StorageOp;
 
 use super::CodegenError;
 use super::collections::{
@@ -35,14 +35,38 @@ impl FnLower<'_> {
                 .validate(op)
                 .map_err(|why| CodegenError::at(whole.span, why))?;
         }
+        if self.rt.profile.kind == super::target::TargetKind::Wasm32
+            && matches!(
+                op,
+                StorageOp::SlotLength
+                    | StorageOp::SlotLoad { .. }
+                    | StorageOp::SlotStore { .. }
+                    | StorageOp::SlotToList { .. }
+            )
+        {
+            return Err(CodegenError::at(
+                whole.span,
+                "direct Wasm does not support arenas or buffer pools: a pool slot needs the vm, js or go target",
+            ));
+        }
         if let Some(val) = self.try_lower_dense_storage_access(op, args, whole, live_after)? {
             return Ok(val);
         }
         match (op, args) {
-            (
-                StorageOp::Region { .. } | StorageOp::RegionParam { .. } | StorageOp::AtOnce,
-                [body],
-            ) => self.lower_expr_live(body, live_after),
+            (StorageOp::Region { .. }, [body]) => {
+                self.rt.require_array(self.mw);
+                self.fw.emit("call void @flick_local_region_enter()");
+                self.local_region_depth += 1;
+                let out = self.lower_expr_live(body, live_after)?;
+                self.local_region_depth -= 1;
+                if !self.fw.terminated {
+                    self.fw.emit("call void @flick_local_region_exit()");
+                }
+                Ok(out)
+            }
+            (StorageOp::RegionParam { .. } | StorageOp::AtOnce, [body]) => {
+                self.lower_expr_live(body, live_after)
+            }
             (StorageOp::Alloc { labels, .. }, values) if labels.len() == values.len() => {
                 // Store each field in an 8-byte slot inside a `flick_array_t` (using boxed ptrs
                 // when any field is managed so drop releases all managed fields automatically).
@@ -53,13 +77,17 @@ impl FnLower<'_> {
                     live_vec[i].clone_from(&acc);
                     collect_used_locals(&values[i], &self.direct_closures, &mut acc);
                 }
+                let tmark = self.wasm_temps_mark();
                 let mut evaled = Vec::with_capacity(values.len());
                 for (v, lv) in values.iter().zip(&live_vec) {
-                    evaled.push(self.lower_expr_live(v, lv)?);
+                    let ev = self.lower_expr_live(v, lv)?;
+                    self.wasm_push_temp(&ev);
+                    evaled.push(ev);
                 }
-                let any_managed = evaled.iter().any(|v| self.catalog.is_managed(v.ty));
+                self.wasm_truncate_temps(tmark);
+                let boxed_slots = self.local_record_boxed_slots(whole.ty.as_ref());
                 let elem_size = 8u32;
-                let elem_kind = u32::from(any_managed);
+                let elem_kind = u32::from(boxed_slots);
                 self.rt.require_array(self.mw);
                 let arr = self.fw.fresh_reg("lrec");
                 self.fw.emit(&format!(
@@ -67,21 +95,24 @@ impl FnLower<'_> {
                 ));
                 let arr_val = LlvmVal::new(LlvmType::Ptr, arr);
                 for (label, val) in labels.iter().zip(evaled) {
-                    let (slot_idx, _) =
+                    let (slot_idx, fty_ref) =
                         local_record_slot(whole.ty.as_ref(), label, false, whole.span)?;
                     let idx_val = LlvmVal::new(LlvmType::I32, slot_idx.to_string());
-                    if any_managed {
+                    if boxed_slots {
                         let boxed = self.coerce(val, LlvmType::Ptr);
                         self.fw.emit(&format!(
                             "call void @flick_array_store_ptr(ptr {}, i32 {}, ptr {})",
                             arr_val.repr, idx_val.repr, boxed.repr
                         ));
                     } else {
+                        let target_ty = self.catalog.resolve_type(self.program, &fty_ref);
+                        let coerced = self.coerce(val, target_ty);
+                        let packed = self.pack_scalar_to_i64(coerced);
                         emit_array_element_store(
                             self,
                             &arr_val,
                             &idx_val,
-                            val,
+                            packed,
                             LlvmType::I64,
                             elem_size,
                             0,
@@ -109,12 +140,23 @@ impl FnLower<'_> {
                 let target_ty = self.catalog.resolve_type(self.program, &fty_ref);
                 let mut rec_live = live_after.clone();
                 collect_used_locals(value, &self.direct_closures, &mut rec_live);
+                let tmark = self.wasm_temps_mark();
                 let (rec, rel_rec) = self.borrow_expr(receiver, &rec_live)?;
-                let val = self.lower_expr_live(value, live_after)?;
+                if rel_rec {
+                    self.wasm_push_temp(&rec);
+                }
+                let mut val_live = live_after.clone();
+                if !rel_rec {
+                    collect_used_locals(receiver, &self.direct_closures, &mut val_live);
+                }
+                let val = self.lower_expr_live(value, &val_live)?;
+                self.wasm_truncate_temps(tmark);
                 self.rt.require_array(self.mw);
                 self.store_local_record_slot(&rec, receiver.ty.as_ref(), slot_idx, val, target_ty);
                 if rel_rec {
                     emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &rec);
+                } else {
+                    self.trim_owned(live_after);
                 }
                 Ok(LlvmVal::unit())
             }
@@ -142,10 +184,9 @@ impl FnLower<'_> {
                     "{clen} = select i1 {neg}, i32 0, i32 {}",
                     len_raw.repr
                 ));
-                let arr = self.fw.fresh_reg("arr");
-                self.fw.emit(&format!(
-                    "{arr} = call ptr @flick_array_new(i32 {clen}, i32 {clen}, i32 {elem_size}, i32 {elem_kind}, i16 {TAG_ARRAY})"
-                ));
+                let arr = self.emit_array_new_for_layout(
+                    &clen, &clen, elem_ty, elem_size, elem_kind, TAG_ARRAY, "arr",
+                );
                 let arr_val = LlvmVal::new(LlvmType::Ptr, arr);
 
                 // Fill 0..clen with `init_val` (retaining each copy if managed).
@@ -176,7 +217,17 @@ impl FnLower<'_> {
                     );
                     boxed
                 } else {
-                    self.coerce(init_val.clone(), elem_ty)
+                    let c = self.coerce(init_val.clone(), elem_ty);
+                    if elem_kind == 2 {
+                        super::ownership::emit_retain_val(
+                            self.catalog,
+                            self.mw,
+                            self.rt,
+                            &mut self.fw,
+                            &c,
+                        );
+                    }
+                    c
                 };
                 emit_array_element_store(
                     self,
@@ -213,8 +264,17 @@ impl FnLower<'_> {
             (StorageOp::ArrayLoad { .. } | StorageOp::SlotLoad { .. }, [arr_expr, idx_expr]) => {
                 let mut arr_live = live_after.clone();
                 collect_used_locals(idx_expr, &self.direct_closures, &mut arr_live);
+                let tmark = self.wasm_temps_mark();
                 let (arr, rel) = self.borrow_expr(arr_expr, &arr_live)?;
-                let idx = self.lower_expr_live(idx_expr, live_after)?;
+                if rel {
+                    self.wasm_push_temp(&arr);
+                }
+                let mut idx_live = live_after.clone();
+                if !rel {
+                    collect_used_locals(arr_expr, &self.direct_closures, &mut idx_live);
+                }
+                let idx = self.lower_expr_live(idx_expr, &idx_live)?;
+                self.wasm_truncate_temps(tmark);
                 let elem_ref = whole
                     .ty
                     .as_ref()
@@ -231,6 +291,8 @@ impl FnLower<'_> {
                     emit_array_element_load(self, &arr, &idx, elem_ty, elem_size, elem_kind);
                 if rel {
                     emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &arr);
+                } else {
+                    self.trim_owned(live_after);
                 }
                 let target_ty = whole
                     .ty
@@ -245,11 +307,20 @@ impl FnLower<'_> {
                 let mut arr_live = live_after.clone();
                 collect_used_locals(idx_expr, &self.direct_closures, &mut arr_live);
                 collect_used_locals(val_expr, &self.direct_closures, &mut arr_live);
+                let tmark = self.wasm_temps_mark();
                 let (arr, rel) = self.borrow_expr(arr_expr, &arr_live)?;
-                let mut idx_live = live_after.clone();
+                if rel {
+                    self.wasm_push_temp(&arr);
+                }
+                let mut val_live = live_after.clone();
+                if !rel {
+                    collect_used_locals(arr_expr, &self.direct_closures, &mut val_live);
+                }
+                let mut idx_live = val_live.clone();
                 collect_used_locals(val_expr, &self.direct_closures, &mut idx_live);
                 let idx = self.lower_expr_live(idx_expr, &idx_live)?;
-                let val = self.lower_expr_live(val_expr, live_after)?;
+                let val = self.lower_expr_live(val_expr, &val_live)?;
+                self.wasm_truncate_temps(tmark);
                 let elem_ref =
                     array_elem_type_from_expr(arr_expr.ty.as_ref()).or(val_expr.ty.as_ref());
                 let (elem_ty, elem_size, elem_kind) = collection_elem_layout(
@@ -263,11 +334,24 @@ impl FnLower<'_> {
                 let store_v = if elem_kind == 1 {
                     self.coerce(val, LlvmType::Ptr)
                 } else {
+                    if elem_kind == 2 {
+                        let d = self.fw.fresh_reg("as.d");
+                        self.fw.emit(&format!(
+                            "{d} = call ptr @flick_array_data(ptr {})",
+                            arr.repr
+                        ));
+                        let old = super::collections::emit_raw_data_load(
+                            self, &d, &idx, elem_ty, elem_size,
+                        );
+                        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &old);
+                    }
                     self.coerce(val, elem_ty)
                 };
                 emit_array_element_store(self, &arr, &idx, store_v, elem_ty, elem_size, elem_kind);
                 if rel {
                     emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &arr);
+                } else {
+                    self.trim_owned(live_after);
                 }
                 Ok(LlvmVal::unit())
             }
@@ -299,141 +383,5 @@ impl FnLower<'_> {
                 format!("unsupported storage operation `{op:?}` on native target"),
             )),
         }
-    }
-
-    fn local_record_any_managed(&mut self, rec_ty: Option<&TypeRef>) -> bool {
-        let Some(ty) = rec_ty else {
-            return true;
-        };
-        let IrType::Named { args, .. } = &**ty else {
-            return true;
-        };
-        let Some(row) = args.get(1) else {
-            return true;
-        };
-        let IrType::Record { fields, .. } = &**row else {
-            return true;
-        };
-        fields.iter().any(|(_, t)| {
-            let lt = self.catalog.resolve_type(self.program, t);
-            self.catalog.is_managed(lt)
-        })
-    }
-
-    fn load_local_record_slot(
-        &mut self,
-        rec: &LlvmVal,
-        rec_ty: Option<&TypeRef>,
-        slot_idx: usize,
-        target_ty: LlvmType,
-    ) -> LlvmVal {
-        let idx_val = LlvmVal::new(LlvmType::I32, slot_idx.to_string());
-        if self.local_record_any_managed(rec_ty) {
-            let loaded = self.fw.fresh_reg("lrf");
-            self.fw.emit(&format!(
-                "{loaded} = call ptr @flick_array_load_ptr_retained(ptr {}, i32 {})",
-                rec.repr, idx_val.repr
-            ));
-            self.coerce(LlvmVal::new(LlvmType::Ptr, loaded), target_ty)
-        } else {
-            let raw = emit_array_element_load(self, rec, &idx_val, LlvmType::I64, 8, 0);
-            self.unpack_scalar_from_i64(raw, target_ty)
-        }
-    }
-
-    fn store_local_record_slot(
-        &mut self,
-        rec: &LlvmVal,
-        rec_ty: Option<&TypeRef>,
-        slot_idx: usize,
-        val: LlvmVal,
-        target_ty: LlvmType,
-    ) {
-        let idx_val = LlvmVal::new(LlvmType::I32, slot_idx.to_string());
-        if self.local_record_any_managed(rec_ty) {
-            let boxed = self.coerce(val, LlvmType::Ptr);
-            self.fw.emit(&format!(
-                "call void @flick_array_store_ptr(ptr {}, i32 {}, ptr {})",
-                rec.repr, idx_val.repr, boxed.repr
-            ));
-        } else {
-            let coerced = self.coerce(val, target_ty);
-            let packed = self.pack_scalar_to_i64(coerced);
-            emit_array_element_store(self, rec, &idx_val, packed, LlvmType::I64, 8, 0);
-        }
-    }
-
-    fn pack_scalar_to_i64(&mut self, val: LlvmVal) -> LlvmVal {
-        match val.ty {
-            LlvmType::I64 => val,
-            LlvmType::F64 => {
-                let r = self.fw.fresh_reg("f2i");
-                self.fw
-                    .emit(&format!("{r} = bitcast double {} to i64", val.repr));
-                LlvmVal::new(LlvmType::I64, r)
-            }
-            LlvmType::F32 => {
-                let b = self.fw.fresh_reg("f32i");
-                let r = self.fw.fresh_reg("zext");
-                self.fw
-                    .emit(&format!("{b} = bitcast float {} to i32", val.repr));
-                self.fw.emit(&format!("{r} = zext i32 {b} to i64"));
-                LlvmVal::new(LlvmType::I64, r)
-            }
-            t if t.int_bits().is_some() => {
-                let r = self.fw.fresh_reg("zext");
-                self.fw
-                    .emit(&format!("{r} = zext {} {} to i64", t.ir_name(), val.repr));
-                LlvmVal::new(LlvmType::I64, r)
-            }
-            _ => self.coerce(val, LlvmType::I64),
-        }
-    }
-
-    fn unpack_scalar_from_i64(&mut self, raw: LlvmVal, target: LlvmType) -> LlvmVal {
-        match target {
-            LlvmType::I64 => raw,
-            LlvmType::F64 => {
-                let r = self.fw.fresh_reg("i2f");
-                self.fw
-                    .emit(&format!("{r} = bitcast i64 {} to double", raw.repr));
-                LlvmVal::new(LlvmType::F64, r)
-            }
-            LlvmType::F32 => {
-                let t = self.fw.fresh_reg("tr");
-                let r = self.fw.fresh_reg("i2f32");
-                self.fw
-                    .emit(&format!("{t} = trunc i64 {} to i32", raw.repr));
-                self.fw.emit(&format!("{r} = bitcast i32 {t} to float"));
-                LlvmVal::new(LlvmType::F32, r)
-            }
-            t if t.int_bits().is_some() => {
-                let r = self.fw.fresh_reg("tr");
-                self.fw
-                    .emit(&format!("{r} = trunc i64 {} to {}", raw.repr, t.ir_name()));
-                LlvmVal::new(t, r)
-            }
-            _ => raw,
-        }
-    }
-
-    fn emit_array_bounds_check(&mut self, arr: &LlvmVal, idx: &LlvmVal) {
-        let len = self.fw.fresh_reg("blen");
-        let ok = self.fw.fresh_reg("bok");
-        self.fw.emit(&format!(
-            "{len} = call i32 @flick_array_len(ptr {})",
-            arr.repr
-        ));
-        self.fw
-            .emit(&format!("{ok} = icmp ult i32 {}, {len}", idx.repr));
-        let lbl_ok = self.fw.fresh_label("bchk.ok");
-        let lbl_trap = self.fw.fresh_label("bchk.trap");
-        self.fw
-            .emit_term(&format!("br i1 {ok}, label %{lbl_ok}, label %{lbl_trap}"));
-        self.fw.start_block(&lbl_trap);
-        self.rt.require_trap(self.mw);
-        self.fw.emit("call void @llvm.trap()");
-        self.fw.emit_term("unreachable");
-        self.fw.start_block(&lbl_ok);
     }
 }

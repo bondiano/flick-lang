@@ -1,5 +1,5 @@
 // Find a target in a sorted list. The search interval is [low, high).
-// Each iteration halves the interval; break returns the answer from loop.
+// Each iteration halves the interval; the compiler proves middle is in bounds.
 module Main exposing (main)
 
 import Host
@@ -12,11 +12,9 @@ let binary_search target values =
   loop {
     if low >= high then break None
     let middle = low + (high - low) / 2
-    match List.get middle values with
-    | None -> break None
-    | Some value ->
-      if value == target then break (Some middle)
-      if value < target then low = middle + 1 else high = middle
+    let value = List.get_proven middle values
+    if value == target then break (Some middle)
+    if value < target then low = middle + 1 else high = middle
   }
 
 main : Unit ->{Host.Console} Unit

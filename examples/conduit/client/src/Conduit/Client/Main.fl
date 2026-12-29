@@ -1,101 +1,100 @@
-/// The Conduit client: the navbar, the page of the address bar and the
-/// footer. The page is a value of `Route.Page`, so a link or a redirect
-/// writes one and the browser's URL follows; the pages that need a user
-/// send a visitor to sign in.
-module Conduit.Client.Main exposing (main)
+/// One MVU application. The browser interprets storage and history commands
+/// and executes typed HTTP requests within the active route's lifetime.
+module Conduit.Client.Main exposing (
+  app,
+  request,
+  perform,
+  visit,
+  dispatch,
+  execute,
+  project,
+  validate,
+)
 
-import Conduit.Model exposing (User)
 import Conduit.Client.Article as Article
 import Conduit.Client.Auth as Auth
 import Conduit.Client.Editor as Editor
-import Conduit.Client.Home as Home exposing (Listing(..))
+import Conduit.Client.Home as Home
 import Conduit.Client.Profile as Profile
 import Conduit.Client.Route as Route exposing (Page(..))
-import Conduit.Client.Session as Session
 import Conduit.Client.Settings as Settings
-import Conduit.Client.View as View
-import Atom
-import Host
-import Ui exposing (Ui, plugin ui, plugin component)
-import Ui.Dom
-import App
+import Conduit.Client.View as View exposing (Ui)
+import Conduit.Client.State as State exposing (Model, Msg(..), Command(..), Request)
+import Conduit.Client.Requests as Requests
+import Conduit.Client.Update as Update
+import Route as Url
+import Ui.Node as N
+import Ui.Web as Web
+import Ui.Html as Html
+import Ui.Router as Router
 
-/// Goes to `target` once it is shown: what a page shows a reader it is
-/// not for.
-component redirect (target : Page) =
-  let _go = Ui.on_mount (task { Atom.set Route.current target })
-  ui { empty }
+body : Model -> Ui
+let body model =
+  match model.page with
+  | Home _ -> Home.page model
+  | Tag _ _ -> Home.page model
+  | Login -> Auth.page model
+  | Register -> Auth.page model
+  | Editor _ -> Editor.page model
+  | Settings -> Settings.page model
+  | Profile _ tab -> Profile.page model (Option.is_some tab)
+  | Article _ -> Article.page model
 
-/// The page of a signed-in user, or a redirect to signing in.
-signed : Option User -> (User -> Ui) -> Ui
-let signed user page = ui {
-  match user with
-  | Some me -> page me
-  | None -> render redirect Login
+view : Model -> Ui
+let view model =
+  let page =
+    if model.loading then
+      View.box "container page" [N.text "Loading..."]
+    else if model.load_failed then
+      // A regular link retries the entire visit, including session restoration.
+      let href = View.attr "href" (Url.print Page.url model.page)
+      View.box "container page" [
+        View.problems model.problems,
+        N.element N.Link [href] [] [N.text "Try again"],
+      ]
+    else
+      body model
+  N.fragment [View.navbar model.reader, page, View.page_footer]
+
+/// Credentials and password keystrokes must not be retained in the event log.
+app : Web.Application Model Msg Command
+let app =
+  let base =
+    Web.application Model.schema {
+      name = "Conduit"
+      init = State.init
+      view
+      update = Update.update
+    }
+  { ...base; record = fun _ _ log -> log }
+
+request : String -> Router.Model Page
+let request = Router.request Page.url
+
+perform : Router.History a -> Router.Command -> a
+let perform = Router.perform
+
+visit : Router.Model Page -> String -> Msg
+let visit location token =
+  Visit (Option.with_default Route.home location.page) (if token == "" then None else Some token)
+
+type alias Host a = {
+  navigate : Router.Command -> a
+  store : String -> a
+  fetch : Option String -> Request -> a
 }
 
-/// The global feed, or the reader's, which a visitor signs in for.
-home : Route.Listing -> Option User -> Ui
-let home listing user = ui {
-  let shown = if listing.feed == Some "following" then Following else Global
-  match (shown, user) with
-  | (Following, None) -> render redirect Login
-  | _ -> render Home.page { listing = shown; number = Option.with_default 1 listing.page }
-}
+dispatch : Host a -> Command -> a
+let dispatch host = fun
+  | Navigate route -> host.navigate route
+  | Store token -> host.store (Option.with_default "" token)
+  | Fetch token action -> host.fetch token action
 
-/// The page `page` shows.
-body : Page -> Option User -> Ui
-let body page user = ui {
-  match page with
-  | Home listing -> home listing user
-  | Tag tag query ->
-    render Home.page { listing = Tagged tag; number = Option.with_default 1 query.page }
-  | Login -> Auth.sign_in_page
-  | Register -> Auth.sign_up_page
-  | Editor slug -> signed user (fun _ -> render Editor.page slug)
-  | Settings -> signed user (render Settings.page)
-  | Profile name tab -> render Profile.page { name; favorites = Option.is_some tab }
-  | Article slug -> render Article.page slug
-}
+execute : Option String -> Request ->{Async} Msg
+let execute = Requests.execute
 
-/// Waits for the user of a stored token before a page that needs one.
-waiting : Page -> Bool
-let waiting = fun
-  | Editor _ -> true
-  | Settings -> true
-  | Home listing -> listing.feed == Some "following"
-  | _ -> false
+project : Web.Renderer Msg item -> Ui -> List item
+let project = Web.project
 
-/// The navbar, the page and the footer, around the current page.
-component shell () =
-  // a new page starts without the problems of the last form
-  let _clear =
-    Ui.watch (fun () -> Atom.value Route.current) (fun _ -> task { Atom.set View.form_problems [] })
-  ui {
-    let page = Atom.value Route.current
-    let token = Atom.value Session.token
-    let state = Atom.get (Atom.at Session.user token)
-    let loading =
-      match (token, state) with
-      | (Some _, Atom.Loading) -> true
-      | _ -> false
-    let user =
-      match state with
-      | Atom.Loaded found -> found
-      | _ -> None
-    View.navbar user
-    if loading && waiting page then
-      div { class_name = "container page" } (text "Loading...")
-    else body page user
-    View.page_footer
-
-  }
-
-/// Mounts the client in `#app`.
-main : Unit ->{IO, Host.Clock, Host.Console, Host.Random, Async; AppError} Unit
-let main () =
-  match Ui.Dom.container "app" with
-  | None -> App.fail "the page has no #app"
-  | Some root ->
-    let _ = provide Atom.layer { Ui.Dom.mount root (fun _ -> ()) (Ui.render shell ()) }
-    ()
+validate : String -> List N.Attr -> Bool -> Result String Unit
+let validate = Html.validate

@@ -14,7 +14,7 @@ let by_loop n =
   acc
 
 by_call : Int -> Int -> Int
-let rec by_call i acc = if i == 0 then acc else by_call (i - 1) (acc + i % 7)
+let by_call i acc = if i == 0 then acc else by_call (i - 1) (acc + i % 7)
 
 main : Unit ->{IO} Unit
 let main () = Host.raw_stdout_line (Int.to_string (by_loop 5000000 + by_call 5000000 0))

@@ -1,7 +1,7 @@
 //! Integration tests for standalone `packages/ui` extraction:
-//! - Building an external consumer offline and locked for both JS (`Ui`/`ui {}`/`component`)
+//! - Building an external consumer offline and locked for both JS (`Ui`/`ui {}`)
 //!   and VM (portable `Ui.Core` without `@ts` or `FLICK-P064`).
-//! - Verifying a third-party package plugin declaring `ui` and `component` heads
+//! - Verifying a third-party package plugin declaring the `ui` head
 //!   compiles and expands with zero `FLICK-P044` collision.
 
 use std::fs;
@@ -44,22 +44,24 @@ fn external_ui_package_builds_offline_locked_for_js_and_vm() {
     let store = project("ui-extraction-store", &[]);
     fs::create_dir_all(&store).expect("store");
 
-    // 1. JS consumer using `ui {}`, `component`, `Atom`, and `Ui`.
+    // 1. JS consumer using MVU and the packaged markup plugin.
     let js_manifest = format!(
         "schema-version = 1\n\n\
          [project]\nkind = \"app\"\nentry = \"App.Main\"\n\n\
          [dependencies]\nstd = \"{DEFAULT_STD_VERSION}\"\nui = \"{DEFAULT_STD_VERSION}\"\n"
     );
-    let js_main = "module App.Main exposing (main, counter)\n\n\
-                   import Atom\n\
-                   import Ui exposing (Ui, plugin component, plugin ui)\n\n\
-                   count : Atom.Writable Int\n\
-                   let count = Atom.make 0\n\n\
-                   component counter () = ui { text (show (Atom.value count)) }\n\n\
-                   main : Unit -> Unit\n\
-                   let main () =\n  \
-                     let _ : Ui = Ui.render counter ()\n  \
-                     ()\n";
+    let js_main = r"module App.Main exposing (main, counter)
+
+import Ui exposing (Ui, plugin ui)
+
+counter : Int -> Ui
+let counter count = ui { text (show count) }
+
+main : Unit -> Unit
+let main () =
+  let _ = counter 0
+  ()
+";
     let js_app = project(
         "ui-extraction-js-app",
         &[("flick.toml", &js_manifest), ("src/App/Main.fl", js_main)],
@@ -110,8 +112,8 @@ fn external_ui_package_builds_offline_locked_for_js_and_vm() {
     let vm_main = "module App.Main exposing (main, ready)\n\n\
                    import Host\n\
                    import Platform\n\
-                   import Ui.Core exposing (Lifecycle)\n\n\
-                   ready : Lifecycle s -> String\n\
+                   import Ui.Core exposing (Next)\n\n\
+                   ready : Next Int Never -> String\n\
                    let ready _ = \"portable-ui-core\"\n\n\
                    main : Unit ->{Host.Console} Unit\n\
                    let main () = Platform.stdout_line \"vm-ui-core-ok\"\n";
@@ -160,7 +162,7 @@ fn external_ui_package_builds_offline_locked_for_js_and_vm() {
 }
 
 #[test]
-fn third_party_plugin_declaring_ui_and_component_heads_has_no_p044_collision() {
+fn third_party_plugin_declaring_ui_head_has_no_p044_collision() {
     let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let ui_toml = fs::read_to_string(repo_root.join("packages/ui/flick.toml"))
         .expect("packages/ui/flick.toml");
@@ -183,17 +185,16 @@ fn third_party_plugin_declaring_ui_and_component_heads_has_no_p044_collision() {
          [project]\nkind = \"lib\"\n\n\
          [dependencies]\nstd = \"{DEFAULT_STD_VERSION}\"\n"
     );
-    let custom_ui_src = "module Ui exposing (Ui(..), View(..), text, fragment, view, component)\n\n\
-                         type Ui = Text String | Fragment (List Ui)\n\n\
-                         type View p = View (p -> Ui)\n\n\
-                         text : String -> Ui\n\
-                         let text s = Text s\n\n\
-                         fragment : List Ui -> Ui\n\
-                         let fragment xs = Fragment xs\n\n\
-                         view : (p -> Ui) -> View p\n\
-                         let view f = View f\n\n\
-                         component : (p -> Ui) -> p -> Ui\n\
-                         let component f p = f p\n";
+    let custom_ui_src = r"module Ui exposing (Ui(..), text, fragment)
+
+type Ui = Text String | Fragment (List Ui)
+
+text : String -> Ui
+let text s = Text s
+
+fragment : List Ui -> Ui
+let fragment xs = Fragment xs
+";
     let app_manifest = format!(
         "schema-version = 1\n\n\
          [project]\nkind = \"lib\"\n\n\
@@ -201,10 +202,10 @@ fn third_party_plugin_declaring_ui_and_component_heads_has_no_p044_collision() {
          custom-ui = {{ path = \"../custom-ui\" }}\n"
     );
     let app_main = "module App.Main exposing (banner, greeting)\n\n\
-                    import Ui exposing (Ui, plugin component, plugin ui)\n\n\
+                    import Ui exposing (Ui, plugin ui)\n\n\
                     banner : Ui\n\
                     let banner = ui {\n  text \"hello\"\n  text \"world\"\n}\n\n\
-                    component greeting (name : String) = ui { text name }\n";
+                    greeting : String -> Ui\nlet greeting name = ui { text name }\n";
 
     let root = project(
         "ui-extraction-third-party-heads",
@@ -225,10 +226,10 @@ fn third_party_plugin_declaring_ui_and_component_heads_has_no_p044_collision() {
     let stderr = text(&checked.stderr);
     assert!(
         !stderr.contains("FLICK-P044"),
-        "compiler must not reserve `ui`/`component` heads: {stderr}"
+        "compiler must not reserve the `ui` head: {stderr}"
     );
     assert!(
         checked.status.success(),
-        "third-party ui/component plugin failed: {stderr}"
+        "third-party ui plugin failed: {stderr}"
     );
 }

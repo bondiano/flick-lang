@@ -1,0 +1,26 @@
+module App.TypeBudgetCallsFail exposing (..)
+
+kind Truth = Yes | No
+
+type Tag (n : Nat) = Tag
+
+type Pick : Truth -> Nat -> Nat
+type let Pick b n = if b then n else 0
+
+type Down : Nat -> Nat
+type let rec Down n =
+  match n with
+  | 0 -> 0
+  | Succ m -> Down m
+
+// one step over the limit, whatever was checked before it
+before : Tag (Pick b (Down 99994)) -> Tag (Pick b 0)
+let before t = t
+//             ^ FLICK-T100 past the budget of 100000 steps
+
+warm : Tag (Pick b (Down 2)) -> Tag (Pick b 0)
+let warm t = t
+
+after : Tag (Pick b (Down 99994)) -> Tag (Pick b 0)
+let after t = t
+//            ^ FLICK-T100 past the budget of 100000 steps

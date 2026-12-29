@@ -1,5 +1,20 @@
 use super::fmt;
 
+#[test]
+fn projection_keeps_sibling_order_and_comments() {
+    let input = "let a=List.map .{id;email;} users\nlet b=users|>List.map .{email;id}\nlet c=.{\n  id // keep\n  email\n}\n";
+    let formatted = fmt(input);
+    assert_eq!(fmt(&formatted), formatted);
+    insta::assert_snapshot!(formatted, @r#"
+    let a = List.map .{ id; email } users
+    let b = users |> List.map .{ email; id }
+    let c = .{
+      id // keep
+      email
+    }
+    "#);
+}
+
 /// An accessor keeps its steps together and stands apart from what comes
 /// before it; a long call breaks around it, never inside it.
 #[test]

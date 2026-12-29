@@ -23,9 +23,10 @@ use super::ownership::{collect_used_locals, emit_release_val, emit_retain_val};
 use super::pattern::{InlineOpArm, TypeRegistry};
 use super::pgo::CodegenProfile;
 use super::runtime_calls::RuntimeEmitter;
-use super::tail_trampoline::{FnSig, TailMode, TailPlan, extract_direct_call};
+use super::tail_trampoline::{FnSig, TailPlan, extract_direct_call};
 use super::types::LlvmType;
 use super::unboxed::UnboxedCatalog;
+use super::wasm_err::{WasmErrHandler, WasmFailPlan};
 
 /// Tail-call dispatch context for the function currently being lowered.
 pub enum TailContext {
@@ -37,6 +38,12 @@ pub enum TailContext {
         self_sym: SymbolId,
         header_lbl: String,
         param_slots: Vec<(String, LlvmType)>,
+    },
+    LoopLocal {
+        self_name: String,
+        header_lbl: String,
+        param_slots: Vec<(String, LlvmType)>,
+        capture_names: BTreeSet<String>,
     },
     TrampolineScc {
         scc_id: usize,
@@ -54,6 +61,7 @@ pub(super) struct LoopTarget {
     pub res_ty: LlvmType,
     pub var_scope_depth: usize,
     pub arena_depth: usize,
+    pub local_region_depth: usize,
     pub loop_arena_reg: Option<String>,
 }
 
@@ -111,11 +119,31 @@ pub struct FnLower<'a> {
     pub(super) active_arenas: Vec<(usize, String)>,
     /// Local variables provably holding `FLICK_FLAG_ARENA` pointers.
     pub(super) arena_locals: BTreeSet<String>,
+    /// Active `storage.local` region nesting depth for balanced unwind cleanup.
+    pub local_region_depth: usize,
+    /// Active freestanding `wasm32` `try` error-handler targets in lexical order.
+    pub(super) wasm_err_handlers: Vec<WasmErrHandler>,
+    /// In-flight managed temporary operands awaiting a potentially failing subexpression.
+    pub(super) wasm_err_temps: Vec<LlvmVal>,
+    /// LLVM return type of the current function (for freestanding `wasm32` error unwind `ret`).
+    pub fn_ret_ty: LlvmType,
+    /// Static set of top-level functions that may raise a synchronous typed error on `wasm32`.
+    pub wasm_fail_plan: Option<&'a WasmFailPlan>,
     /// Optional validated `#2565` VM profile attached to this build.
     pub(super) vm_profile: Option<&'a CodegenProfile>,
     pub(super) current_source: Option<(String, String)>,
     pub(super) next_branch_site: u32,
     pub(super) next_match_site: u32,
+    pub(super) local_schemas: BTreeMap<String, super::schema_plan::NativeSchemaPlan>,
+    pub(super) local_codecs: BTreeMap<String, super::schema_plan::NativeCodecKind>,
+    /// One-shot moved `MutVar` values for `SetVar(v, f(..., v, ...))` Perceus uniqueness.
+    pub(super) moved_vars: BTreeMap<String, LlvmVal>,
+    /// One-shot moved field for last-use unboxed record updates `{ ...r; f = g(r.f) }`.
+    pub(super) moved_record_field: Option<(String, String, usize, LlvmVal)>,
+    /// Strictly read-only borrowed locals inside a self-tail-recursive worker.
+    pub(super) borrowed_locals: BTreeSet<String>,
+    /// Self symbol + read-only borrowed parameter indices for `MustTail` self-calls.
+    pub(super) readonly_tail_self: Option<(SymbolId, BTreeSet<usize>)>,
 }
 
 impl<'a> FnLower<'a> {
@@ -169,10 +197,21 @@ impl<'a> FnLower<'a> {
             fn_arena_plan: None,
             active_arenas: Vec::new(),
             arena_locals: BTreeSet::new(),
+            local_region_depth: 0,
+            wasm_err_handlers: Vec::new(),
+            wasm_err_temps: Vec::new(),
+            fn_ret_ty: LlvmType::I32,
+            wasm_fail_plan: None,
             vm_profile: None,
             current_source: None,
             next_branch_site: 0,
             next_match_site: 0,
+            local_schemas: BTreeMap::new(),
+            local_codecs: BTreeMap::new(),
+            moved_vars: BTreeMap::new(),
+            moved_record_field: None,
+            borrowed_locals: BTreeSet::new(),
+            readonly_tail_self: None,
         }
     }
 
@@ -247,6 +286,9 @@ impl<'a> FnLower<'a> {
 
     /// Releases all remaining owned locals and active `var` slots (without destroying arenas).
     pub(super) fn release_owned_and_vars_only(&mut self) {
+        if let Some(unused_tok) = self.pending_reuse.take() {
+            emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &unused_tok);
+        }
         let remaining: Vec<(String, LlvmVal)> = self
             .owned
             .iter()
@@ -300,7 +342,10 @@ impl<'a> FnLower<'a> {
         if let SpecExprKind::Local(name) = &stripped.kind
             && let Some(val) = self.locals.get(name).cloned()
         {
-            if !self.catalog.is_managed(val.ty) || self.arena_locals.contains(name) {
+            if !self.catalog.is_managed(val.ty)
+                || self.arena_locals.contains(name)
+                || self.borrowed_locals.contains(name)
+            {
                 return Ok((val, false));
             }
             if self.owned.contains_key(name) {
@@ -339,16 +384,20 @@ impl<'a> FnLower<'a> {
                 cond_live.extend(else_used.iter().cloned());
 
                 let c = self.lower_expr_live(cond, &cond_live)?;
+                let c = self.coerce(c, LlvmType::I1);
                 let lbl_t = self.fw.fresh_label("if.t");
                 let lbl_e = self.fw.fresh_label("if.e");
                 self.emit_cond_br(&c.repr, &lbl_t, &lbl_e);
 
                 let saved_owned = self.owned.clone();
+                let saved_reuse = self.pending_reuse.take();
                 self.fw.start_block(&lbl_t);
+                self.pending_reuse.clone_from(&saved_reuse);
                 self.trim_owned(&then_used);
                 self.lower_tail(then_br, expected_ret)?;
 
                 self.owned = saved_owned;
+                self.pending_reuse = saved_reuse;
                 self.fw.start_block(&lbl_e);
                 self.trim_owned(&else_used);
                 self.lower_tail(else_br, expected_ret)?;
@@ -361,10 +410,17 @@ impl<'a> FnLower<'a> {
             SpecExprKind::Box { expr: inner, .. } if expected_ret != LlvmType::Ptr => {
                 self.lower_tail(inner, expected_ret)
             }
+            SpecExprKind::Match(scrut, arms) => {
+                let _ = self.lower_match_tail(scrut, arms, expr, expected_ret)?;
+                Ok(())
+            }
             SpecExprKind::App { .. } => {
                 if let Some((target, args)) = extract_direct_call(expr, self.sigs)
                     && self.try_emit_tail_call(target, &args, expected_ret)?
                 {
+                    return Ok(());
+                }
+                if self.try_emit_local_tail_loop(expr)? {
                     return Ok(());
                 }
                 let val = self.lower_expr_live(expr, &empty)?;
@@ -384,82 +440,6 @@ impl<'a> FnLower<'a> {
                 }
                 Ok(())
             }
-        }
-    }
-
-    fn try_emit_tail_call(
-        &mut self,
-        target: &SymbolId,
-        args: &[&SpecExpr],
-        expected_ret: LlvmType,
-    ) -> Result<bool, CodegenError> {
-        let empty = BTreeSet::new();
-        match &self.tail_ctx {
-            TailContext::MustTail { scc_id } => {
-                if self.tail_plan.mode(target) != (TailMode::MustTail { scc_id: *scc_id }) {
-                    return Ok(false);
-                }
-                let sig = &self.sigs[target];
-                let evaled = self.eval_args(args, &sig.params, &empty)?;
-                self.release_all_owned_and_vars();
-                let callee = format!("@__flick_tail_{}", sig.llvm_name);
-                let res = self.fw.fresh_reg("tcall");
-                let args_str = format_call_args(&evaled);
-                self.fw.emit(&format!(
-                    "{res} = musttail call tailcc {} {callee}({args_str})",
-                    expected_ret.ir_name()
-                ));
-                self.fw.emit_ret(expected_ret, &res);
-                Ok(true)
-            }
-            TailContext::LoopSelf {
-                self_sym,
-                header_lbl,
-                param_slots,
-            } => {
-                if target != self_sym {
-                    return Ok(false);
-                }
-                let header = header_lbl.clone();
-                let slots = param_slots.clone();
-                let sig = &self.sigs[target];
-                let evaled = self.eval_args(args, &sig.params, &empty)?;
-                self.release_owned_and_vars_only();
-                self.emit_reset_for_self_tail();
-                for ((slot, ty), val) in slots.iter().zip(evaled) {
-                    let c = self.coerce(val, *ty);
-                    self.fw
-                        .emit(&format!("store {} {}, ptr {slot}", ty.ir_name(), c.repr));
-                }
-                self.fw.emit_term(&format!("br label %{header}"));
-                Ok(true)
-            }
-            TailContext::TrampolineScc {
-                scc_id,
-                dispatch_lbl,
-                tag_slot,
-                param_slots,
-            } => {
-                let Some(tag) = self.tail_plan.scc_tag(*scc_id, target) else {
-                    return Ok(false);
-                };
-                let dispatch = dispatch_lbl.clone();
-                let tslot = tag_slot.clone();
-                let slots = param_slots.clone();
-                let sig = &self.sigs[target];
-                let evaled = self.eval_args(args, &sig.params, &empty)?;
-                self.release_owned_and_vars_only();
-                self.emit_reset_for_self_tail();
-                for ((slot, ty), val) in slots.iter().zip(evaled) {
-                    let c = self.coerce(val, *ty);
-                    self.fw
-                        .emit(&format!("store {} {}, ptr {slot}", ty.ir_name(), c.repr));
-                }
-                self.fw.emit(&format!("store i32 {tag}, ptr {tslot}"));
-                self.fw.emit_term(&format!("br label %{dispatch}"));
-                Ok(true)
-            }
-            TailContext::None => Ok(false),
         }
     }
 }

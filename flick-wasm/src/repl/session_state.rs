@@ -1,14 +1,15 @@
 //! Session metadata export/import for `.fvm` VM images (`#1031`) and `#1016`
 //! lost-binding registration for reload fallback.
 
-use std::collections::BTreeMap;
-use std::io::Cursor;
-
 use flick_core::iface::Interface;
+use flick_core::ir::cbor;
+use flick_core::project::Host;
 use flick_core::repl::{RedefPlan, Session as CoreSession, SessionPhraseKind};
 use flick_core::sort::{filled, sort_strs, sort_unstable_dyn};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 use wasm_bindgen::prelude::*;
 
 use super::compile::{
@@ -18,6 +19,8 @@ use super::compile::{
 use super::js_emit::PhraseEmitKind;
 use super::{EngineMode, ReplSession, plan_vm_entries};
 use crate::packages;
+use crate::plugins::JsCompilerPlugin;
+use crate::session_support::{VirtualHost, VirtualPackages};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum SavedPhraseKind {
@@ -82,16 +85,64 @@ pub(super) struct ReplImageMeta {
 
 #[wasm_bindgen]
 impl ReplSession {
-    /// Selects the official packages the phrases see, of those the browser
-    /// REPL offers, with the ones they use, and resets the session, whose
-    /// earlier phrases saw others; it gives what it selected.
+    /// Registers a virtual source package (such as `ui`) for browser REPL phrases.
+    pub fn register_package(&mut self, package: &str, files_json: &str) -> Result<(), JsValue> {
+        self.virtual_pkgs
+            .lock()
+            .expect("virtual packages lock")
+            .register_package_json(package, files_json)?;
+        install_virtual_host(&mut self.session, &self.virtual_pkgs);
+        Ok(())
+    }
+
+    /// Registers a browser-hosted `flick:plugin@0.7.0` WebAssembly compiler
+    /// plugin for `package` in this REPL session.
+    pub fn register_plugin(&mut self, package: &str, plugin: JsCompilerPlugin) {
+        self.virtual_pkgs
+            .lock()
+            .expect("virtual packages lock")
+            .register_js_plugin(package, plugin);
+        install_virtual_host(&mut self.session, &self.virtual_pkgs);
+    }
+
+    /// Selects the official packages the phrases see for the active backend,
+    /// with the ones they use, and resets the session; returns what it selected.
     // wasm-bindgen takes a JS array only by value
     #[allow(clippy::needless_pass_by_value)]
     pub fn select_packages(&mut self, names: Vec<String>) -> Vec<String> {
-        let selected = packages::selection(packages::REPL, &names);
+        let offered = if self.backend == "js" {
+            packages::PLAYGROUND
+        } else {
+            packages::REPL
+        };
+        let selected = packages::selection(offered, &names);
         self.session.select_packages(selected.iter().copied());
         self.reset();
         packages::names(&selected)
+    }
+
+    /// Updates the target engine (`"vm"` or `"js"`) without resetting live
+    /// phrases unless the current package selection contains JS-only packages
+    /// when switching back to `"vm"`. Returns the active package selection.
+    pub fn set_engine(&mut self, engine: &str) -> Vec<String> {
+        let next = if engine == "js" { "js" } else { "vm" };
+        if self.backend == next {
+            return packages::names(self.session.selection());
+        }
+        self.backend = next;
+        let offered = if next == "js" {
+            packages::PLAYGROUND
+        } else {
+            packages::REPL
+        };
+        let current = packages::names(self.session.selection());
+        let filtered = packages::selection(offered, &current);
+        self.session.set_target_name(next);
+        if filtered != self.session.selection() {
+            self.session.select_packages(filtered.iter().copied());
+        }
+        install_virtual_host(&mut self.session, &self.virtual_pkgs);
+        packages::names(&filtered)
     }
 
     /// Exports closed phrase interfaces as CBOR for `ReplVmSession::save_repl_image`.
@@ -120,8 +171,7 @@ impl ReplSession {
         let meta = if meta_cbor.is_empty() {
             ReplImageMeta::default()
         } else {
-            let mut cursor = Cursor::new(meta_cbor);
-            ciborium::from_reader(&mut cursor).map_err(|err| {
+            cbor::read(&mut &*meta_cbor).map_err(|err| {
                 JsValue::from_str(&format!("corrupt REPL metadata in image: {err}"))
             })?
         };
@@ -337,12 +387,13 @@ impl ReplSession {
         meta
     }
 
-    /// An empty compiler session for the VM that sees the packages this one
-    /// selected.
+    /// An empty compiler session for the active backend that sees the packages
+    /// and virtual plugins this one selected.
     pub(super) fn fresh_session(&self) -> CoreSession {
-        let mut fresh = CoreSession::with_target("vm");
+        let mut fresh = CoreSession::with_target(self.backend);
         fresh.use_package_picker();
         fresh.select_packages(self.session.selection().iter().copied());
+        install_virtual_host(&mut fresh, &self.virtual_pkgs);
         fresh
     }
 
@@ -391,6 +442,20 @@ impl ReplSession {
             "lostBindings": lost_json,
         }))
     }
+}
+
+fn install_virtual_host(session: &mut CoreSession, virtual_pkgs: &Arc<Mutex<VirtualPackages>>) {
+    let empty = virtual_pkgs
+        .lock()
+        .expect("virtual packages lock")
+        .is_empty();
+    let host = (!empty).then(|| {
+        Arc::new(VirtualHost::new(
+            session.selection().to_vec(),
+            Arc::clone(virtual_pkgs),
+        )) as Arc<dyn Host + Send + Sync>
+    });
+    session.set_external_host(host);
 }
 
 fn restore_image_phrase(

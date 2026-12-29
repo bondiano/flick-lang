@@ -31,7 +31,7 @@ fn ok(engine: &mut VmReplEngine, input: &str) -> String {
     }
 }
 
-const FACT: &str = "let rec fact n = if n <= 1 then 1 else n * fact (n - 1)";
+const FACT: &str = "let fact n = if n <= 1 then 1 else n * fact (n - 1)";
 
 #[test]
 fn a_function_breakpoint_stops_each_call_with_typed_values() {
@@ -210,7 +210,7 @@ fn breakpoints_survive_a_reload_or_are_reported_dropped() {
     let dir = env::temp_dir().join(format!("flick-repl-breaks-{}", process::id()));
     fs::create_dir_all(&dir).expect("a temp dir");
     let file = dir.join("Calc.fl");
-    let source = "module Calc exposing (sum_to)\n\nsum_to : Int -> Int\nlet rec sum_to n =\n  if n <= 0 then 0\n  else n + sum_to (n - 1)\n";
+    let source = "module Calc exposing (sum_to)\n\nsum_to : Int -> Int\nlet sum_to n =\n  if n <= 0 then 0\n  else n + sum_to (n - 1)\n";
     fs::write(&file, source).expect("write Calc.fl");
     let project = ProjectContext {
         start_dir: dir.clone(),

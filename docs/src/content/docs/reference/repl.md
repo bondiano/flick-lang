@@ -107,13 +107,13 @@ Each submitted phrase is compiled incrementally as its own virtual module
   `service`, `type error`) enter session scope without producing a printed
   value. Re-declaring a name shadows the previous binding in later phrases while
   existing closures keep referencing the earlier definition.
-- **Modules** a phrase declares stay in scope under their own names: a
-  functor application (`module Wrapped = Make(Std.Base)`), a module alias
+- **Modules** a phrase declares stay in scope under their own names: an inline
+  module (`module Greeting exposing (greet) =` with its members indented below),
+  a functor application (`module Wrapped = Make(Std.Base)`), a module alias
   (`module L = List`) and a parameterized module
-  (`module Make(K : Identity) : Wrapper =` with its members indented below).
-  Declaring the name again replaces the module in later phrases. An inline
-  module (`module Inner exposing (x) =`) is private to its source file, and
-  each phrase is a file of its own, so only its phrase can use it.
+  (`module Make(K : Identity) : Wrapper =`). Non-exposed members of an inline
+  module remain private to it, and declaring the same name again replaces the
+  module in later phrases.
 - **Typed holes (`_`)** report `FLICK-T024` with the inferred hole type and
   type-directed candidate fits in scope. This applies even to a direct
   argument. Given `let tag l x r = l ++ x ++ r`, the phrase
@@ -251,7 +251,7 @@ in a terminal with bracketed paste support to keep its line breaks and indentati
 ```text
 flick> /// The product of the integers from 1 through n.
 .. fac : Int -> Int
-.. let rec fac = fun
+.. let fac = fun
 ..   | 0 -> 1
 ..   | n -> n * fac (n - 1)
 ..
@@ -392,7 +392,7 @@ reads input in the paused frame. The prompt shows where the phrase stopped,
 `flick[Repl.P1.fact:1]> `.
 
 ```text
-flick> let rec fact n = if n <= 1 then 1 else n * fact (n - 1)
+flick> let fact n = if n <= 1 then 1 else n * fact (n - 1)
 flick> :break fact
 breakpoint 1 at Repl.P1.fact
 flick> fact 3

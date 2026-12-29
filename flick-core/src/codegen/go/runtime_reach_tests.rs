@@ -289,7 +289,7 @@ import Host
 import Platform
 
 fib : Int -> Int
-let rec fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
+let fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
 
 class Counter a =
   step : a -> Int
@@ -350,7 +350,7 @@ import Host
 import Platform
 
 fib : Int -> Int
-let rec fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
+let fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
 
 class Counter a =
   step : a -> Int

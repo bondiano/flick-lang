@@ -15,6 +15,7 @@ use super::Checker;
 use super::formula::{Atom, Fact, Literal, Raw, Value};
 use super::interval::{Bound, Op};
 use super::logic::Formula;
+use super::loops::{LoopId, read_length_values};
 use crate::diagnostics::codes;
 use crate::source::Span;
 use crate::syntax::cst::Node;
@@ -46,6 +47,8 @@ pub(super) struct Read {
     /// The collection it has the length of.
     counted: Value,
     facts: Vec<Fact>,
+    /// Enclosing loops visible from this read site, outermost to innermost.
+    enclosing_loops: Vec<LoopId>,
     span: Span,
     /// The two arguments as written.
     arguments: [Span; 2],
@@ -141,22 +144,44 @@ impl Checker<'_> {
         if args.iter().any(|a| a.kind == K::HoleExpr) {
             return;
         }
+        // Direct reads of a `let mut` index or collection remain unsupported
+        // (`docs/formal/refinements.md` §10, preserving `opt/bounds.rs`
+        // immutability preconditions); bind an immutable snapshot with `let`.
         let value = |node: &Node| {
+            let inner = unparen(node);
+            if self.proofs.mut_read_at(inner.range()).is_some() {
+                return Value::Once(inner.range());
+            }
             (self.proof_value(node))
                 .or_else(|| self.proof_literal(node).map(Value::Lit))
-                .unwrap_or_else(|| Value::Once(unparen(node).range()))
+                .unwrap_or_else(|| Value::Once(inner.range()))
         };
+        let key_value = value(key);
         let read = value(collection);
+        let counted = if self
+            .proofs
+            .mut_read_at(unparen(collection).range())
+            .is_some()
+        {
+            read.clone()
+        } else {
+            self.proof_counted(collection)
+                .unwrap_or_else(|| read.clone())
+        };
+        let enclosing_loops = self.active_enclosing_loops();
+        if !enclosing_loops.is_empty() {
+            let lengths = read_length_values(length, &counted, &read);
+            self.note_loop_read(&enclosing_loops, &lengths);
+        }
         self.proofs.reads.push(Read {
             operation,
             proof: length.map_or_else(|| Proof::Member(of.clone()), Proof::Within),
             at,
-            key: value(key),
-            counted: self
-                .proof_counted(collection)
-                .unwrap_or_else(|| read.clone()),
+            key: key_value,
+            counted,
             collection: read,
             facts: self.cx.facts.clone(),
+            enclosing_loops,
             span: Span::new(self.file, at.0, collection.range().1),
             arguments: [self.span(key), self.span(collection)],
         });
@@ -181,12 +206,18 @@ impl Checker<'_> {
             );
             self.error(codes::T142, Span::new(self.file, start, end), message);
         }
+        let loop_invariants = self.infer_loop_invariants(summaries);
         for read in reads {
-            self.decide_read(&read, summaries);
+            self.decide_read(&read, summaries, &loop_invariants);
         }
     }
 
-    fn decide_read(&mut self, read: &Read, summaries: &[Option<Formula<Atom>>]) {
+    fn decide_read(
+        &mut self,
+        read: &Read,
+        summaries: &[Option<Formula<Atom>>],
+        loop_invariants: &[Vec<Formula<Atom>>],
+    ) {
         // each goal, and how it reads of the collection as written
         let goals = match &read.proof {
             Proof::Within(length) => within(*length, &read.key, &read.counted)
@@ -220,7 +251,12 @@ impl Checker<'_> {
             .into_iter()
             .chain(lengths)
             .collect();
-        let knowledge = self.established(&read.facts, &subjects, summaries);
+        let extra: Vec<Formula<Atom>> = read
+            .enclosing_loops
+            .iter()
+            .flat_map(|&id| loop_invariants[id].iter().cloned())
+            .collect();
+        let knowledge = self.established_with(&read.facts, &extra, &subjects, summaries);
         let missing: Vec<String> = (goals.iter())
             .filter(|(goal, _)| knowledge.holds(goal) != Some(true))
             .map(|(_, shown)| format!("`{}`", self.proof_shown(shown)))

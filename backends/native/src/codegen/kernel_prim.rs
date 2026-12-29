@@ -14,11 +14,53 @@ impl FnLower<'_> {
         evaled: &[LlvmVal],
         arg_ty: Option<&TypeRef>,
     ) -> Option<LlvmVal> {
+        let expected_ty = arg_ty.map(|t| self.catalog.resolve_type(self.program, t));
         match fname {
-            "equals" if evaled.len() == 2 => Some(self.emit_prim_equals(&evaled[0], &evaled[1])),
-            "hash" if evaled.len() == 1 => Some(self.emit_prim_hash(&evaled[0])),
+            "equals" if evaled.len() == 2 => {
+                if self.is_bigint_type(arg_ty) {
+                    self.rt.require_bigint(self.mw);
+                    let lp = self.coerce(evaled[0].clone(), LlvmType::Ptr);
+                    let rp = self.coerce(evaled[1].clone(), LlvmType::Ptr);
+                    let eq = self.fw.fresh_reg("bieq");
+                    self.fw.emit(&format!(
+                        "{eq} = call i1 @flick_bigint_eq(ptr {}, ptr {})",
+                        lp.repr, rp.repr
+                    ));
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &rp);
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &lp);
+                    return Some(LlvmVal::new(LlvmType::I1, eq));
+                }
+                let (a, b) = match expected_ty {
+                    Some(t) if t.is_scalar() => (
+                        self.coerce(evaled[0].clone(), t),
+                        self.coerce(evaled[1].clone(), t),
+                    ),
+                    _ => (evaled[0].clone(), evaled[1].clone()),
+                };
+                Some(self.emit_prim_equals(&a, &b))
+            }
+            "hash" if evaled.len() == 1 => {
+                if self.is_bigint_type(arg_ty) {
+                    return Some(self.emit_bigint_hash_val(&evaled[0]));
+                }
+                let a = match expected_ty {
+                    Some(t) if t.is_scalar() => self.coerce(evaled[0].clone(), t),
+                    _ => evaled[0].clone(),
+                };
+                Some(self.emit_prim_hash(&a))
+            }
             "compare" if evaled.len() == 2 => {
-                Some(self.emit_prim_compare(&evaled[0], &evaled[1], arg_ty))
+                if self.is_bigint_type(arg_ty) {
+                    return Some(self.emit_bigint_compare_ord(&evaled[0], &evaled[1]));
+                }
+                let (a, b) = match expected_ty {
+                    Some(t) if t.is_scalar() => (
+                        self.coerce(evaled[0].clone(), t),
+                        self.coerce(evaled[1].clone(), t),
+                    ),
+                    _ => (evaled[0].clone(), evaled[1].clone()),
+                };
+                Some(self.emit_prim_compare(&a, &b, arg_ty))
             }
             _ => None,
         }
@@ -150,10 +192,10 @@ impl FnLower<'_> {
         let lo_bits = self.fw.fresh_reg("hlo");
         let res = self.fw.fresh_reg("hopt");
         self.fw
-            .emit(&format!("{hi_bits} = and i32 {raw_u32}, -1073741824"));
+            .emit(&format!("{hi_bits} = and i32 {raw_u32}, -1073741825"));
         self.fw.emit(&format!("{sh} = lshr i32 {raw_u32}, 1"));
         self.fw
-            .emit(&format!("{lo_bits} = and i32 {sh}, 1073741823"));
+            .emit(&format!("{lo_bits} = and i32 {sh}, 1073741824"));
         self.fw
             .emit(&format!("{res} = or i32 {hi_bits}, {lo_bits}"));
         LlvmVal::new(LlvmType::I32, res)
@@ -295,5 +337,87 @@ impl FnLower<'_> {
             }
             LlvmType::Agg(_) => LlvmVal::new(LlvmType::I32, "1"),
         }
+    }
+
+    pub(super) fn emit_numeric_convert(
+        &mut self,
+        op: &str,
+        src: &LlvmVal,
+        src_ty: Option<&TypeRef>,
+    ) -> LlvmVal {
+        if self.is_bigint_type(src_ty) {
+            return self.emit_bigint_to_numeric(op, src);
+        }
+        let src_unsigned = src_ty.is_some_and(|t| {
+            matches!(
+                &**t,
+                IrType::Named { module, name, .. }
+                    if matches!(
+                        lang_of(self.program, module, name),
+                        Some(Lang::UInt8 | Lang::UInt16 | Lang::UInt32 | Lang::UInt64)
+                    )
+            )
+        });
+        let (target, target_unsigned) = match op {
+            "toInt8" => (LlvmType::I8, false),
+            "toInt16" => (LlvmType::I16, false),
+            "toInt64" => (LlvmType::I64, false),
+            "toUInt8" => (LlvmType::I8, true),
+            "toUInt16" => (LlvmType::I16, true),
+            "toUInt32" => (LlvmType::I32, true),
+            "toUInt64" => (LlvmType::I64, true),
+            "toFloat32" => (LlvmType::F32, false),
+            "toFloat64" => (LlvmType::F64, false),
+            _ => (LlvmType::I32, false),
+        };
+        if src.ty == target {
+            return src.clone();
+        }
+        let r = self.fw.fresh_reg("cvt");
+        match (src.ty, target) {
+            (LlvmType::F32, LlvmType::F64) => {
+                self.fw
+                    .emit(&format!("{r} = fpext float {} to double", src.repr));
+            }
+            (LlvmType::F64, LlvmType::F32) => {
+                self.fw
+                    .emit(&format!("{r} = fptrunc double {} to float", src.repr));
+            }
+            (LlvmType::F32 | LlvmType::F64, t) if t.int_bits().is_some() => {
+                let inst = if target_unsigned { "fptoui" } else { "fptosi" };
+                self.fw.emit(&format!(
+                    "{r} = {inst} {} {} to {}",
+                    src.ty.ir_name(),
+                    src.repr,
+                    t.ir_name()
+                ));
+            }
+            (s, LlvmType::F32 | LlvmType::F64) if s.int_bits().is_some() => {
+                let inst = if src_unsigned { "uitofp" } else { "sitofp" };
+                self.fw.emit(&format!(
+                    "{r} = {inst} {} {} to {}",
+                    s.ir_name(),
+                    src.repr,
+                    target.ir_name()
+                ));
+            }
+            (s, t) if s.int_bits().is_some() && t.int_bits().is_some() => {
+                let sb = s.int_bits().unwrap_or(32);
+                let tb = t.int_bits().unwrap_or(32);
+                let inst = if sb < tb {
+                    if src_unsigned { "zext" } else { "sext" }
+                } else {
+                    "trunc"
+                };
+                self.fw.emit(&format!(
+                    "{r} = {inst} {} {} to {}",
+                    s.ir_name(),
+                    src.repr,
+                    t.ir_name()
+                ));
+            }
+            _ => return self.coerce(src.clone(), target),
+        }
+        LlvmVal::new(target, r)
     }
 }

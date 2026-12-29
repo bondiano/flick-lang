@@ -9,15 +9,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::{Compilation, Loaded, Mode, ModuleCache, Root, run, run_in};
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, Severity};
 use crate::iface::{Interface, fingerprint};
 use crate::ir;
 use crate::plugin::EditorBlock;
 use crate::plugin::expansion::Expansion;
 use crate::project::{Host, Project};
+use crate::resolve::{Ids, ImportEntry, ModuleSyntax, import_entries, module_syntax};
 use crate::source::{FileId, SourceMap};
 use crate::syntax::Parse;
 use crate::syntax::cst::Node;
+use crate::types;
 #[cfg(feature = "native-project")]
 use crate::types::builtins;
 use crate::types::{ForeignBackendSpec, PluginAttribute, Typing};
@@ -73,9 +75,26 @@ pub struct Analyzed {
     pub implicit: Vec<String>,
     /// The official packages whose built-in modules it sees; `None`, all.
     pub packages: Option<Vec<&'static str>>,
+    /// The module paths its imports write whose ids are others.
+    pub ids: Ids,
 }
 
 impl Analyzed {
+    /// A migration needs checked bindings, and never edits a dependency
+    /// or a source with unresolved names or syntax errors.
+    pub fn add_recursion_fixes(&self, sources: &SourceMap, diagnostics: &mut Vec<Diagnostic>) {
+        if self.package.is_some()
+            || self.typing.redundant_rec.is_empty()
+            || diagnostics.iter().any(|d| {
+                d.severity == Severity::Error && d.span.is_some_and(|s| s.file == self.file)
+            })
+        {
+            return;
+        }
+        let text = &sources.get(self.file).text;
+        diagnostics.extend(self.typing.recursion_fixes(&self.tree, text, self.file));
+    }
+
     pub(super) fn new(loaded: &Loaded, typing: Arc<Typing>, interface: Interface) -> Self {
         Analyzed {
             name: loaded.name.clone(),
@@ -99,7 +118,25 @@ impl Analyzed {
                 .map(|i| i.module.clone())
                 .collect(),
             packages: loaded.syntax.packages.clone(),
+            ids: Arc::clone(&loaded.syntax.ids),
         }
+    }
+
+    /// The header and imports of `text`, its source, by module ids.
+    pub fn syntax(&self, text: &str) -> Arc<ModuleSyntax> {
+        self.syntax_of(&self.tree, text)
+    }
+
+    /// [`Self::syntax`] of a part or a changed copy of its tree.
+    pub fn syntax_of(&self, tree: &Node, text: &str) -> Arc<ModuleSyntax> {
+        Arc::new(module_syntax(tree, text, self.file)).with_known_ids(&self.ids)
+    }
+
+    /// The modules `decl`, an import of its source `text`, names, by id.
+    pub fn import_entries<'a>(&self, decl: &'a Node, text: &'a str) -> Vec<ImportEntry<'a>> {
+        (import_entries(decl, text).into_iter())
+            .map(|e| e.with_id(&self.ids))
+            .collect()
     }
 }
 
@@ -119,8 +156,15 @@ pub struct Analysis {
 }
 
 impl Analysis {
+    /// The module of the path or the id `name`.
     pub fn module(&self, name: &str) -> Option<&Analyzed> {
-        self.modules.iter().find(|m| m.name == name)
+        let path = types::written(name);
+        (self.modules.iter()).find(|m| m.name == name || types::written(&m.name) == path)
+    }
+
+    /// The module of the id `id`, never another of the same path.
+    pub fn by_id(&self, id: &str) -> Option<&Analyzed> {
+        self.modules.iter().find(|m| m.name == id)
     }
 
     pub fn by_file(&self, file: FileId) -> Option<&Analyzed> {

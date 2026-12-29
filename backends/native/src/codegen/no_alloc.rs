@@ -1,17 +1,19 @@
-//! Static `@no_alloc` verification over emitted LLVM IR call graphs.
+//! Static `@no_alloc` verification (`FLICK-T145`) over emitted LLVM IR call graphs.
 //!
-//! Confirms that every function marked `@no_alloc` (and all functions it can
-//! reach) neither invokes any allocating runtime primitive nor performs an
-//! indirect closure call whose target could allocate.
+//! Confirms that every function marked `@no_alloc` (and every function or export
+//! adapter it reaches) neither invokes any allocating runtime primitive, nor
+//! calls a host import, nor performs an indirect closure call whose target could
+//! allocate, anchoring diagnostics to the exact source expression in the body.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use flick_backend_support::specialize::{SpecializedProgram, SymbolId};
 use flick_ir::Program;
 
-use super::CodegenError;
 use super::cgu::CguUnit;
+use super::no_alloc_span::locate_failure_span;
 use super::tail_trampoline::FnSig;
+use super::{CodegenError, ExportedSymbol};
 
 const ALLOCATING_SYMBOLS: &[&str] = &[
     "flick_rc_alloc",
@@ -93,11 +95,25 @@ struct CallInfo {
     has_indirect: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FailureKind {
+    Alloc,
+    Indirect,
+    HostImport,
+}
+
+pub(super) struct FailurePath {
+    pub(super) kind: FailureKind,
+    pub(super) first_hop: Option<String>,
+    pub(super) message: String,
+}
+
 /// Checks every `@no_alloc` demand in `program` against the emitted LLVM IR of `cgus`.
 pub(super) fn confirm_no_alloc(
     program: &Program,
     specialized: &SpecializedProgram,
     sigs: &BTreeMap<SymbolId, FnSig>,
+    exports: &[ExportedSymbol],
     cgus: &[CguUnit],
 ) -> Result<(), CodegenError> {
     let any_demand = program
@@ -109,14 +125,19 @@ pub(super) fn confirm_no_alloc(
     }
 
     let graph = build_ir_call_graph(cgus);
+    let host_imports: BTreeSet<String> = cgus
+        .iter()
+        .flat_map(|u| u.wasm_imports.iter().map(|i| i.llvm_symbol.clone()))
+        .collect();
     let mut llvm_to_flick: BTreeMap<String, String> = BTreeMap::new();
+    let mut llvm_to_sym: BTreeMap<String, SymbolId> = BTreeMap::new();
     for (sym, sig) in sigs {
         if let Some(def) = specialized.definitions.get(sym) {
             llvm_to_flick.insert(sig.llvm_name.clone(), def.source.1.clone());
-            llvm_to_flick.insert(
-                format!("__flick_tail_{}", sig.llvm_name),
-                def.source.1.clone(),
-            );
+            llvm_to_sym.insert(sig.llvm_name.clone(), sym.clone());
+            let tail_name = format!("__flick_tail_{}", sig.llvm_name);
+            llvm_to_flick.insert(tail_name.clone(), def.source.1.clone());
+            llvm_to_sym.insert(tail_name, sym.clone());
         }
     }
 
@@ -129,11 +150,37 @@ pub(super) fn confirm_no_alloc(
                 let Some(sig) = sigs.get(sym) else {
                     continue;
                 };
-                if let Some(reason) = find_allocation_path(&graph, &llvm_to_flick, &sig.llvm_name) {
-                    return Err(CodegenError::at(
-                        demand.span,
-                        format!("`{}` is marked `@no_alloc`, but {reason}", demand.item),
+                if let Some(hit) =
+                    find_allocation_path(&graph, &host_imports, &llvm_to_flick, &sig.llvm_name)
+                {
+                    let site = locate_failure_span(&def.body, sigs, &llvm_to_sym, &hit)
+                        .unwrap_or(demand.span);
+                    return Err(CodegenError::no_alloc(
+                        site,
+                        format!(
+                            "`{}` is marked `@no_alloc`, but {}",
+                            demand.item, hit.message
+                        ),
                     ));
+                }
+                for exp in exports {
+                    if exp.flick_module == module.name
+                        && exp.flick_name == demand.item
+                        && let Some(hit) = find_allocation_path(
+                            &graph,
+                            &host_imports,
+                            &llvm_to_flick,
+                            &exp.llvm_symbol,
+                        )
+                    {
+                        return Err(CodegenError::no_alloc(
+                            demand.span,
+                            format!(
+                                "`{}` is marked `@no_alloc`, but {}",
+                                demand.item, hit.message
+                            ),
+                        ));
+                    }
                 }
             }
         }
@@ -215,9 +262,10 @@ fn is_indirect_call(line: &str) -> bool {
 
 fn find_allocation_path(
     graph: &BTreeMap<String, CallInfo>,
+    host_imports: &BTreeSet<String>,
     llvm_to_flick: &BTreeMap<String, String>,
     root: &str,
-) -> Option<String> {
+) -> Option<FailurePath> {
     let mut visited: BTreeSet<String> = BTreeSet::new();
     let mut parent: BTreeMap<String, String> = BTreeMap::new();
     let mut queue: VecDeque<String> = VecDeque::new();
@@ -229,21 +277,36 @@ fn find_allocation_path(
             continue;
         };
         if info.has_indirect {
-            return Some(format_chain(
-                &parent,
-                llvm_to_flick,
-                &node,
-                "applies a function value, whose code may allocate",
-            ));
-        }
-        for callee in &info.direct {
-            if ALLOCATING_SYMBOLS.contains(&callee.as_str()) {
-                return Some(format_chain(
+            return Some(FailurePath {
+                kind: FailureKind::Indirect,
+                first_hop: first_flick_hop(&parent, llvm_to_flick, root, &node),
+                message: format_chain(
                     &parent,
                     llvm_to_flick,
                     &node,
-                    "allocates memory",
-                ));
+                    "applies a function value, whose code may allocate",
+                ),
+            });
+        }
+        for callee in &info.direct {
+            if ALLOCATING_SYMBOLS.contains(&callee.as_str()) {
+                return Some(FailurePath {
+                    kind: FailureKind::Alloc,
+                    first_hop: first_flick_hop(&parent, llvm_to_flick, root, &node),
+                    message: format_chain(&parent, llvm_to_flick, &node, "allocates memory"),
+                });
+            }
+            if host_imports.contains(callee) {
+                return Some(FailurePath {
+                    kind: FailureKind::HostImport,
+                    first_hop: first_flick_hop(&parent, llvm_to_flick, root, &node),
+                    message: format_chain(
+                        &parent,
+                        llvm_to_flick,
+                        &node,
+                        "calls a host function, which may allocate",
+                    ),
+                });
             }
             if visited.insert(callee.clone()) {
                 parent.insert(callee.clone(), node.clone());
@@ -252,6 +315,29 @@ fn find_allocation_path(
         }
     }
     None
+}
+
+fn first_flick_hop(
+    parent: &BTreeMap<String, String>,
+    llvm_to_flick: &BTreeMap<String, String>,
+    root: &str,
+    last: &str,
+) -> Option<String> {
+    let root_name = llvm_to_flick.get(root);
+    let mut chain = Vec::new();
+    let mut cur = last.to_owned();
+    loop {
+        chain.push(cur.clone());
+        match parent.get(&cur) {
+            Some(prev) => cur = prev.clone(),
+            None => break,
+        }
+    }
+    chain.reverse();
+    chain
+        .into_iter()
+        .skip(1)
+        .find(|n| llvm_to_flick.get(n).is_some_and(|f| Some(f) != root_name))
 }
 
 fn format_chain(
@@ -276,7 +362,7 @@ fn format_chain(
     let formatted: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
     let which = if formatted.len() > 1 { ", which" } else { "" };
     if formatted.is_empty() {
-        format!("it {why}")
+        format!("its export adapter {why}")
     } else {
         format!("{}{which} {why}", formatted.join(" calls "))
     }

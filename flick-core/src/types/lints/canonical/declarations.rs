@@ -22,7 +22,7 @@ impl Checker<'_> {
         // body is written on the parameters, and a public declaration keeps
         // its own
         let written_form = decl.has_token(K::Colon)
-            || decl.has_token(K::RecKw)
+            || self.typing.stays_recursive(decl.range())
             || decl.has_token(K::MutKw)
             || decl.has_token(K::LazyKw)
             || decl.has_token(K::AssertKw)

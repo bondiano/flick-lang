@@ -5,178 +5,9 @@
 
 use flick_backend::sha256;
 
+use crate::runtime_assets_files::{ALL_HEADERS, NATIVE_UNITS, WASM32_UNITS};
+
 const ARCHIVE_KIND: &str = "native-runtime-archive-v1";
-
-const ALL_HEADERS: &[(&str, &str)] = &[
-    (
-        "runtime/include/flick_native.h",
-        include_str!("../runtime/include/flick_native.h"),
-    ),
-    (
-        "runtime/include/flick_native_cps.h",
-        include_str!("../runtime/include/flick_native_cps.h"),
-    ),
-    (
-        "runtime/include/flick_native_boundary.h",
-        include_str!("../runtime/include/flick_native_boundary.h"),
-    ),
-    (
-        "runtime/include/flick_native_posix.h",
-        include_str!("../runtime/include/flick_native_posix.h"),
-    ),
-    (
-        "runtime/include/flick_wasm_cabi.h",
-        include_str!("../runtime/include/flick_wasm_cabi.h"),
-    ),
-    (
-        "runtime/include/flick_native_collections.h",
-        include_str!("../runtime/include/flick_native_collections.h"),
-    ),
-    (
-        "runtime/include/collections_hamt_internal.h",
-        include_str!("../runtime/include/collections_hamt_internal.h"),
-    ),
-    (
-        "runtime/include/flick_native_arena.h",
-        include_str!("../runtime/include/flick_native_arena.h"),
-    ),
-    (
-        "runtime/include/flick_native_par.h",
-        include_str!("../runtime/include/flick_native_par.h"),
-    ),
-    (
-        "runtime/include/flick_par_internal.h",
-        include_str!("../runtime/include/flick_par_internal.h"),
-    ),
-];
-
-const NATIVE_UNITS: &[(&str, &str)] = &[
-    ("runtime/src/rc.c", include_str!("../runtime/src/rc.c")),
-    (
-        "runtime/src/string_utf16.c",
-        include_str!("../runtime/src/string_utf16.c"),
-    ),
-    (
-        "runtime/src/array.c",
-        include_str!("../runtime/src/array.c"),
-    ),
-    (
-        "runtime/src/bytes.c",
-        include_str!("../runtime/src/bytes.c"),
-    ),
-    (
-        "runtime/src/cps_frame.c",
-        include_str!("../runtime/src/cps_frame.c"),
-    ),
-    (
-        "runtime/src/effects.c",
-        include_str!("../runtime/src/effects.c"),
-    ),
-    (
-        "runtime/src/arena.c",
-        include_str!("../runtime/src/arena.c"),
-    ),
-    (
-        "runtime/src/numeric.c",
-        include_str!("../runtime/src/numeric.c"),
-    ),
-    (
-        "runtime/src/boundary.c",
-        include_str!("../runtime/src/boundary.c"),
-    ),
-    (
-        "runtime/src/host_posix.c",
-        include_str!("../runtime/src/host_posix.c"),
-    ),
-    (
-        "runtime/src/collections_common.c",
-        include_str!("../runtime/src/collections_common.c"),
-    ),
-    (
-        "runtime/src/collections.c",
-        include_str!("../runtime/src/collections.c"),
-    ),
-    (
-        "runtime/src/collections_hamt_remove.c",
-        include_str!("../runtime/src/collections_hamt_remove.c"),
-    ),
-    (
-        "runtime/src/collections_trie.c",
-        include_str!("../runtime/src/collections_trie.c"),
-    ),
-    (
-        "runtime/src/collections_hashring.c",
-        include_str!("../runtime/src/collections_hashring.c"),
-    ),
-    (
-        "runtime/src/bump_arena.c",
-        include_str!("../runtime/src/bump_arena.c"),
-    ),
-    (
-        "runtime/src/par_scope.c",
-        include_str!("../runtime/src/par_scope.c"),
-    ),
-    (
-        "runtime/src/par_stream.c",
-        include_str!("../runtime/src/par_stream.c"),
-    ),
-];
-
-const WASM32_UNITS: &[(&str, &str)] = &[
-    ("runtime/src/rc.c", include_str!("../runtime/src/rc.c")),
-    (
-        "runtime/src/string_utf16.c",
-        include_str!("../runtime/src/string_utf16.c"),
-    ),
-    (
-        "runtime/src/array.c",
-        include_str!("../runtime/src/array.c"),
-    ),
-    (
-        "runtime/src/bytes.c",
-        include_str!("../runtime/src/bytes.c"),
-    ),
-    (
-        "runtime/src/cps_frame.c",
-        include_str!("../runtime/src/cps_frame.c"),
-    ),
-    (
-        "runtime/src/numeric.c",
-        include_str!("../runtime/src/numeric.c"),
-    ),
-    (
-        "runtime/src/boundary.c",
-        include_str!("../runtime/src/boundary.c"),
-    ),
-    (
-        "runtime/src/wasm_cabi.c",
-        include_str!("../runtime/src/wasm_cabi.c"),
-    ),
-    (
-        "runtime/src/collections_common.c",
-        include_str!("../runtime/src/collections_common.c"),
-    ),
-    (
-        "runtime/src/collections.c",
-        include_str!("../runtime/src/collections.c"),
-    ),
-    (
-        "runtime/src/collections_hamt_remove.c",
-        include_str!("../runtime/src/collections_hamt_remove.c"),
-    ),
-    (
-        "runtime/src/collections_trie.c",
-        include_str!("../runtime/src/collections_trie.c"),
-    ),
-    (
-        "runtime/src/collections_hashring.c",
-        include_str!("../runtime/src/collections_hashring.c"),
-    ),
-    (
-        "runtime/src/bump_arena.c",
-        include_str!("../runtime/src/bump_arena.c"),
-    ),
-];
 
 /// Computes the deterministic archive digest matching host `RuntimeArchiveSpec::guest_key`.
 #[must_use]
@@ -211,21 +42,26 @@ pub fn archive_guest_key(
 
 /// Bitmask of embedded C99 runtime slices called by a lowered LLVM module.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct RuntimeUsage(u16);
+pub struct RuntimeUsage(u32);
 
 impl RuntimeUsage {
-    const RC: u16 = 1 << 0;
-    const UTF16: u16 = 1 << 1;
-    const EFFECTS: u16 = 1 << 2;
-    const ARENA: u16 = 1 << 3;
-    const NUMERIC: u16 = 1 << 4;
-    const POSIX: u16 = 1 << 5;
-    const BOUNDARY: u16 = 1 << 6;
-    const WASM_CABI: u16 = 1 << 7;
-    const ARRAY: u16 = 1 << 8;
-    const BYTES: u16 = 1 << 9;
-    const COLLECTIONS: u16 = 1 << 10;
-    const PAR_STREAM: u16 = 1 << 11;
+    const RC: u32 = 1 << 0;
+    const UTF16: u32 = 1 << 1;
+    const EFFECTS: u32 = 1 << 2;
+    const ARENA: u32 = 1 << 3;
+    const NUMERIC: u32 = 1 << 4;
+    const POSIX: u32 = 1 << 5;
+    const BOUNDARY: u32 = 1 << 6;
+    const WASM_CABI: u32 = 1 << 7;
+    const ARRAY: u32 = 1 << 8;
+    const BYTES: u32 = 1 << 9;
+    const COLLECTIONS: u32 = 1 << 10;
+    const PAR_STREAM: u32 = 1 << 11;
+    const STRING_OPS: u32 = 1 << 12;
+    const BIGINT: u32 = 1 << 13;
+    const DICT: u32 = 1 << 14;
+    const JSON: u32 = 1 << 15;
+    const HTTP: u32 = 1 << 16;
 
     #[must_use]
     pub const fn empty() -> Self {
@@ -277,7 +113,52 @@ impl RuntimeUsage {
     }
 
     pub fn mark_par_stream(&mut self) {
-        self.0 |= Self::RC | Self::PAR_STREAM;
+        self.0 |= Self::RC | Self::ARRAY | Self::PAR_STREAM;
+    }
+
+    pub fn mark_string_ops(&mut self) {
+        self.0 |= Self::RC | Self::UTF16 | Self::ARRAY | Self::STRING_OPS;
+    }
+
+    pub fn mark_bigint(&mut self) {
+        self.0 |= Self::RC | Self::UTF16 | Self::BIGINT;
+    }
+
+    pub fn mark_dict(&mut self) {
+        self.0 |= Self::RC | Self::UTF16 | Self::DICT;
+    }
+
+    pub fn mark_json(&mut self) {
+        self.0 |= Self::RC | Self::UTF16 | Self::ARRAY | Self::JSON;
+    }
+
+    pub fn mark_http(&mut self) {
+        self.0 |= Self::RC | Self::UTF16 | Self::ARRAY | Self::JSON | Self::PAR_STREAM | Self::HTTP;
+    }
+
+    #[must_use]
+    pub const fn has_http(self) -> bool {
+        (self.0 & Self::HTTP) != 0
+    }
+
+    #[must_use]
+    pub const fn has_json(self) -> bool {
+        (self.0 & Self::JSON) != 0
+    }
+
+    #[must_use]
+    pub const fn has_dict(self) -> bool {
+        (self.0 & Self::DICT) != 0
+    }
+
+    #[must_use]
+    pub const fn has_bigint(self) -> bool {
+        (self.0 & Self::BIGINT) != 0
+    }
+
+    #[must_use]
+    pub const fn has_string_ops(self) -> bool {
+        (self.0 & Self::STRING_OPS) != 0
     }
 
     #[must_use]
@@ -368,6 +249,26 @@ impl RuntimeUsage {
                 include_str!("../runtime/include/flick_native.h"),
             ),
             (
+                "runtime/include/flick_native_ext.h",
+                include_str!("../runtime/include/flick_native_ext.h"),
+            ),
+            (
+                "runtime/include/flick_native_bigint.h",
+                include_str!("../runtime/include/flick_native_bigint.h"),
+            ),
+            (
+                "runtime/include/bigint_internal.h",
+                include_str!("../runtime/include/bigint_internal.h"),
+            ),
+            (
+                "runtime/include/flick_native_dict.h",
+                include_str!("../runtime/include/flick_native_dict.h"),
+            ),
+            (
+                "runtime/include/flick_native_json.h",
+                include_str!("../runtime/include/flick_native_json.h"),
+            ),
+            (
                 "runtime/include/flick_native_arena.h",
                 include_str!("../runtime/include/flick_native_arena.h"),
             ),
@@ -386,6 +287,14 @@ impl RuntimeUsage {
             (
                 "runtime/include/collections_hamt_internal.h",
                 include_str!("../runtime/include/collections_hamt_internal.h"),
+            ),
+            (
+                "runtime/include/collections_trie_internal.h",
+                include_str!("../runtime/include/collections_trie_internal.h"),
+            ),
+            (
+                "runtime/include/collections_hashring_internal.h",
+                include_str!("../runtime/include/collections_hashring_internal.h"),
             ),
             (
                 "runtime/include/flick_native_par.h",
@@ -429,10 +338,47 @@ impl RuntimeUsage {
                 include_str!("../runtime/src/string_utf16.c"),
             ));
         }
+        if self.has_string_ops() {
+            files.push((
+                "runtime/src/string_ops.c",
+                include_str!("../runtime/src/string_ops.c"),
+            ));
+        }
+        if self.has_bigint() {
+            files.push((
+                "runtime/src/bigint.c",
+                include_str!("../runtime/src/bigint.c"),
+            ));
+            files.push((
+                "runtime/src/bigint_ops.c",
+                include_str!("../runtime/src/bigint_ops.c"),
+            ));
+        }
+        if self.has_dict() {
+            files.push(("runtime/src/dict.c", include_str!("../runtime/src/dict.c")));
+        }
+        if self.has_json() {
+            files.push((
+                "runtime/src/json_buf.c",
+                include_str!("../runtime/src/json_buf.c"),
+            ));
+            files.push((
+                "runtime/src/json_parse.c",
+                include_str!("../runtime/src/json_parse.c"),
+            ));
+            files.push((
+                "runtime/src/fln_parse.c",
+                include_str!("../runtime/src/fln_parse.c"),
+            ));
+        }
         if self.has_array() {
             files.push((
                 "runtime/src/array.c",
                 include_str!("../runtime/src/array.c"),
+            ));
+            files.push((
+                "runtime/src/list_ops.c",
+                include_str!("../runtime/src/list_ops.c"),
             ));
         }
         if self.has_bytes() {
@@ -455,12 +401,24 @@ impl RuntimeUsage {
                 include_str!("../runtime/src/collections_hamt_remove.c"),
             ));
             files.push((
+                "runtime/src/collections_hamt_ext.c",
+                include_str!("../runtime/src/collections_hamt_ext.c"),
+            ));
+            files.push((
                 "runtime/src/collections_trie.c",
                 include_str!("../runtime/src/collections_trie.c"),
             ));
             files.push((
+                "runtime/src/collections_trie_ext.c",
+                include_str!("../runtime/src/collections_trie_ext.c"),
+            ));
+            files.push((
                 "runtime/src/collections_hashring.c",
                 include_str!("../runtime/src/collections_hashring.c"),
+            ));
+            files.push((
+                "runtime/src/collections_hashring_ext.c",
+                include_str!("../runtime/src/collections_hashring_ext.c"),
             ));
         }
         if self.has_effects() {
@@ -493,6 +451,28 @@ impl RuntimeUsage {
             files.push((
                 "runtime/src/par_stream.c",
                 include_str!("../runtime/src/par_stream.c"),
+            ));
+            files.push((
+                "runtime/src/par_queue.c",
+                include_str!("../runtime/src/par_queue.c"),
+            ));
+        }
+        if self.has_http() {
+            files.push((
+                "runtime/include/flick_native_http.h",
+                include_str!("../runtime/include/flick_native_http.h"),
+            ));
+            files.push((
+                "runtime/include/flick_http_internal.h",
+                include_str!("../runtime/include/flick_http_internal.h"),
+            ));
+            files.push((
+                "runtime/src/host_http_router.c",
+                include_str!("../runtime/src/host_http_router.c"),
+            ));
+            files.push((
+                "runtime/src/host_http.c",
+                include_str!("../runtime/src/host_http.c"),
             ));
         }
         files

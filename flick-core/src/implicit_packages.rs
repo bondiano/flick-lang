@@ -33,18 +33,31 @@ pub const STD: &str = "std";
 pub const MOVED: &[(&str, &str)] = &[
     ("Monoids", STD),
     ("Ui.Core", "ui"),
-    ("Ui.Node", "ui"),
-    ("Reactivity.AsyncResult", "ui"),
-    ("Reactivity.Atom", "ui"),
-    ("Atom", "ui"),
-    ("Ui.Safe", "ui"),
-    ("Ui", "ui"),
-    ("Ui.Tracing", "ui"),
+    ("Ui.Command", "ui"),
     ("Ui.Event", "ui"),
-    ("Ui.Dom", "ui"),
-    ("Ui.Server", "ui"),
+    ("Ui.Log", "ui"),
+    ("Ui.Node", "ui"),
+    ("Ui.Effects", "ui"),
+    ("Ui.Form", "ui"),
+    ("Ui.Kit", "ui"),
+    ("Ui.Router", "ui"),
+    ("Ui.Url", "ui"),
+    ("Ui.Web", "ui"),
+    ("Ui.Host", "ui"),
     ("Form", "ui"),
-    ("Action", "ui"),
+    ("Ui.Kit.Choice", "ui"),
+    ("Ui.Router.Load", "ui"),
+    ("Ui.Html", "ui"),
+    ("Ui.Kit.Controls", "ui"),
+    ("Ui.Component", "ui"),
+    ("Ui.Store", "ui"),
+    ("Ui", "ui"),
+    ("Ui.Browser", "ui"),
+    ("Ui.Web.Root", "ui"),
+    ("Ui.Kit.Field", "ui"),
+    ("Ui.Kit.Overlay", "ui"),
+    ("Ui.Tree", "ui"),
+    ("Ui.Query", "ui"),
     ("Machine", "machine"),
 ];
 
@@ -142,8 +155,13 @@ where
             );
         }
     }
-    seen.sort_by_key(|p| IMPLICIT_PACKAGES.iter().position(|q| q == p));
-    seen
+    let mut ordered = Vec::with_capacity(seen.len());
+    for &p in IMPLICIT_PACKAGES {
+        if seen.contains(&p) {
+            ordered.push(p);
+        }
+    }
+    ordered
 }
 
 /// Whether the official package `name` may declare `used`: one before it in

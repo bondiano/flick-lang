@@ -14,7 +14,7 @@ effect Halt =
 type alias ControlSummary = { result : Int; handled : Int; returned : Int; aborted : Int }
 
 drive : Int -> Int -> Int ->{Policy} (Int, Int)
-let rec drive left x count =
+let drive left x count =
   if left <= 0 then
     (x, count)
   else
@@ -22,7 +22,7 @@ let rec drive left x count =
     drive (left - 1) next (count + 1)
 
 abort_probe_body : Int -> Int ->{Halt} Int
-let rec abort_probe_body left acc =
+let abort_probe_body left acc =
   if left <= 0 then
     acc
   else if left == 7 then

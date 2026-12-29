@@ -90,14 +90,14 @@ fn original_foreign_returned_sync_arrow_preserves_its_stage_before_scoped_task_d
         expr.each_child(&mut |child| found |= has_sync(child));
         found
     }
-    let text = "module Test exposing (repeat)\n\nimport Atom\nopaque type alias Repeat s = Eff {Scope s} none (Unit ->{Atom.Read} Repeat s)\nrepeat : Repeat s\nforeign pure repeat from \"flick:rt\" \"repeat\"\n";
+    let text = "module Test exposing (repeat)\n\n@sync reader\nservice Read =\n  sample : Unit -> Int\nopaque type alias Repeat s = Eff {Scope s} none (Unit ->{Read} Repeat s)\nrepeat : Repeat s\nforeign pure repeat from \"flick:rt\" \"repeat\"\n";
     let module = lower_text("Test", text).unwrap_or_else(|d| panic!("{d:?}"));
     assert!(
         module
             .items
             .iter()
             .any(|item| matches!(&item.kind, ItemKind::Value { body, .. } if has_sync(body))),
-        "returned Atom.Read arrow must remain Sync, so its Task result stays data"
+        "returned Read arrow must remain Sync, so its Task result stays data"
     );
 }
 

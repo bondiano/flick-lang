@@ -98,7 +98,7 @@ let button () = provide Device.Host.pins {
 /// Asks the sensor until it answers.
 attempts : Unit ->{IO, Async; DeviceError} String
 let attempts () = provide Device.Host.sensor {
-  let rec ask seen =
+  let ask seen =
     try seen ++ show (count 128 (Sensor.read_block 64)) with
     | DeviceError problem -> ask (seen ++ Device.describe problem ++ ", ")
   ask ""

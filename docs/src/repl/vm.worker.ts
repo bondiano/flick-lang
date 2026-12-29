@@ -15,6 +15,7 @@ import initVm, {
   image_memory_ir_hash,
 } from "../playground/wasm/flick_vm_wasm.js";
 import { loadCompiler } from "../playground/builtin-interfaces.ts";
+import { PluginComponent } from "../playground/plugin-component.ts";
 import { createBrowserVmHost } from "./browser-host.ts";
 import type {
   BytecodeResult,
@@ -56,6 +57,45 @@ import { handleMeasureAlloc, handleMeasureTime } from "./vm.worker.measure.ts";
 import { handleReloadSource, handleRunWatches, handleSaveSource } from "./vm.worker.watches.ts";
 
 const STEP_FUEL_SLICE = 50_000;
+const DEFAULT_REPL_VM_CAPABILITIES = ["clock", "random", "env"] as const;
+
+interface BundledPluginAssets {
+  readonly sourcesJson: string;
+  readonly plugin: PluginComponent;
+}
+
+const uiSourcesUrl = new URL("../playground/wasm/ui-sources.json", import.meta.url);
+const uiManifestUrl = new URL("../playground/wasm/ui-manifest.json", import.meta.url);
+const uiPluginUrl = new URL("../playground/wasm/ui-plugin.wasm", import.meta.url);
+let uiAssetsPromise: Promise<BundledPluginAssets> | undefined;
+let uiRegisteredOn: ReplSession | undefined;
+
+const loadUiAssets = async (): Promise<BundledPluginAssets> => {
+  const [sourcesRes, manifestRes, wasmRes] = await Promise.all([
+    fetch(uiSourcesUrl),
+    fetch(uiManifestUrl),
+    fetch(uiPluginUrl),
+  ]);
+  if (!sourcesRes.ok) throw new Error(`Failed to fetch ui package sources (HTTP ${sourcesRes.status})`);
+  if (!manifestRes.ok) throw new Error(`Failed to fetch ui plugin manifest (HTTP ${manifestRes.status})`);
+  if (!wasmRes.ok) throw new Error(`Failed to fetch ui plugin component (HTTP ${wasmRes.status})`);
+  const sourcesJson = await sourcesRes.text();
+  const manifest = (await manifestRes.json()) as { readonly package: string; readonly sha256: string };
+  const wasmBytes = new Uint8Array(await wasmRes.arrayBuffer());
+  const plugin = await PluginComponent.load(manifest.package || "ui", wasmBytes, manifest.sha256);
+  return { sourcesJson, plugin };
+};
+
+const ensureUiRegistered = async (current: ReplSession): Promise<void> => {
+  if (uiRegisteredOn === current) return;
+  const assets = await (uiAssetsPromise ??= loadUiAssets().catch((error) => {
+    uiAssetsPromise = undefined;
+    throw error;
+  }));
+  current.register_package("ui", assets.sourcesJson);
+  current.register_plugin("ui", assets.plugin);
+  uiRegisteredOn = current;
+};
 
 /** What a command that changes the session answers while a phrase is paused. */
 class PhrasePaused extends Error {}
@@ -108,10 +148,16 @@ const clearInterruptFlag = (): void => {
   if (interruptView !== undefined) Atomics.store(interruptView, 0, 0);
 };
 
+let activeBackend: ReplBackend = "vm";
+
+const buildVmConfigJson = (config?: ReplSandboxConfig): string =>
+  JSON.stringify({ capabilities: [...DEFAULT_REPL_VM_CAPABILITIES], ...config });
+
 const ensureInit = async (
   config?: ReplSandboxConfig,
   interruptBuffer?: SharedArrayBuffer,
   packages?: ReadonlyArray<string>,
+  backend?: ReplBackend,
 ): Promise<void> => {
   if (!wasmLoaded) {
     await Promise.all([loadCompiler(initCompiler), initVm()]);
@@ -121,14 +167,22 @@ const ensureInit = async (
     interruptView = new Int32Array(interruptBuffer);
   }
   if (config !== undefined) sessionConfig = config;
+  if (backend !== undefined) activeBackend = backend;
   if (compiler === undefined) {
     compiler = new ReplSession();
-    if (packages !== undefined) compiler.select_packages([...packages]);
+    if (activeBackend !== "vm") {
+      compiler.set_engine(activeBackend);
+    }
+    if (packages?.includes("ui")) {
+      await ensureUiRegistered(compiler);
+    }
+    if (packages !== undefined) {
+      compiler.select_packages([...packages]);
+    }
     void prepareBuiltins();
   }
   if (vm === undefined) {
-    const cfgJson = config === undefined ? undefined : JSON.stringify(config);
-    vm = new ReplVmSession(cfgJson);
+    vm = new ReplVmSession(buildVmConfigJson(config));
     vm.set_host_callbacks(
       createBrowserVmHost({
         onStdout: (text) => post({ stream: "stdout", text }),
@@ -136,7 +190,7 @@ const ensureInit = async (
       }),
     );
   } else if (config !== undefined) {
-    vm.set_config(JSON.stringify(config));
+    vm.set_config(buildVmConfigJson(config));
   }
 };
 
@@ -361,13 +415,13 @@ const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
   }
   switch (req.action) {
     case "init":
-      await ensureInit(req.config, req.interruptBuffer, req.packages);
+      await ensureInit(req.config, req.interruptBuffer, req.packages, req.backend);
       return {
         ready: true,
         compilerVersion: compiler_version(),
         compilerHash: image_compiler_hash(),
         memoryIrHash: image_memory_ir_hash(),
-        offeredPackages: offered_packages("vm"),
+        offeredPackages: offered_packages(activeBackend),
       } satisfies VmInitResult;
     case "submit":
       await ensureInit();
@@ -527,9 +581,19 @@ const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
       // the session starts again: its phrases saw other packages
       await ensureInit();
       paused = undefined;
+      if (req.backend !== undefined) {
+        activeBackend = req.backend;
+        compiler!.set_engine(activeBackend);
+      }
+      if (req.packages.includes("ui")) {
+        await ensureUiRegistered(compiler!);
+      }
       const selected = compiler!.select_packages([...req.packages]);
       vm!.reset();
-      return selected;
+      return {
+        packages: selected,
+        offeredPackages: offered_packages(activeBackend),
+      };
     }
     case "set_fetch_enabled":
       await ensureInit();
@@ -593,14 +657,22 @@ const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
     case "phrase_source":
       await ensureInit();
       return { source: compiler!.phrase_source(req.phraseId) ?? null };
-    case "switch_backend":
+    case "switch_backend": {
       // The VM's paused phrase ends: other engines cannot run it on.
       if (req.backend !== "vm" && paused !== undefined && vm !== undefined) {
         vm.abandon();
         compiler?.drop_last();
         paused = undefined;
       }
-      return { backend: req.backend, debugging: vm?.debugging() ?? false };
+      activeBackend = req.backend;
+      const packages = compiler?.set_engine(req.backend);
+      return {
+        backend: req.backend,
+        debugging: vm?.debugging() ?? false,
+        offeredPackages: offered_packages(req.backend),
+        ...(packages !== undefined ? { packages } : {}),
+      };
+    }
     case "confirm_js_builtins": {
       await ensureInit();
       if (compiler !== undefined) {

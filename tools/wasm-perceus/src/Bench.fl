@@ -4,7 +4,7 @@ module Bench exposing (churn, main)
 type alias Row = { a : Int; b : Int; c : Int; d : Int }
 
 loop : Int -> Int -> Row -> Row -> Int
-let rec loop left midpoint row snapshot =
+let loop left midpoint row snapshot =
   if left == 0 then
     row.a + row.b + row.c + row.d + snapshot.a + snapshot.b + snapshot.c + snapshot.d
   else

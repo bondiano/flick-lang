@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::implicit_packages::IMPLICIT_PACKAGES;
-use crate::project::{BackendAxis, BackendTags, Host, Project, check, compile, discover};
+use crate::project::{
+    BackendAxis, BackendTags, Host, PackageSelection, Project, check, compile, discover,
+};
 use crate::source::SourceMap;
 use crate::test_ui;
 
@@ -33,6 +35,11 @@ impl Host for MemHost {
 
     fn packages(&self) -> Option<&'static [&'static str]> {
         Some(IMPLICIT_PACKAGES)
+    }
+
+    // The host selects the official packages, including the prelude for virtual UI.
+    fn package_selection(&self) -> Option<PackageSelection> {
+        Some(PackageSelection::Picker)
     }
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {

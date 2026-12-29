@@ -118,6 +118,16 @@ impl Node {
     /// token before `=` (`label = expr`), or the sole `Ident` token inside a
     /// punned `NameExpr` (`{ label }`).
     pub fn record_field_label(&self) -> Option<Token> {
+        // A projection shares one label between the written field and
+        // the read inside it in its section view.
+        if self.kind == SyntaxKind::ProjectionField {
+            return self
+                .nodes()
+                .next()
+                .unwrap_or(self)
+                .child_tokens()
+                .find(|t| t.kind == SyntaxKind::Ident);
+        }
         if self.kind != SyntaxKind::RecordField {
             return None;
         }

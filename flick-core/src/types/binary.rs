@@ -74,10 +74,17 @@ impl Checker<'_> {
         let bool_ = Type::lang(Lang::Bool);
         self.check(lhs, &bool_);
         let before = self.ownership_snapshot();
+        let before_proof = self.proof_snapshot();
         // the right runs only after the left gave `true` to `&&`, `false` to `||`
         let fact = self.proof_condition(lhs);
         let left = op.kind == K::AndAnd;
-        self.with_fact(fact.as_ref(), left, |this| this.check(rhs, &bool_));
+        self.proof_push_fact(fact.as_ref(), left);
+        self.check(rhs, &bool_);
+        let rhs_proof = self.proof_snapshot();
+        self.proof_restore(before_proof);
+        self.proof_push_fact(fact.as_ref(), !left);
+        let short_proof = self.proof_snapshot();
+        self.proof_join_branches(before_proof, &[rhs_proof, short_proof]);
         let rhs_snap = self.ownership_snapshot();
         self.ownership_join_branches(&before, &[rhs_snap, before.clone()], self.span(node));
         bool_
@@ -148,8 +155,11 @@ impl Checker<'_> {
         self.note_type(op_span, &result);
         if rhs.kind != K::Error {
             let before = self.ownership_snapshot();
+            let before_proof = self.proof_snapshot();
             let since = self.diagnostics.len();
             self.check(rhs, &result);
+            let rhs_proof = self.proof_snapshot();
+            self.proof_join_branches(before_proof, &[rhs_proof, before_proof]);
             let rhs_snap = self.ownership_snapshot();
             self.ownership_join_branches(&before, &[rhs_snap, before.clone()], op_span);
             if open && bare != Type::Error {

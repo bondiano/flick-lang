@@ -1,0 +1,102 @@
+// Negative cases for carrying facts past `break` and `continue` (#2759).
+module App.LoopFallthroughFail exposing (..)
+
+import List
+
+// `low > high` establishes only `low <= high`, not `low < high`.
+non_strict_fallthrough : Int -> List Int -> Option Int
+let non_strict_fallthrough low values =
+  let high = List.length values
+  loop {
+    if low < 0 then break None
+    if low > high then break None
+    break (Some (List.get_proven low values))
+  }
+
+missing_lower : Int -> List Int -> Option Int
+let missing_lower i values =
+  loop {
+    if i >= List.length values then break None
+    break (Some (List.get_proven i values))
+  }
+
+missing_upper : Int -> List Int -> Option Int
+let missing_upper i values =
+  loop {
+    if i < 0 then break None
+    break (Some (List.get_proven i values))
+  }
+
+// Conditional exit inside `then` can fall through when `flag` is false.
+partial_exit_falls_through : Bool -> Int -> List Int -> Option Int
+let partial_exit_falls_through flag i values =
+  loop {
+    if i < 0 then {
+      if flag then break None
+    }
+    if i >= List.length values then break None
+    break (Some (List.get_proven i values))
+  }
+
+// Inner `loop { break () }` exits only the inner loop and falls through.
+inner_loop_breaks_locally : Int -> List Int -> Option Int
+let inner_loop_breaks_locally i values =
+  'outer: loop {
+    if i < 0 then {
+      loop {
+        break ()
+      }
+    }
+    if i >= List.length values then break 'outer None
+    break 'outer (Some (List.get_proven i values))
+  }
+
+// Facts inside a loop must not escape after the loop ends.
+escape_after_loop : Int -> List Int -> Int
+let escape_after_loop i values =
+  loop {
+    if i < 0 then break ()
+    if i >= List.length values then break ()
+    break ()
+  }
+  List.get_proven i values
+
+// Facts past `break` must not escape into a closure or task.
+escape_into_closure : Int -> List Int -> Option (Unit -> Int)
+let escape_into_closure i values =
+  loop {
+    if i < 0 then break None
+    if i >= List.length values then break None
+    break (Some (fun () -> List.get_proven i values))
+  }
+
+escape_into_task : Int -> List Int -> Option (Eff none none Int)
+let escape_into_task i values =
+  loop {
+    if i < 0 then break None
+    if i >= List.length values then break None
+    break (Some (task { List.get_proven i values }))
+  }
+
+// A branch join where one arm does not guard `i < 0` cannot carry `i >= 0`.
+join_drops_unguarded_branch : Bool -> Int -> List Int -> Option Int
+let join_drops_unguarded_branch flag i values =
+  let mut seen = 0
+  loop {
+    if flag then {
+      if i < 0 then break None
+    } else
+      seen = 1
+    if i >= List.length values then break None
+    break (Some (List.get_proven i values))
+  }
+
+//~ FLICK-T142 @13:18-13:44 nothing here establishes `low < List.length values`
+//~ FLICK-T142 @20:18-20:42 nothing here establishes `i >= 0`
+//~ FLICK-T142 @27:18-27:42 nothing here establishes `i < List.length values`
+//~ FLICK-T142 @38:18-38:42 nothing here establishes `i >= 0`
+//~ FLICK-T142 @51:25-51:49 nothing here establishes `i >= 0`
+//~ FLICK-T142 @62:3-62:27 nothing here establishes `i >= 0` and `i < List.length values`
+//~ FLICK-T142 @70:28-70:52 nothing here establishes `i >= 0` and `i < List.length values`
+//~ FLICK-T142 @78:25-78:49 nothing here establishes `i >= 0` and `i < List.length values`
+//~ FLICK-T142 @91:18-91:42 nothing here establishes `i >= 0`

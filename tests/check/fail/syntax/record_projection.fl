@@ -1,0 +1,5 @@
+module App.RecordProjection exposing (..)
+
+empty : { id : Int } -> {}
+let empty = .{}
+//            ^ FLICK-S007 expected at least one field in a record projection

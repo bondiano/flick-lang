@@ -3,6 +3,8 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { needsPreview, packages } from "../src/playground/loader.ts";
+import { PluginComponent } from "../src/playground/plugin-component.ts";
 
 import {
   BackendComponent,
@@ -21,34 +23,8 @@ const playgroundWasmDir = path.join(repoRoot, "docs/src/playground/wasm");
 const componentBytes = new Uint8Array(readFileSync(wasmPath));
 const componentPin = JSON.parse(readFileSync(pinPath, "utf8")) as BackendPin;
 
-const loadPlaygroundWasm = async (): Promise<{
-  readonly Session: new () => {
-    update(source: string): string;
-    prepare_emit(profile: string, includeDeclarations: boolean): string;
-    take_prepared_blob(): Uint8Array;
-    finish_emit_with_bytes(
-      profile: string,
-      includeDeclarations: boolean,
-      resultJson: string,
-      artifactBlob: Uint8Array,
-    ): string;
-  };
-}> => {
-  const jsUrl = new URL("../src/playground/wasm/flick_wasm.js", import.meta.url).href;
-  const mod = await import(jsUrl) as {
-    readonly default: (input: { readonly module_or_path: Uint8Array }) => Promise<unknown>;
-    readonly Session: new () => {
-      update(source: string): string;
-      prepare_emit(profile: string, includeDeclarations: boolean): string;
-      take_prepared_blob(): Uint8Array;
-      finish_emit_with_bytes(
-        profile: string,
-        includeDeclarations: boolean,
-        resultJson: string,
-        artifactBlob: Uint8Array,
-      ): string;
-    };
-  };
+const loadPlaygroundWasm = async () => {
+  const mod = await import("../src/playground/wasm/flick_wasm.js");
   const bgBytes = new Uint8Array(readFileSync(path.join(playgroundWasmDir, "flick_wasm_bg.wasm")));
   await mod.default({ module_or_path: bgBytes });
   return mod;
@@ -160,8 +136,15 @@ test("playground prepare_emit -> component.wasm -> finish_emit_with_bytes round-
   const { Session } = await loadPlaygroundWasm();
   const backend = await BackendComponent.load(componentBytes, componentPin);
 
-  const runRoundTrip = async (source: string, profile: "debug" | "release", includeDeclarations = false) => {
+  const runRoundTrip = async (source: string, profile: "debug" | "release", includeDeclarations = false, ui = false) => {
     const session = new Session();
+    if (ui) {
+      const manifest = JSON.parse(readFileSync(path.join(playgroundWasmDir, "ui-manifest.json"), "utf8")) as { sha256: string };
+      const plugin = await PluginComponent.load("ui", readFileSync(path.join(playgroundWasmDir, "ui-plugin.wasm")), manifest.sha256);
+      session.register_package("ui", readFileSync(path.join(playgroundWasmDir, "ui-sources.json"), "utf8"));
+      session.register_plugin("ui", plugin);
+      session.select_packages(["std", "ui"]);
+    }
     session.update(source);
     const prepared = JSON.parse(session.prepare_emit(profile, includeDeclarations)) as
       | { readonly status: "done"; readonly emitted: Record<string, unknown> }
@@ -246,6 +229,18 @@ test("playground prepare_emit -> component.wasm -> finish_emit_with_bytes round-
       // Constant folding in the release optimizer inside component.wasm folds 21 * 2 -> 42.
       assert.match(files["Main.js"]!, /\b42\b/);
     }
+  }
+
+  // The browser mount must use the matching rt host. An older backend
+  // selected the Effect bridge here, leaving the preview frame empty.
+  const counter = readFileSync(path.join(here, "../src/playground/examples/counter.fl"), "utf8");
+  for (const profile of ["debug", "release"] as const) {
+    const emitted = await runRoundTrip(counter, profile, false, true);
+    assert.deepEqual(emitted.diagnostics, []);
+    assert.equal(emitted.entry, "flick-main.js");
+    const files = emitted.files as Record<string, string>;
+    assert.equal(needsPreview(files, "flick-main.js"), true);
+    assert.ok(packages(files, "flick-main.js").includes("@flick-lang/runtime/rt/browser"));
   }
 
   // The browser compiler lowers without types, and a storage primitive must keep its operands.

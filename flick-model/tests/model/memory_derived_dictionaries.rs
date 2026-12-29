@@ -82,7 +82,7 @@ const LAZY: &str = r"module App.LazyDerived exposing (empty, different, empty_or
 type Bomb a = Bomb a
 
 hang : Unit -> a
-let rec hang () = hang ()
+let hang () = hang ()
 
 instance Eq a => Eq (Bomb a) =
   let eq = hang ()

@@ -1,0 +1,33 @@
+module App.Preconditions exposing (..)
+
+withdraw : Int -> Int -> Int
+let withdraw balance amount
+where
+  require (0 <= amount && amount <= balance)
+  ensure (fun remaining -> 0 <= remaining && remaining + amount == balance)
+=
+  balance - amount
+
+valid : Int
+let valid = withdraw 1000 350
+
+exact : Int
+let exact = withdraw 1000 (500 + 500)
+
+dynamic : Int -> Int -> Int
+let dynamic balance amount = withdraw balance amount
+
+// This guard is too weak to prove the call. Only flick prove reports T088.
+guarded : Int -> Int -> Int
+let guarded balance amount
+where
+  require (0 <= amount)
+  ensure (fun remaining -> 0 <= remaining)
+=
+  withdraw balance amount
+
+partial : Int -> Int
+let partial = withdraw (-1000)
+
+other : (Int -> Int -> Int) -> Int
+let other withdraw = withdraw (-1000) 150505

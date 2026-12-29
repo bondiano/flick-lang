@@ -3,8 +3,19 @@ import { ensureMarkdownRenderer, renderMarkdownUi } from "./markdown-lazy.ts";
 import type { Exercise } from "../../exercises/load.ts";
 import type { Configuration } from "./State.fl";
 
-export { attributes, inlineCode } from "../widgets/dom.ts";
 export { ensureMarkdownRenderer as loadMarkdown, renderMarkdownUi as renderMarkdown };
+
+/** Bind only after the MVU root has adopted or replaced its server markup. */
+export const watchSplit = async (signal: AbortSignal): Promise<void> => {
+  const root = document.getElementById("flick-playground");
+  if (root === null || typeof ResizeObserver === "undefined") return;
+  const { bindSplit } = await import("./split.ts");
+  if (signal.aborted) return;
+  const dispose = bindSplit(root);
+  await new Promise<void>((resolve) => {
+    signal.addEventListener("abort", () => { dispose(); resolve(); }, { once: true });
+  });
+};
 
 export const lessonData = (): Omit<Exercise, "starter"> | undefined => {
   const text = document.getElementById("flick-lesson")?.textContent;
@@ -76,7 +87,7 @@ export const sourceValue = (): string => {
   return editor.value;
 };
 
-/** Queue a host event so a mounted Flick root can render its changed Ref. */
+/** Send the next browser action after the current MVU update commits. */
 export const notify = (id: string): void => {
   queueMicrotask(() => document.getElementById(id)?.click());
 };

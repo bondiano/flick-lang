@@ -10,7 +10,6 @@ use super::CodegenError;
 use super::expr::{FnLower, LoopTarget, expand_direct_closure_captures};
 use super::numeric::LlvmVal;
 use super::ownership::{collect_used_locals, emit_release_val};
-use super::runtime_calls::TAG_ADT;
 use super::types::{LlvmType, llvm_type_of_rep_unboxed};
 use super::unboxed::emit_construct_unboxed;
 
@@ -33,6 +32,7 @@ impl FnLower<'_> {
         cond_live.extend(else_used.iter().cloned());
 
         let c = self.lower_expr_live(cond, &cond_live)?;
+        let c = self.coerce(c, LlvmType::I1);
         let res_ty =
             llvm_type_of_rep_unboxed(self.program, self.catalog, &whole.rep, whole.ty.as_ref());
         let lbl_then = self.fw.fresh_label("if.t");
@@ -119,6 +119,7 @@ impl FnLower<'_> {
         expand_direct_closure_captures(&mut rhs_used, &self.direct_closures);
 
         let left = self.lower_expr_live(lhs, &rhs_used)?;
+        let left = self.coerce(left, LlvmType::I1);
         let lbl_rhs = self.fw.fresh_label("sc.rhs");
         let lbl_short = self.fw.fresh_label("sc.short");
         let lbl_done = self.fw.fresh_label("sc.done");
@@ -144,6 +145,7 @@ impl FnLower<'_> {
         self.owned = saved_owned;
         self.fw.start_block(&lbl_rhs);
         let right = self.lower_expr_live(rhs, live_after)?;
+        let right = self.coerce(right, LlvmType::I1);
         self.trim_owned(live_after);
         let right_blk = self.fw.current_block.clone();
         self.fw.emit_term(&format!("br label %{lbl_done}"));
@@ -186,6 +188,7 @@ impl FnLower<'_> {
         self.fw.emit_term(&format!("br label %{lbl_cond}"));
         self.fw.start_block(&lbl_cond);
         let c = self.lower_expr_live(cond, &loop_live)?;
+        let c = self.coerce(c, LlvmType::I1);
         self.emit_cond_br(&c.repr, &lbl_body, &lbl_done);
         self.fw.start_block(&lbl_body);
         let body_val = self.lower_expr_live(body, &loop_live)?;
@@ -228,6 +231,7 @@ impl FnLower<'_> {
         let lbl_body = self.fw.fresh_label("cloop.body");
         let lbl_done = self.fw.fresh_label("cloop.done");
         let var_scope_depth = self.var_scopes.len();
+        let local_region_depth = self.local_region_depth;
         self.loops.insert(
             id.to_owned(),
             LoopTarget {
@@ -237,6 +241,7 @@ impl FnLower<'_> {
                 res_ty,
                 var_scope_depth,
                 arena_depth,
+                local_region_depth,
                 loop_arena_reg: loop_arena.clone(),
             },
         );
@@ -271,6 +276,7 @@ impl FnLower<'_> {
         self.fw.start_block(&lbl_cond);
         if let Some(cond_expr) = cond {
             let c = self.lower_expr_live(cond_expr, &loop_live)?;
+            let c = self.coerce(c, LlvmType::I1);
             self.emit_cond_br(&c.repr, &lbl_body, &lbl_done);
         } else {
             self.fw.emit_term(&format!("br label %{lbl_body}"));
@@ -314,6 +320,7 @@ impl FnLower<'_> {
         let res_ty = target.res_ty;
         let var_depth = target.var_scope_depth;
         let inner_arena_depth = target.arena_depth + usize::from(target.loop_arena_reg.is_some());
+        let region_depth = target.local_region_depth;
         let loop_arena_reg = target.loop_arena_reg.clone();
         if let Some(val_expr) = value {
             let v = self.lower_expr_live(val_expr, &BTreeSet::new())?;
@@ -331,6 +338,10 @@ impl FnLower<'_> {
                 }
             }
             self.emit_destroy_arenas_from(inner_arena_depth);
+            for _ in 0..self.local_region_depth.saturating_sub(region_depth) {
+                self.rt.require_array(self.mw);
+                self.fw.emit("call void @flick_local_region_exit()");
+            }
             self.fw.emit_term(&format!("br label %{exit_lbl}"));
         } else {
             self.trim_owned(&BTreeSet::new());
@@ -341,6 +352,10 @@ impl FnLower<'_> {
                 }
             }
             self.emit_destroy_arenas_from(inner_arena_depth);
+            for _ in 0..self.local_region_depth.saturating_sub(region_depth) {
+                self.rt.require_array(self.mw);
+                self.fw.emit("call void @flick_local_region_exit()");
+            }
             self.reset_loop_arena_opt(loop_arena_reg.as_deref());
             self.fw.emit_term(&format!("br label %{cond_lbl}"));
         }
@@ -359,10 +374,14 @@ impl FnLower<'_> {
             live_vec[i].clone_from(&acc);
             collect_used_locals(&elems[i], &self.direct_closures, &mut acc);
         }
+        let tmark = self.wasm_temps_mark();
         let mut vals = Vec::with_capacity(elems.len());
         for (e, lv) in elems.iter().zip(&live_vec) {
-            vals.push(self.lower_expr_live(e, lv)?);
+            let v = self.lower_expr_live(e, lv)?;
+            self.wasm_push_temp(&v);
+            vals.push(v);
         }
+        self.wasm_truncate_temps(tmark);
         if let Some(t) = whole.ty.as_ref()
             && let LlvmType::Agg(agg_id) = self.catalog.resolve_type(self.program, t)
         {
@@ -395,10 +414,14 @@ impl FnLower<'_> {
             live_vec[i].clone_from(&acc);
             collect_used_locals(&fields[i].1, &self.direct_closures, &mut acc);
         }
+        let tmark = self.wasm_temps_mark();
         let mut evaled: Vec<(String, LlvmVal)> = Vec::with_capacity(fields.len());
         for ((label, expr), lv) in fields.iter().zip(&live_vec) {
-            evaled.push((label.clone(), self.lower_expr_live(expr, lv)?));
+            let v = self.lower_expr_live(expr, lv)?;
+            self.wasm_push_temp(&v);
+            evaled.push((label.clone(), v));
         }
+        self.wasm_truncate_temps(tmark);
         evaled.sort_by(|(a, _), (b, _)| cmp_utf16(a, b));
         let vals: Vec<LlvmVal> = evaled.into_iter().map(|(_, v)| v).collect();
         if let Some(t) = whole.ty.as_ref()
@@ -450,16 +473,7 @@ impl FnLower<'_> {
                 &[],
             ));
         }
-        let reuse_tok = self.pending_reuse.take();
-        Ok(self.rt.emit_heap_aggregate_with_reuse(
-            self.mw,
-            &mut self.fw,
-            self.catalog,
-            reuse_tok.as_ref(),
-            TAG_ADT,
-            &info.tag.to_string(),
-            &[],
-        ))
+        Ok(self.emit_static_nullary_adt(info.tag))
     }
 
     pub(super) fn lower_handle(

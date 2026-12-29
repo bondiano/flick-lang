@@ -1,38 +1,46 @@
-/// The pieces every page shares: the navbar and the footer, avatars,
-/// article previews with their favorite button, tags, the list of a
-/// form's problems and the pagination of a feed. Their classes are those
-/// of the RealWorld theme, which the spec's tests find them by.
+/// Shared RealWorld markup, projected by the DOM host.
 module Conduit.Client.View exposing (..)
 
-import Conduit.Api as Api
-import Conduit.Input exposing (ArticlePath, Credentials)
-import Conduit.Model exposing (ArticleBody, ArticlePreview, Profile, User)
-import Conduit.Problem exposing (NotFound(..), Problems, Unauthorized(..))
-import Conduit.Route as Paths
 import Conduit.Client.Route as Route exposing (Page(..))
-import Conduit.Client.Session as Session
-import Atom
-import HttpApi
-import Action
-import Ui exposing (Ui, plugin ui, plugin component)
+import Conduit.Client.State as State exposing (Msg(..), Action(..), FormState)
+import Conduit.Model exposing (User, ArticlePreview, Profile)
+import Conduit.Problem exposing (Problems)
+import Ui.Node as N exposing (text)
+import Ui.Html as Html
+import Ui.Form as Fields
 
-/// `node` with the classes `classes`.
-classed : String -> Ui -> Ui
-let classed classes node = ui { with_host { ...host; class_name = Some classes } node }
+type alias Ui = N.Node Msg
 
-/// A link to `target` with the classes `classes`.
+attr : String -> String -> N.Attr
+let attr name value = { name; value }
+
+el : String -> String -> List Ui -> Ui
+let el tag classes = N.element (N.Html tag) [attr "class" classes] []
+
+box : String -> List Ui -> Ui
+let box = el "div"
+
 anchor : String -> Page -> List Ui -> Ui
-let anchor classes target children = classed classes (Route.to target children)
+let anchor classes target children =
+  match Route.to target children with
+  | N.Element spec -> N.Element { ...spec; attrs = [attr "class" classes] ++ spec.attrs }
+  | other -> other
 
-/// The image at `url`, or the default avatar when there is none or it is
-/// no safe URL.
+button : String -> Msg -> List Ui -> Ui
+let button classes message =
+  N.element N.Button [attr "class" classes, attr "type" "button"] [N.on_click message]
+
+icon : String -> Ui
+let icon classes = el "i" classes []
+
 avatar : String -> Option String -> Ui
-let avatar classes url = ui {
-  let given = Option.bind safe_url (Option.filter (fun u -> String.trim u != "") url)
-  match Option.or_else (safe_url "/default-avatar.svg") given with
-  | Some src -> image { src; alt = ""; class_name = classes }
-  | None -> empty
-}
+let avatar classes url =
+  let given = attr "src" (String.trim (Option.with_default "" url))
+  let src =
+    match Html.validate "img" [given] false with
+    | Ok _ when given.value != "" -> given
+    | _ -> attr "src" "/default-avatar.svg"
+  N.element N.Image [attr "class" classes, src, attr "alt" ""] [] []
 
 /// The months of a date, by their number.
 months : List String
@@ -63,176 +71,159 @@ let date iso =
     | _ -> iso
   | _ -> iso
 
-/// The navbar: the brand, and the links of a visitor or of `user`.
 navbar : Option User -> Ui
-let navbar user = ui {
+let navbar user =
   let links =
     match user with
     | None -> [
-      anchor "nav-link" Route.home (text "Home"),
-      anchor "nav-link" Login (text "Sign in"),
-      anchor "nav-link" Register (text "Sign up"),
+      anchor "nav-link" Login [text "Sign in"],
+      anchor "nav-link" Register [text "Sign up"],
     ]
     | Some me -> [
-      anchor "nav-link" Route.home (text "Home"),
-      anchor "nav-link" (Editor None) (icon { class_name = "ion-compose" }) (text " New Article"),
-      anchor "nav-link" Settings (icon { class_name = "ion-gear-a" }) (text " Settings"),
-      anchor
-        "nav-link"
-        (Profile me.username None)
-        (avatar "user-pic" me.image)
-        (text " \{me.username}"),
+      anchor "nav-link" (Editor None) [icon "ion-compose", text " New Article"],
+      anchor "nav-link" Settings [icon "ion-gear-a", text " Settings"],
+      anchor "nav-link" (Profile me.username None) [
+        avatar "user-pic" me.image,
+        text " \{me.username}",
+      ],
     ]
-  nav { class_name = "navbar navbar-light" }
-    div { class_name = "container" }
-      anchor "navbar-brand" Route.home (text "conduit")
-      classed "nav navbar-nav pull-xs-right"
-        list (List.map (fun l -> classed "nav-item" (item l)) links)
-}
+  let all = [anchor "nav-link" Route.home [text "Home"]] ++ links
+  el "nav" "navbar navbar-light" [
+    box "container" [
+      anchor "navbar-brand" Route.home [text "conduit"],
+      el "ul" "nav navbar-nav pull-xs-right" (List.map (el "li" "nav-item" [_]) all),
+    ],
+  ]
 
-/// The footer of every page.
 page_footer : Ui
-let page_footer = ui {
-  footer { class_name = "" }
-    div { class_name = "container" }
-      anchor "logo-font" Route.home (text "conduit")
-      span { class_name = "attribution" }
-        text " An interactive learning project from Thinkster, written in Flick."
-}
+let page_footer =
+  el "footer" "" [
+    box "container" [
+      anchor "logo-font" Route.home [text "conduit"],
+      el "span" "attribution" [
+        text " An interactive learning project from Thinkster, written in Flick.",
+      ],
+    ],
+  ]
 
-/// Each problem of a form as `field message`, in `ul.error-messages`.
 problems : Problems -> Ui
-let problems found = ui {
+let problems found =
   let lines =
     List.flat_map
       (fun (subject, messages) -> List.map (String.trim "\{subject} \{_}") messages)
       found
   if lines == [] then
-    empty
+    N.empty
   else
-    classed "error-messages" (list (List.map (fun l -> item (text l)) lines))
-}
+    el "ul" "error-messages" (List.map (fun line -> el "li" "" [text line]) lines)
 
-/// What the last submit of a form went wrong with; leaving a page clears it.
-form_problems : Atom.Writable Problems
-let form_problems = Atom.make []
+form : String -> Msg -> List Ui -> Ui
+let form classes message =
+  N.element (N.Html "form") [attr "class" classes, attr "novalidate" ""] [N.on_submit message]
 
-/// The problems of the last submit of a form.
-component errors () = ui { problems (Atom.value form_problems) }
+submit : String -> String -> Ui
+let submit classes label =
+  N.element N.Button [attr "class" classes, attr "type" "submit"] [] [text label]
 
-/// The tags of an article, in the order written.
+field : FormState -> String -> String -> String -> Ui
+let field state name control placeholder =
+  let common = [
+    attr "name" name,
+    attr "value" (State.value state name),
+    attr "placeholder" placeholder,
+    attr "aria-label" placeholder,
+    attr "class" "form-control form-control-lg",
+  ]
+  let (tag, attrs) =
+    if control == "textarea" then
+      (N.Html "textarea", common)
+    else
+      (N.Input, [attr "type" control] ++ common)
+  let (described, feedback) =
+    match Fields.field_error state name with
+    | None -> ([attr "aria-invalid" "false"], N.empty)
+    | Some message ->
+      let id = name ++ "-error"
+      let aria = [attr "aria-invalid" "true", attr "aria-describedby" id]
+      let hint = N.element (N.Html "span") [attr "id" id, attr "hidden" ""] [] [text message]
+      (aria, hint)
+  let events = [
+    N.on_input (fun value -> Edit (Fields.Input name value)),
+    N.on_blur (Edit (Fields.Touch name)),
+  ]
+  el "fieldset" "form-group" [N.element tag (attrs ++ described) events [], feedback]
+
+layout : String -> String -> List Ui -> Ui
+let layout classes column children =
+  box classes [box "container page" [box "row" [box column children]]]
+
 tag_list : List String -> Ui
-let tag_list tags = ui {
-  classed
-    "tag-list"
-    list (List.map (fun t -> classed "tag-default tag-pill tag-outline" (item (text t))) tags)
-}
+let tag_list tags =
+  el "ul" "tag-list" (List.map (fun t -> el "li" "tag-default tag-pill tag-outline" [text t]) tags)
 
-/// The author and the date of an article.
 meta : Profile -> String -> List Ui -> Ui
-let meta author created more = ui {
+let meta author created more =
   let profile = Profile author.username None
-  div
-    { class_name = "article-meta" }
+  box
+    "article-meta"
     ([
-      anchor "" profile (avatar "" author.image),
-      div
-        { class_name = "info" }
-        (anchor "author" profile (text author.username))
-        (span { class_name = "date" } (text (date created))),
+      anchor "" profile [avatar "" author.image],
+      box "info" [
+        anchor "author" profile [text author.username],
+        el "span" "date" [text (date created)],
+      ],
     ]
       ++ more)
-}
 
-/// Takes the favorite back when `favorited`, else favors the article.
-toggle :
-  Bool ->
-  HttpApi.Request ArticlePath Unit Credentials Unit ->{Async; HttpApi.ClientError, Unauthorized, NotFound}
-  ArticleBody
-let toggle favorited request =
-  if favorited then
-    Session.call request Api.Articles.endpoints.unfavorite
-  else
-    Session.call request Api.Articles.endpoints.favorite
-
-/// Favors the article, or takes the favorite back; a visitor signs up first.
-favorite : Action.Action (ArticlePreview, Ui.ClickSnapshot)
-let favorite =
-  Action.exhaust (fun (article, _) -> task {
-    let jwt = Atom.current Session.token
-    match (jwt, Paths.Slug.parse article.slug) with
-    | (Some _, Ok slug) ->
-      let request = Session.at jwt { slug } ()
-      try ignore (Atom.mutation ["articles"] (toggle article.favorited) request) with
-      | Unauthorized _ -> Atom.set Route.current Login
-      | NotFound _ -> ()
-      | HttpApi.ClientError _ -> ()
-    | _ -> Atom.set Route.current Register
-  })
-
-/// The favorite button of an article: outlined until the reader favors it.
-/// `place` is its classes of layout, as a host's classes replace them all.
 favorite_button : String -> String -> ArticlePreview -> Ui
-let favorite_button place label article = ui {
+let favorite_button place label article =
   let style =
     if article.favorited then "btn btn-sm btn-primary" else "btn btn-sm btn-outline-primary"
-  classed
-    "\{style} \{place}"
-    button { disabled = false; on_click = Action.with favorite article }
-      icon { class_name = "ion-heart" }
-      text " \{label}\{article.favoritesCount}"
-}
+  button "\{style} \{place}" (Act (Favorite article.slug article.favorited)) [
+    icon "ion-heart",
+    text " \{label}\{article.favoritesCount}",
+  ]
 
-/// An article in a feed: its meta, title, description and tags.
-component preview (article : ArticlePreview) = ui {
-  div { class_name = "article-preview" }
-    meta article.author article.createdAt (favorite_button "pull-xs-right" "" article)
-    anchor "preview-link" (Article article.slug)
-      heading_at H1 (text article.title)
-      paragraph (text article.description)
-      span { class_name = "" } (text "Read more...")
-      tag_list article.tagList
-}
+follow_button : Profile -> Ui
+let follow_button author =
+  let (style, label) =
+    if author.following then
+      ("btn btn-sm btn-secondary", "Unfollow ")
+    else
+      ("btn btn-sm btn-outline-secondary", "Follow ")
+  button style (Act (Follow author.username author.following)) [
+    icon "ion-plus-round",
+    text " \{label}\{author.username}",
+  ]
 
-/// The link to page `n` of a list, `active` when it is the one shown.
-page_link : Int -> (Int -> Page) -> Int -> Ui
-let page_link current page_of n = ui {
-  let style = if n == current then "page-item active" else "page-item"
-  classed style (item (anchor "page-link" (page_of n) (text (Int.to_string n))))
-}
+preview : ArticlePreview -> Ui
+let preview article =
+  N.keyed
+    article.slug
+    (box "article-preview" [
+      meta article.author article.createdAt [favorite_button "pull-xs-right" "" article],
+      anchor "preview-link" (Article article.slug) [
+        el "h1" "" [text article.title],
+        el "p" "" [text article.description],
+        el "span" "" [text "Read more..."],
+        tag_list article.tagList,
+      ],
+    ])
 
-/// The page links of a list of `count` articles, ten a page.
-pagination : Int -> Int -> (Int -> Page) -> Ui
-let pagination count current page_of = ui {
-  let pages = (count + 9) / 10
-  if pages <= 1 then
-    empty
+articles : Bool -> List ArticlePreview -> Ui
+let articles following found =
+  if not (List.is_empty found) then
+    N.fragment (List.map preview found)
+  else if following then
+    box "article-preview empty-feed-message" [
+      text "Your feed is empty. Follow some authors, or see the ",
+      Route.to Route.home [text "Global Feed"],
+      text ".",
+    ]
   else
-    nav { class_name = "" }
-      classed "pagination" (list (List.map (page_link current page_of) (List.range 1 (pages + 1))))
-}
+    box "article-preview empty-feed-message" [text "No articles are here... yet."]
 
-/// Each article of a feed, by its slug.
-previews : List ArticlePreview -> Ui
-let previews found = ui { fragment (List.map (fun a -> keyed a.slug (render preview a)) found) }
-
-/// The articles of a feed, or what it says when it has none.
-articles : List ArticlePreview -> Ui
-let articles found = ui {
-  if found == [] then
-    div { class_name = "article-preview empty-feed-message" } (text "No articles are here... yet.")
-  else
-    previews found
-}
-
-/// The articles of the reader's feed, or where to find some.
-followed : List ArticlePreview -> Ui
-let followed found = ui {
-  if found == [] then
-    div { class_name = "article-preview empty-feed-message" }
-      text "Your feed is empty. Follow some authors, or see the "
-      Route.to Route.home (text "Global Feed")
-      text "."
-  else
-    previews found
-}
+tab : Bool -> Page -> String -> Ui
+let tab active target label =
+  let classes = if active then "nav-link active" else "nav-link"
+  el "li" "nav-item" [anchor classes target [text label]]

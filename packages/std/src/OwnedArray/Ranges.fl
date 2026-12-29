@@ -52,7 +52,7 @@ workers_config : Int -> Int -> ChunkConfig
 let workers_config workers chunk_size = { schedule = Workers workers; chunk_size }
 
 collect_ranges : Int -> Int -> Int -> List (Int, Int) -> List (Int, Int)
-let rec collect_ranges start len size acc =
+let collect_ranges start len size acc =
   if start >= len then
     List.reverse acc
   else

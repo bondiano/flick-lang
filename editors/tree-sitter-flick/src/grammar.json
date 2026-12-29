@@ -108,10 +108,6 @@
         },
         {
           "type": "SYMBOL",
-          "name": "_component"
-        },
-        {
-          "type": "SYMBOL",
           "name": "_plugin"
         },
         {
@@ -121,6 +117,10 @@
         {
           "type": "SYMBOL",
           "name": "_private_module"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_packaged_import"
         },
         {
           "type": "SYMBOL",
@@ -153,6 +153,10 @@
         {
           "type": "SYMBOL",
           "name": "member"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "projection"
         },
         {
           "type": "SYMBOL",
@@ -244,8 +248,20 @@
       "type": "SEQ",
       "members": [
         {
-          "type": "STRING",
-          "value": "{"
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "STRING",
+              "value": "{"
+            },
+            {
+              "type": "IMMEDIATE_TOKEN",
+              "content": {
+                "type": "STRING",
+                "value": "{"
+              }
+            }
+          ]
         },
         {
           "type": "CHOICE",
@@ -767,6 +783,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "projection"
+        },
+        {
+          "type": "SYMBOL",
           "name": "_optional_member"
         },
         {
@@ -795,8 +815,20 @@
                 "value": "assert"
               },
               {
-                "type": "STRING",
-                "value": "fun"
+                "type": "TOKEN",
+                "content": {
+                  "type": "CHOICE",
+                  "members": [
+                    {
+                      "type": "STRING",
+                      "value": "fun"
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "\\"
+                    }
+                  ]
+                }
               },
               {
                 "type": "STRING",
@@ -1131,8 +1163,20 @@
           "value": "assert"
         },
         {
-          "type": "STRING",
-          "value": "fun"
+          "type": "TOKEN",
+          "content": {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "STRING",
+                "value": "fun"
+              },
+              {
+                "type": "STRING",
+                "value": "\\"
+              }
+            ]
+          }
         },
         {
           "type": "STRING",
@@ -1598,24 +1642,6 @@
         }
       ]
     },
-    "_component": {
-      "type": "SEQ",
-      "members": [
-        {
-          "type": "ALIAS",
-          "content": {
-            "type": "STRING",
-            "value": "component"
-          },
-          "named": true,
-          "value": "keyword"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "identifier"
-        }
-      ]
-    },
     "_plugin": {
       "type": "SEQ",
       "members": [
@@ -1679,6 +1705,36 @@
           "value": "keyword"
         }
       ]
+    },
+    "_packaged_import": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "STRING",
+            "value": "import"
+          },
+          "named": true,
+          "value": "keyword"
+        },
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_package"
+          },
+          "named": true,
+          "value": "identifier"
+        }
+      ]
+    },
+    "_package": {
+      "type": "TOKEN",
+      "content": {
+        "type": "PATTERN",
+        "value": "[a-z][A-Za-z0-9_]*(-[A-Za-z0-9_]+)+"
+      }
     },
     "_type_refinement_and": {
       "type": "SEQ",
@@ -2072,6 +2128,78 @@
           {
             "type": "PATTERN",
             "value": "[a-z_][A-Za-z0-9_]*"
+          }
+        ]
+      }
+    },
+    "projection": {
+      "type": "PREC_DYNAMIC",
+      "value": 1,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "ALIAS",
+            "content": {
+              "type": "STRING",
+              "value": "."
+            },
+            "named": true,
+            "value": "operator"
+          },
+          {
+            "type": "IMMEDIATE_TOKEN",
+            "content": {
+              "type": "STRING",
+              "value": "{"
+            }
+          },
+          {
+            "type": "REPEAT",
+            "content": {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "_newline"
+                },
+                {
+                  "type": "ALIAS",
+                  "content": {
+                    "type": "STRING",
+                    "value": ";"
+                  },
+                  "named": true,
+                  "value": "operator"
+                },
+                {
+                  "type": "ALIAS",
+                  "content": {
+                    "type": "CHOICE",
+                    "members": [
+                      {
+                        "type": "SYMBOL",
+                        "name": "identifier"
+                      },
+                      {
+                        "type": "STRING",
+                        "value": "catch"
+                      },
+                      {
+                        "type": "STRING",
+                        "value": "orelse"
+                      }
+                    ]
+                  },
+                  "named": true,
+                  "value": "projection_field"
+                }
+              ]
+            }
+          },
+          {
+            "type": "STRING",
+            "value": "}"
           }
         ]
       }
@@ -2566,6 +2694,14 @@
     [
       "braces",
       "_token"
+    ],
+    [
+      "projection",
+      "operator"
+    ],
+    [
+      "projection",
+      "_condition_token"
     ]
   ],
   "precedences": [],

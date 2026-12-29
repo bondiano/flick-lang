@@ -2,14 +2,11 @@ module CodeBlock exposing (mount)
 
 import Elements exposing (attributes)
 import JsError exposing (JsError(..))
-import Atom
+import Site
 import Ui exposing (Ui, plugin ui)
 import Ui.Event
 import Host
 import Platform
-import RawCause
-import Failure
-import Ui.Dom
 import App
 
 type alias Input = {
@@ -42,7 +39,7 @@ select_code_panel : String -> String ->{IO} Unit
 foreign select_code_panel from "./dom.ts" "selectCodePanel"
   arity 2
 
-tab_button : Input -> Atom.Writable Model -> String -> { key : String; label : String } -> Ui
+tab_button : Input -> Site.Port Model -> String -> { key : String; label : String } -> Ui
 let tab_button input model current { key; label } =
   let active = current == key
   attributes
@@ -58,7 +55,7 @@ let tab_button input model current { key; label } =
           on_click =
             Ui.Event.latest (fun _ -> task {
               select_code_panel input.block_id key
-              Atom.set model { tab = key; copied = false; problem = "" }
+              Site.dispatch model (fun _ -> { tab = key; copied = false; problem = "" })
             })
         }
         [Ui.text label]))
@@ -88,7 +85,12 @@ let copy_label input m =
   else
     "Copy code"
 
-playground_button : Input -> Atom.Writable Model -> Ui
+open_example : Input -> Site.Port Model ->{Async, IO} Unit
+let open_example input model =
+  try open_in_playground input.ru input.playground_source with
+  | JsError failure -> Site.dispatch model ({ ..._; problem = failure.message })
+
+playground_button : Input -> Site.Port Model -> Ui
 let playground_button input model =
   if input.playground_source == "" then
     Ui.fragment []
@@ -99,21 +101,13 @@ let playground_button input model =
         [("aria-label", label), ("title", label)]
         button {
           disabled = false
-          on_click =
-            Ui.Event.latest (fun _ -> task {
-              let problem =
-                try (open_in_playground input.ru input.playground_source |> fun _ -> "") with
-                | JsError failure -> failure.message
-              if problem != "" then
-                let current = Atom.current model
-                Atom.set model { ...current; problem }
-            })
+          on_click = Ui.Event.latest (fun _ -> task { open_example input model })
         }
           Elements.icon "external"
           span { class_name = "sr-only" } (text label)
     }
 
-view : Input -> Atom.Writable Model -> Model -> Ui
+view : Input -> Site.Port Model -> Model -> Ui
 let view input model m =
   let tab = tab_button input model m.tab
   let tabs =
@@ -138,25 +132,20 @@ let view input model m =
                 let problem =
                   try (copy_text source |> fun _ -> "") with
                   | JsError failure -> failure.message
-                Atom.set model { ...m; copied = problem == ""; problem }
+                Site.dispatch model (fun _ -> { ...m; copied = problem == ""; problem })
               })
           }
             Elements.icon (if m.copied then "check" else "copy")
             span { class_name = "sr-only" } (text copy)
   }
 
-report : Failure e ->{Host.Console} Unit
-let report failure = Platform.stderr_line (RawCause.describe (Failure.inspect failure))
+report : String ->{Host.Console} Unit
+let report = Platform.stderr_line
 
 mount : Input ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
 let mount input =
-  match Ui.Dom.container input.id with
+  match Site.container input.id with
   | None -> App.fail "Missing code block bar container"
   | Some root ->
-    let model = Atom.make { tab = "flick"; copied = false; problem = "" }
-    provide Atom.layer {
-      ignore (Ui.Dom.mount
-        root
-        report
-        (Ui.render (Ui.view (fun () -> view input model (Atom.value model))) ()))
-    }
+    let initial = { tab = "flick"; copied = false; problem = "" }
+    Site.mount root initial (view input) { report = fun _ -> report; boot = Site.idle }

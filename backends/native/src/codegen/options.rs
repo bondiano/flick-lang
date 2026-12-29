@@ -35,6 +35,7 @@ pub struct EmitOptions {
     pub dense_simd: DenseSimdMode,
     pub defunc_closures: bool,
     pub defunc_strategy: DispatchStrategy,
+    pub optimize_ir: bool,
     pub fuse_pipelines: bool,
     pub transient_sessions: bool,
     pub auto_arenas: bool,
@@ -52,6 +53,7 @@ impl EmitOptions {
             dense_simd: DenseSimdMode::Enabled,
             defunc_closures: true,
             defunc_strategy: DispatchStrategy::Auto,
+            optimize_ir: false,
             fuse_pipelines: false,
             transient_sessions: true,
             auto_arenas: true,
@@ -87,6 +89,12 @@ impl EmitOptions {
     #[must_use]
     pub const fn with_defunc_strategy(mut self, strategy: DispatchStrategy) -> Self {
         self.defunc_strategy = strategy;
+        self
+    }
+
+    #[must_use]
+    pub const fn with_optimize_ir(mut self, optimize_ir: bool) -> Self {
+        self.optimize_ir = optimize_ir;
         self
     }
 

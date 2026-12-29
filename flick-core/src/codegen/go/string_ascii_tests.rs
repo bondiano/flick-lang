@@ -139,16 +139,16 @@ import Platform
 import String
 
 is_digit : Int -> String -> Bool
-let rec is_digit n ch = if n <= 1 then ch >= "0" && ch <= "9" else is_digit (n - 1) ch
+let is_digit n ch = if n <= 1 then ch >= "0" && ch <= "9" else is_digit (n - 1) ch
 
 is_digit_lhs : Int -> String -> Bool
-let rec is_digit_lhs n ch = if n <= 1 then "0" <= ch && "9" >= ch else is_digit_lhs (n - 1) ch
+let is_digit_lhs n ch = if n <= 1 then "0" <= ch && "9" >= ch else is_digit_lhs (n - 1) ch
 
 cmp_non_ascii : Int -> String -> Bool
-let rec cmp_non_ascii n s = if n <= 1 then s > "\u{E000}" else cmp_non_ascii (n - 1) s
+let cmp_non_ascii n s = if n <= 1 then s > "\u{E000}" else cmp_non_ascii (n - 1) s
 
 cmp_dynamic : Int -> String -> String -> Bool
-let rec cmp_dynamic n a b = if n <= 1 then a > b else cmp_dynamic (n - 1) a b
+let cmp_dynamic n a b = if n <= 1 then a > b else cmp_dynamic (n - 1) a b
 
 main : Unit ->{Host.Arguments, Host.Console; AppError} Unit
 let main () =
@@ -221,41 +221,41 @@ import Platform
 import String
 
 check_all : Int -> String -> Bool
-let rec check_all n s =
+let check_all n s =
   if n <= 1 then List.all (_1 >= "0" && _1 <= "9") (String.chars s) else check_all (n - 1) s
 
 check_any : Int -> String -> Bool
-let rec check_any n s =
+let check_any n s =
   if n <= 1 then s |> String.chars |> List.any (== "😀") else check_any (n - 1) s
 
 count_digits : Int -> String -> Int
-let rec count_digits n s =
+let count_digits n s =
   if n <= 1 then List.count_by (_1 >= "0" && _1 <= "9") (String.chars s) else count_digits (n - 1) s
 
 count_wild : Int -> String -> Int
-let rec count_wild n s =
+let count_wild n s =
   if n <= 1 then String.chars s |> List.count_by (fun _ -> true) else count_wild (n - 1) s
 
 fold_codes : Int -> String -> Int
-let rec fold_codes n s =
+let fold_codes n s =
   if n <= 1 then
     List.fold_left (fun acc c -> acc * 31 + Option.with_default 0 (String.char_code_at 0 c)) 0 (String.chars s)
   else
     fold_codes (n - 1) s
 
 piped_fold : Int -> String -> Int
-let rec piped_fold n s =
+let piped_fold n s =
   if n <= 1 then
     s |> String.chars |> List.fold_left (fun acc c -> acc + String.length c) 0
   else
     piped_fold (n - 1) s
 
 for_collect : Int -> String -> List String
-let rec for_collect n s =
+let for_collect n s =
   if n <= 1 then [for c <- String.chars s yield c] else for_collect (n - 1) s
 
 for_imp : Int -> String -> Int
-let rec for_imp n s =
+let for_imp n s =
   if n <= 1 then
     let mut total = 0
     let mut hits = 0

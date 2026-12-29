@@ -75,14 +75,14 @@ let leaked_let_task () =
 sent_loop : Ref Int -> Unit
 let sent_loop cell =
   count : Int ->{State} Unit
-  let rec count k = if k < Ref.get cell then () else count (k - 1)
+  let count k = if k < Ref.get cell then () else count (k - 1)
   need_send (fun () -> count 1)
 
 // a closure in its body holds what the rest of the body captures
 sent_inner_loop : Ref Int ->{State} Unit
 let sent_inner_loop cell =
   count : Int ->{State} Unit
-  let rec count k =
+  let count k =
     need_send (fun () -> count 1)
     Ref.set cell k
   count 1

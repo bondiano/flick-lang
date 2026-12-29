@@ -1,19 +1,20 @@
-// A component that is its render alone may make a handler of a `fun` there,
-// as a `component` always could; a `Ui.view` written so is FLICK-U002.
-module App.ComponentHandler exposing (..)
+module App.Handler exposing (..)
 
-import Atom
-import Ui exposing (plugin ui, plugin component)
-import Ui.Event
+import Ui.Core as Core
+import Ui.Node as N
 
-count : Atom.Writable Int
-let count = Atom.make 0
+type Msg = Edit String | Save | Loaded Int
+type Cmd = Submit String
 
-component counter () = ui {
-  button
-    {
-      disabled = false
-      on_click = Ui.Event.exhaust (fun _ -> task { Atom.update count (+ 1) })
-    }
-    text (show (Atom.value count))
-}
+update : String -> Msg -> Core.Next String Cmd
+let update model = fun
+  | Edit text -> Core.stay text
+  | Save -> Core.with_cmd model (Submit model)
+  | Loaded n -> Core.stay (show n)
+
+view : String -> N.Node Msg
+let view model =
+  N.element (N.Html "form") [] [N.on_submit Save] [
+    N.input model [N.on_input Edit],
+    N.button [N.on_click Save] [N.text "save"],
+  ]

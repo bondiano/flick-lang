@@ -473,9 +473,9 @@ A `Lease` is a `linear type`, released exactly once: dropping one is
 reaches a slot leaves its callback (`FLICK-T134`), and the lease is frozen
 while it is lent (`FLICK-T135`). A lease belongs to the scope that acquired
 it. When that scope closes without releasing it, cancelled or failed, the
-close returns the slot once, before the scope's own arenas close. Because a
-lease is linear, the scope that holds one cannot raise an error or abort
-while it is live: return the lease in the result instead.
+close returns the slot once, before the scope's own arenas close. So release
+the lease before you raise an error, or return it in the result: an error that
+leaves a live lease behind keeps its slot taken until that close.
 
 The pool fills every slot when it is made. Ordinary leases keep the elements
 their previous holder left. For sensitive data, use `BufferPool.acquire_zeroed`.
@@ -487,6 +487,14 @@ acquisition leaves held slots untouched.
 Clearing takes time proportional to the slot size. It covers only the slot.
 Copies made with `copy_out` and other copies remain the caller's responsibility.
 Acquiring, releasing and lending leave the arena budget unchanged.
+
+A pool that is running reserves nothing more and copies no slot: every turn
+uses the block it was made with. What a turn still takes is a small object
+around the lease, such as the `Ok` of `acquire`, so
+[`@no_alloc`](../syntax/#functions-that-do-not-allocate) counts it. Refusing
+with `Exhausted` takes no slot memory either. A copy is made by `copy_out`, by
+every lease a program hands to a function of its embedding host, and by a host
+that writes back with `complete_lease`.
 
 ```flick
 # import Arena
@@ -736,12 +744,7 @@ out of messages, interfaces and emitted code.
   region and does not keep it live is `FLICK-G002`. `Live s` gives no
   `Scope s`: a function that acquires into a region names `Scope s`
   (`FLICK-G004`).
-- **A service a region indexes keeps it live.** `Setup s` of a component's
-  setup keeps the instance's region live, as `Scope s` does, so a setup may
-  run `Ui.on_mount`, `Ui.watch` and `Atom.value` of its instance. The runtime
-  provides `Setup s` only while the instance's region is open, and a handler
-  a program installs for such a service needs its region live where it is
-  installed (`FLICK-G002`).
+- **A service indexed by a region keeps it live.** Installing a handler for a service indexed by `s` requires `s` to be live (`FLICK-G002`). This applies to `Scope s` as well.
 
 ## Qualifiers
 
@@ -1055,6 +1058,11 @@ shows no region. Only a value that holds nothing may leave: a `String`, an
 `ScopedRef.use r identity` gives back the string a `ScopedRef s String`
 holds.
 
+A function passed by name follows the same rules as a call of it. Its
+parameter must admit the lease, as `read : (Ref Int)^c ->{IO} Int` does:
+`ScopedRef.use r read` is accepted, and with `read : Ref Int ->{IO} Int` it
+is `FLICK-G001`.
+
 Generic code keeps a region bound written on a type variable in the same
 way: a value of type `a^{s}` fits `a^{s}`, not `a` (`FLICK-G001`). Three
 kinds of bound do not stop a value from passing as its type alone:
@@ -1178,8 +1186,7 @@ A child acquires into its owner's region: a task that acquires names
 `FLICK-T008`. Work kept until an owner closes requires `Fiber.Outlives` the
 same way: a finalizer (`Scope.add_finalizer`), the release of
 `Resource.acquire_release`, an event handler (`Events.listen`), the source
-of a background `Stream` or `Channel`, and the work a component starts with
-`Ui.on_mount` and `Ui.watch`, which runs until its instance unmounts.
+of a background `Stream` or `Channel`.
 
 ## Compared with Rust
 

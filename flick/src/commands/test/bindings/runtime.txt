@@ -71,12 +71,9 @@ same trieValuesWithPrefix validationMap2
 environment platformEnv platformVars
 files fileOpen fileRead fileReadHandle fileWrite
 seed testProperty
-varies atomAt atomClientOnly atomDerived atomFamily atomForget atomLoader atomLocal atomMutation
-varies atomOnServer atomPendingPure atomQuery atomQueryStream atomRoute atomSearchParam
-varies atomSerializableResult atomSerializableTask atomServing atomState atomStored atomTask
 varies atomicFieldCompareExchange atomicFieldFetchAdd atomicFieldFetchSub atomicFieldLoad
 varies atomicFieldStore atomicFieldSwap atomicRefCompareExchange atomicRefLoad atomicRefMake
 varies atomicRefSamePublication atomicRefStore atomicRefSwap atomicRefValue atomicRefVersion
-varies formDraft formError formFieldSpec formId formSpec formText formUnsafeField formValidate
+varies browserMount
 varies jsArrayFromList jsArrayMake jsArrayPush jsArraySet jsErrorMessage platformArgs processSpawn
 varies promiseCallback snapshot snapshotDefault timeout timeoutOption

@@ -12,6 +12,8 @@ use flick_ir::{Lift, TypeRef};
 use super::Lower;
 use crate::ir::{Expr, Param, Pat};
 use crate::syntax::cst::Node;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::syntax::kind::SyntaxKind as K;
 use crate::types::Range;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::types::lang;
@@ -153,6 +155,19 @@ impl Lower<'_> {
         {
             Vec::new()
         }
+    }
+
+    /// The declaration that derives the instance at `span`. None where a
+    /// constructor gives its own result type: its fields are not in terms of
+    /// the parameters of the declaration.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn deriving_decl(&self, root: &Node, span: Range) -> Option<&flick_ir::TypeDecl> {
+        let holds = |n: &&Node| n.range().0 <= span.0 && span.1 <= n.range().1;
+        let decl = root.nodes().find(holds)?;
+        let name = self.token_text(decl, K::Con)?;
+        let decl = self.typing.ir_type_decls.iter().find(|d| d.name == name)?;
+        let plain = decl.constructors.iter().all(|c| c.result_args.is_none());
+        plain.then_some(decl)
     }
 
     /// Lowers the pattern of a top-level `let` as [`Self::pattern_typed`]

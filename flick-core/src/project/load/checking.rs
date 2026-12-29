@@ -44,7 +44,7 @@ use crate::project::builtins::builtin_modules_of;
 #[cfg(feature = "native-project")]
 use crate::project::cache::Key as Hashed;
 use crate::project::config::{Checked, Config};
-use crate::project::{COMPANIONS, Project, companion_of};
+use crate::project::{COMPANIONS, Project, ReplSchemes, companion_of};
 use crate::resolve::{self, Interface, ModuleSyntax};
 use crate::resolve::{Header, Import, Item, ItemKind};
 use crate::sort::{sort_str_pairs, sort_strings, sort_unstable_dyn};
@@ -72,6 +72,8 @@ pub(super) use graph::levels;
 /// the same.
 #[derive(Default)]
 pub struct ModuleCache {
+    /// The live imports of each synthetic phrase during a REPL check.
+    pub(crate) repl_imports: BTreeMap<String, ReplSchemes>,
     #[cfg(not(target_arch = "wasm32"))]
     proof_search: Option<(PathBuf, types::ProofSearchRequest)>,
     entries: HashMap<PathBuf, (Key, Output, MemoryReads)>,
@@ -223,6 +225,7 @@ impl ModuleCache {
 struct Key {
     file: FileId,
     text: String,
+    repl_imports: Option<ReplSchemes>,
     /// The effective configuration, including programmatically supplied values.
     config: Option<Config>,
     /// The official packages whose built-in modules it sees.
@@ -315,6 +318,7 @@ impl Loader<'_> {
     }
 
     fn checking<'a>(&'a self, known: &'a Known) -> Checking<'a> {
+        let prove_contracts = self.mode == super::Mode::Prove;
         Checking {
             modules: &self.modules,
             sources: self.sources,
@@ -333,17 +337,17 @@ impl Loader<'_> {
             own_package_when: self.own_package_when,
             lowered: self.lowered.as_deref().unwrap_or(&[]),
             #[cfg(all(feature = "ide", not(target_arch = "wasm32")))]
-            observe_proofs: self.ide.is_some(),
+            observe_proofs: self.mode == super::Mode::Analyze,
             proving: self.modules.iter().any(Loaded::has_proofs) || self.has_selected_contracts(),
-            prove_contracts: self.prove_contracts,
-            selected: self.prove_contracts.then_some(&self.selected_roots),
+            prove_contracts,
+            selected: prove_contracts.then_some(&self.selected_roots),
             all_contracted: &self.all_contracted,
             verified_contracts: &self.verified_contracts,
             // a failed import leaves names unresolved, and the build fails anyway;
             // during proving, clean helper modules still lower so one failed
             // contract does not cascade spurious `T082` into unrelated modules
             lower: self.lowered.is_some()
-                && (self.prove_contracts
+                && (prove_contracts
                     || self.modules.iter().any(Loaded::has_proofs)
                     || !self
                         .diagnostics
@@ -351,9 +355,9 @@ impl Loader<'_> {
                         .any(|d| d.severity == Severity::Error)),
             // an editor's run drops IR unless a selected target/environment needs
             // it for reachable-use preflight (which needs no IR types); a check
-            // or build keeps full typed IR
+            // or build keeps full typed IR, including export types for --fix
             #[cfg(feature = "ide")]
-            cached_ir: if self.ide.is_some() {
+            cached_ir: if self.mode == super::Mode::Analyze {
                 if self.cache.as_ref().is_some_and(|c| c.keep_ir) {
                     CachedIr::Kept
                 } else if self.project.is_none_or(|p| !p.config.has_selected_target()) {

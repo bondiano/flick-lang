@@ -51,7 +51,8 @@ test("contextual effect, sql, and control keywords receive expected TextMate sco
   assert.ok(scopesFor("let x = unpack boxed as M, v in v", "unpack").includes("keyword.other.flick"));
   assert.ok(scopesFor("  server fn ping x = x", "server").includes("keyword.other.flick"));
   assert.ok(scopesFor("  server fn ping x = x", "fn").includes("keyword.other.flick"));
-  assert.ok(scopesFor("  component counter () =", "component").includes("keyword.other.flick"));
+  assert.ok(scopesFor("let view x = ui { text x }", "ui").includes("keyword.other.flick"));
+  assert.ok(!scopesFor("  component model", "component").includes("keyword.other.flick"));
   assert.ok(scopesFor('suite "Users" {', "suite").includes("keyword.other.flick"));
   assert.ok(scopesFor("proof same where same_type a a = refl", "proof").includes("keyword.other.flick"));
   assert.ok(scopesFor("proof same where same_type a a = refl", "same").includes("entity.name.function.flick"));

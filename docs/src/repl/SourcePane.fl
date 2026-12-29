@@ -5,34 +5,34 @@ import Bridge exposing (attributes)
 import Icons
 import State exposing (Model, SourceDiagnostic, Watch, info_output, tr)
 import Watches exposing (close_source, open_source, reload_pane, save_pane, watch_line)
-import Atom
+import Site
 import Int
 import Ui exposing (Ui, plugin ui)
 import Ui.Event
 
 /// Saves the pane's module and keeps the session, pane included, for a reload.
-save_source_pane : Atom.Writable Model ->{IO, Atom.Write, Async} Unit
+save_source_pane : Site.Port Model ->{IO, Async} Unit
 let save_source_pane model =
   save_pane model
   save_session model
 
 /// Saves the pane's module with a full reload, notes in the transcript what
 /// did not come back and keeps the session for a reload.
-reload_source_pane : Atom.Writable Model ->{IO, Atom.Write, Async} Unit
+reload_source_pane : Site.Port Model ->{IO, Async} Unit
 let reload_source_pane model =
   match reload_pane model with
   | None -> ()
   | Some report ->
     let input =
       tr
-        (Atom.current model).locale
+        (Site.snapshot model).locale
         "Source pane: Save anyway"
         "Панель исходника: сохранить всё равно"
     append_cell model input (info_output "reload" report)
     save_session model
 
 /// The toolbar button that opens and closes the source pane.
-source_toggle : Atom.Writable Model -> Model -> Ui
+source_toggle : Site.Port Model -> Model -> Ui
 let source_toggle model m =
   attributes
     [
@@ -46,7 +46,7 @@ let source_toggle model m =
           disabled = m.loading
           on_click =
             Ui.Event.latest (fun _ -> task {
-              if (Atom.current model).source_open then close_source model else open_source model
+              if (Site.snapshot model).source_open then close_source model else open_source model
             })
         }
         [Icons.edit, Ui.text (tr m.locale "Source" "Исходник")]))
@@ -54,7 +54,7 @@ let source_toggle model m =
 /// The pane holding the module `Scratch`: its editor, the accepted
 /// revision, what the last save found and every watch over it. A guest's
 /// pane shows the host's watches instead.
-source_pane : Atom.Writable Model -> Model -> Ui
+source_pane : Site.Port Model -> Model -> Ui
 let source_pane model m =
   if not m.source_open then
     Ui.with_host
@@ -83,7 +83,7 @@ let source_pane model m =
             Ui.with_host
               { ...Ui.host; id = Some "fr-source-revision"; role = Some "status" }
               span { class_name = "fr-source-revision" } (text (revision_text m))
-          Ui.with_host { ...Ui.host; id = Some "fr-source-cm" } (div { class_name = "fr-cm" })
+          Ui.with_host { ...Ui.host; id = Some "fr-source-cm"; data = [("flick-preserve", "")] } (div { class_name = "fr-cm" })
           paragraph
             text
               (tr
@@ -143,7 +143,7 @@ let guest_pane m =
   }
 
 /// What a refused save would break and the full reload that saves it anyway.
-incompatible_report : Atom.Writable Model -> Model -> Ui
+incompatible_report : Site.Port Model -> Model -> Ui
 let incompatible_report model m = ui {
   Ui.with_host
     { ...Ui.host; id = Some "fr-source-report"; role = Some "alert" }

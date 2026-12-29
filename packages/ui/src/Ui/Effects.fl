@@ -1,0 +1,148 @@
+/// Effect descriptions for an in-memory root. Planning is pure. The host
+/// publishes the new state before invoking the driver, including during close.
+module Ui.Effects exposing (
+  Key,
+  Source,
+  Change(..),
+  Driver,
+  Activity,
+  empty,
+  commands,
+  sources,
+  reconcile,
+  schedule,
+  complete,
+  shutdown,
+  timeline,
+  since,
+  starts_at,
+  interpret,
+)
+
+import Ui.Command as Cmd
+import Ui.Core exposing (InstanceScope)
+import Effect
+
+type alias Key = { owner : InstanceScope; name : String }
+type alias Source = { id : Int; key : Key }
+
+/// Drivers implement synchronous interruption and join. A driver may start
+/// an external operation, retaining its handle under the supplied run ID.
+type Change cmd =
+  | Start (Cmd.Run cmd)
+  | Interrupt Int
+  | Join Int
+  | Listen Source
+  | Unlisten Source
+  | Report InstanceScope String
+  deriving Eq, Show
+
+/// Command names and policies are declared once per application. Sources
+/// with an unchanged (owner, name) retain their original subscription.
+type alias Driver model cmd = {
+  root : InstanceScope
+  describe : cmd -> Cmd.Request cmd
+  subscriptions : model -> List Key
+  perform : Change cmd ->{State} Unit
+}
+
+type alias Activity cmd = {
+  commands : Cmd.StateOf cmd
+  sources : List Source
+  next : Int
+  owners : List InstanceScope
+  events : List (Int, Change cmd)
+}
+
+empty : Activity cmd
+let empty = { commands = Cmd.empty; sources = []; next = 0; owners = []; events = [] }
+
+commands : Activity cmd -> Cmd.StateOf cmd
+let commands = .commands
+
+sources : Activity cmd -> List Source
+let sources = .sources
+
+/// Sequence positions refer to the triggering delivery. Mount precedes entry zero.
+timeline : Activity cmd -> List (Int, Change cmd)
+let timeline activity = List.reverse activity.events
+
+since : Activity cmd -> Activity cmd -> List (Change cmd)
+let since before after =
+  let count = List.length after.events - List.length before.events
+  List.map (fun (_, change) -> change) (List.reverse (List.take count after.events))
+
+record : Int -> Change cmd -> Activity cmd -> Activity cmd
+let record seq change st = { ...st; events = List.append [(seq, change)] st.events }
+
+observe : Int -> Activity cmd -> Cmd.Event cmd -> Activity cmd
+let observe seq st = fun
+  | Cmd.Started run -> record seq (Start run) st
+  | Cmd.Ended id Cmd.Interrupted -> record seq (Join id) (record seq (Interrupt id) st)
+  | Cmd.Ended id _ -> record seq (Join id) st
+  | Cmd.Ignored _ -> st
+  | Cmd.Overflow request -> record seq (Report request.owner ("overflow: " ++ request.name)) st
+
+advance : Int -> Cmd.StateOf cmd -> Activity cmd -> Activity cmd
+let advance seq next st =
+  let changes = List.drop (List.length (Cmd.history st.commands)) (Cmd.history next)
+  List.fold_left (observe seq) { ...st; commands = next } changes
+
+schedule : Int -> Cmd.Request cmd -> Activity cmd -> Activity cmd
+let schedule seq request st =
+  if List.any (== request.owner) st.owners then
+    advance seq (Cmd.submit request st.commands) st
+  else
+    st
+
+complete : Int -> Cmd.Run cmd -> Option String -> Activity cmd -> Activity cmd
+let complete seq run failure st =
+  match failure with
+  | None -> advance seq (Cmd.finish run.id st.commands) st
+  | Some reason ->
+    let ended = advance seq (Cmd.fail run.id reason st.commands) st
+    record seq (Report run.request.owner reason) ended
+
+listen : Int -> Activity cmd -> Key -> Activity cmd
+let listen seq st key =
+  if List.any (_.key == key) st.sources || not (List.any (== key.owner) st.owners) then
+    st
+  else
+    let source = { id = st.next; key }
+    let sources = List.append st.sources [source]
+    record seq (Listen source) { ...st; sources; next = st.next + 1 }
+
+/// Revoke missing sources first, then cancel owned work before providers
+/// release. New keys get fresh tickets, so a late item cannot hit a replacement.
+reconcile : Int -> List InstanceScope -> List Key -> Activity cmd -> Activity cmd
+let reconcile seq owners keys st =
+  let keep = fun source -> List.any (== source.key.owner) owners && List.any (== source.key) keys
+  let (sources, stale) = List.partition keep st.sources
+  let stop = fun acc source -> record seq (Unlisten source) acc
+  let by_depth = List.sort_with (0 - List.length _.key.owner.path) stale
+  let cleared = List.fold_left stop { ...st; sources; owners } by_depth
+  let remove = fun acc owner ->
+    if List.any (== owner) owners then acc else advance seq (Cmd.revoke owner acc.commands) acc
+  let revoked = List.fold_left remove cleared st.owners
+  List.fold_left (listen seq) revoked keys
+
+shutdown : Int -> Activity cmd -> Activity cmd
+let shutdown seq st =
+  let cleared = reconcile seq [] [] st
+  advance seq (Cmd.close cleared.commands) cleared
+
+/// Keep the failure channel separate from the driver. In particular a
+/// failed Start or Listen cannot leave a phantom resource in the root.
+interpret : Driver model cmd -> Change cmd ->{State} Result String Unit
+let interpret driver change = Effect.catch_defect Err (task { Ok (driver.perform change) })
+
+/// Commands admitted at a delivery, including a queued run it promoted.
+starts_at : Int -> Activity cmd -> List cmd
+let starts_at seq st =
+  let events = List.take_while (fun (at, _) -> at == seq) st.events
+  List.filter_map
+    (fun
+      | (_, Start run) -> Some run.request.value
+      | _ -> None
+    )
+    (List.reverse events)

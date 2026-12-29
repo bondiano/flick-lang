@@ -172,7 +172,7 @@ pub struct Package {
     /// `hooks = ["emit", "ir"]`: the stages of a build its plugin takes part
     /// in besides blocks.
     pub hooks: Vec<String>,
-    /// `watch = ["Ui.Event.queue", "*.parse"]`: the names whose places of
+    /// `watch = ["Jobs.Pending.queue", "*.parse"]`: the names whose places of
     /// call its plugin checks, each `Module.name` or `*.name` for the name
     /// of any module; a service, `Module.Service`, whose signatures it is
     /// told of; or a tag: `@maker`, for the values it reaches, or `@cell`.

@@ -49,13 +49,7 @@ fn the_summary_reads_each_built_in_item_as_its_ir() {
                 if let ItemKind::Foreign(f) = &item.kind {
                     let shown = f.source_name.as_deref().unwrap_or(&f.name);
                     assert_eq!(summary.foreign_name(at), Some(shown));
-                    for ui in [None, Some("react")] {
-                        assert_eq!(
-                            summary.needs_adapter(at, ui),
-                            needs_adapter(f, ui),
-                            "{shown}"
-                        );
-                    }
+                    assert_eq!(summary.needs_adapter(at), needs_adapter(f), "{shown}");
                 } else {
                     assert_eq!(summary.foreign_name(at), None);
                 }

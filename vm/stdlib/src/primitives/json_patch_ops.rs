@@ -278,7 +278,10 @@ pub(super) fn apply_one(
     op: &PatchOp,
     fuel: Fuel<'_>,
 ) -> Result<Result<Value, String>, Error> {
-    charge(fuel, 1)?;
+    if let Err(err) = charge(fuel, 1) {
+        heap.drop_value(doc)?;
+        return Err(err);
+    }
     let path = op.path();
     let kind = op.kind_name();
     if path.is_empty() {

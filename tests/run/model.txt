@@ -26,8 +26,10 @@ codegen/local_generic
 codegen/bounded_buffer
 codegen/implicit_regions
 codegen/local_array
+stdlib/map_proven
 stdlib/mutable_array
 stdlib/index_proven
+stdlib/binary_search_proven
 codegen/local_helper_region
 codegen/local_helpers
 codegen/local_row_spread
@@ -79,6 +81,7 @@ codegen/gadt
 codegen/gadt_rows
 codegen/type_literals
 codegen/waiting_fields
+codegen/waiting_calls
 codegen/computed_patch
 codegen/gadt_dicts
 codegen/gadt_index_calls
@@ -118,6 +121,7 @@ runtime/arena_budget
 runtime/arena_budget_release
 runtime/buffer_pool
 runtime/buffer_ranges
+runtime/named_callbacks
 runtime/static_area
 runtime/static_table
 codegen/loops_state
@@ -190,4 +194,8 @@ stdlib/effect/trie
 codegen/as_patterns
 codegen/compound_assign
 codegen/private_recursion
+codegen/library_loops
 machine/upload
+ui/registry
+ui/store
+ui/sync_data

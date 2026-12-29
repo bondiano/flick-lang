@@ -1,469 +1,134 @@
-/// `Ui` describes elements and event handlers. Building it runs no handlers
-/// and reads no state. `Ui.Dom.mount` renders it with React and runs each
-/// event as a task under its handler's policy (`Action`, `Ui.Event`).
-/// Inside `ui { … }`, omit the `Ui.` prefix. A `Component p` takes props
-/// directly: `badge props` means `Ui.component badge props`.
-@when "js"
-module Ui exposing (
-  ..,
-  Ui,
-  Lifecycle,
-  Setup,
-  Renderer,
-  Component,
-  SafeUrl,
-  SanitizedHtml,
-  safe_url,
-  trusted_html,
-)
+/// Pure markup for `ui { … }`. Each element is a portable MVU node,
+/// and each handler maps an event to a command request without running it.
+module Ui exposing (..)
 
-import Atom
-import Fiber
-import Host
-import Ui.Core exposing (Component, Lifecycle, Renderer, Setup)
-import Ui.Node exposing (Ui)
-import Ui.Safe exposing (SafeUrl, SanitizedHtml, safe_url, trusted_html)
-import List
-import NonEmpty
+import Ui.Node as N
+import Ui.Event as Event
+import Ui.Url as Url
 
-@label component
-/// A task per DOM event with snapshot `s`. Create one with
-/// `Ui.Event.exhaust`, `latest`, `queue`, `concurrent` or their `Action`
-/// forms, each with a concurrency policy. No fire-and-forget. The task writes atoms
-/// and uses the browser services required by `Ui.Dom.mount`. It supplies
-/// other services and handles errors itself.
-type Handler s
+/// A nominal child type lets the `ui` block group indented siblings. The
+/// wrapper contains a portable node and has no state or renderer of its own.
+type Ui = Tree (N.Node Event.Action)
 
-/// An inert copy of a DOM click: button (0 primary, 1 wheel, 2 secondary)
-/// and held modifiers Alt (Option), Control, Shift and Meta (Command, Windows).
-type alias ClickSnapshot = { button : Int; alt : Bool; ctrl : Bool; shift : Bool; meta : Bool }
+/// Use the same portable node for HTML rendering and browser attachment.
+to_node : Ui -> N.Node Event.Action
+let to_node (Tree node) = node
 
-/// The text of an input after an edit.
-type alias InputSnapshot = {
-  /// The whole text, as the input holds it now.
-  value : String
-}
-
-/// A tab of `tabs`: a label and its content.
-type Tab
+type alias Handler snapshot = Event.Handler snapshot
+type alias ClickSnapshot = Unit
+type alias InputSnapshot = { value : String }
 
 /// The props of `div`, `span` and `pre`.
 type alias ElementProps = {
-  /// The CSS classes of the element, separated by spaces: its `class`
-  /// attribute.
+  /// The CSS classes of the element, separated by spaces.
   class_name : String
 }
 
-/// The props of `link`.
-type alias LinkProps = {
-  /// Where the link goes: a URL with a safe scheme, or a relative one.
-  href : SafeUrl
-}
+type alias ButtonProps = { disabled : Bool; on_click : Handler ClickSnapshot }
+type alias InputProps = { value : String; placeholder : String; on_input : Handler InputSnapshot }
 
-/// The props of `image`: a safe or relative URL, alternative text and CSS classes.
-type alias ImageProps = { src : SafeUrl; alt : String; class_name : String }
-
-/// The handler for `form` submission via Enter or `submit` without reloading.
-type alias FormProps c = { on_submit : (Handler Unit)^c }
-
-/// The props of `submit`.
-type alias SubmitProps = { disabled : Bool }
-
-/// A `route_link`'s `Atom.route` state, URL mapping and destination page.
-type alias RouteLinkProps a = { route : Atom.Writable a; url : Url a; to : a }
-
-/// The props of `tabs`.
-type alias TabsProps = {
-  /// The tab shown, counting from 0.
-  selected : Int
-}
-
-/// The props of `button`.
-type alias ButtonProps c = {
-  /// Whether the button is greyed out and ignores clicks.
-  disabled : Bool
-  /// What runs on each click, with a copy of it.
-  on_click : (Handler ClickSnapshot)^c
-}
-
-/// The props of `input`.
-type alias InputProps c = {
-  /// The initial text: later edits do not reset it.
-  value : String
-  /// The hint shown while the input is empty.
-  placeholder : String
-  /// What runs after each edit, with the new text.
-  on_input : (Handler InputSnapshot)^c
-}
-
-/// The props of `select`: every field speaks of the same `a`.
-type alias SelectProps a c = {
-  /// The choices, in the order they are listed.
-  items : List a
-  /// The item shown as chosen, if any: the one with its `key`.
-  selected : Option a
-  /// What tells the items apart: their React key, which finds `selected`.
-  key : (a -> String)^c
-  /// How an item is shown in the list.
-  render_item : (a -> Ui^c)^c
-  /// What runs when an item is chosen, with that item.
-  on_change : (Handler a)^c
-}
-
-/// The named places of `panel`.
-type alias PanelSlots c = {
-  /// The top of the panel.
-  header : Ui^c
-  /// The content of the panel.
-  body : Ui^c
-  /// The bottom of the panel, when there is one.
-  footer : Option (Ui^c)
-}
-
-/// Text through the text channel: markup in it stays text.
 text : String -> Ui
-foreign pure text from "flick:ui/react" "uiText"
+let text value = Tree (N.text value)
 
-/// No node at all.
 empty : Ui
-let empty = fragment []
+let empty = Tree N.empty
 
-/// Groups children in order without adding an enclosing DOM element.
-fragment : List (Ui^c) -> Ui^c
-foreign pure fragment from "flick:ui/react" "uiFragment"
-  retention call
+fragment : List Ui -> Ui
+let fragment children = Tree (N.fragment (List.map to_node children))
 
-/// Builds one node per item in order, for computed children inside
-/// `ui { … }`. Use `keyed` for each node in a changing list.
-each : List a -> (a -> Ui^c) -> Ui^c
+each : List a -> (a -> Ui) -> Ui
 let each items node = fragment (List.map node items)
 
-/// The node, or nothing.
-optional : Option (Ui^c) -> Ui^c
-foreign pure optional from "flick:ui/react" "uiOptional"
-  retention call
+keyed : String -> Ui -> Ui
+let keyed key child = Tree (N.keyed key (to_node child))
 
-/// The React key of a node in a dynamic list: metadata, not a prop.
-keyed : String -> Ui^c -> Ui^c
-foreign pure keyed from "flick:ui/react" "uiKeyed"
-  retention call
+tag : String -> List (String, String) -> List Ui -> Ui
+let tag name attrs children =
+  let pairs = List.map (fun (key, value) -> { name = key; value }) attrs
+  Tree (N.element (N.Html name) pairs [] (List.map to_node children))
 
-/// A block container (`div`) with CSS classes and children.
-div : ElementProps -> List (Ui^c) -> Ui^c
-foreign pure div from "flick:ui/react" "uiDiv"
-  retention call
+class_attrs : ElementProps -> List (String, String)
+let class_attrs props = if props.class_name == "" then [] else [("class", props.class_name)]
 
-/// An inline container (`span`) with CSS classes and children.
-span : ElementProps -> List (Ui^c) -> Ui^c
-foreign pure span from "flick:ui/react" "uiSpan"
-  retention call
+div : ElementProps -> List Ui -> Ui
+let div props = tag "div" (class_attrs props)
 
-/// A paragraph (`p`) of inline nodes.
-paragraph : List (Ui^c) -> Ui^c
-foreign pure paragraph from "flick:ui/react" "uiParagraph"
-  retention call
+span : ElementProps -> List Ui -> Ui
+let span props = tag "span" (class_attrs props)
 
-/// A level-one heading (`h1`). Use `heading_at` for other levels.
-heading : List (Ui^c) -> Ui^c
-foreign pure heading from "flick:ui/react" "uiHeading"
-  retention call
+pre : ElementProps -> List Ui -> Ui
+let pre props = tag "pre" (class_attrs props)
 
-/// An unordered list (`ul`). Build each child with `item`.
-list : List (Ui^c) -> Ui^c
-foreign pure list from "flick:ui/react" "uiList"
-  retention call
+paragraph : List Ui -> Ui
+let paragraph = tag "p" []
 
-/// A list item (`li`) for use inside a list.
-item : List (Ui^c) -> Ui^c
-foreign pure item from "flick:ui/react" "uiItem"
-  retention call
+type Level = H1 | H2 | H3 | H4 | H5 | H6
 
-/// A button that invokes `on_click` with a click snapshot when enabled. Use
-/// `submit` for a button that submits an enclosing form.
-button : ButtonProps c -> List (Ui^c) -> Ui^c
-foreign pure button from "flick:ui/react" "uiButton"
-  retention call
+heading_at : Level -> List Ui -> Ui
+let heading_at = fun
+  | H1 -> tag "h1" []
+  | H2 -> tag "h2" []
+  | H3 -> tag "h3" []
+  | H4 -> tag "h4" []
+  | H5 -> tag "h5" []
+  | H6 -> tag "h6" []
 
-/// A text input; it has no children.
-input : InputProps c -> Ui^c
-foreign pure input from "flick:ui/react" "uiInput"
-  retention call
+heading : List Ui -> Ui
+let heading = heading_at H2
 
-/// A text area of several lines; like `input`, `value` is the initial text.
-textarea : InputProps c -> Ui^c
-foreign pure textarea from "flick:ui/react" "uiTextarea"
-  retention call
+list : List Ui -> Ui
+let list = tag "ul" []
 
-/// Preformatted text: spaces and line breaks are kept.
-pre : ElementProps -> List (Ui^c) -> Ui^c
-foreign pure pre from "flick:ui/react" "uiPre"
-  retention call
+item : List Ui -> Ui
+let item = tag "li" []
 
-/// A browser link to a safe URL. Use `route_link` for atom-backed navigation.
-link : LinkProps -> List (Ui^c) -> Ui^c
-foreign pure link from "flick:ui/react" "uiLink"
-  retention call
+button : ButtonProps -> List Ui -> Ui
+let button props children =
+  let disabled = if props.disabled then [{ name = "disabled"; value = "" }] else []
+  Tree
+    (N.element
+      N.Button
+      ([{ name = "type"; value = "button" }] ++ disabled)
+      [N.on_click (props.on_click ())]
+      (List.map to_node children))
 
-/// A link inside the app: a plain left click writes `to` to `route`, which
-/// pushes its URL without a reload; other clicks, and markup without a
-/// client, follow its `href`, `Route.print url to`.
-route_link : RouteLinkProps a -> List (Ui^c) -> Ui^c
-foreign pure route_link from "flick:ui/react" "uiRouteLink"
-  retention call
+control : N.ElementKind -> InputProps -> Ui
+let control name props =
+  Tree
+    (N.element
+      name
+      [
+        { name = "value"; value = props.value },
+        { name = "placeholder"; value = props.placeholder },
+      ]
+      [N.on_input (props.on_input { value = _ })]
+      [])
 
-/// A navigation landmark (`nav`) with CSS classes.
-nav : ElementProps -> List (Ui^c) -> Ui^c
-foreign pure nav from "flick:ui/react" "uiNav"
-  retention call
+input : InputProps -> Ui
+let input = control N.Input
 
-/// A footer with CSS classes and children.
-footer : ElementProps -> List (Ui^c) -> Ui^c
-foreign pure footer from "flick:ui/react" "uiFooter"
-  retention call
+textarea : InputProps -> Ui
+let textarea = control (N.Html "textarea")
 
-/// A `fieldset` grouping related controls with CSS classes.
-fieldset : ElementProps -> List (Ui^c) -> Ui^c
-foreign pure fieldset from "flick:ui/react" "uiFieldset"
-  retention call
+safe_url : String -> Option String
+let safe_url href = if Url.safe_url href then Some href else None
 
-/// The `i` element of an icon font, which its classes name.
-icon : ElementProps -> Ui
-foreign pure icon from "flick:ui/react" "uiIcon"
+link : { href : String } -> List Ui -> Ui
+let link props = tag "a" [("href", props.href)]
 
-/// A thematic break, `hr`.
-hr : Ui
-foreign pure hr from "flick:ui/react" "uiHr"
+attributes : List (String, String) -> Ui -> Ui
+let attributes pairs node =
+  match to_node node with
+  | N.Element spec ->
+    let extra = List.map (fun (name, value) -> { name; value }) pairs
+    let names = List.map .name extra
+    let keep = List.filter (fun attr -> not (List.contains attr.name names)) spec.attrs
+    Tree (N.Element { ...spec; attrs = extra ++ keep })
+  | _ -> node
 
-/// An image from a safe URL, with alternative text.
-image : ImageProps -> Ui
-foreign pure image from "flick:ui/react" "uiImage"
+inline_code : String -> String -> Ui
+let inline_code class_name value = tag "code" (class_attrs { class_name }) [text value]
 
-/// On submit, calls `on_submit` and cancels browser submission. Use
-/// `submit` for its submit button.
-form : FormProps c -> List (Ui^c) -> Ui^c
-foreign pure form from "flick:ui/react" "uiForm"
-  retention call
-
-/// The button that submits the `form` around it.
-submit : SubmitProps -> List (Ui^c) -> Ui^c
-foreign pure submit from "flick:ui/react" "uiSubmit"
-  retention call
-
-/// Trusted HTML, inside a `div`.
-html : SanitizedHtml -> Ui
-foreign pure html from "flick:ui/react" "uiHtml"
-
-/// A listbox of `items`; choosing one runs `on_change` with it.
-select : SelectProps a c -> Ui^c
-foreign pure select from "flick:ui/react" "uiSelect"
-  retention call
-
-/// Header, body and an optional footer, each in its place.
-panel : PanelSlots c -> Ui^c
-foreign pure panel from "flick:ui/react" "uiPanel"
-  retention call
-
-/// A label and the content shown when its tab is selected.
-tab : String -> Ui^c -> Tab^c
-foreign pure tab from "flick:ui/react" "uiTab"
-  retention call
-
-/// At least one tab; `selected` counts from 0.
-tabs : TabsProps -> NonEmpty.NonEmpty (Tab^c) -> Ui^c
-foreign pure tabs from "flick:ui/react" "uiTabs"
-  retention call
-
-/// Passes props unchanged to an opaque React component. Inside `ui { … }`,
-/// `value props` inserts this operation when `value` is a `Component p`.
-component : Component p -> p -> Ui
-foreign pure component from "flick:ui/react" "uiComponent"
-
-/// `Ui.Dom.mount` with a renderer factory, called when this call starts,
-/// instead of a DOM container. The elements here are still DOM ones.
-mount_with :
-  Renderer ->
-  (Failure none ->{r} Unit)^c ->
-  Ui^c ->{IO, Async, Atom.Registry, Atom.Write, ...Host.BrowserLive | r}
-  Never
-foreign effect mount_with from "flick:ui/react" "uiMountWith"
-  retention call
-
-@label component
-/// A component that reads atoms while it renders: React renders it again
-/// when one of them changes, or when its props do.
-type View p
-
-@maker
-/// The component of `render`.
-view : (p ->{Atom.Read} Ui^c)^c -> (View p)^c
-foreign pure view from "flick:ui/react" "uiView"
-  retention call
-
-/// A DOM element of a component instance, of the tag `t`: its setup makes
-/// it with `element`, a render binds it to a node with `input_at`,
-/// `textarea_at`, `button_at` or `div_at`, and a task reaches the node
-/// through `Document`. React's `useRef`, for the DOM alone.
-type Element t
-
-/// The tag of an `input`.
-type Input
-
-/// The tag of a `textarea`.
-type Textarea
-
-/// The tag of a `button`.
-type Button
-
-/// The tag of a `div`.
-type Div
-
-/// An element with no mounted node: before its instance renders it, after
-/// it unmounts, or with a renderer without a DOM.
-type error Detached = Detached
-
-/// Where a node is on the page, in CSS pixels.
-type alias Rect = { width : Float; height : Float; top : Float; left : Float }
-
-/// The live document of a root: the nodes of elements. A root provides it
-/// to the tasks of its handlers and instances; a server renders without it.
-service Document =
-  /// Moves the keyboard focus to the node.
-  focus : forall t d. (Element t)^d ->{; Detached} Unit
-  /// Takes the keyboard focus away from the node.
-  blur : forall t d. (Element t)^d ->{; Detached} Unit
-  /// Scrolls the page until the node is in view.
-  scroll_into_view : forall t d. (Element t)^d ->{; Detached} Unit
-  /// The node's place on the page.
-  measure : forall t d. (Element t)^d ->{; Detached} Rect
-
-/// A fresh element, not bound to a node yet.
-handle : Unit -> Element t
-foreign pure handle from "flick:ui/react" "uiElementHandle"
-  arity 1
-
-/// An element of the instance whose setup makes it.
-element : Unit ->{Setup s} (Element t)^{s}
-let element () = Setup.own (handle ())
-
-/// `input props` whose node is `element`'s.
-input_at : (Element Input)^d -> InputProps c -> Ui^(c + d)
-foreign pure input_at from "flick:ui/react" "uiInputAt"
-  retention call
-
-/// `textarea props` whose node is `element`'s.
-textarea_at : (Element Textarea)^d -> InputProps c -> Ui^(c + d)
-foreign pure textarea_at from "flick:ui/react" "uiTextareaAt"
-  retention call
-
-/// `button props children` whose node is `element`'s.
-button_at : (Element Button)^d -> ButtonProps c -> List (Ui^c) -> Ui^(c + d)
-foreign pure button_at from "flick:ui/react" "uiButtonAt"
-  retention call
-
-/// `div props children` whose node is `element`'s.
-div_at : (Element Div)^d -> ElementProps -> List (Ui^c) -> Ui^(c + d)
-foreign pure div_at from "flick:ui/react" "uiDivAt"
-  retention call
-
-/// Moves the keyboard focus to `element`'s node.
-focus : (Element t)^d ->{Document; Detached} Unit
-let focus element = Document.focus element
-
-/// Takes the keyboard focus away from `element`'s node.
-blur : (Element t)^d ->{Document; Detached} Unit
-let blur element = Document.blur element
-
-/// Scrolls the page until `element`'s node is in view.
-scroll_into_view : (Element t)^d ->{Document; Detached} Unit
-let scroll_into_view element = Document.scroll_into_view element
-
-/// Where `element`'s node is on the page.
-measure : (Element t)^d ->{Document; Detached} Rect
-let measure element = Document.measure element
-
-/// The component whose instances run `setup` once, when they mount, and
-/// render with what it made, which has the instance's region `s`.
-stateful : (forall s. p ->{Setup s} (p ->{Atom.Read} Ui^{s | c})^{s | c})^c -> (View p)^c
-foreign pure stateful from "flick:ui/react" "uiStateful"
-  retention call
-
-/// `task` as work of an instance of region `s`: it starts after the
-/// instance mounts, and its unmount interrupts it, so what it uses
-/// outlives `s`. It runs with the browser's host services, those the
-/// caller of `Ui.Dom.mount` provides the root.
-mounted :
-  Fiber.Outlives c s =>
-  (Eff {IO, Async, Atom.Write, Document, ...Host.BrowserLive} none Unit)^c -> (Lifecycle s)^c
-foreign pure mounted from "flick:ui/react" "uiMounted"
-  retention call
-
-/// Runs `task` in a component's `setup` once the instance mounts, as a
-/// task of the root: its unmount interrupts it and waits for it, and a
-/// defect goes to the root's supervisor. React's `useEffect` without
-/// dependencies, run once per instance. What `task` uses outlives the
-/// instance.
-on_mount :
-  Fiber.Outlives c s =>
-  (Eff {IO, Async, Atom.Write, Document, ...Host.BrowserLive} none Unit)^c ->{Setup s} Unit
-let on_mount work = Setup.start (mounted work)
-
-/// `run` of what `read` reads as work of an instance of region `s`, again
-/// whenever it changes; what `read` and `run` use outlives `s`.
-watched :
-  Fiber.Outlives c s =>
-  (Unit ->{Atom.Read} a)^c ->
-  (a -> (Eff {IO, Async, Atom.Write, Document, ...Host.BrowserLive} none Unit)^c)^c ->
-  (Lifecycle s)^c
-foreign pure watched from "flick:ui/react" "uiWatched"
-  retention call
-
-/// Runs `run` of the value `read` computes in a component's `setup` once
-/// the instance mounts, and again whenever an atom `read` read changes; it
-/// interrupts the previous run and waits for it first, and the unmount
-/// interrupts the last one. The dependencies are the atoms read, not a
-/// list. What `read` and `run` use outlives the instance.
-watch :
-  Fiber.Outlives c s =>
-  (Unit ->{Atom.Read} a)^c ->
-  (a -> (Eff {IO, Async, Atom.Write, Document, ...Host.BrowserLive} none Unit)^c)^c ->{Setup s}
-  Unit
-let watch read run = Setup.start (watched read run)
-
-@maker
-/// The component named `name` in React's developer tools.
-named : String -> (View p)^c -> (View p)^c
-foreign pure named from "flick:ui/react" "uiNamed"
-  retention call
-
-/// The component with the props `props`.
-render : (View p)^c -> p^c -> Ui^c
-foreign pure render from "flick:ui/react" "uiRender"
-  retention call
-
-/// The props of a field bound to a state.
-type alias FieldProps c = {
-  /// The state the field shows and each keystroke writes.
-  bind : Atom.Writable String
-  /// The hint shown while the field is empty.
-  placeholder : String
-  /// What runs as a task after each edit, once `bind` is written.
-  on_input : Option ((Handler InputSnapshot)^c)
-}
-
-/// An input showing the state `bind`. Each keystroke writes it at once,
-/// inside the browser's event, so the caret and an IME composition stay
-/// where the user left them; a write to the state from elsewhere, a reset,
-/// shows in the field. `on_input` then runs as a task.
-field : FieldProps c -> Ui^c
-foreign pure field from "flick:ui/react" "uiField"
-  retention call
-
-/// A text area bound to a state as `field` is.
-field_area : FieldProps c -> Ui^c
-foreign pure field_area from "flick:ui/react" "uiFieldArea"
-  retention call
-
-/// How a live region announces its changes.
 type Live = Polite | Assertive | Off
   deriving Eq, Show
 
@@ -534,34 +199,42 @@ let host = {
   input_type = None
 }
 
-/// The element `node` with the host attributes `attrs`; `data` names are
-/// lowercase letters, digits and hyphens, written `data-<name>`. On a
-/// `field` or `field_area` they go on its input or text area. Another node
-/// that is not an element is a defect.
-with_host : Host -> Ui^c -> Ui^c
-foreign pure with_host from "flick:ui/react" "uiWithHost"
-  retention call
+optional_attr : String -> (a -> String) -> Option a -> List (String, String)
+let optional_attr name render = fun
+  | Some value -> [(name, render value)]
+  | None -> []
 
-/// The level of a heading, `h1` to `h6`.
-type Level = H1 | H2 | H3 | H4 | H5 | H6
-  deriving Eq, Show
+live_text : Live -> String
+let live_text = fun
+  | Polite -> "polite"
+  | Assertive -> "assertive"
+  | Off -> "off"
 
-/// A heading of the level.
-heading_at : Level -> List (Ui^c) -> Ui^c
-foreign pure heading_at from "flick:ui/react" "uiHeadingAt"
-  retention call
+input_text : InputType -> String
+let input_text = fun
+  | TextInput -> "text"
+  | PasswordInput -> "password"
+  | EmailInput -> "email"
 
-@maker
-/// A view whose render may read tasks with `Atom.ready`: while one loads
-/// it shows `fallback`, and when one failed it shows `failed` of the
-/// failure, so each error of `x` has a place to go.
-suspended : (Failure x -> Ui^c)^c -> Ui^c -> (p ->{Atom.Read; x} Ui^c)^c -> (View p)^c
-foreign pure suspended from "flick:ui/react" "uiSuspended"
-  retention call
-
-/// A view of a task atom, its props: `fallback` while it loads, `failed`
-/// of its failure, `render` of its value. It is `suspended` reading one task.
-awaiting :
-  (Failure e -> Ui^c)^c -> Ui^c -> (a ->{Atom.Read} Ui^c)^c -> (View (Atom.Atom (Atom.Async a e)))^c
-let awaiting failed fallback render =
-  suspended failed fallback (fun atom -> render (Atom.ready atom))
+with_host : Host -> Ui -> Ui
+let with_host h =
+  let string = identity
+  let bool = fun value -> if value then "true" else "false"
+  let switch = fun value -> if value then "on" else "off"
+  attributes
+    (optional_attr "id" string h.id
+      ++ optional_attr "class" string h.class_name
+      ++ optional_attr "role" string h.role
+      ++ optional_attr "aria-label" string h.aria_label
+      ++ optional_attr "aria-describedby" string h.aria_describedby
+      ++ optional_attr "aria-hidden" bool h.aria_hidden
+      ++ optional_attr "aria-invalid" bool h.aria_invalid
+      ++ optional_attr "aria-pressed" bool h.aria_pressed
+      ++ optional_attr "aria-live" live_text h.aria_live
+      ++ optional_attr "tabindex" show h.tab_index
+      ++ optional_attr "autocapitalize" switch h.auto_capitalize
+      ++ optional_attr "autocorrect" switch h.auto_correct
+      ++ optional_attr "wrap" (fun value -> if value then "soft" else "off") h.wrap
+      ++ optional_attr "name" string h.name
+      ++ optional_attr "type" input_text h.input_type
+      ++ List.map (fun (name, value) -> ("data-" ++ name, value)) h.data)

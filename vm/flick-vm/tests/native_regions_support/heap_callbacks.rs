@@ -13,7 +13,7 @@ use super::native_regions_support::lower_source;
 const MODULE: &str = "Regions.Callbacks";
 
 const SRC: &str = r#"
-module Regions.Callbacks exposing (folded, sorted, looked_for, joined, raised, within, long)
+module Regions.Callbacks exposing (folded, sorted, looked_for, joined, raised, within, mapped, long, passes)
 
 import BigInt
 import Fail
@@ -82,25 +82,61 @@ let within n =
   let items = List.range 0 n
   List.fold_left (fun a x -> List.fold_left (fun b y -> (b * 7 + same y * x) % 1009) a items) n items
 
+renamed : Int -> List Row -> List Row
+let renamed n rows = List.map (fun r -> { ...r; id = same r.id * 3 + n }) rows
+
+// lists that nothing else has, that something else has too, and parts of one
+remapped : Int -> (List Row, List Row, List Row, List (List Int), List Int)
+let remapped n =
+  let rows = List.map row (List.range 0 n)
+  let own = renamed 1 (renamed n rows)
+  let both = List.append own (renamed 2 (List.drop 1 own))
+  let part = renamed 3 (List.take 2 (renamed 4 own))
+  let nested = List.map (fun x -> List.map (fun y -> same y + x) (List.range 0 x)) (List.range 0 n)
+  (rows, both, part, nested, List.map_indexed (fun i r -> i * r.id) (renamed 5 both))
+
+mapped : Int ->{IO} (List Row, List Row, List Row, List (List Int), List Int)
+let mapped n =
+  Host.raw_stdout_line "run"
+  remapped n
+
+type alias Wide = { a : Int; b : Int; c : Int; d : Int; e : Int; f : Int; g : Int; h : Int }
+
+// native code goes from the first list to the last without a way out
+passed : Int -> Int -> List Wide
+let rec passed again count =
+  let wide i = { a = i; b = count; c = i; d = count; e = i; f = count; g = i; h = count }
+  if again > 0 then passed (again - 1) count
+  else gone count (List.map wide (List.range 0 1000))
+
+gone : Int -> List Wide -> List Wide
+let rec gone k rows = if k == 0 then rows else gone (k - 1) (List.map (fun r -> { ...r; a = r.a + 1 }) rows)
+
+passes : Int ->{IO} Int
+let passes n =
+  Host.raw_stdout_line "run"
+  List.fold_left (fun a r -> (a * 7 + r.a) % 1009) 0 (passed 3 n)
+
 long : Int ->{IO} Int
 let long n =
   Host.raw_stdout_line "run"
   List.fold_left (fun a x -> (a * 31 + same x * n + a / 7) % 1000003) 0 (List.range 0 20000)
 "#;
 
-const FUNCTIONS: [&str; 6] = [
+const FUNCTIONS: [&str; 7] = [
     "folded",
     "sorted",
     "looked_for",
     "joined",
     "raised",
     "within",
+    "mapped",
 ];
 
 fn program() -> &'static Program {
     static PROGRAM: OnceLock<Program> = OnceLock::new();
     PROGRAM.get_or_init(|| {
-        let entries: Vec<_> = (FUNCTIONS.into_iter().chain(["long"]))
+        let entries: Vec<_> = (FUNCTIONS.into_iter().chain(["long", "passes"]))
             .map(|function| Name::new(MODULE, function))
             .collect();
         lower_source(SRC, &entries)
@@ -155,4 +191,16 @@ fn a_long_list_is_gone_through_without_frames() {
     let counters = run_program(program(), MODULE, &mut Heap::new(), "long", 2);
     assert!(counters.region_completed >= 10_000, "{counters:?}");
     assert!(counters.instructions_dispatched < 100_000, "{counters:?}");
+}
+
+#[test]
+fn a_map_changes_a_list_that_nothing_else_has() {
+    if !native::is_native_regions_enabled() {
+        return;
+    }
+    let words =
+        |passes| run_program(program(), MODULE, &mut Heap::new(), "passes", passes).heap_words;
+    // copies would take turns in two places, and the last of an odd number of
+    // passes is in the second one
+    assert_eq!(words(21), words(0));
 }

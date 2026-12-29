@@ -1,7 +1,7 @@
 ---
 title: Flick за несколько минут
 description: От первой функции до эффектов, библиотек и инструментов Flick на коротких примерах.
-source_hash: "104a0b1f7bce30ea"
+source_hash: "b3447e956237143e"
 ---
 
 Начнём со списка станций и напишем приложение командной строки.
@@ -132,7 +132,7 @@ let point = (_, 0) 7                        // (7, 0)
 
 После `use` остаток блока становится телом функции обратного вызова. Для двух параметров пишут `use a b <- f`, а для аргумента `()` — `use <- f`.
 
-Рекурсивную функцию объявляют с помощью `let rec`. Взаимно рекурсивные функции объединяют в группу `rec`. При полиморфной рекурсии все переменные типа нужно связать явно через `forall`.
+Flick сам распознаёт рекурсию. Здесь `sum` вызывает себя, а `even` и `odd` вызывают друг друга. При полиморфной рекурсии все переменные типа нужно связать явно через `forall`.
 
 ```flick
 with_stop : (String -> a) -> a
@@ -144,22 +144,20 @@ let greet () =
   "Hello, " ++ stop           // "Hello, Oslo"
 
 sum : List Int -> Int
-let rec sum xs =
+let sum xs =
   match xs with
   | [] -> 0
   | [x, ...rest] -> x + sum rest
 
-rec {
-  even : List a -> Bool
-  let even = fun
-    | [] -> true
-    | [_, ...xs] -> odd xs
+even : List a -> Bool
+let even = fun
+  | [] -> true
+  | [_, ...xs] -> odd xs
 
-  odd : List a -> Bool
-  let odd = fun
-    | [] -> false
-    | [_, ...xs] -> even xs
-}
+odd : List a -> Bool
+let odd = fun
+  | [] -> false
+  | [_, ...xs] -> even xs
 ```
 
 При немедленном вызове лямбды компилятор может вывести тип параметра из аргумента, как в `(fun h -> h ()) greet`. Если у функции есть более короткая равнозначная запись, компилятор по умолчанию требует её использовать. Например, за `fun x -> x` вместо `identity` вы получите ошибку [`FLICK-T097`](../../reference/errors/flick-t097/).
@@ -483,7 +481,7 @@ let trace x = CallSite.place ++ " " ++ label x
 
 ## 12. Контракты, доказательства и законы
 
-Команда `flick check` проверяет только типы в контрактах функций, а `flick prove` — сами контракты. При запуске программы условия контрактов не вычисляются.
+Команда `flick check` отклонит вызов `spend 10 12`, поскольку условие `12 <= 10` ложно. Чтобы [проверить контракт](../../reference/proofs/#контракты-функций) для всех допустимых аргументов, выполните `flick prove`. При запуске программы условия контракта не вычисляются.
 
 ```flick
 spend : Int -> Int -> Int
@@ -678,7 +676,7 @@ sequence : Eff r e a -> Eff s f b ->{r + s; e + f} (a, b)
 let sequence a b = (await a, await b)
 ```
 
-Стадия `a ->{Atom.Read} b` выполняется синхронно. Для операции, которая может приостановить выполнение, например `Fiber.join`, нужен `Async`. Для `Eff`, `Lazy` и пользовательских типов оператор `await` выбирает нужный экземпляр `Awaitable`. Оператор `+` объединяет строки без повторов.
+Стадия `a ->{Read} b` выполняется синхронно. Для операции, которая может приостановить выполнение, например `Fiber.join`, нужен `Async`. Для `Eff`, `Lazy` и пользовательских типов оператор `await` выбирает нужный экземпляр `Awaitable`. Оператор `+` объединяет строки без повторов.
 
 [Стадии](../../reference/effects/#стадии) · [Синхронные вызовы](../../spec/01-direct-calls/#синхронные-стадии) · [Отложенные аргументы](../../reference/effects/#task-и-await) · [Awaitable](../../reference/effects/#awaitable) · [Ленивые ячейки](../../reference/effects/#lazy) · [Async](../../reference/effects/#что-может-приостановиться-async)
 
@@ -1097,25 +1095,31 @@ sql migration 1 "stops" {
 
 ## 25. Компоненты и серверные функции
 
-Пакет `ui` предназначен для JavaScript. Код подготовки выполняется один раз для каждого экземпляра компонента. Блок `ui` при каждой отрисовке читает текущее состояние. Пока выполняется обработчик, `Action.exhaust` игнорирует повторные нажатия.
+В пакете `ui` модель хранит число нажатий. Кнопка посылает сообщение `Increment`. Функция `update` возвращает новое значение, а `view` строит дерево с обновлённой подписью.
 
 ```flick
-import Action
-import Atom
-import Ui exposing (plugin component, plugin ui)
+module Main exposing (main)
 
-component tickets (initial : Int) =
-  let count = Atom.local initial
-  let add = Action.exhaust (fun _ -> task { Atom.update count (+ 1) })
-  ui {
-    let n = Atom.value count
-    button { on_click = add; disabled = false } (text "Tickets: \{n}")
-  }
+import Ui.Browser as Browser
+import Ui.Core as Core
+import Ui.Node as N
+
+type Msg = Increment
+
+update : Int -> Msg -> Core.Next Int Never
+let update count Increment = Core.stay (count + 1)
+
+view : Int -> N.Node Msg
+let view count = N.button [N.on_click Increment] [N.text (show count)]
+
+main : Unit ->{IO, Async} Unit
+let main () =
+  Browser.mount "app" { name = "Counter"; init = 0; update; view }
 ```
 
 `deriving Url` генерирует функции, которые переводят адрес в значение `Page` и обратно. `deriving Form` проверяет текстовые поля формы по схеме записи.
 
-Для `Form` и следующего примера с `server fn` добавьте `@flick-lang/effect-ts` в `package.json` и [настройте среду JS](../../reference/backends/#2-переключение-между-rt-и-effect).
+Для следующего примера с `server fn` добавьте `@flick-lang/effect-ts` в `package.json` и [настройте среду JS](../../reference/backends/#2-переключение-между-rt-и-effect).
 
 ```flick
 # import Form
@@ -1126,7 +1130,7 @@ type alias Booking = { passenger : String; stop : String }
   deriving Schema, Form
 ```
 
-[Компоненты](../../reference/ui/#компоненты) · [Действия](../../reference/ui/#действия) · [Серверная отрисовка](../../reference/ui/#серверное-представление-при-открытии) · [Маршруты](../../reference/route/) · [Формы](../../reference/form/)
+[Компоненты и команды](../../reference/ui/) · [Маршруты](../../reference/route/) · [Формы](../../reference/form/)
 
 В пакете `rpc` плагин по объявлению `server fn` генерирует код клиента и сервера. В браузере достаточно вызвать `stops ()`. На сервере выражение `server stops` выбирает реализацию для `Server.handler`.
 

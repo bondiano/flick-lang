@@ -130,8 +130,6 @@ flickYieldNow kernel
 withSeed flick
 [flick:RcMap] flick
 [flick:RcRef] flick
-[flick:reactivity/AsyncResult] adapter
-[flick:reactivity/Atom] adapter
 [flick:Record] flick
 [flick:Reducer] flick
 [flick:References] flick
@@ -215,6 +213,7 @@ recordProject kernel
 recordMergeDisjoint kernel
 recordLabels kernel
 # what the host provides: output, arguments, environment, files, processes
+browserMount host
 platformArgs host
 platformEnv host
 platformVars host
@@ -226,35 +225,7 @@ fileOpen host
 fileRead host
 fileReadHandle host
 fileWrite host
-# JS values and the JS-only atoms and forms of the UI
-atomAt adapter
-atomClientOnly adapter
-atomDerived adapter
-atomFamily adapter
-atomForget adapter
-atomLoader adapter
-atomLocal adapter
-atomMutation adapter
-atomOnServer adapter
-atomPendingPure adapter
-atomQuery adapter
-atomQueryStream adapter
-atomRoute adapter
-atomSearchParam adapter
-atomSerializableResult adapter
-atomSerializableTask adapter
-atomServing adapter
-atomState adapter
-atomStored adapter
-atomTask adapter
-formDraft adapter
-formError adapter
-formFieldSpec adapter
-formId adapter
-formSpec adapter
-formText adapter
-formUnsafeField adapter
-formValidate adapter
+# JS values
 jsArrayFromList adapter
 jsArrayMake adapter
 jsArrayPush adapter
@@ -315,11 +286,6 @@ flickToLocaleUpperCase host
 [flick:TxRef] flick
 [flick:TxSemaphore] flick
 [flick:TxSubscriptionRef] flick
-[flick:ui] adapter
-[flick:ui/html] adapter
-[flick:ui/react] adapter
-[flick:ui/server] adapter
-[flick:ui/tracing] adapter
 [flick:Version] adapter
 [host:device/memory] host
 [host:device/pins] host

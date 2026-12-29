@@ -37,6 +37,12 @@ fn alt_q_keeps_literal_lines_comments_and_line_endings() {
 }
 
 #[test]
+fn backslash_clause_arms_indent_like_fun() {
+    let src = "let f = \\\n| A -> 1\n| B -> 2";
+    assert_eq!(reindent(src, 0).0, "let f = \\\n  | A -> 1\n  | B -> 2");
+}
+
+#[test]
 fn nested_braces_and_arms_in_unfinished_input() {
     let src = "let f = fun\n| A ->\n task { // comment\nx\n}\n| B ->\n[\n1,\n2";
     assert_eq!(

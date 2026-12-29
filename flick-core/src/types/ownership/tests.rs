@@ -10,28 +10,32 @@ fn plugin_expanded_code_undergoes_ownership_checks() {
     let source = "\
 module App.PluginOwnership exposing (..)
 
-import Ui exposing (plugin component)
+import Ui exposing (Ui, plugin ui)
 
 linear type Ticket = Ticket Int
 
 use_ticket : Ticket -> Int
 let use_ticket (Ticket n) = n
 
-component dup_view (t : Ticket) =
+dup_view : Ticket -> Ui
+let dup_view t = ui {
   let _ = (use_ticket t, use_ticket t)
-  Ui.text \"ok\"
+  text \"ok\"
+}
 
-component leak_view (t : Ticket) =
-  Ui.text \"ok\"
+leak_view : Ticket -> Ui
+let leak_view t = ui {
+  text \"ok\"
+}
 ";
     let diagnostics = test_ui::check_single_module("App.PluginOwnership", source);
     assert!(
         diagnostics.iter().any(|d| d.code == codes::T106),
-        "expected FLICK-T106 from plugin-expanded component body, got: {diagnostics:?}"
+        "expected FLICK-T106 from plugin-expanded UI body, got: {diagnostics:?}"
     );
     assert!(
         diagnostics.iter().any(|d| d.code == codes::T107),
-        "expected FLICK-T107 from plugin-expanded component body, got: {diagnostics:?}"
+        "expected FLICK-T107 from plugin-expanded UI body, got: {diagnostics:?}"
     );
 }
 

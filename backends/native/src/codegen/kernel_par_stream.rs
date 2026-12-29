@@ -69,10 +69,13 @@ impl FnLower<'_> {
                 };
                 let out = lower_closure_call(self, &evaled[0], &[], thunk_ret_ty);
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[0]);
+                self.emit_wasm_err_check(true);
                 Ok(Some(out))
             }
             ("flick:rt", "fromResult") if evaled.len() == 1 => {
-                self.ensure_posix_par(whole.span)?;
+                if self.rt.profile.supports_posix_host {
+                    self.ensure_posix_par(whole.span)?;
+                }
                 Ok(Some(self.lower_from_result(
                     &evaled[0],
                     raw_args[0].ty.as_ref(),
@@ -162,7 +165,7 @@ impl FnLower<'_> {
                     raw_args[1].ty.as_ref(),
                     1,
                 );
-                let fold_tramp = self.emit_fold_tramp(acc_ty, elem_ty);
+                let fold_tramp = self.emit_fold_tramp(acc_ty, elem_ty, raw_args[1]);
                 let acc_drop = self.emit_acc_drop_tramp(acc_ty);
                 let acc_slot = self.fw.fresh_reg("st.acc");
                 self.fw.emit_alloca(&acc_slot, &acc_ty.ir_name());
@@ -182,7 +185,7 @@ impl FnLower<'_> {
                 ));
                 Ok(Some(self.coerce(LlvmVal::new(acc_ty, res), ret_ty)))
             }
-            _ => Ok(None),
+            _ => self.try_lower_par_queue_foreign(fmod, fname, evaled, raw_args, whole),
         }
     }
 
@@ -228,10 +231,14 @@ impl FnLower<'_> {
         }
         emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, res_val);
         let (ebits, eptr) = pack_to_i64(self.catalog, self.mw, self.rt, &mut self.fw, &err_val);
-        self.fw.emit(&format!(
-            "call void @flick_err_throw(i64 {ebits}, i32 {eptr})"
-        ));
-        self.fw.emit_term("unreachable");
+        if self.rt.profile.supports_posix_host {
+            self.fw.emit(&format!(
+                "call void @flick_err_throw(i64 {ebits}, i32 {eptr})"
+            ));
+            self.fw.emit_term("unreachable");
+        } else {
+            self.emit_wasm_err_raise(&ebits, &eptr.to_string());
+        }
 
         self.fw.start_block(&lbl_ok);
         let ok_val = if let LlvmType::Agg(agg_id) = res_val.ty {
@@ -325,7 +332,7 @@ impl FnLower<'_> {
         (conc_i32, LlvmVal::new(LlvmType::I32, unord_i32))
     }
 
-    fn resolve_stream_elem_ty(
+    pub(super) fn resolve_stream_elem_ty(
         &mut self,
         stream_ty: Option<&TypeRef>,
         cb_ty: Option<&TypeRef>,

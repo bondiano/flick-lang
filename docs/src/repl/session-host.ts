@@ -245,13 +245,30 @@ export class ReplSessionHost {
    * Selects the official packages the phrases see, of those offered, with
    * the ones they use, and starts the session again: its phrases saw others.
    */
-  async selectPackages(packages: ReadonlyArray<string>): Promise<ReadonlyArray<string>> {
+  async selectPackages(
+    packages: ReadonlyArray<string>,
+    backend?: ReplBackend,
+  ): Promise<ReadonlyArray<string>> {
     await this.reset();
     await this.ensureVm();
-    this.selectedPackages = await this.vmClient.request<ReadonlyArray<string>>({
+    if (backend !== undefined) {
+      this.currentBackend = backend;
+      if (backend === "js") await this.ensureJs();
+    }
+    const reply = await this.vmClient.request<
+      | ReadonlyArray<string>
+      | { readonly packages: ReadonlyArray<string>; readonly offeredPackages?: ReadonlyArray<string> }
+    >({
       action: "select_packages",
       packages,
+      backend: this.currentBackend,
     });
+    if ("packages" in reply) {
+      this.selectedPackages = reply.packages;
+      if (Array.isArray(reply.offeredPackages)) this.offered = reply.offeredPackages;
+    } else {
+      this.selectedPackages = reply;
+    }
     return this.selectedPackages;
   }
 
@@ -286,6 +303,7 @@ export class ReplSessionHost {
       config: this.config,
       interruptBuffer: this.interruptBuffer,
       packages: this.selectedPackages,
+      backend: this.currentBackend,
     });
     if (Array.isArray(init.offeredPackages)) this.offered = init.offeredPackages;
     if (
@@ -647,12 +665,26 @@ export class ReplSessionHost {
     if (target === "js") await this.ensureJs();
     this.currentBackend = target;
     if (target !== "vm") this.pausedAt = null;
-    const switched = await this.vmClient.request<{ readonly debugging?: boolean } | undefined>({
+    const switched = await this.vmClient.request<
+      | {
+          readonly debugging?: boolean;
+          readonly offeredPackages?: ReadonlyArray<string>;
+          readonly packages?: ReadonlyArray<string>;
+        }
+      | undefined
+    >({
       action: "switch_backend",
       backend: target,
     });
+    if (Array.isArray(switched?.offeredPackages)) this.offered = switched.offeredPackages;
+    if (Array.isArray(switched?.packages)) this.selectedPackages = switched.packages;
     const report = await this.syncEntriesToTarget(target);
-    return { ...report, inactiveBreakpoints: target !== "vm" && switched?.debugging === true };
+    return {
+      ...report,
+      inactiveBreakpoints: target !== "vm" && switched?.debugging === true,
+      offeredPackages: this.offered,
+      packages: this.selectedPackages,
+    };
   }
 
   private async syncEntriesToTarget(target: ReplBackend): Promise<SwitchBackendReport> {

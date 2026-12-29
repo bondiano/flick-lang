@@ -17,7 +17,7 @@ import String
 type Tree = Leaf | Node Tree Int String Int64 Tree
 
 build : Int -> Int -> Tree
-let rec build depth at =
+let build depth at =
   if depth <= 0 then Leaf
   else
     let name = "node " ++ show at
@@ -25,13 +25,13 @@ let rec build depth at =
     Node (build (depth - 1) (at * 2)) at name wide (build (depth - 1) (at * 2 + 1))
 
 names : Tree -> List String -> List String
-let rec names tree found =
+let names tree found =
   match tree with
   | Leaf -> found
   | Node left _ name _ right -> names right (names left (found ++ [name]))
 
 digest : Tree -> Int -> Int
-let rec digest tree sum =
+let digest tree sum =
   match tree with
   | Leaf -> sum
   | Node left at name wide right ->
@@ -39,7 +39,7 @@ let rec digest tree sum =
     digest right (digest left ((sum * 31 + String.length name + same) % 1000003))
 
 numbers : Int -> List Int -> List Int
-let rec numbers n made = if n <= 0 then made else numbers (n - 1) (made ++ [n])
+let numbers n made = if n <= 0 then made else numbers (n - 1) (made ++ [n])
 
 grow : Unit ->{} String
 let grow () =
@@ -69,7 +69,7 @@ checked : Int -> Float -> Int
 let checked n = fun x -> if BigInt.from_number x == None then 0 else n
 
 through : Steps -> Int -> Int
-let rec through steps sum =
+let through steps sum =
   match steps with
   | Done -> sum
   | Step step rest -> through rest ((sum * 31 + step (Int.to_float sum)) % 1000003)

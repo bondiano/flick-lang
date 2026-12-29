@@ -10,12 +10,12 @@ type Value = Num Int | Fun (Value -> Value)
 type alias SymbolTable = List (String, Value)
 
 lookup : String -> SymbolTable -> Value
-let rec lookup name = fun
+let lookup name = fun
   | [] -> Num 0
   | [(k, v), ...rest] -> if k == name then v else lookup name rest
 
 eval : SymbolTable -> SExp -> Value
-let rec eval table = fun
+let eval table = fun
   | Lit n -> Num n
   | Sym name -> lookup name table
   | Call _ arg_expr -> eval table arg_expr

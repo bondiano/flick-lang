@@ -20,7 +20,7 @@ fn unit() -> Type {
 
 fn handle(s: &str) -> Type {
     Type::app(
-        Type::con("Fixture", "Handle"),
+        Type::con("Fixtures", "Handle"),
         Type::Var(Var::Named(s.into())),
     )
 }

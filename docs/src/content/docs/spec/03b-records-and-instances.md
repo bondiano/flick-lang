@@ -1,6 +1,6 @@
 ---
 title: "Records and instances"
-source_hash: 99ee940a4b4ca5f2
+source_hash: "1ee26bab2d9a3a12"
 ---
 
 ## Record structurality
@@ -23,6 +23,18 @@ let project_name value =
 
 `name` allows extra fields through `fields`. `project_name` creates an object with only the field `name`; this is not a cast that hides keys.
 
+`project_name` can also be written as `.{ name }`. The projection
+`.{ id; email }` means `\u -> { id = u.id; email = u.email }`. The argument
+is evaluated once. The projection reads fields of that same record in the
+order written and builds a closed record with exactly those fields. Local
+bindings with the same names have no effect on field selection.
+
+```flick
+contact :
+  forall fields. { id : Int; email : String | fields } -> { id : Int; email : String }
+let contact = .{ id; email }
+```
+
 A record literal can spread structural records with `...`: `{ ...base; field = value; ...overrides }`. Entries are evaluated once, from left to right. Later entries replace earlier fields, including their types, and may add fields. Every expression still runs when its value is overwritten. Two explicitly written fields with the same label are an error (`FLICK-T014`), even when a spread separates them. The result is a shallow immutable record; referenced mutable cells retain their identity. Foreign objects and `Record.ReadonlyRecord` are not structural records and cannot be spread.
 
 ```flick
@@ -39,7 +51,7 @@ let merge left right = { ...left; ...right }
 
 Values of algebraic data types (including `unboxed` and `untagged` types), structural records, and tuples have **no observable storage identity**, and the written order of a structural record's labels is **not observable** from Flick code. Every language and standard-library operation that enumerates, formats, hashes, compares, generates, or encodes a structural record uses the canonical sorted order of `Record.labels`, never the source written order. A cache keyed by identity (such as a `WeakMap` or reference comparison inside a runtime) may affect cost only, never an observable result.
 
-A backend may copy, inline, or share the storage of such a value whenever every observable part is preserved — including hidden GADT evidence and the identity of any referenced mutable cells (`Ref`, `RcRef`, `ScopedRef`, `Atom`) and foreign values. Source equality `==` alone is not a license to substitute one value for another: for example, `0.0 == -0.0`, while `Float.same_value` and `show` distinguish them. Explicit mutable cells and foreign values have identity by design.
+A backend may copy, inline, or share the storage of such a value whenever every observable part is preserved — including hidden GADT evidence and the identity of any referenced mutable cells (`Ref`, `RcRef`, `ScopedRef`) and foreign values. Source equality `==` alone is not a license to substitute one value for another: for example, `0.0 == -0.0`, while `Float.same_value` and `show` distinguish them. Explicit mutable cells and foreign values have identity by design.
 
 ### Records, instances and FFI
 

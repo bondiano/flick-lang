@@ -3,8 +3,8 @@
 
 use std::collections::BTreeSet;
 
-use flick_backend_support::specialize::SpecExpr;
-use flick_ir::{IrType, Lang, TypeRef};
+use flick_backend_support::specialize::{SpecExpr, SpecExprKind};
+use flick_ir::TypeRef;
 
 use super::CodegenError;
 use super::closure::lower_closure_call;
@@ -12,14 +12,19 @@ use super::collections::{
     collection_elem_layout, collection_item_type, emit_array_element_load, emit_array_element_store,
 };
 use super::expr::FnLower;
+use super::kernel_list::strip_wrappers;
 use super::numeric::{LlvmVal, emit_shift};
 use super::ownership::{collect_used_locals, emit_release_val};
 use super::runtime_calls::TAG_LIST;
-use super::types::{LlvmType, lang_of};
+use super::types::LlvmType;
 
 impl FnLower<'_> {
     /// Borrow-aware fast path for read-only collection kernels so fused scalar
     /// loops emit zero retain/release traffic per iteration (`#2561`).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "dispatches borrowed scalar, collection, Ref, and fused stream kernels"
+    )]
     pub(super) fn try_lower_borrowed_kernel_foreign(
         &mut self,
         fmod: &str,
@@ -28,8 +33,33 @@ impl FnLower<'_> {
         whole: &SpecExpr,
         live_after: &BTreeSet<String>,
     ) -> Result<Option<LlvmVal>, CodegenError> {
+        if (fmod == "flick:rt" && fname == "hashMapModify"
+            || fmod == "flick:HashMap" && fname == "flickModify")
+            && args.len() == 3
+            && let Some(val) =
+                self.try_lower_hamt_modify_direct(args[0], args[1], args[2], live_after)?
+        {
+            return Ok(Some(val));
+        }
+        if fmod == "flick:Stream"
+            && matches!(fname, "flickRunFold" | "flickRunFoldEffect")
+            && args.len() == 3
+            && let Some(val) =
+                self.try_lower_fused_stream_fold(args[0], args[1], args[2], whole, live_after)?
+        {
+            return Ok(Some(val));
+        }
+        if let Some(val) = self.try_lower_http_borrowed(fmod, fname, args, whole, live_after)? {
+            return Ok(Some(val));
+        }
         if fmod != "flick:rt" {
             return Ok(None);
+        }
+        if let Some(val) = self.try_lower_borrowed_ref_op(fname, args, whole, live_after)? {
+            return Ok(Some(val));
+        }
+        if let Some(val) = Self::try_lower_pure_schema_ctor(fname) {
+            return Ok(Some(val));
         }
         match fname {
             "listInitialize" if args.len() == 2 => {
@@ -96,7 +126,13 @@ impl FnLower<'_> {
                 }
                 Ok(Some(loaded))
             }
+            "trieSize" if args.len() == 1 => self.try_lower_trie_size_fused(args[0], live_after),
             "listLength" if args.len() == 1 => {
+                if let Some((prefix_e, trie_e)) = extract_trie_keys_with_prefix_args(args[0]) {
+                    return self
+                        .lower_trie_count_with_prefix(prefix_e, trie_e, live_after)
+                        .map(Some);
+                }
                 self.rt.require_array(self.mw);
                 let (xs, rel) = self.borrow_expr(args[0], live_after)?;
                 let out = self.fw.fresh_reg("llen");
@@ -128,11 +164,20 @@ impl FnLower<'_> {
         {
             return Ok(Some(val));
         }
+        if let Some(val) = self.try_lower_std_ext_foreign(module, name, evaled, whole) {
+            return Ok(Some(val));
+        }
         let Some((fmod, fname)) = self.lookup_foreign_binding(module, name) else {
             return Ok(None);
         };
 
+        if let Some(val) = self.try_lower_http_foreign(&fmod, &fname, evaled, raw_args, whole)? {
+            return Ok(Some(val));
+        }
         if let Some(val) = self.try_lower_par_foreign(&fmod, &fname, evaled, raw_args, whole)? {
+            return Ok(Some(val));
+        }
+        if let Some(val) = self.try_lower_schema_foreign(&fmod, &fname, evaled, raw_args, whole) {
             return Ok(Some(val));
         }
         if let Some(val) =
@@ -146,6 +191,9 @@ impl FnLower<'_> {
         if let Some(val) =
             self.try_lower_owned_array_foreign(&fmod, &fname, evaled, raw_args, ret_ty)
         {
+            return Ok(Some(val));
+        }
+        if let Some(val) = self.try_lower_seq_foreign(&fmod, &fname, evaled, raw_args, ret_ty) {
             return Ok(Some(val));
         }
         Ok(self.try_lower_list_and_scalar_foreign(&fmod, &fname, evaled, raw_args, ret_ty))
@@ -238,10 +286,9 @@ impl FnLower<'_> {
                     "{clen} = select i1 {neg}, i32 0, i32 {}",
                     n_raw.repr
                 ));
-                let arr = self.fw.fresh_reg("liarr");
-                self.fw.emit(&format!(
-                    "{arr} = call ptr @flick_array_new(i32 {clen}, i32 {clen}, i32 {elem_size}, i32 {elem_kind}, i16 {TAG_LIST})"
-                ));
+                let arr = self.emit_array_new_for_layout(
+                    &clen, &clen, elem_ty, elem_size, elem_kind, TAG_LIST, "liarr",
+                );
                 let arr_val = LlvmVal::new(LlvmType::Ptr, arr);
                 let idx_slot = self.fw.fresh_reg("li.i");
                 self.fw.emit_alloca(&idx_slot, "i32");
@@ -259,12 +306,17 @@ impl FnLower<'_> {
                 self.fw
                     .emit_term(&format!("br i1 {cmp}, label %{lbl_b}, label %{lbl_d}"));
                 self.fw.start_block(&lbl_b);
+                let tmark = self.wasm_temps_mark();
+                self.wasm_push_temp(&arr_val);
+                self.wasm_push_temp(cb);
                 let item = lower_closure_call(
                     self,
                     cb,
                     &[LlvmVal::new(LlvmType::I32, i_reg.clone())],
                     elem_ty,
                 );
+                self.emit_wasm_err_check(true);
+                self.wasm_truncate_temps(tmark);
                 emit_array_element_store(
                     self,
                     &arr_val,
@@ -343,6 +395,12 @@ impl FnLower<'_> {
                 &evaled[0].repr,
                 &evaled[1].repr,
             )),
+            "toBigInt" if evaled.len() == 1 => {
+                Some(self.emit_int_to_bigint(&evaled[0], raw_args[0].ty.as_ref()))
+            }
+            "bigintFromNumber" if evaled.len() == 1 => {
+                Some(self.emit_bigint_from_number(&evaled[0], ret_ty))
+            }
             "toInt8" | "toInt16" | "toInt32" | "intTruncate" | "toInt64" | "toUInt8"
             | "toUInt16" | "toUInt32" | "toUInt64" | "toFloat32" | "toFloat64"
                 if evaled.len() == 1 =>
@@ -350,22 +408,7 @@ impl FnLower<'_> {
                 Some(self.emit_numeric_convert(fname, &evaled[0], raw_args[0].ty.as_ref()))
             }
             "show" | "showInt64" | "showUInt64" | "stringFromNumber" if evaled.len() == 1 => {
-                self.rt.require_utf16(self.mw);
-                let out = self.fw.fresh_reg("shw");
-                if fname == "showUInt64" {
-                    let v = self.coerce(evaled[0].clone(), LlvmType::I64);
-                    self.fw.emit(&format!(
-                        "{out} = call ptr @flick_utf16_from_u64(i64 {})",
-                        v.repr
-                    ));
-                } else {
-                    let v = self.coerce(evaled[0].clone(), LlvmType::I64);
-                    self.fw.emit(&format!(
-                        "{out} = call ptr @flick_utf16_from_i64(i64 {})",
-                        v.repr
-                    ));
-                }
-                Some(LlvmVal::new(LlvmType::Ptr, out))
+                Some(self.emit_show_prim(fname, &evaled[0], raw_args[0].ty.as_ref()))
             }
             "defect" if evaled.len() == 1 => {
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[0]);
@@ -382,82 +425,56 @@ impl FnLower<'_> {
         }
     }
 
-    fn emit_numeric_convert(
+    fn lower_trie_count_with_prefix(
         &mut self,
-        op: &str,
-        src: &LlvmVal,
-        src_ty: Option<&TypeRef>,
-    ) -> LlvmVal {
-        let src_unsigned = src_ty.is_some_and(|t| {
-            matches!(
-                &**t,
-                IrType::Named { module, name, .. }
-                    if matches!(
-                        lang_of(self.program, module, name),
-                        Some(Lang::UInt8 | Lang::UInt16 | Lang::UInt32 | Lang::UInt64)
-                    )
-            )
-        });
-        let (target, target_unsigned) = match op {
-            "toInt8" => (LlvmType::I8, false),
-            "toInt16" => (LlvmType::I16, false),
-            "toInt64" => (LlvmType::I64, false),
-            "toUInt8" => (LlvmType::I8, true),
-            "toUInt16" => (LlvmType::I16, true),
-            "toUInt32" => (LlvmType::I32, true),
-            "toUInt64" => (LlvmType::I64, true),
-            "toFloat32" => (LlvmType::F32, false),
-            "toFloat64" => (LlvmType::F64, false),
-            _ => (LlvmType::I32, false),
-        };
-        if src.ty == target {
-            return src.clone();
+        prefix_e: &SpecExpr,
+        trie_e: &SpecExpr,
+        live_after: &BTreeSet<String>,
+    ) -> Result<LlvmVal, CodegenError> {
+        let mut p_live = live_after.clone();
+        collect_used_locals(trie_e, &self.direct_closures, &mut p_live);
+        let (pv, rel_p) = self.borrow_expr(prefix_e, &p_live)?;
+        let (tv, rel_t) = self.borrow_expr(trie_e, live_after)?;
+        self.rt.require_collections(self.mw);
+        self.mw.declare_extern(
+            "flick_trie_count_with_prefix",
+            "declare i32 @flick_trie_count_with_prefix(ptr nocapture readonly, ptr nocapture readonly) nounwind",
+        );
+        let out = self.fw.fresh_reg("tr.cnt");
+        self.fw.emit(&format!(
+            "{out} = call i32 @flick_trie_count_with_prefix(ptr {}, ptr {})",
+            tv.repr, pv.repr
+        ));
+        if rel_t {
+            emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &tv);
         }
-        let r = self.fw.fresh_reg("cvt");
-        match (src.ty, target) {
-            (LlvmType::F32, LlvmType::F64) => {
-                self.fw
-                    .emit(&format!("{r} = fpext float {} to double", src.repr));
-            }
-            (LlvmType::F64, LlvmType::F32) => {
-                self.fw
-                    .emit(&format!("{r} = fptrunc double {} to float", src.repr));
-            }
-            (LlvmType::F32 | LlvmType::F64, t) if t.int_bits().is_some() => {
-                let inst = if target_unsigned { "fptoui" } else { "fptosi" };
-                self.fw.emit(&format!(
-                    "{r} = {inst} {} {} to {}",
-                    src.ty.ir_name(),
-                    src.repr,
-                    t.ir_name()
-                ));
-            }
-            (s, LlvmType::F32 | LlvmType::F64) if s.int_bits().is_some() => {
-                let inst = if src_unsigned { "uitofp" } else { "sitofp" };
-                self.fw.emit(&format!(
-                    "{r} = {inst} {} {} to {}",
-                    s.ir_name(),
-                    src.repr,
-                    target.ir_name()
-                ));
-            }
-            (s, t) if s.int_bits().is_some() && t.int_bits().is_some() => {
-                let sb = s.int_bits().unwrap_or(32);
-                let tb = t.int_bits().unwrap_or(32);
-                let inst = if sb < tb {
-                    if src_unsigned { "zext" } else { "sext" }
-                } else {
-                    "trunc"
-                };
-                self.fw.emit(&format!(
-                    "{r} = {inst} {} {} to {}",
-                    s.ir_name(),
-                    src.repr,
-                    t.ir_name()
-                ));
-            }
-            _ => return self.coerce(src.clone(), target),
+        if rel_p {
+            emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &pv);
         }
-        LlvmVal::new(target, r)
+        Ok(LlvmVal::new(LlvmType::I32, out))
     }
+}
+
+fn extract_trie_keys_with_prefix_args(expr: &SpecExpr) -> Option<(&SpecExpr, &SpecExpr)> {
+    let SpecExprKind::App {
+        func: inner,
+        arg: trie,
+        ..
+    } = &strip_wrappers(expr).kind
+    else {
+        return None;
+    };
+    let SpecExprKind::App {
+        func: head,
+        arg: prefix,
+        ..
+    } = &strip_wrappers(inner).kind
+    else {
+        return None;
+    };
+    let SpecExprKind::CallForeign { module, name, .. } = &strip_wrappers(head).kind else {
+        return None;
+    };
+    (module == "flick:rt" && name == "trieKeysWithPrefix")
+        .then_some((prefix.as_ref(), trie.as_ref()))
 }

@@ -29,7 +29,6 @@ mod shadowed_tests;
 pub mod target_preflight;
 
 pub use crate::effects;
-pub(crate) use crate::effects::bindings;
 pub use abi::interface;
 pub use bridge_select::select as javascript_effect_bridge;
 pub use interfaces::published_interfaces;
@@ -37,6 +36,7 @@ pub use interfaces::published_interfaces;
 pub use javascript::emit;
 pub use javascript::foreign_inputs as javascript_foreign_inputs;
 pub use javascript::foreign_specifier as javascript_foreign_specifier;
+pub use javascript::module_paths as javascript_module_paths;
 pub use javascript::shared_files as javascript_shared_files;
 pub use javascript::{
     EntryFacts, entry_facts as javascript_entries, preflight as javascript_preflight,
@@ -136,9 +136,6 @@ pub struct Settings<'a> {
     pub backend: Backend,
     /// Whether the project has the optional Effect adapter for RT fallbacks.
     pub effect_bridge: EffectBridge,
-    /// The module that renders and mounts views in place of React's; a
-    /// relative one is relative to the project's root.
-    pub ui: Option<&'a str>,
     /// The module whose `run` starts an entry, by the entry's name; an entry
     /// without one starts the default way.
     pub runners: &'a [(String, String)],
@@ -471,7 +468,7 @@ mod tests {
              quad : Float -> Float\nlet quad x = double (double x)\n\
              adder : Float -> Float -> Float\nlet adder = (+)\n\
              add_one : Float -> Float\nlet add_one = adder 1\n\
-             loop : Float -> Float\nlet rec loop x = loop x\n\
+             loop : Float -> Float\nlet loop x = loop x\n\
              via_loop : Float -> Float\nlet via_loop x = double (loop x)\n\
              ratio : Float -> Float\nlet ratio = (/ 2)\n\
              via_alias : Float -> Float\nlet via_alias x = add_one (adder 2 x)\n\

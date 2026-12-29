@@ -1,0 +1,79 @@
+/// Binary controls. Keep the accessible name stable as the value changes.
+module Ui.Kit.Controls exposing (
+  Toggle(..),
+  Msg(..),
+  Model,
+  program,
+  button,
+  activate,
+  checkbox,
+  switch,
+)
+
+import Ui.Core as Core
+import Ui.Kit as Kit exposing (attribute)
+import Ui.Node as N
+import Ui.Web as Web
+
+type Toggle = Checkbox | Switch
+
+type Msg = ToggleValue
+  deriving Eq, Show
+
+type alias Model = { checked : Bool }
+  deriving Schema
+
+/// Mapping the key also cancels the button's synthesized click.
+activate : msg -> String -> Option msg
+let activate msg key = if key == " " || key == "Enter" then Some msg else None
+
+/// The caller controls the element's attributes and inner markup.
+button : List N.Attr -> msg -> List (N.Node msg) -> N.Node msg
+let button attrs msg =
+  N.element N.Button (List.append [attribute "type" "button"] attrs) [
+    N.on_click msg,
+    N.on_key (activate msg),
+  ]
+
+role : Toggle -> String
+let role = fun
+  | Checkbox -> "checkbox"
+  | Switch -> "switch"
+
+value : Bool -> String
+let value checked = if checked then "true" else "false"
+
+/// Use a unique id as the event channel. The renderer receives the required
+/// attributes and bindings, and may add classes, icons and label text.
+program :
+  Toggle ->
+  String ->
+  Bool ->
+  (List N.Attr -> Msg -> N.Node Msg) ->
+  Core.Program Model Msg (N.Node Msg) Kit.Command
+let program control id initial render = {
+  name = role control
+  init = { checked = initial }
+  update = fun model ToggleValue ->
+    let checked = not model.checked
+    Core.with_cmd { checked } (Kit.Emit id (value checked))
+  view = fun model ->
+    render
+      [
+        attribute "id" id,
+        attribute "role" (role control),
+        attribute "aria-checked" (value model.checked),
+      ]
+      ToggleValue
+}
+
+example : Toggle -> String -> Web.Application Model Msg Kit.Command
+let example control label =
+  let render attrs msg = button attrs msg [N.text label]
+  Web.application Model.schema (program control (role control) false render)
+
+checkbox : Web.Application Model Msg Kit.Command
+let checkbox = example Checkbox "Email updates"
+
+switch : Web.Application Model Msg Kit.Command
+let switch = example Switch "Dark mode"

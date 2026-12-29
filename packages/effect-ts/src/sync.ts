@@ -1,7 +1,4 @@
-// Sync stages: a function whose services are `Atom.Read` alone, with no
-// errors, runs at once instead of building an Effect. Its operations read
-// the services of the context set around it: by `syncIn` where the runtime
-// calls it (a render, a derived atom), by `sync` inside a fiber.
+// Sync stages read the services installed by syncIn or the running fiber.
 import { Cause, Context, Effect, Exit } from "effect";
 
 import { type Seq, seq } from "@flick-lang/runtime/core/seq";

@@ -78,7 +78,11 @@ const putOwn = (target: object, key: PropertyKey, value: unknown): void => {
  * fields are defined as data fields, including `__proto__`.
  * shortcut: a plain JS object typed `JsValue` inside data is copied too; type the copy if a binding needs its identity.
  */
-export const copyThrough = (value: unknown, other: (value: object) => unknown): unknown => {
+export const copyThrough = (
+  value: unknown,
+  other: (value: object) => unknown,
+  onCopy?: (source: object, copy: object) => void,
+): unknown => {
   const work: Array<() => void> = [];
   const active = new WeakSet<object>();
   let result: unknown;
@@ -101,7 +105,11 @@ export const copyThrough = (value: unknown, other: (value: object) => unknown): 
     // not memoized: foreign mutation of one copy must not change another copy.
     if (active.has(input)) throw new RangeError("Maximum call stack size exceeded");
     active.add(input);
-    const finish = (copy: unknown): void => { active.delete(input); put(copy); };
+    const finish = (copy: object): void => {
+      active.delete(input);
+      onCopy?.(input, copy);
+      put(copy);
+    };
     if (Array.isArray(array)) {
       const length = array.length;
       const copy: unknown[] = [];

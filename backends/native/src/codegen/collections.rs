@@ -9,7 +9,7 @@ use flick_ir::{IrType, Span, TypeRef};
 use super::CodegenError;
 use super::expr::FnLower;
 use super::numeric::LlvmVal;
-use super::ownership::{collect_used_locals, emit_release_val};
+use super::ownership::{collect_used_locals, emit_release_val, emit_retain_val};
 use super::runtime_calls::TAG_LIST;
 use super::types::LlvmType;
 
@@ -17,8 +17,8 @@ use super::types::LlvmType;
 /// `flick_array_t` holding elements of Flick type `elem_ty`.
 ///
 /// Pure scalars and pointer-free unboxed aggregates store inline (`elem_kind = 0`);
-/// pointers and aggregates containing pointers store boxed `Ptr` (`elem_kind = 1`)
-/// so `drop_array` retains/releases every element uniformly.
+/// pointers store `Ptr` (`elem_kind = 1`); unboxed aggregates containing managed
+/// pointers store flat inline (`elem_kind = 2`) with per-element drop/retain hooks.
 pub(super) fn collection_elem_layout(
     program: &flick_ir::Program,
     catalog: &mut super::unboxed::UnboxedCatalog,
@@ -29,7 +29,8 @@ pub(super) fn collection_elem_layout(
     match raw {
         LlvmType::Ptr => (LlvmType::Ptr, if pointer_bits == 32 { 4 } else { 8 }, 1),
         LlvmType::Agg(id) if catalog.get(id).has_ptr => {
-            (LlvmType::Ptr, if pointer_bits == 32 { 4 } else { 8 }, 1)
+            let bytes = catalog.byte_size(LlvmType::Agg(id)).max(1);
+            (LlvmType::Agg(id), bytes, 2)
         }
         other => {
             let bytes = catalog.byte_size(other).max(1);
@@ -68,7 +69,11 @@ pub(super) fn emit_array_element_load(
         "{data} = call ptr @flick_array_data(ptr {})",
         arr.repr
     ));
-    emit_raw_data_load(lower, &data, idx, elem_ty, elem_size)
+    let out = emit_raw_data_load(lower, &data, idx, elem_ty, elem_size);
+    if elem_kind == 2 {
+        emit_retain_val(lower.catalog, lower.mw, lower.rt, &mut lower.fw, &out);
+    }
+    out
 }
 
 /// Emits a typed element load from a raw contiguous base pointer `data`.
@@ -213,11 +218,17 @@ impl FnLower<'_> {
             live_vec[i].clone_from(&acc);
             collect_used_locals(&elems[i], &self.direct_closures, &mut acc);
         }
+        let tmark = self.wasm_temps_mark();
         let mut vals = Vec::with_capacity(elems.len());
         for (e, lv) in elems.iter().zip(&live_vec) {
-            vals.push(self.lower_expr_live(e, lv)?);
+            let v = self.lower_expr_live(e, lv)?;
+            self.wasm_push_temp(&v);
+            vals.push(v);
         }
-        let arr_val = if let Some((arena_reg, _)) = self.active_arena_for(whole) {
+        self.wasm_truncate_temps(tmark);
+        let arr_val = if elem_kind != 2
+            && let Some((arena_reg, _)) = self.active_arena_for(whole)
+        {
             self.rt.emit_arena_array_new(
                 self.mw,
                 &mut self.fw,
@@ -228,10 +239,10 @@ impl FnLower<'_> {
                 TAG_LIST,
             )
         } else {
-            let arr = self.fw.fresh_reg("list");
-            self.fw.emit(&format!(
-                "{arr} = call ptr @flick_array_new(i32 {len}, i32 {len}, i32 {elem_size}, i32 {elem_kind}, i16 {TAG_LIST})"
-            ));
+            let len_s = len.to_string();
+            let arr = self.emit_array_new_for_layout(
+                &len_s, &len_s, elem_ty, elem_size, elem_kind, TAG_LIST, "list",
+            );
             LlvmVal::new(LlvmType::Ptr, arr)
         };
         for (idx, val) in vals.into_iter().enumerate() {
@@ -250,19 +261,32 @@ impl FnLower<'_> {
     ) -> Result<LlvmVal, CodegenError> {
         let mut lhs_live = live_after.clone();
         collect_used_locals(rhs, &self.direct_closures, &mut lhs_live);
+        let tmark = self.wasm_temps_mark();
         let (l, rel_l) = self.borrow_expr(lhs, &lhs_live)?;
+        if rel_l {
+            self.wasm_push_temp(&l);
+        }
         let (r, rel_r) = self.borrow_expr(rhs, live_after)?;
+        self.wasm_truncate_temps(tmark);
         self.rt.require_array(self.mw);
         let out = self.fw.fresh_reg("lcat");
-        self.fw.emit(&format!(
-            "{out} = call ptr @flick_array_concat(ptr {}, ptr {})",
-            l.repr, r.repr
-        ));
+        if rel_l {
+            self.mw.declare_extern(
+                "flick_array_concat_owned",
+                "declare ptr @flick_array_concat_owned(ptr, ptr nocapture readonly) nounwind willreturn",
+            );
+            self.fw.emit(&format!(
+                "{out} = call ptr @flick_array_concat_owned(ptr {}, ptr {})",
+                l.repr, r.repr
+            ));
+        } else {
+            self.fw.emit(&format!(
+                "{out} = call ptr @flick_array_concat(ptr {}, ptr {})",
+                l.repr, r.repr
+            ));
+        }
         if rel_r {
             emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &r);
-        }
-        if rel_l {
-            emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &l);
         }
         Ok(LlvmVal::new(LlvmType::Ptr, out))
     }
@@ -274,6 +298,9 @@ impl FnLower<'_> {
         whole: &SpecExpr,
         live_after: &BTreeSet<String>,
     ) -> Result<LlvmVal, CodegenError> {
+        if let Some(fast) = self.try_lower_generate_direct_each(body, whole, live_after)? {
+            return Ok(fast);
+        }
         let elem_ref = collection_item_type(whole.ty.as_ref());
         let (elem_ty, elem_size, elem_kind) = collection_elem_layout(
             self.program,
@@ -282,10 +309,9 @@ impl FnLower<'_> {
             self.rt.profile.pointer_bits,
         );
         self.rt.require_array(self.mw);
-        let arr_init = self.fw.fresh_reg("gen.init");
-        self.fw.emit(&format!(
-            "{arr_init} = call ptr @flick_array_new(i32 0, i32 8, i32 {elem_size}, i32 {elem_kind}, i16 {TAG_LIST})"
-        ));
+        let arr_init = self.emit_array_new_for_layout(
+            "0", "8", elem_ty, elem_size, elem_kind, TAG_LIST, "gen.init",
+        );
         let slot = self.fw.fresh_reg("gen.slot");
         self.fw.emit_alloca(&slot, "ptr");
         self.fw.emit(&format!("store ptr {arr_init}, ptr {slot}"));
@@ -342,10 +368,6 @@ impl FnLower<'_> {
 
     /// Lowers `SpecExprKind::Each { stop, source, pat, body }` as a contiguous
     /// `0..len` loop that exits early whenever `stop` evaluates to `true`.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "emits contiguous Each loop with hoisted data/SIMD metadata and optional early-exit stop guard"
-    )]
     pub(super) fn lower_each(
         &mut self,
         stop: Option<&SpecExpr>,
@@ -380,16 +402,7 @@ impl FnLower<'_> {
             "{len} = call i32 @flick_array_len(ptr {})",
             src_val.repr
         ));
-        let hoisted_data = if elem_kind == 0 {
-            let d = self.fw.fresh_reg("edata");
-            self.fw.emit(&format!(
-                "{d} = call ptr @flick_array_data(ptr {})",
-                src_val.repr
-            ));
-            Some(d)
-        } else {
-            None
-        };
+        let hoisted_data = self.hoist_array_data(&src_val.repr, "edata");
         let loop_meta = if elem_kind == 0 && stop.is_none() {
             self.dense_each_vector_meta(source, pat, body)
         } else {
@@ -432,11 +445,10 @@ impl FnLower<'_> {
 
         self.fw.start_block(&lbl_body);
         let idx_val = LlvmVal::new(LlvmType::I32, i_reg.clone());
-        let elem_val = if let Some(ref data_ptr) = hoisted_data {
-            emit_raw_data_load(self, data_ptr, &idx_val, elem_ty, elem_size)
-        } else {
-            emit_array_element_load(self, &src_val, &idx_val, elem_ty, elem_size, elem_kind)
-        };
+        let elem_val = emit_raw_data_load(self, &hoisted_data, &idx_val, elem_ty, elem_size);
+        if elem_kind == 1 || elem_kind == 2 {
+            emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &elem_val);
+        }
         let saved_locals = self.locals.clone();
         let mut body_live = live_after.clone();
         if let Some(st) = stop {

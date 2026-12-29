@@ -55,7 +55,7 @@ fold_left : (b -> a -> b)^c -> b -> (List a -> b)^c
 let fold_left f init xs =
   let n = length xs
   step : Int -> b -> b
-  let rec step i acc =
+  let step i acc =
     if i >= n then
       acc
     else
@@ -71,7 +71,7 @@ let fold_left f init xs =
 fold_right : (a -> b -> b)^c -> b -> (List a -> b)^c
 let fold_right f init xs =
   step : Int -> b -> b
-  let rec step i acc =
+  let step i acc =
     if i < 0 then
       acc
     else
@@ -129,7 +129,7 @@ let flat_map f xs =
 @specialize pure
 let flat_map f xs =
   join_range : Int -> Int -> List b
-  let rec join_range lo hi =
+  let join_range lo hi =
     if lo >= hi then
       []
     else if hi - lo == 1 then
@@ -160,7 +160,7 @@ find_index : (a -> Bool)^c -> List a -> Option Int
 let find_index p xs =
   let n = length xs
   search : Int -> Option Int
-  let rec search i =
+  let search i =
     if i >= n then
       None
     else
@@ -213,7 +213,7 @@ let sort_by order xs =
   let n = length xs
   // each pass merges every two neighbouring sorted runs of `width`
   pass : Int -> List a -> List a
-  let rec pass width ys =
+  let pass width ys =
     if width >= n then
       ys
     else
@@ -232,7 +232,7 @@ let sort_by order xs =
         let rest = n - base - width
         let second_count = if rest < 0 then 0 else if rest < width then rest else width
         split : Int -> Int -> Int
-        let rec split lo hi =
+        let split lo hi =
           if lo >= hi then
             lo
           else
@@ -457,7 +457,7 @@ let at_or fallback i xs =
 type Builder a = BEmpty | BNode (Builder a) Int (List a)
 
 b_push : Int -> List a -> Builder a -> Builder a
-let rec b_push sz xs b =
+let b_push sz xs b =
   match b with
   | BEmpty -> BNode BEmpty sz xs
   | BNode rest rsz rxs -> if rsz == sz then b_push (sz * 2) (rxs ++ xs) rest else BNode b sz xs
@@ -466,7 +466,7 @@ b_add : a -> Builder a -> Builder a
 let b_add x b = b_push 1 [x] b
 
 b_any : (a -> Bool)^c -> Builder a -> Bool
-let rec b_any p b =
+let b_any p b =
   match b with
   | BEmpty -> false
   | BNode rest _ rxs -> if b_any p rest then true else any p rxs
@@ -474,7 +474,7 @@ let rec b_any p b =
 b_done : Builder a -> List a
 let b_done b =
   finish : List a -> Builder a -> List a
-  let rec finish acc cur =
+  let finish acc cur =
     match cur with
     | BEmpty -> acc
     | BNode rest _ rxs -> finish (rxs ++ acc) rest

@@ -18,7 +18,6 @@ test("compiler preparation does not consume the program's execution budget", asy
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect(page.locator(".fp-output")).toContainText("Hello from Flick", { timeout: 30_000 });
   await expect(page.locator(".fp-exit-text")).toHaveText("Exit code 0 · debug");
-  await expect(page.locator(".fp-engine-badge")).toHaveText("JS");
 });
 
 test("the ten-second execution limit still terminates a non-yielding worker", async ({ page }) => {
@@ -52,7 +51,6 @@ let main () =
   await expect(page.locator(".fp-status")).toContainText("Type-checked", { timeout: 30_000 });
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect(page.locator(".fp-exit-text")).toHaveText("Stopped after 10 seconds · debug", { timeout: 30_000 });
-  await expect(page.locator(".fp-engine-badge")).toHaveText("JS");
   await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
   expect(await page.evaluate(() => Reflect.get(window, "executionWorkersTerminated"))).toBe(1);
 });

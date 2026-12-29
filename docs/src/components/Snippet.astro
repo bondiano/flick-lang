@@ -1,9 +1,5 @@
 ---
 import "../styles/snippet.css";
-import { runPromise } from "@flick-lang/runtime/rt";
-import { uiRenderStatic } from "@flick-lang/runtime/rt/ui/react";
-import type { Ui } from "@flick-lang/runtime/ui/react/nodes";
-import { renderToString } from "react-dom/server";
 import { initial_view } from "../snippet/Snippet.fl";
 
 interface Props {
@@ -11,7 +7,7 @@ interface Props {
 }
 
 const { locale } = Astro.props;
-const markup = renderToString(uiRenderStatic(await runPromise<Ui>(() => initial_view({ locale }))));
+const markup = initial_view({ locale });
 ---
 
 <div id="flick-snippet" class="not-content flick-snippet-shell" data-locale={locale} data-flick-ssr data-pagefind-ignore set:html={markup}></div>

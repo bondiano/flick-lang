@@ -21,7 +21,7 @@ norm_chunk : Int -> Int
 let norm_chunk size = if size < 1 then 1 else size
 
 fold_non_empty : (a -> a -> a)^c -> a -> List a -> a
-let rec fold_non_empty combine acc xs =
+let fold_non_empty combine acc xs =
   match xs with
   | [] -> acc
   | [x, ...rest] -> fold_non_empty combine (combine acc x) rest
@@ -29,7 +29,7 @@ let rec fold_non_empty combine acc xs =
 reduce_slice : DeepImmutable a => (a -> a -> a)^{} -> OwnedArray.Slice s a ->{State} Option a
 let reduce_slice combine s =
   let len = OwnedArray.slice_length s
-  let rec loop i acc =
+  let loop i acc =
     if i >= len then
       acc
     else
@@ -44,7 +44,7 @@ let reduce_slice combine s =
     | Err _ -> None
 
 unwrap_somes : List (Option a) -> List a -> List a
-let rec unwrap_somes xs acc =
+let unwrap_somes xs acc =
   match xs with
   | [] -> List.reverse acc
   | [Some x, ...rest] -> unwrap_somes rest ([x] ++ acc)
@@ -52,7 +52,7 @@ let rec unwrap_somes xs acc =
 
 reduce_tree_par :
   DeepImmutable a => OwnedArray.Schedule -> a -> (a -> a -> a)^{} -> List a ->{State, Async} a
-let rec reduce_tree_par sched zero combine level =
+let reduce_tree_par sched zero combine level =
   match level with
   | [] -> zero
   | [single] -> single
@@ -86,7 +86,7 @@ let reduce config zero combine xs =
     reduce_tree_par config.schedule zero combine (unwrap_somes opts [])
 
 take_chunk : Int -> List a -> List a -> (List a, List a)
-let rec take_chunk n xs acc =
+let take_chunk n xs acc =
   if n <= 0 then
     (List.reverse acc, xs)
   else
@@ -95,7 +95,7 @@ let rec take_chunk n xs acc =
     | [x, ...rest] -> take_chunk (n - 1) rest ([x] ++ acc)
 
 chunk_list : Int -> List a -> List (List a) -> List (List a)
-let rec chunk_list size xs acc =
+let chunk_list size xs acc =
   match xs with
   | [] -> List.reverse acc
   | _ ->
@@ -103,14 +103,14 @@ let rec chunk_list size xs acc =
     chunk_list size rest ([head] ++ acc)
 
 reduce_pairs_seq : (a -> a -> a)^c -> List a -> List a -> List a
-let rec reduce_pairs_seq combine xs acc =
+let reduce_pairs_seq combine xs acc =
   match xs with
   | [] -> List.reverse acc
   | [single] -> List.reverse ([single] ++ acc)
   | [a, b, ...rest] -> reduce_pairs_seq combine rest ([combine a b] ++ acc)
 
 reduce_tree_seq : a -> (a -> a -> a)^c -> List a -> a
-let rec reduce_tree_seq zero combine level =
+let reduce_tree_seq zero combine level =
   match level with
   | [] -> zero
   | [single] -> single
@@ -137,7 +137,7 @@ local_scan_slice :
   DeepImmutable a => (a -> a -> a)^{} -> OwnedArray.Slice s a ->{State} Option (List a, a)
 let local_scan_slice combine s =
   let len = OwnedArray.slice_length s
-  let rec loop i running acc =
+  let loop i running acc =
     if i >= len then
       (List.reverse acc, running)
     else
@@ -159,7 +159,7 @@ build_block_carries :
   Option a ->
   List (Option a, List a) ->
   List (Option a, List a)
-let rec build_block_carries combine blocks carry acc =
+let build_block_carries combine blocks carry acc =
   match blocks with
   | [] -> List.reverse acc
   | [(prefixes, block_total), ...rest] ->
@@ -211,7 +211,7 @@ let scan_inclusive config combine xs =
     List.concat shifted
 
 local_scan_list_loop : (a -> a -> a)^c -> List a -> a -> List a -> (List a, a)
-let rec local_scan_list_loop combine xs running acc =
+let local_scan_list_loop combine xs running acc =
   match xs with
   | [] -> (List.reverse acc, running)
   | [x, ...rest] ->
@@ -237,7 +237,7 @@ let scan_inclusive_reference config combine xs =
     List.concat (List.map (shift_block combine) entries)
 
 split_init_last : List a -> List a -> Option (List a, a)
-let rec split_init_last xs acc =
+let split_init_last xs acc =
   match xs with
   | [] -> None
   | [last] -> Some (List.reverse acc, last)

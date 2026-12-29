@@ -1,11 +1,9 @@
-module App.ComponentForm exposing (..)
+module App.BadForm exposing (..)
 
-import Ui exposing (plugin component)
+import Form
 
-// a component without `=` after its props: the plugin says what it expects
-component broken (p : String)
+type alias Draft = { items : List String }
+  deriving Schema, Form
 
-after : Float
-let after = 1
-
-//~ ui/U010 @6:1-6:30 expected `=` after the props of the component
+//~ FLICK-R012 @3:8-3:12 `Form` is imported but never used
+//~ std/D010 @6:20-6:24 `Draft.items`: a form field is a `String`

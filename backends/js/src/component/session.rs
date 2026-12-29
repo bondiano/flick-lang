@@ -175,8 +175,17 @@ impl BackendSession for Javascript {
         let packages = BTreeMap::new();
         let workers = HashMap::new();
         let direct = HashSet::new();
+        let effect_bridge = if request
+            .options
+            .iter()
+            .any(|o| o.key == "session.effect_bridge" && o.value == "available")
+        {
+            EffectBridge::Available
+        } else {
+            EffectBridge::Absent
+        };
         let adapter_stubs =
-            codegen::collect_adapter_stubs(&program.modules, &[], true, EffectBridge::Absent);
+            codegen::collect_adapter_stubs(&program.modules, &[], true, effect_bridge);
 
         let options = Options {
             builtins: &builtin_names,
@@ -189,7 +198,7 @@ impl BackendSession for Javascript {
             direct: &direct,
             labels: Labels::None,
             rt: true,
-            effect_bridge: EffectBridge::Absent,
+            effect_bridge,
             lang: &lang,
             adapter_stubs: Some(&adapter_stubs),
             types: None,

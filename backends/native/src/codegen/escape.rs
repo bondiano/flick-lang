@@ -23,6 +23,8 @@ pub struct DirectClosure {
     pub param_tys: Vec<LlvmType>,
     /// Return type of the lifted function.
     pub ret_ty: LlvmType,
+    /// Whether the lifted closure body may raise a synchronous typed error on `wasm32`.
+    pub may_fail: bool,
 }
 
 /// Returns `true` if `name` (bound with arity `arity`) may escape across `rest_stmts`

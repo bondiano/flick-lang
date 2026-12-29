@@ -9,7 +9,7 @@ import List
 
 @no_alloc
 above : Bytes.Bytes -> Int -> Int -> Int -> Int
-let rec above bytes until i total =
+let above bytes until i total =
   if i >= until then
     total
   else if i >= 0 && i < Bytes.length bytes then
@@ -19,7 +19,7 @@ let rec above bytes until i total =
 
 @no_alloc
 mark : LocalBuffer.Mutable s Buffer.Managed 4 Int -> Int ->{mut s} Bool
-let rec mark b rounds =
+let mark b rounds =
   if rounds == 0 then
     true
   else

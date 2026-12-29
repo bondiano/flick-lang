@@ -225,7 +225,7 @@ export const traceOpen = (owner: Owner, outer: Owner | undefined, kind: string):
 /**
  * Runs `body(owner, outer)` as the owner of a fresh scope, then closes it. The
  * body is interruptible, as the caller was; the close is not. An owner of a
- * `kind` (main, scope, provide, launch, atom, task, facade, repl) is traced.
+ * `kind` (main, scope, provide, launch, task, facade, repl) is traced.
  */
 export function* withOwner(
   body: (owner: Owner, outer: Owner | undefined) => unknown,

@@ -81,10 +81,9 @@ impl FnLower<'_> {
             "{clen} = select i1 {neg}, i32 0, i32 {}",
             n_raw.repr
         ));
-        let arr = self.fw.fresh_reg("liarr");
-        self.fw.emit(&format!(
-            "{arr} = call ptr @flick_array_new(i32 {clen}, i32 {clen}, i32 {elem_size}, i32 {elem_kind}, i16 {TAG_LIST})"
-        ));
+        let arr = self.emit_array_new_for_layout(
+            &clen, &clen, elem_ty, elem_size, elem_kind, TAG_LIST, "liarr",
+        );
         let arr_val = LlvmVal::new(LlvmType::Ptr, arr);
         let idx_slot = self.fw.fresh_reg("li.i");
         self.fw.emit_alloca(&idx_slot, "i32");

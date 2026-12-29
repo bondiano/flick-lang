@@ -62,7 +62,13 @@ pub(super) fn value_binding_at(
     name: &str,
     text: &str,
 ) -> Option<(u32, u32)> {
-    let local = locals::binder(&m.tree, offset, name, text);
+    let local = locals::in_scope_with(&m.tree, offset, text, &|range| {
+        m.typing.recursive_lets.contains(&range)
+    })
+    .into_iter()
+    .rev()
+    .find(|(n, _)| n == name)
+    .map(|(_, r)| r);
     if name == "resume"
         && let Some(arm) = control_resume_arm(m, offset)
         && local.is_none_or(|b| !contains(arm, b))

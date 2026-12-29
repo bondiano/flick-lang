@@ -85,7 +85,6 @@ fn diagnostics(text: &str, pair: &str, app: bool) -> Vec<Diagnostic> {
         host_package: None,
         tags,
         explicit_environment: true,
-        ui: None,
     };
     let mut found = Vec::new();
     target_preflight::check(

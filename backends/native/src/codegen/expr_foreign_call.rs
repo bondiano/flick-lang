@@ -30,6 +30,20 @@ impl FnLower<'_> {
         }
         let span = whole.span;
         let binding = self.lookup_foreign_binding(module, name);
+        if self.rt.profile.kind == super::target::TargetKind::Wasm32
+            && let Some(("flick:rt", member)) =
+                binding.as_ref().map(|(m, n)| (m.as_str(), n.as_str()))
+            && (member.starts_with("arena")
+                || member.starts_with("bufferPool")
+                || member == "staticArea")
+        {
+            return Err(CodegenError::at(
+                span,
+                format!(
+                    "direct Wasm does not support arenas or buffer pools: `{module}.{name}` needs the vm, js or go target"
+                ),
+            ));
+        }
         let is_kernel = module == "$transient"
             || binding.as_ref().is_some_and(|(m, _)| {
                 matches!(
@@ -40,6 +54,15 @@ impl FnLower<'_> {
                         | "flick:Scope"
                         | "flick:Exit"
                         | "flick:Effect"
+                        | "flick:Queue"
+                        | "flick:Fiber"
+                        | "flick:Deferred"
+                        | "flick:Layer"
+                        | "flick:http/HttpRouter"
+                        | "flick:http/HttpServer"
+                        | "flick:http/HttpServerResponse"
+                        | "flick:http/Etag"
+                        | "flick:http/HttpPlatform"
                 )
             });
         // Kernel intrinsics are lowered directly to typed LLVM operations and
@@ -107,10 +130,14 @@ impl FnLower<'_> {
             arg_live[i].clone_from(&acc);
             collect_used_locals(args[i], &self.direct_closures, &mut acc);
         }
+        let tmark = self.wasm_temps_mark();
         let mut evaled = Vec::with_capacity(args.len());
         for (a, lv) in args.iter().zip(&arg_live) {
-            evaled.push(self.lower_expr_live(a, lv)?);
+            let v = self.lower_expr_live(a, lv)?;
+            self.wasm_push_temp(&v);
+            evaled.push(v);
         }
+        self.wasm_truncate_temps(tmark);
         match (module, name) {
             ("Int" | "Int32", "shift_left") if evaled.len() == 2 => Ok(emit_shift(
                 &mut self.fw,
@@ -196,7 +223,7 @@ impl FnLower<'_> {
 
 /// Strips outer `Box` coercions and synthetic `adapt_lambda_for_boxed_abi`
 /// (`$box_arg_cb_*` / `$box_arg_*`) wrappers around kernel callback arguments.
-fn unwrap_kernel_arg(mut expr: &SpecExpr) -> &SpecExpr {
+pub(super) fn unwrap_kernel_arg(mut expr: &SpecExpr) -> &SpecExpr {
     loop {
         match &expr.kind {
             SpecExprKind::Box { expr: inner, .. } => {

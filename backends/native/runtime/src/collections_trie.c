@@ -3,43 +3,12 @@
  *
  * Strictly freestanding C99 (zero libc/malloc/OS calls; 0 Wasm imports).
  */
-#include "flick_native.h"
-
-typedef struct flick_trie_node {
-    flick_header_t header;
-    uint64_t edit_token;
-    uint16_t code;
-    uint16_t has_entry;
-    uint32_t pad;
-    flick_val_t entry_val;
-    struct flick_trie_node *left;
-    struct flick_trie_node *mid;
-    struct flick_trie_node *right;
-} flick_trie_node_t;
-
-struct flick_trie {
-    flick_header_t header;
-    flick_trie_node_t *root;
-    flick_val_t blank;
-    uint32_t has_blank;
-    uint32_t count;
-};
-
-struct flick_trie_transient {
-    flick_header_t header;
-    uint64_t token;
-    flick_trie_node_t *root;
-    flick_val_t blank;
-    uint32_t has_blank;
-    uint32_t count;
-    uint32_t frozen;
-    uint32_t pad;
-};
+#include "collections_trie_internal.h"
 
 static void drop_trie_node(flick_header_t *hdr) {
     flick_trie_node_t *n = (flick_trie_node_t *)hdr;
     if (n->has_entry != 0u) {
-        flick_val_release(n->entry_val);
+        trie_node_release_val(n);
         n->has_entry = 0u;
     }
     flick_rc_release(n->left != NULL ? &n->left->header : NULL);
@@ -66,17 +35,17 @@ static void drop_trie_transient(flick_header_t *hdr) {
     flick_trie_abort((flick_trie_transient_t *)hdr);
 }
 
-static flick_trie_node_t *alloc_trie_node(uint16_t code, uint64_t token) {
+flick_trie_node_t *flick_trie_alloc_node_internal(uint16_t code, uint64_t token) {
     uint32_t bytes = (uint32_t)sizeof(flick_trie_node_t);
     flick_trie_node_t *n = (flick_trie_node_t *)flick_rc_alloc(
         bytes, FLICK_TAG_TRIE_NODE, drop_trie_node
     );
     if (n == NULL) { return NULL; }
-    n->edit_token = token;
+    n->edit_token = (uint32_t)token;
     n->code = code;
     n->has_entry = 0u;
-    n->pad = 0u;
-    n->entry_val = flick_val_unit();
+    n->val_kind = (uint8_t)FLICK_VAL_UNIT;
+    n->entry_bits = 0u;
     n->left = NULL;
     n->mid = NULL;
     n->right = NULL;
@@ -84,12 +53,20 @@ static flick_trie_node_t *alloc_trie_node(uint16_t code, uint64_t token) {
     return n;
 }
 
+static flick_trie_node_t *alloc_trie_node(uint16_t code, uint64_t token) {
+    return flick_trie_alloc_node_internal(code, token);
+}
+
 static flick_trie_node_t *clone_trie_node(const flick_trie_node_t *src, uint64_t token) {
     flick_trie_node_t *n = alloc_trie_node(src->code, token);
     if (n == NULL) { return NULL; }
     if (token != 0u) { flick_coll_stat_copied(); }
     n->has_entry = src->has_entry;
-    if (src->has_entry != 0u) { n->entry_val = flick_val_retain(src->entry_val); }
+    if (src->has_entry != 0u) {
+        n->val_kind = src->val_kind;
+        n->entry_bits = src->entry_bits;
+        trie_node_retain_val_raw(src->val_kind, src->entry_bits);
+    }
     if (src->left != NULL) { n->left = (flick_trie_node_t *)flick_rc_retain(&src->left->header); }
     if (src->mid != NULL) { n->mid = (flick_trie_node_t *)flick_rc_retain(&src->mid->header); }
     if (src->right != NULL) { n->right = (flick_trie_node_t *)flick_rc_retain(&src->right->header); }
@@ -97,7 +74,7 @@ static flick_trie_node_t *clone_trie_node(const flick_trie_node_t *src, uint64_t
 }
 
 static bool trie_node_writable(const flick_trie_node_t *n, uint64_t token) {
-    return n != NULL && token != 0u && n->header.rc == 1u && n->edit_token == token;
+    return n != NULL && token != 0u && n->header.rc == 1u && n->edit_token == (uint32_t)token;
 }
 
 static bool trie_node_empty(const flick_trie_node_t *n) {
@@ -109,8 +86,9 @@ static flick_trie_node_t *trie_put_new(
 ) {
     flick_trie_node_t *head = NULL;
     flick_trie_node_t *tail = NULL;
+    const uint16_t *units = key->units;
     for (uint32_t i = at; i < len; ++i) {
-        flick_trie_node_t *n = alloc_trie_node(flick_utf16_unit_at(key, i), token);
+        flick_trie_node_t *n = alloc_trie_node(units[i], token);
         if (n == NULL) {
             flick_rc_release(head != NULL ? &head->header : NULL);
             return NULL;
@@ -120,7 +98,7 @@ static flick_trie_node_t *trie_put_new(
     }
     if (tail != NULL) {
         tail->has_entry = 1u;
-        tail->entry_val = flick_val_retain(val);
+        trie_node_set_val(tail, flick_val_retain(val));
     }
     return head;
 }
@@ -164,7 +142,7 @@ static flick_trie_node_t *trie_insert_node(
         *added_out = true;
         return trie_put_new(key, at, len, val, token);
     }
-    uint16_t code = flick_utf16_unit_at(key, at);
+    uint16_t code = key->units[at];
     if (code != node->code) {
         uint32_t side = code < node->code ? 0u : 2u;
         flick_trie_node_t *child = side == 0u ? node->left : node->right;
@@ -178,10 +156,10 @@ static flick_trie_node_t *trie_insert_node(
     if (at + 1u == len) {
         *added_out = (node->has_entry == 0u);
         if (trie_node_writable(node, token)) {
-            flick_val_t old = node->entry_val;
-            uint16_t had = node->has_entry;
+            flick_val_t old = trie_node_get_val(node);
+            uint8_t had = node->has_entry;
             node->has_entry = 1u;
-            node->entry_val = flick_val_retain(val);
+            trie_node_set_val(node, flick_val_retain(val));
             if (had != 0u) { flick_val_release(old); }
             flick_coll_stat_in_place();
             *inplace_out = true;
@@ -189,9 +167,9 @@ static flick_trie_node_t *trie_insert_node(
         }
         flick_trie_node_t *copy = clone_trie_node(node, token);
         if (copy == NULL) { return NULL; }
-        if (copy->has_entry != 0u) { flick_val_release(copy->entry_val); }
+        if (copy->has_entry != 0u) { trie_node_release_val(copy); }
         copy->has_entry = 1u;
-        copy->entry_val = flick_val_retain(val);
+        trie_node_set_val(copy, flick_val_retain(val));
         return copy;
     }
     bool child_in = false;
@@ -209,7 +187,7 @@ static flick_trie_node_t *trie_remove_node(
     *removed_out = false;
     *inplace_out = false;
     if (node == NULL) { return NULL; }
-    uint16_t code = flick_utf16_unit_at(key, at);
+    uint16_t code = key->units[at];
     if (code != node->code) {
         uint32_t side = code < node->code ? 0u : 2u;
         flick_trie_node_t *child = side == 0u ? node->left : node->right;
@@ -224,10 +202,8 @@ static flick_trie_node_t *trie_remove_node(
         if (node->has_entry == 0u) { return node; }
         *removed_out = true;
         if (trie_node_writable(node, token)) {
-            flick_val_t old = node->entry_val;
+            trie_node_release_val(node);
             node->has_entry = 0u;
-            node->entry_val = flick_val_unit();
-            flick_val_release(old);
             flick_coll_stat_in_place();
             if (trie_node_empty(node)) { return NULL; }
             *inplace_out = true;
@@ -236,9 +212,8 @@ static flick_trie_node_t *trie_remove_node(
         flick_trie_node_t *copy = clone_trie_node(node, token);
         if (copy == NULL) { return node; }
         if (copy->has_entry != 0u) {
-            flick_val_release(copy->entry_val);
+            trie_node_release_val(copy);
             copy->has_entry = 0u;
-            copy->entry_val = flick_val_unit();
         }
         if (trie_node_empty(copy)) {
             flick_rc_release(&copy->header);
@@ -258,28 +233,29 @@ static bool trie_lookup(
     const flick_trie_node_t *root, uint32_t has_blank, flick_val_t blank,
     const flick_utf16_t *key, flick_val_t *out_val
 ) {
-    uint32_t len = flick_utf16_len(key);
+    uint32_t len = key != NULL ? key->len : 0u;
     if (len == 0u) {
         if (has_blank == 0u) { return false; }
         if (out_val != NULL) { *out_val = flick_val_retain(blank); }
         return true;
     }
+    const uint16_t *units = key->units;
     const flick_trie_node_t *cur = root;
     uint32_t at = 0u;
     while (cur != NULL) {
-        uint16_t c = flick_utf16_unit_at(key, at);
+        uint16_t c = units[at];
         if (c < cur->code) { cur = cur->left; }
         else if (c > cur->code) { cur = cur->right; }
         else if (at + 1u == len) {
             if (cur->has_entry == 0u) { return false; }
-            if (out_val != NULL) { *out_val = flick_val_retain(cur->entry_val); }
+            if (out_val != NULL) { *out_val = flick_val_retain(trie_node_get_val(cur)); }
             return true;
         } else { at += 1u; cur = cur->mid; }
     }
     return false;
 }
 
-static flick_trie_t *alloc_trie(
+flick_trie_t *flick_trie_alloc_internal(
     flick_trie_node_t *root, uint32_t has_blank, flick_val_t blank, uint32_t count
 ) {
     flick_trie_t *t = (flick_trie_t *)flick_rc_alloc(
@@ -295,6 +271,12 @@ static flick_trie_t *alloc_trie(
     t->blank = has_blank != 0u ? blank : flick_val_unit();
     t->count = count;
     return t;
+}
+
+static flick_trie_t *alloc_trie(
+    flick_trie_node_t *root, uint32_t has_blank, flick_val_t blank, uint32_t count
+) {
+    return flick_trie_alloc_internal(root, has_blank, blank, count);
 }
 
 flick_trie_t *flick_trie_empty(void) { return alloc_trie(NULL, 0u, flick_val_unit(), 0u); }
@@ -379,18 +361,48 @@ bool flick_trie_insert_transient(
         flick_coll_stat_in_place();
         return true;
     }
-    bool added = false, inplace = false;
-    flick_trie_node_t *next = trie_insert_node(
-        handle->root, key, 0u, len, val, handle->token, &added, &inplace
-    );
-    if (next == NULL && !inplace) { return false; }
-    if (!inplace) {
-        flick_trie_node_t *old = handle->root;
-        handle->root = next;
-        flick_rc_release(old != NULL ? &old->header : NULL);
+    flick_trie_node_t **slot = &handle->root;
+    const uint16_t *units = key->units;
+    uint32_t at = 0u;
+    uint64_t tok = handle->token;
+    for (;;) {
+        flick_trie_node_t *n = *slot;
+        if (n == NULL) {
+            flick_trie_node_t *chain = trie_put_new(key, at, len, val, tok);
+            if (chain == NULL) { return false; }
+            *slot = chain;
+            handle->count += 1u;
+            return true;
+        }
+        if (!trie_node_writable(n, tok)) {
+            flick_trie_node_t *copy = clone_trie_node(n, tok);
+            if (copy == NULL) { return false; }
+            *slot = copy;
+            flick_rc_release(&n->header);
+            n = copy;
+        }
+        uint16_t code = units[at];
+        if (code < n->code) {
+            slot = &n->left;
+        } else if (code > n->code) {
+            slot = &n->right;
+        } else if (at + 1u == len) {
+            if (n->has_entry == 0u) {
+                handle->count += 1u;
+                n->has_entry = 1u;
+                trie_node_set_val(n, flick_val_retain(val));
+            } else {
+                flick_val_t old = trie_node_get_val(n);
+                trie_node_set_val(n, flick_val_retain(val));
+                flick_val_release(old);
+            }
+            flick_coll_stat_in_place();
+            return true;
+        } else {
+            at += 1u;
+            slot = &n->mid;
+        }
     }
-    if (added) { handle->count += 1u; }
-    return true;
 }
 
 bool flick_trie_remove_transient(flick_trie_transient_t *handle, const flick_utf16_t *key) {

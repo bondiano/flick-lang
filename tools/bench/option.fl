@@ -65,7 +65,7 @@ let round seed =
   each + total + first + count + (if Option.is_none (Option.all xs) then 1 else 0)
 
 rounds : Int -> Int -> Int
-let rec rounds left acc = if left == 0 then acc else rounds (left - 1) (acc + round left)
+let rounds left acc = if left == 0 then acc else rounds (left - 1) (acc + round left)
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () = Platform.stdout_line (show (rounds 3 0))

@@ -70,7 +70,7 @@ let is_name t =
   | _ -> false
 
 type_head : B.Block -> List B.Token -> (String, Bool)
-let rec type_head block tokens =
+let type_head block tokens =
   match tokens with
   | [t, dot, next, ...rest] ->
     if token_text block dot == "." && is_name next then
@@ -185,7 +185,7 @@ words : List String
 let words = ["description", "flag", "arg", "subcommand", "handle"]
 
 clauses : B.Block -> List B.Token -> List Clause -> Result B.Diagnostic (List Clause)
-let rec clauses block tokens found =
+let clauses block tokens found =
   match tokens with
   | [] -> Ok (List.reverse found)
   | [token, ...rest] ->

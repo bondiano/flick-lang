@@ -4,29 +4,18 @@ import Actions exposing (boot, report)
 import Dom exposing (configuration)
 import State exposing (Configuration, initial_model)
 import View exposing (view)
-import Atom
+import Site
 import Host
-import Ui.Dom
 import App
-import Ui exposing (Ui)
 
-initial_view : Configuration -> Ui
+initial_view : Configuration -> String
 let initial_view config =
   let initial = initial_model config
-  view (Atom.make initial) initial
+  Site.render view initial
 
 main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
 let main () =
   let initial = initial_model (configuration ())
-  match Ui.Dom.container "flick-snippet" with
+  match Site.container "flick-snippet" with
   | None -> App.fail "The page has no element flick-snippet"
-  | Some root ->
-    let model = Atom.make initial
-    provide Atom.layer {
-      ignore (parallel
-        (task {
-          let app = Ui.render (Ui.view (fun () -> view model (Atom.value model))) ()
-          Ui.Dom.mount root (report model) app
-        })
-        (task { boot model }))
-    }
+  | Some root -> Site.mount root initial view { report; boot }

@@ -2,10 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SpecPat, SpecStmt};
+use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SpecParam, SpecPat, SpecStmt};
 
 use super::CodegenError;
-use super::closure::{lower_direct_lambda, lower_direct_lambda_named};
+use super::closure::{lower_direct_lambda, lower_direct_lambda_named, lower_lambda_named};
 use super::escape::closure_escapes_in_block;
 use super::expr::{FnLower, expand_direct_closure_captures};
 use super::numeric::LlvmVal;
@@ -30,8 +30,11 @@ impl FnLower<'_> {
         let saved_vars = self.vars.clone();
         let saved_dense = self.dense_scope.clone();
         let saved_arena_locals = self.arena_locals.clone();
+        let saved_schemas = self.local_schemas.clone();
+        let saved_codecs = self.local_codecs.clone();
         let mut shadowed_owned: BTreeMap<String, LlvmVal> = BTreeMap::new();
         let mut block_locals: Vec<String> = Vec::new();
+        let mut early_dropped_vars: BTreeSet<String> = BTreeSet::new();
         self.var_scopes.push(Vec::new());
 
         let stmt_liveness = compute_block_liveness(stmts, tail, live_after, &self.direct_closures);
@@ -44,8 +47,8 @@ impl FnLower<'_> {
                     pat: SpecPat::Bind(name),
                     value,
                     ..
-                } => match &value.kind {
-                    SpecExprKind::Lambda { params, body }
+                } => match flatten_local_lambda(value) {
+                    Some((params, body))
                         if !closure_escapes_in_block(
                             name,
                             params.len(),
@@ -53,7 +56,7 @@ impl FnLower<'_> {
                             tail,
                         ) =>
                     {
-                        Some((name.clone(), false, params, body.as_ref(), value))
+                        Some((name.clone(), false, params, body, value))
                     }
                     _ => None,
                 },
@@ -63,22 +66,17 @@ impl FnLower<'_> {
                     dicts,
                     value,
                     ..
-                } if dicts.is_empty() => match &value.kind {
-                    SpecExprKind::Lambda { params, body }
+                } if dicts.is_empty() => match flatten_local_lambda(value) {
+                    Some((params, body))
                         if !closure_escapes_in_block(
                             name,
                             params.len(),
                             &stmts[idx + 1..],
                             tail,
                         ) && (!*rec
-                            || !closure_escapes_in_block(
-                                name,
-                                params.len(),
-                                &[],
-                                body.as_ref(),
-                            )) =>
+                            || !closure_escapes_in_block(name, params.len(), &[], body)) =>
                     {
-                        Some((name.clone(), *rec, params, body.as_ref(), value))
+                        Some((name.clone(), *rec, params, body, value))
                     }
                     _ => None,
                 },
@@ -87,9 +85,9 @@ impl FnLower<'_> {
 
             if let Some((name, is_rec, params, body, whole)) = direct_lambda {
                 let dc = if is_rec {
-                    lower_direct_lambda_named(self, Some(&name), params, body, whole)?
+                    lower_direct_lambda_named(self, Some(&name), &params, body, whole)?
                 } else {
-                    lower_direct_lambda(self, params, body, whole)?
+                    lower_direct_lambda(self, &params, body, whole)?
                 };
                 self.direct_closures.insert(name, dc);
                 // Recompute nothing needed for captures: `compute_block_liveness` below uses
@@ -117,6 +115,8 @@ impl FnLower<'_> {
                 self.vars = saved_vars;
                 self.dense_scope = saved_dense;
                 self.arena_locals = saved_arena_locals;
+                self.local_schemas = saved_schemas;
+                self.local_codecs = saved_codecs;
                 for (k, v) in shadowed_owned {
                     self.owned.insert(k, v);
                 }
@@ -139,6 +139,21 @@ impl FnLower<'_> {
             }
             expand_direct_closure_captures(&mut keep_now, &self.direct_closures);
             self.trim_owned(&keep_now);
+            // Early-release dead managed block-local `var` slots (e.g. fused collection
+            // accumulators) so the next consumer sees `rc == 1` instead of `rc == 2`.
+            if let Some(scope_vars) = self.var_scopes.last().cloned() {
+                for vname in scope_vars {
+                    if !keep_now.contains(vname.as_str())
+                        && !early_dropped_vars.contains(vname.as_str())
+                        && let Some((slot, ty)) = self.vars.get(&vname).cloned()
+                        && ty == LlvmType::Ptr
+                    {
+                        self.emit_release_var_slot(&vname);
+                        self.fw.emit(&format!("store ptr null, ptr {slot}"));
+                        early_dropped_vars.insert(vname);
+                    }
+                }
+            }
         }
 
         let res = if let Some(expected_ret) = tail_ret {
@@ -175,6 +190,8 @@ impl FnLower<'_> {
         self.vars = saved_vars;
         self.dense_scope = saved_dense;
         self.arena_locals = saved_arena_locals;
+        self.local_schemas = saved_schemas;
+        self.local_codecs = saved_codecs;
         Ok(res)
     }
 
@@ -203,6 +220,14 @@ impl FnLower<'_> {
                     }
                 }
                 let is_arena_rhs = self.is_arena_value_expr(value);
+                if let SpecPat::Bind(name) = pat {
+                    if let Some(sp) = self.resolve_schema_plan(value) {
+                        self.local_schemas.insert(name.clone(), sp);
+                    }
+                    if let Some(cp) = self.resolve_codec_plan(value) {
+                        self.local_codecs.insert(name.clone(), cp);
+                    }
+                }
                 let val = self.lower_expr_live(value, &val_live)?;
                 for b in &binders {
                     self.stash_shadowed_local(b, after_block, shadowed_owned);
@@ -241,13 +266,34 @@ impl FnLower<'_> {
                 Ok(())
             }
             SpecStmt::Assign(name, value) => {
-                let val = self.lower_expr_live(value, after_stmt)?;
                 let Some((slot, ty)) = self.vars.get(name).cloned() else {
                     return Err(CodegenError::at(
                         value.span,
                         format!("assignment to unknown mutable variable `{name}`"),
                     ));
                 };
+                if ty == LlvmType::Ptr
+                    && !self.moved_vars.contains_key(name)
+                    && super::expr_borrow::count_uncond_var_uses(value, name) == Some(1)
+                {
+                    let cur = self.fw.fresh_reg("mvar");
+                    self.fw.emit(&format!("{cur} = load ptr, ptr {slot}"));
+                    self.fw.emit(&format!("store ptr null, ptr {slot}"));
+                    self.moved_vars
+                        .insert(name.clone(), LlvmVal::new(LlvmType::Ptr, cur));
+                    let val = self.lower_expr_live(value, after_stmt)?;
+                    if let Some(unconsumed) = self.moved_vars.remove(name) {
+                        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &unconsumed);
+                    }
+                    let coerced = self.coerce(val, ty);
+                    self.fw.emit(&format!(
+                        "store {} {}, ptr {slot}",
+                        ty.ir_name(),
+                        coerced.repr
+                    ));
+                    return Ok(());
+                }
+                let val = self.lower_expr_live(value, after_stmt)?;
                 let coerced = self.coerce(val, ty);
                 if self.catalog.is_managed(ty) {
                     let old_reg = self.fw.fresh_reg("oldvar");
@@ -279,12 +325,16 @@ impl FnLower<'_> {
             }
             SpecStmt::Fun {
                 name,
-                rec: false,
+                rec,
                 dicts,
                 value,
                 ..
             } if dicts.is_empty() => {
-                let val = self.lower_expr_live(value, after_stmt)?;
+                let val = if *rec && let Some((params, body)) = flatten_local_lambda(value) {
+                    lower_lambda_named(self, Some(name), &params, body, value, after_stmt)?
+                } else {
+                    self.lower_expr_live(value, after_stmt)?
+                };
                 self.stash_shadowed_local(name, after_block, shadowed_owned);
                 block_locals.push(name.clone());
                 self.bind_local_owned(name.clone(), val, after_stmt);
@@ -292,7 +342,7 @@ impl FnLower<'_> {
             }
             SpecStmt::Fun { value, .. } => Err(CodegenError::at(
                 value.span,
-                "recursive or polymorphic local function definitions are not yet supported on native",
+                "polymorphic local function definitions with runtime dictionaries are not yet supported on native",
             )),
         }
     }
@@ -330,4 +380,46 @@ impl FnLower<'_> {
             self.locals.insert(name, val);
         }
     }
+}
+
+fn flatten_local_lambda(expr: &SpecExpr) -> Option<(Vec<SpecParam>, &SpecExpr)> {
+    let mut cur = expr;
+    while let SpecExprKind::Box { expr: inner, .. } | SpecExprKind::Lift(inner, _) = &cur.kind {
+        cur = inner;
+    }
+    let SpecExprKind::Lambda { params, body } = &cur.kind else {
+        return None;
+    };
+    let mut all_params = params.clone();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    for p in &all_params {
+        let mut names = Vec::new();
+        collect_pat_binders(&p.pat, &mut names);
+        seen.extend(names.into_iter().map(str::to_owned));
+    }
+    let first_stage = all_params.first().map(|p| p.stage);
+    let mut tail = body.as_ref();
+    while let SpecExprKind::Lambda {
+        params: inner_params,
+        body: inner_body,
+    } = &tail.kind
+    {
+        if first_stage.is_some()
+            && inner_params
+                .first()
+                .is_some_and(|p| Some(p.stage) != first_stage)
+        {
+            break;
+        }
+        let mut names = Vec::new();
+        for p in inner_params {
+            collect_pat_binders(&p.pat, &mut names);
+        }
+        if !names.iter().all(|n| seen.insert((*n).to_owned())) {
+            break;
+        }
+        all_params.extend(inner_params.iter().cloned());
+        tail = inner_body.as_ref();
+    }
+    Some((all_params, tail))
 }

@@ -1,6 +1,6 @@
 # Invariants: proof-required construction and facts of paths
 
-Status: **contract** (RFC #595, #594), implemented: §1–§6 hold in the checker, and the logic of §4–§5, §8 and §9 is proved in Lean (`Formal/Refine.lean`, `Formal/Refine/Numbers.lean`, `Formal/Refine/Bounds.lean`, `Formal/Refine/Order.lean`). This page fixes what the checker accepts for `T.prove`, what a plugin's invariant must be, and what the guarantee does not cover. Each rule lists where it is checked.
+Status: **contract** (RFC #595, #594), implemented for §1–§9; §10 is **proposed** (`#2758`). §1–§6 and §8–§9 hold in the checker, and the logic of §4–§5, §8 and §9 is proved in Lean (`Formal/Refine.lean`, `Formal/Refine/Numbers.lean`, `Formal/Refine/Bounds.lean`, `Formal/Refine/Order.lean`). This page fixes what the checker accepts for `T.prove`, what a plugin's invariant must be, and what the guarantee does not cover. Each rule lists where it is checked.
 
 References as in [`core.md`](core.md). Checker paths are relative to `flick-core/src/types/`.
 
@@ -13,11 +13,12 @@ References as in [`core.md`](core.md). Checker paths are relative to `flick-core
 | a fact | a Boolean expression the path ran, with the result it gave | §3 |
 | the logic | what facts establish of the check | §4, §5 |
 | `get_proven i xs` | the element at `i`, where the facts of its path prove `i` is within `xs` | §8 |
+| loop-bound reads | `get_proven` inside structured loops over signed 32-bit `Int` and immutable lists (**proposed**, `#2758`) | §10 |
 
-Out of scope for v1:
-- facts across a join;
-- facts of loop and `match` conditions;
-- arithmetic, string order and `BigInt` facts;
+Out of scope for v1 (§1–§9):
+- facts across a join (extended in §10, proposed);
+- facts of loop and `match` conditions (structured loops extended in §10, proposed);
+- arithmetic, string order and `BigInt` facts (overflow-safe signed 32-bit `Int` relations extended in §10, proposed);
 - first-class proof-carrying functions;
 - invariants of parameterized types or of non-scalar bases.
 
@@ -279,3 +280,75 @@ Two consumers read the table. Each reads less than it says, and none reads the l
 Checked by: `tests/check/{pass,fail}/types/length_{kept,lost_fail}.fl`, `flick-core/src/opt/resort_tests.rs` (how many sorts a release build keeps), `tests/run/stdlib/sort_once.fl` on every target, with rows of one key against their order written by hand.
 
 Lean (`Formal/Refine/Order.lean`): `repeated_sort` is the rule of the optimizer, for `Int` as unbounded integers in one order; `kept_length` and `Sorts.length` are the column the checker reads; `filter_shortens`, `wrapping_reorders` and `map_repeats` are examples of what is not kept. That `List.sort` sorts, and that the emitted code is what the rule says, are not proved.
+
+## 10. Proven reads in loops (`#2758–#2763`)
+
+Status: **implemented** (`#2758–#2763`; tests and docs follow-ups in `#2764–#2765`).
+
+### Baseline and target
+
+In `docs/src/playground/examples/binary-search.fl`, the baseline handled `None` in two places: an empty interval (`if low >= high then break None`, an ordinary search miss) and the `None` arm of `match List.get middle values` (which would only run if the search interval invariant broke). Writing `values[middle]?` instead propagates a miss and can mask a broken invariant. Adding an explicit guard `if middle >= 0 && middle < List.length values` around `List.get_proven middle values` also passes (`tests/check/pass/types/loop_bounds_baseline.fl`).
+
+With automatic loop-invariant inference (`proofs/loops.rs`), the inner `match` collapses to a single proven read with no repeated bounds check (`tests/check/pass/types/loop_bounds.fl`):
+
+```flick
+binary_search : Int -> List Int -> Option Int
+let binary_search target values =
+  let mut low = 0
+  let mut high = List.length values
+  loop {
+    if low >= high then break None
+    let middle = low + (high - low) / 2
+    let value = List.get_proven middle values
+    if value == target then break (Some middle)
+    if value < target then low = middle + 1 else high = middle
+  }
+```
+
+At baseline, `List.get_proven middle values` failed with `FLICK-T142`; it is now proved in `tests/check/pass/types/loop_bounds.fl` (`binary_search_target`).
+
+### Proof obligations
+
+Status by step: fallthrough past `break`/`continue` (`#2759`), SSA-versioned mutable local tracking (`#2760`), relational signed 32-bit `Int` arithmetic (`#2761`), Lean/reference-model formalization (`#2762`), and bounded inductive loop-invariant inference (`#2763`) are **implemented** (`proofs/{flow,formula,arith,rel,loops}.rs`, `LocalControl.lean`, `Formal/Refine/{Store,Arith,LoopBounds}.lean`, `flick-model/tests/model/loop_bounds.rs`). Lean model theorems prove the abstract loop and fixed-width arithmetic contract (under `(xs.length : Int) <= 2147483647`, `#2622`), not the Rust compiler or backends.
+
+**Loop-invariant inference (`#2763`, implemented).** Only structured `loop` and `while` frames enclosing at least one `get_proven` read run inference (`proofs/loops.rs`). Modified primitive `Int` locals are seeded with bounded candidate bounds (`MAX_MODIFIED_VARS = 8`, `MAX_ANCHORS = 8`, `MAX_CANDIDATES = 64`), filtered at loop entry, and narrowed to a Houdini fixed point (`MAX_HOUDINI_ROUNDS = 16`) across all recorded back-edges (normal end-of-body fallthrough and every reachable `continue` targeting that loop, with up to `MAX_LOOP_PATHS = 16` distinct branch paths and `MAX_BACK_EDGES = 64` back-edges per loop). Any budget exhaustion or unsupported loop form (such as `for … do`) fails closed with no inferred invariant. Validated invariants are attached to each enclosed read site at discharge; deferred bodies (`fun`, `task`, lazy `for`, handler arms, `defer`) never inherit enclosing loop invariants.
+
+**Fallthrough past `break` and `continue` (`#2759`, implemented).** Within a structured block, if one branch of an `if` (or all but one arm of a `match`) unconditionally exits via a resolved `break` or `continue`, the remaining branch's condition and path facts carry to the following statements in that block (for example, `if low >= high then break None` establishes `!(low >= high)`, i.e. `low < high`, while `if low > high then break None` establishes only `low <= high`). A conditional exit that can fall through on any path, or an inner `loop` whose `break` targets only that inner loop, does not suppress fallthrough. Leaving a loop drops all loop-local facts so they never escape into later iterations or after the loop; closures, tasks, lazy sequences, handler arms and `defer` clear facts as in §3.
+
+For a structured `loop` or `while` over signed 32-bit `Int` locals and immutable collections, a candidate header invariant `I` justifies a `get_proven i xs` read inside the loop only when all three obligations hold:
+
+1. **Loop entry.** Every fact in `I` is proved from the path facts and initializers before the loop header.
+2. **Every back edge to the header.** Assuming `I` holds for the header versions of modified `let mut` locals, `I` is proved again for the updated versions on every reachable path that returns to the header: normal end-of-body fallthrough and every reachable `continue` targeting that header. Paths that exit the loop (`break` targeting this or an enclosing loop, or raised errors) contribute no back edge.
+3. **Read site.** Assuming `I` and the path facts reaching the read (including conditions carried past exiting `break`/`continue` branches), both `i >= 0` and `i < length xs` hold for the exact immutable collection `xs` and the exact index value `i` at the read.
+
+### Value identity, arithmetic representability and length bridge
+
+- **Collection identity.** The upper bound must refer to `length xs` (or a length-preserving chain of §9) of the exact resolved immutable collection binding `xs`. Shadowing `xs` or reading from another list of the same type invalidates the proof.
+- **Mutable `Int` snapshots (`#2760`, implemented).** Each `let mut` local is tracked by `(binder_offset, version)` with a monotonic version counter (`Value::Mut`). Every read records the exact version evaluated at that occurrence (`mut_reads`). Assigning `x = rhs` evaluates `rhs` in the pre-write state and allocates a fresh version for `x` only on paths that complete `rhs`, invalidating stale facts about prior versions while leaving unrelated locals and immutable snapshots (`let previous = low`, `let idx = i`) intact. At multi-path joins, differing versions receive a fresh opaque join version; at loop headers and `try`/`catch`, any outer `let mut` local potentially assigned inside receives a fresh opaque version so pre-loop facts never leak across iterations without a validated invariant. Repeated effectful observations receive distinct versions. Direct reads of a `let mut` index or collection (`List.get_proven mut_i xs` without an immutable `let` snapshot) remain unsupported (`FLICK-T142`), preserving `tests/check/fail/types/index_proven_fail.fl` and the immutability preconditions of `opt/bounds.rs` and `flick-model::opt_evidence` (§8).
+- **Signed 32-bit `Int` arithmetic (`#2761`, implemented).** Every intermediate `+`, `-` and `/` used to derive bounds (`high - low`, `(high - low) / 2`, `low + (high - low) / 2`, `middle + 1`, and compound `+=`/`-=`/`/=`) is captured in `proofs/arith.rs` and admitted into the bounded difference-logic solver (`proofs/rel.rs`, `MAX_VARS = 64`, `MAX_ROUNDS = 8`, `DEFAULT_BUDGET = 10_000`) only when type settling confirms primitive `Int` (never overloaded `Numeric` or `Ord`) and every intermediate operation is proved representable in `[-2147483648, 2147483647]` without wrapping (with constant positive integer divisors `k >= 1`). An expression that can wrap — such as `(low + high) / 2`, which evaluates to `-1` at `low = 2147483646, high = 2147483647` — or an exhausted budget yields no proof (`Formal/Refine/Arith.lean`: `safeMidpoint_bounds`, `wrapping_midpoint_counterexample`, `safe_midpoint_at_int_max`).
+- **Length assumption (`#2622`).** The rule assumes `0 <= List.length xs <= 2147483647` and that the observed 32-bit `Int` length equals the mathematical length of `xs`. Formal alignment of this bridge with the kernel observation semantics belongs to `#2622`.
+
+### Preserved contracts and non-goals
+
+- `List.get` and `xs[i]` continue to return `Option a`.
+- `List.get_proven` keeps its runtime bounds check (`Proven.out_of_reach ()`) in debug and release builds; physical check elimination remains separate (`#2479`) and its preconditions are unchanged.
+- Unsupported control flow, unknown or escaped writes, overloaded operators or an exhausted analysis budget leave the obligation open and report `FLICK-T142`.
+- Sortedness of `values`, finding the right target, loop termination and new surface syntax are out of scope.
+
+### Independent expected results and permanent counterexamples
+
+For the playground inputs (`docs/src/playground/examples/binary-search.stdout`):
+
+| Target | Values | Expected result |
+| - | - | - |
+| `9` | `[-1, 0, 3, 5, 9, 12]` | `Some 4` |
+| `2` | `[-1, 0, 3, 5, 9, 12]` | `None` |
+| `1` | `[]` | `None` |
+
+Permanent failing counterexamples pinned in `tests/check/fail/types/loop_bounds_fail.fl` (must keep `FLICK-T142` even after `#2763` lands):
+- changing `low >= high` to `low > high`, which allows an empty interval (`low = high = 0`) on `[]` to reach `List.get_proven 0 []`;
+- replacing `low + (high - low) / 2` with `(low + high) / 2`, which wraps on valid large intervals such as `[2147483646, 2147483647)`;
+- bounding against `List.length values` while reading from a different list `other`;
+- assigning `low = -1` before a reachable `continue`, breaking the lower bound on a later iteration.
+
+Checked by: `tests/check/pass/types/loop_bounds.fl`, `tests/check/pass/types/loop_bounds_baseline.fl`, `tests/check/fail/types/loop_bounds_fail.fl`, `flick-model/tests/model/loop_bounds.rs`, `flick-wasm/src/ide_loop_bounds_tests.rs`.

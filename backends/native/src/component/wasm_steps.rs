@@ -30,6 +30,7 @@ const WASM_CABI_EXPORTS: &[&str] = &[
     "flick_arena_reset",
     "flick_retain",
     "flick_release",
+    "flick_rc_unique",
     "flick_heap_live_objects",
     "flick_heap_live_bytes",
     "flick_heap_peak_live_bytes",
@@ -110,6 +111,9 @@ pub(super) fn append_wasm_link(
                     || rel_path.ends_with("/host_posix.c")
                     || rel_path.ends_with("/par_scope.c")
                     || rel_path.ends_with("/par_stream.c")
+                    || rel_path.ends_with("/par_queue.c")
+                    || rel_path.ends_with("/host_http.c")
+                    || rel_path.ends_with("/host_http_router.c")
                 {
                     continue;
                 }
@@ -178,31 +182,52 @@ pub(super) fn append_wasm_link(
 
     let mut args = vec![
         "--no-entry".into(),
-        "--export-dynamic".into(),
         format!("--threads={BOUNDED_LINKER_THREADS}"),
     ];
-    if !emitted.wasm_imports.is_empty() {
-        args.push("--allow-undefined".into());
-    }
-    for exp in &emitted.exports {
-        args.push(format!("--export={}", exp.export_name));
-    }
-    if emitted.runtime_usage.has_wasm_cabi() {
-        for sym in WASM_CABI_EXPORTS {
-            args.push(format!("--export={sym}"));
-        }
-        if wasm_async_callbacks {
-            for sym in WASM_ASYNC_CALLBACK_EXPORTS {
+    let (step_out_id, step_out_path, step_out_kind) =
+        if let Some(pack) = &emitted.wit_component_pack {
+            args.push("--export-memory".into());
+            if !emitted.wasm_imports.is_empty() {
+                args.push("--allow-undefined".into());
+            }
+            for sym in &emitted.wit_exports {
                 args.push(format!("--export={sym}"));
             }
-        }
-    }
+            (
+                pack.output_id.clone(),
+                pack.output_path.clone(),
+                if pack.wasi_command {
+                    ArtifactKind::Executable
+                } else {
+                    ArtifactKind::Object
+                },
+            )
+        } else {
+            args.push("--export-dynamic".into());
+            if !emitted.wasm_imports.is_empty() {
+                args.push("--allow-undefined".into());
+            }
+            for exp in &emitted.exports {
+                args.push(format!("--export={}", exp.export_name));
+            }
+            if emitted.runtime_usage.has_wasm_cabi() {
+                for sym in WASM_CABI_EXPORTS {
+                    args.push(format!("--export={sym}"));
+                }
+                if wasm_async_callbacks {
+                    for sym in WASM_ASYNC_CALLBACK_EXPORTS {
+                        args.push(format!("--export={sym}"));
+                    }
+                }
+            }
+            ("wasm".into(), "module.wasm".into(), ArtifactKind::Object)
+        };
     if strip || policy.debug_info != DebugInfoPolicy::Full {
         args.push("--strip-all".into());
     }
     args.extend(link_objs);
     args.push("-o".into());
-    args.push("module.wasm".into());
+    args.push(step_out_path.clone());
 
     steps.push(ToolchainStep {
         id: "wasm-link".into(),
@@ -212,11 +237,46 @@ pub(super) fn append_wasm_link(
         environment: Vec::new(),
         inputs: link_inputs,
         outputs: vec![StepOutput {
-            id: "wasm".into(),
-            path: "module.wasm".into(),
-            kind: ArtifactKind::Object,
+            id: step_out_id,
+            path: step_out_path,
+            kind: step_out_kind,
         }],
     });
+
+    if let Some(pack) = &emitted.wit_component_pack {
+        let mut pack_bytes = Vec::new();
+        ciborium::into_writer(
+            &(
+                pack.output_path.as_str(),
+                ciborium::Value::Bytes(pack.metadata_bytes.clone()),
+            ),
+            &mut pack_bytes,
+        )
+        .map_err(|e| {
+            super::failure(format!("cannot serialize WIT component pack metadata: {e}"))
+        })?;
+        artifacts.push(Artifact {
+            id: "wit-component-pack".into(),
+            path: ".flick-wit-component-pack.cbor".into(),
+            kind: ArtifactKind::Metadata,
+            bytes: pack_bytes,
+        });
+        if pack.wasi_command {
+            let wasmtime = request.toolchains.iter().find(|t| t.id == "wasmtime");
+            if let (Some(entry), Some(runtime)) = (request.entries.first(), wasmtime) {
+                launches.push(Launch {
+                    name: entry.name.clone(),
+                    kind: LaunchKind::Run,
+                    artifact: pack.output_id.clone(),
+                    runtime: Some(runtime.clone()),
+                    runtime_arguments: Vec::new(),
+                    arguments: Vec::new(),
+                    environment: Vec::new(),
+                });
+            }
+        }
+        return Ok(());
+    }
 
     if matches!(emitted.profile.platform, "wasm32-node" | "wasm32-browser") {
         artifacts.push(Artifact {

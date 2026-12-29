@@ -17,6 +17,8 @@ test("interpolated expressions use code colours in both site themes and the play
     themes: [flickLight, flickDark],
     langs: [{ ...grammar, name: "flick" }],
   });
+  // Compile the lazy grammar before timing-sensitive tokenization, as in loadHighlighting.
+  highlighter.codeToTokensBase(String.raw`"value \{x}"`, { lang: "flick", theme: flickLight.name, tokenizeTimeLimit: 0 });
   const source = String.raw`let label = "Pokémon \{pokemon.name} (#\{if ready then 1 else 2}): \{String.join ", " { types = ["electric"] }.types}; \{"nested \{pokemon.id}"} done"`;
   try {
     for (const theme of [flickLight, flickDark]) {
@@ -71,6 +73,7 @@ test("interpolation uses standard embedded scopes in VS Code themes", async () =
     langs: [{ ...grammar, name: "flick" }],
   });
   try {
+    highlighter.codeToTokensBase(String.raw`"value \{x}"`, { lang: "flick", theme: darkPlus.name, tokenizeTimeLimit: 0 });
     const source = String.raw`"hello \{name} \{if ready then count else 0} done"`;
     const tokens = highlighter.codeToTokensBase(source, { lang: "flick", theme: darkPlus.name }).flat();
     const colour = (word: string): string | undefined => {
@@ -82,6 +85,37 @@ test("interpolation uses standard embedded scopes in VS Code themes", async () =
     assert.notEqual(colour("name"), colour("hello"));
     assert.notEqual(colour("\\{"), colour("hello"));
     assert.equal(colour("hello"), colour("done"));
+  } finally {
+    highlighter.dispose();
+  }
+});
+
+test("a projection scopes each field as a member, including contextual labels", async () => {
+  const highlighter = await createHighlighterCore({
+    engine: createJavaScriptRegexEngine(),
+    themes: [],
+    langs: [{ ...grammar, name: "flick" }],
+  });
+  try {
+    const language = highlighter.getLanguage("flick");
+    let line = "let rows = List.map .{ id; /* } */ email";
+    let result = language.tokenizeLine(line, null);
+    const scopes = (word: string): readonly string[] => {
+      const at = line.indexOf(word);
+      assert.ok(at >= 0, word);
+      return result.tokens.find(t => t.startIndex <= at && at < t.endIndex)?.scopes ?? [];
+    };
+    assert.ok(scopes(".{").includes("keyword.operator.flick"));
+    assert.ok(scopes("id").includes("variable.other.member.flick"));
+    assert.ok(scopes("email").includes("variable.other.member.flick"));
+    line = "  catch; orelse } users";
+    result = language.tokenizeLine(line, result.ruleStack);
+    assert.ok(scopes("catch").includes("variable.other.member.flick"));
+    assert.ok(scopes("orelse").includes("variable.other.member.flick"));
+    assert.ok(scopes("users").includes("variable.other.flick"));
+    line = "import Prefix.{A, B}";
+    result = language.tokenizeLine(line, result.ruleStack);
+    assert.ok(scopes("A").includes("entity.name.type.flick"));
   } finally {
     highlighter.dispose();
   }
@@ -207,7 +241,7 @@ test("a hole of a string is code, and a brace in it does not close the hole", as
   });
   try {
     const language = highlighter.getLanguage("flick");
-    const line = 'let s = "total \\{sum { a = 1 }.a} for \\{"x"} done"';
+    const line = 'let s = "total \\{sum { a = 1 }.a} for \\{"x"} and \\{(\\x -> x * x) 3} done"';
     const { tokens } = language.tokenizeLine(line, null);
     const scopes = (word: string): readonly string[] => {
       const start = line.indexOf(word);
@@ -221,6 +255,8 @@ test("a hole of a string is code, and a brace in it does not close the hole", as
     assert.ok(scopes(".a}").includes("meta.interpolation.flick"));
     assert.ok(scopes(" for").includes("string.quoted.double.flick"));
     assert.ok(!scopes(" for").includes("meta.interpolation.flick"));
+    assert.ok(scopes("\\x").includes("keyword.other.flick"));
+    assert.ok(scopes("x ->").includes("variable.other.flick"));
     assert.ok(scopes("done").includes("string.quoted.double.flick"));
     assert.ok(!scopes("done").includes("meta.interpolation.flick"));
     // a hole left open ends with its line, as the compiler reads it

@@ -348,24 +348,22 @@ let id_poly x =
   | None -> x
 
 eval : Expr -> Int
-let rec eval e =
+let eval e =
   match e with
   | Lit n -> n
   | Neg x -> 0 - eval x
   | Add a b -> eval a + eval b
 
-rec {
-  even_depth : Even -> Int
-  let even_depth e =
-    match e with
-    | EZero -> 0
-    | ESucc o -> 1 + odd_depth o
+even_depth : Even -> Int
+let even_depth e =
+  match e with
+  | EZero -> 0
+  | ESucc o -> 1 + odd_depth o
 
-  odd_depth : Odd -> Int
-  let odd_depth o =
-    match o with
-    | OSucc e -> 1 + even_depth e
-}
+odd_depth : Odd -> Int
+let odd_depth o =
+  match o with
+  | OSucc e -> 1 + even_depth e
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =

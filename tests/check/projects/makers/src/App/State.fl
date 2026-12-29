@@ -1,12 +1,9 @@
 module App.State exposing (fresh, pick)
 
-import Atom
+import Ref
 
-count : Atom.Writable Float
-let count = Atom.make 0
+fresh : Float ->{Alloc} Ref Float
+let fresh n = Ref.make n
 
-fresh : Float -> Atom.Writable Float
-let fresh n = Atom.make n
-
-pick : Bool -> Atom.Writable Float
-let pick _ = count
+pick : Bool -> Float
+let pick enabled = if enabled then 1 else 0

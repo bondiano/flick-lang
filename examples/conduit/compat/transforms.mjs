@@ -85,12 +85,12 @@ function applyV2Breaking(stageDir) {
       ),
     );
   }
-  transformFile(stageDir, "client/src/Conduit/Client/Home.fl", (src) =>
+  transformFile(stageDir, "client/src/Conduit/Client/Requests.fl", (src) =>
     replaceOnce(
       src,
       /(\(Session\.call\s*\(Session\.asking\s+None\)\s+Api\.Public\.endpoints\.tags\))\.tags\b/,
       "$1.items",
-      "Home.fl: read .items from Api.Public.endpoints.tags",
+      "Requests.fl: read .items from Api.Public.endpoints.tags",
     ),
   );
 }
@@ -148,13 +148,13 @@ function applyBridgeContractAndServer(stageDir, apiVersion) {
 }
 
 /** Point the Conduit browser client at `GET /api/v2/tags` (`{ items }`). */
-function applyV2ClientHome(stageDir) {
-  transformFile(stageDir, "client/src/Conduit/Client/Home.fl", (src) =>
+function applyV2ClientRequests(stageDir) {
+  transformFile(stageDir, "client/src/Conduit/Client/Requests.fl", (src) =>
     replaceOnce(
       src,
       /(\(Session\.call\s*\(Session\.asking\s+None\)\s+Api\.Public\.endpoints\.)tags(\))\.tags\b/,
       "$1tags_v2$2.items",
-      "Home.fl: call Api.Public.endpoints.tags_v2 and read .items",
+      "Requests.fl: call Api.Public.endpoints.tags_v2 and read .items",
     ),
   );
 }
@@ -201,7 +201,7 @@ export const RELEASE_SPECS = Object.freeze({
     tagsField: "items",
     transform: (stageDir) => {
       applyBridgeContractAndServer(stageDir, "2.0.0-client");
-      applyV2ClientHome(stageDir);
+      applyV2ClientRequests(stageDir);
     },
   }),
   "v2.1-bridge": Object.freeze({
@@ -213,7 +213,7 @@ export const RELEASE_SPECS = Object.freeze({
     tagsField: "items",
     transform: (stageDir) => {
       applyBridgeContractAndServer(stageDir, "2.1.0");
-      applyV2ClientHome(stageDir);
+      applyV2ClientRequests(stageDir);
     },
   }),
 });

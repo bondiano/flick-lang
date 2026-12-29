@@ -267,7 +267,14 @@ fn append_native_link(
                 cc_inputs.push(InputRef::Source(id.clone()));
             }
         }
-        if rel_path == "runtime/src/par_stream.c" || rel_path == "runtime/src/par_scope.c" {
+        if matches!(
+            rel_path.as_str(),
+            "runtime/src/par_stream.c"
+                | "runtime/src/par_scope.c"
+                | "runtime/src/par_queue.c"
+                | "runtime/src/host_http.c"
+                | "runtime/src/host_http_router.c"
+        ) {
             cc_args.push("-pthread".into());
         }
         cc_args.extend([
@@ -328,9 +335,11 @@ fn append_native_link(
             link_inputs.push(InputRef::Source(id.clone()));
         }
     }
+    let exe_name = native_executable_name(request);
     args.extend(link_objs);
+    args.push("-lm".into());
     args.push("-o".into());
-    args.push("app".into());
+    args.push(exe_name.clone());
 
     steps.push(ToolchainStep {
         id: "native-link".into(),
@@ -344,7 +353,7 @@ fn append_native_link(
         inputs: link_inputs,
         outputs: vec![StepOutput {
             id: "exe".into(),
-            path: "app".into(),
+            path: exe_name,
             kind: ArtifactKind::Executable,
         }],
     });
@@ -358,6 +367,26 @@ fn append_native_link(
         environment: Vec::new(),
     });
     Ok(())
+}
+
+fn native_executable_name(request: &BuildRequest) -> String {
+    if let Some(entry) = request.entries.first()
+        && !entry.name.is_empty()
+        && entry.name != "main"
+    {
+        return format!("flick-{}", entry.name);
+    }
+    let collides_with_app = request.modules.iter().any(|m| {
+        m.name
+            .split('.')
+            .next()
+            .is_some_and(|seg| seg.eq_ignore_ascii_case("app"))
+    });
+    if collides_with_app {
+        "flick-main".into()
+    } else {
+        "app".into()
+    }
 }
 
 fn push_debug_flag(args: &mut Vec<String>, debug_info: DebugInfoPolicy) {

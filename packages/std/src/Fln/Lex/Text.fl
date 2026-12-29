@@ -96,7 +96,7 @@ let bump c =
     ({ src = c.src; len = c.len; pos = c.pos + 1; line = c.line; col = c.col + 1 })
 
 bump_n : Int -> Cursor -> Cursor
-let rec bump_n n c = if n <= 0 then c else bump_n (n - 1) (bump c)
+let bump_n n c = if n <= 0 then c else bump_n (n - 1) (bump c)
 
 is_upper : Int -> Bool
 let is_upper ch = ch >= 65 && ch <= 90
@@ -246,7 +246,7 @@ split_lines_lf : String -> List String
 let split_lines_lf text =
   let n = String.length text
   go : Int -> Int -> List String -> List String
-  let rec go i start acc =
+  let go i start acc =
     if i >= n then
       List.reverse ([String.slice start n text] ++ acc)
     else
@@ -263,7 +263,7 @@ count_leading_spaces : String -> Int
 let count_leading_spaces s =
   let n = String.length s
   go : Int -> Int
-  let rec go i = if i < n && String.char_code_at i s == Some 32 then go (i + 1) else i
+  let go i = if i < n && String.char_code_at i s == Some 32 then go (i + 1) else i
   go 0
 
 dedent_multiline : String -> String
@@ -283,7 +283,7 @@ let dedent_multiline raw =
   let closing_only_spaces = count > 1 && last_spaces == String.length last_line
   let body_lines = if closing_only_spaces then List.take (count - 1) lines else lines
   min_of : Int -> List String -> Int
-  let rec min_of cur xs =
+  let min_of cur xs =
     match xs with
     | [] -> cur
     | [line, ...rest] ->
@@ -322,7 +322,7 @@ let has_dot_or_exp s = String.contains "." s || String.contains "e" s || String.
 spaces : Int -> String
 let spaces n =
   go : Int -> List String -> String
-  let rec go k acc = if k <= 0 then String.join "" acc else go (k - 1) ([" "] ++ acc)
+  let go k acc = if k <= 0 then String.join "" acc else go (k - 1) ([" "] ++ acc)
   go n []
 
 format_con_name : List String -> String -> String

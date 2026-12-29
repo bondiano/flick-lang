@@ -26,15 +26,13 @@ let add_three x = x + 3
 plain : Int -> Int
 let plain x = hidden x - 1
 
-rec {
-  @inline
-  is_even : Int -> Bool
-  let is_even n = if n == 0 then true else is_odd (n - 1)
+@inline
+is_even : Int -> Bool
+let is_even n = if n == 0 then true else is_odd (n - 1)
 
-  is_odd : Int -> Bool
-  @inline never
-  let is_odd n = if n == 0 then false else is_even (n - 1)
-}
+is_odd : Int -> Bool
+@inline never
+let is_odd n = if n == 0 then false else is_even (n - 1)
 
 @inline
 hypot : Float -> Float -> Float
@@ -127,11 +125,9 @@ compact : Int -> Int
 @optimize(size)
 let compact x = x + (2 * 3)
 
-rec {
-  @optimize(none)
-  trace : Int -> Int
-  let trace x = if x == 0 then 2 * 3 else trace (x - 1)
-}
+@optimize(none)
+trace : Int -> Int
+let trace x = if x == 0 then 2 * 3 else trace (x - 1)
 
 plain : Int -> Int
 let plain x = x + (2 * 3)

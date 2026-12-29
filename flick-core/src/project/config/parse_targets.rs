@@ -184,10 +184,7 @@ fn reject_removed_build_keys(
         .with_fix(|| (hint, Vec::new())));
     }
     if let Some(val) = &raw.ui {
-        let hint = match val.get_ref().as_str() {
-            Some(v) => format!("move to `[target.js] ui = \"{v}\"`"),
-            None => "move to `[target.js] ui = \"<module>\"`".to_owned(),
-        };
+        let hint = "mount a program with Ui.Browser.mount".to_owned();
         return Err(
             Diagnostic::error(codes::P057, "`[build] ui` was removed", span(val.span()))
                 .with_fix(|| (hint, Vec::new())),

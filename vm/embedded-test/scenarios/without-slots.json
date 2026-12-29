@@ -1,0 +1,9 @@
+{
+  "name": "a board whose sensor cannot fill a slot refuses the program before it runs",
+  "board": { "without": ["host:board/slots"] },
+  "steps": [
+    { "start": "Cases.Sampling.samples" },
+    { "end": "refused without host:board/slots" }
+  ],
+  "trace": []
+}

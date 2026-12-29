@@ -114,7 +114,7 @@ Each certificate depends only on the axioms `propext`, `Classical.choice` and
   and capacity of the cell, and `Const.ok` checks that the content reaches no
   more than the capacity, which always has the owner element: the content may
   be, or hold, code that admits it.
-- **Hidden storage.** Data with a function field (`Fixture.Sealed`) is, as
+- **Hidden storage.** Data with a function field (`Fixtures.Sealed`) is, as
   `Seq`, `T C ā` in the core: its first argument is the capture row its value
   hides, and a bare `T` hides none. Its constructor takes that row as its
   first variable and qualifies each function field with it, as the model's

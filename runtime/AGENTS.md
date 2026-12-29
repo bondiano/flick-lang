@@ -10,7 +10,7 @@ imports by default (`effect = "rt"`). The Effect adapter is
   only the adapter implements.
 - `src/rt/` — the kernel (fibers, owners, causes, layers) and runners;
   `src/rt/effect/` binds std modules such as `Effect` and `Queue` on it.
-- `src/ui/` — DOM, markup and React helpers.
+- `build-browser.ts` — ships the DOM, history and server hosts from `packages/ui/js/`.
 - `rt_exports.txt`, `rt_stubs.txt`, `rt_unavailable.txt` — written from
   `dist/` by `tools/rt-exports.mjs`; the compiler binds an export to this
   runtime only when it is listed, otherwise it uses the adapter.

@@ -6,6 +6,24 @@ break programs.
 
 ## Unreleased
 
+- The VM leaves no objects behind when a program runs out of fuel or memory in
+  a record update, a finalizer, a handler of a failure, a generator, a fold
+  over a `HashRing` or `Trie`, or a function such as `List.unzip`. The leak
+  report of the Engine counted nothing in such runs; now it does.
+- A project's module and an official one may have the same path. They are
+  [two modules](docs/src/content/docs/reference/modules.md#imports):
+  `import Duration` names the project's and `import std.Duration` the one of
+  `std`. Before, the project's `Duration` stood for the one `std` uses, so a
+  value of the wrong type passed the check. The name of a package may have
+  hyphens: `import my-lib.Duration`.
+- `refined type Knot = Knot where …`, and an `unboxed type` over itself, are
+  [`FLICK-R007`](docs/src/content/docs/reference/errors/flick-r007.md): such
+  a type has no values. `T.value`, `T.parse` and `T.check` of a refined type
+  can be used above its declaration and in its own check.
+- Flick rejects a direct call in the same module when constant arguments
+  violate a [precondition](docs/src/content/docs/reference/proofs.md)
+  (`FLICK-T148`). The caller needs no contract. Calls with unknown arguments
+  still type-check, and `flick prove` checks them when proving the caller.
 - The new official package `machine` declares
   [state machines](docs/src/content/docs/reference/machine.md). A `machine`
   block with states, events and one rule for a pair gives types and a pure
@@ -56,6 +74,8 @@ break programs.
   interpreter.
 - A program in an `.fvm` image runs as fast as from its source. The branches of
   a loop and `List.get` with `Option.with_default` were slower in an image.
+- The playground loads 180 KB less: the VM in the browser is 1.3 MB smaller, a
+  sixth of its size.
 - The VM makes native code only for functions that something still calls. Almost
   half of them had become a part of their callers.
 - Where native code of the VM cannot go on, the interpreter continues from the
@@ -82,7 +102,9 @@ break programs.
   `Int.shift_left` and the like runs in native code to its end. It used to go on
   in the interpreter.
 - On the VM, `List.set` changes a list in place when nothing else has it. It
-  used to copy the list each time.
+  used to copy the list each time. `List.map` does so too, with the list and the
+  records in it: a pass over 10,000 rows makes no new objects for them and is
+  four times faster.
 - [`Stream.Keyed`](docs/src/content/docs/reference/ui.md) keeps the rows a
   query selects, their count and their totals up to date from changes of
   single rows, without reading the others again. `Atom.keyed` shows such a
@@ -142,6 +164,11 @@ break programs.
 - A type-level computation over its budget
   ([`FLICK-T100`](docs/src/content/docs/reference/errors/flick-t100.md)) names
   the limit that ran out, and its notes point at the calls that spent it.
+- Two type-level calls that wait for a type are equal when their arguments
+  reduce to the same, so a value of type `Vec (Add (Succ k) m) a` is one of
+  `Vec (Add k (Succ m)) a` when that is what `Add` computes. The checker refused
+  it with [`FLICK-T101`](docs/src/content/docs/reference/errors/flick-t101.md),
+  or the build with `FLICK-P013`.
 - A program where nothing determines the type of what a loan or a local helper
   returns, as in `lend buffer 0 1 (fun _ -> [])`, builds for JavaScript, Go and
   the Rust runtime. They refused it with
@@ -160,12 +187,35 @@ break programs.
 - The VM frees what a layer gives when the program also answers the same
   operation in a `try`. Before, each `Layer.run` left an object in memory, so
   a long-running program grew.
+- The Wasm target builds programs that compare values by a derived `Eq` of
+  their own types, or a record or tuple whose field type has its own `Eq`.
+  They were [`FLICK-P012`](docs/src/content/docs/reference/errors/flick-p012.md).
+  A derived `Default` builds too, and a derived `Show` without records and
+  tuples in the fields.
+- A generic function can be passed by name as the callback of a loan:
+  `LocalBuffer.lend buffer 0 1 first` and `BufferPool.borrow lease all` were
+  [`FLICK-T007`](docs/src/content/docs/reference/errors/flick-t007.md) and
+  [`FLICK-T134`](docs/src/content/docs/reference/errors/flick-t134.md), while
+  `fun range -> first range` passed.
+- `Pool.use` takes a function that computes with a lent copy, as in
+  `Pool.use (fun text -> String.length text + 1) pool`. It was `FLICK-G001`.
 
 - **Breaking:** `Buffer.slice`, `Buffer.Local.fill` and `Buffer.Local.copy`
   say why they refuse a range: they return a `Result` with a
   [`Buffer.RangeError`](docs/src/content/docs/reference/buffers.md) instead of
   an `Option` or a `Bool`. Match on `Ok` and `Err`, or drop the reason with
   `Result.to_option` and `Result.is_ok`.
+- A Go executable names Flick sources by their path in the project, in the
+  stack of a defect and in `flick run --resources`. It had the absolute path,
+  and Go's build cache gave a second copy of a project the paths of the first.
+- **Breaking:** a function passed by name to `ScopedRef.use`, `Resource.use` or
+  `Pool.use` could give back what it was lent, as `keep : Ref Int -> Ref Int`
+  did, and the program used it after its release. The parameter must now admit
+  [the lease](docs/src/content/docs/reference/regions.md), as in
+  `read : (Ref Int)^c ->{IO} Int`; else it is `FLICK-G001`, as it already was
+  for `fun cell -> read cell`.
+- The compiler no longer fails with `verified indexed stdlib declarations`
+  when another version of it runs at the same time and cleans the user cache.
 
 ## 0.5.0 — 2026-12-25
 

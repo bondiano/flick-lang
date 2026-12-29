@@ -11,7 +11,7 @@ effect Trace =
 type alias SuspendSummary = { checksum : Int; captures : Int; abort_val : Int }
 
 walk : Int -> Int ->{Trace} Int
-let rec walk depth x =
+let walk depth x =
   if depth <= 0 then
     x
   else
@@ -27,7 +27,7 @@ let run_one_round depth seed =
   | return r -> (r + 17) % 1000003
 
 run_rounds : Int -> Int -> Int -> Int -> (Int, Int)
-let rec run_rounds left depth acc captures =
+let run_rounds left depth acc captures =
   if left <= 0 then
     (acc, captures)
   else

@@ -77,6 +77,8 @@ impl FnLower<'_> {
                 self.rt,
                 TailContext::None,
             );
+            sub.fn_ret_ty = ret_ty;
+            sub.wasm_fail_plan = self.wasm_fail_plan;
             sub.fw.start_block("entry");
             let env_ptr = LlvmVal::new(LlvmType::Ptr, "%cl.env");
             for (idx, (cap_name, _)) in captures.iter().enumerate() {
@@ -128,6 +130,7 @@ impl FnLower<'_> {
         };
         let out = lower_closure_call(self, &thunk, &[], ret_ty);
         emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &thunk);
+        self.emit_wasm_err_check(true);
         Ok(out)
     }
 
@@ -202,6 +205,9 @@ impl FnLower<'_> {
         whole: &SpecExpr,
         live_after: &BTreeSet<String>,
     ) -> Result<LlvmVal, CodegenError> {
+        if !self.rt.profile.supports_posix_host {
+            return self.lower_wasm_error_handle(handler, whole, live_after);
+        }
         self.ensure_posix_par(whole.span)?;
         let body_ty = llvm_type_of_rep_unboxed(
             self.program,
@@ -246,6 +252,8 @@ impl FnLower<'_> {
                 self.rt,
                 TailContext::None,
             );
+            sub.fn_ret_ty = ret_ty;
+            sub.wasm_fail_plan = self.wasm_fail_plan;
             sub.fw.start_block("entry");
             for (idx, (name, val)) in caps.iter().enumerate() {
                 let fp = sub.fw.fresh_reg("tc.p");

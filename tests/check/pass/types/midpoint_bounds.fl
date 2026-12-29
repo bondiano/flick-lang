@@ -1,0 +1,76 @@
+// Relational integer bounds and overflow-safe signed 32-bit midpoint arithmetic (#2761).
+module App.MidpointBounds exposing (..)
+
+import List
+
+// Target straight-line probe from #2761: `0 <= low < high <= length values`
+// proves `0 <= middle < length values` for `low + (high - low) / 2`.
+probe : Int -> Int -> List Int -> Int
+let probe low high values =
+  if low >= 0 && low < high && high <= List.length values then {
+    let middle = low + (high - low) / 2
+    List.get_proven middle values
+  } else
+    0
+
+// Reversed comparisons and commuted addition `(high - low) / 2 + low`.
+probe_commuted : Int -> Int -> List Int -> Int
+let probe_commuted low high values =
+  if low >= 0 && high > low && List.length values >= high then {
+    let middle = (high - low) / 2 + low
+    List.get_proven middle values
+  } else
+    0
+
+// Named intermediate bindings (`distance`, `half`) and non-wrapping successor `middle + 1`.
+probe_named_distance : Int -> Int -> List Int -> Int
+let probe_named_distance low high values =
+  if low >= 0 && low < high && high <= List.length values then {
+    let distance = high - low
+    let half = distance / 2
+    let middle = low + half
+    let next = middle + 1
+    if next < high then List.get_proven next values else List.get_proven middle values
+  } else
+    0
+
+// Constant `low = 0` and `high = List.length values` with safe midpoint.
+probe_zero_start : List Int -> Int
+let probe_zero_start values =
+  let low = 0
+  let high = List.length values
+  if low < high then {
+    let middle = low + (high - low) / 2
+    List.get_proven middle values
+  } else
+    0
+
+// Compound increment `i += 1` preserves `i >= 0` without wrapping when `i < List.length xs`.
+probe_compound_increment : Int -> List Int -> Int
+let probe_compound_increment start xs =
+  let mut i = start
+  if i >= 0 && i < List.length xs then {
+    i += 1
+    if i < List.length xs then {
+      let idx = i
+      List.get_proven idx xs
+    } else
+      0
+  } else
+    0
+
+// Combining break fallthrough (#2759), mutable snapshot (#2760), and safe midpoint (#2761).
+probe_with_break : Int -> List Int -> Option Int
+let probe_with_break start values =
+  let mut low = start
+  let high = List.length values
+  if low < 0 then {
+    low = 0
+    None
+  } else {
+    loop {
+      if low >= high then break None
+      let middle = low + (high - low) / 2
+      break (Some (List.get_proven middle values))
+    }
+  }

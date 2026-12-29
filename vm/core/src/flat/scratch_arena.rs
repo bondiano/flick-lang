@@ -16,7 +16,7 @@ use super::heap::FlatHeap;
 use super::interners::{ShapeId, TAG_LIST, TagId};
 use super::layout::{
     HEADER_WORDS, OBJ_FLAG_ORDINARY_TAG, OBJ_FLAG_SCRATCH_ARENA, OBJ_LIST, OBJ_RECORD, OBJ_TAGGED,
-    block_size, inline_slots, object_slots, pack_word0, pack_word1, word0_kind,
+    block_size, inline_slots, object_slots, pack_word0, pack_word1, word0_flags, word0_kind,
 };
 use super::val::FlatVal;
 
@@ -107,7 +107,6 @@ impl FlatHeap {
         tag: TagId,
         ordinary_fields: usize,
         fields: &[FlatVal],
-        needs_finalizer: bool,
     ) -> FlatVal {
         if fields.is_empty() && ordinary_fields == 0 && !tag.as_str().starts_with('$') {
             return FlatVal::nominal(tag.raw());
@@ -148,9 +147,7 @@ impl FlatHeap {
         for (i, &f) in fields.iter().enumerate() {
             self.words[base + HEADER_WORDS + i] = f.raw();
         }
-        if needs_finalizer && fields.iter().any(|f| f.is_ptr()) {
-            self.register_scratch_finalizer(scope_id, ptr);
-        }
+        self.register_scratch_finalizer(scope_id, ptr, fields);
         FlatVal::ptr(ptr, gen14)
     }
 
@@ -161,7 +158,6 @@ impl FlatHeap {
         scope_id: u64,
         shape: ShapeId,
         fields: &[FlatVal],
-        needs_finalizer: bool,
     ) -> FlatVal {
         let Some(sc) = inline_slots(fields.len()) else {
             return self.alloc_record_shaped(shape, fields);
@@ -180,9 +176,7 @@ impl FlatHeap {
         for (i, &f) in fields.iter().enumerate() {
             self.words[base + HEADER_WORDS + i] = f.raw();
         }
-        if needs_finalizer && fields.iter().any(|f| f.is_ptr()) {
-            self.register_scratch_finalizer(scope_id, ptr);
-        }
+        self.register_scratch_finalizer(scope_id, ptr, fields);
         FlatVal::ptr(ptr, gen14)
     }
 
@@ -285,8 +279,20 @@ impl FlatHeap {
         self.scratch.scopes.iter().rposition(|s| s.id == scope_id)
     }
 
-    fn register_scratch_finalizer(&mut self, scope_id: u64, ptr: u32) {
-        if let Some(pos) = self.find_scope_pos(scope_id) {
+    /// Whether `val` lives in a scratch arena, which releases it as a whole.
+    #[must_use]
+    pub fn is_scratch(&self, val: FlatVal) -> bool {
+        val.ptr_word_idx()
+            .is_some_and(|ptr| word0_flags(self.words[ptr as usize]) & OBJ_FLAG_SCRATCH_ARENA != 0)
+    }
+
+    /// Has the scope release the counted fields of the object at `ptr`. A field
+    /// that could be in the arena can be counted all the same: its object was
+    /// too large, or the arena was not in use yet when it was built.
+    fn register_scratch_finalizer(&mut self, scope_id: u64, ptr: u32, fields: &[FlatVal]) {
+        if fields.iter().any(|&f| f.is_ptr() && !self.is_scratch(f))
+            && let Some(pos) = self.find_scope_pos(scope_id)
+        {
             self.scratch.scopes[pos].finalizable_ptrs.push(ptr);
         }
     }

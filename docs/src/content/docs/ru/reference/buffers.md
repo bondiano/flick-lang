@@ -1,6 +1,6 @@
 ---
 title: "Буферы с заданной ёмкостью"
-source_hash: "cd94f3aab1c0f254"
+source_hash: "f44f93a65a209058"
 ---
 
 В типе `Buffer m n a` параметр `m` указывает, где хранятся данные, а `n : Nat`
@@ -99,7 +99,7 @@ import BufferPool exposing (Lease)
 
 sum : Range u Int ->{mut u} Int
 let sum range =
-  let rec go i total =
+  let go i total =
     match Range.get range i with
     | Some x -> go (i + 1) (total + x)
     | None -> total

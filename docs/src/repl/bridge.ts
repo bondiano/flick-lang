@@ -32,7 +32,6 @@ import {
 } from "./share.ts";
 import type { StoredAutosaveCell } from "./storage.ts";
 
-export { attributes, inlineCode } from "../widgets/dom.ts";
 export { renderMarkdownUi as renderMarkdown };
 
 export interface FlickDocLink {
@@ -1008,6 +1007,8 @@ export const switchEngine = async (
   readonly restored: ReadonlyArray<string>;
   readonly lost: ReadonlyArray<string>;
   readonly breakpoints: boolean;
+  readonly offered: ReadonlyArray<string>;
+  readonly packages: ReadonlyArray<string>;
 }> => {
   const backend: ReplBackend = target === "js" ? "js" : "vm";
   const report = await getHost().switchBackend(backend);
@@ -1017,6 +1018,8 @@ export const switchEngine = async (
     restored: report.restoredLetBang,
     lost: report.lostLetBang,
     breakpoints: report.inactiveBreakpoints ?? false,
+    offered: report.offeredPackages ?? (await getHost().offeredPackages()),
+    packages: report.packages ?? getHost().packages,
   };
 };
 
@@ -1130,13 +1133,8 @@ const restoreSession = async (locale: string): Promise<RestoredSession> => {
   if (share.status === "ok") {
     const storageOk = await getHost().probeStorage();
     const targetBackend = share.session.backend;
-    // starts the session again, seeing the packages the link names
-    await getHost().selectPackages(share.session.packages);
-    if (targetBackend === "js") {
-      await getHost().switchBackend("js");
-    } else if (getHost().backend !== "vm") {
-      await getHost().switchBackend("vm");
-    }
+    // starts the session again, seeing the packages the link names on its backend
+    await getHost().selectPackages(share.session.packages, targetBackend);
 
     const cells: Array<BridgeCellRecord> = [];
     const pendingBinders = new Set<string>();

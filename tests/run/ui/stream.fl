@@ -1,109 +1,71 @@
-// A page streamed from the server: its shell carries the fallback of a
-// suspended view while a serializable task loads, the task's value and
-// markup follow, and the client mounted on the shell hydrates them without
-// running the task again or a hydration mismatch. A query hydrates the same
-// way, and a mutation of its key runs it anew on the client.
+// The server sends a hydratable shell while two commands are pending.
+// A later state chunk resolves both values. Refreshing one starts one task.
 module App.Main exposing (main)
 
-import Atom
-import Codec
-import Schema
-import Ui exposing (Ui)
 import Host
 import Platform
-import RawCause
-import Failure
-import Stream
-import Ui.Server
-import Ui.Dom
+import Ui.Core as Core
+import Ui.Html as Html
+import Ui.Node as N
+import Ui.Web as Web
+import Ui.Web.Root as Root
 
-later : Unit ->{Async} String
-foreign later from "./stream.mjs" "later"
-  arity 0
+type alias Model = { count : Int; greeting : Option String; author : Option String }
+  deriving Schema
 
-task_runs : Unit ->{IO} Float
-foreign task_runs from "./stream.mjs" "taskRuns"
-  arity 0
+type Msg = Start | Greet String | Author String | Refresh
 
-stream_shell : String ->{Async} Unit
-foreign stream_shell from "./stream.mjs" "streamShell"
+type Cmd = LoadGreeting | LoadAuthor
+
+update : Model -> Msg -> Core.Next Model Cmd
+let update model = fun
+  | Start -> Core.with_cmds model [LoadGreeting, LoadAuthor]
+  | Greet greeting -> Core.stay { ...model; greeting = Some greeting }
+  | Author author -> Core.stay { ...model; author = Some author }
+  | Refresh -> Core.with_cmd model LoadAuthor
+
+execute : Cmd -> Msg
+let execute = fun
+  | LoadGreeting -> Greet "hello ada"
+  | LoadAuthor -> Author "ada"
+
+view : Model -> N.Node Msg
+let view model =
+  let message =
+    match (model.greeting, model.author) with
+    | (Some greeting, Some author) -> greeting ++ " " ++ author
+    | _ -> "waiting"
+  N.text ("count " ++ show model.count ++ " " ++ message)
+
+type alias App = Web.Application Model Msg Cmd
+
+type alias Harness = {
+  app : App
+  project : Web.Renderer Msg Unknown -> N.Node Msg -> List Unknown
+  validate : String -> List N.Attr -> Bool -> Result String Unit
+  state : App -> String -> Model -> Result String String
+  markup : App -> String -> Model -> Result String String
+  execute : Cmd -> Msg
+  start : Msg
+  refresh : Msg
+}
+
+exercise : Harness ->{Async} String
+foreign exercise from "./stream.mjs" "exercise"
   arity 1
 
-stream_rest : Unit ->{Async} Unit
-foreign stream_rest from "./stream.mjs" "streamRest"
-  arity 0
-
-settle : Unit ->{Async} Unit
-foreign settle from "./stream.mjs" "settle"
-  arity 0
-
-text : Unit ->{IO} String
-foreign text from "./stream.mjs" "text"
-  arity 0
-
-complaints : Unit ->{IO} String
-foreign complaints from "./stream.mjs" "complaints"
-  arity 0
-
-close : Unit ->{IO} Unit
-foreign close from "./stream.mjs" "close"
-  arity 0
-
-count : Atom.Writable Float
-let count = Atom.serializable (Codec.json Schema.number) (Atom.make 0)
-
-user : Atom.Atom (Atom.Async String none)
-let user = Atom.serializable_task (Codec.json Schema.string) (Atom.task (task { later () }))
-
-stock : Atom.Atom (Atom.Async String none)
-let stock =
-  Atom.serializable_task (Codec.json Schema.string) (Atom.query ["stock"] (task { later () }))
-
-restocked : Unit ->{Atom.Write} Unit
-let restocked = Atom.mutation ["stock"] (fun () -> ())
-
-counter : Ui.View Unit
-let counter = Ui.view (fun () -> Ui.text ("count " ++ show (Atom.value count)))
-
-greeting : Ui.View Unit
-let greeting =
-  Ui.suspended (fun _ -> Ui.text " failed") (Ui.text " waiting") (fun () ->
-    Ui.text (" hello " ++ Atom.ready user ++ " " ++ Atom.ready stock)
-  )
-
-page : Ui
-let page = Ui.fragment [Ui.render counter (), Ui.render greeting ()]
-
-report : Failure e ->{Host.Console} Unit
-let report failure =
-  Platform.stdout_line ("supervisor: " ++ RawCause.describe (Failure.inspect failure))
-
-main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
+main : Unit ->{Host.Console, Async; AppError} Unit
 let main () =
-  let chunks = provide Atom.layer {
-    Atom.set count 5
-    Stream.run_collect (Ui.Server.stream "app" page)
-  }
-  let joined = String.join "" chunks
+  let init = { count = 5; greeting = None; author = None }
+  let app = Web.application Model.schema { name = "Stream"; init; update; view }
   Platform.stdout_line
-    ("fallback and markup: "
-      ++ show (String.contains " waiting" joined && String.contains " hello ada" joined))
-  Platform.stdout_line ("server runs: " ++ show (task_runs ()))
-  stream_shell (String.join "<!--chunk-->" chunks)
-  match Ui.Dom.container "app" with
-  | None -> Platform.stdout_line "no container"
-  | Some root -> provide Atom.layer {
-    scope s {
-      let _ui = Fiber.spawn s report (task { Ui.Dom.mount root report page })
-      settle ()
-      Platform.stdout_line (text ())
-      stream_rest ()
-      Platform.stdout_line (text ())
-      Platform.stdout_line ("hydrated runs: " ++ show (task_runs ()))
-      restocked ()
-      settle ()
-    }
-  }
-  Platform.stdout_line ("task runs: " ++ show (task_runs ()))
-  Platform.stdout_line ("complaints: [" ++ complaints () ++ "]")
-  close ()
+    (exercise {
+      app
+      project = Web.project
+      validate = Html.validate
+      state = Root.state
+      markup = Root.markup
+      execute
+      start = Start
+      refresh = Refresh
+    })

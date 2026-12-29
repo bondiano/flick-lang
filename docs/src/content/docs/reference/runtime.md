@@ -31,13 +31,8 @@ in the adapter). A Node `Readable` behind `Stream.stdin`, `Stream.read_file`,
 between pulls so at most one unpulled chunk is buffered, and a Node `Writable`
 waits for `drain` when `write()` returns `false`. A stream binding only the
 adapter implements (a `PubSub`-backed source, for example) takes the whole
-stream family from the adapter for that build, as the `Rpc` family does below. Native atoms,
-serializable atoms and renderers remain on RT, including `Ui.Server.stream`,
-which renders on RT and hands its markup to the stream family, and
-`Atom.query_stream`, whose atom lives on RT while its stream runs. If a used
-UI binding needs the adapter (such as explicit action spans),
-atoms, forms, routes and renderers use their matching Effect implementations
-together for the build.
+stream family from the adapter for that build, as the `Rpc` family does below. The MVU core, routes and forms are written in Flick.
+`Ui.Browser` mounts the program in the DOM through `@flick-lang/runtime`.
 Tracing bindings share Effect implementations with their configured exporters.
 
 `Rpc` procedures and groups, and their unary calls over HTTP (`Rpc.call` and
@@ -279,7 +274,7 @@ to `console.log`; with `runtime = "effect"` each line is written at once.
 ## Effect coverage
 
 The standard library wraps the pinned Effect release (see [The boundary of the language core](../../spec/05-errors-and-concurrency/#the-boundary-of-the-language-core)): every public export of the entrypoints `effect`, `effect/cli`, `effect/devtools`,
-`effect/http`, `effect/http-api`, `effect/observability`, `effect/process`, `effect/reactivity` and `effect/rpc` has a typed wrapper or an explicit
+`effect/http`, `effect/http-api`, `effect/observability`, `effect/process` and `effect/rpc` has a typed wrapper or an explicit
 decision, and a linter in `cargo test` checks that nothing is lost when
 Effect moves.
 
@@ -355,13 +350,7 @@ capability matrix lacks, and moves the pins (`packages/effect-ts/package.json`,
 
 ### Unstable modules
 
-Effect marks `effect/reactivity` `@stability unstable` in the pinned release, and so are
-its bindings: `Reactivity.Atom` (atoms, the service `Registry` that holds
-their values, and its `layer`) and `Reactivity.AsyncResult` (the value of an
-atom a task computes). Their API may change with any Effect release; the UI
-modules built on them are the stable surface.
-
-`effect/rpc` is unstable too, and so is `Rpc`: procedures described with
+`effect/rpc` is unstable, and so is `Rpc`: procedures described with
 codecs, a group whose type is the record of its handlers, `listen` serving
 it over HTTP until its scope closes, and `call` and `call_stream` calling a
 procedure of the same value. Messages are NDJSON unless `ServeOptions` and

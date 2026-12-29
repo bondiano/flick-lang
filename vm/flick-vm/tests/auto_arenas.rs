@@ -147,13 +147,13 @@ effect Tick =
   control step : Int ->{} Int
 
 score_tree : JVal -> Int
-let rec score_tree v =
+let score_tree v =
   match v with
   | JLeaf n t -> n + String.length t
   | JPair k l r -> String.length k + score_tree l + score_tree r
 
 parse_step : Int -> Int -> Int -> Int
-let rec parse_step i n acc =
+let parse_step i n acc =
   if i >= n then acc
   else
     let id_s = show i
@@ -270,14 +270,14 @@ let run_escape_closure_and_ref k =
   f 10 + score_tree (Ref.get box_ref)
 
 build_spike_depth : Int -> JVal -> Int
-let rec build_spike_depth rem acc_node =
+let build_spike_depth rem acc_node =
   if rem <= 0 then score_tree acc_node
   else
     let next = JPair "sp" (JLeaf rem "payload") acc_node
     build_spike_depth (rem - 1) next
 
 parse_spike_loop : Int -> Int -> Int -> Int -> Int
-let rec parse_spike_loop i n spike_at acc =
+let parse_spike_loop i n spike_at acc =
   if i >= n then acc
   else
     let delta =
@@ -462,13 +462,8 @@ fn flat_heap_scratch_spike_slab_frees_immediately_on_reset() {
     let sid = heap.push_scratch_scope();
 
     // Small steady-state request: fits in initial 1 KiB slab (no spike).
-    let small = heap.alloc_scratch_tagged(
-        sid,
-        tag,
-        2,
-        &[FlatVal::from_int(1), FlatVal::from_int(2)],
-        false,
-    );
+    let small =
+        heap.alloc_scratch_tagged(sid, tag, 2, &[FlatVal::from_int(1), FlatVal::from_int(2)]);
     assert!(small.is_ptr());
     heap.reset_scratch_scope(sid).expect("reset small");
     let st_small = heap.scratch_stats();
@@ -478,7 +473,7 @@ fn flat_heap_scratch_spike_slab_frees_immediately_on_reset() {
     // Large spike (> 32,768 words = 256 KiB retained cap): allocates spike slabs.
     let big_fields = vec![FlatVal::from_int(42); 16];
     for _ in 0..2500 {
-        let _ = heap.alloc_scratch_tagged(sid, tag, 16, &big_fields, false);
+        let _ = heap.alloc_scratch_tagged(sid, tag, 16, &big_fields);
     }
     assert!(heap.scratch_stats().live_scratch_bytes > 256 * 1024);
 
@@ -537,10 +532,9 @@ fn measure_vm_auto_arenas_before_after() {
             let hwm_kb = read_vm_hwm_kb();
             let r = prep.arena_report;
             eprintln!(
-                "VM_ARENA [{fn_name} / {label}]: prep_us={prep_us} run_us={run_us} out={out} admitted_fns={} admitted_sites={} fin_sites={} skipped_esc={} skipped_eff={} fast_skip={} heap_allocs={} heap_dups={} heap_drops={} peak_heap_bytes={} scratch_allocs={} scratch_resets={} rc_skips={} fin_run={} spike_freed={} peak_scratch={} vm_hwm_kb={hwm_kb}",
+                "VM_ARENA [{fn_name} / {label}]: prep_us={prep_us} run_us={run_us} out={out} admitted_fns={} admitted_sites={} skipped_esc={} skipped_eff={} fast_skip={} heap_allocs={} heap_dups={} heap_drops={} peak_heap_bytes={} scratch_allocs={} scratch_resets={} rc_skips={} fin_run={} spike_freed={} peak_scratch={} vm_hwm_kb={hwm_kb}",
                 r.admitted_functions,
                 r.admitted_sites,
-                r.finalizable_sites,
                 r.skipped_escaping_sites,
                 r.skipped_effectful_or_complex,
                 r.fast_skipped_functions,

@@ -100,7 +100,7 @@ sum_point : Point -> Int
 let sum_point { x; y } = x + y
 
 step_vec_loop : Int -> Vec2 -> Vec2
-let rec step_vec_loop n acc =
+let step_vec_loop n acc =
   if n <= 0 then acc else step_vec_loop (n - 1) { ...acc; x = acc.x + 0.5; y = acc.y + 1.0 }
 
 with_x : Point -> Int -> Point
@@ -115,6 +115,25 @@ let tests = [
     Test.equal "replacement" combined.id
   ),
   Test.test "field access" (fun () -> Test.equal 2 (reversed 2 1).y),
+  Test.test "projections read one argument and keep only the selected fields" (fun () ->
+    let mut calls = 0
+    let id = 99
+    let selected =
+      .{ email; id } scope {
+        calls = calls + 1
+        { id = calls; email = "a"; extra = true }
+      }
+    let select = .{ id }
+    let filter : QueryFilter = { limit = 5 }
+    Test.all [
+      Test.equal 1 calls,
+      Test.equal { id = 1; email = "a" } selected,
+      Test.equal [{ id = 1 }] (List.map select [selected]),
+      Test.equal { id = "b" } (select { id = "b"; flag = true }),
+      Test.equal { slug = None; limit = 5 } (filter |> .{ slug; limit }),
+      Test.equal 99 id,
+    ]
+  ),
   Test.test "update" (fun () -> Test.equal { x = 11; y = 2 } (move 10 { x = 1; y = 2 })),
   Test.test "update keeps the original" (fun () ->
     let p = { x = 1; y = 2 }

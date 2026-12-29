@@ -16,10 +16,9 @@ import State exposing (
   profile_name,
   tr,
 )
-import Atom
-import Ui exposing (Ui, plugin ui, plugin component)
+import Site
+import Ui exposing (Ui, plugin ui)
 import Ui.Event
-import Action
 
 render_inline_code : String -> List Ui
 let render_inline_code source =
@@ -30,7 +29,7 @@ let render_inline_code source =
   else
     let limit = if total % 2 == 0 then total - 2 else total
     walk : Int -> List String -> List Ui -> List Ui
-    let rec walk idx rest acc =
+    let walk idx rest acc =
       match rest with
       | [] -> acc
       | [seg, ...tail] ->
@@ -76,7 +75,7 @@ let related_note locale source note =
         empty
   }
 
-problem : Atom.Writable Model -> Model -> Bool -> Diagnostic -> Ui
+problem : Site.Port Model -> Model -> Bool -> Diagnostic -> Ui
 let problem model m current diagnostic =
   let code = diagnostic.code
   // two diagnostics of one code each open their own
@@ -122,18 +121,26 @@ let problem model m current diagnostic =
   }
 
 type alias Problems = {
-  model : Atom.Writable Model
+  model : Site.Port Model
   m : Model
   current : Bool
+  execution : Bool
   diagnostics : List Diagnostic
 }
 
-// each pane keeps its own filter, which the model does not need to know
-component problems_pane (props : Problems) =
-  let errors_only = Atom.local false
-  let toggle = Action.exhaust (fun _ -> task { Atom.update errors_only not })
+problems_pane : Problems -> Ui
+let problems_pane props =
+  let toggle =
+    Ui.Event.exhaust (fun _ -> task {
+      Site.dispatch props.model (fun m ->
+        if props.execution then
+          { ...m; execution_errors = not m.execution_errors }
+        else
+          { ...m; check_errors = not m.check_errors }
+      )
+    })
   ui {
-    let only = Atom.value errors_only
+    let only = if props.execution then props.m.execution_errors else props.m.check_errors
     let shown =
       if only then List.filter (_.severity == "error") props.diagnostics else props.diagnostics
     div { class_name = "fp-diagnostics" }
@@ -152,7 +159,7 @@ component problems_pane (props : Problems) =
       | items -> list (List.map (problem props.model props.m props.current) items)
   }
 
-current_problems : Atom.Writable Model -> Model -> Ui
+current_problems : Site.Port Model -> Model -> Ui
 let current_problems model m =
   if m.loading then
     Ui.paragraph [
@@ -173,10 +180,11 @@ let current_problems model m =
           "Повторите загрузку или компиляцию с помощью кнопки выше, чтобы проверить код."),
     ]
   else
-    Ui.render problems_pane {
+    problems_pane {
       model
       m
       current = m.source == m.checked_source
+      execution = false
       diagnostics = m.diagnostics
     }
 
@@ -230,7 +238,7 @@ let render_test_chunk raw =
   let parts = String.split "\n" raw
   let total = List.length parts
   walk : Int -> List String -> List Ui -> List Ui
-  let rec walk idx rest acc =
+  let walk idx rest acc =
     match rest with
     | [] -> acc
     | [line, ...tail] ->
@@ -358,7 +366,7 @@ let exit_bar m passed_run = ui {
       if passed_run then tour_next_link m else empty
 }
 
-execution_output : Atom.Writable Model -> Model -> Ui
+execution_output : Site.Port Model -> Model -> Ui
 let execution_output model m =
   let passed_run =
     m.execution.detail == "0" && (m.execution.status == "exit" || m.execution.status == "preview")
@@ -380,10 +388,11 @@ let execution_output model m =
       else
         empty
       if m.execution.status == "invalid" then
-        Ui.render problems_pane {
+        problems_pane {
           model
           m
           current = not (is_stale m)
+          execution = true
           diagnostics = m.execution.diagnostics
         }
       else
@@ -399,7 +408,7 @@ let execution_output model m =
         empty
   }
 
-output_pane : Atom.Writable Model -> Model -> Ui
+output_pane : Site.Port Model -> Model -> Ui
 let output_pane model m =
   if m.running || m.execution.status == "" then empty_output m else execution_output model m
 

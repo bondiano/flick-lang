@@ -281,7 +281,6 @@ export class ExecState {
     this.pendingCbs = new Map();
     this.nextCbReq = 1;
     this.moduleCache = new Map();
-    this.intAtoms = new WeakSet();
   }
 
   retainHandle(value) {
@@ -351,44 +350,6 @@ export class ExecState {
 
 export const executions = new Map();
 export const builtinModuleCache = new Map();
-
-const reactContextModuleUrls = [
-  pathToFileURL(path.join(repoRoot, "runtime/dist/rt/ui/render.js")).href,
-  pathToFileURL(path.join(repoRoot, "packages/effect-ts/dist/ui/react/render.js")).href,
-];
-let loadedReactContexts = null;
-
-export async function resetReactContexts() {
-  let hasUi = Boolean(globalThis.document);
-  if (!hasUi) {
-    for (const key of builtinModuleCache.keys()) {
-      if (key.includes("/ui") || key.includes("ui/")) {
-        hasUi = true;
-        break;
-      }
-    }
-  }
-  if (!hasUi) return;
-  if (loadedReactContexts === null) {
-    loadedReactContexts = [];
-    for (const url of reactContextModuleUrls) {
-      try {
-        const mod = await import(url);
-        for (const name of ["RegistryContext", "StreamContext", "BridgeContext"]) {
-          if (mod[name] && typeof mod[name] === "object") {
-            loadedReactContexts.push(mod[name]);
-          }
-        }
-      } catch {
-        // Ignore if UI render module is unavailable.
-      }
-    }
-  }
-  for (const ctx of loadedReactContexts) {
-    ctx._currentRenderer = null;
-    ctx._currentRenderer2 = null;
-  }
-}
 
 export function readSyncLine() {
   const chunks = [];

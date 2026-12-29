@@ -35,327 +35,325 @@ type alias Builders a = Fln.Number.Builders a
 parse_number : Builders a -> Fln.Lex.Cursor -> Result Fln.Lex.LexError (a, Fln.Lex.Cursor)
 let parse_number b start = Fln.Number.parse_number b start
 
-rec {
-  read_atom :
-    Parser a -> Int -> Int -> Fln.Lex.Cursor -> Result Fln.Lex.LexError (a, Fln.Lex.Cursor, Int)
-  let read_atom parser depth nodes c =
-    let { keep_spans; limits = lim; builders = b } = parser
-    if depth > lim.max_depth then
-      Fln.Lex.err_at c "nesting depth exceeds limit"
+read_atom :
+  Parser a -> Int -> Int -> Fln.Lex.Cursor -> Result Fln.Lex.LexError (a, Fln.Lex.Cursor, Int)
+let read_atom parser depth nodes c =
+  let { keep_spans; limits = lim; builders = b } = parser
+  if depth > lim.max_depth then
+    Fln.Lex.err_at c "nesting depth exceeds limit"
+  else
+    let ch = Fln.Lex.peek c
+    if ch == 40 then
+      read_paren_or_tuple parser depth nodes c
+    else if ch == 91 then
+      read_list parser depth nodes c
+    else if ch == 123 then
+      read_record parser depth nodes c
+    else if ch == 34 then
+      match bump_node lim c nodes with
+      | Err e -> Err e
+      | Ok n1 ->
+        let str_res =
+          if Fln.Lex.peek_at 1 c == 34 && Fln.Lex.peek_at 2 c == 34 then
+            Fln.Lex.parse_multiline_string c
+          else
+            Fln.Lex.parse_quoted_string_mode keep_spans c
+        match str_res with
+        | Ok (sp, s, next) -> Ok (b.string sp s, next, n1)
+        | Err e -> Err e
     else
-      let ch = Fln.Lex.peek c
-      if ch == 40 then
-        read_paren_or_tuple parser depth nodes c
-      else if ch == 91 then
-        read_list parser depth nodes c
-      else if ch == 123 then
-        read_record parser depth nodes c
-      else if ch == 34 then
+      match Fln.Lex.raw_string_hashes c with
+      | Some hashes ->
         match bump_node lim c nodes with
         | Err e -> Err e
         | Ok n1 ->
-          let str_res =
-            if Fln.Lex.peek_at 1 c == 34 && Fln.Lex.peek_at 2 c == 34 then
-              Fln.Lex.parse_multiline_string c
-            else
-              Fln.Lex.parse_quoted_string_mode keep_spans c
-          match str_res with
+          match Fln.Lex.parse_raw_string c hashes with
           | Ok (sp, s, next) -> Ok (b.string sp s, next, n1)
           | Err e -> Err e
-      else
-        match Fln.Lex.raw_string_hashes c with
-        | Some hashes ->
+      | None ->
+        if Fln.Lex.is_digit ch then
           match bump_node lim c nodes with
           | Err e -> Err e
           | Ok n1 ->
-            match Fln.Lex.parse_raw_string c hashes with
-            | Ok (sp, s, next) -> Ok (b.string sp s, next, n1)
+            match Fln.Number.parse_number_mode keep_spans b c with
+            | Ok (v, next) -> Ok (v, next, n1)
             | Err e -> Err e
-        | None ->
-          if Fln.Lex.is_digit ch then
-            match bump_node lim c nodes with
-            | Err e -> Err e
-            | Ok n1 ->
-              match Fln.Number.parse_number_mode keep_spans b c with
-              | Ok (v, next) -> Ok (v, next, n1)
-              | Err e -> Err e
-          else if Fln.Lex.is_upper ch then
-            match bump_node lim c nodes with
-            | Err e -> Err e
-            | Ok n1 ->
-              match Fln.Lex.scan_con_path c with
-              | Ok (path, name, c1) -> Ok (b.con (span_of keep_spans c c1) path name [], c1, n1)
-              | Err e -> Err e
-          else if Fln.Lex.is_lower ch then
-            let (w, c1) = Fln.Lex.scan_ident c
-            if w == "true" then
-              match bump_node lim c nodes with
-              | Ok n1 -> Ok (b.bool (span_of keep_spans c c1) true, c1, n1)
-              | Err e -> Err e
-            else if w == "false" then
-              match bump_node lim c nodes with
-              | Ok n1 -> Ok (b.bool (span_of keep_spans c c1) false, c1, n1)
-              | Err e -> Err e
-            else
-              Fln.Lex.err_span c c1 ("unexpected identifier `" ++ w ++ "`")
-          else if ch < 0 then
-            Fln.Lex.err_at c "unexpected end of input; expected a value"
-          else
-            let next = Fln.Lex.bump c
-            Fln.Lex.err_span
-              c
-              next
-              ("unexpected character `" ++ Fln.Lex.slice_cursor c.pos next.pos c ++ "`")
-
-  read_value :
-    Parser a -> Int -> Int -> Fln.Lex.Cursor -> Result Fln.Lex.LexError (a, Fln.Lex.Cursor, Int)
-  let read_value parser depth nodes c =
-    let { keep_spans; limits = lim; builders = b } = parser
-    if depth > lim.max_depth then
-      Fln.Lex.err_at c "nesting depth exceeds limit"
-    else
-      let ch = Fln.Lex.peek c
-      if ch == 45 then
-        match bump_node lim c nodes with
-        | Err e -> Err e
-        | Ok n1 ->
-          match Fln.Number.parse_number_mode keep_spans b c with
-          | Ok (v, next) -> Ok (v, next, n1)
-          | Err e -> Err e
-      else if Fln.Lex.is_upper ch then
-        match Fln.Lex.scan_con_path c with
-        | Err e -> Err e
-        | Ok (path, name, c1) ->
+        else if Fln.Lex.is_upper ch then
           match bump_node lim c nodes with
           | Err e -> Err e
-          | Ok n0 ->
-            collect_args :
-              Fln.Lex.Cursor ->
-              Int ->
-              Int ->
-              Fln.Lex.RevList a ->
-              Result Fln.Lex.LexError (a, Fln.Lex.Cursor, Int)
-            let rec collect_args cur cur_nodes count rev_args =
-              match Fln.Lex.skip_trivia_with lim.max_depth cur with
-              | Err e -> Err e
-              | Ok (next, _) ->
-                if Fln.Lex.can_start_con_arg next then
-                  if count >= lim.max_collection_len then
-                    Fln.Lex.err_at next "collection length exceeds limit"
-                  else
-                    match read_atom parser (depth + 1) cur_nodes next with
-                    | Ok (arg, after, n_next) ->
-                      collect_args after n_next (count + 1) (Fln.Lex.RCons arg rev_args)
-                    | Err e -> Err e
-                else
-                  Ok (
-                    b.con (span_of keep_spans c cur) path name (Fln.Lex.rev_to_list count rev_args),
-                    cur,
-                    cur_nodes,
-                  )
-            collect_args c1 n0 0 Fln.Lex.RNil
-      else
-        read_atom parser depth nodes c
-
-  read_paren_or_tuple :
-    Parser a -> Int -> Int -> Fln.Lex.Cursor -> Result Fln.Lex.LexError (a, Fln.Lex.Cursor, Int)
-  let read_paren_or_tuple parser depth nodes opened =
-    let { keep_spans; limits = lim; builders = b } = parser
-    match Fln.Lex.skip_trivia_with lim.max_depth (Fln.Lex.bump opened) with
-    | Err e -> Err e
-    | Ok (c1, _) ->
-      if Fln.Lex.peek c1 == 41 then
-        match bump_node lim opened nodes with
-        | Err e -> Err e
-        | Ok n1 ->
-          let closed = Fln.Lex.bump c1
-          Ok (b.unit (span_of keep_spans opened closed), closed, n1)
-      else
-        match read_value parser (depth + 1) nodes c1 with
-        | Err e -> Err e
-        | Ok (first, c2, n1) ->
-          match Fln.Lex.skip_trivia_with lim.max_depth c2 with
-          | Err e -> Err e
-          | Ok (c3, _) ->
-            if Fln.Lex.peek c3 == 41 then
-              Ok (first, Fln.Lex.bump c3, n1)
-            else if Fln.Lex.peek c3 == 44 then
-              if 1 > lim.max_collection_len then
-                Fln.Lex.err_at c1 "collection length exceeds limit"
-              else
-                match bump_node lim opened n1 with
-                | Err e -> Err e
-                | Ok n2 ->
-                  read_rest :
-                    Fln.Lex.Cursor ->
-                    Int ->
-                    Int ->
-                    Fln.Lex.RevList a ->
-                    Result Fln.Lex.LexError (a, Fln.Lex.Cursor, Int)
-                  let rec read_rest cur cur_nodes count rev_items =
-                    match Fln.Lex.skip_trivia_with lim.max_depth cur with
-                    | Err e -> Err e
-                    | Ok (c_next, _) ->
-                      if Fln.Lex.peek c_next == 41 then
-                        let closed = Fln.Lex.bump c_next
-                        Ok (
-                          b.tuple
-                            (span_of keep_spans opened closed)
-                            (Fln.Lex.rev_to_list count rev_items),
-                          closed,
-                          cur_nodes,
-                        )
-                      else if count >= lim.max_collection_len then
-                        Fln.Lex.err_at c_next "collection length exceeds limit"
-                      else
-                        match read_value parser (depth + 1) cur_nodes c_next with
-                        | Err e -> Err e
-                        | Ok (item, after, n_next) ->
-                          let next_items = Fln.Lex.RCons item rev_items
-                          let next_count = count + 1
-                          match Fln.Lex.skip_trivia_with lim.max_depth after with
-                          | Err e -> Err e
-                          | Ok (c_sep, _) ->
-                            if Fln.Lex.peek c_sep == 44 then
-                              read_rest (Fln.Lex.bump c_sep) n_next next_count next_items
-                            else if Fln.Lex.peek c_sep == 41 then
-                              let closed = Fln.Lex.bump c_sep
-                              Ok (
-                                b.tuple
-                                  (span_of keep_spans opened closed)
-                                  (Fln.Lex.rev_to_list next_count next_items),
-                                closed,
-                                n_next,
-                              )
-                            else
-                              Fln.Lex.err_at c_sep "expected `,` or `)` in tuple"
-                  read_rest (Fln.Lex.bump c3) n2 1 (Fln.Lex.RCons first Fln.Lex.RNil)
-            else
-              Fln.Lex.err_at c3 "expected `,` or `)` after expression"
-
-  read_list :
-    Parser a -> Int -> Int -> Fln.Lex.Cursor -> Result Fln.Lex.LexError (a, Fln.Lex.Cursor, Int)
-  let read_list parser depth nodes opened =
-    let { keep_spans; limits = lim; builders = b } = parser
-    match bump_node lim opened nodes with
-    | Err e -> Err e
-    | Ok n0 ->
-      read_items :
-        Fln.Lex.Cursor ->
-        Int ->
-        Int ->
-        Fln.Lex.RevList a ->
-        Result Fln.Lex.LexError (a, Fln.Lex.Cursor, Int)
-      let rec read_items cur cur_nodes count rev_items =
-        match Fln.Lex.skip_trivia_with lim.max_depth cur with
-        | Err e -> Err e
-        | Ok (c1, _) ->
-          if Fln.Lex.peek c1 == 93 then
-            let closed = Fln.Lex.bump c1
-            Ok (
-              b.list (span_of keep_spans opened closed) (Fln.Lex.rev_to_list count rev_items),
-              closed,
-              cur_nodes,
-            )
-          else if count >= lim.max_collection_len then
-            Fln.Lex.err_at c1 "collection length exceeds limit"
-          else
-            match read_value parser (depth + 1) cur_nodes c1 with
+          | Ok n1 ->
+            match Fln.Lex.scan_con_path c with
+            | Ok (path, name, c1) -> Ok (b.con (span_of keep_spans c c1) path name [], c1, n1)
             | Err e -> Err e
-            | Ok (item, after, n_next) ->
-              let next_items = Fln.Lex.RCons item rev_items
-              let next_count = count + 1
-              match Fln.Lex.skip_trivia_with lim.max_depth after with
-              | Err e -> Err e
-              | Ok (c_sep, _) ->
-                if Fln.Lex.peek c_sep == 44 then
-                  read_items (Fln.Lex.bump c_sep) n_next next_count next_items
-                else if Fln.Lex.peek c_sep == 93 then
-                  let closed = Fln.Lex.bump c_sep
-                  Ok (
-                    b.list
-                      (span_of keep_spans opened closed)
-                      (Fln.Lex.rev_to_list next_count next_items),
-                    closed,
-                    n_next,
-                  )
-                else
-                  Fln.Lex.err_at c_sep "expected `,` or `]` in list"
-      read_items (Fln.Lex.bump opened) n0 0 Fln.Lex.RNil
-
-  read_record :
-    Parser a -> Int -> Int -> Fln.Lex.Cursor -> Result Fln.Lex.LexError (a, Fln.Lex.Cursor, Int)
-  let read_record parser depth nodes opened =
-    let { keep_spans; limits = lim; builders = b } = parser
-    match bump_node lim opened nodes with
-    | Err e -> Err e
-    | Ok n0 ->
-      read_fields :
-        Fln.Lex.Cursor ->
-        Int ->
-        Int ->
-        Fln.Lex.RevList (String, Fln.Lex.Span, a) ->
-        Result Fln.Lex.LexError (a, Fln.Lex.Cursor, Int)
-      let rec read_fields cur cur_nodes count rev_fields =
-        match Fln.Lex.skip_trivia_with lim.max_depth cur with
-        | Err e -> Err e
-        | Ok (c1, _) ->
-          if Fln.Lex.peek c1 == 125 then
-            let closed = Fln.Lex.bump c1
-            Ok (
-              b.record (span_of keep_spans opened closed) (Fln.Lex.rev_to_list count rev_fields),
-              closed,
-              cur_nodes,
-            )
-          else if not (Fln.Lex.is_ident_start (Fln.Lex.peek c1)) then
-            Fln.Lex.err_at c1 "expected record field name or `}`"
-          else if count >= lim.max_collection_len then
-            Fln.Lex.err_at c1 "collection length exceeds limit"
+        else if Fln.Lex.is_lower ch then
+          let (w, c1) = Fln.Lex.scan_ident c
+          if w == "true" then
+            match bump_node lim c nodes with
+            | Ok n1 -> Ok (b.bool (span_of keep_spans c c1) true, c1, n1)
+            | Err e -> Err e
+          else if w == "false" then
+            match bump_node lim c nodes with
+            | Ok n1 -> Ok (b.bool (span_of keep_spans c c1) false, c1, n1)
+            | Err e -> Err e
           else
-            let (key, c_key_end) = Fln.Lex.scan_ident c1
-            if Fln.Lex.is_reserved_keyword key then
-              Fln.Lex.err_span
-                c1
-                c_key_end
-                ("reserved keyword `" ++ key ++ "` cannot be used as a record field name")
-            else if has_key_rev key rev_fields then
-              Fln.Lex.err_span c1 c_key_end ("duplicate record field `" ++ key ++ "`")
-            else
-              let key_span = span_of keep_spans c1 c_key_end
-              match Fln.Lex.skip_trivia_with lim.max_depth c_key_end with
-              | Err e -> Err e
-              | Ok (c_eq, _) ->
-                if Fln.Lex.peek c_eq != 61 then
-                  Fln.Lex.err_at c_eq ("expected `=` after record field `" ++ key ++ "`")
+            Fln.Lex.err_span c c1 ("unexpected identifier `" ++ w ++ "`")
+        else if ch < 0 then
+          Fln.Lex.err_at c "unexpected end of input; expected a value"
+        else
+          let next = Fln.Lex.bump c
+          Fln.Lex.err_span
+            c
+            next
+            ("unexpected character `" ++ Fln.Lex.slice_cursor c.pos next.pos c ++ "`")
+
+read_value :
+  Parser a -> Int -> Int -> Fln.Lex.Cursor -> Result Fln.Lex.LexError (a, Fln.Lex.Cursor, Int)
+let read_value parser depth nodes c =
+  let { keep_spans; limits = lim; builders = b } = parser
+  if depth > lim.max_depth then
+    Fln.Lex.err_at c "nesting depth exceeds limit"
+  else
+    let ch = Fln.Lex.peek c
+    if ch == 45 then
+      match bump_node lim c nodes with
+      | Err e -> Err e
+      | Ok n1 ->
+        match Fln.Number.parse_number_mode keep_spans b c with
+        | Ok (v, next) -> Ok (v, next, n1)
+        | Err e -> Err e
+    else if Fln.Lex.is_upper ch then
+      match Fln.Lex.scan_con_path c with
+      | Err e -> Err e
+      | Ok (path, name, c1) ->
+        match bump_node lim c nodes with
+        | Err e -> Err e
+        | Ok n0 ->
+          collect_args :
+            Fln.Lex.Cursor ->
+            Int ->
+            Int ->
+            Fln.Lex.RevList a ->
+            Result Fln.Lex.LexError (a, Fln.Lex.Cursor, Int)
+          let collect_args cur cur_nodes count rev_args =
+            match Fln.Lex.skip_trivia_with lim.max_depth cur with
+            | Err e -> Err e
+            | Ok (next, _) ->
+              if Fln.Lex.can_start_con_arg next then
+                if count >= lim.max_collection_len then
+                  Fln.Lex.err_at next "collection length exceeds limit"
                 else
-                  match Fln.Lex.skip_trivia_with lim.max_depth (Fln.Lex.bump c_eq) with
+                  match read_atom parser (depth + 1) cur_nodes next with
+                  | Ok (arg, after, n_next) ->
+                    collect_args after n_next (count + 1) (Fln.Lex.RCons arg rev_args)
                   | Err e -> Err e
-                  | Ok (c_val, _) ->
-                    match read_value parser (depth + 1) cur_nodes c_val with
-                    | Err e -> Err e
-                    | Ok (val, after, n_next) ->
-                      let next_fields = Fln.Lex.RCons (key, key_span, val) rev_fields
-                      let next_count = count + 1
-                      match Fln.Lex.skip_trivia_with lim.max_depth after with
+              else
+                Ok (
+                  b.con (span_of keep_spans c cur) path name (Fln.Lex.rev_to_list count rev_args),
+                  cur,
+                  cur_nodes,
+                )
+          collect_args c1 n0 0 Fln.Lex.RNil
+    else
+      read_atom parser depth nodes c
+
+read_paren_or_tuple :
+  Parser a -> Int -> Int -> Fln.Lex.Cursor -> Result Fln.Lex.LexError (a, Fln.Lex.Cursor, Int)
+let read_paren_or_tuple parser depth nodes opened =
+  let { keep_spans; limits = lim; builders = b } = parser
+  match Fln.Lex.skip_trivia_with lim.max_depth (Fln.Lex.bump opened) with
+  | Err e -> Err e
+  | Ok (c1, _) ->
+    if Fln.Lex.peek c1 == 41 then
+      match bump_node lim opened nodes with
+      | Err e -> Err e
+      | Ok n1 ->
+        let closed = Fln.Lex.bump c1
+        Ok (b.unit (span_of keep_spans opened closed), closed, n1)
+    else
+      match read_value parser (depth + 1) nodes c1 with
+      | Err e -> Err e
+      | Ok (first, c2, n1) ->
+        match Fln.Lex.skip_trivia_with lim.max_depth c2 with
+        | Err e -> Err e
+        | Ok (c3, _) ->
+          if Fln.Lex.peek c3 == 41 then
+            Ok (first, Fln.Lex.bump c3, n1)
+          else if Fln.Lex.peek c3 == 44 then
+            if 1 > lim.max_collection_len then
+              Fln.Lex.err_at c1 "collection length exceeds limit"
+            else
+              match bump_node lim opened n1 with
+              | Err e -> Err e
+              | Ok n2 ->
+                read_rest :
+                  Fln.Lex.Cursor ->
+                  Int ->
+                  Int ->
+                  Fln.Lex.RevList a ->
+                  Result Fln.Lex.LexError (a, Fln.Lex.Cursor, Int)
+                let read_rest cur cur_nodes count rev_items =
+                  match Fln.Lex.skip_trivia_with lim.max_depth cur with
+                  | Err e -> Err e
+                  | Ok (c_next, _) ->
+                    if Fln.Lex.peek c_next == 41 then
+                      let closed = Fln.Lex.bump c_next
+                      Ok (
+                        b.tuple
+                          (span_of keep_spans opened closed)
+                          (Fln.Lex.rev_to_list count rev_items),
+                        closed,
+                        cur_nodes,
+                      )
+                    else if count >= lim.max_collection_len then
+                      Fln.Lex.err_at c_next "collection length exceeds limit"
+                    else
+                      match read_value parser (depth + 1) cur_nodes c_next with
                       | Err e -> Err e
-                      | Ok (c_sep, saw_nl) ->
-                        if Fln.Lex.peek c_sep == 125 then
-                          let closed = Fln.Lex.bump c_sep
-                          Ok (
-                            b.record
-                              (span_of keep_spans opened closed)
-                              (Fln.Lex.rev_to_list next_count next_fields),
-                            closed,
-                            n_next,
-                          )
-                        else if Fln.Lex.peek c_sep == 59 then
-                          read_fields (Fln.Lex.bump c_sep) n_next next_count next_fields
-                        else if saw_nl then
-                          read_fields c_sep n_next next_count next_fields
-                        else
-                          Fln.Lex.err_at c_sep "expected `;`, newline, or `}` after record field"
-      read_fields (Fln.Lex.bump opened) n0 0 Fln.Lex.RNil
-}
+                      | Ok (item, after, n_next) ->
+                        let next_items = Fln.Lex.RCons item rev_items
+                        let next_count = count + 1
+                        match Fln.Lex.skip_trivia_with lim.max_depth after with
+                        | Err e -> Err e
+                        | Ok (c_sep, _) ->
+                          if Fln.Lex.peek c_sep == 44 then
+                            read_rest (Fln.Lex.bump c_sep) n_next next_count next_items
+                          else if Fln.Lex.peek c_sep == 41 then
+                            let closed = Fln.Lex.bump c_sep
+                            Ok (
+                              b.tuple
+                                (span_of keep_spans opened closed)
+                                (Fln.Lex.rev_to_list next_count next_items),
+                              closed,
+                              n_next,
+                            )
+                          else
+                            Fln.Lex.err_at c_sep "expected `,` or `)` in tuple"
+                read_rest (Fln.Lex.bump c3) n2 1 (Fln.Lex.RCons first Fln.Lex.RNil)
+          else
+            Fln.Lex.err_at c3 "expected `,` or `)` after expression"
+
+read_list :
+  Parser a -> Int -> Int -> Fln.Lex.Cursor -> Result Fln.Lex.LexError (a, Fln.Lex.Cursor, Int)
+let read_list parser depth nodes opened =
+  let { keep_spans; limits = lim; builders = b } = parser
+  match bump_node lim opened nodes with
+  | Err e -> Err e
+  | Ok n0 ->
+    read_items :
+      Fln.Lex.Cursor ->
+      Int ->
+      Int ->
+      Fln.Lex.RevList a ->
+      Result Fln.Lex.LexError (a, Fln.Lex.Cursor, Int)
+    let read_items cur cur_nodes count rev_items =
+      match Fln.Lex.skip_trivia_with lim.max_depth cur with
+      | Err e -> Err e
+      | Ok (c1, _) ->
+        if Fln.Lex.peek c1 == 93 then
+          let closed = Fln.Lex.bump c1
+          Ok (
+            b.list (span_of keep_spans opened closed) (Fln.Lex.rev_to_list count rev_items),
+            closed,
+            cur_nodes,
+          )
+        else if count >= lim.max_collection_len then
+          Fln.Lex.err_at c1 "collection length exceeds limit"
+        else
+          match read_value parser (depth + 1) cur_nodes c1 with
+          | Err e -> Err e
+          | Ok (item, after, n_next) ->
+            let next_items = Fln.Lex.RCons item rev_items
+            let next_count = count + 1
+            match Fln.Lex.skip_trivia_with lim.max_depth after with
+            | Err e -> Err e
+            | Ok (c_sep, _) ->
+              if Fln.Lex.peek c_sep == 44 then
+                read_items (Fln.Lex.bump c_sep) n_next next_count next_items
+              else if Fln.Lex.peek c_sep == 93 then
+                let closed = Fln.Lex.bump c_sep
+                Ok (
+                  b.list
+                    (span_of keep_spans opened closed)
+                    (Fln.Lex.rev_to_list next_count next_items),
+                  closed,
+                  n_next,
+                )
+              else
+                Fln.Lex.err_at c_sep "expected `,` or `]` in list"
+    read_items (Fln.Lex.bump opened) n0 0 Fln.Lex.RNil
+
+read_record :
+  Parser a -> Int -> Int -> Fln.Lex.Cursor -> Result Fln.Lex.LexError (a, Fln.Lex.Cursor, Int)
+let read_record parser depth nodes opened =
+  let { keep_spans; limits = lim; builders = b } = parser
+  match bump_node lim opened nodes with
+  | Err e -> Err e
+  | Ok n0 ->
+    read_fields :
+      Fln.Lex.Cursor ->
+      Int ->
+      Int ->
+      Fln.Lex.RevList (String, Fln.Lex.Span, a) ->
+      Result Fln.Lex.LexError (a, Fln.Lex.Cursor, Int)
+    let read_fields cur cur_nodes count rev_fields =
+      match Fln.Lex.skip_trivia_with lim.max_depth cur with
+      | Err e -> Err e
+      | Ok (c1, _) ->
+        if Fln.Lex.peek c1 == 125 then
+          let closed = Fln.Lex.bump c1
+          Ok (
+            b.record (span_of keep_spans opened closed) (Fln.Lex.rev_to_list count rev_fields),
+            closed,
+            cur_nodes,
+          )
+        else if not (Fln.Lex.is_ident_start (Fln.Lex.peek c1)) then
+          Fln.Lex.err_at c1 "expected record field name or `}`"
+        else if count >= lim.max_collection_len then
+          Fln.Lex.err_at c1 "collection length exceeds limit"
+        else
+          let (key, c_key_end) = Fln.Lex.scan_ident c1
+          if Fln.Lex.is_reserved_keyword key then
+            Fln.Lex.err_span
+              c1
+              c_key_end
+              ("reserved keyword `" ++ key ++ "` cannot be used as a record field name")
+          else if has_key_rev key rev_fields then
+            Fln.Lex.err_span c1 c_key_end ("duplicate record field `" ++ key ++ "`")
+          else
+            let key_span = span_of keep_spans c1 c_key_end
+            match Fln.Lex.skip_trivia_with lim.max_depth c_key_end with
+            | Err e -> Err e
+            | Ok (c_eq, _) ->
+              if Fln.Lex.peek c_eq != 61 then
+                Fln.Lex.err_at c_eq ("expected `=` after record field `" ++ key ++ "`")
+              else
+                match Fln.Lex.skip_trivia_with lim.max_depth (Fln.Lex.bump c_eq) with
+                | Err e -> Err e
+                | Ok (c_val, _) ->
+                  match read_value parser (depth + 1) cur_nodes c_val with
+                  | Err e -> Err e
+                  | Ok (val, after, n_next) ->
+                    let next_fields = Fln.Lex.RCons (key, key_span, val) rev_fields
+                    let next_count = count + 1
+                    match Fln.Lex.skip_trivia_with lim.max_depth after with
+                    | Err e -> Err e
+                    | Ok (c_sep, saw_nl) ->
+                      if Fln.Lex.peek c_sep == 125 then
+                        let closed = Fln.Lex.bump c_sep
+                        Ok (
+                          b.record
+                            (span_of keep_spans opened closed)
+                            (Fln.Lex.rev_to_list next_count next_fields),
+                          closed,
+                          n_next,
+                        )
+                      else if Fln.Lex.peek c_sep == 59 then
+                        read_fields (Fln.Lex.bump c_sep) n_next next_count next_fields
+                      else if saw_nl then
+                        read_fields c_sep n_next next_count next_fields
+                      else
+                        Fln.Lex.err_at c_sep "expected `;`, newline, or `}` after record field"
+    read_fields (Fln.Lex.bump opened) n0 0 Fln.Lex.RNil
 
 /// Parses an atomic value from its first token. Constructor names are nullary here, and negative
 /// literals use the separate value parser.

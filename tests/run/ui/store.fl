@@ -1,0 +1,25 @@
+module App.Main exposing (main)
+
+import Host
+import Platform
+import Ui.Store as Store
+import Ref
+
+type Msg = Add Int
+
+definition : Store.Definition Int Msg
+let definition = { name = "Cart"; init = 0; update = fun n (Add delta) -> n + delta }
+
+main : Unit ->{Host.Console, Alloc, State} Unit
+let main () =
+  let closed = Ref.make 0
+  let provider = Store.create definition (fun () -> Ref.update closed (+ 1))
+  Store.with_provider provider (fun () ->
+    ignore (Store.send (Add 7))
+    let count : Option Int = Store.read ()
+    Platform.stdout_line (show count)
+  )
+  Store.close provider
+  Store.close provider
+  let delivered = Store.with_provider provider (fun () -> Store.send (Add 10))
+  Platform.stdout_line (show (delivered, Ref.get closed))

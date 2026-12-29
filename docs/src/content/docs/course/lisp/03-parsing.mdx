@@ -288,7 +288,7 @@ unwraps `Option` directly with an early `Err` exit, keeping the happy path flat!
 
 ## Step 4: Recursive descent for lists and quote sugar
 
-Finally, `parse_expr` and `parse_list` form a tiny mutual `rec` pair. Look at
+Finally, `parse_expr` and `parse_list` call each other. Look at
 how cleanly `'expr` desugars at parse time into `(quote expr)`:
 
 ```flick
@@ -309,45 +309,43 @@ how cleanly `'expr` desugars at parse time into `(quote expr)`:
 # let read_word _ pos = ("x", pos + 1)
 # classify : String -> Result ParseError Value
 # let classify w = Ok (VSymbol w)
-rec {
-  parse_list : String -> Int -> Result ParseError (Value, Int)
-  let parse_list src start =
-    let len = String.length src
-    let mut pos = skip_trivia src start
-    let mut items = []
-    let mut result = Err Incomplete
-    loop {
-      if pos >= len then break
-      if String.slice pos (pos + 1) src == ")" then
-        result = Ok (list_value items, pos + 1)
-        break
-      match parse_expr src pos with
-      | Err err ->
-        result = Err err
-        break
-      | Ok (value, next_pos) ->
-        items = items ++ [value]
-        pos = skip_trivia src next_pos
-    }
-    result
+parse_list : String -> Int -> Result ParseError (Value, Int)
+let parse_list src start =
+  let len = String.length src
+  let mut pos = skip_trivia src start
+  let mut items = []
+  let mut result = Err Incomplete
+  loop {
+    if pos >= len then break
+    if String.slice pos (pos + 1) src == ")" then
+      result = Ok (list_value items, pos + 1)
+      break
+    match parse_expr src pos with
+    | Err err ->
+      result = Err err
+      break
+    | Ok (value, next_pos) ->
+      items = items ++ [value]
+      pos = skip_trivia src next_pos
+  }
+  result
 
-  parse_expr : String -> Int -> Result ParseError (Value, Int)
-  let parse_expr src start =
-    let pos = skip_trivia src start
-    match char_at src pos with
-    | "" -> Err Incomplete
-    | ")" -> Err (Invalid "unexpected )")
-    | "(" -> parse_list src (pos + 1)
-    | "'" ->
-      let (value, next_pos) = (parse_expr src (pos + 1))?
-      Ok (VList [VSpecial SQuote, value], next_pos)
-    | "\"" ->
-      let (text, next_pos) = (read_string src (pos + 1))?
-      Ok (VString text, next_pos)
-    | _ ->
-      let (word, next_pos) = read_word src pos
-      Ok ((classify word)?, next_pos)
-}
+parse_expr : String -> Int -> Result ParseError (Value, Int)
+let parse_expr src start =
+  let pos = skip_trivia src start
+  match char_at src pos with
+  | "" -> Err Incomplete
+  | ")" -> Err (Invalid "unexpected )")
+  | "(" -> parse_list src (pos + 1)
+  | "'" ->
+    let (value, next_pos) = (parse_expr src (pos + 1))?
+    Ok (VList [VSpecial SQuote, value], next_pos)
+  | "\"" ->
+    let (text, next_pos) = (read_string src (pos + 1))?
+    Ok (VString text, next_pos)
+  | _ ->
+    let (word, next_pos) = read_word src pos
+    Ok ((classify word)?, next_pos)
 ```
 
 On top of `parse_expr`, our module exposes two entry points:

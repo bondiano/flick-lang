@@ -200,8 +200,8 @@ test("FLICK_DEVTOOLS sends the spans and the debug log to the DevTools", async (
   try {
     const r = await run("devtools", { env: { FLICK_DEVTOOLS: `ws://127.0.0.1:${server.port}` } });
     assert.equal(r.code, 0);
-    assert.match(r.stdout, /DEBUG .*atom App\.count\ndone\n$/);
-    assert.deepEqual([server.spans, server.events], [["App.go"], ["atom App.count"]]);
+    assert.match(r.stdout, /DEBUG .*update App\.count\ndone\n$/);
+    assert.deepEqual([server.spans, server.events], [["App.go"], ["update App.count"]]);
   } finally {
     await server.close();
   }

@@ -13,11 +13,7 @@ pub use module::{map_dir, source_path, source_path_in};
 mod runner;
 pub use runner::{EntryFacts, entry_facts};
 
-use std::path::Path;
-
-use super::{
-    Backend, Settings, bindings, builtin_modules_of, effects, specifier, unconfirmed_no_alloc,
-};
+use super::{Backend, Settings, builtin_modules_of, effects, specifier, unconfirmed_no_alloc};
 use crate::codegen::{self, Resolved};
 use crate::diagnostics::{Diagnostic, codes};
 use crate::project::{Compilation, normalize};
@@ -59,14 +55,24 @@ pub fn preflight(
     let _ = (compilation, sources, settings, diagnostics);
 }
 
+/// Where a build of `compilation` writes a module. One with the path of an
+/// official module has the file of the path, unless the official one is
+/// compiled from its source too.
+pub fn module_paths(compilation: &Compilation, typescript: bool) -> impl Fn(&str) -> String + '_ {
+    let builtins: Vec<&str> = types::builtin_sources().iter().map(|(n, _)| *n).collect();
+    move |id| {
+        let compiled = |path: &str| compilation.modules.iter().any(|m| m.name == path);
+        match types::own_path(id).filter(|(official, _)| !compiled(official)) {
+            Some((_, path)) => codegen::module_path(&[], typescript, &path),
+            None => codegen::module_path(&builtins, typescript, id),
+        }
+    }
+}
+
 /// Host-resolved foreign specifiers as plain data. A component never needs
 /// a filesystem lookup or a callback to the compiler to reproduce them.
 pub fn foreign_inputs(compilation: &Compilation, settings: &Settings) -> Vec<Resolved> {
-    let builtins: Vec<_> = types::builtin_sources()
-        .iter()
-        .map(|(name, _)| *name)
-        .collect();
-    let path = |m: &str| codegen::module_path(&builtins, settings.typescript, m);
+    let path = module_paths(compilation, settings.typescript);
     let foreign = |module: &str, spec: &str| {
         if compilation.shipped_foreign(module, spec).is_some() {
             spec.to_owned()
@@ -101,13 +107,7 @@ pub fn foreign_specifier(
     module: &str,
     spec: &str,
 ) -> String {
-    // `[build] ui` stands for the renderer and the mount of `Ui` and `Action`.
-    let (spec, dir) = match settings.ui {
-        Some(ui) if bindings::UI_RENDERER.contains(&spec) => {
-            (ui, settings.root.map(Path::to_path_buf))
-        }
-        _ => (spec, (settings.source_dir)(module)),
-    };
+    let dir = (settings.source_dir)(module);
     let relative = spec.starts_with("./") || spec.starts_with("../");
     // a foreign module may have a version for Flick's own runtime beside it
     let beside = spec

@@ -10,6 +10,7 @@
 
 mod compile;
 mod debug;
+mod engine;
 #[cfg(test)]
 mod engine_tests;
 mod js_emit;
@@ -32,6 +33,7 @@ mod wire_value;
 
 use std::collections::BTreeSet;
 use std::slice;
+use std::sync::{Arc, Mutex};
 
 use flick_core::diagnostics::Diagnostic;
 use flick_core::ir::memory::Name as MemoryName;
@@ -43,6 +45,7 @@ use flick_core::types::show_signature;
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 
+use crate::session_support::VirtualPackages;
 use crate::utf16::byte_offset;
 
 use compile::{
@@ -50,51 +53,17 @@ use compile::{
     fix_plan_json, handler_style_json, internal_error_json, js_outcome_fields, lower_vm_payload,
     memory_name_json,
 };
+use engine::EngineMode;
 use js_emit::{PhraseEmitKind, PreparedJs, prepare_js_phrase};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum EngineMode {
-    Vm,
-    Js,
-    Both,
-}
-
-impl EngineMode {
-    pub(super) fn parse(engine: &str) -> Result<Self, String> {
-        match engine {
-            "vm" => Ok(Self::Vm),
-            "js" => Ok(Self::Js),
-            "both" => Ok(Self::Both),
-            _ => Err(format!(
-                "invalid REPL engine `{engine}`: expected \"vm\", \"js\", or \"both\""
-            )),
-        }
-    }
-
-    pub(super) fn default_for_target() -> Self {
-        #[cfg(target_arch = "wasm32")]
-        {
-            Self::Vm
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            Self::Both
-        }
-    }
-
-    pub(super) const fn needs_vm(self) -> bool {
-        matches!(self, Self::Vm | Self::Both)
-    }
-
-    pub(super) const fn needs_js(self) -> bool {
-        matches!(self, Self::Js | Self::Both)
-    }
-}
 
 /// Persistent browser REPL session over [`flick_core::repl::Session`].
 #[wasm_bindgen]
 pub struct ReplSession {
     session: CoreSession,
+    /// Active target engine (`"vm"` or `"js"`), controlling `@when` visibility and offered packages.
+    backend: &'static str,
+    /// Browser-registered virtual source packages and Wasm compiler plugins (e.g. `ui`).
+    virtual_pkgs: Arc<Mutex<VirtualPackages>>,
     /// Committed JS phrase module paths in commit order (`(module, path)`).
     js_phrase_paths: Vec<(String, String)>,
     /// Built-in modules already emitted for the JS session (cleared on `reset`).
@@ -122,6 +91,8 @@ impl ReplSession {
         session.use_package_picker();
         Self {
             session,
+            backend: "vm",
+            virtual_pkgs: Arc::new(Mutex::new(VirtualPackages::default())),
             js_phrase_paths: Vec::new(),
             js_emitted_builtins: BTreeSet::new(),
             chunk_seq: 0,

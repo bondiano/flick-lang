@@ -1,6 +1,5 @@
-// A contract runs nowhere: a call that breaks its precondition runs as the
-// body says, and returns the result the postcondition denies. Only
-// `flick prove` reads a contract.
+// The argument of inc is unknown when checking print_inc. At runtime the
+// call violates both clauses and still returns 2, as the body says.
 module App.Main exposing (main)
 
 import Host
@@ -14,5 +13,8 @@ where
 =
   x + 1
 
+print_inc : Int ->{Host.Console} Unit
+let print_inc n = Platform.stdout_line (show (inc n))
+
 main : Unit ->{Host.Console; AppError} Unit
-let main () = Platform.stdout_line (show (inc 1))
+let main () = print_inc 1

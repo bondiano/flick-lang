@@ -10,7 +10,7 @@ use flick_vm::image::VmImage;
 use flick_vm::sandbox::SandboxConfig;
 use serde::Serialize;
 
-use crate::board::{Answer, Board};
+use crate::board::{Answer, Board, SLOTS};
 use crate::scenario::{RegionSetup, Scenario, Setup, Step};
 use crate::trace::Trace;
 
@@ -177,6 +177,12 @@ impl<'a> Run<'a> {
     /// Gives the program its answers and lets it run until it waits again.
     fn go_on(&mut self, answers: Vec<Answer>) -> Result<(), String> {
         for answer in answers {
+            // the slot is the sensor's until it has stopped
+            if let Some((lease, bytes)) = &answer.filled {
+                self.vm
+                    .complete_lease(lease, bytes)
+                    .map_err(|error| error.to_string())?;
+            }
             let told = match &answer.result {
                 Ok(value) => self.vm.wake_host_task(answer.task, value),
                 Err(problem) => {
@@ -262,7 +268,7 @@ fn boot(
     memory: Option<Memory>,
 ) -> Result<EmbeddedVm, String> {
     let mut vm = EmbeddedVm::new(SandboxConfig::untrusted());
-    let known = [SERIAL, TIMER, PINS, SENSOR];
+    let known = [SERIAL, TIMER, PINS, SENSOR, SLOTS];
     let named = |service: &Service| {
         service
             .namespace

@@ -223,7 +223,7 @@ target = \"vm\"
     let unused_main = "\
 module App.Main exposing (main)
 
-import Ui
+import Ui.Browser
 import Host
 import Platform
 
@@ -245,12 +245,20 @@ let main () = Platform.stdout_line \"ok\"
     let used_main = "\
 module App.Main exposing (main)
 
-import Ui
+import Ui.Browser
+import Ui.Core as Core
+import Ui.Node as N
 
-main : Unit -> Unit
-let main () =
-  let _ = Ui.safe_url \"https://example.com\"
-  ()
+app : Core.Program Int Unit (N.Node Unit) Never
+let app = {
+  name = \"Counter\"
+  init = 0
+  update = fun n () -> Core.stay (n + 1)
+  view = fun n -> N.text (show n)
+}
+
+main : Unit ->{IO, Async} Unit
+let main () = Ui.Browser.mount \"app\" app
 ";
     let used_dir = project(
         "vm_reachable_js_use",
@@ -268,7 +276,7 @@ let main () =
     let end = usize::try_from(diag["range"]["end"].as_u64().expect("span end")).expect("fit");
     assert_eq!(
         &used_main[start..end],
-        "Ui.safe_url",
+        "Ui.Browser.mount",
         "diagnostic span must point at the reachable JS use"
     );
 }

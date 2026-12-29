@@ -71,6 +71,53 @@ void flick_par_stream_run_fold(
     flick_par_fold_fn fold_fn,
     void *fold_cl
 );
+/* Sequential `Stream.map` / `Stream.map_effect`. Consumes `src` and `map_cl`. */
+flick_par_stream_t *flick_par_stream_map(
+    flick_par_stream_t *src,
+    flick_par_map_fn map_fn,
+    void *map_cl,
+    uint32_t out_is_ptr
+);
+/* Queue-backed stream (`Stream.from_queue`). Consumes `queue`. */
+flick_par_stream_t *flick_par_stream_from_queue(void *queue);
+
+/* Bounded/unbounded MPMC queue (`Queue.*`). */
+typedef struct flick_par_queue flick_par_queue_t;
+flick_par_queue_t *flick_par_queue_bounded(int32_t cap, uint32_t elem_is_ptr);
+flick_par_queue_t *flick_par_queue_unbounded(uint32_t elem_is_ptr);
+bool flick_par_queue_offer(flick_par_queue_t *q, uint64_t val_bits);
+/* Consumes `arr`; borrows `q` (caller releases `q` if owned). Returns unaccepted items. */
+void *flick_par_queue_offer_all_array(flick_par_queue_t *q, void *arr);
+bool flick_par_queue_end(flick_par_queue_t *q);
+bool flick_par_queue_shutdown(flick_par_queue_t *q);
+bool flick_par_queue_take_one(
+    flick_par_queue_t *q,
+    uint64_t *val_out,
+    uint64_t *err_out,
+    uint32_t *err_is_ptr_out,
+    int32_t *has_err_out
+);
+
+/* Scoped async fibers (`Fiber.spawn`, `Fiber.join`, `Fiber.interrupt`). */
+typedef struct flick_par_fiber flick_par_fiber_t;
+typedef uint64_t (*flick_par_task_fn)(void *closure_ptr);
+flick_par_fiber_t *flick_par_fiber_spawn(
+    void *scope_ptr,
+    void *sup_cl,
+    flick_par_task_fn task_fn,
+    void *task_cl,
+    uint32_t res_is_ptr
+);
+uint64_t flick_par_fiber_join(flick_par_fiber_t *fiber);
+void flick_par_fiber_interrupt(flick_par_fiber_t *fiber);
+
+/* One-shot Deferred (`Deferred.make`, `await_`, `succeed`, `fail`, `is_done`). */
+typedef struct flick_par_deferred flick_par_deferred_t;
+flick_par_deferred_t *flick_par_deferred_make(void);
+bool flick_par_deferred_succeed(flick_par_deferred_t *d, uint64_t val_bits, uint32_t is_ptr);
+bool flick_par_deferred_fail(flick_par_deferred_t *d, uint64_t err_bits, uint32_t is_ptr);
+bool flick_par_deferred_is_done(const flick_par_deferred_t *d);
+uint64_t flick_par_deferred_await(flick_par_deferred_t *d);
 
 #ifdef __cplusplus
 }

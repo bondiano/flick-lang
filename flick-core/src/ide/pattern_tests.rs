@@ -113,10 +113,6 @@ let unqualified box =
 fn private_route_constructor_patterns_show_types_and_documentation() {
     let source = "module App.Pages exposing (profile)
 
-import Atom
-import Codec
-import Schema
-
 type error NotFound = NotFound
   deriving Schema
 
@@ -127,26 +123,22 @@ type Page =
   | User Float
   deriving Schema, Url
 
-page : Atom.Writable Page
-let page = Atom.route Page.url Home
+page : Page
+let page = Home
 
 name : Float ->{; NotFound} String
 let name id =
   if id == 404 then Fail.fail NotFound else show id
 
-profile : Atom.Atom (Atom.Async String {NotFound})
-let profile =
-  Atom.serializable_result
-    (Codec.json Schema.string)
-    (Codec.json NotFound.schema)
-    (Atom.loader page (fun p -> task {
-      match p with
-      | Home -> \"home\"
-      | User 404 ->
-        let _ = name 404
-        Fail.fail NotFound
-      | User id -> name id
-    }))
+profile : Eff none {NotFound} String
+let profile = task {
+  match page with
+  | Home -> \"home\"
+  | User 404 ->
+    let _ = name 404
+    Fail.fail NotFound
+  | User id -> name id
+}
 ";
     let f = fixture_of(&[("src/App/Pages.fl", source)]);
     let ide = f.ide();

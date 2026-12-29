@@ -1,0 +1,154 @@
+/// Scope-owned stores. Use `with_provider` around a mount or command.
+/// Read and write are separate services, so a view can request only Read.
+/// Use a distinct model and message type for each store.
+module Ui.Store exposing (
+  Definition,
+  Provider,
+  Read,
+  Write,
+  create,
+  with_provider,
+  read,
+  send,
+  snapshot,
+  mount,
+  bind,
+  bind_scope,
+  close,
+)
+
+import Ref
+import Ui.Core as Core
+import Ui.Host as Host
+import Ui.Log as Log
+import Ui.Node exposing (Node)
+
+/// A store reduces messages without running effects or constructing nodes.
+type alias Definition model msg = {
+  name : String
+  init : model
+  update : model -> msg -> model
+}
+
+service Read model =
+  get : Unit -> Option model
+
+service Write msg =
+  dispatch : msg -> Bool
+
+type alias Live model msg = {
+  model : model
+  update : model -> msg -> model
+  notify : Option (msg ->{State} Unit)
+  release : Unit ->{State} Unit
+}
+
+type Provider model msg = Provider String (Ref (Option (Live model msg)))
+
+/// Allocate one lifetime. Bind it to exactly one hosting root or child scope.
+create : Definition model msg -> (Unit ->{State} Unit) ->{Alloc} Provider model msg
+let create definition release =
+  let live = { model = definition.init; update = definition.update; notify = None; release }
+  Provider definition.name (Ref.make (Some live))
+
+/// Detach the callback before running it so a repeated or reentrant close is safe.
+close : Provider model msg ->{State} Unit
+let close provider =
+  match provider with
+  | Provider _ cell ->
+    match Ref.modify cell (_, None) with
+    | None -> ()
+    | Some live -> live.release ()
+
+dispatch : Provider model msg -> msg ->{State} Bool
+let dispatch provider msg =
+  match provider with
+  | Provider _ cell ->
+    let result =
+      Ref.modify cell (fun
+        | None -> (None, None)
+        | Some live ->
+          let model = live.update live.model msg
+          (Some live.notify, Some { ...live; model })
+      )
+    match result with
+    | None -> false
+    | Some None -> true
+    | Some (Some publish) ->
+      publish msg
+      true
+
+/// Install the same living store for each reader and command in a subtree.
+/// A nested provider shadows the outer one until its block returns.
+with_provider : Provider model msg -> (Unit ->{Read model, Write msg | r; e} a) ->{State | r; e} a
+let with_provider provider body =
+  match provider with
+  | Provider _ cell ->
+    let reader = { get = fun () -> Option.map .model (Ref.get cell) }
+    let writer = { dispatch = dispatch provider }
+    provide Read reader, Write writer { body () }
+
+/// None denotes a closed provider. Missing providers are rejected statically.
+read : Unit ->{Read model} Option model
+let read () = Read.get ()
+
+/// Update the nearest provider and notify its host. Late sends return false.
+send : msg ->{Write msg} Bool
+let send msg = Write.dispatch msg
+
+/// Evaluate store-dependent view code from the current immutable projection.
+snapshot : model -> (Unit ->{Read model} a) -> a
+let snapshot model view =
+  let reader = { get = fun () -> Some model }
+  provide Read reader { view () }
+
+/// Initialize a program from the nearest live store. No Model enters the log.
+mount :
+  (model -> Core.Program parent event (Node event) cmd) ->{Alloc, Read model}
+  Option (Host.MountedRoot parent event cmd)
+let mount program =
+  match read () with
+  | None -> None
+  | Some model -> Some (Host.mount (program model))
+
+attach :
+  Provider model msg ->
+  Host.MountedRoot parent event cmd ->
+  (msg -> event) ->
+  ((Unit ->{State} Unit) ->{State} Bool) ->{State}
+  Bool
+let attach provider root to_msg register =
+  match provider with
+  | Provider name cell ->
+    let publish = fun msg -> ignore (Host.send root (Log.FromStore name) (to_msg msg))
+    let installed =
+      Ref.modify cell (fun old ->
+        match old with
+        | Some live when Option.is_none live.notify -> (
+          true,
+          Some { ...live; notify = Some publish },
+        )
+        | _ -> (false, old)
+      )
+    if not installed then
+      false
+    else if register (fun () -> close provider) then
+      true
+    else
+      close provider
+      false
+
+/// Map store messages to deliveries in the root log. Reapply the same pure
+/// reducer to the projection in update so replay never needs a live provider.
+bind : Provider model msg -> Host.MountedRoot parent event cmd -> (msg -> event) ->{State} Bool
+let bind provider root to_msg = attach provider root to_msg (Host.on_close root)
+
+/// End this provider when its owning generation is removed from the tree.
+bind_scope :
+  Provider model msg ->
+  Host.MountedRoot parent event cmd ->
+  Core.InstanceScope ->
+  (msg -> event) ->{State}
+  Bool
+let bind_scope provider root owner to_msg =
+  attach provider root to_msg (Host.on_scope_close root owner)

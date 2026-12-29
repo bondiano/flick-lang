@@ -56,7 +56,7 @@ impl Ide<'_> {
         module: &str,
         record: &str,
     ) -> Result<(), String> {
-        let m = (self.analysis.module(module))
+        let m = (self.analysis.by_id(module))
             .ok_or_else(|| format!("`{record}` is declared outside the project"))?;
         let text = self.text(m.file);
         let written = (m.tree.nodes())
@@ -154,6 +154,21 @@ impl Ide<'_> {
         let own = self.text(m.file).len();
         for (range, ty) in self.labels_named(m, label) {
             let shown = self.owner_at(m, range, ty, label);
+            // Navigation follows the input. A projection also writes the
+            // same label into the result, possibly a different alias.
+            if let [.., projection, field] = tree::path_to(&m.tree, range.0).as_slice()
+                && field.kind == K::ProjectionField
+                && (shown.as_ref() == Ok(owner)
+                    || match m.typing.types.get(&projection.range()).map(strip) {
+                        Some(Type::Fun { result, .. }) => self.may_be(result, labels, 0),
+                        _ => true,
+                    })
+            {
+                return Some(format!(
+                    "the projection at {} names both the input and output field `{label}`. Expand it to a function first",
+                    self.place(m.file, range.0)
+                ));
+            }
             if range.1 as usize > own && (shown.as_ref() == Ok(owner) || self.may_be(ty, labels, 0))
             {
                 return Some(format!(
@@ -288,7 +303,7 @@ impl Ide<'_> {
             seen.push((module.to_string(), name.to_string()));
             if let Some(body) = self.alias_body(module, name) {
                 found = self.reaches(body, owner, labels, seen);
-            } else if let Some(m) = self.analysis.module(module) {
+            } else if let Some(m) = self.analysis.by_id(module) {
                 found = (m.typing.declarations.exports.iter())
                     .filter(|e| e.entity.namespace == Namespace::Constructor)
                     .filter(|e| e.parent.as_deref() == Some(name.as_str()))

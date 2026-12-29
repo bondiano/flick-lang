@@ -66,7 +66,7 @@ let run_bench n =
   acc
 
 consume_pair : Int -> (Int, Int) -> Int
-let rec consume_pair depth pair =
+let consume_pair depth pair =
   if depth <= 0 then
     let (a, b) = pair
     a + b

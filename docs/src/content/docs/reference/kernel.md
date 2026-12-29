@@ -41,7 +41,7 @@ primitive, or a change to what one does, is a new version of the kernel.
 | `kernel` | a primitive every backend implements |
 | `flick` | expressible in Flick over the kernel |
 | `host` | a capability of the host, which host packages provide: output, files, processes, the network, clocks, randomness, the locale |
-| `adapter` | a binding to the values of one host library, kept by that backend's adapter: JS promises and streams, React, the UI's atoms and forms |
+| `adapter` | a binding to the values of one host library, kept by that backend's adapter: JS promises and streams |
 
 A line `[specifier] class` gives every export of a specifier its class, and
 a line `export class` below it gives one export another; a kernel export

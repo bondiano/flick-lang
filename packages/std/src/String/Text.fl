@@ -39,7 +39,7 @@ let b_is_empty b =
   | BNode _ _ _ -> false
 
 b_push : Int -> List a -> Builder a -> Builder a
-let rec b_push sz xs b =
+let b_push sz xs b =
   match b with
   | BEmpty -> BNode BEmpty sz xs
   | BNode rest rsz rxs -> if rsz == sz then b_push (sz * 2) (rxs ++ xs) rest else BNode b sz xs
@@ -50,7 +50,7 @@ let b_add x b = b_push 1 [x] b
 b_done : Builder a -> List a
 let b_done b =
   finish : List a -> Builder a -> List a
-  let rec finish acc cur =
+  let finish acc cur =
     match cur with
     | BEmpty -> acc
     | BNode rest _ rxs -> finish (rxs ++ acc) rest
@@ -89,7 +89,7 @@ foreign pure build from "flick:rt" "listInitialize"
 joined : List String -> String
 let joined parts =
   range : Int -> Int -> String
-  let rec range lo hi =
+  let range lo hi =
     if hi - lo == 1 then
       match item_at lo parts with
       | Some text -> text
@@ -134,7 +134,7 @@ let second_half s i =
 chars : String -> List String
 let chars s =
   range : Int -> Int -> List String
-  let rec range lo hi =
+  let range lo hi =
     if lo >= hi then
       []
     else if hi - lo <= 2 then
@@ -151,7 +151,7 @@ occurrences : String -> String -> List Int
 let occurrences separator s =
   let width = length_of separator
   every : Int -> Builder Int -> List Int
-  let rec every start acc =
+  let every start acc =
     match find_from separator start s with
     | Some at -> every (at + width) (b_add at acc)
     | None -> b_done acc
@@ -219,7 +219,7 @@ lines_of : Bool -> String -> List String
 let lines_of keep text =
   let count = length_of text
   scan : Int -> Int -> Builder String -> List String
-  let rec scan start i out =
+  let scan start i out =
     if i >= count then
       b_done (if start < count then b_add (part start count text) out else out)
     else
@@ -240,7 +240,7 @@ let strip_margin_with margin s =
   let strip_line line =
     let n = length_of line
     past_blanks : Int -> Int
-    let rec past_blanks i =
+    let past_blanks i =
       match unit_at i line with
       | Some c -> if c <= 32 then past_blanks (i + 1) else i
       | None -> i

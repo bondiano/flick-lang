@@ -1,314 +1,101 @@
-/// An article: its body from Markdown, which `Markdown.to_html` escapes so
-/// no script in it runs, its author's actions or the reader's follow and
-/// favorite, and its comments.
-module Conduit.Client.Article exposing (page, articles, follow_button)
+module Conduit.Client.Article exposing (page)
 
-import Conduit.Api as Api
-import Conduit.Input exposing (Credentials, ProfilePath)
-import Conduit.Model exposing (
-  Article,
-  ArticleBody,
-  Comment,
-  CommentsBody,
-  Profile,
-  ProfileBody,
-  User,
-)
-import Conduit.Model as Model
-import Conduit.Problem exposing (Forbidden(..), NotFound(..), Unauthorized(..), Unprocessable(..))
-import Conduit.Route as Paths
 import Conduit.Client.Route as Route exposing (Page(..))
-import Conduit.Client.Session as Session
-import Conduit.Client.View as View
-import Atom
-import HttpApi
-import Action
+import Conduit.Client.State exposing (Model, Msg(..), Action(..))
+import Conduit.Client.View as View exposing (Ui, el, box, anchor, button, icon)
+import Conduit.Model as Data exposing (Article, Comment, User)
+import Ui.Node as N exposing (text)
+import Ui.Form as Fields
 import Markdown
-import Ui exposing (Ui, plugin ui, plugin component)
 
-/// An article as a reader sees it: their token and its slug.
-type Key = Key (Option String) String
-  deriving Eq, Hash, Show
-
-/// The slug of a path, which the URL's text may fail to be.
-slug_of : String ->{; NotFound} Paths.Slug
-let slug_of text =
-  match Paths.Slug.parse text with
-  | Ok slug -> slug
-  | Err _ -> Fail.fail (NotFound [("article", ["not found"])])
-
-/// Each article as a reader sees it, which a change of articles loads again.
-articles :
-  Atom.Family Key (Atom.Atom (Atom.Async ArticleBody {HttpApi.ClientError, NotFound, Unauthorized}))
-let articles =
-  Atom.family (fun
-    | Key jwt slug ->
-      Atom.query
-        ["articles"]
-        (task {
-          Session.call
-            (Session.at jwt { slug = slug_of slug } ())
-            Api.Articles.endpoints.get_article
-        })
-  )
-
-/// Follows the author, or stops; a visitor signs up first.
-toggle_follow :
-  Bool ->
-  HttpApi.Request ProfilePath Unit Credentials Unit ->{Async; HttpApi.ClientError, Unauthorized, NotFound}
-  ProfileBody
-let toggle_follow following request =
-  if following then
-    Session.call request Api.Users.endpoints.unfollow
-  else
-    Session.call request Api.Users.endpoints.follow
-
-/// Follows the author, or stops; a visitor signs up first.
-follow : Action.Action (Profile, Ui.ClickSnapshot)
-let follow =
-  Action.exhaust (fun (author, _) -> task {
-    let jwt = Atom.current Session.token
-    match (jwt, Paths.Username.parse author.username) with
-    | (Some _, Ok name) ->
-      let request = Session.at jwt { username = name } ()
-      try
-        ignore (Atom.mutation ["articles", "profiles"] (toggle_follow author.following) request)
-      with
-      | Unauthorized _ -> Atom.set Route.current Login
-      | NotFound _ -> ()
-      | HttpApi.ClientError _ -> ()
-    | _ -> Atom.set Route.current Register
-  })
-
-/// `Follow <name>`, or `Unfollow <name>` when the reader follows them.
-follow_button : Profile -> Ui
-let follow_button author = ui {
-  let (style, label) =
-    if author.following then
-      ("btn btn-sm btn-secondary", "Unfollow ")
-    else
-      ("btn btn-sm btn-outline-secondary", "Follow ")
-  View.classed
-    style
-    button { disabled = false; on_click = Action.with follow author }
-      icon { class_name = "ion-plus-round" }
-      text " \{label}\{author.username}"
-}
-
-/// Deletes the reader's article and goes home.
-remove : Action.Action (String, Ui.ClickSnapshot)
-let remove =
-  Action.exhaust (fun (slug, _) -> task {
-    let jwt = Atom.current Session.token
-    try
-      Atom.mutation
-        ["articles"]
-        (Session.call _ Api.Articles.endpoints.delete_article)
-        (Session.at jwt { slug = slug_of slug } ())
-      Atom.set Route.current Route.home
-    with
-    | Unauthorized _ -> Atom.set Route.current Login
-    | Forbidden _ -> ()
-    | NotFound _ -> ()
-    | HttpApi.ClientError _ -> ()
-  })
-
-/// The author's edit and delete, or the reader's follow and favorite.
 actions : Article -> Option User -> List Ui
-let actions article reader = ui {
+let actions article reader =
   match reader with
   | Some me when me.username == article.author.username -> [
-    View.anchor
-      "btn btn-sm btn-outline-secondary"
-      (Editor (Some article.slug))
-      (icon { class_name = "ion-edit" })
-      (text " Edit Article"),
+    anchor "btn btn-sm btn-outline-secondary" (Editor (Some article.slug)) [
+      icon "ion-edit",
+      text " Edit Article",
+    ],
     text " ",
-    View.classed
-      "btn btn-sm btn-outline-danger"
-      (button
-        { disabled = false; on_click = Action.with remove article.slug }
-        (icon { class_name = "ion-trash-a" })
-        (text " Delete Article")),
+    button "btn btn-sm btn-outline-danger" (Act (RemoveArticle article.slug)) [
+      icon "ion-trash-a",
+      text " Delete Article",
+    ],
   ]
   | _ -> [
-    follow_button article.author,
+    View.follow_button article.author,
     text " ",
     View.favorite_button
       ""
       (if article.favorited then "Unfavorite Article " else "Favorite Article ")
-      (Model.preview article),
+      (Data.preview article),
   ]
-}
 
-module Comments exposing (thread) =
-  /// The comments of each article, which a new or deleted comment loads again.
-  comments :
-    Atom.Family
-      Key
-      (Atom.Atom (Atom.Async CommentsBody {HttpApi.ClientError, NotFound, Unauthorized}))
-  let comments =
-    Atom.family (fun
-      | Key jwt slug ->
-        Atom.query
-          ["comments"]
-          (task {
-            Session.call
-              (Session.at jwt { slug = slug_of slug } ())
-              Api.Articles.endpoints.list_comments
-          })
-    )
+comment_card : Option User -> String -> Comment -> Ui
+let comment_card reader slug comment =
+  let mine = Option.exists (fun (me : User) -> me.username == comment.author.username) reader
+  let author = Profile comment.author.username None
+  let delete =
+    if mine then
+      el "span" "mod-options" [
+        button "" (Act (RemoveComment slug comment.id)) [icon "ion-trash-a"],
+      ]
+    else
+      N.empty
+  N.keyed
+    (Int.to_string comment.id)
+    (box "card" [
+      box "card-block" [el "p" "card-text" [text comment.body]],
+      box "card-footer" [
+        anchor "comment-author" author [View.avatar "comment-author-img" comment.author.image],
+        text " ",
+        anchor "comment-author" author [text comment.author.username],
+        el "span" "date-posted" [text (View.date comment.createdAt)],
+        delete,
+      ],
+    ])
 
-  /// What the reader writes as a comment.
-  draft : Atom.Writable String
-  let draft = Atom.make ""
+comment_form : Model -> Ui
+let comment_form model =
+  match model.reader with
+  | None ->
+    el "p" "" [
+      Route.to Register [text "Sign up"],
+      text " or sign in to add comments on this article.",
+    ]
+  | Some me ->
+    View.form "card comment-form" (Edit Fields.Submit) [
+      box "card-block" [View.field model.form "comment" "textarea" "Write a comment..."],
+      box "card-footer" [
+        View.avatar "comment-author-img" me.image,
+        View.submit "btn btn-sm btn-primary" "Post Comment",
+      ],
+    ]
 
-  /// Posts the comment written, then clears it; or lists its problems.
-  post : Action.Action (String, Unit)
-  let post =
-    Action.exhaust (fun (slug, _) -> task {
-      let jwt = Atom.current Session.token
-      let comment = { comment = { body = Some (Atom.current draft) } }
-      try
-        ignore (Atom.mutation
-          ["comments"]
-          (Session.call _ Api.Articles.endpoints.add_comment)
-          (Session.at jwt { slug = slug_of slug } comment))
-        Atom.set draft ""
-        Atom.set View.form_problems []
-      with
-      | Unauthorized found -> Atom.set View.form_problems found
-      | Unprocessable found -> Atom.set View.form_problems found
-      | NotFound found -> Atom.set View.form_problems found
-      | HttpApi.ClientError e ->
-        Atom.set View.form_problems (Session.unreachable (HttpApi.ClientError e))
-    })
+/// The projection adapter decodes only Markdown's escaped subset into nodes.
+markdown : String -> Ui
+let markdown body =
+  N.element N.Stack [View.attr "data-conduit-markdown" ""] [] [text (Markdown.to_html body)]
 
-  /// Deletes a comment of the reader.
-  delete_comment : Action.Action ((String, Int), Ui.ClickSnapshot)
-  let delete_comment =
-    Action.exhaust (fun ((slug, id), _) -> task {
-      let jwt = Atom.current Session.token
-      match Paths.CommentId.parse (Int.to_string id) with
-      | Ok comment_id ->
-        try
-          let path = { slug = slug_of slug; comment_id }
-          Atom.mutation
-            ["comments"]
-            (Session.call _ Api.Articles.endpoints.delete_comment)
-            (Session.at jwt path ())
-        with
-        | Unauthorized _ -> ()
-        | Forbidden _ -> ()
-        | NotFound _ -> ()
-        | HttpApi.ClientError _ -> ()
-      | Err _ -> ()
-    })
-
-  /// The props of a comment and of the comment form: the article's slug and
-  /// who reads it.
-  type alias Reading = { slug : String; reader : Option User }
-
-  /// A comment, which its author may delete.
-  component comment_card (props : { slug : String; reader : Option User; comment : Comment }) = ui {
-    let comment = props.comment
-    let mine =
-      Option.exists (fun (me : User) -> me.username == comment.author.username) props.reader
-    let author = Profile comment.author.username None
-    let delete =
-      if mine then
-        span { class_name = "mod-options" }
-          button {
-            disabled = false
-            on_click = Action.with delete_comment (props.slug, comment.id)
-          }
-            icon { class_name = "ion-trash-a" }
-      else
-        empty
-    div { class_name = "card" }
-      div { class_name = "card-block" } (View.classed "card-text" (paragraph (text comment.body)))
-      div { class_name = "card-footer" }
-        View.anchor "comment-author" author (View.avatar "comment-author-img" comment.author.image)
-        text " "
-        View.anchor "comment-author" author (text comment.author.username)
-        span { class_name = "date-posted" } (text (View.date comment.createdAt))
-        delete
-  }
-
-  /// The comment form of a reader, or the link to sign up.
-  component comment_form (props : Reading) = ui {
-    match props.reader with
-    | None ->
-      paragraph
-        Route.to Register (text "Sign up")
-        text " or sign in to add comments on this article."
-
-    | Some me ->
-      fragment
-        render View.errors ()
-        View.classed
-          "card comment-form"
-          form { on_submit = Action.with post props.slug }
-            div { class_name = "card-block" }
-              with_host { ...host; class_name = Some "form-control"; name = Some "comment" }
-                field_area { bind = draft; placeholder = "Write a comment..."; on_input = None }
-            div { class_name = "card-footer" }
-              View.avatar "comment-author-img" me.image
-              View.classed "btn btn-sm btn-primary"
-                submit { disabled = false } (text "Post Comment")
-  }
-
-  /// A comment of the article being read, by its id.
-  card : Reading -> Comment -> Ui
-  let card reading comment = ui {
-    keyed
-      Int.to_string comment.id
-      render comment_card { slug = reading.slug; reader = reading.reader; comment }
-  }
-
-  /// The comments of the article, oldest first, under the comment form.
-  component thread (key : Key) = ui {
-    match key with
-    | Key _ slug ->
-      let reader = Session.signed_in ()
-      let cards =
-        match Atom.get (Atom.at comments key) with
-        | Atom.Loaded body -> List.map (card { slug; reader }) body.comments
-        | Atom.Loading -> []
-        | Atom.Failed _ -> [text "The comments cannot be loaded."]
-      fragment ([render comment_form { slug; reader }] ++ cards)
-  }
-
-/// The article page of a loaded article.
-component shown (props : { article : Article; reader : Option User; key : Key }) = ui {
-  let article = props.article
-  let meta = View.meta article.author article.createdAt (actions article props.reader)
-  div { class_name = "article-page" }
-    div { class_name = "banner" }
-      div { class_name = "container" } (heading_at H1 (text article.title)) meta
-
-    div { class_name = "container page" }
-      div { class_name = "row article-content" }
-        div { class_name = "col-md-12" }
-          html (trusted_html (Markdown.to_html article.body))
-          View.tag_list article.tagList
-      hr
-      div { class_name = "article-actions" } meta
-      div { class_name = "row" }
-        div { class_name = "col-xs-12 col-md-8 offset-md-2" } (render Comments.thread props.key)
-}
-
-/// The page of the article at `slug`.
-component page (slug : String) = ui {
-  let key = Key (Atom.value Session.token) slug
-  let state = Atom.get (Atom.at articles key)
-  match state with
-  | Atom.Loaded body -> render shown { article = body.article; reader = Session.signed_in (); key }
-  | Atom.Loading ->
-    div { class_name = "article-page" }
-      div { class_name = "container page" } (text "Loading article...")
-
-  | Atom.Failed _ ->
-    div { class_name = "article-page" }
-      div { class_name = "container page" } (text "The article cannot be found.")
-}
+page : Model -> Ui
+let page model =
+  match model.article with
+  | None -> box "article-page" [box "container page" [text "The article cannot be found."]]
+  | Some article ->
+    let meta = View.meta article.author article.createdAt (actions article model.reader)
+    let cards = List.map (comment_card model.reader article.slug) model.comments
+    box "article-page" [
+      box "banner" [box "container" [el "h1" "" [text article.title], meta]],
+      box "container page" [
+        box "row article-content" [
+          box "col-md-12" [markdown article.body, View.tag_list article.tagList],
+        ],
+        el "hr" "" [],
+        box "article-actions" [meta],
+        box "row" [
+          box
+            "col-xs-12 col-md-8 offset-md-2"
+            ([View.problems model.problems, comment_form model] ++ cards),
+        ],
+      ],
+    ]

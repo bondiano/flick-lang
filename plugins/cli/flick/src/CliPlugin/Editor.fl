@@ -122,7 +122,7 @@ let highlight block =
   List.reverse rev
 
 type_tokens : B.Block -> UInt32 -> List B.Token -> List B.Token
-let rec type_tokens block last tokens =
+let type_tokens block last tokens =
   match tokens with
   | [] -> []
   | [t, ...more] ->

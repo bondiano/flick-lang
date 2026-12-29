@@ -150,7 +150,7 @@ The reduction is specified normatively in `elaboration.md`. This table gives the
 
 | Surface | Core |
 | - | - |
-| `f : σ` above `let f x y = b` | `let f : σ = λx. λy. b` (`let rec` with `rec`) |
+| `f : σ` above `let f x y = b` | `let f : σ = λx. λy. b` (`let rec` for inferred or explicit recursion) |
 | Fresh variables of a signature | `∀` over the whole signature |
 | Expression `s` in a block before `rest` | `let _ : Unit = s in rest` |
 | `let p = e` with a pattern | `match e with p → rest` |
@@ -615,7 +615,11 @@ Checker:
 
 - `toplevel.rs` `check_item`, `check_definition`;
 - a value whose type is still unknown at the end is `FLICK-T013` (`unknown_types`);
-- recursion is explicit only (`recursion`): otherwise `FLICK-T017`; a value in a cycle is `FLICK-T012`.
+- top-level function references determine recursive groups before checking;
+  explicit groups remain valid. A cycle through a value is `FLICK-T012`.
+  Local declarations are sequential. A local function binds itself in its
+  body if no outer binding has the same name or if written with `let rec`.
+  Both forms of self-recursion elaborate to the same core (Fix) rule.
 
 A program is:
 
@@ -883,7 +887,7 @@ T1 follows from two statements:
   - The case `try (raise v)`: the value `v` came from the body with `v : Errors ε'`, `ε' ⊆ ε_b`, and (Errors-In) gives `v : Errors ε_b` for (Handle).
   - The false-guard case: the remainder `match v with ā` is typed by (Match-Val).
 
-Progress and Preservation are checked on the reference checker by the property `progress_and_preservation_hold` (`flick-model/tests/model/props.rs`, part of the model properties, `just model`). Every machine state, read as `⟨μ, E[e]⟩`, is retyped with `φ' ⊑ φ₀`; the run does not get stuck, and a final `raise v` is an error from `ε₀`. Programs with regions run the same way, with state `⟨Λ, μ, E[e]⟩` (`regions.md` §3.3). Programs with classes too (§1.6): methods of `Describe` and `Rank` of `flick-model/src/generate/Gen.fl` at the types they have instances at, through the instance of `Option` and the superclass of `Rank`, and local functions with a class constraint, bound with their signature; the source writes no dictionary and annotates the argument of a method, and `checkers_agree` also changes a program into a method without an instance, a signature without its constraint, or an argument without its type, which flick-core may find ambiguous (`FLICK-C002`, `generate::by_design`). The module of `Gen.fl` is `Fixture`, not `Gen`, which would shadow the module of std. That name found a checker bug: a project module named like a module of std exported no instances, since `own_instances` (`env_impl.rs`) left out those of the built-in modules by name, while `learn` already keeps a built-in instance out by its key (`flick-core/src/project/tests.rs` `a_module_named_as_one_of_std_*`).
+Progress and Preservation are checked on the reference checker by the property `progress_and_preservation_hold` (`flick-model/tests/model/props.rs`, part of the model properties, `just model`). Every machine state, read as `⟨μ, E[e]⟩`, is retyped with `φ' ⊑ φ₀`; the run does not get stuck, and a final `raise v` is an error from `ε₀`. Programs with regions run the same way, with state `⟨Λ, μ, E[e]⟩` (`regions.md` §3.3). Programs with classes too (§1.6): methods of `Describe` and `Rank` of `flick-model/src/generate/Gen.fl` at the types they have instances at, through the instance of `Option` and the superclass of `Rank`, and local functions with a class constraint, bound with their signature; the source writes no dictionary and annotates the argument of a method, and `checkers_agree` also changes a program into a method without an instance, a signature without its constraint, or an argument without its type, which flick-core may find ambiguous (`FLICK-C002`, `generate::by_design`). The module of `Gen.fl` is `Fixtures`, a path no module of std has. Its first name `Gen` found a checker bug: a project module named like a module of std exported no instances, since `own_instances` (`env_impl.rs`) left out those of the built-in modules by name, while `learn` already keeps a built-in instance out by its key (`flick-core/src/project/tests.rs` `a_module_named_as_one_of_std_*`).
 
 **T2 (effect rows).**
 

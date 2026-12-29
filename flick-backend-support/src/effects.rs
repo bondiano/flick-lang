@@ -132,12 +132,6 @@ pub fn on_kernel_with_bridge(spec: &str, export: &str, bridge: bool) -> bool {
     )
 }
 
-pub fn ui_family(spec: &str, export: &str) -> bool {
-    bindings::FAMILIES
-        .iter()
-        .any(|line| line.split_once(' ') == Some((spec, export)))
-}
-
 /// Whether `source` names a module of the web family: Http, RPC and server
 /// functions, whose requests, responses, procedures and handlers are one
 /// implementation's values, Flick's runtime's or the adapter's. An entry
@@ -169,9 +163,6 @@ pub fn stream_binding(source: &str, export: &str) -> bool {
 }
 
 pub fn selected_on_kernel(spec: &str, export: &str, bridge: EffectBridge) -> bool {
-    if bridge.ui() && ui_family(spec, export) {
-        return false;
-    }
     if bridge.web()
         && bindings::ROUTES
             .iter()
@@ -223,8 +214,6 @@ mod tests {
             ("@flick-lang/runtime/effect/http/Url", "flick:http/Url"),
             ("@flick-lang/effect-ts", "flick:rt"),
             ("@flick-lang/runtime", "flick:rt"),
-            ("@flick-lang/effect-ts/ui", "flick:ui"),
-            ("@flick-lang/runtime/ui/react", "flick:ui/react"),
             ("@flick-lang/effect-ts/runner/node", "flick:runner/node"),
             ("@flick-lang/effect-ts/sql", "flick:sql"),
             ("@flick-lang/effect-ts/cli", "flick:cli"),
@@ -258,11 +247,6 @@ mod tests {
                 "flick:rt",
                 "@flick-lang/effect-ts",
                 Some("@flick-lang/runtime/rt"),
-            ),
-            (
-                "flick:ui/react",
-                "@flick-lang/effect-ts/ui/react",
-                Some("@flick-lang/runtime/rt/ui/react"),
             ),
             (
                 "flick:Stream",
@@ -317,19 +301,12 @@ mod tests {
             Some("@flick-lang/runtime/rt/effect/Option")
         );
         assert_eq!(
-            rt_specifier("@flick-lang/runtime/effect/reactivity/Atom").as_deref(),
-            Some("@flick-lang/runtime/rt/effect/reactivity/Atom")
-        );
-        assert_eq!(
             rt_specifier("@flick-lang/runtime/effect/Stream").as_deref(),
             Some("@flick-lang/runtime/rt/effect/Stream")
         );
         assert_eq!(rt_specifier("@flick-lang/runtime/effect/PubSub"), None);
-        assert_eq!(
-            rt_specifier("@flick-lang/runtime/ui/react").as_deref(),
-            Some("@flick-lang/runtime/rt/ui/react")
-        );
-        assert_eq!(rt_specifier("@flick-lang/runtime/ui/other"), None);
+        assert_eq!(rt_specifier("flick:ui/react"), None);
+        assert_eq!(rt_specifier("flick:reactivity/Atom"), None);
         assert_eq!(rt_specifier("./clock.mjs").as_deref(), Some("./clock.mjs"));
         assert!(on_kernel("@flick-lang/runtime-extra", "anyExport"));
         assert!(on_kernel("@flick-lang/runtime/rt", "scopeRun"));
@@ -356,12 +333,12 @@ mod tests {
     fn effect_bridge_routes_throwing_rt_stubs_to_the_effect_adapter() {
         assert!(!super::on_kernel_with_bridge(
             "@flick-lang/runtime/rt",
-            "formSpec",
+            "syncExport",
             true
         ));
         assert!(super::on_kernel_with_bridge(
             "@flick-lang/runtime/rt",
-            "formSpec",
+            "syncExport",
             false
         ));
         assert!(!super::on_kernel_with_bridge(
@@ -404,45 +381,17 @@ mod tests {
     }
 
     #[test]
-    fn shared_inert_ui_nodes_stay_on_kernel_with_adapter_views() {
-        use crate::EffectBridge;
-        for export in [
-            "uiText",
-            "uiParagraph",
-            "uiHeading",
-            "uiDiv",
-            "uiFragment",
-            "uiKeyed",
-            "uiComponent",
-        ] {
-            assert!(
-                super::selected_on_kernel(
-                    "@flick-lang/runtime/rt/ui",
-                    export,
-                    EffectBridge::AvailableWithUi
-                ),
-                "{export}"
-            );
-        }
-        assert!(!super::selected_on_kernel(
-            "@flick-lang/runtime/rt/ui",
-            "uiView",
-            EffectBridge::AvailableWithUi
-        ));
-    }
-
-    #[test]
     fn an_adapter_owning_the_web_takes_the_native_rpc_client_too() {
         use crate::EffectBridge;
         let spec = super::rt_specifier("flick:rpc/Rpc").expect("routed to the runtime");
         assert!(super::selected_on_kernel(
             &spec,
             "rpcCallNdjson",
-            EffectBridge::AvailableWithUi
+            EffectBridge::AvailableWithStream
         ));
         for bridge in [
             EffectBridge::AvailableWithWeb,
-            EffectBridge::AvailableWithUiAndWeb,
+            EffectBridge::owning(true, true),
         ] {
             assert!(!super::selected_on_kernel(&spec, "rpcCallNdjson", bridge));
         }

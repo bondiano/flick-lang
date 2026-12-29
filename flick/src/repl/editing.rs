@@ -188,7 +188,7 @@ impl Layout {
                 };
                 self.arms.push(col);
             }
-            K::FunKw => {
+            K::FunKw | K::Backslash => {
                 self.next = indent + STEP;
                 self.arms.push(self.next);
             }

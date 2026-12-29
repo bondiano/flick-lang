@@ -11,6 +11,8 @@ use crate::implicit_packages::IMPLICIT_PACKAGES;
 use crate::plugin::Expander;
 use crate::project::Host;
 #[cfg(not(target_arch = "wasm32"))]
+use crate::project::PackageSelection;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::test_ui;
 
 pub(super) struct Memory(pub(super) BTreeMap<PathBuf, String>);
@@ -20,6 +22,17 @@ impl Host for Memory {
 
     fn packages(&self) -> Option<&'static [&'static str]> {
         Some(IMPLICIT_PACKAGES)
+    }
+
+    // UI fixtures load the real package as virtual sources without its
+    // manifest. As in the playground, the selected std supplies its prelude.
+    // Other IDE fixtures exercise the imports of their own project.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn package_selection(&self) -> Option<PackageSelection> {
+        self.0
+            .values()
+            .any(|text| test_ui::has_ui_blocks(text))
+            .then_some(PackageSelection::Picker)
     }
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {

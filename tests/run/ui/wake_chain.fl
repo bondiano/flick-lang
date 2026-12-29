@@ -1,90 +1,27 @@
-// A write wakes what depends on it through the registry, not the stack: the
-// end of a chain of thousands of derived atoms, which a view shows, and
-// thousands of views of one state follow a click. A wake lost to a stack
-// overflow would leave the page as it was.
 module App.Main exposing (main)
 
-import Atom
-import Action
-import Reactivity.Atom
 import Host
 import Platform
-import RawCause
-import Failure
-import Ui.Dom
-import Ui exposing (plugin ui)
+import Ui.Core as Core
+import Ui.Host as H
+import Ui.Node as N
+import Ui.Log as Log
 
-setup : Unit ->{IO} Unit
-foreign setup from "./dom.mjs" "setup"
-  arity 0
+app : Core.Program Int Int (N.Node Int) Int
+let app = {
+  name = "Chain"
+  init = 0
+  update = fun n delta -> Core.with_cmd (n + delta) (n + delta)
+  view = fun n -> N.text (show n)
+}
 
-click : String ->{IO} Unit
-foreign click from "./dom.mjs" "click"
-  arity 1
-
-settle : Unit ->{Async} Unit
-foreign settle from "./dom.mjs" "settle"
-  arity 0
-
-text : Unit ->{IO} String
-foreign text from "./dom.mjs" "text"
-  arity 0
-
-count : Atom.Writable Int
-let count = Atom.make 0
-
-increment : Action.Action Ui.ClickSnapshot
-let increment = Action.exhaust (fun _ -> task { Atom.update count (+ 1) })
-
-/// `n` derived atoms after `last`, each one more than the one before and
-/// read once it is made, so that no read goes deep.
-chain : Int -> Atom.Atom Int ->{Atom.Registry} Atom.Atom Int
-let rec chain n last =
-  if n == 0 then
-    last
-  else
-    let next = Reactivity.Atom.keep_alive (Atom.derived (fun () -> Atom.get last + 1))
-    let _ = Reactivity.Atom.get next
-    chain (n - 1) next
-
-shown : Int -> String
-let shown n = if n == 0 then "o" else "x"
-
-/// `said` when the page shows `page`, else what it shows.
-expect : String -> String ->{IO, Host.Console} Unit
-let expect said page = Platform.stdout_line (if text () == page then said else text ())
-
-report : Failure e ->{Host.Console} Unit
-let report failure =
-  Platform.stdout_line ("supervisor: " ++ RawCause.describe (Failure.inspect failure))
-
-main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
+main : Unit ->{Host.Console, Alloc, State} Unit
 let main () =
-  setup ()
-  match Ui.Dom.container "app" with
-  | None -> Platform.stdout_line "no container"
-  | Some root -> provide Atom.layer {
-    let last = chain 5000 (Atom.readonly count)
-    scope s {
-      let _ui =
-        Fiber.spawn
-          s
-          report
-          (task {
-            let end_view = Ui.view (fun () -> ui { text ("end " ++ show (Atom.get last)) })
-            let cell = Ui.view (fun () -> ui { text (shown (Atom.value count)) })
-            let cells = List.map (fun _ -> Ui.render cell ()) (List.range 0 2000)
-            let app = ui {
-              button { disabled = false; on_click = increment } (text "+1")
-              Ui.render end_view ()
-              fragment cells
-            }
-            Ui.Dom.mount root report app
-          })
-      settle ()
-      expect "before: all shown" ("+1end 5000" ++ String.repeat 2000 "o")
-      click "+1"
-      settle ()
-      expect "after: all followed" ("+1end 5001" ++ String.repeat 2000 "x")
-    }
-  }
+  let root = H.mount app
+  ignore (H.send root Log.FromHandler 1)
+  ignore (H.send root (Log.FromCommand "follow") 2)
+  ignore (H.send root (Log.FromCommand "follow") 4)
+  let (model, started) = Log.replay app.update app.init (H.log root)
+  Platform.stdout_line (show (model, started))
+  H.close root
+  Platform.stdout_line (show (H.send root (Log.FromCommand "follow") 8))

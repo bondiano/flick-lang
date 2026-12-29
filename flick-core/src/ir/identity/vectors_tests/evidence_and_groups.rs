@@ -14,12 +14,11 @@ use crate::ir::identity::{
 use crate::ir::tests::lower_text;
 use crate::types::Type;
 
-const MUTUAL_EVEN: &str =
-    "  even : Int -> Bool\n  let even n = if n == 0 then true else odd (n - 1)\n";
+const MUTUAL_EVEN: &str = "even : Int -> Bool\nlet even n = if n == 0 then true else odd (n - 1)\n";
 const MUTUAL_ODD_V1: &str =
-    "  odd : Int -> Bool\n  let odd n = if n == 0 then false else even (n - 1)\n";
+    "odd : Int -> Bool\nlet odd n = if n == 0 then false else even (n - 1)\n";
 const MUTUAL_ODD_V2: &str =
-    "  odd : Int -> Bool\n  let odd n = if n == 0 then true else even (n - 1)\n";
+    "odd : Int -> Bool\nlet odd n = if n == 0 then true else even (n - 1)\n";
 
 fn std_provenance(extra: &[(&str, &str)]) -> BTreeMap<String, ModuleIdentity> {
     let mut map = BTreeMap::from([
@@ -301,7 +300,7 @@ fn golden_self_recursive_scc_groups_match_corpus() {
     let self_src = "\
 module SelfRec exposing (fact, caller)
 fact : Int -> Int
-let rec fact n = if n <= 1 then 1 else n * fact (n - 1)
+let fact n = if n <= 1 then 1 else n * fact (n - 1)
 caller : Int -> Int
 let caller n = fact (n + 1)
 ";
@@ -369,7 +368,7 @@ fn golden_mutual_recursive_scc_groups_cover_reordering_and_mutation() {
     let odd_id = CodeMemberId::value("workspace:mutual", "Mutual", "odd");
 
     for (first, second) in [(MUTUAL_EVEN, MUTUAL_ODD_V1), (MUTUAL_ODD_V1, MUTUAL_EVEN)] {
-        let src = format!("module Mutual exposing (even, odd)\nrec {{\n{first}{second}}}\n");
+        let src = format!("module Mutual exposing (even, odd)\n{first}{second}");
         let module = lower_text("Mutual", &src).expect("Mutual v1");
         for item in &module.items {
             if let ItemKind::Value { name, .. } = &item.kind {
@@ -401,8 +400,7 @@ fn golden_mutual_recursive_scc_groups_cover_reordering_and_mutation() {
         );
     }
 
-    let v2_src =
-        format!("module Mutual exposing (even, odd)\nrec {{\n{MUTUAL_EVEN}{MUTUAL_ODD_V2}}}\n");
+    let v2_src = format!("module Mutual exposing (even, odd)\n{MUTUAL_EVEN}{MUTUAL_ODD_V2}");
     let v2_mod = lower_text("Mutual", &v2_src).expect("Mutual v2");
     for item in &v2_mod.items {
         if let ItemKind::Value { name, .. } = &item.kind {

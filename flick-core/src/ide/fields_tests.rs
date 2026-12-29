@@ -39,8 +39,8 @@ let area s =
   | Circle r -> r
   | Square a -> a
 
-page : Ui.View Unit
-let page = Ui.view (fun () -> ui { div { class_name = \"page\" } })
+page : Unit -> Ui.Ui
+let page () = ui { div { class_name = \"page\" } }
 
 small : Check Float
 let small =

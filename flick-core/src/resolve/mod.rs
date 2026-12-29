@@ -4,6 +4,7 @@
 
 mod dead;
 mod defs;
+mod ids;
 mod scope;
 pub(crate) mod specializations;
 mod syntax;
@@ -11,9 +12,9 @@ mod unexported;
 mod unused;
 mod uses;
 
-pub(crate) use defs::{alias_names, shortest_cycle};
+pub(crate) use defs::{alias_names, cycles, shortest_cycle};
 pub use syntax::{
-    Header, Import, ImportEntry, Item, ItemKind, ModuleApplication, ModuleParam, ModuleSyntax,
+    Header, Ids, Import, ImportEntry, Item, ItemKind, ModuleApplication, ModuleParam, ModuleSyntax,
     TESTS, import_edit, import_entries, import_line_edit, module_syntax,
 };
 #[cfg(feature = "ide")]
@@ -22,6 +23,7 @@ pub(crate) use unused::item_removal;
 pub(crate) use unused::unused_proof_premises;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use uses::Reference as SyntaxReference;
+pub(crate) use uses::free_values;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn syntax_references(module: &Module) -> Vec<SyntaxReference> {

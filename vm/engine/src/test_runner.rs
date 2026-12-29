@@ -561,8 +561,8 @@ fn with_prepared_suite<'p, T>(
         (result_val, leaked, outcome)
     };
     let po = export_outcome_preserving_error(&mut flat, heap, k_outcome);
-    let stats = flat.finish()?;
-    heap.merge_external_stats(&stats, flat.peak_live_bytes());
+    flat.finish()?;
+    heap.merge_flat_heap(&flat);
     match po {
         ProgramOutcome::Fault(err) => Err(err),
         other => {

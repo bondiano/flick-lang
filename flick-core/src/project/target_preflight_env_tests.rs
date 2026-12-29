@@ -357,7 +357,7 @@ tags = [\"console\"]
         "uncached custom backend without backend loading must not emit false errors: {diags:?}"
     );
     assert!(compilation.environment.is_none());
-    assert!(compilation.modules.iter().any(|m| m.name == "App"));
+    assert!(compilation.modules.iter().any(|m| m.name == "App__own"));
 }
 
 #[test]
@@ -458,7 +458,7 @@ main : Unit -> Unit
 let main () =
   let unused () = JsOnly.label ()
   dead_rec : Int -> String
-  let rec dead_rec n =
+  let dead_rec n =
     if n == 0 then JsOnly.label () else dead_rec (n - 1)
   ()
 ";

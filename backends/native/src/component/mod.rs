@@ -6,6 +6,7 @@ mod options;
 pub mod policy;
 mod steps;
 mod wasm_steps;
+pub(crate) mod world;
 
 use std::collections::BTreeSet;
 use std::result;
@@ -122,6 +123,8 @@ impl Backend for Native {
                 "wasm32",
                 "wasm32-node",
                 "wasm32-browser",
+                "wasm32-wasi",
+                "wasm32-component",
             ]
             .map(|platform| Environment {
                 backend: "native".into(),
@@ -140,6 +143,9 @@ impl Backend for Native {
                     "flick.build-only.wasm32",
                     "flick.build-only.linux-aarch64",
                     "flick.build-only.wasm32-browser",
+                    "flick.build-only.wasm32-component",
+                    "flick.launch-runtime.wasm32-node.node",
+                    "flick.launch-runtime.wasm32-wasi.wasmtime",
                 ]
                 .map(|name| Capability {
                     name: name.into(),
@@ -153,7 +159,7 @@ impl Backend for Native {
                 caps
             },
             options: options::native_options(),
-            launch_runtimes: vec!["node".into()],
+            launch_runtimes: vec!["node".into(), "wasmtime".into()],
             host_tools: [
                 "opt",
                 "llc",
@@ -187,15 +193,20 @@ impl Backend for Native {
         let (program, typed_memory, profile, sources) = prepare(request, inputs)?;
         let build_policy = policy::BuildPolicy::resolve(request, profile.kind)?;
         let cgu_mode = resolve_cgu_mode(request)?;
+        let wit_world = world::WitWorld::requested(request, inputs)?;
+        if let Some(world) = &wit_world {
+            world.check_contract(&program, request)?;
+        }
         let roots = collect_roots(request, &program, profile)?;
         let options = emit_options(request, &build_policy).with_cgu_mode(cgu_mode);
-        codegen::check_with_options(
+        codegen::check_with_wit_world(
             &program,
             typed_memory.as_ref(),
             &roots,
             profile,
             &sources,
             options,
+            wit_world.as_ref().map(|w| (w, request)),
         )
         .map_err(codegen_err)?;
         Ok(TargetSupport {
@@ -215,11 +226,15 @@ impl Backend for Native {
                 "`--wasm-cabi` and `--wasm-async-callbacks` require a wasm32 target profile",
             ));
         }
+        let wit_world = world::WitWorld::requested(request, inputs)?;
+        if let Some(world) = &wit_world {
+            world.check_contract(&program, request)?;
+        }
         let templates = read_templates(request, inputs, &program);
         let vm_profile = read_vm_profile(request, inputs, &program, &build_policy);
         let roots = collect_roots(request, &program, profile)?;
         let options = emit_options(request, &build_policy).with_cgu_mode(cgu_mode);
-        let mut emitted = codegen::emit_with_templates_and_profile(
+        let mut emitted = codegen::emit_with_wit_world(
             &program,
             typed_memory.as_ref(),
             Some(&templates),
@@ -228,10 +243,14 @@ impl Backend for Native {
             profile,
             &sources,
             options,
+            wit_world.as_ref().map(|w| (w, request)),
         )
         .map_err(codegen_err)?;
         if profile.kind == TargetKind::Wasm32
-            && (wasm_cabi || wasm_async_callbacks || !emitted.wasm_imports.is_empty())
+            && (wasm_cabi
+                || wasm_async_callbacks
+                || !emitted.wasm_imports.is_empty()
+                || emitted.wit_component_pack.is_some())
         {
             emitted.runtime_usage.mark_wasm_cabi();
         }
@@ -287,6 +306,7 @@ fn emit_options(request: &BuildRequest, policy: &policy::BuildPolicy) -> codegen
     };
     codegen::EmitOptions::new(emit_debug, range_opt)
         .with_dense_simd(dense_simd)
+        .with_optimize_ir(policy.flick_opt)
         .with_fuse_pipelines(policy.flick_opt)
         .with_auto_arenas(auto_arenas)
 }
@@ -447,6 +467,10 @@ fn collect_roots(
         .chain(request.entries.iter().map(|e| &e.symbol))
     {
         names.insert((symbol.module.clone(), symbol.name.clone()));
+    }
+    let is_wit_component = matches!(profile.platform, "wasm32-component" | "wasm32-wasi");
+    if is_wit_component {
+        return Ok(names.into_iter().collect());
     }
     let own_modules: BTreeSet<&str> = request
         .modules

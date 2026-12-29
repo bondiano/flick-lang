@@ -61,7 +61,7 @@ pub(super) struct Label {
 impl Ide<'_> {
     /// The body of the transparent alias `name` of `module`.
     pub(super) fn alias_body(&self, module: &str, name: &str) -> Option<&Type> {
-        if let Some(m) = self.analysis.module(module) {
+        if let Some(m) = self.analysis.by_id(module) {
             return m.typing.aliases.get(name).map(|(_, body)| body);
         }
         match &self
@@ -138,7 +138,7 @@ impl Ide<'_> {
             Err(_) if depth < 8 => self.declared_receiver(m, before, name, depth + 1)?,
             Err(_) => return None,
         };
-        let declaring = self.analysis.module(&module)?;
+        let declaring = self.analysis.by_id(&module)?;
         let field = declared_field(&declaring.tree, self.text(declaring.file), &alias, name)?;
         let written = field.nodes().next()?;
         let written = match written.kind {

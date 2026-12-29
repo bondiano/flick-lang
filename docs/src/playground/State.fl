@@ -187,6 +187,8 @@ type alias Model = {
   listed_key : String
   selected_test : String
   selected_test_tokens : List SyntaxToken
+  check_errors : Bool
+  execution_errors : Bool
   loading : Bool
   checking : Bool
   highlighting : Bool
@@ -488,6 +490,8 @@ let initial_model config =
     listed_key = ""
     selected_test = ""
     selected_test_tokens = []
+    check_errors = false
+    execution_errors = false
     loading = true
     checking = false
     highlighting = false

@@ -48,7 +48,7 @@ import Bytes
 import List
 
 sum_down : Int -> Int -> Int
-let rec sum_down i acc = if i == 0 then acc else sum_down (i - 1) (acc + i % 7)
+let sum_down i acc = if i == 0 then acc else sum_down (i - 1) (acc + i % 7)
 
 tail_calls : Int -> Int
 let tail_calls n = sum_down n 0
@@ -57,7 +57,7 @@ step : Int -> Int -> Int
 let step x y = if x > y then x - y else y - x + 1
 
 with_call : Int -> Int -> Int
-let rec with_call i acc = if i == 0 then acc else with_call (i - 1) (step (acc % 1000) i + step i 5)
+let with_call i acc = if i == 0 then acc else with_call (i - 1) (step (acc % 1000) i + step i 5)
 
 calls : Int -> Int
 let calls n = with_call n 0
@@ -66,7 +66,7 @@ pair_of : Int -> Int -> (Int, Int)
 let pair_of a b = (a + 1, b - 1)
 
 with_pair : Int -> Int -> Int
-let rec with_pair i acc =
+let with_pair i acc =
   if i == 0 then
     acc
   else
@@ -77,7 +77,7 @@ short_lived_pairs : Int -> Int
 let short_lived_pairs n = with_pair n 0
 
 high : Bytes.Bytes -> Int -> Int -> Int -> Int
-let rec high bytes n i total =
+let high bytes n i total =
   if n == 0 then
     total
   else if i >= 0 && i < Bytes.length bytes then
@@ -95,7 +95,7 @@ four : Size 4
 let four = Buffer.double (Buffer.double Buffer.one)
 
 rounds : LocalBuffer.Mutable s Buffer.Managed 4 Int -> Int ->{mut s} Int
-let rec rounds b n =
+let rounds b n =
   if n == 0 then
     0
   else if LocalBuffer.set b (n % 4) n && not (LocalBuffer.set b 9 n) then
@@ -151,7 +151,7 @@ let next mode tick =
 
 @no_alloc
 drive : Mode -> Mode -> Int -> Int -> Int
-let rec drive a b n total =
+let drive a b n total =
   if n == 0 then total else drive b a (n - 1) ((total + next a n) % limit)
 
 modes : Int -> Int
@@ -166,7 +166,7 @@ let shade colour n =
 
 @no_alloc
 paint : Colour -> Int -> Int -> Int
-let rec paint colour n total =
+let paint colour n total =
   if n == 0 then
     total
   else
@@ -178,7 +178,7 @@ let colours n = paint Blue n 0
 
 @no_alloc
 smooth : Reading -> Int -> Float -> Float
-let rec smooth reading n level =
+let smooth reading n level =
   if n == 0 || level == reading.level && reading.name == "none" then
     level
   else
@@ -193,7 +193,7 @@ let levels n =
 
 @no_alloc
 checksum : Bytes.Bytes -> Int -> Int -> UInt8 -> UInt8
-let rec checksum bytes i n total =
+let checksum bytes i n total =
   if n == 0 then
     total
   else if i >= 0 && i < Bytes.length bytes then
@@ -212,7 +212,7 @@ let four = Buffer.double (Buffer.double Buffer.one)
 
 @no_alloc
 fill : LocalBuffer.Mutable s Buffer.Managed 4 Int -> Int ->{mut s} Int
-let rec fill b n =
+let fill b n =
   if n == 0 then
     0
   else if LocalBuffer.set b (n % 4) n && not (LocalBuffer.set b 9 n) then
@@ -235,7 +235,7 @@ let order a b big wide =
 
 @no_alloc
 sorted : (String, String) -> BigInt -> Int64 -> Int -> Int -> Int
-let rec sorted (a, b) big wide n total =
+let sorted (a, b) big wide n total =
   if n == 0 then
     total
   else
@@ -243,7 +243,7 @@ let rec sorted (a, b) big wide n total =
 
 @no_alloc
 sorted_next : String -> String -> BigInt -> Int64 -> Int -> Int -> Int
-let rec sorted_next a b big wide n total =
+let sorted_next a b big wide n total =
   if n == 0 then total else sorted_next b a big wide (n - 1) ((total + order a b big wide) % limit)
 
 @no_alloc
@@ -268,7 +268,7 @@ let real wide x y =
 
 @no_alloc
 measure : Int64 -> Int -> Int -> Int
-let rec measure wide n total =
+let measure wide n total =
   if n == 0 then
     total
   else
@@ -293,7 +293,7 @@ let weigh pair side =
 
 @no_alloc
 visit : List Int -> List (Int, Int) -> Int -> Int -> Int
-let rec visit xs pairs n total =
+let visit xs pairs n total =
   if n == 0 then
     total
   else

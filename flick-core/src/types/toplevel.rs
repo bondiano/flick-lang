@@ -1,7 +1,5 @@
-//! The top level of a module: declarations are order-independent, so a value
-//! without a signature is inferred when it is first used. Recursion must be
-//! explicit: a function that uses itself is `let rec`, functions that
-//! use each other share a `rec { … }` group, and values never recurse.
+//! Declarations are order-independent. Infer recursive function groups
+//! before checking bodies, then check uses of values for evaluation cycles.
 
 use std::collections::{HashMap, HashSet};
 use std::mem;
@@ -72,9 +70,7 @@ impl TopLevel<'_> {
             .get(name)
             .is_some_and(|&index| self.items[index].sig.is_some())
     }
-    /// The name of the top-level definition whose declaration holds `offset`:
-    /// the user's code of a block is in the declaration the block gave, which
-    /// stands after the module's own text, from `generated` on.
+    /// The enclosing definition, including user code spliced into generated blocks.
     pub fn definition_at(&self, offset: u32, generated: u32) -> Option<&str> {
         let holds = |i: &&Item| {
             let (start, end) = i.decl.range();
@@ -130,7 +126,7 @@ impl<'a> Checker<'a> {
         self.declare_invariants(&decls);
         let variants = specializations::variants(tree, self.text);
         self.name_specializations(tree, &variants);
-        self.collect(&decls);
+        self.collect(tree, &decls);
         self.collect_pure_impls(&decls);
         self.collect_explicit_impls(&variants);
         self.collect_automatic_impls();
@@ -225,18 +221,21 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Pairs signatures with the definitions right below them and makes
-    /// every top-level value known by name.
-    fn collect(&mut self, decls: &[&'a Node]) {
-        let mut group = 0;
+    /// Pair signatures with definitions and register top-level names.
+    fn collect(&mut self, tree: &Node, decls: &[&'a Node]) {
+        let groups =
+            super::FunctionGroups::of(tree, self.text, self.file, self.generated, Some(&self.env));
+        self.typing
+            .recursive_lets
+            .extend(groups.members.keys().copied());
+        #[cfg(feature = "ide")]
+        self.typing.redundant_rec.extend(groups.redundant);
+
         for (i, decl) in decls.iter().enumerate() {
             match decl.kind {
                 K::LetDecl => {
                     let sig = self.paired_signature(decls, i);
-                    let own = decl.has_token(K::RecKw).then(|| {
-                        group += 1;
-                        group
-                    });
+                    let own = groups.members.get(&decl.range()).copied();
                     if sig.is_none()
                         && !self.typing.specializations.contains_key(&decl.range())
                         && decl.nodes().any(|n| n.kind == K::NativeOverride)
@@ -274,7 +273,6 @@ impl<'a> Checker<'a> {
                     }
                 }
                 K::RecGroup => {
-                    group += 1;
                     let members: Vec<&'a Node> = decl
                         .nodes()
                         .filter(|n| n.kind == K::Members)
@@ -290,7 +288,12 @@ impl<'a> Checker<'a> {
                                 {
                                     self.missing_native_signature(member);
                                 }
-                                self.add_item(member, sig, Some(group), None);
+                                self.add_item(
+                                    member,
+                                    sig,
+                                    groups.members.get(&member.range()).copied(),
+                                    None,
+                                );
                             }
                             K::Signature
                                 if !next_non_attr(&members, j)

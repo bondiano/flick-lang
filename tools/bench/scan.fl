@@ -24,7 +24,7 @@ let by_places text =
   ok
 
 count : Int -> Int -> Int
-let rec count i acc =
+let count i acc =
   if i == 0 then
     acc
   else

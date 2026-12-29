@@ -8,29 +8,41 @@
 //! use other than applied to one argument is an error. The contract is
 //! `docs/formal/refinements.md`.
 
+mod arith;
 mod bounds;
 mod contract;
 mod discharge;
 mod exported;
+mod flow;
+#[cfg(test)]
+mod flow_tests;
 mod formula;
 mod interval;
 mod lengths;
 mod logic;
 #[cfg(test)]
+mod loop_props;
+mod loops;
+#[cfg(test)]
 mod props;
+mod rel;
+#[cfg(test)]
+mod rel_tests;
 mod shown;
 
 use std::collections::{HashMap, HashSet};
 use std::mem;
-use std::rc::Rc;
 
+pub(in crate::types) use arith::{ArithExpr, ArithOp};
+pub(in crate::types) use flow::{ExitKind, Flow, LoopKind};
 pub(super) use formula::Fact;
-use formula::{Raw, Value};
+use formula::Value;
 use lengths::Bound;
 use logic::Formula;
 
 use super::Checker;
 use super::Rep;
+use super::lang::Lang;
 use super::sugar_lints::unparen;
 use super::ty::Type;
 use super::typing::{Constructor, Range, Ref, range};
@@ -88,6 +100,18 @@ pub(super) struct Proofs<'a> {
     spelled: HashSet<Range>,
     /// The value an immutable `let y = x` binds `y` to, by `y`'s binder.
     aliases: Vec<(u32, Value)>,
+    /// The SSA `(binder_offset, version)` read at each `Binding::Mut` `NameExpr`
+    /// (a small list costs less code than a specialized `HashMap`).
+    mut_reads: Vec<(Range, u32, u32)>,
+    /// Known equalities for `(binder_offset, version)` of `let mut` locals
+    /// initialized or assigned from a known `Value` or literal.
+    mut_aliases: Vec<((u32, u32), Value)>,
+    /// Declared types of tracked `let mut` locals (by binder offset); only
+    /// `Int` bindings participate in settled refinement proofs (`#2760`).
+    mut_types: Vec<(u32, Type)>,
+    /// Bounded integer arithmetic definitions for immutable locals and SSA
+    /// versions (`#2761`).
+    arith_defs: Vec<(Value, ArithExpr)>,
     /// The lists whose length is another collection's, by their binder.
     counted: Vec<(u32, Value)>,
     /// The primitive comparisons, by their range, and the type they compare.
@@ -98,6 +122,8 @@ pub(super) struct Proofs<'a> {
     indexes: bool,
     /// The applications of those operations, each to be proved.
     reads: Vec<bounds::Read>,
+    /// Recorded loop metadata for inductive invariant inference (`#2763`).
+    loop_records: Vec<loops::LoopRecord>,
 }
 
 impl Proofs<'_> {
@@ -118,6 +144,23 @@ impl Proofs<'_> {
     fn aliased(&self, at: u32) -> Value {
         let alias = self.aliases.iter().rev().find(|(of, _)| *of == at);
         alias.map_or(Value::Local(at), |(_, v)| v.clone())
+    }
+
+    pub(super) fn mut_read_at(&self, at: Range) -> Option<(u32, u32)> {
+        self.mut_reads
+            .iter()
+            .rev()
+            .find(|(r, _, _)| *r == at)
+            .map(|&(_, binder, ver)| (binder, ver))
+    }
+
+    pub(super) fn mut_aliased(&self, at: u32, ver: u32) -> Value {
+        let alias = self
+            .mut_aliases
+            .iter()
+            .rev()
+            .find(|((of, v), _)| *of == at && *v == ver);
+        alias.map_or(Value::Mut(at, ver), |(_, v)| v.clone())
     }
 
     /// The collection whose length `value` has: itself, or another.
@@ -154,32 +197,53 @@ impl Checker<'_> {
         }
     }
 
-    /// Checks `body` with `fact` known to have run to `result`.
-    pub(super) fn with_fact<R>(
-        &mut self,
-        fact: Option<&Rc<Formula<Raw>>>,
-        result: bool,
-        body: impl FnOnce(&mut Self) -> R,
-    ) -> R {
-        let Some(fact) = fact else {
-            return body(self);
-        };
-        let mark = self.cx.facts.len();
-        self.cx.facts.push((Rc::clone(fact), result));
-        let r = body(self);
-        self.cx.facts.truncate(mark);
-        r
-    }
-
     /// A body that runs apart, a function's or a task's, starts with no
     /// facts: when it runs, the path that made it may tell nothing.
     pub(super) fn set_facts_aside(&mut self) {
         let facts = mem::take(&mut self.cx.facts);
         self.cx.held_facts.push(facts);
+        let reachable = mem::replace(&mut self.cx.proof_flow.reachable, true);
+        self.cx.proof_flow.held_reachable.push(reachable);
+        let paths = mem::take(&mut self.cx.proof_flow.paths);
+        self.cx.proof_flow.held_paths.push(paths);
+        let floor = mem::replace(
+            &mut self.cx.proof_flow.loop_floor,
+            self.cx.proof_flow.loops.len(),
+        );
+        self.cx.proof_flow.held_loop_floors.push(floor);
     }
 
     pub(super) fn take_facts_back(&mut self) {
         self.cx.facts = self.cx.held_facts.pop().unwrap_or_default();
+        self.cx.proof_flow.reachable = self.cx.proof_flow.held_reachable.pop().unwrap_or(true);
+        self.cx.proof_flow.paths = self.cx.proof_flow.held_paths.pop().unwrap_or_default();
+        self.cx.proof_flow.loop_floor = self.cx.proof_flow.held_loop_floors.pop().unwrap_or(0);
+    }
+
+    /// Whether the `let mut` binder at `at` settled to primitive `Int`.
+    pub(super) fn is_mut_int(&self, at: u32) -> bool {
+        self.proofs
+            .mut_types
+            .iter()
+            .rev()
+            .find(|(of, _)| *of == at)
+            .is_some_and(|(_, ty)| self.whnf(ty).is_lang(Lang::Int))
+    }
+
+    /// The resolved proof `Value` (or literal) of a single-expression RHS,
+    /// read in the current state before updating a `let` or `let mut` binding.
+    pub(in crate::types) fn proof_expr_value(&self, node: &Node) -> Option<Value> {
+        if !self.proofs.enabled() {
+            return None;
+        }
+        let body = unparen(node);
+        let mut statements = body.nodes();
+        let only = match (statements.next(), statements.next()) {
+            (Some(only), None) => only,
+            _ => body,
+        };
+        self.proof_value(only)
+            .or_else(|| self.proof_literal(only).map(Value::Lit))
     }
 
     /// The value `let` binds to the binder at `at` when it names another:
@@ -200,13 +264,29 @@ impl Checker<'_> {
             Some(_) => None,
             None => self.proof_counted(only),
         };
-        Some(Bound { value, counted })
+        let arith = match (&value, &counted) {
+            (None, None) => self.proof_arith_expr(only),
+            _ => None,
+        };
+        Some(Bound {
+            value,
+            counted,
+            arith,
+        })
     }
 
     pub(super) fn proof_alias(&mut self, at: u32, bound: Option<Bound>) {
-        if let Some(Bound { value, counted }) = bound {
+        if let Some(Bound {
+            value,
+            counted,
+            arith,
+        }) = bound
+        {
             self.proofs.aliases.extend(value.map(|v| (at, v)));
             self.proofs.counted.extend(counted.map(|v| (at, v)));
+            self.proofs
+                .arith_defs
+                .extend(arith.map(|e| (Value::Local(at), e)));
         }
     }
 
@@ -281,9 +361,14 @@ impl Checker<'_> {
             return;
         };
         self.proofs.applied.insert(at);
-        let subject = (self.proof_value(argument))
-            .or_else(|| self.proof_literal(argument).map(Value::Lit))
-            .unwrap_or_else(|| Value::Once(unparen(argument).range()));
+        let arg_inner = unparen(argument);
+        let subject = if self.proofs.mut_read_at(arg_inner.range()).is_some() {
+            Value::Once(arg_inner.range())
+        } else {
+            (self.proof_value(argument))
+                .or_else(|| self.proof_literal(argument).map(Value::Lit))
+                .unwrap_or_else(|| Value::Once(arg_inner.range()))
+        };
         let span = Span::new(self.file, at.0, argument.range().1);
         self.proofs.pending.push(Pending {
             contract,

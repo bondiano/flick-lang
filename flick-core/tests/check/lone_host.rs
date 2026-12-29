@@ -60,9 +60,6 @@ pub(super) fn lone(sources: &mut SourceMap, path: &Path, file: FileId) -> Vec<Di
     }
     let text = &sources.get(file).text;
     let needs_ui = text.contains("import Ui")
-        || text.contains("import Atom")
-        || text.contains("import Action")
-        || text.contains("component ")
         || text.contains("ui {")
         || path.to_string_lossy().contains("/ui/");
     let package = if needs_ui {

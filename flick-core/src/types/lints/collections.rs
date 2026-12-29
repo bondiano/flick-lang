@@ -6,7 +6,7 @@
 //! default (`Option.with_default`).
 
 use super::super::Checker;
-use super::super::sugar_lints::{piped, unparen};
+use super::super::sugar_lints::{applied, unparen};
 use super::super::typing::Ref;
 use super::single;
 use crate::diagnostics::codes;
@@ -217,25 +217,6 @@ impl Checker<'_> {
             Ref::Value { module, name } if is_list_module(module) => Some(name.clone()),
             _ => None,
         }
-    }
-}
-
-/// The function that `node` calls and its arguments, also through a pipe.
-pub(super) fn applied(node: &Node) -> Option<(&Node, Vec<&Node>)> {
-    let parts: Vec<&Node> = node.nodes().collect();
-    match (node.kind, &parts[..]) {
-        (K::AppExpr, [head, args @ ..]) if !args.iter().any(|a| a.kind == K::HoleExpr) => {
-            Some((head, args.to_vec()))
-        }
-        (K::BinExpr, _) if let Some((function, argument)) = piped(node) => {
-            let (head, mut args) = match unparen(function).kind {
-                K::AppExpr => applied(unparen(function))?,
-                _ => (function, Vec::new()),
-            };
-            args.push(argument);
-            Some((head, args))
-        }
-        _ => None,
     }
 }
 

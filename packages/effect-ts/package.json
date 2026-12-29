@@ -26,26 +26,6 @@
       "types": "./dist/runner/*.d.ts",
       "default": "./dist/runner/*.js"
     },
-    "./ui": {
-      "types": "./dist/ui/index.d.ts",
-      "default": "./dist/ui/index.js"
-    },
-    "./ui/react": {
-      "types": "./dist/ui/react/index.d.ts",
-      "default": "./dist/ui/react/index.js"
-    },
-    "./ui/tracing": {
-      "types": "./dist/ui/tracing.d.ts",
-      "default": "./dist/ui/tracing.js"
-    },
-    "./ui/html": {
-      "types": "./dist/ui/html.d.ts",
-      "default": "./dist/ui/html.js"
-    },
-    "./ui/server": {
-      "types": "./dist/ui/server.d.ts",
-      "default": "./dist/ui/server.js"
-    },
     "./sql": {
       "types": "./dist/sql/index.d.ts",
       "default": "./dist/sql/index.js"
@@ -76,34 +56,20 @@
     "@flick-lang/runtime": "workspace:*"
   },
   "peerDependencies": {
-    "pg": "^8.23.0",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "pg": "^8.23.0"
   },
   "peerDependenciesMeta": {
     "pg": {
       "optional": true
-    },
-    "react": {
-      "optional": true
-    },
-    "react-dom": {
-      "optional": true
     }
   },
   "devDependencies": {
-    "@types/jsdom": "30.0.0",
     "@types/node": "24.19.2",
     "@types/pg": "8.23.1",
-    "@types/react": "19.3.0",
-    "@types/react-dom": "19.3.0",
     "ajv": "8.20.0",
-    "jsdom": "30.1.3",
     "oxlint": "1.90.0",
     "oxlint-tsgolint": "7.0.2005",
     "pg": "8.23.1",
-    "react": "19.3.1",
-    "react-dom": "19.3.1",
     "typescript": "7.1.0-beta"
   }
 }

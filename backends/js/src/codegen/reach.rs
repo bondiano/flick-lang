@@ -1,6 +1,6 @@
 //! Reachability of built-in module items for JavaScript builds (#1079).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use flick_backend_support::{Known, reach};
 use flick_ir::{Expr, ExprKind, ItemKind, Lang, Module};
@@ -10,6 +10,33 @@ use flick_ir::{Expr, ExprKind, ItemKind, Lang, Module};
 pub struct ReachedBuiltins {
     pub items: HashSet<(usize, usize)>,
     pub external_refs: HashSet<reach::Key>,
+    defined: ItemIndex,
+}
+
+impl ReachedBuiltins {
+    /// What `module`, at the index `at`, keeps: its items, and the names other
+    /// modules use.
+    pub fn of_module(&self, at: usize, module: &Module) -> (Vec<usize>, BTreeSet<String>) {
+        let items = (0..module.items.len())
+            .filter(|item| self.items.contains(&(at, *item)))
+            .collect();
+        let named = (self.external_refs.iter())
+            .filter(|(owner, _)| *owner == module.name)
+            .map(|(_, name)| name.clone())
+            .collect();
+        (items, named)
+    }
+
+    /// The functions `module` names that are not among the items: the optimizer
+    /// calls them although nothing did before it.
+    pub fn missing(&self, module: &Module) -> Vec<reach::Key> {
+        let mut named = Vec::new();
+        for item in &module.items {
+            reach::uses(item, &mut named);
+        }
+        named.retain(|key| (self.defined.get(key)).is_some_and(|at| !self.items.contains(at)));
+        named
+    }
 }
 
 /// Computes the items of `modules` reachable from modules satisfying
@@ -112,6 +139,7 @@ pub fn reachable_builtin_items(
     ReachedBuiltins {
         items: seen,
         external_refs,
+        defined: val_index,
     }
 }
 

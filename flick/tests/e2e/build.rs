@@ -25,7 +25,7 @@ import { pathToFileURL } from "node:url";
 registerHooks({
   resolve(specifier, context, next) {
     if (specifier === "react-dom" || specifier.startsWith("react-dom/")) {
-      throw new Error("a compiled Ui.mount_with consumer loaded react-dom");
+      throw new Error("a portable program loaded react-dom");
     }
     return next(specifier, context);
   }
@@ -34,7 +34,9 @@ assert.equal(typeof document, "undefined");
 assert.equal(typeof window, "undefined");
 const app = await import(pathToFileURL(process.argv[1]).href);
 assert.equal(typeof app.run, "function");
-assert.equal(app.app.kind, "component");
+assert.equal(app.app.name, "Counter");
+assert.equal(app.app.init, 0);
+assert.equal(typeof app.app.update, "function");
 "#,
         ])
         .arg(dir.join("App/Views.js"))

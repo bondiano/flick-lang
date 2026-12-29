@@ -33,12 +33,15 @@ pub mod trust;
 #[cfg(feature = "native-project")]
 pub mod workspace;
 
+use std::collections::BTreeMap;
 #[cfg(feature = "native-project")]
 use std::env;
 use std::path::{Component, Path, PathBuf, is_separator};
 use std::sync::Arc;
 
 use fln_literals::is_valid_con;
+
+use crate::types::Type;
 
 pub use config::Config;
 #[cfg(not(target_arch = "wasm32"))]
@@ -50,7 +53,7 @@ pub(crate) use load::prove_file;
 #[cfg(feature = "ide")]
 pub use load::{
     Analysis, Analyzed, SourceTree, analysis_fingerprint, analyze, analyze_rt,
-    analyze_rt_editor_with, analyze_rt_with, analyze_with,
+    analyze_rt_editor_with, analyze_rt_with, analyze_with, check_for_fixes,
 };
 pub use load::{
     CachedModule, Compilation, Compiled, FormatPlugins, Fresh, MainKind, ModuleCache, PackageCache,
@@ -69,6 +72,10 @@ pub(crate) use packages::host_std;
 pub use packages::{library_dir, library_plugin, project_name};
 #[cfg(feature = "native-project")]
 pub use program_manifest::program_manifest;
+
+/// Value schemes changed by live replacements, by defining module and name.
+/// Phrases checked between two replacements share the same snapshot.
+pub(crate) type ReplSchemes = Arc<BTreeMap<String, BTreeMap<String, Type>>>;
 
 /// The libraries of `project` whose plugins take part in `hook`, as
 /// `hooks = ["emit"]` says, each with its component, in the order of the
@@ -109,6 +116,7 @@ use crate::plugin::reach::Outside;
 use crate::source::FileId;
 #[cfg(any(feature = "native-project", not(target_arch = "wasm32")))]
 use crate::source::SourceMap;
+use crate::types;
 
 #[cfg(feature = "native-project")]
 pub use crate::manifest::CONFIG_FILE;
@@ -433,9 +441,9 @@ pub fn module_name(relative: &Path) -> Option<String> {
     (relative.extension().is_some_and(|e| e == "fl") && !parts.is_empty()).then(|| parts.join("."))
 }
 
-/// `App.Users` → `App/Users.fl`.
+/// `App.Users` → `App/Users.fl`, of a module's path or its id.
 pub fn module_path(name: &str) -> PathBuf {
-    let mut path: PathBuf = name.split('.').collect();
+    let mut path: PathBuf = types::written(name).split('.').collect();
     path.set_extension("fl");
     path
 }

@@ -6,6 +6,7 @@ import {
   opaqueObjects,
   tagHashToFull,
   toUtf16Units,
+  intFields,
   tupleArrays,
 } from "./wire_witness.mjs";
 
@@ -366,6 +367,7 @@ export function encodeWire(rootVal, rootHint, copy, exec, ctx) {
     // Plain JS record object
     active.add(val);
     const fieldHintMap = hk === "Record" ? new Map(hint.Record) : null;
+    const ints = intFields.get(val);
     const entries = Object.entries(val);
     const pairs = new Array(entries.length);
     let i = 0;
@@ -373,7 +375,8 @@ export function encodeWire(rootVal, rootHint, copy, exec, ctx) {
       if (i < entries.length) {
         const k = i++;
         const [key, child] = entries[k];
-        const ch = fieldHintMap?.get(key) ?? "Any";
+        let ch = fieldHintMap?.get(key) ?? "Any";
+        if (ch === "Any" && typeof child === "number" && ints?.get(key) === child) ch = "Int";
         work.push(next);
         visit(child, ch, (cid) => {
           pairs[k] = [key, cid];

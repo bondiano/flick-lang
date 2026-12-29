@@ -179,7 +179,7 @@ let try_update f ref = try_modify (fun current -> ((), f current)) ref
 modify_retry_loop :
   DeepImmutable a =>
   Int -> (Int -> Snapshot a ->{r; e} Unit) -> (a -> (b, a))^{} -> AtomicRef a ->{State | r; e} b
-let rec modify_retry_loop attempt before_cas f ref =
+let modify_retry_loop attempt before_cas f ref =
   let snap = load ref
   let (out, next) = f (value snap)
   before_cas attempt snap
@@ -206,7 +206,7 @@ let modify_retry f ref = modify_retry_before_cas (fun _ _ -> ()) f ref
 /// commits, returning the committed snapshot.
 update_retry : DeepImmutable a => (a -> a)^{} -> AtomicRef a ->{State} Snapshot a
 let update_retry f ref =
-  let rec loop () =
+  let loop () =
     let snap = load ref
     let next = f (value snap)
     match compare_exchange snap next ref with

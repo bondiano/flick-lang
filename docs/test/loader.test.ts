@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { packages, resolve } from "../src/playground/loader.ts";
+import { needsPreview, packages, resolve } from "../src/playground/loader.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.join(here, "../..");
@@ -21,6 +21,21 @@ test("package discovery follows reachable module imports", () => {
     "@flick-lang/effect-ts",
     "b",
   ]);
+});
+
+test("only a reachable browser mount runs in the sandboxed preview", () => {
+  const files = {
+    "main.js": 'import "./Ui/Core.js";',
+    "preview.js": 'import "./Ui/Browser.js";',
+    "Ui/Core.js": 'import "@flick-lang/runtime/rt";',
+    "Ui/Browser.js": 'import { browserMount } from "@flick-lang/runtime/rt";',
+    "release.js": 'import * as $rt from "@flick-lang/runtime/rt";\n$rt.browserMount(config);',
+    "text.js": 'console.log("app.browserMount");',
+  };
+  assert.equal(needsPreview(files, "main.js"), false);
+  assert.equal(needsPreview(files, "text.js"), false);
+  assert.equal(needsPreview(files, "preview.js"), true);
+  assert.equal(needsPreview(files, "release.js"), true);
 });
 
 test("a string that reads like an import is not linked", () => {

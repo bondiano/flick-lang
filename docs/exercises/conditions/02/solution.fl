@@ -4,7 +4,7 @@ import Host
 import Platform
 
 power : Int -> Int -> Int
-let rec power base exp = if exp == 0 then 1 else base * power base (exp - 1)
+let power base exp = if exp == 0 then 1 else base * power base (exp - 1)
 
 main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line (show (power 2 10))

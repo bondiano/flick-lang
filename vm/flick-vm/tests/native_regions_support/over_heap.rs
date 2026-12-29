@@ -33,26 +33,26 @@ type alias Point = { x : Int; y : Int; name : String }
 // the readers go round `turns` times, which keeps their calls and arguments
 
 area : Int -> Shape -> Int
-let rec area turns shape =
+let area turns shape =
   match shape with
   | Circle r -> if turns > 0 then area (turns - 1) shape else r * r * 3
   | Rect w h -> if turns > 0 then area (turns - 1) shape else w * h
   | Empty -> 0 - turns
 
 sum_point : Int -> Point -> Int
-let rec sum_point turns p =
+let sum_point turns p =
   if turns > 0 then sum_point (turns - 1) p else p.x * 1000 + p.y
 
 name_of : Int -> Point -> String
-let rec name_of turns p =
+let name_of turns p =
   if turns > 0 && p.x < 1000 then name_of (turns - 1) p else p.name
 
 open_sum : Int -> { x : Int; y : Int | r } -> Int
-let rec open_sum turns r =
+let open_sum turns r =
   if turns > 0 then open_sum (turns - 1) r else r.x + r.y * 2
 
 next : Int -> Color -> Color
-let rec next turns color =
+let next turns color =
   if turns > 0 then
     next (turns - 1) color
   else
@@ -62,29 +62,29 @@ let rec next turns color =
     | Blue -> Red
 
 code : Int -> Color -> Int
-let rec code turns color =
+let code turns color =
   match color with
   | Red -> if turns > 0 then code (turns - 1) color else 1
   | Green -> 2
   | Blue -> 3
 
 total : List Int -> Int -> Int -> Int
-let rec total items at acc =
+let total items at acc =
   if at < 0 then
     acc
   else
     total items (at - 1) (acc * 3 + Option.with_default 1 (List.get at items))
 
 count_from : Int -> List Int -> Int
-let rec count_from turns items =
+let count_from turns items =
   if turns > 0 then count_from (turns - 1) items else List.length items * 10
 
 call_times : Int -> (Int -> Int) -> Int -> Int
-let rec call_times turns f n =
+let call_times turns f n =
   if turns > 0 then call_times (turns - 1) f (f n) else n
 
 dist : Int -> { u : Float; v : Float } -> Float
-let rec dist turns p =
+let dist turns p =
   if turns > 0 then
     dist (turns - 1) p
   else if p.u > p.v then
@@ -93,29 +93,29 @@ let rec dist turns p =
     p.v - p.u
 
 depth : Shape -> Int -> Int
-let rec depth tree n =
+let depth tree n =
   match tree with
   | Circle r -> if n > 0 then depth tree (n - 1) + 1 else r
   | _ -> n
 
 doubled : Int -> Point -> Point
-let rec doubled turns p =
+let doubled turns p =
   if turns > 0 then doubled (turns - 1) p else { ...p; x = p.x * 2 }
 
 same_point : Int -> Point -> Point -> Bool
-let rec same_point turns p q =
+let same_point turns p q =
   if turns == 0 then p.x == q.x && p.y != q.y else same_point (turns - 1) p q
 
 same_float : Int -> { u : Float; v : Float } -> Bool
-let rec same_float turns p =
+let same_float turns p =
   if turns == 0 then p.u == p.v else same_float (turns - 1) p
 
 same_color : Int -> Color -> Color -> Bool
-let rec same_color turns a b =
+let same_color turns a b =
   if turns == 0 then a == b else same_color (turns - 1) a b
 
 same_name : Int -> Point -> Point -> Bool
-let rec same_name turns p q =
+let same_name turns p q =
   if turns == 0 then p.name == q.name else same_name (turns - 1) p q
 
 fields : Int ->{IO} (Int, Int)
@@ -223,7 +223,7 @@ let often n =
   repeat 13000 p 0
 
 repeat : Int -> Point -> Int ->{IO} Int
-let rec repeat times p acc =
+let repeat times p acc =
   Host.raw_stdout_line "run"
   if times == 0 then
     acc
@@ -232,12 +232,12 @@ let rec repeat times p acc =
 
 // the Engine makes the list, because a region has no output
 grow : Int -> List Int ->{IO} List Int
-let rec grow n items =
+let grow n items =
   Host.raw_stdout_line "run"
   if n <= 0 then items else grow (n - 1) (items ++ [n])
 
 last_of : List Int -> Int -> Int
-let rec last_of items last =
+let last_of items last =
   match items with
   | [] -> last
   | [item, ...rest] -> last_of rest (item + last % 10)

@@ -26,14 +26,11 @@ pub const fn int_mul(a: i32, b: i32) -> i32 {
 /// `a / b`, truncated toward zero: `a / 0 = 0` and `MIN / -1 = MIN`.
 #[inline]
 #[must_use]
-#[allow(clippy::cast_possible_truncation, reason = "`-MIN` wraps to `MIN`")]
 pub const fn int_div(a: i32, b: i32) -> i32 {
     if b == 0 {
         0
     } else if b == -1 {
-        // `a / -1` is `-a`, which wraps only for `MIN`; negating in `i64` never
-        // overflows and needs no call, which keeps the body in Anneal's reach
-        (0 - a as i64) as i32
+        int_sub(0, a)
     } else {
         a / b
     }

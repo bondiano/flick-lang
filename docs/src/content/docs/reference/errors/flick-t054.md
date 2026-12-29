@@ -14,4 +14,4 @@ total : List Float -> Float
 let total xs = List.sum (List.map double xs)
 ```
 
-A `let rec` worker and a helper of one line are not reported.
+The check skips recursive functions and one-line helpers.

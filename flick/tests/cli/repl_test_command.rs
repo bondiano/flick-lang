@@ -42,7 +42,7 @@ let expect expected actual =
     Test.Failed (CallSite.place ++ ": expected " ++ show expected ++ ", got " ++ show actual)
 
 wait : Int -> BigInt ->{{Host.Clock}} Unit
-let rec wait remaining deadline =
+let wait remaining deadline =
   if remaining > 0 && Clock.monotonic_time_nanos () < deadline then
     wait (remaining - 1) deadline
 

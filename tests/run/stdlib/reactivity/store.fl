@@ -1,0 +1,41 @@
+module App.Main exposing (main)
+
+import Ui.Store as Store
+import Ui.Query as Q
+import Host
+import Platform
+
+type Msg = Set Int | Add Int
+
+update : Int -> Msg -> Int
+let update n = fun
+  | Set next -> next
+  | Add delta -> n + delta
+
+count : Unit ->{Store.Read Int} Int
+let count () = Option.with_default 0 (Store.read ())
+
+main : Unit ->{Host.Console, Alloc, State} Unit
+let main () =
+  let provider = Store.create { name = "Cart"; init = 1; update } (fun () -> ())
+  Store.with_provider provider (fun () ->
+    Platform.stdout_line (show (count () * 2))
+    ignore (Store.send (Set 5))
+    Platform.stdout_line ("n=" ++ show (count () * 2))
+    ignore (Store.send (Add 1))
+    Platform.stdout_line (show (count () * 2))
+    let previous = count ()
+    ignore (Store.send (Set (previous * 10)))
+    Platform.stdout_line (show (previous, count ()))
+  )
+  Store.close provider
+  let key = { query = "greeting"; argument = "ada" }
+  let cache : Store.Definition (Q.Cache String Int) (Q.Message String Int) = Q.definition 1000
+  let pending = cache.update cache.init (Q.Acquire key)
+  let settled = cache.update pending (Q.Resolve key 0 (Ok 42))
+  Platform.stdout_line ("hello " ++ key.argument)
+  match Q.lookup key settled with
+  | Some (Q.Settled (Ok value)) ->
+    Platform.stdout_line ("success " ++ show value ++ ", waiting false")
+    Platform.stdout_line (show (Some value))
+  | _ -> Platform.stdout_line "missing result"

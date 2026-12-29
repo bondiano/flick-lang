@@ -83,7 +83,9 @@ impl Checker<'_> {
         let mut first = None;
         let mut arms = Vec::new();
         let before_ownership = self.ownership_snapshot();
+        let before_proof = self.proof_snapshot();
         let mut arm_snapshots = Vec::new();
+        let mut arm_proofs = Vec::new();
         let outer = self.error_rows.replace(Vec::new());
         let subject = (node.kind == K::MatchExpr)
             .then(|| node.nodes().next())
@@ -91,6 +93,7 @@ impl Checker<'_> {
         let local = subject.and_then(|s| self.variant_local(s));
         for arm in node.nodes().filter(|n| n.kind == K::MatchArm) {
             self.ownership_restore(&before_ownership);
+            self.proof_restore(before_proof);
             let since = self.diagnostics.len();
             let arm_info = self.check_arm(
                 arm,
@@ -101,6 +104,7 @@ impl Checker<'_> {
             );
             if !self.typing.dead_arms.contains(&range(self.span(arm))) {
                 arm_snapshots.push(self.ownership_snapshot());
+                arm_proofs.push(self.proof_snapshot());
             }
             arms.push(arm_info);
             let body = arm
@@ -117,6 +121,11 @@ impl Checker<'_> {
         }
         if !arm_snapshots.is_empty() {
             self.ownership_join_branches(&before_ownership, &arm_snapshots, self.span(node));
+        }
+        if arm_proofs.is_empty() {
+            self.proof_restore(before_proof);
+        } else {
+            self.proof_join_branches(before_proof, &arm_proofs);
         }
         let rows = mem::replace(&mut self.error_rows, outer).unwrap_or_default();
         self.close_error_rows(rows, &arms, scrutinee);

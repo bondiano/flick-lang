@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: "9fbb55b2cb2f822d"
+source_hash: "632a1734c893b84b"
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -62,7 +62,7 @@ source_hash: "9fbb55b2cb2f822d"
 | плейсхолдер | `_[1-9][0-9]*`, не больше `_255` | нумерованный параметр секции выражения; никогда не имя (`FLICK-S021`), а вне секции — ошибка (`FLICK-S022`); `_0`, `_01` и `_256` — ошибки (`FLICK-S020`); `_1_value` остаётся именем |
 
 В квалифицированных именах вокруг `.` нет пробелов: `Users.get`,
-`Ui.Event.exhaust`, `Sql.Template`. Запись `user.name` обращается к полю.
+`Ui.Core.stay`, `Sql.Template`. Запись `user.name` обращается к полю.
 
 ### Числовые литералы
 
@@ -139,7 +139,7 @@ let examples =
 ### Операторы и пунктуация
 
 ```text
-( ) [ ] { } , ; : . .. ..< = += -= *= /= %= ++= -> <- => | ^ _ ? @
+( ) [ ] { } , ; : . .. ..< = += -= *= /= %= ++= -> <- => \ | ^ _ ? @
 |> <| orelse >> << || && == != < <= > >= ++ + - * / % ** not
 ```
 
@@ -181,11 +181,7 @@ false in when for yield do break continue
   [SQL](../sql/));
 - `cli` перед строкой и `{`: блок плагина пакета `std`, который читает его
   предложения (см. [приложения командной строки](../cli-dsl/));
-- `codec` перед схемой и `{`, `server` перед `fn` или именем и `component`
-  перед именем объявления верхнего уровня: блоки плагина пакета `std` (см.
-  [DSL кодеков](../schema/#dsl-кодеков), [серверные функции](../server-fn/) и
-  [ui.md](../ui/#компоненты)). Эти блоки `std` есть в каждом модуле без
-  импорта;
+- `codec` перед схемой и `{` и `server` перед `fn` или именем открывают блоки [DSL кодеков](../schema/#dsl-кодеков) и [серверных функций](../server-fn/);
 - `and` между связками группы `do`, `x <- a and y <- b`;
 - `use` в начале инструкции блока, в которой до её конца есть `<-`,
   `use c <- ScopedRef.use r` (см. [Выражения](#выражения));
@@ -221,7 +217,7 @@ false in when for yield do break continue
 | `let` | Связывает имя со значением или функцией на уровне модуля либо внутри блока | `let total = a + b` |
 | `mut` | помечает локальную переменную, которой можно присвоить новое значение, или изменяемое поле записи. `mut { … }` открывает область локального хранения; в метаданных `foreign` это слово (`pointer mut 0`) | `let mut total = 0` |
 | `atomic` | контекстное слово перед именем поля в типе записи. Объявляет атомарное поле | `{ atomic requests : Int }` |
-| `rec` | В `let rec` разрешает функции вызывать себя; в `type let rec` разрешает функции уровня типов вызывать себя на меньшей части параметра; блок `rec { … }` объединяет взаимно рекурсивные функции | `let rec go n = …` |
+| `rec` | В `let rec` имя в теле указывает на саму функцию даже при затенении. `rec { … }` явно объединяет функции верхнего уровня. Для рекурсии на меньшей части параметра на уровне типов по-прежнему нужен `type let rec` | `let rec go n = …` |
 | `assert` | При `no-let-assert = false` несовпадение с образцом в `let assert` вызывает дефект | `let assert [x, ..._] = xs as "no items"` |
 | `type` | Объявляет алгебраический тип данных, а в сочетании `type alias` — прозрачный псевдоним типа | `type Shape = Circle Float \| Empty` |
 | `opaque` | Скрывает представление типа за пределами его модуля | `opaque type alias UserId = String` |
@@ -248,7 +244,7 @@ false in when for yield do break continue
 
 | Ключевое слово | Назначение | Пример |
 | - | - | - |
-| `fun` | Создаёт анонимную функцию | `fun x -> x + 1` |
+| `fun` | Создаёт анонимную функцию | `fun x -> x + 1`, `\x -> x + 1` |
 | `if` `then` `else` | Задают условное выражение; без `else` оно имеет тип `Unit` | `if n == 0 then 1 else n` |
 | `match` `with` | Задают сопоставление с образцом | `match shape with \| Circle r -> r` |
 | `when` | Задаёт дополнительное условие ветки сопоставления | `\| Rect w h when w == h -> "square"` |
@@ -313,10 +309,8 @@ false in when for yield do break continue
 | `refined` | Объявляет тип, значения которого проходят проверку, с функциями `parse`, `value` и `check` | `refined type Port = Float where fun n -> n > 0` |
 
 Подробнее — в разделах [Схемы и кодеки](../schema/) и
-[Пользовательские интерфейсы](../ui/). Блок интерфейса, компонент,
-`component counter () = …`, интерфейс командной строки, `cli "deploy" { … }`,
-и типизированный SQL-запрос, `sql { from u in Users; select u }`, — блоки
-плагина пакета `std`, а не ключевые слова: каждое слово начинает блок там,
+[Пользовательские интерфейсы](../ui/). Блок интерфейса `ui { … }`, интерфейс командной строки `cli "deploy" { … }`
+и SQL-запрос `sql { from u in Users; select u }` разбирают плагины. Имя начинает блок там,
 где блок может начаться, и остаётся именем в остальных местах. См.
 [Приложения командной строки](../cli-dsl/) и [SQL](../sql/). Таковы же
 `suite "name" { … }` и `test "name" { … }`, но только в начале объявления
@@ -371,7 +365,7 @@ false in when for yield do break continue
 | 9 | префиксные `-`, `not`, `await`, `ignore`, `echo` | — |
 | 9½ | `>>`, `<<` | `>>` левая, `<<` правая; не смешиваются: `f >> g << h` — ошибка |
 | 10 | применение функции `f x y` | левая |
-| 11 | `.field`, `.?field`, плотная индексация `[index]`, `Module.name`, постфиксный `?`; функция-поле `.a.b` или `.a.?b` — один атом | левая |
+| 11 | `.field`, `.?field`, плотная индексация `[index]`, `Module.name`, постфиксный `?`; каждое выражение `.a.b`, `.a.?b` или `.{ a; b }` — один атом | левая |
 
 `-x ** 2` означает `-(x ** 2)`; `-a * b` означает `(-a) * b`; `await f x`
 означает `await (f x)`; `0..n - 1` — это `0..(n - 1)`, а `i < 0..n` сравнивает с диапазоном.
@@ -575,8 +569,11 @@ goal        = "same_type" atom atom | "lawful" type ["from" expr] | expr
 `require e` — `Bool` от параметров, `ensure e` — функция от результата к
 `Bool`; по пункту в строке или один пункт в той же строке. Компилятор
 типизирует контракт по сигнатуре функции в отдельном контексте, поэтому
-контракт ничего не добавляет к типу функции и её словарям и нигде не
-исполняется. Проверяет его `flick prove`.
+контракт ничего не добавляет к типу функции и её словарям. При запуске
+программы условия не вычисляются. Уже при компиляции Flick отклоняет вызовы,
+которые заведомо нарушают `require` ([FLICK-T148](../errors/flick-t148/)).
+Для [проверки контракта](../proofs/#контракты-функций) выполните `flick prove`.
+
 Если при проверке сертификата все входы исключены ещё до входа в тело
 функции, `flick prove` выдаёт предупреждение `FLICK-T146`. Импликация
 верна, но её условия `ensure` не дают гарантий для реальных вызовов.
@@ -665,13 +662,11 @@ foreign read_text from "./fs.js" "readText"
   catch FsError.from_js
   cancel signal
 
-rec {
-  is_even : Float -> Bool
-  let is_even n = if n == 0 then true else is_odd (n - 1)
+is_even : Float -> Bool
+let is_even n = if n == 0 then true else is_odd (n - 1)
 
-  is_odd : Float -> Bool
-  let is_odd n = if n == 0 then false else is_even (n - 1)
-}
+is_odd : Float -> Bool
+let is_odd n = if n == 0 then false else is_even (n - 1)
 ```
 
 ## Атрибуты
@@ -702,7 +697,7 @@ type Gauge = Gauge Float
 | `@stores` | тип без конструкторов и тела либо нативный тип | его значения хранят переданные им функции | [квалификаторы](../regions/#квалификаторы) |
 | `@capability Class`, `@capability Class when Class a, …` | тип без конструкторов и тела либо нативный тип | у него есть возможность хранилища `Send`, `Share` или `DeepImmutable`, когда каждый перечисленный параметр обладает указанным с ним классом | [заявленные контракты](../ownership/#возможности-хранилища-send-share-deepimmutable) |
 | `@reviewed "pkg@1.2.0 sha256:…"` | тип с заявлениями `@capability` | пакет и версия, представление которых кто-то проверил для заявлений; нужен вне встроенных модулей | [заявленные контракты](../ownership/#возможности-хранилища-send-share-deepimmutable) |
-| `@label` | тип | его значения верхнего уровня несут свои имена во время выполнения; вид, `@label atom`, определяет, какие сборки их сохраняют | [наблюдаемость](../observability/#действия-ui-и-записи-атомов) |
+| `@label` | тип | его значения верхнего уровня несут свои имена во время выполнения; вид, `@label gauge`, определяет, какие сборки их сохраняют | [наблюдаемость](../observability/#метки) |
 | `@cell`, `@maker`, `@owner` | тип; значение; сервис | каждое значение типа хранит одно значение; значение создаёт атом, действие или представление; обработчик сервиса владеет тем, что создано под ним | [проверки вызовов](../plugins/#проверки-вызовов) |
 | `@lang`, `@sync` | объявление; сервис | только во встроенных модулях: элемент, который компилятор знает по роли; сервис, операции которого выполняются сразу | [прямые вызовы](../../spec/01-direct-calls/) |
 | `@name` / `@ns.name` (объявленные плагином) | объявление, вариант или поле типа записи | пользовательские метаданные плагина для derive и подсказок редактора | [плагины](../plugins/#что-отдаёт-плагин) |
@@ -851,7 +846,7 @@ import Bytes
 /// How many bytes from `i` on are at least 128.
 @no_alloc when wasm
 count_high : Bytes.Bytes -> Int -> Int -> Int
-let rec count_high bytes i total =
+let count_high bytes i total =
   if i >= 0 && i < Bytes.length bytes then
     let found = if Bytes.get_proven i bytes >= 128 then 1 else 0
     count_high bytes (i + 1) (total + found)
@@ -906,10 +901,10 @@ type        = "forall" name { name } "." type
             | "exists" Con ":" contract "." type    // свидетель `unpack`
             | union "=>" type                  // constraint(s): `Show a =>`, `(Show a, Eq a) =>`
             | ["~" | "erased"] (named_param | union) ["->" [effects] type] // правоассоциативна; `~` помечает отложенный параметр, `erased` — стираемый свидетель
-named_param = "(" name ":" type ")"            // необязательное имя параметра слева от `->`
-            | "fun" atom_pattern { atom_pattern } "->" index_block
+            | lambda_head atom_pattern { atom_pattern } "->" index_block
             | "if" type "then" index_block "else" index_block
             | "match" type "with" { "|" pattern "->" index_block }
+named_param = "(" name ":" type ")"            // необязательное имя параметра слева от `->`
 effects     = "{" [services] [";" [row]] "}"   // пишется `->{` без пробела
             | Con { "." Con }                  // `->Orders`, `->Sets.Orders`
 services    = element { "," element } ["|" union]  // строка сервисов
@@ -993,13 +988,16 @@ slot        = { attr } (["mut" | "atomic"] field | field "?") ":" type
   `ElemOrSelf t` остаётся как есть, пока не известно `t`, и равен другому
   типу, только когда вычислился (`FLICK-T101`): вызов никогда не
   разбирается на части, поэтому из `F a ~ F b` ничего не следует об `a` и
-  `b`. Функция, собственный тип которой ждёт вызова, например
-  `pick : ElemOrSelf t -> t -> ElemOrSelf t`, компилируется: каждое
-  использование передаёт то, во что вызов вычисляется там. Так же
-  компилируется объявленный тип, поле или непрозрачное тело которого ждёт
-  такого вызова: `type Holder t = Holder (ElemOrSelf t)` получает ответ
-  вызова как ещё один параметр, и `Holder (List Int)` передаёт `Int`. Вызов
-  от индекса конструктора GADT пока не компилируется (`FLICK-P012`). Функция уровня типов подходит туда, где
+  `b`. Два вызова одной функции, которые ждут, равны, когда их аргументы
+  вычисляются до одного и того же: `F (1 + 1)` — это `F 2`. Функция,
+  собственный тип которой ждёт вызова, например `pick : ElemOrSelf t -> t
+  -> ElemOrSelf t`, компилируется: каждое использование передаёт то, во
+  что вызов вычисляется там. Так же компилируется объявленный тип, поле
+  или непрозрачное тело которого ждёт такого вызова: `type Holder t =
+  Holder (ElemOrSelf t)` получает ответ вызова как ещё один параметр, и
+  `Holder (List Int)` передаёт `Int`. Вызов от индекса конструктора GADT
+  пока не компилируется (`FLICK-P012`). Функция уровня типов подходит
+  туда, где
   ожидается функция, но не туда, где объявленный тип сопоставляет свой
   параметр (`FLICK-T102`). То же вычисление даёт типы записей из
   [раздела о примитивах строк](../classes/#примитивы-строк), а `type let`
@@ -1112,8 +1110,9 @@ statement   = "let" pattern "=" block "else" block
             | "defer" "{" block "}" | "errdefer" "{" block "}" | expr
             | "use" { atom_pattern } "<-" expr      // the statements after it are its body
 assign_op   = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "++="
-expr        = "fun" atom_pattern { atom_pattern } "->" block
-            | "fun" fun_clause { fun_clause }
+lambda_head = "fun" | "\"
+expr        = lambda_head atom_pattern { atom_pattern } "->" block
+            | lambda_head fun_clause { fun_clause }
             | [label [":"]] "loop" "{" block "}"
             | [label [":"]] "while" expr "do" block
             | "break" [label] [expr] | "continue" [label]
@@ -1132,7 +1131,7 @@ argument    = "_" | postfix                     // не больше одной 
 postfix     = atom { step | "[" expr "]" | "?" } // без пробела перед ними
 step        = "." name | ".?" name              // без пробелов внутри
 atom        = name | Con { "." Con } ["." name] | Float | BigInt | String
-            | accessor
+            | accessor | projection
             | "true" | "false" | "()" | "(" expr ")" | "(" expr ":" type ")"
             | "(" section_op ")" | "(" section_op operand ")" | "(" operand section_op ")"
                                             // у `-` нет правой секции: `(- x)` — отрицание; `FLICK-S023`
@@ -1153,12 +1152,38 @@ operand     = expr                              // связывается сил
 head_arg    = name | Con | Number | String | "." | "(" { token } ")"   // на строке головы
 record_entry = field "=" block | name | "..." expr
 accessor    = step { step }                     // без пробелов внутри
+projection  = ".{" field { (";" | line break) field } [";"] "}"
 do_stmt     = bind { "and" bind } | "if" expr | statement
 bind        = or_pattern "<-" expr
 clause_list = for_clause { ";" | line break | before "if" … for_clause }
 for_clause  = or_pattern "<-" expr | "if" expr | let_decl
 clause      = ("from" | "join" | "left_join") name "in" expr
             | clause_word expr { "," expr }
+```
+
+Вместо `fun` можно написать `\`. Правила для параметров и образцов те же.
+Например, `\x y -> x + y` принимает два аргумента, а `\(x, y) -> x + y` — одну пару.
+Так же можно записать функцию с ветвями (`\ | Some x -> x | None -> 0`)
+или функцию на уровне типов. `flick fmt --layout-only` сохраняет выбранную
+запись и ставит первый параметр вплотную к `\`.
+
+```flick
+sum_of_squares : List Int -> Int
+let sum_of_squares = List.fold_left (\sum x -> sum + x * x) 0
+```
+
+Если лямбда только читает поле, стандартное [правило `short-functions`](../project/)
+требует записать её короче. В примере ниже `flick check --fix` заменит вызов на
+`List.map .email users` и для `fun`, и для `\`.
+
+```flick keep
+type alias User = { email : String }
+
+users : List User
+let users = [{ email = "ada@example.org" }]
+
+emails : List String
+let emails = List.map (\user -> user.email) users
 ```
 
 `do { … }` выполняет инструкции через `Monad` из прелюдии: `p <- e` —
@@ -1175,7 +1200,7 @@ clause      = ("from" | "join" | "left_join") name "in" expr
 клаузы при каждой итерации. `x <- source` берёт элементы источника с
 `Iterable` (`List`, `Seq`) и пропускает те, что не подходят под образец,
 `if c` пропускает элемент, если `c` ложно, `let` действует до конца; клаузы
-делают не больше чем Sync-вызовы (`Atom.Read`) и читают сервисы стадии, которая
+делают не больше чем Sync-вызовы и читают сервисы стадии, которая
 строит последовательность. `[for … yield e]` — `for`, единственный в скобках, — строгий `List` тех
 же элементов, собранный циклом. Без фигурных скобок клаузы разделяются `;`,
 а `if` фильтра начинает новую. `do body` вместо `yield e` выполняет тело —
@@ -1263,7 +1288,7 @@ let read_next s = Ok ((try_into s)? + 1)
 
 `todo` (с необязательной строкой после него) — выражение любого типа, а
 `echo` без операнда — функция, как в `x |> echo`. Так же и `not` — функция
-`Bool -> Bool`: `List.map not flags`, `Atom.update open not`. Аргумент
+`Bool -> Bool`: `List.map not flags`, `Option.map not flag`. Аргумент
 применения `not` — всегда эта функция, поэтому `f not x` передаёт её,
 а `f (not x)` отрицает `x`. `_` — тип только в
 сигнатуре или аннотации. Как прямой аргумент применения функции `_` служит
@@ -1327,6 +1352,29 @@ let cities = List.map .address.city _
 name_of : User -> String
 let name_of user = user |> .name
 ```
+
+Чтобы выбрать несколько полей одной записи, используйте проекцию
+`.{ id; email }`. Для каждого пользователя `contacts` создаёт запись с полями
+`id` и `email`. Поле `active` в результат не входит.
+
+```flick
+type alias User = { id : Int; email : String; active : Bool }
+type alias Contact = { id : Int; email : String }
+
+contacts : List User -> List Contact
+let contacts = List.map .{ id; email } _
+```
+
+Проекция — функция одного аргумента. Можно вызвать её напрямую
+(`.{ id; email } user`) или передать ей запись через конвейер
+(`user |> .{ id; email }`). Скобки определяют форму результата даже для
+одного поля. Выражение `.id user` возвращает значение, а `.{ id } user` —
+запись `{ id = user.id }`.
+
+Пишите точку и открывающую скобку слитно. Укажите хотя бы одно поле,
+разделяя имена точкой с запятой или переносом строки. Имена не должны
+повторяться. Для переименования или чтения вложенного поля используйте
+лямбду, например `\u -> { city = u.address.city }`.
 
 Шаг `.?name` необязательный: он читает поле `Option`, стоящего прямо перед
 ним. На `Some r` он читает `r.name`, и путь продолжается; на `None` весь путь

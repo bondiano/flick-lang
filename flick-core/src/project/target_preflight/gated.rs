@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use super::HandlesService;
 use super::locals::reachable_block_stmts;
 use crate::diagnostics::{Diagnostic, codes};
-use crate::effects::{self, bindings};
+use crate::effects;
 use crate::ir::{Expr, ExprKind, Foreign, ForeignMode, Handler, Item, Stmt};
 use crate::project::config::BackendEnvironment;
 use crate::project::environment::{BackendTags, ResolvedEnvironment};
@@ -155,18 +155,15 @@ pub fn std_root_handlers(
     std_root_handlers_for(handled_services(environment).iter().copied())
 }
 
-/// Whether only the Effect adapter implements `foreign`, with the UI renderer `ui`.
-pub(crate) fn needs_adapter(foreign: &Foreign, ui: Option<&str>) -> bool {
+/// Whether only the Effect adapter implements `foreign`.
+pub(crate) fn needs_adapter(foreign: &Foreign) -> bool {
     (foreign.binding.module_export()).is_some_and(|(from, export)| {
-        needs_adapter_of(from, export, foreign.mode == ForeignMode::Effect, ui)
+        needs_adapter_of(from, export, foreign.mode == ForeignMode::Effect)
     })
 }
 
 /// [`needs_adapter`] of a binding to `export` of `from`, an `Eff` when `effect`.
-pub(super) fn needs_adapter_of(from: &str, export: &str, effect: bool, ui: Option<&str>) -> bool {
-    let from = ui
-        .filter(|_| bindings::UI_RENDERER.contains(&from))
-        .unwrap_or(from);
+pub(super) fn needs_adapter_of(from: &str, export: &str, effect: bool) -> bool {
     let native = effects::rt_specifier(from).unwrap_or_else(|| effects::effect_specifier(from));
     effects::requires_adapter(&native, export, effect)
 }

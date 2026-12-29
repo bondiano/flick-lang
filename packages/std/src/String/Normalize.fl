@@ -38,7 +38,7 @@ let scalar_at i xs =
   | None -> 0
 
 push_from : Int -> Int -> List Int -> Builder Int -> Builder Int
-let rec push_from i stop xs acc =
+let push_from i stop xs acc =
   if i >= stop then acc else push_from (i + 1) stop xs (b_add (scalar_at i xs) acc)
 
 /// Canonical combining-class rank (`0` for starters, `> 0` for nonstarters).
@@ -49,7 +49,7 @@ let ccc cp =
   else
     let count = length_of Data.class_runs / 8
     search : Int -> Int -> Int
-    let rec search lo hi =
+    let search lo hi =
       if hi - lo <= 1 then
         lo
       else
@@ -68,7 +68,7 @@ let lookup_runs runs cp =
     None
   else
     search : Int -> Int -> Int
-    let rec search lo hi =
+    let search lo hi =
       if hi - lo <= 1 then
         lo
       else
@@ -85,7 +85,7 @@ lookup_special : String -> Int -> Option Int
 let lookup_special specials cp =
   let count = length_of specials / 8
   search : Int -> Int -> Option Int
-  let rec search lo hi =
+  let search lo hi =
     if lo >= hi then
       None
     else
@@ -105,7 +105,7 @@ let push_target packed acc =
   let offset = packed / 64
   let len = packed % 64
   step : Int -> Builder Int -> Builder Int
-  let rec step j cur =
+  let step j cur =
     if j >= len then cur else step (j + 1) (b_add (u24 (4 * (offset + j)) Data.targets) cur)
   step 0 acc
 
@@ -124,7 +124,7 @@ let push_target_compat packed acc =
   let offset = packed / 64
   let len = packed % 64
   step : Int -> Builder Int -> Builder Int
-  let rec step j cur =
+  let step j cur =
     if j >= len then cur else step (j + 1) (push_compat (u24 (4 * (offset + j)) Data.targets) cur)
   step 0 acc
 
@@ -159,7 +159,7 @@ let merge_by_ccc left right =
   let nl = count_of left
   let nr = count_of right
   step : Int -> Int -> Builder Int -> List Int
-  let rec step i j acc =
+  let step i j acc =
     if i >= nl then
       b_done (push_from j nr right acc)
     else if j >= nr then
@@ -171,7 +171,7 @@ let merge_by_ccc left right =
   step 0 0 b_empty
 
 sort_range : List Int -> Int -> Int -> List Int
-let rec sort_range xs lo hi =
+let sort_range xs lo hi =
   if hi - lo <= 1 then
     if lo < hi then [scalar_at lo xs] else []
   else
@@ -183,9 +183,9 @@ sort_nonstarters : List Int -> List Int
 let sort_nonstarters xs =
   let m = count_of xs
   end_run : Int -> Int
-  let rec end_run j = if j < m && ccc (scalar_at j xs) != 0 then end_run (j + 1) else j
+  let end_run j = if j < m && ccc (scalar_at j xs) != 0 then end_run (j + 1) else j
   scan : Int -> Builder Int -> List Int
-  let rec scan i acc =
+  let scan i acc =
     if i >= m then
       b_done acc
     else
@@ -214,7 +214,7 @@ composite_table : Int -> Int -> Option Int
 let composite_table first second =
   let count = length_of Data.composites / 12
   search : Int -> Int -> Option Int
-  let rec search lo hi =
+  let search lo hi =
     if lo >= hi then
       None
     else
@@ -254,7 +254,7 @@ let compose xs =
     | None -> done
   let empty_marks = { items = b_empty; last_ccc = 0 }
   step : Int -> Builder Int -> Option Int -> { items : Builder Int; last_ccc : Int } -> List Int
-  let rec step i done active marks =
+  let step i done active marks =
     if i >= m then
       b_done (flush active marks.items done)
     else
@@ -291,7 +291,7 @@ all_ascii : String -> Bool
 let all_ascii s =
   let n = length_of s
   check : Int -> Bool
-  let rec check i =
+  let check i =
     if i >= n then
       true
     else
@@ -307,7 +307,7 @@ let normalize_by compat do_compose s =
   else
     let n = length_of s
     scan : Int -> Builder Int -> Builder String -> String
-    let rec scan i seg pieces =
+    let scan i seg pieces =
       if i >= n then
         let tail = normalize_segment do_compose seg
         let all_pieces = if tail == "" then pieces else b_add tail pieces

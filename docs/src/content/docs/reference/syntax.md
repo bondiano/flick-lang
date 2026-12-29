@@ -55,7 +55,7 @@ UTF-8 byte ranges; layout columns count characters.
 | placeholder | `_[1-9][0-9]*`, at most `_255` | a numbered parameter of an expression section; never a name (`FLICK-S021`), and outside a section an error (`FLICK-S022`); `_0`, `_01` and `_256` are errors (`FLICK-S020`); `_1_value` stays a name |
 
 Qualified names are written without spaces around `.`: `Users.get`,
-`Ui.Event.exhaust`, `Sql.Template`. `user.name` is field access.
+`Ui.Core.stay`, `Sql.Template`. `user.name` is field access.
 
 ### Float literals
 
@@ -123,7 +123,7 @@ let examples =
 ### Operators and punctuation
 
 ```text
-( ) [ ] { } , ; : . .. ..< = += -= *= /= %= ++= -> <- => | ^ _ ? @
+( ) [ ] { } , ; : . .. ..< = += -= *= /= %= ++= -> <- => \ | ^ _ ? @
 |> <| orelse >> << || && == != < <= > >= ++ + - * / % ** not
 ```
 
@@ -165,11 +165,7 @@ Contextual words are ordinary names everywhere except in one position:
   [sql.md](../sql/));
 - `cli` before a string and `{`: a block of the plugin of `std`, which reads
   its clauses (see [command-line applications](../cli-dsl/));
-- `codec` before a schema and `{`, `server` before `fn` or a name, and
-  `component` before the name of a top-level declaration: blocks of the plugin
-  of `std` (see [the codec DSL](../schema/#the-codec-dsl),
-  [server functions](../server-fn/) and [ui.md](../ui/#components)). Every
-  module has these blocks of `std` without an import;
+- `codec` before a schema and `{`, and `server` before `fn` or a name introduce the [codec DSL](../schema/#the-codec-dsl) and [server functions](../server-fn/);
 - `and` between the bindings of a `do` group, `x <- a and y <- b`;
 - `use` at the start of a block statement that has `<-` before its end,
   `use c <- ScopedRef.use r` (see [Expressions](#expressions));
@@ -207,7 +203,7 @@ See [modules.md](../modules/).
 | `let` | binds a value or a function, at the top level or in a block | `let total = a + b` |
 | `mut` | marks a rebindable local variable or a mutable record slot. `mut { … }` opens a local storage region; in foreign metadata it is a word (`pointer mut 0`) | `let mut total = 0` |
 | `atomic` | contextual before a field label in a record type. Declares an atomic slot | `{ atomic requests : Int }` |
-| `rec` | `let rec` lets a function call itself; `type let rec` lets a type-level function call itself on a smaller part of a parameter; `rec { … }` groups mutually recursive functions | `let rec go n = …` |
+| `rec` | `let rec` binds the function in its own body even when it shadows another name. `rec { … }` explicitly groups top-level functions. Type-level recursion on a smaller part of a parameter still requires `type let rec` | `let rec go n = …` |
 | `assert` | With `no-let-assert = false`, a failed pattern in `let assert` raises a defect | `let assert [x, ..._] = xs as "no items"` |
 | `type` | declares an ADT, `type alias` a transparent alias | `type Shape = Circle Float \| Empty` |
 | `opaque` | hides a type's representation outside its module | `opaque type alias UserId = String` |
@@ -233,7 +229,7 @@ and [ffi.md](../ffi/).
 
 | Keyword | Meaning | Example |
 | - | - | - |
-| `fun` | an anonymous function | `fun x -> x + 1` |
+| `fun` | an anonymous function | `fun x -> x + 1`, `\x -> x + 1` |
 | `if` `then` `else` | a conditional expression; without `else` it is `Unit` | `if n == 0 then 1 else n` |
 | `match` `with` | pattern matching | `match shape with \| Circle r -> r` |
 | `when` | a guard on a match arm | `\| Rect w h when w == h -> "square"` |
@@ -295,10 +291,9 @@ as record labels: `{ echo = … }`.
 | `ui` | a UI block: its code with the names of `Ui` in sight | `ui { … }` |
 | `refined` | a type whose values pass a check, with `parse`, `value` and `check` | `refined type Port = Float where fun n -> n > 0` |
 
-See [schema.md](../schema/) and [ui.md](../ui/). A UI block, a component,
-`component counter () = …`, a command-line interface, `cli "deploy" { … }`,
-and a typed SQL query, `sql { from u in Users; select u }`, are blocks of
-the plugin of `std`, not keywords: each word starts a block where a block
+See [schema.md](../schema/) and [ui.md](../ui/). The `ui { … }` block,
+a command-line interface, `cli "deploy" { … }`, and a typed SQL query,
+`sql { from u in Users; select u }`, are plugin blocks. Each name starts a block where a block
 may start, and is a name elsewhere. See
 [cli-dsl.md](../cli-dsl/) and [sql.md](../sql/). So are `suite "name" { … }`
 and `test "name" { … }`, only at the start of a top-level declaration, and
@@ -355,7 +350,7 @@ There are no user-defined operators. From weakest to strongest:
 | 9 | prefix `-`, `not`, `await`, `ignore`, `echo` | — |
 | 9½ | `>>`, `<<` | `>>` left, `<<` right; they do not mix: `f >> g << h` is an error |
 | 10 | function application `f x y` | left |
-| 11 | `.field`, `.?field`, tight `[index]`, `Module.name`, postfix `?`; an accessor `.a.b` or `.a.?b` is one atom | left |
+| 11 | `.field`, `.?field`, tight `[index]`, `Module.name`, postfix `?`; each of `.a.b`, `.a.?b` and `.{ a; b }` is one atom | left |
 
 `-x ** 2` is `-(x ** 2)`; `-a * b` is `(-a) * b`; `await f x` is
 `await (f x)`; `0..n - 1` is `0..(n - 1)`, and `i < 0..n` compares with the range.
@@ -551,8 +546,11 @@ A function's contract follows `where` between its parameters and its `=`:
 `require e`, a `Bool` of the parameters, and `ensure e`, a function of the
 result to a `Bool`, one entry a line or one inline. The compiler types a
 contract against the function's signature, in a context of its own, so it
-adds nothing to the function's type or its dictionaries; it runs nowhere.
-`flick prove` checks it.
+adds nothing to the function's type or its dictionaries. Neither clause
+runs at runtime. Ordinary compilation rejects calls that demonstrably
+violate `require` ([FLICK-T148](../errors/flick-t148/)). Use `flick prove`
+to [verify the contract](../proofs/#function-contracts).
+
 If checking the certificate rules out every input before reaching the body,
 `flick prove` reports `FLICK-T146`. The implication holds, but its `ensure`
 clauses give no guarantee for actual calls. A single reachable branch is
@@ -637,13 +635,11 @@ foreign read_text from "./fs.js" "readText"
   catch FsError.from_js
   cancel signal
 
-rec {
-  is_even : Float -> Bool
-  let is_even n = if n == 0 then true else is_odd (n - 1)
+is_even : Float -> Bool
+let is_even n = if n == 0 then true else is_odd (n - 1)
 
-  is_odd : Float -> Bool
-  let is_odd n = if n == 0 then false else is_even (n - 1)
-}
+is_odd : Float -> Bool
+let is_odd n = if n == 0 then false else is_even (n - 1)
 ```
 
 ## Attributes
@@ -675,7 +671,7 @@ type Gauge = Gauge Float
 | `@stores` | a type without constructors or a body, or a native type | its values keep the functions they are given | [qualifiers](../regions/#qualifiers) |
 | `@capability Class`, `@capability Class when Class a, …` | a type without constructors or a body, or a native type | it has a storage capability, `Send`, `Share` or `DeepImmutable`, when each listed parameter has the class listed with it | [claimed contracts](../ownership/#storage-capabilities-send-share-deepimmutable) |
 | `@reviewed "pkg@1.2.0 sha256:…"` | a type with `@capability` claims | the package and version whose representation someone reviewed for the claims; needed outside the built-in modules | [claimed contracts](../ownership/#storage-capabilities-send-share-deepimmutable) |
-| `@label` | a type | its top-level values carry their names where the program runs; the kind, `@label atom`, says which builds keep them | [observability](../observability/#ui-actions-and-atom-writes) |
+| `@label` | a type | its top-level values carry their names where the program runs; the kind, `@label gauge`, says which builds keep them | [observability](../observability/#labels) |
 | `@cell`, `@maker`, `@owner` | a type; a value; a service | each value of the type holds one value; the value makes an atom, an action or a view; the service's handler owns what is made under it | [checks of calls](../plugins/#checks-of-calls) |
 | `@lang`, `@sync` | a declaration; a service | built-in modules only: a lang item the compiler knows by its role; a service whose operations run at once | [direct calls](../../spec/01-direct-calls/) |
 | `@name` / `@ns.name` (plugin-declared) | a declaration, variant, or record type field | plugin-defined metadata exposed to derives and editor hover | [plugins](../plugins/#what-a-plugin-gives) |
@@ -824,7 +820,7 @@ import Bytes
 /// How many bytes from `i` on are at least 128.
 @no_alloc when wasm
 count_high : Bytes.Bytes -> Int -> Int -> Int
-let rec count_high bytes i total =
+let count_high bytes i total =
   if i >= 0 && i < Bytes.length bytes then
     let found = if Bytes.get_proven i bytes >= 128 then 1 else 0
     count_high bytes (i + 1) (total + found)
@@ -878,10 +874,10 @@ type        = "forall" name { name } "." type
             | "exists" Con ":" contract "." type    // the witness of an `unpack`
             | union "=>" type                  // constraint(s): `Show a =>`, `(Show a, Eq a) =>`
             | ["~" | "erased"] (named_param | union) ["->" [effects] type] // right associative; `~` marks a suspended parameter, `erased` an erased witness parameter
-named_param = "(" name ":" type ")"            // optional parameter name left of `->`
-            | "fun" atom_pattern { atom_pattern } "->" index_block
+            | lambda_head atom_pattern { atom_pattern } "->" index_block
             | "if" type "then" index_block "else" index_block
             | "match" type "with" { "|" pattern "->" index_block }
+named_param = "(" name ":" type ")"            // optional parameter name left of `->`
 effects     = "{" [services] [";" [row]] "}"   // written `->{` with no space
             | Con { "." Con }                  // `->Orders`, `->Sets.Orders`
 services    = element { "," element } ["|" union]  // a row of services
@@ -958,13 +954,15 @@ slot        = { attr } (["mut" | "atomic"] field | field "?") ":" type
   order and waits when its subject is not known: `ElemOrSelf t` stays as it
   is until `t` is, and equals another type only once it reduces
   (`FLICK-T101`): a call is never taken apart, so `F a ~ F b` says nothing
-  of `a` and `b`. A function whose own type waits on a call, such as
-  `pick : ElemOrSelf t -> t -> ElemOrSelf t`, compiles: each use passes
-  what the call reduces to there. A declared type whose field, or whose
-  opaque body, waits on such a call compiles the same way: `type Holder t =
-  Holder (ElemOrSelf t)` takes the call's answer as one more parameter, and
-  `Holder (List Int)` passes `Int`. A call over the index of a GADT
-  constructor is not compiled yet (`FLICK-P012`).
+  of `a` and `b`. Two calls of one function that wait are equal when
+  their arguments reduce to the same: `F (1 + 1)` is `F 2`. A function
+  whose own type waits on a call, such as `pick : ElemOrSelf t -> t ->
+  ElemOrSelf t`, compiles: each use passes what the call reduces to
+  there. A declared type whose field, or whose opaque body, waits on such
+  a call compiles the same way: `type Holder t = Holder (ElemOrSelf t)`
+  takes the call's answer as one more parameter, and `Holder (List Int)`
+  passes `Int`. A call over the index of a GADT constructor is not
+  compiled yet (`FLICK-P012`).
   A type-level function goes where a function is expected, not where a
   declared type matches its parameter (`FLICK-T102`). The same reduction
   computes the record types in [Row primitives](../classes/#row-primitives),
@@ -1077,8 +1075,9 @@ statement   = "let" pattern "=" block "else" block
             | "defer" "{" block "}" | "errdefer" "{" block "}" | expr
             | "use" { atom_pattern } "<-" expr      // the statements after it are its body
 assign_op   = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "++="
-expr        = "fun" atom_pattern { atom_pattern } "->" block
-            | "fun" fun_clause { fun_clause }
+lambda_head = "fun" | "\"
+expr        = lambda_head atom_pattern { atom_pattern } "->" block
+            | lambda_head fun_clause { fun_clause }
             | [label [":"]] "loop" "{" block "}"
             | [label [":"]] "while" expr "do" block
             | "break" [label] [expr] | "continue" [label]
@@ -1097,7 +1096,7 @@ argument    = "_" | postfix                     // at most one `_` per applicati
 postfix     = atom { step | "[" expr "]" | "?" } // no space before any of them
 step        = "." name | ".?" name              // no space inside
 atom        = name | Con { "." Con } ["." name] | Float | BigInt | String
-            | accessor
+            | accessor | projection
             | "true" | "false" | "()" | "(" expr ")" | "(" expr ":" type ")"
             | "(" section_op ")" | "(" section_op operand ")" | "(" operand section_op ")"
                                             // `-` has no right section: `(- x)` negates; `FLICK-S023`
@@ -1118,12 +1117,39 @@ operand     = expr                              // binds tighter than its sectio
 head_arg    = name | Con | Number | String | "." | "(" { token } ")"   // on the head's line
 record_entry = field "=" block | name | "..." expr
 accessor    = step { step }                     // no space inside
+projection  = ".{" field { (";" | line break) field } [";"] "}"
 do_stmt     = bind { "and" bind } | "if" expr | statement
 bind        = or_pattern "<-" expr
 clause_list = for_clause { ";" | line break | before "if" … for_clause }
 for_clause  = or_pattern "<-" expr | "if" expr | let_decl
 clause      = ("from" | "join" | "left_join") name "in" expr
             | clause_word expr { "," expr }
+```
+
+You can write `\` in place of `fun`. The same parameter and pattern rules
+apply. For example, `\x y -> x + y` takes two arguments and `\(x, y) -> x + y`
+takes one pair. This also works for functions with clauses
+(`\ | Some x -> x | None -> 0`) and for type-level functions.
+`flick fmt --layout-only` keeps the spelling you chose and puts the first
+parameter right after `\`.
+
+```flick
+sum_of_squares : List Int -> Int
+let sum_of_squares = List.fold_left (\sum x -> sum + x * x) 0
+```
+
+For a lambda that just reads a field, the default [`short-functions` rule](../project/)
+requires an accessor. In the example below, `flick check --fix` rewrites the
+call to `List.map .email users` whether you start the lambda with `fun` or `\`.
+
+```flick keep
+type alias User = { email : String }
+
+users : List User
+let users = [{ email = "ada@example.org" }]
+
+emails : List String
+let emails = List.map (\user -> user.email) users
 ```
 
 `do { … }` sequences its statements through the Prelude's `Monad`:
@@ -1140,7 +1166,7 @@ and the rest of the block is a pure function: a runtime call there is
 the clauses on each iteration. `x <- source` takes the elements of an
 `Iterable` source (`List`, `Seq`) and skips those the pattern does not match,
 `if c` skips the element unless `c`, and `let` scopes over the rest; the
-clauses make Sync calls at most (`Atom.Read`), reading the services of the
+clauses make Sync calls at most, reading the services of the
 stage that builds the sequence. `[for … yield e]`, a `for` alone in brackets, is the strict
 `List` of the same elements, built with a loop. Without braces the clauses
 are separated by `;`, and a guard's `if` starts a new one. `do body` in place
@@ -1228,7 +1254,7 @@ let read_next s = Ok ((try_into s)? + 1)
 
 `todo` (optionally followed by a string) is an expression of any type, and
 `echo` without an operand is a function, as in `x |> echo`. So is `not`,
-the function `Bool -> Bool`: `List.map not flags`, `Atom.update open not`. As
+the function `Bool -> Bool`: `List.map not flags`, `Option.map not flag`. As
 an argument of an application `not` is always that function, so `f not x`
 passes it and `f (not x)` negates `x`. `_` is a type
 only in a signature or annotation. As a direct argument of an application, `_`
@@ -1291,6 +1317,28 @@ let cities = List.map .address.city _
 name_of : User -> String
 let name_of user = user |> .name
 ```
+
+Use a projection such as `.{ id; email }` to select several fields from the
+same record. For each user, `contacts` builds a record containing only `id`
+and `email`, leaving out `active`.
+
+```flick
+type alias User = { id : Int; email : String; active : Bool }
+type alias Contact = { id : Int; email : String }
+
+contacts : List User -> List Contact
+let contacts = List.map .{ id; email } _
+```
+
+A projection is a unary function. Call it directly (`.{ id; email } user`)
+or pipe a record into it (`user |> .{ id; email }`). The braces determine
+the result even for a single field. `.id user` returns the value while
+`.{ id } user` returns the record `{ id = user.id }`.
+
+Keep the dot and opening brace together. List at least one field, separate
+labels with a semicolon or a line break and use each label only once.
+To rename a field or read a nested one, use a lambda such as
+`\u -> { city = u.address.city }`.
 
 A step written `.?name` is optional: it reads a field of the `Option` right
 before it. On `Some r` it reads `r.name` and the path goes on; on `None` the

@@ -1,11 +1,5 @@
 //! Closure lifting, non-escaping closure scalar replacement (`#2534`), and
 //! indirect invocation over Perceus RC environments.
-//!
-//! - Non-escaping local closures lift directly to `@__flick_sroa_cl_<id>(caps..., args...)`
-//!   with zero heap allocation and zero indirect calls.
-//! - Escaping capturing lambdas allocate `{ %flick_header, i32 0, ptr @entry, caps... }`
-//!   via `flick_rc_alloc(TAG_CLOSURE)` with a drop helper releasing only captured slots
-//!   (`start_index = 1`) and invoke `@entry(ptr %closure, args...)`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -23,8 +17,7 @@ use super::pattern::{collect_pat_binders, simple_param_name};
 use super::tail_trampoline::FnSig;
 use super::types::{LlvmType, llvm_type_of_ref_unboxed, split_fun_type};
 
-/// Emits a Perceus RC partial-application closure wrapping a direct top-level function
-/// `sig` with `captured_args` already evaluated (`captured_args.len() < sig.params.len()`).
+/// Emits a Perceus RC partial-application closure wrapping `sig` with `captured_args`.
 pub fn emit_partial_application(
     lower: &mut FnLower<'_>,
     sig: &FnSig,
@@ -97,25 +90,61 @@ pub fn emit_partial_application(
     )
 }
 
-/// Lifts a proven non-escaping local lambda into a direct internal LLVM function
-/// receiving captured outer locals directly in registers (zero heap allocation).
+/// Lifts a non-escaping lambda into a direct internal LLVM function.
 pub fn lower_direct_lambda(
     lower: &mut FnLower<'_>,
     params: &[SpecParam],
     body: &SpecExpr,
     whole: &SpecExpr,
 ) -> Result<DirectClosure, CodegenError> {
-    lower_direct_lambda_named(lower, None, params, body, whole)
+    lower_direct_lambda_impl(lower, None, params, body, whole, CaptureOwnership::Owned)
 }
 
-/// Lifts a proven non-escaping local lambda, optionally binding `self_name`
-/// for direct self-recursion inside its own body.
+/// Lifts a non-escaping lambda with borrowed captures (zero RC traffic per call).
+pub fn lower_direct_lambda_borrowed(
+    lower: &mut FnLower<'_>,
+    params: &[SpecParam],
+    body: &SpecExpr,
+    whole: &SpecExpr,
+) -> Result<DirectClosure, CodegenError> {
+    lower_direct_lambda_impl(lower, None, params, body, whole, CaptureOwnership::Borrowed)
+}
+
+/// Lifts a non-escaping lambda, optionally binding `self_name` for self-recursion.
 pub fn lower_direct_lambda_named(
     lower: &mut FnLower<'_>,
     self_name: Option<&str>,
     params: &[SpecParam],
     body: &SpecExpr,
     whole: &SpecExpr,
+) -> Result<DirectClosure, CodegenError> {
+    lower_direct_lambda_impl(
+        lower,
+        self_name,
+        params,
+        body,
+        whole,
+        CaptureOwnership::Owned,
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CaptureOwnership {
+    Owned,
+    Borrowed,
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "emits direct SROA lambda with optional LoopLocal self-tail-call header"
+)]
+fn lower_direct_lambda_impl(
+    lower: &mut FnLower<'_>,
+    self_name: Option<&str>,
+    params: &[SpecParam],
+    body: &SpecExpr,
+    whole: &SpecExpr,
+    cap_ownership: CaptureOwnership,
 ) -> Result<DirectClosure, CodegenError> {
     let LambdaSig {
         params: param_sig_vec,
@@ -139,11 +168,15 @@ pub fn lower_direct_lambda_named(
         line: 0,
         column: 0,
     });
+    let may_fail = lower
+        .wasm_fail_plan
+        .is_some_and(|p| p.expr_may_fail(lower.program, body));
     let dc = DirectClosure {
         llvm_name: fn_name.clone(),
         captures: captures.clone(),
         param_tys: param_sig_vec.iter().map(|(_, t)| *t).collect(),
         ret_ty,
+        may_fail,
     };
 
     {
@@ -160,27 +193,74 @@ pub fn lower_direct_lambda_named(
             TailContext::None,
         );
         sub.range_opt_enabled = lower.range_opt_enabled;
+        sub.fn_ret_ty = ret_ty;
+        sub.wasm_fail_plan = lower.wasm_fail_plan;
         if let Some(name) = self_name {
             sub.direct_closures.insert(name.to_owned(), dc.clone());
         }
         sub.fw.start_block("entry");
         let mut body_used = BTreeSet::new();
         collect_used_locals(body, &sub.direct_closures, &mut body_used);
+        let mut capture_names = BTreeSet::new();
         for (idx, (cap_name, cap_ty)) in captures.iter().enumerate() {
-            sub.bind_param(
-                cap_name.clone(),
-                LlvmVal::new(*cap_ty, format!("%cap.{idx}")),
-            );
+            let cap_val = LlvmVal::new(*cap_ty, format!("%cap.{idx}"));
+            match cap_ownership {
+                CaptureOwnership::Owned => sub.bind_param(cap_name.clone(), cap_val),
+                CaptureOwnership::Borrowed => {
+                    sub.locals.insert(cap_name.clone(), cap_val);
+                    sub.borrowed_locals.insert(cap_name.clone());
+                }
+            }
+            capture_names.insert(cap_name.clone());
         }
-        bind_lambda_params(
-            &mut sub,
-            params,
-            &param_sig_vec,
-            &param_type_refs,
-            &body_used,
-            whole.span,
-        )?;
-        sub.lower_tail(body, ret_ty)?;
+        if let Some(name) = self_name {
+            let mut param_slots = Vec::with_capacity(param_sig_vec.len());
+            for (idx, (_, pty)) in param_sig_vec.iter().enumerate() {
+                let slot = sub.fw.fresh_reg(&format!("lp.{idx}"));
+                sub.fw.emit_alloca(&slot, &pty.ir_name());
+                sub.fw
+                    .emit(&format!("store {} %p.{idx}, ptr {slot}", pty.ir_name()));
+                param_slots.push((slot, *pty));
+            }
+            let header_lbl = sub.fw.fresh_label("sroa.loop");
+            sub.fw.emit_term(&format!("br label %{header_lbl}"));
+            sub.fw.start_block(&header_lbl);
+            let mut loaded_vals = Vec::with_capacity(param_slots.len());
+            for (idx, (slot, pty)) in param_slots.iter().enumerate() {
+                let reg = sub.fw.fresh_reg(&format!("lv.{idx}"));
+                sub.fw
+                    .emit(&format!("{reg} = load {}, ptr {slot}", pty.ir_name()));
+                loaded_vals.push(LlvmVal::new(*pty, reg));
+            }
+            sub.loop_outer_owned.push(capture_names.clone());
+            bind_lambda_params_vals(
+                &mut sub,
+                params,
+                &param_sig_vec,
+                &param_type_refs,
+                &loaded_vals,
+                &body_used,
+                whole.span,
+            )?;
+            sub.tail_ctx = TailContext::LoopLocal {
+                self_name: name.to_owned(),
+                header_lbl,
+                param_slots,
+                capture_names,
+            };
+            sub.lower_tail(body, ret_ty)?;
+            sub.loop_outer_owned.pop();
+        } else {
+            bind_lambda_params(
+                &mut sub,
+                params,
+                &param_sig_vec,
+                &param_type_refs,
+                &body_used,
+                whole.span,
+            )?;
+            sub.lower_tail(body, ret_ty)?;
+        }
 
         let mut hdr = String::new();
         for (idx, (_, cap_ty)) in captures.iter().enumerate() {
@@ -208,12 +288,25 @@ pub fn lower_direct_lambda_named(
 
 /// Lifts an escaping `SpecExprKind::Lambda` into a top-level LLVM closure entry function
 /// and returns the allocated Perceus RC closure pointer (owning captured references).
+pub fn lower_lambda(
+    lower: &mut FnLower<'_>,
+    params: &[SpecParam],
+    body: &SpecExpr,
+    whole: &SpecExpr,
+    live_after: &BTreeSet<String>,
+) -> Result<LlvmVal, CodegenError> {
+    lower_lambda_named(lower, None, params, body, whole, live_after)
+}
+
+/// Lifts an escaping `SpecExprKind::Lambda`, optionally binding `self_name`
+/// to the closure's own `%cl.env` pointer for recursive local functions (`let rec`).
 #[expect(
     clippy::too_many_lines,
     reason = "curries multi-stage lambdas, captures outer locals, and emits closure entry + env"
 )]
-pub fn lower_lambda(
+pub fn lower_lambda_named(
     lower: &mut FnLower<'_>,
+    self_name: Option<&str>,
     params: &[SpecParam],
     body: &SpecExpr,
     whole: &SpecExpr,
@@ -232,14 +325,24 @@ pub fn lower_lambda(
             ty: inner_ty,
             rep: ValueRep::Boxed,
         };
-        return lower_lambda(lower, &params[..split], &inner_lambda, whole, live_after);
+        return lower_lambda_named(
+            lower,
+            self_name,
+            &params[..split],
+            &inner_lambda,
+            whole,
+            live_after,
+        );
     }
     let LambdaSig {
         params: param_sig_vec,
         param_types: param_type_refs,
         ret_ty,
-        free,
+        mut free,
     } = analyze_lambda_signature(lower, params, body, whole);
+    if let Some(name) = self_name {
+        free.remove(name);
+    }
 
     let capture_names: Vec<String> = free
         .into_iter()
@@ -288,8 +391,16 @@ pub fn lower_lambda(
             lower.rt,
             TailContext::None,
         );
+        sub.fn_ret_ty = ret_ty;
+        sub.wasm_fail_plan = lower.wasm_fail_plan;
         sub.fw.start_block("entry");
         let env_ptr = LlvmVal::new(LlvmType::Ptr, "%cl.env");
+        if let Some(name) = self_name
+            && body_used.contains(name)
+        {
+            emit_retain_val(sub.catalog, sub.mw, sub.rt, &mut sub.fw, &env_ptr);
+            sub.bind_param(name.to_owned(), env_ptr.clone());
+        }
         for (idx, (cap_name, _)) in captures.iter().enumerate() {
             let loaded = sub.rt.emit_load_aggregate_field(
                 &mut sub.fw,
@@ -375,14 +486,40 @@ fn bind_lambda_params(
     body_used: &BTreeSet<String>,
     span: flick_ir::Span,
 ) -> Result<(), CodegenError> {
-    for (idx, (p, (pname, pty))) in params.iter().zip(param_sig_vec).enumerate() {
-        let pval = LlvmVal::new(*pty, format!("%p.{idx}"));
+    let vals: Vec<LlvmVal> = param_sig_vec
+        .iter()
+        .enumerate()
+        .map(|(idx, (_, pty))| LlvmVal::new(*pty, format!("%p.{idx}")))
+        .collect();
+    bind_lambda_params_vals(
+        sub,
+        params,
+        param_sig_vec,
+        param_type_refs,
+        &vals,
+        body_used,
+        span,
+    )
+}
+
+fn bind_lambda_params_vals(
+    sub: &mut FnLower<'_>,
+    params: &[SpecParam],
+    param_sig_vec: &[(String, LlvmType)],
+    param_type_refs: &[Option<TypeRef>],
+    param_vals: &[LlvmVal],
+    body_used: &BTreeSet<String>,
+    span: flick_ir::Span,
+) -> Result<(), CodegenError> {
+    for (idx, ((p, (pname, _)), pval)) in
+        params.iter().zip(param_sig_vec).zip(param_vals).enumerate()
+    {
         if matches!(p.pat, SpecPat::Bind(_)) {
-            sub.bind_param(pname.clone(), pval);
+            sub.bind_param(pname.clone(), pval.clone());
         } else {
             sub.bind_irrefutable_pat(
                 &p.pat,
-                pval,
+                pval.clone(),
                 param_type_refs.get(idx).and_then(Option::as_ref),
                 body_used,
                 span,
@@ -416,7 +553,7 @@ fn analyze_lambda_signature(
     let mut free = BTreeSet::new();
     collect_free_locals(body, &bound, &lower.locals, &mut free);
 
-    let (fun_param_tys, _fun_ret_ty) = match whole.ty.as_ref() {
+    let (fun_param_tys, fun_ret_ty) = match whole.ty.as_ref() {
         Some(t) => {
             let (ps, r) = split_fun_type(t, params.len());
             (ps, Some(r))
@@ -440,7 +577,16 @@ fn analyze_lambda_signature(
     }
     let ret_ty = match &body.rep {
         ValueRep::Unboxed(t) => llvm_type_of_ref_unboxed(lower.program, lower.catalog, t),
-        ValueRep::Boxed => LlvmType::Ptr,
+        ValueRep::Boxed => {
+            if body.ty.is_none()
+                && !matches!(body.kind, SpecExprKind::Box { .. })
+                && let Some(t) = fun_ret_ty.as_ref()
+            {
+                llvm_type_of_ref_unboxed(lower.program, lower.catalog, t)
+            } else {
+                LlvmType::Ptr
+            }
+        }
     };
     LambdaSig {
         params: param_sig_vec,

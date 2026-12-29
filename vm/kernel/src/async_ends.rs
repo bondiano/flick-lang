@@ -371,8 +371,12 @@ pub fn unwind_catch_cause<H: AsyncEndHost>(
     handler: H::Val,
     binding: H::Binding,
 ) -> Result<(), Error> {
-    if host.a_skip_interrupted_handler()? {
-        return host.a_drop_val(handler);
+    match host.a_skip_interrupted_handler() {
+        Ok(false) => {}
+        skipped => {
+            host.a_drop_val(handler)?;
+            return skipped.map(|_| ());
+        }
     }
     let cause = host.a_take_failure();
     host.a_clear_failure_elected();

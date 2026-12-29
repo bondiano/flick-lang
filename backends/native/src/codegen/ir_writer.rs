@@ -1,6 +1,6 @@
 //! Deterministic LLVM IR builder with DWARF line tables and UTF-16 interning.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use flick_ir::Span;
@@ -8,106 +8,23 @@ use flick_ir::Span;
 use super::target::TargetProfile;
 use super::types::LlvmType;
 
-/// Maps source spans to `(file_index, 1-based line, 1-based column)` for DWARF metadata
-/// and `sourcemap.json`.
-#[derive(Debug, Clone, Default)]
-pub struct SourceIndex {
-    files: Vec<SourceFileLines>,
-}
-
-#[derive(Debug, Clone)]
-struct SourceFileLines {
-    path: String,
-    line_starts: Vec<u32>,
-}
-
-impl SourceIndex {
-    /// Builds a line-start index from `(file_path, source_text)` pairs in `request.sources` order.
-    #[must_use]
-    pub fn new(sources: &[(String, String)]) -> Self {
-        let files = sources
-            .iter()
-            .map(|(path, text)| {
-                let mut line_starts = vec![0u32];
-                for (idx, b) in text.bytes().enumerate() {
-                    if b == b'\n'
-                        && let Ok(next) = u32::try_from(idx + 1)
-                    {
-                        line_starts.push(next);
-                    }
-                }
-                SourceFileLines {
-                    path: path.clone(),
-                    line_starts,
-                }
-            })
-            .collect();
-        Self { files }
-    }
-
-    /// Resolves a byte offset span to `(file_index, 1-based line, 1-based column)`.
-    #[must_use]
-    pub fn locate(&self, span: Span) -> Option<(usize, u32, u32)> {
-        let idx = usize::try_from(span.file.index()).ok()?;
-        let file = self.files.get(idx)?;
-        let pos = file
-            .line_starts
-            .partition_point(|&start| start <= span.start)
-            .saturating_sub(1);
-        let line = u32::try_from(pos + 1).ok()?;
-        let col = span.start.saturating_sub(file.line_starts[pos]) + 1;
-        Some((idx, line, col))
-    }
-
-    #[must_use]
-    pub fn file_path(&self, index: usize) -> &str {
-        self.files
-            .get(index)
-            .map_or("<unknown>", |f| f.path.as_str())
-    }
-
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.files.len()
-    }
-
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.files.is_empty()
-    }
-}
-
-/// Source-map entry emitted alongside the LLVM IR module.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SourceMapEntry {
-    pub symbol: String,
-    pub file: String,
-    pub line: u32,
-    pub column: u32,
-}
-
-/// Core WebAssembly import declared by an LLVM IR function (`wasm-import-module` / `wasm-import-name`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WasmImportDecl {
-    pub module: String,
-    pub name: String,
-    pub llvm_symbol: String,
-    pub params: Vec<String>,
-    pub ret: String,
-}
+pub use super::func_writer::FuncWriter;
+pub use super::ir_source::{SourceIndex, SourceMapEntry, WasmImportDecl, mangle_symbol};
 
 /// Deterministic LLVM IR module assembler.
 pub struct ModuleWriter {
-    profile: TargetProfile,
+    pub(super) profile: TargetProfile,
     emit_debug: bool,
-    globals: String,
-    decls: BTreeMap<String, String>,
-    wasm_import_attrs: Vec<(u32, String, String)>,
+    pub(super) globals: String,
+    pub(super) decls: BTreeMap<String, String>,
+    wasm_attrs: Vec<(u32, String)>,
     wasm_import_map: BTreeMap<(String, String), String>,
     pub wasm_imports: Vec<WasmImportDecl>,
+    pub wit_bridge_imports: Vec<(String, String)>,
     funcs: String,
     utf16_pool: BTreeMap<Vec<u16>, String>,
-    utf8_pool: BTreeMap<Vec<u8>, String>,
+    pub(super) utf8_pool: BTreeMap<Vec<u8>, String>,
+    pub(super) emitted_helpers: BTreeSet<String>,
     debug_subprograms: Vec<DebugSubprogram>,
     debug_locs: Vec<DebugLoc>,
     next_extra_meta: u32,
@@ -139,12 +56,14 @@ impl ModuleWriter {
             emit_debug,
             globals: String::new(),
             decls: BTreeMap::new(),
-            wasm_import_attrs: Vec::new(),
+            wasm_attrs: Vec::new(),
             wasm_import_map: BTreeMap::new(),
             wasm_imports: Vec::new(),
+            wit_bridge_imports: Vec::new(),
             funcs: String::new(),
             utf16_pool: BTreeMap::new(),
             utf8_pool: BTreeMap::new(),
+            emitted_helpers: BTreeSet::new(),
             debug_subprograms: Vec::new(),
             debug_locs: Vec::new(),
             next_extra_meta: 1_000_000,
@@ -200,6 +119,56 @@ impl ModuleWriter {
         id
     }
 
+    /// Appends a raw module-level global variable definition.
+    pub fn push_global(&mut self, def: &str) {
+        self.globals.push_str(def);
+        if !def.ends_with('\n') {
+            self.globals.push('\n');
+        }
+    }
+
+    /// Registers a function attribute group exporting the symbol under `export_name`
+    /// via LLVM's `"wasm-export-name"` attribute, returning its `#id`.
+    pub fn register_wasm_export_attr(&mut self, export_name: &str) -> u32 {
+        let idx = u32::try_from(self.wasm_attrs.len()).unwrap_or(0);
+        let body = format!("\"wasm-export-name\"=\"{}\"", escape_meta(export_name));
+        self.wasm_attrs.push((idx, body));
+        idx
+    }
+
+    /// Declares an explicit raw core-Wasm function import with optional `void` return
+    /// using LLVM's `"wasm-import-module"` and `"wasm-import-name"` attributes.
+    pub fn declare_raw_wasm_import(
+        &mut self,
+        sym: &str,
+        import_module: &str,
+        import_name: &str,
+        params: &[LlvmType],
+        ret: Option<LlvmType>,
+    ) {
+        if self.decls.contains_key(sym) {
+            return;
+        }
+        let idx = u32::try_from(self.wasm_attrs.len()).unwrap_or(0);
+        let param_ir: Vec<String> = params.iter().map(|t| t.ir_name().into_owned()).collect();
+        let ret_ir = ret.map_or_else(|| "void".to_owned(), |t| t.ir_name().into_owned());
+        let sig = format!("declare {ret_ir} @{sym}({}) #{idx}", param_ir.join(", "));
+        self.decls.insert(sym.to_owned(), sig);
+        let attr_body = format!(
+            "\"wasm-import-module\"=\"{}\" \"wasm-import-name\"=\"{}\"",
+            escape_meta(import_module),
+            escape_meta(import_name),
+        );
+        self.wasm_attrs.push((idx, attr_body));
+        self.wasm_imports.push(WasmImportDecl {
+            module: import_module.to_owned(),
+            name: import_name.to_owned(),
+            llvm_symbol: sym.to_owned(),
+            params: param_ir,
+            ret: ret_ir,
+        });
+    }
+
     /// Registers a core WebAssembly function import via LLVM `wasm-import-module`
     /// and `wasm-import-name` attributes, returning the LLVM symbol name.
     pub fn declare_wasm_import(
@@ -213,22 +182,10 @@ impl ModuleWriter {
         if let Some(sym) = self.wasm_import_map.get(&key) {
             return sym.clone();
         }
-        let idx = u32::try_from(self.wasm_import_attrs.len()).unwrap_or(0);
+        let idx = u32::try_from(self.wasm_attrs.len()).unwrap_or(0);
         let sym = format!("__flick_wit_imp_{idx}");
-        let param_ir: Vec<String> = params.iter().map(|t| t.ir_name().into_owned()).collect();
-        let ret_ir = ret.ir_name().into_owned();
-        let sig = format!("declare {ret_ir} @{sym}({}) #{idx}", param_ir.join(", "));
-        self.decls.insert(sym.clone(), sig);
-        self.wasm_import_attrs
-            .push((idx, import_module.to_owned(), import_name.to_owned()));
+        self.declare_raw_wasm_import(&sym, import_module, import_name, params, Some(ret));
         self.wasm_import_map.insert(key, sym.clone());
-        self.wasm_imports.push(WasmImportDecl {
-            module: import_module.to_owned(),
-            name: import_name.to_owned(),
-            llvm_symbol: sym.clone(),
-            params: param_ir,
-            ret: ret_ir,
-        });
         sym
     }
 
@@ -421,15 +378,10 @@ impl ModuleWriter {
             out.push('\n');
         }
         out.push_str(&self.funcs);
-        for (idx, imp_mod, imp_name) in &self.wasm_import_attrs {
-            let _ = writeln!(
-                out,
-                "attributes #{idx} = {{ \"wasm-import-module\"=\"{}\" \"wasm-import-name\"=\"{}\" }}",
-                escape_meta(imp_mod),
-                escape_meta(imp_name),
-            );
+        for (idx, body) in &self.wasm_attrs {
+            let _ = writeln!(out, "attributes #{idx} = {{ {body} }}");
         }
-        if !self.wasm_import_attrs.is_empty() {
+        if !self.wasm_attrs.is_empty() {
             out.push('\n');
         }
         if !self.prof_nodes.is_empty() {
@@ -512,98 +464,4 @@ fn write_debug_metadata(
 
 fn escape_meta(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
-}
-
-/// Deterministic SSA local register & block label allocator for a single LLVM function.
-pub struct FuncWriter {
-    pub buf: String,
-    next_reg: u32,
-    next_lbl: u32,
-    pub current_block: String,
-    pub terminated: bool,
-}
-
-impl FuncWriter {
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            buf: String::new(),
-            next_reg: 0,
-            next_lbl: 0,
-            current_block: "entry".into(),
-            terminated: false,
-        }
-    }
-
-    pub fn fresh_reg(&mut self, prefix: &str) -> String {
-        let n = self.next_reg;
-        self.next_reg += 1;
-        format!("%{prefix}.{n}")
-    }
-
-    pub fn fresh_label(&mut self, prefix: &str) -> String {
-        let n = self.next_lbl;
-        self.next_lbl += 1;
-        format!("{prefix}.{n}")
-    }
-
-    pub fn start_block(&mut self, label: &str) {
-        let _ = writeln!(self.buf, "{label}:");
-        self.current_block.clear();
-        self.current_block.push_str(label);
-        self.terminated = false;
-    }
-
-    pub fn emit(&mut self, line: &str) {
-        if !self.terminated {
-            self.buf.push_str("  ");
-            self.buf.push_str(line);
-            self.buf.push('\n');
-        }
-    }
-
-    /// Emits an `alloca` hoisted to the top of the `entry:` block so loops never
-    /// grow the native or Wasm shadow stack per iteration at `-O0`.
-    pub fn emit_alloca(&mut self, reg: &str, ty: &str) {
-        let inst = format!("  {reg} = alloca {ty}\n");
-        if let Some(pos) = self.buf.find("entry:\n") {
-            self.buf.insert_str(pos + "entry:\n".len(), &inst);
-        } else {
-            self.emit(&format!("{reg} = alloca {ty}"));
-        }
-    }
-
-    pub fn emit_term(&mut self, line: &str) {
-        if !self.terminated {
-            self.buf.push_str("  ");
-            self.buf.push_str(line);
-            self.buf.push('\n');
-            self.terminated = true;
-        }
-    }
-
-    pub fn emit_ret(&mut self, ty: LlvmType, val: &str) {
-        self.emit_term(&format!("ret {} {val}", ty.ir_name()));
-    }
-}
-
-impl Default for FuncWriter {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Mangled LLVM-safe identifier for any Flick module/symbol name.
-#[must_use]
-pub fn mangle_symbol(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len() + 8);
-    out.push_str("flick_fn_");
-    for b in raw.bytes() {
-        if b.is_ascii_alphanumeric() || b == b'_' {
-            out.push(char::from(b));
-        } else {
-            let _ = write!(out, "_{b:02x}_");
-        }
-    }
-    out
 }

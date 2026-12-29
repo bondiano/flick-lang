@@ -1,5 +1,5 @@
 // Bundles the client entry of tools/load/ssr for the browser, as
-// `just bundle-size` does: React in production mode, one ES module.
+// `just bundle-size` does: production mode, one ES module.
 //
 //   node tools/load/bundle.mjs tools/load/ssr/dist/flick-client.js tools/load/ssr/dist/client.js
 import { rolldown } from "rolldown";

@@ -8,6 +8,7 @@ use super::let_bang::is_internal_binding;
 use super::render::Layout;
 
 use crate::diagnostics::codes;
+use crate::sort::sort_unstable_dyn;
 use crate::source::{FileId, Span};
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -72,7 +73,9 @@ pub(super) fn find_expression_holes(input: &str, file: FileId, expression: bool)
             locals,
         });
     }
-    sites.sort_by_key(|s| (s.span.start, s.span.end));
+    sort_unstable_dyn(&mut sites, &mut |a, b| {
+        (a.span.start, a.span.end).cmp(&(b.span.start, b.span.end))
+    });
     sites
 }
 
@@ -91,6 +94,9 @@ pub(super) fn is_let_only_decl_phrase(input: &str, file: FileId) -> bool {
 }
 
 fn collect_hole_expr_ranges(node: &Node, out: &mut Vec<(u32, u32)>) {
+    if node.kind == K::PluginDecl {
+        return;
+    }
     if node.kind == K::HoleExpr {
         out.push(node.range());
         return;
@@ -107,6 +113,27 @@ fn collect_section_holes(node: &Node, text: &str, out: &mut HashSet<(u32, u32)>)
                 .into_iter()
                 .map(|(range, _)| range),
         );
+    } else if node.kind == K::ParenExpr {
+        // Parenthesized partial application like `(show _)` or `(f a _)` is an
+        // explicit one-argument lambda section, not a REPL typed hole.
+        let mut inner = node.nodes();
+        if let (Some(app), None) = (inner.next(), inner.next())
+            && app.kind == K::AppExpr
+        {
+            let mut found = None;
+            let mut count = 0usize;
+            for arg in app.nodes().skip(1) {
+                if arg.kind == K::HoleExpr {
+                    found = Some(arg.range());
+                    count += 1;
+                }
+            }
+            if count == 1
+                && let Some(range) = found
+            {
+                out.insert(range);
+            }
+        }
     }
     for child in node.nodes() {
         collect_section_holes(child, text, out);

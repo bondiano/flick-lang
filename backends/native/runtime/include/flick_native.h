@@ -48,7 +48,9 @@ enum {
     FLICK_FLAG_NONE = 0u,
     FLICK_FLAG_STATIC = 1u << 0,
     FLICK_FLAG_ARENA = 1u << 1,
-    FLICK_FLAG_UNIQUE_REUSED = 1u << 2
+    FLICK_FLAG_UNIQUE_REUSED = 1u << 2,
+    FLICK_FLAG_LOCAL_TRACKED = 1u << 3,
+    FLICK_FLAG_SLAB = 1u << 4
 };
 
 typedef enum flick_error_kind {
@@ -316,8 +318,11 @@ flick_utf16_t *flick_utf16_from_u64(uint64_t value);
 
 typedef enum flick_elem_kind {
     FLICK_ELEM_SCALAR = 0,
-    FLICK_ELEM_PTR = 1
+    FLICK_ELEM_PTR = 1,
+    FLICK_ELEM_AGG_MANAGED = 2
 } flick_elem_kind_t;
+
+typedef void (*flick_elem_fn)(void *elem);
 
 typedef struct flick_array {
     flick_header_t header;
@@ -327,9 +332,12 @@ typedef struct flick_array {
     uint32_t cap;
     uint8_t *data;
     struct flick_array *owner;
+    flick_elem_fn elem_drop;
+    flick_elem_fn elem_retain;
 } flick_array_t;
 
 flick_array_t *flick_array_new(uint32_t len, uint32_t cap, uint32_t elem_size, uint32_t elem_kind, uint16_t tag);
+flick_array_t *flick_array_new_agg(uint32_t len, uint32_t cap, uint32_t elem_size, flick_elem_fn elem_drop, flick_elem_fn elem_retain, uint16_t tag);
 flick_array_t *flick_array_clone(const flick_array_t *src, uint16_t tag);
 flick_array_t *flick_array_concat(const flick_array_t *lhs, const flick_array_t *rhs);
 flick_array_t *flick_array_tail_slice(flick_array_t *src, uint32_t skip);
@@ -338,6 +346,8 @@ uint32_t flick_array_len(const flick_array_t *arr);
 uint8_t *flick_array_data(const flick_array_t *arr);
 void flick_array_store_ptr(flick_array_t *arr, uint32_t index, flick_header_t *val);
 flick_header_t *flick_array_load_ptr_retained(const flick_array_t *arr, uint32_t index);
+void flick_local_region_enter(void);
+void flick_local_region_exit(void);
 
 typedef struct flick_owned_array {
     flick_header_t header;

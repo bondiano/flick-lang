@@ -1,86 +1,44 @@
-// A page a server rendered with its serializable atoms: the client mounts
-// it in a fresh registry, starts from the server's values without a
-// hydration mismatch, consumes the state script, and then runs as usual.
+// The state script must be inert even with a closing script tag in the model.
+// A hydrated root starts at the server's count and responds to a click.
 module App.Main exposing (main)
 
-import Atom
-import Codec
-import Schema
-import Action
 import Host
 import Platform
-import RawCause
-import Failure
-import Ui.Server
-import Ui.Dom
-import Ui exposing (plugin ui)
+import Ui.Core as Core
+import Ui.Html as Html
+import Ui.Node as N
+import Ui.Web as Web
+import Ui.Web.Root as Root
 
-serve : String -> String ->{IO} Unit
-foreign serve from "./dom.mjs" "serve"
-  arity 2
+type alias Model = { greeting : String; count : Int }
+  deriving Schema
 
-complaints : Unit ->{IO} String
-foreign complaints from "./dom.mjs" "complaints"
-  arity 0
+update : Model -> Unit -> Core.Next Model Never
+let update model () = Core.stay { ...model; count = model.count + 1 }
 
-state_left : Unit ->{IO} Bool
-foreign state_left from "./dom.mjs" "stateLeft"
-  arity 0
+view : Model -> N.Node Unit
+let view model =
+  N.stack [
+    N.text (model.greeting ++ " " ++ show model.count),
+    N.button [N.on_click ()] [N.text "+1"],
+  ]
 
-click : String ->{IO} Unit
-foreign click from "./dom.mjs" "click"
+type alias Harness = {
+  app : Web.Application Model Unit Never
+  project : Web.Renderer Unit Unknown -> N.Node Unit -> List Unknown
+  validate : String -> List N.Attr -> Bool -> Result String Unit
+  server : String
+}
+
+exercise : Harness ->{IO} String
+foreign exercise from "./dom.mjs" "hydrate"
   arity 1
 
-settle : Unit ->{Async} Unit
-foreign settle from "./dom.mjs" "settle"
-  arity 0
-
-text : Unit ->{IO} String
-foreign text from "./dom.mjs" "text"
-  arity 0
-
-count : Atom.Writable Float
-let count = Atom.serializable (Codec.json Schema.number) (Atom.make 0)
-
-greeting : Atom.Writable String
-let greeting = Atom.serializable (Codec.json Schema.string) (Atom.make "")
-
-increment : Action.Action Ui.ClickSnapshot
-let increment = Action.exhaust (fun _ -> task { Atom.update count (+ 1) })
-
-page : Ui.View Unit
-let page =
-  Ui.view (fun () -> ui {
-    div { class_name = "page" }
-      paragraph (text (Atom.value greeting ++ " " ++ show (Atom.value count)))
-      button { disabled = false; on_click = increment } (text "+1")
-  })
-
-report : Failure e ->{Host.Console} Unit
-let report failure =
-  Platform.stdout_line ("supervisor: " ++ RawCause.describe (Failure.inspect failure))
-
-main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console; AppError} Unit
 let main () =
-  let (markup, state) = provide Atom.layer {
-    Atom.set count 5
-    Atom.set greeting "</script> hi"
-    let markup = Ui.Server.render (Ui.render page ())
-    (markup, Ui.Server.state "app")
-  }
-  Platform.stdout_line state
-  serve markup state
-  match Ui.Dom.container "app" with
-  | None -> Platform.stdout_line "no container"
-  | Some root -> provide Atom.layer {
-    scope s {
-      let _ui = Fiber.spawn s report (task { Ui.Dom.mount root report (Ui.render page ()) })
-      settle ()
-      Platform.stdout_line (text ())
-      Platform.stdout_line ("state left: " ++ show (state_left ()))
-      click "+1"
-      settle ()
-      Platform.stdout_line (text ())
-    }
-  }
-  Platform.stdout_line ("complaints: [" ++ complaints () ++ "]")
+  let init = { greeting = ""; count = 0 }
+  let app = Web.application Model.schema { name = "Greeting"; init; update; view }
+  let model = { greeting = "</script> hi"; count = 5 }
+  let server = Root.render app "app" model |> Result.with_default "invalid markup"
+  Platform.stdout_line ("escaped: " ++ show (String.contains "\\u003c/script>" server))
+  Platform.stdout_line (exercise { app; server; project = Web.project; validate = Html.validate })

@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SpecStmt, SpecializedProgram};
+use flick_backend_support::specialize::{
+    SpecDict, SpecExpr, SpecExprKind, SpecStmt, SpecializedProgram,
+};
 use flick_ir::{ItemKind, Program};
 
 use super::escape::DirectClosure;
@@ -11,7 +13,7 @@ use super::expr::FnLower;
 use super::numeric::LlvmVal;
 use super::pattern::collect_pat_binders;
 use super::types::LlvmType;
-use super::unboxed::{emit_box_value, emit_unbox_value};
+use super::unboxed::{emit_box_value, emit_coerce_agg, emit_unbox_value};
 
 impl FnLower<'_> {
     pub(super) fn coerce(&mut self, val: LlvmVal, target: LlvmType) -> LlvmVal {
@@ -19,6 +21,12 @@ impl FnLower<'_> {
             return val;
         }
         match (val.ty, target) {
+            (a, LlvmType::I1) if a.int_bits().is_some() => {
+                let reg = self.fw.fresh_reg("tobool");
+                self.fw
+                    .emit(&format!("{reg} = icmp ne {} {}, 0", a.ir_name(), val.repr));
+                LlvmVal::new(LlvmType::I1, reg)
+            }
             (a, b) if a.int_bits().is_some() && b.int_bits().is_some() => {
                 let ab = a.int_bits().unwrap_or(32);
                 let bb = b.int_bits().unwrap_or(32);
@@ -32,6 +40,15 @@ impl FnLower<'_> {
                 ));
                 LlvmVal::new(b, reg)
             }
+            (LlvmType::Agg(from_id), LlvmType::Agg(to_id)) => emit_coerce_agg(
+                self.catalog,
+                self.mw,
+                self.rt,
+                &mut self.fw,
+                &val,
+                from_id,
+                to_id,
+            ),
             (_, LlvmType::Ptr) => {
                 emit_box_value(self.catalog, self.mw, self.rt, &mut self.fw, &val)
             }
@@ -121,7 +138,7 @@ pub(super) fn collect_free_locals(
     out: &mut BTreeSet<String>,
 ) {
     match &expr.kind {
-        SpecExprKind::Local(name) => {
+        SpecExprKind::Local(name) | SpecExprKind::Var(name) => {
             if !bound.contains(name) && available.contains_key(name) {
                 out.insert(name.clone());
             }
@@ -199,15 +216,52 @@ pub(super) fn collect_free_locals(
                 collect_free_locals(&arm.body, &inner, available, out);
             }
         }
-        SpecExprKind::Tuple(es) | SpecExprKind::List(es) => {
+        SpecExprKind::Tuple(es) | SpecExprKind::List(es) | SpecExprKind::Storage(_, es, _) => {
             for e in es {
                 collect_free_locals(e, bound, available, out);
             }
         }
-        SpecExprKind::Record { fields, .. } => {
+        SpecExprKind::Record { fields, .. } | SpecExprKind::Dictionary(fields) => {
             for (_, e) in fields {
                 collect_free_locals(e, bound, available, out);
             }
+        }
+        SpecExprKind::UpdateOffset { record, fields } => {
+            collect_free_locals(record, bound, available, out);
+            for (_, _, _, e) in fields {
+                collect_free_locals(e, bound, available, out);
+            }
+        }
+        SpecExprKind::UpdateByLabel { record, fields } => {
+            collect_free_locals(record, bound, available, out);
+            for (_, e) in fields {
+                collect_free_locals(e, bound, available, out);
+            }
+        }
+        SpecExprKind::Generate { body, limit, .. } => {
+            collect_free_locals(body, bound, available, out);
+            if let Some(lim) = limit {
+                collect_free_locals(lim, bound, available, out);
+            }
+        }
+        SpecExprKind::Each {
+            stop,
+            source,
+            pat,
+            body,
+            ..
+        } => {
+            if let Some(st) = stop {
+                collect_free_locals(st, bound, available, out);
+            }
+            collect_free_locals(source, bound, available, out);
+            let mut inner = bound.clone();
+            let mut names = Vec::new();
+            collect_pat_binders(pat, &mut names);
+            for n in names {
+                inner.insert(n.to_owned());
+            }
+            collect_free_locals(body, &inner, available, out);
         }
         SpecExprKind::Lambda { params, body } => {
             let mut inner = bound.clone();
@@ -258,7 +312,70 @@ pub(super) fn collect_free_locals(
                 collect_free_locals(&arm.body, &inner, available, out);
             }
         }
+        SpecExprKind::MethodCall { dict, .. } => {
+            collect_free_dict(dict, bound, available, out);
+        }
+        SpecExprKind::Dicts(inner, dicts) => {
+            collect_free_locals(inner, bound, available, out);
+            for d in dicts {
+                collect_free_dict(d, bound, available, out);
+            }
+        }
+        SpecExprKind::Abstract(names, inner) => {
+            let mut sub = bound.clone();
+            for n in names {
+                sub.insert(n.clone());
+            }
+            collect_free_locals(inner, &sub, available, out);
+        }
+        SpecExprKind::CallDirect { dicts, .. }
+        | SpecExprKind::CallFallback { dicts, .. }
+        | SpecExprKind::CallForeign { dicts, .. }
+        | SpecExprKind::Perform { dicts, .. }
+        | SpecExprKind::Construct { dicts, .. } => {
+            for d in dicts {
+                collect_free_dict(d, bound, available, out);
+            }
+        }
         _ => {}
+    }
+}
+
+fn collect_free_dict(
+    dict: &SpecDict,
+    bound: &BTreeSet<String>,
+    available: &BTreeMap<String, LlvmVal>,
+    out: &mut BTreeSet<String>,
+) {
+    match dict {
+        SpecDict::Given(n) | SpecDict::Field(n) | SpecDict::Opened { binder: n, .. } => {
+            if !bound.contains(n) && available.contains_key(n) {
+                out.insert(n.clone());
+            }
+        }
+        SpecDict::Instance { args, .. } | SpecDict::Structural { fields: args, .. } => {
+            for a in args {
+                collect_free_dict(a, bound, available, out);
+            }
+        }
+        SpecDict::Super { dict: inner, .. } => collect_free_dict(inner, bound, available, out),
+        SpecDict::Lambda { params, body } => {
+            let mut sub = bound.clone();
+            for p in params {
+                sub.insert(p.clone());
+            }
+            collect_free_dict(body, &sub, available, out);
+        }
+        SpecDict::Apply { func, args } => {
+            collect_free_dict(func, bound, available, out);
+            for a in args {
+                collect_free_dict(a, bound, available, out);
+            }
+        }
+        SpecDict::Value { .. }
+        | SpecDict::Primitive { .. }
+        | SpecDict::Site { .. }
+        | SpecDict::Error => {}
     }
 }
 
@@ -272,19 +389,28 @@ pub(super) fn program_uses_par_stream(program: &Program, specialized: &Specializ
         .any(|def| expr_uses_par_stream(program, &def.body))
 }
 
+fn is_mt_foreign(module: &str, name: &str) -> bool {
+    matches!(
+        (module, name),
+        ("flick:Stream", "flickMapEffectPar")
+            | ("flick:rt", "fiberSpawn")
+            | ("flick:http/HttpServer", "flickServe")
+    )
+}
+
 fn expr_uses_par_stream(program: &Program, expr: &SpecExpr) -> bool {
     match &expr.kind {
         SpecExprKind::CallForeign { module, name, .. } => {
-            if module == "flick:Stream" && name == "flickMapEffectPar" {
+            if is_mt_foreign(module, name) {
                 return true;
             }
             program.modules.iter().any(|m| {
                 m.name == *module
                     && m.items.iter().any(|item| match &item.kind {
-                        ItemKind::Foreign(f) if f.name == *name => matches!(
-                            f.binding.module_export(),
-                            Some(("flick:Stream", "flickMapEffectPar"))
-                        ),
+                        ItemKind::Foreign(f) if f.name == *name => f
+                            .binding
+                            .module_export()
+                            .is_some_and(|(bm, bn)| is_mt_foreign(bm, bn)),
                         _ => false,
                     })
             })

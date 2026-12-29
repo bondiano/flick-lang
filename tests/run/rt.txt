@@ -81,6 +81,7 @@ codegen/gadt_rows
 codegen/type_literals
 codegen/symbol_strings
 codegen/waiting_fields
+codegen/waiting_calls
 codegen/computed_patch
 codegen/gadt_derive
 codegen/gadt_dicts
@@ -221,6 +222,7 @@ runtime/arena_budget_release
 runtime/arena_budget_cancel
 runtime/buffer_pool
 runtime/buffer_ranges
+runtime/named_callbacks
 runtime/buffer_ranges_failure
 runtime/buffer_pool_reclaim
 runtime/static_area
@@ -389,6 +391,7 @@ stdlib/lists
 stdlib/markdown
 stdlib/mutable_array
 stdlib/index_proven
+stdlib/binary_search_proven
 stdlib/map_proven
 stdlib/sort_once
 stdlib/index_proven_chunks
@@ -402,7 +405,7 @@ stdlib/observability/tracer
 stdlib/option_ap_strictness
 stdlib/process/child_process
 stdlib/process/wait_large_output
-stdlib/reactivity/atom
+stdlib/reactivity/store
 stdlib/rpc/auth
 stdlib/rpc/local
 stdlib/rpc/middleware
@@ -422,7 +425,6 @@ stdlib/server/server_fn
 stdlib/server/streamed
 stdlib/server/trace
 ui/async
-ui/atoms
 ui/awaiting
 ui/component
 ui/counter
@@ -443,6 +445,7 @@ ui/route
 ui/serializable
 ui/server
 ui/siblings
+ui/store
 ui/stream
 ui/sync
 ui/sync_data
@@ -504,5 +507,6 @@ codegen/optional_fields_default
 codegen/record_punning
 codegen/record_spread
 codegen/transient_sessions
+codegen/library_loops
 runtime/resource_report
 machine/upload

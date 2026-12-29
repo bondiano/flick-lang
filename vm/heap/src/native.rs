@@ -12,6 +12,7 @@ use std::sync::Arc;
 use wasmtime::{Config, Instance, InstancePre, Store};
 
 use crate::HeapWords;
+pub use crate::reserve::release_free_memory;
 use crate::reserve::{HeapMemories, Range};
 
 thread_local! {

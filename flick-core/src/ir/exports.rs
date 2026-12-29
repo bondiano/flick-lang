@@ -242,14 +242,14 @@ mod tests {
     #[test]
     fn a_module_lists_its_own_values_and_what_it_exports_of_others() {
         let text = "module App exposing (Enum, count, plain, doubled, scaled, wait)\n\n\
-                    import Enum exposing (Enum)\nimport Atom\n\n\
-                    count : Atom.Writable Float\nlet count = Atom.make 0\n\n\
+                    import Enum exposing (Enum)\n\n@sync reader\nservice Read =\n  value : Float -> Float\n\n\
+                    count : Float\nlet count = 0\n\n\
                     plain : Float -> Float -> Float\nlet plain a b = a + b\n\n\
-                    doubled : Unit ->{Atom.Read} Float\nlet doubled () = Atom.value count * 2\n\n\
-                    scaled : Float -> Unit ->{Atom.Read} Float\n\
-                    let scaled by () = Atom.value count * by\n\n\
+                    doubled : Unit ->{Read} Float\nlet doubled () = Read.value count * 2\n\n\
+                    scaled : Float -> Unit ->{Read} Float\n\
+                    let scaled by () = Read.value count * by\n\n\
                     wait : Float ->{Async;} Float\nlet wait n = n\n\n\
-                    hidden : Unit ->{Atom.Read} Float\nlet hidden () = Atom.value count\n";
+                    hidden : Unit ->{Read} Float\nlet hidden () = Read.value count\n";
         let exports = lower_text("App", text).expect("lowers").exports;
         let mut values = exports.values;
         sort_dyn(&mut values, &mut |a, b| a.name.cmp(&b.name));

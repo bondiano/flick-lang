@@ -150,7 +150,7 @@ proof add_zero (x : Int) where equal (x + 0) x = refl
 
 ```flick fail T082
 last : List a -> Option a
-let rec last = fun
+let last = fun
   | [] -> None
   | [x] -> Some x
   | [_, ...rest] -> last rest
@@ -360,6 +360,49 @@ every run, so an edit of a definition the bundle reads is checked again.
 A [module contract](../modules/#module-contracts-and-parameterized-modules)
 can ask for a dictionary together with its certificate, as
 `proof name where lawful C T from value`.
+
+## Function contracts
+
+`require` sets the range of allowed withdrawals. `ensure` says that the
+remaining balance is nonnegative and that adding the withdrawal back
+gives the original balance.
+
+```flick
+withdraw : Int -> Int -> Int
+let withdraw balance amount
+where
+  require (0 <= amount && amount <= balance)
+  ensure (fun remaining -> 0 <= remaining && remaining + amount == balance)
+=
+  balance - amount
+```
+
+During ordinary compilation, including in the playground, Flick checks
+direct calls to functions in the same module when all arguments are
+supplied. If the compiler can evaluate `require` to `false`, it rejects
+the call with [FLICK-T148](../errors/flick-t148/). This works even in
+a `main` with no contract.
+
+| Call | Result |
+| --- | --- |
+| `withdraw 1000 350` | Accepted. The precondition holds. |
+| `withdraw (-1000) 150505` | FLICK-T148. `150505 <= -1000` is false. |
+| `withdraw 1000 1500` | FLICK-T148. `1500` exceeds `1000`. |
+| `withdraw 1000 (500 + 600)` | FLICK-T148. The amount evaluates to `1100`. |
+| `withdraw balance amount` with unknown arguments | Accepted. The compiler cannot tell whether the precondition holds. |
+| `withdraw balance amount` in a caller being verified | `flick prove` must establish the precondition at the call. |
+
+Flick can evaluate simple integer and Boolean expressions, including
+calls to small pure predicates in the same module. If it cannot evaluate
+a precondition, it leaves the call alone. Neither clause runs at runtime.
+For user input, guard the call with `if amount >= 0 && amount <= balance`
+and handle invalid withdrawals in the `else` branch.
+
+`flick prove` checks `ensure` for every input allowed by `require`.
+When verifying a caller, it uses the caller's preconditions and the
+conditions on the path to the call to establish the verified callee's
+preconditions. If those facts are insufficient, see
+[FLICK-T088](../errors/flick-t088/).
 
 ## Proof modules and `flick prove`
 

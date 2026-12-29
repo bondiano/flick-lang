@@ -22,7 +22,7 @@ let four = Buffer.double (Buffer.double Buffer.one)
 
 @no_alloc
 rounds : LocalBuffer.Mutable s Buffer.Managed 4 Int -> Int ->{mut s} Int
-let rec rounds b n =
+let rounds b n =
   if n == 0 then
     0
   else if LocalBuffer.set b (n % 4) n && not (LocalBuffer.set b 9 n) then
@@ -42,7 +42,7 @@ let writes n = mut {
 
 @no_alloc
 high : Bytes.Bytes -> Int -> Int -> Int -> Int
-let rec high bytes n i total =
+let high bytes n i total =
   if n == 0 then
     total
   else if i >= 0 && i < Bytes.length bytes then
@@ -59,7 +59,7 @@ let reads n =
 
 @no_alloc
 matched : Bytes.Bytes -> Int -> Int -> Int -> Int
-let rec matched bytes n i total =
+let matched bytes n i total =
   if n == 0 then
     total
   else
@@ -138,9 +138,9 @@ const REFUSED: [(&str, &str, &str, &str); 7] = [
     ),
     (
         "growing_collection",
-        "@no_alloc\ngrow : Int -> List Int -> List Int\nlet rec grow n xs = if n == 0 then xs else grow (n - 1) (List.append [n] xs)\n\nprobe : Int -> Int\nlet probe x = List.length (grow x [])\n",
+        "@no_alloc\ngrow : Int -> List Int -> List Int\nlet grow n xs = if n == 0 then xs else grow (n - 1) (List.append [n] xs)\n\nprobe : Int -> Int\nlet probe x = List.length (grow x [])\n",
         "`grow` allocates memory",
-        "Entry.fl:7:70",
+        "Entry.fl:7:66",
     ),
     (
         "unknown_callback",

@@ -141,11 +141,11 @@ impl Session {
         let own_info = self.phrase_own(&parsed.tree, decl_src, decl_file, false);
         let mut own = own_info.own;
         own.insert((Space::Value, MIGRATE_BINDING.to_owned()));
-        let again: Vec<String> = own_info.imports.iter().map(|i| i.module.clone()).collect();
         let mut head = format!(
             "module {check_module} exposing (..)\n\
-             import {old_type_module} as ReplOld\n{}",
-            self.scope_imports(&own, &again)
+             import {} as ReplOld\n{}",
+            self.import_path(&old_type_module),
+            self.scope_imports(&own, &own_info.imports)
         );
         let _ = writeln!(head, "{decl_src}");
         let _ = writeln!(
@@ -229,7 +229,7 @@ impl Session {
             let _ = writeln!(
                 body,
                 "{MIGRATED_CELL_STUB} : forall a. Unit -> a\n\
-                 let rec {MIGRATED_CELL_STUB} __repl_u = {MIGRATED_CELL_STUB} __repl_u"
+                 let {MIGRATED_CELL_STUB} __repl_u = {MIGRATED_CELL_STUB} __repl_u"
             );
             for cell in cells {
                 if cell.is_ref {
@@ -272,7 +272,7 @@ impl Session {
         };
         let body = format!(
             "{MIGRATED_CELL_STUB} : forall a. Unit -> a\n\
-             let rec {MIGRATED_CELL_STUB} __repl_u = {MIGRATED_CELL_STUB} __repl_u\n\
+             let {MIGRATED_CELL_STUB} __repl_u = {MIGRATED_CELL_STUB} __repl_u\n\
              {cell_name} : {ty_src}\n\
              let {cell_name} = {MIGRATED_CELL_STUB} ()\n"
         );
@@ -291,10 +291,9 @@ impl Session {
         let body_file = self.sources.add(format!("<repl:mig-commit:{n}>"), body);
         let parsed = parse_repl_phrase(body, body_file);
         let own_info = self.phrase_own(&parsed.tree, body, body_file, false);
-        let again: Vec<String> = own_info.imports.iter().map(|i| i.module.clone()).collect();
         let head = format!(
             "module {module} exposing (..)\n{}",
-            self.scope_imports(&own_info.own, &again)
+            self.scope_imports(&own_info.own, &own_info.imports)
         );
         let layout = Layout::declarations(&head, body);
         let (layout, diagnostics, compilation) = self.check_and_sign(&path, layout);
@@ -308,6 +307,7 @@ impl Session {
             module.clone(),
             file,
             &layout,
+            &[],
             &compilation,
             &own_info.imports,
             own_info.brought,

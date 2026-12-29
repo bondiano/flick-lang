@@ -19,7 +19,7 @@ let add c n = if c.value + n > 10 then Fail.fail (Full n) else c.value = c.value
 
 /// Calls `f` on each of `xs` in order, taking no step of its own.
 each : (a ->{r; e} Unit)^c -> List a ->{r; e} Unit
-let rec each f xs =
+let each f xs =
   match xs with
   | [] -> ()
   | [x, ...rest] ->

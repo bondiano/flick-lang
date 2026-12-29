@@ -307,7 +307,7 @@ fn generated_programs_save_and_load_match_uninterrupted_tier0_with_zero_leaks() 
         u32::try_from(rng_state >> 32).expect("shifted u64 fits u32")
     };
     let fuel = 100_000;
-    let entry_path = ModelPath::new("Fixture", "program");
+    let entry_path = ModelPath::new("Fixtures", "program");
 
     for seed in 0..350 {
         let len = (next_u32() as usize % 36) + 6;

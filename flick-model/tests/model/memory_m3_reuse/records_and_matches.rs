@@ -13,19 +13,19 @@ import Platform
 type alias Point = { x : Int; y : Int }
 
 step_update : Int -> Point -> Point
-let rec step_update n p =
+let step_update n p =
   if n <= 0 then p
   else step_update (n - 1) { ...p; x = p.x + 1; y = p.y + 2 }
 
 step_rebuild_pat : Int -> Point -> Point
-let rec step_rebuild_pat n p =
+let step_rebuild_pat n p =
   if n <= 0 then p
   else
     let { x; y } = p
     step_rebuild_pat (n - 1) { x = x + 1; y = y + 3 }
 
 step_rebuild_match : Int -> Point -> Point
-let rec step_rebuild_match n p =
+let step_rebuild_match n p =
   if n <= 0 then p
   else
     match p with
@@ -39,7 +39,7 @@ let drop_z p =
   { x = x + z; y = y }
 
 drop_z_dyn : forall r. Int -> { x : Int; y : Int; z : Int | r } -> Point
-let rec drop_z_dyn k p =
+let drop_z_dyn k p =
   if k <= 0 then drop_z p else drop_z_dyn (k - 1) p
 
 main : Unit ->{State, Host.Console} Unit
@@ -147,7 +147,7 @@ let classify z item =
   | _ -> Tag (99 + z)
 
 run_classify : Int -> Int -> Item -> Item
-let rec run_classify n z item =
+let run_classify n z item =
   if n <= 0 then item else run_classify (n - 1) z (classify z item)
 
 bump_pair : PairBox -> PairBox
@@ -157,7 +157,7 @@ let bump_pair p =
   | _ -> EmptyPair
 
 run_bump : Int -> PairBox -> PairBox
-let rec run_bump n p =
+let run_bump n p =
   if n <= 0 then p else run_bump (n - 1) (bump_pair p)
 
 duplicate_with_alias : Boxed -> (Boxed, Boxed)
@@ -169,7 +169,7 @@ let duplicate_with_alias b =
       | EmptyBox -> (whole, EmptyBox)
 
 run_dup : Int -> Boxed -> (Boxed, Boxed)
-let rec run_dup n b =
+let run_dup n b =
   if n <= 0 then duplicate_with_alias b else run_dup (n - 1) b
 
 show_item : Item -> String

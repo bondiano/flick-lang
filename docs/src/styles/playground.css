@@ -16,6 +16,7 @@ main:has(#flick-playground):not(:has(.tour-lesson)) .content-panel { padding: 0;
 main:has(#flick-playground):not(:has(.tour-lesson)) .sl-container { max-width: none; margin: 0; }
 
 .flick-playground-shell {
+  --fp-split: 55%;
   margin: 0;
   min-width: 0;
 }
@@ -214,7 +215,6 @@ main:has(#flick-playground):not(:has(.tour-lesson)) .sl-container { max-width: n
 
 .fp-toolbar {
   display: flex;
-  /* The test filter, package picker and localized actions vary independently of the viewport. */
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
@@ -233,6 +233,7 @@ main:has(#flick-playground):not(:has(.tour-lesson)) .sl-container { max-width: n
   align-items: center;
   gap: 0.45rem;
   min-width: 0;
+  max-width: 100%;
   flex-wrap: wrap;
 }
 
@@ -569,7 +570,6 @@ main:has(#flick-playground):not(:has(.tour-lesson)) .sl-container { max-width: n
 /* `split.ts` sets the editor's share. The splitter is the 1px rule between the
    panels, with room to grab on both sides of it. */
 .fp-panes {
-  --fp-split: 55%;
   display: grid;
   flex: 1 1 auto;
   grid-template-columns: minmax(0, var(--fp-split)) 1px minmax(0, 1fr);
@@ -577,6 +577,7 @@ main:has(#flick-playground):not(:has(.tour-lesson)) .sl-container { max-width: n
 }
 .fp-source, .fp-result { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .fp-result > :last-child { flex: 1 1 auto; min-height: 0; overflow: auto; }
+.fp-split-host { display: contents; }
 .fp-split { position: relative; z-index: 2; background: var(--fp-rule); cursor: col-resize; touch-action: none; }
 .fp-split::before {
   position: absolute;

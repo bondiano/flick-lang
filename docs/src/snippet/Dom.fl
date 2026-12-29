@@ -22,18 +22,15 @@ configuration : Unit ->{IO} Configuration
 foreign configuration from "./dom.ts" "configuration"
   arity 0
 
-attributes : List (String, String) -> Ui^c -> Ui^c
-foreign pure attributes from "./dom.ts" "attributes"
-  arity 2
-  retention call
+attributes : List (String, String) -> Ui -> Ui
+let attributes = Ui.attributes
 
 inline_code : String -> String -> Ui
-foreign pure inline_code from "./dom.ts" "inlineCode"
-  arity 2
+let inline_code = Ui.inline_code
 
 canvas_node : String -> String -> Ui
-foreign pure canvas_node from "./dom.ts" "canvasNode"
-  arity 2
+let canvas_node id class_name =
+  Ui.tag "canvas" [("id", id), ("class", class_name), ("data-flick-preserve", "")] []
 
 notify : String ->{IO} Unit
 foreign notify from "./dom.ts" "notify"
