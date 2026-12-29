@@ -6,7 +6,8 @@ title: "Coding agents"
 before it edits: the types and signatures of a module, the services and errors
 each function needs, and what it uses. It runs the analysis of `flick check`,
 executes none of the project's code and changes no files. `flick agent init`
-keeps a short section about Flick in the project's `AGENTS.md`.
+keeps a short section about Flick in the project's `AGENTS.md`. `flick agent
+fix` makes the repairs that need no model, also after each edit of an agent.
 
 ## Context of a module
 
@@ -116,8 +117,8 @@ its end. A marker counts only on a line of its own.
 - `--package <name>` or `--project <path>` picks one package instead, with its
   own scripts and `[lint]` settings.
 
-The command touches no other file: neither the settings in your home directory
-nor the instructions of a particular agent.
+The command touches no other file, unless you ask for [the settings of Claude
+Code](#in-claude-code). It never touches the settings in your home directory.
 
 ### When it refuses
 
@@ -129,6 +130,110 @@ Nothing is written, and the command exits with `2`, when:
 - `AGENTS.md` is a symbolic link, a directory or not UTF-8. On Unix a file with
   several hard links is refused too;
 - the file changed while the command ran.
+
+## Safe fixes after an edit
+
+`flick agent fix` applies the safe fixes of one file and checks it again:
+
+```sh
+flick agent fix src/App/Checkout.fl --preview
+flick agent fix src/App/Checkout.fl
+```
+
+They are the fixes `flick check --fix` makes in that file, except those that
+edit a signature or another written type, such as one that adds `IO` to an
+effect row. What a function may do is for its author to say, so that diagnostic
+stays in the answer.
+
+- All the fixes are made, or none. The command makes them in memory, checks the
+  project and the workspace members that depend on it again, and writes the file
+  only when the fixes settle within ten passes and bring no new error. An error
+  that was there before does not hold them up.
+- Only the file you name is written, and only while it is the text the command
+  read. A path outside the project is `invalid`, also through a symbolic link.
+- When the fixes are refused, the file stays as it is. The answer has the reason
+  and the diff that was not applied.
+- What is left goes to stderr: every diagnostic of the file and the errors of
+  the modules that import it, with their places.
+
+`--preview` prints the same answer and writes nothing. A second run finds
+nothing to do.
+
+The diff leads from the text the agent submitted to the repaired one, so the two
+can be recorded apart. `patch -R` with the diff brings the submitted text back.
+
+### In Claude Code
+
+`flick agent init --claude` also sets [Claude
+Code](https://code.claude.com/docs/en/hooks) up in the directory of the
+`AGENTS.md`:
+
+- `.mcp.json` gets the [server](#mcp-server) `flick`, started as
+  `flick mcp --stdio --allow-fix`;
+- `.claude/settings.json` gets a hook that has this server fix a file after each
+  `Edit` or `Write` of it.
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "flick",
+            "tool": "flick_fix",
+            "input": { "path": "${tool_input.file_path}", "hook": true }
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Both files belong to the project, and everything else in them stays byte for
+byte. Add `--dry-run` to see the diffs first. A second run changes nothing. A
+file that is not plain JSON, for example one with comments, or that has another
+server `flick` or another hook with these fixes is left alone: the command says
+what to add by hand. Claude Code asks you to approve the server of a project
+before it starts it for the first time.
+
+The hook runs before the next request to the model, so a repair costs none.
+Claude reads:
+
+- nothing, when there was nothing to fix and nothing is left;
+- which fixes were applied and at which lines, as the file now differs from
+  what it wrote;
+- what is left for it, with the places.
+
+Files that are not `.fl` or belong to no Flick project are passed over in
+silence. Edits made by a shell command do not run the hook.
+
+To turn the hook off, remove it from `.claude/settings.json`. Without
+`--allow-fix` in `.mcp.json` the server has no tool that writes.
+
+### Other clients
+
+A hook can run a command instead of a server. `flick agent fix --hook` reads the
+JSON of the hook from stdin and answers in its form:
+
+```json
+{
+  "matcher": "Edit|Write",
+  "hooks": [
+    { "type": "command", "command": "flick", "args": ["agent", "fix", "--hook"] }
+  ]
+}
+```
+
+It needs no `.mcp.json`, but analyzes the project from the start after every
+edit. Use one of the two hooks: both would fix the same file at once.
+
+A client that has MCP and no hooks starts the server with `--allow-fix`, and the
+model calls `flick_fix` after its edits. Without MCP, run
+`flick agent fix <file>` from a script or have the agent run it.
 
 ## JSON
 
@@ -186,7 +291,24 @@ field. The example shortens `uses` and `dependencies`.
 The payload of `init` has the `path`, the `action` (`created`, `appended`,
 `updated` or `unchanged`), whether the file was `written`, and the `diff`, which
 is empty when nothing changes. With `--dry-run` the action is what the command
-would do, and `written` is `false`.
+would do, and `written` is `false`. With `--claude` the list `claude` has the
+same fields for each of the two settings files, where `added` stands for a file
+that had other settings. A file that was left alone is not in it: the outcome is
+`partial`, and a diagnostic says why.
+
+The payload of `fix`, the same with `--preview` except for `written`:
+
+| Field | Meaning |
+| - | - |
+| `path` | the file |
+| `result` | `fixed`, `unchanged` when there is no safe fix, or `refused` |
+| `refusal` | `null`, or the `message` and its `reason`: `not-settled`, `new-error`, `changed` when the file changed meanwhile, or `not-written` |
+| `written` | whether the file on disk changed |
+| `revision-before`, `revision-after` | the states of the files, as the [`revision`](#mcp-server) of the server |
+| `fixes` | the `code` and `message` of each fix, in the order they were made |
+| `changes` | the places of the changed lines in the fixed text |
+| `diff` | from the original to the fixed text, also when the fixes are refused |
+| `text` | the fixed text of an unsaved buffer of the server, else `null` |
 
 `outcome` says what came of the run, and each value has its exit code. The text
 output uses the same codes.
@@ -194,7 +316,7 @@ output uses the same codes.
 | `outcome` | Exit code | `payload` |
 | - | - | - |
 | `success` | `0` | the answer |
-| `partial` | `0` | the answer; errors in the project leave some of it `unconfirmed` or `unknown` |
+| `partial` | `0` | the answer; errors in the project leave some of it `unconfirmed` or `unknown`, or `fix` or `init --claude` left something to do |
 | `missing` | `1` | `candidates`: the nearest names, maybe none |
 | `ambiguous` | `1` | `candidates`: the full names to choose from |
 | `invalid` | `2` | `null`: wrong options, a project that cannot be loaded, or an `AGENTS.md` that cannot be edited |
@@ -249,6 +371,7 @@ to `args`.
 | `flick_diagnostics` | `path`, `limit` | `diagnostics` of a file or of the whole project, errors first |
 | `flick_code_actions` | a target, `end-line`, `end-column`, `limit` | `actions`: the fixes available there with their `edits`, none of them applied |
 | `flick_buffer` | `path`, `text` | reads `text` instead of the file until the same call without `text` |
+| `flick_fix` | `path`, `preview`, `revision`, `hook` | only with `--allow-fix`: makes the [safe fixes](#safe-fixes-after-an-edit) of the file and answers as [`flick agent --json fix`](#json) |
 
 A target is a `path` with a `line` and a `column`, or a `symbol`: the name of a
 declaration as `--symbol` of `flick agent context` takes it. `path` beside
@@ -266,7 +389,7 @@ are new:
 - `revision` names the state of the files the answer was computed from. Equal
   revisions mean equal files; it is `null` when no file was read;
 - `omitted-diagnostics` counts the errors that `diagnostics` leaves out. An
-  answer with the outcome `partial` names at most five.
+  answer with the outcome `partial` names at most five, one of `flick_fix` 40.
 
 A list has at most 40 entries, or `limit`, and the field `omitted-…` beside it
 counts the rest. The one text item of a tool result holds the same object as
@@ -281,13 +404,25 @@ text over a file, and the other tools then answer as if it were saved: call it
 with the new text, ask `flick_diagnostics`, and call it again without `text` to
 return to the disk.
 
+### Fixing a file
+
+`flick_fix` is there only when the server runs as
+`flick mcp --stdio --allow-fix`. With `preview` it returns the same answer and
+changes nothing. With `revision`, the one of an earlier answer about the file,
+it is `invalid` once the files have changed since. When `flick_buffer` holds
+unsaved text of the file, that text is fixed and returned in `text`, and the
+disk stays as it is.
+
+`hook` is for a [hook](#in-claude-code) that runs after an edit has saved the
+file: the text of a buffer is dropped, and the answer has the form of the hook.
+
 ### What the server may do
 
 - It reads the workspace or project of the working directory, or the one of
   `--project`. A path outside it is `invalid`, also through a symbolic link.
-- It changes no files, runs no code of the project and applies no fix; only the
-  compiler's own cache, outside the project, is written. A tool that changes
-  files would need a flag of the command that allows it; there is none now.
+- It runs no code of the project and changes no files, except that with
+  `--allow-fix` `flick_fix` writes the file it is given. The compiler's own
+  cache, outside the project, is written too.
 - Buffers belong to one client and end with it: every client starts its own
   server.
 - stdout carries only the protocol, one JSON-RPC message per line, and logs go

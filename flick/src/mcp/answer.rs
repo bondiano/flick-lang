@@ -59,18 +59,23 @@ impl From<Stop> for Refusal {
 
 /// What a question found.
 pub struct Found {
-    payload: Value,
+    pub payload: Value,
+    pub partial: bool,
     /// The first of the errors that leave it incomplete, as JSON.
-    errors: Vec<Value>,
-    omitted: usize,
+    pub errors: Vec<Value>,
+    pub omitted: usize,
+    /// The whole result, for a caller that reads no envelope.
+    pub bare: Option<Value>,
 }
 
 impl From<Value> for Found {
     fn from(payload: Value) -> Self {
         Self {
             payload,
+            partial: false,
             errors: Vec::new(),
             omitted: 0,
+            bare: None,
         }
     }
 }
@@ -140,10 +145,12 @@ impl Question<'_> {
         let omitted = limit(&mut errors, REASONS);
         Found {
             payload,
+            partial: !errors.is_empty(),
             errors: (errors.into_iter())
                 .map(|(snapshot, d)| self.event(snapshot, d))
                 .collect(),
             omitted,
+            bare: None,
         }
     }
 
@@ -154,28 +161,33 @@ impl Question<'_> {
             renderers::json_events(&snapshot.sources, slice::from_ref(diagnostic))
                 .map(|event| json!(event))
                 .collect();
-        self.position(&mut event);
+        self.position(snapshot, &mut event);
         event[0].take()
     }
 
     /// Shows each path from the working directory and says where on its line
-    /// each range starts.
-    fn position(&self, value: &mut Value) {
+    /// each range starts, in the text `snapshot` read.
+    fn position(&self, snapshot: &Snapshot, value: &mut Value) {
         match value {
-            Value::Array(items) => items.iter_mut().for_each(|item| self.position(item)),
+            Value::Array(items) => {
+                for item in items {
+                    self.position(snapshot, item);
+                }
+            }
             Value::Object(fields) => {
                 let path = fields.get("path").and_then(Value::as_str);
                 if let Some(path) = path.map(PathBuf::from) {
                     let start = (fields.get("range"))
                         .and_then(|range| u32::try_from(range["start"].as_u64()?).ok());
-                    if let (Some(start), Some(text)) = (start, self.session.text(&path)) {
-                        let place = context::place("", &text, (start, start));
+                    let read = (snapshot.sources.files()).find(|s| Path::new(&s.path) == path);
+                    if let (Some(start), Some(source)) = (start, read) {
+                        let place = context::place("", &source.text, (start, start));
                         fields.insert("line".to_owned(), place.line.into());
                         fields.insert("column".to_owned(), place.column.into());
                     }
                     fields.insert("path".to_owned(), self.paths.shown(&path).into());
                 }
-                fields.values_mut().for_each(|field| self.position(field));
+                (fields.values_mut()).for_each(|field| self.position(snapshot, field));
             }
             _ => {}
         }
@@ -186,12 +198,15 @@ impl Question<'_> {
     pub fn result(&self, command: &str, found: Result<Found, Refusal>) -> Option<Value> {
         let mut omitted_diagnostics = 0;
         let (outcome, payload, diagnostics) = match found {
+            Ok(Found {
+                bare: Some(result), ..
+            }) => return Some(result),
             Ok(found) => {
                 omitted_diagnostics = found.omitted;
-                let outcome = if found.errors.is_empty() {
-                    Outcome::Success
-                } else {
+                let outcome = if found.partial {
                     Outcome::Partial
+                } else {
+                    Outcome::Success
                 };
                 (outcome, Some(found.payload), found.errors)
             }
@@ -222,14 +237,20 @@ impl Question<'_> {
             payload,
             diagnostics,
         };
-        // clients that do not read `structuredContent` get the same object
-        let text = serde_json::to_string(&envelope).expect("an answer serializes");
-        Some(json!({
-            "content": [{ "type": "text", "text": text }],
-            "structuredContent": envelope,
-            "isError": !matches!(outcome, Outcome::Success | Outcome::Partial),
-        }))
+        let answered = matches!(outcome, Outcome::Success | Outcome::Partial);
+        Some(content(&envelope, !answered))
     }
+}
+
+/// The result of a tool call that answers `value`.
+pub fn content(value: &impl Serialize, is_error: bool) -> Value {
+    // clients that do not read `structuredContent` get the same object
+    let text = serde_json::to_string(value).expect("an answer serializes");
+    json!({
+        "content": [{ "type": "text", "text": text }],
+        "structuredContent": value,
+        "isError": is_error,
+    })
 }
 
 /// The list `name` of a payload and how many items it leaves out.

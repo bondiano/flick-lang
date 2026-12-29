@@ -2,6 +2,8 @@
 //! direction, over the two modules of the `flick agent` tests. No model and
 //! no network.
 
+#[path = "mcp_command/fix.rs"]
+mod fix;
 #[path = "mcp_command/freshness.rs"]
 mod freshness;
 #[path = "mcp_command/parity.rs"]
@@ -30,7 +32,11 @@ struct Mcp {
 impl Mcp {
     /// A server after its handshake.
     fn start(dir: &Path) -> Self {
-        let mut mcp = Self::spawn(dir, &[]);
+        Self::greeted(dir, &[])
+    }
+
+    fn greeted(dir: &Path, args: &[&str]) -> Self {
+        let mut mcp = Self::spawn(dir, args);
         let hello = json!({
             "protocolVersion": "2025-11-25",
             "capabilities": {},

@@ -20,7 +20,7 @@ pub struct Tool {
     required: usize,
 }
 
-const TOOLS: [Tool; 8] = [
+const TOOLS: [Tool; 9] = [
     Tool {
         name: "flick_hover",
         description: "The type, effects and documentation of a name or expression.",
@@ -77,10 +77,19 @@ const TOOLS: [Tool; 8] = [
         takes: &["path", "text"],
         required: 1,
     },
+    Tool {
+        name: FIX,
+        description: "Applies the safe fixes of `flick check --fix` to the file `path` and checks it again: all of them, or none when they bring a new error. Never edits a signature. Returns the diff and what is left to repair. Fixes the unsaved text of a file that `flick_buffer` holds, and returns it.",
+        takes: &["path", "preview", "revision", "hook"],
+        required: 1,
+    },
 ];
 
 /// The one tool that changes what the others answer.
 pub const BUFFER: &str = "flick_buffer";
+
+/// The one tool that writes a file, listed only when the command allows it.
+const FIX: &str = "flick_fix";
 
 fn schema(argument: &str) -> Value {
     let (kind, description) = match argument {
@@ -95,6 +104,15 @@ fn schema(argument: &str) -> Value {
         ),
         "query" => ("string", "Letters of a name; every name without it."),
         "text" => ("string", "The whole unsaved text of the file."),
+        "preview" => ("boolean", "Return the same answer and change nothing."),
+        "revision" => (
+            "string",
+            "Fail unless the files are still at this `revision` of an answer about the file.",
+        ),
+        "hook" => (
+            "boolean",
+            "Answer as a hook that runs after an edit, not as a tool.",
+        ),
         _ => (
             "integer",
             "The longest list to return, 40 by default; the answer counts the rest.",
@@ -105,36 +123,6 @@ fn schema(argument: &str) -> Value {
         schema["minimum"] = usize::from(argument != "limit").into();
     }
     schema
-}
-
-/// `tools/list`.
-pub fn list() -> Vec<Value> {
-    let tool = |tool: &Tool| {
-        let properties: Map<String, Value> = (tool.takes.iter())
-            .map(|argument| ((*argument).to_owned(), schema(argument)))
-            .collect();
-        json!({
-            "name": tool.name,
-            "description": tool.description,
-            "inputSchema": {
-                "type": "object",
-                "properties": properties,
-                "required": tool.takes[..tool.required],
-                "additionalProperties": false,
-            },
-            "annotations": {
-                "readOnlyHint": tool.name != BUFFER,
-                "destructiveHint": false,
-                "idempotentHint": true,
-                "openWorldHint": false,
-            },
-        })
-    };
-    TOOLS.iter().map(tool).collect()
-}
-
-pub fn find(name: &str) -> Option<&'static Tool> {
-    TOOLS.iter().find(|tool| tool.name == name)
 }
 
 /// The arguments of every tool.
@@ -150,6 +138,9 @@ pub struct Arguments {
     pub query: Option<String>,
     pub text: Option<String>,
     pub limit: Option<usize>,
+    pub preview: Option<bool>,
+    pub revision: Option<String>,
+    pub hook: Option<bool>,
 }
 
 impl Arguments {
@@ -172,20 +163,64 @@ impl Arguments {
 pub struct Tools {
     session: Session,
     paths: Paths,
+    allow_fix: bool,
 }
 
 impl Tools {
-    pub fn new(root: PathBuf, cwd: PathBuf) -> Self {
+    pub fn new(root: PathBuf, cwd: PathBuf, allow_fix: bool) -> Self {
         Self {
             session: Session::new(root.clone()),
             paths: Paths { root, cwd },
+            allow_fix,
         }
+    }
+
+    /// `tools/list`.
+    pub fn list(&self) -> Vec<Value> {
+        let tool = |tool: &Tool| {
+            let properties: Map<String, Value> = (tool.takes.iter())
+                .map(|argument| ((*argument).to_owned(), schema(argument)))
+                .collect();
+            json!({
+                "name": tool.name,
+                "description": tool.description,
+                "inputSchema": {
+                    "type": "object",
+                    "properties": properties,
+                    "required": tool.takes[..tool.required],
+                    "additionalProperties": false,
+                },
+                "annotations": {
+                    "readOnlyHint": ![BUFFER, FIX].contains(&tool.name),
+                    "destructiveHint": tool.name == FIX,
+                    "idempotentHint": true,
+                    "openWorldHint": false,
+                },
+            })
+        };
+        let listed = |tool: &&Tool| self.allow_fix || tool.name != FIX;
+        TOOLS.iter().filter(listed).map(tool).collect()
+    }
+
+    /// The tool `name`, or why there is none.
+    pub fn find(&self, name: &str) -> Result<&'static Tool, String> {
+        if name == FIX && !self.allow_fix {
+            return Err(format!(
+                "`{FIX}` changes files: start the server as `flick mcp --stdio --allow-fix`"
+            ));
+        }
+        (TOOLS.iter().find(|tool| tool.name == name)).ok_or_else(|| format!("no tool `{name}`"))
     }
 
     /// What a client tells its model about the server.
     pub fn instructions(&self) -> String {
+        let writes = if self.allow_fix {
+            format!("only `{FIX}` writes, and only the file it is given")
+        } else {
+            "nothing is written".to_owned()
+        };
         format!(
-            "Answers about the Flick code in `{}` from the compiler's own analysis: types, definitions, references and diagnostics. Files are read again before every answer, and nothing is written. Name a declaration with `symbol`, or a position with `path`, `line` and `column`. To check an edit before writing it, give its text to `{BUFFER}`.",
+            "Answers about the Flick code in `{}` from the compiler's own analysis: types, definitions, references and diagnostics. Files are read again before every answer, and {writes}. Name a declaration with `symbol`, or a position with `path`, `line` and `column`. To check an edit before writing it, give its text to `{BUFFER}`.",
             self.paths.root.display()
         )
     }
@@ -229,6 +264,7 @@ impl Question<'_> {
             "flick_symbols" => self.symbols(&asked),
             "flick_diagnostics" => self.diagnostics(&asked),
             "flick_code_actions" => self.code_actions(&asked),
+            FIX => self.fix(&asked),
             _ => self.buffer(&asked),
         }
     }
@@ -243,7 +279,7 @@ mod tests {
     #[test]
     fn a_panic_is_an_answer() {
         let root = env::temp_dir();
-        let mut tools = Tools::new(root.clone(), root);
+        let mut tools = Tools::new(root.clone(), root, false);
         let mut question = Question {
             session: &mut tools.session,
             paths: &tools.paths,

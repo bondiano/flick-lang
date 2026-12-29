@@ -9,7 +9,7 @@
     "schema-version": { "const": 1 },
     "command": {
       "description": "The subcommand, null when the arguments name none.",
-      "enum": ["context", "init", null]
+      "enum": ["context", "init", "fix", null]
     },
     "outcome": {
       "description": "Exit code 0 for success and partial, 1 for missing and ambiguous, 2 for invalid, 3 for internal.",
@@ -20,6 +20,7 @@
       "oneOf": [
         { "$ref": "#/$defs/context" },
         { "$ref": "#/$defs/init" },
+        { "$ref": "#/$defs/fix" },
         { "$ref": "#/$defs/candidates" },
         { "type": "null" }
       ]
@@ -179,7 +180,93 @@
           "description": "false with `--dry-run` and when nothing changes.",
           "type": "boolean"
         },
-        "diff": { "description": "A unified diff, empty when nothing changes.", "type": "string" }
+        "diff": { "description": "A unified diff, empty when nothing changes.", "type": "string" },
+        "claude": {
+          "description": "The settings `--claude` adds, only with it. A file that was left alone is not here: its diagnostic says what to add by hand, and the outcome is partial.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/setting" }
+        }
+      }
+    },
+    "setting": {
+      "type": "object",
+      "required": ["path", "action", "written", "diff"],
+      "properties": {
+        "path": { "type": "string" },
+        "action": {
+          "description": "added: the file had other settings, which stay as they are.",
+          "enum": ["created", "added", "unchanged"]
+        },
+        "written": { "type": "boolean" },
+        "diff": { "type": "string" }
+      }
+    },
+    "fix": {
+      "description": "The answer of `fix`. `diagnostics` of the value holds what is left in the file, and the errors of the modules that import it.",
+      "type": "object",
+      "required": [
+        "path",
+        "result",
+        "refusal",
+        "written",
+        "revision-before",
+        "revision-after",
+        "fixes",
+        "changes",
+        "diff",
+        "text"
+      ],
+      "properties": {
+        "path": { "type": "string" },
+        "result": {
+          "description": "What was done, or with `--preview` would be. unchanged: no fix is safe. refused: none of the fixes is made.",
+          "enum": ["fixed", "unchanged", "refused"]
+        },
+        "refusal": {
+          "description": "null unless refused.",
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["reason", "message"],
+              "properties": {
+                "reason": {
+                  "description": "not-settled: each pass left another fix to make. new-error: the fixed text has an error the original has not. changed: the file changed meanwhile. not-written: the disk did not take it.",
+                  "enum": ["not-settled", "new-error", "changed", "not-written"]
+                },
+                "message": { "type": "string" }
+              }
+            },
+            { "type": "null" }
+          ]
+        },
+        "written": {
+          "description": "Whether the file on disk changed.",
+          "type": "boolean"
+        },
+        "revision-before": { "description": "The files the fix started from.", "type": "string" },
+        "revision-after": { "type": "string" },
+        "fixes": {
+          "description": "In the order they were made.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["code", "message"],
+            "properties": { "code": { "type": "string" }, "message": { "type": "string" } }
+          }
+        },
+        "changes": {
+          "description": "The changed lines, in the fixed text.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/place" }
+        },
+        "diff": {
+          "description": "A unified diff from the original to the fixed text, also of fixes that are refused.",
+          "type": "string"
+        },
+        "text": {
+          "description": "The fixed text of an unsaved buffer of `flick mcp`, else null.",
+          "type": ["string", "null"]
+        }
       }
     },
     "candidates": {
