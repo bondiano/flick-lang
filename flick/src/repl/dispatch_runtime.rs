@@ -8,13 +8,19 @@ use std::sync::atomic::Ordering;
 
 use super::dispatch::{finish_response, record_error, write_error_message, write_notices};
 use super::engine::ReplEngine;
+use super::spinner::{WaitSpinner, with_spinner};
 use super::{DispatchOutcome, DispatchState, InterruptHandle};
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "REPL runtime command dispatch state"
+)]
 #[allow(clippy::too_many_lines)]
 pub(super) fn dispatch_runtime_command<E, WOut, WErr>(
     engine: &mut E,
     cmd: &str,
     rest: &str,
+    spinner: WaitSpinner,
     state: &mut DispatchState,
     stdout: &mut WOut,
     stderr: &mut WErr,
@@ -32,7 +38,9 @@ where
                 return Ok(record_error(state));
             }
             interrupt.store(false, Ordering::Release);
-            let outcome = engine.handle(rest, Arc::clone(interrupt));
+            let outcome = with_spinner(spinner, "evaluating", || {
+                engine.handle(rest, Arc::clone(interrupt))
+            });
             interrupt.store(false, Ordering::Release);
             write_notices(engine.replay_notices(), stderr)?;
             finish_response(
@@ -50,7 +58,9 @@ where
                 return Ok(record_error(state));
             }
             interrupt.store(false, Ordering::Release);
-            let outcome = engine.provide(rest, Arc::clone(interrupt));
+            let outcome = with_spinner(spinner, "evaluating", || {
+                engine.provide(rest, Arc::clone(interrupt))
+            });
             interrupt.store(false, Ordering::Release);
             write_notices(engine.replay_notices(), stderr)?;
             finish_response(
@@ -96,7 +106,8 @@ where
                 stdout.flush()?;
                 return Ok(DispatchOutcome::Continue);
             }
-            let outcome = engine.switch_backend(rest);
+            let outcome =
+                with_spinner(spinner, "switching backend", || engine.switch_backend(rest));
             write_notices(engine.replay_notices(), stderr)?;
             finish_response(engine, outcome, None, state, stdout, stderr)
         }
@@ -105,7 +116,7 @@ where
                 write_error_message(state, stderr, "usage: :restart")?;
                 return Ok(record_error(state));
             }
-            let outcome = engine.restart();
+            let outcome = with_spinner(spinner, "restarting", || engine.restart());
             write_notices(engine.replay_notices(), stderr)?;
             finish_response(engine, outcome, None, state, stdout, stderr)
         }
@@ -119,7 +130,9 @@ where
                 return Ok(record_error(state));
             }
             interrupt.store(false, Ordering::Release);
-            let outcome = engine.rerun(id, Arc::clone(interrupt));
+            let outcome = with_spinner(spinner, "running", || {
+                engine.rerun(id, Arc::clone(interrupt))
+            });
             interrupt.store(false, Ordering::Release);
             write_notices(engine.replay_notices(), stderr)?;
             finish_response(
@@ -133,7 +146,9 @@ where
         }
         ":compare" => {
             interrupt.store(false, Ordering::Release);
-            let outcome = engine.compare(rest, Arc::clone(interrupt));
+            let outcome = with_spinner(spinner, "comparing", || {
+                engine.compare(rest, Arc::clone(interrupt))
+            });
             interrupt.store(false, Ordering::Release);
             finish_response(
                 engine,
@@ -146,7 +161,9 @@ where
         }
         ":time" => {
             interrupt.store(false, Ordering::Release);
-            let outcome = engine.measure_time(rest, Arc::clone(interrupt));
+            let outcome = with_spinner(spinner, "timing", || {
+                engine.measure_time(rest, Arc::clone(interrupt))
+            });
             interrupt.store(false, Ordering::Release);
             write_notices(engine.replay_notices(), stderr)?;
             finish_response(
@@ -160,7 +177,9 @@ where
         }
         ":test" => {
             interrupt.store(false, Ordering::Release);
-            let outcome = engine.run_tests(rest, Arc::clone(interrupt));
+            let outcome = with_spinner(spinner, "testing", || {
+                engine.run_tests(rest, Arc::clone(interrupt))
+            });
             interrupt.store(false, Ordering::Release);
             finish_response(
                 engine,
@@ -173,7 +192,9 @@ where
         }
         ":alloc" => {
             interrupt.store(false, Ordering::Release);
-            let outcome = engine.measure_alloc(rest, Arc::clone(interrupt));
+            let outcome = with_spinner(spinner, "measuring", || {
+                engine.measure_alloc(rest, Arc::clone(interrupt))
+            });
             interrupt.store(false, Ordering::Release);
             write_notices(engine.replay_notices(), stderr)?;
             finish_response(
@@ -187,7 +208,9 @@ where
         }
         ":profile" => {
             interrupt.store(false, Ordering::Release);
-            let outcome = engine.measure_profile(rest, Arc::clone(interrupt));
+            let outcome = with_spinner(spinner, "profiling", || {
+                engine.measure_profile(rest, Arc::clone(interrupt))
+            });
             interrupt.store(false, Ordering::Release);
             write_notices(engine.replay_notices(), stderr)?;
             finish_response(

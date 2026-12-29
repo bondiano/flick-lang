@@ -63,6 +63,12 @@ impl FnLower<'_> {
         rethrow_err: Option<(&str, &str)>,
         tail_ret: Option<LlvmType>,
     ) -> Result<LlvmVal, CodegenError> {
+        if rethrow_err.is_none()
+            && let Some(fused) =
+                self.try_lower_match_owned_slice_get(scrut, arms, whole, live_after, tail_ret)?
+        {
+            return Ok(fused);
+        }
         let mut arms_live = live_after.clone();
         for arm in arms {
             if let Some(g) = &arm.guard {

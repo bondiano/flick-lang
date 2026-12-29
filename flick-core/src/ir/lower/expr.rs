@@ -411,13 +411,16 @@ impl Lower<'_> {
         // the arguments that are the elements of the list the function takes last
         let gathered = self.typing.gathered.get(&(start, end)).copied();
         let alone = gathered.map_or(args.len(), |at| at.min(args.len()));
-        let (mut func, skip) = if alone >= 2
-            && let Some(borrow) = self.lower_storage_borrow(start, &args)
-        {
-            (borrow, 2)
-        } else {
-            (self.expr(head), 0)
-        };
+        let (mut func, skip) =
+            if let Some((sb, consumed)) = self.lower_stack_buffer_call(start, &args) {
+                (sb, consumed)
+            } else if alone >= 2
+                && let Some(borrow) = self.lower_storage_borrow(start, &args)
+            {
+                (borrow, 2)
+            } else {
+                (self.expr(head), 0)
+            };
         for (i, arg) in args[skip..alone].iter().enumerate() {
             let i = i + skip;
             let key = (start, arg.range().1);

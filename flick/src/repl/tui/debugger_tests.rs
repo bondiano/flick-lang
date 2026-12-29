@@ -149,30 +149,115 @@ fn the_frame_shows_where_it_stopped_its_values_and_panes_to_click() {
 }
 
 #[test]
-fn a_step_sweeps_its_instruction_then_settles_into_the_frame() {
+fn opening_does_not_animate_and_stepping_sweeps_instruction_and_changed_registers() {
+    let mut model = Debugger::paused("fact 3", snapshot(0));
+    let mut terminal = Terminal::new(TestBackend::new(120, 24)).expect("test terminal");
+    let mut motion = Motion::new(true);
+    let start = Instant::now();
+    let still = colored(&mut terminal, &model, None);
+    let opening = colored(&mut terminal, &model, Some((&mut motion, start)));
+    assert_eq!(opening, still, "opening the debugger has no coalesce");
+    assert!(!motion.running());
+
+    // step mutates r0 while leaving local `n` unchanged
+    motion.before(&model);
+    let mut next = snapshot(1);
+    next.registers = vec![(0, "2".to_owned()), (1, "1".to_owned())];
+    next.stop = Some(StopReason::Step);
+    update(&mut model, paused(next));
+    let still = colored(&mut terminal, &model, None);
+    let animated = colored(&mut terminal, &model, Some((&mut motion, start)));
+    assert_ne!(
+        animated, still,
+        "the step sweeps the row and highlights mutated registers"
+    );
+    let text = screen_text(&terminal);
+    assert!(
+        text.contains("◆ r0"),
+        "changed register gets amber gutter marker:\n{text}"
+    );
+    assert!(
+        text.contains("◆ r1"),
+        "new register gets amber gutter marker:\n{text}"
+    );
+    assert!(
+        !text.contains("◆ n = 3"),
+        "unchanged local is not marked:\n{text}"
+    );
+
+    let done = start + Duration::from_secs(1);
+    assert_eq!(
+        colored(&mut terminal, &model, Some((&mut motion, done))),
+        still
+    );
+    assert!(!motion.running());
+
+    let mut plain = Motion::new(false);
+    plain.before(&model);
+    assert!(!plain.running());
+}
+
+#[test]
+fn running_pulses_stop_flashes_and_completion_flashes_border_without_hiding_output() {
     let mut model = Debugger::paused("fact 3", snapshot(0));
     let mut terminal = Terminal::new(TestBackend::new(120, 24)).expect("test terminal");
     let mut motion = Motion::new(true);
     let start = Instant::now();
     colored(&mut terminal, &model, Some((&mut motion, start)));
-    let later = start + Duration::from_secs(1);
-    colored(&mut terminal, &model, Some((&mut motion, later)));
-    assert!(!motion.running());
 
+    // running pulses the status badge continuously until paused
     motion.before(&model);
-    update(&mut model, paused(snapshot(1)));
-    let still = colored(&mut terminal, &model, None);
-    let swept = colored(&mut terminal, &model, Some((&mut motion, later)));
-    assert_ne!(swept, still, "the step sweeps the row it stopped at");
-    let done = later + Duration::from_secs(1);
-    assert_eq!(
-        colored(&mut terminal, &model, Some((&mut motion, done))),
-        still
-    );
+    update(&mut model, Msg::Toggle);
+    assert!(model.running);
+    let still_running = colored(&mut terminal, &model, None);
+    colored(&mut terminal, &model, Some((&mut motion, start)));
+    assert!(motion.running());
+    let mid = start + Duration::from_millis(350);
+    let pulsed = colored(&mut terminal, &model, Some((&mut motion, mid)));
+    assert_ne!(pulsed, still_running, "Running status badge pulses");
 
-    let mut plain = Motion::new(false);
-    plain.before(&model);
-    assert!(!plain.running());
+    // pausing cancels the continuous pulse and a new notable stop flashes
+    motion.before(&model);
+    update(&mut model, Msg::Toggle);
+    let mut hit = snapshot(2);
+    hit.stop = Some(StopReason::Breakpoint(2));
+    update(&mut model, paused(hit));
+    let still_hit = colored(&mut terminal, &model, None);
+    let flashed_stop = colored(&mut terminal, &model, Some((&mut motion, mid)));
+    assert_ne!(flashed_stop, still_hit, "breakpoint stop flashes");
+    let settled_at = mid + Duration::from_secs(1);
+    assert_eq!(
+        colored(&mut terminal, &model, Some((&mut motion, settled_at))),
+        still_hit
+    );
+    assert!(!motion.running(), "pulse cancelled cleanly when paused");
+
+    // finishing keeps the output text immediately readable while flashing border/status
+    motion.before(&model);
+    let finished = EngineResponse::Output {
+        stdout: String::new(),
+        result: Some("6 : Int".to_owned()),
+    };
+    update(
+        &mut model,
+        Msg::Reply(Box::new(Ok(DebugState::Finished(finished)))),
+    );
+    let still_done = colored(&mut terminal, &model, None);
+    let on_finish = colored(&mut terminal, &model, Some((&mut motion, settled_at)));
+    assert_ne!(
+        on_finish, still_done,
+        "completion flashes output border and status"
+    );
+    assert!(
+        screen_text(&terminal).contains("6 : Int"),
+        "output text is readable immediately on frame 0"
+    );
+    let after_finish = settled_at + Duration::from_secs(1);
+    assert_eq!(
+        colored(&mut terminal, &model, Some((&mut motion, after_finish))),
+        still_done
+    );
+    assert!(!motion.running());
 }
 
 fn frames(terminal: &mut Terminal<TestBackend>, model: &Debugger, color: bool) -> Drawn {

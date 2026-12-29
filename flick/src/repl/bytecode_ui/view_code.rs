@@ -33,7 +33,7 @@ pub(super) fn code(
     if area.width < FUNCTION_SPLIT {
         areas.code = area;
         match model.focus {
-            Focus::Functions => functions(frame, area, model, palette, mouse),
+            Focus::Functions => functions(frame, area, model, palette, mouse, areas),
             Focus::Instructions => instructions(frame, area, model, palette, mouse, areas),
         }
         return;
@@ -50,11 +50,11 @@ pub(super) fn code(
     ])
     .spacing(1)
     .areas(area);
-    functions(frame, sidebar, model, palette, mouse);
+    functions(frame, sidebar, model, palette, mouse, areas);
     instructions(frame, content, model, palette, mouse, areas);
     areas.code = content;
     if detail > 0 {
-        details(frame, aside, model, palette);
+        details(frame, aside, model, palette, areas);
         areas.code = content.union(aside);
     }
 }
@@ -65,6 +65,7 @@ fn functions(
     model: &mut Model<'_>,
     palette: Palette,
     mouse: &mut MouseMap,
+    areas: &mut Areas,
 ) {
     let focused = model.focus == Focus::Functions;
     mouse.click(
@@ -117,6 +118,7 @@ fn functions(
         })
         .collect::<Vec<_>>();
     draw_rows(frame, inner, lines, model.functions.column, "No functions.");
+    areas.selected_function = chosen;
     highlight(frame, chosen, palette);
     scrollbar(frame, area, (visible.len(), top, inner.height), palette);
 }

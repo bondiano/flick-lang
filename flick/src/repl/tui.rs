@@ -2,7 +2,9 @@
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(feature = "vm")]
+use std::time::Instant;
 
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
@@ -133,7 +135,6 @@ fn event_loop(
 ) -> io::Result<Option<String>> {
     #[cfg(not(feature = "vm"))]
     let _ = &engine;
-    let mut motion = inspector::Motion::new(state.color);
     let mut drawn = inspector::Drawn::default();
     #[cfg(feature = "vm")]
     let mut stepping = debugger::Motion::new(state.color);
@@ -145,14 +146,13 @@ fn event_loop(
             return Ok(None);
         }
         #[cfg(feature = "vm")]
-        let moving = motion.running() || stepping.running();
+        let moving = stepping.running();
         #[cfg(not(feature = "vm"))]
-        let moving = motion.running();
+        let moving = false;
         if redraw || screen.running() || moving {
             terminal.draw(|frame| match screen {
                 Screen::Inspector(model) => {
                     drawn = inspector::draw(frame, model, state.color);
-                    motion.render(frame, model, &drawn, Instant::now());
                 }
                 #[cfg(feature = "vm")]
                 Screen::Debugger(model) => {
@@ -178,7 +178,6 @@ fn event_loop(
             match screen {
                 Screen::Inspector(model) => {
                     if let Some(msg) = inspector::message(&event, &drawn) {
-                        motion.before(model);
                         redraw = true;
                         let command = inspector::update(model, msg);
                         #[cfg(feature = "vm")]

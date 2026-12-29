@@ -1,0 +1,22 @@
+// Portable bounded frame storage (`Buffer.Frame`, `VmFrame`) and ordinary `Buffer`
+// remain legal on every target, including JavaScript.
+module App.FrameBuffers exposing (exact_fit, budget_too_small)
+
+import Arena
+import Buffer exposing (Size)
+import Buffer.Frame as Frame
+import Option
+
+four : Size 4
+let four = Buffer.double (Buffer.double Buffer.one)
+
+exact_fit : Unit -> Result Arena.Failure Int
+let exact_fit () =
+  Frame.with_frame 4112 { element = Arena.i32; align = 16; capacity = four } 3 (fun fb ->
+    let _ = Frame.set fb 0 10
+    Option.with_default 0 (Frame.get fb 0)
+  )
+
+budget_too_small : Unit -> Result Arena.Failure Int
+let budget_too_small () =
+  Frame.with_frame 4111 { element = Arena.i32; align = 16; capacity = four } 3 (Frame.length _)

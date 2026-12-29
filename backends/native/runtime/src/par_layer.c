@@ -9,6 +9,7 @@
 #include "flick_native_effect.h"
 #include "flick_native_posix.h"
 #include "flick_par_internal.h"
+#include "flick_par_pool.h"
 
 #ifndef __wasm__
 #include <pthread.h>
@@ -203,7 +204,11 @@ static void *build_layer_memoized(flick_layer_t *l, flick_memo_map_t *memo) {
         pthread_mutex_lock(&m->mu);
         for (memo_entry_t *e = m->head; e != NULL; e = e->next) {
             if (e->layer_key == (void *)l) {
-                while (!e->built) { pthread_cond_wait(&e->cv, &m->mu); }
+                if (!e->built) {
+                    flick_par_pool_enter_blocking();
+                    while (!e->built) { pthread_cond_wait(&e->cv, &m->mu); }
+                    flick_par_pool_leave_blocking();
+                }
                 int32_t failed = e->failed;
                 void *ctx = e->ctx;
                 uint64_t eb = e->err_bits;

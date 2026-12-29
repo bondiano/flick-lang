@@ -46,6 +46,7 @@ flick_array_t *flick_list_reverse(const flick_array_t *xs) {
     out->elem_drop = xs->elem_drop;
     out->elem_retain = xs->elem_retain;
     out->elem_box = xs->elem_box;
+    out->elem_unbox = xs->elem_unbox;
     if (n == 0u) return out;
     if (ek == (uint32_t)FLICK_ELEM_PTR) {
         flick_header_t *const *src = (flick_header_t *const *)xs->data;
@@ -336,6 +337,10 @@ void flick_array_set_box(flick_array_t *arr, flick_elem_box_fn elem_box) {
     if (arr != NULL) arr->elem_box = elem_box;
 }
 
+void flick_array_set_unbox(flick_array_t *arr, flick_elem_unbox_fn elem_unbox) {
+    if (arr != NULL) arr->elem_unbox = elem_unbox;
+}
+
 void flick_array_set_len(flick_array_t *arr, uint32_t new_len) {
     if (arr != NULL && arr->owner == NULL && new_len <= arr->cap) {
         arr->len = new_len;
@@ -376,4 +381,71 @@ flick_header_t *flick_ref_get_ptr(const flick_ref_t *ref) {
 
 void flick_ref_set_ptr(flick_ref_t *ref, flick_header_t *next_val) {
     flick_ref_set(ref, next_val != NULL ? flick_val_obj(next_val) : flick_val_unit());
+}
+
+flick_array_t *flick_list_concat(const flick_array_t *xss) {
+    if (xss == NULL || xss->len == 0u || xss->data == NULL
+        || xss->elem_kind != (uint32_t)FLICK_ELEM_PTR) {
+        return flick_array_new(0u, 0u, 4u, (uint32_t)FLICK_ELEM_SCALAR, FLICK_TAG_LIST);
+    }
+    const flick_array_t *const *chunks = (const flick_array_t *const *)xss->data;
+    const flick_array_t *proto = NULL;
+    uint32_t total = 0u;
+    int same = 1;
+    for (uint32_t i = 0u; i < xss->len; ++i) {
+        const flick_array_t *c = chunks[i];
+        if (c == NULL || c->len == 0u || c->data == NULL) continue;
+        total += c->len;
+        if (proto == NULL) {
+            proto = c;
+        } else if (c->elem_kind != proto->elem_kind || c->elem_size != proto->elem_size
+                   || c->elem_drop != proto->elem_drop || c->elem_retain != proto->elem_retain) {
+            same = 0;
+        }
+    }
+    if (proto == NULL || total == 0u) {
+        return flick_array_new(0u, 0u, 4u, (uint32_t)FLICK_ELEM_SCALAR, FLICK_TAG_LIST);
+    }
+    if (same) {
+        flick_array_t *out = flick_array_new(total, total, proto->elem_size, proto->elem_kind, FLICK_TAG_LIST);
+        if (out == NULL) return NULL;
+        out->elem_drop = proto->elem_drop;
+        out->elem_retain = proto->elem_retain;
+        out->elem_box = proto->elem_box;
+        out->elem_unbox = proto->elem_unbox;
+        uint32_t pos = 0u;
+        for (uint32_t i = 0u; i < xss->len; ++i) {
+            const flick_array_t *c = chunks[i];
+            if (c == NULL || c->len == 0u || c->data == NULL) continue;
+            uint8_t *dst = out->data + (size_t)pos * (size_t)proto->elem_size;
+            lo_memcpy(dst, c->data, (size_t)c->len * (size_t)proto->elem_size);
+            if (proto->elem_kind == (uint32_t)FLICK_ELEM_PTR) {
+                flick_header_t **ptrs = (flick_header_t **)dst;
+                for (uint32_t j = 0u; j < c->len; ++j) {
+                    if (ptrs[j] != NULL) (void)flick_rc_retain(ptrs[j]);
+                }
+            } else if (proto->elem_kind == (uint32_t)FLICK_ELEM_AGG_MANAGED
+                       && proto->elem_retain != NULL) {
+                for (uint32_t j = 0u; j < c->len; ++j) {
+                    proto->elem_retain(dst + (size_t)j * (size_t)proto->elem_size);
+                }
+            }
+            pos += c->len;
+        }
+        return out;
+    }
+    flick_array_t *out = flick_array_new(
+        total, total, (uint32_t)sizeof(flick_header_t *), (uint32_t)FLICK_ELEM_PTR, FLICK_TAG_LIST
+    );
+    if (out == NULL) return NULL;
+    flick_header_t **dst = (flick_header_t **)out->data;
+    uint32_t pos = 0u;
+    for (uint32_t i = 0u; i < xss->len; ++i) {
+        const flick_array_t *c = chunks[i];
+        if (c == NULL || c->len == 0u || c->data == NULL) continue;
+        for (uint32_t j = 0u; j < c->len; ++j) {
+            dst[pos++] = flick_array_load_ptr_retained(c, j);
+        }
+    }
+    return out;
 }

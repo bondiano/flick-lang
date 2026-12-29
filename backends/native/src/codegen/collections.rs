@@ -65,12 +65,8 @@ pub(super) fn emit_array_element_load(
         ));
         return LlvmVal::new(LlvmType::Ptr, ptr_val);
     }
-    let ek = lower.fw.fresh_reg("aek");
+    let ek = lower.emit_array_elem_kind(&arr.repr);
     let is_box = lower.fw.fresh_reg("aisb");
-    lower.fw.emit(&format!(
-        "{ek} = call i32 @flick_array_elem_kind(ptr {})",
-        arr.repr
-    ));
     lower.fw.emit(&format!("{is_box} = icmp eq i32 {ek}, 1"));
     let l_raw = lower.fw.fresh_label("ael.raw");
     let l_box = lower.fw.fresh_label("ael.box");
@@ -80,11 +76,7 @@ pub(super) fn emit_array_element_load(
         .emit_term(&format!("br i1 {is_box}, label %{l_box}, label %{l_raw}"));
 
     lower.fw.start_block(&l_raw);
-    let data = lower.fw.fresh_reg("adata");
-    lower.fw.emit(&format!(
-        "{data} = call ptr @flick_array_data(ptr {})",
-        arr.repr
-    ));
+    let data = lower.emit_array_data(&arr.repr);
     let raw_out = emit_raw_data_load(lower, &data, idx, elem_ty, elem_size);
     if elem_kind == 2 {
         emit_retain_val(lower.catalog, lower.mw, lower.rt, &mut lower.fw, &raw_out);
@@ -182,11 +174,7 @@ pub(super) fn emit_array_element_store(
         return;
     }
     let coerced = lower.coerce(val, elem_ty);
-    let data = lower.fw.fresh_reg("adata");
-    lower.fw.emit(&format!(
-        "{data} = call ptr @flick_array_data(ptr {})",
-        arr.repr
-    ));
+    let data = lower.emit_array_data(&arr.repr);
     emit_raw_data_store(lower, &data, idx, &coerced, elem_size);
 }
 

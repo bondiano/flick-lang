@@ -94,6 +94,7 @@ expression, and a file that was in the output directory stays as it was:
 | [Owners.fl](Owners.fl) lends a pool's slot | Wasm | `FLICK-P013`, no `storage.borrow` |
 | [HiddenAllocation.fl](HiddenAllocation.fl) calls a function that makes a list from a marked one | VM, Wasm | `FLICK-T145` at the call |
 | [HiddenAllocation.fl](HiddenAllocation.fl), any marked function | JS, Go | `FLICK-T145` at the attribute: the engine or the Go compiler decides what goes to the heap |
+| `Buffer.Stack` (`Memory.Placement.HostStack`, `#2038`/`#2047`) | JS, Go, Wasm, `native/wasm32`, VM (Reference & Engine) | `FLICK-T150`: Wasm linear scratch, JS locals, Go fixed arrays and VM frames cannot certify physical host stack placement (admitted only on `native/linux-x86_64` and `native/linux-aarch64`; `Buffer.Frame` / `VmFrame` and ordinary `Buffer` remain legal everywhere) |
 
 The report stores the source span of each in `rejections`. The first row
 checks the static location boundary. Actual device permissions are

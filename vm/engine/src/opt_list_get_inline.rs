@@ -390,3 +390,28 @@ fn plan_direct_splices(
 
     any_spliced.then(|| apply_chunk_plans(prepared, caller_code, plans, next_slots))
 }
+
+/// The longest arm that both the closure of a recursive function and its direct code
+/// get.
+const MAX_COPIED_ARM_INSTRS: usize = 64;
+
+/// Whether `target`, called with `args`, is a short arm that takes what `caller` found in
+/// a list. Next to the search the item needs no `Option`.
+pub(super) fn takes_found_item(
+    prepared: &Prepared,
+    caller: usize,
+    target: usize,
+    args: &[usize],
+) -> bool {
+    prepared.functions[target].instructions.len() <= MAX_COPIED_ARM_INSTRS
+        && (prepared.functions[caller].instructions.iter()).any(|instr| {
+            matches!(
+                instr,
+                Instr::Primitive {
+                    dst,
+                    kind: Intrinsic::List(ListIntrinsic::Get),
+                    ..
+                } if args.contains(dst)
+            )
+        })
+}

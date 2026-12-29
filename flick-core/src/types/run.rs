@@ -193,6 +193,7 @@ fn finish_run_in_mode<'a>(
     checker.typing.declarations =
         Arc::new(checker.static_declarations(module, interface, &static_results));
     checker.static_reservations(module.tree);
+    checker.stack_buffers(module.tree);
     checker.sugar_lints(module.tree);
     checker.attach_e001_mut_fixes(module, imported, context);
     let mut typing = checker.finish_typing_with(context);

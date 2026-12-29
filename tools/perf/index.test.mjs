@@ -154,6 +154,7 @@ test("parseVmStats validates deterministic counters and rejects leaks or missing
     native: true,
     instructions_dispatched: 42,
     allocations: 10,
+    peak_live_objects: 5,
     frees: 10,
     dups: 2,
     drops: 12,
@@ -169,6 +170,7 @@ test("parseVmStats validates deterministic counters and rejects leaks or missing
   assert.deepEqual(benchCounterValues("numeric", parsed), {
     "vm.bench.numeric.dispatches": 42,
     "vm.bench.numeric.allocations": 10,
+    "vm.bench.numeric.peak_objects": 5,
     "vm.bench.numeric.frames": 4,
     "vm.bench.numeric.native_calls": 4,
   });
@@ -187,6 +189,7 @@ test("VM counter budgets enforce zero-tolerance exact regressions in both direct
     ...budgets,
     "vm.bench.numeric.dispatches": { budget: 10, tolerance: 0 },
     "vm.bench.numeric.allocations": { budget: 10, tolerance: 0 },
+    "vm.bench.numeric.peak_objects": { budget: 10, tolerance: 0 },
     "vm.bench.numeric.frames": { budget: 10, tolerance: 0 },
     "vm.bench.numeric.native_calls": { budget: 10, tolerance: 0 },
   };
@@ -196,6 +199,7 @@ test("VM counter budgets enforce zero-tolerance exact regressions in both direct
   for (const key of [
     "vm.bench.numeric.dispatches",
     "vm.bench.numeric.allocations",
+    "vm.bench.numeric.peak_objects",
     "vm.bench.numeric.frames",
   ]) {
     const res = report({ ...allValues, [key]: 11 }, vmBudgets);

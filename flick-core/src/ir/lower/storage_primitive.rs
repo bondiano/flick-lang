@@ -3,17 +3,20 @@
 //! function over that operation, which every backend runs as an instruction
 //! of its own, so a call and a first-class use mean the same.
 
+use std::mem;
+
 use flick_ir::{
-    Expr, ExprKind, Foreign, IrType, Item, ItemKind, Param, Pat, Stage, StorageExpr, StorageOp,
-    StorageOwner, TypeRef,
+    Expr, ExprKind, Foreign, IrType, Item, ItemKind, MemoryEvidence, MemoryPlace, MemoryProperty,
+    Param, Pat, Stage, Stmt, StorageExpr, StorageOp, StorageOwner, TypeRef,
 };
 
 use super::Lower;
 use crate::source::Span;
 use crate::syntax::cst::Node;
+use crate::types::{StackBufferCallKind, StackBufferSite};
 
-/// The region every primitive of `Local.Array` and `BufferPool` names in its
-/// signature.
+/// The region every primitive of `Local.Array`, `BufferPool` and `Buffer.Stack`
+/// names in its signature.
 const REGION: &str = "s";
 
 /// The operation a primitive of `flick:storage` names.
@@ -30,8 +33,55 @@ fn primitive(name: &str) -> Option<StorageOp> {
         "slotLoad" => StorageOp::SlotLoad { owner: owner() },
         "slotStore" => StorageOp::SlotStore { owner: owner() },
         "slotToList" => StorageOp::SlotToList { owner: owner() },
+        "stackBufferLength" => StorageOp::StackBufferLength,
+        "stackBufferLoad" => StorageOp::StackBufferLoad { owner: owner() },
+        "stackBufferStore" => StorageOp::StackBufferStore { owner: owner() },
+        "stackBufferCopyOut" => StorageOp::StackBufferCopyOut { owner: owner() },
+        "stackBufferAddr" => StorageOp::StackBufferAddr { owner: owner() },
         _ => return None,
     })
+}
+
+fn stack_evidence(
+    op: &StorageOp,
+    align: Option<u32>,
+    no_alloc: bool,
+) -> Option<Box<MemoryEvidence>> {
+    let mut ev = MemoryEvidence::access(op)?;
+    ev.required
+        .push(MemoryProperty::Location(MemoryPlace::HostStack));
+    if let Some(a) = align {
+        ev.required.push(MemoryProperty::Alignment(a));
+    }
+    if no_alloc {
+        ev.required.push(MemoryProperty::NoAlloc);
+    }
+    Some(Box::new(ev))
+}
+
+fn stack_make_expr(
+    site: &StackBufferSite,
+    region: String,
+    fill: Expr,
+    span: Span,
+    ty: Option<TypeRef>,
+) -> Expr {
+    let op = StorageOp::StackBufferMake {
+        owner: StorageOwner::Local(region),
+        elem_width: site.elem_width,
+        align: site.align,
+        count: site.count,
+    };
+    let evidence = stack_evidence(&op, Some(site.align), true);
+    Expr::with_ty(
+        ExprKind::Storage(Box::new(StorageExpr {
+            evidence,
+            op,
+            operands: vec![fill],
+        })),
+        span,
+        ty,
+    )
 }
 
 /// The parameters of `foreign` with their stages, and its result. The browser
@@ -58,6 +108,145 @@ fn arrows(foreign: &Foreign) -> (Vec<(Option<TypeRef>, Stage)>, Option<TypeRef>)
 }
 
 impl Lower<'_> {
+    /// Lowers a verified `Buffer.Stack.{make,with_buffer,with_budget}` call into
+    /// `StorageOp::StackBufferMake` carrying `HostStack` + `Alignment` + `NoAlloc` evidence (`#2038`).
+    pub(super) fn lower_stack_buffer_call(
+        &mut self,
+        start: u32,
+        args: &[&Node],
+    ) -> Option<(Expr, usize)> {
+        let mut found = None;
+        for arity in [2usize, 3, 4] {
+            if args.len() >= arity {
+                let key = (start, args[arity - 1].range().1);
+                if let Some(site) = self.typing.stack_buffers.get(&key).cloned() {
+                    found = Some((key, arity, site));
+                    break;
+                }
+            }
+        }
+        let (key, arity, site) = found?;
+        let span = Span::new(self.file, key.0, key.1);
+        let res_ty = self.ir_type(key);
+        match site.kind {
+            StackBufferCallKind::Make => {
+                let fill = self.argument(args[1]);
+                let region = site.region.clone().unwrap_or_else(|| REGION.to_owned());
+                let expr = stack_make_expr(&site, region, fill, span, res_ty);
+                Some((self.within(key, expr), arity))
+            }
+            StackBufferCallKind::WithBuffer | StackBufferCallKind::WithBudget => {
+                let (fill_idx, body_idx) = if site.kind == StackBufferCallKind::WithBuffer {
+                    (1, 2)
+                } else {
+                    (2, 3)
+                };
+                let fill = self.argument(args[fill_idx]);
+                let cb = self.argument(args[body_idx]);
+                let scoped = self.lower_stack_with_block(&site, fill, cb, span, res_ty);
+                Some((self.within(key, scoped), arity))
+            }
+        }
+    }
+
+    fn lower_stack_with_block(
+        &mut self,
+        site: &StackBufferSite,
+        fill: Expr,
+        mut cb: Expr,
+        span: Span,
+        res_ty: Option<TypeRef>,
+    ) -> Expr {
+        let (buf_ty, cb_stage) = match cb.ty.as_deref() {
+            Some(IrType::Fun { stage, param, .. }) => (Some(param.clone()), *stage),
+            _ => (None, Stage::Sync),
+        };
+        let is_unary_lambda =
+            matches!(&cb.kind, ExprKind::Lambda { params, .. } if params.len() == 1);
+        let (region, block) = if is_unary_lambda {
+            let ExprKind::Lambda {
+                mut params,
+                mut body,
+            } = mem::replace(&mut cb.kind, ExprKind::Tuple(Vec::new()))
+            else {
+                unreachable!();
+            };
+            let param = params.remove(0);
+            let is_region_param = matches!(
+                &body.kind,
+                ExprKind::Storage(st)
+                    if matches!(st.op, StorageOp::RegionParam { .. }) && st.operands.len() == 1
+            );
+            let (region, tail) = if is_region_param {
+                let ExprKind::Storage(mut st) =
+                    mem::replace(&mut body.kind, ExprKind::Tuple(Vec::new()))
+                else {
+                    unreachable!();
+                };
+                let StorageOp::RegionParam { region } = st.op else {
+                    unreachable!();
+                };
+                (region, Box::new(st.operands.remove(0)))
+            } else {
+                (self.hidden("$stack"), body)
+            };
+            let make_expr = stack_make_expr(site, region.clone(), fill, span, buf_ty);
+            let blk = Expr::with_ty(
+                ExprKind::Block(
+                    vec![Stmt::Let {
+                        pat: param.pat,
+                        binder_types: Vec::new(),
+                        value: make_expr,
+                    }],
+                    tail,
+                ),
+                span,
+                res_ty.clone(),
+            );
+            (region, blk)
+        } else {
+            let region = self.hidden("$stack");
+            let buf_name = self.hidden("$sbuf");
+            let make_expr = stack_make_expr(site, region.clone(), fill, span, buf_ty.clone());
+            let call_expr = Expr::with_ty(
+                ExprKind::App {
+                    func: Box::new(cb),
+                    arg: Box::new(Expr::with_ty(
+                        ExprKind::Local(buf_name.clone()),
+                        span,
+                        buf_ty,
+                    )),
+                    stage: cb_stage,
+                    arg_first: false,
+                },
+                span,
+                res_ty.clone(),
+            );
+            let blk = Expr::with_ty(
+                ExprKind::Block(
+                    vec![Stmt::Let {
+                        pat: Pat::Bind(buf_name),
+                        binder_types: Vec::new(),
+                        value: make_expr,
+                    }],
+                    Box::new(call_expr),
+                ),
+                span,
+                res_ty.clone(),
+            );
+            (region, blk)
+        };
+        Expr::with_ty(
+            ExprKind::Storage(Box::new(StorageExpr {
+                evidence: None,
+                op: StorageOp::Region { region },
+                operands: vec![block],
+            })),
+            span,
+            res_ty,
+        )
+    }
+
     /// Lowers a checked `borrow_owned` / `borrow_read` call into
     /// `StorageOp::Borrow`, recording its ownership evidence (`#1678`).
     pub(super) fn lower_storage_borrow(&mut self, start: u32, args: &[&Node]) -> Option<Expr> {
@@ -135,9 +324,15 @@ impl Lower<'_> {
             })
             .collect();
         let local = params.last().is_some_and(|(_, _, s)| *s != Stage::Pure);
+        let evidence = if op.is_stack_buffer() {
+            let no_alloc = !matches!(op, StorageOp::StackBufferCopyOut { .. });
+            stack_evidence(&op, None, no_alloc)
+        } else {
+            MemoryEvidence::access(&op).map(Box::new)
+        };
         let mut body = Expr::with_ty(
             ExprKind::Storage(Box::new(StorageExpr {
-                evidence: flick_ir::MemoryEvidence::access(&op).map(Box::new),
+                evidence,
                 op,
                 operands,
             })),
@@ -215,7 +410,10 @@ mod tests {
             let ExprKind::Storage(storage) = &inner.kind else {
                 continue;
             };
-            let length = matches!(storage.op, StorageOp::ArrayLength | StorageOp::SlotLength);
+            let length = matches!(
+                storage.op,
+                StorageOp::ArrayLength | StorageOp::SlotLength | StorageOp::StackBufferLength
+            );
             if stages.is_empty() || !(length || storage.evidence.is_some()) {
                 continue;
             }
@@ -243,7 +441,7 @@ mod tests {
             assert_eq!(stages_of(&bare).len(), storage.operands.len(), "{name}");
             seen += 1;
         }
-        // `Buffer.Range.Core` binds two of the slot's again
-        assert_eq!(seen, 12, "the primitives `primitive` names");
+        // `Buffer.Range.Core` binds two of the slot's again; `Buffer.Stack` adds five
+        assert_eq!(seen, 17, "the primitives `primitive` names");
     }
 }

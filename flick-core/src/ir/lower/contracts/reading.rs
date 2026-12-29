@@ -182,6 +182,22 @@ impl<'a> Reading<'a> {
         self.close(&spec, &self.body(function, &spec)?, function, revision)
     }
 
+    /// The `require` clauses of a function over its parameters, each on its
+    /// own as [`Self::closed`] makes its body.
+    pub fn required(
+        &self,
+        key: &(String, String),
+        revision: &str,
+    ) -> Result<Vec<Closed>, ContractFailure> {
+        let function = self.function(key)?;
+        let spec = ContractSpec {
+            result_ty: logic::Ty::Bool,
+            ..self.spec(key, function)?
+        };
+        let close = |(clause, _): &(Term, Span)| self.close(&spec, clause, function, revision);
+        spec.requires.iter().map(close).collect()
+    }
+
     fn body(
         &self,
         function: &CheckedContract,

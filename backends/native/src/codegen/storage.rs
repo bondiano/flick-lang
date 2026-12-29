@@ -52,6 +52,9 @@ impl FnLower<'_> {
                 "direct Wasm does not support arenas or buffer pools: a pool slot needs the vm, js or go target",
             ));
         }
+        if let Some(val) = self.try_lower_stack_buffer(op, args, whole, live_after)? {
+            return Ok(val);
+        }
         if let Some(val) = self.try_lower_dense_storage_access(op, args, whole, live_after)? {
             return Ok(val);
         }

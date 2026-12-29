@@ -91,11 +91,7 @@ impl FnLower<'_> {
             "ownedArraySliceLength" if args.len() == 1 => {
                 self.rt.require_array(self.mw);
                 let (sl, rel) = self.borrow_expr(args[0], live_after)?;
-                let len = self.fw.fresh_reg("oslen");
-                self.fw.emit(&format!(
-                    "{len} = call i32 @flick_owned_len(ptr {})",
-                    sl.repr
-                ));
+                let len = self.emit_owned_len_i32(&sl.repr);
                 if rel {
                     emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &sl);
                 }

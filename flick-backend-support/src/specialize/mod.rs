@@ -37,6 +37,7 @@ mod ir;
 mod ir_walk;
 pub mod loop_range;
 mod loop_range_interval;
+mod loop_range_tail;
 mod lower;
 mod priority;
 pub mod templates;

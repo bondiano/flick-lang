@@ -1,10 +1,10 @@
 use flick_backend::{
     Capability, Descriptor, location_requirements_view, storage_requirements_view,
 };
-use flick_core::build::unconfirmed_no_alloc;
+use flick_core::build::{unconfirmed_host_stack, unconfirmed_no_alloc};
 use flick_core::diagnostics::{Diagnostic, codes};
 use flick_core::source::Span;
-use flick_ir::{NO_ALLOC_CAPABILITY, STORAGE_CAPABILITY_VERSION};
+use flick_ir::{HOST_STACK_CAPABILITY, NO_ALLOC_CAPABILITY, STORAGE_CAPABILITY_VERSION};
 
 use super::Prepared;
 
@@ -33,16 +33,23 @@ pub(super) fn prepare(data: &mut Prepared, descriptor: &Descriptor) {
         }
     }
     let requirements = storage_requirements_view(&data.request, &data.program.as_view());
+    let wasm_native = data.request.backend.identity.id == "flick/native"
+        && data
+            .request
+            .target
+            .environment
+            .platform
+            .starts_with("wasm32");
+    let missing_host_stack = requirements.contains_key(HOST_STACK_CAPABILITY)
+        && (!advertised(HOST_STACK_CAPABILITY) || wasm_native);
     for (name, site) in requirements {
         data.request.target.required_capabilities.push(Capability {
             name: name.into(),
             version: STORAGE_CAPABILITY_VERSION.into(),
         });
-        if !descriptor
-            .capabilities
-            .iter()
-            .any(|cap| cap.name == name && cap.version == STORAGE_CAPABILITY_VERSION)
-        {
+        let supports_cap = advertised(name)
+            && !(wasm_native && matches!(name, HOST_STACK_CAPABILITY | "memory.alignment"));
+        if !supports_cap {
             let span = Span::new(data.files[site.file.index() as usize], site.start, site.end);
             if name == NO_ALLOC_CAPABILITY {
                 // the preflight of JavaScript has already refused every site
@@ -51,6 +58,16 @@ pub(super) fn prepare(data: &mut Prepared, descriptor: &Descriptor) {
                     let refusal = unconfirmed_no_alloc(backend, span);
                     data.diagnostics.push(refusal);
                 }
+                continue;
+            }
+            if name == HOST_STACK_CAPABILITY {
+                if !data.diagnostics.iter().any(|d| d.code == codes::T150) {
+                    let backend = &data.request.backend.identity.id;
+                    data.diagnostics.push(unconfirmed_host_stack(backend, span));
+                }
+                continue;
+            }
+            if name == "memory.alignment" && missing_host_stack {
                 continue;
             }
             data.diagnostics.push(Diagnostic::error(

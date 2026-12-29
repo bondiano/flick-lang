@@ -1,6 +1,8 @@
 //! Extended runtime extern declarations (`flick_array_*`, `flick_owned_*`,
 //! `flick_bytes_*`) and inline RC fast-path helpers for `RuntimeEmitter`.
 
+use std::fmt::Write as _;
+
 use super::ir_writer::{FuncWriter, ModuleWriter};
 use super::numeric::LlvmVal;
 use super::runtime_calls::{RuntimeEmitter, TAG_CLOSURE};
@@ -293,6 +295,80 @@ impl RuntimeEmitter {
         }
     }
 
+    fn emit_mt_rc_fast_helpers(mw: &mut ModuleWriter) {
+        mw.push_function(
+            "\
+define internal void @__flick_rc_retain_fast(ptr %obj) alwaysinline nounwind willreturn {
+entry:
+  %is_null = icmp eq ptr %obj, null
+  br i1 %is_null, label %done, label %check
+check:
+  %flags_p = getelementptr inbounds %flick_header, ptr %obj, i32 0, i32 2
+  %flags = load i16, ptr %flags_p, align 2
+  %masked = and i16 %flags, 3
+  %has_flag = icmp ne i16 %masked, 0
+  br i1 %has_flag, label %flagged, label %inc
+flagged:
+  %is_static = and i16 %flags, 1
+  %skip = icmp ne i16 %is_static, 0
+  br i1 %skip, label %done, label %slow
+inc:
+  %rc_p = getelementptr inbounds %flick_header, ptr %obj, i32 0, i32 0
+  %rc = load atomic i32, ptr %rc_p monotonic, align 4
+  %not_max = icmp ne i32 %rc, -1
+  br i1 %not_max, label %add, label %done
+add:
+  %prev = atomicrmw add ptr %rc_p, i32 1 monotonic, align 4
+  ret void
+slow:
+  %r = tail call ptr @flick_rc_retain(ptr %obj)
+  ret void
+done:
+  ret void
+}",
+        );
+        mw.push_function(
+            "\
+define internal void @__flick_rc_release_fast(ptr %obj) alwaysinline nounwind {
+entry:
+  %is_null = icmp eq ptr %obj, null
+  br i1 %is_null, label %done, label %check
+check:
+  %flags_p = getelementptr inbounds %flick_header, ptr %obj, i32 0, i32 2
+  %flags = load i16, ptr %flags_p, align 2
+  %masked = and i16 %flags, 3
+  %has_flag = icmp ne i16 %masked, 0
+  br i1 %has_flag, label %flagged, label %dec
+flagged:
+  %is_static = and i16 %flags, 1
+  %skip = icmp ne i16 %is_static, 0
+  br i1 %skip, label %done, label %slow
+dec:
+  %rc_p = getelementptr inbounds %flick_header, ptr %obj, i32 0, i32 0
+  %rc = load atomic i32, ptr %rc_p monotonic, align 4
+  %is_max = icmp eq i32 %rc, -1
+  br i1 %is_max, label %done, label %chk_one
+chk_one:
+  %shared = icmp ugt i32 %rc, 1
+  br i1 %shared, label %sub, label %slow
+sub:
+  %prev = atomicrmw sub ptr %rc_p, i32 1 release, align 4
+  %last = icmp eq i32 %prev, 1
+  br i1 %last, label %reclaim, label %done
+reclaim:
+  fence acquire
+  store i32 1, ptr %rc_p, align 4
+  tail call void @flick_rc_release(ptr %obj)
+  ret void
+slow:
+  tail call void @flick_rc_release(ptr %obj)
+  ret void
+done:
+  ret void
+}",
+        );
+    }
+
     pub(super) fn ensure_rc_fast_helpers(mw: &mut ModuleWriter, mt_rc: bool) {
         if !mw
             .emitted_helpers
@@ -301,44 +377,7 @@ impl RuntimeEmitter {
             return;
         }
         if mt_rc {
-            mw.push_function(
-                "\
-define internal void @__flick_rc_retain_fast(ptr %obj) alwaysinline nounwind willreturn {
-entry:
-  %is_null = icmp eq ptr %obj, null
-  br i1 %is_null, label %done, label %check
-check:
-  %flags_p = getelementptr inbounds %flick_header, ptr %obj, i32 0, i32 2
-  %flags = load i16, ptr %flags_p, align 2
-  %static = and i16 %flags, 1
-  %skip = icmp ne i16 %static, 0
-  br i1 %skip, label %done, label %slow
-slow:
-  %r = tail call ptr @flick_rc_retain(ptr %obj)
-  ret void
-done:
-  ret void
-}",
-            );
-            mw.push_function(
-                "\
-define internal void @__flick_rc_release_fast(ptr %obj) alwaysinline nounwind {
-entry:
-  %is_null = icmp eq ptr %obj, null
-  br i1 %is_null, label %done, label %check
-check:
-  %flags_p = getelementptr inbounds %flick_header, ptr %obj, i32 0, i32 2
-  %flags = load i16, ptr %flags_p, align 2
-  %static = and i16 %flags, 1
-  %skip = icmp ne i16 %static, 0
-  br i1 %skip, label %done, label %slow
-slow:
-  tail call void @flick_rc_release(ptr %obj)
-  ret void
-done:
-  ret void
-}",
-            );
+            Self::emit_mt_rc_fast_helpers(mw);
             return;
         }
         let retain_helper = "\
@@ -409,6 +448,22 @@ done:
             field_types.push(c.ty);
         }
         let (struct_ty, total_bytes) = self.aggregate_llvm_type(catalog, &field_types);
+        if captures.is_empty() && entry_fn.repr.starts_with('@') {
+            let mut h = 0xcbf2_9ce4_8422_2325u64;
+            for b in entry_fn.repr.as_bytes() {
+                h ^= u64::from(*b);
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+            let sym = format!("__flick_scl_{h:016x}");
+            if mw.emitted_helpers.insert(sym.clone()) {
+                let _ = writeln!(
+                    mw.globals,
+                    "@{sym} = internal constant {struct_ty} {{ %flick_header {{ i32 -1, i16 {TAG_CLOSURE}, i16 1, i32 {total_bytes}, i32 0, ptr null }}, i32 0, ptr {} }}",
+                    entry_fn.repr
+                );
+            }
+            return LlvmVal::new(LlvmType::Ptr, format!("@{sym}"));
+        }
         let drop_fn = self.emit_drop_helper_from(mw, catalog, &struct_ty, &field_types, 1);
         let obj = fw.fresh_reg("clobj");
         fw.emit(&format!(

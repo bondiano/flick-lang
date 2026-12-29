@@ -7,8 +7,8 @@ use super::cold::{ColdObject, FlatExitData, FlatStoredReason};
 use super::heap::{FlatCause, FlatHeap, FlatId};
 use super::interners::{TAG_ERR, TAG_LIST, TAG_NONE, TAG_OK, TAG_SOME, TAG_TUPLE, TagId};
 use super::layout::{
-    OBJ_AGGREGATE, OBJ_ARENA, OBJ_CAUSE, OBJ_CELL, OBJ_EXIT, OBJ_LIST, OBJ_LOCAL_ARRAY, OBJ_TAGGED,
-    OBJ_VAR_CELL, word0_kind, word1_aux_id,
+    OBJ_AGGREGATE, OBJ_ARENA, OBJ_CAUSE, OBJ_CELL, OBJ_EXIT, OBJ_FLAT_LIST, OBJ_LIST,
+    OBJ_LOCAL_ARRAY, OBJ_TAGGED, OBJ_VAR_CELL, word0_kind, word1_aux_id,
 };
 use super::val::FlatVal;
 use crate::causes::DefectSpec;
@@ -271,7 +271,7 @@ impl FlatHeap {
             if let FlatStoredReason::Die(v) = r {
                 if let Ok(dptr) = self.check_ptr(*v) {
                     match word0_kind(self.word0(dptr)) {
-                        OBJ_LIST => return Ok(Some(TAG_LIST.as_str().to_owned())),
+                        OBJ_LIST | OBJ_FLAT_LIST => return Ok(Some(TAG_LIST.as_str().to_owned())),
                         OBJ_TAGGED | OBJ_AGGREGATE => {
                             let tag = TagId::from_raw(word1_aux_id(self.word1(dptr)));
                             let s = tag.as_str();

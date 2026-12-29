@@ -365,8 +365,12 @@ entry point.
 - In a terminal at least 120 columns wide, a third pane details the selected
   instruction: what its family does, its operands, where Enter goes, and its
   frame.
-- With color, the inspector settles in briefly when it opens, changes view,
-  or follows a reference. `--color never` and `NO_COLOR` turn this off.
+- With color, interactive views open and switch tabs without screen-wide
+  transitions; targeted highlights mark followed references (`Enter` /
+  `Backspace`), function search hits (`/` / `n`), reference cycling (`[` / `]`),
+  profile/scope toggles (`r` / `a`), and notices, and pager search matches.
+  Long interactive evaluations and commands also show a delayed elapsed-time
+  spinner on `stderr`. `--color never` and `NO_COLOR` turn all of these off.
 
 `:debug <expr>` or `:tui <expr>` starts a paused VM evaluation with bytecode, stack frames,
 and registers. The debugger can read live session bindings. Its result
@@ -383,7 +387,11 @@ finished, or failed, and the line under it why it stopped, such as
 
 Each stack frame names the global its function belongs to, such as
 `Repl.P1.fact`. The Registers pane starts with the values of the selected
-frame under their source names and types, such as `n = 3 : Int`.
+frame under their source names and types, such as `n = 3 : Int`. With color,
+each step highlights the stopped instruction and mutated locals/registers,
+`Running` pulses while active, breakpoint/error/return stops flash, and
+completion flashes the Output border and status badge while keeping the result
+readable immediately.
 
 ## Breakpoints and stepping
 

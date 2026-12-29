@@ -3,6 +3,7 @@
 #include "flick_native_effect.h"
 #include "flick_native_seq.h"
 #include "flick_par_internal.h"
+#include "flick_par_pool.h"
 
 #ifndef __wasm__
 #include <stdlib.h>
@@ -160,7 +161,9 @@ int flick_par_stream_ext_next(
     case FLICK_ST_NEVER:
         if (it->cancel != NULL) {
             pthread_mutex_lock(&it->cancel->mu);
+            flick_par_pool_enter_blocking();
             while (!it->cancel->cancelled) pthread_cond_wait(&it->cancel->cv, &it->cancel->mu);
+            flick_par_pool_leave_blocking();
             pthread_mutex_unlock(&it->cancel->mu);
             return 0;
         }

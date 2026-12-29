@@ -14,12 +14,15 @@ fn closed(found: &Definitions, revision: &str) -> Result<Closed, ContractFailure
     found.reading().closed(&key, revision)
 }
 
-/// What is found of `f` in two revisions of a project.
+/// What is found of `f` in two revisions of a project, for what the first
+/// one requires.
 fn compared(old: Files, new: Files) -> Verdict<Difference> {
     let (from, to) = (defined(old), defined(new));
     let [old, new] = [closed(&from, "baseline"), closed(&to, "candidate")]
         .map(|one| one.unwrap_or_else(|why| panic!("{why:?}")));
-    same_value(&old, &new, Vec::new(), &to.lang, Budgets::default())
+    let key = from.key("App.Main", "f").expect("declared");
+    let assumed = from.reading().required(&key, "baseline").expect("closed");
+    same_value(&old, &new, &assumed, &to.lang, Budgets::default())
 }
 
 /// What is found of `f` in two versions of the main module.
@@ -231,6 +234,50 @@ fn a_value_that_does_not_exist_equals_none() {
     assert_eq!(found.input, [Value::Int(INT_MAX)]);
     assert_eq!(found.baseline, Value::Int(INT_MAX));
     assert_eq!(found.candidate, None);
+}
+
+#[test]
+fn a_clause_is_assumed_over_the_integers_and_met_as_the_program_reads_it() {
+    // at the greatest `Int` the clause is true and has no value
+    let f = |body: &str| contracted("f", &["require (0 <= n + 1)"], body);
+    let old = f("n");
+    // it differs where the clause is false alone
+    assert_eq!(
+        main_of(&old, &f("if n < -1 then 0 else n")),
+        Verdict::Proved
+    );
+    // no input that the program allows shows it, and no fact excludes this one
+    let there = f("if n == 2147483647 then 0 else n");
+    assert_eq!(main_of(&old, &there), Verdict::Unproved);
+    let below = f("if n == 2147483646 then 0 else n");
+    assert_eq!(
+        differs(&main_of(&old, &below)),
+        witness(&["2147483646"], "2147483646", "0")
+    );
+}
+
+#[test]
+fn the_baseline_alone_says_what_is_compared() {
+    let f = |limit: &str, body: &str| {
+        let clauses = ["require (0 <= n)", "require (few n)"];
+        format!(
+            "type Size =\n  | Few\n  | Many\n\n\
+             size : Int -> Size\nlet size n = if n < {limit} then Few else Many\n\n\
+             few : Int -> Bool\nlet few n = match size n with\n  | Few -> true\n  | Many -> false\n\n{}",
+            contracted("f", &clauses, body)
+        )
+    };
+    let old = f("10", "n");
+    assert_eq!(
+        main_of(&old, &f("20", "if n == 10 then 0 else n")),
+        Verdict::Proved
+    );
+    assert_eq!(
+        main_of(&old, &f("20", "if n < 0 then 0 else n")),
+        Verdict::Proved
+    );
+    let within = main_of(&old, &f("5", "if n == 9 then 0 else n"));
+    assert_eq!(differs(&within), witness(&["9"], "9", "0"));
 }
 
 #[test]

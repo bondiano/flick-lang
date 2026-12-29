@@ -1,0 +1,50 @@
+module App.HostStackBuffersFail exposing (..)
+
+import Arena
+import Buffer exposing (Size)
+import Buffer.Stack as Stack
+import Option
+
+four : Size 4
+let four = Buffer.double (Buffer.double Buffer.one)
+
+overflow_budget : Unit -> Int
+let overflow_budget () =
+  Stack.with_budget 4159 { element = Arena.i32; align = 32; capacity = four } 0 (fun b ->
+    Stack.length b + 0
+  )
+//~ FLICK-T150 @13:3-15:4 host stack buffer requires 4160 bytes (32 payload + 16 align pad + 16 descriptor + 4096 cleanup headroom), exceeding the 4159-byte budget
+
+dynamic_size : Int -> Option Int
+let dynamic_size n =
+  Buffer.with_size n (fun cap ->
+    Stack.with_buffer { element = Arena.i32; align = 16; capacity = cap } 0 (fun b ->
+      Stack.length b + 0
+    )
+  )
+//~ FLICK-T150 @21:69-21:72 a host stack buffer requires a statically known constant capacity; dynamic sizes such as `Buffer.with_size` are refused
+
+bad_alignment : Unit -> Int
+let bad_alignment () =
+  Stack.with_buffer { element = Arena.i32; align = 6; capacity = four } 0 (fun b ->
+    Stack.length b + 0
+  )
+//~ FLICK-T150 @29:21-29:72 a host stack buffer alignment must be a power of two between 4 and 4096
+
+closure_capture : Unit -> Int
+let closure_capture () =
+  Stack.with_buffer { element = Arena.i32; align = 16; capacity = four } 1 (fun b ->
+    let f = fun () -> Option.with_default 0 (Stack.get b 0)
+    f ()
+  )
+//~ FLICK-T150 @37:13-37:60 closure cannot capture host stack buffer `b`; pass values copied out instead
+
+recursive_stack : Int -> Int
+let recursive_stack n =
+  if n <= 0 then
+    0
+  else
+    Stack.with_buffer { element = Arena.i32; align = 16; capacity = four } 1 (fun b ->
+      Stack.length b + recursive_stack (n - 1)
+    )
+//~ FLICK-T150 @43:1-49:6 cannot prove a static host stack byte bound across recursion through `recursive_stack`; use `Static.area`, `Arena`, or `Buffer.Frame` instead

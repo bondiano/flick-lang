@@ -9,9 +9,9 @@ use flick_ir::{Arith, BinOp, Num};
 use crate::logic::contract::closed::{Closed, Nothing};
 use crate::logic::contract::equality::{Statement, statement};
 use crate::logic::contract::{
-    AdmittedV2, Budgets, ContractCert, ContractFailure, Difference, IntCmpOp, LeafCert, PathCert,
-    RangeCert, Term, Value, Verdict, VerifiedContracts, admit_v2, check_contract_cert,
-    prove_contract, same_value,
+    AdmittedV2, Budgets, ContractCert, ContractFailure, ContractSpec, Difference, IntCmpOp,
+    LeafCert, PathCert, RangeCert, Term, Value, Verdict, VerifiedContracts, admit_v2,
+    check_contract_cert, prove_contract, same_value,
 };
 use crate::logic::{Data, Ty};
 use crate::source::Span;
@@ -29,8 +29,16 @@ fn consume(revision: &str, body: &Term) -> Closed {
 }
 
 /// `0 <= used && used <= available`.
-fn allowed() -> Vec<(Term, Span)> {
-    consume_spec(span_at(1, 2), span_at(3, 4), span_at(0, 9)).requires
+fn allowed() -> Vec<Closed> {
+    let spec = ContractSpec {
+        result_ty: Ty::Bool,
+        ..consume_spec(span_at(1, 2), span_at(3, 4), span_at(0, 9))
+    };
+    let (defs, data) = (AdmittedV2::default(), Data::new());
+    let closed =
+        |(clause, _): &(Term, Span)| Closed::new(&spec, clause, &defs, &data, "old", &lang());
+    let clauses: Result<Vec<Closed>, _> = spec.requires.iter().map(closed).collect();
+    clauses.expect("in the domain")
 }
 
 fn difference() -> Term {
@@ -43,14 +51,14 @@ fn branching() -> Term {
     tif(all, tint(0), difference())
 }
 
-fn compared(new: &Term, assumed: Vec<(Term, Span)>, budgets: Budgets) -> Verdict<Difference> {
+fn compared(new: &Term, assumed: &[Closed], budgets: Budgets) -> Verdict<Difference> {
     let (old, new) = (consume("old", &branching()), consume("new", new));
     same_value(&old, &new, assumed, &lang(), budgets)
 }
 
 #[test]
 fn bodies_are_compared_on_the_assumed_inputs_only() {
-    let found = |new: &Term| compared(new, allowed(), Budgets::default());
+    let found = |new: &Term| compared(new, &allowed(), Budgets::default());
     assert_eq!(found(&difference()), Verdict::Proved);
 
     // `if available <= used then 1 else available - used`
@@ -105,20 +113,20 @@ fn accepts(statement: &Statement, cert: &ContractCert) -> bool {
 #[test]
 fn evidence_holds_of_the_statement_it_was_made_for_alone() {
     let lang = lang();
-    let of = |old: &Term, new: &Term, assumed| {
+    let of = |old: &Term, new: &Term, assumed: &[Closed]| {
         let (old, new) = (consume("old", old), consume("new", new));
         statement(&old, &new, assumed, &lang).expect("integers are compared")
     };
     let (old, new) = (branching(), difference());
-    let proved = of(&old, &new, allowed());
+    let proved = of(&old, &new, &allowed());
     let cert = certificate(&proved);
     assert!(accepts(&proved, &cert));
 
     let off_by_one = tadd(difference(), tint(1), span());
     for (changed, what) in [
-        (of(&new, &old, allowed()), "the sides"),
-        (of(&old, &off_by_one, allowed()), "a body"),
-        (of(&old, &new, Vec::new()), "the assumption"),
+        (of(&new, &old, &allowed()), "the sides"),
+        (of(&old, &off_by_one, &allowed()), "a body"),
+        (of(&old, &new, &[]), "the assumption"),
     ] {
         assert!(!accepts(&changed, &cert), "{what} changed");
     }
@@ -163,7 +171,7 @@ fn a_spent_budget_says_nothing_and_ends_soon() {
         ..Budgets::default()
     };
     assert_eq!(
-        compared(&difference(), allowed(), steps),
+        compared(&difference(), &allowed(), steps),
         Verdict::Exhausted
     );
     // each of these constants names the one before twice
