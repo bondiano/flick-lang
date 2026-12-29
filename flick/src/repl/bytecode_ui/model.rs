@@ -203,6 +203,7 @@ pub(super) struct Model<'a> {
     pub(super) notice: Option<String>,
     pub(super) find: Option<String>,
     pub(super) last_find: String,
+    pub(super) find_hits: u64,
     pub(super) history: Vec<Place>,
 }
 
@@ -232,6 +233,7 @@ impl<'a> Model<'a> {
             notice: None,
             find: None,
             last_find: String::new(),
+            find_hits: 0,
             history: Vec::new(),
         };
         model.update_scope(Some(view.report.entry));

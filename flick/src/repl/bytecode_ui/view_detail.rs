@@ -8,6 +8,7 @@ use ratatui::widgets::{Paragraph, Wrap};
 
 use super::instruction::operands;
 use super::model::{Model, Target};
+use super::view::Areas;
 use crate::repl::tui::kit::{Palette, pane};
 
 /// What the instructions of a VM family do.
@@ -25,7 +26,13 @@ fn family(name: &str) -> &'static str {
     }
 }
 
-pub(super) fn details(frame: &mut Frame<'_>, area: Rect, model: &Model<'_>, palette: Palette) {
+pub(super) fn details(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    model: &Model<'_>,
+    palette: Palette,
+    areas: &mut Areas,
+) {
     let (Some(function), Some(instr)) = (model.function(), model.instruction()) else {
         pane(frame, area, "Details", false, palette);
         return;
@@ -95,4 +102,12 @@ pub(super) fn details(frame: &mut Frame<'_>, area: Rect, model: &Model<'_>, pale
         }),
     ]);
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
+    if !targets.is_empty() {
+        let buffer = frame.buffer_mut();
+        areas.detail_target = inner.rows().find(|row| {
+            buffer
+                .cell((row.x, row.y))
+                .is_some_and(|cell| cell.symbol() == "›")
+        });
+    }
 }

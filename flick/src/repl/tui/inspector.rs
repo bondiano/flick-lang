@@ -3,9 +3,7 @@
 //! terminal event, [`update`] alone changes the [`Model`] and names what
 //! the runtime does next, and [`draw`] makes the frame from the model.
 
-use std::mem;
 use std::ops::Range;
-use std::time::Instant;
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, MouseButton, MouseEventKind};
 use ratatui::Frame;
@@ -14,7 +12,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::Scroll;
-use super::kit::{Palette, Transitions, chips, header, pane, reveal, scrollbar, terminal_text};
+use super::kit::{Palette, chips, header, pane, scrollbar, terminal_text};
 
 pub(super) const TABS: [&str; 4] = ["Session", "Symbols", "Bytecode", "Jobs"];
 pub(super) const BYTECODE_TAB: usize = 2;
@@ -144,7 +142,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, model: &Model, color: bool) -> Drawn {
     ])
     .areas(frame.area());
     let backend = vec![Span::styled(model.backend.clone(), palette.amber)];
-    let columns = header(frame, top, "Inspector", &TABS, model.tab, backend, palette);
+    let columns = header(frame, top, "Inspector", &TABS, model.tab, backend, palette).tabs;
     let tabs = (columns.into_iter().enumerate())
         .map(|(tab, Range { start, end })| {
             let start = u16::try_from(start).unwrap_or(u16::MAX);
@@ -169,55 +167,6 @@ pub(super) fn draw(frame: &mut Frame<'_>, model: &Model, color: bool) -> Drawn {
     };
     frame.render_widget(Line::from(chips(controls, palette)), bottom);
     Drawn { tabs, body }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-enum Slot {
-    #[default]
-    Body,
-}
-
-/// The inspector settles in when it opens, and a new tab into the body.
-pub(super) struct Motion {
-    transitions: Transitions<Slot>,
-    opening: bool,
-    tab: Option<usize>,
-}
-
-impl Motion {
-    pub(super) fn new(enabled: bool) -> Self {
-        Self {
-            transitions: Transitions::new(enabled),
-            opening: enabled,
-            tab: None,
-        }
-    }
-
-    pub(super) fn running(&self) -> bool {
-        self.transitions.running() || self.opening || self.tab.is_some()
-    }
-
-    pub(super) fn before(&mut self, model: &Model) {
-        if self.transitions.enabled() && self.tab.is_none() {
-            self.tab = Some(model.tab);
-        }
-    }
-
-    pub(super) fn render(
-        &mut self,
-        frame: &mut Frame<'_>,
-        model: &Model,
-        drawn: &Drawn,
-        now: Instant,
-    ) {
-        if mem::take(&mut self.opening) {
-            self.transitions.play(Slot::Body, reveal(260), frame.area());
-        }
-        if self.tab.take().is_some_and(|tab| tab != model.tab) {
-            self.transitions.play(Slot::Body, reveal(180), drawn.body);
-        }
-        self.transitions.render(frame, now);
-    }
 }
 
 #[cfg(test)]
