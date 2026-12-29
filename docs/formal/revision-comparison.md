@@ -1,6 +1,6 @@
 # Comparing two revisions: `flick prove --against`
 
-Status: **specification** (epic #2220, #2221). The command (`flick/src/commands/prove/`) uses the proof engine of `flick prove` (`PureTotalV2`, `flick-core/src/logic/contract/`). It does not check `domain`, `guarantee` and `body` yet where they assume a clause (#2227): such a function is `incomplete`. This page fixes what a reader may conclude from a comparison, and what the command must refuse to claim. The cases of §6 and their expected results are in `tests/revisions/`, and `flick/tests/cli/prove_revisions.rs` checks them with the engine alone and with the command.
+Status: **specification** (epic #2220, #2221). The command (`flick/src/commands/prove/`) uses the proof engine of `flick prove` (`PureTotalV2`, `flick-core/src/logic/contract/`). It does not check `domain` and `guarantee` of a function with a contract yet (#2227): such a function is `incomplete`, unless `own` or `body` shows a change. This page fixes what a reader may conclude from a comparison, and what the command must refuse to claim. The cases of §6 and their expected results are in `tests/revisions/`, and `flick/tests/cli/prove_revisions.rs` checks them with the engine alone and with the command.
 
 References as in [`core.md`](core.md). Paths are relative to `flick-core/src/`.
 

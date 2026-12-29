@@ -125,27 +125,40 @@ fn a_refuted_contract_stops_the_other_obligations() {
 }
 
 #[test]
-fn a_pair_that_needs_a_clause_as_given_is_never_preserved() {
+fn a_pair_with_a_contract_is_never_preserved() {
     let f = |clauses: &[&str], body: &str| contracted("f", clauses, body);
     let promise = "ensure (fun r -> r == n)";
     let waiting = Some(Reason::ClausesNotCompared);
     let old = f(&["require (0 <= n)", promise], "if n == 3 then 3 else n");
     let new = f(&["require (0 <= n)", promise], "n");
-    let all = Some([Proved, NotChecked, NotChecked, NotChecked]);
-    assert_eq!(said(&of(&old, &new)), (Incomplete, waiting, all));
-    // nothing is required, so the bodies are compared, and they differ
+    let all = |body| Some([Proved, NotChecked, NotChecked, body]);
+    assert_eq!(said(&of(&old, &new)), (Incomplete, waiting, all(Proved)));
+    // also without a clause that one of them would have to follow from
+    let free = function("f", "n");
+    let bounded = f(&["require (0 <= n)"], "n");
+    assert_eq!(
+        said(&of(&bounded, &free)),
+        (Incomplete, waiting, all(Proved))
+    );
     let none = f(&["ensure (fun r -> r <= n)"], "n");
     let less = f(&["ensure (fun r -> r <= n)"], "if n == 5 then 4 else n");
-    let guarantee = |body| Some([Proved, Proved, NotChecked, body]);
     let same = f(&["ensure (fun r -> r <= n)"], "if n == 3 then 3 else n");
-    assert_eq!(
-        said(&of(&none, &same)),
-        (Incomplete, waiting, guarantee(Proved))
-    );
+    assert_eq!(said(&of(&none, &same)), (Incomplete, waiting, all(Proved)));
     assert_eq!(
         said(&of(&none, &less)),
-        (Changed, Some(Reason::Body), guarantee(Refuted))
+        (Changed, Some(Reason::Body), all(Refuted))
     );
+    // the clause has no value at the one input with another result
+    let clause = ["require (0 <= n + 1)"];
+    let there = of(
+        &f(&clause, "n"),
+        &f(&clause, "if n == 2147483647 then 0 else n"),
+    );
+    assert_eq!(
+        said(&there),
+        (Incomplete, Some(Reason::Unproved), all(Unproved))
+    );
+    assert_eq!(there.witness, None);
 }
 
 #[test]
@@ -196,7 +209,7 @@ fn an_open_contract_does_not_hide_a_difference() {
         (
             Incomplete,
             Some(Reason::Unproved),
-            Some([Unproved, Proved, NotChecked, Proved])
+            Some([Unproved, NotChecked, NotChecked, Proved])
         )
     );
     let other = of(&f("part n"), &f("if n == 4 then 1 else part n"));

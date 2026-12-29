@@ -71,7 +71,7 @@ words!(
         DependencyNotIsolated = "dependency-not-isolated",
         /// Of the comparison, not of a function.
         EmptySelection = "empty-selection",
-        /// An obligation reads a clause as given, which no part does yet.
+        /// `domain` and `guarantee` read clauses, which no part does yet.
         ClausesNotCompared = "clauses-not-compared",
     }
 );
@@ -223,19 +223,17 @@ fn pair(function: Compared, old: &Key, new: &Key, pairs: &Pairs) -> Compared {
         Own::Candidate { found, allowed } => (status(found), *allowed),
     };
     let stopped = matches!(own_status, Status::Refuted | Status::EmptyDomain);
-    let body = if stopped { None } else { pairs.body(old, new) };
-    let clauses = |none: bool| {
-        if none && !stopped {
-            Status::Proved
-        } else {
-            Status::NotChecked
-        }
+    let body = (!stopped).then(|| pairs.body(old, new));
+    // an omitted clause is `true`, and no part reads the others yet
+    let clauses = if !stopped && pairs.without_contracts(old, new) {
+        Status::Proved
+    } else {
+        Status::NotChecked
     };
     let obligations = Obligations {
         own: own_status,
-        // an omitted clause is `true`
-        domain: clauses(pairs.requires_nothing(Side::Candidate, new)),
-        guarantee: clauses(pairs.ensures_nothing(Side::Baseline, old)),
+        domain: clauses,
+        guarantee: clauses,
         body: (body.as_ref()).map_or(Status::NotChecked, |(_, found)| status(found)),
     };
     let own = match own {

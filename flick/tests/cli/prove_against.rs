@@ -470,7 +470,7 @@ fn a_watch_keeps_the_commit_it_started_with() {
 }
 
 #[test]
-fn a_pair_that_needs_a_clause_as_given_is_open() {
+fn a_pair_with_a_contract_is_open_until_all_of_it_is_checked() {
     let with = |body: &str| {
         format!(
             "module App.Main exposing (f)\n\nf : Int -> Int\nlet f n\nwhere\n  require (0 <= n)\n=\n  {body}\n"

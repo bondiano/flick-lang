@@ -325,6 +325,7 @@ fn every_pair_gives_the_results_of_the_manifest() {
     let manifest: Manifest = serde_json::from_str(&text).expect("a manifest");
     assert_eq!(problems(&manifest, &directories), Vec::<String>::new());
 
+    let reported = reported("prove_revisions_witnesses", &manifest);
     let mut projects = [Revision::Baseline, Revision::Candidate].map(|r| (r, BTreeMap::new()));
     let mut compared = BTreeMap::new();
     let mut phrases = Vec::new();
@@ -356,6 +357,33 @@ fn every_pair_gives_the_results_of_the_manifest() {
             phrases.push(phrase);
             expected.push(format!("{}: {value}", case.id));
         }
+        // the command may show another input than the manifest
+        if case
+            .obligations
+            .as_ref()
+            .is_some_and(|o| matches!(o.body, Status::Refuted { .. }))
+        {
+            let witness = &of_case(&reported, case)["counterexample"];
+            let given = |value: &Value| -> i64 {
+                value
+                    .as_str()
+                    .and_then(|n| n.parse().ok())
+                    .expect("an `Int`")
+            };
+            let named = functions[0].parameters.iter();
+            let at: Vec<i64> = named
+                .map(|name| given(&witness["arguments"][name]))
+                .collect();
+            let [old, new] = ["baseline", "candidate"].map(|side| given(&witness[side]));
+            assert_ne!(old, new, "{}", case.id);
+            phrases.push(format!("import {prefix}.Compare as {prefix}"));
+            let here = |function: &str| call(&format!("{prefix}.{function}"), &at);
+            phrases.push(format!("({}, {})", here("allowed"), here("values")));
+            expected.push(format!(
+                "{}: (true, ({old}, {new})) : (Bool, (Int, Int))",
+                case.id
+            ));
+        }
     }
 
     let [old, new] = projects.map(|(revision, files)| {
@@ -382,9 +410,9 @@ fn every_pair_gives_the_results_of_the_manifest() {
     );
 }
 
-/// The pairs that `flick prove --against` leaves open, as it does not read a
-/// clause as given yet.
-const WAITING: [&str; 11] = [
+/// The pairs that `flick prove --against` leaves open, as it does not check
+/// `domain` and `guarantee` of a contract yet.
+const WAITING: [&str; 7] = [
     "simplified-branch",
     "bool-decision",
     "reused-local-name",
@@ -392,17 +420,12 @@ const WAITING: [&str; 11] = [
     "weaker-guarantee",
     "deleted-guarantee",
     "narrower-domain",
-    "wrong-result",
-    "moved-boundary",
-    "weak-range",
-    "helper-in-other-module",
 ];
 
-#[test]
-fn the_command_says_what_the_manifest_does() {
-    let (text, _) = corpus();
-    let manifest: Manifest = serde_json::from_str(&text).expect("a manifest");
-    let repository = Repository::new("prove_revisions_against");
+/// What `flick prove --against` reports of each function of the corpus, in a
+/// repository `name`.
+fn reported(name: &str, manifest: &Manifest) -> Vec<Value> {
+    let repository = Repository::new(name);
     repository.write("flick.toml", LIB);
     for revision in [Revision::Baseline, Revision::Candidate] {
         let _ = fs::remove_dir_all(repository.dir.join("src"));
@@ -420,15 +443,27 @@ fn the_command_says_what_the_manifest_does() {
     let run = repository.run("", &args);
     assert_eq!(run.status.code(), Some(1), "{run:?}");
     let event: Value = serde_json::from_slice(&run.stderr).expect("one event");
-    let functions = event["functions"].as_array().expect("a list");
+    event["functions"].as_array().expect("a list").clone()
+}
 
+/// What was reported of the function of `case`.
+fn of_case<'a>(functions: &'a [Value], case: &Case) -> &'a Value {
+    let (module, name) = case.compare.rsplit_once('.').expect("a qualified name");
+    let home = format!("{}.{module}", prefix(&case.id));
+    (functions.iter())
+        .find(|f| f["module"] == home.as_str() && f["name"] == name)
+        .unwrap_or_else(|| panic!("{} is not listed", case.id))
+}
+
+#[test]
+fn the_command_says_what_the_manifest_does() {
+    let (text, _) = corpus();
+    let manifest: Manifest = serde_json::from_str(&text).expect("a manifest");
+    let functions = reported("prove_revisions_against", &manifest);
     let mut waiting = Vec::new();
     for case in &manifest.cases {
         let (module, name) = case.compare.rsplit_once('.').expect("a qualified name");
-        let home = format!("{}.{module}", prefix(&case.id));
-        let found = (functions.iter())
-            .find(|f| f["module"] == home.as_str() && f["name"] == name)
-            .unwrap_or_else(|| panic!("{} is not listed", case.id));
+        let found = of_case(&functions, case);
         let open = found["reason"] == "clauses-not-compared";
         if open {
             waiting.push(case.id.as_str());
@@ -445,7 +480,8 @@ fn the_command_says_what_the_manifest_does() {
         };
         for (obligation, wanted) in obligations.words() {
             let said = &found["obligations"][obligation];
-            let not_read = obligation != "own" && said == "not-checked";
+            let clauses = matches!(obligation, "domain" | "guarantee");
+            let not_read = clauses && said == "not-checked";
             assert!(said == wanted || not_read, "{}: {found}", case.id);
         }
         if let Own::Refuted { at, .. } = &obligations.own {

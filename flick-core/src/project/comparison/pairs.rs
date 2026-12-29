@@ -73,12 +73,8 @@ impl<'a> Pairs<'a> {
         closed.map_or_else(|_| Vec::new(), |closed| closed.parameters())
     }
 
-    pub(super) fn requires_nothing(&self, side: Side, key: &Key) -> bool {
-        (self.side(side).clauses(key)).is_none_or(|clauses| clauses.requires.is_empty())
-    }
-
-    pub(super) fn ensures_nothing(&self, side: Side, key: &Key) -> bool {
-        (self.side(side).clauses(key)).is_none_or(|clauses| clauses.ensures.is_empty())
+    pub(super) fn without_contracts(&self, old: &Key, new: &Key) -> bool {
+        self.old.clauses(old).is_none() && self.new.clauses(new).is_none()
     }
 
     /// Whether a function that only the candidate has keeps its contract, or
@@ -88,23 +84,23 @@ impl<'a> Pairs<'a> {
     }
 
     /// Whether both functions give the same value for what the baseline
-    /// allows, with the revision that a refusal is about, or `None` when only
-    /// a `require` says what that is.
-    pub(super) fn body(&self, old: &Key, new: &Key) -> Option<(Side, Verdict<Difference>)> {
-        let open = |side, why| Some((side, Verdict::of(Err(why), |_| None)));
+    /// allows, with the revision that a refusal is about.
+    pub(super) fn body(&self, old: &Key, new: &Key) -> (Side, Verdict<Difference>) {
+        let open = |side, why| (side, Verdict::of(Err(why), |_| None));
         let candidate = match self.new.closed(new, Side::Candidate.word()) {
             Ok(closed) => closed,
             Err(why) => return open(Side::Candidate, why),
         };
-        let baseline = match self.old.closed(old, Side::Baseline.word()) {
-            Ok(closed) => closed,
+        let revision = Side::Baseline.word();
+        let baseline = (self.old.closed(old, revision))
+            .and_then(|closed| Ok((closed, self.old.required(old, revision)?)));
+        let (baseline, assumed) = match baseline {
+            Ok(found) => found,
             Err(why) => return open(Side::Baseline, why),
         };
-        self.requires_nothing(Side::Baseline, old).then(|| {
-            let all = Vec::new();
-            let found = same_value(&baseline, &candidate, all, self.lang, Budgets::default());
-            (Side::Candidate, found)
-        })
+        let budgets = Budgets::default();
+        let found = same_value(&baseline, &candidate, &assumed, self.lang, budgets);
+        (Side::Candidate, found)
     }
 
     /// The baseline comes first: whatever the candidate does, it is not
