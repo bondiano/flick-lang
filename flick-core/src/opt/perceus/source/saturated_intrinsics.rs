@@ -88,6 +88,13 @@ impl Lower<'_> {
                 )
                 .map(Some);
         }
+        if numeric_primitives::intrinsic(value) == Some(Intrinsic::PrimitiveHash) {
+            let operation = Operation::Intrinsic {
+                kind: Intrinsic::PrimitiveHash,
+                args: vec![self.expr(arg1, env, block)?],
+            };
+            return block.emit(operation, span).map(Some);
+        }
         if value.dicts == 0 && has_standard_shape(value) {
             match (value.mode, value.binding.module_export()) {
                 (ForeignMode::Pure, Some(("flick:rt", "bytesLength"))) => {
@@ -172,19 +179,19 @@ impl Lower<'_> {
                 .is_some_and(|ctx| ctx.is_canonical_builtin("Bytes"))
         {
             let (l0, l1) = eval_pair(self, block)?;
-            return block
-                .emit(
-                    Operation::Intrinsic {
-                        kind: Intrinsic::Bytes(BytesIntrinsic::At),
-                        args: vec![l0, l1],
-                    },
-                    span,
-                )
-                .map(Some);
+            let at = Operation::Intrinsic {
+                kind: Intrinsic::Bytes(BytesIntrinsic::At),
+                args: vec![l0, l1],
+            };
+            return block.emit(at, span).map(Some);
         }
         let ItemKind::Foreign(value) = item_kind else {
             return Ok(None);
         };
+        if let Some(operation) = numeric_primitives::comparison(value) {
+            let (left, right) = eval_pair(self, block)?;
+            return block.emit(operation(left, right), span).map(Some);
+        }
         if value.dicts != 0 || value.stages.len() != 2 || !has_standard_shape(value) {
             return Ok(None);
         }

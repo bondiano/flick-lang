@@ -11,6 +11,7 @@ use super::facts_helpers::{
     build_cfg_blocks, closures_made, collect_escaping_closures, specialized,
 };
 use super::heap::cut::Cut;
+use super::heap::sorts::sorting;
 use super::select::RegionPlan;
 use super::select_pure::{compute_unboxed_i64, is_unboxed_i64_producer_fw};
 use crate::opcode::{Immediate, Instr, Prepared as EnginePrepared};
@@ -108,6 +109,9 @@ impl RegionFacts {
             }
         }
         unknown.extend(plan.entries.iter().map(|entry| entry.code));
+        if sorting(bytecode, &plan.functions).is_some() {
+            unknown.extend(bytecode.binary_closures.values());
+        }
 
         for &code in &plan.functions {
             let nparams = bytecode.functions[code].params.len();

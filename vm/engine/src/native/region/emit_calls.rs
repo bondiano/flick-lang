@@ -156,6 +156,7 @@ fn new_fn_emitter<'a, 'b>(
 
     let has_list_cb = func.instructions.iter().any(|instr| match instr {
         Instr::ListCb { .. }
+        | Instr::ListSortBy { .. }
         | Instr::Try { .. }
         | Instr::RefModify { .. }
         | Instr::GenerateStrict { .. } => true,

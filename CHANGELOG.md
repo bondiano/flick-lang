@@ -6,6 +6,12 @@ break programs.
 
 ## Unreleased
 
+- Release builds for the VM copy a generic function for the instances it is
+  called with. `List.sort` of records and tuples compares the fields
+  themselves, and native code sorts the whole list: 200,000 pairs take 0.1 s
+  instead of 6.0 s. Debug builds, the REPL and the browser still pass
+  dictionaries. See
+  [what runs as native code](docs/src/content/docs/handbook/vm-tiers.md#what-runs-as-native-code-and-what-stays-interpreted).
 - [`flick agent context`](docs/src/content/docs/reference/agents.md) prints
   the signatures, types, effects and direct dependencies of a module or of one
   declaration, without the bodies. It answers in a project with errors too and

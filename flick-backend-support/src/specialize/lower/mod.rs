@@ -6,6 +6,7 @@ mod calls;
 mod data;
 mod methods;
 mod pat;
+mod structural;
 
 use std::collections::BTreeMap;
 use std::ptr;

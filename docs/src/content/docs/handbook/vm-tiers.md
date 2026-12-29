@@ -495,6 +495,13 @@ native code. So is a loop of a function that performs effects itself, as long as
 the turns of the loop do not: the Engine enters the loop natively and gets it
 back about every million units of fuel, which keeps interruption prompt.
 
+A release build (`--profile release`) copies a generic function for the instances
+it is called with, and calls the copy. `List.sort` of tuples then compares their
+fields, not through the methods of a dictionary, and the whole sort is native
+code: 200,000 pairs take 0.1 s instead of 6.0 s (2026-12-29, a machine under
+load). A sort is native only when native code covers its comparison. Debug
+builds, the REPL and the browser pass dictionaries.
+
 These stay in the interpreter:
 
 - code that performs effects, with the comprehensions written directly in it,

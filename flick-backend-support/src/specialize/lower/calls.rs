@@ -139,9 +139,15 @@ impl LowerCtx<'_, '_> {
         };
         let missing_type_args = expected_params > 0 && type_args.len() != expected_params;
 
+        let is_same_code = self.spec.config.uniform_cells
+            && expected_params > 0
+            && !(resolved_dicts.iter())
+                .any(|d| CanonicalDict::from_static_with(d, &self.spec.index).is_some());
+
         let fallback_reason = static_fallback
             .or(non_concrete_arg)
-            .or_else(|| missing_type_args.then_some(FallbackReason::HigherRankCallback));
+            .or_else(|| missing_type_args.then_some(FallbackReason::HigherRankCallback))
+            .or_else(|| is_same_code.then_some(FallbackReason::UniformCells));
 
         if let Some(reason) = fallback_reason {
             let sym = self.spec.enqueue_fallback(&def, reason);

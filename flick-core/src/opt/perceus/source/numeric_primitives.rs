@@ -8,8 +8,8 @@ mod scalar;
 mod tests;
 
 use super::{
-    BinOp, Code, Env, Expr, ExprKind, Intrinsic, Local, Lower, LowerError, Name, Param, Pat, Span,
-    Stage, layers, scalar_context::ScalarDomain, strings,
+    BinOp, Code, Env, Expr, ExprKind, Intrinsic, Local, Lower, LowerError, Name, Operation, Param,
+    Pat, Span, Stage, layers, scalar_context::ScalarDomain, strings,
 };
 
 impl Lower<'_> {
@@ -333,6 +333,27 @@ pub(super) fn intrinsic(value: &Foreign) -> Option<Intrinsic> {
     .then_some(kind)
 }
 
+/// What a call of `value` with two values of a primitive type does, when that is
+/// to compare them.
+pub(super) fn comparison(value: &Foreign) -> Option<fn(Local, Local) -> Operation> {
+    if intrinsic(value) == Some(Intrinsic::PrimitiveCompare) {
+        return Some(|left, right| Operation::Intrinsic {
+            kind: Intrinsic::PrimitiveCompare,
+            args: vec![left, right],
+        });
+    }
+    is_equality(value).then_some(|left, right| Operation::Binary {
+        op: BinOp::Eq,
+        left,
+        right,
+    })
+}
+
+/// Whether `value` tells if two values of a primitive type are equal.
+fn is_equality(value: &Foreign) -> bool {
+    value.binding.export_name() == Some("equals") && supports(value, 2, true, false)
+}
+
 pub(super) fn equality_expression(value: &Foreign, span: Span) -> Option<Expr> {
     let at = |kind| Expr::new(kind, span);
     let params = |left: &str, right: &str| {
@@ -346,7 +367,7 @@ pub(super) fn equality_expression(value: &Foreign, span: Span) -> Option<Expr> {
             })
             .collect()
     };
-    if value.binding.export_name() == Some("equals") && supports(value, 2, true, false) {
+    if is_equality(value) {
         let left = "$primitiveEquals.left";
         let right = "$primitiveEquals.right";
         return Some(at(ExprKind::Lambda {
