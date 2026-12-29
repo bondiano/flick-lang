@@ -7,6 +7,7 @@ import Sql
 import Int
 import List
 import Option
+import Row
 import String
 
 /// A column as the runtime reads it: its name, its SQL kind, whether it may
@@ -56,6 +57,21 @@ let write_rows_contract = Sql.Proxy ()
 /// Witness for a `Write` statement without `returning`.
 write_contract : Sql.Proxy (Sql.Contract Sql.Write Sql.NoRows {})
 let write_contract = Sql.Proxy ()
+
+/// Overlays a spliced scope's proof tags onto a query's contract witness.
+with_scope_tags :
+  Sql.Proxy (Sql.Contract op rows tags) ->
+  Sql.Scoped d m stags tables ->
+  Sql.Proxy (Sql.Contract op rows (Row.Overlay tags stags))
+let with_scope_tags _ _ = Sql.Proxy ()
+
+/// Empty proof-tag record witness `{}` for `sql scope` blocks.
+no_scope_tags : Sql.Proxy {}
+let no_scope_tags = Sql.Proxy ()
+
+/// Overlays a spliced scope's proof tags onto a scope's proof-tag witness.
+add_scope_tags : Sql.Proxy tags -> Sql.Scoped d m stags tables -> Sql.Proxy (Row.Overlay tags stags)
+let add_scope_tags _ _ = Sql.Proxy ()
 
 @inline
 /// The template of a `sql { … }` block: `data`, the text and the values as
@@ -205,15 +221,16 @@ overlay_tables : Record.Overlay a b out => a -> b -> out
 let overlay_tables _ _ = phantom ()
 
 /// Checks that a spliced scope's required tables are provided by the query.
-use_scope_tables : Record.Project provided required => provided -> Sql.Scoped d m required -> Bool
+use_scope_tables :
+  Record.Project provided required => provided -> Sql.Scoped d m tags required -> Bool
 let use_scope_tables _ _ = true
 
 /// Checks that a spliced scope matches the query's dialect.
-use_scope_dialect : Sql.Proxy d -> Sql.Scoped d m required -> Bool
+use_scope_dialect : Sql.Proxy d -> Sql.Scoped d m tags required -> Bool
 let use_scope_dialect _ _ = true
 
 /// Checks that a spliced scope adds no `JOIN` clauses (`update` / `delete_from`).
-use_scope_pred : Sql.Scoped d Sql.PredOnly required -> Bool
+use_scope_pred : Sql.Scoped d Sql.PredOnly tags required -> Bool
 let use_scope_pred _ = true
 
 /// Checks that a spliced `Sql.Order` matches the query's dialect and that
@@ -284,12 +301,15 @@ type alias OrderData = {
   tables : List Erased
 }
 
-/// Wraps internal scope data into the opaque `Sql.Scoped` type.
-wrap_scope : ScopeData -> Sql.Scoped d m tables
+/// Wraps internal scope data into an untagged opaque `Sql.Scoped` value.
+wrap_scope : ScopeData -> Sql.Scoped d m {} tables
 foreign pure wrap_scope from "flick:rt" "identity"
 
+coerce_tagged_scope : ScopeData -> Sql.Scoped d m tags tables
+foreign pure coerce_tagged_scope from "flick:rt" "identity"
+
 /// Unwraps a `Sql.Scoped` fragment into its internal parts and tables.
-unwrap_scope : Sql.Scoped d m tables -> ScopeData
+unwrap_scope : Sql.Scoped d m tags tables -> ScopeData
 foreign pure unwrap_scope from "flick:rt" "identity"
 
 /// Wraps internal order data into the opaque `Sql.Order` type.
@@ -301,24 +321,19 @@ unwrap_order : Sql.Order d tables -> OrderData
 foreign pure unwrap_order from "flick:rt" "identity"
 
 @inline
-/// Builds a predicate-only PostgreSQL scope (polymorphic in join mode `m`).
-scope_pg : (tables -> Unit) -> ScopeData -> Sql.Scoped Sql.Pg m tables
-let scope_pg _ data = wrap_scope data
+/// Builds a predicate-only checked scope carrying proof tags `tags`.
+scope : Sql.Proxy d -> Sql.Proxy tags -> (tables -> Unit) -> ScopeData -> Sql.Scoped d m tags tables
+let scope _ _ _ data = coerce_tagged_scope data
 
 @inline
-/// Builds a PostgreSQL scope that introduces `JOIN` clauses.
-scope_pg_join : (tables -> Unit) -> ScopeData -> Sql.Scoped Sql.Pg Sql.WithJoins tables
-let scope_pg_join _ data = wrap_scope data
-
-@inline
-/// Builds a predicate-only SQLite scope (polymorphic in join mode `m`).
-scope_sqlite : (tables -> Unit) -> ScopeData -> Sql.Scoped Sql.Sqlite m tables
-let scope_sqlite _ data = wrap_scope data
-
-@inline
-/// Builds a SQLite scope that introduces `JOIN` clauses.
-scope_sqlite_join : (tables -> Unit) -> ScopeData -> Sql.Scoped Sql.Sqlite Sql.WithJoins tables
-let scope_sqlite_join _ data = wrap_scope data
+/// Builds a join-bearing checked scope carrying proof tags `tags`.
+scope_join :
+  Sql.Proxy d ->
+  Sql.Proxy tags ->
+  (tables -> Unit) ->
+  ScopeData ->
+  Sql.Scoped d Sql.WithJoins tags tables
+let scope_join _ _ _ data = coerce_tagged_scope data
 
 @inline
 /// Builds a checked PostgreSQL `ORDER BY` specification.

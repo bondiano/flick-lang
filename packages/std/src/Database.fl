@@ -41,6 +41,14 @@ execute :
   Int
 let execute q = Database.run_execute q
 
+/// Transaction isolation level for `Database.transaction_with`.
+type Isolation = ReadCommitted | RepeatableRead | Serializable
+  deriving Eq, Show
+
+/// Options for `Database.transaction_with`: PostgreSQL isolation level and
+/// whether the transaction is read-only.
+type alias TransactionOptions = { isolation : Isolation; read_only : Bool }
+
 /// `body` as one transaction on one connection: committed when it
 /// succeeds, rolled back when it fails or is interrupted; what other
 /// callers run meanwhile takes other connections and sees none of it until
@@ -50,6 +58,26 @@ let execute q = Database.run_execute q
 /// `"commit_unknown"`: the transaction may or may not have happened.
 transaction : (Eff {Database | r} e a)^c ->{Database | r; Sql.DbError | e} a
 foreign effect transaction from "flick:sql" "pgTransaction"
+  retention call
+
+/// Runs `body` in a PostgreSQL transaction with explicit isolation level and
+/// read-only mode. Nested `transaction_with` with the same isolation level
+/// and without relaxing `read_only` (`true` to `false`) opens a `SAVEPOINT`;
+/// an incompatible nested request fails immediately with `Sql.DbError`
+/// (`code = "25001"`).
+transaction_with :
+  TransactionOptions -> (Eff {Database | r} e a)^c ->{Database | r; Sql.DbError | e} a
+let transaction_with opts body =
+  let level =
+    match opts.isolation with
+    | ReadCommitted -> "READ COMMITTED"
+    | RepeatableRead -> "REPEATABLE READ"
+    | Serializable -> "SERIALIZABLE"
+  pg_transaction_with level opts.read_only body
+
+pg_transaction_with :
+  String -> Bool -> (Eff {Database | r} e a)^c ->{Database | r; Sql.DbError | e} a
+foreign effect pg_transaction_with from "flick:sql" "pgTransactionWith"
   retention call
 
 /// Where, how many connections at most, how long a statement may run

@@ -1,7 +1,7 @@
 /// Running the server's queries. A failure of the database is no answer the
 /// API declares: it is a defect, which the server answers with 500, so the
 /// functions over the database need only the `Database` service.
-module Conduit.Server.Db exposing (rows, first, run, insert_id)
+module Conduit.Server.Db exposing (rows, first, run, insert_id, read_snapshot)
 
 import Sql exposing (Pg)
 import Database exposing (Database)
@@ -29,3 +29,9 @@ let insert_id query =
   match List.head (Effect.or_die (Database.query (Sql.bind query {}))) with
   | Some row -> row.id
   | None -> Effect.die "an insert returned no row"
+
+/// Runs a multi-statement read against one repeatable-read snapshot.
+read_snapshot : (Eff {Async, Database} none a)^c ->{Async, Database} a
+let read_snapshot body =
+  Effect.or_die
+    (Database.transaction_with { isolation = Database.RepeatableRead; read_only = true } body)

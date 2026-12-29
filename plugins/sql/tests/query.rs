@@ -215,19 +215,34 @@ fn list_membership_binds_one_array_per_column_without_scalar_casts() {
 #[test]
 fn scopes_orders_and_partial_updates_expand_and_validate() {
     let scope = last(
-        "f : Option String -> Sql.Scope Pg { u : Users }\nlet f name = sql scope { where_some $name, u.name == $name }",
+        "f : Option String -> Sql.Scope Pg {} { u : Users }\nlet f name = sql scope { where_some $name, u.name == $name }",
     )
     .unwrap_or_else(|e| panic!("{e:?}"));
-    assert!(scope.contains("Sql.Derive.scope_pg"), "{scope}");
-    assert!(!scope.contains("scope_pg_join"), "{scope}");
+    assert!(scope.contains("Sql.Derive.scope"), "{scope}");
+    assert!(!scope.contains("scope_join"), "{scope}");
+
+    let tagged_bare = last(
+        "f : Sql.Scope Pg { tenant : String } { u : Users } -> Sql.Scope Pg { tenant : String } { u : Users }\nlet f s = sql scope { use $(s) }",
+    )
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(
+        tagged_bare.contains("Sql.Derive.add_scope_tags"),
+        "{tagged_bare}"
+    );
 
     let join_scope = last(
         "let f name = sql scope (u in Users) { join_some a in Accounts, $name on a.user_id == u.id && u.name == $name }",
     )
     .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(join_scope.contains("Sql.Derive.scope_join"), "{join_scope}");
+
+    let union_drops_tags = last(
+        "let q s = sql { from u in Users; use $(s); select u.id; union (sql { from u2 in Users; select u2.id }) }",
+    )
+    .unwrap_or_else(|e| panic!("{e:?}"));
     assert!(
-        join_scope.contains("Sql.Derive.scope_pg_join"),
-        "{join_scope}"
+        !union_drops_tags.contains("Sql.Derive.with_scope_tags"),
+        "{union_drops_tags}"
     );
 
     let poly_scope =

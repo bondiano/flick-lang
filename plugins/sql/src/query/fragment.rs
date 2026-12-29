@@ -97,6 +97,67 @@ fn fragment_scope(
     }
 }
 
+fn scope_joins(cx: &mut Cx, scope: &mut Scope, clauses: &[parse::Clause]) -> Sql {
+    let mut joins = Sql::default();
+    let mut names: Vec<String> = scope.aliases.iter().map(|a| a.name.clone()).collect();
+    if let Some(poly) = &scope.poly {
+        names.push(poly.name.clone());
+    }
+    for (i, clause) in clauses.iter().enumerate() {
+        let word = clause.word.text.as_str();
+        match word {
+            "join" | "left_join" | "join_some" => {
+                let Some(alias) = alias_of(cx, clause) else {
+                    continue;
+                };
+                if names.contains(&alias.name) {
+                    cx.error(
+                        TWICE,
+                        clause.span,
+                        format!("the scope already has a table `{}`", alias.name),
+                    );
+                    continue;
+                }
+                let keyword = if alias.nullable { "LEFT JOIN" } else { "JOIN" };
+                let table = &cx.tables[alias.table].shown.sql;
+                let prefix = format!(" {keyword} {} AS {} ON ", quote(table), quote(&alias.name));
+                names.push(alias.name.clone());
+                scope.aliases.push(alias);
+                match clauses.get(i + 1) {
+                    Some(on) if on.word.text == "on" => {
+                        if let Some(cond) = on.items.first() {
+                            if word == "join_some" {
+                                joins.append(guarded(cx, scope, clause, &prefix, cond));
+                            } else {
+                                joins.push(&prefix);
+                                joins.append(condition(cx, scope, cond, Phase::Row).sql);
+                            }
+                        }
+                    }
+                    _ => cx.error(
+                        MALFORMED,
+                        clause.span,
+                        format!("`{word}` needs `on` with the join condition"),
+                    ),
+                }
+                if word == "join_some" {
+                    scope.aliases.pop();
+                }
+            }
+            "on" if i == 0
+                || !matches!(
+                    clauses[i - 1].word.text.as_str(),
+                    "join" | "left_join" | "join_some"
+                ) =>
+            {
+                cx.error(MALFORMED, clause.span, "`on` belongs right after a `join`");
+            }
+            _ => {}
+        }
+    }
+    joins
+}
+
 /// Elaborate a `sql scope [...] { … }` block.
 pub fn scope_block(
     cx: &mut Cx,
@@ -132,67 +193,12 @@ pub fn scope_block(
         }
     }
     let (mut scope, target) = fragment_scope(cx, FragmentKind::Scope, tables)?;
-    let mut joins = Sql::default();
-    let mut names: Vec<String> = scope.aliases.iter().map(|a| a.name.clone()).collect();
-    if let Some(poly) = &scope.poly {
-        names.push(poly.name.clone());
-    }
     let has_joins = parsed
         .clauses
         .iter()
         .any(|c| matches!(c.word.text.as_str(), "join" | "left_join" | "join_some"));
-    for (i, clause) in parsed.clauses.iter().enumerate() {
-        let word = clause.word.text.as_str();
-        match word {
-            "join" | "left_join" | "join_some" => {
-                let Some(alias) = alias_of(cx, clause) else {
-                    continue;
-                };
-                if names.contains(&alias.name) {
-                    cx.error(
-                        TWICE,
-                        clause.span,
-                        format!("the scope already has a table `{}`", alias.name),
-                    );
-                    continue;
-                }
-                let keyword = if alias.nullable { "LEFT JOIN" } else { "JOIN" };
-                let table = &cx.tables[alias.table].shown.sql;
-                let prefix = format!(" {keyword} {} AS {} ON ", quote(table), quote(&alias.name));
-                names.push(alias.name.clone());
-                scope.aliases.push(alias);
-                match parsed.clauses.get(i + 1) {
-                    Some(on) if on.word.text == "on" => {
-                        if let Some(cond) = on.items.first() {
-                            if word == "join_some" {
-                                joins.append(guarded(cx, &scope, clause, &prefix, cond));
-                            } else {
-                                joins.push(&prefix);
-                                joins.append(condition(cx, &scope, cond, Phase::Row).sql);
-                            }
-                        }
-                    }
-                    _ => {
-                        let message = format!("`{word}` needs `on` with the join condition");
-                        cx.error(MALFORMED, clause.span, message);
-                    }
-                }
-                if word == "join_some" {
-                    scope.aliases.pop();
-                }
-            }
-            "on" if i == 0
-                || !matches!(
-                    parsed.clauses[i - 1].word.text.as_str(),
-                    "join" | "left_join" | "join_some"
-                ) =>
-            {
-                cx.error(MALFORMED, clause.span, "`on` belongs right after a `join`");
-            }
-            _ => {}
-        }
-    }
-    let (extra_joins, predicates, _) =
+    let mut joins = scope_joins(cx, &mut scope, &parsed.clauses);
+    let (extra_joins, predicates, used_scopes, _) =
         collect_filters(cx, &scope, &parsed.clauses, !has_joins, false);
     if has_joins {
         joins.append(extra_joins);
@@ -201,6 +207,7 @@ pub fn scope_block(
         joins,
         predicates,
         has_joins,
+        used_scopes,
         target,
     })
 }

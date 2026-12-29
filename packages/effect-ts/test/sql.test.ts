@@ -11,6 +11,7 @@ import {
   type Template,
   databaseOf,
   pgTransaction,
+  pgTransactionWith,
   sqlBind,
   sqlIdentifier,
   sqlRawIdent,
@@ -359,4 +360,88 @@ test("list parameters use one driver array and report bad elements before execut
   const exit = await Effect.runPromiseExit(db.run_execute(sqlBind(template, { ids: [1n, "oops"] })));
   assert.deepEqual(errorsOf(exit)[0]?._0, { parameter: "ids", message: "not a BigInt" });
   assert.equal(calls.length, 2);
+});
+
+const transactionWith = <A, E, R>(
+  pool: PgPool,
+  isolation: string,
+  readOnly: boolean,
+  body: Effect.Effect<A, E, R>,
+) => Effect.provideService(pgTransactionWith(isolation, readOnly, body), DatabaseService, databaseOf(pool));
+
+test("transaction_with sets BEGIN ISOLATION LEVEL and READ ONLY / READ WRITE", async () => {
+  const { pool, calls } = fakePool((call) => (call.text.startsWith("SELECT") ? rows([["1", "x"]]) : done()));
+  const exit = await Effect.runPromiseExit(transactionWith(pool, "REPEATABLE READ", true, lookup));
+  assert.ok(Exit.isSuccess(exit), String(exit));
+  assert.deepEqual(
+    calls.map((c) => c.text),
+    ["BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY", byName.text, "COMMIT"],
+  );
+});
+
+test("nested transaction_with opens a savepoint when options are compatible", async () => {
+  const { pool, calls } = fakePool((call) => (call.text.startsWith("SELECT") ? rows([["1", "x"]]) : done()));
+  const outer = Effect.gen(function* () {
+    yield* pgTransactionWith("REPEATABLE READ", true, lookup);
+    // plain Database.transaction also opens a savepoint inside transaction_with
+    return yield* pgTransaction(lookup);
+  });
+  const exit = await Effect.runPromiseExit(transactionWith(pool, "REPEATABLE READ", true, outer));
+  assert.ok(Exit.isSuccess(exit), String(exit));
+  assert.deepEqual(
+    calls.map((c) => c.text),
+    [
+      "BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY",
+      "SAVEPOINT flick_savepoint_1",
+      byName.text,
+      "RELEASE SAVEPOINT flick_savepoint_1",
+      "SAVEPOINT flick_savepoint_1",
+      byName.text,
+      "RELEASE SAVEPOINT flick_savepoint_1",
+      "COMMIT",
+    ],
+  );
+});
+
+test("nested transaction_with fails with SQLSTATE 25001 before SQL on incompatible options", async () => {
+  const { pool, calls } = fakePool((call) => (call.text.startsWith("SELECT") ? rows([["1", "x"]]) : done()));
+  const outer = Effect.gen(function* () {
+    const isoConflict = yield* Effect.exit(pgTransactionWith("SERIALIZABLE", true, lookup));
+    const rwConflict = yield* Effect.exit(pgTransactionWith("REPEATABLE READ", false, lookup));
+    return { isoConflict, rwConflict };
+  });
+  const exit = await Effect.runPromiseExit(transactionWith(pool, "REPEATABLE READ", true, outer));
+  assert.ok(Exit.isSuccess(exit), String(exit));
+  const [isoErr] = errorsOf(exit.value.isoConflict);
+  const [rwErr] = errorsOf(exit.value.rwConflict);
+  assert.equal(isoErr !== undefined && "code" in isoErr._0 ? isoErr._0.code : undefined, "25001");
+  assert.equal(rwErr !== undefined && "code" in rwErr._0 ? rwErr._0.code : undefined, "25001");
+  // neither incompatible nested attempt issued a SAVEPOINT or SELECT
+  assert.deepEqual(
+    calls.map((c) => c.text),
+    ["BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY", "COMMIT"],
+  );
+});
+
+test("nested transaction_with inside plain transaction rejects isolation change with 25001", async () => {
+  const { pool, calls } = fakePool((call) => (call.text.startsWith("SELECT") ? rows([["1", "x"]]) : done()));
+  const outer = Effect.gen(function* () {
+    const sameIso = yield* pgTransactionWith("READ COMMITTED", true, lookup);
+    const diffIso = yield* Effect.exit(pgTransactionWith("REPEATABLE READ", true, lookup));
+    return { sameIso, diffIso };
+  });
+  const exit = await Effect.runPromiseExit(transaction(pool, outer));
+  assert.ok(Exit.isSuccess(exit), String(exit));
+  const [err] = errorsOf(exit.value.diffIso);
+  assert.equal(err !== undefined && "code" in err._0 ? err._0.code : undefined, "25001");
+  assert.deepEqual(
+    calls.map((c) => c.text),
+    [
+      "BEGIN",
+      "SAVEPOINT flick_savepoint_1",
+      byName.text,
+      "RELEASE SAVEPOINT flick_savepoint_1",
+      "COMMIT",
+    ],
+  );
 });

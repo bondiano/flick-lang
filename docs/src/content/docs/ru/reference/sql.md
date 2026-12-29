@@ -1,6 +1,6 @@
 ---
 title: "Запросы SQL"
-source_hash: "18e30528a0a822f6"
+source_hash: "255fbb14545a1862"
 ---
 
 Flick проверяет запросы к PostgreSQL и SQLite по объявлениям таблиц
@@ -280,16 +280,25 @@ PostgreSQL получает один массив в `= ANY($1)`, даже дл�
 ## Переиспользуемые области, динамический `ORDER BY` и частичный `UPDATE`
 
 `sql scope` строит проверяемый фрагмент условий или соединений
-(`Sql.Scope d tables` для предикатов, `Sql.JoinScope d tables` при наличии
-`join`/`left_join`/`join_some`), который вставляется плоско в `from`, `update`
-или `delete_from` через `use $(scope)`. Псевдонимы таблиц задаются в заголовке
-(`sql scope (a in Articles, u in Users) { … }`), из сигнатуры
-(`Sql.Scope Pg { a : Articles; u : Users }`) или полиморфно по столбцам через
+(`Sql.Scope d tags tables` для предикатов, `Sql.JoinScope d tags tables` при
+наличии `join`/`left_join`/`join_some`), который вставляется плоско в `from`,
+`update` или `delete_from` через `use $(scope)`. Псевдонимы таблиц задаются в
+заголовке (`sql scope (a in Articles, u in Users) { … }`), из сигнатуры
+(`Sql.Scope Pg {} { a : Articles; u : Users }`) или полиморфно по столбцам через
 `sql scope on row { … }` (подстановка `use $(scope)` для одной таблицы или
 `use a with $(scope)` в многотабличном соединении).
 
-Для композиции есть `Sql.Scope.empty`, `Sql.Scope.all` (`AND`), `Sql.Scope.any`
+Для композиции есть `Sql.Scope.empty`, `Sql.Scope.combine` (бинарный `AND`,
+сохраняющий и объединяющий proof-теги), `Sql.Scope.all` (`AND`), `Sql.Scope.any`
 (`OR`, отклоняет `Sql.JoinScope` на этапе компиляции) и `Sql.Scope.with_joins`.
+Чтобы навесить неподделываемый proof-тег (например, изоляцию тенанта),
+оберните область через `Sql.Scope.tag (Record.label : Record.Label "tenant") proof scope`, передав
+runtime-свидетельство `proof`. Подстановка тегированной области через `use $(...)`
+переносит её теги в `Sql.Contract op rows tags` (несколько `use` объединяются
+через `Row.Overlay`), так что исполнители могут требовать теги в любом порядке
+через `Record.HasField "tenant" tags TenantProof` или `Record.Project`.
+`Sql.Scope.all`, `Sql.Scope.any`, `union`, `Sql.unsafe_query` и
+`Sql.unsafe_execute` никогда не подделывают теги (их теги остаются `{}`).
 `where_when $flag, pred` включает условие по `Bool`, а `where_filter col, $f`
 применяет трёхсостоятельный `Sql.Filter` (`Any | IsNull | Equal v`) к
 `Sql.Nullable`-столбцу.
@@ -323,7 +332,7 @@ PostgreSQL получает один массив в `= ANY($1)`, даже дл�
 #   created_at : text not null as String
 # }
 #
-matching : Option String -> Bool -> Sql.Filter String -> Sql.Scope Pg { a : Articles; u : Users }
+matching : Option String -> Bool -> Sql.Filter String -> Sql.Scope Pg {} { a : Articles; u : Users }
 let matching author published_only summary = sql scope {
   where_some $author, u.username == $author
   where_when $published_only, a.published
@@ -568,6 +577,18 @@ let transfer source target amount =
 Коммит ждёт ответа сервера. Если соединение обрывается раньше ответа, это
 `DbError` с кодом `"commit_unknown"`: транзакция могла быть зафиксирована, а могла и не быть;
 определить результат можно только по данным. Ничего не повторяется.
+
+`Database.transaction_with opts body` открывает транзакцию с явными опциями
+`TransactionOptions = { isolation : Isolation; read_only : Bool }`, где
+`Isolation` — это `ReadCommitted | RepeatableRead | Serializable`. Например,
+`{ isolation = Database.RepeatableRead; read_only = true }` позволяет читать
+страницу, общее число записей и связанные детали из одного согласованного
+снимка и отклоняет запись с PostgreSQL SQLSTATE `"25006"`. Внутри открытой
+транзакции вложенный `transaction_with` с тем же `isolation` и без ослабления
+`read_only` (`true` -> `false`) открывает `SAVEPOINT`; несовместимое
+изменение сразу завершается ошибкой `Sql.DbError` (`code = "25001"`) до
+отправки SQL. Обычный `Database.transaction` внутри любой открытой транзакции
+по-прежнему открывает `SAVEPOINT`.
 
 ## Миграции
 

@@ -98,11 +98,16 @@ impl Emit<'_, '_, '_> {
     }
 
     fn contract_proxy(&mut self, query: &Query) -> NodeId {
-        match (query.is_write, query.columns.is_empty()) {
+        let mut proxy = match (query.is_write, query.columns.is_empty()) {
             (false, _) => self.name("Sql.Derive.read_contract"),
             (true, false) => self.name("Sql.Derive.write_rows_contract"),
             (true, true) => self.name("Sql.Derive.write_contract"),
+        };
+        for &capture in &query.used_scopes {
+            let cap = self.name(&format!("c{capture}"));
+            proxy = self.apply("Sql.Derive.with_scope_tags", vec![proxy, cap]);
         }
+        proxy
     }
 
     fn template(&mut self, query: &Query, declared: Option<&[String]>) -> NodeId {
@@ -124,15 +129,20 @@ impl Emit<'_, '_, '_> {
     }
 
     fn scope_expr(&mut self, def: &ScopeDef) -> NodeId {
+        let dialect = self.dialect_proxy();
+        let mut tags = self.name("Sql.Derive.no_scope_tags");
+        for &capture in &def.used_scopes {
+            let cap = self.name(&format!("c{capture}"));
+            tags = self.apply("Sql.Derive.add_scope_tags", vec![tags, cap]);
+        }
         let typing = self.fragment_typing(&def.target);
         let data = self.scope_data(def);
-        let builder = match (self.cx.dialect, def.has_joins) {
-            (Dialect::Postgres, false) => "Sql.Derive.scope_pg",
-            (Dialect::Postgres, true) => "Sql.Derive.scope_pg_join",
-            (Dialect::Sqlite, false) => "Sql.Derive.scope_sqlite",
-            (Dialect::Sqlite, true) => "Sql.Derive.scope_sqlite_join",
+        let builder = if def.has_joins {
+            "Sql.Derive.scope_join"
+        } else {
+            "Sql.Derive.scope"
         };
-        let expr = self.apply(builder, vec![typing, data]);
+        let expr = self.apply(builder, vec![dialect, tags, typing, data]);
         self.wrap_bindings(expr)
     }
 
@@ -319,6 +329,13 @@ impl Emit<'_, '_, '_> {
                 check_nodes.push(self.apply("Sql.Derive.equal", vec![req_field, row]));
             }
         }
+        let has_spliced = checks.iter().any(|w| {
+            matches!(
+                w,
+                W::At(inner, _)
+                    if matches!(inner.as_ref(), W::UseScope { .. } | W::UseOrder { .. })
+            )
+        });
         check_nodes.extend(checks.iter().map(|w| self.w(w, whole)));
         let checks = self.b.expr(Expr::Items(check_nodes));
         let unit = self.b.expr(Expr::Unit);
@@ -343,14 +360,18 @@ impl Emit<'_, '_, '_> {
             params: vec![param],
             body,
         });
-        let fields = labels
-            .iter()
-            .map(|l| {
-                let any = self.b.ty(Ty::Wildcard);
-                field(l, any)
-            })
-            .collect();
-        let input = self.b.ty(Ty::Record(fields));
+        let input = if matches!(target, FragmentTarget::Poly) && has_spliced {
+            self.b.ty(Ty::Wildcard)
+        } else {
+            let fields = labels
+                .iter()
+                .map(|l| {
+                    let any = self.b.ty(Ty::Wildcard);
+                    field(l, any)
+                })
+                .collect();
+            self.b.ty(Ty::Record(fields))
+        };
         let output = self.b.ty(Ty::Name("Unit".into()));
         let ty = self.b.arrow(input, output);
         self.b.expr(Expr::Annot { expr: function, ty })

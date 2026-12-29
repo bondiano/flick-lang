@@ -184,7 +184,7 @@ fn select(cx: &mut Cx, clauses: &[Clause]) -> Option<Query> {
     ];
     misplaced(cx, clauses, &allowed, "a `from` query");
     let (scope, mut sql) = from(cx, clauses)?;
-    let (scope_joins, where_sql) = filters(cx, &scope, clauses, false);
+    let (scope_joins, where_sql, used_scopes) = filters(cx, &scope, clauses, false);
     sql.append(scope_joins);
     sql.append(where_sql);
     let groups: Vec<Val> = (all(clauses, "group_by").flat_map(|c| &c.items))
@@ -257,7 +257,7 @@ fn select(cx: &mut Cx, clauses: &[Clause]) -> Option<Query> {
         }
     }
     let columns = items.into_iter().map(|i| i.0).collect();
-    Some(paging(cx, &scope, clauses, text, columns))
+    Some(paging(cx, &scope, clauses, text, columns, used_scopes))
 }
 
 /// `from` and the joins: the aliases and the `FROM` clause.
@@ -329,6 +329,7 @@ fn paging(
     clauses: &[Clause],
     mut text: Sql,
     mut columns: Vec<Out>,
+    mut used_scopes: Vec<usize>,
 ) -> Query {
     for word in ["limit", "offset"] {
         for clause in all(clauses, word) {
@@ -341,7 +342,9 @@ fn paging(
             text.append(v.sql);
         }
     }
+    let mut has_union = false;
     for clause in clauses.iter().filter(|c| c.word.text.starts_with("union")) {
+        has_union = true;
         // SQLite takes no parentheses around the members of a union
         if cx.dialect == Dialect::Sqlite {
             cx.unsupported(clause.word.span, &format!("`{}`", clause.word.text));
@@ -364,10 +367,15 @@ fn paging(
         joined.push(")");
         text = joined;
     }
+    if has_union {
+        // A union branch may return rows outside the left branch's scopes.
+        used_scopes.clear();
+    }
     Query {
         sql: text,
         columns,
         is_write: false,
+        used_scopes,
         optional_update: None,
     }
 }

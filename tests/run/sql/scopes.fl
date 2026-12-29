@@ -36,19 +36,19 @@ type alias Listing = {
   summary : Sql.Filter String
 }
 
-listing_scope : Listing -> Sql.Scope Pg { a : Articles; u : Users }
+listing_scope : Listing -> Sql.Scope Pg {} { a : Articles; u : Users }
 let listing_scope f = sql scope {
   where_some $f.author, u.name == $f.author
   where_when $f.published_only, a.published
   where_filter a.summary, $f.summary
 }
 
-by_author_id : UserId -> Sql.Scope Pg { author_id : Sql.Column UserId Sql.NonNull w }
+by_author_id : UserId -> Sql.Scope Pg {} { author_id : Sql.Column UserId Sql.NonNull w }
 let by_author_id aid = sql scope on row {
   where row.author_id == $aid
 }
 
-with_user_join : Option String -> Sql.JoinScope Pg { a : Articles }
+with_user_join : Option String -> Sql.JoinScope Pg {} { a : Articles }
 let with_user_join name = sql scope (a in Articles) {
   join_some u in Users, $name on u.id == a.author_id && u.name == $name
 }
@@ -78,8 +78,8 @@ let page_total f = sql {
 }
 
 dynamic_search :
-  Sql.JoinScope Pg { a : Articles } ->
-  Sql.Scope Pg { a : Articles } ->
+  Sql.JoinScope Pg {} { a : Articles } ->
+  Sql.Scope Pg {} { a : Articles } ->
   Sql.Order Pg { a : Articles } ->
   Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
 let dynamic_search joins extra sort = sql {

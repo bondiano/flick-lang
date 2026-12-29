@@ -346,14 +346,14 @@ let misfit values =
 /// Reusable Sql.Scope, polymorphic scope with via codec, dynamic Sql.Order,
 /// where_when, three-state Sql.Filter, and partial UPDATE (set_some / set_patch)
 /// against real SQLite on the VM.
-note_scope : Option Bool -> Bool -> Sql.Filter Float -> Sql.Scope Sqlite { n : Notes }
+note_scope : Option Bool -> Bool -> Sql.Filter Float -> Sql.Scope Sqlite {} { n : Notes }
 let note_scope pinned only_high score = sql scope {
   where_some $pinned, n.pinned == $pinned
   where_when $only_high, n.level >= $(Level 2i64)
   where_filter n.score, $score
 }
 
-by_level : Level -> Sql.Scope Sqlite { level : Sql.Column Level Sql.NonNull w }
+by_level : Level -> Sql.Scope Sqlite {} { level : Sql.Column Level Sql.NonNull w }
 let by_level lvl = sql scope on row {
   where row.level == $lvl
 }

@@ -91,8 +91,10 @@ pub fn write(cx: &mut Cx, clauses: &[Clause]) -> Option<Query> {
         }
         _ => Sql::text(format!("DELETE FROM {target}")),
     };
+    let mut used_scopes = Vec::new();
     if word != "insert_into" {
-        let where_sql = write_filters(cx, &scope, clauses);
+        let (where_sql, scopes) = write_filters(cx, &scope, clauses);
+        used_scopes = scopes;
         text.append(where_sql);
     }
     let mut columns = Vec::new();
@@ -106,11 +108,16 @@ pub fn write(cx: &mut Cx, clauses: &[Clause]) -> Option<Query> {
         sql: text,
         columns,
         is_write: true,
+        used_scopes,
         optional_update: None,
     })
 }
 
-fn update_statement(cx: &mut Cx, clauses: &[Clause], scope: &Scope, target: &str) -> Option<Query> {
+fn collect_update_sets(
+    cx: &mut Cx,
+    clauses: &[Clause],
+    scope: &Scope,
+) -> Option<(Vec<Sql>, usize, usize)> {
     let mut seen: Vec<String> = Vec::new();
     let mut sets: Vec<Sql> = Vec::new();
     let mut has_set_clause = false;
@@ -135,27 +142,15 @@ fn update_statement(cx: &mut Cx, clauses: &[Clause], scope: &Scope, target: &str
                     unconditional += 1;
                 }
             }
-            "set_some" => {
+            "set_some" | "set_patch" => {
                 has_set_clause = true;
-                let given = conditional_assignments(cx, scope, clause, &mut seen, false);
+                let patch = clause.word.text == "set_patch";
+                let given = conditional_assignments(cx, scope, clause, &mut seen, patch);
                 if given.is_empty() && cx.wrong.is_empty() {
                     cx.error(
                         MALFORMED,
                         clause.span,
-                        "`set_some` must list at least one column",
-                    );
-                }
-                conditional += given.len();
-                sets.extend(given);
-            }
-            "set_patch" => {
-                has_set_clause = true;
-                let given = conditional_assignments(cx, scope, clause, &mut seen, true);
-                if given.is_empty() && cx.wrong.is_empty() {
-                    cx.error(
-                        MALFORMED,
-                        clause.span,
-                        "`set_patch` must list at least one column",
+                        format!("`{}` must list at least one column", clause.word.text),
                     );
                 }
                 conditional += given.len();
@@ -172,10 +167,12 @@ fn update_statement(cx: &mut Cx, clauses: &[Clause], scope: &Scope, target: &str
         );
         return None;
     }
-    if unconditional == 0 && conditional == 0 {
-        return None;
-    }
-    let where_sql = write_filters(cx, scope, clauses);
+    (unconditional > 0 || conditional > 0).then_some((sets, unconditional, conditional))
+}
+
+fn update_statement(cx: &mut Cx, clauses: &[Clause], scope: &Scope, target: &str) -> Option<Query> {
+    let (sets, unconditional, conditional) = collect_update_sets(cx, clauses, scope)?;
+    let (where_sql, used_scopes) = write_filters(cx, scope, clauses);
     let mut suffix = where_sql;
     let mut columns = Vec::new();
     if let Some(returning) = all(clauses, "returning").next() {
@@ -190,6 +187,7 @@ fn update_statement(cx: &mut Cx, clauses: &[Clause], scope: &Scope, target: &str
             sql: Sql::default(),
             columns,
             is_write: true,
+            used_scopes,
             optional_update: Some(OptionalUpdate {
                 prefix,
                 sets,
@@ -208,6 +206,7 @@ fn update_statement(cx: &mut Cx, clauses: &[Clause], scope: &Scope, target: &str
         sql,
         columns,
         is_write: true,
+        used_scopes,
         optional_update: None,
     })
 }

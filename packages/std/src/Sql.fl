@@ -69,16 +69,19 @@ type Query d c r
 kind ScopeMode = PredOnly | WithJoins
 
 /// A reusable checked SQL predicate or join fragment over table aliases or
-/// target-table columns `tables`, for dialect `d` and join mode `m`.
-type Scoped d (m : ScopeMode) tables
+/// target-table columns `tables`, for dialect `d`, join mode `m`, and proof
+/// tag record `tags` (`{}` when untagged).
+type Scoped d (m : ScopeMode) (tags : Type) (tables : Type)
 
-/// A reusable checked SQL predicate fragment over `tables`: usable in
-/// `from`, `update`, `delete_from`, `Sql.Scope.all` and `Sql.Scope.any`.
-type alias Scope d tables = Scoped d PredOnly tables
+/// A reusable checked SQL predicate fragment over `tables` with proof tags
+/// `tags`: usable in `from`, `update`, `delete_from`, `Sql.Scope.combine`,
+/// `Sql.Scope.all`, and `Sql.Scope.any`.
+type alias Scope d tags tables = Scoped d PredOnly tags tables
 
-/// A reusable checked SQL fragment that may add `JOIN` clauses over
-/// `tables`: usable in `from` queries and `Sql.Scope.all`.
-type alias JoinScope d tables = Scoped d WithJoins tables
+/// A reusable checked SQL fragment that may add `JOIN` clauses over `tables`
+/// with proof tags `tags`: usable in `from` queries, `Sql.Scope.combine`, and
+/// `Sql.Scope.all`.
+type alias JoinScope d tags tables = Scoped d WithJoins tags tables
 
 /// A reusable checked SQL `ORDER BY` specification over `tables`.
 type Order d tables
