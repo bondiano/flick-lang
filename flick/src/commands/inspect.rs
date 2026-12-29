@@ -13,7 +13,7 @@ mod vm_profile;
 pub use projection::{interface_of, projection_of};
 
 use std::mem;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use flick_backend::{ArtifactKind, Verb};
 use flick_core::build::{self, Extras};
@@ -55,8 +55,10 @@ pub struct Checked {
     pub compilation: Compilation,
 }
 
-pub fn compile(explicit: Option<&str>) -> Result<Checked, Outcome> {
-    compile_with_extra(explicit, &[], &[], None, true)
+/// Checks and lowers the project at `root` as `host` reads it.
+pub fn compile(host: &FsHost, root: &Path) -> Result<Compilation, Outcome> {
+    let explicit = root.to_string_lossy();
+    compile_on(host, Some(&explicit), &[], &[], None).map(|(_, _, compilation)| compilation)
 }
 
 fn compile_with_extra(
@@ -71,8 +73,24 @@ fn compile_with_extra(
     } else {
         FsHost::without_backends()
     };
+    let (sources, project, compilation) = compile_on(&host, explicit, paths, extra, target)?;
+    Ok(Checked {
+        host,
+        sources,
+        project,
+        compilation,
+    })
+}
+
+fn compile_on(
+    host: &FsHost,
+    explicit: Option<&str>,
+    paths: &[String],
+    extra: &[PathBuf],
+    target: Option<&TargetOverride>,
+) -> Result<(SourceMap, Option<Project>, Compilation), Outcome> {
     let mut sources = SourceMap::default();
-    let (project, mut roots) = match select(&host, &mut sources, explicit, paths) {
+    let (project, mut roots) = match select(host, &mut sources, explicit, paths) {
         Ok(selected) => selected,
         Err(d) => {
             return Err(Outcome {
@@ -82,7 +100,7 @@ fn compile_with_extra(
         }
     };
     roots.extend(extra.iter().cloned());
-    let rt = project::stages_by_class(&host, project.as_ref(), target.and_then(|t| t.rt));
+    let rt = project::stages_by_class(host, project.as_ref(), target.and_then(|t| t.rt));
     if let Err(diagnostic) = builtin_cache::prepare_in(rt) {
         return Err(Outcome {
             sources,
@@ -90,19 +108,14 @@ fn compile_with_extra(
         });
     }
     let (diagnostics, compilation) =
-        package_cache::compile_for(&host, &mut sources, project.as_ref(), &roots, target, None);
+        package_cache::compile_for(host, &mut sources, project.as_ref(), &roots, target, None);
     if diagnostics.iter().any(|d| d.severity == Severity::Error) {
         return Err(Outcome {
             sources,
             diagnostics,
         });
     }
-    Ok(Checked {
-        host,
-        sources,
-        project,
-        compilation,
-    })
+    Ok((sources, project, compilation))
 }
 
 struct InspectTarget {

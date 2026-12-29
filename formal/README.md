@@ -539,6 +539,26 @@ signature and golden certificates.
   proofs or the definitions change and the file is not written again, and a broken `map2`
   makes `decide` refute the replay. It proves the calculus and its checker, not the Rust kernel
   or the translation of Flick's terms into λPT.
+- **The arithmetic certificates of contracts** (`Formal/Omega/`,
+  [`proofs.md` §12](../docs/formal/proofs.md#12-the-arithmetic-of-contracts)): the checker of
+  `flick-core/src/logic/omega/mod.rs`, whole, over linear forms with `Int` coefficients
+  (`Check.lean`). `check_sound` (`Sound.lean`): a certificate that `check` accepts, of positive
+  combinations, divisions with the constant rounded down, fresh variables, splits and a
+  negative constant, leaves its hypotheses no integer point. It has no premise but the
+  acceptance. An operation that is checked in Rust gives `none` outside `i128`, and a fresh
+  variable past `maxIndex`, the host's largest `usize`, is refused, so a limit yields no proof;
+  `i128_ediv` covers the division Rust leaves unchecked. `Range.lean` relates the integers to
+  the wrap of `Formal/NumericPolicy.lean`: with an accepted pair of certificates per operation
+  (`range_sound`), every intermediate result of an expression of literals, names, `+`, `-` and
+  negation is in range (`verify_sound`), and the program computes the value over the integers
+  for every `Int` arguments its contract allows (`body_wrapped`). `never_accepted`: where an
+  allowed argument takes an intermediate result out of range, no certificate is accepted, also
+  for `x + 1 - 1`, whose last result is right at every `x` (`looks_right`).
+  `FormalCert/Gen/Omega.lean`, which `just formal-proofs` writes from the compiler's search,
+  prover and checkers, replays accepted and altered certificates with the answers the Rust
+  checkers gave; a test of `flick-core` fails when it is stale. The search and its budget, the
+  branches, calls and clauses of the contract checker and its budgets of steps and depth are
+  not modeled, and it proves the model, not the Rust code.
 - **Early return from a Result function** (`Formal/Elab/Conversions.lean`).
   `typ_returnResult` types the two-arm core match after a pure error method
   has been selected, or with equal error types. `returnResult_ok` and

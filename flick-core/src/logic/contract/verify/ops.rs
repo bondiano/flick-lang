@@ -409,6 +409,19 @@ impl<'a> Verifier<'a> {
             }
             EvalMode::Body => {}
         }
+        let next = self.verify_range(&res, "arithmetic", span, state, cert)?;
+        cont(self, SymVal::Int(res), state, next)
+    }
+
+    /// Takes the proof that `res` is an `Int` off the front of `cert`.
+    pub(super) fn verify_range<'c>(
+        &mut self,
+        res: &Linear,
+        what: &str,
+        span: Span,
+        state: &mut PathState,
+        cert: &'c PathCert,
+    ) -> Result<&'c PathCert, ContractFailure> {
         let PathCert::Range {
             cert: RangeCert { lower, upper },
             next,
@@ -416,10 +429,10 @@ impl<'a> Verifier<'a> {
         else {
             return invalid(
                 self.err_span(span),
-                "expected a `Range` certificate for `Int` arithmetic",
+                format!("expected a `Range` certificate for `Int` {what}"),
             );
         };
-        let (neg_lo, neg_hi) = range_negations(&res).ok_or(ContractFailure::Exhausted {
+        let (neg_lo, neg_hi) = range_negations(res).ok_or(ContractFailure::Exhausted {
             span: self.err_span(span),
         })?;
         if !check_negated_linear_leaf(state, &neg_lo, lower) {
@@ -428,6 +441,6 @@ impl<'a> Verifier<'a> {
         if !check_negated_linear_leaf(state, &neg_hi, upper) {
             return invalid(self.err_span(span), "invalid upper `Int` range certificate");
         }
-        cont(self, SymVal::Int(res), state, next)
+        Ok(next)
     }
 }

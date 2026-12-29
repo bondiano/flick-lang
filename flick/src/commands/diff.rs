@@ -1,18 +1,13 @@
 //! `flick diff [REF]`: the changes of the project's public API since a git
 //! revision (the latest tag by default), and the version they call for.
-//! The revision is checked out into a temporary worktree and checked like
-//! the working tree; both must check without errors.
+//! Both must check without errors.
 
-use std::env;
 use std::fmt::Write;
-use std::path::{Path, PathBuf};
-use std::process::{self, Command as Process};
+use std::path::Path;
 
 use flick_core::api_diff::{self, Bump, Change, ModuleChanges};
-use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::iface::Interface;
 use flick_core::project::Project;
-use flick_core::source::SourceMap;
 
 use super::inspect::compile;
 use super::run::find_project;
@@ -20,13 +15,8 @@ use crate::args::{DiffArguments, GlobalArguments};
 #[cfg(feature = "wasm-backends")]
 use crate::backends;
 use crate::command::Outcome;
-
-fn failure(message: String) -> Outcome {
-    Outcome {
-        sources: SourceMap::default(),
-        diagnostics: vec![Diagnostic::new(codes::P025, Severity::Error, message)],
-    }
-}
+use crate::revision::{Baseline, failure, latest_tag, working_tree};
+use crate::sources::FsHost;
 
 pub fn diff(options: &DiffArguments, global: &GlobalArguments) -> Outcome {
     let project = match find_project(global) {
@@ -43,9 +33,8 @@ pub fn diff(options: &DiffArguments, global: &GlobalArguments) -> Outcome {
         None => match latest_tag(&project.root) {
             Some(tag) => tag,
             None => {
-                return failure(
-                    "no git tag to compare with; name a revision: `flick diff <ref>`".into(),
-                );
+                return failure("no git tag to compare with; name a revision: `flick diff <ref>`")
+                    .into();
             }
         },
     };
@@ -60,44 +49,21 @@ pub fn diff(options: &DiffArguments, global: &GlobalArguments) -> Outcome {
     Outcome::default()
 }
 
-/// The latest tag reachable from `HEAD`.
-pub fn latest_tag(root: &Path) -> Option<String> {
-    git(root, &["describe", "--tags", "--abbrev=0"]).ok()
-}
-
 /// The API changes of `project` since `revision`.
 pub fn changes_since(project: &Project, revision: &str) -> Result<Vec<ModuleChanges>, Outcome> {
-    let root = &project.root;
-    let top = PathBuf::from(git(root, &["rev-parse", "--show-toplevel"]).map_err(failure)?);
-    let relative = root
-        .canonicalize()
-        .ok()
-        .and_then(|r| Some(r.strip_prefix(top.canonicalize().ok()?).ok()?.to_path_buf()))
-        .unwrap_or_default();
-    let tree = Worktree::add(&top, revision).map_err(failure)?;
-    let old_root = tree.path.join(&relative);
-    // the old tree resolves backend packages as the working tree has them installed
-    #[cfg(feature = "wasm-backends")]
-    for dir in backends::package_dirs(project) {
-        let installed = root.join(&dir);
-        if installed.is_dir() {
-            link(&installed, &old_root.join(&dir));
-        }
-    }
-    let old = interfaces(&old_root)?;
-    let new = interfaces(root)?;
+    let baseline = Baseline::open(project, revision)?;
+    let old = baseline.load(interfaces)?;
+    let new = working_tree(&project.root, interfaces)?;
     Ok(api_diff::diff(&old, &new))
 }
 
 /// The interfaces of the project's source modules, after a clean check.
-fn interfaces(root: &Path) -> Result<Vec<Interface>, Outcome> {
-    let checked = compile(Some(&root.to_string_lossy()))?;
-    Ok(checked
-        .compilation
+fn interfaces(host: &FsHost, root: &Path) -> Result<Vec<Interface>, Outcome> {
+    Ok(compile(host, root)?
         .modules
-        .iter()
+        .into_iter()
         .filter(|m| !m.test && !m.interface.private)
-        .map(|m| m.interface.clone())
+        .map(|m| m.interface)
         .collect())
 }
 
@@ -145,58 +111,3 @@ fn version(project: &Project) -> Option<String> {
         None
     }
 }
-
-fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Process::new("git")
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .map_err(|e| format!("cannot run git: {e}"))?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
-    } else {
-        Err(format!(
-            "git {} failed: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr).trim()
-        ))
-    }
-}
-
-/// A detached worktree of a revision, removed when dropped.
-struct Worktree {
-    top: PathBuf,
-    path: PathBuf,
-}
-
-impl Worktree {
-    fn add(top: &Path, revision: &str) -> Result<Worktree, String> {
-        let path = env::temp_dir().join(format!("flick-diff-{}", process::id()));
-        let at = path.to_string_lossy().into_owned();
-        git(
-            top,
-            &["worktree", "add", "--detach", "--quiet", &at, revision],
-        )?;
-        Ok(Worktree {
-            top: top.to_path_buf(),
-            path,
-        })
-    }
-}
-
-impl Drop for Worktree {
-    fn drop(&mut self) {
-        let at = self.path.to_string_lossy().into_owned();
-        // a leftover worktree is reported by `git worktree list`; nothing else to do
-        let _ = git(&self.top, &["worktree", "remove", "--force", &at]);
-    }
-}
-
-#[cfg(all(unix, feature = "wasm-backends"))]
-fn link(from: &Path, to: &Path) {
-    use std::os::unix::fs::symlink;
-    let _ = symlink(from, to);
-}
-
-#[cfg(all(not(unix), feature = "wasm-backends"))]
-fn link(_: &Path, _: &Path) {}

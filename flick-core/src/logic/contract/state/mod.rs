@@ -9,7 +9,9 @@ mod admit;
 mod pat;
 
 pub use admit::{admit_contract, lookup_data};
-pub use pat::{PatMatch, SplitTarget, collect_conjuncts, contains_unsat_contracted, match_pat};
+pub use pat::{
+    PatMatch, SplitTarget, collect_conjuncts, contains_unsat_contracted, int_parts, match_pat,
+};
 
 use std::rc::Rc;
 
