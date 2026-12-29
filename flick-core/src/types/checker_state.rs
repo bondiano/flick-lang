@@ -79,6 +79,7 @@ struct NumLiteral {
     givens: Vec<Type>,
 }
 
+#[expect(clippy::struct_excessive_bools, reason = "one per option of a check")]
 struct Checker<'a> {
     static_witnesses: &'a [Interface],
     #[cfg(not(target_arch = "wasm32"))]
@@ -199,5 +200,6 @@ struct Checker<'a> {
     /// Skip building interned IR types when lowering will not run.
     #[cfg_attr(target_arch = "wasm32", expect(dead_code))]
     skip_ir_types: bool,
+    logic_types: bool,
     mode: BuiltinCheckMode,
 }

@@ -7,12 +7,14 @@ use std::path::PathBuf;
 
 use flick_ir::{Expr, InstanceInfo, Item, ItemKind};
 
+#[cfg(feature = "native-project")]
+use super::host_files::HostFiles;
 use super::{Compilation, Mode, Project, TargetOverride, run_in, stages_by_class};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::ir::{self, CheckedContract, ProofLookup};
 use crate::logic::Program;
 use crate::project::Host;
-use crate::project::builtins::builtin_modules_of;
+use crate::project::builtins::{BuiltinModules, builtin_bundle_of};
 use crate::source::SourceMap;
 
 /// The checked definitions of a project without errors. As a [`Program`] it
@@ -21,10 +23,12 @@ pub struct Definitions {
     /// Every module of the project and its libraries, with its bodies, types
     /// and package.
     pub compilation: Compilation,
-    builtins: &'static [ir::Module],
+    pub(in crate::project) builtins: &'static BuiltinModules,
     /// By the module and name the IR has them under.
-    contracts: BTreeMap<(String, String), CheckedContract>,
+    functions: BTreeMap<(String, String), CheckedContract>,
     contracted: HashSet<(String, String)>,
+    #[cfg(feature = "native-project")]
+    pub(in crate::project) host_files: HostFiles,
 }
 
 /// Checks `roots` as [`super::prove_for`] does and keeps what it settled. A
@@ -53,15 +57,17 @@ pub fn definitions(
     }
     let stages = stages_by_class(host, project, target.and_then(|t| t.rt));
     let mut definitions = Definitions {
+        #[cfg(feature = "native-project")]
+        host_files: HostFiles::read(host, &output.compilation),
         compilation: output.compilation,
-        builtins: builtin_modules_of(stages),
-        contracts: BTreeMap::new(),
+        builtins: builtin_bundle_of(stages),
+        functions: BTreeMap::new(),
         contracted: HashSet::new(),
     };
     definitions.contracted = (output.contracted.iter())
         .filter_map(|(module, name)| definitions.key(module, name))
         .collect();
-    definitions.contracts = (output.contracts.into_iter())
+    definitions.functions = (output.contracts.into_iter())
         .filter_map(|c| Some((definitions.key(&c.module, &c.info.name)?, c)))
         .collect();
     (diagnostics, Some(definitions))
@@ -69,18 +75,32 @@ pub fn definitions(
 
 impl Definitions {
     /// Whether the function is declared with a contract, also one that this
-    /// analysis did not verify since no root selected its module.
+    /// analysis did not verify.
     pub fn has_contract(&self, module: &str, name: &str) -> bool {
         self.key(module, name)
             .is_some_and(|key| self.contracted.contains(&key))
     }
 
-    /// The contract of a function of a selected module, with its verdict.
+    /// The contract of a function, with a verdict if a root selected its module.
     pub fn contract(&self, module: &str, name: &str) -> Option<&CheckedContract> {
-        self.contracts.get(&self.key(module, name)?)
+        self.function(module, name)
+            .filter(|function| function.info.contract.is_some())
     }
 
-    fn key(&self, module: &str, name: &str) -> Option<(String, String)> {
+    /// A function as the logic reads it. Without a contract it has no clause.
+    pub fn function(&self, module: &str, name: &str) -> Option<&CheckedContract> {
+        self.functions.get(&self.key(module, name)?)
+    }
+
+    /// The names of the functions that `module` of the IR has the logic read.
+    #[cfg(feature = "native-project")]
+    pub(in crate::project) fn functions_of(&self, module: &str) -> impl Iterator<Item = &str> {
+        let own = self.functions.keys().filter(move |(m, _)| m == module);
+        own.map(|(_, name)| &**name)
+    }
+
+    /// The module and name the IR has it under.
+    pub(in crate::project) fn key(&self, module: &str, name: &str) -> Option<(String, String)> {
         let (ir, name) = self.home(module, name)?;
         Some((ir.name.clone(), name))
     }
@@ -89,7 +109,10 @@ impl Definitions {
     /// file has the definitions of its inline modules, as `Inner$name`.
     fn home(&self, module: &str, name: &str) -> Option<(&ir::Module, String)> {
         let own = self.compilation.modules.iter().map(|m| &*m.ir);
-        if let Some(ir) = own.chain(self.builtins).find(|ir| ir.name == module) {
+        if let Some(ir) = own
+            .chain(&self.builtins.modules)
+            .find(|ir| ir.name == module)
+        {
             return Some((ir, name.to_owned()));
         }
         let (parent, inner) = module.rsplit_once('.')?;

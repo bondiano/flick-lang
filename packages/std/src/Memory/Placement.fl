@@ -7,6 +7,8 @@ module Memory.Placement exposing (
   ExternalRam,
   ReadOnlyFlash,
   LinearMemory,
+  HostStack,
+  VmFrame,
   Aligned,
   ToDevice,
   FromDevice,
@@ -29,6 +31,16 @@ type ReadOnlyFlash
 @capability DeepImmutable
 /// A range in the guest's WebAssembly linear memory.
 type LinearMemory
+
+@capability DeepImmutable
+/// Physical host task-stack bytes certified by a native target (`memory.host-stack`).
+/// Wasm linear scratch, JS locals, Go fixed arrays, and VM frames cannot satisfy it.
+type HostStack
+
+@capability DeepImmutable
+/// Bounded frame-scoped buffer storage (`memory.vm-frame`), distinct from
+/// physical host stack placement and available across portable targets.
+type VmFrame
 
 /// Evidence for the start of this exact range. Slicing the underlying buffer
 /// produces a new range whose alignment must be checked again.

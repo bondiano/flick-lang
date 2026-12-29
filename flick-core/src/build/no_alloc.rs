@@ -17,3 +17,30 @@ pub fn unconfirmed_no_alloc(backend: &str, span: Span) -> Diagnostic {
         span,
     )
 }
+
+/// `backend` cannot certify physical host stack placement (`memory.host-stack`,
+/// `#2038`) at `span`, naming why the target is refused instead of silently
+/// promoting to heap or scratch storage.
+pub fn unconfirmed_host_stack(backend: &str, span: Span) -> Diagnostic {
+    let why = match backend {
+        "flick/js" => "JavaScript local bindings cannot certify physical host stack placement",
+        "flick/go" => {
+            "Go fixed arrays and escape analysis cannot certify physical host stack placement"
+        }
+        "flick/wasm" => {
+            "WebAssembly linear memory scratch cannot certify physical host stack placement"
+        }
+        "flick/vm" => {
+            "VM frames and heap-backed frame vectors cannot certify physical host stack placement; use `Buffer.Frame` for bounded VM frame storage"
+        }
+        "flick/native" => {
+            "this target profile (WebAssembly linear scratch) cannot certify physical host stack placement"
+        }
+        _ => "the backend does not advertise `memory.host-stack`",
+    };
+    Diagnostic::error(
+        codes::T150,
+        format!("the `{backend}` backend cannot certify physical host stack placement: {why}"),
+        span,
+    )
+}

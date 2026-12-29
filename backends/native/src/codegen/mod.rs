@@ -172,6 +172,7 @@ mod schema_rt;
 mod storage;
 mod storage_atomic;
 mod storage_layout;
+mod storage_stack;
 mod storage_wasm;
 pub mod tail_trampoline;
 pub mod target;
@@ -271,7 +272,6 @@ mod tests_wasm_abi;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
-use std::{error, fmt, result};
 
 use flick_backend::BuildRequest;
 use flick_backend_support::opt::fuse_list::FusionReport;
@@ -281,8 +281,8 @@ use flick_backend_support::specialize::defunc::{DefuncConfig, DefuncReport, defu
 use flick_backend_support::specialize::templates::Templates;
 use flick_backend_support::specialize::transient::materialize_specialized_transients;
 use flick_backend_support::specialize::{SpecExpr, SymbolId};
+use flick_ir::Program;
 use flick_ir::memory::TypedMemoryProgram;
-use flick_ir::{Program, Span};
 
 use crate::component::world::WitWorld;
 use crate::runtime_assets::RuntimeUsage;
@@ -291,6 +291,7 @@ use self::cgu::{CguMode, CguUnit, emit_cgu_units};
 use self::cps_analyze::CpsPlan;
 use self::emit::unwrap_lambda_body;
 use self::ir_writer::{SourceIndex, SourceMapEntry, WasmImportDecl};
+pub use self::options::{CodegenError, Result};
 use self::pattern::TypeRegistry;
 pub use self::prepare::TypedMemorySummary;
 use self::prepare::{
@@ -300,53 +301,6 @@ use self::tail_trampoline::TailPlan;
 use self::target::TargetProfile;
 use self::unboxed::UnboxedCatalog;
 use self::wasm_err::WasmFailPlan;
-
-/// A target limitation or invalid input anchored to a Flick source span when known.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CodegenError {
-    pub code: &'static str,
-    pub span: Option<Span>,
-    pub message: String,
-}
-
-impl CodegenError {
-    #[must_use]
-    pub fn at(span: Span, message: impl Into<String>) -> Self {
-        Self {
-            code: "P012",
-            span: Some(span),
-            message: message.into(),
-        }
-    }
-
-    #[must_use]
-    pub fn no_alloc(span: Span, message: impl Into<String>) -> Self {
-        Self {
-            code: "T145",
-            span: Some(span),
-            message: message.into(),
-        }
-    }
-
-    #[must_use]
-    pub fn program(message: impl Into<String>) -> Self {
-        Self {
-            code: "P012",
-            span: None,
-            message: message.into(),
-        }
-    }
-}
-
-impl fmt::Display for CodegenError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-impl error::Error for CodegenError {}
-
-pub type Result<T> = result::Result<T, CodegenError>;
 
 /// Exported C / core-Wasm ABI symbol metadata produced alongside LLVM IR.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -381,6 +335,7 @@ pub struct EmittedModule {
     pub fusion_report: FusionReport,
     pub transient_stats: TransientStats,
     pub arena_report: ArenaReport,
+    pub host_stack_records: Vec<storage_stack::HostStackRecord>,
     pub vm_profile_summary: Option<serde_json::Value>,
 }
 
@@ -685,6 +640,11 @@ pub fn emit_with_wit_world(
         active_vm_profile,
     )?;
     no_alloc::confirm_no_alloc(program, &specialized, &sigs, &exports, &cgus)?;
+    let host_stack_records: Vec<storage_stack::HostStackRecord> = cgus
+        .iter()
+        .flat_map(|u| u.host_stack_records.iter().cloned())
+        .collect();
+    storage_stack::verify_host_stack_placement(&cgus, &host_stack_records)?;
 
     let (wit_exports, wit_component_pack) = if let Some((world, request)) = wit_world {
         let mut seen_wit = BTreeSet::new();
@@ -744,6 +704,7 @@ pub fn emit_with_wit_world(
         fusion_report,
         transient_stats,
         arena_report,
+        host_stack_records,
         vm_profile_summary: vm_profile.map(pgo::CodegenProfile::summary_json),
     })
 }

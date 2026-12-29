@@ -233,6 +233,7 @@ impl Checker<'_> {
                 module_file: self.module_file,
                 expansion: self.expansion,
                 skip_ir_types: true,
+                logic_types: false,
             },
         );
         self.diagnostics.extend(checked);

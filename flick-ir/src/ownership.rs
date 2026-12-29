@@ -170,6 +170,10 @@ impl OwnershipEvidence {
                         | StorageOp::SlotLoad { .. }
                         | StorageOp::SlotLength
                         | StorageOp::SlotToList { .. }
+                        | StorageOp::StackBufferLength
+                        | StorageOp::StackBufferLoad { .. }
+                        | StorageOp::StackBufferCopyOut { .. }
+                        | StorageOp::StackBufferAddr { .. }
                 ) {
                     return Err("read-only storage operation cannot certify writable exclusivity");
                 }
@@ -189,6 +193,7 @@ impl OwnershipEvidence {
                     op:
                         StorageOp::Store { .. }
                         | StorageOp::ArrayStore { .. }
+                        | StorageOp::StackBufferStore { .. }
                         | StorageOp::Transfer
                         | StorageOp::Atomic { .. },
                     ..
@@ -264,6 +269,17 @@ fn is_shared_storage_op(op: &StorageOp) -> bool {
         } | StorageOp::SlotStore {
             owner: StorageOwner::Shared,
         } | StorageOp::SlotToList {
+            owner: StorageOwner::Shared,
+        } | StorageOp::StackBufferMake {
+            owner: StorageOwner::Shared,
+            ..
+        } | StorageOp::StackBufferLoad {
+            owner: StorageOwner::Shared,
+        } | StorageOp::StackBufferStore {
+            owner: StorageOwner::Shared,
+        } | StorageOp::StackBufferCopyOut {
+            owner: StorageOwner::Shared,
+        } | StorageOp::StackBufferAddr {
             owner: StorageOwner::Shared,
         } | StorageOp::Atomic {
             owner: StorageOwner::Shared,

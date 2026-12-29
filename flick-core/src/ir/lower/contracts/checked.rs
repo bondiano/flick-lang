@@ -6,22 +6,24 @@ use crate::logic::contract::ContractFailure;
 use crate::source::Span;
 use crate::types::ContractInfo;
 
-/// The contract of a function with the verdict of this run. It is `Send +
-/// Sync`, so modules checked in later parallel levels can assume a verified
-/// one without unfolding the body.
+/// The contract of a function, with no clause if it declares none. It can be
+/// sent to other threads, so modules checked in later parallel levels can
+/// assume a verified one without unfolding the body.
 #[derive(Debug, Clone)]
 pub struct CheckedContract {
     pub module: String,
     pub contract: LoweredContract,
     pub info: ContractInfo,
     /// Whether the kernel accepted a certificate, with the warning about it.
-    pub verdict: Result<Option<Diagnostic>, ContractFailure>,
+    /// `None` when this run did not verify it: no root selects its module, or
+    /// it has no contract.
+    pub verdict: Option<Result<Option<Diagnostic>, ContractFailure>>,
 }
 
 impl CheckedContract {
     /// What `flick prove` reports of it.
     pub fn diagnostic(&self) -> Option<Diagnostic> {
-        match &self.verdict {
+        match self.verdict.as_ref()? {
             Ok(warning) => warning.clone(),
             Err(failure) => Some(failure.diagnostic(&self.info.name)),
         }
@@ -37,12 +39,12 @@ impl CheckedContract {
             f(span);
         }
         match &mut self.verdict {
-            Ok(None) => {}
-            Ok(Some(warning)) => {
+            None | Some(Ok(None)) => {}
+            Some(Ok(Some(warning))) => {
                 warning.span.iter_mut().for_each(&mut *f);
                 warning.related.iter_mut().for_each(|r| f(&mut r.span));
             }
-            Err(failure) => failure.each_span_mut(f),
+            Some(Err(failure)) => failure.each_span_mut(f),
         }
     }
 }

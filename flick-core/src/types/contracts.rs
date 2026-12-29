@@ -17,14 +17,14 @@ use crate::logic;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 
-/// What the checker settled of one function's contract.
+/// What the checker settled of one function for the verifier.
 #[derive(Debug, Clone)]
 pub struct ContractInfo {
     pub name: String,
     /// Source range of the `LetDecl`.
     pub at: Range,
-    /// Source range of the `Contract` node.
-    pub contract: Range,
+    /// Source range of the `Contract` node, if it has one.
+    pub contract: Option<Range>,
     /// True if the function's scheme has class constraints passing dictionaries.
     pub has_dicts: bool,
     /// True if any arrow of the function carries an effect row (`Sync`/`Runtime`).
@@ -43,10 +43,11 @@ impl Checker<'_> {
     pub(super) fn check_contracts(&mut self, decls: &[&Node]) {
         let mut has_requirements = false;
         let mut check = |decl: &Node| {
-            if let Some(contract) = decl.nodes().find(|n| n.kind == K::Contract) {
+            let contract = decl.nodes().find(|n| n.kind == K::Contract);
+            if contract.is_some() || self.logic_types {
                 self.check_contract(decl, contract);
-                has_requirements |= contract.nodes().any(|n| n.kind == K::Requires);
             }
+            has_requirements |= contract.is_some_and(|c| c.nodes().any(|n| n.kind == K::Requires));
         };
         for decl in decls {
             match decl.kind {
@@ -69,7 +70,7 @@ impl Checker<'_> {
         }
     }
 
-    fn check_contract(&mut self, decl: &Node, contract: &Node) {
+    fn check_contract(&mut self, decl: &Node, contract: Option<&Node>) {
         let Some(name) = decl.nodes().find(|n| n.kind == K::VarPat) else {
             return;
         };
@@ -112,12 +113,14 @@ impl Checker<'_> {
             if effects.is_some() {
                 has_effects = true;
             }
-            self.bind_pattern(param, &p);
+            if contract.is_some() {
+                self.bind_pattern(param, &p);
+            }
             param_types.push(*p);
             ty = *result;
         }
         let bool_ = Type::lang(Lang::Bool);
-        for entry in contract.nodes() {
+        for entry in contract.into_iter().flat_map(Node::nodes) {
             let Some(e) = entry.nodes().next() else {
                 continue;
             };
@@ -145,7 +148,7 @@ impl Checker<'_> {
             self.typing.contracts.push(ContractInfo {
                 name: entity.name,
                 at: decl.range(),
-                contract: contract.range(),
+                contract: contract.map(Node::range),
                 has_dicts,
                 has_effects,
                 recursive,

@@ -35,34 +35,7 @@ impl Validator<'_> {
         match op {
             StorageOp::Region { region } | StorageOp::RegionParam { region } => {
                 let parameter = matches!(op, StorageOp::RegionParam { .. });
-                if region.is_empty() || self.storage_regions.contains(region) {
-                    self.storage_problem("region binder is empty or reuses a live region identity");
-                }
-                let allowed_param = lambda_entry || param_regions.contains(region);
-                if parameter && !allowed_param {
-                    self.storage_problem("region parameter outside a local-state function entry");
-                }
-                self.storage_regions.push(region.clone());
-                self.storage_lambda_entry = parameter && lambda_entry;
-                if parameter && !lambda_entry {
-                    self.storage_param_regions = param_regions.to_vec();
-                }
-                self.expr(&args[0]);
-                self.storage_regions.pop();
-                let body = self.effective_expr_type(&args[0]);
-                if let (Some(out), Some(body)) = (result, &body) {
-                    self.expect_agree(out, body, "storage region result");
-                }
-                if result.is_none() && body.is_none() {
-                    self.storage_problem("missing storage region result type");
-                }
-                if !parameter
-                    && result
-                        .or(body.as_ref())
-                        .is_some_and(|ty| mentions_region(ty, region))
-                {
-                    self.storage_problem("fresh region escapes in the result type");
-                }
+                self.storage_region(region, parameter, lambda_entry, param_regions, args, result);
             }
             StorageOp::Borrow { region } => {
                 if region.is_empty() || self.storage_regions.contains(region) {
@@ -95,8 +68,20 @@ impl Validator<'_> {
                     | StorageOp::ArrayToList { owner }
                     | StorageOp::SlotLoad { owner }
                     | StorageOp::SlotStore { owner }
-                    | StorageOp::SlotToList { owner } => self.storage_array_owner(owner),
-                    StorageOp::ArrayLength | StorageOp::SlotLength => {}
+                    | StorageOp::SlotToList { owner }
+                    | StorageOp::StackBufferLoad { owner }
+                    | StorageOp::StackBufferStore { owner }
+                    | StorageOp::StackBufferCopyOut { owner }
+                    | StorageOp::StackBufferAddr { owner } => self.storage_array_owner(owner),
+                    StorageOp::StackBufferMake {
+                        owner,
+                        elem_width,
+                        align,
+                        count,
+                    } => self.storage_stack_buffer_make(owner, *elem_width, *align, *count),
+                    StorageOp::ArrayLength
+                    | StorageOp::SlotLength
+                    | StorageOp::StackBufferLength => {}
                     StorageOp::AtOnce => {
                         if let Some(ty) = self.effective_expr_type(&args[0]) {
                             self.storage_result(&ty, result);
@@ -107,6 +92,45 @@ impl Validator<'_> {
                     | StorageOp::RegionParam { .. } => unreachable!(),
                 }
             }
+        }
+    }
+
+    fn storage_region(
+        &mut self,
+        region: &str,
+        parameter: bool,
+        lambda_entry: bool,
+        param_regions: &[String],
+        args: &[Expr],
+        result: Option<&TypeRef>,
+    ) {
+        if region.is_empty() || self.storage_regions.iter().any(|r| r == region) {
+            self.storage_problem("region binder is empty or reuses a live region identity");
+        }
+        let allowed_param = lambda_entry || param_regions.iter().any(|r| r == region);
+        if parameter && !allowed_param {
+            self.storage_problem("region parameter outside a local-state function entry");
+        }
+        self.storage_regions.push(region.to_owned());
+        self.storage_lambda_entry = parameter && lambda_entry;
+        if parameter && !lambda_entry {
+            self.storage_param_regions = param_regions.to_vec();
+        }
+        self.expr(&args[0]);
+        self.storage_regions.pop();
+        let body = self.effective_expr_type(&args[0]);
+        if let (Some(out), Some(body)) = (result, &body) {
+            self.expect_agree(out, body, "storage region result");
+        }
+        if result.is_none() && body.is_none() {
+            self.storage_problem("missing storage region result type");
+        }
+        if !parameter
+            && result
+                .or(body.as_ref())
+                .is_some_and(|ty| mentions_region(ty, region))
+        {
+            self.storage_problem("fresh region escapes in the result type");
         }
     }
 
@@ -222,6 +246,27 @@ impl Validator<'_> {
             && !self.storage_regions.contains(region)
         {
             self.storage_problem(&format!("local region '{region}' is not in scope"));
+        }
+    }
+
+    fn storage_stack_buffer_make(
+        &mut self,
+        owner: &StorageOwner,
+        elem_width: u8,
+        align: u32,
+        count: u32,
+    ) {
+        self.storage_array_owner(owner);
+        if !matches!(elem_width, 1 | 2 | 4 | 8) {
+            self.storage_problem("stack buffer element width must be 1, 2, 4 or 8");
+        }
+        if !align.is_power_of_two() || align < u32::from(elem_width) || align > 4096 {
+            self.storage_problem(
+                "stack buffer alignment must be a power of two between element width and 4096",
+            );
+        }
+        if count.checked_mul(u32::from(elem_width)).is_none() {
+            self.storage_problem("stack buffer byte size overflows 32 bits");
         }
     }
 

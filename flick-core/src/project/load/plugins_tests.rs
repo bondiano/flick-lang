@@ -18,6 +18,8 @@ mod block_derive;
 mod calls;
 mod cli;
 #[cfg(feature = "contracts")]
+mod comparison;
+#[cfg(feature = "contracts")]
 mod definitions;
 mod derive;
 mod forms;
@@ -50,7 +52,7 @@ use crate::plugin::reach::Outside;
 use crate::plugin::source::BlockSource;
 use crate::plugin::{Expander, Failure, Native};
 use crate::project::config::{Build, Config, Dependency, Kind, Source, TestConfig};
-use crate::project::{Host, PackageSelection, Project};
+use crate::project::{Foreign, ForeignPackage, Host, PackageSelection, Project};
 use crate::source::{FileId, SourceMap, Span};
 use crate::types::Thresholds;
 
@@ -216,7 +218,28 @@ impl Host for Memory {
     fn outside(&self) -> Option<Arc<dyn Outside>> {
         self.outside.clone()
     }
+
+    #[cfg(feature = "native-project")]
+    fn foreign(&self, _: &Project) -> Foreign {
+        let files = self.files.borrow();
+        let has_code = files
+            .keys()
+            .any(|path| path.starts_with(Path::new("/p").join(INSTALLED)));
+        let package = has_code.then(|| ForeignPackage {
+            name: "kit".into(),
+            version: None,
+            source_dir: Some(PathBuf::from(INSTALLED)),
+        });
+        Foreign {
+            declared: package.iter().map(|p| p.name.clone()).collect(),
+            packages: package.into_iter().collect(),
+            ..Foreign::default()
+        }
+    }
 }
+
+/// Where a package of the target's package manager has its Flick code.
+const INSTALLED: &str = "installed/kit";
 
 const HEAD: &str =
     "module App.Main exposing (point)\n\nimport Pairs exposing (plugin pairs, plugin bad)\n\n";

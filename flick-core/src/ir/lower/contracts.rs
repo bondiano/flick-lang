@@ -48,41 +48,35 @@ pub struct LoweredContract {
     pub unsupported_param: Option<Span>,
 }
 
-/// Lowers every function contract of `module`, which already checked without
-/// errors. Never modifies runtime IR.
+/// Lowers the contract of every function of `module` that the checker settled
+/// one for. The module already checked without errors. Never modifies runtime
+/// IR.
 pub fn lower_contracts(module: &resolve::Module, typing: &Typing) -> Vec<LoweredContract> {
+    let settled: HashSet<Range> = typing.contracts.iter().map(|c| c.at).collect();
     let mut lower = Lower::new(module, typing);
     let mut out = Vec::new();
+    let mut lower_one = |decl: &Node| {
+        if decl.kind == K::LetDecl && settled.contains(&decl.range()) {
+            out.push(lower.contract(decl, decl.nodes().find(|n| n.kind == K::Contract)));
+        }
+    };
     for decl in module.tree.nodes() {
-        match decl.kind {
-            K::LetDecl => {
-                if let Some(contract) = decl.nodes().find(|n| n.kind == K::Contract) {
-                    out.push(lower.contract(decl, contract));
-                }
-            }
-            K::RecGroup => {
-                for member in decl
-                    .nodes()
-                    .filter(|n| n.kind == K::Members)
-                    .flat_map(Node::nodes)
-                    .filter(|n| n.kind == K::LetDecl)
-                {
-                    if let Some(contract) = member.nodes().find(|n| n.kind == K::Contract) {
-                        out.push(lower.contract(member, contract));
-                    }
-                }
-            }
-            _ => {}
+        if decl.kind == K::RecGroup {
+            (decl.nodes().filter(|n| n.kind == K::Members))
+                .flat_map(Node::nodes)
+                .for_each(&mut lower_one);
+        } else {
+            lower_one(decl);
         }
     }
     out
 }
 
 impl Lower<'_> {
-    fn contract(&mut self, decl: &Node, contract: &Node) -> LoweredContract {
+    fn contract(&mut self, decl: &Node, contract: Option<&Node>) -> LoweredContract {
         self.fresh_definition();
         let decl_span = self.span(decl);
-        let contract_span = self.span(contract);
+        let contract_span = contract.map_or(decl_span, |c| self.span(c));
         let param_nodes: Vec<&Node> = decl
             .nodes()
             .filter(|n| n.kind == K::Params)
@@ -93,7 +87,7 @@ impl Lower<'_> {
         let lambda = self.function_with(
             &param_nodes,
             |l| {
-                for entry in contract.nodes() {
+                for entry in contract.into_iter().flat_map(Node::nodes) {
                     let Some(expr_node) = entry.nodes().next() else {
                         continue;
                     };
@@ -173,7 +167,8 @@ fn lang_types() -> LangTypes {
 }
 
 /// Verifies every contract declared in `module` (which already passed type
-/// checking cleanly) in `PureTotalV2`, in callee-before-caller order.
+/// checking cleanly) in `PureTotalV2`, in callee-before-caller order. Without
+/// `verify` none, and a function without a contract never: these come last.
 ///
 /// Failed, refused, and cyclic contracts are never added to
 /// [`VerifiedContracts`] and are never assumed by callers. Returns each
@@ -182,21 +177,29 @@ pub fn check_contracts(
     module: &resolve::Module,
     typing: &Typing,
     run: &Run,
+    verify: bool,
 ) -> Vec<CheckedContract> {
     if typing.contracts.is_empty() {
         return Vec::new();
     }
     let lowered = lower_contracts(module, typing);
-    let paired: Vec<(LoweredContract, &ContractInfo)> = typing
+    let (paired, unverified): (Vec<_>, Vec<_>) = typing
         .contracts
         .iter()
         .filter_map(|info| {
             let contract = lowered.iter().find(|c| c.at == info.at)?.clone();
             Some((contract, info))
         })
-        .collect();
+        .partition(|(_, info)| verify && info.contract.is_some());
+    let settled = |(contract, info): &(LoweredContract, &ContractInfo), verdict| CheckedContract {
+        module: module.name.to_owned(),
+        contract: contract.clone(),
+        info: (*info).clone(),
+        verdict,
+    };
+    let unverified = unverified.iter().map(|one| settled(one, None));
     if paired.is_empty() {
-        return Vec::new();
+        return unverified.collect();
     }
 
     let own = super::lower(module, typing).ok();
@@ -234,17 +237,16 @@ pub fn check_contracts(
         });
     }
 
-    let by_name: HashMap<&str, (&LoweredContract, &ContractInfo)> = paired
-        .iter()
-        .map(|(contract, info)| (info.name.as_str(), (contract, *info)))
-        .collect();
+    let by_name: HashMap<&str, &(LoweredContract, &ContractInfo)> =
+        (paired.iter().map(|one| (one.1.name.as_str(), one))).collect();
 
     let mut checked = Vec::new();
     for entry in order_contracts(&dep_nodes) {
         let (ContractOrder::Cyclic(name) | ContractOrder::Acyclic(name)) = &entry;
-        let Some((contract, info)) = by_name.get(name.as_str()) else {
+        let Some(&one) = by_name.get(name.as_str()) else {
             continue;
         };
+        let (contract, info) = one;
         let verdict = if matches!(entry, ContractOrder::Cyclic(_)) {
             Err(ContractFailure::Refused(Refused {
                 span: contract.decl_span,
@@ -257,13 +259,9 @@ pub fn check_contracts(
             // so that callers never assume it
             verified.mark_unverified(module.name.to_owned(), info.name.clone());
         }
-        checked.push(CheckedContract {
-            module: module.name.to_owned(),
-            contract: (*contract).clone(),
-            info: (*info).clone(),
-            verdict,
-        });
+        checked.push(settled(one, Some(verdict)));
     }
+    checked.extend(unverified);
     checked
 }
 
@@ -287,7 +285,7 @@ fn seed_verified(
     // Import verified summaries ONLY from modules certified earlier in this same run.
     for other_mod in other_modules {
         let checked = (run.contracts)(other_mod).iter();
-        for proven in checked.filter(|c| c.verdict.is_ok()) {
+        for proven in checked.filter(|c| matches!(c.verdict, Some(Ok(_)))) {
             if let Ok(spec) = build_spec(
                 &proven.module,
                 &proven.contract,

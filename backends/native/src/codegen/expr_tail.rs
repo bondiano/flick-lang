@@ -23,6 +23,9 @@ impl FnLower<'_> {
         let empty = BTreeSet::new();
         match &self.tail_ctx {
             TailContext::MustTail { scc_id } => {
+                if self.host_stack_buffer_count > 0 {
+                    return Ok(false);
+                }
                 if self.tail_plan.mode(target) != (TailMode::MustTail { scc_id: *scc_id }) {
                     return Ok(false);
                 }
