@@ -1,0 +1,328 @@
+//! Two states of one project that a command compares: the commit a revision
+//! names, read into a directory of the run's own, and the working tree.
+//! Neither changes the user's files, index, branches or worktrees.
+
+use std::path::{Path, PathBuf};
+use std::process::{self, Command};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+use std::{env, fs, io, thread};
+
+use flick_core::diagnostics::{Diagnostic, Severity, codes};
+use flick_core::implicit_packages::is_implicit_package;
+use flick_core::project::config::Dependency;
+use flick_core::project::{self, CONFIG_FILE, Project};
+use flick_core::source::SourceMap;
+use flick_core::world::{current_world, enter_world};
+
+#[cfg(feature = "wasm-backends")]
+use crate::backends;
+use crate::command::Outcome;
+use crate::commands::select;
+use crate::sources::FsHost;
+use crate::{child, fetch, stdlib};
+
+#[cfg(test)]
+mod tests;
+
+/// How many times the working tree is read before its edits are an error.
+const ATTEMPTS: usize = 3;
+
+pub fn failure(message: impl Into<String>) -> Diagnostic {
+    Diagnostic::new(codes::P025, Severity::Error, message)
+}
+
+/// A project as one commit has it. The commit is looked up once, so a branch
+/// or tag that moves later changes nothing.
+pub struct Baseline {
+    /// What the user named it by.
+    revision: String,
+    /// The path of the project from the top of the repository.
+    path: PathBuf,
+    scratch: Scratch,
+}
+
+impl Baseline {
+    pub fn open(project: &Project, revision: &str) -> Result<Self, Diagnostic> {
+        let commit = commit_of(&project.root, revision)?;
+        // its own line end is all git adds to a path
+        let prefix = git(&project.root, &["rev-parse", "--show-prefix"]).map_err(failure)?;
+        let path = PathBuf::from(prefix);
+        let scratch = Scratch::new()
+            .map_err(|e| failure(format!("cannot create a temporary directory: {e}")))?;
+        let baseline = Baseline {
+            revision: revision.to_owned(),
+            path,
+            scratch,
+        };
+        let tree = baseline.tree();
+        fs::create_dir(&tree)
+            .map_err(|e| failure(format!("cannot create `{}`: {e}", tree.display())))?;
+        // An index of its own: the commit gets no worktree that the
+        // repository would list, and no checkout hook runs.
+        run(git_in(&project.root)
+            .args(["read-tree", "-m", "-u", "--no-sparse-checkout", &commit])
+            .env("GIT_INDEX_FILE", baseline.scratch.path().join("index"))
+            .env("GIT_WORK_TREE", &tree))
+        .map_err(failure)?;
+        #[cfg(feature = "wasm-backends")]
+        baseline.link_packages(project);
+        Ok(baseline)
+    }
+
+    /// The files of the commit.
+    fn tree(&self) -> PathBuf {
+        self.scratch.path().join("tree")
+    }
+
+    /// The packages of the target's package manager are in no commit, so the
+    /// working tree's stand for them.
+    #[cfg(feature = "wasm-backends")]
+    fn link_packages(&self, project: &Project) {
+        let (from, to) = (&project.root, self.tree().join(&self.path));
+        for dir in backends::package_dirs(project) {
+            let installed = from.join(&dir);
+            if installed.is_dir() {
+                link(&installed, &to.join(&dir));
+            }
+        }
+    }
+
+    /// What `load` makes of the project at the path it is given, with the
+    /// packages the commit declares and locks, `std` among them.
+    pub fn load<T>(
+        &self,
+        load: impl FnOnce(&FsHost, &Path) -> Result<T, Outcome>,
+    ) -> Result<T, Outcome> {
+        let tree = self.tree();
+        let root = tree.join(&self.path);
+        let host = FsHost::of_revision(tree, self.revision.clone());
+        let manifest = self.path.join(CONFIG_FILE);
+        if !root.join(CONFIG_FILE).is_file() {
+            let message = format!("`{}` has no `{}`", self.revision, manifest.display());
+            return Err(failure(message).into());
+        }
+        let mut sources = SourceMap::default();
+        let project = match project::discover(&host, &mut sources, &host.cwd, Some(&root)) {
+            Ok(project) => project,
+            Err(diagnostic) => {
+                return Err(Outcome {
+                    sources,
+                    diagnostics: vec![diagnostic],
+                });
+            }
+        };
+        let declared = project.iter().flat_map(|p| p.config.dependencies.clone());
+        if let Some(message) = self.unpinned(&root, declared.collect()) {
+            return Err(failure(message).into());
+        }
+        let outer = current_world();
+        let loaded = stdlib::enter_project(project.as_ref(), &root)
+            .map_err(|message| Diagnostic::new(codes::P034, Severity::Error, message).into())
+            .and_then(|_| load(&host, &root));
+        enter_world(outer);
+        loaded.map_err(|mut outcome| {
+            if outcome.diagnostics.iter().any(|d| d.code == codes::P034) {
+                outcome.diagnostics.push(failure(format!(
+                    "`{0}` needs packages that are not installed: run `flick install` in a checkout of it, such as `git worktree add ../baseline {0}` makes",
+                    self.revision
+                )));
+            }
+            outcome
+        })
+    }
+
+    /// What is wrong with the first library that a manifest names by a path
+    /// out of the commit: its files there now are no part of the revision.
+    fn unpinned(&self, root: &Path, dependencies: Vec<Dependency>) -> Option<String> {
+        let tree = self.tree();
+        let mut seen = vec![root.to_path_buf()];
+        let mut pending = vec![(root.to_path_buf(), dependencies)];
+        while let Some((dir, dependencies)) = pending.pop() {
+            for dependency in dependencies {
+                let Some(path) = dependency.path() else {
+                    continue;
+                };
+                if is_implicit_package(&dependency.name) && stdlib::overridden() {
+                    continue;
+                }
+                let library = project::normalize(&dir.join(path));
+                // a link in the commit may lead out too
+                let real = library.canonicalize().ok().zip(tree.canonicalize().ok());
+                if !library.starts_with(&tree) || real.is_some_and(|(l, t)| !l.starts_with(t)) {
+                    return Some(format!(
+                        "`{}` takes `{}` from `{path}`, which is outside the repository: the commit does not say what was there",
+                        self.revision, dependency.name
+                    ));
+                }
+                if !seen.contains(&library) {
+                    seen.push(library.clone());
+                    let theirs = fetch::manifest(&library).map_or_default(|c| c.dependencies);
+                    pending.push((library, theirs));
+                }
+            }
+        }
+        None
+    }
+}
+
+/// What `load` makes of the project at `root` in the working tree, with every
+/// file as it was at one moment: an edit meanwhile starts it again.
+pub fn working_tree<T>(
+    root: &Path,
+    load: impl Fn(&FsHost, &Path) -> Result<T, Outcome>,
+) -> Result<T, Outcome> {
+    // reads what is there, unlike the host of the load
+    let files = || {
+        let explicit = root.to_string_lossy();
+        let mut sources = SourceMap::default();
+        select(&FsHost::new(), &mut sources, Some(&explicit), &[]).map(|(_, files)| files)
+    };
+    for _ in 0..ATTEMPTS {
+        let host = FsHost::snapshot();
+        let before = files();
+        let loaded = load(&host, root);
+        if host.inputs_current() && files().ok() == before.ok() {
+            return loaded;
+        }
+    }
+    Err(failure("the files of the project kept changing while they were read: run it again").into())
+}
+
+/// The hash of the commit `revision` names in the repository of `dir`.
+fn commit_of(dir: &Path, revision: &str) -> Result<String, Diagnostic> {
+    let find = |name: &str| git(dir, &["rev-parse", "--verify", "--quiet", name]);
+    // git would read it as an option
+    let named = if revision.starts_with('-') {
+        Err(String::new())
+    } else {
+        // a hash names an object whether it is there or not
+        find(revision).and_then(|object| find(&format!("{object}^{{commit}}")))
+    };
+    named.map_err(|_| {
+        // fails where there is no repository, and says so
+        match git(dir, &["rev-parse", "--is-shallow-repository"]) {
+            Err(why) => failure(why),
+            Ok(shallow) if shallow == "true" => failure(format!(
+                "`{revision}` is no commit of this clone, which is shallow: `git fetch --unshallow` fetches the others"
+            )),
+            Ok(_) => failure(format!("`{revision}` is no commit of this repository")),
+        }
+    })
+}
+
+/// The latest tag reachable from `HEAD`.
+pub fn latest_tag(root: &Path) -> Option<String> {
+    git(root, &["describe", "--tags", "--abbrev=0"]).ok()
+}
+
+fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
+    run(git_in(dir).args(args))
+}
+
+/// `git` in the repository around `dir`, also when a hook of another one runs
+/// `flick`, and without the hooks and the watcher of this one.
+fn git_in(dir: &Path) -> Command {
+    let mut git = Command::new("git");
+    git.args([
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=false",
+    ])
+    .env_remove("GIT_DIR")
+    .env_remove("GIT_WORK_TREE")
+    .env_remove("GIT_INDEX_FILE")
+    .current_dir(dir);
+    git
+}
+
+fn run(git: &mut Command) -> Result<String, String> {
+    let out = git.output().map_err(|e| format!("cannot run git: {e}"))?;
+    if out.status.success() {
+        let text = String::from_utf8_lossy(&out.stdout);
+        return Ok(text.strip_suffix('\n').unwrap_or(&text).to_owned());
+    }
+    let why = String::from_utf8_lossy(&out.stderr);
+    Err(format!("git failed: {}", why.trim()))
+}
+
+/// A directory of this run alone, removed with it, also when a signal ends
+/// `flick` meanwhile.
+struct Scratch(Arc<PathBuf>);
+
+impl Scratch {
+    fn new() -> io::Result<Self> {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let path = loop {
+            let number = NEXT.fetch_add(1, Ordering::Relaxed);
+            let name = format!("flick-revision-{}-{number}", process::id());
+            let path = env::temp_dir().join(name);
+            match create_private(&path) {
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                made => break made.map(|()| path)?,
+            }
+        };
+        let path = Arc::new(path);
+        let (signals, used) = (child::received(), Arc::downgrade(&path));
+        // outlives the directory: SIGINT and SIGTERM no longer end `flick`
+        thread::spawn(move || {
+            let signal = loop {
+                match signals.load(Ordering::Relaxed) {
+                    0 => thread::sleep(Duration::from_millis(20)),
+                    signal => break signal,
+                }
+            };
+            match used.upgrade() {
+                Some(path) => remove(&path),
+                None if child::awaited() => return,
+                None => {}
+            }
+            process::exit(128 + i32::try_from(signal).unwrap_or(0));
+        });
+        Ok(Scratch(path))
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        remove(&self.0);
+    }
+}
+
+/// Creates a directory whose sources no other user of the machine reads.
+fn create_private(dir: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    #[cfg(not(unix))]
+    let _ = &mut builder;
+    builder.create(dir)
+}
+
+/// Removes `dir`, which an interrupted `git` may still be writing to.
+fn remove(dir: &Path) {
+    for _ in 0..50 {
+        if fs::remove_dir_all(dir).is_ok() || !dir.exists() {
+            return;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(all(unix, feature = "wasm-backends"))]
+fn link(from: &Path, to: &Path) {
+    use std::os::unix::fs::symlink;
+    let _ = symlink(from, to);
+}
+
+#[cfg(all(not(unix), feature = "wasm-backends"))]
+fn link(_: &Path, _: &Path) {}

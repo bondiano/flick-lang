@@ -34,6 +34,9 @@ pub struct FsHost {
     snapshot: Option<snapshot::Snapshot>,
     /// Texts that stand for files on disk, by normalized path.
     edits: HashMap<PathBuf, String>,
+    /// The Git revision whose files `cwd` holds, when they are not the
+    /// working tree's.
+    revision: Option<String>,
 }
 
 impl FsHost {
@@ -43,6 +46,7 @@ impl FsHost {
             load_backends: true,
             edits: HashMap::new(),
             snapshot: None,
+            revision: None,
         }
     }
 
@@ -50,6 +54,15 @@ impl FsHost {
         Self {
             snapshot: Some(snapshot::Snapshot::default()),
             ..Self::new()
+        }
+    }
+
+    /// Rooted at `tree`, the files of `revision`: their paths are shown as
+    /// `git show` takes them, since the working tree has others there.
+    pub fn of_revision(tree: PathBuf, revision: String) -> Self {
+        Self {
+            revision: Some(revision),
+            ..Self::in_dir(tree)
         }
     }
 
@@ -79,6 +92,7 @@ impl FsHost {
             load_backends: true,
             edits: HashMap::new(),
             snapshot: None,
+            revision: None,
         }
     }
 
@@ -89,6 +103,7 @@ impl FsHost {
             load_backends: false,
             edits: HashMap::new(),
             snapshot: None,
+            revision: None,
         }
     }
 
@@ -127,10 +142,11 @@ impl Host for FsHost {
     }
 
     fn display(&self, path: &Path) -> String {
-        path.strip_prefix(&self.cwd)
-            .unwrap_or(path)
-            .display()
-            .to_string()
+        match (path.strip_prefix(&self.cwd), &self.revision) {
+            (Ok(inside), Some(revision)) => format!("{revision}:{}", inside.display()),
+            (Ok(inside), None) => inside.display().to_string(),
+            (Err(_), _) => path.display().to_string(),
+        }
     }
 
     fn plugin(&self, package: &str, component: Option<&Path>) -> Result<Arc<dyn Expander>, String> {

@@ -39,6 +39,7 @@ import Formal.Axioms.Bytecode
 import Formal.Axioms.Refine
 import Formal.Axioms.TypeIndex
 import Formal.Axioms.Proofs
+import Formal.Axioms.Omega
 import Formal.Axioms.QuantSuper
 import Formal.Axioms.Leases
 import Formal.Axioms.QuantHeld

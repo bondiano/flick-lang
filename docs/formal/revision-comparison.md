@@ -74,7 +74,7 @@ An affected function is compared when both definitions and everything they reach
 
 - **types:** `Bool`, `Int`, `Unit`, tuples, data types without recursion, type parameters;
 - **expressions:** literals, `let` of a name, `if`, `match` without guards, `not`, `&&`, `||`, comparison and `+`, `-`, unary `-` of `Int`, `==` of `Bool` and of data types whose constructors have no fields, constructors, total calls of admitted functions;
-- **calls:** a function without a contract is unfolded. One with a contract is known by its contract in `own`, as in `flick prove`, and is unfolded in `body`: a summary does not say which value it returns.
+- **calls:** a function without a contract is unfolded. One with a contract is known by its contract in `own`, as in `flick prove`, and is unfolded in `body`: a summary does not say which value it returns. Its contract holds of `Int` arguments only, so a clause that calls it must show that each integer it passes is one.
 
 Anything else that an affected function reaches makes it `incomplete` with `outside-fragment`, the place and the engine's reason:
 
@@ -239,7 +239,7 @@ With `--diagnostics json` the same is one event of the stream on standard error:
 3. Equality of values at a type parameter is identity of the argument.
 4. Unfolding a contracted callee in `body` and summarizing it in `own` are both sound for the same pair.
 
-The Lean development covers `PureTotalV1` ([`proofs.md` §11](proofs.md#11-trust-boundary)). Certificates of linear arithmetic are not covered by it yet (#773), so the second item starts there.
+The Lean development covers `PureTotalV1` ([`proofs.md` §11](proofs.md#11-trust-boundary)) and the arithmetic of `PureTotalV2` ([§12](proofs.md#12-the-arithmetic-of-contracts)). There a certificate that is accepted refutes its facts over the integers, and an accepted body has every intermediate `Int` in range at all arguments its own contract allows. The second item starts from `Exp.InRange`, which says that an expression has a value. Clauses, branches and calls are not covered yet (#2435).
 
 ## 9. Relation to other work
 
