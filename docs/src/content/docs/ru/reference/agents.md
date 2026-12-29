@@ -1,6 +1,6 @@
 ---
 title: "Агенты"
-source_hash: "39a4693be85e82ea"
+source_hash: "b1addd91ae096f13"
 ---
 
 `flick agent context` отвечает на вопросы, которые возникают у агента перед
@@ -378,6 +378,10 @@ Protocol](https://modelcontextprotocol.io/): сообщает типы, опре
 | `flick_symbols` | `path` или `query`, `limit` | `symbols`: объявления файла или те объявления проекта, которые подходят под буквы `query`; `kind` равен `type`, `constructor`, `method` или `value` |
 | `flick_diagnostics` | `path`, `limit` | `diagnostics` файла или всего проекта, сначала ошибки |
 | `flick_code_actions` | цель, `end-line`, `end-column`, `limit` | `actions`: доступные здесь исправления и их `edits`; ни одно не применяется |
+| `flick_context` | `path`, `symbol` или оба, `depth`, `limit` | то же значение `payload`, что у [`flick agent --json context`](#json) |
+| `flick_effects` | цель, `limit` | сервисы и ошибки, которых требует объявление, и [их причины](#откуда-берётся-эффект) |
+| `flick_dependencies` | цель, `depth`, `limit` | `dependencies`: что объявление использует за `depth` шагов, по умолчанию за один |
+| `flick_impact` | цель, `depth`, `limit` | `requiring` и `reaching`: те, кто его использует, без `depth` — на любом расстоянии |
 | `flick_buffer` | `path`, `text` | читает `text` вместо файла до такого же вызова без `text` |
 | `flick_fix` | `path`, `preview`, `revision`, `hook` | только с `--allow-fix`: делает [безопасные исправления](#безопасные-исправления-после-правки) файла и отвечает как [`flick agent --json fix`](#json) |
 
@@ -411,6 +415,111 @@ UTF-8, `line` и `column` считаются с 1, столбец — в сим�
 файл несохранённым текстом, и остальные инструменты отвечают так, будто он уже
 сохранён: передайте новый текст, вызовите `flick_diagnostics`, а затем
 повторите вызов без `text`, чтобы вернуться к диску.
+
+### Откуда берётся эффект
+
+Строки эффектов объявления объясняют три инструмента. В этом модуле `preview`
+чистая, а `submit` пишет в журнал:
+
+```flick
+module App.Orders exposing (Journal, preview, submit)
+
+import List
+
+service Journal =
+  append : String ->{} Unit
+
+let total items = List.length items * 10
+
+preview : List Int -> Int
+let preview items = total items
+
+submit : List Int ->{Journal} Int
+let submit items =
+  let sum = total items
+  Journal.append (show sum)
+  sum
+```
+
+Допустим, правка добавляет `Journal.append "total"` в начало `total`. Передайте
+новый текст в `flick_buffer` и спросите `flick_effects` о `preview`. Исход будет
+`partial`, а `payload` (здесь он сокращён) объяснит, почему `preview` больше не
+чистая:
+
+```json
+{
+  "signature": "preview : List Int -> Int",
+  "standing": "unconfirmed",
+  "declared": { "state": "pure" },
+  "inferred": { "state": "known", "services": ["App.Orders.Journal"], "errors": [], "open": [] },
+  "requirements": [
+    {
+      "kind": "service",
+      "name": "App.Orders.Journal",
+      "path": [
+        { "name": "total", "place": { "path": "src/App/Orders.fl", "line": 13, "column": 21 } },
+        { "name": "Journal.append", "place": { "path": "src/App/Orders.fl", "line": 9, "column": 3 } }
+      ],
+      "other-paths": 0,
+      "conflict": {
+        "annotation": { "path": "src/App/Orders.fl", "line": 12, "column": 1 },
+        "code": "FLICK-E001",
+        "place": { "path": "src/App/Orders.fl", "line": 13, "column": 21 }
+      }
+    }
+  ],
+  "handled": [],
+  "unknown": []
+}
+```
+
+- `declared` — строка эффектов из написанной сигнатуры, `inferred` — та, которая
+  нужна телу.
+- `path` — кратчайшая цепочка использований. У каждого шага указано место, где
+  его использует предыдущий: `preview` использует `total`, а `total` вызывает
+  `Journal.append`. `other-paths` — число остальных цепочек, найденных за 1000
+  шагов поиска. Пустой `path` означает, что ни одно известное использование
+  этого эффекта не приносит.
+- `conflict` указывает сигнатуру, которая не допускает эффект, и диагностику,
+  которую `flick_diagnostics` сообщает для той же `revision`.
+- `handled` перечисляет, что в теле забирают `catch`, `try`, `provide`, `result`,
+  `scope` или вызванная там функция, и где это происходит. `complete` равен
+  `false`, если часть остаётся вызывающим, например после ветви с условием.
+- `unknown` перечисляет то, что может добавить требования, которых ответ назвать
+  не может. `callback` — функция или задача, которую передаёт вызывающий; `error`
+  — ошибка, скрывающая часть кода; `unresolved` — эффект или выражение, которое
+  анализ не может проследить. Строка, зависящая от переданной функции, к тому же
+  остаётся открытой: её переменные перечислены в `open`.
+
+`flick_impact` для `total` покажет, кому достанется этот эффект:
+
+```json
+{
+  "requiring": [
+    { "name": "preview", "distance": 1, "standing": "unconfirmed", "conflict": { "code": "FLICK-E001" } },
+    { "name": "submit", "distance": 1, "standing": "checked", "conflict": null }
+  ],
+  "reaching": []
+}
+```
+
+В `requiring` попадают те, чьи собственные требования содержат эффект из-за этого
+объявления, а в `reaching` — те, кто его только использует, напрямую или через
+других. Если вызывающий обрабатывает ошибку или предоставляет сервис, он попадает
+в `reaching`, а место указано в `handled`. `via` — объявление на шаг ближе, `at` —
+место использования. Для сервиса или ошибки `requiring` перечисляет всех, кто их
+требует. Поиск идёт по проекту, в котором находится объявление; остальные проекты
+рабочего пространства названы в `projects-not-searched`.
+
+Закройте буфер, и у `preview` снова не будет требований, а `revision` станет
+прежней.
+
+Требование говорит, что код может использовать сервис, но не говорит, сколько раз
+и в каком порядке. Если бы `submit` записывала одну и ту же строку дважды, её
+строка эффектов осталась бы прежней и конфликта бы не возникло. `other-paths`
+считает места в коде, а не вызовы работающей программы. Вторую запись покажет
+только [тест с сервисом, который запоминает
+вызовы](../../handbook/designing-with-effects/).
 
 ### Исправление файла
 

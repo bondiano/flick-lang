@@ -21,7 +21,7 @@ use crate::lsp::session;
 use crate::lsp::{Snapshot, canonical, protocol};
 
 /// The longest list without `limit`, as in `flick agent context`.
-const LIMIT: usize = 40;
+pub const LIMIT: usize = 40;
 
 /// A declaration in a list.
 #[derive(Serialize)]
@@ -51,7 +51,7 @@ impl Question<'_> {
         Ok(reply)
     }
 
-    fn nothing(&self, target: &Target) -> Refusal {
+    pub fn nothing(&self, target: &Target) -> Refusal {
         let path = self.paths.shown(&target.path);
         let at = context::place(&path, target.text(), (target.at, target.at));
         let message = format!(

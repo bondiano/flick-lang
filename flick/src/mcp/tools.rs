@@ -20,7 +20,7 @@ pub struct Tool {
     required: usize,
 }
 
-const TOOLS: [Tool; 9] = [
+const TOOLS: [Tool; 13] = [
     Tool {
         name: "flick_hover",
         description: "The type, effects and documentation of a name or expression.",
@@ -72,6 +72,30 @@ const TOOLS: [Tool; 9] = [
         required: 0,
     },
     Tool {
+        name: "flick_context",
+        description: "The signatures of the module `path`, or of `symbol` alone, with what each requires and uses, without bodies: what `flick agent --json context` prints.",
+        takes: &["path", "symbol", "depth", "limit"],
+        required: 0,
+    },
+    Tool {
+        name: "flick_effects",
+        description: "The services and typed errors a declaration requires: its declared and inferred rows, for each effect a shortest path of uses that brings it and the signature it conflicts with, what is handled or provided and where, and what is not known. A requirement says what may be used, not how many times or in which order: only a test of the behaviour does.",
+        takes: &["path", "line", "column", "symbol", "limit"],
+        required: 0,
+    },
+    Tool {
+        name: "flick_dependencies",
+        description: "What a declaration uses, directly or in `depth` steps, with the signature of each and the place of its use.",
+        takes: &["path", "line", "column", "symbol", "depth", "limit"],
+        required: 0,
+    },
+    Tool {
+        name: "flick_impact",
+        description: "Who is affected by a change of a declaration, in two lists: `requiring`, the callers whose own requirements contain an effect because of it, and `reaching`, the callers that only reach it. For a service or an error, whoever requires it. Searches the project it is declared in and names the workspace's others. Requirements do not tell how many times or in which order calls happen.",
+        takes: &["path", "line", "column", "symbol", "depth", "limit"],
+        required: 0,
+    },
+    Tool {
         name: BUFFER,
         description: "Makes the other tools read `text` instead of the file `path`, to check an edit before writing it. Without `text`, goes back to the file. Lasts for this session and writes nothing to disk.",
         takes: &["path", "text"],
@@ -113,6 +137,10 @@ fn schema(argument: &str) -> Value {
             "boolean",
             "Answer as a hook that runs after an edit, not as a tool.",
         ),
+        "depth" => (
+            "integer",
+            "How many steps to follow. Without it, one from a declaration, none from a module, and all of them to its callers.",
+        ),
         _ => (
             "integer",
             "The longest list to return, 40 by default; the answer counts the rest.",
@@ -120,7 +148,7 @@ fn schema(argument: &str) -> Value {
     };
     let mut schema = json!({ "type": kind, "description": description });
     if kind == "integer" {
-        schema["minimum"] = usize::from(argument != "limit").into();
+        schema["minimum"] = usize::from(!["limit", "depth"].contains(&argument)).into();
     }
     schema
 }
@@ -141,6 +169,7 @@ pub struct Arguments {
     pub preview: Option<bool>,
     pub revision: Option<String>,
     pub hook: Option<bool>,
+    pub depth: Option<usize>,
 }
 
 impl Arguments {
@@ -220,7 +249,7 @@ impl Tools {
             "nothing is written".to_owned()
         };
         format!(
-            "Answers about the Flick code in `{}` from the compiler's own analysis: types, definitions, references and diagnostics. Files are read again before every answer, and {writes}. Name a declaration with `symbol`, or a position with `path`, `line` and `column`. To check an edit before writing it, give its text to `{BUFFER}`.",
+            "Answers about the Flick code in `{}` from the compiler's own analysis: types, definitions, references, diagnostics, and which services and errors code requires and why. Files are read again before every answer, and {writes}. Name a declaration with `symbol`, or a position with `path`, `line` and `column`. To check an edit before writing it, give its text to `{BUFFER}`.",
             self.paths.root.display()
         )
     }
@@ -264,6 +293,10 @@ impl Question<'_> {
             "flick_symbols" => self.symbols(&asked),
             "flick_diagnostics" => self.diagnostics(&asked),
             "flick_code_actions" => self.code_actions(&asked),
+            "flick_context" => self.context(&asked),
+            "flick_effects" => self.effects(&asked),
+            "flick_dependencies" => self.dependencies(&asked),
+            "flick_impact" => self.impact(&asked),
             FIX => self.fix(&asked),
             _ => self.buffer(&asked),
         }

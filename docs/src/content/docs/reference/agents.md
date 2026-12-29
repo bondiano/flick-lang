@@ -370,6 +370,10 @@ to `args`.
 | `flick_symbols` | `path` or `query`, `limit` | `symbols`: the declarations of a file, or those of the project that match the letters of `query`; `kind` is `type`, `constructor`, `method` or `value` |
 | `flick_diagnostics` | `path`, `limit` | `diagnostics` of a file or of the whole project, errors first |
 | `flick_code_actions` | a target, `end-line`, `end-column`, `limit` | `actions`: the fixes available there with their `edits`, none of them applied |
+| `flick_context` | `path`, `symbol` or both, `depth`, `limit` | the payload of [`flick agent --json context`](#json) |
+| `flick_effects` | a target, `limit` | the services and errors a declaration requires and [why](#following-an-effect) |
+| `flick_dependencies` | a target, `depth`, `limit` | `dependencies`: what it uses in `depth` steps, one by default |
+| `flick_impact` | a target, `depth`, `limit` | `requiring` and `reaching`: its callers, at any distance without `depth` |
 | `flick_buffer` | `path`, `text` | reads `text` instead of the file until the same call without `text` |
 | `flick_fix` | `path`, `preview`, `revision`, `hook` | only with `--allow-fix`: makes the [safe fixes](#safe-fixes-after-an-edit) of the file and answers as [`flick agent --json fix`](#json) |
 
@@ -403,6 +407,109 @@ sees what an editor, a formatter or `git` changed. `flick_buffer` puts unsaved
 text over a file, and the other tools then answer as if it were saved: call it
 with the new text, ask `flick_diagnostics`, and call it again without `text` to
 return to the disk.
+
+### Following an effect
+
+Three tools explain the rows of a declaration. In this module `preview` is pure
+and `submit` writes to a journal:
+
+```flick
+module App.Orders exposing (Journal, preview, submit)
+
+import List
+
+service Journal =
+  append : String ->{} Unit
+
+let total items = List.length items * 10
+
+preview : List Int -> Int
+let preview items = total items
+
+submit : List Int ->{Journal} Int
+let submit items =
+  let sum = total items
+  Journal.append (show sum)
+  sum
+```
+
+Suppose an edit adds `Journal.append "total"` to the start of `total`. Pass the
+new text to `flick_buffer`, then ask `flick_effects` about `preview`. The outcome
+is `partial`, and the payload, shortened here, says why `preview` is no longer
+pure:
+
+```json
+{
+  "signature": "preview : List Int -> Int",
+  "standing": "unconfirmed",
+  "declared": { "state": "pure" },
+  "inferred": { "state": "known", "services": ["App.Orders.Journal"], "errors": [], "open": [] },
+  "requirements": [
+    {
+      "kind": "service",
+      "name": "App.Orders.Journal",
+      "path": [
+        { "name": "total", "place": { "path": "src/App/Orders.fl", "line": 13, "column": 21 } },
+        { "name": "Journal.append", "place": { "path": "src/App/Orders.fl", "line": 9, "column": 3 } }
+      ],
+      "other-paths": 0,
+      "conflict": {
+        "annotation": { "path": "src/App/Orders.fl", "line": 12, "column": 1 },
+        "code": "FLICK-E001",
+        "place": { "path": "src/App/Orders.fl", "line": 13, "column": 21 }
+      }
+    }
+  ],
+  "handled": [],
+  "unknown": []
+}
+```
+
+- `declared` is the row of the written signature, `inferred` the one the body
+  needs.
+- `path` is a shortest chain of uses, each with the place where the one before
+  it uses it: `preview` uses `total`, and `total` calls `Journal.append`.
+  `other-paths` counts the other chains, as far as a search of 1000 uses shows.
+  An empty `path` means that no use is known to bring the effect.
+- `conflict` names the signature that does not allow the effect and the
+  diagnostic that `flick_diagnostics` reports for the same `revision`.
+- `handled` lists what `catch`, `try`, `provide`, `result` or `scope` takes in the
+  body, or a function called there, with the place. `complete` is `false` when some
+  of it is left to the callers, as after an arm with a guard.
+- `unknown` lists what may add requirements that the answer cannot name. A
+  `callback` is a function or a task that a caller passes; an `error` hides a part
+  of the code; `unresolved` is an effect or an expression the analysis cannot follow.
+  A row that depends on a callback also stays open: `open` lists its variables.
+
+`flick_impact` about `total` then shows who gets the effect:
+
+```json
+{
+  "requiring": [
+    { "name": "preview", "distance": 1, "standing": "unconfirmed", "conflict": { "code": "FLICK-E001" } },
+    { "name": "submit", "distance": 1, "standing": "checked", "conflict": null }
+  ],
+  "reaching": []
+}
+```
+
+`requiring` holds the callers whose own requirements contain an effect because
+of the declaration, and `reaching` those that only use it, directly or not. A
+caller that handles the error or provides the service is in `reaching`, with the
+place in `handled`. `via` is the declaration one step nearer, and `at` the place
+of the use. For a service or an error, `requiring` lists whoever requires it. The
+search covers the project of the declaration; `projects-not-searched` names the
+other members of the workspace.
+
+Close the buffer, and `preview` has no requirements again, with the first
+`revision`.
+
+A requirement says that code may use a service. It does not say how many times
+or in which order: if `submit` wrote the same line twice, its rows would stay the
+same and nothing would conflict. `other-paths` counts places in the code, not
+calls of a running program. Only a
+[test with a service that records its calls](../../handbook/designing-with-effects/)
+shows the second line.
 
 ### Fixing a file
 

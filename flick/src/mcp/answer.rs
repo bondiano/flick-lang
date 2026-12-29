@@ -167,7 +167,7 @@ impl Question<'_> {
 
     /// Shows each path from the working directory and says where on its line
     /// each range starts, in the text `snapshot` read.
-    fn position(&self, snapshot: &Snapshot, value: &mut Value) {
+    pub fn position(&self, snapshot: &Snapshot, value: &mut Value) {
         match value {
             Value::Array(items) => {
                 for item in items {
