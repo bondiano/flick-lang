@@ -1,6 +1,9 @@
 //! What makes a pair of functions unchanged, affected or of another type.
 
 use std::ptr;
+use std::sync::LazyLock;
+
+use flick_ir::{Item, ItemKind};
 
 use Standing::Signature;
 
@@ -9,6 +12,8 @@ use super::{
     Affected, LOW, MAIN, Revision, Standing, TargetOverride, Unchanged, compared, defined,
     defined_for, function, functions, listed, named, paths, standing,
 };
+use crate::ir::NativeAlternative;
+use crate::project::builtins::BuiltinModules;
 
 #[test]
 fn a_pair_has_one_type_up_to_the_names_of_its_parameters() {
@@ -199,4 +204,94 @@ fn the_standard_library_of_each_revision_is_compared() {
     };
     let found = named(functions(revision(&old), revision(&new), true));
     assert_eq!(found, listed(&[("App.Main.f", Unchanged)]));
+}
+
+/// Where `source` stands when the new revision has a library of its own, a copy
+/// that `edit` changed.
+fn in_another_library(source: &str, edit: impl FnOnce(&mut BuiltinModules)) -> Standing {
+    let files = [(MAIN, source)];
+    let (old, mut new) = (defined(&files), defined(&files));
+    let library = old.builtins;
+    let mut copy = BuiltinModules {
+        modules: library.modules.clone(),
+        sources: Vec::new(),
+        alternatives: library.alternatives.clone(),
+        declarations: LazyLock::new(Box::new(|| library.declarations.clone())),
+    };
+    edit(&mut copy);
+    new.builtins = Box::leak(Box::new(copy));
+    let selected = paths(&files);
+    let [old, new] = [&old, &new].map(|definitions| Revision {
+        definitions: Some(definitions),
+        selected: &selected,
+    });
+    functions(old, new, true)[0].standing
+}
+
+#[test]
+fn a_built_in_function_is_compared_as_every_target_has_it() {
+    let main = main_with(
+        "f",
+        "import Int\n\nf : Int -> Int\nlet f n = Int.abs n + 1\n",
+    );
+    let files = [(MAIN, &*main)];
+    assert_eq!(standing(&files, &files), Unchanged);
+    let edited = |edit: fn(&mut NativeAlternative)| {
+        in_another_library(&main, |library| {
+            let every = library.alternatives.iter_mut().zip(&library.modules);
+            let int = every.filter(|(_, module)| module.name == "Int");
+            let abs = int.flat_map(|(own, _)| own).find(|n| n.replaces("abs"));
+            edit(abs.expect("a clause for some targets"));
+        })
+    };
+    assert_eq!(edited(|_| {}), Unchanged);
+    assert_eq!(
+        edited(|abs| abs.fallback = abs.clauses[0].clone()),
+        Affected
+    );
+    assert_eq!(edited(|abs| abs.conditions[0] = "js".to_owned()), Affected);
+}
+
+#[test]
+fn what_only_the_body_of_a_built_in_function_calls_is_reached() {
+    // the host has a function of its own for it, on the default target
+    let main = main_with(
+        "f",
+        "import String\n\nf : String -> String\nlet f s = String.to_upper s\n",
+    );
+    let changed = in_another_library(&main, |library| {
+        let mut modules = library.modules.iter_mut();
+        let case = modules.find(|module| module.name == "String.Case");
+        let items = &mut case.expect("a built-in module").items;
+        let body = |items: &[Item], own: &str| {
+            let mut found = items.iter().filter_map(|item| match &item.kind {
+                ItemKind::Value { name, body, .. } if name == own => Some(body.clone()),
+                _ => None,
+            });
+            found.next().expect("a function")
+        };
+        let lower = body(items, "lower");
+        for item in items {
+            match &mut item.kind {
+                ItemKind::Value { name, body, .. } if name == "upper" => *body = lower.clone(),
+                _ => {}
+            }
+        }
+    });
+    assert_eq!(changed, Affected);
+}
+
+#[test]
+fn a_clause_for_another_target_than_that_of_the_project_is_not_compared() {
+    let twice = |clause: &str| {
+        let value = format!("twice : Int -> Int\nlet twice n = n * 2\n  {clause}\n");
+        main_with("twice", &value)
+    };
+    let standing =
+        |old: &str, new: &str| standing(&[(MAIN, &*twice(old))], &[(MAIN, &*twice(new))]);
+    let [first, second] = ["first", "second"].map(|name| format!("@native \"kit\" \"{name}\""));
+    let js = |clause: &str| format!("{clause} when js");
+    assert_eq!(standing(&js(&first), &js(&second)), Affected);
+    let vm = |clause: &str| format!("{clause} when vm");
+    assert_eq!(standing(&vm(&first), &vm(&second)), Unchanged);
 }
