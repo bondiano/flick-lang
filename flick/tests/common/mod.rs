@@ -3,10 +3,30 @@
 #[allow(dead_code, reason = "not every test file uses it")]
 pub mod postgres;
 
+use std::env;
 use std::env::consts::EXE_SUFFIX;
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 use std::{fs, path};
+
+/// Returns whether the pinned host LLVM native toolchain (`opt`, `llc`, `clang`)
+/// is installed on `PATH`, failing loudly when `FLICK_REQUIRE_LLVM_TESTS` is set.
+#[allow(dead_code, reason = "not every test file uses it")]
+pub fn has_llvm_native_tools() -> bool {
+    let ok = ["opt", "llc", "clang"].iter().all(|tool| {
+        Command::new(tool)
+            .arg("--version")
+            .output()
+            .is_ok_and(|out| out.status.success())
+    });
+    if !ok {
+        assert!(
+            env::var_os("FLICK_REQUIRE_LLVM_TESTS").is_none(),
+            "FLICK_REQUIRE_LLVM_TESTS is set but native LLVM host tools (opt, llc, clang) are missing"
+        );
+    }
+    ok
+}
 
 pub fn flick(args: &[&str]) -> Output {
     flick_in(concat!(env!("CARGO_MANIFEST_DIR"), "/.."), args)

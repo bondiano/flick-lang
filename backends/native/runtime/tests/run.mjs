@@ -32,8 +32,44 @@ const runtimeSources = [
   join(srcDir, "arena.c"),
   join(srcDir, "boundary.c"),
   join(srcDir, "host_posix.c"),
+];
+const parRuntimeSources = [
+  ...runtimeSources,
+  join(srcDir, "string_ops.c"),
+  join(srcDir, "list_ops.c"),
+  join(srcDir, "bigint.c"),
+  join(srcDir, "bigint_ops.c"),
+  join(srcDir, "duration.c"),
+  join(srcDir, "dict.c"),
+  join(srcDir, "dict_row.c"),
+  join(srcDir, "seq.c"),
+  join(srcDir, "seq_push.c"),
+  join(srcDir, "seq_cur.c"),
   join(srcDir, "par_scope.c"),
+  join(srcDir, "par_pool.c"),
+  join(srcDir, "par_async.c"),
+  join(srcDir, "par_blocking.c"),
+  join(srcDir, "par_stream_iter.c"),
+  join(srcDir, "par_stream_ops.c"),
+  join(srcDir, "par_stream_hooks.c"),
+  join(srcDir, "par_stream_par.c"),
+  join(srcDir, "par_stream_scope.c"),
   join(srcDir, "par_stream.c"),
+  join(srcDir, "par_queue.c"),
+  join(srcDir, "par_queue_ext.c"),
+  join(srcDir, "par_fiber.c"),
+  join(srcDir, "par_par_ops.c"),
+  join(srcDir, "par_schedule.c"),
+  join(srcDir, "par_schedule_run.c"),
+  join(srcDir, "par_effect.c"),
+  join(srcDir, "par_cause.c"),
+  join(srcDir, "par_effect_err.c"),
+  join(srcDir, "par_cells.c"),
+  join(srcDir, "par_dyn_eff.c"),
+  join(srcDir, "par_layer.c"),
+  join(srcDir, "par_atomic.c"),
+  join(srcDir, "par_arena.c"),
+  join(srcDir, "par_random.c"),
 ];
 const sources = [...runtimeSources, join(here, "c_abi_consumer.c")];
 const collectionsSources = [...runtimeSources, join(here, "collections_consumer.c")];
@@ -41,7 +77,8 @@ const transientsSources = [...runtimeSources, join(here, "transients_consumer.c"
 const cpsSources = [...runtimeSources, join(here, "cps_consumer.c")];
 const boundarySources = [...runtimeSources, join(here, "boundary_consumer.c")];
 const arenaSources = [...runtimeSources, join(here, "arena_consumer.c")];
-const parSources = [...runtimeSources, join(here, "par_stream_consumer.c")];
+const parSources = [...parRuntimeSources, join(here, "par_stream_consumer.c")];
+const multicoreSources = [...parRuntimeSources, join(here, "multicore_consumer.c")];
 
 const work = mkdtempSync(join(tmpdir(), "flick-native-rt-"));
 
@@ -139,10 +176,18 @@ try {
     console.log(`arena_consumer (${opt}): PASS`);
 
     const parBin = join(work, `par_stream_consumer_${opt.slice(1)}`);
-    run("clang", [...common, ...parSources, "-o", parBin], clangEnv);
+    run("clang", [...common, ...parSources, "-lm", "-o", parBin], clangEnv);
     const parExec = run(parBin, []);
     assert.equal(parExec.stdout.trim(), "par_stream_consumer: PASS", `${opt}: unexpected par_stream stdout`);
     console.log(`par_stream_consumer (${opt}): PASS`);
+
+    const mcBin = join(work, `multicore_consumer_${opt.slice(1)}`);
+    run("clang", [...common, ...multicoreSources, "-lm", "-o", mcBin], clangEnv);
+    const mc1 = run(mcBin, [], { ...process.env, FLICK_MAX_WORKERS: "1" });
+    assert.match(mc1.stdout, /multicore_consumer: PASS \(budget=1\)/, `${opt} W=1: unexpected multicore stdout`);
+    const mc4 = run(mcBin, [], { ...process.env, FLICK_MAX_WORKERS: "4" });
+    assert.match(mc4.stdout, /multicore_consumer: PASS \(budget=4\)/, `${opt} W=4: unexpected multicore stdout`);
+    console.log(`multicore_consumer (${opt}, W=1 & W=4): PASS`);
 
     if (opt === "-O2") {
       // Standalone native binary must carry zero LLVM, VM interpreter, or Wasmtime payloads.

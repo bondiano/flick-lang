@@ -301,6 +301,7 @@ void *flick_seq_to_list(
         ? flick_array_new_agg(0u, 8u, elem_size, elem_drop, elem_ret, FLICK_TAG_LIST)
         : flick_array_new(0u, 8u, elem_size, elem_kind, FLICK_TAG_LIST);
     if (elem_box != NULL) flick_array_set_box(arr, elem_box);
+    if (unbox_write != NULL) flick_array_set_unbox(arr, unbox_write);
     to_list_ctx_t ctx = { arr, elem_size, elem_kind, unbox_write };
     (void)flick_seq_push_internal(seq, to_list_emit, &ctx);
     if (seq != NULL) flick_rc_release((flick_header_t *)seq);

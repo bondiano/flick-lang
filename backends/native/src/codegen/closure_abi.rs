@@ -9,6 +9,8 @@
 //! specialized closures also carry their zero-boxing entry at slot 3 guarded
 //! by a CGU-independent structural `abi_tag`.
 
+use std::fmt::Write as _;
+
 use super::ir_writer::{FuncWriter, ModuleWriter};
 use super::numeric::LlvmVal;
 use super::runtime_calls::{RuntimeEmitter, TAG_CLOSURE};
@@ -211,6 +213,29 @@ pub(super) fn emit_dual_abi_closure(
         field_types.push(c.ty);
     }
     let (struct_ty, total_bytes) = rt.aggregate_llvm_type(catalog, &field_types);
+    if captures.is_empty() && boxed_fn.repr.starts_with('@') && spec_fn.repr.starts_with('@') {
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        for b in abi_tag
+            .to_le_bytes()
+            .iter()
+            .chain(boxed_fn.repr.as_bytes())
+            .chain(b"\0")
+            .chain(spec_fn.repr.as_bytes())
+        {
+            h ^= u64::from(*b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        let sym = format!("__flick_dcl_{h:016x}");
+        if mw.emitted_helpers.insert(sym.clone()) {
+            let tag_i32 = i32::from_ne_bytes(abi_tag.to_ne_bytes());
+            let _ = writeln!(
+                mw.globals,
+                "@{sym} = internal constant {struct_ty} {{ %flick_header {{ i32 -1, i16 {TAG_CLOSURE}, i16 1, i32 {total_bytes}, i32 0, ptr null }}, i32 {tag_i32}, ptr {}, ptr {} }}",
+                boxed_fn.repr, spec_fn.repr
+            );
+        }
+        return LlvmVal::new(LlvmType::Ptr, format!("@{sym}"));
+    }
     let drop_fn = rt.emit_drop_helper_from(mw, catalog, &struct_ty, &field_types, 2);
     let obj = fw.fresh_reg("clobj");
     fw.emit(&format!(
