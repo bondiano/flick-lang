@@ -9,6 +9,25 @@ executes none of the project's code and changes no files. `flick agent init`
 keeps a short section about Flick in the project's `AGENTS.md`. `flick agent
 fix` makes the repairs that need no model, also after each edit of an agent.
 
+## What to set up
+
+Take as much as you want: each row works without the others. Everything runs on
+your computer, without a network connection or an editor.
+
+| For | Set up | Turn off |
+| - | - | - |
+| answers in a shell | nothing: `flick agent context` | — |
+| a guide the agent reads first | [`flick agent init`](#the-section-in-agentsmd) | delete the markers in `AGENTS.md` and what is between them |
+| types, diagnostics, effects and callers as tools | the [MCP server](#mcp-server) in the settings of the client | remove the server there |
+| repairs after each edit | [`flick agent init --claude`](#in-claude-code), or a [hook or tool](#other-clients) of another client | remove the hook; without `--allow-fix` the server has no tool that writes |
+
+[`examples/agent-journal`](https://github.com/bondiano/flick-lang/tree/main/examples/agent-journal)
+is a small project to try them on, with three edits: one that a safe fix
+repairs, one whose effect reaches a pure function, and one that only a test
+catches. A
+[benchmark](https://github.com/bondiano/flick-lang/tree/main/tools/agent-bench)
+counts the requests and bytes each setup takes for them.
+
 ## Context of a module
 
 `flick agent context <target>` prints the declarations of one module without

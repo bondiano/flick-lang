@@ -9,6 +9,7 @@
 mod common;
 
 // `pub`, as each was a crate root: what a file exports still counts as used
+pub mod agent_bench;
 pub mod agent_claude;
 pub mod agent_context;
 pub mod agent_fix;

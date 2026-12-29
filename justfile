@@ -524,6 +524,11 @@ bundle-size: e2e-compiler
 tokens:
     node tools/tokens/index.mjs
 
+# Compare what an agent spends on the same edits with more and more help from Flick, without a model
+agent-bench:
+    cargo build --release -p flick
+    FLICK_STD_PATH="$PWD/packages/std" node tools/agent-bench/index.mjs target/release/flick
+
 # Time the language server on a file: opens, hovers and a hover after an edit
 lsp-bench file="examples/mtl/src/Mtl/StateT.fl" +positions="22:5":
     cargo build --release -p flick
