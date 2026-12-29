@@ -78,7 +78,7 @@ pub(super) fn lookup_table(
     span: Span,
 ) -> Option<Alias> {
     let published = cx.compiler.published(&written);
-    let shown: Option<Shown> = published.and_then(|d| serde_json::from_slice(&d).ok());
+    let shown: Option<Shown> = published.and_then(|d| Shown::from_bytes(&d));
     let Some(shown) = shown else {
         cx.error(
             MALFORMED,

@@ -16,13 +16,13 @@ mod migration;
 mod query;
 mod shown;
 mod table;
+mod wire;
 
 pub use dialect::Dialect;
 use flick_plugin::{
     Arena, Block, Compiler, Completion, Diagnostic, Fact, HeadSpec, Hover, Piece, Plugin,
     PluginMetadata, Published,
 };
-use serde::{Deserialize, Serialize};
 
 /// The plugin, for the dialect of the project's database.
 #[derive(Debug, Clone, Copy, Default)]
@@ -50,15 +50,32 @@ pub fn metadata() -> PluginMetadata {
 
 /// What the plugin learns from a group: the schema its migrations build,
 /// and the tables its `sql table` blocks declare.
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default)]
 struct Whole {
     migrations: migration::State,
     tables: Vec<shown::Named>,
 }
 
 impl Whole {
+    fn encode(&self) -> Vec<u8> {
+        let mut w = wire::Writer::default();
+        self.migrations.encode(&mut w);
+        w.slice(&self.tables, |w, (module, name, shown)| {
+            w.str(module);
+            w.str(name);
+            shown.encode(w);
+        });
+        w.into_bytes()
+    }
+
     fn of(state: &[u8]) -> Self {
-        serde_json::from_slice(state).unwrap_or_default()
+        let mut r = wire::Reader::new(state);
+        (|| {
+            let migrations = migration::State::decode(&mut r)?;
+            let tables = r.vec(|r| Some((r.string()?, r.string()?, shown::Shown::decode(r)?)))?;
+            Some(Self { migrations, tables })
+        })()
+        .unwrap_or_default()
     }
 }
 
@@ -83,7 +100,7 @@ impl Plugin for Sql {
             migrations,
             tables: shown::tables(blocks, self.dialect),
         };
-        serde_json::to_vec(&whole).unwrap_or_default()
+        whole.encode()
     }
 
     fn publish(&self, state: &[u8]) -> Vec<Published> {
@@ -93,7 +110,7 @@ impl Plugin for Sql {
             .map(|(module, name, shown)| Published {
                 module,
                 name,
-                data: serde_json::to_vec(&shown).unwrap_or_default(),
+                data: shown.to_bytes(),
             })
             .collect()
     }

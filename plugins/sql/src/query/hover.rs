@@ -524,7 +524,7 @@ fn written_aliases(toks: &[Tok]) -> Vec<(String, String, bool)> {
 /// The columns of `table`, as its plugin published them.
 fn published(table: &str, compiler: &mut dyn Compiler) -> Option<Vec<(String, String)>> {
     let data = compiler.published(table)?;
-    let shown: Shown = serde_json::from_slice(&data).ok()?;
+    let shown: Shown = Shown::from_bytes(&data)?;
     Some(
         (shown.columns.iter())
             .map(|c| {
