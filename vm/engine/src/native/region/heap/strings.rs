@@ -22,7 +22,7 @@ use super::equality::emit_equal;
 use super::objects::{expect_pointer, give_up};
 use super::texts::op;
 use super::wide::{emit_wide, return_order};
-use super::{FN_ALLOC, FN_JOIN, FN_ORDER, FN_STRING, IMP_TEXT};
+use super::{FN_ALLOC, FN_JOIN, FN_ORDER, FN_STRING, IMP_TEXT, numbers};
 use crate::opcode::{Instr, ValueSource};
 
 /// The field that stands for the name of the constructor.
@@ -244,12 +244,13 @@ pub(super) fn join() -> Body {
     f
 }
 
-/// Takes two strings or 64-bit integers and returns their order: -1, 0 or 1. New ones are only
-/// there when the module `makes` objects.
+/// Takes two strings, 64-bit integers, `Float`s or `Bool`s and returns their order:
+/// -1, 0 or 1. New objects are only there when the module `makes` them.
 pub(super) fn order(makes: bool) -> Body {
     let (left, right, first, second, answer, count) = (0, 1, 2, 3, 4, 5);
     let mut f = Body::new(2, [(4, ValType::I32), (2, ValType::I64)]);
     let places = [first, second, answer, count];
+    numbers::return_order(&mut f, left, right, first);
     return_order(&mut f, [left, right], places, [6, 7], makes);
     expect_string(&mut f, left, first, I::I32Const(0));
     expect_string(&mut f, right, second, I::I32Const(0));
@@ -476,7 +477,7 @@ fn both_have_tag(em: &mut FnEmitter<'_, '_>, left: u32, right: u32, tag: u64) {
     em.f.instruction(&I::I32And);
 }
 
-/// The answer of `compare`, for two strings or two `Int`s.
+/// The answer of `compare`, for two `Int`s or what [`order`] takes.
 pub(super) fn emit_ordering(em: &mut FnEmitter<'_, '_>, dst: usize, left: usize, right: usize) {
     const {
         assert!(TAG_ORDERING_LT.raw() + 1 == TAG_ORDERING_EQ.raw());

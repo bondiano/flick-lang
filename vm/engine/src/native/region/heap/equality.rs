@@ -228,7 +228,7 @@ fn return_for_fields(f: &mut Body, left: Parts, right: Parts, at: u32, next: u32
 }
 
 /// Leaves whether the local `value` has `tag`.
-fn has_tag(f: &mut Body, value: u32, tag: u64) {
+pub(super) fn has_tag(f: &mut Body, value: u32, tag: u64) {
     push(
         f,
         &[

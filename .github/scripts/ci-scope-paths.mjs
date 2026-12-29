@@ -434,6 +434,7 @@ function classifyNonCrateFile(file, state) {
     else if (file.startsWith("tools/semantic-identity/")) flags.run_semantic_linux = true;
     else if (file.startsWith("tools/language-rt/")) flags.run_go_linux = true;
     else if (file.startsWith("tools/plugin-bench/")) flags.run_plugins = true;
+    else if (file.startsWith("tools/agent-bench/")) flags.run_unit_flick = true;
     else if (file.startsWith("tools/release/vm-archives")) {
       flags.run_vm_release_archives = true;
     } else if (!STANDALONE_TOOL_PREFIXES.some((p) => file.startsWith(p))) state.unknownPathHit = true;

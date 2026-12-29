@@ -1,57 +1,36 @@
-//! Method references: direct calls of known instances, and `eq` of a record
-//! or tuple by the instances of its fields.
+//! Method references: direct calls of known instances, and the methods of a
+//! record or tuple by the instances of its fields.
 
-use flick_ir::{BinOp, Dict, Expr, ExprKind, IrType, Param, Pat, Span, Stage, TypeRef};
+use flick_ir::{Dict, Expr, ExprKind, Pat, Span, TypeRef};
 
 use super::super::SpecializeError;
+use super::super::classify::ItemEntry;
 use super::super::ir::{SpecExpr, SpecExprKind};
 use super::super::type_util::match_method_subst;
-use super::super::types::{CanonicalDict, DictSpec, DirectMethodReq};
+use super::super::types::{CanonicalDict, DefKey, DictSpec, DirectMethodReq};
 use super::LowerCtx;
 
-/// One operand: its fields as locals, with the instance of each.
-struct Fields<'a> {
-    side: &'static str,
-    locals: Vec<(String, TypeRef, &'a Dict)>,
-}
-
-impl<'a> Fields<'a> {
-    /// The pattern that binds the fields of a value of type `ty`, through
-    /// the records and tuples inside it.
-    fn bind(&mut self, dict: &'a Dict, ty: &TypeRef) -> Pat {
-        if let Dict::Structural { fields, .. } = dict {
-            match &**ty {
-                IrType::Tuple(items) if items.len() == fields.len() => {
-                    let items = fields.iter().zip(items).map(|(d, t)| self.bind(d, t));
-                    return Pat::Tuple(items.collect());
-                }
-                IrType::Record { fields: row, tail }
-                    if tail.is_none() && row.len() == fields.len() =>
-                {
-                    let row = fields
-                        .iter()
-                        .zip(row)
-                        .map(|(d, (l, t))| (l.clone(), self.bind(d, t)));
-                    return Pat::Record(row.collect());
-                }
-                _ => {}
-            }
+/// The global that `method` only passes its parameters on to, as the methods of
+/// the primitive types do.
+fn forwarded(method: &Expr) -> Option<(&Expr, DefKey)> {
+    let ExprKind::Lambda { params, body } = &method.kind else {
+        return None;
+    };
+    let mut function = &**body;
+    for param in params.iter().rev() {
+        let (Pat::Bind(name), ExprKind::App { func, arg, .. }) = (&param.pat, &function.kind)
+        else {
+            return None;
+        };
+        if !matches!(&arg.kind, ExprKind::Local(local) if local == name) {
+            return None;
         }
-        let name = format!("{}{}", self.side, self.locals.len());
-        self.locals.push((name.clone(), ty.clone(), dict));
-        Pat::Bind(name)
+        function = func;
     }
-
-    fn param(&mut self, dict: &'a Dict, ty: &TypeRef) -> Param {
-        let pat = self.bind(dict, ty);
-        let binder_types = self.locals.iter().map(|(n, t, _)| (n.clone(), t.clone()));
-        Param {
-            pat,
-            stage: Stage::Pure,
-            ty: Some(ty.clone()),
-            binder_types: binder_types.collect(),
-        }
-    }
+    let ExprKind::Global { module, name, .. } = &function.kind else {
+        return None;
+    };
+    Some((function, (module.clone(), name.clone())))
 }
 
 impl LowerCtx<'_, '_> {
@@ -81,6 +60,17 @@ impl LowerCtx<'_, '_> {
                 &mut self.spec.interner,
             )
         {
+            if self.spec.config.uniform_cells
+                && type_subst.is_empty()
+                && let Some(ItemEntry::Instance { methods, .. }) =
+                    self.spec.index.items.get(&inst_key)
+                && let Some((_, method)) = methods.iter().find(|(name, _)| name == method_name)
+                && let Some((function, key)) = forwarded(method)
+                // the value of another global may be the result of a computation
+                && let Some(ItemEntry::Foreign { .. }) = self.spec.index.items.get(&key)
+            {
+                return self.lower_expr(function);
+            }
             let mut method_dict_specs = Vec::with_capacity(extra_dicts.len());
             let mut runtime_extra = Vec::new();
             for d in extra_dicts {
@@ -115,8 +105,8 @@ impl LowerCtx<'_, '_> {
             }
         }
 
-        if let Some(eq) = self.structural_eq(&resolved, method_name, ty.as_ref(), span) {
-            return self.lower_expr(&eq);
+        if let Some(body) = self.structural_method(&resolved, method_name, ty.as_ref(), span) {
+            return self.lower_expr(&body);
         }
 
         let spec_dict = self.lower_runtime_dict(&resolved)?;
@@ -138,68 +128,5 @@ impl LowerCtx<'_, '_> {
                 ty,
             ))
         }
-    }
-
-    /// The method `eq` of `dict` at type `ty` as a function, when `dict` is
-    /// the known instance of a record or tuple: no other code has its body,
-    /// and a backend without runtime dictionaries cannot call it.
-    fn structural_eq(
-        &mut self,
-        dict: &Dict,
-        method: &str,
-        ty: Option<&TypeRef>,
-        span: Span,
-    ) -> Option<Expr> {
-        let Dict::Structural { class, .. } = dict else {
-            return None;
-        };
-        if class != "Eq" || method != "eq" {
-            return None;
-        }
-        CanonicalDict::from_static_with(dict, &self.spec.index)?;
-        let ty = ty?;
-        let (params, bool) = ty.fun_stages();
-        let (&(operand, _), bool) = (params.first()?, TypeRef::new(bool.clone()));
-        let (mut a, mut b) = (fields("$a"), fields("$b"));
-        let params = vec![a.param(dict, operand), b.param(dict, operand)];
-        let interner = &mut self.spec.interner;
-        let of = |kind, ty| Expr::with_ty(kind, span, Some(ty));
-        let apply = |func, arg, ty| {
-            let app = ExprKind::App {
-                func: Box::new(func),
-                arg: Box::new(arg),
-                stage: Stage::Pure,
-                arg_first: false,
-            };
-            of(app, ty)
-        };
-        let equal = a.locals.into_iter().zip(b.locals);
-        let equal = equal.map(|((a, ty, dict), (b, _, _))| {
-            let rest = interner.fun(ty.clone(), Stage::Pure, bool.clone());
-            let method = ExprKind::Method {
-                dict: dict.clone(),
-                name: method.to_owned(),
-                type_args: Vec::new(),
-            };
-            let method = of(method, interner.fun(ty.clone(), Stage::Pure, rest.clone()));
-            let [a, b] = [a, b].map(|name| of(ExprKind::Local(name), ty.clone()));
-            apply(apply(method, a, rest), b, bool.clone())
-        });
-        let body = equal.reduce(|all, next| {
-            let and = ExprKind::Binary(BinOp::And, Box::new(all), Box::new(next));
-            of(and, bool.clone())
-        })?;
-        let lambda = ExprKind::Lambda {
-            params,
-            body: Box::new(body),
-        };
-        Some(of(lambda, ty.clone()))
-    }
-}
-
-fn fields<'a>(side: &'static str) -> Fields<'a> {
-    Fields {
-        side,
-        locals: Vec::new(),
     }
 }

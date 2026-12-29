@@ -24,7 +24,48 @@ pub enum EffectRow {
     Unknown,
 }
 
+/// A service or a typed error.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+pub struct Effect {
+    pub kind: EffectKind,
+    /// As a row names it, qualified with its module.
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum EffectKind {
+    Service,
+    Error,
+}
+
+impl Effect {
+    pub(super) fn new(kind: EffectKind, name: &str) -> Self {
+        Self {
+            kind,
+            name: name.to_owned(),
+        }
+    }
+}
+
 impl EffectRow {
+    /// The services and errors it names.
+    pub fn effects(&self) -> Vec<Effect> {
+        let Self::Known {
+            services, errors, ..
+        } = self
+        else {
+            return Vec::new();
+        };
+        (services.iter().map(|s| Effect::new(EffectKind::Service, s)))
+            .chain(errors.iter().map(|e| Effect::new(EffectKind::Error, e)))
+            .collect()
+    }
+
+    pub fn names(&self, effect: &Effect) -> bool {
+        self.effects().contains(effect)
+    }
+
     /// The row of `ty`.
     pub(super) fn of(ty: &Type) -> Self {
         if ty.contains(&mut |t| matches!(t, Type::Error | Type::Meta(_))) {
@@ -95,7 +136,7 @@ impl Found {
 }
 
 /// The names of `row` into `names` and its variables into `open`.
-fn labels(row: &Type, names: &mut Vec<String>, open: &mut Vec<String>) {
+pub(super) fn labels(row: &Type, names: &mut Vec<String>, open: &mut Vec<String>) {
     match bare(row) {
         Type::Row(row) => {
             for (label, _) in &row.entries {
@@ -137,7 +178,7 @@ fn insert(names: &mut Vec<String>, name: &str) {
 }
 
 /// The type under its quantifiers and captures.
-fn bare(mut ty: &Type) -> &Type {
+pub(super) fn bare(mut ty: &Type) -> &Type {
     while let Type::Forall { body: inner, .. }
     | Type::Captured { ty: inner, .. }
     | Type::Bounded { ty: inner, .. } = ty

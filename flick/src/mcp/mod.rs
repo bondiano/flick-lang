@@ -1,12 +1,19 @@
 //! `flick mcp --stdio`: the language server's answers for coding agents, by
 //! the Model Context Protocol: one JSON-RPC message per line of stdin and of
-//! stdout, where nothing else is written; logs go to stderr. No tool changes
-//! a file. One that does needs a flag of the command that allows it.
+//! stdout, where nothing else is written; logs go to stderr. Only `flick_fix`
+//! changes a file, and only when `--allow-fix` lets it.
 
 mod answer;
+mod effects;
+mod fix;
+mod hook;
 mod questions;
 mod target;
 mod tools;
+
+pub(crate) use answer::{Question, Refusal};
+pub(crate) use fix::{Repair, Verdict, Wanted};
+pub(crate) use target::Paths;
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
@@ -17,12 +24,13 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::{env, slice, thread};
 
+use flick_core::diagnostics::Diagnostic;
 use flick_core::project::{self, workspace};
 use flick_core::source::SourceMap;
 use serde_json::{Value, json};
 use tracing::{debug, error, info};
 
-use crate::args::GlobalArguments;
+use crate::args::{GlobalArguments, McpArguments};
 use crate::lsp::{self, canonical, protocol};
 use crate::report;
 use crate::sources::FsHost;
@@ -74,23 +82,20 @@ impl Waiting {
     }
 }
 
-pub fn serve(global: &GlobalArguments) -> ExitCode {
+pub fn serve(options: &McpArguments, global: &GlobalArguments) -> ExitCode {
     let cwd = canonical(&env::current_dir().unwrap_or_default());
-    let Some(root) = root(&cwd, global.project.as_deref()) else {
-        let message = format!(
-            "no `{}` at `{}`",
-            project::CONFIG_FILE,
-            global.project.as_deref().unwrap_or_default()
-        );
-        let diagnostic = project::no_project(message);
-        report::render(global, &SourceMap::default(), &[diagnostic]);
-        return ExitCode::from(2);
+    let root = match root(&cwd, global.project.as_deref()) {
+        Ok(root) => root,
+        Err(diagnostic) => {
+            report::render(global, &SourceMap::default(), &[diagnostic]);
+            return ExitCode::from(2);
+        }
     };
     if !lsp::start() {
         return ExitCode::FAILURE;
     }
     info!(root = %root.display(), "answering agents");
-    let mut tools = Tools::new(root, cwd);
+    let mut tools = Tools::new(root, cwd, options.allow_fix);
     let waiting = Waiting::default();
     let lines = spawn_reader(waiting.clone());
     while let Ok(line) = lines.recv() {
@@ -115,24 +120,28 @@ pub fn serve(global: &GlobalArguments) -> ExitCode {
 
 /// The directory no question leaves: the workspace or project of
 /// `--project` or of the working directory, which it is without either.
-/// `None` when `--project` names no project.
-fn root(cwd: &Path, project: Option<&str>) -> Option<PathBuf> {
+/// An error when `--project` names no project.
+pub(crate) fn root(cwd: &Path, project: Option<&str>) -> Result<PathBuf, Diagnostic> {
     let manifest = |dir: &Path| dir.join(project::CONFIG_FILE).is_file();
     let own = match project {
-        Some(path) => {
-            let path = canonical(&cwd.join(path));
+        Some(given) => {
+            let path = canonical(&cwd.join(given));
             let named = path.extension().is_some_and(|e| e == "toml");
-            let dir = if named { path.parent()? } else { &path };
-            manifest(dir).then(|| dir.to_path_buf())?
+            let dir = if named { path.parent() } else { Some(&*path) };
+            let Some(dir) = dir.filter(|dir| manifest(dir)) else {
+                let message = format!("no `{}` at `{given}`", project::CONFIG_FILE);
+                return Err(project::no_project(message));
+            };
+            dir.to_path_buf()
         }
         None => match cwd.ancestors().find(|dir| manifest(dir)) {
             Some(dir) => dir.to_path_buf(),
-            None => return Some(cwd.to_path_buf()),
+            None => return Ok(cwd.to_path_buf()),
         },
     };
     // one that does not read is reported by the answers
     let around = workspace::find(&FsHost::new(), &mut SourceMap::default(), &own);
-    Some(around.ok().flatten().map_or(own, |around| around.root))
+    Ok(around.ok().flatten().map_or(own, |around| around.root))
 }
 
 /// Reads messages on a thread of their own, so that a cancellation is seen
@@ -223,11 +232,10 @@ fn request(
             })))
         }
         "ping" => Ok(Some(json!({}))),
-        "tools/list" => Ok(Some(json!({ "tools": tools::list() }))),
+        "tools/list" => Ok(Some(json!({ "tools": tools.list() }))),
         "tools/call" => {
             let name = params["name"].as_str().unwrap_or_default();
-            let tool =
-                (tools::find(name)).ok_or_else(|| (INVALID_PARAMS, format!("no tool `{name}`")))?;
+            let tool = tools.find(name).map_err(|why| (INVALID_PARAMS, why))?;
             Ok(tools.call(tool, &params["arguments"], cancelled))
         }
         _ => Err((METHOD_NOT_FOUND, format!("no method `{method}`"))),

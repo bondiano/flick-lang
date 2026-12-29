@@ -2,6 +2,10 @@
 //! direction, over the two modules of the `flick agent` tests. No model and
 //! no network.
 
+#[path = "mcp_command/effects.rs"]
+mod effects;
+#[path = "mcp_command/fix.rs"]
+mod fix;
 #[path = "mcp_command/freshness.rs"]
 mod freshness;
 #[path = "mcp_command/parity.rs"]
@@ -30,7 +34,11 @@ struct Mcp {
 impl Mcp {
     /// A server after its handshake.
     fn start(dir: &Path) -> Self {
-        let mut mcp = Self::spawn(dir, &[]);
+        Self::greeted(dir, &[])
+    }
+
+    fn greeted(dir: &Path, args: &[&str]) -> Self {
+        let mut mcp = Self::spawn(dir, args);
         let hello = json!({
             "protocolVersion": "2025-11-25",
             "capabilities": {},
@@ -203,6 +211,10 @@ fn a_client_finds_a_declaration_of_another_module() {
             "flick_symbols",
             "flick_diagnostics",
             "flick_code_actions",
+            "flick_context",
+            "flick_effects",
+            "flick_dependencies",
+            "flick_impact",
             "flick_buffer",
         ]
     );
@@ -382,6 +394,15 @@ fn a_workspace_answers_for_all_its_members() {
         let lib = lib.filter(|p| p["path"].as_str().is_some_and(|p| p.ends_with("Shapes.fl")));
         assert_eq!(lib.count(), 3, "{found:#}");
         assert_eq!(found["references"].as_array().expect("places").len(), 6);
+        // one analysis is of one member, and the answer names the other
+        let impact = mcp.ask("flick_impact", &json!({ "symbol": "size" }));
+        let others = impact["projects-not-searched"].as_array().expect("a list");
+        let [other] = &others[..] else {
+            panic!("{impact:#}")
+        };
+        let other = cwd.join(other.as_str().expect("a path"));
+        let app = fs::canonicalize(dir.join("app")).expect("a member");
+        assert_eq!(fs::canonicalize(other).expect("a project"), app);
         // the members share the manifest of the workspace, which is no project
         assert_eq!(mcp.codes(&json!({})), [""; 0]);
         let shared = json!({ "path": format!("{up}flick.toml") });

@@ -415,6 +415,8 @@ mod context_tests;
 #[cfg(test)]
 mod contract_hover_tests;
 #[cfg(test)]
+mod effects_tests;
+#[cfg(test)]
 mod enum_hover_tests;
 #[cfg(test)]
 mod field_references_tests;

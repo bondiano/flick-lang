@@ -57,7 +57,7 @@ impl Ide<'_> {
     /// `name` as a program writes it: a library's by the outermost module
     /// that exposes it, `List.each` for the one `List.Core` declares, or by
     /// the prelude.
-    fn reference(&self, name: &Name) -> Reference {
+    pub(super) fn reference(&self, name: &Name) -> Reference {
         let namespace = match name.kind {
             NameKind::Value => Some(Namespace::Value),
             NameKind::Type => Some(Namespace::Type),
@@ -81,7 +81,7 @@ impl Ide<'_> {
         }
     }
 
-    fn export(&self, name: &Name) -> Option<&Export> {
+    pub(super) fn export(&self, name: &Name) -> Option<&Export> {
         let namespace = match name.kind {
             NameKind::Value => Namespace::Value,
             NameKind::Type => Namespace::Type,
@@ -90,6 +90,19 @@ impl Ide<'_> {
         match self.analysis.by_id(&name.module) {
             Some(m) => m.typing.declarations.find(namespace, &name.name),
             None => self.interface(&name.module)?.find(namespace, &name.name),
+        }
+    }
+
+    /// What a use of `name` requires by its type alone, whatever errors reach
+    /// it; `None` for what has no type of a value.
+    pub(super) fn row(&self, name: &Name) -> Option<EffectRow> {
+        match name.kind {
+            NameKind::Value => {
+                let scheme = self.export(name).and_then(|e| e.scheme.as_ref());
+                Some(scheme.map_or(EffectRow::Unknown, EffectRow::of))
+            }
+            NameKind::Operation => self.operation_signature(name).1,
+            NameKind::Type | NameKind::Instance => None,
         }
     }
 

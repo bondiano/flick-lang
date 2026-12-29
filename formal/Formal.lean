@@ -118,6 +118,7 @@ import Formal.Proofs.CheckSound
 import Formal.Proofs.Examples
 import Formal.Proofs.Bundles
 import Formal.Proofs.BundleExamples
+import Formal.Omega.Range
 import Formal.RecordHandler
 import Formal.Examples
 import Formal.RowEquivExamples
@@ -156,6 +157,7 @@ import Formal.Equiv.EtaSuper
 import Formal.Equiv.Init
 import Formal.Equiv.EtaInit
 import Formal.Equiv.ListFuse
+import Formal.Equiv.Specialize
 import Formal.Equiv.Transient
 import Formal.RT.T5
 import Formal.Decomp

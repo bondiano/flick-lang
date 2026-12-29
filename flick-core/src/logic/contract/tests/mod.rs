@@ -10,6 +10,7 @@ mod branch;
 mod calls;
 mod clause_calls;
 mod extract;
+mod replay;
 mod soundness;
 
 use std::collections::HashMap;

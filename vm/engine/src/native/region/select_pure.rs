@@ -68,6 +68,7 @@ pub(super) fn is_entry_worthy(instructions: &[Instr]) -> bool {
                 | Instr::IntBit { .. }
                 | Instr::Primitive { .. }
                 | Instr::ListCb { .. }
+                | Instr::ListSortBy { .. }
                 | Instr::StringPredicate { .. }
                 | Instr::HostIntrinsic { .. }
                 | Instr::Construct { .. }

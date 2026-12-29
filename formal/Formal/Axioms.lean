@@ -39,10 +39,12 @@ import Formal.Axioms.Bytecode
 import Formal.Axioms.Refine
 import Formal.Axioms.TypeIndex
 import Formal.Axioms.Proofs
+import Formal.Axioms.Omega
 import Formal.Axioms.QuantSuper
 import Formal.Axioms.Leases
 import Formal.Axioms.QuantHeld
 import Formal.Axioms.ListFuse
+import Formal.Axioms.Specialize
 import Formal.Axioms.Transient
 import Formal.Axioms.LocalState
 import Formal.Axioms.Capabilities
