@@ -8,7 +8,7 @@ use crate::logic::contract::{ContractFailure, Domain, Value};
 fn domain_of(rest: &str) -> Result<Domain, ContractFailure> {
     let found = defined(&host(&main_with("f", rest)));
     let key = found.key("App.Main", "f").expect("declared");
-    found.reading().domain(&key).expect("a function")
+    found.reading().domain(&key)
 }
 
 /// What is found of an `f : Int -> Int` with these clauses.

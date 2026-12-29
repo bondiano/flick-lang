@@ -29,7 +29,7 @@ pub use defs::{
     AdmittedV2, ContractDepNode, ContractOrder, admit_v2, admit_v2_for_module,
     collect_ir_contract_deps, order_contracts,
 };
-pub use domain::{Context, Domain, domain, prove};
+pub use domain::{Context, Domain, domain, meets, prove};
 pub use equality::{Difference, same_value};
 pub use state::{Budgets, INT_MAX, INT_MIN, MAX_DEPTH, MAX_OMEGA_BUDGET, MAX_PATHS, MAX_STEPS};
 pub use term::{

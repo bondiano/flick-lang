@@ -11,7 +11,7 @@ use crate::project::Definitions;
 /// `f` of the main module.
 fn closed(found: &Definitions, revision: &str) -> Result<Closed, ContractFailure> {
     let key = found.key("App.Main", "f").expect("declared");
-    found.reading().closed(&key, revision).expect("a function")
+    found.reading().closed(&key, revision)
 }
 
 /// What is found of `f` in two revisions of a project.

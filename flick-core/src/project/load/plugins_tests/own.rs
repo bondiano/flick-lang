@@ -9,7 +9,7 @@ use crate::logic::contract::{Breach, INT_MAX, INT_MIN, Value, Verdict};
 fn own(rest: &str) -> Verdict<Breach> {
     let found = defined(&host(&main_with("f", rest)));
     let key = found.key("App.Main", "f").expect("declared");
-    found.reading().own(&key).expect("a function")
+    found.reading().own(&key)
 }
 
 fn breach(input: &[i128], value: Option<i128>) -> Verdict<Breach> {

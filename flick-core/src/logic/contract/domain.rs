@@ -53,7 +53,7 @@ pub fn domain(spec: &ContractSpec, context: Context) -> Result<Domain, ContractF
 
 /// Whether the independent checker accepts that every `require` clause is
 /// `true` for the arguments `input`.
-pub(super) fn meets(spec: &ContractSpec, input: &[Value], context: Context) -> bool {
+pub fn meets(spec: &ContractSpec, input: &[Value], context: Context) -> bool {
     let at = |kind| Term::new(kind, spec.contract_span);
     let clauses = (spec.requires.iter().rev()).fold(at(TermKind::BoolLit(true)), |rest, clause| {
         at(TermKind::And(Rc::new(clause.0.clone()), Rc::new(rest)))

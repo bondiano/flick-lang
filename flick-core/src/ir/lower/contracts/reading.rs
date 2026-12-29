@@ -9,11 +9,11 @@ use super::{
 };
 use crate::logic::contract::{
     Breach, Budgets, Closed, Context, ContractFailure, ContractSpec, ContractSummary, Domain,
-    LangTypes, Term, TermKind, Verdict, VerifiedContracts, admit_v2_for_module, breach, domain,
-    extract, prove,
+    LangTypes, Term, TermKind, Value, Verdict, VerifiedContracts, admit_v2_for_module, breach,
+    domain, extract, meets, prove,
 };
 use crate::logic::{self, Data, Def, Program, Refused};
-use crate::source::Span;
+use crate::source::{FileId, Span};
 
 /// By the module and name the IR has each under.
 type Functions = BTreeMap<(String, String), CheckedContract>;
@@ -54,21 +54,40 @@ impl<'a> Reading<'a> {
         reading
     }
 
+    /// What the logic has of a function: one of the host is outside the domain.
+    fn function(&self, key: &(String, String)) -> Result<&'a CheckedContract, ContractFailure> {
+        let (module, name) = key;
+        self.functions.get(key).ok_or_else(|| {
+            let item = self.program.item(module, name);
+            let span = item.map_or(Span::new(FileId::default(), 0, 0), |item| item.span);
+            let why = format!("`{name}` is foreign code, which the domain does not admit");
+            ContractFailure::Refused(Refused { span, why })
+        })
+    }
+
     /// Whether some input meets the `require` clauses of a function, whatever
-    /// its body is, or `None` for one that is not in the analysis.
-    pub fn domain(&self, key: &(String, String)) -> Option<Result<Domain, ContractFailure>> {
-        let function = self.functions.get(key)?;
-        let spec = check_params(&function.contract, &function.info)
-            .and_then(|()| self.spec(key, function));
-        Some(spec.and_then(|spec| domain(&spec, self.context(&function.info.data))))
+    /// its body is.
+    pub fn domain(&self, key: &(String, String)) -> Result<Domain, ContractFailure> {
+        let function = self.function(key)?;
+        check_params(&function.contract, &function.info)?;
+        let spec = self.spec(key, function)?;
+        domain(&spec, self.context(&function.info.data))
     }
 
     /// Whether a function keeps its own contract. One without a contract has
     /// to give a value for all arguments.
-    pub fn own(&self, key: &(String, String)) -> Option<Verdict<Breach>> {
-        let function = self.functions.get(key)?;
-        let kept = self.kept(key, function);
-        Some(kept.unwrap_or_else(|why| Verdict::of(Err(why), |_| None)))
+    pub fn own(&self, key: &(String, String)) -> Verdict<Breach> {
+        let kept = self.function(key).and_then(|f| self.kept(key, f));
+        kept.unwrap_or_else(|why| Verdict::of(Err(why), |_| None))
+    }
+
+    /// Whether the independent checker accepts that a function allows the
+    /// arguments `input`.
+    pub fn allows(&self, key: &(String, String), input: &[Value]) -> bool {
+        (self.functions.get(key)).is_some_and(|function| {
+            (self.spec(key, function))
+                .is_ok_and(|spec| meets(&spec, input, self.context(&function.info.data)))
+        })
     }
 
     fn kept(
@@ -84,7 +103,7 @@ impl<'a> Reading<'a> {
             None => prove(&spec, &self.body(function, &spec)?, context),
         };
         Ok(Verdict::of(result, |found| {
-            let body = self.closed(key, "own")?.ok()?;
+            let body = self.closed(key, "own").ok()?;
             let promises = self.promises(&spec, function).ok()?;
             breach(&spec, found, &body, &promises, context)
         }))
@@ -130,21 +149,19 @@ impl<'a> Reading<'a> {
         &self,
         key: &(String, String),
         revision: &str,
-    ) -> Option<Result<Closed, ContractFailure>> {
-        let function = self.functions.get(key)?;
+    ) -> Result<Closed, ContractFailure> {
+        let function = self.function(key)?;
         let CheckedContract { contract, info, .. } = function;
-        let closed = check_admissible(contract, info).and_then(|()| {
-            let (module, name) = key;
-            if self.program.runs_on_host(module, name) {
-                let why = format!("`{name}` has `@native` code, which the domain does not admit");
-                let span = contract.decl_span;
-                return Err(ContractFailure::Refused(Refused { span, why }));
-            }
-            let mut spec = signature(module, contract, info);
-            spec.name.clone_from(name);
-            self.close(&spec, &self.body(function, &spec)?, function, revision)
-        });
-        Some(closed)
+        check_admissible(contract, info)?;
+        let (module, name) = key;
+        if self.program.runs_on_host(module, name) {
+            let why = format!("`{name}` has `@native` code, which the domain does not admit");
+            let span = contract.decl_span;
+            return Err(ContractFailure::Refused(Refused { span, why }));
+        }
+        let mut spec = signature(module, contract, info);
+        spec.name.clone_from(name);
+        self.close(&spec, &self.body(function, &spec)?, function, revision)
     }
 
     fn body(

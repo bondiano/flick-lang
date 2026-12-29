@@ -12,6 +12,7 @@ use Standing::{Added, Affected, DependencyNotIsolated, NoLongerExposed, Removed,
 
 mod host_files;
 mod identity;
+mod own;
 
 pub(super) type Files<'a> = &'a [(&'a str, &'a str)];
 
