@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use super::{HEAD, Memory, host, library, roots};
 use crate::diagnostics::Severity;
 use crate::ir::{CheckedContract, Expr, ItemKind};
-use crate::logic::Program;
 use crate::logic::contract::ContractFailure;
+use crate::logic::{Program, Ty};
 use crate::project::{Definitions, definitions, prove};
 use crate::source::SourceMap;
 
@@ -67,9 +67,9 @@ fn a_verdict_is_known_of_each_contract_and_a_rejected_one_helps_no_caller() {
     assert!(found.contract("App.Main", "plain").is_none());
 
     let verdict = |name| &contract(&found, "App.Main", name).verdict;
-    assert_eq!(*verdict("kept"), Ok(None));
-    assert_eq!(*verdict("careful"), Ok(None));
-    let Err(ContractFailure::Postcondition { span, .. }) = verdict("broken") else {
+    assert_eq!(*verdict("kept"), Some(Ok(None)));
+    assert_eq!(*verdict("careful"), Some(Ok(None)));
+    let Some(Err(ContractFailure::Postcondition { span, .. })) = verdict("broken") else {
         panic!("{:?}", verdict("broken"));
     };
     let clause = main.rfind("broken : ").expect("declared");
@@ -78,7 +78,7 @@ fn a_verdict_is_known_of_each_contract_and_a_rejected_one_helps_no_caller() {
         "{span:?} is of another contract"
     );
     assert!(
-        verdict("caller").is_err(),
+        matches!(verdict("caller"), Some(Err(_))),
         "it assumed what `broken` promises"
     );
 
@@ -117,10 +117,10 @@ fn a_rejected_contract_helps_no_caller_in_another_module() {
     );
 
     let verdict = |module, name| &contract(&found, module, name).verdict;
-    assert!(verdict("App.Rules", "broken").is_err());
-    assert!(verdict("App.Main", "caller").is_err());
-    assert_eq!(*verdict("App.Rules", "kept"), Ok(None));
-    assert_eq!(*verdict("App.Main", "careful"), Ok(None));
+    assert!(matches!(verdict("App.Rules", "broken"), Some(Err(_))));
+    assert!(matches!(verdict("App.Main", "caller"), Some(Err(_))));
+    assert_eq!(*verdict("App.Rules", "kept"), Some(Ok(None)));
+    assert_eq!(*verdict("App.Main", "careful"), Some(Ok(None)));
 }
 
 #[test]
@@ -153,10 +153,10 @@ fn two_analyses_keep_their_own_definitions_of_the_same_names() {
         body(&new, "App.Main", "total")
     );
     assert_ne!(body(&old, "Other", "fee"), body(&new, "Other", "fee"));
-    assert_eq!(contract(&old, "App.Main", "total").verdict, Ok(None));
+    assert_eq!(contract(&old, "App.Main", "total").verdict, Some(Ok(None)));
     assert!(matches!(
         contract(&new, "App.Main", "total").verdict,
-        Err(ContractFailure::Postcondition { .. })
+        Some(Err(ContractFailure::Postcondition { .. }))
     ));
 }
 
@@ -190,7 +190,56 @@ fn a_name_is_found_in_the_module_of_its_own_package() {
     }
     // no root selects the library: its contract is there, and not verified
     assert!(found.has_contract("Other", "max"));
-    assert!(found.contract("Other", "max").is_none());
+    let kept = contract(&found, "Other", "max");
+    assert_eq!((kept.contract.ensures.len(), &kept.verdict), (1, &None));
+}
+
+#[test]
+fn the_types_of_a_function_without_a_contract_are_those_of_the_logic() {
+    let found = defined(&host(&main_with(
+        "Size(..), pick, log",
+        "\
+import Host exposing (Console)
+
+type Size a = Small | Large a
+
+type alias Count = Int
+
+pick : Size a -> Count -> (Bool, Size a)
+let pick size n = (n == 0, size)
+
+log : Int ->{Console} Unit
+let log n = if n == 0 then Console.stdout_line \"none\"
+",
+    )));
+    let function = |name| found.function("App.Main", name).expect("a function");
+
+    let pick = function("pick");
+    let size = |arg| Ty::Data {
+        module: "App.Main".into(),
+        name: "Size".into(),
+        args: vec![arg],
+    };
+    let a = Ty::Rigid("a".into());
+    assert_eq!(pick.info.params, [size(a.clone()), Ty::Int]);
+    let Ty::Data { args, .. } = &pick.info.result else {
+        panic!("{:?}", pick.info.result);
+    };
+    assert_eq!(*args, [Ty::Bool, size(a.clone())]);
+    let declared = (pick
+        .info
+        .data
+        .get(&("App.Main".to_owned(), "Size".to_owned())))
+    .expect("the type of an argument");
+    let constructors = [("Small".to_owned(), vec![]), ("Large".to_owned(), vec![a])];
+    assert_eq!(declared.constructors, constructors);
+    assert!(pick.contract.requires.is_empty() && pick.contract.ensures.is_empty());
+    assert_eq!(pick.verdict, None);
+
+    assert!(function("log").info.has_effects);
+    for name in ["pick", "log"] {
+        assert!(found.contract("App.Main", name).is_none());
+    }
 }
 
 #[test]
@@ -204,7 +253,10 @@ fn an_inline_module_is_found_by_the_name_in_the_source_and_in_the_ir() {
         ),
     )));
 
-    assert_eq!(contract(&found, "App.Main.Rates", "fee").verdict, Ok(None));
+    assert_eq!(
+        contract(&found, "App.Main.Rates", "fee").verdict,
+        Some(Ok(None))
+    );
     assert!(found.has_contract("App.Main", "Rates$fee"));
     assert!(!found.has_contract("App.Main.Rates", "same"));
     assert_eq!(
@@ -220,7 +272,8 @@ fn a_refusal_in_generated_code_is_at_the_block_it_comes_from() {
         "{HEAD}point : Int -> {{ x : Int; blocks : Float }}\nlet point n\nwhere\n  require (0 <= n)\n=\n  {block}\n"
     );
     let found = defined(&host(&text));
-    let Err(ContractFailure::Refused(refused)) = &contract(&found, "App.Main", "point").verdict
+    let Some(Err(ContractFailure::Refused(refused))) =
+        &contract(&found, "App.Main", "point").verdict
     else {
         panic!("a record is outside the domain");
     };

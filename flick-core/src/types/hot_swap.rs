@@ -233,6 +233,7 @@ pub(in crate::types) fn standalone_checker<'a>(
         capability_arg_kinds: Vec::new(),
         send_capture_vars: Vec::new(),
         skip_ir_types: true,
+        logic_types: false,
         mode: super::BuiltinCheckMode::Full,
     };
     checker.declare_sync_services(&[]);

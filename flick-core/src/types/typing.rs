@@ -360,7 +360,7 @@ pub struct Typing {
     pub proof_evidence: Vec<super::proof_decls::ProofEvidence>,
     /// The laws of the module's classes, typed as proofs are.
     pub laws: Vec<super::proof_decls::ProofInfo>,
-    /// The function contracts, as the checker settled them.
+    /// What it settled of functions for the verifier.
     pub contracts: Vec<super::contracts::ContractInfo>,
     /// Local schemes by declaration, retaining skolems until region lowering.
     #[cfg(not(target_arch = "wasm32"))]
