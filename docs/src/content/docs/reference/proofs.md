@@ -404,6 +404,10 @@ conditions on the path to the call to establish the verified callee's
 preconditions. If those facts are insufficient, see
 [FLICK-T088](../errors/flick-t088/).
 
+Every `+`, `-` and negation in the body must also stay within `Int`, not
+only the last result. `x + 1 - 1` gives `x` back for every `x`, but without
+`require (x < 2147483647)` it is [FLICK-T089](../errors/flick-t089/).
+
 ## Proof modules and `flick prove`
 
 Proofs may stand beside the definitions in any module, or in proof modules
@@ -425,3 +429,8 @@ read, for every value of the domain. The kernel, its reading of the
 compiled definitions, and the compiler and runtimes that run the program
 are trusted; [the proof contract](https://github.com/bondiano/flick-lang/blob/main/docs/formal/proofs.md)
 gives the rules and the boundary.
+
+For function contracts, Lean proves that the rules for integer arithmetic
+are sound and that a body accepted by them computes the same value in 32-bit
+`Int`. The proof is about a model of those rules, not about the compiler's
+code, and does not cover branches and calls yet.

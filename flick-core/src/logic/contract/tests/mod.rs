@@ -9,6 +9,7 @@ mod arith;
 mod branch;
 mod calls;
 mod extract;
+mod replay;
 mod soundness;
 
 use std::collections::HashMap;
