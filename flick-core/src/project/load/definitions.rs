@@ -87,6 +87,7 @@ impl Definitions {
     }
 
     /// The names of the functions that `module` of the IR has the logic read.
+    #[cfg(feature = "native-project")]
     pub(in crate::project) fn functions_of(&self, module: &str) -> impl Iterator<Item = &str> {
         let own = self.functions.keys().filter(move |(m, _)| m == module);
         own.map(|(_, name)| &**name)
