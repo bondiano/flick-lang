@@ -273,6 +273,24 @@ impl Reachability {
         reached[target] || reached[caller]
     }
 
+    /// Whether `target` reaches itself through functions with two callers at most.
+    /// Otherwise splicing those ends at a function that stays one.
+    pub(super) fn repeats_among_arms(&self, target: usize, live_ref_counts: &[usize]) -> bool {
+        let mut seen = BTreeSet::new();
+        let mut pending = vec![target];
+        while let Some(code) = pending.pop() {
+            for &callee in &self.callees[code] {
+                if callee == target {
+                    return true;
+                }
+                if live_ref_counts[callee] <= 2 && seen.insert(callee) {
+                    pending.push(callee);
+                }
+            }
+        }
+        false
+    }
+
     fn search(&self, from: usize) -> Vec<bool> {
         let mut reached = vec![false; self.callees.len()];
         let mut pending = vec![from];

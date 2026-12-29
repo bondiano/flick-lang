@@ -22,6 +22,7 @@ use std::collections::BTreeSet;
 use flick_core::ir::memory::MemorySpan;
 
 use super::opcode::{CompiledFunction, DirectCallOp, Immediate, Instr, Prepared};
+use super::opt_list_get_inline::takes_found_item;
 use super::opt_pc::{
     Reachability, collect_jump_targets, compute_fallback_pcs, compute_live_ref_counts,
 };
@@ -77,6 +78,7 @@ fn is_target_eligible(
     prepared: &Prepared,
     caller_code: usize,
     target_code: usize,
+    args: &[usize],
     global_inits: &BTreeSet<usize>,
     reachable: &Reachability,
     live_ref_counts: &[usize],
@@ -93,11 +95,16 @@ fn is_target_eligible(
     let acyclic = !reachable.is_recursive(target_code, caller_code);
     let unique_arm = live_ref_counts.get(caller_code).copied().unwrap_or(0) > 0
         && live_ref_counts.get(target_code).copied().unwrap_or(0) == 1;
-    if !acyclic && !unique_arm {
-        return false;
-    }
     let target_fn = &prepared.functions[target_code];
     let len = target_fn.instructions.len();
+    if !(acyclic
+        || unique_arm
+        || live_ref_counts.get(target_code) == Some(&2)
+            && takes_found_item(prepared, caller_code, target_code, args)
+            && !reachable.repeats_among_arms(target_code, live_ref_counts))
+    {
+        return false;
+    }
     if !target_fn.debug.joins_caller
         || len > MAX_JOIN_HELPER_INSTRS
         || function_return_arity(target_fn) != 1
@@ -216,6 +223,7 @@ fn plan_function_splices(
                 prepared,
                 caller_code,
                 code,
+                args,
                 global_inits,
                 reachable,
                 live_ref_counts,

@@ -54,6 +54,10 @@ pub(super) fn synth_chain_entry(
     next_ir: &mut CodeId,
     created: &mut usize,
 ) -> Option<usize> {
+    let key = (chain.entry_code, chain.outer_caps);
+    if let Some(&known) = prepared.binary_closures.get(&key) {
+        return Some(known);
+    }
     if *created >= MAX_DIRECT_FUNCTIONS || !can_synth(prepared, 1) {
         return None;
     }
@@ -68,7 +72,7 @@ pub(super) fn synth_chain_entry(
 /// comparator closures when `prepared` executes [`Instr::ListSortBy`].
 pub(super) fn populate_binary_closures(
     prepared: &mut Prepared,
-    known_local_directs: &BTreeMap<(usize, usize), usize>,
+    known_directs: &BTreeMap<(usize, usize), usize>,
     session_mode: bool,
     next_ir: &mut CodeId,
 ) {
@@ -111,7 +115,7 @@ pub(super) fn populate_binary_closures(
         {
             continue;
         }
-        if let Some(&direct_code) = known_local_directs.get(&(entry_code, outer_caps))
+        if let Some(&direct_code) = known_directs.get(&(entry_code, outer_caps))
             && prepared
                 .functions
                 .get(direct_code)
