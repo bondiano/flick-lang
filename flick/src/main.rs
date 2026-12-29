@@ -115,7 +115,7 @@ fn run(args: CommandArguments, raw_argv: &[OsString]) -> ExitCode {
     backends::set_offline(args.global.offline);
     let members = match workspace::members(&args) {
         Ok(members) => members,
-        Err(outcome) => return report(outcome, &args.global),
+        Err(outcome) => return refuse(outcome, &args),
     };
     if needs_upfront_std(&args.cmd) {
         let prepared = match &members {
@@ -128,7 +128,7 @@ fn run(args: CommandArguments, raw_argv: &[OsString]) -> ExitCode {
                 sources: SourceMap::default(),
                 diagnostics: vec![diagnostic],
             };
-            return report(outcome, &args.global);
+            return refuse(outcome, &args);
         }
     }
     let prepare = match &args.cmd {
@@ -145,7 +145,7 @@ fn run(args: CommandArguments, raw_argv: &[OsString]) -> ExitCode {
             sources: SourceMap::default(),
             diagnostics: vec![diagnostic],
         };
-        return report(outcome, &args.global);
+        return refuse(outcome, &args);
     }
     let Some(members) = members else {
         return dispatch(args);
@@ -172,6 +172,14 @@ fn run(args: CommandArguments, raw_argv: &[OsString]) -> ExitCode {
         }
     }
     code
+}
+
+/// Reports what stopped the command before it ran.
+fn refuse(outcome: Outcome, args: &CommandArguments) -> ExitCode {
+    match &args.cmd {
+        Commands::Agent(options) => commands::agent::refused(options, &args.global, outcome),
+        _ => report(outcome, &args.global),
+    }
 }
 
 /// Commands that edit dependencies or check no module need no upfront `std`.
@@ -328,7 +336,7 @@ fn dispatch(args: CommandArguments) -> ExitCode {
         Commands::Explain(o) => report(commands::explain(&o), global),
         Commands::Expand(o) => report(commands::expand(&o, project), global),
         Commands::Doctor(o) => report(commands::doctor(&o, global), global),
-        Commands::Agent(o) => commands::agent(&o, global),
+        Commands::Agent(o) => commands::agent::agent(&o, global),
         Commands::Inspect(o) => report(commands::inspect(&o, project), global),
         Commands::InspectBatch(o) => report(commands::inspect_batch(&o), global),
         // every command prepares them before it is dispatched

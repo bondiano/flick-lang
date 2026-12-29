@@ -4,6 +4,10 @@ use clap::{Args, Subcommand};
 
 #[derive(Args)]
 pub struct AgentArguments {
+    /// Print one JSON value on stdout, errors included, instead of text.
+    #[arg(long, global = true)]
+    pub json: bool,
+
     #[command(subcommand)]
     pub query: AgentQuery,
 }
@@ -33,4 +37,13 @@ pub struct ContextArguments {
     /// The longest list of dependencies to show.
     #[arg(long, value_name = "N", default_value_t = 40)]
     pub limit: usize,
+}
+
+impl AgentQuery {
+    /// The name of the subcommand.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Context(_) => "context",
+        }
+    }
 }

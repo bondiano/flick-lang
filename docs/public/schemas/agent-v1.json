@@ -1,0 +1,231 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flick-lang.dev/schemas/agent-v1.json",
+  "title": "The answer of `flick agent --json`",
+  "description": "One value on stdout for every run. Fields and commands may be added without a new version: skip the ones you do not know.",
+  "type": "object",
+  "required": ["schema-version", "command", "outcome", "payload", "diagnostics"],
+  "properties": {
+    "schema-version": { "const": 1 },
+    "command": {
+      "description": "The subcommand, null when the arguments name none.",
+      "enum": ["context", null]
+    },
+    "outcome": {
+      "description": "Exit code 0 for success and partial, 1 for missing and ambiguous, 2 for invalid, 3 for internal.",
+      "enum": ["success", "partial", "missing", "ambiguous", "invalid", "internal"]
+    },
+    "payload": {
+      "description": "The answer for success and partial, the candidates for missing and ambiguous, else null.",
+      "oneOf": [
+        { "$ref": "#/$defs/context" },
+        { "$ref": "#/$defs/candidates" },
+        { "type": "null" }
+      ]
+    },
+    "diagnostics": {
+      "description": "Why the answer is partial or why there is none.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/diagnostic" }
+    }
+  },
+  "$defs": {
+    "count": { "type": "integer", "minimum": 0 },
+    "strings": { "type": "array", "items": { "type": "string" } },
+    "range": {
+      "description": "UTF-8 byte offsets in the file, the end exclusive.",
+      "type": "object",
+      "required": ["start", "end"],
+      "properties": {
+        "start": { "$ref": "#/$defs/count" },
+        "end": { "$ref": "#/$defs/count" }
+      }
+    },
+    "place": {
+      "description": "Where a name is written. Line and column count from 1, the column in characters.",
+      "type": "object",
+      "required": ["path", "range", "line", "column"],
+      "properties": {
+        "path": { "description": "From the working directory.", "type": "string" },
+        "range": { "$ref": "#/$defs/range" },
+        "line": { "$ref": "#/$defs/count" },
+        "column": { "$ref": "#/$defs/count" }
+      }
+    },
+    "kind": { "enum": ["value", "type", "operation", "instance"] },
+    "reference": {
+      "type": "object",
+      "required": ["module", "name", "kind"],
+      "properties": {
+        "module": { "type": "string" },
+        "name": { "type": "string" },
+        "kind": { "$ref": "#/$defs/kind" }
+      }
+    },
+    "effects": {
+      "description": "pure: every arrow is `->`. known: the arrows have a row, which may be empty. unknown: errors hide it, so it is not known to be pure. null: what has no type of a value.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["state"],
+          "properties": { "state": { "enum": ["pure", "unknown"] } }
+        },
+        {
+          "type": "object",
+          "required": ["state", "services", "errors", "open"],
+          "properties": {
+            "state": { "const": "known" },
+            "services": { "$ref": "#/$defs/strings" },
+            "errors": { "$ref": "#/$defs/strings" },
+            "open": {
+              "description": "The row variables the caller decides.",
+              "$ref": "#/$defs/strings"
+            }
+          }
+        },
+        { "type": "null" }
+      ]
+    },
+    "declaration": {
+      "type": "object",
+      "required": [
+        "module",
+        "name",
+        "kind",
+        "exposed",
+        "signature",
+        "annotated",
+        "standing",
+        "effects",
+        "place",
+        "uses",
+        "omitted-uses"
+      ],
+      "properties": {
+        "module": { "type": "string" },
+        "name": { "type": "string" },
+        "kind": { "$ref": "#/$defs/kind" },
+        "exposed": { "description": "Whether importers see it.", "type": "boolean" },
+        "signature": {
+          "description": "Flick code; null when errors leave none.",
+          "type": ["string", "null"]
+        },
+        "annotated": {
+          "description": "Whether its type is written rather than inferred.",
+          "type": "boolean"
+        },
+        "standing": {
+          "description": "unconfirmed: the type is written, but an error is in the body or in what it uses. unknown: the type is inferred through an error.",
+          "enum": ["checked", "unconfirmed", "unknown"]
+        },
+        "effects": { "$ref": "#/$defs/effects" },
+        "place": {
+          "description": "null for a module built into the compiler.",
+          "oneOf": [{ "$ref": "#/$defs/place" }, { "type": "null" }]
+        },
+        "uses": {
+          "description": "What it uses directly, the project's own first.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/reference" }
+        },
+        "omitted-uses": {
+          "description": "How many more it uses than the limit lists.",
+          "$ref": "#/$defs/count"
+        }
+      }
+    },
+    "context": {
+      "description": "The answer of `context`.",
+      "type": "object",
+      "required": [
+        "module",
+        "path",
+        "partial",
+        "declarations",
+        "dependencies",
+        "omitted-dependencies"
+      ],
+      "properties": {
+        "module": { "type": "string" },
+        "path": { "type": "string" },
+        "partial": { "type": "boolean" },
+        "declarations": { "type": "array", "items": { "$ref": "#/$defs/declaration" } },
+        "dependencies": {
+          "description": "The nearest first.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/declaration" }
+        },
+        "omitted-dependencies": {
+          "description": "How many more were reached than the limit lists.",
+          "$ref": "#/$defs/count"
+        }
+      }
+    },
+    "candidates": {
+      "description": "What the target could have meant, each as it can be asked for.",
+      "type": "object",
+      "required": ["candidates"],
+      "properties": { "candidates": { "$ref": "#/$defs/strings" } }
+    },
+    "diagnostic": {
+      "description": "The same value as an event of `--diagnostics json`.",
+      "type": "object",
+      "required": [
+        "schema-version",
+        "type",
+        "code",
+        "severity",
+        "message",
+        "path",
+        "range",
+        "related",
+        "fixes"
+      ],
+      "properties": {
+        "schema-version": { "const": 1 },
+        "type": { "const": "diagnostic" },
+        "code": { "type": "string" },
+        "severity": { "enum": ["error", "warning", "note"] },
+        "message": { "type": "string" },
+        "path": { "type": ["string", "null"] },
+        "range": { "oneOf": [{ "$ref": "#/$defs/range" }, { "type": "null" }] },
+        "related": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "range", "message"],
+            "properties": {
+              "path": { "type": "string" },
+              "range": { "$ref": "#/$defs/range" },
+              "message": { "type": "string" }
+            }
+          }
+        },
+        "fixes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["message", "safe", "edits"],
+            "properties": {
+              "message": { "type": "string" },
+              "safe": { "type": "boolean" },
+              "rewrite": { "type": "object" },
+              "edits": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["path", "range", "replacement"],
+                  "properties": {
+                    "path": { "type": "string" },
+                    "range": { "$ref": "#/$defs/range" },
+                    "replacement": { "type": "string" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
