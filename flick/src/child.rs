@@ -5,7 +5,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 use std::{io, mem, thread};
@@ -18,10 +18,23 @@ use crate::args::{DiagnosticsFormat, GlobalArguments};
 use crate::{report, timings};
 
 static LAST: OnceLock<Arc<AtomicUsize>> = OnceLock::new();
+static AWAITED: AtomicBool = AtomicBool::new(false);
 
-/// The last signal `flick` received, `0` for none. The first call makes
-/// SIGINT and SIGTERM set it instead of ending `flick`.
+/// The last signal `flick` received, `0` for none. From the first call on,
+/// SIGINT and SIGTERM set it, and the caller decides how `flick` ends.
 pub fn signals() -> Arc<AtomicUsize> {
+    AWAITED.store(true, Ordering::Relaxed);
+    received()
+}
+
+/// Whether a caller of [`signals`] decides how `flick` ends.
+pub fn awaited() -> bool {
+    AWAITED.load(Ordering::Relaxed)
+}
+
+/// [`signals`] for a caller that itself ends `flick` on a signal unless one
+/// is [`awaited`].
+pub fn received() -> Arc<AtomicUsize> {
     Arc::clone(LAST.get_or_init(|| {
         let last = Arc::new(AtomicUsize::new(0));
         for signal in [SIGINT, SIGTERM] {

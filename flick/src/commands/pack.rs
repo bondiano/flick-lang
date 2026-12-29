@@ -41,6 +41,7 @@ use crate::cache::files_under;
 use crate::command::{Command, Outcome};
 use crate::package_cache;
 use crate::report;
+use crate::revision::latest_tag;
 use crate::sources::{self, FsHost};
 
 #[cfg(feature = "wasm-backends")]
@@ -153,7 +154,7 @@ pub fn pack(options: &PackArguments, global: &GlobalArguments) -> Outcome {
     }
 
     // Phase B: API-diff breaking-change warning (a warning, not a refusal).
-    if let Some(tag) = diff::latest_tag(root)
+    if let Some(tag) = latest_tag(root)
         && let Ok(changes) = diff::changes_since(&project, &tag)
         && diff::breaking(&changes)
     {

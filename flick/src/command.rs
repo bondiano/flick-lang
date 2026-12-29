@@ -23,6 +23,15 @@ pub struct Outcome {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+impl From<Diagnostic> for Outcome {
+    fn from(diagnostic: Diagnostic) -> Self {
+        Outcome {
+            sources: SourceMap::default(),
+            diagnostics: vec![diagnostic],
+        }
+    }
+}
+
 pub trait Command {
     fn run(&self) -> Outcome;
 

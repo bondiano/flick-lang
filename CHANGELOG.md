@@ -48,6 +48,12 @@ break programs.
   [state machines](docs/src/content/docs/reference/machine.md). A `machine`
   block with states, events and one rule for a pair gives types and a pure
   `step`: the next state and the commands of an event, or why it is refused.
+- `flick diff` reads the revision with the `std` and the other packages that
+  its own `flick.toml` and lock name, not with the working tree's, and shows
+  its errors as `v1.2.0:src/App.fl`. It runs no checkout hook, adds no git
+  worktree and leaves nothing behind when it is stopped. A revision that takes
+  a library by a path outside the repository is
+  [`FLICK-P025`](docs/src/content/docs/reference/errors/flick-p025.md).
 - The user cache no longer grows with every build: it keeps the last 256
   answers of each of the last 8 backends, and all output directories share
   256 lock files. Each run removes up to 1000 files of a cache that is
