@@ -218,3 +218,78 @@ output uses the same codes.
 subcommand does not change it, so skip the fields you do not know. A removed or
 renamed field, another meaning or type of a field, and a new value of a listed
 one such as `outcome` raise the version, and the changelog names the change.
+
+## MCP server
+
+`flick mcp --stdio` answers an agent from the [language
+server](../editor/#language-server) over the [Model Context
+Protocol](https://modelcontextprotocol.io/): types, definitions, references
+and diagnostics of the code as it is now, unsaved edits included. A client
+starts the command in the directory of the project. Many clients read a
+configuration of this form:
+
+```json
+{
+  "mcpServers": {
+    "flick": { "command": "flick", "args": ["mcp", "--stdio"] }
+  }
+}
+```
+
+When the client starts servers elsewhere, add `"--project", "/path/to/project"`
+to `args`.
+
+| Tool | Arguments | Answer |
+| - | - | - |
+| `flick_hover` | a target | `markdown`: the type, effects and documentation; `place` |
+| `flick_signature` | a target | `signature`; inside a call also its `parameters` and the `active-parameter`, from 0 |
+| `flick_definition` | a target | `definitions`: the `module` and `place` of each; `place` is `null` in a module built into Flick |
+| `flick_references` | a target, `limit` | `references`: the places in the whole workspace, the declaration included |
+| `flick_symbols` | `path` or `query`, `limit` | `symbols`: the declarations of a file, or those of the project that match the letters of `query`; `kind` is `type`, `constructor`, `method` or `value` |
+| `flick_diagnostics` | `path`, `limit` | `diagnostics` of a file or of the whole project, errors first |
+| `flick_code_actions` | a target, `end-line`, `end-column`, `limit` | `actions`: the fixes available there with their `edits`, none of them applied |
+| `flick_buffer` | `path`, `text` | reads `text` instead of the file until the same call without `text` |
+
+A target is a `path` with a `line` and a `column`, or a `symbol`: the name of a
+declaration as `--symbol` of `flick agent context` takes it. `path` beside
+`symbol` selects the declaration of that file. A name that fits several
+declarations gets the outcome `ambiguous` with their full names in `candidates`
+and their positions in `places`. An outcome `missing` also lists errors of the
+project, as one of them may hide the name.
+
+An answer has the form of the [JSON of `flick agent`](#json), with the payload
+of the table above, the same outcomes and the same coordinates: paths from the working directory of the server, `range` in UTF-8
+bytes, `line` and `column` from 1 with columns in characters. The arguments use
+the same lines and columns. `command` is the name of the tool, and two fields
+are new:
+
+- `revision` names the state of the files the answer was computed from. Equal
+  revisions mean equal files; it is `null` when no file was read;
+- `omitted-diagnostics` counts the errors that `diagnostics` leaves out. An
+  answer with the outcome `partial` names at most five.
+
+A list has at most 40 entries, or `limit`, and the field `omitted-…` beside it
+counts the rest. The one text item of a tool result holds the same object as
+`structuredContent`. `isError` is set for every outcome except `success` and
+`partial`.
+
+### Checking an edit before writing it
+
+Before each answer the server compares the files it knows with the disk, so it
+sees what an editor, a formatter or `git` changed. `flick_buffer` puts unsaved
+text over a file, and the other tools then answer as if it were saved: call it
+with the new text, ask `flick_diagnostics`, and call it again without `text` to
+return to the disk.
+
+### What the server may do
+
+- It reads the workspace or project of the working directory, or the one of
+  `--project`. A path outside it is `invalid`, also through a symbolic link.
+- It changes no files, runs no code of the project and applies no fix; only the
+  compiler's own cache, outside the project, is written. A tool that changes
+  files would need a flag of the command that allows it; there is none now.
+- Buffers belong to one client and end with it: every client starts its own
+  server.
+- stdout carries only the protocol, one JSON-RPC message per line, and logs go
+  to stderr. The server ends when its input does.
+- It speaks the protocol revisions from `2024-11-05` to `2025-11-25`.

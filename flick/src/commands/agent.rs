@@ -4,10 +4,12 @@
 //! both are one value on stdout.
 
 mod context;
-mod envelope;
+pub(crate) mod envelope;
 mod init;
 mod render;
 mod section;
+
+pub(crate) use context::{missed, missing};
 
 use std::any::Any;
 use std::ffi::OsString;
@@ -34,16 +36,16 @@ struct Answer<P> {
 }
 
 /// Why a query has no answer.
-struct Failure {
-    outcome: Outcome,
+pub(crate) struct Failure {
+    pub outcome: Outcome,
     /// What the target could have meant.
-    candidates: Vec<String>,
-    sources: SourceMap,
-    diagnostics: Vec<Diagnostic>,
+    pub candidates: Vec<String>,
+    pub sources: SourceMap,
+    pub diagnostics: Vec<Diagnostic>,
 }
 
 impl Failure {
-    fn new(sources: SourceMap, diagnostics: Vec<Diagnostic>) -> Self {
+    pub fn new(sources: SourceMap, diagnostics: Vec<Diagnostic>) -> Self {
         Self {
             outcome: Outcome::of(&diagnostics),
             candidates: Vec::new(),

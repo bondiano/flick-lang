@@ -530,3 +530,10 @@ pub struct LspArguments {
     #[arg(long, required = true)]
     pub stdio: bool,
 }
+
+#[derive(Args)]
+pub struct McpArguments {
+    /// Talk the protocol over stdin and stdout, the only transport.
+    #[arg(long, required = true)]
+    pub stdio: bool,
+}

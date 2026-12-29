@@ -143,7 +143,7 @@ fn analyze(
     project::analyze_with(host, sources, project, &roots, &mut cache)
 }
 
-fn missing(code: Code, message: String) -> Failure {
+pub(crate) fn missing(code: Code, message: String) -> Failure {
     Failure {
         outcome: Outcome::Missing,
         ..Failure::new(
@@ -153,7 +153,7 @@ fn missing(code: Code, message: String) -> Failure {
     }
 }
 
-fn missed(what: &str, name: &str, miss: Miss) -> Failure {
+pub(crate) fn missed(what: &str, name: &str, miss: Miss) -> Failure {
     let listed = |names: &[String]| {
         let names: Vec<_> = names.iter().map(|n| format!("`{n}`")).collect();
         names.join(", ")

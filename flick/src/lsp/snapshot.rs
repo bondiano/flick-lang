@@ -44,7 +44,7 @@ pub(super) static BUILTIN_DIR: LazyLock<PathBuf> = LazyLock::new(|| {
     temp.canonicalize().unwrap_or(temp).join("flick-lsp")
 });
 
-pub(super) fn canonical(path: &Path) -> PathBuf {
+pub(crate) fn canonical(path: &Path) -> PathBuf {
     path.canonicalize()
         .unwrap_or_else(|_| match (path.parent(), path.file_name()) {
             (Some(parent), Some(name)) => canonical(parent).join(name),
@@ -196,12 +196,12 @@ pub struct Snapshot {
 
 impl Snapshot {
     /// Enters the world of the implicit packages this was analyzed in.
-    pub(super) fn enter(&self) {
+    pub(crate) fn enter(&self) {
         world::enter_world(self.world);
     }
 
     /// An analyzed module (including aliases) or another source, such as a manifest.
-    pub(super) fn reads(&self, path: &Path) -> bool {
+    pub fn reads(&self, path: &Path) -> bool {
         self.sources
             .files()
             .any(|source| Path::new(&source.path) == path)
@@ -271,20 +271,10 @@ pub fn analyze(docs: &HashMap<PathBuf, String>, path: &Path, caches: &mut Caches
     }
     let world = world::current_world();
     let context = Context::of(docs, path);
-    let mut roots: Vec<PathBuf> = Vec::new();
+    let mut roots = found.as_ref().map_or_else(Vec::new, sources::project_files);
     let directories = found
         .as_ref()
         .map(|p| [p.source_root(), p.test_root(), p.proof_root()]);
-    let skip = sources::skip_dirs(found.as_ref());
-    if let Some(directories) = &directories {
-        for root in directories {
-            let mut files = Vec::new();
-            if root.is_dir() {
-                sources::source_files_skipping(&root.to_string_lossy(), &skip, &mut files);
-            }
-            roots.extend(files.into_iter().map(PathBuf::from));
-        }
-    }
     roots.extend(
         docs.keys()
             .filter(|p| p.extension().is_some_and(|e| e == "fl"))

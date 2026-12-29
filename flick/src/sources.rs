@@ -287,6 +287,23 @@ pub fn source_files(path: &str, out: &mut Vec<String>) {
     source_files_skipping(path, &[], out);
 }
 
+/// The modules under the source, test and proof roots of `project`, as an
+/// analysis of the whole project reads them.
+pub fn project_files(project: &Project) -> Vec<PathBuf> {
+    let skip = skip_dirs(Some(project));
+    let mut files = Vec::new();
+    for root in [
+        project.source_root(),
+        project.test_root(),
+        project.proof_root(),
+    ] {
+        if root.is_dir() {
+            source_files_skipping(&root.to_string_lossy(), &skip, &mut files);
+        }
+    }
+    files.into_iter().map(PathBuf::from).collect()
+}
+
 /// Like [`source_files`], skipping top-level directory names in `skip`.
 pub fn source_files_skipping(path: &str, skip: &[String], out: &mut Vec<String>) {
     walk(path, skip, out, &|p| !is_companion(p));
