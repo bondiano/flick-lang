@@ -1,6 +1,6 @@
 ---
 title: "Справочник REPL"
-source_hash: "62e61d7728ecf871"
+source_hash: "b6b080493402307c"
 ---
 
 `flick repl` запускает интерактивную сессию Flick фраза за фразой, сохраняя
