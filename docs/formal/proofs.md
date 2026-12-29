@@ -1,6 +1,6 @@
 # Proofs: statements over the pure, total domain
 
-Status: **contract** (RFC #647, #641). Phases 1–6 are implemented: §1–§9 hold in the checker, and §11 states what Lean proves of them. Each rule says where it is checked.
+Status: **contract** (RFC #647, #641). Phases 1–6 are implemented: §1–§9 hold in the checker, and §11 states what Lean proves of them. §12 is about function contracts: what Lean proves of their arithmetic. Each rule says where it is checked.
 
 References as in [`core.md`](core.md). Paths are relative to `flick-core/src/`.
 
@@ -237,3 +237,38 @@ What stays trusted:
   - it encodes data types and compiles patterns;
   - Lean checks every annotation it infers;
   - it translates `refl`, `symm`, `trans`, splits and premises.
+
+## 12. The arithmetic of contracts
+
+`flick prove` checks a contract (`require`, `ensure`) in the domain `PureTotalV2`: it reasons over the integers, and each fact about them that is not plain from the path has a certificate. The Omega test finds the certificate (`logic/omega/search.rs`), and `check` in `logic/omega/mod.rs` checks it alone. `formal/Formal/Omega/` mechanizes that checker and the step from the integers to `Int`.
+
+**The certificate.** A fact is a linear form read as `>= 0`. A certificate derives facts and ends in a negative constant.
+
+| Form | Gives | When |
+| - | - | - |
+| `Comb` | a sum of facts times coefficients | each coefficient is positive |
+| `Tighten` | a fact divided by `d`, its constant rounded down | `d` is positive and divides every coefficient |
+| `Fresh` | `m * s = form` for the next variable `s`, as two facts | `m` is positive, `e` and `-e` are facts, `m` divides `form - e`, and `form` names only earlier variables |
+| `Split` | `form >= 0` in one branch, `-form - 1 >= 0` in the other | both branches are refuted |
+| `Absurd` | the end | the fact is a constant below zero |
+
+- **`check_sound`:** no integers satisfy the hypotheses of a certificate that `check` accepts. It covers all five forms, and assumes nothing of the hypotheses, of the certificate or of the number of variables.
+- **Limits.** A coefficient is an `i128` in Rust. Each operation that can overflow is a checked one there, and in the model the same operation gives nothing outside `[-2^127, 2^127 - 1]`. So a certificate that leaves `i128` is refused, though its facts may have no integer point. Fresh variables past the largest `usize` are refused too; the largest `usize` is a parameter of the model, since hosts differ. The search has a budget of its own: when it runs out there is no certificate, and nothing here says that one is found.
+- **Reports.** `check` answers only yes or no. Around it, a certificate that is missing or does not check is `FLICK-T083`, a form that leaves `i128` is `FLICK-T084`, and a literal outside `Int` is `FLICK-T082` (`Failure` in the model).
+
+**From integers to `Int`.** `Int` wraps to 32 bits ([numeric policy](../backends/numeric-policy.md)). So each `+`, `-` and negation a body evaluates has two certificates, that its result is not below `-2147483648` and not above `2147483647` on its path (`logic/contract/verify/ops.rs`).
+
+- **`range_sound`:** one accepted pair bounds the result at every point of the path.
+- **`verify_sound`:** in an accepted expression of literals, names, `+`, `-` and negation, every intermediate result is in range, and the linear form has its value.
+- **`body_wrapped`:** for every `Int` arguments that satisfy the facts the contract assumes, wrapping arithmetic computes the value over the integers. An accepted comparison of two such values is therefore the program's.
+- **`never_accepted`:** if some allowed arguments take an intermediate result out of range, no certificate gets the body accepted. The last result may still look right: `x + 1 - 1` wraps back to `x` at every `x` (`looks_right`).
+
+Each theorem is about one body under the facts of one contract. A comparison of two revisions ([revision-comparison.md](revision-comparison.md) §8) uses it once for each side, and neither side gives the other a fact.
+
+**Replays.** `just formal-proofs` writes `formal/FormalCert/Gen/Omega.lean` (`logic/contract/tests/replay.rs`, test-only). It has certificates of the search and of the contract prover, and altered ones: a wrong divisor, a fresh variable that is not fresh, a split with a gap, an omitted branch, a missing range check, a number past `i128`. Lean's checker gives each the answer the Rust checker gave. Beside a refused certificate of facts that hold somewhere stands an integer point where they do, with values written by hand. A test fails when the file is stale.
+
+**What stays trusted:**
+- that the Rust code does what the model does. The replays compare the two on examples; no theorem relates them. Two readings are ours: a term is found by binary search in Rust and from the left in the model, and Rust's division by a positive number is the model's;
+- the facts of a path and the order of its operations, which the contract checker derives from the body.
+
+**Not covered yet (#2435):** `let`, branches, dead paths, calls of a contracted function, matches, and what a clause itself evaluates to. The budgets of steps and depth are not in the model; they only refuse more.
