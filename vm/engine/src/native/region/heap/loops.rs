@@ -23,7 +23,7 @@ use super::wide::is_number;
 use crate::opcode::{Instr, Prepared as EnginePrepared};
 
 /// The value of `GL_UNWIND_LOOP` while no loop is being left.
-const NO_LOOP: i32 = -1;
+pub(super) const NO_LOOP: i32 = -1;
 
 /// The functions of `functions` that can leave a loop they do not run.
 pub(super) fn leaving(bytecode: &EnginePrepared, functions: &BTreeSet<usize>) -> BTreeSet<usize> {
@@ -73,7 +73,7 @@ pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr) -
     true
 }
 
-fn loop_id(id: usize) -> i32 {
+pub(super) fn loop_id(id: usize) -> i32 {
     i32::try_from(id).expect("loop id fits i32")
 }
 

@@ -11,6 +11,7 @@ use super::facts_helpers::{
     build_cfg_blocks, closures_made, collect_escaping_closures, specialized,
 };
 use super::heap::cut::Cut;
+use super::heap::rests::Rests;
 use super::heap::sorts::sorting;
 use super::select::RegionPlan;
 use super::select_pure::{compute_unboxed_i64, is_unboxed_i64_producer_fw};
@@ -90,12 +91,13 @@ impl RegionFacts {
     }
 
     /// `bytecode` has the functions of `program`, but some of them end early, as
-    /// `cut` says. The interpreter runs what they leave out.
+    /// `cut` says. The interpreter runs what they leave out. The last ones are `rests`.
     pub(super) fn analyze(
         program: &EnginePrepared,
         bytecode: &EnginePrepared,
         plan: &RegionPlan,
         cut: &Cut,
+        rests: &Rests,
     ) -> Self {
         let mut facts = Self {
             specialized: specialized(program),
@@ -111,6 +113,12 @@ impl RegionFacts {
         // a list function applies them to its items
         unknown.extend(bytecode.binary_closures.values());
         unknown.extend(plan.entries.iter().map(|entry| entry.code));
+        // the part after a call that was suspended knows nothing of what came before
+        let is_suspended = |code: &usize| rests.contains(*code) || rests.of(*code).next().is_some();
+        for &code in plan.functions.iter().filter(|code| is_suspended(code)) {
+            unknown.extend(closures_made(&bytecode.functions[code]));
+        }
+        unknown.extend(rests.all());
         if sorting(bytecode, &plan.functions).is_some() {
             unknown.extend(bytecode.binary_closures.values());
         }
@@ -141,9 +149,13 @@ impl RegionFacts {
 
         for &code in &plan.functions {
             let _ = analyze_function(bytecode, plan, code, &mut facts, true);
-            facts
-                .unboxed_i64
-                .insert(code, compute_unboxed_i64(&bytecode.functions[code]));
+            let function = &bytecode.functions[code];
+            let unboxed = if is_suspended(&code) {
+                vec![false; function.slots]
+            } else {
+                compute_unboxed_i64(function)
+            };
+            facts.unboxed_i64.insert(code, unboxed);
         }
         facts
     }

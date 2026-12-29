@@ -2,7 +2,6 @@
 
 #![cfg(feature = "wasm-region-emit")]
 
-use std::mem;
 use std::sync::atomic::Ordering;
 
 use flick_vm_core::Error;
@@ -10,9 +9,9 @@ use flick_vm_core::sandbox::WallDeadline;
 use flick_vm_kernel::scheduler::SchedulerHost;
 use flick_vm_kernel::value::KernelValue;
 
-use super::machine::{ColdEnd, End, Frame, Machine, RegVal, SliceBudget};
+use super::machine::{ColdEnd, End, Machine, RegVal, SliceBudget};
 use super::machine_state::LoopState;
-use crate::native::region::heap::exits::LeftFrame;
+use crate::native::region::heap::left::LeftPart;
 use crate::native::region::heap::run::{Call, HeapRun};
 use crate::native::region::layout::{HOOK_FORCE_GUARD, HOOK_FORCE_TRAP};
 use crate::native::{BailoutHook, RegionBailoutHook, RegionBailoutKind};
@@ -46,7 +45,7 @@ pub(super) enum RegionResult {
     /// The error it raised.
     Raised(RegVal),
     /// What the interpreter goes on with.
-    Left(Vec<LeftFrame>),
+    Left(Vec<LeftPart>),
 }
 
 impl Machine<'_, '_> {
@@ -348,47 +347,12 @@ impl Machine<'_, '_> {
                 self.deliver_end(end)
             }
             (RegionResult::Returned(value), None) => self.return_reg(value),
-            (RegionResult::Left(frames), end) => {
-                self.push_left(frames, end);
-                Ok(())
-            }
+            (RegionResult::Left(parts), end) => self.push_left(parts, end),
             (RegionResult::Raised(error), end) => {
                 self.scratch.push(error);
                 self.raise_ordinary()?;
                 end.map_or(Ok(()), |end| self.fail_end(end))
             }
-        }
-    }
-
-    /// Puts the functions a region was in on the stack. The first one gets `end`,
-    /// or else the place of the running frame.
-    pub(super) fn push_left(&mut self, frames: Vec<LeftFrame>, end: Option<End>) {
-        let mut end = end.or_else(|| {
-            let frame = self.frames.pop()?;
-            self.registers.truncate(frame.base);
-            Some(frame.end)
-        });
-        for left in frames {
-            let function = &self.image.functions[left.code];
-            let base = self.registers.len();
-            if let Some(need) = function.reserve {
-                self.reserve_stack(need, self.frames.len(), base);
-            }
-            self.registers
-                .resize_with(base + function.slots, || RegVal::UNINIT);
-            for (slot, value) in left.slots {
-                self.registers[base + slot] = value;
-            }
-            let end = mem::replace(&mut end, left.next).expect("a function that waits");
-            let mut frame = Frame::new(left.code, base, self.current_evidence, end);
-            frame.pc = left.pc;
-            for var in left.vars {
-                frame.push_var(var);
-            }
-            for iterator in left.iterators {
-                frame.push_iterator(iterator);
-            }
-            self.frames.push(frame);
         }
     }
 }

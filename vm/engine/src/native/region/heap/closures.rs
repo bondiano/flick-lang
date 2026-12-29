@@ -35,6 +35,7 @@ pub(super) fn closure_table(
     });
     let mut targets: Vec<u32> = (bytecode.functions.iter().enumerate())
         .map(|(code, function)| match func_index_by_code.get(&code) {
+            Some(&index) if plan.rests.contains(code) => index,
             Some(&index) if function.params.len() == 2 && !plan.cut.at_start.contains(&code) => {
                 index
             }
@@ -57,7 +58,7 @@ pub(super) fn closure_table(
 }
 
 /// What a closure runs whose function is not compiled: the interpreter goes on at
-/// the start of that. Its number is that of its place, as `exits::closure_places`
+/// the start of that. Its number is that of its place, as `exits::first_places`
 /// has them.
 pub(super) fn no_code() -> Function {
     let (closure, argument) = (0, 1);

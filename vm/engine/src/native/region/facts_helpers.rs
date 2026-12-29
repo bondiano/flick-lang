@@ -74,9 +74,8 @@ pub(super) fn collect_escaping_closures(
                         mark_slot(s, &mut escaping);
                     }
                 }
-                Instr::Try { body, selector, .. } => {
-                    mark_slot(*body, &mut escaping);
-                    mark_slot(*selector, &mut escaping);
+                Instr::Handle { .. } | Instr::Try { .. } => {
+                    instr.for_each_read_slot(|slot| mark_slot(slot, &mut escaping));
                 }
                 Instr::Closure { captures, .. } => {
                     for &s in captures {

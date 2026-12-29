@@ -14,8 +14,9 @@ use super::heap::{HeapContext, IMP_KEEP};
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use super::hot::HotCall;
 use super::layout::{
-    BAILOUT_GUARD, GL_BAILOUT_CODE, GL_CACHE_BASE, GL_EXECUTION, GL_FUEL, GL_HOOK_FLAGS, GL_ITEMS,
-    GL_STACK_BUDGET, GL_STATE, GL_UNWIND_LOOP, HOOK_FORCE_GUARD, HOOK_FORCE_TRAP, val_uninit,
+    BAILOUT_GUARD, GL_BAILOUT_CODE, GL_CACHE_BASE, GL_EXECUTION, GL_FUEL, GL_HANDLER,
+    GL_HOOK_FLAGS, GL_ITEMS, GL_STACK_BUDGET, GL_STATE, GL_UNWIND_LOOP, HOOK_FORCE_GUARD,
+    HOOK_FORCE_TRAP, val_uninit,
 };
 use crate::opcode::Prepared as EnginePrepared;
 
@@ -42,6 +43,8 @@ pub(super) fn build_reset_state(user_global_count: usize) -> Body {
     f.instruction(&Instruction::GlobalSet(GL_BAILOUT_CODE));
     f.instruction(&Instruction::I32Const(-1));
     f.instruction(&Instruction::GlobalSet(GL_UNWIND_LOOP));
+    f.instruction(&Instruction::I32Const(0));
+    f.instruction(&Instruction::GlobalSet(GL_HANDLER));
     f.instruction(&Instruction::LocalGet(2));
     f.instruction(&Instruction::GlobalSet(GL_FUEL));
     f.instruction(&Instruction::LocalGet(3));

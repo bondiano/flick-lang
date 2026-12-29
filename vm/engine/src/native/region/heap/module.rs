@@ -4,9 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use wasm_encoder::{
-    BranchHints, CodeSection, ConstExpr, EntityType, ExportKind, ExportSection, FunctionSection,
-    GlobalSection, GlobalType, ImportSection, Instruction, MemorySection, MemoryType, Module,
-    TypeSection, ValType,
+    BranchHints, CodeSection, FunctionSection, Instruction, MemorySection, Module, TypeSection,
+    ValType,
 };
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use wasmparser::{Operator, Parser, Payload, Validator};
@@ -17,9 +16,8 @@ use super::super::emit_calls::emit_function_body;
 use super::super::facts::RegionFacts;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use super::super::hot::HotCall;
-use super::super::layout::{
-    GL_BAILOUT_CODE, GL_CACHE_BASE, GL_FUEL, GL_HEAP_BASE, GL_NOTES, GL_UNWIND_LOOP, val_uninit,
-};
+use super::super::layout::GL_CACHE_BASE;
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use super::super::select::RegionPlan;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use super::FN_NO_CODE;
@@ -27,25 +25,22 @@ use super::closures::{closure_table, no_code};
 use super::exits::{self, Place};
 use super::host::RegionHost;
 use super::item_views::{self, Kind, Takes, Version};
+use super::sections::{HEAP_PAGES, exports, globals, imports, index, memory};
 use super::select::HeapPlan;
 use super::types::{
-    self, TY_APPLY, TY_EMPTY, TY_FIELD_SLOT, TY_ITEM, TY_NUMBER, TY_NUMBER_OP, TY_ORDER, TY_PICK,
-    TY_PUT, TY_RELEASE, TY_RESET, TY_REUSE, TY_SORT, TY_SPLIT, TY_STRING, TY_TEXT, TY_UNIQUE,
-    TY_WIDE, TYPES,
+    self, TY_APPLY, TY_EMPTY, TY_ITEM, TY_NUMBER, TY_ORDER, TY_PICK, TY_PUT, TY_RELEASE, TY_RESET,
+    TY_REUSE, TY_SETTLE, TY_SORT, TY_SPLIT, TY_STRING, TY_UNIQUE, TY_WIDE, TYPES,
 };
 use super::{
-    FN_ADD, FN_ALLOC, FN_APPEND, FN_BOX, FN_COPY, FN_EMPTY, FN_FITS, FN_FLATTEN, FN_ITEM, FN_JOIN,
-    FN_LIST_ITEM, FN_LOG_CELL, FN_PICK, FN_PUT, FN_RELEASE, FN_REUSE, FN_SPLIT, FN_START,
-    FN_STRING, FN_UNIQUE, FN_VERSION, FN_WIDE, HeapContext, IMP_CLOSURE_CODE, IMP_FIELD_SLOT,
-    IMP_GROW, IMP_KEEP, IMP_LOG_FULL, IMP_METHOD, IMP_NUMBER, IMP_TEXT, cells, comparers, equality,
-    flat_items, flat_lists, item_calls, joins, lists, objects, projects, sorts, strings, wide,
+    FN_ADD, FN_ALLOC, FN_ANSWER, FN_APPEND, FN_BOX, FN_COPY, FN_EMPTY, FN_FIND, FN_FITS,
+    FN_FLATTEN, FN_ITEM, FN_JOIN, FN_LIST_ITEM, FN_LOG_CELL, FN_PICK, FN_PUT, FN_RELEASE,
+    FN_RESUME, FN_REUSE, FN_SETTLE, FN_SPLIT, FN_START, FN_STRING, FN_UNIQUE, FN_VERSION, FN_WIDE,
+    HeapContext, cells, comparers, equality, flat_items, flat_lists, item_calls, joins, lists,
+    objects, projects, resume, sorts, strings, wide,
 };
 use crate::flat_tables::sorted_tags;
 use crate::native::backend::RegionImage;
 use crate::opcode::Prepared;
-
-/// The heap commits its own pages, so the module may reach all of them.
-const HEAP_PAGES: u64 = 1 << 16;
 
 /// Encodes the regions of a plan, and tells where their functions can be left.
 ///
@@ -61,12 +56,21 @@ const HEAP_PAGES: u64 = 1 << 16;
 pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), String> {
     let bytecode = &*heap_plan.bytecode;
     let plan = &heap_plan.regions;
-    let facts = &RegionFacts::analyze(&heap_plan.program, bytecode, plan, &heap_plan.cut);
+    let facts = &RegionFacts::analyze(
+        &heap_plan.program,
+        bytecode,
+        plan,
+        &heap_plan.cut,
+        &heap_plan.rests,
+    );
+    let places = exits::first_places(bytecode);
     let mut versions = item_views::versions(heap_plan);
     let helpers = if heap_plan.makers.is_empty() {
         Vec::new()
     } else {
-        helpers(bytecode, &versions)
+        // the last place is that of a part of a continuation
+        let place = (!heap_plan.handlers.is_empty()).then_some(places.len() - 1);
+        helpers(bytecode, &versions, place)
     };
     let first = index(FN_LIST_ITEM + 1, helpers.len());
     let first_version = index(first, plan.functions.len());
@@ -98,7 +102,11 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
     let mut func_index_by_code = BTreeMap::new();
     for (at, &code) in plan.functions.iter().enumerate() {
         func_index_by_code.insert(code, index(first, at));
-        functions.function(type_of(&mut types, bytecode.functions[code].params.len()));
+        functions.function(if heap_plan.rests.contains(code) {
+            TY_APPLY
+        } else {
+            type_of(&mut types, bytecode.functions[code].params.len())
+        });
     }
     for kind in versions.keys() {
         let arity = bytecode.functions[kind.code].params.len();
@@ -143,7 +151,9 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
             making: &heap_plan.making,
             getters: &heap_plan.getters,
             leaving: &heap_plan.leaving,
-            first_loop: heap_plan.first_loop,
+            loops: heap_plan.first_loop..heap_plan.first_loop + heap_plan.loops.len(),
+            handlers: &heap_plan.handlers,
+            rests: &heap_plan.rests,
             yielding: &heap_plan.yielding,
             raising: &heap_plan.raising,
             cut: &heap_plan.cut,
@@ -154,7 +164,7 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
             versions: &versions,
             stores: 0,
             origins: &heap_plan.origins,
-            places: exits::closure_places(bytecode),
+            places,
             host: RegionHost::new(bytecode),
         },
     };
@@ -262,39 +272,6 @@ fn hot_calls(plan: &RegionPlan, mut bases: (u32, u32), budget: u32) -> Vec<HotCa
     calls.collect()
 }
 
-const fn memory(maximum: Option<u64>) -> MemoryType {
-    MemoryType {
-        minimum: 0,
-        maximum,
-        memory64: false,
-        shared: false,
-        page_size_log2: None,
-    }
-}
-
-fn imports() -> ImportSection {
-    debug_assert_eq!((IMP_FIELD_SLOT, IMP_CLOSURE_CODE), (0, 1));
-    debug_assert_eq!((IMP_GROW, IMP_LOG_FULL), (2, 3));
-    debug_assert_eq!((IMP_METHOD, IMP_TEXT, IMP_NUMBER, IMP_KEEP), (4, 5, 6, 7));
-    let mut imports = ImportSection::new();
-    for (name, ty) in [
-        ("field_slot", TY_FIELD_SLOT),
-        ("closure_code", TY_NUMBER),
-        ("grow", TY_NUMBER),
-        ("log_full", TY_NUMBER),
-        ("method", TY_FIELD_SLOT),
-        ("text", TY_TEXT),
-        ("number", TY_NUMBER_OP),
-        ("keep", TY_NUMBER_OP),
-    ] {
-        imports.import("flick_vm", name, EntityType::Function(ty));
-    }
-    if SHARES_MEMORY {
-        imports.import("flick_vm", "memory", memory(None));
-    }
-    imports
-}
-
 /// The constructors of `bytecode` that are the only one of their type, in the order
 /// of their numbers, or `None` when all lists have to hold objects.
 fn used_sole_tags(bytecode: &Prepared) -> Option<Vec<u32>> {
@@ -329,15 +306,20 @@ fn called(helpers: Vec<(u32, u32, Body)>, mut calls: BTreeSet<u32>) -> impl Iter
     })
 }
 
-/// The functions that manage blocks: the index, the type and the body of each.
-fn helpers(bytecode: &Prepared, versions: &BTreeMap<Kind, Version>) -> Vec<(u32, u32, Body)> {
+/// The functions that manage blocks: the index, the type and the body of each. With them
+/// come those for handlers, if there are any: their parts are left at `place`.
+fn helpers(
+    bytecode: &Prepared,
+    versions: &BTreeMap<Kind, Version>,
+    place: Option<usize>,
+) -> Vec<(u32, u32, Body)> {
     let [reading, changing] = [false, true].map(|changes| {
         (versions.iter())
             .filter(|(kind, version)| kind.item && !kind.closure && version.changes == changes)
             .map(|(kind, _)| index(0, kind.code))
             .collect::<Vec<_>>()
     });
-    let helpers = [
+    let mut helpers = vec![
         (FN_ALLOC, TY_NUMBER, objects::alloc()),
         (FN_RELEASE, TY_RELEASE, objects::release()),
         (FN_EMPTY, TY_EMPTY, objects::empty()),
@@ -368,82 +350,21 @@ fn helpers(bytecode: &Prepared, versions: &BTreeMap<Kind, Version>) -> Vec<(u32,
             item_calls::version(&reading, &changing),
         ),
     ];
+    if let Some(place) = place {
+        let place = i32::try_from(place).expect("places fit i32");
+        helpers.extend([
+            (FN_FIND, TY_NUMBER, resume::find()),
+            (FN_ANSWER, TY_STRING, resume::answer()),
+            (FN_SETTLE, TY_SETTLE, resume::settle(place)),
+            (FN_RESUME, TY_APPLY, resume::resume(place)),
+        ]);
+    }
     debug_assert!(
         (FN_ALLOC..)
             .zip(&helpers)
             .all(|(at, helper)| at == helper.0)
     );
-    helpers.into()
-}
-
-fn index(base: u32, at: usize) -> u32 {
-    base + u32::try_from(at).expect("indices fit u32")
-}
-
-fn exports(
-    plan: &RegionPlan,
-    global_slot_by_idx: &BTreeMap<usize, u32>,
-    entry_base: u32,
-    reset: u32,
-) -> ExportSection {
-    let mut exports = ExportSection::new();
-    exports.export("memory", ExportKind::Memory, 0);
-    exports.export("__reset_state", ExportKind::Func, reset);
-    exports.export("__bailout_code", ExportKind::Global, GL_BAILOUT_CODE);
-    exports.export("__unwind_loop", ExportKind::Global, GL_UNWIND_LOOP);
-    exports.export("__fuel", ExportKind::Global, GL_FUEL);
-    exports.export("__notes", ExportKind::Global, GL_NOTES);
-    if SHARES_MEMORY {
-        exports.export("__heap_base", ExportKind::Global, GL_HEAP_BASE);
-    }
-    for (global, slot) in global_slot_by_idx {
-        exports.export(&format!("__g_{global}"), ExportKind::Global, *slot);
-    }
-    for (at, entry) in plan.entries.iter().enumerate() {
-        exports.export(
-            &format!("entry_{}", entry.code),
-            ExportKind::Func,
-            index(entry_base, at),
-        );
-    }
-    exports
-}
-
-/// The globals every region has, in the order of `layout`, then the globals of
-/// the program and the caches.
-fn globals(program_globals: usize, end: u32) -> GlobalSection {
-    let mut section = GlobalSection::new();
-    let mut add = |val_type: ValType, value: &ConstExpr| {
-        let ty = GlobalType {
-            val_type,
-            mutable: true,
-            shared: false,
-        };
-        section.global(ty, value);
-    };
-    add(ValType::I32, &ConstExpr::i32_const(0)); // GL_EXECUTION
-    add(ValType::I32, &ConstExpr::i32_const(0)); // GL_STATE
-    add(ValType::I32, &ConstExpr::i32_const(0)); // GL_BAILOUT_CODE
-    add(ValType::I64, &ConstExpr::i64_const(0)); // GL_FUEL
-    add(ValType::I32, &ConstExpr::i32_const(0)); // GL_HOOK_FLAGS
-    add(ValType::I32, &ConstExpr::i32_const(-1)); // GL_UNWIND_LOOP
-    add(ValType::I32, &ConstExpr::i32_const(0)); // GL_UNWIND_HAS_VAL
-    add(ValType::I64, &ConstExpr::i64_const(0)); // GL_UNWIND_VAL
-    add(ValType::I32, &ConstExpr::i32_const(i32::MAX)); // GL_STACK_BUDGET
-    add(ValType::I32, &ConstExpr::i32_const(0)); // GL_HEAP_BASE
-    add(ValType::I64, &ConstExpr::i64_const(0)); // GL_ITEMS
-    for _ in 0..program_globals {
-        add(
-            ValType::I64,
-            &ConstExpr::i64_const(val_uninit().cast_signed()),
-        );
-    }
-    let first_cache = GL_CACHE_BASE as usize + program_globals;
-    for _ in first_cache..end as usize {
-        // no shape and no code has this key
-        add(ValType::I64, &ConstExpr::i64_const(-1));
-    }
-    section
+    helpers
 }
 
 /// Checks a module. A store to a wrong address would corrupt the heap, so all

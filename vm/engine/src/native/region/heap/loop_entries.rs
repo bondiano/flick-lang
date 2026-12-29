@@ -65,7 +65,7 @@ fn function_of(id: usize, code: usize, args: usize) -> CompiledFunction {
 /// Returns to the machine before the next turn with the arguments `args` when
 /// the loop had its share of the fuel, if this function is one for a loop.
 pub(super) fn emit_pause(em: &mut FnEmitter<'_, '_>, args: &[usize]) {
-    if em.code < em.ctx.heap.first_loop {
+    if !em.ctx.heap.loops.contains(&em.code) {
         return;
     }
     push_ops(

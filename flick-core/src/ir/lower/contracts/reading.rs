@@ -11,9 +11,9 @@ use super::{
     signature,
 };
 use crate::logic::contract::{
-    Breach, Budgets, Closed, Context, ContractFailure, ContractSpec, ContractSummary, Domain,
-    LangTypes, Term, TermKind, Value, Verdict, VerifiedContracts, admit_v2_for_module, breach,
-    domain, extract, meets, prove,
+    AdmittedV2, Breach, Budgets, Closed, Context, ContractFailure, ContractSpec, ContractSummary,
+    Domain, LangTypes, Term, TermKind, Value, Verdict, VerifiedContracts, admit_v2_for_module,
+    breach, domain, extract, meets, prove,
 };
 use crate::logic::{self, Data, Def, Program, Refused};
 use crate::source::{FileId, Span};
@@ -183,7 +183,10 @@ impl<'a> Reading<'a> {
     }
 
     /// The `require` clauses of a function over its parameters, each on its
-    /// own as [`Self::closed`] makes its body.
+    /// own as [`Self::closed`] makes its body. A failure if some input allowed
+    /// by one reaches arithmetic of a helper, or a call outside the contract of
+    /// the function called: a clause is read over the integers, and there the
+    /// program may have another value.
     pub fn required(
         &self,
         key: &(String, String),
@@ -192,10 +195,18 @@ impl<'a> Reading<'a> {
         let function = self.function(key)?;
         let spec = ContractSpec {
             result_ty: logic::Ty::Bool,
+            ensures: Vec::new(),
             ..self.spec(key, function)?
         };
-        let close = |(clause, _): &(Term, Span)| self.close(&spec, clause, function, revision);
-        spec.requires.iter().map(close).collect()
+        let clauses: Vec<&Term> = spec.requires.iter().map(|(clause, _)| clause).collect();
+        let (defs, data) = self.reached(&spec, &clauses, function)?;
+        // Closed, a clause no longer shows which of its arithmetic is a
+        // helper's. A proof that nothing can fail reads the clauses on all
+        // paths, where one that fails would stop at the first.
+        let done = Term::new(TermKind::BoolLit(true), spec.contract_span);
+        prove(&spec, &done, self.context(&data))?;
+        let close = |clause: &&Term| Closed::new(&spec, clause, &defs, &data, revision, self.lang);
+        clauses.iter().map(close).collect()
     }
 
     fn body(
@@ -222,9 +233,21 @@ impl<'a> Reading<'a> {
         function: &CheckedContract,
         revision: &str,
     ) -> Result<Closed, ContractFailure> {
+        let (defs, data) = self.reached(spec, &[term], function)?;
+        Closed::new(spec, term, &defs, &data, revision, self.lang)
+    }
+
+    /// The definitions that `terms` of a function reach, and the data types of
+    /// all of them.
+    fn reached(
+        &self,
+        spec: &ContractSpec,
+        terms: &[&Term],
+        function: &CheckedContract,
+    ) -> Result<(AdmittedV2, Data), ContractFailure> {
         let (module, span) = (Some(&*spec.module), spec.decl_span);
         let summarized = HashSet::<(String, String)>::new();
-        let defs = admit_v2_for_module(&[term], module, self.program, &summarized, self.lang, span)
+        let defs = admit_v2_for_module(terms, module, self.program, &summarized, self.lang, span)
             .map_err(ContractFailure::Refused)?;
         let mut data = function.info.data.clone();
         for (def, _) in defs.defs() {
@@ -234,7 +257,7 @@ impl<'a> Reading<'a> {
                 data.extend(&helper.info.data);
             }
         }
-        Closed::new(spec, term, &defs, &data, revision, self.lang)
+        Ok((defs, data))
     }
 
     fn spec(

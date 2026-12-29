@@ -153,7 +153,7 @@ pub(super) fn sort(ctx: &mut EmitContext<'_>, code: usize) -> Body {
         5,
         [(6, ValType::I64), (13, ValType::I32), (2, ValType::F64)],
     );
-    let exits = Exits::of(&ctx.bytecode.functions[code]);
+    let exits = Exits::of(&ctx.bytecode.functions[code], BTreeSet::new());
     let mut em = FnEmitter {
         ctx,
         code,

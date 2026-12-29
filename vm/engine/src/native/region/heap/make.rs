@@ -131,7 +131,13 @@ pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, instr: &Instr) -> bool {
         Instr::DropReuse { dst, object } => {
             let object = em.slot(*object);
             refuse_aggregate(em, object);
-            push_ops(em, &[I::LocalGet(object), I::Call(super::FN_EMPTY)]);
+            if em.counts() {
+                push_ops(em, &[I::LocalGet(object), I::Call(super::FN_EMPTY)]);
+            } else {
+                // the block belongs to the caller, and the module may not have the helper
+                let token = FlatVal::REUSE_NULL.raw().cast_signed();
+                em.f.instruction(&I::I64Const(token));
+            }
             set_slot(em, *dst);
         }
         Instr::Record { dst, fields, .. } => {

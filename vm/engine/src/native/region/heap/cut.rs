@@ -10,6 +10,7 @@ use std::sync::Arc;
 use super::cells::without_value;
 use super::direct::Origins;
 use super::exits::MOST_HELD;
+use super::handlers::At;
 use super::linear::{held_before, is_linear, reached};
 use crate::opcode::{CompiledFunction, FunctionDebug, Instr, Prepared as EnginePrepared};
 use crate::opt_pc::compact_reachable;
@@ -69,7 +70,7 @@ impl Cut {
 pub(super) fn cut(
     bytecode: &mut Arc<EnginePrepared>,
     origins: &mut Origins,
-    covers: impl Fn(&EnginePrepared, &Instr) -> bool,
+    covers: impl Fn(&EnginePrepared, At, &Instr) -> bool,
 ) -> Cut {
     let mut cut = Cut::default();
     for code in 0..bytecode.functions.len() {
@@ -79,7 +80,7 @@ pub(super) fn cut(
             cut.end(bytecode, origins, code, None);
             continue;
         }
-        let uncovered = places(function, |instr| !covers(bytecode, instr));
+        let uncovered = places(function, |pc, instr| !covers(bytecode, (code, pc), instr));
         if !uncovered.is_empty() || !is_linear(function) {
             cut.end(bytecode, origins, code, Some(&uncovered));
         }
@@ -143,9 +144,9 @@ fn can_end(bytecode: &EnginePrepared, code: usize, cut: &Cut) -> bool {
     })
 }
 
-fn places(function: &CompiledFunction, is_one: impl Fn(&Instr) -> bool) -> Vec<usize> {
+fn places(function: &CompiledFunction, is_one: impl Fn(usize, &Instr) -> bool) -> Vec<usize> {
     (function.instructions.iter().enumerate())
-        .filter_map(|(pc, instr)| is_one(instr).then_some(pc))
+        .filter_map(|(pc, instr)| is_one(pc, instr).then_some(pc))
         .collect()
 }
 
@@ -177,7 +178,7 @@ fn places_that_run(function: &CompiledFunction, left: &BTreeSet<usize>) -> Vec<u
     if closures.is_empty() {
         return Vec::new();
     }
-    places(function, |instr| match instr {
+    places(function, |_, instr| match instr {
         Instr::Try { body, .. } => closures.contains(body),
         Instr::RefModify { func, .. } => closures.contains(func),
         Instr::ListCb { args, .. } => args.first().is_some_and(|run| closures.contains(run)),
@@ -196,7 +197,7 @@ fn end_at(function: &CompiledFunction, places: &[usize]) -> Option<(CompiledFunc
         return None;
     }
     let held = held_before(&changed, usize::MAX);
-    let without_value = without_value(&changed);
+    let without_value = without_value(&changed, &BTreeSet::new());
     let can_be_left = places.iter().all(|pc| {
         held.get(pc)
             .is_none_or(|held| held.len() <= MOST_HELD && !without_value.contains(pc))
