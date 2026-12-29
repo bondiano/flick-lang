@@ -306,6 +306,27 @@ let visit xs pairs n total =
 places : Int -> Int
 let places n = visit [n, 2, 3, 5, 8, 13, 21] [(0, n), (n, 2), (3, n)] n 0
 
+wide : Size 256
+let wide = Buffer.double (Buffer.double (Buffer.double (Buffer.double (Buffer.double (Buffer.double four)))))
+
+@no_alloc
+move : List (Int, Int) -> LocalBuffer.Mutable s Buffer.Managed 256 (Int, Int) -> Int ->{mut s} Int
+let rec move pairs b n =
+  if n == 0 then
+    0
+  else
+    match List.get (n % 256) pairs with
+    | None -> n
+    | Some pair -> if LocalBuffer.set b (n % 256) pair then move pairs b (n - 1) else n
+
+// the buffer keeps every pair it gets from the list
+moves : Int -> Int
+let moves n = mut {
+  match LocalBuffer.make wide 256 (0, 0) with
+  | None -> -1
+  | Some buffer -> move (List.initialize 256 (_, n)) buffer n
+}
+
 type error Low = Low Int
 
 risky : Int ->{; Low} Int
@@ -321,15 +342,15 @@ texts : Int -> Int
 let texts n = sorted ("ключ", "key") 0xAB54_A98C_EB1F_0AD2n 5i64 n 0
 "#;
 
-/// Runs each entry with each of the `rounds` and gives what it returned and
-/// how often it asked the system for memory: in the interpreter, or optimized,
-/// under limits and with native code next to it.
+/// Runs each entry with each of the `rounds` and gives what it returned, how often
+/// it asked the system for memory and how many objects it made: in the
+/// interpreter, or optimized, under limits and with native code next to it.
 fn allocations<const N: usize>(
     (module, text): (&str, &str),
     entries: &[&str],
     native: bool,
     rounds: [i32; N],
-) -> Vec<[(Value, usize); N]> {
+) -> Vec<[(Value, usize, usize); N]> {
     let entries: Vec<_> = (entries.iter())
         .map(|entry| Name::new(module, entry))
         .collect();
@@ -368,7 +389,7 @@ fn allocations<const N: usize>(
             let ProgramOutcome::Returned(value) = run.outcome else {
                 panic!("{entry:?}: {:?}", run.outcome);
             };
-            (value, allocations)
+            (value, allocations, heap.stats().allocations)
         })
     };
     entries.iter().map(measure).collect()
@@ -392,10 +413,12 @@ fn a_longer_loop_asks_the_system_for_no_more_memory() {
 fn confirmed_loops_take_only_their_stack(native: bool) {
     let entries = [
         "modes", "colours", "levels", "sums", "writes", "texts", "guards", "numbers", "places",
+        "moves",
     ];
     let runs = allocations(("Confirmed", CONFIRMED), &entries, native, [1, 2, 3000]);
     for (entry, [one, two, many]) in entries.iter().zip(runs) {
         assert_eq!((one.1, one.1), (two.1, many.1), "{entry}: {:?}", many.0);
+        assert_eq!((one.2, one.2), (two.2, many.2), "{entry}: objects");
     }
 }
 

@@ -398,8 +398,17 @@ signature and golden certificates.
   (`FlatVal.taggedWord_tag_inj`), zero string allocations on hot construct/match/
   field operations (`flat{Construct,Match,Field,FieldSlot}_zero_string_allocs`),
   and simulation/bytecode refinement against Reference `MemoryMachine.Heap`
-  (`flatBytecode_step_refines`, `flatBytecode_run_refines`). `Formal/Axioms.lean`
-  (and `Formal/Axioms/Memory.lean`) pins
+  (`flatBytecode_step_refines`, `flatBytecode_run_refines`).
+  `Formal/FlatHeap/FlatList*.lean` add lists that keep the fields of their items
+  side by side in one block. Building one, reading, lending, taking and putting
+  an item, appending, and turning one into an ordinary list with an object for
+  each item give the list or item the ordinary layout would, change nothing for
+  the owners of other values, and keep the count of every object equal to the
+  number of pointers to it (`{makeList,readItem,lendItem,takeItem,putItem,append,boxItems}_ok`);
+  `FlatListRef.lean` states the same in terms of the lists of the Reference
+  (`means_of_flatSim`, `{makeList,readItem,lendItem,takeItem,putItem,mapItem,append,boxItems}_means`),
+  and `ItemWords.lean` has the facts about the words alone. `Formal/Axioms.lean`
+  (and `Formal/Axioms/{Memory,FlatLists}.lean`) pins
   all main `MemoryPass`, `MemoryInsert`, `MemoryReuse`, `MemoryAggregate`,
   `MemoryArena`, `MemoryScopes`, `MemorySoundness`, `MemoryMachine`,
   `FlatHeap`, and `Bytecode` theorems using `#guard_msgs` (standard Lean axioms

@@ -55,7 +55,12 @@ Flick separates those responsibilities over one shared semantic foundation:
   miss falls back cleanly to unspecialized bytecode. `List.set`,
   `List.map` and `List.map_indexed` change a list that nothing else has instead
   of making another one. A record update in the callback of a map then changes
-  the record too, if only the list had it. Reference always makes new ones.
+  the record too, if only the list had it. A list of records, of tuples or of
+  values of a type with one constructor, with up to 8 fields each, keeps the
+  fields of all items side by side, without an object for each item. The Engine
+  picks this layout from the first item while the program runs, so generic
+  functions work on such lists too. An item that looks different turns the list
+  into an ordinary one. Reference always makes new objects.
 - **Engine native code (`vm/engine/src/native/`, `--native on`, default with
   `native-regions` and in `flick-vm-wasm`):** Compiles only
   `verify_bytecode`-verified 32-bit integer loops (`IntLoopPlan`, including
@@ -501,6 +506,22 @@ fields, not through the methods of a dictionary, and the whole sort is native
 code: 200,000 pairs take 0.1 s instead of 6.0 s (2026-12-29, a machine under
 load). A sort is native only when native code covers its comparison. Debug
 builds, the REPL and the browser pass dictionaries.
+
+The function given to `List.map`, `List.fold_left` and the like is often known
+where it is used: a `fun`, a section or a top-level function. Native code calls
+such a function directly for each item, with both arguments at once in a fold.
+
+In a list that keeps the fields of its items side by side, native code reads
+and replaces them in place. That covers short functions given to list functions
+that only use fields of the item, record and tuple patterns, and reads of the
+fields of an item that a `for` loop or `List.at` finds, also in the branches
+after it. An item that is needed as a whole, to be kept or passed on, gets an
+object of its own then. 10,000 records are 25 objects instead of 20,025, and a
+pass that changes a field of each and sums them up takes half the time it takes
+with an object for each. `List.set` with a new record and `List.sort` take 1.2
+times longer, as they make objects for a time, and without native code work on
+such lists takes up to 1.2 times longer (2026-12-29). Records with a `Ref` in a
+field stay objects, as what changes in them is in the `Ref`.
 
 These stay in the interpreter:
 

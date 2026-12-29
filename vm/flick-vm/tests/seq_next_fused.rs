@@ -214,6 +214,51 @@ let fuel_loop n =
 
 type EdgeCase<'a> = (Name, fn() -> Vec<Value>, Option<&'a str>);
 
+const FIELDS_SRC: &str = r"
+module SeqNext.Fields exposing (tuples, records, kept)
+
+import List
+
+type alias Row = { id : Int; price : Int; count : Int }
+
+pair : Int -> (Int, Int)
+let pair k = (k, 3 * k + 1)
+
+row : Int -> Row
+let row k = { id = k; price = 7 * k % 10; count = k % 4 }
+
+/// The names come in another order than the fields, and not all fields have one.
+tuples : Int -> Int
+let tuples n =
+  let mut total = 0
+  for (b, a) <- List.map pair (List.range 0 n) do total = total * 3 % 1009 + 2 * a - b
+  for (_, a) <- List.map pair (List.range 0 n) do total = total + a
+  total
+
+records : Int -> Int
+let records n =
+  let mut total = 0
+  for ({ price; count = c; id = _ }) <- List.map row (List.range 0 n) do total = total + price * c
+  for ({ id = total2 }) <- List.map row (List.range 0 n) do total = total + total2
+  total
+
+/// The item is needed as a whole too.
+kept : Int -> (Int, List (Int, Int), List Row)
+let kept n =
+  let mut total = 0
+  let mut pairs = []
+  let mut rows = []
+  for p <- List.map pair (List.range 0 n) do {
+    let (a, b) = p
+    if a % 2 == 0 then pairs = List.append pairs [p] else total = total + b
+  }
+  for r <- List.map row (List.range 0 n) do {
+    let { price; count } = r
+    if price > count then rows = List.append rows [{ ...r; id = count }]
+  }
+  (total, pairs, rows)
+";
+
 fn run_ref(program: &Program, entry: &Name, args: Vec<Value>) -> String {
     let mut h = Heap::new();
     let rep = reference::execute_program_outcome(&mut h, program, entry, args, 100_000_000);
@@ -528,5 +573,24 @@ fn issue_2112_for_loop_zero_per_element_alloc_and_t2_coverage() {
             *delta_a2, 0,
             "{label} allocated on host in T2: delta_allocs={delta_a2}"
         );
+    }
+}
+
+#[test]
+fn names_for_the_fields_of_an_item_need_no_object() {
+    let entries = ["tuples", "records", "kept"].map(|name| Name::new("SeqNext.Fields", name));
+    let program = lower_source(FIELDS_SRC, &entries);
+    for entry in &entries {
+        let t1 = engine::prepare(&program, entry).expect("prepare T1");
+        let text = engine::disassemble(&t1, "SeqNext.Fields", engine::DisasmScope::All);
+        // this makes an object of the values that it gives to names
+        let makes = |line: &&str| line.contains(" match ") && line.contains(['(', '{']);
+        assert_eq!(text.lines().find(makes), None, "{}", entry.name);
+        let t2 = native::prepare(&program, entry).expect("prepare T2");
+        for n in [0, 1, 9, 200] {
+            let expected = run_ref(&program, entry, vec![Value::Int(n)]);
+            assert_eq!(run_t1(&t1, vec![Value::Int(n)]).0, expected, "T1 {n}");
+            assert_eq!(run_t2(&t2, vec![Value::Int(n)]).0, expected, "T2 {n}");
+        }
     }
 }

@@ -20,14 +20,17 @@ use super::super::emit_call_ops::{emit_stack_enter, emit_stack_leave};
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::push_ops;
 use super::super::layout::{BAILOUT_GUARD, mem0};
-use super::FN_RELEASE;
 use super::callbacks::{Locals, emit_find, emit_is_own};
-use super::counts::charge_items;
+use super::counts::{address, charge_items};
 use super::emit::{AUX, FIRST_SLOT, bail_if, emit_closure_index, set_slot};
 use super::exits::Exits;
+use super::flat_items::is_flat;
+use super::found_items::Found;
 use super::lists::{copy_items, emit_new};
 use super::loops::emit_check_call;
 use super::make::push_pointer;
+use super::strings::emit_return_after_bailout;
+use super::{FN_BOX, FN_COPY, FN_FLATTEN, FN_RELEASE};
 use crate::opcode::{Instr, Prepared as EnginePrepared};
 
 const EMPTY: BlockType = BlockType::Empty;
@@ -84,25 +87,60 @@ pub(super) fn emit(em: &mut FnEmitter<'_, '_>, dst: usize, cmp: usize, list: usi
     em.push_if(EMPTY);
     emit_stack_enter(em);
     charge_items(&mut em.f, l.len);
-    let sort = em.ctx.heap.sort;
+    let (sort, was_flat) = (em.ctx.heap.sort, l.mode);
+    push_ops(em, &is_flat(l.object));
+    push_ops(em, &[I::LocalTee(was_flat)]);
+    em.push_if(EMPTY);
+    emit_objects(em, list, &l);
+    em.pop_end();
     push_ops(
         em,
         &[
             I::LocalGet(closure),
             I::LocalGet(list),
             I::LocalGet(l.others),
+            I::LocalGet(l.object),
             I::LocalGet(l.first),
+            I::I32Const(3),
+            I::I32Shl,
+            I::I32Add,
             I::LocalGet(l.len),
             I::Call(sort),
             I::LocalSet(list),
         ],
     );
     emit_check_call(em);
+    push_ops(em, &[I::LocalGet(was_flat)]);
+    em.push_if(EMPTY);
+    push_ops(
+        em,
+        &[I::LocalGet(list), I::Call(FN_FLATTEN), I::LocalSet(list)],
+    );
+    emit_return_after_bailout(em);
+    em.pop_end();
     emit_stack_leave(em);
     em.pop_end();
     em.drop_value(closure);
     em.f.instruction(&I::LocalGet(list));
     set_slot(em, dst);
+}
+
+/// Makes objects of the items of the flat `list`, which a comparer takes, and finds
+/// them.
+fn emit_objects(em: &mut FnEmitter<'_, '_>, list: u32, l: &Locals) {
+    emit_is_own(em, list, l.object);
+    push_ops(em, &[I::I32Eqz]);
+    em.push_if(EMPTY);
+    push_ops(
+        em,
+        &[I::LocalGet(list), I::Call(FN_COPY), I::LocalSet(list)],
+    );
+    emit_return_after_bailout(em);
+    em.pop_end();
+    address(&mut em.f, list);
+    push_ops(em, &[I::Call(FN_BOX), I::Drop]);
+    emit_return_after_bailout(em);
+    emit_find(em, list, l);
 }
 
 /// The function that sorts: it takes a closure, which it leaves, a list, which it
@@ -132,6 +170,10 @@ pub(super) fn sort(ctx: &mut EmitContext<'_>, code: usize) -> Body {
         s_f64_1: float + 1,
         pattern_locals: 0,
         cb_locals: None,
+        view: None,
+        found: Found::default(),
+        without_lists: BTreeSet::new(),
+        lent: None,
         pc_local: narrow,
         blocks_count: 0,
         left_over: BTreeMap::new(),
