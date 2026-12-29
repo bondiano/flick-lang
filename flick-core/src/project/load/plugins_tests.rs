@@ -24,6 +24,8 @@ mod definitions;
 mod derive;
 #[cfg(feature = "contracts")]
 mod domain;
+#[cfg(feature = "contracts")]
+mod equality;
 mod forms;
 mod invariants;
 mod loaded;

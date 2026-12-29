@@ -365,9 +365,32 @@ fn verify_one(
     verified: &mut VerifiedContracts,
     lang: &LangTypes,
 ) -> Result<Option<Diagnostic>, ContractFailure> {
-    let refuse = |span: Span, why: String| Err(ContractFailure::Refused(Refused { span, why }));
     check_admissible(contract, info)?;
 
+    let body = body_of(module_name, contract, info, program)?;
+    let spec = build_spec(module_name, contract, info, program, lang)?;
+    let body_term = extract(body, &hints(&spec.params, lang), program, lang)
+        .map_err(ContractFailure::Refused)?;
+
+    let (_, coverage) = verified.prove_and_record_with_coverage(
+        &spec,
+        &body_term,
+        &info.data,
+        program,
+        lang,
+        logic::contract::Budgets::default(),
+    )?;
+    Ok(coverage.warning(&spec))
+}
+
+/// What a function computes, with its parameters in scope.
+fn body_of<'a>(
+    module_name: &str,
+    contract: &LoweredContract,
+    info: &ContractInfo,
+    program: &'a dyn Program,
+) -> Result<&'a Expr, ContractFailure> {
+    let refuse = |span: Span, why: String| Err(ContractFailure::Refused(Refused { span, why }));
     let Some(item) = program.item(module_name, &info.name) else {
         return refuse(
             contract.decl_span,
@@ -393,25 +416,29 @@ fn verify_one(
         );
     }
 
-    let body_expr = peel_body_params(body, &contract.params, contract.decl_span)?;
+    peel_body_params(body, &contract.params, contract.decl_span)
+}
 
-    let spec = build_spec(module_name, contract, info, program, lang)?;
-    let ty_env: Vec<(Rc<str>, PrimHint)> = spec
-        .params
-        .iter()
+fn hints(params: &[(Rc<str>, logic::Ty)], lang: &LangTypes) -> Vec<(Rc<str>, PrimHint)> {
+    (params.iter())
         .map(|(name, ty)| (name.clone(), prim_hint_of_ty(ty, lang)))
-        .collect();
-    let body_term = extract(body_expr, &ty_env, program, lang).map_err(ContractFailure::Refused)?;
+        .collect()
+}
 
-    let (_, coverage) = verified.prove_and_record_with_coverage(
-        &spec,
-        &body_term,
-        &info.data,
-        program,
-        lang,
-        logic::contract::Budgets::default(),
-    )?;
-    Ok(coverage.warning(&spec))
+/// The type of a function, as a contract without clauses.
+fn signature(module_name: &str, contract: &LoweredContract, info: &ContractInfo) -> ContractSpec {
+    ContractSpec {
+        module: module_name.to_owned(),
+        name: info.name.clone(),
+        decl_span: contract.decl_span,
+        contract_span: contract.contract_span,
+        params: (contract.params.iter().zip(&info.params))
+            .map(|(name, ty)| (Rc::<str>::from(name.as_str()), ty.clone()))
+            .collect(),
+        result_ty: info.result.clone(),
+        requires: Vec::new(),
+        ensures: Vec::new(),
+    }
 }
 
 fn build_spec(
@@ -421,16 +448,8 @@ fn build_spec(
     program: &dyn Program,
     lang: &LangTypes,
 ) -> Result<ContractSpec, ContractFailure> {
-    let params: Vec<(Rc<str>, logic::Ty)> = contract
-        .params
-        .iter()
-        .zip(&info.params)
-        .map(|(name, ty)| (Rc::<str>::from(name.as_str()), ty.clone()))
-        .collect();
-    let ty_env: Vec<(Rc<str>, PrimHint)> = params
-        .iter()
-        .map(|(name, ty)| (name.clone(), prim_hint_of_ty(ty, lang)))
-        .collect();
+    let bare = signature(module_name, contract, info);
+    let ty_env = hints(&bare.params, lang);
 
     let mut requires = Vec::with_capacity(contract.requires.len());
     for (req_expr, req_span) in &contract.requires {
@@ -448,14 +467,9 @@ fn build_spec(
     }
 
     Ok(ContractSpec {
-        module: module_name.to_owned(),
-        name: info.name.clone(),
-        decl_span: contract.decl_span,
-        contract_span: contract.contract_span,
-        params,
-        result_ty: info.result.clone(),
         requires,
         ensures,
+        ..bare
     })
 }
 

@@ -16,6 +16,12 @@ use crate::source::Span;
 pub trait Program {
     fn item(&self, module: &str, name: &str) -> Option<&Item>;
     fn instance(&self, module: &str, name: &str) -> Option<(&InstanceInfo, &[(String, Expr)])>;
+
+    /// Whether some target runs code of its host in place of the definition,
+    /// for a reader that has to know. A proof is about the definition.
+    fn runs_on_host(&self, _module: &str, _name: &str) -> bool {
+        false
+    }
 }
 
 /// The admitted definitions with their bodies, in the order admitted: a

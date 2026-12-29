@@ -68,6 +68,12 @@ impl NativeAlternative {
         }
     }
 
+    /// Whether a clause stands for the definition of `name` on some target.
+    #[cfg(feature = "contracts")]
+    pub(crate) fn replaces(&self, name: &str) -> bool {
+        self.fallback.iter().any(|item| defined(item) == Some(name))
+    }
+
     /// The clause `env` selects; `None` for the Flick body, also when the
     /// clauses are ambiguous there or `--no-native-overrides` is given.
     fn selected(&self, env: &NativeOverrideEnv) -> Option<usize> {

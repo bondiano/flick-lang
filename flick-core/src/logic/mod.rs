@@ -165,6 +165,10 @@ impl Data {
         self.0.iter_mut().find(|(k, _)| k == key).map(|(_, d)| d)
     }
 
+    pub fn iter(&self) -> impl Iterator<Item = (&(String, String), &DataDecl)> {
+        self.0.iter().map(|(key, decl)| (key, decl))
+    }
+
     /// Adds the data types of `other` this has not.
     pub fn extend(&mut self, other: &Data) {
         for (key, decl) in &other.0 {
