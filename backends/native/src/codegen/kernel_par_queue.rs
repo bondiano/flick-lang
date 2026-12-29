@@ -1,7 +1,7 @@
 //! POSIX `Queue`, `Fiber`, `Deferred`, and sequential `Stream.map` / `from_queue`
 //! kernel foreign lowering for `flick/native`.
 
-use flick_backend_support::specialize::{SpecExpr, SpecExprKind, ValueRep};
+use flick_backend_support::specialize::{SpecExpr, ValueRep};
 use flick_ir::{IrType, TypeRef};
 
 use super::CodegenError;
@@ -211,9 +211,8 @@ impl FnLower<'_> {
                 self.ensure_posix_par(whole.span)?;
                 self.require_par_queue_decls();
                 let task_ret_ty = self.fiber_task_ret_ty(raw_args[2], whole.ty.as_ref());
-                let raw_cl_ret = self.fiber_task_cl_ret_ty(raw_args[2], task_ret_ty);
                 let res_is_ptr = u32::from(matches!(task_ret_ty, LlvmType::Ptr | LlvmType::Agg(_)));
-                let tramp = self.emit_task_tramp(raw_cl_ret, task_ret_ty);
+                let tramp = self.emit_task_tramp(task_ret_ty);
                 let out = self.fw.fresh_reg("fib.sp");
                 self.fw.emit(&format!(
                     "{out} = call ptr @flick_par_fiber_spawn(ptr {}, ptr {}, ptr @{tramp}, ptr {}, i32 {res_is_ptr})",
@@ -314,11 +313,11 @@ impl FnLower<'_> {
                 );
                 Ok(Some(val))
             }
-            _ => Ok(None),
+            _ => self.try_lower_par_queue_ext_foreign(fmod, fname, evaled, raw_args, whole),
         }
     }
 
-    fn queue_elem_is_ptr(&mut self, queue_ty: Option<&TypeRef>) -> u32 {
+    pub(super) fn queue_elem_is_ptr(&mut self, queue_ty: Option<&TypeRef>) -> u32 {
         if let Some(IrType::Named { args, .. }) = queue_ty.map(|t| &**t)
             && let Some(elem) = args.last()
         {
@@ -340,21 +339,7 @@ impl FnLower<'_> {
         }
     }
 
-    fn fiber_task_cl_ret_ty(&mut self, task_expr: &SpecExpr, fallback: LlvmType) -> LlvmType {
-        let mut cur = task_expr;
-        while let SpecExprKind::Box { expr: inner, .. } | SpecExprKind::Lift(inner, _) = &cur.kind {
-            cur = inner;
-        }
-        if let SpecExprKind::Task(body) = &cur.kind {
-            return match &body.rep {
-                ValueRep::Unboxed(t) => llvm_type_of_ref_unboxed(self.program, self.catalog, t),
-                ValueRep::Boxed => LlvmType::Ptr,
-            };
-        }
-        fallback
-    }
-
-    fn emit_task_tramp(&mut self, cl_ret_ty: LlvmType, res_ty: LlvmType) -> String {
+    fn emit_task_tramp(&mut self, res_ty: LlvmType) -> String {
         let name = self.fresh_tramp_name("task_tramp", "<fiber:task>");
         let mut fw = super::ir_writer::FuncWriter::new();
         fw.start_block("entry");
@@ -363,38 +348,19 @@ impl FnLower<'_> {
             self.rt
                 .emit_load_aggregate_field(&mut fw, self.catalog, &cl, &[LlvmType::Ptr], 0);
         let raw_res = fw.fresh_reg("tk.res");
-        fw.emit(&format!(
-            "{raw_res} = call {} {}(ptr %cl)",
-            cl_ret_ty.ir_name(),
-            entry.repr
-        ));
-        let final_val = if cl_ret_ty == res_ty {
-            LlvmVal::new(res_ty, raw_res)
-        } else if cl_ret_ty == LlvmType::Ptr {
-            super::unboxed::emit_unbox_value(
-                self.catalog,
-                self.mw,
-                self.rt,
-                &mut fw,
-                &LlvmVal::new(LlvmType::Ptr, raw_res),
-                res_ty,
-                true,
-            )
-        } else {
-            super::unboxed::emit_box_value(
-                self.catalog,
-                self.mw,
-                self.rt,
-                &mut fw,
-                &LlvmVal::new(cl_ret_ty, raw_res),
-            )
-        };
+        fw.emit(&format!("{raw_res} = call ptr {}(ptr %cl)", entry.repr));
+        let final_val = super::kernel_effect_tramp::coerce_in_fw(
+            self.catalog,
+            self.mw,
+            self.rt,
+            &mut fw,
+            LlvmVal::new(LlvmType::Ptr, raw_res),
+            res_ty,
+        );
         let (bits, _) = pack_to_i64(self.catalog, self.mw, self.rt, &mut fw, &final_val);
         fw.emit_term(&format!("ret i64 {bits}"));
-        self.mw.push_function(&format!(
-            "define internal i64 @{name}(ptr %cl) {{\n{}}}",
-            fw.buf
-        ));
+        self.mw
+            .push_function(&format!("define internal i64 @{name}(ptr %cl) {{\n{fw}}}"));
         name
     }
 }

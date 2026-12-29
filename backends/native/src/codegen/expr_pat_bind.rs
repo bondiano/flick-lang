@@ -33,22 +33,37 @@ pub(super) fn bind_def_params(
         SpecExprKind::Lambda { params, body } => (params.as_slice(), body.as_ref()),
         _ => (&[], &def.body),
     };
+    let fun_param_tys: Vec<TypeRef> = def
+        .ty
+        .as_ref()
+        .or(def.body.ty.as_ref())
+        .map_or_default(|t| split_fun_type(t, val_sig.len()).0);
+    if !lower.is_fallback_abi() {
+        for ((pname, _), pty) in val_sig.iter().zip(&fun_param_tys) {
+            if let Some((fp, fr)) = FnLower::peel_one_fun(pty) {
+                let pt = lower.catalog.resolve_type(lower.program, &fp);
+                let rt = lower.catalog.resolve_type(lower.program, &fr);
+                lower.local_lambda_abis.insert(pname.clone(), (pt, rt));
+            }
+        }
+    }
     if params.len() != val_sig.len() || params.iter().all(|p| matches!(p.pat, SpecPat::Bind(_))) {
         for ((pname, _), val) in val_sig.iter().zip(val_args) {
             lower.bind_param(pname.clone(), val.clone());
+            if lower.is_fallback_abi() {
+                lower.boxed_params.insert(pname.clone());
+            }
         }
         return Ok(());
     }
-    let fun_param_tys: Vec<TypeRef> = def
-        .body
-        .ty
-        .as_ref()
-        .map_or_default(|t| split_fun_type(t, params.len()).0);
     let mut body_used = BTreeSet::new();
     collect_used_locals(body, &lower.direct_closures, &mut body_used);
     for (idx, ((p, (pname, _)), val)) in params.iter().zip(val_sig).zip(val_args).enumerate() {
         if matches!(p.pat, SpecPat::Bind(_)) {
             lower.bind_param(pname.clone(), val.clone());
+            if lower.is_fallback_abi() {
+                lower.boxed_params.insert(pname.clone());
+            }
         } else {
             let pty_ref = match &p.rep {
                 ValueRep::Unboxed(t) => Some(t),
@@ -94,6 +109,14 @@ impl FnLower<'_> {
                     Some(IrType::Tuple(ts)) => ts.as_slice(),
                     _ => &[],
                 };
+                let val = if val.ty == LlvmType::Ptr
+                    && let Some(t) = ty
+                    && self.catalog.resolve_type(self.program, t).is_agg()
+                {
+                    self.emit_unbox_large_agg_if_needed(val, t)
+                } else {
+                    val
+                };
                 if let LlvmType::Agg(agg_id) = val.ty {
                     for (i, sub) in pats.iter().enumerate() {
                         let fld = emit_extract_unboxed_field(
@@ -110,23 +133,75 @@ impl FnLower<'_> {
                 }
                 let ftypes = aggregate_field_types(self.program, self.catalog, ty)
                     .unwrap_or_else(|| vec![LlvmType::Ptr; pats.len()]);
+                let uniform =
+                    pats.len() <= super::unboxed::MAX_UNBOXED_FIELDS || self.is_fallback_abi();
+                let slot_tys = if uniform {
+                    vec![LlvmType::Ptr; ftypes.len()]
+                } else {
+                    ftypes.clone()
+                };
                 for (i, sub) in pats.iter().enumerate() {
-                    let fld = self.rt.emit_load_aggregate_field(
+                    let raw = self.rt.emit_load_aggregate_field(
                         &mut self.fw,
                         self.catalog,
                         &val,
-                        &ftypes,
+                        &slot_tys,
                         i,
                     );
-                    if self.catalog.is_managed(fld.ty) {
-                        emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &fld);
-                    }
+                    let fld = if slot_tys[i] == LlvmType::Ptr && ftypes[i] != LlvmType::Ptr {
+                        super::unboxed::emit_unbox_value(
+                            self.catalog,
+                            self.mw,
+                            self.rt,
+                            &mut self.fw,
+                            &raw,
+                            ftypes[i],
+                            false,
+                        )
+                    } else {
+                        if self.catalog.is_managed(raw.ty) {
+                            emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &raw);
+                        }
+                        if !self.is_fallback_abi()
+                            && raw.ty == LlvmType::Ptr
+                            && let Some(ety) = elem_tys.get(i)
+                            && self.type_needs_boundary_adapt(ety, 0)
+                        {
+                            self.emit_unbox_boundary_field(raw, ety)
+                        } else {
+                            raw
+                        }
+                    };
                     self.bind_irrefutable_pat(sub, fld, elem_tys.get(i), live_after, span)?;
                 }
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &val);
                 Ok(())
             }
             SpecPat::Record { fields, .. } => {
+                let val = if val.ty == LlvmType::Ptr
+                    && let Some(t) = ty
+                    && self.catalog.resolve_type(self.program, t).is_agg()
+                {
+                    self.emit_unbox_large_agg_if_needed(val, t)
+                } else {
+                    val
+                };
+                if val.ty == LlvmType::Ptr && self.is_dict_record_ty(ty) {
+                    let rec_fields = self.resolve_record_fields_for_pat(ty);
+                    for (label, _, sub) in fields {
+                        let found = rec_fields
+                            .as_ref()
+                            .and_then(|rf| rf.iter().enumerate().find(|(_, (l, _, _))| l == label));
+                        let (fallback_idx, target_ty, field_ir) = found
+                            .map_or((0, LlvmType::Ptr, None), |(idx, (_, lt, ir))| {
+                                (idx, *lt, Some(ir))
+                            });
+                        let fld = self.emit_dict_record_get(&val, label, fallback_idx, target_ty);
+                        self.bind_irrefutable_pat(sub, fld, field_ir, live_after, span)?;
+                    }
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &val);
+                    return Ok(());
+                }
                 let rec_fields = self.resolve_record_fields_for_pat(ty).ok_or_else(|| {
                     CodegenError::at(
                         span,
@@ -155,25 +230,7 @@ impl FnLower<'_> {
                             0,
                             idx,
                         ),
-                        LlvmType::Ptr => {
-                            let loaded = self.rt.emit_load_aggregate_field(
-                                &mut self.fw,
-                                self.catalog,
-                                &val,
-                                &ftypes,
-                                idx,
-                            );
-                            if self.catalog.is_managed(loaded.ty) {
-                                emit_retain_val(
-                                    self.catalog,
-                                    self.mw,
-                                    self.rt,
-                                    &mut self.fw,
-                                    &loaded,
-                                );
-                            }
-                            loaded
-                        }
+                        LlvmType::Ptr => self.emit_heap_record_field_get(&val, label, &ftypes, idx),
                         _ => {
                             return Err(CodegenError::at(
                                 span,
@@ -222,9 +279,28 @@ impl FnLower<'_> {
                             ),
                         )
                     })?;
-                if info.is_enum || val.ty == LlvmType::I32 {
+                if info.is_enum
+                    || val.ty == LlvmType::I32
+                    || matches!(info.rep, flick_ir::Rep::Literal(_))
+                {
                     return Ok(());
                 }
+                let val = if val.ty == LlvmType::Ptr
+                    && let LlvmType::Agg(agg_id) =
+                        self.catalog.resolve_ctor_type(self.program, ctor, ty)
+                {
+                    super::unboxed::emit_unbox_value(
+                        self.catalog,
+                        self.mw,
+                        self.rt,
+                        &mut self.fw,
+                        &val,
+                        LlvmType::Agg(agg_id),
+                        true,
+                    )
+                } else {
+                    val
+                };
                 if let LlvmType::Agg(agg_id) = val.ty {
                     for (i, sub) in args.iter().enumerate() {
                         let fld = emit_extract_unboxed_field(
@@ -240,22 +316,42 @@ impl FnLower<'_> {
                     return Ok(());
                 }
                 let field_tys = self.catalog.resolve_ctor_fields(self.program, ctor, ty);
-                let use_tys = if field_tys.len() >= args.len() {
+                let mut use_tys = if field_tys.len() >= info.field_types.len() {
                     field_tys
                 } else {
-                    info.field_types
+                    info.field_types.clone()
                 };
+                if args.len() > use_tys.len() {
+                    use_tys.resize(args.len(), LlvmType::Ptr);
+                }
+                let mut slot_tys = info.field_types;
+                if slot_tys.len() < use_tys.len() {
+                    slot_tys.resize(use_tys.len(), LlvmType::Ptr);
+                }
                 for (i, sub) in args.iter().enumerate() {
-                    let fld = self.rt.emit_load_aggregate_field(
+                    let raw = self.rt.emit_load_aggregate_field(
                         &mut self.fw,
                         self.catalog,
                         &val,
-                        &use_tys,
+                        &slot_tys,
                         i,
                     );
-                    if self.catalog.is_managed(fld.ty) {
-                        emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &fld);
-                    }
+                    let fld = if slot_tys[i] == LlvmType::Ptr && use_tys[i] != LlvmType::Ptr {
+                        super::unboxed::emit_unbox_value(
+                            self.catalog,
+                            self.mw,
+                            self.rt,
+                            &mut self.fw,
+                            &raw,
+                            use_tys[i],
+                            false,
+                        )
+                    } else {
+                        if self.catalog.is_managed(raw.ty) {
+                            emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &raw);
+                        }
+                        raw
+                    };
                     self.bind_irrefutable_pat(sub, fld, ctor.fields.get(i), live_after, span)?;
                 }
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &val);
@@ -266,5 +362,116 @@ impl FnLower<'_> {
                 "unsupported irrefutable pattern on native target",
             )),
         }
+    }
+
+    pub(super) fn resolve_record_fields_for_pat(
+        &mut self,
+        ty: Option<&TypeRef>,
+    ) -> Option<Vec<(String, LlvmType, TypeRef)>> {
+        let (sorted, _) =
+            super::record_dict::resolve_record_shape(self.program, &self.catalog.index, ty)?;
+        Some(
+            sorted
+                .into_iter()
+                .map(|(l, t)| {
+                    let lt = self.catalog.resolve_type(self.program, &t);
+                    (l, lt, t)
+                })
+                .collect(),
+        )
+    }
+
+    pub(super) fn resolve_record_fields(
+        &mut self,
+        ty: Option<&TypeRef>,
+    ) -> Option<Vec<(String, LlvmType)>> {
+        let (sorted, _) =
+            super::record_dict::resolve_record_shape(self.program, &self.catalog.index, ty)?;
+        Some(
+            sorted
+                .into_iter()
+                .map(|(l, t)| (l, self.catalog.resolve_type(self.program, &t)))
+                .collect(),
+        )
+    }
+
+    /// Loads field `index` as an owned value from a heap `TAG_ADT` record/tuple
+    /// pointer `rec`, unboxing uniformly-boxed `Ptr` slots when `uniformly_boxed`.
+    pub(super) fn load_heap_field_owned(
+        &mut self,
+        rec: &LlvmVal,
+        ftypes: &[LlvmType],
+        index: usize,
+        uniformly_boxed: bool,
+    ) -> LlvmVal {
+        if uniformly_boxed {
+            let ptr_tys = vec![LlvmType::Ptr; ftypes.len()];
+            let raw =
+                self.rt
+                    .emit_load_aggregate_field(&mut self.fw, self.catalog, rec, &ptr_tys, index);
+            let fty = ftypes[index];
+            if fty == LlvmType::Ptr {
+                emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &raw);
+                return raw;
+            }
+            return super::unboxed::emit_unbox_value(
+                self.catalog,
+                self.mw,
+                self.rt,
+                &mut self.fw,
+                &raw,
+                fty,
+                false,
+            );
+        }
+        let loaded =
+            self.rt
+                .emit_load_aggregate_field(&mut self.fw, self.catalog, rec, ftypes, index);
+        if self.catalog.is_managed(loaded.ty) {
+            emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &loaded);
+        }
+        loaded
+    }
+
+    /// Reads field `label`/`index` from a heap record `Ptr` that may be either a
+    /// monomorphic `TAG_ADT` or a polymorphic `FLICK_TAG_DICT`.
+    pub(super) fn emit_heap_record_field_get(
+        &mut self,
+        rec: &LlvmVal,
+        label: &str,
+        ftypes: &[LlvmType],
+        index: usize,
+    ) -> LlvmVal {
+        let fty = ftypes[index];
+        self.rt.require_dict(self.mw);
+        let is_d = self.fw.fresh_reg("hrec.isd");
+        let is_dict = self.fw.fresh_reg("hrec.dict");
+        self.fw.emit(&format!(
+            "{is_d} = call i32 @flick_struct_is_dict(ptr {})",
+            rec.repr
+        ));
+        self.fw.emit(&format!("{is_dict} = icmp ne i32 {is_d}, 0"));
+        let l_dict = self.fw.fresh_label("hrec.d");
+        let l_adt = self.fw.fresh_label("hrec.a");
+        let l_done = self.fw.fresh_label("hrec.done");
+        self.fw
+            .emit_term(&format!("br i1 {is_dict}, label %{l_dict}, label %{l_adt}"));
+        self.fw.start_block(&l_dict);
+        let dv = self.emit_dict_record_get(rec, label, index, fty);
+        let dict_end = self.fw.current_block.clone();
+        self.fw.emit_term(&format!("br label %{l_done}"));
+        self.fw.start_block(&l_adt);
+        let av = self.load_heap_field_owned(rec, ftypes, index, false);
+        let adt_end = self.fw.current_block.clone();
+        self.fw.emit_term(&format!("br label %{l_done}"));
+        self.fw.start_block(&l_done);
+        let res = self.fw.fresh_reg("hrec.v");
+        self.fw.emit(&format!(
+            "{res} = phi {} [ {}, %{dict_end} ], [ {}, %{adt_end} ]",
+            fty.ir_name(),
+            dv.repr,
+            av.repr
+        ));
+        LlvmVal::new(fty, res)
     }
 }

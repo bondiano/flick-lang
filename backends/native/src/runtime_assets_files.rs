@@ -14,6 +14,10 @@ pub(super) const ALL_HEADERS: &[(&str, &str)] = &[
         include_str!("../runtime/include/flick_native_bigint.h"),
     ),
     (
+        "runtime/include/flick_native_duration.h",
+        include_str!("../runtime/include/flick_native_duration.h"),
+    ),
+    (
         "runtime/include/bigint_internal.h",
         include_str!("../runtime/include/bigint_internal.h"),
     ),
@@ -24,6 +28,10 @@ pub(super) const ALL_HEADERS: &[(&str, &str)] = &[
     (
         "runtime/include/flick_native_json.h",
         include_str!("../runtime/include/flick_native_json.h"),
+    ),
+    (
+        "runtime/include/flick_native_schema.h",
+        include_str!("../runtime/include/flick_native_schema.h"),
     ),
     (
         "runtime/include/flick_native_cps.h",
@@ -70,12 +78,28 @@ pub(super) const ALL_HEADERS: &[(&str, &str)] = &[
         include_str!("../runtime/include/flick_par_internal.h"),
     ),
     (
+        "runtime/include/flick_native_effect.h",
+        include_str!("../runtime/include/flick_native_effect.h"),
+    ),
+    (
         "runtime/include/flick_native_http.h",
         include_str!("../runtime/include/flick_native_http.h"),
     ),
     (
         "runtime/include/flick_http_internal.h",
         include_str!("../runtime/include/flick_http_internal.h"),
+    ),
+    (
+        "runtime/include/flick_native_seq.h",
+        include_str!("../runtime/include/flick_native_seq.h"),
+    ),
+    (
+        "runtime/include/flick_native_test.h",
+        include_str!("../runtime/include/flick_native_test.h"),
+    ),
+    (
+        "runtime/include/flick_test_internal.h",
+        include_str!("../runtime/include/flick_test_internal.h"),
     ),
 ];
 
@@ -97,7 +121,15 @@ pub(super) const NATIVE_UNITS: &[(&str, &str)] = &[
         "runtime/src/bigint_ops.c",
         include_str!("../runtime/src/bigint_ops.c"),
     ),
+    (
+        "runtime/src/duration.c",
+        include_str!("../runtime/src/duration.c"),
+    ),
     ("runtime/src/dict.c", include_str!("../runtime/src/dict.c")),
+    (
+        "runtime/src/dict_row.c",
+        include_str!("../runtime/src/dict_row.c"),
+    ),
     (
         "runtime/src/json_buf.c",
         include_str!("../runtime/src/json_buf.c"),
@@ -105,6 +137,42 @@ pub(super) const NATIVE_UNITS: &[(&str, &str)] = &[
     (
         "runtime/src/json_parse.c",
         include_str!("../runtime/src/json_parse.c"),
+    ),
+    (
+        "runtime/src/json_v8_err.c",
+        include_str!("../runtime/src/json_v8_err.c"),
+    ),
+    (
+        "runtime/src/json_patch.c",
+        include_str!("../runtime/src/json_patch.c"),
+    ),
+    (
+        "runtime/src/schema_rt.c",
+        include_str!("../runtime/src/schema_rt.c"),
+    ),
+    (
+        "runtime/src/schema_val_exp.c",
+        include_str!("../runtime/src/schema_val_exp.c"),
+    ),
+    (
+        "runtime/src/schema_codec_ctor.c",
+        include_str!("../runtime/src/schema_codec_ctor.c"),
+    ),
+    (
+        "runtime/src/schema_codec_enc.c",
+        include_str!("../runtime/src/schema_codec_enc.c"),
+    ),
+    (
+        "runtime/src/schema_codec_dec.c",
+        include_str!("../runtime/src/schema_codec_dec.c"),
+    ),
+    (
+        "runtime/src/schema_fln_enc.c",
+        include_str!("../runtime/src/schema_fln_enc.c"),
+    ),
+    (
+        "runtime/src/schema_fln_dec.c",
+        include_str!("../runtime/src/schema_fln_dec.c"),
     ),
     (
         "runtime/src/fln_parse.c",
@@ -187,6 +255,26 @@ pub(super) const NATIVE_UNITS: &[(&str, &str)] = &[
         include_str!("../runtime/src/par_scope.c"),
     ),
     (
+        "runtime/src/par_stream_iter.c",
+        include_str!("../runtime/src/par_stream_iter.c"),
+    ),
+    (
+        "runtime/src/par_stream_ops.c",
+        include_str!("../runtime/src/par_stream_ops.c"),
+    ),
+    (
+        "runtime/src/par_stream_hooks.c",
+        include_str!("../runtime/src/par_stream_hooks.c"),
+    ),
+    (
+        "runtime/src/par_stream_par.c",
+        include_str!("../runtime/src/par_stream_par.c"),
+    ),
+    (
+        "runtime/src/par_stream_scope.c",
+        include_str!("../runtime/src/par_stream_scope.c"),
+    ),
+    (
         "runtime/src/par_stream.c",
         include_str!("../runtime/src/par_stream.c"),
     ),
@@ -195,12 +283,200 @@ pub(super) const NATIVE_UNITS: &[(&str, &str)] = &[
         include_str!("../runtime/src/par_queue.c"),
     ),
     (
+        "runtime/src/par_queue_ext.c",
+        include_str!("../runtime/src/par_queue_ext.c"),
+    ),
+    (
+        "runtime/src/par_fiber.c",
+        include_str!("../runtime/src/par_fiber.c"),
+    ),
+    (
+        "runtime/src/par_par_ops.c",
+        include_str!("../runtime/src/par_par_ops.c"),
+    ),
+    (
+        "runtime/src/par_schedule.c",
+        include_str!("../runtime/src/par_schedule.c"),
+    ),
+    (
+        "runtime/src/par_schedule_run.c",
+        include_str!("../runtime/src/par_schedule_run.c"),
+    ),
+    (
+        "runtime/src/par_effect.c",
+        include_str!("../runtime/src/par_effect.c"),
+    ),
+    (
+        "runtime/src/par_cause.c",
+        include_str!("../runtime/src/par_cause.c"),
+    ),
+    (
+        "runtime/src/par_effect_err.c",
+        include_str!("../runtime/src/par_effect_err.c"),
+    ),
+    (
+        "runtime/src/par_file.c",
+        include_str!("../runtime/src/par_file.c"),
+    ),
+    (
+        "runtime/src/par_cells.c",
+        include_str!("../runtime/src/par_cells.c"),
+    ),
+    (
+        "runtime/src/par_dyn_eff.c",
+        include_str!("../runtime/src/par_dyn_eff.c"),
+    ),
+    (
+        "runtime/src/par_layer.c",
+        include_str!("../runtime/src/par_layer.c"),
+    ),
+    (
+        "runtime/src/par_atomic.c",
+        include_str!("../runtime/src/par_atomic.c"),
+    ),
+    (
+        "runtime/src/par_arena.c",
+        include_str!("../runtime/src/par_arena.c"),
+    ),
+    (
+        "runtime/src/par_random.c",
+        include_str!("../runtime/src/par_random.c"),
+    ),
+    ("runtime/src/seq.c", include_str!("../runtime/src/seq.c")),
+    (
+        "runtime/src/seq_push.c",
+        include_str!("../runtime/src/seq_push.c"),
+    ),
+    (
+        "runtime/src/seq_cur.c",
+        include_str!("../runtime/src/seq_cur.c"),
+    ),
+    (
         "runtime/src/host_http_router.c",
         include_str!("../runtime/src/host_http_router.c"),
     ),
     (
         "runtime/src/host_http.c",
         include_str!("../runtime/src/host_http.c"),
+    ),
+    (
+        "runtime/src/par_test_gen.c",
+        include_str!("../runtime/src/par_test_gen.c"),
+    ),
+    (
+        "runtime/src/par_test_clock.c",
+        include_str!("../runtime/src/par_test_clock.c"),
+    ),
+    (
+        "runtime/src/par_test_nodes.c",
+        include_str!("../runtime/src/par_test_nodes.c"),
+    ),
+    (
+        "runtime/src/par_test_run.c",
+        include_str!("../runtime/src/par_test_run.c"),
+    ),
+    (
+        "runtime/src/schema_arb_rt.c",
+        include_str!("../runtime/src/schema_arb_rt.c"),
+    ),
+];
+
+pub(super) const PAR_STREAM_FILES: &[(&str, &str)] = &[
+    (
+        "runtime/include/flick_par_internal.h",
+        include_str!("../runtime/include/flick_par_internal.h"),
+    ),
+    (
+        "runtime/src/par_scope.c",
+        include_str!("../runtime/src/par_scope.c"),
+    ),
+    (
+        "runtime/src/par_stream_iter.c",
+        include_str!("../runtime/src/par_stream_iter.c"),
+    ),
+    (
+        "runtime/src/par_stream_ops.c",
+        include_str!("../runtime/src/par_stream_ops.c"),
+    ),
+    (
+        "runtime/src/par_stream_hooks.c",
+        include_str!("../runtime/src/par_stream_hooks.c"),
+    ),
+    (
+        "runtime/src/par_stream_par.c",
+        include_str!("../runtime/src/par_stream_par.c"),
+    ),
+    (
+        "runtime/src/par_stream_scope.c",
+        include_str!("../runtime/src/par_stream_scope.c"),
+    ),
+    (
+        "runtime/src/par_stream.c",
+        include_str!("../runtime/src/par_stream.c"),
+    ),
+    (
+        "runtime/src/par_queue.c",
+        include_str!("../runtime/src/par_queue.c"),
+    ),
+    (
+        "runtime/src/par_queue_ext.c",
+        include_str!("../runtime/src/par_queue_ext.c"),
+    ),
+    (
+        "runtime/src/par_fiber.c",
+        include_str!("../runtime/src/par_fiber.c"),
+    ),
+    (
+        "runtime/src/par_par_ops.c",
+        include_str!("../runtime/src/par_par_ops.c"),
+    ),
+    (
+        "runtime/src/par_schedule.c",
+        include_str!("../runtime/src/par_schedule.c"),
+    ),
+    (
+        "runtime/src/par_schedule_run.c",
+        include_str!("../runtime/src/par_schedule_run.c"),
+    ),
+    (
+        "runtime/src/par_effect.c",
+        include_str!("../runtime/src/par_effect.c"),
+    ),
+    (
+        "runtime/src/par_cause.c",
+        include_str!("../runtime/src/par_cause.c"),
+    ),
+    (
+        "runtime/src/par_effect_err.c",
+        include_str!("../runtime/src/par_effect_err.c"),
+    ),
+    (
+        "runtime/src/par_file.c",
+        include_str!("../runtime/src/par_file.c"),
+    ),
+    (
+        "runtime/src/par_cells.c",
+        include_str!("../runtime/src/par_cells.c"),
+    ),
+    (
+        "runtime/src/par_dyn_eff.c",
+        include_str!("../runtime/src/par_dyn_eff.c"),
+    ),
+    (
+        "runtime/src/par_layer.c",
+        include_str!("../runtime/src/par_layer.c"),
+    ),
+    (
+        "runtime/src/par_atomic.c",
+        include_str!("../runtime/src/par_atomic.c"),
+    ),
+    (
+        "runtime/src/par_arena.c",
+        include_str!("../runtime/src/par_arena.c"),
+    ),
+    (
+        "runtime/src/par_random.c",
+        include_str!("../runtime/src/par_random.c"),
     ),
 ];
 
@@ -222,7 +498,15 @@ pub(super) const WASM32_UNITS: &[(&str, &str)] = &[
         "runtime/src/bigint_ops.c",
         include_str!("../runtime/src/bigint_ops.c"),
     ),
+    (
+        "runtime/src/duration.c",
+        include_str!("../runtime/src/duration.c"),
+    ),
     ("runtime/src/dict.c", include_str!("../runtime/src/dict.c")),
+    (
+        "runtime/src/dict_row.c",
+        include_str!("../runtime/src/dict_row.c"),
+    ),
     (
         "runtime/src/json_buf.c",
         include_str!("../runtime/src/json_buf.c"),
@@ -230,6 +514,42 @@ pub(super) const WASM32_UNITS: &[(&str, &str)] = &[
     (
         "runtime/src/json_parse.c",
         include_str!("../runtime/src/json_parse.c"),
+    ),
+    (
+        "runtime/src/json_v8_err.c",
+        include_str!("../runtime/src/json_v8_err.c"),
+    ),
+    (
+        "runtime/src/json_patch.c",
+        include_str!("../runtime/src/json_patch.c"),
+    ),
+    (
+        "runtime/src/schema_rt.c",
+        include_str!("../runtime/src/schema_rt.c"),
+    ),
+    (
+        "runtime/src/schema_val_exp.c",
+        include_str!("../runtime/src/schema_val_exp.c"),
+    ),
+    (
+        "runtime/src/schema_codec_ctor.c",
+        include_str!("../runtime/src/schema_codec_ctor.c"),
+    ),
+    (
+        "runtime/src/schema_codec_enc.c",
+        include_str!("../runtime/src/schema_codec_enc.c"),
+    ),
+    (
+        "runtime/src/schema_codec_dec.c",
+        include_str!("../runtime/src/schema_codec_dec.c"),
+    ),
+    (
+        "runtime/src/schema_fln_enc.c",
+        include_str!("../runtime/src/schema_fln_enc.c"),
+    ),
+    (
+        "runtime/src/schema_fln_dec.c",
+        include_str!("../runtime/src/schema_fln_dec.c"),
     ),
     (
         "runtime/src/fln_parse.c",
@@ -298,5 +618,14 @@ pub(super) const WASM32_UNITS: &[(&str, &str)] = &[
     (
         "runtime/src/bump_arena.c",
         include_str!("../runtime/src/bump_arena.c"),
+    ),
+    ("runtime/src/seq.c", include_str!("../runtime/src/seq.c")),
+    (
+        "runtime/src/seq_push.c",
+        include_str!("../runtime/src/seq_push.c"),
+    ),
+    (
+        "runtime/src/seq_cur.c",
+        include_str!("../runtime/src/seq_cur.c"),
     ),
 ];

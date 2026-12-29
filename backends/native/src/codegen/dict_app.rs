@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::slice;
 
-use flick_backend_support::specialize::{SpecDict, SpecExpr, ValueRep};
+use flick_backend_support::specialize::{SpecDict, SpecExpr, SpecExprKind, ValueRep};
 use flick_ir::{IrType, Lang, Span, TypeRef};
 
 use super::CodegenError;
@@ -14,7 +14,7 @@ use super::expr::FnLower;
 use super::numeric::LlvmVal;
 use super::ownership::{collect_used_locals, emit_release_val};
 use super::types::{LlvmType, lang_of, llvm_type_of_ref_unboxed};
-use super::unboxed::{emit_box_value, emit_unbox_value};
+use super::unboxed::emit_unbox_value;
 
 impl FnLower<'_> {
     /// Lowers `App(MethodCall { dict, name }, args)` using zero-allocation static
@@ -48,10 +48,13 @@ impl FnLower<'_> {
         let mut boxed_args = Vec::with_capacity(args.len());
         for (a, lv) in args.iter().zip(&arg_live) {
             let v = self.lower_expr_live(a, lv)?;
-            let b = if v.ty == LlvmType::Ptr {
-                v
+            let b = if matches!(
+                super::expr::strip_noop_lift(a).kind,
+                SpecExprKind::Box { .. }
+            ) {
+                self.coerce(v, LlvmType::Ptr)
             } else {
-                emit_box_value(self.catalog, self.mw, self.rt, &mut self.fw, &v)
+                self.emit_box_large_agg_if_needed(v, a.ty.as_ref())
             };
             boxed_args.push(b);
         }
@@ -67,7 +70,13 @@ impl FnLower<'_> {
             self.emit_wasm_err_check(true);
             if is_last {
                 return Ok(if ret_ty == LlvmType::Ptr {
-                    next
+                    if let Some(t) = expr.ty.as_ref()
+                        && self.catalog.resolve_type(self.program, t) == LlvmType::Ptr
+                    {
+                        self.emit_unbox_large_agg_if_needed(next, t)
+                    } else {
+                        next
+                    }
                 } else {
                     emit_unbox_value(
                         self.catalog,
@@ -220,13 +229,7 @@ impl FnLower<'_> {
         emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &dval);
         let boxed_args: Vec<LlvmVal> = vals
             .iter()
-            .map(|v| {
-                if v.ty == LlvmType::Ptr {
-                    v.clone()
-                } else {
-                    emit_box_value(self.catalog, self.mw, self.rt, &mut self.fw, v)
-                }
-            })
+            .map(|v| self.emit_box_large_agg_if_needed(v.clone(), val_ty))
             .collect();
         for (idx, ba) in boxed_args.iter().enumerate() {
             let is_last = idx + 1 == boxed_args.len();
@@ -255,7 +258,6 @@ impl FnLower<'_> {
 
     #[expect(
         clippy::too_many_arguments,
-        clippy::too_many_lines,
         reason = "zero-allocation Option dispatch for hash/eq/compare over unboxed OptionTag or boxed Ptr"
     )]
     fn try_lower_option_dict_method(
@@ -281,25 +283,8 @@ impl FnLower<'_> {
                     "br i1 {is_some}, label %{l_some}, label %{l_none}"
                 ));
                 self.fw.start_block(&l_some);
-                let pv = payload.unwrap_or_else(|| {
-                    let f = self.rt.emit_load_aggregate_field(
-                        &mut self.fw,
-                        self.catalog,
-                        &vals[0],
-                        &[inner_ty],
-                        0,
-                    );
-                    if self.catalog.is_managed(f.ty) {
-                        super::ownership::emit_retain_val(
-                            self.catalog,
-                            self.mw,
-                            self.rt,
-                            &mut self.fw,
-                            &f,
-                        );
-                    }
-                    f
-                });
+                let pv =
+                    payload.unwrap_or_else(|| self.load_boxed_option_payload(&vals[0], inner_ty));
                 let hv = self.emit_dict_method_on_vals(
                     inner_dict,
                     "hash",
@@ -339,44 +324,8 @@ impl FnLower<'_> {
                     "br i1 {both_some}, label %{l_some}, label %{l_other}"
                 ));
                 self.fw.start_block(&l_some);
-                let va = pa.unwrap_or_else(|| {
-                    let f = self.rt.emit_load_aggregate_field(
-                        &mut self.fw,
-                        self.catalog,
-                        &vals[0],
-                        &[inner_ty],
-                        0,
-                    );
-                    if self.catalog.is_managed(f.ty) {
-                        super::ownership::emit_retain_val(
-                            self.catalog,
-                            self.mw,
-                            self.rt,
-                            &mut self.fw,
-                            &f,
-                        );
-                    }
-                    f
-                });
-                let vb = pb.unwrap_or_else(|| {
-                    let f = self.rt.emit_load_aggregate_field(
-                        &mut self.fw,
-                        self.catalog,
-                        &vals[1],
-                        &[inner_ty],
-                        0,
-                    );
-                    if self.catalog.is_managed(f.ty) {
-                        super::ownership::emit_retain_val(
-                            self.catalog,
-                            self.mw,
-                            self.rt,
-                            &mut self.fw,
-                            &f,
-                        );
-                    }
-                    f
-                });
+                let va = pa.unwrap_or_else(|| self.load_boxed_option_payload(&vals[0], inner_ty));
+                let vb = pb.unwrap_or_else(|| self.load_boxed_option_payload(&vals[1], inner_ty));
                 let eqv = self.emit_dict_method_on_vals(
                     inner_dict,
                     "eq",
@@ -404,6 +353,30 @@ impl FnLower<'_> {
                 ))
             }
             _ => Ok(None),
+        }
+    }
+
+    fn load_boxed_option_payload(&mut self, opt_val: &LlvmVal, inner_ty: LlvmType) -> LlvmVal {
+        let p = self.rt.emit_load_aggregate_field(
+            &mut self.fw,
+            self.catalog,
+            opt_val,
+            &[LlvmType::Ptr],
+            0,
+        );
+        if inner_ty == LlvmType::Ptr {
+            super::ownership::emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &p);
+            p
+        } else {
+            emit_unbox_value(
+                self.catalog,
+                self.mw,
+                self.rt,
+                &mut self.fw,
+                &p,
+                inner_ty,
+                false,
+            )
         }
     }
 

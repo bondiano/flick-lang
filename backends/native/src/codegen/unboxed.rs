@@ -1,21 +1,17 @@
 //! Unboxed small-aggregate representation catalog and LLVM SSA struct lowering (`#2534`).
-//!
-//! Reuses Flick's monomorphic layout and non-recursiveness rules so small immutable
-//! ADTs (e.g. `Step = Add Int Int | Scale Int Int`, `Option Int`, `Result Int Int`),
-//! pairs/tuples, and closed records stay in LLVM SSA registers instead of allocating
-//! `flick_rc_alloc` heap objects. Recursive or large aggregates remain heap-managed
-//! (`LlvmType::Ptr`), with explicit boxing/unboxing adapters only at boundaries
-//! where representation actually changes.
 
-use flick_ir::{Constructor, IrType, Lang, Program, TypeRef, cmp_utf16};
-use std::collections::{BTreeMap, BTreeSet};
+use flick_ir::{Constructor, IrType, Program, TypeRef, cmp_utf16};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
+use std::ptr;
+use std::rc::Rc;
 
+use super::program_index::ProgramIndex;
 use super::target::TargetProfile;
-use super::types::{AggId, LlvmType, is_payload_free_enum, lang_of};
+use super::types::{AggId, LlvmType};
 use super::unboxed_util::{
-    build_subst, find_recursive_nominal_types, find_type_decl, is_monomorphic, substitute_type,
-    type_cache_key,
+    build_subst, find_recursive_nominal_types, is_monomorphic, resolve_primitive_fast,
+    substitute_type, type_cache_key,
 };
 
 pub use super::unboxed_coerce::emit_coerce_agg;
@@ -25,34 +21,24 @@ pub use super::unboxed_emit::{
 };
 pub use super::unboxed_eq::emit_unboxed_eq;
 
-/// Maximum number of payload fields admitted for unboxed aggregate unboxing.
+/// Max payload fields, byte footprint, and packed scalar words for unboxed aggregates.
 pub const MAX_UNBOXED_FIELDS: usize = 4;
-
-/// Maximum estimated byte footprint for an unboxed aggregate passed by value.
 pub const MAX_UNBOXED_BYTES: u32 = 32;
-
-/// Maximum packed 64-bit scalar payload words for heterogeneous scalar sums.
 pub const MAX_PACKED_WORDS: usize = 3;
-
-/// Maximum recursive type-alias expansion hops to guard against cyclic aliases.
 const MAX_ALIAS_DEPTH: u8 = 16;
 
-/// Structural encoding of one registered `%flick_agg_<id>` LLVM struct type.
+/// Structural encoding of one `%flick_agg_<id>` LLVM struct type.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AggKind {
-    /// Zero-tag product: tuple `(T0, ...)`, closed record, or single-constructor ADT.
     Product,
-    /// Two-variant option-like sum (`{ i1, T }`, `false` = nullary, `true` = payload).
     OptionTag {
         nullary_tag: u32,
         payload_tag: u32,
         payload_ty: LlvmType,
     },
-    /// Multi-constructor ADT whose constructors share uniform field types per slot:
-    /// `{ i32 tag, F0, F1, ... }`.
-    TaggedUniform { ctor_arities: BTreeMap<u32, usize> },
-    /// Multi-constructor pure-scalar ADT with heterogeneous field types packed into
-    /// `{ i32 tag, i64, ... }`.
+    TaggedUniform {
+        ctor_arities: BTreeMap<u32, usize>,
+    },
     TaggedPacked {
         ctor_fields: BTreeMap<u32, Vec<LlvmType>>,
     },
@@ -63,52 +49,56 @@ pub enum AggKind {
 pub struct AggLayout {
     pub id: AggId,
     pub kind: AggKind,
-    /// Exact LLVM element types inside `%flick_agg_<id> = type { ... }`.
     pub fields: Vec<LlvmType>,
-    /// Whether any field (directly or transitively) holds a heap-managed `LlvmType::Ptr`.
     pub has_ptr: bool,
-    /// Conservative aligned byte size on the target profile.
     pub byte_size: u32,
+    pub record_labels: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct AggKey {
     kind: AggKind,
     fields: Vec<LlvmType>,
+    record_labels: Option<Vec<String>>,
 }
 
 /// Deterministic catalog of unboxed aggregate types for one compilation unit.
 #[derive(Debug, Clone)]
 pub struct UnboxedCatalog {
     pointer_bits: u8,
-    recursive_nominal: BTreeSet<(String, String)>,
+    recursive_nominal: Rc<BTreeSet<(String, String)>>,
+    pub(crate) index: Rc<ProgramIndex>,
     layouts: Vec<AggLayout>,
     by_key: BTreeMap<AggKey, AggId>,
-    type_cache: BTreeMap<String, LlvmType>,
+    type_cache: HashMap<String, LlvmType>,
+    ptr_cache: HashMap<usize, (TypeRef, LlvmType)>,
+    pub(crate) adapt_cache: HashMap<(usize, bool), (TypeRef, bool)>,
     resolving: BTreeSet<String>,
 }
 
 impl UnboxedCatalog {
-    /// Builds a fresh catalog for `program` and `profile`, precomputing recursive
-    /// nominal types so cyclic ADTs remain boxed behind `LlvmType::Ptr`.
     #[must_use]
     pub fn build(program: &Program, profile: TargetProfile) -> Self {
-        let recursive_nominal = find_recursive_nominal_types(program);
+        let recursive_nominal = Rc::new(find_recursive_nominal_types(program));
+        let index = Rc::new(ProgramIndex::build(program));
         Self {
             pointer_bits: profile.pointer_bits,
             recursive_nominal,
+            index,
             layouts: Vec::new(),
             by_key: BTreeMap::new(),
-            type_cache: BTreeMap::new(),
+            type_cache: HashMap::new(),
+            ptr_cache: HashMap::new(),
+            adapt_cache: HashMap::new(),
             resolving: BTreeSet::new(),
         }
     }
 
-    /// Forces a nominal type `(module, name)` to stay boxed behind `LlvmType::Ptr`.
     pub fn force_boxed(&mut self, module: &str, name: &str) {
-        self.recursive_nominal
-            .insert((module.to_owned(), name.to_owned()));
+        Rc::make_mut(&mut self.recursive_nominal).insert((module.to_owned(), name.to_owned()));
         self.type_cache.clear();
+        self.ptr_cache.clear();
+        self.adapt_cache.clear();
     }
 
     /// Returns the registered layout for `id`.
@@ -157,11 +147,17 @@ impl UnboxedCatalog {
         }
     }
 
-    /// Resolves a concrete Flick [`TypeRef`] to its canonical, depth-independent
-    /// LLVM representation (scalar, unboxed `Agg`, or boxed `Ptr`).
     pub fn resolve_type(&mut self, program: &Program, ty: &TypeRef) -> LlvmType {
+        if let Some(fast) = resolve_primitive_fast(program, ty) {
+            return fast;
+        }
+        let ptr_key = ptr::from_ref::<IrType>(&**ty) as usize;
+        if let Some(&(_, cached)) = self.ptr_cache.get(&ptr_key) {
+            return cached;
+        }
         let key = type_cache_key(ty);
         if let Some(&cached) = self.type_cache.get(&key) {
+            self.ptr_cache.insert(ptr_key, (ty.clone(), cached));
             return cached;
         }
         if !self.resolving.insert(key.clone()) {
@@ -170,6 +166,7 @@ impl UnboxedCatalog {
         let resolved = self.resolve_type_uncached(program, ty, 0);
         self.resolving.remove(&key);
         self.type_cache.insert(key, resolved);
+        self.ptr_cache.insert(ptr_key, (ty.clone(), resolved));
         resolved
     }
 
@@ -208,7 +205,7 @@ impl UnboxedCatalog {
                 .map(|f| self.resolve_type(program, f))
                 .collect();
         }
-        let Some(decl) = find_type_decl(program, &ctor.module, &ctor.ty) else {
+        let Some(decl) = self.index.find_type_decl(program, &ctor.module, &ctor.ty) else {
             return Vec::new();
         };
         let Some(cdecl) = decl.constructors.iter().find(|c| c.name == ctor.name) else {
@@ -232,8 +229,12 @@ impl UnboxedCatalog {
     /// Formats all `%flick_agg_<id> = type { ... }` declarations for `ModuleWriter::finish`.
     #[must_use]
     pub fn format_type_defs(&self) -> String {
+        self.format_type_defs_from(0)
+    }
+
+    pub fn format_type_defs_from(&self, start: usize) -> String {
         let mut out = String::new();
-        for layout in &self.layouts {
+        for layout in self.layouts.get(start..).unwrap_or_default() {
             let _ = write!(out, "%flick_agg_{} = type {{ ", layout.id.0);
             for (idx, &fty) in layout.fields.iter().enumerate() {
                 if idx > 0 {
@@ -252,24 +253,12 @@ impl UnboxedCatalog {
         ty: &TypeRef,
         alias_depth: u8,
     ) -> LlvmType {
+        if let Some(fast) = resolve_primitive_fast(program, ty) {
+            return fast;
+        }
         match &**ty {
             IrType::Named { module, name, args } => {
-                if let Some(lang) = lang_of(program, module, name) {
-                    match lang {
-                        Lang::Bool => return LlvmType::I1,
-                        Lang::Int8 | Lang::UInt8 => return LlvmType::I8,
-                        Lang::Int16 | Lang::UInt16 => return LlvmType::I16,
-                        Lang::Int | Lang::UInt32 | Lang::Unit => return LlvmType::I32,
-                        Lang::Int64 | Lang::UInt64 => return LlvmType::I64,
-                        Lang::Float32 => return LlvmType::F32,
-                        Lang::Float => return LlvmType::F64,
-                        Lang::Option | Lang::Result => {
-                            // Eligible for nominal ADT unboxing below.
-                        }
-                        _ => return LlvmType::Ptr,
-                    }
-                }
-                if let Some(decl) = find_type_decl(program, module, name)
+                if let Some(decl) = self.index.find_type_decl(program, module, name)
                     && let Some(alias_body) = &decl.alias
                     && decl.params.len() == args.len()
                     && alias_depth < MAX_ALIAS_DEPTH
@@ -278,8 +267,11 @@ impl UnboxedCatalog {
                     let expanded = substitute_type(alias_body, &subst);
                     return self.resolve_type_uncached(program, &expanded, alias_depth + 1);
                 }
-                if args.is_empty() && is_payload_free_enum(program, module, name) {
+                if args.is_empty() && self.index.is_payload_free_enum(module, name) {
                     return LlvmType::I32;
+                }
+                if args.is_empty() && self.index.is_string_literal_enum(module, name) {
+                    return LlvmType::Ptr;
                 }
                 if !is_monomorphic(ty) {
                     return LlvmType::Ptr;
@@ -304,7 +296,7 @@ impl UnboxedCatalog {
                     .iter()
                     .map(|e| self.resolve_type(program, e))
                     .collect();
-                self.try_register_product(field_tys)
+                self.try_register_product(field_tys, None)
                     .unwrap_or(LlvmType::Ptr)
             }
             IrType::Record { fields, tail } => {
@@ -318,11 +310,12 @@ impl UnboxedCatalog {
                 let mut sorted: Vec<(&String, &TypeRef)> =
                     fields.iter().map(|(l, t)| (l, t)).collect();
                 sorted.sort_by(|(a, _), (b, _)| cmp_utf16(a, b));
+                let labels: Vec<String> = sorted.iter().map(|(l, _)| (*l).clone()).collect();
                 let field_tys: Vec<LlvmType> = sorted
                     .into_iter()
                     .map(|(_, t)| self.resolve_type(program, t))
                     .collect();
-                self.try_register_product(field_tys)
+                self.try_register_product(field_tys, Some(labels))
                     .unwrap_or(LlvmType::Ptr)
             }
             IrType::Fun { .. }
@@ -344,7 +337,7 @@ impl UnboxedCatalog {
         name: &str,
         args: &[TypeRef],
     ) -> Option<LlvmType> {
-        let decl = find_type_decl(program, module, name)?;
+        let decl = self.index.find_type_decl(program, module, name)?;
         if decl.constructors.is_empty() || decl.params.len() != args.len() {
             return None;
         }
@@ -381,7 +374,7 @@ impl UnboxedCatalog {
             if fields.len() > MAX_UNBOXED_FIELDS {
                 return None;
             }
-            return self.try_register_product(fields);
+            return self.try_register_product(fields, None);
         }
 
         // 2. Two-variant Option-like sum (`None | Some T`): `{ i1, T }`.
@@ -479,19 +472,34 @@ impl UnboxedCatalog {
         None
     }
 
-    fn try_register_product(&mut self, fields: Vec<LlvmType>) -> Option<LlvmType> {
+    fn try_register_product(
+        &mut self,
+        fields: Vec<LlvmType>,
+        record_labels: Option<Vec<String>>,
+    ) -> Option<LlvmType> {
         let bytes = self.struct_byte_size(&fields);
         if bytes > MAX_UNBOXED_BYTES {
             return None;
         }
-        let id = self.register(AggKind::Product, fields, bytes);
+        let id = self.register_with_labels(AggKind::Product, fields, bytes, record_labels);
         Some(LlvmType::Agg(id))
     }
 
     fn register(&mut self, kind: AggKind, fields: Vec<LlvmType>, byte_size: u32) -> AggId {
+        self.register_with_labels(kind, fields, byte_size, None)
+    }
+
+    fn register_with_labels(
+        &mut self,
+        kind: AggKind,
+        fields: Vec<LlvmType>,
+        byte_size: u32,
+        record_labels: Option<Vec<String>>,
+    ) -> AggId {
         let key = AggKey {
             kind: kind.clone(),
             fields: fields.clone(),
+            record_labels: record_labels.clone(),
         };
         if let Some(&id) = self.by_key.get(&key) {
             return id;
@@ -504,9 +512,28 @@ impl UnboxedCatalog {
             fields,
             has_ptr,
             byte_size,
+            record_labels,
         });
         self.by_key.insert(key, id);
         id
+    }
+
+    pub fn reset_to_len(&mut self, base_len: usize) {
+        if self.layouts.len() == base_len {
+            return;
+        }
+        for layout in self.layouts.drain(base_len..) {
+            self.by_key.remove(&AggKey {
+                kind: layout.kind,
+                fields: layout.fields,
+                record_labels: layout.record_labels,
+            });
+        }
+        let limit = u32::try_from(base_len).unwrap_or(u32::MAX);
+        self.type_cache
+            .retain(|_, ty| !matches!(*ty, LlvmType::Agg(id) if id.0 >= limit));
+        self.ptr_cache
+            .retain(|_, (_, ty)| !matches!(*ty, LlvmType::Agg(id) if id.0 >= limit));
     }
 
     fn struct_byte_size(&self, fields: &[LlvmType]) -> u32 {

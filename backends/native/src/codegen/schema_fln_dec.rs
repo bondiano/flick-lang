@@ -48,8 +48,7 @@ pub(super) fn ensure_fln_fast_dec(
     let mut def = String::new();
     let _ = writeln!(
         def,
-        "define internal i1 @{name}(ptr %doc, i32 %node, ptr %out) nounwind {{\n{}}}",
-        fw.buf
+        "define internal i1 @{name}(ptr %doc, i32 %node, ptr %out) nounwind {{\n{fw}}}"
     );
     mw.push_function(&def);
     name

@@ -167,6 +167,7 @@ pub(super) fn emit_handler_body_fn(
         TailContext::None,
     );
     sub.inline_handlers = lower.inline_handlers.clone();
+    sub.boxed_vars = lower.boxed_vars.clone();
     sub.fw.start_block("entry");
     for (idx, cap) in body_caps.iter().enumerate() {
         bind_capture_in_sub(&mut sub, cap, &format!("%bc.{idx}"));
@@ -177,7 +178,7 @@ pub(super) fn emit_handler_body_fn(
     hdr.push_str("ptr %cps.out");
     sub.mw.push_function(&format!(
         "define internal i32 @{body_fn}({hdr}) {{\n{}}}",
-        sub.fw.buf
+        sub.fw
     ));
     Ok(())
 }

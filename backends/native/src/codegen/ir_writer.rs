@@ -1,6 +1,6 @@
 //! Deterministic LLVM IR builder with DWARF line tables and UTF-16 interning.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use flick_ir::Span;
@@ -22,16 +22,20 @@ pub struct ModuleWriter {
     pub wasm_imports: Vec<WasmImportDecl>,
     pub wit_bridge_imports: Vec<(String, String)>,
     funcs: String,
-    utf16_pool: BTreeMap<Vec<u16>, String>,
-    pub(super) utf8_pool: BTreeMap<Vec<u8>, String>,
-    pub(super) emitted_helpers: BTreeSet<String>,
+    utf16_pool: HashMap<String, String>,
+    pub(super) utf8_pool: HashMap<Vec<u8>, String>,
+    pub(super) emitted_helpers: HashSet<String>,
+    pub(super) svc_box_cache: HashMap<String, String>,
+    pub(super) unbox_cl_cache: HashMap<String, (u32, String, String)>,
+    rt_slices: u32,
     debug_subprograms: Vec<DebugSubprogram>,
     debug_locs: Vec<DebugLoc>,
     next_extra_meta: u32,
     extra_meta: Vec<(u32, String)>,
     prof_nodes: Vec<String>,
-    prof_map: BTreeMap<String, u32>,
+    prof_map: HashMap<String, u32>,
     pub source_map: Vec<SourceMapEntry>,
+    pub sources: SourceIndex,
 }
 
 struct DebugSubprogram {
@@ -61,17 +65,28 @@ impl ModuleWriter {
             wasm_imports: Vec::new(),
             wit_bridge_imports: Vec::new(),
             funcs: String::new(),
-            utf16_pool: BTreeMap::new(),
-            utf8_pool: BTreeMap::new(),
-            emitted_helpers: BTreeSet::new(),
+            utf16_pool: HashMap::new(),
+            utf8_pool: HashMap::new(),
+            emitted_helpers: HashSet::new(),
+            svc_box_cache: HashMap::new(),
+            unbox_cl_cache: HashMap::new(),
+            rt_slices: 0,
             debug_subprograms: Vec::new(),
             debug_locs: Vec::new(),
             next_extra_meta: 1_000_000,
             extra_meta: Vec::new(),
             prof_nodes: Vec::new(),
-            prof_map: BTreeMap::new(),
+            prof_map: HashMap::new(),
             source_map: Vec::new(),
+            sources: SourceIndex::default(),
         }
+    }
+
+    /// Formats `span` as `<file>:<line>` for runtime defect diagnostics.
+    #[must_use]
+    pub fn format_span_location(&self, span: Span) -> Option<String> {
+        let (file_idx, line, _) = self.sources.locate(span)?;
+        Some(format!("{}:{line}", self.sources.file_path(file_idx)))
     }
 
     /// Reserves a unique non-debug LLVM metadata ID (for `!llvm.loop`, `!alias.scope`, `!noalias`).
@@ -189,31 +204,40 @@ impl ModuleWriter {
         sym
     }
 
+    /// Returns `true` the first time runtime extern slice `bit` is requested for this module.
+    pub(super) fn mark_rt_slice(&mut self, bit: u32) -> bool {
+        if self.rt_slices & bit != 0 {
+            return false;
+        }
+        self.rt_slices |= bit;
+        true
+    }
+
     /// Declares an external function once, keyed by its LLVM symbol name.
     pub fn declare_extern(&mut self, name: &str, signature: &str) {
-        self.decls
-            .entry(name.to_owned())
-            .or_insert_with(|| signature.to_owned());
+        if !self.decls.contains_key(name) {
+            self.decls.insert(name.to_owned(), signature.to_owned());
+        }
     }
 
     /// Interns an immutable static `flick_utf16_t` object (`FLICK_FLAG_STATIC = 1`)
     /// so string literals incur zero heap allocations and zero RC writes.
     pub fn intern_static_utf16(&mut self, text: &str, header_bytes: u32) -> String {
-        let units: Vec<u16> = text.encode_utf16().collect();
-        let len = units.len();
-        if let Some(existing) = self.utf16_pool.get(&units) {
+        if let Some(existing) = self.utf16_pool.get(text) {
             return existing.clone();
         }
         let id = self.utf16_pool.len();
         let name = format!("@.str16.{id}");
-        let mut elems = String::new();
-        for (i, &u) in units.iter().enumerate() {
-            if i > 0 {
+        let mut elems = String::with_capacity(text.len() * 8 + 8);
+        let mut len = 0usize;
+        for u in text.encode_utf16() {
+            if len > 0 {
                 elems.push_str(", ");
             }
             let _ = write!(elems, "i16 {u}");
+            len += 1;
         }
-        if !elems.is_empty() {
+        if len > 0 {
             elems.push_str(", ");
         }
         elems.push_str("i16 0");
@@ -232,27 +256,27 @@ impl ModuleWriter {
             len + 1,
             len + 1
         );
-        self.utf16_pool.insert(units, name.clone());
+        self.utf16_pool.insert(text.to_owned(), name.clone());
         name
     }
 
     /// Interns an immutable UTF-16 code-unit array constant and returns `(global_name, len)`.
     pub fn intern_utf16(&mut self, text: &str) -> (String, usize) {
-        let units: Vec<u16> = text.encode_utf16().collect();
-        let len = units.len();
-        if let Some(existing) = self.utf16_pool.get(&units) {
-            return (existing.clone(), len);
+        if let Some(existing) = self.utf16_pool.get(text) {
+            return (existing.clone(), text.encode_utf16().count());
         }
         let id = self.utf16_pool.len();
         let name = format!("@.str16.{id}");
-        let mut elems = String::new();
-        for (i, &u) in units.iter().enumerate() {
-            if i > 0 {
+        let mut elems = String::with_capacity(text.len() * 8 + 8);
+        let mut len = 0usize;
+        for u in text.encode_utf16() {
+            if len > 0 {
                 elems.push_str(", ");
             }
             let _ = write!(elems, "i16 {u}");
+            len += 1;
         }
-        if !elems.is_empty() {
+        if len > 0 {
             elems.push_str(", ");
         }
         elems.push_str("i16 0");
@@ -261,7 +285,7 @@ impl ModuleWriter {
             "{name} = private unnamed_addr constant [{} x i16] [{elems}], align 2",
             len + 1
         );
-        self.utf16_pool.insert(units, name.clone());
+        self.utf16_pool.insert(text.to_owned(), name.clone());
         (name, len)
     }
 
@@ -347,7 +371,9 @@ impl ModuleWriter {
         emit_cps_type: bool,
         agg_type_defs: &str,
     ) -> String {
-        let mut out = String::new();
+        let mut out = String::with_capacity(
+            self.globals.len() + self.funcs.len() + agg_type_defs.len() + 2048,
+        );
         let _ = writeln!(out, "; Generated by flick/native ({})", self.profile.triple);
         let _ = writeln!(out, "target datalayout = \"{}\"", self.profile.datalayout);
         let _ = writeln!(out, "target triple = \"{}\"\n", self.profile.triple);
@@ -427,20 +453,29 @@ fn write_debug_metadata(
     );
     let _ = writeln!(out, "!{flag1} = !{{i32 2, !\"Debug Info Version\", i32 3}}");
     let _ = writeln!(out, "!{flag2} = !{{i32 7, !\"Dwarf Version\", i32 4}}");
-    let file_count = sources.len().max(1);
-    for idx in 0..file_count {
-        let path = escape_meta(sources.file_path(idx));
+    let max_idx = sources.len().saturating_sub(1);
+    let mut used_files = BTreeSet::new();
+    for sp in subprograms {
+        used_files.insert(sp.file_idx.min(max_idx));
+    }
+    if used_files.is_empty() {
+        used_files.insert(0);
+    }
+    let mut file_nodes = BTreeMap::new();
+    for (slot, file_idx) in used_files.into_iter().enumerate() {
+        let node = file_base + slot;
+        file_nodes.insert(file_idx, node);
+        let path = escape_meta(sources.file_path(file_idx));
         let _ = writeln!(
             out,
-            "!{} = !DIFile(filename: \"{path}\", directory: \".\")",
-            file_base + idx
+            "!{node} = !DIFile(filename: \"{path}\", directory: \".\")"
         );
     }
-    let type_node = file_base + file_count;
+    let type_node = file_base + file_nodes.len();
     let _ = writeln!(out, "!{type_node} = !DISubroutineType(types: !{{}})");
     let sp_base = type_node + 1;
     for sp in subprograms {
-        let file_node = file_base + sp.file_idx.min(file_count - 1);
+        let file_node = file_nodes[&sp.file_idx.min(max_idx)];
         let name = escape_meta(&sp.name);
         let _ = writeln!(
             out,

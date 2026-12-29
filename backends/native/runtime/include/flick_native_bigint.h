@@ -24,6 +24,7 @@ flick_bigint_t *flick_bigint_from_i64(int64_t value);
 flick_bigint_t *flick_bigint_from_u64(uint64_t value);
 flick_bigint_t *flick_bigint_from_f64(double value, int32_t *ok_out);
 double flick_bigint_to_f64(const flick_bigint_t *a);
+float flick_bigint_to_f32(const flick_bigint_t *a);
 int64_t flick_bigint_to_i64_wrap(const flick_bigint_t *a);
 uint64_t flick_bigint_to_u64_wrap(const flick_bigint_t *a);
 flick_utf16_t *flick_bigint_to_utf16(const flick_bigint_t *a);

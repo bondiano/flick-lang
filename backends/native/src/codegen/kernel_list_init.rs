@@ -63,7 +63,8 @@ impl FnLower<'_> {
 
         let mut n_live = live_after.clone();
         collect_used_locals(cb_expr, &self.direct_closures, &mut n_live);
-        let n_raw = self.lower_expr_live(n_expr, &n_live)?;
+        let n_eval = self.lower_expr_live(n_expr, &n_live)?;
+        let n_raw = self.coerce(n_eval, LlvmType::I32);
 
         self.rt.require_array(self.mw);
         let elem_ref = collection_item_type(whole.ty.as_ref());
