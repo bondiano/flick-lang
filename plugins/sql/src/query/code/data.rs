@@ -63,9 +63,14 @@ impl Emit<'_, '_, '_> {
             let sets: Vec<NodeId> = opt.sets.iter().map(|s| self.parts(s)).collect();
             let sets = self.b.expr(Expr::Items(sets));
             let after = self.parts(&opt.suffix);
+            let update = self.b.expr(Expr::Record(vec![
+                field("before", before),
+                field("sets", sets),
+                field("after", after),
+            ]));
             return self.apply(
                 "Sql.Derive.assemble_optional_update",
-                vec![prefix, before, sets, after, tables, columns],
+                vec![prefix, update, tables, columns],
             );
         }
         let dynamic = query.sql.is_dynamic()
@@ -110,15 +115,10 @@ impl Emit<'_, '_, '_> {
         (self.cx.dialect == Dialect::Postgres && !column_typed).then_some((c.proxy, c.span))
     }
 
-    /// Build a `String -> Bool` lookup for SQLite `via` columns on `table`.
+    /// Build the `List String` of SQLite `via` column names on `table`.
     pub(super) fn via_lookup(&mut self, table: usize) -> NodeId {
         if self.cx.dialect != Dialect::Sqlite {
-            let param = self.b.pat(Pat::Var("col".into()));
-            let body = self.b.expr(Expr::Boolean(false));
-            return self.b.expr(Expr::Lambda {
-                params: vec![param],
-                body,
-            });
+            return self.b.expr(Expr::Items(vec![]));
         }
         let via_cols: Vec<String> = self
             .cx
@@ -127,23 +127,8 @@ impl Emit<'_, '_, '_> {
             .filter(|c| c.via)
             .map(|c| c.name.clone())
             .collect();
-        if via_cols.is_empty() {
-            let param = self.b.pat(Pat::Var("col".into()));
-            let body = self.b.expr(Expr::Boolean(false));
-            return self.b.expr(Expr::Lambda {
-                params: vec![param],
-                body,
-            });
-        }
         let items: Vec<NodeId> = via_cols.iter().map(|n| self.text(n)).collect();
-        let list = self.b.expr(Expr::Items(items));
-        let col = self.b.pat(Pat::Var("col".into()));
-        let col_ref = self.name("col");
-        let body = self.apply("Sql.Derive.has_name", vec![list, col_ref]);
-        self.b.expr(Expr::Lambda {
-            params: vec![col],
-            body,
-        })
+        self.b.expr(Expr::Items(items))
     }
 
     /// The text of `pieces`: literals joined, and the casts of the types.
@@ -374,15 +359,12 @@ impl Emit<'_, '_, '_> {
                     fields.push(field("column", col_text));
                     if self.cx.dialect == Dialect::Sqlite {
                         let ctx2 = self.name("ctx");
-                        let via_fn = self.b.expr(Expr::Get {
+                        let via_cols = self.b.expr(Expr::Get {
                             record: ctx2,
                             label: "target_via".into(),
                         });
                         let col_arg = self.text(column);
-                        let via_val = self.b.expr(Expr::Apply {
-                            function: via_fn,
-                            arguments: vec![col_arg],
-                        });
+                        let via_val = self.apply("Sql.Derive.has_name", vec![via_cols, col_arg]);
                         fields.push(field("via", via_val));
                     }
                 }

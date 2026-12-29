@@ -233,18 +233,22 @@ let with x f = f x
 
 /// Context threaded while rendering dynamic SQL fragments into a template.
 type alias SpliceCtx = {
+  prefix : String
+  origin : Int
   target_alias : String
   target_table : Int
-  target_via : String -> Bool
+  target_via : List String
   table_shift : Int
 }
 
 /// Top-level rendering context for a query before any fragment splice.
-root_ctx : SpliceCtx
-let root_ctx = {
+root_ctx : String -> SpliceCtx
+let root_ctx prefix = {
+  prefix
+  origin = 0
   target_alias = ""
   target_table = 0
-  target_via = fun _ -> false
+  target_via = []
   table_shift = 0
 }
 
@@ -265,7 +269,7 @@ type Part =
   | TargetAlias
   | Values Int (SpliceCtx -> List Erased)
   | Fragment (List Part) (List Erased)
-  | Bound String Int (String -> Bool) (List Part) (List Erased)
+  | Bound String Int (List String) (List Part) (List Erased)
 
 /// Internal runtime data of a `Sql.Scoped` fragment.
 type alias ScopeData = {
@@ -369,10 +373,10 @@ let scope_joins raw =
   if List.is_empty data.joins then [] else [Fragment data.joins data.tables]
 
 /// Extract joins of a spliced scope bound to a target table alias.
-scope_joins_bound : String -> Int -> (String -> Bool) -> Erased -> List Part
-let scope_joins_bound alias table via_fn raw =
+scope_joins_bound : String -> Int -> List String -> Erased -> List Part
+let scope_joins_bound alias table via_cols raw =
   let data = unwrap_erased_scope raw
-  if List.is_empty data.joins then [] else [Bound alias table via_fn data.joins data.tables]
+  if List.is_empty data.joins then [] else [Bound alias table via_cols data.joins data.tables]
 
 /// Extract predicates of a spliced scope, preserving its local table indices.
 scope_predicates : Erased -> List (List Part)
@@ -383,11 +387,11 @@ let scope_predicates raw =
     data.predicates
 
 /// Extract predicates of a spliced scope bound to a target table alias.
-scope_predicates_bound : String -> Int -> (String -> Bool) -> Erased -> List (List Part)
-let scope_predicates_bound alias table via_fn raw =
+scope_predicates_bound : String -> Int -> List String -> Erased -> List (List Part)
+let scope_predicates_bound alias table via_cols raw =
   let data = unwrap_erased_scope raw
   List.filter_map
-    (fun p -> if List.is_empty p then None else Some [Bound alias table via_fn p data.tables])
+    (fun p -> if List.is_empty p then None else Some [Bound alias table via_cols p data.tables])
     data.predicates
 
 /// Extract ordering items of a spliced `Sql.Order`.
@@ -399,11 +403,11 @@ let order_items raw =
     data.items
 
 /// Extract ordering items of a spliced `Sql.Order` bound to a target table alias.
-order_items_bound : String -> Int -> (String -> Bool) -> Erased -> List (List Part)
-let order_items_bound alias table via_fn raw =
+order_items_bound : String -> Int -> List String -> Erased -> List (List Part)
+let order_items_bound alias table via_cols raw =
   let data = unwrap_erased_order raw
   List.filter_map
-    (fun it -> if List.is_empty it then None else Some [Bound alias table via_fn it data.tables])
+    (fun it -> if List.is_empty it then None else Some [Bound alias table via_cols it data.tables])
     data.items
 
 unwrap_erased_scope : Erased -> ScopeData
@@ -444,16 +448,16 @@ type alias Rendered = {
   next_origin : Int
 }
 
-/// Number the active slots in SQL order within `origin_id`. A repeated
+/// Number the active slots in SQL order within `ctx.origin`. A repeated
 /// parameter inside the same scope refers to the same markers; spliced
 /// fragments allocate fresh scopes and shift their local table indices.
-render_in : String -> Int -> SpliceCtx -> Rendered -> Part -> Rendered
-let render_in prefix origin_id ctx acc part =
+render_in : SpliceCtx -> Rendered -> Part -> Rendered
+let render_in ctx acc part =
   match part with
   | Words words -> { ...acc; text = acc.text ++ words }
   | TargetAlias -> { ...acc; text = acc.text ++ ctx.target_alias }
   | Values slot make_values ->
-    match List.find (fun entry -> entry.origin == origin_id && entry.slot == slot) acc.seen with
+    match List.find (fun entry -> entry.origin == ctx.origin && entry.slot == slot) acc.seen with
     | Some entry -> { ...acc; text = acc.text ++ entry.markers }
     | None ->
       let values = make_values ctx
@@ -462,13 +466,13 @@ let render_in prefix origin_id ctx acc part =
         if List.is_empty values then
           "SELECT NULL WHERE FALSE"
         else
-          List.map_indexed (fun i _ -> prefix ++ Int.to_string (first + i)) values
+          List.map_indexed (fun i _ -> ctx.prefix ++ Int.to_string (first + i)) values
           |> String.join ", "
       {
         ...acc
         text = acc.text ++ markers
         params = acc.params ++ values
-        seen = [{ origin = origin_id; slot; markers }] ++ acc.seen
+        seen = [{ origin = ctx.origin; slot; markers }] ++ acc.seen
       }
   | Fragment inner_parts inner_tables ->
     let child_origin = acc.next_origin
@@ -478,9 +482,9 @@ let render_in prefix origin_id ctx acc part =
       tables = acc.tables ++ inner_tables
       next_origin = child_origin + 1
     }
-    let child_ctx = { ...ctx; table_shift = child_shift }
-    List.fold_left (render_in prefix child_origin child_ctx) acc1 inner_parts
-  | Bound alias table_idx via_fn inner_parts inner_tables ->
+    let child_ctx = { ...ctx; origin = child_origin; table_shift = child_shift }
+    List.fold_left (render_in child_ctx) acc1 inner_parts
+  | Bound alias table_idx via_cols inner_parts inner_tables ->
     let child_origin = acc.next_origin
     let child_shift = List.length acc.tables
     let acc1 = {
@@ -489,12 +493,14 @@ let render_in prefix origin_id ctx acc part =
       next_origin = child_origin + 1
     }
     let child_ctx = {
+      prefix = ctx.prefix
+      origin = child_origin
       target_alias = alias
       target_table = ctx.table_shift + table_idx
-      target_via = via_fn
+      target_via = via_cols
       table_shift = child_shift
     }
-    List.fold_left (render_in prefix child_origin child_ctx) acc1 inner_parts
+    List.fold_left (render_in child_ctx) acc1 inner_parts
 
 /// Build the same template record as a fixed query. SQL names and words
 /// come from the plugin. Only placeholder indices become text here.
@@ -506,23 +512,21 @@ assemble :
   { text : String; tables : List Erased; params : List Erased; columns : List Erased }
 let assemble prefix parts tables columns =
   let init = { text = ""; params = []; tables; seen = []; next_origin = 1 }
-  let result = List.fold_left (render_in prefix 0 root_ctx) init parts
+  let result = List.fold_left (render_in (root_ctx prefix)) init parts
   { text = result.text; tables = result.tables; params = result.params; columns }
 
 /// Assemble a partial `UPDATE` whose `SET` clauses are all conditional,
 /// returning `None` if no column would be updated.
 assemble_optional_update :
   String ->
-  List Part ->
-  List (List Part) ->
-  List Part ->
+  { before : List Part; sets : List (List Part); after : List Part } ->
   List Erased ->
   List Erased ->
   Option { text : String; tables : List Erased; params : List Erased; columns : List Erased }
-let assemble_optional_update prefix before set_clauses after tables columns =
-  let active = List.filter (fun parts -> not (List.is_empty parts)) set_clauses
+let assemble_optional_update prefix update tables columns =
+  let active = List.filter (fun parts -> not (List.is_empty parts)) update.sets
   if List.is_empty active then
     None
   else
-    let body = before ++ List.concat (List.intersperse [Words ", "] active) ++ after
+    let body = update.before ++ List.concat (List.intersperse [Words ", "] active) ++ update.after
     Some (assemble prefix body tables columns)
