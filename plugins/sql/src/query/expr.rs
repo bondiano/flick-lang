@@ -5,8 +5,6 @@
 //! `is_not_distinct_from`, `coalesce`, aggregates with their phase,
 //! correlated `exists` and single-column `is_in` subqueries.
 
-use std::iter;
-
 use flick_plugin::{Span, TokenKind};
 
 use super::cte::{cte_column, cte_has_column};
@@ -178,37 +176,50 @@ fn resolve_column(
         Concrete(Option<usize>, Vec<&'a Alias>),
         Poly,
     }
-    let has_column = |a: &Alias| match a.source {
-        AliasSource::Table { table, .. } => cx.columns(table).iter().any(|c| c.name == column),
-        AliasSource::Cte(cte_idx) => cte_has_column(cx, cte_idx, column),
-    };
-    let outer = cx
-        .outer
-        .iter()
-        .enumerate()
-        .rev()
-        .map(|(i, o)| (Some(i), &o.scope));
-    let found = iter::once((None, scope))
-        .chain(outer)
-        .find_map(|(owner, scope)| {
-            if let Some(name) = alias {
-                if scope.poly.as_ref().is_some_and(|p| p.name == name) {
-                    return Some(Hit::Poly);
-                }
-                let matches: Vec<_> = scope.aliases.iter().filter(|a| a.name == name).collect();
-                return (!matches.is_empty()).then_some(Hit::Concrete(owner, matches));
-            }
-            let matches: Vec<_> = scope.aliases.iter().filter(|a| has_column(a)).collect();
-            if !matches.is_empty() {
-                return Some(Hit::Concrete(owner, matches));
-            }
-            // Only resolve unqualified columns directly inside a polymorphic scope
-            // (not across nested subqueries, where typos should still fail Q001).
-            if owner.is_none() && scope.poly.is_some() {
+    fn has_column(cx: &Cx, a: &Alias, column: &str) -> bool {
+        match a.source {
+            AliasSource::Table { table, .. } => cx.columns(table).iter().any(|c| c.name == column),
+            AliasSource::Cte(cte_idx) => cte_has_column(cx, cte_idx, column),
+        }
+    }
+    fn find_in<'a>(
+        cx: &Cx,
+        alias: Option<&str>,
+        column: &str,
+        owner: Option<usize>,
+        scope: &'a Scope,
+    ) -> Option<Hit<'a>> {
+        if let Some(name) = alias {
+            if scope.poly.as_ref().is_some_and(|p| p.name == name) {
                 return Some(Hit::Poly);
             }
-            None
-        });
+            let matches: Vec<_> = scope.aliases.iter().filter(|a| a.name == name).collect();
+            return (!matches.is_empty()).then_some(Hit::Concrete(owner, matches));
+        }
+        let matches: Vec<_> = scope
+            .aliases
+            .iter()
+            .filter(|a| has_column(cx, a, column))
+            .collect();
+        if !matches.is_empty() {
+            return Some(Hit::Concrete(owner, matches));
+        }
+        // Only resolve unqualified columns directly inside a polymorphic scope
+        // (not across nested subqueries, where typos should still fail Q001).
+        if owner.is_none() && scope.poly.is_some() {
+            return Some(Hit::Poly);
+        }
+        None
+    }
+    let mut found = find_in(cx, alias, column, None, scope);
+    if found.is_none() {
+        for (i, o) in cx.outer.iter().enumerate().rev() {
+            if let Some(hit) = find_in(cx, alias, column, Some(i), &o.scope) {
+                found = Some(hit);
+                break;
+            }
+        }
+    }
     let Some(hit) = found else {
         if let Some(name) = alias {
             cx.error(NO_TABLE, span, format!("no table `{name}` in this query"));
@@ -233,7 +244,7 @@ fn resolve_column(
                 cx.error(AMBIGUOUS, span, message);
                 return Val::error();
             };
-            if !has_column(a) {
+            if !has_column(cx, a, column) {
                 let message = format!("`{}` has no column `{column}`", a.table_name);
                 cx.error(NO_COLUMN, span, message);
                 return Val::error();

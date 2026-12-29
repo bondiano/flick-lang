@@ -102,15 +102,23 @@ pub struct Cx<'b> {
 }
 
 impl Cx<'_> {
-    pub fn error(&mut self, code: &str, span: Span, message: impl Into<String>) {
+    #[cold]
+    #[inline(never)]
+    fn error_str(&mut self, code: &str, span: Span, message: &str) {
         self.wrong
             .push(Diagnostic::error(message, span).with_code(code));
     }
 
+    pub fn error(&mut self, code: &str, span: Span, message: impl AsRef<str>) {
+        self.error_str(code, span, message.as_ref());
+    }
+
     /// `what` at `span`, which the dialect does not support.
+    #[cold]
+    #[inline(never)]
     pub fn unsupported(&mut self, span: Span, what: &str) {
         let message = format!("{what} is not supported for {}", self.dialect.title());
-        self.error(UNSUPPORTED, span, message);
+        self.error_str(UNSUPPORTED, span, &message);
     }
 
     /// The term and the kind of `count`: a 64-bit integer in SQLite, a

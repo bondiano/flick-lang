@@ -143,60 +143,25 @@ fn check_operands(
 /// Collect `$(...)` capture spans that may have been emitted as ungrouped-expr `Fact`s
 /// in `select`, `distinct_on`, `having`, `order_by` (and nested subqueries).
 fn collect_ungrouped_candidates(q: &parse::Query, out: &mut Vec<Span>) {
-    fn walk_captures(e: &E, out: &mut Vec<Span>) {
-        match e {
-            E::Capture { span, .. } => out.push(*span),
-            E::Binary(_, l, r, _) => {
-                walk_captures(l, out);
-                walk_captures(r, out);
-            }
-            E::Not(inner, _) | E::Neg(inner, _) | E::Paren(inner, _) => walk_captures(inner, out),
-            E::Apply(_, args, _) | E::FnCall { args, .. } => {
-                for a in args {
-                    walk_captures(a, out);
-                }
-            }
-            E::Record(fields, _) => fields.iter().for_each(|(_, v)| walk_captures(v, out)),
-            E::Case {
-                branches, else_, ..
-            } => {
-                for (c, v) in branches {
-                    walk_captures(c, out);
-                    walk_captures(v, out);
-                }
-                if let Some(el) = else_ {
-                    walk_captures(el, out);
-                }
-            }
-            E::Filter { agg, cond, .. } => {
-                walk_captures(agg, out);
-                walk_captures(cond, out);
-            }
-            E::Over { func, spec, .. } => {
-                walk_captures(func, out);
-                spec.partition_by.iter().for_each(|p| walk_captures(p, out));
-                spec.order_by.iter().for_each(|o| walk_captures(o, out));
-            }
-            E::Cte { body, .. } => walk_captures(body, out),
-            E::Sub(sub) => collect_ungrouped_candidates(sub, out),
-            E::Path(..) | E::Literal(_) | E::Unit(_) => {}
-        }
-    }
     for clause in &q.clauses {
         if matches!(
             clause.word.text.as_str(),
             "select" | "distinct_on" | "having" | "order_by"
         ) {
             for e in &clause.items {
-                walk_captures(e, out);
+                e.walk(&mut |node| {
+                    if let E::Capture { span, .. } = node {
+                        out.push(*span);
+                    }
+                });
             }
         } else {
             for e in &clause.items {
-                if let E::Cte { body, .. } = e {
-                    walk_captures(body, out);
-                } else if let E::Sub(sub) = e {
-                    collect_ungrouped_candidates(sub, out);
-                }
+                e.walk(&mut |node| {
+                    if let E::Sub(sub) = node {
+                        collect_ungrouped_candidates(sub, out);
+                    }
+                });
             }
         }
     }
@@ -204,103 +169,29 @@ fn collect_ungrouped_candidates(q: &parse::Query, out: &mut Vec<Span>) {
 
 /// Each `is_in e $(t)`: the span of its word and of the template.
 fn templates(e: &E, out: &mut Vec<(Span, Span)>) {
-    match e {
-        E::Apply(name, args, _) => {
-            if let [_, sub] = &args[..]
-                && name.text == "is_in"
-            {
-                let sub = match sub {
-                    E::Paren(inner, _) => inner,
-                    other => other,
-                };
-                if let E::Capture { span, .. } = sub {
-                    out.push((name.span, *span));
-                }
-            }
-            for a in args {
-                templates(a, out);
+    e.walk(&mut |node| {
+        if let E::Apply(name, args, _) = node
+            && let [_, sub] = &args[..]
+            && name.text == "is_in"
+        {
+            let sub = match sub {
+                E::Paren(inner, _) => inner,
+                other => other,
+            };
+            if let E::Capture { span, .. } = sub {
+                out.push((name.span, *span));
             }
         }
-        E::FnCall { args, .. } => args.iter().for_each(|a| templates(a, out)),
-        E::Binary(_, l, r, _) => {
-            templates(l, out);
-            templates(r, out);
-        }
-        E::Not(inner, _) | E::Neg(inner, _) | E::Paren(inner, _) => templates(inner, out),
-        E::Record(fields, _) => fields.iter().for_each(|(_, v)| templates(v, out)),
-        E::Case {
-            branches, else_, ..
-        } => {
-            for (c, v) in branches {
-                templates(c, out);
-                templates(v, out);
-            }
-            if let Some(el) = else_ {
-                templates(el, out);
-            }
-        }
-        E::Filter { agg, cond, .. } => {
-            templates(agg, out);
-            templates(cond, out);
-        }
-        E::Over { func, spec, .. } => {
-            templates(func, out);
-            spec.partition_by.iter().for_each(|p| templates(p, out));
-            spec.order_by.iter().for_each(|o| templates(o, out));
-        }
-        E::Cte { body, .. } => templates(body, out),
-        E::Sub(q) => (q.clauses.iter())
-            .flat_map(|c| &c.items)
-            .for_each(|i| templates(i, out)),
-        E::Path(..) | E::Capture { .. } | E::Literal(_) | E::Unit(_) => {}
-    }
+    });
 }
 
 /// The operands whose type arithmetic checks, with the operator.
 fn arithmetic(e: &E, out: &mut Vec<(Span, &'static str)>) {
-    match e {
-        E::Binary(op, l, r, _) => {
-            if matches!(op, Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem) {
-                out.push((l.span(), op.text()));
-            }
-            arithmetic(l, out);
-            arithmetic(r, out);
+    e.walk(&mut |node| match node {
+        E::Binary(op, l, _, _) if matches!(op, Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem) => {
+            out.push((l.span(), op.text()));
         }
-        E::Neg(inner, _) => {
-            out.push((inner.span(), "-"));
-            arithmetic(inner, out);
-        }
-        E::Not(inner, _) | E::Paren(inner, _) => arithmetic(inner, out),
-        E::Apply(_, args, _) | E::FnCall { args, .. } => {
-            for a in args {
-                arithmetic(a, out);
-            }
-        }
-        E::Record(fields, _) => fields.iter().for_each(|(_, v)| arithmetic(v, out)),
-        E::Case {
-            branches, else_, ..
-        } => {
-            for (c, v) in branches {
-                arithmetic(c, out);
-                arithmetic(v, out);
-            }
-            if let Some(el) = else_ {
-                arithmetic(el, out);
-            }
-        }
-        E::Filter { agg, cond, .. } => {
-            arithmetic(agg, out);
-            arithmetic(cond, out);
-        }
-        E::Over { func, spec, .. } => {
-            arithmetic(func, out);
-            spec.partition_by.iter().for_each(|p| arithmetic(p, out));
-            spec.order_by.iter().for_each(|o| arithmetic(o, out));
-        }
-        E::Cte { body, .. } => arithmetic(body, out),
-        E::Sub(q) => (q.clauses.iter())
-            .flat_map(|c| &c.items)
-            .for_each(|i| arithmetic(i, out)),
-        E::Path(..) | E::Capture { .. } | E::Literal(_) | E::Unit(_) => {}
-    }
+        E::Neg(inner, _) => out.push((inner.span(), "-")),
+        _ => {}
+    });
 }

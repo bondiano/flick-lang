@@ -233,13 +233,80 @@ impl E {
             E::Sub(q) => q.span,
         }
     }
+
+    /// Visit `self` and every nested expression (including inside subqueries and CTEs).
+    #[inline(never)]
+    pub fn walk<'a>(&'a self, f: &mut dyn FnMut(&'a E)) {
+        f(self);
+        match self {
+            E::Paren(inner, _) | E::Not(inner, _) | E::Neg(inner, _) => inner.walk(f),
+            E::Binary(_, l, r, _) => {
+                l.walk(f);
+                r.walk(f);
+            }
+            E::Apply(_, args, _) | E::FnCall { args, .. } => {
+                for a in args {
+                    a.walk(f);
+                }
+            }
+            E::Record(fields, _) => {
+                for (_, v) in fields {
+                    v.walk(f);
+                }
+            }
+            E::Case {
+                branches, else_, ..
+            } => {
+                for (c, v) in branches {
+                    c.walk(f);
+                    v.walk(f);
+                }
+                if let Some(el) = else_ {
+                    el.walk(f);
+                }
+            }
+            E::Filter { agg, cond, .. } => {
+                agg.walk(f);
+                cond.walk(f);
+            }
+            E::Over { func, spec, .. } => {
+                func.walk(f);
+                for p in &spec.partition_by {
+                    p.walk(f);
+                }
+                for o in &spec.order_by {
+                    o.walk(f);
+                }
+            }
+            E::Cte { body, .. } => body.walk(f),
+            E::Sub(q) => q.walk_exprs(f),
+            E::Path(..) | E::Capture { .. } | E::Literal(_) | E::Unit(_) => {}
+        }
+    }
+}
+
+impl Query {
+    #[inline(never)]
+    pub fn walk_exprs<'a>(&'a self, f: &mut dyn FnMut(&'a E)) {
+        for c in &self.clauses {
+            for e in &c.items {
+                e.walk(f);
+            }
+        }
+    }
 }
 
 /// A parse that failed: what is wrong, where.
 pub type Wrong = Diagnostic;
 
-pub(super) fn wrong(message: impl Into<String>, span: Span) -> Wrong {
+#[cold]
+#[inline(never)]
+fn wrong_str(message: &str, span: Span) -> Wrong {
     Diagnostic::error(message, span).with_code(MALFORMED)
+}
+
+pub(super) fn wrong(message: impl AsRef<str>, span: Span) -> Wrong {
+    wrong_str(message.as_ref(), span)
 }
 
 pub(super) fn join(a: Span, b: Span) -> Span {

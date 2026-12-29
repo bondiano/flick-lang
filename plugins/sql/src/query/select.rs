@@ -211,6 +211,7 @@ pub(super) fn misplaced(cx: &mut Cx, clauses: &[Clause], allowed: &[&str], what:
     }
 }
 
+#[inline(never)]
 fn select(cx: &mut Cx, clauses: &[Clause], in_cte: bool) -> Option<Query> {
     let allowed = [
         "distinct",
@@ -269,17 +270,19 @@ fn select(cx: &mut Cx, clauses: &[Clause], in_cte: bool) -> Option<Query> {
         .collect();
     let grouped = !groups.is_empty() || !having.is_empty() || items.iter().any(|i| i.2.agg);
     if grouped {
-        let order_static = order.iter().filter_map(|o| match o {
-            OrderEntry::Static(v, _, s) => Some((v.as_ref(), *s)),
-            OrderEntry::Dynamic(_) => None,
-        });
-        let checked: Vec<(&Val, Span)> = (items.iter().map(|(_, _, v, s)| (v, *s)))
-            .chain(distinct_vals.iter().map(|(v, s)| (v, *s)))
-            .chain(having.iter().map(|(v, s)| (v, *s)))
-            .chain(order_static)
-            .collect();
-        for (v, span) in checked {
-            in_groups(cx, v, &groups, span);
+        for (_, _, v, s) in &items {
+            in_groups(cx, v, &groups, *s);
+        }
+        for (v, s) in &distinct_vals {
+            in_groups(cx, v, &groups, *s);
+        }
+        for (v, s) in &having {
+            in_groups(cx, v, &groups, *s);
+        }
+        for o in &order {
+            if let OrderEntry::Static(v, _, s) = o {
+                in_groups(cx, v, &groups, *s);
+            }
         }
     }
     let guaranteed_non_null_scalar = groups.is_empty()
@@ -351,6 +354,7 @@ fn alias_sql_name<'a>(cx: &'a Cx, alias: &'a Alias) -> &'a str {
 }
 
 /// `from` and the joins: the aliases and the `FROM` clause.
+#[inline(never)]
 fn from(cx: &mut Cx, clauses: &[Clause]) -> Option<(Scope, Sql)> {
     let mut scope = Scope::default();
     let first = alias_of(cx, &clauses[0])?;
@@ -413,6 +417,7 @@ fn from(cx: &mut Cx, clauses: &[Clause]) -> Option<(Scope, Sql)> {
 }
 
 /// `limit`, `offset`, then the unions.
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn paging(
     cx: &mut Cx,

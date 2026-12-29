@@ -53,6 +53,7 @@ fn write_allowed(word: &str) -> &'static [&'static str] {
     }
 }
 
+#[inline(never)]
 pub fn write(cx: &mut Cx, clauses: &[Clause]) -> Option<Query> {
     let (word, head) = (clauses[0].word.text.as_str(), &clauses[0]);
     misplaced(cx, clauses, write_allowed(word), &format!("`{word}`"));

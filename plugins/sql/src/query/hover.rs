@@ -184,122 +184,62 @@ pub(super) fn parsed(block: &Block) -> Option<Query> {
 
 /// Every alias of `q` and its subqueries, and every table it names.
 fn aliases<'q>(q: &'q Query, out: &mut Vec<Named<'q>>, tables: &mut Vec<Span>) {
-    for c in &q.clauses {
-        let writes = matches!(
-            c.word.text.as_str(),
-            "insert_into" | "update" | "delete_from"
-        );
-        if let (Some(alias), Some(table)) = (&c.alias, c.items.first()) {
-            out.push(Named {
-                alias,
-                table: table.span(),
-                nullable: c.word.text == "left_join",
-            });
-            tables.push(table.span());
-        } else if writes && let Some(E::Path(words, span)) = c.items.first() {
-            if let Some(last) = words.last() {
+    fn collect_query<'q>(q: &'q Query, out: &mut Vec<Named<'q>>, tables: &mut Vec<Span>) {
+        for c in &q.clauses {
+            let writes = matches!(
+                c.word.text.as_str(),
+                "insert_into" | "update" | "delete_from"
+            );
+            if let (Some(alias), Some(table)) = (&c.alias, c.items.first()) {
                 out.push(Named {
-                    alias: last,
-                    table: *span,
-                    nullable: false,
+                    alias,
+                    table: table.span(),
+                    nullable: c.word.text == "left_join",
                 });
+                tables.push(table.span());
+            } else if writes && let Some(E::Path(words, span)) = c.items.first() {
+                if let Some(last) = words.last() {
+                    out.push(Named {
+                        alias: last,
+                        table: *span,
+                        nullable: false,
+                    });
+                }
+                tables.push(*span);
             }
-            tables.push(*span);
-        }
-        for e in &c.items {
-            subqueries(e, out, tables);
         }
     }
+    collect_query(q, out, tables);
+    q.walk_exprs(&mut |node| {
+        if let E::Sub(sub) = node {
+            collect_query(sub, out, tables);
+        }
+    });
 }
 
 fn subqueries<'q>(e: &'q E, out: &mut Vec<Named<'q>>, tables: &mut Vec<Span>) {
-    match e {
-        E::Sub(q) => aliases(q, out, tables),
-        E::Paren(inner, _) | E::Not(inner, _) | E::Neg(inner, _) => subqueries(inner, out, tables),
-        E::Binary(_, l, r, _) => {
-            subqueries(l, out, tables);
-            subqueries(r, out, tables);
+    e.walk(&mut |node| {
+        if let E::Sub(sub) = node {
+            aliases(sub, out, tables);
         }
-        E::Apply(_, args, _) | E::FnCall { args, .. } => {
-            for a in args {
-                subqueries(a, out, tables);
-            }
-        }
-        E::Record(fields, _) => fields.iter().for_each(|(_, v)| subqueries(v, out, tables)),
-        E::Case {
-            branches, else_, ..
-        } => {
-            for (c, v) in branches {
-                subqueries(c, out, tables);
-                subqueries(v, out, tables);
-            }
-            if let Some(el) = else_ {
-                subqueries(el, out, tables);
-            }
-        }
-        E::Filter { agg, cond, .. } => {
-            subqueries(agg, out, tables);
-            subqueries(cond, out, tables);
-        }
-        E::Over { func, spec, .. } => {
-            subqueries(func, out, tables);
-            spec.partition_by
-                .iter()
-                .for_each(|p| subqueries(p, out, tables));
-            spec.order_by
-                .iter()
-                .for_each(|o| subqueries(o, out, tables));
-        }
-        E::Cte { body, .. } => subqueries(body, out, tables),
-        E::Path(..) | E::Capture { .. } | E::Literal(_) | E::Unit(_) => {}
-    }
+    });
 }
 
 fn walk_paths<'q>(e: &'q E, out: &mut Vec<&'q [Tok]>) {
-    match e {
-        E::Path(words, _) => out.push(words),
-        E::Sub(q) => paths(q, out),
-        E::Paren(inner, _) | E::Not(inner, _) | E::Neg(inner, _) => walk_paths(inner, out),
-        E::Binary(_, l, r, _) => {
-            walk_paths(l, out);
-            walk_paths(r, out);
+    e.walk(&mut |node| {
+        if let E::Path(words, _) = node {
+            out.push(words);
         }
-        E::Apply(_, args, _) | E::FnCall { args, .. } => {
-            for a in args {
-                walk_paths(a, out);
-            }
-        }
-        E::Record(fields, _) => fields.iter().for_each(|(_, v)| walk_paths(v, out)),
-        E::Case {
-            branches, else_, ..
-        } => {
-            for (c, v) in branches {
-                walk_paths(c, out);
-                walk_paths(v, out);
-            }
-            if let Some(el) = else_ {
-                walk_paths(el, out);
-            }
-        }
-        E::Filter { agg, cond, .. } => {
-            walk_paths(agg, out);
-            walk_paths(cond, out);
-        }
-        E::Over { func, spec, .. } => {
-            walk_paths(func, out);
-            spec.partition_by.iter().for_each(|p| walk_paths(p, out));
-            spec.order_by.iter().for_each(|o| walk_paths(o, out));
-        }
-        E::Cte { body, .. } => walk_paths(body, out),
-        E::Capture { .. } | E::Literal(_) | E::Unit(_) => {}
-    }
+    });
 }
 
 /// The paths of `q`, with the clause word they stand in.
 fn paths<'q>(q: &'q Query, out: &mut Vec<&'q [Tok]>) {
-    for c in &q.clauses {
-        c.items.iter().for_each(|e| walk_paths(e, out));
-    }
+    q.walk_exprs(&mut |node| {
+        if let E::Path(words, _) = node {
+            out.push(words);
+        }
+    });
 }
 
 /// The columns of the table at `span`, from the fact of its columns: each
