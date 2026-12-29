@@ -91,11 +91,24 @@ pub(super) fn emit_definition(
     let fn_attrs = fn_header_suffix(mw, vm_profile, &def.source, def.mode, def.inline);
 
     if let TailMode::TrampolineScc { scc_id, tag } = mode
-        && !cps_plan.fn_may_suspend(sym)
+        && tail_plan.sccs[*scc_id]
+            .members
+            .iter()
+            .all(|m| !cps_plan.fn_may_suspend(m))
     {
-        let sep = if param_sig.is_empty() { "" } else { ", " };
+        let scc = &tail_plan.sccs[*scc_id];
+        let mut call_args = format!("i32 {tag}");
+        for (m_idx, m_params) in scc.member_params.iter().enumerate() {
+            for (p_idx, pty) in m_params.iter().enumerate() {
+                if u32::try_from(m_idx).ok() == Some(*tag) {
+                    let _ = write!(call_args, ", {} %p.{p_idx}", pty.ir_name());
+                } else {
+                    let _ = write!(call_args, ", {} zeroinitializer", pty.ir_name());
+                }
+            }
+        }
         let wrapper = format!(
-            "define {lk} {} @{}({param_sig}){fn_attrs} {{\nentry:\n  %r = call {} @__flick_scc_{scc_id}(i32 {tag}{sep}{param_sig})\n  ret {} %r\n}}",
+            "define {lk} {} @{}({param_sig}){fn_attrs} {{\nentry:\n  %r = call {} @__flick_scc_{scc_id}({call_args})\n  ret {} %r\n}}",
             sig.ret.ir_name(),
             sig.llvm_name,
             sig.ret.ir_name(),
@@ -142,6 +155,12 @@ pub(super) fn emit_definition(
     );
     lower.configure_loop_opts(options, ownership_evidence, item_name);
     lower.fn_ret_ty = sig.ret;
+    lower.loop_scope_prefix.clone_from(&sig.llvm_name);
+    lower.abi_mode = if sym.as_str().ends_with("$boxed") {
+        super::expr::FnAbiMode::Fallback
+    } else {
+        super::expr::FnAbiMode::Specialized
+    };
     lower.wasm_fail_plan = Some(wasm_fail_plan);
     lower.set_profile_context(vm_profile, def.source.clone());
     if cps_plan.fn_may_suspend(sym) {
@@ -156,7 +175,7 @@ pub(super) fn emit_definition(
         .collect();
 
     match mode {
-        TailMode::Normal => {
+        TailMode::Normal | TailMode::TrampolineScc { .. } => {
             let wasm_may_fail = lower.rt.profile.kind == super::target::TargetKind::Wasm32
                 && wasm_fail_plan.fn_may_fail(sym);
             let memoize = lower.rt.profile.kind != super::target::TargetKind::Wasm32
@@ -185,7 +204,7 @@ pub(super) fn emit_definition(
                 );
                 let helper_ir = format!(
                     "define internal {ret_ir} @{init_fn}() nounwind {{\n{}}}",
-                    lower.fw.buf
+                    lower.fw
                 );
                 lower.mw.push_function(&helper_ir);
 
@@ -210,7 +229,7 @@ pub(super) fn emit_definition(
                 wfw.emit_ret(sig.ret, &fval.repr);
                 let wrap_ir = format!(
                     "define {lk} {ret_ir} @{}({param_sig}){fn_attrs} {{\n{}}}",
-                    sig.llvm_name, wfw.buf
+                    sig.llvm_name, wfw
                 );
                 lower.mw.push_function(&wrap_ir);
             } else {
@@ -218,7 +237,7 @@ pub(super) fn emit_definition(
                     "define {lk} {} @{}({param_sig}){fn_attrs} {{\n{}}}",
                     sig.ret.ir_name(),
                     sig.llvm_name,
-                    lower.fw.buf
+                    lower.fw
                 );
                 mw.push_function(&fn_ir);
             }
@@ -254,7 +273,7 @@ pub(super) fn emit_definition(
                 "define internal tailcc {} @__flick_tail_{}({param_sig}) nounwind {{\n{}}}",
                 sig.ret.ir_name(),
                 sig.llvm_name,
-                lower.fw.buf
+                lower.fw
             );
             lower.mw.push_function(&tail_fn);
 
@@ -293,7 +312,7 @@ pub(super) fn emit_definition(
                     "define {lk} {} @{}({param_sig}){fn_attrs} {{\n{}}}",
                     sig.ret.ir_name(),
                     sig.llvm_name,
-                    wfw.buf
+                    wfw
                 );
                 lower.mw.push_function(&wrapper);
             }
@@ -323,18 +342,18 @@ pub(super) fn emit_definition(
                 "define {lk} {} @{}({param_sig}){fn_attrs} {{\n{}}}",
                 sig.ret.ir_name(),
                 sig.llvm_name,
-                lower.fw.buf
+                lower.fw
             );
             mw.push_function(&fn_ir);
         }
-        TailMode::TrampolineScc { .. } => unreachable!(),
     }
     Ok(())
 }
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "emits shared wasm32 mutual tail-call dispatcher across one SCC"
+    clippy::too_many_lines,
+    reason = "emits shared mutual tail-call trampoline dispatcher across one heterogeneous SCC"
 )]
 pub(super) fn emit_scc_trampoline(
     program: &Program,
@@ -354,15 +373,22 @@ pub(super) fn emit_scc_trampoline(
     vm_profile: Option<&CodegenProfile>,
 ) -> Result<()> {
     let switch_prof = scc_switch_prof_suffix(mw, vm_profile, scc, specialized);
-    let mut param_slots = Vec::with_capacity(scc.param_types.len());
-    for (idx, &pty) in scc.param_types.iter().enumerate() {
-        param_slots.push((format!("%sparam.{idx}"), pty));
+    let mut member_slots: Vec<Vec<(String, LlvmType)>> =
+        Vec::with_capacity(scc.member_params.len());
+    for (m_idx, m_params) in scc.member_params.iter().enumerate() {
+        member_slots.push(
+            m_params
+                .iter()
+                .enumerate()
+                .map(|(p_idx, &pty)| (format!("%sparam.m{m_idx}.p{p_idx}"), pty))
+                .collect(),
+        );
     }
     let ctx = TailContext::TrampolineScc {
         scc_id: scc.id,
         dispatch_lbl: "scc.dispatch".into(),
         tag_slot: "%scc.tag".into(),
-        param_slots: param_slots.clone(),
+        member_slots: member_slots.clone(),
     };
     let mut lower = FnLower::new(
         program,
@@ -382,11 +408,16 @@ pub(super) fn emit_scc_trampoline(
     lower.fw.start_block("entry");
     lower.fw.emit("%scc.tag = alloca i32");
     lower.fw.emit("store i32 %entry.tag, ptr %scc.tag");
-    for (idx, (slot, pty)) in param_slots.iter().enumerate() {
-        lower.fw.emit(&format!("{slot} = alloca {}", pty.ir_name()));
-        lower
-            .fw
-            .emit(&format!("store {} %p.{idx}, ptr {slot}", pty.ir_name()));
+    let mut flat_idx = 0usize;
+    for slots in &member_slots {
+        for (slot, pty) in slots {
+            lower.fw.emit(&format!("{slot} = alloca {}", pty.ir_name()));
+            lower.fw.emit(&format!(
+                "store {} %p.{flat_idx}, ptr {slot}",
+                pty.ir_name()
+            ));
+            flat_idx += 1;
+        }
     }
     lower.fw.emit_term("br label %scc.dispatch");
 
@@ -404,12 +435,20 @@ pub(super) fn emit_scc_trampoline(
         lower.fw.start_block(&format!("scc.fn.{idx}"));
         lower.locals.clear();
         lower.owned.clear();
+        lower.boxed_params.clear();
+        lower.local_lambda_abis.clear();
+        lower.abi_mode = if sym.as_str().ends_with("$boxed") {
+            super::expr::FnAbiMode::Fallback
+        } else {
+            super::expr::FnAbiMode::Specialized
+        };
         lower.init_fn_arena(arena_plan.for_fn(sym));
         lower.set_profile_context(vm_profile, specialized.definitions[sym].source.clone());
         let def = &specialized.definitions[sym];
         let sig = &sigs[sym];
         let mut scc_vals = Vec::with_capacity(sig.params.len());
-        for (p_idx, ((_, pty), (slot, _))) in sig.params.iter().zip(&param_slots).enumerate() {
+        for (p_idx, ((_, pty), (slot, _))) in sig.params.iter().zip(&member_slots[idx]).enumerate()
+        {
             let reg = lower.fw.fresh_reg(&format!("m{idx}p{p_idx}"));
             lower
                 .fw
@@ -425,20 +464,26 @@ pub(super) fn emit_scc_trampoline(
     lower.fw.emit_term("unreachable");
 
     let mut hdr_params = String::from("i32 %entry.tag");
-    for (idx, &pty) in scc.param_types.iter().enumerate() {
-        let _ = write!(hdr_params, ", {} %p.{idx}", pty.ir_name());
+    let mut hdr_idx = 0usize;
+    for m_params in &scc.member_params {
+        for &pty in m_params {
+            let _ = write!(hdr_params, ", {} %p.{hdr_idx}", pty.ir_name());
+            hdr_idx += 1;
+        }
     }
     let fn_ir = format!(
         "define internal {} @__flick_scc_{}({hdr_params}) {{\n{}}}",
         scc.ret.ir_name(),
         scc.id,
-        lower.fw.buf
+        lower.fw
     );
     mw.push_function(&fn_ir);
     Ok(())
 }
 
-pub(super) use super::emit_exports::{emit_host_exports, emit_main_wrapper};
+pub(super) use super::emit_exports::{
+    emit_host_exports, emit_main_wrapper, emit_test_main_cgu, emit_test_main_wrapper,
+};
 
 fn format_param_sig(params: &[(String, LlvmType)]) -> String {
     let mut s = String::new();

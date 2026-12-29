@@ -5,13 +5,11 @@ use std::fmt::Write as _;
 use std::rc::Rc;
 
 use flick_backend_support::specialize::{
-    SpecExpr, SpecExprKind, SpecHandler, SpecOpArm, SpecPat, SpecStmt, SpecializedDef, SymbolId,
-    ValueRep,
+    SpecExpr, SpecExprKind, SpecHandler, SpecOpArm, SpecPat, SpecializedDef, ValueRep,
 };
 use flick_ir::{OpClass, Span, TypeRef};
 
 use super::CodegenError;
-use super::cps_analyze::CpsPlan;
 use super::cps_handle::{ResumeHandle, ResumeKind};
 use super::cps_handle_util::{
     apply_return_clause, collapse_single_match, strip_coercions_expr, strip_outer_box,
@@ -53,6 +51,9 @@ pub(super) fn try_lower_fast_handle(
 
         // 1a. Lexical effects only.
         if !lower.cps_plan.expr_calls_cps_fn(&handler.body)
+            && !lower
+                .cps_plan
+                .expr_calls_effectful_fn(&handler.body, &next_covered)
             && !lower
                 .cps_plan
                 .expr_may_suspend(&handler.body, &next_covered)
@@ -171,7 +172,7 @@ fn try_lower_specialized_callee(
     let SpecExprKind::CallDirect { target, dicts } = &head.kind else {
         return Ok(None);
     };
-    if !dicts.is_empty() || !lower.cps_plan.fn_may_suspend(target) {
+    if !dicts.is_empty() || !lower.cps_plan.fn_has_any_effect(target) {
         return Ok(None);
     }
     if args
@@ -193,7 +194,13 @@ fn try_lower_specialized_callee(
         SpecExprKind::Lambda { body, .. } => body.as_ref(),
         _ => &def.body,
     };
-    if !callee_body_specializable(def_body, target, next_covered, lower.cps_plan, true) {
+    if !super::dyn_handle_arms::callee_body_specializable(
+        def_body,
+        target,
+        next_covered,
+        lower.cps_plan,
+        true,
+    ) {
         return Ok(None);
     }
 
@@ -265,7 +272,7 @@ fn try_lower_specialized_callee(
     sub.mw.push_function(&format!(
         "define internal {} @{spec_fn}({param_sig}) nounwind {{\n{}}}",
         sig.ret.ir_name(),
-        sub.fw.buf
+        sub.fw
     ));
 
     let mut arg_live = live_after.clone();
@@ -325,65 +332,6 @@ fn inline_arm_captures_outer(arm: &InlineOpArm, lower: &FnLower<'_>) -> bool {
     collect_used_locals(&arm.body, &lower.direct_closures, &mut used);
     used.iter()
         .any(|name| !bound.contains(name.as_str()) && lower.locals.contains_key(name))
-}
-
-fn callee_body_specializable(
-    expr: &SpecExpr,
-    self_sym: &SymbolId,
-    covered: &BTreeSet<(String, String)>,
-    cps_plan: &CpsPlan,
-    in_tail: bool,
-) -> bool {
-    match &expr.kind {
-        SpecExprKind::Box { expr: inner, .. }
-        | SpecExprKind::Unbox { expr: inner, .. }
-        | SpecExprKind::Lift(inner, _) => {
-            callee_body_specializable(inner, self_sym, covered, cps_plan, in_tail)
-        }
-        SpecExprKind::If(c, t, e) => {
-            !cps_plan.expr_may_suspend(c, covered)
-                && callee_body_specializable(t, self_sym, covered, cps_plan, in_tail)
-                && callee_body_specializable(e, self_sym, covered, cps_plan, in_tail)
-        }
-        SpecExprKind::Match(s, arms) => {
-            !cps_plan.expr_may_suspend(s, covered)
-                && arms.iter().all(|a| {
-                    a.guard
-                        .as_ref()
-                        .is_none_or(|g| !cps_plan.expr_may_suspend(g, covered))
-                        && callee_body_specializable(&a.body, self_sym, covered, cps_plan, in_tail)
-                })
-        }
-        SpecExprKind::Block(stmts, tail) => {
-            stmts.iter().all(|s| match s {
-                SpecStmt::Let { value, .. }
-                | SpecStmt::Var { value, .. }
-                | SpecStmt::Assign(_, value)
-                | SpecStmt::Expr(value)
-                | SpecStmt::Fun { value, .. } => !cps_plan.expr_may_suspend(value, covered),
-            }) && callee_body_specializable(tail, self_sym, covered, cps_plan, in_tail)
-        }
-        SpecExprKind::App { .. } => {
-            let (head, args) = split_app_chain(expr);
-            if args.iter().any(|a| cps_plan.expr_may_suspend(a, covered)) {
-                return false;
-            }
-            match &head.kind {
-                SpecExprKind::CallDirect { target, dicts }
-                    if dicts.is_empty() && target == self_sym =>
-                {
-                    in_tail
-                }
-                SpecExprKind::CallDirect { target, .. } => !cps_plan.fn_may_suspend(target),
-                SpecExprKind::Perform { effect, op, .. } => {
-                    covered.contains(&(effect.clone(), op.clone()))
-                }
-                _ => !cps_plan.expr_calls_cps_fn(expr) && !cps_plan.expr_may_suspend(expr, covered),
-            }
-        }
-        SpecExprKind::CallDirect { target, .. } => !cps_plan.fn_may_suspend(target),
-        _ => !cps_plan.expr_calls_cps_fn(expr) && !cps_plan.expr_may_suspend(expr, covered),
-    }
 }
 
 #[expect(

@@ -13,6 +13,8 @@ use std::ptr;
 
 use flick_ir::{Arm, Dict, Expr, ExprKind, IrType, Param, Pat, Span, Stmt, TypeRef};
 
+use crate::fast_hash::FastMap;
+
 use super::SpecializeError;
 use super::engine::Specializer;
 use super::ir::{SpecArm, SpecExpr, SpecExprKind, SpecParam, SpecStmt};
@@ -36,10 +38,10 @@ pub(crate) struct LowerCtx<'a, 'p> {
     /// Static dictionary substitutions for enclosing `Dict::Given` params.
     pub dict_env: BTreeMap<String, Dict>,
     /// Representation of locals in scope (`Unboxed(ty)` or `Boxed`).
-    pub local_reps: BTreeMap<String, ValueRep>,
+    pub local_reps: FastMap<String, ValueRep>,
     /// Local functions (`Stmt::Fun`) forced into boxed fallback.
-    pub boxed_local_funs: BTreeMap<String, bool>,
-    subst_cache: BTreeMap<usize, (TypeRef, TypeRef)>,
+    pub boxed_local_funs: FastMap<String, bool>,
+    subst_cache: FastMap<usize, (TypeRef, TypeRef)>,
 }
 
 impl<'a, 'p> LowerCtx<'a, 'p> {
@@ -54,9 +56,9 @@ impl<'a, 'p> LowerCtx<'a, 'p> {
             mode,
             type_subst,
             dict_env,
-            local_reps: BTreeMap::new(),
-            boxed_local_funs: BTreeMap::new(),
-            subst_cache: BTreeMap::new(),
+            local_reps: FastMap::default(),
+            boxed_local_funs: FastMap::default(),
+            subst_cache: FastMap::default(),
         }
     }
 
@@ -272,8 +274,9 @@ impl<'a, 'p> LowerCtx<'a, 'p> {
                 binder_reps,
             });
         }
-        let lowered_body = self.lower_expr(body)?;
+        let mut lowered_body = self.lower_expr(body)?;
         self.restore_locals(saved_all);
+        self.recover_lambda_body_rep(&mut lowered_body, params.len(), ty.as_ref());
         let rep = self.rep_for_ty(ty.as_ref());
         Ok(SpecExpr {
             kind: SpecExprKind::Lambda {

@@ -5,7 +5,7 @@
 
 use flick_backend::sha256;
 
-use crate::runtime_assets_files::{ALL_HEADERS, NATIVE_UNITS, WASM32_UNITS};
+use crate::runtime_assets_files::{ALL_HEADERS, NATIVE_UNITS, PAR_STREAM_FILES, WASM32_UNITS};
 
 const ARCHIVE_KIND: &str = "native-runtime-archive-v1";
 
@@ -62,6 +62,9 @@ impl RuntimeUsage {
     const DICT: u32 = 1 << 14;
     const JSON: u32 = 1 << 15;
     const HTTP: u32 = 1 << 16;
+    const SEQ: u32 = 1 << 17;
+    const TEST: u32 = 1 << 18;
+    const DURATION: u32 = 1 << 19;
 
     #[must_use]
     pub const fn empty() -> Self {
@@ -113,7 +116,17 @@ impl RuntimeUsage {
     }
 
     pub fn mark_par_stream(&mut self) {
-        self.0 |= Self::RC | Self::ARRAY | Self::PAR_STREAM;
+        self.0 |= Self::RC
+            | Self::UTF16
+            | Self::ARRAY
+            | Self::BYTES
+            | Self::POSIX
+            | Self::DICT
+            | Self::NUMERIC
+            | Self::BIGINT
+            | Self::DURATION
+            | Self::SEQ
+            | Self::PAR_STREAM;
     }
 
     pub fn mark_string_ops(&mut self) {
@@ -128,12 +141,45 @@ impl RuntimeUsage {
         self.0 |= Self::RC | Self::UTF16 | Self::DICT;
     }
 
+    pub fn mark_numeric(&mut self) {
+        self.0 |= Self::NUMERIC;
+    }
+
     pub fn mark_json(&mut self) {
-        self.0 |= Self::RC | Self::UTF16 | Self::ARRAY | Self::JSON;
+        self.0 |= Self::RC | Self::UTF16 | Self::ARRAY | Self::DICT | Self::BIGINT | Self::JSON;
     }
 
     pub fn mark_http(&mut self) {
         self.0 |= Self::RC | Self::UTF16 | Self::ARRAY | Self::JSON | Self::PAR_STREAM | Self::HTTP;
+    }
+
+    pub fn mark_seq(&mut self) {
+        self.0 |= Self::RC | Self::ARRAY | Self::SEQ;
+    }
+
+    pub fn mark_test(&mut self) {
+        self.mark_par_stream();
+        self.mark_json();
+        self.0 |= Self::TEST;
+    }
+
+    pub fn mark_duration(&mut self) {
+        self.0 |= Self::RC | Self::UTF16 | Self::BIGINT | Self::DURATION;
+    }
+
+    #[must_use]
+    pub const fn has_duration(self) -> bool {
+        (self.0 & Self::DURATION) != 0
+    }
+
+    #[must_use]
+    pub const fn has_test(self) -> bool {
+        (self.0 & Self::TEST) != 0
+    }
+
+    #[must_use]
+    pub const fn has_seq(self) -> bool {
+        (self.0 & Self::SEQ) != 0
     }
 
     #[must_use]
@@ -257,6 +303,10 @@ impl RuntimeUsage {
                 include_str!("../runtime/include/flick_native_bigint.h"),
             ),
             (
+                "runtime/include/flick_native_duration.h",
+                include_str!("../runtime/include/flick_native_duration.h"),
+            ),
+            (
                 "runtime/include/bigint_internal.h",
                 include_str!("../runtime/include/bigint_internal.h"),
             ),
@@ -267,6 +317,10 @@ impl RuntimeUsage {
             (
                 "runtime/include/flick_native_json.h",
                 include_str!("../runtime/include/flick_native_json.h"),
+            ),
+            (
+                "runtime/include/flick_native_schema.h",
+                include_str!("../runtime/include/flick_native_schema.h"),
             ),
             (
                 "runtime/include/flick_native_arena.h",
@@ -299,6 +353,10 @@ impl RuntimeUsage {
             (
                 "runtime/include/flick_native_par.h",
                 include_str!("../runtime/include/flick_native_par.h"),
+            ),
+            (
+                "runtime/include/flick_native_effect.h",
+                include_str!("../runtime/include/flick_native_effect.h"),
             ),
         ];
         if self.has_boundary() {
@@ -354,8 +412,18 @@ impl RuntimeUsage {
                 include_str!("../runtime/src/bigint_ops.c"),
             ));
         }
+        if self.has_duration() {
+            files.push((
+                "runtime/src/duration.c",
+                include_str!("../runtime/src/duration.c"),
+            ));
+        }
         if self.has_dict() {
             files.push(("runtime/src/dict.c", include_str!("../runtime/src/dict.c")));
+            files.push((
+                "runtime/src/dict_row.c",
+                include_str!("../runtime/src/dict_row.c"),
+            ));
         }
         if self.has_json() {
             files.push((
@@ -365,6 +433,42 @@ impl RuntimeUsage {
             files.push((
                 "runtime/src/json_parse.c",
                 include_str!("../runtime/src/json_parse.c"),
+            ));
+            files.push((
+                "runtime/src/json_v8_err.c",
+                include_str!("../runtime/src/json_v8_err.c"),
+            ));
+            files.push((
+                "runtime/src/json_patch.c",
+                include_str!("../runtime/src/json_patch.c"),
+            ));
+            files.push((
+                "runtime/src/schema_rt.c",
+                include_str!("../runtime/src/schema_rt.c"),
+            ));
+            files.push((
+                "runtime/src/schema_val_exp.c",
+                include_str!("../runtime/src/schema_val_exp.c"),
+            ));
+            files.push((
+                "runtime/src/schema_codec_ctor.c",
+                include_str!("../runtime/src/schema_codec_ctor.c"),
+            ));
+            files.push((
+                "runtime/src/schema_codec_enc.c",
+                include_str!("../runtime/src/schema_codec_enc.c"),
+            ));
+            files.push((
+                "runtime/src/schema_codec_dec.c",
+                include_str!("../runtime/src/schema_codec_dec.c"),
+            ));
+            files.push((
+                "runtime/src/schema_fln_enc.c",
+                include_str!("../runtime/src/schema_fln_enc.c"),
+            ));
+            files.push((
+                "runtime/src/schema_fln_dec.c",
+                include_str!("../runtime/src/schema_fln_dec.c"),
             ));
             files.push((
                 "runtime/src/fln_parse.c",
@@ -440,21 +544,21 @@ impl RuntimeUsage {
             ));
         }
         if self.has_par_stream() {
+            files.extend_from_slice(PAR_STREAM_FILES);
+        }
+        if self.has_seq() {
             files.push((
-                "runtime/include/flick_par_internal.h",
-                include_str!("../runtime/include/flick_par_internal.h"),
+                "runtime/include/flick_native_seq.h",
+                include_str!("../runtime/include/flick_native_seq.h"),
+            ));
+            files.push(("runtime/src/seq.c", include_str!("../runtime/src/seq.c")));
+            files.push((
+                "runtime/src/seq_push.c",
+                include_str!("../runtime/src/seq_push.c"),
             ));
             files.push((
-                "runtime/src/par_scope.c",
-                include_str!("../runtime/src/par_scope.c"),
-            ));
-            files.push((
-                "runtime/src/par_stream.c",
-                include_str!("../runtime/src/par_stream.c"),
-            ));
-            files.push((
-                "runtime/src/par_queue.c",
-                include_str!("../runtime/src/par_queue.c"),
+                "runtime/src/seq_cur.c",
+                include_str!("../runtime/src/seq_cur.c"),
             ));
         }
         if self.has_http() {
@@ -473,6 +577,36 @@ impl RuntimeUsage {
             files.push((
                 "runtime/src/host_http.c",
                 include_str!("../runtime/src/host_http.c"),
+            ));
+        }
+        if self.has_test() {
+            files.push((
+                "runtime/include/flick_native_test.h",
+                include_str!("../runtime/include/flick_native_test.h"),
+            ));
+            files.push((
+                "runtime/include/flick_test_internal.h",
+                include_str!("../runtime/include/flick_test_internal.h"),
+            ));
+            files.push((
+                "runtime/src/par_test_gen.c",
+                include_str!("../runtime/src/par_test_gen.c"),
+            ));
+            files.push((
+                "runtime/src/par_test_clock.c",
+                include_str!("../runtime/src/par_test_clock.c"),
+            ));
+            files.push((
+                "runtime/src/par_test_nodes.c",
+                include_str!("../runtime/src/par_test_nodes.c"),
+            ));
+            files.push((
+                "runtime/src/par_test_run.c",
+                include_str!("../runtime/src/par_test_run.c"),
+            ));
+            files.push((
+                "runtime/src/schema_arb_rt.c",
+                include_str!("../runtime/src/schema_arb_rt.c"),
             ));
         }
         files

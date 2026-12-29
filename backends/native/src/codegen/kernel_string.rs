@@ -255,7 +255,11 @@ impl FnLower<'_> {
             _ => None,
         });
         if matches!(lang, Some(Lang::BigInt)) {
-            return self.emit_bigint_to_string(val);
+            let digits = self.emit_bigint_to_string(val);
+            let n_lit = self.rt.emit_utf16_literal(self.mw, &mut self.fw, "n");
+            return self
+                .rt
+                .emit_utf16_concat_owned(self.mw, &mut self.fw, &digits, &n_lit);
         }
         if matches!(lang, Some(Lang::String)) {
             self.rt.require_string_ops(self.mw);

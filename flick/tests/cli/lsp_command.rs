@@ -53,7 +53,7 @@ let run user =
   \"𝄞π\" ++ greet user ++ show (count + \"x\")
 ";
 
-struct Lsp {
+pub struct Lsp {
     child: Child,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
@@ -61,7 +61,7 @@ struct Lsp {
 }
 
 impl Lsp {
-    fn start(dir: &Path) -> Lsp {
+    pub fn start(dir: &Path) -> Lsp {
         Self::start_with_env(dir, &[])
     }
 
@@ -119,11 +119,11 @@ impl Lsp {
         serde_json::from_slice(&body).expect("JSON")
     }
 
-    fn notify(&mut self, method: &str, params: &Value) {
+    pub fn notify(&mut self, method: &str, params: &Value) {
         self.send(&json!({ "jsonrpc": "2.0", "method": method, "params": params }));
     }
 
-    fn request(&mut self, method: &str, params: &Value) -> Value {
+    pub fn request(&mut self, method: &str, params: &Value) -> Value {
         self.request_with_notifications(method, params).0
     }
 
@@ -152,7 +152,7 @@ impl Lsp {
     }
 
     /// The diagnostics published for `uri` next.
-    fn diagnostics(&mut self, uri: &str) -> Vec<Value> {
+    pub fn diagnostics(&mut self, uri: &str) -> Vec<Value> {
         loop {
             let m = self.receive();
             if m["method"] == "textDocument/publishDiagnostics" && m["params"]["uri"] == uri {
@@ -164,7 +164,7 @@ impl Lsp {
         }
     }
 
-    fn close(mut self) {
+    pub fn close(mut self) {
         self.request("shutdown", &Value::Null);
         self.notify("exit", &Value::Null);
         assert_eq!(self.child.wait().expect("exit").code(), Some(0));

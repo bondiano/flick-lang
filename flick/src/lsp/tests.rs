@@ -313,6 +313,7 @@ mod inline;
 mod let_else;
 mod lexical_actions;
 mod orelse;
+mod session;
 
 #[test]
 fn result_block_lsp_hover_actions_and_edits_handle_utf16_without_stale_results() {

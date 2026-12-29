@@ -1,6 +1,6 @@
 //! Persistent `Trie` and `HashRing` kernel lowering for `flick/native` (`#2563`).
 
-use flick_backend_support::specialize::SpecExpr;
+use flick_backend_support::specialize::{SpecExpr, ValueRep};
 use flick_ir::{IrType, TypeRef};
 
 use super::expr::FnLower;
@@ -120,13 +120,22 @@ impl FnLower<'_> {
                     } else {
                         "128".to_owned()
                     };
+                    let key_fn = if !self.is_fallback_abi()
+                        && !matches!(raw_args[1].rep, ValueRep::Boxed)
+                        && let Some(kty) = raw_args[1].ty.as_ref()
+                        && self.fun_has_non_ptr_abi(kty)
+                    {
+                        self.emit_box_service_method(&evaled[1], kty)
+                    } else {
+                        evaled[1].clone()
+                    };
                     let out = self.fw.fresh_reg("hr.mk");
                     self.fw.emit(&format!(
                         "{out} = call ptr @flick_hashring_make_with_key(i32 {base_w}, ptr {})",
-                        evaled[1].repr
+                        key_fn.repr
                     ));
                     emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[0]);
-                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[1]);
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &key_fn);
                     return Some(LlvmVal::new(LlvmType::Ptr, out));
                 }
                 let base_w = if evaled[0].ty == LlvmType::I32 {

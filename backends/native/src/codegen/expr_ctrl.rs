@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use flick_backend_support::specialize::{SpecExpr, SpecHandler};
-use flick_ir::{Constructor, Span, TypeRef, cmp_utf16};
+use flick_ir::cmp_utf16;
 
 use super::CodegenError;
 use super::expr::{FnLower, LoopTarget, expand_direct_closure_captures};
@@ -187,6 +187,7 @@ impl FnLower<'_> {
         let lbl_done = self.fw.fresh_label("while.done");
         self.fw.emit_term(&format!("br label %{lbl_cond}"));
         self.fw.start_block(&lbl_cond);
+        self.emit_coop_interrupt_poll();
         let c = self.lower_expr_live(cond, &loop_live)?;
         let c = self.coerce(c, LlvmType::I1);
         self.emit_cond_br(&c.repr, &lbl_body, &lbl_done);
@@ -205,18 +206,27 @@ impl FnLower<'_> {
         Ok(LlvmVal::unit())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "lowers while/infinite/iterable ControlLoop with save/restore of shadowed loop IDs"
+    )]
     pub(super) fn lower_control_loop(
         &mut self,
         id: &str,
         cond: Option<&SpecExpr>,
         body: &SpecExpr,
+        iterable: bool,
         whole: &SpecExpr,
         live_after: &BTreeSet<String>,
     ) -> Result<LlvmVal, CodegenError> {
         let outer_snapshot: BTreeSet<String> = self.owned.keys().cloned().collect();
         self.loop_outer_owned.push(outer_snapshot);
         let arena_depth = self.active_arenas.len();
-        let loop_arena = self.enter_loop_arena(whole);
+        let loop_arena = if iterable {
+            None
+        } else {
+            self.enter_loop_arena(whole)
+        };
 
         let res_ty =
             llvm_type_of_rep_unboxed(self.program, self.catalog, &whole.rep, whole.ty.as_ref());
@@ -232,10 +242,14 @@ impl FnLower<'_> {
         let lbl_done = self.fw.fresh_label("cloop.done");
         let var_scope_depth = self.var_scopes.len();
         let local_region_depth = self.local_region_depth;
-        self.loops.insert(
+        let prev_loop = self.loops.insert(
             id.to_owned(),
             LoopTarget {
-                cond_lbl: lbl_cond.clone(),
+                cond_lbl: if iterable {
+                    lbl_done.clone()
+                } else {
+                    lbl_cond.clone()
+                },
                 exit_lbl: lbl_done.clone(),
                 res_slot: res_slot.clone(),
                 res_ty,
@@ -245,13 +259,18 @@ impl FnLower<'_> {
                 loop_arena_reg: loop_arena.clone(),
             },
         );
+        self.loop_stack.push((id.to_owned(), iterable));
         let mut loop_live = live_after.clone();
         if let Some(c) = cond {
             collect_used_locals(c, &self.direct_closures, &mut loop_live);
         }
         collect_used_locals(body, &self.direct_closures, &mut loop_live);
 
-        if let Some(cond_expr) = cond
+        let needs_nl = self.rt.profile.supports_posix_host
+            && super::expr_loop_scan::expr_has_loop_exit(body, Some(id), false);
+        if !iterable
+            && !needs_nl
+            && let Some(cond_expr) = cond
             && self.try_lower_specialized_while(
                 cond_expr,
                 body,
@@ -260,7 +279,7 @@ impl FnLower<'_> {
                 loop_arena.as_deref(),
             )?
         {
-            self.loops.remove(id);
+            self.restore_loop_target(id, prev_loop);
             self.exit_loop_arena_opt(loop_arena.as_deref());
             self.loop_outer_owned.pop();
             self.trim_owned(live_after);
@@ -272,24 +291,54 @@ impl FnLower<'_> {
             return Ok(LlvmVal::new(res_ty, out));
         }
 
-        self.fw.emit_term(&format!("br label %{lbl_cond}"));
-        self.fw.start_block(&lbl_cond);
-        if let Some(cond_expr) = cond {
-            let c = self.lower_expr_live(cond_expr, &loop_live)?;
-            let c = self.coerce(c, LlvmType::I1);
-            self.emit_cond_br(&c.repr, &lbl_body, &lbl_done);
+        if iterable {
+            if self.rt.profile.supports_posix_host {
+                self.iterable_loop_catch
+                    .push((id.to_owned(), res_slot.clone(), res_ty));
+            }
+            let body_val = self.lower_expr_live(body, &loop_live)?;
+            if self.rt.profile.supports_posix_host {
+                self.iterable_loop_catch.pop();
+            }
+            if !self.fw.terminated {
+                emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &body_val);
+                self.trim_owned(&BTreeSet::new());
+                self.fw.emit_term(&format!("br label %{lbl_done}"));
+            }
         } else {
-            self.fw.emit_term(&format!("br label %{lbl_body}"));
-        }
-        self.fw.start_block(&lbl_body);
-        let body_val = self.lower_expr_live(body, &loop_live)?;
-        if !self.fw.terminated {
-            emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &body_val);
-            self.trim_owned(&BTreeSet::new());
-            self.reset_loop_arena_opt(loop_arena.as_deref());
             self.fw.emit_term(&format!("br label %{lbl_cond}"));
+            self.fw.start_block(&lbl_cond);
+            self.emit_coop_interrupt_poll();
+            if let Some(cond_expr) = cond {
+                let c = self.lower_expr_live(cond_expr, &loop_live)?;
+                let c = self.coerce(c, LlvmType::I1);
+                self.emit_cond_br(&c.repr, &lbl_body, &lbl_done);
+            } else {
+                self.fw.emit_term(&format!("br label %{lbl_body}"));
+            }
+            self.fw.start_block(&lbl_body);
+            if needs_nl {
+                self.lower_nonlocal_control_loop_body(
+                    id,
+                    body,
+                    &lbl_cond,
+                    &lbl_done,
+                    &res_slot,
+                    res_ty,
+                    loop_arena.as_deref(),
+                    whole,
+                )?;
+            } else {
+                let body_val = self.lower_expr_live(body, &loop_live)?;
+                if !self.fw.terminated {
+                    emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &body_val);
+                    self.trim_owned(&BTreeSet::new());
+                    self.reset_loop_arena_opt(loop_arena.as_deref());
+                    self.fw.emit_term(&format!("br label %{lbl_cond}"));
+                }
+            }
         }
-        self.loops.remove(id);
+        self.restore_loop_target(id, prev_loop);
         self.fw.start_block(&lbl_done);
         self.exit_loop_arena_opt(loop_arena.as_deref());
         self.loop_outer_owned.pop();
@@ -302,64 +351,33 @@ impl FnLower<'_> {
         Ok(LlvmVal::new(res_ty, out))
     }
 
-    pub(super) fn lower_loop_exit(
-        &mut self,
-        id: &str,
-        value: Option<&SpecExpr>,
-        whole: &SpecExpr,
-    ) -> Result<LlvmVal, CodegenError> {
-        let Some(target) = self.loops.get(id) else {
-            return Err(CodegenError::at(
-                whole.span,
-                format!("loop exit references unknown loop `{id}`"),
-            ));
-        };
-        let cond_lbl = target.cond_lbl.clone();
-        let exit_lbl = target.exit_lbl.clone();
-        let res_slot = target.res_slot.clone();
-        let res_ty = target.res_ty;
-        let var_depth = target.var_scope_depth;
-        let inner_arena_depth = target.arena_depth + usize::from(target.loop_arena_reg.is_some());
-        let region_depth = target.local_region_depth;
-        let loop_arena_reg = target.loop_arena_reg.clone();
-        if let Some(val_expr) = value {
-            let v = self.lower_expr_live(val_expr, &BTreeSet::new())?;
-            let c = self.coerce(v, res_ty);
-            self.fw.emit(&format!(
-                "store {} {}, ptr {res_slot}",
-                res_ty.ir_name(),
-                c.repr
-            ));
-            self.trim_owned(&BTreeSet::new());
-            for scope_idx in (var_depth..self.var_scopes.len()).rev() {
-                let names = self.var_scopes[scope_idx].clone();
-                for name in names.iter().rev() {
-                    self.emit_release_var_slot(name);
-                }
-            }
-            self.emit_destroy_arenas_from(inner_arena_depth);
-            for _ in 0..self.local_region_depth.saturating_sub(region_depth) {
-                self.rt.require_array(self.mw);
-                self.fw.emit("call void @flick_local_region_exit()");
-            }
-            self.fw.emit_term(&format!("br label %{exit_lbl}"));
+    fn restore_loop_target(&mut self, id: &str, prev: Option<LoopTarget>) {
+        self.loop_stack.pop();
+        if let Some(p) = prev {
+            self.loops.insert(id.to_owned(), p);
         } else {
-            self.trim_owned(&BTreeSet::new());
-            for scope_idx in (var_depth..self.var_scopes.len()).rev() {
-                let names = self.var_scopes[scope_idx].clone();
-                for name in names.iter().rev() {
-                    self.emit_release_var_slot(name);
-                }
-            }
-            self.emit_destroy_arenas_from(inner_arena_depth);
-            for _ in 0..self.local_region_depth.saturating_sub(region_depth) {
-                self.rt.require_array(self.mw);
-                self.fw.emit("call void @flick_local_region_exit()");
-            }
-            self.reset_loop_arena_opt(loop_arena_reg.as_deref());
-            self.fw.emit_term(&format!("br label %{cond_lbl}"));
+            self.loops.remove(id);
         }
-        Ok(LlvmVal::new(res_ty, res_ty.zero_lit()))
+    }
+
+    pub(super) fn unwind_loop_exit_scopes(
+        &mut self,
+        var_depth: usize,
+        inner_arena_depth: usize,
+        region_depth: usize,
+    ) {
+        self.trim_owned(&BTreeSet::new());
+        for scope_idx in (var_depth..self.var_scopes.len()).rev() {
+            let names = self.var_scopes[scope_idx].clone();
+            for name in names.iter().rev() {
+                self.emit_release_var_slot(name);
+            }
+        }
+        self.emit_destroy_arenas_from(inner_arena_depth);
+        for _ in 0..self.local_region_depth.saturating_sub(region_depth) {
+            self.rt.require_array(self.mw);
+            self.fw.emit("call void @flick_local_region_exit()");
+        }
     }
 
     pub(super) fn lower_tuple(
@@ -368,18 +386,26 @@ impl FnLower<'_> {
         whole: &SpecExpr,
         live_after: &BTreeSet<String>,
     ) -> Result<LlvmVal, CodegenError> {
-        let mut live_vec = vec![BTreeSet::new(); elems.len()];
-        let mut acc = live_after.clone();
-        for i in (0..elems.len()).rev() {
-            live_vec[i].clone_from(&acc);
-            collect_used_locals(&elems[i], &self.direct_closures, &mut acc);
-        }
         let tmark = self.wasm_temps_mark();
         let mut vals = Vec::with_capacity(elems.len());
-        for (e, lv) in elems.iter().zip(&live_vec) {
-            let v = self.lower_expr_live(e, lv)?;
-            self.wasm_push_temp(&v);
-            vals.push(v);
+        if self.owned.is_empty() && live_after.is_empty() {
+            for e in elems {
+                let v = self.lower_expr_live(e, live_after)?;
+                self.wasm_push_temp(&v);
+                vals.push(v);
+            }
+        } else {
+            let mut live_vec = vec![BTreeSet::new(); elems.len()];
+            let mut acc = live_after.clone();
+            for i in (0..elems.len()).rev() {
+                live_vec[i].clone_from(&acc);
+                collect_used_locals(&elems[i], &self.direct_closures, &mut acc);
+            }
+            for (e, lv) in elems.iter().zip(&live_vec) {
+                let v = self.lower_expr_live(e, lv)?;
+                self.wasm_push_temp(&v);
+                vals.push(v);
+            }
         }
         self.wasm_truncate_temps(tmark);
         if let Some(t) = whole.ty.as_ref()
@@ -399,6 +425,14 @@ impl FnLower<'_> {
                 &coerced,
             ));
         }
+        if vals.len() <= super::unboxed::MAX_UNBOXED_FIELDS {
+            let boxed: Vec<LlvmVal> = vals
+                .into_iter()
+                .map(|v| self.coerce(v, LlvmType::Ptr))
+                .collect();
+            return Ok(self.emit_adt_arena_or_rc(whole, "0", &boxed));
+        }
+        let vals = self.coerce_large_tuple_vals(vals, elems, whole);
         Ok(self.emit_adt_arena_or_rc(whole, "0", &vals))
     }
 
@@ -408,28 +442,37 @@ impl FnLower<'_> {
         whole: &SpecExpr,
         live_after: &BTreeSet<String>,
     ) -> Result<LlvmVal, CodegenError> {
-        let mut live_vec = vec![BTreeSet::new(); fields.len()];
-        let mut acc = live_after.clone();
-        for i in (0..fields.len()).rev() {
-            live_vec[i].clone_from(&acc);
-            collect_used_locals(&fields[i].1, &self.direct_closures, &mut acc);
-        }
         let tmark = self.wasm_temps_mark();
-        let mut evaled: Vec<(String, LlvmVal)> = Vec::with_capacity(fields.len());
-        for ((label, expr), lv) in fields.iter().zip(&live_vec) {
-            let v = self.lower_expr_live(expr, lv)?;
-            self.wasm_push_temp(&v);
-            evaled.push((label.clone(), v));
+        let mut evaled: Vec<(String, LlvmVal, Option<flick_ir::TypeRef>)> =
+            Vec::with_capacity(fields.len());
+        if self.owned.is_empty() && live_after.is_empty() {
+            for (label, expr) in fields {
+                let v = self.lower_expr_live(expr, live_after)?;
+                self.wasm_push_temp(&v);
+                evaled.push((label.clone(), v, expr.ty.clone()));
+            }
+        } else {
+            let mut live_vec = vec![BTreeSet::new(); fields.len()];
+            let mut acc = live_after.clone();
+            for i in (0..fields.len()).rev() {
+                live_vec[i].clone_from(&acc);
+                collect_used_locals(&fields[i].1, &self.direct_closures, &mut acc);
+            }
+            for ((label, expr), lv) in fields.iter().zip(&live_vec) {
+                let v = self.lower_expr_live(expr, lv)?;
+                self.wasm_push_temp(&v);
+                evaled.push((label.clone(), v, expr.ty.clone()));
+            }
         }
         self.wasm_truncate_temps(tmark);
-        evaled.sort_by(|(a, _), (b, _)| cmp_utf16(a, b));
-        let vals: Vec<LlvmVal> = evaled.into_iter().map(|(_, v)| v).collect();
+        evaled.sort_by(|(a, _, _), (b, _, _)| cmp_utf16(a, b));
         if let Some(t) = whole.ty.as_ref()
             && let LlvmType::Agg(agg_id) = self.catalog.resolve_type(self.program, t)
         {
             let expected = self.catalog.get(agg_id).fields.clone();
-            let coerced: Vec<LlvmVal> = vals
+            let coerced: Vec<LlvmVal> = evaled
                 .into_iter()
+                .map(|(_, v, _)| v)
                 .zip(expected)
                 .map(|(v, fty)| self.coerce(v, fty))
                 .collect();
@@ -441,39 +484,12 @@ impl FnLower<'_> {
                 &coerced,
             ));
         }
+        if self.is_dict_record_expr(whole) {
+            return Ok(self.emit_record_or_service_dict(evaled, whole.ty.as_ref()));
+        }
+        let vals: Vec<LlvmVal> = evaled.into_iter().map(|(_, v, _)| v).collect();
+        let vals = self.coerce_large_record_vals(vals, whole);
         Ok(self.emit_adt_arena_or_rc(whole, "0", &vals))
-    }
-
-    pub(super) fn lower_nullary_ctor(
-        &mut self,
-        ctor: &Constructor,
-        expr_ty: Option<&TypeRef>,
-        span: Span,
-    ) -> Result<LlvmVal, CodegenError> {
-        let info = self
-            .registry
-            .lookup(&ctor.module, &ctor.name)
-            .cloned()
-            .ok_or_else(|| {
-                CodegenError::at(
-                    span,
-                    format!("unknown constructor `{}.{}`", ctor.module, ctor.name),
-                )
-            })?;
-        if info.is_enum {
-            return Ok(LlvmVal::new(LlvmType::I32, info.tag.to_string()));
-        }
-        let adt_ty = self.catalog.resolve_ctor_type(self.program, ctor, expr_ty);
-        if let LlvmType::Agg(agg_id) = adt_ty {
-            return Ok(emit_construct_unboxed(
-                self.catalog,
-                &mut self.fw,
-                agg_id,
-                info.tag,
-                &[],
-            ));
-        }
-        Ok(self.emit_static_nullary_adt(info.tag))
     }
 
     pub(super) fn lower_handle(
@@ -489,6 +505,9 @@ impl FnLower<'_> {
             super::handle_fast::try_lower_fast_handle(self, handler, whole, live_after)?
         {
             return Ok(fast);
+        }
+        if super::dyn_handle::is_dyn_handleable(handler, self.cps_plan) {
+            return super::dyn_handle::lower_dyn_handle(self, handler, whole, live_after);
         }
         super::cps_handle::lower_cps_handle(self, handler, whole, live_after)
     }

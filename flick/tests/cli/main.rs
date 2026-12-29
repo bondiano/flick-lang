@@ -10,6 +10,9 @@ mod common;
 
 // `pub`, as each was a crate root: what a file exports still counts as used
 pub mod agent_context;
+pub mod agent_guidance;
+pub mod agent_init;
+pub mod agent_json;
 pub mod backend_options;
 pub mod build_command;
 pub mod build_inputs;
@@ -47,6 +50,7 @@ pub mod fmt_command;
 pub mod forwarding_timing;
 pub mod help_command;
 pub mod lsp_command;
+pub mod mcp_command;
 pub mod migrate_command;
 pub mod module_store;
 pub mod pack_command;

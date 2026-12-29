@@ -2,7 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SpecParam, SpecPat, SpecStmt};
+use flick_backend_support::specialize::{
+    SpecExpr, SpecExprKind, SpecParam, SpecPat, SpecStmt, ValueRep,
+};
 
 use super::CodegenError;
 use super::closure::{lower_direct_lambda, lower_direct_lambda_named, lower_lambda_named};
@@ -25,13 +27,27 @@ impl FnLower<'_> {
         live_after: &BTreeSet<String>,
         tail_ret: Option<LlvmType>,
     ) -> Result<LlvmVal, CodegenError> {
+        if stmts.is_empty() {
+            return if let Some(expected_ret) = tail_ret {
+                self.lower_tail(tail, expected_ret)?;
+                Ok(LlvmVal::new(expected_ret, expected_ret.zero_lit()))
+            } else if self.direct_closures.is_empty() {
+                self.lower_expr_live(tail, live_after)
+            } else {
+                let mut tail_live = live_after.clone();
+                expand_direct_closure_captures(&mut tail_live, &self.direct_closures);
+                self.lower_expr_live(tail, &tail_live)
+            };
+        }
         let saved_locals = self.locals.clone();
         let saved_direct = self.direct_closures.clone();
         let saved_vars = self.vars.clone();
+        let saved_boxed_vars = self.boxed_vars.clone();
         let saved_dense = self.dense_scope.clone();
         let saved_arena_locals = self.arena_locals.clone();
         let saved_schemas = self.local_schemas.clone();
         let saved_codecs = self.local_codecs.clone();
+        let saved_lam_abis = self.local_lambda_abis.clone();
         let mut shadowed_owned: BTreeMap<String, LlvmVal> = BTreeMap::new();
         let mut block_locals: Vec<String> = Vec::new();
         let mut early_dropped_vars: BTreeSet<String> = BTreeSet::new();
@@ -96,23 +112,33 @@ impl FnLower<'_> {
             }
 
             // Recompute exact live_after for this statement taking newly registered
-            // `direct_closures` captures into account!
-            let mut exact_after = after_stmt.clone();
-            expand_direct_closure_captures(&mut exact_after, &self.direct_closures);
+            // `direct_closures` captures into account.
+            let mut expanded_after;
+            let exact_after: &BTreeSet<String> = if self.direct_closures.is_empty() {
+                after_stmt
+            } else {
+                expanded_after = after_stmt.clone();
+                expand_direct_closure_captures(&mut expanded_after, &self.direct_closures);
+                &expanded_after
+            };
 
-            self.lower_stmt_live(
+            self.lower_stmt_live_ctx(
                 stmt,
-                &exact_after,
+                &stmts[idx + 1..],
+                tail,
+                exact_after,
                 live_after,
                 &mut shadowed_owned,
                 &mut block_locals,
             )?;
             self.track_dense_stmt(stmt);
+            self.record_stmt_lambda_abi(stmt);
             if self.fw.terminated {
                 let _ = self.var_scopes.pop();
                 self.locals = saved_locals;
                 self.direct_closures = saved_direct;
                 self.vars = saved_vars;
+                self.boxed_vars = saved_boxed_vars;
                 self.dense_scope = saved_dense;
                 self.arena_locals = saved_arena_locals;
                 self.local_schemas = saved_schemas;
@@ -130,20 +156,10 @@ impl FnLower<'_> {
                 });
                 return Ok(LlvmVal::new(ty, ty.zero_lit()));
             }
-            // Immediately release any dead local whose last use was in this statement.
-            let mut keep_now = exact_after;
-            for b in &block_locals {
-                if !keep_now.contains(b) && self.owned.contains_key(b) {
-                    // Already dead; will be trimmed below.
-                }
-            }
-            expand_direct_closure_captures(&mut keep_now, &self.direct_closures);
-            self.trim_owned(&keep_now);
-            // Early-release dead managed block-local `var` slots (e.g. fused collection
-            // accumulators) so the next consumer sees `rc == 1` instead of `rc == 2`.
+            self.trim_owned(exact_after);
             if let Some(scope_vars) = self.var_scopes.last().cloned() {
                 for vname in scope_vars {
-                    if !keep_now.contains(vname.as_str())
+                    if !exact_after.contains(vname.as_str())
                         && !early_dropped_vars.contains(vname.as_str())
                         && let Some((slot, ty)) = self.vars.get(&vname).cloned()
                         && ty == LlvmType::Ptr
@@ -188,17 +204,15 @@ impl FnLower<'_> {
         self.locals = saved_locals;
         self.direct_closures = saved_direct;
         self.vars = saved_vars;
+        self.boxed_vars = saved_boxed_vars;
         self.dense_scope = saved_dense;
         self.arena_locals = saved_arena_locals;
         self.local_schemas = saved_schemas;
         self.local_codecs = saved_codecs;
+        self.local_lambda_abis = saved_lam_abis;
         Ok(res)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "statement dispatch covering Let (with arena-local tracking), Var, Assign, Expr, and Fun"
-    )]
     pub(super) fn lower_stmt_live(
         &mut self,
         stmt: &SpecStmt,
@@ -207,10 +221,40 @@ impl FnLower<'_> {
         shadowed_owned: &mut BTreeMap<String, LlvmVal>,
         block_locals: &mut Vec<String>,
     ) -> Result<(), CodegenError> {
+        let dummy_tail = SpecExpr {
+            kind: SpecExprKind::Lit(flick_ir::Lit::Unit),
+            span: flick_ir::Span::new(flick_ir::FileId::new(0), 0, 0),
+            ty: None,
+            rep: ValueRep::Boxed,
+        };
+        self.lower_stmt_live_ctx(
+            stmt,
+            &[],
+            &dummy_tail,
+            after_stmt,
+            after_block,
+            shadowed_owned,
+            block_locals,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "statement dispatch covering Let (with arena-local tracking), Var, Assign, Expr, and Fun"
+    )]
+    pub(super) fn lower_stmt_live_ctx(
+        &mut self,
+        stmt: &SpecStmt,
+        rest_stmts: &[SpecStmt],
+        block_tail: &SpecExpr,
+        after_stmt: &BTreeSet<String>,
+        after_block: &BTreeSet<String>,
+        shadowed_owned: &mut BTreeMap<String, LlvmVal>,
+        block_locals: &mut Vec<String>,
+    ) -> Result<(), CodegenError> {
         match stmt {
             SpecStmt::Let { pat, value, .. } => {
-                // Any outer variable shadowed by `pat` is NOT live after this statement
-                // unless referenced inside `value` (and if live after the block, we preserve it).
                 let mut binders = Vec::new();
                 collect_pat_binders(pat, &mut binders);
                 let mut val_live = after_stmt.clone();
@@ -221,10 +265,10 @@ impl FnLower<'_> {
                 }
                 let is_arena_rhs = self.is_arena_value_expr(value);
                 if let SpecPat::Bind(name) = pat {
-                    if let Some(sp) = self.resolve_schema_plan(value) {
+                    if let Some(sp) = self.resolve_schema_structural(value) {
                         self.local_schemas.insert(name.clone(), sp);
                     }
-                    if let Some(cp) = self.resolve_codec_plan(value) {
+                    if let Some(cp) = self.resolve_codec_structural(value) {
                         self.local_codecs.insert(name.clone(), cp);
                     }
                 }
@@ -252,6 +296,16 @@ impl FnLower<'_> {
                 let ty =
                     llvm_type_of_rep_unboxed(self.program, self.catalog, rep, value.ty.as_ref());
                 let coerced = self.coerce(val, ty);
+                if super::kernel_ref::var_is_captured_in_block(name, rest_stmts, block_tail) {
+                    let cell = self.emit_ref_make_typed(&coerced);
+                    self.stash_shadowed_local(name, after_block, shadowed_owned);
+                    self.vars.remove(name);
+                    self.boxed_vars.insert(name.clone(), ty);
+                    block_locals.push(name.clone());
+                    self.bind_local_owned(name.clone(), cell, after_stmt);
+                    return Ok(());
+                }
+                self.boxed_vars.remove(name);
                 let slot = self.fw.fresh_reg(&format!("slot_{name}"));
                 self.fw.emit_alloca(&slot, &ty.ir_name());
                 self.fw.emit(&format!(
@@ -266,6 +320,16 @@ impl FnLower<'_> {
                 Ok(())
             }
             SpecStmt::Assign(name, value) => {
+                if let Some(&ty) = self.boxed_vars.get(name)
+                    && let Some(cell) = self.locals.get(name).cloned()
+                {
+                    let mut val_live = after_stmt.clone();
+                    val_live.insert(name.clone());
+                    let val = self.lower_expr_live(value, &val_live)?;
+                    let coerced = self.coerce(val, ty);
+                    self.emit_ref_set_typed(&cell, &coerced);
+                    return Ok(());
+                }
                 let Some((slot, ty)) = self.vars.get(name).cloned() else {
                     return Err(CodegenError::at(
                         value.span,
@@ -329,8 +393,10 @@ impl FnLower<'_> {
                 dicts,
                 value,
                 ..
-            } if dicts.is_empty() => {
-                let val = if *rec && let Some((params, body)) = flatten_local_lambda(value) {
+            } => {
+                let val = if !dicts.is_empty() {
+                    self.lower_poly_local_fun(name, *rec, dicts, value, after_stmt)?
+                } else if *rec && let Some((params, body)) = flatten_local_lambda(value) {
                     lower_lambda_named(self, Some(name), &params, body, value, after_stmt)?
                 } else {
                     self.lower_expr_live(value, after_stmt)?
@@ -340,10 +406,6 @@ impl FnLower<'_> {
                 self.bind_local_owned(name.clone(), val, after_stmt);
                 Ok(())
             }
-            SpecStmt::Fun { value, .. } => Err(CodegenError::at(
-                value.span,
-                "polymorphic local function definitions with runtime dictionaries are not yet supported on native",
-            )),
         }
     }
 

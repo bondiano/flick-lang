@@ -1,6 +1,7 @@
 //! Builds explicit host `ToolchainStep` DAGs (`opt -> llc -> clang / wasm-ld`)
 //! and `BuildResult` outputs from an [`EmittedModule`] across one or more CGUs.
 
+use std::mem;
 use std::path::Path;
 
 use flick_backend::{
@@ -8,10 +9,10 @@ use flick_backend::{
     LaunchKind, OptionValue, Severity, StepOutput, Toolchain, ToolchainStep,
 };
 
+use super::metadata::{serialize_exports, serialize_sourcemap};
 use super::policy::{BuildPolicy, DebugInfoPolicy, LtoPolicy};
 use super::wasm_steps::append_wasm_link;
 use crate::codegen::EmittedModule;
-use crate::codegen::cgu::cgu_manifest_json;
 use crate::codegen::target::TargetKind;
 
 /// Bounded linker / `ThinLTO` thread pool size to prevent nested oversubscription.
@@ -48,7 +49,7 @@ pub(super) fn find_tool(request: &BuildRequest, id: &str) -> Result<Toolchain, V
 /// embedded C99 runtime slices, and the verified LLVM host toolchain step DAG.
 pub fn build_result(
     request: &BuildRequest,
-    emitted: &EmittedModule,
+    emitted: &mut EmittedModule,
     policy: &BuildPolicy,
     ir_only: bool,
     strip: bool,
@@ -57,7 +58,7 @@ pub fn build_result(
 ) -> Result<BuildResult, Vec<Diagnostic>> {
     let mut artifacts = Vec::with_capacity(emitted.cgus.len() + 2);
     let single = emitted.cgus.len() == 1;
-    for unit in &emitted.cgus {
+    for unit in &mut emitted.cgus {
         let id = if single {
             "ir".into()
         } else {
@@ -67,7 +68,7 @@ pub fn build_result(
             id,
             path: unit.filename.clone(),
             kind: ArtifactKind::Source,
-            bytes: unit.llvm_ir.as_bytes().to_vec(),
+            bytes: mem::take(&mut unit.llvm_ir).into_bytes(),
         });
     }
     artifacts.push(Artifact {
@@ -267,14 +268,8 @@ fn append_native_link(
                 cc_inputs.push(InputRef::Source(id.clone()));
             }
         }
-        if matches!(
-            rel_path.as_str(),
-            "runtime/src/par_stream.c"
-                | "runtime/src/par_scope.c"
-                | "runtime/src/par_queue.c"
-                | "runtime/src/host_http.c"
-                | "runtime/src/host_http_router.c"
-        ) {
+        if rel_path.starts_with("runtime/src/par_") || rel_path.starts_with("runtime/src/host_http")
+        {
             cc_args.push("-pthread".into());
         }
         cc_args.extend([
@@ -357,9 +352,18 @@ fn append_native_link(
             kind: ArtifactKind::Executable,
         }],
     });
+    let is_test = !request.test_roots.is_empty();
     launches.push(Launch {
-        name: "main".into(),
-        kind: LaunchKind::Run,
+        name: if is_test {
+            "test".into()
+        } else {
+            "main".into()
+        },
+        kind: if is_test {
+            LaunchKind::Test
+        } else {
+            LaunchKind::Run
+        },
         artifact: "exe".into(),
         runtime: None,
         runtime_arguments: Vec::new(),
@@ -370,6 +374,9 @@ fn append_native_link(
 }
 
 fn native_executable_name(request: &BuildRequest) -> String {
+    if !request.test_roots.is_empty() {
+        return "flick-test".into();
+    }
     if let Some(entry) = request.entries.first()
         && !entry.name.is_empty()
         && entry.name != "main"
@@ -500,83 +507,4 @@ fn build_ir_and_obj_steps(
     }
 
     Ok((steps, link_inputs))
-}
-
-fn serialize_exports(
-    emitted: &EmittedModule,
-    policy: &BuildPolicy,
-    wasm_async_callbacks: bool,
-) -> Vec<u8> {
-    let entries: Vec<serde_json::Value> = emitted
-        .exports
-        .iter()
-        .map(|e| {
-            serde_json::json!({
-                "export_name": e.export_name,
-                "module": e.flick_module,
-                "name": e.flick_name,
-                "llvm_symbol": e.llvm_symbol,
-                "params": e.params,
-                "ret": e.ret,
-            })
-        })
-        .collect();
-    let imports: Vec<serde_json::Value> = emitted
-        .wasm_imports
-        .iter()
-        .map(|imp| {
-            serde_json::json!({
-                "module": imp.module,
-                "name": imp.name,
-                "llvm_symbol": imp.llvm_symbol,
-                "params": imp.params,
-                "ret": imp.ret,
-            })
-        })
-        .collect();
-    let doc = serde_json::json!({
-        "triple": emitted.profile.triple,
-        "platform": emitted.profile.platform,
-        "datalayout": emitted.profile.datalayout,
-        "simd_feature": emitted.profile.simd.as_str(),
-        "has_main_entry": emitted.has_main_entry,
-        "build_policy": policy.to_json(),
-        "vm_profile": emitted.vm_profile_summary,
-        "cgu_plan": cgu_manifest_json(emitted.cgu_mode, &emitted.cgus),
-        "pipeline_fusion": emitted.fusion_report.to_json(),
-        "wasm_cabi": emitted.runtime_usage.has_wasm_cabi(),
-        "wasm_async_callbacks": wasm_async_callbacks,
-        "runtime_slices": {
-            "rc": emitted.runtime_usage.has_rc(),
-            "utf16": emitted.runtime_usage.has_utf16(),
-            "array": emitted.runtime_usage.has_array(),
-            "bytes": emitted.runtime_usage.has_bytes(),
-            "collections": emitted.runtime_usage.has_collections(),
-            "effects": emitted.runtime_usage.has_effects(),
-            "arena": emitted.runtime_usage.has_arena(),
-            "numeric": emitted.runtime_usage.has_numeric(),
-            "posix": emitted.runtime_usage.has_posix(),
-            "par_stream": emitted.runtime_usage.has_par_stream(),
-            "wasm_cabi": emitted.runtime_usage.has_wasm_cabi(),
-        },
-        "imports": imports,
-        "exports": entries,
-    });
-    serde_json::to_vec_pretty(&doc).unwrap_or_default()
-}
-
-fn serialize_sourcemap(emitted: &EmittedModule) -> Vec<u8> {
-    let entries: Vec<serde_json::Value> = emitted
-        .source_map
-        .iter()
-        .map(|e| {
-            serde_json::json!({
-                "symbol": e.symbol,
-                "file": e.file,
-                "line": e.line,
-                "column": e.column,
-            })
-        })
-        .collect();
-    serde_json::to_vec_pretty(&serde_json::json!({ "mappings": entries })).unwrap_or_default()
 }

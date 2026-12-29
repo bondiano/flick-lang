@@ -54,41 +54,52 @@ impl ProgramSummaries {
             call_edges.insert(sym.clone(), edges);
         }
 
-        loop {
-            let mut changed = false;
-            for (sym, edges) in &call_edges {
-                if direct_effects.get(sym).copied().unwrap_or(true) {
-                    continue;
-                }
-                if edges
-                    .iter()
-                    .any(|callee| direct_effects.get(callee).copied().unwrap_or(true))
+        let mut rev_callers: BTreeMap<&SymbolId, Vec<&SymbolId>> = BTreeMap::new();
+        let mut worklist: Vec<&SymbolId> = Vec::new();
+        for (sym, edges) in &call_edges {
+            if direct_effects.get(sym).copied().unwrap_or(true) {
+                worklist.push(sym);
+            }
+            for callee in edges {
+                rev_callers.entry(callee).or_default().push(sym);
+                if !direct_effects.contains_key(callee)
+                    && !direct_effects.get(sym).copied().unwrap_or(true)
                 {
                     direct_effects.insert(sym.clone(), true);
-                    changed = true;
+                    worklist.push(sym);
                 }
             }
-            if !changed {
-                break;
+        }
+        while let Some(eff_callee) = worklist.pop() {
+            if let Some(callers) = rev_callers.get(eff_callee) {
+                for &caller in callers {
+                    if !direct_effects.get(caller).copied().unwrap_or(true) {
+                        direct_effects.insert(caller.clone(), true);
+                        worklist.push(caller);
+                    }
+                }
             }
         }
 
         let mut factory_cycles = BTreeSet::new();
-        for start in program.definitions.keys() {
-            if reaches_target(start, start, &call_edges) {
-                factory_cycles.insert(start.clone());
-            }
-        }
-
         let mut defs = BTreeMap::new();
         for (sym, def) in &program.definitions {
             let (arity, param_tys, ret_ty) = extract_def_signature(def);
             let may_suspend_or_effect = direct_effects.get(sym).copied().unwrap_or(true);
-            let is_factory = !may_suspend_or_effect
-                && !factory_cycles.contains(sym)
+            let candidate_factory = !may_suspend_or_effect
                 && def.mode == DefMode::Specialized
                 && def.runtime_dicts.is_empty()
                 && looks_like_closure_factory(&def.body);
+            let is_factory = if candidate_factory {
+                if reaches_target(sym, sym, &call_edges) {
+                    factory_cycles.insert(sym.clone());
+                    false
+                } else {
+                    true
+                }
+            } else {
+                false
+            };
             let worker_def = if !may_suspend_or_effect
                 && def.mode == DefMode::Specialized
                 && def.runtime_dicts.is_empty()

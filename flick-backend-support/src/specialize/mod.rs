@@ -76,9 +76,9 @@ pub use types::{
 
 /// Configuration and budgets for [`specialize`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(
+#[expect(
     clippy::struct_excessive_bools,
-    reason = "one per property of a backend"
+    reason = "independent orthogonal specialization flags configured per backend"
 )]
 pub struct SpecializeConfig {
     /// Maximum number of distinct specialized instances allowed across the
@@ -102,6 +102,11 @@ pub struct SpecializeConfig {
     /// `compare`, `hash` and `show` of a known record or tuple type become
     /// code over its fields, as `eq` always does.
     pub uniform_cells: bool,
+    /// When `true`, polymorphic specializations beyond `max_instances` fall
+    /// back to uniform boxed `$boxed` definitions instead of returning
+    /// [`SpecializeError::BudgetExceeded`], and monomorphic definitions remain
+    /// unrestricted.
+    pub fallback_on_budget: bool,
 }
 
 impl Default for SpecializeConfig {
@@ -113,6 +118,7 @@ impl Default for SpecializeConfig {
             retain_fallback_bodies: true,
             compute_layouts: true,
             uniform_cells: false,
+            fallback_on_budget: false,
         }
     }
 }

@@ -470,6 +470,15 @@ flick_utf16_t *flick_utf16_quote_json(const flick_utf16_t *str) {
             out_len += 2u;
         } else if (c < 0x20u) {
             out_len += 6u;
+        } else if (c >= 0xD800u && c <= 0xDBFFu) {
+            if (i + 1u < len && src[i + 1u] >= 0xDC00u && src[i + 1u] <= 0xDFFFu) {
+                out_len += 2u;
+                i += 1u;
+            } else {
+                out_len += 6u;
+            }
+        } else if (c >= 0xDC00u && c <= 0xDFFFu) {
+            out_len += 6u;
         } else {
             out_len += 1u;
         }
@@ -497,6 +506,24 @@ flick_utf16_t *flick_utf16_quote_json(const flick_utf16_t *str) {
             *dst++ = '\\'; *dst++ = 't';
         } else if (c < 0x20u) {
             *dst++ = '\\'; *dst++ = 'u'; *dst++ = '0'; *dst++ = '0';
+            *dst++ = (uint16_t)(uint8_t)hex[(c >> 4u) & 0xFu];
+            *dst++ = (uint16_t)(uint8_t)hex[c & 0xFu];
+        } else if (c >= 0xD800u && c <= 0xDBFFu) {
+            if (i + 1u < len && src[i + 1u] >= 0xDC00u && src[i + 1u] <= 0xDFFFu) {
+                *dst++ = c;
+                *dst++ = src[i + 1u];
+                i += 1u;
+            } else {
+                *dst++ = '\\'; *dst++ = 'u';
+                *dst++ = (uint16_t)(uint8_t)hex[(c >> 12u) & 0xFu];
+                *dst++ = (uint16_t)(uint8_t)hex[(c >> 8u) & 0xFu];
+                *dst++ = (uint16_t)(uint8_t)hex[(c >> 4u) & 0xFu];
+                *dst++ = (uint16_t)(uint8_t)hex[c & 0xFu];
+            }
+        } else if (c >= 0xDC00u && c <= 0xDFFFu) {
+            *dst++ = '\\'; *dst++ = 'u';
+            *dst++ = (uint16_t)(uint8_t)hex[(c >> 12u) & 0xFu];
+            *dst++ = (uint16_t)(uint8_t)hex[(c >> 8u) & 0xFu];
             *dst++ = (uint16_t)(uint8_t)hex[(c >> 4u) & 0xFu];
             *dst++ = (uint16_t)(uint8_t)hex[c & 0xFu];
         } else {

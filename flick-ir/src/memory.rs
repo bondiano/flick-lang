@@ -9,7 +9,7 @@
 //! particular, a serialized typed [`crate::Program`] does not yet contain
 //! these blocks. See `docs/formal/memory.md` for the implementation boundary.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::{error, fmt, iter};
 
 use serde::{Deserialize, Serialize};

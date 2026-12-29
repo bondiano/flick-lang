@@ -1,7 +1,7 @@
 //! Independent structural and integrity validation for [`TypedMemoryProgram`].
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::{error, fmt};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::{error, fmt, ptr};
 
 use super::super::evidence::validate_memory_ownership;
 use super::super::{
@@ -162,20 +162,60 @@ pub fn validate_typed_memory_program_with_externals(
     validate_header(typed)?;
     validate_program_with_externals(&typed.program, external_globals)
         .map_err(TypedMemoryError::Memory)?;
-    validate_global_types(typed, external_globals)?;
+    let mut valid_types: HashSet<usize> = HashSet::new();
+    validate_global_types(typed, external_globals, &mut valid_types)?;
 
-    let mut code_instructions: BTreeMap<CodeId, Vec<&Instruction>> = BTreeMap::new();
-    let mut code_locals: BTreeMap<CodeId, BTreeSet<Local>> = BTreeMap::new();
-    for (&code, func) in &typed.program.functions {
-        let mut instrs = Vec::new();
-        let mut locals: BTreeSet<Local> = func.params.iter().copied().collect();
-        collect_preorder(&func.body, &mut instrs, &mut locals);
-        code_instructions.insert(code, instrs);
-        code_locals.insert(code, locals);
+    let mut need_instrs: HashSet<CodeId> = HashSet::new();
+    let mut need_locals: HashSet<CodeId> = HashSet::new();
+    for &(code, _) in typed.local_facts.keys() {
+        need_locals.insert(code);
+    }
+    for &(code, _) in typed.ownership_evidence.keys() {
+        need_instrs.insert(code);
+    }
+    for (&(code, _), fact) in &typed.suspension_sites {
+        need_instrs.insert(code);
+        if !fact.live_locals.is_empty() {
+            need_locals.insert(code);
+        }
     }
 
-    validate_signatures(typed)?;
-    validate_identities_and_locals(typed, &code_locals)?;
+    let mut code_instructions: HashMap<CodeId, Vec<&Instruction>> =
+        HashMap::with_capacity(need_instrs.len());
+    let mut code_locals: HashMap<CodeId, HashSet<Local>> =
+        HashMap::with_capacity(need_locals.len());
+    for &code in need_instrs.iter().chain(&need_locals) {
+        if code_instructions.contains_key(&code)
+            && (!need_locals.contains(&code) || code_locals.contains_key(&code))
+        {
+            continue;
+        }
+        let Some(func) = typed.program.functions.get(&code) else {
+            continue;
+        };
+        let want_i = need_instrs.contains(&code);
+        let want_l = need_locals.contains(&code);
+        let mut instrs = Vec::new();
+        let mut locals: HashSet<Local> = if want_l {
+            func.params.iter().copied().collect()
+        } else {
+            HashSet::new()
+        };
+        collect_preorder(
+            &func.body,
+            want_i.then_some(&mut instrs),
+            want_l.then_some(&mut locals),
+        );
+        if want_i {
+            code_instructions.insert(code, instrs);
+        }
+        if want_l {
+            code_locals.insert(code, locals);
+        }
+    }
+
+    validate_signatures(typed, &mut valid_types)?;
+    validate_identities_and_locals(typed, &code_locals, &mut valid_types)?;
     validate_ownership_sites(typed, &code_instructions)?;
     validate_suspension_sites(typed, &code_instructions, &code_locals)?;
     Ok(())
@@ -206,15 +246,16 @@ fn validate_header(typed: &TypedMemoryProgram) -> Result<(), TypedMemoryError> {
 fn validate_global_types(
     typed: &TypedMemoryProgram,
     external_globals: &BTreeSet<Name>,
+    valid_types: &mut HashSet<usize>,
 ) -> Result<(), TypedMemoryError> {
-    let known_globals: BTreeSet<&Name> = typed
+    let known_globals: HashSet<&Name> = typed
         .program
         .globals
         .iter()
         .map(|g| &g.name)
         .chain(external_globals.iter())
         .collect();
-    let mut seen_global_types = BTreeSet::new();
+    let mut seen_global_types = HashSet::with_capacity(typed.global_types.len());
     for entry in &typed.global_types {
         if !known_globals.contains(&entry.name) {
             return Err(TypedMemoryError::UnknownGlobal(entry.name.clone()));
@@ -222,15 +263,20 @@ fn validate_global_types(
         if !seen_global_types.insert(&entry.name) {
             return Err(TypedMemoryError::DuplicateGlobalType(entry.name.clone()));
         }
-        validate_type_ref(&entry.ty).map_err(|reason| TypedMemoryError::InvalidType {
-            context: format!("global `{}.{}`", entry.name.module, entry.name.name),
-            reason,
+        validate_type_ref(&entry.ty, valid_types).map_err(|reason| {
+            TypedMemoryError::InvalidType {
+                context: format!("global `{}.{}`", entry.name.module, entry.name.name),
+                reason,
+            }
         })?;
     }
     Ok(())
 }
 
-fn validate_signatures(typed: &TypedMemoryProgram) -> Result<(), TypedMemoryError> {
+fn validate_signatures(
+    typed: &TypedMemoryProgram,
+    valid_types: &mut HashSet<usize>,
+) -> Result<(), TypedMemoryError> {
     for (&code, sig) in &typed.signatures {
         let Some(func) = typed.program.functions.get(&code) else {
             return Err(TypedMemoryError::UnknownCode(code));
@@ -252,14 +298,16 @@ fn validate_signatures(typed: &TypedMemoryProgram) -> Result<(), TypedMemoryErro
                 });
             }
             if let Some(ty) = &param.ty {
-                validate_type_ref(ty).map_err(|reason| TypedMemoryError::InvalidType {
-                    context: format!("code {code} param {index}"),
-                    reason,
+                validate_type_ref(ty, valid_types).map_err(|reason| {
+                    TypedMemoryError::InvalidType {
+                        context: format!("code {code} param {index}"),
+                        reason,
+                    }
                 })?;
             }
         }
         if let Some(ty) = &sig.result {
-            validate_type_ref(ty).map_err(|reason| TypedMemoryError::InvalidType {
+            validate_type_ref(ty, valid_types).map_err(|reason| TypedMemoryError::InvalidType {
                 context: format!("code {code} result"),
                 reason,
             })?;
@@ -270,7 +318,8 @@ fn validate_signatures(typed: &TypedMemoryProgram) -> Result<(), TypedMemoryErro
 
 fn validate_identities_and_locals(
     typed: &TypedMemoryProgram,
-    code_locals: &BTreeMap<CodeId, BTreeSet<Local>>,
+    code_locals: &HashMap<CodeId, HashSet<Local>>,
+    valid_types: &mut HashSet<usize>,
 ) -> Result<(), TypedMemoryError> {
     for &code in typed.code_identities.keys() {
         if !typed.program.functions.contains_key(&code) {
@@ -285,7 +334,7 @@ fn validate_identities_and_locals(
             return Err(TypedMemoryError::UnknownLocal { code, local });
         }
         if let Some(ty) = &fact.ty {
-            validate_type_ref(ty).map_err(|reason| TypedMemoryError::InvalidType {
+            validate_type_ref(ty, valid_types).map_err(|reason| TypedMemoryError::InvalidType {
                 context: format!("code {code} local {local}"),
                 reason,
             })?;
@@ -296,7 +345,7 @@ fn validate_identities_and_locals(
 
 fn validate_ownership_sites(
     typed: &TypedMemoryProgram,
-    code_instructions: &BTreeMap<CodeId, Vec<&Instruction>>,
+    code_instructions: &HashMap<CodeId, Vec<&Instruction>>,
 ) -> Result<(), TypedMemoryError> {
     if typed.target_profile.require_ownership_evidence
         && !typed.program.functions.is_empty()
@@ -330,8 +379,8 @@ fn validate_ownership_sites(
 
 fn validate_suspension_sites(
     typed: &TypedMemoryProgram,
-    code_instructions: &BTreeMap<CodeId, Vec<&Instruction>>,
-    code_locals: &BTreeMap<CodeId, BTreeSet<Local>>,
+    code_instructions: &HashMap<CodeId, Vec<&Instruction>>,
+    code_locals: &HashMap<CodeId, HashSet<Local>>,
 ) -> Result<(), TypedMemoryError> {
     if typed.target_profile.require_suspension_facts
         && !typed.program.functions.is_empty()
@@ -345,9 +394,6 @@ fn validate_suspension_sites(
         let Some(instrs) = code_instructions.get(&code) else {
             return Err(TypedMemoryError::UnknownCode(code));
         };
-        let Some(locals) = code_locals.get(&code) else {
-            return Err(TypedMemoryError::UnknownCode(code));
-        };
         if index >= instrs.len() {
             return Err(TypedMemoryError::InvalidSuspensionSite {
                 code,
@@ -355,13 +401,18 @@ fn validate_suspension_sites(
                 reason: "suspension site index out of range",
             });
         }
-        for &local in &fact.live_locals {
-            if !locals.contains(&local) {
-                return Err(TypedMemoryError::InvalidSuspensionSite {
-                    code,
-                    index,
-                    reason: "live local is not defined in this function",
-                });
+        if !fact.live_locals.is_empty() {
+            let Some(locals) = code_locals.get(&code) else {
+                return Err(TypedMemoryError::UnknownCode(code));
+            };
+            for &local in &fact.live_locals {
+                if !locals.contains(&local) {
+                    return Err(TypedMemoryError::InvalidSuspensionSite {
+                        code,
+                        index,
+                        reason: "live local is not defined in this function",
+                    });
+                }
             }
         }
         for &target in &fact.unwind_targets {
@@ -399,15 +450,19 @@ fn validate_suspension_sites(
 
 fn collect_preorder<'a>(
     block: &'a Block,
-    instrs: &mut Vec<&'a Instruction>,
-    locals: &mut BTreeSet<Local>,
+    mut instrs: Option<&mut Vec<&'a Instruction>>,
+    mut locals: Option<&mut HashSet<Local>>,
 ) {
     let mut stack = vec![block];
     while let Some(current) = stack.pop() {
         for instr in &current.instructions {
-            instrs.push(instr);
-            if let Instruction::Let { binding, .. } = instr {
-                locals.insert(*binding);
+            if let Some(out) = instrs.as_deref_mut() {
+                out.push(instr);
+            }
+            if let Some(loc) = locals.as_deref_mut()
+                && let Instruction::Let { binding, .. } = instr
+            {
+                loc.insert(*binding);
             }
         }
         if let Exit::Branch { then_, else_, .. } = &current.exit {
@@ -417,60 +472,71 @@ fn collect_preorder<'a>(
     }
 }
 
-fn validate_type_ref(ty: &TypeRef) -> Result<(), &'static str> {
+fn validate_type_ref(ty: &TypeRef, valid: &mut HashSet<usize>) -> Result<(), &'static str> {
+    let key = ptr::from_ref::<IrType>(&**ty) as usize;
+    if valid.contains(&key) {
+        return Ok(());
+    }
     match &**ty {
         IrType::Named { module, name, args } => {
             if module.is_empty() || name.is_empty() {
                 return Err("named type requires non-empty module and name");
             }
             for arg in args {
-                validate_type_ref(arg)?;
+                validate_type_ref(arg, valid)?;
             }
-            Ok(())
         }
         IrType::Var(name) => {
             if name.is_empty() {
                 return Err("type variable name must not be empty");
             }
-            Ok(())
         }
         IrType::App { head, args } => {
             if args.is_empty() {
                 return Err("type application requires at least one argument");
             }
-            validate_type_ref(head)?;
+            validate_type_ref(head, valid)?;
             for arg in args {
-                validate_type_ref(arg)?;
+                validate_type_ref(arg, valid)?;
             }
-            Ok(())
         }
         IrType::Fun { param, result, .. } => {
-            validate_type_ref(param)?;
-            validate_type_ref(result)
+            validate_type_ref(param, valid)?;
+            validate_type_ref(result, valid)?;
         }
         IrType::Tuple(elems) => {
             for elem in elems {
-                validate_type_ref(elem)?;
+                validate_type_ref(elem, valid)?;
             }
-            Ok(())
         }
         IrType::Record { fields, tail } => {
-            let mut seen = BTreeSet::new();
-            for (label, field_ty) in fields {
-                if label.is_empty() {
-                    return Err("record field label must not be empty");
+            if fields.len() <= 8 {
+                for (i, (label, field_ty)) in fields.iter().enumerate() {
+                    if label.is_empty() {
+                        return Err("record field label must not be empty");
+                    }
+                    if fields[..i].iter().any(|(prev, _)| prev == label) {
+                        return Err("duplicate record field label");
+                    }
+                    validate_type_ref(field_ty, valid)?;
                 }
-                if !seen.insert(label.as_str()) {
-                    return Err("duplicate record field label");
+            } else {
+                let mut seen = HashSet::with_capacity(fields.len());
+                for (label, field_ty) in fields {
+                    if label.is_empty() {
+                        return Err("record field label must not be empty");
+                    }
+                    if !seen.insert(label.as_str()) {
+                        return Err("duplicate record field label");
+                    }
+                    validate_type_ref(field_ty, valid)?;
                 }
-                validate_type_ref(field_ty)?;
             }
             if let Some(tail_var) = tail
                 && tail_var.is_empty()
             {
                 return Err("record row tail variable must not be empty");
             }
-            Ok(())
         }
         IrType::Forall {
             vars,
@@ -487,10 +553,10 @@ fn validate_type_ref(ty: &TypeRef) -> Result<(), &'static str> {
                     return Err("constraint requires non-empty class identity");
                 }
                 for arg in &constraint.args {
-                    validate_type_ref(arg)?;
+                    validate_type_ref(arg, valid)?;
                 }
             }
-            validate_type_ref(body)
+            validate_type_ref(body, valid)?;
         }
         IrType::Exists {
             binder,
@@ -500,8 +566,10 @@ fn validate_type_ref(ty: &TypeRef) -> Result<(), &'static str> {
             if binder.is_empty() {
                 return Err("existential binder must not be empty");
             }
-            validate_type_ref(contract)?;
-            validate_type_ref(body)
+            validate_type_ref(contract, valid)?;
+            validate_type_ref(body, valid)?;
         }
     }
+    valid.insert(key);
+    Ok(())
 }

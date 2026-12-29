@@ -21,6 +21,7 @@ pub fn members(args: &CommandArguments) -> Result<Option<Vec<String>>, Outcome> 
     let projectless = matches!(
         args.cmd,
         Commands::Lsp(_)
+            | Commands::Mcp(_)
             | Commands::Repl(_)
             | Commands::InspectBatch(_)
             | Commands::PrepareBuiltins { .. }

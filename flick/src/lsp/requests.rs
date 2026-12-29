@@ -2,24 +2,19 @@
 //! fixes and formatting, answered from the current analysis; built-in
 //! modules are materialized as read-only `.fl` files for every editor.
 
-use std::collections::hash_map::DefaultHasher;
 use std::fs;
-use std::hash::{Hash, Hasher};
-use std::io;
 use std::path::{Path, PathBuf};
-use std::process;
 use std::sync::Arc;
 
 use flick_core::diagnostics::Edit;
-use flick_core::ide::{CompletionKind, Ide, Location, TOKEN_TYPES, Target};
+use flick_core::ide::{CompletionKind, Ide, Location, TOKEN_TYPES};
 use flick_core::source::{FileId, SourceMap};
 use flick_core::syntax::{kind::SyntaxKind as K, lexer};
-use flick_core::types::builtin_sources;
 use serde_json::{Value, json};
 
+use super::location::location;
 use super::{
-    BUILTIN_DIR, Context, Server, Snapshot, analyze, builtin_index, features, lsp_diagnostic,
-    protocol,
+    Context, Server, Snapshot, analyze, builtin_index, features, lsp_diagnostic, protocol,
 };
 use crate::fln_files;
 
@@ -140,6 +135,7 @@ impl Server {
             }
             _ => {}
         }
+        let writes = self.writes;
         let snapshot = self.snapshot_for(&path);
         let Some(file) = snapshot.file(&path) else {
             return Ok(Value::Null);
@@ -169,17 +165,21 @@ impl Server {
             "textDocument/signatureHelp" => Ok(features::signature_help(&ide, file, offset)),
             "textDocument/typeDefinition" => ide
                 .type_definition(file, offset)
-                .map_or(Ok(Value::Null), |l| location(snapshot, &l)),
+                .map_or(Ok(Value::Null), |l| location(snapshot, &l, writes)),
             "textDocument/definition" => {
                 // a label of a record no alias is shown to be leads to each
                 // record type with its fields
                 let fields = ide.field_definitions(file, offset);
                 if fields.len() > 1 {
-                    let found: Result<Vec<Value>, _> =
-                        fields.iter().map(|l| location(snapshot, l)).collect();
+                    let found: Result<Vec<Value>, _> = fields
+                        .iter()
+                        .map(|l| location(snapshot, l, writes))
+                        .collect();
                     return found.map(Value::Array);
                 }
-                definition(snapshot, &ide, file, offset, fields.into_iter().next())
+                let field = fields.into_iter().next();
+                definition(snapshot, &ide, file, offset, field)
+                    .map_or(Ok(Value::Null), |l| location(snapshot, &l, writes))
             }
             "textDocument/prepareRename" => {
                 let (_, (s, e), _) = ide
@@ -320,66 +320,13 @@ fn definition(
     file: FileId,
     offset: u32,
     field: Option<Location>,
-) -> Reply {
+) -> Option<Location> {
     field
         .or_else(|| foreign::definition(snapshot, file, offset))
         .or_else(|| {
             ide.symbol_at(file, offset)
                 .and_then(|(symbol, _)| ide.definition(&symbol))
         })
-        .map_or(Ok(Value::Null), |l| location(snapshot, &l))
-}
-
-/// An LSP location of a declaration.
-pub(super) fn location(snapshot: &Snapshot, l: &Location) -> Reply {
-    let path;
-    let text;
-    let (path, text) = match &l.target {
-        Target::File(f) => {
-            let source = snapshot.sources.get(*f);
-            (Path::new(&source.path), source.text.as_str())
-        }
-        Target::Builtin(module) => {
-            let text = builtin_sources()
-                .iter()
-                .find(|(n, _)| n == module)
-                .map(|(_, text)| *text)
-                .ok_or((REQUEST_FAILED, format!("no built-in module `{module}`")))?;
-            path = builtin_file(module, text).map_err(|e| {
-                (
-                    REQUEST_FAILED,
-                    format!("cannot open built-in `{module}`: {e}"),
-                )
-            })?;
-            (path.as_path(), text)
-        }
-        Target::Path(p) => {
-            text = fs::read_to_string(p).map_err(|e| (REQUEST_FAILED, e.to_string()))?;
-            (p.as_path(), text.as_str())
-        }
-    };
-    Ok(json!({ "uri": protocol::uri_of(path), "range": protocol::range(text, l.start, l.end) }))
-}
-
-/// Content-addressed sources stay valid across server/compiler restarts.
-fn builtin_file(module: &str, text: &str) -> io::Result<PathBuf> {
-    let mut hash = DefaultHasher::new();
-    text.hash(&mut hash);
-    let path = BUILTIN_DIR
-        .join(format!("{:016x}", hash.finish()))
-        .join(module.replace('.', "/"))
-        .with_extension("fl");
-    if fs::read_to_string(&path).is_ok_and(|old| old == text) {
-        return Ok(path);
-    }
-    fs::create_dir_all(path.parent().expect("source directory"))?;
-    let pending = path.with_extension(format!("{}.tmp", process::id()));
-    fs::write(&pending, text)?;
-    let mut permissions = fs::metadata(&pending)?.permissions();
-    permissions.set_readonly(true);
-    fs::set_permissions(&pending, permissions)?;
-    fs::rename(&pending, &path)?;
-    Ok(path)
 }
 
 /// Whether `cursor` is inside a comment, a doc comment or a string: prose,

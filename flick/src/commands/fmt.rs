@@ -2,10 +2,9 @@ mod canonical;
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use std::{fs, io};
 
 use clap::CommandFactory;
 use clap::error::ErrorKind;
@@ -248,46 +247,16 @@ impl Command for FmtCommand {
     }
 }
 
-/// Stage privately, then check the source again just before replacing it.
 fn write(path: &str, before: &str, out: &str) -> Option<Diagnostic> {
-    let options = fs::File::options();
-    #[cfg(unix)]
-    let options = {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut private = options;
-        private.mode(0o600);
-        private
-    };
-    saved::replace(Path::new(path), options, |file| {
-        file.write_all(out.as_bytes())?;
-        let source = fs::symlink_metadata(path)?;
-        if !source.is_file() {
-            return Err(io::Error::other("expected a regular file, not a link"));
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::{MetadataExt, fchown};
-            if source.nlink() != 1 {
-                return Err(io::Error::other("the file has multiple hard links"));
-            }
-            let staged = file.metadata()?;
-            if (source.uid(), source.gid()) != (staged.uid(), staged.gid()) {
-                fchown(&*file, Some(source.uid()), Some(source.gid()))?;
-            }
-        }
-        if fs::read_to_string(path)? != before {
-            return Err(io::Error::other("it changed while it was formatted"));
-        }
-        file.set_permissions(source.permissions())
-    })
-    .err()
-    .map(|err| {
-        Diagnostic::new(
-            codes::P004,
-            Severity::Error,
-            format!("cannot write `{path}`: {err}"),
-        )
-    })
+    saved::rewrite(Path::new(path), Some(before), out)
+        .err()
+        .map(|err| {
+            Diagnostic::new(
+                codes::P004,
+                Severity::Error,
+                format!("cannot write `{path}`: {err}"),
+            )
+        })
 }
 
 /// `P002` pointing at the first line that formatting changes.

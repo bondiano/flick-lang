@@ -5,17 +5,22 @@
 //! and `wasm32` trampolines never cross object-file boundaries. Preserves
 //! whole-program single-unit emission as a compatible fallback (`CguMode::WholeProgram`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::mem;
 
 use flick_backend_support::specialize::arena_infer::ArenaPlan;
 use flick_backend_support::specialize::{SpecializedProgram, SymbolId};
 use flick_ir::{OwnershipEvidence, Program};
 
-use super::cgu_deps::collect_referenced_symbols;
+use super::cgu_deps::{
+    collect_referenced_symbols, declare_external_symbol, sanitize_stem, uf_find, uf_union,
+};
 use super::cps_analyze::CpsPlan;
 use super::dict::emit_specialized_instance;
-use super::emit::{emit_definition, emit_host_exports, emit_main_wrapper, emit_scc_trampoline};
+use super::emit::{
+    emit_definition, emit_host_exports, emit_main_wrapper, emit_scc_trampoline, emit_test_main_cgu,
+    emit_test_main_wrapper,
+};
 use super::ir_writer::{ModuleWriter, SourceIndex, SourceMapEntry, WasmImportDecl};
 use super::pattern::TypeRegistry;
 use super::pgo::CodegenProfile;
@@ -147,24 +152,29 @@ pub(super) fn emit_cgu_units(
         FnLinkage::Internal
     };
 
-    let mut sym_to_cgu: BTreeMap<SymbolId, String> = BTreeMap::new();
+    let mut sym_to_cgu: HashMap<&SymbolId, &str> = HashMap::new();
     for part in &partitions {
         for sym in &part.symbols {
-            sym_to_cgu.insert(sym.clone(), part.id.clone());
+            sym_to_cgu.insert(sym, part.id.as_str());
         }
     }
 
-    let program_uses_mt_rc = super::expr_util::program_uses_par_stream(program, specialized);
+    let program_uses_mt_rc =
+        options.test_mode || super::expr_util::program_uses_par_stream(program, specialized);
     let mut units = Vec::with_capacity(partitions.len());
     let mut all_exports = Vec::new();
     let mut has_main_entry = false;
+    let base_layout_len = base_catalog.layouts().len();
+    let base_agg_defs = base_catalog.format_type_defs();
+    let mut catalog = base_catalog.clone();
 
     for part in &partitions {
         let owned_set: BTreeSet<SymbolId> = part.symbols.iter().cloned().collect();
         let mut mw = ModuleWriter::new(profile, options.emit_debug);
+        mw.sources = sources.clone();
         let mut rt = RuntimeEmitter::new(profile);
         rt.mt_rc = program_uses_mt_rc;
-        let mut catalog = base_catalog.clone();
+        catalog.reset_to_len(base_layout_len);
 
         // Declare ONLY external symbols actually referenced by this CGU so
         // edits to unrelated CGUs never perturb this CGU's LLVM IR bytes.
@@ -183,8 +193,8 @@ pub(super) fn emit_cgu_units(
                 if let Some(sig) = sigs.get(&dep_sym) {
                     declare_external_symbol(&mut mw, sig, cps_plan.fn_may_suspend(&dep_sym));
                 }
-                if let Some(owner) = sym_to_cgu.get(&dep_sym) {
-                    dep_cgus.insert(owner.clone());
+                if let Some(&owner) = sym_to_cgu.get(&dep_sym) {
+                    dep_cgus.insert(owner.to_owned());
                 } else if specialized.instances.contains_key(&dep_sym) {
                     dep_cgus.insert("cgu_zz_instances".to_owned());
                 }
@@ -196,7 +206,8 @@ pub(super) fn emit_cgu_units(
             if matches!(
                 tail_plan.mode(&scc.members[0]),
                 TailMode::TrampolineScc { .. }
-            ) {
+            ) && scc.members.iter().all(|m| !cps_plan.fn_may_suspend(m))
+            {
                 emit_scc_trampoline(
                     program,
                     specialized,
@@ -268,6 +279,13 @@ pub(super) fn emit_cgu_units(
         let filter = multi.then_some(&owned_set);
         let (unit_exports, unit_main) = if is_wit_component {
             (Vec::new(), false)
+        } else if options.test_mode {
+            let main = if multi {
+                false
+            } else {
+                emit_test_main_wrapper(roots, specialized, sigs, profile, &mut mw, &mut rt)?
+            };
+            (Vec::new(), main)
         } else {
             let ex = emit_host_exports(
                 program,
@@ -287,11 +305,20 @@ pub(super) fn emit_cgu_units(
 
         let emit_header = rt.usage.needs_header_type();
         let emit_cps = rt.usage.has_effects();
-        let agg_defs = catalog.format_type_defs();
-        let source_map = mw.source_map.clone();
-        let wasm_imports = mw.wasm_imports.clone();
-        let wit_bridge_imports = mw.wit_bridge_imports.clone();
-        let llvm_ir = mw.finish(sources, emit_header, emit_cps, &agg_defs);
+        let extra_agg;
+        let agg_defs: &str = if catalog.layouts().len() == base_layout_len {
+            &base_agg_defs
+        } else {
+            extra_agg = format!(
+                "{base_agg_defs}{}",
+                catalog.format_type_defs_from(base_layout_len)
+            );
+            &extra_agg
+        };
+        let source_map = mem::take(&mut mw.source_map);
+        let wasm_imports = mem::take(&mut mw.wasm_imports);
+        let wit_bridge_imports = mem::take(&mut mw.wit_bridge_imports);
+        let llvm_ir = mw.finish(sources, emit_header, emit_cps, agg_defs);
 
         let has_exports = !unit_exports.is_empty();
         all_exports.extend(unit_exports);
@@ -315,9 +342,10 @@ pub(super) fn emit_cgu_units(
 
     if multi && !specialized.instances.is_empty() {
         let mut mw = ModuleWriter::new(profile, options.emit_debug);
+        mw.sources = sources.clone();
         let mut rt = RuntimeEmitter::new(profile);
         rt.mt_rc = program_uses_mt_rc;
-        let mut catalog = base_catalog.clone();
+        catalog.reset_to_len(base_layout_len);
         let mut ext_syms = BTreeSet::new();
         for inst in specialized.instances.values() {
             for mexpr in inst.methods.values() {
@@ -329,8 +357,8 @@ pub(super) fn emit_cgu_units(
             if let Some(sig) = sigs.get(&dep_sym) {
                 declare_external_symbol(&mut mw, sig, cps_plan.fn_may_suspend(&dep_sym));
             }
-            if let Some(owner) = sym_to_cgu.get(&dep_sym) {
-                dep_cgus.insert(owner.clone());
+            if let Some(&owner) = sym_to_cgu.get(&dep_sym) {
+                dep_cgus.insert(owner.to_owned());
             }
         }
         for inst in specialized.instances.values() {
@@ -355,11 +383,20 @@ pub(super) fn emit_cgu_units(
         }
         let emit_header = rt.usage.needs_header_type();
         let emit_cps = rt.usage.has_effects();
-        let agg_defs = catalog.format_type_defs();
-        let source_map = mw.source_map.clone();
-        let wasm_imports = mw.wasm_imports.clone();
-        let wit_bridge_imports = mw.wit_bridge_imports.clone();
-        let llvm_ir = mw.finish(sources, emit_header, emit_cps, &agg_defs);
+        let extra_agg;
+        let agg_defs: &str = if catalog.layouts().len() == base_layout_len {
+            &base_agg_defs
+        } else {
+            extra_agg = format!(
+                "{base_agg_defs}{}",
+                catalog.format_type_defs_from(base_layout_len)
+            );
+            &extra_agg
+        };
+        let source_map = mem::take(&mut mw.source_map);
+        let wasm_imports = mem::take(&mut mw.wasm_imports);
+        let wit_bridge_imports = mem::take(&mut mw.wit_bridge_imports);
+        let llvm_ir = mw.finish(sources, emit_header, emit_cps, agg_defs);
         units.push(CguUnit {
             id: "cgu_zz_instances".to_owned(),
             filename: "cgu_zz_instances.ll".to_owned(),
@@ -374,6 +411,21 @@ pub(super) fn emit_cgu_units(
             has_exports: false,
             has_main: false,
         });
+    }
+
+    if multi && options.test_mode && !is_wit_component {
+        let test_cgu = emit_test_main_cgu(
+            roots,
+            specialized,
+            sigs,
+            cps_plan,
+            &sym_to_cgu,
+            profile,
+            sources,
+            options.emit_debug,
+        )?;
+        has_main_entry |= test_cgu.has_main;
+        units.push(test_cgu);
     }
 
     Ok((units, all_exports, has_main_entry))
@@ -492,69 +544,6 @@ fn whole_program_partition(specialized: &SpecializedProgram, tail_plan: &TailPla
         modules,
         symbols: specialized.definitions.keys().cloned().collect(),
         scc_ids: tail_plan.sccs.iter().map(|s| s.id).collect(),
-    }
-}
-
-fn uf_find(parent: &mut [usize], mut x: usize) -> usize {
-    while parent[x] != x {
-        parent[x] = parent[parent[x]];
-        x = parent[x];
-    }
-    x
-}
-
-fn uf_union(parent: &mut [usize], a: usize, b: usize) {
-    let ra = uf_find(parent, a);
-    let rb = uf_find(parent, b);
-    if ra != rb {
-        if ra < rb {
-            parent[rb] = ra;
-        } else {
-            parent[ra] = rb;
-        }
-    }
-}
-
-fn sanitize_stem(module: &str) -> String {
-    let mut out = String::with_capacity(module.len().min(32));
-    for ch in module.chars() {
-        if out.len() >= 32 {
-            break;
-        }
-        if ch.is_ascii_alphanumeric() {
-            out.push(ch.to_ascii_lowercase());
-        } else if !out.ends_with('_') {
-            out.push('_');
-        }
-    }
-    let trimmed = out.trim_matches('_');
-    if trimmed.is_empty() {
-        "unit".into()
-    } else {
-        trimmed.to_owned()
-    }
-}
-
-fn declare_external_symbol(mw: &mut ModuleWriter, sig: &FnSig, may_suspend: bool) {
-    let mut params = String::new();
-    for (idx, (_, pty)) in sig.params.iter().enumerate() {
-        if idx > 0 {
-            params.push_str(", ");
-        }
-        params.push_str(&pty.ir_name());
-    }
-    mw.declare_extern(
-        &sig.llvm_name,
-        &format!("declare {} @{}({params})", sig.ret.ir_name(), sig.llvm_name),
-    );
-    if may_suspend {
-        let cps_name = format!("__flick_cps_{}", sig.llvm_name);
-        let mut cps_params = params;
-        if !cps_params.is_empty() {
-            cps_params.push_str(", ");
-        }
-        cps_params.push_str("ptr");
-        mw.declare_extern(&cps_name, &format!("declare i32 @{cps_name}({cps_params})"));
     }
 }
 

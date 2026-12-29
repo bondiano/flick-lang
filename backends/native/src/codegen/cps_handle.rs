@@ -18,7 +18,7 @@ use super::expr::{FnLower, TailContext};
 use super::handle_fast::{lower_direct_resume, resolve_handler_ret_ty};
 use super::ir_writer::SourceMapEntry;
 use super::numeric::LlvmVal;
-use super::ownership::collect_used_locals;
+use super::ownership::{collect_used_locals, emit_retain_val};
 use super::pattern::{simple_param_name, unwrap_tail_resume_any};
 use super::types::{LlvmType, llvm_type_of_rep_unboxed, split_fun_type};
 use flick_ir::TypeRef;
@@ -221,6 +221,10 @@ pub fn lower_resume_call(
             lower.fw.start_block(&lbl_ok);
             let mut call_args = String::new();
             for (idx, (_, ty, is_var)) in dispatch_caps.iter().enumerate() {
+                if !*is_var && lower.catalog.is_managed(*ty) {
+                    let cap_v = LlvmVal::new(*ty, format!("%hcap.{idx}"));
+                    emit_retain_val(lower.catalog, lower.mw, lower.rt, &mut lower.fw, &cap_v);
+                }
                 let pty = if *is_var { "ptr".into() } else { ty.ir_name() };
                 let _ = write!(call_args, "{pty} %hcap.{idx}, ");
             }
@@ -261,6 +265,7 @@ fn emit_handler_dispatch_fn(
         TailContext::None,
     );
     sub.inline_handlers = lower.inline_handlers.clone();
+    sub.boxed_vars = lower.boxed_vars.clone();
     sub.fw.start_block("entry");
     for (idx, cap) in hdl_caps.iter().enumerate() {
         bind_capture_in_sub(&mut sub, cap, &format!("%hcap.{idx}"));
@@ -400,14 +405,15 @@ fn emit_handler_dispatch_fn(
     sub.mw.push_function(&format!(
         "define internal {} @{dispatch_fn}({hdr}) {{\n{}}}",
         ret_ty.ir_name(),
-        sub.fw.buf
+        sub.fw
     ));
     Ok(())
 }
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "emits Tail, Abort, or Control handler arm with deterministic unconsumed frame drop"
+    clippy::too_many_lines,
+    reason = "emits Tail, Abort, or Control handler arm"
 )]
 fn emit_handler_arm(
     sub: &mut FnLower<'_>,
@@ -445,13 +451,15 @@ fn emit_handler_arm(
     );
     let arg_val = unpack_i64_to_val(sub.catalog, sub.mw, sub.rt, &mut sub.fw, arg_bits, arg_ty);
 
+    let cap_live: BTreeSet<String> = sub.owned.keys().cloned().collect();
     let mut body_used = BTreeSet::new();
     collect_used_locals(arm_body, &sub.direct_closures, &mut body_used);
     sub.bind_irrefutable_pat(&param_pat, arg_val, arg_ty_ref.as_ref(), &body_used, span)?;
 
     match op_arm.class {
         OpClass::Tail => {
-            let val = sub.lower_expr_live(arm_body, &BTreeSet::new())?;
+            let val = sub.lower_expr_live(arm_body, &cap_live)?;
+            sub.trim_owned(&cap_live);
             let rbits = pack_val_to_i64(sub.catalog, sub.mw, sub.rt, &mut sub.fw, &val);
             let drv_tag = sub.fw.fresh_reg("tail.drv");
             sub.fw.emit(&format!(
@@ -475,7 +483,8 @@ fn emit_handler_arm(
                 .map_or_else(|| "resume".into(), |p| simple_param_name(&p.pat, 1));
             // Tail-resumptive `Control` arm: loop directly on `disp.loop` in O(1) stack!
             if let Some(tail_arg) = unwrap_tail_resume_any(arm_body, &resume_name) {
-                let val = sub.lower_expr_live(&tail_arg, &BTreeSet::new())?;
+                let val = sub.lower_expr_live(&tail_arg, &cap_live)?;
+                sub.trim_owned(&cap_live);
                 let rbits = pack_val_to_i64(sub.catalog, sub.mw, sub.rt, &mut sub.fw, &val);
                 let drv_tag = sub.fw.fresh_reg("ctail.drv");
                 sub.fw.emit(&format!(
@@ -503,7 +512,7 @@ fn emit_handler_arm(
                     },
                 },
             );
-            let val = sub.lower_expr_live(arm_body, &BTreeSet::new())?;
+            let val = sub.lower_expr_live(arm_body, &cap_live)?;
             sub.resume_handles.remove(&resume_name);
 
             let was_used = sub.fw.fresh_reg("wasused");

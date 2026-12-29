@@ -22,6 +22,7 @@ use super::errors::{ClapErrorContext, handle_clap_error};
 use super::scan::{Scan, scan_argv};
 use super::{active_for_verb, resolve_target, verb_name};
 use crate::args::{CommandArguments, Commands};
+use crate::commands::agent;
 #[cfg(feature = "wasm-backends")]
 use crate::commands::contributed;
 use crate::report;
@@ -454,6 +455,8 @@ fn parse_plain(raw_argv: &[OsString]) -> ParseOutcome {
                 ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
             ) {
                 ExitCode::SUCCESS
+            } else if let Some(code) = agent::rejected(raw_argv, &err) {
+                return ParseOutcome::Exit(code);
             } else {
                 ExitCode::from(2)
             };
