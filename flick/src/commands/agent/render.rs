@@ -1,10 +1,12 @@
-//! The answers of `flick agent` as text: one declaration per paragraph, its
-//! signature first.
+//! The answers of `flick agent` as text: of `context` one declaration per
+//! paragraph, its signature first.
 
 use std::fmt::Write as _;
 
 use flick_core::ide::context::{Declaration, EffectRow, ModuleContext, Standing};
 use flick_core::types::STD_PRELUDE;
+
+use super::init::{Action, Initialized};
 
 /// Signatures are Flick code and everything about them is a comment, so
 /// neither reads as the other.
@@ -30,6 +32,26 @@ pub fn context(context: &ModuleContext) -> String {
         );
     }
     out
+}
+
+/// The file, what was or would be done to it and, when nothing is written,
+/// the diff: `patch` and `git apply` skip the line above it.
+pub fn init(done: &Initialized) -> String {
+    let path = &done.path;
+    let (did, would) = match done.action {
+        Action::Created => ("Created", "create"),
+        Action::Appended => ("Added the Flick section to", "add the Flick section to"),
+        Action::Updated => (
+            "Updated the Flick section of",
+            "update the Flick section of",
+        ),
+        Action::Unchanged => return format!("{path} is up to date\n"),
+    };
+    if done.written {
+        format!("{did} {path}\n")
+    } else {
+        format!("Would {would} {path}\n{}", done.diff)
+    }
 }
 
 fn declaration(d: &Declaration, out: &mut String) {

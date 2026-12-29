@@ -36,6 +36,8 @@ mod parse_targets;
 #[cfg(feature = "native-project")]
 mod workspace;
 #[cfg(feature = "native-project")]
+pub use lint::written as written_lint;
+#[cfg(feature = "native-project")]
 pub use parse::{SCHEMA_VERSION, parse, parse_manifest};
 
 /// A whole `flick.toml`: a project, a workspace of member projects, or both,
