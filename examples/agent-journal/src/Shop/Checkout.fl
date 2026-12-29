@@ -1,0 +1,16 @@
+/// What a customer does with a cart.
+module Shop.Checkout exposing (preview, submit)
+
+import Shop.Cart exposing (Cart, entry)
+import Shop.Journal exposing (Journal, Unavailable)
+import Shop.Receipt exposing (receipt)
+
+/// Shows the receipt. It may be asked for any number of times.
+preview : Cart -> String
+let preview cart = receipt cart
+
+/// Orders the cart: writes it down once and returns the receipt.
+submit : Cart ->{Journal; Unavailable} String
+let submit cart =
+  Journal.append (entry cart)
+  receipt cart
