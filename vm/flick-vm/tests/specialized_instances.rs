@@ -19,7 +19,7 @@ use flick_vm::session::render_value;
 const MODULE: &str = "Specialized.Instances";
 
 const SRC: &str = r#"
-module Specialized.Instances exposing (sorted, compared, hashed, shown, equal, reversed, deep, ranked, defaults, nothing, many)
+module Specialized.Instances exposing (sorted, compared, hashed, shown, equal, reversed, deep, ranked, defaults, nothing, hidden, many)
 
 import Host
 import Int
@@ -140,6 +140,24 @@ let defaults n = [twice n, title true, twice true, twice [n, 1], twice [[true], 
 nothing : Int -> (List (), Int, String, Bool)
 let nothing _ = (List.sort [(), ()], order () (), text_of (), same () ())
 
+// this module knows what they stand for, their types only name them
+opaque type alias Place = (Int, String)
+
+opaque type alias Room = { place : Place; seats : Int }
+
+hidden : Int -> (List Place, List Room, List String, List Int, List Bool)
+let hidden n =
+  let places : List Place = List.map (fun i -> (i * 7 % 5, "p")) (List.range 0 n)
+  let rooms : List Room = List.map (fun place -> { place; seats = n }) places
+  let near : Place = (n, "p")
+  let room : Room = { place = near; seats = n }
+  ( List.sort places
+  , List.sort rooms
+  , [show near, show room, text_of room]
+  , [order near near, order room room, hash near, hash_of room]
+  , [near == (n, "q"), same room room]
+  )
+
 many : Int ->{IO} Int
 let many n =
   Host.raw_stdout_line "run"
@@ -147,9 +165,9 @@ let many n =
   List.fold_left (fun a (i, (_, even)) -> (a * 31 + i + (if even then 1 else 0)) % 1000003) 0 items
 "#;
 
-const FUNCTIONS: [&str; 10] = [
+const FUNCTIONS: [&str; 11] = [
     "sorted", "compared", "hashed", "shown", "equal", "reversed", "deep", "ranked", "defaults",
-    "nothing",
+    "nothing", "hidden",
 ];
 
 const FUEL: u64 = 50_000_000;

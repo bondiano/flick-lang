@@ -11,7 +11,7 @@ use flick_backend_support::specialize::{
     DefMode, SpecDict, SpecExpr, SpecExprKind, SpecializedProgram, SymbolId,
 };
 use flick_ir::{
-    Exports, Expr, ExprKind, Initialization, Item, ItemKind, Module, RecordField, Span,
+    Exports, Expr, ExprKind, Initialization, Item, ItemKind, Module, NoAlloc, RecordField, Span,
     StorageExpr, TypeRef,
 };
 
@@ -119,6 +119,16 @@ pub(super) fn materialize_specialized_modules(
         };
 
         let module = &mut out[idx];
+        // each copy of a marked function is marked
+        let marks = module.exports.no_alloc.iter();
+        let marks = marks.filter(|mark| mark.item == def.source.1 && mark.item != target_name);
+        let copies: Vec<_> = marks
+            .map(|mark| NoAlloc {
+                item: target_name.clone(),
+                span: mark.span,
+            })
+            .collect();
+        module.exports.no_alloc.extend(copies);
         if let Some(existing) = module
             .items
             .iter_mut()

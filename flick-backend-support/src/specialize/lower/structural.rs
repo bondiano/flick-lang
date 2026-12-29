@@ -1,14 +1,15 @@
 //! The methods of a known record or tuple instance as code over its fields.
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::mem;
 
 use flick_ir::{
     Arith, Arm, BinOp, Constructor, Dict, Expr, ExprKind, IrType, Lit, Num, Param, Pat, Rep, Span,
-    Stage, Stmt, TypeInterner, TypeRef,
+    Stage, Stmt, TypeDecl, TypeInterner, TypeRef,
 };
 
-use super::super::types::CanonicalDict;
+use super::super::types::{CanonicalDict, DefKey};
 use super::LowerCtx;
 
 /// An operand taken apart: a local with the instance of its type, or the
@@ -58,14 +59,37 @@ struct Operand<'a> {
     class: &'a str,
     side: &'static str,
     binders: Vec<(String, TypeRef)>,
+    decls: &'a BTreeMap<DefKey, &'a TypeDecl>,
+    types: &'a mut TypeInterner,
 }
 
 impl Operand<'_> {
+    /// What `ty` stands for when it is an opaque alias. Its own module uses
+    /// the instance of the record or tuple, but the type keeps the name.
+    fn unaliased(&mut self, ty: &TypeRef) -> TypeRef {
+        let mut ty = ty.clone();
+        // a cycle of aliases has no meaning, and ends here too
+        for _ in 0..self.decls.len() {
+            let IrType::Named { module, name, args } = &*ty else {
+                break;
+            };
+            let decl = self.decls.get(&(module.clone(), name.clone()));
+            let Some((decl, body)) = decl.and_then(|decl| Some((decl, decl.alias.as_ref()?)))
+            else {
+                break;
+            };
+            let params = decl.params.iter().map(String::as_str);
+            let with: Vec<_> = params.zip(args).collect();
+            ty = body.substitute(&with, self.types);
+        }
+        ty
+    }
+
     /// The pattern that binds the parts of a value of type `ty`, through the
     /// records and tuples inside it.
     fn bind(&mut self, dict: &Dict, ty: &TypeRef) -> (Pat, Shape) {
         if let Some(fields) = field_dicts(dict, self.class) {
-            match &**ty {
+            match &*self.unaliased(ty) {
                 IrType::Tuple(items) if items.len() == fields.len() => {
                     let bound = fields.iter().zip(items).map(|(d, t)| self.bind(d, t));
                     let (items, parts) = bound.unzip();
@@ -96,20 +120,22 @@ impl Operand<'_> {
     }
 }
 
-fn operand(class: &str, side: &'static str, dict: &Dict, ty: &TypeRef) -> (Param, Shape) {
-    let mut operand = Operand {
-        class,
-        side,
-        binders: Vec::new(),
-    };
-    let (pat, shape) = operand.bind(dict, ty);
-    let param = Param {
-        pat,
-        stage: Stage::Pure,
-        ty: Some(ty.clone()),
-        binder_types: operand.binders,
-    };
-    (param, shape)
+impl Operand<'_> {
+    /// The parameter that takes the operand apart; none when it has no parts.
+    fn param(mut self, dict: &Dict, ty: &TypeRef) -> Option<(Param, Shape)> {
+        let (pat, shape) = self.bind(dict, ty);
+        // the method on the whole would be this one again
+        let Shape::Group { .. } = shape else {
+            return None;
+        };
+        let param = Param {
+            pat,
+            stage: Stage::Pure,
+            ty: Some(ty.clone()),
+            binder_types: self.binders,
+        };
+        Some((param, shape))
+    }
 }
 
 /// The function that takes its parameters whole and then apart. A closure for
@@ -303,18 +329,29 @@ impl LowerCtx<'_, '_> {
         let ty = ty?;
         let (params, result) = ty.fun_stages();
         let (&(value, _), result) = (params.first()?, TypeRef::new(result.clone()));
-        let (left, left_shape) = operand(class, "$a", dict, value);
+        let mut operand = |side| {
+            let operand = Operand {
+                class,
+                side,
+                binders: Vec::new(),
+                decls: &self.spec.index.type_decls,
+                types: &mut self.spec.interner,
+            };
+            operand.param(dict, value)
+        };
+        let (left, left_shape) = operand("$a")?;
+        let right = match method {
+            "hash" | "show" => None,
+            _ => Some(operand("$b")?),
+        };
         let mut build = Builder {
             span,
             method,
             result,
             types: &mut self.spec.interner,
         };
-        let (params, body) = match method {
-            "hash" => (vec![left], build.hash(left_shape)),
-            "show" => (vec![left], build.show(left_shape)),
-            _ => {
-                let (right, right_shape) = operand(class, "$b", dict, value);
+        let (params, body) = match right {
+            Some((right, right_shape)) => {
                 let body = if method == "eq" {
                     build.equal(left_shape, right_shape)
                 } else {
@@ -322,6 +359,8 @@ impl LowerCtx<'_, '_> {
                 };
                 (vec![left, right], body?)
             }
+            None if method == "hash" => (vec![left], build.hash(left_shape)),
+            None => (vec![left], build.show(left_shape)),
         };
         let lambda = if self.spec.config.uniform_cells {
             taken_apart_inside(params, body)

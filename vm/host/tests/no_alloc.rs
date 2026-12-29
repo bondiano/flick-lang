@@ -165,3 +165,14 @@ fn a_field_called_tag_stays_a_field() {
     let (_, place) = refusal(same, false).expect("a debug build finds the field by its name");
     assert_eq!(place, "a._tag");
 }
+
+/// A release build calls a copy of the function for the tuple.
+#[test]
+fn a_copy_for_known_instances_keeps_the_demand() {
+    let first = "@no_alloc\nfirst : forall a. Ord a => a -> a -> List a\nlet first a b = if compare a b == LT then [a] else [b]\n\nprobe : Int -> Int\nlet probe x = List.length (first (x, 3) (2, x))\n";
+    for release in [false, true] {
+        let (said, place) = refusal(first, release).expect("the function allocates");
+        assert!(said.starts_with("`first` is marked"), "{release}: {said}");
+        assert!(place.starts_with("compare"), "{release}: {place}");
+    }
+}
