@@ -97,11 +97,8 @@ pub(super) fn promising_true(spec: &ContractSpec) -> ContractSpec {
     }
 }
 
-pub(super) fn prove(
-    spec: &ContractSpec,
-    body: &Term,
-    context: Context,
-) -> Result<(), ContractFailure> {
+/// Whether the independent checker accepts that `body` keeps `spec`.
+pub fn prove(spec: &ContractSpec, body: &Term, context: Context) -> Result<(), ContractFailure> {
     let Context {
         data,
         program,

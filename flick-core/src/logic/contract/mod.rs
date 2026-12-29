@@ -12,6 +12,7 @@ pub mod eval;
 mod state;
 pub mod term;
 mod value;
+mod verdict;
 pub mod verify;
 
 use std::collections::{HashMap, HashSet};
@@ -28,13 +29,14 @@ pub use defs::{
     AdmittedV2, ContractDepNode, ContractOrder, admit_v2, admit_v2_for_module,
     collect_ir_contract_deps, order_contracts,
 };
-pub use domain::{Context, Domain, domain};
-pub use equality::{Difference, Verdict, same_value};
+pub use domain::{Context, Domain, domain, prove};
+pub use equality::{Difference, same_value};
 pub use state::{Budgets, INT_MAX, INT_MIN, MAX_DEPTH, MAX_OMEGA_BUDGET, MAX_PATHS, MAX_STEPS};
 pub use term::{
     Arm, IntBinOp, IntCmpOp, LangTypes, Pat, PrimHint, Term, TermKind, extract, prim_hint_of_ty,
 };
 pub use value::Value;
+pub use verdict::{Breach, Verdict, breach};
 pub use verify::{check_contract_cert, check_contract_cert_with_budgets};
 
 /// The extracted specification of one contracted function in `PureTotalV2`.

@@ -33,6 +33,8 @@ mod metadata;
 mod names;
 mod nested;
 mod opened;
+#[cfg(feature = "contracts")]
+mod own;
 mod projections;
 mod provider_lists;
 mod published;

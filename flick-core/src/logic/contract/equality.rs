@@ -5,29 +5,15 @@
 use std::rc::Rc;
 
 use crate::logic::term::tuple;
-use crate::logic::{Ctor, Data, Refused, TUPLES, Ty};
+use crate::logic::{Ctor, Data, TUPLES, Ty};
 use crate::source::Span;
 
 use super::closed::{Closed, Nothing};
 use super::domain::{Context, arguments, meets, promising_true, prove};
 use super::term::{Arm, IntCmpOp, LangTypes, Pat, Term, TermKind};
-use super::{Budgets, ContractFailure, ContractSpec, Counterexample, Value, VerifiedContracts};
-
-/// What is known of a statement about two revisions, with a witness `W` that
-/// it is false.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Verdict<W> {
-    /// The independent checker accepted a certificate.
-    Proved,
-    /// Evaluating both revisions confirmed the witness.
-    Refuted(W),
-    /// There is no certificate and no confirmed witness: it may be true.
-    Unproved,
-    Refused(Refused),
-    Exhausted,
-    /// The checker rejected a certificate: a fault of the prover.
-    Invalid(String),
-}
+use super::{
+    Budgets, ContractFailure, ContractSpec, Counterexample, Value, Verdict, VerifiedContracts,
+};
 
 /// Arguments for which the revisions differ.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,20 +44,9 @@ pub fn same_value(
         lang,
         budgets,
     };
-    let found = match prove(&spec, &body, context) {
-        Ok(()) => return Verdict::Proved,
-        Err(ContractFailure::Refused(refused)) => return Verdict::Refused(refused),
-        Err(ContractFailure::Exhausted { .. }) => return Verdict::Exhausted,
-        Err(ContractFailure::Invalid { why, .. }) => return Verdict::Invalid(why),
-        Err(
-            ContractFailure::Postcondition { counterexample, .. }
-            | ContractFailure::Precondition { counterexample, .. }
-            | ContractFailure::Overflow { counterexample, .. },
-        ) => counterexample,
-    };
-    found
-        .and_then(|found| difference(old, new, &spec, &found, context))
-        .map_or(Verdict::Unproved, Verdict::Refuted)
+    Verdict::of(prove(&spec, &body, context), |found| {
+        difference(old, new, &spec, found, context)
+    })
 }
 
 /// That two functions agree, as a contract that a function which compares
