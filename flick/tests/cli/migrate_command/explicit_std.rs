@@ -74,7 +74,7 @@ describe : List Int -> String
 let describe xs =
   let counts = HashMap.insert \"n\" (List.length xs) HashMap.empty
   let label = if Duration.is_zero Duration.zero then \"ok\" else \"no\"
-  label ++ \":\" ++ show (HashMap.get \"n\" counts)
+  label ++ \":\" ++ show (HashMap.lookup \"n\" counts)
 ";
 
 const LEGACY_COMPANION: &str = "\

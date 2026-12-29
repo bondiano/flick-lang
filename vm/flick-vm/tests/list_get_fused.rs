@@ -1,4 +1,4 @@
-//! Regression tests for #1858: `List.get` followed by `match` or
+//! Regression tests for #1858: `List.at` followed by `match` or
 //! `Option.with_default` (including tiny helpers like `at xs i`) must run
 //! without allocating `Option` or pushing call frames on Tier 1 and stay in a
 //! single native region on Tier 2.
@@ -33,7 +33,7 @@ import List
 import Option
 
 at : List Int -> Int -> Int
-let at xs i = Option.with_default 0 (List.get i xs)
+let at xs i = Option.with_default 0 (List.at i xs)
 
 run : Int -> Int -> Int ->{} Int
 let run variant n reps =
@@ -46,7 +46,7 @@ let run variant n reps =
       if variant == 0 then
         total = (total + i * 7 % 365) % 1000003
       else if variant == 1 then
-        match List.get i xs with
+        match List.at i xs with
         | Some v -> total = (total + v) % 1000003
         | None -> ()
       else
@@ -72,15 +72,15 @@ import Option
 import String
 
 at_default : Int -> List Int -> Int -> Int
-let at_default d xs i = Option.with_default d (List.get i xs)
+let at_default d xs i = Option.with_default d (List.at i xs)
 
 at_poly : a -> List a -> Int -> a
-let at_poly d xs i = Option.with_default d (List.get i xs)
+let at_poly d xs i = Option.with_default d (List.at i xs)
 
 branch_tail_opt : Bool -> List Int -> Int -> Int
 let branch_tail_opt cond xs i =
   if cond then
-    Option.with_default 77 (List.get i xs)
+    Option.with_default 77 (List.at i xs)
   else
     99
 
@@ -117,7 +117,7 @@ let sandbox_loop variant n =
   let mut i = 0
   while i < n do
     if variant == 1 then
-      match List.get i xs with
+      match List.at i xs with
       | Some v -> total = (total + v) % 1000003
       | None -> ()
     else
@@ -164,38 +164,38 @@ let heap_and_shapes n =
   let mut i = -2
   while i <= n + 1 do
     // Shape 1a: Some v / None on List String (shared)
-    match List.get i words with
+    match List.at i words with
     | Some s -> score = score + String.length s
     | None -> score = score + 1
     // Shape 1b: Some _ / None on uniquely-owned heap list (no element leak!)
     let owned = ["u" ++ show i, "v" ++ show (i + 1)]
-    match List.get (i % 3) owned with
+    match List.at (i % 3) owned with
     | Some _ -> score = score + 2
     | None -> score = score + 3
     // Shape 2a: None / Some v on List Record
-    match List.get i recs with
+    match List.at i recs with
     | None -> score = score + 5
     | Some item -> score = score + item.x + String.length item.label
     // Shape 2b: None / Some _ on List (List Int)
-    match List.get i nested with
+    match List.at i nested with
     | None -> score = score + 7
     | Some _ -> score = score + 11
     // Wildcard fallback (Some v / _ and None / _)
-    match List.get i words with
+    match List.at i words with
     | Some w ->
       if i == 0 || i == n - 1 then
         out = out ++ w
     | _ -> score = score + 13
-    match List.get i words with
+    match List.at i words with
     | None -> score = score + 17
     | _ -> score = score + 19
     // Direct Option.with_default with heap fallback on owned list
     let fallback = "fb" ++ show i
     let owned2 = ["ok" ++ show i]
-    let chosen = Option.with_default fallback (List.get i owned2)
+    let chosen = Option.with_default fallback (List.at i owned2)
     score = score + String.length chosen
-    // Standalone escaping List.get (must not over-fuse)
-    let opt = List.get i words
+    // Standalone escaping List.at (must not over-fuse)
+    let opt = List.at i words
     let pair = (opt, i)
     match pair with
     | (Some s, _) -> score = score + String.length s
@@ -500,7 +500,7 @@ module SwapListGet exposing (at, run)
 import List
 import Option
 at : List Int -> Int -> Int
-let at xs i = Option.with_default 0 (List.get i xs)
+let at xs i = Option.with_default 0 (List.at i xs)
 run : Int
 let run =
   let xs = [10, 20, 30]
@@ -511,7 +511,7 @@ module SwapListGet exposing (at, run)
 import List
 import Option
 at : List Int -> Int -> Int
-let at xs i = Option.with_default 0 (List.get i xs) + 100
+let at xs i = Option.with_default 0 (List.at i xs) + 100
 run : Int
 let run = at [10, 20, 30] 1
 ";

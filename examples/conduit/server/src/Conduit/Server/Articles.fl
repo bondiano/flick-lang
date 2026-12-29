@@ -184,8 +184,8 @@ let details ids =
       |> List.map (fun row -> (row.article_id, row.n))
       |> HashMap.from_list EqHash.canonical
     fun id -> {
-      tags = Option.with_default [] (HashMap.get id names)
-      favorites = Option.with_default 0n (HashMap.get id favorites)
+      tags = Option.with_default [] (HashMap.lookup id names)
+      favorites = Option.with_default 0n (HashMap.lookup id favorites)
     }
 
 /// The tags in use, the most used first.

@@ -1,5 +1,5 @@
 // Baseline for #2758: Binary Search with an explicit bounds guard around
-// `List.get_proven middle values` already passes type checking.
+// `List.get middle values` already passes type checking.
 module App.LoopBoundsBaseline exposing (..)
 
 import List
@@ -12,7 +12,7 @@ let binary_search_guarded target values =
     if low >= high then break None
     let middle = low + (high - low) / 2
     if middle >= 0 && middle < List.length values then {
-      let value = List.get_proven middle values
+      let value = List.get middle values
       if value == target then break (Some middle)
       if value < target then low = middle + 1 else high = middle
     } else

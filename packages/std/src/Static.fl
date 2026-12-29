@@ -72,7 +72,7 @@ get : Table m n a -> Fin n -> a
 let get t i =
   match t with
   | Table values ->
-    match List.get (Buffer.index i) values with
+    match List.at (Buffer.index i) values with
     | Some value -> value
     // the checker gives a table exactly `n` values
     | None -> Flick.Defect.defect "Static.get: the table is shorter than its type"

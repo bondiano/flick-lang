@@ -37,11 +37,11 @@ let zip_with ys f xs =
   | ([fx, ..._], [fy, ..._]) ->
     List.Core.initialize count (fun i ->
       let x =
-        match List.Core.get i xs with
+        match List.Core.at i xs with
         | Some v -> v
         | None -> fx
       let y =
-        match List.Core.get i ys with
+        match List.Core.at i ys with
         | Some v -> v
         | None -> fy
       f x y
@@ -230,7 +230,7 @@ let match_left cases xs =
 match_right : { onEmpty : Unit -> b; onNonEmpty : List a -> a -> b } -> List a -> b
 let match_right cases xs =
   let n = List.Core.length xs
-  match List.Core.get (n - 1) xs with
+  match List.Core.at (n - 1) xs with
   | None -> cases.onEmpty ()
   | Some last -> cases.onNonEmpty (List.Core.take (n - 1) xs) last
   @native "flick:Array" "flickArrayMatchRight" when js || go || vm

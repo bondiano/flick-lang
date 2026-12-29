@@ -37,7 +37,7 @@ let binary_search target values =
     if low >= high then break None
     let middle = low + (high - low) / 2
     if middle >= 0 && middle < List.length values then {
-      let value = List.get_proven middle values
+      let value = List.get middle values
       if value == target then break (Some middle)
       if value < target then low = middle + 1 else high = middle
     } else
@@ -74,7 +74,7 @@ let binary_search target values =
   loop {
     if low >= high then break None
     let middle = low + (high - low) / 2
-    let value = List.get_proven middle values
+    let value = List.get middle values
     if value == target then break (Some middle)
     if value < target then low = middle + 1 else high = middle
   }
@@ -133,7 +133,7 @@ let sum_odd_indices xs =
       let snap = i
       i = i + 1
       if snap % 2 == 0 then continue
-      acc = acc + List.get_proven snap xs
+      acc = acc + List.get snap xs
     } else
       break
   }
@@ -163,7 +163,7 @@ let bad values =
   loop {
     if low >= high then break None
     let middle = low + (high - low) / 2
-    let value = List.get_proven middle values
+    let value = List.get middle values
     if value == 0 then break (Some middle)
     low = -1
     continue

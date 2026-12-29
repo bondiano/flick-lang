@@ -368,7 +368,7 @@ let align_children old next =
     List.map_accum
       HashSet.empty
       (fun seen key ->
-        match HashMap.get key index with
+        match HashMap.lookup key index with
         | Some (i, node) when not (HashSet.member i seen) -> (HashSet.insert i seen, node)
         | _ -> (seen, MEmpty)
       )

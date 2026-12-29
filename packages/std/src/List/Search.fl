@@ -9,7 +9,7 @@ import NonEmpty
 find_last : (a -> Bool)^c -> List a -> Option a
 let find_last p xs =
   match find_last_index p xs with
-  | Some i -> List.Core.get i xs
+  | Some i -> List.Core.at i xs
   | None -> None
   @native "flick:Array" "flickFindLast" when js || go || vm
     retention call
@@ -22,7 +22,7 @@ let find_last_index p xs =
     if i < 0 then
       None
     else
-      match List.Core.get i xs with
+      match List.Core.at i xs with
       | Some x -> if p x then Some i else search (i - 1)
       | None -> None
   search (List.Core.length xs - 1)
@@ -38,7 +38,7 @@ let find_first_with_index p xs =
     if i >= n then
       None
     else
-      match List.Core.get i xs with
+      match List.Core.at i xs with
       | Some x -> if p x then Some (x, i) else search (i + 1)
       | None -> None
   search 0
@@ -180,7 +180,7 @@ let group_by f xs =
     let runs = group_with (fun (_, k1, _) (_, k2, _) -> k1 == k2) by_key
     let indexed =
       List.Core.initialize (List.Core.length runs) (fun i ->
-        match List.Core.get i runs with
+        match List.Core.at i runs with
         | Some ne ->
           let (idx, key, h) = NonEmpty.head ne
           let rest =

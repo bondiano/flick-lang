@@ -35,7 +35,7 @@ let views bound =
     | Err _ -> false
     | Ok v ->
       [Buffer.capacity v, Buffer.initialized v, Buffer.offset v, Buffer.length v] == [4, 3, 1, 2]
-        && [read_at b second, read_at v second, read_at b last, Buffer.get (-1) v, Buffer.get 2 v]
+        && [read_at b second, read_at v second, read_at b last, Buffer.at (-1) v, Buffer.at 2 v]
           == [Some 20, Some 30, None, None, None]
         && [items 1 2147483647 v, items (-1) 1 v, items 0 (-1) v, items 2 1 v, items 3 0 v]
           == [

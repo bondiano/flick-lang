@@ -205,7 +205,7 @@ let main () =
   line
     "access"
     (show (
-      List.get 2 xs,
+      List.at 2 xs,
       List.head xs,
       List.last xs,
       List.head nothing,

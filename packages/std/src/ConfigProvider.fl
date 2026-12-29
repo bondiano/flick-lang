@@ -142,7 +142,7 @@ let fln_node_at options path value =
   | [Index idx, ...rest] ->
     match value with
     | Fln.List items | Fln.Tuple items ->
-      match List.get idx items with
+      match List.at idx items with
       | Some next -> fln_node_at options rest next
       | None -> None
     | Fln.Constructor _ "Some" [inner] -> fln_node_at options path inner

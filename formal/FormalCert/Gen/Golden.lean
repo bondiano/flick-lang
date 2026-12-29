@@ -450,7 +450,7 @@ theorem program9 (S : Sig) (hS : GenSig S) :
 -- program : Unit ->{Log, IO; Bad} { a : { a : Shape; b : Shape }; b : Int }
 -- let program u =
 --   let cell8 =
---     (Ref.make ((List.get 0 [(match (false, (shape_of (js_of "a"))) with
+--     (Ref.make ((List.at 0 [(match (false, (shape_of (js_of "a"))) with
 --       | (x2, x3) ->
 --         (match { a = 1; b = () } with
 --           | { a = x4 } ->

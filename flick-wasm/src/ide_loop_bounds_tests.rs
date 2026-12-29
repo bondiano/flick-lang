@@ -9,8 +9,8 @@ use crate::Session;
 fn binary_search_loop_bounds_diagnostics() {
     let proven = include_str!("../../docs/src/playground/examples/binary-search.fl");
     assert!(
-        proven.contains("List.get_proven middle values"),
-        "playground binary-search example should use List.get_proven"
+        proven.contains("List.get middle values"),
+        "playground binary-search example should use List.get"
     );
     let mut session = Session::new();
     assert_eq!(
@@ -37,8 +37,8 @@ fn binary_search_loop_bounds_diagnostics() {
         message.contains("`middle >= 0` and `middle < List.length values`"),
         "{message}"
     );
-    assert!(message.contains("`List.get middle values`"), "{message}");
-    let read = "List.get_proven middle values";
+    assert!(message.contains("`List.at middle values`"), "{message}");
+    let read = "List.get middle values";
     let expected_from = broken.find(read).expect("read");
     assert_eq!(
         arr[0]["from"].as_u64(),

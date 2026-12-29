@@ -48,7 +48,7 @@ fn tx_hashmap_modify(b: &ExprBuilder) -> Expr {
             b.let_("cur", get_m(b)),
             b.let_(
                 "old",
-                b.app2(b.global("HashMap", "get"), b.loc("k"), b.loc("cur")),
+                b.app2(b.global("HashMap", "lookup"), b.loc("k"), b.loc("cur")),
             ),
             Stmt::Expr(b.match_(
                 b.loc("old"),
@@ -234,7 +234,7 @@ pub(super) fn tx_hashmap_template(b: &ExprBuilder, bind: &str, stages: usize) ->
         )),
         ("flickGet", 2) => Some(b.lam(
             &["k", "m"],
-            b.app2(b.global("HashMap", "get"), b.loc("k"), get_m(b)),
+            b.app2(b.global("HashMap", "lookup"), b.loc("k"), get_m(b)),
         )),
         ("flickSet", 3) => Some(b.lam(
             &["k", "v", "m"],

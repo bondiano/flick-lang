@@ -82,7 +82,7 @@ let known = App.Lib.inc 41
 
 main : Unit ->{Host.Arguments, Host.Console} Unit
 let main () =
-  let raw = Option.with_default \"41\" (List.get 0 (Platform.args ()))
+  let raw = Option.with_default \"41\" (List.at 0 (Platform.args ()))
   let n = Option.with_default 0 (Int.parse raw)
   Platform.stdout_line (show (other n))
   Platform.stdout_line (show known)
@@ -220,7 +220,7 @@ let known = F.inc 41
 
 main : Unit ->{Host.Arguments, Host.Console} Unit
 let main () =
-  let raw = Option.with_default \"41\" (List.get 0 (Platform.args ()))
+  let raw = Option.with_default \"41\" (List.at 0 (Platform.args ()))
   let n = Option.with_default 0 (Int.parse raw)
   Platform.stdout_line (show (other n))
   Platform.stdout_line (show (via_shift n))
@@ -347,7 +347,7 @@ let known = Mylib.bump 41
 
 main : Unit ->{Host.Arguments, Host.Console} Unit
 let main () =
-  let raw = Option.with_default \"41\" (List.get 0 (Platform.args ()))
+  let raw = Option.with_default \"41\" (List.at 0 (Platform.args ()))
   let n = Option.with_default 0 (Int.parse raw)
   Platform.stdout_line (show (call_bump n))
   Platform.stdout_line (show known)

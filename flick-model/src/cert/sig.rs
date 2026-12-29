@@ -153,7 +153,7 @@ fn ops(schemes: &[(Name, Scheme)], params: usize, types: &Rc<Types>) -> Option<V
 
 /// The globals of other modules the generator calls.
 const EXTRA: [(&str, &str); 4] = [
-    ("List.Core", "get"),
+    ("List.Core", "at"),
     ("Fiber", "spawn"),
     ("Resource", "acquire_release"),
     ("Scope", "add_finalizer"),

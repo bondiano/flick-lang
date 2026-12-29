@@ -90,7 +90,7 @@ let resolve family state =
   | Instances parent next mounted ->
     let remember = fun item index ->
       let path = item.owner.path
-      let others = Option.with_default [] (HashMap.get path index)
+      let others = Option.with_default [] (HashMap.lookup path index)
       HashMap.insert path (List.append [item] others) index
     let index = List.fold_right remember HashMap.empty mounted
     let root = Core.root_path family.name
@@ -99,7 +99,7 @@ let resolve family state =
       | Content content -> ((remaining, id), Plain content)
       | Child key program ->
         let path = Core.child_path root program.name (Some key)
-        match HashMap.get path remaining with
+        match HashMap.lookup path remaining with
         | Some [item, ...rest] -> ((HashMap.insert path rest remaining, id), Live item program)
         | _ ->
           let owner = { path; generation = id }

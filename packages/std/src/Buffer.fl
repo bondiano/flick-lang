@@ -24,8 +24,8 @@ module Buffer exposing (
   offset,
   length,
   slice,
+  at,
   get,
-  get_proven,
   read,
   to_list,
 )
@@ -176,29 +176,29 @@ let slice start count b =
 
 // Both callers establish the lower bound. Only the accessible length
 // remains to be checked before computing an absolute index.
-at : Int -> Buffer m n a -> Option a
-let at i b =
+slot_at : Int -> Buffer m n a -> Option a
+let slot_at i b =
   match b with
-  | Buffer view -> if i < view.length then List.get (view.offset + i) view.items else None
+  | Buffer view -> if i < view.length then List.at (view.offset + i) view.items else None
 
 /// Read by a run-time index relative to the beginning of the view.
-get : Int -> Buffer m n a -> Option a
-let get i b = if i < 0 then None else at i b
+at : Int -> Buffer m n a -> Option a
+let at i b = if i < 0 then None else slot_at i b
 
 @lang buffer_get_proven
 /// The element at `index`, where the code around the call proves that `index`
 /// is within the visible part of the view: `if i >= 0 && i < Buffer.length b then …`. Any other
-/// call is `FLICK-T142`; `get` answers for an index that is not proven.
-get_proven : Int -> Buffer m n a -> a
-let get_proven index b =
-  match get index b with
+/// call is `FLICK-T142`; `at` answers for an index that is not proven.
+get : Int -> Buffer m n a -> a
+let get index b =
+  match at index b with
   | Some x -> x
   | None -> Proven.out_of_reach ()
 
 /// Read by a bounded index. A capacity proof does not authorize reading
 /// outside the visible initialized range.
 read : Fin n -> Buffer m n a -> Option a
-let read i b = at (index i) b
+let read i b = slot_at (index i) b
 
 /// The accessible elements, in order.
 to_list : Buffer m n a -> List a

@@ -102,7 +102,7 @@ pub(super) fn match_list_initialize(e: &Expr, lang: &Known<'_>) -> Option<ListIn
 }
 
 /// Recognizes `Bytes.to_list bs` (strict `List Int` producer) when `Bytes` is
-/// canonical and both `Bytes.length` and `Bytes.get_proven` roles are present.
+/// canonical and both `Bytes.length` and `Bytes.get` roles are present.
 pub(super) fn match_bytes_to_list(e: &Expr, lang: &Known<'_>) -> Option<BytesMatch> {
     if !bytes_fusion_ready(lang) {
         return None;

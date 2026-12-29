@@ -81,7 +81,7 @@ let high bytes n i total =
   if n == 0 then
     total
   else if i >= 0 && i < Bytes.length bytes then
-    high bytes (n - 1) (i + 1) (if Bytes.get_proven i bytes >= 128 then total + 1 else total)
+    high bytes (n - 1) (i + 1) (if Bytes.get i bytes >= 128 then total + 1 else total)
   else
     high bytes n 0 total
 
@@ -197,7 +197,7 @@ let checksum bytes i n total =
   if n == 0 then
     total
   else if i >= 0 && i < Bytes.length bytes then
-    checksum bytes (i + 1) (n - 1) (total + UInt8.wrapping_from_int (Bytes.get_proven i bytes))
+    checksum bytes (i + 1) (n - 1) (total + UInt8.wrapping_from_int (Bytes.get i bytes))
   else
     checksum bytes 0 n (total - 1u8)
 
@@ -282,7 +282,7 @@ type Side = Left | Right
 
 @no_alloc
 nth : List Int -> Int -> Int
-let nth xs i = if i >= 0 && i < List.length xs then List.get_proven i xs else 0
+let nth xs i = if i >= 0 && i < List.length xs then List.get i xs else 0
 
 @no_alloc
 weigh : (Int, Int) -> Side -> Int
@@ -297,7 +297,7 @@ let visit xs pairs n total =
   if n == 0 then
     total
   else
-    match List.get (n % 4) pairs with
+    match List.at (n % 4) pairs with
     | None -> visit xs pairs (n - 1) total
     | Some pair ->
       let side = if n % 3 == 0 then Left else Right

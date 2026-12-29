@@ -29,7 +29,7 @@ fn unknown() -> Type {
 }
 
 /// The values of `Gen.fl` and the standard library these forms use.
-pub(super) const GLOBALS: [&str; 5] = ["js_of", "shape_of", "is_point", "shape_name", "get"];
+pub(super) const GLOBALS: [&str; 5] = ["js_of", "shape_of", "is_point", "shape_name", "at"];
 
 fn global(name: &str) -> Term {
     Term::Global(Path::new(MODULE, name))
@@ -102,15 +102,15 @@ impl Gen<'_> {
         Term::Match(Rc::new(e), Rc::from([arm]))
     }
 
-    /// `List.get 0 [e, e']` of `Option a`: a lookup has no default.
+    /// `List.at 0 [e, e']` of `Option a`: a lookup has no default.
     pub(super) fn lookup(&mut self, cx: &Cx, a: &Type, budget: &Stage, size: u32) -> Term {
         let items = Term::List(Rc::from([
             self.term(cx, a, budget, size, false),
             self.term(cx, a, budget, size, false),
         ]));
         let index = Term::Lit(Lit::Int(i32::try_from(self.pick(3)).unwrap_or(0)));
-        // `List` exposes the `get` of `List.Core`
-        Term::apps(Term::Global(Path::new("List.Core", "get")), [index, items])
+        // `List` exposes the `at` of `List.Core`
+        Term::apps(Term::Global(Path::new("List.Core", "at")), [index, items])
     }
 
     /// `is_point v`: what a predicate says changes no type.

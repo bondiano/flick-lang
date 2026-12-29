@@ -8,10 +8,10 @@ title_ru = "Восстановление затенённых переменны
 task = "Wrap the temporary macro parameter binding in `scope { ... defer { restore_binding env \"x\" previous } ... }` so `x` returns to `10` even when expansion raises `EvalError`."
 task_ru = "Оберните временную подстановку параметра макроса в `scope { ... defer { restore_binding env \"x\" previous } ... }`, чтобы `x` возвращался к `10` даже при ошибке `EvalError` внутри макроса."
 hints = [
-  "Save the previous binding with `let previous = HashMap.get \"x\" (Ref.get env)` before inserting the shadowed value.",
+  "Save the previous binding with `let previous = HashMap.lookup \"x\" (Ref.get env)` before inserting the shadowed value.",
   "Register `defer { restore_binding env \"x\" previous }` inside `scope { ... }` right after saving `previous`."
 ]
 hints_ru = [
-  "Сохраните старое значение `let previous = HashMap.get \"x\" (Ref.get env)` до записи временного значения.",
+  "Сохраните старое значение `let previous = HashMap.lookup \"x\" (Ref.get env)` до записи временного значения.",
   "Сразу после сохранения зарегистрируйте `defer { restore_binding env \"x\" previous }` внутри `scope { ... }`."
 ]

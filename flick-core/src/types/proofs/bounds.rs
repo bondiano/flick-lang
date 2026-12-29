@@ -1,8 +1,8 @@
 //! Reads of a map at a key, or of a collection at an index, that the path
-//! proves is in it. `HashMap.get_proven k m` needs `HashMap.has k m` to have
+//! proves is in it. `HashMap.get k m` needs `HashMap.has k m` to have
 //! given `true` for that key and that map.
 //! Each
-//! `get_proven i xs` of the standard library is an obligation: the facts of
+//! `get i xs` of the standard library is an obligation: the facts of
 //! its path prove `i >= 0` and `i < length xs`, with the length of that very
 //! collection. The operation is no function: a use not applied to both
 //! arguments is an error, as nothing would prove what it is given later.
@@ -27,7 +27,7 @@ use crate::types::ty::Type;
 use crate::types::typing::{Range, Ref};
 
 /// What the operations are named, wherever they are.
-pub(super) const PROVEN: &str = "get_proven";
+pub(super) const PROVEN: &str = "get";
 
 /// Each operation, and what counts the elements of its collection.
 const OPERATIONS: [(Lang, Lang); 4] = [
@@ -37,7 +37,7 @@ const OPERATIONS: [(Lang, Lang); 4] = [
     (Lang::BufferGetProven, Lang::BufferLength),
 ];
 
-/// `get_proven key collection`, and the facts of its path.
+/// `get key collection`, and the facts of its path.
 pub(super) struct Read {
     operation: Lang,
     proof: Proof,
@@ -231,7 +231,7 @@ impl Checker<'_> {
                         if lang::is(Lang::EqHashCanonical, &module, &name))
                 });
                 if !canonical {
-                    let message = "cannot prove this key is in the map: only a map of `EqHash.Canonical` keys is read by proof, and this one has another witness; `HashMap.get` returns an `Option` instead";
+                    let message = "cannot prove this key is in the map: only a map of `EqHash.Canonical` keys is read by proof, and this one has another witness; `HashMap.lookup` returns an `Option` instead";
                     self.error(codes::T142, read.span, message.to_owned());
                     return;
                 }
@@ -264,8 +264,7 @@ impl Checker<'_> {
         if missing.is_empty() {
             return;
         }
-        let shown = lang_shown(read.operation);
-        let checked = shown.replace(PROVEN, "get");
+        let checked = checked_fallback(read.operation);
         let [key, collection] = read
             .arguments
             .map(|s| &self.text[s.start as usize..s.end as usize]);
@@ -311,6 +310,18 @@ fn within(length: Lang, key: &Value, collection: &Value) -> Vec<Formula<Atom>> {
         },
     };
     vec![Formula::Atom(from_zero), Formula::Atom(below)]
+}
+
+/// The checked `Option`-returning counterpart of a proven read operation.
+fn checked_fallback(item: Lang) -> &'static str {
+    match item {
+        Lang::ListGetProven => "List.at",
+        Lang::BytesGetProven => "Bytes.at",
+        Lang::ChunkGetProven => "Chunk.at",
+        Lang::BufferGetProven => "Buffer.at",
+        Lang::HashMapGetProven => "HashMap.lookup",
+        _ => unreachable!("not a proven read operation"),
+    }
 }
 
 /// The name of a lang item as a program writes it.

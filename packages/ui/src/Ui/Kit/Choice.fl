@@ -70,7 +70,7 @@ let dismiss model = { ...model; expanded = false; active = model.selected; prefi
 
 choose : Options -> Model -> Int -> Core.Next Model Command
 let choose options model index =
-  match List.get index options.config.items with
+  match List.at index options.config.items with
   | None -> Core.stay model
   | Some value ->
     let focus = if has_popup options.widget then options.config.id else item_id options.config index
@@ -166,7 +166,7 @@ let advance options model delta =
       count - 1
     else
       offset + delta
-  Option.map (Move _.index) (List.get index items)
+  Option.map (Move _.index) (List.at index items)
 
 activate : Options -> Model -> Option Msg
 let activate options model =
@@ -296,7 +296,7 @@ let trigger options model =
     if options.widget == Menu then
       config.label
     else
-      List.get model.selected config.items |> Option.with_default config.label
+      List.at model.selected config.items |> Option.with_default config.label
   if options.widget == Combobox then
     options.render Trigger {
       tag = N.Input

@@ -138,7 +138,7 @@ instance Sized (List a) =
   let size xs = List.length xs
 
 instance Indexed (List a) a =
-  let at index xs = List.get index xs
+  let at index xs = List.at index xs
 
 instance Eq a => Member (List a) a =
   let member value xs = List.contains value xs
@@ -156,7 +156,7 @@ instance Sized (NonEmpty.NonEmpty a) =
   let is_empty _ = false
 
 instance Indexed (NonEmpty.NonEmpty a) a =
-  let at index xs = List.get index (NonEmpty.to_list xs)
+  let at index xs = List.at index (NonEmpty.to_list xs)
   let last xs = Some (NonEmpty.last xs)
 
 instance Eq a => Member (NonEmpty.NonEmpty a) a =

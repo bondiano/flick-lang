@@ -1,5 +1,5 @@
 //! Regression, semantic parity, and measurement tests for `#2116`:
-//! fusing `HashMap.get` with immediate `Option` consumers (`HamtGetBranch`) on
+//! fusing `HashMap.lookup` with immediate `Option` consumers (`HamtGetBranch`) on
 //! canonical primitive-key maps while keeping custom witnesses, escaping
 //! `Option` results, collisions, ownership, and fuel semantics exact.
 
@@ -42,7 +42,7 @@ let get_match_mixed n reps =
   while r < reps do
     i = 0
     while i < n do
-      match HashMap.get (i * 2) m with
+      match HashMap.lookup (i * 2) m with
       | Some v -> total = total + v
       | None -> total = total + 66
       i = i + 1
@@ -58,7 +58,7 @@ let get_match_hits n reps =
   while r < reps do
     i = 0
     while i < n do
-      match HashMap.get i m with
+      match HashMap.lookup i m with
       | Some v -> total = total + v
       | None -> total = total + 66
       i = i + 1
@@ -74,7 +74,7 @@ let get_default_hits n reps =
   while r < reps do
     i = 0
     while i < n do
-      total = total + Option.with_default 66 (HashMap.get i m)
+      total = total + Option.with_default 66 (HashMap.lookup i m)
       i = i + 1
     r = r + 1
   total
@@ -88,7 +88,7 @@ let get_some_wild_hits n reps =
   while r < reps do
     i = 0
     while i < n do
-      match HashMap.get i m with
+      match HashMap.lookup i m with
       | Some _ -> total = total + 65
       | None -> total = total + 66
       i = i + 1
@@ -121,7 +121,7 @@ let string_keys_mixed n reps =
   while r < reps do
     i = 0
     while i < n do
-      total = total + Option.with_default 0 (HashMap.get (skey (i * 3)) m)
+      total = total + Option.with_default 0 (HashMap.lookup (skey (i * 3)) m)
       i = i + 1
     r = r + 1
   total
@@ -139,7 +139,7 @@ let string_keys_presence n reps =
   while r < reps do
     i = 0
     while i < n do
-      match HashMap.get i m with
+      match HashMap.lookup i m with
       | Some _ -> total = total + 65
       | None -> total = total + 66
       i = i + 1
@@ -166,14 +166,14 @@ empty_misses_and_shared : Unit -> String
 let empty_misses_and_shared () =
   let empty_m : HashMap.HashMap EqHash.Canonical Int Int = HashMap.empty
   let a =
-    match HashMap.get 1 empty_m with
+    match HashMap.lookup 1 empty_m with
     | Some v -> v + 1
     | None -> 99
   let m0 = HashMap.insert 1 10 (HashMap.insert 2 20 empty_m)
   let m1 = HashMap.insert 2 200 m0
-  let b = Option.with_default 0 (HashMap.get 2 m0)
-  let c = Option.with_default 0 (HashMap.get 2 m1)
-  let d = Option.with_default 77 (HashMap.get 3 m1)
+  let b = Option.with_default 0 (HashMap.lookup 2 m0)
+  let c = Option.with_default 0 (HashMap.lookup 2 m1)
+  let d = Option.with_default 77 (HashMap.lookup 3 m1)
   show a ++ "|" ++ show b ++ "|" ++ show c ++ "|" ++ show d
 
 heap_values_and_presence : Unit -> String
@@ -184,19 +184,19 @@ let heap_values_and_presence () =
       HashMap.empty
       (List.range 0 12)
   let a =
-    match HashMap.get "k5" m with
+    match HashMap.lookup "k5" m with
     | Some s -> "[" ++ s ++ "]"
     | None -> "none"
   let b =
-    match HashMap.get "k99" m with
+    match HashMap.lookup "k99" m with
     | Some s -> "[" ++ s ++ "]"
     | None -> "miss"
   let c =
-    match HashMap.get "k7" m with
+    match HashMap.lookup "k7" m with
     | Some _ -> "present"
     | None -> "absent"
-  let d = Option.with_default "def" (HashMap.get "k11" m)
-  let e = Option.with_default "def" (HashMap.get "nope" m)
+  let d = Option.with_default "def" (HashMap.lookup "k11" m)
+  let e = Option.with_default "def" (HashMap.lookup "nope" m)
   a ++ "|" ++ b ++ "|" ++ c ++ "|" ++ d ++ "|" ++ e
 
 custom_witness_collisions : Unit -> String
@@ -206,18 +206,18 @@ let custom_witness_collisions () =
     let m1 = HashMap.insert 1 "one" m0
     let m2 = HashMap.insert 2 "two" m1
     let m3 = HashMap.insert 11 "eleven" m2
-    let a = Option.with_default "none" (HashMap.get 1 m3)
-    let b = Option.with_default "none" (HashMap.get 21 m3)
+    let a = Option.with_default "none" (HashMap.lookup 1 m3)
+    let b = Option.with_default "none" (HashMap.lookup 21 m3)
     let c =
-      match HashMap.get 12 m3 with
+      match HashMap.lookup 12 m3 with
       | Some v -> "[" ++ v ++ "]"
       | None -> "none"
     let d =
-      match HashMap.get 3 m3 with
+      match HashMap.lookup 3 m3 with
       | Some _ -> "yes"
       | None -> "no"
     let e =
-      match HashMap.get 2 m3 with
+      match HashMap.lookup 2 m3 with
       | None -> "no"
       | Some v -> "<" ++ v ++ ">"
     a ++ "|" ++ b ++ "|" ++ c ++ "|" ++ d ++ "|" ++ e)
@@ -225,15 +225,15 @@ let custom_witness_collisions () =
 escaping_shadowed_and_arms : Unit -> String
 let escaping_shadowed_and_arms () =
   let m = HashMap.insert 1 42 (HashMap.insert 2 84 HashMap.empty)
-  let opt = HashMap.get 1 m
+  let opt = HashMap.lookup 1 m
   let a = Option.with_default 0 opt
   let b = Option.with_default 0 opt
   let c =
-    match HashMap.get 2 m with
+    match HashMap.lookup 2 m with
     | None -> 0
     | Some v -> v + 1
   let d =
-    match HashMap.get 9 m with
+    match HashMap.lookup 9 m with
     | None -> 55
     | Some _ -> 1
   let get _ _ = Some 999
@@ -247,9 +247,9 @@ let eval_order_and_pipe () =
     Ref.set log (Ref.get log ++ tag)
     v
   let m = HashMap.insert 1 10 HashMap.empty
-  let a = Option.with_default (rec_step "D1" 7) (HashMap.get (rec_step "K1" 1) (rec_step "M1" m))
-  let b = HashMap.get (rec_step "K2" 2) (rec_step "M2" m) |> Option.with_default (rec_step "D2" 9)
-  let c = HashMap.get 1 m |> Option.with_default 99
+  let a = Option.with_default (rec_step "D1" 7) (HashMap.lookup (rec_step "K1" 1) (rec_step "M1" m))
+  let b = HashMap.lookup (rec_step "K2" 2) (rec_step "M2" m) |> Option.with_default (rec_step "D2" 9)
+  let c = HashMap.lookup 1 m |> Option.with_default 99
   show a ++ "|" ++ show b ++ "|" ++ show c ++ "|" ++ Ref.get log
 "#;
 

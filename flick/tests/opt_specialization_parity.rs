@@ -133,7 +133,7 @@ let declined_case = sum_with (+ 1) 120 0
 
 parse_arg : Int -> Int -> List String -> Int
 let parse_arg idx fallback args =
-  match List.get idx args with
+  match List.at idx args with
   | Some text -> Option.with_default fallback (Int.parse text)
   | None -> fallback
 
@@ -208,8 +208,8 @@ let region_sum start = mut {
 main : Unit ->{State, Host.Console, Host.Arguments; AppError} Unit
 let main () =
   let args = Platform.args ()
-  let s = Option.with_default \"a😀b\" (List.get 0 args)
-  let raw = Option.with_default \"ada\" (List.get 1 args)
+  let s = Option.with_default \"a😀b\" (List.at 0 args)
+  let raw = Option.with_default \"ada\" (List.at 1 args)
   let utf = (String.length s, String.slice 1 3 s, String.char_code_at 1 s, String.index_of \"😀\" s)
   let parsed = raw |> Int.parse |> Option.filter (>= 0) |> Option.map (+ 1)
   let forced = Ref.make 0
@@ -266,7 +266,7 @@ let staged x =
 
 main : Unit ->{State, Host.Console, Host.Arguments; AppError} Unit
 let main () =
-  let mode = Option.with_default \"ok\" (List.get 0 (Platform.args ()))
+  let mode = Option.with_default \"ok\" (List.at 0 (Platform.args ()))
   if mode == \"ok\" then
     Platform.stdout_line (show (5n |> staged 3n))
   else

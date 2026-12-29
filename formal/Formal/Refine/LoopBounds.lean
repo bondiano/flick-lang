@@ -7,7 +7,7 @@ import Formal.Refine.Store
 /-!
 # Inductive Loop Invariants and Proven List Reads (`docs/formal/refinements.md` §10, `#2762`)
 
-Formalizes the abstract loop-invariant proof rule for `List.get_proven` inside structured
+Formalizes the abstract loop-invariant proof rule for `List.get` inside structured
 loops over signed 32-bit `Int` locals and immutable lists:
 
 - `BackEdge` and `ReachableHeader`: models only normal completion and matching `continue_`

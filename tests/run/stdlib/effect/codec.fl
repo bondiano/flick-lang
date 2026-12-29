@@ -244,7 +244,7 @@ let main () =
       | Ok input ->
         (
           match Codec.decode_result (HashMap.json String.json Float.json_finite) input with
-          | Ok m -> show (HashMap.get "b" m) ++ " size " ++ show (HashMap.size m)
+          | Ok m -> show (HashMap.lookup "b" m) ++ " size " ++ show (HashMap.size m)
           | Err e -> issues e
         )
       | Err _ -> "not JSON"

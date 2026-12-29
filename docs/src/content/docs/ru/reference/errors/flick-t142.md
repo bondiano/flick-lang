@@ -1,15 +1,15 @@
 ---
 title: "FLICK-T142"
-source_hash: "338dd9f329239ca1"
+source_hash: "713556ee3165edaa"
 ---
 
-`List.get_proven i xs` возвращает сам элемент, а не `Option`, поэтому код
+`List.get i xs` возвращает сам элемент, а не `Option`, поэтому код
 вокруг вызова должен доказать, что индекс попадает в список: `i >= 0` и
 `i < List.length xs`. Факты дают условия, под которыми выполняется вызов:
 ветка `if`, левая часть `&&` и `||`, продолжение пути после `break` или
 `continue`, а также индуктивные инварианты структурированных циклов `loop` и
 `while` над примитивными знаковыми 32-битными переменными `Int`.
-`Bytes.get_proven`, `Chunk.get_proven` и `Buffer.get_proven` следуют тому же
+`Bytes.get`, `Chunk.get` и `Buffer.get` следуют тому же
 правилу с `Bytes.length`, `Chunk.size` и `Buffer.length`. Ошибка называет
 неравенство, которого не хватает.
 
@@ -19,10 +19,10 @@ module App.Example exposing (..)
 import List
 
 pick : Int -> List Int -> Int
-let pick i xs = if i < List.length xs then List.get_proven i xs else 0
+let pick i xs = if i < List.length xs then List.get i xs else 0
 ```
 
-Проверьте обе границы или используйте `List.get`: для индекса вне списка он
+Проверьте обе границы или используйте `List.at`: для индекса вне списка он
 возвращает `None`:
 
 ```flick
@@ -33,14 +33,14 @@ import List
 pick : Int -> List Int -> Int
 let pick i xs =
   let n = List.length xs
-  if i >= 0 && i < n then List.get_proven i xs else 0
+  if i >= 0 && i < n then List.get i xs else 0
 ```
 
-`HashMap.get_proven key m` требует `HashMap.has key m` для того же ключа и той
+`HashMap.get key m` требует `HashMap.has key m` для того же ключа и той
 же карты. `HashMap.remove key m` это другая карта, ей нужна своя проверка.
 Карта должна иметь свидетельство `EqHash.Canonical`, его даёт
 `HashMap.empty`; для карты, созданной через `EqHash.with`, используйте
-`HashMap.get`.
+`HashMap.lookup`.
 
 Факт относится к одному конкретному неизменяемому значению или к текущему
 состоянию переменной `let mut` типа `Int`. Длина другого или затенённого
