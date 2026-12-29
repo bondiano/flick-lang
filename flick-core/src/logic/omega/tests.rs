@@ -200,6 +200,31 @@ fn a_forged_certificate_is_refused() {
     assert!(!check(&[lin(&[(0, 2)], 0), lin(&[(0, -2)], 0)], 1, &fresh));
 }
 
+/// A counter past `usize::MAX` would wrap to 0 and call `x_0` fresh again:
+/// the second `Fresh` would then give `-x_0 >= 0` beside `x_0 >= 1`.
+#[test]
+fn a_fresh_variable_past_the_last_index_is_refused() {
+    let facts = [lin(&[(0, 1)], -1)];
+    assert_eq!(facts[0].eval(&[1]), Some(0), "a point satisfies the facts");
+    let fresh = || Step::Fresh {
+        eq: 1,
+        neg: 1,
+        m: 1,
+        form: Linear::constant(0),
+    };
+    let forged = Proof::Derive(
+        vec![
+            Step::Comb(Vec::new()),
+            fresh(),
+            fresh(),
+            Step::Comb(vec![(0, 1), (5, 1)]),
+        ],
+        Box::new(Proof::Absurd(6)),
+    );
+    assert!(!check(&facts, usize::MAX, &forged));
+    assert!(!check(&facts, 1, &forged));
+}
+
 #[test]
 fn decide_budgeted_shares_and_depletes_one_budget() {
     let facts = [lin(&[(0, 1)], -1), lin(&[(0, -1)], 0)];
