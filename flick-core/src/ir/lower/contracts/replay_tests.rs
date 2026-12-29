@@ -27,10 +27,10 @@ use crate::logic::{DOMAIN_V2, Data, Def};
 use crate::project::builtins::builtin_modules_of;
 use crate::types;
 
-const STOCK: &str = include_str!("replay/Stock.fl");
-const ORDERS: &str = include_str!("replay/Orders.fl");
-const CLAUSES: &str = include_str!("replay/Clauses.fl");
-const CIRCLE: &str = include_str!("replay/Circle.fl");
+const STOCK: &str = include_str!("replay_tests/Stock.fl");
+const ORDERS: &str = include_str!("replay_tests/Orders.fl");
+const CLAUSES: &str = include_str!("replay_tests/Clauses.fl");
+const CIRCLE: &str = include_str!("replay_tests/Circle.fl");
 
 /// A change of one source, and what it does.
 struct Edit {

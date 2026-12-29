@@ -5,9 +5,6 @@
 //! ([`super::lower`]) never contains contracts, so `check`, `build`, `run`,
 //! `test`, and codegen stay untouched.
 
-#[cfg(test)]
-mod replay;
-
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -551,3 +548,6 @@ fn extract_ensure(
     }
     extract(expr, ty_env, program, lang)
 }
+
+#[cfg(test)]
+mod replay_tests;
