@@ -76,6 +76,10 @@ pub use types::{
 
 /// Configuration and budgets for [`specialize`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "one per property of a backend"
+)]
 pub struct SpecializeConfig {
     /// Maximum number of distinct specialized instances allowed across the
     /// program before reporting [`SpecializeError::BudgetExceeded`].
@@ -93,6 +97,11 @@ pub struct SpecializeConfig {
     /// offsets on record projections/constructors) are computed (`true` by
     /// default; `false` skips `LayoutEngine` for struct-typed backends like Go).
     pub compute_layouts: bool,
+    /// Whether the backend keeps every value as the same kind of cell (`false`
+    /// by default). A function then crosses a generic boundary as it is, and
+    /// `compare`, `hash` and `show` of a known record or tuple type become
+    /// code over its fields, as `eq` always does.
+    pub uniform_cells: bool,
 }
 
 impl Default for SpecializeConfig {
@@ -103,6 +112,7 @@ impl Default for SpecializeConfig {
             devirtualize_known_dicts: true,
             retain_fallback_bodies: true,
             compute_layouts: true,
+            uniform_cells: false,
         }
     }
 }

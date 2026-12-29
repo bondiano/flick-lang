@@ -115,7 +115,7 @@ impl FnEmitter<'_, '_> {
         self.note_stores(1);
     }
 
-    fn note_stores(&mut self, count: usize) {
+    pub(super) fn note_stores(&mut self, count: usize) {
         self.ctx.heap.stores += count;
     }
 

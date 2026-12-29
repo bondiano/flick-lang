@@ -48,6 +48,7 @@ pub(super) fn collect_escaping_closures(
                 | Instr::RefMake { src: value, .. }
                 | Instr::RefSet { value, .. }
                 | Instr::RefModify { func: value, .. }
+                | Instr::ListSortBy { cmp: value, .. }
                 | Instr::WriteCell { value, .. }
                 | Instr::Recovery {
                     selected: Some(value),

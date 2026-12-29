@@ -12,11 +12,14 @@ use flick_vm_stdlib::primitives::metered_primitive;
 use flick_vm_stdlib::{eval_binary, eval_neg};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
 
+use super::super::body::Body;
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::{emit_box_float, emit_box_i32, emit_check_both_tag, push_ops};
-use super::super::layout::{TAG_INT, TAG_MASK, TAG_PTR, TAG_SHIFT};
+use super::super::layout::{TAG_BOOL, TAG_INT, TAG_MASK, TAG_PTR, TAG_SHIFT};
 use super::IMP_NUMBER;
+use super::counts::push;
 use super::emit::{bail_if, set_slot};
+use super::equality::has_tag;
 use super::strings::emit_compare;
 use super::{bigs, wide};
 use crate::flat_cold_boundary::flat_eval_cold_to_val;
@@ -323,4 +326,66 @@ fn compute(heap: &mut FlatHeap, op: NumberOp, left: FlatVal, right: FlatVal) -> 
             .ok()
         }
     }
+}
+
+/// Returns the order of `left` and `right`, values in locals, when both are a
+/// `Float` or both are a `Bool`. Clobbers the `i32` local `scratch`.
+pub(super) fn return_order(f: &mut Body, left: u32, right: u32, scratch: u32) {
+    has_tag(f, left, TAG_PTR);
+    push(f, &[I::I32Eqz, I::If(BlockType::Empty)]);
+    let mask = TAG_MASK.cast_signed();
+    for value in [left, right] {
+        push(
+            f,
+            &[
+                I::LocalGet(value),
+                I::I64Const(mask),
+                I::I64And,
+                I::I64Const(mask),
+                I::I64Ne,
+            ],
+        );
+    }
+    push(f, &[I::I32And, I::If(BlockType::Empty)]);
+    // a value that is no number comes after all numbers
+    for (first, second, test) in [
+        (left, right, I::F64Gt),
+        (left, right, I::F64Lt),
+        (left, left, I::F64Ne),
+        (right, right, I::F64Ne),
+    ] {
+        for value in [first, second] {
+            push(f, &[I::LocalGet(value), I::F64ReinterpretI64]);
+        }
+        f.instruction(&test);
+    }
+    // (greater - less) + (left is no number - right is no number)
+    push(
+        f,
+        &[
+            I::I32Sub,
+            I::LocalSet(scratch),
+            I::I32Sub,
+            I::LocalGet(scratch),
+        ],
+    );
+    push(f, &[I::I32Add, I::Return, I::End]);
+    for value in [left, right] {
+        has_tag(f, value, TAG_BOOL);
+    }
+    push(
+        f,
+        &[
+            I::I32And,
+            I::If(BlockType::Empty),
+            I::LocalGet(left),
+            I::I32WrapI64,
+            I::LocalGet(right),
+            I::I32WrapI64,
+            I::I32Sub,
+            I::Return,
+            I::End,
+            I::End,
+        ],
+    );
 }

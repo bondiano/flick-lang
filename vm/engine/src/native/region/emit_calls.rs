@@ -35,6 +35,8 @@ pub(crate) struct FnEmitter<'a, 'b> {
     pub(crate) s_f64_1: u32,
     /// The first of the locals for patterns.
     pub(crate) pattern_locals: u32,
+    /// The first of the locals of a sort.
+    pub(super) sort_locals: u32,
     pub(crate) cb_locals: Option<[u32; 8]>,
     pub(crate) pc_local: u32,
     pub(crate) blocks_count: usize,
@@ -156,6 +158,7 @@ fn new_fn_emitter<'a, 'b>(
 
     let has_list_cb = func.instructions.iter().any(|instr| match instr {
         Instr::ListCb { .. }
+        | Instr::ListSortBy { .. }
         | Instr::Try { .. }
         | Instr::RefModify { .. }
         | Instr::GenerateStrict { .. } => true,
@@ -168,6 +171,12 @@ fn new_fn_emitter<'a, 'b>(
     let i32_base = scratch_base + i64_scratches;
     let i32_locals = 5 + extra_i32;
     let pattern_locals = u32::try_from(heap::locals(func)).expect("locals fit u32");
+    let sorts = |instr: &Instr| matches!(instr, Instr::ListSortBy { .. });
+    let sort_locals = if func.instructions.iter().any(sorts) {
+        heap::sorts::LOCALS
+    } else {
+        0
+    };
     let locals = [
         (
             u32::try_from(func.slots).expect("slots") + i64_scratches,
@@ -176,6 +185,7 @@ fn new_fn_emitter<'a, 'b>(
         (i32_locals, ValType::I32),
         (2, ValType::F64),
         (pattern_locals, ValType::I64),
+        (sort_locals, ValType::I32),
     ];
     let mut f = Body::new(func.params.len(), locals);
     f.slots = slots_base..scratch_base;
@@ -210,6 +220,7 @@ fn new_fn_emitter<'a, 'b>(
         s_f64_0: i32_base + i32_locals,
         s_f64_1: i32_base + i32_locals + 1,
         pattern_locals: i32_base + i32_locals + 2,
+        sort_locals: i32_base + i32_locals + 2 + pattern_locals,
         cb_locals,
         blocks_count: blocks.len(),
         left_over: left_over(func),

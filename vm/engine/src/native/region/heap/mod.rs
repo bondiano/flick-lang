@@ -34,6 +34,7 @@ mod reads;
 pub(crate) mod run;
 pub(super) mod select;
 mod slices;
+pub(super) mod sorts;
 pub(super) mod strings;
 mod texts;
 pub(super) mod wide;
@@ -44,6 +45,7 @@ use self::cut::Cut;
 use self::direct::Origins;
 use self::exits::Place;
 use self::host::RegionHost;
+use self::sorts::Comparer;
 use crate::opcode::CompiledFunction;
 
 /// Imports of a region module, in the order of their indices.
@@ -106,6 +108,9 @@ pub(crate) struct HeapContext<'a> {
     /// The functions that an error can leave.
     raising: &'a BTreeSet<usize>,
     pub(super) cut: &'a Cut,
+    /// The functions that a sort can call, and the one that calls them.
+    comparers: &'a [Comparer],
+    compare: u32,
     /// The stores into the heap emitted so far.
     stores: usize,
     /// Where the instructions of a function were before its calls were taken, if

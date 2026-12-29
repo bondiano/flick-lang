@@ -36,6 +36,8 @@ mod heap_raise;
 mod heap_reads;
 #[path = "native_regions_support/heap_refs.rs"]
 mod heap_refs;
+#[path = "native_regions_support/heap_sorts.rs"]
+mod heap_sorts;
 #[path = "native_regions_support/heap_strings.rs"]
 mod heap_strings;
 #[path = "native_regions_support/heap_wide.rs"]

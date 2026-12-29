@@ -115,6 +115,8 @@ pub fn lower_compilation(
         ..Default::default()
     };
     let module_dirs = module_dirs(modules);
+    #[cfg(not(target_arch = "wasm32"))]
+    let ir = if release { specialized(ir, &roots) } else { ir };
     let program = perceus::lower_roots_for_vm(
         ir.iter().map(AsRef::as_ref),
         declarations.iter().map(AsRef::as_ref),
@@ -187,6 +189,13 @@ pub fn lower_compilation_for_vm_run(
         ..Default::default()
     };
     let module_dirs = module_dirs(modules);
+    let base_roots: Vec<&MemoryName> = entries.iter().chain(&root).collect();
+    #[cfg(not(target_arch = "wasm32"))]
+    let ir = if release && !include_all_module_globals {
+        specialized(ir, &base_roots)
+    } else {
+        ir
+    };
 
     let try_lower_set = |target_roots: &[&MemoryName]| -> Result<memory::Program, LowerError> {
         match perceus::lower_roots_for_vm(
@@ -209,7 +218,6 @@ pub fn lower_compilation_for_vm_run(
         }
     };
 
-    let base_roots: Vec<&MemoryName> = entries.iter().chain(&root).collect();
     if extra_globals.is_empty() {
         let program = try_lower_set(&base_roots)?;
         return Ok(LoweredProgram { program, root });
@@ -235,6 +243,17 @@ pub fn lower_compilation_for_vm_run(
         program: last_program,
         root,
     })
+}
+
+/// `ir` with copies of the generic functions for the instances they are called
+/// with. A program that needs too many copies keeps passing the instances.
+#[cfg(not(target_arch = "wasm32"))]
+fn specialized<'a>(ir: Vec<Cow<'a, Module>>, roots: &[&MemoryName]) -> Vec<Cow<'a, Module>> {
+    let modules: Vec<&Module> = ir.iter().map(AsRef::as_ref).collect();
+    match perceus::specialize_for_vm(&modules, roots) {
+        Ok(modules) => modules.into_iter().map(Cow::Owned).collect(),
+        Err(_) => ir,
+    }
 }
 
 fn collect_extra_globals(

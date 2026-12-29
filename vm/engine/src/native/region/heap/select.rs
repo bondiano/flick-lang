@@ -20,6 +20,7 @@ use super::loop_entries::{LoopEntries, add_loops};
 use super::loops::leaving;
 use super::make::{is_nominal, makes_object};
 use super::raise::raising;
+use super::sorts::{Comparer, comparers};
 use super::{bigs, numbers, patterns, wide};
 use crate::opcode::{Instr, Prepared as EnginePrepared, ValueSource};
 use crate::opt_pc::compute_live_ref_counts;
@@ -48,6 +49,8 @@ pub(crate) struct HeapPlan {
     pub(super) raising: BTreeSet<usize>,
     /// The fields of dictionaries that can have a getter.
     pub(super) getters: BTreeSet<usize>,
+    /// The functions that a sort can call.
+    pub(super) comparers: Vec<Comparer>,
     pub(super) cut: Cut,
 }
 
@@ -92,8 +95,10 @@ impl HeapPlan {
                 bytecode.functions[*code].params.len() == 2 && !cut.at_start.contains(code)
             })
             .collect();
+        let comparers = comparers(bytecode, &cut);
+        let directs: Vec<_> = comparers.iter().map(|comparer| comparer.direct).collect();
         for entry in &entries {
-            let reached = reachable(bytecode, &closures, &getters, entry.code);
+            let reached = reachable(bytecode, &closures, &directs, &getters, entry.code);
             let has = |is_wanted: &dyn Fn(&Instr) -> bool| {
                 (reached.iter()).any(|&code| {
                     let instructions = &bytecode.functions[code].instructions;
@@ -134,6 +139,7 @@ impl HeapPlan {
             yielding,
             raising,
             getters,
+            comparers,
             cut,
         }
     }
@@ -312,10 +318,11 @@ fn called(program: &EnginePrepared, loops: &LoopEntries) -> BTreeSet<usize> {
 }
 
 /// The functions `code` can run, itself included, when a closure can be any of
-/// `closures`.
+/// `closures` and a sort calls any of `comparers`.
 fn reachable(
     bytecode: &EnginePrepared,
     closures: &[usize],
+    comparers: &[usize],
     getters: &BTreeSet<usize>,
     code: usize,
 ) -> BTreeSet<usize> {
@@ -329,6 +336,7 @@ fn reachable(
                 Instr::Apply { .. }
                 | Instr::TailApply { .. }
                 | Instr::ListCb { .. }
+                | Instr::ListSortBy { .. }
                 | Instr::RefModify { .. }
                 | Instr::Try { .. } => true,
                 Instr::Method { field, .. } => getters.contains(field),
@@ -340,11 +348,12 @@ fn reachable(
                 | Instr::Loop { code, .. }
                 | Instr::GenerateStrict { code, .. } => found.push(*code),
                 Instr::Global { global, .. } => found.push(bytecode.globals[*global]),
-                _ if applies && !any_closure => {
-                    any_closure = true;
-                    found.extend(closures);
-                }
+                Instr::ListSortBy { .. } => found.extend(comparers),
                 _ => {}
+            }
+            if applies && !any_closure {
+                any_closure = true;
+                found.extend(closures);
             }
         }
         work.extend(found.into_iter().filter(|&code| reached.insert(code)));

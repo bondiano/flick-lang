@@ -70,11 +70,10 @@ impl SymbolMap {
 }
 
 pub(super) fn materialize_specialized_modules(
-    modules: &[Module],
+    mut out: Vec<Module>,
     specialized: &SpecializedProgram,
 ) -> Vec<Module> {
     let sym_map = SymbolMap::from_specialized(specialized);
-    let mut out = modules.to_vec();
     let mut mod_index: BTreeMap<String, usize> = out
         .iter()
         .enumerate()

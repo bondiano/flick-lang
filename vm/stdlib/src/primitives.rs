@@ -137,8 +137,8 @@ pub use list_cb::{
 };
 pub use list_sort::{
     DirectSortStep, FlatDirectSortStep, FlatListSortState, FlatListSortStep, ListSortState,
-    ListSortStep, resume_direct_sort_by, resume_sort_by, resume_sort_by_on, start_sort_by,
-    start_sort_by_on,
+    ListSortStep, SORT_RUN, resume_direct_sort_by, resume_sort_by, resume_sort_by_on,
+    start_sort_by, start_sort_by_on,
 };
 pub use numeric::{
     hash_combine, hash_mix, hash_number, hash_optimize, hash_signed, hash_unsigned,
