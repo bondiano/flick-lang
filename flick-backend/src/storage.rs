@@ -173,7 +173,9 @@ pub fn check_storage(
             }
         });
         module.each_unsupported_private_storage_in(&items, |name, span| {
-            missing.get_or_insert((name, span));
+            if !(name == flick_ir::HOST_STACK_CAPABILITY && supported.contains(&name)) {
+                missing.get_or_insert((name, span));
+            }
         });
         if let Some((name, span)) = missing {
             return Err(unsupported(name, Some(span)));

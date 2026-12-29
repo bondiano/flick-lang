@@ -241,3 +241,22 @@ pub(in crate::types) struct PendingPureImpl {
     pub steps: Vec<(Range, Range, bool)>,
     pub givens: Vec<super::super::ty::Type>,
 }
+
+/// Which `Buffer.Stack` constructor a verified call site invokes (`#2038`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StackBufferCallKind {
+    Make,
+    WithBuffer,
+    WithBudget,
+}
+
+/// Statically verified host-stack buffer allocation metadata recorded by
+/// `types::stack_buffers` and consumed by IR lowering.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackBufferSite {
+    pub kind: StackBufferCallKind,
+    pub elem_width: u8,
+    pub align: u32,
+    pub count: u32,
+    pub region: Option<String>,
+}

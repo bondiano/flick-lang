@@ -102,6 +102,7 @@ mod passes;
 #[cfg(test)]
 mod use_tests;
 pub(crate) use module_signature::normalize_module_interface;
+mod stack_buffers;
 mod static_modules;
 mod static_reservations;
 pub(crate) use module_contract::{
@@ -256,8 +257,8 @@ pub use typing::{
     AdtCtorLift, Constructor, DataLift, DefaultShape, ForeignInfo, ForeignOwnerNode,
     ForeignOwnerPolicy, GenericInfo, Identity, IndexWorker, InstanceInfo, Lift, Owner,
     OwnerAbstract, OwnerProductivity, OwnerRawHead, OwnerTypeExpr, OwnerTypeKind,
-    OwnerTypeTemplates, Range, Ref, StageKey, StorageSpreadInfo, Typing, default_method,
-    passes_dictionary,
+    OwnerTypeTemplates, Range, Ref, StackBufferCallKind, StackBufferSite, StageKey,
+    StorageSpreadInfo, Typing, default_method, passes_dictionary,
 };
 pub use variance::{
     Variance, decl_param_names, format_interface_summary, format_markdown,

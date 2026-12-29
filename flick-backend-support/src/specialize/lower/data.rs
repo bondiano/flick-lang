@@ -1,9 +1,7 @@
 //! Data aggregate, record field offset/label, dictionary, handler, and
 //! remaining expression lowering.
 
-use flick_ir::{
-    BinOp, Expr, ExprKind, Handler, IrType, Span, StorageExpr, StorageOp, StorageOwner, TypeRef,
-};
+use flick_ir::{BinOp, Expr, ExprKind, Handler, IrType, Span, StorageExpr, TypeRef};
 
 use super::super::SpecializeError;
 use super::super::ir::{SpecArm, SpecExpr, SpecExprKind, SpecHandled, SpecHandler, SpecOpArm};
@@ -406,51 +404,7 @@ impl LowerCtx<'_, '_> {
     ) -> Result<SpecExprKind, SpecializeError> {
         let mut op = storage.op.clone();
         let mut evidence = storage.evidence.clone();
-        let region = match &mut op {
-            StorageOp::RegionParam { region }
-            | StorageOp::ArrayMake {
-                owner: StorageOwner::Local(region),
-            }
-            | StorageOp::ArrayFromList {
-                owner: StorageOwner::Local(region),
-            }
-            | StorageOp::ArrayLoad {
-                owner: StorageOwner::Local(region),
-            }
-            | StorageOp::ArrayStore {
-                owner: StorageOwner::Local(region),
-            }
-            | StorageOp::ArrayToList {
-                owner: StorageOwner::Local(region),
-            }
-            | StorageOp::SlotLoad {
-                owner: StorageOwner::Local(region),
-            }
-            | StorageOp::SlotStore {
-                owner: StorageOwner::Local(region),
-            }
-            | StorageOp::SlotToList {
-                owner: StorageOwner::Local(region),
-            }
-            | StorageOp::Alloc {
-                owner: StorageOwner::Local(region),
-                ..
-            }
-            | StorageOp::Load {
-                owner: StorageOwner::Local(region),
-                ..
-            }
-            | StorageOp::Store {
-                owner: StorageOwner::Local(region),
-                ..
-            }
-            | StorageOp::Atomic {
-                owner: StorageOwner::Local(region),
-                ..
-            } => Some(region),
-            _ => None,
-        };
-        if let Some(region) = region
+        if let Some(region) = op.local_region_mut()
             && let Some(IrType::Var(replacement)) = self.type_subst.get(region).map(|ty| &**ty)
         {
             if let Some(contract) = &mut evidence {

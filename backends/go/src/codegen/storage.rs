@@ -141,9 +141,14 @@ impl<'a> Gen<'a> {
             | StorageOp::SlotLoad { .. }
             | StorageOp::SlotStore { .. }
             | StorageOp::SlotToList { .. } => self.slot(storage),
-            StorageOp::Transfer | StorageOp::Atomic { .. } => {
-                self.unsupported(span, storage.op.capability())
-            }
+            StorageOp::Transfer
+            | StorageOp::Atomic { .. }
+            | StorageOp::StackBufferMake { .. }
+            | StorageOp::StackBufferLength
+            | StorageOp::StackBufferLoad { .. }
+            | StorageOp::StackBufferStore { .. }
+            | StorageOp::StackBufferCopyOut { .. }
+            | StorageOp::StackBufferAddr { .. } => self.unsupported(span, storage.op.capability()),
         }
     }
 
