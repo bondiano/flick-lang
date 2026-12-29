@@ -287,6 +287,31 @@ pub fn foreign_entry_host_name(entry: &Node, src: &str) -> Option<(String, Token
     Some((name.text(src).to_owned(), name))
 }
 
+/// The alternate host symbols declared in a standalone binding or a group entry.
+pub fn foreign_specializations<'a>(
+    decl: &'a Node,
+    src: &'a str,
+) -> impl Iterator<Item = (&'a Node, super::attr::SpecializeMode, Token)> + 'a {
+    decl.nodes()
+        .filter(|n| n.kind == SyntaxKind::ForeignMeta)
+        .flat_map(Node::nodes)
+        .filter(|n| n.kind == SyntaxKind::Attribute)
+        .filter_map(move |attr| {
+            let (mode, symbol) = super::attr::specialization(attr, src)?;
+            Some((attr, mode, symbol?))
+        })
+}
+
+/// Whether this native override applies only to the generated pure body.
+#[must_use]
+pub fn native_is_pure(node: &Node, src: &str) -> bool {
+    node.kind == SyntaxKind::NativeOverride
+        && node
+            .child_tokens()
+            .nth(2)
+            .is_some_and(|t| t.kind == SyntaxKind::Ident && t.text(src) == "pure")
+}
+
 #[cfg(test)]
 mod range_tests {
     use super::{Element, Node, Token};

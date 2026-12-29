@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use crate::types::Elem;
 use crate::types::ty::{ArrowStage, Effects, Row, Type, capture_label, error_label, service_label};
+use crate::types::unify::Store;
 
 /// Tags every effectful arrow in `ty` whose corresponding position in at least
 /// one `@pure_impl` candidate is pure (`effects: None`) with `widened_from_pure
@@ -143,6 +144,42 @@ fn strip_cap_bound(mut ty: &Type) -> &Type {
             _ => return ty,
         }
     }
+}
+
+/// Open rows occurring exclusively in the effects of supplied callbacks.
+/// A row that also indexes an argument (e.g. Entry p e a) describes data
+/// and cannot be defaulted by the choice of calling convention.
+pub(super) fn callback_rows(store: &Store, mut ty: &Type, tag: u32, supplied: usize) -> Vec<u32> {
+    let mut rows = Vec::new();
+    let mut occurrences = Vec::new();
+    for _ in 0..supplied {
+        let Type::Fun { param, result, .. } = strip_cap_bound(ty) else {
+            break;
+        };
+        param.visit(&mut |node| {
+            occurrences.extend(node.inference_meta_root());
+            if let Type::Fun {
+                effects: Some(e), ..
+            } = node
+                && e.widened_from_pure == Some(tag)
+            {
+                for row in [&e.services, &e.errors] {
+                    let norm = store.normalize(row);
+                    rows.extend(norm.tails.iter().filter_map(Type::inference_meta_root));
+                }
+            }
+        });
+        ty = result;
+    }
+    // Discount one occurrence per tagged arrow. Anything left was also
+    // passed as data or as the effects of an unrelated callback.
+    for root in &rows {
+        if let Some(i) = occurrences.iter().position(|m| m == root) {
+            occurrences.swap_remove(i);
+        }
+    }
+    rows.retain(|root| !occurrences.contains(root));
+    rows
 }
 
 pub(super) fn strip_wrapper(mut ty: &Type) -> &Type {

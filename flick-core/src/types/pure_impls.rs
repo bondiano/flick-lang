@@ -8,6 +8,7 @@
 mod arrows;
 mod explicit;
 mod matching;
+mod projection;
 #[cfg(test)]
 mod tests;
 
@@ -15,7 +16,6 @@ use std::mem;
 
 use super::Checker;
 use super::bindings::let_parts;
-use super::generalize::{kinds_of, param_kinds};
 use super::toplevel::{foreign_name, next_non_attr};
 use super::ty::Type;
 use super::typing::{PendingPureImpl, Range};
@@ -195,17 +195,50 @@ impl<'a> Checker<'a> {
         self.typing.pending_pure_impl_chain.insert(ref_range, idx);
     }
 
-    /// Keeps the rows of the `@pure_impl` references made since `since` out
-    /// of the generalization of the value they build: quantified, they could
-    /// not close to the empty rows a pure helper needs, and `let c =
-    /// Codec.transform f g json` would keep the runtime codec for a pure `f`.
+    /// Keep pending callback rows open until the solver can select a helper
+    /// (e.g. for a local `Codec.transform`). Other indices on a returned value
+    /// may have no row constraints at all and must still generalize.
     pub(super) fn keep_pure_impl_rows(&mut self, since: usize) {
+        if since == self.typing.pending_pure_impls.len() {
+            return;
+        }
+        let closing = self.open_row_metas();
         for i in since..self.typing.pending_pure_impls.len() {
-            let ty = self.zonk(&self.typing.pending_pure_impls[i].instantiated_ty);
-            let kinds = kinds_of(&ty, &|head| param_kinds(self, head));
-            for (root, kind) in kinds {
-                if kind.is_row() {
+            let item = &self.typing.pending_pure_impls[i];
+            let ty = self.zonk(&item.instantiated_ty);
+            let deep = self.store.deep_metas(&ty);
+            for &root in &deep {
+                if closing.contains(&root) {
                     self.store.lower(&Type::meta(root));
+                }
+            }
+            let Some(tag) = item.tag_id else { continue };
+            let mut rows = arrows::callback_rows(&self.store, &ty, tag, item.steps.len());
+            rows.retain(|root| deep.contains(root) && !closing.contains(root));
+            if rows.is_empty() {
+                continue;
+            }
+            if self.store.level > 0 {
+                // A later use, e.g. decode_result, decides the local codec's
+                // one row. All its uses must agree on that row.
+                for root in rows {
+                    self.store.lower(&Type::meta(root));
+                }
+            } else {
+                // A use in another declaration cannot change the decoder
+                // of an already built value. Default rows only when the
+                // resulting signature matches a real implementation.
+                let subst: Vec<_> = rows.iter().map(|&m| (m, Type::empty_row())).collect();
+                let trial = super::generalize::replace_metas(&ty, &subst);
+                let givens = item.givens.clone();
+                let application = matching::Application::of(item);
+                if item.candidates.clone().iter().any(|(_, scheme)| {
+                    self.match_pure_scheme(&trial, scheme, &givens, application)
+                        .is_some()
+                }) {
+                    self.cx
+                        .widened_rows
+                        .extend(rows.into_iter().map(Type::meta));
                 }
             }
         }
@@ -359,10 +392,10 @@ impl<'a> Checker<'a> {
 
     fn try_match_pure_impl(&mut self, item: &PendingPureImpl) -> Option<MatchedPureImpl> {
         let actual = self.zonk(&item.instantiated_ty);
-        let applied_tag = (!item.steps.is_empty()).then_some(item.tag_id).flatten();
+        let application = matching::Application::of(item);
         for (cand_idx, (helper, scheme)) in item.candidates.iter().enumerate() {
             if let Some((pure_ty, layout_args)) =
-                self.match_pure_scheme(&actual, scheme, &item.givens, applied_tag)
+                self.match_pure_scheme(&actual, scheme, &item.givens, application)
             {
                 return Some((cand_idx, helper.clone(), pure_ty, layout_args));
             }

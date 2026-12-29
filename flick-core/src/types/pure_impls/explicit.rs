@@ -9,7 +9,7 @@ use crate::resolve::declarations;
 use crate::resolve::specializations::{Variant, fresh_name};
 use crate::syntax::attr::SpecializeMode;
 use crate::syntax::cst::Node;
-use crate::types::ty::{Binder, Type};
+use crate::types::ty::{ArrowStage, Binder, Type};
 use crate::types::{Checker, classes, lang::Lang};
 
 impl Checker<'_> {
@@ -65,14 +65,22 @@ impl Checker<'_> {
                     continue;
                 };
                 let symbol = self.typing.specializations[&variant.decl.range()].clone();
-                let Some(scheme) = self.signed_type(&symbol) else {
-                    continue;
+                let general = self.exported(&general);
+                let scheme = if let Some(written) = self.signed_type(&symbol) {
+                    let scheme = self.exported(&written);
+                    if !self.compatible_specialization(&general, &scheme, mode) {
+                        self.error(codes::S014, span, format!("the specialization of `{owner}` must match the parameters and result of its general signature"));
+                        continue;
+                    }
+                    scheme
+                } else {
+                    let Some(projected) = self.projected_specialization(&general, mode) else {
+                        self.error(codes::S014, span, format!("cannot infer this specialization of `{owner}` from its callback effects; give the variant a signature"));
+                        continue;
+                    };
+                    self.install_specialization(&symbol, &projected);
+                    projected
                 };
-                let scheme = self.exported(&scheme);
-                if !self.compatible_specialization(&self.exported(&general), &scheme, mode) {
-                    self.error(codes::S014, span, format!("the specialization of `{owner}` must match the parameters and result of its general signature"));
-                    continue;
-                }
                 let candidate = (symbol, scheme);
                 if let Some((_, helpers)) = self
                     .typing
@@ -115,10 +123,23 @@ impl Checker<'_> {
 
     fn specialized_shape(
         &self,
-        body: Type,
+        mut body: Type,
         mut constraints: Vec<Type>,
         rows: &[(String, Type)],
     ) -> Type {
+        self.specialize_signature(&mut body, &mut constraints, rows);
+        constraints.push(body);
+        Type::Tuple(constraints).with_canonical_pure_arrows()
+    }
+
+    /// Written and inferred variants use the same row substitution and
+    /// keep the same dictionaries for effects that remain on the operation.
+    pub(super) fn specialize_signature(
+        &self,
+        body: &mut Type,
+        constraints: &mut Vec<Type>,
+        rows: &[(String, Type)],
+    ) {
         // A callback with no services needs neither a provider nor
         // evidence of detachment. Keep the stream's own obligations.
         constraints.retain(|c| {
@@ -129,17 +150,28 @@ impl Checker<'_> {
                         .is_some_and(|r| self.is_closed_empty_effect_row(&r.substitute(rows)))
                 })
         });
-        constraints.push(body);
-        let ty = Type::Tuple(constraints).substitute(rows);
-        self.normalize_specialized_rows(&ty)
-            .with_canonical_pure_arrows()
+        for ty in constraints.iter_mut().chain([body]) {
+            *ty = self.normalize_specialized_rows(&ty.substitute(rows));
+        }
     }
 
     fn normalize_specialized_rows(&self, ty: &Type) -> Type {
         let mut ty = ty.map_children(&mut |child| self.normalize_specialized_rows(child));
+        if ty.is_pure_arrow()
+            && let Type::Fun { effects, stage, .. } = &mut ty
+            && effects
+                .as_ref()
+                .is_some_and(|e| !e.direct && e.provides.is_none())
+        {
+            *effects = None;
+            *stage = ArrowStage::Pure;
+        }
         super::collapse_repeated_capture(&mut ty);
         match ty {
-            Type::Union(..) => self.store.normalize(&ty).into_type(),
+            Type::Union(..) | Type::Without { .. } => self.store.normalize(&ty).into_type(),
+            Type::Row(ref row) if matches!(row.tail.as_deref(), Some(Type::Row(_))) => {
+                self.store.normalize(&ty).into_type()
+            }
             _ => ty,
         }
     }

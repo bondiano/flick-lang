@@ -85,6 +85,10 @@
           "named": true
         },
         {
+          "type": "specialize_mode",
+          "named": true
+        },
+        {
           "type": "string",
           "named": true
         }
@@ -165,6 +169,10 @@
         },
         {
           "type": "raw_string",
+          "named": true
+        },
+        {
+          "type": "specialize_mode",
           "named": true
         },
         {
@@ -253,6 +261,10 @@
         },
         {
           "type": "raw_string",
+          "named": true
+        },
+        {
+          "type": "specialize_mode",
           "named": true
         },
         {
@@ -351,6 +363,10 @@
         },
         {
           "type": "raw_string",
+          "named": true
+        },
+        {
+          "type": "specialize_mode",
           "named": true
         },
         {
@@ -462,11 +478,20 @@
           "named": true
         },
         {
+          "type": "specialize_mode",
+          "named": true
+        },
+        {
           "type": "string",
           "named": true
         }
       ]
     }
+  },
+  {
+    "type": "specialize_mode",
+    "named": true,
+    "fields": {}
   },
   {
     "type": "string",
@@ -887,6 +912,10 @@
     "named": false
   },
   {
+    "type": "pure",
+    "named": false
+  },
+  {
     "type": "raw_string",
     "named": true
   },
@@ -924,6 +953,10 @@
   },
   {
     "type": "suite",
+    "named": false
+  },
+  {
+    "type": "sync",
     "named": false
   },
   {

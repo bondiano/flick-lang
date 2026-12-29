@@ -12,6 +12,7 @@ impl Checker<'_> {
             .nodes()
             .filter(|n| n.kind == K::ForeignMeta)
             .flat_map(Node::nodes)
+            .filter(|item| item.kind == K::MetaItem)
             .collect();
         for item in meta {
             let Some(name) = item.child_tokens().find(|t| t.kind == K::Ident) else {
@@ -79,6 +80,7 @@ impl Checker<'_> {
             .nodes()
             .filter(|n| n.kind == K::ForeignMeta)
             .flat_map(Node::nodes)
+            .filter(|item| item.kind == K::MetaItem)
         {
             let Some(name) = item.child_tokens().find(|t| t.kind == K::Ident) else {
                 continue;
@@ -266,9 +268,7 @@ impl Checker<'_> {
                         .bytes()
                         .next()
                         .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
-                        && raw
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                        && raw.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
                     {
                         AdapterArg::Word(raw.to_owned())
                     } else {

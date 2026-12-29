@@ -320,6 +320,37 @@ fn release_specializes_closed_type_equality_and_keeps_generic_equals_for_open_an
 }
 
 #[test]
+fn js_keeps_byte_loop_helpers_only_when_a_byte_producer_is_reached() {
+    use flick_backend_js::codegen::reachable_builtin_items;
+    use flick_backend_support::reach;
+    use flick_ir::Lang;
+
+    let modules: Vec<_> = builtin_modules().iter().collect();
+    let index = reach::index(&modules);
+    let roles = lang_items();
+    let lang = Known::of(&roles);
+    for (name, needed) in [("bytes_to_seq", true), ("to_list", true), ("empty", false)] {
+        let seed = ("Bytes".to_owned(), name.to_owned());
+        assert!(index.contains_key(&seed), "{name}");
+        let reached = reachable_builtin_items(&modules, &|_| false, &[seed], &lang);
+        for role in [Lang::BytesLength, Lang::BytesGetProven] {
+            let (module, helper) = lang.get(role).expect("builtin byte operation");
+            let key = (module.to_owned(), helper.to_owned());
+            assert_eq!(
+                reached.items.contains(&index[&key]),
+                needed,
+                "{name} -> {helper}"
+            );
+            assert_eq!(
+                reached.external_refs.contains(&key),
+                needed,
+                "{name} -> {helper}"
+            );
+        }
+    }
+}
+
+#[test]
 fn curried_pure_std_bindings_only_shrink() {
     use flick_ir::{ForeignMode, ItemKind};
 

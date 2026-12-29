@@ -102,6 +102,28 @@ test("named functions have the same packaged order in either link order", (t) =>
   assert.deepEqual(outputs[0], outputs[1]);
 });
 
+test("compiler functions with the same signature stay together after imports", (t) => {
+  const file = join(temporary(t), "signatures.wasm");
+  const input = `(module (import "env" "touch" (func $touch (result i32)))
+    (func $alpha (export "left") (result i32) (i32.mul (call $touch) (i32.const 6)))
+    (func $beta (export "middle") (param i32) (result i32) (i32.sub (local.get 0) (call $touch)))
+    (func $gamma (export "right") (result i32) (i32.add (call $touch) (i32.const 1))))`;
+  execFileSync("wasm-opt", ["-", "-g", "--quiet", "-o", file], { input });
+  execFileSync(process.execPath, [script, file]);
+  const bytes = readFileSync(file);
+  const index = (name) => {
+    const entry = Buffer.from([...text(name), 0]);
+    const start = bytes.indexOf(entry);
+    assert.notEqual(start, -1);
+    return bytes[start + entry.length];
+  };
+  assert.equal(Math.abs(index("left") - index("right")), 1);
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(bytes), {
+    env: { touch: () => 7 },
+  });
+  assert.deepEqual([exports.left(), exports.middle(9), exports.right()], [42, 2, 8]);
+});
+
 test("frequently called functions keep a one-byte index across name sorting", (t) => {
   const file = join(temporary(t), "calls.wasm");
   // Alphabetical order alone puts $zzHot past the first 128 function indices.

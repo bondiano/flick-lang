@@ -4,7 +4,7 @@
 //! IR lowers the clause the default environment selects.
 
 use std::collections::BTreeMap;
-use std::mem;
+use std::{iter, mem};
 
 #[cfg(not(target_arch = "wasm32"))]
 use flick_backend_support::ownership::reconcile_module_ownership;
@@ -168,7 +168,11 @@ pub fn native_alternatives(
         }
     }
     let mut alternatives = represented_alternatives(module, typing);
-    for decl in decls {
+    for (decl, typing) in decls.into_iter().flat_map(|decl| {
+        iter::once(typing)
+            .chain(typing.automatic.as_deref())
+            .map(move |facts| (decl, facts))
+    }) {
         // each with its condition, by index, in the order the check recorded them
         let clauses: Vec<_> = (typing.native_overrides.iter())
             .filter(|(range, _)| *range == decl.range())
@@ -261,20 +265,20 @@ mod tests {
     use crate::project::builtins::builtin_bundle_of;
     use crate::types::NativeOverrideEnv;
 
-    /// The kind of `List.map` in the built-in `List` as `env` selects it.
-    fn map_in(env: &NativeOverrideEnv) -> &'static str {
+    /// The kind of a definition in the builtin module selected by `env`.
+    fn kind_in(env: &NativeOverrideEnv, module_name: &str, symbol: &str) -> &'static str {
         let bundle = builtin_bundle_of(false);
         let at = (bundle.modules.iter())
-            .position(|m| m.name == "List")
-            .expect("List");
+            .position(|m| m.name == module_name)
+            .expect("builtin module");
         let module = bundle.module_for(at, Some(env));
         let item = (module.items.iter())
             .find(|item| match &item.kind {
-                ItemKind::Value { name, .. } => name == "map_pure",
-                ItemKind::Foreign(f) => f.name == "map_pure",
+                ItemKind::Value { name, .. } => name == symbol,
+                ItemKind::Foreign(f) => f.name == symbol,
                 _ => false,
             })
-            .expect("List.map_pure");
+            .expect("builtin implementation");
         match item.kind {
             ItemKind::Foreign(_) => "foreign",
             _ => "body",
@@ -283,6 +287,7 @@ mod tests {
 
     #[test]
     fn a_build_selects_the_clauses_of_a_built_in_module_again() {
+        let map_in = |env: &NativeOverrideEnv| kind_in(env, "List", "map_pure");
         let js = NativeOverrideEnv::official_js();
         assert_eq!(map_in(&js), "foreign", "`when js || go` binds it on js");
         let go = NativeOverrideEnv {
@@ -306,6 +311,39 @@ mod tests {
             ..NativeOverrideEnv::official_js()
         };
         assert_eq!(map_in(&disabled), "body", "as `--no-native-overrides` does");
+        for symbol in ["filter_pure", "filter_map_pure"] {
+            for env in [&js, &go] {
+                assert_eq!(kind_in(env, "List.Core", symbol), "foreign");
+            }
+            for env in [&other, &disabled] {
+                assert_eq!(kind_in(env, "List.Core", symbol), "body");
+            }
+        }
+        assert_eq!(kind_in(&js, "List.Core", "filter"), "body");
+    }
+
+    #[test]
+    fn proven_byte_access_distinguishes_the_native_backend_from_the_go_host() {
+        for (backend, host, expected) in [
+            ("js", "node", "body"),
+            ("go", "native", "body"),
+            ("vm", "native", "foreign"),
+            ("wasm", "wasi", "foreign"),
+            ("native", "linux-x86_64", "foreign"),
+            ("native", "linux-aarch64", "foreign"),
+            ("native", "wasm32", "foreign"),
+        ] {
+            let env = NativeOverrideEnv {
+                active_tags: Some(BTreeSet::from([backend.to_owned(), host.to_owned()])),
+                active_backend_id: Some(format!("flick/{backend}")),
+                ..NativeOverrideEnv::official_js()
+            };
+            assert_eq!(
+                kind_in(&env, "Bytes", "get_proven"),
+                expected,
+                "{backend} with {host}"
+            );
+        }
     }
 
     #[test]

@@ -24,6 +24,7 @@ fn meta_items(owner: &Node) -> impl Iterator<Item = &Node> {
         .nodes()
         .filter(|n| n.kind == K::ForeignMeta)
         .flat_map(Node::nodes)
+        .filter(|item| item.kind == K::MetaItem)
 }
 
 fn item_word<'a>(item: &Node, text: &'a str) -> Option<(Token, &'a str)> {

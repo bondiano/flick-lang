@@ -107,3 +107,35 @@ Destroy the handle with `flick_mobile_free`. The header documents the frame form
 [Android](android/MainActivity.java) reads one byte array per frame through
 [JNI](android/jni.c) and draws it with Canvas. Neither shell needs to know
 the module name, the model type or the game rules.
+
+## Declarative UI hosts
+
+Native controls can use the same mobile runtime through
+[`flick_ui.h`](../c/include/flick_ui.h). Build the archive with
+`cargo rustc --locked -p flick-vm-c --lib --features dist-mobile --crate-type staticlib`.
+Add `--target <Rust target>` for a device or simulator. The default debug
+archive is `target/debug/libflick_vm_c.a`, or
+`target/<Rust target>/debug/libflick_vm_c.a` when cross-compiling.
+
+Compile a Flick library with `flick build --target vm --runtime mobile`.
+The named module must expose three pure functions with one shared,
+data-only model type.
+
+```flick
+init : Unit -> Model
+dispatch : Model -> String -> Model
+snapshot : Model -> String
+```
+
+On the creating UI thread, call `flick_ui_new` with the image, module name
+and `FLICK_UI_ABI_VERSION` (1). A null result means the ABI, image, module
+contract or initial render was invalid. The host can release the image
+immediately. Send nonempty UTF-8 events with `flick_ui_send`. A failed
+dispatch or invalid JSON snapshot leaves the previous model and snapshot
+intact. The application defines the event vocabulary and JSON schema.
+
+Copy the exact byte count returned by `flick_ui_snapshot` before the next
+send, close or free. Repeated reads reuse the committed UTF-8 JSON.
+`flick_ui_close` releases the VM, returns true only once and rejects late
+events. Once callbacks have stopped, call `flick_ui_free` exactly once
+even for a closed handle. Free also closes an open session.

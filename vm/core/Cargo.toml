@@ -25,5 +25,10 @@ flick-core = { path = "../../flick-core", default-features = false }
 flick-scalar = { path = "../../flick-scalar" }
 flick-vm-heap = { path = "../heap", default-features = false }
 num-bigint = "0.5.1"
-regex-automata = "0.4.18"
 serde = { version = "1.0.229", features = ["derive"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+regex-automata.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+regex-automata = { workspace = true, features = ["default"] }

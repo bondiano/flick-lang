@@ -71,7 +71,7 @@ impl Checker<'_> {
         if !self.skip_ir_types {
             self.close_storage_types(&typing);
             self.finish_ir_types(&mut typing, context.ir_lookup);
-        } else if !typing.foreigns.is_empty() {
+        } else if !typing.foreigns.is_empty() || !typing.native_overrides.is_empty() {
             self.finish_foreign_ir_types(&mut typing, context.ir_lookup);
         }
         #[cfg(feature = "ide")]

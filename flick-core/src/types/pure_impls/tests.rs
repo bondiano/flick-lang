@@ -1,5 +1,7 @@
 //! Unit tests for `@pure_impl` zero-overhead pure dispatch (`#2283`).
 
+mod inferred;
+
 use crate::ir::tests::{check_text, lower_text};
 use flick_ir::{Expr, ExprKind, ItemKind, Lift, StorageOp};
 

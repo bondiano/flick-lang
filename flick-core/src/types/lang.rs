@@ -433,10 +433,12 @@ fn collect(node: &Node, text: &str, found: &mut Vec<(Lang, Namespace, Option<Str
         if let Some(lang) = pending.take() {
             let (lang, namespace, mut name) = marked(lang, child, text);
             // These roles denote the direct-call version of the unified
-            // bind, including when its body is generated automatically.
+            // function, including when its body is generated automatically.
             let mode = specialization.or_else(|| {
-                (matches!(lang, Lang::OptionBind | Lang::ResultBind)
-                    && child.kind == K::Signature
+                (matches!(
+                    lang,
+                    Lang::OptionBind | Lang::ResultBind | Lang::ListFilter | Lang::ListFilterMap
+                ) && child.kind == K::Signature
                     && has_effect_annotation(child))
                 .then_some(SpecializeMode::Pure)
             });

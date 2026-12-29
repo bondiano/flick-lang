@@ -1,7 +1,9 @@
 //! Foreign schemes needed even when preflight skips full IR type lowering.
 
+use std::iter;
+
 use crate::iface::Namespace;
-use crate::syntax::cst::{Node, foreign_group_entries};
+use crate::syntax::cst::{Node, foreign_group_entries, foreign_specializations};
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::ir_types::IrTypeLower;
 use crate::types::options::ModuleLookup;
@@ -65,12 +67,16 @@ impl Checker<'_> {
         decl: &Node,
         name: &str,
     ) {
-        let name = typing.implementation_name(decl, name);
-        let entity = self.env.entity(Namespace::Value, name);
-        if let Some(scheme) = self.env.value(&entity)
-            && let Some(lowered) = lower.lower_scheme(scheme)
-        {
-            typing.ir_top_schemes.insert(name.to_owned(), lowered);
+        let bindings = iter::once(decl)
+            .chain(foreign_specializations(decl, self.text).map(|(attr, _, _)| attr));
+        for binding in bindings {
+            let name = typing.implementation_name(binding, name);
+            let entity = self.env.entity(Namespace::Value, name);
+            if let Some(scheme) = self.env.value(&entity)
+                && let Some(lowered) = lower.lower_scheme(scheme)
+            {
+                typing.ir_top_schemes.insert(name.to_owned(), lowered);
+            }
         }
     }
 }

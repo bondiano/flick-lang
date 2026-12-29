@@ -239,7 +239,6 @@ main:has(#flick-playground):not(:has(.tour-lesson)) .sl-container { max-width: n
 
 .fp-toolbar-utils {
   margin-left: auto;
-  flex-shrink: 0;
 }
 
 .fp-modes-wrap {

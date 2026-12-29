@@ -403,6 +403,22 @@ impl Checker<'_> {
         if self.settle_waiting_live() {
             self.grow();
         }
+        for m in self.open_row_metas() {
+            if self
+                .store
+                .meta_level(m)
+                .is_some_and(|l| level.is_none_or(|level| l > level))
+            {
+                self.store.set(m, Type::empty_row());
+            }
+        }
+        self.settle_waiting_live();
+        self.close_holds(level, level.is_some());
+    }
+
+    /// Only these tails receive a least solution when the declaration ends.
+    /// Unconstrained row parameters remain available for generalization.
+    pub(in crate::types) fn open_row_metas(&self) -> Vec<u32> {
         let mut open = Vec::new();
         for c in &self.cx.subrows {
             for side in [&c.actual, &c.declared] {
@@ -421,17 +437,7 @@ impl Checker<'_> {
                 open.extend(unknown(&t));
             }
         }
-        for m in open {
-            if self
-                .store
-                .meta_level(m)
-                .is_some_and(|l| level.is_none_or(|level| l > level))
-            {
-                self.store.set(m, Type::empty_row());
-            }
-        }
-        self.settle_waiting_live();
-        self.close_holds(level, level.is_some());
+        open
     }
 
     fn report_rows(&mut self) {

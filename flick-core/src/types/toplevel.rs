@@ -151,7 +151,7 @@ impl<'a> Checker<'a> {
                 if decl.kind == K::LetDecl
                     && scheme.is_some()
                     && decl.nodes().any(|n| n.kind == K::NativeOverride)
-                    && self.check_native_overrides(decl, scheme.as_ref().map(|(s, _)| s))
+                    && self.check_native_overrides(decl, scheme.as_ref().map(|(s, _)| s), false)
                 {
                     self.top.items[i].state = State::Done;
                 }
@@ -216,7 +216,7 @@ impl<'a> Checker<'a> {
                 && decl.nodes().any(|n| n.kind == K::NativeOverride)
                 && !(skip_native && scheme.is_some())
             {
-                self.check_native_overrides(decl, scheme.as_ref().map(|(s, _)| s));
+                self.check_native_overrides(decl, scheme.as_ref().map(|(s, _)| s), false);
             }
         }
     }
@@ -234,24 +234,25 @@ impl<'a> Checker<'a> {
         for (i, decl) in decls.iter().enumerate() {
             match decl.kind {
                 K::LetDecl => {
-                    // a misplaced signature is reported once and still used
-                    let sig = prev_non_attr(decls, i)
-                        .filter(|s| s.kind == K::Signature && self.pairs(s, decl))
-                        .or_else(|| self.misplaced(decls, decl));
+                    let sig = self.paired_signature(decls, i);
                     let own = groups.members.get(&decl.range()).copied();
-                    if sig.is_none() && decl.nodes().any(|n| n.kind == K::NativeOverride) {
+                    if sig.is_none()
+                        && !self.typing.specializations.contains_key(&decl.range())
+                        && decl.nodes().any(|n| n.kind == K::NativeOverride)
+                    {
                         self.missing_native_signature(decl);
                     }
                     self.add_item(decl, sig, own, None);
                 }
                 K::ForeignDecl => {
-                    let sig = prev_non_attr(decls, i)
-                        .filter(|s| s.kind == K::Signature && self.pairs(s, decl))
-                        .or_else(|| self.misplaced(decls, decl));
+                    let sig = self.paired_signature(decls, i);
                     let blocked = foreign_words(decl)
                         .0
                         .is_some_and(|t| t.text(self.text) == "blocked");
-                    if sig.is_none() && !blocked {
+                    if sig.is_none()
+                        && !blocked
+                        && !self.typing.specializations.contains_key(&decl.range())
+                    {
                         let name = foreign_name(decl, self.text).unwrap_or_default();
                         self.error(
                             codes::T004,

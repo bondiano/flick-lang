@@ -17,6 +17,8 @@ pub mod memory;
 #[cfg(feature = "dist-mobile")]
 mod mobile;
 mod signature;
+#[cfg(feature = "dist-mobile")]
+mod ui;
 mod value;
 mod vm;
 mod vm_call;
@@ -29,5 +31,7 @@ pub use lease::HostLease;
 #[cfg(feature = "dist-mobile")]
 pub use mobile::{MobileApp, PointerPhase, PointerResult};
 pub use signature::same_signature;
+#[cfg(feature = "dist-mobile")]
+pub use ui::UiApp;
 pub use value::EmbedValue;
 pub use vm::EmbeddedVm;

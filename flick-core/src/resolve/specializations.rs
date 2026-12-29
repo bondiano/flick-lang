@@ -3,18 +3,20 @@
 //! excluding both from the set of names visible to Flick programs.
 
 use crate::syntax::attr::{SpecializeMode, specialize_mode};
-use crate::syntax::cst::{Node, Token, foreign_words};
+use crate::syntax::cst::{Node, Token, foreign_specializations, foreign_words};
 use crate::syntax::kind::SyntaxKind as K;
 
 pub(crate) struct Variant<'a> {
     pub attribute: &'a Node,
     pub mode: SpecializeMode,
-    pub signature: Token,
+    pub signature: Option<Token>,
     pub binder: Token,
+    /// The implementation's source location. An alternate host symbol
+    /// occupies only its metadata line within the original declaration.
     pub decl: &'a Node,
 }
 
-pub(crate) fn variants<'a>(tree: &'a Node, text: &str) -> Vec<Variant<'a>> {
+pub(crate) fn variants<'a>(tree: &'a Node, text: &'a str) -> Vec<Variant<'a>> {
     let mut variants = Vec::new();
     if text.contains("specialize") {
         collect(tree, text, &mut variants);
@@ -22,10 +24,23 @@ pub(crate) fn variants<'a>(tree: &'a Node, text: &str) -> Vec<Variant<'a>> {
     variants
 }
 
-fn collect<'a>(node: &'a Node, text: &str, variants: &mut Vec<Variant<'a>>) {
+fn collect<'a>(node: &'a Node, text: &'a str, variants: &mut Vec<Variant<'a>>) {
     let mut pending = Vec::new();
     let mut signature = None;
     for child in node.nodes() {
+        if matches!(child.kind, K::ForeignDecl | K::ForeignEntry)
+            && let Some(binder) = foreign_words(child).1
+        {
+            variants.extend(
+                foreign_specializations(child, text).map(|(attribute, mode, _)| Variant {
+                    attribute,
+                    mode,
+                    signature: None,
+                    binder,
+                    decl: attribute,
+                }),
+            );
+        }
         match child.kind {
             K::Attribute => {
                 if let Some(mode) = specialize_mode(child, text) {
@@ -55,8 +70,8 @@ fn collect<'a>(node: &'a Node, text: &str, variants: &mut Vec<Variant<'a>>) {
                 if child.kind == K::ForeignEntry {
                     signature = binder;
                 }
-                if let Some((signature, binder)) = signature.zip(binder)
-                    && signature.text(text) == binder.text(text)
+                if let Some(binder) = binder
+                    && signature.is_none_or(|s| s.text(text) == binder.text(text))
                 {
                     variants.extend(pending.drain(..).map(|(attribute, mode)| Variant {
                         attribute,

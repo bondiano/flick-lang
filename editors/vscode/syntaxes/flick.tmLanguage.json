@@ -113,7 +113,16 @@
     "attributes": {
       "patterns": [
         {
-          "match": "(@native)[ \\t]+(global|inline)\\b",
+          "match": "(@native)[ \\t]+(?:(pure)\\b(?:[ \\t]+(global|inline)\\b)?|(global|inline)\\b)",
+          "captures": {
+            "1": { "name": "entity.other.attribute-name.flick" },
+            "2": { "name": "keyword.other.flick" },
+            "3": { "name": "keyword.other.flick" },
+            "4": { "name": "keyword.other.flick" }
+          }
+        },
+        {
+          "match": "(@specialize)[ \\t]+(pure|sync)\\b",
           "captures": {
             "1": { "name": "entity.other.attribute-name.flick" },
             "2": { "name": "keyword.other.flick" }

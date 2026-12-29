@@ -100,6 +100,10 @@ kernel: e2e-compiler
     cargo test -p flick-vm --test kernel_primitives
     cargo test -p flick-model --test model memory_kernel -- --nocapture
 
+# Run the native codegen timing probes serially on x86-64 Linux with AVX2 in `nix develop .#llvm`.
+bench-native-codegen:
+    cargo test -p flick-backend-native --lib -- --ignored --nocapture --test-threads=1 measure_
+
 # Opt-in Go vs LLVM vs VM benchmark lane (#2527); run inside `nix develop .#llvm` for native LLVM rows.
 bench-llvm runs="5" *args:
     cargo build --release -p flick

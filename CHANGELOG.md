@@ -6,6 +6,12 @@ break programs.
 
 ## Unreleased
 
+- [`@specialize pure` and `@specialize sync`](docs/src/content/docs/reference/syntax.md#effect-specialization)
+  need no signature of their own: Flick derives it from the general one. A
+  `foreign` binding names its variant for a pure callback on one more line,
+  `@specialize pure "symbol"`, and `@native pure "…" when js` replaces only the
+  pure implementation of a function. See
+  [foreign functions](docs/src/content/docs/reference/ffi.md#specializing-foreign-functions).
 - The VM leaves no objects behind when a program runs out of fuel or memory in
   a record update, a finalizer, a handler of a failure, a generator, a fold
   over a `HashRing` or `Trie`, or a function such as `List.unzip`. The leak

@@ -4,17 +4,19 @@ use std::path::{Path, PathBuf};
 
 use super::{Class, MANIFEST, Manifest, VERSION, manifest};
 
+fn quoted(s: &str) -> Option<(String, usize)> {
+    let rest = s.strip_prefix('"')?;
+    let end = rest.find('"')?;
+    Some((rest[..end].to_owned(), end + 2))
+}
+
 /// The `(specifier, export)` pair a `foreign` line or an `@native` clause
 /// binds, `global` for a JS global; `None` for a line that binds nothing,
 /// such as a type's `@native when …`.
 fn binding(line: &str) -> Option<Result<(String, String), String>> {
     let line = line.trim_start();
-    let quoted = |s: &str| -> Option<(String, usize)> {
-        let rest = s.strip_prefix('"')?;
-        let end = rest.find('"')?;
-        Some((rest[..end].to_owned(), end + 2))
-    };
     if let Some(clause) = line.strip_prefix("@native ") {
+        let clause = clause.strip_prefix("pure ").unwrap_or(clause);
         let bound = clause.split(" when ").next().unwrap_or(clause).trim();
         if bound.is_empty() || bound.starts_with("when") {
             return None;
@@ -80,15 +82,38 @@ fn std_bindings() -> BTreeMap<(String, String), usize> {
     let mut out = BTreeMap::new();
     for file in files {
         let text = fs::read_to_string(&file).expect("a source");
-        for (n, line) in text.lines().enumerate() {
-            match binding(line) {
-                Some(Ok(pair)) => *out.entry(pair).or_default() += 1,
-                Some(Err(why)) => panic!("{}:{}: {why}", file.display(), n + 1),
-                None => {}
-            }
-        }
+        collect_bindings(&file, &text, &mut out);
     }
     out
+}
+
+fn collect_bindings(file: &Path, text: &str, out: &mut BTreeMap<(String, String), usize>) {
+    let mut source = None;
+    for (n, line) in text.lines().enumerate() {
+        let trimmed = line.trim_start();
+        if line == trimmed && !line.is_empty() {
+            source = None;
+        }
+        let pair = if let (Some(module), Some(clause)) =
+            (&source, trimmed.strip_prefix("@specialize "))
+        {
+            let (_, name) = clause
+                .split_once(' ')
+                .expect("specialization with a host symbol");
+            let (export, _) = quoted(name.trim_start()).expect("quoted host symbol");
+            (String::clone(module), export)
+        } else {
+            let Some(result) = binding(line) else {
+                continue;
+            };
+            let pair = result.unwrap_or_else(|why| panic!("{}:{}: {why}", file.display(), n + 1));
+            if trimmed.starts_with("foreign ") {
+                source = Some(pair.0.clone());
+            }
+            pair
+        };
+        *out.entry(pair).or_default() += 1;
+    }
 }
 
 /// The pairs the manifest gives no class.
@@ -212,6 +237,34 @@ fn a_malformed_manifest_is_refused() {
 }
 
 #[test]
+fn specialized_symbols_belong_to_their_own_foreign_declaration() {
+    let text = r#"
+foreign effect apply from "flick:rt" "applyEffect"
+  arity 2
+  @specialize pure "apply"
+  @specialize sync "applySync"
+
+foreign pure other from "flick:Other" "other"
+  @specialize pure "direct"
+
+@specialize pure
+let named f = f 1
+"#;
+    let mut found = BTreeMap::new();
+    collect_bindings(Path::new("Example.fl"), text, &mut found);
+    assert_eq!(found.len(), 5);
+    for (specifier, export) in [
+        ("flick:rt", "applyEffect"),
+        ("flick:rt", "apply"),
+        ("flick:rt", "applySync"),
+        ("flick:Other", "other"),
+        ("flick:Other", "direct"),
+    ] {
+        assert_eq!(found.get(&(specifier.into(), export.into())), Some(&1));
+    }
+}
+
+#[test]
 fn foreign_lines_are_read_by_specifier_and_export() {
     assert_eq!(
         binding("foreign pure length from \"flick:String\" \"length\""),
@@ -247,6 +300,10 @@ fn a_native_clause_binds_as_a_foreign_line_does() {
     assert_eq!(
         bound("  @native global \"math.Hypot\" when go"),
         pair("global", "math.Hypot")
+    );
+    assert_eq!(
+        bound("  @native pure \"flick:rt\" \"listFilter\" when js || go"),
+        pair("flick:rt", "listFilter")
     );
     assert_eq!(bound("  @native when js || go"), None);
 }

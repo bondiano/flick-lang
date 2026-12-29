@@ -106,6 +106,12 @@ Collect these facts after expansion and type checking, while marks, types and so
 
 The bridge carries **messages in and snapshots out**. The native view sends a message value across the ABI. The Flick core applies `update`, runs commands, and publishes a versioned snapshot of the changed paths. SwiftUI calls the core through a Swift ABI on the main actor. Compose calls it through JNI. Neither side keeps an independently mutable copy of the Model. A web capability or an HTML tag is rejected by these profiles at its source location. The versioned checker projection in `BuildRequest` is a candidate transport. [Native metadata #496](https://github.com/bondiano/flick-lang/issues/496) · [Apple bridge #498](https://github.com/bondiano/flick-lang/issues/498)
 
+### Mobile VM embedding profile
+
+The first implementation uses a native static library built with `dist-mobile`. The [C interface](https://github.com/bondiano/flick-lang/blob/main/vm/c/include/flick_ui.h) is version 1. Its module exports three pure functions. `init` constructs the model, `dispatch` applies a UTF-8 message and `snapshot` serializes the result to JSON. A failed update or serialization leaves the previous snapshot readable. Copy the borrowed bytes before the next mutation. Keep the handle on its creating thread, close it on teardown and free it once. A host schedules a cancellable provider only after the core publishes a request and sends completion back as a message with the same token.
+
+Run `just vm-embed` to test the C contract, including invalid versions, failed renders and handle counts. The [mobile examples](https://github.com/bondiano/flick-ui/tree/main/targets) use the same schema with SwiftUI and Compose. Their initial profile covers a counter, keyed editable rows, conditional navigation and latest-request cancellation. This profile executes a mobile VM image. LLVM AOT, device signing, arbitrary HTML, custom stores and style adapters are outside its scope.
+
 ## Hosts and backends
 
 The UI core is written in Flick over the kernel, and only host operations are foreign code. The same loop, commands, stores and templates therefore run on each backend.

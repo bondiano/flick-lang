@@ -36,7 +36,11 @@ pub(super) fn collect(tree: &Node, text: &str, file: FileId) -> Vec<Def> {
         defs.retain(|d| {
             !variants
                 .iter()
-                .any(|v| d.span.start == v.signature.start || d.span.start == v.binder.start)
+                .filter(|v| v.decl.kind != K::Attribute)
+                .any(|v| {
+                    v.signature.is_some_and(|s| d.span.start == s.start)
+                        || d.span.start == v.binder.start
+                })
         });
     }
     defs

@@ -7,5 +7,4 @@ twice : (a ->{r; e} a) -> a ->{r; e} a
 let twice f x = f (f x)
 
 @specialize pure
-twice : (a -> a) -> a -> a
 let twice f x = x |> f |> f

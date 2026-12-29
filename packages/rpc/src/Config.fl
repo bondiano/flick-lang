@@ -82,11 +82,7 @@ foreign effect parse from "flick:Config" "flickParse"
 map : (a ->{; ConfigError} b) -> Config a -> Config b
 foreign pure map from "flick:Config" "mapEffect"
   arity 1
-
-@specialize pure
-map : (a -> b) -> Config a -> Config b
-foreign pure map from "flick:Config" "map"
-  arity 1
+  @specialize pure "map"
 
 /// The configuration `f` picks by the value read.
 flat_map : (a -> Config b) -> Config a -> Config b

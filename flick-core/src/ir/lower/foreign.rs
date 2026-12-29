@@ -8,7 +8,9 @@ use flick_ir::{Binding, Foreign, InlineCode, Item, ItemKind};
 use super::Lower;
 use crate::effects::key;
 use crate::source::Span;
-use crate::syntax::cst::{Node, foreign_entry_host_name, foreign_words};
+use crate::syntax::cst::{
+    Node, Token, foreign_entry_host_name, foreign_specializations, foreign_words,
+};
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::literal;
 use crate::types::{ForeignInfo, NativeOverrideInfo};
@@ -29,28 +31,36 @@ impl Lower<'_> {
         span: Span,
         items: &mut Vec<Item>,
     ) {
-        if let Some(foreign) = self.foreign_in(decl, group) {
-            let scoped = self
+        let Some(binder) = foreign_words(decl).1 else {
+            return;
+        };
+        let written = binder.text(self.text);
+        let alternates =
+            foreign_specializations(decl, self.text).map(|(attr, _, symbol)| (attr, Some(symbol)));
+        for (binding, symbol) in iter::once((decl, None)).chain(alternates) {
+            let name = self.typing.implementation_name(binding, written).to_owned();
+            let info = self
                 .typing
                 .foreigns
-                .get(&decl.range())
-                .map_or_default(|i| i.scoped_stages.clone());
+                .get(&binding.range())
+                .cloned()
+                .unwrap_or_default();
+            let scoped = info.scoped_stages.clone();
+            let owner = info.owner_result.clone();
+            let Some(foreign) = self.build_foreign_in(decl, group, name, info, symbol) else {
+                continue;
+            };
+            let span = if symbol.is_some() {
+                self.span(binding)
+            } else {
+                span
+            };
             if self.storage_primitive(&foreign, span, items) {
-                // a storage operation of every backend, not a host call
-            } else if scoped.iter().any(|&s| s)
-                || self
-                    .typing
-                    .foreigns
-                    .get(&decl.range())
-                    .is_some_and(|i| i.owner_result.is_some())
-            {
+                continue;
+            }
+            if scoped.iter().any(|&s| s) || owner.is_some() {
                 self.fresh_definition();
-                let result = self
-                    .typing
-                    .foreigns
-                    .get(&decl.range())
-                    .and_then(|i| i.owner_result.as_deref());
-                self.scoped_foreign(foreign, &scoped, result, span, items);
+                self.scoped_foreign(foreign, &scoped, owner.as_deref(), span, items);
             } else {
                 items.push(Item {
                     kind: ItemKind::Foreign(foreign),
@@ -58,18 +68,6 @@ impl Lower<'_> {
                 });
             }
         }
-    }
-
-    pub(super) fn foreign_in(&mut self, decl: &Node, group: Option<&Node>) -> Option<Foreign> {
-        let written = foreign_words(decl).1?.text(self.text);
-        let name = self.typing.implementation_name(decl, written).to_owned();
-        let info = self
-            .typing
-            .foreigns
-            .get(&decl.range())
-            .cloned()
-            .unwrap_or_default();
-        self.build_foreign_in(decl, group, name, info, false)
     }
 
     /// Lowers a top-level `let` whose selected `@native` override is enabled
@@ -115,7 +113,7 @@ impl Lower<'_> {
         };
         let scoped = selected.info.scoped_stages.clone();
         let owner_result = selected.info.owner_result.clone();
-        let Some(foreign) = self.build_foreign_in(ov, None, name.to_owned(), selected.info, true)
+        let Some(foreign) = self.build_foreign_in(ov, None, name.to_owned(), selected.info, None)
         else {
             return false;
         };
@@ -137,7 +135,7 @@ impl Lower<'_> {
         group: Option<&Node>,
         name: String,
         info: ForeignInfo,
-        bare_global: bool,
+        symbol: Option<Token>,
     ) -> Option<Foreign> {
         let source_owner = group.unwrap_or(node);
         let source = source_owner.nodes().find(|n| n.kind == K::ForeignSource)?;
@@ -149,8 +147,13 @@ impl Lower<'_> {
             .child_tokens()
             .filter(|t| t.kind == K::String)
             .collect();
+        let host_name =
+            |default: Token| literal::string_value(symbol.unwrap_or(default).text(self.text));
         let binding = if group.is_some() {
-            let (host_name, _) = foreign_entry_host_name(node, self.text)?;
+            let host_name = match symbol {
+                Some(token) => literal::string_value(token.text(self.text)),
+                None => foreign_entry_host_name(node, self.text)?.0,
+            };
             match (kind_word, &strings[..]) {
                 (Some("global"), [tok]) => {
                     let prefix = literal::string_value(tok.text(self.text));
@@ -174,14 +177,14 @@ impl Lower<'_> {
                     span: Span::new(self.file, tok.start, tok.end),
                 }),
                 (Some("global"), [tok]) => Binding::Global {
-                    name: literal::string_value(tok.text(self.text)),
+                    name: host_name(*tok),
                 },
-                (None, [tok]) if bare_global => Binding::Global {
+                (None, [tok]) if node.kind == K::NativeOverride => Binding::Global {
                     name: literal::string_value(tok.text(self.text)),
                 },
                 (None, [module, export]) => Binding::Module {
                     from: key(&literal::string_value(module.text(self.text))).into_owned(),
-                    name: literal::string_value(export.text(self.text)),
+                    name: host_name(*export),
                 },
                 _ => return None,
             }

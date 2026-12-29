@@ -2,7 +2,7 @@
 
 use flick_ir::OptimizeMode;
 
-use super::cst::Node;
+use super::cst::{Node, Token};
 use super::kind::SyntaxKind as K;
 
 /// The parsed header of a `K::Attribute` node.
@@ -80,20 +80,31 @@ pub enum SpecializeMode {
 /// Returns the mode only for a well-formed, unqualified `@specialize` attribute.
 #[must_use]
 pub fn specialize_mode(node: &Node, src: &str) -> Option<SpecializeMode> {
+    let (mode, symbol) = specialization(node, src)?;
+    symbol.is_none().then_some(mode)
+}
+
+/// A binding-local specialization has one further argument, its host symbol.
+pub(super) fn specialization(node: &Node, src: &str) -> Option<(SpecializeMode, Option<Token>)> {
     let parts = attr_parts(node, src)?;
     if parts.namespaced || parts.name != "specialize" {
         return None;
     }
     let mut args = node.child_tokens().filter(|t| t.start >= parts.name_end);
     let word = args.next()?;
-    if word.kind != K::Ident || args.next().is_some() {
+    if word.kind != K::Ident {
         return None;
     }
-    match word.text(src) {
-        "pure" => Some(SpecializeMode::Pure),
-        "sync" => Some(SpecializeMode::Sync),
-        _ => None,
+    let mode = match word.text(src) {
+        "pure" => SpecializeMode::Pure,
+        "sync" => SpecializeMode::Sync,
+        _ => return None,
+    };
+    let symbol = args.next();
+    if symbol.is_some_and(|s| s.kind != K::String) || args.next().is_some() {
+        return None;
     }
+    Some((mode, symbol))
 }
 
 /// The single mode of `@optimize(speed)` or `@optimize speed`.
