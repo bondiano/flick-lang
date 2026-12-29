@@ -50,7 +50,7 @@ pub use libraries::AddLibraryCommand;
 pub use migrate::MigrateCommand;
 pub use pack::pack;
 pub use plugins::plugins;
-pub use prove::proof_paths;
+pub use prove::{Against, proof_paths};
 pub use repl::repl;
 pub use run::run;
 pub use scaffold::ScaffoldCommand;

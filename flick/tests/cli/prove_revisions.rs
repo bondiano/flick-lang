@@ -1,7 +1,8 @@
 //! The pairs of revisions in `tests/revisions` and what a comparison of each
-//! must say (`docs/formal/revision-comparison.md`). `flick prove --against`
-//! does not exist yet, so `own` is `flick prove` on each revision, the other
-//! obligations are ordinary contracts over both, and every witness is run.
+//! must say (`docs/formal/revision-comparison.md`). The results are checked
+//! apart from `flick prove --against` first: `own` is `flick prove` on each
+//! revision, the other obligations are ordinary contracts over both, and every
+//! witness is run.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -12,8 +13,11 @@ mod manifest;
 
 use manifest::{Case, Manifest, Outcome, Own, Revision, Status, corpus, problems, root};
 
+use serde_json::{Map, Value};
+
 use super::prove_contracts::{LIB, json_diagnostics};
 use crate::common::{flick_in, project};
+use crate::repository::Repository;
 
 /// The modules of one revision: name to source.
 fn modules(case: &Case, revision: Revision) -> BTreeMap<String, String> {
@@ -320,11 +324,6 @@ fn every_pair_gives_the_results_of_the_manifest() {
     let (text, directories) = corpus();
     let manifest: Manifest = serde_json::from_str(&text).expect("a manifest");
     assert_eq!(problems(&manifest, &directories), Vec::<String>::new());
-    let waiting: Vec<_> = (manifest.cases.iter())
-        .filter(|case| case.pending.is_some())
-        .map(|case| case.id.as_str())
-        .collect();
-    assert_eq!(waiting, ["removed-module"]);
 
     let mut projects = [Revision::Baseline, Revision::Candidate].map(|r| (r, BTreeMap::new()));
     let mut compared = BTreeMap::new();
@@ -381,4 +380,83 @@ fn every_pair_gives_the_results_of_the_manifest() {
         "{}",
         String::from_utf8_lossy(&run.stderr)
     );
+}
+
+/// The pairs that `flick prove --against` leaves open, as it does not read a
+/// clause as given yet.
+const WAITING: [&str; 11] = [
+    "simplified-branch",
+    "bool-decision",
+    "reused-local-name",
+    "wider-domain",
+    "weaker-guarantee",
+    "deleted-guarantee",
+    "narrower-domain",
+    "wrong-result",
+    "moved-boundary",
+    "weak-range",
+    "helper-in-other-module",
+];
+
+#[test]
+fn the_command_says_what_the_manifest_does() {
+    let (text, _) = corpus();
+    let manifest: Manifest = serde_json::from_str(&text).expect("a manifest");
+    let repository = Repository::new("prove_revisions_against");
+    repository.write("flick.toml", LIB);
+    for revision in [Revision::Baseline, Revision::Candidate] {
+        let _ = fs::remove_dir_all(repository.dir.join("src"));
+        for case in &manifest.cases {
+            for (module, source) in modules(case, revision) {
+                let (path, source) = under(&prefix(&case.id), &module, &source);
+                repository.write(&path, &source);
+            }
+        }
+        if revision == Revision::Baseline {
+            repository.commit("v1");
+        }
+    }
+    let args = ["prove", "--against", "v1", "--diagnostics", "json"];
+    let run = repository.run("", &args);
+    assert_eq!(run.status.code(), Some(1), "{run:?}");
+    let event: Value = serde_json::from_slice(&run.stderr).expect("one event");
+    let functions = event["functions"].as_array().expect("a list");
+
+    let mut waiting = Vec::new();
+    for case in &manifest.cases {
+        let (module, name) = case.compare.rsplit_once('.').expect("a qualified name");
+        let home = format!("{}.{module}", prefix(&case.id));
+        let found = (functions.iter())
+            .find(|f| f["module"] == home.as_str() && f["name"] == name)
+            .unwrap_or_else(|| panic!("{} is not listed", case.id));
+        let open = found["reason"] == "clauses-not-compared";
+        if open {
+            waiting.push(case.id.as_str());
+        }
+        let outcome = if open {
+            "incomplete"
+        } else {
+            case.outcome.word()
+        };
+        assert_eq!(found["outcome"], outcome, "{}: {found}", case.id);
+        let Some(obligations) = &case.obligations else {
+            assert_eq!(found["reason"].as_str(), case.reason.as_deref());
+            continue;
+        };
+        for (obligation, wanted) in obligations.words() {
+            let said = &found["obligations"][obligation];
+            let not_read = obligation != "own" && said == "not-checked";
+            assert!(said == wanted || not_read, "{}: {found}", case.id);
+        }
+        if let Own::Refuted { at, .. } = &obligations.own {
+            let source = &modules(case, Revision::Candidate)[module];
+            let names = function(source, name).0.parameters;
+            let input: Map<String, Value> = (names.into_iter().zip(at))
+                .map(|(name, n)| (name, n.to_string().into()))
+                .collect();
+            let said = &found["counterexample"]["arguments"];
+            assert_eq!(said, &Value::from(input), "{}", case.id);
+        }
+    }
+    assert_eq!(waiting, WAITING);
 }

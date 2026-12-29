@@ -122,7 +122,7 @@
       "id": "removed-module",
       "compare": "App.Returns.refund",
       "outcome": "changed",
-      "pending": "the command selects functions from both revisions; one alone does not show a removal"
+      "reason": "removed"
     }
   ]
 }

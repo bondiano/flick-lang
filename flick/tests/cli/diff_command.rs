@@ -3,14 +3,15 @@
 //! files as they were.
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::path::Path;
+use std::process::{Command, Output};
 #[cfg(unix)]
 use std::{env, os::unix::fs::symlink, thread, time::Duration};
 
 use crate::common::flick_in;
 #[cfg(unix)]
 use crate::common::write_script;
+use crate::repository::{Repository, git};
 
 const CONFIG: &str = "schema-version = 1\n\n[project]\nkind = \"lib\"\n";
 
@@ -21,94 +22,6 @@ const GREET_TIMES: &str =
     "module Lib.Api exposing (greet)\n\ngreet : String -> Int -> String\nlet greet name _ = name\n";
 
 const GREET_CHANGED: &str = "  MAJOR  changed value greet\n           was: String -> String\n           now: String -> Int -> String\n";
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
-        .args(["-c", "protocol.file.allow=always"])
-        .args(args)
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .current_dir(dir)
-        .output()
-        .expect("git runs");
-    assert!(out.status.success(), "git {args:?}: {out:?}");
-    String::from_utf8(out.stdout).expect("a text")
-}
-
-/// A repository and the temporary directory of the runs in it.
-struct Repository {
-    dir: PathBuf,
-    temporary: PathBuf,
-}
-
-impl Repository {
-    fn new(name: &str) -> Self {
-        let home = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-        let _ = fs::remove_dir_all(&home);
-        // both paths have a space
-        let (dir, temporary) = (home.join("the repository"), home.join("temporary files"));
-        fs::create_dir_all(&dir).expect("a directory");
-        fs::create_dir_all(&temporary).expect("a directory");
-        git(&dir, &["init", "--quiet"]);
-        Self { dir, temporary }
-    }
-
-    fn write(&self, path: &str, text: &str) {
-        let path = self.dir.join(path);
-        fs::create_dir_all(path.parent().expect("a directory")).expect("a directory");
-        fs::write(path, text).expect("a file");
-    }
-
-    fn commit(&self, tag: &str) {
-        git(&self.dir, &["add", "."]);
-        git(&self.dir, &["commit", "--quiet", "-m", tag]);
-        git(&self.dir, &["tag", tag]);
-    }
-
-    fn flick(&self, inside: &str, args: &[&str]) -> Command {
-        let mut flick = Command::new(env!("CARGO_BIN_EXE_flick"));
-        flick
-            .args(args)
-            .current_dir(self.dir.join(inside))
-            .env("TMPDIR", &self.temporary)
-            .env("TMP", &self.temporary)
-            .env_remove("NO_COLOR")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        flick
-    }
-
-    /// What a comparison must leave alone: the index, the references, the
-    /// worktrees and the files that differ from the commit.
-    fn state(&self) -> (Vec<u8>, [String; 4]) {
-        let said = [
-            &["for-each-ref"][..],
-            &["worktree", "list", "--porcelain"],
-            &["status", "--porcelain", "--ignored"],
-            &["diff", "HEAD"],
-        ]
-        .map(|args| git(&self.dir, args));
-        let index = fs::read(self.dir.join(".git/index")).expect("an index");
-        (index, said)
-    }
-
-    /// Runs `flick diff` and checks what it left behind.
-    fn diff(&self, inside: &str, args: &[&str]) -> Output {
-        let before = self.state();
-        let out = self.flick(inside, args).output().expect("flick runs");
-        assert_eq!(self.state(), before, "{args:?}");
-        self.nothing_left();
-        out
-    }
-
-    fn nothing_left(&self) {
-        let left: Vec<_> = fs::read_dir(&self.temporary)
-            .expect("the temporary directory")
-            .map(|entry| entry.expect("an entry").file_name())
-            .collect();
-        assert!(left.is_empty(), "{left:?}");
-    }
-}
 
 /// What a run that ended well printed.
 fn printed(out: &Output) -> String {
@@ -178,7 +91,7 @@ fn every_name_of_a_commit_gives_the_same_comparison() {
     repository.write("src/Lib/Api.fl", GREET_TIMES);
     repository.commit("v2");
     for name in ["v1", "stable", "release", "HEAD~1", ":/v1", hash.trim()] {
-        let out = repository.diff("", &["diff", name]);
+        let out = repository.run("", &["diff", name]);
         assert_eq!(
             printed(&out),
             format!(
@@ -196,14 +109,14 @@ fn a_name_of_no_commit_is_refused() {
     repository.commit("v1");
     let absent = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
     for name in ["none", absent, "v1..HEAD", "HEAD:src", ""] {
-        let said = refused(&repository.diff("", &["diff", name]));
+        let said = refused(&repository.run("", &["diff", name]));
         assert!(said.contains("FLICK-P025"), "{said}");
         let why = format!("`{name}` is no commit of this repository");
         assert!(said.contains(&why), "{said}");
     }
     // git would take these as its own options
     for name in ["--since=yesterday", "--all", "-h"] {
-        let said = refused(&repository.diff("", &["diff", "--", name]));
+        let said = refused(&repository.run("", &["diff", "--", name]));
         assert!(said.contains("is no commit of this repository"), "{said}");
     }
 }
@@ -227,7 +140,7 @@ fn a_shallow_clone_without_the_commit_says_how_to_get_it() {
         &repository.dir,
         &["clone", "--quiet", "--depth", "1", &from, &to],
     );
-    let said = refused(&clone.diff("", &["diff", first.trim()]));
+    let said = refused(&clone.run("", &["diff", first.trim()]));
     assert!(said.contains("FLICK-P025"), "{said}");
     assert!(said.contains("git fetch --unshallow"), "{said}");
 }
@@ -290,9 +203,9 @@ fn an_error_of_the_commit_is_shown_in_its_files() {
     repository.commit("v1");
     repository.write("app/src/Lib/Api.fl", GREET);
 
-    let said = refused(&repository.diff("app", &["diff", "v1"]));
+    let said = refused(&repository.run("app", &["diff", "v1"]));
     assert!(said.contains("v1:app/src/Lib/Api.fl:4:18"), "{said}");
-    let said = refused(&repository.diff("app", &["diff", "v0"]));
+    let said = refused(&repository.run("app", &["diff", "v0"]));
     assert!(said.contains("FLICK-P025"), "{said}");
     assert!(said.contains("`v0` has no `app/flick.toml`"), "{said}");
 }
@@ -311,7 +224,7 @@ fn a_commit_reads_no_library_of_the_working_tree() {
     repository.write("names/src/Names.fl", &names("String"));
     repository.commit("v1");
     repository.write("names/src/Names.fl", &names("Int"));
-    let said = printed(&repository.diff("app", &["diff", "v1"]));
+    let said = printed(&repository.run("app", &["diff", "v1"]));
     assert!(said.contains("was: String -> String"), "{said}");
     assert!(said.contains("now: Int -> Int"), "{said}");
 
@@ -322,7 +235,7 @@ fn a_commit_reads_no_library_of_the_working_tree() {
         &["rm", "-r", "--cached", "--quiet", "names"],
     );
     repository.commit("v2");
-    let said = refused(&repository.diff("app", &["diff", "v2"]));
+    let said = refused(&repository.run("app", &["diff", "v2"]));
     assert!(said.contains("v2:"), "{said}");
 
     let outside = repository.dir.with_file_name("names");
@@ -333,7 +246,7 @@ fn a_commit_reads_no_library_of_the_working_tree() {
     for (tag, path) in [("v3", "../../names"), ("v4", &absolute)] {
         repository.write("app/flick.toml", &depends(path));
         repository.commit(tag);
-        let said = refused(&repository.diff("app", &["diff", tag]));
+        let said = refused(&repository.run("app", &["diff", tag]));
         assert!(said.contains("FLICK-P025"), "{said}");
         let why = format!("`{tag}` takes `names` from `{path}`, which is outside the repository");
         assert!(said.contains(&why), "{said}");
@@ -344,7 +257,7 @@ fn a_commit_reads_no_library_of_the_working_tree() {
         symlink(&outside, repository.dir.join("linked")).expect("a link");
         repository.write("app/flick.toml", &depends("../linked"));
         repository.commit("v5");
-        let said = refused(&repository.diff("app", &["diff", "v5"]));
+        let said = refused(&repository.run("app", &["diff", "v5"]));
         assert!(said.contains("which is outside the repository"), "{said}");
     }
 }
@@ -360,7 +273,7 @@ fn a_package_only_the_commit_locks_is_reported() {
     repository.write("src/Lib/Api.fl", GREET);
     repository.commit("v1");
     repository.write("flick.toml", CONFIG);
-    let said = refused(&repository.diff("", &["diff", "v1"]));
+    let said = refused(&repository.run("", &["diff", "v1"]));
     assert!(said.contains("FLICK-P034"), "{said}");
     assert!(said.contains("v1:flick.toml"), "{said}");
     assert!(said.contains("git worktree add ../baseline v1"), "{said}");

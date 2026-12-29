@@ -19,10 +19,11 @@ pub(super) struct Case {
     pub(super) id: String,
     /// The function, with its module.
     pub(super) compare: String,
+    /// Of a pair whose functions are compared.
     pub(super) obligations: Option<Obligations>,
     pub(super) outcome: Outcome,
-    /// Why no test here can check the case yet.
-    pub(super) pending: Option<String>,
+    /// Why nothing is asked of the others.
+    pub(super) reason: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -89,6 +90,16 @@ impl Revision {
     }
 }
 
+impl Outcome {
+    pub(super) fn word(self) -> &'static str {
+        match self {
+            Outcome::Preserved => "preserved",
+            Outcome::Changed => "changed",
+            Outcome::Incomplete => "incomplete",
+        }
+    }
+}
+
 impl Own {
     /// What `flick prove` reports of the baseline and of the candidate.
     pub(super) fn codes(&self) -> [Option<&str>; 2] {
@@ -112,6 +123,28 @@ impl Obligations {
             ("guarantee", &self.guarantee),
             ("body", &self.body),
         ]
+    }
+
+    /// Each as `flick prove --against` writes it.
+    pub(super) fn words(&self) -> [(&'static str, &'static str); 4] {
+        let own = match self.own {
+            Own::Proved => "proved",
+            Own::Refuted { .. } => "refuted",
+            Own::EmptyDomain => "empty-domain",
+            Own::Refused => "refused",
+            Own::Exhausted => "exhausted",
+        };
+        let [domain, guarantee, body] = self.others().map(|(name, status)| {
+            let word = match status {
+                Status::Proved => "proved",
+                Status::Refuted { .. } => "refuted",
+                Status::Refused => "refused",
+                Status::Exhausted => "exhausted",
+                Status::NotChecked => "not-checked",
+            };
+            (name, word)
+        });
+        [("own", own), domain, guarantee, body]
     }
 
     /// The outcomes these results allow. A candidate that breaks its own
@@ -149,13 +182,13 @@ pub(super) fn problems(manifest: &Manifest, directories: &BTreeSet<String>) -> V
             out.push(format!("{id}: no such directory"));
         }
         let Some(obligations) = &case.obligations else {
-            if case.pending.is_none() {
-                out.push(format!("{id}: no results and no reason to wait"));
+            if case.reason.is_none() {
+                out.push(format!("{id}: no results and no reason"));
             }
             continue;
         };
-        if case.pending.is_some() {
-            out.push(format!("{id}: results that nothing checks"));
+        if case.reason.is_some() {
+            out.push(format!("{id}: its results are the reason"));
         }
         if !obligations.outcomes().contains(&case.outcome) {
             out.push(format!(
@@ -230,7 +263,7 @@ fn a_manifest_that_skips_or_repeats_a_case_is_rejected() {
     manifest.cases[0].obligations = None;
     assert_eq!(
         problems(&manifest, &directories),
-        ["simplified-branch: no results and no reason to wait"]
+        ["simplified-branch: no results and no reason"]
     );
     manifest.cases.remove(0);
     assert_eq!(

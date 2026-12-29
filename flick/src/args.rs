@@ -215,6 +215,12 @@ pub struct ProveArguments {
     /// modules declaring contracts or proofs.
     pub paths: Vec<String>,
 
+    /// Compare the functions of this Git revision with those of the working
+    /// tree, by default of all source modules: whether each still takes what
+    /// it took, promises what it promised and gives the same result.
+    #[arg(long, value_name = "REV")]
+    pub against: Option<String>,
+
     /// Check again whenever a source file changes.
     #[arg(long)]
     pub watch: bool,

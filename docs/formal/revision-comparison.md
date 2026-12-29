@@ -1,6 +1,6 @@
 # Comparing two revisions: `flick prove --against`
 
-Status: **specification** (epic #2220, #2221). The command does not exist yet: #2223–#2231 implement it. The proof engine it uses does (`PureTotalV2`, `flick-core/src/logic/contract/`). This page fixes what a reader may conclude from a comparison, and what the command must refuse to claim. The cases of §6 and their expected results are in `tests/revisions/`, and `flick/tests/cli/prove_revisions.rs` checks them with the present engine.
+Status: **specification** (epic #2220, #2221). The command (`flick/src/commands/prove/`) uses the proof engine of `flick prove` (`PureTotalV2`, `flick-core/src/logic/contract/`). It does not check `domain`, `guarantee` and `body` yet where they assume a clause (#2227): such a function is `incomplete`. This page fixes what a reader may conclude from a comparison, and what the command must refuse to claim. The cases of §6 and their expected results are in `tests/revisions/`, and `flick/tests/cli/prove_revisions.rs` checks them with the engine alone and with the command.
 
 References as in [`core.md`](core.md). Paths are relative to `flick-core/src/`.
 
@@ -159,22 +159,22 @@ A refuted `own` is `changed` only when the candidate breaks what the baseline me
 
 Both reports come from one value, so they agree on the scope, the outcomes and the reasons. The example compares one module: `consume` lost its needless branch, the boundary of `reserve` moved, `label` now builds a `String`, `refund` is gone, `restock` is new and three functions did not change.
 
-The human report is on standard output, a line per function that is not `unchanged`:
+The human report is on standard output, a line per function that is not `unchanged`, in the order of modules and names:
 
 ```text
 Comparing with 0ee625f798c19b1f82dc078fc5f278df90a5c0ad (v0.5.0), the working tree has local changes
 
 App.Inventory
   preserved   consume
-  changed     reserve   body: at available = 0, used = 0 it gave 0 and gives 1
   incomplete  label     body: outside the fragment: `++` on `String` is outside the domain
                           src/App/Inventory.fl:31:3
   changed     refund    removed
+  changed     reserve   body: at available = 0, used = 0 it gave 0 and gives 1
   added       restock
 
 8 functions selected: 5 affected, 3 unchanged
 1 preserved, 2 changed, 1 incomplete, 1 added
-Changed: `reserve` gives another result, `refund` is gone. Not a full comparison: `label` was not compared.
+Changed: `refund` is gone, `reserve` gives another result. Not a full comparison: `label` was not compared.
 ```
 
 With `--diagnostics json` the same is one event of the stream on standard error:
@@ -195,6 +195,13 @@ With `--diagnostics json` the same is one event of the stream on standard error:
       "obligations": { "own": "proved", "domain": "proved", "guarantee": "proved", "body": "proved" }
     },
     {
+      "module": "App.Inventory", "name": "label", "outcome": "incomplete", "reason": "outside-fragment",
+      "obligations": { "own": "refused", "domain": "proved", "guarantee": "proved", "body": "refused" },
+      "detail": "`++` on `String` is outside the domain",
+      "at": { "revision": "candidate", "file": "src/App/Inventory.fl", "line": 31, "column": 3 }
+    },
+    { "module": "App.Inventory", "name": "refund", "outcome": "changed", "reason": "removed" },
+    {
       "module": "App.Inventory", "name": "reserve", "outcome": "changed", "reason": "body",
       "obligations": { "own": "proved", "domain": "proved", "guarantee": "proved", "body": "refuted" },
       "counterexample": {
@@ -203,20 +210,17 @@ With `--diagnostics json` the same is one event of the stream on standard error:
         "baseline": "0", "candidate": "1"
       }
     },
-    {
-      "module": "App.Inventory", "name": "label", "outcome": "incomplete", "reason": "outside-fragment",
-      "obligations": { "own": "refused", "domain": "proved", "guarantee": "proved", "body": "refused" },
-      "detail": "`++` on `String` is outside the domain",
-      "at": { "revision": "candidate", "file": "src/App/Inventory.fl", "line": 31, "column": 3 }
-    },
-    { "module": "App.Inventory", "name": "refund", "outcome": "changed", "reason": "removed" },
     { "module": "App.Inventory", "name": "restock", "outcome": "added" }
   ]
 }
 ```
 
 - `unchanged` functions are counted and not listed.
-- `reason` is one of `body`, `domain`, `guarantee`, `own`, `removed`, `no-longer-exposed`, `signature`, `outside-fragment`, `unproved`, `exhausted`, `invalid-certificate`, `empty-domain`, `baseline-broken`, `candidate-broken`, `dependency-not-isolated` and `empty-selection`. The last is a reason of the command, not of a function.
+- The diagnostics of a revision with an error come before the report.
+- Arguments have the names of the working tree; those of `own` have the names of the revision that does not meet its contract.
+- In a `counterexample`, `baseline` or `candidate` is missing where it was not evaluated, and `null` where an `Int` leaves its range, so that there is no value.
+- `file` is the path as `git show <commit>:<file>` takes it for the baseline, and as a diagnostic shows it for the candidate.
+- `reason` is one of `body`, `domain`, `guarantee`, `own`, `removed`, `no-longer-exposed`, `signature`, `outside-fragment`, `unproved`, `exhausted`, `invalid-certificate`, `empty-domain`, `baseline-broken`, `candidate-broken`, `dependency-not-isolated` and `empty-selection`. The last is a reason of the command, not of a function; when the baseline or the candidate is broken and no function is selected in the other, that is the reason of the command.
 - `counterexample.kind` is `behavior` for `body` and `own`, `input` for `domain` and `contract` for `guarantee` (§5).
 - `invalid-certificate` is never written as a refuted theorem: it has no counterexample, and the human report asks to report a fault of Flick.
 
