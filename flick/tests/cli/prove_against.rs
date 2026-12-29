@@ -390,19 +390,19 @@ fn a_revision_with_an_error_leaves_every_function_open() {
 #[test]
 fn a_project_in_a_directory_is_named_from_there() {
     let repository = Repository::new("against_nested");
-    let project = "apps/my lib";
-    repository.write("apps/my lib/flick.toml", CONFIG);
-    repository.write("apps/my lib/src/App/Main.fl", &main_of("n * 2"));
+    let project = "apps/мой lib";
+    repository.write("apps/мой lib/flick.toml", CONFIG);
+    repository.write("apps/мой lib/src/App/Main.fl", &main_of("n * 2"));
     repository.commit("v1");
-    repository.write("apps/my lib/src/App/Main.fl", &main_of("n"));
+    repository.write("apps/мой lib/src/App/Main.fl", &main_of("n"));
     let args = ["prove", "--against", "HEAD", "src/App/Main.fl"];
     let said = text(&repository.run(project, &args).stdout);
     assert!(
-        said.contains("HEAD:apps/my lib/src/App/Main.fl:4:"),
+        said.contains("HEAD:apps/мой lib/src/App/Main.fl:4:"),
         "{said}"
     );
     let hash = git(&repository.dir, &["rev-parse", "HEAD"]);
-    let path = "apps/my lib/src/App/Main.fl";
+    let path = "apps/мой lib/src/App/Main.fl";
     let args = [
         "prove",
         "--against",
