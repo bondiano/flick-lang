@@ -12,6 +12,8 @@ use std::{env, fs, io, thread};
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::implicit_packages::is_implicit_package;
 use flick_core::project::config::Dependency;
+#[cfg(feature = "wasm-backends")]
+use flick_core::project::lock::LOCK_FILE;
 use flick_core::project::{self, CONFIG_FILE, Project};
 use flick_core::source::SourceMap;
 use flick_core::world::{current_world, enter_world};
@@ -38,6 +40,7 @@ pub fn failure(message: impl Into<String>) -> Diagnostic {
 pub struct Baseline {
     /// What the user named it by.
     revision: String,
+    commit: String,
     /// The path of the project from the top of the repository.
     path: PathBuf,
     scratch: Scratch,
@@ -53,6 +56,7 @@ impl Baseline {
             .map_err(|e| failure(format!("cannot create a temporary directory: {e}")))?;
         let baseline = Baseline {
             revision: revision.to_owned(),
+            commit,
             path,
             scratch,
         };
@@ -62,13 +66,29 @@ impl Baseline {
         // An index of its own: the commit gets no worktree that the
         // repository would list, and no checkout hook runs.
         run(git_in(&project.root)
-            .args(["read-tree", "-m", "-u", "--no-sparse-checkout", &commit])
+            .args(["read-tree", "-m", "-u", "--no-sparse-checkout"])
+            .arg(&baseline.commit)
             .env("GIT_INDEX_FILE", baseline.scratch.path().join("index"))
             .env("GIT_WORK_TREE", &tree))
         .map_err(failure)?;
         #[cfg(feature = "wasm-backends")]
         baseline.link_packages(project);
         Ok(baseline)
+    }
+
+    /// The full hash.
+    #[expect(dead_code, reason = "the report of a comparison names it")]
+    pub fn commit(&self) -> &str {
+        &self.commit
+    }
+
+    /// Whether the commit asks for the packages of the target's package
+    /// manager that the working tree has installed.
+    #[cfg(feature = "wasm-backends")]
+    #[expect(dead_code, reason = "a comparison asks")]
+    pub fn isolated(&self, project: &Project) -> bool {
+        let manifests = backends::package_manifests(project);
+        same_packages(&self.tree(), &self.path, &project.root, &manifests)
     }
 
     /// The files of the commit.
@@ -165,6 +185,43 @@ impl Baseline {
         }
         None
     }
+}
+
+/// Whether the project at `path` of `tree` has the package manifests of the one
+/// at `root`, and every lock file: that of a workspace is in a directory above.
+#[cfg(feature = "wasm-backends")]
+fn same_packages(tree: &Path, path: &Path, root: &Path, manifests: &[String]) -> bool {
+    let same = |old: &Path, new: &Path, name: &Path| {
+        fs::read(old.join(name)).ok() == fs::read(new.join(name)).ok()
+    };
+    // no backend says how its package manager names one
+    let locks = |dir: &Path| -> Vec<PathBuf> {
+        let names = fs::read_dir(dir).into_iter().flatten().flatten();
+        (names.map(|entry| PathBuf::from(entry.file_name())))
+            .filter(|name| name.to_string_lossy().contains("lock") && *name != *LOCK_FILE)
+            .collect()
+    };
+    // as git does, which says what `path` is
+    let root = &root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let own = tree.join(path);
+    manifests.iter().all(|name| same(&own, root, name.as_ref()))
+        && path.ancestors().zip(root.ancestors()).all(|(path, new)| {
+            let old = tree.join(path);
+            (locks(&old).iter().chain(&locks(new))).all(|name| same(&old, new, name))
+        })
+}
+
+/// Whether the repository around `dir` has a change its commit does not have,
+/// also a file it does not track.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the report of a comparison says so")
+)]
+pub fn changed(dir: &Path) -> Result<bool, Diagnostic> {
+    // would write what it learns of the files to the index
+    let status = ["--no-optional-locks", "status", "--porcelain"];
+    let files = git(dir, &[&status[..], &["--untracked-files=normal"]].concat());
+    files.map(|files| !files.is_empty()).map_err(failure)
 }
 
 /// What `load` makes of the project at `root` in the working tree, with every

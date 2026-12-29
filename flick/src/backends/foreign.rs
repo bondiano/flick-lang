@@ -199,6 +199,14 @@ pub(crate) fn package_dirs(project: &Project) -> Vec<String> {
     packages::top_dirs(&backend.package_files())
 }
 
+/// The files at the project's root in which the package manager of its backend
+/// is told what to install.
+pub(crate) fn package_manifests(project: &Project) -> Vec<String> {
+    let mut files = selected_component(project, None).map_or_default(|b| b.package_files());
+    files.retain(|file| !file.contains('/'));
+    files
+}
+
 /// The name of the `[target]` of the backend `project` selects: the last
 /// part of its id.
 pub(crate) fn target_name(project: &Project) -> Option<String> {

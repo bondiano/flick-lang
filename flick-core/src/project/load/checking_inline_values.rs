@@ -13,7 +13,7 @@ impl Checking<'_> {
         let Some(units) = inline_units(loaded, tree, index, inline, text) else {
             return Self::module_template(loaded);
         };
-        let prefix_checking = Checking { prove_contracts: false, ..*self };
+        let prefix_checking = Checking { prove_contracts: false, keeps_verdicts: false, ..*self };
         let prefix_output = prefix_checking.check(&units.prefix, lookup, contracts);
         let child = &units.child;
         let child_module = resolve::Module {

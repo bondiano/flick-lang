@@ -5,6 +5,8 @@
 pub(crate) mod builtins;
 #[cfg(feature = "native-project")]
 pub mod cache;
+#[cfg(all(feature = "contracts", feature = "native-project"))]
+pub mod comparison;
 pub mod config;
 pub mod environment;
 #[cfg(feature = "native-project")]
