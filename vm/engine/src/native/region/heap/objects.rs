@@ -2,8 +2,8 @@
 
 use flick_vm_core::flat::native_objects::{MAX_NEW_WORDS, state};
 use flick_vm_core::flat::{
-    EXACT_WORDS, FlatVal, OBJ_CLOSURE, OBJ_LIST, OBJ_RECORD, OBJ_REUSE_TOKEN, PLAIN_CAP,
-    SCALAR64_WORDS, pack_word0,
+    EXACT_WORDS, FlatVal, ITEM_HEADER_WORDS, OBJ_CLOSURE, OBJ_LIST, OBJ_RECORD, OBJ_REUSE_TOKEN,
+    PLAIN_CAP, SCALAR64_WORDS, pack_word0,
 };
 use wasm_encoder::{BlockType, Instruction as I, MemArg, ValType};
 
@@ -12,6 +12,7 @@ use super::super::layout::{
     BAILOUT_GUARD, GL_BAILOUT_CODE, GL_STATE, TAG_MASK, TAG_PTR, TAG_SHIFT, mem0,
 };
 use super::counts::{COUNT, address, drop, dup, is_new, push};
+use super::flat_items::is_flat;
 use super::strings::free_text;
 use super::wide::is_wide_kind;
 use super::{FN_ALLOC, FN_EMPTY, FN_RELEASE, IMP_GROW, IMP_LOG_FULL};
@@ -349,6 +350,22 @@ fn each_slot(f: &mut Body, object: u32, slot: u32, end: u32, body: impl FnOnce(&
             I::I32Const(FIRST_SLOT as i32),
             I::I32Add,
             I::LocalTee(slot),
+        ],
+    );
+    push(f, &is_flat(object));
+    push(
+        f,
+        &[
+            I::If(BlockType::Result(ValType::I32)),
+            I::LocalGet(object),
+            I::I32Load(mem0(AUX, 2)),
+            I::LocalGet(object),
+            I::I32Load16U(mem0(SLOTS, 1)),
+            I::I32Mul,
+            // the header of the items, which counts no pointers
+            I::I32Const(ITEM_HEADER_WORDS as i32),
+            I::I32Add,
+            I::Else,
             I::LocalGet(object),
             I::I32Load(mem0(AUX, 2)),
             I::LocalGet(object),
@@ -358,6 +375,7 @@ fn each_slot(f: &mut Body, object: u32, slot: u32, end: u32, body: impl FnOnce(&
             I::I32Const(i32::from(OBJ_LIST)),
             I::I32Eq,
             I::Select,
+            I::End,
             I::I32Const(3),
             I::I32Shl,
             I::I32Add,

@@ -11,8 +11,8 @@ use super::heap::{FlatHeap, FlatStats, HeapIdentity};
 use super::interners::{FieldId, ShapeId, TAG_LIST, TagId, intern_shape};
 use super::layout::{
     HEADER_WORDS, OBJ_AGGREGATE, OBJ_BOXED_AGG, OBJ_FLAG_COLD_PAYLOAD, OBJ_FLAG_REORDERED_RECORD,
-    OBJ_LIST, OBJ_RECORD, OBJ_TAGGED, inline_slots, word0_flags, word0_kind, word0_refcount,
-    word0_slot_count, word1_aux_id,
+    OBJ_FLAT_LIST, OBJ_LIST, OBJ_RECORD, OBJ_TAGGED, inline_slots, word0_flags, word0_kind,
+    word0_refcount, word0_slot_count, word1_aux_id,
 };
 use super::val::FlatVal;
 
@@ -204,7 +204,7 @@ impl FlatHeap {
         let w0 = self.words[ptr as usize];
         let w1 = self.words[ptr as usize + 1];
         match word0_kind(w0) {
-            OBJ_LIST => Some(TAG_LIST),
+            OBJ_LIST | OBJ_FLAT_LIST => Some(TAG_LIST),
             OBJ_TAGGED | OBJ_AGGREGATE => {
                 if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0 {
                     match self.cold_get(word1_aux_id(w1)) {

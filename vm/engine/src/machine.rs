@@ -202,6 +202,8 @@ impl<'p, 'h> Machine<'p, 'h> {
         heap.set_execution(execution);
         let fallback_flat_tables =
             (!image.flat_tables.matches(image)).then(|| FlatPreparedTables::build(image));
+        let tables = fallback_flat_tables.as_ref().unwrap_or(&image.flat_tables);
+        heap.set_sole_tags(tables.sole_tags.clone());
         let main_stage = if !main_protocol {
             MainStage::Done
         } else if image.root.is_some() {

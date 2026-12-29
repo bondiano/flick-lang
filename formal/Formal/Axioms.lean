@@ -35,6 +35,7 @@ import Formal.RecordFields
 import Formal.TypeLiterals
 import Formal.Axioms.MemoryModel
 import Formal.Axioms.Memory
+import Formal.Axioms.FlatLists
 import Formal.Axioms.Bytecode
 import Formal.Axioms.Refine
 import Formal.Axioms.TypeIndex

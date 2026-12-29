@@ -11,9 +11,9 @@ use super::interners::{ShapeId, TAG_LIST, TagId};
 use super::layout::{
     HEADER_WORDS, OBJ_AGGREGATE, OBJ_BOXED_AGG, OBJ_FLAG_AGGREGATE, OBJ_FLAG_COLD_PAYLOAD,
     OBJ_FLAG_REUSE_ELIGIBLE, OBJ_FLAG_SCRATCH_ARENA, OBJ_LIST, OBJ_LOCAL_ARRAY, OBJ_RECORD,
-    OBJ_REUSE_TOKEN, OBJ_TAGGED, inline_slots, object_slots, pack_word0, pack_word1, word0_flags,
-    word0_kind, word0_refcount, word0_slot_count, word0_with_flags, word1_aux_id, word1_cap_words,
-    word1_meta,
+    OBJ_REUSE_TOKEN, OBJ_TAGGED, inline_slots, is_list, object_slots, pack_word0, pack_word1,
+    word0_flags, word0_kind, word0_refcount, word0_slot_count, word0_with_flags, word1_aux_id,
+    word1_cap_words, word1_meta,
 };
 use super::ops::tagged_header;
 use super::val::FlatVal;
@@ -106,7 +106,9 @@ impl FlatHeap {
         }
         let cap = word1_cap_words(w1);
         let needed = HEADER_WORDS + fields.len();
+        let is_flat = tag == TAG_LIST && self.shared_header(fields).is_some();
         if needed <= cap
+            && !is_flat
             && let Some([w0, w1]) = tagged_header(tag, ord_fields, fields.len(), cap)
         {
             self.stats.reuses += 1;
@@ -422,7 +424,7 @@ impl FlatHeap {
         let ptr = self.check_ptr(val)?;
         let w0 = self.words[ptr as usize];
         let kind = word0_kind(w0);
-        if kind == OBJ_LIST {
+        if is_list(w0) {
             let len = self.list_len(ptr);
             return Ok((TAG_LIST, len, len, false));
         }

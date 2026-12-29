@@ -145,6 +145,9 @@ pub struct Prepared {
     /// C layouts of the plain-data `@c "struct"` values, from `Program::c_structs`.
     #[cfg_attr(feature = "vm-plugins", serde(default))]
     pub c_structs: Vec<CStructLayout>,
+    /// The constructors alone in their type, from `Program::sole_tags`.
+    #[cfg_attr(feature = "vm-plugins", serde(default))]
+    pub sole_tags: Vec<String>,
     /// Per-function bounded scratch-arena plans (`#2564`).
     #[cfg_attr(feature = "vm-plugins", serde(skip))]
     pub arena_plans: BTreeMap<usize, VmArenaPlan>,
