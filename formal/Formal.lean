@@ -122,6 +122,9 @@ import Formal.Omega.Range
 import Formal.Contract.Compute
 import Formal.Contract.Ranged
 import Formal.Contract.Session
+import Formal.Revision.Examples
+import Formal.Revision.Symbolic
+import Formal.Revision.Unfolded
 import Formal.RecordHandler
 import Formal.Examples
 import Formal.RowEquivExamples

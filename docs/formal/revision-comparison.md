@@ -239,9 +239,29 @@ With `--diagnostics json` the same is one event of the stream on standard error:
 3. Equality of values at a type parameter is identity of the argument.
 4. Unfolding a contracted callee in `body` and summarizing it in `own` are both sound for the same pair.
 
-The Lean development covers `PureTotalV1` ([`proofs.md` §11](proofs.md#11-trust-boundary)) and the contract checker of one revision ([§12](proofs.md#12-the-contracts-of-puretotalv2)). An accepted contract holds of its function at all arguments it allows, in wrapping arithmetic, and no function's certificate rests on its own contract. The four obligations of a pair are not in the model yet.
+**What is in the model.** The Lean development covers `PureTotalV1` ([`proofs.md` §11](proofs.md#11-trust-boundary)), the contract checker of one revision ([§12](proofs.md#12-the-contracts-of-puretotalv2)), and in `formal/Formal/Revision/` what may be concluded of two. Each revision is a program of its own there, and neither gives the other a fact. `Revision/Obligations.lean` states the four obligations.
 
-The first item starts from `Meets` for each side; neither side gives the other a fact. The second starts from the arithmetic `ranged` of `Contract/Run.lean`, in which an expression has a value only where every result is an `Int`: there a clause has the value over the integers and the program's (`Reads.ranged`).
+| Item | Theorem | It says |
+| - | - | - |
+| 1 | `Run.alike` | where the definitions of two programs match pair by pair, a term has the same value in both. A definition that reaches itself is compared with itself taken as matched, since each call of a finite run is a shorter run |
+| 1 | `preserved` | from `own`, `domain` and `body`: at all arguments `P_old` allows, both bodies have one and the same value, and it keeps the promises of both contracts |
+| 1 | `still_promised` | from `own`, `domain` and `guarantee` without `body`: whatever the new body returns, it keeps the old promise |
+| 1 | `Run.kept` | a term that calls each changed function inside its old contract has the same value after the change |
+| 3 | `Den.unique` | two bodies with the same symbolic result return the same value; at a type parameter that is the same argument |
+| 4 | `Run.unfolded`, `Own.unfolded` | unfolding every function with a contract changes no value, and what a contract promises is true of the value found so |
+| §2 | `Unchanged.returns` | an unchanged function, also a recursive one, gives the same values in both revisions, and has none in the one where it has none in the other |
+| §2 | `Unchanged.allows`, `Unchanged.promises` | its contract allows the same arguments and promises the same of a result |
+| §2 | `unchanged_sound` | the search for what a function reaches accepts only unchanged functions |
+| §3 | `preserved_free` | without `require` clauses, `own` of each side and `body` are all there is to show |
+
+`Revision/Examples.lean` has pairs that fail one obligation and pass others: `body` refuted under equal weak contracts, `domain` and `guarantee` refuted under equal bodies, the rows of §6 with `(1, 1)` and `(0, 0)`, two helpers that swap their names under a caller that nobody touched, a renamed parameter of a recursive function, and De Morgan's law shown by evaluation at every `Bool`, which knows nothing of the checker.
+
+**What is not, and is open:**
+- **How an assumed clause is read** (item 2). Every theorem holds for clauses read over the integers, in wrapping arithmetic, or with a value only where each result is an `Int` (`exact`, `wraps` and `ranged` of `Contract/Run.lean`). None says which of them a comparison uses, or joins two.
+- **The checker of the obligations.** The theorems start from the obligations. That an accepted certificate shows `domain`, `guarantee` or `body` needs that checker first (#2227, #2228).
+- **The range of each intermediate result.** `own` in the model speaks of the value. The checker also shows the ranges, and `hidden_range` is why it must: `x + 1 - 1` agrees with `x` at every `Int` and leaves the range on the way.
+- **Functions as values.** The results are about arguments and results without a function in them. With one they are the same up to the code in it (`Unchanged.returns_alike`).
+- **The Rust code of the comparison.** The model follows its rule for definitions, contracts and data types. The terms of the model do not carry the types of their parts, which the compiler compares too. The files of the host, modules with parameters, the shared standard library and the hash of a definition's form are outside the model.
 
 ## 9. Relation to other work
 
