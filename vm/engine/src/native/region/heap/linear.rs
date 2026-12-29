@@ -213,6 +213,12 @@ fn step_slots(instr: &Instr, slots: usize, held: &mut Held) -> Next {
         Instr::ListSortBy { dst, cmp, list } => {
             return falls(take(&[*cmp, *list]) && held.insert(*dst));
         }
+        Instr::Perform {
+            dst, dicts, args, ..
+        } => return falls(take(dicts) && take(args) && held.insert(*dst)),
+        Instr::PerformScalar { dst, arg, .. } | Instr::PerformUnitMemo { dst, unit: arg, .. } => {
+            return falls(take(&[*arg]) && held.insert(*dst));
+        }
         #[cfg(feature = "vm-plugins")]
         Instr::Plugin { dst, args, .. } => return falls(take(args) && held.insert(*dst)),
         Instr::ReadCell { dst, var } => return falls(held.contains(var) && held.insert(*dst)),

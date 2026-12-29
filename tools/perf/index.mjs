@@ -40,6 +40,7 @@ export {
   expectedMtlChecksum,
   expectedNumericChecksum,
   expectedRowsChecksum,
+  expectedStreamChecksum,
   expectedValidationChecksum,
   formatVmComparisonTable,
   parseVmStats,

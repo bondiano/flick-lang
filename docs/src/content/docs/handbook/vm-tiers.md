@@ -495,6 +495,13 @@ native code. So is a loop of a function that performs effects itself, as long as
 the turns of the loop do not: the Engine enters the loop natively and gets it
 back about every million units of fuel, which keeps interruption prompt.
 
+Performing an operation declared without `control` stays in native code too, when
+native code can run the arm that answers it to the end. Such an arm raises no
+error, runs no loop, performs no operation itself and calls no function that it
+got from elsewhere; its state can be in a `Ref`. A loop of a million such
+operations takes 0.36 s instead of 0.80 s, as long as the same loop without the
+effect, and 0.15 s instead of 1.28 s with a counter in a `Ref` (2026-12-29).
+
 A release build (`--profile release`) copies a generic function for the instances
 it is called with, and calls the copy. `List.sort` of tuples then compares their
 fields, not through the methods of a dictionary, and the whole sort is native
@@ -504,8 +511,8 @@ builds, the REPL and the browser pass dictionaries.
 
 These stay in the interpreter:
 
-- code that performs effects, with the comprehensions written directly in it,
-  and lazy sequences;
+- code that performs other effects, with the comprehensions written directly in
+  it, and lazy sequences;
 - operations on `BigInt` of several hundred digits and more;
 - calls that make `Ref`s and need more than 64 MiB for new objects: `Ref`s that
   hold themselves are only freed outside native code;

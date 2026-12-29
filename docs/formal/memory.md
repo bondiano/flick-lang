@@ -455,6 +455,14 @@ native builds (`native-regions` Cargo feature) without introducing `unsafe` in
   and the heap adopts them when the call returns. Any guard miss, trap or fuel
   boundary forgets the new objects and replays on the interpreted Engine
   (`vm/flick-vm/tests/native_regions.rs`, `flick/tests/cli/vm_native.rs`).
+  Performing an operation of class `tail` calls the closure of its arm. The
+  Engine looks the arm up before the call of the region, with the lookup of the
+  interpreter, and no handler can come or go during the call, since a region
+  leaves before `handle`. A region runs only arms from which no `perform` can be
+  reached: in the interpreter the handlers inside of the arm's own do not answer
+  there. Such an arm has no frame of its own, and what stops it in the middle
+  replays the whole call
+  (`vm/flick-vm/tests/native_regions_support/heap_operations.rs`).
 - **Live hot-swap invalidation**: `NativeRegionCache` implements
   `RegionInvalidator`, evicting compiled native regions whenever a referenced
   binding is hot-swapped, rolled back, or unloaded (`vm/flick-vm/tests/hot_swap.rs`).

@@ -177,7 +177,9 @@ impl Machine<'_, '_> {
                 .unwrap_or(i32::MAX)
         });
 
+        self.find_native_arms();
         let mut items = Vec::new();
+        let mut unanswered = Vec::new();
         let native = self.native.as_mut()?;
         native.counters.region_calls += 1;
         let regions = native.regions.compiled()?.regions();
@@ -187,6 +189,8 @@ impl Machine<'_, '_> {
         let mut call = Call {
             execution: self.execution,
             globals: &mut self.globals,
+            arms: &native.arms.known,
+            unanswered: &mut unanswered,
             refs: &mut self.cells,
             items: &mut items,
             args,
@@ -198,7 +202,9 @@ impl Machine<'_, '_> {
                 _ => 0,
             },
         };
-        let (result, left) = match regions.run(entry, self.heap, &mut call) {
+        let run = regions.run(entry, self.heap, &mut call);
+        native.arms.ask(unanswered);
+        let (result, left) = match run {
             HeapRun::Completed(result, left) => (RegionResult::Returned(result), left),
             HeapRun::Raised(error, left) => (RegionResult::Raised(error), left),
             HeapRun::Left(frames, left) => (RegionResult::Left(frames), left),

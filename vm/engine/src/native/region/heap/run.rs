@@ -1,5 +1,6 @@
 //! Compiles the regions and calls them.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use std::sync::Arc;
@@ -39,8 +40,12 @@ pub(crate) struct HeapRegions {
     /// Tells the instances of different modules apart.
     id: u64,
     module: Box<dyn RegionModule>,
-    /// The VM globals some region reads.
+    /// The VM globals some region reads, then the arms it runs: that of an operation
+    /// is `first_arm` and its number.
     globals: Vec<usize>,
+    first_arm: usize,
+    /// The functions of the arms that native code can run for each operation.
+    arms: BTreeMap<usize, BTreeSet<usize>>,
     /// In the order of the plan.
     entries: Vec<Entry>,
     /// Where the functions can be left.
@@ -72,6 +77,10 @@ impl fmt::Debug for HeapRegions {
 pub(crate) struct Call<'a> {
     pub(crate) execution: usize,
     pub(crate) globals: &'a mut [GlobalState],
+    /// The arms that answer operations now. They stay with the caller.
+    pub(crate) arms: &'a [(usize, Option<FlatVal>)],
+    /// Gets the operations whose arm the call had to know.
+    pub(crate) unanswered: &'a mut Vec<usize>,
     /// Gets each `Ref` the call made that is still there.
     pub(crate) refs: &'a mut Vec<FlatVal>,
     /// Gets what the call yielded.
@@ -176,11 +185,18 @@ impl HeapRegions {
                 .unwrap_or_else(|| Arc::new(Vec::new())),
             module,
             globals,
+            first_arm: plan.program.globals.len(),
+            arms: plan.operations.arms(),
             entries,
             // code that is not Wasm has no ways out
             places: emitted_places.into_inner().unwrap_or_default(),
             first_loop: plan.first_loop,
         })
+    }
+
+    /// Whether native code can run the arm `code` for the operation `op`.
+    pub(crate) fn runs_arm(&self, op: usize, code: usize) -> bool {
+        (self.arms.get(&op)).is_some_and(|arms| arms.contains(&code))
     }
 
     /// Runs `entry` on objects of `heap`.
@@ -260,6 +276,7 @@ impl Loaded {
                 call,
                 Reads {
                     ids: &regions.globals,
+                    first_arm: regions.first_arm,
                     entry: globals,
                     needed: &mut self.needed,
                 },
@@ -324,8 +341,9 @@ enum Ended {
 
 /// The VM globals that a call gets.
 struct Reads<'a> {
-    /// All that the module can read.
+    /// All that the module can read, with the arms from `first_arm` on.
     ids: &'a [usize],
+    first_arm: usize,
     /// The places in `ids` of those the entry reads.
     entry: &'a [usize],
     /// Those that turned out to be read as well.
@@ -338,7 +356,7 @@ fn enter(
     region: &mut dyn RegionExecution,
     entry: usize,
     start: RegionStart,
-    call: &Call<'_>,
+    call: &mut Call<'_>,
     reads: Reads<'_>,
     evaluated: &mut Vec<(usize, FlatVal)>,
 ) -> Option<Ended> {
@@ -347,6 +365,7 @@ fn enter(
     }
     let Reads {
         ids,
+        first_arm,
         entry: globals,
         needed,
     } = reads;
@@ -357,6 +376,11 @@ fn enter(
             _ => val_uninit(),
         };
         region.set_global(at, value);
+    }
+    for &(op, arm) in call.arms {
+        if let (Some(arm), Ok(at)) = (arm, ids.binary_search(&(first_arm + op))) {
+            region.set_global(at, arm.raw());
+        }
     }
     let result = FlatVal::from_raw(region.call(entry, call.args)?);
     let end = region.end();
@@ -370,6 +394,12 @@ fn enter(
     if end.notes & NOTE_EVALUATED != 0 {
         for (at, &id) in ids.iter().enumerate() {
             let value = region.global(at);
+            if id >= first_arm {
+                if value == val_initializing() {
+                    call.unanswered.push(id - first_arm);
+                }
+                continue;
+            }
             let known =
                 matches!(&call.globals[id], GlobalState::Ready(known) if known.raw() == value);
             if known || value == val_uninit() {

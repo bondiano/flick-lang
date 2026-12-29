@@ -1,6 +1,6 @@
-// Ported VM benchmark workloads (`numeric`, `validation`, `mtl`, `rows`): builds and
-// runs each workload on VM (default tier via standalone `flick-vm run`), JS
-// release, Go, and the non-budgeted TypeScript + Effect comparison scripts,
+// Ported VM benchmark workloads (`numeric`, `validation`, `mtl`, `rows`,
+// `stream`): builds and runs each workload on VM (default tier via standalone
+// `flick-vm run`), JS release, Go, and the non-budgeted TypeScript + Effect comparison scripts,
 // verifying every target's stdout against an independent checksum and
 // collecting deterministic VM counters via `flick-vm run --stats-json -`.
 import { execFileSync, spawnSync } from "node:child_process";
@@ -89,6 +89,23 @@ export const expectedRowsChecksum = (rows = 10_000, passes = 100) => {
   for (let i = 0; i < rows; i++) {
     const added = ((i * 7) % 100) * (i % 13);
     sum += (added * passes + (passes * (passes + 1)) / 2) % 10007;
+  }
+  return String(sum);
+};
+
+/** Independent reference for `Bench.Stream`: the handler goes on after `resume`, so the last piece is added first. */
+export const expectedStreamChecksum = (answers = 200, length = 500) => {
+  let sum = 0;
+  for (let id = 0; id < answers; id++) {
+    const pieces = [];
+    let state = id;
+    for (let at = 0; at < length; at++) {
+      const piece = ((state + at) * 173 + 13849) % 65521;
+      pieces.push(piece);
+      state = (state * 31 + piece + (piece % 7) + (piece % 11) + (piece % 13)) % 1000003;
+    }
+    const painted = pieces.reduceRight((rest, piece) => (rest * 3 + piece) % 1000003, state);
+    sum = (sum * 31 + painted) % 1000003;
   }
   return String(sum);
 };
@@ -232,6 +249,14 @@ export const runVmBenchmarks = ({ root, flick, vmRuntime, withGo, vmRuns = 11, c
       expected: expectedRowsChecksum(),
       tsEffect: path.join(root, "vm/bench/perf/vm-benches/ts-effect/rows.mts"),
     },
+    {
+      name: "stream",
+      projectDir: path.join(root, "vm/bench/perf/vm-benches/stream"),
+      expected: expectedStreamChecksum(),
+      // the Effect adapter runs no handlers of `control` operations
+      jsRuntime: "rt",
+      tsEffect: path.join(root, "vm/bench/perf/vm-benches/ts-effect/stream.mts"),
+    },
   ];
 
   const values = {};
@@ -252,7 +277,7 @@ export const runVmBenchmarks = ({ root, flick, vmRuntime, withGo, vmRuns = 11, c
       });
 
     buildTarget(["--target", "vm", "--out-dir", vmOut]);
-    buildTarget(["--target", "js", "--runtime", "effect", "--out-dir", jsOut]);
+    buildTarget(["--target", "js", "--runtime", w.jsRuntime ?? "effect", "--out-dir", jsOut]);
     buildTarget(["--target", "go", "--out-dir", goOut], withGo);
 
     const fvmPath = path.join(vmOut, "main.fvm");

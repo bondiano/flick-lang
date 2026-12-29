@@ -72,6 +72,7 @@ mod machine_frame;
 mod machine_list_cb;
 mod machine_list_sort;
 mod machine_native;
+mod machine_native_arms;
 #[cfg(feature = "wasm-region-emit")]
 mod machine_native_region;
 mod machine_ops;

@@ -28,6 +28,8 @@ mod heap_loops;
 mod heap_numbers;
 #[path = "native_regions_support/heap_objects.rs"]
 mod heap_objects;
+#[path = "native_regions_support/heap_operations.rs"]
+mod heap_operations;
 #[path = "native_regions_support/heap_patterns.rs"]
 mod heap_patterns;
 #[path = "native_regions_support/heap_raise.rs"]
