@@ -25,12 +25,11 @@ pub struct Difference {
 }
 
 /// Whether `new` gives the value of `old` for all arguments that meet
-/// `assumed`: closed clauses over the parameters of `old`, which the engine
-/// reads as it does a `require`. Both have the same type.
+/// `assumed`, clauses over the parameters of `old`. Both have the same type.
 pub fn same_value(
     old: &Closed,
     new: &Closed,
-    assumed: Vec<(Term, Span)>,
+    assumed: &[Closed],
     lang: &LangTypes,
     budgets: Budgets,
 ) -> Verdict<Difference> {
@@ -61,13 +60,15 @@ pub(super) struct Statement {
 pub(super) fn statement(
     old: &Closed,
     new: &Closed,
-    assumed: Vec<(Term, Span)>,
+    assumed: &[Closed],
     lang: &LangTypes,
 ) -> Option<Statement> {
     debug_assert!(old.result == new.result, "the revisions differ in type");
     let span = new.body.span;
     let mut data = new.data.clone();
-    data.extend(&old.data);
+    for closed in assumed.iter().chain([old]) {
+        data.extend(&closed.data);
+    }
     // a parameter without a name in one revision may have one in the other
     let named = |(at, (name, ty)): (usize, &(Rc<str>, Ty))| {
         let unused = name.starts_with("$unused");
@@ -85,7 +86,12 @@ pub(super) fn statement(
         contract_span: span,
         params: old.params.iter().enumerate().map(named).collect(),
         result_ty: Ty::Bool,
-        requires: assumed,
+        // The engine takes a clause over the integers, and not that each `Int`
+        // in it stays in range. A clause that is `true` for the program is
+        // true there too, so a proof covers all that the program allows.
+        requires: (assumed.iter())
+            .map(|clause| (clause.body.clone(), clause.body.span))
+            .collect(),
         ensures: Vec::new(),
     });
     let equal = Equal {
@@ -106,6 +112,7 @@ fn difference(
     context: Context,
 ) -> Option<Difference> {
     let input = arguments(spec, found, context)?;
+    // true over the integers is not enough: the program has to allow it
     if !meets(spec, &input, context) {
         return None;
     }
