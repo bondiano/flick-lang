@@ -282,6 +282,7 @@ impl FnLower<'_> {
             xs.repr
         ));
         let xs_data = self.hoist_array_data(&xs.repr, "la.xd");
+        let xs_ek = self.hoist_array_elem_kind(&xs.repr, elem_kind, "la.ek");
         let i_slot = self.fw.fresh_reg("la.ip");
         let res_slot = self.fw.fresh_reg("la.rp");
         self.fw.emit_alloca(&i_slot, "i32");
@@ -303,7 +304,16 @@ impl FnLower<'_> {
             .emit_term(&format!("br i1 {lt}, label %{l_body}, label %{l_done}"));
         self.fw.start_block(&l_body);
         let iv = LlvmVal::new(LlvmType::I32, i.clone());
-        let el = self.load_elem_hoisted(&xs_data, &iv, storage_ty, elem_ty, elem_size, elem_kind);
+        let el = self.load_elem_hoisted(
+            &xs,
+            &xs_data,
+            xs_ek.as_deref(),
+            &iv,
+            storage_ty,
+            elem_ty,
+            elem_size,
+            elem_kind,
+        );
         let ok = self.invoke_unary_callback(&cb, el, LlvmType::I1);
         self.fw.emit_term(&format!(
             "br i1 {}, label %{l_next}, label %{l_fail}",
@@ -360,6 +370,7 @@ impl FnLower<'_> {
             xs.repr
         ));
         let xs_data = self.hoist_array_data(&xs.repr, "lc.xd");
+        let xs_ek = self.hoist_array_elem_kind(&xs.repr, elem_kind, "lc.ek");
         let i_slot = self.fw.fresh_reg("lc.ip");
         let acc_slot = self.fw.fresh_reg("lc.ap");
         self.fw.emit_alloca(&i_slot, "i32");
@@ -379,7 +390,16 @@ impl FnLower<'_> {
             .emit_term(&format!("br i1 {lt}, label %{l_body}, label %{l_done}"));
         self.fw.start_block(&l_body);
         let iv = LlvmVal::new(LlvmType::I32, i.clone());
-        let el = self.load_elem_hoisted(&xs_data, &iv, storage_ty, elem_ty, elem_size, elem_kind);
+        let el = self.load_elem_hoisted(
+            &xs,
+            &xs_data,
+            xs_ek.as_deref(),
+            &iv,
+            storage_ty,
+            elem_ty,
+            elem_size,
+            elem_kind,
+        );
         let ok = self.invoke_unary_callback(&cb, el, LlvmType::I1);
         let cur = self.fw.fresh_reg("lc.cur");
         let add1 = self.fw.fresh_reg("lc.add");

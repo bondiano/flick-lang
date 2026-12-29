@@ -18,6 +18,10 @@ use crate::syntax::kind::SyntaxKind as K;
 #[path = "indexing_tests.rs"]
 mod tests;
 
+#[cfg(test)]
+#[path = "adaptive_indexing_tests.rs"]
+mod adaptive_tests;
+
 /// Extracts `(region, element_type)` when `ty` is `Local.Array.Array s a`.
 fn local_array_parts(ty: &Type) -> Option<(Type, Type)> {
     let (head, args) = ty.spine();
@@ -56,6 +60,7 @@ impl Checker<'_> {
         };
         let index_node = children.next();
         let container_ty = self.infer(container_node);
+        self.adapt_index_container(&container_ty);
         let input = self.whnf(&container_ty);
         if matches!(input, Type::Error) {
             if let Some(idx) = index_node {
@@ -142,8 +147,24 @@ impl Checker<'_> {
         if let Some(idx) = index_node {
             self.check(idx, key_ty);
         }
-        let worker = self.record_index_worker(key, &dict, &input, elem_ty);
         let option_ty = Type::app(Type::lang(Lang::Option), elem_ty.clone());
+        let worker_kind = self.index_worker(&dict);
+        if let Some(result_ty) = self.note_adaptive_read(
+            node,
+            container_node,
+            index_node,
+            &dict,
+            &input,
+            key_ty,
+            elem_ty,
+            &option_ty,
+            worker_kind,
+        ) {
+            self.note_value(key, &result_ty);
+            self.note_type(span, &result_ty);
+            return result_ty;
+        }
+        let worker = self.record_index_worker(key, &dict, &input, elem_ty);
         let result_ty = match worker {
             Some(IndexWorker::ListGet) => option_ty,
             Some(IndexWorker::LocalArrayGet) => {
@@ -191,6 +212,7 @@ impl Checker<'_> {
         };
         let index_node = children.next();
         let container_ty = self.infer(container_node);
+        self.adapt_index_container(&container_ty);
         let input = self.whnf(&container_ty);
         if matches!(input, Type::Error) {
             if let Some(idx) = index_node {

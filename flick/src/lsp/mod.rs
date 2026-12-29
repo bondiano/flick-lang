@@ -9,12 +9,14 @@ mod diagnostics;
 mod features;
 mod fln;
 mod hover;
+mod location;
 mod logging;
 mod members;
 mod proof_search;
 pub mod protocol;
 mod registration;
 mod requests;
+pub(crate) mod session;
 pub(crate) mod snapshot;
 mod stdio;
 mod worker;
@@ -38,9 +40,10 @@ use diagnostics::{lsp_diagnostic, publish};
 use fln::apply_changes;
 use hover::HoverQueue;
 use proof_search::Search;
-use snapshot::{BUILTIN_DIR, builtin_index, canonical, overlay};
+pub(crate) use snapshot::canonical;
+use snapshot::{BUILTIN_DIR, builtin_index, overlay};
 pub use snapshot::{Caches, Context, Snapshot, analyze};
-pub use stdio::serve;
+pub use stdio::{serve, start};
 use worker::{Wake, Worker};
 
 /// Changes in other contexts can still touch an input of an in-flight analysis.
@@ -65,6 +68,8 @@ pub struct Server {
     /// Each context clears only the diagnostics it previously published.
     published: HashMap<Context, HashSet<PathBuf>>,
     out: Box<dyn Write>,
+    /// Whether a definition in a built-in module writes a copy to open.
+    writes: bool,
     /// The extensions of loaded files registered with the client; none when
     /// the client registers nothing later.
     registered: Option<HashSet<String>>,
@@ -100,6 +105,7 @@ impl Server {
             caches: Caches::new(),
             published: HashMap::new(),
             out,
+            writes: true,
             registered: None,
             requests: 0,
             worker: Worker::with_wake(wake.clone()),
@@ -118,15 +124,19 @@ impl Server {
     fn guarded<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> Option<T> {
         let out = panic::catch_unwind(AssertUnwindSafe(|| f(self))).ok();
         if out.is_none() {
-            self.snapshots.clear();
-            self.latest = None;
-            self.caches.clear();
-            self.worker.clear(None);
-            self.cancel_hover(None);
-            self.cancel_proof_search(None);
-            self.generation += 1;
+            self.reset();
         }
         out
+    }
+
+    fn reset(&mut self) {
+        self.snapshots.clear();
+        self.latest = None;
+        self.caches.clear();
+        self.worker.clear(None);
+        self.cancel_hover(None);
+        self.cancel_proof_search(None);
+        self.generation += 1;
     }
 
     fn send(&mut self, message: &Value) {

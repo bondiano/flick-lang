@@ -43,6 +43,7 @@ flick_utf16_t *flick_utf16_quote_json(const flick_utf16_t *str);
 /* Owned list concatenation with geometric capacity growth (`runtime/src/array.c`). */
 flick_array_t *flick_array_concat_owned(flick_array_t *lhs, const flick_array_t *rhs);
 void flick_array_set_len(flick_array_t *arr, uint32_t new_len);
+void flick_array_set_box(flick_array_t *arr, flick_elem_box_fn elem_box);
 
 /* Fast dense list kernels (`runtime/src/list_ops.c`). */
 flick_array_t *flick_list_range_i32(int32_t start, int32_t end);
@@ -61,6 +62,13 @@ void flick_ref_set_i64(flick_ref_t *ref, int64_t next_val);
 flick_ref_t *flick_ref_make_f64(double initial);
 double flick_ref_get_f64(const flick_ref_t *ref);
 void flick_ref_set_f64(flick_ref_t *ref, double next_val);
+
+flick_utf16_t *flick_bytes_encode_base64url(const flick_bytes_t *b);
+flick_bytes_t *flick_bytes_decode_base64url(const flick_utf16_t *str);
+int32_t flick_f64_to_i32_wrap(double x);
+double flick_f64_log(double x);
+double flick_f64_round(double x);
+int32_t flick_hash_f64(double x);
 
 #ifdef __cplusplus
 }

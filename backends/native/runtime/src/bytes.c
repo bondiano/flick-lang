@@ -2,7 +2,7 @@
  * Immutable packed Bytes slice (`FLICK_TAG_BYTES`), UTF-8 encode/decode,
  * constant-time equality, and List<Int> conversions. Freestanding C99.
  */
-#include "flick_native.h"
+#include "flick_native_ext.h"
 
 #ifdef __wasm__
 static void bytes_memcpy(void *dst, const void *src, size_t n) {
@@ -346,6 +346,99 @@ flick_bytes_t *flick_bytes_from_list(
     }
     for (uint32_t i = 0u; i < len; ++i) {
         out->data[i] = (uint8_t)src[i];
+    }
+    return out;
+}
+
+static int b64url_val(uint16_t ch) {
+    if (ch >= 'A' && ch <= 'Z') return (int)(ch - 'A');
+    if (ch >= 'a' && ch <= 'z') return (int)(ch - 'a') + 26;
+    if (ch >= '0' && ch <= '9') return (int)(ch - '0') + 52;
+    if (ch == '-') return 62;
+    if (ch == '_') return 63;
+    return -1;
+}
+
+flick_utf16_t *flick_bytes_encode_base64url(const flick_bytes_t *b) {
+    static const char tbl[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    uint32_t len = b != NULL ? b->len : 0u;
+    uint32_t full = len / 3u;
+    uint32_t rem = len % 3u;
+    uint32_t out_len = full * 4u + (rem == 0u ? 0u : rem + 1u);
+    flick_utf16_t *out = flick_utf16_from_units(NULL, out_len);
+    if (out == NULL) return NULL;
+    uint32_t j = 0u;
+    for (uint32_t i = 0u; i < full * 3u; i += 3u) {
+        uint32_t v = ((uint32_t)b->data[i] << 16u)
+            | ((uint32_t)b->data[i + 1u] << 8u)
+            | (uint32_t)b->data[i + 2u];
+        out->units[j++] = (uint16_t)tbl[(v >> 18u) & 63u];
+        out->units[j++] = (uint16_t)tbl[(v >> 12u) & 63u];
+        out->units[j++] = (uint16_t)tbl[(v >> 6u) & 63u];
+        out->units[j++] = (uint16_t)tbl[v & 63u];
+    }
+    if (rem == 1u) {
+        uint32_t v = (uint32_t)b->data[full * 3u] << 16u;
+        out->units[j++] = (uint16_t)tbl[(v >> 18u) & 63u];
+        out->units[j++] = (uint16_t)tbl[(v >> 12u) & 63u];
+    } else if (rem == 2u) {
+        uint32_t v = ((uint32_t)b->data[full * 3u] << 16u)
+            | ((uint32_t)b->data[full * 3u + 1u] << 8u);
+        out->units[j++] = (uint16_t)tbl[(v >> 18u) & 63u];
+        out->units[j++] = (uint16_t)tbl[(v >> 12u) & 63u];
+        out->units[j++] = (uint16_t)tbl[(v >> 6u) & 63u];
+    }
+    out->units[out_len] = 0u;
+    return out;
+}
+
+flick_bytes_t *flick_bytes_decode_base64url(const flick_utf16_t *str) {
+    uint32_t len = str != NULL ? str->len : 0u;
+    const uint16_t *u = str != NULL ? str->units : NULL;
+    if (len == 0u) return flick_bytes_alloc_uninit(0u);
+    uint32_t pad = 0u;
+    while (pad < len && u[len - 1u - pad] == '=') pad++;
+    if (pad > 2u) return NULL;
+    if (pad > 0u && (len % 4u) != 0u) return NULL;
+    uint32_t body = len - pad;
+    uint32_t rem = body % 4u;
+    if (rem == 1u) return NULL;
+    if (pad == 1u && rem != 3u) return NULL;
+    if (pad == 2u && rem != 2u) return NULL;
+    uint32_t out_len = (body / 4u) * 3u + (rem == 2u ? 1u : (rem == 3u ? 2u : 0u));
+    flick_bytes_t *out = flick_bytes_alloc_uninit(out_len);
+    if (out == NULL) return NULL;
+    uint32_t pos = 0u;
+    uint32_t i = 0u;
+    while (i + 4u <= body) {
+        int a = b64url_val(u[i]);
+        int b = b64url_val(u[i + 1u]);
+        int c = b64url_val(u[i + 2u]);
+        int d = b64url_val(u[i + 3u]);
+        if (a < 0 || b < 0 || c < 0 || d < 0) {
+            flick_rc_release(&out->header);
+            return NULL;
+        }
+        uint32_t v = ((uint32_t)a << 18u) | ((uint32_t)b << 12u) | ((uint32_t)c << 6u) | (uint32_t)d;
+        out->data[pos++] = (uint8_t)((v >> 16u) & 255u);
+        out->data[pos++] = (uint8_t)((v >> 8u) & 255u);
+        out->data[pos++] = (uint8_t)(v & 255u);
+        i += 4u;
+    }
+    if (rem == 2u) {
+        int a = b64url_val(u[i]);
+        int b = b64url_val(u[i + 1u]);
+        if (a < 0 || b < 0) { flick_rc_release(&out->header); return NULL; }
+        out->data[pos++] = (uint8_t)(((uint32_t)a << 2u) | ((uint32_t)b >> 4u));
+    } else if (rem == 3u) {
+        int a = b64url_val(u[i]);
+        int b = b64url_val(u[i + 1u]);
+        int c = b64url_val(u[i + 2u]);
+        if (a < 0 || b < 0 || c < 0) { flick_rc_release(&out->header); return NULL; }
+        uint32_t v = ((uint32_t)a << 12u) | ((uint32_t)b << 6u) | (uint32_t)c;
+        out->data[pos++] = (uint8_t)((v >> 10u) & 255u);
+        out->data[pos++] = (uint8_t)((v >> 2u) & 255u);
     }
     return out;
 }

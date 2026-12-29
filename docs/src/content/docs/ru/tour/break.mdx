@@ -2,7 +2,7 @@
 title: Циклы с результатом
 description: "`break` завершает выполнение `loop` и задаёт значение цикла."
 tableOfContents: false
-source_hash: "53554dbe527add88"
+source_hash: "17709d743b92d462"
 ---
 
 import TourLesson from "../../../../components/TourLesson.astro";
@@ -21,14 +21,15 @@ import TourLesson from "../../../../components/TourLesson.astro";
 `0 <= low <= high <= List.length values` на обоих обновлениях
 (`low = middle + 1` и `high = middle`), а выражение
 `low + (high - low) / 2` не переполняет 32-битный `Int`, компилятор
-доказывает `0 <= low <= middle < high <= List.length values`. Поэтому
-`List.get middle values` возвращает сам элемент, без лишнего
-внутреннего `Option`.
+доказывает `0 <= low <= middle < high <= List.length values`. Благодаря
+доказательству `values[middle]` возвращает сам элемент `Int` напрямую (через
+`List.get`) без лишнего внутреннего `Option`; без доказательства
+`values[middle]` возвращает `Option Int`.
 
 **Попробуйте:** уберите `=` в `if low >= high`, оставив `if low > high`.
 Пустой диапазон (`low == high == 0` на `[]`) теперь проходит проверку и
 доходит до индекса `0`, поэтому компилятор сообщает `FLICK-T142` прямо на
-`List.get middle values`. Верните `=`, чтобы снова запустить пример.
+`values[middle]`. Верните `=`, чтобы снова запустить пример.
 Можно также написать `break 0` вместо `break None` и увидеть `FLICK-T003`:
 все `break` одного цикла должны иметь один тип.
 

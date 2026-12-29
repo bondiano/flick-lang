@@ -2,7 +2,6 @@
 //! it as the language server does and asks the shared context query.
 
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
 
 use flick_core::diagnostics::{Code, Diagnostic, Severity, codes};
 use flick_core::ide::Ide;
@@ -12,55 +11,15 @@ use flick_core::project::{self, Analysis, ModuleCache, Project};
 use flick_core::source::SourceMap;
 
 use crate::args::{ContextArguments, GlobalArguments};
-use crate::command::Outcome;
-use crate::report;
 use crate::sources::{self, FsHost};
 
-pub struct Answer {
-    pub context: ModuleContext,
-    pub sources: SourceMap,
-    /// The errors that can leave it incomplete.
-    pub errors: Vec<Diagnostic>,
-}
+use super::envelope::Outcome;
+use super::{Answer, Failure};
 
-pub struct Failure {
-    pub outcome: Outcome,
-    /// The target names nothing, or several things.
-    pub missed: bool,
-}
-
-impl Failure {
-    fn new(sources: SourceMap, diagnostic: Diagnostic) -> Self {
-        Self {
-            outcome: Outcome {
-                sources,
-                diagnostics: vec![diagnostic],
-            },
-            missed: false,
-        }
-    }
-
-    fn missed(code: Code, message: String) -> Self {
-        Self {
-            missed: true,
-            ..Self::new(
-                SourceMap::default(),
-                Diagnostic::new(code, Severity::Error, message),
-            )
-        }
-    }
-
-    /// `1` for a target that is not there, else as for any command.
-    pub fn code(&self) -> ExitCode {
-        if self.missed {
-            ExitCode::FAILURE
-        } else {
-            report::exit_code(&self.outcome.diagnostics)
-        }
-    }
-}
-
-pub fn context(options: &ContextArguments, global: &GlobalArguments) -> Result<Answer, Failure> {
+pub fn context(
+    options: &ContextArguments,
+    global: &GlobalArguments,
+) -> Result<Answer<ModuleContext>, Failure> {
     let host = FsHost::new();
     let mut sources = SourceMap::default();
     let file =
@@ -69,11 +28,11 @@ pub fn context(options: &ContextArguments, global: &GlobalArguments) -> Result<A
         && !file.is_file()
     {
         let message = format!("no file `{}`", options.target);
-        return Err(Failure::missed(codes::P001, message));
+        return Err(missing(codes::P001, message));
     }
     let project = match find_project(&host, &mut sources, file.as_deref(), global) {
         Ok(project) => project,
-        Err(diagnostic) => return Err(Failure::new(sources, diagnostic)),
+        Err(diagnostic) => return Err(Failure::new(sources, vec![diagnostic])),
     };
     let analysis = analyze(&host, &mut sources, project.as_ref(), file.as_deref());
     let ide = Ide {
@@ -96,7 +55,7 @@ pub fn context(options: &ContextArguments, global: &GlobalArguments) -> Result<A
                 let message = format!(
                     "`{name}` is built into the compiler: its modules have no context of their own"
                 );
-                Failure::missed(codes::P018, message)
+                missing(codes::P018, message)
             }
             None => missed("module of the project", &options.target, miss),
         }
@@ -115,18 +74,17 @@ pub fn context(options: &ContextArguments, global: &GlobalArguments) -> Result<A
             miss,
         )
     })?;
-    let errors = if context.partial {
-        ide.errors_behind(&graph, module)
-            .into_iter()
-            .cloned()
-            .collect()
+    let (outcome, diagnostics) = if context.partial {
+        let errors = ide.errors_behind(&graph, module);
+        (Outcome::Partial, errors.into_iter().cloned().collect())
     } else {
-        Vec::new()
+        (Outcome::Success, Vec::new())
     };
     Ok(Answer {
-        context,
+        outcome,
+        payload: context,
         sources,
-        errors,
+        diagnostics,
     })
 }
 
@@ -185,20 +143,40 @@ fn analyze(
     project::analyze_with(host, sources, project, &roots, &mut cache)
 }
 
-fn missed(what: &str, name: &str, miss: Miss) -> Failure {
+pub(crate) fn missing(code: Code, message: String) -> Failure {
+    Failure {
+        outcome: Outcome::Missing,
+        ..Failure::new(
+            SourceMap::default(),
+            vec![Diagnostic::new(code, Severity::Error, message)],
+        )
+    }
+}
+
+pub(crate) fn missed(what: &str, name: &str, miss: Miss) -> Failure {
     let listed = |names: &[String]| {
         let names: Vec<_> = names.iter().map(|n| format!("`{n}`")).collect();
         names.join(", ")
     };
-    let message = match miss {
-        Miss::Unknown(near) if near.is_empty() => format!("`{name}` is no {what}"),
-        Miss::Unknown(near) => {
-            format!("`{name}` is no {what}; did you mean {}?", listed(&near))
+    let (outcome, message, candidates) = match miss {
+        Miss::Unknown(near) if near.is_empty() => {
+            (Outcome::Missing, format!("`{name}` is no {what}"), near)
         }
-        Miss::Ambiguous(candidates) => format!(
-            "`{name}` names more than one {what}; ask for one of {}",
-            listed(&candidates)
-        ),
+        Miss::Unknown(near) => {
+            let message = format!("`{name}` is no {what}; did you mean {}?", listed(&near));
+            (Outcome::Missing, message, near)
+        }
+        Miss::Ambiguous(candidates) => {
+            let message = format!(
+                "`{name}` names more than one {what}; ask for one of {}",
+                listed(&candidates)
+            );
+            (Outcome::Ambiguous, message, candidates)
+        }
     };
-    Failure::missed(codes::P018, message)
+    Failure {
+        outcome,
+        candidates,
+        ..missing(codes::P018, message)
+    }
 }

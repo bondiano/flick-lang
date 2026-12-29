@@ -52,6 +52,18 @@ impl FnLower<'_> {
             (_, LlvmType::Ptr) => {
                 emit_box_value(self.catalog, self.mw, self.rt, &mut self.fw, &val)
             }
+            (LlvmType::F32, LlvmType::F64) => {
+                let reg = self.fw.fresh_reg("fext");
+                self.fw
+                    .emit(&format!("{reg} = fpext float {} to double", val.repr));
+                LlvmVal::new(LlvmType::F64, reg)
+            }
+            (LlvmType::F64, LlvmType::F32) => {
+                let reg = self.fw.fresh_reg("ftrunc");
+                self.fw
+                    .emit(&format!("{reg} = fptrunc double {} to float", val.repr));
+                LlvmVal::new(LlvmType::F32, reg)
+            }
             (LlvmType::Ptr, target) => emit_unbox_value(
                 self.catalog,
                 self.mw,
@@ -61,7 +73,9 @@ impl FnLower<'_> {
                 target,
                 true,
             ),
-            _ => val,
+            // Impossible dead-branch GADT type mismatch (e.g. scalar `i32` where
+            // this specialization expects `%flick_agg_*`): keep LLVM IR type-valid.
+            _ => LlvmVal::new(target, target.zero_lit()),
         }
     }
 }
@@ -194,7 +208,13 @@ pub(super) fn collect_free_locals(
                         collect_free_locals(value, &inner, available, out);
                         inner.insert(name.clone());
                     }
-                    SpecStmt::Assign(_, value) | SpecStmt::Expr(value) => {
+                    SpecStmt::Assign(name, value) => {
+                        if !inner.contains(name) && available.contains_key(name) {
+                            out.insert(name.clone());
+                        }
+                        collect_free_locals(value, &inner, available, out);
+                    }
+                    SpecStmt::Expr(value) => {
                         collect_free_locals(value, &inner, available, out);
                     }
                 }

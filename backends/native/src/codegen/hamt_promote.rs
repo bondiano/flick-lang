@@ -140,6 +140,7 @@ fn is_canonical_hamt_type(ty: &TypeRef, program: &Program, catalog: &mut Unboxed
         IrType::Record { fields, .. } => fields
             .iter()
             .all(|(_, f)| is_canonical_hamt_type(f, program, catalog)),
+        IrType::Forall { body, .. } => is_canonical_hamt_type(body, program, catalog),
         _ => true,
     }
 }

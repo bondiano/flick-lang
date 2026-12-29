@@ -326,6 +326,7 @@ pub enum ContractFailure {
     Precondition {
         span: Span,
         callee: String,
+        /// The `require` clause; `None` where an argument in a clause may be no `Int`.
         callee_require: Option<Span>,
         counterexample: Option<Counterexample>,
     },
@@ -399,19 +400,26 @@ impl ContractFailure {
                 callee_require,
                 counterexample,
             } => {
-                let diag = Diagnostic::error(
+                let Some(req_span) = *callee_require else {
+                    return Diagnostic::error(
+                        codes::T088,
+                        format!(
+                            "an argument of `{callee}` may leave the range of `Int` \
+                             (`-2147483648..=2147483647`) at this call{}",
+                            ce(counterexample)
+                        ),
+                        *span,
+                    );
+                };
+                Diagnostic::error(
                     codes::T088,
                     format!(
                         "the precondition of `{callee}` is not established at this call{}",
                         ce(counterexample)
                     ),
                     *span,
-                );
-                if let Some(req_span) = *callee_require {
-                    diag.with_related(req_span, format!("required by `{callee}` here"))
-                } else {
-                    diag
-                }
+                )
+                .with_related(req_span, format!("required by `{callee}` here"))
             }
             ContractFailure::Overflow {
                 span,

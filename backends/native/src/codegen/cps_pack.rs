@@ -221,8 +221,7 @@ pub fn emit_cps_drop_slots(
     }
     fw.emit_term("ret void");
     mw.push_function(&format!(
-        "define internal void {name}(ptr %frame) {{\n{}}}",
-        fw.buf
+        "define internal void {name}(ptr %frame) {{\n{fw}}}"
     ));
     name
 }
@@ -297,6 +296,10 @@ pub fn collect_stmt_used(
 }
 
 /// Collects mutable `var` names referenced anywhere inside `expr`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive structural scan of SpecExprKind for mutable var references"
+)]
 pub fn collect_used_vars(expr: &SpecExpr, out: &mut BTreeSet<String>) {
     match &expr.kind {
         SpecExprKind::Var(name) => {
@@ -306,17 +309,28 @@ pub fn collect_used_vars(expr: &SpecExpr, out: &mut BTreeSet<String>) {
         | SpecExprKind::App {
             func: l, arg: r, ..
         }
-        | SpecExprKind::RecordOverlay(l, r) => {
+        | SpecExprKind::RecordOverlay(l, r)
+        | SpecExprKind::WithOwnerEvidence(l, r) => {
             collect_used_vars(l, out);
             collect_used_vars(r, out);
         }
         SpecExprKind::Not(e)
         | SpecExprKind::Neg(_, e)
         | SpecExprKind::Ignore(e)
+        | SpecExprKind::Unwrap(e)
+        | SpecExprKind::Await(e)
+        | SpecExprKind::Task(e)
+        | SpecExprKind::Yield(e)
+        | SpecExprKind::Within(_, e)
         | SpecExprKind::Lift(e, _)
+        | SpecExprKind::Dicts(e, _)
+        | SpecExprKind::Abstract(_, e)
+        | SpecExprKind::Generate { body: e, .. }
         | SpecExprKind::Box { expr: e, .. }
         | SpecExprKind::Unbox { expr: e, .. }
-        | SpecExprKind::FieldOffset { record: e, .. } => collect_used_vars(e, out),
+        | SpecExprKind::FieldOffset { record: e, .. }
+        | SpecExprKind::FieldByLabel { record: e, .. } => collect_used_vars(e, out),
+        SpecExprKind::LoopExit { value: Some(v), .. } => collect_used_vars(v, out),
         SpecExprKind::If(c, t, e) => {
             collect_used_vars(c, out);
             collect_used_vars(t, out);
@@ -337,13 +351,25 @@ pub fn collect_used_vars(expr: &SpecExpr, out: &mut BTreeSet<String>) {
                 collect_used_vars(&a.body, out);
             }
         }
-        SpecExprKind::Tuple(es) | SpecExprKind::List(es) => {
+        SpecExprKind::Tuple(es) | SpecExprKind::List(es) | SpecExprKind::Storage(_, es, _) => {
             for e in es {
                 collect_used_vars(e, out);
             }
         }
-        SpecExprKind::Record { fields, .. } => {
+        SpecExprKind::Record { fields, .. } | SpecExprKind::Dictionary(fields) => {
             for (_, e) in fields {
+                collect_used_vars(e, out);
+            }
+        }
+        SpecExprKind::UpdateByLabel { record, fields } => {
+            collect_used_vars(record, out);
+            for (_, e) in fields {
+                collect_used_vars(e, out);
+            }
+        }
+        SpecExprKind::UpdateOffset { record, fields } => {
+            collect_used_vars(record, out);
+            for (_, _, _, e) in fields {
                 collect_used_vars(e, out);
             }
         }
@@ -360,6 +386,15 @@ pub fn collect_used_vars(expr: &SpecExpr, out: &mut BTreeSet<String>) {
             }
             collect_used_vars(body, out);
         }
+        SpecExprKind::Each {
+            stop, source, body, ..
+        } => {
+            if let Some(s) = stop {
+                collect_used_vars(s, out);
+            }
+            collect_used_vars(source, out);
+            collect_used_vars(body, out);
+        }
         SpecExprKind::Handle(h) => {
             collect_used_vars(&h.body, out);
             if let Some(r) = &h.ret {
@@ -369,6 +404,12 @@ pub fn collect_used_vars(expr: &SpecExpr, out: &mut BTreeSet<String>) {
                 for op in &eff.operations {
                     collect_used_vars(&op.function, out);
                 }
+            }
+            for arm in &h.errors {
+                if let Some(g) = &arm.guard {
+                    collect_used_vars(g, out);
+                }
+                collect_used_vars(&arm.body, out);
             }
         }
         _ => {}

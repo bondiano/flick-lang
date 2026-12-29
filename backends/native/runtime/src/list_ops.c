@@ -45,6 +45,7 @@ flick_array_t *flick_list_reverse(const flick_array_t *xs) {
     if (out == NULL) return NULL;
     out->elem_drop = xs->elem_drop;
     out->elem_retain = xs->elem_retain;
+    out->elem_box = xs->elem_box;
     if (n == 0u) return out;
     if (ek == (uint32_t)FLICK_ELEM_PTR) {
         flick_header_t *const *src = (flick_header_t *const *)xs->data;
@@ -117,9 +118,25 @@ static void heap_sort_i32(int32_t *a, uint32_t n) {
     }
 }
 
+static flick_array_t *clone_unbox_i32_array(const flick_array_t *xs) {
+    if (xs == NULL || xs->elem_kind != (uint32_t)FLICK_ELEM_PTR) {
+        return flick_array_clone(xs, FLICK_TAG_LIST);
+    }
+    uint32_t n = xs->len;
+    flick_array_t *out = flick_array_new(n, n, 4u, (uint32_t)FLICK_ELEM_SCALAR, FLICK_TAG_LIST);
+    if (out == NULL) return NULL;
+    flick_header_t *const *src = (flick_header_t *const *)xs->data;
+    int32_t *dst = (int32_t *)out->data;
+    for (uint32_t i = 0u; i < n; ++i) {
+        const struct { flick_header_t h; int32_t tag; int32_t v; } *box = (const void *)src[i];
+        dst[i] = box != NULL ? box->v : 0;
+    }
+    return out;
+}
+
 /* 4-pass 8-bit LSD radix sort with sign-bit flip (O(N), ~2.5 ms for 200k i32s). */
 flick_array_t *flick_list_sort_i32(const flick_array_t *xs) {
-    flick_array_t *out = flick_array_clone(xs, FLICK_TAG_LIST);
+    flick_array_t *out = clone_unbox_i32_array(xs);
     if (out == NULL || out->len <= 1u) return out;
     uint32_t n = out->len;
     int32_t *a = (int32_t *)out->data;
@@ -199,8 +216,24 @@ static void sift_f64(double *a, uint32_t root, uint32_t end) {
     }
 }
 
+static flick_array_t *clone_unbox_f64_array(const flick_array_t *xs) {
+    if (xs == NULL || xs->elem_kind != (uint32_t)FLICK_ELEM_PTR) {
+        return flick_array_clone(xs, FLICK_TAG_LIST);
+    }
+    uint32_t n = xs->len;
+    flick_array_t *out = flick_array_new(n, n, 8u, (uint32_t)FLICK_ELEM_SCALAR, FLICK_TAG_LIST);
+    if (out == NULL) return NULL;
+    flick_header_t *const *src = (flick_header_t *const *)xs->data;
+    double *dst = (double *)out->data;
+    for (uint32_t i = 0u; i < n; ++i) {
+        const struct { flick_header_t h; int32_t tag; double v; } *box = (const void *)src[i];
+        dst[i] = box != NULL ? box->v : 0.0;
+    }
+    return out;
+}
+
 flick_array_t *flick_list_sort_f64(const flick_array_t *xs) {
-    flick_array_t *out = flick_array_clone(xs, FLICK_TAG_LIST);
+    flick_array_t *out = clone_unbox_f64_array(xs);
     if (out == NULL || out->len <= 1u) return out;
     uint32_t n = out->len;
     double *a = (double *)out->data;
@@ -297,4 +330,50 @@ void flick_ref_set_f64(flick_ref_t *ref, double next_val) {
     if (ref == NULL) return;
     if (ref->value.kind == FLICK_VAL_F64) { ref->value.as.f64 = next_val; return; }
     flick_ref_set(ref, flick_val_f64(next_val));
+}
+
+void flick_array_set_box(flick_array_t *arr, flick_elem_box_fn elem_box) {
+    if (arr != NULL) arr->elem_box = elem_box;
+}
+
+void flick_array_set_len(flick_array_t *arr, uint32_t new_len) {
+    if (arr != NULL && arr->owner == NULL && new_len <= arr->cap) {
+        arr->len = new_len;
+    }
+}
+
+flick_ref_t *flick_ref_make_ptr(flick_header_t *initial) {
+    return flick_ref_new(initial != NULL ? flick_val_obj(initial) : flick_val_unit());
+}
+
+flick_header_t *flick_ref_get_ptr(const flick_ref_t *ref) {
+    flick_val_t v = flick_ref_get_retained(ref);
+    if (v.kind == FLICK_VAL_OBJ) return v.as.obj;
+    if (v.kind == FLICK_VAL_I32 || v.kind == FLICK_VAL_BOOL || v.kind == FLICK_VAL_UNIT) {
+        struct { flick_header_t h; int32_t tag; int32_t v; } *b = (void *)flick_rc_alloc(
+            (uint32_t)(sizeof(flick_header_t) + 8u), FLICK_TAG_BOX, NULL
+        );
+        if (b == NULL) return NULL;
+        b->tag = 0;
+        b->v = v.kind == FLICK_VAL_UNIT ? 0 : v.as.i32;
+        return &b->h;
+    }
+    if (v.kind == FLICK_VAL_I64 || v.kind == FLICK_VAL_U64 || v.kind == FLICK_VAL_F64) {
+        struct { flick_header_t h; int32_t tag; uint64_t v; } *b = (void *)flick_rc_alloc(
+            (uint32_t)(sizeof(flick_header_t) + 16u), FLICK_TAG_BOX, NULL
+        );
+        if (b == NULL) return NULL;
+        b->tag = 0;
+        if (v.kind == FLICK_VAL_F64) {
+            lo_memcpy(&b->v, &v.as.f64, 8u);
+        } else {
+            b->v = v.as.u64;
+        }
+        return &b->h;
+    }
+    return NULL;
+}
+
+void flick_ref_set_ptr(flick_ref_t *ref, flick_header_t *next_val) {
+    flick_ref_set(ref, next_val != NULL ? flick_val_obj(next_val) : flick_val_unit());
 }

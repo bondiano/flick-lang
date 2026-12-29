@@ -1,13 +1,11 @@
-//! LLVM SSA emission and boundary boxing/unboxing adapters for unboxed aggregates (`#2534`).
+//! LLVM SSA emission helpers for unboxed aggregates (`#2534`).
 
-use std::slice;
-
-use super::ir_writer::{FuncWriter, ModuleWriter};
+use super::ir_writer::FuncWriter;
 use super::numeric::LlvmVal;
-use super::ownership::emit_retain_val;
-use super::runtime_calls::{RuntimeEmitter, TAG_ADT, TAG_BOX};
 use super::types::{AggId, LlvmType};
 use super::unboxed::{AggKind, UnboxedCatalog};
+
+pub use super::unboxed_box::{emit_box_value, emit_unbox_value};
 
 /// Constructs an unboxed SSA value of type `LlvmType::Agg(agg_id)` for constructor `ctor_tag`.
 pub fn emit_construct_unboxed(
@@ -181,171 +179,7 @@ pub fn emit_extract_unboxed_field(
     }
 }
 
-/// Boxes an unboxed `LlvmType::Agg(agg_id)` (or scalar) into a heap `LlvmType::Ptr`
-/// at a polymorphic or exported C-ABI boundary.
-pub fn emit_box_value(
-    catalog: &UnboxedCatalog,
-    mw: &mut ModuleWriter,
-    rt: &mut RuntimeEmitter,
-    fw: &mut FuncWriter,
-    val: &LlvmVal,
-) -> LlvmVal {
-    match val.ty {
-        LlvmType::Ptr => val.clone(),
-        LlvmType::Agg(agg_id) => {
-            let layout = catalog.get(agg_id);
-            let agg_name = LlvmType::Agg(agg_id).ir_name();
-            match &layout.kind {
-                AggKind::Product => {
-                    let fields: Vec<LlvmVal> = (0..layout.fields.len())
-                        .map(|i| emit_extract_unboxed_field(catalog, fw, val, agg_id, 0, i))
-                        .collect();
-                    rt.emit_heap_aggregate(mw, fw, catalog, TAG_ADT, 0, &fields)
-                }
-                AggKind::OptionTag {
-                    nullary_tag,
-                    payload_tag,
-                    payload_ty,
-                } => {
-                    let flag = fw.fresh_reg("bflag");
-                    let payload = fw.fresh_reg("bpay");
-                    fw.emit(&format!("{flag} = extractvalue {agg_name} {}, 0", val.repr));
-                    fw.emit(&format!(
-                        "{payload} = extractvalue {agg_name} {}, 1",
-                        val.repr
-                    ));
-                    let tag_reg = fw.fresh_reg("btag");
-                    fw.emit(&format!(
-                        "{tag_reg} = select i1 {flag}, i32 {payload_tag}, i32 {nullary_tag}"
-                    ));
-                    let pval = LlvmVal::new(*payload_ty, payload);
-                    rt.emit_heap_aggregate_dynamic_tag(mw, fw, catalog, TAG_ADT, &tag_reg, &[pval])
-                }
-                AggKind::TaggedUniform { .. } | AggKind::TaggedPacked { .. } => {
-                    let tag_reg = fw.fresh_reg("btag");
-                    fw.emit(&format!(
-                        "{tag_reg} = extractvalue {agg_name} {}, 0",
-                        val.repr
-                    ));
-                    let mut fields = Vec::with_capacity(layout.fields.len().saturating_sub(1));
-                    for (idx, &fty) in layout.fields.iter().enumerate().skip(1) {
-                        let reg = fw.fresh_reg("bfld");
-                        fw.emit(&format!(
-                            "{reg} = extractvalue {agg_name} {}, {idx}",
-                            val.repr
-                        ));
-                        fields.push(LlvmVal::new(fty, reg));
-                    }
-                    rt.emit_heap_aggregate_dynamic_tag(mw, fw, catalog, TAG_ADT, &tag_reg, &fields)
-                }
-            }
-        }
-        _ => rt.emit_heap_aggregate(mw, fw, catalog, TAG_BOX, 0, slice::from_ref(val)),
-    }
-}
-
-/// Unboxes a heap `LlvmType::Ptr` into `target` (`Agg` or scalar) and releases the
-/// heap box if `consume_ptr` is true.
-pub fn emit_unbox_value(
-    catalog: &UnboxedCatalog,
-    mw: &mut ModuleWriter,
-    rt: &mut RuntimeEmitter,
-    fw: &mut FuncWriter,
-    ptr_val: &LlvmVal,
-    target: LlvmType,
-    consume_ptr: bool,
-) -> LlvmVal {
-    if target == LlvmType::Ptr {
-        return ptr_val.clone();
-    }
-    let out = match target {
-        LlvmType::Agg(agg_id) => {
-            let layout = catalog.get(agg_id);
-            let agg_name = target.ir_name();
-            match &layout.kind {
-                AggKind::Product => {
-                    let mut cur = String::from("zeroinitializer");
-                    for (idx, &fty) in layout.fields.iter().enumerate() {
-                        let loaded =
-                            rt.emit_load_aggregate_field(fw, catalog, ptr_val, &layout.fields, idx);
-                        if catalog.is_managed(fty) {
-                            emit_retain_val(catalog, mw, rt, fw, &loaded);
-                        }
-                        let next = fw.fresh_reg("unb");
-                        fw.emit(&format!(
-                            "{next} = insertvalue {agg_name} {cur}, {} {}, {idx}",
-                            fty.ir_name(),
-                            loaded.repr
-                        ));
-                        cur = next;
-                    }
-                    LlvmVal::new(target, cur)
-                }
-                AggKind::OptionTag {
-                    payload_tag,
-                    payload_ty,
-                    ..
-                } => {
-                    let tag = rt.emit_load_ctor_tag(fw, ptr_val);
-                    let flag = fw.fresh_reg("uflag");
-                    fw.emit(&format!("{flag} = icmp eq i32 {}, {payload_tag}", tag.repr));
-                    let loaded =
-                        rt.emit_load_aggregate_field(fw, catalog, ptr_val, &[*payload_ty], 0);
-                    if catalog.is_managed(*payload_ty) {
-                        emit_retain_val(catalog, mw, rt, fw, &loaded);
-                    }
-                    let s0 = fw.fresh_reg("unb");
-                    let s1 = fw.fresh_reg("unb");
-                    fw.emit(&format!(
-                        "{s0} = insertvalue {agg_name} zeroinitializer, i1 {flag}, 0"
-                    ));
-                    fw.emit(&format!(
-                        "{s1} = insertvalue {agg_name} {s0}, {} {}, 1",
-                        payload_ty.ir_name(),
-                        loaded.repr
-                    ));
-                    LlvmVal::new(target, s1)
-                }
-                AggKind::TaggedUniform { .. } | AggKind::TaggedPacked { .. } => {
-                    let tag = rt.emit_load_ctor_tag(fw, ptr_val);
-                    let payload_tys = &layout.fields[1..];
-                    let mut cur = fw.fresh_reg("unb");
-                    fw.emit(&format!(
-                        "{cur} = insertvalue {agg_name} zeroinitializer, i32 {}, 0",
-                        tag.repr
-                    ));
-                    for (idx, &fty) in payload_tys.iter().enumerate() {
-                        let loaded =
-                            rt.emit_load_aggregate_field(fw, catalog, ptr_val, payload_tys, idx);
-                        if catalog.is_managed(fty) {
-                            emit_retain_val(catalog, mw, rt, fw, &loaded);
-                        }
-                        let next = fw.fresh_reg("unb");
-                        fw.emit(&format!(
-                            "{next} = insertvalue {agg_name} {cur}, {} {}, {}",
-                            fty.ir_name(),
-                            loaded.repr,
-                            idx + 1
-                        ));
-                        cur = next;
-                    }
-                    LlvmVal::new(target, cur)
-                }
-            }
-        }
-        scalar => rt.emit_load_aggregate_field(fw, catalog, ptr_val, &[scalar], 0),
-    };
-    if consume_ptr {
-        rt.require_rc(mw);
-        fw.emit(&format!(
-            "call void @flick_rc_release(ptr {})",
-            ptr_val.repr
-        ));
-    }
-    out
-}
-
-fn pack_scalar_to_i64(fw: &mut FuncWriter, val: &LlvmVal) -> String {
+pub(super) fn pack_scalar_to_i64(fw: &mut FuncWriter, val: &LlvmVal) -> String {
     match val.ty {
         LlvmType::I64 => val.repr.clone(),
         LlvmType::I1 | LlvmType::I8 | LlvmType::I16 | LlvmType::I32 => {
@@ -373,7 +207,7 @@ fn pack_scalar_to_i64(fw: &mut FuncWriter, val: &LlvmVal) -> String {
     }
 }
 
-fn unpack_i64_to_scalar(fw: &mut FuncWriter, word: &str, target: LlvmType) -> LlvmVal {
+pub(super) fn unpack_i64_to_scalar(fw: &mut FuncWriter, word: &str, target: LlvmType) -> LlvmVal {
     match target {
         LlvmType::I64 => LlvmVal::new(LlvmType::I64, word),
         LlvmType::I1 | LlvmType::I8 | LlvmType::I16 | LlvmType::I32 => {

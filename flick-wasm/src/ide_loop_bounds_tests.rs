@@ -9,8 +9,8 @@ use crate::Session;
 fn binary_search_loop_bounds_diagnostics() {
     let proven = include_str!("../../docs/src/playground/examples/binary-search.fl");
     assert!(
-        proven.contains("List.get middle values"),
-        "playground binary-search example should use List.get"
+        proven.contains("values[middle]"),
+        "playground binary-search example should use proof-adaptive values[middle]"
     );
     let mut session = Session::new();
     assert_eq!(
@@ -37,8 +37,11 @@ fn binary_search_loop_bounds_diagnostics() {
         message.contains("`middle >= 0` and `middle < List.length values`"),
         "{message}"
     );
-    assert!(message.contains("`List.at middle values`"), "{message}");
-    let read = "List.get middle values";
+    assert!(
+        message.contains("without a proof, `values[middle]` returns an `Option`"),
+        "{message}"
+    );
+    let read = "values[middle]";
     let expected_from = broken.find(read).expect("read");
     assert_eq!(
         arr[0]["from"].as_u64(),
@@ -47,6 +50,29 @@ fn binary_search_loop_bounds_diagnostics() {
     assert_eq!(
         arr[0]["to"].as_u64(),
         Some(u64::try_from(expected_from + read.len()).expect("offset"))
+    );
+
+    // Explicit `List.get middle values` also checks cleanly and reports T142 when weakened.
+    let explicit = proven.replace("values[middle]", "List.get middle values");
+    assert_eq!(
+        json(&session.update(&explicit)),
+        Value::Array(Vec::new()),
+        "explicit List.get checks cleanly"
+    );
+    let explicit_broken = explicit.replace(
+        "if low >= high then break None",
+        "if low > high then break None",
+    );
+    let exp_errors = json(&session.update(&explicit_broken));
+    let exp_arr = exp_errors.as_array().expect("diagnostics array");
+    assert_eq!(exp_arr.len(), 1, "{exp_errors}");
+    assert_eq!(exp_arr[0]["code"], "FLICK-T142", "{exp_errors}");
+    assert!(
+        exp_arr[0]["message"]
+            .as_str()
+            .expect("message")
+            .contains("`List.at middle values`"),
+        "{exp_errors}"
     );
 
     // Restoring `>=` clears the diagnostic cleanly in the same live session.

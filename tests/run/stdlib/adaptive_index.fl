@@ -1,0 +1,84 @@
+// Proof-adaptive tight indexing (`xs[i]`, `m[k]`) executes identically across
+// backends for proven element reads, loop invariants, and `Option` fallbacks.
+module App.Main exposing (main)
+
+import Buffer
+import Bytes
+import EqHash
+import HashMap
+import Host
+import List
+import Platform
+import Result
+
+type alias User = { name : String }
+
+binary_search : Int -> List Int -> Option Int
+let binary_search target values =
+  let mut low = 0
+  let mut high = List.length values
+  loop {
+    if low >= high then break None
+    let middle = low + (high - low) / 2
+    let value = values[middle]
+    if value == target then break (Some middle)
+    if value < target then low = middle + 1 else high = middle
+  }
+
+pick_list : Int -> List Int -> Int
+let pick_list i xs = if i >= 0 && i < List.length xs then xs[i] else -1
+
+pick_bytes : Int -> Bytes.Bytes -> Int
+let pick_bytes i bs = if i >= 0 && i < Bytes.length bs then bs[i] else -1
+
+pick_map : String -> HashMap.HashMap EqHash.Canonical String Int -> Int
+let pick_map k m = if HashMap.has k m then m[k] else -1
+
+pick_user : Int -> List User -> String
+let pick_user i users = if i >= 0 && i < List.length users then users[i].name else "none"
+
+pick_matrix : Int -> Int -> List (List Int) -> Int
+let pick_matrix i j matrix =
+  if i >= 0 && i < List.length matrix then
+    let row = matrix[i]
+    if j >= 0 && j < List.length row then row[j] else -1
+  else
+    -1
+
+pick_nested_opt : Int -> List (Option Int) -> Int
+let pick_nested_opt i xs = if i >= 0 && i < List.length xs then xs[i] orelse 99 else -1
+
+pick_buffer : Int -> Buffer.Buffer Buffer.Managed 4 Int -> (Int, Option Int)
+let pick_buffer i buf =
+  let proven = if i >= 0 && i < Buffer.length buf then buf[i] else -1
+  let checked = buf[i]
+  (proven, checked)
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  Platform.stdout_line
+    ("search: "
+      ++ show (binary_search 9 [-1, 0, 3, 5, 9, 12])
+      ++ " "
+      ++ show (binary_search 2 [-1, 0, 3, 5, 9, 12]))
+  Platform.stdout_line
+    ("list: " ++ show (pick_list 1 [10, 20]) ++ " " ++ show (pick_list 5 [10, 20]))
+  let bytes = Result.to_option (Bytes.from_list [65, 66]) orelse Bytes.empty
+  Platform.stdout_line ("bytes: " ++ show (pick_bytes 1 bytes) ++ " " ++ show (pick_bytes 2 bytes))
+  let map = HashMap.insert "port" 8080 HashMap.empty
+  Platform.stdout_line ("map: " ++ show (pick_map "port" map) ++ " " ++ show (pick_map "host" map))
+  let users = [{ name = "Ada" }, { name = "Grace" }]
+  Platform.stdout_line ("user: " ++ pick_user 1 users ++ " " ++ pick_user 3 users)
+  let matrix = [[1, 2], [3, 4]]
+  Platform.stdout_line
+    ("matrix: " ++ show (pick_matrix 1 0 matrix) ++ " " ++ show (pick_matrix 1 5 matrix))
+  Platform.stdout_line
+    ("nested: "
+      ++ show (pick_nested_opt 0 [Some 5, None])
+      ++ " "
+      ++ show (pick_nested_opt 1 [Some 5, None]))
+  let cap = Buffer.double (Buffer.double Buffer.one)
+  match Buffer.from_list cap [10, 42] with
+  | Some buf ->
+    Platform.stdout_line ("buffer: " ++ show (pick_buffer 1 buf) ++ " " ++ show (pick_buffer 3 buf))
+  | None -> Platform.stdout_line "buffer: none"

@@ -404,6 +404,13 @@ conditions on the path to the call to establish the verified callee's
 preconditions. If those facts are insufficient, see
 [FLICK-T088](../errors/flick-t088/).
 
+A clause itself computes over the integers: `x + 1 > x` holds in a clause
+at every `x`. A function with a contract takes only `Int`s, so when a clause
+calls one, `flick prove` shows that each integer it passes is an `Int`. With
+`double (x + 1)` in a clause and nothing that bounds `x`, it reports
+[FLICK-T088](../errors/flick-t088/). Add the bound to `require`, here
+`x < 2147483647`, or write the clause without the call.
+
 ## Proof modules and `flick prove`
 
 Proofs may stand beside the definitions in any module, or in proof modules

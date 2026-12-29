@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use flick_backend_support::specialize::{SpecExpr, SpecPat};
+use flick_backend_support::specialize::SpecExpr;
 use flick_ir::{IrType, Span, TypeRef};
 
 use super::CodegenError;
@@ -47,7 +47,8 @@ pub(super) fn collection_item_type(ty: Option<&TypeRef>) -> Option<&TypeRef> {
     args.last()
 }
 
-/// Emits a typed element load at `index` from a `flick_array_t*` (retaining if `elem_kind == 1`).
+/// Emits a typed element load at `index` from a `flick_array_t*` (retaining if `elem_kind == 1`),
+/// safely unboxing if a boxed-element (`elem_kind == 1`) polymorphic list arrives at runtime.
 pub(super) fn emit_array_element_load(
     lower: &mut FnLower<'_>,
     arr: &LlvmVal,
@@ -64,16 +65,60 @@ pub(super) fn emit_array_element_load(
         ));
         return LlvmVal::new(LlvmType::Ptr, ptr_val);
     }
+    let ek = lower.fw.fresh_reg("aek");
+    let is_box = lower.fw.fresh_reg("aisb");
+    lower.fw.emit(&format!(
+        "{ek} = call i32 @flick_array_elem_kind(ptr {})",
+        arr.repr
+    ));
+    lower.fw.emit(&format!("{is_box} = icmp eq i32 {ek}, 1"));
+    let l_raw = lower.fw.fresh_label("ael.raw");
+    let l_box = lower.fw.fresh_label("ael.box");
+    let l_end = lower.fw.fresh_label("ael.end");
+    lower
+        .fw
+        .emit_term(&format!("br i1 {is_box}, label %{l_box}, label %{l_raw}"));
+
+    lower.fw.start_block(&l_raw);
     let data = lower.fw.fresh_reg("adata");
     lower.fw.emit(&format!(
         "{data} = call ptr @flick_array_data(ptr {})",
         arr.repr
     ));
-    let out = emit_raw_data_load(lower, &data, idx, elem_ty, elem_size);
+    let raw_out = emit_raw_data_load(lower, &data, idx, elem_ty, elem_size);
     if elem_kind == 2 {
-        emit_retain_val(lower.catalog, lower.mw, lower.rt, &mut lower.fw, &out);
+        emit_retain_val(lower.catalog, lower.mw, lower.rt, &mut lower.fw, &raw_out);
     }
-    out
+    let raw_end = lower.fw.current_block.clone();
+    lower.fw.emit_term(&format!("br label %{l_end}"));
+
+    lower.fw.start_block(&l_box);
+    let bp = lower.fw.fresh_reg("aloadb");
+    lower.fw.emit(&format!(
+        "{bp} = call ptr @flick_array_load_ptr_retained(ptr {}, i32 {})",
+        arr.repr, idx.repr
+    ));
+    let box_out = super::unboxed::emit_unbox_value(
+        lower.catalog,
+        lower.mw,
+        lower.rt,
+        &mut lower.fw,
+        &LlvmVal::new(LlvmType::Ptr, bp),
+        elem_ty,
+        true,
+    );
+    let box_end = lower.fw.current_block.clone();
+    lower.fw.emit_term(&format!("br label %{l_end}"));
+
+    lower.fw.start_block(&l_end);
+    let res = lower.fw.fresh_reg("ael.v");
+    lower.fw.emit(&format!(
+        "{res} = phi {} [ {}, %{raw_end} ], [ {}, %{box_end} ]",
+        elem_ty.ir_name(),
+        raw_out.repr,
+        box_out.repr
+    ));
+    LlvmVal::new(elem_ty, res)
 }
 
 /// Emits a typed element load from a raw contiguous base pointer `data`.
@@ -186,12 +231,31 @@ pub(super) fn emit_raw_data_store(
     ));
 }
 
-/// Active `Generate` builder slot pushed on `FnLower::gen_stack`.
+/// Active `Generate` accumulator pushed on `FnLower::gen_stack`.
 #[derive(Debug, Clone)]
-pub(super) struct GenAccumulator {
-    pub(super) arr_slot: String,
-    pub(super) elem_ty: LlvmType,
-    pub(super) elem_kind: u32,
+pub(super) enum GenAccumulator {
+    Strict {
+        arr_slot: String,
+        elem_ty: LlvmType,
+        elem_kind: u32,
+        rem_slot: Option<String>,
+        stop_slot: Option<String>,
+    },
+    Lazy {
+        emit_fn: String,
+        emit_ctx: String,
+        stop_slot: String,
+        elem_ty: LlvmType,
+    },
+}
+
+impl GenAccumulator {
+    pub(super) fn stop_slot(&self) -> Option<&str> {
+        match self {
+            Self::Strict { stop_slot, .. } => stop_slot.as_deref(),
+            Self::Lazy { stop_slot, .. } => Some(stop_slot.as_str()),
+        }
+    }
 }
 
 impl FnLower<'_> {
@@ -212,18 +276,26 @@ impl FnLower<'_> {
         );
         self.rt.require_array(self.mw);
         let len = u32::try_from(elems.len()).unwrap_or(u32::MAX);
-        let mut live_vec = vec![BTreeSet::new(); elems.len()];
-        let mut acc = live_after.clone();
-        for i in (0..elems.len()).rev() {
-            live_vec[i].clone_from(&acc);
-            collect_used_locals(&elems[i], &self.direct_closures, &mut acc);
-        }
-        let tmark = self.wasm_temps_mark();
         let mut vals = Vec::with_capacity(elems.len());
-        for (e, lv) in elems.iter().zip(&live_vec) {
-            let v = self.lower_expr_live(e, lv)?;
-            self.wasm_push_temp(&v);
-            vals.push(v);
+        let tmark = self.wasm_temps_mark();
+        if self.owned.is_empty() && live_after.is_empty() {
+            for e in elems {
+                let v = self.lower_expr_live(e, live_after)?;
+                self.wasm_push_temp(&v);
+                vals.push(v);
+            }
+        } else {
+            let mut live_vec = vec![BTreeSet::new(); elems.len()];
+            let mut acc = live_after.clone();
+            for i in (0..elems.len()).rev() {
+                live_vec[i].clone_from(&acc);
+                collect_used_locals(&elems[i], &self.direct_closures, &mut acc);
+            }
+            for (e, lv) in elems.iter().zip(&live_vec) {
+                let v = self.lower_expr_live(e, lv)?;
+                self.wasm_push_temp(&v);
+                vals.push(v);
+            }
         }
         self.wasm_truncate_temps(tmark);
         let arr_val = if elem_kind != 2
@@ -266,7 +338,11 @@ impl FnLower<'_> {
         if rel_l {
             self.wasm_push_temp(&l);
         }
-        let (r, rel_r) = self.borrow_expr(rhs, live_after)?;
+        let mut rhs_live = live_after.clone();
+        if !rel_l {
+            collect_used_locals(lhs, &self.direct_closures, &mut rhs_live);
+        }
+        let (r, rel_r) = self.borrow_expr(rhs, &rhs_live)?;
         self.wasm_truncate_temps(tmark);
         self.rt.require_array(self.mw);
         let out = self.fw.fresh_reg("lcat");
@@ -288,17 +364,28 @@ impl FnLower<'_> {
         if rel_r {
             emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &r);
         }
+        if !rel_l {
+            self.trim_owned(live_after);
+        }
         Ok(LlvmVal::new(LlvmType::Ptr, out))
     }
 
-    /// Lowers `SpecExprKind::Generate { body, .. }` into a growable `flick_array_t`.
+    /// Lowers `SpecExprKind::Generate { body, strict, limit, .. }` either into a
+    /// lazy multi-shot `Seq` (`strict == false`) or a growable `flick_array_t`.
     pub(super) fn lower_generate(
         &mut self,
         body: &SpecExpr,
+        strict: bool,
+        limit: Option<&SpecExpr>,
         whole: &SpecExpr,
         live_after: &BTreeSet<String>,
     ) -> Result<LlvmVal, CodegenError> {
-        if let Some(fast) = self.try_lower_generate_direct_each(body, whole, live_after)? {
+        if !strict {
+            return self.lower_lazy_generate(body, limit, whole, live_after);
+        }
+        if limit.is_none()
+            && let Some(fast) = self.try_lower_generate_direct_each(body, whole, live_after)?
+        {
             return Ok(fast);
         }
         let elem_ref = collection_item_type(whole.ty.as_ref());
@@ -315,20 +402,58 @@ impl FnLower<'_> {
         let slot = self.fw.fresh_reg("gen.slot");
         self.fw.emit_alloca(&slot, "ptr");
         self.fw.emit(&format!("store ptr {arr_init}, ptr {slot}"));
-        self.gen_stack.push(GenAccumulator {
+        let (rem_slot, stop_slot, skip_lbls) = if let Some(lim_expr) = limit {
+            let mut lim_live = live_after.clone();
+            collect_used_locals(body, &self.direct_closures, &mut lim_live);
+            let raw = self.lower_expr_live(lim_expr, &lim_live)?;
+            let lim = self.coerce(raw, LlvmType::I32);
+            let rs = self.fw.fresh_reg("gen.rem");
+            let ss = self.fw.fresh_reg("gen.stop");
+            self.fw.emit_alloca(&rs, "i32");
+            self.fw.emit_alloca(&ss, "i1");
+            let pos = self.fw.fresh_reg("gen.pos");
+            self.fw
+                .emit(&format!("{pos} = icmp sgt i32 {}, 0", lim.repr));
+            let cl = self.fw.fresh_reg("gen.cl");
+            self.fw
+                .emit(&format!("{cl} = select i1 {pos}, i32 {}, i32 0", lim.repr));
+            let init_stop = self.fw.fresh_reg("gen.ist");
+            self.fw.emit(&format!("{init_stop} = xor i1 {pos}, true"));
+            self.fw.emit(&format!("store i32 {cl}, ptr {rs}"));
+            self.fw.emit(&format!("store i1 {init_stop}, ptr {ss}"));
+            let l_run = self.fw.fresh_label("gen.run");
+            let l_done = self.fw.fresh_label("gen.done");
+            self.fw
+                .emit_term(&format!("br i1 {pos}, label %{l_run}, label %{l_done}"));
+            self.fw.start_block(&l_run);
+            (Some(rs), Some(ss), Some(l_done))
+        } else {
+            (None, None, None)
+        };
+        self.gen_stack.push(GenAccumulator::Strict {
             arr_slot: slot.clone(),
             elem_ty,
             elem_kind,
+            rem_slot,
+            stop_slot,
         });
         let body_val = self.lower_expr_live(body, live_after)?;
-        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &body_val);
+        if !self.fw.terminated {
+            emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &body_val);
+        }
         let _ = self.gen_stack.pop();
+        if let Some(l_done) = skip_lbls {
+            if !self.fw.terminated {
+                self.fw.emit_term(&format!("br label %{l_done}"));
+            }
+            self.fw.start_block(&l_done);
+        }
         let out = self.fw.fresh_reg("gen.out");
         self.fw.emit(&format!("{out} = load ptr, ptr {slot}"));
         Ok(LlvmVal::new(LlvmType::Ptr, out))
     }
 
-    /// Lowers `SpecExprKind::Yield(val)` inside an enclosing `Generate`.
+    /// Lowers `SpecExprKind::Yield(val)` inside an enclosing strict or lazy `Generate`.
     pub(super) fn lower_yield(
         &mut self,
         inner: &SpecExpr,
@@ -341,206 +466,86 @@ impl FnLower<'_> {
                 "`yield` outside of `Generate` is not supported on native",
             ));
         };
-        let val = self.lower_expr_live(inner, live_after)?;
-        let coerced = if acc.elem_kind == 1 {
-            self.coerce(val, LlvmType::Ptr)
-        } else {
-            self.coerce(val, acc.elem_ty)
-        };
-        let tmp = self.fw.fresh_reg("ytmp");
-        self.fw.emit_alloca(&tmp, &coerced.ty.ir_name());
-        self.fw.emit(&format!(
-            "store {} {}, ptr {tmp}",
-            coerced.ty.ir_name(),
-            coerced.repr
-        ));
-        let cur = self.fw.fresh_reg("gcur");
-        let next = self.fw.fresh_reg("gnxt");
-        self.fw
-            .emit(&format!("{cur} = load ptr, ptr {}", acc.arr_slot));
-        self.fw.emit(&format!(
-            "{next} = call ptr @flick_array_push_bytes(ptr {cur}, ptr {tmp})"
-        ));
-        self.fw
-            .emit(&format!("store ptr {next}, ptr {}", acc.arr_slot));
-        Ok(LlvmVal::unit())
-    }
-
-    /// Lowers `SpecExprKind::Each { stop, source, pat, body }` as a contiguous
-    /// `0..len` loop that exits early whenever `stop` evaluates to `true`.
-    pub(super) fn lower_each(
-        &mut self,
-        stop: Option<&SpecExpr>,
-        source: &SpecExpr,
-        pat: &SpecPat,
-        body: &SpecExpr,
-        whole: &SpecExpr,
-        live_after: &BTreeSet<String>,
-    ) -> Result<LlvmVal, CodegenError> {
-        let span = whole.span;
-        let mut src_live = live_after.clone();
-        if let Some(st) = stop {
-            collect_used_locals(st, &self.direct_closures, &mut src_live);
-        }
-        collect_used_locals(body, &self.direct_closures, &mut src_live);
-        let (src_val, rel_src) = self.borrow_expr(source, &src_live)?;
-        let elem_ref = collection_item_type(source.ty.as_ref());
-        let (elem_ty, elem_size, elem_kind) = collection_elem_layout(
-            self.program,
-            self.catalog,
-            elem_ref,
-            self.rt.profile.pointer_bits,
-        );
-        self.rt.require_array(self.mw);
-
-        let outer_snapshot: BTreeSet<String> = self.owned.keys().cloned().collect();
-        self.loop_outer_owned.push(outer_snapshot);
-        let loop_arena = self.enter_loop_arena(whole);
-
-        let len = self.fw.fresh_reg("elen");
-        self.fw.emit(&format!(
-            "{len} = call i32 @flick_array_len(ptr {})",
-            src_val.repr
-        ));
-        let hoisted_data = self.hoist_array_data(&src_val.repr, "edata");
-        let loop_meta = if elem_kind == 0 && stop.is_none() {
-            self.dense_each_vector_meta(source, pat, body)
+        let end_lbl = if let Some(ss) = acc.stop_slot() {
+            let st = self.fw.fresh_reg("yst");
+            self.fw.emit(&format!("{st} = load i1, ptr {ss}"));
+            let l_go = self.fw.fresh_label("y.go");
+            let l_end = self.fw.fresh_label("y.end");
+            self.fw
+                .emit_term(&format!("br i1 {st}, label %{l_end}, label %{l_go}"));
+            self.fw.start_block(&l_go);
+            Some(l_end)
         } else {
             None
         };
-        let idx_slot = self.fw.fresh_reg("ei");
-        self.fw.emit_alloca(&idx_slot, "i32");
-        self.fw.emit(&format!("store i32 0, ptr {idx_slot}"));
-
-        let lbl_cond = self.fw.fresh_label("each.cond");
-        let lbl_body = self.fw.fresh_label("each.body");
-        let lbl_done = self.fw.fresh_label("each.done");
-        self.fw.emit_term(&format!("br label %{lbl_cond}"));
-        self.fw.start_block(&lbl_cond);
-        let i_reg = self.fw.fresh_reg("eidx");
-        self.fw.emit(&format!("{i_reg} = load i32, ptr {idx_slot}"));
-        let cmp = self.fw.fresh_reg("ecmp");
-        self.fw
-            .emit(&format!("{cmp} = icmp ult i32 {i_reg}, {len}"));
-        if let Some(stop_expr) = stop {
-            let lbl_stop = self.fw.fresh_label("each.stop");
-            self.fw.emit_term(&format!(
-                "br i1 {cmp}, label %{lbl_stop}, label %{lbl_done}"
-            ));
-            self.fw.start_block(&lbl_stop);
-            let mut stop_live = live_after.clone();
-            collect_used_locals(stop_expr, &self.direct_closures, &mut stop_live);
-            collect_used_locals(body, &self.direct_closures, &mut stop_live);
-            let stop_val = self.lower_expr_live(stop_expr, &stop_live)?;
-            let stop_i1 = self.coerce(stop_val, LlvmType::I1);
-            self.fw.emit_term(&format!(
-                "br i1 {}, label %{lbl_done}, label %{lbl_body}",
-                stop_i1.repr
-            ));
-        } else {
-            self.fw.emit_term(&format!(
-                "br i1 {cmp}, label %{lbl_body}, label %{lbl_done}"
-            ));
-        }
-
-        self.fw.start_block(&lbl_body);
-        let idx_val = LlvmVal::new(LlvmType::I32, i_reg.clone());
-        let elem_val = emit_raw_data_load(self, &hoisted_data, &idx_val, elem_ty, elem_size);
-        if elem_kind == 1 || elem_kind == 2 {
-            emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &elem_val);
-        }
-        let saved_locals = self.locals.clone();
-        let mut body_live = live_after.clone();
-        if let Some(st) = stop {
-            collect_used_locals(st, &self.direct_closures, &mut body_live);
-        }
-        collect_used_locals(body, &self.direct_closures, &mut body_live);
-        self.bind_irrefutable_pat(pat, elem_val, elem_ref, &body_live, span)?;
-        let res_v = self.lower_expr_live(body, &body_live)?;
-        if !self.fw.terminated {
-            emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &res_v);
-            self.trim_owned(&BTreeSet::new());
-            self.reset_loop_arena_opt(loop_arena.as_deref());
-            let next_i = self.fw.fresh_reg("enxt");
-            self.fw.emit(&format!("{next_i} = add nuw i32 {i_reg}, 1"));
-            self.fw.emit(&format!("store i32 {next_i}, ptr {idx_slot}"));
-            if let Some(meta) = loop_meta {
-                self.fw
-                    .emit_term(&format!("br label %{lbl_cond}, !llvm.loop !{meta}"));
-            } else {
-                self.fw.emit_term(&format!("br label %{lbl_cond}"));
+        let val = self.lower_expr_live(inner, live_after)?;
+        match acc {
+            GenAccumulator::Strict {
+                arr_slot,
+                elem_ty,
+                elem_kind,
+                rem_slot,
+                stop_slot,
+            } => {
+                let coerced = if elem_kind == 1 {
+                    self.coerce(val, LlvmType::Ptr)
+                } else {
+                    self.coerce(val, elem_ty)
+                };
+                let tmp = self.fw.fresh_reg("ytmp");
+                self.fw.emit_alloca(&tmp, &coerced.ty.ir_name());
+                self.fw.emit(&format!(
+                    "store {} {}, ptr {tmp}",
+                    coerced.ty.ir_name(),
+                    coerced.repr
+                ));
+                let cur = self.fw.fresh_reg("gcur");
+                let next = self.fw.fresh_reg("gnxt");
+                self.fw.emit(&format!("{cur} = load ptr, ptr {arr_slot}"));
+                self.fw.emit(&format!(
+                    "{next} = call ptr @flick_array_push_bytes(ptr {cur}, ptr {tmp})"
+                ));
+                self.fw.emit(&format!("store ptr {next}, ptr {arr_slot}"));
+                if let (Some(rs), Some(ss)) = (rem_slot, stop_slot) {
+                    let r0 = self.fw.fresh_reg("gr0");
+                    let r1 = self.fw.fresh_reg("gr1");
+                    let hit = self.fw.fresh_reg("ghit");
+                    self.fw.emit(&format!("{r0} = load i32, ptr {rs}"));
+                    self.fw.emit(&format!("{r1} = sub i32 {r0}, 1"));
+                    self.fw.emit(&format!("store i32 {r1}, ptr {rs}"));
+                    self.fw.emit(&format!("{hit} = icmp sle i32 {r1}, 0"));
+                    self.fw.emit(&format!("store i1 {hit}, ptr {ss}"));
+                }
+            }
+            GenAccumulator::Lazy {
+                emit_fn,
+                emit_ctx,
+                stop_slot,
+                elem_ty,
+            } => {
+                let coerced = self.coerce(val, elem_ty);
+                let (bits, is_ptr) = super::kernel_par_tramp::pack_to_i64(
+                    self.catalog,
+                    self.mw,
+                    self.rt,
+                    &mut self.fw,
+                    &coerced,
+                );
+                let cont = self.fw.fresh_reg("ycont");
+                let stop_b = self.fw.fresh_reg("ystop");
+                self.fw.emit(&format!(
+                    "{cont} = call i32 {emit_fn}(ptr {emit_ctx}, i64 {bits}, i32 {is_ptr})"
+                ));
+                self.fw.emit(&format!("{stop_b} = icmp eq i32 {cont}, 0"));
+                self.fw.emit(&format!("store i1 {stop_b}, ptr {stop_slot}"));
             }
         }
-        self.locals = saved_locals;
-        self.fw.start_block(&lbl_done);
-        self.exit_loop_arena_opt(loop_arena.as_deref());
-        self.loop_outer_owned.pop();
-        if rel_src {
-            emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &src_val);
+        if let Some(l_end) = end_lbl {
+            if !self.fw.terminated {
+                self.fw.emit_term(&format!("br label %{l_end}"));
+            }
+            self.fw.start_block(&l_end);
         }
-        self.trim_owned(live_after);
         Ok(LlvmVal::unit())
-    }
-
-    pub(super) fn emit_owned_elem_load(
-        &mut self,
-        oa: &LlvmVal,
-        idx: &LlvmVal,
-        elem_ty: LlvmType,
-        elem_size: u32,
-        elem_kind: u32,
-    ) -> LlvmVal {
-        let bak = self.fw.fresh_reg("oag.b");
-        let st = self.fw.fresh_reg("oag.st");
-        let abs = self.fw.fresh_reg("oag.abs");
-        self.fw.emit(&format!(
-            "{bak} = call ptr @flick_owned_backing(ptr {})",
-            oa.repr
-        ));
-        self.fw.emit(&format!(
-            "{st} = call i32 @flick_owned_start(ptr {})",
-            oa.repr
-        ));
-        self.fw.emit(&format!("{abs} = add i32 {st}, {}", idx.repr));
-        emit_array_element_load(
-            self,
-            &LlvmVal::new(LlvmType::Ptr, bak),
-            &LlvmVal::new(LlvmType::I32, abs),
-            elem_ty,
-            elem_size,
-            elem_kind,
-        )
-    }
-
-    pub(super) fn emit_owned_elem_store(
-        &mut self,
-        oa: &LlvmVal,
-        idx: &LlvmVal,
-        val: LlvmVal,
-        elem_ty: LlvmType,
-        elem_size: u32,
-        elem_kind: u32,
-    ) {
-        let bak = self.fw.fresh_reg("oas.b");
-        let st = self.fw.fresh_reg("oas.st");
-        let abs = self.fw.fresh_reg("oas.abs");
-        self.fw.emit(&format!(
-            "{bak} = call ptr @flick_owned_backing(ptr {})",
-            oa.repr
-        ));
-        self.fw.emit(&format!(
-            "{st} = call i32 @flick_owned_start(ptr {})",
-            oa.repr
-        ));
-        self.fw.emit(&format!("{abs} = add i32 {st}, {}", idx.repr));
-        emit_array_element_store(
-            self,
-            &LlvmVal::new(LlvmType::Ptr, bak),
-            &LlvmVal::new(LlvmType::I32, abs),
-            val,
-            elem_ty,
-            elem_size,
-            elem_kind,
-        );
     }
 }

@@ -61,10 +61,29 @@ impl CanonicalDict {
     /// construction-pure superclass projection) and converts it into a
     /// [`CanonicalDict`] iff the normalized tree is lexically closed and
     /// statically known.
+    /// Returns `true` for leaf dictionaries that require no normalization when `dict_env` is empty.
+    pub fn is_already_normal(dict: &Dict) -> bool {
+        matches!(
+            dict,
+            Dict::Given(_)
+                | Dict::Field(_)
+                | Dict::Value { .. }
+                | Dict::Primitive { .. }
+                | Dict::Opened { .. }
+                | Dict::Site { .. }
+                | Dict::Error
+        ) || matches!(dict, Dict::Instance { args, .. } if args.is_empty())
+    }
+
+    /// Converts an already-normalized [`Dict`] without re-running `normalize_dict`.
+    pub fn from_normalized(dict: &Dict) -> Option<CanonicalDict> {
+        let mut bound = Vec::new();
+        Self::from_static_inner(dict, &mut bound)
+    }
+
     pub fn from_static_with(dict: &Dict, lookup: &dyn InstanceLookup) -> Option<CanonicalDict> {
         let normalized = normalize_dict(dict, lookup, NormLimits::default());
-        let mut bound = Vec::new();
-        Self::from_static_inner(&normalized.dict, &mut bound)
+        Self::from_normalized(&normalized.dict)
     }
 
     fn from_static_inner<'a>(dict: &'a Dict, bound: &mut Vec<&'a str>) -> Option<CanonicalDict> {
@@ -97,10 +116,6 @@ impl CanonicalDict {
             Dict::Primitive { constraint, labels } => Some(CanonicalDict::Primitive {
                 constraint: constraint.clone(),
                 labels: labels.clone(),
-            }),
-            Dict::Site { place, definition } => Some(CanonicalDict::Site {
-                place: place.clone(),
-                definition: definition.clone(),
             }),
             Dict::Given(name) => bound
                 .iter()
@@ -135,7 +150,13 @@ impl CanonicalDict {
                     args,
                 })
             }
-            Dict::Value { .. } | Dict::Opened { .. } | Dict::Field(_) | Dict::Error => None,
+            // Call-site metadata varies per source location; keep it runtime so
+            // `CallSite =>` helpers never proliferate one specialization per call site.
+            Dict::Site { .. }
+            | Dict::Value { .. }
+            | Dict::Opened { .. }
+            | Dict::Field(_)
+            | Dict::Error => None,
         }
     }
 

@@ -10,14 +10,15 @@ use super::expr::FnLower;
 use super::schema_plan::{NativeAdtVariant, NativeCodecKind, NativeSchemaPlan};
 use super::types::{LlvmType, lang_of};
 
-fn expand_alias(program: &flick_ir::Program, ty: &TypeRef) -> Option<TypeRef> {
+fn expand_alias(
+    program: &flick_ir::Program,
+    index: &super::program_index::ProgramIndex,
+    ty: &TypeRef,
+) -> Option<TypeRef> {
     let IrType::Named { module, name, args } = &**ty else {
         return None;
     };
-    let td = program
-        .modules
-        .iter()
-        .find_map(|m| (m.name == *module).then(|| m.types.iter().find(|t| t.name == *name))?)?;
+    let td = index.find_type_decl(program, module, name)?;
     let alias = td.alias.as_ref()?;
     if args.is_empty() {
         return Some(alias.clone());
@@ -39,7 +40,7 @@ impl FnLower<'_> {
     pub(super) fn unfold_ty(&self, ty: &TypeRef) -> TypeRef {
         let mut cur = ty.clone();
         for _ in 0..10 {
-            match expand_alias(self.program, &cur) {
+            match expand_alias(self.program, &self.catalog.index, &cur) {
                 Some(next) => cur = next,
                 None => break,
             }
@@ -59,6 +60,7 @@ impl FnLower<'_> {
     }
 
     /// Builds a [`NativeSchemaPlan`] from the `Ok` payload of a `Result e a` return type.
+    #[expect(dead_code, reason = "helper for Result ok-payload plan resolution")]
     pub(super) fn plan_from_result_ok_ty(
         &mut self,
         ret_ty: Option<&TypeRef>,
@@ -116,6 +118,20 @@ impl FnLower<'_> {
         let inner = self.unwrap_schema_type(expr.ty.as_ref()?)?;
         let mut vis = BTreeSet::new();
         self.plan_from_type(&inner, 0, &mut vis)
+    }
+
+    pub(super) fn unwrap_codec_val_type(&self, ty: Option<&TypeRef>) -> Option<TypeRef> {
+        let u = self.unfold_ty(ty?);
+        let IrType::Named { name, args, .. } = &*u else {
+            return None;
+        };
+        if (name == "PureCodec" || name == "Codec") && args.len() == 2 {
+            Some(args[1].clone())
+        } else if name == "Codec" && args.len() == 4 {
+            Some(args[3].clone())
+        } else {
+            None
+        }
     }
 
     pub(super) fn plan_from_codec_expr_ty(&mut self, expr: &SpecExpr) -> Option<NativeCodecKind> {
@@ -244,15 +260,22 @@ impl FnLower<'_> {
         depth: usize,
         vis: &mut BTreeSet<String>,
     ) -> Option<NativeSchemaPlan> {
-        let key = format!("{module}.{name}");
+        let key = if args.is_empty() {
+            format!("{module}.{name}")
+        } else {
+            format!("{module}.{name}<{args:?}>")
+        };
+        let adt_ty = self.catalog.resolve_type(self.program, full_ty);
         if !vis.insert(key.clone()) {
-            return None;
+            return Some(NativeSchemaPlan::RecRef {
+                key,
+                llvm_ty: adt_ty,
+            });
         }
         let td = self
-            .program
-            .modules
-            .iter()
-            .find_map(|m| (m.name == module).then(|| m.types.iter().find(|t| t.name == name))?)?
+            .catalog
+            .index
+            .find_type_decl(self.program, module, name)?
             .clone();
         if td.constructors.is_empty() || td.params.len() != args.len() {
             vis.remove(&key);
@@ -266,7 +289,6 @@ impl FnLower<'_> {
             .collect();
         let mut interner = TypeInterner::new();
         let is_enum = !td.error && td.constructors.iter().all(|c| c.fields.is_empty());
-        let adt_ty = self.catalog.resolve_type(self.program, full_ty);
         let mut variants = Vec::with_capacity(td.constructors.len());
         for c in &td.constructors {
             let tag = self.registry.lookup(module, &c.name)?.tag;
@@ -289,6 +311,7 @@ impl FnLower<'_> {
         }
         vis.remove(&key);
         Some(NativeSchemaPlan::Adt {
+            rec_key: Some(key),
             variants,
             adt_ty,
             is_enum,

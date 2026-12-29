@@ -2,12 +2,14 @@
 //! (`x86_64-unknown-linux-gnu`) and freestanding core `wasm32`.
 
 mod doctor;
+mod metadata;
 mod options;
 pub mod policy;
 mod steps;
 mod wasm_steps;
 pub(crate) mod world;
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::result;
 
@@ -139,6 +141,12 @@ impl Backend for Native {
                 let mut caps: Vec<Capability> = [
                     CHECK_TARGET_CAPABILITY,
                     "storage.local",
+                    "storage.confined",
+                    "storage.exclusive",
+                    "storage.borrow",
+                    "storage.atomic",
+                    flick_ir::STORAGE_PUBLICATION_CAPABILITY,
+                    flick_ir::STORAGE_PUBLICATION_RC_STRATEGY,
                     "memory.no-alloc",
                     "flick.build-only.wasm32",
                     "flick.build-only.linux-aarch64",
@@ -190,7 +198,7 @@ impl Backend for Native {
         request: &BuildRequest,
         inputs: &mut dyn Inputs,
     ) -> Result<TargetSupport> {
-        let (program, typed_memory, profile, sources) = prepare(request, inputs)?;
+        let (program, profile) = prepare_program(request)?;
         let build_policy = policy::BuildPolicy::resolve(request, profile.kind)?;
         let cgu_mode = resolve_cgu_mode(request)?;
         let wit_world = world::WitWorld::requested(request, inputs)?;
@@ -198,20 +206,39 @@ impl Backend for Native {
             world.check_contract(&program, request)?;
         }
         let roots = collect_roots(request, &program, profile)?;
-        let options = emit_options(request, &build_policy).with_cgu_mode(cgu_mode);
-        codegen::check_with_wit_world(
-            &program,
-            typed_memory.as_ref(),
-            &roots,
-            profile,
-            &sources,
-            options,
-            wit_world.as_ref().map(|w| (w, request)),
-        )
-        .map_err(codegen_err)?;
-        Ok(TargetSupport {
-            capabilities: self.describe().capabilities,
-        })
+        let needs_codegen_check = profile.kind == TargetKind::Wasm32
+            || wit_world.is_some()
+            || program
+                .modules
+                .iter()
+                .any(|m| !m.exports.no_alloc.is_empty());
+        if needs_codegen_check {
+            let typed_memory = read_typed_memory(request, inputs)?;
+            let sources = read_sources(request, inputs);
+            let options = emit_options(request, &build_policy).with_cgu_mode(cgu_mode);
+            codegen::check_with_wit_world(
+                Cow::Owned(program),
+                typed_memory.as_ref(),
+                &roots,
+                profile,
+                &sources,
+                options,
+                wit_world.as_ref().map(|w| (w, request)),
+            )
+            .map_err(codegen_err)?;
+        }
+        let mut capabilities = self.describe().capabilities;
+        if profile.kind == TargetKind::Wasm32 {
+            capabilities.retain(|c| {
+                !matches!(
+                    c.name.as_str(),
+                    "storage.atomic"
+                        | flick_ir::STORAGE_PUBLICATION_CAPABILITY
+                        | flick_ir::STORAGE_PUBLICATION_RC_STRATEGY
+                )
+            });
+        }
+        Ok(TargetSupport { capabilities })
     }
 
     fn generate(&self, request: &BuildRequest, inputs: &mut dyn Inputs) -> Result<BuildResult> {
@@ -235,7 +262,7 @@ impl Backend for Native {
         let roots = collect_roots(request, &program, profile)?;
         let options = emit_options(request, &build_policy).with_cgu_mode(cgu_mode);
         let mut emitted = codegen::emit_with_wit_world(
-            &program,
+            Cow::Owned(program),
             typed_memory.as_ref(),
             Some(&templates),
             vm_profile.as_ref(),
@@ -256,15 +283,19 @@ impl Backend for Native {
         }
         let prebuilt_runtime =
             read_prebuilt_runtime_archive(request, inputs, &profile, &build_policy);
+        drop(typed_memory);
+        drop(sources);
+        drop(wit_world);
         let mut result = steps::build_result(
             request,
-            &emitted,
+            &mut emitted,
             &build_policy,
             flag(request, "ir-only"),
             strip,
             wasm_async_callbacks,
             prebuilt_runtime,
         )?;
+        drop(emitted);
         if let Some(prof) = &vm_profile {
             for diag in prof.rejection_diagnostics() {
                 result.diagnostics.push(Diagnostic {
@@ -308,7 +339,11 @@ fn emit_options(request: &BuildRequest, policy: &policy::BuildPolicy) -> codegen
         .with_dense_simd(dense_simd)
         .with_optimize_ir(policy.flick_opt)
         .with_fuse_pipelines(policy.flick_opt)
+        .with_defunc(policy.flick_opt)
+        .with_transients(policy.flick_opt)
         .with_auto_arenas(auto_arenas)
+        .with_test_mode(!request.test_roots.is_empty())
+        .with_combine_cgu_ir(false)
 }
 
 fn resolve_cgu_mode(request: &BuildRequest) -> Result<CguMode> {
@@ -392,15 +427,7 @@ fn read_templates(request: &BuildRequest, inputs: &mut dyn Inputs, program: &Pro
     templates
 }
 
-fn prepare(
-    request: &BuildRequest,
-    inputs: &mut dyn Inputs,
-) -> Result<(
-    Program,
-    Option<TypedMemoryProgram>,
-    TargetProfile,
-    SourceIndex,
-)> {
+fn resolve_profile(request: &BuildRequest) -> Result<TargetProfile> {
     let mut profile = TargetProfile::resolve(
         &request.target.environment.platform,
         option(request, "triple"),
@@ -411,42 +438,79 @@ fn prepare(
             .with_target_features(features)
             .map_err(codegen_err)?;
     }
+    Ok(profile)
+}
 
-    let program = Program::from_cbor(&request.program).map_err(|e| failure(e.to_string()))?;
-    flick_backend::check_storage(request, &program, &["storage.local", "memory.no-alloc"])?;
-
-    // Validate and forward the typed Memory IR projection whenever attached by the host (#2526/#2529).
-    let mut typed_memory = None;
-    if let Some(proj) = request
+fn read_typed_memory(
+    request: &BuildRequest,
+    inputs: &mut dyn Inputs,
+) -> Result<Option<codegen::TypedMemorySummary>> {
+    let Some(proj) = request
         .projections
         .iter()
         .find(|p| p.schema.name == TYPED_MEMORY_IR_SCHEMA)
-    {
-        let bytes = inputs
-            .read(&proj.input)
-            .map_err(|e| failure(format!("cannot read typed memory IR projection: {e:?}")))?;
-        let typed = TypedMemoryProgram::from_cbor(&bytes)
-            .map_err(|e| failure(format!("invalid typed memory IR projection: {e}")))?;
-        validate_typed_memory_program(&typed)
-            .map_err(|e| failure(format!("typed memory IR validation failed: {e}")))?;
-        typed_memory = Some(typed);
-    }
+    else {
+        return Ok(None);
+    };
+    let bytes = inputs
+        .read(&proj.input)
+        .map_err(|e| failure(format!("cannot read typed memory IR projection: {e:?}")))?;
+    let typed = TypedMemoryProgram::from_cbor(&bytes)
+        .map_err(|e| failure(format!("invalid typed memory IR projection: {e}")))?;
+    drop(bytes);
+    validate_typed_memory_program(&typed)
+        .map_err(|e| failure(format!("typed memory IR validation failed: {e}")))?;
+    let summary = codegen::TypedMemorySummary::from_program(&typed);
+    drop(typed);
+    Ok(Some(summary))
+}
 
-    let mut source_texts = Vec::with_capacity(request.sources.len());
-    for src in &request.sources {
+fn read_sources(request: &BuildRequest, inputs: &mut dyn Inputs) -> SourceIndex {
+    SourceIndex::from_iter_streaming(request.sources.iter().map(|src| {
         let text = inputs
             .read(&src.input)
             .ok()
             .and_then(|b| String::from_utf8(b).ok())
             .unwrap_or_default();
-        source_texts.push((src.name.clone(), text));
-    }
-    Ok((
-        program,
-        typed_memory,
-        profile,
-        SourceIndex::new(&source_texts),
-    ))
+        (src.name.clone(), text)
+    }))
+}
+
+fn prepare_program(request: &BuildRequest) -> Result<(Program, TargetProfile)> {
+    let profile = resolve_profile(request)?;
+    let program = Program::from_cbor(&request.program).map_err(|e| failure(e.to_string()))?;
+    let storage_caps: &[&str] = if profile.kind == TargetKind::Wasm32 {
+        &["storage.local", "memory.no-alloc"]
+    } else {
+        &[
+            "storage.local",
+            "storage.confined",
+            "storage.exclusive",
+            "storage.borrow",
+            "storage.atomic",
+            flick_ir::STORAGE_PUBLICATION_CAPABILITY,
+            flick_ir::STORAGE_PUBLICATION_RC_STRATEGY,
+            "memory.no-alloc",
+        ]
+    };
+    flick_backend::check_storage(request, &program, storage_caps)?;
+    Ok((program, profile))
+}
+
+fn prepare(
+    request: &BuildRequest,
+    inputs: &mut dyn Inputs,
+) -> Result<(
+    Program,
+    Option<codegen::TypedMemorySummary>,
+    TargetProfile,
+    SourceIndex,
+)> {
+    // Validate & summarize memory IR before decoding `Program` to limit peak Wasm RAM.
+    let typed_memory = read_typed_memory(request, inputs)?;
+    let (program, profile) = prepare_program(request)?;
+    let sources = read_sources(request, inputs);
+    Ok((program, typed_memory, profile, sources))
 }
 
 fn collect_roots(
@@ -459,18 +523,22 @@ fn collect_roots(
             "the native LLVM target does not support custom root runners",
         ));
     }
-    let mut names = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    let mut ordered = Vec::new();
     for symbol in request
-        .exports
+        .test_roots
         .iter()
-        .map(|e| &e.symbol)
+        .chain(request.exports.iter().map(|e| &e.symbol))
         .chain(request.entries.iter().map(|e| &e.symbol))
     {
-        names.insert((symbol.module.clone(), symbol.name.clone()));
+        let key = (symbol.module.clone(), symbol.name.clone());
+        if seen.insert(key.clone()) {
+            ordered.push(key);
+        }
     }
     let is_wit_component = matches!(profile.platform, "wasm32-component" | "wasm32-wasi");
-    if is_wit_component {
-        return Ok(names.into_iter().collect());
+    if is_wit_component || !request.test_roots.is_empty() {
+        return Ok(ordered);
     }
     let own_modules: BTreeSet<&str> = request
         .modules
@@ -483,7 +551,10 @@ fn collect_roots(
             continue;
         }
         for host_exp in &module.exports.host {
-            names.insert((module.name.clone(), host_exp.name.clone()));
+            let key = (module.name.clone(), host_exp.name.clone());
+            if seen.insert(key.clone()) {
+                ordered.push(key);
+            }
         }
         if profile.kind == TargetKind::Wasm32 || request.entries.is_empty() {
             for exp in &module.exports.values {
@@ -491,10 +562,13 @@ fn collect_roots(
                     |it| matches!(&it.kind, ItemKind::Value { name, .. } if name == &exp.name),
                 );
                 if is_value {
-                    names.insert((module.name.clone(), exp.name.clone()));
+                    let key = (module.name.clone(), exp.name.clone());
+                    if seen.insert(key.clone()) {
+                        ordered.push(key);
+                    }
                 }
             }
         }
     }
-    Ok(names.into_iter().collect())
+    Ok(ordered)
 }

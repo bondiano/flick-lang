@@ -6,14 +6,13 @@ use std::fmt::Write as _;
 
 use flick_backend_support::specialize::arena_infer::ArenaPlan;
 use flick_backend_support::specialize::{
-    SpecDict, SpecExpr, SpecExprKind, SpecParam, SpecPat, SpecializedInstance, SpecializedProgram,
-    SymbolId, ValueRep,
+    SpecDict, SpecExpr, SpecializedInstance, SpecializedProgram, SymbolId,
 };
-use flick_ir::{Program, Span, Stage};
+use flick_ir::{Program, Span};
 
 use super::CodegenError;
 use super::cgu::FnLinkage;
-use super::closure::{lower_closure_call, lower_lambda};
+use super::closure::lower_closure_call;
 use super::cps_analyze::CpsPlan;
 use super::dict_method::curry_boxed_dict_method;
 use super::expr::{FnLower, TailContext};
@@ -37,10 +36,21 @@ impl RuntimeEmitter {
     pub fn require_dict(&mut self, mw: &mut ModuleWriter) {
         self.require_utf16(mw);
         self.usage.mark_dict();
+        if !mw.mark_rt_slice(1 << 11) {
+            return;
+        }
         for (sym, decl) in [
             (
                 "flick_dict_new",
                 "declare noalias ptr @flick_dict_new(i32) nounwind willreturn",
+            ),
+            (
+                "flick_dict_mark_typeclass",
+                "declare void @flick_dict_mark_typeclass(ptr) nounwind willreturn",
+            ),
+            (
+                "flick_val_deep_eq",
+                "declare i32 @flick_val_deep_eq(ptr nocapture readonly, ptr nocapture readonly) nounwind",
             ),
             (
                 "flick_dict_set",
@@ -49,6 +59,30 @@ impl RuntimeEmitter {
             (
                 "flick_dict_get",
                 "declare ptr @flick_dict_get(ptr nocapture readonly, ptr nocapture readonly) nounwind",
+            ),
+            (
+                "flick_dict_clone",
+                "declare noalias ptr @flick_dict_clone(ptr nocapture readonly, i32) nounwind willreturn",
+            ),
+            (
+                "flick_dict_merge",
+                "declare noalias ptr @flick_dict_merge(ptr nocapture readonly, ptr nocapture readonly) nounwind willreturn",
+            ),
+            (
+                "flick_record_get_ptr",
+                "declare ptr @flick_record_get_ptr(ptr nocapture readonly, ptr nocapture readonly, i32) nounwind",
+            ),
+            (
+                "flick_struct_is_dict",
+                "declare i32 @flick_struct_is_dict(ptr nocapture readonly) nounwind",
+            ),
+            (
+                "flick_struct_key_utf16",
+                "declare noalias ptr @flick_struct_key_utf16(ptr nocapture readonly, i32) nounwind",
+            ),
+            (
+                "flick_struct_field_at",
+                "declare ptr @flick_struct_field_at(ptr nocapture readonly, i32) nounwind",
             ),
             (
                 "flick_dict_site",
@@ -105,6 +139,7 @@ pub(super) fn emit_specialized_instance(
         TailContext::None,
     );
     lower.fn_ret_ty = LlvmType::Ptr;
+    lower.abi_mode = super::expr::FnAbiMode::Fallback;
     lower.wasm_fail_plan = Some(wasm_fail_plan);
     lower.rt.require_dict(lower.mw);
     lower.fw.start_block("entry");
@@ -145,6 +180,18 @@ pub(super) fn emit_specialized_instance(
     lower
         .fw
         .emit(&format!("{dict_reg} = call ptr @flick_dict_new(i32 {cap})"));
+    lower.fw.emit(&format!(
+        "call void @flick_dict_mark_typeclass(ptr {dict_reg})"
+    ));
+    // Publish zero-context instance cache BEFORE lowering methods/supers so
+    // self-referential default methods (e.g. `deriving Default`) reuse the
+    // partially-initialized dictionary instead of recursing infinitely.
+    if let Some(gname) = cache_global {
+        let dval = LlvmVal::new(LlvmType::Ptr, dict_reg.clone());
+        emit_retain_val(lower.catalog, lower.mw, lower.rt, &mut lower.fw, &dval);
+        lower.fw.emit(&format!("store ptr {dict_reg}, ptr {gname}"));
+    }
+    lower.current_inst = Some((inst.symbol.clone(), inst.context.clone(), dict_reg.clone()));
     let live_ctx: BTreeSet<String> = inst.context.iter().cloned().collect();
 
     for (mname, mexpr) in &inst.methods {
@@ -179,17 +226,10 @@ pub(super) fn emit_specialized_instance(
         emit_release_val(lower.catalog, lower.mw, lower.rt, &mut lower.fw, &sdict);
     }
 
-    if let Some(gname) = cache_global {
-        let dval = LlvmVal::new(LlvmType::Ptr, dict_reg.clone());
-        emit_retain_val(lower.catalog, lower.mw, lower.rt, &mut lower.fw, &dval);
-        lower.fw.emit(&format!("store ptr {dict_reg}, ptr {gname}"));
-    }
+    lower.current_inst = None;
     lower.release_all_owned_and_vars();
     lower.fw.emit_term(&format!("ret ptr {dict_reg}"));
-    let fn_ir = format!(
-        "define {lk} ptr @{fn_name}({param_sig}) {{\n{}}}",
-        lower.fw.buf
-    );
+    let fn_ir = format!("define {lk} ptr @{fn_name}({param_sig}) {{\n{}}}", lower.fw);
     mw.push_function(&fn_ir);
     Ok(())
 }
@@ -228,6 +268,18 @@ impl FnLower<'_> {
                 }
             }
             SpecDict::Instance { target, args, .. } => {
+                if let Some((cur_sym, cur_ctx, cur_reg)) = &self.current_inst
+                    && cur_sym == target
+                    && args.len() == cur_ctx.len()
+                    && args
+                        .iter()
+                        .zip(cur_ctx.iter())
+                        .all(|(a, c)| matches!(a, SpecDict::Given(n) if n == c))
+                {
+                    let v = LlvmVal::new(LlvmType::Ptr, cur_reg.clone());
+                    emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &v);
+                    return Ok(v);
+                }
                 let fn_name = inst_llvm_name(target);
                 let mut arg_vals = Vec::with_capacity(args.len());
                 for a in args {
@@ -300,7 +352,7 @@ impl FnLower<'_> {
                 Ok(LlvmVal::new(LlvmType::Ptr, out))
             }
             SpecDict::Structural { class, fields } => {
-                Ok(self.lower_structural_runtime_dict(class, fields, live_after, span))
+                self.lower_structural_runtime_dict(class, fields, live_after, span)
             }
             SpecDict::Apply { func, args } => {
                 let fval = self.lower_spec_dict(func, live_after, span)?;
@@ -312,18 +364,7 @@ impl FnLower<'_> {
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &fval);
                 Ok(out)
             }
-            SpecDict::Lambda { params, body } => {
-                let body_expr = SpecExpr {
-                    kind: SpecExprKind::MethodCall {
-                        dict: (**body).clone(),
-                        name: String::new(),
-                    },
-                    span,
-                    ty: None,
-                    rep: ValueRep::Boxed,
-                };
-                self.lower_dict_lambda(params, body, &body_expr, live_after, span)
-            }
+            SpecDict::Lambda { params, body } => self.lower_dict_lambda(params, body, span),
             SpecDict::Primitive { .. } | SpecDict::Error => {
                 let out = self.fw.fresh_reg("dict.empty");
                 self.fw
@@ -331,45 +372,6 @@ impl FnLower<'_> {
                 Ok(LlvmVal::new(LlvmType::Ptr, out))
             }
         }
-    }
-
-    fn lower_dict_lambda(
-        &mut self,
-        params: &[String],
-        body: &SpecDict,
-        _placeholder: &SpecExpr,
-        live_after: &BTreeSet<String>,
-        span: Span,
-    ) -> Result<LlvmVal, CodegenError> {
-        let mut dict_expr = SpecExpr {
-            kind: SpecExprKind::Dictionary(Vec::new()),
-            span,
-            ty: None,
-            rep: ValueRep::Boxed,
-        };
-        if let SpecDict::Given(n) = body {
-            dict_expr.kind = SpecExprKind::Local(n.clone());
-        }
-        let spec_params: Vec<SpecParam> = params
-            .iter()
-            .map(|n| SpecParam {
-                boxed_ty: None,
-                pat: SpecPat::Bind(n.clone()),
-                stage: Stage::Runtime,
-                rep: ValueRep::Boxed,
-                binder_reps: vec![(n.clone(), ValueRep::Boxed)],
-            })
-            .collect();
-        let lam_expr = SpecExpr {
-            kind: SpecExprKind::Lambda {
-                params: spec_params.clone(),
-                body: Box::new(dict_expr.clone()),
-            },
-            span,
-            ty: None,
-            rep: ValueRep::Boxed,
-        };
-        lower_lambda(self, &spec_params, &dict_expr, &lam_expr, live_after)
     }
 
     /// Lowers `SpecExprKind::Dictionary(fields)` into a `flick_dict_t*`.
@@ -383,6 +385,8 @@ impl FnLower<'_> {
         let d = self.fw.fresh_reg("dict.lit");
         self.fw
             .emit(&format!("{d} = call ptr @flick_dict_new(i32 {cap})"));
+        self.fw
+            .emit(&format!("call void @flick_dict_mark_typeclass(ptr {d})"));
         for (k, vexpr) in fields {
             let curried = curry_boxed_dict_method(vexpr);
             let v = self.lower_expr_live(&curried, live_after)?;

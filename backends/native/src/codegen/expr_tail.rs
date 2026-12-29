@@ -4,11 +4,14 @@
 use std::collections::BTreeSet;
 
 use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SymbolId};
+use flick_ir::Span;
 
 use super::CodegenError;
 use super::expr::{FnLower, TailContext, format_call_args};
+use super::numeric::LlvmVal;
 use super::tail_trampoline::TailMode;
 use super::types::LlvmType;
+use super::unboxed::emit_extract_unboxed_field;
 
 impl FnLower<'_> {
     pub(super) fn try_emit_tail_call(
@@ -38,6 +41,7 @@ impl FnLower<'_> {
                 };
                 self.release_all_owned_and_vars();
                 let callee = format!("@__flick_tail_{}", sig.llvm_name);
+                self.emit_coop_interrupt_poll();
                 let res = self.fw.fresh_reg("tcall");
                 let args_str = format_call_args(&evaled);
                 self.fw.emit(&format!(
@@ -66,6 +70,7 @@ impl FnLower<'_> {
                     self.fw
                         .emit(&format!("store {} {}, ptr {slot}", ty.ir_name(), c.repr));
                 }
+                self.emit_coop_interrupt_poll();
                 self.fw.emit_term(&format!("br label %{header}"));
                 Ok(true)
             }
@@ -73,14 +78,14 @@ impl FnLower<'_> {
                 scc_id,
                 dispatch_lbl,
                 tag_slot,
-                param_slots,
+                member_slots,
             } => {
                 let Some(tag) = self.tail_plan.scc_tag(*scc_id, target) else {
                     return Ok(false);
                 };
                 let dispatch = dispatch_lbl.clone();
                 let tslot = tag_slot.clone();
-                let slots = param_slots.clone();
+                let slots = member_slots[tag as usize].clone();
                 let sig = &self.sigs[target];
                 let evaled = self.eval_args(args, &sig.params, &empty)?;
                 self.release_owned_and_vars_only();
@@ -91,6 +96,7 @@ impl FnLower<'_> {
                         .emit(&format!("store {} {}, ptr {slot}", ty.ir_name(), c.repr));
                 }
                 self.fw.emit(&format!("store i32 {tag}, ptr {tslot}"));
+                self.emit_coop_interrupt_poll();
                 self.fw.emit_term(&format!("br label %{dispatch}"));
                 Ok(true)
             }
@@ -155,8 +161,40 @@ impl FnLower<'_> {
             self.fw
                 .emit(&format!("store {} {}, ptr {slot}", ty.ir_name(), c.repr));
         }
+        self.emit_coop_interrupt_poll();
         self.fw.emit_term(&format!("br label %{header}"));
         Ok(true)
+    }
+
+    /// Emits a 3-instruction cooperative interruption poll on POSIX async/timeout
+    /// programs so tight infinite loops/tail recursion stay interruptible (`codegen/release`).
+    pub(super) fn emit_coop_interrupt_poll(&mut self) {
+        if !self.cps_plan.has_async_cancel {
+            return;
+        }
+        self.rt.require_par_stream(self.mw);
+        self.mw.declare_extern(
+            "flick_par_int_pending",
+            "@flick_par_int_pending = external global i32",
+        );
+        self.mw.declare_extern(
+            "flick_par_check_interrupt",
+            "declare void @flick_par_check_interrupt()",
+        );
+        let p = self.fw.fresh_reg("ip.v");
+        let nz = self.fw.fresh_reg("ip.nz");
+        let lbl_chk = self.fw.fresh_label("ip.chk");
+        let lbl_ok = self.fw.fresh_label("ip.ok");
+        self.fw.emit(&format!(
+            "{p} = load volatile i32, ptr @flick_par_int_pending"
+        ));
+        self.fw.emit(&format!("{nz} = icmp ne i32 {p}, 0"));
+        self.fw
+            .emit_term(&format!("br i1 {nz}, label %{lbl_chk}, label %{lbl_ok}"));
+        self.fw.start_block(&lbl_chk);
+        self.fw.emit("call void @flick_par_check_interrupt()");
+        self.fw.emit_term(&format!("br label %{lbl_ok}"));
+        self.fw.start_block(&lbl_ok);
     }
 
     fn eval_tail_args_with_borrowed(
@@ -231,6 +269,46 @@ impl FnLower<'_> {
                 self.extract_record_field_borrowed(&rec, record, label, expr.span)
             }
             _ => self.lower_expr_live(expr, live_after),
+        }
+    }
+
+    fn extract_record_field_borrowed(
+        &mut self,
+        rec: &LlvmVal,
+        record_expr: &SpecExpr,
+        label: &str,
+        span: Span,
+    ) -> Result<LlvmVal, CodegenError> {
+        let fields = self
+            .resolve_record_fields(record_expr.ty.as_ref())
+            .ok_or_else(|| {
+                CodegenError::at(span, format!("cannot resolve layout for `.{label}`"))
+            })?;
+        let index = fields
+            .iter()
+            .position(|(l, _)| l == label)
+            .ok_or_else(|| CodegenError::at(span, format!("unknown record field `{label}`")))?;
+        let ftypes: Vec<LlvmType> = fields.iter().map(|(_, t)| *t).collect();
+        match rec.ty {
+            LlvmType::Agg(agg_id) => Ok(emit_extract_unboxed_field(
+                self.catalog,
+                &mut self.fw,
+                rec,
+                agg_id,
+                0,
+                index,
+            )),
+            LlvmType::Ptr => Ok(self.rt.emit_load_aggregate_field(
+                &mut self.fw,
+                self.catalog,
+                rec,
+                &ftypes,
+                index,
+            )),
+            _ => Err(CodegenError::at(
+                span,
+                "field projection on non-aggregate value",
+            )),
         }
     }
 }
