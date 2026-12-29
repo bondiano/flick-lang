@@ -20,6 +20,7 @@ fn code(body: &str) -> String {
 fn a_guarded_read_checks_its_bounds_once() {
     for body in [
         "if i >= 0 && i < List.length xs then List.get i xs else j",
+        "if i >= 0 && i < List.length xs then xs[i] else j",
         "if List.length xs > i && 0 <= i then List.get i xs else j",
         "\n  let n = List.length xs\n  if i >= 0 && i < n then List.get i xs else j",
         "if i >= 0 && i < List.length xs then List.get i xs + List.get i xs else j",

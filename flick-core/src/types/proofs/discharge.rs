@@ -65,6 +65,7 @@ impl Checker<'_> {
     /// Decides each obligation once the module is solved: its operators and
     /// its dictionaries are known.
     pub(in crate::types) fn discharge_proofs(&mut self) {
+        self.resolve_adaptive_reads_since(0);
         if self.proofs.contracts.is_empty() && !self.proofs.indexes {
             return;
         }

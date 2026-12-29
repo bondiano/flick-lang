@@ -1,6 +1,6 @@
 ---
 title: "Классы типов для коллекций"
-source_hash: "69058f8a93c238fd"
+source_hash: "43f701ec35b8e741"
 ---
 
 Flick разделяет общие операции над коллекциями на два уровня, полностью
@@ -199,9 +199,14 @@ let check_to_seq = Collections.to_seq _
 
 ### `Prelude.Index c k (r : ServiceRow) v | c -> k r v` и `IndexMut`
 
-Плотная индексация `c[k]` разрешается через `Index` и возвращает `Option v` в
-строке сервисов `r` (`none` для неизменяемых коллекций, `{mut s}` для
-`Local.Array.Array s a`). Функциональная зависимость `c -> k r v` однозначно
+Плотная индексация `c[k]` разрешается через `Index` и по умолчанию возвращает
+`Option v` в строке сервисов `r` (`none` для неизменяемых коллекций,
+`{mut s}` для `Local.Array.Array s a`). Для конкретных коллекций с
+доказательным чтением (`List`, `Bytes`, `Chunk`, `Buffer`, `HashMap`) `c[k]`
+адаптируется к наличию доказательства: если путь или инвариант цикла доказывает
+чтение и контекст не требует `Option v`, то `c[k]` выводит сам `v` и
+транслируется напрямую в доказательный `get`; иначе используется `Option v`.
+Функциональная зависимость `c -> k r v` однозначно
 определяет ключ, строку сервисов и тип элемента по контейнеру и исключает
 неоднозначность между позиционными и ключевыми коллекциями при проверке
 когерентности (`FLICK-C003`/`FLICK-C004`).
@@ -216,8 +221,8 @@ let check_to_seq = Collections.to_seq _
 
 - `Index` (`r = none`): `List a` (`Int -> a`), `NonEmpty a` (`Int -> a`),
   `Chunk a` (`Int -> a`), `NonEmptyChunk a` (`Int -> a`), `Bytes`
-  (`Int -> Int`), `HashMap w k v` (`k -> v`), `Ord k => OrderedMap k v`
-  (`k -> v`), `Trie v` (`String -> v`).
+  (`Int -> Int`), `Buffer m n a` (`Int -> a`), `HashMap w k v` (`k -> v`),
+  `Ord k => OrderedMap k v` (`k -> v`), `Trie v` (`String -> v`).
 - `Index` (`r = {mut s}`) и `IndexMut` (`r = {mut s}`, `e = {IndexError}`):
   `Local.Array.Array s a` (`Int -> a`).
 
@@ -228,14 +233,19 @@ let check_to_seq = Collections.to_seq _
 
 У индексируемых коллекций есть три формы чтения с разными ролями:
 
-- `values[i]` (или `List.at i values`) возвращает `Option a`: используйте,
-  когда индекс не проверен или выход за границы является ожидаемым промахом.
+- `List.at i values` (или недоказанное `values[i]`) возвращает `Option a`:
+  используйте, когда индекс не проверен или выход за границы является
+  ожидаемым промахом.
 - `values[i]?` пробрасывает `None` наружу из функции с результатом `Option`:
   удобно, когда отсутствие элемента входит в обычный сценарий, но может
   скрыть сломанный инвариант индекса под видом обычного промаха.
-- `List.get i values` возвращает сам элемент `a` там, где путь к вызову
-  доказывает `i >= 0` и `i < List.length values`, отделяя обычный промах
-  (например, пустой интервал поиска) от неверного индекса:
+- Доказанное `values[i]` или явный вызов `List.get i values` возвращает сам
+  элемент `a` там, где путь или инвариант цикла доказывает `i >= 0` и
+  `i < List.length values`, отделяя обычный промах (например, пустой интервал
+  поиска) от неверного индекса. Если контекст ожидает `Option a`
+  (`values[i] orelse d`, `match values[i] with | Some …`, `values[i]?`,
+  `values[i].?field`), `values[i]` остаётся `Option a` даже при наличии
+  доказательства:
 
 ```flick
 module App.Example exposing (..)
@@ -245,7 +255,7 @@ import List
 pick : Int -> List Int -> Int -> Int
 let pick i xs fallback =
   let n = List.length xs
-  if i >= 0 && i < n then List.get i xs else fallback
+  if i >= 0 && i < n then xs[i] else fallback
 ```
 
 Доказательное чтение `get` есть у `List`, `Bytes`, `Chunk` и `Buffer`, у каждого со своей
@@ -286,7 +296,7 @@ let binary_search target values =
   loop {
     if low >= high then break None
     let middle = low + (high - low) / 2
-    let value = List.get middle values
+    let value = values[middle]
     if value == target then break (Some middle)
     if value < target then low = middle + 1 else high = middle
   }
@@ -297,7 +307,7 @@ let binary_search target values =
 затенённые или другие коллекции, неподдерживаемые циклы (`for … do`), любое
 обратное ребро, нарушающее инвариант, или исчерпание бюджета анализа
 оставляют обязательство недоказанным и выдают `FLICK-T142`; в таких случаях
-используйте `List.at` / `values[i]`.
+используйте `List.at` / `values[i] orelse …`.
 
 Доказательство в исходном коде и удаление проверок во время выполнения —
 разные вещи: `get` сохраняет проверку границ во время выполнения и в

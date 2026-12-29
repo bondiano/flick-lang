@@ -1,0 +1,8 @@
+search: Some 4 None
+list: 20 -1
+bytes: 66 -1
+map: 8080 -1
+user: Grace none
+matrix: 3 -1
+nested: 5 99
+buffer: (42, Some 42) (-1, None)

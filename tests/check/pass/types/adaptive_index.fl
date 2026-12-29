@@ -1,0 +1,63 @@
+// Proof-adaptive tight indexing (`xs[i]`, `m[k]`): returns `v` when proved
+// and `Option v` when unproven or demanded by context.
+module App.AdaptiveIndex exposing (..)
+
+import Buffer
+import Bytes
+import Chunk
+import EqHash
+import HashMap
+import List
+
+type alias User = { name : String }
+
+list_proven : Int -> List Int -> Int
+let list_proven i xs = if i >= 0 && i < List.length xs then xs[i] else 0
+
+list_fallback : Int -> List Int -> Option Int
+let list_fallback i xs = xs[i]
+
+list_option_context_under_proof : Int -> List Int -> Int
+let list_option_context_under_proof i xs =
+  if i >= 0 && i < List.length xs then xs[i] orelse 0 else 0
+
+bytes_proven : Int -> Bytes.Bytes -> Int
+let bytes_proven i bs = if i >= 0 && i < Bytes.length bs then bs[i] else 0
+
+chunk_proven : Int -> Chunk.Chunk Int -> Int
+let chunk_proven i ch = if i >= 0 && i < Chunk.size ch then ch[i] else 0
+
+buffer_proven : Int -> Buffer.Buffer Buffer.Managed 4 Int -> Int
+let buffer_proven i buf = if i >= 0 && i < Buffer.length buf then buf[i] else 0
+
+buffer_fallback : Int -> Buffer.Buffer Buffer.Managed 4 Int -> Option Int
+let buffer_fallback i buf = buf[i]
+
+map_proven : String -> HashMap.HashMap EqHash.Canonical String Int -> Int
+let map_proven k m = if HashMap.has k m then m[k] else 0
+
+user_field_proven : Int -> List User -> String
+let user_field_proven i users = if i >= 0 && i < List.length users then users[i].name else ""
+
+binary_search_brackets : Int -> List Int -> Option Int
+let binary_search_brackets target values =
+  let mut low = 0
+  let mut high = List.length values
+  loop {
+    if low >= high then break None
+    let middle = low + (high - low) / 2
+    let value = values[middle]
+    if value == target then break (Some middle)
+    if value < target then low = middle + 1 else high = middle
+  }
+
+matrix_both_proven : Int -> Int -> List (List Int) -> Int
+let matrix_both_proven i j matrix =
+  if i >= 0 && i < List.length matrix then
+    let row = matrix[i]
+    if j >= 0 && j < List.length row then row[j] else 0
+  else
+    0
+
+nested_option_proven : Int -> List (Option Int) -> Int
+let nested_option_proven i xs = if i >= 0 && i < List.length xs then xs[i] orelse 0 else 0

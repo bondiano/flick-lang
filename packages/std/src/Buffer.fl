@@ -205,3 +205,6 @@ to_list : Buffer m n a -> List a
 let to_list b =
   match b with
   | Buffer view -> List.slice view.offset (view.offset + view.length) view.items
+
+instance Index (Buffer m n a) Int none a =
+  let index_get b i = at i b
