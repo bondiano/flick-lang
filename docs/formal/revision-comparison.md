@@ -74,7 +74,7 @@ An affected function is compared when both definitions and everything they reach
 
 - **types:** `Bool`, `Int`, `Unit`, tuples, data types without recursion, type parameters;
 - **expressions:** literals, `let` of a name, `if`, `match` without guards, `not`, `&&`, `||`, comparison and `+`, `-`, unary `-` of `Int`, `==` of `Bool` and of data types whose constructors have no fields, constructors, total calls of admitted functions;
-- **calls:** a function without a contract is unfolded. One with a contract is known by its contract in `own`, as in `flick prove`, and is unfolded in `body`: a summary does not say which value it returns. Its contract holds of `Int` arguments only, so a clause that calls it must show that each integer it passes is one.
+- **calls:** a function without a contract is unfolded. One with a contract is known by its contract in `own`, as in `flick prove`, and is unfolded in `body`: a summary does not say which value it returns. Its contract holds of `Int` arguments only, so a clause that calls it must show that each integer it passes is one. It must show the `require` clauses of the function as well: no obligation assumes a clause that does not.
 
 Anything else that an affected function reaches makes it `incomplete` with `outside-fragment`, the place and the engine's reason:
 
@@ -89,6 +89,8 @@ Anything else that an affected function reaches makes it `incomplete` with `outs
 | a guard, or a pattern in a `let` | `(n, _) if n > 0` |
 | code that exists for some targets only | a body under `when` |
 | arithmetic of a helper in a clause; in the clause itself it is allowed | `require (total a b <= 10)` where `total` adds |
+
+A method of a known instance that a clause calls is read as the clause is, as in `flick prove`, so its arithmetic is allowed there (#2831 is about that).
 
 A function with `@native` is refused although its Flick body could be read: the host code is what runs, and the comparison would not be about it (#2237 compares the two).
 

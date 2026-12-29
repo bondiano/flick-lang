@@ -256,6 +256,58 @@ fn a_clause_is_assumed_over_the_integers_and_met_as_the_program_reads_it() {
     );
 }
 
+/// Why what `f` requires cannot be assumed.
+fn not_assumed(rest: &str) -> ContractFailure {
+    let found = defined(&[(MAIN, &main_with("f", rest))]);
+    let key = found.key("App.Main", "f").expect("declared");
+    (found.reading().required(&key, "baseline")).expect_err(rest)
+}
+
+#[test]
+fn a_clause_that_reaches_arithmetic_of_a_helper_is_not_assumed() {
+    // the program wraps there, so the clause is `true` for more than it is
+    // over the integers
+    let total = "total : Int -> Int -> Int\nlet total a b = a + b + b\n\n";
+    let less = "less : Int -> Int -> Int\nlet less a b = a - b - b\n\n";
+    let turned = "turned : Int -> Int\nlet turned n = -n\n\n";
+    for (helper, clauses) in [
+        (total, &["require (total n 1 <= 10)"][..]),
+        // the first path has none and decides whether an input is allowed
+        (
+            total,
+            &["require (if n < 0 then true else total n 1 <= 10)"],
+        ),
+        (total, &["require (0 <= n)", "require (total n 1 <= 10)"]),
+        (less, &["require (0 <= less n 1)"]),
+        (turned, &["require (turned n <= 10)"]),
+    ] {
+        let why = not_assumed(&format!("{helper}{}", contracted("f", clauses, "n")));
+        let ContractFailure::Refused(refused) = why else {
+            panic!("{clauses:?}: {why:?}");
+        };
+        assert!(refused.why.contains("arithmetic inside"), "{refused:?}");
+    }
+}
+
+#[test]
+fn a_clause_that_calls_a_function_outside_its_contract_is_not_assumed() {
+    let clauses = ["require (n < 100)", "ensure (fun r -> n < r)"];
+    let part = contracted("part", &clauses, "1 + n");
+    let f = |clauses: &[&str], body: &str| format!("{part}{}", contracted("f", clauses, body));
+    let why = not_assumed(&f(&["require (part n <= 10)"], "n"));
+    assert!(
+        matches!(why, ContractFailure::Precondition { .. }),
+        "{why:?}"
+    );
+
+    let within = ["require (n < 100)", "require (part n <= 10)"];
+    let old = f(&within, "n");
+    let above = f(&within, "if 10 <= n then 0 else n");
+    assert_eq!(main_of(&old, &above), Verdict::Proved);
+    let last = main_of(&old, &f(&within, "if n == 9 then 0 else n"));
+    assert_eq!(differs(&last), witness(&["9"], "9", "0"));
+}
+
 #[test]
 fn the_baseline_alone_says_what_is_compared() {
     let f = |limit: &str, body: &str| {

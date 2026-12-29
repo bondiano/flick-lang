@@ -26,6 +26,9 @@ pub struct Difference {
 
 /// Whether `new` gives the value of `old` for all arguments that meet
 /// `assumed`, clauses over the parameters of `old`. Both have the same type.
+/// Only the arithmetic that a clause itself has may leave the range of `Int`:
+/// that of a function it calls wraps in the program, and is read here as if it
+/// did not.
 pub fn same_value(
     old: &Closed,
     new: &Closed,
@@ -87,8 +90,8 @@ pub(super) fn statement(
         params: old.params.iter().enumerate().map(named).collect(),
         result_ty: Ty::Bool,
         // The engine takes a clause over the integers, and not that each `Int`
-        // in it stays in range. A clause that is `true` for the program is
-        // true there too, so a proof covers all that the program allows.
+        // in it stays in range. One that has a value and is `true` is true
+        // there too, so a proof covers all that the contract allows.
         requires: (assumed.iter())
             .map(|clause| (clause.body.clone(), clause.body.span))
             .collect(),
