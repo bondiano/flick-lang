@@ -6,6 +6,10 @@ break programs.
 
 ## Unreleased
 
+- [`flick agent context`](docs/src/content/docs/reference/agents.md) prints
+  the signatures, types, effects and direct dependencies of a module or of one
+  declaration, without the bodies. It answers in a project with errors too and
+  marks what they leave unknown.
 - [`@specialize pure` and `@specialize sync`](docs/src/content/docs/reference/syntax.md#effect-specialization)
   need no signature of their own: Flick derives it from the general one. A
   `foreign` binding names its variant for a pure callback on one more line,

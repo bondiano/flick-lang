@@ -6,6 +6,7 @@ mod actions;
 mod complete;
 mod complete_foreign;
 mod complete_section;
+pub mod context;
 mod debug_sites;
 mod enrich;
 mod expect;
@@ -409,6 +410,8 @@ mod clause_tests;
 mod companion_tests;
 #[cfg(test)]
 mod component_hover_tests;
+#[cfg(test)]
+mod context_tests;
 #[cfg(test)]
 mod contract_hover_tests;
 #[cfg(test)]
