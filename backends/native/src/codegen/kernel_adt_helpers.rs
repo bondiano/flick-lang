@@ -346,6 +346,64 @@ impl FnLower<'_> {
         LlvmVal::new(rty, rty.zero_lit())
     }
 
+    pub(super) fn emit_array_elem_kind(&mut self, arr: &str) -> String {
+        let p = self.fw.fresh_reg("aekp");
+        let v = self.fw.fresh_reg("aek");
+        self.fw.emit(&format!(
+            "{p} = getelementptr inbounds {{ %flick_header, i32, i32, i32, i32, ptr }}, ptr {arr}, i32 0, i32 3"
+        ));
+        self.fw.emit(&format!("{v} = load i32, ptr {p}, align 4"));
+        v
+    }
+
+    pub(super) fn emit_array_data(&mut self, arr: &str) -> String {
+        let p = self.fw.fresh_reg("adatap");
+        let v = self.fw.fresh_reg("adata");
+        self.fw.emit(&format!(
+            "{p} = getelementptr inbounds {{ %flick_header, i32, i32, i32, i32, ptr }}, ptr {arr}, i32 0, i32 5"
+        ));
+        self.fw.emit(&format!("{v} = load ptr, ptr {p}"));
+        v
+    }
+
+    pub(super) fn emit_owned_backing_ptr(&mut self, oa: &str) -> String {
+        let p = self.fw.fresh_reg("oabp");
+        let v = self.fw.fresh_reg("oab");
+        self.fw.emit(&format!(
+            "{p} = getelementptr inbounds {{ %flick_header, ptr, i32, i32 }}, ptr {oa}, i32 0, i32 1"
+        ));
+        self.fw.emit(&format!("{v} = load ptr, ptr {p}"));
+        v
+    }
+
+    pub(super) fn emit_owned_start_i32(&mut self, oa: &str) -> String {
+        let p = self.fw.fresh_reg("oasp");
+        let v = self.fw.fresh_reg("oas");
+        self.fw.emit(&format!(
+            "{p} = getelementptr inbounds {{ %flick_header, ptr, i32, i32 }}, ptr {oa}, i32 0, i32 2"
+        ));
+        self.fw.emit(&format!("{v} = load i32, ptr {p}, align 4"));
+        v
+    }
+
+    pub(super) fn emit_owned_len_i32(&mut self, oa: &str) -> String {
+        let st = self.emit_owned_start_i32(oa);
+        let ep = self.fw.fresh_reg("oaep");
+        let en = self.fw.fresh_reg("oae");
+        let lt = self.fw.fresh_reg("oalt");
+        let diff = self.fw.fresh_reg("oadiff");
+        let len = self.fw.fresh_reg("oalen");
+        self.fw.emit(&format!(
+            "{ep} = getelementptr inbounds {{ %flick_header, ptr, i32, i32 }}, ptr {oa}, i32 0, i32 3"
+        ));
+        self.fw.emit(&format!("{en} = load i32, ptr {ep}, align 4"));
+        self.fw.emit(&format!("{lt} = icmp ult i32 {en}, {st}"));
+        self.fw.emit(&format!("{diff} = sub i32 {en}, {st}"));
+        self.fw
+            .emit(&format!("{len} = select i1 {lt}, i32 0, i32 {diff}"));
+        len
+    }
+
     pub(super) fn emit_owned_elem_load(
         &mut self,
         oa: &LlvmVal,
@@ -354,18 +412,12 @@ impl FnLower<'_> {
         elem_size: u32,
         elem_kind: u32,
     ) -> LlvmVal {
-        let bak = self.fw.fresh_reg("oag.b");
-        let st = self.fw.fresh_reg("oag.st");
+        let bak = self.emit_owned_backing_ptr(&oa.repr);
+        let st = self.emit_owned_start_i32(&oa.repr);
+        let idx_i32 = self.coerce(idx.clone(), LlvmType::I32);
         let abs = self.fw.fresh_reg("oag.abs");
-        self.fw.emit(&format!(
-            "{bak} = call ptr @flick_owned_backing(ptr {})",
-            oa.repr
-        ));
-        self.fw.emit(&format!(
-            "{st} = call i32 @flick_owned_start(ptr {})",
-            oa.repr
-        ));
-        self.fw.emit(&format!("{abs} = add i32 {st}, {}", idx.repr));
+        self.fw
+            .emit(&format!("{abs} = add i32 {st}, {}", idx_i32.repr));
         emit_array_element_load(
             self,
             &LlvmVal::new(LlvmType::Ptr, bak),
@@ -385,18 +437,12 @@ impl FnLower<'_> {
         elem_size: u32,
         elem_kind: u32,
     ) {
-        let bak = self.fw.fresh_reg("oas.b");
-        let st = self.fw.fresh_reg("oas.st");
+        let bak = self.emit_owned_backing_ptr(&oa.repr);
+        let st = self.emit_owned_start_i32(&oa.repr);
+        let idx_i32 = self.coerce(idx.clone(), LlvmType::I32);
         let abs = self.fw.fresh_reg("oas.abs");
-        self.fw.emit(&format!(
-            "{bak} = call ptr @flick_owned_backing(ptr {})",
-            oa.repr
-        ));
-        self.fw.emit(&format!(
-            "{st} = call i32 @flick_owned_start(ptr {})",
-            oa.repr
-        ));
-        self.fw.emit(&format!("{abs} = add i32 {st}, {}", idx.repr));
+        self.fw
+            .emit(&format!("{abs} = add i32 {st}, {}", idx_i32.repr));
         emit_array_element_store(
             self,
             &LlvmVal::new(LlvmType::Ptr, bak),

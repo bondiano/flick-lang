@@ -360,33 +360,121 @@ fn wide_terminals_detail_the_selected_instruction_and_its_targets() {
 }
 
 #[test]
-fn transitions_settle_into_the_frame_the_view_draws() {
+fn opening_and_mode_switches_do_not_animate_while_actions_sweep_and_flash() {
     let view = fixture();
     let mut model = Model::new(&view);
     let mut terminal = Terminal::new(TestBackend::new(130, 22)).expect("test terminal");
     let still = frame(&mut terminal, &mut model, None);
 
+    // opening has no coalesce transition
     let mut motion = Motion::new(true);
     let start = Instant::now();
     let opening = frame(&mut terminal, &mut model, Some((&mut motion, start)));
-    assert_ne!(opening, still, "the inspector opens with a transition");
-    let later = start + Duration::from_secs(1);
-    let settled = frame(&mut terminal, &mut model, Some((&mut motion, later)));
+    assert_eq!(
+        opening, still,
+        "opening the bytecode inspector has no coalesce"
+    );
     assert!(!motion.running());
-    assert_eq!(settled, still);
 
-    // following a reference sweeps the row it lands on, then settles too
+    // switching modes (Metrics / Pools / Text / Code) has no transition
     motion.before(&model);
-    press(&mut model, KeyCode::Down);
-    press(&mut model, KeyCode::Enter);
-    assert!(motion.running());
-    let landed = later + Duration::from_millis(1);
-    frame(&mut terminal, &mut model, Some((&mut motion, landed)));
-    let still = frame(&mut terminal, &mut model, None);
-    let done = landed + Duration::from_secs(1);
-    let settled = frame(&mut terminal, &mut model, Some((&mut motion, done)));
+    press(&mut model, KeyCode::Char('m'));
+    let still_metrics = frame(&mut terminal, &mut model, None);
+    let switched = frame(&mut terminal, &mut model, Some((&mut motion, start)));
+    assert_eq!(switched, still_metrics, "mode switch renders immediately");
     assert!(!motion.running());
-    assert_eq!(settled, still);
+    motion.before(&model);
+    press(&mut model, KeyCode::Char('m'));
+    frame(&mut terminal, &mut model, Some((&mut motion, start)));
+    assert!(!motion.running());
+
+    // cycling references with `]` flashes the notice and details target
+    press(&mut model, KeyCode::Down);
+    motion.before(&model);
+    press(&mut model, KeyCode::Char(']'));
+    let still_cycled = frame(&mut terminal, &mut model, None);
+    let flashed = frame(&mut terminal, &mut model, Some((&mut motion, start)));
+    assert_ne!(flashed, still_cycled, "cycling references flashes target");
+    let t1 = start + Duration::from_secs(1);
+    assert_eq!(
+        frame(&mut terminal, &mut model, Some((&mut motion, t1))),
+        still_cycled
+    );
+    assert!(!motion.running());
+
+    // following a reference sweeps left-to-right; Backspace sweeps right-to-left
+    motion.before(&model);
+    press(&mut model, KeyCode::Enter);
+    let still_jumped = frame(&mut terminal, &mut model, None);
+    let forward = frame(&mut terminal, &mut model, Some((&mut motion, t1)));
+    assert_ne!(
+        forward, still_jumped,
+        "following a reference sweeps the row"
+    );
+    let t2 = t1 + Duration::from_secs(1);
+    assert_eq!(
+        frame(&mut terminal, &mut model, Some((&mut motion, t2))),
+        still_jumped
+    );
+
+    motion.before(&model);
+    press(&mut model, KeyCode::Backspace);
+    let still_back = frame(&mut terminal, &mut model, None);
+    let back = frame(&mut terminal, &mut model, Some((&mut motion, t2)));
+    assert_ne!(back, still_back, "Backspace sweeps in reverse");
+    let t3 = t2 + Duration::from_secs(1);
+    assert_eq!(
+        frame(&mut terminal, &mut model, Some((&mut motion, t3))),
+        still_back
+    );
+
+    // toggling scope flashes the scope badge without coalescing the body
+    motion.before(&model);
+    press(&mut model, KeyCode::Char('a'));
+    let still_scope = frame(&mut terminal, &mut model, None);
+    let scope_flash = frame(&mut terminal, &mut model, Some((&mut motion, t3)));
+    assert_ne!(scope_flash, still_scope, "scope toggle flashes its badges");
+    let t4 = t3 + Duration::from_secs(1);
+    assert_eq!(
+        frame(&mut terminal, &mut model, Some((&mut motion, t4))),
+        still_scope
+    );
+
+    // finding a function with `/` sweeps the matched function row
+    press(&mut model, KeyCode::Char('/'));
+    for ch in "helper".chars() {
+        press(&mut model, KeyCode::Char(ch));
+    }
+    motion.before(&model);
+    press(&mut model, KeyCode::Enter);
+    let still_found = frame(&mut terminal, &mut model, None);
+    let found_sweep = frame(&mut terminal, &mut model, Some((&mut motion, t4)));
+    assert_ne!(
+        found_sweep, still_found,
+        "search hit sweeps matched function"
+    );
+    let t5 = t4 + Duration::from_secs(1);
+    assert_eq!(
+        frame(&mut terminal, &mut model, Some((&mut motion, t5))),
+        still_found
+    );
+    assert!(!motion.running());
+
+    // profile flip flashes the profile badge
+    let prefs = model.preferences();
+    motion.before(&model);
+    let mut release_view = fixture();
+    release_view.release = true;
+    let mut release_model = Model::with_preferences(&release_view, &prefs);
+    let still_rel = frame(&mut terminal, &mut release_model, None);
+    let rel_flash = frame(&mut terminal, &mut release_model, Some((&mut motion, t5)));
+    assert_ne!(rel_flash, still_rel, "profile switch flashes Release badge");
+    let t6 = t5 + Duration::from_secs(1);
+    assert_eq!(
+        frame(&mut terminal, &mut release_model, Some((&mut motion, t6))),
+        still_rel
+    );
+    assert!(!motion.running());
 }
 
 #[test]

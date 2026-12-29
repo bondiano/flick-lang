@@ -44,6 +44,7 @@ flick_utf16_t *flick_utf16_quote_json(const flick_utf16_t *str);
 flick_array_t *flick_array_concat_owned(flick_array_t *lhs, const flick_array_t *rhs);
 void flick_array_set_len(flick_array_t *arr, uint32_t new_len);
 void flick_array_set_box(flick_array_t *arr, flick_elem_box_fn elem_box);
+void flick_array_set_unbox(flick_array_t *arr, flick_elem_unbox_fn elem_unbox);
 
 /* Fast dense list kernels (`runtime/src/list_ops.c`). */
 flick_array_t *flick_list_range_i32(int32_t start, int32_t end);
@@ -69,6 +70,7 @@ int32_t flick_f64_to_i32_wrap(double x);
 double flick_f64_log(double x);
 double flick_f64_round(double x);
 int32_t flick_hash_f64(double x);
+flick_array_t *flick_list_concat(const flick_array_t *xss);
 
 #ifdef __cplusplus
 }

@@ -129,6 +129,14 @@ impl FnLower<'_> {
                     return Ok(fast);
                 }
                 if !has_arg_first
+                    && matches!(head.kind, SpecExprKind::CallDirect { .. })
+                    && let Some(fast) = self.try_lower_owned_slice_direct_call(
+                        target, dicts, &args, expr, &sig, live_after,
+                    )?
+                {
+                    return Ok(fast);
+                }
+                if !has_arg_first
                     && let Some(fast) = self.try_lower_list_or_bigint_direct_call(
                         target, dicts, &args, expr, &sig, live_after,
                     )?

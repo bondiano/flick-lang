@@ -180,3 +180,58 @@ fn parallel_reduce_runs_on_vm_1308() {
     );
     assert_eq!(String::from_utf8_lossy(&run.stdout), EXPECTED_STDOUT);
 }
+
+#[test]
+#[ignore = "runs Native LLVM execution at W=1 and W=4; run `just e2e-tests`"]
+fn parallel_reduce_runs_on_native_2569() {
+    let manifest = APP.replace(
+        "[tools]\n",
+        "[tools]\n\"flick/native\" = [\"opt\", \"llc\", \"clang\"]\n",
+    );
+    let root = project(
+        "parallel_reduce_2569_native",
+        &[
+            ("flick.toml", manifest.as_str()),
+            ("src/App/Main.fl", MAIN_FL),
+        ],
+    );
+    if !common::has_llvm_native_tools() {
+        let ir = flick_in(
+            &root,
+            &[
+                "build",
+                "--target",
+                "native",
+                "--ir-only",
+                "--out-dir",
+                "dist",
+            ],
+        );
+        assert!(
+            ir.status.success(),
+            "native --ir-only build failed:\n{}",
+            String::from_utf8_lossy(&ir.stderr)
+        );
+        return;
+    }
+    let build = flick_in(&root, &["build", "--target", "native", "--out-dir", "dist"]);
+    assert!(
+        build.status.success(),
+        "native build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    for workers in ["1", "4"] {
+        let run = Command::new(root.join("dist/flick-main"))
+            .env("FLICK_MAX_WORKERS", workers)
+            .current_dir(&root)
+            .output()
+            .expect("native binary executes");
+        assert!(
+            run.status.success(),
+            "native W={workers} failed:\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&run.stdout), EXPECTED_STDOUT);
+    }
+}

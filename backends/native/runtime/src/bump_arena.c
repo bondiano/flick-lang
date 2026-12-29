@@ -504,7 +504,7 @@ flick_array_t *flick_bump_arena_array_new(
     if (arr == NULL) return NULL;
     arr->len = len; arr->elem_size = elem_size; arr->elem_kind = elem_kind;
     arr->cap = cap; arr->data = ((uint8_t *)arr) + hdr_bytes; arr->owner = NULL;
-    arr->elem_drop = arr->elem_retain = NULL; arr->elem_box = NULL; arr->field_keys = NULL;
+    arr->elem_drop = arr->elem_retain = NULL; arr->elem_box = NULL; arr->elem_unbox = NULL; arr->field_keys = NULL;
     if (elem_kind == (uint32_t)FLICK_ELEM_PTR && payload_bytes > 0u) ba_memzero(arr->data, payload_bytes);
     return arr;
 }

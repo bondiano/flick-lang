@@ -4,6 +4,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "flick_native_effect.h"
 #include "flick_par_internal.h"
+#include "flick_par_pool.h"
 
 #ifndef __wasm__
 #include <pthread.h>
@@ -108,7 +109,9 @@ uint64_t flick_par_lazy_force(void *lazy_ptr) {
                 pthread_cond_broadcast(&lz->cv);
                 continue;
             }
+            flick_par_pool_enter_blocking();
             pthread_cond_wait(&lz->cv, &lz->mu);
+            flick_par_pool_leave_blocking();
             continue;
         }
         lz->state = 1;
@@ -420,12 +423,16 @@ uint64_t flick_par_deferred_await(flick_par_deferred_t *d) {
     if (d == NULL) return 0u;
     (void)pthread_once(&g_sig_once, flick_install_shutdown_signals);
     pthread_mutex_lock(&d->mu);
-    while (!d->done && !g_shutdown_requested && flick_par_fiber_is_interrupted() == 0) {
-        struct timespec ts;
-        clock_gettime(CLOCK_REALTIME, &ts);
-        ts.tv_nsec += 10000000L;
-        if (ts.tv_nsec >= 1000000000L) { ts.tv_sec += 1; ts.tv_nsec -= 1000000000L; }
-        (void)pthread_cond_timedwait(&d->cv, &d->mu, &ts);
+    if (!d->done && !g_shutdown_requested && flick_par_fiber_is_interrupted() == 0) {
+        flick_par_pool_enter_blocking();
+        while (!d->done && !g_shutdown_requested && flick_par_fiber_is_interrupted() == 0) {
+            struct timespec ts;
+            clock_gettime(CLOCK_REALTIME, &ts);
+            ts.tv_nsec += 10000000L;
+            if (ts.tv_nsec >= 1000000000L) { ts.tv_sec += 1; ts.tv_nsec -= 1000000000L; }
+            (void)pthread_cond_timedwait(&d->cv, &d->mu, &ts);
+        }
+        flick_par_pool_leave_blocking();
     }
     int32_t done = d->done, failed = d->failed;
     uint64_t bits = d->bits; uint32_t is_ptr = d->is_ptr;

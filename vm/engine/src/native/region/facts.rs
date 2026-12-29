@@ -108,6 +108,8 @@ impl RegionFacts {
                 unknown.extend(closures_made(function));
             }
         }
+        // a list function applies them to its items
+        unknown.extend(bytecode.binary_closures.values());
         unknown.extend(plan.entries.iter().map(|entry| entry.code));
         if sorting(bytecode, &plan.functions).is_some() {
             unknown.extend(bytecode.binary_closures.values());

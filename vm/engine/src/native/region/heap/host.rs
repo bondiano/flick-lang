@@ -6,7 +6,7 @@ use flick_vm_core::DictLabelId;
 use flick_vm_core::flat::{DictShapeId, FieldId, FlatHeap, FlatVal, ShapeId};
 
 use super::numbers::{self, NumberOp};
-use super::{module, texts};
+use super::{closures, texts};
 use crate::opcode::Prepared as EnginePrepared;
 
 /// The imports of a region module, named after these functions. The values are
@@ -45,7 +45,7 @@ impl RegionHost {
     pub fn closure_code(&self, code: i32) -> i32 {
         (self.codes.get(&code.cast_unsigned()))
             .and_then(|&code| i32::try_from(code).ok())
-            .unwrap_or(module::NO_CODE.cast_signed())
+            .unwrap_or(closures::NO_CODE.cast_signed())
     }
 
     /// Makes room for `cap` more words at the end of `heap`; 0 when it has none.

@@ -9,8 +9,7 @@ use flick_vm_core::flat::{FlatHeap, FlatVal, intern_tag};
 use super::flat_hamt::lookup_bucket;
 use super::flat_hamt_hash::{
     MAP_TAG_NAME, SET_TAG_NAME, alloc_option_none, alloc_option_some, alloc_tagged_checked,
-    extract_collection, flat_charge, flat_equal, flat_hash, read_tuple_2, slice_vals, to_u32,
-    unsupported,
+    extract_collection, flat_charge, flat_equal, flat_hash, to_u32, tuple_fields, unsupported,
 };
 use super::flat_hamt_tree::{
     CollisionPolicy, EditMode, InsertOp, NodeUpdate, find_leaf, insert_node, remove_node,
@@ -252,9 +251,9 @@ pub(super) fn session_set_bucket(
     let (token, _, _, root, size) = active_meta(heap, sess)?;
     let hash = to_u32(hash_val.as_int().ok_or(Error::ExpectedInt)?);
     let delta = delta_val.as_int().ok_or(Error::ExpectedInt)?;
-    let items = slice_vals(heap, bucket)?;
-    flat_charge(fuel, items.len())?;
-    let upd = if items.is_empty() {
+    let (_, _, len) = heap.list_view(bucket)?;
+    flat_charge(fuel, len)?;
+    let upd = if len == 0 {
         remove_node(
             heap,
             root,
@@ -266,10 +265,8 @@ pub(super) fn session_set_bucket(
             fuel,
         )?
     } else {
-        let mut pairs = Vec::with_capacity(items.len());
-        for item in items {
-            pairs.push(read_tuple_2(heap, item)?);
-        }
+        let pairs = tuple_fields(heap, bucket)?;
+        let pairs: Vec<_> = pairs.into_iter().map(|[key, val]| (key, val)).collect();
         insert_node(
             heap,
             root,

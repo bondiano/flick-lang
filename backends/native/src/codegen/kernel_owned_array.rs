@@ -260,8 +260,9 @@ impl FnLower<'_> {
                     "{en} = call i32 @flick_owned_end(ptr {})",
                     evaled[0].repr
                 ));
+                let mid_arg = self.coerce(evaled[1].clone(), LlvmType::I32);
                 self.fw
-                    .emit(&format!("{mid} = add i32 {st}, {}", evaled[1].repr));
+                    .emit(&format!("{mid} = add i32 {st}, {}", mid_arg.repr));
                 let bak_val = LlvmVal::new(LlvmType::Ptr, bak.clone());
                 emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &bak_val);
                 emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &bak_val);
@@ -367,21 +368,13 @@ impl FnLower<'_> {
             }
             "ownedArraySliceLength" if evaled.len() == 1 => {
                 self.rt.require_array(self.mw);
-                let len = self.fw.fresh_reg("oslen");
-                self.fw.emit(&format!(
-                    "{len} = call i32 @flick_owned_len(ptr {})",
-                    evaled[0].repr
-                ));
+                let len = self.emit_owned_len_i32(&evaled[0].repr);
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[0]);
                 Some(LlvmVal::new(LlvmType::I32, len))
             }
             "ownedArraySliceOffset" if evaled.len() == 1 => {
                 self.rt.require_array(self.mw);
-                let off = self.fw.fresh_reg("osoff");
-                self.fw.emit(&format!(
-                    "{off} = call i32 @flick_owned_start(ptr {})",
-                    evaled[0].repr
-                ));
+                let off = self.emit_owned_start_i32(&evaled[0].repr);
                 emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[0]);
                 Some(LlvmVal::new(LlvmType::I32, off))
             }

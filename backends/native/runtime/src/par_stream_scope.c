@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "flick_native_effect.h"
 #include "flick_par_internal.h"
+#include "flick_par_pool.h"
 
 #ifndef __wasm__
 #include <pthread.h>
@@ -144,7 +145,11 @@ int flick_par_stream_bcast_next(
     bcast_hub_t *h = (bcast_hub_t *)it->node->aux_ptr;
     size_t *pos = (size_t *)it->ext;
     pthread_mutex_lock(&h->mu);
-    while (*pos >= h->len && !h->done) pthread_cond_wait(&h->cv, &h->mu);
+    if (*pos >= h->len && !h->done) {
+        flick_par_pool_enter_blocking();
+        while (*pos >= h->len && !h->done) pthread_cond_wait(&h->cv, &h->mu);
+        flick_par_pool_leave_blocking();
+    }
     if (*pos < h->len) {
         uint64_t v = sc_ret(h->items[(*pos)++], h->elem_is_ptr);
         pthread_mutex_unlock(&h->mu);

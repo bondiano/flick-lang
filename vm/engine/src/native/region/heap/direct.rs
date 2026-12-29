@@ -46,27 +46,55 @@ fn direct(
 ) -> Option<Vec<Instr>> {
     match instr {
         Instr::CallDirect(op) if holds(bytecode, constants, op) && op.hit_pc > pc + 1 => {
-            Some(vec![
-                Instr::Call {
-                    dst: op.dsts[0],
-                    code: op.code,
-                    args: op.args.clone(),
-                },
-                Instr::Jump { target: op.hit_pc },
-            ])
-        }
-        Instr::TailCallDirect(op) if holds(bytecode, constants, op) => {
-            Some(vec![Instr::TailCall {
+            let call = list_function(bytecode, op).unwrap_or_else(|| Instr::Call {
                 dst: op.dsts[0],
                 code: op.code,
                 args: op.args.clone(),
-            }])
+            });
+            Some(vec![call, Instr::Jump { target: op.hit_pc }])
+        }
+        Instr::TailCallDirect(op) if holds(bytecode, constants, op) => {
+            let value = op.dsts[0];
+            let in_place = list_function(bytecode, op).filter(|_| op.hit_pc > pc + 1);
+            Some(match in_place {
+                Some(call) => vec![call, Instr::Return { value }],
+                None => vec![Instr::TailCall {
+                    dst: value,
+                    code: op.code,
+                    args: op.args.clone(),
+                }],
+            })
         }
         // the body is here already, and nothing but a debugger refuses it
         Instr::CallDirect(_)
         | Instr::TailCallDirect(_)
         | Instr::TryCall(_)
         | Instr::GuardInlined { callee: None, .. } => Some(vec![Instr::Jump { target: pc + 1 }]),
+        _ => None,
+    }
+}
+
+/// The list function that is all `op` calls. In its place the closure it gets is
+/// known more often.
+fn list_function(bytecode: &EnginePrepared, op: &DirectCallOp) -> Option<Instr> {
+    let function = &bytecode.functions[op.code];
+    match function.instructions.as_slice() {
+        [
+            Instr::ListCb {
+                dst,
+                op: list,
+                args,
+            },
+            Instr::Return { value },
+        ] if dst == value => {
+            let given =
+                |slot| Some(op.args[function.params.iter().position(|param| param == slot)?]);
+            Some(Instr::ListCb {
+                dst: op.dsts[0],
+                op: *list,
+                args: args.iter().map(given).collect::<Option<_>>()?,
+            })
+        }
         _ => None,
     }
 }

@@ -8,10 +8,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use flick_backend_support::specialize::arena_infer::FnArenaPlan;
 use flick_backend_support::specialize::loop_range::{
-    InlineOpBody, LoopRangeProof, prove_while_loop_invariant,
+    InlineOpBody, LoopRangeProof, prove_self_tail_invariant, prove_while_loop_invariant,
 };
-use flick_backend_support::specialize::{SpecExpr, SpecExprKind, SpecPat, SpecStmt};
+use flick_backend_support::specialize::{
+    SpecExpr, SpecExprKind, SpecPat, SpecStmt, SpecializedDef, SymbolId,
+};
 
 /// Returns `true` if `expr` contains a `LoopExit` (`break`/`continue`), which needs
 /// the full `ControlLoop` jump table rather than a simple range-guarded `while`.
@@ -57,8 +60,11 @@ pub(super) fn expr_has_loop_exit(expr: &SpecExpr) -> bool {
 }
 
 use super::CodegenError;
-use super::expr::FnLower;
+use super::expr::{FnLower, TailContext};
+use super::expr_pat_bind::bind_def_params;
+use super::numeric::LlvmVal;
 use super::ownership::emit_release_val;
+use super::tail_trampoline::FnSig;
 use super::types::LlvmType;
 
 impl FnLower<'_> {
@@ -176,6 +182,106 @@ impl FnLower<'_> {
         }
 
         self.fw.start_block(&lbl_done);
+        Ok(true)
+    }
+
+    /// Emits a single-entry-guarded dual-header `LoopSelf` body for a self-tail-recursive
+    /// function with a proven bounded non-negative `Int` parameter invariant (`#2535`).
+    pub(super) fn try_emit_range_guarded_self_tail(
+        &mut self,
+        sym: &SymbolId,
+        def: &SpecializedDef,
+        sig: &FnSig,
+        body: &SpecExpr,
+        fn_arena: Option<&FnArenaPlan>,
+    ) -> Result<bool, CodegenError> {
+        if !self.range_opt_enabled || self.is_fallback_abi() {
+            return Ok(false);
+        }
+        let SpecExprKind::Lambda { params, .. } = &def.body.kind else {
+            return Ok(false);
+        };
+        if params.len() != sig.params.len() {
+            return Ok(false);
+        }
+        let param_names: Vec<Option<&str>> = params
+            .iter()
+            .zip(&sig.params)
+            .map(|(p, (_, pty))| match (&p.pat, pty) {
+                (SpecPat::Bind(name), LlvmType::I32) => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
+        let Some((param_idx, proof)) = prove_self_tail_invariant(sym, &param_names, body) else {
+            return Ok(false);
+        };
+        let param_slots: Vec<(String, LlvmType)> = sig
+            .params
+            .iter()
+            .enumerate()
+            .map(|(i, (_, pty))| (format!("%tparam.{i}"), *pty))
+            .collect();
+
+        self.fw.start_block("entry");
+        self.init_fn_arena(fn_arena);
+        for (idx, (slot, pty)) in param_slots.iter().enumerate() {
+            self.fw.emit(&format!("{slot} = alloca {}", pty.ir_name()));
+            self.fw
+                .emit(&format!("store {} %p.{idx}, ptr {slot}", pty.ir_name()));
+        }
+        let ok_reg = emit_entry_range_guard(&mut self.fw, &format!("%p.{param_idx}"), &proof);
+        self.fw.emit_term(&format!(
+            "br i1 {ok_reg}, label %tail.fast, label %tail.slow"
+        ));
+
+        let saved_branch_site = self.next_branch_site;
+        let saved_match_site = self.next_match_site;
+
+        // 1. Proven bounded fast self-tail loop (`urem` + justified `nsw`/`nuw`).
+        self.active_range_proof = Some(proof);
+        self.tail_ctx = TailContext::LoopSelf {
+            self_sym: sym.clone(),
+            header_lbl: "tail.fast".into(),
+            param_slots: param_slots.clone(),
+        };
+        self.fw.start_block("tail.fast");
+        let mut fast_vals = Vec::with_capacity(sig.params.len());
+        for (idx, ((_, pty), (slot, _))) in sig.params.iter().zip(&param_slots).enumerate() {
+            let reg = format!("%pvf.{idx}");
+            self.fw
+                .emit(&format!("{reg} = load {}, ptr {slot}", pty.ir_name()));
+            fast_vals.push(LlvmVal::new(*pty, reg));
+        }
+        bind_def_params(self, def, sig, &fast_vals)?;
+        self.lower_tail(body, sig.ret)?;
+
+        // 2. Reachable signed wrapping fallback self-tail loop.
+        self.active_range_proof = None;
+        self.locals.clear();
+        self.owned.clear();
+        self.vars.clear();
+        self.borrowed_locals.clear();
+        self.direct_closures.clear();
+        self.arena_locals.clear();
+        self.boxed_params.clear();
+        self.local_lambda_abis.clear();
+        self.next_branch_site = saved_branch_site;
+        self.next_match_site = saved_match_site;
+        self.tail_ctx = TailContext::LoopSelf {
+            self_sym: sym.clone(),
+            header_lbl: "tail.slow".into(),
+            param_slots: param_slots.clone(),
+        };
+        self.fw.start_block("tail.slow");
+        let mut slow_vals = Vec::with_capacity(sig.params.len());
+        for (idx, ((_, pty), (slot, _))) in sig.params.iter().zip(&param_slots).enumerate() {
+            let reg = format!("%pvs.{idx}");
+            self.fw
+                .emit(&format!("{reg} = load {}, ptr {slot}", pty.ir_name()));
+            slow_vals.push(LlvmVal::new(*pty, reg));
+        }
+        bind_def_params(self, def, sig, &slow_vals)?;
+        self.lower_tail(body, sig.ret)?;
         Ok(true)
     }
 }

@@ -24,27 +24,61 @@ use super::opt_synth::{
     MAX_BINARY_CLOSURE_FUNCTIONS, MAX_DIRECT_FUNCTIONS, can_synth, register_synth_function,
 };
 
-/// Collects globals whose initializer is a pure captureless closure
-/// (`[Closure { captures: [] }, Return]`), safe to hoist outside `session_mode`.
-pub(super) fn collect_static_closure_globals(
-    prepared: &Prepared,
-    session_mode: bool,
-) -> BTreeSet<usize> {
-    let mut set = BTreeSet::new();
-    if session_mode {
-        return set;
-    }
-    for g in 0..prepared.globals.len() {
-        if match_static_global_closure(prepared, g).is_some() {
-            set.insert(g);
-        }
-    }
-    set
+/// What can run before the parts of a curried call that come before it, as it neither
+/// fails nor does anything that code can see.
+#[derive(Default)]
+pub(super) struct Hoistable {
+    /// The globals whose initializer only makes a closure without captures.
+    globals: BTreeSet<usize>,
+    /// The helpers that only such instructions make up, as those for an `if` between
+    /// the arguments.
+    helpers: BTreeSet<usize>,
 }
 
-pub(super) fn is_hoistable_arg(instr: &Instr, static_globals: &BTreeSet<usize>) -> bool {
-    is_hoistable_arg_instr(instr)
-        || matches!(instr, Instr::Global { global, .. } if static_globals.contains(global))
+impl Hoistable {
+    /// Code of a session can be replaced, so nothing is known about its functions.
+    pub(super) fn of(prepared: &Prepared, session_mode: bool) -> Self {
+        let mut hoistable = Self::default();
+        if session_mode {
+            return hoistable;
+        }
+        let is_static = |global: &usize| match_static_global_closure(prepared, *global).is_some();
+        hoistable.globals = (0..prepared.globals.len()).filter(is_static).collect();
+        loop {
+            let known = hoistable.helpers.len();
+            for (code, function) in prepared.functions.iter().enumerate() {
+                // one that calls itself never gets there
+                if function.debug.joins_caller
+                    && !hoistable.helpers.contains(&code)
+                    && (function.instructions.iter()).all(|instr| hoistable.admits_in_helper(instr))
+                {
+                    hoistable.helpers.insert(code);
+                }
+            }
+            if hoistable.helpers.len() == known {
+                return hoistable;
+            }
+        }
+    }
+
+    pub(super) fn admits(&self, instr: &Instr) -> bool {
+        match instr {
+            Instr::Global { global, .. } => self.globals.contains(global),
+            Instr::Call { code, .. } => self.helpers.contains(code),
+            _ => is_hoistable_arg_instr(instr),
+        }
+    }
+
+    fn admits_in_helper(&self, instr: &Instr) -> bool {
+        match instr {
+            Instr::TailCall { code, .. } => self.helpers.contains(code),
+            Instr::Branch { .. }
+            | Instr::CompareBranch { .. }
+            | Instr::Jump { .. }
+            | Instr::Return { .. } => true,
+            _ => self.admits(instr),
+        }
+    }
 }
 
 pub(super) fn synth_chain_entry(
@@ -54,6 +88,10 @@ pub(super) fn synth_chain_entry(
     next_ir: &mut CodeId,
     created: &mut usize,
 ) -> Option<usize> {
+    let key = (chain.entry_code, chain.outer_caps);
+    if let Some(&known) = prepared.binary_closures.get(&key) {
+        return Some(known);
+    }
     if *created >= MAX_DIRECT_FUNCTIONS || !can_synth(prepared, 1) {
         return None;
     }
@@ -68,7 +106,7 @@ pub(super) fn synth_chain_entry(
 /// comparator closures when `prepared` executes [`Instr::ListSortBy`].
 pub(super) fn populate_binary_closures(
     prepared: &mut Prepared,
-    known_local_directs: &BTreeMap<(usize, usize), usize>,
+    known_directs: &BTreeMap<(usize, usize), usize>,
     session_mode: bool,
     next_ir: &mut CodeId,
 ) {
@@ -111,7 +149,7 @@ pub(super) fn populate_binary_closures(
         {
             continue;
         }
-        if let Some(&direct_code) = known_local_directs.get(&(entry_code, outer_caps))
+        if let Some(&direct_code) = known_directs.get(&(entry_code, outer_caps))
             && prepared
                 .functions
                 .get(direct_code)
@@ -219,7 +257,6 @@ fn match_pool_binary_call(
     if apply_pc == 0 || jump_targets.contains(&apply_pc) {
         return None;
     }
-    let empty = BTreeSet::new();
     let (end_pc, hoisted_pcs, _chain_pcs, args, result_dst, true) = match_curried_call_site(
         &func.instructions,
         apply_pc - 1,
@@ -228,7 +265,7 @@ fn match_pool_binary_call(
         2,
         jump_targets,
         fallback_pcs,
-        &empty,
+        &Hoistable::default(),
     )?
     else {
         return None;

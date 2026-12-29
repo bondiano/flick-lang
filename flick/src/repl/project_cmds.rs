@@ -4,13 +4,19 @@ use std::io::{self, BufRead, Write};
 
 use super::dispatch::{finish_response, record_error, write_notices};
 use super::engine::{ReloadMode, ReloadOutcome, ReplEngine};
+use super::spinner::{WaitSpinner, with_spinner};
 use super::{DispatchOutcome, DispatchState};
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "REPL project command dispatch state"
+)]
 pub(crate) fn dispatch_project_command<E, WOut, WErr>(
     engine: &mut E,
     cmd: &str,
     rest: &str,
     confirm_reader: Option<&mut dyn BufRead>,
+    spinner: WaitSpinner,
     state: &mut DispatchState,
     stdout: &mut WOut,
     stderr: &mut WErr,
@@ -27,7 +33,7 @@ where
                 stderr.flush()?;
                 return Ok(record_error(state));
             }
-            let response = engine.load_file(rest);
+            let response = with_spinner(spinner, "loading", || engine.load_file(rest));
             finish_response(engine, response, None, state, stdout, stderr)
         }
         ":module" => {
@@ -48,12 +54,13 @@ where
                 stderr.flush()?;
                 return Ok(record_error(state));
             };
-            dispatch_reload(engine, mode, confirm_reader, state, stdout, stderr)
+            dispatch_reload(engine, mode, confirm_reader, spinner, state, stdout, stderr)
         }
         ":reload!" => dispatch_reload(
             engine,
             ReloadMode::ForceFull,
             confirm_reader,
+            spinner,
             state,
             stdout,
             stderr,
@@ -64,7 +71,7 @@ where
                 stderr.flush()?;
                 return Ok(record_error(state));
             }
-            let response = engine.redef(rest);
+            let response = with_spinner(spinner, "redefining", || engine.redef(rest));
             finish_response(engine, response, None, state, stdout, stderr)
         }
         ":migrate" => {
@@ -80,7 +87,7 @@ where
                 stderr.flush()?;
                 return Ok(record_error(state));
             }
-            let response = engine.migrate(cell, expr);
+            let response = with_spinner(spinner, "migrating", || engine.migrate(cell, expr));
             finish_response(engine, response, None, state, stdout, stderr)
         }
         _ => Ok(DispatchOutcome::Continue),
@@ -91,6 +98,7 @@ fn dispatch_reload<E, WOut, WErr>(
     engine: &mut E,
     mode: ReloadMode,
     confirm_reader: Option<&mut dyn BufRead>,
+    spinner: WaitSpinner,
     state: &mut DispatchState,
     stdout: &mut WOut,
     stderr: &mut WErr,
@@ -100,7 +108,7 @@ where
     WOut: Write,
     WErr: Write,
 {
-    match engine.reload(mode) {
+    match with_spinner(spinner, "reloading", || engine.reload(mode)) {
         ReloadOutcome::Unchanged => {
             writeln!(stdout, "no changes to reload")?;
             stdout.flush()?;
@@ -128,7 +136,9 @@ where
                 stderr.flush()?;
                 return Ok(DispatchOutcome::Continue);
             }
-            match engine.reload(ReloadMode::ForceFull) {
+            match with_spinner(spinner, "reloading", || {
+                engine.reload(ReloadMode::ForceFull)
+            }) {
                 ReloadOutcome::FullReloaded {
                     summary, notices, ..
                 } => {

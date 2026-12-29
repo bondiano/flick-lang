@@ -13,6 +13,7 @@ pub struct FuncWriter {
     entry_pos: Option<usize>,
     pub current_block: String,
     pub terminated: bool,
+    ip_ctr_slot: Option<String>,
 }
 
 impl FuncWriter {
@@ -26,6 +27,7 @@ impl FuncWriter {
             entry_pos: None,
             current_block: "entry".into(),
             terminated: false,
+            ip_ctr_slot: None,
         }
     }
 
@@ -92,6 +94,19 @@ impl FuncWriter {
     /// Emits an explicitly aligned `alloca` hoisted to the top of the `entry:` block.
     pub fn emit_alloca_aligned(&mut self, reg: &str, ty: &str, align: u32) {
         let _ = writeln!(self.allocas, "  {reg} = alloca {ty}, align {align}");
+    }
+
+    /// Lazily allocates and zero-initializes the per-function cooperative
+    /// interruption stride counter in the `entry:` block.
+    pub fn get_or_init_ip_ctr(&mut self) -> String {
+        if let Some(ref slot) = self.ip_ctr_slot {
+            return slot.clone();
+        }
+        let reg = self.fresh_reg("ip.ctr");
+        let _ = writeln!(self.allocas, "  {reg} = alloca i32, align 4");
+        let _ = writeln!(self.allocas, "  store i32 0, ptr {reg}, align 4");
+        self.ip_ctr_slot = Some(reg.clone());
+        reg
     }
 
     pub fn emit_term(&mut self, line: &str) {

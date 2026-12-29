@@ -402,6 +402,7 @@ pub(super) fn prepare_inner(
         pure_unit_arms: BTreeMap::new(),
         binary_closures: BTreeMap::new(),
         c_structs: program.c_structs.clone(),
+        sole_tags: program.sole_tags.clone(),
         arena_plans: BTreeMap::new(),
         arena_report: VmArenaReport::default(),
         flat_tables: super::flat_tables::FlatPreparedTables::default(),
