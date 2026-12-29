@@ -43,7 +43,7 @@ pub use host_callbacks::{ConsoleSink, HostCallbacks, HostFetchRequest, HostFetch
 pub use primitives::{
     DirectCbStep, DirectSortStep, FlatDirectCbStep, FlatDirectSortStep, FlatListCbState,
     FlatListCbStep, FlatListSortState, FlatListSortStep, ListCbState, ListCbStep, ListSortState,
-    ListSortStep, is_metered_primitive, parse_float, parse_number, resume_direct_sort_by,
+    ListSortStep, SORT_RUN, is_metered_primitive, parse_float, parse_number, resume_direct_sort_by,
     resume_list_cb, resume_list_cb_on, resume_sort_by, resume_sort_by_on, show_value,
     start_list_cb, start_list_cb_on, start_sort_by, start_sort_by_on,
 };

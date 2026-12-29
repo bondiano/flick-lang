@@ -4,12 +4,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(not(target_arch = "wasm32"))]
+use flick_backend_support::layout::PrimitiveTable;
+#[cfg(not(target_arch = "wasm32"))]
 use flick_backend_support::opt::FusionReport;
 #[cfg(not(target_arch = "wasm32"))]
-use flick_backend_support::specialize::SpecializedProgram;
+use flick_backend_support::specialize::{
+    SpecializeConfig, SpecializeError, SpecializedProgram, specialize_modules,
+};
 
 use crate::iface::Interface;
 use crate::ir::Module;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::ir::lang_items;
 use crate::ir::memory::{self, Name, Program, TargetMemoryProfile, TypedMemoryProgram};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -117,10 +123,39 @@ pub fn lower_roots_specialized<'a>(
     declarations: impl IntoIterator<Item = &'a Interface>,
     roots: &[&Name],
 ) -> Result<Program, LowerError> {
-    let materialized = specialize_bridge::materialize_specialized_modules(modules, specialized);
+    let materialized =
+        specialize_bridge::materialize_specialized_modules(modules.to_vec(), specialized);
     let policy = AggregatePolicy::from_specialized(&materialized, specialized);
     let decls: Vec<&Interface> = declarations.into_iter().collect();
     lower_roots_with_aggregates(&materialized, decls, roots, policy)
+}
+
+/// The `modules` with a copy of each generic function for every set of instances
+/// that code reached from `roots` calls it with.
+///
+/// # Errors
+///
+/// Returns why the program has no such copies, as when they would be too many.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn specialize_for_vm(
+    modules: &[&Module],
+    roots: &[&Name],
+) -> Result<Vec<Module>, SpecializeError> {
+    let keys: Vec<_> = (roots.iter())
+        .map(|root| (root.module.clone(), root.name.clone()))
+        .collect();
+    let config = SpecializeConfig {
+        compute_layouts: false,
+        uniform_cells: true,
+        ..SpecializeConfig::default()
+    };
+    let table = PrimitiveTable::target_64();
+    let specialized = specialize_modules(modules, &lang_items(), &keys, &table, &config)?;
+    let modules = modules.iter().map(|&module| module.clone()).collect();
+    Ok(specialize_bridge::materialize_specialized_modules(
+        modules,
+        &specialized,
+    ))
 }
 
 /// [`super::lower_roots_with_declarations`] with single-use `List` pipeline

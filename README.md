@@ -129,6 +129,8 @@ isolated browser worker and shows the JavaScript the compiler writes.
   one `cli` block: subcommands, a wizard and shell completions.
 - [`examples/observability`](./examples/observability/README.md) — spans,
   logs and metrics sent to an OpenTelemetry collector.
+- [`examples/agent-journal`](./examples/agent-journal/README.md) — a small shop
+  to try the tools for coding agents on.
 - [`examples/conduit`](./examples/conduit/README.md) — RealWorld's Conduit
   end to end: a Go server over PostgreSQL and a browser client sharing one
   typed API contract.

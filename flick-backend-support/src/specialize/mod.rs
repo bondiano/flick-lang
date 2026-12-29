@@ -97,6 +97,11 @@ pub struct SpecializeConfig {
     /// offsets on record projections/constructors) are computed (`true` by
     /// default; `false` skips `LayoutEngine` for struct-typed backends like Go).
     pub compute_layouts: bool,
+    /// Whether the backend keeps every value as the same kind of cell (`false`
+    /// by default). A function then crosses a generic boundary as it is, and
+    /// `compare`, `hash` and `show` of a known record or tuple type become
+    /// code over its fields, as `eq` always does.
+    pub uniform_cells: bool,
     /// When `true`, polymorphic specializations beyond `max_instances` fall
     /// back to uniform boxed `$boxed` definitions instead of returning
     /// [`SpecializeError::BudgetExceeded`], and monomorphic definitions remain
@@ -112,6 +117,7 @@ impl Default for SpecializeConfig {
             devirtualize_known_dicts: true,
             retain_fallback_bodies: true,
             compute_layouts: true,
+            uniform_cells: false,
             fallback_on_budget: false,
         }
     }

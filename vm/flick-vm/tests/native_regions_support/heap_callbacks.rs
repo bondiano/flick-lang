@@ -1,5 +1,6 @@
-//! Functions given to `List` functions that the interpreter runs: a sort, and what
-//! it repeats because native code does not cover one of the calls.
+//! Functions given to `List` functions of an interpreted function: sorts, which are
+//! native as a whole, and what the interpreter repeats because native code does not
+//! cover one of the calls.
 
 use std::sync::OnceLock;
 
@@ -155,8 +156,10 @@ fn callbacks_of_an_interpreted_function_are_native() {
             // only the calls with a 2 in them are left
             let is_left = n > 2 && function != "sorted";
             assert_eq!(left > 0, is_left, "{function} {n}: {counters:?}");
+            // a sort is one call, the others are one for each item
+            let calls = if function == "sorted" { 2 } else { 10 };
             assert!(
-                n < 9 || counters.region_completed > 9,
+                n < 9 || counters.region_completed >= calls,
                 "{function} {n}: {counters:?}"
             );
         }

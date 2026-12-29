@@ -35,6 +35,7 @@ pub use entry_points::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use entry_points::{
     lower_roots_specialized, lower_roots_with_declarations_and_fusion_report, lower_specialized,
+    specialize_for_vm,
 };
 mod expr_builder;
 mod failures;

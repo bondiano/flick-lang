@@ -20,6 +20,9 @@ pub enum AgentQuery {
     /// Create or refresh the Flick section in the project's `AGENTS.md`; at
     /// or below the root of a workspace, in the one at that root.
     Init(AgentInitArguments),
+    /// Apply the safe fixes of `flick check --fix` to one file and check it
+    /// again: all of them, or none when they bring a new error.
+    Fix(FixArguments),
 }
 
 #[derive(Args)]
@@ -44,9 +47,31 @@ pub struct ContextArguments {
 
 #[derive(Args)]
 pub struct AgentInitArguments {
-    /// Print the file and the changes as a unified diff; write nothing.
+    /// Print the files and the changes as unified diffs; write nothing.
     #[arg(long)]
     pub dry_run: bool,
+
+    /// Also set Claude Code up beside that file: the server of `flick mcp` in
+    /// `.mcp.json` and a hook in `.claude/settings.json` that applies the safe
+    /// fixes after an edit.
+    #[arg(long)]
+    pub claude: bool,
+}
+
+#[derive(Args)]
+pub struct FixArguments {
+    /// A `.fl` file of the project.
+    #[arg(value_name = "FILE", required_unless_present = "hook")]
+    pub path: Option<String>,
+
+    /// Print the changes as a unified diff; write nothing.
+    #[arg(long)]
+    pub preview: bool,
+
+    /// Read the file from the JSON a Claude Code hook gets on stdin, and
+    /// answer in its form.
+    #[arg(long, conflicts_with_all = ["path", "preview"])]
+    pub hook: bool,
 }
 
 impl AgentQuery {
@@ -55,6 +80,7 @@ impl AgentQuery {
         match self {
             Self::Context(_) => "context",
             Self::Init(_) => "init",
+            Self::Fix(_) => "fix",
         }
     }
 }

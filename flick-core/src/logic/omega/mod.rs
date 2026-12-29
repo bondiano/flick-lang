@@ -231,7 +231,7 @@ fn derive(facts: &[Linear], vars: &mut usize, step: &Step) -> Option<Vec<Linear>
                 return None;
             }
             let s = *vars;
-            *vars += 1;
+            *vars = vars.checked_add(1)?;
             let up = Linear::new(
                 form.neg()?.coeffs.into_iter().chain([(s, *m)]),
                 form.constant.checked_neg()?,
