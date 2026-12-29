@@ -11,6 +11,8 @@ mod counterexample;
 mod ops;
 mod prove;
 
+pub(super) use counterexample::display_param_name;
+
 use crate::logic::omega::{self, Outcome};
 use crate::logic::{DOMAIN_V2, Data, Program};
 use crate::source::Span;

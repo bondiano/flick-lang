@@ -3,7 +3,7 @@ use std::rc::Rc;
 use flick_ir::{Arith, BinOp, ExprKind, Num, Param, Pat as IrPat, Stage};
 
 use super::super::{
-    Arm, ContractFailure, ContractSpec, INT_MAX, IntCmpOp, Pat, TermKind, VerifiedContracts,
+    Arm, ContractFailure, ContractSpec, INT_MAX, IntCmpOp, Pat, TermKind, Value, VerifiedContracts,
     prove_contract,
 };
 use super::{
@@ -232,7 +232,7 @@ fn prove_tuple_match_pipe_order_helpers_and_bool_counterexample() {
             span,
             counterexample: Some(ref ce),
             ..
-        } if span == span_at(4, 5) && ce.bindings == vec![("x".into(), "2147483647".into())]
+        } if span == span_at(4, 5) && ce.bindings == vec![("x".into(), Value::Int(2_147_483_647))]
     ));
 }
 
@@ -310,6 +310,6 @@ fn prove_unfolded_helper_range_and_bool_counterexample() {
         ContractFailure::Postcondition {
             counterexample: Some(ref ce),
             ..
-        } if ce.bindings == vec![("x".into(), "7".into()), ("flag".into(), "false".into())]
+        } if ce.bindings == vec![("x".into(), Value::Int(7)), ("flag".into(), Value::Bool(false))]
     ));
 }

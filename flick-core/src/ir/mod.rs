@@ -30,7 +30,7 @@ pub use flick_ir::{
 };
 pub use lower::contracts::{CheckedContract, check_contracts};
 #[cfg(feature = "contracts")]
-pub use lower::contracts::{LoweredContract, lower_contracts};
+pub use lower::contracts::{LoweredContract, Reading, lang_types, lower_contracts};
 pub use lower::lower;
 #[cfg(not(target_arch = "wasm32"))]
 pub use lower::lower_with_local_schemes;

@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use super::super::{
     Arm, ContractCert, ContractFailure, ContractSpec, INT_MAX, IntCmpOp, Pat, PathCert, Term,
-    TermKind, VerifiedContracts, check_contract_cert, prove_contract,
+    TermKind, Value, VerifiedContracts, check_contract_cert, prove_contract,
 };
 use super::{FakeProgram, lang, span_at, t, tadd, tcmp, tif, tint, tlam, tvar};
 use crate::diagnostics::codes;
@@ -235,7 +235,9 @@ fn prove_option_int_field_enforces_32bit_bounds() {
         panic!("expected Overflow, got {err:?}");
     };
     assert_eq!(err.diagnostic("inc_opt").code, codes::T089);
-    assert_eq!(ce.bindings, vec![("opt".into(), "Some 2147483647".into())]);
+    let most = Value::Con((*some_c).clone(), vec![Value::Int(INT_MAX)]);
+    assert_eq!(ce.bindings, vec![("opt".into(), most)]);
+    assert_eq!(ce.suffix(), ", e.g. when `opt = Some 2147483647`");
 
     let guarded_opt = t(TermKind::Match(
         Rc::new(tvar("opt")),

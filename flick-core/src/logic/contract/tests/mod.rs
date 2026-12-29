@@ -9,6 +9,7 @@ mod arith;
 mod branch;
 mod calls;
 mod clause_calls;
+mod domain;
 mod extract;
 mod soundness;
 
@@ -20,7 +21,7 @@ use flick_ir::{
     ItemKind, Lit, TypeRef,
 };
 
-use super::{ContractSpec, Counterexample, IntBinOp, IntCmpOp, LangTypes, Term, TermKind};
+use super::{ContractSpec, Counterexample, IntBinOp, IntCmpOp, LangTypes, Term, TermKind, Value};
 use crate::diagnostics::Severity;
 use crate::ir;
 use crate::logic::{Def, Program, Ty};
@@ -367,11 +368,9 @@ fn consume_spec(req_span: Span, ens_span: Span, decl_span: Span) -> ContractSpec
 }
 
 fn ce_int(ce: &Counterexample, name: &str) -> i128 {
-    ce.bindings
-        .iter()
-        .find(|(k, _)| k == name)
-        .unwrap_or_else(|| panic!("missing `{name}` in counterexample: {ce:?}"))
-        .1
-        .parse::<i128>()
-        .expect("integer counterexample binding")
+    let binding = ce.bindings.iter().find(|(k, _)| k == name);
+    let Some((_, Value::Int(n))) = binding else {
+        panic!("no integer `{name}` in counterexample: {ce:?}");
+    };
+    *n
 }

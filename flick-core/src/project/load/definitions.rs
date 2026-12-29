@@ -9,8 +9,9 @@ use flick_ir::{Expr, InstanceInfo, Item, ItemKind};
 
 use super::{Compilation, Mode, Project, TargetOverride, run_in, stages_by_class};
 use crate::diagnostics::{Diagnostic, Severity};
-use crate::ir::{self, CheckedContract, ProofLookup};
+use crate::ir::{self, CheckedContract, ProofLookup, Reading, lang_types};
 use crate::logic::Program;
+use crate::logic::contract::LangTypes;
 use crate::project::Host;
 use crate::project::builtins::{BuiltinModules, builtin_bundle_of};
 use crate::source::SourceMap;
@@ -25,6 +26,8 @@ pub struct Definitions {
     /// By the module and name the IR has them under.
     functions: BTreeMap<(String, String), CheckedContract>,
     contracted: HashSet<(String, String)>,
+    /// Of the library this analysis ran with, which a reader may have left.
+    lang: LangTypes,
 }
 
 /// Checks `roots` as [`super::prove_for`] does and keeps what it settled. A
@@ -57,6 +60,7 @@ pub fn definitions(
         builtins: builtin_bundle_of(stages),
         functions: BTreeMap::new(),
         contracted: HashSet::new(),
+        lang: lang_types(),
     };
     definitions.contracted = (output.contracted.iter())
         .filter_map(|(module, name)| definitions.key(module, name))
@@ -84,6 +88,11 @@ impl Definitions {
     /// A function as the logic reads it. Without a contract it has no clause.
     pub fn function(&self, module: &str, name: &str) -> Option<&CheckedContract> {
         self.functions.get(&self.key(module, name)?)
+    }
+
+    /// Its functions as the logic reads them.
+    pub fn reading(&self) -> Reading<'_> {
+        Reading::new(self, &self.lang, &self.functions)
     }
 
     /// The names of the functions that `module` of the IR has the logic read.

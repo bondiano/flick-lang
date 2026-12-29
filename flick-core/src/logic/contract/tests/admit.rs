@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use flick_ir::{Arith, BinOp, Dict, ExprKind, ItemKind, Num, Param, Pat as IrPat, Stage};
 
 use super::super::{
-    ArithOp, ContractDepNode, ContractFailure, ContractOrder, Counterexample, admit_v2,
+    ArithOp, ContractDepNode, ContractFailure, ContractOrder, Counterexample, Value, admit_v2,
     collect_ir_contract_deps, extract, order_contracts,
 };
 use super::{
@@ -286,8 +286,8 @@ fn order_contracts_topologically_sorts_and_detects_direct_indirect_and_mutual_cy
 fn contract_failure_diagnostics_emit_t087_t088_t089_and_t082_to_t084() {
     let ce = Some(Counterexample {
         bindings: vec![
-            ("available".into(), "1".into()),
-            ("used".into(), "1".into()),
+            ("available".into(), Value::Int(1)),
+            ("used".into(), Value::Int(1)),
         ],
     });
     let d_post = ContractFailure::Postcondition {
@@ -315,7 +315,7 @@ fn contract_failure_diagnostics_emit_t087_t088_t089_and_t082_to_t084() {
         span: span_at(4, 5),
         op: ArithOp::Neg,
         counterexample: Some(Counterexample {
-            bindings: vec![("x".into(), "-2147483648".into())],
+            bindings: vec![("x".into(), Value::Int(-2_147_483_648))],
         }),
     }
     .diagnostic("neg");

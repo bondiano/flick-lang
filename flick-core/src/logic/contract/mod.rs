@@ -5,9 +5,11 @@
 
 pub mod cert;
 pub mod defs;
+mod domain;
 pub mod eval;
 mod state;
 pub mod term;
+mod value;
 pub mod verify;
 
 use std::collections::{HashMap, HashSet};
@@ -22,10 +24,12 @@ pub use cert::{ContractCert, LeafCert, PathCert, RangeCert};
 pub use defs::{
     AdmittedV2, ContractDepNode, ContractOrder, admit_v2, collect_ir_contract_deps, order_contracts,
 };
+pub use domain::{Context, Domain, domain};
 pub use state::{Budgets, INT_MAX, INT_MIN, MAX_DEPTH, MAX_OMEGA_BUDGET, MAX_PATHS, MAX_STEPS};
 pub use term::{
     Arm, IntBinOp, IntCmpOp, LangTypes, Pat, PrimHint, Term, TermKind, extract, prim_hint_of_ty,
 };
+pub use value::Value;
 pub use verify::{check_contract_cert, check_contract_cert_with_budgets};
 
 /// The extracted specification of one contracted function in `PureTotalV2`.
@@ -294,9 +298,9 @@ impl ArithOp {
 /// A concrete assignment verified against the path's linear constraints.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Counterexample {
-    /// `(display_name, rendered_value)` in parameter declaration order,
-    /// followed by any constrained call-result witness if relevant.
-    pub bindings: Vec<(String, String)>,
+    /// `(display_name, value)` in parameter declaration order, followed by
+    /// any constrained call-result witness if relevant.
+    pub bindings: Vec<(String, Value)>,
 }
 
 impl Counterexample {
