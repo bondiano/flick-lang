@@ -212,8 +212,8 @@ mod tests {
 
     use crate::migration::UNAPPLIED;
     use crate::query::{
-        AMBIGUOUS, DYNAMIC_ORDER, GENERATED, MISPLACED, MISSING, NO_COLUMN, NO_TABLE, NON_NULL,
-        TWICE, UNDECLARED, UNGROUPED,
+        AMBIGUOUS, CONFLICT_TARGET, DYNAMIC_ORDER, GENERATED, MISPLACED, MISSING, NO_COLUMN,
+        NO_TABLE, NON_NULL, TWICE, UNDECLARED, UNFILTERED_WRITE, UNGROUPED,
     };
     use crate::table::{DUPLICATE, MALFORMED};
     use crate::{MISMATCH, UNSUPPORTED};
@@ -233,6 +233,8 @@ mod tests {
             UNDECLARED,
             NON_NULL,
             DYNAMIC_ORDER,
+            UNFILTERED_WRITE,
+            CONFLICT_TARGET,
         ];
         for code in [DUPLICATE, MALFORMED, MISMATCH, UNAPPLIED, UNSUPPORTED]
             .into_iter()

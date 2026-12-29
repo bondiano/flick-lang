@@ -12,7 +12,9 @@ use flick_plugin::{Span, TokenKind};
 use super::expr_call::{aggregate_allowed, call};
 use super::parse::{E, Op, Tok};
 use super::text::{Piece, Sql, quote};
-use super::{AMBIGUOUS, Alias, At, Cx, Form, Known, NO_COLUMN, NO_TABLE, Phase, Scope, Val, W};
+use super::{
+    AMBIGUOUS, Alias, AliasSql, At, Cx, Form, Known, NO_COLUMN, NO_TABLE, Phase, Scope, Val, W,
+};
 use crate::table::MALFORMED;
 
 pub(super) const FUNCTIONS: &str = "is_null, is_not_null, is_not_distinct_from, coalesce, count, \
@@ -242,8 +244,13 @@ pub fn column_of(cx: &Cx, alias: &Alias, column: &str) -> Val {
     let col = (cx.columns(alias.table).iter())
         .find(|c| c.name == column)
         .expect("the caller found the column");
+    let sql = match alias.sql {
+        AliasSql::Quoted => format!("{}.{}", quote(&alias.name), quote(column)),
+        AliasSql::Excluded => format!("EXCLUDED.{}", quote(column)),
+        AliasSql::Unqualified => quote(column),
+    };
     Val {
-        sql: Sql::text(format!("{}.{}", quote(&alias.name), quote(column))),
+        sql: Sql::text(sql),
         w: W::Column(alias.var, column.to_owned()),
         null: col.nullable || alias.nullable,
         agg: false,

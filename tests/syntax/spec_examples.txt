@@ -43,7 +43,7 @@ fc0a2efdd9333217  06-typescript-and-ffi:172  import JsError exposing (JsError)
 0027637b2b681c4e  07-schema:112  type alias Preferences = {
 23887e7d877f008c  07-schema:250  import Ref
 db39cdea80dbbc7c  07-schema:280  class Eq a => Hash a =
-390af6801f184082  08-type-programming-and-edsl:33  import Sql exposing (Pg, EncodeError, DbError, DecodeError)
+03f827bd6695cce8  08-type-programming-and-edsl:33  import Sql exposing (Pg, EncodeError, DbError, DecodeError)
 5e6ceeca8bc28fae  08-type-programming-and-edsl:93  module App.Title exposing (title)
 9a8524522651a46a  08-type-programming-and-edsl:162  import Cli
 5fa4bf429dc34f4f  01-direct-calls:8  type UserId = UserId String

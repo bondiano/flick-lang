@@ -11,6 +11,8 @@
 
 mod check;
 mod code;
+mod complete;
+mod conflict;
 mod expr;
 mod expr_call;
 mod filters;
@@ -20,6 +22,7 @@ mod header;
 mod hover;
 mod list;
 pub mod parse;
+mod parse_expr;
 mod select;
 mod slots;
 mod text;
@@ -31,12 +34,13 @@ use crate::UNSUPPORTED;
 use crate::dialect::Dialect;
 use crate::shown::{Shown, ShownColumn};
 pub use check::check;
+pub use complete::complete;
 pub use format::format;
 pub use header::{
     BlockHeader, FragmentKind, FragmentTables, declared_fragment_tables, declared_types,
     parse_header,
 };
-pub use hover::{complete, hover};
+pub use hover::hover;
 pub use text::Sql;
 
 /// A column given twice in a statement, or a name no table of the query has.
@@ -51,6 +55,8 @@ pub const GENERATED: &str = "Q008";
 pub const UNDECLARED: &str = "Q009";
 pub const NON_NULL: &str = "Q015";
 pub const DYNAMIC_ORDER: &str = "Q016";
+pub const UNFILTERED_WRITE: &str = "Q017";
+pub const CONFLICT_TARGET: &str = "Q018";
 
 /// Whether `block` is a query, scope, or order expression block.
 pub fn is_query(block: &Block) -> bool {
@@ -62,6 +68,18 @@ pub struct Table {
     pub written: String,
     pub at: Span,
     pub shown: Shown,
+}
+
+/// How an alias formats its column references in emitted SQL.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AliasSql {
+    /// Normal `"alias"."column"`.
+    #[default]
+    Quoted,
+    /// Unquoted `EXCLUDED."column"` inside `on_conflict … do_update`.
+    Excluded,
+    /// Bare `"column"` inside `on_conflict (…) where <index_predicate>`.
+    Unqualified,
 }
 
 /// An alias of a table in the scope of a query.
@@ -76,6 +94,8 @@ pub struct Alias {
     pub var: usize,
     /// Joined with `left_join`: every column may be `NULL`.
     pub nullable: bool,
+    /// How SQL column references through this alias are prefixed.
+    pub sql: AliasSql,
 }
 
 /// The single polymorphic target-table alias of `sql scope on row` /
@@ -327,10 +347,11 @@ pub struct OptionalUpdate {
     pub suffix: Sql,
 }
 
-/// A checked query: its SQL and its results.
+/// A checked query: its SQL, whether it mutates data, and its results.
 pub struct Query {
     pub sql: Sql,
     pub columns: Vec<Out>,
+    pub is_write: bool,
     pub optional_update: Option<OptionalUpdate>,
 }
 

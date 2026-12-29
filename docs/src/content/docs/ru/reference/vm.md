@@ -1,6 +1,6 @@
 ---
 title: "Виртуальная машина"
-source_hash: "f1c06267be7fa1e9"
+source_hash: "83cf48540bcea253"
 ---
 
 Встроенный таргет `flick/vm` (`--target vm`) компилирует программы на Flick в IR владения с подсчётом ссылок (`flick-ir/src/memory/`) и исполняет их внутри процесса на `flick-vm` без Node.js и Go. Одна и та же среда выполнения ВМ обслуживает нативный CLI, автономные образы `.fvm`, самодостаточные исполняемые файлы Quickbin (`--exe`), интерактивные сессии REPL и `--attach` с горячей заменой, встраивание в приложения на Rust и C99, а также браузерные и Node.js-хосты на `wasm32` (`flick-vm-wasm`).
@@ -215,7 +215,7 @@ flick run --project examples/vm-triangle --runtime client
 
 - `memory`, `file path` и `layer config` открывают соединение, а конец их `provide` его закрывает. `config path` открывает базу на чтение и запись, создаёт недостающий файл и не задаёт таймаута; `":memory:"` — отдельная база в памяти.
 - `query sql params` возвращает имена столбцов и строки одной инструкции, а `execute sql params` — сколько строк она вставила, изменила или удалила. Параметры позиционные (`?`, `?NNN`). Значения — `Null`, `Integer Int64`, `Real Float`, `Text String` и `Blob Bytes`, как их хранит SQLite. Инструкция подготавливается, выполняется и финализируется внутри вызова, так что ничего от неё не переживает вызов.
-- `fetch query` и `apply query` выполняют проверенные запросы и инструкции `Sql.Query Sql.Sqlite r` в проекте с `[sql] dialect = "sqlite"`, декодируют каждую строку по выведенным типам результатов и сообщают о несоответствиях через `Sql.EncodeError` или `Sql.DecodeError` (см. [SQLite](../sql/#sqlite)).
+- `fetch query`, `fetch_read query` и `apply query` выполняют проверенные запросы и инструкции `Sql.Query Sql.Sqlite c r` в проекте с `[sql] dialect = "sqlite"` (`fetch` для `HasRows`, `fetch_read` для `Read` + `HasRows`, `apply` для `Write`), декодируют каждую строку по выведенным типам результатов и сообщают о несоответствиях через `Sql.EncodeError` или `Sql.DecodeError` (см. [SQLite](../sql/#sqlite)).
 - `transaction body` фиксируется, когда `body` завершается успешно, и откатывается, когда он падает или прерывается. Внутри другой транзакции это точка сохранения: её ошибка отменяет только её собственные записи. Инструкции, которые другие файберы выполняют на том же соединении, ждут конца транзакции.
 - Ошибка — `SqliteError { reason, code, message }`: `reason` — это `Unavailable`, `AccessDenied`, `Interrupted`, `Busy`, `Constraint` или `Failed`, а `code` — расширенный код результата SQLite или `0`, если хост отказал до запуска SQLite.
 - Файлу базы нужна возможность `fs`, и хост проверяет её до того, как SQLite что-либо откроет или создаст; базе в памяти не нужно ничего. Инструкция не может открыть другой файл: `ATTACH` файла, `VACUUM INTO`, прагмы `temp_store_directory` и `data_store_directory` и `load_extension` завершаются с `AccessDenied` раньше, чем SQLite коснётся файла. `ATTACH ':memory:'` и обычный `VACUUM` работают.

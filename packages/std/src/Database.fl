@@ -6,18 +6,39 @@ module Database exposing (..)
 import Sql
 
 service Database =
-  /// Runs a typed query and decodes each returned row.
+  /// Runs a typed row-returning query (`SELECT`, or a write with `returning`)
+  /// and decodes each returned row.
   run_query :
-    forall a. Sql.Query Sql.Pg a ->{Async; Sql.EncodeError, Sql.DbError, Sql.DecodeError} List a
-  /// Runs a typed SQL command and returns the affected row count.
-  run_execute : forall a. Sql.Query Sql.Pg a ->{Async; Sql.EncodeError, Sql.DbError} Int
+    forall (op : Sql.Statement) tags a.
+    Sql.Query Sql.Pg (Sql.Contract op Sql.HasRows tags) a ->{Async; Sql.EncodeError, Sql.DbError, Sql.DecodeError}
+    List a
+  /// Runs a typed write command (`INSERT`, `UPDATE`, `DELETE`) and returns
+  /// the affected row count.
+  run_execute :
+    forall (rows : Sql.Rows) tags a.
+    Sql.Query Sql.Pg (Sql.Contract Sql.Write rows tags) a ->{Async; Sql.EncodeError, Sql.DbError}
+    Int
 
-/// Runs a typed PostgreSQL query and decodes each returned row.
-query : Sql.Query Sql.Pg a ->{Async, Database; Sql.EncodeError, Sql.DbError, Sql.DecodeError} List a
+/// Runs a typed row-returning PostgreSQL query (`SELECT`, or a write with
+/// `returning`) and decodes each returned row.
+query :
+  forall (op : Sql.Statement) tags a.
+  Sql.Query Sql.Pg (Sql.Contract op Sql.HasRows tags) a ->{Async, Database; Sql.EncodeError, Sql.DbError, Sql.DecodeError}
+  List a
 let query q = Database.run_query q
 
-/// Runs a typed PostgreSQL command and returns the affected row count.
-execute : Sql.Query Sql.Pg a ->{Async, Database; Sql.EncodeError, Sql.DbError} Int
+/// Runs a read-only (`SELECT`) PostgreSQL query and decodes each returned row.
+read :
+  Sql.Query Sql.Pg (Sql.Contract Sql.Read Sql.HasRows tags) a ->{Async, Database; Sql.EncodeError, Sql.DbError, Sql.DecodeError}
+  List a
+let read q = Database.run_query q
+
+/// Runs a typed PostgreSQL write command (`INSERT`, `UPDATE`, `DELETE`) and
+/// returns the affected row count.
+execute :
+  forall (rows : Sql.Rows) tags a.
+  Sql.Query Sql.Pg (Sql.Contract Sql.Write rows tags) a ->{Async, Database; Sql.EncodeError, Sql.DbError}
+  Int
 let execute q = Database.run_execute q
 
 /// `body` as one transaction on one connection: committed when it

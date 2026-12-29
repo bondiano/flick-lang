@@ -32,7 +32,7 @@ fn last(query: &str) -> Result<String, Vec<String>> {
 #[test]
 fn a_query_is_its_text_and_the_function_of_its_types() {
     let code = last(
-        "balances : Sql.Template Pg { user_id : BigInt } { name : String; balance : Option BigDecimal.BigDecimal }\nlet balances =\n  sql params {\n    from user in Users\n    left_join account in Accounts on account.user_id == user.id\n    where user.id == params.user_id && user.name != $(\"x\")\n    select { name = user.name; balance = account.balance }\n  }",
+        "balances : Sql.Template Pg Sql.ReadOnly { user_id : BigInt } { name : String; balance : Option BigDecimal.BigDecimal }\nlet balances =\n  sql params {\n    from user in Users\n    left_join account in Accounts on account.user_id == user.id\n    where user.id == params.user_id && user.name != $(\"x\")\n    select { name = user.name; balance = account.balance }\n  }",
     )
     .unwrap_or_else(|errors| panic!("{errors:?}"));
     insta::assert_snapshot!(code);
@@ -44,10 +44,10 @@ fn a_query_is_its_text_and_the_function_of_its_types() {
 fn parameters_on_lines_of_their_own_are_declared() {
     let query = "let q =\n  sql params {\n    from user in Users\n    where user.id == params.user_id && user.name == params.name\n    select { name = user.name }\n  }";
     let separated = last(&format!(
-        "q : Sql.Template Pg {{ user_id : BigInt; name : String }} {{ name : String }}\n{query}"
+        "q : Sql.Template Pg Sql.ReadOnly {{ user_id : BigInt; name : String }} {{ name : String }}\n{query}"
     ));
     let lined = last(&format!(
-        "q : Sql.Template Pg {{\n  user_id : BigInt\n  name : String\n}} {{ name : String }}\n{query}"
+        "q : Sql.Template Pg Sql.ReadOnly {{\n  user_id : BigInt\n  name : String\n}} {{ name : String }}\n{query}"
     ));
     assert!(separated.is_ok(), "{separated:?}");
     assert_eq!(lined, separated);

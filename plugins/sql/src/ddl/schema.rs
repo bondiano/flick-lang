@@ -26,6 +26,7 @@ impl Write {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct Column {
     pub name: String,
     /// The words of its SQL type, `double precision`.
@@ -36,6 +37,8 @@ pub struct Column {
     pub default: bool,
     /// `generated always`.
     pub generated: bool,
+    /// Column-level `primary key` or `unique`.
+    pub unique: bool,
 }
 
 impl Column {
@@ -58,6 +61,9 @@ pub struct Table {
     pub range: Range,
     pub at: Range,
     pub columns: Vec<Column>,
+    /// `(optional index name, column names)` from `PRIMARY KEY`, `UNIQUE`, and
+    /// `CREATE UNIQUE INDEX`.
+    pub unique_keys: Vec<(Option<String>, Vec<String>)>,
 }
 
 /// Why a statement does not apply; `unsupported` when it is outside the
@@ -242,17 +248,39 @@ impl Schema {
             range: span(words),
             at: name.range,
             columns: Vec::new(),
+            unique_keys: Vec::new(),
         });
-        let mut keys = Vec::new();
+        let mut pk_groups: Vec<Vec<Word>> = Vec::new();
+        let mut unique_groups: Vec<Vec<Word>> = Vec::new();
         for item in items(body) {
             let head = lower(&item[..item.len().min(2)]);
             match head.first().map(String::as_str) {
                 Some("primary") if head.get(1).map(String::as_str) == Some("key") => {
                     if let Some((cols, _)) = group(item, 2) {
-                        keys.extend(items(cols).iter().filter_map(|c| c.first()).cloned());
+                        let group_cols: Vec<Word> = items(cols)
+                            .iter()
+                            .filter_map(|c| c.first())
+                            .cloned()
+                            .collect();
+                        if !group_cols.is_empty() {
+                            pk_groups.push(group_cols);
+                        }
                     }
                 }
-                Some("unique" | "check" | "exclude") => {}
+                Some("unique") => {
+                    let open = (1..item.len()).find(|&idx| item[idx].text == "(");
+                    if let Some((cols, _)) = open.and_then(|o| group(item, o)) {
+                        let group_cols: Vec<Word> = items(cols)
+                            .iter()
+                            .filter_map(|c| c.first())
+                            .cloned()
+                            .collect();
+                        if !group_cols.is_empty() {
+                            unique_groups.push(group_cols);
+                        }
+                    }
+                }
+                Some("check" | "exclude") => {}
                 Some("foreign") => self.foreign(&table, item),
                 Some("constraint") => self.unsupported(item, "a named constraint"),
                 _ => {
@@ -262,14 +290,34 @@ impl Schema {
                 }
             }
         }
-        for key in keys {
-            let name = ident(&key);
-            match self
-                .table(&table)
-                .and_then(|t| t.columns.iter_mut().find(|c| c.name == name))
+        self.apply_table_keys(&table, pk_groups, true);
+        self.apply_table_keys(&table, unique_groups, false);
+    }
+
+    fn apply_table_keys(&mut self, table: &str, groups: Vec<Vec<Word>>, make_not_null: bool) {
+        for group_cols in groups {
+            let mut key_names = Vec::new();
+            let mut all_ok = true;
+            for key in group_cols {
+                let name = ident(&key);
+                if let Some(c) = self
+                    .table(table)
+                    .and_then(|t| t.columns.iter_mut().find(|c| c.name == name))
+                {
+                    if make_not_null {
+                        c.not_null = true;
+                    }
+                    key_names.push(name);
+                } else {
+                    all_ok = false;
+                    self.problem(key.range, format!("no column `{name}` in `{table}`"));
+                }
+            }
+            if all_ok
+                && !key_names.is_empty()
+                && let Some(t) = self.table(table)
             {
-                Some(c) => c.not_null = true,
-                None => self.problem(key.range, format!("no column `{name}` in `{table}`")),
+                t.unique_keys.push((None, key_names));
             }
         }
     }
@@ -279,6 +327,9 @@ impl Schema {
         if t.columns.iter().any(|c| c.name == column.name) {
             let message = format!("the table `{table}` has a column `{}` already", column.name);
             return self.problem(span(item), message);
+        }
+        if column.unique {
+            t.unique_keys.push((None, vec![column.name.clone()]));
         }
         t.columns.push(column);
     }
@@ -337,16 +388,26 @@ impl Schema {
             range: span(item),
             not_null: false,
             generated: false,
+            unique: false,
         };
         let mut i = end;
         let word = |i: usize| lowered.get(i).map_or("", String::as_str);
         while i < item.len() {
             match (word(i), word(i + 1)) {
-                ("not", "null") | ("primary", "key") => {
+                ("not", "null") => {
                     column.not_null = true;
                     i += 2;
                 }
-                ("null" | "unique", _) => i += 1,
+                ("primary", "key") => {
+                    column.not_null = true;
+                    column.unique = true;
+                    i += 2;
+                }
+                ("unique", _) => {
+                    column.unique = true;
+                    i += 1;
+                }
+                ("null", _) => i += 1,
                 ("default", _) => {
                     column.default = true;
                     i += 1;
@@ -407,6 +468,7 @@ impl Schema {
 
     fn create_index(&mut self, words: &[Word]) {
         let lowered = lower(words);
+        let is_unique = lowered.get(1).map(String::as_str) == Some("unique");
         let Some(on) = lowered.iter().position(|w| w == "on") else {
             return self.unsupported(words, "an index without `on`");
         };
@@ -419,11 +481,11 @@ impl Schema {
                 )
             })
             .cloned();
-        if let Some(name) = name {
-            if self.indexes.contains(&name) {
+        if let Some(name) = &name {
+            if self.indexes.contains(name) {
                 return self.problem(span(words), format!("the index `{name}` exists already"));
             }
-            self.indexes.push(name);
+            self.indexes.push(name.clone());
         }
         let Some(target) = words.get(on + 1) else {
             return;
@@ -436,13 +498,24 @@ impl Schema {
             .collect();
         let open = (on + 2..words.len()).find(|&i| words[i].text == "(");
         if let Some((cols, _)) = open.and_then(|o| group(words, o)) {
-            for c in items(cols).iter().filter_map(|c| c.first()) {
-                if c.text != "(" && !columns.contains(&ident(c)) {
+            let mut key_cols = Vec::new();
+            let mut plain = true;
+            for item in items(cols) {
+                let Some(c) = item.first() else { continue };
+                if c.text == "(" {
+                    plain = false;
+                } else if !columns.contains(&ident(c)) {
+                    plain = false;
                     self.problem(
                         c.range,
                         format!("no column `{}` in `{}`", ident(c), self.tables[t].name),
                     );
+                } else {
+                    key_cols.push(ident(c));
                 }
+            }
+            if is_unique && plain && !key_cols.is_empty() {
+                self.tables[t].unique_keys.push((name, key_cols));
             }
         }
     }

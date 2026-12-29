@@ -36,6 +36,13 @@ pub fn format(block: &Block, dialect: Dialect, compiler: &mut dyn Compiler) -> O
             out.extend([text(" via "), hole(HoleKind::Expr, via)]);
         }
     }
+    for k in &table.constraints {
+        let cols: Vec<&str> = k.columns.iter().map(|(c, _)| c.as_str()).collect();
+        out.extend([
+            Piece::Line,
+            text(&format!("{} ({})", k.kind.words(), cols.join(", "))),
+        ]);
+    }
     out.extend([Piece::Dedent, Piece::Line]);
     Some(out)
 }
@@ -110,6 +117,27 @@ pub fn hover(block: &Block, dialect: Dialect, offset: u32) -> Option<Hover> {
             );
             return at(sql.span, md(&table.sql, "sql", &doc));
         }
+    }
+    if let Some(k) = table.constraints.iter().find(|k| covers(k.line, offset)) {
+        if let Some((col_name, span)) = k.columns.iter().find(|(_, s)| covers(*s, offset))
+            && let Some(c) = table.columns.iter().find(|c| c.name == *col_name)
+        {
+            let code = format!("{} : {}", c.name, value_type(block, c));
+            return at(*span, md(&code, "flick", "A key column of the table."));
+        }
+        let cols: Vec<&str> = k.columns.iter().map(|(c, _)| c.as_str()).collect();
+        let doc = match k.kind {
+            table::KeyKind::PrimaryKey => "Composite primary key of the table.",
+            table::KeyKind::Unique => "Unique constraint usable as an `on_conflict` target.",
+        };
+        return at(
+            k.line,
+            md(
+                &format!("{} ({})", k.kind.words(), cols.join(", ")),
+                "sql",
+                doc,
+            ),
+        );
     }
     let c = table.columns.iter().find(|c| covers(c.line, offset))?;
     if covers(c.sql_at, offset) {

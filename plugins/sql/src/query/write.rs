@@ -4,8 +4,9 @@
 
 use flick_plugin::{Span, TokenKind};
 
+use super::conflict::on_conflict;
 use super::expr::{column_of, value};
-use super::filters::filters;
+use super::filters::write_filters;
 use super::parse::{Clause, E};
 use super::select::{all, misplaced, projection, table_alias};
 use super::text::{Piece, Sql, quote};
@@ -20,12 +21,21 @@ use crate::table::MALFORMED;
 pub fn write(cx: &mut Cx, clauses: &[Clause]) -> Option<Query> {
     let (word, head) = (clauses[0].word.text.as_str(), &clauses[0]);
     let allowed: &[&str] = match word {
-        "insert_into" => &["values", "returning"],
+        "insert_into" => &[
+            "values",
+            "on_conflict",
+            "do_nothing",
+            "do_update",
+            "set",
+            "where",
+            "returning",
+        ],
         "update" => &[
             "set",
             "set_some",
             "set_patch",
             "where",
+            "where_all",
             "where_some",
             "where_when",
             "where_filter",
@@ -34,6 +44,7 @@ pub fn write(cx: &mut Cx, clauses: &[Clause]) -> Option<Query> {
         ],
         _ => &[
             "where",
+            "where_all",
             "where_some",
             "where_when",
             "where_filter",
@@ -75,12 +86,13 @@ pub fn write(cx: &mut Cx, clauses: &[Clause]) -> Option<Query> {
             ));
             sql.append(Sql::join(given.into_iter().map(|(_, v)| v), ", "));
             sql.push(")");
+            sql.append(on_conflict(cx, &scope, clauses));
             sql
         }
         _ => Sql::text(format!("DELETE FROM {target}")),
     };
     if word != "insert_into" {
-        let (_, where_sql) = filters(cx, &scope, clauses, true);
+        let where_sql = write_filters(cx, &scope, clauses);
         text.append(where_sql);
     }
     let mut columns = Vec::new();
@@ -93,6 +105,7 @@ pub fn write(cx: &mut Cx, clauses: &[Clause]) -> Option<Query> {
     Some(Query {
         sql: text,
         columns,
+        is_write: true,
         optional_update: None,
     })
 }
@@ -162,7 +175,7 @@ fn update_statement(cx: &mut Cx, clauses: &[Clause], scope: &Scope, target: &str
     if unconditional == 0 && conditional == 0 {
         return None;
     }
-    let (_, where_sql) = filters(cx, scope, clauses, true);
+    let where_sql = write_filters(cx, scope, clauses);
     let mut suffix = where_sql;
     let mut columns = Vec::new();
     if let Some(returning) = all(clauses, "returning").next() {
@@ -176,6 +189,7 @@ fn update_statement(cx: &mut Cx, clauses: &[Clause], scope: &Scope, target: &str
         return Some(Query {
             sql: Sql::default(),
             columns,
+            is_write: true,
             optional_update: Some(OptionalUpdate {
                 prefix,
                 sets,
@@ -193,6 +207,7 @@ fn update_statement(cx: &mut Cx, clauses: &[Clause], scope: &Scope, target: &str
     Some(Query {
         sql,
         columns,
+        is_write: true,
         optional_update: None,
     })
 }
@@ -326,7 +341,7 @@ fn conditional_field(
 
 /// The fields of `values { … }` or `set { … }`: each a column the database
 /// does not generate, with a value of its type.
-fn assignments(
+pub(super) fn assignments(
     cx: &mut Cx,
     scope: &Scope,
     clause: &Clause,

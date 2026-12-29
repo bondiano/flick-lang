@@ -47,6 +47,9 @@ impl State {
                         w.bool(c.nullable);
                         w.str(&c.write);
                     });
+                    w.slice(&t.unique_keys, |w, key| {
+                        w.slice(key, |w, col| w.str(col));
+                    });
                 });
                 w.slice(&step.problems, |w, p| {
                     w.span(p.at);
@@ -79,6 +82,7 @@ impl State {
                                     write: r.string()?,
                                 })
                             })?,
+                            unique_keys: r.vec(|r| r.vec(Reader::string))?,
                         })
                     })?,
                     problems: r.vec(|r| {
@@ -115,6 +119,7 @@ struct Table {
     name: String,
     at: Span,
     columns: Vec<Column>,
+    unique_keys: Vec<Vec<String>>,
 }
 
 struct Column {
@@ -201,10 +206,13 @@ pub fn collect(blocks: &[Block]) -> State {
                     write: c.write().index().to_owned(),
                 });
             }
+            let unique_keys: Vec<Vec<String>> =
+                t.unique_keys.into_iter().map(|(_, cols)| cols).collect();
             steps[i].tables.push(Table {
                 name: t.name,
                 at,
                 columns,
+                unique_keys,
             });
         }
         state.modules.insert(module.to_owned(), steps);
@@ -238,6 +246,7 @@ pub fn shown(state: &State) -> Vec<Named> {
             let shown = Shown {
                 sql: t.name.clone(),
                 columns,
+                unique_keys: t.unique_keys.clone(),
             };
             out.push((module.clone(), ddl::type_name(&t.name), shown));
         }

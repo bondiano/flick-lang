@@ -26,15 +26,15 @@ sql table Posts "posts" {
   title : text not null as String
 }
 
-typo : Sql.Template Pg {} { name : String }
+typo : Sql.Template Pg Sql.ReadOnly {} { name : String }
 let typo = sql { from user in Users; select { name = user.nmae } }
 //                                                   ^^^^^^^^^ std/Q001 `Users` has no column `nmae`
 
-mixed : Sql.Template Pg {} { name : String }
+mixed : Sql.Template Pg Sql.ReadOnly {} { name : String }
 let mixed = sql { from user in Users; where user.id == user.born; select { name = user.name } }
 //                                                     ^^^^^^^^^ FLICK-T003 expected `UserId`, found `Date`
 
-leak : Sql.Template Pg {} { title : String }
+leak : Sql.Template Pg Sql.ReadOnly {} { title : String }
 let leak = sql {
   from post in Posts
   where exists (sql { from user in Users; select { id = user.id } })
@@ -42,7 +42,7 @@ let leak = sql {
 //~ std/Q002 @41:20-41:29 no table `user` in this query
 }
 
-ambiguous : Sql.Template Pg {} { t : String }
+ambiguous : Sql.Template Pg Sql.ReadOnly {} { t : String }
 let ambiguous = sql {
   from user in Users
   join post in Posts on post.author == user.id
@@ -50,11 +50,11 @@ let ambiguous = sql {
 //~ std/Q003 @49:16-49:18 `id` is a column of `user` and `post`
 }
 
-twice : Sql.Template Pg {} { name : String; title : String }
+twice : Sql.Template Pg Sql.ReadOnly {} { name : String; title : String }
 let twice = sql { from user in Users; join post in Posts on post.author == user.id; select user.name, post.title, user.name }
 //                                                                                                                ^^^^^^^^^ std/Q004 two results are named `name`
 
-ungrouped : Sql.Template Pg {} { name : String; posts : BigInt }
+ungrouped : Sql.Template Pg Sql.ReadOnly {} { name : String; posts : BigInt }
 let ungrouped = sql {
   from user in Users
   join post in Posts on post.author == user.id
@@ -63,19 +63,19 @@ let ungrouped = sql {
 //~ std/Q005 @62:12-62:28 `user.name` is neither grouped nor aggregated
 }
 
-filtered : Sql.Template Pg {} { name : String }
+filtered : Sql.Template Pg Sql.ReadOnly {} { name : String }
 let filtered = sql { from user in Users; where count_all > 1n; select { name = user.name } }
 //                                             ^^^^^^^^^ std/Q006 an aggregate is computed per group
 
-missing : Sql.Template Pg { name : String } {}
+missing : Sql.Template Pg Sql.WriteOnly { name : String } {}
 let missing = sql p { insert_into Users; values { name = p.name } }
 //                                       ^^^^^^^^^^^^^^^^^^^^^^^^ std/Q007 misses the required column `born`
 
-generated : Sql.Template Pg { born : Date } {}
+generated : Sql.Template Pg Sql.WriteOnly { born : Date } {}
 let generated = sql p { insert_into Users; values { id = p.id; name = "x"; born = p.born } }
 //                                                  ^^^^^^^^^ std/Q008 the database generates `id`
 
-unknown : Sql.Template Pg { id : UserId } { name : String }
+unknown : Sql.Template Pg Sql.ReadOnly { id : UserId } { name : String }
 let unknown = sql p { from user in Users; where user.id == p.user_id; select { name = user.name } }
 //                                                         ^^^^^^^^^ std/Q009 the template declares no parameter `user_id`
 
@@ -90,15 +90,15 @@ raw : Sql.Raw
 let raw = Sql.ident "users"
 //                  ^^^^^^^ FLICK-T003 expected `Identifier`, found `String`
 
-captured : Date -> Sql.Template Pg {} { name : String }
+captured : Date -> Sql.Template Pg Sql.ReadOnly {} { name : String }
 let captured d = sql { from user in Users; where user.id == $d; select { name = user.name } }
 //                                                          ^^ FLICK-T003 expected `UserId`, found `Date`
 
-unbound : Sql.Template Pg {} { name : String }
+unbound : Sql.Template Pg Sql.ReadOnly {} { name : String }
 let unbound = sql { from user in Users; where user.id == $nowhere; select { name = user.name } }
 //                                                        ^^^^^^^ FLICK-T001 cannot find value `nowhere`
 
-outer_typo : Sql.Template Pg {} { name : String }
+outer_typo : Sql.Template Pg Sql.ReadOnly {} { name : String }
 let outer_typo = sql {
   from user in Users
   where exists (sql { from post in Posts; where user.nmae == post.title; select post.id })
@@ -106,7 +106,7 @@ let outer_typo = sql {
   select user.name
 }
 
-outer_type : Sql.Template Pg {} { name : String }
+outer_type : Sql.Template Pg Sql.ReadOnly {} { name : String }
 let outer_type = sql {
   from user in Users
   where exists (sql { from post in Posts; where post.author == user.born; select post.id })
@@ -114,7 +114,7 @@ let outer_type = sql {
   select user.name
 }
 
-outer_ambiguous : Sql.Template Pg {} { name : String }
+outer_ambiguous : Sql.Template Pg Sql.ReadOnly {} { name : String }
 let outer_ambiguous = sql {
   from user in Users
   join other in Users on other.id == user.id
@@ -123,7 +123,7 @@ let outer_ambiguous = sql {
   select user.name
 }
 
-shadow : Sql.Template Pg {} { name : String }
+shadow : Sql.Template Pg Sql.ReadOnly {} { name : String }
 let shadow = sql {
   from user in Users
   where exists (sql { from user in Posts; select user.id })
@@ -132,7 +132,7 @@ let shadow = sql {
 }
 
 // EXISTS discards its inner row. The selected expressions still have to typecheck.
-outer_selection : Sql.Template Pg {} { active : Bool }
+outer_selection : Sql.Template Pg Sql.ReadOnly {} { active : Bool }
 let outer_selection = sql {
   from user in Users
   select { active = exists (sql {

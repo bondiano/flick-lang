@@ -59,6 +59,9 @@ pub enum Piece {
     },
     /// Only non-empty conditions contribute a WHERE or AND.
     Where(Vec<Sql>),
+    /// Dynamic-only write filters: emit `WHERE FALSE` when every predicate is
+    /// empty at runtime so zero rows are affected.
+    WhereSafe(Vec<Sql>),
     /// Only non-empty order items contribute an ORDER BY and commas.
     OrderBy(Vec<Sql>),
     /// Only non-empty SET assignments joined by commas.
@@ -137,7 +140,10 @@ impl Sql {
                 Piece::SetOpt { slot, .. } | Piece::SetPatch { slot, .. } => {
                     *slot = indices[*slot];
                 }
-                Piece::Where(items) | Piece::OrderBy(items) | Piece::Sets(items) => {
+                Piece::Where(items)
+                | Piece::WhereSafe(items)
+                | Piece::OrderBy(items)
+                | Piece::Sets(items) => {
                     for item in items {
                         item.remap(indices);
                     }

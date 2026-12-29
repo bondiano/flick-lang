@@ -18,7 +18,7 @@ sql table Articles "articles" {
 }
 
 // 1. Strict is_null / is_not_null reject Sql.NonNull columns and non-Option captures.
-non_null_is_null : Sql.Template Pg {} { id : BigInt }
+non_null_is_null : Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
 let non_null_is_null = sql {
   from u in Users
   where is_null u.name
@@ -26,7 +26,7 @@ let non_null_is_null = sql {
   select u.id
 }
 
-non_null_is_not_null : Sql.Template Pg {} { id : BigInt }
+non_null_is_not_null : Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
 let non_null_is_not_null = sql {
   from u in Users
   where is_not_null u.name
@@ -34,7 +34,7 @@ let non_null_is_not_null = sql {
   select u.id
 }
 
-non_option_capture_is_null : String -> Sql.Template Pg {} { id : BigInt }
+non_option_capture_is_null : String -> Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
 let non_option_capture_is_null s = sql {
   from u in Users
   where is_null $s
@@ -42,7 +42,7 @@ let non_option_capture_is_null s = sql {
   select u.id
 }
 
-non_null_filter : Sql.Filter String -> Sql.Template Pg {} { id : BigInt }
+non_null_filter : Sql.Filter String -> Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
 let non_null_filter f = sql {
   from u in Users
   where_filter u.name, $f
@@ -50,7 +50,7 @@ let non_null_filter f = sql {
   select u.id
 }
 
-wrong_filter_type : Sql.Filter Int -> Sql.Template Pg {} { id : BigInt }
+wrong_filter_type : Sql.Filter Int -> Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
 let wrong_filter_type f = sql {
   from u in Users
   where_filter u.email, $f
@@ -58,7 +58,7 @@ let wrong_filter_type f = sql {
   select u.id
 }
 
-wrong_when_type : String -> Sql.Template Pg {} { id : BigInt }
+wrong_when_type : String -> Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
 let wrong_when_type s = sql {
   from u in Users
   where_when $s, u.name == "Ada"
@@ -67,7 +67,7 @@ let wrong_when_type s = sql {
 }
 
 // 2. Bare order_by $param / params.col / literal / desc $col are rejected with std/Q016.
-bare_order_capture : String -> Sql.Template Pg {} { id : BigInt }
+bare_order_capture : String -> Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
 let bare_order_capture col = sql {
   from u in Users
   order_by $col
@@ -75,7 +75,7 @@ let bare_order_capture col = sql {
   select u.id
 }
 
-bare_order_param : Sql.Template Pg { col : String } { id : BigInt }
+bare_order_param : Sql.Template Pg Sql.ReadOnly { col : String } { id : BigInt }
 let bare_order_param = sql p {
   from u in Users
   order_by p.col
@@ -83,7 +83,7 @@ let bare_order_param = sql p {
   select u.id
 }
 
-bare_order_desc_capture : String -> Sql.Template Pg {} { id : BigInt }
+bare_order_desc_capture : String -> Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
 let bare_order_desc_capture col = sql {
   from u in Users
   order_by desc $col
@@ -91,7 +91,7 @@ let bare_order_desc_capture col = sql {
   select u.id
 }
 
-bare_order_literal : Sql.Template Pg {} { id : BigInt }
+bare_order_literal : Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
 let bare_order_literal = sql {
   from u in Users
   order_by "name"
@@ -99,7 +99,7 @@ let bare_order_literal = sql {
   select u.id
 }
 
-non_order_splice : String -> Sql.Template Pg {} { id : BigInt }
+non_order_splice : String -> Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
 let non_order_splice col = sql {
   from u in Users
   order_by $(col)
@@ -110,7 +110,7 @@ let non_order_splice col = sql {
 }
 
 // 3. Partial UPDATE rejects NonNull in set_patch, Generated in set_some/set_patch, and duplicates.
-patch_non_null : Sql.Patch String -> Sql.Template Pg {} {}
+patch_non_null : Sql.Patch String -> Sql.Template Pg Sql.WriteOnly {} {}
 let patch_non_null p = sql {
   update Users
   set { email = "a@b" }
@@ -119,7 +119,7 @@ let patch_non_null p = sql {
   where Users.id == 1n
 }
 
-set_some_generated : Option BigInt -> Option (Sql.Template Pg {} {})
+set_some_generated : Option BigInt -> Option (Sql.Template Pg Sql.WriteOnly {} {})
 let set_some_generated id = sql {
   update Users
   set_some { id = $id }
@@ -127,7 +127,7 @@ let set_some_generated id = sql {
   where Users.name == "Ada"
 }
 
-dup_set_and_set_some : Option String -> Sql.Template Pg {} {}
+dup_set_and_set_some : Option String -> Sql.Template Pg Sql.WriteOnly {} {}
 let dup_set_and_set_some name = sql {
   update Users
   set { name = "Ada" }
@@ -152,7 +152,7 @@ let poly_author_join author = sql scope on row {
   join_some u in Users, $author on u.id == row.author_id && u.name == $author
 }
 
-join_in_update : Option String -> Sql.Template Pg {} {}
+join_in_update : Option String -> Sql.Template Pg Sql.WriteOnly {} {}
 let join_in_update author = sql {
   update Articles
   set { title = "x" }
@@ -167,7 +167,7 @@ let needs_user = sql scope {
   where u.name == "Ada" && a.author_id == u.id
 }
 
-missing_alias : Sql.Template Pg {} { id : BigInt }
+missing_alias : Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
 let missing_alias = sql {
   from a in Articles
   use $(needs_user)
@@ -180,7 +180,7 @@ let needs_nullable_col = sql scope on row {
   where is_null row.title
 }
 
-non_null_poly_target : Sql.Template Pg {} { id : BigInt }
+non_null_poly_target : Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
 let non_null_poly_target = sql {
   from a in Articles
   use $(needs_nullable_col)
@@ -191,7 +191,7 @@ let non_null_poly_target = sql {
 sqlite_scope : Sql.Scope Sqlite { a : Articles }
 let sqlite_scope = Sql.Scope.empty
 
-wrong_dialect_scope : Sql.Template Pg {} { id : BigInt }
+wrong_dialect_scope : Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
 let wrong_dialect_scope = sql {
   from a in Articles
   use $(sqlite_scope)

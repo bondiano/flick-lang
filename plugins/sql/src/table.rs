@@ -9,6 +9,28 @@ use flick_plugin::{Block, Compiler, Diagnostic, Span, Token, TokenKind};
 
 use crate::dialect::{ATTRIBUTES, ColumnType, Dialect};
 
+/// A table-level key constraint (`primary key (a, b)` or `unique (a, b)`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyKind {
+    PrimaryKey,
+    Unique,
+}
+
+impl KeyKind {
+    pub fn words(self) -> &'static str {
+        match self {
+            KeyKind::PrimaryKey => "primary key",
+            KeyKind::Unique => "unique",
+        }
+    }
+}
+
+pub struct KeyConstraint {
+    pub kind: KeyKind,
+    pub columns: Vec<(String, Span)>,
+    pub line: Span,
+}
+
 /// A table the block describes.
 pub struct Table {
     /// The name of its row type and of the table in queries.
@@ -16,6 +38,7 @@ pub struct Table {
     /// The table's name in the database.
     pub sql: String,
     pub columns: Vec<Column>,
+    pub constraints: Vec<KeyConstraint>,
 }
 
 /// A column of a table.
@@ -69,7 +92,15 @@ pub fn read(
         }
     };
     let mut columns: Vec<Column> = Vec::new();
+    let mut constraints: Vec<KeyConstraint> = Vec::new();
     for line in lines(block) {
+        if let Some(parsed) = table_constraint(block, &line) {
+            match parsed {
+                Ok(c) => constraints.push(c),
+                Err(d) => wrong.push(d),
+            }
+            continue;
+        }
         match column(block, dialect, &line, &mut compiler) {
             Ok(c) if columns.iter().any(|o| o.name == c.name) => {
                 let message = format!("the table has two columns `{}`", c.name);
@@ -79,7 +110,98 @@ pub fn read(
             Err(d) => wrong.push(d),
         }
     }
-    (Some(Table { name, sql, columns }), wrong)
+    for constraint in &constraints {
+        for (col_name, span) in &constraint.columns {
+            if !columns.iter().any(|c| c.name == *col_name) {
+                wrong.push(
+                    Diagnostic::error(format!("`{name}` has no column `{col_name}`"), *span)
+                        .with_code(DUPLICATE),
+                );
+            }
+        }
+    }
+    (
+        Some(Table {
+            name,
+            sql,
+            columns,
+            constraints,
+        }),
+        wrong,
+    )
+}
+
+/// Parse a table-level `primary key (a, b)` or `unique (a, b)` constraint line.
+fn table_constraint(block: &Block, line: &[Token]) -> Option<Result<KeyConstraint, Diagnostic>> {
+    let text = |t: &Token| block.text_of(t.span);
+    // Column lines always have `:` as their second token; constraint lines do not.
+    if line.get(1).is_some_and(|t| text(t) == ":") {
+        return None;
+    }
+    let (kind, rest) = match line {
+        [p, k, rest @ ..] if text(p) == "primary" && text(k) == "key" => {
+            (KeyKind::PrimaryKey, rest)
+        }
+        [u, rest @ ..] if text(u) == "unique" => (KeyKind::Unique, rest),
+        _ => return None,
+    };
+    let whole = Span {
+        start: line[0].span.start,
+        end: line[line.len() - 1].span.end,
+    };
+    let malformed = |message: String, at: Span| Diagnostic::error(message, at).with_code(MALFORMED);
+    let [open, inner @ .., close] = rest else {
+        return Some(Err(malformed(
+            format!("expected `{} (col1, col2)`", kind.words()),
+            whole,
+        )));
+    };
+    if text(open) != "(" || text(close) != ")" {
+        return Some(Err(malformed(
+            format!("expected `{} (col1, col2)`", kind.words()),
+            whole,
+        )));
+    }
+    let mut cols: Vec<(String, Span)> = Vec::new();
+    let mut expect_col = true;
+    for t in inner {
+        if expect_col {
+            if t.kind != TokenKind::Ident {
+                return Some(Err(malformed(
+                    format!("expected a column name in `{}`", kind.words()),
+                    t.span,
+                )));
+            }
+            let col = text(t).to_owned();
+            if cols.iter().any(|(existing, _)| *existing == col) {
+                return Some(Err(malformed(
+                    format!("duplicate column `{col}` in `{}`", kind.words()),
+                    t.span,
+                )));
+            }
+            cols.push((col, t.span));
+            expect_col = false;
+        } else {
+            if text(t) != "," {
+                return Some(Err(malformed(
+                    "expected `,` between column names".into(),
+                    t.span,
+                )));
+            }
+            expect_col = true;
+        }
+    }
+    if cols.is_empty() || expect_col {
+        return Some(Err(malformed(
+            format!("`{}` must list at least one column", kind.words()),
+            whole,
+        )));
+    }
+    Some(Ok(KeyConstraint {
+        kind,
+        columns: cols,
+        line: whole,
+    }))
 }
 
 /// The tokens of the body, a column a line; `;` ends one too.

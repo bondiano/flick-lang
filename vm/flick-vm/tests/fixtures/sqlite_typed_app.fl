@@ -62,6 +62,7 @@ sql table Levels "levels" {
 add :
   Sql.Template
     Sqlite
+    Sql.WriteRows
     { body : String; score : Option Float; level : Level; pinned : Bool }
     { id : Int64 }
 let add = sql p {
@@ -74,6 +75,7 @@ from_id :
   Option Float ->
   Sql.Template
     Sqlite
+    Sql.ReadOnly
     { since : Int64 }
     {
       body : String
@@ -88,7 +90,7 @@ let from_id floor = sql p {
   select { body = n.body; score = n.score; level = n.level; pinned = n.pinned }
 }
 
-by_lists : Option (List Level) -> List String -> Sql.Template Sqlite {} { body : String }
+by_lists : Option (List Level) -> List String -> Sql.Template Sqlite Sql.ReadOnly {} { body : String }
 let by_lists levels bodies = sql {
   from n in Notes
   where_some $levels, in_list n.level $levels
@@ -97,7 +99,7 @@ let by_lists levels bodies = sql {
   select n.body
 }
 
-page : Sql.Template Sqlite { take : Int; skip : Int } { body : String }
+page : Sql.Template Sqlite Sql.ReadOnly { take : Int; skip : Int } { body : String }
 let page = sql p {
   from n in Notes
   order_by n.id
@@ -106,7 +108,7 @@ let page = sql p {
   select { body = n.body }
 }
 
-sum_ints : Option Int -> Sql.Template Sqlite { a : Int; b : Int } { total : Int }
+sum_ints : Option Int -> Sql.Template Sqlite Sql.ReadOnly { a : Int; b : Int } { total : Int }
 let sum_ints guard = sql p {
   from n in Notes
   where is_null $guard || $guard == p.a
@@ -114,14 +116,14 @@ let sum_ints guard = sql p {
   select { total = p.a + p.b }
 }
 
-add_blob : Sql.Template Sqlite { payload : Bytes; extra : Option Bytes } { id : Int64 }
+add_blob : Sql.Template Sqlite Sql.WriteRows { payload : Bytes; extra : Option Bytes } { id : Int64 }
 let add_blob = sql p {
   insert_into Blobs
   values { payload = p.payload; extra = p.extra }
   returning Blobs.id
 }
 
-find_blob : Sql.Template Sqlite { payload : Bytes } { payload : Bytes; extra : Option Bytes }
+find_blob : Sql.Template Sqlite Sql.ReadOnly { payload : Bytes } { payload : Bytes; extra : Option Bytes }
 let find_blob = sql p {
   from b in Blobs
   where b.payload == p.payload
@@ -129,24 +131,24 @@ let find_blob = sql p {
   select { payload = b.payload; extra = b.extra }
 }
 
-all_blobs : Sql.Template Sqlite {} { payload : Bytes; extra : Option Bytes }
+all_blobs : Sql.Template Sqlite Sql.ReadOnly {} { payload : Bytes; extra : Option Bytes }
 let all_blobs = sql {
   from b in Blobs
   order_by b.id
   select { payload = b.payload; extra = b.extra }
 }
 
-add_levels : Sql.Template Sqlite { first : Level; second : Level } { id : Int64 }
+add_levels : Sql.Template Sqlite Sql.WriteRows { first : Level; second : Level } { id : Int64 }
 let add_levels = sql p {
   insert_into Levels
   values { first = p.first; second = p.second }
   returning Levels.id
 }
 
-tally : Sql.Template Sqlite {} { n : Int64 }
+tally : Sql.Template Sqlite Sql.ReadOnly {} { n : Int64 }
 let tally = sql { from n in Notes; select { n = count_all } }
 
-unpin : String -> Sql.Template Sqlite {} {}
+unpin : String -> Sql.Template Sqlite Sql.WriteOnly {} {}
 let unpin body = sql { update Notes; set { pinned = false }; where Notes.body == $body }
 
 say : String ->{Host.Console} Unit
@@ -361,7 +363,7 @@ notes_rows :
   Bool ->
   Sql.Filter Float ->
   Sql.Order Sqlite { n : Notes } ->
-  Sql.Template Sqlite {} { body : String; score : Option Float }
+  Sql.Template Sqlite Sql.ReadOnly {} { body : String; score : Option Float }
 let notes_rows pinned only_high score sort = sql {
   from n in Notes
   use $(note_scope pinned only_high score)
@@ -369,14 +371,14 @@ let notes_rows pinned only_high score sort = sql {
   select n.body, n.score
 }
 
-notes_total : Option Bool -> Bool -> Sql.Filter Float -> Sql.Template Sqlite {} { n : Int64 }
+notes_total : Option Bool -> Bool -> Sql.Filter Float -> Sql.Template Sqlite Sql.ReadOnly {} { n : Int64 }
 let notes_total pinned only_high score = sql {
   from n in Notes
   use $(note_scope pinned only_high score)
   select { n = count_all }
 }
 
-notes_by_level : Level -> Sql.Template Sqlite {} { body : String }
+notes_by_level : Level -> Sql.Template Sqlite Sql.ReadOnly {} { body : String }
 let notes_by_level lvl = sql {
   from n in Notes
   use $(by_level lvl)
@@ -388,7 +390,7 @@ patch_note :
   Int64 ->
   Option String ->
   Sql.Patch Float ->
-  Option (Sql.Template Sqlite {} { body : String; score : Option Float })
+  Option (Sql.Template Sqlite Sql.WriteRows {} { body : String; score : Option Float })
 let patch_note id body score = sql {
   update Notes
   set_some { body = $body }
@@ -441,11 +443,73 @@ let scopes_check () =
     say ("patched2 " ++ row.body ++ " " ++ show row.score)
   }
 
+sql table Tags "tags" {
+  id : integer primary key as Int64
+  name : text not null unique as String
+  hits : integer not null as Int64
+}
+
+upsert_tag_nothing : Sql.Template Sqlite Sql.WriteOnly { name : String; hits : Int64 } {}
+let upsert_tag_nothing = sql p {
+  insert_into Tags
+  values { name = p.name; hits = p.hits }
+  on_conflict (Tags.name) do_nothing
+}
+
+upsert_tag_update :
+  Sql.Template Sqlite Sql.WriteRows { name : String; hits : Int64 } { id : Int64; hits : Int64 }
+let upsert_tag_update = sql p {
+  insert_into Tags
+  values { name = p.name; hits = p.hits }
+  on_conflict (Tags.name) do_update set { hits = Tags.hits + excluded.hits }
+  returning { id = Tags.id; hits = Tags.hits }
+}
+
+all_tags : Sql.Template Sqlite Sql.ReadOnly {} { name : String; hits : Int64 }
+let all_tags = sql {
+  from t in Tags
+  order_by t.name
+  select { name = t.name; hits = t.hits }
+}
+
+delete_tag_opt : Option String -> Sql.Template Sqlite Sql.WriteOnly {} {}
+let delete_tag_opt name = sql {
+  delete_from Tags
+  where_some $name, Tags.name == $name
+}
+
+clear_tags : Sql.Template Sqlite Sql.WriteOnly {} {}
+let clear_tags = sql {
+  delete_from Tags
+  where_all
+}
+
+conflict_check :
+  Unit ->{State, Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError}
+  Unit
+let conflict_check () =
+  ignore (Vm.Sqlite.execute
+    "CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, hits INTEGER NOT NULL)"
+    [])
+  let a = Vm.Sqlite.apply (Sql.bind upsert_tag_nothing { name = "fp"; hits = 1i64 })
+  let b = Vm.Sqlite.apply (Sql.bind upsert_tag_nothing { name = "fp"; hits = 9i64 })
+  say ("do_nothing " ++ show a ++ " " ++ show b)
+  let u1 = Vm.Sqlite.fetch (Sql.bind upsert_tag_update { name = "fp"; hits = 4i64 })
+  let u2 = Vm.Sqlite.fetch (Sql.bind upsert_tag_update { name = "sql"; hits = 2i64 })
+  say ("upsert " ++ show (List.map .hits u1) ++ " " ++ show (List.map .hits u2))
+  let before = Vm.Sqlite.fetch_read (Sql.bind all_tags {})
+  say ("read " ++ show (List.map (fun r -> r.name ++ ":" ++ show r.hits) before))
+  let empty_del = Vm.Sqlite.apply (Sql.bind (delete_tag_opt None) {})
+  let one_del = Vm.Sqlite.apply (Sql.bind (delete_tag_opt (Some "sql")) {})
+  let all_del = Vm.Sqlite.apply (Sql.bind clear_tags {})
+  say ("deletes " ++ show empty_del ++ " " ++ show one_del ++ " " ++ show all_del)
+
 run : List String ->{IO, Async, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError} Unit
 let run args =
   match args with
   | ["typed"] -> provide Vm.Sqlite.memory { typed () }
   | ["scopes"] -> provide Vm.Sqlite.memory { scopes_check () }
+  | ["conflict"] -> provide Vm.Sqlite.memory { conflict_check () }
   | ["ints"] -> provide Vm.Sqlite.memory { ints () }
   | ["int-real"] -> provide Vm.Sqlite.memory { int_in_real () }
   | ["blobs"] -> provide Vm.Sqlite.memory { blobs () }

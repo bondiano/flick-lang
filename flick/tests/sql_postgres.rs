@@ -312,3 +312,24 @@ fn scopes_against_postgres() {
 fn scopes_against_postgres_on_go() {
     scopes("go");
 }
+
+/// `on_conflict.fl` on a fresh database: `on_conflict` (`do_nothing`,
+/// `do_update` with `excluded`, partial index `where`, `do_update where`,
+/// `returning`), `where_all`, dynamic-only empty-filter `WHERE FALSE` safety,
+/// `Database.{read, query, execute}`, and `Sql.unsafe_execute`.
+fn on_conflict(emit: &str) {
+    let (_container, url) = start();
+    run_program("on_conflict", emit, &url);
+}
+
+#[test]
+#[ignore = "needs Docker and the installed runtime"]
+fn on_conflict_against_postgres() {
+    on_conflict("js");
+}
+
+#[test]
+#[ignore = "needs Docker and Go"]
+fn on_conflict_against_postgres_on_go() {
+    on_conflict("go");
+}

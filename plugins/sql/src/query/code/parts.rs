@@ -149,6 +149,10 @@ impl Emit<'_, '_, '_> {
                     let items = self.predicate_lists(conditions);
                     self.apply("Sql.Derive.filters", vec![items])
                 }
+                Piece::WhereSafe(conditions) => {
+                    let items = self.predicate_lists(conditions);
+                    self.apply("Sql.Derive.filters_safe", vec![items])
+                }
                 Piece::OrderBy(entries) => {
                     let items = self.order_lists(entries);
                     self.apply("Sql.Derive.orders", vec![items])

@@ -1,0 +1,107 @@
+// Rejected on_conflict targets/generated/excluded, unfiltered update/delete_from (Q017),
+// and statement contract mismatches (Read vs Write, HasRows vs NoRows).
+module App.OnConflictContractFail exposing (..)
+
+import Sql exposing (Pg, EncodeError, DbError, DecodeError)
+import Database exposing (Database)
+
+sql table Users "users" {
+  id : bigint primary key generated always as BigInt
+  email : text not null unique as String
+  name : text not null as String
+}
+
+sql table Members "members" {
+  org_id : bigint not null as BigInt
+  user_id : bigint not null as BigInt
+  role : text not null as String
+  primary key (org_id, user_id)
+}
+
+// 1. on_conflict target validation (Q018), generated column (Q008), and excluded scoping.
+bad_target : Sql.Template Pg Sql.WriteOnly { email : String; name : String } {}
+let bad_target = sql p {
+  insert_into Users
+  values { email = p.email; name = p.name }
+  on_conflict (Users.name) do_nothing
+//^^^^^^^^^^^^^^^^^^^^^^^^ std/Q018 `Users` has no `primary key` or `unique` constraint on (name)
+}
+
+partial_pk : Sql.Template Pg Sql.WriteOnly { org_id : BigInt; user_id : BigInt; role : String } {}
+let partial_pk = sql p {
+  insert_into Members
+  values { org_id = p.org_id; user_id = p.user_id; role = p.role }
+  on_conflict (Members.org_id) do_nothing
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^ std/Q018 `Members` has no `primary key` or `unique` constraint on (org_id)
+}
+
+generated_in_do_update : Sql.Template Pg Sql.WriteOnly { email : String; name : String } {}
+let generated_in_do_update = sql p {
+  insert_into Users
+  values { email = p.email; name = p.name }
+  on_conflict (Users.email) do_update set { id = excluded.id }
+//                                          ^^^^^^^^^^^^^^^^ std/Q008 the database generates `id`
+}
+
+excluded_outside : Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
+let excluded_outside = sql {
+  from u in Users
+  where u.name == excluded.name
+//                ^^^^^^^^^^^^^ std/Q002 no table `excluded` in this query
+  select u.id
+}
+
+// 2. Unfiltered update / delete_from guard (Q017) and invalid where_all combinations.
+unfiltered_update : Sql.Template Pg Sql.WriteOnly {} {}
+let unfiltered_update = sql {
+  update Users
+//^^^^^^^^^^^^ std/Q017 `update` without a `where` clause would modify every row
+  set { name = "x" }
+}
+
+unfiltered_delete : Sql.Template Pg Sql.WriteOnly {} {}
+let unfiltered_delete = sql {
+  delete_from Users
+//^^^^^^^^^^^^^^^^^ std/Q017 `delete_from` without a `where` clause would delete every row
+}
+
+where_all_with_where : Sql.Template Pg Sql.WriteOnly {} {}
+let where_all_with_where = sql {
+  delete_from Users
+  where_all
+//^^^^^^^^^ std/Q010 `where_all` cannot be combined with `where`
+  where Users.id == 1n
+}
+
+// 3. Statement contract enforcement on Database.{read, query, execute}.
+select_users : Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
+let select_users = sql { from u in Users; select u.id }
+
+insert_no_ret : Sql.Template Pg Sql.WriteOnly { email : String; name : String } {}
+let insert_no_ret = sql p {
+  insert_into Users
+  values { email = p.email; name = p.name }
+}
+
+insert_ret : Sql.Template Pg Sql.WriteRows { email : String; name : String } { id : BigInt }
+let insert_ret = sql p {
+  insert_into Users
+  values { email = p.email; name = p.name }
+  returning Users.id
+}
+
+read_rejects_write_rows : Unit ->{Async, Database; EncodeError, DbError, DecodeError} List { id : BigInt }
+let read_rejects_write_rows () = Database.read (Sql.bind insert_ret { email = "a"; name = "A" })
+//                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-T003 expected `Query Pg (Contract Read HasRows _) _`, found `Query Pg (Contract Write HasRows {}) { id : BigInt }`
+
+query_rejects_write_only : Unit ->{Async, Database; EncodeError, DbError, DecodeError} List {}
+let query_rejects_write_only () = Database.query (Sql.bind insert_no_ret { email = "a"; name = "A" })
+//                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-T003 expected `Query Pg (Contract Write HasRows _) _`, found `Query Pg (Contract Write NoRows {}) {}`
+
+execute_rejects_read : Unit ->{Async, Database; EncodeError, DbError, DecodeError} Int
+let execute_rejects_read () = Database.execute (Sql.bind select_users {})
+//                                              ^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-T003 expected `Query Pg (Contract Write _ _) _`, found `Query Pg (Contract Read HasRows {}) { id : BigInt }`
+
+unsafe_execute_not_query : Unit ->{Async, Database; EncodeError, DbError, DecodeError} List {}
+let unsafe_execute_not_query () = Database.query (Sql.unsafe_execute [Sql.unsafe_text "DELETE FROM users"])
+//                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-T003 expected `Query Pg (Contract Write HasRows _) _`, found `Query Pg (Contract Write NoRows {}) {}`
