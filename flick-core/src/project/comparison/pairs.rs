@@ -3,13 +3,15 @@
 use flick_backend_support::reach::Key;
 
 use crate::ir::Reading;
+use crate::logic::Refused;
 use crate::logic::contract::{Breach, Budgets, Difference, Domain, LangTypes, Verdict, same_value};
 use crate::project::Definitions;
 
-use super::Side;
+use super::{Refusal, Side};
 
 /// Two revisions whose functions are compared.
 pub struct Pairs<'a> {
+    definitions: [&'a Definitions; 2],
     old: Reading<'a>,
     new: Reading<'a>,
     lang: &'a LangTypes,
@@ -35,6 +37,7 @@ pub enum Own {
 impl<'a> Pairs<'a> {
     pub fn new(old: &'a Definitions, new: &'a Definitions) -> Self {
         Self {
+            definitions: [old, new],
             old: old.reading(),
             new: new.reading(),
             lang: &new.lang,
@@ -45,6 +48,22 @@ impl<'a> Pairs<'a> {
         match side {
             Side::Baseline => &self.old,
             Side::Candidate => &self.new,
+        }
+    }
+
+    /// Why the function `key` of `side` is outside the fragment.
+    pub(super) fn refusal(&self, side: Side, key: &Key, refused: Refused) -> Refusal {
+        let [old, new] = self.definitions;
+        let definitions = match side {
+            Side::Baseline => old,
+            Side::Candidate => new,
+        };
+        // the place is in the module that has the function
+        let own = (definitions.compilation.modules.iter()).any(|m| m.ir.name == key.0);
+        Refusal {
+            side,
+            why: refused.why,
+            place: own.then_some(refused.span),
         }
     }
 

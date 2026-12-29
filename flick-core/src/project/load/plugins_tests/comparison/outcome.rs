@@ -162,8 +162,18 @@ fn what_is_outside_the_fragment_is_named_with_its_revision() {
         assert_eq!(said(&found), (Incomplete, fragment, refused));
         let refusal = found.refusal.expect("a place");
         assert_eq!(refusal.side, side);
-        assert!(refusal.refused.why.contains("`*`"), "{refusal:?}");
+        assert!(refusal.why.contains("`*`"), "{refusal:?}");
+        assert!(refusal.place.is_some(), "{refusal:?}");
     }
+    // the sources of the project do not have the place of this one
+    let own = "module App.Main exposing (min)\n\n\
+        min : Int -> Int -> Int\nlet min a b = if a <= b then a else b\n";
+    let passes = "module App.Main exposing (min)\n\nimport Int exposing (min)\n";
+    let found = all(&[(MAIN, own)], &[(MAIN, passes)], true).remove(0);
+    assert_eq!(said(&found), (Incomplete, fragment, refused));
+    let refusal = found.refusal.expect("a reason");
+    assert!(refusal.why.contains("built-in `Int`"), "{refusal:?}");
+    assert_eq!(refusal.place, None);
 }
 
 #[test]

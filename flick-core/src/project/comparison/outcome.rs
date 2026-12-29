@@ -3,8 +3,8 @@
 
 use flick_backend_support::reach::Key;
 
-use crate::logic::Refused;
 use crate::logic::contract::{Breach, Difference, Value, Verdict};
+use crate::source::Span;
 
 use super::pairs::{Own, Pairs};
 use super::{Function, Revision, Standing, functions};
@@ -69,6 +69,8 @@ words!(
         BaselineBroken = "baseline-broken",
         CandidateBroken = "candidate-broken",
         DependencyNotIsolated = "dependency-not-isolated",
+        /// Of the comparison, not of a function.
+        EmptySelection = "empty-selection",
         /// An obligation reads a clause as given, which no part does yet.
         ClausesNotCompared = "clauses-not-compared",
     }
@@ -115,7 +117,9 @@ pub struct Witness {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
     pub side: Side,
-    pub refused: Refused,
+    pub why: String,
+    /// In the sources of its revision, which have no built-in module.
+    pub place: Option<Span>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -244,7 +248,13 @@ fn pair(function: Compared, old: &Key, new: &Key, pairs: &Pairs) -> Compared {
             Some(difference(pairs.parameters(Side::Candidate, new), found)),
             None,
         ),
-        Some((side, Verdict::Refused(refused))) => (None, Some(Refusal { side, refused })),
+        Some((side, Verdict::Refused(refused))) => {
+            let key = match side {
+                Side::Baseline => old,
+                Side::Candidate => new,
+            };
+            (None, Some(pairs.refusal(side, key, refused)))
+        }
         _ => (None, None),
     };
     let all_proved = obligations.all().iter().all(|(_, s)| *s == Status::Proved);
@@ -322,7 +332,7 @@ fn failure(
             };
             (Some(witness), None)
         }
-        Verdict::Refused(refused) => (None, Some(Refusal { side, refused })),
+        Verdict::Refused(refused) => (None, Some(pairs.refusal(side, key, refused))),
         _ => (None, None),
     }
 }
