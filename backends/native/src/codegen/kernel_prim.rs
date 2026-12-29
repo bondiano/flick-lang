@@ -148,41 +148,24 @@ impl FnLower<'_> {
                 self.fw.emit(&format!("{mixed} = xor i32 {lo}, {hi}"));
                 mixed
             }
-            LlvmType::F32 => {
-                let is_zero = self.fw.fresh_reg("hf32z");
-                let norm = self.fw.fresh_reg("hf32n");
-                let bits = self.fw.fresh_reg("hf32b");
+            LlvmType::F32 | LlvmType::F64 => {
+                let d = if val.ty == LlvmType::F64 {
+                    val.repr.clone()
+                } else {
+                    let ext = self.fw.fresh_reg("hfext");
+                    self.fw
+                        .emit(&format!("{ext} = fpext float {} to double", val.repr));
+                    ext
+                };
+                self.rt.usage.mark_numeric();
+                self.mw.declare_extern(
+                    "flick_hash_f64",
+                    "declare i32 @flick_hash_f64(double) nounwind willreturn",
+                );
+                let out = self.fw.fresh_reg("hf64");
                 self.fw
-                    .emit(&format!("{is_zero} = fcmp oeq float {}, 0.0", val.repr));
-                self.fw.emit(&format!(
-                    "{norm} = select i1 {is_zero}, float 0.0, float {}",
-                    val.repr
-                ));
-                self.fw
-                    .emit(&format!("{bits} = bitcast float {norm} to i32"));
-                bits
-            }
-            LlvmType::F64 => {
-                let is_zero = self.fw.fresh_reg("hf64z");
-                let norm = self.fw.fresh_reg("hf64n");
-                let bits = self.fw.fresh_reg("hf64b");
-                let lo = self.fw.fresh_reg("hf64lo");
-                let hi64 = self.fw.fresh_reg("hf64hi64");
-                let hi = self.fw.fresh_reg("hf64hi");
-                let mixed = self.fw.fresh_reg("hf64x");
-                self.fw
-                    .emit(&format!("{is_zero} = fcmp oeq double {}, 0.0", val.repr));
-                self.fw.emit(&format!(
-                    "{norm} = select i1 {is_zero}, double 0.0, double {}",
-                    val.repr
-                ));
-                self.fw
-                    .emit(&format!("{bits} = bitcast double {norm} to i64"));
-                self.fw.emit(&format!("{lo} = trunc i64 {bits} to i32"));
-                self.fw.emit(&format!("{hi64} = lshr i64 {bits}, 32"));
-                self.fw.emit(&format!("{hi} = trunc i64 {hi64} to i32"));
-                self.fw.emit(&format!("{mixed} = xor i32 {lo}, {hi}"));
-                mixed
+                    .emit(&format!("{out} = call i32 @flick_hash_f64(double {d})"));
+                return LlvmVal::new(LlvmType::I32, out);
             }
             LlvmType::Ptr => self.emit_utf16_hash_u32(val),
             LlvmType::Agg(_) => "0".into(),
@@ -294,26 +277,7 @@ impl FnLower<'_> {
                     .emit(&format!("{res} = select i1 {lt}, i32 0, i32 {eg}"));
                 LlvmVal::new(LlvmType::I32, res)
             }
-            LlvmType::F32 | LlvmType::F64 => {
-                let lt = self.fw.fresh_reg("flt");
-                let gt = self.fw.fresh_reg("fgt");
-                let eg = self.fw.fresh_reg("feg");
-                let res = self.fw.fresh_reg("fcmp");
-                let tn = a.ty.ir_name();
-                self.fw.emit(&format!(
-                    "{lt} = fcmp olt {tn} {}, {}",
-                    a.repr, b_coerced.repr
-                ));
-                self.fw.emit(&format!(
-                    "{gt} = fcmp ogt {tn} {}, {}",
-                    a.repr, b_coerced.repr
-                ));
-                self.fw
-                    .emit(&format!("{eg} = select i1 {gt}, i32 2, i32 1"));
-                self.fw
-                    .emit(&format!("{res} = select i1 {lt}, i32 0, i32 {eg}"));
-                LlvmVal::new(LlvmType::I32, res)
-            }
+            LlvmType::F32 | LlvmType::F64 => self.emit_prim_compare_float(a, &b_coerced),
             LlvmType::Ptr => {
                 self.rt.require_utf16(self.mw);
                 let cmp = self.fw.fresh_reg("scmp");
@@ -339,6 +303,59 @@ impl FnLower<'_> {
         }
     }
 
+    fn emit_prim_compare_float(&mut self, a: &LlvmVal, b: &LlvmVal) -> LlvmVal {
+        // Total order matching Flick `Ord Float`: `NaN == NaN` is `EQ`,
+        // `NaN > non-NaN` is `GT`, `non-NaN < NaN` is `LT`.
+        let anan = self.fw.fresh_reg("fna");
+        let bnan = self.fw.fresh_reg("fnb");
+        let lt_ord = self.fw.fresh_reg("flt");
+        let gt_ord = self.fw.fresh_reg("fgt");
+        let lt_nan = self.fw.fresh_reg("fln");
+        let gt_nan = self.fw.fresh_reg("fgn");
+        let lt = self.fw.fresh_reg("flt2");
+        let gt = self.fw.fresh_reg("fgt2");
+        let eg = self.fw.fresh_reg("feg");
+        let res = self.fw.fresh_reg("fcmp");
+        let tn = a.ty.ir_name();
+        self.fw
+            .emit(&format!("{anan} = fcmp uno {tn} {}, {}", a.repr, a.repr));
+        self.fw
+            .emit(&format!("{bnan} = fcmp uno {tn} {}, {}", b.repr, b.repr));
+        self.fw
+            .emit(&format!("{lt_ord} = fcmp olt {tn} {}, {}", a.repr, b.repr));
+        self.fw
+            .emit(&format!("{gt_ord} = fcmp ogt {tn} {}, {}", a.repr, b.repr));
+        let an = self.fw.fresh_reg("fan");
+        let bn = self.fw.fresh_reg("fbn");
+        self.fw.emit(&format!("{an} = xor i1 {anan}, true"));
+        self.fw.emit(&format!("{bn} = xor i1 {bnan}, true"));
+        self.fw.emit(&format!("{lt_nan} = and i1 {an}, {bnan}"));
+        self.fw.emit(&format!("{gt_nan} = and i1 {anan}, {bn}"));
+        self.fw.emit(&format!("{lt} = or i1 {lt_ord}, {lt_nan}"));
+        self.fw.emit(&format!("{gt} = or i1 {gt_ord}, {gt_nan}"));
+        self.fw
+            .emit(&format!("{eg} = select i1 {gt}, i32 2, i32 1"));
+        self.fw
+            .emit(&format!("{res} = select i1 {lt}, i32 0, i32 {eg}"));
+        LlvmVal::new(LlvmType::I32, res)
+    }
+
+    pub(super) fn unbox_scalar_if_ptr(
+        &mut self,
+        src: &LlvmVal,
+        src_ty: Option<&TypeRef>,
+    ) -> LlvmVal {
+        if src.ty == LlvmType::Ptr
+            && let Some(sty) = src_ty
+        {
+            let expected = self.catalog.resolve_type(self.program, sty);
+            if expected.is_scalar() {
+                return self.coerce(src.clone(), expected);
+            }
+        }
+        src.clone()
+    }
+
     pub(super) fn emit_numeric_convert(
         &mut self,
         op: &str,
@@ -348,6 +365,8 @@ impl FnLower<'_> {
         if self.is_bigint_type(src_ty) {
             return self.emit_bigint_to_numeric(op, src);
         }
+        let src_owned = self.unbox_scalar_if_ptr(src, src_ty);
+        let src = &src_owned;
         let src_unsigned = src_ty.is_some_and(|t| {
             matches!(
                 &**t,
@@ -384,13 +403,32 @@ impl FnLower<'_> {
                     .emit(&format!("{r} = fptrunc double {} to float", src.repr));
             }
             (LlvmType::F32 | LlvmType::F64, t) if t.int_bits().is_some() => {
-                let inst = if target_unsigned { "fptoui" } else { "fptosi" };
-                self.fw.emit(&format!(
-                    "{r} = {inst} {} {} to {}",
-                    src.ty.ir_name(),
-                    src.repr,
-                    t.ir_name()
-                ));
+                if (op == "intTruncate" || op == "toInt32") && t == LlvmType::I32 {
+                    let f64_val = if src.ty == LlvmType::F64 {
+                        src.repr.clone()
+                    } else {
+                        let e = self.fw.fresh_reg("fext");
+                        self.fw
+                            .emit(&format!("{e} = fpext float {} to double", src.repr));
+                        e
+                    };
+                    self.rt.usage.mark_numeric();
+                    self.mw.declare_extern(
+                        "flick_f64_to_i32_wrap",
+                        "declare i32 @flick_f64_to_i32_wrap(double) nounwind willreturn",
+                    );
+                    self.fw.emit(&format!(
+                        "{r} = call i32 @flick_f64_to_i32_wrap(double {f64_val})"
+                    ));
+                } else {
+                    let inst = if target_unsigned { "fptoui" } else { "fptosi" };
+                    self.fw.emit(&format!(
+                        "{r} = {inst} {} {} to {}",
+                        src.ty.ir_name(),
+                        src.repr,
+                        t.ir_name()
+                    ));
+                }
             }
             (s, LlvmType::F32 | LlvmType::F64) if s.int_bits().is_some() => {
                 let inst = if src_unsigned { "uitofp" } else { "sitofp" };

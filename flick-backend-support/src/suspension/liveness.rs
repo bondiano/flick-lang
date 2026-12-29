@@ -1,9 +1,12 @@
 //! Pre-order site indexing, backward liveness, perform-wrapper detection,
 //! closure provenance, and structural fingerprinting for suspension analysis.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::io::{self, Write};
 
-use flick_ir::memory::{Block, CodeId, Exit, Function, Instruction, Local, Operation, Program};
+use flick_ir::memory::{
+    Block, CodeId, Exit, Function, Instruction, Intrinsic, Local, Operation, Program,
+};
 
 use super::arm::{count_block_instructions, is_cleanup_intrinsic};
 
@@ -169,7 +172,9 @@ fn liveness_rec(block: &Block, idx: &mut usize, out: &mut [Vec<Local>]) -> BTree
         match instr {
             Instruction::Let { binding, value } => {
                 live.remove(binding);
-                out[site_idx] = live.iter().copied().collect();
+                if is_classified_op(value) {
+                    out[site_idx] = live.iter().copied().collect();
+                }
                 for used in value.consumed() {
                     live.insert(used);
                 }
@@ -178,12 +183,32 @@ fn liveness_rec(block: &Block, idx: &mut usize, out: &mut [Vec<Local>]) -> BTree
                 }
             }
             Instruction::Dup(l) | Instruction::Drop(l) => {
-                out[site_idx] = live.iter().copied().collect();
                 live.insert(*l);
             }
         }
     }
     live
+}
+
+fn is_classified_op(op: &Operation) -> bool {
+    matches!(
+        op,
+        Operation::Perform { .. }
+            | Operation::Apply { .. }
+            | Operation::Call { .. }
+            | Operation::Loop { .. }
+            | Operation::FunctionBoundary { .. }
+            | Operation::Within { .. }
+            | Operation::WithOwnerEvidence { .. }
+            | Operation::GenerateStrict { .. }
+            | Operation::Await(_)
+            | Operation::Yield(_)
+            | Operation::ForeignCall { .. }
+            | Operation::Intrinsic {
+                kind: Intrinsic::Async(_) | Intrinsic::Host(_) | Intrinsic::HostService(_),
+                ..
+            }
+    )
 }
 
 pub(crate) fn function_has_cleanup(block: &Block) -> bool {
@@ -255,94 +280,91 @@ fn collect_callees_block(
     }
 }
 
-pub(crate) fn fingerprint_function(func: &Function) -> u64 {
-    let encoded = serde_json::to_vec(func).unwrap_or_default();
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in encoded {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
+struct FnvWriter(u64);
+
+impl Write for FnvWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        for &byte in buf {
+            self.0 ^= u64::from(byte);
+            self.0 = self.0.wrapping_mul(0x0100_0000_01b3);
+        }
+        Ok(buf.len())
     }
-    hash
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+pub(crate) fn fingerprint_function(func: &Function) -> u64 {
+    let mut hasher = FnvWriter(0xcbf2_9ce4_8422_2325);
+    let _ = serde_json::to_writer(&mut hasher, func);
+    hasher.0
 }
 
 pub(crate) fn collect_root_codes(
     program: &Program,
     closures_by_fn: &BTreeMap<CodeId, BTreeMap<Local, (CodeId, Vec<Local>)>>,
 ) -> BTreeSet<CodeId> {
-    let mut handle_bodies = BTreeSet::new();
+    let mut handle_bodies = HashSet::new();
+    let mut called_by_other = HashSet::new();
     for (&code, func) in &program.functions {
-        collect_handle_bodies_block(&func.body, &closures_by_fn[&code], &mut handle_bodies);
+        collect_root_facts_block(
+            &func.body,
+            code,
+            &closures_by_fn[&code],
+            &mut handle_bodies,
+            &mut called_by_other,
+        );
     }
     let mut roots: BTreeSet<CodeId> = program.globals.iter().map(|g| g.initializer).collect();
     for &code in program.functions.keys() {
-        if !handle_bodies.contains(&code)
-            && !is_only_called_internally(code, program, closures_by_fn)
-        {
+        if !handle_bodies.contains(&code) && !called_by_other.contains(&code) {
             roots.insert(code);
         }
     }
     roots
 }
 
-fn collect_handle_bodies_block(
+fn collect_root_facts_block(
     block: &Block,
+    owner: CodeId,
     closures: &BTreeMap<Local, (CodeId, Vec<Local>)>,
-    out: &mut BTreeSet<CodeId>,
+    handle_bodies: &mut HashSet<CodeId>,
+    called_by_other: &mut HashSet<CodeId>,
 ) {
-    for instr in &block.instructions {
-        if let Instruction::Let {
-            value: Operation::Handle { body, .. },
-            ..
-        } = instr
-            && let Some(&(body_code, _)) = closures.get(body)
-        {
-            out.insert(body_code);
-        }
-    }
-    if let Exit::Branch { then_, else_, .. } = &block.exit {
-        collect_handle_bodies_block(then_, closures, out);
-        collect_handle_bodies_block(else_, closures, out);
-    }
-}
-
-fn is_only_called_internally(
-    target: CodeId,
-    program: &Program,
-    closures_by_fn: &BTreeMap<CodeId, BTreeMap<Local, (CodeId, Vec<Local>)>>,
-) -> bool {
-    program.functions.iter().any(|(&code, func)| {
-        code != target && block_references_code(&func.body, &closures_by_fn[&code], target)
-    })
-}
-
-fn block_references_code(
-    block: &Block,
-    closures: &BTreeMap<Local, (CodeId, Vec<Local>)>,
-    target: CodeId,
-) -> bool {
     for instr in &block.instructions {
         let Instruction::Let { value, .. } = instr else {
             continue;
         };
-        let hits = match value {
+        match value {
+            Operation::Handle { body, .. } => {
+                if let Some(&(body_code, _)) = closures.get(body) {
+                    handle_bodies.insert(body_code);
+                }
+            }
             Operation::Call { code, .. }
             | Operation::Loop { code, .. }
             | Operation::Within { code, .. }
             | Operation::WithOwnerEvidence { code, .. }
             | Operation::FunctionBoundary { code, .. }
-            | Operation::GenerateStrict { code, .. } => *code == target,
-            Operation::Apply { function, .. } => {
-                closures.get(function).is_some_and(|&(c, _)| c == target)
+            | Operation::GenerateStrict { code, .. } => {
+                if *code != owner {
+                    called_by_other.insert(*code);
+                }
             }
-            _ => false,
-        };
-        if hits {
-            return true;
+            Operation::Apply { function, .. } => {
+                if let Some(&(callee, _)) = closures.get(function)
+                    && callee != owner
+                {
+                    called_by_other.insert(callee);
+                }
+            }
+            _ => {}
         }
     }
     if let Exit::Branch { then_, else_, .. } = &block.exit {
-        return block_references_code(then_, closures, target)
-            || block_references_code(else_, closures, target);
+        collect_root_facts_block(then_, owner, closures, handle_bodies, called_by_other);
+        collect_root_facts_block(else_, owner, closures, handle_bodies, called_by_other);
     }
-    false
 }

@@ -12,11 +12,11 @@ use super::CodegenError;
 
 /// Closes lexical region binders before monomorphization so local storage helpers
 /// called at distinct element types get distinct concrete specializations.
-pub(super) fn for_layout(program: &Program) -> Cow<'_, Program> {
+pub(super) fn for_layout(mut program: Cow<'_, Program>) -> Cow<'_, Program> {
     if !program.storage_requirements().contains("storage.local") {
-        return Cow::Borrowed(program);
+        return program;
     }
-    let mut concrete = program.clone();
+    let concrete = program.to_mut();
     let mut types = TypeInterner::new();
     for module in &mut concrete.modules {
         for item in &mut module.items {
@@ -63,7 +63,7 @@ pub(super) fn for_layout(program: &Program) -> Cow<'_, Program> {
             exports: flick_ir::Exports::default(),
         });
     }
-    Cow::Owned(concrete)
+    program
 }
 
 fn erased_writer(ty: &TypeRef) -> Option<(&str, &TypeRef)> {
@@ -153,6 +153,33 @@ fn close_expr(e: &mut Expr, types: &mut TypeInterner, enclosing: Option<&[String
     e.each_child_mut(&mut |child| close_expr(child, types, enclosing));
 }
 
+pub(super) fn storage_layout_of(ty: &IrType) -> Option<StorageLayout<'_>> {
+    if let Some(layout) = StorageLayout::from_type(ty) {
+        return Some(layout);
+    }
+    let IrType::Named { module, name, args } = ty else {
+        return None;
+    };
+    if module != "$storage" {
+        return None;
+    }
+    let (owner, row) = match (name.as_str(), args.as_slice()) {
+        ("Local", [region, row]) => (StorageOwner::Local(region.to_string()), row),
+        ("Confined", [row]) => (StorageOwner::Confined, row),
+        ("Exclusive", [row]) => (StorageOwner::Exclusive, row),
+        ("Shared", [row]) => (StorageOwner::Shared, row),
+        _ => return None,
+    };
+    let IrType::Record { fields, tail } = &**row else {
+        return None;
+    };
+    Some(StorageLayout {
+        owner,
+        fields,
+        tail: tail.as_deref(),
+    })
+}
+
 pub(super) fn local_record_slot(
     ty: Option<&TypeRef>,
     field: &str,
@@ -161,28 +188,18 @@ pub(super) fn local_record_slot(
 ) -> Result<(usize, TypeRef), CodegenError> {
     let bad = || CodegenError::at(span, "expected a closed local storage record layout");
     let ty = ty.ok_or_else(bad)?;
-    let IrType::Named { module, name, args } = &**ty else {
-        return Err(bad());
-    };
-    let [region, row] = args.as_slice() else {
-        return Err(bad());
-    };
-    if module != "$storage" || name != "Local" {
+    let layout = storage_layout_of(ty).ok_or_else(bad)?;
+    if layout.tail.is_some() {
         return Err(bad());
     }
-    let IrType::Record { fields, tail: None } = &**row else {
-        return Err(bad());
-    };
-    let layout = StorageLayout {
-        owner: StorageOwner::Local(region.to_string()),
-        fields,
-        tail: None,
-    };
     let (mode, fty) = layout.slot(field).ok_or_else(bad)?;
-    if mode != StorageFieldMode::Mutable && (write || mode != StorageFieldMode::Plain) {
+    if mode != StorageFieldMode::Mutable
+        && (write || !matches!(mode, StorageFieldMode::Plain | StorageFieldMode::Atomic))
+    {
         return Err(bad());
     }
-    let index = fields
+    let index = layout
+        .fields
         .iter()
         .position(|(n, _)| n == field)
         .ok_or_else(bad)?;
@@ -194,4 +211,36 @@ pub(super) fn array_elem_type_from_expr(ty: Option<&TypeRef>) -> Option<&TypeRef
         return None;
     };
     args.last()
+}
+
+pub(super) fn is_atomic_record_layout(ty: Option<&TypeRef>) -> bool {
+    let Some(ty) = ty else {
+        return false;
+    };
+    let Some(layout) = storage_layout_of(ty) else {
+        return false;
+    };
+    layout.owner == StorageOwner::Shared
+        || layout
+            .fields
+            .iter()
+            .any(|(n, _)| matches!(layout.slot(n), Some((StorageFieldMode::Atomic, _))))
+}
+
+pub(super) fn atomic_record_fields(
+    ty: Option<&TypeRef>,
+    span: Span,
+) -> Result<Vec<(String, StorageFieldMode, TypeRef)>, CodegenError> {
+    let bad = || CodegenError::at(span, "expected a closed atomic storage record layout");
+    let ty = ty.ok_or_else(bad)?;
+    let layout = storage_layout_of(ty).ok_or_else(bad)?;
+    if layout.tail.is_some() {
+        return Err(bad());
+    }
+    let mut out = Vec::with_capacity(layout.fields.len());
+    for (name, _) in layout.fields {
+        let (mode, fty) = layout.slot(name).ok_or_else(bad)?;
+        out.push((name.clone(), mode, fty.clone()));
+    }
+    Ok(out)
 }

@@ -1,16 +1,15 @@
 //! Call-graph handler environment propagation and monotone fixed-point summary
 //! computation for conservative suspension analysis (`#2529`).
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::rc::Rc;
 
 use flick_ir::memory::{
     Block, CodeId, Exit, HandlerEffect, Instruction, Intrinsic, Local, Operation, Program,
 };
 
 use super::arm::{PureScalarArm, recognize_pure_scalar_arm};
-use super::liveness::{
-    PerformWrapper, PreorderSite, collect_root_codes, fingerprint_function, function_has_cleanup,
-};
+use super::liveness::{PerformWrapper, PreorderSite, collect_root_codes, function_has_cleanup};
 use super::{DecisionReason, FunctionSummary, SuspensionConfig};
 
 /// Resolution status of one `(effect, op)` inside a propagated handler environment.
@@ -19,7 +18,7 @@ pub(crate) enum ActiveArm {
     Eligible {
         handle_code: CodeId,
         handle_site: usize,
-        arm: PureScalarArm,
+        arm: Rc<PureScalarArm>,
     },
     Ineligible(DecisionReason),
     Ambiguous,
@@ -44,30 +43,34 @@ impl HandlerEnv {
         }
     }
 
-    fn join(&mut self, other: &Self) -> bool {
+    fn join(&mut self, other: &Self, extra_cleanup: bool) -> bool {
         let mut changed = false;
         if other.has_unhandled_entry && !self.has_unhandled_entry {
             self.has_unhandled_entry = true;
             changed = true;
         }
-        if other.crossed_cleanup && !self.crossed_cleanup {
+        if (other.crossed_cleanup || extra_cleanup) && !self.crossed_cleanup {
             self.crossed_cleanup = true;
             changed = true;
         }
-        let all_keys: BTreeSet<(String, String)> =
-            self.arms.keys().chain(other.arms.keys()).cloned().collect();
-        for key in all_keys {
-            let merged = match (self.arms.get(&key), other.arms.get(&key)) {
-                (Some(a), Some(b)) if a == b => a.clone(),
-                _ => ActiveArm::Ambiguous,
-            };
-            if self.arms.get(&key) != Some(&merged) {
-                self.arms.insert(key, merged);
+        for (key, val) in &mut self.arms {
+            if *val == ActiveArm::Ambiguous {
+                continue;
+            }
+            if other.arms.get(key) != Some(val) {
+                *val = ActiveArm::Ambiguous;
+                changed = true;
+            }
+        }
+        for key in other.arms.keys() {
+            if !self.arms.contains_key(key) {
+                self.arms.insert(key.clone(), ActiveArm::Ambiguous);
                 changed = true;
             }
         }
         for eff in &other.enclosed_effects {
-            if self.enclosed_effects.insert(eff.clone()) {
+            if !self.enclosed_effects.contains(eff) {
+                self.enclosed_effects.insert(eff.clone());
                 changed = true;
             }
         }
@@ -80,11 +83,12 @@ pub(crate) fn propagate_handler_envs(
     closures_by_fn: &BTreeMap<CodeId, BTreeMap<Local, (CodeId, Vec<Local>)>>,
     sites_by_fn: &BTreeMap<CodeId, Vec<PreorderSite<'_>>>,
     perform_wrappers: &BTreeMap<CodeId, PerformWrapper>,
+    cleanup_fns: &HashSet<CodeId>,
     config: &SuspensionConfig,
 ) -> BTreeMap<CodeId, HandlerEnv> {
     let mut envs: BTreeMap<CodeId, HandlerEnv> = BTreeMap::new();
     let mut worklist: VecDeque<CodeId> = VecDeque::new();
-    let mut in_worklist: BTreeSet<CodeId> = BTreeSet::new();
+    let mut in_worklist: HashSet<CodeId> = HashSet::new();
 
     for root in collect_root_codes(program, closures_by_fn) {
         envs.insert(root, HandlerEnv::empty_root());
@@ -102,7 +106,7 @@ pub(crate) fn propagate_handler_envs(
             continue;
         };
         let closures = &closures_by_fn[&code];
-        let fn_has_cleanup = function_has_cleanup(&program.functions[&code].body);
+        let fn_has_cleanup = cleanup_fns.contains(&code);
 
         for site in sites {
             let Instruction::Let { value, .. } = site.instr else {
@@ -140,7 +144,7 @@ fn propagate_site_env(
     config: &SuspensionConfig,
     envs: &mut BTreeMap<CodeId, HandlerEnv>,
     worklist: &mut VecDeque<CodeId>,
-    in_worklist: &mut BTreeSet<CodeId>,
+    in_worklist: &mut HashSet<CodeId>,
 ) {
     match value {
         Operation::Handle {
@@ -161,7 +165,7 @@ fn propagate_site_env(
                     cur_env,
                     config,
                 );
-                join_env(envs, worklist, in_worklist, body_code, &child_env);
+                join_env(envs, worklist, in_worklist, body_code, &child_env, false);
             }
         }
         Operation::Call { code: callee, .. }
@@ -169,26 +173,30 @@ fn propagate_site_env(
         | Operation::FunctionBoundary { code: callee, .. }
         | Operation::WithOwnerEvidence { code: callee, .. }
         | Operation::GenerateStrict { code: callee, .. } => {
-            let mut child_env = cur_env.clone();
-            if site.inside_cleanup || fn_has_cleanup {
-                child_env.crossed_cleanup = true;
-            }
-            join_env(envs, worklist, in_worklist, *callee, &child_env);
+            join_env(
+                envs,
+                worklist,
+                in_worklist,
+                *callee,
+                cur_env,
+                site.inside_cleanup || fn_has_cleanup,
+            );
         }
         Operation::Within { code: callee, .. } => {
-            let mut child_env = cur_env.clone();
-            child_env.crossed_cleanup = true;
-            join_env(envs, worklist, in_worklist, *callee, &child_env);
+            join_env(envs, worklist, in_worklist, *callee, cur_env, true);
         }
         Operation::Apply { function, .. } => {
             if let Some(&(callee, ref caps)) = closures.get(function)
                 && !(perform_wrappers.contains_key(&callee) && caps.is_empty())
             {
-                let mut child_env = cur_env.clone();
-                if site.inside_cleanup || fn_has_cleanup {
-                    child_env.crossed_cleanup = true;
-                }
-                join_env(envs, worklist, in_worklist, callee, &child_env);
+                join_env(
+                    envs,
+                    worklist,
+                    in_worklist,
+                    callee,
+                    cur_env,
+                    site.inside_cleanup || fn_has_cleanup,
+                );
             }
         }
         _ => {}
@@ -227,7 +235,7 @@ fn build_handle_child_env(
                     Ok(arm) => ActiveArm::Eligible {
                         handle_code,
                         handle_site,
-                        arm,
+                        arm: Rc::new(arm),
                     },
                     Err(reason) => {
                         if cur_env.arms.contains_key(&key) {
@@ -252,16 +260,21 @@ fn build_handle_child_env(
 fn join_env(
     envs: &mut BTreeMap<CodeId, HandlerEnv>,
     worklist: &mut VecDeque<CodeId>,
-    in_worklist: &mut BTreeSet<CodeId>,
+    in_worklist: &mut HashSet<CodeId>,
     target: CodeId,
     incoming: &HandlerEnv,
+    extra_cleanup: bool,
 ) {
     if let Some(existing) = envs.get_mut(&target) {
-        if existing.join(incoming) && in_worklist.insert(target) {
+        if existing.join(incoming, extra_cleanup) && in_worklist.insert(target) {
             worklist.push_back(target);
         }
     } else {
-        envs.insert(target, incoming.clone());
+        let mut cloned = incoming.clone();
+        if extra_cleanup {
+            cloned.crossed_cleanup = true;
+        }
+        envs.insert(target, cloned);
         if in_worklist.insert(target) {
             worklist.push_back(target);
         }
@@ -273,6 +286,8 @@ pub(crate) fn init_summaries(
     closures_by_fn: &BTreeMap<CodeId, BTreeMap<Local, (CodeId, Vec<Local>)>>,
     perform_wrappers: &BTreeMap<CodeId, PerformWrapper>,
     handler_envs: &BTreeMap<CodeId, HandlerEnv>,
+    cleanup_fns: &HashSet<CodeId>,
+    hashes: Option<&BTreeMap<CodeId, u64>>,
 ) -> BTreeMap<CodeId, FunctionSummary> {
     let mut summaries = BTreeMap::new();
     for (&code, func) in &program.functions {
@@ -281,9 +296,9 @@ pub(crate) fn init_summaries(
             may_suspend: false,
             unhandled_effects: BTreeSet::new(),
             has_unknown_call: false,
-            has_cleanup_boundary: function_has_cleanup(&func.body),
+            has_cleanup_boundary: cleanup_fns.contains(&code),
             direct_callees: BTreeSet::new(),
-            content_hash: fingerprint_function(func),
+            content_hash: hashes.and_then(|h| h.get(&code).copied()).unwrap_or(0),
         };
         let closures = &closures_by_fn[&code];
         let env = handler_envs.get(&code);
@@ -291,6 +306,14 @@ pub(crate) fn init_summaries(
         summaries.insert(code, summary);
     }
     summaries
+}
+
+pub(crate) fn collect_cleanup_fns(program: &Program) -> HashSet<CodeId> {
+    program
+        .functions
+        .iter()
+        .filter_map(|(&code, func)| function_has_cleanup(&func.body).then_some(code))
+        .collect()
 }
 
 fn scan_block_initial(
@@ -407,61 +430,97 @@ pub(crate) fn iterate_summaries_fixed_point(
     summaries: &mut BTreeMap<CodeId, FunctionSummary>,
 ) {
     let mut callers_of: BTreeMap<CodeId, Vec<CodeId>> = BTreeMap::new();
-    for (&caller, summary) in summaries.iter() {
-        for &callee in &summary.direct_callees {
-            callers_of.entry(callee).or_default().push(caller);
+    let mut edges_by_fn: BTreeMap<CodeId, SummaryEdges> = BTreeMap::new();
+    for (&caller, func) in &program.functions {
+        let mut edges = SummaryEdges::default();
+        collect_summary_edges(
+            &func.body,
+            &closures_by_fn[&caller],
+            perform_wrappers,
+            &mut edges,
+        );
+        for &callee in &edges.direct {
+            if callee != caller {
+                callers_of.entry(callee).or_default().push(caller);
+            }
         }
+        for (body_code, _) in &edges.handled {
+            if *body_code != caller {
+                callers_of.entry(*body_code).or_default().push(caller);
+            }
+        }
+        edges_by_fn.insert(caller, edges);
     }
     let mut worklist: VecDeque<CodeId> = program.functions.keys().copied().collect();
-    let mut in_worklist: BTreeSet<CodeId> = program.functions.keys().copied().collect();
+    let mut in_worklist: HashSet<CodeId> = program.functions.keys().copied().collect();
 
     while let Some(code) = worklist.pop_front() {
         in_worklist.remove(&code);
-        let Some(func) = program.functions.get(&code) else {
+        let Some(edges) = edges_by_fn.get(&code) else {
             continue;
         };
-        let closures = &closures_by_fn[&code];
-        let mut may_suspend = summaries[&code].may_suspend;
-        let mut unhandled = summaries[&code].unhandled_effects.clone();
-        let mut has_unknown = summaries[&code].has_unknown_call;
-
-        propagate_block_summary(
-            &func.body,
-            closures,
-            perform_wrappers,
-            summaries,
-            &mut may_suspend,
-            &mut unhandled,
-            &mut has_unknown,
-        );
-
-        let entry = summaries.get_mut(&code).expect("summary exists");
-        if may_suspend != entry.may_suspend
-            || has_unknown != entry.has_unknown_call
-            || unhandled != entry.unhandled_effects
-        {
-            entry.may_suspend = may_suspend;
-            entry.has_unknown_call = has_unknown;
-            entry.unhandled_effects = unhandled;
-            if let Some(callers) = callers_of.get(&code) {
-                for &caller in callers {
-                    if in_worklist.insert(caller) {
-                        worklist.push_back(caller);
+        let Some(mut cur) = summaries.remove(&code) else {
+            continue;
+        };
+        let mut changed = false;
+        for &callee in &edges.direct {
+            if let Some(cs) = summaries.get(&callee) {
+                if cs.may_suspend && !cur.may_suspend {
+                    cur.may_suspend = true;
+                    changed = true;
+                }
+                if cs.has_unknown_call && !cur.has_unknown_call {
+                    cur.has_unknown_call = true;
+                    changed = true;
+                }
+                for eff in &cs.unhandled_effects {
+                    if !cur.unhandled_effects.contains(eff) {
+                        cur.unhandled_effects.insert(eff.clone());
+                        changed = true;
                     }
+                }
+            }
+        }
+        for (body_code, handled_ops) in &edges.handled {
+            if let Some(bs) = summaries.get(body_code) {
+                if bs.may_suspend && !cur.may_suspend {
+                    cur.may_suspend = true;
+                    changed = true;
+                }
+                if bs.has_unknown_call && !cur.has_unknown_call {
+                    cur.has_unknown_call = true;
+                    changed = true;
+                }
+                for eff in &bs.unhandled_effects {
+                    if !handled_ops.contains(eff) && !cur.unhandled_effects.contains(eff) {
+                        cur.unhandled_effects.insert(eff.clone());
+                        changed = true;
+                    }
+                }
+            }
+        }
+        summaries.insert(code, cur);
+        if changed && let Some(callers) = callers_of.get(&code) {
+            for &caller in callers {
+                if in_worklist.insert(caller) {
+                    worklist.push_back(caller);
                 }
             }
         }
     }
 }
 
-fn propagate_block_summary(
+#[derive(Default)]
+struct SummaryEdges {
+    direct: BTreeSet<CodeId>,
+    handled: Vec<(CodeId, BTreeSet<(String, String)>)>,
+}
+
+fn collect_summary_edges(
     block: &Block,
     closures: &BTreeMap<Local, (CodeId, Vec<Local>)>,
     perform_wrappers: &BTreeMap<CodeId, PerformWrapper>,
-    snapshot: &BTreeMap<CodeId, FunctionSummary>,
-    may_suspend: &mut bool,
-    unhandled: &mut BTreeSet<(String, String)>,
-    has_unknown: &mut bool,
+    edges: &mut SummaryEdges,
 ) {
     for instr in &block.instructions {
         let Instruction::Let { value, .. } = instr else {
@@ -469,26 +528,14 @@ fn propagate_block_summary(
         };
         match value {
             Operation::Handle { body, effects, .. } => {
-                let mut handled_ops = BTreeSet::new();
-                for eff in effects {
-                    for op in &eff.operations {
-                        handled_ops.insert((eff.effect.clone(), op.name.clone()));
-                    }
-                }
-                if let Some(&(body_code, _)) = closures.get(body)
-                    && let Some(bs) = snapshot.get(&body_code)
-                {
-                    if bs.may_suspend {
-                        *may_suspend = true;
-                    }
-                    if bs.has_unknown_call {
-                        *has_unknown = true;
-                    }
-                    for eff_key in &bs.unhandled_effects {
-                        if !handled_ops.contains(eff_key) {
-                            unhandled.insert(eff_key.clone());
+                if let Some(&(body_code, _)) = closures.get(body) {
+                    let mut handled_ops = BTreeSet::new();
+                    for eff in effects {
+                        for op in &eff.operations {
+                            handled_ops.insert((eff.effect.clone(), op.name.clone()));
                         }
                     }
+                    edges.handled.push((body_code, handled_ops));
                 }
             }
             Operation::Call { code, .. }
@@ -497,43 +544,20 @@ fn propagate_block_summary(
             | Operation::WithOwnerEvidence { code, .. }
             | Operation::FunctionBoundary { code, .. }
             | Operation::GenerateStrict { code, .. } => {
-                if let Some(cs) = snapshot.get(code) {
-                    *may_suspend |= cs.may_suspend;
-                    *has_unknown |= cs.has_unknown_call;
-                    unhandled.extend(cs.unhandled_effects.iter().cloned());
-                }
+                edges.direct.insert(*code);
             }
             Operation::Apply { function, .. } => {
                 if let Some(&(callee, ref caps)) = closures.get(function)
                     && !(perform_wrappers.contains_key(&callee) && caps.is_empty())
-                    && let Some(cs) = snapshot.get(&callee)
                 {
-                    *may_suspend |= cs.may_suspend;
-                    *has_unknown |= cs.has_unknown_call;
-                    unhandled.extend(cs.unhandled_effects.iter().cloned());
+                    edges.direct.insert(callee);
                 }
             }
             _ => {}
         }
     }
     if let Exit::Branch { then_, else_, .. } = &block.exit {
-        propagate_block_summary(
-            then_,
-            closures,
-            perform_wrappers,
-            snapshot,
-            may_suspend,
-            unhandled,
-            has_unknown,
-        );
-        propagate_block_summary(
-            else_,
-            closures,
-            perform_wrappers,
-            snapshot,
-            may_suspend,
-            unhandled,
-            has_unknown,
-        );
+        collect_summary_edges(then_, closures, perform_wrappers, edges);
+        collect_summary_edges(else_, closures, perform_wrappers, edges);
     }
 }

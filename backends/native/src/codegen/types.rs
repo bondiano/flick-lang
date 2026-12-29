@@ -213,7 +213,8 @@ pub fn llvm_type_of_rep(
     }
 }
 
-/// Whether `module.name` is a closed nominal data type whose constructors all carry zero fields.
+/// Whether `module.name` is a closed nominal data type whose constructors all
+/// carry zero fields and are represented as `i32` tags or integer literals.
 #[must_use]
 pub fn is_payload_free_enum(program: &Program, module: &str, name: &str) -> bool {
     let Some(m) = program.modules.iter().find(|m| m.name == module) else {
@@ -222,7 +223,30 @@ pub fn is_payload_free_enum(program: &Program, module: &str, name: &str) -> bool
     let Some(decl) = m.types.iter().find(|t| t.name == name) else {
         return false;
     };
-    !decl.constructors.is_empty() && decl.constructors.iter().all(|c| c.fields.is_empty())
+    !decl.error
+        && !decl.constructors.is_empty()
+        && decl.constructors.iter().all(|c| {
+            c.fields.is_empty()
+                && c.constraints.is_empty()
+                && !matches!(c.rep, flick_ir::Rep::Literal(flick_ir::EnumLit::String(_)))
+        })
+}
+
+/// Whether `module.name` is an untagged string-literal enum represented as UTF-16 `ptr`.
+#[must_use]
+pub fn is_string_literal_enum(program: &Program, module: &str, name: &str) -> bool {
+    let Some(m) = program.modules.iter().find(|m| m.name == module) else {
+        return false;
+    };
+    let Some(decl) = m.types.iter().find(|t| t.name == name) else {
+        return false;
+    };
+    !decl.error
+        && !decl.constructors.is_empty()
+        && decl
+            .constructors
+            .iter()
+            .all(|c| matches!(c.rep, flick_ir::Rep::Literal(flick_ir::EnumLit::String(_))))
 }
 
 /// Unwraps a curried `IrType::Fun` chain into `(parameter_types, return_type)`.

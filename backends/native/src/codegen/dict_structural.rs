@@ -12,7 +12,7 @@ use super::expr::FnLower;
 use super::numeric::LlvmVal;
 use super::ownership::{collect_used_locals, emit_release_val, emit_retain_val};
 use super::types::LlvmType;
-use super::unboxed::emit_extract_unboxed_field;
+use super::unboxed::{emit_extract_unboxed_field, emit_unbox_value};
 
 fn unwrap_box(mut expr: &SpecExpr) -> &SpecExpr {
     while let SpecExprKind::Box { expr: inner, .. } | SpecExprKind::Lift(inner, _) = &expr.kind {
@@ -42,6 +42,7 @@ fn expr_type_deep(expr: &SpecExpr) -> Option<&TypeRef> {
 
 pub(super) struct StructuralLayout {
     is_record: bool,
+    is_unboxed_agg_ty: bool,
     labels: Vec<String>,
     field_llvm: Vec<LlvmType>,
     field_ir: Vec<TypeRef>,
@@ -159,6 +160,7 @@ impl FnLower<'_> {
                 .collect();
             return Some(StructuralLayout {
                 is_record: false,
+                is_unboxed_agg_ty: self.catalog.resolve_type(self.program, t).is_agg(),
                 labels: Vec::new(),
                 field_llvm,
                 field_ir: elems.clone(),
@@ -169,6 +171,7 @@ impl FnLower<'_> {
         {
             return Some(StructuralLayout {
                 is_record: true,
+                is_unboxed_agg_ty: self.catalog.resolve_type(self.program, t).is_agg(),
                 labels: rec.iter().map(|(l, _, _)| l.clone()).collect(),
                 field_llvm: rec.iter().map(|(_, lt, _)| *lt).collect(),
                 field_ir: rec.into_iter().map(|(_, _, it)| it).collect(),
@@ -183,6 +186,41 @@ impl FnLower<'_> {
         layout: &StructuralLayout,
         idx: usize,
     ) -> LlvmVal {
+        if val.ty == LlvmType::Ptr
+            && layout.is_record
+            && (self.is_fallback_abi() || layout.is_unboxed_agg_ty || layout.labels.is_empty())
+        {
+            return self.emit_dict_record_get(
+                val,
+                &layout.labels[idx],
+                idx,
+                layout.field_llvm[idx],
+            );
+        }
+        if val.ty == LlvmType::Ptr
+            && !layout.is_record
+            && (self.is_fallback_abi()
+                || layout.field_llvm.len() <= super::unboxed::MAX_UNBOXED_FIELDS)
+        {
+            let ptr_tys = vec![LlvmType::Ptr; layout.field_llvm.len()];
+            let raw =
+                self.rt
+                    .emit_load_aggregate_field(&mut self.fw, self.catalog, val, &ptr_tys, idx);
+            let fty = layout.field_llvm[idx];
+            if fty == LlvmType::Ptr {
+                emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &raw);
+                return raw;
+            }
+            return emit_unbox_value(
+                self.catalog,
+                self.mw,
+                self.rt,
+                &mut self.fw,
+                &raw,
+                fty,
+                false,
+            );
+        }
         let fld = match val.ty {
             LlvmType::Agg(agg_id) => {
                 emit_extract_unboxed_field(self.catalog, &mut self.fw, val, agg_id, 0, idx)
@@ -211,7 +249,11 @@ impl FnLower<'_> {
         span: Span,
     ) -> Result<LlvmVal, CodegenError> {
         let open = if layout.is_record {
-            if layout.labels.is_empty() { "{}" } else { "{ " }
+            if layout.labels.is_empty() {
+                "{  }"
+            } else {
+                "{ "
+            }
         } else {
             "("
         };
@@ -372,22 +414,6 @@ impl FnLower<'_> {
             h = LlvmVal::new(LlvmType::I32, add);
         }
         Ok(h)
-    }
-
-    /// Fallback materialization of `SpecDict::Structural` as a first-class runtime
-    /// `flick_dict_t*` when passed to a polymorphic function.
-    pub(super) fn lower_structural_runtime_dict(
-        &mut self,
-        _class: &str,
-        _fields: &[SpecDict],
-        _live_after: &BTreeSet<String>,
-        _span: Span,
-    ) -> LlvmVal {
-        self.rt.require_dict(self.mw);
-        let d = self.fw.fresh_reg("sdict.rt");
-        self.fw
-            .emit(&format!("{d} = call ptr @flick_dict_new(i32 0)"));
-        LlvmVal::new(LlvmType::Ptr, d)
     }
 }
 

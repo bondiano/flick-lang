@@ -1,13 +1,252 @@
+#[derive(Default)]
+struct DenseState {
+    tokens: Vec<usize>,
+    defined: Vec<bool>,
+    reps: Vec<ValueRep>,
+    live_count: usize,
+    tok_trail: Vec<(u32, usize)>,
+    def_trail: Vec<u32>,
+    rep_trail: Vec<(u32, ValueRep)>,
+}
+
+impl DenseState {
+    fn reset(&mut self, cap: usize) {
+        self.tokens.clear();
+        self.tokens.resize(cap, 0);
+        self.defined.clear();
+        self.defined.resize(cap, false);
+        self.reps.clear();
+        self.reps.resize(cap, ValueRep::Cell);
+        self.live_count = 0;
+        self.tok_trail.clear();
+        self.def_trail.clear();
+        self.rep_trail.clear();
+    }
+
+    fn set_tok(&mut self, local: Local, new_val: usize, record: bool) {
+        let old = self.tokens[local as usize];
+        if record {
+            self.tok_trail.push((local, old));
+        }
+        if old == 0 && new_val > 0 {
+            self.live_count += 1;
+        } else if old > 0 && new_val == 0 {
+            self.live_count -= 1;
+        }
+        self.tokens[local as usize] = new_val;
+    }
+
+    fn take(&mut self, local: Local, record: bool) -> Result<(), Error> {
+        let old = self.tokens[local as usize];
+        if old == 0 {
+            return Err(Error::NoToken(local));
+        }
+        self.set_tok(local, old - 1, record);
+        Ok(())
+    }
+
+    fn rewind(&mut self, mark: (usize, usize, usize, usize)) {
+        for (l, old) in self.tok_trail.drain(mark.0..).rev() {
+            self.tokens[l as usize] = old;
+        }
+        for l in self.def_trail.drain(mark.1..).rev() {
+            self.defined[l as usize] = false;
+        }
+        for (l, old) in self.rep_trail.drain(mark.2..).rev() {
+            self.reps[l as usize] = old;
+        }
+        self.live_count = mark.3;
+    }
+}
+
 /// Checks token balance on every path, independently of the insertion
 /// pass. It does not establish dynamic types, heap acyclicity, or that
 /// source lowering preserves the source program's behavior.
 pub fn validate(function: &Function) -> Result<(), Error> {
+    validate_with_state(function, &mut DenseState::default())
+}
+
+fn validate_with_state(function: &Function, dense: &mut DenseState) -> Result<(), Error> {
+    let mut max_local = 0u32;
+    for &param in &function.params {
+        max_local = max_local.max(param);
+    }
+    max_local_in_block(&function.body, &mut max_local);
+    if max_local < 4096 {
+        dense.reset((max_local as usize) + 1);
+        for &param in &function.params {
+            let i = param as usize;
+            if dense.defined[i] {
+                return Err(Error::DuplicateBinding(param));
+            }
+            dense.defined[i] = true;
+            dense.tokens[i] = 1;
+            dense.live_count += 1;
+        }
+        return check_dense(&function.body, dense, false);
+    }
     let mut tokens = BTreeMap::new();
     let mut defined = BTreeSet::new();
     for &param in &function.params {
         bind(param, &mut tokens, &mut defined)?;
     }
     check(&function.body, tokens, defined, BTreeMap::new())
+}
+
+fn max_local_in_block(block: &Block, max_local: &mut u32) {
+    for instr in &block.instructions {
+        match instr {
+            Instruction::Let { binding, value } => {
+                *max_local = (*max_local).max(*binding);
+                if let Some(b) = value.borrowed() {
+                    *max_local = (*max_local).max(b);
+                }
+                for c in value.consumed() {
+                    *max_local = (*max_local).max(c);
+                }
+            }
+            Instruction::Dup(l) | Instruction::Drop(l) => {
+                *max_local = (*max_local).max(*l);
+            }
+        }
+    }
+    match &block.exit {
+        Exit::Return(l) => *max_local = (*max_local).max(*l),
+        Exit::Branch {
+            condition,
+            then_,
+            else_,
+        } => {
+            *max_local = (*max_local).max(*condition);
+            max_local_in_block(then_, max_local);
+            max_local_in_block(else_, max_local);
+        }
+    }
+}
+
+fn validate_operation_shape(value: &Operation) -> Result<(), Error> {
+    if let Operation::Handle { effects, .. } = value {
+        handlers::validate(effects)?;
+    }
+    if let Operation::Match { pattern, .. } = value {
+        pattern_bindings(pattern)?;
+    }
+    if let Operation::ConstructWithDicts {
+        tag, fields, dicts, ..
+    }
+    | Operation::ReuseWithDicts {
+        tag, fields, dicts, ..
+    } = value
+    {
+        fields
+            .len()
+            .checked_add(dicts.len())
+            .ok_or(Error::ConstructorFieldOverflow)?;
+        if !dicts.is_empty() && matches!(tag.as_str(), "$tuple" | "$list" | "$match") {
+            return Err(Error::ReservedConstructorEvidence(tag.clone()));
+        }
+    }
+    Ok(())
+}
+
+fn check_dense(block: &Block, st: &mut DenseState, record: bool) -> Result<(), Error> {
+    for instruction in &block.instructions {
+        match instruction {
+            Instruction::Let { binding, value } => {
+                validate_operation_shape(value)?;
+                match value {
+                    Operation::DropReuse(object) | Operation::ReuseRecord { object, .. }
+                        if !st.reps[*object as usize].is_cell() =>
+                    {
+                        return Err(Error::AggregateReuseCandidate(*object));
+                    }
+                    Operation::Reuse { object, rep, .. }
+                    | Operation::ReuseWithDicts { object, rep, .. }
+                        if !rep.is_cell() || !st.reps[*object as usize].is_cell() =>
+                    {
+                        return Err(Error::AggregateReuseCandidate(*object));
+                    }
+                    Operation::Project { object, rep, .. } | Operation::Match { object, rep, .. }
+                        if !rep.is_cell() =>
+                    {
+                        let slot = st.reps[*object as usize];
+                        if slot.is_cell() {
+                            if record {
+                                st.rep_trail.push((*object, slot));
+                            }
+                            st.reps[*object as usize] = *rep;
+                        }
+                    }
+                    _ => {}
+                }
+                if let Some(local) = value.borrowed()
+                    && st.tokens[local as usize] == 0
+                {
+                    return Err(Error::NoToken(local));
+                }
+                for local in value.consumed() {
+                    st.take(local, record)?;
+                }
+                let bi = *binding as usize;
+                if st.defined[bi] {
+                    return Err(Error::DuplicateBinding(*binding));
+                }
+                st.defined[bi] = true;
+                if record {
+                    st.def_trail.push(*binding);
+                }
+                st.set_tok(*binding, 1, record);
+                if let Some(rep) = value.result_rep() {
+                    if record {
+                        st.rep_trail.push((*binding, st.reps[bi]));
+                    }
+                    st.reps[bi] = rep;
+                }
+            }
+            Instruction::Dup(local) => {
+                let c = st.tokens[*local as usize];
+                if c == 0 {
+                    return Err(Error::NoToken(*local));
+                }
+                st.set_tok(*local, c + 1, record);
+            }
+            Instruction::Drop(local) => st.take(*local, record)?,
+        }
+    }
+    match &block.exit {
+        Exit::Return(local) => {
+            st.take(*local, record)?;
+            if st.live_count == 0 {
+                Ok(())
+            } else {
+                let leftover = st
+                    .tokens
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, &c)| {
+                        (c > 0).then_some((Local::try_from(i).unwrap_or(u32::MAX), c))
+                    })
+                    .collect();
+                Err(Error::Leftover(leftover))
+            }
+        }
+        Exit::Branch {
+            condition,
+            then_,
+            else_,
+        } => {
+            st.take(*condition, record)?;
+            let mark = (
+                st.tok_trail.len(),
+                st.def_trail.len(),
+                st.rep_trail.len(),
+                st.live_count,
+            );
+            check_dense(then_, st, true)?;
+            st.rewind(mark);
+            check_dense(else_, st, record)
+        }
+    }
 }
 
 /// Checks every code body and symbol/arity edge, including unselected
@@ -26,8 +265,10 @@ pub fn validate_program_with_externals(
 ) -> Result<(), Error> {
     program.validate_evidence()?;
     c_struct_layouts(&program.c_structs)?;
-    let mut own_globals = BTreeSet::new();
-    let mut globals: BTreeSet<&Name> = external_globals.iter().collect();
+    let mut own_globals = HashSet::with_capacity(program.globals.len());
+    let mut globals: HashSet<&Name> =
+        HashSet::with_capacity(program.globals.len() + external_globals.len());
+    globals.extend(external_globals.iter());
     for global in &program.globals {
         if !own_globals.insert(&global.name) {
             return Err(Error::DuplicateGlobal(global.name.clone()));
@@ -40,8 +281,9 @@ pub fn validate_program_with_externals(
             return Err(Error::UnknownCode(demand.code));
         }
     }
+    let mut dense = DenseState::default();
     for (&code, function) in &program.functions {
-        validate(function)
+        validate_with_state(function, &mut dense)
             .and_then(|()| symbols(&function.body, program, &globals))
             .map_err(|error| Error::InCode {
                 code,
@@ -67,7 +309,7 @@ fn code_arity(program: &Program, code: CodeId, actual: usize) -> Result<(), Erro
     }
 }
 
-fn symbols(block: &Block, program: &Program, globals: &BTreeSet<&Name>) -> Result<(), Error> {
+fn symbols(block: &Block, program: &Program, globals: &HashSet<&Name>) -> Result<(), Error> {
     for instruction in &block.instructions {
         if let Instruction::Let { value, .. } = instruction {
             match value {
@@ -173,27 +415,7 @@ fn check(
     for instruction in &block.instructions {
         match instruction {
             Instruction::Let { binding, value } => {
-                if let Operation::Handle { effects, .. } = value {
-                    handlers::validate(effects)?;
-                }
-                if let Operation::Match { pattern, .. } = value {
-                    pattern_bindings(pattern)?;
-                }
-                if let Operation::ConstructWithDicts {
-                    tag, fields, dicts, ..
-                }
-                | Operation::ReuseWithDicts {
-                    tag, fields, dicts, ..
-                } = value
-                {
-                    fields
-                        .len()
-                        .checked_add(dicts.len())
-                        .ok_or(Error::ConstructorFieldOverflow)?;
-                    if !dicts.is_empty() && matches!(tag.as_str(), "$tuple" | "$list" | "$match") {
-                        return Err(Error::ReservedConstructorEvidence(tag.clone()));
-                    }
-                }
+                validate_operation_shape(value)?;
                 match value {
                     Operation::DropReuse(object) | Operation::ReuseRecord { object, .. }
                         if reps.get(object).is_some_and(|rep| !rep.is_cell()) =>

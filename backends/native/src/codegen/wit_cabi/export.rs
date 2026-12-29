@@ -97,8 +97,7 @@ pub(super) fn emit_wasi_export(
     let normal_attr = mw.register_wasm_export_attr(&normal_name);
     let normal_sym = "__flick_wasi_run";
     mw.push_function(&format!(
-        "define dso_local i32 @{normal_sym}() #{normal_attr} {{\n{}}}",
-        fw.buf
+        "define dso_local i32 @{normal_sym}() #{normal_attr} {{\n{fw}}}"
     ));
     wit_exports.push(normal_sym.into());
 
@@ -280,7 +279,7 @@ pub(super) fn emit_wit_export(
     mw.push_function(&format!(
         "define dso_local {ret_ir_ty} @{normal_sym}({}) #{normal_attr} {{\n{}}}",
         param_sig.join(", "),
-        fw.buf
+        fw
     ));
     wit_exports.push(normal_sym);
 

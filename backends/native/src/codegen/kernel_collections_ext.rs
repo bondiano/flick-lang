@@ -84,31 +84,20 @@ impl FnLower<'_> {
         let a0 = self.coerce_in_fw(&mut tfw, acc_v, p0);
         let a1 = self.coerce_in_fw(&mut tfw, val_v, p1);
         let a2 = self.coerce_in_fw(&mut tfw, key_v, p2);
-        let entry_ptr = self.rt.emit_load_aggregate_field(
-            &mut tfw,
+        let next_called = super::closure::emit_curried_closure_call_in_fw(
             self.catalog,
+            self.mw,
+            self.rt,
+            &mut tfw,
             &env_val,
-            &[LlvmType::Ptr],
-            0,
+            &[a0, a1, a2],
+            cl_ret,
         );
-        let next_reg = tfw.fresh_reg("hr.n");
-        tfw.emit(&format!(
-            "{next_reg} = call {} {}(ptr %env, {} {}, {} {}, {} {})",
-            cl_ret.ir_name(),
-            entry_ptr.repr,
-            a0.ty.ir_name(),
-            a0.repr,
-            a1.ty.ir_name(),
-            a1.repr,
-            a2.ty.ir_name(),
-            a2.repr
-        ));
-        let next_acc = self.coerce_in_fw(&mut tfw, LlvmVal::new(cl_ret, next_reg), acc_ty);
+        let next_acc = self.coerce_in_fw(&mut tfw, next_called, acc_ty);
         let next_bits = self.pack_bits_in_fw(&mut tfw, &next_acc);
         tfw.emit_term(&format!("ret i64 {next_bits}"));
         self.mw.push_function(&format!(
-            "define internal i64 @{tramp_name}(ptr %env, i64 %acc_b, i64 %val_b, i64 %key_b) nounwind {{\n{}}}",
-            tfw.buf
+            "define internal i64 @{tramp_name}(ptr %env, i64 %acc_b, i64 %val_b, i64 %key_b) nounwind {{\n{tfw}}}"
         ));
 
         let init_c = self.coerce(evaled[0].clone(), acc_ty);

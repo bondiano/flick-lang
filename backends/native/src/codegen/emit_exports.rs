@@ -1,12 +1,14 @@
 //! Host export wrappers and POSIX `@main` entry point emission.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 
 use flick_backend_support::specialize::{SpecializedProgram, SymbolId};
 use flick_ir::Program;
 
-use super::ir_writer::{FuncWriter, ModuleWriter};
+use super::cgu::CguUnit;
+use super::cps_analyze::CpsPlan;
+use super::ir_writer::{FuncWriter, ModuleWriter, SourceIndex};
 use super::numeric::LlvmVal;
 use super::runtime_calls::RuntimeEmitter;
 use super::tail_trampoline::FnSig;
@@ -241,7 +243,7 @@ fn push_export_wrapper(
     let wrapper = format!(
         "define dso_local {ret_attr}{} {global_sym}({param_sig}) {{\n{}}}",
         abi_ret_ty.ir_name(),
-        fw.buf
+        fw
     );
     mw.push_function(&wrapper);
     (
@@ -286,7 +288,9 @@ pub(super) fn emit_main_wrapper(
             ));
         }
     };
-    let body = if rt.usage.has_posix() {
+    let has_posix = rt.usage.has_posix();
+    let has_err = rt.usage.has_par_stream();
+    if has_posix {
         mw.declare_extern(
             "flick_posix_set_argc_argv",
             "declare void @flick_posix_set_argc_argv(i32, ptr) nounwind",
@@ -295,8 +299,49 @@ pub(super) fn emit_main_wrapper(
             "flick_posix_flush_stdout",
             "declare void @flick_posix_flush_stdout() nounwind",
         );
+        mw.declare_extern(
+            "flick_posix_bg_defect",
+            "declare i32 @flick_posix_bg_defect() nounwind",
+        );
+    }
+    let body = if has_err {
+        rt.require_par_stream(mw);
+        mw.declare_extern(
+            "flick_err_report_uncaught",
+            "declare i32 @flick_err_report_uncaught(i64, i32) nounwind",
+        );
+        let tramp = format!(
+            "define internal void @__flick_main_tramp(ptr %unused) {{\nentry:\n  %_ = call {} @{}({call_args})\n  ret void\n}}",
+            sig.ret.ir_name(),
+            sig.llvm_name
+        );
+        mw.push_function(&tramp);
+        let init_argv = if has_posix {
+            "  call void @flick_posix_set_argc_argv(i32 %argc, ptr %argv)\n"
+        } else {
+            ""
+        };
+        let flush_out = if has_posix {
+            "  call void @flick_posix_flush_stdout()\n"
+        } else {
+            ""
+        };
+        let ok_ret = if has_posix {
+            "  %bgd = call i32 @flick_posix_bg_defect()\n  ret i32 %bgd\n"
+        } else {
+            "  ret i32 0\n"
+        };
+        let params = if has_posix {
+            "i32 %argc, ptr %argv"
+        } else {
+            ""
+        };
         format!(
-            "define dso_local i32 @main(i32 %argc, ptr %argv) {{\nentry:\n  call void @flick_posix_set_argc_argv(i32 %argc, ptr %argv)\n  %_ = call {} @{}({call_args})\n  call void @flick_posix_flush_stdout()\n  ret i32 0\n}}",
+            "define dso_local i32 @main({params}) {{\nentry:\n{init_argv}  %ebits = alloca i64\n  %eptr = alloca i32\n  %failed = call i32 @flick_err_try_call(ptr @__flick_main_tramp, ptr null, ptr %ebits, ptr %eptr)\n{flush_out}  %is_err = icmp ne i32 %failed, 0\n  br i1 %is_err, label %err, label %ok\nok:\n{ok_ret}err:\n  %eb = load i64, ptr %ebits\n  %ep = load i32, ptr %eptr\n  %rc = call i32 @flick_err_report_uncaught(i64 %eb, i32 %ep)\n  ret i32 %rc\n}}"
+        )
+    } else if has_posix {
+        format!(
+            "define dso_local i32 @main(i32 %argc, ptr %argv) {{\nentry:\n  call void @flick_posix_set_argc_argv(i32 %argc, ptr %argv)\n  %_ = call {} @{}({call_args})\n  call void @flick_posix_flush_stdout()\n  %bgd = call i32 @flick_posix_bg_defect()\n  ret i32 %bgd\n}}",
             sig.ret.ir_name(),
             sig.llvm_name
         )
@@ -309,4 +354,146 @@ pub(super) fn emit_main_wrapper(
     };
     mw.push_function(&body);
     Ok(true)
+}
+
+/// Emits `@main` for `flick test --target native`, collecting every test suite's
+/// `tests : List Test` and delegating execution/reporting to `flick_test_run_suites`.
+pub(super) fn emit_test_main_wrapper(
+    roots: &[(String, String)],
+    specialized: &SpecializedProgram,
+    sigs: &BTreeMap<SymbolId, FnSig>,
+    profile: TargetProfile,
+    mw: &mut ModuleWriter,
+    rt: &mut RuntimeEmitter,
+) -> Result<bool> {
+    if !profile.supports_posix_host {
+        return Ok(false);
+    }
+    rt.require_test(mw);
+    mw.declare_extern(
+        "flick_test_run_suites",
+        "declare i32 @flick_test_run_suites(i32, ptr, ptr, i32) nounwind",
+    );
+    mw.declare_extern(
+        "flick_posix_flush_stdout",
+        "declare void @flick_posix_flush_stdout() nounwind",
+    );
+
+    let mut entries = Vec::new();
+    for key in roots {
+        if let Some(sym) = specialized.roots.get(key)
+            && let Some(sig) = sigs.get(sym)
+        {
+            entries.push((key.0.as_str(), sig));
+        }
+    }
+
+    let mut fw = FuncWriter::new();
+    fw.start_block("entry");
+    let count = entries.len();
+    let suites_arg = if count == 0 {
+        "ptr null".to_owned()
+    } else {
+        let arr_ty = format!("[{count} x {{ ptr, ptr }}]");
+        fw.emit(&format!("%suites = alloca {arr_ty}"));
+        for (idx, (mod_name, sig)) in entries.iter().enumerate() {
+            let mut bytes = mod_name.as_bytes().to_vec();
+            bytes.push(0);
+            let name_ptr = mw.intern_utf8(&bytes).0;
+            let call_args = match sig.params.as_slice() {
+                [] => String::new(),
+                [(_, LlvmType::I32)] => "i32 0".to_owned(),
+                _ => {
+                    return Err(CodegenError::program(format!(
+                        "test root `{mod_name}` must take zero arguments or `Unit`"
+                    )));
+                }
+            };
+            let list_reg = fw.fresh_reg("tlist");
+            fw.emit(&format!(
+                "{list_reg} = call {} @{}({call_args})",
+                sig.ret.ir_name(),
+                sig.llvm_name
+            ));
+            let p0 = fw.fresh_reg("sp0");
+            let p1 = fw.fresh_reg("sp1");
+            fw.emit(&format!(
+                "{p0} = getelementptr inbounds {arr_ty}, ptr %suites, i32 0, i32 {idx}, i32 0"
+            ));
+            fw.emit(&format!("store ptr {name_ptr}, ptr {p0}"));
+            fw.emit(&format!(
+                "{p1} = getelementptr inbounds {arr_ty}, ptr %suites, i32 0, i32 {idx}, i32 1"
+            ));
+            fw.emit(&format!("store ptr {list_reg}, ptr {p1}"));
+        }
+        "ptr %suites".to_owned()
+    };
+    let rc = fw.fresh_reg("trc");
+    fw.emit(&format!(
+        "{rc} = call i32 @flick_test_run_suites(i32 %argc, ptr %argv, {suites_arg}, i32 {count})"
+    ));
+    fw.emit("call void @flick_posix_flush_stdout()");
+    fw.emit_term(&format!("ret i32 {rc}"));
+    mw.push_function(&format!(
+        "define dso_local i32 @main(i32 %argc, ptr %argv) {{\n{fw}}}"
+    ));
+    Ok(true)
+}
+
+/// Emits a dedicated `cgu_zz_test_main` unit in multi-CGU mode that declares
+/// every suite's `tests` function and defines the test runner `@main`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "builds one standalone multi-CGU test-runner main unit"
+)]
+pub(super) fn emit_test_main_cgu(
+    roots: &[(String, String)],
+    specialized: &SpecializedProgram,
+    sigs: &BTreeMap<SymbolId, FnSig>,
+    cps_plan: &CpsPlan,
+    sym_to_cgu: &HashMap<&SymbolId, &str>,
+    profile: TargetProfile,
+    sources: &SourceIndex,
+    emit_debug: bool,
+) -> Result<CguUnit> {
+    let mut mw = ModuleWriter::new(profile, emit_debug);
+    mw.sources = sources.clone();
+    let mut rt = RuntimeEmitter::new(profile);
+    rt.mt_rc = true;
+    let mut dep_cgus = BTreeSet::new();
+    for key in roots {
+        if let Some(sym) = specialized.roots.get(key) {
+            if let Some(sig) = sigs.get(sym) {
+                super::cgu_deps::declare_external_symbol(
+                    &mut mw,
+                    sig,
+                    cps_plan.fn_may_suspend(sym),
+                );
+            }
+            if let Some(&owner) = sym_to_cgu.get(sym) {
+                dep_cgus.insert(owner.to_owned());
+            }
+        }
+    }
+    let has_main = emit_test_main_wrapper(roots, specialized, sigs, profile, &mut mw, &mut rt)?;
+    let emit_header = rt.usage.needs_header_type();
+    let emit_cps = rt.usage.has_effects();
+    let source_map = mw.source_map.clone();
+    let wasm_imports = mw.wasm_imports.clone();
+    let wit_bridge_imports = mw.wit_bridge_imports.clone();
+    let llvm_ir = mw.finish(sources, emit_header, emit_cps, "");
+    Ok(CguUnit {
+        id: "cgu_zz_test_main".to_owned(),
+        filename: "cgu_zz_test_main.ll".to_owned(),
+        modules: vec!["<test-main>".to_owned()],
+        symbol_count: 1,
+        deps: dep_cgus.into_iter().collect(),
+        llvm_ir,
+        source_map,
+        wasm_imports,
+        wit_bridge_imports,
+        runtime_usage: rt.usage,
+        has_exports: false,
+        has_main,
+    })
 }

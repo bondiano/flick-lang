@@ -21,70 +21,73 @@ const MAX_HELPER_INLINE_NODES: usize = 96;
 
 /// Runs pipeline fusion on non-stdlib modules of `program` when `enabled`.
 ///
-/// Only clones `program` when at least one user body is rewritten. Always
-/// returns the deterministic [`FusionReport`] when `enabled`.
+/// Mutates `program` in place when owned, or clones only when at least one
+/// user body is rewritten. Always returns the deterministic [`FusionReport`].
 pub(super) fn maybe_fuse_program(
-    program: &Program,
+    mut program: Cow<'_, Program>,
     enabled: bool,
 ) -> (Cow<'_, Program>, FusionReport) {
     if !enabled {
-        return (Cow::Borrowed(program), FusionReport::default());
+        return (program, FusionReport::default());
     }
-    let has_builtin_flag = program.modules.iter().any(|m| m.builtin);
-    let has_std_pkg = program
-        .modules
-        .iter()
-        .any(|m| m.package.as_deref() == Some("std"));
-    let own: Vec<&str> = program
-        .modules
-        .iter()
-        .filter(|m| is_user_module(m, has_builtin_flag, has_std_pkg))
-        .map(|m| m.name.as_str())
-        .collect();
-    let known = Known::of_program(&program.lang, &own);
+    let (rewritten_modules, report) = {
+        let program_ref = program.as_ref();
+        let has_builtin_flag = program_ref.modules.iter().any(|m| m.builtin);
+        let has_std_pkg = program_ref
+            .modules
+            .iter()
+            .any(|m| m.package.as_deref() == Some("std"));
+        let own: Vec<&str> = program_ref
+            .modules
+            .iter()
+            .filter(|m| is_user_module(m, has_builtin_flag, has_std_pkg))
+            .map(|m| m.name.as_str())
+            .collect();
+        let known = Known::of_program(&program_ref.lang, &own);
 
-    let mut report = FusionReport::default();
-    let mut fresh = 0usize;
-    let mut rewritten_modules: Vec<(usize, Module)> = Vec::new();
+        let mut report = FusionReport::default();
+        let mut fresh = 0usize;
+        let mut rewritten_modules: Vec<(usize, Module)> = Vec::new();
 
-    for (mod_idx, module) in program.modules.iter().enumerate() {
-        if !is_user_module(module, has_builtin_flag, has_std_pkg)
-            || is_fused_stdlib_module(&module.name)
-        {
-            continue;
-        }
-        let helpers = collect_pure_leaf_helpers(module);
-        let mut cloned_mod: Option<Module> = None;
-        for (item_idx, item) in module.items.iter().enumerate() {
-            if !item.allows_optimization() {
+        for (mod_idx, module) in program_ref.modules.iter().enumerate() {
+            if !is_user_module(module, has_builtin_flag, has_std_pkg)
+                || is_fused_stdlib_module(&module.name)
+            {
                 continue;
             }
-            let Some(new_item) = fuse_item(
-                item,
-                &module.name,
-                &helpers,
-                &mut fresh,
-                &known,
-                &mut report,
-            ) else {
-                continue;
-            };
-            let target = cloned_mod.get_or_insert_with(|| module.clone());
-            target.items[item_idx] = new_item;
+            let helpers = collect_pure_leaf_helpers(module);
+            let mut cloned_mod: Option<Module> = None;
+            for (item_idx, item) in module.items.iter().enumerate() {
+                if !item.allows_optimization() {
+                    continue;
+                }
+                let Some(new_item) = fuse_item(
+                    item,
+                    &module.name,
+                    &helpers,
+                    &mut fresh,
+                    &known,
+                    &mut report,
+                ) else {
+                    continue;
+                };
+                let target = cloned_mod.get_or_insert_with(|| module.clone());
+                target.items[item_idx] = new_item;
+            }
+            if let Some(m) = cloned_mod {
+                rewritten_modules.push((mod_idx, m));
+            }
         }
-        if let Some(m) = cloned_mod {
-            rewritten_modules.push((mod_idx, m));
-        }
-    }
+        (rewritten_modules, report)
+    };
 
-    if rewritten_modules.is_empty() {
-        return (Cow::Borrowed(program), report);
+    if !rewritten_modules.is_empty() {
+        let out = program.to_mut();
+        for (idx, module) in rewritten_modules {
+            out.modules[idx] = module;
+        }
     }
-    let mut out = program.clone();
-    for (idx, module) in rewritten_modules {
-        out.modules[idx] = module;
-    }
-    (Cow::Owned(out), report)
+    (program, report)
 }
 
 fn fuse_item(

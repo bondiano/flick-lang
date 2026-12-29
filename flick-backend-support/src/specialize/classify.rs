@@ -6,7 +6,7 @@
 //! callbacks, packed modules / existentials, GADT constructors holding
 //! dictionaries or existentials, and polymorphic `foreign` bindings.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use flick_ir::{
     Constructor, ConstructorDecl, Dict, Expr, ExprKind, Foreign, InlineHint, InstanceInfo, IrType,
@@ -57,6 +57,7 @@ pub(crate) struct ProgramIndex<'p> {
     pub type_decls: BTreeMap<DefKey, &'p TypeDecl>,
     pub ctor_decls: BTreeMap<(String, String, String), (&'p TypeDecl, &'p ConstructorDecl)>,
     pub ownership_summaries: BTreeMap<DefKey, &'p flick_ir::OwnershipSummary>,
+    pub instance_summaries: HashMap<DefKey, InstanceSummary>,
     pub module_type_key: Option<DefKey>,
 }
 
@@ -73,12 +74,13 @@ impl<'p> ProgramIndex<'p> {
 
     fn build_filtered(
         modules: &[&'p Module],
-        reachable: &BTreeSet<(usize, usize)>,
+        reachable: &HashSet<(usize, usize)>,
     ) -> ProgramIndex<'p> {
         let mut items = BTreeMap::new();
         let mut type_decls = BTreeMap::new();
         let mut ctor_decls = BTreeMap::new();
         let mut ownership_summaries = BTreeMap::new();
+        let mut instance_summaries = HashMap::new();
         let mut module_type_key = None;
 
         for (m_idx, &module) in modules.iter().enumerate() {
@@ -110,6 +112,16 @@ impl<'p> ProgramIndex<'p> {
                 if !keep {
                     continue;
                 }
+                if let ItemKind::Instance { info, methods } = &item.kind {
+                    instance_summaries.insert(
+                        (module.name.clone(), info.name.clone()),
+                        InstanceSummary {
+                            context: info.context.clone(),
+                            supers: info.supers.clone(),
+                            construction_pure: is_instance_construction_pure(info, methods),
+                        },
+                    );
+                }
                 index_item(&module.name, item, &mut items);
             }
         }
@@ -123,6 +135,7 @@ impl<'p> ProgramIndex<'p> {
             type_decls,
             ctor_decls,
             ownership_summaries,
+            instance_summaries,
             module_type_key,
         }
     }
@@ -178,6 +191,11 @@ impl<'p> ProgramIndex<'p> {
         &self,
         canon: &CanonicalDict,
     ) -> Option<(DefKey, Vec<CanonicalDict>)> {
+        if let CanonicalDict::Instance { module, name, args } = canon {
+            let key = (module.clone(), name.clone());
+            return matches!(self.items.get(&key), Some(ItemEntry::Instance { .. }))
+                .then_some((key, args.clone()));
+        }
         let normalized = CanonicalDict::from_static_with(&canon.to_dict(), self)?;
         self.resolve_static_instance_inner(&normalized, 0)
     }
@@ -223,20 +241,14 @@ impl<'p> ProgramIndex<'p> {
 
 impl InstanceLookup for ProgramIndex<'_> {
     fn lookup_instance(&self, module: &str, name: &str) -> Option<InstanceSummary> {
-        let key = (module.to_owned(), name.to_owned());
-        let ItemEntry::Instance { info, methods, .. } = self.items.get(&key).copied()? else {
-            return None;
-        };
-        Some(InstanceSummary {
-            context: info.context.clone(),
-            supers: info.supers.clone(),
-            construction_pure: is_instance_construction_pure(info, methods),
-        })
+        self.instance_summaries
+            .get(&(module.to_owned(), name.to_owned()))
+            .cloned()
     }
 }
 
-fn reachable_item_slots(modules: &[&Module], roots: &[DefKey]) -> BTreeSet<(usize, usize)> {
-    let mut loc_map: BTreeMap<DefKey, (usize, usize)> = BTreeMap::new();
+fn reachable_item_slots(modules: &[&Module], roots: &[DefKey]) -> HashSet<(usize, usize)> {
+    let mut loc_map: HashMap<DefKey, (usize, usize)> = HashMap::new();
     for (m_idx, module) in modules.iter().enumerate() {
         for (i_idx, item) in module.items.iter().enumerate() {
             for name in reach::defined(item) {
@@ -244,7 +256,7 @@ fn reachable_item_slots(modules: &[&Module], roots: &[DefKey]) -> BTreeSet<(usiz
             }
         }
     }
-    let mut seen = BTreeSet::new();
+    let mut seen = HashSet::new();
     let mut pending: Vec<DefKey> = roots.to_vec();
     while let Some(key) = pending.pop() {
         if let Some(&slot) = loc_map.get(&key)

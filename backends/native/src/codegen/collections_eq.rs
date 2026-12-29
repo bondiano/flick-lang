@@ -67,15 +67,19 @@ impl FnLower<'_> {
         let idx_val = LlvmVal::new(LlvmType::I32, idx.clone());
         let lv = emit_array_element_load(self, lhs, &idx_val, elem_ty, elem_size, elem_kind);
         let rv = emit_array_element_load(self, rhs, &idx_val, elem_ty, elem_size, elem_kind);
-        let eq = emit_unboxed_eq(
-            self.catalog,
-            self.mw,
-            self.rt,
-            &mut self.fw,
-            &lv,
-            &rv,
-            false,
-        );
+        let eq = if lv.ty == LlvmType::Ptr {
+            self.emit_ptr_structural_eq(&lv, &rv, elem_ref, false)
+        } else {
+            emit_unboxed_eq(
+                self.catalog,
+                self.mw,
+                self.rt,
+                &mut self.fw,
+                &lv,
+                &rv,
+                false,
+            )
+        };
         if elem_kind == 1 || self.catalog.is_managed(lv.ty) {
             emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &rv);
             emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &lv);

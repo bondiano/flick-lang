@@ -7,7 +7,7 @@ mod data;
 mod methods;
 mod pat;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ptr;
 
 use flick_ir::{Arm, Dict, Expr, ExprKind, IrType, Param, Pat, Span, Stmt, TypeRef};
@@ -35,10 +35,10 @@ pub(crate) struct LowerCtx<'a, 'p> {
     /// Static dictionary substitutions for enclosing `Dict::Given` params.
     pub dict_env: BTreeMap<String, Dict>,
     /// Representation of locals in scope (`Unboxed(ty)` or `Boxed`).
-    pub local_reps: BTreeMap<String, ValueRep>,
+    pub local_reps: HashMap<String, ValueRep>,
     /// Local functions (`Stmt::Fun`) forced into boxed fallback.
-    pub boxed_local_funs: BTreeMap<String, bool>,
-    subst_cache: BTreeMap<usize, (TypeRef, TypeRef)>,
+    pub boxed_local_funs: HashMap<String, bool>,
+    subst_cache: HashMap<usize, (TypeRef, TypeRef)>,
 }
 
 impl<'a, 'p> LowerCtx<'a, 'p> {
@@ -53,9 +53,9 @@ impl<'a, 'p> LowerCtx<'a, 'p> {
             mode,
             type_subst,
             dict_env,
-            local_reps: BTreeMap::new(),
-            boxed_local_funs: BTreeMap::new(),
-            subst_cache: BTreeMap::new(),
+            local_reps: HashMap::new(),
+            boxed_local_funs: HashMap::new(),
+            subst_cache: HashMap::new(),
         }
     }
 
@@ -271,8 +271,9 @@ impl<'a, 'p> LowerCtx<'a, 'p> {
                 binder_reps,
             });
         }
-        let lowered_body = self.lower_expr(body)?;
+        let mut lowered_body = self.lower_expr(body)?;
         self.restore_locals(saved_all);
+        self.recover_lambda_body_rep(&mut lowered_body, params.len(), ty.as_ref());
         let rep = self.rep_for_ty(ty.as_ref());
         Ok(SpecExpr {
             kind: SpecExprKind::Lambda {

@@ -40,10 +40,7 @@ impl FnLower<'_> {
         }
         match def.source.1.as_str() {
             "encode" => {
-                let Some(plan) = self
-                    .plan_from_val_expr_ty(args[1])
-                    .or_else(|| self.resolve_schema_plan(args[0]))
-                else {
+                let Some(plan) = self.resolve_schema_structural(args[0]) else {
                     return Ok(None);
                 };
                 let val = self.lower_expr_live(args[1], live_after)?;
@@ -54,10 +51,7 @@ impl FnLower<'_> {
                 )))
             }
             "decode" => {
-                let Some(plan) = self
-                    .plan_from_result_ok_ty(whole.ty.as_ref())
-                    .or_else(|| self.resolve_schema_plan(args[0]))
-                else {
+                let Some(plan) = self.resolve_schema_structural(args[0]) else {
                     return Ok(None);
                 };
                 let evaled = self.eval_args(args, &sig.params, live_after)?;
@@ -217,31 +211,5 @@ impl FnLower<'_> {
         self.fw
             .emit(&format!("{fv} = load {}, ptr {res_slot}", out_ty.ir_name()));
         LlvmVal::new(out_ty, fv)
-    }
-
-    pub(super) fn emit_fln_val_encode_call(
-        &mut self,
-        _plan: &NativeSchemaPlan,
-        val: &LlvmVal,
-        ret_ty: Option<&TypeRef>,
-    ) -> LlvmVal {
-        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, val);
-        let msg = self
-            .rt
-            .emit_utf16_literal(self.mw, &mut self.fw, "FLN value encode fallback");
-        self.emit_schema_error_result(msg, "(root)", ret_ty)
-    }
-
-    pub(super) fn emit_fln_val_decode_call(
-        &mut self,
-        _plan: &NativeSchemaPlan,
-        input: &LlvmVal,
-        ret_ty: Option<&TypeRef>,
-    ) -> LlvmVal {
-        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, input);
-        let msg = self
-            .rt
-            .emit_utf16_literal(self.mw, &mut self.fw, "FLN decode failed");
-        self.emit_schema_error_result(msg, "(root)", ret_ty)
     }
 }

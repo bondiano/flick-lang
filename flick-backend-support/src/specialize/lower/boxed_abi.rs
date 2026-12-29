@@ -2,7 +2,7 @@
 
 use std::mem;
 
-use flick_ir::{Dict, IrType, Lit, Span, Stage, TypeRef};
+use flick_ir::{BinOp, Dict, Expr, ExprKind, IrType, Lit, Num, Span, Stage, TypeRef};
 
 use super::super::SpecializeError;
 use super::super::ir::{SpecDict, SpecExpr, SpecExprKind, SpecParam, SpecPat, SpecStmt};
@@ -131,6 +131,9 @@ impl LowerCtx<'_, '_> {
         let Some(ty) = expr.ty.clone() else {
             return coerce(expr, &ValueRep::Boxed, span);
         };
+        if has_top_forall_constraints(&ty) {
+            return coerce(expr, &ValueRep::Boxed, span);
+        }
         let (params, ret) = peel_forall_fun_stages(&ty);
         if params.is_empty() {
             return coerce(expr, &ValueRep::Boxed, span);
@@ -269,6 +272,128 @@ impl LowerCtx<'_, '_> {
             span,
             None,
         )
+    }
+
+    /// Recovers concrete unboxed return representation for specialized lambdas whose
+    /// synthesized body lacks an explicit `ty` (such as operator sections `(* 2)` or `(> 10i64)`).
+    pub(super) fn recover_lambda_body_rep(
+        &mut self,
+        body: &mut SpecExpr,
+        param_count: usize,
+        lam_ty: Option<&TypeRef>,
+    ) {
+        if self.mode != LowerMode::Specialized
+            || !matches!(body.rep, ValueRep::Boxed)
+            || body.ty.is_some()
+            || matches!(body.kind, SpecExprKind::Box { .. })
+        {
+            return;
+        }
+        let Some(mut cursor) = lam_ty.cloned() else {
+            return;
+        };
+        let mut peeled = 0usize;
+        while peeled < param_count {
+            while let IrType::Forall { body: b, .. } = &*cursor {
+                cursor = b.clone();
+            }
+            if let IrType::Fun { result, .. } = &*cursor {
+                cursor = result.clone();
+                peeled += 1;
+            } else {
+                break;
+            }
+        }
+        if peeled != param_count {
+            return;
+        }
+        while let IrType::Forall { body: b, .. } = &*cursor {
+            cursor = b.clone();
+        }
+        let ret_rep = self.rep_for_ty(Some(&cursor));
+        if matches!(ret_rep, ValueRep::Unboxed(_)) {
+            body.ty = Some(cursor);
+            body.rep = ret_rep;
+        }
+    }
+}
+
+fn has_top_forall_constraints(mut ty: &IrType) -> bool {
+    while let IrType::Forall {
+        constraints, body, ..
+    } = ty
+    {
+        if !constraints.is_empty() {
+            return true;
+        }
+        ty = body;
+    }
+    false
+}
+
+pub(super) fn builtin_num_ty(num: Num) -> TypeRef {
+    let name = match num {
+        Num::Int => "Int",
+        Num::Float => "Float",
+        Num::BigInt => "BigInt",
+        Num::Int8 => "Int8",
+        Num::Int16 => "Int16",
+        Num::Int64 => "Int64",
+        Num::UInt8 => "UInt8",
+        Num::UInt16 => "UInt16",
+        Num::UInt32 => "UInt32",
+        Num::UInt64 => "UInt64",
+        Num::Float32 => "Float32",
+    };
+    TypeRef::new(IrType::Named {
+        module: "Prelude".into(),
+        name: name.into(),
+        args: Vec::new(),
+    })
+}
+
+pub(super) fn infer_binary_ty(op: BinOp, l_rep: &ValueRep, r_rep: &ValueRep) -> Option<TypeRef> {
+    match op {
+        BinOp::Or
+        | BinOp::And
+        | BinOp::Eq
+        | BinOp::NotEq
+        | BinOp::Same
+        | BinOp::NotSame
+        | BinOp::Lt
+        | BinOp::Le
+        | BinOp::Gt
+        | BinOp::Ge => Some(TypeRef::new(IrType::Named {
+            module: "Prelude".into(),
+            name: "Bool".into(),
+            args: Vec::new(),
+        })),
+        BinOp::Arith(_, num) => match (l_rep, r_rep) {
+            (ValueRep::Unboxed(t), _) | (_, ValueRep::Unboxed(t)) => Some(t.clone()),
+            _ => Some(builtin_num_ty(num)),
+        },
+        BinOp::Concat => match (l_rep, r_rep) {
+            (ValueRep::Unboxed(t), _) | (_, ValueRep::Unboxed(t)) => Some(t.clone()),
+            _ => Some(TypeRef::new(IrType::Named {
+                module: "Prelude".into(),
+                name: "String".into(),
+                args: Vec::new(),
+            })),
+        },
+        BinOp::ListConcat => match (l_rep, r_rep) {
+            (ValueRep::Unboxed(t), _) | (_, ValueRep::Unboxed(t)) => Some(t.clone()),
+            _ => None,
+        },
+    }
+}
+
+pub(super) fn unwrap_task_body(mut expr: &Expr) -> Option<&Expr> {
+    loop {
+        match &expr.kind {
+            ExprKind::Task(body) => return Some(body),
+            ExprKind::Lift(inner, _) => expr = inner,
+            _ => return None,
+        }
     }
 }
 

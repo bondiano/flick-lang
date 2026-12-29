@@ -1,16 +1,21 @@
 //! Shared `Option`/`Result`/tuple construction and foreign binding lookup
 //! helpers for `flick/native` kernel lowering.
 
-use flick_ir::{IrType, ItemKind, TypeRef};
+use flick_ir::TypeRef;
 
+use super::collections::{emit_array_element_load, emit_array_element_store};
 use super::expr::FnLower;
 use super::numeric::LlvmVal;
+use super::ownership::{emit_release_val, emit_retain_val};
 use super::runtime_calls::TAG_ADT;
 use super::types::LlvmType;
-use super::unboxed::emit_construct_unboxed;
+use super::unboxed::{
+    emit_box_value, emit_construct_unboxed, emit_extract_unboxed_field, emit_test_unboxed_tag,
+    emit_unbox_value,
+};
 
 impl FnLower<'_> {
-    /// Resolves `(foreign_module, foreign_export)` for a `CallForeign` target via `Program.modules`.
+    /// Resolves `(foreign_module, foreign_export)` for a `CallForeign` target via `ProgramIndex`.
     pub(super) fn lookup_foreign_binding(
         &self,
         module: &str,
@@ -19,17 +24,10 @@ impl FnLower<'_> {
         if module.starts_with("flick:") {
             return Some((module.to_owned(), name.to_owned()));
         }
-        self.program.modules.iter().find_map(|m| {
-            (m.name == module).then(|| {
-                m.items.iter().find_map(|item| match &item.kind {
-                    ItemKind::Foreign(f) if f.name == name => f
-                        .binding
-                        .module_export()
-                        .map(|(fm, fn_name)| (fm.to_owned(), fn_name.to_owned())),
-                    _ => None,
-                })
-            })?
-        })
+        self.catalog
+            .index
+            .lookup_foreign_binding(module, name)
+            .map(|(fm, fn_name)| (fm.to_owned(), fn_name.to_owned()))
     }
 
     pub(super) fn emit_option_some(&mut self, val: LlvmVal, ret_ty: Option<&TypeRef>) -> LlvmVal {
@@ -48,12 +46,7 @@ impl FnLower<'_> {
                 &[coerced],
             );
         }
-        let coerced = if ret_ty.is_some() {
-            let payload_ty = self.option_payload_type(ret_ty);
-            self.coerce(val, payload_ty)
-        } else {
-            val
-        };
+        let coerced = self.coerce(val, LlvmType::Ptr);
         self.rt.emit_heap_aggregate(
             self.mw,
             &mut self.fw,
@@ -81,30 +74,12 @@ impl FnLower<'_> {
 
     fn option_ctor_tag(&self, ctor_name: &str) -> Option<u32> {
         self.registry
-            .ctors
-            .iter()
-            .find(|((m, n), _)| n == ctor_name && (m == "Prelude" || m == "Core" || m == "Option"))
-            .or_else(|| {
-                self.registry
-                    .ctors
-                    .iter()
-                    .find(|((_, n), _)| n == ctor_name)
-            })
-            .map(|(_, info)| info.tag)
+            .tag_for_name(&["Prelude", "Core", "Option"], ctor_name)
     }
 
-    fn result_ctor_tag(&self, ctor_name: &str) -> Option<u32> {
+    pub(super) fn result_ctor_tag(&self, ctor_name: &str) -> Option<u32> {
         self.registry
-            .ctors
-            .iter()
-            .find(|((m, n), _)| n == ctor_name && (m == "Prelude" || m == "Core" || m == "Result"))
-            .or_else(|| {
-                self.registry
-                    .ctors
-                    .iter()
-                    .find(|((_, n), _)| n == ctor_name)
-            })
-            .map(|(_, info)| info.tag)
+            .tag_for_name(&["Prelude", "Core", "Result"], ctor_name)
     }
 
     pub(super) fn emit_result_ctor(
@@ -130,16 +105,7 @@ impl FnLower<'_> {
             let coerced = self.coerce(val, field_ty);
             return emit_construct_unboxed(self.catalog, &mut self.fw, agg_id, tag, &[coerced]);
         }
-        let coerced = if let Some(t) = ret_ty
-            && let IrType::Named { args, .. } = &**t
-            && args.len() == 2
-        {
-            let idx = usize::from(ctor_name != "Err");
-            let payload_ty = self.catalog.resolve_type(self.program, &args[idx]);
-            self.coerce(val, payload_ty)
-        } else {
-            val
-        };
+        let coerced = self.coerce(val, LlvmType::Ptr);
         self.rt.emit_heap_aggregate(
             self.mw,
             &mut self.fw,
@@ -164,16 +130,8 @@ impl FnLower<'_> {
             let cb = self.coerce(b, expected.get(1).copied().unwrap_or(LlvmType::Ptr));
             return emit_construct_unboxed(self.catalog, &mut self.fw, agg_id, 0, &[ca, cb]);
         }
-        let (ca, cb) = if let Some(t) = pair_ty
-            && let IrType::Tuple(elems) = &**t
-            && elems.len() == 2
-        {
-            let ta = self.catalog.resolve_type(self.program, &elems[0]);
-            let tb = self.catalog.resolve_type(self.program, &elems[1]);
-            (self.coerce(a, ta), self.coerce(b, tb))
-        } else {
-            (a, b)
-        };
+        let ca = self.coerce(a, LlvmType::Ptr);
+        let cb = self.coerce(b, LlvmType::Ptr);
         self.rt
             .emit_heap_aggregate(self.mw, &mut self.fw, self.catalog, TAG_ADT, 0, &[ca, cb])
     }
@@ -194,17 +152,9 @@ impl FnLower<'_> {
             let cc = self.coerce(c, expected.get(2).copied().unwrap_or(LlvmType::Ptr));
             return emit_construct_unboxed(self.catalog, &mut self.fw, agg_id, 0, &[ca, cb, cc]);
         }
-        let (ca, cb, cc) = if let Some(t) = triple_ty
-            && let IrType::Tuple(elems) = &**t
-            && elems.len() == 3
-        {
-            let ta = self.catalog.resolve_type(self.program, &elems[0]);
-            let tb = self.catalog.resolve_type(self.program, &elems[1]);
-            let tc = self.catalog.resolve_type(self.program, &elems[2]);
-            (self.coerce(a, ta), self.coerce(b, tb), self.coerce(c, tc))
-        } else {
-            (a, b, c)
-        };
+        let ca = self.coerce(a, LlvmType::Ptr);
+        let cb = self.coerce(b, LlvmType::Ptr);
+        let cc = self.coerce(c, LlvmType::Ptr);
         self.rt.emit_heap_aggregate(
             self.mw,
             &mut self.fw,
@@ -253,5 +203,208 @@ impl FnLower<'_> {
             none_c.repr
         ));
         LlvmVal::new(out_llvm, out)
+    }
+
+    /// Lowers `SpecExprKind::Unwrap` (`Option?`): early-returns `None` from the
+    /// enclosing `Option`-returning function on `None`, or unwraps `Some x`.
+    pub(super) fn lower_option_unwrap(&mut self, opt_val: &LlvmVal, ret_ty: LlvmType) -> LlvmVal {
+        let none_tag = self.registry.lookup("Prelude", "None").map_or(0, |c| c.tag);
+        let some_tag = self.registry.lookup("Prelude", "Some").map_or(1, |c| c.tag);
+        let is_some = if let LlvmType::Agg(agg_id) = opt_val.ty {
+            emit_test_unboxed_tag(self.catalog, &mut self.fw, opt_val, agg_id, some_tag)
+        } else {
+            let tag = self.rt.emit_load_ctor_tag(&mut self.fw, opt_val);
+            let cmp = self.fw.fresh_reg("uw.issome");
+            self.fw
+                .emit(&format!("{cmp} = icmp eq i32 {}, {some_tag}", tag.repr));
+            LlvmVal::new(LlvmType::I1, cmp)
+        };
+        let lbl_none = self.fw.fresh_label("uw.none");
+        let lbl_some = self.fw.fresh_label("uw.some");
+        self.fw.emit_term(&format!(
+            "br i1 {}, label %{lbl_some}, label %{lbl_none}",
+            is_some.repr
+        ));
+
+        let saved_owned = self.owned.clone();
+        self.fw.start_block(&lbl_none);
+        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, opt_val);
+        if let Some(tok) = self.pending_reuse.clone() {
+            emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &tok);
+        }
+        let temps = self.wasm_err_temps.clone();
+        for t in temps.iter().rev() {
+            emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, t);
+        }
+        self.release_all_owned_and_vars();
+        self.emit_destroy_all_arenas();
+        for _ in 0..self.local_region_depth {
+            self.rt.require_array(self.mw);
+            self.fw.emit("call void @flick_local_region_exit()");
+        }
+        let none_ret = match self.fn_ret_ty {
+            LlvmType::Agg(ret_agg) => {
+                emit_construct_unboxed(self.catalog, &mut self.fw, ret_agg, none_tag, &[])
+            }
+            LlvmType::Ptr => self.emit_static_nullary_adt(none_tag),
+            other => LlvmVal::new(other, other.zero_lit()),
+        };
+        self.fw.emit_ret(self.fn_ret_ty, &none_ret.repr);
+
+        self.owned = saved_owned;
+        self.fw.start_block(&lbl_some);
+        let some_val = if let LlvmType::Agg(agg_id) = opt_val.ty {
+            let v = emit_extract_unboxed_field(
+                self.catalog,
+                &mut self.fw,
+                opt_val,
+                agg_id,
+                some_tag,
+                0,
+            );
+            if self.catalog.is_managed(v.ty) {
+                emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &v);
+            }
+            v
+        } else {
+            let raw = self.rt.emit_load_aggregate_field(
+                &mut self.fw,
+                self.catalog,
+                opt_val,
+                &[LlvmType::Ptr],
+                0,
+            );
+            if ret_ty == LlvmType::Ptr {
+                emit_retain_val(self.catalog, self.mw, self.rt, &mut self.fw, &raw);
+                raw
+            } else {
+                emit_unbox_value(
+                    self.catalog,
+                    self.mw,
+                    self.rt,
+                    &mut self.fw,
+                    &raw,
+                    ret_ty,
+                    false,
+                )
+            }
+        };
+        emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, opt_val);
+        self.coerce(some_val, ret_ty)
+    }
+
+    pub(super) fn emit_defect_or_assert(
+        &mut self,
+        fname: &str,
+        evaled: &[LlvmVal],
+        ret_ty: Option<&TypeRef>,
+    ) -> LlvmVal {
+        if self.rt.profile.supports_posix_host {
+            self.rt.require_posix(self.mw);
+            if fname == "flickAssert" && evaled.len() == 2 {
+                self.mw.declare_extern(
+                    "flick_debug_assert_fail",
+                    "declare void @flick_debug_assert_fail(ptr nocapture readonly, ptr nocapture readonly) noreturn",
+                );
+                let val_ptr = if evaled[1].ty == LlvmType::Ptr {
+                    evaled[1].clone()
+                } else {
+                    emit_box_value(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[1])
+                };
+                self.fw.emit(&format!(
+                    "call void @flick_debug_assert_fail(ptr {}, ptr {})",
+                    evaled[0].repr, val_ptr.repr
+                ));
+            } else if fname == "flickTodo" {
+                self.mw.declare_extern(
+                    "flick_defect_todo",
+                    "declare void @flick_defect_todo(ptr nocapture readonly) noreturn",
+                );
+                self.fw.emit(&format!(
+                    "call void @flick_defect_todo(ptr {})",
+                    evaled[0].repr
+                ));
+            } else {
+                self.fw.emit(&format!(
+                    "call void @flick_defect_utf16(ptr {})",
+                    evaled[0].repr
+                ));
+            }
+        } else {
+            if evaled.len() == 2 {
+                emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[1]);
+            }
+            emit_release_val(self.catalog, self.mw, self.rt, &mut self.fw, &evaled[0]);
+            self.emit_destroy_all_arenas();
+            self.rt.require_trap(self.mw);
+            self.fw.emit("call void @llvm.trap()");
+        }
+        self.fw.emit_term("unreachable");
+        let rty = ret_ty.map_or(LlvmType::I32, |t| {
+            self.catalog.resolve_type(self.program, t)
+        });
+        LlvmVal::new(rty, rty.zero_lit())
+    }
+
+    pub(super) fn emit_owned_elem_load(
+        &mut self,
+        oa: &LlvmVal,
+        idx: &LlvmVal,
+        elem_ty: LlvmType,
+        elem_size: u32,
+        elem_kind: u32,
+    ) -> LlvmVal {
+        let bak = self.fw.fresh_reg("oag.b");
+        let st = self.fw.fresh_reg("oag.st");
+        let abs = self.fw.fresh_reg("oag.abs");
+        self.fw.emit(&format!(
+            "{bak} = call ptr @flick_owned_backing(ptr {})",
+            oa.repr
+        ));
+        self.fw.emit(&format!(
+            "{st} = call i32 @flick_owned_start(ptr {})",
+            oa.repr
+        ));
+        self.fw.emit(&format!("{abs} = add i32 {st}, {}", idx.repr));
+        emit_array_element_load(
+            self,
+            &LlvmVal::new(LlvmType::Ptr, bak),
+            &LlvmVal::new(LlvmType::I32, abs),
+            elem_ty,
+            elem_size,
+            elem_kind,
+        )
+    }
+
+    pub(super) fn emit_owned_elem_store(
+        &mut self,
+        oa: &LlvmVal,
+        idx: &LlvmVal,
+        val: LlvmVal,
+        elem_ty: LlvmType,
+        elem_size: u32,
+        elem_kind: u32,
+    ) {
+        let bak = self.fw.fresh_reg("oas.b");
+        let st = self.fw.fresh_reg("oas.st");
+        let abs = self.fw.fresh_reg("oas.abs");
+        self.fw.emit(&format!(
+            "{bak} = call ptr @flick_owned_backing(ptr {})",
+            oa.repr
+        ));
+        self.fw.emit(&format!(
+            "{st} = call i32 @flick_owned_start(ptr {})",
+            oa.repr
+        ));
+        self.fw.emit(&format!("{abs} = add i32 {st}, {}", idx.repr));
+        emit_array_element_store(
+            self,
+            &LlvmVal::new(LlvmType::Ptr, bak),
+            &LlvmVal::new(LlvmType::I32, abs),
+            val,
+            elem_ty,
+            elem_size,
+            elem_kind,
+        );
     }
 }
