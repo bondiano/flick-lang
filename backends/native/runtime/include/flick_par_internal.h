@@ -43,9 +43,9 @@ enum {
 };
 
 typedef void (*flick_par_job_fn)(void *arg);
+void flick_rc_flush_tls_stats(void);
 int flick_par_worker_spawn_one(flick_par_job_fn fn, void *arg, int allow_spawn);
 int32_t flick_par_fiber_wait_cond_interruptible(pthread_cond_t *cv, pthread_mutex_t *mu);
-typedef void (*flick_elem_unbox_fn)(uint64_t bits, void *dst);
 void *flick_par_array_from_bits(
     const uint64_t *items,
     uint32_t len,

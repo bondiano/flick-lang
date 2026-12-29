@@ -7,6 +7,7 @@
 #include "flick_native_posix.h"
 #include "flick_native_test.h"
 #include "flick_par_internal.h"
+#include "flick_par_pool.h"
 
 #ifndef __wasm__
 #include <math.h>
@@ -94,10 +95,12 @@ static int32_t vc_sleep_ms(double ms, int32_t *intr_out) {
     *pp = &node;
     (void)__atomic_sub_fetch(&c->running, 1, __ATOMIC_SEQ_CST);
     int32_t intr = 0;
+    flick_par_pool_enter_blocking();
     while (!node.woken) {
         if (flick_par_fiber_is_interrupted() != 0) { intr = 1; break; }
         pthread_cond_wait(&c->cv, &c->mu);
     }
+    flick_par_pool_leave_blocking();
     if (!node.woken) {
         vc_sleeper_t **rm = &c->sleepers;
         while (*rm != NULL) {
@@ -149,6 +152,7 @@ static const flick_vclock_hooks_t g_vc_hooks_impl = {
 static void vc_settle(flick_vclock_t *c) {
     struct timespec start;
     clock_gettime(CLOCK_MONOTONIC, &start);
+    flick_par_pool_enter_blocking();
     int quiet = 0;
     while (quiet < 4) {
         sched_yield();
@@ -160,8 +164,9 @@ static void vc_settle(flick_vclock_t *c) {
         clock_gettime(CLOCK_MONOTONIC, &now);
         double elapsed = (double)(now.tv_sec - start.tv_sec)
             + (double)(now.tv_nsec - start.tv_nsec) / 1e9;
-        if (elapsed > 1.0) return;
+        if (elapsed > 1.0) break;
     }
+    flick_par_pool_leave_blocking();
 }
 
 static void vc_advance_to_locked(flick_vclock_t *c, double at) {

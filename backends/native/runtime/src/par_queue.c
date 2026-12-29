@@ -3,6 +3,7 @@
 #include "flick_native_effect.h"
 #include "flick_native_posix.h"
 #include "flick_par_internal.h"
+#include "flick_par_pool.h"
 
 #ifndef __wasm__
 #include <errno.h>
@@ -135,7 +136,9 @@ void *flick_par_queue_offer_all_array(flick_par_queue_t *q, void *arr_raw) {
     while (pos < total) {
         while (q->bounded && !q->ended && !q->shutdown_flag && q->count >= q->cap) {
             q->waiters_full += 1;
+            flick_par_pool_enter_blocking();
             pthread_cond_wait(&q->cv_not_full, &q->mu);
+            flick_par_pool_leave_blocking();
             q->waiters_full -= 1;
         }
         if (q->ended || q->shutdown_flag) { break; }
@@ -196,7 +199,9 @@ size_t flick_par_queue_take_batch(
     pthread_mutex_lock(&q->mu);
     while (q->count == 0u && !q->ended && !q->shutdown_flag) {
         q->waiters_empty += 1;
+        flick_par_pool_enter_blocking();
         pthread_cond_wait(&q->cv_not_empty, &q->mu);
+        flick_par_pool_leave_blocking();
         q->waiters_empty -= 1;
     }
     if (q->count == 0u) {

@@ -19,6 +19,7 @@ use super::loop_range_interval::{
     I32_MAX, I32_MIN, collect_rem_candidates, count_expr_nodes, expr_assigns_var, int_const,
     strip_wrappers,
 };
+pub use super::loop_range_tail::prove_self_tail_invariant;
 use super::{SpecExpr, SpecExprKind, SpecPat, SpecStmt};
 
 /// Upper bound on AST nodes in a specialized loop body to prevent unbounded code growth.
@@ -112,18 +113,35 @@ fn verify_candidate(
     })
 }
 
-struct ProofCtx<'a> {
-    target_var: &'a str,
-    invariant: IntInterval,
+pub(super) struct ProofCtx<'a> {
+    pub(super) target_var: &'a str,
+    pub(super) invariant: IntInterval,
     inline_arms: &'a BTreeMap<(String, String), InlineOpBody<'a>>,
     var_env: BTreeMap<String, IntInterval>,
-    local_env: BTreeMap<String, IntInterval>,
-    urem_nodes: BTreeSet<usize>,
-    no_wrap_nodes: BTreeMap<usize, NoWrapFlags>,
-    target_updates: usize,
+    pub(super) local_env: BTreeMap<String, IntInterval>,
+    pub(super) urem_nodes: BTreeSet<usize>,
+    pub(super) no_wrap_nodes: BTreeMap<usize, NoWrapFlags>,
+    pub(super) target_updates: usize,
 }
 
-impl ProofCtx<'_> {
+impl<'a> ProofCtx<'a> {
+    pub(super) fn new_local(
+        target_var: &'a str,
+        invariant: IntInterval,
+        inline_arms: &'a BTreeMap<(String, String), InlineOpBody<'a>>,
+    ) -> Self {
+        Self {
+            target_var,
+            invariant,
+            inline_arms,
+            var_env: BTreeMap::new(),
+            local_env: BTreeMap::from([(target_var.to_owned(), invariant)]),
+            urem_nodes: BTreeSet::new(),
+            no_wrap_nodes: BTreeMap::new(),
+            target_updates: 0,
+        }
+    }
+
     fn check_loop_body(&mut self, expr: &SpecExpr) -> Option<()> {
         if let SpecExprKind::Block(stmts, tail) = &expr.kind {
             for stmt in stmts {
@@ -196,7 +214,7 @@ impl ProofCtx<'_> {
         }
     }
 
-    fn eval_expr(
+    pub(super) fn eval_expr(
         &self,
         expr: &SpecExpr,
         urem_out: &mut BTreeSet<usize>,
@@ -299,7 +317,7 @@ impl ProofCtx<'_> {
         }
     }
 
-    fn clone_envs(&self) -> Self {
+    pub(super) fn clone_envs(&self) -> Self {
         Self {
             target_var: self.target_var,
             invariant: self.invariant,
@@ -320,13 +338,15 @@ enum BinderRef {
 }
 
 #[derive(Debug, Clone)]
-struct Refinement {
+pub(super) struct Refinement {
     binder: BinderRef,
     lo: i128,
     hi: i128,
 }
 
-fn extract_branch_refinement(cond: &SpecExpr) -> (Option<Refinement>, Option<Refinement>) {
+pub(super) fn extract_branch_refinement(
+    cond: &SpecExpr,
+) -> (Option<Refinement>, Option<Refinement>) {
     let SpecExprKind::Binary(op, lhs, rhs) = &strip_wrappers(cond).kind else {
         return (None, None);
     };
@@ -363,7 +383,7 @@ fn extract_branch_refinement(cond: &SpecExpr) -> (Option<Refinement>, Option<Ref
     }
 }
 
-fn apply_refinement(ctx: &mut ProofCtx<'_>, r: Option<Refinement>) -> bool {
+pub(super) fn apply_refinement(ctx: &mut ProofCtx<'_>, r: Option<Refinement>) -> bool {
     let Some(r) = r else {
         return true;
     };

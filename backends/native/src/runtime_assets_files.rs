@@ -78,6 +78,14 @@ pub(super) const ALL_HEADERS: &[(&str, &str)] = &[
         include_str!("../runtime/include/flick_par_internal.h"),
     ),
     (
+        "runtime/include/flick_par_pool.h",
+        include_str!("../runtime/include/flick_par_pool.h"),
+    ),
+    (
+        "runtime/include/flick_par_async.h",
+        include_str!("../runtime/include/flick_par_async.h"),
+    ),
+    (
         "runtime/include/flick_native_effect.h",
         include_str!("../runtime/include/flick_native_effect.h"),
     ),
@@ -255,6 +263,18 @@ pub(super) const NATIVE_UNITS: &[(&str, &str)] = &[
         include_str!("../runtime/src/par_scope.c"),
     ),
     (
+        "runtime/src/par_pool.c",
+        include_str!("../runtime/src/par_pool.c"),
+    ),
+    (
+        "runtime/src/par_async.c",
+        include_str!("../runtime/src/par_async.c"),
+    ),
+    (
+        "runtime/src/par_blocking.c",
+        include_str!("../runtime/src/par_blocking.c"),
+    ),
+    (
         "runtime/src/par_stream_iter.c",
         include_str!("../runtime/src/par_stream_iter.c"),
     ),
@@ -387,8 +407,28 @@ pub(super) const PAR_STREAM_FILES: &[(&str, &str)] = &[
         include_str!("../runtime/include/flick_par_internal.h"),
     ),
     (
+        "runtime/include/flick_par_pool.h",
+        include_str!("../runtime/include/flick_par_pool.h"),
+    ),
+    (
+        "runtime/include/flick_par_async.h",
+        include_str!("../runtime/include/flick_par_async.h"),
+    ),
+    (
         "runtime/src/par_scope.c",
         include_str!("../runtime/src/par_scope.c"),
+    ),
+    (
+        "runtime/src/par_pool.c",
+        include_str!("../runtime/src/par_pool.c"),
+    ),
+    (
+        "runtime/src/par_async.c",
+        include_str!("../runtime/src/par_async.c"),
+    ),
+    (
+        "runtime/src/par_blocking.c",
+        include_str!("../runtime/src/par_blocking.c"),
     ),
     (
         "runtime/src/par_stream_iter.c",
