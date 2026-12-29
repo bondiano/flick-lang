@@ -3,7 +3,10 @@
 //! Rewrites tagged constructor matches `Match(Pat::Con with Bind/Wild) +
 //! Project(.0) + Branch` into `MatchBranch(Pat::Con with Wilds)` followed by
 //! direct `Project`/`ProjectOwned` projections from the matched object,
-//! eliminating the temporary `$match(true, ...)` heap tuple allocation.
+//! eliminating the temporary `$match(true, ...)` heap tuple allocation. A tuple or
+//! record pattern of names always matches, so only the reads of the fields stay.
+
+use std::iter;
 
 use flick_core::ir::memory::MemorySpan;
 use flick_core::ir::{Pat, Rep};
@@ -20,15 +23,16 @@ use super::opt_pc::{
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn optimize_match_unpack_and_ord(prepared: &mut Prepared) {
     for func in &mut prepared.functions {
-        unpack_con_matches_in_fn(func);
+        unpack_matches_in_fn(func);
         fuse_compare_ord_in_fn(func);
     }
 }
 
 struct UnpackPlan {
     match_pc: usize,
+    branch_pc: usize,
     obj: usize,
-    wild_pat: Box<Pat>,
+    fields: Fields,
     then_pc: usize,
     else_pc: usize,
     obj_drop_pc: Option<usize>,
@@ -38,15 +42,32 @@ struct UnpackPlan {
     else_drop_m_pc: usize,
 }
 
-fn analyze_con_bind_pat(pat: &Pat) -> Option<(Box<Pat>, Vec<usize>)> {
-    let Pat::Con(con, subs) = pat else {
-        return None;
+/// Where the names of a pattern come from.
+enum Fields {
+    /// The fields of a constructor, once the pattern matches.
+    Constructor(Box<Pat>),
+    Tuple,
+    /// The labels by the place of each in the pattern.
+    Record(Vec<String>),
+}
+
+fn analyze_bind_pat(pat: &Pat) -> Option<(Fields, Vec<usize>)> {
+    let (fields, subs): (_, Vec<&Pat>) = match pat {
+        Pat::Con(con, subs)
+            if matches!(con.rep, Rep::Tagged) && con.dicts == 0 && subs.len() == con.arity =>
+        {
+            let wild = Pat::Con(con.clone(), vec![Pat::Wild; subs.len()]);
+            (Fields::Constructor(Box::new(wild)), subs.iter().collect())
+        }
+        Pat::Tuple(subs) => (Fields::Tuple, subs.iter().collect()),
+        Pat::Record(fields) => (
+            Fields::Record(fields.iter().map(|(label, _)| label.clone()).collect()),
+            fields.iter().map(|(_, sub)| sub).collect(),
+        ),
+        _ => return None,
     };
-    if !matches!(con.rep, Rep::Tagged) || con.dicts != 0 || subs.len() != con.arity {
-        return None;
-    }
     let mut binds: Vec<(&str, usize)> = Vec::new();
-    for (field_idx, sub) in subs.iter().enumerate() {
+    for (field_idx, sub) in subs.into_iter().enumerate() {
         match sub {
             Pat::Bind(name) => {
                 if binds.iter().any(|&(n, _)| n == name.as_str()) {
@@ -69,8 +90,7 @@ fn analyze_con_bind_pat(pat: &Pat) -> Option<(Box<Pat>, Vec<usize>)> {
         }
     }
     let field_map = binds.into_iter().map(|(_, idx)| idx).collect();
-    let wild_pat = Box::new(Pat::Con(con.clone(), vec![Pat::Wild; subs.len()]));
-    Some((wild_pat, field_map))
+    Some((fields, field_map))
 }
 
 #[expect(
@@ -85,16 +105,6 @@ fn try_plan_unpack(
     claimed: &[bool],
 ) -> Option<UnpackPlan> {
     let len = instrs.len();
-    if pc + 2 >= len
-        || fallback_pcs[pc]
-        || claimed[pc]
-        || claimed[pc + 1]
-        || claimed[pc + 2]
-        || target_counts[pc + 1] != 0
-        || target_counts[pc + 2] != 0
-    {
-        return None;
-    }
     let Instr::Match {
         dst: m,
         object: obj,
@@ -104,15 +114,25 @@ fn try_plan_unpack(
         return None;
     };
     let (m, obj) = (*m, *obj);
-    if m == obj {
+    // the object can be dropped before the branch
+    let drops_first = matches!(instrs.get(pc + 1), Some(Instr::Drop { src }) if *src == obj);
+    let branch_pc = pc + 2 + usize::from(drops_first);
+    if m == obj
+        || branch_pc >= len
+        || fallback_pcs[pc]
+        || claimed[pc..=branch_pc].contains(&true)
+        || target_counts[pc + 1..=branch_pc]
+            .iter()
+            .any(|&count| count != 0)
+    {
         return None;
     }
-    let (wild_pat, field_map) = analyze_con_bind_pat(pattern)?;
+    let (fields, field_map) = analyze_bind_pat(pattern)?;
     let Instr::Project {
         dst: flag,
         object: m2,
         field: 0,
-    } = instrs[pc + 1]
+    } = instrs[branch_pc - 1]
     else {
         return None;
     };
@@ -123,7 +143,7 @@ fn try_plan_unpack(
         condition: f2,
         then_pc,
         else_pc,
-    } = instrs[pc + 2]
+    } = instrs[branch_pc]
     else {
         return None;
     };
@@ -138,14 +158,14 @@ fn try_plan_unpack(
     }
 
     let mut cur = then_pc;
-    let mut obj_drop_pc = None;
+    let mut obj_drop_pc = drops_first.then_some(pc + 1);
     let mut m_drop_pc = None;
     let mut unpack_span = None;
     let mut projs: Vec<(usize, usize, usize)> = Vec::new();
     let m_resume_pc = loop {
         if cur >= len
             || claimed[cur]
-            || (cur >= pc && cur <= pc + 2)
+            || (cur >= pc && cur <= branch_pc)
             || (cur > then_pc && target_counts[cur] != 0)
         {
             return None;
@@ -187,7 +207,9 @@ fn try_plan_unpack(
                 && *hit_pc <= len =>
             {
                 for p in cur..*hit_pc {
-                    if claimed[p] || (p >= pc && p <= pc + 2) || (p > cur && target_counts[p] != 0)
+                    if claimed[p]
+                        || (p >= pc && p <= branch_pc)
+                        || (p > cur && target_counts[p] != 0)
                     {
                         return None;
                     }
@@ -202,7 +224,7 @@ fn try_plan_unpack(
                 if obj_drop_pc.is_none()
                     && *hit_pc < len
                     && !claimed[*hit_pc]
-                    && !(*hit_pc >= pc && *hit_pc <= pc + 2)
+                    && !(*hit_pc >= pc && *hit_pc <= branch_pc)
                     && target_counts[*hit_pc] == 0
                     && matches!(instrs[*hit_pc], Instr::Drop { src } if src == obj)
                     && !projs.iter().any(|&(_, d, _)| d == obj)
@@ -219,7 +241,8 @@ fn try_plan_unpack(
     if projs.len() > 1 && projs[..projs.len() - 1].iter().any(|&(_, d, _)| d == obj) {
         return None;
     }
-    if obj_drop_pc.is_none() && projs.iter().any(|&(_, d, _)| d == obj) {
+    let keeps_obj = obj_drop_pc.is_none() || matches!(fields, Fields::Record(_));
+    if keeps_obj && projs.iter().any(|&(_, d, _)| d == obj) || drops_first && projs.is_empty() {
         return None;
     }
 
@@ -227,7 +250,7 @@ fn try_plan_unpack(
     let else_drop_m_pc = loop {
         if cur_e >= len
             || claimed[cur_e]
-            || (cur_e >= pc && cur_e <= pc + 2)
+            || (cur_e >= pc && cur_e <= branch_pc)
             || (cur_e >= then_pc && cur_e < m_resume_pc)
             || (cur_e > else_pc && target_counts[cur_e] != 0)
         {
@@ -248,8 +271,9 @@ fn try_plan_unpack(
 
     Some(UnpackPlan {
         match_pc: pc,
+        branch_pc,
         obj,
-        wild_pat,
+        fields,
         then_pc,
         else_pc,
         obj_drop_pc,
@@ -261,45 +285,57 @@ fn try_plan_unpack(
 }
 
 fn apply_unpack_plan(
-    plan: UnpackPlan,
+    plan: &UnpackPlan,
     func: &CompiledFunction,
     repls: &mut [Vec<(Instr, Option<MemorySpan>)>],
 ) {
-    repls[plan.match_pc] = vec![(
-        Instr::MatchBranch {
-            object: plan.obj,
-            pattern: plan.wild_pat,
-            then_pc: plan.then_pc,
+    let UnpackPlan { obj, then_pc, .. } = *plan;
+    let span = func.spans[plan.match_pc];
+    let dropped_first = plan.obj_drop_pc == Some(plan.match_pc + 1);
+    repls[plan.match_pc..=plan.branch_pc]
+        .iter_mut()
+        .for_each(Vec::clear);
+    let test = match &plan.fields {
+        Fields::Constructor(pattern) => Instr::MatchBranch {
+            object: obj,
+            pattern: pattern.clone(),
+            then_pc,
             else_pc: plan.else_pc,
         },
-        func.spans[plan.match_pc],
-    )];
-    repls[plan.match_pc + 1].clear();
-    repls[plan.match_pc + 2].clear();
+        Fields::Tuple | Fields::Record(_) => Instr::Jump { target: then_pc },
+    };
+    if !matches!(test, Instr::Jump { target } if target == plan.branch_pc + 1) {
+        repls[plan.match_pc].push((test, span));
+    }
     if let Some(p) = plan.m_drop_pc {
         repls[p].clear();
     }
-    repls[plan.else_drop_m_pc].clear();
+    let else_drop = &mut repls[plan.else_drop_m_pc];
+    else_drop.clear();
+    if dropped_first {
+        else_drop.push((Instr::Drop { src: obj }, span));
+    }
 
     let consume_obj = plan.obj_drop_pc.is_some() && !plan.projs.is_empty();
     if consume_obj && let Some(drop_pc) = plan.obj_drop_pc {
         repls[drop_pc].clear();
     }
     let last_idx = plan.projs.len().saturating_sub(1);
-    let make_proj = |i: usize, dst: usize, field: usize| {
-        if consume_obj && i == last_idx {
-            Instr::ProjectOwned {
+    let make_proj = |i: usize, dst: usize, field: usize, span| {
+        let (object, is_last) = (obj, consume_obj && i == last_idx);
+        let read = match &plan.fields {
+            Fields::Record(labels) => Instr::Field {
+                site: 0,
                 dst,
-                object: plan.obj,
-                field,
-            }
-        } else {
-            Instr::Project {
-                dst,
-                object: plan.obj,
-                field,
-            }
-        }
+                object,
+                field: labels[field].clone(),
+            },
+            _ if is_last => Instr::ProjectOwned { dst, object, field },
+            _ => Instr::Project { dst, object, field },
+        };
+        let drops = is_last && matches!(read, Instr::Field { .. });
+        let drop = drops.then_some((Instr::Drop { src: obj }, span));
+        iter::once((read, span)).chain(drop)
     };
     if let Some((u_pc, hit_pc)) = plan.unpack_span {
         let sp = func.spans[u_pc];
@@ -307,19 +343,19 @@ fn apply_unpack_plan(
             .projs
             .iter()
             .enumerate()
-            .map(|(i, &(_, dst, field))| (make_proj(i, dst, field), sp))
+            .flat_map(|(i, &(_, dst, field))| make_proj(i, dst, field, sp))
             .collect();
         for item in repls.iter_mut().take(hit_pc).skip(u_pc + 1) {
             item.clear();
         }
     } else {
         for (i, &(proj_pc, dst, field)) in plan.projs.iter().enumerate() {
-            repls[proj_pc] = vec![(make_proj(i, dst, field), func.spans[proj_pc])];
+            repls[proj_pc] = make_proj(i, dst, field, func.spans[proj_pc]).collect();
         }
     }
 }
 
-fn unpack_con_matches_in_fn(func: &mut CompiledFunction) {
+fn unpack_matches_in_fn(func: &mut CompiledFunction) {
     let old_len = func.instructions.len();
     if old_len < 4 {
         return;
@@ -337,9 +373,7 @@ fn unpack_con_matches_in_fn(func: &mut CompiledFunction) {
             &fallback_pcs,
             &claimed,
         ) {
-            claimed[plan.match_pc] = true;
-            claimed[plan.match_pc + 1] = true;
-            claimed[plan.match_pc + 2] = true;
+            claimed[plan.match_pc..=plan.branch_pc].fill(true);
             if let Some(p) = plan.obj_drop_pc {
                 claimed[p] = true;
             }
@@ -371,7 +405,7 @@ fn unpack_con_matches_in_fn(func: &mut CompiledFunction) {
         .map(|(ins, &sp)| vec![(ins.clone(), sp)])
         .collect();
 
-    for plan in plans {
+    for plan in &plans {
         apply_unpack_plan(plan, func, &mut repls);
     }
 

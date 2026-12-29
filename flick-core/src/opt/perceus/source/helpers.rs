@@ -1,11 +1,29 @@
 use flick_ir::memory::ArenaIntrinsic as Arena;
-use flick_ir::{Adapter, Dict, Foreign, ForeignMode, Retention};
+use flick_ir::{Adapter, Dict, Foreign, ForeignMode, Rep, Retention};
 use fln_literals::bigint_to_decimal;
 
 use super::{
-    Env, Expr, ExprKind, HostPrimitive, Intrinsic, Lit, Local, LowerError, Param, Pat, Span, Stage,
-    given, unsupported,
+    Env, Expr, ExprKind, HostPrimitive, Intrinsic, Lit, Local, LowerError, Module, Param, Pat,
+    Span, Stage, given, unsupported,
 };
+
+/// The constructors with fields that are the only one of their type, in the
+/// modules that have a reached item.
+pub(super) fn sole_tags(modules: &[&Module], reached: &[Vec<bool>]) -> Vec<String> {
+    let mut tags = Vec::new();
+    for (module, _) in (modules.iter().zip(reached)).filter(|(_, items)| items.contains(&true)) {
+        for decl in &module.types {
+            if let [only] = decl.constructors.as_slice()
+                && only.rep == Rep::Tagged
+                && !(only.fields.is_empty() && only.constraints.is_empty())
+            {
+                tags.push(format!("{}.{}.{}", module.name, decl.name, only.name));
+            }
+        }
+    }
+    tags.sort_unstable();
+    tags
+}
 
 pub(super) fn foreign_intrinsic(value: &Foreign) -> Option<Intrinsic> {
     use Intrinsic::Host;

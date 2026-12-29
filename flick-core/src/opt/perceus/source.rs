@@ -480,6 +480,7 @@ fn lower_in_with_typed<'a>(
         pending_globals: VecDeque::new(),
         program: Program {
             c_structs: c_layouts,
+            sole_tags: helpers::sole_tags(&module_vec, &reached_items),
             ..Program::default()
         },
         next: 0,

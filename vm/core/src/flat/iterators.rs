@@ -1,7 +1,7 @@
 //! Iterators. One of a list is a cell with the index of the next item, whose
-//! list and end come after the words native code has in a cell. Those words read
-//! as numbers, so all of them count as slots. One of a generator is only its
-//! number.
+//! list, end and spare object come after the words native code has in a cell.
+//! Those words read as numbers, so all of them count as slots. One of a
+//! generator is only its number.
 
 #![expect(
     clippy::cast_possible_truncation,
@@ -11,8 +11,8 @@
 use super::cold::ColdObject;
 use super::heap::{FlatHeap, FlatId};
 use super::layout::{
-    CELL_BEFORE, CELL_NEXT, HEADER_WORDS, ITER_END, ITER_ITEMS, ITER_WORDS, OBJ_FLAG_COLD_PAYLOAD,
-    OBJ_LIST_ITER, payload32_of_bits, word0_flags, word0_kind, word1_aux_id,
+    CELL_BEFORE, CELL_NEXT, HEADER_WORDS, ITER_END, ITER_ITEMS, ITER_SPARE, ITER_WORDS,
+    OBJ_FLAG_COLD_PAYLOAD, OBJ_LIST_ITER, payload32_of_bits, word0_flags, word0_kind, word1_aux_id,
 };
 use super::ops_kernel_lazy::{FlatListIterBranch, FlatSeqNext};
 use super::val::FlatVal;
@@ -21,6 +21,7 @@ use crate::heap::Error;
 const SLOTS: u16 = (ITER_WORDS - HEADER_WORDS) as u16;
 const ITEMS_SLOT: usize = ITER_ITEMS - HEADER_WORDS;
 const END_SLOT: usize = ITER_END - HEADER_WORDS;
+const SPARE_SLOT: usize = ITER_SPARE - HEADER_WORDS;
 
 /// An iterator an execution may use.
 enum Iter {
@@ -51,6 +52,7 @@ impl FlatHeap {
         self.words[ptr as usize + CELL_BEFORE] = 0;
         self.set_slot(ptr, ITEMS_SLOT, backing);
         self.set_slot(ptr, END_SLOT, index(end));
+        self.set_slot(ptr, SPARE_SLOT, FlatVal::UNIT);
         (FlatId::from_ptr_val(iter).expect("iter id"), iter)
     }
 
@@ -100,10 +102,22 @@ impl FlatHeap {
         })
     }
 
+    /// The item `at` of the list `items` for the iterator at `ptr`.
+    fn item_for(&mut self, ptr: u32, items: FlatVal, at: usize) -> Result<FlatVal, Error> {
+        let list = self.check_ptr(items)?;
+        if self.items_header(list).is_none() {
+            return self.project(items, at);
+        }
+        let mut spare = self.slot(ptr, SPARE_SLOT);
+        let item = self.lend_item(list, at, &mut spare);
+        self.set_slot(ptr, SPARE_SLOT, spare);
+        item
+    }
+
     pub fn advance_iter(&mut self, execution: usize, iter: FlatVal) -> Result<FlatSeqNext, Error> {
         Ok(match self.open_iter(execution, iter)? {
             Iter::List(ptr) => match self.next_of(ptr) {
-                Some((items, at)) => FlatSeqNext::Element(self.project(items, at)?),
+                Some((items, at)) => FlatSeqNext::Element(self.item_for(ptr, items, at)?),
                 None => FlatSeqNext::Exhausted,
             },
             Iter::Generator(Some(id)) => FlatSeqNext::DriveGenerator(id),
@@ -124,7 +138,7 @@ impl FlatHeap {
         Ok(match self.open_iter(execution, iter) {
             Ok(Iter::List(ptr)) => match self.next_of(ptr) {
                 Some((items, at)) if need_elem => {
-                    FlatListIterBranch::Element(Some(self.project(items, at)?))
+                    FlatListIterBranch::Element(Some(self.item_for(ptr, items, at)?))
                 }
                 Some(_) => FlatListIterBranch::Element(None),
                 None => FlatListIterBranch::Exhausted,
@@ -152,8 +166,11 @@ impl FlatHeap {
         if word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD == 0 {
             let (items, _, end) = self.list_iter(ptr);
             self.set_slot(ptr, 0, index(end));
+            let spare = self.slot(ptr, SPARE_SLOT);
             self.set_slot(ptr, ITEMS_SLOT, FlatVal::UNIT);
+            self.set_slot(ptr, SPARE_SLOT, FlatVal::UNIT);
             self.drop_val(items)?;
+            self.drop_val(spare)?;
             return Ok(None);
         }
         let cold = word1_aux_id(self.word1(ptr));

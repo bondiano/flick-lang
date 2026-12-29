@@ -5,13 +5,12 @@
 
 use flick_core::ir::memory::HamtIntrinsic;
 use flick_vm_core::Error;
-use flick_vm_core::flat::{FlatHeap, FlatVal};
+use flick_vm_core::flat::{FlatHeap, FlatVal, ListOut};
 
 use super::flat_hamt_hash::{
-    MAP_TAG_NAME, SET_TAG_NAME, alloc_list, alloc_option_none, alloc_option_some, alloc_tuple,
-    extract_collection, extract_root_rep, flat_charge, flat_equal, flat_hash, is_prim_dict,
-    is_prim_hash_map, read_tuple_2, read_tuple_3, slice_vals, to_i32, to_u32, unsupported,
-    wrap_collection,
+    MAP_TAG_NAME, SET_TAG_NAME, alloc_option_none, alloc_option_some, extract_collection,
+    extract_root_rep, flat_charge, flat_equal, flat_hash, is_prim_dict, is_prim_hash_map,
+    slice_vals, to_i32, to_u32, tuple_fields, unsupported, wrap_collection,
 };
 use super::flat_hamt_tree::{
     CollisionPolicy, EditMode, InsertOp, NodeUpdate, dfs_entries, find_leaf, insert_node,
@@ -165,17 +164,15 @@ pub(super) fn lookup_bucket(
         slice.to_vec()
     };
     flat_charge(fuel, entries.len())?;
-    let mut pairs = Vec::with_capacity(entries.len());
+    let mut pairs = ListOut::new(entries.len());
     for (kr, vr) in entries {
-        match dup_pair(heap, kr, vr).and_then(|(k, v)| alloc_tuple(heap, &[k, v])) {
-            Ok(pair) => pairs.push(pair),
-            Err(err) => {
-                heap.drop_values(pairs)?;
-                return Err(err);
-            }
+        let pushed = dup_pair(heap, kr, vr).and_then(|(k, v)| pairs.push_tuple(heap, &[k, v]));
+        if let Err(err) = pushed {
+            pairs.release(heap);
+            return Err(err);
         }
     }
-    let list = alloc_list(heap, &pairs)?;
+    let list = pairs.finish(heap)?;
     alloc_option_some(heap, list)
 }
 
@@ -213,10 +210,10 @@ fn set_bucket(
     fuel: &mut u64,
 ) -> Result<FlatVal, Error> {
     let hash = to_u32(hash_val.as_int().ok_or(Error::ExpectedInt)?);
-    let items = slice_vals(heap, bucket)?;
-    flat_charge(fuel, items.len())?;
+    let (_, _, len) = heap.list_view(bucket)?;
+    flat_charge(fuel, len)?;
     let unique = heap.is_unique_node(root)?;
-    let upd = if items.is_empty() {
+    let upd = if len == 0 {
         remove_node(
             heap,
             root,
@@ -228,10 +225,8 @@ fn set_bucket(
             fuel,
         )?
     } else {
-        let mut pairs = Vec::with_capacity(items.len());
-        for item in items {
-            pairs.push(read_tuple_2(heap, item)?);
-        }
+        let pairs = tuple_fields(heap, bucket)?;
+        let pairs: Vec<_> = pairs.into_iter().map(|[key, val]| (key, val)).collect();
         insert_node(
             heap,
             root,
@@ -258,29 +253,28 @@ fn collect_entries(
 ) -> Result<FlatVal, Error> {
     let root = extract_root_rep(heap, source)?;
     let entries = dfs_entries(heap, root, fuel)?;
-    let mut out = Vec::with_capacity(entries.len());
+    let mut out = ListOut::new(entries.len());
     for (hash, kr, vr) in entries {
-        let item = match mode {
-            1 => heap.dup(kr),
-            2 => heap.dup(vr),
+        let pushed = match mode {
+            1 | 2 => {
+                let value = if mode == 1 { kr } else { vr };
+                heap.dup(value).and_then(|value| out.push(heap, value))
+            }
             0 | 3 => dup_pair(heap, kr, vr).and_then(|(k, v)| {
                 if mode == 0 {
-                    alloc_tuple(heap, &[k, v])
+                    out.push_tuple(heap, &[k, v])
                 } else {
-                    alloc_tuple(heap, &[FlatVal::from_int(to_i32(hash)), k, v])
+                    out.push_tuple(heap, &[FlatVal::from_int(to_i32(hash)), k, v])
                 }
             }),
             _ => Err(unsupported("invalid Hamt.Collect mode")),
         };
-        match item {
-            Ok(v) => out.push(v),
-            Err(err) => {
-                heap.drop_values(out)?;
-                return Err(err);
-            }
+        if let Err(err) = pushed {
+            out.release(heap);
+            return Err(err);
         }
     }
-    alloc_list(heap, &out)
+    out.finish(heap)
 }
 
 fn build_collection(
@@ -290,11 +284,10 @@ fn build_collection(
     hashed_list: FlatVal,
     fuel: &mut u64,
 ) -> Result<FlatVal, Error> {
-    let items = slice_vals(heap, hashed_list)?;
-    flat_charge(fuel, items.len())?;
-    let mut triples = Vec::with_capacity(items.len());
-    for item in items {
-        let (hv, k, v) = read_tuple_3(heap, item)?;
+    let (_, _, len) = heap.list_view(hashed_list)?;
+    flat_charge(fuel, len)?;
+    let mut triples = Vec::with_capacity(len);
+    for [hv, k, v] in tuple_fields(heap, hashed_list)? {
         let h = to_u32(hv.as_int().ok_or(Error::ExpectedInt)?);
         triples.push((h, k, v));
     }
@@ -517,19 +510,19 @@ fn prim_insert_many(
     fuel: &mut u64,
 ) -> Result<FlatVal, Error> {
     let (_, tag_name, witness, root, size) = extract_collection(heap, coll)?;
-    let item_vals = slice_vals(heap, items)?;
-    if item_vals.is_empty() {
+    let (_, _, len) = heap.list_view(items)?;
+    if len == 0 {
         return heap.dup(coll);
     }
-    flat_charge(fuel, item_vals.len())?;
-    let mut entries = Vec::with_capacity(item_vals.len());
-    let is_map = tag_name == MAP_TAG_NAME;
-    for item in item_vals {
-        let (k, v) = if is_map {
-            read_tuple_2(heap, item)?
-        } else {
-            (item, FlatVal::UNIT)
-        };
+    flat_charge(fuel, len)?;
+    let pairs = if tag_name == MAP_TAG_NAME {
+        tuple_fields(heap, items)?
+    } else {
+        let keys = slice_vals(heap, items)?.into_iter();
+        keys.map(|key| [key, FlatVal::UNIT]).collect()
+    };
+    let mut entries = Vec::with_capacity(len);
+    for [k, v] in pairs {
         let h = to_u32(flat_hash(heap, k, fuel)?);
         entries.push((h, k, v));
     }

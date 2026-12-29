@@ -7,8 +7,8 @@ use std::mem;
 use super::cold::ColdObject;
 use super::heap::FlatHeap;
 use super::layout::{
-    HEADER_WORDS, OBJ_CELL, OBJ_FLAG_SCRATCH_ARENA, OBJ_LIST, inline_slots, object_slots, with_aux,
-    word0_flags, word0_kind, word0_refcount, word0_with_refcount, word1_cap_words,
+    HEADER_WORDS, OBJ_CELL, OBJ_FLAG_SCRATCH_ARENA, inline_slots, is_list, object_slots, with_aux,
+    word0_flags, word0_kind, word0_refcount, word0_with_refcount, word1_aux_id, word1_cap_words,
 };
 use super::val::FlatVal;
 use crate::heap::{Data, Error};
@@ -16,13 +16,13 @@ use crate::heap::{Data, Error};
 /// Whether an object is a list whose items take a step each when it is dropped.
 /// The size of the block tells, as the length goes down on the way.
 pub(super) const fn is_long_list(w0: u64, w1: u64) -> bool {
-    word0_kind(w0) == OBJ_LIST && inline_slots(word1_cap_words(w1) - HEADER_WORDS).is_none()
+    is_list(w0) && inline_slots(word1_cap_words(w1) - HEADER_WORDS).is_none()
 }
 
 /// The items such a list still has.
 const fn waiting_items(w0: u64, w1: u64) -> usize {
     if is_long_list(w0, w1) {
-        object_slots(w0, w1)
+        word1_aux_id(w1) as usize
     } else {
         0
     }
@@ -160,13 +160,14 @@ impl FlatHeap {
     /// Releases items of the dead list at `ptr` from its end, a step each.
     #[expect(clippy::cast_possible_truncation, reason = "less than the length")]
     fn release_items(&mut self, ptr: u32, len: usize, budget: usize) -> Result<usize, Error> {
-        let first = ptr as usize + HEADER_WORDS;
         let mut left = len;
         while left > 0 && len - left < budget && self.dead == ptr {
             left -= 1;
-            let item = FlatVal::from_raw(self.words[first + left]);
+            let (first, words) = self.item_place(ptr, left);
             self.words[ptr as usize + 1] = with_aux(self.word1(ptr), left as u32);
-            self.release_ref(item)?;
+            for at in first..first + words {
+                self.release_ref(FlatVal::from_raw(self.words[at]))?;
+            }
         }
         Ok(len - left)
     }
