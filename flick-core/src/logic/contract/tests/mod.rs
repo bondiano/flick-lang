@@ -11,6 +11,7 @@ mod calls;
 mod clause_calls;
 mod domain;
 mod extract;
+mod replay;
 mod soundness;
 
 use std::collections::HashMap;

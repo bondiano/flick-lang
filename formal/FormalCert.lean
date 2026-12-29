@@ -7,5 +7,7 @@ import FormalCert.Gen.Golden
 import FormalCert.Gen.Kept
 import FormalCert.Gen.Instances
 import FormalCert.Gen.Proofs
+import FormalCert.Gen.Omega
+import FormalCert.Gen.Contract
 import FormalCert.Gen.Induction
 import FormalCert.Induction

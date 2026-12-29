@@ -1,0 +1,42 @@
+module Shop.Orders exposing (..)
+
+import Shop.Stock as Stock
+
+type Order = Open Int | Paid Int | Closed
+
+type Event = Take Int | Pay | Close
+
+valid : Order -> Bool
+let valid = fun
+  | Open left -> left >= 0
+  | Paid left -> left >= 0
+  | Closed -> true
+
+is_closed : Order -> Bool
+let is_closed = fun
+  | Open _ -> false
+  | Paid _ -> false
+  | Closed -> true
+
+take : Int -> Int -> Int
+let take left wanted
+where
+  require (left >= 0)
+  ensure (fun kept -> 0 <= kept && kept <= left)
+=
+  if wanted >= 0 && wanted <= left then Stock.consume left wanted else left
+
+step : Order -> Event -> Order
+let step order event
+where
+  require (valid order)
+  ensure (fun after -> valid after)
+  ensure (fun after -> not (is_closed order) || is_closed after)
+=
+  match (order, event) with
+  | (Open left, Take wanted) ->
+    let kept = take left wanted
+    Open kept
+  | (Open left, Pay) -> Paid left
+  | (_, Close) -> Closed
+  | _ -> order

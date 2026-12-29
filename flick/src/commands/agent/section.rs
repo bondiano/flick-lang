@@ -1,5 +1,5 @@
-//! The Flick section of an `AGENTS.md`: its text, its place between two
-//! markers and the diff that puts it there.
+//! The Flick section of an `AGENTS.md`: its text and its place between two
+//! markers.
 
 use std::fmt::Write as _;
 use std::ops::Range;
@@ -14,9 +14,6 @@ const BEGIN: &str = "<!-- flick:begin -->";
 const END: &str = "<!-- flick:end -->";
 
 const BOM: char = '\u{feff}';
-
-/// How many unchanged lines a diff shows around the change.
-const CONTEXT: usize = 3;
 
 const INTRO: &str = "
 <!-- `flick agent init` writes the text between these markers; keep notes of your own outside them. -->
@@ -197,45 +194,4 @@ pub fn placed(text: &str, place: Option<Range<usize>>, body: &str) -> String {
         if ended { eol } else { "" },
     ]
     .concat()
-}
-
-/// The unified diff from `old` to `new`, one hunk because one place changes;
-/// empty when they are equal.
-pub fn diff(from: &str, to: &str, old: &str, new: &str) -> String {
-    if old == new {
-        return String::new();
-    }
-    let old: Vec<_> = old.split_inclusive('\n').collect();
-    let new: Vec<_> = new.split_inclusive('\n').collect();
-    let head = (old.iter().zip(&new)).take_while(|(a, b)| a == b).count();
-    let tail = (old[head..].iter().rev().zip(new[head..].iter().rev()))
-        .take_while(|(a, b)| a == b)
-        .count();
-    let start = head.saturating_sub(CONTEXT);
-    let (old_end, new_end) = (old.len() - tail, new.len() - tail);
-    let shown = tail.min(CONTEXT);
-    let range = |end: usize| match end + shown - start {
-        0 => format!("{start},0"),
-        count => format!("{},{count}", start + 1),
-    };
-    let mut out = format!(
-        "--- {from}\n+++ {to}\n@@ -{} +{} @@\n",
-        range(old_end),
-        range(new_end)
-    );
-    for (sign, lines) in [
-        (' ', &old[start..head]),
-        ('-', &old[head..old_end]),
-        ('+', &new[head..new_end]),
-        (' ', &old[old_end..old_end + shown]),
-    ] {
-        for line in lines {
-            out.push(sign);
-            out.push_str(line);
-            if !line.ends_with('\n') {
-                out.push_str("\n\\ No newline at end of file\n");
-            }
-        }
-    }
-    out
 }

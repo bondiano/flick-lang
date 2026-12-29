@@ -64,6 +64,9 @@ pub enum FallbackReason {
     /// the specialization budget was prioritized for hotter call sites under a
     /// validated VM profile (`#2565`).
     ProfileBudgetFallback,
+    /// A call that knows only types, where every value is the same kind of
+    /// cell: a copy would have the same code.
+    UniformCells,
 }
 
 impl fmt::Display for FallbackReason {
@@ -78,6 +81,7 @@ impl fmt::Display for FallbackReason {
             FallbackReason::ProfileBudgetFallback => {
                 write!(f, "specialization budget prioritized for hotter calls")
             }
+            FallbackReason::UniformCells => write!(f, "the same code for every type"),
         }
     }
 }

@@ -532,3 +532,6 @@ fn extract_ensure(
     }
     extract(expr, ty_env, program, lang)
 }
+
+#[cfg(test)]
+mod replay_tests;

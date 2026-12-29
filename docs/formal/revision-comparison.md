@@ -36,7 +36,7 @@ Every other function is a helper. It has no line of its own: a comparison unfold
 
 **Matching.** Two functions are a pair when they have the same module and the same name. A rename is a removal and an addition; the command never guesses a pair. In a pair, arguments are matched by position, and their names do not matter. The number of arguments, their types, the result type and the effects of the arrows must be the same up to the names of type parameters: a function that starts to log can no longer be called where nothing may. A data type is the same when its module, name, parameters and constructors with their fields are.
 
-**Unchanged functions.** A pair is `unchanged` when its checked definition, its contract and everything they reach are identical. Equal definitions need no proof, so an unchanged function may be outside the fragment of §4. All other pairs are **affected**, also when only a helper in another module changed.
+**Unchanged functions.** A pair is `unchanged` when its checked definition, its contract and everything they reach are identical. Equal definitions need no proof, so an unchanged function may be outside the fragment of §4. All other pairs are **affected**, also when only a helper in another module changed. A file of the host that a binding names by a relative path is reached too, with the files a target takes in its place (`x.rt.mjs`, `x.go` or a system library beside `x.mjs`), and a file that one revision lacks is a difference; what such a file or inline host code imports is not followed, so a change only there leaves the function `unchanged`. Of a function with `@native`, a clause for another target than the project's is not compared; of one in the standard library, all clauses and the Flick body are, with everything they reach.
 
 **The denominator.** The report counts every selected function. A function that was deleted, made private or lost its contract is selected through the baseline, so its line cannot disappear.
 
@@ -239,7 +239,9 @@ With `--diagnostics json` the same is one event of the stream on standard error:
 3. Equality of values at a type parameter is identity of the argument.
 4. Unfolding a contracted callee in `body` and summarizing it in `own` are both sound for the same pair.
 
-The Lean development covers `PureTotalV1` ([`proofs.md` §11](proofs.md#11-trust-boundary)). Certificates of linear arithmetic are not covered by it yet (#773), so the second item starts there.
+The Lean development covers `PureTotalV1` ([`proofs.md` §11](proofs.md#11-trust-boundary)) and the contract checker of one revision ([§12](proofs.md#12-the-contracts-of-puretotalv2)). An accepted contract holds of its function at all arguments it allows, in wrapping arithmetic, and no function's certificate rests on its own contract. The four obligations of a pair are not in the model yet.
+
+The first item starts from `Meets` for each side; neither side gives the other a fact. The second starts from the arithmetic `ranged` of `Contract/Run.lean`, in which an expression has a value only where every result is an `Int`: there a clause has the value over the integers and the program's (`Reads.ranged`).
 
 ## 9. Relation to other work
 

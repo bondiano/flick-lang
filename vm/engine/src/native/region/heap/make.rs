@@ -22,7 +22,9 @@ use super::emit::{
 use super::lists::emit_append;
 use super::patterns::{emit_bindings, is_covered};
 use super::strings::{self, emit_join, emit_literal, emit_number, emit_show};
-use super::{FN_ALLOC, FN_REUSE, FN_UNIQUE, MOST_FIELDS, bigs, builds, callbacks, reads, wide};
+use super::{
+    FN_ALLOC, FN_REUSE, FN_UNIQUE, MOST_FIELDS, bigs, builds, callbacks, reads, sorts, wide,
+};
 use crate::flat_tables::compile_record_names;
 use crate::opcode::{Instr, Prepared as EnginePrepared, ValueSource};
 
@@ -60,6 +62,7 @@ pub(super) fn makes_object(bytecode: &EnginePrepared, instr: &Instr) -> bool {
         Instr::ClosureSpec(op) => op.hit_pc == 0 && is_closure_size(&op.captures),
         Instr::Update { .. }
         | Instr::ListCb { .. }
+        | Instr::ListSortBy { .. }
         | Instr::Binary {
             op: BinOp::ListConcat,
             ..
@@ -217,6 +220,7 @@ fn emit_text_or_list(em: &mut FnEmitter<'_, '_>, instr: &Instr) -> bool {
             right: ValueSource::Slot(right),
         } => emit_append(em, *dst, *left, *right),
         Instr::ListCb { dst, op, args } => callbacks::emit(em, *dst, *op, args),
+        Instr::ListSortBy { dst, cmp, list } => sorts::emit(em, *dst, *cmp, *list),
         Instr::StringPredicate {
             dst,
             kind,

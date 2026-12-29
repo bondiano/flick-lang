@@ -6,6 +6,16 @@ break programs.
 
 ## Unreleased
 
+- Release builds for the VM copy a generic function for the instances it is
+  called with. `List.sort` of records and tuples compares the fields
+  themselves, and native code sorts the whole list: 200,000 pairs take 0.1 s
+  instead of 6.0 s. Debug builds, the REPL and the browser still pass
+  dictionaries. See
+  [what runs as native code](docs/src/content/docs/handbook/vm-tiers.md#what-runs-as-native-code-and-what-stays-interpreted).
+- Native code of the VM runs the arms of operations declared without `control`
+  itself: a loop that performs a million of them takes 0.36 s instead of 0.80 s,
+  and 0.15 s instead of 1.28 s with the state in a `Ref`. See
+  [what runs as native code](docs/src/content/docs/handbook/vm-tiers.md#what-runs-as-native-code-and-what-stays-interpreted).
 - [`flick agent context`](docs/src/content/docs/reference/agents.md) prints
   the signatures, types, effects and direct dependencies of a module or of one
   declaration, without the bodies. It answers in a project with errors too and
@@ -19,7 +29,16 @@ break programs.
 - [`flick mcp --stdio`](docs/src/content/docs/reference/agents.md#mcp-server)
   is a Model Context Protocol server: a coding agent asks the language server
   for types, definitions, references, diagnostics and fixes, also over the
-  unsaved text of a file. It changes no files.
+  unsaved text of a file. It also
+  [traces effects](docs/src/content/docs/reference/agents.md#following-an-effect):
+  which calls bring a service or an error into a function, which signature
+  forbids it, where it is handled and which callers a change affects. It changes
+  no files without `--allow-fix`.
+- [`flick agent fix`](docs/src/content/docs/reference/agents.md#safe-fixes-after-an-edit)
+  makes the safe fixes of one file and checks it again: all of them, or none
+  when they bring a new error, and never in a signature. The tool `flick_fix` of
+  `flick mcp --stdio --allow-fix` does the same, and `flick agent init --claude`
+  adds a hook to a project that runs it after each edit of Claude Code.
 - [`@specialize pure` and `@specialize sync`](docs/src/content/docs/reference/syntax.md#effect-specialization)
   need no signature of their own: Flick derives it from the general one. A
   `foreign` binding names its variant for a pure callback on one more line,

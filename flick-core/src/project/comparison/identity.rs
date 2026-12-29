@@ -13,9 +13,11 @@ use flick_ir::{
     Stage, TypeRef,
 };
 
+use super::super::load::HostFiles;
 use super::super::{Compiled, Definitions};
 use crate::api_diff::canonical;
 use crate::iface::{Decl, Export, Interface, Namespace};
+use crate::ir::NativeAlternative;
 use crate::ir::identity::canonical_body;
 use crate::ir::{Expr, LoweredContract};
 use crate::types::{Form, Type};
@@ -117,7 +119,10 @@ impl<'a> Identity<'a> {
         if let (None, None) = (template(from), template(to)) {
             return None;
         }
-        let same = old == new && template(from) == template(to);
+        let (files, others) = self.host_files();
+        let same = old == new
+            && template(from) == template(to)
+            && template(to).is_none_or(|to| files.same_in(others, new, &to.source));
         let imports = from.into_iter().flat_map(|module| &module.imports);
         Some(same && imports.clone().all(|import| self.same_module(import)))
     }
@@ -154,9 +159,11 @@ impl<'a> Identity<'a> {
         match name {
             Name::Value(_) => {
                 let (old, new) = (self.old.code(key)?, self.new.code(key)?);
+                let targets = |side: &Side<'a>| side.natives(key).map(|native| &native.conditions);
                 let same = old.len() == new.len()
+                    && targets(&self.old) == targets(&self.new)
                     && (old.iter().zip(&new)).all(|(old, new)| self.same_code(old, new));
-                same.then(|| code_reads(&new))
+                (same && self.same_host_file(&new)).then(|| code_reads(&new))
             }
             Name::Type(_) => {
                 let (old, new) = (self.old.type_of(key), self.new.type_of(key));
@@ -165,13 +172,32 @@ impl<'a> Identity<'a> {
         }
     }
 
+    /// Whether both revisions have the same file for the binding in `code`,
+    /// which is that of both.
+    fn same_host_file(&self, code: &[Module]) -> bool {
+        let (files, others) = self.host_files();
+        code.iter().all(|module| match &module.items[0].kind {
+            ItemKind::Foreign(foreign) => {
+                (foreign.binding.from()).is_none_or(|path| files.same(others, &module.name, path))
+            }
+            _ => true,
+        })
+    }
+
+    fn host_files(&self) -> (&'a HostFiles, &'a HostFiles) {
+        (
+            &self.old.definitions.host_files,
+            &self.new.definitions.host_files,
+        )
+    }
+
     /// Equal as they are, or in the form that forgets the names of locals.
     fn same_code(&self, old: &Module, new: &Module) -> bool {
-        let canonical = |side: &Side, module: &Module| {
-            canonical_body(&module.items[0], &side.origins).map(|body| body.hash())
-        };
+        let canonical =
+            |side: &Side, module: &Module| canonical_body(&module.items[0], &side.origins);
         old == new
-            || canonical(&self.old, old).is_some_and(|old| Some(old) == canonical(&self.new, new))
+            || (canonical(&self.old, old).zip(canonical(&self.new, new)))
+                .is_some_and(|(old, new)| old.bytes() == new.bytes())
     }
 }
 
@@ -203,7 +229,17 @@ impl<'a> Side<'a> {
             let checked = self.definitions.contract(&key.0, &key.1)?;
             code.push(alone(clauses(&checked.contract), module));
         }
+        let natives = self.natives(key).into_iter();
+        let every = natives.flat_map(|n| n.clauses.iter().chain([&n.fallback]).flatten());
+        code.extend(every.map(|item| alone(item.clone(), module)));
         Some(code)
+    }
+
+    /// The clauses of a built-in value for the host, and its body. The IR has
+    /// only what the default target takes of them.
+    fn natives(&self, (module, name): &Key) -> Option<&'a NativeAlternative> {
+        let alternatives = (self.definitions.builtins.alternatives).get(self.builtin(module)?)?;
+        alternatives.iter().find(|native| native.replaces(name))
     }
 
     fn compiled(&self, module: &str) -> Option<&'a Compiled> {

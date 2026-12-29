@@ -6,6 +6,8 @@ use std::marker::PhantomData;
 use std::sync::atomic::Ordering;
 
 #[cfg(feature = "wasm-region-emit")]
+use super::machine_native_arms::NativeArms;
+#[cfg(feature = "wasm-region-emit")]
 use super::machine_region_backoff::{RegionBackoffTable, counts_for_backoff};
 
 use crate::native::compiled::CompiledLoopTable;
@@ -48,6 +50,8 @@ pub(super) struct NativeRuntime<'p> {
     pub(super) region_hook: RegionBailoutHook,
     #[cfg(feature = "wasm-region-emit")]
     pub(super) region_backoff: RegionBackoffTable,
+    #[cfg(feature = "wasm-region-emit")]
+    pub(super) arms: NativeArms,
     #[cfg(not(feature = "wasm-region-emit"))]
     _marker: PhantomData<(&'p CompiledLoopTable, &'p CompiledRegionModule)>,
     pub(super) counters: ExecutionCounters,
@@ -71,6 +75,7 @@ impl<'p> NativeRuntime<'p> {
                 hook,
                 region_hook,
                 region_backoff: RegionBackoffTable::default(),
+                arms: NativeArms::default(),
                 counters: ExecutionCounters::default(),
             }
         }

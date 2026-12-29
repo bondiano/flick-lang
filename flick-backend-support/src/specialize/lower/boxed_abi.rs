@@ -102,7 +102,7 @@ impl LowerCtx<'_, '_> {
     /// Adapts a lowered expression (value or concrete function) to the uniform
     /// boxed-cell ABI when storing it in a runtime dictionary or packed module.
     pub(super) fn adapt_for_boxed_cell(&mut self, mut expr: SpecExpr, span: Span) -> SpecExpr {
-        if self.mode == LowerMode::Fallback {
+        if self.mode == LowerMode::Fallback || self.spec.config.uniform_cells {
             return coerce(expr, &ValueRep::Boxed, span);
         }
         if let SpecExprKind::Abstract(_, inner) = &mut expr.kind {
@@ -202,6 +202,9 @@ impl LowerCtx<'_, '_> {
         mut expr: SpecExpr,
         span: Span,
     ) -> SpecExpr {
+        if self.spec.config.uniform_cells {
+            return self.adapt_for_boxed_cell(expr, span);
+        }
         let SpecExprKind::Lambda { params, body } = &expr.kind else {
             return self.adapt_for_boxed_cell(expr, span);
         };

@@ -30,7 +30,7 @@ Elaborated here:
 | Captures and regions in dictionaries | `regions.md` | A dictionary is built from top-level values and has no captures of its own (`regions.md` §0) |
 | Sets of services and errors: `...`, `-` and aliases of a row | `types/convert/sets.rs` | Expanded when a type is converted, before the stage described here: the model sees plain rows |
 | Record sugar, field accessors `.a.b`, optional field paths `.a.?b` (`match`es on `Option`, no form of their own: Lean is unaffected), operators, `\|>`, `<\|`, `>>`, `<<`, expression holes `f a _ c`, sections `(+ 10)` and `(_2 - _1)`, `sql` and `ui` blocks | `core.md` §1.4 | Elaborated before the stage described here, or as constants of Γ₀ |
-| Optimizations: `opt/specialize.rs`, `opt/fold.rs`, `js/expr.rs` `direct_method`, `opt/fuse.rs` | hypothesis G2 of `core.md` | They rely on coherence (T6(b)): they replace a dictionary with a known instance or with a call of its method |
+| Optimizations: `opt/specialize.rs`, `opt/fold.rs`, `js/expr.rs` `direct_method`, `opt/fuse.rs` | hypothesis G2 of `core.md` | They rely on coherence (T6(b)): they replace a dictionary with a known instance or with a call of its method. For a call of a function at known instances and a copy of the function for them, contextual equivalence is proved: `Flick.Equiv.specialize`, `Flick.Equiv.specialize_method` (`Formal/Equiv/Specialize.lean`) |
 | Checking order, messages, the solver budget as a number | — | The budget enters the model only as a failure: exhausting it is the error `FLICK-C009`, not a solution |
 
 ### 0.1 Elaboration target: λFlick⁺

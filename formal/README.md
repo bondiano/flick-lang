@@ -539,6 +539,46 @@ signature and golden certificates.
   proofs or the definitions change and the file is not written again, and a broken `map2`
   makes `decide` refute the replay. It proves the calculus and its checker, not the Rust kernel
   or the translation of Flick's terms into λPT.
+- **The arithmetic certificates of contracts** (`Formal/Omega/`,
+  [`proofs.md` §12](../docs/formal/proofs.md#12-the-contracts-of-puretotalv2)): the checker of
+  `flick-core/src/logic/omega/mod.rs`, whole, over linear forms with `Int` coefficients
+  (`Check.lean`). `check_sound` (`Sound.lean`): a certificate that `check` accepts, of positive
+  combinations, divisions with the constant rounded down, fresh variables, splits and a
+  negative constant, leaves its hypotheses no integer point. It has no premise but the
+  acceptance. An operation that is checked in Rust gives `none` outside `i128`, and a fresh
+  variable past `maxIndex`, the host's largest `usize`, is refused, so a limit yields no proof;
+  `i128_ediv` covers the division Rust leaves unchecked. `Range.lean` relates the integers to
+  the wrap of `Formal/NumericPolicy.lean`: with an accepted pair of certificates per operation
+  (`range_sound`), every intermediate result of an expression of literals, names, `+`, `-` and
+  negation is in range (`verify_sound`), and the program computes the value over the integers
+  for every `Int` arguments its contract allows (`body_wrapped`). `never_accepted`: where an
+  allowed argument takes an intermediate result out of range, no certificate is accepted, also
+  for `x + 1 - 1`, whose last result is right at every `x` (`looks_right`).
+  `FormalCert/Gen/Omega.lean`, which `just formal-proofs` writes from the compiler's search,
+  prover and checkers, replays accepted and altered certificates with the answers the Rust
+  checkers gave; a test of `flick-core` fails when it is stale. The search and its budget are
+  not modeled, and it proves the model, not the Rust code.
+- **The contracts of functions** (`Formal/Contract/`,
+  [`proofs.md` §12](../docs/formal/proofs.md#12-the-contracts-of-puretotalv2)): the checker of
+  `flick-core/src/logic/contract/verify/`, whole, over the terms the compiler extracts from the
+  IR (`Term.lean`, `Check.lean`): `let`, functions, data and tuples with nested patterns,
+  branches, dead paths, unfolded definitions, calls by contract, `require` and `ensure`.
+  `Run.lean` gives the terms their values: the body wraps, a clause computes over the integers,
+  and a third reading has a value only where each result is an `Int`. `Meets` is what a contract
+  promises. `checkFn_sound` (`Sound.lean`): a function with an accepted certificate meets its
+  contract if the functions it calls meet theirs. `session_sound` (`Session.lean`): checked one
+  after another in any order, each accepted function meets its contract with no premise left,
+  since a call of a function that is not accepted yet is refused (`no_own_contract`).
+  `vacuous_sound`: the answer `vacuous` means that no arguments satisfy the `require` clauses.
+  `HoldsOf.wrapped` (`Ranged.lean`): where an `ensure` clause has a value in the third reading,
+  it is true as the program computes it. `session_never` with `breaks_sound` (`Compute.lean`): a
+  contract that one call breaks is never accepted. `FormalCert/Gen/Contract.lean`, which
+  `just formal-proofs` writes from a project the compiler checks and lowers, replays accepted
+  certificates, altered ones with the obligation each fails, a circle of two contracts, and the
+  old certificates on changed sources; a test of `flick-core` fails when it is stale. Fuel stands
+  for the budgets of steps and depth, and a value that does not have the type of the contract is
+  refused where Rust relies on the type checker. The type checker, the lowering, the extraction
+  and the match of the Rust code with the model are trusted.
 - **Early return from a Result function** (`Formal/Elab/Conversions.lean`).
   `typ_returnResult` types the two-arm core match after a pure error method
   has been selected, or with equal error types. `returnResult_ok` and
@@ -746,6 +786,26 @@ signature and golden certificates.
   equivalent in the core. The checker binds the parameter only to the dictionaries of closed
   derivations, and eta holds of each of them. Nor is a primitive dictionary whose global is no
   record covered.
+- **A function and its copy for known instances** (`Formal/Equiv/StepMatch.lean`,
+  `Formal/Equiv/Steps.lean`, `Formal/Equiv/Specialize.lean`, `Formal/Axioms/Specialize.lean`): a
+  compiler that specializes calls a copy of a function whose body has the dictionaries of known
+  instances in the places of its dictionary parameters. A `Rewrite` is one pure step of a closed
+  term anywhere in a program, under binders as well and in any number of places at once: a global
+  unfolds, a dictionary parameter gets its record, a method is projected (`DStep`). It keeps a typed
+  program typed (`Typ.fill`) and the literals it ends with (`Rewrite.prog`), so two closed terms
+  that rewrite to one term are contextually equivalent (`Equiv.ctxEquiv_of_rewrites`).
+  `Equiv.specialize` proves `f d₁ … dₖ` and the global `c` of the copy contextually equivalent when
+  every typed root gives `f` a function `λ δ₁ … λ δₖ. b` with a value `b`, the dictionaries step to
+  records `v₁ … vₖ`, and the body of `c` is a value that rewrites to a term `b[v₁ … vₖ]` rewrites to:
+  with methods projected, dictionaries made and other copies called. `Equiv.specialize_method` is
+  the case of a method of an instance and a global with its body. Types are erased in the core, so a
+  copy for types alone has the body of the function. Typing of the terms between the two needs that a
+  value matches the same typed patterns whatever stands in its holes (`PatTy.match_ctx`,
+  `Typ.arm_match_ctx`): a pattern reads no dictionary record. Not covered: a constant with
+  constraints whose body is no value (`b` runs when the dictionaries are passed); structural
+  `eq`, `compare`, `hash` and `show` as code over fields, whose dictionaries are globals the core
+  does not define; and the choice of copies by the compiler, which tests compare with the reference
+  VM.
 - **Module initialization** (`Formal/Equiv/Init.lean`, `Formal/Equiv/EtaInit.lean`,
   `Formal/Equiv/Gives.lean`): `docs/formal/core.md` makes top-level declarations nested lets,
   initialized once in dependency order at the pure stage, as both runtimes do, while the core
@@ -865,6 +925,9 @@ only `propext` and `Quot.sound` (no `Classical.choice`). `Formal/Axioms.lean` pi
 `Elab.Witness.lzSig`, `Equiv.o1a`, `Equiv.o1b`, `Equiv.o1c`, `Equiv.o1a_all`, `Equiv.o1c_all`,
 `Equiv.o2a_all`, `Equiv.EverySim.has`, `Equiv.o4`, `Equiv.o4_open`, `Equiv.eta`, `Equiv.eta_glob`, `Equiv.eta_glob_app`, `Equiv.eta_meth`, `Equiv.eta_meth_inst`, `Equiv.eta_meth_dict`, `Equiv.eta_meth_super`, `Equiv.Ends.init`, `Equiv.eta_glob_init`, `Equiv.eta_meth_init`, `Equiv.PSteps.det` and `Typ.pure_eval` with
 `#guard_msgs`, so `lake build` fails on a `sorry` or a new axiom.
+
+`Formal/Axioms/Specialize.lean` (imported by `Formal/Axioms.lean`) pins `Equiv.ctxEquiv_of_rewrites`,
+`Equiv.specialize` and `Equiv.specialize_method`.
 
 `Formal/Axioms/Leases.lean` (imported by `Formal/Axioms.lean`) pins `canonical_lease`,
 `useLease_preservation`, `lease_no_use_after_close`, `lease_result_free` and `lease_not_result`.

@@ -10,13 +10,16 @@ use crate::project::{Definitions, TargetOverride, definitions};
 use crate::source::SourceMap;
 use Standing::{Added, Affected, DependencyNotIsolated, NoLongerExposed, Removed, Unchanged};
 
+mod host_files;
 mod identity;
 
 type Files<'a> = &'a [(&'a str, &'a str)];
 
+/// Those of Flick: a file of the host is no source.
 fn paths(files: Files) -> Vec<PathBuf> {
-    let path = |(path, _): &(&str, &str)| PathBuf::from(format!("/p/src/{path}"));
-    files.iter().map(path).collect()
+    let paths = (files.iter()).map(|(path, _)| PathBuf::from(format!("/p/src/{path}")));
+    let source = |path: &PathBuf| path.extension().is_some_and(|e| e == "fl");
+    paths.filter(source).collect()
 }
 
 /// What `files`, by their path in the source root, define.

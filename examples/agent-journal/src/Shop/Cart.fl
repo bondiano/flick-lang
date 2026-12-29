@@ -1,0 +1,22 @@
+/// Carts and what is known about them.
+module Shop.Cart exposing (Cart, Customer, Line, emails, entry)
+
+import Shop.Journal exposing (Entry)
+import List
+
+type alias Customer = { email : String }
+
+type alias Line = { price : Int; quantity : Int }
+
+type alias Cart = { customer : Customer; lines : List Line }
+
+/// Whom to write to.
+emails : List Customer -> List String
+let emails customers = List.map .email customers
+
+/// What the journal says about an order of the cart.
+entry : Cart -> Entry
+let entry cart = {
+  customer = cart.customer.email
+  total = List.sum (List.map (\line -> line.price * line.quantity) cart.lines)
+}
