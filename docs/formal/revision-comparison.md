@@ -239,7 +239,9 @@ With `--diagnostics json` the same is one event of the stream on standard error:
 3. Equality of values at a type parameter is identity of the argument.
 4. Unfolding a contracted callee in `body` and summarizing it in `own` are both sound for the same pair.
 
-The Lean development covers `PureTotalV1` ([`proofs.md` §11](proofs.md#11-trust-boundary)) and the arithmetic of `PureTotalV2` ([§12](proofs.md#12-the-arithmetic-of-contracts)). There a certificate that is accepted refutes its facts over the integers, and an accepted body has every intermediate `Int` in range at all arguments its own contract allows. The second item starts from `Exp.InRange`, which says that an expression has a value. Clauses, branches and calls are not covered yet (#2435).
+The Lean development covers `PureTotalV1` ([`proofs.md` §11](proofs.md#11-trust-boundary)) and the contract checker of one revision ([§12](proofs.md#12-the-contracts-of-puretotalv2)). An accepted contract holds of its function at all arguments it allows, in wrapping arithmetic, and no function's certificate rests on its own contract. The four obligations of a pair are not in the model yet.
+
+The first item starts from `Meets` for each side; neither side gives the other a fact. The second starts from the arithmetic `ranged` of `Contract/Run.lean`, in which an expression has a value only where every result is an `Int`: there a clause has the value over the integers and the program's (`Reads.ranged`).
 
 ## 9. Relation to other work
 

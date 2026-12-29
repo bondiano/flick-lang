@@ -119,6 +119,9 @@ import Formal.Proofs.Examples
 import Formal.Proofs.Bundles
 import Formal.Proofs.BundleExamples
 import Formal.Omega.Range
+import Formal.Contract.Compute
+import Formal.Contract.Ranged
+import Formal.Contract.Session
 import Formal.RecordHandler
 import Formal.Examples
 import Formal.RowEquivExamples

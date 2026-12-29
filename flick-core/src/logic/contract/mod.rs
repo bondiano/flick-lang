@@ -6,6 +6,8 @@
 pub mod cert;
 pub mod defs;
 pub mod eval;
+#[cfg(test)]
+pub(crate) mod lean;
 mod state;
 pub mod term;
 pub mod verify;
