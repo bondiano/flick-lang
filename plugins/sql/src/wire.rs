@@ -1,6 +1,10 @@
-//! Compact binary encoding for internal `flick-plugin-sql` state and
+//! Compact zero-free binary encoding for internal `flick-plugin-sql` state and
 //! published table schemas (`collect` → `publish` / `expand` / `check` / IDE).
-//! Avoids pulling `serde_json` visitors into the browser compiler WASM.
+//!
+//! Uses COBS framing so the encoded bytes never contain `0x00` — required by
+//! `flick_core::plugin::first_party::split`, which delimits first-party plugin
+//! states on `0x00` — while avoiding pulling `serde_json` into the browser
+//! compiler WASM.
 
 use flick_plugin::Span;
 
@@ -11,7 +15,7 @@ pub struct Writer {
 
 impl Writer {
     pub fn into_bytes(self) -> Vec<u8> {
-        self.buf
+        cobs_encode(&self.buf)
     }
 
     pub fn bool(&mut self, v: bool) {
@@ -50,9 +54,12 @@ pub struct Reader<'a> {
     rest: &'a [u8],
 }
 
-impl<'a> Reader<'a> {
-    pub fn new(bytes: &'a [u8]) -> Self {
-        Self { rest: bytes }
+impl Reader<'_> {
+    pub fn decode<T>(bytes: &[u8], f: impl FnOnce(&mut Reader<'_>) -> Option<T>) -> Option<T> {
+        let raw = cobs_decode(bytes)?;
+        let mut r = Reader { rest: &raw };
+        let value = f(&mut r)?;
+        r.rest.is_empty().then_some(value)
     }
 
     pub fn bool(&mut self) -> Option<bool> {
@@ -98,5 +105,84 @@ impl<'a> Reader<'a> {
             out.push(f(self)?);
         }
         Some(out)
+    }
+}
+
+fn cobs_encode(src: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(src.len() + src.len() / 254 + 2);
+    let mut code_idx = 0;
+    out.push(0);
+    let mut code = 1u8;
+    for &b in src {
+        if b == 0 {
+            out[code_idx] = code;
+            code_idx = out.len();
+            out.push(0);
+            code = 1;
+        } else {
+            out.push(b);
+            code += 1;
+            if code == 0xFF {
+                out[code_idx] = code;
+                code_idx = out.len();
+                out.push(0);
+                code = 1;
+            }
+        }
+    }
+    out[code_idx] = code;
+    out
+}
+
+fn cobs_decode(src: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(src.len());
+    let mut i = 0;
+    while i < src.len() {
+        let code = *src.get(i)?;
+        if code == 0 {
+            return None;
+        }
+        i += 1;
+        let count = usize::from(code - 1);
+        let chunk = src.get(i..i + count)?;
+        if chunk.contains(&0) {
+            return None;
+        }
+        out.extend_from_slice(chunk);
+        i += count;
+        if code < 0xFF && i < src.len() {
+            out.push(0);
+        }
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cobs_round_trips_and_never_emits_zero_bytes() {
+        let long_nonzero = vec![0x42u8; 254];
+        let long_nonzero_zero = [vec![0x42u8; 254], vec![0]].concat();
+        let long_512: Vec<u8> = (0..=u8::MAX).chain(0..=u8::MAX).collect();
+        for case in [
+            &[][..],
+            &[0],
+            &[0, 0, 0],
+            &[1, 2, 0, 3],
+            &[0, 1, 2, 0],
+            &long_nonzero,
+            &long_nonzero_zero,
+            &long_512,
+        ] {
+            let encoded = cobs_encode(case);
+            assert!(
+                !encoded.contains(&0),
+                "encoded contained zero byte for len {}",
+                case.len()
+            );
+            assert_eq!(cobs_decode(&encoded).as_deref(), Some(case));
+        }
     }
 }

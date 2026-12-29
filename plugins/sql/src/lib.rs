@@ -69,12 +69,11 @@ impl Whole {
     }
 
     fn of(state: &[u8]) -> Self {
-        let mut r = wire::Reader::new(state);
-        (|| {
-            let migrations = migration::State::decode(&mut r)?;
+        wire::Reader::decode(state, |r| {
+            let migrations = migration::State::decode(r)?;
             let tables = r.vec(|r| Some((r.string()?, r.string()?, shown::Shown::decode(r)?)))?;
             Some(Self { migrations, tables })
-        })()
+        })
         .unwrap_or_default()
     }
 }

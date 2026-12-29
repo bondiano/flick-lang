@@ -36,7 +36,7 @@ impl Shown {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
-        Self::decode(&mut Reader::new(bytes))
+        Reader::decode(bytes, Self::decode)
     }
 
     pub fn encode(&self, w: &mut Writer) {
