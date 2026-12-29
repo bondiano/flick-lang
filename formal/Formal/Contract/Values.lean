@@ -36,7 +36,8 @@ theorem Den.mono {W V : World} {k l : Kind} (hle : W.le V) (hk : k.le l) :
     simp only [Den] at h ⊢; exact ⟨h.1, Dens.mono hle hk vs us h.2⟩
   | .clo _ env _ _, .clo _ venv _ _, h => by
     simp only [Den] at h ⊢
-    exact ⟨h.1, h.2.1, fun hs => h.2.2.1 (hk.strict hs), DenEnv.mono hle hk env venv h.2.2.2⟩
+    exact ⟨h.1, h.2.1, fun hs => h.2.2.1 (hk.strict hs), fun hr => h.2.2.2.1 (hk.ranged hr),
+      DenEnv.mono hle hk env venv h.2.2.2.2⟩
   | .fn _ vs, .fn _ us, h => by
     simp only [Den] at h ⊢; exact ⟨h.1, Dens.mono hle hk vs us h.2⟩
   | .sym id _, u, h => by

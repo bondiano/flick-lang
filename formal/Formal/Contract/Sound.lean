@@ -15,7 +15,7 @@ namespace Flick.Contract
 
 open Flick.Omega Flick.FixedWidth Paths
 
-variable {P : Program} {W V : World} {st : State} {k : Kind} {K : Known} {ev : Eval}
+variable {ρ : Rules} {P : Program} {W V : World} {st : State} {k : Kind} {K : Known} {ev : Eval}
 
 theorem arithmetic_sound {m : Mode} {a : Arith} {f : Option Linear} {n : Int} {cert : Cert}
     (hm : m.Reads a) (h : At P W st) (hf : ∀ g, f = some g → g.eval W.int = n ∧ W.Fix g) :
@@ -32,7 +32,7 @@ theorem arithmetic_sound {m : Mode} {a : Arith} {f : Option Linear} {n : Int} {c
       · rfl
       · simp only [Arith.result, inRange_iff.mp hn, and_self, ite_true]
     · simp only [Den]; exact ⟨hg.1, hg.2, fun _ => hn⟩
-  · refine .pure ⟨by rw [hm rfl]; rfl, h, ?_⟩
+  · refine .pure ⟨by rw [show a = .exact from hm]; rfl, h, ?_⟩
     simp only [Den]; exact ⟨hg.1, hg.2, by simp [Mode.kind]⟩
   · exact .fail
 
@@ -100,19 +100,19 @@ theorem form_sound {op : Cmp} {f g : Linear} {s : Sym} {x y : Int} (h : op.form 
 
 /-! ## The evaluator -/
 
-theorem define_sound (hK : K.Of P) (hev : EvalSound P ev) {d : Def} {m : Mode} {a : Arith}
+theorem define_sound (hK : K.Of ρ P) (hev : EvalSound ρ P ev) {d : Def} {m : Mode} {a : Arith}
     {cert : Cert} (hm : m.Reads a) (h : At P W st) :
     (define K ev d m st cert).Hits fun o => ∃ t, P.def? d = some t ∧
-      Gives P W m.kind (.term a [] t) o := by
+      Gives ρ P W m.kind (.term a [] t) o := by
   unfold define
   rw [hK.defs]
   split
   · next t ht => exact (hev hm h .nil).imp fun o ho => ⟨t, ht, ho⟩
   · exact .fail
 
-theorem unfold_sound (hK : K.Of P) (hev : EvalSound P ev) {fuel : Nat} {d : Def} {m : Mode}
+theorem unfold_sound (hK : K.Of ρ P) (hev : EvalSound ρ P ev) {fuel : Nat} {d : Def} {m : Mode}
     {a : Arith} {venv : ValEnv} {cert : Cert} (hm : m.Reads a) (h : At P W st) :
-    (unfold K ev fuel d m st cert).Hits (Gives P W m.kind (.term a venv (.ref d))) := by
+    (unfold K ev fuel d m st cert).Hits (Gives ρ P W m.kind (.term a venv (.ref d))) := by
   unfold unfold
   split
   · exact (define_sound hK hev hm h).imp
@@ -134,27 +134,29 @@ theorem unfold_sound (hK : K.Of P) (hev : EvalSound P ev) {fuel : Nat} {d : Def}
       · next hc =>
         have hkind : (if m = .body then Mode.body else .helper).kind = m.kind := by
           cases m <;> rfl
-        have hreads : (if m = .body then Mode.body else .helper).Reads .wraps := by
-          cases m <;> intro h <;> cases h
+        have hreads : (if m = .body then Mode.body else .helper).Reads (ρ.under a) := by
+          cases m
+          · exact hK.rules.under a hm
+          all_goals trivial
         have := define_sound (ev := ev) hK hev (d := .value f) (cert := cert) hreads h
         rw [hkind] at this
         exact this.imp fun o ⟨t, ht, ho⟩ => ho.mono (.refl W) fun _ h =>
           .value (hK.contracted f (by simpa using hc)) ht h
 
 /-- One more step of the evaluator. -/
-theorem evalWith_sound (hK : K.Of P) (hev : EvalSound P ev) (fuel : Nat) :
-    EvalSound P (evalWith K ev fuel) := by
+theorem evalWith_sound (hK : K.Of ρ P) (hev : EvalSound ρ P ev) (fuel : Nat) :
+    EvalSound ρ P (evalWith K ev fuel) := by
   intro t env m st cert W a venv hm h henv
-  have here : ∀ {s : Sym} {v : Val}, Den P W m.kind s v → Run P (.term a venv t) v →
-      (Pure.pure (s, st, cert) : Paths Out).Hits (Gives P W m.kind (.term a venv t)) :=
+  have here : ∀ {s : Sym} {v : Val}, Den P W m.kind s v → RunWith ρ P (.term a venv t) v →
+      (Pure.pure (s, st, cert) : Paths Out).Hits (Gives ρ P W m.kind (.term a venv t)) :=
     fun hd hr => .pure ⟨W, _, .refl W, h, hd, hr⟩
   have sub : ∀ {β : Type} {s : Term} {next : Out → Paths β} {R : β → Prop},
-      (∀ o V u, W.le V → At P V o.2.1 → Den P V m.kind o.1 u → Run P (.term a venv s) u →
+      (∀ o V u, W.le V → At P V o.2.1 → Den P V m.kind o.1 u → RunWith ρ P (.term a venv s) u →
         (next o).Hits R) → (ev s env m st cert >>= next).Hits R := fun hn =>
     .bind (hev hm h henv) fun o ⟨V, u, h1, h2, h3, h4⟩ => hn o V u h1 h2 h3 h4
   have two : ∀ {β : Type} {s t : Term} {next : Out → Out → Paths β} {R : β → Prop},
       (∀ o o' V u v, W.le V → At P V o'.2.1 → Den P V m.kind o.1 u → Den P V m.kind o'.1 v →
-        Run P (.term a venv s) u → Run P (.term a venv t) v → (next o o').Hits R) →
+        RunWith ρ P (.term a venv s) u → RunWith ρ P (.term a venv t) v → (next o o').Hits R) →
       (ev s env m st cert >>= fun o => ev t env m o.2.1 o.2.2 >>= next o).Hits R := fun hn =>
     sub fun o V u hle hat hd hr => .bind (hev hm hat (henv.grow hle))
       fun o' ⟨U, v, h1, h2, h3, h4⟩ =>
@@ -179,9 +181,11 @@ theorem evalWith_sound (hK : K.Of P) (hev : EvalSound P ev) (fuel : Nat) :
   · exact here (by simp only [Den, Dens]; exact ⟨trivial, trivial⟩) .con
   · refine here ?_ .lam
     simp only [Den]
-    refine ⟨trivial, trivial, fun hs hh => ?_, henv⟩
-    cases m <;> simp [Mode.kind] at hs hh
-    exact hm rfl
+    refine ⟨trivial, trivial, fun hs hh => ?_, fun hr => ?_, henv⟩
+    · cases m <;> simp [Mode.kind] at hs hh
+      exact hm
+    · cases m <;> simp [Mode.kind] at hr
+      exact hm
   · refine two fun o o' V u v hle hat hd hd' hr hr' => ?_
     refine .bind (.of fun f hf => int_sound hat.toKnows hd hf) fun f ⟨x, hx, hf, hfix, _⟩ => ?_
     refine .bind (.of fun f hf => int_sound hat.toKnows hd' hf) fun g ⟨y, hy, hg, hgix, _⟩ => ?_
@@ -253,7 +257,7 @@ theorem evalWith_sound (hK : K.Of P) (hev : EvalSound P ev) (fuel : Nat) :
   · exact unfold_sound hK hev hm h
 
 /-- **The evaluator is sound**, whatever its fuel. -/
-theorem eval_sound (hK : K.Of P) : (fuel : Nat) → EvalSound P (eval K fuel)
+theorem eval_sound (hK : K.Of ρ P) : (fuel : Nat) → EvalSound ρ P (eval K fuel)
   | 0 => fun _ _ _ => .fail
   | fuel + 1 => evalWith_sound hK (eval_sound hK fuel) fuel
 
@@ -266,9 +270,9 @@ theorem At.start : At P ⟨0, 0, fun _ => 0, fun _ => .unit⟩ {} where
 
 /-- Arguments that satisfy the clauses are on one of the paths to the body. -/
 theorem opening_sound {fuel : Nat} {g : Spec} {cert : Cert} {env : Env} {start : Paths Next}
-    {vals : List Val} (hK : K.Of P) (h : opening K fuel g cert = .ok (env, start))
+    {vals : List Val} (hK : K.Of ρ P) (h : opening K fuel g cert = .ok (env, start))
     (hvals : HasTys P vals (g.params.map (·.2)))
-    (hreq : ∀ r ∈ g.requires, Holds P (bindAll (g.params.map (·.1)) vals []) r) :
+    (hreq : ∀ r ∈ g.requires, HoldsWith ρ P (bindAll (g.params.map (·.1)) vals []) r) :
     start.Hits fun n => ∃ W, At P W n.1 ∧
       DenEnv P W .data env (bindAll (g.params.map (·.1)) vals []) := by
   unfold opening at h
@@ -281,15 +285,15 @@ theorem opening_sound {fuel : Nat} {g : Spec} {cert : Cert} {env : Env} {start :
   exact (assumeClauses_sound (eval_sound hK fuel) g.requires hat
     (henv.weaken (Kind.data_le _)) hreq).imp fun n ⟨V, hle, hat⟩ => ⟨V, hat, henv.grow hle⟩
 
-theorem closing_sound {fuel : Nat} {g : Fn} {env : Env} {venv : ValEnv} {n : Next} (hK : K.Of P)
+theorem closing_sound {fuel : Nat} {g : Fn} {env : Env} {venv : ValEnv} {n : Next} (hK : K.Of ρ P)
     (hat : At P W n.1) (henv : DenEnv P W .data env venv) (hok : (closing K fuel g env n).Ok) :
-    ∃ v, Run P (.term .wraps venv g.body) v ∧ HasTy P v g.result ∧
-      ∀ e ∈ g.ensures, HoldsOf P venv v e := by
-  have hev : EvalSound P (eval K fuel) := eval_sound hK fuel
+    ∃ v, RunWith ρ P (.term ρ.code venv g.body) v ∧ HasTy P v g.result ∧
+      ∀ e ∈ g.ensures, HoldsOfWith ρ P venv v e := by
+  have hev : EvalSound ρ P (eval K fuel) := eval_sound hK fuel
   unfold closing at hok
   obtain ⟨h1, h⟩ := ok_bind hok
   obtain ⟨⟨s, st, cert⟩, ho, U, v, hle, hat, hv, hrun⟩ :=
-    hev (m := .body) (a := .wraps) (fun h => nomatch h) hat (henv.weaken (Kind.data_le _)) h1
+    hev (m := .body) (a := ρ.code) hK.rules.code hat (henv.weaken (Kind.data_le _)) h1
   have h := h _ ho
   dsimp only at h hv
   split at h
@@ -305,8 +309,8 @@ theorem closing_sound {fuel : Nat} {g : Fn} {env : Env} {venv : ValEnv} {n : Nex
         ((henv.weaken (Kind.data_le _)).grow hle) (hv.weaken (Kind.data_le _)) hok) h
 
 /-- **An accepted certificate proves the contract**, if the contracts it uses are met. -/
-theorem checkFn_sound {fuel : Nat} {g : Fn} {cert : Cert} {c : Coverage} (hK : K.Of P)
-    (h : checkFn K fuel g cert = .ok c) : Meets P g := by
+theorem checkFn_sound {fuel : Nat} {g : Fn} {cert : Cert} {c : Coverage} (hK : K.Of ρ P)
+    (h : checkFn K fuel g cert = .ok c) : MeetsWith ρ P g := by
   intro vals hvals env hreq
   unfold checkFn at h
   obtain ⟨⟨env, start⟩, hopen, h⟩ := bind_ok h
@@ -316,10 +320,10 @@ theorem checkFn_sound {fuel : Nat} {g : Fn} {cert : Cert} {c : Coverage} (hK : K
   exact closing_sound hK hat henv (h2 n hn)
 
 /-- **A contract reported as vacuous is so**: no arguments of the parameters' types satisfy it. -/
-theorem vacuous_sound {fuel : Nat} {g : Fn} {cert : Cert} (hK : K.Of P)
+theorem vacuous_sound {fuel : Nat} {g : Fn} {cert : Cert} (hK : K.Of ρ P)
     (h : checkFn K fuel g cert = .ok .vacuous) {vals : List Val}
     (hvals : HasTys P vals (g.params.map (·.2))) :
-    ¬ ∀ r ∈ g.requires, Holds P (bindAll (g.params.map (·.1)) vals []) r := by
+    ¬ ∀ r ∈ g.requires, HoldsWith ρ P (bindAll (g.params.map (·.1)) vals []) r := by
   intro hreq
   unfold checkFn at h
   obtain ⟨⟨env, start⟩, hopen, h⟩ := bind_ok h

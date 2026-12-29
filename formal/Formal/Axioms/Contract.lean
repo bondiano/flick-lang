@@ -1,6 +1,7 @@
 import Formal.Contract.Compute
 import Formal.Contract.Ranged
 import Formal.Contract.Session
+import Formal.Contract.Strict
 
 /-!
 # The axioms of the theorems of function contracts
@@ -51,3 +52,15 @@ Imported by `Formal.Axioms`.
 /-- info: 'Flick.Contract.session_never' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.Contract.session_never
+
+/-- info: 'Flick.Contract.checkFn_admitted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.checkFn_admitted
+
+/-- info: 'Flick.Contract.checkFn_required' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.checkFn_required
+
+/-- info: 'Flick.Contract.session_admitted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.session_admitted

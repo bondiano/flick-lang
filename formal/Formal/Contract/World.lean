@@ -151,7 +151,8 @@ def Den (W : World) (k : Kind) : Sym → Val → Prop
   | .unit, .unit => True
   | .con c vs, .con d us => d = c ∧ Dens W k vs us
   | .clo h env x t, .clo a venv y s =>
-    y = x ∧ s = t ∧ (k.strict = true → h = false → a = .exact) ∧ DenEnv W k env venv
+    y = x ∧ s = t ∧ (k.strict = true → h = false → a = .exact) ∧
+      (k.ranged = true → a.codes) ∧ DenEnv W k env venv
   | .fn f vs, .fn g us => g = f ∧ Dens W k vs us
   | .sym id ty, v => id < W.syms ∧ W.val id = v ∧ HasTy P v ty
   | _, _ => False

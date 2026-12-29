@@ -1,3 +1,4 @@
+import Formal.Revision.BodyExamples
 import Formal.Revision.Examples
 import Formal.Revision.Symbolic
 import Formal.Revision.Unfolded
@@ -111,3 +112,71 @@ Imported by `Formal.Axioms`.
 /-- info: 'Flick.Contract.Examples.call_kept' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.Contract.Examples.call_kept
+
+/-- info: 'Flick.Contract.RunWith.carry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.RunWith.carry
+
+/-- info: 'Flick.Contract.equalTerm_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.equalTerm_run
+
+/-- info: 'Flick.Contract.equalTerm_same' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.equalTerm_same
+
+/-- info: 'Flick.Contract.Image.same' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Image.same
+
+/-- info: 'Flick.Contract.Allows.exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Allows.exact
+
+/-- info: 'Flick.Contract.sameBody_of_statement' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.sameBody_of_statement
+
+/-- info: 'Flick.Contract.sameBody_of_accepted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.sameBody_of_accepted
+
+/-- info: 'Flick.Contract.Examples.swapped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Examples.swapped
+
+/-- info: 'Flick.Contract.Examples.kept_apart' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Examples.kept_apart
+
+/-- info: 'Flick.Contract.Examples.assumed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Examples.assumed
+
+/-- info: 'Flick.Contract.Examples.dropped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Examples.dropped
+
+/-- info: 'Flick.Contract.Examples.other_way' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Examples.other_way
+
+/-- info: 'Flick.Contract.Examples.branch_changed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Examples.branch_changed
+
+/-- info: 'Flick.Contract.Examples.detour_refused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Examples.detour_refused
+
+/-- info: 'Flick.Contract.Examples.helper_wraps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Examples.helper_wraps
+
+/-- info: 'Flick.Contract.Examples.not_admitted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Examples.not_admitted
+
+/-- info: 'Flick.Contract.Examples.helper_refused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Examples.helper_refused

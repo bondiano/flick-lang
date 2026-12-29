@@ -19,13 +19,14 @@ namespace Flick.Contract
 open Flick.Omega Flick.FixedWidth Paths
 
 /-- What the checker knows is so of the program. -/
-structure Known.Of (P : Program) (K : Known) : Prop where
+structure Known.Of (ρ : Rules) (P : Program) (K : Known) : Prop where
+  rules : ρ.Sound
   data : ∀ d, K.data d = P.decl? d
   defs : ∀ d, K.defs d = P.def? d
   contracted : ∀ f, K.contracted f = false → P.fn? f = none
-  spec : ∀ f g, K.spec f = some g → ∃ G, P.fn? f = some G ∧ G.toSpec = g ∧ Meets P G
+  spec : ∀ f g, K.spec f = some g → ∃ G, P.fn? f = some G ∧ G.toSpec = g ∧ MeetsWith ρ P G
 
-variable {P : Program} {W V : World} {st : State} {k : Kind} {K : Known} {ev : Eval}
+variable {ρ : Rules} {P : Program} {W V : World} {st : State} {k : Kind} {K : Known} {ev : Eval}
 
 /-! ## The types of a contract -/
 
@@ -101,40 +102,43 @@ end
 /-! ## Application -/
 
 /-- The value of the function at all its arguments. -/
-def CallSound (P : Program) (K : Known) (call : Call) : Prop :=
+def CallSound (ρ : Rules) (P : Program) (K : Known) (call : Call) : Prop :=
   ∀ {f : Name} {g : Spec} {G : Fn} {args : List Sym} {vals : List Val} {m : Mode} {st : State}
     {cert : Cert} {W : World}, K.spec f = some g → P.fn? f = some G → At P W st →
     Dens P W m.kind args vals → (call f g args m st cert).Hits
-      (Gives P W m.kind (.term .wraps (bindAll (G.params.map (·.1)) vals []) G.body))
+      (Gives ρ P W m.kind (.term ρ.code (bindAll (G.params.map (·.1)) vals []) G.body))
 
 theorem Den.ofClo {helper : Bool} {env : Env} {x : Name} {t : Term} {u : Val}
     (h : Den P W k (.clo helper env x t) u) : ∃ a venv, u = .clo a venv x t ∧
-      (k.strict = true → helper = false → a = .exact) ∧ DenEnv P W k env venv := by
+      (k.strict = true → helper = false → a = .exact) ∧ (k.ranged = true → a.codes) ∧
+      DenEnv P W k env venv := by
   cases u <;> simp only [Den] at h
   obtain ⟨rfl, rfl, h⟩ := h
   exact ⟨_, _, rfl, h⟩
 
-theorem apply_sound (hK : K.Of P) (hev : EvalSound P ev) {call : Call} (hcall : CallSound P K call)
+theorem apply_sound (hK : K.Of ρ P) (hev : EvalSound ρ P ev) {call : Call}
+    (hcall : CallSound ρ P K call)
     {f arg : Sym} {u v : Val} {m : Mode} {cert : Cert} (h : At P W st)
     (hf : Den P W m.kind f u) (ha : Den P W m.kind arg v) :
-    (apply K ev call f arg m st cert).Hits (Gives P W m.kind (.apply u v)) := by
+    (apply K ev call f arg m st cert).Hits (Gives ρ P W m.kind (.apply u v)) := by
   have hf := h.toKnows.head hf
   unfold apply
   split
   · next helper env x t hs =>
     rw [hs] at hf
-    obtain ⟨a, venv, rfl, hstrict, henv⟩ := hf.ofClo
+    obtain ⟨a, venv, rfl, hstrict, hcodes, henv⟩ := hf.ofClo
     have hkind : (if helper = true ∧ m = .clause then Mode.helper else m).kind = m.kind := by
       split
       · next hm => rw [hm.2]; rfl
       · rfl
     have hreads : (if helper = true ∧ m = .clause then Mode.helper else m).Reads a := by
-      intro hm
-      split at hm
-      · cases hm
+      split
+      · trivial
       · next hn =>
-        subst hm
-        exact hstrict rfl (by simpa using hn)
+        cases m
+        · exact hcodes rfl
+        · exact hstrict rfl (by simpa using hn)
+        · trivial
     have := hev (t := t) (cert := cert) hreads h (env := (x, arg) :: env) (venv := (x, v) :: venv)
       (by rw [hkind]; simp only [DenEnv]; exact ⟨trivial, ha, henv⟩)
     rw [hkind] at this
@@ -172,10 +176,10 @@ theorem apply_sound (hK : K.Of P) (hev : EvalSound P ev) {call : Call} (hcall : 
 
 /-! ## What a contract says of the result -/
 
-theorem assumeResult_sound (hK : K.Of P) (hev : EvalSound P ev) {call : Call}
-    (hcall : CallSound P K call) {env : Env} {venv : ValEnv} {r : Sym} {v : Val} :
+theorem assumeResult_sound (hK : K.Of ρ P) (hev : EvalSound ρ P ev) {call : Call}
+    (hcall : CallSound ρ P K call) {env : Env} {venv : ValEnv} {r : Sym} {v : Val} :
     (ts : List Term) → {W : World} → {st : State} → {cert : Cert} → At P W st →
-    DenEnv P W .clause env venv → Den P W .clause r v → (∀ t ∈ ts, HoldsOf P venv v t) →
+    DenEnv P W .clause env venv → Den P W .clause r v → (∀ t ∈ ts, HoldsOfWith ρ P venv v t) →
     (assumeResult K ev call env r ts st cert).Hits (Goes P W)
   | [], W, st, cert, h, _, _, _ => by unfold assumeResult; exact .pure ⟨W, .refl W, h⟩
   | t :: ts, W, st, cert, h, henv, hr, ht => by
@@ -197,7 +201,7 @@ theorem assumeResult_sound (hK : K.Of P) (hev : EvalSound P ev) {call : Call}
       exact rest hle hat
     · next heq =>
       cases heq
-      refine .bind (hev (m := .clause) (a := .exact) (fun _ => rfl) h henv) fun ⟨s, st, cert⟩ ho => ?_
+      refine .bind (hev (m := .clause) (a := .exact) rfl h henv) fun ⟨s, st, cert⟩ ho => ?_
       obtain ⟨V, u, hle, hat, hd, hrun⟩ := ho
       have := hrun.det hf
       subst this
@@ -210,20 +214,20 @@ theorem assumeResult_sound (hK : K.Of P) (hev : EvalSound P ev) {call : Call}
       subst hb
       exact .bind (assume_sound K f hat' hf cert) fun n hn => rest (hle.trans hle') hn
 
-theorem goalResult_sound (hK : K.Of P) (hev : EvalSound P ev) {call : Call}
-    (hcall : CallSound P K call) {env : Env} {venv : ValEnv} {r : Sym} {v : Val} {t : Term}
+theorem goalResult_sound (hK : K.Of ρ P) (hev : EvalSound ρ P ev) {call : Call}
+    (hcall : CallSound ρ P K call) {env : Env} {venv : ValEnv} {r : Sym} {v : Val} {t : Term}
     {cert : Cert} (h : At P W st) (henv : DenEnv P W .clause env venv)
     (hr : Den P W .clause r v) (hok : (goalResult K ev call env r st t cert).Ok) :
-    HoldsOf P venv v t := by
+    HoldsOfWith ρ P venv v t := by
   obtain ⟨h1, h2⟩ := ok_bind hok
   obtain ⟨⟨f, st, cert⟩, ho, V, u, hle, hat, hd, hrun⟩ :=
-    hev (m := .clause) (a := .exact) (fun _ => rfl) h henv h1
+    hev (m := .clause) (a := .exact) rfl h henv h1
   exact ⟨u, hrun, goal_of (apply_sound hK hev hcall (m := .clause) hat hd (hr.grow hle))
     (h2 _ ho)⟩
 
 /-- **The rule for a call.** -/
-theorem callWith_sound (hK : K.Of P) (hev : EvalSound P ev) {inner : Call}
-    (hinner : CallSound P K inner) : CallSound P K (callWith K ev inner) := by
+theorem callWith_sound (hK : K.Of ρ P) (hev : EvalSound ρ P ev) {inner : Call}
+    (hinner : CallSound ρ P K inner) : CallSound ρ P K (callWith K ev inner) := by
   intro f g G args vals m st cert W hg hG h hd
   obtain ⟨G', hG', hspec, hmeets⟩ := hK.spec f g hg
   rw [hG, Option.some.injEq] at hG'
@@ -245,12 +249,13 @@ theorem callWith_sound (hK : K.Of P) (hev : EvalSound P ev) {inner : Call}
             fun pre' hd => ?_
           · split at hpre
             · next hm => subst hm; exact Dens.outside args vals hd hesc (by simp [Mode.kind])
-            · next hm => exact Dens.outside args vals hd hesc fun _ => takeRanges_sound K h.toKnows hpre
+            · next hm =>
+              exact Dens.outside args vals hd hesc fun _ => takeRanges_sound K h.toKnows hpre
           · have henv : DenEnv P W .data (bindAll (G.params.map (·.1)) args [])
                 (bindAll (G.params.map (·.1)) vals []) := .bindAll hd .nil
-            refine .bind (.of (Q := fun _ => ∀ r ∈ G.requires, Holds P _ r) fun _ hr =>
-              each_sound (fun t cert hok => goalClause_sound hev h (henv.weaken (Kind.data_le _)) hok)
-                hr) fun _ hreq => ?_
+            refine .bind (.of (Q := fun _ => ∀ r ∈ G.requires, HoldsWith ρ P _ r) fun _ hr =>
+              each_sound (fun t cert hok =>
+                goalClause_sound hev h (henv.weaken (Kind.data_le _)) hok) hr) fun _ hreq => ?_
             obtain ⟨v, hrun, hty, hens⟩ :=
               hmeets vals (Dens.hasTys hK.data rfl args vals _ hd hfit) hreq
             refine .bind (.of (Q := fun r => FreshAt P W r.2 r.1 v) fun ⟨s, st'⟩ hs =>
@@ -264,8 +269,8 @@ theorem callWith_sound (hK : K.Of P) (hev : EvalSound P ev) {inner : Call}
         · exact .fail
       · exact .fail
 
-theorem call_sound (hK : K.Of P) (hev : EvalSound P ev) :
-    (fuel : Nat) → CallSound P K (call K ev fuel)
+theorem call_sound (hK : K.Of ρ P) (hev : EvalSound ρ P ev) :
+    (fuel : Nat) → CallSound ρ P K (call K ev fuel)
   | 0 => fun _ _ _ _ => .fail
   | fuel + 1 => callWith_sound hK hev (call_sound hK hev fuel)
 

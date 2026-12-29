@@ -38,11 +38,12 @@ def session (P : Program) (maxIndex fuel : Nat) :
       | .ok c => (f, .ok c) :: session P maxIndex fuel (f :: verified) rest
       | .error e => (f, .error e) :: session P maxIndex fuel verified rest
 
-variable {P : Program} {maxIndex fuel : Nat}
+variable {ρ : Rules} {P : Program} {maxIndex fuel : Nat}
 
-theorem known_of {verified : List Name}
-    (h : ∀ f ∈ verified, ∀ g, P.fn? f = some g → Meets P g) :
-    (P.known maxIndex verified).Of P where
+theorem known_of {verified : List Name} (hρ : ρ.Sound)
+    (h : ∀ f ∈ verified, ∀ g, P.fn? f = some g → MeetsWith ρ P g) :
+    (P.known maxIndex verified).Of ρ P where
+  rules := hρ
   data _ := rfl
   defs _ := rfl
   contracted f hf := by simpa [Program.known] using hf
@@ -54,42 +55,46 @@ theorem known_of {verified : List Name}
       exact ⟨g, hg, rfl, h f hmem g hg⟩
     · simp at hs
 
-/-- What the answer `ok` says: the contract is met, and a vacuous one by no arguments at all. -/
-def Shown (P : Program) (f : Name) (c : Coverage) : Prop :=
-  ∃ g, P.fn? f = some g ∧ Meets P g ∧ (c = .vacuous → ∀ vals, HasTys P vals (g.params.map (·.2)) →
-    ¬ ∀ r ∈ g.requires, Holds P (bindAll (g.params.map (·.1)) vals []) r)
-
-theorem session_from {f : Name} {c : Coverage} : {certs : List (Name × Cert)} → {verified : List Name} →
-    (∀ f ∈ verified, ∀ g, P.fn? f = some g → Meets P g) →
-    (f, .ok c) ∈ session P maxIndex fuel verified certs → Shown P f c
+/-- An accepted contract was checked when the contracts it uses were met. -/
+theorem session_checked (hρ : ρ.Sound) {f : Name} {c : Coverage} :
+    {certs : List (Name × Cert)} → {verified : List Name} →
+    (∀ f ∈ verified, ∀ g, P.fn? f = some g → MeetsWith ρ P g) →
+    (f, .ok c) ∈ session P maxIndex fuel verified certs →
+    ∃ K : Known, K.Of ρ P ∧ ∃ g cert, P.fn? f = some g ∧ checkFn K fuel g cert = .ok c
   | [], _, _, hf => by simp [session] at hf
   | (f', cert) :: rest, verified, h, hf => by
     unfold session at hf
     split at hf
     · simp only [List.mem_cons, Prod.mk.injEq, reduceCtorEq, and_false, false_or] at hf
-      exact session_from h hf
+      exact session_checked hρ h hf
     · next g hg =>
       split at hf
       · next c' hok =>
-        have hmeets := checkFn_sound (known_of h) hok
         rcases List.mem_cons.mp hf with heq | hf
         · simp only [Prod.mk.injEq, Except.ok.injEq] at heq
           obtain ⟨rfl, rfl⟩ := heq
-          exact ⟨g, hg, hmeets, fun hc _ hv => vacuous_sound (known_of h) (hc ▸ hok) hv⟩
-        · refine session_from (fun f'' hf'' g'' hg'' => ?_) hf
+          exact ⟨_, known_of hρ h, g, cert, hg, hok⟩
+        · refine session_checked hρ (fun f'' hf'' g'' hg'' => ?_) hf
           rcases List.mem_cons.mp hf'' with rfl | hf''
-          · rw [hg, Option.some.injEq] at hg''; exact hg'' ▸ hmeets
+          · rw [hg, Option.some.injEq] at hg''
+            exact hg'' ▸ checkFn_sound (known_of hρ h) hok
           · exact h f'' hf'' g'' hg''
       · simp only [List.mem_cons, Prod.mk.injEq, reduceCtorEq, and_false, false_or] at hf
-        exact session_from h hf
+        exact session_checked hρ h hf
+
+/-- What the answer `ok` says: the contract is met, and a vacuous one by no arguments at all. -/
+def Shown (P : Program) (f : Name) (c : Coverage) : Prop :=
+  ∃ g, P.fn? f = some g ∧ Meets P g ∧ (c = .vacuous → ∀ vals, HasTys P vals (g.params.map (·.2)) →
+    ¬ ∀ r ∈ g.requires, Holds P (bindAll (g.params.map (·.1)) vals []) r)
 
 /-- **An accepted contract holds**: for each function that `session` answers `ok`, every call
 with arguments of the parameters' types that satisfy its `require` clauses has a result of the
 result's type, computed in wrapping arithmetic, that satisfies its `ensure` clauses. Where the
 answer is `vacuous` there are no such arguments. -/
 theorem session_sound {f : Name} {c : Coverage} {certs : List (Name × Cert)}
-    (h : (f, .ok c) ∈ session P maxIndex fuel [] certs) : Shown P f c :=
-  session_from (by simp) h
+    (h : (f, .ok c) ∈ session P maxIndex fuel [] certs) : Shown P f c := by
+  obtain ⟨K, hK, g, cert, hg, hok⟩ := session_checked Rules.program_sound (by simp) h
+  exact ⟨g, hg, checkFn_sound hK hok, fun hc _ hv => vacuous_sound hK (hc ▸ hok) hv⟩
 
 /-- `session_sound` of one function of a list of answers. -/
 theorem session_meets {f : Name} {g : Fn} {c : Coverage} {certs : List (Name × Cert)}
