@@ -22,6 +22,8 @@ mod comparison;
 #[cfg(feature = "contracts")]
 mod definitions;
 mod derive;
+#[cfg(feature = "contracts")]
+mod domain;
 mod forms;
 mod invariants;
 mod loaded;

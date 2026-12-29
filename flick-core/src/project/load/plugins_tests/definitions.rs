@@ -21,7 +21,7 @@ pub(super) fn main_with(exposed: &str, rest: &str) -> String {
     format!("module App.Main exposing ({exposed})\n\n{rest}")
 }
 
-fn defined(host: &Memory) -> Definitions {
+pub(super) fn defined(host: &Memory) -> Definitions {
     defined_of(host, &roots())
 }
 

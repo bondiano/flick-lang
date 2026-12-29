@@ -27,8 +27,10 @@ use crate::types::{ContractInfo, Range, Typing};
 use flick_ir::Stage;
 
 mod checked;
+mod reading;
 
 pub use checked::CheckedContract;
+pub use reading::Reading;
 
 /// One function's contract, lowered on demand with the function's parameters in
 /// scope.
@@ -148,7 +150,7 @@ fn collect_lambda_params<'a>(expr: &'a Expr, out: &mut Vec<&'a flick_ir::Param>)
 
 /// Builds `PureTotalV2`'s built-in type and class identities from the
 /// compiler's `@lang` table.
-fn lang_types() -> LangTypes {
+pub fn lang_types() -> LangTypes {
     let pair = |item: Lang| {
         let found = lang::item(item);
         (found.module.clone(), found.name.clone())
@@ -332,6 +334,11 @@ fn check_admissible(
             ),
         );
     }
+    check_params(contract, info)
+}
+
+fn check_params(contract: &LoweredContract, info: &ContractInfo) -> Result<(), ContractFailure> {
+    let refuse = |span: Span, why: String| Err(ContractFailure::Refused(Refused { span, why }));
     if let Some(span) = contract.unsupported_param {
         return refuse(
             span,

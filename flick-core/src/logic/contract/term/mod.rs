@@ -33,6 +33,10 @@ pub struct LangTypes {
 }
 
 impl LangTypes {
+    pub(super) fn is_unit(&self, module: &str, name: &str) -> bool {
+        (module, name) == (&*self.unit.0, &*self.unit.1)
+    }
+
     /// The primitive an IR type names; any type other than a named
     /// constructor is `Other`.
     pub fn classify_ty(&self, ty: &flick_ir::IrType) -> PrimHint {
