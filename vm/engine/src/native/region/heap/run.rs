@@ -14,7 +14,8 @@ use flick_vm_core::record_shapes::RecordShapeConfig;
 use super::super::layout::{
     BAILOUT_LEAVE, BAILOUT_RAISE, NOTE_EVALUATED, NOTE_TAKEN, val_initializing, val_uninit,
 };
-use super::exits::{Left, LeftFrame, Place};
+use super::exits::Place;
+use super::left::{Left, LeftPart};
 use super::module::encode;
 use super::select::HeapPlan;
 use crate::flat_list::take_items;
@@ -101,7 +102,7 @@ pub(crate) enum HeapRun {
     Raised(FlatVal, i64),
     /// The interpreter goes on with these functions, the outermost first. There
     /// are none when the region only runs a loop and was left between two turns.
-    Left(Vec<LeftFrame>, i64),
+    Left(Vec<LeftPart>, i64),
     /// The region gave up and changed nothing.
     Bailout,
     Trap,
@@ -292,9 +293,13 @@ impl Loaded {
             Some(Ended::Bailout) => None,
             other => other,
         };
+        let left = match ended {
+            Some(Ended::Left(_)) => Left::new(&regions.places, kept, heap),
+            _ => None,
+        };
         // the region borrowed its arguments, and what it gives can be in them
-        let adopted = match ended {
-            Some(Ended::Completed(result, fuel, is_raised)) => {
+        let adopted = match (ended, left) {
+            (Some(Ended::Completed(result, fuel, is_raised)), _) => {
                 let mut roots = vec![result];
                 adopt(heap, makes, &mut roots, items, &evaluated, call).map(|()| {
                     if is_raised {
@@ -304,8 +309,7 @@ impl Loaded {
                     }
                 })
             }
-            Some(Ended::Left(fuel)) => {
-                let left = Left::new(&regions.places, kept);
+            (Some(Ended::Left(fuel)), Some(left)) => {
                 let mut roots = left.values();
                 let is_new: Vec<_> = roots.iter().map(|value| value.is_new_object()).collect();
                 adopt(heap, makes, &mut roots, items, &evaluated, call)

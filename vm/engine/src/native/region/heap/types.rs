@@ -21,7 +21,8 @@ pub(super) const TY_SPLIT: u32 = 14;
 pub(super) const TY_PUT: u32 = 15;
 pub(super) const TY_PICK: u32 = 16;
 pub(super) const TY_SORT: u32 = 17;
-pub(super) const TYPES: u32 = 18;
+pub(super) const TY_SETTLE: u32 = 18;
+pub(super) const TYPES: u32 = 19;
 
 /// The types whose indices are constants.
 pub(super) fn fixed() -> TypeSection {
@@ -80,5 +81,8 @@ pub(super) fn fixed() -> TypeSection {
         ],
         [ValType::I64],
     );
+    types
+        .ty()
+        .function([ValType::I32, ValType::I64], [ValType::I64]);
     types
 }

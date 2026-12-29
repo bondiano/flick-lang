@@ -191,8 +191,8 @@ impl Machine<'_, '_> {
     pub(super) fn restart_loop(&mut self, state: LoopState) -> Result<(), Error> {
         #[cfg(feature = "wasm-region-emit")]
         if let Some(result) = self.try_run_native_turns(&state)? {
-            if let RegionResult::Left(frames) = result {
-                self.push_left(frames, Some(End::cold(ColdEnd::Loop(state))));
+            if let RegionResult::Left(parts) = result {
+                self.push_left(parts, Some(End::cold(ColdEnd::Loop(state))))?;
                 return self.collect_refs();
             }
             return self.finish_native_region(result, state.args, Some(End::Store(state.dst)));

@@ -14,7 +14,9 @@ break programs.
   [what runs as native code](docs/src/content/docs/handbook/vm-tiers.md#what-runs-as-native-code-and-what-stays-interpreted).
 - Native code of the VM runs the arms of operations declared without `control`
   itself: a loop that performs a million of them takes 0.36 s instead of 0.80 s,
-  and 0.15 s instead of 1.28 s with the state in a `Ref`. See
+  and 0.15 s instead of 1.28 s with the state in a `Ref`. It installs handlers
+  and goes on after `resume` as well: a million `control` operations whose arms
+  have work to do afterwards take 0.31 s instead of 1.25 s. See
   [what runs as native code](docs/src/content/docs/handbook/vm-tiers.md#what-runs-as-native-code-and-what-stays-interpreted).
 - [`flick agent context`](docs/src/content/docs/reference/agents.md) prints
   the signatures, types, effects and direct dependencies of a module or of one

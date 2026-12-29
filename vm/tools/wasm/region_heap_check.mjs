@@ -6,7 +6,7 @@ import path from "node:path";
 
 import { buildLibFvm, evalToCompletion } from "./regions_checks.mjs";
 
-const SOURCE = `module App.Grow exposing (grow, many, chosen)
+const SOURCE = `module App.Grow exposing (grow, many, chosen, waited)
 
 import BigInt
 import Int
@@ -80,6 +80,29 @@ let chosen () =
   for n <- List.range 1 200 do
     sum = through (Step (checked n) (Step (checked 5) Done)) sum
   show sum
+
+effect Ask =
+  control ask : Int -> Int
+
+asked : Int ->{Ask} Int
+let asked turns =
+  let mut sum = 0
+  let mut names = []
+  for item <- List.range 0 turns do
+    let got = Ask.ask item
+    if got % 7 == 5 then continue
+    names ++= [show got]
+    sum = (sum * 31 + got) % 1000003
+  sum + List.length names
+
+// the turns of a loop wait for the arm, one of which has work to do after them
+waited : Unit ->{} String
+let waited () =
+  let one = try asked 30000 with
+    | Ask.ask item -> resume (item * 3)
+  let two = try asked 300 with
+    | Ask.ask item -> (resume (item + 1) + item) % 1000003
+  show one ++ " " ++ show two
 `;
 
 export function verifyRegionsOverGrowingHeap(runChecked, vmWasm, flickBin, workDir, env) {
@@ -119,4 +142,7 @@ export function verifyRegionsOverGrowingHeap(runChecked, vmWasm, flickBin, workD
   const chosen = run(true, "chosen");
   assert.equal(chosen.result, run(false, "chosen").result, "an interpreted closure must not change results");
   assert.ok(chosen.lastCounters.regionCalls >= 1, JSON.stringify(chosen.lastCounters));
+  const waited = run(true, "waited");
+  assert.equal(waited.result, run(false, "waited").result, "a native handler must not change results");
+  assert.ok(waited.lastCounters.instructionsDispatched < 1000, JSON.stringify(waited.lastCounters));
 }

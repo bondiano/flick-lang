@@ -26,11 +26,9 @@ use std::ops::Range;
 
 use super::cold::ColdObject;
 use super::heap::{FREE_CLASSES, FlatHeap};
-#[cfg(debug_assertions)]
-use super::layout::word0_refcount;
 use super::layout::{
-    HEADER_WORDS, OBJ_BIGINT, OBJ_CELL, OBJ_FREE, OBJ_STRING, OBJ_UTF16, block_class, object_slots,
-    pack_word1, word0_kind, word1_aux_id,
+    HEADER_WORDS, OBJ_BIGINT, OBJ_CELL, OBJ_CLOSURE, OBJ_FREE, OBJ_STRING, OBJ_UTF16, block_class,
+    object_slots, pack_word1, word0_kind, word0_refcount, word1_aux_id,
 };
 use super::native_cells::NO_CELL;
 use super::val::FlatVal;
@@ -113,6 +111,7 @@ impl FlatHeap {
         }
         let at = self.native.state;
         let len = self.words.len();
+        self.native.start = len;
         let limit = self.room_for(len + HEADROOM)?;
         let log = address(at + state::LOG);
         let left =
@@ -181,6 +180,33 @@ impl FlatHeap {
         mem::take(&mut self.native.kept)
     }
 
+    /// Frees the closure `value` and returns its slots, whose values the caller owns
+    /// then. `None` unless it is a new object with the code `code`, which only one
+    /// pointer may lead to.
+    pub fn take_new_closure(&mut self, value: FlatVal, code: u32) -> Option<Vec<u64>> {
+        let ptr = value.ptr_word_idx().filter(|_| value.is_new_object())? as usize;
+        self.reach_new_objects();
+        let (w0, w1) = (self.words[ptr], self.words[ptr + 1]);
+        if word0_kind(w0) != OBJ_CLOSURE || word1_aux_id(w1) != code {
+            return None;
+        }
+        debug_assert_eq!(word0_refcount(w0), 1);
+        let taken = self.words[slots(ptr, w0, w1)].to_vec();
+        // the size stays in the other word
+        self.words[ptr] = 0;
+        Some(taken)
+    }
+
+    /// Makes the new objects at the end a part of the words.
+    fn reach_new_objects(&mut self) {
+        let tail = self.words[self.native.state + state::TAIL] as usize / 8;
+        if tail > self.words.len() {
+            self.words.extend_committed(tail);
+            #[cfg(debug_assertions)]
+            self.word_gens.resize(tail, 0);
+        }
+    }
+
     /// Forgets every new object.
     pub fn abandon_new_objects(&mut self) {
         let next = self.native.state + state::HEAP_FREE;
@@ -221,14 +247,11 @@ impl FlatHeap {
     ) -> Result<(), Error> {
         let at = self.native.state;
         let written: Vec<_> = self.written_cells().collect();
-        let start = self.words.len();
-        let tail = self.words[at + state::TAIL] as usize / 8;
+        let start = self.native.start;
         self.take_log();
         self.adopt_texts();
-        if tail > start || !self.native.taken.is_empty() {
-            self.words.extend_committed(tail);
-            #[cfg(debug_assertions)]
-            self.word_gens.resize(tail, 0);
+        self.reach_new_objects();
+        if self.words.len() > start || !self.native.taken.is_empty() {
             #[cfg(debug_assertions)]
             {
                 let contents = (written.iter())
