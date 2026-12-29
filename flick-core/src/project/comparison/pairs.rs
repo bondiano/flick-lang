@@ -3,13 +3,16 @@
 use flick_backend_support::reach::Key;
 
 use crate::ir::Reading;
-use crate::logic::contract::{Breach, Domain, Verdict};
+use crate::logic::contract::{Breach, Budgets, Difference, Domain, LangTypes, Verdict, same_value};
 use crate::project::Definitions;
+
+use super::Side;
 
 /// Two revisions whose functions are compared.
 pub struct Pairs<'a> {
     old: Reading<'a>,
     new: Reading<'a>,
+    lang: &'a LangTypes,
 }
 
 /// Whether a pair has a meaning to compare: each function keeps its own
@@ -34,7 +37,55 @@ impl<'a> Pairs<'a> {
         Self {
             old: old.reading(),
             new: new.reading(),
+            lang: &new.lang,
         }
+    }
+
+    fn side(&self, side: Side) -> &Reading<'a> {
+        match side {
+            Side::Baseline => &self.old,
+            Side::Candidate => &self.new,
+        }
+    }
+
+    /// The names of the parameters, to be told apart in a report.
+    pub(super) fn parameters(&self, side: Side, key: &Key) -> Vec<String> {
+        let closed = self.side(side).closed(key, side.word());
+        closed.map_or_else(|_| Vec::new(), |closed| closed.parameters())
+    }
+
+    pub(super) fn requires_nothing(&self, side: Side, key: &Key) -> bool {
+        (self.side(side).clauses(key)).is_none_or(|clauses| clauses.requires.is_empty())
+    }
+
+    pub(super) fn ensures_nothing(&self, side: Side, key: &Key) -> bool {
+        (self.side(side).clauses(key)).is_none_or(|clauses| clauses.ensures.is_empty())
+    }
+
+    /// Whether a function that only the candidate has keeps its contract, or
+    /// `None` when it has none.
+    pub(super) fn of_added(&self, new: &Key) -> Option<Verdict<Breach>> {
+        self.new.clauses(new).map(|_| self.new.own(new))
+    }
+
+    /// Whether both functions give the same value for what the baseline
+    /// allows, with the revision that a refusal is about, or `None` when only
+    /// a `require` says what that is.
+    pub(super) fn body(&self, old: &Key, new: &Key) -> Option<(Side, Verdict<Difference>)> {
+        let open = |side, why| Some((side, Verdict::of(Err(why), |_| None)));
+        let candidate = match self.new.closed(new, Side::Candidate.word()) {
+            Ok(closed) => closed,
+            Err(why) => return open(Side::Candidate, why),
+        };
+        let baseline = match self.old.closed(old, Side::Baseline.word()) {
+            Ok(closed) => closed,
+            Err(why) => return open(Side::Baseline, why),
+        };
+        self.requires_nothing(Side::Baseline, old).then(|| {
+            let all = Vec::new();
+            let found = same_value(&baseline, &candidate, all, self.lang, Budgets::default());
+            (Side::Candidate, found)
+        })
     }
 
     /// The baseline comes first: whatever the candidate does, it is not

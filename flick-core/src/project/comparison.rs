@@ -12,9 +12,13 @@ use crate::iface::{Decl, Interface};
 use crate::types::{ModuleSignature, written};
 
 mod identity;
+mod outcome;
 mod pairs;
 
 use identity::Identity;
+pub use outcome::{
+    Compared, Gives, Obligations, Outcome, Reason, Refusal, Side, Status, Witness, compare, overall,
+};
 pub use pairs::{Own, Pairs};
 
 /// One revision of the project.
@@ -33,6 +37,8 @@ pub struct Function {
     pub module: String,
     pub name: String,
     pub standing: Standing,
+    /// Its definition in the IR of each revision that has one.
+    definitions: [Option<Key>; 2],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,6 +98,7 @@ pub fn functions(baseline: Revision, candidate: Revision, isolated: bool) -> Vec
             module: name.0.clone(),
             name: name.1.clone(),
             standing: standing(name),
+            definitions: [&old, &new].map(|side| side.get(name).map(|d| d.definition.clone())),
         })
         .collect()
 }

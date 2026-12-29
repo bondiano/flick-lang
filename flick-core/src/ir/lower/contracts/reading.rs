@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 
 use super::{
-    CheckedContract, body_of, build_spec, check_admissible, check_params, hints, signature,
+    CheckedContract, LoweredContract, body_of, build_spec, check_admissible, check_params, hints,
+    signature,
 };
 use crate::logic::contract::{
     Breach, Budgets, Closed, Context, ContractFailure, ContractSpec, ContractSummary, Domain,
@@ -63,6 +64,15 @@ impl<'a> Reading<'a> {
             let why = format!("`{name}` is foreign code, which the domain does not admit");
             ContractFailure::Refused(Refused { span, why })
         })
+    }
+
+    /// The contract that a function declares, if it has one.
+    pub fn clauses(&self, key: &(String, String)) -> Option<&'a LoweredContract> {
+        let declared = |f: &&CheckedContract| f.info.contract.is_some();
+        self.functions
+            .get(key)
+            .filter(declared)
+            .map(|f| &f.contract)
     }
 
     /// Whether some input meets the `require` clauses of a function, whatever

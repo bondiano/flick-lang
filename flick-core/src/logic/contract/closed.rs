@@ -11,7 +11,7 @@ use crate::logic::{Ctor, Data, Def, Program, Ty};
 use crate::source::Span;
 
 use super::defs::AdmittedV2;
-use super::eval::evaluate;
+use super::eval::{display_param_name, evaluate};
 use super::state::{MAX_STEPS, admit_contract};
 use super::term::{Arm, LangTypes, Pat, Term, TermKind};
 use super::{ContractFailure, ContractSpec, Value, VerifiedContracts};
@@ -87,6 +87,16 @@ impl Closed {
         let none = VerifiedContracts::new();
         admit_contract(&bare, &closed.body, &closed.data, &Nothing, &none, lang)?;
         Ok(closed)
+    }
+
+    /// The names of its parameters, each of its own.
+    pub fn parameters(&self) -> Vec<String> {
+        let name = |(at, (name, _)): (usize, &(Rc<str>, Ty))| match display_param_name(name) {
+            Some(name) if !name.contains('$') => name.to_owned(),
+            // a pattern, or `_`
+            _ => format!("argument {}", at + 1),
+        };
+        self.params.iter().enumerate().map(name).collect()
     }
 
     /// What it computes from the arguments `input`: evaluated, not proved.
