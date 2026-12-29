@@ -1,17 +1,68 @@
 //! The SQL text of a query as it is built: pieces of text, the placeholder
-//! of each value, and the casts the type of a value decides, which the code
-//! writes as `Sql.cast_open (Sql.Derive.like px) ++ "$1" ++ …`.
+//! of each value, dynamic fragment pieces, and the casts the type of a value
+//! decides, which the code writes as `Sql.cast_open (Sql.Derive.like px) ++ …`.
+
+/// Target table binding passed to a polymorphic `sql scope on row` /
+/// `sql order on row` when spliced into a concrete query.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoundTarget {
+    /// Quoted SQL alias name (e.g. `"a"` or `"Accounts"`).
+    pub alias: String,
+    /// Table index in the enclosing query's `cx.tables`.
+    pub table: usize,
+}
 
 /// A piece of the text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Piece {
     Text(String),
+    /// Placeholder for the target table's quoted alias in a polymorphic scope/order.
+    TargetAlias,
     /// The placeholder of a slot, `$n`, cast as its type says.
     Slot(usize),
-    /// A clause included only when the guard capture is Some.
+    /// A clause included only when the `Option` guard capture is `Some`.
     When(usize, Sql),
+    /// A clause included only when the `Bool` guard capture is `true`.
+    WhenBool(usize, Sql),
+    /// Three-state `Sql.Filter` on a nullable column.
+    FilterThree {
+        capture: usize,
+        column: Sql,
+        slot: usize,
+    },
+    /// Conditional `set_some` assignment (`Option` capture).
+    SetOpt {
+        capture: usize,
+        column: String,
+        slot: usize,
+    },
+    /// Three-state `set_patch` assignment (`Sql.Patch` capture).
+    SetPatch {
+        capture: usize,
+        column: String,
+        slot: usize,
+    },
+    /// Joins contributed by a spliced `Sql.Scoped` capture.
+    ScopeJoins {
+        capture: usize,
+        bound: Option<BoundTarget>,
+    },
+    /// Predicates contributed by a spliced `Sql.Scoped` capture.
+    ScopePreds {
+        capture: usize,
+        bound: Option<BoundTarget>,
+    },
+    /// Ordering items contributed by a spliced `Sql.Order` capture.
+    OrderItems {
+        capture: usize,
+        bound: Option<BoundTarget>,
+    },
     /// Only non-empty conditions contribute a WHERE or AND.
     Where(Vec<Sql>),
+    /// Only non-empty order items contribute an ORDER BY and commas.
+    OrderBy(Vec<Sql>),
+    /// Only non-empty SET assignments joined by commas.
+    Sets(Vec<Sql>),
     /// `Sql.sum_cast` or `Sql.avg_cast` of a proxy.
     Cast(&'static str, usize),
 }
@@ -66,18 +117,37 @@ impl Sql {
         out
     }
 
+    /// Whether rendering this SQL requires runtime `Sql.Derive.assemble`.
+    pub fn is_dynamic(&self) -> bool {
+        self.0
+            .iter()
+            .any(|p| !matches!(p, Piece::Text(_) | Piece::Slot(_) | Piece::Cast(..)))
+    }
+
     /// Replace slot numbers after captures with the same encoder are shared.
     pub fn remap(&mut self, indices: &[usize]) {
         for piece in &mut self.0 {
             match piece {
                 Piece::Slot(n) => *n = indices[*n],
-                Piece::When(_, body) => body.remap(indices),
-                Piece::Where(conditions) => {
-                    for condition in conditions {
-                        condition.remap(indices);
+                Piece::When(_, body) | Piece::WhenBool(_, body) => body.remap(indices),
+                Piece::FilterThree { column, slot, .. } => {
+                    column.remap(indices);
+                    *slot = indices[*slot];
+                }
+                Piece::SetOpt { slot, .. } | Piece::SetPatch { slot, .. } => {
+                    *slot = indices[*slot];
+                }
+                Piece::Where(items) | Piece::OrderBy(items) | Piece::Sets(items) => {
+                    for item in items {
+                        item.remap(indices);
                     }
                 }
-                Piece::Text(_) | Piece::Cast(..) => {}
+                Piece::Text(_)
+                | Piece::TargetAlias
+                | Piece::ScopeJoins { .. }
+                | Piece::ScopePreds { .. }
+                | Piece::OrderItems { .. }
+                | Piece::Cast(..) => {}
             }
         }
     }

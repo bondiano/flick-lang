@@ -196,7 +196,8 @@ mod tests {
 
     use crate::migration::UNAPPLIED;
     use crate::query::{
-        AMBIGUOUS, GENERATED, MISPLACED, MISSING, NO_COLUMN, NO_TABLE, TWICE, UNDECLARED, UNGROUPED,
+        AMBIGUOUS, DYNAMIC_ORDER, GENERATED, MISPLACED, MISSING, NO_COLUMN, NO_TABLE, NON_NULL,
+        TWICE, UNDECLARED, UNGROUPED,
     };
     use crate::table::{DUPLICATE, MALFORMED};
     use crate::{MISMATCH, UNSUPPORTED};
@@ -205,8 +206,17 @@ mod tests {
     fn std_explains_every_code_of_the_plugin() {
         let explain = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/std/explain");
         let queries = [
-            NO_COLUMN, NO_TABLE, AMBIGUOUS, TWICE, UNGROUPED, MISPLACED, MISSING, GENERATED,
+            NO_COLUMN,
+            NO_TABLE,
+            AMBIGUOUS,
+            TWICE,
+            UNGROUPED,
+            MISPLACED,
+            MISSING,
+            GENERATED,
             UNDECLARED,
+            NON_NULL,
+            DYNAMIC_ORDER,
         ];
         for code in [DUPLICATE, MALFORMED, MISMATCH, UNAPPLIED, UNSUPPORTED]
             .into_iter()

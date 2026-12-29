@@ -264,3 +264,51 @@ fn integers_against_postgres_on_go() {
 fn transactions_and_cancellation_against_postgres_on_go() {
     transactions_and_cancellation("go");
 }
+
+/// `scopes.fl`: shared `Sql.Scope` across rows + total, `Sql.Scope.any`,
+/// `Sql.JoinScope`, polymorphic row scope with `via` codec, dynamic
+/// `Sql.Order`, `where_when`, `where_filter`, and partial `UPDATE`
+/// (`set_some` / `set_patch`), with `EXPLAIN (GENERIC_PLAN)` verification.
+fn scopes(emit: &str) {
+    let (container, url) = prepared();
+    let output = run_program_with_profile("scopes", emit, "debug", &url);
+    let lookup = output
+        .lines()
+        .find(|line| line.starts_with("SELECT ") && line.contains(r#"WHERE ("u"."id" = $1)"#))
+        .expect("scoped lookup SQL");
+    assert!(
+        !lookup.contains(" IN (SELECT "),
+        "scoped lookup must be flat, not a self-table subquery: {lookup}"
+    );
+    let plan = docker(&[
+        "exec",
+        &container.0,
+        "psql",
+        "-U",
+        "postgres",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-c",
+        "insert into users(name) select i::text from generate_series(1,10000) i",
+        "-c",
+        "analyze users",
+        "-c",
+        &format!("EXPLAIN (GENERIC_PLAN) {lookup}"),
+    ]);
+    assert!(
+        plan.contains("users_pkey") && plan.contains("Index Cond:"),
+        "{plan}"
+    );
+}
+
+#[test]
+#[ignore = "needs Docker and the installed runtime"]
+fn scopes_against_postgres() {
+    scopes("js");
+}
+
+#[test]
+#[ignore = "needs Docker and Go"]
+fn scopes_against_postgres_on_go() {
+    scopes("go");
+}

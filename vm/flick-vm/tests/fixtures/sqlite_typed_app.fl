@@ -8,6 +8,8 @@ import Codec
 import Host
 import Platform
 import Sql exposing (Sqlite)
+import Sql.Scope
+import Sql.Order
 import Vm.Sqlite exposing (SqliteError(..))
 
 type Level = Level Int64
@@ -156,7 +158,7 @@ show_rows :
   Option Float ->{State, Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError}
   Unit
 let show_rows since floor =
-  let found = Vm.Sqlite.fetch (Sql.bind (from_id floor) { since = since })
+  let found = Vm.Sqlite.fetch (Sql.bind (from_id floor) { since })
   for row <- found do {
     match row.level with
     | Level n -> say (row.body ++ " " ++ show row.score ++ " " ++ show n ++ " " ++ show row.pinned)
@@ -169,7 +171,8 @@ let create_notes () =
     [])
 
 typed :
-  Unit ->{State, Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError} Unit
+  Unit ->{State, Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError}
+  Unit
 let typed () =
   create_notes ()
   let first =
@@ -200,12 +203,13 @@ let typed () =
 /// `limit`, `offset`, `Option Int` and `Int` parameter/result decoding, plus
 /// rejecting an INTEGER outside the 32-bit `Int` range.
 ints :
-  Unit ->{State, Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError} Unit
+  Unit ->{State, Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError}
+  Unit
 let ints () =
   create_notes ()
   for body <- ["one", "two", "three", "four"] do {
     ignore (Vm.Sqlite.apply
-      (Sql.bind add { body = body; score = None; level = Level 1i64; pinned = false }))
+      (Sql.bind add { body; score = None; level = Level 1i64; pinned = false }))
   }
   let slice = Vm.Sqlite.fetch (Sql.bind page { take = 2; skip = 1 })
   say ("page " ++ show (List.map .body slice))
@@ -220,7 +224,8 @@ let ints () =
 
 /// An `INTEGER` stored in a column selected as `real` decodes as `Float`.
 int_in_real :
-  Unit ->{State, Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError} Unit
+  Unit ->{State, Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError}
+  Unit
 let int_in_real () =
   ignore (Vm.Sqlite.execute
     "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT, score, level INTEGER, pinned BOOLEAN)"
@@ -233,7 +238,8 @@ let int_in_real () =
 
 /// `Bytes` (`BLOB`) parameter binding, row decoding, and storage-class mismatch.
 blobs :
-  Unit ->{State, Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError} Unit
+  Unit ->{State, Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError}
+  Unit
 let blobs () =
   ignore (Vm.Sqlite.execute
     "CREATE TABLE blobs (id INTEGER PRIMARY KEY, payload BLOB, extra BLOB)"
@@ -267,7 +273,8 @@ let blobs () =
 
 /// A `via` codec refusing a parameter fails with `Sql.EncodeError` carrying
 /// the codec's message, and multiple failing parameters report the first.
-encode_refused : Unit ->{State, Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.DecodeError} Unit
+encode_refused :
+  Unit ->{State, Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.DecodeError} Unit
 let encode_refused () =
   ignore (Vm.Sqlite.execute
     "CREATE TABLE levels (id INTEGER PRIMARY KEY, first INTEGER NOT NULL, second INTEGER NOT NULL)"
@@ -284,7 +291,8 @@ let encode_refused () =
 /// Checked `fetch` and `apply` inside `Vm.Sqlite.transaction`: committed,
 /// rolled back, and nested savepoint rollback.
 tx :
-  Unit ->{State, Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError} Unit
+  Unit ->{State, Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError}
+  Unit
 let tx () =
   create_notes ()
   let kept =
@@ -333,10 +341,111 @@ let misfit values =
   try show_rows 0i64 None with
   | Sql.DecodeError e -> say ("decode error " ++ e.column ++ ": " ++ e.message)
 
+/// Reusable Sql.Scope, polymorphic scope with via codec, dynamic Sql.Order,
+/// where_when, three-state Sql.Filter, and partial UPDATE (set_some / set_patch)
+/// against real SQLite on the VM.
+note_scope : Option Bool -> Bool -> Sql.Filter Float -> Sql.Scope Sqlite { n : Notes }
+let note_scope pinned only_high score = sql scope {
+  where_some $pinned, n.pinned == $pinned
+  where_when $only_high, n.level >= $(Level 2i64)
+  where_filter n.score, $score
+}
+
+by_level : Level -> Sql.Scope Sqlite { level : Sql.Column Level Sql.NonNull w }
+let by_level lvl = sql scope on row {
+  where row.level == $lvl
+}
+
+notes_rows :
+  Option Bool ->
+  Bool ->
+  Sql.Filter Float ->
+  Sql.Order Sqlite { n : Notes } ->
+  Sql.Template Sqlite {} { body : String; score : Option Float }
+let notes_rows pinned only_high score sort = sql {
+  from n in Notes
+  use $(note_scope pinned only_high score)
+  order_by $(sort)
+  select n.body, n.score
+}
+
+notes_total : Option Bool -> Bool -> Sql.Filter Float -> Sql.Template Sqlite {} { n : Int64 }
+let notes_total pinned only_high score = sql {
+  from n in Notes
+  use $(note_scope pinned only_high score)
+  select { n = count_all }
+}
+
+notes_by_level : Level -> Sql.Template Sqlite {} { body : String }
+let notes_by_level lvl = sql {
+  from n in Notes
+  use $(by_level lvl)
+  order_by n.id
+  select n.body
+}
+
+patch_note :
+  Int64 ->
+  Option String ->
+  Sql.Patch Float ->
+  Option (Sql.Template Sqlite {} { body : String; score : Option Float })
+let patch_note id body score = sql {
+  update Notes
+  set_some { body = $body }
+  set_patch { score = $score }
+  where Notes.id == $id
+  returning { body = Notes.body; score = Notes.score }
+}
+
+scopes_check :
+  Unit ->{State, Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError}
+  Unit
+let scopes_check () =
+  create_notes ()
+  ignore (Vm.Sqlite.apply
+    (Sql.bind add { body = "alpha"; score = Some 1.5; level = Level 1i64; pinned = true }))
+  ignore (Vm.Sqlite.apply
+    (Sql.bind add { body = "beta"; score = None; level = Level 3i64; pinned = false }))
+  ignore (Vm.Sqlite.apply
+    (Sql.bind add { body = "gamma"; score = Some 4.0; level = Level 3i64; pinned = true }))
+
+  let asc_body = sql order (n in Notes) { asc n.body }
+  let desc_body = sql order (n in Notes) { desc n.body }
+
+  let r1 = Vm.Sqlite.fetch (Sql.bind (notes_rows None true Sql.Any desc_body) {})
+  let t1 = Vm.Sqlite.fetch (Sql.bind (notes_total None true Sql.Any) {})
+  say ("high " ++ show (List.map .body r1) ++ " " ++ show (List.map .n t1))
+
+  let r2 = Vm.Sqlite.fetch (Sql.bind (notes_rows None false Sql.IsNull asc_body) {})
+  say ("null " ++ show (List.map .body r2))
+
+  let r3 = Vm.Sqlite.fetch (Sql.bind (notes_rows None false (Sql.Equal 4.0) asc_body) {})
+  say ("eq " ++ show (List.map .body r3))
+
+  let poly = Vm.Sqlite.fetch (Sql.bind (notes_by_level (Level 3i64)) {})
+  say ("poly " ++ show (List.map .body poly))
+
+  match patch_note 1i64 None Sql.Keep with
+  | None -> say "patch none"
+  | Some _ -> say "unexpected"
+
+  match patch_note 1i64 (Some "alpha2") Sql.SetNull with
+  | None -> say "unexpected"
+  | Some tpl -> for row <- Vm.Sqlite.fetch (Sql.bind tpl {}) do {
+    say ("patched " ++ row.body ++ " " ++ show row.score)
+  }
+
+  match patch_note 1i64 None (Sql.Set 9.5) with
+  | None -> say "unexpected"
+  | Some tpl -> for row <- Vm.Sqlite.fetch (Sql.bind tpl {}) do {
+    say ("patched2 " ++ row.body ++ " " ++ show row.score)
+  }
+
 run : List String ->{IO, Async, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError} Unit
 let run args =
   match args with
   | ["typed"] -> provide Vm.Sqlite.memory { typed () }
+  | ["scopes"] -> provide Vm.Sqlite.memory { scopes_check () }
   | ["ints"] -> provide Vm.Sqlite.memory { ints () }
   | ["int-real"] -> provide Vm.Sqlite.memory { int_in_real () }
   | ["blobs"] -> provide Vm.Sqlite.memory { blobs () }

@@ -9,14 +9,17 @@ use flick_plugin::{Block, Diagnostic, Span, Token, TokenKind};
 use crate::table::MALFORMED;
 
 /// The words that start a clause.
-pub const CLAUSES: [&str; 21] = [
+pub const CLAUSES: [&str; 26] = [
     "from",
     "join",
     "join_some",
     "left_join",
     "on",
+    "use",
     "where",
     "where_some",
+    "where_when",
+    "where_filter",
     "group_by",
     "having",
     "order_by",
@@ -29,6 +32,8 @@ pub const CLAUSES: [&str; 21] = [
     "values",
     "update",
     "set",
+    "set_some",
+    "set_patch",
     "delete_from",
     "returning",
 ];
@@ -210,6 +215,43 @@ pub fn query(binder: Option<Tok>, body: &[Tok], whole: Span) -> Result<Query, Wr
     p.clauses(binder, 0, body.len(), whole)
 }
 
+/// The comma- or semicolon-separated items inside a `sql order { … }` block.
+pub fn order_items(body: &[Tok], whole: Span) -> Result<Vec<E>, Wrong> {
+    let closing = closing(body)?;
+    let mut p = Parser {
+        toks: body,
+        closing: &closing,
+    };
+    let mut items = Vec::new();
+    let mut at = 0;
+    let end = body.len();
+    while at < end {
+        if matches!(body[at].text.as_str(), "," | ";") {
+            at += 1;
+            continue;
+        }
+        let (e, next) = p.expr(at, end, 0)?;
+        items.push(e);
+        at = next;
+        if at < end {
+            if !matches!(body[at].text.as_str(), "," | ";") {
+                return Err(wrong(
+                    "expected `,`, `;` or the end of `sql order`",
+                    body[at].span,
+                ));
+            }
+            at += 1;
+        }
+    }
+    if items.is_empty() {
+        return Err(wrong(
+            "an empty `sql order` block; use `Sql.Order.empty` instead",
+            whole,
+        ));
+    }
+    Ok(items)
+}
+
 /// The index of the closing bracket of each opening one.
 fn closing(toks: &[Tok]) -> Result<Vec<usize>, Wrong> {
     let mut out = vec![usize::MAX; toks.len()];
@@ -331,6 +373,19 @@ impl Parser<'_> {
                 ));
             }
             at += 1;
+        } else if word.text == "use"
+            && let Some(target) = self
+                .toks
+                .get(at)
+                .filter(|t| at < end && matches!(t.kind, TokenKind::Ident | TokenKind::Con))
+            && self
+                .toks
+                .get(at + 1)
+                .filter(|_| at + 1 < end)
+                .is_some_and(|t| t.text == "with")
+        {
+            alias = Some(target.clone());
+            at += 2;
         }
         let mut items = Vec::new();
         while at < end {

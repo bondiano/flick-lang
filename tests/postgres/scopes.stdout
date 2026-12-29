@@ -1,0 +1,16 @@
+SELECT "u"."name" AS "name", "u"."email" AS "email" FROM "users" AS "u" WHERE ("u"."id" = $1) ORDER BY "u"."name" ASC LIMIT $2 OFFSET $3
+3
+[{ email = Some "ada@example.org", name = "Ada" }]
+[{ email = Some "cara@example.org", name = "Cara" }, { email = Some "ada@example.org", name = "Ada" }]
+[{ total = 2n }]
+[{ email = None, name = "Bob" }]
+[{ total = 1n }]
+[{ email = Some "cara@example.org", name = "Cara" }]
+[{ name = "Cara" }, { name = "Ada" }]
+[{ name = "Ada" }, { name = "Bob" }, { name = "Cara" }]
+[{ name = "Ada" }]
+[{ balance = 100 }]
+patch_none
+[{ email = Some "ada@example.org", name = "Ada Lovelace" }]
+[{ email = None, name = "Ada Lovelace" }]
+[{ email = Some "lovelace@example.org", name = "Ada Lovelace" }]

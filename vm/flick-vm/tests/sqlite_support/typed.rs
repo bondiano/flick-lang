@@ -117,6 +117,23 @@ fn checked_queries_participate_in_transactions() {
     );
 }
 
+#[test]
+fn scopes_dynamic_order_and_partial_updates_run_against_sqlite() {
+    let (program, root) = program();
+    let (out, ended) = execute(program, root, &["scopes"], Output::default());
+    assert!(ended, "{out}");
+    assert_eq!(
+        out,
+        "high [\"gamma\", \"beta\"] [2]\n\
+         null [\"beta\"]\n\
+         eq [\"gamma\"]\n\
+         poly [\"beta\", \"gamma\"]\n\
+         patch none\n\
+         patched alpha2 None\n\
+         patched2 alpha2 Some 9.5\n"
+    );
+}
+
 /// A stored value that does not fit its result is a typed decode error
 /// naming the first failing column: a TEXT SQLite keeps in an INTEGER column,
 /// a value the column's codec refuses (with the codec's message), `NULL` in a

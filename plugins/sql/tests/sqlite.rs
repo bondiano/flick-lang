@@ -161,3 +161,33 @@ fn sqlite_list_length_is_known_when_the_capture_is_evaluated() {
         ]
     );
 }
+
+#[test]
+fn sqlite_supports_scopes_orders_and_partial_updates() {
+    let scope = last("let s body = sql scope (n in Notes) { where_some $body, n.body == $body }")
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(scope.contains("Sql.Derive.scope_sqlite"), "{scope}");
+
+    let order = last("let o = sql order (n in Notes) { desc n.id, asc n.body }")
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(order.contains("Sql.Derive.order_sqlite"), "{order}");
+
+    let upd = last(
+        "let u body score = sql { update Notes; set_some { body = $body }; set_patch { score = $score }; where Notes.id == 1i64 }",
+    )
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(upd.contains("Sql.Derive.query_sqlite_opt"), "{upd}");
+
+    for (q, expected) in [
+        (
+            "let q = sql { from n in Notes; where is_null n.body; select n.id }",
+            "Q015 `n.body`: `n.body` is `NonNull` and cannot be SQL `NULL`",
+        ),
+        (
+            "let q c = sql { from n in Notes; order_by $c; select n.id }",
+            "Q016 `$c`: a parameter, bare capture, or literal in `order_by` binds a constant, not a column; splice a checked `Sql.Order` with `order_by $(sort)` instead",
+        ),
+    ] {
+        assert_eq!(last(q).expect_err(q), [expected], "{q}");
+    }
+}

@@ -1,0 +1,175 @@
+// Reusable SQL scopes (rows + total, all/any, polymorphic row scopes),
+// dynamic ORDER BY, where_when, three-state Sql.Filter, and partial UPDATE
+// (set_some / set_patch). Runs purely without I/O across VM, JS, and Go.
+module App.Main exposing (main)
+
+import Sql exposing (Pg)
+import Sql.Scope
+import Sql.Order
+import Host
+import Platform
+
+type UserId = UserId BigInt
+
+user_id : PureCodec BigInt UserId
+let user_id = Sql.codec (fun n -> Ok (UserId n)) (fun (UserId n) -> n)
+
+sql table Users "users" {
+  id : bigint primary key generated always as UserId via user_id
+  name : text not null as String
+  email : text as String
+}
+
+sql table Articles "articles" {
+  id : bigint primary key generated always as BigInt
+  author_id : bigint not null as UserId via user_id
+  title : text not null as String
+  summary : text as String
+  published : boolean not null as Bool
+  created_at : text not null as String
+  updated_at : text not null as String
+}
+
+type alias Listing = {
+  author : Option String
+  published_only : Bool
+  summary : Sql.Filter String
+}
+
+listing_scope : Listing -> Sql.Scope Pg { a : Articles; u : Users }
+let listing_scope f = sql scope {
+  where_some $f.author, u.name == $f.author
+  where_when $f.published_only, a.published
+  where_filter a.summary, $f.summary
+}
+
+by_author_id : UserId -> Sql.Scope Pg { author_id : Sql.Column UserId Sql.NonNull w }
+let by_author_id aid = sql scope on row {
+  where row.author_id == $aid
+}
+
+with_user_join : Option String -> Sql.JoinScope Pg { a : Articles }
+let with_user_join name = sql scope (a in Articles) {
+  join_some u in Users, $name on u.id == a.author_id && u.name == $name
+}
+
+page_rows :
+  Listing ->
+  Sql.Order Pg { a : Articles } ->
+  Int ->
+  Int ->
+  Sql.Template Pg {} { id : BigInt; title : String; author : String }
+let page_rows f sort limit offset = sql {
+  from a in Articles
+  join u in Users on u.id == a.author_id
+  use $(listing_scope f)
+  order_by $(sort)
+  limit $limit
+  offset $offset
+  select { id = a.id; title = a.title; author = u.name }
+}
+
+page_total : Listing -> Sql.Template Pg {} { total : BigInt }
+let page_total f = sql {
+  from a in Articles
+  join u in Users on u.id == a.author_id
+  use $(listing_scope f)
+  select { total = count_all }
+}
+
+dynamic_search :
+  Sql.JoinScope Pg { a : Articles } ->
+  Sql.Scope Pg { a : Articles } ->
+  Sql.Order Pg { a : Articles } ->
+  Sql.Template Pg {} { id : BigInt }
+let dynamic_search joins extra sort = sql {
+  from a in Articles
+  use $(joins)
+  use $(extra)
+  order_by $(sort)
+  select a.id
+}
+
+poly_query : UserId -> Sql.Template Pg {} { id : BigInt; author : String }
+let poly_query aid = sql {
+  from a in Articles
+  join u in Users on u.id == a.author_id
+  use a with $(by_author_id aid)
+  select { id = a.id; author = u.name }
+}
+
+patch_article :
+  UserId ->
+  BigInt ->
+  Option String ->
+  Sql.Patch String ->
+  Option (Sql.Template Pg {} { id : BigInt })
+let patch_article aid id title summary = sql {
+  update Articles
+  set_some { title = $title }
+  set_patch { summary = $summary }
+  use $(by_author_id aid)
+  where Articles.id == $id
+  returning { id = Articles.id }
+}
+
+touch_article : BigInt -> String -> Option String -> Sql.Patch String -> Sql.Template Pg {} {}
+let touch_article id now title summary = sql {
+  update Articles
+  set { updated_at = $now }
+  set_some { title = $title }
+  set_patch { summary = $summary }
+  where Articles.id == $id
+}
+
+show_query : Sql.Template Pg {} r ->{Host.Console} Unit
+let show_query tpl =
+  let q = Sql.bind tpl {}
+  Platform.stdout_line (Sql.text q ++ " [" ++ show (Sql.parameter_count q) ++ "]")
+
+show_opt : Option (Sql.Template Pg {} r) ->{Host.Console} Unit
+let show_opt opt =
+  match opt with
+  | None -> Platform.stdout_line "None"
+  | Some tpl -> show_query tpl
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  let newest = sql order (a in Articles) { desc a.created_at, desc a.id }
+  let by_title = sql order (a in Articles) { asc a.title }
+  let combined_sort = Sql.Order.concat by_title newest
+
+  // 1. Shared scope across rows and total (empty vs active filters).
+  let empty_f = { author = None; published_only = false; summary = Sql.Any }
+  show_query (page_rows empty_f Sql.Order.empty 10 0)
+  show_query (page_total empty_f)
+
+  let null_f = { author = Some "Ada"; published_only = true; summary = Sql.IsNull }
+  show_query (page_rows null_f combined_sort 20 5)
+  show_query (page_total null_f)
+
+  let eq_f = { author = None; published_only = false; summary = Sql.Equal "intro" }
+  show_query (page_total eq_f)
+
+  // 2. Scope combinators: JoinScope + Sql.Scope.any / all / empty.
+  let any_titles =
+    Sql.Scope.any [
+      Sql.Scope.empty,
+      sql scope (a in Articles) { where a.title == $("alpha") },
+      sql scope (a in Articles) { where a.title == $("beta") },
+    ]
+  show_query (dynamic_search (with_user_join None) any_titles Sql.Order.empty)
+  show_query (dynamic_search (with_user_join (Some "Ada")) any_titles by_title)
+
+  // 3. Table-polymorphic scope in multi-table join.
+  show_query (poly_query (UserId 7n))
+
+  // 4. All-conditional partial UPDATE (None / Set / SetNull / both).
+  show_opt (patch_article (UserId 7n) 1n None Sql.Keep)
+  show_opt (patch_article (UserId 7n) 1n (Some "New") Sql.Keep)
+  show_opt (patch_article (UserId 7n) 1n None Sql.SetNull)
+  show_opt (patch_article (UserId 7n) 1n (Some "New") (Sql.Set "Short"))
+
+  // 5. Mixed unconditional + conditional UPDATE.
+  show_query (touch_article 1n "2026-01-01" None Sql.Keep)
+  show_query (touch_article 1n "2026-01-01" (Some "New") Sql.SetNull)

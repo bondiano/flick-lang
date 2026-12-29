@@ -1,6 +1,7 @@
-//! SQL expressions inside `sql { … }`: columns of the query's aliases,
+//! SQL expressions inside `sql { … }`, `sql scope { … }` and `sql order { … }`:
+//! columns of the query's aliases (or the polymorphic alias of `sql scope on row`),
 //! parameters, captures and literals as placeholders, comparisons in SQL's
-//! three-valued logic, `is_null`, `is_not_null`, null-safe
+//! three-valued logic, strict `is_null` / `is_not_null`, null-safe
 //! `is_not_distinct_from`, `coalesce`, aggregates with their phase,
 //! correlated `exists` and single-column `is_in` subqueries.
 
@@ -8,16 +9,13 @@ use std::iter;
 
 use flick_plugin::{Span, TokenKind};
 
+use super::expr_call::{aggregate_allowed, call};
 use super::parse::{E, Op, Tok};
-use super::text::{Sql, quote};
-use super::{
-    AMBIGUOUS, Alias, At, Cx, Form, Known, MISPLACED, NO_COLUMN, NO_TABLE, Outer, Phase, Scope,
-    Val, W, select,
-};
-use crate::dialect::Dialect;
+use super::text::{Piece, Sql, quote};
+use super::{AMBIGUOUS, Alias, At, Cx, Form, Known, NO_COLUMN, NO_TABLE, Phase, Scope, Val, W};
 use crate::table::MALFORMED;
 
-const FUNCTIONS: &str = "is_null, is_not_null, is_not_distinct_from, coalesce, count, \
+pub(super) const FUNCTIONS: &str = "is_null, is_not_null, is_not_distinct_from, coalesce, count, \
                          count_all, sum, avg, min, max, exists, is_in, in_list";
 
 const NOT_SQL: &str =
@@ -141,7 +139,7 @@ fn path(cx: &mut Cx, scope: &Scope, words: &[Tok], span: Span, phase: Phase) -> 
 }
 
 /// Search an unqualified column in the nearest scope containing it. A
-/// qualified name picks the table first, even if it lacks that column.
+/// qualified name picks the table (or polymorphic target alias) first.
 fn resolve_column(
     cx: &mut Cx,
     scope: &Scope,
@@ -149,6 +147,10 @@ fn resolve_column(
     column: &str,
     span: Span,
 ) -> Val {
+    enum Hit<'a> {
+        Concrete(Option<usize>, Vec<&'a Alias>),
+        Poly,
+    }
     let has_column = |a: &Alias| cx.columns(a.table).iter().any(|c| c.name == column);
     let outer = cx
         .outer
@@ -159,17 +161,25 @@ fn resolve_column(
     let found = iter::once((None, scope))
         .chain(outer)
         .find_map(|(owner, scope)| {
-            let matches: Vec<_> = scope
-                .aliases
-                .iter()
-                .filter(|a| match alias {
-                    Some(name) => a.name == name,
-                    None => has_column(a),
-                })
-                .collect();
-            (!matches.is_empty()).then_some((owner, matches))
+            if let Some(name) = alias {
+                if scope.poly.as_ref().is_some_and(|p| p.name == name) {
+                    return Some(Hit::Poly);
+                }
+                let matches: Vec<_> = scope.aliases.iter().filter(|a| a.name == name).collect();
+                return (!matches.is_empty()).then_some(Hit::Concrete(owner, matches));
+            }
+            let matches: Vec<_> = scope.aliases.iter().filter(|a| has_column(a)).collect();
+            if !matches.is_empty() {
+                return Some(Hit::Concrete(owner, matches));
+            }
+            // Only resolve unqualified columns directly inside a polymorphic scope
+            // (not across nested subqueries, where typos should still fail Q001).
+            if owner.is_none() && scope.poly.is_some() {
+                return Some(Hit::Poly);
+            }
+            None
         });
-    let Some((owner, matches)) = found else {
+    let Some(hit) = found else {
         if let Some(name) = alias {
             cx.error(NO_TABLE, span, format!("no table `{name}` in this query"));
         } else {
@@ -181,25 +191,50 @@ fn resolve_column(
         }
         return Val::error();
     };
-    let [a] = &matches[..] else {
-        let names: Vec<_> = matches.iter().map(|a| format!("`{}`", a.name)).collect();
-        let message = format!(
-            "`{column}` is a column of {}: name the alias",
-            names.join(" and ")
-        );
-        cx.error(AMBIGUOUS, span, message);
-        return Val::error();
-    };
-    if !has_column(a) {
-        let message = format!("`{}` has no column `{column}`", a.table_name);
-        cx.error(NO_COLUMN, span, message);
-        return Val::error();
+    match hit {
+        Hit::Poly => poly_column(cx, column),
+        Hit::Concrete(owner, matches) => {
+            let [a] = &matches[..] else {
+                let names: Vec<_> = matches.iter().map(|a| format!("`{}`", a.name)).collect();
+                let message = format!(
+                    "`{column}` is a column of {}: name the alias",
+                    names.join(" and ")
+                );
+                cx.error(AMBIGUOUS, span, message);
+                return Val::error();
+            };
+            if !has_column(a) {
+                let message = format!("`{}` has no column `{column}`", a.table_name);
+                cx.error(NO_COLUMN, span, message);
+                return Val::error();
+            }
+            let mut value = column_of(cx, a, column);
+            if let Some(i) = owner {
+                cx.outer[i].bare.append(&mut value.bare);
+            }
+            value
+        }
     }
-    let mut value = column_of(cx, a, column);
-    if let Some(i) = owner {
-        cx.outer[i].bare.append(&mut value.bare);
+}
+
+/// A column of the polymorphic target table in `sql scope on row` / `sql order on row`.
+fn poly_column(cx: &mut Cx, column: &str) -> Val {
+    cx.record_poly_column(column);
+    Val {
+        sql: Sql(vec![
+            Piece::TargetAlias,
+            Piece::Text(format!(".{}", quote(column))),
+        ]),
+        w: W::PolyColumn(column.to_owned()),
+        null: false,
+        agg: false,
+        bare: Vec::new(),
+        form: Some(Form::Poly {
+            column: column.to_owned(),
+        }),
+        at: None,
+        known: Known::Via,
     }
-    value
 }
 
 /// A column of an alias that has it.
@@ -213,7 +248,7 @@ pub fn column_of(cx: &Cx, alias: &Alias, column: &str) -> Val {
         null: col.nullable || alias.nullable,
         agg: false,
         bare: vec![(alias.name.clone(), column.to_owned())],
-        form: Some(Form {
+        form: Some(Form::Table {
             table: alias.table,
             column: column.to_owned(),
             via: col.via,
@@ -280,270 +315,4 @@ fn binary(cx: &mut Cx, scope: &Scope, op: Op, lhs: &E, rhs: &E, phase: Phase) ->
         at: None,
         known,
     }
-}
-
-fn aggregate_allowed(cx: &mut Cx, phase: Phase, span: Span) {
-    if phase == Phase::Row {
-        let message =
-            "an aggregate is computed per group: use it in `select`, `having` or `order_by`";
-        cx.error(MISPLACED, span, message);
-    }
-}
-
-fn call(cx: &mut Cx, scope: &Scope, name: &Tok, args: &[E], span: Span, phase: Phase) -> Val {
-    let arity = match name.text.as_str() {
-        "is_null" | "is_not_null" | "count" | "sum" | "avg" | "min" | "max" | "exists" => 1,
-        "is_not_distinct_from" | "coalesce" | "is_in" | "in_list" => 2,
-        _ => {
-            let message = format!("`{}` is not a SQL function; known: {FUNCTIONS}", name.text);
-            cx.error(MALFORMED, name.span, message);
-            return Val::error();
-        }
-    };
-    if args.len() != arity {
-        let plural = if arity == 1 { "" } else { "s" };
-        let message = format!("`{}` takes {arity} argument{plural}", name.text);
-        cx.error(MALFORMED, span, message);
-        return Val::error();
-    }
-    // PostgreSQL's casts give their results the types `Sql.Numeric` says
-    if cx.dialect == Dialect::Sqlite && matches!(name.text.as_str(), "sum" | "avg") {
-        cx.unsupported(name.span, &format!("`{}`", name.text));
-        return Val::error();
-    }
-    match name.text.as_str() {
-        "in_list" => super::list::membership(cx, scope, args, phase),
-        "exists" | "is_in" => membership(cx, scope, name, args, phase),
-        "is_null" | "is_not_null" => {
-            let v = value(cx, scope, &args[0], phase);
-            let test = if name.text == "is_null" {
-                " IS NULL)"
-            } else {
-                " IS NOT NULL)"
-            };
-            Val {
-                sql: Sql::wrap("(", v.sql, test),
-                w: W::Call("tested", vec![v.w]),
-                null: false,
-                form: None,
-                at: None,
-                known: Known::Kind("bool".into(), "Bool".into()),
-                ..v
-            }
-        }
-        "is_not_distinct_from" | "coalesce" => {
-            let a = value(cx, scope, &args[0], phase);
-            let b = value(cx, scope, &args[1], phase);
-            cx.adopt(&a, &b);
-            let mut bare = a.bare.clone();
-            bare.extend(b.bare.clone());
-            let agg = a.agg || b.agg;
-            if name.text == "coalesce" {
-                let known = if a.known == Known::Unknown {
-                    b.known.clone()
-                } else {
-                    a.known.clone()
-                };
-                let mut sql = Sql::wrap("COALESCE(", a.sql, ", ");
-                sql.append(b.sql);
-                sql.push(")");
-                Val {
-                    sql,
-                    w: W::Call("either", vec![a.w, b.w]),
-                    null: a.null && b.null,
-                    agg,
-                    bare,
-                    form: a.form.or(b.form),
-                    at: None,
-                    known,
-                }
-            } else {
-                let mut sql = Sql::wrap("(", a.sql, " IS NOT DISTINCT FROM ");
-                sql.append(b.sql);
-                sql.push(")");
-                Val {
-                    sql,
-                    w: W::Call("equal", vec![a.w, b.w]),
-                    null: false,
-                    agg,
-                    bare,
-                    form: None,
-                    at: None,
-                    known: Known::Kind("bool".into(), "Bool".into()),
-                }
-            }
-        }
-        _ => aggregate(cx, scope, &name.text, &args[0], span, phase),
-    }
-}
-
-/// A template of the program as a subquery, `$(e)` of a
-/// `Sql.Template d {} r`: its placeholder, which the runtime replaces with
-/// the template's text and values, and the term of its row, whose type
-/// `check` reads at the capture.
-fn template(cx: &mut Cx, e: &E) -> Option<(Sql, W)> {
-    let e = match e {
-        E::Paren(inner, _) => inner,
-        other => other,
-    };
-    let E::Capture { inner, span } = e else {
-        return None;
-    };
-    // the runtimes renumber the `$n` of a spliced template only
-    if cx.dialect == Dialect::Sqlite {
-        cx.unsupported(*span, "a template used as a subquery");
-        return Some((Sql::default(), W::Error));
-    }
-    let text = cx.block.text_of(*span).to_owned();
-    let k = cx.template(text, *span, *inner);
-    let row = W::Call("subquery", vec![W::Raw(format!("c{k}"))]);
-    let row = W::At(Box::new(W::Fact(Box::new(row), *span)), *span);
-    Some((Sql::slot(cx.captures[k].slot), W::Call("tested", vec![row])))
-}
-
-/// Only an inline `exists` can reference aliases of the enclosing query.
-fn membership(cx: &mut Cx, scope: &Scope, word: &Tok, args: &[E], phase: Phase) -> Val {
-    let name = word.text.as_str();
-    if name == "exists" {
-        if let Some((sql, row)) = template(cx, &args[0]) {
-            cx.checks.push(row);
-            let mut v = Val::plain(Sql::wrap("EXISTS (", sql, ")"), W::Boolean(true));
-            v.known = Known::Kind("bool".into(), "Bool".into());
-            return v;
-        }
-        cx.outer.push(Outer {
-            scope: scope.clone(),
-            bare: Vec::new(),
-        });
-        let sub = select::nested(cx, &args[0]);
-        let outer = cx.outer.pop().expect("the scope pushed for this exists");
-        let Some(sub) = sub else {
-            return Val::error();
-        };
-        // EXISTS discards its row, but the selected expressions must still typecheck.
-        for column in sub.columns {
-            cx.checks.push(W::Call("tested", vec![column.w]));
-        }
-        let mut v = Val::plain(Sql::wrap("EXISTS (", sub.sql, ")"), W::Boolean(true));
-        v.bare = outer.bare;
-        v.known = Known::Kind("bool".into(), "Bool".into());
-        return v;
-    }
-    let v = value(cx, scope, &args[0], phase);
-    if let Some((sql, row)) = template(cx, &args[1]) {
-        cx.checks.push(row);
-        // the value's type, at the word, for `check` to compare with the row's
-        let fact = W::Fact(Box::new(v.w.clone()), word.span);
-        cx.checks.push(W::Call("tested", vec![fact]));
-        let mut text = Sql::wrap("(", v.sql, " IN (");
-        text.append(sql);
-        text.push("))");
-        return Val {
-            sql: text,
-            w: W::Boolean(true),
-            // the template's column may be `NULL`
-            null: true,
-            agg: v.agg,
-            bare: v.bare,
-            form: None,
-            at: None,
-            known: Known::Kind("bool".into(), "Bool".into()),
-        };
-    }
-    let Some(sub) = select::subquery(cx, &args[1]) else {
-        return Val::error();
-    };
-    if let [only] = &sub.columns[..] {
-        cx.checks
-            .push(W::Call("equal", vec![v.w.clone(), only.w.clone()]));
-    } else {
-        let message = "the subquery of `is_in` selects exactly one result";
-        cx.error(MALFORMED, args[1].span(), message);
-    }
-    let null = v.null || sub.columns.iter().any(|c| c.null);
-    let mut sql = Sql::wrap("(", v.sql, " IN (");
-    sql.append(sub.sql);
-    sql.push("))");
-    Val {
-        sql,
-        w: W::Boolean(true),
-        null,
-        agg: v.agg,
-        bare: v.bare,
-        form: None,
-        at: None,
-        known: Known::Kind("bool".into(), "Bool".into()),
-    }
-}
-
-/// `count`, `sum`, `avg`, `min`, `max`: `NULL` over no rows except
-/// `count`; sums and averages cast to the type their result has.
-fn aggregate(cx: &mut Cx, scope: &Scope, name: &str, arg: &E, span: Span, phase: Phase) -> Val {
-    aggregate_allowed(cx, phase, span);
-    let v = value(cx, scope, arg, Phase::Row);
-    let upper = name.to_uppercase();
-    let sql = Sql::wrap(&format!("{upper}("), v.sql, ")");
-    let (sql, w, null, form, known) = match name {
-        "count" => {
-            let (counted, known) = cx.counted();
-            (sql, W::Call(counted, vec![v.w]), false, None, known)
-        }
-        "min" | "max" => (sql, v.w, true, v.form, v.known),
-        _ => {
-            // a column without a codec says its type: SQL sums only numbers
-            let known = match &v.known {
-                Known::Kind(kind, base) => {
-                    let Some(result) = numeric(name, kind) else {
-                        let message = format!(
-                            "`{name}` takes `Float`, `BigInt` or `BigDecimal`, not `{base}`"
-                        );
-                        cx.error(MALFORMED, arg.span(), message);
-                        return Val::error();
-                    };
-                    Known::Kind(result.0.into(), result.1.into())
-                }
-                _ => Known::Unknown,
-            };
-            let proxy = cx.proxies;
-            cx.proxies += 1;
-            let mut sql = sql;
-            let cast = if name == "sum" {
-                "sum_cast"
-            } else {
-                "avg_cast"
-            };
-            sql.0.push(super::Piece::Cast(cast, proxy));
-            (
-                sql,
-                W::Num(
-                    if name == "sum" { "sum" } else { "avg" },
-                    proxy,
-                    Box::new(v.w),
-                ),
-                true,
-                None,
-                known,
-            )
-        }
-    };
-    Val {
-        sql,
-        w,
-        null,
-        agg: true,
-        bare: Vec::new(),
-        form,
-        at: None,
-        known,
-    }
-}
-
-/// The runtime kind and type of `sum` or `avg` over values of `kind`.
-fn numeric(name: &str, kind: &str) -> Option<(&'static str, &'static str)> {
-    Some(match (name, kind) {
-        (_, "int" | "number") => ("number", "Float"),
-        ("sum", "bigint") => ("bigint", "BigInt"),
-        (_, "bigint" | "numeric") => ("numeric", "BigDecimal"),
-        _ => return None,
-    })
 }
