@@ -2,15 +2,19 @@
 //! and real `pnpm pack` tarball content parity.
 
 #[cfg(unix)]
-use std::fs;
+use std::io::Read;
 #[cfg(unix)]
 use std::path::Path;
 #[cfg(unix)]
-use std::process::Command;
+use std::process::{Command, Stdio};
+#[cfg(unix)]
+use std::time::Duration;
+#[cfg(unix)]
+use std::{env, fs, thread};
 
 use super::tar_entries;
 #[cfg(unix)]
-use super::{stderr, stdout};
+use super::{ended, git, interrupt, stderr, stdout};
 #[cfg(unix)]
 use crate::common::write_script;
 use crate::common::{flick_in, project};
@@ -198,6 +202,74 @@ exit 1
     assert_eq!(staged["bin"]["demo"], "./dist/flick-main.js");
     assert!(staged.get("devDependencies").is_none());
     assert!(staged.get("scripts").is_none());
+}
+
+/// A signal while `pnpm` packs reaches `pnpm`, and `flick` ends after it, also
+/// when `flick` compared the API with a tag before.
+#[cfg(unix)]
+#[test]
+fn js_app_pack_waits_for_its_child_on_a_signal() {
+    let dir = project(
+        "pack_js_interrupted",
+        &[
+            (
+                "flick.toml",
+                "schema-version = 1\n\n[tools]\n\"flick/js\" = [\"pnpm\"]\n\n[package]\nname = \"demo\"\nversion = \"1.0.0\"\n\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n",
+            ),
+            (
+                "src/App/Main.fl",
+                "module App.Main exposing (main)\n\nmain : Unit -> Unit\nlet main () = ()\n",
+            ),
+            (
+                "package.json",
+                r#"{"name":"demo","version":"1.0.0","packageManager":"pnpm@9.9.9"}"#,
+            ),
+        ],
+    );
+    git(&dir, &["init", "--quiet"]);
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "--quiet", "-m", "v0.9.0"]);
+    git(&dir, &["tag", "v0.9.0"]);
+    let (bin, started, stopped) = (dir.join("bin"), dir.join("started"), dir.join("stopped"));
+    fs::create_dir_all(&bin).expect("bin");
+    let pnpm = format!(
+        "#!/bin/sh
+if [ \"$1\" = --version ]; then echo 9.9.9; exit 0; fi
+sleep 60 &
+trap 'kill $!; sleep 1; : > \"{}\"; exit 130' INT
+: > \"{}\"
+wait
+",
+        stopped.display(),
+        started.display()
+    );
+    write_script(&bin.join("pnpm"), &pnpm);
+
+    // the rest of PATH holds the `kill` that `flick` passes the signal on with
+    let path = env::var("PATH").expect("PATH");
+    let mut pack = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args(["pack", "--out-dir", "out"])
+        .current_dir(&dir)
+        .env("PATH", format!("{}:{path}", bin.display()))
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("flick pack");
+    while !started.exists() {
+        let ended = pack.try_wait().expect("a child");
+        assert!(ended.is_none(), "`pnpm` did not start: {ended:?}");
+        thread::sleep(Duration::from_millis(10));
+    }
+    interrupt(&pack);
+    let status = ended(&mut pack);
+    let mut said = String::new();
+    let mut stderr = pack.stderr.take().expect("piped");
+    stderr.read_to_string(&mut said).expect("text");
+
+    assert!(stopped.exists(), "`flick` left `pnpm`: {status:?} {said}");
+    assert_eq!(status.code(), Some(2), "{said}");
+    assert!(said.contains("`pnpm` failed with exit code 130"), "{said}");
+    assert!(!dir.join("out").exists());
 }
 
 /// AC #2 (real pnpm): In a JS project, the npm tarball produced via the JS

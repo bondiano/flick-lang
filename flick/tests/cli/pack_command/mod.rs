@@ -9,7 +9,11 @@ mod js;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::Path;
+#[cfg(unix)]
+use std::process::{Child, ExitStatus};
 use std::process::{Command, Output};
+#[cfg(unix)]
+use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 use crate::common::{flick_in, local_std, project};
@@ -68,6 +72,30 @@ pub(super) fn git(dir: &Path, args: &[&str]) {
         .output()
         .expect("git runs");
     assert!(out.status.success(), "git {args:?}: {out:?}");
+}
+
+/// Sends SIGINT to `flick` alone, as `kill -INT` does.
+#[cfg(unix)]
+pub(super) fn interrupt(flick: &Child) {
+    let pid = flick.id().to_string();
+    let sent = Command::new("kill").args(["-s", "INT", &pid]).status();
+    assert!(sent.expect("kill runs").success());
+}
+
+/// How `flick` ended, within the time a signal needs on a busy machine.
+#[cfg(unix)]
+pub(super) fn ended(flick: &mut Child) -> ExitStatus {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Some(status) = flick.try_wait().expect("a child") {
+            return status;
+        }
+        if Instant::now() > deadline {
+            let _ = flick.kill();
+            panic!("the signal did not end `flick`");
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
 }
 
 pub(super) fn tar_entries(tgz: &Path) -> Vec<String> {

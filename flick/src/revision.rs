@@ -148,7 +148,9 @@ impl Baseline {
                     continue;
                 }
                 let library = project::normalize(&dir.join(path));
-                if !library.starts_with(&tree) {
+                // a link in the commit may lead out too
+                let real = library.canonicalize().ok().zip(tree.canonicalize().ok());
+                if !library.starts_with(&tree) || real.is_some_and(|(l, t)| !l.starts_with(t)) {
                     return Some(format!(
                         "`{}` takes `{}` from `{path}`, which is outside the repository: the commit does not say what was there",
                         self.revision, dependency.name
@@ -263,17 +265,21 @@ impl Scratch {
             }
         };
         let path = Arc::new(path);
-        let (signals, used) = (child::signals(), Arc::downgrade(&path));
+        let (signals, used) = (child::received(), Arc::downgrade(&path));
+        // outlives the directory: SIGINT and SIGTERM no longer end `flick`
         thread::spawn(move || {
-            while let Some(path) = used.upgrade() {
-                let signal = signals.load(Ordering::Relaxed);
-                if signal != 0 {
-                    remove(&path);
-                    process::exit(128 + i32::try_from(signal).unwrap_or(0));
+            let signal = loop {
+                match signals.load(Ordering::Relaxed) {
+                    0 => thread::sleep(Duration::from_millis(20)),
+                    signal => break signal,
                 }
-                drop(path);
-                thread::sleep(Duration::from_millis(20));
+            };
+            match used.upgrade() {
+                Some(path) => remove(&path),
+                None if child::awaited() => return,
+                None => {}
             }
+            process::exit(128 + i32::try_from(signal).unwrap_or(0));
         });
         Ok(Scratch(path))
     }

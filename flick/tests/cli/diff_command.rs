@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 #[cfg(unix)]
-use std::{env, thread, time::Duration};
+use std::{env, os::unix::fs::symlink, thread, time::Duration};
 
 use crate::common::flick_in;
 #[cfg(unix)]
@@ -337,6 +337,15 @@ fn a_commit_reads_no_library_of_the_working_tree() {
         assert!(said.contains("FLICK-P025"), "{said}");
         let why = format!("`{tag}` takes `names` from `{path}`, which is outside the repository");
         assert!(said.contains(&why), "{said}");
+    }
+
+    #[cfg(unix)]
+    {
+        symlink(&outside, repository.dir.join("linked")).expect("a link");
+        repository.write("app/flick.toml", &depends("../linked"));
+        repository.commit("v5");
+        let said = refused(&repository.diff("app", &["diff", "v5"]));
+        assert!(said.contains("which is outside the repository"), "{said}");
     }
 }
 
