@@ -122,6 +122,7 @@ fn run_guard_fail(prepared: &Prepared, args: Vec<Value>) -> (String, EngineMetri
 const DIRECT_SRC: &str = r#"
 module Direct exposing (
   run_count,
+  run_steps,
   run_fib_and_mutual,
   run_arity34_and_partial,
   run_local_let_rec,
@@ -138,6 +139,15 @@ let count i acc =
 
 run_count : Int -> Int
 let run_count n = count n 0
+
+// the last argument has an `if`, and one in that
+steps : Int -> Int -> Int
+let steps i acc =
+  if i == 0 then acc
+  else steps (i - 1) (acc + (if i % 2 == 0 then 1 else if acc > 50 then 0 - i else i))
+
+run_steps : Int -> Int
+let run_steps n = steps n 0
 
 fib : Int -> Int
 let fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
@@ -236,6 +246,22 @@ fn count_tail_loop_allocates_zero_closures_and_reuses_frame() {
         m_big.frames, m_small.frames,
         "count tail loop must reuse frame with 0 frame increments: small={m_small:?} big={m_big:?}"
     );
+}
+
+#[test]
+fn an_if_between_the_arguments_makes_no_closures() {
+    let entry = Name::new("Direct", "run_steps");
+    let prog = lower(DIRECT_SRC, &[&entry]);
+    let prep = engine::prepare(&prog, &entry).expect("prepare");
+    let [few, many] = [100, 5_000].map(|n| {
+        let args = || vec![Value::Int(n)];
+        let expected = run_ref(&prog, &entry, args());
+        assert_eq!(run_guard_fail(&prep, args()).0, expected);
+        let (out, stats, _) = run_engine(&prep, args());
+        assert_eq!(out, expected);
+        stats.allocations
+    });
+    assert_eq!(few, many);
 }
 
 const SHARED_SRC: &str = r"

@@ -13,9 +13,7 @@ use flick_core::ir::memory::{CodeId, MemorySpan};
 
 use super::block_table::compute_block_lengths;
 use super::opcode::{DirectCallOp, Instr, Prepared};
-use super::opt_direct_binary::{
-    collect_static_closure_globals, is_hoistable_arg, populate_binary_closures,
-};
+use super::opt_direct_binary::{Hoistable, populate_binary_closures};
 use super::opt_direct_body::{
     CurriedChain, analyze_curried_chain, is_unary_perform_shim, synthesize_direct_function,
 };
@@ -131,7 +129,7 @@ pub(super) fn optimize_direct_calls(
         }
     }
 
-    let static_globals = collect_static_closure_globals(prepared, session_mode);
+    let hoistable = Hoistable::of(prepared, session_mode);
     let mut used_globals: BTreeSet<usize> = BTreeSet::new();
     let mut used_locals: BTreeSet<(usize, usize)> = BTreeSet::new();
     for func in &prepared.functions {
@@ -139,7 +137,7 @@ pub(super) fn optimize_direct_calls(
             &func.instructions,
             &global_chains,
             &local_chains,
-            &static_globals,
+            &hoistable,
             &mut used_globals,
             &mut used_locals,
         );
@@ -234,7 +232,7 @@ pub(super) fn optimize_direct_calls(
                 func_idx,
                 &global_targets,
                 &local_targets,
-                &static_globals,
+                &hoistable,
             );
         }
     }
@@ -257,7 +255,7 @@ fn scan_used_candidates(
     instrs: &[Instr],
     global_chains: &BTreeMap<usize, (usize, CurriedChain)>,
     local_chains: &BTreeMap<(usize, usize), CurriedChain>,
-    static_globals: &BTreeSet<usize>,
+    hoistable: &Hoistable,
     used_globals: &mut BTreeSet<usize>,
     used_locals: &mut BTreeSet<(usize, usize)>,
 ) {
@@ -278,7 +276,7 @@ fn scan_used_candidates(
                         chain.arity,
                         &jump_targets,
                         &fallback_pcs,
-                        static_globals,
+                        hoistable,
                     )
                     .is_some()
                 {
@@ -300,7 +298,7 @@ fn scan_used_candidates(
                         chain.arity,
                         &jump_targets,
                         &fallback_pcs,
-                        static_globals,
+                        hoistable,
                     )
                     .is_some()
                 {
@@ -323,7 +321,7 @@ fn rewrite_call_sites_in_function(
     func_idx: usize,
     global_targets: &BTreeMap<usize, GlobalTarget>,
     local_targets: &BTreeMap<(usize, usize), LocalTarget>,
-    static_globals: &BTreeSet<usize>,
+    hoistable: &Hoistable,
 ) {
     let func = &prepared.functions[func_idx];
     let len = func.instructions.len();
@@ -348,7 +346,7 @@ fn rewrite_call_sites_in_function(
                         t.arity,
                         &jump_targets,
                         &fallback_pcs,
-                        static_globals,
+                        hoistable,
                     )?;
                 Some(MatchedCallSite {
                     start_pc: pc,
@@ -376,7 +374,7 @@ fn rewrite_call_sites_in_function(
                         t.arity,
                         &jump_targets,
                         &fallback_pcs,
-                        static_globals,
+                        hoistable,
                     )?;
                 let mut full_args = captures.clone();
                 full_args.append(&mut args);
@@ -473,7 +471,7 @@ pub(super) fn match_curried_call_site(
     arity: usize,
     jump_targets: &BTreeSet<usize>,
     fallback_pcs: &[bool],
-    static_globals: &BTreeSet<usize>,
+    hoistable: &Hoistable,
 ) -> Option<RawCallMatch> {
     if arity == 0 {
         return None;
@@ -536,7 +534,7 @@ pub(super) fn match_curried_call_site(
                 return Some((pc, hoisted_pcs, chain_pcs, args, dst, true));
             }
             _ => {
-                if !is_hoistable_arg(ins, static_globals) {
+                if !hoistable.admits(ins) {
                     return None;
                 }
                 for &s in chain_slots.iter().chain(cap_set.iter()).chain(args.iter()) {
