@@ -228,6 +228,61 @@ fn the_exit_code_is_that_of_the_outcome() {
 }
 
 #[test]
+fn a_clause_that_the_program_reads_otherwise_proves_no_body() {
+    // at 2147483647 each helper wraps, the clause is `true` and the bodies differ
+    let main = |helper: &str, clause: &str, body: &str| {
+        format!(
+            "module App.Main exposing (f)\n\n{helper}\n\n\
+             f : Int -> Int\nlet f n\nwhere\n  require ({clause} <= 10)\n=\n  {body}\n"
+        )
+    };
+    let status = |of_clause| {
+        json!({
+            "own": of_clause, "domain": "not-checked", "guarantee": "not-checked",
+            "body": of_clause,
+        })
+    };
+    let total = "total : Int -> Int -> Int\nlet total a b = a + b + b";
+    let why = "arithmetic inside an uncontracted helper used in a contract specification \
+               is outside the domain";
+    let part = "part : Int -> Int\nlet part n\nwhere\n  require (n < 100)\n  \
+                ensure (fun r -> n < r)\n=\n  1 + n";
+    for (name, helper, clause, expected, said) in [
+        (
+            "against_wrapping_helper",
+            total,
+            "total n 1",
+            json!([{
+                "module": "App.Main", "name": "f", "outcome": "incomplete",
+                "reason": "outside-fragment", "obligations": status("refused"), "detail": why,
+                "at": {
+                    "revision": "baseline", "file": "src/App/Main.fl", "line": 4, "column": 17
+                },
+            }]),
+            &*format!("{why}\n{:20}v1:src/App/Main.fl:4:17\n", ""),
+        ),
+        (
+            "against_call_outside",
+            part,
+            "part n",
+            json!([{
+                "module": "App.Main", "name": "f", "outcome": "incomplete",
+                "reason": "unproved", "obligations": status("unproved"),
+            }]),
+            "own: neither a proof nor an input that refutes it was found\n",
+        ),
+    ] {
+        let old = main(helper, clause, "n");
+        let repository = repository(name, &[("src/App/Main.fl", &old)]);
+        let new = main(helper, clause, "if 10 <= n then 0 else n");
+        repository.write("src/App/Main.fl", &new);
+        assert_eq!(compare_json(&repository, &[])["functions"], expected);
+        let report = text(&compare(&repository, &[]).stdout);
+        assert!(report.contains(said), "{report}");
+    }
+}
+
+#[test]
 fn a_wrong_invocation_is_no_comparison() {
     let old = main_of("n");
     let repository = repository("against_refused", &[("src/App/Main.fl", &old)]);
