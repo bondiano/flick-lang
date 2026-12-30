@@ -1195,6 +1195,7 @@ dependencies = [
  "flick-ir",
  "flick-model",
  "flick-plugin",
+ "flick-spec",
  "flick-test-backend",
  "flick-test-support",
  "flick-trace",
@@ -1353,6 +1354,7 @@ dependencies = [
  "flick-plugin-test",
  "flick-plugin-ui",
  "flick-pretty",
+ "flick-spec",
  "flick-syntax",
  "flick-test-meta",
  "flick-test-pairs",
@@ -1537,6 +1539,15 @@ dependencies = [
 [[package]]
 name = "flick-scalar"
 version = "0.1.0"
+
+[[package]]
+name = "flick-spec"
+version = "0.1.0"
+dependencies = [
+ "flick-backend-support",
+ "flick-ir",
+ "serde",
+]
 
 [[package]]
 name = "flick-syntax"

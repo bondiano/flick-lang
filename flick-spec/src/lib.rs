@@ -1,0 +1,30 @@
+//! What a checked state machine does, read from its typed IR.
+//!
+//! [`machine`] takes the value a package marks as a machine and reads its
+//! functions into a [`Machine`]: the rule for each pair of a phase and an
+//! input, with its conditions, the state it leads to and the commands it
+//! gives. The graph, an exploration of the states, and a translation for
+//! another checker start from this one description, so they cannot differ in
+//! what they take the program to do.
+//!
+//! The crate reads no source and runs no program. Code whose meaning a term
+//! cannot say stays in the description as [`Unsupported`], with its place.
+
+mod graph;
+mod literal;
+mod machine;
+mod read;
+mod term;
+mod text;
+
+pub use graph::{Accepted, Completion, Graph, Phase, Transition};
+pub use machine::{Case, Channel, Machine, Outcome, Rule, machine};
+pub use read::Reader;
+pub use term::{Con, Given, Place, Term, Unsupported};
+
+/// The version of what the terms of a description mean. It changes when the
+/// same description would be read as another machine.
+pub const SEMANTICS: u32 = 1;
+
+/// The kind of `@label` that marks the type of a machine.
+pub const LABEL: &str = "machine";

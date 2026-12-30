@@ -10,6 +10,9 @@ use crate::read::{Machine, Next, Outcome, Rule};
 
 /// The function that tells whether a state is the one a path starts from.
 const AT: &str = "State$at";
+/// The machine as the tools that check one read it.
+const MACHINE: &str = "State$machine";
+const COMPLETED: &str = "State$completed";
 /// What a caller puts in an event.
 const GIVEN: &str = "State$given";
 
@@ -61,6 +64,70 @@ impl Code<'_> {
             signature,
             self.b.doc("The machine for code that takes any.", held),
         ]
+    }
+
+    /// The machine with what its module may keep to itself.
+    pub fn checked(&mut self) -> [NodeId; 2] {
+        self.b.at(self.block.whole());
+        let machine = self.machine;
+        let settled = !machine.completions.is_empty();
+        let completion = if settled { "Completion" } else { "Never" };
+        let function = self.ty("Machine.Checked");
+        let arguments =
+            ["State", "Event", completion, "Command", "Reason", "View"].map(|n| self.ty(n));
+        let ty = self.b.ty(Ty::Apply {
+            function,
+            arguments: arguments.into(),
+        });
+        let signature = self.b.decl(Decl::Signature {
+            name: MACHINE.into(),
+            ty,
+        });
+        let mut parts = vec![("model", self.name("model"))];
+        if settled {
+            parts.push(("complete", self.name("complete")));
+            parts.push(("settles", self.settles()));
+        }
+        parts.push(("publish", self.b.expr(Expr::Boolean(machine.publish))));
+        let parts = (parts.into_iter())
+            .map(|(label, value)| Field {
+                label: label.into(),
+                value,
+            })
+            .collect();
+        let parts = self.b.expr(Expr::Record(parts));
+        let make = if settled {
+            "Machine.checked_completions"
+        } else {
+            "Machine.checked"
+        };
+        let body = self.call(make, vec![parts]);
+        [signature, self.defined(MACHINE, Vec::new(), body)]
+    }
+
+    /// `fun completed -> match completed with | CommitConfirmed -> "Commit" …`.
+    fn settles(&mut self) -> NodeId {
+        let machine = self.machine;
+        let mut arms = Vec::new();
+        for completion in &machine.completions {
+            let command = self.text(completion.command);
+            for case in &completion.cases {
+                let fields = case.fields.iter().map(|_| self.b.pat(Pat::Wildcard));
+                let arguments = fields.collect();
+                let pattern = self.b.pat(Pat::Con {
+                    name: self.text(case.name),
+                    arguments,
+                });
+                arms.push(Arm {
+                    pattern,
+                    guard: None,
+                    body: self.b.expr(Expr::Text(command.clone())),
+                });
+            }
+        }
+        let (params, scrutinee) = (vec![self.var(COMPLETED)], self.name(COMPLETED));
+        let body = self.b.expr(Expr::Match { scrutinee, arms });
+        self.b.expr(Expr::Lambda { params, body })
     }
 
     /// A request for each rule that accepts an event, by the names of its

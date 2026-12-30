@@ -1,0 +1,169 @@
+//! Reads a `match`: which arm a value takes and what its pattern binds.
+
+use flick_ir::{Arm, BinOp, Lit, Pat, Span};
+
+use super::{Bound, Env, Reader, with};
+use crate::term::{Con, Place, Term, Unsupported};
+
+impl<'a> Reader<'a> {
+    /// What a `match` on `value` gives.
+    pub(super) fn arms(&mut self, value: &Term, arms: &'a [Arm], env: &Env, at: Span) -> Term {
+        self.within(1, at, |reader| reader.first(value, arms, env, at))
+    }
+
+    fn first(&mut self, value: &Term, arms: &'a [Arm], env: &Env, at: Span) -> Term {
+        let Some((arm, rest)) = arms.split_first() else {
+            return Term::unsupported("a `match` without an arm for the value", at);
+        };
+        let mut bound = Vec::new();
+        let test = match self.pattern(&arm.pat, value, &mut bound) {
+            Ok(test) => test,
+            // the pattern asks about a value that a condition chooses
+            Err(condition) => {
+                let [yes, no] = [true, false].map(|holds| {
+                    let value = value.clone().assume(&condition, holds);
+                    self.arms(&value, arms, env, at)
+                });
+                return Term::choose(condition, yes, no);
+            }
+        };
+        if test.as_bool() == Some(false) {
+            return self.arms(value, rest, env, at);
+        }
+        let env_of_arm = with(env, bound);
+        let test = match &arm.guard {
+            Some(guard) => Term::and(test, self.expr(guard, &env_of_arm)),
+            // the arms of a `match` cover its values
+            None if rest.is_empty() => Term::bool(true),
+            None => test,
+        };
+        match test.as_bool() {
+            Some(true) => self.expr(&arm.body, &env_of_arm),
+            Some(false) => self.arms(value, rest, env, at),
+            None => {
+                let yes = self.expr(&arm.body, &env_of_arm);
+                let left = value.clone().assume(&test, false);
+                let no = self.arms(&left, rest, env, at);
+                Term::choose(test, yes, no)
+            }
+        }
+    }
+
+    /// Whether `value` has the form of `pat`, with what the pattern binds. A
+    /// condition is an error where it chooses the value the pattern asks about.
+    pub(super) fn pattern(&self, pat: &Pat, value: &Term, bound: &mut Bound) -> Result<Term, Term> {
+        if let (Term::If(condition, ..), false) = (value, matches!(pat, Pat::Wild | Pat::Bind(_))) {
+            return Err((**condition).clone());
+        }
+        let holds = Term::bool(true);
+        match pat {
+            Pat::Wild | Pat::Lit(Lit::Unit) => Ok(holds),
+            Pat::Bind(name) => {
+                bound.push((name.clone(), value.clone()));
+                Ok(holds)
+            }
+            Pat::As(inner, name) => {
+                bound.push((name.clone(), value.clone()));
+                self.pattern(inner, value, bound)
+            }
+            Pat::Lit(lit) => Ok(Term::binary(
+                BinOp::Eq,
+                value.clone(),
+                Term::Lit(lit.clone()),
+            )),
+            Pat::Tuple(items) => {
+                let items = items.iter().enumerate();
+                self.each(holds, items.map(|(i, p)| (p, value.clone().item(i))), bound)
+            }
+            Pat::Record(fields) => {
+                let fields = fields.iter();
+                self.each(
+                    holds,
+                    fields.map(|(l, p)| (p, value.clone().field(l))),
+                    bound,
+                )
+            }
+            Pat::Con(con, fields) => {
+                let of = Con {
+                    module: con.module.clone(),
+                    ty: con.ty.clone(),
+                    name: con.name.clone(),
+                    at: Place::default(),
+                };
+                let sole = (self.declaration(&con.module, &con.ty))
+                    .is_some_and(|ty| ty.constructors.len() == 1);
+                let is = if sole { holds } else { value.clone().is(&of) };
+                let fields = fields.iter().enumerate();
+                self.each(
+                    is,
+                    fields.map(|(i, p)| (p, value.clone().part(&of, i))),
+                    bound,
+                )
+            }
+            Pat::List(items, rest) => match value {
+                Term::List(values)
+                    if values.len() == items.len()
+                        || (rest.is_some() && values.len() > items.len()) =>
+                {
+                    let (first, others) = values.split_at(items.len());
+                    let test = self.each(holds, items.iter().zip(first.iter().cloned()), bound)?;
+                    match rest {
+                        Some(rest) => {
+                            let others = Term::List(others.to_vec());
+                            Ok(Term::and(test, self.pattern(rest, &others, bound)?))
+                        }
+                        None => Ok(test),
+                    }
+                }
+                Term::List(_) => Ok(Term::bool(false)),
+                unknown @ Term::Unsupported(_) => Ok(unknown.clone()),
+                _ => Ok(Term::Unsupported(Unsupported {
+                    what: "a list of unknown length taken apart".into(),
+                    at: Place::default(),
+                })),
+            },
+            Pat::Or(pats) => {
+                let mut any = Term::bool(false);
+                for pat in pats {
+                    let mut here = Vec::new();
+                    let test = self.pattern(pat, value, &mut here)?;
+                    match test.as_bool() {
+                        Some(false) => continue,
+                        Some(true) if any.as_bool() == Some(false) => {
+                            bound.extend(here);
+                            return Ok(test);
+                        }
+                        _ => {}
+                    }
+                    // each alternative binds the same names
+                    for (name, term) in here {
+                        match bound.iter_mut().find(|(n, _)| *n == name) {
+                            Some((_, known)) => {
+                                *known = Term::choose(any.clone(), known.clone(), term);
+                            }
+                            None => bound.push((name, term)),
+                        }
+                    }
+                    any = Term::binary(BinOp::Or, any, test);
+                }
+                Ok(any)
+            }
+        }
+    }
+
+    /// Whether each value has the form of its pattern, as far as one has not.
+    fn each<'p>(
+        &self,
+        mut test: Term,
+        parts: impl Iterator<Item = (&'p Pat, Term)>,
+        bound: &mut Bound,
+    ) -> Result<Term, Term> {
+        for (pat, value) in parts {
+            if test.as_bool() == Some(false) {
+                break;
+            }
+            test = Term::and(test, self.pattern(pat, &value, bound)?);
+        }
+        Ok(test)
+    }
+}

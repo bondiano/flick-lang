@@ -71,7 +71,10 @@ break programs.
   `step`: the next state and the commands of an event, or why it is refused.
   `model` is the machine for code that takes any, and `paths` has its requests
   with the states they lead between: joining two that do not meet is a type
-  error.
+  error. `flick inspect --emit machine` prints
+  [the rules](docs/src/content/docs/reference/machine.md#reading-the-rules) as
+  the compiler reads them. `.iface` files, now version 60, carry the graph of a
+  machine, and its rules when the block says `publish model`.
 - `flick diff` reads the revision with the `std` and the other packages that
   its own `flick.toml` and lock name, not with the working tree's, and shows
   its errors as `v1.2.0:src/App.fl`. It runs no checkout hook, adds no git

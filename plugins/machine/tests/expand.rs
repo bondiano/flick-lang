@@ -82,6 +82,7 @@ fn a_clause_is_refused_where_it_is_wrong() {
     insta::assert_snapshot!(errors(
         "  data { at : Int; by : Int }\n  initial Off { at = 1 }\n  state Off\n  event Toggle\n  otherwise reject"
     ));
+    insta::assert_snapshot!(errors(&door("  publish graph")));
 }
 
 fn formatted(source: &str) -> String {
@@ -97,7 +98,7 @@ fn formatted(source: &str) -> String {
 #[test]
 fn a_clause_takes_a_line_and_keeps_the_breaks_it_was_written_with() {
     let source = format!(
-        "{HEADER}machine Door {{\n  data {{opened:Int; closed:Int}}\n  initial   Closed {{opened=0;closed=0}}\n\n\n  state Closed|Open\n  /// Never leaves.\n  terminal Broken String\n  event Push\n    | Hit Int\n  on Closed+Push\n  ->Open {{opened=data.opened+1}}\n  on Open + Hit force when force>3 -> Broken \"hard\"\n  on Open + Push -> stay {{\n    opened=1\n  closed=2\n  }}\n  otherwise   reject\n}}\n"
+        "{HEADER}machine Door {{\n  data {{opened:Int; closed:Int}}\n  initial   Closed {{opened=0;closed=0}}\n\n\n  state Closed|Open\n  /// Never leaves.\n  terminal Broken String\n  event Push\n    | Hit Int\n  on Closed+Push\n  ->Open {{opened=data.opened+1}}\n  on Open + Hit force when force>3 -> Broken \"hard\"\n  on Open + Push -> stay {{\n    opened=1\n  closed=2\n  }}\n  otherwise   reject\n  publish   model\n}}\n"
     );
     let once = formatted(&source);
     insta::assert_snapshot!(once);

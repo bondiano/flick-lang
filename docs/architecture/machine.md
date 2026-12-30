@@ -1,8 +1,8 @@
 # Flat `machine` blocks (#2417, #924, #925)
 
-Status: accepted for the flat form, with the machine as a value and its paths.
-The hierarchical form (#2419), a checked description in the interface (#925)
-and `spec` (#926) stay proposals.
+Status: accepted for the flat form, with the machine as a value, its paths and
+its checked description. The hierarchical form (#2419) and `spec` (#926) stay
+proposals.
 
 The package `machine` gives one head. `machine Name { … }` declares states,
 events and rules, and expands to ordinary types and a pure `step`.
@@ -26,6 +26,11 @@ user's view. This page records why it is so and what is missing.
 | Paths | `Path "Writing" "Sealed"`: the ends are type-level strings, the names of the states. A type for each state would hide the module's own type of that name, and nested states have no such type: `"Active.Uncertain"` needs none. | #925 |
 | What a path is | Events and a test for its first state. It holds no state, command or right to confirm one. `walk` keeps the state in which an event was refused. | #925 |
 | Path names | `paths.writing_seal`: one record with a field for each rule that accepts an event. Two words in a name are never a keyword, as `error` or `import` would be. | |
+| Description | Read from the typed IR of `step` and `complete` by evaluating it on unknown inputs (`flick-spec`), not written by the plugin. What the plugin meant and what the program does cannot differ, and a guard may call any pure function of the project. | #925 |
+| Finding a machine | The package labels its type `Checked` with `@label machine`, and the block gives a value of it, `State$machine`. The compiler knows the label and no package by name. | #925 |
+| Code without a description | `Unsupported`, with its place: recursion, functions of a class, foreign functions. The rule stays in the graph with both answers, and no tool may count it as proven. | #926 |
+| Digest | A hash of the code the machine reaches, with `semantics`, the version of what a description means. Absent when that code has a foreign function, which has no address of its own. | #925 |
+| Interface | The graph and the digest, with names the module does not export as `_1`. The rules only after `publish model`: they show the code of guards. Neither is part of the fingerprint, so a changed guard rebuilds no importer. | #925 |
 | Arithmetic | That of Flick's `Int`, which wraps. The block adds no checks. The fixture compares by subtraction and covers both limits. | [numeric policy](../backends/numeric-policy.md) |
 
 ## Expansion
@@ -37,6 +42,7 @@ View, initial, observe
 step                             match state with | Terminal… | (phase, event) -> rule | _ -> Unhandled
 Completion, complete             only with a `completion` clause
 model                            Machine.make { initial; step; observe }
+State$machine                    model with `complete` and `publish`, for the compiler
 Path, paths                      a request for each rule that accepts an event
 ```
 
@@ -54,8 +60,8 @@ out of a terminal state, an unknown state, event or field, a missing clause.
 Guards, new values, commands and reasons are any Flick expressions of the
 right type. The compiler proves them pure. It proves neither that they
 terminate nor that they have no defect such as an out-of-range index, and a
-defect in a guard is a defect of `step`, not `GuardFailed`. A verifier (#926)
-will read a smaller fragment and has to say `Unsupported` for the rest.
+defect in a guard is a defect of `step`, not `GuardFailed`. The description
+covers a smaller fragment and says `Unsupported` for the rest.
 
 ## Not supported
 
@@ -79,7 +85,7 @@ name: it knows no such clause.
 | An expression stands in the expansion once | the guards and updates are read by `step` and by `complete` | one private function decides both inputs |
 | User code sees no generated name | `data.bytes` in a guard | the clause word `data` is bound as the user's own pattern |
 | No opaque declaration | `State` | the module exposes `State` without `(..)`; the constructor has a name users cannot write |
-| Facts after checking are types and calls, not bodies | what a guard computes, which a verifier needs | nothing; the compiler has to read the checked code itself (#925) |
+| Facts after checking are types and calls, not bodies | what a guard computes, which a verifier needs | the compiler reads the checked code itself, found by the label |
 
 ## Evidence
 
@@ -95,6 +101,9 @@ name: it knows no such clause.
   state. A reversed path, a false end, a made-up state, a completion sent as an
   event and a call of `complete` are errors.
 - `plugins/machine/tests/expand.rs`: the expansion, each refusal, the layout.
+- `flick-core/tests/compiler/machines.rs`: the rules read from a block, what
+  changes a digest, what an interface keeps, and the place of code without a
+  description.
 
 ## Reference model and Lean
 
