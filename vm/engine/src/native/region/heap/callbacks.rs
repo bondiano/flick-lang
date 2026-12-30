@@ -7,7 +7,7 @@ use wasm_encoder::{BlockType, Instruction as I, ValType};
 use super::super::emit_call_ops::{emit_indirect_apply, emit_stack_enter, emit_stack_leave};
 use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::{emit_box_i32, push_ops};
-use super::super::layout::mem0;
+use super::super::layout::{mem0, val_unit};
 use super::callees::{self, Known};
 use super::counts::{COUNT, address, is_new};
 use super::emit::{AUX, FIRST_SLOT, bail_if, emit_expect_object, emit_view_of, set_slot};
@@ -17,7 +17,7 @@ use super::item_calls::{
 };
 use super::make::{emit_constructor, push_pointer};
 use super::strings::emit_return_after_bailout;
-use super::{FN_ADD, FN_APPEND, FN_PUT, FN_START};
+use super::{FN_ADD, FN_APPEND, FN_PUT, FN_SIZED, FN_START};
 
 /// The locals of a list function. Its arguments stay in their slots.
 #[derive(Clone, Copy)]
@@ -366,25 +366,52 @@ pub(super) fn emit_put_flat(em: &mut FnEmitter<'_, '_>, l: &Locals) {
 fn emit_start_flat(em: &mut FnEmitter<'_, '_>, l: &Locals) {
     push_ops(em, &[I::LocalGet(l.at), I::I32Eqz]);
     em.push_if(BlockType::Empty);
-    push_ops(
-        em,
-        &[
-            I::LocalGet(l.result),
-            I::LocalGet(l.len),
-            I::Call(FN_START),
-            I::LocalSet(em.s_i32_1),
-        ],
-    );
-    emit_return_after_bailout(em);
+    emit_first_of(em, l, FN_START);
     em.f.instruction(&I::LocalGet(em.s_i32_1));
     em.push_if(BlockType::Empty);
     push_pointer(em);
     push_ops(
         em,
-        &[I::LocalSet(l.acc), I::I32Const(0), I::LocalSet(l.second)],
+        &[
+            I::LocalSet(l.acc),
+            I::I32Const(0),
+            I::LocalSet(l.second),
+            // the closure took the first item, and the old list is still to be dropped
+            I::I64Const(val_unit().cast_signed()),
+            I::LocalSet(l.others),
+        ],
     );
+    emit_put(em, l.object, l.at, l.others);
     em.pop_end();
     em.pop_end();
+}
+
+/// Sets `s_i32_1` to the address of the list that `start` makes for as many results
+/// as there are items, when `l.result` is the first.
+fn emit_first_of(em: &mut FnEmitter<'_, '_>, l: &Locals, start: u32) {
+    push_ops(
+        em,
+        &[
+            I::LocalGet(l.result),
+            I::LocalGet(l.len),
+            I::Call(start),
+            I::LocalSet(em.s_i32_1),
+        ],
+    );
+    emit_return_after_bailout(em);
+}
+
+/// Adds `l.result` to the new list `l.acc`. The first result brings one with room
+/// for all.
+pub(super) fn emit_add_result(em: &mut FnEmitter<'_, '_>, l: &Locals) {
+    push_ops(em, &[I::LocalGet(l.at), I::I32Eqz]);
+    em.push_if(BlockType::Empty);
+    em.drop_value(l.acc);
+    emit_first_of(em, l, FN_SIZED);
+    push_pointer(em);
+    em.f.instruction(&I::LocalSet(l.acc));
+    em.pop_end();
+    emit_add(em, l.acc, l.result);
 }
 
 pub(super) fn emit_step(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals) {
@@ -408,7 +435,7 @@ pub(super) fn emit_step(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals) {
             em.pop_end();
             em.pop_end();
             em.push_else();
-            emit_add(em, l.acc, l.result);
+            emit_add_result(em, l);
             em.pop_end();
         }
         Op::FlatMap => emit_add_all(em, l.acc, l.result),

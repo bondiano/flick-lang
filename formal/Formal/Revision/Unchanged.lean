@@ -120,13 +120,13 @@ theorem Unchanged.returns (h : Unchanged P Q S T) {d : Def} (hd : S d) {vals : L
 /-- A clause has values alike in both revisions. -/
 theorem Unchanged.clause (h : Unchanged P Q S T) {g g' : Spec} {a : Arith} {vals : List Val}
     (hl : vals.length = g.params.length) (hl' : vals.length = g'.params.length)
-    (hs : Val.plainAll vals) {c d : Term}
+    (hs : AlikeAll P Q S (fun _ => False) vals vals) {c d : Term}
     (hc : c.canon (g.params.map (·.1)).reverse = d.canon (g'.params.map (·.1)).reverse)
     (hr : ∀ e ∈ c.refs, S e) {v : Val} (hv : Run P (.term a (g.env vals) c) v) :
     ∃ w, Run Q (.term a (g'.env vals) d) w ∧ Alike P Q S (fun _ => False) v w :=
   Run.alike h.matches (Within.all.mpr hv)
     (.term c d (by rw [Spec.env_names hl, Spec.env_names hl']; exact hc) hr
-      (by rw [Spec.env_values hl, Spec.env_values hl']; exact (AlikeAll.of_plain vals hs).reverse))
+      (by rw [Spec.env_values hl, Spec.env_values hl']; exact hs.reverse))
 
 private theorem Unchanged.allows' (h : Unchanged P Q S T) {g g' : Spec} (hc : SameContract S T g g')
     {a : Arith} {vals : List Val} (hs : Val.plainAll vals) (hv : Allows a P g vals) :
@@ -135,7 +135,7 @@ private theorem Unchanged.allows' (h : Unchanged P Q S T) {g g' : Spec} (hc : Sa
   refine ⟨hty, fun d hd => ?_⟩
   obtain ⟨c, hmem, heq, hr⟩ := hc.requires.mem hd
   obtain ⟨w, hw, halike⟩ := h.clause (by simpa using hv.1.length) (by simpa using hty.length)
-    hs heq hr (hv.2 c hmem)
+    (.of_plain vals hs) heq hr (hv.2 c hmem)
   exact halike.eq _ (.inl rfl) ▸ hw
 
 private theorem Unchanged.promises' (h : Unchanged P Q S T) {g g' : Spec}
@@ -145,7 +145,7 @@ private theorem Unchanged.promises' (h : Unchanged P Q S T) {g g' : Spec}
   intro d hd
   obtain ⟨c, hmem, heq, hr⟩ := hc.ensures.mem hd
   obtain ⟨f, hf, hv⟩ := hv c hmem
-  obtain ⟨f', hf', halike⟩ := h.clause hl hl' hs heq hr hf
+  obtain ⟨f', hf', halike⟩ := h.clause hl hl' (.of_plain vals hs) heq hr hf
   obtain ⟨w, hw, hb⟩ := Run.alike h.matches (Within.all.mpr hv)
     (.apply halike (.of_plain v hplain))
   exact ⟨f', hf', hb.eq _ (.inl rfl) ▸ hw⟩

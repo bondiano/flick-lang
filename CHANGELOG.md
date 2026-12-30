@@ -6,18 +6,28 @@ break programs.
 
 ## Unreleased
 
-- Release builds for the VM copy a generic function for the instances it is
-  called with. `List.sort` of records and tuples compares the fields
-  themselves, and native code sorts the whole list: 200,000 pairs take 0.1 s
-  instead of 6.0 s. Debug builds, the REPL and the browser still pass
-  dictionaries. See
-  [what runs as native code](docs/src/content/docs/handbook/vm-tiers.md#what-runs-as-native-code-and-what-stays-interpreted).
+- On Go a [local array](docs/src/content/docs/reference/regions.md#local-arrays)
+  of numbers or `Bool` keeps them in a slice of their own type: 1024 `UInt8`
+  take 1 KB instead of 16 KB. Reads and writes with a known element type
+  allocate nothing: 16,384 of them take 0.02 ms instead of 2.4 to 5 ms.
+- Release builds for the VM copy a generic function for each instance, so
+  native code sorts a list of records or tuples itself: 200,000 pairs take
+  0.1 s instead of 6.0 s. Debug builds, the REPL and the browser still pass
+  dictionaries.
+- On the VM, `==` on constructors without fields, as in `color == Red`, no longer
+  makes texts of their names: it is 3 times faster interpreted and 8 times in
+  native code. Native code makes the object of a text or `BigInt` literal at most
+  twice in a call: a loop that puts records with a literal into a list takes 27 ns
+  for each instead of 47.
 - Native code of the VM runs the arms of operations declared without `control`
-  itself: a loop that performs a million of them takes 0.36 s instead of 0.80 s,
-  and 0.15 s instead of 1.28 s with the state in a `Ref`. It installs handlers
+  itself: a million of them take 0.36 s instead of 0.80 s, and 0.15 s instead
+  of 1.28 s with the state in a `Ref`. It installs handlers
   and goes on after `resume` as well: a million `control` operations whose arms
   have work to do afterwards take 0.31 s instead of 1.25 s. See
   [what runs as native code](docs/src/content/docs/handbook/vm-tiers.md#what-runs-as-native-code-and-what-stays-interpreted).
+- `flick prove` proves a contract whose function calls a helper that builds or
+  takes apart a data type of its own. Before, it knew only the types that the
+  function or its clauses name, and refused the rest with `FLICK-T082`.
 - [`flick agent context`](docs/src/content/docs/reference/agents.md) prints
   the signatures, types, effects and direct dependencies of a module or of one
   declaration, without the bodies. It answers in a project with errors too and
@@ -164,9 +174,9 @@ break programs.
   them is a `Ref`. 10,000 rows are 25 objects in all and were 20,025. Native
   code reads and changes the fields in the list: a pass that changes a field of
   each row and sums them up is twice as fast, and a loop that reads a field of an
-  item found by `List.at` 1.7 times. `List.set` with a new record and `List.sort`
-  of such a list are 1.2 times slower, and interpreted code that goes through one
-  up to 1.2 times.
+  item found by `List.at` 1.7 times. Sorting 10,000 rows by a field is 1.5 times
+  faster, and they take 0.8 MB instead of 1.2. `List.set` with a new record is 1.25
+  times slower, and interpreted code that goes through such a list up to 1.2 times.
 - On the VM, native code calls a function that `List.fold_left`, `List.map` and
   the like are given directly when it is known there, with both arguments at
   once in a fold. A fold over numbers is 2.9 times faster. A call with an `if`

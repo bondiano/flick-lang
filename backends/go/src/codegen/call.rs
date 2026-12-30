@@ -295,6 +295,7 @@ impl<'a> Gen<'a> {
             .or_else(|| self.try_typed_hash_call(e, head, &args, first.as_ref(), piped_expr))
             .or_else(|| self.try_typed_trie_call(e, head, &args, first.as_ref(), piped_expr))
             .or_else(|| self.try_typed_hashring_call(e, head, &args, first.as_ref(), piped_expr))
+            .or_else(|| self.try_typed_array_call(e, head, &args, first.as_ref()))
             .or_else(|| {
                 self.expand_loops().then(|| {
                     self.try_specialized_rt_call(head, &args, first.as_ref(), e.ty.as_deref())

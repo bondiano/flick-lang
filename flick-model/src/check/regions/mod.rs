@@ -120,7 +120,10 @@ pub(super) fn owner(s: &Name) -> Type {
     )
 }
 
-const SCALARS: [&str; 7] = ["Int", "Float", "BigInt", "String", "Bool", "Unit", "Never"];
+const SCALARS: [&str; 15] = [
+    "Int", "Int8", "Int16", "Int64", "UInt8", "UInt16", "UInt32", "UInt64", "Float", "Float32",
+    "BigInt", "String", "Bool", "Unit", "Never",
+];
 
 impl Checker<'_> {
     pub(super) fn is_region(&self, v: &Var) -> bool {

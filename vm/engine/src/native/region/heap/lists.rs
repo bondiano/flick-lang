@@ -182,8 +182,8 @@ pub(super) fn round_up(f: &mut Body, words: u32, power: u32) {
 }
 
 /// Takes a block of the size `words`, whose address goes to `object`, or
-/// returns.
-pub(super) fn take_block(f: &mut Body, object: u32, words: u32) {
+/// returns `without`.
+pub(super) fn take_block(f: &mut Body, object: u32, words: u32, without: I<'static>) {
     push(
         f,
         &[
@@ -192,7 +192,7 @@ pub(super) fn take_block(f: &mut Body, object: u32, words: u32) {
             I::LocalTee(object),
             I::I32Eqz,
             I::If(EMPTY),
-            I::I64Const(0),
+            without,
             I::Return,
             I::End,
         ],
@@ -204,15 +204,38 @@ pub(super) fn take_block(f: &mut Body, object: u32, words: u32) {
 /// `scratch`.
 pub(super) fn emit_new(f: &mut Body, object: u32, words: u32, total: u32, scratch: u32) {
     round_up(f, words, scratch);
-    take_block(f, object, words);
+    take_block(f, object, words, I::I64Const(0));
     write_header(f, object, I::LocalGet(total));
 }
 
-/// Makes a list without items, whose address goes to `object`, or returns.
-pub(super) fn emit_new_empty(f: &mut Body, object: u32) {
-    push(f, &[I::I32Const(HEADER_WORDS as i32), I::LocalSet(object)]);
-    take_block(f, object, object);
-    write_header(f, object, I::I32Const(0));
+/// Takes a value, which the caller keeps, and a count of items. Returns the address
+/// of a new list without items, which has room for as many like that one.
+pub(super) fn sized() -> Body {
+    let (item, room) = (0, 1);
+    let (object, words, scratch) = (2, 3, 4);
+    let mut f = Body::new(2, [(3, ValType::I32)]);
+    push(
+        &mut f,
+        &[
+            I::LocalGet(item),
+            I::LocalGet(room),
+            I::Call(FN_START),
+            I::LocalTee(object),
+            I::If(EMPTY),
+            I::LocalGet(object),
+            I::Return,
+            I::End,
+            I::LocalGet(room),
+            I::I32Const(HEADER_WORDS as i32),
+            I::I32Add,
+            I::LocalSet(words),
+        ],
+    );
+    round_up(&mut f, words, scratch);
+    take_block(&mut f, object, words, I::I32Const(0));
+    write_header(&mut f, object, I::I32Const(0));
+    push(&mut f, &[I::LocalGet(object), I::End]);
+    f
 }
 
 fn write_header(f: &mut Body, object: u32, len: I<'static>) {
@@ -427,7 +450,7 @@ pub(super) fn make_room(
         ],
     );
     round_up(f, words, scratch);
-    take_block(f, bigger, words);
+    take_block(f, bigger, words, I::I64Const(0));
     push(
         f,
         &[

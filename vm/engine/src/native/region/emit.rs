@@ -14,7 +14,7 @@ use super::heap::{HeapContext, IMP_KEEP};
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use super::hot::HotCall;
 use super::layout::{
-    BAILOUT_GUARD, GL_BAILOUT_CODE, GL_CACHE_BASE, GL_EXECUTION, GL_FUEL, GL_HANDLER,
+    BAILOUT_GUARD, GL_BAILOUT_CODE, GL_CACHE_BASE, GL_CALL, GL_EXECUTION, GL_FUEL, GL_HANDLER,
     GL_HOOK_FLAGS, GL_ITEMS, GL_STACK_BUDGET, GL_STATE, GL_UNWIND_LOOP, HOOK_FORCE_GUARD,
     HOOK_FORCE_TRAP, val_uninit,
 };
@@ -51,6 +51,10 @@ pub(super) fn build_reset_state(user_global_count: usize) -> Body {
     f.instruction(&Instruction::GlobalSet(GL_HOOK_FLAGS));
     f.instruction(&Instruction::LocalGet(4));
     f.instruction(&Instruction::GlobalSet(GL_STACK_BUDGET));
+    f.instruction(&Instruction::GlobalGet(GL_CALL));
+    f.instruction(&Instruction::I64Const(1 << 32));
+    f.instruction(&Instruction::I64Add);
+    f.instruction(&Instruction::GlobalSet(GL_CALL));
     for i in 0..u32::try_from(user_global_count).expect("global count fits u32") {
         f.instruction(&Instruction::I64Const(val_uninit() as i64));
         f.instruction(&Instruction::GlobalSet(GL_CACHE_BASE + i));

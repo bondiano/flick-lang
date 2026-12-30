@@ -62,7 +62,8 @@ size. For example, `dynamic 4` returns `Some (Some 30)` and `dynamic 2` returns
 construction return `None`.
 
 Inside `mut`, `LocalBuffer.make four 0 0` reserves four slots with no readable
-elements. Use `write` with a `Fin` or `set` with an integer to overwrite or
+elements. The slots are a [local array](../regions/#local-arrays), so Go packs
+numbers and `Bool` in them. Use `write` with a `Fin` or `set` with an integer to overwrite or
 append without gaps. `fill` and `copy` validate the whole destination before
 writing. When they refuse it, they return the same `RangeError` and write
 nothing. A copy takes only the visible elements of its source.

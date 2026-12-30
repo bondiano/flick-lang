@@ -1,0 +1,56 @@
+name: Revisions
+
+# `flick prove --against` on small repositories made for it, and the example
+# workflow for a user's project. It says nothing of our own pull requests, and
+# is no required check.
+on:
+  pull_request:
+    paths:
+      - .github/scripts/revision-*.mjs
+      - .github/workflows/revisions.yml
+      - examples/verified-refactoring/**
+      - flick-core/src/ir/lower/contracts**
+      - flick-core/src/logic/contract/**
+      - flick-core/src/project/comparison**
+      - flick/src/commands/prove**
+      - flick/src/revision**
+      - flick/tests/cli/prove_against**
+      - flick/tests/cli/prove_revisions**
+      - tests/revisions/**
+  push:
+    branches: [main]
+    paths:
+      - .github/scripts/revision-*.mjs
+      - .github/workflows/revisions.yml
+      - examples/verified-refactoring/**
+      - flick-core/src/ir/lower/contracts**
+      - flick-core/src/logic/contract/**
+      - flick-core/src/project/comparison**
+      - flick/src/commands/prove**
+      - flick/src/revision**
+      - flick/tests/cli/prove_against**
+      - flick/tests/cli/prove_revisions**
+      - tests/revisions/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  fixtures:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .tool-versions
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: e2e
+          save-if: false
+      - run: cargo build -p flick --locked
+      - run: node --test .github/scripts/revision-fixtures.mjs

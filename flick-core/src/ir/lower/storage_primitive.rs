@@ -350,20 +350,23 @@ impl Lower<'_> {
             };
             body = Expr::with_ty(ExprKind::Storage(Box::new(storage)), span, ty);
         }
-        for (name, param, stage) in params.into_iter().rev() {
-            body = Expr::new(
-                ExprKind::Lambda {
-                    params: vec![Param {
-                        pat: Pat::Bind(name),
-                        stage,
-                        ty: param,
-                        binder_types: Vec::new(),
-                    }],
-                    body: Box::new(body),
-                },
-                span,
-            );
-        }
+        // one function of all its operands: a call that gives them all makes
+        // no closure on the way
+        let params = (params.into_iter())
+            .map(|(name, ty, stage)| Param {
+                pat: Pat::Bind(name),
+                stage,
+                ty,
+                binder_types: Vec::new(),
+            })
+            .collect();
+        let body = Expr::new(
+            ExprKind::Lambda {
+                params,
+                body: Box::new(body),
+            },
+            span,
+        );
         items.push(Item {
             kind: ItemKind::Value {
                 name: foreign.name.clone(),
