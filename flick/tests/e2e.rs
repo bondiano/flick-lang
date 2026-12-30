@@ -33,6 +33,8 @@
 //! to what the JS debug run projects it to (`trace`).
 
 mod gaps;
+#[path = "e2e/machine_package.rs"]
+mod machine_package;
 mod rt;
 mod times;
 mod trace;

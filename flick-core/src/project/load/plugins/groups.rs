@@ -67,7 +67,15 @@ impl Loader<'_> {
             // a group whose plugin fails to publish is not expanded, as one
             // that fails to collect: its blocks would miss what it learned
             match results.publish(plugin.as_ref(), &state) {
-                Ok(published) => published::add(publications, &package, published),
+                Ok(published) => {
+                    #[cfg(feature = "native-project")]
+                    if let Root::Package(name) = &self.modules[first.module].root
+                        && !(state.is_empty() && published.is_empty())
+                    {
+                        results.telling.insert(name.clone());
+                    }
+                    published::add(publications, &package, published);
+                }
                 Err(why) => {
                     for &j in &members {
                         diagnostics.push(failure(&found[j], &package, &format!("failed: {why}")));

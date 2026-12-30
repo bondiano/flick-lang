@@ -915,8 +915,11 @@ A plugin warns only from `check` or beside a refusal: `expand` gives code or
 errors, not code and warnings. A
 built-in module the file hides by an alias, as `import Other as List`, is
 hidden from generated code too. `collect` sees the modules the run loads, so `flick check one.fl` gives it
-fewer blocks than a whole build. A package whose modules have plugin blocks
-is checked again in each build.
+fewer blocks than a whole build. A package is checked again in each build when
+a plugin keeps a state of its blocks or publishes names from it, or when a
+plugin loads some of its files: other blocks may ask about them. Any other
+package with plugin blocks is checked once, until its sources or the component
+of a plugin change.
 
 ### Source checks and refined predicates
 

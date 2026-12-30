@@ -4,7 +4,7 @@
 //! its plugins again and links no code that writes an answer or reads one.
 
 #[cfg(feature = "native-project")]
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 #[cfg(not(feature = "native-project"))]
 use std::marker::PhantomData;
 #[cfg(feature = "native-project")]
@@ -47,6 +47,10 @@ pub(super) struct Results<'h> {
     /// What this run used, for the next.
     #[cfg(feature = "native-project")]
     kept: ResultEntries,
+    /// The packages whose blocks tell the blocks of other modules something:
+    /// their plugin keeps a state of them or publishes names.
+    #[cfg(feature = "native-project")]
+    pub(super) telling: BTreeSet<String>,
     #[cfg(not(feature = "native-project"))]
     _host: PhantomData<&'h ()>,
 }
@@ -59,6 +63,7 @@ impl<'h> Results<'h> {
                 host,
                 previous: cache.map_or_default(|c| mem::take(&mut c.plugins.results)),
                 kept: ResultEntries::default(),
+                telling: BTreeSet::new(),
             }
         }
         #[cfg(not(feature = "native-project"))]

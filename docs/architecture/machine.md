@@ -85,6 +85,7 @@ name: it knows no such clause.
 | - | - | - |
 | An expression stands in the expansion once | the guards and updates are read by `step` and by `complete` | one private function decides both inputs |
 | User code sees no generated name | `data.bytes` in a guard | the clause word `data` is bound as the user's own pattern |
+| A constructor has no place of its own | going to the definition of a state | it leads to the block; the hover shows the clause |
 | No opaque declaration | `State` | the module exposes `State` without `(..)`; the constructor has a name users cannot write |
 | Facts after checking are types and calls, not bodies | what a guard computes, which a verifier needs | the compiler reads the checked code itself, found by the label |
 
@@ -102,6 +103,8 @@ name: it knows no such clause.
   state. A reversed path, a false end, a made-up state, a completion sent as an
   event and a call of `complete` are errors.
 - `plugins/machine/tests/expand.rs`: the expansion, each refusal, the layout.
+- `flick-core/tests/compiler/machine_editor.rs`: what an editor shows and offers
+  in a block and in a module that imports from it.
 - `flick-core/tests/compiler/machines.rs`: the rules read from a block, what
   changes a digest, what an interface keeps, and the place of code without a
   description. `machines/hard.rs` hides such code in each way a program can.

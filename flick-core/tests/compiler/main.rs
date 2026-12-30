@@ -16,10 +16,14 @@ pub mod counted_int_string_adapters;
 pub mod counted_scalar_adapters;
 #[cfg(feature = "native-js")]
 pub mod implicit_imports;
+#[cfg(all(feature = "native-project", feature = "ide"))]
+pub mod machine_editor;
 #[cfg(feature = "native-project")]
 pub mod machines;
 pub mod memory_placement;
 pub mod module_contract_publication;
+#[cfg(feature = "native-project")]
+pub mod saved_machines;
 pub mod service_implementation_contracts;
 pub mod source_package_layout;
 pub mod vm_graphics;

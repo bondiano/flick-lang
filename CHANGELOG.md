@@ -79,11 +79,11 @@ break programs.
   (`FLICK-T148`). The caller needs no contract. Calls with unknown arguments
   still type-check, and `flick prove` checks them when proving the caller.
 - The new official package `machine` declares
-  [state machines](docs/src/content/docs/reference/machine.md). A `machine`
-  block with states, events and rules gives types and a pure `step`: the next
-  state and the commands of an event, or why it is refused.
-  `flick inspect --emit machine` prints the rules. `.iface` files, now
-  version 60, carry the graph, and the rules after `publish model`.
+  [state machines](docs/src/content/docs/reference/machine.md): a block with
+  states, events and rules gives types and a pure `step` to the next state
+  and its commands. Editors explain a block, and `flick inspect --emit machine`
+  prints its rules. `.iface` is version 60.
+- A fetched package with plugin blocks is checked once, as any other is.
 - `flick diff` reads the revision with the `std` and the other packages that
   its own `flick.toml` and lock name, not with the working tree's, and shows
   its errors as `v1.2.0:src/App.fl`. It runs no checkout hook, adds no git

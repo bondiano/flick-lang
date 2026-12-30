@@ -178,6 +178,10 @@ impl Loader<'_> {
                 &format!("is nested in more than {ROUNDS} blocks"),
             )
         }));
+        #[cfg(feature = "native-project")]
+        {
+            self.precompiled.telling = mem::take(&mut results.telling);
+        }
         results.finish(self.cache.as_deref_mut());
         for (i, block) in editing {
             self.modules[i].editing.push(block);

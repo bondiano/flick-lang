@@ -1,0 +1,12 @@
+---
+source: plugins/machine/src/editor/tests.rs
+expression: "shown(\"on Open _ + ^Hit _ -> stay\")"
+---
+```flick
+event Hit { force : Int }
+```
+
+Someone at the door.
+
+- in `Closed` → `Broken`
+- in `Open` → `Open`
