@@ -67,7 +67,7 @@ For a pair let `P` be the conjunction of its `require` clauses, `Q` that of its 
 - **Ranges.** Every intermediate `Int` of a body stays within `-2147483648..=2147483647`, or the value does not exist. An expression that leaves the range and comes back, as `n + 1 - 1`, fails `own`.
 - **A clause is read over the integers**, as in `flick prove`: `0 <= n + 1` is true at 2147483647. A range is an obligation of a body and never of a clause, so an input is allowed when each clause is true of it over the integers. The arguments and `r` themselves are `Int`s. The program would wrap where a function that a clause names adds, so arithmetic there is refused (§4).
 - **Each clause has the definitions of its own revision.** Before a clause is assumed or shown it is read with them for all inputs that the clauses before it leave: `P_old` for all arguments, `P_new` where `P_old` holds, `Q_new` for each `r` where `P_old` holds, and `Q_old` where both do. An `r` that no body returns counts. If `Q_old` calls a function that requires `0 <= r`, and no clause before it says so, `guarantee` is `unproved`: at a negative `r` the call is outside its contract. The way on is `ensure (fun r -> 0 <= r)` before it.
-- **An unchanged contract needs no proof.** If both revisions have the same clauses in the same order, up to the names of parameters, and all that they reach is identical (§2), `domain` and `guarantee` are `proved`: the same clause has the same value in both. This holds of the whole contract and not of one clause. A clause that names the function itself reaches its body. `body` still assumes the clauses, so it is open when they cannot be read. The model shows the rule for arguments and results without functions in them. A function with others is outside the fragment: its `own` is `refused` and it is `incomplete`, whatever these two lines say.
+- **An unchanged contract needs no proof.** If both revisions have the same clauses in the same order, up to the names of parameters, and all that they reach is identical (§2), `domain` and `guarantee` are `proved`: the same clause has the same value in both. This holds of the whole contract and not of one clause. A clause that names the function itself reaches its body. `body` still assumes the clauses, so it is open when they cannot be read. The model shows the rule for arguments and results without functions in them. A function that takes or returns one is outside the fragment: its `own` is `refused` and it is `incomplete`, whatever these two lines say. A value of a type parameter may be a function too, and there the model shows `domain` and not `guarantee`.
 - **No contract.** With no clause in either revision `domain` and `guarantee` hold with nothing to check. `body` is then about every value of the argument types, and `own` asks both bodies to stay in range on all of them. An unguarded `n + 1` fails `own`; the way on is a `require` in both revisions.
 - **An impossible domain.** If no `x` has `P_old(x)`, every implication holds and says nothing. `own` is `empty-domain`; the warning for it in one revision is `FLICK-T146`. When neither a witness nor a certificate is found, `own` is `unproved`.
 
@@ -194,9 +194,15 @@ With `--diagnostics json` the same is one event of the stream on standard error:
 {
   "schema-version": 1,
   "type": "comparison",
+  "compiler": "0.5.0",
   "domain": "PureTotalV2",
   "baseline": { "revision": "v0.5.0", "commit": "0ee625f798c19b1f82dc078fc5f278df90a5c0ad" },
-  "candidate": { "dirty": true },
+  "candidate": {
+    "commit": "3b52d0ed9e898ad1810349c505a706b4506f6313",
+    "dirty": true,
+    "digest": "sha256:af043b9036e638a2c666ae8e0bdd4572936fc0e0de7eb5f5966bda52266cbde0"
+  },
+  "scope": { "project": ".", "paths": ["src/App/Inventory.fl"] },
   "outcome": "changed",
   "selected": 8,
   "counts": { "unchanged": 3, "preserved": 1, "changed": 2, "incomplete": 1, "added": 1 },
@@ -226,6 +232,13 @@ With `--diagnostics json` the same is one event of the stream on standard error:
 }
 ```
 
+- **What was compared.** Two reports are of the same comparison when `compiler`, `domain`, `baseline.commit`, `candidate.digest` and `scope` are the same. A reader that wants a report on a certain commit asks for its hash in `candidate.commit` and for `dirty` to be `false`.
+  - `candidate.commit` is the commit checked out in the working tree, and is missing where there is none. `dirty` says that the repository has a change which that commit lacks, also a file git does not track.
+  - `candidate.digest` is of the files the comparison read: `flick.toml`, `flick.lock`, all modules of the project, those they reach in the repository, and the files of the host that a binding names by a relative path. It is the same for the same files in another directory or commit. For the standard library it has the texts of its modules, and a package that Flick fetched stands in `flick.lock` by its hash.
+  - Of the packages of the target's package manager it has the Flick modules, and the manifest and lock file of the project (`package.json`, `package-lock.json`), which decide `dependency-not-isolated`. The version of an installed package and its other files are not in it: the comparison is of its Flick modules.
+  - It has all modules of the project, so it also changes with one that no selected function reaches. A file that only a plugin reads (`fs-read`) is the exception: it can change what is compared and leaves the digest as it is.
+  - `scope.project` is the directory of the project from the top of the repository, `.` for the top itself, and `scope.paths` has the paths of the command from the project, none for the whole project.
+  - `domain` names the rules of the proofs: a certificate carries the name and the checker refuses another. A corrected rule may keep it, so `compiler`, the version of Flick, is needed beside it. Two development builds of one version have the same `compiler`: it tells releases apart, not builds.
 - `unchanged` functions are counted and not listed.
 - The diagnostics of a revision with an error come before the report.
 - Arguments have the names of the working tree; those of `own` have the names of the revision that does not meet its contract.

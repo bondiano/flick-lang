@@ -93,14 +93,17 @@ Changed: `refund` is gone, `reserve` gives another result. Not a full comparison
 
     let out = compare(&repository, &["--diagnostics", "json"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let found = event(&out);
     let status =
         |own, body| json!({ "own": own, "domain": "proved", "guarantee": "proved", "body": body });
     let expected = json!({
         "schema-version": 1,
         "type": "comparison",
         "domain": "PureTotalV2",
+        "compiler": env!("CARGO_PKG_VERSION"),
         "baseline": { "revision": "v1", "commit": hash },
-        "candidate": { "dirty": true },
+        "candidate": { "commit": hash, "dirty": true, "digest": found["candidate"]["digest"] },
+        "scope": { "project": ".", "paths": [] },
         "outcome": "changed",
         "selected": 9,
         "counts": { "unchanged": 4, "preserved": 1, "changed": 2, "incomplete": 1, "added": 1 },
@@ -129,7 +132,7 @@ Changed: `refund` is gone, `reserve` gives another result. Not a full comparison
             { "module": "App.Inventory", "name": "restock", "outcome": "added" },
         ],
     });
-    assert_eq!(event(&out), expected);
+    assert_eq!(found, expected);
 }
 
 #[test]

@@ -1,5 +1,7 @@
 //! What makes a pair of functions unchanged, affected or of another type.
 
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::ptr;
 use std::sync::LazyLock;
 
@@ -13,6 +15,8 @@ use super::{
     defined_for, function, functions, listed, named, paths, standing,
 };
 use crate::ir::NativeAlternative;
+use crate::logic::{TUPLES, Ty};
+use crate::project::Definitions;
 use crate::project::builtins::BuiltinModules;
 
 #[test]
@@ -61,6 +65,128 @@ fn a_data_type_is_the_same_with_its_constructors_and_their_fields() {
         let found = standing(&[(MAIN, &old)], &[(MAIN, &main(level))]);
         assert_eq!(found, expected, "{level}");
     }
+}
+
+#[test]
+fn the_order_of_the_declarations_is_no_part_of_a_type() {
+    let main = |first: &str, second: &str| {
+        let f = "f : Size Bool -> Int\nlet f _ = 0\n";
+        main_with(
+            "Size(..), Unit(..), f",
+            &format!("{first}\n\n{second}\n\n{f}"),
+        )
+    };
+    let unit = "type Unit = Piece | Box Bool";
+    // a type that is declared further down, as a field, as what a function
+    // field gives, and beside a function that has captures of its own
+    for size in [
+        "type Size a = Small | Of Int Unit",
+        "type Size a = Size a (Int -> Unit)",
+        "type Size a = Small Unit | Of Unit (Int -> a)",
+    ] {
+        let (before, after) = (main(size, unit), main(unit, size));
+        for (old, new) in [(&before, &after), (&after, &before)] {
+            assert_eq!(standing(&[(MAIN, old)], &[(MAIN, new)]), Unchanged, "{new}");
+        }
+    }
+}
+
+#[test]
+fn a_written_capture_is_part_of_a_type() {
+    let main = |held: &str| {
+        let f = "f : Held Int -> Int\nlet f _ = 0\n";
+        main_with("Held(..), f", &format!("{held}\n\n{f}"))
+    };
+    for (one, other) in [
+        (
+            "type Held a = Held (Int -> a)",
+            "type Held a = Held ((Int -> a)^{})",
+        ),
+        ("type Held a = Held a", "type Held a = Held (a^{})"),
+        (
+            "type Held a =\n  | Held (Int -> Int) : Held a",
+            "type Held a =\n  | forall (captures : CaptureRow) a. Held ((Int -> Int)^captures) : Held a",
+        ),
+        (
+            "type Held a =\n  | Held Int : Held a",
+            "type Held a =\n  | forall a (captures : CaptureRow). Held Int : Held a",
+        ),
+    ] {
+        let (one, other) = (main(one), main(other));
+        for (old, new) in [(&one, &other), (&other, &one)] {
+            assert_eq!(standing(&[(MAIN, old)], &[(MAIN, new)]), Signature, "{new}");
+        }
+        assert_eq!(standing(&[(MAIN, &other)], &[(MAIN, &other)]), Unchanged);
+    }
+}
+
+type Constructors = Vec<(String, Vec<Ty>)>;
+
+/// The data types that the signature of `f` reaches, as the logic has them,
+/// each with its constructors in the order of their names.
+fn logic_types(of: &Definitions) -> BTreeMap<(String, String), Constructors> {
+    let info = &of.function("App.Main", "f").expect("a function").info;
+    let mut pending: Vec<Ty> = info.params.iter().chain([&info.result]).cloned().collect();
+    let mut out = BTreeMap::new();
+    while let Some(ty) = pending.pop() {
+        let Ty::Data { module, name, args } = ty else {
+            continue;
+        };
+        pending.extend(args);
+        if module == TUPLES {
+            continue;
+        }
+        let key = (module, name);
+        let decl = info.data.get(&key).unwrap_or_else(|| panic!("{key:?}"));
+        let mut constructors = decl.constructors.clone();
+        constructors.sort_by(|one, other| one.0.cmp(&other.0));
+        if let Entry::Vacant(new) = out.entry(key) {
+            let fields = constructors.iter().flat_map(|(_, fields)| fields);
+            pending.extend(fields.cloned());
+            new.insert(constructors);
+        }
+    }
+    out
+}
+
+#[test]
+fn a_pair_of_one_type_has_the_same_data_types_in_the_logic() {
+    let low = "module App.Low exposing (Size(..), Unit(..))\n\n";
+    let main = "module App.Main exposing (Level(..), f)\n\nimport App.Low exposing (Size(..))\n\n";
+    let old = [
+        (
+            LOW,
+            &*format!("{low}type Unit = Piece | Box Bool\n\ntype Size = Small | Of Int Unit\n"),
+        ),
+        (
+            MAIN,
+            &*format!(
+                "{main}type Level a = Low | High a Size\n\n\
+                 f : Level Int -> Option Size -> (Level Bool, Int)\nlet f _ _ = (Low, 0)\n"
+            ),
+        ),
+    ];
+    // another order, a private type, an alias and another body
+    let new = [
+        (
+            LOW,
+            &*format!("{low}type Size = Of Int Unit | Small\n\ntype Unit = Box Bool | Piece\n"),
+        ),
+        (
+            MAIN,
+            &*format!(
+                "{main}type Mine = Mine\n\ntype alias Asked = Option Size\n\n\
+                 type Level a = High a Size | Low\n\n\
+                 g : Mine -> Int\nlet g Mine = 1\n\n\
+                 f : Level Int -> Asked -> (Level Bool, Int)\nlet f _ _ = (Low, g Mine)\n"
+            ),
+        ),
+    ];
+    assert_eq!(compared(&old, &new), listed(&[("App.Main.f", Affected)]));
+    let [from, to] = [&old, &new].map(|files| logic_types(&defined(files)));
+    let names: Vec<&str> = from.keys().map(|(_, name)| &**name).collect();
+    assert_eq!(names, ["Size", "Unit", "Level", "Option"]);
+    assert_eq!(from, to);
 }
 
 #[test]
