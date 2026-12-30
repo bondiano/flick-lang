@@ -298,6 +298,7 @@ func Main(run func(*Fiber)) {
 	fb := rootFiber()
 	fb.env = liveHostEnv(fb.env)
 	mainFiber.Store(fb)
+	allocated := startMemoryLog()
 	if !concurrent.Load() {
 		stdoutSingle.Store(true)
 	}
@@ -320,6 +321,7 @@ func Main(run func(*Fiber)) {
 	outMu.Lock()
 	flushStdout()
 	outMu.Unlock()
+	writeMemoryLog(allocated)
 	os.Exit(code)
 }
 

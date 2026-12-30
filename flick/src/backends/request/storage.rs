@@ -40,8 +40,8 @@ pub(super) fn prepare(data: &mut Prepared, descriptor: &Descriptor) {
             .environment
             .platform
             .starts_with("wasm32");
-    let missing_host_stack = requirements.contains_key(HOST_STACK_CAPABILITY)
-        && (!advertised(HOST_STACK_CAPABILITY) || wasm_native);
+    let missing_host_stack = (requirements.get(HOST_STACK_CAPABILITY).copied())
+        .filter(|_| !advertised(HOST_STACK_CAPABILITY) || wasm_native);
     for (name, site) in requirements {
         data.request.target.required_capabilities.push(Capability {
             name: name.into(),
@@ -51,6 +51,10 @@ pub(super) fn prepare(data: &mut Prepared, descriptor: &Descriptor) {
             && !(wasm_native && matches!(name, HOST_STACK_CAPABILITY | "memory.alignment"));
         if !supports_cap {
             let span = Span::new(data.files[site.file.index() as usize], site.start, site.end);
+            // a host stack buffer also demands its alignment and no allocation
+            if name != HOST_STACK_CAPABILITY && missing_host_stack == Some(site) {
+                continue;
+            }
             if name == NO_ALLOC_CAPABILITY {
                 // the preflight of JavaScript has already refused every site
                 if !data.diagnostics.iter().any(|d| d.code == codes::T145) {
@@ -65,9 +69,6 @@ pub(super) fn prepare(data: &mut Prepared, descriptor: &Descriptor) {
                     let backend = &data.request.backend.identity.id;
                     data.diagnostics.push(unconfirmed_host_stack(backend, span));
                 }
-                continue;
-            }
-            if name == "memory.alignment" && missing_host_stack {
                 continue;
             }
             data.diagnostics.push(Diagnostic::error(
