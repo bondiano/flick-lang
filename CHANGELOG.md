@@ -10,20 +10,18 @@ break programs.
   of numbers or `Bool` keeps them in a slice of their own type: 1024 `UInt8`
   take 1 KB instead of 16 KB. Reads and writes with a known element type
   allocate nothing: 16,384 of them take 0.02 ms instead of 2.4 to 5 ms.
-- Release builds for the VM copy a generic function for the instances it is
-  called with. `List.sort` of records and tuples compares the fields
-  themselves, and native code sorts the whole list: 200,000 pairs take 0.1 s
-  instead of 6.0 s. Debug builds, the REPL and the browser still pass
-  dictionaries. See
-  [what runs as native code](docs/src/content/docs/handbook/vm-tiers.md#what-runs-as-native-code-and-what-stays-interpreted).
+- Release builds for the VM copy a generic function for each instance, so
+  native code sorts a list of records or tuples itself: 200,000 pairs take
+  0.1 s instead of 6.0 s. Debug builds, the REPL and the browser still pass
+  dictionaries.
 - On the VM, `==` on constructors without fields, as in `color == Red`, no longer
   makes texts of their names: it is 3 times faster interpreted and 8 times in
   native code. Native code makes the object of a text or `BigInt` literal at most
   twice in a call: a loop that puts records with a literal into a list takes 27 ns
   for each instead of 47.
 - Native code of the VM runs the arms of operations declared without `control`
-  itself: a loop that performs a million of them takes 0.36 s instead of 0.80 s,
-  and 0.15 s instead of 1.28 s with the state in a `Ref`. It installs handlers
+  itself: a million of them take 0.36 s instead of 0.80 s, and 0.15 s instead
+  of 1.28 s with the state in a `Ref`. It installs handlers
   and goes on after `resume` as well: a million `control` operations whose arms
   have work to do afterwards take 0.31 s instead of 1.25 s. See
   [what runs as native code](docs/src/content/docs/handbook/vm-tiers.md#what-runs-as-native-code-and-what-stays-interpreted).
