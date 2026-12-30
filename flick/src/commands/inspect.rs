@@ -83,7 +83,7 @@ fn compile_with_extra(
     })
 }
 
-fn compile_on(
+pub(super) fn compile_on(
     host: &FsHost,
     explicit: Option<&str>,
     paths: &[String],

@@ -228,12 +228,13 @@ impl<'a> Ide<'a> {
         if tree::find(&m.tree, range).is_some() {
             return None;
         }
-        let Ref::Value { module, name } = r else {
-            return None;
-        };
-        let symbol = match name.split_once('$') {
-            Some((ty, _)) => entity(module, Namespace::Type, ty),
-            None => entity(module, Namespace::Value, name),
+        let symbol = match r {
+            Ref::Value { module, name } => match name.split_once('$') {
+                Some((ty, _)) => entity(module, Namespace::Type, ty),
+                None => entity(module, Namespace::Value, name),
+            },
+            Ref::Constructor(c) => entity(&c.module, Namespace::Constructor, &c.name),
+            _ => return None,
         };
         Some((symbol, range))
     }

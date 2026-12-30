@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: "errors(&steps(\"    expect commands [Ring as a, Ring as a]\"))"
+---
+refused `a`: another command is named `a`

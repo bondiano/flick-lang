@@ -518,4 +518,5 @@ codegen/record_spread
 codegen/transient_sessions
 codegen/library_loops
 runtime/resource_report
+machine/order
 machine/upload

@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: "errors(\"  explore bounded {\\n    max_depth 1\\n    max_depth 2\\n  }\")"
+---
+refused `max_depth`: `explore` already has `max_depth`

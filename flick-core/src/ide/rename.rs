@@ -54,13 +54,14 @@ impl Ide<'_> {
         for m in &self.analysis.modules {
             let text = &self.sources.get(m.file).text;
             for range in m.typing.names.keys() {
-                if let Some(node) = tree::find(&m.tree, *range)
-                    && let Some(token) = tree::last_name(node)
-                    && self
-                        .symbol_at(m.file, token.start)
-                        .is_some_and(|(s, _)| s == *symbol)
-                {
-                    out.push((m.file, (token.start, token.end)));
+                // a name that a plugin wrote for a word of its block has no node
+                let at = match tree::find(&m.tree, *range).map(tree::last_name) {
+                    Some(Some(token)) => (token.start, token.end),
+                    Some(None) => continue,
+                    None => *range,
+                };
+                if (self.symbol_at(m.file, at.0)).is_some_and(|(s, _)| s == *symbol) {
+                    out.push((m.file, at));
                 }
             }
             for (range, (module, name)) in &m.typing.type_names {

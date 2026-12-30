@@ -158,6 +158,35 @@ let in_app = model |> Machine.map_command Lit |> Machine.map_view .phase
 checks machines reads the rules of a block, so it knows nothing of such a
 model.
 
+## Running the commands
+
+`step` needs no service, and its type says so. The code that does the work
+names the services it needs, so a caller sees where effects begin:
+
+```flick
+module App.Kept exposing (Journal, apply)
+
+import Machine exposing (Decision(..))
+
+service Journal =
+  keep : view -> List command -> Unit
+
+/// Decides an event and keeps the turn. A refused event keeps nothing.
+apply :
+  Machine.Model state event command reason view -> state -> event ->{Journal} state
+let apply machine state event =
+  match Machine.step machine state event with
+  | Accepted next commands ->
+    Journal.keep (Machine.observe machine next) commands
+    next
+  | Rejected _ -> state
+```
+
+Without `{Journal}` in its type, `apply` is `FLICK-E001`. The order of the
+commands is that of the rule. A journal that is a database keeps the state and
+the commands in one transaction and runs them after it, so a failure between
+the two loses neither.
+
 ## Paths
 
 `paths` has a request for each rule that accepts an event, named by its state

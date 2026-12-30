@@ -1,0 +1,16 @@
+/// Events may hold values of a type whose constructors nobody sees.
+module App.Lamp exposing (Event(..), Path, Phase(..), State, model, paths)
+
+import App.Level exposing (Level)
+import Machine exposing (plugin machine)
+
+machine Lamp {
+  initial Dark
+  state Dark | Lit Level
+  event Light { level : Level } | Set Level Level | Off
+
+  on Dark + Light { level } -> Lit level
+  on Lit _ + Set _ level -> Lit level
+  on Lit _ + Off -> Dark
+  otherwise reject
+}

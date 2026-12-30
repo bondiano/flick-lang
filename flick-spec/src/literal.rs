@@ -2,8 +2,9 @@
 //! fixed width wrap around, and a division by zero is zero.
 
 use flick_backend_support::consteval::{self, Const, Op};
-use flick_backend_support::numeric::{Num, bigint_digits_value, int_arith};
+use flick_backend_support::numeric::{Num, int_arith};
 use flick_ir::{Arith, BinOp, Lit};
+use fln_literals::bigint_signed_digits_value;
 
 use crate::term::Term;
 
@@ -22,6 +23,48 @@ pub fn negative(num: Num, value: &Lit) -> Option<Lit> {
     match (num, value) {
         (Num::Int, Lit::Int(value)) => Some(Lit::Int(value.wrapping_neg())),
         _ => consteval::prefix(Op::Minus, constant(value)?).map(lit),
+    }
+}
+
+/// The literal with the digits that a computed number has: `0x10n` is `16n`.
+pub fn plain(lit: &Lit) -> Lit {
+    match lit {
+        Lit::BigInt(digits) => match bigint_signed_digits_value(digits) {
+            Some(value) => Lit::BigInt(value.to_string()),
+            None => lit.clone(),
+        },
+        other => other.clone(),
+    }
+}
+
+/// A whole number without a size.
+pub fn unbounded(lit: &Lit) -> Lit {
+    let digits = match lit {
+        Lit::Int(x) => x.to_string(),
+        Lit::Int8(x) => x.to_string(),
+        Lit::Int16(x) => x.to_string(),
+        Lit::Int64(x) => x.to_string(),
+        Lit::UInt8(x) => x.to_string(),
+        Lit::UInt16(x) => x.to_string(),
+        Lit::UInt32(x) => x.to_string(),
+        Lit::UInt64(x) => x.to_string(),
+        other => return other.clone(),
+    };
+    Lit::BigInt(digits)
+}
+
+/// The operator on whole numbers without a size.
+pub const fn unbounded_op(op: BinOp) -> BinOp {
+    match op {
+        BinOp::Arith(op, num) => BinOp::Arith(op, unbounded_num(num)),
+        op => op,
+    }
+}
+
+pub const fn unbounded_num(num: Num) -> Num {
+    match num {
+        Num::Float | Num::Float32 => num,
+        _ => Num::BigInt,
     }
 }
 
@@ -65,7 +108,7 @@ fn constant(lit: &Lit) -> Option<Const> {
         Lit::UInt64(x) => Const::UInt64(*x),
         Lit::Float(x) => Const::Number(*x),
         Lit::Float32(x) => Const::Float32(*x),
-        Lit::BigInt(digits) => Const::BigInt(bigint_digits_value(digits)?),
+        Lit::BigInt(digits) => Const::BigInt(bigint_signed_digits_value(digits)?),
         Lit::String(text) => Const::String(text.clone()),
         Lit::Bool(value) => Const::Bool(*value),
         Lit::Unit => return None,

@@ -11,7 +11,7 @@ use super::Checked;
 pub(super) fn description(checked: &Checked, index: usize) -> Result<String, String> {
     let module = &checked.compilation.modules[index];
     let found: Vec<Value> = (machines(&checked.compilation.modules).iter())
-        .filter(|found| found.module == module.name)
+        .filter(|found| found.value.module == module.name)
         .map(|found| match &module.package {
             None => own(checked, found),
             // of a package, what its interface tells
@@ -48,13 +48,13 @@ fn own(checked: &Checked, found: &FoundMachine) -> Value {
     };
     match &found.machine {
         Ok(machine) => json!({
-            "name": found.name,
+            "name": found.value.name,
             "semantics": SEMANTICS,
             "digest": found.digest,
             "graph": machine.graph(&|_| true),
             "unsupported": machine.unsupported().map(place),
             "model": machine,
         }),
-        Err(why) => json!({ "name": found.name, "unsupported": place(why) }),
+        Err(why) => json!({ "name": found.value.name, "unsupported": place(why) }),
     }
 }

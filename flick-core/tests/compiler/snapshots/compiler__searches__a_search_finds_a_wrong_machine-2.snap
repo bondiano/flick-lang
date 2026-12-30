@@ -1,0 +1,10 @@
+---
+source: flick-core/tests/compiler/searches.rs
+expression: found
+---
+byte budget: CheckedWithinBounds
+bytes never go down: CheckedWithinBounds
+only sealed bytes are published: does not hold
+  Publish: Writing { bytes = 0 } -> Publishing { bytes = 0 }
+all bytes are committed: CheckedWithinBounds
+11 inputs, 30 states, 81 steps, 4 deep, Finished

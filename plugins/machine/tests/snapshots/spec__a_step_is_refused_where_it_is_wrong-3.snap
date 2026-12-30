@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: "errors(&steps(\"    start\"))"
+---
+refused `start`: a scenario begins with one `start`

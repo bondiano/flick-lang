@@ -75,6 +75,8 @@ pub fn render(
     // and a pattern too, as the props of a component its setup and its render
     // bind; an expression or a declaration runs or declares once
     holes.dedup_by(|b, a| a == b && matches!(a.kind, HoleKind::Ty | HoleKind::Pat));
+    let all = holes.clone();
+    holes.retain(|hole| !binds_word(*hole, &all));
     if holes.windows(2).any(|w| w[1].span.start < w[0].span.end) {
         return Err("two holes overlap or one is used twice".into());
     }
@@ -83,6 +85,18 @@ pub fn render(
         origins: out.origins,
         holes: out.holes,
     })
+}
+
+/// Whether `hole` is a pattern in the user's expression of another hole: the
+/// word there that the code around the expression binds, as `state` in
+/// `expect state.bytes == 2`.
+pub fn binds_word(hole: Hole, holes: &[Hole]) -> bool {
+    hole.kind == HoleKind::Pat
+        && holes.iter().any(|around| {
+            matches!(around.kind, HoleKind::Expr | HoleKind::Lines)
+                && around.span.start <= hole.span.start
+                && hole.span.end <= around.span.end
+        })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
