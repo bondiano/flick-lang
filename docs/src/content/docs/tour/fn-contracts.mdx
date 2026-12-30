@@ -24,6 +24,10 @@ that satisfy `require`. Replace `available - used` with `available` and
 run the command again. [FLICK-T087](../../reference/errors/flick-t087/)
 gives a counterexample.
 
+In a Git repository, `flick prove --against HEAD` compares your edit with the last
+commit. It also finds a change of the result that the contract still allows:
+[checking a refactoring](../../handbook/verified-refactoring/).
+
 [Function contracts](../../reference/proofs/#function-contracts)
 
 </TourLesson>

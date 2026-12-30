@@ -1,0 +1,10 @@
+module StockTest
+
+import App.Stock exposing (take)
+import Test exposing (expect, to)
+
+suite "take" {
+  test "an order gets the parts it asked for" {
+    expect (take 10 3) |> to.equal 3
+  }
+}
