@@ -1,11 +1,19 @@
 /// What another module may do with a machine, and what it may not.
-module App.Client exposing (bytes, finished, forged, lied, made, plan, reversed)
+module App.Client exposing (bytes, dimmed, finished, forged, lied, made, plan, reversed)
 
+import App.Lamp as Lamp
+import App.Level as Level
 import App.Upload as Upload
 import Machine
 
 plan : Upload.Path "Writing" "Publishing"
 let plan = Machine.then_ Upload.paths.writing_seal Upload.paths.sealed_publish
+
+dimmed : Lamp.Path "Dark" "Lit"
+let dimmed =
+  Machine.then_
+    (Lamp.paths.dark_light { level = Level.low })
+    (Lamp.paths.lit_set Level.low Level.low)
 
 bytes : Upload.State -> Int
 let bytes state = (Machine.observe Upload.model state).bytes
