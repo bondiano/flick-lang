@@ -35,18 +35,19 @@ theorem lookup_fns {f : Name} {rest : List (Def × Term)} : (fns : List (Name ×
       have h₂ : (Def.value f == Def.value k) = false := by simpa using h
       simp only [h₁, h₂]
 
-theorem lookup_methods {f : Name} {rest : List (Def × Term)} : (fns : List (Name × Fn)) →
+theorem lookup_methods {d : Def} (hd : ∀ f, d ≠ .value f) {rest : List (Def × Term)} :
+    (fns : List (Name × Fn)) →
     (fns.map (fun f => (Def.value f.1, lams (f.2.params.map (·.1)) f.2.body)) ++ rest).lookup
-      (.method f) = rest.lookup (.method f)
+      d = rest.lookup d
   | [] => rfl
   | (k, g) :: fns => by
-    have h : (Def.method f == Def.value k) = false := by simp
-    simp only [List.map_cons, List.cons_append, List.lookup_cons, h, lookup_methods fns]
+    have h : (d == Def.value k) = false := by simpa using hd k
+    simp only [List.map_cons, List.cons_append, List.lookup_cons, h, lookup_methods hd fns]
 
 theorem code_unfolded (d : Def) : P.unfolded.code? d = P.code? d := by
   cases d with
   | value f => exact lookup_fns P.fns
-  | method f => exact lookup_methods P.fns
+  | method _ | operator _ => exact lookup_methods (by simp) P.fns
 
 /-- Programs with the same code under every name, whatever the contracts. -/
 theorem Matches.of_code {P Q : Program} (h : ∀ d, Q.code? d = P.code? d) :

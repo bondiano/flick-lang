@@ -16,7 +16,7 @@ use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::lang::{self, Lang};
 
-use self::layout::integer;
+use self::layout::{integer, preorder};
 
 /// Default per-frame host stack byte budget (64 KiB, including cleanup headroom).
 pub(crate) const DEFAULT_HOST_STACK_BUDGET: u64 = 65_536;
@@ -77,7 +77,7 @@ impl Checker<'_> {
                 callees: HashSet::new(),
             };
             let active_region = self.typing.storage_helpers.get(&decl.range()).cloned();
-            self.walk_stack_node(
+            self.walk_stack_body(
                 body,
                 &name,
                 active_region.as_deref(),
@@ -133,10 +133,12 @@ impl Checker<'_> {
         }
     }
 
+    /// Visits `body` with a stack of its own: a chain of operators nests as
+    /// deep as it is long.
     #[allow(clippy::too_many_arguments)]
-    fn walk_stack_node(
+    fn walk_stack_body(
         &self,
-        node: &Node,
+        body: &Node,
         enclosing_fn: &str,
         active_region: Option<&str>,
         in_concurrent: bool,
@@ -146,77 +148,73 @@ impl Checker<'_> {
         sites: &mut Vec<(Range, StackBufferSite)>,
         errors: &mut Vec<(Span, String)>,
     ) {
-        let next_region = if node.kind == K::MutExpr {
-            self.typing
-                .storage_blocks
-                .get(&node.range())
-                .map(String::as_str)
-                .or(active_region)
-        } else {
-            active_region
-        };
-        let next_concurrent =
-            in_concurrent || node.kind == K::TaskExpr || self.is_concurrent_call(node);
+        let mut pending = vec![(body, active_region, in_concurrent)];
+        while let Some((node, active_region, in_concurrent)) = pending.pop() {
+            let next_region = if node.kind == K::MutExpr {
+                self.typing
+                    .storage_blocks
+                    .get(&node.range())
+                    .map(String::as_str)
+                    .or(active_region)
+            } else {
+                active_region
+            };
+            let next_concurrent =
+                in_concurrent || node.kind == K::TaskExpr || self.is_concurrent_call(node);
 
-        if let Some(Ref::Value { module, name }) = self.typing.names.get(&node.range())
-            && module == &self.env.module
-        {
-            info.callees.insert(name.clone());
-        }
-
-        if node.kind == K::AppExpr {
-            let children: Vec<&Node> = node.nodes().collect();
-            if let Some((head, args)) = children.split_first()
-                && let Some(kind) = self.stack_ctor(head)
+            if let Some(Ref::Value { module, name }) = self.typing.names.get(&node.range())
+                && module == &self.env.module
             {
-                checked_heads.insert(head.range());
-                info.has_stack_buf = true;
-                match self.validate_stack_call(
-                    kind,
-                    node,
-                    args,
-                    next_region,
-                    next_concurrent,
-                    enclosing_fn,
-                    foreign_names,
-                ) {
-                    Ok((site, bytes, explicit_budget)) => {
-                        info.own_bytes = info.own_bytes.saturating_add(bytes);
-                        if let Some(b) = explicit_budget {
-                            info.explicit_budget =
-                                Some(info.explicit_budget.map_or(b, |prev| prev.min(b)));
+                info.callees.insert(name.clone());
+            }
+
+            if node.kind == K::AppExpr {
+                let children: Vec<&Node> = node.nodes().collect();
+                if let Some((head, args)) = children.split_first()
+                    && let Some(kind) = self.stack_ctor(head)
+                {
+                    checked_heads.insert(head.range());
+                    info.has_stack_buf = true;
+                    match self.validate_stack_call(
+                        kind,
+                        node,
+                        args,
+                        next_region,
+                        next_concurrent,
+                        enclosing_fn,
+                        foreign_names,
+                    ) {
+                        Ok((site, bytes, explicit_budget)) => {
+                            info.own_bytes = info.own_bytes.saturating_add(bytes);
+                            if let Some(b) = explicit_budget {
+                                info.explicit_budget =
+                                    Some(info.explicit_budget.map_or(b, |prev| prev.min(b)));
+                            }
+                            if next_concurrent {
+                                info.concurrent_context = true;
+                            }
+                            let call_end = match kind {
+                                StackBufferCallKind::Make => args[1].range().1,
+                                StackBufferCallKind::WithBuffer => args[2].range().1,
+                                StackBufferCallKind::WithBudget => args[3].range().1,
+                            };
+                            sites.push(((head.range().0, call_end), site));
                         }
-                        if next_concurrent {
-                            info.concurrent_context = true;
-                        }
-                        let call_end = match kind {
-                            StackBufferCallKind::Make => args[1].range().1,
-                            StackBufferCallKind::WithBuffer => args[2].range().1,
-                            StackBufferCallKind::WithBudget => args[3].range().1,
-                        };
-                        sites.push(((head.range().0, call_end), site));
+                        Err((err_node, msg)) => errors.push((self.span(err_node), msg)),
                     }
-                    Err((err_node, msg)) => errors.push((self.span(err_node), msg)),
                 }
             }
-        }
 
-        if node.kind == K::Block {
-            self.check_block_make_escapes(node, enclosing_fn, foreign_names, errors);
-        }
+            if node.kind == K::Block {
+                self.check_block_make_escapes(node, enclosing_fn, foreign_names, errors);
+            }
 
-        for child in node.nodes() {
-            self.walk_stack_node(
-                child,
-                enclosing_fn,
-                next_region,
-                next_concurrent,
-                foreign_names,
-                checked_heads,
-                info,
-                sites,
-                errors,
+            let below = pending.len();
+            pending.extend(
+                node.nodes()
+                    .map(|child| (child, next_region, next_concurrent)),
             );
+            pending[below..].reverse();
         }
     }
 
@@ -373,19 +371,18 @@ impl Checker<'_> {
 
     fn find_stray_stack_ctor(
         &self,
-        node: &Node,
+        decl: &Node,
         checked_heads: &HashSet<Range>,
         errors: &mut Vec<(Span, String)>,
     ) {
-        if !checked_heads.contains(&node.range()) && self.stack_ctor(node).is_some() {
-            errors.push((
-                self.span(node),
-                "host stack buffer constructor must be directly applied to a constant layout"
-                    .to_owned(),
-            ));
-        }
-        for child in node.nodes() {
-            self.find_stray_stack_ctor(child, checked_heads, errors);
+        for node in preorder(decl) {
+            if !checked_heads.contains(&node.range()) && self.stack_ctor(node).is_some() {
+                errors.push((
+                    self.span(node),
+                    "host stack buffer constructor must be directly applied to a constant layout"
+                        .to_owned(),
+                ));
+            }
         }
     }
 

@@ -3,8 +3,10 @@
 use std::cell::RefCell;
 use std::fmt::Write as _;
 
-use super::{Answer, Function, Project, Value};
-use crate::logic::contract::lean::{int, leaf, list, range};
+use flick_ir::Dict;
+
+use super::{Answer, Function, Project, Value, lang_types};
+use crate::logic::contract::lean::{int, is_operator, leaf, list, range};
 use crate::logic::contract::{ContractFailure, IntBinOp, IntCmpOp, Pat, PathCert, Term, TermKind};
 use crate::logic::{Ctor, Data, Def, TUPLES, Ty};
 use crate::source::Span;
@@ -163,7 +165,20 @@ impl Names {
     pub(super) fn def(&self, def: &Def) -> String {
         match def {
             Def::Value { module, name } => format!("(.value {})", self.global(module, name)),
-            Def::Method { .. } => format!("(.method {})", self.id(&format!("{def:?}"))),
+            Def::Method { dict, name } => {
+                let Dict::Instance {
+                    module, name: of, ..
+                } = dict
+                else {
+                    panic!("no name for the instance `{dict:?}`");
+                };
+                let kind = if is_operator(def, &lang_types()) {
+                    "operator"
+                } else {
+                    "method"
+                };
+                format!("(.{kind} {})", self.global(module, &format!("{of}.{name}")))
+            }
         }
     }
 
@@ -317,6 +332,12 @@ impl Names {
                     Some(name) if r.why.ends_with("so it cannot be assumed") => {
                         let id = self.function_id(shop.function(name));
                         format!(".error (.refused (.unverified {id}))")
+                    }
+                    _ if r
+                        .why
+                        .starts_with("arithmetic inside an uncontracted helper") =>
+                    {
+                        ".error (.refused .helperArithmetic)".to_owned()
                     }
                     _ => panic!("no name for the refusal `{}`", r.why),
                 }

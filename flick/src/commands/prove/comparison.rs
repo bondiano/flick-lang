@@ -4,8 +4,9 @@
 use std::fmt;
 
 use flick_core::diagnostics::render::SCHEMA_VERSION;
+use flick_core::logic::contract;
 use flick_core::project::comparison::{
-    Compared, Gives, Obligations, Outcome, Reason, Refusal, Side, Status, Witness, overall,
+    Compared, Gives, Obligations, Outcome, Reason, Refusal, Shows, Side, Status, Witness, overall,
 };
 use flick_core::source::{SourceMap, Span};
 use serde::{Serialize, Serializer};
@@ -205,14 +206,19 @@ fn about(reason: Reason) -> &'static str {
             "it reaches an installed package, and the baseline asks for other packages"
         }
         Reason::EmptySelection => "no function is selected",
-        Reason::ClausesNotCompared => "what the contracts require and ensure is not compared yet",
         _ => reason.word(),
     }
 }
 
 /// What follows the name of a function in the text.
 fn detail(function: &Compared) -> Option<String> {
-    let reason = function.reason?;
+    let Some(reason) = function.reason else {
+        let wider = function.wider.as_deref()?;
+        return Some(format!(
+            "it also allows {}, where nothing is compared",
+            named(wider)
+        ));
+    };
     let all = function.obligations.map(Obligations::all);
     let of = |wanted: Status| -> &'static str {
         let mut all = all.iter().flatten();
@@ -220,14 +226,20 @@ fn detail(function: &Compared) -> Option<String> {
             .map_or("", |(name, _)| *name)
     };
     Some(match (reason, &function.witness, &function.refusal) {
-        (Reason::Own, Some(witness), _) => format!("own: {}{}", at(witness), broken(witness)),
-        (Reason::Body, Some(witness), _) => format!("body: {}{}", at(witness), differs(witness)),
+        (_, Some(Witness { arguments, shows }), _) => {
+            let at = if arguments.is_empty() {
+                String::new()
+            } else {
+                format!("at {} ", named(arguments))
+            };
+            format!("{}: {at}{}", reason.word(), shown(reason, shows))
+        }
         (Reason::OutsideFragment, _, Some(Refusal { why, .. })) => {
             // a body that is refused is why its contract is
             let body = function
                 .obligations
                 .is_some_and(|o| o.body == Status::Refused);
-            let name = if body { "body" } else { "own" };
+            let name = if body { "body" } else { of(Status::Refused) };
             format!("{name}: outside the fragment: {why}")
         }
         (Reason::EmptyDomain, ..) => "own: no input meets what the baseline requires".to_owned(),
@@ -246,32 +258,35 @@ fn detail(function: &Compared) -> Option<String> {
     })
 }
 
-fn at(witness: &Witness) -> String {
-    let arguments: Vec<String> = (witness.arguments.iter())
+fn named(arguments: &[(String, contract::Value)]) -> String {
+    let arguments: Vec<String> = (arguments.iter())
         .map(|(name, value)| format!("{name} = {value}"))
         .collect();
-    if arguments.is_empty() {
-        String::new()
-    } else {
-        format!("at {} ", arguments.join(", "))
-    }
+    arguments.join(", ")
 }
 
-fn broken(witness: &Witness) -> String {
-    match (&witness.baseline, &witness.candidate) {
-        (_, Gives::Value(value)) => format!("it gives {value}, which its contract does not allow"),
-        (Gives::Value(value), _) => {
+/// What is wrong there.
+fn shown(reason: Reason, shows: &Shows) -> String {
+    let (baseline, candidate) = match shows {
+        Shows::Input => return "the input was allowed and is not any more".to_owned(),
+        Shows::Contract(result) => {
+            return format!("the contract now also allows the result {result}");
+        }
+        Shows::Behavior {
+            baseline,
+            candidate,
+        } => (baseline, candidate),
+    };
+    match (reason, baseline, candidate) {
+        (Reason::Own, _, Gives::Value(value)) => {
+            format!("it gives {value}, which its contract does not allow")
+        }
+        (Reason::Own, Gives::Value(value), _) => {
             format!("the baseline gave {value}, which its contract does not allow")
         }
-        (Gives::Nothing, _) => "an `Int` left its range in the baseline".to_owned(),
-        (Gives::Unknown, _) => "an `Int` leaves its range".to_owned(),
-    }
-}
-
-fn differs(witness: &Witness) -> String {
-    match (&witness.baseline, &witness.candidate) {
-        (Gives::Value(old), Gives::Value(new)) => format!("it gave {old} and gives {new}"),
-        (Gives::Value(old), _) => format!("it gave {old}, and an `Int` leaves its range"),
+        (Reason::Own, Gives::Nothing, _) => "an `Int` left its range in the baseline".to_owned(),
+        (_, Gives::Value(old), Gives::Value(new)) => format!("it gave {old} and gives {new}"),
+        (_, Gives::Value(old), _) => format!("it gave {old}, and an `Int` leaves its range"),
         _ => "an `Int` leaves its range".to_owned(),
     }
 }
@@ -306,6 +321,7 @@ struct Candidate {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "kebab-case")]
 struct Function<'a> {
     module: &'a str,
     name: &'a str,
@@ -316,6 +332,9 @@ struct Function<'a> {
     obligations: Option<Fields<&'static str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     counterexample: Option<Counterexample>,
+    /// Arguments that only the candidate allows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    also_allows: Option<Fields<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     detail: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -326,6 +345,9 @@ struct Function<'a> {
 struct Counterexample {
     kind: &'static str,
     arguments: Fields<String>,
+    /// One that the contract of the candidate allows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    result: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     baseline: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -383,6 +405,7 @@ impl Comparison<'_> {
             reason: function.reason.map(Reason::word),
             obligations,
             counterexample: function.witness.as_ref().map(counterexample),
+            also_allows: function.wider.as_deref().map(arguments),
             detail: function.refusal.as_ref().map(|refusal| &*refusal.why),
             at: (function.refusal.as_ref()).and_then(|r| self.file(r.side, r.place?)),
         }
@@ -402,17 +425,30 @@ impl Comparison<'_> {
     }
 }
 
+fn arguments(all: &[(String, contract::Value)]) -> Fields<String> {
+    let argument = |(name, value): &(String, _)| (name.clone(), ToString::to_string(value));
+    Fields(all.iter().map(argument).collect())
+}
+
 fn counterexample(witness: &Witness) -> Counterexample {
     let gives = |gives: &Gives| match gives {
         Gives::Unknown => None,
         Gives::Nothing => Some(Value::Null),
         Gives::Value(value) => Some(Value::String(value.to_string())),
     };
-    let argument = |(name, value): &(String, _)| (name.clone(), ToString::to_string(value));
+    let (kind, result, [baseline, candidate]) = match &witness.shows {
+        Shows::Behavior {
+            baseline,
+            candidate,
+        } => ("behavior", None, [baseline, candidate].map(gives)),
+        Shows::Input => ("input", None, [None, None]),
+        Shows::Contract(result) => ("contract", Some(result.to_string()), [None, None]),
+    };
     Counterexample {
-        kind: "behavior",
-        arguments: Fields(witness.arguments.iter().map(argument).collect()),
-        baseline: gives(&witness.baseline),
-        candidate: gives(&witness.candidate),
+        kind,
+        arguments: arguments(&witness.arguments),
+        result,
+        baseline,
+        candidate,
     }
 }

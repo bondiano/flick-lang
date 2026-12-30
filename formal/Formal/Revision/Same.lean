@@ -213,6 +213,13 @@ theorem Run.alike (hm : Matches P Q S R A) {j j' : Job} {v : Val} (h : Within A 
     obtain ⟨hr, u, hu, hc⟩ := hm.code (.method f) (hs _ (by simp [Term.refs])) (by simp) _ hd
     obtain ⟨w, hw, h⟩ := ih (.term (env' := []) _ _ hc hr .nil)
     exact ⟨w, .method hu hw, h⟩
+  | @operator f _ _ _ _ hd hrun ih =>
+    cases hj with | term _ u hc hs he =>
+    cases u <;> simp only [Term.canon, reduceCtorEq, Term.ref.injEq] at hc
+    subst hc
+    obtain ⟨hr, u, hu, hc⟩ := hm.code (.operator f) (hs _ (by simp [Term.refs])) (by simp) _ hd
+    obtain ⟨w, hw, h⟩ := ih (.term (env' := []) _ _ hc hr .nil)
+    exact ⟨w, .operator hu hw, h⟩
   | beta _ ih =>
     cases hj with | apply hf hu =>
     cases hf with | code hv hw hc hr he =>

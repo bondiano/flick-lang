@@ -1,5 +1,7 @@
 //! Constant layout, alignment and `Buffer.Size` capacity validation for `Buffer.Stack`.
 
+use std::iter;
+
 use super::Refusal;
 use crate::consteval::{self, Const};
 use crate::iface::Namespace;
@@ -155,6 +157,20 @@ impl Checker<'_> {
             _ => None,
         }
     }
+}
+
+/// `node` and the nodes below it, in the order of the text. It walks with a
+/// stack of its own: an expression nests as deep as a chain of operators is
+/// long.
+pub(super) fn preorder(node: &Node) -> impl Iterator<Item = &Node> {
+    let mut pending = vec![node];
+    iter::from_fn(move || {
+        let node = pending.pop()?;
+        let below = pending.len();
+        pending.extend(node.nodes());
+        pending[below..].reverse();
+        Some(node)
+    })
 }
 
 pub(super) fn unparen(mut node: &Node) -> &Node {

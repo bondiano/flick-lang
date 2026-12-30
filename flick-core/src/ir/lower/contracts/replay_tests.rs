@@ -31,6 +31,7 @@ const STOCK: &str = include_str!("replay_tests/Stock.fl");
 const ORDERS: &str = include_str!("replay_tests/Orders.fl");
 const CLAUSES: &str = include_str!("replay_tests/Clauses.fl");
 const CIRCLE: &str = include_str!("replay_tests/Circle.fl");
+const WEIGHTS: &str = include_str!("replay_tests/Weights.fl");
 
 /// A change of one source, and what it does.
 struct Edit {
@@ -99,6 +100,7 @@ fn sources(edit: usize) -> Vec<(String, String)> {
     } else {
         files.push(("Clauses", CLAUSES.to_owned()));
         files.push(("Circle", CIRCLE.to_owned()));
+        files.push(("Weights", WEIGHTS.to_owned()));
     }
     let project = project_name(edit);
     (files.into_iter())
@@ -336,6 +338,7 @@ fn broken() -> Vec<Broken> {
         ),
         case(0, "wrong", vec![int(i32::MAX)]),
         case(0, "absurd", vec![int(i32::MAX)]),
+        case(0, "of_method", vec![int(i32::MAX)]),
     ]
 }
 
@@ -381,7 +384,7 @@ fn a_change_of_the_sources_needs_a_new_proof() {
     assert_eq!(
         proved(&shop),
         names(&[
-            "consume", "next", "nobody", "take", "step", "bounded", "within"
+            "consume", "next", "nobody", "take", "step", "bounded", "within", "own_sum", "lightest"
         ])
     );
     let after = [

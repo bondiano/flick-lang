@@ -4,7 +4,10 @@ use flick_backend_support::reach::Key;
 
 use crate::ir::Reading;
 use crate::logic::Refused;
-use crate::logic::contract::{Breach, Budgets, Difference, Domain, LangTypes, Verdict, same_value};
+use crate::logic::contract::{
+    Breach, Budgets, Closed, ContractFailure, Difference, Domain, LangTypes, Value, Verdict,
+    follow, same_value,
+};
 use crate::project::Definitions;
 
 use super::{Refusal, Side};
@@ -32,6 +35,16 @@ pub enum Own {
         found: Verdict<Breach>,
         allowed: bool,
     },
+}
+
+/// The `require` clauses of the baseline, if they can be assumed.
+pub(super) type Allowed = Result<Vec<Closed>, ContractFailure>;
+
+/// What is known of one obligation, with the revision that a refusal is about.
+pub(super) type Found<W> = (Side, Verdict<W>);
+
+fn open<W>(side: Side, why: ContractFailure) -> Found<W> {
+    (side, Verdict::of(Err(why), |_| None))
 }
 
 impl<'a> Pairs<'a> {
@@ -69,12 +82,7 @@ impl<'a> Pairs<'a> {
 
     /// The names of the parameters, to be told apart in a report.
     pub(super) fn parameters(&self, side: Side, key: &Key) -> Vec<String> {
-        let closed = self.side(side).closed(key, side.word());
-        closed.map_or_else(|_| Vec::new(), |closed| closed.parameters())
-    }
-
-    pub(super) fn without_contracts(&self, old: &Key, new: &Key) -> bool {
-        self.old.clauses(old).is_none() && self.new.clauses(new).is_none()
+        self.side(side).parameters(key)
     }
 
     /// Whether a function that only the candidate has keeps its contract, or
@@ -83,23 +91,78 @@ impl<'a> Pairs<'a> {
         self.new.clauses(new).map(|_| self.new.own(new))
     }
 
+    /// What the baseline requires, which all that is asked of a pair assumes.
+    pub(super) fn allowed(&self, old: &Key) -> Allowed {
+        self.old.required(old, &[], Side::Baseline.word())
+    }
+
+    /// Whether the candidate allows all that the baseline does, or an input
+    /// that it does not.
+    pub(super) fn domain(&self, new: &Key, allowed: &Allowed) -> Found<Vec<Value>> {
+        if (self.new.clauses(new)).is_none_or(|clauses| clauses.requires.is_empty()) {
+            return (Side::Candidate, Verdict::Proved);
+        }
+        let given = match allowed {
+            Ok(given) => given,
+            Err(why) => return open(Side::Baseline, why.clone()),
+        };
+        match self.new.required(new, given, Side::Candidate.word()) {
+            Ok(shown) => (Side::Candidate, self.follow(given, &shown)),
+            Err(why) => open(Side::Candidate, why),
+        }
+    }
+
+    /// An input that the candidate allows and the baseline does not, if one is
+    /// found.
+    pub(super) fn wider(&self, old: &Key, new: &Key) -> Option<Vec<Value>> {
+        let given = self.new.required(new, &[], Side::Candidate.word()).ok()?;
+        let shown = (self.old.required(old, &given, Side::Baseline.word())).ok()?;
+        match self.follow(&given, &shown) {
+            Verdict::Refuted(input) => Some(input),
+            _ => None,
+        }
+    }
+
+    /// Whether what the candidate promises of a result gives what the baseline
+    /// did, or an input and a result that only the candidate allows. No body
+    /// is asked for that result.
+    pub(super) fn guarantee(&self, old: &Key, new: &Key, allowed: &Allowed) -> Found<Vec<Value>> {
+        if (self.old.clauses(old)).is_none_or(|clauses| clauses.ensures.is_empty()) {
+            return (Side::Baseline, Verdict::Proved);
+        }
+        let mut given = match allowed {
+            Ok(given) => given.clone(),
+            Err(why) => return open(Side::Baseline, why.clone()),
+        };
+        match self.new.promised(new, &given, Side::Candidate.word()) {
+            Ok(promised) => given.extend(promised),
+            Err(why) => return open(Side::Candidate, why),
+        }
+        match self.old.promised(old, &given, Side::Baseline.word()) {
+            Ok(shown) => (Side::Baseline, self.follow(&given, &shown)),
+            Err(why) => open(Side::Baseline, why),
+        }
+    }
+
+    fn follow(&self, given: &[Closed], shown: &[Closed]) -> Verdict<Vec<Value>> {
+        follow(given, shown, self.lang, Budgets::default())
+    }
+
     /// Whether both functions give the same value for what the baseline
-    /// allows, with the revision that a refusal is about.
-    pub(super) fn body(&self, old: &Key, new: &Key) -> (Side, Verdict<Difference>) {
-        let open = |side, why| (side, Verdict::of(Err(why), |_| None));
+    /// allows.
+    pub(super) fn body(&self, old: &Key, new: &Key, allowed: &Allowed) -> Found<Difference> {
         let candidate = match self.new.closed(new, Side::Candidate.word()) {
             Ok(closed) => closed,
             Err(why) => return open(Side::Candidate, why),
         };
-        let revision = Side::Baseline.word();
-        let baseline = (self.old.closed(old, revision))
-            .and_then(|closed| Ok((closed, self.old.required(old, revision)?)));
-        let (baseline, assumed) = match baseline {
+        let baseline = (self.old.closed(old, Side::Baseline.word()))
+            .and_then(|closed| Ok((closed, allowed.as_ref().map_err(Clone::clone)?)));
+        let (baseline, allowed) = match baseline {
             Ok(found) => found,
             Err(why) => return open(Side::Baseline, why),
         };
         let budgets = Budgets::default();
-        let found = same_value(&baseline, &candidate, &assumed, self.lang, budgets);
+        let found = same_value(&baseline, &candidate, allowed, self.lang, budgets);
         (Side::Candidate, found)
     }
 

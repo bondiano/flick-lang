@@ -1,6 +1,6 @@
 # Comparing two revisions: `flick prove --against`
 
-Status: **specification** (epic #2220, #2221). The command (`flick/src/commands/prove/`) uses the proof engine of `flick prove` (`PureTotalV2`, `flick-core/src/logic/contract/`). It does not check `domain` and `guarantee` of a function with a contract yet (#2227): such a function is `incomplete`, unless `own` or `body` shows a change. This page fixes what a reader may conclude from a comparison, and what the command must refuse to claim. The cases of §6 and their expected results are in `tests/revisions/`, and `flick/tests/cli/prove_revisions.rs` checks them with the engine alone and with the command.
+Status: **specification** (epic #2220, #2221). The command (`flick/src/commands/prove/`) uses the proof engine of `flick prove` (`PureTotalV2`, `flick-core/src/logic/contract/`). This page fixes what a reader may conclude from a comparison, and what the command must refuse to claim. The cases of §6 and their expected results are in `tests/revisions/`, and `flick/tests/cli/prove_revisions.rs` checks them with the engine alone and with the command.
 
 References as in [`core.md`](core.md). Paths are relative to `flick-core/src/`.
 
@@ -61,10 +61,13 @@ For a pair let `P` be the conjunction of its `require` clauses, `Q` that of its 
 | **guarantee** | `P_old(x) ∧ Q_new(x, r) → Q_old(x, r)` | callers lost a promise |
 | **body** | `P_old(x) → old(x) = new(x)` | the function gives another result |
 
-- **The comparison domain is `P_old`.** The candidate may allow more. What it does there is not compared, and the report says so when `P_new` is wider.
+- **The comparison domain is `P_old`.** The candidate may allow more. What it does there is not compared, and the report names an input that only the candidate allows, if the search finds one.
 - **They are independent.** `body` is about the two definitions, never about their contracts: two functions that meet the same weak contract may differ. `guarantee` is about the two contracts, never about the bodies: a weaker promise is reported even when the bodies are equal. `domain` and `guarantee` read only the clauses, so they are checked even when a body is outside the fragment. A refuted `own` stops the other three: a contract that its own body breaks is no basis for them. When `own` fails in more than one way it names the first of these: the baseline does not meet its contract, no input meets `P_old`, the candidate does not meet its contract.
 - **Equality is of values.** `Bool` and `Int` are equal when they are the same; `Unit` always; tuples and data when they have the same constructor and equal fields; values of a type parameter when they are the same argument. No `Eq` instance is read.
-- **Ranges.** Every intermediate `Int` stays within `-2147483648..=2147483647`, or the value does not exist. An expression that leaves the range and comes back, as `n + 1 - 1`, fails `own`. The clauses themselves are such expressions: a clause that is assumed is assumed to have a value, and one that is to be shown must have one. In `guarantee`, `r` is any `Int`, so `r + used == available` can leave the range at an `r` that no body returns. There `Q_old` does not hold.
+- **Ranges.** Every intermediate `Int` of a body stays within `-2147483648..=2147483647`, or the value does not exist. An expression that leaves the range and comes back, as `n + 1 - 1`, fails `own`.
+- **A clause is read over the integers**, as in `flick prove`: `0 <= n + 1` is true at 2147483647. A range is an obligation of a body and never of a clause, so an input is allowed when each clause is true of it over the integers. The arguments and `r` themselves are `Int`s. The program would wrap where a function that a clause names adds, so arithmetic there is refused (§4).
+- **Each clause has the definitions of its own revision.** Before a clause is assumed or shown it is read with them for all inputs that the clauses before it leave: `P_old` for all arguments, `P_new` where `P_old` holds, `Q_new` for each `r` where `P_old` holds, and `Q_old` where both do. An `r` that no body returns counts. If `Q_old` calls a function that requires `0 <= r`, and no clause before it says so, `guarantee` is `unproved`: at a negative `r` the call is outside its contract. The way on is `ensure (fun r -> 0 <= r)` before it.
+- **An unchanged contract needs no proof.** If both revisions have the same clauses in the same order, up to the names of parameters, and all that they reach is identical (§2), `domain` and `guarantee` are `proved`: the same clause has the same value in both. This holds of the whole contract and not of one clause. A clause that names the function itself reaches its body. `body` still assumes the clauses, so it is open when they cannot be read. The model shows the rule for arguments and results without functions in them. A function with others is outside the fragment: its `own` is `refused` and it is `incomplete`, whatever these two lines say.
 - **No contract.** With no clause in either revision `domain` and `guarantee` hold with nothing to check. `body` is then about every value of the argument types, and `own` asks both bodies to stay in range on all of them. An unguarded `n + 1` fails `own`; the way on is a `require` in both revisions.
 - **An impossible domain.** If no `x` has `P_old(x)`, every implication holds and says nothing. `own` is `empty-domain`; the warning for it in one revision is `FLICK-T146`. When neither a witness nor a certificate is found, `own` is `unproved`.
 
@@ -177,6 +180,14 @@ App.Inventory
 Changed: `refund` is gone, `reserve` gives another result. Not a full comparison: `label` was not compared.
 ```
 
+A changed contract has these lines. The last one is no failure: it names an input that only the candidate allows (§3).
+
+```text
+  changed     narrowed   domain: at n = 9 the input was allowed and is not any more
+  changed     weakened   guarantee: at n = 4 the contract now also allows the result 5
+  preserved   widened    it also allows n = 9, where nothing is compared
+```
+
 With `--diagnostics json` the same is one event of the stream on standard error:
 
 ```json
@@ -221,7 +232,8 @@ With `--diagnostics json` the same is one event of the stream on standard error:
 - In a `counterexample`, `baseline` or `candidate` is missing where it was not evaluated, and `null` where an `Int` leaves its range, so that there is no value.
 - `file` is the path as `git show <commit>:<file>` takes it for the baseline, and as a diagnostic shows it for the candidate.
 - `reason` is one of `body`, `domain`, `guarantee`, `own`, `removed`, `no-longer-exposed`, `signature`, `outside-fragment`, `unproved`, `exhausted`, `invalid-certificate`, `empty-domain`, `baseline-broken`, `candidate-broken`, `dependency-not-isolated` and `empty-selection`. The last is a reason of the command, not of a function; when the baseline or the candidate is broken and no function is selected in the other, that is the reason of the command.
-- `counterexample.kind` is `behavior` for `body` and `own`, `input` for `domain` and `contract` for `guarantee` (§5).
+- `counterexample.kind` is `behavior` for `body` and `own`, `input` for `domain` and `contract` for `guarantee` (§5). Only `behavior` has `baseline` and `candidate`. `contract` has `result`, the value that the new promise allows: `{ "kind": "contract", "arguments": { "n": "4" }, "result": "5" }`.
+- `also-allows` has the arguments of an input that only the candidate allows: `{ "n": "9" }`. The human report has it for a `preserved` function; the line of another is about what failed.
 - `invalid-certificate` is never written as a refuted theorem: it has no counterexample, and the human report asks to report a fault of Flick.
 
 ## 8. Trust boundary
@@ -269,7 +281,6 @@ With `--diagnostics json` the same is one event of the stream on standard error:
 
 **What is not, and is open:**
 - **How an assumed clause is read** (item 2). The theorems that start from the obligations hold for clauses read over the integers, in wrapping arithmetic, or with a value only where each result is an `Int` (`exact`, `wraps` and `ranged` of `Contract/Run.lean`). None says which of them a comparison uses. The two theorems about certificates that join readings, `sameBody_of_accepted` and `Allows.exact`, are about `exact` and `ranged`, and say nothing of `wraps`.
-- **A method that a user wrote, in a clause.** The compiler refuses arithmetic there ([`proofs.md` §12](proofs.md#12-the-contracts-of-puretotalv2)). The checker of the model still reads the body of such a method as the clause itself, over the integers, and so accepts a contract that the compiler does not.
 - **The certificates of `domain` and `guarantee`.** For these two the theorems start from the obligation: that an accepted certificate shows it is not proved (#2227).
 - **`body` without the other obligations.** `sameBody_of_accepted` asks for `own` of both revisions and for `domain`. If one of them is `unproved`, a `proved` in `body` is not covered: a new body may have no value at an argument that only the old contract allows. `sameBody_of_statement` asks for less, that the new body has a value of its type wherever `P_old` holds.
 - **The making of the statement of `body`.** The model closes the bodies and builds the statement by its own functions (`Revision/Close.lean`, `Revision/Statement.lean`), and nothing is replayed from the compiler. In Rust the names of types that are not shared are strings, in the model numbers that a renaming keeps apart, and an unnamed parameter gets the name `_N`, which no source can write. That no declaration has two constructors of one name, and no function two parameters of one name, is checked before (`FLICK-R008`, `FLICK-S012`) and is a hypothesis (`Comparable`). A pair for which the statement is not made, for a lack of steps or a budget, is `incomplete` and outside the theorem, and so is the search for a difference.
