@@ -28,15 +28,17 @@ use super::item_views::{self, Kind, Takes, Version};
 use super::sections::{HEAP_PAGES, exports, globals, imports, index, memory};
 use super::select::HeapPlan;
 use super::types::{
-    self, TY_APPLY, TY_EMPTY, TY_ITEM, TY_NUMBER, TY_ORDER, TY_PICK, TY_PUT, TY_RELEASE, TY_RESET,
-    TY_REUSE, TY_SETTLE, TY_SORT, TY_SPLIT, TY_STRING, TY_UNIQUE, TY_WIDE, TYPES,
+    self, TY_APPLY, TY_EMPTY, TY_ITEM, TY_LITERAL, TY_NUMBER, TY_ORDER, TY_PICK, TY_PUT,
+    TY_RELEASE, TY_RESET, TY_REUSE, TY_SETTLE, TY_SORT, TY_SPLIT, TY_STRING, TY_UNIQUE, TY_WIDE,
+    TYPES,
 };
 use super::{
     FN_ADD, FN_ALLOC, FN_ANSWER, FN_APPEND, FN_BOX, FN_COPY, FN_EMPTY, FN_FIND, FN_FITS,
-    FN_FLATTEN, FN_ITEM, FN_JOIN, FN_LIST_ITEM, FN_LOG_CELL, FN_PICK, FN_PUT, FN_RELEASE,
-    FN_RESUME, FN_REUSE, FN_SETTLE, FN_SPLIT, FN_START, FN_STRING, FN_UNIQUE, FN_VERSION, FN_WIDE,
-    HeapContext, cells, comparers, equality, flat_items, flat_lists, item_calls, joins, lists,
-    objects, projects, resume, sorts, strings, wide,
+    FN_FLATTEN, FN_GATHER, FN_ITEM, FN_JOIN, FN_LIST_ITEM, FN_LITERAL, FN_LOG_CELL, FN_PICK,
+    FN_PLACES, FN_PUT, FN_RELEASE, FN_RESUME, FN_REUSE, FN_SET, FN_SETTLE, FN_SIZED, FN_SPLIT,
+    FN_START, FN_STRING, FN_UNIQUE, FN_VERSION, FN_WIDE, HeapContext, cells, comparers, equality,
+    flat_items, flat_lists, item_calls, joins, lists, literals, objects, projects, resume,
+    sorted_items, sorts, strings, wide,
 };
 use crate::flat_tables::sorted_tags;
 use crate::native::backend::RegionImage;
@@ -147,6 +149,7 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
         hot,
         heap: HeapContext {
             next_cache: first_cache,
+            literals: BTreeMap::new(),
             counting: &heap_plan.counting,
             making: &heap_plan.making,
             getters: &heap_plan.getters,
@@ -187,7 +190,8 @@ pub(crate) fn encode(heap_plan: &HeapPlan) -> Result<(RegionImage, Vec<Place>), 
     }
     let sort = sorting.map(|code| {
         let sort = sorts::sort(&mut ctx, code);
-        let (compare, stores) = comparers::compare(&heap_plan.comparers, &func_index_by_code);
+        let (compare, stores) =
+            comparers::compare(&heap_plan.comparers, &func_index_by_code, &versions);
         ctx.heap.stores += stores;
         calls.extend(&sort.calls);
         [compare, sort]
@@ -315,7 +319,7 @@ fn helpers(
 ) -> Vec<(u32, u32, Body)> {
     let [reading, changing] = [false, true].map(|changes| {
         (versions.iter())
-            .filter(|(kind, version)| kind.item && !kind.closure && version.changes == changes)
+            .filter(|(kind, version)| kind.is_applied() && version.changes == changes)
             .map(|(kind, _)| index(0, kind.code))
             .collect::<Vec<_>>()
     });
@@ -344,6 +348,11 @@ fn helpers(
         (FN_FLATTEN, TY_EMPTY, flat_lists::flattened()),
         (FN_PICK, TY_PICK, flat_items::pick()),
         (FN_COPY, TY_EMPTY, joins::copied()),
+        (FN_SIZED, TY_REUSE, lists::sized()),
+        (FN_SET, TY_PUT, flat_lists::set()),
+        (FN_PLACES, TY_EMPTY, sorted_items::places()),
+        (FN_GATHER, TY_APPLY, sorted_items::gathered()),
+        (FN_LITERAL, TY_LITERAL, literals::literal()),
         (
             FN_VERSION,
             TY_NUMBER,

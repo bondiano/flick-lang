@@ -19,6 +19,7 @@ use super::super::layout::{TAG_INT, TAG_MASK, TAG_PTR, TAG_SHIFT};
 use super::counts::{COUNT, NEW_POINTER, drop, is_new, push};
 use super::emit::{AUX, emit_expect_object, emit_expect_text, emit_has_tag, emit_tag, set_slot};
 use super::equality::emit_equal;
+use super::literals::number_of;
 use super::objects::{expect_pointer, give_up};
 use super::texts::op;
 use super::wide::{emit_wide, return_order};
@@ -291,29 +292,13 @@ pub(super) fn emit_return_after_bailout(em: &mut FnEmitter<'_, '_>) {
     em.pop_end();
 }
 
-/// The number the host knows the literal `text` by.
-pub(super) fn number_of(em: &mut FnEmitter<'_, '_>, text: &str) -> i64 {
-    let literals = &mut em.ctx.heap.host.literals;
-    let known = literals.iter().position(|known| known == text);
-    let at = known.unwrap_or_else(|| {
-        literals.push(text.to_owned());
-        literals.len() - 1
-    });
-    i64::try_from(at).expect("literals fit i64")
-}
-
 /// Sets `dst` to a new string, made by `op` of `operand`.
-pub(super) fn emit_string(em: &mut FnEmitter<'_, '_>, dst: usize, op: i32, operand: &I<'_>) {
+fn emit_string(em: &mut FnEmitter<'_, '_>, dst: usize, op: i32, operand: &I<'_>) {
     push_ops(em, &[I::I32Const(op)]);
     em.f.instruction(operand);
     push_ops(em, &[I::I64Const(0), I::Call(IMP_TEXT), I::Call(FN_STRING)]);
     set_slot(em, dst);
     emit_return_after_bailout(em);
-}
-
-pub(super) fn emit_literal(em: &mut FnEmitter<'_, '_>, dst: usize, text: &str) {
-    let literal = number_of(em, text);
-    emit_string(em, dst, op::LITERAL, &I::I64Const(literal));
 }
 
 pub(super) fn emit_show(em: &mut FnEmitter<'_, '_>, dst: usize, value: usize) {

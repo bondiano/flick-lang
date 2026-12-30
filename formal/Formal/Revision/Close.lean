@@ -7,7 +7,8 @@ import Formal.Revision.SameValue
 `closed.rs`: the definitions that a body reaches are closed one after another, each after those it
 names, and then the body. A data type that is not in the type of the function gets a name of its
 revision. `Term.close_closes` ties this to `Closes`, so that a run is carried over to the closed
-body; `merged_shares` and `merged_distinct` are about the declarations that both revisions bring.
+body; `declaring_shares` and `declaring_distinct` are about the declarations that both revisions
+bring.
 -/
 
 namespace Flick.Contract
@@ -215,45 +216,50 @@ theorem Reached.mono {ts us : List Ty} (h : ∀ d ∈ Ty.datasAll ts, d ∈ Ty.d
   | named hd => exact .named (h _ hd)
   | field _ hdecl hc he ih => exact .field ih hdecl hc he
 
-/-- The program of a statement: the declarations of the old revision with the names that its body
-has, those with the names that its clauses have, and those of the new revision. -/
-def merged (P Q : Program) (r c r' : Name → Name) : Program where
-  data := renamed r P.data ++ (renamed c P.data ++ renamed r' Q.data)
+/-- The declarations of several revisions, each with the names that they have in the statement. Of
+those with one name the first counts. -/
+def joined (parts : List ((Name → Name) × Program)) : List (Name × Decl) :=
+  parts.flatMap fun p => renamed p.1 p.2.data
 
-variable {Q : Program} {r c r' : Name → Name} {ts : List Ty}
+/-- A program that has these data types and nothing else. -/
+def declaring (parts : List ((Name → Name) × Program)) : Program where
+  data := joined parts
 
-theorem merged_decl {d : Name} : (merged P Q r c r').decl? d = ((renamed r P.data).lookup d).or
-    (((renamed c P.data).lookup d).or ((renamed r' Q.data).lookup d)) := by
-  simp only [Program.decl?, merged, List.lookup_append]
+variable {r : Name → Name} {T : Name → Prop} {parts : List ((Name → Name) × Program)}
 
-/-- The types that keep their names are declared as in the old revision. -/
-theorem merged_shares (hr : ∀ d e, r d = r e → d = e) (hT : ∀ d, Reached P ts d → r d = d) :
-    Shares P (merged P Q r c r') (Reached P ts) where
-  fields _ _ h hdecl _ hc _ he := .field h hdecl hc he
+/-- The types that keep their names are declared as the first revision does. -/
+theorem declaring_shares (hr : ∀ d e, r d = r e → d = e) (hT : ∀ d, T d → r d = d)
+    (hfields : ∀ d decl, T d → P.decl? d = some decl → ∀ c ∈ decl.ctors, ∀ e ∈ Ty.datasAll c.2,
+      T e) : Shares P (declaring ((r, P) :: parts)) T where
+  fields := hfields
   decl d decl hd h := by
     have := lookup_renamed hr d P.data
     rw [hT d hd, show P.data.lookup d = some decl from h, Option.map_some] at this
-    rw [merged_decl, this, Option.some_or]
-    refine congrArg some ?_
+    simp only [Program.decl?, declaring, joined, List.flatMap_cons, List.lookup_append, this,
+      Option.some_or, Option.some.injEq]
     have hctors : (decl.ctors.map fun c => (c.1, Ty.rens r c.2)) = decl.ctors := by
       refine (List.map_congr_left fun c hc => ?_).trans (List.map_id _)
-      rw [Ty.rens_same c.2 fun e he => hT e (.field hd h hc he)]; rfl
+      rw [Ty.rens_same c.2 fun e he => hT e (hfields d decl hd h c hc e he)]; rfl
     simp only [Decl.ren, hctors]
 
-theorem merged_distinct (hr : ∀ d e, r d = r e → d = e) (hc : ∀ d e, c d = c e → d = e)
-    (hr' : ∀ d e, r' d = r' e → d = e) (hP : P.Distinct) (hQ : Q.Distinct) :
-    (merged P Q r c r').Distinct := by
-  have key : ∀ {R : Program} {r : Name → Name} {d decl}, (∀ d e, r d = r e → d = e) →
-      R.Distinct → (renamed r R.data).lookup d = some decl → ∀ k ts us, (k, ts) ∈ decl.ctors →
-      (k, us) ∈ decl.ctors → ts = us := by
-    intro R r d decl hr hR h k ts us hts hus
-    obtain ⟨d, old, -, hold, rfl⟩ := of_lookup_renamed hr _ h
-    simp only [Decl.ren, List.mem_map, Prod.mk.injEq] at hts hus
-    obtain ⟨⟨k₁, ts⟩, hts, rfl, rfl⟩ := hts
-    obtain ⟨⟨k₂, us⟩, hus, rfl, rfl⟩ := hus
-    rw [hR d old hold _ _ _ hts hus]
-  intro d decl h
-  rw [merged_decl, Option.or_eq_some_iff, Option.or_eq_some_iff] at h
-  exact h.elim (key hr hP) fun h => h.2.elim (key hc hP) fun h => key hr' hQ h.2
+theorem of_lookup_joined {e : Name} {decl : Decl} : {parts : List ((Name → Name) × Program)} →
+    (∀ p ∈ parts, ∀ d e, p.1 d = p.1 e → d = e) → (joined parts).lookup e = some decl →
+    ∃ p ∈ parts, ∃ d old, e = p.1 d ∧ p.2.decl? d = some old ∧ decl = old.ren p.1
+  | [], _, h => by simp [joined] at h
+  | p :: parts, hp, h => by
+    simp only [joined, List.flatMap_cons, List.lookup_append, Option.or_eq_some_iff] at h
+    rcases h with h | ⟨-, h⟩
+    · exact ⟨p, .head _, of_lookup_renamed (hp p (.head _)) _ h⟩
+    · obtain ⟨q, hq, h⟩ := of_lookup_joined (fun q h => hp q (.tail _ h)) h
+      exact ⟨q, .tail _ hq, h⟩
+
+theorem declaring_distinct (hp : ∀ p ∈ parts, (∀ d e, p.1 d = p.1 e → d = e) ∧ p.2.Distinct) :
+    (declaring parts).Distinct := by
+  intro d decl h k ts us hts hus
+  obtain ⟨p, hmem, d, old, -, hold, rfl⟩ := of_lookup_joined (fun p h => (hp p h).1) h
+  simp only [Decl.ren, List.mem_map, Prod.mk.injEq] at hts hus
+  obtain ⟨⟨k₁, ts⟩, hts, rfl, rfl⟩ := hts
+  obtain ⟨⟨k₂, us⟩, hus, rfl, rfl⟩ := hus
+  rw [(hp p hmem).2 d old hold _ _ _ hts hus]
 
 end Flick.Contract

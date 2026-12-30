@@ -9,6 +9,8 @@ use std::path::{Component, Path, PathBuf};
 use flick_backend::command::{Argument, Descriptor, File, Invocation, Parameter, ValueKind};
 use flick_core::project;
 
+use crate::command::slashed;
+
 /// The bytes of input files one invocation may get.
 const BUDGET: u64 = 64 << 20;
 
@@ -58,14 +60,6 @@ pub(super) fn common_root(descriptor: &Descriptor, arguments: &[Argument], cwd: 
         }
     }
     root
-}
-
-/// `path` with `/` between its parts.
-pub(super) fn slashed(path: &Path) -> String {
-    let parts: Vec<String> = (path.components())
-        .map(|c| c.as_os_str().to_string_lossy().into_owned())
-        .collect();
-    parts.join("/")
 }
 
 /// The paths `patterns` names: each a path, `$name` for the values of the

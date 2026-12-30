@@ -18,7 +18,7 @@ use super::emit::{
 use super::flat_items::{emit_read_item_at, is_flat};
 use super::make::{emit_constructor, push_pointer};
 use super::slices::emit_rest;
-use super::{FN_FITS, FN_PUT};
+use super::{FN_FITS, FN_SET};
 
 /// Whether there is code for `kind` here.
 pub(super) const fn is_covered(kind: Intrinsic) -> bool {
@@ -174,18 +174,20 @@ fn emit_set(em: &mut FnEmitter<'_, '_>, args: &[u32]) {
     push_ops(em, &[I::LocalGet(index), I::I32WrapI64, I::LocalTee(l.at)]);
     push_ops(em, &[I::LocalGet(l.len), I::I32LtU]);
     em.push_if(BlockType::Empty);
-    push_ops(em, &[I::I32Const(1), I::LocalSet(l.second)]);
-    emit_item(em, &l, Some(l.second));
     push_ops(em, &is_flat(l.object));
     em.push_if(BlockType::Empty);
     push_ops(em, &[I::LocalGet(list), I::LocalGet(l.at)]);
-    push_ops(em, &[I::LocalGet(item), I::Call(FN_PUT), I::Drop]);
+    push_ops(em, &[I::LocalGet(item), I::Call(FN_SET), I::Drop]);
     em.push_else();
+    push_ops(em, &[I::LocalGet(l.object), I::LocalGet(l.at)]);
+    push_ops(em, &[I::I32Const(3), I::I32Shl, I::I32Add]);
+    push_ops(em, &[I::I64Load(mem0(FIRST_SLOT, 3)), I::LocalSet(l.item)]);
     emit_put(em, l.object, l.at, item);
+    em.drop_value(l.item);
     em.pop_end();
-    push_ops(em, &[I::LocalGet(l.item), I::LocalSet(item)]);
-    em.pop_end();
+    em.push_else();
     em.drop_value(item);
+    em.pop_end();
     em.f.instruction(&I::LocalGet(list));
     em.push_else();
     em.f.is_clean = is_clean;

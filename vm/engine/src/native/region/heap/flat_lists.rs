@@ -10,14 +10,14 @@ use wasm_encoder::{BlockType, Instruction as I, ValType};
 
 use super::super::body::Body;
 use super::super::layout::{TAG_MASK, TAG_PTR, TAG_SHIFT, mem0};
-use super::counts::{address, push};
+use super::counts::{address, drop, push};
 use super::emit::{AUX, FIRST_SLOT, SLOTS};
 use super::flat_items::{
     FIRST_ITEM, ITEM_HEADER, OWN_FLAGS, each_word, push_place, return_for_no_object, step,
     take_item_block,
 };
-use super::lists::{emit_new_empty, push_pointer_to, round_up, set_len};
-use super::{FN_ADD, FN_ALLOC, FN_BOX, FN_FITS, FN_RELEASE, FN_SPLIT, FN_START};
+use super::lists::{push_pointer_to, round_up, set_len};
+use super::{FN_ADD, FN_ALLOC, FN_BOX, FN_FITS, FN_RELEASE, FN_SIZED, FN_SPLIT, FN_START};
 
 const EMPTY: BlockType = BlockType::Empty;
 const NUMBER: BlockType = BlockType::Result(ValType::I32);
@@ -389,7 +389,21 @@ pub(super) fn put() -> Body {
         );
     });
     push(&mut f, &[I::LocalGet(at), I::I32Eqz, I::If(EMPTY)]);
-    emit_new_empty(&mut f, object);
+    push(
+        &mut f,
+        &[
+            I::LocalGet(item),
+            I::LocalGet(object),
+            I::I32Load(mem0(AUX, 2)),
+            I::Call(FN_SIZED),
+            I::LocalTee(object),
+            I::I32Eqz,
+            I::If(EMPTY),
+            I::I64Const(0),
+            I::Return,
+            I::End,
+        ],
+    );
     push_pointer_to(&mut f, object);
     push(
         &mut f,
@@ -416,6 +430,47 @@ pub(super) fn put() -> Body {
             I::End,
         ],
     );
+    f
+}
+
+/// Takes a flat list that nothing else has, the index of an item and a value that
+/// fits there. Puts the value in the place of the item and returns the list.
+pub(super) fn set() -> Body {
+    let (list, at, item) = (0, 1, 2);
+    let (object, from, end, scratch, value) = (3, 4, 5, 6, 7);
+    let mut f = Body::new(3, [(4, ValType::I32), (1, ValType::I64)]);
+    address(&mut f, list);
+    f.instruction(&I::LocalSet(object));
+    push_place(&mut f, object, at);
+    push(
+        &mut f,
+        &[
+            I::LocalTee(from),
+            I::LocalGet(object),
+            I::I32Load16U(mem0(SLOTS, 1)),
+            I::I32Const(3),
+            I::I32Shl,
+            I::I32Add,
+            I::LocalSet(end),
+        ],
+    );
+    let before = scratch;
+    each_word(&mut f, from, end, |f| {
+        push(
+            f,
+            &[
+                I::LocalGet(from),
+                I::I64Load(mem0(0, 3)),
+                I::LocalSet(value),
+            ],
+        );
+        drop(f, value, object, before);
+    });
+    address(&mut f, list);
+    f.instruction(&I::LocalSet(object));
+    f.instruction(&I::LocalGet(item));
+    push_place(&mut f, object, at);
+    push(&mut f, &[I::Call(FN_SPLIT), I::LocalGet(list), I::End]);
     f
 }
 

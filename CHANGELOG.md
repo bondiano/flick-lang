@@ -6,18 +6,28 @@ break programs.
 
 ## Unreleased
 
-- Release builds for the VM copy a generic function for the instances it is
-  called with. `List.sort` of records and tuples compares the fields
-  themselves, and native code sorts the whole list: 200,000 pairs take 0.1 s
-  instead of 6.0 s. Debug builds, the REPL and the browser still pass
-  dictionaries. See
-  [what runs as native code](docs/src/content/docs/handbook/vm-tiers.md#what-runs-as-native-code-and-what-stays-interpreted).
+- On Go a [local array](docs/src/content/docs/reference/regions.md#local-arrays)
+  keeps numbers and `Bool` in their own width: 1024 `UInt8` take 1 KB, not 16,
+  and 16,384 reads or writes 0.02 ms, not 2.4 to 5. A release build for JS does
+  so for 40 or more numbers of up to 4 bytes: 1 KB, not 8.
+- Release builds for the VM copy a generic function for each instance, so
+  native code sorts a list of records or tuples itself: 200,000 pairs take
+  0.1 s instead of 6.0 s. Debug builds, the REPL and the browser still pass
+  dictionaries.
+- On the VM, `==` on constructors without fields, as in `color == Red`, no longer
+  makes texts of their names: it is 3 times faster interpreted and 8 times in
+  native code. Native code makes the object of a text or `BigInt` literal at most
+  twice in a call: a loop that puts records with a literal into a list takes 27 ns
+  for each instead of 47.
 - Native code of the VM runs the arms of operations declared without `control`
-  itself: a loop that performs a million of them takes 0.36 s instead of 0.80 s,
-  and 0.15 s instead of 1.28 s with the state in a `Ref`. It installs handlers
+  itself: a million of them take 0.36 s instead of 0.80 s, and 0.15 s instead
+  of 1.28 s with the state in a `Ref`. It installs handlers
   and goes on after `resume` as well: a million `control` operations whose arms
   have work to do afterwards take 0.31 s instead of 1.25 s. See
   [what runs as native code](docs/src/content/docs/handbook/vm-tiers.md#what-runs-as-native-code-and-what-stays-interpreted).
+- `flick prove` proves a contract whose function calls a helper that builds or
+  takes apart a data type of its own. Before, it knew only the types that the
+  function or its clauses name, and refused the rest with `FLICK-T082`.
 - [`flick agent context`](docs/src/content/docs/reference/agents.md) prints
   the signatures, types, effects and direct dependencies of a module or of one
   declaration, without the bodies. It answers in a project with errors too and
@@ -66,19 +76,11 @@ break programs.
   (`FLICK-T148`). The caller needs no contract. Calls with unknown arguments
   still type-check, and `flick prove` checks them when proving the caller.
 - The new official package `machine` declares
-  [state machines](docs/src/content/docs/reference/machine.md). A `machine`
-  block with states, events and one rule for a pair gives types and a pure
-  `step`: the next state and the commands of an event, or why it is refused.
-  `model` is the machine for code that takes any, and `paths` has its requests
-  with the states they lead between: joining two that do not meet is a type
-  error. `flick inspect --emit machine` prints
-  [the rules](docs/src/content/docs/reference/machine.md#reading-the-rules) as
-  the compiler reads them. `.iface` files, now version 60, carry the graph of a
-  machine, and its rules when the block says `publish model`. Editors complete
-  and explain the names in a block.
-- A fetched package with plugin blocks is checked once, like any other, and
-  later builds do not read its sources. One whose plugin publishes names for
-  other modules is still read each time.
+  [state machines](docs/src/content/docs/reference/machine.md): a block with
+  states, events and rules gives types and a pure `step` to the next state
+  and its commands. Editors explain a block, and `flick inspect --emit machine`
+  prints its rules. `.iface` is version 60.
+- A fetched package with plugin blocks is checked once, as any other is.
 - `flick diff` reads the revision with the `std` and the other packages that
   its own `flick.toml` and lock name, not with the working tree's, and shows
   its errors as `v1.2.0:src/App.fl`. It runs no checkout hook, adds no git
@@ -168,9 +170,9 @@ break programs.
   them is a `Ref`. 10,000 rows are 25 objects in all and were 20,025. Native
   code reads and changes the fields in the list: a pass that changes a field of
   each row and sums them up is twice as fast, and a loop that reads a field of an
-  item found by `List.at` 1.7 times. `List.set` with a new record and `List.sort`
-  of such a list are 1.2 times slower, and interpreted code that goes through one
-  up to 1.2 times.
+  item found by `List.at` 1.7 times. Sorting 10,000 rows by a field is 1.5 times
+  faster, and they take 0.8 MB instead of 1.2. `List.set` with a new record is 1.25
+  times slower, and interpreted code that goes through such a list up to 1.2 times.
 - On the VM, native code calls a function that `List.fold_left`, `List.map` and
   the like are given directly when it is known there, with both arguments at
   once in a fold. A fold over numbers is 2.9 times faster. A call with an `if`

@@ -181,7 +181,8 @@ theorem compute_sound {P : Program} : {fuel : Nat} → {j : Job} → {v : Val} �
 /-! ## A call that breaks a contract -/
 
 mutual
-/-- `HasTy` for the values of a call: numbers, `Bool`s and data. -/
+/-- `HasTy` for the values of a call: numbers, `Bool`s and data. One of a type parameter may be
+any value. -/
 def Val.typed (P : Program) : Val → Ty → Bool
   | .int n, .int => decide (-2147483648 ≤ n ∧ n ≤ 2147483647)
   | .bool _, .bool | .unit, .unit => true
@@ -193,6 +194,7 @@ def Val.typed (P : Program) : Val → Ty → Bool
       match decl.ctors.lookup k with
       | none => false
       | some ts => e == d && n == ts.length && Val.typedAll P vs (Ty.insts decl.params args ts)
+  | _, .rigid _ => true
   | _, _ => false
 def Val.typedAll (P : Program) : List Val → List Ty → Bool
   | [], [] => true
@@ -245,12 +247,26 @@ theorem typedAll_sound {P : Program} : (vs : List Val) → (ts : List Ty) →
   | [], _ :: _, h | _ :: _, [], h => by simp [Val.typedAll] at h
 end
 
+/-- The arguments have the parameters' types, and each `require` is true of them. -/
+def allowed (P : Program) (fuel : Nat) (g : Spec) (vals : List Val) : Bool :=
+  let env := bindAll (g.params.map (·.1)) vals []
+  Val.typedAll P vals (g.params.map (·.2)) &&
+    g.requires.all fun r => (compute P fuel (.term .exact env r)).bind Val.bool? == some true
+
+theorem allowed_sound {P : Program} {fuel : Nat} {g : Spec} {vals : List Val}
+    (h : allowed P fuel g vals = true) : HasTys P vals (g.params.map (·.2)) ∧
+      ∀ r ∈ g.requires, Holds P (bindAll (g.params.map (·.1)) vals []) r := by
+  simp only [allowed, Bool.and_eq_true, List.all_eq_true, beq_iff_eq] at h
+  refine ⟨typedAll_sound _ _ h.1, fun r hmem => ?_⟩
+  obtain ⟨u, hu, hb⟩ := Option.bind_eq_some_iff.mp (h.2 r hmem)
+  obtain rfl := bool?_eq hb
+  exact compute_sound hu
+
 /-- The arguments are ones the contract allows, and an `ensure` is false of the result. -/
 def breaks (P : Program) (fuel : Nat) (g : Fn) (vals : List Val) : Bool :=
   let env := bindAll (g.params.map (·.1)) vals []
   let clause (t : Term) : Option Val := compute P fuel (.term .exact env t)
-  Val.typedAll P vals (g.params.map (·.2)) &&
-    g.requires.all (fun r => (clause r).bind Val.bool? == some true) &&
+  allowed P fuel g.toSpec vals &&
     match compute P fuel (.term .wraps env g.body) with
     | none => false
     | some v => g.ensures.any fun e =>
@@ -260,12 +276,9 @@ def breaks (P : Program) (fuel : Nat) (g : Fn) (vals : List Val) : Bool :=
 theorem breaks_sound {P : Program} {fuel : Nat} {g : Fn} {vals : List Val}
     (h : breaks P fuel g vals = true) : ¬ Meets P g := by
   intro hm
-  simp only [breaks, Bool.and_eq_true, List.all_eq_true, beq_iff_eq] at h
-  obtain ⟨⟨ht, hr⟩, h⟩ := h
-  obtain ⟨v, hrun, -, hens⟩ := hm vals (typedAll_sound _ _ ht) fun r hmem => by
-    obtain ⟨u, hu, hb⟩ := Option.bind_eq_some_iff.mp (hr r hmem)
-    obtain rfl := bool?_eq hb
-    exact compute_sound hu
+  simp only [breaks, Bool.and_eq_true] at h
+  obtain ⟨ha, h⟩ := h
+  obtain ⟨v, hrun, -, hens⟩ := hm vals (allowed_sound ha).1 (allowed_sound ha).2
   split at h
   · simp at h
   · next w hw =>

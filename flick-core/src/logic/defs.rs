@@ -7,7 +7,7 @@
 use std::iter::once;
 use std::rc::Rc;
 
-use flick_ir::{Dict, Expr, InstanceInfo, Item, ItemKind};
+use flick_ir::{Dict, Expr, InstanceInfo, Item, ItemKind, TypeDecl};
 
 use super::term::{Def, Refused, Term, term};
 use crate::source::Span;
@@ -16,6 +16,12 @@ use crate::source::Span;
 pub trait Program {
     fn item(&self, module: &str, name: &str) -> Option<&Item>;
     fn instance(&self, module: &str, name: &str) -> Option<(&InstanceInfo, &[(String, Expr)])>;
+
+    /// The declaration of a data type that a contract reaches through another
+    /// definition, or why the domain has none.
+    fn data(&self, _module: &str, name: &str) -> Result<&TypeDecl, String> {
+        Err(format!("the type `{name}` is outside the domain"))
+    }
 
     /// Whether some target runs code of its host in place of the definition,
     /// for a reader that has to know. A proof is about the definition.

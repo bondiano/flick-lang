@@ -41,6 +41,7 @@ use registry::{
 use super::run::{find_project, find_project_at};
 use crate::args::{CommandArguments, GlobalArguments};
 use crate::backends::Tool;
+use crate::command::slashed;
 use crate::{backends, report};
 
 /// The names of the core's commands, which no contributor may take.
@@ -246,7 +247,7 @@ fn invocation(
 ) -> Result<Invocation, String> {
     let root = &project.root;
     let sources =
-        (project.source_root().strip_prefix(root)).map_or_else(|_| String::new(), inputs::slashed);
+        (project.source_root().strip_prefix(root)).map_or_else(|_| String::new(), slashed);
     let mut pinned: Vec<command::Tool> = tools.iter().map(|t| plan::tool(&t.pin)).collect();
     for name in project.config.tools.get(id).into_iter().flatten() {
         if !pinned.iter().any(|t| &t.id == name) {

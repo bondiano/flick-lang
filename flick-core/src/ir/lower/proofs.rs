@@ -9,6 +9,8 @@ use super::{Expr, ExprKind, Item, ItemKind, Lit, Lower, Module};
 use crate::diagnostics::Diagnostic;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::diagnostics::Severity;
+#[cfg(feature = "contracts")]
+use crate::logic::contract::declaration;
 use crate::logic::{self, Failure};
 use crate::resolve;
 use crate::source::Span;
@@ -18,6 +20,8 @@ use crate::types::record as record_of;
 use crate::types::{GoalSyntax, GoalType, ProofInfo, Range, Typing, goal_syntax};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::types::{ProofEvidence, ProofStatus};
+#[cfg(feature = "contracts")]
+use flick_ir::TypeDecl;
 use flick_ir::{Dict, InstanceInfo};
 
 pub use certificates::replay_certificates;
@@ -776,5 +780,10 @@ impl logic::Program for Modules<'_, '_> {
             ItemKind::Instance { info, methods } => Some((info, methods)),
             _ => None,
         }
+    }
+
+    #[cfg(feature = "contracts")]
+    fn data(&self, module: &str, name: &str) -> Result<&TypeDecl, String> {
+        declaration(self.module(module), name)
     }
 }

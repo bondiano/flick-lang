@@ -38,3 +38,18 @@ class Eq a => Sample c a | c -> a =
   first : c -> a
   begins : c -> a -> Bool
   let begins xs x = first xs == x
+
+// nor is it in the type a value without a signature gets
+type Reader input output = Reader { read : input -> output }
+
+then_read : (middle -> output) -> Reader input middle -> Reader input output
+let then_read change (Reader reader) =
+  let read value = change (reader.read value)
+  Reader { read }
+
+let count_phase = Reader { read = ({ phase = _ }) } |> then_read .phase
+
+counted : Int
+let counted =
+  match count_phase with
+  | Reader reader -> reader.read 1

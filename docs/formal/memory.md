@@ -623,7 +623,9 @@ can be used any number of times. After insertion:
 - `Record` consumes its values in written label order; `Field` borrows its
   receiver and returns an owned value by label. A tagged constructor's
   implicit `_tag` yields its full nominal identity string; a record's actual
-  `_tag` remains an ordinary field, with no synthetic string allocation;
+  `_tag` remains an ordinary field, with no synthetic string allocation. The
+  comparison that the compiler writes for two constructors without fields reads
+  no `_tag`: it is `Same` or `NotSame` of the values themselves;
 - `FieldSlot object label slot` has the same ownership and lookup semantics as
   `Field object label`. The slot hints at the label’s position in VM storage.
   Reference and the Lean model erase the hint. The Engine reads that position when

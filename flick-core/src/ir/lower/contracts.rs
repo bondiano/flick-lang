@@ -31,6 +31,8 @@ mod reading;
 
 pub use checked::CheckedContract;
 pub use reading::Reading;
+#[cfg(all(test, feature = "native-project"))]
+pub(crate) use reading::replayed::Replayed;
 
 /// One function's contract, lowered on demand with the function's parameters in
 /// scope.
@@ -548,4 +550,4 @@ fn extract_ensure(
 }
 
 #[cfg(test)]
-mod replay_tests;
+pub(crate) mod replay_tests;

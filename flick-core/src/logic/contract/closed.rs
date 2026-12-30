@@ -161,7 +161,9 @@ pub(super) fn bind<'a>(
     })
 }
 
-/// The program of terms that name no definition.
+/// The program of terms that name no definition. It declares no data type
+/// either: one that is missing in the data of such a term is refused, and never
+/// read as that of another revision.
 pub(super) struct Nothing;
 
 impl Program for Nothing {

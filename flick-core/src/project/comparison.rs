@@ -11,6 +11,7 @@ use super::{Compiled, Definitions};
 use crate::iface::{Decl, Interface};
 use crate::types::{ModuleSignature, written};
 
+mod captures;
 mod identity;
 mod outcome;
 mod pairs;
@@ -20,6 +21,8 @@ pub use outcome::{
     Compared, Gives, Obligations, Outcome, Reason, Refusal, Shows, Side, Status, Witness, compare,
     overall,
 };
+#[cfg(test)]
+pub(crate) use pairs::replay::Taken;
 pub use pairs::{Own, Pairs};
 
 /// One revision of the project.

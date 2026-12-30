@@ -534,10 +534,14 @@ fields of an item that a `for` loop or `List.at` finds, also in the branches
 after it. An item that is needed as a whole, to be kept or passed on, gets an
 object of its own then. 10,000 records are 25 objects instead of 20,025, and a
 pass that changes a field of each and sums them up takes half the time it takes
-with an object for each. `List.set` with a new record and `List.sort` take 1.2
-times longer, as they make objects for a time, and without native code work on
-such lists takes up to 1.2 times longer (2026-12-29). Records with a `Ref` in a
+with an object for each. `List.sort_by` moves the fields once, when the order is
+known, and takes a third less time. `List.set` with a new record takes 1.25 times
+longer, as that record is an object for a moment, and without native code work on
+such lists takes up to 1.2 times longer (2026-12-30). Records with a `Ref` in a
 field stay objects, as what changes in them is in the `Ref`.
+
+A text or `BigInt` literal is an object too. Native code makes it at most twice in
+a call, however often the call comes back to it.
 
 These stay in the interpreter:
 

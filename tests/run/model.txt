@@ -26,6 +26,8 @@ codegen/local_generic
 codegen/bounded_buffer
 codegen/implicit_regions
 codegen/local_array
+codegen/local_array_long
+codegen/local_array_packed
 stdlib/map_proven
 stdlib/mutable_array
 stdlib/index_proven
