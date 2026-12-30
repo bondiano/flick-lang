@@ -1,0 +1,14 @@
+---
+source: flick-core/tests/compiler/traces/attempts.rs
+expression: found
+---
+its outcome
+  conforms: 1 turns, 0 rejected, 1 commands, 1 sent, 0 late, open []
+one that comes twice
+  differs in line 5, turn 2, no rule: an outcome
+    recorded `Loaded` taken as the outcome of attempt a
+    expected it is late: it has its outcome already
+one more than it asks for
+  differs in line 2, turn 0, no rule: a command
+    recorded attempt a runs command 2 of turn 0
+    expected that turn asked for no such command

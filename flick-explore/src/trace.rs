@@ -124,8 +124,19 @@ pub fn check(machine: &Machine, trace: &Trace) -> Checked {
         seen: Seen::default(),
         occurrences: Vec::new(),
     };
-    let ended = trace
-        .in_order()
+    let started = match Explored::Machine(machine).asked() {
+        Ok(commands) => {
+            checker.seen.commands = commands.len();
+            checker.ask(&commands);
+            Ok(())
+        }
+        Err(why) => Err(Verdict::Incomplete {
+            line: 1,
+            why: format!("the start of the machine cannot be read: {}", why.what),
+        }),
+    };
+    let ended = started
+        .and_then(|()| trace.in_order())
         .and_then(|()| (trace.lines.iter()).try_for_each(|(n, line)| checker.line(*n, line)));
     let last = trace.lines.last().map_or(1, |(number, _)| *number);
     let incomplete = |why: String| Verdict::Incomplete { line: last, why };
@@ -380,21 +391,26 @@ impl Checker<'_> {
                 let own = own == Some(*place);
                 (asked.outcomes).after(self.machine, now, commands, own);
             }
-            for (command, n) in commands.iter().zip(1..) {
-                let name = match command {
-                    Term::Con(con, _) => con.name.clone(),
-                    _ => unreachable!("a command is a constructor"),
-                };
-                let asked = Asked {
-                    command: command.clone(),
-                    attempt: None,
-                    came: false,
-                    outcomes: Awaited::new(self.machine, now.0, now.1, name),
-                };
-                self.asked.insert((self.turn, n), asked);
-            }
+            self.ask(commands);
         }
         Ok(())
+    }
+
+    /// The machine asked for these in this turn, or at its start.
+    fn ask(&mut self, commands: &[Term]) {
+        for (command, n) in commands.iter().zip(1..) {
+            let Term::Con(con, _) = command else {
+                unreachable!("a command is a constructor");
+            };
+            let name = con.name.clone();
+            let asked = Asked {
+                command: command.clone(),
+                attempt: None,
+                came: false,
+                outcomes: Awaited::new(self.machine, &self.state, &self.view, name),
+            };
+            self.asked.insert((self.turn, n), asked);
+        }
     }
 
     /// Whether a recorded value is what the machine has there.
