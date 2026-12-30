@@ -1,0 +1,100 @@
+# Changelog of the VM in Flick 0.6
+
+The VM part of the [changelog](CHANGELOG.md).
+
+## Unreleased
+
+- Release builds for the VM copy a generic function for each instance, so
+  native code sorts a list of records or tuples itself: 200,000 pairs take
+  0.1 s instead of 6.0 s. Debug builds, the REPL and the browser still pass
+  dictionaries.
+- On the VM, `==` on constructors without fields, as in `color == Red`, no longer
+  makes texts of their names: it is 3 times faster interpreted and 8 times in
+  native code. Native code makes the object of a text or `BigInt` literal at most
+  twice in a call: a loop that puts records with a literal into a list takes 27 ns
+  for each instead of 47.
+- Native code of the VM runs the arms of operations declared without `control`
+  itself: a million of them take 0.36 s instead of 0.80 s, and 0.15 s instead
+  of 1.28 s with the state in a `Ref`. It installs handlers
+  and goes on after `resume` as well: a million `control` operations whose arms
+  have work to do afterwards take 0.31 s instead of 1.25 s. See
+  [what runs as native code](docs/src/content/docs/handbook/vm-tiers.md#what-runs-as-native-code-and-what-stays-interpreted).
+- The VM leaves no objects behind when a program runs out of fuel or memory in
+  a record update, a finalizer, a handler of a failure, a generator, a fold
+  over a `HashRing` or `Trie`, or a function such as `List.unzip`. The leak
+  report of the Engine counted nothing in such runs; now it does.
+- Native code of the VM calls the right function in a loop whose body picks
+  one of several, as in `let apply = if doubles then (* 2) else other`. It
+  could call the first of them on every turn. 0.5.0 has this error too.
+- Native code of the VM works on the
+  [objects of its heap](docs/src/content/docs/reference/vm.md) in place, also
+  in the browser. It no longer copies arguments and results, and the 64 MiB it
+  could use before are not a limit any more. `flick_vm::sandbox` therefore has
+  no `NATIVE_REGION_ARENA_LIMIT`.
+- Functions that raise typed errors, catch them with `try` or compute with
+  `BigInt` also run as native code of the VM.
+- So do functions that read and write `Ref`, and the loops of functions that
+  perform effects, when the turns of a loop perform none. The
+  [handbook](docs/src/content/docs/handbook/vm-tiers.md) lists what stays
+  interpreted.
+- The VM keeps a list of any length in one block of its heap, so native code
+  works on long lists too. It left those of more than 65,533 items to the
+  interpreter.
+- A program in an `.fvm` image runs as fast as from its source. The branches of
+  a loop and `List.get` with `Option.with_default` were slower in an image.
+- The VM makes native code only for functions that something still calls. Almost
+  half of them had become a part of their callers.
+- Where native code of the VM cannot go on, the interpreter continues from the
+  same place. It used to run the whole call again.
+- A task that computes runs as native code of the VM while others wait for their
+  turn. It used to go to the interpreter as soon as there was another task.
+- The VM compiles native code on up to four threads, so programs reach it
+  sooner.
+- Comprehensions and `List.map` run as native code of the VM.
+- `flick run --target vm`, `flick test --target vm` and `flick-vm run` start at
+  once and compile native code only for a program that runs for long. A function
+  also runs as native code up to the first thing that native code does not cover,
+  as when one rare branch of it prints.
+  So does a function given to `List.fold_left`, `List.sort_by` and the like when
+  the code that calls them is interpreted.
+- A loop of a VM program that leaves native code every few turns, as to print,
+  goes back to native code after each time. It used to stay interpreted unless
+  it had run natively for long: with 32 turns in between it is four times faster.
+- A task that a session runs in steps, as under the debugger, can be paused in a
+  long native loop. It only came back at the end of the loop. After a hot swap
+  such a task gets native code again. It used to stay interpreted.
+- On the VM, a loop that keeps a hash or flags in a variable with `Int.bit_xor`,
+  `Int.shift_left` and the like runs in native code to its end. It used to go on
+  in the interpreter.
+- On the VM, `List.set` changes a list in place when nothing else has it. It
+  used to copy the list each time. `List.map` does so too, with the list and the
+  records in it: a pass over 10,000 rows makes no new objects for them and is
+  four times faster.
+- On the VM, a list of records, of tuples or of values of a type with one
+  constructor [keeps their fields side by side](docs/src/content/docs/handbook/vm-tiers.md),
+  without an object for each item, if an item has up to 8 fields and none of
+  them is a `Ref`. 10,000 rows are 25 objects in all and were 20,025. Native
+  code reads and changes the fields in the list: a pass that changes a field of
+  each row and sums them up is twice as fast, and a loop that reads a field of an
+  item found by `List.at` 1.7 times. Sorting 10,000 rows by a field is 1.5 times
+  faster, and they take 0.8 MB instead of 1.2. `List.set` with a new record is 1.25
+  times slower, and interpreted code that goes through such a list up to 1.2 times.
+- On the VM, native code calls a function that `List.fold_left`, `List.map` and
+  the like are given directly when it is known there, with both arguments at
+  once in a fold. A fold over numbers is 2.9 times faster. A call with an `if`
+  in an argument makes no closures any more.
+- A Rust host that embeds the VM can take the
+  [lease of a buffer pool slot](docs/src/content/docs/reference/vm.md#rust-embedding-api-flick_vmembed)
+  and work with the slot by itself. The slot stays taken until
+  `complete_lease`, also when the program stops waiting or closes the arena.
+  `EmbedValue` and `EmbedError` have a new variant each.
+- The VM no longer stops on a list of exactly 65,534 items, or overwrites the
+  object after it.
+- The VM compares values nested deeper than its stack, such as a chain of
+  50,000 links, instead of crashing. This also holds for the list functions
+  of `std` over such values and for a deep value that a program returns.
+- On the VM, `timeout` stops a task that computes without a pause, also when
+  its code already runs natively. Such a task could hang the program.
+- The VM frees what a layer gives when the program also answers the same
+  operation in a `try`. Before, each `Layer.run` left an object in memory, so
+  a long-running program grew.
