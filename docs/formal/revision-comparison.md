@@ -286,6 +286,8 @@ With `--diagnostics json` the same is one event of the stream on standard error:
 | all | `compared_contracts` | the same without `body`: whatever the new body returns has what the old contract promises |
 | all | `Pair.compared` | the same of a pair that the compiler lowered and compared, with its certificates and without the hypotheses below: a check decides them |
 | all | `Pair.asks_sound` | if the check passes, the questions the model makes of the pair are those the compiler asked |
+| **own** | `Inhabited.of_allowed` | arguments at which each `require` evaluates to `true` are allowed, so the contract allows some |
+| **own** | `not_inhabited_of_never`, `not_inhabited_of_vacuous` | the contract allows none: if the checker accepts that a function whose value is always `false` promises `true` under the same `require` clauses, which is what the compiler asks, or if it reports that no path reaches the body |
 | **domain** | `domain_of_statement` | an accepted statement shows it, if the contract of each revision is accepted. `domain_of_premised` asks less of the new one: that its clauses are admitted where the old ones are true |
 | **guarantee** | `guarantee_of_statement` | an accepted statement shows it, if the `ensure` clauses of both revisions are admitted for any result: the new ones where `P_old` is true, the old ones where `P_old` and `Q_new` are |
 | **domain** | `domain_of_same` | clauses of the same code that reach only what is unchanged need no certificate. The two contracts are accepted, and the arguments may have functions in them. For `guarantee` it is `Unchanged.promises`, for values without functions |
@@ -307,6 +309,8 @@ With `--diagnostics json` the same is one event of the stream on standard error:
 - **The hypotheses hold** (`Pair.check`): `Comparable`, `Separate` and `Free`.
 
 Refused there: `domain` with the sides swapped and `guarantee` without the new promise, each because it is another question, because the certificate does not fit it, and because it is false at arguments written by hand; and the certificate of one obligation offered for another.
+
+**An impossible `P_old`.** `compared` is about the arguments that `P_old` allows. If it allows none, `compared` says nothing, and `domain`, `guarantee` and `body` hold of any new function (`says_nothing`). So the command asks for it apart and answers `empty-domain`. Each of the five replayed pairs allows some arguments (`formal/FormalCert/Revision.lean`, with values written by hand). For its own witness the compiler does not evaluate the clauses: the checker accepts that they are true of it.
 
 **How a clause is read** (item 2). The comparison reads clauses over the integers (`exact` of `Contract/Run.lean`), those it assumes and those it has to show. §3 has the rule. The range of a result is an obligation of a body alone. So `require (x + 1 > x)` is true of every `Int`, the largest among them. What a clause calls is a function of the program, and computes as the program does. The certificates show the obligations in this reading, and `sameBody_of_accepted` also for clauses that have a value only where each result is an `Int`.
 

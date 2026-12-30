@@ -96,7 +96,7 @@ impl<'d> Gen<'_, 'd> {
             | StorageOp::ArrayLength
             | StorageOp::ArrayLoad { .. }
             | StorageOp::ArrayStore { .. }
-            | StorageOp::ArrayToList { .. } => self.local_array(storage),
+            | StorageOp::ArrayToList { .. } => self.local_array(expr, storage),
             StorageOp::SlotLength
             | StorageOp::SlotLoad { .. }
             | StorageOp::SlotStore { .. }

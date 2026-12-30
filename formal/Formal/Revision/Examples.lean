@@ -1,6 +1,7 @@
 import Formal.Omega.Range
 import Formal.Revision.Bools
 import Formal.Revision.Decide
+import Formal.Revision.Inhabited
 
 /-!
 # What each obligation finds alone
@@ -132,6 +133,32 @@ theorem changed_result : ¬ SameBody a {} {} consume ignored := fun h =>
 theorem moved_boundary : ¬ SameBody a {} {} consume moved := fun h =>
   not_run (v := .int 1) rfl (by simp)
     (h [.int 0, .int 0] (.int 0) (consume_allows (by decide) rfl) (run rfl))
+
+/-! ## Whether any arguments are allowed -/
+
+/-- Some stock and a part of it. -/
+theorem consume_inhabited : Inhabited .exact {} consume.toSpec :=
+  .of_allowed (fuel := 9) (vals := [.int 1, .int 1]) rfl
+
+/-- `x`, for `4 <= x` and `x <= 2`. -/
+def nobody : Fn := func [.int] [.cmp .le (.int 4) (.var 0), .cmp .le (.var 0) (.int 2)]
+  [nonnegative] (.var 0)
+
+/-- The two clauses contradict each other. -/
+def clash : Leaf := .omega (.derive [.comb [(2, 1), (3, 1)]] (.absurd 4))
+
+/-- **No path reaches the body**, so no arguments are allowed. -/
+theorem nobody_vacuous : checkFn (Program.known {} 9 []) 9 nobody (.dead clash) = .ok .vacuous ∧
+    ¬ Inhabited .exact {} nobody.toSpec :=
+  have h : checkFn (Program.known {} 9 []) 9 nobody (.dead clash) = .ok .vacuous := rfl
+  ⟨h, not_inhabited_of_vacuous (known_of Rules.program_sound (by simp)) h⟩
+
+/-- **The question of the compiler shows it too**, also where the certificate finds the
+contradiction only behind the body and the answer is not `vacuous`. -/
+theorem nobody_never : checkFn (Program.known {} 9 []) 9 nobody.never (.leaf clash) = .ok .reached ∧
+    ¬ Inhabited .exact {} nobody.toSpec :=
+  have h : checkFn (Program.known {} 9 []) 9 nobody.never (.leaf clash) = .ok .reached := rfl
+  ⟨h, not_inhabited_of_never (known_of Rules.program_sound (by simp)) h⟩
 
 /-! ## Equal results hide a range that was left -/
 

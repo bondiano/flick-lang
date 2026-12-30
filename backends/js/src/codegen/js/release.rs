@@ -20,9 +20,12 @@ fn allows_worker(item: &Item) -> bool {
 
 /// The name and worker shape `name$n` a top-level `item` exports in release
 /// when the module exports it: a function of at least one value parameter and
-/// at least two JS parameters total (`dicts + arity >= 2`) whose value stages
-/// before the last are pure.
-pub fn exported_worker(item: &Item) -> Option<(&str, Worker)> {
+/// at least two JS parameters total (`dicts + arity >= 2`, or one and the
+/// typed array of `layout`) whose value stages before the last are pure.
+pub fn exported_worker<'a>(
+    item: &'a Item,
+    layout: &dyn Fn(&str) -> Option<usize>,
+) -> Option<(&'a str, Worker)> {
     if !allows_worker(item) {
         return None;
     }
@@ -48,12 +51,15 @@ pub fn exported_worker(item: &Item) -> Option<(&str, Worker)> {
         ),
         _ => return None,
     };
-    (arity >= 1 && dicts + arity >= 2 && before_last_pure).then_some((
+    let layout = layout(name);
+    let total = dicts + arity + usize::from(layout.is_some());
+    (arity >= 1 && total >= 2 && before_last_pure).then_some((
         name.as_str(),
         Worker {
             dicts,
             arity,
             raw_callbacks,
+            layout,
         },
     ))
 }
@@ -62,11 +68,12 @@ pub fn exported_worker(item: &Item) -> Option<(&str, Worker)> {
 /// bridged foreigns on `rt` never expose an unbridged `$u<n>` worker (#1070).
 pub fn exported_worker_for<'a>(
     item: &'a Item,
+    layout: &dyn Fn(&str) -> Option<usize>,
     rt: bool,
     bridge: EffectBridge,
     foreign_spec: &dyn Fn(&str) -> String,
 ) -> Option<(&'a str, Worker)> {
-    let (name, mut worker) = exported_worker(item)?;
+    let (name, mut worker) = exported_worker(item, layout)?;
     if worker.raw_callbacks.is_some()
         && let ItemKind::Foreign(f) = &item.kind
         && !foreign::unbridged_callback_foreign(f, rt, bridge, foreign_spec)
@@ -84,6 +91,7 @@ pub fn exported_worker_for<'a>(
 pub(super) fn workers(
     module: &str,
     items: &[Item],
+    takes_layout: &dyn Fn(&str) -> bool,
     exported: &dyn Fn(&str) -> bool,
     exported_shape: &dyn Fn(&str) -> Option<(usize, usize)>,
 ) -> HashMap<String, (usize, usize, bool)> {
@@ -94,7 +102,7 @@ pub(super) fn workers(
     items
         .iter()
         .filter_map(|item| {
-            let (name, dicts, arity) = worker_candidate(item)?;
+            let (name, dicts, arity) = worker_candidate(item, takes_layout)?;
             let by_shape = calls.get(name);
             let refs = by_shape.map_or(0, |b| b.values().sum::<usize>());
             let full = by_shape.and_then(|b| b.get(&(dicts, arity))).copied();
@@ -111,7 +119,10 @@ pub(super) fn workers(
         .collect()
 }
 
-fn worker_candidate(item: &Item) -> Option<(&str, usize, usize)> {
+fn worker_candidate<'a>(
+    item: &'a Item,
+    takes_layout: &dyn Fn(&str) -> bool,
+) -> Option<(&'a str, usize, usize)> {
     if !allows_worker(item) {
         return None;
     }
@@ -135,7 +146,8 @@ fn worker_candidate(item: &Item) -> Option<(&str, usize, usize)> {
         ),
         _ => return None,
     };
-    (arity >= 1 && dicts + arity >= 2 && before_last_pure).then_some((name, dicts, arity))
+    let total = dicts + arity + usize::from(takes_layout(name));
+    (arity >= 1 && total >= 2 && before_last_pure).then_some((name, dicts, arity))
 }
 
 /// For each value of `module`, how often it is named with each `(dicts, args)`
