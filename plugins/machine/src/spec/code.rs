@@ -120,12 +120,13 @@ impl Code<'_, Spec> {
         for con in own.iter().rev() {
             self.b.at(con.span);
             let function = self.name(&format!("{module}.{}", self.text(*con)));
-            let made = match arguments.is_empty() {
-                true => function,
-                false => self.b.expr(Expr::Apply {
+            let made = if arguments.is_empty() {
+                function
+            } else {
+                self.b.expr(Expr::Apply {
                     function,
                     arguments,
-                }),
+                })
             };
             arguments = vec![made];
         }

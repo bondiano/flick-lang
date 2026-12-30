@@ -100,7 +100,7 @@ pub enum Finding {
     /// This run never comes to where it has to.
     Waits(Wait),
     /// The machine cannot decide this input.
-    Unsettled(Unsettled),
+    Unsettled(Box<Unsettled>),
 }
 
 impl Finding {
@@ -327,14 +327,14 @@ impl Searcher<'_, '_, '_> {
                 inside,
                 fault: Some(fault),
                 ..
-            }) => Finding::Unsettled(Unsettled {
+            }) => Finding::Unsettled(Box::new(Unsettled {
                 way: self.way(&of.shown, of.from.as_ref()),
                 shown: of.shown.clone(),
                 channel: *channel,
                 input: given.clone(),
                 inside,
                 fault,
-            }),
+            })),
             Ok(followed) if !followed.known => Finding::Inconclusive(format!(
                 "`{given}` in `{}` runs more than {} rules, and none of the states it comes to is there twice",
                 Shown(&of.shown),

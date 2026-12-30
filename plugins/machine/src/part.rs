@@ -3,6 +3,8 @@
 
 use flick_plugin::{Block, Compiler, Diagnostic, Hole, Span, Token, TokenKind};
 
+use crate::read::no_clause;
+
 /// A constructor a clause declares and the types of its fields.
 pub struct Case {
     pub name: Token,
@@ -223,7 +225,7 @@ impl<'b> Part<'b> {
                     && word.kind == TokenKind::Ident
                     && starts_line(self.block, word.span.start)
                 {
-                    return refuse(crate::read::no_clause(self.text(*word)), word.span);
+                    return refuse(no_clause(self.text(*word)), word.span);
                 }
                 types.push(field.parsed("a type", |start, end| compiler.parse_type(start, end))?);
                 fields = more;

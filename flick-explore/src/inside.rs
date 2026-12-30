@@ -1,6 +1,8 @@
 //! The single rules that one input runs in a machine with internal events,
 //! and why such an input may come to no decision.
 
+use std::mem;
+
 use flick_spec::{Channel, End, Term, Unsupported};
 use serde::{Deserialize, Serialize};
 
@@ -50,7 +52,7 @@ pub enum Fault {
     /// After the last rule more events wait than the `queue` of the machine.
     QueueFull { queue: usize },
     /// The machine refuses the first event that waits after the last rule.
-    EventRefused { event: Term, reason: Term },
+    EventRefused { event: Box<Term>, reason: Box<Term> },
     /// More rules run than the `microsteps` of the machine.
     StepsExceeded { microsteps: usize },
     /// The rules from this one on run again and again: the last one leads to
@@ -85,7 +87,7 @@ impl Explored<'_> {
             let mut inside = Vec::new();
             for step in found.steps {
                 let after = Moment::new(machine, &step.state)?;
-                let shown = std::mem::replace(&mut before, after.shown.clone());
+                let shown = mem::replace(&mut before, after.shown.clone());
                 let rule = self.transition(step.channel, &shown, &step.input);
                 inside.push(Inner {
                     channel: step.channel,
@@ -101,14 +103,18 @@ impl Explored<'_> {
             let fault = match found.end {
                 End::Again(at) => Some(Fault::Cycle { again: at + 2 }),
                 End::Unknown => None,
-                _ if found.over => Some(Fault::StepsExceeded {
-                    microsteps: chart.microsteps,
-                }),
+                _ if found.over => {
+                    inside.truncate(chart.microsteps + 1);
+                    Some(Fault::StepsExceeded {
+                        microsteps: chart.microsteps,
+                    })
+                }
                 End::Settled => None,
                 End::QueueFull => Some(Fault::QueueFull { queue: chart.queue }),
-                End::EventRefused(reason) => {
-                    first().map(|event| Fault::EventRefused { event, reason })
-                }
+                End::EventRefused(reason) => first().map(|event| Fault::EventRefused {
+                    event: event.into(),
+                    reason: reason.into(),
+                }),
             };
             Ok(Followed {
                 inside,

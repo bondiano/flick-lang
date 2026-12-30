@@ -19,8 +19,9 @@ pub fn start(block: &Block, machine: &Machine) -> Option<String> {
         return None; // in a terminal state nothing is entered
     };
     let at = machine.entered(block, machine.path(place));
-    let waiting = at.iter().flat_map(|i| walk.of_state(*i, true)).collect();
-    walk.drain(at, waiting, walk.limits.microsteps - 1).err()
+    let entered = at.iter().flat_map(|i| walk.of_state(*i, true));
+    let waiting: Vec<_> = entered.collect();
+    walk.drain(&at, &waiting, walk.limits.microsteps - 1).err()
 }
 
 /// Whether every input of every state comes to an end within the limits.
@@ -98,7 +99,7 @@ impl<'a> Walk<'a> {
                 continue;
             };
             let (to, kept) = self.machine.moved(self.block, from, next);
-            self.after(from, to, kept, asks, &[], left)?;
+            self.after(from, &to, kept, asks, &[], left)?;
         }
         Ok(())
     }
@@ -107,7 +108,7 @@ impl<'a> Walk<'a> {
     fn after(
         &mut self,
         from: &[usize],
-        to: Vec<usize>,
+        to: &[usize],
         kept: usize,
         asks: &'a [Ask],
         waiting: &[&'a str],
@@ -121,10 +122,10 @@ impl<'a> Walk<'a> {
         for place in &to[kept..] {
             waiting.extend(self.of_state(*place, true));
         }
-        self.drain(to, waiting, left)
+        self.drain(to, &waiting, left)
     }
 
-    fn drain(&mut self, at: Vec<usize>, waiting: Vec<&'a str>, left: usize) -> Result<(), String> {
+    fn drain(&mut self, at: &[usize], waiting: &[&'a str], left: usize) -> Result<(), String> {
         let Some((event, rest)) = waiting.split_first() else {
             return Ok(());
         };
@@ -138,24 +139,24 @@ impl<'a> Walk<'a> {
             let most = self.limits.microsteps;
             return Err(format!("`{event}` may still wait after {most} rules"));
         }
-        if !self.seen.insert((at.clone(), waiting.clone(), left)) {
+        if !self.seen.insert((at.to_vec(), waiting.to_vec(), left)) {
             return Ok(());
         }
         if self.seen.len() > MOMENTS {
             return Err("its rules may go too many ways to follow".into());
         }
-        let (rules, sure) = self.rules(&at, event);
+        let (rules, sure) = self.rules(at, event);
         if !sure
             || rules
                 .iter()
                 .any(|rule| matches!(rule.outcome, Outcome::Reject(_)))
         {
-            return Err(format!("`{event}` may be refused in {}", self.shown(&at)));
+            return Err(format!("`{event}` may be refused in {}", self.shown(at)));
         }
         for rule in rules {
             if let Outcome::Accept { next, asks } = &rule.outcome {
-                let (to, kept) = self.machine.moved(self.block, &at, next);
-                self.after(&at, to, kept, asks, rest, left - 1)?;
+                let (to, kept) = self.machine.moved(self.block, at, next);
+                self.after(at, &to, kept, asks, rest, left - 1)?;
             }
         }
         Ok(())

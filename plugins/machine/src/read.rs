@@ -161,30 +161,8 @@ pub fn read(block: &Block, compiler: &mut dyn Compiler) -> Read<Machine> {
         let expected = "expected a clause of the machine: `state`, `event`, `on` or another";
         return refuse(unsupported(stray).unwrap_or(expected), stray.here());
     }
+    placed(&clauses)?;
     let of = |word: &'static str| (clauses.iter()).filter(move |(w, _)| *w == word);
-    for word in [
-        "data",
-        "limits",
-        "initial",
-        "command",
-        "event",
-        "internal",
-        "reason",
-        "terminal",
-        "otherwise",
-        "publish",
-    ] {
-        if let Some((_, second)) = of(word).nth(1) {
-            return refuse(format!("the machine already has `{word}`"), second.word);
-        }
-    }
-    for word in ["entry", "exit"] {
-        if let Some((_, part)) = of(word).next() {
-            let message =
-                format!("`{word}` stands in the braces of a state, as `state Open {{ … }}`");
-            return refuse(message, part.word);
-        }
-    }
     let mut found = Vec::new();
     for (_, part) in of("state") {
         states::declared(*part, None, compiler, &mut found)?;
@@ -214,23 +192,7 @@ pub fn read(block: &Block, compiler: &mut dyn Compiler) -> Read<Machine> {
     };
     let mut completions = Vec::new();
     for (_, part) in of("completion") {
-        let (command, rest) = part.con("the command the completions are of")?;
-        known(
-            block,
-            &commands.iter().collect::<Vec<_>>(),
-            command,
-            "command",
-        )?;
-        let Some(rest) = rest.after("=") else {
-            return refuse(
-                "expected `=` and the completions of the command",
-                rest.here(),
-            );
-        };
-        completions.push(Completion {
-            command,
-            cases: rest.cases(compiler)?,
-        });
+        completions.push(completion(*part, &commands, compiler)?);
     }
     let (mut states, bodies): (Vec<State>, Vec<_>) = found.into_iter().unzip();
     let (mut own, mut rules) = (Vec::new(), Vec::new());
@@ -282,19 +244,67 @@ pub fn read(block: &Block, compiler: &mut dyn Compiler) -> Read<Machine> {
         publish: publish.transpose()?.is_some(),
     };
     check::check(block, &machine)?;
-    // a chart has more than one function, and each binds the data by a word
-    // of the user's
-    if let Some(data) = machine.data.as_ref().filter(|_| machine.is_chart()) {
-        let word = block.text_of(data.word);
-        for token in block
-            .tokens
-            .iter()
-            .filter(|t| block.text_of(t.span) == word)
-        {
-            (compiler.parse_pat(token.span.start, token.span.end)).map_err(|d| vec![d])?;
+    data_words(block, &machine, compiler)?;
+    Ok(machine)
+}
+
+/// Refuses a clause that stands there twice, or not in a state.
+fn placed(clauses: &[(&'static str, Part<'_>)]) -> Read<()> {
+    let of = |word: &'static str| (clauses.iter()).filter(move |(w, _)| *w == word);
+    for word in [
+        "data",
+        "limits",
+        "initial",
+        "command",
+        "event",
+        "internal",
+        "reason",
+        "terminal",
+        "otherwise",
+        "publish",
+    ] {
+        if let Some((_, second)) = of(word).nth(1) {
+            return refuse(format!("the machine already has `{word}`"), second.word);
         }
     }
-    Ok(machine)
+    for word in ["entry", "exit"] {
+        if let Some((_, part)) = of(word).next() {
+            let message =
+                format!("`{word}` stands in the braces of a state, as `state Open {{ … }}`");
+            return refuse(message, part.word);
+        }
+    }
+    Ok(())
+}
+
+/// What `completion Commit = CommitConfirmed | …` declares.
+fn completion(part: Part<'_>, commands: &[Case], compiler: &mut dyn Compiler) -> Read<Completion> {
+    let (command, rest) = part.con("the command the completions are of")?;
+    let commands: Vec<_> = commands.iter().collect();
+    known(part.block, &commands, command, "command")?;
+    let Some(rest) = rest.after("=") else {
+        return refuse(
+            "expected `=` and the completions of the command",
+            rest.here(),
+        );
+    };
+    Ok(Completion {
+        command,
+        cases: rest.cases(compiler)?,
+    })
+}
+
+/// A chart has more than one function, and each binds the data by a word of
+/// the user's.
+fn data_words(block: &Block, machine: &Machine, compiler: &mut dyn Compiler) -> Read<()> {
+    let Some(data) = machine.data.as_ref().filter(|_| machine.is_chart()) else {
+        return Ok(());
+    };
+    let word = block.text_of(data.word);
+    for token in (block.tokens.iter()).filter(|t| block.text_of(t.span) == word) {
+        (compiler.parse_pat(token.span.start, token.span.end)).map_err(|d| vec![d])?;
+    }
+    Ok(())
 }
 
 impl Rule {
@@ -453,14 +463,14 @@ fn rule(
     compiler: &mut dyn Compiler,
 ) -> Read<Rule> {
     let (head, _) = part.split(|_, t| matches!(part.text(t), "when" | "->"));
-    let named = |cases: &[&Case]| {
+    let is_first = |cases: &[&Case]| {
         let first = head.tokens.first().map(|t| part.text(*t));
         (cases.iter()).any(|case| Some(part.text(case.name)) == first)
     };
     let (source, from) = part.split_at("+");
     let of_state = within.filter(|_| head.split_at("+").1.tokens.is_empty());
     let from = match (of_state, from.after("+")) {
-        _ if head.split_at("+").1.tokens.is_empty() && named(&names.states) => {
+        _ if head.split_at("+").1.tokens.is_empty() && is_first(&names.states) => {
             return refuse(no_clause("always"), head.here());
         }
         (Some(_), _) => part,
@@ -535,20 +545,20 @@ fn asks(mut part: Part<'_>, names: &Names<'_>, compiler: &mut dyn Compiler) -> R
     let mut asks = Vec::new();
     loop {
         let at = part.here().start;
-        let (raises, rest) = match (part.after("emit"), part.after("raise")) {
+        let (tells, rest) = match (part.after("emit"), part.after("raise")) {
             (Some(rest), _) => (false, rest),
             (_, Some(rest)) => (true, rest),
             _ => return Ok(asks),
         };
         let (value, more) = rest.split(|_, t| is_ask(part.text(t)));
-        let raised = if raises {
+        let raised = if tells {
             let (event, _) = value.con("an internal event after `raise`")?;
             known(part.block, &names.internal, event, "internal event")?;
             Some(event)
         } else {
             None
         };
-        let what = if raises {
+        let what = if tells {
             "an internal event after `raise`"
         } else {
             "a command after `emit`"

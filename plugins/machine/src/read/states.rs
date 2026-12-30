@@ -1,5 +1,7 @@
 //! The states a `state` clause declares, and those in the braces of a state.
 
+use std::iter::successors;
+
 use flick_plugin::{Block, Compiler, Span, TokenKind};
 
 use super::{Ask, Machine, Names, Next, Rule, asks, clause, rule, spans, unsupported};
@@ -163,8 +165,7 @@ impl Machine {
 
     /// The states around `place` and itself, the outermost first.
     pub fn path(&self, place: usize) -> Vec<usize> {
-        let mut path: Vec<usize> =
-            std::iter::successors(Some(place), |i| self.states[*i].parent).collect();
+        let mut path: Vec<usize> = successors(Some(place), |i| self.states[*i].parent).collect();
         path.reverse();
         path
     }
