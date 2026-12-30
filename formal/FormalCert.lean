@@ -12,3 +12,4 @@ import FormalCert.Gen.Contract
 import FormalCert.Gen.Revision
 import FormalCert.Gen.Induction
 import FormalCert.Induction
+import FormalCert.Revision
