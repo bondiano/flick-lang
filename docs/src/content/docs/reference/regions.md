@@ -505,7 +505,9 @@ around the lease, such as the `Ok` of `acquire`, so
 [`@no_alloc`](../syntax/#functions-that-do-not-allocate) counts it. Refusing
 with `Exhausted` takes no slot memory either. A copy is made by `copy_out`, by
 every lease a program hands to a function of its embedding host, and by a host
-that writes back with `complete_lease`.
+that writes back with `complete_lease`. On Go, code that knows the element type
+reads and writes a slot or an arena buffer in Go's own type: a loop over a slot
+that is lent allocates nothing.
 
 ```flick
 # import Arena

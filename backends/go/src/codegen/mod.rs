@@ -128,6 +128,7 @@ mod single_fiber;
 mod slot_ops;
 mod slot_opt_derive;
 mod slot_opt_ops;
+mod slot_typed;
 mod sources;
 mod stmt;
 mod storage;

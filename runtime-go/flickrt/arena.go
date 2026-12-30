@@ -42,7 +42,7 @@ func ArenaMake(fb *Fiber, _ Value) Value {
 		panic(Defect{"arena owner is closed"})
 	}
 	a := &arena{}
-	o.arenas = append(o.arenas, a.close)
+	o.arenas = append(o.arenas, a)
 	o.mu.Unlock()
 	return a
 }

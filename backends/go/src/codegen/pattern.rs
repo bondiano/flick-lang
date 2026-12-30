@@ -135,8 +135,9 @@ impl<'a> Gen<'a> {
                     }
                     Rep::Tagged | Rep::Unboxed => {}
                 }
+                let ty = subject_ty.filter(|_| c.rep == Rep::Unboxed);
                 for arg in args {
-                    self.test(arg, subject, None, t);
+                    self.test(arg, subject, ty.clone(), t);
                 }
             }
             Pat::Con(c, args) => self.tagged(c, args, subject, subject_ty, t),
