@@ -1,6 +1,7 @@
 //! `flick build --target vm`: compiles modules to standalone `.fvm` VM images
 //! or self-contained Quickbin executables (`--exe`).
 
+use std::collections::HashMap;
 use std::{env, slice};
 
 use flick_backend::ArtifactKind;
@@ -14,10 +15,11 @@ use flick_vm::runtime::{Runtime, Service};
 use flick_vm::sandbox::SandboxConfig;
 
 use super::descriptor::{parse_exec_tier, parse_sandbox_config};
-use super::{RuntimeBinary, extensions, lower, static_areas};
+use super::{RuntimeBinary, extensions, lower};
 use crate::artifact::Artifact;
 use crate::commands::build::{BuildPlan, Emission};
 use crate::sources::FsHost;
+use crate::static_areas;
 use crate::timings;
 
 fn executable_name(entry_name: &str) -> String {
@@ -227,7 +229,13 @@ fn encode_image(
         .iter()
         .map(|m| m.declarations.as_ref())
         .collect();
-    let areas = static_areas::of(&lowered.program, &compilation.modules);
+    let declared: HashMap<_, _> = static_areas::declared(&compilation.modules).collect();
+    let areas = (lowered.program.globals.iter())
+        .filter_map(|global| {
+            let key = (global.name.module.clone(), global.name.name.clone());
+            Some((global.name.clone(), *declared.get(&key)?))
+        })
+        .collect();
     timings::timed("vm image encode", || {
         let image = build_static_image(lowered.program, interfaces.to_vec(), entry, lowered.root)
             .and_then(|img| img.with_declaration_foreign_schemes(&declarations))

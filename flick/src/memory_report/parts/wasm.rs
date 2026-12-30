@@ -95,7 +95,7 @@ impl Sizes {
 }
 
 /// An unsigned LEB128 number at the start of `bytes`.
-fn number(bytes: &mut &[u8]) -> Option<u64> {
+pub(super) fn number(bytes: &mut &[u8]) -> Option<u64> {
     let mut value = 0u64;
     for shift in (0..64).step_by(7) {
         let (&byte, rest) = bytes.split_first()?;

@@ -17,6 +17,11 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   [`BufferPool`](docs/src/content/docs/reference/regions.md) allocates nothing
   and is 2 to 3 times faster. A lease that was returned is refused when it is
   returned again, also after its slot was lent to another holder.
+- `FLICK_MEMORY=run.json` makes a Go program write what its run took: objects,
+  heap, arenas and static areas. `flick build --memory-report`
+  [shows it](docs/src/content/docs/reference/codegen.md#what-is-known-about-memory-on-go)
+  for that very file, with the Go compiler, its settings and every
+  `Static.area`. A `Buffer.Stack` gives one error there, not several.
 - [`flick prove --against <rev>`](docs/src/content/docs/handbook/verified-refactoring.md)
   proves that a function accepts, promises and returns what it did in a Git
   revision, or names an input that differs.
