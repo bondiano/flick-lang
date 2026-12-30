@@ -1,6 +1,6 @@
 ---
 title: "Командная строка"
-source_hash: "2043d670b3462f18"
+source_hash: "d2a782ebd945460e"
 ---
 
 `flick` — исполняемый файл с командами компилятора. Все команды принимают
@@ -135,15 +135,15 @@ App.Trip.check_route -> App.Trip.first -> let assert (App.Trip:6)
 
 Если при сборке возникает ошибка `FLICK-P013` с сообщением
 `generation: ran out of its fuel`, увеличьте бюджет генератора. Например,
-для сборки в профиле `release` можно выделить 30 млрд единиц.
+для сборки в профиле `release` можно выделить 150 млрд единиц.
 
 ```sh
-flick build --profile release --backend-fuel 30000000000
+flick build --profile release --backend-fuel 150000000000
 ```
 
 Команды `build`, `run`, `dev`, `test` и `inspect --emit output` принимают
 `--backend-fuel <n>` (положительное целое число). Флаг переопределяет
-`build.backend-fuel` из `flick.toml`. По умолчанию Wasmtime выделяет 10 млрд
+`build.backend-fuel` из `flick.toml`. По умолчанию Wasmtime выделяет 50 млрд
 единиц на каждый вызов `generate`, включая повторный вызов для проверки
 детерминизма. Бюджеты предварительной проверки, плагинов и памяти остаются
 прежними. Флаг `--fuel` у `flick/vm` ограничивает выполнение самой программы.
