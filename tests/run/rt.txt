@@ -104,6 +104,7 @@ codegen/known_contexts
 codegen/known_defaults
 codegen/known_failure
 codegen/known_instances
+codegen/unboxed_scalar
 codegen/unpack_dictionary
 codegen/let_assert
 codegen/let_else
