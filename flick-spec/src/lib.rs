@@ -10,8 +10,10 @@
 //! The crate reads no source and runs no program. Code whose meaning a term
 //! cannot say stays in the description as [`Unsupported`], with its place.
 
+mod chart;
 mod decide;
 mod graph;
+mod layout;
 mod literal;
 mod machine;
 mod read;
@@ -19,12 +21,14 @@ mod system;
 mod term;
 mod text;
 
+pub use chart::{Chart, End, Inside, Microstep};
 pub use decide::Decision;
 pub use graph::{Accepted, Completion, Graph, Phase, Transition};
 pub use machine::{Case, Channel, Machine, Outcome, Rule, declared, machine, reached};
 pub use read::Reader;
 pub use system::System;
 pub use term::{Con, Given, Place, Term, Unsupported};
+pub use text::Path;
 
 /// The version of what the terms of a description mean. It changes when the
 /// same description would be read as another machine.
@@ -32,6 +36,9 @@ pub const SEMANTICS: u32 = 1;
 
 /// The kind of `@label` that marks the type of a machine.
 pub const LABEL: &str = "machine";
+
+/// The kind of `@label` that marks the type of the single rules of a machine.
+pub const CHART_LABEL: &str = "chart";
 
 /// The kind of `@label` that marks the type of a system.
 pub const SYSTEM_LABEL: &str = "system";

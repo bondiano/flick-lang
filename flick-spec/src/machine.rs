@@ -3,22 +3,28 @@
 //!
 //! A value of the marked type is a constructor over a record of
 //!
-//! - `model`, a constructor over a record of `initial`, `step` and `observe`
+//! - `model`, a constructor over a record of `initial`, `asked`, `step` and
+//!   `observe`
 //! - `complete`, the decision on what became of a command
 //! - `settles`, the name of the command a completion is of
 //! - `publish`, whether another package may read the bodies
 //!
 //! and the arguments of the type are the types of the state, the event, the
 //! completion, the command, the reason and what `observe` gives, in this
-//! order. `observe` gives a record whose `phase` is a part of the state.
+//! order. `observe` gives a record whose `phase` is a part of the state. A
+//! phase whose one field is of a type of the phase's own name has the phases
+//! of that type inside it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use flick_ir::{ConstructorDecl, IrType, ItemKind, Lit, Span, TypeDecl, TypeRef};
 use serde::{Deserialize, Serialize};
 
+use crate::chart::Chart;
+use crate::layout::{Layout, kept};
 use crate::read::Reader;
 use crate::term::{Con, Given, Place, Term, Unsupported};
+use crate::text::Path;
 
 /// How an input reaches the machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -28,6 +34,8 @@ pub enum Channel {
     Event,
     /// What became of a command: only what ran it may say so.
     Completion,
+    /// What the machine tells itself while it decides one of the others.
+    Internal,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,16 +51,32 @@ pub struct Machine {
     /// module that declares it.
     pub types: Vec<(String, TypeDecl)>,
     pub initial: Term,
+    /// The commands that the machine asks for when it starts.
+    #[serde(default = "none", skip_serializing_if = "is_none")]
+    pub asked: Term,
     /// What the machine shows of the state it is given.
     pub observe: Term,
-    /// The phases in the order of their declaration.
+    /// The phases in the order of their declaration. One inside another is
+    /// `Open.Dirty`, and the one around it is none.
     pub phases: Vec<String>,
     /// The command each completion is of.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub settles: BTreeMap<String, String>,
     pub rules: Vec<Rule>,
+    /// The single rules inside the decisions, where one may run several.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chart: Option<Chart>,
     /// Whether another package may read the terms.
     pub publish: bool,
+}
+
+/// No commands and no events.
+pub const fn none() -> Term {
+    Term::List(Vec::new())
+}
+
+pub fn is_none(term: &Term) -> bool {
+    matches!(term, Term::List(items) if items.is_empty())
 }
 
 /// What the machine decides on one input in one phase.
@@ -74,6 +98,9 @@ pub struct Case {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub when: Vec<Term>,
     pub outcome: Outcome,
+    /// What a single rule tells the machine itself.
+    #[serde(default = "none", skip_serializing_if = "is_none")]
+    pub raised: Term,
     /// Where the source gives the outcome.
     #[serde(skip)]
     pub at: Place,
@@ -91,9 +118,15 @@ pub enum Outcome {
     Unsupported(Unsupported),
 }
 
-/// Reads the machine that `name` of `module` is. An error says what of the
-/// machine as a whole has no description.
-pub fn machine(reader: &mut Reader<'_>, module: &str, name: &str) -> Result<Machine, Unsupported> {
+/// Reads the machine that `name` of `module` is. `chart` is the module and the
+/// name of the value that holds its single rules, when there is one. An error says what of the machine as a whole
+/// has no description.
+pub fn machine(
+    reader: &mut Reader<'_>,
+    module: &str,
+    name: &str,
+    chart: Option<(&str, &str)>,
+) -> Result<Machine, Unsupported> {
     let (ty, at) = declared(reader, module, name)
         .ok_or_else(|| missing("a machine whose type the program does not say", None))?;
     let [state, event, completion, command, reason, view] = &ty[..] else {
@@ -102,8 +135,8 @@ pub fn machine(reader: &mut Reader<'_>, module: &str, name: &str) -> Result<Mach
     reader.refresh();
     let parts = reader.global(module, name, at).part_of_one();
     let model = parts.clone().field("model").part_of_one();
-    let [initial, step, observe] =
-        ["initial", "step", "observe"].map(|label| model.clone().field(label));
+    let [initial, asked, step, observe] =
+        ["initial", "asked", "step", "observe"].map(|label| model.clone().field(label));
     let complete = parts.clone().field("complete");
     let observe = reader.apply(observe, Term::Given(Given::State), at);
     let phase = match observe.clone().field("phase") {
@@ -138,29 +171,18 @@ pub fn machine(reader: &mut Reader<'_>, module: &str, name: &str) -> Result<Mach
         }
     }
 
-    let mut rules = Vec::new();
-    for phase in &layout.phases {
-        let from = layout.state(phase);
-        for (channel, decide, input) in [
+    let rules = layout.rules(
+        reader,
+        &[
             (Channel::Event, &step, event),
             (Channel::Completion, &complete, completion),
-        ] {
-            for made in constructors(reader, input) {
-                let given = parts_of(&Term::Given(Given::Input), &made);
-                let input = Term::Con(made.0.clone(), given);
-                let decision = reader.decide(decide.clone(), from.clone(), input, at);
-                let mut cases = Vec::new();
-                layout.cases(decision, Vec::new(), &mut cases);
-                rules.push(Rule {
-                    phase: phase.0.name.clone(),
-                    channel,
-                    input: made.0.name,
-                    cases,
-                });
-            }
-        }
-    }
-    let types = [state, event, completion, command, reason, view];
+        ],
+        at,
+    );
+    let chart = chart.map(|(module, name)| Chart::new(reader, &layout, module, name));
+    let chart = chart.transpose()?;
+    let mut types = vec![state, event, completion, command, reason, view];
+    types.extend(chart.iter().map(|chart| &chart.internal));
     Ok(Machine {
         state: state.clone(),
         event: event.clone(),
@@ -170,14 +192,12 @@ pub fn machine(reader: &mut Reader<'_>, module: &str, name: &str) -> Result<Mach
         view: view.clone(),
         types: reached(reader, &types),
         initial: kept(initial, Place(Some(at))),
+        asked: kept(asked, Place(Some(at))),
         observe: kept(observe, Place(Some(at))),
-        phases: layout
-            .phases
-            .iter()
-            .map(|(con, _)| con.name.clone())
-            .collect(),
+        phases: layout.names(),
         settles,
         rules,
+        chart,
         publish: parts.field("publish") == Term::Lit(Lit::Bool(true)),
     })
 }
@@ -186,12 +206,9 @@ impl Machine {
     /// The phase the machine starts in.
     pub fn initial_phase(&self) -> Option<&str> {
         let shown = self.observe.clone().given(Given::State, &self.initial);
-        let Term::Con(con, _) = shown.field("phase") else {
-            return None;
-        };
-        (self.phases.iter())
-            .find(|phase| **phase == con.name)
-            .map(String::as_str)
+        let name = Path(&shown.field("phase")).to_string();
+        let phase = self.phases.iter().find(|phase| **phase == name);
+        phase.map(String::as_str)
     }
 
     /// The constructors of one of the types the machine reaches.
@@ -210,6 +227,7 @@ impl Machine {
     /// The first code of the machine that no term says.
     pub fn unsupported(&self) -> Option<&Unsupported> {
         (self.initial.unknown())
+            .or_else(|| self.asked.unknown())
             .or_else(|| self.observe.unknown())
             .or_else(|| {
                 (self.rules.iter()).find_map(|rule| rule.cases.iter().find_map(Case::unsupported))
@@ -228,10 +246,11 @@ impl Case {
             Outcome::Rejected(reason) => reason.unknown(),
             Outcome::Unsupported(why) => Some(why),
         })
+        .or_else(|| self.raised.unknown())
     }
 }
 
-fn missing(what: &str, at: Option<Span>) -> Unsupported {
+pub fn missing(what: &str, at: Option<Span>) -> Unsupported {
     Unsupported {
         what: what.into(),
         at: Place(at),
@@ -265,7 +284,7 @@ pub fn declared(reader: &Reader<'_>, module: &str, name: &str) -> Option<(Vec<Ty
 }
 
 /// The constructors of a type, each with the number of its fields.
-fn constructors(reader: &Reader<'_>, ty: &TypeRef) -> Vec<(Con, usize)> {
+pub fn constructors(reader: &Reader<'_>, ty: &TypeRef) -> Vec<(Con, usize)> {
     let IrType::Named { module, name, .. } = &**ty else {
         return Vec::new();
     };
@@ -283,116 +302,8 @@ fn constructors(reader: &Reader<'_>, ty: &TypeRef) -> Vec<(Con, usize)> {
         .collect()
 }
 
-fn parts_of(value: &Term, (con, fields): &(Con, usize)) -> Vec<Term> {
+pub fn parts_of(value: &Term, (con, fields): &(Con, usize)) -> Vec<Term> {
     (0..*fields).map(|i| value.clone().part(con, i)).collect()
-}
-
-/// Where a state holds its phase.
-struct Layout {
-    made: (Con, usize),
-    index: usize,
-    phases: Vec<(Con, usize)>,
-}
-
-impl Layout {
-    fn new(reader: &Reader<'_>, state: &TypeRef, (made, index): (Con, usize)) -> Option<Self> {
-        let IrType::Named { module, name, .. } = &**state else {
-            return None;
-        };
-        let [of] = &reader.declaration(module, name)?.constructors[..] else {
-            return None;
-        };
-        let phases = constructors(reader, of.fields.get(index)?);
-        (!phases.is_empty()).then_some(Self {
-            made: (made, of.fields.len()),
-            index,
-            phases,
-        })
-    }
-
-    /// The given state, when its phase is this one.
-    fn state(&self, phase: &(Con, usize)) -> Term {
-        let mut fields = parts_of(&Term::Given(Given::State), &self.made);
-        let held = parts_of(&fields[self.index], phase);
-        fields[self.index] = Term::Con(phase.0.clone(), held);
-        Term::Con(self.made.0.clone(), fields)
-    }
-
-    /// The cases of a decision, one for each way its conditions go.
-    fn cases(&self, decision: Term, when: Vec<Term>, out: &mut Vec<Case>) {
-        let under = |condition: Term| {
-            let mut when = when.clone();
-            when.push(condition);
-            when
-        };
-        let (outcome, at) = match decision {
-            Term::If(test, yes, no) => {
-                self.cases(*yes, under((*test).clone()), out);
-                return self.cases(*no, under(test.negated()), out);
-            }
-            Term::Con(con, fields) => match (con.name.as_str(), &fields[..]) {
-                ("Accepted", [state, commands]) => {
-                    match state.clone().part(&self.made.0, self.index) {
-                        Term::If(test, ..) => {
-                            for holds in [true, false] {
-                                let state = state.clone().branch(&test, holds);
-                                let commands = match test.unknown() {
-                                    Some(_) => commands.clone(),
-                                    None => commands.clone().assume(&test, holds),
-                                };
-                                let way = Term::Con(con.clone(), vec![state, commands]);
-                                let test = (*test).clone();
-                                let test = if holds { test } else { test.negated() };
-                                self.cases(way, under(test), out);
-                            }
-                            return;
-                        }
-                        Term::Con(phase, _) => {
-                            let outcome = Outcome::Accepted {
-                                phase: phase.name,
-                                state: kept(state.clone(), con.at),
-                                commands: kept(commands.clone(), con.at),
-                            };
-                            (outcome, con.at)
-                        }
-                        other => (unread(&other), con.at),
-                    }
-                }
-                ("Rejected", [reason]) => (Outcome::Rejected(kept(reason.clone(), con.at)), con.at),
-                _ => (unread(&Term::Con(con.clone(), fields)), con.at),
-            },
-            other => (
-                unread(&other),
-                other.unknown().map_or_else(Place::default, |why| why.at),
-            ),
-        };
-        let when = when.into_iter().map(|term| kept(term, at)).collect();
-        out.push(Case { when, outcome, at });
-    }
-}
-
-/// The term, when a file can hold it. Readers of JSON stop at 128 levels, and
-/// a rule of an interface stands at the 11th. A function has no form there.
-fn kept(term: Term, at: Place) -> Term {
-    let term = term.rebuilt(&mut |term| match term {
-        Term::Function(_) => Some(Term::Unsupported(Unsupported {
-            what: "a function as a part of a value".into(),
-            at,
-        })),
-        _ => None,
-    });
-    if term.levels() > 110 {
-        return Term::Unsupported(Unsupported {
-            what: "a value or a condition of too many nested steps".into(),
-            at,
-        });
-    }
-    term
-}
-
-fn unread(term: &Term) -> Outcome {
-    let why = term.unknown().cloned();
-    Outcome::Unsupported(why.unwrap_or_else(|| missing("a decision that is not known", None)))
 }
 
 /// The declarations of `types` and of the types their values hold.

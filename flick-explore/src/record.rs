@@ -6,14 +6,16 @@
 //! evidence. A reader that did not make the file must still run it again on
 //! the machine and the spec, since a file can say anything.
 
-use flick_spec::{Given, Reader, SEMANTICS, Term};
+use flick_spec::{Channel, Reader, Term};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::claim::{Claim, Form};
 use crate::explored::Explored;
+use crate::inside::{Fault, Inner};
 use crate::search::{Finding, Met, Search, Stop, asked, waits};
-use crate::spec::{Property, Rule, Spec, Where, is_like};
+use crate::spec::{Property, Rule, Spec, is_like};
 use crate::steps::{Step, walk};
 use crate::trace::{Difference, Seen};
 
@@ -50,83 +52,6 @@ pub struct Record {
     pub at: Option<At>,
 }
 
-/// What the evidence is about.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Claim {
-    pub machine: Subject,
-    /// What the machine is checked in as a part, when it is not checked alone.
-    pub system: Option<Subject>,
-    pub property: Statement,
-    /// What no run is taken to put off for ever, where the property is of runs.
-    pub fairness: Vec<Fairness>,
-    /// The version of what a description of a machine means.
-    pub semantics: u32,
-    pub assumptions: Vec<Assumption>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Subject {
-    pub module: String,
-    pub name: String,
-    /// Of what it does. None when it calls code that has no address, and then
-    /// the claim is about no other build.
-    pub digest: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Statement {
-    pub module: String,
-    pub spec: String,
-    pub name: String,
-    pub form: Form,
-    /// Of what the condition says of the values it gets.
-    pub digest: Option<String>,
-}
-
-/// A `fairness` clause.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Fairness {
-    pub action: String,
-    pub strong: bool,
-    /// Of what it says of an input.
-    pub digest: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Form {
-    /// It holds in every state.
-    EveryState,
-    /// It holds of every accepted input.
-    EveryStep,
-    /// Every run comes to such a state.
-    Eventually,
-    /// After such a state every run comes to another such one.
-    LeadsTo,
-    /// Some action leads on from every state where something has to happen.
-    NoDeadlock,
-    /// The machine decides every input of one recorded run as the program did.
-    RecordedRun,
-}
-
-/// What the machine is taken to be used like.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Assumption {
-    /// Any outcome of any command may come in any state, once or more often.
-    AnyCompletionAnyTime,
-    /// The actions of the system are all that its parts and what is around
-    /// them can do.
-    ActionsTellAll,
-    /// The adapter wrote what the program did, in that order, and marked what
-    /// it left out.
-    AdapterTellsAll,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
@@ -155,6 +80,17 @@ pub enum Evidence {
         again: Option<usize>,
         /// Why it does what is fair, for each clause.
         fairness: Vec<Met>,
+    },
+    /// After these steps the machine cannot decide this input, since its
+    /// internal events come to no good end.
+    Unsettled {
+        steps: Vec<Step>,
+        channel: Channel,
+        input: Term,
+        /// The rules that run for it, one after another. Those past the limit
+        /// of the machine show where they would lead.
+        inside: Vec<Inner>,
+        fault: Fault,
     },
     /// No state that was reached is one that the property starts in, so it
     /// says nothing of this machine.
@@ -213,137 +149,6 @@ pub struct At {
     pub column: u32,
 }
 
-impl Claim {
-    /// The claim that `property` holds of a machine, which may be a part of a
-    /// system. `of` is the name of its spec, with the digest of all that the
-    /// spec says.
-    pub fn new(
-        (machine, system): (Subject, Option<Subject>),
-        (of, spec): (&Subject, &Spec),
-        property: &Property,
-        reader: &mut Reader<'_>,
-    ) -> Claim {
-        let assumed = match system {
-            None => Assumption::AnyCompletionAnyTime,
-            Some(_) => Assumption::ActionsTellAll,
-        };
-        let mut fairness = Vec::new();
-        if matches!(property.rule, Rule::Eventually(_) | Rule::LeadsTo(..)) {
-            fairness.extend(spec.fairness.iter().map(|fair| Fairness {
-                action: fair.name.clone(),
-                strong: fair.strong,
-                digest: said(&reader.holds(&fair.takes, vec![Term::Given(Given::State)])),
-            }));
-        }
-        Claim {
-            machine,
-            system,
-            fairness,
-            property: Statement {
-                module: of.module.clone(),
-                spec: of.name.clone(),
-                name: property.name.clone(),
-                form: property.rule.form(),
-                digest: statement(property, reader).or_else(|| of.digest.clone()),
-            },
-            semantics: SEMANTICS,
-            assumptions: vec![assumed],
-        }
-    }
-
-    /// The claim that the run of the trace `file` is one of the machine.
-    /// `digest` is of the text of the file.
-    pub fn of_trace(machine: Subject, file: &str, digest: String) -> Claim {
-        Claim {
-            property: Statement {
-                module: machine.module.clone(),
-                spec: machine.name.clone(),
-                name: file.to_owned(),
-                form: Form::RecordedRun,
-                digest: Some(digest),
-            },
-            machine,
-            system: None,
-            fairness: Vec::new(),
-            semantics: SEMANTICS,
-            assumptions: vec![Assumption::AdapterTellsAll],
-        }
-    }
-
-    /// What of `now` is not what this claim is about. Names are how a reader
-    /// finds a claim, and no part of what it says.
-    pub fn changed(&self, now: &Claim) -> Option<&'static str> {
-        let same = |a: &Option<String>, b: &Option<String>| a.is_some() && a == b;
-        let system = match (&self.system, &now.system) {
-            (Some(then), Some(now)) => same(&then.digest, &now.digest),
-            (then, now) => then.is_none() && now.is_none(),
-        };
-        if self.semantics != now.semantics {
-            Some("the meaning of a description")
-        } else if !same(&self.machine.digest, &now.machine.digest) {
-            Some("the machine")
-        } else if !system {
-            Some("the system")
-        } else if !same(&self.property.digest, &now.property.digest)
-            || self.property.form != now.property.form
-        {
-            Some("the property")
-        } else if self.fairness.len() != now.fairness.len()
-            || !(self.fairness.iter().zip(&now.fairness))
-                .all(|(then, now)| then.strong == now.strong && same(&then.digest, &now.digest))
-        {
-            Some("the fairness")
-        } else if self.assumptions != now.assumptions {
-            Some("the assumptions")
-        } else {
-            None
-        }
-    }
-}
-
-/// The digest of what a condition says of the state, or of a step, that it is
-/// given. Names of locals and helpers are no part of it, and what a helper
-/// computes is. None where no term says it, as of the parts of a list that is
-/// not known.
-fn statement(property: &Property, reader: &mut Reader<'_>) -> Option<String> {
-    let mut like = |ways: &[Where]| -> Option<Vec<String>> {
-        let given = || vec![Term::Given(Given::State)];
-        let ways = ways.iter().map(|way| match way {
-            Where::Phase(phase) => Some(digest(&("phase", phase))),
-            Where::Such(holds) => said(&reader.holds(holds, given())),
-        });
-        ways.collect()
-    };
-    match &property.rule {
-        Rule::Always(ways) | Rule::Eventually(ways) => Some(digest(&like(ways)?)),
-        Rule::LeadsTo(from, to) => Some(digest(&(like(from)?, like(to)?))),
-        Rule::Each(holds) => {
-            let part = |name: &str| Term::Given(Given::State).field(name);
-            let given = ["before", "event", "after", "commands"].map(part);
-            said(&reader.holds(holds, given.into()))
-        }
-        // the system says where it ends
-        Rule::GoesOn => Some(digest(&property.rule.form())),
-    }
-}
-
-fn said(term: &Term) -> Option<String> {
-    term.unknown().is_none().then(|| digest(term))
-}
-
-impl Rule {
-    /// What it says of a machine.
-    pub const fn form(&self) -> Form {
-        match self {
-            Rule::Always(_) => Form::EveryState,
-            Rule::Each(_) => Form::EveryStep,
-            Rule::Eventually(_) => Form::Eventually,
-            Rule::LeadsTo(..) => Form::LeadsTo,
-            Rule::GoesOn => Form::NoDeadlock,
-        }
-    }
-}
-
 /// Of the JSON of a value, which is one for each value.
 pub fn digest(value: &impl Serialize) -> String {
     let json = serde_json::to_vec(value).expect("a term has a form in JSON");
@@ -391,6 +196,16 @@ impl Evidence {
                 Some(walk) => Evidence::Counterexample { steps: walk.steps },
                 None => Evidence::Error { why: LOST.into() },
             },
+            Finding::Unsettled(found) => match walk(model, reader, &found.way) {
+                Some(walk) => Evidence::Unsettled {
+                    steps: walk.steps,
+                    channel: found.channel,
+                    input: found.input.clone(),
+                    inside: found.inside.clone(),
+                    fault: found.fault.clone(),
+                },
+                None => Evidence::Error { why: LOST.into() },
+            },
             Finding::Waits(wait) => match walk(model, reader, &wait.way) {
                 Some(walk) => Evidence::Lasso {
                     again: (wait.again < walk.steps.len()).then_some(wait.again + 1),
@@ -419,7 +234,9 @@ impl Evidence {
                 }
                 graph.flaw()
             }
-            Evidence::Counterexample { steps } | Evidence::Lasso { steps, .. } => {
+            Evidence::Counterexample { steps }
+            | Evidence::Lasso { steps, .. }
+            | Evidence::Unsettled { steps, .. } => {
                 let numbered = (steps.iter().zip(1..)).all(|(step, n)| step.occurrence == n);
                 let joined = steps.windows(2).all(|two| two[0].after == two[1].before);
                 if !numbered || !joined {
@@ -455,12 +272,29 @@ impl Evidence {
             Evidence::Counterexample { .. } if matches!(property.rule, Rule::GoesOn) => {
                 return None;
             }
-            Evidence::Counterexample { steps } | Evidence::Lasso { steps, .. } => steps,
+            Evidence::Counterexample { steps }
+            | Evidence::Lasso { steps, .. }
+            | Evidence::Unsettled { steps, .. } => steps,
             _ => return None,
         };
         let way: Vec<_> = known.iter().map(Step::given).collect();
-        if walk(model, reader, &way).is_none_or(|found| found.steps != *known) {
+        let Some(walked) = walk(model, reader, &way).filter(|found| found.steps == *known) else {
             return Some(false);
+        };
+        if let Evidence::Unsettled {
+            channel,
+            input,
+            inside,
+            fault,
+            ..
+        } = self
+        {
+            let followed = model.followed(*channel, walked.states.last()?, input);
+            return Some(followed.is_some_and(|followed| {
+                followed.is_ok_and(|found| {
+                    found.inside == *inside && found.fault.as_ref() == Some(fault)
+                })
+            }));
         }
         if let Evidence::Lasso {
             again, fairness, ..

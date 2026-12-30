@@ -15,6 +15,8 @@ pub struct System {
     /// The declarations of the types of its values, as those of a machine.
     pub types: Vec<(String, TypeDecl)>,
     pub initial: Term,
+    /// The commands that it asks for when it starts.
+    pub asked: Term,
     step: Term,
     observe: Term,
     done: Term,
@@ -32,12 +34,13 @@ impl System {
         done: Term,
         at: Span,
     ) -> Self {
-        let [initial, step, observe] =
-            ["initial", "step", "observe"].map(|label| model.clone().field(label));
+        let [initial, asked, step, observe] =
+            ["initial", "asked", "step", "observe"].map(|label| model.clone().field(label));
         System {
             action: types[1].clone(),
             types: reached(reader, &types),
             initial,
+            asked,
             step,
             observe,
             done,

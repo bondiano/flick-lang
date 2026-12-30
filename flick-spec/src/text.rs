@@ -58,6 +58,37 @@ impl fmt::Display for Term {
     }
 }
 
+/// A phase as a machine names it: one inside another is `Open.Dirty`.
+pub struct Path<'a>(pub &'a Term);
+
+impl fmt::Display for Path<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (self.0, inside(self.0)) {
+            (Term::Con(con, _), Some(held)) => write!(f, "{}.{}", con.name, Path(held)),
+            (Term::Con(con, _), None) => f.write_str(&con.name),
+            (other, _) => other.fmt(f),
+        }
+    }
+}
+
+/// The phase inside this one: what a constructor holds whose one field is of
+/// a type with its name.
+pub fn inside(phase: &Term) -> Option<&Term> {
+    let Term::Con(con, fields) = phase else {
+        return None;
+    };
+    let [held] = &fields[..] else {
+        return None;
+    };
+    let mut value = held;
+    while let Term::If(_, yes, _) = value {
+        value = yes;
+    }
+    let is_phase =
+        matches!(value, Term::Con(of, _) if of.module == con.module && of.ty == con.name);
+    is_phase.then_some(held)
+}
+
 /// A term inside another one.
 struct Atom<'a>(&'a Term);
 

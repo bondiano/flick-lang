@@ -302,6 +302,7 @@ impl Checker<'_> {
             before: self.view.clone(),
             after: view.clone(),
             answer: answer.clone(),
+            inside: Vec::new(),
         });
         match (&answer, decided) {
             (

@@ -4,7 +4,7 @@
 
 use flick_plugin::{Compiler, Span, Token, TokenKind};
 
-use super::{Clause, Value, condition, named, value};
+use super::{Clause, Phase, Value, condition, named, phase};
 use crate::part::{Part, Read, refuse};
 
 pub enum Formula {
@@ -35,7 +35,7 @@ pub struct Side {
 
 pub enum Way {
     /// `phase Sealed`.
-    Phase(Value),
+    Phase(Phase),
     /// A condition on what the machine shows, with the first `state` in it.
     Such(Span, Option<Span>),
     /// Those in parentheses.
@@ -109,16 +109,16 @@ fn way(part: Part<'_>, compiler: &mut dyn Compiler) -> Read<Way> {
             return Ok(Way::Any(side(inner, compiler)?));
         }
     }
-    if let Some(phase) = part.after("phase")
-        && let Some(first) = phase.tokens.first()
+    if let Some(place) = part.after("phase")
+        && let Some(first) = place.tokens.first()
         && first.kind == TokenKind::Con
     {
-        let (name, rest) = phase.atom();
+        let (name, rest) = place.atom();
         if let Some(rest) = rest.span() {
             let message = "expected `or`, `leads_to` or the end after the state: a condition with more in it says `state.phase == …`";
             return refuse(message, rest);
         }
-        return Ok(Way::Phase(value(name, "a state", compiler)?));
+        return Ok(Way::Phase(phase(name, "a state", compiler)?));
     }
     let (holds, state) = condition(part, "a condition on `state`", compiler)?;
     Ok(Way::Such(holds, state))

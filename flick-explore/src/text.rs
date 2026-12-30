@@ -2,8 +2,9 @@
 
 use std::fmt;
 
-use flick_spec::Term;
+use flick_spec::{Path, Term};
 
+use crate::inside::Inner;
 use crate::scenario::{Answer, Occurrence};
 
 impl fmt::Display for Occurrence {
@@ -27,6 +28,18 @@ impl fmt::Display for Occurrence {
     }
 }
 
+impl fmt::Display for Inner {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.input, Shown(&self.after.shown))?;
+        for (word, terms) in [("emits", &self.commands), ("waiting", &self.waiting)] {
+            if !terms.is_empty() {
+                write!(f, ", {word} {}", Term::List(terms.clone()))?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// What a machine shows of a state: the phase, then the rest.
 pub struct Shown<'a>(pub &'a Term);
 
@@ -41,9 +54,9 @@ impl fmt::Display for Shown<'_> {
         };
         let rest: Vec<_> = fields.iter().filter(|f| !phase(f)).cloned().collect();
         if rest.is_empty() {
-            write!(f, "{name}")
+            write!(f, "{}", Path(name))
         } else {
-            write!(f, "{name} {}", Term::Record(rest))
+            write!(f, "{} {}", Path(name), Term::Record(rest))
         }
     }
 }

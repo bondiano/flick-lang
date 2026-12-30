@@ -167,7 +167,7 @@ impl Searcher<'_, '_, '_> {
                     input: step.input,
                     commands: step.commands.clone(),
                 };
-                self.taken(&self.nodes[step.to].shown, &edge)
+                self.explained(&self.nodes[step.to].shown, &edge)
             })
             .collect()
     }

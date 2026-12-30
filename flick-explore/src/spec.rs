@@ -1,7 +1,7 @@
 //! The parts of a spec, read from the value its block keeps.
 
 use flick_ir::Lit;
-use flick_spec::{Channel, Con, Place, Reader, System, Term, Unsupported};
+use flick_spec::{Channel, Con, Machine, Place, Reader, System, Term, Unsupported};
 
 /// What a machine must do, written apart from its rules.
 pub struct Spec {
@@ -67,6 +67,8 @@ pub enum Rule {
     LeadsTo(Vec<Where>, Vec<Where>),
     /// Some action leads on from each state where something has to happen.
     GoesOn,
+    /// The internal events of each input come to an end within the limits.
+    Settles,
 }
 
 /// One of the ways in which a state can be as a rule says.
@@ -122,8 +124,8 @@ pub fn given(module: &str, channel: Channel, input: Term) -> Term {
         module: module.to_owned(),
         ty: "Input".into(),
         name: match channel {
-            Channel::Event => "Event".into(),
             Channel::Completion => "Completion".into(),
+            _ => "Event".into(),
         },
         at: Place::default(),
     };
@@ -138,9 +140,14 @@ pub struct Domain {
     pub values: Vec<Term>,
 }
 
-/// Reads the spec that `name` of `module` is. An error names the part that is
+/// Reads the spec of `machine` that `name` of `module` is. An error names the part that is
 /// computed in a way no term says.
-pub fn spec(reader: &mut Reader<'_>, module: &str, name: &str) -> Result<Spec, Unsupported> {
+pub fn spec(
+    reader: &mut Reader<'_>,
+    machine: &Machine,
+    module: &str,
+    name: &str,
+) -> Result<Spec, Unsupported> {
     let Some((types, at)) = flick_spec::declared(reader, module, name) else {
         return Err(unread("a spec whose type the program does not say", None));
     };
@@ -157,20 +164,24 @@ pub fn spec(reader: &mut Reader<'_>, module: &str, name: &str) -> Result<Spec, U
     let mut properties = all(parts.clone().field("properties"), property)?;
     let fairness = all(parts.clone().field("fairness"), fair)?;
     let done = made(parts.clone().field("done"))?;
+    let always = |name: &str, rule| Property {
+        name: name.into(),
+        at: Place(Some(at)),
+        module: String::new(),
+        rule,
+    };
     let system = match (&types[..], &done.1[..]) {
         ([_, state, action, _, command, reason, view, ..], [done]) => {
-            properties.push(Property {
-                name: "no deadlock".into(),
-                at: Place(Some(at)),
-                module: String::new(),
-                rule: Rule::GoesOn,
-            });
+            properties.push(always("no deadlock", Rule::GoesOn));
             let types = [state, action, command, reason, view];
             let model = parts.clone().field("model").part_of_one();
             Some(System::new(reader, types, &model, done.clone(), at))
         }
         _ => None,
     };
+    if system.is_none() && machine.chart.is_some() {
+        properties.push(always("internal events settle", Rule::Settles));
+    }
     Ok(Spec {
         system,
         scenarios: all(parts.field("scenarios"), scenario)?,

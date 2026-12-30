@@ -3,6 +3,7 @@
 
 use crate::machine::{Channel, Machine, Outcome, Rule};
 use crate::term::{Given, Place, Term, Unsupported};
+use crate::text::Path;
 
 /// What the machine makes of one input.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,13 +24,7 @@ impl Machine {
 
     /// The rule for an input in the phase of a shown state.
     pub fn rule(&self, channel: Channel, shown: &Term, input: &Term) -> Option<&Rule> {
-        let (Term::Con(phase, _), Term::Con(input, _)) = (shown.clone().field("phase"), input)
-        else {
-            return None;
-        };
-        (self.rules.iter()).find(|rule| {
-            rule.channel == channel && rule.phase == phase.name && rule.input == input.name
-        })
+        found(&self.rules, channel, shown, input)
     }
 
     /// Decides an input as the program does.
@@ -39,39 +34,64 @@ impl Machine {
         state: &Term,
         input: &Term,
     ) -> Result<Decision, Unsupported> {
-        let nothing = || Unsupported {
-            what: "an input that no rule of the machine names".into(),
-            at: Place::default(),
-        };
         let shown = self.show(state)?;
-        let rule = (self.rule(channel, &shown, input)).ok_or_else(nothing)?;
-        let value = |term: &Term| {
-            let term = term.clone().given(Given::State, state);
-            known(term.given(Given::Input, input))
-        };
-        'cases: for case in &rule.cases {
-            // a condition may ask only what those before it leave open
-            for condition in &case.when {
-                if value(condition)?.as_bool() != Some(true) {
-                    continue 'cases;
-                }
-            }
-            return match &case.outcome {
-                Outcome::Accepted {
-                    state, commands, ..
-                } => match value(commands)? {
-                    Term::List(commands) => Ok(Decision::Accepted {
-                        state: value(state)?,
-                        commands,
-                    }),
-                    _ => Err(nothing()),
-                },
-                Outcome::Rejected(reason) => Ok(Decision::Rejected(value(reason)?)),
-                Outcome::Unsupported(why) => Err(why.clone()),
-            };
-        }
-        Err(nothing())
+        one_rule(&self.rules, channel, &shown, state, input).map(|(decision, _)| decision)
     }
+}
+
+fn found<'a>(rules: &'a [Rule], channel: Channel, shown: &Term, input: &Term) -> Option<&'a Rule> {
+    let Term::Con(input, _) = input else {
+        return None;
+    };
+    let phase = Path(&shown.clone().field("phase")).to_string();
+    (rules.iter())
+        .find(|rule| rule.channel == channel && rule.phase == phase && rule.input == input.name)
+}
+
+/// What the one of `rules` for an input decides, with what it raises. `shown`
+/// is what the machine shows of the state.
+pub fn one_rule(
+    rules: &[Rule],
+    channel: Channel,
+    shown: &Term,
+    state: &Term,
+    input: &Term,
+) -> Result<(Decision, Vec<Term>), Unsupported> {
+    let nothing = || Unsupported {
+        what: "an input that no rule of the machine names".into(),
+        at: Place::default(),
+    };
+    let value = |term: &Term| {
+        let term = term.clone().given(Given::State, state);
+        known(term.given(Given::Input, input))
+    };
+    let all = |term: &Term| match value(term)? {
+        Term::List(items) => Ok(items),
+        _ => Err(nothing()),
+    };
+    'cases: for case in &found(rules, channel, shown, input)
+        .ok_or_else(nothing)?
+        .cases
+    {
+        // a condition may ask only what those before it leave open
+        for condition in &case.when {
+            if value(condition)?.as_bool() != Some(true) {
+                continue 'cases;
+            }
+        }
+        let decision = match &case.outcome {
+            Outcome::Accepted {
+                state, commands, ..
+            } => Decision::Accepted {
+                commands: all(commands)?,
+                state: value(state)?,
+            },
+            Outcome::Rejected(reason) => Decision::Rejected(value(reason)?),
+            Outcome::Unsupported(why) => return Err(why.clone()),
+        };
+        return Ok((decision, all(&case.raised)?));
+    }
+    Err(nothing())
 }
 
 /// The term, when it is a value.

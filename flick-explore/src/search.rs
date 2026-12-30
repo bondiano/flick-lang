@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 
 use crate::explored::Explored;
 use crate::inputs::{Given, Inputs, inputs};
+use crate::inside::{Followed, Unsettled};
 use crate::record::digest;
 use crate::scenario::{Answer, Occurrence, undecided};
 use crate::spec::{Property, Rule, Spec, given, is_like};
@@ -93,6 +94,8 @@ pub enum Finding {
     Counterexample(Vec<Occurrence>),
     /// This run never comes to where it has to.
     Waits(Wait),
+    /// The machine cannot decide this input.
+    Unsettled(Unsettled),
 }
 
 impl Finding {
@@ -239,6 +242,7 @@ impl Searcher<'_, '_, '_> {
     /// Gives the model an input in the state of a node. Gives the node where
     /// that leads: a refused input leaves the state.
     fn give(&mut self, node: usize, input: usize, states: usize) -> Result<usize, Stop> {
+        self.settles(node, input);
         let (channel, given) = &self.inputs.all[input];
         let state = &self.nodes[node].state;
         let decided = self.model.decide(self.reader, *channel, state, given);
@@ -280,6 +284,43 @@ impl Searcher<'_, '_, '_> {
             self.reach(state, shown, Some(edge));
         }
         Ok(to)
+    }
+
+    /// Follows the internal events of an input, where that is asked for.
+    fn settles(&mut self, node: usize, input: usize) {
+        let mut asked = self.properties.iter().zip(&self.findings);
+        let open = asked.position(|(property, found)| {
+            matches!(property.rule, Rule::Settles) && found.is_none()
+        });
+        let (channel, given) = &self.inputs.all[input];
+        let of = &self.nodes[node];
+        let Some((open, followed)) = open.and_then(|open| {
+            let followed = self.model.followed(*channel, &of.state, given)?;
+            Some((open, followed))
+        }) else {
+            return;
+        };
+        self.findings[open] = match followed {
+            Err(why) => Some(Finding::Unsupported(why)),
+            Ok(Followed {
+                inside,
+                fault: Some(fault),
+                ..
+            }) => Some(Finding::Unsettled(Unsettled {
+                way: self.way(&of.shown, of.from.as_ref()),
+                shown: of.shown.clone(),
+                channel: *channel,
+                input: given.clone(),
+                inside,
+                fault,
+            })),
+            Ok(followed) if !followed.known => Some(Finding::Inconclusive(format!(
+                "`{given}` in `{}` runs more than {} rules, and none of the states it comes to is there twice",
+                Shown(&of.shown),
+                followed.inside.len()
+            ))),
+            Ok(_) => None,
+        };
     }
 
     /// No input led from this node to another one. That is a fault, unless
@@ -359,7 +400,16 @@ impl Searcher<'_, '_, '_> {
             before: self.nodes[edge.node].shown.clone(),
             after: after.clone(),
             answer: Answer::Accepted(edge.commands.clone()),
+            inside: Vec::new(),
         }
+    }
+
+    /// The same step with the rules that ran for it.
+    fn explained(&self, after: &Term, edge: &Edge) -> Occurrence {
+        let step = self.taken(after, edge);
+        let state = &self.nodes[edge.node].state;
+        let inside = self.model.inside(step.channel, state, &step.input);
+        Occurrence { inside, ..step }
     }
 
     /// The steps that lead over `last` to a state that shows `after`.
@@ -367,7 +417,7 @@ impl Searcher<'_, '_, '_> {
         let mut way = Vec::new();
         let (mut after, mut edge) = (after, last);
         while let Some(step) = edge {
-            way.push(self.taken(after, step));
+            way.push(self.explained(after, step));
             let before = &self.nodes[step.node];
             (after, edge) = (&before.shown, before.from.as_ref());
         }

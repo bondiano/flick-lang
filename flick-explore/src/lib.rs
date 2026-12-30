@@ -2,8 +2,10 @@
 //! machine must do. Nothing here runs the program or an effect: a decision is
 //! a rule of [`flick_spec::Machine`] applied to values.
 
+mod claim;
 mod explored;
 mod inputs;
+mod inside;
 mod record;
 mod runs;
 mod scenario;
@@ -14,12 +16,11 @@ mod text;
 pub mod trace;
 mod value;
 
+pub use claim::{Assumption, Claim, Fairness, Form, Statement, Subject};
 pub use explored::Explored;
 pub use inputs::Given;
-pub use record::{
-    Assumption, At, Claim, Evidence, Fairness, Form, Graph, Record, Report, Sample, Statement,
-    Subject, Tool, digest,
-};
+pub use inside::{Fault, Inner, Unsettled};
+pub use record::{At, Evidence, Graph, Record, Report, Sample, Tool, digest};
 pub use scenario::{Answer, Occurrence, Run, Verdict, run};
 pub use search::{Finding, How, Met, Move, Reached, Search, Stop, Wait, search};
 pub use spec::{Domain, Expected, Fair, Property, Rule, Scenario, Spec, Step, Where, spec};

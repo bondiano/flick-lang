@@ -88,21 +88,41 @@ impl Machine {
             let place = all.iter().position(|one| one == name);
             place.map_or_else(|| "_".to_owned(), |i| format!("_{}", i + 1))
         };
+        let own = self
+            .chart
+            .as_ref()
+            .map_or(&self.reason, |chart| &chart.reason);
         let [events, completions, commands, reasons] =
-            [&self.event, &self.completion, &self.command, &self.reason].map(|ty| {
+            [&self.event, &self.completion, &self.command, own].map(|ty| {
                 let made = self.constructors(ty).map(|made| made.name.clone());
                 made.collect::<Vec<_>>()
             });
+        // the reason of a machine that may not settle holds one of its own or
+        // a fault, whose names every reader knows
+        let stops = own != &self.reason;
+        let held =
+            (self.constructors(&self.reason).filter(|_| stops)).flat_map(|made| &made.fields);
+        let faults: Vec<String> = (held.flat_map(|ty| self.constructors(ty)))
+            .map(|made| made.name.clone())
+            .collect();
         let of = |all: &[String], term: &Term| match term {
             Term::Con(con, _) => name(all, &con.name),
             _ => "_".to_owned(),
+        };
+        let reason = |why: &Term| match why {
+            Term::Con(_, held) if stops => match held.first() {
+                Some(Term::Con(fault, _)) if faults.contains(&fault.name) => fault.name.clone(),
+                Some(why) => of(&reasons, why),
+                None => "_".to_owned(),
+            },
+            why => of(&reasons, why),
         };
         let mut left = BTreeSet::new();
         let mut transitions = Vec::new();
         for rule in &self.rules {
             let inputs = match rule.channel {
-                Channel::Event => &events,
                 Channel::Completion => &completions,
+                _ => &events,
             };
             let from = name(&self.phases, &rule.phase);
             let input = name(inputs, &rule.input);
@@ -142,7 +162,7 @@ impl Machine {
                     }
                     Outcome::Rejected(Term::Con(refusal, held)) => {
                         let why = held.first();
-                        let why = why.map_or_else(|| refusal.name.clone(), |r| of(&reasons, r));
+                        let why = why.map_or_else(|| refusal.name.clone(), reason);
                         push_new(&mut found.rejected, why);
                     }
                     Outcome::Rejected(_) => push_new(&mut found.rejected, "_".to_owned()),
@@ -155,7 +175,7 @@ impl Machine {
             }
         }
         let initial = self.initial_phase();
-        let public = |all: &[String]| all.iter().map(|one| name(all, one)).collect();
+        let public = |all: &[String]| -> Vec<_> { all.iter().map(|one| name(all, one)).collect() };
         Graph {
             phases: (self.phases.iter())
                 .map(|phase| Phase {
@@ -172,7 +192,7 @@ impl Machine {
                 })
                 .collect(),
             commands: public(&commands),
-            reasons: public(&reasons),
+            reasons: public(&reasons).into_iter().chain(faults).collect(),
             transitions,
         }
     }
