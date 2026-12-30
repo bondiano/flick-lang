@@ -276,6 +276,9 @@ break programs.
   for `fun cell -> read cell`.
 - The compiler no longer fails with `verified indexed stdlib declarations`
   when another version of it runs at the same time and cleans the user cache.
+- `flick prove` refuses a `require` or `ensure` that calls a class method with
+  arithmetic in it, as it did for a plain function. It read that arithmetic
+  over the integers, where the program wraps, and could prove a false promise.
 
 ## 0.5.0 — 2026-12-25
 
