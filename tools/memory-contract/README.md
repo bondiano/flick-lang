@@ -135,15 +135,36 @@ size is a new block or a copy of the slot.
 A lease crosses to the host as one copy. The second is the test's: it clones the
 `HostLease` to keep it. `complete_lease` writes into the slot itself.
 
-The Go runtime allocates once for a slot it lends, the `Some` around the lease,
-and not at all for a refusal; what compiled code adds is not measured. On
-JavaScript a returned slot is lent again as the same object over the same block.
+The Go runtime allocates once for a slot it lends, the lease with the `Some`
+around it, and not at all for a refusal. A release build of a loop adds nothing
+to either. On JavaScript a returned slot is lent again as the same object over the same block.
 Its engines count no single allocation, so how many small objects a turn makes
 there is not measured.
 
 `cargo test -p flick-vm-host --test pool_allocations`,
 `cargo test -p flick-vm-c --test lease_costs`, `go test ./flickrt -run BufferPool`
 in `runtime-go` and `node --test test/rt-arena.test.ts` in `runtime` repeat them.
+
+### What a pool costs on Go
+
+`go test ./flickrt -run '^$' -bench BufferPool` in `runtime-go` measures each
+phase on its own. These are the times of one machine (Linux x86-64, Go 1.27.5)
+for slots of 4,096 bytes and set no limits; the counts are exact. In a turn and
+in a close every other slot is lent to a scope of its own.
+
+| Phase | 2 slots | 1,024 slots | Allocations | Bytes |
+| --- | ---: | ---: | ---: | ---: |
+| reserve and fill the pool | 2.2 µs | 0.6 ms | 6 | the block, and 8 for each slot |
+| take a slot and return it | 71 ns | 67 ns | 1 | 112 |
+| `Exhausted` | 19 ns | 19 ns | 0 | 0 |
+| the close of a scope that holds a slot, with the scope | 166 ns | 630 ns | 4 | 352 |
+
+A lease is an object of 32 bytes of its own. One that was returned is refused
+by a second `release`, also when its slot is lent again. `BufferPool.slots`
+minus `BufferPool.free` is the number of leases that are out, and
+`Arena.offset` is how much of the block is taken. The block stays until the
+scope of the arena closes; then only Go's collector decides when the process
+gives the memory back.
 
 ### Full run with bounded buffers
 
