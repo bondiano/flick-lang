@@ -158,6 +158,19 @@ fn an_unannotated_model_uses_source_names_without_runtime_labels() {
     }
 }
 
+/// A bundler drops a labelled value that nothing uses only when the call that
+/// makes it is marked too: a mark is of one call, not of its arguments.
+#[test]
+fn the_value_in_a_label_is_marked_pure() {
+    let text = "module M exposing (level)\n\n\
+         @label gauge\ntype Gauge = Gauge Float\n\
+         made : Float -> Gauge\nlet made at = Gauge (at + 1.0)\n\
+         level : Gauge\nlet level = made 1.0\n";
+    let code = compile_with(text, true, Labels::All).code;
+    let marked = "/*#__PURE__*/ $rt.label(\"M.level\", /*#__PURE__*/ made(1))";
+    assert!(code.contains(marked), "{code}");
+}
+
 /// A label is a mark of the type, which any module may give its own.
 #[test]
 fn a_value_of_a_type_marked_label_is_labelled_by_its_name() {

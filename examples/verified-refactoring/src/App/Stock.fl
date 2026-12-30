@@ -1,0 +1,11 @@
+module App.Stock exposing (take)
+
+/// How many of the `available` parts an order for `asked` gets.
+take : Int -> Int -> Int
+let take available asked
+where
+  require (0 <= available && 0 <= asked)
+  ensure (fun taken -> 0 <= taken && taken <= available)
+  ensure (fun taken -> taken <= asked)
+=
+  if asked <= available then asked else available
