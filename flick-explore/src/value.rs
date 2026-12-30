@@ -83,7 +83,7 @@ fn typed(machine: &Machine, ty: &TypeRef, value: &Value) -> Option<Term> {
         (IrType::Named { .. }, Value::Constructor(value)) => {
             let mut made = made(machine, ty)?.into_iter();
             let (con, types) = made.find(|(con, _)| con.name == value.name)?;
-            Some(Term::Con(con, all(&types, &value.args)?))
+            Some(Term::Con(con, all(&types?, &value.args)?))
         }
         (IrType::Named { module, name, .. }, value) if module == "Prelude" => {
             literal(name, value).map(Term::Lit)

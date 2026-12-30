@@ -7,12 +7,13 @@ mod trace;
 use std::process::ExitCode;
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
+use flick_core::ir::IrType;
 use flick_core::project::{Compilation, Descriptions, FoundMachine, FoundSpec, TargetOverride};
 use flick_core::source::SourceMap;
 use flick_explore::{
     Finding, Occurrence, Property, Run, Search, Shown, Spec, Verdict, run, search, spec as read,
 };
-use flick_spec::{Machine, Place, Reader, Unsupported, declared};
+use flick_spec::{Machine, Place, Reader, Unsupported, declared, same_model};
 
 use super::inspect::compile_on;
 use crate::args::{GlobalArguments, Required, SpecCommand};
@@ -139,6 +140,26 @@ impl<'a> Report<'a> {
             })
             .ok_or_else(|| refused("a machine that has no `machine` block".into()))?;
         let machine = open(found)?;
+        // the rules of the block say nothing of a machine that shows or does
+        // something else
+        let [own, of_block] = [&spec.value, &found.value].map(|v| (&*v.code, &*v.name));
+        if !same_model(reader, own, of_block) {
+            return Err(refused(format!(
+                "a machine made from the `machine` block of `{}`: only the one that the block gives has rules to read",
+                found.value.module
+            )));
+        }
+        let types = declared(reader, &spec.value.code, &spec.value.name);
+        let completion = types.as_ref().and_then(|(types, _)| types.get(2));
+        if let Some(of) = completion
+            && matches!(**of, IrType::Named { .. })
+            && *of != machine.completion
+        {
+            return Err(refused(format!(
+                "completions of the type `{of}`: those of the machine have the type `{}`",
+                machine.completion
+            )));
+        }
         let spec = read(reader, &spec.value.code, &spec.value.name)?;
         Ok((found, machine, spec))
     }
@@ -171,7 +192,11 @@ impl<'a> Report<'a> {
 
     /// The code of the rules that no tool can check, each once.
     fn unsupported(&self, machine: &Machine) -> Vec<String> {
-        let mut lines = Vec::new();
+        let whole = [("initial", &machine.initial), ("observe", &machine.observe)];
+        let mut lines: Vec<_> = (whole.iter())
+            .filter_map(|(part, term)| Some((part, term.unknown()?)))
+            .map(|(part, why)| format!("{}, in `{part}`", self.say(why, &Place::default())))
+            .collect();
         for rule in &machine.rules {
             for why in rule.cases.iter().filter_map(|case| case.unsupported()) {
                 let rule = format!("in `{} + {}`", rule.phase, rule.input);
@@ -342,6 +367,10 @@ fn extent(found: &Search) {
         found.states, found.steps, found.depth
     );
     for given in found.given.iter().filter(|given| !given.complete) {
+        if given.values.is_empty() {
+            println!("  `{}` had no value", given.field);
+            continue;
+        }
         let values: Vec<_> = given.values.iter().map(ToString::to_string).collect();
         println!("  `{}` was only {}", given.field, values.join(", "));
     }

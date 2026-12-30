@@ -4,17 +4,21 @@
 //! shorter way to it and is the same each time.
 
 use std::collections::HashMap;
+use std::mem;
 
 use flick_spec::{Channel, Con, Decision, Machine, Place, Reader, Term, Unsupported};
 use sha2::{Digest, Sha256};
 
-use crate::inputs::{Given, inputs};
+use crate::inputs::{Given, Inputs, MOST, inputs};
 use crate::record::digest;
 use crate::scenario::{Answer, Occurrence, undecided};
 use crate::spec::{Property, Rule, Spec};
 
 /// The states a search visits when the spec does not say.
 const STATES: usize = 10_000;
+/// How long the texts of the states of a search may be together. As values
+/// they take up to 150 times as much memory.
+const TEXT: usize = 10_000_000;
 
 /// What a search of one spec came to.
 #[derive(Debug, Clone)]
@@ -44,7 +48,9 @@ pub enum Stop {
     Depth,
     /// There are more states than `max_states`.
     States,
-    /// Every property has a finding of its own.
+    /// The states are too large to keep them all.
+    Size,
+    /// Every property has a counterexample.
     Settled,
     /// The search has a limit that it cannot have, or the machine starts in a
     /// state that no term says.
@@ -99,12 +105,16 @@ struct Searcher<'m, 'r, 'a> {
     machine: &'m Machine,
     reader: &'r mut Reader<'a>,
     properties: &'m [Property],
+    /// Code that is not known in one state may be in another, so only a
+    /// counterexample is the last word.
     findings: Vec<Option<Finding>>,
     inputs: Vec<(Channel, Term)>,
     nodes: Vec<Node>,
     /// The nodes by the text of their state. States with one text are still
     /// compared.
     known: HashMap<String, Vec<usize>>,
+    /// How long the texts are together.
+    text: usize,
     steps: usize,
     graph: Sha256,
     /// The first code that kept a decision from being known.
@@ -117,15 +127,16 @@ struct Searcher<'m, 'r, 'a> {
 /// A completion is given in every state, also where the machine has asked for
 /// no such command: what holds then, holds for the outcomes that do arrive.
 pub fn search(machine: &Machine, reader: &mut Reader<'_>, spec: &Spec) -> Search {
-    let inputs = inputs(machine, &spec.domains);
+    let mut inputs = inputs(machine, &spec.domains);
     let mut searcher = Searcher {
         machine,
         reader,
         properties: &spec.properties,
         findings: vec![None; spec.properties.len()],
-        inputs: inputs.all,
+        inputs: mem::take(&mut inputs.all),
         nodes: Vec::new(),
         known: HashMap::new(),
+        text: 0,
         steps: 0,
         graph: Sha256::new(),
         gap: None,
@@ -143,8 +154,7 @@ pub fn search(machine: &Machine, reader: &mut Reader<'_>, spec: &Spec) -> Search
                     Stop::Unstarted
                 }
             };
-            let sampled = inputs.given.iter().any(|given| !given.complete);
-            (stop, searcher.rest(stop, states, &inputs.missing, sampled))
+            (stop, searcher.rest(stop, states, &inputs))
         }
     };
     let findings = searcher.findings.into_iter();
@@ -182,7 +192,8 @@ impl Searcher<'_, '_, '_> {
                 return Stop::Depth;
             }
             for input in 0..self.inputs.len() {
-                if self.findings.iter().all(Option::is_some) {
+                let settled = |found: &_| matches!(found, Some(Finding::Counterexample(_)));
+                if self.findings.iter().all(settled) {
                     return Stop::Settled;
                 }
                 if let Err(stop) = self.give(next, input, states) {
@@ -230,6 +241,9 @@ impl Searcher<'_, '_, '_> {
         if self.nodes.len() >= states {
             return Err(Stop::States);
         }
+        if self.text > TEXT {
+            return Err(Stop::Size);
+        }
         self.reach(state, shown, Some(edge));
         Ok(())
     }
@@ -237,7 +251,9 @@ impl Searcher<'_, '_, '_> {
     fn reach(&mut self, state: Term, shown: Term, from: Option<Edge>) {
         self.check(true, &shown, from.as_ref());
         self.graph.update(digest(&state));
-        let known = self.known.entry(state.to_string()).or_default();
+        let text = state.to_string();
+        self.text += text.len();
+        let known = self.known.entry(text).or_default();
         known.push(self.nodes.len());
         let before = from.as_ref().map(|edge| self.nodes[edge.node].depth);
         self.nodes.push(Node {
@@ -248,11 +264,12 @@ impl Searcher<'_, '_, '_> {
         });
     }
 
-    /// Asks the properties of a state, or those of a step, that nothing is
-    /// known of so far. `shown` is what the machine shows after the step.
+    /// Asks the properties of a state, or those of a step, that have no
+    /// counterexample so far. `shown` is what the machine shows after the
+    /// step.
     fn check(&mut self, of_state: bool, shown: &Term, edge: Option<&Edge>) {
         for (i, property) in self.properties.iter().enumerate() {
-            if self.findings[i].is_some() {
+            if matches!(self.findings[i], Some(Finding::Counterexample(_))) {
                 continue;
             }
             let holds = match (&property.rule, edge) {
@@ -265,11 +282,16 @@ impl Searcher<'_, '_, '_> {
                 }
                 _ => continue,
             };
-            self.findings[i] = match holds.as_bool() {
-                Some(true) => None,
-                Some(false) => Some(Finding::Counterexample(self.way(shown, edge))),
-                None => Some(Finding::Unsupported(undecided(&holds, property.at))),
-            };
+            match holds.as_bool() {
+                Some(true) => {}
+                Some(false) => {
+                    self.findings[i] = Some(Finding::Counterexample(self.way(shown, edge)));
+                }
+                None => {
+                    let why = undecided(&holds, property.at);
+                    self.findings[i].get_or_insert(Finding::Unsupported(why));
+                }
+            }
         }
     }
 
@@ -300,7 +322,7 @@ impl Searcher<'_, '_, '_> {
     }
 
     /// What is known of the properties without a finding of their own.
-    fn rest(&mut self, stop: Stop, states: usize, missing: &[String], sampled: bool) -> Finding {
+    fn rest(&mut self, stop: Stop, states: usize, inputs: &Inputs) -> Finding {
         if let Some(why) = self.gap.take() {
             return Finding::Unsupported(why);
         }
@@ -308,14 +330,25 @@ impl Searcher<'_, '_, '_> {
             let what = format!("the machine has more than {states} states: raise `max_states`");
             return Finding::Inconclusive(what);
         }
-        if !missing.is_empty() {
+        if stop == Stop::Size {
+            let what = "the states grow too large to keep them all: give a `max_depth`";
+            return Finding::Inconclusive(what.into());
+        }
+        if !inputs.missing.is_empty() {
             let what = format!(
                 "nothing says which values to try for `{}`: `event_domain` gives them to a field of a record",
-                missing.join("`, `")
+                inputs.missing.join("`, `")
             );
             return Finding::Inconclusive(what);
         }
-        if stop == Stop::Depth || sampled {
+        if !inputs.crowded.is_empty() {
+            let what = format!(
+                "more than {MOST} combinations of values for `{}`: `event_domain` gives a field fewer",
+                inputs.crowded.join("`, `")
+            );
+            return Finding::Inconclusive(what);
+        }
+        if stop == Stop::Depth || inputs.given.iter().any(|given| !given.complete) {
             return Finding::CheckedWithinBounds;
         }
         Finding::VerifiedFinite

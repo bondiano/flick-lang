@@ -64,11 +64,13 @@ out of a terminal state, an unknown state, event or field, a missing clause.
 | What runs them | `flick-explore`, on the description of the machine. It applies the rules to values, so it runs no code of the project. `flick spec` is a command of the compiler, as `flick prove` is. | #926 |
 | A decision | The conditions of a rule in their order, each a value after the state and the input are put in. One that stays unknown makes the scenario `Unsupported`. | #926 |
 | Numbers of a condition | All whole numbers, as the clauses of a contract. `step` wraps as the program does, so a condition sees the sum that wrapped. | [numeric policy](../backends/numeric-policy.md) |
-| Results of commands | `expect commands [… as first]` binds a command of the last step. A completion of another command is an error. A command is settled when the machine took a completion of it and its new state takes no other. A later one never reaches the machine. | #926, #927 |
+| Results of commands | `expect commands [… as first]` binds a command of the last step. A completion of another command is an error. A command is settled when the machine took a completion of it and its new state takes no other, or the step asked for the command again. A later one never reaches the machine. One command has one name. | #926, #927 |
 | Functions of the library | Read by their bodies in Flick, whatever the target selects. `flick spec` compiles the project the same way. | #926 |
 | A search | Breadth first from the initial state, each input in the order of the declarations, so a counterexample is a shortest one and the same each time. A condition of a state is asked once for each state, one of a step also for a step into a known state. | #926 |
+| The machine of a spec | The `machine` block of the state type, when the spec has the very `model` of the block: the same code over the same values. Another model of these states, as one by `Machine.map_view`, has no rules to read, and the command refuses it. The type of the completions must be that of the machine: `of_model` cannot tie it, as `Model` has none. | #926 |
 | States that are one | Equal terms of the whole state, not of what `observe` shows. The text of a state only finds the ones to compare. | #926 |
-| `verified` | No limit was met, no code was unknown, and every field had all values of its type. The values are listed for `Bool`, `Unit`, tuples, closed records and types that do not hold themselves. The constructors of a type that hides them are listed too: more values than there are cannot hide a fault. | #926 |
+| `verified` | No limit was met, no code was unknown, and every field had all values of its type. The values are listed for `Bool`, `Unit`, tuples, closed records and types that do not hold themselves. A constructor that fixes an argument of its type is not listed: the field needs a domain. The constructors of a type that hides them are listed too: more values than there are cannot hide a fault. | #926 |
+| Limits of a search | `max_states`, 10000 by itself; ten million characters of states; 1000 values of a field and as many combinations for an input; values of 110 levels, as in a file. Past one of them the answer is not known. | #926 |
 | Completions in a search | Each in every state, with no regard to the commands that were asked for. What holds then, holds for those that do arrive; a counterexample may need an environment that never is. Models of an environment are not in a spec yet. | #926, #2426 |
 | What a file establishes | Its kind of evidence, with no field for success. A reader checks the form and what contradicts itself; only a replay on the project shows that it is true. Inputs of a file are checked against their types before the machine gets them. | #2431 |
 | Identity of a property | A digest of the term that its condition gives for unknown values, so names and layout are no part of it and helpers are. A condition that no such term says, as one with a pattern of a list, has the digest of its whole spec. | #2431 |
@@ -125,7 +127,8 @@ name: it knows no such clause.
   an effectful guard, an adapter that hides its service.
 - `tests/check/projects/machine/`: another module joins paths and reads a
   state. A reversed path, a false end, a made-up state, a completion sent as an
-  event and a call of `complete` are errors.
+  event and a call of `complete` are errors. An event may hold a value of a type
+  that hides its constructors.
 - `plugins/machine/tests/expand.rs`: the expansion, each refusal, the layout.
 - `flick-core/tests/compiler/machine_editor.rs`: what an editor shows and offers
   in a `machine` and a `spec` block and in a module that imports from one.
@@ -138,6 +141,8 @@ name: it knows no such clause.
 - `flick-core/tests/compiler/searches.rs`: four wrong machines that a search
   finds, each limit, a complete and an incomplete domain, a sum that wraps
   around, and two states that look alike. Each counterexample is run again.
+  `searches/values.rs`: types that cannot be listed, and machines that are too
+  large.
 - `flick-core/tests/compiler/records.rs`: two runs leave one file; what makes a
   claim stale and what does not; files a reader refuses; counterexamples that a
   replay shows to be false.
@@ -146,7 +151,8 @@ name: it knows no such clause.
 - `examples/traced-upload`: an uploader with rules of its own, a real file, a
   rename that times out and its late answer. It records the same run on the VM,
   JS and Go.
-- `flick/tests/cli/spec_command.rs`: the command on a machine of a package.
+- `flick/tests/cli/spec_command.rs`: the command on a machine of a package, and
+  specs of what is not the machine of a block.
 - `flick/tests/cli/spec_trace.rs`: the record of that uploader, as it is, with a
   changed input, cut off, and for another machine.
 

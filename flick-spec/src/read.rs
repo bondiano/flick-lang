@@ -2,6 +2,7 @@
 //! code that no term can say becomes [`Term::Unsupported`] where it stands.
 
 mod pattern;
+mod same;
 
 use std::collections::BTreeMap;
 use std::ptr;
@@ -139,10 +140,11 @@ impl<'a> Reader<'a> {
     }
 
     fn literal(&self, lit: &Lit) -> Term {
+        let lit = literal::plain(lit);
         Term::Lit(if self.unbounded {
-            literal::unbounded(lit)
+            literal::unbounded(&lit)
         } else {
-            lit.clone()
+            lit
         })
     }
 
