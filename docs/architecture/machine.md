@@ -56,6 +56,18 @@ reports a wrong payload or an effectful guard inside the block. What it could
 not explain is the plugin's own to refuse: a second rule for a pair, a rule
 out of a terminal state, an unknown state, event or field, a missing clause.
 
+## Specs
+
+| Question | Decision | Basis |
+| - | - | - |
+| Where the expectations are | In a block of their own, `spec Rules for Upload`, which names the exported `model`. The type checker sees it as one value, `Rules$spec`, of the type the package labels with `@label spec`, and refuses a wrong payload or condition where it stands. | #2417 §2, #926 |
+| What runs them | `flick-explore`, on the description of the machine. It applies the rules to values, so it runs no code of the project. `flick spec` is a command of the compiler, as `flick prove` is. | #926 |
+| A decision | The conditions of a rule in their order, each a value after the state and the input are put in. One that stays unknown makes the scenario `Unsupported`. | #926 |
+| Numbers of a condition | All whole numbers, as the clauses of a contract. `step` wraps as the program does, so a condition sees the sum that wrapped. | [numeric policy](../backends/numeric-policy.md) |
+| Results of commands | `expect commands [… as first]` binds a command of the last step. A completion of another command is an error. A command is settled when the machine took a completion of it and its new state takes no other. A later one never reaches the machine. | #926, #927 |
+| Functions of the library | Read by their bodies in Flick, whatever the target selects. `flick spec` compiles the project the same way. | #926 |
+| A machine of a package | Only after `publish model`; the command names what is missing. | #925 |
+
 ## Expressions
 
 Guards, new values, commands and reasons are any Flick expressions of the
@@ -108,6 +120,10 @@ name: it knows no such clause.
 - `flick-core/tests/compiler/machines.rs`: the rules read from a block, what
   changes a digest, what an interface keeps, and the place of code without a
   description. `machines/hard.rs` hides such code in each way a program can.
+- `flick-core/tests/compiler/specs.rs`: the decisions on values against the same
+  oracle, three wrong machines that a scenario finds, each way an expectation
+  is not met, and a sum that wraps around.
+- `flick/tests/cli/spec_command.rs`: the command on a machine of a package.
 
 ## Reference model and Lean
 

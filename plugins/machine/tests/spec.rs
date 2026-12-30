@@ -7,8 +7,7 @@ use flick_core::plugin::{Expander, Native, testing};
 use flick_core::source::SourceMap;
 use flick_plugin_machine::MachinePlugin;
 
-const HEADER: &str =
-    "module Main exposing (..)\n\nimport App.Door as Door\nimport Machine.Spec exposing (plugin spec)\n\n";
+const HEADER: &str = "module Main exposing (..)\n\nimport App.Door as Door\nimport Machine.Spec exposing (plugin spec)\n\n";
 
 fn expand(body: &str) -> Result<String, Vec<String>> {
     let source = format!("{HEADER}spec Rules for Door {{\n{body}\n}}\n");
@@ -83,7 +82,9 @@ fn a_clause_is_refused_where_it_is_wrong() {
     ));
     insta::assert_snapshot!(errors("  explore everything"));
     insta::assert_snapshot!(errors("  explore bounded {\n    depth 3\n  }"));
-    insta::assert_snapshot!(errors("  explore bounded {\n    event_domain Hit = [1]\n  }"));
+    insta::assert_snapshot!(errors(
+        "  explore bounded {\n    event_domain Hit = [1]\n  }"
+    ));
     insta::assert_snapshot!(errors(
         "  explore bounded {\n    max_depth 1\n    max_depth 2\n  }"
     ));

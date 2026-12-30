@@ -218,7 +218,8 @@ impl Machine {
 }
 
 impl Case {
-    pub(crate) fn unsupported(&self) -> Option<&Unsupported> {
+    /// The first code of the case that no term says.
+    pub fn unsupported(&self) -> Option<&Unsupported> {
         let when = self.when.iter().find_map(Term::unknown);
         when.or_else(|| match &self.outcome {
             Outcome::Accepted {
@@ -239,7 +240,8 @@ fn missing(what: &str, at: Option<Span>) -> Unsupported {
 
 impl Term {
     /// The one field of a value whose constructor holds a record.
-    fn part_of_one(self) -> Term {
+    #[must_use]
+    pub fn part_of_one(self) -> Term {
         match self {
             Term::Con(_, mut fields) if fields.len() == 1 => fields.remove(0),
             other => other,
@@ -248,7 +250,7 @@ impl Term {
 }
 
 /// The arguments of the type of a value, and where it is defined.
-fn declared(reader: &Reader<'_>, module: &str, name: &str) -> Option<(Vec<TypeRef>, Span)> {
+pub fn declared(reader: &Reader<'_>, module: &str, name: &str) -> Option<(Vec<TypeRef>, Span)> {
     (reader.module(module)?.items.iter()).find_map(|item| match &item.kind {
         ItemKind::Value {
             name: n,

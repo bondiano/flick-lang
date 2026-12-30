@@ -2,4 +2,6 @@
 source: plugins/machine/tests/spec.rs
 expression: code
 ---
+/// The name of a spec. It has no values: `flick spec` reads the block.
+type alias Rules = Never
 let Rules$spec = (Machine.Spec.of_model Door.model [] [] (Machine.Spec.Search { depth = None; states = None; domains = () }))

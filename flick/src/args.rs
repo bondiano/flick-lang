@@ -11,9 +11,11 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use crate::builtins::PREPARE_COMMAND;
 
 mod agent;
+mod spec;
 mod tools;
 
 pub use agent::*;
+pub use spec::*;
 pub use tools::*;
 
 /// The Flick compiler and toolchain.
@@ -33,6 +35,9 @@ pub enum Commands {
     Check(CheckArguments),
     /// Verify proof modules and function contracts, with the code they name.
     Prove(ProveArguments),
+    /// Check state machines against the `spec` blocks written for them.
+    #[command(subcommand)]
+    Spec(SpecCommand),
     /// Compile the project, or the given files, with the selected target backend.
     Build(BuildArguments),
     /// Format Flick source files in place.

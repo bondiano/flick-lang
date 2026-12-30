@@ -364,6 +364,26 @@ impl Term {
         }
     }
 
+    /// Whether nothing is left to compute.
+    pub fn is_value(&self) -> bool {
+        match self {
+            Term::Lit(_) => true,
+            Term::Con(..) | Term::Tuple(_) | Term::List(_) | Term::Record(_) => {
+                self.children().into_iter().all(Term::is_value)
+            }
+            _ => false,
+        }
+    }
+
+    /// The term where whole numbers have no size, so none wraps around.
+    #[must_use]
+    pub fn unbounded(self) -> Term {
+        self.rebuilt(&mut |term| match term {
+            Term::Lit(lit) => Some(Term::Lit(literal::unbounded(lit))),
+            _ => None,
+        })
+    }
+
     /// The first code in the term whose meaning it cannot say.
     pub fn unknown(&self) -> Option<&Unsupported> {
         match self {

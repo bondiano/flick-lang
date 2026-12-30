@@ -11,7 +11,7 @@ use flick_core::build::published_interfaces;
 use flick_core::diagnostics::Severity;
 use flick_core::iface::{Interface, fingerprint, read as parse, write};
 use flick_core::plugin::{Expander, Native};
-use flick_core::project::{self, FoundMachine, Host, Project, machines};
+use flick_core::project::{self, Compilation, FoundMachine, Host, Project, machines};
 use flick_core::source::SourceMap;
 use flick_plugin_machine::MachinePlugin;
 use flick_spec::Outcome;
@@ -71,15 +71,21 @@ pub fn project_of(
     (host, project, roots)
 }
 
+/// A project of `App` modules without an error.
+pub fn compiled(files_of: &[(&str, &str)], sources: &mut SourceMap) -> Compilation {
+    let (host, project, roots) = project_of(files_of, sources);
+    let (diagnostics, compilation) = project::compile(&host, sources, Some(&project), &roots);
+    let errors = diagnostics.iter().filter(|d| d.severity == Severity::Error);
+    assert_eq!(errors.map(|d| &*d.message).collect::<Vec<_>>(), [""; 0]);
+    compilation
+}
+
 /// The machines of a project with the interfaces a build writes.
 fn compile(
     files_of: &[(&str, &str)],
 ) -> (Vec<FoundMachine>, BTreeMap<String, Interface>, SourceMap) {
     let mut sources = SourceMap::default();
-    let (host, project, roots) = project_of(files_of, &mut sources);
-    let (diagnostics, compilation) = project::compile(&host, &mut sources, Some(&project), &roots);
-    let errors = diagnostics.iter().filter(|d| d.severity == Severity::Error);
-    assert_eq!(errors.map(|d| &*d.message).collect::<Vec<_>>(), [""; 0]);
+    let compilation = compiled(files_of, &mut sources);
     let published = published_interfaces(&compilation, None, None, None).expect("interfaces");
     let published = (published.into_iter()).map(|(name, face)| (name.to_owned(), face));
     (machines(&compilation.modules), published.collect(), sources)

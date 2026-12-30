@@ -1,6 +1,7 @@
 //! The code of a spec, one value of the type the package marks:
 //!
 //! ```text
+//! type alias UploadRules = Never
 //! let UploadRules$spec =
 //!   Machine.Spec.of_model Upload.model [scenarios] [properties] search
 //! ```
@@ -9,7 +10,7 @@
 //! of the machine's module. The model comes first, so that the conditions
 //! after it know the types of what they get.
 
-use flick_plugin::{Arena, Block, Builder, Expr, Field, NodeId, Pat, Span};
+use flick_plugin::{Arena, Block, Builder, Decl, Expr, Field, NodeId, Pat, Span};
 
 use super::{Clause, Limit, Reason, Refused, Spec, Step, Value};
 use crate::code::Code;
@@ -48,7 +49,16 @@ pub fn arena(block: &Block, spec: &Spec) -> Arena {
     let arguments = vec![model, scenarios, properties, search];
     let body = code.call("Machine.Spec.of_model", arguments);
     let name = format!("{}$spec", code.text(spec.name));
-    let root = code.defined(&name, Vec::new(), body);
+    let value = code.defined(&name, Vec::new(), body);
+    let ty = code.ty("Never");
+    let alias = code.b.decl(Decl::Alias {
+        name: code.text(spec.name),
+        params: Vec::new(),
+        ty,
+    });
+    let about = "The name of a spec. It has no values: `flick spec` reads the block.";
+    let named = code.b.doc(about, alias);
+    let root = code.b.group(vec![named, value]);
     code.b.finish(root)
 }
 
@@ -156,8 +166,7 @@ impl Code<'_, Spec> {
     /// The name the user gives a value, or none when the condition does not
     /// read it: a binding nothing reads would be a warning.
     fn param(&mut self, name: Span, holds: Span) -> NodeId {
-        let inside =
-            |span: Span, token: Span| span.start <= token.start && token.end <= span.end;
+        let inside = |span: Span, token: Span| span.start <= token.start && token.end <= span.end;
         let mut tokens = self.block.tokens.iter().map(|t| t.span);
         let word = self.block.text_of(name);
         let one = tokens.clone().any(|token| token == name);

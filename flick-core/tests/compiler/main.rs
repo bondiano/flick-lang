@@ -26,5 +26,7 @@ pub mod module_contract_publication;
 pub mod saved_machines;
 pub mod service_implementation_contracts;
 pub mod source_package_layout;
+#[cfg(feature = "native-project")]
+pub mod specs;
 pub mod vm_graphics;
 pub mod vm_graphics_commands;

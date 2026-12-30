@@ -194,7 +194,8 @@ fn scenario(part: Part<'_>, compiler: &mut dyn Compiler) -> Read<Clause> {
                     let Some((command, given)) =
                         (given.tokens.split_first()).filter(|(t, _)| t.kind == TokenKind::Ident)
                     else {
-                        let what = "expected the name of a command, as `first` in `Commit 2 as first`";
+                        let what =
+                            "expected the name of a command, as `first` in `Commit 2 as first`";
                         return refuse(what, given.here());
                     };
                     if !commands.contains(&line.text(*command)) {
@@ -233,7 +234,11 @@ fn expected(line: Part<'_>, compiler: &mut dyn Compiler) -> Read<Step> {
         return refuse(message, line.whole());
     }
     if let Some(phase) = line.after("phase") {
-        return Ok(Step::Phase(value(phase, "a state after `phase`", compiler)?));
+        return Ok(Step::Phase(value(
+            phase,
+            "a state after `phase`",
+            compiler,
+        )?));
     }
     if let Some(commands) = line.after("commands") {
         return asked(commands, compiler);
@@ -295,17 +300,15 @@ fn refused(part: Part<'_>, compiler: &mut dyn Compiler) -> Read<Refused> {
         [one] if matches!(inner.text(*one), "Unhandled" | "GuardFailed" | "Terminal") => {
             Some(Reason::Machine(*one))
         }
-        _ => match inner.after("Denied") {
-            Some(reason) => Some(Reason::Denied(value(
-                reason,
-                "a reason after `Denied`",
-                compiler,
-            )?)),
-            None => {
-                let message = "expected `Unhandled`, `GuardFailed`, `Terminal` or `(Denied reason)`";
+        _ => {
+            let Some(reason) = inner.after("Denied") else {
+                let message =
+                    "expected `Unhandled`, `GuardFailed`, `Terminal` or `(Denied reason)`";
                 return refuse(message, inner.here());
-            }
-        },
+            };
+            let what = "a reason after `Denied`";
+            Some(Reason::Denied(value(reason, what, compiler)?))
+        }
     };
     Ok(Refused { reason })
 }
@@ -382,8 +385,14 @@ fn explore(part: Part<'_>, compiler: &mut dyn Compiler) -> Read<Clause> {
     let mut seen = BTreeSet::new();
     for (word, line) in lines {
         let (limit, of) = match word {
-            "max_depth" => (Limit::Depth(line.expr("a number", compiler)?), String::new()),
-            "max_states" => (Limit::States(line.expr("a number", compiler)?), String::new()),
+            "max_depth" => (
+                Limit::Depth(line.expr("a number", compiler)?),
+                String::new(),
+            ),
+            "max_states" => (
+                Limit::States(line.expr("a number", compiler)?),
+                String::new(),
+            ),
             _ => domain(line, compiler)?,
         };
         if !seen.insert((word, of.clone())) {
@@ -412,7 +421,10 @@ fn domain(line: Part<'_>, compiler: &mut dyn Compiler) -> Read<(Limit, String)> 
         }
     };
     let Some(values) = values.after("=") else {
-        return refuse("expected `=` and a list of the values to try", values.here());
+        return refuse(
+            "expected `=` and a list of the values to try",
+            values.here(),
+        );
     };
     let values = values.expr("a list of the values to try", compiler)?;
     let name = format!("{}.{}", of.text(input), of.text(field));
