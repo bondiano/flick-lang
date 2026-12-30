@@ -353,6 +353,31 @@ fn visible_record(
     }
     match &current {
         Type::Record(fields) => Ok(Some(fields.clone())),
+        Type::App(head, val) => {
+            if let Type::App(con, lbl) = normal(head)?
+                && matches!(&*con, Type::Con(p) if fc::lang::is(Lang::Field, &p.module, &p.name))
+            {
+                let lbl_norm = normal(&lbl)?;
+                if let Some(label) = text(&lbl_norm, '"') {
+                    return Ok(Some(Fields {
+                        fields: BTreeMap::from([(Name::from(label.as_str()), (**val).clone())]),
+                        tail: None,
+                        excluded: BTreeSet::new(),
+                    }));
+                }
+                if is_neutral(&lbl_norm) {
+                    return Ok(None);
+                }
+            }
+            if is_neutral(&current) {
+                Ok(None)
+            } else {
+                Err(Stop::Domain(format!(
+                    "`{}` requires a visible structural record, found `{current}`",
+                    fc::lang::item(op).label
+                )))
+            }
+        }
         other if is_neutral(other) => Ok(None),
         other => Err(Stop::Domain(format!(
             "`{}` requires a visible structural record, found `{other}`",
@@ -627,5 +652,26 @@ mod tests {
             &mut id,
         );
         assert!(matches!(bad, Err(Stop::Domain(_))));
+
+        // `Record.Field "tenant" T` reduces as a single-field closed record in `Row.Overlay`.
+        let empty = Type::Record(Fields {
+            fields: BTreeMap::new(),
+            tail: None,
+            excluded: BTreeSet::new(),
+        });
+        let field_ty = Type::app(
+            Type::app(Type::con("Record", "Field"), Types::symbol("tenant")),
+            Type::con("Prelude", "Int"),
+        );
+        let overlaid = primitive(Lang::RowOverlay, &[empty, field_ty], &mut id)
+            .expect("Row.Overlay accepts Record.Field with known symbol");
+        assert_eq!(
+            overlaid,
+            Type::Record(Fields {
+                fields: BTreeMap::from([(Name::from("tenant"), Type::con("Prelude", "Int"))]),
+                tail: None,
+                excluded: BTreeSet::new(),
+            })
+        );
     }
 }

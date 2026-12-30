@@ -157,7 +157,7 @@ fn wide_join(tables: usize) -> String {
         }
         out.push_str("}\n\n");
     }
-    out.push_str("wide : Sql.Template Pg { id : BigInt } {");
+    out.push_str("wide : Sql.Template Pg Sql.ReadOnly { id : BigInt } {");
     let fields: Vec<String> = (0..tables).map(|t| format!(" r{t} : String")).collect();
     out.push_str(&fields.join(";"));
     out.push_str(" }\nlet wide =\n  sql p {\n    from a0 in T0\n");

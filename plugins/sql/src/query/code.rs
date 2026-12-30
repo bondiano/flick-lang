@@ -156,11 +156,6 @@ impl Emit<'_, '_, '_> {
     }
 
     #[inline(never)]
-    fn tuple2(&mut self, a: NodeId, b: NodeId) -> NodeId {
-        self.b.expr(Expr::Tuple(vec![a, b]))
-    }
-
-    #[inline(never)]
     fn text(&mut self, s: &str) -> NodeId {
         self.b.expr(Expr::Text(s.to_owned()))
     }

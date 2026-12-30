@@ -65,47 +65,28 @@ impl Emit<'_, '_, '_> {
         self.concat_lists(chunks)
     }
 
+    fn bound_target_record(&mut self, b: &BoundTarget) -> NodeId {
+        let alias = self.text(&b.alias);
+        let table = u32::try_from(b.table).expect("a query reads fewer than 2^32 tables");
+        let table = self.b.expr(Expr::Number(f64::from(table)));
+        let via_cols = self.via_lookup(b.table);
+        self.record(&[("alias", alias), ("table", table), ("via_cols", via_cols)])
+    }
+
     #[inline(never)]
     fn order_splice_call(&mut self, capture: usize, bound: Option<&BoundTarget>) -> NodeId {
-        let on_order = self.raw_fragment_lambda(
-            bound,
-            "Sql.Derive.order_items_bound",
-            "Sql.Derive.order_items",
-        );
-        let on_expr = self.raw_fragment_lambda(
-            bound,
-            "Sql.Derive.Ext.expr_parts_bound",
-            "Sql.Derive.Ext.expr_parts",
-        );
-        let handlers = self.tuple2(on_order, on_expr);
         self.b.at(self.cx.captures[capture].span);
         let cap_flag = self.numbered("c", capture);
         let flag = self.ext("is_order_of", &[cap_flag]);
         let cap = self.numbered("c", capture);
-        let res = self.ext("render_order_splice", &[flag, handlers, cap]);
+        let res = if let Some(b) = bound {
+            let target = self.bound_target_record(b);
+            self.ext("render_order_splice_bound", &[flag, target, cap])
+        } else {
+            self.ext("render_order_splice", &[flag, cap])
+        };
         self.b.at(self.cx.block.whole());
         res
-    }
-
-    #[inline(never)]
-    fn raw_fragment_lambda(
-        &mut self,
-        bound: Option<&BoundTarget>,
-        bound_fn: &str,
-        plain_fn: &str,
-    ) -> NodeId {
-        let body = if let Some(b) = bound {
-            let alias = self.text(&b.alias);
-            let table = u32::try_from(b.table).expect("a query reads fewer than 2^32 tables");
-            let table = self.b.expr(Expr::Number(f64::from(table)));
-            let via = self.via_lookup(b.table);
-            let raw = self.name("raw");
-            self.apply(bound_fn, &[alias, table, via, raw])
-        } else {
-            let raw = self.name("raw");
-            self.apply(plain_fn, &[raw])
-        };
-        self.lambda1("raw", body)
     }
 
     #[inline(never)]
@@ -328,19 +309,20 @@ impl Emit<'_, '_, '_> {
         slot: usize,
         bound: Option<&BoundTarget>,
     ) -> NodeId {
-        let on_expr = self.raw_fragment_lambda(
-            bound,
-            "Sql.Derive.Ext.expr_parts_bound",
-            "Sql.Derive.Ext.expr_parts",
-        );
         let value_parts = self.splice_slot_parts(capture, slot);
-        let on_value = self.lambda1("unused", value_parts);
-        let handlers = self.tuple2(on_expr, on_value);
         self.b.at(self.cx.captures[capture].span);
         let cap_flag = self.numbered("c", capture);
         let flag = self.ext("is_expr_of", &[cap_flag]);
         let cap = self.numbered("c", capture);
-        let res = self.ext("render_splice_expr", &[flag, handlers, cap]);
+        let res = if let Some(b) = bound {
+            let target = self.bound_target_record(b);
+            self.ext(
+                "render_splice_expr_bound",
+                &[flag, target, value_parts, cap],
+            )
+        } else {
+            self.ext("render_splice_expr", &[flag, value_parts, cap])
+        };
         self.b.at(self.cx.block.whole());
         res
     }
