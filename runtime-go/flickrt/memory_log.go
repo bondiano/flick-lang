@@ -20,19 +20,10 @@ import (
 //	static       the blocks of the static areas
 //	allocations  objects main allocated on the heap
 //	retained     bytes the heap still holds after main, once collected
-//
-// Eager: read before the init below removes the variable from the environment.
 var (
 	memoryPath = os.Getenv("FLICK_MEMORY")
 	measuring  = memoryPath != ""
 )
-
-// a process this one starts writes no log over this one's
-func init() {
-	if measuring {
-		_ = os.Unsetenv("FLICK_MEMORY")
-	}
-}
 
 // reserved is the bytes of the blocks: of arenas, now and at most, and of
 // static areas, which stay.
@@ -60,6 +51,8 @@ func startMemoryLog() uint64 {
 	if !measuring {
 		return 0
 	}
+	// a process this one starts writes no log over this one's
+	_ = os.Unsetenv("FLICK_MEMORY")
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
 	return m.Mallocs
