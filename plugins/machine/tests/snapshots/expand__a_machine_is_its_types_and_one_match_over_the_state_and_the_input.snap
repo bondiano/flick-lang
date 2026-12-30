@@ -11,12 +11,24 @@ type alias Command = Never
 /// Why a rule refuses an input.
 type alias Reason = Never
 /// A state with its data. `initial` and an accepted input make one.
-type State = State$Make Phase ({ opened : Int })
+type State = State$Make Phase { opened : Int }
+/// What `observe` gives of a state.
+type alias View = { phase : Phase; opened : Int }
 initial : State
 /// The state a machine starts in.
 let initial = (State$Make Closed { opened = 0 })
+observe : (State -> View)
 /// What others may see of a state.
 let observe (State$Make State$phase State$data) = { phase = State$phase; opened = (State$data).opened }
 step : (State -> (Event -> (Machine.Decision State Command Reason)))
 /// Decides an event. A refused one leaves the state as it was.
 let step State$state State$input = (match State$state with | (State$Make State$phase State$data) -> (match State$data with | data -> (match (State$phase, State$input) with | (Closed, Push) -> (Machine.Accepted (State$Make Open { ...State$data; opened = (data.opened + 1) }) []) | (Open, (Hit force)) -> (if (force > 3) then (Machine.Accepted (State$Make (Broken "hard") { ...State$data; opened = 0 }) []) else (Machine.Rejected Machine.GuardFailed)) | ((Broken _), _) -> (Machine.Rejected Machine.Terminal) | _ -> (Machine.Rejected Machine.Unhandled))))
+model : (Machine.Model State Event Command Reason View)
+/// The machine for code that takes any.
+let model = (Machine.make { initial = initial; step = step; observe = observe })
+/// Requests that lead from one state to another, each by its name.
+type alias Path start finish = (Machine.Path State Event start finish)
+let State$atClosed (State$Make State$phase _) = (match State$phase with | Closed -> true | _ -> false)
+let State$atOpen (State$Make State$phase _) = (match State$phase with | Open -> true | _ -> false)
+/// The request of each rule that accepts an event. `Machine.then_` joins two where the first ends in the state the second starts from.
+let paths = { closed_push = ((Machine.request State$atClosed [Push]) : (Path "Closed" "Open")); open_hit = (fun State$given0 -> ((Machine.request State$atOpen [(Hit State$given0)]) : (Path "Open" "Broken"))) }

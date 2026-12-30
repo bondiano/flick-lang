@@ -4,7 +4,7 @@
 module Main exposing (main)
 
 import Host
-import Machine exposing (Decision(..), Refusal(..), plugin machine)
+import Machine exposing (Decision(..), Refusal(..), Walk(..), plugin machine)
 import Platform
 
 fits : Int -> Int -> Bool
@@ -150,15 +150,46 @@ let states =
     List.map (fun count -> settled (publishing count) CommitConfirmed) [1, 2, 3, 4],
   ]
 
-/// What the machine decides in `state` and what the oracle expects.
+/// What the machine decides in `state` and what the oracle expects, asked as
+/// the function of the module and as a machine of any kind.
 decided : State -> List (String, String)
 let decided state =
   let seen = observe state
   let phase = phase_name seen.phase
-  List.map (fun event -> (decision (step state event), expected phase seen.bytes event)) events
+  let by ask =
+    List.map (fun event -> (decision (ask event), expected phase seen.bytes event)) events
+  List.append (by (step state)) (by (Machine.step model state))
     ++ List.map
       (fun one -> (decision (complete state one), expected_completion phase seen.bytes one))
       completions
+
+/// A command of a program that has an upload as a part.
+type Task = Uploading Command
+
+/// The upload as such a part sees it: its commands wrapped, its phase alone.
+part : Machine.Model State Event Task Reason String
+let part = model |> Machine.map_command Uploading |> Machine.map_view (phase_name _.phase)
+
+part_decision : Decision State Task Reason -> String
+let part_decision = fun
+  | Accepted next asked ->
+    let names = command_names (List.map (fun (Uploading command) -> command) asked)
+    "\{Machine.observe part next} [\{names}]"
+  | Rejected _ -> "refused"
+
+/// Writes `count` bytes and asks to publish them.
+publication : Int -> Path "Writing" "Publishing"
+let publication count =
+  paths.writing_append { count }
+  |> Machine.then_ _ paths.writing_seal
+  |> Machine.then_ _ paths.sealed_publish
+
+walked : Walk State Command Reason -> String
+let walked = fun
+  | Reached state asked -> "reached \{decision (Accepted state asked)}"
+  | Stopped state asked refusal ->
+    "stopped \{decision (Accepted state asked)}, \{decision (Rejected refusal)}"
+  | Elsewhere -> "elsewhere"
 
 main : Unit ->{Host.Console} Unit
 let main () =
@@ -172,3 +203,10 @@ let main () =
   Platform.stdout_line (decision (step two Report))
   Platform.stdout_line (decision (step (after two [Seal]) Publish))
   Platform.stdout_line (decision (step (after two [Cancel]) Report))
+  Platform.stdout_line (part_decision (Machine.step part (after two [Seal]) Publish))
+  Platform.stdout_line (walked (Machine.walk model (publication 2) initial))
+  Platform.stdout_line (walked (Machine.walk model (publication 5) initial))
+  Platform.stdout_line (walked (Machine.walk model paths.writing_seal initial))
+  Platform.stdout_line
+    (walked (Machine.walk model (Machine.then_ paths.writing_report paths.writing_seal) initial))
+  Platform.stdout_line (walked (Machine.walk model paths.writing_seal (after two [Seal])))

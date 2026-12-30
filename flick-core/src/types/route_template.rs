@@ -9,12 +9,13 @@
 //! route type comes from another module, whose constructors are known by
 //! the time this one's types are.
 
+use flick_plugin::snake;
+
 use super::Checker;
 use super::env::{Form, Found, TypeDef};
 use super::kinds::Kind;
 use super::schemas::companion_name;
 use super::ty::Type;
-use super::wire::snake;
 use crate::diagnostics::codes;
 use crate::iface::{Entity, Namespace};
 use crate::syntax::cst::Node;

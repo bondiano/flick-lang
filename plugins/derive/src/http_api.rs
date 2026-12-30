@@ -7,7 +7,7 @@
 //! of both are written from the user's, so the checker finds what does not
 //! fit: a missing `Problem` instance, codec or path parameter.
 
-use flick_plugin::{Block, Builder, Decl, DeriveTarget, Expr, Field, NodeId, Pat, Span, Ty};
+use flick_plugin::{Block, Builder, Decl, DeriveTarget, Expr, Field, NodeId, Pat, Span, Ty, snake};
 
 use crate::endpoint::{self, Endpoint, Guard, PARTS, Path, Refusal, not_a_record};
 use crate::schema::{call, name};
@@ -295,20 +295,4 @@ fn applied(b: &mut Builder, f: &str, arguments: Vec<NodeId>) -> NodeId {
         function,
         arguments,
     })
-}
-
-/// `UpdateUser` → `update_user`, the name of its group.
-fn snake(name: &str) -> String {
-    let mut out = String::new();
-    for (i, c) in name.chars().enumerate() {
-        if c.is_ascii_uppercase() {
-            if i > 0 {
-                out.push('_');
-            }
-            out.push(c.to_ascii_lowercase());
-        } else {
-            out.push(c);
-        }
-    }
-    out
 }

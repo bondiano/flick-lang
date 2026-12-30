@@ -9,6 +9,7 @@ use flick_plugin::{
 mod code;
 mod layout;
 mod part;
+mod protocol;
 mod read;
 
 /// What an editor shows on the head.

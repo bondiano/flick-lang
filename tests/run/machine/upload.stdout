@@ -1,4 +1,10 @@
-468 decisions, 0 differ
+806 decisions, 0 differ
 Writing 2 [Progress 2]
 Publishing 2 [Audit, Commit 2]
 terminal
+Publishing [Audit, Commit 2]
+reached Publishing 2 [Audit, Commit 2]
+stopped Writing 0 [], guard failed
+stopped Writing 0 [], guard failed
+stopped Writing 0 [Progress 0], guard failed
+elsewhere

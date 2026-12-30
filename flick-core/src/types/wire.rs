@@ -6,6 +6,7 @@
 
 use std::mem;
 
+use flick_plugin::snake;
 use serde::{Deserialize, Serialize};
 
 use super::Checker;
@@ -24,22 +25,6 @@ pub enum WireCodec {
     Value { module: String, name: String },
     /// `Codec.json` of the type's witness `T$schema`.
     Schema { module: String, ty: String },
-}
-
-/// `UpdateUserBody` → `update_user_body`.
-pub fn snake(name: &str) -> String {
-    let mut out = String::new();
-    for (i, c) in name.chars().enumerate() {
-        if c.is_ascii_uppercase() {
-            if i > 0 {
-                out.push('_');
-            }
-            out.push(c.to_ascii_lowercase());
-        } else {
-            out.push(c);
-        }
-    }
-    out
 }
 
 impl Checker<'_> {
