@@ -12,41 +12,42 @@ impl<'a> Reader<'a> {
     }
 
     fn first(&mut self, value: &Term, arms: &'a [Arm], env: &Env, at: Span) -> Term {
-        let Some((arm, rest)) = arms.split_first() else {
-            return Term::unsupported("a `match` without an arm for the value", at);
-        };
-        let mut bound = Vec::new();
-        let test = match self.pattern(&arm.pat, value, &mut bound) {
-            Ok(test) => test,
-            // the pattern asks about a value that a condition chooses
-            Err(condition) => {
-                let [yes, no] = [true, false].map(|holds| {
-                    let value = value.clone().assume(&condition, holds);
-                    self.arms(&value, arms, env, at)
-                });
-                return Term::choose(condition, yes, no);
+        for (i, arm) in arms.iter().enumerate() {
+            let mut bound = Vec::new();
+            let test = match self.pattern(&arm.pat, value, &mut bound) {
+                Ok(test) => test,
+                // the pattern asks about a value that a condition chooses
+                Err(condition) => {
+                    let [yes, no] = [true, false].map(|holds| {
+                        let value = value.clone().branch(&condition, holds);
+                        self.arms(&value, &arms[i..], env, at)
+                    });
+                    return Term::choose(condition, yes, no);
+                }
+            };
+            if test.as_bool() == Some(false) {
+                continue;
             }
-        };
-        if test.as_bool() == Some(false) {
-            return self.arms(value, rest, env, at);
-        }
-        let env_of_arm = with(env, bound);
-        let test = match &arm.guard {
-            Some(guard) => Term::and(test, self.expr(guard, &env_of_arm)),
-            // the arms of a `match` cover its values
-            None if rest.is_empty() => Term::bool(true),
-            None => test,
-        };
-        match test.as_bool() {
-            Some(true) => self.expr(&arm.body, &env_of_arm),
-            Some(false) => self.arms(value, rest, env, at),
-            None => {
-                let yes = self.expr(&arm.body, &env_of_arm);
-                let left = value.clone().assume(&test, false);
-                let no = self.arms(&left, rest, env, at);
-                Term::choose(test, yes, no)
+            let env_of_arm = with(env, bound);
+            let rest = &arms[i + 1..];
+            let test = match &arm.guard {
+                Some(guard) => Term::and(test, self.expr(guard, &env_of_arm)),
+                // the arms of a `match` cover its values
+                None if rest.is_empty() => Term::bool(true),
+                None => test,
+            };
+            match test.as_bool() {
+                Some(true) => return self.expr(&arm.body, &env_of_arm),
+                Some(false) => {}
+                None => {
+                    let yes = self.expr(&arm.body, &env_of_arm);
+                    let left = value.clone().assume(&test, false);
+                    let no = self.arms(&left, rest, env, at);
+                    return Term::choose(test, yes, no);
+                }
             }
         }
+        Term::unsupported("a `match` without an arm for the value", at)
     }
 
     /// Whether `value` has the form of `pat`, with what the pattern binds. A

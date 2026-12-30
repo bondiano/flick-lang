@@ -19,8 +19,9 @@ pub struct FoundMachine {
     pub name: String,
     /// What it does, or why that cannot be read at all.
     pub machine: Result<Machine, Unsupported>,
-    /// Changes with the behavior: with the code of the machine and all the
-    /// code it calls, not with its layout or the names of its locals.
+    /// Changes with the behavior: with the code of the machine, all the code it
+    /// calls and the types of its values, not with its layout or the names of
+    /// its locals.
     pub digest: Option<String>,
 }
 
@@ -50,17 +51,19 @@ pub fn machines(modules: &[Compiled]) -> Vec<FoundMachine> {
         .collect();
     let mut reader = Reader::new(all());
     (named.into_iter())
-        .map(|(module, name)| FoundMachine {
-            module: module.name.clone(),
-            name: name.to_owned(),
-            machine: machine(&mut reader, &module.ir.name, name),
-            digest: digests[&module.package.as_deref()]
-                .get(&ValueId {
-                    origin: OWN.to_owned(),
-                    module: module.ir.name.clone(),
-                    name: name.to_owned(),
-                })
-                .map(digest),
+        .map(|(module, name)| {
+            let machine = machine(&mut reader, &module.ir.name, name);
+            let code = digests[&module.package.as_deref()].get(&ValueId {
+                origin: OWN.to_owned(),
+                module: module.ir.name.clone(),
+                name: name.to_owned(),
+            });
+            FoundMachine {
+                module: module.name.clone(),
+                name: name.to_owned(),
+                digest: (machine.as_ref().ok().zip(code)).and_then(|(m, code)| digest(m, code)),
+                machine,
+            }
         })
         .collect()
 }
@@ -87,13 +90,15 @@ fn origins(
     builtins.chain(modules).collect()
 }
 
-fn digest(code: &CodeRef) -> String {
+fn digest(machine: &Machine, code: &CodeRef) -> Option<String> {
     let mut hasher = Sha256::new();
     hasher.update(b"flick:machine");
     hasher.update(SEMANTICS.to_le_bytes());
     hasher.update(code.group.to_wire());
     hasher.update(code.member.to_le_bytes());
-    format!("{:x}", hasher.finalize())
+    // the code names a constructor and not the others of its type
+    hasher.update(serde_json::to_vec(&machine.types).ok()?);
+    Some(format!("{:x}", hasher.finalize()))
 }
 
 /// What the interface of its module tells of a machine.
