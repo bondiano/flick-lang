@@ -200,7 +200,7 @@ jobs:
           node-version-file: .tool-versions
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: just go-test language
+      - run: just go-test go-race language
 
   kernel:
     if: inputs.run_kernel == 'true'

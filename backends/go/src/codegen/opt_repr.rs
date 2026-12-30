@@ -7,7 +7,7 @@ use flick_pretty::{Document, DocumentArena, docvec};
 
 use super::adt::{AdtShape, align_up};
 use super::arith::Native;
-use super::go_type::{GoType, MAX_LAYOUT_DEPTH, TypeDecls, unfold_head};
+use super::go_type::{GoType, MAX_LAYOUT_DEPTH, TypeDecls, unboxed_scalar, unfold_head};
 use super::layout::{Code, call};
 use super::record::RecordShape;
 use super::tuple::{TupleShape, could_be_go_type_under_subst, is_ordering_type};
@@ -178,6 +178,9 @@ impl OptRepr {
             }
             IrType::Fun { .. } => Some(OptRepr::RefSentinel),
             IrType::Named { module, name, args } => {
+                if let Some((field, _)) = unboxed_scalar(lang, decls, module, name, depth) {
+                    return Self::for_payload(lang, decls, field, depth + 1);
+                }
                 if lang.is(Lang::Option, module, name) {
                     if args.len() != 1 {
                         return None;

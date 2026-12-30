@@ -13,6 +13,10 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   keeps numbers and `Bool` in their own width: 1024 `UInt8` take 1 KB, not 16,
   and 16,384 reads or writes 0.02 ms, not 2.4 to 5. A release build for JS does
   so for 40 or more numbers of up to 4 bytes: 1 KB, not 8.
+- On Go a loop over a lent slot of a
+  [`BufferPool`](docs/src/content/docs/reference/regions.md) allocates nothing
+  and is 2 to 3 times faster. A lease that was returned is refused when it is
+  returned again, also after its slot was lent to another holder.
 - [`flick prove --against <rev>`](docs/src/content/docs/handbook/verified-refactoring.md)
   proves that a function accepts, promises and returns what it did in a Git
   revision, or names an input that differs.
