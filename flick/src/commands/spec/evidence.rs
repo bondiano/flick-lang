@@ -10,8 +10,8 @@ use flick_explore::{
 };
 use flick_spec::{Machine, Place, Reader};
 
-use super::{Report, meets, named};
-use crate::args::Required;
+use super::policy::Policy;
+use super::{Report, named};
 
 /// Reads a file. An error says why there is nothing in it to replay.
 pub fn read(file: &Path) -> Result<File, String> {
@@ -65,9 +65,9 @@ impl Report<'_> {
         })
     }
 
-    /// Prints a record of each property. Whether all of them are what
-    /// `required` asks for.
-    pub fn record(&self, required: Required) -> bool {
+    /// Prints a record of each property. Whether all of them are what `policy`
+    /// asks for.
+    pub fn record(&self, mut policy: Policy) -> bool {
         let mut reader = self.code.reader();
         let mut records = Vec::new();
         let mut good = true;
@@ -82,20 +82,25 @@ impl Report<'_> {
             };
             let model = Explored::of(known.machine, &known.spec);
             let found = search(model, &mut reader, &known.spec);
-            good &= found
-                .findings
-                .iter()
-                .all(|finding| meets(required, finding));
             for (i, property) in known.spec.properties.iter().enumerate() {
+                let evidence = Evidence::new(model, &mut reader, &known.spec, &found, i);
+                if let Some(why) = policy.lacks(&known.of.name, &property.name, &evidence) {
+                    eprintln!("{}: {}: {why}", known.of.name, property.name);
+                    good = false;
+                }
                 records.push(Record {
                     claim: known.claim(property, &mut reader),
-                    evidence: Evidence::new(model, &mut reader, &known.spec, &found, i),
+                    evidence,
                     at: self.at(&property.at),
                 });
             }
         }
         print(records);
-        good
+        let unchecked = policy.unchecked();
+        for name in &unchecked {
+            eprintln!("{name}: not checked");
+        }
+        good && unchecked.is_empty()
     }
 
     fn at(&self, place: &Place) -> Option<At> {
@@ -110,12 +115,13 @@ impl Report<'_> {
     }
 
     /// Whether each record of `file` is about the machine and the property
-    /// that the project has now, and the same check gives the same evidence.
-    pub fn replay(&self, file: &File) -> bool {
+    /// that the project has now, the same check gives the same evidence, and
+    /// that is what `policy` asks for.
+    pub fn replay(&self, file: &File, mut policy: Policy) -> bool {
         let mut reader = self.code.reader();
         let known = self.specs.iter().map(|spec| self.known(&mut reader, spec));
         let mut known: Vec<Result<Known<'_>, String>> = known.collect();
-        let [mut same, mut other] = [0, 0];
+        let [mut same, mut other, mut lacking] = [0, 0, 0];
         for record in &file.records {
             let claim = &record.claim.property;
             let of = (self.specs.iter())
@@ -126,18 +132,34 @@ impl Report<'_> {
                 Some(Err(why)) => Err(why.clone()),
                 Some(Ok(now)) => now.replay(record, &mut reader),
             };
-            match answer {
-                Ok(()) => same += 1,
-                Err(_) => other += 1,
-            }
-            let word = if answer.is_ok() { "same" } else { "FAIL" };
+            let lacks = policy.lacks(&claim.spec, &claim.name, &record.evidence);
+            let (word, why) = match answer {
+                Ok(()) => {
+                    same += 1;
+                    lacking += usize::from(lacks.is_some());
+                    ("same", lacks)
+                }
+                Err(why) => {
+                    other += 1;
+                    ("FAIL", Some(why))
+                }
+            };
             println!("{word}  {}: {}", claim.spec, claim.name);
-            if let Err(why) = answer {
+            if let Some(why) = why {
                 println!("      {why}");
             }
         }
-        println!("\n{same} the same, {other} not");
-        other == 0 && same > 0
+        let unchecked = policy.unchecked();
+        for name in &unchecked {
+            println!("none  {name}");
+        }
+        lacking += unchecked.len();
+        print!("\n{same} the same, {other} not");
+        match lacking {
+            0 => println!(),
+            n => println!("; {n} not enough to pass"),
+        }
+        other == 0 && lacking == 0 && same > 0
     }
 }
 

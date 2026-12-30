@@ -111,6 +111,7 @@ UploadRules in App.UploadRules
   bounded   all bytes are committed
   20 states, 51 steps, the furthest state 5 from the start
   `Append.count` was only 1, 2
+  assumed: any outcome of any command may come in any state
 
 2 passed, 1 failed
 ```
@@ -344,7 +345,7 @@ the machine has added past the largest `Int`.
 | `flick spec test [names]` | runs the scenarios of the specs named, or of all in the project |
 | `flick spec verify [names]` | searches for a state or a step that breaks an invariant, and for a run that breaks a `temporal` condition |
 | `flick spec trace <file>` | compares [what a program recorded](#comparing-a-recorded-run) with its machine |
-| `flick spec replay <file>` | checks that what `verify --json` or `trace --json` wrote is still so |
+| `flick spec replay <file>` | checks that what `verify --json` or `trace --json` wrote is still so and is enough to pass |
 | `flick spec check [names]` | lists the code of the machines that cannot be checked, and runs nothing |
 
 A scenario that does not pass shows its line and every input before it:
@@ -361,8 +362,11 @@ UploadRules in App.UploadRules
 1 passed, 1 failed
 ```
 
-The exit code is 0 when all passed, 1 when something did not, and 2 when the
-project does not compile or has no such spec.
+| Exit code | Means |
+| - | - |
+| 0 | everything that was asked for passed |
+| 1 | something did not pass, is not known, is [missing](#what-ci-needs-to-pass) or is no longer the same |
+| 2 | the project does not compile, it has no such spec, or a file cannot be read |
 
 ## Keeping what was found
 
@@ -389,14 +393,65 @@ without `--json`. A record has two parts:
 No field says that a check passed, since a file can say anything.
 `flick spec replay found.json` compares the claims with the project as it is
 and then does the checks again: it runs the steps of a counterexample, and
-repeats a search. A record is `same`, or the command says what is not. A file of
+repeats a search. A record is `same`, or the command says what is not. A
+violation that is still there is `same` too, but it does not pass. A file of
 another version, with an unknown field or with parts that contradict one another
-is refused with exit code 2.
+is refused with exit code 2. The
+[JSON Schema](https://flick-lang.dev/schemas/evidence-v1.json) describes every
+field.
 
 A search takes it that any outcome of any command may come in any state, as
 `any-completion-any-time` says. A counterexample may need an outcome that never
 comes there. [In a system](#a-machine-among-others) only its actions happen, and
 the assumption is `actions-tell-all`.
+
+## What CI needs to pass
+
+A condition passes when it is `verified` or `bounded`. `--require finite` takes
+only `verified`. `--policy` takes a file that says it for each condition of a
+spec:
+
+```toml
+[UploadSafety]
+resolution = "finite"
+"no deadlock" = "bounded"
+"one outstanding commit" = { require = "finite", states = 26 }
+```
+
+| Needs | Passes with |
+| - | - |
+| `"bounded"` | a search that found nothing within its limits, or a complete one |
+| `"finite"` | a search that gave every input in every state |
+| `{ require = "finite", states = 26 }` | the same with 26 states or more. A lower `max_depth`, fewer values in `event_domain` or an action that was taken away reach fewer |
+
+A condition that the file does not name needs what `--require` says. One that it
+names has to be checked. If it is gone, or its spec is not among the names given
+to the command, it is `missing` and the command fails. `vacuous`, `unknown` and
+`error` never pass. With `--policy` or `--require`, a project without specs does
+not pass either.
+
+In GitHub Actions:
+
+```yaml
+- uses: actions/checkout@v7
+- uses: bondiano/flick-lang@main # pin the tag of a release that has the action
+- run: flick spec test
+- run: flick spec verify UploadSafety --policy spec-policy.toml --json > evidence.json
+- uses: actions/upload-artifact@v7
+  if: always()
+  with:
+    name: evidence
+    path: evidence.json
+```
+
+Whoever reviews the change can take the file and check it in their own checkout:
+
+```sh
+flick spec replay evidence.json --policy spec-policy.toml
+```
+
+`replay` and `trace` run nothing of the program, and neither do the other
+commands.
 
 ## Comparing a recorded run
 

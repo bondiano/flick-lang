@@ -21,5 +21,12 @@ The first client keeps both rules in all of its 26 states. For the other one, th
 command shows the five actions that leave two commits open at once. Without the
 promise it shows a client that waits for ever. The exit code is 1.
 
+`spec-policy.toml` says what the rules of the first client need to pass, so CI can
+ask for them alone:
+
+```sh
+flick spec verify UploadSafety --policy spec-policy.toml
+```
+
 [Specs of state machines](https://flick-lang.dev/reference/machine-spec/#a-machine-among-others)
 describes systems and what a search of one shows.

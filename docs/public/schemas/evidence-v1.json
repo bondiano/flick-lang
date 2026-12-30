@@ -1,0 +1,443 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flick-lang.dev/schemas/evidence-v1.json",
+  "title": "The file of `flick spec verify --json` and `flick spec trace --json`",
+  "description": "What a check found of each condition of a spec, or of a recorded run. No field says that something is proved: the kind of the evidence says what was done, and `flick spec replay` does it again. A change of the fields has a new version. Digests are SHA-256 in hexadecimal digits.",
+  "type": "object",
+  "required": ["format", "version", "tool", "records"],
+  "properties": {
+    "format": { "const": "flick-evidence" },
+    "version": { "const": 1 },
+    "tool": { "description": "What made the file.", "$ref": "#/$defs/tool" },
+    "records": { "type": "array", "items": { "$ref": "#/$defs/record" } }
+  },
+  "$defs": {
+    "count": { "type": "integer", "minimum": 0 },
+    "digest": {
+      "description": "null when the code has no address: the claim is then about no other build.",
+      "type": ["string", "null"]
+    },
+    "tool": {
+      "type": "object",
+      "required": ["name", "version"],
+      "properties": { "name": { "type": "string" }, "version": { "type": "string" } }
+    },
+    "record": {
+      "type": "object",
+      "required": ["claim", "evidence", "at"],
+      "properties": {
+        "claim": { "$ref": "#/$defs/claim" },
+        "evidence": { "$ref": "#/$defs/evidence" },
+        "at": {
+          "description": "Where the source has the condition. Line and column count from 1.",
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["file", "line", "column"],
+              "properties": {
+                "file": { "type": "string" },
+                "line": { "$ref": "#/$defs/count" },
+                "column": { "$ref": "#/$defs/count" }
+              }
+            },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
+    "subject": {
+      "type": "object",
+      "required": ["module", "name", "digest"],
+      "properties": {
+        "module": { "type": "string" },
+        "name": { "type": "string" },
+        "digest": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "claim": {
+      "description": "What the evidence is about. It is stale when a digest, `semantics`, `fairness` or `assumptions` is another one now.",
+      "type": "object",
+      "required": ["machine", "system", "property", "fairness", "semantics", "assumptions"],
+      "properties": {
+        "machine": { "$ref": "#/$defs/subject" },
+        "system": {
+          "description": "What the machine is checked in as a part, null when it is checked alone.",
+          "oneOf": [{ "$ref": "#/$defs/subject" }, { "type": "null" }]
+        },
+        "property": {
+          "description": "For `recorded-run` the name is that of the file and the digest is of its text.",
+          "type": "object",
+          "required": ["module", "spec", "name", "form", "digest"],
+          "properties": {
+            "module": { "type": "string" },
+            "spec": { "type": "string" },
+            "name": { "type": "string" },
+            "form": {
+              "enum": [
+                "every-state",
+                "every-step",
+                "eventually",
+                "leads-to",
+                "no-deadlock",
+                "recorded-run"
+              ]
+            },
+            "digest": { "$ref": "#/$defs/digest" }
+          }
+        },
+        "fairness": {
+          "description": "The `fairness` clauses, for a condition on runs.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["action", "strong", "digest"],
+            "properties": {
+              "action": { "type": "string" },
+              "strong": { "type": "boolean" },
+              "digest": { "$ref": "#/$defs/digest" }
+            }
+          }
+        },
+        "semantics": {
+          "description": "The version of what a description of a machine means.",
+          "$ref": "#/$defs/count"
+        },
+        "assumptions": {
+          "type": "array",
+          "items": {
+            "enum": ["any-completion-any-time", "actions-tell-all", "adapter-tells-all"]
+          }
+        }
+      }
+    },
+    "evidence": {
+      "oneOf": [
+        {
+          "description": "The condition holds: every input was given in every state.",
+          "type": "object",
+          "required": ["kind", "graph"],
+          "properties": {
+            "kind": { "const": "finite-graph" },
+            "graph": { "$ref": "#/$defs/graph" }
+          }
+        },
+        {
+          "description": "It holds as far as the search went.",
+          "type": "object",
+          "required": ["kind", "graph", "max-depth", "sampled"],
+          "properties": {
+            "kind": { "const": "bounded-search" },
+            "graph": { "$ref": "#/$defs/graph" },
+            "max-depth": {
+              "description": "The states at this many steps got no input. null when the search did not end there.",
+              "type": ["integer", "null"]
+            },
+            "sampled": {
+              "description": "The fields that got these values and no others.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["field", "values"],
+                "properties": {
+                  "field": { "type": "string" },
+                  "values": { "type": "array", "items": { "$ref": "#/$defs/value" } }
+                }
+              }
+            }
+          }
+        },
+        {
+          "description": "It does not hold after these steps, or of the last one. Without steps it does not hold in the first state.",
+          "type": "object",
+          "required": ["kind", "steps"],
+          "properties": {
+            "kind": { "const": "counterexample" },
+            "steps": { "$ref": "#/$defs/steps" }
+          }
+        },
+        {
+          "description": "A run that never comes where it has to.",
+          "type": "object",
+          "required": ["kind", "steps", "again", "fairness"],
+          "properties": {
+            "kind": { "const": "lasso" },
+            "steps": { "$ref": "#/$defs/steps" },
+            "again": {
+              "description": "The steps from this one on repeat for ever. null when nothing more happens.",
+              "type": ["integer", "null"]
+            },
+            "fairness": {
+              "description": "Why the run keeps each `fairness` clause.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["action", "how"],
+                "properties": {
+                  "action": { "type": "string" },
+                  "how": {
+                    "description": "taken: by this step. not-after: it cannot happen after this step, 0 for the start. never: it can happen in none of the states that repeat.",
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "required": ["taken"],
+                        "properties": { "taken": { "$ref": "#/$defs/count" } }
+                      },
+                      {
+                        "type": "object",
+                        "required": ["not-after"],
+                        "properties": { "not-after": { "$ref": "#/$defs/count" } }
+                      },
+                      { "const": "never" }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "description": "No state is one that the condition starts in, so it says nothing.",
+          "type": "object",
+          "required": ["kind", "graph"],
+          "properties": {
+            "kind": { "const": "vacuous" },
+            "graph": { "$ref": "#/$defs/graph" }
+          }
+        },
+        {
+          "description": "The machine decides every input of a recorded run as the program did.",
+          "type": "object",
+          "required": ["kind", "adapter", "seen"],
+          "properties": {
+            "kind": { "const": "trace" },
+            "adapter": { "$ref": "#/$defs/tool" },
+            "seen": { "$ref": "#/$defs/seen" }
+          }
+        },
+        {
+          "description": "The same up to this line of the file, which does not say all.",
+          "type": "object",
+          "required": ["kind", "adapter", "seen", "line", "why"],
+          "properties": {
+            "kind": { "const": "partial-trace" },
+            "adapter": { "$ref": "#/$defs/tool" },
+            "seen": { "$ref": "#/$defs/seen" },
+            "line": { "$ref": "#/$defs/count" },
+            "why": { "type": "string" }
+          }
+        },
+        {
+          "description": "The program did something else than the machine, after these steps.",
+          "type": "object",
+          "required": ["kind", "adapter", "seen", "difference", "steps"],
+          "properties": {
+            "kind": { "const": "divergence" },
+            "adapter": { "$ref": "#/$defs/tool" },
+            "seen": { "$ref": "#/$defs/seen" },
+            "difference": { "$ref": "#/$defs/difference" },
+            "steps": { "$ref": "#/$defs/steps" }
+          }
+        },
+        {
+          "description": "Nothing is known, for this reason.",
+          "type": "object",
+          "required": ["kind", "why"],
+          "properties": {
+            "kind": { "const": "inconclusive" },
+            "why": { "type": "string" }
+          }
+        },
+        {
+          "description": "Code that the tool cannot read decides it.",
+          "type": "object",
+          "required": ["kind", "what"],
+          "properties": {
+            "kind": { "const": "unsupported" },
+            "what": { "type": "string" }
+          }
+        },
+        {
+          "description": "The spec asks what cannot be done.",
+          "type": "object",
+          "required": ["kind", "why"],
+          "properties": {
+            "kind": { "const": "error" },
+            "why": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "graph": {
+      "description": "The states and steps of a search, with a digest of all of them in their order.",
+      "type": "object",
+      "required": ["inputs", "states", "steps", "depth", "digest"],
+      "properties": {
+        "inputs": { "description": "How many each state got.", "$ref": "#/$defs/count" },
+        "states": { "$ref": "#/$defs/count" },
+        "steps": { "$ref": "#/$defs/count" },
+        "depth": {
+          "description": "Of the furthest state, in steps from the start.",
+          "$ref": "#/$defs/count"
+        },
+        "digest": { "type": "string" }
+      }
+    },
+    "steps": { "type": "array", "items": { "$ref": "#/$defs/step" } },
+    "step": {
+      "description": "One input that the machine took. The step after it starts where it ends.",
+      "type": "object",
+      "required": [
+        "occurrence",
+        "channel",
+        "transition",
+        "input",
+        "before",
+        "after",
+        "commands"
+      ],
+      "properties": {
+        "occurrence": { "description": "From 1, with none left out.", "$ref": "#/$defs/count" },
+        "channel": { "enum": ["event", "completion"] },
+        "transition": {
+          "description": "The rule that took it, as `Writing+Append`, or the action of a system.",
+          "type": "string"
+        },
+        "input": { "$ref": "#/$defs/value" },
+        "before": { "$ref": "#/$defs/moment" },
+        "after": { "$ref": "#/$defs/moment" },
+        "commands": { "type": "array", "items": { "$ref": "#/$defs/value" } }
+      }
+    },
+    "moment": {
+      "type": "object",
+      "required": ["state", "shown"],
+      "properties": {
+        "state": {
+          "description": "The digest of the whole state, also of what the machine does not show.",
+          "type": "string"
+        },
+        "shown": { "$ref": "#/$defs/value" }
+      }
+    },
+    "seen": {
+      "description": "How much of a run the file tells of. A command that was asked for is not one that was sent, and one that was sent is not one that succeeded.",
+      "type": "object",
+      "required": ["turns", "rejected", "commands", "sent", "late", "redacted", "open"],
+      "properties": {
+        "turns": { "$ref": "#/$defs/count" },
+        "rejected": { "$ref": "#/$defs/count" },
+        "commands": { "$ref": "#/$defs/count" },
+        "sent": { "$ref": "#/$defs/count" },
+        "late": { "$ref": "#/$defs/count" },
+        "redacted": { "description": "Values that were left out.", "$ref": "#/$defs/count" },
+        "open": {
+          "description": "The attempts without a recorded outcome.",
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "difference": {
+      "description": "The first line where the program did something else, as `flick spec trace` prints it.",
+      "type": "object",
+      "required": ["line", "turn", "transition", "what", "recorded", "expected"],
+      "properties": {
+        "line": { "$ref": "#/$defs/count" },
+        "turn": { "$ref": "#/$defs/count" },
+        "transition": {
+          "description": "The rule for the input, null when the machine never got it.",
+          "type": ["string", "null"]
+        },
+        "what": { "type": "string" },
+        "recorded": { "type": "string" },
+        "expected": { "type": "string" }
+      }
+    },
+    "value": {
+      "description": "A value of Flick, by the one field that it has.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["lit"],
+          "properties": { "lit": { "$ref": "#/$defs/literal" } }
+        },
+        {
+          "description": "A constructor and what it holds.",
+          "type": "object",
+          "required": ["con"],
+          "properties": {
+            "con": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "object",
+                  "required": ["module", "type", "name"],
+                  "properties": {
+                    "module": { "type": "string" },
+                    "type": { "type": "string" },
+                    "name": { "type": "string" }
+                  }
+                },
+                { "type": "array", "items": { "$ref": "#/$defs/value" } }
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["tuple"],
+          "properties": {
+            "tuple": { "type": "array", "items": { "$ref": "#/$defs/value" } }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["list"],
+          "properties": {
+            "list": { "type": "array", "items": { "$ref": "#/$defs/value" } }
+          }
+        },
+        {
+          "description": "The fields in the order of their labels.",
+          "type": "object",
+          "required": ["record"],
+          "properties": {
+            "record": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "prefixItems": [{ "type": "string" }, { "$ref": "#/$defs/value" }]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "literal": {
+      "description": "By its type. Int64 and UInt64 are JSON integers, which a reader that keeps numbers as doubles rounds.",
+      "oneOf": [
+        { "const": "Unit" },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 1,
+          "properties": {
+            "Int": { "type": "integer" },
+            "Int8": { "type": "integer" },
+            "Int16": { "type": "integer" },
+            "Int64": { "type": "integer" },
+            "UInt8": { "type": "integer" },
+            "UInt16": { "type": "integer" },
+            "UInt32": { "type": "integer" },
+            "UInt64": { "type": "integer" },
+            "Float": { "type": ["number", "string"] },
+            "Float32": { "type": ["number", "string"] },
+            "BigInt": { "type": "string" },
+            "String": { "type": "string" },
+            "Bool": { "type": "boolean" }
+          }
+        }
+      ]
+    }
+  }
+}

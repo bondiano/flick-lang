@@ -2,6 +2,7 @@
 //! is read as `flick inspect --emit machine` reads it, and nothing is built.
 
 mod evidence;
+mod policy;
 mod trace;
 
 use std::process::ExitCode;
@@ -10,13 +11,14 @@ use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::project::{Compilation, Descriptions, FoundMachine, FoundSpec, TargetOverride};
 use flick_core::source::SourceMap;
 use flick_explore::{
-    Explored, Finding, How, Occurrence, Property, Rule, Run, Search, Shown, Spec, Verdict, Wait,
-    run, search, spec as read,
+    Evidence, Explored, Fair, Finding, How, Occurrence, Property, Rule, Run, Search, Shown, Spec,
+    Stop, Verdict, Wait, run, search, spec as read,
 };
-use flick_spec::{Machine, Place, Reader, Unsupported, declared};
+use flick_spec::{Channel, Machine, Place, Reader, Unsupported, declared};
 
+use self::policy::Policy;
 use super::inspect::compile_on;
-use crate::args::{GlobalArguments, Required, SpecCommand};
+use crate::args::{GlobalArguments, SpecCommand};
 use crate::command::Outcome;
 use crate::sources::FsHost;
 
@@ -47,31 +49,37 @@ pub fn spec(command: &SpecCommand, global: &GlobalArguments) -> Result<ExitCode,
             sources,
         });
     }
-    let of_file = match command {
-        SpecCommand::Trace(options) => Some(report.trace(&options.file, options.json)),
-        SpecCommand::Replay { file } => Some(evidence::read(file).map(|file| report.replay(&file))),
-        _ => None,
-    };
     let good = match command {
-        SpecCommand::Trace(_) | SpecCommand::Replay { .. } => match of_file.transpose() {
-            Ok(good) => good.unwrap_or(false),
-            Err(why) => {
-                return Err(Outcome {
-                    diagnostics: vec![Diagnostic::new(codes::P018, Severity::Error, why)],
-                    sources,
-                });
+        SpecCommand::Check(_) | SpecCommand::Test(_) if report.specs.is_empty() => Ok(no_specs()),
+        SpecCommand::Check(_) => Ok(report.check()),
+        SpecCommand::Test(_) => Ok(report.test()),
+        SpecCommand::Verify(options) => Policy::read(&options.needs).map(|policy| {
+            if options.json {
+                report.record(policy)
+            } else {
+                report.verify(policy)
             }
-        },
-        SpecCommand::Verify(options) if options.json => report.record(options.require),
-        _ if report.specs.is_empty() => {
-            println!("no specs: no module has a `spec` block");
-            true
+        }),
+        SpecCommand::Trace(options) => report.trace(&options.file, options.json),
+        SpecCommand::Replay { file, needs } => {
+            Policy::read(needs).and_then(|policy| Ok(report.replay(&evidence::read(file)?, policy)))
         }
-        SpecCommand::Check(_) => report.check(),
-        SpecCommand::Test(_) => report.test(),
-        SpecCommand::Verify(options) => report.verify(options.require),
+    };
+    let good = match good {
+        Ok(good) => good,
+        Err(why) => {
+            return Err(Outcome {
+                diagnostics: vec![Diagnostic::new(codes::P018, Severity::Error, why)],
+                sources,
+            });
+        }
     };
     Ok(ExitCode::from(u8::from(!good)))
+}
+
+fn no_specs() -> bool {
+    println!("no specs: no module has a `spec` block");
+    true
 }
 
 struct Report<'a> {
@@ -235,13 +243,17 @@ impl<'a> Report<'a> {
         steps(&ran.occurrences);
     }
 
-    /// Whether every property of the specs passes as `required` asks.
-    fn verify(&self, required: Required) -> bool {
+    /// Whether every property of the specs has the evidence that `policy`
+    /// asks for.
+    fn verify(&self, mut policy: Policy) -> bool {
+        if self.specs.is_empty() {
+            no_specs();
+        }
         let mut reader = self.code.reader();
         let [mut passed, mut failed] = [0, 0];
-        for spec in &self.specs {
-            println!("{}", title(spec));
-            let (_, machine, spec) = match self.read(&mut reader, spec) {
+        for of in &self.specs {
+            println!("{}", title(of));
+            let (_, machine, spec) = match self.read(&mut reader, of) {
                 Ok(read) => read,
                 Err(why) => {
                     println!("  {}", self.say(&why, &Place::default()));
@@ -253,18 +265,31 @@ impl<'a> Report<'a> {
                 println!("  no `invariant` or `temporal` to check");
                 continue;
             }
-            let found = search(Explored::of(machine, &spec), &mut reader, &spec);
-            for (property, finding) in spec.properties.iter().zip(&found.findings) {
+            let model = Explored::of(machine, &spec);
+            let found = search(model, &mut reader, &spec);
+            for (i, (property, finding)) in spec.properties.iter().zip(&found.findings).enumerate()
+            {
                 self.finding(property, finding);
-                *(if meets(required, finding) {
-                    &mut passed
-                } else {
-                    &mut failed
-                }) += 1;
+                let evidence = Evidence::new(model, &mut reader, &spec, &found, i);
+                let lacks = policy.lacks(named(&of.value.name), &property.name, &evidence);
+                match &lacks {
+                    None => passed += 1,
+                    Some(_) => failed += 1,
+                }
+                if let Some(why) = lacks.filter(|_| finding.is_good()) {
+                    println!("        {why}");
+                }
             }
-            extent(&found);
+            extent(&found, &spec);
         }
-        println!("\n{passed} passed, {failed} failed");
+        let unchecked = policy.unchecked();
+        for name in &unchecked {
+            println!("missing   {name}");
+        }
+        failed += unchecked.len();
+        if !self.specs.is_empty() || failed > 0 {
+            println!("\n{passed} passed, {failed} failed");
+        }
         failed == 0
     }
 
@@ -347,14 +372,6 @@ fn open(found: &FoundMachine) -> Result<&Machine, Unsupported> {
     }
 }
 
-/// Whether a finding is what `--require` asks for.
-const fn meets(required: Required, finding: &Finding) -> bool {
-    match required {
-        Required::Bounded => finding.is_good(),
-        Required::Finite => finding.is_complete(),
-    }
-}
-
 fn steps(way: &[Occurrence]) {
     for (i, step) in way.iter().enumerate() {
         println!("        {}. {step}", i + 1);
@@ -380,16 +397,34 @@ fn goes_on(wait: &Wait) {
     }
 }
 
-/// How far a search went, and what it did not try.
-fn extent(found: &Search) {
+/// How far a search went, what it did not try and what it takes as given.
+fn extent(found: &Search, spec: &Spec) {
     println!(
         "  {} states, {} steps, the furthest state {} from the start",
         found.reached.states.len(),
         found.reached.steps.len(),
         found.reached.depth
     );
+    if found.stop == Stop::Depth {
+        println!("  the search ended there, at `max_depth`");
+    }
     for given in found.given.iter().filter(|given| !given.complete) {
         let values: Vec<_> = given.values.iter().map(ToString::to_string).collect();
         println!("  `{}` was only {}", given.field, values.join(", "));
     }
+    let mut inputs = found.reached.inputs.iter();
+    if spec.system.is_some() {
+        println!("  assumed: nothing happens but the actions of the system");
+    } else if inputs.any(|(channel, _)| *channel == Channel::Completion) {
+        println!("  assumed: any outcome of any command may come in any state");
+    }
+    if !spec.fairness.is_empty() {
+        let fair = spec.fairness.iter().map(fairness).collect::<Vec<_>>();
+        println!("  assumed: {}", fair.join(", "));
+    }
+}
+
+fn fairness(fair: &Fair) -> String {
+    let how = if fair.strong { "strong" } else { "weak" };
+    format!("`fairness {how} {}`", fair.name)
 }

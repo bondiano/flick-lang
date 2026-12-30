@@ -1,0 +1,8 @@
+# What each condition of `UploadSafety` needs to pass in CI:
+# flick spec verify UploadSafety --policy spec-policy.toml
+
+[UploadSafety]
+resolution = "finite"
+"no deadlock" = "finite"
+# a smaller search does not try every order any more
+"one outstanding commit" = { require = "finite", states = 26 }

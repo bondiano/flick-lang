@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand, ValueEnum};
+use serde::Deserialize;
 
 #[derive(Subcommand)]
 pub enum SpecCommand {
@@ -16,10 +17,13 @@ pub enum SpecCommand {
     Verify(VerifyArguments),
     /// Check what a program recorded of its own run against its machine.
     Trace(TraceArguments),
-    /// Check that what `--json` wrote is still so.
+    /// Check that what `--json` wrote is still so, and that it is enough for
+    /// each condition to pass.
     Replay {
         /// The file.
         file: PathBuf,
+        #[command(flatten)]
+        needs: NeedArguments,
     },
 }
 
@@ -33,12 +37,22 @@ pub struct SpecArguments {
 pub struct VerifyArguments {
     #[command(flatten)]
     pub specs: SpecArguments,
-    /// What each condition needs to pass.
-    #[arg(long, value_enum, default_value_t = Required::Bounded)]
-    pub require: Required,
+    #[command(flatten)]
+    pub needs: NeedArguments,
     /// Print what was found as JSON, for `flick spec replay` and other tools.
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Args)]
+pub struct NeedArguments {
+    /// What each condition needs to pass, `bounded` when not said.
+    #[arg(long, value_enum)]
+    pub require: Option<Required>,
+    /// A TOML file with a table for each spec, which says what the conditions
+    /// it names need: `resolution = "finite"`. All of them have to be checked.
+    #[arg(long, value_name = "FILE")]
+    pub policy: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -50,7 +64,8 @@ pub struct TraceArguments {
     pub json: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, ValueEnum)]
+#[serde(rename_all = "kebab-case")]
 pub enum Required {
     /// A search that found nothing within `max_depth` and `event_domain`.
     Bounded,

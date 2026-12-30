@@ -4,13 +4,12 @@
 use std::fs;
 use std::path::Path;
 
-use crate::common::{example, flick_in};
+use super::spec_policy;
+use crate::common::example;
 
 fn spec(dir: &Path, args: &[&str], code: i32) -> String {
-    let out = flick_in(dir, &[&["spec"], args].concat());
-    let [said, err] = [&out.stdout, &out.stderr].map(|text| String::from_utf8_lossy(text));
-    assert_eq!(out.status.code(), Some(code), "{args:?}: {said}{err}");
-    format!("{said}{err}")
+    let [said, _] = spec_policy::spec(dir, args, code);
+    said
 }
 
 fn change(dir: &Path, from: &str, to: &str) {
@@ -30,8 +29,9 @@ fn spec_verify_tries_every_order_of_the_actions_of_a_system() {
     let found = spec(&dir, &["verify", "--json"], 1);
     fs::write(dir.join("found.json"), &found).expect("write");
     let replay = ["replay", "found.json"];
-    let same = spec(&dir, &replay, 0);
-    assert!(same.contains("7 the same, 0 not"), "{same}");
+    let same = spec(&dir, &replay, 1);
+    let all = "7 the same, 0 not; 2 not enough to pass";
+    assert!(same.contains(all), "{same}");
     // the machine is as it was, and the client is not
     change(&dir, "world.issued == 3", "world.issued >= 3");
     let other = spec(&dir, &replay, 1);

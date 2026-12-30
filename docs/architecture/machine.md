@@ -83,6 +83,9 @@ out of a terminal state, an unknown state, event or field, a missing clause.
 | `vacuous` | No state is like `P`, in a search that saw all. It does not pass. | #2427, #2428 |
 | A search with a limit | It shows a run that breaks a condition when each step and each `cannot` in it is known. It never says that a run comes somewhere: past `max_depth` one may go on. With values that were not tried, a clause for another action is still judged. | #2428 |
 | What a file establishes | Its kind of evidence, with no field for success. A reader checks the form and what contradicts itself; only a replay on the project shows that it is true. Inputs of a file are checked against their types before the machine gets them. | #2431 |
+| What has to pass | `bounded` evidence, or what `--require` and the file of `--policy` say. The file names conditions of a spec, and each of them has to be checked: a condition that was removed, or left out of the command, is a failure. `states` is the one number for the scope of a search, since a lower limit, a shorter domain and a machine with fewer actions all reach fewer. | #2440 |
+| A violation in a file | `replay` says that it is still the same, and does not pass. So a job that only replays a file cannot be green with a violation in it. | #2440 |
+| The form of a file | `docs/public/schemas/evidence-v1.json`. A file with every kind of evidence is kept in the tests, and a reader of version 1 has to take it unchanged. | #2440 |
 | Identity of a property | A digest of the term that its condition gives for unknown values, so names and layout are no part of it and helpers are. A condition that no such term says, as one with a pattern of a list, has the digest of its whole spec. | #2431 |
 | A machine of a package | Only after `publish model`; the command names what is missing. | #925 |
 | What a program records | What it knows where it decides: the input, its answer, the view and commands, each try of a command by a name of its own. Values are text as `show` writes it, so any language can record, and a reader checks them against the types of the machine. `Machine.Trace` has the types; the format is versioned JSON lines. | #927 |
@@ -173,6 +176,9 @@ name: it knows no such clause.
   effect or value of a clause is shown.
 - `flick/tests/cli/spec_command.rs`: the command on a machine of a package.
 - `flick/tests/cli/spec_system.rs`: the command on that example.
+- `flick/tests/cli/spec_policy.rs`: a search that got smaller, a condition that is
+  gone, an empty selection and a violation in a file do not pass; the schema
+  describes each kind of evidence and what the commands write.
 - `flick/tests/cli/spec_trace.rs`: the record of that uploader, as it is, with a
   changed input, cut off, and for another machine.
 
@@ -191,6 +197,18 @@ of 11):
 The rest of the module's JS is `model`, `paths` and `State$machine`. Each is
 marked pure, so a bundler drops those that nothing uses. No tool that checks
 a machine is part of a build.
+
+`flick spec` in a release build, on 2026-12-30 (x86-64 Linux, median of 7). `check`
+reads the project and searches nothing, so the rest is the search:
+
+| | `check` | `verify --json` | `replay` | File |
+| - | - | - | - | - |
+| `examples/verified-upload`: three specs of 26, 26 and 23 states | 660 ms | 667 ms | 714 ms | 36 kB |
+| a machine with 18,522 states and 44,541 steps, two invariants and one `leads_to` | 583 ms | 2,113 ms | 2,012 ms | 3 kB |
+
+A replay repeats the search, except for a counterexample, whose steps it walks. The
+file grows with the counterexamples and not with the states. The most memory was
+341 MB.
 
 ## Reference model and Lean
 
