@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 
 use crate::repository::{Repository, git};
 
+mod guide;
+mod identity;
 mod reports;
 
 const CONFIG: &str = "schema-version = 1\n\n[project]\nkind = \"lib\"\n";
@@ -45,9 +47,13 @@ fn event(out: &Output) -> Value {
     event
 }
 
-fn compare(repository: &Repository, args: &[&str]) -> Output {
-    let all = [&["prove", "--against", "v1"], args].concat();
+fn compare_to(repository: &Repository, revision: &str, args: &[&str]) -> Output {
+    let all = [&["prove", "--against", revision], args].concat();
     repository.run("", &all)
+}
+
+fn compare(repository: &Repository, args: &[&str]) -> Output {
+    compare_to(repository, "v1", args)
 }
 
 fn compare_json(repository: &Repository, args: &[&str]) -> Value {

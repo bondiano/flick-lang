@@ -81,6 +81,7 @@ export const sidebar = [
       { slug: "handbook/all-about-monads" },
       { slug: "handbook/hot-reload-http" },
       { slug: "handbook/vm-tiers" },
+      { slug: "handbook/verified-refactoring" },
       { slug: "handbook/independent-releases" },
       { slug: "handbook/upgrading" },
     ],

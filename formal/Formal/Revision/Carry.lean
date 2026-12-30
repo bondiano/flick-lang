@@ -30,7 +30,7 @@ theorem RunWith.carry (hC : C.Fits ρ ρ' P Q) {j j' : Job} {v : Val} (h : RunWi
   | var hx =>
     cases hj with | term ha he hc =>
     cases hc
-    obtain ⟨w, hw, h⟩ := he _ _ hx
+    obtain ⟨w, hw, h⟩ := he _ (.head _) _ hx
     exact ⟨w, .var hw, h⟩
   | int => cases hj with | term ha he hc => cases hc; exact ⟨_, .int, .int⟩
   | bool => cases hj with | term ha he hc => cases hc; exact ⟨_, .bool, .bool⟩
@@ -44,15 +44,15 @@ theorem RunWith.carry (hC : C.Fits ρ ρ' P Q) {j j' : Job} {v : Val} (h : RunWi
   | add _ _ hr ih₁ ih₂ =>
     cases hj with | term ha he hc =>
     cases hc with | add h₁ h₂ =>
-    obtain ⟨_, h₁, h₁'⟩ := ih₁ (.term ha he h₁)
-    obtain ⟨_, h₂, h₂'⟩ := ih₂ (.term ha he h₂)
+    obtain ⟨_, h₁, h₁'⟩ := ih₁ (.term ha he.left h₁)
+    obtain ⟨_, h₂, h₂'⟩ := ih₂ (.term ha he.right h₂)
     cases h₁'; cases h₂'
     exact ⟨_, .add h₁ h₂ (hC.result ha hr), .int⟩
   | sub _ _ hr ih₁ ih₂ =>
     cases hj with | term ha he hc =>
     cases hc with | sub h₁ h₂ =>
-    obtain ⟨_, h₁, h₁'⟩ := ih₁ (.term ha he h₁)
-    obtain ⟨_, h₂, h₂'⟩ := ih₂ (.term ha he h₂)
+    obtain ⟨_, h₁, h₁'⟩ := ih₁ (.term ha he.left h₁)
+    obtain ⟨_, h₂, h₂'⟩ := ih₂ (.term ha he.right h₂)
     cases h₁'; cases h₂'
     exact ⟨_, .sub h₁ h₂ (hC.result ha hr), .int⟩
   | neg _ hr ih =>
@@ -64,22 +64,22 @@ theorem RunWith.carry (hC : C.Fits ρ ρ' P Q) {j j' : Job} {v : Val} (h : RunWi
   | cmp _ _ ih₁ ih₂ =>
     cases hj with | term ha he hc =>
     cases hc with | cmp h₁ h₂ =>
-    obtain ⟨_, h₁, h₁'⟩ := ih₁ (.term ha he h₁)
-    obtain ⟨_, h₂, h₂'⟩ := ih₂ (.term ha he h₂)
+    obtain ⟨_, h₁, h₁'⟩ := ih₁ (.term ha he.left h₁)
+    obtain ⟨_, h₂, h₂'⟩ := ih₂ (.term ha he.right h₂)
     cases h₁'; cases h₂'
     exact ⟨_, .cmp h₁ h₂, .bool⟩
   | boolEq _ _ ih₁ ih₂ =>
     cases hj with | term ha he hc =>
     cases hc with | boolEq h₁ h₂ =>
-    obtain ⟨_, h₁, h₁'⟩ := ih₁ (.term ha he h₁)
-    obtain ⟨_, h₂, h₂'⟩ := ih₂ (.term ha he h₂)
+    obtain ⟨_, h₁, h₁'⟩ := ih₁ (.term ha he.left h₁)
+    obtain ⟨_, h₂, h₂'⟩ := ih₂ (.term ha he.right h₂)
     cases h₁'; cases h₂'
     exact ⟨_, .boolEq h₁ h₂, .bool⟩
   | tagEq _ _ ih₁ ih₂ =>
     cases hj with | term ha he hc =>
     cases hc with | tagEq h₁ h₂ =>
-    obtain ⟨_, h₁, h₁'⟩ := ih₁ (.term ha he h₁)
-    obtain ⟨_, h₂, h₂'⟩ := ih₂ (.term ha he h₂)
+    obtain ⟨_, h₁, h₁'⟩ := ih₁ (.term ha he.left h₁)
+    obtain ⟨_, h₂, h₂'⟩ := ih₂ (.term ha he.right h₂)
     cases h₁'; cases h₂'
     refine ⟨_, .tagEq h₁ h₂, ?_⟩
     rw [show ∀ c d, (C.ctor c == C.ctor d) = (c == d) from fun c d => by
@@ -95,40 +95,40 @@ theorem RunWith.carry (hC : C.Fits ρ ρ' P Q) {j j' : Job} {v : Val} (h : RunWi
   | and _ ih =>
     cases hj with | term ha he hc =>
     cases hc with | and h₁ h₂ =>
-    obtain ⟨w, h, h'⟩ := ih (.term ha he (.ite h₁ h₂ .bool))
+    obtain ⟨w, h, h'⟩ := ih (.term ha (he.mono (by simp [Term.vars])) (.ite h₁ h₂ .bool))
     exact ⟨w, .and h, h'⟩
   | or _ ih =>
     cases hj with | term ha he hc =>
     cases hc with | or h₁ h₂ =>
-    obtain ⟨w, h, h'⟩ := ih (.term ha he (.ite h₁ .bool h₂))
+    obtain ⟨w, h, h'⟩ := ih (.term ha (he.mono (by simp [Term.vars])) (.ite h₁ .bool h₂))
     exact ⟨w, .or h, h'⟩
   | @ite _ _ b _ _ _ _ _ _ ih₁ ih₂ =>
     cases hj with | term ha he hc =>
     cases hc with | ite h₁ h₂ h₃ =>
-    obtain ⟨_, h₁, h₁'⟩ := ih₁ (.term ha he h₁)
+    obtain ⟨_, h₁, h₁'⟩ := ih₁ (.term ha he.left h₁)
     cases h₁'
     cases b
-    · obtain ⟨w, h, h'⟩ := ih₂ (.term ha he h₃)
+    · obtain ⟨w, h, h'⟩ := ih₂ (.term ha he.right.right h₃)
       exact ⟨w, .ite h₁ h, h'⟩
-    · obtain ⟨w, h, h'⟩ := ih₂ (.term ha he h₂)
+    · obtain ⟨w, h, h'⟩ := ih₂ (.term ha he.right.left h₂)
       exact ⟨w, .ite h₁ h, h'⟩
   | bind _ _ ih₁ ih₂ =>
     cases hj with | term ha he hc =>
     cases hc with | bind h₁ h₂ =>
-    obtain ⟨_, h₁, h₁'⟩ := ih₁ (.term ha he h₁)
-    obtain ⟨w, h₂, h₂'⟩ := ih₂ (.term ha (.cons h₁' he) h₂)
+    obtain ⟨_, h₁, h₁'⟩ := ih₁ (.term ha he.left h₁)
+    obtain ⟨w, h₂, h₂'⟩ := ih₂ (.term ha (.cons h₁' he.right) h₂)
     exact ⟨w, .bind h₁ h₂, h₂'⟩
   | case _ _ ih₁ ih₂ =>
     cases hj with | term ha he hc =>
     cases hc with | case h₁ h₂ =>
-    obtain ⟨_, h₁, h₁'⟩ := ih₁ (.term ha he h₁)
-    obtain ⟨w, h₂, h₂'⟩ := ih₂ (.arms ha he h₁' h₂)
+    obtain ⟨_, h₁, h₁'⟩ := ih₁ (.term ha he.left h₁)
+    obtain ⟨w, h₂, h₂'⟩ := ih₂ (.arms ha he.right h₁' h₂)
     exact ⟨w, .case h₁ h₂, h₂'⟩
   | app _ _ _ ih₁ ih₂ ih₃ =>
     cases hj with | term ha he hc =>
     cases hc with | app h₁ h₂ =>
-    obtain ⟨_, h₁, h₁'⟩ := ih₁ (.term ha he h₁)
-    obtain ⟨_, h₂, h₂'⟩ := ih₂ (.term ha he h₂)
+    obtain ⟨_, h₁, h₁'⟩ := ih₁ (.term ha he.left h₁)
+    obtain ⟨_, h₂, h₂'⟩ := ih₂ (.term ha he.right h₂)
     obtain ⟨w, h₃, h₃'⟩ := ih₃ (.apply h₁' h₂')
     exact ⟨w, .app h₁ h₂ h₃, h₃'⟩
   | @fn f g a env hg hp =>
@@ -244,12 +244,12 @@ theorem RunWith.carry (hC : C.Fits ρ ρ' P Q) {j j' : Job} {v : Val} (h : RunWi
     cases hc with | cons hc _ =>
     obtain ⟨cs, hcs, hn, hs⟩ := Pat.hit_image hC.ctor hp hv
     obtain ⟨w, h, h'⟩ := ih (.term ha
-      (he.append (cs := cs.reverse) (by simp [hn]) (by simpa using hs.reverse)) hc)
+      (he.left.append (cs := cs.reverse) (by simp [hn]) (by simpa using hs.reverse)) hc)
     exact ⟨w, .hit hcs h, h'⟩
   | miss hp _ ih =>
     cases hj with | arms ha he hv hc =>
     cases hc with | cons _ hc =>
-    obtain ⟨w, h, h'⟩ := ih (.arms ha he hv hc)
+    obtain ⟨w, h, h'⟩ := ih (.arms ha he.right hv hc)
     exact ⟨w, .miss (Pat.miss_image hC.ctor hp hv) h, h'⟩
 
 end Flick.Contract

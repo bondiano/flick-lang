@@ -12,11 +12,14 @@ use super::{
 };
 use crate::logic::contract::{
     AdmittedV2, Breach, Budgets, Closed, Context, ContractFailure, ContractSpec, ContractSummary,
-    Domain, LangTypes, Term, TermKind, Value, Verdict, VerifiedContracts, admit_v2_for_module,
-    assume, breach, domain, extract, meets, nameless, prove,
+    Domain, LangTypes, Term, TermKind, Value, Verdict, VerifiedContracts, admit_term_ctors,
+    admit_v2_for_module, assume, breach, domain, extract, meets, nameless, prove,
 };
-use crate::logic::{self, Data, Def, Program, Refused};
+use crate::logic::{self, Data, Program, Refused};
 use crate::source::{FileId, Span};
+
+#[cfg(all(test, feature = "native-project"))]
+pub(super) mod replayed;
 
 /// By the module and name the IR has each under.
 type Functions = BTreeMap<(String, String), CheckedContract>;
@@ -267,12 +270,8 @@ impl<'a> Reading<'a> {
         let defs = admit_v2_for_module(terms, module, self.program, &summarized, self.lang, span)
             .map_err(ContractFailure::Refused)?;
         let mut data = function.info.data.clone();
-        for (def, _) in defs.defs() {
-            if let Def::Value { module, name } = &**def
-                && let Some(helper) = self.functions.get(&(module.clone(), name.clone()))
-            {
-                data.extend(&helper.info.data);
-            }
+        for (_, body) in defs.defs() {
+            admit_term_ctors(body, &mut data, self.program, self.lang)?;
         }
         Ok((defs, data))
     }

@@ -38,6 +38,9 @@ def session (P : Program) (maxIndex fuel : Nat) :
       | .ok c => (f, .ok c) :: session P maxIndex fuel (f :: verified) rest
       | .error e => (f, .error e) :: session P maxIndex fuel verified rest
 
+theorem ok_of_isOk {ε α : Type} : {x : Except ε α} → x.isOk = true → ∃ a, x = .ok a
+  | .ok a, _ => ⟨a, rfl⟩
+
 variable {ρ : Rules} {P : Program} {maxIndex fuel : Nat}
 
 theorem known_of {verified : List Name} (hρ : ρ.Sound)

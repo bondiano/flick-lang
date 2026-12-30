@@ -415,6 +415,10 @@ calls one, `flick prove` shows that each integer it passes is an `Int`. With
 [FLICK-T088](../errors/flick-t088/). Add the bound to `require`, here
 `x < 2147483647`, or write the clause without the call.
 
+A contract says what a function promises, not whether an edit kept it.
+`flick prove --against <rev>` compares a function and its contract with those
+of a Git revision; see [checking a refactoring](../../handbook/verified-refactoring/).
+
 ## Proof modules and `flick prove`
 
 Proofs may stand beside the definitions in any module, or in proof modules

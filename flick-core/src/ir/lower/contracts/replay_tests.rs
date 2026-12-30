@@ -6,7 +6,7 @@
 
 mod file;
 mod forgeries;
-mod lean;
+pub(crate) mod lean;
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -304,7 +304,7 @@ impl Project<'_> {
     }
 }
 
-type Answer = Result<(), ContractFailure>;
+pub(crate) type Answer = Result<(), ContractFailure>;
 
 /// A value written by hand.
 enum Value {

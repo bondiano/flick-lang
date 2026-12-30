@@ -10,7 +10,7 @@ use super::super::emit_calls::FnEmitter;
 use super::super::emit_ops_arith::push_ops;
 use super::super::layout::UNKNOWN_TABLE_IDX;
 use super::callbacks::{
-    Locals, emit_add, emit_empty, emit_item, emit_put_flat, emit_step, if_answered, is_map,
+    Locals, emit_add_result, emit_empty, emit_item, emit_put_flat, emit_step, if_answered, is_map,
 };
 use super::counts::{address, push};
 use super::emit::{bail_if, emit_closure_index};
@@ -258,7 +258,7 @@ fn emit_step_in_list(em: &mut FnEmitter<'_, '_>, op: Op, l: &Locals) {
         Op::Map | Op::MapIndexed => {
             push_ops(em, &[I::LocalGet(l.mode), I::I32Const(READS), I::I32Eq]);
             em.push_if(BlockType::Empty);
-            emit_add(em, l.acc, l.result);
+            emit_add_result(em, l);
             em.push_else();
             push_header(em, l.object);
             push_ops(

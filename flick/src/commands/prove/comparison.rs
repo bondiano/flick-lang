@@ -2,9 +2,10 @@
 //! value (`docs/formal/revision-comparison.md`).
 
 use std::fmt;
+use std::path::{Path, PathBuf};
 
 use flick_core::diagnostics::render::SCHEMA_VERSION;
-use flick_core::logic::contract;
+use flick_core::logic::{DOMAIN_V2, contract};
 use flick_core::project::comparison::{
     Compared, Gives, Obligations, Outcome, Reason, Refusal, Shows, Side, Status, Witness, overall,
 };
@@ -12,7 +13,8 @@ use flick_core::source::{SourceMap, Span};
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 
-use crate::command::plural;
+use crate::command::{plural, slashed};
+use crate::toolchain::COMPILER;
 
 /// How many functions a sentence of the text names.
 const NAMED: usize = 5;
@@ -20,7 +22,8 @@ const NAMED: usize = 5;
 pub struct Comparison<'a> {
     revision: &'a str,
     commit: &'a str,
-    dirty: bool,
+    candidate: Candidate,
+    scope: Scope,
     pub outcome: Outcome,
     /// Why there is no function to compare.
     reason: Option<Reason>,
@@ -33,7 +36,8 @@ impl<'a> Comparison<'a> {
     /// `baseline` is what the user named the commit by, and its hash.
     pub fn new(
         (revision, commit): (&'a str, &'a str),
-        dirty: bool,
+        candidate: Candidate,
+        scope: Scope,
         functions: Vec<Compared>,
         sources: [Option<&'a SourceMap>; 2],
     ) -> Self {
@@ -45,7 +49,8 @@ impl<'a> Comparison<'a> {
         Self {
             revision,
             commit,
-            dirty,
+            candidate,
+            scope,
             outcome: overall(&functions),
             reason,
             functions,
@@ -82,7 +87,11 @@ impl fmt::Display for Comparison<'_> {
         if self.revision != self.commit {
             write!(f, " ({})", self.revision)?;
         }
-        let changes = if self.dirty { "local" } else { "no local" };
+        let changes = if self.candidate.dirty {
+            "local"
+        } else {
+            "no local"
+        };
         writeln!(f, ", the working tree has {changes} changes")?;
 
         let listed: Vec<&Compared> = self.listed().collect();
@@ -297,10 +306,12 @@ struct Event<'a> {
     schema_version: u32,
     #[serde(rename = "type")]
     kind: &'static str,
-    /// Of the proofs.
+    compiler: &'static str,
+    /// The rules of the proofs: another version of them has another name.
     domain: &'static str,
     baseline: Baseline<'a>,
-    candidate: Candidate,
+    candidate: &'a Candidate,
+    scope: &'a Scope,
     outcome: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<&'static str>,
@@ -315,9 +326,38 @@ struct Baseline<'a> {
     commit: &'a str,
 }
 
+/// The working tree, as it was when it was compared.
 #[derive(Serialize)]
-struct Candidate {
-    dirty: bool,
+pub struct Candidate {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    pub dirty: bool,
+    /// Of the files the comparison read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub digest: Option<String>,
+}
+
+/// What the command was asked to compare.
+#[derive(Serialize)]
+pub struct Scope {
+    /// From the top of the repository.
+    project: String,
+    /// From the project, or none for all of it.
+    paths: Vec<String>,
+}
+
+impl Scope {
+    pub fn new(project: &Path, paths: &[PathBuf]) -> Self {
+        // the project itself has no name from there
+        let named = |path: &Path| match slashed(path) {
+            path if path.is_empty() => ".".to_owned(),
+            path => path,
+        };
+        Self {
+            project: named(project),
+            paths: paths.iter().map(|path| named(path)).collect(),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -378,12 +418,14 @@ impl Comparison<'_> {
         let event = Event {
             schema_version: SCHEMA_VERSION,
             kind: "comparison",
-            domain: "PureTotalV2",
+            compiler: COMPILER,
+            domain: DOMAIN_V2,
             baseline: Baseline {
                 revision: self.revision,
                 commit: self.commit,
             },
-            candidate: Candidate { dirty: self.dirty },
+            candidate: &self.candidate,
+            scope: &self.scope,
             outcome: self.outcome.word(),
             reason: self.reason.map(Reason::word),
             selected: self.functions.len(),

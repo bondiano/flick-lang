@@ -267,21 +267,26 @@ fn code_leaves_known_closures_anywhere() {
     }
 }
 
+/// The functions in the native code of `function`, less those that each program has for
+/// its own.
+pub fn count_versions(program: &Program, module: &str, function: &str) -> usize {
+    let prepared = native::prepare(program, &Name::new(module, function)).expect("prepare");
+    let codes = 0..prepared.bytecode.functions.len();
+    let compiled = codes.filter(|&code| prepared.regions.has_entry(code));
+    let bodies = Parser::new(0)
+        .parse_all(prepared.region_wasm_bytes())
+        .filter(|payload| matches!(payload, Ok(Payload::CodeSectionEntry(_))));
+    // the interpreter calls each function through another one
+    bodies.count() - 2 * compiled.count()
+}
+
 #[test]
 fn a_known_closure_has_one_more_version() {
     if !native::is_native_regions_enabled() {
         return;
     }
-    let versions = ["of_records", "of_objects"].map(|function| {
-        let prepared = native::prepare(&PROGRAM, &Name::new(MODULE, function)).expect("prepare");
-        let codes = 0..prepared.bytecode.functions.len();
-        let compiled = codes.filter(|&code| prepared.regions.has_entry(code));
-        let bodies = Parser::new(0)
-            .parse_all(prepared.region_wasm_bytes())
-            .filter(|payload| matches!(payload, Ok(Payload::CodeSectionEntry(_))));
-        // the interpreter calls each function through another one
-        bodies.count() - 2 * compiled.count()
-    });
+    let versions =
+        ["of_records", "of_objects"].map(|function| count_versions(&PROGRAM, MODULE, function));
     // the tuple takes the place of the other closure, so the caller cannot keep that
     assert_eq!(versions[0], versions[1] + 1);
 }

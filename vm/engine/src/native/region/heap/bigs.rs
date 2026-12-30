@@ -21,7 +21,8 @@ use super::super::emit_ops_arith::push_ops;
 use super::super::layout::{GL_STATE, mem0};
 use super::builds::emit_charge;
 use super::emit::{AUX, emit_expect_object, set_slot};
-use super::strings::{emit_ask, emit_return_after_bailout, emit_string, emit_text_of, number_of};
+use super::literals::{emit_literal, number_of};
+use super::strings::{emit_ask, emit_return_after_bailout, emit_text_of};
 use super::texts::{op, wide_text};
 use super::{FN_STRING, IMP_TEXT};
 use crate::opcode::Instr;
@@ -69,8 +70,7 @@ const fn is_conversion(kind: Intrinsic) -> bool {
 pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, instr: &Instr) -> bool {
     match instr {
         Instr::BigInt { dst, value } => {
-            let literal = number_of(em, &literal(value));
-            emit_string(em, *dst, op::BIG, &I::I64Const(literal));
+            emit_literal(em, *dst, op::BIG, &literal(value));
         }
         Instr::Neg {
             dst,

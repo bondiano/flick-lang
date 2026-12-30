@@ -15,6 +15,7 @@ mod host_files;
 mod identity;
 mod outcome;
 mod own;
+mod replay;
 
 pub(super) type Files<'a> = &'a [(&'a str, &'a str)];
 

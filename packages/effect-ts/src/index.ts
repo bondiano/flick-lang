@@ -45,6 +45,7 @@ export { bufferPoolFree, bufferPoolMake, bufferPoolRelease, staticArea } from "@
 export * from "./bytes.ts";
 export * from "@flick-lang/runtime/core/atomic";
 export * from "@flick-lang/runtime/core/atomic_ref";
+export * from "@flick-lang/runtime/core/local_array";
 export * from "@flick-lang/runtime/core/owned_array";
 export * from "@flick-lang/runtime/core/fixed_width";
 export * from "./race.ts";
