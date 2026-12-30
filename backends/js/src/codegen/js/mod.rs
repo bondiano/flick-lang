@@ -65,6 +65,8 @@ mod items;
 mod items_instance;
 mod kernel;
 mod labels;
+#[cfg(feature = "release-opt")]
+mod layout;
 mod lift;
 #[cfg(feature = "release-opt")]
 mod list_get_match;
@@ -91,6 +93,8 @@ pub use adapter::collect_adapter_stubs;
 pub(crate) use emit::runtime_exports;
 #[cfg(feature = "release-opt")]
 pub use foreign::collect_sync_foreigns;
+#[cfg(feature = "release-opt")]
+pub use layout::program_layouts;
 #[cfg(feature = "release-opt")]
 pub use release::{direct_methods, exported_worker, exported_worker_for};
 
@@ -240,6 +244,13 @@ struct Gen<'a, 'd> {
     /// arity, curried_needed)`.
     #[cfg(feature = "release-opt")]
     workers: HashMap<String, (usize, usize, bool)>,
+    /// Release: the functions of the module whose workers take a typed array,
+    /// and the type parameter it is for (see [`layout`]).
+    #[cfg(feature = "release-opt")]
+    layouts: HashMap<String, usize>,
+    /// The type parameter whose typed array the worker being emitted takes.
+    #[cfg(feature = "release-opt")]
+    layout: Option<String>,
     /// Release: the methods of the module's canonical instances emitted as
     /// constants of their own, by instance and method.
     #[cfg(feature = "release-opt")]

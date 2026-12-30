@@ -58,7 +58,7 @@ fn js_rt_release(text: &str) -> String {
         let foreign_spec = |spec: &str| runtime_specifier(true, spec);
         for item in &m.items {
             if let Some((name, w)) =
-                exported_worker_for(item, true, EffectBridge::Absent, &foreign_spec)
+                exported_worker_for(item, &|_| None, true, EffectBridge::Absent, &foreign_spec)
                 && iface.exports_runtime_value(name)
             {
                 workers.insert((m.name.clone(), name.to_owned()), w);

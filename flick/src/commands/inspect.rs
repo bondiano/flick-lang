@@ -7,6 +7,7 @@ mod doc;
 pub use doc::doc;
 mod doc_official;
 mod doc_run;
+mod machine;
 mod projection;
 mod vm_profile;
 #[cfg(feature = "wasm-backends")]
@@ -378,6 +379,8 @@ fn inspect_module(
                 )
             }),
         Representation::VmProfile => unreachable!("handled before compilation"),
+        Representation::Machine => machine::description(checked, index)
+            .map_err(|error| failure(mem::take(&mut checked.sources), codes::P018, error)),
         Representation::Iface => {
             let package = checked
                 .project

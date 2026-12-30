@@ -52,6 +52,7 @@ A clause starts with its word, the first of a line. Their order is free.
 | `reason A` | why a rule refuses |
 | `on state + event …` | a rule |
 | `otherwise reject` | required, the last word on a pair without a rule |
+| `publish model` | another package may [read the rules](#reading-the-rules) |
 
 `state`, `event`, `initial` and `otherwise reject` are required.
 
@@ -160,8 +161,9 @@ model.
 ## Paths
 
 `paths` has a request for each rule that accepts an event, named by its state
-and its event. Its type says where it leads, and `Machine.then_` joins only
-requests that meet:
+and its event. Two that would have one name, as `Foo + BarBaz` and
+`FooBar + Baz`, are `foo__bar_baz` and `foo_bar__baz`. The type of a request
+says where it leads, and `Machine.then_` joins only requests that meet:
 
 ```flick
 module App.Upload exposing (publication, walked)
@@ -240,6 +242,51 @@ machine Saving {
 This module exposes neither `Completion` nor `complete`, so `step` is all
 others can call: no event says `Written`. Keep the code that runs the commands
 in the same module, or expose the two names to it.
+
+## Reading the rules
+
+`flick inspect App.Upload --emit machine` prints what the compiler reads of a
+machine: its states, its events and, for each rule, the conditions, the new
+data and the commands. Tools that draw or check a machine use this description,
+so they never read the source themselves.
+
+| Field | Holds |
+| - | - |
+| `graph` | the states, the events and a transition for each rule |
+| `model` | the rules in full |
+| `digest` | a hash of the machine and all the code it calls. It changes when a rule may decide otherwise, and stays for a comment or a move |
+| `semantics` | the version of the meaning of `model` |
+| `unsupported` | the first code the description cannot say, with its place |
+
+A guard may call a function of the project, and the description holds what the
+function computes. Some code has no description: a recursive function, a
+function of a class such as `show`, a foreign one, and those of the library
+built on them, as `List.any`. The machine runs the same. A tool then reports
+that rule as unknown, never as correct. The digest is absent when the code
+calls a foreign function.
+
+The [interface](../iface/) of a package carries the graph and the digest. A
+command, a completion or a reason that the module does not expose appears
+without its name, as `_1`. The rules stay in the package, because they show the
+code of guards. Write `publish model` in the block to let other packages
+read them:
+
+```flick
+module Shop.Door exposing (Event(..), Phase(..), State, initial, observe, step)
+
+import Machine exposing (plugin machine)
+
+machine Door {
+  initial Closed
+  state Closed | Open
+  event Push
+
+  on Closed + Push -> Open
+  on Open + Push -> Closed
+  otherwise reject
+  publish model
+}
+```
 
 ## Not in the block
 

@@ -23,4 +23,5 @@ machine Door {
     closed = 2
   }
   otherwise reject
+  publish model
 }

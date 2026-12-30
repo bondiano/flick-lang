@@ -354,6 +354,10 @@ fn exports(
     if !release {
         return out;
     }
+    let program: Vec<_> = (modules.iter().map(|c| &*c.ir))
+        .chain(builtin_modules_of(by_class))
+        .collect();
+    let layouts = codegen::program_layouts(&program);
     let own = modules.iter().map(|c| (&c.name, &c.ir.items));
     let builtin = builtin_modules_of(by_class)
         .iter()
@@ -362,6 +366,7 @@ fn exports(
         let Some(interface) = any_interface(module) else {
             continue;
         };
+        let layout = |name: &str| (layouts.get(&(module.clone(), name.to_owned()))).copied();
         let foreign_spec = |spec: &str| {
             resolved
                 .iter()
@@ -372,7 +377,7 @@ fn exports(
                 )
         };
         for (name, worker) in items.iter().filter_map(|item| {
-            codegen::exported_worker_for(item, by_class, effect_bridge, &foreign_spec)
+            codegen::exported_worker_for(item, &layout, by_class, effect_bridge, &foreign_spec)
         }) {
             if interface.exports_runtime_value(name) {
                 out.0.insert((module.clone(), name.to_owned()), worker);

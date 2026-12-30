@@ -500,3 +500,14 @@ fn sql_scope_and_order_blocks_parse_as_plugin_expressions() {
     );
     assert!(!super::tests::sexp_of(&ordinary.tree, "let x = scope { 1 }\n").contains("PluginExpr"));
 }
+
+#[test]
+fn a_declaration_keeps_a_block_after_for_as_its_rest() {
+    let rest = "for App.Upload {\n  a\n\n  b { for c }\n}";
+    let src = format!("import Pairs exposing (plugin pairs)\n\npairs Rules {rest}\n\nlet x = 1\n");
+    let parsed = parse_str(&src);
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    let kept = find(&parsed.tree, K::PluginRest).expect("the rest");
+    assert_eq!(text_of(&src, kept), rest);
+    assert!(find(&parsed.tree, K::LetDecl).is_some());
+}

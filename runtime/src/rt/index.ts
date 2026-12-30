@@ -56,6 +56,7 @@ export {
   arenaSupport,
   arenaWrite,
 } from "../core/Arena.ts";
+export { localArrayFromList, localArrayMake, localArrayToList } from "../core/local_array.ts";
 export { parallel, parallelAll, parallelExits, parallelResults, raceFirst, raceSuccess, timeout, timeoutOption } from "./concurrency.ts";
 export {
   durationAdd,

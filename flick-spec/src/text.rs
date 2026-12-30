@@ -1,0 +1,110 @@
+//! Terms as a reader of the source would write them. What generated code
+//! wraps a value in has no name there, so it is left out.
+
+use std::fmt;
+
+use flick_ir::{BinOp, Lit};
+
+use crate::term::{Given, Term};
+
+impl fmt::Display for Term {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Term::Given(Given::State) => f.write_str("state"),
+            Term::Given(Given::Input) => f.write_str("input"),
+            Term::Lit(lit) => literal(lit, f),
+            Term::Con(con, fields) => {
+                f.write_str(&con.name)?;
+                fields
+                    .iter()
+                    .try_for_each(|field| write!(f, " {}", Atom(field)))
+            }
+            Term::Tuple(items) => all("(", items, ", ", ")", f),
+            Term::List(items) => all("[", items, ", ", "]", f),
+            Term::Record(fields) => {
+                f.write_str("{ ")?;
+                for (i, (label, value)) in fields.iter().enumerate() {
+                    let before = if i == 0 { "" } else { "; " };
+                    write!(f, "{before}{label} = {value}")?;
+                }
+                f.write_str(" }")
+            }
+            Term::Field(value, label) => write!(f, "{}.{label}", Atom(value)),
+            Term::Item(value, index) => write!(f, "{}.{index}", Atom(value)),
+            // a value and the record it holds read the same
+            Term::Part(value, con, index) if con.name.contains('$') => match index {
+                0 => write!(f, "{}.phase", Atom(value)),
+                _ => write!(f, "{}", Atom(value)),
+            },
+            // the rule names the input
+            Term::Part(value, _, 0) if **value == Term::Given(Given::Input) => write!(f, "input"),
+            Term::Part(value, con, 0) => write!(f, "{}.{}", Atom(value), con.name),
+            Term::Part(value, con, index) => write!(f, "{}.{}.{index}", Atom(value), con.name),
+            Term::Is(value, con) => write!(f, "{} is {}", Atom(value), con.name),
+            Term::Binary(op, left, right) => {
+                let op = if *op == BinOp::ListConcat {
+                    "++"
+                } else {
+                    op.symbol()
+                };
+                write!(f, "{} {op} {}", Atom(left), Atom(right))
+            }
+            Term::Not(value) => write!(f, "not {}", Atom(value)),
+            Term::Neg(_, value) => write!(f, "-{}", Atom(value)),
+            Term::If(test, yes, no) => write!(f, "if {test} then {yes} else {no}"),
+            Term::Unsupported(why) => write!(f, "<{}>", why.what),
+            Term::Function(_) => f.write_str("<a function>"),
+        }
+    }
+}
+
+/// A term inside another one.
+struct Atom<'a>(&'a Term);
+
+impl fmt::Display for Atom<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let alone = match self.0 {
+            Term::Con(_, fields) => fields.is_empty(),
+            Term::Is(..) | Term::Binary(..) | Term::Not(_) | Term::Neg(..) | Term::If(..) => false,
+            _ => true,
+        };
+        if alone {
+            self.0.fmt(f)
+        } else {
+            write!(f, "({})", self.0)
+        }
+    }
+}
+
+fn all(
+    open: &str,
+    items: &[Term],
+    between: &str,
+    close: &str,
+    f: &mut fmt::Formatter<'_>,
+) -> fmt::Result {
+    f.write_str(open)?;
+    for (i, item) in items.iter().enumerate() {
+        write!(f, "{}{item}", if i == 0 { "" } else { between })?;
+    }
+    f.write_str(close)
+}
+
+fn literal(lit: &Lit, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match lit {
+        Lit::Int(x) => write!(f, "{x}"),
+        Lit::Int8(x) => write!(f, "{x}i8"),
+        Lit::Int16(x) => write!(f, "{x}i16"),
+        Lit::Int64(x) => write!(f, "{x}i64"),
+        Lit::UInt8(x) => write!(f, "{x}u8"),
+        Lit::UInt16(x) => write!(f, "{x}u16"),
+        Lit::UInt32(x) => write!(f, "{x}u32"),
+        Lit::UInt64(x) => write!(f, "{x}u64"),
+        Lit::Float(x) => write!(f, "{x:?}"),
+        Lit::Float32(x) => write!(f, "{x:?}f32"),
+        Lit::BigInt(digits) => write!(f, "{digits}n"),
+        Lit::String(text) => write!(f, "{text:?}"),
+        Lit::Bool(value) => write!(f, "{value}"),
+        Lit::Unit => f.write_str("()"),
+    }
+}

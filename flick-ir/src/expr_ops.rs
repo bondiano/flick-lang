@@ -50,6 +50,9 @@ impl Pat {
     }
 }
 
+// equality is of bits, so a literal equals itself, also a NaN
+impl Eq for Lit {}
+
 impl PartialEq for Lit {
     fn eq(&self, other: &Lit) -> bool {
         match (self, other) {
