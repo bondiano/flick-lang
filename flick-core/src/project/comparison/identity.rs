@@ -109,6 +109,18 @@ impl<'a> Identity<'a> {
         true
     }
 
+    /// Whether two functions have one contract over the same types, and
+    /// everything it reaches is identical. Their bodies are read only where a
+    /// clause names the function itself.
+    pub(super) fn same_contract(&mut self, old: &Key, new: &Key) -> bool {
+        let (Some(from), Some(to)) = (self.old.contract(old), self.new.contract(new)) else {
+            return false;
+        };
+        self.same_signature(old, new)
+            && self.same_code(&from, &to)
+            && code_reads(&[to]).into_iter().all(|name| self.same(name))
+    }
+
     /// Whether two modules with parameters are identical with all they import,
     /// or `None` when they are none. Such a module has no definition in the IR,
     /// only where it is applied.
@@ -226,13 +238,19 @@ impl<'a> Side<'a> {
         let module = self.modules[module];
         let mut code = vec![alone(module.items[item].clone(), module)];
         if self.definitions.has_contract(&key.0, &key.1) {
-            let checked = self.definitions.contract(&key.0, &key.1)?;
-            code.push(alone(clauses(&checked.contract), module));
+            code.push(self.contract(key)?);
         }
         let natives = self.natives(key).into_iter();
         let every = natives.flat_map(|n| n.clauses.iter().chain([&n.fallback]).flatten());
         code.extend(every.map(|item| alone(item.clone(), module)));
         Some(code)
+    }
+
+    /// The contract of a value, as [`Self::code`] has it.
+    fn contract(&self, key: &Key) -> Option<Module> {
+        let (module, _) = self.items.get(key)?;
+        let checked = self.definitions.contract(&key.0, &key.1)?;
+        Some(alone(clauses(&checked.contract), self.modules[*module]))
     }
 
     /// The clauses of a built-in value for the host, and its body. The IR has

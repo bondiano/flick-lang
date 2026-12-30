@@ -1,10 +1,13 @@
 //! What an obligation of a comparison comes to, and whether a function meets
 //! its own contract, which every other one rests on.
 
+use std::rc::Rc;
+
 use crate::logic::Refused;
 
-use super::closed::Closed;
-use super::domain::{Context, arguments, meets};
+use super::closed::{Closed, conjunction};
+use super::domain::{Context, arguments, holds, meets};
+use super::term::{Term, TermKind};
 use super::{ContractFailure, ContractSpec, Counterexample, Value};
 
 /// What is known of a statement about a revision or two, with a witness `W`
@@ -57,8 +60,7 @@ pub struct Breach {
 }
 
 /// What the assignment of a proof that failed comes to for a function with the
-/// contract `spec`: `ensures` are its clauses over the parameters and the
-/// result.
+/// contract `spec`.
 //
 // shortcut: a call outside the contract of the function it calls has no
 // witness, so it leaves the verdict open; evaluate the clauses at each call
@@ -67,7 +69,6 @@ pub fn breach(
     spec: &ContractSpec,
     found: &Counterexample,
     body: &Closed,
-    ensures: &[Closed],
     context: Context,
 ) -> Option<Breach> {
     let input = arguments(spec, found, context)?;
@@ -78,9 +79,21 @@ pub fn breach(
         Err(ContractFailure::Overflow { .. }) => return Some(Breach { input, value: None }),
         value => value.ok()?,
     };
-    let given: Vec<Value> = input.iter().chain([&value]).cloned().collect();
-    let broken = |clause: &Closed| clause.at(&given, context.lang) == Ok(Value::Bool(false));
-    ensures.iter().any(broken).then_some(Breach {
+    let at = |kind| Term::new(kind, spec.contract_span);
+    let returned = Rc::new(value.term(spec.contract_span)?);
+    let kept = (spec.ensures.iter()).map(|(promise, span)| {
+        let applied = TermKind::App {
+            func: Rc::new(promise.clone()),
+            arg: returned.clone(),
+            arg_first: false,
+        };
+        Term::new(applied, *span)
+    });
+    let broken = at(TermKind::Not(Rc::new(conjunction(
+        kept,
+        spec.contract_span,
+    ))));
+    holds(spec, &input, broken, context).then_some(Breach {
         input,
         value: Some(value),
     })
