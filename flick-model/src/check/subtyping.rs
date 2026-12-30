@@ -64,7 +64,9 @@ impl Checker<'_> {
         // bare data (no qualifier) and a non-empty concrete qualifier (e.g.
         // elided `Stream^{captures$0}`) admit `owner`; an explicit `^{}`
         // refuses it, and an open meta `?c` stays open so `Sealed^{s, o}`
-        // grows `?c` to `{s, o}` for the core's `LeLive`.
+        // grows `?c` to `{s, o}` for the core's `LeLive`. A value bound is on
+        // regions and variables only, so it admits `owner` too
+        // (`regions.md` §2.3).
         let unit = || Type::con("Prelude", "Unit");
         let row = |c: Vec<Caps>, for_expected: bool| {
             let bare = c.is_empty();
@@ -80,10 +82,13 @@ impl Checker<'_> {
         };
         for b in self.layers(&b) {
             if rows {
-                let (held, within) = (
+                let (held, mut within) = (
                     row(self.qualifiers(&a), false),
                     row(self.qualifiers(&b), true),
                 );
+                if let (Type::Bounded(..), Type::Captured(_, caps)) = (&b, &mut within) {
+                    caps.owner = true;
+                }
                 // the storage `b` holds by itself is the hidden row's to name
                 let (mut shown, bounds) = self.reach_instance(&b);
                 for (_, c) in bounds {
