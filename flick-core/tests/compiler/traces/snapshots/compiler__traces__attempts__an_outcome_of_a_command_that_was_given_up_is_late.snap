@@ -1,0 +1,14 @@
+---
+source: flick-core/tests/compiler/traces/attempts.rs
+expression: found
+---
+the old one is taken for the new
+  differs in line 7, turn 4, no rule: an outcome
+    recorded `Worked` taken as the outcome of attempt a
+    expected it is late: the machine asked for the command again
+the old one is kept away
+  conforms: 4 turns, 0 rejected, 2 commands, 2 sent, 1 late, open []
+the machine refuses it before it asks again
+  conforms: 3 turns, 1 rejected, 1 commands, 1 sent, 0 late, open []
+it is kept away before that
+  conforms: 2 turns, 0 rejected, 1 commands, 1 sent, 1 late, open []

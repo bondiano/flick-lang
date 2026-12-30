@@ -51,7 +51,7 @@ an outcome of nothing
 takes the outcome of an earlier attempt
   differs in line 11, turn 7, no rule: an outcome
     recorded `CommitRejected` taken as the outcome of attempt a1
-    expected the attempt has its outcome, so this one is late
+    expected it is late: it has its outcome already
 calls the outcome it waits for late
   differs in line 11, turn 6, no rule: an outcome
     recorded `CommitRejected` came late for attempt a2

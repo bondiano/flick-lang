@@ -83,10 +83,12 @@ A refused input leaves the state as it was and asks for no command. The first
 line that does not pass ends the scenario.
 
 `as first` names a command, and `complete first` reports what became of it. The
-result must be one that `completion` declares for that command. Once the machine
-accepts a result and waits for no other, or asks for the command again, the
-command is settled. A second result is a late one, and the scenario refuses it
-before the machine sees it, as `expect rejected` can check.
+result must be one that `completion` declares for that command. The command is
+settled once the machine has accepted a result of it and waits for no other.
+It is settled as well when the machine asks for the same command again after it
+accepted a result or stopped waiting for one. A result of a settled command is a
+late one, and the scenario refuses it before the machine sees it, as
+`expect rejected` can check.
 
 ## Invariants
 
@@ -271,7 +273,7 @@ What it finds out later is another outcome of the same attempt.
 | - | - |
 | `conforms` | the machine decides each turn as the program did, and each attempt is of a command it asked for |
 | `FAIL` | the first line where they differ, the rule for it, and the inputs up to there |
-| `partial` | no difference up to the named line, but the record does not say all: it has a gap, a value left out, fewer lines than were written or no end. Or an attempt has a second outcome while another attempt of the same command waits for its first |
+| `partial` | no difference up to the named line, but the record does not say all: it has a gap, a value left out, no turns, fewer lines than were written or no end. Or an attempt has a second outcome while the same command, asked for once more, waits for its first |
 | `stale` | the digest is of another machine, so nothing was compared |
 
 ```text

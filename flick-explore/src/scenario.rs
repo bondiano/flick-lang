@@ -4,8 +4,9 @@
 use std::collections::BTreeMap;
 use std::mem;
 
-use flick_spec::{Channel, Decision, Machine, Outcome, Place, Reader, Term, Unsupported};
+use flick_spec::{Channel, Decision, Machine, Place, Reader, Term, Unsupported};
 
+use crate::awaited::Awaited;
 use crate::spec::{Expected, Scenario, Step};
 use crate::text::Shown;
 
@@ -59,12 +60,10 @@ pub enum Answer {
 
 /// A command that a scenario gave a name.
 struct Handle {
-    command: Term,
+    outcomes: Awaited,
     /// How many inputs came before it was named, and its place among the
     /// commands of the last one.
     asked: (usize, usize),
-    /// Whether the machine has taken an outcome that leaves no other to come.
-    settled: bool,
 }
 
 struct Runner<'m, 'r, 'a> {
@@ -172,6 +171,13 @@ impl Runner<'_, '_, '_> {
         };
         self.state = state;
         let before = mem::replace(&mut self.shown, shown);
+        if matches!(answer, Answer::Accepted(_)) {
+            for (name, handle) in &mut self.handles {
+                let now = (&self.state, &self.shown);
+                let own = command == Some(name);
+                (handle.outcomes).after(self.machine, now, &self.commands, own);
+            }
+        }
         self.keep(channel, input, command, before, &answer);
         Ok(answer)
     }
@@ -205,15 +211,16 @@ impl Runner<'_, '_, '_> {
             let what = format!("no command is named `{name}`");
             return Err(Verdict::Error { what, at });
         };
-        let (Term::Con(command, _), Term::Con(outcome, _)) = (&handle.command, completion) else {
+        let Term::Con(outcome, _) = completion else {
             return Err(Verdict::Unsupported(undecided(completion, at)));
         };
-        let of = command.name.clone();
-        if self.machine.settles.get(&outcome.name) != Some(&of) {
+        let of = &handle.outcomes.command;
+        if self.machine.settles.get(&outcome.name) != Some(of) {
             let what = format!("`{}` is no outcome of `{of}`", outcome.name);
             return Err(Verdict::Error { what, at });
         }
-        if handle.settled {
+        if handle.outcomes.settled {
+            let why = handle.outcomes.why_late();
             self.commands.clear();
             let shown = self.shown.clone();
             self.keep(
@@ -226,18 +233,10 @@ impl Runner<'_, '_, '_> {
             if *expected == Expected::Refused {
                 return Ok(());
             }
-            let what = format!("`{name}` has its outcome already: `{completion}` is a late one");
+            let what = format!("`{completion}` is a late outcome of `{name}`: {why}");
             return Err(Verdict::Failed { what, at });
         }
         let answer = self.give(Channel::Completion, completion, Some(name), at)?;
-        // a machine that asks for the command again waits for the new one
-        let again = |command: &Term| matches!(command, Term::Con(con, _) if con.name == of);
-        if matches!(answer, Answer::Accepted(_))
-            && (!awaits(self.machine, &self.shown, &of) || self.commands.iter().any(again))
-            && let Some(handle) = self.handles.get_mut(name)
-        {
-            handle.settled = true;
-        }
         met(completion, &answer, expected, at)
     }
 
@@ -263,28 +262,16 @@ impl Runner<'_, '_, '_> {
                 let what = format!("`{name}` is the command that has the name `{other}` already");
                 return Err(Verdict::Error { what, at });
             }
-            let handle = Handle {
-                command: command.clone(),
-                asked,
-                settled: false,
+            let Term::Con(command, _) = command else {
+                return Err(Verdict::Unsupported(undecided(command, at)));
             };
+            let command = command.name.clone();
+            let outcomes = Awaited::new(self.machine, &self.state, &self.shown, command);
+            let handle = Handle { outcomes, asked };
             self.handles.insert(name.clone(), handle);
         }
         Ok(())
     }
-}
-
-/// Whether the machine takes an outcome of the command in the phase that it
-/// shows.
-pub fn awaits(machine: &Machine, shown: &Term, command: &str) -> bool {
-    let phase = shown.clone().field("phase");
-    let settles = |input: &str| machine.settles.get(input).is_some_and(|of| of == command);
-    (machine.rules.iter()).any(|rule| {
-        rule.channel == Channel::Completion
-            && matches!(&phase, Term::Con(con, _) if con.name == rule.phase)
-            && settles(&rule.input)
-            && (rule.cases.iter()).any(|case| !matches!(case.outcome, Outcome::Rejected(_)))
-    })
 }
 
 /// Whether the machine made of `input` what the scenario expects.

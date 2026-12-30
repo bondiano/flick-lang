@@ -9,14 +9,14 @@
 //! agrees says nothing of another run.
 
 use std::collections::BTreeMap;
-use std::mem;
 
 use flick_ir::TypeRef;
 use flick_spec::{Channel, Decision, Machine, Term};
 use serde::{Deserialize, Serialize};
 
+use crate::awaited::Awaited;
 use crate::record::{Evidence, Tool, steps};
-use crate::scenario::{Answer, Occurrence, awaits};
+use crate::scenario::{Answer, Occurrence};
 use crate::value::{alike, refusal, shown};
 
 mod file;
@@ -77,13 +77,14 @@ pub struct Seen {
     pub open: Vec<String>,
 }
 
-/// One try to run a command.
-struct Attempt {
-    command: String,
-    /// Whether the machine has taken an outcome of it.
-    heard: bool,
-    /// Whether that was the last one it can have.
-    settled: bool,
+/// A command of an accepted turn.
+struct Asked {
+    command: Term,
+    /// The name of the try to run it.
+    attempt: Option<String>,
+    /// Whether the record has an outcome of it, which may be a late one.
+    came: bool,
+    outcomes: Awaited,
 }
 
 struct Checker<'m> {
@@ -93,11 +94,13 @@ struct Checker<'m> {
     turn: usize,
     /// How many lines came before the end.
     lines: usize,
+    /// Whether the program wrote more lines than there are.
+    lost: bool,
     /// The rule that decided the input of this line.
     transition: Option<String>,
-    /// The commands of each accepted turn, and whether each was sent.
-    asked: BTreeMap<usize, Vec<(Term, bool)>>,
-    attempts: BTreeMap<String, Attempt>,
+    /// The commands by their turn and their place in it.
+    asked: BTreeMap<(usize, usize), Asked>,
+    attempts: BTreeMap<String, (usize, usize)>,
     seen: Seen,
     occurrences: Vec<Occurrence>,
 }
@@ -112,6 +115,7 @@ pub fn check(machine: &Machine, trace: &Trace) -> Checked {
         view: view.unwrap_or(Term::Record(Vec::new())),
         turn: 0,
         lines: 0,
+        lost: matches!(trace.lines.last(), Some((_, Line::End { lines, .. })) if *lines >= trace.lines.len()),
         transition: None,
         asked: BTreeMap::new(),
         attempts: BTreeMap::new(),
@@ -124,14 +128,22 @@ pub fn check(machine: &Machine, trace: &Trace) -> Checked {
     let incomplete = |why: String| Verdict::Incomplete { line: last, why };
     let verdict = match (ended, trace.lines.last()) {
         (Err(verdict), _) => verdict,
-        (Ok(()), Some((_, Line::End { .. }))) => match checker.seen.redacted {
-            0 => Verdict::Conforms,
-            n => incomplete(format!("the adapter left out {n} of the values")),
+        (Ok(()), Some((_, Line::End { .. }))) => match checker.seen {
+            Seen { turns: 0, .. } => incomplete("the run has no turn, so it shows nothing".into()),
+            Seen { redacted: 0, .. } => Verdict::Conforms,
+            Seen { redacted: n, .. } => {
+                incomplete(format!("the adapter left out {n} of the values"))
+            }
         },
         _ => incomplete("the file has no end, so the run may have gone on".into()),
     };
-    let open = (checker.attempts.into_iter()).filter(|(_, attempt)| !attempt.settled);
-    checker.seen.open = open.map(|(name, _)| name).collect();
+    let is_open = |place: &(usize, usize)| {
+        let Asked { came, outcomes, .. } = &checker.asked[place];
+        let any = machine.settles.values().any(|of| *of == outcomes.command);
+        any && !(*came && outcomes.is_over())
+    };
+    let open = checker.attempts.iter().filter(|(_, place)| is_open(place));
+    checker.seen.open = open.map(|(name, _)| name.clone()).collect();
     Checked {
         verdict,
         seen: checker.seen,
@@ -180,11 +192,12 @@ fn in_order(lines: &[(usize, Line)]) -> Result<(), Verdict> {
                 return broken(format!("turn {turn} comes after turn {last}"));
             }
             Line::Turn { turn, .. } => last = *turn,
-            Line::End { turns, .. } if *turns != last => {
-                return broken(format!("the file ends after {turns} turns, but has {last}"));
-            }
             Line::End { lines: all, .. } if *all < before => {
                 return broken(format!("the file ends after {all} lines, but has {before}"));
+            }
+            // the last turns may be among the lines that are not there
+            Line::End { turns, lines } if *turns < last || *turns > last && *lines == before => {
+                return broken(format!("the file ends after {turns} turns, but has {last}"));
             }
             Line::End { .. } => ended = true,
             _ => {}
@@ -224,7 +237,7 @@ impl Checker<'_> {
             Line::Late { attempt, outcome } => {
                 let outcome = self.outcome(number, attempt, outcome)?;
                 self.told_apart(number, attempt)?;
-                if !self.attempts[attempt].settled {
+                if !self.asked[&self.attempts[attempt]].outcomes.is_over() {
                     let recorded = format!("`{outcome}` came late for attempt {attempt}");
                     let expected = "the attempt still waits for its outcome";
                     return Err(self.differs(number, "an outcome", &recorded, expected));
@@ -248,40 +261,54 @@ impl Checker<'_> {
     }
 
     /// What an outcome says, once it can be one of the attempt.
-    fn outcome(&self, line: usize, name: &str, said: &Said) -> Result<Term, Verdict> {
+    fn outcome(&mut self, line: usize, name: &str, said: &Said) -> Result<Term, Verdict> {
         let Some(attempt) = self.attempts.get(name) else {
+            if self.lost {
+                let why = format!("a line is lost, as the one that says attempt {name} was sent");
+                return Err(Verdict::Incomplete { line, why });
+            }
             let recorded = format!("an outcome of attempt {name}");
             return Err(self.differs(line, "an outcome", &recorded, "no such attempt was sent"));
         };
         let outcome = self.input(line, &self.machine.completion, said)?;
+        let asked = self
+            .asked
+            .get_mut(attempt)
+            .expect("an attempt is of a command");
+        asked.came = true;
+        let command = &asked.outcomes.command;
         let Term::Con(con, _) = &outcome else {
             unreachable!("a completion is a constructor");
         };
-        if self.machine.settles.get(&con.name) == Some(&attempt.command) {
+        if self.machine.settles.get(&con.name) == Some(command) {
             return Ok(outcome);
         }
-        let why = format!("`{outcome}` is no outcome of `{}`", attempt.command);
+        let why = format!("`{outcome}` is no outcome of `{command}`");
         Err(Verdict::Broken { line, why })
     }
 
-    /// A second outcome of an attempt may be one more, or the first of another
-    /// attempt under a wrong name. The rules know only commands, so they tell
-    /// the two apart when no other attempt of the command waits.
+    /// An outcome of an attempt may be one of another command like it under a
+    /// wrong name, and the rules tell the two apart only when no other waits.
     fn told_apart(&self, line: usize, name: &str) -> Result<(), Verdict> {
-        let one = &self.attempts[name];
-        let mut others = self.attempts.iter();
-        let waits = |(_, other): &(&String, &Attempt)| {
-            other.command == one.command && !other.heard && !other.settled
+        let place = &self.attempts[name];
+        let one = &self.asked[place].outcomes;
+        let waits = |(at, other): &(&(usize, usize), &Asked)| {
+            let of = &other.outcomes;
+            *at != place && of.command == one.command && !of.heard && !of.settled
         };
-        match others.find(waits) {
-            Some((other, _)) if one.heard && !one.settled => Err(Verdict::Incomplete {
-                line,
-                why: format!(
-                    "attempt {name} has an outcome and attempt {other} of the same command has none, so the rules do not say whether another one of {name} is late"
-                ),
-            }),
-            _ => Ok(()),
-        }
+        let other = self.asked.iter().find(waits).filter(|_| !one.is_over());
+        let Some((_, other)) = other else {
+            return Ok(());
+        };
+        let other = match &other.attempt {
+            Some(other) => format!("attempt {other} of the same command"),
+            None => format!("`{}`, which was not sent,", other.command),
+        };
+        let has = if one.heard { "an" } else { "no" };
+        let why = format!(
+            "attempt {name} has {has} outcome and {other} waits for one, so the rules do not say whether this one is late"
+        );
+        Err(Verdict::Incomplete { line, why })
     }
 
     fn input(&self, line: usize, ty: &TypeRef, said: &Said) -> Result<Term, Verdict> {
@@ -306,12 +333,15 @@ impl Checker<'_> {
             }
             Input::Outcome { attempt: of, was } => {
                 let outcome = self.outcome(line, of, was)?;
-                if self.attempts[of].settled {
+                let outcomes = &self.asked[&self.attempts[of]].outcomes;
+                if outcomes.settled {
                     let recorded = format!("`{outcome}` taken as the outcome of attempt {of}");
-                    let expected = "the attempt has its outcome, so this one is late";
-                    return Err(self.differs(line, "an outcome", &recorded, expected));
+                    let expected = format!("it is late: {}", outcomes.why_late());
+                    return Err(self.differs(line, "an outcome", &recorded, &expected));
                 }
-                self.told_apart(line, of)?;
+                if outcomes.heard {
+                    self.told_apart(line, of)?;
+                }
                 (Channel::Completion, outcome, Some(of))
             }
         };
@@ -367,14 +397,24 @@ impl Checker<'_> {
         }
         (self.state, self.view) = (state, view);
         if let Answer::Accepted(commands) = &answer {
-            if let Some(attempt) = of.and_then(|of| self.attempts.get_mut(of)) {
-                // a machine that asks for the command again waits for the new one
-                let again = |command: &Term| matches!(command, Term::Con(con, _) if con.name == attempt.command);
-                attempt.heard = true;
-                attempt.settled |= commands.iter().any(again);
+            let own = of.map(|of| self.attempts[of]);
+            let now = (&self.state, &self.view);
+            for (place, asked) in &mut self.asked {
+                let own = own == Some(*place);
+                (asked.outcomes).after(self.machine, now, commands, own);
             }
-            for attempt in self.attempts.values_mut().filter(|one| one.heard) {
-                attempt.settled |= !awaits(self.machine, &self.view, &attempt.command);
+            for (command, n) in commands.iter().zip(1..) {
+                let name = match command {
+                    Term::Con(con, _) => con.name.clone(),
+                    _ => unreachable!("a command is a constructor"),
+                };
+                let asked = Asked {
+                    command: command.clone(),
+                    attempt: None,
+                    came: false,
+                    outcomes: Awaited::new(self.machine, now.0, now.1, name),
+                };
+                self.asked.insert((self.turn, n), asked);
             }
         }
         Ok(())
@@ -431,8 +471,6 @@ impl Checker<'_> {
             self.same(line, &what, said, &self.machine.command, asked)?;
         }
         self.seen.commands += asked.len();
-        let asked = asked.iter().map(|command| (command.clone(), false));
-        self.asked.insert(self.turn, asked.collect());
         Ok(())
     }
 
@@ -441,30 +479,17 @@ impl Checker<'_> {
             let why = format!("two attempts have the name {name}");
             return Err(Verdict::Broken { line, why });
         }
-        let command = (self.asked.get_mut(&turn))
-            .and_then(|asked| asked.get_mut(n.checked_sub(1)?))
-            .map(|(command, sent)| (command.clone(), mem::replace(sent, true)));
         let recorded = format!("attempt {name} runs command {n} of turn {turn}");
-        let command = match command {
-            Some((Term::Con(command, _), false)) => command.name,
-            Some(_) => {
-                let expected = "that command was sent before";
-                return Err(self.differs(line, "a command", &recorded, expected));
+        let expected = match self.asked.get_mut(&(turn, n)) {
+            Some(asked) if asked.attempt.is_none() => {
+                asked.attempt = Some(name.to_owned());
+                self.attempts.insert(name.to_owned(), (turn, n));
+                self.seen.sent += 1;
+                return Ok(());
             }
-            None => {
-                let expected = "that turn asked for no such command";
-                return Err(self.differs(line, "a command", &recorded, expected));
-            }
+            Some(_) => "that command was sent before",
+            None => "that turn asked for no such command",
         };
-        // no outcome is due for a command that has none
-        let settled = !self.machine.settles.values().any(|of| *of == command);
-        self.seen.sent += 1;
-        let attempt = Attempt {
-            command,
-            heard: false,
-            settled,
-        };
-        self.attempts.insert(name.to_owned(), attempt);
-        Ok(())
+        Err(self.differs(line, "a command", &recorded, expected))
     }
 }
