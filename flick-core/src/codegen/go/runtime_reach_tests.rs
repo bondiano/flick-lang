@@ -98,6 +98,9 @@ fn minimal_console_program_carries_only_core_runtime_files() {
         "testclock.go",
         "metric.go",
         "tracer.go",
+        "arena.go",
+        "arena_placed.go",
+        "buffer_pool.go",
     ] {
         assert!(
             !reached.contains(&excluded),
