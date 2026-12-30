@@ -92,6 +92,7 @@
                 "eventually",
                 "leads-to",
                 "no-deadlock",
+                "settles",
                 "recorded-run"
               ]
             },
@@ -209,6 +210,70 @@
           }
         },
         {
+          "description": "After these steps the machine comes to no decision for this input: its internal events come to no good end.",
+          "type": "object",
+          "required": ["kind", "steps", "channel", "input", "inside", "fault"],
+          "properties": {
+            "kind": { "const": "unsettled" },
+            "steps": { "$ref": "#/$defs/steps" },
+            "channel": { "enum": ["event", "completion"] },
+            "input": { "$ref": "#/$defs/value" },
+            "inside": { "$ref": "#/$defs/inside" },
+            "fault": {
+              "description": "queue-full: more events wait than `queue`. event-refused: the machine refuses the first one that waits. steps-exceeded: more rules run than `microsteps`. cycle: the last rule leads to the state and the waiting events that the one before the rule `again` led to, so those from it on run for ever.",
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": ["queue-full"],
+                  "properties": {
+                    "queue-full": {
+                      "type": "object",
+                      "required": ["queue"],
+                      "properties": { "queue": { "$ref": "#/$defs/count" } }
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": ["event-refused"],
+                  "properties": {
+                    "event-refused": {
+                      "type": "object",
+                      "required": ["event", "reason"],
+                      "properties": {
+                        "event": { "$ref": "#/$defs/value" },
+                        "reason": { "$ref": "#/$defs/value" }
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": ["steps-exceeded"],
+                  "properties": {
+                    "steps-exceeded": {
+                      "type": "object",
+                      "required": ["microsteps"],
+                      "properties": { "microsteps": { "$ref": "#/$defs/count" } }
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": ["cycle"],
+                  "properties": {
+                    "cycle": {
+                      "type": "object",
+                      "required": ["again"],
+                      "properties": { "again": { "$ref": "#/$defs/count" } }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
           "description": "No state is one that the condition starts in, so it says nothing.",
           "type": "object",
           "required": ["kind", "graph"],
@@ -318,7 +383,31 @@
         "input": { "$ref": "#/$defs/value" },
         "before": { "$ref": "#/$defs/moment" },
         "after": { "$ref": "#/$defs/moment" },
-        "commands": { "type": "array", "items": { "$ref": "#/$defs/value" } }
+        "commands": { "type": "array", "items": { "$ref": "#/$defs/value" } },
+        "inside": {
+          "description": "Left out when one rule decides the input.",
+          "$ref": "#/$defs/inside"
+        }
+      }
+    },
+    "inside": {
+      "description": "The rules that ran for one input of a machine with internal events, in their order. Between two of them the machine is in no state that it stays in.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["channel", "transition", "input", "after", "commands", "waiting"],
+        "properties": {
+          "channel": { "enum": ["event", "completion", "internal"] },
+          "transition": { "type": "string" },
+          "input": { "$ref": "#/$defs/value" },
+          "after": { "$ref": "#/$defs/moment" },
+          "commands": { "type": "array", "items": { "$ref": "#/$defs/value" } },
+          "waiting": {
+            "description": "The internal events that wait after the rule, the next one first.",
+            "type": "array",
+            "items": { "$ref": "#/$defs/value" }
+          }
+        }
       }
     },
     "moment": {
