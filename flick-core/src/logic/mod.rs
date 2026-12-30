@@ -165,9 +165,8 @@ impl Data {
         self.0.iter_mut().find(|(k, _)| k == key).map(|(_, d)| d)
     }
 
-    #[cfg(all(test, feature = "contracts"))]
-    pub(crate) fn iter(&self) -> impl Iterator<Item = &((String, String), DataDecl)> {
-        self.0.iter()
+    pub fn iter(&self) -> impl Iterator<Item = (&(String, String), &DataDecl)> {
+        self.0.iter().map(|(key, decl)| (key, decl))
     }
 
     /// Adds the data types of `other` this has not.

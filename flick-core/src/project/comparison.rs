@@ -12,8 +12,10 @@ use crate::iface::{Decl, Interface};
 use crate::types::{ModuleSignature, written};
 
 mod identity;
+mod pairs;
 
 use identity::Identity;
+pub use pairs::{Own, Pairs};
 
 /// One revision of the project.
 #[derive(Clone, Copy)]

@@ -29,7 +29,7 @@ pub struct Definitions {
     functions: BTreeMap<(String, String), CheckedContract>,
     contracted: HashSet<(String, String)>,
     /// Of the library this analysis ran with, which a reader may have left.
-    lang: LangTypes,
+    pub(in crate::project) lang: LangTypes,
     #[cfg(feature = "native-project")]
     pub(in crate::project) host_files: HostFiles,
 }
@@ -144,5 +144,23 @@ impl Program for Definitions {
             ItemKind::Instance { info, methods } => Some((info, methods)),
             _ => None,
         }
+    }
+
+    fn runs_on_host(&self, module: &str, name: &str) -> bool {
+        let Some(key) = self.key(module, name) else {
+            return false;
+        };
+        if let Some(function) = self.functions.get(&key) {
+            return function.info.native;
+        }
+        let modules = self
+            .builtins
+            .modules
+            .iter()
+            .zip(&self.builtins.alternatives);
+        modules
+            .filter(|(module, _)| module.name == key.0)
+            .flat_map(|(_, alternatives)| alternatives)
+            .any(|alternative| alternative.replaces(&key.1))
     }
 }

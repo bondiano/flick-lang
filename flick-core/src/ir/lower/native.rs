@@ -69,7 +69,7 @@ impl NativeAlternative {
     }
 
     /// Whether a clause stands for the definition of `name` on some target.
-    #[cfg(all(feature = "contracts", feature = "native-project"))]
+    #[cfg(feature = "contracts")]
     pub(crate) fn replaces(&self, name: &str) -> bool {
         self.fallback.iter().any(|item| defined(item) == Some(name))
     }

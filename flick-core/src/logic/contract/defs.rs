@@ -199,6 +199,10 @@ impl<S: BuildHasher> AdmittingV2<'_, S> {
     fn body_of(&self, d: &Def) -> Result<(Term, bool), Refused> {
         let shown = d.shown();
         match d {
+            Def::Value { module, name } if self.program.runs_on_host(module, name) => refuse(
+                self.span,
+                format!("`{shown}` has `@native` code, which the domain does not admit"),
+            ),
             Def::Value { module, name } => match self.program.item(module, name).map(|i| &i.kind) {
                 Some(ItemKind::Value { body, dicts, .. }) if dicts.is_empty() => {
                     let is_local = self.is_owner(module);
