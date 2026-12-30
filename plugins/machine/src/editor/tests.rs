@@ -30,9 +30,43 @@ machine Door {
 }
 ";
 
-/// The block with `rule` in it and the place of its `^`.
+/// A machine with states inside others.
+const EDITOR: &str = "module Main exposing (..)
+
+import Machine exposing (plugin machine)
+
+machine Editor {
+  limits { queue = 2; microsteps = 3 }
+  initial Open
+  terminal Closed
+  event Close { force : Bool } | Refresh
+  internal Save | Notify
+  command Stop | Flush | Start
+
+  state Idle | Open {
+    initial Dirty
+    /// Work that is not saved.
+    state Dirty {
+      entry emit Start raise Save
+      exit emit Stop
+    }
+    state Clean
+    on Dirty + Refresh -> reenter Dirty emit Flush
+    on Close _ -> Closed
+    RULE
+  }
+  on Open + Save -> stay raise Notify
+  otherwise reject
+}
+";
+
+/// The block with `rule` in it and the place of its `^`. A rule that starts
+/// with `Open:` is for the braces of that state.
 fn block(rule: &str) -> (Block, u32) {
-    let source = DOOR.replace("RULE", rule);
+    let source = match rule.strip_prefix("Open:") {
+        Some(rule) => EDITOR.replace("RULE", rule),
+        None => DOOR.replace("RULE", rule),
+    };
     let at = source.find('^').expect("a place");
     let source = source.replacen('^', "", 1);
     let block = testing::blocks(&source).remove(0);
@@ -67,10 +101,30 @@ fn a_rule_is_offered_the_names_that_fit() {
         ("on Closed + Push when (1 + ^", ""),
         ("on Closed + Push -> Open (^", ""),
         // clauses, and only those a machine may have again
-        ("^", "completion on publish"),
-        ("pub^", "completion on publish"),
+        ("^", "completion internal limits on publish"),
+        ("pub^", "completion internal limits on publish"),
         ("publish ^", "model"),
         ("completion ^", "Log Ring"),
+        // in the braces of a state
+        ("Open:^", "entry exit on state"),
+        ("Open:on ^", "Clean Close Dirty Notify Refresh Save"),
+        ("Open:on Dirty + ^", "Close Notify Refresh Save"),
+        (
+            "Open:on Refresh -> ^",
+            "Clean Closed Dirty Idle Open reenter reject stay",
+        ),
+        ("Open:on Refresh -> reenter ^", "Clean Dirty Idle Open"),
+        ("Open:on Refresh -> stay emit Stop raise ^", "Notify Save"),
+        ("Open:entry ^", "emit raise"),
+        ("Open:entry emit ^", "Flush Start Stop"),
+        (
+            "Open:state More {\n      ^\n    }",
+            "entry exit initial on state",
+        ),
+        (
+            "Open:state More {\n      state Deep\n      initial ^\n    }",
+            "Deep",
+        ),
     ] {
         assert_eq!(offered(rule), expected, "{rule}");
     }
@@ -98,13 +152,28 @@ fn a_name_shows_its_declaration_and_where_it_leads() {
 }
 
 #[test]
+fn a_state_inside_another_shows_where_its_events_go() {
+    insta::assert_snapshot!(shown("Open:on ^Dirty + Save -> stay"));
+    insta::assert_snapshot!(shown("Open:on Dirty + ^Close _ -> stay"));
+    insta::assert_snapshot!(shown("Open:on Dirty + Save -> stay ^raise Notify"));
+    insta::assert_snapshot!(shown("Open:^on Dirty + Save -> stay"));
+}
+
+fn keywords(rule: &str) -> String {
+    let (block, _) = block(rule);
+    let words = highlight(&block).into_iter();
+    let words: Vec<&str> = words.map(|h| block.text_of(h.span)).collect();
+    words.join(" ")
+}
+
+#[test]
 fn the_words_of_the_block_are_keywords() {
-    let (block, _) = block("on Open n + Hit _ when n > 1 -> stay emit Ring emit Log (when 1)^");
-    let words: Vec<&str> = (highlight(&block).iter())
-        .map(|h| block.text_of(h.span))
-        .collect();
     assert_eq!(
-        words.join(" "),
+        keywords("on Open n + Hit _ when n > 1 -> stay emit Ring emit Log (when 1)^"),
         "data initial state terminal event command completion reason on when emit on reject on on stay on when stay emit emit otherwise reject"
+    );
+    assert_eq!(
+        keywords("Open:on Dirty + Save when true -> stay raise Notify^"),
+        "limits initial terminal event internal command state initial state entry emit raise exit emit state on reenter emit on on when stay raise on stay raise otherwise reject"
     );
 }

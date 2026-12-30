@@ -536,7 +536,7 @@ fn accepted(part: Part<'_>, names: &Names<'_>, compiler: &mut dyn Compiler) -> R
     Ok(Outcome::Accept { next, asks })
 }
 
-fn is_ask(word: &str) -> bool {
+pub fn is_ask(word: &str) -> bool {
     matches!(word, "emit" | "raise")
 }
 

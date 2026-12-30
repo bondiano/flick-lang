@@ -1,0 +1,9 @@
+---
+source: plugins/machine/src/editor/tests.rs
+expression: "shown(\"Open:^on Dirty + Save -> stay\")"
+---
+```flick
+on event when condition -> outcome
+```
+
+A rule of this state, or with `on state + event` of one inside. The innermost rule whose condition holds is taken.
