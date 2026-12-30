@@ -105,12 +105,24 @@ fn the_guide_shows_the_reports_of_the_example() {
 #[test]
 #[cfg(unix)]
 fn the_script_of_the_example_leaves_nothing_behind() {
+    use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
 
     let repository = Repository::new("against_guide_script");
+    // the settings of a reader who signs and has hooks of their own
+    let hooks = repository.dir.join("hooks");
+    repository.write("hooks/pre-commit", "#!/bin/sh\nexit 1\n");
+    fs::set_permissions(hooks.join("pre-commit"), fs::Permissions::from_mode(0o755))
+        .expect("a hook that runs");
+    let settings = format!(
+        "[commit]\n\tgpgSign = true\n[tag]\n\tgpgSign = true\n[core]\n\thooksPath = \"{}\"\n",
+        hooks.display()
+    );
+    repository.write("settings", &settings);
     let out = Command::new(repo().join("examples/verified-refactoring/review.sh"))
         .env("FLICK", env!("CARGO_BIN_EXE_flick"))
         .env("TMPDIR", &repository.temporary)
+        .env("GIT_CONFIG_GLOBAL", repository.dir.join("settings"))
         .output()
         .expect("the script runs");
     assert!(out.status.success(), "{out:?}");

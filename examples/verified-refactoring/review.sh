@@ -8,9 +8,13 @@ flick="${FLICK:-flick}"
 here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+# some shells run the trap above only when the script ends by itself
+trap 'exit 130' INT TERM
 
 cp -R "$here/flick.toml" "$here/src" "$here/test" "$work"
 cd "$work"
+# your own settings may sign commits and tags or run hooks
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 git init --quiet
 git add .
 git -c user.name=example -c user.email=example@example.invalid \

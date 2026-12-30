@@ -141,7 +141,8 @@ arguments or a wrong `flick.toml` give `2`.
   of its own. It is compared through the functions that call it, so a change to
   a helper in another module counts.
 - **Names:** two functions are a pair when the module and the name are the same.
-  After a rename the old one is `removed` and the new one is `added`.
+  After a rename the old one is `changed` with the reason `removed`, and the new
+  one is `added`.
 - **Without a contract** a function is compared on every value of its argument
   types.
 
