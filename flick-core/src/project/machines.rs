@@ -1,22 +1,35 @@
-//! The state machines of a compilation: what each one does, read from the
-//! typed IR, and the digest of its behavior.
+//! The state machines of a compilation and their specs: what each machine
+//! does, read from the typed IR, and the digest of its behavior.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use flick_ir::Module;
-use flick_spec::{LABEL, Machine, Reader, SEMANTICS, Unsupported, machine};
+use flick_ir::{Module, TypeDecl, TypeRef};
+use flick_spec::{LABEL, Machine, Reader, SEMANTICS, SPEC_LABEL, Unsupported, declared, machine};
 use sha2::{Digest, Sha256};
 
 use super::builtins::builtin_bundle_of;
 use super::load::Compiled;
 use crate::iface::{Interface, MachineModel, Namespace};
 use crate::ir::identity::{CodeRef, ValueId, closed_code};
+use crate::types::NativeOverrideEnv;
+
+/// A value that a package marks with a label, as a `machine` block gives one.
+#[derive(Debug, Clone)]
+pub struct Marked {
+    /// The module, as its importers name it.
+    pub module: String,
+    /// The package of the module, when it is not the project's own.
+    pub package: Option<String>,
+    /// The module in the IR.
+    pub code: String,
+    pub name: String,
+}
 
 /// A value of a module that is a machine.
 #[derive(Debug, Clone)]
 pub struct FoundMachine {
-    pub module: String,
-    pub name: String,
+    pub value: Marked,
     /// What it does, or why that cannot be read at all.
     pub machine: Result<Machine, Unsupported>,
     /// Changes with the behavior: with the code of the machine, all the code it
@@ -25,47 +38,137 @@ pub struct FoundMachine {
     pub digest: Option<String>,
 }
 
+/// A value of a module that is the spec of a machine.
+#[derive(Debug, Clone)]
+pub struct FoundSpec {
+    pub value: Marked,
+    /// The type of the state of its machine.
+    pub state: TypeRef,
+    /// Changes with what the spec asks, like the digest of a machine.
+    pub digest: Option<String>,
+}
+
 /// The machines of `modules`, in the order of the modules.
 pub fn machines(modules: &[Compiled]) -> Vec<FoundMachine> {
-    let named: Vec<(&Compiled, &str)> = (modules.iter())
-        .flat_map(|module| {
-            let labels = module.ir.labels.iter();
-            labels
-                .filter(|(_, label)| label.kind == LABEL)
-                .map(move |(name, _)| (module, &**name))
-        })
-        .collect();
-    if named.is_empty() {
+    if marked(modules, LABEL).next().is_none() {
         return Vec::new();
     }
-    // a pure function has the same code whichever way the runtime takes stages
-    let builtins = &builtin_bundle_of(false).modules;
-    let all = || modules.iter().map(|m| &*m.ir).chain(builtins);
-    let homes: BTreeSet<Option<&str>> = named.iter().map(|(m, _)| m.package.as_deref()).collect();
-    let digests: BTreeMap<Option<&str>, _> = (homes.into_iter())
-        .map(|home| {
-            let origins = origins(modules, builtins, home);
-            let addresses = closed_code(all(), &origins);
-            (home, addresses)
-        })
-        .collect();
-    let mut reader = Reader::new(all());
-    (named.into_iter())
-        .map(|(module, name)| {
-            let machine = machine(&mut reader, &module.ir.name, name);
-            let code = digests[&module.package.as_deref()].get(&ValueId {
-                origin: OWN.to_owned(),
-                module: module.ir.name.clone(),
-                name: name.to_owned(),
-            });
-            FoundMachine {
+    Descriptions::new(modules).machines()
+}
+
+fn marked<'a>(modules: &'a [Compiled], kind: &'a str) -> impl Iterator<Item = Marked> + 'a {
+    modules.iter().flat_map(move |module| {
+        let labels = module.ir.labels.iter();
+        labels
+            .filter(move |(_, label)| label.kind == kind)
+            .map(|(name, _)| Marked {
                 module: module.name.clone(),
-                name: name.to_owned(),
-                digest: (machine.as_ref().ok().zip(code)).and_then(|(m, code)| digest(m, code)),
-                machine,
-            }
-        })
-        .collect()
+                package: module.package.clone(),
+                code: module.ir.name.clone(),
+                name: (**name).to_owned(),
+            })
+    })
+}
+
+/// The code that machines and specs are read from: the modules of a
+/// compilation over the library, where each function has its body in Flick
+/// and no clause for a target.
+pub struct Descriptions<'a> {
+    modules: &'a [Compiled],
+    builtins: Vec<Cow<'static, Module>>,
+}
+
+impl<'a> Descriptions<'a> {
+    pub fn new(modules: &'a [Compiled]) -> Self {
+        // a pure function has the same code whichever way the runtime takes stages
+        let bundle = builtin_bundle_of(false);
+        let bodies = NativeOverrideEnv {
+            disable_native_overrides: true,
+            ..NativeOverrideEnv::builtins().clone()
+        };
+        let builtins = (0..bundle.modules.len())
+            .map(|i| bundle.module_for_cow(i, Some(&bodies)))
+            .collect();
+        Self { modules, builtins }
+    }
+
+    fn code(&self) -> impl Iterator<Item = &Module> {
+        let own = self.modules.iter().map(|m| &*m.ir);
+        own.chain(self.builtins.iter().map(|m| &**m))
+    }
+
+    pub fn reader(&self) -> Reader<'_> {
+        Reader::new(self.code())
+    }
+
+    pub fn machines(&self) -> Vec<FoundMachine> {
+        let named: Vec<Marked> = marked(self.modules, LABEL).collect();
+        let addresses = self.addresses(&named);
+        let mut reader = self.reader();
+        (named.into_iter().zip(addresses))
+            .map(|(value, code)| {
+                let machine = machine(&mut reader, &value.code, &value.name);
+                let types = machine.as_ref().ok().map(|machine| &machine.types);
+                FoundMachine {
+                    digest: types
+                        .zip(code)
+                        .and_then(|(types, code)| digest(types, &code)),
+                    value,
+                    machine,
+                }
+            })
+            .collect()
+    }
+
+    /// The specs, those of one module in the order of its source.
+    pub fn specs(&self) -> Vec<FoundSpec> {
+        let mut named: Vec<Marked> = marked(self.modules, SPEC_LABEL).collect();
+        let reader = self.reader();
+        let types = |value: &Marked| declared(&reader, &value.code, &value.name);
+        let module = |value: &Marked| self.modules.iter().position(|m| m.ir.name == value.code);
+        named.sort_by_cached_key(|value| (module(value), types(value).map(|(_, span)| span.start)));
+        let addresses = self.addresses(&named);
+        (named.into_iter().zip(addresses))
+            .filter_map(|(value, code)| {
+                Some(FoundSpec {
+                    state: types(&value)?.0.first()?.clone(),
+                    digest: code.and_then(|code| digest(&[], &code)),
+                    value,
+                })
+            })
+            .collect()
+    }
+
+    /// The address of the code of each value.
+    fn addresses(&self, named: &[Marked]) -> Vec<Option<CodeRef>> {
+        let homes: BTreeSet<Option<&str>> = named.iter().map(|v| v.package.as_deref()).collect();
+        let addresses: BTreeMap<Option<&str>, _> = (homes.into_iter())
+            .map(|home| (home, closed_code(self.code(), &self.origins(home))))
+            .collect();
+        (named.iter())
+            .map(|value| {
+                let id = ValueId {
+                    origin: OWN.to_owned(),
+                    module: value.code.clone(),
+                    name: value.name.clone(),
+                };
+                addresses[&value.package.as_deref()].get(&id).copied()
+            })
+            .collect()
+    }
+
+    /// The package of each module, as the package `home` sees it. The versions
+    /// are no part of it: the digest covers the code itself.
+    fn origins(&self, home: Option<&str>) -> BTreeMap<String, String> {
+        let of = |module: &Compiled| match module.package.as_deref() {
+            package if package == home => OWN.to_owned(),
+            Some(package) => package.to_owned(),
+            None => "workspace".to_owned(),
+        };
+        let builtins = (self.builtins.iter()).map(|m| (m.name.clone(), "std".to_owned()));
+        let modules = (self.modules.iter()).map(|m| (m.ir.name.clone(), of(m)));
+        builtins.chain(modules).collect()
+    }
 }
 
 /// The origin of the modules beside a machine. A package has no name of its
@@ -73,31 +176,14 @@ pub fn machines(modules: &[Compiled]) -> Vec<FoundMachine> {
 /// in a project that depends on it.
 const OWN: &str = "package";
 
-/// The package of each module, as the package `home` sees it. The versions
-/// are no part of it: the digest covers the code itself.
-fn origins(
-    modules: &[Compiled],
-    builtins: &[Module],
-    home: Option<&str>,
-) -> BTreeMap<String, String> {
-    let of = |module: &Compiled| match module.package.as_deref() {
-        package if package == home => OWN.to_owned(),
-        Some(package) => package.to_owned(),
-        None => "workspace".to_owned(),
-    };
-    let builtins = builtins.iter().map(|m| (m.name.clone(), "std".to_owned()));
-    let modules = modules.iter().map(|m| (m.ir.name.clone(), of(m)));
-    builtins.chain(modules).collect()
-}
-
-fn digest(machine: &Machine, code: &CodeRef) -> Option<String> {
+fn digest(types: &[(String, TypeDecl)], code: &CodeRef) -> Option<String> {
     let mut hasher = Sha256::new();
     hasher.update(b"flick:machine");
     hasher.update(SEMANTICS.to_le_bytes());
     hasher.update(code.group.to_wire());
     hasher.update(code.member.to_le_bytes());
     // the code names a constructor and not the others of its type
-    hasher.update(serde_json::to_vec(&machine.types).ok()?);
+    hasher.update(serde_json::to_vec(types).ok()?);
     Some(format!("{:x}", hasher.finalize()))
 }
 
@@ -119,7 +205,7 @@ pub fn published(found: &FoundMachine, interface: &Interface) -> Option<MachineM
         }
     }
     Some(MachineModel {
-        name: found.name.clone(),
+        name: found.value.name.clone(),
         semantics: SEMANTICS,
         digest: found.digest.clone(),
         graph,

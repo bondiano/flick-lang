@@ -2,18 +2,19 @@
 //! code that no term can say becomes [`Term::Unsupported`] where it stands.
 
 mod pattern;
+mod same;
 
 use std::collections::BTreeMap;
 use std::ptr;
 use std::rc::Rc;
 
 use flick_ir::{
-    Arith, BinOp, Constructor, Expr, ExprKind, IrType, ItemKind, Module, Num, Param, Pat, Span,
-    Stage, Stmt, TypeDecl,
+    Arith, BinOp, Constructor, Expr, ExprKind, IrType, ItemKind, Lit, Module, Num, Param, Pat,
+    Span, Stage, Stmt, TypeDecl,
 };
 
 use crate::literal;
-use crate::term::{Con, Place, Term};
+use crate::term::{Con, Place, Term, Unsupported};
 
 /// How much one decision may take: an expression is one, and a local as much
 /// as the term it stands for, since the term is written out at each use.
@@ -46,6 +47,8 @@ pub struct Reader<'a> {
     running: Vec<*const Expr>,
     fuel: usize,
     depth: usize,
+    /// Whether whole numbers have no size.
+    unbounded: bool,
 }
 
 /// What a pattern binds.
@@ -59,6 +62,7 @@ impl<'a> Reader<'a> {
             running: Vec::new(),
             fuel: FUEL,
             depth: 0,
+            unbounded: false,
         }
     }
 
@@ -110,6 +114,40 @@ impl<'a> Reader<'a> {
         self.apply(of_input, input, at)
     }
 
+    /// What a condition of a spec says of the values it is given. It computes
+    /// over all whole numbers, so that a sum that wraps around in the program
+    /// does not hide in the condition too.
+    pub fn holds(&mut self, condition: &Term, given: Vec<Term>) -> Term {
+        let Term::Function(id) = condition else {
+            return condition.clone();
+        };
+        let Code::Lambda(_, body, _) = self.functions[*id].code else {
+            return condition.clone();
+        };
+        let at = body.span;
+        self.refresh();
+        let known = self.functions.len();
+        self.unbounded = true;
+        let answer = given
+            .into_iter()
+            .fold(condition.clone(), |condition, value| {
+                self.apply(condition, value.unbounded(), at)
+            });
+        self.unbounded = false;
+        // a search asks often, and an answer holds no function
+        self.functions.truncate(known);
+        answer
+    }
+
+    fn literal(&self, lit: &Lit) -> Term {
+        let lit = literal::plain(lit);
+        Term::Lit(if self.unbounded {
+            literal::unbounded(&lit)
+        } else {
+            lit
+        })
+    }
+
     pub fn apply(&mut self, function: Term, argument: Term, at: Span) -> Term {
         match function {
             Term::Function(id) => {
@@ -152,21 +190,24 @@ impl<'a> Reader<'a> {
                 let term = self.expr(body, &with(&env, bound));
                 self.running.pop();
                 let term = taken.iter().fold(term, Term::after);
-                match term {
-                    // the place in another file says nothing to who reads this one
-                    Term::Unsupported(why)
-                        if why.at.0.is_some_and(|inner| inner.file != at.file) =>
-                    {
+                // the place in another file says nothing to who reads this one
+                let elsewhere =
+                    |why: &Unsupported| why.at.0.is_some_and(|inner| inner.file != at.file);
+                if !term.unknown().is_some_and(elsewhere) {
+                    return term;
+                }
+                term.rebuilt(&mut |term| match term {
+                    Term::Unsupported(why) if elsewhere(why) => {
                         let what = match &name {
                             Some(name) if !why.what.starts_with(name) => {
                                 format!("{name}, which has {}", why.what)
                             }
-                            _ => why.what,
+                            _ => why.what.clone(),
                         };
-                        Term::unsupported(what, at)
+                        Some(Term::unsupported(what, at))
                     }
-                    term => term,
-                }
+                    _ => None,
+                })
             }
             code => self.function(Function { code, name, taken }),
         }
@@ -195,8 +236,12 @@ impl<'a> Reader<'a> {
 
     fn kind(&mut self, e: &'a Expr, env: &Env) -> Term {
         match &e.kind {
-            ExprKind::Lit(lit) => Term::Lit(lit.clone()),
+            ExprKind::Lit(lit) => self.literal(lit),
             ExprKind::Local(name) => match env.get(name) {
+                // a condition may hold what the module computed before
+                Some(term) if self.unbounded => {
+                    self.within(term.size(), e.span, |_| term.clone().unbounded())
+                }
                 Some(term) => self.within(term.size(), e.span, |_| term.clone()),
                 None => Term::unsupported(format!("the local `{name}`"), e.span),
             },
@@ -263,7 +308,12 @@ impl<'a> Reader<'a> {
                 match (op, left.as_bool()) {
                     (BinOp::And, Some(false)) | (BinOp::Or, Some(true)) => left,
                     _ => {
-                        let term = Term::binary(*op, left, self.expr(right, env));
+                        let op = if self.unbounded {
+                            literal::unbounded_op(*op)
+                        } else {
+                            *op
+                        };
+                        let term = Term::binary(op, left, self.expr(right, env));
                         match &term {
                             Term::Binary(BinOp::Arith(Arith::Pow, Num::BigInt), _, exponent)
                                 if !literal::is_natural(exponent) =>
@@ -276,7 +326,15 @@ impl<'a> Reader<'a> {
                 }
             }
             ExprKind::Not(value) => self.expr(value, env).negated(),
-            ExprKind::Neg(num, value) => Term::negative(*num, self.expr(value, env)),
+            ExprKind::Neg(num, value) => {
+                let value = self.expr(value, env);
+                let num = if self.unbounded {
+                    literal::unbounded_num(*num)
+                } else {
+                    *num
+                };
+                Term::negative(num, value)
+            }
             kind => Term::unsupported(noun(kind), e.span),
         }
     }

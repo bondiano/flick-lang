@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: "refused.expect_err(\"a refused spec\").join(\"\\n\")"
+---
+refused on the block: expected `spec Name for Machine { … }`, a declaration

@@ -83,3 +83,16 @@ fn a_block_applies_a_value_through_the_function_it_names() {
         ]
     );
 }
+
+#[test]
+fn a_word_of_the_users_code_binds_what_the_block_gives_it() {
+    let head = "module App.Main exposing (..)\n\nimport Pairs exposing (plugin given)\n\n";
+    let main = format!("{head}next : Float\nlet next = given {{ it + 1.0 + it }}\n");
+    assert_eq!(report(&main), [""; 0]);
+    // the word has the type of what it is given
+    let wrong = format!("{head}next : Float\nlet next = given {{ it.size }}\n");
+    assert_eq!(report(&wrong).len(), 1);
+    // a pattern that is no word of the code around it still may not overlap it
+    let nested = format!("{head}next : Float\nlet next = given {{ 1.0 }}\n");
+    assert_eq!(report(&nested).len(), 1);
+}

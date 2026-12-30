@@ -10,6 +10,7 @@
 //! The crate reads no source and runs no program. Code whose meaning a term
 //! cannot say stays in the description as [`Unsupported`], with its place.
 
+mod decide;
 mod graph;
 mod literal;
 mod machine;
@@ -17,8 +18,9 @@ mod read;
 mod term;
 mod text;
 
+pub use decide::Decision;
 pub use graph::{Accepted, Completion, Graph, Phase, Transition};
-pub use machine::{Case, Channel, Machine, Outcome, Rule, machine};
+pub use machine::{Case, Channel, Machine, Outcome, Rule, declared, machine, same_model};
 pub use read::Reader;
 pub use term::{Con, Given, Place, Term, Unsupported};
 
@@ -28,3 +30,6 @@ pub const SEMANTICS: u32 = 1;
 
 /// The kind of `@label` that marks the type of a machine.
 pub const LABEL: &str = "machine";
+
+/// The kind of `@label` that marks the type of a spec.
+pub const SPEC_LABEL: &str = "spec";

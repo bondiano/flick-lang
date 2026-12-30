@@ -47,6 +47,7 @@ pub fn expand(
             | "opens"
             | "forged"
             | "runs"
+            | "given"
     );
     let declaration = matches!(
         block.head.as_str(),
@@ -87,6 +88,7 @@ pub fn expand(
         "twice" => twice(block, compiler, &mut b),
         "typed" | "linted" => typed(block, compiler, &mut b),
         "opens" | "runs" => opens(block, compiler, &mut b),
+        "given" => given(block, compiler, &mut b),
         "forged" => {
             let make = format!("{}$Make", block.text.trim());
             Ok(flick!(b, #(Name(&make)) 1.0))
@@ -511,6 +513,33 @@ fn opens(
         through,
         siblings: None,
         body,
+    }))
+}
+
+/// `given { it + 1.0 }`: `(fun it -> it + 1.0) 2.0`, the binder being the
+/// first `it` of the user's own code.
+fn given(
+    block: &Block,
+    compiler: &mut dyn Compiler,
+    b: &mut Builder,
+) -> Result<u32, Vec<Diagnostic>> {
+    let e = block.body().expr(compiler).map_err(|d| vec![d])?;
+    let word = (block.tokens.iter())
+        .find(|t| block.text_of(t.span) == "it")
+        .map_or(e, |t| t.span);
+    compiler
+        .parse_pat(word.start, word.end)
+        .map_err(|d| vec![d])?;
+    let it = b.at(word).pat(Pat::Hole(word));
+    let body = b.at(e).expr(Expr::Hole(e));
+    let function = b.at(block.whole()).expr(Expr::Lambda {
+        params: vec![it],
+        body,
+    });
+    let two = b.expr(Expr::Number(2.0));
+    Ok(b.expr(Expr::Apply {
+        function,
+        arguments: vec![two],
     }))
 }
 

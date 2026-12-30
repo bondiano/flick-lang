@@ -8,9 +8,9 @@ use flick_plugin::{Block, Hole, HoleKind, Piece, Span};
 use crate::part::{Case, Update, starts_line};
 use crate::read::{Machine, Next, Outcome, Rule};
 
-struct Layout<'a> {
-    block: &'a Block,
-    out: Vec<Piece>,
+pub struct Layout<'a> {
+    pub block: &'a Block,
+    pub out: Vec<Piece>,
 }
 
 pub fn pieces(block: &Block, machine: &Machine) -> Vec<Piece> {
@@ -25,21 +25,7 @@ pub fn pieces(block: &Block, machine: &Machine) -> Vec<Piece> {
     let mut rules = machine.rules.iter();
     let mut after = None;
     for &(word, clause) in &machine.clauses {
-        layout.out.push(Piece::Line);
-        // the whole lines between the two clauses
-        let between = after.and_then(|end: u32| {
-            let (_, rest) = block.text[end as usize..clause.start as usize].split_once('\n')?;
-            rest.rsplit_once('\n').map(|(lines, _)| lines)
-        });
-        let blank =
-            between.is_some_and(|lines| lines.split('\n').any(|line| line.trim().is_empty()));
-        if blank {
-            layout.out.push(Piece::Line);
-        }
-        for line in block.docs_above(clause.start, "\n").lines() {
-            layout.text(format!("/// {line}").trim_end());
-            layout.out.push(Piece::Line);
-        }
+        layout.line(clause, &mut after);
         layout.text(word);
         match word {
             "data" => {
@@ -67,20 +53,50 @@ pub fn pieces(block: &Block, machine: &Machine) -> Vec<Piece> {
             "publish" => layout.text(" model"),
             _ => layout.text(" reject"),
         }
-        after = Some(clause.end);
     }
     layout.out.extend([Piece::Dedent, Piece::Line]);
     layout.out
 }
 
 impl Layout<'_> {
-    fn text(&mut self, text: &str) {
+    pub fn text(&mut self, text: &str) {
         self.out.push(Piece::Text(text.to_owned()));
     }
 
+    /// Starts the line of the clause at `clause`, which follows the one that
+    /// ends at `after`.
+    pub fn line(&mut self, clause: Span, after: &mut Option<u32>) {
+        self.out.push(Piece::Line);
+        // the whole lines between the two clauses
+        let between = after.and_then(|end: u32| {
+            let between = &self.block.text[end as usize..clause.start as usize];
+            let (_, rest) = between.split_once('\n')?;
+            rest.rsplit_once('\n').map(|(lines, _)| lines)
+        });
+        if between.is_some_and(|lines| lines.split('\n').any(|line| line.trim().is_empty())) {
+            self.out.push(Piece::Line);
+        }
+        // the lines above `scenario "one" { start` are of the scenario
+        let line = self.block.text[..clause.start as usize].trim_end_matches([' ', '\t']);
+        let docs = if line.ends_with('{') {
+            String::new()
+        } else {
+            self.block.docs_above(clause.start, "\n")
+        };
+        for line in docs.lines() {
+            self.text(format!("/// {line}").trim_end());
+            self.out.push(Piece::Line);
+        }
+        *after = Some(clause.end);
+    }
+
     /// The user's code at `span`, after a space.
-    fn hole(&mut self, kind: HoleKind, span: Span) {
+    pub fn hole(&mut self, kind: HoleKind, span: Span) {
         self.text(" ");
+        self.bare(kind, span);
+    }
+
+    pub fn bare(&mut self, kind: HoleKind, span: Span) {
         self.out.push(Piece::Hole(Hole { kind, span }));
     }
 

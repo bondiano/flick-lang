@@ -65,7 +65,9 @@ pub(super) fn uses_source_package(text: &str) -> bool {
             return false;
         };
         let module = rest.split_whitespace().next().unwrap_or("");
-        matches!(module, "Ui" | "Form" | "Machine") || module.starts_with("Ui.")
+        matches!(module, "Ui" | "Form" | "Machine")
+            || module.starts_with("Ui.")
+            || module.starts_with("Machine.")
     })
 }
 

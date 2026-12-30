@@ -15,19 +15,19 @@ const HIDDEN: [(&str, &str, &str, &str); 8] = [
         "Unused",
         "let slow a b =\n  let _part = Int.unsafe_div a b\n  a > 3",
         "Open",
-        "[<`Int.unsafe_div`, code of the host>] -> Open: State$Make Open state []",
+        "[STOPS else input > 3] -> Open: State$Make Open state []",
     ),
     (
         "Argument",
         "let first a _ = a > 3\nlet slow a b = first a (Int.unsafe_div a b)",
         "Open",
-        "[<`Int.unsafe_div`, code of the host>] -> Open: State$Make Open state []",
+        "[STOPS else input > 3] -> Open: State$Make Open state []",
     ),
     (
         "Answer",
         "let slow a b = a == Int.unsafe_div a b || true",
         "Open",
-        "[<`Int.unsafe_div`, code of the host>] -> Open: State$Make Open state []",
+        "[(input === (STOPS else input / state.inside)) || true] -> Open: State$Make Open state []",
     ),
     (
         "Chosen",
@@ -36,7 +36,7 @@ const HIDDEN: [(&str, &str, &str, &str); 8] = [
   | Some n -> n > 3
   | None -> false",
         "Open",
-        "[<`Int.unsafe_div`, code of the host>] -> Open: State$Make Open state []",
+        "[((STOPS else input / state.inside) > 1) && (input > 3)] -> Open: State$Make Open state []",
     ),
     (
         "Statement",
@@ -53,7 +53,7 @@ let slow a b =
         "let slow a b = a > b + 1",
         "Open { inside = Int.unsafe_div 1 data.inside }",
         "[input > (state.inside + 1)] \
-         -> Open: State$Make Open { inside = <`Int.unsafe_div`, code of the host> } []",
+         -> Open: State$Make Open { inside = STOPS else 1 / state.inside } []",
     ),
     (
         "Function",
@@ -101,12 +101,15 @@ machine Door {{
     let (found, interfaces, _) = compile(&texts.each_ref().map(|(name, text)| (*name, &**text)));
     for (name, _, _, expected) in HIDDEN {
         let module = format!("App.{name}");
-        let found = found.iter().find(|found| found.module == module);
+        let found = found.iter().find(|found| found.value.module == module);
         let rules = rules(found.expect("a machine"));
         let rule = rules
             .lines()
             .find_map(|l| l.strip_prefix("Closed + Enter "));
-        assert_eq!(rule, Some(expected), "{name}");
+        // the library function stops the program when it divides by zero
+        let stops = "<`Int.unsafe_div`, which has `Flick.Defect.defect`, code of the host>";
+        let expected = expected.replace("STOPS", &format!("if state.inside === 0 then {stops}"));
+        assert_eq!(rule, Some(&*expected), "{name}");
         let interface = &interfaces[&module];
         let edge = &interface.machines[0].graph.transitions[0];
         assert_eq!(edge.accepted.len(), 1, "{name}");

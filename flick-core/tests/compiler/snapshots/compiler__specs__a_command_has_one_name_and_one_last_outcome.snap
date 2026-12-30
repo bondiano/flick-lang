@@ -1,0 +1,15 @@
+---
+source: flick-core/tests/compiler/specs.rs
+expression: "results(work, rules)"
+---
+one name: error: `second` is the command that has the name `first` already
+  at `expect commands [Work as second]`
+  Go: Idle { tries = 0 } -> Busy { tries = 0 }, emits [Work]
+the outcome of a try that was made again: passed
+  Go: Idle { tries = 0 } -> Busy { tries = 0 }, emits [Work]
+  Failed of first: Busy { tries = 0 } -> Busy { tries = 1 }, emits [Work]
+  Failed of first: refused as a late one in Busy { tries = 1 }
+  Worked of first: refused as a late one in Busy { tries = 1 }
+  Worked of second: Busy { tries = 1 } -> Done { tries = 1 }
+a number written another way: passed
+  Pay 16n: Idle { tries = 0 } -> Idle { tries = 0 }, emits [Said 16n]

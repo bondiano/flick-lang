@@ -1,6 +1,6 @@
 ---
 title: "Конечные автоматы"
-source_hash: "bc2b932e14818e11"
+source_hash: "45298615be3a0502"
 ---
 
 Блок `machine` объявляет состояния, события, на которые они отвечают, и по
@@ -160,6 +160,35 @@ let in_app = model |> Machine.map_command Lit |> Machine.map_view .phase
 целиком. `Machine.make` собирает модель из функций, написанных вручную.
 Инструменты проверки читают правила блока, поэтому о такой модели они ничего не
 знают.
+
+## Выполнение команд
+
+`step` не требует сервисов, и это видно по типу. Код, который выполняет работу,
+называет нужные ему сервисы, поэтому видно, где начинаются эффекты:
+
+```flick
+module App.Kept exposing (Journal, apply)
+
+import Machine exposing (Decision(..))
+
+service Journal =
+  keep : view -> List command -> Unit
+
+/// Принимает решение и сохраняет ход. Отвергнутое событие не сохраняется.
+apply :
+  Machine.Model state event command reason view -> state -> event ->{Journal} state
+let apply machine state event =
+  match Machine.step machine state event with
+  | Accepted next commands ->
+    Journal.keep (Machine.observe machine next) commands
+    next
+  | Rejected _ -> state
+```
+
+Без `{Journal}` в типе `apply` даёт `FLICK-E001`. Команды идут в том порядке, в
+каком они записаны в правиле. Если журнал — это база данных, он сохраняет
+состояние и команды одной транзакцией, а выполняет их после неё, и сбой между
+этими шагами ничего не теряет.
 
 ## Пути
 

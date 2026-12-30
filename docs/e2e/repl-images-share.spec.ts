@@ -1,5 +1,31 @@
 import { expect, test, type Page } from "@playwright/test";
 
+/** Waits until the autosaved session has `cells` cells: a cell shows before its session is saved. */
+const sessionSaved = async (page: Page, cells: number): Promise<void> => {
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          () =>
+            new Promise<number>((resolve, reject) => {
+              const open = indexedDB.open("flick.repl.v1");
+              open.onerror = () => reject(open.error);
+              open.onsuccess = () => {
+                const db = open.result;
+                const saved = db.transaction("session").objectStore("session").get("last");
+                saved.onerror = () => reject(saved.error);
+                saved.onsuccess = () => {
+                  db.close();
+                  resolve(saved.result?.cells.length ?? 0);
+                };
+              };
+            }),
+        ),
+      { timeout: 20_000 },
+    )
+    .toBe(cells);
+};
+
 const submitPhrase = async (page: Page, source: string): Promise<void> => {
   const content = page.locator("#fr-cm .cm-content");
   await content.click();
@@ -44,6 +70,7 @@ test(":image save demo, page reload, and :image load demo restore a live Ref cou
   await expect(page.locator(".fr-cell").nth(7)).toContainText("() : Unit", { timeout: 20_000 });
 
   // 4. Reload the page: autosave restores the last session (counter = 12).
+  await sessionSaved(page, 8);
   await page.reload();
   await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
 

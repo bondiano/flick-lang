@@ -11,7 +11,7 @@
 //! A block that stands as a declaration gives declarations, which take its
 //! place among the module's.
 
-use flick_plugin::HoleKind;
+use flick_plugin::{Hole, HoleKind};
 
 use crate::source::FileId;
 use crate::syntax::cst::{Element, Node, Token};
@@ -19,7 +19,7 @@ use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::lexer::lex_generated;
 use crate::syntax::{Fragment, Heads, parse_decls_at, parse_expr_at};
 
-use super::render::{DECL_PLACEHOLDER, Rendered};
+use super::render::{DECL_PLACEHOLDER, Rendered, binds_word};
 use super::source::BlockSource;
 
 /// The tree that replaces the block `block`, an expression: `rendered`,
@@ -121,10 +121,15 @@ fn generated(
         return Err("the generated code does not parse".into());
     }
     let mut tree = parsed.tree;
+    let all: Vec<Hole> = rendered.holes.iter().map(|(_, hole)| *hole).collect();
     for &(offset, hole) in &rendered.holes {
         let user = source
             .hole_tree(hole)
             .ok_or("a hole is no longer the code it was")?;
+        // two nodes of one range are told apart only as a name and its binder
+        if binds_word(hole, &all) && user.kind != K::VarPat {
+            return Err("a pattern in the user's expression is more than one word of it".into());
+        }
         let (kind, width) = match hole.kind {
             HoleKind::Expr | HoleKind::Lines => (K::NameExpr, 4),
             HoleKind::Ty => (K::NameType, 4),

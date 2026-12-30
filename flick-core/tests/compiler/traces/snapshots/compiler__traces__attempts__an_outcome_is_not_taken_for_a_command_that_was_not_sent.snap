@@ -1,0 +1,12 @@
+---
+source: flick-core/tests/compiler/traces/attempts.rs
+expression: found
+---
+two outcomes of the one that was sent
+  incomplete at line 5: attempt a has an outcome and `Fetch 2`, which was not sent, waits for one, so the rules do not say whether this one is late
+a copy after the only one
+  conforms: 2 turns, 0 rejected, 1 commands, 1 sent, 1 late, open []
+the copy for the next one
+  differs in line 6, turn 4, no rule: an outcome
+    recorded `Written` taken as the outcome of attempt a
+    expected it is late: it has its outcome already

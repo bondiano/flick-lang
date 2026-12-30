@@ -1,0 +1,6 @@
+---
+source: flick-core/tests/compiler/searches/values.rs
+expression: "searched(pair, &rules)"
+---
+small: inconclusive: more than 1000 combinations of values for `Put`: `event_domain` gives a field fewer
+0 inputs, 1 states, 0 steps, 0 deep, Finished

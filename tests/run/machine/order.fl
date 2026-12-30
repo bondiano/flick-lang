@@ -1,0 +1,129 @@
+/// An order as a `machine` block and as the function one would write by hand:
+/// the same answer for each state and event. An adapter runs the commands and
+/// needs a service for it; the decision needs none.
+module Main exposing (main)
+
+import Host
+import Layer
+import Machine exposing (Decision(..), Refusal(..), plugin machine)
+import Platform
+import Ref
+
+machine Order {
+  initial AwaitingPayment
+  state AwaitingPayment | Paid
+  terminal Shipped String | Cancelled
+  event Pay | Ship String | Cancel
+  command Receipt | Parcel String
+  reason PaymentRequired | AlreadyPaid
+
+  on AwaitingPayment + Pay -> Paid emit Receipt
+  on AwaitingPayment + Cancel -> Cancelled
+  on AwaitingPayment + Ship _ -> reject PaymentRequired
+  on Paid + Ship tracking -> Shipped tracking emit Receipt emit Parcel tracking
+  on Paid + Cancel -> Cancelled
+  on Paid + Pay -> reject AlreadyPaid
+  otherwise reject
+}
+
+by_hand : Phase -> Event -> Result String Phase
+let by_hand phase event =
+  match (phase, event) with
+  | (AwaitingPayment, Pay) -> Ok Paid
+  | (AwaitingPayment, Ship _) -> Err "payment required"
+  | (Paid, Ship tracking) -> Ok (Shipped tracking)
+  | (Paid, Pay) -> Err "already paid"
+  | (AwaitingPayment, Cancel) | (Paid, Cancel) -> Ok Cancelled
+  | (Shipped _, _) | (Cancelled, _) -> Err "over"
+
+shown : Result String Phase -> String
+let shown = fun
+  | Ok AwaitingPayment -> "awaiting payment"
+  | Ok Paid -> "paid"
+  | Ok (Shipped tracking) -> "shipped \{tracking}"
+  | Ok Cancelled -> "cancelled"
+  | Err why -> why
+
+phase_after : Decision State Command Reason -> Result String Phase
+let phase_after = fun
+  | Accepted next _ -> Ok (observe next).phase
+  | Rejected (Denied PaymentRequired) -> Err "payment required"
+  | Rejected (Denied AlreadyPaid) -> Err "already paid"
+  | Rejected Terminal -> Err "over"
+  | Rejected Unhandled | Rejected GuardFailed -> Err "no rule"
+
+events : List Event
+let events = [Pay, Ship "FL-42", Cancel]
+
+after : State -> List State
+let after state =
+  List.flat_map
+    (fun event ->
+      match step state event with
+      | Accepted next _ -> [next]
+      | Rejected _ -> []
+    )
+    events
+
+/// The states that `events` lead to from `state`, itself included. No order
+/// takes more than two events.
+reached : State -> List State
+let reached state =
+  let first = after state
+  List.concat [[state], first, List.flat_map after first]
+
+/// What keeps the turns of an order. A program has a database here.
+service Journal =
+  keep : String -> List String -> Unit
+
+/// Decides an event of a machine of any kind and keeps what it asks for. A
+/// refused event keeps nothing.
+apply : Machine.Model state event String reason String -> state -> event ->{Journal} state
+let apply machine state event =
+  match Machine.step machine state event with
+  | Accepted next commands ->
+    Journal.keep (Machine.observe machine next) commands
+    next
+  | Rejected _ -> state
+
+/// The order for that adapter. Two commands may have one text here, and two
+/// states too: what it shows is no longer enough to tell them apart.
+kept : (Command -> String) -> Machine.Model State Event String Reason String
+let kept text =
+  let over = fun
+    | AwaitingPayment | Paid -> "open"
+    | Shipped _ | Cancelled -> "over"
+  model |> Machine.map_command text |> Machine.map_view (over _.phase)
+
+named : Command -> String
+let named = fun
+  | Receipt -> "receipt"
+  | Parcel tracking -> "parcel \{tracking}"
+
+joined : List String -> String
+let joined = fun
+  | [] -> ""
+  | [text] -> text
+  | [text, ...rest] -> "\{text}, \{joined rest}"
+
+main : Unit ->{Prelude.State, Host.Console} Unit
+let main () =
+  let states = reached initial
+  let pairs = List.flat_map (fun state -> List.map (state, _) events) states
+  let differs (state, event) =
+    shown (phase_after (step state event)) != shown (by_hand (observe state).phase event)
+  Platform.stdout_line
+    "\{show (List.length pairs)} decisions, \{show (List.length (List.filter differs pairs))} differ"
+  let lines = Ref.make []
+  let journal =
+    Layer.succeed Journal {
+      keep = fun view commands -> Ref.update lines (List.append _ ["\{view}: \{joined commands}"])
+    }
+  let run machine =
+    List.fold_left (apply machine) initial [Ship "FL-42", Pay, Pay, Ship "FL-42", Cancel]
+  let ends = provide journal {
+    // the second time with commands that no one can tell apart
+    [run (kept named), run (kept (fun _ -> "work"))]
+  }
+  for state <- ends do { Platform.stdout_line (shown (Ok (observe state).phase)) }
+  for line <- Ref.get lines do { Platform.stdout_line line }

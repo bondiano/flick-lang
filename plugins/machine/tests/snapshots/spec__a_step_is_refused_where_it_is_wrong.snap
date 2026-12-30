@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: "errors(\"  scenario \\\"one\\\" {\\n    send Push\\n  }\")"
+---
+refused `send`: a scenario begins with one `start`

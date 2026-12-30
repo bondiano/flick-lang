@@ -67,11 +67,7 @@ impl<'a> Reader<'a> {
                 bound.push((name.clone(), value.clone()));
                 self.pattern(inner, value, bound)
             }
-            Pat::Lit(lit) => Ok(Term::binary(
-                BinOp::Eq,
-                value.clone(),
-                Term::Lit(lit.clone()),
-            )),
+            Pat::Lit(lit) => Ok(Term::binary(BinOp::Eq, value.clone(), self.literal(lit))),
             Pat::Tuple(items) => {
                 let items = items.iter().enumerate();
                 self.each(holds, items.map(|(i, p)| (p, value.clone().item(i))), bound)
