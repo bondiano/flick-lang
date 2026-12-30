@@ -203,7 +203,7 @@ fn has_same_layout(f: &mut Body, left: u32, right: u32) {
 fn copy_list(f: &mut Body, from: Items, stride: u32, scratch: [u32; 5], item: u32) {
     let [to, at, words, object, count] = scratch;
     round_up(f, words, object);
-    take_block(f, to, words);
+    take_block(f, to, words, I::I64Const(0));
     push(
         f,
         &[

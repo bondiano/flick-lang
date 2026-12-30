@@ -2,7 +2,7 @@
 title: Проверка контрактов функций
 description: Какие вызовы отклоняет компилятор и что проверяет flick prove.
 tableOfContents: false
-source_hash: "49286197f83386e9"
+source_hash: "b86b065bfa4c2923"
 ---
 
 import TourLesson from "../../../../components/TourLesson.astro";
@@ -25,6 +25,10 @@ import TourLesson from "../../../../components/TourLesson.astro";
 всех аргументов, удовлетворяющих `require`. Замените `available - used`
 на `available` и снова выполните команду. В сообщении
 [FLICK-T087](../../reference/errors/flick-t087/) будет контрпример.
+
+В репозитории Git команда `flick prove --against HEAD` сравнит правку с последним
+коммитом. Она находит и такую смену результата, которую контракт допускает:
+[проверка рефакторинга](../../handbook/verified-refactoring/).
 
 [Контракты функций](../../reference/proofs/#контракты-функций)
 

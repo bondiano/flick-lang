@@ -28,7 +28,8 @@ fn lean_constructors(source: &str, type_name: &str) -> BTreeSet<String> {
         .collect()
 }
 
-fn image() -> Prepared {
+/// A program without functions.
+pub(super) fn image() -> Prepared {
     Prepared {
         functions: Vec::new(),
         record_read_sites: 0,

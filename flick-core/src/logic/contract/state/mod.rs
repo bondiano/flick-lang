@@ -6,9 +6,11 @@
 //! [`super::eval`] and [`super::verify`].
 
 mod admit;
+mod declared;
 mod pat;
 
-pub use admit::{admit_contract, lookup_data};
+pub use admit::{admit_contract, admit_term_ctors, lookup_data};
+pub use declared::declaration;
 pub use pat::{
     PatMatch, SplitTarget, collect_conjuncts, contains_unsat_contracted, int_parts, match_pat,
 };

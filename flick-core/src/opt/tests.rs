@@ -44,6 +44,7 @@ fn workers(named: &[(&str, &str, usize)]) -> HashMap<(String, String), Worker> {
                     dicts: 0,
                     arity: n,
                     raw_callbacks: None,
+                    layout: None,
                 },
             )
         })
@@ -335,6 +336,7 @@ let pick = keep\n",
 
 mod eval_order;
 mod folding;
+mod local_arrays;
 mod runtime_and_direct;
 
 #[test]

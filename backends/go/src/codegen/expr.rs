@@ -7,8 +7,9 @@ use super::arith::Native;
 use super::decide::ArmOut;
 use super::go_type::{GoType, Typed, Want};
 use super::layout::{Code, call, if_else, statement};
+use super::storage::is_scope;
 use super::{Gen, names};
-use flick_ir::{Arm, EnumLit, Expr, ExprKind, Lift, Lit, Stage};
+use flick_ir::{Arm, EnumLit, Expr, ExprKind, Lift, Lit, Stage, StorageOp};
 
 /// A literal as Go: numbers typed as the runtime holds them.
 pub(super) fn literal(lit: &Lit) -> String {
@@ -128,15 +129,11 @@ impl<'a> Gen<'a> {
             ExprKind::Block(stmts, result) => {
                 return self.eval_block_expr(e, stmts, result, want);
             }
-            ExprKind::Storage(storage)
-                if matches!(
-                    storage.op,
-                    flick_ir::StorageOp::Region { .. }
-                        | flick_ir::StorageOp::RegionParam { .. }
-                        | flick_ir::StorageOp::AtOnce
-                ) =>
-            {
+            ExprKind::Storage(storage) if is_scope(&storage.op) => {
                 return self.storage_scoped_typed(storage, want);
+            }
+            ExprKind::Storage(storage) if storage.op == StorageOp::ArrayLength => {
+                self.local_array(storage)
             }
             ExprKind::If(cond, then, other) => return self.if_expr(e, cond, then, other, want),
             ExprKind::Match(scrutinee, arms) => return self.match_expr(e, scrutinee, arms, want),

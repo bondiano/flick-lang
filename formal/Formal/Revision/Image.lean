@@ -39,6 +39,21 @@ def Pat.rens (κ : Ctor → Ctor) : List Pat → List Pat
   | p :: ps => p.ren κ :: Pat.rens κ ps
 end
 
+mutual
+/-- The names that a term looks up, bound in it or not. -/
+def Term.vars : Term → List Name
+  | .var x => [x]
+  | .int _ | .bool _ | .unit | .con _ | .ref _ => []
+  | .neg a | .not a | .lam _ a => a.vars
+  | .add a b | .sub a b | .cmp _ a b | .boolEq _ a b | .tagEq _ a b | .and a b | .or a b
+  | .app a b _ | .bind _ a b => a.vars ++ b.vars
+  | .ite c t e => c.vars ++ (t.vars ++ e.vars)
+  | .case s arms => s.vars ++ Term.varsArms arms
+def Term.varsArms : List (Pat × Term) → List Name
+  | [] => []
+  | (_, t) :: rest => t.vars ++ Term.varsArms rest
+end
+
 variable (P : Program) (C : Change)
 
 mutual
@@ -82,15 +97,15 @@ inductive Image (code : Arith) : Val → Val → Prop
   | con {vs ws : List Val} : Images code vs ws → Image code (.con c vs) (.con (C.ctor c) ws)
   | stand : Image code v.standIn (C.stand v)
   | clo {env env' : ValEnv} (f : Name → Val) : C.arith a b → Closes P C t u →
-      (∀ x v, env.lookup x = some v → env'.lookup x = some (f x)) →
-      (∀ x v, env.lookup x = some v → Image code v (f x)) →
+      (∀ x ∈ t.vars, ∀ v, env.lookup x = some v → env'.lookup x = some (f x)) →
+      (∀ x ∈ t.vars, ∀ v, env.lookup x = some v → Image code v (f x)) →
       Image code (.clo a env x t) (.clo b env' x u)
   | fn {vs ws : List Val} : C.keep = true → Images code vs ws → Image code (.fn g vs) (.fn g ws)
   /-- A function with a contract is the lambda of its code. -/
   | code {vs : List Val} {env env' : ValEnv} (f : Name → Val) : C.keep = false → C.arith code b →
       (Val.fn h vs).view P = some (.wraps, env, x, t) → Closes P C t u →
-      (∀ x v, env.lookup x = some v → env'.lookup x = some (f x)) →
-      (∀ x v, env.lookup x = some v → Image code v (f x)) →
+      (∀ x ∈ t.vars, ∀ v, env.lookup x = some v → env'.lookup x = some (f x)) →
+      (∀ x ∈ t.vars, ∀ v, env.lookup x = some v → Image code v (f x)) →
       Image code (.fn h vs) (.clo b env' x u)
 inductive Images (code : Arith) : List Val → List Val → Prop
   | nil : Images code [] []
@@ -98,51 +113,62 @@ inductive Images (code : Arith) : List Val → List Val → Prop
       Images code (v :: vs) (w :: ws)
 end
 
-/-- What a name holds on the one side, its image holds on the other. -/
-def EnvImage (code : Arith) (env env' : ValEnv) : Prop :=
-  ∀ x v, env.lookup x = some v → ∃ w, env'.lookup x = some w ∧ Image P C code v w
+/-- What one of the names `xs` holds on the one side, its image holds on the other. -/
+def EnvImage (code : Arith) (xs : List Name) (env env' : ValEnv) : Prop :=
+  ∀ x ∈ xs, ∀ v, env.lookup x = some v → ∃ w, env'.lookup x = some w ∧ Image P C code v w
 
 inductive JobImage (code : Arith) : Job → Job → Prop
-  | term {env env' : ValEnv} : C.arith a b → EnvImage P C code env env' → Closes P C t u →
+  | term {env env' : ValEnv} : C.arith a b → EnvImage P C code t.vars env env' → Closes P C t u →
       JobImage code (.term a env t) (.term b env' u)
   | apply : Image P C code f g → Image P C code v w → JobImage code (.apply f v) (.apply g w)
   | arms {env env' : ValEnv} {cases cases' : List (Pat × Term)} :
-      C.arith a b → EnvImage P C code env env' → Image P C code v w →
+      C.arith a b → EnvImage P C code (Term.varsArms cases) env env' → Image P C code v w →
       ClosesArms P C cases cases' → JobImage code (.arms a env v cases) (.arms b env' w cases')
 
-variable {P C} {code : Arith}
+variable {P C} {code : Arith} {xs : List Name}
 
 /-! ## Names -/
 
 namespace EnvImage
 
-theorem nil {env : ValEnv} : EnvImage P C code [] env := fun _ _ h => by simp at h
+theorem nil {env : ValEnv} : EnvImage P C code xs [] env := fun _ _ _ h => by simp at h
+
+theorem mono {ys : List Name} {env env' : ValEnv} (h : EnvImage P C code ys env env')
+    (hs : ∀ x ∈ xs, x ∈ ys) : EnvImage P C code xs env env' := fun x hx => h x (hs x hx)
+
+theorem left {ys : List Name} {env env' : ValEnv} (h : EnvImage P C code (xs ++ ys) env env') :
+    EnvImage P C code xs env env' := h.mono fun _ => List.mem_append_left _
+
+theorem right {ys : List Name} {env env' : ValEnv} (h : EnvImage P C code (xs ++ ys) env env') :
+    EnvImage P C code ys env env' := h.mono fun _ => List.mem_append_right _
 
 /-- The image of every name at once. -/
-theorem choose {env env' : ValEnv} (h : EnvImage P C code env env') : ∃ f : Name → Val,
-    (∀ x v, env.lookup x = some v → env'.lookup x = some (f x)) ∧
-      ∀ x v, env.lookup x = some v → Image P C code v (f x) := by
-  refine ⟨fun x => (env'.lookup x).getD .unit, fun x v hx => ?_, fun x v hx => ?_⟩ <;>
-    obtain ⟨w, hw, hi⟩ := h x v hx
+theorem choose {env env' : ValEnv} (h : EnvImage P C code xs env env') : ∃ f : Name → Val,
+    (∀ x ∈ xs, ∀ v, env.lookup x = some v → env'.lookup x = some (f x)) ∧
+      ∀ x ∈ xs, ∀ v, env.lookup x = some v → Image P C code v (f x) := by
+  refine ⟨fun x => (env'.lookup x).getD .unit, fun x hx v hv => ?_, fun x hx v hv => ?_⟩ <;>
+    obtain ⟨w, hw, hi⟩ := h x hx v hv
   · simp [hw]
   · simpa [hw] using hi
 
 theorem of {env env' : ValEnv} {f : Name → Val}
-    (h : ∀ x v, env.lookup x = some v → env'.lookup x = some (f x))
-    (h' : ∀ x v, env.lookup x = some v → Image P C code v (f x)) : EnvImage P C code env env' :=
-  fun x v hx => ⟨f x, h x v hx, h' x v hx⟩
+    (h : ∀ x ∈ xs, ∀ v, env.lookup x = some v → env'.lookup x = some (f x))
+    (h' : ∀ x ∈ xs, ∀ v, env.lookup x = some v → Image P C code v (f x)) :
+    EnvImage P C code xs env env' :=
+  fun x hx v hv => ⟨f x, h x hx v hv, h' x hx v hv⟩
 
 theorem cons {env env' : ValEnv} {x : Name} {v w : Val} (hv : Image P C code v w)
-    (h : EnvImage P C code env env') : EnvImage P C code ((x, v) :: env) ((x, w) :: env') := by
-  intro y u hy
-  simp only [List.lookup_cons] at hy ⊢
-  split at hy
-  · cases hy; exact ⟨w, rfl, hv⟩
-  · exact h y u hy
+    (h : EnvImage P C code xs env env') :
+    EnvImage P C code xs ((x, v) :: env) ((x, w) :: env') := by
+  intro y hy u hu
+  simp only [List.lookup_cons] at hu ⊢
+  split at hu
+  · cases hu; exact ⟨w, rfl, hv⟩
+  · exact h y hy u hu
 
-theorem append {env env' : ValEnv} (h : EnvImage P C code env env') : {bs cs : ValEnv} →
+theorem append {env env' : ValEnv} (h : EnvImage P C code xs env env') : {bs cs : ValEnv} →
     bs.map (·.1) = cs.map (·.1) → Images P C code (bs.map (·.2)) (cs.map (·.2)) →
-    EnvImage P C code (bs ++ env) (cs ++ env')
+    EnvImage P C code xs (bs ++ env) (cs ++ env')
   | [], [], _, _ => h
   | (x, v) :: bs, (y, w) :: cs, hn, .cons hv hs => by
     simp only [List.map_cons, List.cons.injEq] at hn
@@ -186,12 +212,12 @@ theorem Images.take {vs ws : List Val} : (n : Nat) → Images P C code vs ws →
   | n + 1, .cons h hs => .cons h (hs.take n)
 
 /-- The parameters at arguments and at their images. -/
-theorem EnvImage.bindAll {env env' : ValEnv} {vs ws : List Val} (xs : List Name)
-    (h : Images P C code vs ws) (henv : EnvImage P C code env env') :
-    EnvImage P C code (bindAll xs vs env) (bindAll xs ws env') := by
+theorem EnvImage.bindAll {env env' : ValEnv} {vs ws : List Val} (ys : List Name)
+    (h : Images P C code vs ws) (henv : EnvImage P C code xs env env') :
+    EnvImage P C code xs (bindAll ys vs env) (bindAll ys ws env') := by
   refine henv.append ?_ ?_
-  · simp only [List.map_reverse, (map_zip xs vs).1, (map_zip xs ws).1, h.length]
-  · simp only [List.map_reverse, (map_zip xs vs).2, (map_zip xs ws).2]
+  · simp only [List.map_reverse, (map_zip ys vs).1, (map_zip ys ws).1, h.length]
+  · simp only [List.map_reverse, (map_zip ys vs).2, (map_zip ys ws).2]
     exact (h.take _).reverse
 
 /-! ## Patterns -/
@@ -326,16 +352,16 @@ theorem Image.refl (hk : C.keep = true) (hκ : C.ctor = id) (ha : ∀ a, C.arith
   | .con c vs => by simpa [hκ] using Image.con (c := c) (Images.refl hk hκ ha vs)
   | .fn _ vs => .fn hk (Images.refl hk hκ ha vs)
   | .clo a env x t => by
-    obtain ⟨f, h, h'⟩ := (EnvImage.refl hk hκ ha env).choose
+    obtain ⟨f, h, h'⟩ := (EnvImage.refl hk hκ ha t.vars env).choose
     exact .clo f (ha a) (.refl hk hκ t) h h'
 theorem Images.refl (hk : C.keep = true) (hκ : C.ctor = id) (ha : ∀ a, C.arith a a) :
     (vs : List Val) → Images P C code vs vs
   | [] => .nil
   | v :: vs => .cons (Image.refl hk hκ ha v) (Images.refl hk hκ ha vs)
-theorem EnvImage.refl (hk : C.keep = true) (hκ : C.ctor = id) (ha : ∀ a, C.arith a a) :
-    (env : List (Name × Val)) → EnvImage P C code env env
+theorem EnvImage.refl (hk : C.keep = true) (hκ : C.ctor = id) (ha : ∀ a, C.arith a a)
+    (ys : List Name) : (env : List (Name × Val)) → EnvImage P C code ys env env
   | [] => .nil
-  | (_, v) :: env => .cons (Image.refl hk hκ ha v) (EnvImage.refl hk hκ ha env)
+  | (_, v) :: env => .cons (Image.refl hk hκ ha v) (EnvImage.refl hk hκ ha ys env)
 end
 
 end Flick.Contract

@@ -124,7 +124,9 @@ import Formal.Contract.Ranged
 import Formal.Contract.Session
 import Formal.Contract.Strict
 import Formal.Revision.BodyExamples
+import Formal.Revision.ContractExamples
 import Formal.Revision.Examples
+import Formal.Revision.Replayed
 import Formal.Revision.Symbolic
 import Formal.Revision.Unfolded
 import Formal.RecordHandler

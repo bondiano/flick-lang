@@ -9,6 +9,7 @@ use super::super::layout::mem0;
 use super::counts::{address, dup, push};
 use super::cut::Cut;
 use super::emit::FIRST_SLOT;
+use super::item_views::{Kind, Version};
 use crate::opcode::{Instr, Prepared as EnginePrepared};
 
 const EMPTY: BlockType = BlockType::Empty;
@@ -63,19 +64,26 @@ fn may_order(instructions: &[Instr]) -> bool {
 }
 
 /// The function that compares two items: it takes a closure, which it leaves, the
-/// items and the place of the closure's code in `comparers`. Also returns how many
-/// stores it has.
+/// items and the place of the closure's code in `comparers`. For items that stay in
+/// their list that place is after those of all comparers. Also returns how many stores
+/// it has.
 pub(super) fn compare(
     comparers: &[Comparer],
     func_index_by_code: &BTreeMap<usize, u32>,
+    versions: &BTreeMap<Kind, Version>,
 ) -> (Body, usize) {
     let (closure, left, right, which) = (0, 1, 2, 3);
     let (object, counted, value) = (4, 5, 6);
     let mut f = Body::new(4, [(2, ValType::I32), (1, ValType::I64)]);
-    for _ in 0..=comparers.len() {
+    let objects = (comparers.iter()).map(|comparer| Some(func_index_by_code[&comparer.direct]));
+    let in_lists = (comparers.iter())
+        .map(|comparer| versions.get(&Kind::comparing(comparer.direct)))
+        .map(|version| version.map(|version| version.function));
+    let functions: Vec<_> = objects.chain(in_lists).collect();
+    for _ in 0..=functions.len() {
         f.instruction(&I::Block(EMPTY));
     }
-    let count = u32::try_from(comparers.len()).expect("functions fit u32");
+    let count = u32::try_from(functions.len()).expect("functions fit u32");
     let targets: Vec<u32> = (0..count).collect();
     push(
         &mut f,
@@ -87,7 +95,11 @@ pub(super) fn compare(
         ],
     );
     let mut stores = 0;
-    for comparer in comparers {
+    for (comparer, function) in comparers.iter().cycle().zip(functions) {
+        let Some(function) = function else {
+            push(&mut f, &[I::Unreachable, I::End]);
+            continue;
+        };
         if comparer.captures > 0 {
             address(&mut f, closure);
             f.instruction(&I::LocalSet(object));
@@ -109,7 +121,7 @@ pub(super) fn compare(
             &[
                 I::LocalGet(left),
                 I::LocalGet(right),
-                I::ReturnCall(func_index_by_code[&comparer.direct]),
+                I::ReturnCall(function),
                 I::End,
             ],
         );

@@ -215,6 +215,7 @@ formal-proofs:
     FLICK_FORMAL_PROOFS=1 cargo test -p flick-core --lib logic::contract::tests::replay
     FLICK_STD_PATH="$PWD/packages/std" FLICK_FORMAL_PROOFS=1 cargo test -p flick-core --lib ir::lower::contracts::replay_tests
     FLICK_FORMAL_PROOFS=1 cargo test -p flick-core --lib induction::tests::the_evidence_is_kept
+    FLICK_FORMAL_PROOFS=1 cargo test -p flick-core --lib comparison::replay
 
 # Regenerate formal/FormalCert/GenSig.lean and the golden certificates from the model
 formal-certs:

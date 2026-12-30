@@ -40,8 +40,8 @@ pub(crate) struct FnEmitter<'a, 'b> {
     pub(crate) pattern_locals: u32,
     pub(crate) cb_locals: Option<[u32; 12]>,
     pub(crate) pc_local: u32,
-    /// The item it is applied to, when that stays in its list.
-    pub(super) view: Option<ItemInList>,
+    /// The items it is applied to that stay in their list.
+    pub(super) view: Vec<ItemInList>,
     pub(super) found: Found,
     pub(super) without_lists: BTreeSet<usize>,
     /// The slot of its closure, when that stays with the caller.
@@ -159,7 +159,7 @@ pub(crate) fn emit_function_body(ctx: &mut EmitContext<'_>, code: usize, takes: 
 fn new_fn_emitter<'a, 'b>(
     ctx: &'a mut EmitContext<'b>,
     code: usize,
-    Takes { item, closure }: Takes,
+    Takes { items, closure }: Takes,
 ) -> (Vec<(usize, usize)>, FnEmitter<'a, 'b>) {
     let func = &ctx.bytecode.functions[code];
     let params = heap::params(ctx, code);
@@ -169,7 +169,7 @@ fn new_fn_emitter<'a, 'b>(
 
     let (blocks, bb_of_pc) = build_basic_blocks(&func.instructions);
     // the next turn can have arguments of its own
-    let has_self_tail = item.is_none()
+    let has_self_tail = items.is_empty()
         && closure.is_none()
         && func.instructions.iter().enumerate().any(|(pc, instr)| {
             matches!(instr, Instr::TailCall { code: t, .. } if *t == code)
@@ -186,6 +186,7 @@ fn new_fn_emitter<'a, 'b>(
     let pattern_locals = u32::try_from(heap::locals(func)).expect("locals fit u32");
     let mut found = Found::of(func, ctx.heap.cut.contains(code));
     let without_lists = without_lists(func, ctx.heap.with_values.contains(&code));
+    let in_lists = u32::try_from(items.len()).expect("items fit u32");
     let locals = [
         (
             u32::try_from(func.slots).expect("slots") + i64_scratches,
@@ -194,7 +195,7 @@ fn new_fn_emitter<'a, 'b>(
         (i32_locals, ValType::I32),
         (2, ValType::F64),
         (pattern_locals, ValType::I64),
-        (u32::from(item.is_some()) + found.count(), ValType::I32),
+        (in_lists + found.count(), ValType::I32),
         (found.count(), ValType::I64),
     ];
     let mut f = Body::new(params, locals);
@@ -224,7 +225,7 @@ fn new_fn_emitter<'a, 'b>(
         held.retain(|slot| Some(*slot) != closure);
     }
     let place = i32_base + i32_locals + 2 + pattern_locals;
-    found.places = place + u32::from(item.is_some());
+    found.places = place + in_lists;
     found.headers = found.places + found.count();
     let em = FnEmitter {
         ctx,
@@ -243,7 +244,9 @@ fn new_fn_emitter<'a, 'b>(
         s_f64_1: i32_base + i32_locals + 1,
         pattern_locals: i32_base + i32_locals + 2,
         cb_locals,
-        view: item.map(|slots| ItemInList { slots, place }),
+        view: (items.into_iter().zip(place..))
+            .map(|(slots, place)| ItemInList { slots, place })
+            .collect(),
         found,
         without_lists,
         lent: closure,

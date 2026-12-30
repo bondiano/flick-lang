@@ -5,9 +5,11 @@ use std::fmt::Write as _;
 
 use flick_ir::Dict;
 
-use super::{Answer, Function, Project, Value, lang_types};
+use super::{Answer, Project, Value, lang_types};
 use crate::logic::contract::lean::{int, is_operator, leaf, list, range};
-use crate::logic::contract::{ContractFailure, IntBinOp, IntCmpOp, Pat, PathCert, Term, TermKind};
+use crate::logic::contract::{
+    ContractFailure, ContractSpec, IntBinOp, IntCmpOp, Pat, PathCert, Term, TermKind,
+};
 use crate::logic::{Ctor, Data, Def, TUPLES, Ty};
 use crate::source::Span;
 use crate::types::lang::{self, Lang};
@@ -90,10 +92,10 @@ const OBLIGATIONS: [(&str, &str); 26] = [
 
 /// The number of each name, in the order the replay meets them.
 #[derive(Default)]
-pub(super) struct Names(RefCell<Vec<String>>);
+pub(crate) struct Names(RefCell<Vec<String>>);
 
 impl Names {
-    fn id(&self, name: &str) -> usize {
+    pub(crate) fn id(&self, name: &str) -> usize {
         let mut names = self.0.borrow_mut();
         if let Some(i) = names.iter().position(|n| n == name) {
             return i;
@@ -104,7 +106,7 @@ impl Names {
 
     /// A name of a project's module; the changed projects have those of the
     /// unchanged one.
-    fn global(&self, module: &str, name: &str) -> usize {
+    pub(crate) fn global(&self, module: &str, name: &str) -> usize {
         let module = match module.split_once('.') {
             Some((project, file)) if project.starts_with("Shop") => format!("Shop.{file}"),
             _ => module.to_owned(),
@@ -118,6 +120,13 @@ impl Names {
             let _ = writeln!(out, "- {i}: `{name}`");
         }
         out
+    }
+
+    /// The table as a Lean list, which Lean can then check.
+    #[cfg(feature = "native-project")]
+    pub(crate) fn list(&self) -> String {
+        let numbered: Vec<_> = self.0.borrow().iter().cloned().enumerate().collect();
+        lines(&numbered, |(i, name)| format!("/- {i} -/ {name:?}"))
     }
 
     fn ty(&self, ty: &Ty) -> String {
@@ -162,7 +171,7 @@ impl Names {
         }
     }
 
-    pub(super) fn def(&self, def: &Def) -> String {
+    pub(crate) fn def(&self, def: &Def) -> String {
         match def {
             Def::Value { module, name } => format!("(.value {})", self.global(module, name)),
             Def::Method { dict, name } => {
@@ -182,7 +191,7 @@ impl Names {
         }
     }
 
-    pub(super) fn term(&self, term: &Term) -> String {
+    pub(crate) fn term(&self, term: &Term) -> String {
         let two =
             |name: &str, a: &Term, b: &Term| format!("(.{name} {} {})", self.term(a), self.term(b));
         match &term.kind {
@@ -235,27 +244,27 @@ impl Names {
         }
     }
 
-    pub(super) fn function(&self, f: &Function) -> String {
+    pub(crate) fn function(&self, spec: &ContractSpec, body: &Term) -> String {
         let clauses = |clauses: &[(Term, Span)]| lines(clauses, |(t, _)| self.term(t));
         format!(
             "  params := {}\n  result := {}\n  requires := {}\n  ensures := {}\n  body :=\n    {}\n",
-            list(&f.spec.params, |(x, t)| format!(
+            list(&spec.params, |(x, t)| format!(
                 "({}, {})",
                 self.id(x),
                 self.ty(t)
             )),
-            self.ty(&f.spec.result_ty),
-            clauses(&f.spec.requires),
-            clauses(&f.spec.ensures),
-            self.term(&f.body),
+            self.ty(&spec.result_ty),
+            clauses(&spec.requires),
+            clauses(&spec.ensures),
+            self.term(body),
         )
     }
 
-    pub(super) fn function_id(&self, f: &Function) -> usize {
-        self.global(&f.spec.module, &f.spec.name)
+    pub(crate) fn function_id(&self, spec: &ContractSpec) -> usize {
+        self.global(&spec.module, &spec.name)
     }
 
-    pub(super) fn data(&self, data: &Data) -> String {
+    pub(crate) fn data(&self, data: &Data) -> String {
         lines(
             &data.iter().collect::<Vec<_>>(),
             |((module, name), decl)| {
@@ -274,18 +283,16 @@ impl Names {
         )
     }
 
-    /// `callee` names a function without its module, as the certificate does.
-    pub(super) fn cert(&self, shop: &Project, cert: &PathCert) -> String {
-        let sub = |c: &PathCert| self.cert(shop, c);
+    /// A certificate names a function without its module: `known` has its
+    /// number.
+    pub(crate) fn cert(&self, known: &dyn Fn(&str) -> usize, cert: &PathCert) -> String {
+        let sub = |c: &PathCert| self.cert(known, c);
         match cert {
             PathCert::Dead(l) => format!("(.dead {})", leaf(l)),
             PathCert::Range { cert, next } => format!("(.range {} {})", range(cert), sub(next)),
-            PathCert::Call { callee, pre, post } => format!(
-                "(.call {} {} {})",
-                self.function_id(shop.function(callee)),
-                sub(pre),
-                sub(post)
-            ),
+            PathCert::Call { callee, pre, post } => {
+                format!("(.call {} {} {})", known(callee), sub(pre), sub(post))
+            }
             PathCert::Branch {
                 then_branch,
                 else_branch,
@@ -323,14 +330,14 @@ impl Names {
     }
 
     /// What `Formal/Contract/State.lean` calls the answer of the kernel.
-    pub(super) fn answer(&self, shop: &Project, answer: Answer) -> String {
+    pub(crate) fn answer(&self, known: &dyn Fn(&str) -> usize, answer: Answer) -> String {
         match answer {
             Ok(()) => ".ok .reached".to_owned(),
             Err(ContractFailure::Refused(r)) => {
                 let name = quoted(&r.why).next();
                 match name {
                     Some(name) if r.why.ends_with("so it cannot be assumed") => {
-                        let id = self.function_id(shop.function(name));
+                        let id = known(name);
                         format!(".error (.refused (.unverified {id}))")
                     }
                     _ if r
@@ -343,16 +350,16 @@ impl Names {
                 }
             }
             Err(ContractFailure::Invalid { why, .. }) => {
-                format!(".error (.invalid {})", self.obligation(shop, &why))
+                format!(".error (.invalid {})", self.obligation(known, &why))
             }
             Err(ContractFailure::Exhausted { .. }) => ".error .exhausted".to_owned(),
             Err(other) => panic!("the kernel searches for nothing: {other:?}"),
         }
     }
 
-    fn obligation(&self, shop: &Project, why: &str) -> String {
-        let known = OBLIGATIONS.iter().find(|(text, _)| why.starts_with(text));
-        if let Some((_, name)) = known {
+    fn obligation(&self, known: &dyn Fn(&str) -> usize, why: &str) -> String {
+        let listed = OBLIGATIONS.iter().find(|(text, _)| why.starts_with(text));
+        if let Some((_, name)) = listed {
             return (*name).to_owned();
         }
         let numbers: Vec<&str> = (why.split(|c: char| !c.is_ascii_digit()))
@@ -360,11 +367,9 @@ impl Names {
             .collect();
         let names: Vec<&str> = quoted(why).collect();
         match (names.as_slice(), numbers.as_slice()) {
-            ([found, expected], _) if why.starts_with("call certificate names") => format!(
-                "(.callee {} {})",
-                self.function_id(shop.function(found)),
-                self.function_id(shop.function(expected))
-            ),
+            ([found, expected], _) if why.starts_with("call certificate names") => {
+                format!("(.callee {} {})", known(found), known(expected))
+            }
             (_, [expected, found]) if why.contains(" postcondition sub-certificates") => {
                 format!("(.postconditionCount {found} {expected})")
             }
@@ -387,7 +392,7 @@ impl Names {
 }
 
 /// A list with a line for each item.
-pub(super) fn lines<T>(items: &[T], show: impl Fn(&T) -> String) -> String {
+pub(crate) fn lines<T>(items: &[T], show: impl Fn(&T) -> String) -> String {
     let each: Vec<String> = items.iter().map(|x| format!("\n    {}", show(x))).collect();
     format!("[{}]", each.join(","))
 }
