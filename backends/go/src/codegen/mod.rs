@@ -86,6 +86,7 @@ mod list_typed_range;
 mod list_use;
 mod list_use_app;
 mod local_array;
+mod local_array_typed;
 mod local_fun;
 mod local_fun_plan;
 #[cfg(test)]

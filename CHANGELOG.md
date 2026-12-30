@@ -6,6 +6,10 @@ break programs.
 
 ## Unreleased
 
+- On Go a [local array](docs/src/content/docs/reference/regions.md#local-arrays)
+  of numbers or `Bool` keeps them in a slice of their own type: 1024 `UInt8`
+  take 1 KB instead of 16 KB. Reads and writes with a known element type
+  allocate nothing: 16,384 of them take 0.02 ms instead of 2.4 to 5 ms.
 - Release builds for the VM copy a generic function for the instances it is
   called with. `List.sort` of records and tuples compares the fields
   themselves, and native code sorts the whole list: 200,000 pairs take 0.1 s

@@ -1,6 +1,6 @@
 //! Direct bounds-checked slice reads for `match List.get i xs with | Some x -> ... | None -> ...`
-//! in specialized Go release builds, avoiding `flickrt.Opt[T]` construction and
-//! element boxing.
+//! and the same match on `Local.Array.get_option a i` in specialized Go release
+//! builds, avoiding `flickrt.Opt[T]` construction and element boxing.
 
 use flick_ir::{Arm, Expr, ExprKind, Lang, Lit, Pat, Stage};
 use flick_pretty::{Document, docvec};
@@ -16,6 +16,17 @@ struct DirectListGet<'e> {
     idx: &'e Expr,
     xs: &'e Expr,
     piped: bool,
+}
+
+/// A checked read whose two outcomes are the two arms of a match.
+pub(super) struct DirectRead<'a> {
+    /// Whether there is an element, in parentheses.
+    pub(super) cond: Document<'a>,
+    /// The element, where there is one.
+    pub(super) read: Document<'a>,
+    pub(super) elem_ty: Option<GoType>,
+    /// What runs first where there is none.
+    pub(super) absent: Option<Document<'a>>,
 }
 
 struct SomeArm<'e> {
@@ -121,10 +132,14 @@ impl<'a> Gen<'a> {
         None
     }
 
-    fn eval_direct_list_get(
-        &mut self,
-        get: DirectListGet<'_>,
-    ) -> (Document<'a>, Document<'a>, Option<GoType>) {
+    fn direct_read(&mut self, scrutinee: &Expr) -> Option<DirectRead<'a>> {
+        if let Some(get) = self.match_direct_list_get(scrutinee) {
+            return Some(self.eval_direct_list_get(get));
+        }
+        self.direct_array_read(scrutinee)
+    }
+
+    fn eval_direct_list_get(&mut self, get: DirectListGet<'_>) -> DirectRead<'a> {
         let a = self.a;
         let int_gt = GoType::Scalar(Native::Int);
         let list_want = self
@@ -174,7 +189,28 @@ impl<'a> Gen<'a> {
             ]);
             (a.text(t_slice), None)
         };
-        (idx_t.code.doc, src_doc, elem_ty)
+        let idx_doc = idx_t.code.doc;
+        DirectRead {
+            cond: docvec![
+                a,
+                "(",
+                idx_doc,
+                " >= int32(0) && int(",
+                idx_doc,
+                ") < len(",
+                src_doc,
+                "))"
+            ],
+            read: docvec![a, src_doc, "[", idx_doc, "]"],
+            elem_ty,
+            absent: None,
+        }
+    }
+
+    fn emit_absent(&mut self, absent: Option<Document<'a>>) {
+        if let Some(absent) = absent {
+            self.emit(absent);
+        }
     }
 
     fn bind_direct_get_pat(
@@ -204,38 +240,29 @@ impl<'a> Gen<'a> {
         scrutinee: &Expr,
         arms: &[Arm],
     ) -> bool {
-        let Some(get) = self.match_direct_list_get(scrutinee) else {
-            return false;
-        };
         let Some(sn) = self.extract_some_none_arms(arms) else {
             return false;
         };
+        let Some(get) = self.direct_read(scrutinee) else {
+            return false;
+        };
         let a = self.a;
-        let (idx_doc, src_doc, elem_ty) = self.eval_direct_list_get(get);
-        let cond = docvec![
-            a,
-            "(",
-            idx_doc,
-            " >= int32(0) && int(",
-            idx_doc,
-            ") < len(",
-            src_doc,
-            "))"
-        ];
-        let read = docvec![a, src_doc, "[", idx_doc, "]"];
         let saved_funcs = self.local_funcs.clone();
         let (then_stmts, ()) = self.block(|g| {
-            g.bind_direct_get_pat(sn.some_pat, sn.some_bt, read, elem_ty);
+            g.bind_direct_get_pat(sn.some_pat, sn.some_bt, get.read, get.elem_ty);
             g.discard(sn.some_body);
         });
         self.local_funcs = saved_funcs.clone();
-        let (other_stmts, ()) = self.block(|g| g.discard(sn.none_body));
+        let (other_stmts, ()) = self.block(|g| {
+            g.emit_absent(get.absent);
+            g.discard(sn.none_body);
+        });
         self.local_funcs = saved_funcs;
         match (then_stmts.is_empty(), other_stmts.is_empty()) {
             (true, true) => {}
-            (false, true) => self.emit(docvec![a, "if ", cond, " ", block(a, then_stmts)]),
-            (true, false) => self.emit(docvec![a, "if !", cond, " ", block(a, other_stmts)]),
-            (false, false) => self.emit(if_else(a, cond, then_stmts, other_stmts)),
+            (false, true) => self.emit(docvec![a, "if ", get.cond, " ", block(a, then_stmts)]),
+            (true, false) => self.emit(docvec![a, "if !", get.cond, " ", block(a, other_stmts)]),
+            (false, false) => self.emit(if_else(a, get.cond, then_stmts, other_stmts)),
         }
         true
     }
@@ -247,10 +274,9 @@ impl<'a> Gen<'a> {
         arms: &[Arm],
         want: Want<'_>,
     ) -> Option<Typed<'a>> {
-        let get = self.match_direct_list_get(scrutinee)?;
         let sn = self.extract_some_none_arms(arms)?;
+        let get = self.direct_read(scrutinee)?;
         let a = self.a;
-        let (idx_doc, src_doc, elem_ty) = self.eval_direct_list_get(get);
         let r_ty = match want {
             Want::Exact(gt) => Some(gt.clone()),
             Want::Value => match self.go_type_of(e.ty.as_deref()) {
@@ -266,28 +292,20 @@ impl<'a> Gen<'a> {
         let go_ty = self.go_type_name(r_ty.as_ref());
         self.emit(docvec![a, "var ", r, " ", go_ty]);
         self.emit_guard(r);
-        let cond = docvec![
-            a,
-            "(",
-            idx_doc,
-            " >= int32(0) && int(",
-            idx_doc,
-            ") < len(",
-            src_doc,
-            "))"
-        ];
-        let read = docvec![a, src_doc, "[", idx_doc, "]"];
         let saved_funcs = self.local_funcs.clone();
         let (mut then_stmts, tv) = self.block(|g| {
-            g.bind_direct_get_pat(sn.some_pat, sn.some_bt, read, elem_ty);
+            g.bind_direct_get_pat(sn.some_pat, sn.some_bt, get.read, get.elem_ty);
             g.expr_into(sn.some_body, r_ty.as_ref())
         });
         then_stmts.push(statement(a, docvec![a, r, " = ", tv.doc]).into());
         self.local_funcs = saved_funcs.clone();
-        let (mut other_stmts, fv) = self.block(|g| g.expr_into(sn.none_body, r_ty.as_ref()));
+        let (mut other_stmts, fv) = self.block(|g| {
+            g.emit_absent(get.absent);
+            g.expr_into(sn.none_body, r_ty.as_ref())
+        });
         other_stmts.push(statement(a, docvec![a, r, " = ", fv.doc]).into());
         self.local_funcs = saved_funcs;
-        self.emit(if_else(a, cond, then_stmts, other_stmts));
+        self.emit(if_else(a, get.cond, then_stmts, other_stmts));
         Some(Typed {
             code: self.code(r),
             ty: r_ty,
@@ -299,34 +317,25 @@ impl<'a> Gen<'a> {
         scrutinee: &Expr,
         arms: &[Arm],
     ) -> bool {
-        let Some(get) = self.match_direct_list_get(scrutinee) else {
-            return false;
-        };
         let Some(sn) = self.extract_some_none_arms(arms) else {
             return false;
         };
+        let Some(get) = self.direct_read(scrutinee) else {
+            return false;
+        };
         let a = self.a;
-        let (idx_doc, src_doc, elem_ty) = self.eval_direct_list_get(get);
-        let cond = docvec![
-            a,
-            "(",
-            idx_doc,
-            " >= int32(0) && int(",
-            idx_doc,
-            ") < len(",
-            src_doc,
-            "))"
-        ];
-        let read = docvec![a, src_doc, "[", idx_doc, "]"];
         let saved_funcs = self.local_funcs.clone();
         let (then_stmts, ()) = self.block(|g| {
-            g.bind_direct_get_pat(sn.some_pat, sn.some_bt, read, elem_ty);
+            g.bind_direct_get_pat(sn.some_pat, sn.some_bt, get.read, get.elem_ty);
             g.tail_expr(sn.some_body);
         });
         self.local_funcs = saved_funcs.clone();
-        let (other_stmts, ()) = self.block(|g| g.tail_expr(sn.none_body));
+        let (other_stmts, ()) = self.block(|g| {
+            g.emit_absent(get.absent);
+            g.tail_expr(sn.none_body);
+        });
         self.local_funcs = saved_funcs;
-        self.emit(if_else(a, cond, then_stmts, other_stmts));
+        self.emit(if_else(a, get.cond, then_stmts, other_stmts));
         true
     }
 
