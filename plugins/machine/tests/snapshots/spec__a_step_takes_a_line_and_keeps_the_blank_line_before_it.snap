@@ -1,0 +1,30 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: once
+---
+module Main exposing (..)
+
+import App.Door as Door
+import Machine.Spec exposing (plugin spec)
+
+spec Rules for Door {
+  /// A door that is hit.
+  scenario "one" {
+    start
+    send Hit 3 expect rejected GuardFailed
+
+    send Push expect rejected (Denied Broken)
+    expect commands [Ring 2 as bell, Call]
+    complete bell Rung
+    expect phase Open
+    expect state.opened == 1
+  }
+
+  invariant "few" on state = state.opened < 3
+  invariant "grows" on before, event, after =
+    after.opened >= before.opened
+  explore bounded {
+    max_depth 12
+    event_domain Hit.force = [1, 2]
+  }
+}

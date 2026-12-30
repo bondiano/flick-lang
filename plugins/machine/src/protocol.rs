@@ -19,7 +19,7 @@ const GIVEN: &str = "State$given";
 impl Code<'_> {
     /// The fields of `data`, with the types of the user.
     pub fn data_fields(&mut self) -> Vec<Field> {
-        let fields = self.machine.data.iter().flat_map(|data| &data.fields);
+        let fields = self.declared.data.iter().flat_map(|data| &data.fields);
         fields
             .map(|&(label, ty)| Field {
                 label: self.text(label),
@@ -69,7 +69,7 @@ impl Code<'_> {
     /// The machine with what its module may keep to itself.
     pub fn checked(&mut self) -> [NodeId; 2] {
         self.b.at(self.block.whole());
-        let machine = self.machine;
+        let machine = self.declared;
         let settled = !machine.completions.is_empty();
         let completion = if settled { "Completion" } else { "Never" };
         let function = self.ty("Machine.Checked");
@@ -107,7 +107,7 @@ impl Code<'_> {
 
     /// `fun completed -> match completed with | CommitConfirmed -> "Commit" …`.
     fn settles(&mut self) -> NodeId {
-        let machine = self.machine;
+        let machine = self.declared;
         let mut arms = Vec::new();
         for completion in &machine.completions {
             let command = self.text(completion.command);
@@ -136,7 +136,7 @@ impl Code<'_> {
         self.b.at(self.block.whole());
         let mut decls = vec![self.path_type()];
         let mut requests = Vec::new();
-        let machine = self.machine;
+        let machine = self.declared;
         for state in &machine.states {
             let from = self.text(state.name);
             let accepted: Vec<(&Case, String)> = (machine.rules.iter())
@@ -220,7 +220,7 @@ impl Code<'_> {
     fn is_at(&mut self, state: &Case) -> NodeId {
         let name = self.text(state.name);
         let mut arguments = vec![self.var(PHASE)];
-        if self.machine.data.is_some() {
+        if self.declared.data.is_some() {
             arguments.push(self.b.pat(Pat::Wildcard));
         }
         let taken = self.b.pat(Pat::Con {

@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: "errors(\"  invariant \\\"a\\\" on state\")"
+---
+refused `invariant`: expected `=` and the condition
