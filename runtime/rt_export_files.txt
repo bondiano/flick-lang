@@ -314,6 +314,9 @@ listSortOrd @flick-lang/runtime/core/list
 listTake @flick-lang/runtime/core/list
 listUnzip @flick-lang/runtime/core/list
 listZip @flick-lang/runtime/core/list
+localArrayFromList @flick-lang/runtime/core/local_array
+localArrayMake @flick-lang/runtime/core/local_array
+localArrayToList @flick-lang/runtime/core/local_array
 loop @flick-lang/runtime/rt/loop
 map2Eff @flick-lang/runtime/rt/effects
 mapEff @flick-lang/runtime/rt/effects

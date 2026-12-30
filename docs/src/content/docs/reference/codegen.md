@@ -962,7 +962,18 @@ caller checked: `Local.Array` binds them as `foreign` functions of the
 reserved module `flick:storage` and fails with `IndexError` before an index
 outside the array reaches one. JS keeps a JavaScript array and the VM a list
 in a cell. Go keeps a slice of the elements' own type for numbers of a fixed
-width and `Bool`, such as `[]uint8`, and a `[]Value` for any other. A module the host adds to every program as a
+width and `Bool`, such as `[]uint8`, and a `[]Value` for any other.
+
+JS cannot tell the element types apart at run time, so in release the worker
+`name$n` of a function that makes arrays of one of its type parameters takes
+one argument more, the typed array for it: `make$2(n, 0, Uint8Array)`. A
+caller of any type passes on its own, and a call without the argument, as
+through the curried function, makes an ordinary array. V8 reads and writes the
+two alike up to four kinds of array in one program. With more, the shared
+code of `Local.Array` sees too many kinds and an access can take two to three
+times as long.
+
+A module the host adds to every program as a
 built-in is marked `builtin`: of its items, only those the program runs
 count toward the program's required capabilities. Once a module the program
 runs refers to it, its top-level values that are not functions, its

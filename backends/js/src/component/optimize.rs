@@ -19,7 +19,9 @@ pub(super) fn exports(request: &BuildRequest, data: &Data) -> Exports {
     if request.target.profile != Profile::Release {
         return exports;
     }
+    let layouts = codegen::program_layouts(&data.program.modules.iter().collect::<Vec<_>>());
     for module in &data.program.modules {
+        let layout = |name: &str| (layouts.get(&(module.name.clone(), name.to_owned()))).copied();
         let facts = &data.facts[&module.name];
         let foreign_spec = |spec: &str| {
             data.foreign
@@ -28,7 +30,7 @@ pub(super) fn exports(request: &BuildRequest, data: &Data) -> Exports {
                 .map_or_else(|| runtime_specifier(data.rt, spec), |r| r.specifier.clone())
         };
         for (name, worker) in module.items.iter().filter_map(|item| {
-            codegen::exported_worker_for(item, data.rt, data.bridge, &foreign_spec)
+            codegen::exported_worker_for(item, &layout, data.rt, data.bridge, &foreign_spec)
         }) {
             if facts.exports.iter().any(|e| e == name)
                 || module.exports.host.iter().any(|h| h.name == name)

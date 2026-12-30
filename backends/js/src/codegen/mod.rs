@@ -12,7 +12,9 @@ pub use flick_backend_support::{EffectBridge, Known, exports, loops, names, orde
 pub use js::{ModuleFormat, js_with_format};
 pub use js::{collect_adapter_stubs, js, relative};
 #[cfg(feature = "release-opt")]
-pub use js::{collect_sync_foreigns, direct_methods, exported_worker, exported_worker_for};
+pub use js::{
+    collect_sync_foreigns, direct_methods, exported_worker, exported_worker_for, program_layouts,
+};
 #[cfg(feature = "component")]
 pub use lexical::js_parts_with_format;
 pub use lexical::{RuntimeLayout, js_parts, prefix_key};
@@ -65,6 +67,9 @@ pub struct Worker {
     /// For a pure unbridged foreign with multi-arg pure callbacks (#1070),
     /// the callback arities per argument (`name$u<arity>` = `$f_name`).
     pub raw_callbacks: Option<Vec<Option<usize>>>,
+    /// The type parameter of the elements of the arrays it makes: the worker
+    /// takes the typed array for them last (see `js::layout`).
+    pub layout: Option<usize>,
 }
 
 impl Worker {
