@@ -4,11 +4,24 @@
   "title": "The file of `flick spec verify --json` and `flick spec trace --json`",
   "description": "What a check found of each condition of a spec, or of a recorded run. No field says that something is proved: the kind of the evidence says what was done, and `flick spec replay` does it again. A change of the fields has a new version. Digests are SHA-256 in hexadecimal digits.",
   "type": "object",
-  "required": ["format", "version", "tool", "records"],
+  "required": ["format", "version", "tool", "unread", "records"],
   "properties": {
     "format": { "const": "flick-evidence" },
     "version": { "const": 1 },
     "tool": { "description": "What made the file.", "$ref": "#/$defs/tool" },
+    "unread": {
+      "description": "The specs that could not be read. Nothing was checked of them, so a file with one does not pass.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["module", "spec", "why"],
+        "properties": {
+          "module": { "type": "string" },
+          "spec": { "type": "string" },
+          "why": { "type": "string" }
+        }
+      }
+    },
     "records": { "type": "array", "items": { "$ref": "#/$defs/record" } }
   },
   "$defs": {

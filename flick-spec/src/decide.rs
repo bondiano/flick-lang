@@ -19,7 +19,10 @@ pub enum Decision {
 impl Machine {
     /// What the machine shows of a state.
     pub fn show(&self, state: &Term) -> Result<Term, Unsupported> {
-        known(self.observe.clone().given(Given::State, state))
+        known(
+            self.observe.clone().given(Given::State, state),
+            Place::default(),
+        )
     }
 
     /// The rule for an input in the phase of a shown state.
@@ -61,11 +64,11 @@ pub fn one_rule(
         what: "an input that no rule of the machine names".into(),
         at: Place::default(),
     };
-    let value = |term: &Term| {
+    let value = |term: &Term, at: Place| {
         let term = term.clone().given(Given::State, state);
-        known(term.given(Given::Input, input))
+        known(term.given(Given::Input, input), at)
     };
-    let all = |term: &Term| match value(term)? {
+    let all = |term: &Term, at: Place| match value(term, at)? {
         Term::List(items) => Ok(items),
         _ => Err(nothing()),
     };
@@ -75,7 +78,7 @@ pub fn one_rule(
     {
         // a condition may ask only what those before it leave open
         for condition in &case.when {
-            if value(condition)?.as_bool() != Some(true) {
+            if value(condition, case.at)?.as_bool() != Some(true) {
                 continue 'cases;
             }
         }
@@ -83,24 +86,32 @@ pub fn one_rule(
             Outcome::Accepted {
                 state, commands, ..
             } => Decision::Accepted {
-                commands: all(commands)?,
-                state: value(state)?,
+                commands: all(commands, case.at)?,
+                state: value(state, case.at)?,
             },
-            Outcome::Rejected(reason) => Decision::Rejected(value(reason)?),
+            Outcome::Rejected(reason) => Decision::Rejected(value(reason, case.at)?),
             Outcome::Unsupported(why) => return Err(why.clone()),
         };
-        return Ok((decision, all(&case.raised)?));
+        return Ok((decision, all(&case.raised, case.at)?));
     }
     Err(nothing())
 }
 
-/// The term, when it is a value.
-pub fn known(term: Term) -> Result<Term, Unsupported> {
-    if term.is_value() {
+/// The term that the code at `at` gives, when it is a value. One of too many
+/// parts inside each other would end the stack of whoever walks over it.
+pub fn known(term: Term, at: Place) -> Result<Term, Unsupported> {
+    if term.is_value() && term.is_flat() {
         return Ok(term);
     }
+    let what = if term.is_value() {
+        "a value of too many parts inside each other"
+    } else if term.holds_function() {
+        "a function as a part of a value"
+    } else {
+        "an operator whose result the backends may give differently"
+    };
     Err(term.unknown().cloned().unwrap_or_else(|| Unsupported {
-        what: "an operator whose result the backends may give differently".into(),
-        at: Place::default(),
+        what: what.into(),
+        at,
     }))
 }

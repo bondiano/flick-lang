@@ -268,6 +268,17 @@ impl Term {
     }
 }
 
+/// Whether two values, each by its module and its name, are marked with one
+/// `model`: the same code over the same values.
+pub fn same_model(reader: &mut Reader<'_>, left: (&str, &str), right: (&str, &str)) -> bool {
+    let [left, right] = [left, right].map(|(module, name)| {
+        let (_, at) = declared(reader, module, name)?;
+        reader.refresh();
+        Some((reader.global(module, name, at).part_of_one()).field("model"))
+    });
+    (left.zip(right)).is_some_and(|(left, right)| reader.is_same(&left, &right))
+}
+
 /// The arguments of the type of a value, and where it is defined.
 pub fn declared(reader: &Reader<'_>, module: &str, name: &str) -> Option<(Vec<TypeRef>, Span)> {
     (reader.module(module)?.items.iter()).find_map(|item| match &item.kind {

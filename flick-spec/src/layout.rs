@@ -191,8 +191,7 @@ fn innermost(phase: &Term) -> &Term {
     at
 }
 
-/// The term, when a file can hold it. Readers of JSON stop at 128 levels, and
-/// a rule of an interface stands at the 11th. A function has no form there.
+/// The term, when a file can hold it. A function has no form there.
 pub fn kept(term: Term, at: Place) -> Term {
     let term = term.rebuilt(&mut |term| match term {
         Term::Function(_) => Some(Term::Unsupported(Unsupported {
@@ -201,7 +200,7 @@ pub fn kept(term: Term, at: Place) -> Term {
         })),
         _ => None,
     });
-    if term.levels() > 110 {
+    if !term.is_flat() {
         return Term::Unsupported(Unsupported {
             what: "a value or a condition of too many nested steps".into(),
             at,

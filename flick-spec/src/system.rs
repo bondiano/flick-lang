@@ -33,24 +33,27 @@ impl System {
         model: &Term,
         done: Term,
         at: Span,
-    ) -> Self {
+    ) -> Result<Self, Unsupported> {
         let [initial, asked, step, observe] =
             ["initial", "asked", "step", "observe"].map(|label| model.clone().field(label));
-        System {
+        Ok(System {
             action: types[1].clone(),
             types: reached(reader, &types),
-            initial,
+            initial: known(initial, Place(Some(at)))?,
             asked,
             step,
             observe,
             done,
             at,
-        }
+        })
     }
 
     /// What the system shows of a state.
     pub fn show(&self, reader: &mut Reader<'_>, state: &Term) -> Result<Term, Unsupported> {
-        known(reader.value(&self.observe, vec![state.clone()], self.at))
+        known(
+            reader.value(&self.observe, vec![state.clone()], self.at),
+            Place(Some(self.at)),
+        )
     }
 
     /// Decides an action as the program does.
@@ -61,7 +64,10 @@ impl System {
         action: &Term,
     ) -> Result<Decision, Unsupported> {
         let given = vec![state.clone(), action.clone()];
-        let decided = known(reader.value(&self.step, given, self.at))?;
+        let decided = known(
+            reader.value(&self.step, given, self.at),
+            Place(Some(self.at)),
+        )?;
         if let Term::Con(con, mut fields) = decided {
             match (con.name.as_str(), &mut fields[..]) {
                 ("Accepted", [_, Term::List(_)]) => {

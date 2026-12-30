@@ -59,9 +59,9 @@ pub enum Line {
     Late { attempt: String, outcome: Said },
     /// Something happened here that the file does not say, for this reason.
     Gap(String),
-    /// The program stopped recording after so many turns. Without it, the file
-    /// was cut off.
-    End(usize),
+    /// The program stopped recording after so many turns and lines, without
+    /// the first line and this one. Without it, the file was cut off.
+    End { turns: usize, lines: usize },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

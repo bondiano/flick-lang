@@ -58,7 +58,8 @@ The module of the machine exposes what a spec names: `model`, `Event(..)`,
 `Phase(..)`, and `Command(..)`, `Completion(..)` and `Reason(..)` where the
 spec has them. Constructors of the machine need no module name in a spec.
 Exposing `Completion(..)` gives nobody the right to report a result: only
-`complete` takes one.
+`complete` takes one. The `model` must be the one that the block gives: another
+made from it, as with `Machine.map_view`, has no rules to read.
 
 Write expectations from what the machine is for, not from its rules. A spec
 copied from the rules agrees with them, right or wrong.
@@ -83,9 +84,9 @@ line that does not pass ends the scenario.
 
 `as first` names a command, and `complete first` reports what became of it. The
 result must be one that `completion` declares for that command. Once the machine
-accepts a result and waits for no other, the command is settled. A second result
-is a late one, and the scenario refuses it before the machine sees it, as
-`expect rejected` can check.
+accepts a result and waits for no other, or asks for the command again, the
+command is settled. A second result is a late one, and the scenario refuses it
+before the machine sees it, as `expect rejected` can check.
 
 ## Invariants
 
@@ -131,13 +132,18 @@ UploadRules in App.UploadRules
 | Line | Without it |
 | - | - |
 | `max_depth 12` | the search ends when no state is left |
-| `max_states 5000` | 10000 states; with more, the answer is `unknown` |
+| `max_states 5000` | 10000 states; with more, or with states too large to keep them all, the answer is `unknown` |
 | `event_domain Append.count = [1, 2]` | every value of the type, when there are at most 1000 |
 
 A search finds all the values of `Bool`, `Unit` and of tuples, records and types
 made of them, unless a type holds itself. A number, a string or a list needs
 `event_domain`, which names a field of an event or a completion. A payload
 without field names has no such name, so give it one: `Failed { code : Int }`.
+
+The search also tries constructors that a type hides from other modules, so a
+`FAIL` may show a value that no code can make. Name the real ones in
+`event_domain`. It needs one too for a [GADT](../gadts/), whose constructors do
+not all fit each type.
 
 ## A machine among others
 
@@ -394,7 +400,8 @@ No field says that a check passed, since a file can say anything.
 `flick spec replay found.json` compares the claims with the project as it is
 and then does the checks again: it runs the steps of a counterexample, and
 repeats a search. A record is `same`, or the command says what is not. A
-violation that is still there is `same` too, but it does not pass. A file of
+violation that is still there is `same` too, but it does not pass. Nor does a
+spec that could not be read, which the file names under `unread`. A file of
 another version, with an unknown field or with parts that contradict one another
 is refused with exit code 2. The
 [JSON Schema](https://flick-lang.dev/schemas/evidence-v1.json) describes every
@@ -429,6 +436,10 @@ names has to be checked. If it is gone, or its spec is not among the names given
 to the command, it is `missing` and the command fails. `vacuous`, `unknown` and
 `error` never pass. With `--policy` or `--require`, a project without specs does
 not pass either.
+
+A table is for every spec of this name, and each of them needs all of its
+conditions. `["Shop.Rules.UploadSafety"]` is for the spec of this module alone,
+and goes before the shorter name.
 
 In GitHub Actions:
 
@@ -492,7 +503,7 @@ Each is one JSON object, which any other language can write too:
 ```json
 {"format":"flick-machine-trace","version":1,"machine":{"name":"Shop.Upload","digest":"ba939b1a…"},"adapter":{"name":"my-uploader","version":"1"}}
 {"_tag":"Turn","_0":{"turn":1,"input":{"_tag":"Event","_0":{"_tag":"Shown","_0":"Append { count = 2 }"}},"decided":{"_tag":"Took","_0":{"view":{"_tag":"Shown","_0":"{ phase = Writing; bytes = 2 }"},"commands":[]}}}}
-{"_tag":"End","_0":1}
+{"_tag":"End","_0":{"turns":1,"lines":1}}
 ```
 
 | Line | Written when |
@@ -501,7 +512,7 @@ Each is one JSON object, which any other language can write too:
 | `Sent` | a command is about to run. `attempt` is a name that no other try has |
 | `Late` | an outcome came for an attempt that has one already. The machine does not get it |
 | `Gap` | something is missing here, and why |
-| `End` | the record is whole. It has the number of turns |
+| `End` | the record is whole. It has the number of turns, and of the lines between the first one and this |
 
 Values are written as `show` writes them. `Redacted "why"` in place of
 `Shown` leaves one out. Take them from what the program knows where it decides.
@@ -514,7 +525,7 @@ What it finds out later is another outcome of the same attempt.
 | - | - |
 | `conforms` | the machine decides each turn as the program did, and each attempt is of a command it asked for |
 | `FAIL` | the first line where they differ, the rule for it, and the inputs up to there |
-| `partial` | no difference up to the named line, but the record does not say all: it has a gap, a value left out or no end |
+| `partial` | no difference up to the named line, but the record does not say all: it has a gap, a value left out, fewer lines than were written or no end. Or an attempt has a second outcome while another attempt of the same command waits for its first |
 | `stale` | the digest is of another machine, so nothing was compared |
 
 ```text
@@ -538,9 +549,10 @@ again from its file, so keep it where it was.
 
 The answer is about this run, as the program told it. It does not cover other
 runs, or what the program did and left out. `Sent` does not show that a command
-had an effect. The command lists the attempts without a recorded outcome. A
-record starts in the first state of the machine, and it does not tell whether
-the program stored a state after it decided.
+had an effect. The command lists the attempts that no recorded outcome
+settles. It does not compare the order of the `Sent` lines with that of the
+commands. A record starts in the first state of the machine, and it does not tell
+whether the program stored a state after it decided.
 
 [`examples/traced-upload`](https://github.com/bondiano/flick-lang/tree/main/examples/traced-upload)
 records a real upload: a rename that times out, a look at the disk, a second

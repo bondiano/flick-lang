@@ -6,6 +6,9 @@
 //! resolution = "finite"
 //! "one outstanding commit" = { require = "finite", states = 26 }
 //! ```
+//!
+//! A table is for every spec of this name. One that also has the module, as
+//! `["App.Rules.UploadSafety"]`, is for that spec instead.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -43,7 +46,8 @@ pub struct Policy {
     /// Whether the user asked for something, so that nothing is not enough.
     asked: bool,
     needs: Needs,
-    checked: BTreeSet<(String, String)>,
+    /// The conditions, each after the module and the name of its spec.
+    checked: BTreeSet<[String; 3]>,
 }
 
 impl Policy {
@@ -58,10 +62,24 @@ impl Policy {
         })
     }
 
+    /// The name of the table for a spec.
+    fn table(&self, module: &str, spec: &str) -> Option<&str> {
+        let whole = format!("{module}.{spec}");
+        let own = (self.needs.get_key_value(&whole)).or_else(|| self.needs.get_key_value(spec));
+        own.map(|(table, _)| &**table)
+    }
+
     /// Why this evidence of a condition is not enough. None when it is.
-    pub fn lacks(&mut self, spec: &str, name: &str, evidence: &Evidence) -> Option<String> {
-        self.checked.insert((spec.to_owned(), name.to_owned()));
-        let need = self.needs.get(spec).and_then(|names| names.get(name));
+    /// `spec` has its module before it.
+    pub fn lacks(
+        &mut self,
+        [module, spec]: [&str; 2],
+        name: &str,
+        evidence: &Evidence,
+    ) -> Option<String> {
+        self.checked.insert([module, spec, name].map(str::to_owned));
+        let table = self.table(module, spec);
+        let need = table.and_then(|table| self.needs[table].get(name));
         let (require, states) = match need {
             None => (self.require, 0),
             Some(Need::Kind(require)) => (*require, 0),
@@ -87,14 +105,31 @@ impl Policy {
         }
     }
 
-    /// The required conditions that were not checked at all.
-    pub fn unchecked(&self) -> Vec<String> {
-        let all = self.needs.iter();
-        let all = all.flat_map(|(spec, names)| names.keys().map(move |name| (spec, name)));
-        let left = all.filter(|(spec, name)| {
-            !(self.checked).contains(&((*spec).to_owned(), (*name).to_owned()))
-        });
-        let left: Vec<_> = left.map(|(spec, name)| format!("{spec}: {name}")).collect();
+    /// The required conditions that were not checked at all. `specs` are those
+    /// of the run, each after its module.
+    pub fn unchecked<'s>(&'s self, specs: impl Iterator<Item = [&'s str; 2]>) -> Vec<String> {
+        // a recorded run is of a machine, and has no spec
+        let checked = self.checked.iter();
+        let specs: BTreeSet<_> = specs
+            .chain(checked.map(|[module, spec, _]| [&**module, &**spec]))
+            .collect();
+        let mut left = Vec::new();
+        for (table, names) in &self.needs {
+            let own: Vec<_> = (specs.iter())
+                .filter(|[module, spec]| self.table(module, spec) == Some(table))
+                .collect();
+            for name in names.keys() {
+                if own.is_empty() {
+                    left.push(format!("{table}: {name}"));
+                }
+                for [module, spec] in &own {
+                    let whole = [*module, *spec, name].map(str::to_owned);
+                    if !self.checked.contains(&whole) {
+                        left.push(format!("{spec} in {module}: {name}"));
+                    }
+                }
+            }
+        }
         if left.is_empty() && self.asked && self.checked.is_empty() {
             return vec!["any condition".into()];
         }

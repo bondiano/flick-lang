@@ -133,9 +133,9 @@ impl Searcher<'_, '_, '_> {
                         .ok_or_else(|| Finding::Unsupported(undecided(&one, fair.at)))?,
                 );
             }
-            // it may be one that has no values to try
+            // it may be one whose values are not tried
             let some = is.contains(&true);
-            if !some && self.inputs.missing.is_empty() {
+            if !some && self.inputs.missing.is_empty() && self.inputs.crowded.is_empty() {
                 let what = format!("no input that was tried is `{}` of `fairness`", fair.name);
                 return Err(Finding::Error(what));
             }

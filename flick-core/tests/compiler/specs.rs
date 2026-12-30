@@ -379,3 +379,52 @@ machine Counter {
 "#;
     insta::assert_snapshot!(results(counter, rules));
 }
+
+#[test]
+fn a_command_has_one_name_and_one_last_outcome() {
+    let work = "module App.Upload exposing (..)
+
+import Machine exposing (plugin machine)
+
+machine Worker {
+  data { tries : Int }
+  initial Idle { tries = 0 }
+  state Idle | Busy
+  terminal Done
+  event Go | Pay BigInt
+  command Work | Said BigInt
+  completion Work = Worked | Failed
+  on Idle + Go -> Busy emit Work
+  on Idle + Pay sum -> stay emit Said sum
+  on Busy + Worked -> Done
+  on Busy + Failed -> stay { tries = data.tries + 1 } emit Work
+  otherwise reject
+}
+";
+    let rules = r#"spec Rules for Upload {
+  scenario "one name" {
+    start
+    send Go
+    expect commands [Work as first]
+    expect commands [Work as second]
+  }
+  scenario "the outcome of a try that was made again" {
+    start
+    send Go
+    expect commands [Work as first]
+    complete first Failed
+    expect commands [Work as second]
+    complete first Failed expect rejected
+    complete first Worked expect rejected
+    complete second Worked
+    expect phase Done
+  }
+  scenario "a number written another way" {
+    start
+    send Pay 16n
+    expect commands [Said 0x10n]
+  }
+}
+"#;
+    insta::assert_snapshot!(results(work, rules));
+}

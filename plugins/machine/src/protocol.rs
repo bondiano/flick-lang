@@ -266,7 +266,10 @@ impl Code<'_> {
     }
 
     /// `(Machine.request State$atWriting [Seal] : Path "Writing" "Sealed")`,
-    /// a function of what the event holds.
+    /// or a function of what the event holds, as in
+    /// `(fun given -> … : { count : Int } -> Path "Writing" "Writing")`. Its
+    /// type names what it takes: a value that hides its constructors may hold
+    /// storage, and no caller could say which.
     fn path(&mut self, event: &Case, from: &str, to: &str) -> NodeId {
         let given: Vec<String> = (0..event.fields.len())
             .map(|i| format!("{GIVEN}{i}"))
@@ -283,16 +286,25 @@ impl Code<'_> {
         let expr = self.call("Machine.request", vec![at, events]);
         let function = self.ty("Path");
         let arguments = [from, to].map(|name| self.b.ty(Ty::Text(name.into())));
-        let ty = self.b.ty(Ty::Apply {
+        let path = self.b.ty(Ty::Apply {
             function,
             arguments: arguments.into(),
         });
-        let body = self.b.expr(Expr::Annot { expr, ty });
         if given.is_empty() {
-            return body;
+            return self.b.expr(Expr::Annot { expr, ty: path });
         }
         let params = given.iter().map(|g| self.var(g)).collect();
-        self.b.expr(Expr::Lambda { params, body })
+        let expr = self.b.expr(Expr::Lambda { params, body: expr });
+        let ty = (event.fields.iter().rev()).fold(path, |output, &field| {
+            let input = self.b.at(field).ty(Ty::Hole(field));
+            self.b.at(self.block.whole()).ty(Ty::Function {
+                input,
+                output,
+                services: None,
+                errors: None,
+            })
+        });
+        self.b.expr(Expr::Annot { expr, ty })
     }
 
     fn alias(&mut self, name: &str, params: Vec<String>, ty: NodeId) -> NodeId {

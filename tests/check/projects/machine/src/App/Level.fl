@@ -1,0 +1,7 @@
+/// A type that keeps its constructors to itself.
+module App.Level exposing (Level, low)
+
+type Level = Low | High
+
+low : Level
+let low = Low

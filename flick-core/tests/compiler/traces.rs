@@ -54,6 +54,10 @@ fn late(attempt: &str, text: &str) -> Value {
     json!({ "_tag": "Late", "_0": { "attempt": attempt, "outcome": shown(text) } })
 }
 
+fn end(turns: usize, lines: usize) -> Value {
+    json!({ "_tag": "End", "_0": { "turns": turns, "lines": lines } })
+}
+
 /// The first line of a file, then a commit that is rejected, one that nobody
 /// knows the end of, and one more while the answer to the first comes twice.
 fn run() -> Vec<Value> {
@@ -87,7 +91,7 @@ fn run() -> Vec<Value> {
             &took("Published", 2, &[]),
         ),
         turn(10, &event("Seal"), &refused("Terminal")),
-        json!({ "_tag": "End", "_0": 10 }),
+        end(10, 14),
     ]
 }
 
@@ -98,7 +102,11 @@ fn text(lines: &[Value]) -> String {
 
 /// What each file comes to.
 fn verdicts(files: &[(&str, String)]) -> String {
-    read(&upload(), NONE, |machine, _, _, _| {
+    verdicts_of(&upload(), files)
+}
+
+fn verdicts_of(machine: &str, files: &[(&str, String)]) -> String {
+    read(machine, NONE, |machine, _, _, _| {
         let mut out = String::new();
         for (name, file) in files {
             let said = match Trace::read(file) {
@@ -278,10 +286,11 @@ fn a_file_that_does_not_say_all_is_no_run_that_conforms() {
         ("values left out", text(&private)),
         ("an input left out", text(&unknown)),
         ("two turns changed over", text(&crossed)),
-        (
-            "another count at the end",
-            with(16, json!({ "_tag": "End", "_0": 9 })),
-        ),
+        ("another count at the end", with(16, end(9, 14))),
+        ("fewer lines at the end", with(16, end(10, 13))),
+        ("a try that is missing", without(9)),
+        ("a late outcome that is missing", without(11)),
+        ("a gap that is missing", with(16, end(10, 15))),
         (
             "more after the end",
             text(&[run(), vec![sent(6, 1, "more")]].concat()),
@@ -316,7 +325,10 @@ fn a_file_that_does_not_say_all_is_no_run_that_conforms() {
         ("a line without its decision", with(2, unread)),
         (
             "a claim that it conforms",
-            with(16, json!({ "_tag": "End", "_0": 10, "conforms": true })),
+            with(
+                16,
+                json!({ "_tag": "End", "_0": { "turns": 10, "lines": 14, "conforms": true } }),
+            ),
         ),
         (
             "another version",
@@ -340,9 +352,10 @@ type Part = Whole | Piece Int
 machine Upload {
   initial On
   state On
-  event Plain | Number Int | Named { count : Int; name : String }
+  event Plain | Odd Float (List String) | Number Int | Named { count : Int; name : String }
     | Nested Part (Option Int) | Mixed Float (Int, String) | Many (List Part) | Big Unit BigInt
   on On + Plain -> stay
+  on On + Odd _ _ -> stay
   on On + Number _ -> stay
   on On + Named _ -> stay
   on On + Nested _ _ -> stay
@@ -368,11 +381,16 @@ fn every_form_that_show_gives_is_read_as_the_value() {
         "Many [Whole, Piece 2]",
         "Many []",
         "Big () 12345678901234567890n",
+        r#"Odd NaN ["a\u001bb\bc\fd\t", "\\u001b", "-0"]"#,
+        "Odd Infinity []",
+        "Odd -Infinity []",
+        "Odd -0 []",
+        "Odd 1e+21 []",
     ];
     let took = json!({ "_tag": "Took", "_0": { "view": shown("{ phase = On }"), "commands": [] } });
     let turns = (texts.iter().zip(1..)).map(|(text, n)| turn(n, &event(text), &took));
-    let end = json!({ "_tag": "End", "_0": texts.len() });
-    let file = [run()[..1].to_vec(), turns.collect(), vec![end]].concat();
+    let end = vec![end(texts.len(), texts.len())];
+    let file = [run()[..1].to_vec(), turns.collect(), end].concat();
     let read = read(SHAPES, NONE, |machine, _, _, _| {
         let trace = Trace::read(&text(&file)).expect("a trace");
         let checked = check(machine, &trace);
@@ -382,4 +400,103 @@ fn every_form_that_show_gives_is_read_as_the_value() {
     let read: Vec<_> = read.iter().map(|one| one.input.to_string()).collect();
     let read = read.join("\n");
     insta::assert_snapshot!(read);
+}
+
+const WORKER: &str = "module App.Upload exposing (..)
+
+import Machine exposing (plugin machine)
+
+machine Worker {
+  data { tries : Int; level : Float }
+  initial Idle { tries = 0; level = -0.0 }
+  state Idle | Busy | Loading
+  terminal Done
+  event Go | Load | Skip
+  command Work | Fetch Int
+  completion Work = Worked | Failed
+  completion Fetch = Part | Whole
+  on Idle + Go -> Busy emit Work
+  on Busy + Worked -> Done
+  on Busy + Failed -> stay { tries = data.tries + 1 } emit Work
+  on Idle + Load -> Loading emit Fetch 1 emit Fetch 2
+  on Loading + Part -> stay
+  on Loading + Whole -> stay { tries = data.tries + 1 }
+  on Loading + Skip -> Idle
+  otherwise reject
+}
+";
+
+#[test]
+fn an_attempt_is_told_from_the_next_one_of_its_command() {
+    let view = |phase: &str, tries: i32| {
+        let view = shown(&format!(
+            "{{ level = -0, phase = {phase}, tries = {tries} }}"
+        ));
+        move |commands: &[&str]| {
+            let commands: Vec<_> = commands.iter().copied().map(shown).collect();
+            json!({ "_tag": "Took", "_0": { "view": view, "commands": commands } })
+        }
+    };
+    let file = |lines: &[Value]| {
+        let turns = lines.iter().filter(|line| line["_tag"] == "Turn").count();
+        text(&[&run()[..1], lines, &[end(turns, lines.len())]].concat())
+    };
+    // the machine asks again without leaving the state
+    let failed = turn(2, &outcome("a", "Failed"), &view("Busy", 1)(&["Work"]));
+    let again = [
+        turn(1, &event("Go"), &view("Busy", 0)(&["Work"])),
+        sent(1, 1, "a"),
+        failed,
+        sent(2, 1, "b"),
+    ];
+    let twice = turn(3, &outcome("a", "Failed"), &view("Busy", 2)(&["Work"]));
+    let done = turn(3, &outcome("b", "Worked"), &view("Done", 1)(&[]));
+    // two of one command at a time
+    let loading = [
+        turn(
+            1,
+            &event("Load"),
+            &view("Loading", 0)(&["Fetch 1", "Fetch 2"]),
+        ),
+        sent(1, 1, "a"),
+        sent(1, 2, "b"),
+        turn(2, &outcome("a", "Part"), &view("Loading", 0)(&[])),
+    ];
+    let part = turn(3, &outcome("a", "Part"), &view("Loading", 0)(&[]));
+    let whole = turn(3, &outcome("b", "Whole"), &view("Loading", 1)(&[]));
+    let skip = turn(3, &event("Skip"), &view("Idle", 0)(&[]));
+    let more = |lines: &[Value], more: &[&Value]| {
+        let more: Vec<_> = more.iter().copied().cloned().collect();
+        file(&[lines, &more].concat())
+    };
+    let found = verdicts_of(
+        WORKER,
+        &[
+            (
+                "a late one is kept away",
+                more(&again, &[&late("a", "Failed"), &done]),
+            ),
+            ("a late one is taken", more(&again, &[&twice])),
+            ("a second one while another waits", more(&loading, &[&part])),
+            (
+                "a late one while another waits",
+                more(&loading, &[&late("a", "Part")]),
+            ),
+            (
+                "a second one when each has one",
+                more(
+                    &loading,
+                    &[
+                        &whole,
+                        &turn(4, &outcome("a", "Part"), &view("Loading", 1)(&[])),
+                    ],
+                ),
+            ),
+            (
+                "a late one when nobody waits",
+                more(&loading, &[&skip, &late("a", "Whole")]),
+            ),
+        ],
+    );
+    insta::assert_snapshot!(found);
 }

@@ -10,7 +10,10 @@ use crate::explored::{Explored, Types};
 use crate::spec::Domain;
 
 /// More values than this are not tried for one type or one input.
-const MOST: usize = 1_000;
+pub const MOST: usize = 1_000;
+/// A type inside more types than these is taken for one without an end, as a
+/// type that holds itself with larger arguments.
+const NESTED: usize = 32;
 
 /// The inputs of a search, and what is known of their values.
 #[derive(Debug, Clone, Default)]
@@ -21,6 +24,8 @@ pub struct Inputs {
     /// The fields with no values to try, as `Append.count`. Their inputs are
     /// not among `all`.
     pub missing: Vec<String>,
+    /// The inputs with too many values to try each. They are not among `all`.
+    pub crowded: Vec<String>,
 }
 
 /// The values that a spec gives for a field.
@@ -39,12 +44,25 @@ pub fn inputs(model: Explored<'_>, domains: &[Domain]) -> Inputs {
     let mut found = Inputs::default();
     let known = model.types();
     for (channel, ty) in model.inputs() {
-        for (con, fields) in made(known, ty).unwrap_or_default() {
+        let Some(made) = made(known, ty) else {
+            // an input of `Never` cannot come
+            match &**ty {
+                IrType::Named { name, .. } if name == "Never" => {}
+                IrType::Named { name, .. } => found.missing.push(name.clone()),
+                _ => found.missing.push(ty.to_string()),
+            }
+            continue;
+        };
+        for (con, fields) in made {
+            let Some(fields) = fields else {
+                found.missing.push(con.name);
+                continue;
+            };
             let missing = found.missing.len();
             let values: Vec<_> = (fields.iter())
                 .map(|field| found.values(known, domains, &con.name, field))
                 .collect();
-            if found.missing.len() > missing {
+            if found.missing.len() > missing || found.crowded.contains(&con.name) {
                 continue;
             }
             match products(values) {
@@ -52,7 +70,7 @@ pub fn inputs(model: Explored<'_>, domains: &[Domain]) -> Inputs {
                     let inputs = all.into_iter().map(|fields| Term::Con(con.clone(), fields));
                     found.all.extend(inputs.map(|input| (channel, input)));
                 }
-                None => found.missing.push(con.name),
+                None => found.crowded.push(con.name),
             }
         }
     }
@@ -63,7 +81,9 @@ impl Inputs {
     /// Whether every input with this constructor is among them.
     pub fn has_all(&self, con: &str) -> bool {
         let part = self.given.iter().filter(|given| !given.complete);
-        let mut open = part.map(|given| &given.field).chain(&self.missing);
+        let mut open = (part.map(|given| &given.field))
+            .chain(&self.missing)
+            .chain(&self.crowded);
         !open.any(|field| field.split('.').next() == Some(con))
     }
 
@@ -118,15 +138,16 @@ impl Inputs {
             });
         }
         records(fields, values).unwrap_or_else(|| {
-            self.missing.push(input.to_owned());
+            self.crowded.push(input.to_owned());
             Vec::new()
         })
     }
 }
 
-/// The constructors of a type with the types of their fields. None where the
-/// type has no constructors to list, or one that proves something of its type.
-pub fn made(known: &Types, ty: &TypeRef) -> Option<Vec<(Con, Vec<TypeRef>)>> {
+/// The constructors of a type with the types of their fields, or without them
+/// where one proves something of its type. None where the type has no
+/// constructors to list.
+pub fn made(known: &Types, ty: &TypeRef) -> Option<Vec<(Con, Option<Vec<TypeRef>>)>> {
     let IrType::Named { module, name, args } = &**ty else {
         return None;
     };
@@ -141,10 +162,11 @@ pub fn made(known: &Types, ty: &TypeRef) -> Option<Vec<(Con, Vec<TypeRef>)>> {
         .zip(args)
         .collect();
     let mut interner = TypeInterner::default();
-    (declared.constructors.iter())
+    let made = (declared.constructors.iter())
         .map(|made| {
             let plain = made.existentials.is_empty()
                 && made.constraints.is_empty()
+                && made.result_args.is_none()
                 && (made.type_params.is_empty() || made.type_params == declared.params);
             let con = Con {
                 module: module.clone(),
@@ -153,12 +175,11 @@ pub fn made(known: &Types, ty: &TypeRef) -> Option<Vec<(Con, Vec<TypeRef>)>> {
                 at: Place::default(),
             };
             let fields = made.fields.iter();
-            plain.then(|| {
-                let fields = fields.map(|field| field.substitute(&params, &mut interner));
-                (con, fields.collect())
-            })
+            let fields = fields.map(|field| field.substitute(&params, &mut interner));
+            (con, plain.then(|| fields.collect()))
         })
-        .collect()
+        .collect();
+    Some(made)
 }
 
 /// Whether a term from a file is a value of the type. A type that this does
@@ -176,8 +197,8 @@ pub fn fits(known: &Types, ty: &TypeRef, term: &Term) -> bool {
         }
         (IrType::Named { .. }, Term::Con(con, fields)) => {
             let made = made(known, ty).unwrap_or_default().into_iter();
-            let mut of = made.filter(|(made, _)| made == con).map(|(_, types)| types);
-            of.next().is_some_and(|types| {
+            let mut of = made.filter(|(made, _)| made == con);
+            of.next().and_then(|(_, types)| types).is_some_and(|types| {
                 let mut each = types.iter().zip(fields);
                 types.len() == fields.len() && each.all(|(ty, field)| fits(known, ty, field))
             })
@@ -243,12 +264,12 @@ fn all(known: &Types, ty: &TypeRef, within: &mut Vec<TypeRef>) -> Option<Vec<Ter
                 .collect();
             records(fields, values?)
         }
-        IrType::Named { .. } if !within.contains(ty) => {
+        IrType::Named { .. } if within.len() < NESTED && !within.contains(ty) => {
             let made = made(known, ty).filter(|made| !made.is_empty())?;
             within.push(ty.clone());
             let mut found = Vec::new();
             for (con, fields) in made {
-                let values: Option<Vec<_>> = fields
+                let values: Option<Vec<_>> = fields?
                     .iter()
                     .map(|field| all(known, field, within))
                     .collect();

@@ -151,6 +151,22 @@ fn a_limit_of_the_search_is_no_promise_of_the_machine() {
         let found = found(&modules, "Turns.turns", &clauses);
         said.push(format!("{fair} of {values}: {found}"));
     }
+    // and one with too many of them
+    let many = include_str!("systems/Turns.fl")
+        .replace(
+            "  | Flip\n",
+            "  | Flip\n  | Many (Five, Five, Five, Five, Five)\n",
+        )
+        .replace(
+            "type Letter =",
+            "type Five = One | Two | Three | Four | Five\n\ntype Letter =",
+        );
+    let modules = [("Upload", upload()), ("Turns", many)];
+    let clauses = "  temporal \"sent\" = eventually state.first\n  fairness weak Many _";
+    said.push(format!(
+        "Many _: {}",
+        found(&modules, "Turns.turns", clauses)
+    ));
     insta::assert_snapshot!(said.join("\n"));
 }
 
@@ -182,7 +198,14 @@ spec Rules for Upload {
 /// The records of the rules, and what `ask` finds of the one of \"sent\"
 /// after `change` of its file.
 fn replayed(rules: &str, change: impl Fn(&mut Value)) -> (Vec<Record>, Result<bool, String>) {
-    let turns = include_str!("systems/Turns.fl");
+    replayed_with(include_str!("systems/Turns.fl"), rules, change)
+}
+
+fn replayed_with(
+    turns: &str,
+    rules: &str,
+    change: impl Fn(&mut Value),
+) -> (Vec<Record>, Result<bool, String>) {
     let modules = [("Upload", &*upload()), ("Turns", turns)];
     read_with(&modules, rules, |machine, reader, spec, _| {
         let model = Explored::of(machine, spec);
@@ -216,7 +239,7 @@ fn replayed(rules: &str, change: impl Fn(&mut Value)) -> (Vec<Record>, Result<bo
         change(&mut file["records"][0]["evidence"]);
         let replays = Report::read(&file.to_string()).map(|report| {
             let evidence = &report.records[0].evidence;
-            (evidence.replays(model, reader, spec, &spec.properties[0])).expect("a run")
+            evidence.replays(model, reader, spec, &spec.properties[0]) == Some(true)
         });
         (records, replays)
     })
@@ -282,4 +305,10 @@ fn a_change_of_what_is_fair_makes_a_claim_of_runs_stale() {
         change("&& state.second", "|| state.second"),
         [same, property, same]
     );
+    // no term says when a list has this shape, and it is the same clause still
+    let turns = include_str!("systems/Turns.fl")
+        .replace("  | Flip\n", "  | Flip\n  | Post (List Letter)\n");
+    let rules = STARVED.replace("Send Turns.First", "Post [Turns.First]");
+    let [old, new] = [(); 2].map(|()| replayed_with(&turns, &rules, |_| {}).0);
+    assert_eq!(old[0].claim.changed(&new[0].claim), same);
 }

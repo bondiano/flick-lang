@@ -4,8 +4,10 @@
 itself does not know what arrives when: an answer can come late, twice or never.
 
 `Shop.Client` puts the machine among the parts it works with, as one system: the
-client, the one that stores the upload, and what is on its way between them. Each
-thing that may happen is an action. `Shop.Rules` says what must hold in whatever
+client, the one that stores the upload, and what is on its way between them.
+Each thing that may happen is an action. The model is small: it starts with two
+sealed bytes, the client tries at most three times, and an attempt in doubt
+always turns out to be published. `Shop.Rules` says what must hold in whatever
 order they happen, and that a client in doubt learns what became of its upload.
 The spec `FaultyClient` has the first rule for a client that does not look at
 which attempt an answer is of. `SilentStore` has the second one without the
@@ -17,9 +19,11 @@ Run this from the directory:
 flick spec verify
 ```
 
-The first client keeps both rules in all of its 26 states. For the other one, the
-command shows the five actions that leave two commits open at once. Without the
-promise it shows a client that waits for ever. The exit code is 1.
+The first client keeps both rules in all 26 states of this model. That says
+nothing of a client that tries more often, or of a store that loses an upload.
+For the other one, the command shows the five actions that leave two commits
+open at once. Without the promise it shows a client that waits for ever. The
+exit code is 1.
 
 `spec-policy.toml` says what the rules of the first client need to pass, so CI can
 ask for them alone:

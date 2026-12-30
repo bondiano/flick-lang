@@ -22,7 +22,7 @@ service Store =
 /// What the uploader knows of its file.
 type Stage = Open | Closed | Waiting String | Lost | Done
 
-type alias Memory = { stage : Stage; written : Int; turns : Int; tries : Int }
+type alias Memory = { stage : Stage; written : Int; turns : Int; tries : Int; lines : Int }
 
 type Reply = Reply String Bool
 
@@ -31,13 +31,15 @@ type Uploader = Uploader { memory : Ref Memory; replies : Queue.Queue none Reply
 make : String ->{Alloc} Uploader
 let make dir =
   Uploader {
-    memory = Ref.make { stage = Open; written = 0; turns = 0; tries = 0 }
+    memory = Ref.make { stage = Open; written = 0; turns = 0; tries = 0; lines = 0 }
     replies = Queue.unbounded ()
     dir
   }
 
-tell : Line ->{Host.Console} Unit
-let tell line = Platform.stdout_line (Trace.line line)
+tell : Uploader -> Line ->{State, Host.Console} Unit
+let tell (Uploader up) line =
+  Ref.update up.memory (fun memory -> { ...memory; lines = memory.lines + 1 })
+  Platform.stdout_line (Trace.line line)
 
 /// What others may see of the file.
 view : Memory -> String
@@ -52,10 +54,12 @@ let view memory =
   "{ phase = \{phase}; bytes = \{show memory.written} }"
 
 took : Uploader -> Input -> Memory -> List String ->{State, Host.Console} Unit
-let took (Uploader up) input next commands =
+let took uploader input next commands =
+  let Uploader up = uploader
   let turn = next.turns + 1
   Ref.set up.memory { ...next; turns = turn }
   tell
+    uploader
     (Turn {
       turn
       input
@@ -63,9 +67,10 @@ let took (Uploader up) input next commands =
     })
 
 refused : Uploader -> Input -> String ->{State, Host.Console} Unit
-let refused (Uploader up) input why =
+let refused uploader input why =
+  let Uploader up = uploader
   Ref.update up.memory (fun memory -> { ...memory; turns = memory.turns + 1 })
-  tell (Turn { turn = (Ref.get up.memory).turns; input; decided = Refused (Shown why) })
+  tell uploader (Turn { turn = (Ref.get up.memory).turns; input; decided = Refused (Shown why) })
 
 type alias Disk = { flag : Option FileSystem.OpenFlag; mode : Option Int }
 
@@ -121,9 +126,9 @@ let publish owner limit uploader =
       "Commit \{show memory.written}",
     ]
     let turn = (Ref.get up.memory).turns
-    tell (Sent { turn; command = 1; attempt = "audit-\{show tries}" })
+    tell uploader (Sent { turn; command = 1; attempt = "audit-\{show tries}" })
     FileSystem.write_file_string adding "\{up.dir}/audit" "\{show memory.written} bytes\n"
-    tell (Sent { turn; command = 2; attempt = name })
+    tell uploader (Sent { turn; command = 2; attempt = name })
     let Uploader { replies; dir } = uploader
     let _ =
       Fiber.spawn
@@ -152,7 +157,7 @@ let rec wait limit uploader =
     match timeout_option limit (task { Queue.take replies }) with
     | Some (Some (Reply of_ renamed)) when of_ != name ->
       let was = if renamed then "Confirmed" else "Failed"
-      tell (Late { attempt = of_; outcome = Shown was })
+      tell uploader (Late { attempt = of_; outcome = Shown was })
       wait limit uploader
     | Some (Some (Reply _ true)) ->
       took uploader (outcome name "Confirmed") { ...memory; stage = Done } []
@@ -178,4 +183,7 @@ let reconcile uploader =
 
 /// Says that the record is whole.
 finish : Uploader ->{State, Host.Console} Unit
-let finish (Uploader up) = tell (End (Ref.get up.memory).turns)
+let finish uploader =
+  let Uploader up = uploader
+  let memory = Ref.get up.memory
+  tell uploader (End { turns = memory.turns; lines = memory.lines })

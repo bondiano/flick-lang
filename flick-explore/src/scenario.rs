@@ -64,6 +64,9 @@ pub enum Answer {
 /// A command that a scenario gave a name.
 struct Handle {
     command: Term,
+    /// How many inputs came before it was named, and its place among the
+    /// commands of the last one.
+    asked: (usize, usize),
     /// Whether the machine has taken an outcome that leaves no other to come.
     settled: bool,
 }
@@ -238,8 +241,10 @@ impl Runner<'_, '_, '_> {
             return Err(Verdict::Failed { what, at });
         }
         let answer = self.give(Channel::Completion, completion, Some(name), at)?;
+        // a machine that asks for the command again waits for the new one
+        let again = |command: &Term| matches!(command, Term::Con(con, _) if con.name == of);
         if matches!(answer, Answer::Accepted(_))
-            && !awaits(machine, &self.shown, &of)
+            && (!awaits(machine, &self.shown, &of) || self.commands.iter().any(again))
             && let Some(handle) = self.handles.get_mut(name)
         {
             handle.settled = true;
@@ -260,14 +265,21 @@ impl Runner<'_, '_, '_> {
             let what = format!("expected the commands `{asked}`, but they are `{given}`");
             return Err(Verdict::Failed { what, at });
         }
-        for ((_, name), command) in expected.iter().zip(&self.commands) {
-            if let Some(name) = name {
-                let handle = Handle {
-                    command: command.clone(),
-                    settled: false,
-                };
-                self.handles.insert(name.clone(), handle);
+        for (i, ((_, name), command)) in expected.iter().zip(&self.commands).enumerate() {
+            let Some(name) = name else { continue };
+            let asked = (self.occurrences.len(), i);
+            let twice =
+                |(other, handle): &(&String, &Handle)| handle.asked == asked && *other != name;
+            if let Some((other, _)) = self.handles.iter().find(twice) {
+                let what = format!("`{name}` is the command that has the name `{other}` already");
+                return Err(Verdict::Error { what, at });
             }
+            let handle = Handle {
+                command: command.clone(),
+                asked,
+                settled: false,
+            };
+            self.handles.insert(name.clone(), handle);
         }
         Ok(())
     }

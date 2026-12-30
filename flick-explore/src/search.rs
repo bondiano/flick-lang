@@ -9,7 +9,7 @@ use flick_spec::{Channel, Decision, Reader, Term, Unsupported};
 use sha2::{Digest, Sha256};
 
 use crate::explored::Explored;
-use crate::inputs::{Given, Inputs, inputs};
+use crate::inputs::{Given, Inputs, MOST, inputs};
 use crate::inside::{Followed, Unsettled};
 use crate::record::digest;
 use crate::scenario::{Answer, Occurrence, undecided};
@@ -22,6 +22,9 @@ pub use waits::{How, Met, Wait, waits};
 
 /// The states a search visits when the spec does not say.
 const STATES: usize = 10_000;
+/// How long the texts of the states of a search may be together. As values
+/// they take up to 150 times as much memory.
+const TEXT: usize = 10_000_000;
 
 /// What a search of one spec came to.
 #[derive(Debug, Clone)]
@@ -68,7 +71,9 @@ pub enum Stop {
     Depth,
     /// There are more states than `max_states`.
     States,
-    /// Every property has a finding of its own.
+    /// The states are too large to keep them all.
+    Size,
+    /// Every property has a counterexample.
     Settled,
     /// The search has a limit that it cannot have, or the machine starts in a
     /// state that no term says.
@@ -129,6 +134,8 @@ struct Searcher<'m, 'r, 'a> {
     model: Explored<'m>,
     reader: &'r mut Reader<'a>,
     properties: &'m [Property],
+    /// Code that is not known in one state may be in another, so only a
+    /// counterexample is the last word.
     findings: Vec<Option<Finding>>,
     inputs: Inputs,
     nodes: Vec<Node>,
@@ -137,6 +144,8 @@ struct Searcher<'m, 'r, 'a> {
     /// The nodes by the text of their state. States with one text are still
     /// compared.
     known: HashMap<String, Vec<usize>>,
+    /// How long the texts are together.
+    text: usize,
     steps: Vec<Move>,
     /// Whether the inputs are all that there are.
     exhaustive: bool,
@@ -158,11 +167,12 @@ pub fn search(model: Explored<'_>, reader: &mut Reader<'_>, spec: &Spec) -> Sear
         reader,
         properties: &spec.properties,
         findings: vec![None; spec.properties.len()],
-        exhaustive: !sampled && inputs.missing.is_empty(),
+        exhaustive: !sampled && inputs.missing.is_empty() && inputs.crowded.is_empty(),
         inputs,
         nodes: Vec::new(),
         given: 0,
         known: HashMap::new(),
+        text: 0,
         steps: Vec::new(),
         graph: Sha256::new(),
         gap: None,
@@ -181,7 +191,7 @@ pub fn search(model: Explored<'_>, reader: &mut Reader<'_>, spec: &Spec) -> Sear
                 }
             };
             searcher.wait(stop, spec);
-            (stop, searcher.rest(stop, states, sampled))
+            (stop, searcher.rest(stop, states))
         }
     };
     let findings = searcher.findings.into_iter();
@@ -222,7 +232,8 @@ impl Searcher<'_, '_, '_> {
             }
             let mut goes_on = false;
             for input in 0..self.inputs.all.len() {
-                if self.findings.iter().all(Option::is_some) {
+                let settled = |found: &_| matches!(found, Some(Finding::Counterexample(_)));
+                if self.findings.iter().all(settled) {
                     return Stop::Settled;
                 }
                 match self.give(next, input, states) {
@@ -273,6 +284,9 @@ impl Searcher<'_, '_, '_> {
         (self.graph).update(format!("{} {} {to}\n", edge.node, edge.input));
         if same.is_none() && self.nodes.len() >= states {
             return Err(Stop::States);
+        }
+        if same.is_none() && self.text > TEXT {
+            return Err(Stop::Size);
         }
         self.steps.push(Move {
             from: edge.node,
@@ -339,24 +353,27 @@ impl Searcher<'_, '_, '_> {
             };
             let done = system.done(self.reader, &self.nodes[node].state);
             let Node { shown, from, .. } = &self.nodes[node];
-            self.findings[i] = match done.as_bool() {
+            let found = match done.as_bool() {
                 Some(true) => continue,
                 Some(false) if self.exhaustive => {
-                    Some(Finding::Counterexample(self.way(shown, from.as_ref())))
+                    Finding::Counterexample(self.way(shown, from.as_ref()))
                 }
-                Some(false) => Some(Finding::Inconclusive(format!(
+                Some(false) => Finding::Inconclusive(format!(
                     "no value that was tried leads on from `{}`",
                     Shown(shown)
-                ))),
-                None => Some(Finding::Unsupported(undecided(&done, property.at))),
+                )),
+                None => Finding::Unsupported(undecided(&done, property.at)),
             };
+            self.found(i, found);
         }
     }
 
     fn reach(&mut self, state: Term, shown: Term, from: Option<Edge>) {
         self.check(true, &shown, from.as_ref());
         self.graph.update(digest(&state));
-        let known = self.known.entry(state.to_string()).or_default();
+        let text = state.to_string();
+        self.text += text.len();
+        let known = self.known.entry(text).or_default();
         known.push(self.nodes.len());
         let before = from.as_ref().map(|edge| self.nodes[edge.node].depth);
         self.nodes.push(Node {
@@ -367,11 +384,12 @@ impl Searcher<'_, '_, '_> {
         });
     }
 
-    /// Asks the properties of a state, or those of a step, that nothing is
-    /// known of so far. `shown` is what the machine shows after the step.
+    /// Asks the properties of a state, or those of a step, that have no
+    /// counterexample so far. `shown` is what the machine shows after the
+    /// step.
     fn check(&mut self, of_state: bool, shown: &Term, edge: Option<&Edge>) {
         for (i, property) in self.properties.iter().enumerate() {
-            if self.findings[i].is_some() {
+            if matches!(self.findings[i], Some(Finding::Counterexample(_))) {
                 continue;
             }
             let holds = match (&property.rule, edge) {
@@ -382,11 +400,22 @@ impl Searcher<'_, '_, '_> {
                 }
                 _ => continue,
             };
-            self.findings[i] = match holds.as_bool() {
-                Some(true) => None,
-                Some(false) => Some(Finding::Counterexample(self.way(shown, edge))),
-                None => Some(Finding::Unsupported(undecided(&holds, property.at))),
+            let found = match holds.as_bool() {
+                Some(true) => continue,
+                Some(false) => Finding::Counterexample(self.way(shown, edge)),
+                None => Finding::Unsupported(undecided(&holds, property.at)),
             };
+            self.found(i, found);
+        }
+    }
+
+    /// Keeps a counterexample over anything else, and else what came first.
+    fn found(&mut self, property: usize, finding: Finding) {
+        let known = &mut self.findings[property];
+        match (&known, &finding) {
+            (Some(Finding::Counterexample(_)), _) => {}
+            (Some(_), Finding::Counterexample(_)) | (None, _) => *known = Some(finding),
+            (Some(_), _) => {}
         }
     }
 
@@ -426,7 +455,7 @@ impl Searcher<'_, '_, '_> {
     }
 
     /// What is known of the properties without a finding of their own.
-    fn rest(&mut self, stop: Stop, states: usize, sampled: bool) -> Finding {
+    fn rest(&mut self, stop: Stop, states: usize) -> Finding {
         if let Some(why) = self.gap.take() {
             return Finding::Unsupported(why);
         }
@@ -434,15 +463,26 @@ impl Searcher<'_, '_, '_> {
             let what = format!("the machine has more than {states} states: raise `max_states`");
             return Finding::Inconclusive(what);
         }
-        let missing = &self.inputs.missing;
-        if !missing.is_empty() {
+        if stop == Stop::Size {
+            let what = "the states grow too large to keep them all: give a `max_depth`";
+            return Finding::Inconclusive(what.into());
+        }
+        let inputs = &self.inputs;
+        if !inputs.missing.is_empty() {
             let what = format!(
                 "nothing says which values to try for `{}`: `event_domain` gives them to a field of a record",
-                missing.join("`, `")
+                inputs.missing.join("`, `")
             );
             return Finding::Inconclusive(what);
         }
-        if stop == Stop::Depth || sampled {
+        if !inputs.crowded.is_empty() {
+            let what = format!(
+                "more than {MOST} combinations of values for `{}`: `event_domain` gives a field fewer",
+                inputs.crowded.join("`, `")
+            );
+            return Finding::Inconclusive(what);
+        }
+        if stop == Stop::Depth || inputs.given.iter().any(|given| !given.complete) {
             return Finding::CheckedWithinBounds;
         }
         Finding::VerifiedFinite

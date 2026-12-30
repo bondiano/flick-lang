@@ -5,6 +5,13 @@
   "name": "flick",
   "version": "0.5.0"
  },
+ "unread": [
+  {
+   "module": "App.Other",
+   "spec": "Rules",
+   "why": "cannot check a machine that has no `machine` block"
+  }
+ ],
  "records": [
   {
    "claim": {

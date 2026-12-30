@@ -102,10 +102,13 @@ impl Claim {
         };
         let mut fairness = Vec::new();
         if matches!(property.rule, Rule::Eventually(_) | Rule::LeadsTo(..)) {
-            fairness.extend(spec.fairness.iter().map(|fair| Fairness {
-                action: fair.name.clone(),
-                strong: fair.strong,
-                digest: said(&reader.holds(&fair.takes, vec![Term::Given(Given::State)])),
+            fairness.extend(spec.fairness.iter().map(|fair| {
+                Fairness {
+                    action: fair.name.clone(),
+                    strong: fair.strong,
+                    digest: said(&reader.holds(&fair.takes, vec![Term::Given(Given::State)]))
+                        .or_else(|| of.digest.clone()),
+                }
             }));
         }
         Claim {
