@@ -573,18 +573,20 @@ signature and golden certificates.
   IR (`Term.lean`, `Check.lean`): `let`, functions, data and tuples with nested patterns,
   branches, dead paths, unfolded definitions, calls by contract, `require` and `ensure`.
   `Run.lean` gives the terms their values: the body wraps, a clause computes over the integers,
-  and a third reading has a value only where each result is an `Int`. `Meets` is what a contract
-  promises. `checkFn_sound` (`Sound.lean`): a function with an accepted certificate meets its
-  contract if the functions it calls meet theirs. `session_sound` (`Session.lean`): checked one
-  after another in any order, each accepted function meets its contract with no premise left,
-  since a call of a function that is not accepted yet is refused (`no_own_contract`).
-  `vacuous_sound`: the answer `vacuous` means that no arguments satisfy the `require` clauses.
-  `HoldsOf.wrapped` (`Ranged.lean`): where an `ensure` clause has a value in the third reading,
-  it is true as the program computes it. `session_never` with `breaks_sound` (`Compute.lean`): a
-  contract that one call breaks is never accepted. `FormalCert/Gen/Contract.lean`, which
-  `just formal-proofs` writes from a project the compiler checks and lowers, replays accepted
-  certificates, altered ones with the obligation each fails, a circle of two contracts, and the
-  old certificates on changed sources; a test of `flick-core` fails when it is stale. Fuel stands
+  and a third reading has a value only where each result is an `Int`. A function or a method
+  that a clause names wraps as the program does; only the operators of `Int` are the clause's
+  own arithmetic. `Meets` is what a contract promises. `checkFn_sound` (`Sound.lean`): a
+  function with an accepted certificate meets its contract if the functions it calls meet
+  theirs. `session_sound` (`Session.lean`): checked one after another in any order, each
+  accepted function meets its contract with no premise left, since a call of a function that is
+  not accepted yet is refused (`no_own_contract`). `vacuous_sound`: the answer `vacuous` means
+  that no arguments satisfy the `require` clauses. `HoldsOf.wrapped` (`Ranged.lean`): where an
+  `ensure` clause has a value in the third reading, it is true as the program computes it.
+  `session_never` with `breaks_sound` (`Compute.lean`): a contract that one call breaks is never
+  accepted. `FormalCert/Gen/Contract.lean`, which `just formal-proofs` writes from a project the
+  compiler checks and lowers, replays accepted certificates, altered ones with the obligation
+  each fails, a circle of two contracts, a class method with arithmetic in a clause, and the old
+  certificates on changed sources; a test of `flick-core` fails when it is stale. Fuel stands
   for the budgets of steps and depth, and a value that does not have the type of the contract is
   refused where Rust relies on the type checker. The type checker, the lowering, the extraction
   and the match of the Rust code with the model are trusted.
@@ -615,14 +617,13 @@ signature and golden certificates.
   `session_admitted` (`Formal/Contract/Strict.lean`) that an accepted clause means the same with
   its definitions in place. `BodyExamples.lean` has accepted and refused pairs, and one that
   shows why the clauses have to be admitted. Open: that a certificate shows the obligations on
-  the contracts, and a clause that calls a method a user wrote, whose arithmetic the model reads
-  over the integers where the program wraps. Nothing here is replayed from the compiler. A term
-  does not carry the types of its parts, which the compiler compares too. There is one body for
-  each name: the clauses of `@native`, and which of them a target takes, are outside the model,
-  and in the standard library the compiler compares them all, so more than the model and never
-  less. Host files, modules with parameters, the shared standard library, that `canonical_body`
-  forgets only names, places and what changes no value, as `@inline`, and the match of the Rust
-  code with the model are trusted.
+  the contracts. Nothing here is replayed from the compiler. A term does not carry the types of
+  its parts, which the compiler compares too. There is one body for each name: the clauses of
+  `@native`, and which of them a target takes, are outside the model, and in the standard
+  library the compiler compares them all, so more than the model and never less. Host files,
+  modules with parameters, the shared standard library, that `canonical_body` forgets only
+  names, places and what changes no value, as `@inline`, and the match of the Rust code with the
+  model are trusted.
 - **Early return from a Result function** (`Formal/Elab/Conversions.lean`).
   `typ_returnResult` types the two-arm core match after a pure error method
   has been selected, or with equal error types. `returnResult_ok` and
