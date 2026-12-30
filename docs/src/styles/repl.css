@@ -288,7 +288,13 @@ main:has(#flick-repl) .sl-container { max-width: none; margin: 0; }
   color: var(--sl-color-white);
 }
 
-.fr button:disabled { opacity: 0.48; cursor: not-allowed; }
+/* Delay visual disabled/Stop transitions past fast (<120ms) evaluations so buttons do not strobe on every Enter. */
+.fr button:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+  transition: opacity 0ms 120ms;
+}
+.fr #fr-stop-btn:disabled { transition: none; }
 .fr button:focus-visible { outline: 2px solid var(--sl-color-accent-high); outline-offset: 2px; }
 
 /* Action Amber matches the Playground Run CTA across the site. */
@@ -309,6 +315,7 @@ main:has(#flick-repl) .sl-container { max-width: none; margin: 0; }
   border-color: var(--fr-err-border);
   background: var(--fr-err-bg);
   color: var(--fr-err-ink);
+  transition: opacity 0ms 120ms, background-color 0ms 120ms, border-color 0ms 120ms, color 0ms 120ms;
 }
 
 .fr .fr-choice.fr-on,
@@ -319,20 +326,26 @@ main:has(#flick-repl) .sl-container { max-width: none; margin: 0; }
   font-weight: 600;
 }
 
+/* Keep a text-independent flex basis and single line box so switching between
+   "Ready · VM (sandboxed)" and "Running…" never wraps or unwraps `.fr-toolbar`. */
 .fr-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
+  flex: 1 1 14rem;
+  min-width: 0;
+  max-width: 100%;
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-family: var(--sl-font-mono);
   font-size: 0.78rem;
   color: var(--sl-color-gray-2);
-  min-width: 0;
-  overflow-wrap: anywhere;
 }
 .fr-status::before {
+  display: inline-block;
   width: 0.4375rem;
   height: 0.4375rem;
-  flex: 0 0 auto;
+  margin-inline-end: 0.45rem;
+  vertical-align: middle;
   border-radius: 50%;
   background: currentColor;
   content: "";
@@ -469,6 +482,13 @@ main:has(#flick-repl) .sl-container { max-width: none; margin: 0; }
 .fr .fr-cell-input-btn:hover:not(:disabled) {
   border-color: transparent;
   background: color-mix(in srgb, var(--sl-color-accent-low) 45%, transparent);
+}
+
+/* Transcript phrases stay at full contrast while a new phrase evaluates. */
+.fr .fr-cell-input-btn:disabled {
+  opacity: 1;
+  cursor: default;
+  transition: none;
 }
 
 .fr-cell-edit-hint {
