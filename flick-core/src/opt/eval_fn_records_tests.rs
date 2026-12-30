@@ -150,7 +150,7 @@ fn emit_release_js(ir: &Module, known: &Known<'_>) -> String {
         lang: known,
         adapter_stubs: None,
         types: None,
-        sync_foreigns: None,
+        sync_calls: None,
     };
     js(ir, &options).code
 }

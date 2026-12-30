@@ -198,3 +198,21 @@ fn direct_loops_omit_step_flags_and_label_match_barriers_in_go() {
         );
     }
 }
+
+#[test]
+fn a_function_over_local_state_loops_on_its_tail_call_in_go() {
+    let src = super::tests::app(
+        "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
+         @inline never\nfill : Int -> Local.Array.Array s Int ->{mut s} Int\n\
+         let fill i a = if Local.Array.try_set a i i then fill (i + 1) a else i\n\n\
+         main : Unit ->{Host.Console} Unit\n\
+         let main () = Platform.stdout_line (show (mut { fill 0 (Local.Array.make 9 0) }))\n",
+    );
+    let fill = fn_body(&src, "F_App__fill");
+    // local state is atomic: the loop is no place to stop
+    assert!(
+        fill.contains("for {") && !fill.contains("flickrt.Check"),
+        "{fill}"
+    );
+    assert_eq!(fill.matches("F_App__fill").count(), 1, "{fill}");
+}

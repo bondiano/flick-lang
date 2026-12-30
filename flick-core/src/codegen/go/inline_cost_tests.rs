@@ -133,7 +133,7 @@ fn emit_js_release(ir: &Module, lang: &Known<'_>) -> String {
             lang,
             adapter_stubs: None,
             types: None,
-            sync_foreigns: None,
+            sync_calls: None,
         },
     )
     .code

@@ -56,7 +56,7 @@ fn walked(params: &[Param], body: &Expr, i: usize, members: &[(Target, usize)]) 
     rests.iter().all(|r| {
         let jumps = leaves
             .iter()
-            .filter_map(|leaf| self_call(leaf, members, Calls::Pure))
+            .filter_map(|leaf| self_call(leaf, members, Calls::Sync))
             .filter(|(_, args)| matches!(args.get(i).map(|a| &a.kind), Some(ExprKind::Local(n)) if n == *r))
             .count();
         body.uses(r) == jumps
@@ -111,7 +111,7 @@ fn spine<'e>(
                 pending.extend(arms.iter().map(|a| &a.body));
             }
             ExprKind::Binary(BinOp::And | BinOp::Or, _, r)
-                if has_tail_call(r, members, Calls::Pure) =>
+                if has_tail_call(r, members, Calls::Sync) =>
             {
                 pending.push(r);
             }

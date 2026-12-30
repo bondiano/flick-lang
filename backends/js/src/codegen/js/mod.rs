@@ -56,6 +56,8 @@ mod group;
 mod handle;
 mod imports;
 #[cfg(feature = "release-opt")]
+mod in_place;
+#[cfg(feature = "release-opt")]
 mod inline_loops;
 #[cfg(feature = "release-opt")]
 mod inline_loops_schema;
@@ -92,7 +94,7 @@ mod view;
 pub use adapter::collect_adapter_stubs;
 pub(crate) use emit::runtime_exports;
 #[cfg(feature = "release-opt")]
-pub use foreign::collect_sync_foreigns;
+pub use foreign::collect_sync_calls;
 #[cfg(feature = "release-opt")]
 pub use layout::program_layouts;
 #[cfg(feature = "release-opt")]
