@@ -247,8 +247,7 @@ with different dictionaries remains a call; this is not a general promise
 to eliminate every recursive call.
 
 A function over local state, whose last stage is `->{mut s}`, returns its
-value at once too, so its tail call to itself is a loop on both targets. A
-typed error in that stage makes it runtime recursion again:
+value at once too, so its tail call to itself is a loop on both targets:
 
 ```flick
 squares : Local.Array.Array s Int -> Int ->{mut s} Int
@@ -256,9 +255,11 @@ let squares xs i =
   if Local.Array.try_set xs i (i * i) then squares xs (i + 1) else i
 ```
 
+A typed error in that stage makes it runtime recursion again.
+
 A pure loop is synchronous, and so is one over local state: stack safety does
-not make a long computation cooperative or cancellable. Runtime recursion instead runs through Effect
-steps, preserving scheduling and interruption.
+not make a long computation cooperative or cancellable. Runtime recursion
+instead runs through Effect steps, preserving scheduling and interruption.
 
 
 ## Services
