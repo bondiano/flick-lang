@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use super::tools::{self, Tool};
 use crate::artifact::Artifact;
+use crate::static_areas::StaticAreas;
 
 pub(super) const FILE: &str = ".flick-backend.cbor";
 
@@ -24,6 +25,9 @@ struct Manifest {
     runtime_dependencies: Vec<RuntimeDependency>,
     importers: Vec<String>,
     launches: Vec<Launch>,
+    /// What `--memory-report` shows of a cached build too.
+    #[serde(default)]
+    static_areas: StaticAreas,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -43,6 +47,7 @@ pub(super) fn artifact(
     pin: &BackendPin,
     result: &BuildResult,
     private: &BTreeSet<&str>,
+    static_areas: StaticAreas,
 ) -> Result<Artifact, String> {
     let launches = result
         .launches
@@ -76,6 +81,7 @@ pub(super) fn artifact(
             .map(|a| a.path.clone())
             .collect(),
         launches,
+        static_areas,
     };
     let mut contents = vec![];
     ciborium::into_writer(&manifest, &mut contents).map_err(|e| e.to_string())?;
@@ -149,18 +155,23 @@ fn read(bytes: &[u8], pin: &BackendPin) -> Result<Manifest, String> {
     Ok(manifest)
 }
 
+fn manifest_of(files: &[Artifact], pin: &BackendPin) -> Option<Manifest> {
+    let file = files.iter().find(|f| f.path == FILE)?;
+    read(&file.contents, pin).ok()
+}
+
+pub(super) fn static_areas(files: &[Artifact], pin: &BackendPin) -> StaticAreas {
+    manifest_of(files, pin).map_or_default(|manifest| manifest.static_areas)
+}
+
 pub(super) fn run_paths(files: &[Artifact], pin: &BackendPin) -> Vec<(String, String)> {
-    files
-        .iter()
-        .find(|f| f.path == FILE)
-        .and_then(|file| read(&file.contents, pin).ok())
-        .map_or_default(|m| {
-            m.launches
-                .into_iter()
-                .filter(|l| l.kind == LaunchKind::Run)
-                .map(|l| (l.name, l.path))
-                .collect()
-        })
+    manifest_of(files, pin).map_or_default(|m| {
+        m.launches
+            .into_iter()
+            .filter(|l| l.kind == LaunchKind::Run)
+            .map(|l| (l.name, l.path))
+            .collect()
+    })
 }
 
 fn load_manifest(root: &Path, pin: &BackendPin) -> Result<Manifest, String> {
@@ -242,6 +253,8 @@ pub(crate) fn command(
 
 #[cfg(test)]
 mod tests {
+    use crate::static_areas::StaticAreas;
+
     use super::{FILE, artifact, command};
     use crate::backends::{packages, runtimes};
     use flick_backend::{
@@ -309,7 +322,8 @@ mod tests {
             }],
             diagnostics: vec![],
         };
-        let manifest = artifact(&pin, &result, &BTreeSet::new()).expect("manifest");
+        let manifest =
+            artifact(&pin, &result, &BTreeSet::new(), StaticAreas::new()).expect("manifest");
         fs::write(root.join(FILE), manifest.contents).expect("launch metadata");
         command(&root, &pin, LaunchKind::Run, "main").expect("matching runtime");
         fs::write(kernel.join("dist/index.js"), "changed")
@@ -359,8 +373,8 @@ mod tests {
             }],
             diagnostics: vec![],
         };
-        let manifest =
-            artifact(&pin, &result, &BTreeSet::new()).expect("a launch of a step output");
+        let manifest = artifact(&pin, &result, &BTreeSet::new(), StaticAreas::new())
+            .expect("a launch of a step output");
         assert_eq!(
             super::run_paths(&[manifest], &pin),
             [("main".to_owned(), "flick-main".to_owned())]
@@ -410,7 +424,7 @@ mod tests {
         };
         fs::write(
             root.join(FILE),
-            artifact(&pin, &result, &BTreeSet::new())
+            artifact(&pin, &result, &BTreeSet::new(), StaticAreas::new())
                 .expect("manifest")
                 .contents,
         )
@@ -471,7 +485,8 @@ mod tests {
             }],
             diagnostics: vec![],
         };
-        let manifest = artifact(&pin, &result, &BTreeSet::new()).expect("manifest");
+        let manifest =
+            artifact(&pin, &result, &BTreeSet::new(), StaticAreas::new()).expect("manifest");
         for generation in [project.join(".flick/run/1-1"), project.join(".flick/test")] {
             fs::create_dir_all(&generation).expect("generation");
             fs::write(generation.join(FILE), &manifest.contents).expect("launch metadata");

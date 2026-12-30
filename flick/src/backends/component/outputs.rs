@@ -88,8 +88,13 @@ impl Package {
             })
             .map(|a| a.id.as_str())
             .collect();
-        let manifest =
-            launch::artifact(&self.pin, result, &private).map_err(|why| Box::new(failure(why)))?;
+        let manifest = launch::artifact(
+            &self.pin,
+            result,
+            &private,
+            mem::take(&mut prepared.static_areas),
+        )
+        .map_err(|why| Box::new(failure(why)))?;
         let mut outputs = self.steps(generated, &prepared.bytes, output, in_project, steps_dur)?;
         if let Some(pack) = result
             .artifacts
