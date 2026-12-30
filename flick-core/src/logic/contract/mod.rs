@@ -35,7 +35,10 @@ pub use defs::{
 pub use domain::{Context, Domain, domain, meets, prove};
 pub use equality::{Difference, same_value};
 pub use implication::{assume, follow};
-pub use state::{Budgets, INT_MAX, INT_MIN, MAX_DEPTH, MAX_OMEGA_BUDGET, MAX_PATHS, MAX_STEPS};
+pub use state::{
+    Budgets, INT_MAX, INT_MIN, MAX_DEPTH, MAX_OMEGA_BUDGET, MAX_PATHS, MAX_STEPS, admit_term_ctors,
+    declaration,
+};
 pub use term::{
     Arm, IntBinOp, IntCmpOp, LangTypes, Pat, PrimHint, Term, TermKind, extract, prim_hint_of_ty,
 };

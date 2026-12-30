@@ -23,6 +23,9 @@ break programs.
   and goes on after `resume` as well: a million `control` operations whose arms
   have work to do afterwards take 0.31 s instead of 1.25 s. See
   [what runs as native code](docs/src/content/docs/handbook/vm-tiers.md#what-runs-as-native-code-and-what-stays-interpreted).
+- `flick prove` proves a contract whose function calls a helper that builds or
+  takes apart a data type of its own. Before, it knew only the types that the
+  function or its clauses name, and refused the rest with `FLICK-T082`.
 - [`flick agent context`](docs/src/content/docs/reference/agents.md) prints
   the signatures, types, effects and direct dependencies of a module or of one
   declaration, without the bodies. It answers in a project with errors too and
