@@ -1,0 +1,36 @@
+/// What another module may do with a machine, and what it may not.
+module App.Client exposing (bytes, finished, forged, lied, made, plan, reversed)
+
+import App.Upload as Upload
+import Machine
+
+plan : Upload.Path "Writing" "Publishing"
+let plan = Machine.then_ Upload.paths.writing_seal Upload.paths.sealed_publish
+
+bytes : Upload.State -> Int
+let bytes state = (Machine.observe Upload.model state).bytes
+
+reversed : Upload.Path "Sealed" "Sealed"
+let reversed = Machine.then_ Upload.paths.sealed_publish Upload.paths.writing_seal
+//                                                       ^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-T003 `"Writing"` is not `"Publishing"`
+
+lied : Upload.Path "Writing" "Published"
+let lied = Upload.paths.writing_seal
+//         ^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-T003 `"Sealed"` is not `"Published"`
+
+made : Upload.State
+let made = Upload.State Upload.Sealed { bytes = 9 }
+//         ^^^^^^^^^^^^ FLICK-T001 `Upload.State` is a type
+
+forged : Upload.State -> Bool
+let forged state =
+  match Machine.step Upload.model state Upload.Confirmed with
+//                                      ^^^^^^^^^^^^^^^^ FLICK-R004 does not export `Confirmed`
+  | Machine.Accepted _ _ -> true
+  | Machine.Rejected _ -> false
+
+finished : Upload.State -> Bool
+let finished state =
+  match Upload.complete state with
+//      ^^^^^^^^^^^^^^^ FLICK-R004 does not export `complete`
+  | _ -> true

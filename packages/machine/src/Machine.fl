@@ -1,7 +1,22 @@
-/// What a `machine` block decides, as values. The block gives the types of
-/// one machine and the pure functions that decide its inputs; nothing here
-/// runs an effect.
-module Machine exposing (Decision(..), Refusal(..))
+/// What a `machine` block decides, as values, and the machine itself as one:
+/// a `Model` for code that takes any machine, and a `Path` of requests from
+/// one of its states to another. Nothing here runs an effect.
+module Machine exposing (
+  Decision(..),
+  Model,
+  Path,
+  Refusal(..),
+  Walk(..),
+  initial,
+  make,
+  map_command,
+  map_view,
+  observe,
+  request,
+  step,
+  then_,
+  walk,
+)
 
 /// What a machine makes of an input. A refused one has no next state: the
 /// caller keeps the state it has.
@@ -13,3 +28,99 @@ type Decision state command reason = Accepted state (List command) | Rejected (R
 /// rule refuses it for a reason of its own.
 type Refusal reason = Unhandled | GuardFailed | Terminal | Denied reason
   deriving Show
+
+/// A machine: where it starts, how it decides an event and what it shows of
+/// a state. A `machine` block gives its own as `model`.
+type Model state event command reason view =
+  | Model {
+    initial : state
+    step : state -> event -> Decision state command reason
+    observe : state -> view
+  }
+
+/// A machine written by hand. Tools that check a machine read the block of
+/// one, so they know nothing of this one.
+make :
+  {
+    initial : state
+    step : state -> event -> Decision state command reason
+    observe : state -> view
+  } ->
+  Model state event command reason view
+let make parts = Model parts
+
+/// The state the machine starts in.
+initial : Model state event command reason view -> state
+let initial (Model model) = model.initial
+
+/// Decides an event, as the `step` of the machine's own module.
+step : Model state event command reason view -> state -> event -> Decision state command reason
+let step (Model model) = model.step
+
+/// What the machine shows of a state.
+observe : Model state event command reason view -> state -> view
+let observe (Model model) = model.observe
+
+/// The machine with each of its commands changed: that of a part of a
+/// program, whose commands are cases of the program's own.
+map_command :
+  (command -> other) -> Model state event command reason view -> Model state event other reason view
+let map_command change (Model model) =
+  let decide state event =
+    match model.step state event with
+    | Accepted next commands -> Accepted next (List.map change commands)
+    | Rejected refusal -> Rejected refusal
+  Model { initial = model.initial; step = decide; observe = model.observe }
+
+/// The machine that shows less of a state, or shows it another way. Its
+/// decisions still read the whole state.
+map_view :
+  (view -> other) -> Model state event command reason view -> Model state event command reason other
+let map_view change (Model model) =
+  let seen state = change (model.observe state)
+  Model { initial = model.initial; step = model.step; observe = seen }
+
+/// Events that lead from the state named `start` to the one named `finish`
+/// when the machine accepts each of them. It is a plan: it holds no state,
+/// and nothing has happened yet.
+type Path state event (start : Symbol) (finish : Symbol) =
+  | Path {
+    starts : state -> Bool
+    events : List event
+  }
+
+/// The path of `events` from the states `starts` holds for. The names of its
+/// two ends are what the caller says they are; those in the `paths` of a
+/// block come from its rules.
+request : (state -> Bool) -> List event -> Path state event start finish
+let request starts events = Path { starts; events }
+
+/// One path, then the other, which starts where the first ends.
+then_ :
+  Path state event start middle -> Path state event middle finish -> Path state event start finish
+let then_ (Path first) (Path second) =
+  Path { starts = first.starts; events = List.append first.events second.events }
+
+/// Where a path led, with the commands the machine asked for on the way.
+/// `Stopped` has the state in which the machine refused an event, and
+/// `Elsewhere` is for a state that is not the start of the path.
+type Walk state command reason =
+  | Reached state (List command)
+  | Stopped state (List command) (Refusal reason)
+  | Elsewhere
+  deriving Show
+
+/// Takes the path from `state` as far as the machine accepts its events.
+walk :
+  Model state event command reason view ->
+  Path state event start finish ->
+  state ->
+  Walk state command reason
+let walk (Model model) (Path path) state =
+  let rec go at asked = fun
+    | [] -> Reached at asked
+    | [event, ...rest] ->
+      match model.step at event with
+      | Accepted next commands -> go next (List.append asked commands) rest
+      | Rejected refusal -> Stopped at asked refusal
+  if path.starts state then go state [] path.events else Elsewhere

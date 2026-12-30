@@ -11,6 +11,7 @@ use super::{Compiled, Definitions};
 use crate::iface::{Decl, Interface};
 use crate::types::{ModuleSignature, written};
 
+mod captures;
 mod identity;
 mod outcome;
 mod pairs;

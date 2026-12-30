@@ -107,7 +107,7 @@ pub mod command {
     }
 }
 pub use flick_plugin_macros::flick;
-pub use literal::{literal_text, string_value};
+pub use literal::{literal_text, snake, string_value};
 pub use metadata::{
     AttributeMeta, AttributeSpec, AttributeTarget, CaseTarget, DeriveTarget, HeadSpec,
     LiteralValue, PluginMetadata, Visibility,

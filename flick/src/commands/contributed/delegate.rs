@@ -22,6 +22,7 @@ use super::{descriptors, invocation, load, sources};
 use crate::args::GlobalArguments;
 use crate::backends::{self, Package, Selected, Tool};
 use crate::child::{self, Running};
+use crate::command::slashed;
 use crate::sources::FsHost;
 use crate::{report, toolchain};
 
@@ -432,12 +433,7 @@ pub(crate) fn doctor(
     }
     let root = project.map_or(cwd, |p| p.root.as_path());
     let sources = project
-        .and_then(|p| {
-            p.source_root()
-                .strip_prefix(&p.root)
-                .ok()
-                .map(inputs::slashed)
-        })
+        .and_then(|p| p.source_root().strip_prefix(&p.root).ok().map(slashed))
         .unwrap_or_default();
     let mut inv = Invocation {
         name: descriptor.name.clone(),

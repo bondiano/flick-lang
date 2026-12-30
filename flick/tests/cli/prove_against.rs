@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use crate::repository::{Repository, git};
 
+mod identity;
 mod reports;
 
 const CONFIG: &str = "schema-version = 1\n\n[project]\nkind = \"lib\"\n";

@@ -5,10 +5,14 @@
 //! type Command = …                  type Completion = …
 //! type Reason = …
 //! type State = State$Make Phase { bytes : Int }
+//! type View = { phase : Phase; bytes : Int }
 //! initial : State
-//! observe : State -> { phase : Phase; bytes : Int }
+//! observe : State -> View
 //! step : State -> Event -> Machine.Decision State Command Reason
 //! complete : State -> Completion -> Machine.Decision State Command Reason
+//! model : Machine.Model State Event Command Reason View
+//! type Path start finish = Machine.Path State Event start finish
+//! let paths = { writing_seal = (… : Path "Writing" "Sealed"); … }
 //! ```
 //!
 //! The constructor of `State` is a name only generated code writes. Rules
@@ -25,9 +29,9 @@ use flick_plugin::{
 use crate::part::{Case, Update};
 use crate::read::{Machine, Next, Outcome, Rule};
 
-const MAKE: &str = "State$Make";
+pub const MAKE: &str = "State$Make";
 const STATE: &str = "State$state";
-const PHASE: &str = "State$phase";
+pub const PHASE: &str = "State$phase";
 const INPUT: &str = "State$input";
 const DATA: &str = "State$data";
 /// The function, the type and the constructors of a machine with completions.
@@ -36,10 +40,10 @@ const EITHER: &str = "State$Input";
 const ASKED: &str = "State$Asked";
 const DONE: &str = "State$Done";
 
-struct Code<'a> {
-    block: &'a Block,
-    machine: &'a Machine,
-    b: Builder,
+pub struct Code<'a> {
+    pub block: &'a Block,
+    pub machine: &'a Machine,
+    pub b: Builder,
 }
 
 pub fn arena(block: &Block, machine: &Machine) -> Arena {
@@ -67,9 +71,10 @@ pub fn arena(block: &Block, machine: &Machine) -> Arena {
             "Why a rule refuses an input.",
         ),
         code.state(),
+        code.view(),
     ];
     decls.extend(code.initial());
-    decls.push(code.observe());
+    decls.extend(code.observe());
     let rules = code.rules();
     if machine.completions.is_empty() {
         decls.extend(code.decision("step", "Event", rules, STEP));
@@ -90,6 +95,8 @@ pub fn arena(block: &Block, machine: &Machine) -> Arena {
             decls.extend(code.decision(name, input, body, about));
         }
     }
+    decls.extend(code.model());
+    decls.extend(code.paths());
     let root = code.b.group(decls);
     code.b.finish(root)
 }
@@ -100,19 +107,19 @@ const COMPLETE: &str =
     "Decides what became of a command. Export it only to what runs the commands.";
 
 impl Code<'_> {
-    fn text(&self, token: Token) -> String {
+    pub fn text(&self, token: Token) -> String {
         self.block.text_of(token.span).to_owned()
     }
 
-    fn ty(&mut self, name: &str) -> NodeId {
+    pub fn ty(&mut self, name: &str) -> NodeId {
         self.b.ty(Ty::Name(name.into()))
     }
 
-    fn name(&mut self, name: &str) -> NodeId {
+    pub fn name(&mut self, name: &str) -> NodeId {
         self.b.expr(Expr::Name(name.into()))
     }
 
-    fn var(&mut self, name: &str) -> NodeId {
+    pub fn var(&mut self, name: &str) -> NodeId {
         self.b.pat(Pat::Var(name.into()))
     }
 
@@ -120,7 +127,7 @@ impl Code<'_> {
         self.b.at(span).expr(Expr::Hole(span))
     }
 
-    fn call(&mut self, function: &str, arguments: Vec<NodeId>) -> NodeId {
+    pub fn call(&mut self, function: &str, arguments: Vec<NodeId>) -> NodeId {
         let function = self.name(function);
         self.b.expr(Expr::Apply {
             function,
@@ -166,8 +173,9 @@ impl Code<'_> {
 
     fn state(&mut self) -> NodeId {
         let mut fields = vec![self.ty("Phase")];
-        if let Some(data) = &self.machine.data {
-            fields.push(self.b.at(data.ty).ty(Ty::Hole(data.ty)));
+        if self.machine.data.is_some() {
+            let data = self.data_fields();
+            fields.push(self.b.at(self.block.whole()).ty(Ty::Record(data)));
         }
         let decl = self.adt(
             "State",
@@ -214,7 +222,7 @@ impl Code<'_> {
         ]
     }
 
-    fn defined(&mut self, name: &str, params: Vec<NodeId>, body: NodeId) -> NodeId {
+    pub fn defined(&mut self, name: &str, params: Vec<NodeId>, body: NodeId) -> NodeId {
         self.b.at(self.block.whole()).decl(Decl::Let {
             name: name.into(),
             params,
@@ -245,14 +253,14 @@ impl Code<'_> {
         })
     }
 
-    fn observe(&mut self) -> NodeId {
+    fn observe(&mut self) -> [NodeId; 2] {
         self.b.at(self.block.whole());
         let mut fields = vec![Field {
             label: "phase".into(),
             value: self.name(PHASE),
         }];
         if let Some(data) = &self.machine.data {
-            for label in &data.labels {
+            for (label, _) in &data.fields {
                 let (record, label) = (self.name(DATA), self.text(*label));
                 let value = self.b.expr(Expr::Get {
                     record,
@@ -264,7 +272,14 @@ impl Code<'_> {
         let taken = self.taken();
         let body = self.b.expr(Expr::Record(fields));
         let held = self.defined("observe", vec![taken], body);
-        self.b.doc("What others may see of a state.", held)
+        let (state, view) = (self.ty("State"), self.ty("View"));
+        let ty = self.b.arrow(state, view);
+        let name = "observe".into();
+        let signature = self.b.decl(Decl::Signature { name, ty });
+        [
+            signature,
+            self.b.doc("What others may see of a state.", held),
+        ]
     }
 
     /// `name : State -> input -> Decision` with `body` over its parameters.

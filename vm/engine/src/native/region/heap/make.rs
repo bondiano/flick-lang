@@ -22,11 +22,11 @@ use super::emit::{
 use super::flat_items::emit_read_item;
 use super::found_items::emit_go_on;
 use super::joins::emit_append;
+use super::literals::emit_literal;
 use super::pattern_facts::is_covered;
 use super::patterns::emit_bindings;
-use super::strings::{
-    self, emit_join, emit_literal, emit_number, emit_return_after_bailout, emit_show,
-};
+use super::strings::{self, emit_join, emit_number, emit_return_after_bailout, emit_show};
+use super::texts::op;
 use super::{
     FN_ALLOC, FN_FLATTEN, FN_REUSE, FN_UNIQUE, MOST_FIELDS, bigs, builds, callbacks, reads, sorts,
     wide,
@@ -193,7 +193,7 @@ pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, instr: &Instr) -> bool {
 /// Emits `instr` if it is one on strings or lists.
 fn emit_text_or_list(em: &mut FnEmitter<'_, '_>, instr: &Instr) -> bool {
     match instr {
-        Instr::String { dst, value } => emit_literal(em, *dst, value),
+        Instr::String { dst, value } => emit_literal(em, *dst, op::LITERAL, value),
         Instr::HostIntrinsic {
             dst,
             kind: Intrinsic::Show,

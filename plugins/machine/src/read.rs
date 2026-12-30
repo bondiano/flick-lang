@@ -60,7 +60,8 @@ pub struct Data {
     pub word: Span,
     /// The type, a record.
     pub ty: Span,
-    pub labels: Vec<Token>,
+    /// The name and the type of each field.
+    pub fields: Vec<(Token, Span)>,
 }
 
 pub struct Machine {
@@ -218,17 +219,22 @@ fn data(part: Part<'_>, compiler: &mut dyn Compiler) -> Read<Data> {
     let Some(inner) = part.braced() else {
         return refuse("expected a record type, as `{ bytes : Int }`", ty);
     };
-    let labels: Vec<Token> = (inner.items(":").iter())
-        .filter_map(|item| item.tokens.first().copied())
-        .collect();
-    let phase = labels.iter().find(|l| part.text(**l) == "phase");
-    match phase {
-        Some(label) => refuse(
-            "`phase` is the state in what `observe` gives: name the field another way",
-            label.span,
-        ),
-        None => Ok(Data { word, ty, labels }),
+    let mut fields = Vec::new();
+    for item in inner.items(":") {
+        let label = item.tokens[0];
+        if part.text(label) == "phase" {
+            let message =
+                "`phase` is the state in what `observe` gives: name the field another way";
+            return refuse(message, label.span);
+        }
+        let field = item.with(&item.tokens[1..]);
+        let Some(field) = field.after(":") else {
+            return refuse("expected `:` and the type of the field", label.span);
+        };
+        let ty = field.parsed("a type", |start, end| compiler.parse_type(start, end))?;
+        fields.push((label, ty));
     }
+    Ok(Data { word, ty, fields })
 }
 
 fn rule(
@@ -307,7 +313,7 @@ fn check(block: &Block, machine: &Machine) -> Read<()> {
     let text = |token: Token| block.text_of(token.span);
     let mut found = Vec::new();
     let labels: Vec<&str> = (machine.data.iter())
-        .flat_map(|data| data.labels.iter().map(|l| text(*l)))
+        .flat_map(|data| data.fields.iter().map(|(label, _)| text(*label)))
         .collect();
     let updates = (machine.rules.iter()).flat_map(|rule| match &rule.outcome {
         Outcome::Accept {

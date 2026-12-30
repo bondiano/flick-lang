@@ -15,6 +15,7 @@ use flick_ir::{
 
 use super::super::load::HostFiles;
 use super::super::{Compiled, Definitions};
+use super::captures::without_hidden_row;
 use crate::api_diff::canonical;
 use crate::iface::{Decl, Export, Interface, Namespace};
 use crate::ir::NativeAlternative;
@@ -294,8 +295,14 @@ impl<'a> Side<'a> {
     fn type_of(&self, (module, name): &Key) -> Option<Vec<Export>> {
         let declarations = self.declarations(module)?;
         let found = declarations.find(Namespace::Type, name)?;
-        let all = once(found).chain(declarations.members(name));
-        Some(all.map(canonical).collect())
+        let all = once(found).chain(declarations.members(name)).cloned();
+        let compared = all.map(|mut export| {
+            if export.entity.namespace == Namespace::Constructor {
+                export.scheme = export.scheme.as_ref().map(without_hidden_row);
+            }
+            canonical(&export)
+        });
+        Some(compared.collect())
     }
 
     fn reads(&self, name: &Name) -> HashSet<Name> {

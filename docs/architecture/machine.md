@@ -1,7 +1,8 @@
-# Flat `machine` blocks (#2417, #924)
+# Flat `machine` blocks (#2417, #924, #925)
 
-Status: accepted for the flat form. The hierarchical form (#2419), the model
-API (#2418) and `spec` (#926) stay proposals.
+Status: accepted for the flat form, with the machine as a value and its paths.
+The hierarchical form (#2419), a checked description in the interface (#925)
+and `spec` (#926) stay proposals.
 
 The package `machine` gives one head. `machine Name { … }` declares states,
 events and rules, and expands to ordinary types and a pure `step`.
@@ -21,6 +22,10 @@ user's view. This page records why it is so and what is missing.
 | Data | A field a rule leaves out keeps its value. All new values are read from the old state. | #2417 §4 |
 | Commands | A list of values in source order. `step` runs none of them. | #2417 §4 |
 | Command results | `completion` declares another type, which only `complete` takes. An event cannot report that a command succeeded. | #2417 §3, #927 |
+| Machine as a value | `model : Machine.Model State Event Command Reason View` holds `initial`, `step` and `observe`. It has no way to a completion. `Machine.make` gives a hand-written one the same type, so having a `Model` proves nothing about its rules. | #2417 §3, §6 |
+| Paths | `Path "Writing" "Sealed"`: the ends are type-level strings, the names of the states. A type for each state would hide the module's own type of that name, and nested states have no such type: `"Active.Uncertain"` needs none. | #925 |
+| What a path is | Events and a test for its first state. It holds no state, command or right to confirm one. `walk` keeps the state in which an event was refused. | #925 |
+| Path names | `paths.writing_seal`: one record with a field for each rule that accepts an event. Two words in a name are never a keyword, as `error` or `import` would be. | |
 | Arithmetic | That of Flick's `Int`, which wraps. The block adds no checks. The fixture compares by subtraction and covers both limits. | [numeric policy](../backends/numeric-policy.md) |
 
 ## Expansion
@@ -28,14 +33,16 @@ user's view. This page records why it is so and what is missing.
 ```text
 Phase, Event, Command, Reason    a type for each clause, or an alias of Never
 State = State$Make Phase data    its constructor is not a name users can write
-initial, observe
+View, initial, observe
 step                             match state with | Terminal… | (phase, event) -> rule | _ -> Unhandled
 Completion, complete             only with a `completion` clause
+model                            Machine.make { initial; step; observe }
+Path, paths                      a request for each rule that accepts an event
 ```
 
 With completions, `step` and `complete` share one private function over the
-sum of both inputs. The SDK lets a piece of the user's code stand in the
-expansion once, and the word `data` is such a piece.
+sum of both inputs. The SDK lets an expression of the user stand in the
+expansion once.
 
 The user's patterns and expressions keep their places, so the type checker
 reports a wrong payload or an effectful guard inside the block. What it could
@@ -69,19 +76,24 @@ name: it knows no such clause.
 
 | Gap | Example | Now |
 | - | - | - |
-| A hole stands in the expansion once | `data` is read by each guard and each update of `step` and of `complete` | one private function decides both inputs |
+| An expression stands in the expansion once | the guards and updates are read by `step` and by `complete` | one private function decides both inputs |
 | User code sees no generated name | `data.bytes` in a guard | the clause word `data` is bound as the user's own pattern |
 | No opaque declaration | `State` | the module exposes `State` without `(..)`; the constructor has a name users cannot write |
-| No facts after checking | whether a guard terminates, the paths a verifier needs | nothing; #925 needs them |
+| Facts after checking are types and calls, not bodies | what a guard computes, which a verifier needs | nothing; the compiler has to read the checked code itself (#925) |
 
 ## Evidence
 
 - `tests/run/machine/upload.fl`: the `Upload` of #2417. An oracle written as a
   table of the issue decides 26 states against 13 events and 5 completions,
-  468 pairs. It runs on JS, Go, the VM, Flick's own runtime and the reference
-  model with the same output.
+  468 pairs, and the 338 of events again through `model`. Paths reach their
+  end, stop at a false guard with the state kept, and refuse another start. It
+  runs on JS, Go, the VM, Flick's own runtime and the reference model with the
+  same output.
 - `tests/check/fail/machine/`: duplicate and terminal rules, wrong payloads,
   an effectful guard.
+- `tests/check/projects/machine/`: another module joins paths and reads a
+  state. A reversed path, a false end, a made-up state, a completion sent as an
+  event and a call of `complete` are errors.
 - `plugins/machine/tests/expand.rs`: the expansion, each refusal, the layout.
 
 ## Reference model and Lean
