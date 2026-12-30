@@ -6,25 +6,17 @@ break programs.
 
 ## Unreleased
 
-- On Go [local arrays](docs/src/content/docs/reference/regions.md#local-arrays)
-  keep numbers and `Bool` in their own width: 1024 `UInt8` take 1 KB, not 16.
-  A loop over a `BufferPool` slot allocates nothing. `FLICK_MEMORY=a.json`
-  logs a run for `--memory-report`. JS packs 40 or more numbers.
-- Release builds for the VM copy a generic function for each instance, so
-  native code sorts a list of records or tuples itself: 200,000 pairs take
-  0.1 s instead of 6.0 s. Debug builds, the REPL and the browser still pass
-  dictionaries.
-- On the VM, `==` on constructors without fields, as in `color == Red`, no longer
-  makes texts of their names: it is 3 times faster interpreted and 8 times in
-  native code. Native code makes the object of a text or `BigInt` literal at most
-  twice in a call: a loop that puts records with a literal into a list takes 27 ns
-  for each instead of 47.
-- Native code of the VM runs the arms of operations declared without `control`
-  itself: a million of them take 0.36 s instead of 0.80 s, and 0.15 s instead
-  of 1.28 s with the state in a `Ref`. It installs handlers
-  and goes on after `resume` as well: a million `control` operations whose arms
-  have work to do afterwards take 0.31 s instead of 1.25 s. See
-  [what runs as native code](docs/src/content/docs/handbook/vm-tiers.md#what-runs-as-native-code-and-what-stays-interpreted).
+What changes in the VM, in its native code and for Rust hosts that embed it is
+in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
+
+- On Go a [local array](docs/src/content/docs/reference/regions.md#local-arrays)
+  keeps numbers and `Bool` in their own width: 1024 `UInt8` take 1 KB, not 16,
+  and 16,384 reads or writes 0.02 ms, not 2.4 to 5. A release build for JS does
+  so for 40 or more numbers of up to 4 bytes: 1 KB, not 8.
+- On Go a loop over a lent slot of a
+  [`BufferPool`](docs/src/content/docs/reference/regions.md) allocates nothing
+  and is 2 to 3 times faster. A lease that was returned is refused when it is
+  returned again, also after its slot was lent to another holder.
 - [`flick prove --against <rev>`](docs/src/content/docs/handbook/verified-refactoring.md)
   proves that a function accepts, promises and returns what it did in a Git
   revision, or names an input that differs.
@@ -60,10 +52,6 @@ break programs.
   `@specialize pure "symbol"`, and `@native pure "…" when js` replaces only the
   pure implementation of a function. See
   [foreign functions](docs/src/content/docs/reference/ffi.md#specializing-foreign-functions).
-- The VM leaves no objects behind when a program runs out of fuel or memory in
-  a record update, a finalizer, a handler of a failure, a generator, a fold
-  over a `HashRing` or `Trie`, or a function such as `List.unzip`. The leak
-  report of the Engine counted nothing in such runs; now it does.
 - A project's module and an official one may have the same path. They are
   [two modules](docs/src/content/docs/reference/modules.md#imports):
   `import Duration` names the project's and `import std.Duration` the one of
@@ -109,9 +97,6 @@ break programs.
   refused such a call for JavaScript and Go. The new example
   [`quantities`](examples/quantities/README.md) keeps units and temperatures
   apart this way.
-- Native code of the VM calls the right function in a loop whose body picks
-  one of several, as in `let apply = if doubles then (* 2) else other`. It
-  could call the first of them on every turn. 0.5.0 has this error too.
 - `deriving Schema`, `Url` or `Form` for a type that names a cyclic alias, as
   `type alias Row = { size : Row }`, is reported as an error. It crashed the
   compiler; 0.5.0 crashes too.
@@ -120,66 +105,8 @@ break programs.
 - Checking a function between type-level lists whose rest is a type variable,
   as in `Tag (Onto 150 rest)`, takes time in proportion to their length. 60
   such functions took 74 seconds and now take half a second.
-- Native code of the VM works on the
-  [objects of its heap](docs/src/content/docs/reference/vm.md) in place, also
-  in the browser. It no longer copies arguments and results, and the 64 MiB it
-  could use before are not a limit any more. `flick_vm::sandbox` therefore has
-  no `NATIVE_REGION_ARENA_LIMIT`.
-- Functions that raise typed errors, catch them with `try` or compute with
-  `BigInt` also run as native code of the VM.
-- So do functions that read and write `Ref`, and the loops of functions that
-  perform effects, when the turns of a loop perform none. The
-  [handbook](docs/src/content/docs/handbook/vm-tiers.md) lists what stays
-  interpreted.
-- The VM keeps a list of any length in one block of its heap, so native code
-  works on long lists too. It left those of more than 65,533 items to the
-  interpreter.
-- A program in an `.fvm` image runs as fast as from its source. The branches of
-  a loop and `List.get` with `Option.with_default` were slower in an image.
 - The playground loads 180 KB less: the VM in the browser is 1.3 MB smaller, a
   sixth of its size.
-- The VM makes native code only for functions that something still calls. Almost
-  half of them had become a part of their callers.
-- Where native code of the VM cannot go on, the interpreter continues from the
-  same place. It used to run the whole call again.
-- A task that computes runs as native code of the VM while others wait for their
-  turn. It used to go to the interpreter as soon as there was another task.
-- The VM compiles native code on up to four threads, so programs reach it
-  sooner. The first build with a backend is quicker too: on a machine with 32
-  cores, preparing the JavaScript backend takes 0.7 seconds instead of 7.4.
-- Comprehensions and `List.map` run as native code of the VM.
-- `flick run --target vm`, `flick test --target vm` and `flick-vm run` start at
-  once and compile native code only for a program that runs for long. A function
-  also runs as native code up to the first thing that native code does not cover,
-  as when one rare branch of it prints.
-  So does a function given to `List.fold_left`, `List.sort_by` and the like when
-  the code that calls them is interpreted.
-- A loop of a VM program that leaves native code every few turns, as to print,
-  goes back to native code after each time. It used to stay interpreted unless
-  it had run natively for long: with 32 turns in between it is four times faster.
-- A task that a session runs in steps, as under the debugger, can be paused in a
-  long native loop. It only came back at the end of the loop. After a hot swap
-  such a task gets native code again. It used to stay interpreted.
-- On the VM, a loop that keeps a hash or flags in a variable with `Int.bit_xor`,
-  `Int.shift_left` and the like runs in native code to its end. It used to go on
-  in the interpreter.
-- On the VM, `List.set` changes a list in place when nothing else has it. It
-  used to copy the list each time. `List.map` does so too, with the list and the
-  records in it: a pass over 10,000 rows makes no new objects for them and is
-  four times faster.
-- On the VM, a list of records, of tuples or of values of a type with one
-  constructor [keeps their fields side by side](docs/src/content/docs/handbook/vm-tiers.md),
-  without an object for each item, if an item has up to 8 fields and none of
-  them is a `Ref`. 10,000 rows are 25 objects in all and were 20,025. Native
-  code reads and changes the fields in the list: a pass that changes a field of
-  each row and sums them up is twice as fast, and a loop that reads a field of an
-  item found by `List.at` 1.7 times. Sorting 10,000 rows by a field is 1.5 times
-  faster, and they take 0.8 MB instead of 1.2. `List.set` with a new record is 1.25
-  times slower, and interpreted code that goes through such a list up to 1.2 times.
-- On the VM, native code calls a function that `List.fold_left`, `List.map` and
-  the like are given directly when it is known there, with both arguments at
-  once in a fold. A fold over numbers is 2.9 times faster. A call with an `if`
-  in an argument makes no closures any more.
 - [`Stream.Keyed`](docs/src/content/docs/reference/ui.md) keeps the rows a
   query selects, their count and their totals up to date from changes of
   single rows, without reading the others again. `Atom.keyed` shows such a
@@ -189,11 +116,8 @@ break programs.
   [one loop](docs/src/content/docs/reference/codegen.md), without building it.
 - Set a release optimization goal per function with
   [`@optimize(speed)`, `@optimize(size)` or `@optimize(none)`](docs/src/content/docs/reference/syntax.md#optimization-goals).
-- A Rust host that embeds the VM can take the
-  [lease of a buffer pool slot](docs/src/content/docs/reference/vm.md#rust-embedding-api-flick_vmembed)
-  and work with the slot by itself. The slot stays taken until
-  `complete_lease`, also when the program stops waiting or closes the arena.
-  `EmbedValue` and `EmbedError` have a new variant each.
+- The first build with a backend is quicker: on a machine with 32 cores,
+  preparing the JavaScript backend takes 0.7 seconds instead of 7.4.
 - The playground answers its first check about 10 times sooner: its worker
   loads the checked interfaces of the built-in modules beside the compiler
   instead of checking those modules on every visit.
@@ -250,18 +174,8 @@ break programs.
   [`FLICK-P013`](docs/src/content/docs/reference/errors/flick-p013.md).
 - `flick check` no longer hangs on a type whose argument doubles on each level,
   as in `type Nest a = Leaf a | More (Nest (a, a))`.
-- The VM no longer stops on a list of exactly 65,534 items, or overwrites the
-  object after it.
-- The VM compares values nested deeper than its stack, such as a chain of
-  50,000 links, instead of crashing. This also holds for the list functions
-  of `std` over such values and for a deep value that a program returns.
 - In the browser REPL, Stop works for a phrase sent right after another one was
   stopped. The button could stay off, and the phrase could end by itself.
-- On the VM, `timeout` stops a task that computes without a pause, also when
-  its code already runs natively. Such a task could hang the program.
-- The VM frees what a layer gives when the program also answers the same
-  operation in a `try`. Before, each `Layer.run` left an object in memory, so
-  a long-running program grew.
 - The Wasm target builds programs that compare values by a derived `Eq` of
   their own types, or a record or tuple whose field type has its own `Eq`.
   They were [`FLICK-P012`](docs/src/content/docs/reference/errors/flick-p012.md).
@@ -274,7 +188,6 @@ break programs.
   `fun range -> first range` passed.
 - `Pool.use` takes a function that computes with a lent copy, as in
   `Pool.use (fun text -> String.length text + 1) pool`. It was `FLICK-G001`.
-
 - **Breaking:** `Buffer.slice`, `Buffer.Local.fill` and `Buffer.Local.copy`
   say why they refuse a range: they return a `Result` with a
   [`Buffer.RangeError`](docs/src/content/docs/reference/buffers.md) instead of
