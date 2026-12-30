@@ -35,7 +35,7 @@ pub(super) fn stage(file: &Artifact) -> Option<Stage> {
 
 /// The identity of a program an engine loads from several files: the paths of
 /// its modules and of the manifest of its build with their hashes. The program
-/// computes the same for its memory log (`runtime/src/rt/memory_log.ts`).
+/// computes the same for its memory log (`runtime/src/rt/runner/memory.ts`).
 pub(super) fn modules(artifacts: &[Artifact]) -> String {
     let mut files: Vec<_> = (artifacts.iter())
         .filter(|file| {
