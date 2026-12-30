@@ -1,7 +1,7 @@
 //! `flick spec` on a machine of a package: what it says, and its exit codes.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use crate::common::{flick_in, project};
@@ -58,8 +58,8 @@ fn said(out: &Output) -> String {
     format!("{out}{err}")
 }
 
-#[test]
-fn spec_checks_a_machine_of_a_package() {
+/// A package with the machine and one with its rules, in directories of `name`.
+fn shop_and_app(name: &str) -> [PathBuf; 2] {
     let lib = "schema-version = 1\n\n[project]\nkind = \"lib\"\n\n";
     let packages = concat!(
         crate::official_packages!(),
@@ -68,14 +68,14 @@ fn spec_checks_a_machine_of_a_package() {
         "\"\n"
     );
     let shop = project(
-        "cli_spec/shop",
+        &format!("{name}/shop"),
         &[
             ("flick.toml", &format!("{lib}{packages}")),
             ("src/Shop/Door.fl", DOOR),
         ],
     );
     let app = project(
-        "cli_spec/app",
+        &format!("{name}/app"),
         &[
             (
                 "flick.toml",
@@ -84,14 +84,31 @@ fn spec_checks_a_machine_of_a_package() {
             ("src/App/Rules.fl", RULES),
         ],
     );
-    let run = |dir: &Path, args: &[&str], code: i32, parts: &[&str]| {
-        let out = flick_in(dir, args);
-        let text = said(&out);
-        assert_eq!(out.status.code(), Some(code), "{args:?}: {text}");
-        for part in parts {
-            assert!(text.contains(part), "{args:?}: no `{part}` in\n{text}");
-        }
-    };
+    [shop, app]
+}
+
+/// The package publishes the model of the machine, all of which can be checked.
+fn publish(shop: &Path) -> PathBuf {
+    let door = shop.join("src/Shop/Door.fl");
+    let known = DOOR
+        .replace("otherwise reject", "otherwise reject\n  publish model")
+        .replace("List.any (== data.visits) [1]", "data.visits == 1");
+    fs::write(&door, known).expect("write");
+    door
+}
+
+fn run(dir: &Path, args: &[&str], code: i32, parts: &[&str]) {
+    let out = flick_in(dir, args);
+    let text = said(&out);
+    assert_eq!(out.status.code(), Some(code), "{args:?}: {text}");
+    for part in parts {
+        assert!(text.contains(part), "{args:?}: no `{part}` in\n{text}");
+    }
+}
+
+#[test]
+fn spec_checks_a_machine_of_a_package() {
+    let [shop, app] = shop_and_app("cli_spec");
 
     // the package keeps its rules
     run(
@@ -141,8 +158,13 @@ fn spec_checks_a_machine_of_a_package() {
     let verify = ["spec", "verify", "Once"];
     let unknown = ["unknown   one visit", "Door.fl:", "cannot check `List."];
     run(&app, &verify, 1, &unknown);
-    let known = open.replace("List.any (== data.visits) [1]", "data.visits == 1");
-    fs::write(&door, known).expect("write");
+}
+
+#[test]
+fn spec_verify_searches_the_machine_of_a_package() {
+    let [shop, app] = shop_and_app("cli_spec_verify");
+    publish(&shop);
+    let verify = ["spec", "verify", "Once"];
     let states = "3 states, 3 steps, the furthest state 2 from the start";
     run(&app, &verify, 0, &["verified  one visit", states]);
     let broken = [
@@ -163,4 +185,37 @@ fn spec_checks_a_machine_of_a_package() {
     run(&app, &["spec", "verify"], 0, &bounded);
     let finite = ["spec", "verify", "--require", "finite"];
     run(&app, &finite, 1, &["1 passed, 1 failed"]);
+}
+
+#[test]
+fn spec_replay_repeats_what_was_found() {
+    let [shop, app] = shop_and_app("cli_spec_replay");
+    let door = publish(&shop);
+    let file = app.join("found.json");
+    let out = flick_in(&app, &["spec", "verify", "--json", "Once"]);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    fs::write(&file, &out.stdout).expect("write");
+    let replay = ["spec", "replay", "found.json"];
+    run(
+        &app,
+        &replay,
+        0,
+        &["same  Once: one visit", "1 the same, 0 not"],
+    );
+    let changed = fs::read_to_string(&door).expect("read");
+    fs::write(&door, changed.replace("visits < 1", "visits <= 0")).expect("write");
+    let stale = "the machine is not the one that was checked";
+    run(
+        &app,
+        &replay,
+        1,
+        &["FAIL  Once: one visit", stale, "0 the same, 1 not"],
+    );
+    fs::write(&file, "{}").expect("write");
+    run(
+        &app,
+        &replay,
+        2,
+        &["cannot replay `found.json`: no `flick-evidence` file"],
+    );
 }

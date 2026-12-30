@@ -3,13 +3,18 @@
 //! a rule of [`flick_spec::Machine`] applied to values.
 
 mod inputs;
+mod record;
 mod scenario;
 mod search;
 mod spec;
 mod text;
 
 pub use inputs::Given;
+pub use record::{
+    Assumption, At, Claim, Evidence, Form, Graph, Moment, Record, Report, Sample, Statement,
+    Step as Taken, Subject, Tool,
+};
 pub use scenario::{Answer, Occurrence, Run, Verdict, run};
-pub use search::{Finding, Search, Stop, replays, search};
+pub use search::{Finding, Search, Stop, search};
 pub use spec::{Domain, Expected, Property, Rule, Scenario, Spec, Step, spec};
 pub use text::Shown;

@@ -70,6 +70,8 @@ out of a terminal state, an unknown state, event or field, a missing clause.
 | States that are one | Equal terms of the whole state, not of what `observe` shows. The text of a state only finds the ones to compare. | #926 |
 | `verified` | No limit was met, no code was unknown, and every field had all values of its type. The values are listed for `Bool`, `Unit`, tuples, closed records and types that do not hold themselves. The constructors of a type that hides them are listed too: more values than there are cannot hide a fault. | #926 |
 | Completions in a search | Each in every state, with no regard to the commands that were asked for. What holds then, holds for those that do arrive; a counterexample may need an environment that never is. Models of an environment are not in a spec yet. | #926, #2426 |
+| What a file establishes | Its kind of evidence, with no field for success. A reader checks the form and what contradicts itself; only a replay on the project shows that it is true. Inputs of a file are checked against their types before the machine gets them. | #2431 |
+| Identity of a property | A digest of the term that its condition gives for unknown values, so names and layout are no part of it and helpers are. A condition that no such term says, as one with a pattern of a list, has the digest of its whole spec. | #2431 |
 | A machine of a package | Only after `publish model`; the command names what is missing. | #925 |
 
 ## Expressions
@@ -130,6 +132,9 @@ name: it knows no such clause.
 - `flick-core/tests/compiler/searches.rs`: four wrong machines that a search
   finds, each limit, a complete and an incomplete domain, a sum that wraps
   around, and two states that look alike. Each counterexample is run again.
+- `flick-core/tests/compiler/records.rs`: two runs leave one file; what makes a
+  claim stale and what does not; files a reader refuses; counterexamples that a
+  replay shows to be false.
 - `flick/tests/cli/spec_command.rs`: the command on a machine of a package.
 
 ## Reference model and Lean

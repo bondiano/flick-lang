@@ -150,6 +150,61 @@ fn made(machine: &Machine, ty: &TypeRef) -> Option<Vec<(Con, Vec<TypeRef>)>> {
         .collect()
 }
 
+/// Whether a term from a file is a value of the type. A type that this does
+/// not know has none.
+pub fn fits(machine: &Machine, ty: &TypeRef, term: &Term) -> bool {
+    match (&**ty, term) {
+        (IrType::Named { module, name, .. }, Term::Lit(lit)) => {
+            module == "Prelude" && *name == literal(lit)
+        }
+        (IrType::Named { module, name, args }, Term::List(items)) => {
+            module == "Prelude"
+                && name == "List"
+                && args.len() == 1
+                && items.iter().all(|item| fits(machine, &args[0], item))
+        }
+        (IrType::Named { .. }, Term::Con(con, fields)) => {
+            let made = made(machine, ty).unwrap_or_default().into_iter();
+            let mut of = made.filter(|(made, _)| made == con).map(|(_, types)| types);
+            of.next().is_some_and(|types| {
+                let mut each = types.iter().zip(fields);
+                types.len() == fields.len() && each.all(|(ty, field)| fits(machine, ty, field))
+            })
+        }
+        (IrType::Tuple(types), Term::Tuple(items)) => {
+            let mut each = types.iter().zip(items);
+            types.len() == items.len() && each.all(|(ty, item)| fits(machine, ty, item))
+        }
+        (IrType::Record { fields, tail: None }, Term::Record(given)) => {
+            let value = |label: &str| given.iter().find(|(given, _)| given == label);
+            fields.len() == given.len()
+                && (fields.iter())
+                    .all(|(label, ty)| value(label).is_some_and(|(_, v)| fits(machine, ty, v)))
+        }
+        _ => false,
+    }
+}
+
+/// The type of a literal, by its name in `Prelude`.
+const fn literal(lit: &Lit) -> &'static str {
+    match lit {
+        Lit::Int(_) => "Int",
+        Lit::Int8(_) => "Int8",
+        Lit::Int16(_) => "Int16",
+        Lit::Int64(_) => "Int64",
+        Lit::UInt8(_) => "UInt8",
+        Lit::UInt16(_) => "UInt16",
+        Lit::UInt32(_) => "UInt32",
+        Lit::UInt64(_) => "UInt64",
+        Lit::Float(_) => "Float",
+        Lit::Float32(_) => "Float32",
+        Lit::BigInt(_) => "BigInt",
+        Lit::String(_) => "String",
+        Lit::Bool(_) => "Bool",
+        Lit::Unit => "Unit",
+    }
+}
+
 /// Every value of a type, or none where they have no end or are too many.
 /// `within` are the types that this one is a part of.
 ///

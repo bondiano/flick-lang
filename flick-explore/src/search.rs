@@ -6,8 +6,10 @@
 use std::collections::HashMap;
 
 use flick_spec::{Channel, Con, Decision, Machine, Place, Reader, Term, Unsupported};
+use sha2::{Digest, Sha256};
 
 use crate::inputs::{Given, inputs};
+use crate::record::digest;
 use crate::scenario::{Answer, Occurrence, undecided};
 use crate::spec::{Property, Rule, Spec};
 
@@ -29,6 +31,8 @@ pub struct Search {
     /// The number of steps to the furthest state.
     pub depth: usize,
     pub stop: Stop,
+    /// The digest of all states and steps in their order.
+    pub graph: String,
 }
 
 /// Why a search ended.
@@ -102,6 +106,7 @@ struct Searcher<'m, 'r, 'a> {
     /// compared.
     known: HashMap<String, Vec<usize>>,
     steps: usize,
+    graph: Sha256,
     /// The first code that kept a decision from being known.
     gap: Option<Unsupported>,
 }
@@ -122,6 +127,7 @@ pub fn search(machine: &Machine, reader: &mut Reader<'_>, spec: &Spec) -> Search
         nodes: Vec::new(),
         known: HashMap::new(),
         steps: 0,
+        graph: Sha256::new(),
         gap: None,
     };
     let (stop, rest) = match limits(spec) {
@@ -152,6 +158,7 @@ pub fn search(machine: &Machine, reader: &mut Reader<'_>, spec: &Spec) -> Search
         steps: searcher.steps,
         depth: searcher.nodes.last().map_or(0, |node| node.depth),
         stop,
+        graph: format!("{:x}", searcher.graph.finalize()),
     }
 }
 
@@ -213,8 +220,11 @@ impl Searcher<'_, '_, '_> {
             commands,
         };
         self.check(false, &shown, Some(&edge));
-        let same = self.known.get(&state.to_string());
-        if same.is_some_and(|same| same.iter().any(|&i| self.nodes[i].state == state)) {
+        let same = self.known.get(&state.to_string()).into_iter().flatten();
+        let same = same.copied().find(|&i| self.nodes[i].state == state);
+        let to = same.unwrap_or(self.nodes.len());
+        (self.graph).update(format!("{} {} {to}\n", edge.node, edge.input));
+        if same.is_some() {
             return Ok(());
         }
         if self.nodes.len() >= states {
@@ -226,6 +236,7 @@ impl Searcher<'_, '_, '_> {
 
     fn reach(&mut self, state: Term, shown: Term, from: Option<Edge>) {
         self.check(true, &shown, from.as_ref());
+        self.graph.update(digest(&state));
         let known = self.known.entry(state.to_string()).or_default();
         known.push(self.nodes.len());
         let before = from.as_ref().map(|edge| self.nodes[edge.node].depth);
@@ -312,7 +323,7 @@ impl Searcher<'_, '_, '_> {
 }
 
 /// What a property of a step gets of it.
-fn asked(property: &Property, step: &Occurrence) -> Vec<Term> {
+pub fn asked(property: &Property, step: &Occurrence) -> Vec<Term> {
     let con = Con {
         module: property.module.clone(),
         ty: "Input".into(),
@@ -332,46 +343,4 @@ fn asked(property: &Property, step: &Occurrence) -> Vec<Term> {
         step.after.clone(),
         Term::List(commands),
     ]
-}
-
-/// Whether the machine still does what a counterexample says, and the
-/// property still does not hold at its end.
-pub fn replays(
-    machine: &Machine,
-    reader: &mut Reader<'_>,
-    property: &Property,
-    way: &[Occurrence],
-) -> bool {
-    let mut state = machine.initial.clone();
-    let Ok(mut shown) = machine.show(&state) else {
-        return false;
-    };
-    let mut last = None;
-    for step in way {
-        if step.before != shown {
-            return false;
-        }
-        let decided = machine.decide(step.channel, &state, &step.input);
-        let Ok(Decision::Accepted {
-            state: next,
-            commands,
-        }) = decided
-        else {
-            return false;
-        };
-        let Ok(after) = machine.show(&next) else {
-            return false;
-        };
-        if after != step.after || step.answer != Answer::Accepted(commands.clone()) {
-            return false;
-        }
-        last = Some(step);
-        (state, shown) = (next, after);
-    }
-    let (holds, given) = match (&property.rule, last) {
-        (Rule::Always(holds), _) => (holds, vec![shown]),
-        (Rule::Each(holds), Some(step)) => (holds, asked(property, step)),
-        (Rule::Each(_), None) => return false,
-    };
-    reader.holds(holds, given).as_bool() == Some(false)
 }

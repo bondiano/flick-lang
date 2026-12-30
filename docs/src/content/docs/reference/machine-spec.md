@@ -151,6 +151,7 @@ the machine has added past the largest `Int`.
 | - | - |
 | `flick spec test [names]` | runs the scenarios of the specs named, or of all in the project |
 | `flick spec verify [names]` | searches for a state or a step that breaks an invariant |
+| `flick spec replay <file>` | checks that what `verify --json` wrote is still so |
 | `flick spec check [names]` | lists the code of the machines that cannot be checked, and runs nothing |
 
 A scenario that does not pass shows its line and every input before it:
@@ -169,6 +170,35 @@ UploadRules in App.UploadRules
 
 The exit code is 0 when all passed, 1 when something did not, and 2 when the
 project does not compile or has no such spec.
+
+## Keeping what was found
+
+`flick spec verify --json > found.json` writes a record of each invariant. The
+exit code is the one of `verify`. A record has two parts:
+
+- `claim` says what it is about: digests of the machine and of the condition,
+  the version of their meaning, and what is assumed. Moving or renaming code
+  keeps the digests. A change of a guard, of a helper or of the condition does
+  not.
+- `evidence` says what was done, by its `kind`:
+
+| Kind | Has |
+| - | - |
+| `finite-graph` | the size and a digest of the states and steps, which are all there are |
+| `bounded-search` | the same, with `max-depth` where it ended the search, and the values that `sampled` fields got |
+| `counterexample` | each step with its number, input, transition, commands and the state before and after |
+| `inconclusive`, `unsupported`, `error` | why nothing is known |
+
+No field says that a check passed, since a file can say anything.
+`flick spec replay found.json` compares the claims with the project as it is
+and then does the checks again: it runs the steps of a counterexample, and
+repeats a search. A record is `same`, or the command says what is not. A file of
+another version, with an unknown field or with parts that contradict one another
+is refused with exit code 2.
+
+A search takes it that any outcome of any command may come in any state, as
+`any-completion-any-time` says. A counterexample may need an outcome that never
+comes there.
 
 ## In an editor
 
