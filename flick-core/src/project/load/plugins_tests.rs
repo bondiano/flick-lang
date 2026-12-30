@@ -27,6 +27,8 @@ mod domain;
 #[cfg(feature = "contracts")]
 mod equality;
 mod forms;
+#[cfg(feature = "contracts")]
+mod helper_types;
 mod invariants;
 mod loaded;
 mod metadata;

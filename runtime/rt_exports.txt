@@ -506,6 +506,9 @@
 @flick-lang/runtime/core/index listTake
 @flick-lang/runtime/core/index listUnzip
 @flick-lang/runtime/core/index listZip
+@flick-lang/runtime/core/index localArrayFromList
+@flick-lang/runtime/core/index localArrayMake
+@flick-lang/runtime/core/index localArrayToList
 @flick-lang/runtime/core/index map2Eff
 @flick-lang/runtime/core/index mapEff
 @flick-lang/runtime/core/index markInert
@@ -699,6 +702,9 @@
 @flick-lang/runtime/core/list optionMap2
 @flick-lang/runtime/core/list resultMap2
 @flick-lang/runtime/core/list validationMap2
+@flick-lang/runtime/core/local_array localArrayFromList
+@flick-lang/runtime/core/local_array localArrayMake
+@flick-lang/runtime/core/local_array localArrayToList
 @flick-lang/runtime/core/owned_array ownedArrayAsSlice
 @flick-lang/runtime/core/owned_array ownedArrayBackingId
 @flick-lang/runtime/core/owned_array ownedArrayFromList
@@ -1247,6 +1253,9 @@
 @flick-lang/runtime/rt listTake
 @flick-lang/runtime/rt listUnzip
 @flick-lang/runtime/rt listZip
+@flick-lang/runtime/rt localArrayFromList
+@flick-lang/runtime/rt localArrayMake
+@flick-lang/runtime/rt localArrayToList
 @flick-lang/runtime/rt loop
 @flick-lang/runtime/rt map2Eff
 @flick-lang/runtime/rt mapEff

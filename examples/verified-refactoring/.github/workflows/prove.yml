@@ -1,0 +1,68 @@
+# Compares the functions a pull request changes with those of its base branch,
+# and fails unless each still does what callers rely on. To use it, copy this
+# file to `.github/workflows/` of your project.
+#
+# The pull request is input here and nothing else: no step builds or runs its
+# code, the token reads the repository, and there is no secret to take. Keep the
+# event `pull_request`. `pull_request_target` would run with the rights of your
+# repository. To change what is asked, change this file in a pull request of its
+# own: one that changes it runs with its own version. It has no filter of paths:
+# lock files count too, and a required check that a filter skips never reports.
+name: Verified refactoring
+
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prove-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  prove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # The merge commit that GitHub made of the pull request. The step that
+      # compares needs `fetch-depth: 2`: with 1 its parents are not fetched.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: bondiano/flick-lang@f3d9be1684322226f1297cde75b6494c703b1e8c # v0.5.0
+        with:
+          version: v0.6.0 # the first release that has `--against`
+      # The first parent of the merge commit is the base it was made on. This
+      # holds for `pull_request` events only: for `push` the base is
+      # `github.event.before`, which has to be fetched.
+      - name: Compare with the base
+        run: |
+          base="$(git rev-parse "$GITHUB_SHA^1")"
+          out="$RUNNER_TEMP/prove"
+          mkdir -p "$out"
+          echo "flick prove --against $base # $(flick --version), at $GITHUB_SHA" > "$out/command.txt"
+
+          status=0
+          flick prove --against "$base" --diagnostics json 2> "$out/report.jsonl" || status=$?
+          # a second process, for a person to read
+          flick prove --against "$base" > "$out/report.txt" 2>&1 || true
+          # The report quotes lines of the pull request. A line with a fence would
+          # end a fenced block, and what follows would be read as Markdown.
+          { echo; cat "$out/command.txt" "$out/report.txt" | tr -d '\r' | sed 's/^/    /'; } >> "$GITHUB_STEP_SUMMARY"
+
+          # one whole report, of these two commits, that agrees with the exit code
+          jq -es --arg base "$base" --arg head "$GITHUB_SHA" --argjson status "$status" '
+            map(select(.type == "comparison")) | length == 1 and (.[0] |
+              .["schema-version"] == 1
+              and .baseline.commit == $base
+              and .candidate.commit == $head and .candidate.dirty == false
+              and .selected == (.counts | add)
+              and (.outcome == "preserved") == ($status == 0))
+          ' "$out/report.jsonl" > /dev/null || { echo "::error::no report of this comparison"; exit 2; }
+          exit "$status"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: prove
+          path: ${{ runner.temp }}/prove

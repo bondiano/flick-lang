@@ -33,6 +33,7 @@ mod joins;
 pub(crate) mod left;
 pub(super) mod linear;
 mod lists;
+mod literals;
 pub(crate) mod loop_entries;
 pub(super) mod loops;
 mod make;
@@ -51,6 +52,7 @@ pub(crate) mod run;
 mod sections;
 pub(super) mod select;
 mod slices;
+mod sorted_items;
 pub(super) mod sorts;
 pub(super) mod strings;
 pub(super) mod suspend;
@@ -112,8 +114,14 @@ const FN_PUT: u32 = FN_BOX + 1;
 const FN_FLATTEN: u32 = FN_PUT + 1;
 const FN_PICK: u32 = FN_FLATTEN + 1;
 const FN_COPY: u32 = FN_PICK + 1;
+const FN_SIZED: u32 = FN_COPY + 1;
+const FN_SET: u32 = FN_SIZED + 1;
+/// Those of `sorted_items`.
+const FN_PLACES: u32 = FN_SET + 1;
+const FN_GATHER: u32 = FN_PLACES + 1;
+const FN_LITERAL: u32 = FN_GATHER + 1;
 /// The versions of functions that `item_views` makes.
-const FN_VERSION: u32 = FN_COPY + 1;
+const FN_VERSION: u32 = FN_LITERAL + 1;
 /// Those of `resume`, which a module has if it installs handlers.
 const FN_FIND: u32 = FN_VERSION + 1;
 const FN_ANSWER: u32 = FN_FIND + 1;
@@ -153,6 +161,8 @@ const MOST_FIELDS: usize = 8000;
 pub(crate) struct HeapContext<'a> {
     /// The next global a place can use as a cache.
     next_cache: u32,
+    /// The caches of the literals, each by the operation that makes it and its number.
+    literals: BTreeMap<(i32, i64), u32>,
     /// The functions that can meet new objects.
     counting: &'a BTreeSet<usize>,
     /// The functions with code that makes objects itself.

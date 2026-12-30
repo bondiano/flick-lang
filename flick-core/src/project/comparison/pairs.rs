@@ -189,3 +189,6 @@ impl<'a> Pairs<'a> {
         }
     }
 }
+
+#[cfg(test)]
+pub(super) mod replay;

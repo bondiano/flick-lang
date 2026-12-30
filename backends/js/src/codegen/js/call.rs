@@ -57,6 +57,7 @@ impl<'d> Gen<'_, 'd> {
                 None => self.ordered(&wc.args),
             };
             js.extend(arg_js);
+            js.extend(self.layout_arg(e));
             let js = self.before_sync(stage, owner.is_some(), js);
             let applied = call(a, wc.callee, &js).marked_by(a, mark!(self, e.span));
             if owner.is_none() && stage != Stage::Pure && self.is_sync_foreign(e) {

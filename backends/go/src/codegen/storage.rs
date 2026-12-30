@@ -18,6 +18,14 @@ fn borrow_callback_stage(cb: &Expr) -> Stage {
     }
 }
 
+/// Whether the operation is a scope around the expression it gives.
+pub(super) fn is_scope(op: &StorageOp) -> bool {
+    matches!(
+        op,
+        StorageOp::Region { .. } | StorageOp::RegionParam { .. } | StorageOp::AtOnce
+    )
+}
+
 impl<'a> Gen<'a> {
     /// Evaluates a `Region`, `RegionParam`, or `AtOnce` wrapper while keeping
     /// the inner expression's concrete Go representation (`GoType`).
@@ -136,7 +144,7 @@ impl<'a> Gen<'a> {
             | StorageOp::ArrayLength
             | StorageOp::ArrayLoad { .. }
             | StorageOp::ArrayStore { .. }
-            | StorageOp::ArrayToList { .. } => self.local_array(storage),
+            | StorageOp::ArrayToList { .. } => self.local_array(storage).code,
             StorageOp::SlotLength
             | StorageOp::SlotLoad { .. }
             | StorageOp::SlotStore { .. }

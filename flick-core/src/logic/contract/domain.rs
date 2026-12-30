@@ -125,5 +125,8 @@ pub fn prove(spec: &ContractSpec, body: &Term, context: Context) -> Result<(), C
         lang,
         budgets,
     } = context;
-    prove_contract_with_budgets(spec, body, data, program, verified, lang, budgets).map(|_| ())
+    let proof = prove_contract_with_budgets(spec, body, data, program, verified, lang, budgets);
+    #[cfg(all(test, feature = "native-project"))]
+    super::asked::keep(spec, body, data, &proof);
+    proof.map(|_| ())
 }

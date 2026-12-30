@@ -21,13 +21,15 @@ use std::rc::Rc;
 
 use flick_ir::{
     Adapter, BinOp, Binding, Expr, ExprKind, Foreign, ForeignMode, InstanceInfo, IrType, Item,
-    ItemKind, Lit, TypeRef,
+    ItemKind, Lit, Module, TypeDecl, TypeRef,
 };
 
-use super::{ContractSpec, Counterexample, IntBinOp, IntCmpOp, LangTypes, Term, TermKind, Value};
+use super::{
+    ContractSpec, Counterexample, IntBinOp, IntCmpOp, LangTypes, Term, TermKind, Value, declaration,
+};
 use crate::diagnostics::Severity;
 use crate::ir;
-use crate::logic::{Def, Program, Ty};
+use crate::logic::{Ctor, Def, Program, Ty};
 use crate::resolve::{self, NO_GENERATED, module_syntax};
 use crate::source::{SourceMap, Span};
 use crate::syntax;
@@ -105,6 +107,8 @@ fn bin(op: BinOp, l: Expr, r: Expr) -> Expr {
 struct FakeProgram {
     items: HashMap<(String, String), Item>,
     instances: HashMap<(String, String), InstanceEntry>,
+    /// The module that declares the data types.
+    declaring: Option<Module>,
 }
 
 impl FakeProgram {
@@ -205,9 +209,13 @@ impl Program for FakeProgram {
             .get(&(module.into(), name.into()))
             .map(|(info, methods)| (info, methods.as_slice()))
     }
+
+    fn data(&self, _: &str, name: &str) -> Result<&TypeDecl, String> {
+        declaration(self.declaring.as_ref(), name)
+    }
 }
 
-fn check_and_lower(path: &str, source: &str) -> (Typing, flick_ir::Module) {
+fn check_and_lower(path: &str, source: &str) -> (Typing, Module) {
     let mut sources = SourceMap::default();
     let file = sources.add(path, source);
     let parsed = syntax::parse(source, file);
@@ -259,6 +267,16 @@ fn t(kind: TermKind) -> Term {
 
 fn tvar(name: &str) -> Term {
     t(TermKind::Var(name.into()))
+}
+
+/// The constructor `name` of `App.Light`, without fields.
+fn tlight(name: &str) -> Term {
+    t(TermKind::Con(Rc::new(Ctor {
+        module: "App".into(),
+        ty: "Light".into(),
+        name: name.into(),
+        arity: 0,
+    })))
 }
 
 fn tint(n: i128) -> Term {

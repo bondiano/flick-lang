@@ -80,6 +80,11 @@ impl FsHost {
             .is_none_or(snapshot::Snapshot::current)
     }
 
+    /// A hash of what a [snapshot](Self::snapshot) read, by paths from `top`.
+    pub fn digest(&self, top: &Path) -> Option<String> {
+        self.snapshot.as_ref().map(|s| s.digest(top))
+    }
+
     /// This host, reading `edits` (by normalized path) instead of those files.
     #[must_use]
     pub fn with_edits(mut self, edits: HashMap<PathBuf, String>) -> Self {

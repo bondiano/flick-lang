@@ -215,10 +215,10 @@ pub(super) fn known(em: &FnEmitter<'_, '_>, op: Op, slot: usize) -> Option<Known
         return None;
     }
     let closure = callee.can_lend(&bytecode.functions[callee.code]);
-    let version = |item| {
+    let version = |items| {
         heap.versions.get(&Kind {
             code: callee.code,
-            item,
+            items,
             closure,
         })
     };
@@ -228,12 +228,12 @@ pub(super) fn known(em: &FnEmitter<'_, '_>, op: Op, slot: usize) -> Option<Known
     };
     let &itself = em.ctx.func_index_by_code.get(&callee.code)?;
     // the versions for an item take it last
-    let in_list = version(true).filter(|_| op != Op::FoldRight);
+    let in_list = version(1).filter(|_| op != Op::FoldRight);
     Some(Known {
-        is_counted: is_counted(version(false)),
+        is_counted: is_counted(version(0)),
         is_counted_in_list: is_counted(in_list),
         callee,
-        function: version(false).map_or(itself, |version| version.function),
+        function: version(0).map_or(itself, |version| version.function),
         mode: in_list.map_or(OBJECT, |version| mode(op, version.changes)),
         version: in_list.map_or(itself, |version| version.function),
     })

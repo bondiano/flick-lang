@@ -206,11 +206,13 @@ theorem Image.same_int (hC : Sides T C C') {v v' : Val} (h : ∀ φ, Choice φ �
       simp at h h'
       simp [← h, Ne.symm hu] at h'
 
+variable {R : Program}
+
 mutual
-/-- **Results that agree for every choice are the same.** -/
-theorem Image.same (hS : Shares P S T) (hone : S.Distinct) (hC : Sides T C C') :
+/-- **Results that agree for every choice are the same.** `R` is any program that types both. -/
+theorem Image.same (hS : Shares R S T) (hone : S.Distinct) (hC : Sides T C C') :
     (v : Val) → {v' : Val} → {ty ty' : Ty} → (∀ d ∈ ty.datas, T d) → AtInt ty ty' →
-    HasTy P v ty → HasTy P v' ty → (∀ φ, Choice φ → ∃ w w', Image P (C φ) code v w ∧
+    HasTy R v ty → HasTy R v' ty → (∀ φ, Choice φ → ∃ w w', Image P (C φ) code v w ∧
       Image Q (C' φ) code' v' w' ∧ Agrees S ty' w w') → v = v' ∧ v.Settled
   | v, _, .rigid _, _, _, hg, _, _, h => Image.same_int hC fun φ hφ => by
     obtain ⟨_, _, hw, hw', h⟩ := h φ hφ
@@ -298,9 +300,9 @@ theorem Image.same (hS : Shares P S T) (hone : S.Distinct) (hC : Sides T C C') :
   | .fn _ _, _, .bool, _, _, _, h, _, _ | .fn _ _, _, .unit, _, _, _, h, _, _
   | .fn _ _, _, .tuple _, _, _, _, h, _, _ | .fn _ _, _, .data _ _, _, _, _, h, _, _ => by
     simp [HasTy] at h
-theorem Images.same (hS : Shares P S T) (hone : S.Distinct) (hC : Sides T C C') :
+theorem Images.same (hS : Shares R S T) (hone : S.Distinct) (hC : Sides T C C') :
     (vs : List Val) → {vs' : List Val} → {ts ts' : List Ty} → (∀ d ∈ Ty.datasAll ts, T d) →
-    AtInts ts ts' → HasTys P vs ts → HasTys P vs' ts → (∀ φ, Choice φ → ∃ ws ws',
+    AtInts ts ts' → HasTys R vs ts → HasTys R vs' ts → (∀ φ, Choice φ → ∃ ws ws',
       Images P (C φ) code vs ws ∧ Images Q (C' φ) code' vs' ws' ∧ AgreesAll S ts' ws ws') →
     vs = vs' ∧ Val.SettledAll vs
   | [], vs', ts, _, _, _, hv, hv', _ => by

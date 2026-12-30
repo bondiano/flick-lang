@@ -604,20 +604,38 @@ signature and golden certificates.
   by its contract for the other. `Den.unique` (`Symbolic.lean`): the same symbolic result is the
   same value. `Examples.lean` has pairs that fail one obligation alone, found by evaluation, and
   `Bools.lean` compares two bodies at every `Bool`. The arithmetic of a clause is a parameter of
-  these statements, so none depends on how an assumed clause is read.
-  `sameBody_of_accepted` (`Body.lean`) is about certificates: if the checker of
-  `Formal/Contract/` accepts the contract of the function in each revision and the statement
-  that both bodies give the same value, and the new contract allows what the old one did, then
-  the new body has the value of the old one at all arguments the old contract allows. It holds
-  for clauses over the integers and for clauses with a value only where each result is an `Int`
-  (`Allows.exact`, `Reading.lean`), and not for clauses that wrap. The model makes the statement
-  as the compiler does: definitions put in place, types that are not shared named apart, each
-  type parameter taken as `Int` (`Close.lean`, `Statement.lean`). `RunWith.carry` (`Carry.lean`)
-  shows that this keeps a run, `Image.same` (`Apart.lean`) that `Int`s are enough, and
-  `session_admitted` (`Formal/Contract/Strict.lean`) that an accepted clause means the same with
-  its definitions in place. `BodyExamples.lean` has accepted and refused pairs, and one that
-  shows why the clauses have to be admitted. Open: that a certificate shows the obligations on
-  the contracts. Nothing here is replayed from the compiler. A term does not carry the types of
+  these statements, so none depends on how a clause is read.
+  `compared` (`Compared.lean`) starts from certificates and leaves no obligation to assume. The
+  checker of `Formal/Contract/` accepts the contract of the function in each revision and three
+  statements: that the new clauses allow what the old ones did, that they promise what the old
+  ones did of any result, and that both bodies give the same value. Then at all arguments the old
+  contract allows, the new one allows them, both bodies have one value, and it has what both
+  contracts promise. Clauses are read over the integers, as in `flick prove`. The parts are
+  `domain_of_statement` (`Contracts.lean`), `guarantee_of_statement` (`Guarantee.lean`) and
+  `sameBody_of_statement` (`Body.lean`), with `domain_of_same` (`SameContract.lean`) for clauses
+  that did not change. The model makes the statements as the compiler does: definitions put in
+  place, types that are not shared named apart, each type parameter taken as `Int`, and the
+  parameters and data types of the revision that the compiler takes them from (`Close.lean`,
+  `Claim.lean`, `Statement.lean`). `RunWith.carry` (`Carry.lean`) shows that this keeps a run and
+  `Image.same` (`Apart.lean`) that `Int`s are enough. A clause means the same with its definitions
+  in place only where the checker admits it: `session_admitted` (`Formal/Contract/Strict.lean`)
+  for a contract alone, `Admitted.decided` (`Premise.lean`) for a clause under those of the other
+  revision. `BodyExamples.lean` and `ContractExamples.lean` have accepted and refused pairs, and
+  two that show why the clauses have to be admitted. That the functions have one type, that names
+  do not clash and that types not shared get names of their own are hypotheses (`Comparable`,
+  `Separate`), which the compiler checks or brings about itself. `Pair.compared` (`Replayed.lean`)
+  has no such hypothesis: it is about a pair as the compiler has it, for which `Pair.check`
+  decides them (`Replay.lean`) and `Pair.accepts` runs the checker on the certificates that the
+  compiler found. `Pair.asks_sound`: the seven questions of the model are then those that the
+  compiler asked, up to the names that a term binds itself.
+  `FormalCert/Gen/Revision.lean`, which `just formal-proofs` writes from five pairs that the
+  compiler lowers and compares, has this of each, and refuses a statement with the sides swapped,
+  one without a clause, and a certificate of another obligation; a test of `flick-core` fails when
+  it is stale. Whether the old contract allows any arguments is asked apart, for of one that allows
+  none `compared` says nothing (`says_nothing`, `Inhabited.lean`): `Inhabited.of_allowed` shows
+  that it does from arguments that meet the clauses, as `FormalCert/Revision.lean` has them for the
+  five pairs, and `not_inhabited_of_never` and `not_inhabited_of_vacuous` that it does not, from an
+  accepted certificate. Nothing is said of the other witnesses. A term does not carry the types of
   its parts, which the compiler compares too. There is one body for each name: the clauses of
   `@native`, and which of them a target takes, are outside the model, and in the standard
   library the compiler compares them all, so more than the model and never less. Host files,

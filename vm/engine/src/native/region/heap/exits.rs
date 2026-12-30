@@ -160,7 +160,7 @@ impl FnEmitter<'_, '_> {
 
     fn label(&mut self, pc: usize, next: usize, waits: Waits) -> Option<u32> {
         // the interpreter has no version for what stays with the caller
-        if self.view.is_some()
+        if !self.view.is_empty()
             || self.lent.is_some()
             || self.found.is_in_use(next)
             || self.exits.is_without_value(next)

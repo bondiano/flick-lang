@@ -3,22 +3,23 @@
 //! have no arithmetic.
 
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use flick_ir::{Arith, BinOp, Num};
 
 use crate::logic::contract::closed::{Closed, Nothing};
 use crate::logic::contract::equality::{Statement, statement};
 use crate::logic::contract::{
-    AdmittedV2, Budgets, ContractCert, ContractFailure, ContractSpec, Difference, IntCmpOp,
-    LeafCert, PathCert, RangeCert, Term, Value, Verdict, VerifiedContracts, admit_v2,
-    check_contract_cert, prove_contract, same_value,
+    AdmittedV2, Arm, Budgets, ContractCert, ContractFailure, ContractSpec, Difference, IntCmpOp,
+    LeafCert, Pat, PathCert, RangeCert, Term, TermKind, Value, Verdict, VerifiedContracts,
+    admit_v2, check_contract_cert, prove_contract, same_value,
 };
 use crate::logic::{Data, Ty};
 use crate::source::Span;
 
 use super::{
-    FakeProgram, bin, consume_spec, global, int_lit, lang, span, span_at, tadd, tcmp, tdef, tif,
-    tint, tsub, tvar,
+    FakeProgram, bin, consume_spec, global, int_lit, lang, span, span_at, t, tadd, tcmp, tdef, tif,
+    tint, tlight, tsub, tvar,
 };
 
 /// `body` as a `consume available used`.
@@ -188,6 +189,22 @@ fn a_spent_budget_says_nothing_and_ends_soon() {
     let defs = defs.expect("no constant names itself");
     let closed = Closed::new(&spec, &body, &defs, &Data::new(), "old", &lang());
     assert!(matches!(closed, Err(ContractFailure::Exhausted { .. })));
+}
+
+#[test]
+fn a_closed_term_without_the_declaration_of_a_type_is_refused() {
+    let any = Arm {
+        pat: Pat::Wild,
+        body: tint(1),
+    };
+    let body = t(TermKind::Match(Rc::new(tlight("Red")), vec![any].into()));
+    let spec = consume_spec(span_at(1, 2), span_at(3, 4), span_at(0, 9));
+    let (defs, data) = (AdmittedV2::default(), Data::new());
+    let closed = Closed::new(&spec, &body, &defs, &data, "old", &lang());
+    let Err(ContractFailure::Refused(refused)) = closed else {
+        panic!("{closed:?}");
+    };
+    assert_eq!(refused.why, "the type `Light` is outside the domain");
 }
 
 #[test]

@@ -83,7 +83,8 @@ fn asks_for_the_same(name: &str, old: &[(&str, &str)], new: &[(&str, &str)]) -> 
         }
     }
     let (path, root) = (Path::new("apps/web/"), top.join("new/apps/web"));
-    let same = same_packages(&top.join("old"), path, &root, &["package.json".to_owned()]);
+    let trees = [&*top.join("old"), &root];
+    let same = same_packages(trees, path, &FsHost::new(), &["package.json".to_owned()]);
     fs::remove_dir_all(top).expect("cleanup");
     same
 }
