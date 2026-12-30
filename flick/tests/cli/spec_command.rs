@@ -53,8 +53,8 @@ spec Knocking for Door {
 }
 ";
 
-const LIB: &str = "schema-version = 1\n\n[project]\nkind = \"lib\"\n\n";
-const PACKAGES: &str = concat!(
+pub const LIB: &str = "schema-version = 1\n\n[project]\nkind = \"lib\"\n\n";
+pub const PACKAGES: &str = concat!(
     crate::official_packages!(),
     "machine = \"",
     env!("CARGO_PKG_VERSION"),

@@ -1,0 +1,10 @@
+---
+source: flick/tests/cli/spec_chart.rs
+expression: same
+---
+same  Rules: never closed
+      `counterexample` does not pass
+same  Rules: internal events settle
+      `unsettled` does not pass
+
+2 the same, 0 not; 2 not enough to pass
