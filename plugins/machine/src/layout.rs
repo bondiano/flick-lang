@@ -78,9 +78,10 @@ impl Layout<'_> {
         }
         // the lines above `scenario "one" { start` are of the scenario
         let line = self.block.text[..clause.start as usize].trim_end_matches([' ', '\t']);
-        let docs = match line.ends_with('{') {
-            true => String::new(),
-            false => self.block.docs_above(clause.start, "\n"),
+        let docs = if line.ends_with('{') {
+            String::new()
+        } else {
+            self.block.docs_above(clause.start, "\n")
         };
         for line in docs.lines() {
             self.text(format!("/// {line}").trim_end());

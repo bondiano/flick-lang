@@ -3,6 +3,8 @@
 //! machine are in another module, which the interface of plugins does not
 //! show, so they are not offered.
 
+use std::slice::from_ref;
+
 use flick_plugin::{Block, Completion, Highlight, Hover, Span, Token, TokenKind};
 
 use crate::editor::{Word, explained, inserted, keyword};
@@ -201,7 +203,7 @@ impl<'b> Place<'b> {
         let line = if fresh { &[] } else { &last.line[..] };
         let around: Vec<&[&str]> = outer.iter().map(|level| &level.line[..]).collect();
         match (&around[..], line) {
-            ([], [_]) => std::slice::from_ref(&FOR),
+            ([], [_]) => from_ref(&FOR),
             ([_], []) => CLAUSES,
             ([_], ["invariant", _]) => ON,
             ([_], ["explore"]) => BOUNDED,
