@@ -17,6 +17,10 @@ in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md); add such entries there.
   [`BufferPool`](docs/src/content/docs/reference/regions.md) allocates nothing
   and is 2 to 3 times faster. A lease that was returned is refused when it is
   returned again, also after its slot was lent to another holder.
+- On JS, elements of a lent slot and of a `Local.Array` are read and written up to
+  15 times faster in a release build. A function over local state that calls
+  itself last is a loop, on Go too; before, some 6,000 calls ended in
+  `RangeError` on JS. The refusal of a returned lease holds here as well.
 - `FLICK_MEMORY=run.json` makes a Go program write what its run took: objects,
   heap, arenas and static areas. `flick build --memory-report`
   [shows it](docs/src/content/docs/reference/codegen.md#what-is-known-about-memory-on-go)
