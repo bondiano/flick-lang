@@ -25,6 +25,7 @@ use crate::commands::build::BuildPlan;
 use crate::commands::build::Purpose;
 use crate::commands::build::settings::with_settings;
 use crate::sources::FsHost;
+use crate::static_areas::StaticAreas;
 use crate::timings;
 
 mod assets;
@@ -82,6 +83,7 @@ pub(super) struct Prepared {
     pub bytes: BTreeMap<String, Vec<u8>>,
     pub files: Vec<FileId>,
     pub shared: Vec<Artifact>,
+    pub static_areas: StaticAreas,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -183,6 +185,7 @@ impl Prepared {
             bytes: BTreeMap::new(),
             files,
             shared: vec![],
+            static_areas: StaticAreas::new(),
             diagnostics: preflight_diagnostics,
         };
         timings::timed("backend prepare: source inputs", || {
@@ -220,6 +223,7 @@ impl Prepared {
             }
         });
         storage::prepare(&mut data, descriptor);
+        data.static_areas = data.static_areas(&compilation.modules);
 
         data
     }

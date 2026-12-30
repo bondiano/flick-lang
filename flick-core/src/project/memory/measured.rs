@@ -30,6 +30,12 @@ pub struct Run {
     #[serde(default)]
     firmware: Option<String>,
     pub peaks: BTreeMap<Use, u64>,
+    /// How many objects it put on the heap.
+    #[serde(default)]
+    pub allocations: Option<u64>,
+    /// The bytes the heap still held at its end.
+    #[serde(default)]
+    pub retained: Option<u64>,
 }
 
 impl Measured {

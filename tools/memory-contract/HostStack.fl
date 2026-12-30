@@ -1,0 +1,25 @@
+/// A buffer that must be on the stack of the host. Only native programs for
+/// Linux can confirm where it is.
+module HostStack exposing (main)
+
+import Arena
+import Buffer exposing (Size)
+import Buffer.Stack as Stack
+import Fail
+
+four : Size 4
+let four = Buffer.double (Buffer.double Buffer.one)
+
+@inline never
+scratch : Int -> Int
+let scratch n =
+  Stack.with_buffer { element = Arena.i32; align = 16; capacity = four } n (fun b ->
+    Stack.length b + n
+  )
+
+main : Unit ->{; AppError} Unit
+let main () =
+  if scratch 1000 == 1004 then
+    ()
+  else
+    Fail.fail (AppError { message = "wrong length"; details = None })

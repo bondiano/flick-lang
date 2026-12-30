@@ -7,6 +7,9 @@ func StaticArea(spec, count, fill Value) Value {
 	payload := int(count.(int32)) * arenaWidths[int(spec.(int32))%8]
 	// the pool's record, then its slot's record and elements
 	a := newPlacedArena(2*arenaSlotBytes + payload)
+	if measuring {
+		reserveStatic(a.budget)
+	}
 	pool := BufferPoolMake(a, spec, []Value{count, int32(1)}, fill)
 	if IsNone(pool) {
 		panic(Defect{"a checked static area did not fit"})

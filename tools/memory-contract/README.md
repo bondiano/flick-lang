@@ -94,7 +94,7 @@ expression, and a file that was in the output directory stays as it was:
 | [Owners.fl](Owners.fl) lends a pool's slot | Wasm | `FLICK-P013`, no `storage.borrow` |
 | [HiddenAllocation.fl](HiddenAllocation.fl) calls a function that makes a list from a marked one | VM, Wasm | `FLICK-T145` at the call |
 | [HiddenAllocation.fl](HiddenAllocation.fl), any marked function | JS, Go | `FLICK-T145` at the attribute: the engine or the Go compiler decides what goes to the heap |
-| `Buffer.Stack` (`Memory.Placement.HostStack`, `#2038`/`#2047`) | JS, Go, Wasm, `native/wasm32`, VM (Reference & Engine) | `FLICK-T150`: Wasm linear scratch, JS locals, Go fixed arrays and VM frames cannot certify physical host stack placement (admitted only on `native/linux-x86_64` and `native/linux-aarch64`; `Buffer.Frame` / `VmFrame` and ordinary `Buffer` remain legal everywhere) |
+| [HostStack.fl](HostStack.fl) asks for a buffer on the stack of the host | JS, Go, VM, Wasm | `FLICK-T150` at the buffer: linear memory, JavaScript locals, Go's escape analysis and VM frames do not say where it is. Only native programs for Linux do |
 
 The report stores the source span of each in `rejections`. The first row
 checks the static location boundary. Actual device permissions are
@@ -165,6 +165,26 @@ minus `BufferPool.free` is the number of leases that are out, and
 `Arena.offset` is how much of the block is taken. The block stays until the
 scope of the arena closes; then only Go's collector decides when the process
 gives the memory back.
+
+### What Go code takes from the heap
+
+[Allocations.fl](Allocations.fl) has a function for each way Go code may or may
+not allocate. [go.mjs](go.mjs) runs every case twice with `FLICK_MEMORY`, for
+1,000 and for 2,000 rounds, and divides the difference of the counted objects.
+It fails when a case begins to allocate or stops. The counts are in
+[the documentation](../../docs/src/content/docs/reference/codegen.md#what-is-known-about-memory-on-go).
+
+Beside each count `goHeap` in the report has the values that escape to the heap
+in the functions a round runs, as `go build -gcflags=-m` says of the emitted
+sources. The two are different evidence:
+
+| Case | Counted in a round | Escapes, by the compiler | Why they differ |
+| --- | ---: | ---: | --- |
+| `reserved`, a write and a read of a lent slot | 0 | 1 | the failure of a closed arena, a path no round takes |
+| `error`, `Err` of a text | 1 | 0 | the Flick runtime joins the text |
+
+Then the suite names the log as `measured` in `flick.toml`: the report of the
+same file shows it, that of the other profile does not.
 
 ### Full run with bounded buffers
 
@@ -307,6 +327,7 @@ VM считает выделения и освобождения в управл
 | [Owners.fl](Owners.fl) отдаёт ячейку пула | Wasm | `FLICK-P013`, нет `storage.borrow` |
 | [HiddenAllocation.fl](HiddenAllocation.fl) вызывает из помеченной функции другую, которая строит список | VM, Wasm | `FLICK-T145` на вызове |
 | [HiddenAllocation.fl](HiddenAllocation.fl), любая помеченная функция | JS, Go | `FLICK-T145` на атрибуте: что попадёт в кучу, решает движок или компилятор Go |
+| [HostStack.fl](HostStack.fl) просит буфер на стеке хоста | JS, Go, VM, Wasm | `FLICK-T150` на буфере: линейная память, локальные переменные JavaScript, escape-анализ Go и кадры VM не говорят, где он лежит. Это знают только нативные программы для Linux |
 
 Позиции ошибок записаны в поле `rejections` отчёта. Права на реальный
 диапазон отдельно проверяет хост в тестах
@@ -348,7 +369,7 @@ release. Круг — это один проход цикла, проход пу
 `HostLease`, чтобы оставить его себе. `complete_lease` пишет прямо в слот.
 
 Рантайм Go делает одно выделение на выданный слот, `Some` вокруг аренды, и ни
-одного на отказ. Что добавляет скомпилированный код, не измерено. В JavaScript
+одного на отказ. Цикл в сборке release ничего к этому не добавляет. В JavaScript
 возвращённый слот выдаётся снова тем же объектом поверх того же блока. Движки не
 считают отдельные выделения, поэтому число мелких объектов за круг там не
 измерено.
@@ -357,6 +378,26 @@ release. Круг — это один проход цикла, проход пу
 `cargo test -p flick-vm-host --test pool_allocations`,
 `cargo test -p flick-vm-c --test lease_costs`, `go test ./flickrt -run BufferPool`
 в `runtime-go` и `node --test test/rt-arena.test.ts` в `runtime`.
+
+### Что код на Go берёт из кучи
+
+В [Allocations.fl](Allocations.fl) на каждый способ взять или не взять память
+есть своя функция. [go.mjs](go.mjs) запускает каждый случай с `FLICK_MEMORY`
+дважды, на 1000 и на 2000 проходов, и делит разницу посчитанных объектов. Если
+случай начал или перестал выделять память, проверка падает. Сами числа —
+[в документации](../../docs/src/content/docs/ru/reference/codegen.md#что-известно-о-памяти-на-go).
+
+Рядом с каждым числом в `goHeap` отчёта указано, сколько значений уходит в кучу
+в функциях одного прохода, по словам `go build -gcflags=-m` о сгенерированном
+коде. Это разные свидетельства:
+
+| Случай | Посчитано за проход | Уходит в кучу, по словам компилятора | Почему расходятся |
+| --- | ---: | ---: | --- |
+| `reserved`, запись и чтение одолженного слота | 0 | 1 | ошибка закрытой арены, туда проходы не попадают |
+| `error`, `Err` с текстом | 1 | 0 | текст собирает среда выполнения Flick |
+
+Затем этот файл назван в `flick.toml` как `measured`: отчёт о том же файле его
+показывает, а отчёт о другом профиле — нет.
 
 ### Полный прогон с буферами
 
