@@ -9,9 +9,7 @@ a last line cut off
 a turn that is missing
   incomplete at line 3: turn 3 comes after turn 1
 a command that was not seen to run
-  differs in line 6, turn 5, no rule: an outcome
-    recorded an outcome of attempt a1
-    expected no such attempt was sent
+  incomplete at line 6: a line is lost, as the one that says attempt a1 was sent
 a reason to stop
   incomplete at line 6: the disk was full
 values left out
@@ -26,6 +24,10 @@ fewer lines at the end
   broken at line 16: the file ends after 13 lines, but has 14
 a try that is missing
   incomplete at line 15: the program wrote 14 lines before it, and the file has 13
+the last turn that is missing
+  incomplete at line 15: the program wrote 14 lines before it, and the file has 13
+no turn at all
+  incomplete at line 2: the run has no turn, so it shows nothing
 a late outcome that is missing
   incomplete at line 15: the program wrote 14 lines before it, and the file has 13
 a gap that is missing

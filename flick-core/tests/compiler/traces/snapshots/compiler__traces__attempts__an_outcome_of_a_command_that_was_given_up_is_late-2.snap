@@ -1,0 +1,16 @@
+---
+source: flick-core/tests/compiler/traces/attempts.rs
+expression: "results(WORKER, rules)"
+---
+the old one is late: passed
+  Go: Idle { pending = false; tries = 0 } -> Busy { pending = false; tries = 0 }, emits [Work]
+  Skip: Busy { pending = false; tries = 0 } -> Idle { pending = false; tries = 0 }
+  Go: Idle { pending = false; tries = 0 } -> Busy { pending = false; tries = 0 }, emits [Work]
+  Worked of first: refused as a late one in Busy { pending = false; tries = 0 }
+  Worked of second: Busy { pending = false; tries = 0 } -> Done { pending = false; tries = 0 }
+the old one is taken: `Worked` is a late outcome of `first`: the machine asked for the command again
+  at `complete first Worked`
+  Go: Idle { pending = false; tries = 0 } -> Busy { pending = false; tries = 0 }, emits [Work]
+  Skip: Busy { pending = false; tries = 0 } -> Idle { pending = false; tries = 0 }
+  Go: Idle { pending = false; tries = 0 } -> Busy { pending = false; tries = 0 }, emits [Work]
+  Worked of first: refused as a late one in Busy { pending = false; tries = 0 }

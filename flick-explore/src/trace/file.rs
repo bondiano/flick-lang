@@ -3,6 +3,7 @@
 
 use serde::Deserialize;
 
+use super::Verdict;
 use crate::record::Tool;
 
 pub const FORMAT: &str = "flick-machine-trace";
@@ -86,6 +87,36 @@ pub struct Trace {
 }
 
 impl Trace {
+    /// The turns of one run have numbers that grow, and nothing is after its end.
+    pub(super) fn in_order(&self) -> Result<(), Verdict> {
+        let mut last = 0;
+        let mut ended = false;
+        for (before, (line, of)) in self.lines.iter().enumerate() {
+            let broken = |why: String| Err(Verdict::Broken { line: *line, why });
+            if ended {
+                return broken("there is more after the end".into());
+            }
+            match of {
+                Line::Turn { turn, .. } if *turn <= last => {
+                    return broken(format!("turn {turn} comes after turn {last}"));
+                }
+                Line::Turn { turn, .. } => last = *turn,
+                Line::End { lines: all, .. } if *all < before => {
+                    return broken(format!("the file ends after {all} lines, but has {before}"));
+                }
+                // the last turns may be among the lines that are not there
+                Line::End { turns, lines }
+                    if *turns < last || *turns > last && *lines == before =>
+                {
+                    return broken(format!("the file ends after {turns} turns, but has {last}"));
+                }
+                Line::End { .. } => ended = true,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Reads a file. An error says why it is no trace of this version. A last
     /// line that was cut off is as one that was never written.
     pub fn read(text: &str) -> Result<Trace, String> {

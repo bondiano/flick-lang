@@ -1,5 +1,5 @@
 ---
-source: flick-core/tests/compiler/traces.rs
+source: flick-core/tests/compiler/traces/attempts.rs
 expression: found
 ---
 a late one is kept away
@@ -7,11 +7,11 @@ a late one is kept away
 a late one is taken
   differs in line 6, turn 3, no rule: an outcome
     recorded `Failed` taken as the outcome of attempt a
-    expected the attempt has its outcome, so this one is late
+    expected it is late: it has its outcome already
 a second one while another waits
-  incomplete at line 6: attempt a has an outcome and attempt b of the same command has none, so the rules do not say whether another one of a is late
+  incomplete at line 6: attempt a has an outcome and attempt b of the same command waits for one, so the rules do not say whether this one is late
 a late one while another waits
-  incomplete at line 6: attempt a has an outcome and attempt b of the same command has none, so the rules do not say whether another one of a is late
+  incomplete at line 6: attempt a has an outcome and attempt b of the same command waits for one, so the rules do not say whether this one is late
 a second one when each has one
   conforms: 4 turns, 0 rejected, 2 commands, 2 sent, 0 late, open ["a", "b"]
 a late one when nobody waits

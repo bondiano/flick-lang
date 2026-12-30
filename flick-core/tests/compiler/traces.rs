@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 
 use crate::specs::{read, upload};
 
+mod attempts;
+
 const NONE: &str = "spec None for Upload {
   scenario \"starts\" {
     start
@@ -289,6 +291,8 @@ fn a_file_that_does_not_say_all_is_no_run_that_conforms() {
         ("another count at the end", with(16, end(9, 14))),
         ("fewer lines at the end", with(16, end(10, 13))),
         ("a try that is missing", without(9)),
+        ("the last turn that is missing", without(15)),
+        ("no turn at all", text(&[run()[0].clone(), end(0, 0)])),
         ("a late outcome that is missing", without(11)),
         ("a gap that is missing", with(16, end(10, 15))),
         (
@@ -400,103 +404,4 @@ fn every_form_that_show_gives_is_read_as_the_value() {
     let read: Vec<_> = read.iter().map(|one| one.input.to_string()).collect();
     let read = read.join("\n");
     insta::assert_snapshot!(read);
-}
-
-const WORKER: &str = "module App.Upload exposing (..)
-
-import Machine exposing (plugin machine)
-
-machine Worker {
-  data { tries : Int; level : Float }
-  initial Idle { tries = 0; level = -0.0 }
-  state Idle | Busy | Loading
-  terminal Done
-  event Go | Load | Skip
-  command Work | Fetch Int
-  completion Work = Worked | Failed
-  completion Fetch = Part | Whole
-  on Idle + Go -> Busy emit Work
-  on Busy + Worked -> Done
-  on Busy + Failed -> stay { tries = data.tries + 1 } emit Work
-  on Idle + Load -> Loading emit Fetch 1 emit Fetch 2
-  on Loading + Part -> stay
-  on Loading + Whole -> stay { tries = data.tries + 1 }
-  on Loading + Skip -> Idle
-  otherwise reject
-}
-";
-
-#[test]
-fn an_attempt_is_told_from_the_next_one_of_its_command() {
-    let view = |phase: &str, tries: i32| {
-        let view = shown(&format!(
-            "{{ level = -0, phase = {phase}, tries = {tries} }}"
-        ));
-        move |commands: &[&str]| {
-            let commands: Vec<_> = commands.iter().copied().map(shown).collect();
-            json!({ "_tag": "Took", "_0": { "view": view, "commands": commands } })
-        }
-    };
-    let file = |lines: &[Value]| {
-        let turns = lines.iter().filter(|line| line["_tag"] == "Turn").count();
-        text(&[&run()[..1], lines, &[end(turns, lines.len())]].concat())
-    };
-    // the machine asks again without leaving the state
-    let failed = turn(2, &outcome("a", "Failed"), &view("Busy", 1)(&["Work"]));
-    let again = [
-        turn(1, &event("Go"), &view("Busy", 0)(&["Work"])),
-        sent(1, 1, "a"),
-        failed,
-        sent(2, 1, "b"),
-    ];
-    let twice = turn(3, &outcome("a", "Failed"), &view("Busy", 2)(&["Work"]));
-    let done = turn(3, &outcome("b", "Worked"), &view("Done", 1)(&[]));
-    // two of one command at a time
-    let loading = [
-        turn(
-            1,
-            &event("Load"),
-            &view("Loading", 0)(&["Fetch 1", "Fetch 2"]),
-        ),
-        sent(1, 1, "a"),
-        sent(1, 2, "b"),
-        turn(2, &outcome("a", "Part"), &view("Loading", 0)(&[])),
-    ];
-    let part = turn(3, &outcome("a", "Part"), &view("Loading", 0)(&[]));
-    let whole = turn(3, &outcome("b", "Whole"), &view("Loading", 1)(&[]));
-    let skip = turn(3, &event("Skip"), &view("Idle", 0)(&[]));
-    let more = |lines: &[Value], more: &[&Value]| {
-        let more: Vec<_> = more.iter().copied().cloned().collect();
-        file(&[lines, &more].concat())
-    };
-    let found = verdicts_of(
-        WORKER,
-        &[
-            (
-                "a late one is kept away",
-                more(&again, &[&late("a", "Failed"), &done]),
-            ),
-            ("a late one is taken", more(&again, &[&twice])),
-            ("a second one while another waits", more(&loading, &[&part])),
-            (
-                "a late one while another waits",
-                more(&loading, &[&late("a", "Part")]),
-            ),
-            (
-                "a second one when each has one",
-                more(
-                    &loading,
-                    &[
-                        &whole,
-                        &turn(4, &outcome("a", "Part"), &view("Loading", 1)(&[])),
-                    ],
-                ),
-            ),
-            (
-                "a late one when nobody waits",
-                more(&loading, &[&skip, &late("a", "Whole")]),
-            ),
-        ],
-    );
-    insta::assert_snapshot!(found);
 }

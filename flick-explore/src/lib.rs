@@ -2,6 +2,7 @@
 //! machine must do. Nothing here runs the program or an effect: a decision is
 //! a rule of [`flick_spec::Machine`] applied to values.
 
+mod awaited;
 mod claim;
 mod explored;
 mod inputs;

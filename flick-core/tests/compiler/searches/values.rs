@@ -117,6 +117,28 @@ spec Rules for Upload {
 }
 
 #[test]
+fn an_input_that_cannot_come_hides_nothing() {
+    let halted = "module App.Upload exposing (..)
+
+import Machine exposing (plugin machine)
+
+machine Halted {
+  data { on : Bool }
+  initial Kept { on = false }
+  state Kept
+  event Turn | Halt { why : Never } | Stop Never
+  on Kept + Turn -> stay { on = not data.on }
+  otherwise reject
+}
+";
+    let rules = "spec Rules for Upload {
+  invariant \"any\" on state = true
+}
+";
+    insta::assert_snapshot!(searched(halted, rules));
+}
+
+#[test]
 fn a_search_says_that_the_values_are_too_many() {
     let pair = "module App.Upload exposing (..)
 
@@ -149,9 +171,12 @@ machine Pair {
 /// The states of these machines grow with each step.
 #[test]
 fn a_search_stops_at_states_that_are_too_large() {
-    for (ty, first, more) in [
-        ("String", "\"a\"", "data.log ++ data.log"),
-        ("Log", "Empty", "Entry 1 data.log"),
+    let (text, twice) = ("\"a\"", "data.log ++ data.log");
+    let more_room = "  explore bounded { max_states 100000 }\n";
+    for (ty, first, more, limits) in [
+        ("String", text, twice, ""),
+        ("Log", "Empty", "Entry 1 data.log", ""),
+        ("String", text, twice, more_room),
     ] {
         let growing = format!(
             "module App.Upload exposing (..)
@@ -170,11 +195,9 @@ machine Growing {{
 }}
 "
         );
-        let rules = "spec Rules for Upload {
-  invariant \"any\" on state = true
-}
-";
-        let found = searched(&growing, rules);
+        let rules =
+            format!("spec Rules for Upload {{\n  invariant \"any\" on state = true\n{limits}}}\n");
+        let found = searched(&growing, &rules);
         insta::assert_snapshot!(found);
     }
 }

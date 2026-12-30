@@ -1,0 +1,6 @@
+---
+source: flick-core/tests/compiler/searches/values.rs
+expression: "searched(halted, rules)"
+---
+any: VerifiedFinite
+1 inputs, 2 states, 2 steps, 1 deep, Finished
