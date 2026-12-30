@@ -21,7 +21,10 @@ fn compared(old: Files, new: Files) -> Verdict<Difference> {
     let [old, new] = [closed(&from, "baseline"), closed(&to, "candidate")]
         .map(|one| one.unwrap_or_else(|why| panic!("{why:?}")));
     let key = from.key("App.Main", "f").expect("declared");
-    let assumed = from.reading().required(&key, "baseline").expect("closed");
+    let assumed = from
+        .reading()
+        .required(&key, &[], "baseline")
+        .expect("closed");
     same_value(&old, &new, &assumed, &to.lang, Budgets::default())
 }
 
@@ -237,8 +240,8 @@ fn a_value_that_does_not_exist_equals_none() {
 }
 
 #[test]
-fn a_clause_is_assumed_over_the_integers_and_met_as_the_program_reads_it() {
-    // at the greatest `Int` the clause is true and has no value
+fn a_clause_is_assumed_and_met_over_the_integers() {
+    // at the greatest `Int` the program could not compute the sum
     let f = |body: &str| contracted("f", &["require (0 <= n + 1)"], body);
     let old = f("n");
     // it differs where the clause is false alone
@@ -246,21 +249,17 @@ fn a_clause_is_assumed_over_the_integers_and_met_as_the_program_reads_it() {
         main_of(&old, &f("if n < -1 then 0 else n")),
         Verdict::Proved
     );
-    // no input that the program allows shows it, and no fact excludes this one
-    let there = f("if n == 2147483647 then 0 else n");
-    assert_eq!(main_of(&old, &there), Verdict::Unproved);
-    let below = f("if n == 2147483646 then 0 else n");
-    assert_eq!(
-        differs(&main_of(&old, &below)),
-        witness(&["2147483646"], "2147483646", "0")
-    );
+    for n in ["2147483646", "2147483647"] {
+        let there = f(&format!("if n == {n} then 0 else n"));
+        assert_eq!(differs(&main_of(&old, &there)), witness(&[n], n, "0"));
+    }
 }
 
 /// Why what `f` requires cannot be assumed.
 fn not_assumed(rest: &str) -> ContractFailure {
     let found = defined(&[(MAIN, &main_with("f", rest))]);
     let key = found.key("App.Main", "f").expect("declared");
-    (found.reading().required(&key, "baseline")).expect_err(rest)
+    (found.reading().required(&key, &[], "baseline")).expect_err(rest)
 }
 
 #[test]
@@ -270,6 +269,8 @@ fn a_clause_that_reaches_arithmetic_of_a_helper_is_not_assumed() {
     let total = "total : Int -> Int -> Int\nlet total a b = a + b + b\n\n";
     let less = "less : Int -> Int -> Int\nlet less a b = a - b - b\n\n";
     let turned = "turned : Int -> Int\nlet turned n = -n\n\n";
+    let class = "class Weighed a =\n  weight : a -> Int\n\n\
+                 instance Weighed Int =\n  let weight n = n + n\n\n";
     for (helper, clauses) in [
         (total, &["require (total n 1 <= 10)"][..]),
         // the first path has none and decides whether an input is allowed
@@ -280,6 +281,7 @@ fn a_clause_that_reaches_arithmetic_of_a_helper_is_not_assumed() {
         (total, &["require (0 <= n)", "require (total n 1 <= 10)"]),
         (less, &["require (0 <= less n 1)"]),
         (turned, &["require (turned n <= 10)"]),
+        (class, &["require (weight n <= 10)"]),
     ] {
         let why = not_assumed(&format!("{helper}{}", contracted("f", clauses, "n")));
         let ContractFailure::Refused(refused) = why else {

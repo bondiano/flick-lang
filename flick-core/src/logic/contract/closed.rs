@@ -11,7 +11,7 @@ use crate::logic::{Ctor, Data, Def, Program, Ty};
 use crate::source::Span;
 
 use super::defs::AdmittedV2;
-use super::eval::{display_param_name, evaluate};
+use super::eval::evaluate;
 use super::state::{MAX_STEPS, admit_contract};
 use super::term::{Arm, LangTypes, Pat, Term, TermKind};
 use super::{ContractFailure, ContractSpec, Value, VerifiedContracts};
@@ -89,14 +89,26 @@ impl Closed {
         Ok(closed)
     }
 
-    /// The names of its parameters, each of its own.
-    pub fn parameters(&self) -> Vec<String> {
-        let name = |(at, (name, _)): (usize, &(Rc<str>, Ty))| match display_param_name(name) {
-            Some(name) if !name.contains('$') => name.to_owned(),
-            // a pattern, or `_`
-            _ => format!("argument {}", at + 1),
-        };
-        self.params.iter().enumerate().map(name).collect()
+    /// Its body over `params`, which take the place of its own by position. It
+    /// may have fewer than there are.
+    pub(super) fn over(&self, params: &[(Rc<str>, Ty)]) -> Term {
+        let body = self.body.clone();
+        let params = params.get(..self.params.len()).unwrap_or(params);
+        if self.params == params {
+            return body;
+        }
+        let at = |kind| Term::new(kind, self.body.span);
+        // applied, and not bound one by one: the names may have changed places
+        let function = (self.params.iter().rev()).fold(body, |body, (name, _)| {
+            at(TermKind::Lam(name.clone(), Rc::new(body)))
+        });
+        params.iter().fold(function, |function, (name, _)| {
+            at(TermKind::App {
+                func: Rc::new(function),
+                arg: Rc::new(at(TermKind::Var(name.clone()))),
+                arg_first: false,
+            })
+        })
     }
 
     /// What it computes from the arguments `input`: evaluated, not proved.
@@ -108,6 +120,30 @@ impl Closed {
             evaluate(&term, &self.data, lang)
         })
     }
+}
+
+/// `params` with a name for each: one that a revision does not name may have a
+/// name in the other.
+pub(super) fn named(params: &[(Rc<str>, Ty)]) -> Vec<(Rc<str>, Ty)> {
+    let name = |(at, (name, ty)): (usize, &(Rc<str>, Ty))| {
+        let unused = name.starts_with("$unused");
+        let name = if unused { nameless(at) } else { name.clone() };
+        (name, ty.clone())
+    };
+    params.iter().enumerate().map(name).collect()
+}
+
+/// A name for the parameter at `at` that no source can write.
+pub fn nameless(at: usize) -> Rc<str> {
+    format!("_{at}").into()
+}
+
+/// Whether all of `clauses` are `true`, each read only after those before it.
+pub(super) fn conjunction(clauses: impl DoubleEndedIterator<Item = Term>, span: Span) -> Term {
+    let at = |kind| Term::new(kind, span);
+    (clauses.rev()).fold(at(TermKind::BoolLit(true)), |rest, clause| {
+        at(TermKind::And(Rc::new(clause), Rc::new(rest)))
+    })
 }
 
 /// `body` with each name bound to its value, or `None` if one is not

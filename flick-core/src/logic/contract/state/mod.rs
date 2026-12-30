@@ -15,9 +15,11 @@ pub use pat::{
 
 use std::rc::Rc;
 
+use flick_ir::Dict;
+
 use crate::logic::omega::Linear;
 use crate::logic::term::tuple;
-use crate::logic::{Ctor, Data, Refused, TUPLES, Ty, omega};
+use crate::logic::{Ctor, Data, Def, Refused, TUPLES, Ty, omega};
 use crate::source::Span;
 
 use super::defs::AdmittedV2;
@@ -165,14 +167,28 @@ impl BoolFormula {
 
 /// Whether evaluation enforces 32-bit `Int` range obligations (`Body`), uses
 /// mathematical integer semantics in Z (`Spec`, for inline `require`/`ensure`),
-/// or evaluates an uncontracted runtime helper inside a specification
-/// (`SpecHelper`, where `+`/`-`/unary `-` are refused so wrapping runtime
-/// helpers cannot silently diverge from Z).
+/// or evaluates an uncontracted runtime helper, or a method that is no operator
+/// of `Int`, inside a specification (`SpecHelper`, where `+`/`-`/unary `-` are
+/// refused so wrapping runtime helpers cannot silently diverge from Z).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EvalMode {
     Body,
     Spec,
     SpecHelper,
+}
+
+impl EvalMode {
+    /// How the body of `def` is evaluated where a term evaluated so names it.
+    pub fn of_def(self, def: &Def, lang: &LangTypes) -> Self {
+        let operator = matches!(def, Def::Method { dict: Dict::Instance { module, name, .. }, .. }
+            if lang.is_numeric_int_instance(module, name));
+        // `+` in a clause is a method too, and the clause's own arithmetic
+        if self == Self::Body || operator {
+            self
+        } else {
+            Self::SpecHelper
+        }
+    }
 }
 
 /// Snapshot of stack lengths in [`PathState`] for cheap backtracking across

@@ -113,8 +113,7 @@ fn a_clause_that_the_program_reads_otherwise_proves_no_body() {
     };
     let status = |of_clause| {
         json!({
-            "own": of_clause, "domain": "not-checked", "guarantee": "not-checked",
-            "body": of_clause,
+            "own": of_clause, "domain": "proved", "guarantee": "proved", "body": of_clause,
         })
     };
     let total = "total : Int -> Int -> Int\nlet total a b = a + b + b";
@@ -396,22 +395,5 @@ fn a_watch_keeps_the_commit_it_started_with() {
     assert!(
         second.contains("at n = 3 it gave 3 and gives 4"),
         "{second}"
-    );
-}
-
-#[test]
-fn a_pair_with_a_contract_is_open_until_all_of_it_is_checked() {
-    let with = |body: &str| {
-        format!(
-            "module App.Main exposing (f)\n\nf : Int -> Int\nlet f n\nwhere\n  require (0 <= n)\n=\n  {body}\n"
-        )
-    };
-    let repository = repository("against_clauses", &[("src/App/Main.fl", &with("n"))]);
-    repository.write("src/App/Main.fl", &with("if n < 0 then 0 else n"));
-    let function = &compare_json(&repository, &[])["functions"][0];
-    let reported = (&function["outcome"], &function["reason"]);
-    assert_eq!(
-        reported,
-        (&json!("incomplete"), &json!("clauses-not-compared"))
     );
 }

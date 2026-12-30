@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use super::{UNITS, compare, event, git, repository, text};
+use super::{UNITS, compare, compare_json, event, git, repository, text};
 
 const OLD: &str = "\
 module App.Inventory exposing (consume, reserve, label, refund, name, free, spare)
@@ -133,4 +133,108 @@ Changed: `refund` is gone, `reserve` gives another result. Not a full comparison
         ],
     });
     assert_eq!(found, expected);
+}
+
+#[test]
+fn both_reports_say_what_became_of_a_contract() {
+    let old = "\
+module App.Stock exposing (kept, narrowed, weakened, widened)
+
+kept : Int -> Int
+let kept n
+where
+  require (0 <= n)
+  ensure (fun r -> r == n)
+= if n == 3 then 3 else n
+
+narrowed : Int -> Int
+let narrowed n
+where
+  require (n < 10)
+= n
+
+weakened : Int -> Int
+let weakened n
+where
+  require (n == 4)
+  ensure (fun r -> r == n)
+= n
+
+widened : Int -> Int
+let widened n
+where
+  require (n < 9)
+= n
+";
+    let new = "\
+module App.Stock exposing (kept, narrowed, weakened, widened)
+
+kept : Int -> Int
+let kept n
+where
+  require (0 <= n)
+  ensure (fun r -> r == n)
+= n
+
+narrowed : Int -> Int
+let narrowed n
+where
+  require (n < 9)
+= n
+
+weakened : Int -> Int
+let weakened n
+where
+  require (n == 4)
+  ensure (fun r -> r == n || r == 5)
+= n
+
+widened : Int -> Int
+let widened n
+where
+  require (n < 10)
+= n
+";
+    let repository = repository("against_contracts", &[("src/App/Stock.fl", old)]);
+    repository.write("src/App/Stock.fl", new);
+
+    let report = text(&compare(&repository, &[]).stdout);
+    let (_, report) = report.split_once("\n\n").expect("the first line");
+    assert_eq!(
+        report,
+        "\
+App.Stock
+  preserved   kept
+  changed     narrowed   domain: at n = 9 the input was allowed and is not any more
+  changed     weakened   guarantee: at n = 4 the contract now also allows the result 5
+  preserved   widened    it also allows n = 9, where nothing is compared
+
+4 functions selected: 4 affected, 0 unchanged
+2 preserved, 2 changed
+Changed: `narrowed` allows less, `weakened` promises less.
+"
+    );
+
+    let status = |domain, guarantee| json!({ "own": "proved", "domain": domain, "guarantee": guarantee, "body": "proved" });
+    let expected = json!([
+        {
+            "module": "App.Stock", "name": "kept", "outcome": "preserved",
+            "obligations": status("proved", "proved"),
+        },
+        {
+            "module": "App.Stock", "name": "narrowed", "outcome": "changed", "reason": "domain",
+            "obligations": status("refuted", "proved"),
+            "counterexample": { "kind": "input", "arguments": { "n": "9" } },
+        },
+        {
+            "module": "App.Stock", "name": "weakened", "outcome": "changed", "reason": "guarantee",
+            "obligations": status("proved", "refuted"),
+            "counterexample": { "kind": "contract", "arguments": { "n": "4" }, "result": "5" },
+        },
+        {
+            "module": "App.Stock", "name": "widened", "outcome": "preserved",
+            "obligations": status("proved", "proved"), "also-allows": { "n": "9" },
+        },
+    ]);
+    assert_eq!(compare_json(&repository, &[])["functions"], expected);
 }

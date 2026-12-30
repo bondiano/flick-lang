@@ -10,6 +10,7 @@ use crate::project::{Definitions, TargetOverride, definitions};
 use crate::source::SourceMap;
 use Standing::{Added, Affected, DependencyNotIsolated, NoLongerExposed, Removed, Unchanged};
 
+mod clauses;
 mod host_files;
 mod identity;
 mod outcome;

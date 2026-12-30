@@ -109,11 +109,13 @@ fn clauses_no_input_meets_leave_an_empty_domain() {
 }
 
 #[test]
-fn an_input_at_which_a_clause_leaves_the_range_is_not_offered() {
+fn an_input_at_which_a_clause_leaves_the_range_is_allowed() {
     use IntCmpOp::{Ge, Gt};
+    // a clause is over the integers
     let next = tcmp(Gt, tadd(tvar("x"), tint(1), span_at(1, 2)), tvar("x"));
     let clauses = vec![compare(Ge, "x", INT_MAX), next];
-    assert_eq!(of_ints(&["x"], clauses), Domain::Unknown);
+    let greatest = Domain::Inhabited(vec![Value::Int(INT_MAX)]);
+    assert_eq!(of_ints(&["x"], clauses), greatest);
 }
 
 #[test]
