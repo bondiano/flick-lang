@@ -35,6 +35,7 @@ fn input<'a>(entries: &'a [(String, String)], artifacts: &'a [Artifact]) -> Inpu
         profile: None,
         heap_limit: None,
         static_areas: &NO_AREAS,
+        runtime: &[],
     }
 }
 
@@ -300,11 +301,13 @@ fn go_report(measured: &str, artifacts: &[Artifact], areas: &StaticAreas) -> Rep
     let host = Files(measured.to_owned());
     let profile = Profile::resolve(&host, &mut sources, Path::new(""), &config.memory["go"])
         .unwrap_or_else(|problems| panic!("{problems:?}"));
+    let mut paths = artifacts.iter().map(|file| &file.path);
+    let runner = paths.find(|path| path.starts_with("flick-main"));
     Report::new(&Input {
         target: "go",
         profile: Some(&profile),
         static_areas: areas,
-        runners: &[("main".to_owned(), "flick-main".to_owned())],
+        runners: &[("main".to_owned(), runner.expect("a runner").clone())],
         ..input(&[("main".to_owned(), "App.Main".to_owned())], artifacts)
     })
 }
@@ -406,5 +409,59 @@ fn what_a_run_counted_is_that_of_one_compiler_and_its_settings() {
             other.programs[0].allocations,
             Allocations::unknown("`peaks.json` was measured with another artifact".into())
         );
+    }
+}
+
+/// An engine loads a program from several files, so a run belongs to all of
+/// them and to the runtime the build pins.
+#[test]
+fn a_run_of_modules_is_that_of_all_of_them_and_their_runtime() {
+    let files = |module: &str, pins: &str| {
+        [
+            ("App/Main.js", ArtifactKind::Source, module),
+            ("App/Main.js.map", ArtifactKind::SourceMap, "{}"),
+            ("App.mjs", ArtifactKind::Source, ""),
+            ("flick-main.js", ArtifactKind::Source, "start"),
+            (".flick-backend.cbor", ArtifactKind::Resource, pins),
+        ]
+        .map(|(path, kind, text)| file(path, kind, text.into()))
+    };
+    // the paths in the order of their bytes
+    let hashed = [
+        (".flick-backend.cbor", "pins"),
+        ("App.mjs", ""),
+        ("App/Main.js", "code"),
+        ("flick-main.js", "start"),
+    ]
+    .map(|(path, text)| format!("{path}\0{}", sha256(text.as_bytes())));
+    let program = sha256(hashed.concat().as_bytes());
+    let run = format!(
+        r#"{{ "schema": 1, "target": "go", "artifact": "{program}", "engine": "node 1", "peaks": {{ "static": 48, "buffers": 4096 }}, "used": 70, "made": {{ "leases": 9 }}, "retained": 700, "backing": 600 }}"#
+    );
+    let areas = areas(&[("App.Main.frame", Some(48)), ("App.Lib.spare", Some(33))]);
+    let same = go_report(&run, &files("code", "pins"), &areas);
+    let built = same.programs[0].artifact.as_ref().expect("a file");
+    assert_eq!(built.sha256, sha256(b"start"));
+    assert_eq!(built.program.as_ref(), Some(&program));
+    for (name, amount) in [
+        // of every module, whether the program loads it or not
+        ("static", 81),
+        ("static at most", 48),
+        ("buffers at most", 4096),
+        ("used of the buffers", 70),
+        ("heap after the run", 700),
+        ("backing after the run", 600),
+    ] {
+        assert_eq!(bytes(&same, name), Some(amount), "{name}");
+    }
+    let mut figures = same.programs[0].figures.iter();
+    let of_static = figures.find(|it| it.name == "static").expect("a figure");
+    assert_eq!(of_static.basis, Basis::Limit);
+    let allocations = &same.programs[0].allocations;
+    assert_eq!((allocations.count, allocations.made["leases"]), (None, 9));
+    for other in [files("other code", "pins"), files("code", "other pins")] {
+        let other = go_report(&run, &other, &areas);
+        assert_eq!(bytes(&other, "peaks"), None);
+        assert!(other.programs[0].allocations.made.is_empty());
     }
 }

@@ -3,6 +3,7 @@
 // checked independently by flick-model, not by host garbage collection.
 import { item } from "../internal.ts";
 import { err, none, ok, type Option, type Result, some } from "./data.ts";
+import { opened, took, usage } from "./usage.ts";
 
 export class Arena {
   #slots: Array<unknown> | undefined = [];
@@ -104,10 +105,20 @@ export class PlacedArena extends Arena {
     super();
     this.#block = block;
     this.budget = block.byteLength;
+    usage.blocks += 1;
+    opened(this.budget);
   }
 
   get remaining(): number {
     return this.budget - this.offset - SLOT_BYTES * this.requests;
+  }
+
+  /** Gives the payload until `offset` to `requests` more requests. */
+  take(offset: number, requests: number): void {
+    const before = this.remaining;
+    this.offset = offset;
+    this.requests += requests;
+    took(before - this.remaining);
   }
 
   /** The first byte at or after the payload that is a multiple of `align`. */
@@ -118,7 +129,7 @@ export class PlacedArena extends Arena {
   place(value: unknown): Result<ArenaValue, unknown> {
     if (this.remaining < SLOT_BYTES) return err(value);
     const view = this.allocate(value);
-    this.requests += 1;
+    this.take(this.offset, 1);
     return ok(view);
   }
 
@@ -131,8 +142,7 @@ export class PlacedArena extends Arena {
     const items = this.view(spec);
     const first = start / layout.width;
     fillItems(items, fill, first, first + count);
-    this.offset = start + bytes;
-    this.requests += 1;
+    this.take(start + bytes, 1);
     const buffer = new ArenaBuffer(items, first, count);
     this.adopt(buffer);
     return some(buffer);
@@ -145,6 +155,7 @@ export class PlacedArena extends Arena {
     const made = this.#views[code];
     if (made !== undefined) return made;
     const View = item(VIEWS, code);
+    usage.views += 1;
     return (this.#views[code] = new View(this.#block, 0, Math.floor(this.budget / View.BYTES_PER_ELEMENT)));
   }
 
@@ -155,6 +166,10 @@ export class PlacedArena extends Arena {
 
   override close(): void {
     super.close();
+    if (this.#block !== undefined) {
+      opened(-this.budget);
+      took(this.remaining - this.budget);
+    }
     this.#block = undefined;
     this.#views.length = 0;
     for (const placed of this.#placed) placed.retire();
@@ -217,6 +232,7 @@ export const arenaWrite = (buffer: ArenaBuffer, index: number, value: unknown): 
 };
 export const arenaElements = (buffer: ArenaBuffer): Array<unknown> => {
   const out: Array<unknown> = [];
+  usage.copies += 1;
   for (let i = 0; i < buffer.count; i++) out.push(arenaRead(buffer, i));
   return out;
 };

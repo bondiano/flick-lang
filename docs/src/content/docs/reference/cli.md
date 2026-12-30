@@ -183,7 +183,7 @@ Every figure says what it counts and what it rests on:
 | `vm-image`, `packed-image` | an image a VM loads, alone or in one file with the VM | each section of the image; the bytes of every `Static.area` |
 | `web-assembly` | a module or component | code, data and names; the linear memory it declares |
 | `linked-binary` | an executable a linker made | its size, not its sections; the bytes of every `Static.area` it reaches; `toolchain`, the compiler and its settings, when the file says them |
-| `generated-source` | source that an engine compiles when it runs | the size of the sources, maps and declarations of all entries together |
+| `generated-source` | source that an engine compiles when it runs | the size of the sources, maps and declarations of all entries together; `runtime`, the packages the programs load; `program`, the identity of all modules; the bytes of every `Static.area`, as a limit, because a program reserves those of the modules it loads |
 
 The size of a file is not the memory of the process that runs it, so the report has no figure for the process. The heap limit of the VM (`heap-bytes`) counts values, not the memory they are kept in. No target proves a bound in bytes; [`@no_alloc`](/reference/syntax/) proves that a function takes none.
 
@@ -248,9 +248,9 @@ The profile only plans: a build does not place anything in these regions.
 { "schema": 1, "target": "vm", "artifact": "4f0c…", "firmware": "build-17", "peaks": { "heap": 90112 } }
 ```
 
-`allocations` may add how many objects the run put on the heap, and `retained` the bytes the heap still held at its end. Some programs write such a file [by themselves](../codegen/#what-is-known-about-memory-on-go).
+For a program that an engine loads from several files, `artifact` is the `program` of the report instead of the hash of one file. More fields are optional: `allocations`, how many objects the run put on the heap; `retained`, the bytes the heap still held at its end, and `backing`, those of buffers among them; `used`, how much of `buffers` was given out; `made`, what the runtime made itself, by kind; `engine`, what ran it. The programs of two targets write such a file by themselves ([the first](../codegen/#what-a-run-took), [the second](../codegen/#what-is-known-about-memory-on-go)).
 
-The JSON report has `schema` (now `1`), `target`, `build`, `profile` and `firmware`, and for each entry in `programs` the `artifact`, the `figures`, the `allocations` of a run, the `regions` with their `entries`, and the `overruns`. `at_start` counts all uses of a region, `running` leaves out what is given back before the program runs, and `unassigned` is `null` when a use has no known size.
+The JSON report has `schema` (now `1`), `target`, `build`, `profile` and `firmware`, and for each entry in `programs` the `artifact`, the `figures`, the `allocations` of a run with what the runtime `made` of them, the `regions` with their `entries`, and the `overruns`. `at_start` counts all uses of a region, `running` leaves out what is given back before the program runs, and `unassigned` is `null` when a use has no known size.
 
 ### Project templates (`new` and `init`)
 

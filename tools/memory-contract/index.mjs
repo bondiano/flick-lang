@@ -7,7 +7,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeF
 import { dirname, join, resolve } from "node:path";
 import { parseVmStats } from "../../vm/bench/perf/vm-benches.mjs";
 import { goHeap } from "./go.mjs";
-import { instances } from "./js.mjs";
+import { instances, jsHeap } from "./js.mjs";
 import { marks, owners, reads, vectors, wire, writes } from "./vectors.mjs";
 
 const mode = process.argv[2] ?? "full";
@@ -52,7 +52,7 @@ const report = {
   effect: JSON.parse(readFileSync(join(root, "packages/effect-ts/package.json"))).version,
   fixture: digest(join(import.meta.dirname, "Memory.fl")), owners: digest(join(import.meta.dirname, "Owners.fl")),
   noAlloc: digest(join(import.meta.dirname, "NoAlloc.fl")),
-  components: {}, results: [], goHeap: [],
+  components: {}, results: [], goHeap: [], jsHeap: [],
 };
 for (const name of ["js", "go", "wasm"]) {
   const pkg = join(root, "backends", name, "package");
@@ -131,10 +131,10 @@ ${functions.join("\n")}
 `);
 
 // A checked-in module that is the whole program.
-function standalone(name) {
-  const cwd = join(dir, name);
+function standalone(name, folder = name, change = source => source) {
+  const cwd = join(dir, folder);
   mkdirSync(join(cwd, "src"), { recursive: true });
-  copyFileSync(join(import.meta.dirname, `${name}.fl`), join(cwd, `src/${name}.fl`));
+  writeFileSync(join(cwd, `src/${name}.fl`), change(readFileSync(join(import.meta.dirname, `${name}.fl`), "utf8")));
   writeFileSync(join(cwd, "flick.toml"), `schema-version = 1
 [project]
 kind = "app"
@@ -148,6 +148,12 @@ std = "0.5.0"
 }
 const ownersApp = standalone("Owners");
 const allocationsApp = standalone("Allocations");
+// The same cases without Go: its function is one of Flick here.
+const jsAllocationsApp = standalone("Allocations", "js-allocations", source => {
+  const foreign = 'foreign pure hypot from "math" "Hypot"';
+  assert(source.includes(foreign));
+  return source.replace(foreign, "let hypot x y = Float.sqrt (x * x + y * y)");
+});
 const instancesApp = standalone("Instances");
 
 // What the compiler says about the memory of each file it has built.
@@ -314,12 +320,22 @@ const refusals = [
   },
 ].map(refusal => ({ ...refusal, cwd: refusal.name === "Owners" ? ownersApp : standalone(refusal.name) }));
 
+// JavaScript is refused with each runtime, and for a browser as for Node.
+const variants = {
+  js: ["--target", "js", "--runtime", "rt"],
+  "js-effect": ["--target", "js", "--runtime", "effect"],
+  "js-browser": [],
+};
 function refuse(profile, target, { name, cwd, code, message, at }) {
+  const config = join(cwd, "flick.toml");
+  const plain = readFileSync(config, "utf8");
+  if (target === "js-browser") writeFileSync(config, `${plain}[build]\nenvironment = "js/browser"\n`);
   const dest = join(cwd, `refused-${target}-${profile}`);
   mkdirSync(dest);
   writeFileSync(join(dest, "keep"), "original");
   const result = spawnSync(compiler, ["build", "--offline", "--quiet", "--diagnostics", "json",
-    "--profile", profile, "--target", target, "--out-dir", dest], { cwd, env, encoding: "utf8" });
+    "--profile", profile, ...(variants[target] ?? ["--target", target]), "--out-dir", dest], { cwd, env, encoding: "utf8" });
+  writeFileSync(config, plain);
   if (result.error) throw result.error;
   assert.ok(result.status > 0, `${target} accepted ${name}`);
   const errors = result.stderr.trim().split("\n").map(line => JSON.parse(line)).filter(d => d.severity === "error");
@@ -335,7 +351,8 @@ function refuse(profile, target, { name, cwd, code, message, at }) {
 
 for (const profile of smoke ? ["debug"] : ["debug", "release"]) {
   for (const refusal of refusals) {
-    for (const target of refusal.targets) refuse(profile, target, refusal);
+    const targets = refusal.targets.flatMap(it => it === "js" ? Object.keys(variants) : it);
+    for (const target of targets) refuse(profile, target, refusal);
   }
   await wasm(profile);
   for (const [app, ...expected] of [[consoleApp], [ownersApp, "ownership", owners.join("\n")]]) {
@@ -346,6 +363,10 @@ for (const profile of smoke ? ["debug"] : ["debug", "release"]) {
   vm(profile, steadyApp, "no-alloc", answers(steady));
   report.goHeap.push(goHeap(profile, { app: allocationsApp, env, build, run, reports: memoryReports }));
   console.log(`go ${profile}: allocations of ${report.goHeap.at(-1).cases.length} cases passed`);
+  for (const runtime of ["rt", "effect"]) {
+    report.jsHeap.push(jsHeap(profile, runtime, { app: jsAllocationsApp, env, build, run, reports: memoryReports }));
+    console.log(`js-${runtime} ${profile}: use of ${report.jsHeap.at(-1).cases.length} cases passed`);
+  }
 }
 const path = join(dir, "report.json");
 writeFileSync(path, JSON.stringify(report, null, 2) + "\n");

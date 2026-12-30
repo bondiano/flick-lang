@@ -5,7 +5,7 @@ import { Cause, Effect, Exit, Fiber } from "effect";
 
 import { APP_ERROR, type AppError } from "./builtins.ts";
 import { versionProblems } from "./capabilities.ts";
-import { env, offSignal, onSignal, setExitCode, writeStderr } from "./host.ts";
+import { env, offSignal, onSignal, setExitCode, takeEnv, writeStderr } from "./host.ts";
 import { reportedDefects, traceExit, withOwner } from "./owner.ts";
 import { stressed } from "./stress.ts";
 import { installTraceSites, traceEvent, tracing } from "./trace.ts";
@@ -148,6 +148,7 @@ export const runMain = async (
     return;
   }
   installTraceSites(() => Fiber.getCurrent() ?? OUTSIDE_FIBERS);
+  const memoryLog = takeEnv("FLICK_MEMORY");
   const notice = options.shutdownNotice ?? Number(env("FLICK_SHUTDOWN_NOTICE_MS") ?? 2000);
   const run: { fiber?: Fiber.Fiber<unknown, unknown>; signal?: Signal; timer?: NodeJS.Timeout } = {};
   // installed before main starts: it may run up to a wait for the signal at once
@@ -172,4 +173,5 @@ export const runMain = async (
   for (const [name, handler] of handlers) offSignal(name, handler);
   if (tracing) traceEvent({ e: "exit", x: traceExit(exit) });
   setExitCode(conclude(exit, run.signal, reportedDefects()));
+  if (memoryLog) (await import("@flick-lang/runtime/rt/memory_log")).writeMemoryLog(memoryLog);
 };

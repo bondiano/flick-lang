@@ -550,6 +550,80 @@ drops a schema check. The automatic fiber schedule, and so the winner of a
 race between branches ready at once, may differ between the profiles; the
 cancellation points, explicit yields and finalizers of the program do not.
 
+## Memory on JavaScript
+
+The engine decides where a JavaScript value lives and when it goes away. So a
+strict request is refused before a file is written, with both runtimes and for
+a browser as for Node: [`@no_alloc`](../syntax/#functions-that-do-not-allocate)
+with `FLICK-T145` and [`Buffer.Stack`](../buffers/) with `FLICK-T150`. A buffer
+in external RAM or another named place does not have the type of a managed one
+(`FLICK-T003`), and `Arena.allocator` answers `Unsupported` for these places.
+
+The rest has the same properties on Node and in a browser, with the RT runtime
+and with the Effect one:
+
+| Property | On JavaScript |
+| - | - |
+| reservation | an arena, with its budget, and a `Static.area` take one `ArrayBuffer` each, at once. It never grows; a request that does not fit is refused |
+| alignment | an element starts at a multiple of the requested alignment from the start of the block. In memory that holds up to 8 bytes, and `Arena.aligned` confirms no more |
+| direct views | each type of element has one typed array over the whole block, made at the first use. A buffer or a slot is that array with the index of its first element and its length |
+| leases | a new object for each loan. Its return, or the close of the owner, takes the array away from it, so an old lease reads nothing of the next holder |
+| release | when an arena closes, all its buffers and leases let go of the block. The garbage collector takes it back when it runs, not at that moment |
+| short views | `Bytes.slice` shares the storage of the whole: four bytes keep a block of a megabyte |
+
+### What a run took
+
+A program on Node writes what its run took to the file `FLICK_MEMORY` names,
+when `main` has ended:
+
+```sh
+flick build --target js
+FLICK_MEMORY=run.json node dist/flick-main.js
+```
+
+```toml
+[target.js.memory]
+version = 1
+measured = "run.json"
+```
+
+Then [`flick build --memory-report`](../cli/#memory-profile-and-report) shows
+
+- `static` and `buffers`, the bytes of the static areas and of the arenas that
+  were open together, and `used of the buffers`, how much of these arenas was
+  given out;
+- `made`: the `blocks` (array buffers), `views` (typed arrays over one), `leases`
+  and `copies` (lists and texts copied to a block or from one) the runtime made
+  for arenas, pools, areas and `Bytes`;
+- `heap after the run`, what the engine still held once collected, and
+  `backing after the run`, the array buffers in it.
+
+These numbers belong to one program: the log names all its modules and the
+manifest of its build, which pins the runtime and the adapter. After a change of
+any of them the report does not show the run. `allocations` stays `null`,
+because no engine tells how many objects it made. In a browser there is no file
+to write; code of the host can read the same counters as `usage` from
+`@flick-lang/runtime/core/usage`.
+
+A block that does not grow does not mean that a loop allocates nothing. Below,
+only the leases of the last line show in `made`; the bytes come from the engine
+itself. They are for one round of a loop in a release build, with Node 24.22.3
+on Linux x86-64, and another version may answer otherwise:
+
+| In a round | RT | Effect |
+| - | -: | -: |
+| a call of a known function; the length of a short view | 0 | 0 |
+| a call of a function held in a value | 96 | 96 |
+| a function that returns a closure over the contents of a buffer | 256 | 256 |
+| a number behind a type that is hidden | 41 | 53 |
+| a list grown to 100 elements by `++ [x]` | 50,900 | 50,900 |
+| `Local.Array` of 8 elements, one read | 112 | 112 |
+| `Local.Array` of 100,000 elements, one read | 400,200 | 400,100 |
+| `Ok` of a number | 40 | 32 |
+| `Err` of a text it builds | 60 | 73 |
+| a write and a read of a slot that is lent, at an index checked in that round | 41 | 32 |
+| the claim, the loan and the release of a `Static.area` in a scope of its own | 3,400 | 3,900 |
+
 ## Go target
 
 `[build] target = "go"` (or `--target go`) builds an app into one executable without
@@ -1048,14 +1122,6 @@ as in a debug build. So each access sees the one kind of array its own code
 works on: a program with six kinds reads an element in about 1 ns, where the
 shared functions took 7 to 15. A function marked `@optimize(size)` keeps the
 calls, and so does an access written as a pipe.
-
-The storage of an arena or a pool is one `ArrayBuffer` on JS. Each type of
-element has one typed array over the whole of it, made at the first use, and a
-buffer or a slot is that array with the index of its first element and its
-length. A lease is a new object for each loan. Its return, or the close of the
-owner, takes the array away from it, so an old lease reads nothing of the next
-holder. When the arena closes, all its buffers and leases let go of the block;
-the garbage collector takes it back when it runs, not at that moment.
 
 A module the host adds to every program as a
 built-in is marked `builtin`: of its items, only those the program runs

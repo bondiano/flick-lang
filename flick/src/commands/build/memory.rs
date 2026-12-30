@@ -3,6 +3,7 @@
 use std::io::{self, Write as _};
 use std::sync::Arc;
 
+use flick_backend::RuntimeDependency;
 use flick_core::diagnostics::Diagnostic;
 use flick_core::project::Project;
 use flick_core::project::memory::Profile;
@@ -43,6 +44,17 @@ fn static_areas(output: &BuildPlan, files: &[Artifact]) -> StaticAreas {
     }
 }
 
+fn runtime(output: &BuildPlan, files: &[Artifact]) -> Vec<RuntimeDependency> {
+    match &output.backend {
+        #[cfg(feature = "wasm-backends")]
+        Selected::Component(package) => package.runtime(files),
+        _ => {
+            let _ = files;
+            Vec::new()
+        }
+    }
+}
+
 impl BuildCommand {
     /// Compares the files of a build with the memory of its target: an error
     /// for each region that is too small. Keeps the report when it is asked for.
@@ -63,6 +75,7 @@ impl BuildCommand {
             artifacts,
             profile,
             static_areas: &static_areas(output, artifacts),
+            runtime: &runtime(output, artifacts),
             heap_limit: (output.options.get("heap-bytes")).and_then(|bytes| bytes.parse().ok()),
         });
         let problems = report.problems();

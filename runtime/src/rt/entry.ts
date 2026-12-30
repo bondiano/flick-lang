@@ -14,6 +14,7 @@ import {
   offSignal,
   onSignal,
   setExitCode,
+  takeEnv,
   traceEvent,
   tracing,
   vars,
@@ -94,6 +95,7 @@ export const mainHooks: Array<() => Promise<void>> = [];
  */
 export const runMain = async (main: (input: undefined) => unknown): Promise<void> => {
   installTraceSites(currentFiber);
+  const memoryLog = takeEnv("FLICK_MEMORY");
   const notice = Number(env("FLICK_SHUTDOWN_NOTICE_MS") ?? 2000);
   let fiber: ReturnType<typeof forkNow> | undefined;
   let signalled: Signal | undefined;
@@ -133,6 +135,7 @@ export const runMain = async (main: (input: undefined) => unknown): Promise<void
   flushStdout();
   if (tracing) traceEvent({ e: "exit", x: traceExit(exit) });
   setExitCode(conclude(exit, signalled, reportedDefects()));
+  if (memoryLog) (await import("./memory_log.ts")).writeMemoryLog(memoryLog);
 };
 
 // Live `Host.*` service implementations for Flick's own runtime runners, one

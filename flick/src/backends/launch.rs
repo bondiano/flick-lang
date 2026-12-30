@@ -14,10 +14,10 @@ use flick_backend::{
 use serde::{Deserialize, Serialize};
 
 use super::tools::{self, Tool};
+pub(super) use crate::artifact::MANIFEST as FILE;
 use crate::artifact::Artifact;
 use crate::static_areas::StaticAreas;
 
-pub(super) const FILE: &str = ".flick-backend.cbor";
 
 #[derive(Serialize, Deserialize)]
 struct Manifest {
@@ -162,6 +162,10 @@ fn manifest_of(files: &[Artifact], pin: &BackendPin) -> Option<Manifest> {
 
 pub(super) fn static_areas(files: &[Artifact], pin: &BackendPin) -> StaticAreas {
     manifest_of(files, pin).map_or_default(|manifest| manifest.static_areas)
+}
+
+pub(super) fn runtime(files: &[Artifact], pin: &BackendPin) -> Vec<RuntimeDependency> {
+    manifest_of(files, pin).map_or_default(|manifest| manifest.runtime_dependencies)
 }
 
 pub(super) fn run_paths(files: &[Artifact], pin: &BackendPin) -> Vec<(String, String)> {
