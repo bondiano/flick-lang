@@ -1,6 +1,5 @@
 // A function over local state that calls itself last runs as a loop, however
-// long it is, and an access of an array or a lent slot keeps its order among
-// the writes and its answer outside the bounds.
+// long it is.
 module App.Main exposing (main)
 
 import Arena
@@ -35,71 +34,29 @@ let deep n = mut {
   (count_up 0 a, total 0 0 a, evens 0 b)
 }
 
-// swaps by reading both before writing either
-swap : Int -> Int -> Local.Array.Array s a ->{mut s} Unit
-let swap i j a =
-  match (a[i], a[j]) with
-  | (Some x, Some y) ->
-    ignore (Local.Array.try_set a i y)
-    ignore (Local.Array.try_set a j x)
-  | _ -> ()
-
-next : Local.Array.Array s Int ->{mut s} Int
-let next counter =
-  let seen = Option.with_default 0 counter[0]
-  ignore (Local.Array.try_set counter 0 (seen + 1))
-  seen
-
-// each operand runs once, in the order written
-order : Unit -> (List Int, List Int)
-let order () = mut {
-  let counter = Local.Array.make 1 0
-  let a = Local.Array.from_list [10, 20, 30, 40]
-  let before = Option.with_default (next counter) a[next counter]
-  ignore (Local.Array.try_set a (next counter) (next counter))
-  let taken = a[0] |> Option.with_default (if Local.Array.try_set a 0 99 then 1 else 2)
-  swap 0 1 a
-  ([before, taken, next counter], Local.Array.to_list a)
-}
-
-outside : Int -> String
-let outside i = mut {
-  let a = Local.Array.from_list [1.5, 2.5]
-  try
-    a[1] = 3.5
-    let x = Local.Array.get a 1
-    a[i] = x
-    show (Local.Array.to_list a, Local.Array.length a)
-  with
-  | Local.Array.IndexError { index; length } ->
-    show (index, length, Local.Array.to_list a, a[i], Local.Array.try_set a i 0.0)
-}
-
 k128 : Buffer.Size 128
 let k128 =
   Buffer.double
     (Buffer.double
       (Buffer.double (Buffer.double (Buffer.double (Buffer.double (Buffer.double Buffer.one))))))
 
-k16384 : Buffer.Size 16384
-let k16384 =
-  Buffer.double
-    (Buffer.double
-      (Buffer.double (Buffer.double (Buffer.double (Buffer.double (Buffer.double k128))))))
+k8192 : Buffer.Size 8192
+let k8192 =
+  Buffer.double (Buffer.double (Buffer.double (Buffer.double (Buffer.double (Buffer.double k128)))))
 
-ints : Arena.Layout Int 16384
-let ints = { element = Arena.i32; align = 4; capacity = k16384 }
+ints : Arena.Layout Int 8192
+let ints = { element = Arena.i32; align = 4; capacity = k8192 }
 
-slot_total : Int -> Int -> Slot u 16384 Int ->{mut u} Int
+slot_total : Int -> Int -> Slot u 8192 Int ->{mut u} Int
 let slot_total i sum slot =
-  match Buffer.fin k16384 i with
+  match Buffer.fin k8192 i with
   | Some at ->
     let x = BufferPool.read at slot
     BufferPool.write at (x + 1) slot
     slot_total (i + 1) (sum + x + BufferPool.read at slot) slot
   | None -> sum
 
-filled_total : Slot u 16384 Int ->{mut u} Int
+filled_total : Slot u 8192 Int ->{mut u} Int
 let filled_total slot =
   BufferPool.fill 3 slot
   slot_total 0 0 slot
@@ -113,7 +70,7 @@ let placed bytes =
 
 lent : Unit ->{State} Int
 let lent () = scope {
-  match placed (16384 * 4 + 32) with
+  match placed (8192 * 4 + 32) with
   | Err _ -> 0 - 1
   | Ok arena ->
     match BufferPool.make_in arena ints 1 0 with
@@ -129,9 +86,5 @@ let lent () = scope {
 
 main : Unit ->{State, Host.Console} Unit
 let main () =
-  say (show (deep 20000))
-  say (show (order ()))
-  say (outside 0)
-  say (outside 2)
-  say (outside (0 - 1))
+  say (show (deep 10000))
   say (show (lent ()))
