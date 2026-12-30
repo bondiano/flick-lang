@@ -6,10 +6,10 @@ break programs.
 
 ## Unreleased
 
-- On Go a [local array](docs/src/content/docs/reference/regions.md#local-arrays)
-  keeps numbers and `Bool` in their own width: 1024 `UInt8` take 1 KB, not 16.
-  A loop over a slot of a `BufferPool` allocates nothing. `FLICK_MEMORY=a.json`
-  logs a run for `--memory-report`. JS packs 40 or more such numbers.
+- On Go [local arrays](docs/src/content/docs/reference/regions.md#local-arrays)
+  keep numbers and `Bool` in their own width: 1024 `UInt8` take 1 KB, not 16.
+  A loop over a `BufferPool` slot allocates nothing. `FLICK_MEMORY=a.json`
+  logs a run for `--memory-report`. JS packs 40 or more numbers.
 - Release builds for the VM copy a generic function for each instance, so
   native code sorts a list of records or tuples itself: 200,000 pairs take
   0.1 s instead of 6.0 s. Debug builds, the REPL and the browser still pass

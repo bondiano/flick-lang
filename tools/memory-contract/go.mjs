@@ -32,6 +32,8 @@ export function goHeap(profile, { app, env, build, run, reports }) {
   const executable = process.platform === "win32" ? "flick-main.exe" : "flick-main";
   const target = kind => build(app, kind, "go", ["--target", "go"], executable);
   const file = target(profile);
+  const cold = reports.get(file);
+  assert.deepEqual(reports.get(target(profile)), cold, "a cached build has the same report");
   const log = join(app, "run.json");
   const measure = (name, count) => {
     run(file, [name, `${count}`], { env: { ...env, FLICK_MEMORY: log } });
