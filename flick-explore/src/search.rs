@@ -24,6 +24,8 @@ const STATES: usize = 10_000;
 /// How long the texts of the states of a search may be together. As values
 /// they take up to 150 times as much memory.
 const TEXT: usize = 10_000_000;
+/// How much of it a spec that asks for more states gets for each.
+const TEXT_OF_ONE: usize = 300;
 
 /// What a search of one spec came to.
 #[derive(Debug, Clone)]
@@ -281,7 +283,7 @@ impl Searcher<'_, '_, '_> {
         if same.is_none() && self.nodes.len() >= states {
             return Err(Stop::States);
         }
-        if same.is_none() && self.text > TEXT {
+        if same.is_none() && self.text > TEXT.max(states.saturating_mul(TEXT_OF_ONE)) {
             return Err(Stop::Size);
         }
         self.steps.push(Move {
@@ -414,7 +416,7 @@ impl Searcher<'_, '_, '_> {
             return Finding::Inconclusive(what);
         }
         if stop == Stop::Size {
-            let what = "the states grow too large to keep them all: give a `max_depth`";
+            let what = "the states are too large to keep them all: raise `max_states` for more room, or give a `max_depth`";
             return Finding::Inconclusive(what.into());
         }
         let inputs = &self.inputs;

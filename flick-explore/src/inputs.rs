@@ -44,10 +44,10 @@ pub fn inputs(model: Explored<'_>, domains: &[Domain]) -> Inputs {
     let mut found = Inputs::default();
     let known = model.types();
     for (channel, ty) in model.inputs() {
-        let Some(made) = made(known, ty) else {
-            // an input of `Never` cannot come
+        // a type of the host, as `Int`, is declared without constructors
+        let Some(made) = made(known, ty).filter(|made| !made.is_empty()) else {
             match &**ty {
-                IrType::Named { name, .. } if name == "Never" => {}
+                _ if is_never(ty) => {}
                 IrType::Named { name, .. } => found.missing.push(name.clone()),
                 _ => found.missing.push(ty.to_string()),
             }
@@ -217,6 +217,11 @@ pub fn fits(known: &Types, ty: &TypeRef, term: &Term) -> bool {
     }
 }
 
+/// The type of what cannot come.
+fn is_never(ty: &TypeRef) -> bool {
+    matches!(&**ty, IrType::Named { module, name, .. } if module == "Prelude" && name == "Never")
+}
+
 /// The type of a literal, by its name in `Prelude`.
 const fn literal(lit: &Lit) -> &'static str {
     match lit {
@@ -251,6 +256,7 @@ fn all(known: &Types, ty: &TypeRef, within: &mut Vec<TypeRef>) -> Option<Vec<Ter
         IrType::Named { module, name, .. } if module == "Prelude" && name == "Unit" => {
             Some(vec![Term::Lit(Lit::Unit)])
         }
+        _ if is_never(ty) => Some(Vec::new()),
         IrType::Tuple(items) if items.is_empty() => Some(vec![Term::Lit(Lit::Unit)]),
         IrType::Tuple(items) => {
             let values: Option<Vec<_>> =

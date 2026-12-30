@@ -4,3 +4,5 @@ expression: said
 ---
 no deadlock: inconclusive: no value that was tried leads on from `Writing { left = false; right = false }`
 0 inputs, 1 states, 0 steps, 0 deep, Finished
+no deadlock: inconclusive: no value that was tried leads on from `Writing { left = false; right = false }`
+0 inputs, 1 states, 0 steps, 0 deep, Finished

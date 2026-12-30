@@ -408,7 +408,18 @@ fn actions_that_cannot_be_listed_are_not_none() {
         .replace("  | Right when", "  | (_, true) when")
         .replace("  | Look ->", "  | (false, false) ->");
     let rules = "import App.Lamp as Lamp\n\nspec Rules for Upload {\n  adapter Lamp.lamp\n}\n";
-    let said = checked(&[("Upload", upload()), ("Lamp", lamp)], rules);
+    let mut said = checked(&[("Upload", upload()), ("Lamp", lamp)], rules);
+    // the host has no list of its own types
+    let lamp = LAMP
+        .replace(
+            "type Action = Left | Right | Look",
+            "type alias Action = Int",
+        )
+        .replace("  | Left when", "  | 1 when")
+        .replace("  | Right when", "  | 2 when")
+        .replace("  | Look ->", "  | _ ->");
+    said += "\n";
+    said += &checked(&[("Upload", upload()), ("Lamp", lamp)], rules);
     insta::assert_snapshot!(said);
 }
 
