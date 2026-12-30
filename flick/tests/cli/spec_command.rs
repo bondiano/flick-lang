@@ -53,6 +53,14 @@ spec Knocking for Door {
 }
 ";
 
+const LIB: &str = "schema-version = 1\n\n[project]\nkind = \"lib\"\n\n";
+const PACKAGES: &str = concat!(
+    crate::official_packages!(),
+    "machine = \"",
+    env!("CARGO_PKG_VERSION"),
+    "\"\n"
+);
+
 fn said(out: &Output) -> String {
     let [out, err] = [&out.stdout, &out.stderr].map(|text| String::from_utf8_lossy(text));
     format!("{out}{err}")
@@ -60,17 +68,10 @@ fn said(out: &Output) -> String {
 
 /// A package with the machine and one with its rules, in directories of `name`.
 fn shop_and_app(name: &str) -> [PathBuf; 2] {
-    let lib = "schema-version = 1\n\n[project]\nkind = \"lib\"\n\n";
-    let packages = concat!(
-        crate::official_packages!(),
-        "machine = \"",
-        env!("CARGO_PKG_VERSION"),
-        "\"\n"
-    );
     let shop = project(
         &format!("{name}/shop"),
         &[
-            ("flick.toml", &format!("{lib}{packages}")),
+            ("flick.toml", &format!("{LIB}{PACKAGES}")),
             ("src/Shop/Door.fl", DOOR),
         ],
     );
@@ -79,7 +80,7 @@ fn shop_and_app(name: &str) -> [PathBuf; 2] {
         &[
             (
                 "flick.toml",
-                &format!("{lib}{packages}shop = {{ path = \"../shop\" }}\n"),
+                &format!("{LIB}{PACKAGES}shop = {{ path = \"../shop\" }}\n"),
             ),
             ("src/App/Rules.fl", RULES),
         ],
@@ -218,4 +219,109 @@ fn spec_replay_repeats_what_was_found() {
         2,
         &["cannot replay `found.json`: no `flick-evidence` file"],
     );
+}
+
+const WORK: &str = "
+
+import Machine exposing (plugin machine)
+
+count : Int -> Int
+let rec count n = if n <= 0 then 0 else count (n - 1)
+
+machine Job {
+  data { tries : Int }
+  initial Idle { tries = 0 }
+  state Idle | Busy
+  event Go
+  command Work
+  completion Work = Worked
+  on Idle + Go -> Busy { tries = data.tries + 1 } emit Work
+  on Busy + Worked -> Idle { tries = 0 }
+  otherwise reject
+}
+";
+
+const PART: &str = "module App.Part exposing (..)
+
+import App.Job as Job
+import Machine
+
+let same = Job.model
+let model = Machine.map_view (fun view -> { phase = view.phase; tries = view.tries * 9 }) Job.model
+";
+
+const OTHERS: &str = "module App.Rules exposing (..)
+
+import App.Job as Job
+import App.Other as Other
+import App.Part as Part
+import Machine.Spec exposing (plugin spec)
+
+spec Own for Job {
+  invariant \"one try\" on before, event, after = match event with
+    | Machine.Spec.Completion Job.Worked -> after.tries == 0
+    | _ -> after.tries <= 1
+}
+
+spec Wrapped for Part {
+  invariant \"one try\" on state = state.tries <= 1
+}
+
+spec Mixed for Job {
+  invariant \"never worked\" on before, event, after = match event with
+    | Machine.Spec.Completion Other.Worked -> false
+    | _ -> true
+}
+";
+
+#[test]
+fn spec_reads_the_rules_only_of_the_machine_it_names() {
+    let job = |name: &str| format!("module App.{name} exposing (..){WORK}");
+    let app = project(
+        "cli_spec/names",
+        &[
+            ("flick.toml", &format!("{LIB}{PACKAGES}")),
+            ("src/App/Job.fl", &job("Job")),
+            ("src/App/Other.fl", &job("Other")),
+            ("src/App/Part.fl", PART),
+            ("src/App/Rules.fl", OTHERS),
+        ],
+    );
+    run(&app, &["spec", "verify", "Own"], 0, &["verified  one try"]);
+    let made = ["a machine made from the `machine` block of `App.Job`"];
+    run(&app, &["spec", "verify", "Wrapped"], 1, &made);
+    run(&app, &["spec", "check", "Wrapped"], 1, &made);
+    let mixed = ["completions of the type `App.Other.Completion`"];
+    run(&app, &["spec", "verify", "Mixed"], 1, &mixed);
+    // a file tells of the specs that nothing was checked of
+    let out = flick_in(&app, &["spec", "verify", "--json", "Own", "Mixed"]);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    fs::write(app.join("found.json"), &out.stdout).expect("write");
+    let other = [
+        "same  Own: one try",
+        "FAIL  Mixed in App.Rules",
+        "nothing was checked: cannot check completions",
+        "1 the same, 1 not",
+    ];
+    run(&app, &["spec", "replay", "found.json"], 1, &other);
+
+    // the value of the block under another name is the same machine
+    let part = PART
+        .replace("let model", "let shown")
+        .replace("let same", "let model");
+    fs::write(app.join("src/App/Part.fl"), part).expect("write");
+    run(
+        &app,
+        &["spec", "verify", "Wrapped"],
+        0,
+        &["verified  one try"],
+    );
+
+    let slow = job("Job").replace(
+        "Idle { tries = 0 }\n  state",
+        "Idle { tries = count 3 }\n  state",
+    );
+    fs::write(app.join("src/App/Job.fl"), slow).expect("write");
+    let first = ["Job.fl:", "a function that calls itself", "in `initial`"];
+    run(&app, &["spec", "check", "Own"], 1, &first);
 }

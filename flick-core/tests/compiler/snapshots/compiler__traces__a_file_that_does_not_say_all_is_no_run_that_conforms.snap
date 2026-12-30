@@ -1,6 +1,6 @@
 ---
 source: flick-core/tests/compiler/traces.rs
-expression: "verdicts(&[(\"no end\", without(16)), (\"a last line cut off\", cut),\n(\"a turn that is missing\", without(3)),\n(\"a command that was not seen to run\", without(6)),\n(\"a reason to stop\",\nthen(5, json!({ \"_tag\": \"Gap\", \"_0\": \"the disk was full\" }))),\n(\"values left out\", text(&private)), (\"an input left out\", text(&unknown)),\n(\"two turns changed over\", text(&crossed)),\n(\"another count at the end\", with(16, json!({ \"_tag\": \"End\", \"_0\": 9 }))),\n(\"more after the end\", text(&[run(), vec![sent(6, 1, \"more\")]].concat())),\n(\"one name for two attempts\", with(9, sent(6, 1, \"a1\"))),\n(\"an outcome of another command\",\nwith(12,\nturn(7, &outcome(\"log\", \"CommitRejected\"), &took(\"Sealed\", 2, &[])))),\n(\"an event of another machine\",\nwith(4, turn(3, &event(\"Close\"), &took(\"Sealed\", 2, &[])))),\n(\"a number that is no Int\",\nwith(2,\nturn(1, &event(\"Append { count = 2147483648 }\"), &refused(\"GuardFailed\")))),\n(\"a line without its decision\", with(2, unread)),\n(\"a claim that it conforms\",\nwith(16, json!({ \"_tag\": \"End\", \"_0\": 10, \"conforms\": true }))),\n(\"another version\",\nwith(1, json!({ \"format\": \"flick-machine-trace\", \"version\": 2 }))),\n(\"another format\",\nwith(1, json!({ \"format\": \"flick-evidence\", \"version\": 1 }))),\n(\"nothing\", String::new()),])"
+expression: found
 ---
 no end
   incomplete at line 15: the file has no end, so the run may have gone on
@@ -22,6 +22,14 @@ two turns changed over
   broken at line 4: turn 2 comes after turn 3
 another count at the end
   broken at line 16: the file ends after 9 turns, but has 10
+fewer lines at the end
+  broken at line 16: the file ends after 13 lines, but has 14
+a try that is missing
+  incomplete at line 15: the program wrote 14 lines before it, and the file has 13
+a late outcome that is missing
+  incomplete at line 15: the program wrote 14 lines before it, and the file has 13
+a gap that is missing
+  incomplete at line 16: the program wrote 15 lines before it, and the file has 14
 more after the end
   broken at line 17: there is more after the end
 one name for two attempts
@@ -35,7 +43,7 @@ a number that is no Int
 a line without its decision
   unreadable: line 2: missing field `decided` at line 1 column 90
 a claim that it conforms
-  unreadable: line 16: invalid value: string "conforms", expected "_tag" or "_0" at line 1 column 32
+  unreadable: line 16: unknown field `conforms`, expected `turns` or `lines` at line 1 column 59
 another version
   unreadable: version 2; this tool reads version 1
 another format

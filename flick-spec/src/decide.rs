@@ -18,7 +18,10 @@ pub enum Decision {
 impl Machine {
     /// What the machine shows of a state.
     pub fn show(&self, state: &Term) -> Result<Term, Unsupported> {
-        known(self.observe.clone().given(Given::State, state))
+        known(
+            self.observe.clone().given(Given::State, state),
+            Place::default(),
+        )
     }
 
     /// The rule for an input in the phase of a shown state.
@@ -45,28 +48,28 @@ impl Machine {
         };
         let shown = self.show(state)?;
         let rule = (self.rule(channel, &shown, input)).ok_or_else(nothing)?;
-        let value = |term: &Term| {
+        let value = |term: &Term, at: Place| {
             let term = term.clone().given(Given::State, state);
-            known(term.given(Given::Input, input))
+            known(term.given(Given::Input, input), at)
         };
         'cases: for case in &rule.cases {
             // a condition may ask only what those before it leave open
             for condition in &case.when {
-                if value(condition)?.as_bool() != Some(true) {
+                if value(condition, case.at)?.as_bool() != Some(true) {
                     continue 'cases;
                 }
             }
             return match &case.outcome {
                 Outcome::Accepted {
                     state, commands, ..
-                } => match value(commands)? {
+                } => match value(commands, case.at)? {
                     Term::List(commands) => Ok(Decision::Accepted {
-                        state: value(state)?,
+                        state: value(state, case.at)?,
                         commands,
                     }),
                     _ => Err(nothing()),
                 },
-                Outcome::Rejected(reason) => Ok(Decision::Rejected(value(reason)?)),
+                Outcome::Rejected(reason) => Ok(Decision::Rejected(value(reason, case.at)?)),
                 Outcome::Unsupported(why) => Err(why.clone()),
             };
         }
@@ -74,13 +77,21 @@ impl Machine {
     }
 }
 
-/// The term, when it is a value.
-pub fn known(term: Term) -> Result<Term, Unsupported> {
-    if term.is_value() {
+/// The term that the code at `at` gives, when it is a value. One of too many
+/// parts inside each other would end the stack of whoever walks over it.
+pub fn known(term: Term, at: Place) -> Result<Term, Unsupported> {
+    if term.is_value() && term.is_flat() {
         return Ok(term);
     }
+    let what = if term.is_value() {
+        "a value of too many parts inside each other"
+    } else if term.holds_function() {
+        "a function as a part of a value"
+    } else {
+        "an operator whose result the backends may give differently"
+    };
     Err(term.unknown().cloned().unwrap_or_else(|| Unsupported {
-        what: "an operator whose result the backends may give differently".into(),
-        at: Place::default(),
+        what: what.into(),
+        at,
     }))
 }

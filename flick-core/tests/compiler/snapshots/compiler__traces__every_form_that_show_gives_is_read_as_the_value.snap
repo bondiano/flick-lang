@@ -1,6 +1,6 @@
 ---
 source: flick-core/tests/compiler/traces.rs
-expression: "read.join(\"\\n\")"
+expression: read
 ---
 Plain
 Number -3
@@ -13,3 +13,8 @@ Mixed -1e-7 (-2, "-3, {")
 Many [Whole, Piece 2]
 Many []
 Big () 12345678901234567890n
+Odd NaN ["a\u{1b}b\u{8}c\u{c}d\t", "\\u001b", "-0"]
+Odd inf []
+Odd -inf []
+Odd -0.0 []
+Odd 1e21 []

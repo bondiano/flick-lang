@@ -33,4 +33,4 @@ type alias Path start finish = (Machine.Path State Event start finish)
 let State$atClosed (State$Make State$phase _) = (match State$phase with | Closed -> true | _ -> false)
 let State$atOpen (State$Make State$phase _) = (match State$phase with | Open -> true | _ -> false)
 /// The request of each rule that accepts an event. `Machine.then_` joins two where the first ends in the state the second starts from.
-let paths = { closed_push = ((Machine.request State$atClosed [Push]) : (Path "Closed" "Open")); open_hit = (fun State$given0 -> ((Machine.request State$atOpen [(Hit State$given0)]) : (Path "Open" "Broken"))) }
+let paths = { closed_push = ((Machine.request State$atClosed [Push]) : (Path "Closed" "Open")); open_hit = ((fun State$given0 -> (Machine.request State$atOpen [(Hit State$given0)])) : (Int -> (Path "Open" "Broken"))) }

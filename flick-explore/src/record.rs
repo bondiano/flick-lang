@@ -31,7 +31,17 @@ pub struct Report {
     pub version: u32,
     /// What made the file.
     pub tool: Tool,
+    /// The specs that nothing was checked of.
+    pub unread: Vec<Unread>,
     pub records: Vec<Record>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Unread {
+    pub module: String,
+    pub spec: String,
+    pub why: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -229,10 +239,13 @@ impl Claim {
         };
         let mut fairness = Vec::new();
         if matches!(property.rule, Rule::Eventually(_) | Rule::LeadsTo(..)) {
-            fairness.extend(spec.fairness.iter().map(|fair| Fairness {
-                action: fair.name.clone(),
-                strong: fair.strong,
-                digest: said(&reader.holds(&fair.takes, vec![Term::Given(Given::State)])),
+            fairness.extend(spec.fairness.iter().map(|fair| {
+                Fairness {
+                    action: fair.name.clone(),
+                    strong: fair.strong,
+                    digest: said(&reader.holds(&fair.takes, vec![Term::Given(Given::State)]))
+                        .or_else(|| of.digest.clone()),
+                }
             }));
         }
         Claim {
@@ -498,6 +511,7 @@ impl Report {
             format: FORMAT.to_owned(),
             version: VERSION,
             tool,
+            unread: Vec::new(),
             records,
         }
     }

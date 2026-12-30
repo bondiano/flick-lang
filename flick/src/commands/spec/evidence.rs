@@ -6,12 +6,12 @@ use std::path::Path;
 use flick_core::project::{FoundSpec, Marked};
 use flick_explore::{
     At, Claim, Evidence, Explored, Form, Property, Record, Report as File, Search, Spec, Subject,
-    Tool, search,
+    Tool, Unread, search,
 };
 use flick_spec::{Machine, Place, Reader};
 
 use super::policy::Policy;
-use super::{Report, named};
+use super::{Report, named, whole};
 
 /// Reads a file. An error says why there is nothing in it to replay.
 pub fn read(file: &Path) -> Result<File, String> {
@@ -21,12 +21,15 @@ pub fn read(file: &Path) -> Result<File, String> {
 }
 
 /// Prints a file of these records.
-pub fn print(records: Vec<Record>) {
+pub fn print(records: Vec<Record>, unread: Vec<Unread>) {
     let tool = Tool {
         name: "flick".into(),
         version: env!("CARGO_PKG_VERSION").into(),
     };
-    let file = File::new(tool, records);
+    let file = File {
+        unread,
+        ..File::new(tool, records)
+    };
     println!("{}", serde_json::to_string_pretty(&file).expect("JSON"));
 }
 
@@ -70,12 +73,19 @@ impl Report<'_> {
     pub fn record(&self, mut policy: Policy) -> bool {
         let mut reader = self.code.reader();
         let mut records = Vec::new();
+        let mut unread = Vec::new();
         let mut good = true;
         for spec in &self.specs {
             let known = match self.known(&mut reader, spec) {
                 Ok(known) => known,
                 Err(why) => {
-                    eprintln!("{}: {why}", named(&spec.value.name));
+                    let spec_name = named(&spec.value.name).to_owned();
+                    eprintln!("{spec_name}: {why}");
+                    unread.push(Unread {
+                        module: spec.value.module.clone(),
+                        spec: spec_name,
+                        why,
+                    });
                     good = false;
                     continue;
                 }
@@ -84,7 +94,7 @@ impl Report<'_> {
             let found = search(model, &mut reader, &known.spec);
             for (i, property) in known.spec.properties.iter().enumerate() {
                 let evidence = Evidence::new(model, &mut reader, &known.spec, &found, i);
-                if let Some(why) = policy.lacks(&known.of.name, &property.name, &evidence) {
+                if let Some(why) = policy.lacks(whole(spec), &property.name, &evidence) {
                     eprintln!("{}: {}: {why}", known.of.name, property.name);
                     good = false;
                 }
@@ -95,8 +105,8 @@ impl Report<'_> {
                 });
             }
         }
-        print(records);
-        let unchecked = policy.unchecked();
+        print(records, unread);
+        let unchecked = policy.unchecked(self.specs.iter().map(whole));
         for name in &unchecked {
             eprintln!("{name}: not checked");
         }
@@ -132,7 +142,7 @@ impl Report<'_> {
                 Some(Err(why)) => Err(why.clone()),
                 Some(Ok(now)) => now.replay(record, &mut reader),
             };
-            let lacks = policy.lacks(&claim.spec, &claim.name, &record.evidence);
+            let lacks = policy.lacks([&claim.module, &claim.spec], &claim.name, &record.evidence);
             let (word, why) = match answer {
                 Ok(()) => {
                     same += 1;
@@ -149,7 +159,11 @@ impl Report<'_> {
                 println!("      {why}");
             }
         }
-        let unchecked = policy.unchecked();
+        for Unread { module, spec, why } in &file.unread {
+            other += 1;
+            println!("FAIL  {spec} in {module}\n      nothing was checked: {why}");
+        }
+        let unchecked = policy.unchecked(self.specs.iter().map(whole));
         for name in &unchecked {
             println!("none  {name}");
         }

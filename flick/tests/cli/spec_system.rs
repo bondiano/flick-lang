@@ -40,7 +40,7 @@ fn spec_verify_tries_every_order_of_the_actions_of_a_system() {
 }
 
 #[test]
-fn a_system_without_the_machine_says_nothing_of_it() {
+fn a_system_that_cannot_be_checked_does_not_pass() {
     let dir = example("verified-upload", "examples/verified-upload-idle");
     let idle = "module Shop.Idle exposing (Action(..), idle)
 
@@ -69,9 +69,35 @@ spec Rules for Upload {
   adapter Idle.idle
 }
 ";
-    fs::write(dir.join("src/Shop/Idle.fl"), idle).expect("write");
     fs::write(dir.join("src/Shop/Rules.fl"), rules).expect("write");
-    let said = spec(&dir, &["verify"], 1);
-    let why = "cannot check the machine of Shop.Upload in `idle`, which never calls it";
-    assert!(said.contains(why), "{said}");
+    // a file could not hold this state
+    let own = idle
+        .replace("System Unit Action", "System (Int -> Int) Action")
+        .replace("initial = ()", "initial = fun (x : Int) -> x");
+    // a system that its module neither names nor imports is one too
+    let made = idle
+        .replace("Action(..), idle", "Action(..), made")
+        .replace("idle : ", "made : Unit -> ")
+        .replace("let idle =", "let made () =");
+    let unnamed = "module Shop.Named exposing (idle)\n\nimport Shop.Idle as Idle\n\nlet idle = Idle.made ()\n";
+    fs::write(
+        dir.join("src/Shop/Named.fl"),
+        "module Shop.Named exposing ()\n",
+    )
+    .expect("write");
+    let mut why_not = |idle: &str, why: &str| {
+        fs::write(dir.join("src/Shop/Idle.fl"), idle).expect("write");
+        let said = spec(&dir, &["verify"], 1);
+        assert!(said.contains(&format!("cannot check {why}")), "{said}");
+        let [file, _] = spec_policy::spec(&dir, &["verify", "--json"], 1);
+        spec_policy::described(&file);
+        assert!(file.contains(why), "{file}");
+    };
+    let idles = "the machine of Shop.Upload in `idle`, which never calls it";
+    why_not(idle, idles);
+    why_not(&own, "a function as a part of a value");
+    fs::write(dir.join("src/Shop/Named.fl"), unnamed).expect("write");
+    let rules = rules.replace("Shop.Idle as Idle", "Shop.Named as Idle");
+    fs::write(dir.join("src/Shop/Rules.fl"), rules).expect("write");
+    why_not(&made, idles);
 }

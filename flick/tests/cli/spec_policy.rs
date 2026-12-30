@@ -63,14 +63,17 @@ fn a_policy_says_what_each_condition_needs() {
     let [said, _] = spec(&dir, &with("other.toml"), 1);
     for part in [
         "verified  resolution\n        27 states are required, not 26\n",
-        "missing   SilentStore: resolution\nmissing   UploadSafety: gone\n",
+        "missing   SilentStore: resolution\nmissing   UploadSafety in Shop.Rules: gone\n",
         "2 passed, 3 failed",
     ] {
         assert!(said.contains(part), "{part}: {said}");
     }
     let [file, why] = spec(&dir, &[&with("other.toml")[..], &["--json"]].concat(), 1);
     described(&file);
-    assert!(why.contains("UploadSafety: gone: not checked"), "{why}");
+    assert!(
+        why.contains("UploadSafety in Shop.Rules: gone: not checked"),
+        "{why}"
+    );
 
     for (text, said) in [
         ("", "`other.toml` names no condition"),
@@ -81,6 +84,34 @@ fn a_policy_says_what_each_condition_needs() {
         let [_, why] = spec(&dir, &with("other.toml"), 2);
         assert!(why.contains(said), "{text}: {why}");
     }
+}
+
+#[test]
+fn a_policy_is_for_each_spec_of_a_name_or_for_one() {
+    let dir = example("verified-upload", "examples/verified-upload-names");
+    let other = "module Shop.Other exposing (UploadSafety)
+
+import Machine.Spec exposing (plugin spec)
+import Shop.Client as Client
+import Shop.Upload as Upload
+
+spec UploadSafety for Upload {
+  adapter Client.volatile
+}
+";
+    fs::write(dir.join("src/Shop/Other.fl"), other).expect("write");
+    let verify = ["verify", "UploadSafety", "--policy", "spec-policy.toml"];
+    let [said, _] = spec(&dir, &verify, 1);
+    let missing = "missing   UploadSafety in Shop.Other: resolution\n";
+    assert!(said.contains(missing), "{said}");
+    assert!(!said.contains("in Shop.Rules: resolution"), "{said}");
+
+    let policy = dir.join("spec-policy.toml");
+    let text = fs::read_to_string(&policy).expect("read");
+    let one = text.replace("[UploadSafety]", "[\"Shop.Rules.UploadSafety\"]");
+    assert_ne!(one, text);
+    fs::write(&policy, one).expect("write");
+    spec(&dir, &verify, 0);
 }
 
 #[test]
@@ -108,7 +139,7 @@ fn a_violation_that_is_still_there_does_not_pass() {
     file["records"].as_array_mut().expect("records").remove(0);
     fs::write(dir.join("found.json"), file.to_string()).expect("write");
     let [said, _] = spec(&dir, &[&replay[..], &policy].concat(), 1);
-    let none = "none  UploadSafety: one outstanding commit";
+    let none = "none  UploadSafety in Shop.Rules: one outstanding commit";
     assert!(said.contains(none), "{said}");
 }
 

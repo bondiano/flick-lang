@@ -12,22 +12,50 @@ pub fn shown(machine: &Machine, ty: &TypeRef, text: &str) -> Option<Term> {
     typed(machine, ty, &parse(text)?)
 }
 
+/// Whether two values of one type show alike. A `NaN` is as another one, and
+/// `-0` is not as `0`.
+pub fn alike(left: &Term, right: &Term) -> bool {
+    left.to_string() == right.to_string()
+}
+
 /// `show` differs from the notation of Flick's values: it puts a comma
 /// between the fields of a record, not a semicolon, and no parentheses
-/// around a negative argument.
+/// around a negative argument. Its strings have the escapes of JSON. Two
+/// floats that the notation has no number for get a name that no `show`
+/// writes.
 fn parse(text: &str) -> Option<Value> {
     let mut read = String::with_capacity(text.len());
     let mut open = Vec::new();
-    let [mut string, mut escaped, mut negative] = [false; 3];
+    let [mut string, mut negative] = [false; 2];
     let mut before = ' ';
-    for c in text.chars() {
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
         if negative && !(c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-')) {
             read.push(')');
             negative = false;
         }
+        if string && c == '\\' {
+            let (length, plain) = escape(rest)?;
+            read.push_str(&plain);
+            rest = &rest[length..];
+            continue;
+        }
+        let odd = [("-Infinity", LEAST), ("-0", NEGATIVE_ZERO)].into_iter();
+        let mut odd = odd.filter(|(sign, _)| {
+            let after = rest.strip_prefix(sign);
+            after.is_some_and(|after| !after.starts_with(|c: char| c == '.' || c.is_alphanumeric()))
+        });
+        if !string
+            && !before.is_ascii_alphanumeric()
+            && let Some((sign, name)) = odd.next()
+        {
+            read.push_str(name);
+            rest = &rest[sign.len()..];
+            before = '0';
+            continue;
+        }
+        rest = &rest[c.len_utf8()..];
         match c {
-            _ if escaped => escaped = false,
-            '\\' if string => escaped = true,
             '"' => string = !string,
             _ if string => {}
             '{' | '[' | '(' => open.push(c),
@@ -46,6 +74,30 @@ fn parse(text: &str) -> Option<Value> {
         read.push(')');
     }
     parse_text("value", &read).ok()
+}
+
+/// The escape of a string that `text` starts with, as the notation has it.
+fn escape(text: &str) -> Option<(usize, String)> {
+    Some(match text.chars().nth(1)? {
+        'b' => (2, "\\u{8}".into()),
+        'f' => (2, "\\u{c}".into()),
+        'u' => (6, format!("\\u{{{}}}", text.get(2..6)?)),
+        other => (1 + other.len_utf8(), format!("\\{other}")),
+    })
+}
+
+const LEAST: &str = "Negative_infinity";
+const NEGATIVE_ZERO: &str = "Negative_zero";
+
+/// A float that `show` writes as a word.
+fn word(name: &str) -> Option<f64> {
+    Some(match name {
+        "NaN" => f64::NAN,
+        "Infinity" => f64::INFINITY,
+        LEAST => f64::NEG_INFINITY,
+        NEGATIVE_ZERO => -0.0,
+        _ => return None,
+    })
 }
 
 /// A refusal has a type of the library around the machine's own reason.
@@ -80,10 +132,20 @@ fn typed(machine: &Machine, ty: &TypeRef, value: &Value) -> Option<Term> {
             read.filter(|_| module == "Prelude" && name == "List")
                 .map(Term::List)
         }
+        (IrType::Named { module, name, .. }, Value::Constructor(value))
+            if module == "Prelude" && value.args.is_empty() && word(&value.name).is_some() =>
+        {
+            let float = word(&value.name)?;
+            match name.as_str() {
+                "Float" => Some(Term::Lit(Lit::Float(float))),
+                "Float32" => Some(Term::Lit(Lit::Float32(float as f32))),
+                _ => None,
+            }
+        }
         (IrType::Named { .. }, Value::Constructor(value)) => {
             let mut made = made(&machine.types, ty)?.into_iter();
             let (con, types) = made.find(|(con, _)| con.name == value.name)?;
-            Some(Term::Con(con, all(&types, &value.args)?))
+            Some(Term::Con(con, all(&types?, &value.args)?))
         }
         (IrType::Named { module, name, .. }, value) if module == "Prelude" => {
             literal(name, value).map(Term::Lit)

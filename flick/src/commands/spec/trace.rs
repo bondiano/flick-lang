@@ -5,7 +5,7 @@ use std::path::Path;
 
 use flick_core::project::FoundMachine;
 use flick_explore::trace::{Checked, Seen, Trace, Verdict, check};
-use flick_explore::{Claim, Record, digest};
+use flick_explore::{Claim, Evidence, Record, digest};
 use flick_spec::{Machine, Place};
 
 use super::evidence::{print, subject};
@@ -27,17 +27,21 @@ impl Read<'_> {
 
     /// The record of the run, or why the file is not of one.
     fn record(&self, name: &str, checked: &Checked) -> Result<Record, String> {
-        let value = &self.found.value;
-        let machine = subject(&value.module, &value.name, self.found.digest.as_ref());
         if let Verdict::Broken { line, why } = &checked.verdict {
             return Err(format!("`{name}` is of no run: line {line}: {why}"));
         }
         let evidence = checked.evidence(self.machine, &self.trace.start.adapter);
-        Ok(Record {
+        Ok(self.of(name, evidence.ok_or("no evidence")?))
+    }
+
+    fn of(&self, name: &str, evidence: Evidence) -> Record {
+        let value = &self.found.value;
+        let machine = subject(&value.module, &value.name, self.found.digest.as_ref());
+        Record {
             claim: Claim::of_trace(machine, name, self.digest.clone()),
-            evidence: evidence.ok_or("no evidence")?,
+            evidence,
             at: None,
-        })
+        }
     }
 }
 
@@ -66,18 +70,19 @@ impl Report<'_> {
         let start = &read.trace.start;
         if !read.is_current() {
             let why = "the machine is not the one that the program was written against";
-            return if json {
-                Err(format!("cannot check `{name}`: {why}"))
+            if json {
+                let evidence = Evidence::Inconclusive { why: why.into() };
+                print(vec![read.of(&name, evidence)], Vec::new());
             } else {
                 println!("stale     {name}\n        {why}");
-                Ok(false)
-            };
+            }
+            return Ok(false);
         }
         let checked = check(read.machine, &read.trace);
         let record = read.record(&name, &checked)?;
         let good = checked.verdict == Verdict::Conforms;
         if json {
-            print(vec![record]);
+            print(vec![record], Vec::new());
             return Ok(good);
         }
         println!(
@@ -117,6 +122,11 @@ impl Report<'_> {
             return Err("the machine is not the one that was checked".into());
         }
         let now = read.record(name, &check(read.machine, &read.trace))?;
+        // a run is of a machine and of no spec, whatever its record says
+        let (of, own) = (&record.claim.property, &now.claim.property);
+        if (&of.module, &of.spec) != (&own.module, &own.spec) {
+            return Err(format!("the run is of `{}` in {}", own.spec, own.module));
+        }
         match record.claim.changed(&now.claim) {
             Some("the property") => Err("the file is not the one that was checked".into()),
             Some(what) => Err(format!("{what} is not the one that was checked")),
@@ -137,7 +147,7 @@ fn seen(seen: &Seen) {
         seen.late
     );
     if !seen.open.is_empty() {
-        println!("  no outcome is recorded of {}", seen.open.join(", "));
+        println!("  no recorded outcome settles {}", seen.open.join(", "));
     }
     if seen.redacted > 0 {
         println!("  {} left out", count(seen.redacted, "value"));

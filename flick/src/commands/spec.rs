@@ -8,13 +8,14 @@ mod trace;
 use std::process::ExitCode;
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
+use flick_core::ir::IrType;
 use flick_core::project::{Compilation, Descriptions, FoundMachine, FoundSpec, TargetOverride};
 use flick_core::source::SourceMap;
 use flick_explore::{
     Evidence, Explored, Fair, Finding, How, Occurrence, Property, Rule, Run, Search, Shown, Spec,
     Stop, Verdict, Wait, run, search, spec as read,
 };
-use flick_spec::{Channel, Machine, Place, Reader, Unsupported, declared};
+use flick_spec::{Channel, Machine, Place, Reader, Unsupported, declared, same_model};
 
 use self::policy::Policy;
 use super::inspect::compile_on;
@@ -95,6 +96,11 @@ fn named(name: &str) -> &str {
     name.split('$').next().unwrap_or(name)
 }
 
+/// The module and the name of a spec.
+fn whole(spec: &FoundSpec) -> [&str; 2] {
+    [&spec.value.module, named(&spec.value.name)]
+}
+
 fn title(spec: &FoundSpec) -> String {
     format!("{} in {}", named(&spec.value.name), spec.value.module)
 }
@@ -148,16 +154,54 @@ impl<'a> Report<'a> {
             })
             .ok_or_else(|| refused("a machine that has no `machine` block".into()))?;
         let machine = open(found)?;
-        if let Some(system) = &spec.system
-            && !system.uses.contains(&found.value.code)
-        {
-            let [name, of] = [&system.value.name, &found.value.module];
-            return Err(refused(format!(
-                "the machine of {of} in `{name}`, which never calls it"
-            )));
+        let known = read(reader, &spec.value.code, &spec.value.name)?;
+        match &spec.system {
+            Some(system) if !system.uses.contains(&found.value.code) => {
+                let [name, of] = [&system.value.name, &found.value.module];
+                return Err(refused(format!(
+                    "the machine of {of} in `{name}`, which never calls it"
+                )));
+            }
+            // its digest would be of nothing
+            None if known.system.is_some() => {
+                return Err(refused(
+                    "a system that is no value of a module with the type `System`: give it a name and a signature".into(),
+                ));
+            }
+            Some(_) => {}
+            None => self
+                .of_block(reader, spec, found, machine)
+                .map_err(refused)?,
         }
-        let spec = read(reader, &spec.value.code, &spec.value.name)?;
-        Ok((found, machine, spec))
+        Ok((found, machine, known))
+    }
+
+    /// The rules of a block say nothing of a machine that shows or does
+    /// something else, or takes other completions.
+    fn of_block(
+        &self,
+        reader: &mut Reader<'_>,
+        spec: &FoundSpec,
+        found: &FoundMachine,
+        machine: &Machine,
+    ) -> Result<(), String> {
+        let [own, of_block] = [&spec.value, &found.value].map(|v| (&*v.code, &*v.name));
+        if !same_model(reader, own, of_block) {
+            return Err(format!(
+                "a machine made from the `machine` block of `{}`: only the one that the block gives has rules to read",
+                found.value.module
+            ));
+        }
+        let types = declared(reader, own.0, own.1);
+        match types.as_ref().and_then(|(types, _)| types.get(3)) {
+            Some(of) if matches!(**of, IrType::Named { .. }) && *of != machine.completion => {
+                Err(format!(
+                    "completions of the type `{of}`: those of the machine have the type `{}`",
+                    machine.completion
+                ))
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Whether every rule of the machines can be checked.
@@ -188,7 +232,11 @@ impl<'a> Report<'a> {
 
     /// The code of the rules that no tool can check, each once.
     fn unsupported(&self, machine: &Machine) -> Vec<String> {
-        let mut lines = Vec::new();
+        let whole = [("initial", &machine.initial), ("observe", &machine.observe)];
+        let mut lines: Vec<_> = (whole.iter())
+            .filter_map(|(part, term)| Some((part, term.unknown()?)))
+            .map(|(part, why)| format!("{}, in `{part}`", self.say(why, &Place::default())))
+            .collect();
         for rule in &machine.rules {
             for why in rule.cases.iter().filter_map(|case| case.unsupported()) {
                 let rule = format!("in `{} + {}`", rule.phase, rule.input);
@@ -271,7 +319,7 @@ impl<'a> Report<'a> {
             {
                 self.finding(property, finding);
                 let evidence = Evidence::new(model, &mut reader, &spec, &found, i);
-                let lacks = policy.lacks(named(&of.value.name), &property.name, &evidence);
+                let lacks = policy.lacks(whole(of), &property.name, &evidence);
                 match &lacks {
                     None => passed += 1,
                     Some(_) => failed += 1,
@@ -282,7 +330,7 @@ impl<'a> Report<'a> {
             }
             extent(&found, &spec);
         }
-        let unchecked = policy.unchecked();
+        let unchecked = policy.unchecked(self.specs.iter().map(whole));
         for name in &unchecked {
             println!("missing   {name}");
         }
@@ -409,6 +457,10 @@ fn extent(found: &Search, spec: &Spec) {
         println!("  the search ended there, at `max_depth`");
     }
     for given in found.given.iter().filter(|given| !given.complete) {
+        if given.values.is_empty() {
+            println!("  `{}` had no value", given.field);
+            continue;
+        }
         let values: Vec<_> = given.values.iter().map(ToString::to_string).collect();
         println!("  `{}` was only {}", given.field, values.join(", "));
     }

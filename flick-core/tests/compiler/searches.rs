@@ -9,6 +9,8 @@ use flick_spec::{Machine, Reader};
 
 use crate::specs::{line, read, upload};
 
+mod values;
+
 /// Each property with what is known of it, then the extent of the search.
 fn searched(machine: &str, rules: &str) -> String {
     read(machine, rules, findings)

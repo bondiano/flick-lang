@@ -18,7 +18,7 @@ pub use explored::Explored;
 pub use inputs::Given;
 pub use record::{
     Assumption, At, Claim, Evidence, Fairness, Form, Graph, Record, Report, Sample, Statement,
-    Subject, Tool, digest,
+    Subject, Tool, Unread, digest,
 };
 pub use scenario::{Answer, Occurrence, Run, Verdict, run};
 pub use search::{Finding, How, Met, Move, Reached, Search, Stop, Wait, search};

@@ -396,6 +396,22 @@ fn every_action_has_a_step_of_its_own() {
     assert_eq!(steps, expected);
 }
 
+/// The type of the actions has no constructors to list, so nothing was tried.
+#[test]
+fn actions_that_cannot_be_listed_are_not_none() {
+    let lamp = LAMP
+        .replace(
+            "type Action = Left | Right | Look",
+            "type alias Action = (Bool, Bool)",
+        )
+        .replace("  | Left when", "  | (true, _) when")
+        .replace("  | Right when", "  | (_, true) when")
+        .replace("  | Look ->", "  | (false, false) ->");
+    let rules = "import App.Lamp as Lamp\n\nspec Rules for Upload {\n  adapter Lamp.lamp\n}\n";
+    let said = checked(&[("Upload", upload()), ("Lamp", lamp)], rules);
+    insta::assert_snapshot!(said);
+}
+
 #[test]
 fn a_state_with_nothing_more_to_come_is_a_deadlock_unless_it_is_an_end() {
     let found = |change: (&str, &str), limits: &str| {

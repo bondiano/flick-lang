@@ -392,13 +392,23 @@ impl Term {
         }
     }
 
+    pub(crate) fn holds_function(&self) -> bool {
+        matches!(self, Term::Function(_)) || self.children().into_iter().any(Term::holds_function)
+    }
+
     /// How many terms it is made of.
     pub(crate) fn size(&self) -> usize {
         1 + self.children().into_iter().map(Term::size).sum::<usize>()
     }
 
+    /// Whether a file can hold it. Readers of JSON stop at 128 levels, and a
+    /// rule of an interface stands at the 11th.
+    pub(crate) fn is_flat(&self) -> bool {
+        self.levels() <= 110
+    }
+
     /// How deep the JSON of the term nests.
-    pub(crate) fn levels(&self) -> usize {
+    fn levels(&self) -> usize {
         let own = if matches!(self, Term::Con(..) | Term::Record(_)) {
             3
         } else {
