@@ -65,11 +65,15 @@ let twice m =
 
 @inline never
 longest : List Meters -> Option Meters
-let longest xs = List.fold_left (fun best x ->
-  match best with
-  | Some b when b >= x -> best
-  | _ -> Some x
-) None xs
+let longest xs =
+  List.fold_left
+    (fun best x ->
+      match best with
+      | Some b when b >= x -> best
+      | _ -> Some x
+    )
+    None
+    xs
 
 @inline never
 same : Eq a => a -> a -> Bool
@@ -94,12 +98,28 @@ let main () =
   say (show (longest [Meters 3, Meters 900, Meters 12]))
   say (show (List.sort [Backwards 1, Backwards 3, Backwards 2]))
   say (show (List.sort [(Backwards 1, 1), (Backwards 3, 2), (Backwards 2, 3)]))
-  say (show (compare (Backwards 1) (Backwards 2), compare (Meters 1) (Meters 2), Backwards 1 < Backwards 2))
+  say
+    (show (
+      compare (Backwards 1) (Backwards 2),
+      compare (Meters 1) (Meters 2),
+      Backwards 1 < Backwards 2,
+    ))
   say (show (Some (Backwards 1) < Some (Backwards 2), (Backwards 1, 0) < (Backwards 2, 0)))
-  say (show (same (Meters 1000) (Meters 1000), same (Some (Ratio 0.0)) (Some (Ratio (-0.0))), same (Flag true) (Flag false)))
+  say
+    (show (
+      same (Meters 1000) (Meters 1000),
+      same (Some (Ratio 0.0)) (Some (Ratio (-0.0))),
+      same (Flag true) (Flag false),
+    ))
   say (show (unwrap (Some (Backwards 300)), unwrap (Some (Backwards 7)), unwrap None))
-  let sizes = HashMap.from_list EqHash.canonical [(Meters 1, Backwards 10), (Meters 1000, Backwards 20)]
-  say (show (HashMap.lookup (Meters 1000) sizes, HashMap.lookup (Meters 2) sizes, HashMap.lookup (Meters 1) sizes))
+  let sizes =
+    HashMap.from_list EqHash.canonical [(Meters 1, Backwards 10), (Meters 1000, Backwards 20)]
+  say
+    (show (
+      HashMap.lookup (Meters 1000) sizes,
+      HashMap.lookup (Meters 2) sizes,
+      HashMap.lookup (Meters 1) sizes,
+    ))
   say (show (HashSet.member (Name "b") (HashSet.from_list EqHash.canonical [Name "a", Name "b"])))
   say (show (List.map twice [Meters 1, Meters 500]))
   say (show (List.filter (> Backwards 2) [Backwards 1, Backwards 2, Backwards 3]))
