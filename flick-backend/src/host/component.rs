@@ -43,8 +43,8 @@ pub struct Budget {
 impl Default for Budget {
     fn default() -> Self {
         Self {
-            // a whole-program emitter, as Go's, spends billions on a large module
-            fuel: 10_000_000_000,
+            // a whole-program emitter spends billions on large multi-module builds
+            fuel: 50_000_000_000,
             // fits the inputs and output it may move
             memory: 256 << 20,
             output: 128 << 20,
