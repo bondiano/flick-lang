@@ -68,20 +68,22 @@ impl Snapshot {
         };
         // the packages are looked for where the project really is
         let real = top.canonicalize().unwrap_or_else(|_| top.to_owned());
-        let mut hash = Sha256::new();
-        hash.update(builtins::implicit_hash());
         let reads = self.reads.read().unwrap_or_else(PoisonError::into_inner);
-        for (path, read) in reads.iter() {
+        let files = reads.iter().filter_map(|(path, read)| {
             let Observation::Bytes(bytes) = read else {
-                continue;
+                return None;
             };
             let inside = (path.strip_prefix(top).or_else(|_| path.strip_prefix(&real))).ok();
-            if within(path, &store) || inside.is_none() && within(path, &std) {
-                continue;
-            }
-            hash.update(slashed(inside.unwrap_or(path)));
+            let elsewhere = within(path, &store) || inside.is_none() && within(path, &std);
+            (!elsewhere).then(|| (slashed(inside.unwrap_or(path)), Sha256::digest(bytes)))
+        });
+        let mut hash = Sha256::new();
+        hash.update(builtins::implicit_hash());
+        // in the order of these names, whatever the directory is called
+        for (name, bytes) in files.collect::<BTreeMap<_, _>>() {
+            hash.update(name);
             hash.update([0]);
-            hash.update(Sha256::digest(bytes));
+            hash.update(bytes);
         }
         format!("sha256:{}", fetch::hex(&hash.finalize()))
     }
