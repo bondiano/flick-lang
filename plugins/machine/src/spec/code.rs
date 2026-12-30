@@ -73,14 +73,14 @@ impl Code<'_, Spec> {
         let Some(con) = value.con else {
             return self.hole(value.whole);
         };
+        let arguments: Vec<_> = value.arguments.iter().map(|&a| self.hole(a)).collect();
+        self.b.at(con.span);
         let con = self.text(con);
-        if value.arguments.is_empty() {
-            self.b.at(value.whole);
-            return self.own(&con);
-        }
-        let arguments = value.arguments.iter().map(|&a| self.hole(a)).collect();
-        self.b.at(value.whole);
         let function = self.own(&con);
+        if arguments.is_empty() {
+            return function;
+        }
+        self.b.at(value.whole);
         self.b.expr(Expr::Apply {
             function,
             arguments,

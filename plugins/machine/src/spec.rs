@@ -8,6 +8,7 @@ use flick_plugin::{Block, Compiler, Span, Token, TokenKind};
 use crate::part::{Part, Read, refuse};
 
 pub mod code;
+pub mod editor;
 pub mod layout;
 
 /// The words that start a clause.

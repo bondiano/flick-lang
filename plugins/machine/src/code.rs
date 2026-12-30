@@ -152,7 +152,13 @@ impl<D> Code<'_, D> {
 impl Code<'_> {
     /// `type name = cases`, or no value at all when there are none.
     fn union(&mut self, name: &str, cases: &[&Case], about: &str) -> NodeId {
-        self.b.at(self.block.whole());
+        let whole = self.block.whole();
+        // an editor goes to the clause from a name that it declares
+        let at = Span {
+            start: cases.first().map_or(whole.start, |c| c.name.span.start),
+            end: cases.last().map_or(whole.end, |c| c.name.span.end),
+        };
+        self.b.at(at);
         if cases.is_empty() {
             let ty = self.ty("Never");
             let alias = self.b.decl(Decl::Alias {
@@ -172,12 +178,12 @@ impl Code<'_> {
                 fields,
             });
         }
-        let decl = self.adt(name, constructors);
+        let decl = self.adt(at, name, constructors);
         self.b.doc(about, decl)
     }
 
-    fn adt(&mut self, name: &str, cases: Vec<Constructor>) -> NodeId {
-        self.b.at(self.block.whole()).decl(Decl::Adt {
+    fn adt(&mut self, at: Span, name: &str, cases: Vec<Constructor>) -> NodeId {
+        self.b.at(at).decl(Decl::Adt {
             name: name.into(),
             params: Vec::new(),
             cases,
@@ -193,6 +199,7 @@ impl Code<'_> {
             fields.push(self.b.at(self.block.whole()).ty(Ty::Record(data)));
         }
         let decl = self.adt(
+            self.block.whole(),
             "State",
             vec![Constructor {
                 name: MAKE.into(),
@@ -243,7 +250,7 @@ impl Code<'_> {
             name: name.into(),
             fields: vec![self.ty(ty)],
         });
-        self.adt(EITHER, cases.into())
+        self.adt(self.block.whole(), EITHER, cases.into())
     }
 
     /// The pattern `State$Make phase data`.

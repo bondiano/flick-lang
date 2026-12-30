@@ -102,6 +102,13 @@ UploadRules in App.UploadRules
 The exit code is 0 when all passed, 1 when something did not, and 2 when the
 project does not compile or has no such spec.
 
+## In an editor
+
+Completion offers the words that may stand at a place, and after `complete` the
+commands that the scenario has named. Hover explains those words, and on an
+event, a state or a command shows its type. Going to its definition opens the
+machine. Completion does not offer the names of the machine.
+
 ## What cannot be checked
 
 Some code has no [description](../machine/#reading-the-rules): a recursive

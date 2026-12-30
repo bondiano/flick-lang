@@ -384,7 +384,7 @@ fn comparable_copy(interface: &Interface) -> Arc<Interface> {
 
 /// The names editors find and rename: those of the module's own text, and
 /// those a plugin's code writes where the user wrote them, as a table
-/// `Users` of a query that stands for `Users.table`.
+/// `Users` of a query that stands for `Users.table`, or a constructor.
 #[cfg(feature = "ide")]
 fn editor_names(
     mut typing: types::Typing,
@@ -397,14 +397,16 @@ fn editor_names(
         .filter_map(|(&(start, end), r)| {
             let at = expansion.place(Span::new(file, start, end));
             let word = own.get(at.start as usize..at.end as usize)?;
-            let types::Ref::Value { name, .. } = r else {
-                return None;
+            let named = match r {
+                types::Ref::Value { name, .. } => name
+                    .split_once('$')
+                    .map_or(name.as_str(), |(owner, _)| owner),
+                types::Ref::Constructor(con) => con.name.as_str(),
+                _ => return None,
             };
-            let named = name
-                .split_once('$')
-                .map_or(name.as_str(), |(owner, _)| owner);
             let last = word.rsplit('.').next().unwrap_or(word);
-            (at.end <= expansion.len && last == named).then(|| ((at.start, at.end), r.clone()))
+            let start = at.end - u32::try_from(last.len()).ok()?;
+            (at.end <= expansion.len && last == named).then(|| ((start, at.end), r.clone()))
         })
         .collect();
     typing.names.retain(|&(start, _), _| start < expansion.len);

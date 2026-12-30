@@ -310,13 +310,19 @@ impl<'b> Part<'b> {
 
 /// How many brackets are open after the token `text`; the code in a string, `"a \{b} c"`, is in brackets as well.
 fn nested(depth: usize, text: &str) -> usize {
-    match text {
-        "(" | "[" | "{" => depth + 1,
-        ")" | "]" | "}" => depth.saturating_sub(1),
-        _ if text.starts_with('"') && text.ends_with("\\{") => depth + 1,
-        _ if text.starts_with('}') && text.ends_with('"') => depth.saturating_sub(1),
-        _ => depth,
+    if opens(text) {
+        depth + 1
+    } else {
+        depth.saturating_sub(usize::from(closes(text)))
     }
+}
+
+pub fn opens(text: &str) -> bool {
+    matches!(text, "(" | "[" | "{") || text.starts_with('"') && text.ends_with("\\{")
+}
+
+pub fn closes(text: &str) -> bool {
+    matches!(text, ")" | "]" | "}") || text.starts_with('}') && text.ends_with('"')
 }
 
 /// Whether what starts at `offset` is the first of its line, or of the block.

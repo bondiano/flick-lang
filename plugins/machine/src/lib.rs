@@ -69,6 +69,9 @@ impl Plugin for MachinePlugin {
         member: bool,
         _compiler: &mut dyn Compiler,
     ) -> Vec<Completion> {
+        if is_spec(block) {
+            return spec::editor::complete(block, offset, member);
+        }
         editor::complete(block, offset, member)
     }
 
@@ -80,10 +83,16 @@ impl Plugin for MachinePlugin {
                 span: block.whole(),
             });
         }
+        if is_spec(block) {
+            return spec::editor::hover(block, offset);
+        }
         editor::hover(block, offset)
     }
 
     fn highlight(&self, block: &Block, _state: &[u8]) -> Vec<Highlight> {
+        if is_spec(block) {
+            return spec::editor::highlight(block);
+        }
         editor::highlight(block)
     }
 
