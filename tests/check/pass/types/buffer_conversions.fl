@@ -1,0 +1,45 @@
+// Which conversions of a mutable buffer admit which elements: a copy that is
+// still mutable may hold mutable values, contents that never change may not.
+module App.BufferConversions exposing (..)
+
+import List
+import Local.Array
+import MutableArray exposing (MutableArray)
+import OwnedArray exposing (OwnedArray)
+
+type alias Cell = { mut value : Int }
+
+// both arrays hold the same cells
+twin : MutableArray Cell ->{State} MutableArray Cell
+let twin cells = MutableArray.clone cells
+
+// so does a list of them, which is no snapshot
+cells : MutableArray Cell ->{State} List Cell
+let cells a = MutableArray.to_list a
+
+local_twin : Local.Array.Array s Cell ->{mut s} Local.Array.Array s Cell
+let local_twin a = Local.Array.clone a
+
+// the result of a function without effects: the array never leaves it
+doubled : List Int -> List Int
+let doubled xs = mut {
+  let out = Local.Array.thaw xs
+  for i <- 0..<Local.Array.length out do
+    match Local.Array.get_option out i with
+    | Some x -> ignore (Local.Array.try_set out i (x * 2))
+    | None -> ()
+  Local.Array.snapshot out
+}
+
+// a frozen list crosses to another fiber, as any list does
+publish : OwnedArray Int ->{State, Async} Int
+let publish a =
+  let frozen = OwnedArray.freeze a
+  scope s { Fiber.join (Fiber.spawn s (fun _ -> ()) (task { List.length frozen })) }
+
+// Owned elements move out one owner at a time, without a freeze
+unload : OwnedArray (Owned Cell) ->{State} List (Owned Cell)
+let unload a = OwnedArray.into_list a
+
+keep_writing : OwnedArray Int ->{State} (List Int, OwnedArray Int)
+let keep_writing a = OwnedArray.snapshot a
