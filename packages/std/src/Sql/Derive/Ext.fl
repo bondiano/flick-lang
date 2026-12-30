@@ -159,25 +159,54 @@ let plain_null_of _ = NullProxy ()
 expr_base_of : x -> ExprBase x
 let expr_base_of _ = Sql.Derive.phantom ()
 
-/// Disjoint runtime rendering for spliced fragments vs plain values.
-/// Kept separate from `SpliceExpr`/`OrderSplice` so `d` and `provided` are
-/// never ambiguous at render sites.
-class RenderSplice (flag : SpliceKind) =
-  render_splice_expr :
-    SpliceProxy flag -> ((Erased -> List Part), (Erased -> List Part)) -> x -> List Part
-  render_order_splice :
-    SpliceProxy flag ->
-    ((Erased -> List (List Part)), (Erased -> List Part)) ->
-    x ->
-    List (List Part)
+/// Runtime boolean flag for `SpliceKind` (`IsSpliced` -> `true`, `IsPlain` -> `false`).
+class SpliceFlag (flag : SpliceKind) =
+  is_spliced : SpliceProxy flag -> Bool
 
-instance RenderSplice IsSpliced =
-  let render_splice_expr _ (on_expr, _) x = on_expr (Sql.Derive.erase x)
-  let render_order_splice _ (on_order, _) x = on_order (Sql.Derive.erase x)
+instance SpliceFlag IsSpliced =
+  let is_spliced _ = true
 
-instance RenderSplice IsPlain =
-  let render_splice_expr _ (_, on_value) x = on_value (Sql.Derive.erase x)
-  let render_order_splice _ (_, on_expr) x = [on_expr (Sql.Derive.erase x)]
+instance SpliceFlag IsPlain =
+  let is_spliced _ = false
+
+/// Dispatches runtime rendering for `$(e)` in expression position: splices a
+/// concrete `Sql.Expr` or uses the prebuilt plain-value `Part` list.
+render_splice_expr : SpliceFlag flag => SpliceProxy flag -> List Part -> x -> List Part
+let render_splice_expr flag when_value x =
+  if is_spliced flag then expr_parts (Sql.Derive.erase x) else when_value
+
+/// Target table alias, table index, and SQLite `via` column names for a
+/// polymorphic fragment splice (`sql expr on row` / `sql order on row`).
+type alias BoundTarget = { alias : String; table : Int; via_cols : List String }
+
+/// Dispatches runtime rendering for `$(e)` in expression position bound to a
+/// single target table alias (supports polymorphic `sql expr on row`).
+render_splice_expr_bound :
+  SpliceFlag flag => SpliceProxy flag -> BoundTarget -> List Part -> x -> List Part
+let render_splice_expr_bound flag target when_value x =
+  if is_spliced flag then
+    expr_parts_bound target.alias target.table target.via_cols (Sql.Derive.erase x)
+  else
+    when_value
+
+/// Dispatches runtime rendering for `order_by $(e)`: splices a concrete
+/// `Sql.Order` (`IsSpliced`) or a concrete `Sql.Expr` (`IsPlain`).
+render_order_splice : SpliceFlag flag => SpliceProxy flag -> x -> List (List Part)
+let render_order_splice flag x =
+  if is_spliced flag then
+    Sql.Derive.order_items (Sql.Derive.erase x)
+  else
+    [expr_parts (Sql.Derive.erase x)]
+
+/// Dispatches runtime rendering for `order_by $(e)` bound to a target table
+/// alias (supports polymorphic `sql order on row` and `sql expr on row`).
+render_order_splice_bound :
+  SpliceFlag flag => SpliceProxy flag -> BoundTarget -> x -> List (List Part)
+let render_order_splice_bound flag target x =
+  if is_spliced flag then
+    Sql.Derive.order_items_bound target.alias target.table target.via_cols (Sql.Derive.erase x)
+  else
+    [expr_parts_bound target.alias target.table target.via_cols (Sql.Derive.erase x)]
 
 /// Disjoint typing check for `$(e)` in expression position: splices `Sql.Expr` or
 /// binds a plain Flick value (including `via` codec types without `Sql.Param`).

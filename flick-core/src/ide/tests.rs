@@ -96,7 +96,7 @@ sql table Items \"items\" {
   label : text not null as String
 }
 
-items_of : User -> Sql.Template Sql.Pg {} { label : String }
+items_of : User -> Sql.Template Sql.Pg Sql.ReadOnly {} { label : String }
 let items_of owner =
   sql {
     from item in Items
