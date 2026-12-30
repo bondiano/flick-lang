@@ -29,7 +29,7 @@ fn a_query_of_std_folds_into_one_text() {
         "module App exposing (named)\n\n\
          import Sql exposing (Pg)\n\n\
          sql table Users \"users\" {\n  id : bigint primary key generated always as BigInt\n  name : text not null as String\n}\n\n\
-         named : Option String -> Sql.Template Pg {} { id : BigInt }\n\
+         named : Option String -> Sql.Template Pg Sql.ReadOnly {} { id : BigInt }\n\
          let named tag = sql {\n  from u in Users\n  where is_null $tag || u.name == $tag\n  limit 5\n  select { id = u.id }\n}\n",
     );
     let text = "SELECT \\\"u\\\".\\\"id\\\" AS \\\"id\\\" FROM \\\"users\\\" AS \\\"u\\\" WHERE ((CAST($1 AS text) IS NULL) OR (\\\"u\\\".\\\"name\\\" = CAST($2 AS text))) LIMIT $3";
