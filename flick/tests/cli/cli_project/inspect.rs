@@ -217,3 +217,77 @@ let unsafe_layer x = Layer.or_die x
         "{after}"
     );
 }
+
+const DOOR: &str = concat!(
+    "module Shop.Door exposing (Event(..), Phase(..), State, initial, observe, step)\n\n",
+    "import Machine exposing (plugin machine)\n\n",
+    "machine Door {\n  data { visits : Int }\n  initial Closed { visits = 0 }\n",
+    "  state Closed | Open\n  event Push\n  reason Worn\n\n",
+    "  on Closed + Push when data.visits < 1000 -> Open { visits = data.visits + 1 }\n",
+    "  on Open + Push -> reject Worn\n  otherwise reject\n}\n",
+);
+
+/// The rules of a module's machine, and of a package only what it publishes.
+#[test]
+fn inspect_reads_a_machine() {
+    let packages = concat!(
+        crate::official_packages!(),
+        "machine = \"",
+        env!("CARGO_PKG_VERSION"),
+        "\"\n"
+    );
+    let shop = project(
+        "cli_inspect_machine/shop",
+        &[
+            (
+                "flick.toml",
+                &format!("schema-version = 1\n\n[project]\nkind = \"lib\"\n\n{packages}"),
+            ),
+            ("src/Shop/Door.fl", DOOR),
+        ],
+    );
+    let read = |dir: &Path, module: &str| -> serde_json::Value {
+        let out = flick_in(dir, &["inspect", module, "--emit", "machine"]);
+        assert_eq!(code(&out), Some(0), "{out:?}");
+        serde_json::from_slice(&out.stdout).expect("JSON")
+    };
+    let own = read(&shop, "Shop.Door");
+    assert_eq!(own["name"], "State$machine");
+    assert_eq!(own["unsupported"], serde_json::Value::Null);
+    assert_eq!(own["graph"]["transitions"][0]["id"], "Closed+Push");
+    assert_eq!(own["model"]["rules"].as_array().map(Vec::len), Some(2));
+
+    let app = project(
+        "cli_inspect_machine/app",
+        &[
+            (
+                "flick.toml",
+                &format!(
+                    "schema-version = 1\n\n[project]\nkind = \"lib\"\n\n{packages}shop = {{ path = \"../shop\" }}\n"
+                ),
+            ),
+            (
+                "src/App/Main.fl",
+                "module App.Main exposing (start)\n\nimport Shop.Door as Door\n\nlet start = Door.initial\n",
+            ),
+        ],
+    );
+    let closed = read(&app, "Shop.Door");
+    assert_eq!(closed["digest"], own["digest"]);
+    assert!(closed.get("model").is_none(), "{closed}");
+    assert!(!closed.to_string().contains("Worn"), "{closed}");
+    assert!(
+        closed["missing"]
+            .as_str()
+            .is_some_and(|why| why.contains("publish model")),
+        "{closed}"
+    );
+    let open = DOOR.replace("otherwise reject", "otherwise reject\n  publish model");
+    fs::write(shop.join("src/Shop/Door.fl"), open).expect("write");
+    let open = read(&app, "Shop.Door");
+    assert_eq!(open["model"]["rules"], own["model"]["rules"]);
+
+    let out = flick_in(&app, &["inspect", "App.Main", "--emit", "machine"]);
+    assert_ne!(code(&out), Some(0), "{out:?}");
+    assert!(stderr(&out).contains("no `machine` block"), "{out:?}");
+}

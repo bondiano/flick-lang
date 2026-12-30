@@ -9,6 +9,8 @@ use super::abi::interface_without_dependencies;
 use crate::iface;
 use crate::iface::{Interface, Target};
 use crate::project::Compilation;
+#[cfg(feature = "native-project")]
+use crate::project::{machines, published_machine};
 
 pub fn published_interfaces<'a>(
     compilation: &'a Compilation,
@@ -49,6 +51,13 @@ pub fn published_interfaces<'a>(
     }));
     #[cfg(feature = "native-project")]
     {
+        for found in machines(modules) {
+            if let Some(published) = published_interfaces.get_mut(found.module.as_str()) {
+                published
+                    .machines
+                    .extend(published_machine(&found, published));
+            }
+        }
         // Hash only finalized ABI, including backend availability, exactly as published.
         let fingerprints: BTreeMap<&str, String> = published_interfaces
             .iter()

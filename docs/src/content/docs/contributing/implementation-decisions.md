@@ -135,7 +135,7 @@ projections or target artifacts emitted from that analysis.
 
 Leaf subsystems that do not depend on type checking live in standalone crates
 (`flick-diagnostics`, `flick-syntax`, `flick-pretty`, `flick-ffi`, `flick-ir`,
-`flick-plugin`, `flick-wasmtime-host`), keeping rebuilds narrow and letting emitters compile without
+`flick-spec`, `flick-plugin`, `flick-wasmtime-host`), keeping rebuilds narrow and letting emitters compile without
 linking the frontend. Inside `flick-core`, `src/layer_tests.rs` statically
 parses every non-test `crate::` import on each test run and enforces a strict
 seven-layer directed acyclic graph (`L0` through `L6`), alongside import fences

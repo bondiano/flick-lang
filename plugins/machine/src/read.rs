@@ -9,7 +9,7 @@ use flick_plugin::{Block, Compiler, Diagnostic, Span, Token, TokenKind};
 use crate::part::{Case, Part, Read, Target, Update, known, refuse, starts_line};
 
 /// The words that start a clause.
-pub const CLAUSES: [&str; 10] = [
+pub const CLAUSES: [&str; 11] = [
     "data",
     "initial",
     "state",
@@ -20,6 +20,7 @@ pub const CLAUSES: [&str; 10] = [
     "reason",
     "on",
     "otherwise",
+    "publish",
 ];
 
 pub enum Outcome {
@@ -77,6 +78,8 @@ pub struct Machine {
     pub completions: Vec<Completion>,
     pub reasons: Vec<Case>,
     pub rules: Vec<Rule>,
+    /// `publish model`: tools may read the rules from another package.
+    pub publish: bool,
 }
 
 /// The machine of `block`, or what is wrong with its declaration.
@@ -99,6 +102,7 @@ pub fn read(block: &Block, compiler: &mut dyn Compiler) -> Read<Machine> {
         "state",
         "terminal",
         "otherwise",
+        "publish",
     ] {
         if let Some((_, second)) = of(word).nth(1) {
             return refuse(format!("the machine already has `{word}`"), second.word);
@@ -158,6 +162,7 @@ pub fn read(block: &Block, compiler: &mut dyn Compiler) -> Read<Machine> {
         Some(rest) => rest.end("`otherwise reject`")?,
         None => return refuse("expected `reject` after `otherwise`", otherwise.here()),
     }
+    let publish = of("publish").next().map(|(_, part)| published(*part));
     let clauses = (clauses.iter())
         .map(|(word, part)| (*word, part.whole()))
         .collect();
@@ -173,6 +178,7 @@ pub fn read(block: &Block, compiler: &mut dyn Compiler) -> Read<Machine> {
         completions,
         reasons,
         rules,
+        publish: publish.transpose()?.is_some(),
     };
     check(block, &machine)?;
     Ok(machine)
@@ -208,6 +214,14 @@ fn clauses(block: &Block) -> Read<Vec<(&'static str, Part<'_>)>> {
         rest = from;
     }
     Ok(clauses)
+}
+
+/// `publish model`.
+fn published(part: Part<'_>) -> Read<bool> {
+    match part.after("model") {
+        Some(rest) => rest.end("`publish model`").map(|()| true),
+        None => refuse("expected `model` after `publish`", part.here()),
+    }
 }
 
 fn data(part: Part<'_>, compiler: &mut dyn Compiler) -> Read<Data> {

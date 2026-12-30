@@ -64,6 +64,7 @@ pub fn pieces(block: &Block, machine: &Machine) -> Vec<Piece> {
                 }
             }
             "on" => (rules.by_ref().take(1)).for_each(|rule| layout.rule(rule)),
+            "publish" => layout.text(" model"),
             _ => layout.text(" reject"),
         }
         after = Some(clause.end);

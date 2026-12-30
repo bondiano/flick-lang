@@ -96,8 +96,8 @@ use extract::{ExtractedGraph, LocalDef};
 /// A missing, unsupported or ambiguous definition withholds its own reference
 /// and that of every dependent. An independent complete component can be used.
 /// Code references describe immutable code, never the state of an initializer.
-pub fn closed_code(
-    modules: &[Module],
+pub fn closed_code<'a>(
+    modules: impl IntoIterator<Item = &'a Module>,
     origins: &BTreeMap<String, String>,
 ) -> BTreeMap<ValueId, CodeRef> {
     visit_code_groups(modules, origins, |_, _| {})
@@ -106,8 +106,8 @@ pub fn closed_code(
 /// Visits the canonical bytes of each complete group in dependency order and
 /// returns its source-value declaration-to-member mapping. A store can publish
 /// each group before publishing any group that refers to it.
-pub fn visit_code_groups(
-    modules: &[Module],
+pub fn visit_code_groups<'a>(
+    modules: impl IntoIterator<Item = &'a Module>,
     origins: &BTreeMap<String, String>,
     mut visit: impl FnMut(CodeHash, &[u8]),
 ) -> BTreeMap<ValueId, CodeRef> {

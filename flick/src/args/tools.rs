@@ -469,6 +469,9 @@ pub enum Representation {
     Defects,
     Output,
     Iface,
+    /// The state machine of the module as JSON: its graph, its digest and its
+    /// rules, with the code no checker reads.
+    Machine,
     Variance,
     Mapping,
     /// Inspect a recorded CBOR `flick.vm-profile` v1 file as deterministic JSON.

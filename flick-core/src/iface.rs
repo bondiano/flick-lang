@@ -17,20 +17,27 @@ use crate::types::{Instance, Lends, ModuleSignature, Type, TypeDef};
 
 mod abi;
 mod certificate;
+mod file;
 mod flat_de;
 mod invariant;
+#[cfg(feature = "native-project")]
+mod machine;
 mod strip;
 mod template;
 pub use abi::{Abi, ConstructorAbi, Data, Dictionary, Summary, Target};
 pub use certificate::{Certificate, certificates};
+use file::publication_error;
+pub use file::{read, write};
 pub use invariant::{CheckOf, Invariant};
+#[cfg(feature = "native-project")]
+pub use machine::MachineModel;
 pub use template::{
     BindingOrigin, CalleeOrigin, ExpansionFrame, LexicalScope, ModuleTemplate, StaticArgument,
     StaticBinding, StaticCapture, StaticMember,
 };
 
 /// Bumped for schema changes or incompatible embedded-IR execution contracts.
-pub const IFACE_VERSION: u32 = 59;
+pub const IFACE_VERSION: u32 = 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -264,6 +271,11 @@ pub struct Interface {
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub local_schemes: Vec<LocalScheme>,
+    /// The state machines the module declares; written by a build. They have
+    /// a digest of their own and are no part of the fingerprint.
+    #[cfg(feature = "native-project")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub machines: Vec<MachineModel>,
 }
 
 // serde's predicate receives a reference to the serialized field.
@@ -283,6 +295,8 @@ pub fn fingerprint(interface: &Interface) -> Result<String, String> {
     bare.docs.clear();
     #[cfg(not(target_arch = "wasm32"))]
     bare.local_schemes.clear();
+    #[cfg(feature = "native-project")]
+    bare.machines.clear();
     for export in &mut bare.exports {
         export.at = None;
     }
@@ -384,102 +398,6 @@ impl Interface {
             .iter()
             .filter(move |e| e.parent.as_deref() == Some(parent))
     }
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-struct File<I> {
-    iface_version: u32,
-    /// Version of the compiler that wrote the file.
-    compiler: String,
-    #[serde(flatten)]
-    interface: I,
-}
-
-/// The file contents: pretty JSON with a trailing newline.
-pub fn write(interface: &Interface) -> Result<String, String> {
-    let file = File {
-        iface_version: IFACE_VERSION,
-        compiler: crate::VERSION.to_owned(),
-        interface,
-    };
-    let mut json = serde_json::to_string_pretty(&file)
-        .map_err(|error| publication_error(interface, &error))?;
-    json.push('\n');
-    Ok(json)
-}
-
-/// The serializers enforce the wire projection as they write it. Walk the
-/// types with the recovery predicates only on failure, to name the bad entry.
-fn publication_error(interface: &Interface, error: &serde_json::Error) -> String {
-    let field =
-        closed::open_field(interface).map_or_else(String::new, |field| format!(" ({field})"));
-    format!(
-        "cannot publish interface for `{}`{field}: {error}",
-        interface.module
-    )
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "kebab-case")]
-struct FileHeader {
-    iface_version: u32,
-    #[serde(default)]
-    compiler: Option<String>,
-}
-
-fn check_header(iface_version: u32, compiler: Option<&str>) -> Result<(), String> {
-    if iface_version != IFACE_VERSION {
-        return Err(format!(
-            "`iface-version` {iface_version} is not supported; this compiler reads {IFACE_VERSION}"
-        ));
-    }
-    if let Some(compiler) = compiler
-        && compiler != crate::VERSION
-    {
-        return Err(format!(
-            "it was written by flick {compiler}, this is flick {}",
-            crate::VERSION
-        ));
-    }
-    Ok(())
-}
-
-/// Reads the interface of `module`; `Err` explains why the file is unusable.
-pub fn read(bytes: &[u8], module: &str) -> Result<Interface, String> {
-    let file: File<Interface> = match serde_json::from_slice(bytes) {
-        Ok(file) => file,
-        Err(error) => {
-            if let Ok(header) = serde_json::from_slice::<FileHeader>(bytes) {
-                check_header(header.iface_version, header.compiler.as_deref())?;
-            }
-            return Err(error.to_string());
-        }
-    };
-    check_header(file.iface_version, Some(file.compiler.as_str()))?;
-    if file.interface.module != module {
-        return Err(format!(
-            "it describes `{}`, not `{module}`",
-            file.interface.module
-        ));
-    }
-    if let Some(abi) = &file.interface.abi {
-        for value in &abi.values {
-            for evidence in &value.memory {
-                evidence.validate(&evidence.operation).map_err(|why| {
-                    format!("invalid memory requirement on '{}': {why}", value.name)
-                })?;
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            if let Some(ownership) = &value.ownership {
-                ownership.validate_shape().map_err(|why| {
-                    format!("invalid ownership summary on '{}': {why}", value.name)
-                })?;
-            }
-        }
-    }
-    support::validate(&file.interface)?;
-    Ok(file.interface)
 }
 
 #[cfg(test)]
