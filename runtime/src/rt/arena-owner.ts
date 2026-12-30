@@ -62,14 +62,13 @@ export const arenaMakeIn = (code: number, bytes: number): Option<Arena> => {
 
 /** A free slot of `pool` held by `owner` until it is released or `owner` closes. */
 export const ownedLease = (owner: object, pool: BufferPool, zeroed = false): Option<ArenaBuffer> => {
-  if (arenasClosed(owner)) throw new Error("arena owner is closed");
-  const lease = pool.acquire(owner, zeroed);
-  if (lease._tag === "Some") {
+  if (!pool.lendsTo(owner)) {
+    if (arenasClosed(owner)) throw new Error("arena owner is closed");
     let pools = leased.get(owner);
     if (pools === undefined) leased.set(owner, (pools = new Set()));
     pools.add(pool);
   }
-  return lease;
+  return pool.acquire(owner, zeroed);
 };
 
 /** `BufferPool.acquire`: the lease belongs to the compiler-selected owner. */

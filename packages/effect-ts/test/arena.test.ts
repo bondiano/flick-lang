@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Cause, type Context, Effect, Exit } from "effect";
 
-import { type Arena, arenaAlloc, arenaElements, arenaGet } from "@flick-lang/runtime/core/Arena";
+import { type Arena, arenaAlloc, arenaElements, arenaGet, arenaWrite } from "@flick-lang/runtime/core/Arena";
 import { bufferPoolRelease, staticArea } from "@flick-lang/runtime/core/BufferPool";
 import { type Owner, arenaMake, bufferPoolAcquire, bufferPoolAcquireZeroed, closeOwn, fiberSpawn, scopeRun, within } from "../src/owner.ts";
 import { handle } from "../src/handlers.ts";
@@ -238,7 +238,7 @@ test("a zeroed static lease clears all elements on acquisition and interruption"
     const lease = yield* bufferPoolAcquireZeroed(area);
     assert.ok(lease._tag === "Some");
     assert.deepEqual(arenaElements(lease.value), [0, 0]);
-    lease.value.write(1, 0xffffffff);
+    arenaWrite(lease.value, 1, 0xffffffff);
     return yield* Effect.interrupt;
   })));
   assert.ok(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
