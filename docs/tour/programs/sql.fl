@@ -10,7 +10,7 @@ sql table Books "books" {
   pages : integer not null as Int
 }
 
-longer_than : Sql.Template Pg { min : Int } { title : String; pages : Int }
+longer_than : Sql.Template Pg Sql.ReadOnly { min : Int } { title : String; pages : Int }
 let longer_than = sql p {
   from b in Books
   where b.pages > p.min

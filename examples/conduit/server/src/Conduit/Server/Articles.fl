@@ -44,7 +44,7 @@ type alias Row = {
 type alias Fields = { title : String; description : String; body : String }
 
 /// A lookup by the unique slug, without pagination or list filters.
-by_slug : Option BigInt -> String -> Sql.Template Pg {} Row
+by_slug : Option BigInt -> String -> Sql.Template Pg Sql.ReadOnly {} Row
 let by_slug reader slug = sql {
   from a in Articles
   join u in Users on u.id == a.author_id
@@ -94,7 +94,7 @@ let listing_filters listing =
 
 /// The public list or a reader's feed, newest first. Only the active
 /// membership tests appear in the query, so each article still gives one row.
-rows : Option BigInt -> Listing -> Int -> Int -> Sql.Template Pg {} Row
+rows : Option BigInt -> Listing -> Int -> Int -> Sql.Template Pg Sql.ReadOnly {} Row
 let rows reader listing limit offset =
   let (f, _) = filters listing
   sql {
@@ -120,7 +120,7 @@ let rows reader listing limit offset =
   }
 
 /// Count the same articles before pagination. Only the author filter needs Users.
-total : Listing -> Sql.Template Pg {} { n : BigInt }
+total : Listing -> Sql.Template Pg Sql.ReadOnly {} { n : BigInt }
 let total listing =
   let (f, _) = filters listing
   sql {
@@ -138,7 +138,7 @@ let page reader listing at =
   (found, Int.truncate (BigInt.to_number n))
 
 /// A page's tags in the order each author gave them.
-tags : List BigInt -> Sql.Template Pg {} { article_id : BigInt; name : String }
+tags : List BigInt -> Sql.Template Pg Sql.ReadOnly {} { article_id : BigInt; name : String }
 let tags ids = sql {
   from at in ArticleTags
   join t in Tags on t.id == at.tag_id
@@ -148,7 +148,7 @@ let tags ids = sql {
 }
 
 /// Count favorites only for the articles on the page.
-counts : List BigInt -> Sql.Template Pg {} { article_id : BigInt; n : BigInt }
+counts : List BigInt -> Sql.Template Pg Sql.ReadOnly {} { article_id : BigInt; n : BigInt }
 let counts ids = sql {
   from fv in Favorites
   where in_list fv.article_id $ids
@@ -198,22 +198,13 @@ let all_tags () =
 /// The id of the tag `name`, made if there is none.
 tag_id : String ->{Async, Database} BigInt
 let tag_id name =
-  let existing =
-    Db.first
-      (sql {
-        from t in Tags
-        where t.name == $name
-        select t.id
-      })
-  match existing with
-  | Some row -> row.id
-  | None ->
-    Db.insert_id
-      (sql {
-        insert_into Tags
-        values { name = $name }
-        returning { id = Tags.id }
-      })
+  Db.insert_id
+    (sql {
+      insert_into Tags
+      values { name = $name }
+      on_conflict (Tags.name) do_update set { name = excluded.name }
+      returning { id = Tags.id }
+    })
 
 /// Replaces the tags of the article, in their order.
 set_tags : BigInt -> List String ->{Async, Database} Unit
@@ -279,10 +270,11 @@ let delete id =
 /// The user favors the article; twice is once.
 favorite : BigInt -> BigInt ->{Async, Database} Unit
 let favorite user article =
-  Db.run_once
+  Db.run
     (sql {
       insert_into Favorites
       values { user_id = $user; article_id = $article }
+      on_conflict (Favorites.user_id, Favorites.article_id) do_nothing
     })
 
 /// The user takes their favorite back.

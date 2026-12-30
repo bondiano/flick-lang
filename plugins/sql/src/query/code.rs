@@ -97,20 +97,29 @@ impl Emit<'_, '_, '_> {
         }
     }
 
+    fn contract_proxy(&mut self, query: &Query) -> NodeId {
+        match (query.is_write, query.columns.is_empty()) {
+            (false, _) => self.name("Sql.Derive.read_contract"),
+            (true, false) => self.name("Sql.Derive.write_rows_contract"),
+            (true, true) => self.name("Sql.Derive.write_contract"),
+        }
+    }
+
     fn template(&mut self, query: &Query, declared: Option<&[String]>) -> NodeId {
         // every proxy of a result whose kind only its type says
         let outputs: Vec<Option<usize>> = (query.columns.iter())
             .map(|c| (c.form.is_none() && c.known.kind().is_none()).then(|| self.cx.proxy()))
             .collect();
+        let dialect = self.dialect_proxy();
+        let contract = self.contract_proxy(query);
         let typing = self.typing(query, declared, &outputs);
         let data = self.data(query, &outputs);
-        let builder = match (self.cx.dialect, query.optional_update.is_some()) {
-            (Dialect::Postgres, false) => "Sql.Derive.query",
-            (Dialect::Postgres, true) => "Sql.Derive.query_opt",
-            (Dialect::Sqlite, false) => "Sql.Derive.query_sqlite",
-            (Dialect::Sqlite, true) => "Sql.Derive.query_sqlite_opt",
+        let builder = if query.optional_update.is_some() {
+            "Sql.Derive.query_opt"
+        } else {
+            "Sql.Derive.query"
         };
-        let template = self.apply(builder, vec![typing, data]);
+        let template = self.apply(builder, vec![dialect, contract, typing, data]);
         self.wrap_bindings(template)
     }
 

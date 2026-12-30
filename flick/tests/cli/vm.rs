@@ -42,6 +42,7 @@ fn run_standalone_corpus_cases_without_node_or_go() {
         "tests/run/effect/host_services.fl",
         "tests/run/sql/queries.fl",
         "tests/run/sql/scopes.fl",
+        "tests/run/sql/on_conflict.fl",
     ];
     for rel in cases {
         let path = repo.join(rel);

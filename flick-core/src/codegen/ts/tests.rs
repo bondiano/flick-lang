@@ -426,4 +426,24 @@ fn data_kinded_types_and_their_aliases_emit_non_generic_brands() {
         joined.contains("export type JoinScope<D, Tables> = Scoped;"),
         "{joined}"
     );
+    assert!(
+        joined.contains("export interface Contract { readonly \"~flick/brand\":"),
+        "{joined}"
+    );
+    let database = builtins
+        .iter()
+        .find(|i| i.module == "Database")
+        .expect("Database built-in interface");
+    let db_projection = Projection::new("Database", &lookup, &package);
+    for name in ["query", "read", "execute"] {
+        let scheme = database
+            .exports
+            .iter()
+            .find(|e| e.entity.name == name)
+            .and_then(|e| e.scheme.as_ref())
+            .unwrap_or_else(|| panic!("Database.{name} export"));
+        db_projection
+            .value(scheme)
+            .unwrap_or_else(|err| panic!("Database.{name} refused: {err}"));
+    }
 }

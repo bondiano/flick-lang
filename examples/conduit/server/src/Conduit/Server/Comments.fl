@@ -21,7 +21,7 @@ type alias Row = {
 }
 
 /// The comments of an article, optionally restricted to one comment.
-rows : Option BigInt -> BigInt -> Option BigInt -> Sql.Template Pg {} Row
+rows : Option BigInt -> BigInt -> Option BigInt -> Sql.Template Pg Sql.ReadOnly {} Row
 let rows reader article id = sql {
   from c in Comments
   join u in Users on u.id == c.author_id

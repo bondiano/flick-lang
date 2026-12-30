@@ -27,7 +27,7 @@ DSL Flick для SQL, UI и командной строки — `sql params { �
 
 ## SQL: короткая сигнатура, полный вывод результата
 
-`sql table Name "table" { … }` объявляет тип строки `Name` и его таблицу; компилятор никогда не подключается к БД. `sql [p] { … }` — чистый проверенный `Sql.Template Pg params row`. Имя после `sql` связывает параметры, типы которых выводятся из мест использования; `$name` захватывает значение программы как место для подстановки.
+`sql table Name "table" { … }` объявляет тип строки `Name` и его таблицу; компилятор никогда не подключается к БД. `sql [p] { … }` — чистый проверенный `Sql.Template Pg contract params row`. Имя после `sql` связывает параметры, типы которых выводятся из мест использования; `$name` захватывает значение программы как место для подстановки.
 
 ```flick
 # import Sql exposing (Pg, EncodeError, DbError, DecodeError)
@@ -51,7 +51,7 @@ type alias BalanceRow = {
   balance : Option BigDecimal;
 }
 
-balances : Sql.Template Pg { user_id : UserId } BalanceRow
+balances : Sql.Template Pg Sql.ReadOnly { user_id : UserId } BalanceRow
 let balances = sql params {
   from user in Users
   left_join account in Accounts on account.user_id == user.id
@@ -81,7 +81,7 @@ let load_balances user_id =
 
 Результат, который может быть `NULL` (колонка, допускающая NULL, колонка таблицы из `left_join`, агрегат, кроме `count`), имеет тип `Option t` ровно один раз: два LEFT JOIN не дают `Option (Option t)`. `==` — сравнение SQL, и `where` оставляет только строки, где условие истинно; `is_null`, `is_not_null` и `is_not_distinct_from` — отдельные функции.
 
-`Sql.bind` связывает параметры без ввода-вывода; с БД работают только `Database.query` и `Database.execute`. Значения никогда не попадают в текст SQL: каждый параметр и литерал — место для подстановки, а таблицы, псевдонимы и колонки берутся из метаданных. Отвергнутый параметр — `EncodeError`, ответ, не соответствующий запросу, — `DecodeError`, отказ сервера или драйвера — `DbError`. Коррелированные подзапросы и `LATERAL`, рекурсивные CTE, оконные функции, `RIGHT` и `FULL` JOIN и DDL находятся вне проверяемого подмножества; `Sql.unsafe_query` выполняет произвольный SQL с явным декодировщиком, и таблицу или колонку там называет только `Sql.Identifier`. Таблицы, транзакции, миграции и отмена описаны в справочнике [SQL](../../reference/sql/).
+`Sql.bind` связывает параметры без ввода-вывода; с БД работают только `Database.query`, `Database.read` и `Database.execute`. Значения никогда не попадают в текст SQL: каждый параметр и литерал — место для подстановки, а таблицы, псевдонимы и колонки берутся из метаданных. Отвергнутый параметр — `EncodeError`, ответ, не соответствующий запросу, — `DecodeError`, отказ сервера или драйвера — `DbError`. Коррелированные подзапросы и `LATERAL`, рекурсивные CTE, оконные функции, `RIGHT` и `FULL` JOIN и DDL находятся вне проверяемого подмножества; `Sql.unsafe_query` и `Sql.unsafe_execute` выполняют произвольный SQL, и таблицу или колонку там называет только `Sql.Identifier`. Таблицы, транзакции, миграции и отмена описаны в справочнике [SQL](../../reference/sql/).
 
 <div id="ui-edsl-типы-props-children-и-действий"></div>
 

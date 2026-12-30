@@ -6,7 +6,7 @@
 
 use flick_plugin::{Block, Place};
 
-use crate::dialect::Dialect;
+use crate::dialect::{ATTRIBUTES, Dialect};
 use crate::migration::is_migration;
 use crate::table;
 use crate::wire::{Reader, Writer};
@@ -15,6 +15,8 @@ use crate::wire::{Reader, Writer};
 pub struct Shown {
     pub sql: String,
     pub columns: Vec<ShownColumn>,
+    /// Declared primary-key / unique / unique-index column sets for `on_conflict`.
+    pub unique_keys: Vec<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +52,9 @@ impl Shown {
             w.str(&c.write);
             w.bool(c.via);
         });
+        w.slice(&self.unique_keys, |w, key| {
+            w.slice(key, |w, col| w.str(col));
+        });
     }
 
     pub fn decode(r: &mut Reader<'_>) -> Option<Self> {
@@ -65,7 +70,12 @@ impl Shown {
                 via: r.bool()?,
             })
         })?;
-        Some(Self { sql, columns })
+        let unique_keys = r.vec(|r| r.vec(Reader::string))?;
+        Some(Self {
+            sql,
+            columns,
+            unique_keys,
+        })
     }
 }
 
@@ -80,10 +90,18 @@ pub fn tables(blocks: &[Block], dialect: Dialect) -> Vec<Named> {
         let (Some(table), _) = table::read(block, dialect, None) else {
             continue;
         };
+        let mut unique_keys: Vec<Vec<String>> = Vec::new();
         let columns = (table.columns.iter())
             .map(|c| {
                 let ty = block.text_of(c.ty).to_owned();
                 let base = ty == c.sql.flick || ty == c.sql.exact;
+                let is_unique = c
+                    .attributes
+                    .iter()
+                    .any(|(idx, _)| matches!(ATTRIBUTES[*idx].0, "primary key" | "unique"));
+                if is_unique {
+                    unique_keys.push(vec![c.name.clone()]);
+                }
                 ShownColumn {
                     name: c.name.clone(),
                     kind: c.sql.kind.to_owned(),
@@ -95,9 +113,20 @@ pub fn tables(blocks: &[Block], dialect: Dialect) -> Vec<Named> {
                 }
             })
             .collect();
+        for constraint in &table.constraints {
+            let cols: Vec<String> = constraint
+                .columns
+                .iter()
+                .map(|(name, _)| name.clone())
+                .collect();
+            if !cols.is_empty() && !unique_keys.contains(&cols) {
+                unique_keys.push(cols);
+            }
+        }
         let shown = Shown {
             sql: table.sql,
             columns,
+            unique_keys,
         };
         out.push((block.module.clone(), table.name, shown));
     }

@@ -7,7 +7,7 @@ sql table Users "users" {
   name : text as String
 }
 
-wrong_guard : String -> Sql.Template Pg {} { id : BigInt }
+wrong_guard : String -> Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
 let wrong_guard name = sql {
   from u in Users
   where_some $name, is_null u.name
@@ -15,7 +15,7 @@ let wrong_guard name = sql {
   select u.id
 }
 
-wrong_value : Option String -> Sql.Template Pg {} { id : BigInt }
+wrong_value : Option String -> Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
 let wrong_value name = sql {
   from u in Users
   where_some $name, u.id == $name

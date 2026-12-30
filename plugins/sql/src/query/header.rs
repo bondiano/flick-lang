@@ -182,9 +182,46 @@ pub fn declared_types(block: &Block) -> Option<Vec<(String, String)>> {
     let text = |s: Span| &signature.text[s.start as usize..s.end as usize];
     let tokens = &signature.tokens;
     let at = tokens.iter().rposition(|t| text(t.span) == "Template")?;
-    // `Template Pg {` …
-    tokens.get(at + 2).filter(|t| text(t.span) == "{")?;
-    read_signature_record(signature, at + 2)
+    // `Template <dialect> <contract> {` …
+    let after_dialect = skip_type_atom(tokens, &text, at + 1)?;
+    let params_idx = skip_type_atom(tokens, &text, after_dialect)?;
+    tokens.get(params_idx).filter(|t| text(t.span) == "{")?;
+    read_signature_record(signature, params_idx)
+}
+
+/// Skip one type-application argument atom (`Pg`, `Sql.Pg`, `(Contract …)`,
+/// `{ … }`, `_`) starting at `idx`, returning the index of the next token.
+fn skip_type_atom<'a>(
+    tokens: &'a [flick_plugin::Token],
+    text: &impl Fn(Span) -> &'a str,
+    idx: usize,
+) -> Option<usize> {
+    let first = tokens.get(idx)?;
+    match text(first.span) {
+        "(" | "{" | "[" => {
+            let mut depth = 0usize;
+            for (i, t) in tokens.iter().enumerate().skip(idx) {
+                match text(t.span) {
+                    "(" | "{" | "[" => depth += 1,
+                    ")" | "}" | "]" => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Some(i + 1);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            None
+        }
+        _ => {
+            let mut i = idx + 1;
+            while tokens.get(i).is_some_and(|t| text(t.span) == ".") && i + 1 < tokens.len() {
+                i += 2;
+            }
+            Some(i)
+        }
+    }
 }
 
 /// The table alias record declared in a `Sql.Scope`, `Sql.JoinScope`,

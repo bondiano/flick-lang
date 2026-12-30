@@ -1,0 +1,124 @@
+// Typed SQL contracts (ReadOnly, WriteRows, WriteOnly), Database.{read, query, execute},
+// Sql.unsafe_execute, on_conflict (do_nothing, do_update with excluded, partial index),
+// composite table/migration keys, where_all, and dynamic-only write safety.
+module App.OnConflictContract exposing (..)
+
+import Sql exposing (Pg, EncodeError, DbError, DecodeError)
+import Database exposing (Database)
+
+sql table Users "users" {
+  id : bigint primary key generated always as BigInt
+  email : text not null unique as String
+  name : text not null as String
+  active : boolean not null default as Bool
+}
+
+sql table Members "members" {
+  org_id : bigint not null as BigInt
+  user_id : bigint not null as BigInt
+  role : text not null as String
+  primary key (org_id, user_id)
+}
+
+sql migration 1 "tags" {
+  create table tags (
+    id bigint primary key generated always as identity,
+    name text not null,
+    slug text not null,
+    unique (name)
+  );
+  create unique index tags_slug_idx on tags (slug);
+}
+
+find_user : Sql.Template Pg Sql.ReadOnly { email : String } { id : BigInt; name : String }
+let find_user = sql p {
+  from u in Users
+  where u.email == p.email
+  select { id = u.id; name = u.name }
+}
+
+insert_ignore : Sql.Template Pg Sql.WriteOnly { email : String; name : String } {}
+let insert_ignore = sql p {
+  insert_into Users
+  values { email = p.email; name = p.name }
+  on_conflict (Users.email) do_nothing
+}
+
+upsert_user :
+  Sql.Template Pg Sql.WriteRows { email : String; name : String } { id : BigInt; name : String }
+let upsert_user = sql p {
+  insert_into Users
+  values { email = p.email; name = p.name }
+  on_conflict (Users.email) do_update set { name = excluded.name }
+  where Users.name != excluded.name
+  returning { id = Users.id; name = Users.name }
+}
+
+upsert_active_user : Sql.Template Pg Sql.WriteOnly { email : String; name : String } {}
+let upsert_active_user = sql p {
+  insert_into Users
+  values { email = p.email; name = p.name }
+  on_conflict (Users.email) where Users.active do_update set { name = excluded.name }
+}
+
+upsert_member :
+  Sql.Template Pg Sql.WriteOnly { org_id : BigInt; user_id : BigInt; role : String } {}
+let upsert_member = sql p {
+  insert_into Members
+  values { org_id = p.org_id; user_id = p.user_id; role = p.role }
+  on_conflict (Members.org_id, Members.user_id) do_update set { role = excluded.role }
+}
+
+upsert_tag_name : Sql.Template Pg Sql.WriteRows { name : String; slug : String } { id : BigInt }
+let upsert_tag_name = sql p {
+  insert_into Tags
+  values { name = p.name; slug = p.slug }
+  on_conflict (Tags.name) do_update set { slug = excluded.slug }
+  returning { id = Tags.id }
+}
+
+upsert_tag_slug : Sql.Template Pg Sql.WriteOnly { name : String; slug : String } {}
+let upsert_tag_slug = sql p {
+  insert_into Tags
+  values { name = p.name; slug = p.slug }
+  on_conflict (Tags.slug) do_nothing
+}
+
+clear_members : Sql.Template Pg Sql.WriteOnly {} {}
+let clear_members = sql {
+  delete_from Members
+  where_all
+}
+
+by_name_opt : Option String -> Sql.Scope Pg { name : Sql.Column String Sql.NonNull w }
+let by_name_opt name = sql scope on row {
+  where_some $name, row.name == $name
+}
+
+delete_users_guarded : Option String -> Sql.Template Pg Sql.WriteOnly {} {}
+let delete_users_guarded name = sql {
+  delete_from Users
+  use $(by_name_opt name)
+}
+
+run_read :
+  String ->{Async, Database; EncodeError, DbError, DecodeError} List { id : BigInt; name : String }
+let run_read email = Database.read (Sql.bind find_user { email })
+
+run_write_rows :
+  String ->
+  String ->{Async, Database; EncodeError, DbError, DecodeError}
+  List { id : BigInt; name : String }
+let run_write_rows email name = Database.query (Sql.bind upsert_user { email; name })
+
+run_writes : String -> String ->{Async, Database; EncodeError, DbError, DecodeError} Int
+let run_writes email name =
+  let a = Database.execute (Sql.bind insert_ignore { email; name })
+  let b = Database.execute (Sql.bind upsert_user { email; name })
+  let c = Database.execute (Sql.unsafe_execute [Sql.unsafe_text "SELECT 1"])
+  a + b + c
+
+any_rows :
+  Sql.Query Pg (Sql.Contract op Sql.HasRows tags) r ->{Async, Database; EncodeError, DbError, DecodeError}
+  List r
+let any_rows q = Database.query q

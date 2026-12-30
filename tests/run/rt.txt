@@ -250,6 +250,7 @@ schema/route
 schema/route_nested
 sql/queries
 sql/scopes
+sql/on_conflict
 stdlib/cli/cli
 stdlib/cli/cli_exit
 stdlib/cli/file_parse

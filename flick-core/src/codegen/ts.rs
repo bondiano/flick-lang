@@ -140,10 +140,14 @@ impl Projection<'_> {
         let mut scope = outer.clone();
         let mut generics: Vec<(String, String)> = Vec::new();
         for binder in vars {
+            let erased = matches!(
+                binder.kind,
+                Kind::CaptureRow | Kind::Named { .. } | Kind::Symbol | Kind::Nat
+            );
             let ts = match binder.kind {
                 Kind::Type | Kind::ErrorRow | Kind::ServiceRow => Some(generic(&binder.name)),
                 Kind::Region => None,
-                Kind::CaptureRow => Some("never".to_owned()),
+                _ if erased => Some("never".to_owned()),
                 _ => {
                     return Err(format!(
                         "type variable `{}` of kind `{}` has no TypeScript form; export a concrete façade",
@@ -152,7 +156,7 @@ impl Projection<'_> {
                 }
             };
             if let Some(ts) = &ts
-                && binder.kind != Kind::CaptureRow
+                && !erased
             {
                 generics.push((binder.name.clone(), ts.clone()));
             }

@@ -1,0 +1,81 @@
+// Pure SQL generation for on_conflict (do_nothing, do_update with excluded,
+// partial index predicate), where_all, dynamic-only WHERE FALSE safety net,
+// and Sql.unsafe_execute. Runs without I/O across VM, JS, and Go.
+module App.Main exposing (main)
+
+import Sql exposing (Pg)
+import Host
+import Platform
+
+sql table Tags "tags" {
+  id : bigint primary key generated always as BigInt
+  name : text not null unique as String
+  active : boolean not null default as Bool
+}
+
+sql table Pairs "pairs" {
+  left_id : bigint not null as BigInt
+  right_id : bigint not null as BigInt
+  label : text not null as String
+  primary key (left_id, right_id)
+}
+
+upsert_nothing : Sql.Template Pg Sql.WriteOnly { name : String } {}
+let upsert_nothing = sql p {
+  insert_into Tags
+  values { name = p.name }
+  on_conflict (Tags.name) do_nothing
+}
+
+upsert_tag : Sql.Template Pg Sql.WriteRows { name : String } { id : BigInt }
+let upsert_tag = sql p {
+  insert_into Tags
+  values { name = p.name }
+  on_conflict (Tags.name) do_update set { name = excluded.name }
+  returning { id = Tags.id }
+}
+
+upsert_partial : Sql.Template Pg Sql.WriteOnly { name : String } {}
+let upsert_partial = sql p {
+  insert_into Tags
+  values { name = p.name }
+  on_conflict (Tags.name) where Tags.active do_update set { name = excluded.name }
+  where Tags.name != excluded.name
+}
+
+upsert_pair :
+  Sql.Template Pg Sql.WriteOnly { left_id : BigInt; right_id : BigInt; label : String } {}
+let upsert_pair = sql p {
+  insert_into Pairs
+  values { left_id = p.left_id; right_id = p.right_id; label = p.label }
+  on_conflict (Pairs.left_id, Pairs.right_id) do_update set { label = excluded.label }
+}
+
+clear_tags : Sql.Template Pg Sql.WriteOnly {} {}
+let clear_tags = sql {
+  delete_from Tags
+  where_all
+}
+
+by_name : Option String -> Sql.Scope Pg { name : Sql.Column String Sql.NonNull w }
+let by_name name = sql scope on row {
+  where_some $name, row.name == $name
+}
+
+delete_guarded : Option String -> Sql.Template Pg Sql.WriteOnly {} {}
+let delete_guarded name = sql {
+  delete_from Tags
+  use $(by_name name)
+}
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  Platform.stdout_line (Sql.text (Sql.bind upsert_nothing { name = "fp" }))
+  Platform.stdout_line (Sql.text (Sql.bind upsert_tag { name = "fp" }))
+  Platform.stdout_line (Sql.text (Sql.bind upsert_partial { name = "fp" }))
+  Platform.stdout_line
+    (Sql.text (Sql.bind upsert_pair { left_id = 1n; right_id = 2n; label = "a" }))
+  Platform.stdout_line (Sql.text (Sql.bind clear_tags {}))
+  Platform.stdout_line (Sql.text (Sql.bind (delete_guarded None) {}))
+  Platform.stdout_line (Sql.text (Sql.bind (delete_guarded (Some "fp")) {}))
+  Platform.stdout_line (Sql.text (Sql.unsafe_execute [Sql.unsafe_text "TRUNCATE TABLE tags"]))

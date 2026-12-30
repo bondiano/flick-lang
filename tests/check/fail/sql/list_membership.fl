@@ -12,18 +12,18 @@ sql table Users "users" {
   name : text not null as String
 }
 
-wrong : List BigInt -> Sql.Template Pg {} { name : String }
+wrong : List BigInt -> Sql.Template Pg Sql.ReadOnly {} { name : String }
 let wrong ids = sql { from u in Users; where in_list u.id $ids; select u.name }
 //                                                        ^^^^ FLICK-T003 expected `List Id`, found `List BigInt`
 
-scalar : String -> Sql.Template Pg {} { name : String }
+scalar : String -> Sql.Template Pg Sql.ReadOnly {} { name : String }
 let scalar x = sql { from u in Users; where in_list u.name $x; select u.name }
 //                                                         ^^ FLICK-T003 expected `List String`, found `String`
 
-bad_order_by : String -> Sql.Template Pg {} { name : String }
+bad_order_by : String -> Sql.Template Pg Sql.ReadOnly {} { name : String }
 let bad_order_by bad = sql { from u in Users; order_by in_list u.name $bad; select u.name }
 //                                                                    ^^^^ FLICK-T003 expected `List String`, found `String`
 
-bad_group_by : String -> Sql.Template Pg {} { n : BigInt }
+bad_group_by : String -> Sql.Template Pg Sql.ReadOnly {} { n : BigInt }
 let bad_group_by bad = sql { from u in Users; group_by in_list u.name $bad; select { n = count_all } }
 //                                                                    ^^^^ FLICK-T003 expected `List String`, found `String`

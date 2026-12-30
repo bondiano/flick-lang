@@ -12,7 +12,7 @@ use super::filters::{OrderEntry, filters, guarded, order_entry};
 use super::parse::{self, Clause, E};
 use super::text::{Piece, Sql, quote};
 use super::write::write;
-use super::{Alias, Cx, Out, Phase, Query, Scope, TWICE, Table, UNGROUPED, Val, W};
+use super::{Alias, AliasSql, Cx, Out, Phase, Query, Scope, TWICE, Table, UNGROUPED, Val, W};
 use crate::dialect::Dialect;
 use crate::shown::Shown;
 use crate::table::MALFORMED;
@@ -99,6 +99,7 @@ pub(super) fn lookup_table(
         table: cx.tables.len() - 1,
         var: cx.vars.len() - 1,
         nullable: false,
+        sql: AliasSql::Quoted,
     })
 }
 
@@ -366,6 +367,7 @@ fn paging(
     Query {
         sql: text,
         columns,
+        is_write: false,
         optional_update: None,
     }
 }

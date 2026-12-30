@@ -1,0 +1,8 @@
+INSERT INTO "tags" AS "Tags" ("name") VALUES ($1) ON CONFLICT ("name") DO NOTHING
+INSERT INTO "tags" AS "Tags" ("name") VALUES ($1) ON CONFLICT ("name") DO UPDATE SET "name" = EXCLUDED."name" RETURNING "Tags"."id" AS "id"
+INSERT INTO "tags" AS "Tags" ("name") VALUES ($1) ON CONFLICT ("name") WHERE "active" DO UPDATE SET "name" = EXCLUDED."name" WHERE ("Tags"."name" <> EXCLUDED."name")
+INSERT INTO "pairs" AS "Pairs" ("left_id", "right_id", "label") VALUES ($1, $2, $3) ON CONFLICT ("left_id", "right_id") DO UPDATE SET "label" = EXCLUDED."label"
+DELETE FROM "tags" AS "Tags"
+DELETE FROM "tags" AS "Tags" WHERE FALSE
+DELETE FROM "tags" AS "Tags" WHERE ("Tags"."name" = $1)
+TRUNCATE TABLE tags

@@ -30,14 +30,15 @@ sql table Accounts "accounts" {
   balance : numeric not null default as BigDecimal
 }
 
-add_user : Sql.Template Pg { name : String; email : Option String } { id : UserId }
+add_user : Sql.Template Pg Sql.WriteRows { name : String; email : Option String } { id : UserId }
 let add_user = sql p {
   insert_into Users
   values { name = p.name; email = p.email }
   returning { id = Users.id }
 }
 
-open_account : Sql.Template Pg { owner : UserId; balance : BigDecimal } { id : BigInt }
+open_account :
+  Sql.Template Pg Sql.WriteRows { owner : UserId; balance : BigDecimal } { id : BigInt }
 let open_account = sql p {
   insert_into Accounts
   values { user_id = p.owner; balance = p.balance }
@@ -78,7 +79,7 @@ page_rows :
   Sql.Order Pg { u : Users } ->
   Int ->
   Int ->
-  Sql.Template Pg {} { name : String; email : Option String }
+  Sql.Template Pg Sql.ReadOnly {} { name : String; email : Option String }
 let page_rows f sort limit offset = sql {
   from u in Users
   use $(user_scope f)
@@ -88,14 +89,15 @@ let page_rows f sort limit offset = sql {
   select u.name, u.email
 }
 
-page_total : UserFilter -> Sql.Template Pg {} { total : BigInt }
+page_total : UserFilter -> Sql.Template Pg Sql.ReadOnly {} { total : BigInt }
 let page_total f = sql {
   from u in Users
   use $(user_scope f)
   select { total = count_all }
 }
 
-any_name_rows : List String -> Sql.Order Pg { u : Users } -> Sql.Template Pg {} { name : String }
+any_name_rows :
+  List String -> Sql.Order Pg { u : Users } -> Sql.Template Pg Sql.ReadOnly {} { name : String }
 let any_name_rows names sort =
   let scopes = List.map (fun n -> sql scope (u in Users) { where u.name == $n }) names
   sql {
@@ -105,7 +107,7 @@ let any_name_rows names sort =
     select u.name
   }
 
-joined_rows : Option BigDecimal -> Sql.Template Pg {} { name : String }
+joined_rows : Option BigDecimal -> Sql.Template Pg Sql.ReadOnly {} { name : String }
 let joined_rows min_bal = sql {
   from u in Users
   use $(with_min_balance min_bal)
@@ -113,7 +115,7 @@ let joined_rows min_bal = sql {
   select u.name
 }
 
-owner_accounts : UserId -> Sql.Template Pg {} { balance : BigDecimal }
+owner_accounts : UserId -> Sql.Template Pg Sql.ReadOnly {} { balance : BigDecimal }
 let owner_accounts owner = sql {
   from a in Accounts
   use $(by_owner owner)
@@ -125,7 +127,7 @@ patch_user :
   UserId ->
   Option String ->
   Sql.Patch String ->
-  Option (Sql.Template Pg {} { name : String; email : Option String })
+  Option (Sql.Template Pg Sql.WriteRows {} { name : String; email : Option String })
 let patch_user id name email = sql {
   update Users
   set_some { name = $name }
@@ -134,7 +136,9 @@ let patch_user id name email = sql {
   returning { name = Users.name; email = Users.email }
 }
 
-one : (Sql.Template Pg p r, p, r) ->{Async, Database; EncodeError, DbError, DecodeError} r
+one :
+  (Sql.Template Pg (Sql.Contract op Sql.HasRows tags) p r, p, r) ->{Async, Database; EncodeError, DbError, DecodeError}
+  r
 let one (template, params, fallback) =
   match Database.query (Sql.bind template params) with
   | [row] -> row

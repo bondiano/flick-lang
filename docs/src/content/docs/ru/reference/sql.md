@@ -1,19 +1,19 @@
 ---
 title: "Запросы SQL"
-source_hash: "6a0e5d1ebe679df6"
+source_hash: "18e30528a0a822f6"
 ---
 
 Flick проверяет запросы к PostgreSQL и SQLite по объявлениям таблиц
 в исходном коде. Запрос — чистое значение: ни его построение, ни связывание
 параметров не выполняют ввод-вывод. К базе данных обращаются только
-`Database.query` и `Database.execute`, а для SQLite — `Vm.Sqlite.fetch`
-и `Vm.Sqlite.apply`.
+`Database.query`, `Database.read` и `Database.execute`, а для SQLite —
+`Vm.Sqlite.fetch`, `Vm.Sqlite.fetch_read` и `Vm.Sqlite.apply`.
 
 Диалект задаётся ключом `[sql] dialect` в `flick.toml`
 (см. [проект](../project/)): `postgresql`, используемый по умолчанию,
 или `sqlite` (см. [SQLite](#sqlite)). Диалект определяет соответствие типов
 столбцов, доступные функции запросов и метку в типе шаблона
-(`Sql.Template Pg p r`).
+(`Sql.Template Pg contract p r`).
 
 ## Таблицы
 
@@ -45,7 +45,11 @@ sql table Users "users" {
 Столбец допускает `NULL`, если для него не задано `not null` и он
 не является первичным ключом. Столбец, допускающий `NULL` или имеющий
 значение по умолчанию, можно не указывать при вставке.
-Запись в столбец `generated always` никогда не выполняется.
+Запись в столбец `generated always` никогда не выполняется. Составные ключи
+задаются строками уровня таблицы внутри `sql table`: `primary key (a, b)` и
+`unique (a, b)`. Эти ограничения (вместе с `PRIMARY KEY`, `UNIQUE` и
+`CREATE UNIQUE INDEX` из `sql migration`) проверяют цель `on_conflict`
+(`std/Q018`).
 
 | Тип SQL | Тип Flick |
 | - | - |
@@ -90,7 +94,7 @@ sql table Users "users" {
 # }
 # type alias BalanceRow = { name : String; balance : Option BigDecimal }
 #
-balances : Sql.Template Pg { user_id : UserId } BalanceRow
+balances : Sql.Template Pg Sql.ReadOnly { user_id : UserId } BalanceRow
 let balances =
   sql params {
     from user in Users
@@ -100,7 +104,7 @@ let balances =
   }
 ```
 
-Блок `sql [p] { … }` имеет тип `Sql.Template Pg params row`; это блок
+Блок `sql [p] { … }` имеет тип `Sql.Template Pg contract params row`; это блок
 плагина `sql` из std, как и `sql table`, и `flick expand` показывает его код.
 Имя после `sql` позволяет обращаться к параметрам: `p.x` обозначает
 параметр `x`, тип которого определяется местами использования.
@@ -141,7 +145,7 @@ PostgreSQL определить тип параметра в отдельной 
 # }
 # type alias BalanceRow = { name : String; balance : Option BigDecimal }
 #
-balances_of : UserId -> Sql.Template Pg {} BalanceRow
+balances_of : UserId -> Sql.Template Pg Sql.ReadOnly {} BalanceRow
 let balances_of id =
   sql {
     from user in Users
@@ -175,8 +179,9 @@ let balances_of id =
 | `limit e`, `offset e` | принимают значения `Int` |
 | `union (sql { … })`, `union_all (sql { … })` | объединяет с запросом, у которого такие же результирующие столбцы в том же порядке |
 | `insert_into T`, `values { column = e; … }` | вставка |
-| `update T`, `set { … }`, `set_some { … }`, `set_patch { … }`, `where e` | обновление; возвращает `Option (Sql.Template …)`, если все сеттеры условные |
-| `delete_from T`, `where e` | удаление |
+| `on_conflict [(T.a, T.b)] [where pred] do_nothing \| do_update set { … } [where pred]` | upsert для PostgreSQL и SQLite; `excluded.<col>` читает предлагаемую строку, колонки цели проверяются по объявленным PK/UNIQUE (`std/Q018`) |
+| `update T`, `set { … }`, `set_some { … }`, `set_patch { … }`, `where e` / `where_all` | обновление; возвращает `Option (Sql.Template …)`, если все сеттеры условные; требует фильтр или явный `where_all` (`std/Q017`) |
+| `delete_from T`, `where e` / `where_all` | удаление; требует фильтр или явный `where_all` (`std/Q017`) |
 | `returning …` | результаты вставки, обновления или удаления, как у `select` |
 
 При вставке, обновлении или удалении имя таблицы служит её псевдонимом: `Users.id`.
@@ -230,7 +235,7 @@ let balances_of id =
 #   user_id : bigint not null as UserId via user_id
 # }
 #
-search : Option String -> Option BigInt -> Sql.Template Pg {} { id : UserId; active : Bool }
+search : Option String -> Option BigInt -> Sql.Template Pg Sql.ReadOnly {} { id : UserId; active : Bool }
 let search name account = sql {
   from u in Users
   join_some a in Accounts, $account on a.user_id == u.id && a.id == $account
@@ -245,7 +250,7 @@ let search name account = sql {
   }
 }
 
-accounts_of : List UserId -> Sql.Template Pg {} { id : BigInt; user_id : UserId }
+accounts_of : List UserId -> Sql.Template Pg Sql.ReadOnly {} { id : BigInt; user_id : UserId }
 let accounts_of ids = sql {
   from a in Accounts
   where in_list a.user_id $ids
@@ -297,7 +302,7 @@ PostgreSQL получает один массив в `= ANY($1)`, даже дл�
 Частичный `update` поддерживает `set_some { col = $opt }` (`Option`) и
 `set_patch { col = $patch }` (`Sql.Patch`: `Keep | Set v | SetNull`, отклоняя
 `Sql.NonNull` с `std/Q015` и `Sql.Generated` с `std/Q008`). Когда все сеттеры
-условные, `sql { … }` возвращает `Option (Sql.Template d p r)` и даёт `None`,
+условные, `sql { … }` возвращает `Option (Sql.Template d c p r)` и даёт `None`,
 если ни один столбец не меняется.
 
 ```flick
@@ -330,7 +335,7 @@ let newest = sql order (a in Articles) { desc a.created_at, desc a.id }
 
 page_rows :
   Option String -> Bool -> Sql.Filter String -> Sql.Order Pg { a : Articles } ->
-  Sql.Template Pg {} { id : BigInt; title : String }
+  Sql.Template Pg Sql.ReadOnly {} { id : BigInt; title : String }
 let page_rows author published_only summary sort = sql {
   from a in Articles
   join u in Users on u.id == a.author_id
@@ -339,7 +344,7 @@ let page_rows author published_only summary sort = sql {
   select a.id, a.title
 }
 
-page_total : Option String -> Bool -> Sql.Filter String -> Sql.Template Pg {} { total : BigInt }
+page_total : Option String -> Bool -> Sql.Filter String -> Sql.Template Pg Sql.ReadOnly {} { total : BigInt }
 let page_total author published_only summary = sql {
   from a in Articles
   join u in Users on u.id == a.author_id
@@ -349,7 +354,7 @@ let page_total author published_only summary = sql {
 
 patch_article :
   BigInt -> Option String -> Sql.Patch String ->
-  Option (Sql.Template Pg {} { id : BigInt })
+  Option (Sql.Template Pg Sql.WriteRows {} { id : BigInt })
 let patch_article id title summary = sql {
   update Articles
   set_some { title = $title }
@@ -359,12 +364,53 @@ let patch_article id title summary = sql {
 }
 ```
 
+## Upsert (`on_conflict`) и защита от массовой записи
+
+`insert_into` поддерживает `on_conflict` в PostgreSQL и SQLite:
+`on_conflict [(T.a, T.b)] [where pred] do_nothing` или
+`on_conflict (T.a, T.b) [where pred] do_update set { … } [where pred]`.
+Внутри `do_update` запись `excluded.<col>` читает вставляемую строку с типами
+колонок таблицы, а запись в `Sql.Generated` отклоняется с `std/Q008`. Когда на
+таблице объявлены первичные или уникальные ключи (через атрибуты колонок,
+строки `primary key (…)` / `unique (…)` или `PRIMARY KEY` / `UNIQUE` /
+`CREATE UNIQUE INDEX` в `sql migration`), колонки цели должны совпадать с
+объявленным ключом (`std/Q018`).
+
+`update` или `delete_from` без `where`, динамических фильтров (`use $(scope)`,
+`where_some`, `where_when`, `where_filter`) или явного `where_all` отклоняется
+на этапе компиляции с `std/Q017`. Если в `update` или `delete_from` указаны
+только динамические фильтры и в рантайме все они пусты, Flick генерирует
+`WHERE FALSE` (0 затронутых строк), не изменяя всю таблицу.
+
+```flick
+# import Sql exposing (Pg)
+# sql table Tags "tags" {
+#   id : bigint primary key generated always as BigInt
+#   name : text not null unique as String
+# }
+#
+ensure_tag : Sql.Template Pg Sql.WriteRows { name : String } { id : BigInt }
+let ensure_tag = sql p {
+  insert_into Tags
+  values { name = p.name }
+  on_conflict (Tags.name) do_update set { name = excluded.name }
+  returning { id = Tags.id }
+}
+
+clear_tags : Sql.Template Pg Sql.WriteOnly {} {}
+let clear_tags = sql {
+  delete_from Tags
+  where_all
+}
+```
+
 ## Повторное использование шаблонов
 
 `exists $(template)` и `is_in e $(template)` используют шаблон, построенный
 в другом месте, как некоррелированный подзапрос. Для имени подходит и
-`$template`. У шаблона не должно быть именованных параметров
-(`Sql.Template Pg {} row`); вместо этого захватывайте значения в функции.
+`$template`. Шаблон должен быть запросом чтения без именованных параметров
+(`Sql.Template Pg (Sql.Contract Sql.Read Sql.HasRows tags) {} row`); вместо
+этого захватывайте значения в функции.
 `is_in` требует ровно один результирующий столбец того же типа, что и `e`,
 возможно допускающий `NULL` (иначе `std/Q010`). `exists` принимает любую
 строку результата.
@@ -375,14 +421,14 @@ let patch_article id title summary = sql {
 #   id : bigint primary key generated always as BigInt
 #   name : text not null as String
 # }
-matching : String -> Sql.Template Pg {} { id : BigInt }
+matching : String -> Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
 let matching name = sql {
   from u in Users
   where u.name == $name
   select u.id
 }
 
-page : String -> Sql.Template Pg { limit : Int } { id : BigInt }
+page : String -> Sql.Template Pg Sql.ReadOnly { limit : Int } { id : BigInt }
 let page name = sql p {
   from u in Users
   where is_in u.id $(matching name)
@@ -391,7 +437,7 @@ let page name = sql p {
   select u.id
 }
 
-total : String -> Sql.Template Pg {} { count : BigInt }
+total : String -> Sql.Template Pg Sql.ReadOnly {} { count : BigInt }
 let total name = sql {
   from u in Users
   where is_in u.id $(matching name)
@@ -459,15 +505,21 @@ load : UserId ->{Async, Database; EncodeError, DbError, DecodeError} List Balanc
 let load id = Database.query (Sql.bind balances { user_id = id })
 ```
 
-`Sql.bind template params` создаёт `Sql.Query Pg row`, не выполняя ввод-вывод.
+`Sql.bind template params` создаёт `Sql.Query Pg contract row`, не выполняя ввод-вывод.
 `Sql.text` возвращает SQL запроса, а `Sql.template_text` — SQL шаблона.
 В тексте никогда нет значений: каждый параметр и литерал заменяется
 заполнителем `$n`, значение которого драйвер передаёт отдельно.
 Имена таблиц, псевдонимов и столбцов берутся из метаданных и заключаются
 в кавычки.
 
-`Database.query` возвращает строки результата, а `Database.execute` —
-число изменённых строк. Если кодек отклоняет параметр, возникает `EncodeError`.
+Каждый `Template` и `Query` несёт `Sql.Contract op rows tags` с псевдонимами
+`Sql.ReadOnly` (`Read` + `HasRows`), `Sql.WriteRows` (`Write` + `HasRows`,
+для записей с `returning`) и `Sql.WriteOnly` (`Write` + `NoRows`).
+`Database.query` принимает любой запрос с `HasRows` (`ReadOnly` или `WriteRows`)
+и отклоняет записи без `returning`; `Database.read` требует `Read` + `HasRows`
+и отклоняет записи на этапе компиляции; `Database.execute` требует `Write`
+(с `returning` или без), возвращает число изменённых строк и отклоняет `SELECT`.
+Если кодек отклоняет параметр, возникает `EncodeError`.
 Если ответ не соответствует запросу — у столбца другой тип SQL,
 пришёл недопустимый `NULL` или кодек отклонил значение, — возникает
 `DecodeError`. Ошибки сервера и драйвера передаются как
@@ -609,7 +661,7 @@ dialect = "sqlite"
 ```
 
 При `dialect = "sqlite"` блоки `sql table` и `sql { … }` проекта
-проверяются для SQLite, а шаблон имеет тип `Sql.Template Sqlite p r`:
+проверяются для SQLite, а шаблон имеет тип `Sql.Template Sqlite contract p r`:
 его нельзя передать в `Database.query`, который принимает шаблоны
 PostgreSQL. Проверенные запросы выполняются на нативной ВМ через
 `Vm.Sqlite` из `packages/vm-host` (см. [справочник по ВМ](../vm/))
@@ -625,14 +677,14 @@ sql table Notes "notes" {
   score : real as Float
 }
 
-add : Sql.Template Sqlite { body : String; score : Option Float } { id : Int64 }
+add : Sql.Template Sqlite Sql.WriteRows { body : String; score : Option Float } { id : Int64 }
 let add = sql p { insert_into Notes; values { body = p.body; score = p.score }; returning Notes.id }
 
-recent : Sql.Template Sqlite { since : Int64 } { body : String; score : Option Float }
+recent : Sql.Template Sqlite Sql.ReadOnly { since : Int64 } { body : String; score : Option Float }
 let recent = sql p { from n in Notes; where n.id >= p.since; select { body = n.body; score = n.score } }
 
 load : Int64 ->{Async, Vm.Sqlite.Sqlite; Vm.Sqlite.SqliteError, Sql.EncodeError, Sql.DecodeError} List { body : String; score : Option Float }
-let load since = Vm.Sqlite.fetch (Sql.bind recent { since = since })
+let load since = Vm.Sqlite.fetch_read (Sql.bind recent { since = since })
 ```
 
 SQL-тип столбца задаёт класс хранения, а тот — тип значений во Flick:
@@ -662,9 +714,10 @@ SQL-тип столбца задаёт класс хранения, а тот �
 нумеруются как `?1`, `?2`, … и не приводятся к типам: SQLite определяет
 тип `?1 IS NULL` без приведения.
 
-`Vm.Sqlite.fetch query` выполняет связанный запрос и декодирует каждую
-строку по именам результатов; `Vm.Sqlite.apply query` возвращает число
-изменённых строк. Таблицы SQLite хранят значения любого класса в любом
+`Vm.Sqlite.fetch query` выполняет связанный запрос с `HasRows` (`ReadOnly` или
+`WriteRows`) и декодирует каждую строку по именам результатов;
+`Vm.Sqlite.fetch_read query` требует `Read` + `HasRows`; `Vm.Sqlite.apply query`
+требует `Write` и возвращает число изменённых строк. Таблицы SQLite хранят значения любого класса в любом
 столбце, поэтому каждое значение проверяется по своему результату:
 `Int64` читает только `INTEGER`, `Float` — `REAL` или `INTEGER`,
 `String` — `TEXT`, `Bytes` — `BLOB`, `Bool` — `INTEGER` 0 или 1,
@@ -686,9 +739,10 @@ TEXT`; параметр, отклонённый кодеком, — `Sql.EncodeE
 ## Произвольный SQL
 
 Для запросов за пределами проверяемого подмножества есть
-`Sql.unsafe_query pieces decoder`. В нём части `Sql.unsafe_text` передаются
-как SQL без изменений, `Sql.param codec value` задаёт заполнитель,
-а `Sql.ident identifier` — идентификатор в кавычках.
+`Sql.unsafe_query pieces decoder` (возвращает `ReadOnly`-запрос) и
+`Sql.unsafe_execute pieces` (возвращает `WriteOnly`-инструкцию). В них части
+`Sql.unsafe_text` передаются как SQL без изменений, `Sql.param codec value`
+задаёт заполнитель, а `Sql.ident identifier` — идентификатор в кавычках.
 Для имени таблицы или столбца требуется `Sql.Identifier`,
 созданный через `Sql.identifier` из проверенного имени.
 `String` для этой цели никогда не используется.
@@ -704,7 +758,7 @@ TEXT`; параметр, отклонённый кодеком, — `Sql.EncodeE
 #
 # type alias Count = { n : Int }
 #   deriving Schema
-# count_rows : Sql.Identifier -> Sql.Query Sql.Pg Count
+# count_rows : Sql.Identifier -> Sql.Query Sql.Pg Sql.ReadOnly Count
 let count_rows table =
   Sql.unsafe_query
     [Sql.unsafe_text "select count(*)::int as n from ", Sql.ident table]

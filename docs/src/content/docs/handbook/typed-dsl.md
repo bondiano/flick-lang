@@ -111,7 +111,7 @@ and schema back to the generator; the corrected block is:
 sql migration 1 "people" {
   create table people (id bigint primary key, name text not null);
 }
-names : Sql.Template Sql.Pg {} { name : String }
+names : Sql.Template Sql.Pg Sql.ReadOnly {} { name : String }
 let names = sql { from p in People select { name = p.name } }
 ```
 

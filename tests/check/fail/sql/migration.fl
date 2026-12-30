@@ -22,7 +22,7 @@ sql migration 2 "late" {
 }
 //~ std/Q013 @20:1-22:2 migration 2 comes after 3: versions increase in the order written
 
-names : Sql.Template Pg {} { name : String }
+names : Sql.Template Pg Sql.ReadOnly {} { name : String }
 let names = sql {
   from p in People
   select p.name

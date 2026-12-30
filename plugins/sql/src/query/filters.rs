@@ -8,7 +8,8 @@ use super::parse::{Clause, E, Tok};
 use super::select::condition;
 use super::text::{BoundTarget, Piece, Sql, quote};
 use super::{
-    CaptureRole, Cx, DYNAMIC_ORDER, Form, NO_TABLE, NON_NULL, Phase, ProvidedTables, Scope, Val, W,
+    CaptureRole, Cx, DYNAMIC_ORDER, Form, NO_TABLE, NON_NULL, Phase, ProvidedTables, Scope,
+    UNFILTERED_WRITE, Val, W,
 };
 use crate::table::MALFORMED;
 
@@ -327,6 +328,57 @@ pub(super) fn filters(
         Sql::wrap(" WHERE ", Sql::join(conditions, " AND "), "")
     };
     (extra_joins, where_sql)
+}
+
+/// Checked filter clauses for `update` and `delete_from`:
+/// - rejects unfiltered writes with `std/Q017` unless `where`, a dynamic
+///   filter (`where_some`, `where_when`, `where_filter`, `use $(scope)`), or
+///   explicit `where_all` is present;
+/// - rejects `where_all` combined with any filter clause;
+/// - when only dynamic filters are present (no static `where` and no
+///   `where_all`), emits `Piece::WhereSafe` (`WHERE FALSE` if all evaluate
+///   empty at runtime).
+pub(super) fn write_filters(cx: &mut Cx, scope: &Scope, clauses: &[Clause]) -> Sql {
+    let word = clauses[0].word.text.as_str();
+    let where_all = clauses.iter().find(|c| c.word.text == "where_all");
+    let has_static_where = clauses.iter().any(|c| c.word.text == "where");
+    let has_dynamic = clauses.iter().any(|c| {
+        matches!(
+            c.word.text.as_str(),
+            "where_some" | "where_when" | "where_filter" | "use"
+        )
+    });
+    if let Some(all_clause) = where_all {
+        if has_static_where || has_dynamic {
+            cx.error(
+                MALFORMED,
+                all_clause.span,
+                "`where_all` cannot be combined with `where`, dynamic filters, or `use`",
+            );
+        }
+        return Sql::default();
+    }
+    if !has_static_where && !has_dynamic {
+        let effect = if word == "update" { "modify" } else { "delete" };
+        cx.error(
+            UNFILTERED_WRITE,
+            clauses[0].span,
+            format!(
+                "`{word}` without a `where` clause would {effect} every row; add `where`, a filter clause, `use $(scope)`, or explicit `where_all`"
+            ),
+        );
+        return Sql::default();
+    }
+    let (_, conditions, optional) = collect_filters(cx, scope, clauses, true, true);
+    if !has_static_where && has_dynamic {
+        Sql(vec![Piece::WhereSafe(conditions)])
+    } else if optional {
+        Sql(vec![Piece::Where(conditions)])
+    } else if conditions.is_empty() {
+        Sql::default()
+    } else {
+        Sql::wrap(" WHERE ", Sql::join(conditions, " AND "), "")
+    }
 }
 
 /// Whether `e` is a bare constant value (parameter, bare capture, or literal)

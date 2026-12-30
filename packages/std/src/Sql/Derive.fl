@@ -45,31 +45,31 @@ type Erased
 erase : a -> Erased
 foreign pure erase from "flick:rt" "identity"
 
+/// Witness for a `Read` query returning rows (`SELECT`).
+read_contract : Sql.Proxy (Sql.Contract Sql.Read Sql.HasRows {})
+let read_contract = Sql.Proxy ()
+
+/// Witness for a `Write` statement returning rows (`INSERT`/`UPDATE`/`DELETE ... returning`).
+write_rows_contract : Sql.Proxy (Sql.Contract Sql.Write Sql.HasRows {})
+let write_rows_contract = Sql.Proxy ()
+
+/// Witness for a `Write` statement without `returning`.
+write_contract : Sql.Proxy (Sql.Contract Sql.Write Sql.NoRows {})
+let write_contract = Sql.Proxy ()
+
 @inline
 /// The template of a `sql { … }` block: `data`, the text and the values as
 /// the runtime reads them. `typing` is the query's types as a function
 /// from its parameters to a row, which never runs: its type is the
 /// template's.
-query : (p -> r) -> d -> Sql.Template Sql.Pg p r
-let query _ data = Sql.make_template data
-
-@inline
-/// The template of a `sql { … }` block of a project whose `[sql] dialect`
-/// is SQLite.
-query_sqlite : (p -> r) -> d -> Sql.Template Sql.Sqlite p r
-let query_sqlite _ data = Sql.make_template data
+query : Sql.Proxy d -> Sql.Proxy c -> (p -> r) -> data -> Sql.Template d c p r
+let query _ _ _ data = Sql.make_template data
 
 @inline
 /// An optional template for a partial `update` whose `SET` clauses are all
 /// conditional: `None` when every setter is skipped.
-query_opt : (p -> r) -> Option d -> Option (Sql.Template Sql.Pg p r)
-let query_opt _ data = Option.map Sql.make_template data
-
-@inline
-/// An optional SQLite template for a partial `update` whose `SET` clauses
-/// are all conditional.
-query_sqlite_opt : (p -> r) -> Option d -> Option (Sql.Template Sql.Sqlite p r)
-let query_sqlite_opt _ data = Option.map Sql.make_template data
+query_opt : Sql.Proxy d -> Sql.Proxy c -> (p -> r) -> Option data -> Option (Sql.Template d c p r)
+let query_opt _ _ _ data = Option.map Sql.make_template data
 
 @inline
 /// A proxy of the type `proxy` names, written where a method takes it.
@@ -102,9 +102,9 @@ let nullable_column _ = true
 nullable_value : Option a -> Bool
 let nullable_value _ = true
 
-/// The row of a template used as a subquery: one without parameters, as
+/// The row of a template used as a subquery: a `SELECT` without parameters, as
 /// its values are already in it.
-subquery : Sql.Template d {} r -> r
+subquery : Sql.Template d (Sql.Contract Sql.Read Sql.HasRows tags) {} r -> r
 let subquery _ = phantom ()
 
 /// The value of a parameter that may be `NULL`.
@@ -422,6 +422,18 @@ let filters predicates =
   let active = List.filter (fun parts -> not (List.is_empty parts)) predicates
   if List.is_empty active then
     []
+  else
+    [Words " WHERE "] ++ List.concat (List.intersperse [Words " AND "] active)
+
+/// Join active predicates for an `update` / `delete_from` whose filters are
+/// all dynamic (`use $(scope)`, `where_some`, `where_when`, `where_filter`):
+/// if every dynamic filter is empty at runtime, emit ` WHERE FALSE` so zero
+/// rows are affected.
+filters_safe : List (List Part) -> List Part
+let filters_safe predicates =
+  let active = List.filter (fun parts -> not (List.is_empty parts)) predicates
+  if List.is_empty active then
+    [Words " WHERE FALSE"]
   else
     [Words " WHERE "] ++ List.concat (List.intersperse [Words " AND "] active)
 

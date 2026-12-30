@@ -1,12 +1,14 @@
 ---
 source: plugins/sql/tests/sqlite.rs
-assertion_line: 55
+assertion_line: 56
 expression: code
 ---
 Sql.Derive.with
   ((Sql.Proxy ()), (Sql.Proxy ()), (Sql.Proxy ()), (Sql.Proxy ()), floor, floor, 10)
   (fun (px0, px1, px2, px3, c0, c1, l0) ->
-    (Sql.Derive.query_sqlite
+    (Sql.Derive.query
+      Sql.Derive.sqlite_dialect
+      Sql.Derive.read_contract
       ((fun p ->
         (Sql.Derive.with ((Sql.Derive.columns Notes.table) : _) (fun a0 ->
           (Sql.Derive.checked

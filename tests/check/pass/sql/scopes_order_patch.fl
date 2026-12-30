@@ -117,7 +117,7 @@ page_rows :
   TenantId ->
   Sql.Order Pg { a : Articles } ->
   { limit : Int; offset : Int } ->
-  Sql.Template Pg {} { id : BigInt; title : String; username : String }
+  Sql.Template Pg Sql.ReadOnly {} { id : BigInt; title : String; username : String }
 let page_rows f tid sort paging = sql {
   from a in Articles
   join u in Users on u.id == a.author_id
@@ -130,7 +130,7 @@ let page_rows f tid sort paging = sql {
   select a.id, a.title, u.username
 }
 
-page_total : ArticleFilter -> TenantId -> Sql.Template Pg {} { total : BigInt }
+page_total : ArticleFilter -> TenantId -> Sql.Template Pg Sql.ReadOnly {} { total : BigInt }
 let page_total f tid = sql {
   from a in Articles
   join u in Users on u.id == a.author_id
@@ -141,7 +141,7 @@ let page_total f tid = sql {
 }
 
 // Single-table query accepts both concrete `{ a : Articles }` and polymorphic `row` scopes.
-single_table : Option String -> TenantId -> Sql.Template Pg {} { id : BigInt }
+single_table : Option String -> TenantId -> Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
 let single_table author tid = sql {
   from a in Articles
   use $(with_author author)
@@ -152,7 +152,7 @@ let single_table author tid = sql {
 }
 
 // Strict is_null / is_not_null allowed on nullable columns, left_join columns, and Option captures.
-nullable_checks : Option String -> Sql.Template Pg {} { id : BigInt }
+nullable_checks : Option String -> Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
 let nullable_checks opt = sql {
   from u in Users
   left_join a in Articles on a.author_id == u.id
@@ -166,7 +166,7 @@ patch_article :
   BigInt ->
   Option String ->
   Sql.Patch String ->
-  Option (Sql.Template Pg {} { id : BigInt; title : String; summary : Option String })
+  Option (Sql.Template Pg Sql.WriteRows {} { id : BigInt; title : String; summary : Option String })
 let patch_article tid id title summary = sql {
   update Articles
   set_some { title = $title }
@@ -182,7 +182,7 @@ touch_article :
   BigInt ->
   String ->
   { title : Option String; summary : Sql.Patch String } ->
-  Sql.Template Pg {} {}
+  Sql.Template Pg Sql.WriteOnly {} {}
 let touch_article tid id now patch = sql {
   update Articles
   set { updated_at = $now }
@@ -193,7 +193,7 @@ let touch_article tid id now patch = sql {
 }
 
 // DELETE using a polymorphic scope.
-delete_for_tenant : TenantId -> BigInt -> Sql.Template Pg {} {}
+delete_for_tenant : TenantId -> BigInt -> Sql.Template Pg Sql.WriteOnly {} {}
 let delete_for_tenant tid id = sql {
   delete_from Articles
   use $(by_tenant tid)

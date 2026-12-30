@@ -39,19 +39,19 @@ let broken = {
   statements = ["create table half (id int)", "select * from no_such_table"]
 }
 
-people : Sql.Query Pg Count
+people : Sql.Query Pg Sql.ReadOnly Count
 let people =
   Sql.unsafe_query
     [Sql.unsafe_text "select count(*)::int as n from people"]
     (Codec.json Count.schema)
 
-halves : Sql.Query Pg Count
+halves : Sql.Query Pg Sql.ReadOnly Count
 let halves =
   Sql.unsafe_query
     [Sql.unsafe_text "select count(*)::int as n from pg_tables where tablename = 'half'"]
     (Codec.json Count.schema)
 
-count : Sql.Query Pg Count ->{Async, Database; EncodeError, DbError, DecodeError} Int
+count : Sql.Query Pg Sql.ReadOnly Count ->{Async, Database; EncodeError, DbError, DecodeError} Int
 let count query =
   match Database.query query with
   | [row] -> row.n

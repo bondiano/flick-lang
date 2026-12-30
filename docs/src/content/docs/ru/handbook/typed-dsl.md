@@ -1,6 +1,6 @@
 ---
 title: "Свой типизированный DSL"
-source_hash: 3ade007c88a19c53
+source_hash: "63802822d6cfb054"
 ---
 
 Выражение `validate { positive 42 }` возвращает значение типа
@@ -115,7 +115,7 @@ let names = sql { from p in People select { name = p.nickname } }
 sql migration 1 "people" {
   create table people (id bigint primary key, name text not null);
 }
-names : Sql.Template Sql.Pg {} { name : String }
+names : Sql.Template Sql.Pg Sql.ReadOnly {} { name : String }
 let names = sql { from p in People select { name = p.name } }
 ```
 

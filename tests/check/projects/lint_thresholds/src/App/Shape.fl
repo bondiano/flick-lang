@@ -32,7 +32,7 @@ sql table Rooms "rooms" {
 }
 
 /// Its conditions run in the database: no branches of the function.
-odd : Sql.Template Sql.Pg {} { width : Int }
+odd : Sql.Template Sql.Pg Sql.ReadOnly {} { width : Int }
 let odd = sql {
   from r in Rooms
   where r.width == 1 || r.width == 2 || r.depth == 3
