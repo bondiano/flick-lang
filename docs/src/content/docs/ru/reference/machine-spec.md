@@ -1,6 +1,6 @@
 ---
 title: "Спецификации автоматов"
-source_hash: "28c91a6020640ae3"
+source_hash: "4df33db212b831b5"
 ---
 
 Блок `spec` говорит, что должен делать [автомат](../machine/), отдельно от
@@ -78,7 +78,7 @@ spec UploadRules for Upload {
 | `send Publish expect rejected Unhandled` | отвергает именно по этой: `Unhandled`, `GuardFailed`, `Terminal` или `(Denied reason)` |
 | `complete first OutcomeUnknown` | принимает этот результат команды с именем `first`; `expect rejected` можно писать и здесь |
 | `expect commands [Audit, Commit 2 as first]` | последний вход потребовал ровно эти команды в этом порядке |
-| `expect phase Writing` | автомат в этом состоянии |
+| `expect phase Writing` | автомат в этом состоянии. [Вложенное](../machine/#вложенные-состояния) называют по пути, `Open.Dirty` |
 | `expect state.bytes == 2` | условие верно для того, что показывает `observe` |
 
 Отвергнутый вход не меняет состояние и не требует команд. Первая строка,
@@ -149,6 +149,39 @@ UploadRules in App.UploadRules
 `FAIL` может показать значение, которого не создаст никакой код. Назовите
 настоящие значения в `event_domain`. Он нужен и для [GADT](../gadts/), где не
 каждый конструктор подходит к каждому типу.
+
+### Внутренние события
+
+Автомат может [посылать события себе](../machine/#события-которые-автомат-посылает-себе).
+Тогда под входом шаг показывает каждое сработавшее правило:
+
+```text
+2. Close { force = false }: Open.Dirty -> Open.Dirty, emits [Saved, Notified]
+     Close { force = false }: Open.Dirty, waiting [Save, Notify]
+     Save: Open.Dirty, emits [Saved], waiting [Notify]
+     Notify: Open.Dirty, emits [Notified]
+```
+
+К спецификации такого автомата `verify` добавляет условие
+`internal events settle`: ни один испробованный вход не кончается в
+`Machine.Fault`. Здесь `Notify` посылает само себя:
+
+```text
+Rules in App.Rules
+  FAIL      internal events settle
+        src/App/Editor.fl:6:1: `Close { force = false }` in `Open.Dirty` runs the same rules for ever
+        then `Close { force = false }`:
+             Close { force = false }: Open.Dirty, waiting [Save, Notify]
+             Save: Open.Dirty, emits [Saved], waiting [Notify]
+             Notify: Open.Dirty, waiting [Notify]
+        and 3 again and again
+```
+
+Правила идут по кругу, когда повторяются и состояние, и события в очереди. Если
+входу просто не хватило `microsteps`, так и сказано: с большим числом он мог бы
+закончиться. В файле `--policy` это условие называют, как любое другое. С
+`adapter` оно не проверяется: `Fault` получает система и сама говорит, что тогда
+делать.
 
 ## Автомат среди других
 
@@ -399,6 +432,7 @@ UploadRules in App.UploadRules
 | `bounded-search` | то же, `max-depth`, если поиск остановила эта граница, и значения, которые получили поля из `sampled` |
 | `counterexample` | каждый шаг: номер, вход, переход, команды, состояние до и после |
 | `lasso` | шаги прогона, который нарушает условие `temporal`, номер первого из повторяющихся шагов в `again` и то, почему не нарушено каждое предложение `fairness` |
+| `unsettled` | шаги до состояния, вход, который там не доходит до ответа, каждое сработавшее правило и `Machine.Fault` или номер повторяющегося правила |
 | `vacuous` | размер поиска, который не нашёл состояния, где условие начинается |
 | `inconclusive`, `unsupported`, `error` | почему ничего не известно |
 | `trace`, `partial-trace`, `divergence` | что показывает [записанный прогон](#как-сверить-записанный-прогон) и кто его записал |

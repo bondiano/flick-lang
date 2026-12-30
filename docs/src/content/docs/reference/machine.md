@@ -44,13 +44,14 @@ A clause starts with its word, the first of a line. Their order is free.
 | - | - |
 | `data { … }` | the fields every state shares; an expression reads them as `data.opened` |
 | `initial Closed { … }` | the state the machine starts in, with a value for each field of `data` |
-| `state A \| B Int` | the states with rules, each a constructor that may hold values |
+| `state A \| B Int` | the states with rules, each a constructor that may hold values, or [other states](#states-inside-states) |
 | `terminal C` | the states no rule leaves |
 | `event A \| B { … }` | what a caller may ask |
 | `command A \| B Int` | the work a rule asks for |
 | `completion A = X \| Y` | the results of command `A` |
 | `reason A` | why a rule refuses |
 | `on state + event …` | a rule |
+| `internal A`, `limits { … }` | [events the machine tells itself](#events-the-machine-tells-itself), and how many |
 | `otherwise reject` | required, the last word on a pair without a rule |
 | `publish model` | another package may [read the rules](#reading-the-rules) |
 
@@ -272,6 +273,163 @@ This module exposes neither `Completion` nor `complete`, so `step` is all
 others can call: no event says `Written`. Keep the code that runs the commands
 in the same module, or expose the two names to it.
 
+## States inside states
+
+States that treat some events alike can stand inside one state, which has the
+rules for these events:
+
+```flick
+module App.Player exposing (Event(..), On(..), Phase(..), State, initial, observe, step)
+
+import Machine exposing (plugin machine)
+
+machine Player {
+  initial Off
+  event Power | Press | Eject
+  command Spin | Halt
+  reason Busy
+
+  state Off | On {
+    initial Paused
+    state Paused
+    state Playing {
+      entry emit Spin
+      exit emit Halt
+    }
+    on Power -> Off
+    on Paused + Press -> Playing
+    on Playing + Press -> Paused
+    on Playing + Eject -> reject Busy
+  }
+  on Off + Power -> On
+  otherwise reject
+}
+```
+
+`Phase` is `Off | On On` here, and the type `On` is `Paused | Playing`, so
+`On Playing` is a state of the machine. No two states of a machine have one
+name, at any depth, so a rule needs no path.
+
+| In the block | Means |
+| - | - |
+| `state On { … }` | a state with others inside. Its braces take `initial`, `state`, `on`, `entry` and `exit` |
+| `initial Paused` in the braces | the state that is entered with `On`. Required, and without `data` |
+| `on Power -> …` in the braces | a rule of `On` itself |
+| `-> On` | enters `On`, then its `initial` state |
+| `stay` | keeps the state inside too, also in a rule of the state around |
+| `reenter Playing` | leaves `Playing` and enters it again |
+| `entry emit Spin`, `exit emit Halt` | the work of each entry and of leaving |
+
+The rules of the innermost state are asked first. When it has no rule for the
+event, or the condition of its rule is false, the state around is asked.
+`reject` is an answer, so it ends the search: `Eject` is `Denied Busy` in
+`Playing`, whatever `On` says. When no rule accepts, the refusal is
+`GuardFailed` if a condition was false, and `Unhandled` if not.
+
+The commands come in this order: those of `exit` from the inside out, those of
+the rule, those of `entry` from the outside in. `exit` reads `data` as it was
+before the rule, and `entry` as it is after it.
+
+`-> On` in a rule of `On` is an error, since it does not say whether `On` is
+left: write `stay` or `reenter On`.
+
+A machine whose first state has work on `entry` gives `start`, a record of
+`state` and `commands`, in place of `initial`. `Machine.start model` gives it for
+any machine.
+
+A machine with any of this has no [`paths`](#paths).
+
+### Events the machine tells itself
+
+A rule can `raise` an event that `internal` declares. No caller can send it:
+
+```flick
+module App.Editor exposing (
+  Command(..),
+  Event(..),
+  Open(..),
+  Phase(..),
+  State,
+  observe,
+  start,
+  step,
+)
+
+import Machine exposing (plugin machine)
+
+machine Editor {
+  limits { queue = 2; microsteps = 3 }
+  initial Open
+  terminal Closed
+  event Close { force : Bool } | Refresh
+  internal Save | Notify
+  command Stop | Flush | Start | Saved | Notified
+
+  state Open {
+    initial Dirty
+    state Dirty {
+      entry emit Start
+      exit emit Stop
+    }
+    on Dirty + Close { force } when force -> Closed
+    on Dirty + Refresh -> reenter Dirty emit Flush
+  }
+  on Open + Close { force = _ } -> stay raise Save raise Notify
+  on Open + Save -> stay emit Saved
+  on Open + Notify -> stay emit Notified
+  otherwise reject
+}
+```
+
+An internal event waits in a queue. `step` takes them one after another before
+it answers, those raised first and then those that they raise. The caller gets
+the last state and the commands of all these rules, and never sees a state in
+between:
+
+| Event | State | Commands |
+| - | - | - |
+| the start | `Open Dirty` | `[Start]` |
+| `Close { force = false }` | `Open Dirty` | `[Saved, Notified]` |
+| `Refresh` | `Open Dirty` | `[Stop, Flush, Start]` |
+| `Close { force = true }` | `Closed` | `[Stop]` |
+
+`limits` is required with `internal`. `queue` is how many events may wait, and
+`microsteps` how many rules one event may take, its own included. Both are from
+1 to 100.
+
+One event may still come to no answer:
+
+| `Machine.Fault` | When |
+| - | - |
+| `QueueFull` | more events wait than `queue` |
+| `EventRefused` | no rule accepts an internal event |
+| `StepsExceeded` | an event still waits after `microsteps` rules |
+
+There is no new state then and no command, and the caller keeps the state it
+has. The block gives `step` only when no event can end so, whatever the
+conditions say. In any other machine the functions are `try_step` and
+`try_complete`, which give a `Result Machine.Fault (Decision State Command
+Reason)`, and the reasons of `model` are `Machine.Stopped Reason`. A start that
+may not come to an end does not compile.
+
+`flick spec verify` [looks for such an event](../machine-spec/#internal-events) and
+shows the rules that go round in a circle.
+
+### Compared with SCXML
+
+One step follows the order of the
+[SCXML algorithm](https://www.w3.org/TR/scxml/#AlgorithmforSCXMLInterpretation).
+These things differ:
+
+| SCXML | Here |
+| - | - |
+| drops an event without a transition | refuses one of a caller, with a reason. An internal one is a `Fault` |
+| may take internal events for ever | has `limits` |
+| takes the first of two transitions for one event | a second rule for a state and an event is an error |
+| leaves and enters the state when a transition leads to the active one | `stay` or `reenter` says which |
+| runs actions one by one, each on the data that the last one left | names commands, and reads all new values from the data before the rule |
+| has parallel regions, history, `after`, `invoke`, `onDone` and transitions without an event | refuses each by its name |
+
 ## Reading the rules
 
 `flick inspect App.Upload --emit machine` prints what the compiler reads of a
@@ -286,6 +444,10 @@ so they never read the source themselves.
 | `digest` | a hash of the machine and all the code it calls. It changes when a rule may decide otherwise, and stays for a comment or a move |
 | `semantics` | the version of the meaning of `model` |
 | `unsupported` | the first code the description cannot say, with its place |
+
+The graph names a state inside another by its path, `Open.Dirty`, and has one
+transition for each such state and event, with the commands of all the rules it
+takes. The rules one by one are under `chart` in `model`.
 
 A guard may call a function of the project, and the description holds what the
 function computes. Some code has no description: a recursive function, a
@@ -322,9 +484,11 @@ machine Door {
 In a block, completion offers its clauses, and in a rule the states, events,
 commands and reasons that may stand there. After `data.` it offers the fields.
 The hover of a state lists its rules and where they lead, and that of an event
-the states that have a rule for it.
+the states that have a rule for it. In the braces of a state it offers the
+clauses that may stand there.
 
 ## Not in the block
 
-States are flat: no state inside another, no entry or exit work, no timers and
-no events a rule sends itself. The playground does not offer the package.
+There are no timers, no regions that are active side by side, no history and no
+rules without an event. Ask for a timer with `emit`, and take its end as an
+event. The playground does not offer the package.
