@@ -294,6 +294,7 @@ stdlib/effect/values
 sql/queries
 sql/scopes
 sql/on_conflict
+sql/analytics
 stdlib/effect/mutable_ref
 stdlib/effect/clock
 stdlib/effect/schedule

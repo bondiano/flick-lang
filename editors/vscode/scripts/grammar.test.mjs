@@ -38,6 +38,7 @@ test("contextual effect, sql, and control keywords receive expected TextMate sco
   assert.ok(scopesFor('sql migration 1 "init" {', "sql").includes("keyword.other.flick"));
   assert.ok(scopesFor("let s = sql scope (a in Articles) { where a.live }", "sql").includes("keyword.other.flick"));
   assert.ok(scopesFor("let o = sql order (a in Articles) { desc a.id }", "sql").includes("keyword.other.flick"));
+  assert.ok(scopesFor("let e = sql expr (a in Articles) { a.title }", "sql").includes("keyword.other.flick"));
   assert.ok(scopesFor("let c = codec Profile.schema {", "codec").includes("keyword.other.flick"));
   assert.ok(scopesFor("type Box = exists A : Type. A", "exists").includes("keyword.other.flick"));
   assert.ok(scopesFor("let y = do { a <- x and b <- y; pure (a, b) }", "and").includes("keyword.other.flick"));

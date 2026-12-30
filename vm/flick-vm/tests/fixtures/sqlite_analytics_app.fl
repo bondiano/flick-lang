@@ -1,0 +1,167 @@
+// Real SQLite VM execution test for PR 4 (#2798): Sql.Fn, Sql.Expr,
+// CTEs (inline, template splice with ?n renumbering, recursive + union_all),
+// CASE, correlated scalar subqueries, DISTINCT, LIKE, aggregate FILTER,
+// and window functions + frames.
+module App.Main exposing (main)
+
+import Host
+import Platform
+import Sql exposing (Sqlite)
+import Vm.Sqlite exposing (SqliteError(..))
+
+sql table Articles "articles" {
+  id : integer primary key as Int64
+  category : text not null as String
+  title : text not null as String
+  views : integer not null as Int64
+  published : boolean not null as Bool
+}
+
+sql table Comments "comments" {
+  id : integer primary key as Int64
+  article_id : integer not null as Int64
+  body : text not null as String
+}
+
+sq_lower : Sql.Fn Sqlite Sql.NonNull String String
+let sq_lower = Sql.unsafe_fn "lower"
+
+sq_concat : Sql.Fn Sqlite Sql.NonNull (String, String) String
+let sq_concat = Sql.unsafe_infix "||"
+
+cat_lower : Sql.Expr Sqlite { a : Articles } Sql.NonNull String
+let cat_lower = sql expr (a in Articles) { $sq_lower(a.category) }
+
+by_views_desc : Sql.Order Sqlite { a : Articles }
+let by_views_desc = sql order (a in Articles) { desc a.views, asc a.id }
+
+opt_str : Option String -> String
+let opt_str o =
+  match o with
+  | Some s -> "Some(" ++ s ++ ")"
+  | None -> "None"
+
+run_part1 :
+  Unit ->{State, Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError}
+  Unit
+let run_part1 () =
+  ignore (Vm.Sqlite.execute
+    "create table articles (id integer primary key, category text not null, title text not null, views integer not null, published integer not null)"
+    [])
+  ignore (Vm.Sqlite.execute
+    "create table comments (id integer primary key, article_id integer not null, body text not null)"
+    [])
+  ignore (Vm.Sqlite.execute
+    "insert into articles values (1, 'Tech', 'Alpha', 100, 1), (2, 'tech', 'Beta', 250, 1), (3, 'Tech', 'Draft', 50, 0), (4, 'News', 'Gamma', 250, 1)"
+    [])
+  ignore (Vm.Sqlite.execute
+    "insert into comments values (1, 1, 'c1'), (2, 1, 'c2'), (3, 2, 'c3')"
+    [])
+
+  for r <-
+    Vm.Sqlite.fetch_read
+      (Sql.bind
+        (sql {
+          from a in Articles
+          group_by $(cat_lower)
+          order_by asc $(cat_lower)
+          select {
+            cat = $(cat_lower)
+            all_n = count_all ()
+            pub_n = count_all () filter (where a.published)
+          }
+        })
+        {}) do
+    Platform.stdout_line ("grp=" ++ r.cat ++ ":" ++ show r.all_n ++ ":" ++ show r.pub_n)
+
+  let min_v = 100i64
+  let pub_tpl = sql {
+    from a in Articles
+    where a.published && a.views >= $min_v
+    select { id = a.id; title = $sq_concat(a.title, "!"); views = a.views }
+  }
+  let max_v = 250i64
+  let cte_rows =
+    Vm.Sqlite.fetch_read
+      (Sql.bind
+        (sql {
+          with p as $(pub_tpl)
+          from x in p
+          where x.views <= $max_v
+          order_by asc x.id
+          select { title = x.title; views = x.views }
+        })
+        {})
+  Platform.stdout_line ("cte=" ++ String.join "," (List.map .title cte_rows))
+
+run_part2 :
+  Unit ->{State, Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError, Sql.EncodeError, Sql.DecodeError}
+  Unit
+let run_part2 () =
+  let rec_rows =
+    Vm.Sqlite.fetch_read
+      (Sql.bind
+        (sql {
+          with recursive seq as (sql {
+            from a in Articles
+            where a.id == 1i64
+            select { n = 1i64 }
+            union_all (sql {
+              from s in seq
+              where s.n < 3i64
+              select { n = s.n + 1i64 }
+            })
+          })
+          from s in seq
+          order_by asc s.n
+          select { n = s.n }
+        })
+        {})
+  Platform.stdout_line ("rec=" ++ String.join "," (List.map (show _.n) rec_rows))
+
+  for r <-
+    Vm.Sqlite.fetch_read
+      (Sql.bind
+        (sql {
+          from a in Articles
+          distinct
+          where a.published && (a.title like "%a%" || like a.title "%e%")
+          order_by asc a.id
+          select {
+            title = a.title
+            tier = case when a.views >= 200i64 then "top" else "mid" end
+            hot = case when a.views >= 200i64 then "yes" end
+            cc = (sql { from c in Comments; where c.article_id == a.id; select { n = count_all () } })
+            first_c = (sql { from c in Comments; where c.article_id == a.id; order_by asc c.id; limit 1; select c.body })
+            rn = row_number () over (partition_by $(cat_lower) order_by $(by_views_desc) rows between unbounded preceding and current row)
+            prev = lag a.views 1 0i64 over (partition_by $(cat_lower) order_by $(by_views_desc))
+          }
+        })
+        {}) do
+    Platform.stdout_line
+      ("row="
+        ++ r.title
+        ++ ":"
+        ++ r.tier
+        ++ ":"
+        ++ opt_str r.hot
+        ++ ":"
+        ++ show r.cc
+        ++ ":"
+        ++ opt_str r.first_c
+        ++ ":"
+        ++ show r.rn
+        ++ ":"
+        ++ show r.prev)
+
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
+let main () =
+  try
+    provide Vm.Sqlite.memory {
+      run_part1 ()
+      run_part2 ()
+    }
+  with
+  | SqliteError f -> Platform.stdout_line ("error " ++ show f.reason ++ ": " ++ f.message)
+  | Sql.EncodeError e -> Platform.stdout_line ("encode error " ++ e.parameter ++ ": " ++ e.message)
+  | Sql.DecodeError e -> Platform.stdout_line ("decode error " ++ e.column ++ ": " ++ e.message)

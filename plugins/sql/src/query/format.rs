@@ -18,6 +18,9 @@ pub fn format(block: &Block) -> Option<Vec<Piece>> {
         BlockHeader::Fragment(FragmentKind::Order, _) => {
             parse::order_items(&toks, block.whole()).ok()?;
         }
+        BlockHeader::Fragment(FragmentKind::Expr, _) => {
+            parse::expr_body(&toks, block.whole()).ok()?;
+        }
         _ => {
             parse::query(None, &toks, block.whole()).ok()?;
         }
@@ -131,6 +134,9 @@ fn spaced_refs(toks: &[&Tok]) -> String {
 fn space(prev: &Tok, t: &Tok, before: Option<&Tok>) -> bool {
     let tight_before = matches!(t.text.as_str(), "," | ";" | "." | ")" | "]");
     let tight_after = matches!(prev.text.as_str(), "(" | "[" | "." | "$");
+    let tight_call = t.text == "("
+        && prev.span.end == t.span.start
+        && (matches!(prev.kind, TokenKind::Ident | TokenKind::Con) || prev.text == ")");
     let empty = prev.text == "{" && t.text == "}";
     let sign = prev.text == "-"
         && before.is_none_or(|b| {
@@ -138,5 +144,5 @@ fn space(prev: &Tok, t: &Tok, before: Option<&Tok>) -> bool {
                 || b.kind == TokenKind::Keyword
                 || is_clause(b)
         });
-    !(tight_before || tight_after || empty || sign)
+    !(tight_before || tight_after || tight_call || empty || sign)
 }

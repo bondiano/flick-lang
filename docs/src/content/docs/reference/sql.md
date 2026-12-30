@@ -467,6 +467,86 @@ Inline subqueries share the outer query's parameters. An `is_in` subquery,
 a union branch and a separately built template have their own aliases.
 Inner aliases never escape their query (`std/Q002`).
 
+## Extensible functions and expressions
+
+Database-specific functions and operators outside the built-in set are typed
+through `Sql.Fn d n args ret`, constructed with `Sql.unsafe_fn` (0-arg `Unit`,
+1-arg `a`, or an N-tuple) and `Sql.unsafe_infix` (binary pair `(a, b)`), and
+invoked in `sql { … }` as `$fn(a, b)`. Argument nullability matches strictly
+with no automatic `NULL` propagation — passing a nullable column to a
+non-`Option` argument is a type error (wrap with `coalesce` or declare
+`Option a` in `args`). Result nullability is fixed explicitly by `n`
+(`Sql.NonNull` or `Sql.Nullable`), and the function's dialect `d` (`Pg` or
+`Sqlite`) must match the enclosing block.
+
+Reusable SQL expressions over table aliases have type `Sql.Expr d tables n t`
+and are built with `sql expr (a in T) { … }`, bare `sql expr { … }` when an
+explicit signature gives `tables`, or table-polymorphic `sql expr on row { … }`.
+Splicing `$(dim)` works in `group_by`, `select`, `where`, `having`, and
+`order_by` (including `asc`/`desc $(dim)`), preserves `std/Q005` grouping
+checks, projects `Sql.NonNull` to `t` and `Sql.Nullable` to `Option t`, and
+forbids `is_null $(dim)` on `Sql.NonNull` expressions.
+
+## CTEs, expressions, and analytics
+
+- **Common table expressions**: `with name as (sql { … })`, spliced template
+  CTEs `with name as $(tpl)`, comma-separated CTEs, and recursive CTEs
+  `with recursive name as (sql { … union[_all] … })` work on both PostgreSQL
+  and SQLite.
+- **`case` expressions**: `case when cond then e1 [when …] [else e2] end`
+  requires `Bool` conditions and compatible branch types; omitting `else` or
+  including a nullable branch makes the result `Option`.
+- **Scalar subqueries**: a single-column `(sql { … })` in `select` may refer
+  to enclosing aliases; unconditional `count_all ()` stays non-null, while
+  other scalar subqueries read as `Option`.
+- **`distinct` and `distinct_on`**: `distinct` works on both PostgreSQL and
+  SQLite; `distinct_on (e1, …)` is PostgreSQL-only (`std/Q014` on SQLite).
+- **`like` and `ilike`**: both prefix (`like a.title $p`, `ilike a.title $p`)
+  and infix (`a.title like $p`, `a.title ilike $p`) forms are supported;
+  `ilike` is PostgreSQL-only (`std/Q014` on SQLite).
+- **Filtered aggregates**: `count_all () filter (where cond)` and
+  `sum a.x filter (where cond)` work on both PostgreSQL and SQLite.
+- **Window functions and frames**: `row_number ()`, `rank ()`, `dense_rank ()`,
+  `lag`, `lead`, and windowed aggregates (`sum`, `count`, `count_all`, `avg`,
+  `min`, `max`) take `over (partition_by … order_by … [frame])` with support
+  for spliced `$(dim)` and `$(sort)`. Window functions belong only in `select`
+  and `order_by` (`std/Q006` elsewhere). Frames accept `rows`, `range`, or
+  `groups` in full (`between <start> and <end>`) or short (`<unit> <start>`)
+  form with space-separated SQL bounds (`unbounded preceding`, `current row`,
+  `unbounded following`, `<N> preceding`, `<N> following`), checking bound order
+  and non-negative integer offsets at compile time.
+
+```flick
+# import Sql exposing (Pg)
+# sql table Posts "posts" {
+#   id : bigint primary key generated always as BigInt
+#   category : text not null as String
+#   title : text not null as String
+#   views : integer not null as Int
+#   published : boolean not null as Bool
+# }
+pg_lower : Sql.Fn Pg Sql.NonNull String String
+let pg_lower = Sql.unsafe_fn "lower"
+
+cat_key : Sql.Expr Pg { p : Posts } Sql.NonNull String
+let cat_key = sql expr (p in Posts) { $pg_lower(p.category) }
+
+ranked : Sql.Template Pg Sql.ReadOnly {} { cat : String; title : String; rn : BigInt }
+let ranked = sql {
+  with live as (sql {
+    from p in Posts
+    where p.published && p.title ilike "%flick%"
+    select { id = p.id; cat = $(cat_key); title = p.title; views = p.views }
+  })
+  from l in live
+  select {
+    cat = l.cat
+    title = l.title
+    rn = row_number () over (partition_by l.cat order_by desc l.views rows between unbounded preceding and current row)
+  }
+}
+```
+
 ## Running queries
 
 ```flick
@@ -709,11 +789,12 @@ TEXT`; a parameter its codec refuses is `Sql.EncodeError`; what SQLite
 refuses is `Vm.Sqlite.SqliteError`. Statements share the connection and the
 transactions of `Vm.Sqlite.transaction`.
 
-The first SQLite release leaves out `sum` and `avg`, `union` and
-`union_all`, a template of the program used as a subquery
-(`exists $(t)`, `is_in e $(t)`), and `sql migration`, whose DDL is
-PostgreSQL's: each is `std/Q014`. Raw statements go through
-`Vm.Sqlite.query` and `Vm.Sqlite.execute`.
+The SQLite dialect supports `union`, `union_all`, `with`, `with recursive`,
+`case`, correlated scalar subqueries, `distinct`, `like`, `filter (where …)`,
+and window functions/frames. It leaves out `sum` and `avg`, `distinct_on`,
+`ilike`, a template of the program used in `exists $(t)` / `is_in e $(t)`,
+and `sql migration`, whose DDL is PostgreSQL's: each is `std/Q014`. Raw
+statements go through `Vm.Sqlite.query` and `Vm.Sqlite.execute`.
 
 ## Raw SQL
 
@@ -739,6 +820,5 @@ let count_rows table =
     (Codec.json Count.schema)
 ```
 
-Not supported: correlated and `LATERAL` subqueries, recursive
-CTEs, window functions, `RIGHT` and `FULL` joins, and DDL outside
+Not supported: `LATERAL` subqueries, `RIGHT` and `FULL` joins, and DDL outside
 `sql migration`.

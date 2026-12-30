@@ -12,10 +12,10 @@ impl Parser<'_> {
         let (mut lhs, mut at) = self.prefix(at, end)?;
         while at < end {
             let t = &self.toks[at];
-            let Some(op) = (t.kind == TokenKind::Punct)
-                .then(|| Op::of(&t.text))
-                .flatten()
-            else {
+            let Some(op) = (t.kind == TokenKind::Punct
+                || (t.kind == TokenKind::Ident && matches!(t.text.as_str(), "like" | "ilike")))
+            .then(|| Op::of(&t.text))
+            .flatten() else {
                 break;
             };
             let (left, right) = op.powers();
@@ -63,13 +63,13 @@ impl Parser<'_> {
     fn application(&mut self, at: usize, end: usize) -> Result<(E, usize), Wrong> {
         let (head, mut next) = self.atom(at, end)?;
         let E::Path(words, _) = &head else {
-            return Ok((head, next));
+            return self.postfix(head, next, end);
         };
         let [name] = &words[..] else {
-            return Ok((head, next));
+            return self.postfix(head, next, end);
         };
         if name.kind != TokenKind::Ident {
-            return Ok((head, next));
+            return self.postfix(head, next, end);
         }
         let name = name.clone();
         let mut args = Vec::new();
@@ -79,25 +79,57 @@ impl Parser<'_> {
             next = after;
         }
         if args.is_empty() {
-            return Ok((head, next));
+            return self.postfix(head, next, end);
         }
         let span = join(name.span, args.last().map_or(name.span, E::span));
-        Ok((E::Apply(name, args, span), next))
+        self.postfix(E::Apply(name, args, span), next, end)
+    }
+
+    /// Optional postfix `filter (where ...)` and `over (...)` clauses.
+    fn postfix(&mut self, mut expr: E, mut next: usize, end: usize) -> Result<(E, usize), Wrong> {
+        if next < end && self.toks[next].text == "filter" {
+            let (filtered, after) = self.parse_filter(expr, next, end)?;
+            expr = filtered;
+            next = after;
+        }
+        if next < end && self.toks[next].text == "over" {
+            let (windowed, after) = self.parse_over(expr, next, end)?;
+            expr = windowed;
+            next = after;
+        }
+        Ok((expr, next))
     }
 
     fn at_atom(&self, at: usize) -> bool {
         let t = &self.toks[at];
         match t.kind {
-            TokenKind::Ident => !at_clause(t),
+            TokenKind::Ident => {
+                !at_clause(t)
+                    && !matches!(
+                        t.text.as_str(),
+                        "like"
+                            | "ilike"
+                            | "when"
+                            | "then"
+                            | "else"
+                            | "end"
+                            | "filter"
+                            | "over"
+                            | "as"
+                            | "and"
+                            | "between"
+                    )
+            }
             TokenKind::Con | TokenKind::Number | TokenKind::String => true,
             TokenKind::Keyword => matches!(t.text.as_str(), "true" | "false" | "sql"),
             TokenKind::Punct => matches!(t.text.as_str(), "(" | "$" | "{"),
         }
     }
 
-    fn atom(&mut self, at: usize, end: usize) -> Result<(E, usize), Wrong> {
+    pub(super) fn atom(&mut self, at: usize, end: usize) -> Result<(E, usize), Wrong> {
         let t = &self.toks[at];
         match (t.kind, t.text.as_str()) {
+            (TokenKind::Ident | TokenKind::Keyword, "case") => self.parse_case(at, end),
             (TokenKind::Ident | TokenKind::Con | TokenKind::Keyword, "sql") => self.sub(at, end),
             (TokenKind::Ident | TokenKind::Con, _) => Ok(self.path(at, end)),
             (TokenKind::Number | TokenKind::String, _) | (TokenKind::Keyword, "true" | "false") => {
@@ -105,20 +137,45 @@ impl Parser<'_> {
             }
             (TokenKind::Punct, "(") => {
                 let close = self.closing[at];
+                let span = join(t.span, self.toks[close].span);
+                if at + 1 == close {
+                    return Ok((E::Unit(span), close + 1));
+                }
                 let (inner, after) = self.expr(at + 1, close, 0)?;
                 if after != close {
                     return Err(wrong("expected `)`", self.toks[after].span));
                 }
-                let span = join(t.span, self.toks[close].span);
                 Ok((E::Paren(Box::new(inner), span), close + 1))
             }
-            (TokenKind::Punct, "$") => self.capture(at, end),
+            (TokenKind::Punct, "$") => self.capture_or_fn_call(at, end),
             (TokenKind::Punct, "{") => self.record(at),
             _ => {
                 let message = "this is not a SQL expression: use columns, parameters, literals, operators and SQL functions";
                 Err(wrong(message, t.span))
             }
         }
+    }
+
+    fn capture_or_fn_call(&mut self, at: usize, end: usize) -> Result<(E, usize), Wrong> {
+        let (cap, next) = self.capture(at, end)?;
+        let E::Capture { inner, span } = cap else {
+            return Ok((cap, next));
+        };
+        if next < end && self.toks[next].text == "(" && self.toks[next].span.start == span.end {
+            let close = self.closing[next];
+            let args = self.comma_exprs(next + 1, close, "function call")?;
+            let call_span = join(span, self.toks[close].span);
+            return Ok((
+                E::FnCall {
+                    inner,
+                    callee: span,
+                    args,
+                    span: call_span,
+                },
+                close + 1,
+            ));
+        }
+        Ok((E::Capture { inner, span }, next))
     }
 
     /// `name`, `a.b`, `Users.id`: names joined by `.` right after them.

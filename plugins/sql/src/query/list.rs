@@ -84,6 +84,7 @@ pub(super) fn membership(cx: &mut Cx, scope: &Scope, args: &[E], phase: Phase) -
         null: column.null,
         agg: false,
         bare: column.bare,
+        expr_splices: column.expr_splices,
         form: None,
         at: None,
         known: Known::Kind("bool".into(), "Bool".into()),

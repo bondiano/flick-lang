@@ -46,18 +46,23 @@ type rawPiece struct {
 
 func SqlTable(table Value) Value { return table }
 
-// sqlPlaceholder is a placeholder `$n`, or a quoted identifier, which may
-// hold `$` itself.
-var sqlPlaceholder = lazyRegexp{pattern: `"(?:[^"]|"")*"|\$(\d+)`}
+// sqlPlaceholder is a placeholder `$n` or `?n`, or a quoted identifier,
+// which may hold `$` or `?` itself.
+var sqlPlaceholder = lazyRegexp{pattern: `"(?:[^"]|"")*"|[?$](\d+)`}
 
-func renumberSql(text string, slot func(n int) string) string {
+func renumberSql(text string, slot func(mark string, n int) string) string {
 	return sqlPlaceholder.re().ReplaceAllStringFunc(text, func(m string) string {
 		if m[0] == '"' {
 			return m
 		}
 		n, _ := strconv.Atoi(m[1:])
-		return slot(n)
+		return slot(m[:1], n)
 	})
+}
+
+type splicedSlot struct {
+	raw  bool
+	text string
 }
 
 // SqlTemplate is what a `sql { … }` block compiles to. A template of the
@@ -76,12 +81,12 @@ func SqlTemplate(template Value) Value {
 	}
 	tables := append([]Value{}, List(t.Get("tables"))...)
 	var params []Value
-	var texts []string
+	var texts []splicedSlot
 	for _, pv := range List(t.Get("params")) {
 		p := record(pv)
 		if p.index("sql_kind") < 0 || p.Get("sql_kind") != "template" {
 			params = append(params, pv)
-			texts = append(texts, "$"+strconv.Itoa(len(params)))
+			texts = append(texts, splicedSlot{raw: false, text: strconv.Itoa(len(params))})
 			continue
 		}
 		sub := record(p.Get("value"))
@@ -99,15 +104,21 @@ func SqlTemplate(template Value) Value {
 			}
 			params = append(params, qv)
 		}
-		texts = append(texts, renumberSql(sub.Get("text").(string), func(n int) string {
-			return "$" + strconv.Itoa(base+n)
-		}))
+		texts = append(texts, splicedSlot{
+			raw: true,
+			text: renumberSql(sub.Get("text").(string), func(mark string, n int) string {
+				return mark + strconv.Itoa(base+n)
+			}),
+		})
 	}
-	text := renumberSql(t.Get("text").(string), func(n int) string {
+	text := renumberSql(t.Get("text").(string), func(mark string, n int) string {
 		if n-1 < len(texts) {
-			return texts[n-1]
+			if texts[n-1].raw {
+				return texts[n-1].text
+			}
+			return mark + texts[n-1].text
 		}
-		return "$" + strconv.Itoa(n)
+		return mark + strconv.Itoa(n)
 	})
 	if params == nil {
 		params = []Value{}

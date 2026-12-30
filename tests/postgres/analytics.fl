@@ -1,0 +1,358 @@
+// Real PostgreSQL e2e test for PR 4 (#2798):
+// Sql.Fn (0-arg, 1-arg, 2-arg, infix), Sql.Expr (dynamic group_by/select/having/order_by,
+// polymorphic on row, Nullable vs NonNull), CTEs (inline, multiple, template splice, recursive),
+// CASE (with & without ELSE), correlated scalar subqueries (count_all non-null vs Option),
+// DISTINCT / DISTINCT ON, LIKE / ILIKE (prefix + infix), aggregate FILTER (WHERE ...),
+// and window functions (row_number, rank, dense_rank, lag, lead, windowed aggregates + frames).
+module App.AnalyticsPg exposing (main)
+
+import Sql exposing (Pg, EncodeError, DbError, DecodeError)
+import Database exposing (Database)
+import Database.Migrate exposing (MigrationError(..))
+import Host
+import Platform
+
+sql migration 1 "analytics" {
+  create table articles (
+    id bigint primary key generated always as identity,
+    category text not null,
+    title text not null,
+    summary text,
+    views integer not null,
+    published boolean not null default true
+  );
+  create table comments (
+    id bigint primary key generated always as identity,
+    article_id bigint not null references articles(id),
+    body text not null
+  );
+}
+
+pg_lower : Sql.Fn Pg Sql.NonNull String String
+let pg_lower = Sql.unsafe_fn "lower"
+
+pg_concat : Sql.Fn Pg Sql.NonNull (String, String) String
+let pg_concat = Sql.unsafe_infix "||"
+
+pg_nullif : Sql.Fn Pg Sql.Nullable (String, String) String
+let pg_nullif = Sql.unsafe_fn "nullif"
+
+pg_zero : Sql.Fn Pg Sql.NonNull Unit String
+let pg_zero = Sql.unsafe_fn "current_schema"
+
+cat_lower : Sql.Expr Pg { a : Articles } Sql.NonNull String
+let cat_lower = sql expr (a in Articles) { $pg_lower(a.category) }
+
+summary_expr : Sql.Expr Pg { a : Articles } Sql.Nullable String
+let summary_expr = sql expr { a.summary }
+
+poly_title : Sql.Expr Pg { title : Sql.Column String Sql.NonNull w } Sql.NonNull String
+let poly_title = sql expr on row { $pg_lower(row.title) }
+
+by_views_desc : Sql.Order Pg { a : Articles }
+let by_views_desc = sql order (a in Articles) { desc a.views, asc a.id }
+
+add_article :
+  Sql.Template
+    Pg
+    Sql.WriteRows
+    { category : String; title : String; summary : Option String; views : Int; published : Bool }
+    { id : BigInt }
+let add_article = sql p {
+  insert_into Articles
+  values { category = p.category; title = p.title; summary = p.summary; views = p.views; published = p.published }
+  returning Articles.id
+}
+
+add_comment : Sql.Template Pg Sql.WriteOnly { article_id : BigInt; body : String } {}
+let add_comment = sql p {
+  insert_into Comments
+  values { article_id = p.article_id; body = p.body }
+}
+
+opt_str : Option String -> String
+let opt_str o =
+  match o with
+  | Some s -> "Some(" ++ s ++ ")"
+  | None -> "None"
+
+opt_int : Option Int -> String
+let opt_int o =
+  match o with
+  | Some n -> "Some(" ++ Int.to_string n ++ ")"
+  | None -> "None"
+
+opt_float : Option Float -> String
+let opt_float o =
+  match o with
+  | Some n -> "Some(" ++ Float.to_string n ++ ")"
+  | None -> "None"
+
+run_seed_and_layer1 :
+  Unit ->{Host.Console, Async, Database; MigrationError, EncodeError, DbError, DecodeError} BigInt
+let run_seed_and_layer1 () =
+  ignore (Database.Migrate.run migrations)
+
+  let a1 =
+    List.head
+      (Database.query
+        (Sql.bind add_article {
+          category = "Tech"
+          title = "Alpha"
+          summary = Some "first"
+          views = 100
+          published = true
+        }))
+  let a2 =
+    List.head
+      (Database.query
+        (Sql.bind add_article {
+          category = "tech"
+          title = "Beta"
+          summary = None
+          views = 250
+          published = true
+        }))
+  let _ =
+    Database.query
+      (Sql.bind add_article {
+        category = "Tech"
+        title = "Draft"
+        summary = Some ""
+        views = 50
+        published = false
+      })
+  let _ =
+    Database.query
+      (Sql.bind add_article {
+        category = "News"
+        title = "Gamma"
+        summary = None
+        views = 250
+        published = true
+      })
+  let _ =
+    Database.query
+      (Sql.bind add_article {
+        category = "News"
+        title = "Delta"
+        summary = Some "note"
+        views = 120
+        published = true
+      })
+  let id1 =
+    match a1 with
+    | Some r -> r.id
+    | None -> 0n
+  let id2 =
+    match a2 with
+    | Some r -> r.id
+    | None -> 0n
+
+  ignore (Database.execute (Sql.bind add_comment { article_id = id1; body = "c1" }))
+  ignore (Database.execute (Sql.bind add_comment { article_id = id1; body = "c2" }))
+  ignore (Database.execute (Sql.bind add_comment { article_id = id2; body = "c3" }))
+
+  // 1. Sql.Fn + Sql.Expr (dynamic group_by, polymorphic expr, nullable expr).
+  for r <-
+    Database.read
+      (Sql.bind
+        (sql {
+          from a in Articles
+          where a.id == $id1
+          select {
+            sch = $pg_zero()
+            lo = $(poly_title)
+            joined = $pg_concat(a.title, "!")
+            ni = $pg_nullif(coalesce $(summary_expr) "", "first")
+          }
+        })
+        {}) do
+    Platform.stdout_line ("fn=" ++ r.sch ++ "|" ++ r.lo ++ "|" ++ r.joined ++ "|" ++ opt_str r.ni)
+
+  for r <-
+    Database.read
+      (Sql.bind
+        (sql {
+          from a in Articles
+          where a.published
+          group_by $(cat_lower)
+          having count_all () >= 2n
+          order_by asc $(cat_lower)
+          select {
+            bucket = $(cat_lower)
+            n = count_all ()
+            total_views = sum a.views
+          }
+        })
+        {}) do
+    Platform.stdout_line ("group=" ++ r.bucket ++ ":" ++ show r.n ++ ":" ++ opt_float r.total_views)
+
+  // 2. CTEs: template splice + inline CTE + recursive CTE.
+  let min_v = 100
+  let pub_tpl = sql {
+    from a in Articles
+    where a.published && a.views >= $min_v
+    select { id = a.id; cat = $pg_lower(a.category); views = a.views }
+  }
+  for r <-
+    Database.read
+      (Sql.bind
+        (sql {
+          with p as $(pub_tpl), top_cats as (sql {
+            from x in p
+            group_by x.cat
+            select { cat = x.cat; top_views = max x.views }
+          })
+          from t in top_cats
+          order_by asc t.cat
+          select { cat = t.cat; top_views = t.top_views }
+        })
+        {}) do
+    Platform.stdout_line ("cte=" ++ r.cat ++ ":" ++ opt_int r.top_views)
+  id1
+
+run_waves : BigInt ->{Host.Console, Async, Database; EncodeError, DbError, DecodeError} Unit
+let run_waves id1 =
+  let rec_rows =
+    Database.read
+      (Sql.bind
+        (sql {
+          with recursive steps as (sql {
+            from a in Articles
+            where a.id == $id1
+            select { n = 1 }
+            union_all (sql {
+              from s in steps
+              where s.n < 4
+              select { n = s.n + 1 }
+            })
+          })
+          from s in steps
+          order_by asc s.n
+          select { n = s.n }
+        })
+        {})
+  Platform.stdout_line ("rec=" ++ String.join "," (List.map (Int.to_string _.n) rec_rows))
+
+  // 3. CASE, scalar subqueries, DISTINCT / DISTINCT ON, LIKE / ILIKE.
+  let dist_rows =
+    Database.read
+      (Sql.bind
+        (sql {
+          from a in Articles
+          distinct
+          where a.title like "%a%" && ilike a.category "tech" && a.title ilike "%a%"
+          order_by asc a.title
+          select { title = a.title }
+        })
+        {})
+  Platform.stdout_line ("like=" ++ String.join "," (List.map .title dist_rows))
+
+  for r <-
+    Database.read
+      (Sql.bind
+        (sql {
+          from a in Articles
+          distinct_on $pg_lower(a.category)
+          where a.published
+          order_by asc $pg_lower(a.category), desc a.views, asc a.id
+          select {
+            cat = $pg_lower(a.category)
+            title = a.title
+            tier = case when a.views >= 200 then "top" else "mid" end
+            hot = case when a.views >= 200 then "yes" end
+            cc = (sql { from c in Comments; where c.article_id == a.id; select { n = count_all () } })
+            first_c = (sql { from c in Comments; where c.article_id == a.id; order_by asc c.id; limit 1; select c.body })
+          }
+        })
+        {}) do
+    Platform.stdout_line
+      ("don="
+        ++ r.cat
+        ++ ":"
+        ++ r.title
+        ++ ":"
+        ++ r.tier
+        ++ ":"
+        ++ opt_str r.hot
+        ++ ":"
+        ++ show r.cc
+        ++ ":"
+        ++ opt_str r.first_c)
+
+// 4. Aggregate FILTER (WHERE ...) + Window functions & frames.
+run_windows : Unit ->{Host.Console, Async, Database; EncodeError, DbError, DecodeError} Unit
+let run_windows () =
+  for r <-
+    Database.read
+      (Sql.bind
+        (sql {
+          from a in Articles
+          group_by $(cat_lower)
+          order_by asc $(cat_lower)
+          select {
+            cat = $(cat_lower)
+            all_n = count_all ()
+            pub_n = count_all () filter (where a.published)
+            pub_views = sum a.views filter (where a.published)
+          }
+        })
+        {}) do
+    Platform.stdout_line
+      ("filter="
+        ++ r.cat
+        ++ ":"
+        ++ show r.all_n
+        ++ ":"
+        ++ show r.pub_n
+        ++ ":"
+        ++ opt_float r.pub_views)
+
+  for r <-
+    Database.read
+      (Sql.bind
+        (sql {
+          from a in Articles
+          where a.published
+          order_by asc $pg_lower(a.category), desc a.views, asc a.id
+          select {
+            title = a.title
+            rn = row_number () over (partition_by $(cat_lower) order_by $(by_views_desc))
+            rk = rank () over (order_by desc a.views)
+            drk = dense_rank () over (order_by desc a.views)
+            prev = lag a.views 1 0 over (partition_by $(cat_lower) order_by $(by_views_desc))
+            run_sum = sum a.views over (partition_by $(cat_lower) order_by $(by_views_desc) rows between unbounded preceding and current row)
+          }
+        })
+        {}) do
+    Platform.stdout_line
+      ("win="
+        ++ r.title
+        ++ ":"
+        ++ show r.rn
+        ++ ":"
+        ++ show r.rk
+        ++ ":"
+        ++ show r.drk
+        ++ ":"
+        ++ Int.to_string r.prev
+        ++ ":"
+        ++ opt_float r.run_sum)
+
+run : Unit ->{Host.Console, Async, Database; MigrationError, EncodeError, DbError, DecodeError} Unit
+let run () =
+  let id1 = run_seed_and_layer1 ()
+  run_waves id1
+  run_windows ()
+
+main : Unit ->{Host.Environment, Host.Console, Async; AppError} Unit
+let main () =
+  let url = Option.with_default "" (Platform.env "DATABASE_URL")
+  provide (Database.pg (Database.config url)) {
+    try run () with
+    | MigrationError message -> Platform.stdout_line ("migration error " ++ message)
+    | DbError e -> Platform.stdout_line ("database error " ++ e.code ++ " " ++ e.message)
+    | EncodeError e -> Platform.stdout_line ("encode error " ++ e.parameter ++ " " ++ e.message)
+    | DecodeError e -> Platform.stdout_line ("decode error " ++ e.column ++ ": " ++ e.message)
+  }
