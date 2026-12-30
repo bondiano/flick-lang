@@ -20,7 +20,7 @@ use crate::syntax::cst::{Element, Node};
 use crate::syntax::kind::SyntaxKind as K;
 
 use super::reach::Used;
-use super::render::Rendered;
+use super::render::{Rendered, binds_word};
 use super::source::{BlockSource, in_signature};
 use super::splice::{splice, splice_decls};
 use super::testing::shown;
@@ -148,9 +148,12 @@ impl Expansion {
                         ((at + s, at + e), origin)
                     }));
                     // the signature is a node of the module's own tree
+                    let all: Vec<Hole> = block.rendered.holes.iter().map(|(_, h)| *h).collect();
                     holes.extend(
                         (block.rendered.holes.iter())
-                            .filter(|(_, hole)| in_signature(*hole).is_none())
+                            .filter(|(_, hole)| {
+                                in_signature(*hole).is_none() && !binds_word(*hole, &all)
+                            })
                             .filter_map(|&(_, hole)| Some((range, block.source.hole_tree(hole)?))),
                     );
                     // code with its type takes the signature above the block
