@@ -88,9 +88,7 @@ Anything else that an affected function reaches makes it `incomplete` with `outs
 | an operator or method whose instance is not known to be the built-in one | `Numeric` of a type parameter |
 | a guard, or a pattern in a `let` | `(n, _) if n > 0` |
 | code that exists for some targets only | a body under `when` |
-| arithmetic of a helper in a clause; in the clause itself it is allowed | `require (total a b <= 10)` where `total` adds |
-
-A method of a known instance that a clause calls is read as the clause is, as in `flick prove`, so its arithmetic is allowed there (#2831 is about that).
+| arithmetic of a helper or of a class method in a clause; in the clause itself it is allowed | `require (total a b <= 10)` where `total` adds |
 
 A function with `@native` is refused although its Flick body could be read: the host code is what runs, and the comparison would not be about it (#2237 compares the two).
 
@@ -271,7 +269,7 @@ With `--diagnostics json` the same is one event of the stream on standard error:
 
 **What is not, and is open:**
 - **How an assumed clause is read** (item 2). The theorems that start from the obligations hold for clauses read over the integers, in wrapping arithmetic, or with a value only where each result is an `Int` (`exact`, `wraps` and `ranged` of `Contract/Run.lean`). None says which of them a comparison uses. The two theorems about certificates that join readings, `sameBody_of_accepted` and `Allows.exact`, are about `exact` and `ranged`, and say nothing of `wraps`.
-- **A method that a user wrote, in a clause.** The checker of the model reads the body of a method of a known instance as the clause itself, over the integers ([`proofs.md` §12](proofs.md#12-the-contracts-of-puretotalv2)). The program wraps there. So where the arithmetic of such a method leaves the range, `exact` says something else of the clause than the program computes, and an accepted certificate is about `exact`. Under `ranged` nothing leaves the range, and the two agree.
+- **A method that a user wrote, in a clause.** The compiler refuses arithmetic there ([`proofs.md` §12](proofs.md#12-the-contracts-of-puretotalv2)). The checker of the model still reads the body of such a method as the clause itself, over the integers, and so accepts a contract that the compiler does not.
 - **The certificates of `domain` and `guarantee`.** For these two the theorems start from the obligation: that an accepted certificate shows it is not proved (#2227).
 - **`body` without the other obligations.** `sameBody_of_accepted` asks for `own` of both revisions and for `domain`. If one of them is `unproved`, a `proved` in `body` is not covered: a new body may have no value at an argument that only the old contract allows. `sameBody_of_statement` asks for less, that the new body has a value of its type wherever `P_old` holds.
 - **The making of the statement of `body`.** The model closes the bodies and builds the statement by its own functions (`Revision/Close.lean`, `Revision/Statement.lean`), and nothing is replayed from the compiler. In Rust the names of types that are not shared are strings, in the model numbers that a renaming keeps apart, and an unnamed parameter gets the name `_N`, which no source can write. That no declaration has two constructors of one name, and no function two parameters of one name, is checked before (`FLICK-R008`, `FLICK-S012`) and is a hypothesis (`Comparable`). A pair for which the statement is not made, for a lack of steps or a budget, is `incomplete` and outside the theorem, and so is the search for a difference.

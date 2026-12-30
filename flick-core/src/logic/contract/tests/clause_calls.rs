@@ -1,15 +1,19 @@
-//! Calls of a contracted function in a clause. A clause computes over the
-//! integers, so an argument may be no `Int`, and the callee's contract says
-//! nothing of such a call.
+//! Calls in a clause. A clause computes over the integers, so an argument may
+//! be no `Int`, and a callee's contract says nothing of such a call.
 
 use super::super::{
     ContractCert, ContractFailure, ContractSpec, INT_MAX, IntCmpOp, PathCert, Term, TermKind,
     VerifiedContracts, check_contract_cert, prove_contract,
 };
-use super::{FakeProgram, lang, span, span_at, t, tadd, tand, tapp, tcmp, tdef, tint, tlam, tvar};
+use super::{
+    FakeProgram, bin, int_lit, lang, span, span_at, t, tadd, tand, tapp, tcmp, tdef, tint, tlam,
+    tvar,
+};
 use crate::diagnostics::codes;
 use crate::logic::term::tuple;
-use crate::logic::{Data, TUPLES, Ty};
+use crate::logic::{Data, Def, TUPLES, Ty};
+use flick_ir::{Arith, BinOp, Dict, Expr, Num};
+use std::rc::Rc;
 
 fn at_most(x: Term, n: i128) -> Term {
     tcmp(IntCmpOp::Le, x, tint(n))
@@ -145,4 +149,45 @@ fn an_int_inside_an_argument_is_one_too() {
     let failure = prove(&spec("f", ("y", Ty::Int), vec![], ensure), &verified)
         .expect_err("a field past the largest `Int`");
     assert_eq!(failure.diagnostic("f").code, codes::T088, "{failure:?}");
+}
+
+#[test]
+fn a_method_of_a_class_may_not_compute_in_a_clause() {
+    let of = |weight: Expr| {
+        let mut program = FakeProgram::default();
+        let methods = vec![("weight".into(), weight)];
+        program.add_instance("App", "Weighed Int", ("App", "Weighed"), methods);
+        program
+    };
+    let dict = Dict::Instance {
+        module: "App".into(),
+        name: "Weighed Int".into(),
+        args: Vec::new(),
+    };
+    let weight = t(TermKind::Def(Rc::new(Def::Method {
+        dict,
+        name: "weight".into(),
+    })));
+    let within = tcmp(IntCmpOp::Le, tvar("y"), weight);
+    let f = spec("f", ("y", Ty::Int), vec![within], at_most(tvar("y"), 2));
+    let (data, none) = (Data::new(), VerifiedContracts::new());
+    let prove =
+        |program: &FakeProgram| prove_contract(&f, &tint(0), &data, program, &none, &lang());
+
+    let written = of(int_lit(2));
+    let cert = prove(&written).expect("a method that computes nothing");
+    let check = |program: &FakeProgram| {
+        check_contract_cert(&f, &tint(0), &cert, &data, program, &none, &lang())
+    };
+    check(&written).expect("the kernel accepts it");
+
+    // the same value, of arithmetic that the program does in `Int`
+    let sum = BinOp::Arith(Arith::Add, Num::Int);
+    let computed = of(bin(sum, int_lit(1), int_lit(1)));
+    let refused = |result: Result<(), ContractFailure>| {
+        let failure = result.expect_err("the program may wrap there");
+        assert_eq!(failure.diagnostic("f").code, codes::T082, "{failure:?}");
+    };
+    refused(prove(&computed).map(|_| ()));
+    refused(check(&computed));
 }
