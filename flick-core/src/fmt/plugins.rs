@@ -216,7 +216,8 @@ impl<'a> Printer<'a> {
             levels[0].push(a.text("{"));
         }
         let mut holes = layout.holes.iter();
-        for piece in &layout.pieces {
+        for (i, piece) in layout.pieces.iter().enumerate() {
+            let starts_line = i > 0 && layout.pieces[i - 1] == Piece::Line;
             match piece {
                 Piece::Text(t) => {
                     let doc = self.str(t);
@@ -234,7 +235,12 @@ impl<'a> Printer<'a> {
                     let Some(tree) = holes.next() else {
                         continue;
                     };
-                    let doc = self.node(tree).group(a);
+                    let mut doc = self.node(tree).group(a);
+                    // an `else` or an arm at the indent of the line that the
+                    // code starts on is no part of it
+                    if !starts_line && matches!(tree.kind, K::IfExpr | K::MatchExpr) {
+                        doc = doc.nest(a, INDENT);
+                    }
                     levels.last_mut().expect("a level").push(doc);
                 }
             }
