@@ -69,7 +69,7 @@ let find reader slug = Db.first (by_slug reader slug)
 
 /// Shared article filters spliced into both `rows` and `total` without
 /// duplicating predicates or wrapping the table in an `IN` subquery.
-listing_filters : Listing -> Sql.Scope Pg { a : Articles }
+listing_filters : Listing -> Sql.Scope Pg {} { a : Articles }
 let listing_filters listing =
   let (f, feed) = filters listing
   sql scope {
@@ -130,12 +130,15 @@ let total listing =
     select { n = count_all }
   }
 
-/// A page and the number of articles across all pages.
+/// A page and the number of articles across all pages, read from one snapshot.
 page : Option BigInt -> Listing -> { limit : Int; offset : Int } ->{Async, Database} (List Row, Int)
 let page reader listing at =
-  let found = Db.rows (rows reader listing at.limit at.offset)
-  let n = Option.map .n (Db.first (total listing)) |> Option.with_default 0n
-  (found, Int.truncate (BigInt.to_number n))
+  Db.read_snapshot
+    (task {
+      let found = Db.rows (rows reader listing at.limit at.offset)
+      let n = Option.map .n (Db.first (total listing)) |> Option.with_default 0n
+      (found, Int.truncate (BigInt.to_number n))
+    })
 
 /// A page's tags in the order each author gave them.
 tags : List BigInt -> Sql.Template Pg Sql.ReadOnly {} { article_id : BigInt; name : String }

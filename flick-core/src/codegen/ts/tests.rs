@@ -419,11 +419,11 @@ fn data_kinded_types_and_their_aliases_emit_non_generic_brands() {
         "{joined}"
     );
     assert!(
-        joined.contains("export type Scope<D, Tables> = Scoped;"),
+        joined.contains("export type Scope<D, Tags, Tables> = Scoped;"),
         "{joined}"
     );
     assert!(
-        joined.contains("export type JoinScope<D, Tables> = Scoped;"),
+        joined.contains("export type JoinScope<D, Tags, Tables> = Scoped;"),
         "{joined}"
     );
     assert!(
@@ -435,7 +435,7 @@ fn data_kinded_types_and_their_aliases_emit_non_generic_brands() {
         .find(|i| i.module == "Database")
         .expect("Database built-in interface");
     let db_projection = Projection::new("Database", &lookup, &package);
-    for name in ["query", "read", "execute"] {
+    for name in ["query", "read", "execute", "transaction_with"] {
         let scheme = database
             .exports
             .iter()

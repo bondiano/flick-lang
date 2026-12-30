@@ -347,11 +347,12 @@ pub struct OptionalUpdate {
     pub suffix: Sql,
 }
 
-/// A checked query: its SQL, whether it mutates data, and its results.
+/// A checked query: its SQL, whether it mutates data, spliced scopes, and results.
 pub struct Query {
     pub sql: Sql,
     pub columns: Vec<Out>,
     pub is_write: bool,
+    pub used_scopes: Vec<usize>,
     pub optional_update: Option<OptionalUpdate>,
 }
 
@@ -369,6 +370,7 @@ pub struct ScopeDef {
     pub joins: Sql,
     pub predicates: Vec<Sql>,
     pub has_joins: bool,
+    pub used_scopes: Vec<usize>,
     pub target: FragmentTarget,
 }
 

@@ -168,7 +168,9 @@ fn sqlite_list_length_is_known_when_the_capture_is_evaluated() {
 fn sqlite_supports_scopes_orders_and_partial_updates() {
     let scope = last("let s body = sql scope (n in Notes) { where_some $body, n.body == $body }")
         .unwrap_or_else(|e| panic!("{e:?}"));
-    assert!(scope.contains("Sql.Derive.scope_sqlite"), "{scope}");
+    assert!(scope.contains("Sql.Derive.scope"), "{scope}");
+    assert!(!scope.contains("scope_join"), "{scope}");
+    assert!(scope.contains("Sql.Derive.sqlite_dialect"), "{scope}");
 
     let order = last("let o = sql order (n in Notes) { desc n.id, asc n.body }")
         .unwrap_or_else(|e| panic!("{e:?}"));

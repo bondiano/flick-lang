@@ -238,26 +238,19 @@ pub fn declared_fragment_tables(
         FragmentKind::Scope => matches!(text(t.span), "Scope" | "JoinScope" | "Scoped"),
         FragmentKind::Order => text(t.span) == "Order",
     })?;
-    let mut brace = None;
-    let mut depth = 0usize;
-    for (i, t) in tokens.iter().enumerate().skip(at + 1) {
-        match text(t.span) {
-            "{" if depth == 0 => {
-                brace = Some(i);
-                break;
-            }
-            "(" | "[" => depth += 1,
-            ")" | "]" => {
-                if depth == 0 {
-                    break;
-                }
-                depth -= 1;
-            }
-            "->" | "}" if depth == 0 => break,
-            _ => {}
-        }
+    // `Order d tables` skips 1 arg; `Scope d tags tables` and `JoinScope d tags tables`
+    // skip 2 args; `Scoped d m tags tables` skips 3 args.
+    let skip_count = match text(tokens[at].span) {
+        "Order" => 1,
+        "Scoped" => 3,
+        _ => 2,
+    };
+    let mut idx = at + 1;
+    for _ in 0..skip_count {
+        idx = skip_type_atom(tokens, &text, idx)?;
     }
-    let fields = read_signature_record(signature, brace?)?;
+    tokens.get(idx).filter(|t| text(t.span) == "{")?;
+    let fields = read_signature_record(signature, idx)?;
     // A column-constraint record (`{ tenant_id : Sql.Column ... }`) belongs to
     // `sql scope on row`, not a concrete alias map.
     if fields

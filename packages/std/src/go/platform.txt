@@ -60,6 +60,7 @@ sqlTable SqlTable
 sqlColumn SqlColumn
 sqlTemplate SqlTemplate
 pgTransaction *DatabaseTransaction
+pgTransactionWith *DatabaseTransactionWith
 pgLayer DatabasePgLayer
 
 [flick:Formatter]

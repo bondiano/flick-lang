@@ -90,7 +90,7 @@ let clear_members = sql {
   where_all
 }
 
-by_name_opt : Option String -> Sql.Scope Pg { name : Sql.Column String Sql.NonNull w }
+by_name_opt : Option String -> Sql.Scope Pg {} { name : Sql.Column String Sql.NonNull w }
 let by_name_opt name = sql scope on row {
   where_some $name, row.name == $name
 }

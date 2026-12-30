@@ -137,17 +137,17 @@ let dup_set_and_set_some name = sql {
 }
 
 // 4. Scope composition safety: JoinScope rejected in Sql.Scope.any and in update/delete_from.
-author_join : Option String -> Sql.JoinScope Pg { a : Articles }
+author_join : Option String -> Sql.JoinScope Pg {} { a : Articles }
 let author_join author = sql scope (a in Articles) {
   join_some u in Users, $author on u.id == a.author_id && u.name == $author
 }
 
-join_in_any : Option String -> Sql.Scope Pg { a : Articles }
+join_in_any : Option String -> Sql.Scope Pg {} { a : Articles }
 let join_in_any author = Sql.Scope.any [author_join author]
 //                                      ^^^^^^^^^^^^^^^^^^ FLICK-T003
 
 poly_author_join :
-  Option String -> Sql.JoinScope Pg { author_id : Sql.Column BigInt Sql.NonNull w }
+  Option String -> Sql.JoinScope Pg {} { author_id : Sql.Column BigInt Sql.NonNull w }
 let poly_author_join author = sql scope on row {
   join_some u in Users, $author on u.id == row.author_id && u.name == $author
 }
@@ -162,7 +162,7 @@ let join_in_update author = sql {
 }
 
 // 5. Missing alias, wrong column type/nullability, and wrong dialect rejected at `use`.
-needs_user : Sql.Scope Pg { a : Articles; u : Users }
+needs_user : Sql.Scope Pg {} { a : Articles; u : Users }
 let needs_user = sql scope {
   where u.name == "Ada" && a.author_id == u.id
 }
@@ -175,7 +175,7 @@ let missing_alias = sql {
   select a.id
 }
 
-needs_nullable_col : Sql.Scope Pg { title : Sql.Column String Sql.Nullable w }
+needs_nullable_col : Sql.Scope Pg {} { title : Sql.Column String Sql.Nullable w }
 let needs_nullable_col = sql scope on row {
   where is_null row.title
 }
@@ -188,7 +188,7 @@ let non_null_poly_target = sql {
   select a.id
 }
 
-sqlite_scope : Sql.Scope Sqlite { a : Articles }
+sqlite_scope : Sql.Scope Sqlite {} { a : Articles }
 let sqlite_scope = Sql.Scope.empty
 
 wrong_dialect_scope : Sql.Template Pg Sql.ReadOnly {} { id : BigInt }

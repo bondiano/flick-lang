@@ -258,16 +258,26 @@ its length before binding.
 
 ## Reusable scopes, dynamic `ORDER BY` and partial updates
 
-`sql scope` builds a checked predicate or join fragment (`Sql.Scope d tables`
-for predicates, `Sql.JoinScope d tables` when it adds `join`/`left_join`/`join_some`)
-that splices flat into `from`, `update`, or `delete_from` via `use $(scope)`.
-Declare table aliases in the header (`sql scope (a in Articles, u in Users) { … }`),
-from the signature (`Sql.Scope Pg { a : Articles; u : Users }`), or generically
-for any table with matching columns via `sql scope on row { … }` (spliced with
-`use $(scope)` on a single table or `use a with $(scope)` in a multi-table join).
+`sql scope` builds a checked predicate or join fragment (`Sql.Scope d tags tables`
+for predicates, `Sql.JoinScope d tags tables` when it adds
+`join`/`left_join`/`join_some`) that splices flat into `from`, `update`, or
+`delete_from` via `use $(scope)`. Declare table aliases in the header
+(`sql scope (a in Articles, u in Users) { … }`), from the signature
+(`Sql.Scope Pg {} { a : Articles; u : Users }`), or generically for any table
+with matching columns via `sql scope on row { … }` (spliced with `use $(scope)`
+on a single table or `use a with $(scope)` in a multi-table join).
 
-Combine scopes with `Sql.Scope.empty`, `Sql.Scope.all` (`AND`), `Sql.Scope.any`
-(`OR`, rejecting `Sql.JoinScope` at compile time), and `Sql.Scope.with_joins`.
+Combine scopes with `Sql.Scope.empty`, `Sql.Scope.combine` (binary `AND` that
+overlays proof tags), `Sql.Scope.all` (`AND`), `Sql.Scope.any` (`OR`, rejecting
+`Sql.JoinScope` at compile time), and `Sql.Scope.with_joins`. To attach an
+unforgeable proof tag (such as tenant isolation), wrap a scope with
+`Sql.Scope.tag (Record.label : Record.Label "tenant") proof scope`, supplying a runtime witness value `proof`.
+Splicing a tagged scope via `use $(...)` propagates its tags into
+`Sql.Contract op rows tags` (composing multiple `use` clauses with
+`Row.Overlay`), so executors can require tags in any order via
+`Record.HasField "tenant" tags TenantProof` or `Record.Project`. `Sql.Scope.all`,
+`Sql.Scope.any`, `union`, `Sql.unsafe_query`, and `Sql.unsafe_execute` never
+forge proof tags (their tags stay `{}`).
 `where_when $flag, pred` guards on a `Bool`, and `where_filter col, $f` applies
 a three-state `Sql.Filter` (`Any | IsNull | Equal v`) to a `Sql.Nullable` column.
 
@@ -299,7 +309,7 @@ yields `None` if nothing would be written.
 #   created_at : text not null as String
 # }
 #
-matching : Option String -> Bool -> Sql.Filter String -> Sql.Scope Pg { a : Articles; u : Users }
+matching : Option String -> Bool -> Sql.Filter String -> Sql.Scope Pg {} { a : Articles; u : Users }
 let matching author published_only summary = sql scope {
   where_some $author, u.username == $author
   where_when $published_only, a.published
@@ -529,6 +539,18 @@ A commit waits for the server's answer. If the connection breaks before the
 answer arrives, it is `DbError` with the code `"commit_unknown"`: the
 transaction may or may not have happened, and only the data tells. Nothing
 is retried.
+
+`Database.transaction_with opts body` starts a transaction with explicit
+`TransactionOptions = { isolation : Isolation; read_only : Bool }`, where
+`Isolation` is `ReadCommitted | RepeatableRead | Serializable`. For example,
+`{ isolation = Database.RepeatableRead; read_only = true }` reads a paginated
+listing, its total count, and detail queries from one consistent snapshot and
+refuses writes with PostgreSQL SQLSTATE `"25006"`. Inside an active
+transaction, a nested `transaction_with` with the same `isolation` and without
+relaxing `read_only` (`true` to `false`) opens a `SAVEPOINT`; an incompatible
+nested request fails immediately with `Sql.DbError` (`code = "25001"`) before
+sending SQL. Plain `Database.transaction` inside any open transaction continues
+to open a `SAVEPOINT`.
 
 ## Migrations
 

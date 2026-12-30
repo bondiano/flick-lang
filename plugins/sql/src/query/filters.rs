@@ -217,7 +217,7 @@ fn splice_scope(
     clause: &Clause,
     pred_only: bool,
     is_write: bool,
-) -> Option<(Piece, Piece)> {
+) -> Option<(usize, Piece, Piece)> {
     let [item] = &clause.items[..] else {
         cx.error(
             MALFORMED,
@@ -254,6 +254,7 @@ fn splice_scope(
         clause.span,
     ));
     Some((
+        k,
         Piece::ScopeJoins {
             capture: k,
             bound: bound.clone(),
@@ -262,16 +263,18 @@ fn splice_scope(
     ))
 }
 
-/// Collect joins from `use` clauses and predicate entries in source order.
+/// Collect joins from `use` clauses, predicate entries in source order, and
+/// scope capture indices spliced via `use`.
 pub(super) fn collect_filters(
     cx: &mut Cx,
     scope: &Scope,
     clauses: &[Clause],
     pred_only: bool,
     is_write: bool,
-) -> (Sql, Vec<Sql>, bool) {
+) -> (Sql, Vec<Sql>, Vec<usize>, bool) {
     let mut extra_joins = Sql::default();
     let mut conditions = Vec::new();
+    let mut used_scopes = Vec::new();
     let mut optional = false;
     for clause in clauses {
         match clause.word.text.as_str() {
@@ -297,7 +300,10 @@ pub(super) fn collect_filters(
             }
             "use" => {
                 optional = true;
-                if let Some((joins, preds)) = splice_scope(cx, scope, clause, pred_only, is_write) {
+                if let Some((capture, joins, preds)) =
+                    splice_scope(cx, scope, clause, pred_only, is_write)
+                {
+                    used_scopes.push(capture);
                     if !pred_only {
                         extra_joins.0.push(joins);
                     }
@@ -307,18 +313,18 @@ pub(super) fn collect_filters(
             _ => {}
         }
     }
-    (extra_joins, conditions, optional)
+    (extra_joins, conditions, used_scopes, optional)
 }
 
 /// Preserve source order across mandatory, conditional, and spliced predicates.
-/// Returns `(scope_joins, where_sql)`.
+/// Returns `(scope_joins, where_sql, used_scopes)`.
 pub(super) fn filters(
     cx: &mut Cx,
     scope: &Scope,
     clauses: &[Clause],
     is_write: bool,
-) -> (Sql, Sql) {
-    let (extra_joins, conditions, optional) =
+) -> (Sql, Sql, Vec<usize>) {
+    let (extra_joins, conditions, used_scopes, optional) =
         collect_filters(cx, scope, clauses, is_write, is_write);
     let where_sql = if optional {
         Sql(vec![Piece::Where(conditions)])
@@ -327,7 +333,7 @@ pub(super) fn filters(
     } else {
         Sql::wrap(" WHERE ", Sql::join(conditions, " AND "), "")
     };
-    (extra_joins, where_sql)
+    (extra_joins, where_sql, used_scopes)
 }
 
 /// Checked filter clauses for `update` and `delete_from`:
@@ -338,7 +344,7 @@ pub(super) fn filters(
 /// - when only dynamic filters are present (no static `where` and no
 ///   `where_all`), emits `Piece::WhereSafe` (`WHERE FALSE` if all evaluate
 ///   empty at runtime).
-pub(super) fn write_filters(cx: &mut Cx, scope: &Scope, clauses: &[Clause]) -> Sql {
+pub(super) fn write_filters(cx: &mut Cx, scope: &Scope, clauses: &[Clause]) -> (Sql, Vec<usize>) {
     let word = clauses[0].word.text.as_str();
     let where_all = clauses.iter().find(|c| c.word.text == "where_all");
     let has_static_where = clauses.iter().any(|c| c.word.text == "where");
@@ -356,7 +362,7 @@ pub(super) fn write_filters(cx: &mut Cx, scope: &Scope, clauses: &[Clause]) -> S
                 "`where_all` cannot be combined with `where`, dynamic filters, or `use`",
             );
         }
-        return Sql::default();
+        return (Sql::default(), Vec::new());
     }
     if !has_static_where && !has_dynamic {
         let effect = if word == "update" { "modify" } else { "delete" };
@@ -367,10 +373,10 @@ pub(super) fn write_filters(cx: &mut Cx, scope: &Scope, clauses: &[Clause]) -> S
                 "`{word}` without a `where` clause would {effect} every row; add `where`, a filter clause, `use $(scope)`, or explicit `where_all`"
             ),
         );
-        return Sql::default();
+        return (Sql::default(), Vec::new());
     }
-    let (_, conditions, optional) = collect_filters(cx, scope, clauses, true, true);
-    if !has_static_where && has_dynamic {
+    let (_, conditions, used_scopes, optional) = collect_filters(cx, scope, clauses, true, true);
+    let sql = if !has_static_where && has_dynamic {
         Sql(vec![Piece::WhereSafe(conditions)])
     } else if optional {
         Sql(vec![Piece::Where(conditions)])
@@ -378,7 +384,8 @@ pub(super) fn write_filters(cx: &mut Cx, scope: &Scope, clauses: &[Clause]) -> S
         Sql::default()
     } else {
         Sql::wrap(" WHERE ", Sql::join(conditions, " AND "), "")
-    }
+    };
+    (sql, used_scopes)
 }
 
 /// Whether `e` is a bare constant value (parameter, bare capture, or literal)

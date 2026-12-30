@@ -59,7 +59,7 @@ let all_tags = sql {
   select { name = t.name; hits = t.hits }
 }
 
-by_name : Option String -> Sql.Scope Pg { name : Sql.Column String Sql.NonNull w }
+by_name : Option String -> Sql.Scope Pg {} { name : Sql.Column String Sql.NonNull w }
 let by_name name = sql scope on row {
   where_some $name, row.name == $name
 }

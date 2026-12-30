@@ -333,3 +333,25 @@ fn on_conflict_against_postgres() {
 fn on_conflict_against_postgres_on_go() {
     on_conflict("go");
 }
+
+/// `transaction_with.fl` on a fresh database: `Database.transaction_with`
+/// (`RepeatableRead` snapshot isolation across concurrent writes for
+/// rows + total + `in_list`, `read_only = true` write refusal `25006`,
+/// compatible nested savepoints, incompatible nested options `25001`) and
+/// proof-tagged scopes (`Sql.Scope.tag` + `Record.HasField` executor).
+fn transaction_with(emit: &str) {
+    let (_container, url) = start();
+    run_program("transaction_with", emit, &url);
+}
+
+#[test]
+#[ignore = "needs Docker and the installed runtime"]
+fn transaction_with_against_postgres() {
+    transaction_with("js");
+}
+
+#[test]
+#[ignore = "needs Docker and Go"]
+fn transaction_with_against_postgres_on_go() {
+    transaction_with("go");
+}

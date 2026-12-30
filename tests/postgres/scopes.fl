@@ -52,7 +52,7 @@ type alias UserFilter = {
   email : Sql.Filter String
 }
 
-user_scope : UserFilter -> Sql.Scope Pg { u : Users }
+user_scope : UserFilter -> Sql.Scope Pg {} { u : Users }
 let user_scope f = sql scope {
   where_some $f.id, u.id == $f.id
   where_some $f.name, u.name == $f.name
@@ -64,12 +64,12 @@ let user_scope f = sql scope {
   where_filter u.email, $f.email
 }
 
-with_min_balance : Option BigDecimal -> Sql.JoinScope Pg { u : Users }
+with_min_balance : Option BigDecimal -> Sql.JoinScope Pg {} { u : Users }
 let with_min_balance min_bal = sql scope (u in Users) {
   join_some a in Accounts, $min_bal on a.user_id == u.id && a.balance >= $min_bal
 }
 
-by_owner : UserId -> Sql.Scope Pg { user_id : Sql.Column UserId Sql.NonNull w }
+by_owner : UserId -> Sql.Scope Pg {} { user_id : Sql.Column UserId Sql.NonNull w }
 let by_owner owner = sql scope on row {
   where row.user_id == $owner
 }
