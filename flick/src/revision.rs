@@ -222,7 +222,10 @@ fn same_packages(
     // as git does, which says what `path` is
     let root = &root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let own = tree.join(path);
-    let mut all = (manifests.iter()).fold(true, |all, name| same(&own, root, name.as_ref()) && all);
+    let mut all = true;
+    for name in manifests {
+        all &= same(&own, root, name.as_ref());
+    }
     for (path, new) in path.ancestors().zip(root.ancestors()) {
         let old = tree.join(path);
         for name in locks(&old).iter().chain(&locks(new)) {
