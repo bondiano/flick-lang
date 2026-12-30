@@ -59,10 +59,10 @@ theorem Change.body_fits : (Change.body stand).Fits .program .program P P where
   keep _ := ⟨rfl, rfl, ⟨rfl, rfl⟩, fun _ => ⟨rfl, rfl⟩⟩
   unfold h := by cases h
 
-theorem Change.closed_fits {ρ : Rules} {b : Arith} {r : Name → Name}
+theorem Change.closed_fits {ρ ρ' : Rules} {b : Arith} {r : Name → Name}
     (hr : ∀ d e, r d = r e → d = e) (hcode : ρ.code = b ∨ ρ.code = .ranged)
     (hunder : ∀ a, ρ.under a = b ∨ ρ.under a = .ranged) :
-    (Change.closed r b stand).Fits ρ .program P S where
+    (Change.closed r b stand).Fits ρ ρ' P S where
   ctor := Ctor.ren_inj hr
   arity := Ctor.ren_arity r
   result h hr := by
@@ -91,7 +91,7 @@ theorem Allows.exact {g : Spec} {vals : List Val} (h : Allows .ranged P g vals) 
   ⟨h.1, fun r hr => by
     obtain ⟨w, hw, hi⟩ := RunWith.carry (Change.args_fits (stand := id) (.inl rfl)
       fun _ => .inl rfl) (h.2 r hr) (.term (b := .exact) (.inr rfl)
-        (.refl rfl rfl (fun _ => Or.inl rfl) _) (.refl rfl rfl r))
+        (.refl rfl rfl (fun _ => Or.inl rfl) _ _) (.refl rfl rfl r))
     exact hi.bool_eq ▸ hw⟩
 
 /-- What holds of each member once it holds of those in front of it. -/

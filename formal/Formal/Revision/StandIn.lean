@@ -99,6 +99,19 @@ structure Shares (P S : Program) (T : Name → Prop) : Prop where
 
 variable {P S : Program} {T : Name → Prop}
 
+mutual
+/-- A value made of numbers, `Bool`s and constructors, and of values with `A`. -/
+inductive Val.Built (A : Val → Prop) : Val → Prop
+  | part : A v → Val.Built A v
+  | int : Val.Built A (.int n)
+  | bool : Val.Built A (.bool b)
+  | unit : Val.Built A .unit
+  | con {vs : List Val} : Val.BuiltAll A vs → Val.Built A (.con c vs)
+inductive Val.BuiltAll (A : Val → Prop) : List Val → Prop
+  | nil : Val.BuiltAll A []
+  | cons {vs : List Val} : Val.Built A v → Val.BuiltAll A vs → Val.BuiltAll A (v :: vs)
+end
+
 /-- A value of the type with a place for each part that the checker does not look into. -/
 structure Marked (P S : Program) (T : Name → Prop) (v : Val) (ty : Ty)
     (m : (Val → Val) → Val) : Prop where
@@ -108,6 +121,7 @@ structure Marked (P S : Program) (T : Name → Prop) (v : Val) (ty : Ty)
     Image R C code (m .standIn) (m C.stand)
   ints : ∀ {φ : Val → Int}, (∀ u, inRange 32 true (φ u)) → ∀ {ty'}, AtInt ty ty' →
     HasTy S (m fun u => .int (φ u)) ty'
+  built : ∀ f, Val.Built (fun v => ∃ u, v = f u) (m f)
 
 structure MarkedAll (P S : Program) (T : Name → Prop) (vs : List Val) (ts : List Ty)
     (m : (Val → Val) → List Val) : Prop where
@@ -117,6 +131,7 @@ structure MarkedAll (P S : Program) (T : Name → Prop) (vs : List Val) (ts : Li
     Images R C code (m .standIn) (m C.stand)
   ints : ∀ {φ : Val → Int}, (∀ u, inRange 32 true (φ u)) → ∀ {ts'}, AtInts ts ts' →
     HasTys S (m fun u => .int (φ u)) ts'
+  built : ∀ f, Val.BuiltAll (fun v => ∃ u, v = f u) (m f)
 
 /-- The whole value is such a part. -/
 theorem Marked.whole {v : Val} {ty : Ty} (h : ∀ P v, HasTy P v ty)
@@ -126,6 +141,7 @@ theorem Marked.whole {v : Val} {ty : Ty} (h : ∀ P v, HasTy P v ty)
   typed _ := h _ _
   image _ := .stand
   ints hφ _ hg := (h' hg).elim (fun h => by subst h; exact hφ v) fun h => h _ _
+  built _ := .part ⟨v, rfl⟩
 
 mutual
 theorem HasTy.marked (hS : Shares P S T) : (v : Val) → (ty : Ty) → (∀ d ∈ ty.datas, T d) →
@@ -139,18 +155,18 @@ theorem HasTy.marked (hS : Shares P S T) : (v : Val) → (ty : Ty) → (∀ d �
   | v, .refused, _, _ => ⟨_, .whole (fun _ _ => hasTy_refused) fun h => by
       cases h; exact .inr fun _ _ => hasTy_refused⟩
   | .int n, .int, _, h => ⟨fun _ => .int n, rfl, fun _ => h, fun _ => .int, fun _ _ hg => by
-      cases hg; exact h⟩
+      cases hg; exact h, fun _ => .int⟩
   | .bool b, .bool, _, h => ⟨fun _ => .bool b, rfl, fun _ => h, fun _ => .bool, fun _ _ hg => by
-      cases hg; exact h⟩
+      cases hg; exact h, fun _ => .bool⟩
   | .unit, .unit, _, h => ⟨fun _ => .unit, rfl, fun _ => h, fun _ => .unit, fun _ _ hg => by
-      cases hg; exact h⟩
+      cases hg; exact h, fun _ => .unit⟩
   | .con c vs, .tuple ts, hd, h => by
     simp only [HasTy, Ty.datas] at h hd
     obtain ⟨rfl, h⟩ := h
     obtain ⟨m, hm⟩ := HasTys.marked hS vs ts hd h
     refine ⟨fun f => .con (.tuple ts.length) (m f), by rw [hm.same],
       fun f => by simp only [HasTy]; exact ⟨trivial, hm.typed f⟩, fun {R C code} hC => ?_,
-      fun hφ ty' hg => ?_⟩
+      fun hφ ty' hg => ?_, fun f => .con (hm.built f)⟩
     · have := Image.con (c := .tuple ts.length) (hm.image (R := R) (code := code) hC)
       rwa [hC.tuple] at this
     · cases hg with
@@ -164,7 +180,7 @@ theorem HasTy.marked (hS : Shares P S T) : (v : Val) → (ty : Ty) → (∀ d �
       (hS.fields d decl hT hdecl _ hk e) fun h => hd e (.inr h)) h
     refine ⟨fun f => .con (.data d k ts.length) (m f), by rw [hm.same],
       fun f => by simp only [HasTy]; exact ⟨decl, k, ts, hdecl, hk, rfl, hm.typed f⟩,
-      fun {R C code} hC => ?_, fun hφ ty' hg => ?_⟩
+      fun {R C code} hC => ?_, fun hφ ty' hg => ?_, fun f => .con (hm.built f)⟩
     · have := Image.con (c := .data d k ts.length) (hm.image (R := R) (code := code) hC)
       rwa [hC.data d _ _ hT] at this
     · have hdecl := hS.decl d decl hT hdecl
@@ -184,13 +200,14 @@ theorem HasTy.marked (hS : Shares P S T) : (v : Val) → (ty : Ty) → (∀ d �
 theorem HasTys.marked (hS : Shares P S T) : (vs : List Val) → (ts : List Ty) →
     (∀ d ∈ Ty.datasAll ts, T d) → HasTys P vs ts → ∃ m, MarkedAll P S T vs ts m
   | [], [], _, _ => ⟨fun _ => [], rfl, fun _ => trivial, fun _ => .nil, fun _ _ hg => by
-      cases hg; trivial⟩
+      cases hg; trivial, fun _ => .nil⟩
   | v :: vs, t :: ts, hd, h => by
     simp only [HasTys, Ty.datasAll, List.mem_append] at h hd
     obtain ⟨m, hm⟩ := HasTy.marked hS v t (fun d h => hd d (.inl h)) h.1
     obtain ⟨ms, hms⟩ := HasTys.marked hS vs ts (fun d h => hd d (.inr h)) h.2
     refine ⟨fun f => m f :: ms f, by rw [hm.same, hms.same], fun f => ⟨hm.typed f, hms.typed f⟩,
-      fun hC => .cons (hm.image hC) (hms.image hC), fun hφ _ hg => ?_⟩
+      fun hC => .cons (hm.image hC) (hms.image hC), fun hφ _ hg => ?_,
+      fun f => .cons (hm.built f) (hms.built f)⟩
     cases hg with | cons h hs => exact ⟨hm.ints hφ h, hms.ints hφ hs⟩
   | [], _ :: _, _, h | _ :: _, [], _, h => by simp [HasTys] at h
 end
