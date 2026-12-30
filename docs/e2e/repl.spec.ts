@@ -1227,3 +1227,129 @@ test("REPL signature help follows the active argument without running the phrase
   await expect(active).toHaveCount(0);
   await expect(page.locator(".fr-cell")).toHaveCount(1);
 });
+
+for (const [prefix, readyWord, busyWord, widths] of [
+  ["", "Ready", "Running", [880, 912, 952, 1020, 1440]],
+  ["ru/", "Готов", "Выполняется", [940, 952, 1020, 1080, 1440]],
+] as const) {
+  test(`submitting phrases keeps the REPL toolbar height and earlier cell opacity steady (${prefix || "en"})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: widths[0], height: 900 });
+    await page.goto(`/${prefix}repl/`);
+    await expect(page.locator(".fr-status")).toContainText(readyWord, { timeout: 60_000 });
+
+    await submitRepl(page, SLOW_LOOP_SETUP);
+    await expect(page.locator(".fr-cell")).toHaveCount(1, { timeout: 20_000 });
+    await expect(page.locator(".fr-status")).toContainText(readyWord, { timeout: 20_000 });
+
+    let expectedCells = 1;
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.evaluate((busy) => {
+        const root = document.querySelector(".fr");
+        const toolbar = document.querySelector(".fr-toolbar");
+        const transcript = document.querySelector(".fr-transcript");
+        const backends = document.querySelector(".fr-backends");
+        const packages = document.querySelector(".fr-packages");
+        const cellBtn = document.querySelector(".fr-cell .fr-cell-input-btn");
+        if (!root || !toolbar || !transcript || !backends || !packages || !cellBtn) {
+          throw new Error("missing REPL layout nodes");
+        }
+        const samples: Array<{
+          toolbarH: number;
+          transcriptY: number;
+          backendsY: number;
+          packagesY: number;
+          cellOpacity: number;
+          busy: boolean;
+        }> = [];
+        const record = () => {
+          const status = document.querySelector(".fr-status")?.textContent ?? "";
+          samples.push({
+            toolbarH: toolbar.getBoundingClientRect().height,
+            transcriptY: transcript.getBoundingClientRect().top,
+            backendsY: backends.getBoundingClientRect().top,
+            packagesY: packages.getBoundingClientRect().top,
+            cellOpacity: Number(getComputedStyle(cellBtn).opacity),
+            busy: status.includes(busy),
+          });
+        };
+        record();
+        const mo = new MutationObserver(record);
+        mo.observe(root, { childList: true, subtree: true, characterData: true, attributes: true });
+        (window as unknown as Record<string, unknown>).__replStability = { samples, mo };
+      }, busyWord);
+
+      expectedCells += 1;
+      await submitRepl(page, "2 + 10000");
+      await expect(page.locator(".fr-cell")).toHaveCount(expectedCells, { timeout: 20_000 });
+      await expect(page.locator(".fr-status")).toContainText(readyWord, { timeout: 20_000 });
+
+      const samples = await page.evaluate(() => {
+        const state = (
+          window as unknown as Record<
+            string,
+            {
+              samples: Array<{
+                toolbarH: number;
+                transcriptY: number;
+                backendsY: number;
+                packagesY: number;
+                cellOpacity: number;
+                busy: boolean;
+              }>;
+              mo: MutationObserver;
+            }
+          >
+        ).__replStability;
+        state.mo.disconnect();
+        return state.samples;
+      });
+
+      const span = (values: number[]) => Math.max(...values) - Math.min(...values);
+      expect(samples.some((s) => s.busy), `observed busy state at ${width}px`).toBe(true);
+      expect(span(samples.map((s) => s.toolbarH)), `toolbar height jump at ${width}px`).toBeLessThanOrEqual(1);
+      expect(span(samples.map((s) => s.transcriptY)), `transcript y jump at ${width}px`).toBeLessThanOrEqual(1);
+      expect(span(samples.map((s) => s.backendsY)), `backends row jump at ${width}px`).toBeLessThanOrEqual(1);
+      expect(span(samples.map((s) => s.packagesY)), `packages row jump at ${width}px`).toBeLessThanOrEqual(1);
+      expect(Math.min(...samples.map((s) => s.cellOpacity)), `earlier cell dimmed at ${width}px`).toBe(1);
+    }
+
+    // Even during a sustained run (>120ms), toolbar height and earlier cell opacity stay steady while Stop lights up.
+    await page.setViewportSize({ width: widths[1], height: 900 });
+    const idleBox = await page.locator(".fr-toolbar").boundingBox();
+    const idleTranscript = await page.locator(".fr-transcript").boundingBox();
+    if (idleBox === null || idleTranscript === null) throw new Error("missing idle geometry");
+
+    await submitRepl(page, SLOW_LOOP);
+    const stopBtn = page.locator("#fr-stop-btn");
+    await expect(stopBtn).toBeEnabled({ timeout: 15_000 });
+    await page.waitForTimeout(200);
+
+    const runningBox = await page.locator(".fr-toolbar").boundingBox();
+    const runningTranscript = await page.locator(".fr-transcript").boundingBox();
+    if (runningBox === null || runningTranscript === null) throw new Error("missing running geometry");
+    expect(Math.abs(runningBox.height - idleBox.height)).toBeLessThanOrEqual(1);
+    expect(Math.abs(runningTranscript.y - idleTranscript.y)).toBeLessThanOrEqual(1);
+
+    const runningStyles = await page.evaluate(() => {
+      const cellBtn = document.querySelector(".fr-cell .fr-cell-input-btn");
+      const stop = document.querySelector("#fr-stop-btn");
+      const runBtn = document.querySelector("#fr-run-btn");
+      return {
+        cellDisabled: cellBtn instanceof HTMLButtonElement ? cellBtn.disabled : false,
+        cellOpacity: cellBtn ? Number(getComputedStyle(cellBtn).opacity) : -1,
+        stopOpacity: stop ? Number(getComputedStyle(stop).opacity) : -1,
+        runOpacity: runBtn ? Number(getComputedStyle(runBtn).opacity) : -1,
+      };
+    });
+    expect(runningStyles.cellDisabled).toBe(true);
+    expect(runningStyles.cellOpacity).toBe(1);
+    expect(runningStyles.stopOpacity).toBe(1);
+    expect(runningStyles.runOpacity).toBeLessThan(1);
+
+    await stopBtn.click();
+    await expect(stopBtn).toBeDisabled({ timeout: 20_000 });
+  });
+}
