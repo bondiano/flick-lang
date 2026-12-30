@@ -23,6 +23,8 @@ impl<'d> Gen<'_, 'd> {
         }
         let text = self.string(&format!("{}.{name}", self.module));
         let label = self.rt("label");
+        // the mark of the call around it says nothing of this one
+        let value = self.pure(value);
         call(self.a, label, &[text, value])
     }
 }
