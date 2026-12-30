@@ -1,0 +1,7 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: "own.expect(\"a spec\")"
+---
+/// The name of a spec. It has no values: `flick spec` reads the block.
+type alias Rules = Never
+let Rules$spec = (Machine.Spec.of_system (Door.model, empty) [(Machine.Spec.Scenario "one" [(Machine.Spec.Send Wait Machine.Spec.Taken)])] ([], []) (Machine.Spec.Search { depth = None; states = None; domains = () }))

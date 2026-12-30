@@ -45,7 +45,12 @@ fn context(dir: &Path, args: &[&str]) -> Value {
 }
 
 pub fn schema() -> Value {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/public/schemas/agent-v1.json");
+    published("agent-v1.json")
+}
+
+pub fn published(name: &str) -> Value {
+    let schemas = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/public/schemas");
+    let path = schemas.join(name);
     serde_json::from_str(&fs::read_to_string(path).expect("schema")).expect("JSON")
 }
 
@@ -75,22 +80,30 @@ pub fn mismatch(root: &Value, schema: &Value, value: &Value, at: &str) -> Option
     let kind = match value {
         Value::Null => "null",
         Value::Bool(_) => "boolean",
+        Value::Number(number) if number.is_f64() => "number",
         Value::Number(_) => "integer",
         Value::String(_) => "string",
         Value::Array(_) => "array",
         Value::Object(_) => "object",
     };
+    let is = |k: &Value| k == kind || (k == "number" && kind == "integer");
     let fits = match &schema["type"] {
         Value::Null => true,
-        Value::Array(kinds) => kinds.iter().any(|k| k == kind),
-        only => only == kind,
+        Value::Array(kinds) => kinds.iter().any(is),
+        only => is(only),
     };
     if !fits {
         return wrong("another type");
     }
+    let first = schema["prefixItems"].as_array();
     match value {
-        Value::Array(items) => (items.iter().enumerate())
-            .find_map(|(i, item)| mismatch(root, &schema["items"], item, &format!("{at}[{i}]"))),
+        Value::Array(items) if first.is_some_and(|first| first.len() != items.len()) => {
+            wrong("not as many items")
+        }
+        Value::Array(items) => (items.iter().enumerate()).find_map(|(i, item)| {
+            let schema = first.map_or(&schema["items"], |first| &first[i]);
+            mismatch(root, schema, item, &format!("{at}[{i}]"))
+        }),
         Value::Object(fields) => {
             // `rewrite` belongs to `--diagnostics json`
             let described = schema["properties"].as_object()?;

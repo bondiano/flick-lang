@@ -1,0 +1,9 @@
+---
+source: flick-core/tests/compiler/systems.rs
+expression: "checked(&modules, rules)"
+---
+a conflict changes nothing that is stored: VerifiedFinite
+one commit: VerifiedFinite
+no command before its turn is stored: VerifiedFinite
+no deadlock: VerifiedFinite
+7 inputs, 9 states, 13 steps, 5 deep, Finished

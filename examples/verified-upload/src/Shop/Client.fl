@@ -1,0 +1,167 @@
+/// The client of an upload, the one that stores it and what is on its way
+/// between them, as one system. It starts with two sealed bytes, and the client
+/// tries at most three times. A `Publish` here is a commit that took place and
+/// was sent off.
+module Shop.Client exposing (Action(..), Note(..), View, World, faulty, volatile)
+
+import Machine exposing (Decision(..), Refusal(..))
+import Machine.System as System exposing (System)
+import Shop.Upload as Upload exposing (Completion(..), Phase(..))
+
+/// What may happen next.
+type Action =
+  /// The client starts its next attempt.
+  | Publish
+  /// The answer to this attempt arrives: it was refused.
+  | Reject
+  /// The refusal of the first attempt arrives once more.
+  | RepeatFirst
+  /// The client stops waiting. It does not know what became of the attempt.
+  | Cancel
+  /// The one that stores it looks what became of the attempt.
+  | Create
+  /// That answer arrives.
+  | Deliver
+
+/// What an action did that the state does not show.
+type Note =
+  /// This attempt was sent.
+  | Sent Int
+  /// An answer to this attempt came, and the client waits for another one.
+  | Stale Int
+
+/// Which attempts the one that stores the upload still works on.
+type alias Pending = { first : Bool; second : Bool; third : Bool }
+
+type alias World = {
+  client : Upload.State
+  /// The attempt the client waits for.
+  issued : Int
+  pending : Pending
+  /// Another copy of the refusal of the first attempt is on its way.
+  repeated : Bool
+  /// An answer about the attempt in doubt is on its way.
+  answer : Bool
+}
+
+type alias View = {
+  phase : Phase
+  issued : Int
+  recipient : { pending_count : Int }
+  repeated : Bool
+  answer : Bool
+}
+
+/// The upload after an event that it takes.
+after : Upload.Event -> Upload.State -> Upload.State
+let after event state =
+  match Upload.step state event with
+  | Accepted next _ -> next
+  | Rejected _ -> state
+
+initial : World
+let initial = {
+  client = Upload.initial |> after (Upload.Append { count = 2 }) |> after Upload.Seal
+  issued = 0
+  pending = { first = false; second = false; third = false }
+  repeated = false
+  answer = false
+}
+
+/// The attempts that are left when this one starts or ends.
+with_attempt : Int -> Bool -> Pending -> Pending
+let with_attempt attempt open pending =
+  match attempt with
+  | 1 -> { ...pending; first = open }
+  | 2 -> { ...pending; second = open }
+  | _ -> { ...pending; third = open }
+
+one : Bool -> Int
+let one open = if open then 1 else 0
+
+observe : World -> View
+let observe world = {
+  phase = (Upload.observe world.client).phase
+  issued = world.issued
+  recipient = {
+    pending_count = one world.pending.first + one world.pending.second + one world.pending.third
+  }
+  repeated = world.repeated
+  answer = world.answer
+}
+
+/// The client gets this answer, and with it the rest is as in `world`.
+answered : Completion -> World -> Decision World Note Upload.Reason
+let answered completion world =
+  match Upload.complete world.client completion with
+  | Accepted client _ -> Accepted { ...world; client } []
+  | Rejected why -> Rejected why
+
+/// The upload takes an event, and what else that changes.
+asked :
+  Upload.Event ->
+  World ->
+  (Upload.State -> Decision World Note Upload.Reason) ->
+  Decision World Note Upload.Reason
+let asked event world next =
+  match Upload.step world.client event with
+  | Accepted client _ -> next client
+  | Rejected why -> Rejected why
+
+/// The next attempt, when there is one.
+publish : World -> Decision World Note Upload.Reason
+let publish world =
+  let issued = world.issued + 1
+  let pending = with_attempt issued true world.pending
+  if issued > 3 then
+    Rejected GuardFailed
+  else
+    asked Upload.Publish world (fun client ->
+      Accepted { ...world; client; issued; pending } [Sent issued]
+    )
+
+/// The one that stores the upload answers once what became of the attempt.
+look : World -> Decision World Note Upload.Reason
+let look world =
+  if world.answer then Rejected Unhandled else Accepted { ...world; answer = true } []
+
+/// A copy of the first refusal came while the client waits for an answer.
+repeat : Bool -> World -> Decision World Note Upload.Reason
+let repeat correlate world =
+  let rest = { ...world; repeated = false }
+  if correlate && world.issued != 1 then Accepted rest [Stale 1] else answered CommitRejected rest
+
+/// Whether the client looks which attempt an answer is of.
+step : Bool -> World -> Action -> Decision World Note Upload.Reason
+let step correlate world action =
+  let phase = (Upload.observe world.client).phase
+  let closed = with_attempt world.issued false world.pending
+  match (action, phase) with
+  | (Publish, _) -> publish world
+  | (Reject, Publishing) ->
+    let repeated = world.repeated || world.issued == 1
+    answered CommitRejected { ...world; pending = closed; repeated }
+  | (RepeatFirst, Publishing) when world.repeated -> repeat correlate world
+  | (Cancel, Publishing) ->
+    asked Upload.Cancel world (fun client -> Accepted { ...world; client } [])
+  | (Create, Uncertain) -> look world
+  | (Deliver, Uncertain) when world.answer ->
+    answered ResolvedPublished { ...world; pending = closed; answer = false }
+  | _ -> Rejected Unhandled
+
+/// The upload is over, or there is no attempt left.
+done : World -> Bool
+let done world =
+  match (Upload.observe world.client).phase with
+  | Published -> true
+  | Sealed -> world.issued == 3
+  | _ -> false
+
+/// A client that forgets everything when it stops. It takes only the answers
+/// to the attempt it waits for.
+volatile : System World Action Note Upload.Reason View
+let volatile = System.make { initial; step = step true; observe; done }
+
+/// The same client, but it takes any answer for one to its last attempt.
+faulty : System World Action Note Upload.Reason View
+let faulty = System.make { initial; step = step false; observe; done }

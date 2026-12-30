@@ -54,6 +54,98 @@ fn a_spec_without_clauses_searches_without_limits() {
     insta::assert_snapshot!(code);
 }
 
+/// Events and commands are of the module of the system, states of that of the
+/// machine.
+#[test]
+fn a_spec_of_a_system_names_what_the_system_does() {
+    let body = "  adapter House.empty
+  scenario \"one\" {
+    start
+    send Knock 2
+    expect commands [Heard 2]
+    expect phase Open
+  }
+  explore bounded { event_domain Knock.times = [1] }";
+    insta::assert_snapshot!(expand(body).expect("a spec"));
+    // one of the module of the spec itself
+    let own = expand("  adapter empty\n  scenario \"one\" {\n    start\n    send Wait\n  }");
+    insta::assert_snapshot!(own.expect("a spec"));
+    let source = format!(
+        "{HEADER}spec Rules for Door {{\n  adapter   House.empty\n\n  explore bounded {{}}\n}}\n"
+    );
+    insta::assert_snapshot!(formatted(&source).trim_start_matches(HEADER));
+}
+
+/// The phases are those of the machine, and the actions of the system.
+#[test]
+fn what_holds_of_runs_is_a_condition_of_the_spec() {
+    let body = "  temporal \"shut\" = phase Open leads_to (phase Closed or state.opened > 1 or (phase Broken or true))
+  temporal \"end\" = eventually (state.opened > (1 + 2))
+  temporal \"few\" = always state.opened < 9
+  fairness weak Knock _
+  fairness strong House.Knock 2";
+    insta::assert_snapshot!(expand(body).expect("a spec"));
+    let inside = format!("  adapter House.empty\n{body}");
+    let code = expand(&inside).expect("a spec");
+    let said = code.lines().filter(|line| line.contains("Event"));
+    insta::assert_snapshot!(said.collect::<Vec<_>>().join("\n"));
+}
+
+#[test]
+fn what_is_no_formula_is_refused_where_it_is_wrong() {
+    let said = [
+        "temporal shut = always true",
+        "temporal \"one\" always true",
+        "temporal \"one\" =",
+        "temporal \"one\" = state.opened > 1",
+        "temporal \"one\" = always",
+        "temporal \"one\" = always eventually phase Open",
+        "temporal \"one\" = phase Open leads_to phase Closed leads_to phase Open",
+        "temporal \"one\" = always phase Open leads_to phase Closed",
+        "temporal \"one\" = phase Open leads_to (eventually phase Closed)",
+        "temporal \"one\" = phase Open leads_to",
+        "temporal \"one\" = phase Open && true leads_to phase Closed",
+        "temporal \"one\" = eventually (phase Open or )",
+        "temporal \"one\" = always true\n  invariant \"one\" on state = true",
+        "fairness Push",
+        "fairness weak",
+        "fairness weak push",
+        "fairness strong House.Push +",
+    ]
+    .map(|body| format!("{body}\n  {}", errors(&format!("  {body}"))));
+    insta::assert_snapshot!(said.join("\n"));
+}
+
+#[test]
+fn a_formula_keeps_the_breaks_it_was_written_with() {
+    let source = format!(
+        "{HEADER}spec Rules for Door {{
+  temporal   \"one\"  =  (phase   Open)   leads_to   phase Closed   or   (state.opened>1)
+  /// both
+  temporal \"two\" =
+     phase Open  leads_to
+        ( phase Closed or phase Open )
+
+  temporal \"three\" = always  (phase Open or (phase Closed or true))
+  fairness   weak   Knock   _
+  fairness strong House.Knock   2
+}}
+"
+    );
+    insta::assert_snapshot!(formatted(&source).trim_start_matches(HEADER));
+}
+
+#[test]
+fn an_adapter_is_refused_where_it_is_wrong() {
+    insta::assert_snapshot!(errors("  adapter"));
+    insta::assert_snapshot!(errors("  adapter House"));
+    insta::assert_snapshot!(errors("  adapter House.make 2"));
+    insta::assert_snapshot!(errors("  adapter House.empty\n  adapter House.full"));
+    insta::assert_snapshot!(errors(
+        "  adapter House.empty\n  scenario \"one\" {\n    start\n    expect commands [Heard 2 as knock]\n    complete knock Rung\n  }"
+    ));
+}
+
 #[test]
 fn a_step_is_refused_where_it_is_wrong() {
     insta::assert_snapshot!(errors("  scenario \"one\" {\n    send Push\n  }"));

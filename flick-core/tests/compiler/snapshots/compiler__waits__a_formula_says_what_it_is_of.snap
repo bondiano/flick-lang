@@ -1,0 +1,18 @@
+---
+source: flick-core/tests/compiler/waits.rs
+expression: "said.join(\"\\n\")"
+---
+always phase Writing
+  one: VerifiedFinite
+always (phase Sealed or not state.first)
+  one: does not hold
+eventually phase Writing
+  one: VerifiedFinite
+state.open leads_to not state.open
+  one: VerifiedFinite
+state.open leads_to (state.first or state.second && not state.open)
+  one: VerifiedFinite
+state.first leads_to not state.first
+  one: [Flip, Send First] then [Flip, Flip] for ever; Flip Taken(3), Send Turns.First Never
+phase Published leads_to phase Sealed
+  one: Vacuous

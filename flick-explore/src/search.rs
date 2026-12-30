@@ -4,21 +4,28 @@
 //! shorter way to it and is the same each time.
 
 use std::collections::HashMap;
-use std::mem;
 
-use flick_spec::{Channel, Con, Decision, Machine, Place, Reader, Term, Unsupported};
+use flick_spec::{Channel, Decision, Reader, Term, Unsupported};
 use sha2::{Digest, Sha256};
 
+use crate::explored::Explored;
 use crate::inputs::{Given, Inputs, MOST, inputs};
 use crate::record::digest;
 use crate::scenario::{Answer, Occurrence, undecided};
-use crate::spec::{Property, Rule, Spec};
+use crate::spec::{Property, Rule, Spec, given, is_like};
+use crate::text::Shown;
+
+mod waits;
+
+pub use waits::{How, Met, Wait, waits};
 
 /// The states a search visits when the spec does not say.
 const STATES: usize = 10_000;
 /// How long the texts of the states of a search may be together. As values
 /// they take up to 150 times as much memory.
 const TEXT: usize = 10_000_000;
+/// How much of it a spec that asks for more states gets for each.
+const TEXT_OF_ONE: usize = 300;
 
 /// What a search of one spec came to.
 #[derive(Debug, Clone)]
@@ -27,16 +34,33 @@ pub struct Search {
     pub findings: Vec<Finding>,
     /// The fields whose values the spec gives.
     pub given: Vec<Given>,
-    /// How many inputs were given in each state.
-    pub inputs: usize,
-    pub states: usize,
-    /// How many of them the machine accepted.
-    pub steps: usize,
+    pub stop: Stop,
+    pub reached: Reached,
+}
+
+/// The states a search came to and the steps between them, in the order it
+/// found them. The first state is the one that it started in.
+#[derive(Debug, Clone, Default)]
+pub struct Reached {
+    /// What was given in each state.
+    pub inputs: Vec<(Channel, Term)>,
+    /// What is shown of each state. Two that look alike differ in the rest.
+    pub states: Vec<Term>,
+    pub steps: Vec<Move>,
     /// The number of steps to the furthest state.
     pub depth: usize,
-    pub stop: Stop,
-    /// The digest of all states and steps in their order.
-    pub graph: String,
+    /// Of all states and steps.
+    pub digest: String,
+}
+
+/// An accepted input, by its number and those of the two states. Each has a
+/// step of its own, also when another leads to the same state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Move {
+    pub from: usize,
+    pub input: usize,
+    pub commands: Vec<Term>,
+    pub to: usize,
 }
 
 /// Why a search ended.
@@ -70,8 +94,12 @@ pub enum Finding {
     Unsupported(Unsupported),
     /// The spec asks what no search can do.
     Error(String),
+    /// No state is one that it starts in, so it says nothing.
+    Vacuous,
     /// These inputs, one after another, lead to where it does not hold.
     Counterexample(Vec<Occurrence>),
+    /// This run never comes to where it has to.
+    Waits(Wait),
 }
 
 impl Finding {
@@ -102,51 +130,58 @@ struct Edge {
 }
 
 struct Searcher<'m, 'r, 'a> {
-    machine: &'m Machine,
+    model: Explored<'m>,
     reader: &'r mut Reader<'a>,
     properties: &'m [Property],
     /// Code that is not known in one state may be in another, so only a
     /// counterexample is the last word.
     findings: Vec<Option<Finding>>,
-    inputs: Vec<(Channel, Term)>,
+    inputs: Inputs,
     nodes: Vec<Node>,
+    /// How many of them got every input.
+    given: usize,
     /// The nodes by the text of their state. States with one text are still
     /// compared.
     known: HashMap<String, Vec<usize>>,
     /// How long the texts are together.
     text: usize,
-    steps: usize,
+    steps: Vec<Move>,
+    /// Whether the inputs are all that there are.
+    exhaustive: bool,
     graph: Sha256,
     /// The first code that kept a decision from being known.
     gap: Option<Unsupported>,
 }
 
-/// Checks the properties of `spec` on every state of `machine` that its
-/// limits let it reach. `reader` is the one that read the spec.
+/// Checks the properties of `spec` on every state of `model` that its limits
+/// let it reach. `reader` is the one that read the spec.
 ///
 /// A completion is given in every state, also where the machine has asked for
 /// no such command: what holds then, holds for the outcomes that do arrive.
-pub fn search(machine: &Machine, reader: &mut Reader<'_>, spec: &Spec) -> Search {
-    let mut inputs = inputs(machine, &spec.domains);
+pub fn search(model: Explored<'_>, reader: &mut Reader<'_>, spec: &Spec) -> Search {
+    let inputs = inputs(model, &spec.domains);
+    let sampled = inputs.given.iter().any(|given| !given.complete);
     let mut searcher = Searcher {
-        machine,
+        model,
         reader,
         properties: &spec.properties,
         findings: vec![None; spec.properties.len()],
-        inputs: mem::take(&mut inputs.all),
+        exhaustive: !sampled && inputs.missing.is_empty() && inputs.crowded.is_empty(),
+        inputs,
         nodes: Vec::new(),
+        given: 0,
         known: HashMap::new(),
         text: 0,
-        steps: 0,
+        steps: Vec::new(),
         graph: Sha256::new(),
         gap: None,
     };
     let (stop, rest) = match limits(spec) {
         Err(what) => (Stop::Unstarted, Finding::Error(what)),
         Ok((depth, states)) => {
-            let stop = match machine.show(&machine.initial) {
+            let stop = match model.show(searcher.reader, model.initial()) {
                 Ok(shown) => {
-                    searcher.reach(machine.initial.clone(), shown, None);
+                    searcher.reach(model.initial().clone(), shown, None);
                     searcher.run(depth, states)
                 }
                 Err(why) => {
@@ -154,7 +189,8 @@ pub fn search(machine: &Machine, reader: &mut Reader<'_>, spec: &Spec) -> Search
                     Stop::Unstarted
                 }
             };
-            (stop, searcher.rest(stop, states, &inputs))
+            searcher.wait(stop, spec);
+            (stop, searcher.rest(stop, states))
         }
     };
     let findings = searcher.findings.into_iter();
@@ -162,13 +198,15 @@ pub fn search(machine: &Machine, reader: &mut Reader<'_>, spec: &Spec) -> Search
         findings: findings
             .map(|f| f.unwrap_or_else(|| rest.clone()))
             .collect(),
-        given: inputs.given,
-        inputs: searcher.inputs.len(),
-        states: searcher.nodes.len(),
-        steps: searcher.steps,
-        depth: searcher.nodes.last().map_or(0, |node| node.depth),
+        given: searcher.inputs.given,
         stop,
-        graph: format!("{:x}", searcher.graph.finalize()),
+        reached: Reached {
+            inputs: searcher.inputs.all,
+            depth: searcher.nodes.last().map_or(0, |node| node.depth),
+            states: searcher.nodes.into_iter().map(|node| node.shown).collect(),
+            steps: searcher.steps,
+            digest: format!("{:x}", searcher.graph.finalize()),
+        },
     }
 }
 
@@ -191,40 +229,47 @@ impl Searcher<'_, '_, '_> {
             if depth.is_some_and(|depth| self.nodes[next].depth >= depth) {
                 return Stop::Depth;
             }
-            for input in 0..self.inputs.len() {
+            let mut goes_on = false;
+            for input in 0..self.inputs.all.len() {
                 let settled = |found: &_| matches!(found, Some(Finding::Counterexample(_)));
                 if self.findings.iter().all(settled) {
                     return Stop::Settled;
                 }
-                if let Err(stop) = self.give(next, input, states) {
-                    return stop;
+                match self.give(next, input, states) {
+                    Ok(to) => goes_on |= to != next,
+                    Err(stop) => return stop,
                 }
             }
+            if !goes_on {
+                self.ends(next);
+            }
             next += 1;
+            self.given = next;
         }
         Stop::Finished
     }
 
-    /// Gives the machine an input in the state of a node.
-    fn give(&mut self, node: usize, input: usize, states: usize) -> Result<(), Stop> {
-        let (channel, given) = &self.inputs[input];
-        let decided = (self.machine).decide(*channel, &self.nodes[node].state, given);
+    /// Gives the model an input in the state of a node. Gives the node where
+    /// that leads: a refused input leaves the state.
+    fn give(&mut self, node: usize, input: usize, states: usize) -> Result<usize, Stop> {
+        let (channel, given) = &self.inputs.all[input];
+        let state = &self.nodes[node].state;
+        let decided = self.model.decide(self.reader, *channel, state, given);
         let taken = decided.and_then(|decision| match decision {
             Decision::Rejected(_) => Ok(None),
             Decision::Accepted { state, commands } => {
-                let shown = self.machine.show(&state)?;
+                let shown = self.model.show(self.reader, &state)?;
                 Ok(Some((state, shown, commands)))
             }
         });
         let (state, shown, commands) = match taken {
             Ok(Some(taken)) => taken,
-            Ok(None) => return Ok(()),
+            Ok(None) => return Ok(node),
             Err(why) => {
                 self.gap.get_or_insert(why);
-                return Ok(());
+                return Ok(node);
             }
         };
-        self.steps += 1;
         let edge = Edge {
             node,
             input,
@@ -235,17 +280,53 @@ impl Searcher<'_, '_, '_> {
         let same = same.copied().find(|&i| self.nodes[i].state == state);
         let to = same.unwrap_or(self.nodes.len());
         (self.graph).update(format!("{} {} {to}\n", edge.node, edge.input));
-        if same.is_some() {
-            return Ok(());
-        }
-        if self.nodes.len() >= states {
+        if same.is_none() && self.nodes.len() >= states {
             return Err(Stop::States);
         }
-        if self.text > TEXT {
+        if same.is_none() && self.text > TEXT.max(states.saturating_mul(TEXT_OF_ONE)) {
             return Err(Stop::Size);
         }
-        self.reach(state, shown, Some(edge));
-        Ok(())
+        self.steps.push(Move {
+            from: edge.node,
+            input: edge.input,
+            commands: edge.commands.clone(),
+            to,
+        });
+        if same.is_none() {
+            self.reach(state, shown, Some(edge));
+        }
+        Ok(to)
+    }
+
+    /// No input led from this node to another one. That is a fault, unless
+    /// nothing more has to happen there.
+    fn ends(&mut self, node: usize) {
+        // an input that no term decides may lead on
+        if self.gap.is_some() {
+            return;
+        }
+        for (i, property) in self.properties.iter().enumerate() {
+            let Rule::GoesOn = property.rule else {
+                continue;
+            };
+            let Explored::System(system) = self.model else {
+                continue;
+            };
+            let done = system.done(self.reader, &self.nodes[node].state);
+            let Node { shown, from, .. } = &self.nodes[node];
+            let found = match done.as_bool() {
+                Some(true) => continue,
+                Some(false) if self.exhaustive => {
+                    Finding::Counterexample(self.way(shown, from.as_ref()))
+                }
+                Some(false) => Finding::Inconclusive(format!(
+                    "no value that was tried leads on from `{}`",
+                    Shown(shown)
+                )),
+                None => Finding::Unsupported(undecided(&done, property.at)),
+            };
+            self.found(i, found);
+        }
     }
 
     fn reach(&mut self, state: Term, shown: Term, from: Option<Edge>) {
@@ -273,31 +354,35 @@ impl Searcher<'_, '_, '_> {
                 continue;
             }
             let holds = match (&property.rule, edge) {
-                (Rule::Always(holds), _) if of_state => {
-                    self.reader.holds(holds, vec![shown.clone()])
-                }
+                (Rule::Always(ways), _) if of_state => is_like(self.reader, ways, shown),
                 (Rule::Each(holds), Some(edge)) if !of_state => {
                     let given = asked(property, &self.taken(shown, edge));
                     self.reader.holds(holds, given)
                 }
                 _ => continue,
             };
-            match holds.as_bool() {
-                Some(true) => {}
-                Some(false) => {
-                    self.findings[i] = Some(Finding::Counterexample(self.way(shown, edge)));
-                }
-                None => {
-                    let why = undecided(&holds, property.at);
-                    self.findings[i].get_or_insert(Finding::Unsupported(why));
-                }
-            }
+            let found = match holds.as_bool() {
+                Some(true) => continue,
+                Some(false) => Finding::Counterexample(self.way(shown, edge)),
+                None => Finding::Unsupported(undecided(&holds, property.at)),
+            };
+            self.found(i, found);
+        }
+    }
+
+    /// Keeps a counterexample over anything else, and else what came first.
+    fn found(&mut self, property: usize, finding: Finding) {
+        let known = &mut self.findings[property];
+        match (&known, &finding) {
+            (Some(Finding::Counterexample(_)), _) => {}
+            (Some(_), Finding::Counterexample(_)) | (None, _) => *known = Some(finding),
+            (Some(_), _) => {}
         }
     }
 
     /// A step to a state that shows `after`.
     fn taken(&self, after: &Term, edge: &Edge) -> Occurrence {
-        let (channel, input) = &self.inputs[edge.input];
+        let (channel, input) = &self.inputs.all[edge.input];
         Occurrence {
             channel: *channel,
             input: input.clone(),
@@ -322,7 +407,7 @@ impl Searcher<'_, '_, '_> {
     }
 
     /// What is known of the properties without a finding of their own.
-    fn rest(&mut self, stop: Stop, states: usize, inputs: &Inputs) -> Finding {
+    fn rest(&mut self, stop: Stop, states: usize) -> Finding {
         if let Some(why) = self.gap.take() {
             return Finding::Unsupported(why);
         }
@@ -331,9 +416,10 @@ impl Searcher<'_, '_, '_> {
             return Finding::Inconclusive(what);
         }
         if stop == Stop::Size {
-            let what = "the states grow too large to keep them all: give a `max_depth`";
+            let what = "the states are too large to keep them all: raise `max_states` for more room, or give a `max_depth`";
             return Finding::Inconclusive(what.into());
         }
+        let inputs = &self.inputs;
         if !inputs.missing.is_empty() {
             let what = format!(
                 "nothing says which values to try for `{}`: `event_domain` gives them to a field of a record",
@@ -357,22 +443,13 @@ impl Searcher<'_, '_, '_> {
 
 /// What a property of a step gets of it.
 pub fn asked(property: &Property, step: &Occurrence) -> Vec<Term> {
-    let con = Con {
-        module: property.module.clone(),
-        ty: "Input".into(),
-        name: match step.channel {
-            Channel::Event => "Event".into(),
-            Channel::Completion => "Completion".into(),
-        },
-        at: Place::default(),
-    };
     let commands = match &step.answer {
         Answer::Accepted(commands) => commands.clone(),
         _ => Vec::new(),
     };
     vec![
         step.before.clone(),
-        Term::Con(con, vec![step.input.clone()]),
+        given(&property.module, step.channel, step.input.clone()),
         step.after.clone(),
         Term::List(commands),
     ]

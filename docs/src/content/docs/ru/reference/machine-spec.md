@@ -1,6 +1,6 @@
 ---
 title: "Спецификации автоматов"
-source_hash: "89e5993dba85f1bf"
+source_hash: "715105bca6d862ad"
 ---
 
 Блок `spec` говорит, что должен делать [автомат](../machine/), отдельно от
@@ -86,11 +86,11 @@ spec UploadRules for Upload {
 
 `as first` даёт команде имя, а `complete first` сообщает, что с ней стало.
 Результат должен быть из тех, что `completion` объявляет для этой команды. Судьба
-команды решена, когда автомат принял её результат и других не ждёт. Она решена и
-тогда, когда автомат просит ту же команду снова, а перед этим принял результат
-прежней или перестал его ждать. Результат такой команды — запоздалый: сценарий
-отвергает его до того, как его увидит автомат, и это можно проверить через
-`expect rejected`.
+команды решена, когда автомат принял её результат и других не ждёт. Решает её и
+шаг, который просит ту же команду снова, если этот самый шаг принял результат
+прежней или если состояние до него результатов не принимало. Результат такой
+команды — запоздалый: сценарий отвергает его до того, как его увидит автомат, и
+это можно проверить через `expect rejected`.
 
 ## Инварианты
 
@@ -116,6 +116,7 @@ UploadRules in App.UploadRules
   bounded   all bytes are committed
   20 states, 51 steps, the furthest state 5 from the start
   `Append.count` was only 1, 2
+  assumed: any outcome of any command may come in any state
 
 2 passed, 1 failed
 ```
@@ -149,6 +150,200 @@ UploadRules in App.UploadRules
 настоящие значения в `event_domain`. Он нужен и для [GADT](../gadts/), где не
 каждый конструктор подходит к каждому типу.
 
+## Автомат среди других
+
+Автомат решает по одному входу за раз. Что и когда до него дойдёт, зависит от
+того, что его окружает: ответ может опоздать, прийти дважды или не прийти.
+`Machine.System` соединяет автомат с этими частями. Всё, что может случиться
+следующим, — действия, а `step` говорит, как действие меняет каждую часть:
+
+```flick
+module App.Line exposing (Action(..), Note(..), line)
+
+import App.Upload as Upload exposing (Completion(..), Phase(..))
+import Machine exposing (Decision(..), Refusal(..))
+import Machine.System as System exposing (System)
+
+/// The client publishes, the answer to it arrives, or an old one does again.
+type Action = Publish | Refused | Repeated
+
+type Note = Sent Int | Stale Int
+
+type alias World = { client : Upload.State; issued : Int; copy : Bool }
+
+step : World -> Action -> Decision World Note Unit
+let step world action =
+  match action with
+  | Publish ->
+    match Upload.step world.client Upload.Publish with
+    | Accepted client _ when world.issued < 2 ->
+      Accepted { client; issued = world.issued + 1; copy = world.copy } [Sent (world.issued + 1)]
+    | _ -> Rejected Unhandled
+  | Refused ->
+    match Upload.complete world.client CommitRejected with
+    | Accepted client _ -> Accepted { ...world; client; copy = world.issued == 1 } []
+    | Rejected _ -> Rejected Unhandled
+  // the answer is of the first attempt, and the client looks at that
+  | Repeated when world.copy -> Accepted { ...world; copy = false } [Stale 1]
+  | Repeated -> Rejected Unhandled
+
+sealed : Upload.State
+let sealed =
+  match Upload.step Upload.initial (Upload.Append { count = 2 }) with
+  | Accepted full _ ->
+    match Upload.step full Upload.Seal with
+    | Accepted next _ -> next
+    | Rejected _ -> full
+  | Rejected _ -> Upload.initial
+
+line : System World Action Note Unit { phase : Phase; issued : Int }
+let line =
+  System.make {
+    initial = { client = sealed; issued = 0; copy = false }
+    step
+    observe = fun world -> {
+      phase = (Upload.observe world.client).phase
+      issued = world.issued
+    }
+    done = (_.issued == 2)
+  }
+```
+
+`step` вызывает `step` и `complete` из модуля самого автомата, поэтому правила
+не пишутся второй раз. Действие, которое сейчас невозможно, он отклоняет. Что
+ещё сделало действие, например ответ, которого никто не ждал, попадает в его
+команды. `done` верно в состоянии, где больше ничего не должно случиться.
+
+Систему в спецификации называет `adapter`. Это первое предложение блока:
+
+```flick
+module App.LineRules exposing (LineRules)
+
+import App.Line as Line
+import App.Upload as Upload
+import Machine.Spec exposing (plugin spec)
+
+spec LineRules for Upload {
+  adapter Line.line
+
+  scenario "a copy of the first answer" {
+    start
+    send Publish
+    send Refused
+    send Publish
+    send Repeated
+    expect commands [Stale 1]
+    expect phase Publishing
+  }
+
+  invariant "two attempts" on state = state.issued <= 2
+}
+```
+
+| В спецификации | Откуда имена |
+| - | - |
+| `send`, `expect commands`, `Denied причина`, `event_domain` | из системы: её действия, команды и причины |
+| `expect phase` | из автомата. Его `phase` показывает `observe` системы |
+| `state`, `before`, `after` | то, что показывает система |
+
+`complete` здесь не пишут: результат команды — это действие системы. `flick spec
+verify` даёт каждое действие в каждом состоянии, то есть пробует любой порядок, в
+котором они могут случиться, и проверяет ещё одно свойство. `no deadlock`
+нарушено там, где `done` неверно и ни одно действие не ведёт в другое состояние.
+Принятое действие, которое ничего не меняет, не считается.
+
+Поиск ничего не говорит о том, чего в системе нет. Действие, которого вы не
+написали, например потеря сообщения, не проверяется. Канал на два сообщения —
+правило системы: когда он полон, действие отклоняется. `max_states` —
+ограничение поиска, и ответом тогда будет `unknown`.
+
+В [`examples/verified-upload`](https://github.com/bondiano/flick-lang/tree/main/examples/verified-upload)
+один клиент держит обещание во всех 26 состояниях, а другой принимает ответ на
+прошлую попытку и нарушает его после пяти действий.
+
+## Что должно случиться в конце концов
+
+Инвариант говорит, что ничего плохого не происходит. То, что хорошее всё-таки
+случится, — условие `temporal`. Оно относится к целому прогону, а прогон не
+кончается: если программа больше ничего не делает, последнее состояние длится
+вечно.
+
+```flick
+module App.LineEnds exposing (LineEnds)
+
+import App.Line as Line
+import App.Upload as Upload
+import Machine.Spec exposing (plugin spec)
+
+spec LineEnds for Upload {
+  adapter Line.line
+
+  temporal "an attempt ends" = phase Publishing leads_to phase Sealed
+  temporal "all attempts are made" = eventually state.issued == 2
+
+  fairness weak Publish
+  fairness weak Refused
+}
+```
+
+| Условие | Когда верно |
+| - | - |
+| `always P` | каждое состояние такое, как в `P`; то же, что `invariant` |
+| `eventually P` | каждый прогон приходит в состояние `P` |
+| `P leads_to Q` | после каждого состояния `P` прогон приходит в состояние `Q`, сразу или позже |
+
+`P` — это `phase Sealed`, условие на `state` или несколько таких условий через
+`or`. Вкладывать эти три формы друг в друга нельзя.
+
+### Что считать справедливым
+
+Программа может остановиться где угодно: никто не нажимает кнопку, сервер
+молчит. Поэтому прогон может остановиться в любом состоянии, и обещать можно
+немногое. Предложение `fairness` обещает, что действие не откладывается вечно:
+
+| Предложение | Действие случится, если оно возможно |
+| - | - |
+| `fairness weak Refused` | всё время, начиная с какого-то состояния |
+| `fairness strong Refused` | снова и снова, пусть и с перерывами |
+
+Без второго предложения из примера ответ может не прийти никогда:
+
+```text
+LineEnds in App.LineEnds
+  FAIL      an attempt ends
+        src/App/LineEnds.fl:10:3: a run never comes there
+        1. Publish: Sealed { issued = 0 } -> Publishing { issued = 1 }, emits [Sent 1]
+        and nothing more happens
+        `Publish` cannot happen after 1
+```
+
+Каждое предложение — отдельное обещание. Если ответы доставляются, это ещё не
+значит, что кто-то их пишет. Когда это два действия, нужны два предложения.
+
+У действия со значениями их указывают в предложении. `fairness weak Send _`
+обещает, что случится какой-нибудь `Send`, пусть и каждый раз один и тот же.
+`fairness weak Send 1` обещает именно этот. Конструктор среди значений — имя из
+ваших модулей: `Send Wire.First`.
+
+Действие случилось, если оно изменило состояние или дало команды. Принятое
+действие без того и другого не отличить от покоя, а отклонённое — вообще не шаг
+прогона. У автомата без `adapter` в `fairness` можно назвать только события:
+результаты команд относятся к системе.
+
+### Что нашла проверка
+
+Шаги до слова `and` случаются один раз, а дальше сказано, что длится вечно:
+`nothing more happens` (больше ничего) или `3 to 5 again and again` (шаги с 3 по 5
+снова и снова). Следующие строки объясняют для каждого предложения `fairness`,
+почему прогон его не нарушает.
+
+| Слово | Значит |
+| - | - |
+| `verified` | поиск видел все прогоны |
+| `bounded` | то же, но со значениями из `event_domain` |
+| `vacuous` | ни одно состояние не похоже на `P` из `P leads_to Q`, и условие ничего не говорит. Проверка не пройдена |
+| `unknown` | поиск остановился на `max_depth` или `max_states`, либо ответ зависит от значения, которое не пробовали |
+
 ## Числа
 
 Автомат считает так же, как программа: его `Int` переполняется по кругу. Условие
@@ -161,9 +356,9 @@ UploadRules in App.UploadRules
 | Команда | Что делает |
 | - | - |
 | `flick spec test [имена]` | прогоняет сценарии названных спецификаций или всех в проекте |
-| `flick spec verify [имена]` | ищет состояние или шаг, нарушающие инвариант |
+| `flick spec verify [имена]` | ищет состояние или шаг, нарушающие инвариант, и прогон, нарушающий условие `temporal` |
 | `flick spec trace <файл>` | сверяет [запись программы](#как-сверить-записанный-прогон) с её автоматом |
-| `flick spec replay <файл>` | проверяет, что записанное командой `verify --json` или `trace --json` всё ещё верно |
+| `flick spec replay <файл>` | проверяет, что записанное командой `verify --json` или `trace --json` всё ещё верно и этого достаточно |
 | `flick spec check [имена]` | перечисляет код автоматов, который нельзя проверить, и ничего не прогоняет |
 
 Для непройденного сценария видны его строка и все входы до неё:
@@ -180,18 +375,22 @@ UploadRules in App.UploadRules
 1 passed, 1 failed
 ```
 
-Код выхода — 0, если прошло всё, 1, если что-то не прошло, и 2, если проект не
-компилируется или такой спецификации в нём нет.
+| Код выхода | Значит |
+| - | - |
+| 0 | прошло всё, что требовалось |
+| 1 | что-то не прошло, осталось неизвестным, [не проверено](#что-требовать-в-ci) или стало другим |
+| 2 | проект не компилируется, такой спецификации в нём нет или файл нельзя прочитать |
 
 ## Как сохранить найденное
 
-`flick spec verify --json > found.json` пишет запись о каждом инварианте, а
+`flick spec verify --json > found.json` пишет запись о каждом условии, а
 `flick spec trace --json` — о записанном прогоне. Код выхода тот же, что и без
 `--json`. В записи две части:
 
 - `claim` говорит, о чём она: отпечатки автомата и условия, версия их смысла и
   допущения. Перенос и переименование кода отпечатков не меняют, а правка
-  охраны, вспомогательной функции или условия — меняет.
+  охраны, вспомогательной функции или условия — меняет. Для условия `temporal`
+  там есть и каждое предложение `fairness`.
 - `evidence` говорит, что было сделано. Это определяет поле `kind`:
 
 | `kind` | Что внутри |
@@ -199,20 +398,76 @@ UploadRules in App.UploadRules
 | `finite-graph` | размер и отпечаток состояний и шагов; других состояний нет |
 | `bounded-search` | то же, `max-depth`, если поиск остановила эта граница, и значения, которые получили поля из `sampled` |
 | `counterexample` | каждый шаг: номер, вход, переход, команды, состояние до и после |
+| `lasso` | шаги прогона, который нарушает условие `temporal`, номер первого из повторяющихся шагов в `again` и то, почему не нарушено каждое предложение `fairness` |
+| `vacuous` | размер поиска, который не нашёл состояния, где условие начинается |
 | `inconclusive`, `unsupported`, `error` | почему ничего не известно |
 | `trace`, `partial-trace`, `divergence` | что показывает [записанный прогон](#как-сверить-записанный-прогон) и кто его записал |
 
 Поля «проверка прошла» нет: в файле может быть написано что угодно.
 `flick spec replay found.json` сверяет `claim` с нынешним проектом и повторяет
 проверку: проходит шаги контрпримера или повторяет поиск. О записи команда пишет
-`same` или называет, что не совпало. Спецификация, которую не удалось прочитать,
-попадает в файле в `unread`, и такой файл `replay` не пропускает. Файл другой
-версии, с неизвестным полем или с противоречивыми частями команда отвергает с
-кодом выхода 2.
+`same` или называет, что не совпало. Нарушение, которое осталось на месте, — тоже
+`same`, но проверка с ним не пройдена. Не проходит и спецификация, которую не
+удалось прочитать: файл называет её в `unread`. Файл другой версии, с неизвестным
+полем или с противоречивыми частями она отвергает с кодом выхода 2. Все поля
+описывает [JSON Schema](https://flick-lang.dev/schemas/evidence-v1.json).
 
 Поиск исходит из того, что любой результат любой команды может прийти в любом
 состоянии: об этом говорит `any-completion-any-time`. Поэтому контрпримеру может
-быть нужен результат, который там никогда не приходит.
+быть нужен результат, который там никогда не приходит. В
+[системе](#автомат-среди-других) случаются только её действия, и допущение другое:
+`actions-tell-all`.
+
+## Что требовать в CI
+
+Условие проходит с ответом `verified` или `bounded`. С `--require finite` годится
+только `verified`. `--policy` берёт файл, где это сказано для каждого условия
+спецификации:
+
+```toml
+[UploadSafety]
+resolution = "finite"
+"no deadlock" = "bounded"
+"one outstanding commit" = { require = "finite", states = 26 }
+```
+
+| Требование | С чем условие проходит |
+| - | - |
+| `"bounded"` | поиск ничего не нашёл в своих границах или был полным |
+| `"finite"` | каждый вход был подан в каждом состоянии |
+| `{ require = "finite", states = 26 }` | то же, и состояний не меньше 26. Если уменьшить `max_depth`, убрать значения из `event_domain` или действие системы, их станет меньше |
+
+Условию, которого в файле нет, нужно то, что сказано в `--require`. Условие из
+файла должно быть проверено. Если его больше нет или его спецификация не названа
+в команде, оно получает ответ `missing`, и команда завершается с ошибкой.
+`vacuous`, `unknown` и `error` не проходят никогда. С `--policy` или `--require`
+не проходит и проект без спецификаций.
+
+Таблица относится к каждой спецификации с этим именем, и каждой нужны все её
+условия. `["Shop.Rules.UploadSafety"]` относится только к спецификации этого
+модуля и важнее таблицы с коротким именем.
+
+В GitHub Actions:
+
+```yaml
+- uses: actions/checkout@v7
+- uses: bondiano/flick-lang@main # pin the tag of a release that has the action
+- run: flick spec test
+- run: flick spec verify UploadSafety --policy spec-policy.toml --json > evidence.json
+- uses: actions/upload-artifact@v7
+  if: always()
+  with:
+    name: evidence
+    path: evidence.json
+```
+
+Тот, кто смотрит изменение, может взять файл и проверить его у себя:
+
+```sh
+flick spec replay evidence.json --policy spec-policy.toml
+```
+
+Ни `replay`, ни `trace`, ни остальные команды ничего из программы не запускают.
 
 ## Как сверить записанный прогон
 
@@ -260,7 +515,7 @@ let publish turn attempt = Trace.line (Sent { turn; command = 2; attempt })
 | - | - |
 | `Turn` | программа приняла решение о событии или результате. В строке видимая часть нового состояния и команды по порядку либо причина отказа |
 | `Sent` | команда сейчас будет выполнена. `attempt` — имя, которого нет у других попыток |
-| `Late` | пришёл результат попытки, у которой он уже есть. Автомат его не получает |
+| `Late` | пришёл результат попытки, от которой автомат его больше не ждёт. Автомат его не получает |
 | `Gap` | здесь чего-то не хватает, с причиной |
 | `End` | запись полна. В строке число ходов и число строк между первой и этой |
 

@@ -70,15 +70,30 @@ out of a terminal state, an unknown state, event or field, a missing clause.
 | The machine of a spec | The `machine` block of the state type, when the spec has the very `model` of the block: the same code over the same values. Another model of these states, as one by `Machine.map_view`, has no rules to read, and the command refuses it. The type of the completions must be that of the machine: `of_model` cannot tie it, as `Model` has none. | #926 |
 | States that are one | Equal terms of the whole state, not of what `observe` shows. The text of a state only finds the ones to compare. | #926 |
 | `verified` | No limit was met, no code was unknown, and every field had all values of its type. The values are listed for `Bool`, `Unit`, tuples, closed records and types that do not hold themselves. A constructor that fixes an argument of its type is not listed: the field needs a domain. The constructors of a type that hides them are listed too: more values than there are cannot hide a fault. | #926 |
-| Limits of a search | `max_states`, 10000 by itself; ten million characters of states; 1000 values of a field and as many combinations for an input; values of 110 levels, as in a file. Past one of them the answer is not known. | #926 |
-| Completions in a search | Each in every state, with no regard to the commands that were asked for. What holds then, holds for those that do arrive; a counterexample may need an environment that never is. Models of an environment are not in a spec yet. | #926, #2426 |
+| Limits of a search | `max_states`, 10000 by itself; ten million characters of states, or 300 for each of `max_states` when that is more; 1000 values of a field and as many combinations for an input; values of 110 levels, as in a file. Past one of them the answer is not known. | #926 |
+| Completions in a search | Each in every state, with no regard to the commands that were asked for. What holds then, holds for those that do arrive; a counterexample may need an environment that never is. | #926 |
+| A machine and what is around it | One value, `Machine.System`, that the package labels with `@label system`: a world, and a pure `step` over a closed type of actions. The author writes who may act and what may arrive, and calls the machine for its decisions, so no rule is written twice. The spec names it with `adapter`. It has no phases of its own to list rules by, so its code is read on the values of each state. | #2417 §3, #2426 |
+| What identifies a system | A digest of its own beside that of the machine. A system that calls no code of the machine is refused, since a finding would say nothing of it. | #2426, #2431 |
+| `no deadlock` | A state where `done` does not hold and every action is refused or leads back to it. With values that were not tried it stays `unknown`. | #2426 |
+| Conditions of a run | `always P`, `eventually P` and `P leads_to Q`, that is `□(P ⇒ ◇Q)`, over every run without an end. They do not nest. A side is `phase X`, a condition on `state`, or some of them with `or`: the type checker sees a list of phases and functions, so a mistake stands where it was made. | #2427 |
+| Rest | A run may stop in any state and stay in it, as `[][Next]_vars` allows. So nothing that happens is certain without a clause, and a terminal state needs no rule of its own. | #2427, #2429 |
+| What `vars` is | The whole state and all commands so far. A step that leaves the state and has no command cannot be told from rest: it neither keeps a promise nor counts as possible. One with the same command as before is a new occurrence. Refused inputs are no steps. | #2427 |
+| `fairness` | A pattern for inputs. `weak` and `strong` are `WF_vars` and `SF_vars` of the action that some input like it is taken, so `Send _` is one promise for the family and `Send 1` one for a member. Each clause is in the claim with its own digest. Only an action that the author wrote can be fair, and nothing is derived from a row of effects. | #2427 |
+| The search for a run | The usual method for strong fairness: the parts of the graph outside `Q` in which each state leads to each other one, without the states where a strong promise would be broken, and again. It gives the shorter of the first fair circle and the first state to rest in. | #2428 |
+| What is found | A `lasso`: steps, the number of the first that repeats, and for each clause the step that keeps it or the state in which it cannot. Before it is shown it is checked from the initial state by decisions alone, without the graph; `replay` does the same with a file. | #2428 |
+| Promises that exclude each other | Cannot be written. A clause is about one action of the system, so every run that has begun can go on without breaking one. A test checks this on random graphs. | #2428 |
+| `vacuous` | No state is like `P`, in a search that saw all. It does not pass. | #2427, #2428 |
+| A search with a limit | It shows a run that breaks a condition when each step and each `cannot` in it is known. It never says that a run comes somewhere: past `max_depth` one may go on. With values that were not tried, a clause for another action is still judged. | #2428 |
 | What a file establishes | Its kind of evidence, with no field for success. A reader checks the form and what contradicts itself; only a replay on the project shows that it is true. Inputs of a file are checked against their types before the machine gets them. | #2431 |
+| What has to pass | `bounded` evidence, or what `--require` and the file of `--policy` say. The file names conditions of a spec, and each of them has to be checked: a condition that was removed, or left out of the command, is a failure. `states` is the one number for the scope of a search, since a lower limit, a shorter domain and a machine with fewer actions all reach fewer. | #2440 |
+| A violation in a file | `replay` says that it is still the same, and does not pass. So a job that only replays a file cannot be green with a violation in it. | #2440 |
+| The form of a file | `docs/public/schemas/evidence-v1.json`. A file with every kind of evidence is kept in the tests, and a reader of version 1 has to take it unchanged. | #2440 |
 | Identity of a property | A digest of the term that its condition gives for unknown values, so names and layout are no part of it and helpers are. A condition that no such term says, as one with a pattern of a list, has the digest of its whole spec. | #2431 |
 | A machine of a package | Only after `publish model`; the command names what is missing. | #925 |
 | What a program records | What it knows where it decides: the input, its answer, the view and commands, each try of a command by a name of its own. Values are text as `show` writes it, so any language can record, and a reader checks them against the types of the machine. `Machine.Trace` has the types; the format is versioned JSON lines. | #927 |
 | A program and its machine | Compared line by line up to the first difference. A gap, a hidden value or a missing end is not a difference, but it takes away `conforms`. The digest is the one of the machine the program was written against; with another one nothing is compared. | #927 |
-| What a record cannot say | Whether a state was stored or a command had an effect, and what the adapter left out. The assumption `adapter-tells-all` is in each claim, and the attempts that no outcome settles are listed. `End` counts the lines, so one that was lost on the way shows. A record without a turn shows nothing. |
-| Two attempts of one command | The rule of a scenario says when an attempt is settled. While the same command, sent or not, waits for its first outcome, a second outcome of an attempt may be the one it waits for: the answer is `partial`. | #927 | #927, #1899, #1900 |
+| What a record cannot say | Whether a state was stored or a command had an effect, and what the adapter left out. The assumption `adapter-tells-all` is in each claim, and the attempts that no outcome settles are listed. `End` counts the lines, so one that was lost on the way shows. A record without a turn shows nothing. | #927 |
+| Two attempts of one command | The rule of a scenario says when an attempt is settled. While the same command, sent or not, waits for its first outcome, a second outcome of an attempt may be the one it waits for: the answer is `partial`. | #927, #1899, #1900 |
 
 ## Expressions
 
@@ -152,8 +167,25 @@ name: it knows no such clause.
 - `examples/traced-upload`: an uploader with rules of its own, a real file, a
   rename that times out and its late answer. It records the same run on the VM,
   JS and Go.
+- `flick-core/tests/compiler/systems.rs`: the client of `examples/verified-upload`
+  against a transcription of the TLA+ module of #2429, state by state and step
+  by step, for the client that is right and the one that is not; a channel with
+  two orders, late and repeated answers and no room; a journal with a conflict;
+  states that are a deadlock and those that only look like one.
+- `flick-explore/src/runs/tests.rs`: 4,000 small random graphs with promises,
+  against every set of states and edges that a run can come to for ever.
+- `flick-core/tests/compiler/waits.rs`: the four sets of promises of #2429 with
+  the verdicts of TLC 1.8.0; weak against strong, a family against a member,
+  steps that change nothing, limits, what makes a claim stale, and changed files
+  that a replay refuses.
+- `tests/check/projects/machine/src/App/Rules.fl`: where a wrong name, field,
+  effect or value of a clause is shown.
 - `flick/tests/cli/spec_command.rs`: the command on a machine of a package, and
   specs of what is not the machine of a block.
+- `flick/tests/cli/spec_system.rs`: the command on that example.
+- `flick/tests/cli/spec_policy.rs`: a search that got smaller, a condition that is
+  gone, an empty selection and a violation in a file do not pass; the schema
+  describes each kind of evidence and what the commands write.
 - `flick/tests/cli/spec_trace.rs`: the record of that uploader, as it is, with a
   changed input, cut off, and for another machine.
 
@@ -172,6 +204,18 @@ of 11):
 The rest of the module's JS is `model`, `paths` and `State$machine`. Each is
 marked pure, so a bundler drops those that nothing uses. No tool that checks
 a machine is part of a build.
+
+`flick spec` in a release build, on 2026-12-30 (x86-64 Linux, median of 7). `check`
+reads the project and searches nothing, so the rest is the search:
+
+| | `check` | `verify --json` | `replay` | File |
+| - | - | - | - | - |
+| `examples/verified-upload`: three specs of 26, 26 and 23 states | 660 ms | 667 ms | 714 ms | 36 kB |
+| a machine with 18,522 states and 44,541 steps, two invariants and one `leads_to` | 583 ms | 2,113 ms | 2,012 ms | 3 kB |
+
+A replay repeats the search, except for a counterexample, whose steps it walks. The
+file grows with the counterexamples and not with the states. The most memory was
+341 MB.
 
 ## Reference model and Lean
 

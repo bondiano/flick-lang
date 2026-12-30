@@ -1,0 +1,45 @@
+/// A gate that opens and shuts, and two letters that go through it.
+module App.Turns exposing (Action(..), Letter(..), turns)
+
+import App.Upload as Upload
+import Machine exposing (Decision(..), Refusal(..))
+import Machine.System as System exposing (System)
+
+type Letter = First | Second
+
+type Action =
+  | Flip
+  | Send Letter
+  /// It says something each time and leaves all as it is.
+  | Report
+  /// It does nothing at all.
+  | Rest
+
+type alias World = { upload : Upload.State; open : Bool; first : Bool; second : Bool }
+
+type alias View = { phase : Upload.Phase; open : Bool; first : Bool; second : Bool }
+
+step : World -> Action -> Decision World Int Unit
+let step world action =
+  match action with
+  | Flip -> Accepted { ...world; open = not world.open } []
+  | Send First when world.open && not world.first -> Accepted { ...world; first = true } []
+  // another copy of it may follow
+  | Send Second when world.open -> Accepted { ...world; second = true } [2]
+  | Report -> Accepted world [0]
+  | Rest -> Accepted world []
+  | _ -> Rejected Unhandled
+
+turns : System World Action Int Unit View
+let turns =
+  System.make {
+    initial = { upload = Upload.initial; open = false; first = false; second = false }
+    step
+    observe = fun world -> {
+      phase = (Upload.observe world.upload).phase
+      open = world.open
+      first = world.first
+      second = world.second
+    }
+    done = fun world -> world.first && world.second
+  }

@@ -1,6 +1,7 @@
 /// What a machine must do, written apart from its rules: scenarios with what
 /// they expect, conditions that hold in every state and at every step, and
-/// how far to search for a state that breaks one. A `spec` block keeps this
+/// what no run puts off for ever, and how far to search for a state or a run
+/// that breaks one. A `spec` block keeps this
 /// as one value for `flick spec`. A program has no use for it, and nothing
 /// here runs a machine.
 module Machine.Spec exposing (
@@ -8,16 +9,23 @@ module Machine.Spec exposing (
   Checked,
   Domain,
   Expected(..),
+  Fair(..),
   Input(..),
   Property(..),
   Scenario(..),
   Search(..),
   Step(..),
+  Where(..),
   domain,
+  model_of,
   of_model,
+  of_state,
+  of_step,
+  of_system,
 )
 
 import Machine
+import Machine.System exposing (System(..))
 
 /// What a step takes in: a request of a caller, or what became of a command.
 type Input event completion = Event event | Completion completion
@@ -44,13 +52,32 @@ type Step event completion command reason view phase =
 type Scenario event completion command reason view phase =
   | Scenario String (List (Step event completion command reason view phase))
 
-/// A condition by its name.
-type Property event completion command view =
-  /// It holds in the first state and in every state after it.
-  | Always String (view -> Bool)
+/// What a state is like.
+type Where view phase =
+  /// The machine is in this phase.
+  | In phase
+  /// This holds of what is shown.
+  | Such (view -> Bool)
+
+/// A condition by its name. A state is like a list when it is like one of it.
+type Property event completion command view phase =
+  /// The first state and every state after it are like this.
+  | Always String (List (Where view phase))
   /// It holds of every accepted input, with the state before it, the state
   /// after it and the commands.
   | Each String (view -> Input event completion -> view -> List command -> Bool)
+  /// Every run comes to a state like this.
+  | Eventually String (List (Where view phase))
+  /// A run that comes to a state like the first comes to one like the second,
+  /// then or later.
+  | LeadsTo String (List (Where view phase)) (List (Where view phase))
+
+/// Inputs that no run puts off for ever, with what the spec calls them.
+type Fair event completion =
+  /// A run takes one of them when from some state on one can always be taken.
+  | Weak String (Input event completion -> Bool)
+  /// A run takes one of them when one can be taken again and again.
+  | Strong String (Input event completion -> Bool)
 
 /// The values a search tries for a field of an input.
 type Domain field = Domain String String (List field)
@@ -63,13 +90,17 @@ type Search domains =
     domains : domains
   }
 
-/// A spec as `flick spec` reads it.
+/// A spec as `flick spec` reads it. `machine` is the state of the machine it
+/// is for, and `state` that of the model it is checked on, which is a system
+/// when `done` is there.
 @label spec
-type Checked state event completion command reason view phase domains =
+type Checked machine state event completion command reason view phase domains =
   | Checked {
     model : Machine.Model state event command reason view
+    done : Option (state -> Bool)
     scenarios : List (Scenario event completion command reason view phase)
-    properties : List (Property event completion command view)
+    properties : List (Property event completion command view phase)
+    fairness : List (Fair event completion)
     search : Search domains
   }
 
@@ -77,10 +108,54 @@ type Checked state event completion command reason view phase domains =
 of_model :
   Machine.Model state event command reason { phase : phase | data } ->
   List (Scenario event completion command reason { phase : phase | data } phase) ->
-  List (Property event completion command { phase : phase | data }) ->
+  (
+    List (Property event completion command { phase : phase | data } phase),
+    List (Fair event completion),
+  ) ->
   Search domains ->
-  Checked state event completion command reason { phase : phase | data } phase domains
-let of_model model scenarios properties search = Checked { model; scenarios; properties; search }
+  Checked state state event completion command reason { phase : phase | data } phase domains
+let of_model model scenarios (properties, fairness) search =
+  Checked { model; done = None; scenarios; properties; fairness; search }
+
+/// The spec of a machine as a part of a system, which shows the phase of the
+/// machine.
+of_system :
+  (
+    Machine.Model machine event asked refusal { phase : phase | data },
+    System state action command reason { phase : phase | shown },
+  ) ->
+  List (Scenario action Never command reason { phase : phase | shown } phase) ->
+  (List (Property action Never command { phase : phase | shown } phase), List (Fair action Never)) ->
+  Search domains ->
+  Checked machine state action Never command reason { phase : phase | shown } phase domains
+let of_system (_, System system) scenarios (properties, fairness) search =
+  Checked {
+    model = system.model
+    done = Some system.done
+    scenarios
+    properties
+    fairness
+    search
+  }
+
+/// The model that the spec of a machine in a system is checked on.
+model_of : System state action command reason view -> Machine.Model state action command reason view
+let model_of (System system) = system.model
+
+/// A condition on what `model` shows. The model says which fields that has.
+of_state : Machine.Model state event command reason view -> (view -> Bool) -> view -> Bool
+let of_state _model holds = holds
+
+/// A condition on a step of `model`.
+of_step :
+  Machine.Model state event command reason view ->
+  (view -> Input event completion -> view -> List command -> Bool) ->
+  view ->
+  Input event completion ->
+  view ->
+  List command ->
+  Bool
+let of_step _model holds = holds
 
 /// The values of the field `field` of the input `input`. `typed` ties them to
 /// the type of the field and is never called.

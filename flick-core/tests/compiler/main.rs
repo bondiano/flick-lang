@@ -33,6 +33,10 @@ pub mod source_package_layout;
 #[cfg(feature = "native-project")]
 pub mod specs;
 #[cfg(feature = "native-project")]
+pub mod systems;
+#[cfg(feature = "native-project")]
 pub mod traces;
 pub mod vm_graphics;
 pub mod vm_graphics_commands;
+#[cfg(feature = "native-project")]
+pub mod waits;

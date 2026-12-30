@@ -85,10 +85,10 @@ line that does not pass ends the scenario.
 `as first` names a command, and `complete first` reports what became of it. The
 result must be one that `completion` declares for that command. The command is
 settled once the machine has accepted a result of it and waits for no other.
-It is settled as well when the machine asks for the same command again after it
-accepted a result or stopped waiting for one. A result of a settled command is a
-late one, and the scenario refuses it before the machine sees it, as
-`expect rejected` can check.
+A step that asks for the same command again settles it too, if that very step
+accepted a result of it, or if the state before took none. A result of a settled
+command is a late one, and the scenario refuses it before the machine sees it,
+as `expect rejected` can check.
 
 ## Invariants
 
@@ -114,6 +114,7 @@ UploadRules in App.UploadRules
   bounded   all bytes are committed
   20 states, 51 steps, the furthest state 5 from the start
   `Append.count` was only 1, 2
+  assumed: any outcome of any command may come in any state
 
 2 passed, 1 failed
 ```
@@ -146,6 +147,198 @@ The search also tries constructors that a type hides from other modules, so a
 `event_domain`. It needs one too for a [GADT](../gadts/), whose constructors do
 not all fit each type.
 
+## A machine among others
+
+A machine decides one input at a time. What reaches it, and when, is up to the
+parts around it: an answer may come late, twice or never. `Machine.System` puts a
+machine and those parts together. Each thing that may happen next is an action,
+and `step` says what it does to all of them:
+
+```flick
+module App.Line exposing (Action(..), Note(..), line)
+
+import App.Upload as Upload exposing (Completion(..), Phase(..))
+import Machine exposing (Decision(..), Refusal(..))
+import Machine.System as System exposing (System)
+
+/// The client publishes, the answer to it arrives, or an old one does again.
+type Action = Publish | Refused | Repeated
+
+type Note = Sent Int | Stale Int
+
+type alias World = { client : Upload.State; issued : Int; copy : Bool }
+
+step : World -> Action -> Decision World Note Unit
+let step world action =
+  match action with
+  | Publish ->
+    match Upload.step world.client Upload.Publish with
+    | Accepted client _ when world.issued < 2 ->
+      Accepted { client; issued = world.issued + 1; copy = world.copy } [Sent (world.issued + 1)]
+    | _ -> Rejected Unhandled
+  | Refused ->
+    match Upload.complete world.client CommitRejected with
+    | Accepted client _ -> Accepted { ...world; client; copy = world.issued == 1 } []
+    | Rejected _ -> Rejected Unhandled
+  // the answer is of the first attempt, and the client looks at that
+  | Repeated when world.copy -> Accepted { ...world; copy = false } [Stale 1]
+  | Repeated -> Rejected Unhandled
+
+sealed : Upload.State
+let sealed =
+  match Upload.step Upload.initial (Upload.Append { count = 2 }) with
+  | Accepted full _ ->
+    match Upload.step full Upload.Seal with
+    | Accepted next _ -> next
+    | Rejected _ -> full
+  | Rejected _ -> Upload.initial
+
+line : System World Action Note Unit { phase : Phase; issued : Int }
+let line =
+  System.make {
+    initial = { client = sealed; issued = 0; copy = false }
+    step
+    observe = fun world -> {
+      phase = (Upload.observe world.client).phase
+      issued = world.issued
+    }
+    done = (_.issued == 2)
+  }
+```
+
+`step` calls the `step` and `complete` of the machine's own module, so the rules
+are not written twice. It refuses an action that cannot happen now. What else an
+action did, such as an answer that nobody wanted, goes into its commands. `done`
+holds in a state where nothing more has to happen.
+
+`adapter` names the system in a spec. It is the first clause:
+
+```flick
+module App.LineRules exposing (LineRules)
+
+import App.Line as Line
+import App.Upload as Upload
+import Machine.Spec exposing (plugin spec)
+
+spec LineRules for Upload {
+  adapter Line.line
+
+  scenario "a copy of the first answer" {
+    start
+    send Publish
+    send Refused
+    send Publish
+    send Repeated
+    expect commands [Stale 1]
+    expect phase Publishing
+  }
+
+  invariant "two attempts" on state = state.issued <= 2
+}
+```
+
+| In the spec | Is of |
+| - | - |
+| `send`, `expect commands`, `Denied reason`, `event_domain` | the system: its actions, commands and reasons |
+| `expect phase` | the machine. `observe` of the system shows its `phase` |
+| `state`, `before`, `after` | what the system shows |
+
+`complete` has no place there: an outcome of a command is an action of the
+system. `flick spec verify` gives each action in each state, so it tries every
+order in which they can happen, and checks one property more. `no deadlock` fails
+where `done` does not hold and no action leads to another state. An action that
+is taken but changes nothing does not count.
+
+A search says nothing of what the system leaves out. An action that you did not
+write, as the loss of a message, is not tried. A channel with room for two
+messages is a rule of the system: at its limit an action is refused. `max_states`
+is a limit of the search, and the answer is then `unknown`.
+
+[`examples/verified-upload`](https://github.com/bondiano/flick-lang/tree/main/examples/verified-upload)
+has a client that keeps its promise in 26 states, and one that takes an answer to
+an earlier attempt and breaks it after five actions.
+
+## What must happen in the end
+
+An invariant says that nothing bad happens. That something good happens at last
+is a `temporal` condition. It is of a whole run, which has no end: where the
+program does nothing more, the last state goes on for ever.
+
+```flick
+module App.LineEnds exposing (LineEnds)
+
+import App.Line as Line
+import App.Upload as Upload
+import Machine.Spec exposing (plugin spec)
+
+spec LineEnds for Upload {
+  adapter Line.line
+
+  temporal "an attempt ends" = phase Publishing leads_to phase Sealed
+  temporal "all attempts are made" = eventually state.issued == 2
+
+  fairness weak Publish
+  fairness weak Refused
+}
+```
+
+| Condition | Holds when |
+| - | - |
+| `always P` | every state is like `P`, as with an `invariant` |
+| `eventually P` | every run comes to a state like `P` |
+| `P leads_to Q` | after each state like `P` a run comes to one like `Q`, at once or later |
+
+`P` is `phase Sealed`, a condition on `state`, or several of them with `or`
+between them. The three do not stand in one another.
+
+### What is fair
+
+A program may stop anywhere: nobody clicks, and the server is silent. So a run
+may stop in any state, and little is certain to happen. A `fairness` clause is a
+promise that some action is not put off for ever:
+
+| Clause | The action happens when it can happen |
+| - | - |
+| `fairness weak Refused` | all the time from some state on |
+| `fairness strong Refused` | again and again, also with breaks |
+
+Without the second clause above, the answer may never come:
+
+```text
+LineEnds in App.LineEnds
+  FAIL      an attempt ends
+        src/App/LineEnds.fl:10:3: a run never comes there
+        1. Publish: Sealed { issued = 0 } -> Publishing { issued = 1 }, emits [Sent 1]
+        and nothing more happens
+        `Publish` cannot happen after 1
+```
+
+Each clause is a promise of its own. That an answer is delivered does not say that
+someone writes one. If both are actions, both need a clause.
+
+An action with values needs them in the clause. `fairness weak Send _` promises that
+some `Send` happens, and it may be the same one each time. `fairness weak Send 1`
+promises this one. A constructor among the values is one of your modules:
+`Send Wire.First`.
+
+An action happens when it changes the state or has commands. One that is taken
+and does neither is as if nothing happened, and one that is refused is no step of
+the run. A plain machine without `adapter` has only its events to name in a
+`fairness` clause. Results of commands belong to a system.
+
+### What was found
+
+The steps up to `and` happen once, and the rest is what goes on for ever:
+`nothing more happens`, or `3 to 5 again and again`. The lines after that say for
+each clause why the run keeps its promise.
+
+| Word | Means |
+| - | - |
+| `verified` | the search saw every run |
+| `bounded` | the same, with the values that `event_domain` gives |
+| `vacuous` | no state is like `P` of `P leads_to Q`, so the condition says nothing. It does not pass |
+| `unknown` | the search ended at `max_depth` or `max_states`, or it depends on a value that was not tried |
+
 ## Numbers
 
 The machine computes as the program does: its `Int` wraps at its limits. A
@@ -158,9 +351,9 @@ the machine has added past the largest `Int`.
 | Command | Does |
 | - | - |
 | `flick spec test [names]` | runs the scenarios of the specs named, or of all in the project |
-| `flick spec verify [names]` | searches for a state or a step that breaks an invariant |
+| `flick spec verify [names]` | searches for a state or a step that breaks an invariant, and for a run that breaks a `temporal` condition |
 | `flick spec trace <file>` | compares [what a program recorded](#comparing-a-recorded-run) with its machine |
-| `flick spec replay <file>` | checks that what `verify --json` or `trace --json` wrote is still so |
+| `flick spec replay <file>` | checks that what `verify --json` or `trace --json` wrote is still so and is enough to pass |
 | `flick spec check [names]` | lists the code of the machines that cannot be checked, and runs nothing |
 
 A scenario that does not pass shows its line and every input before it:
@@ -177,19 +370,22 @@ UploadRules in App.UploadRules
 1 passed, 1 failed
 ```
 
-The exit code is 0 when all passed, 1 when something did not, and 2 when the
-project does not compile or has no such spec.
+| Exit code | Means |
+| - | - |
+| 0 | everything that was asked for passed |
+| 1 | something did not pass, is not known, is [missing](#what-ci-needs-to-pass) or is no longer the same |
+| 2 | the project does not compile, it has no such spec, or a file cannot be read |
 
 ## Keeping what was found
 
-`flick spec verify --json > found.json` writes a record of each invariant, and
+`flick spec verify --json > found.json` writes a record of each condition, and
 `flick spec trace --json` one of a recorded run. The exit code is the one
 without `--json`. A record has two parts:
 
 - `claim` says what it is about: digests of the machine and of the condition,
   the version of their meaning, and what is assumed. Moving or renaming code
   keeps the digests. A change of a guard, of a helper or of the condition does
-  not.
+  not. For a `temporal` condition it has each `fairness` clause too.
 - `evidence` says what was done, by its `kind`:
 
 | Kind | Has |
@@ -197,20 +393,78 @@ without `--json`. A record has two parts:
 | `finite-graph` | the size and a digest of the states and steps, which are all there are |
 | `bounded-search` | the same, with `max-depth` where it ended the search, and the values that `sampled` fields got |
 | `counterexample` | each step with its number, input, transition, commands and the state before and after |
+| `lasso` | the steps of a run that breaks a `temporal` condition, `again` with the number of the first one that repeats, and why each `fairness` clause is kept |
+| `vacuous` | the size of the search that found no state where the condition starts |
 | `inconclusive`, `unsupported`, `error` | why nothing is known |
 | `trace`, `partial-trace`, `divergence` | what a [recorded run](#comparing-a-recorded-run) shows, with who recorded it |
 
 No field says that a check passed, since a file can say anything.
 `flick spec replay found.json` compares the claims with the project as it is
 and then does the checks again: it runs the steps of a counterexample, and
-repeats a search. A record is `same`, or the command says what is not. A spec
-that could not be read is in the file under `unread`, and `replay` does not pass
-such a file. A file of another version, with an unknown field or with parts that
-contradict one another is refused with exit code 2.
+repeats a search. A record is `same`, or the command says what is not. A
+violation that is still there is `same` too, but it does not pass. Nor does a
+spec that could not be read, which the file names under `unread`. A file of
+another version, with an unknown field or with parts that contradict one another
+is refused with exit code 2. The
+[JSON Schema](https://flick-lang.dev/schemas/evidence-v1.json) describes every
+field.
 
 A search takes it that any outcome of any command may come in any state, as
 `any-completion-any-time` says. A counterexample may need an outcome that never
-comes there.
+comes there. [In a system](#a-machine-among-others) only its actions happen, and
+the assumption is `actions-tell-all`.
+
+## What CI needs to pass
+
+A condition passes when it is `verified` or `bounded`. `--require finite` takes
+only `verified`. `--policy` takes a file that says it for each condition of a
+spec:
+
+```toml
+[UploadSafety]
+resolution = "finite"
+"no deadlock" = "bounded"
+"one outstanding commit" = { require = "finite", states = 26 }
+```
+
+| Needs | Passes with |
+| - | - |
+| `"bounded"` | a search that found nothing within its limits, or a complete one |
+| `"finite"` | a search that gave every input in every state |
+| `{ require = "finite", states = 26 }` | the same with 26 states or more. A lower `max_depth`, fewer values in `event_domain` or an action that was taken away reach fewer |
+
+A condition that the file does not name needs what `--require` says. One that it
+names has to be checked. If it is gone, or its spec is not among the names given
+to the command, it is `missing` and the command fails. `vacuous`, `unknown` and
+`error` never pass. With `--policy` or `--require`, a project without specs does
+not pass either.
+
+A table is for every spec of this name, and each of them needs all of its
+conditions. `["Shop.Rules.UploadSafety"]` is for the spec of this module alone,
+and goes before the shorter name.
+
+In GitHub Actions:
+
+```yaml
+- uses: actions/checkout@v7
+- uses: bondiano/flick-lang@main # pin the tag of a release that has the action
+- run: flick spec test
+- run: flick spec verify UploadSafety --policy spec-policy.toml --json > evidence.json
+- uses: actions/upload-artifact@v7
+  if: always()
+  with:
+    name: evidence
+    path: evidence.json
+```
+
+Whoever reviews the change can take the file and check it in their own checkout:
+
+```sh
+flick spec replay evidence.json --policy spec-policy.toml
+```
+
+`replay` and `trace` run nothing of the program, and neither do the other
+commands.
 
 ## Comparing a recorded run
 
@@ -258,7 +512,7 @@ Each is one JSON object, which any other language can write too:
 | - | - |
 | `Turn` | the program has decided on an event or an outcome. It has what others may see of the new state and the commands in their order, or the reason of the refusal |
 | `Sent` | a command is about to run. `attempt` is a name that no other try has |
-| `Late` | an outcome came for an attempt that has one already. The machine does not get it |
+| `Late` | an outcome came for an attempt that the machine waits for no more. The machine does not get it |
 | `Gap` | something is missing here, and why |
 | `End` | the record is whole. It has the number of turns, and of the lines between the first one and this |
 

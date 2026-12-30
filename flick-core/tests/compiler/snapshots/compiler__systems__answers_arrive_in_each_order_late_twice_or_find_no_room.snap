@@ -1,0 +1,35 @@
+---
+source: flick-core/tests/compiler/systems.rs
+expression: "checked(&modules, &WIRE.replace(\"LIMITS\", \"\"))"
+---
+in order: passed
+  Publish: Sealed { issued = 0; stored = 0; waiting = 0 } -> Publishing { issued = 1; stored = 0; waiting = 0 }
+  Refuse: Publishing { issued = 1; stored = 0; waiting = 0 } -> Publishing { issued = 1; stored = 0; waiting = 1 }
+  Repeat: Publishing { issued = 1; stored = 0; waiting = 1 } -> Publishing { issued = 1; stored = 0; waiting = 2 }
+  Arrives First: Publishing { issued = 1; stored = 0; waiting = 2 } -> Sealed { issued = 1; stored = 0; waiting = 1 }
+  Arrives First: Sealed { issued = 1; stored = 0; waiting = 1 } -> Sealed { issued = 1; stored = 0; waiting = 0 }, emits [Stale 1]
+  Publish: Sealed { issued = 1; stored = 0; waiting = 0 } -> Publishing { issued = 2; stored = 0; waiting = 0 }
+the copy comes after the next attempt: passed
+  Publish: Sealed { issued = 0; stored = 0; waiting = 0 } -> Publishing { issued = 1; stored = 0; waiting = 0 }
+  Refuse: Publishing { issued = 1; stored = 0; waiting = 0 } -> Publishing { issued = 1; stored = 0; waiting = 1 }
+  Repeat: Publishing { issued = 1; stored = 0; waiting = 1 } -> Publishing { issued = 1; stored = 0; waiting = 2 }
+  Arrives Second: Publishing { issued = 1; stored = 0; waiting = 2 } -> Sealed { issued = 1; stored = 0; waiting = 1 }
+  Publish: Sealed { issued = 1; stored = 0; waiting = 1 } -> Publishing { issued = 2; stored = 0; waiting = 1 }
+  Store: Publishing { issued = 2; stored = 0; waiting = 1 } -> Publishing { issued = 2; stored = 1; waiting = 2 }
+  Arrives First: Publishing { issued = 2; stored = 1; waiting = 2 } -> Publishing { issued = 2; stored = 1; waiting = 1 }, emits [Stale 1]
+  Arrives First: Publishing { issued = 2; stored = 1; waiting = 1 } -> Published { issued = 2; stored = 1; waiting = 0 }
+an answer to a client that stopped waiting: passed
+  Publish: Sealed { issued = 0; stored = 0; waiting = 0 } -> Publishing { issued = 1; stored = 0; waiting = 0 }
+  Cancel: Publishing { issued = 1; stored = 0; waiting = 0 } -> Uncertain { issued = 1; stored = 0; waiting = 0 }
+  Store: Uncertain { issued = 1; stored = 0; waiting = 0 } -> Uncertain { issued = 1; stored = 1; waiting = 1 }
+  Publish: refused as Unhandled in Uncertain { issued = 1; stored = 1; waiting = 1 }
+  Arrives First: Uncertain { issued = 1; stored = 1; waiting = 1 } -> Published { issued = 1; stored = 1; waiting = 0 }
+no room: passed
+  Publish: Sealed { issued = 0; stored = 0; waiting = 0 } -> Publishing { issued = 1; stored = 0; waiting = 0 }
+  Refuse: Publishing { issued = 1; stored = 0; waiting = 0 } -> Publishing { issued = 1; stored = 0; waiting = 1 }
+  Repeat: Publishing { issued = 1; stored = 0; waiting = 1 } -> Publishing { issued = 1; stored = 0; waiting = 2 }
+  Repeat: refused as Denied Full in Publishing { issued = 1; stored = 0; waiting = 2 }
+stored once: VerifiedFinite
+no more than two wait: VerifiedFinite
+no deadlock: VerifiedFinite
+7 inputs, 45 states, 102 steps, 8 deep, Finished

@@ -4,9 +4,10 @@
 use std::collections::BTreeMap;
 use std::mem;
 
-use flick_spec::{Channel, Decision, Machine, Place, Reader, Term, Unsupported};
+use flick_spec::{Channel, Decision, Place, Reader, Term, Unsupported};
 
 use crate::awaited::Awaited;
+use crate::explored::Explored;
 use crate::spec::{Expected, Scenario, Step};
 use crate::text::Shown;
 
@@ -67,7 +68,7 @@ struct Handle {
 }
 
 struct Runner<'m, 'r, 'a> {
-    machine: &'m Machine,
+    model: Explored<'m>,
     reader: &'r mut Reader<'a>,
     state: Term,
     /// What the machine shows of the state.
@@ -78,10 +79,10 @@ struct Runner<'m, 'r, 'a> {
     occurrences: Vec<Occurrence>,
 }
 
-/// Runs `scenario` from the state `machine` starts in. `reader` is the one
-/// that read the scenario.
-pub fn run(machine: &Machine, reader: &mut Reader<'_>, scenario: &Scenario) -> Run {
-    let shown = match machine.show(&machine.initial) {
+/// Runs `scenario` from the state `model` starts in. `reader` is the one that
+/// read the scenario.
+pub fn run(model: Explored<'_>, reader: &mut Reader<'_>, scenario: &Scenario) -> Run {
+    let shown = match model.show(reader, model.initial()) {
         Ok(shown) => shown,
         Err(why) => {
             return Run {
@@ -91,9 +92,9 @@ pub fn run(machine: &Machine, reader: &mut Reader<'_>, scenario: &Scenario) -> R
         }
     };
     let mut runner = Runner {
-        machine,
+        model,
         reader,
-        state: machine.initial.clone(),
+        state: model.initial().clone(),
         shown,
         commands: Vec::new(),
         handles: BTreeMap::new(),
@@ -150,20 +151,18 @@ impl Runner<'_, '_, '_> {
         at: Place,
     ) -> Result<Answer, Verdict> {
         value(input, at)?;
-        let decision =
-            (self.machine.decide(channel, &self.state, input)).and_then(
-                |decision| match decision {
-                    Decision::Accepted { state, commands } => {
-                        let shown = self.machine.show(&state)?;
-                        Ok((Answer::Accepted(commands), state, shown))
-                    }
-                    Decision::Rejected(why) => Ok((
-                        Answer::Rejected(why),
-                        self.state.clone(),
-                        self.shown.clone(),
-                    )),
-                },
-            );
+        let decided = (self.model).decide(self.reader, channel, &self.state, input);
+        let decision = decided.and_then(|decision| match decision {
+            Decision::Accepted { state, commands } => {
+                let shown = self.model.show(self.reader, &state)?;
+                Ok((Answer::Accepted(commands), state, shown))
+            }
+            Decision::Rejected(why) => Ok((
+                Answer::Rejected(why),
+                self.state.clone(),
+                self.shown.clone(),
+            )),
+        });
         let (answer, state, shown) = decision.map_err(Verdict::Unsupported)?;
         self.commands = match &answer {
             Answer::Accepted(commands) => commands.clone(),
@@ -171,11 +170,11 @@ impl Runner<'_, '_, '_> {
         };
         self.state = state;
         let before = mem::replace(&mut self.shown, shown);
-        if matches!(answer, Answer::Accepted(_)) {
+        if let (Explored::Machine(machine), Answer::Accepted(_)) = (self.model, &answer) {
             for (name, handle) in &mut self.handles {
                 let now = (&self.state, &self.shown);
                 let own = command == Some(name);
-                (handle.outcomes).after(self.machine, now, &self.commands, own);
+                (handle.outcomes).after(machine, now, &self.commands, own);
             }
         }
         self.keep(channel, input, command, before, &answer);
@@ -207,6 +206,11 @@ impl Runner<'_, '_, '_> {
         expected: &Expected,
         at: Place,
     ) -> Result<(), Verdict> {
+        // a block has no such step for a system, whose outcomes are actions
+        let Explored::Machine(machine) = self.model else {
+            let what = "a system decides no completion".into();
+            return Err(Verdict::Error { what, at });
+        };
         let Some(handle) = self.handles.get(name) else {
             let what = format!("no command is named `{name}`");
             return Err(Verdict::Error { what, at });
@@ -215,7 +219,7 @@ impl Runner<'_, '_, '_> {
             return Err(Verdict::Unsupported(undecided(completion, at)));
         };
         let of = &handle.outcomes.command;
-        if self.machine.settles.get(&outcome.name) != Some(of) {
+        if machine.settles.get(&outcome.name) != Some(of) {
             let what = format!("`{}` is no outcome of `{of}`", outcome.name);
             return Err(Verdict::Error { what, at });
         }
@@ -262,11 +266,11 @@ impl Runner<'_, '_, '_> {
                 let what = format!("`{name}` is the command that has the name `{other}` already");
                 return Err(Verdict::Error { what, at });
             }
-            let Term::Con(command, _) = command else {
+            let (Explored::Machine(machine), Term::Con(con, _)) = (self.model, command) else {
                 return Err(Verdict::Unsupported(undecided(command, at)));
             };
-            let command = command.name.clone();
-            let outcomes = Awaited::new(self.machine, &self.state, &self.shown, command);
+            let command = con.name.clone();
+            let outcomes = Awaited::new(machine, &self.state, &self.shown, command);
             let handle = Handle { outcomes, asked };
             self.handles.insert(name.clone(), handle);
         }

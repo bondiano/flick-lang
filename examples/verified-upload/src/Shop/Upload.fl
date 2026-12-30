@@ -1,0 +1,52 @@
+/// An upload of at most four bytes that is committed once. What became of a
+/// commit may stay unknown for a while.
+module Shop.Upload exposing (
+  Command(..),
+  Completion(..),
+  Event(..),
+  Phase(..),
+  Reason(..),
+  State,
+  View,
+  complete,
+  initial,
+  model,
+  observe,
+  step,
+)
+
+import Machine exposing (plugin machine)
+
+machine Upload {
+  data { bytes : Int }
+  initial Writing { bytes = 0 }
+  state Writing | Sealed | Publishing | Uncertain
+  terminal Published | Aborted
+
+  event Append { count : Int } | Seal | Publish | Cancel
+  command Audit | Commit Int
+  completion Commit =
+    | CommitConfirmed
+    | CommitRejected
+    | OutcomeUnknown
+    | ResolvedPublished
+    | ResolvedAbsent
+  reason Pending
+
+  on Writing + Append { count } when count > 0 && count <= 4 - data.bytes
+    -> stay { bytes = data.bytes + count }
+  on Writing + Seal when data.bytes > 0 -> Sealed
+  on Sealed + Publish -> Publishing emit Audit emit Commit data.bytes
+
+  on Writing + Cancel -> Aborted
+  on Sealed + Cancel -> Aborted
+  on Publishing + Cancel -> Uncertain
+  on Uncertain + Cancel -> reject Pending
+
+  on Publishing + CommitConfirmed -> Published
+  on Publishing + CommitRejected -> Sealed
+  on Publishing + OutcomeUnknown -> Uncertain
+  on Uncertain + ResolvedPublished -> Published
+  on Uncertain + ResolvedAbsent -> Sealed
+  otherwise reject
+}

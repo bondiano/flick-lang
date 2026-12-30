@@ -1,0 +1,94 @@
+/// A turn of an upload that is stored before its commands run. The store takes
+/// the state and the commands together, or neither when another turn came
+/// first, and a command runs some time after that.
+module App.Durable exposing (..)
+
+import App.Upload as Upload exposing (Phase(..))
+import Machine exposing (Decision(..), Refusal(..))
+import Machine.System as System exposing (System)
+
+type Action = Propose | Overtake | Stored | Conflict | Crash | Dispatch | Answer
+
+type Note = Ran Upload.Command
+
+type alias Turn = { revision : Int; next : Upload.State; commands : List Upload.Command }
+
+type alias World = {
+  saved : Upload.State
+  revision : Int
+  outbox : List Upload.Command
+  turn : Option Turn
+  committed : Int
+}
+
+phase_of : World -> Phase
+let phase_of world = (Upload.observe world.saved).phase
+
+propose : World -> Decision World Note Unit
+let propose world =
+  match Upload.step world.saved Upload.Publish with
+  | Accepted next commands ->
+    Accepted { ...world; turn = Some { revision = world.revision; next; commands } } []
+  | Rejected _ -> Rejected Unhandled
+
+dispatch : World -> Decision World Note Unit
+let dispatch world =
+  match world.outbox with
+  | [Upload.Commit bytes, ...rest] ->
+    Accepted { ...world; outbox = rest; committed = world.committed + 1 } [Ran (Upload.Commit bytes)]
+  | [command, ...rest] -> Accepted { ...world; outbox = rest } [Ran command]
+  | [] -> Rejected Unhandled
+
+answer : World -> Decision World Note Unit
+let answer world =
+  match Upload.complete world.saved Upload.CommitConfirmed with
+  | Accepted saved _ when world.committed > 0 -> Accepted { ...world; saved } []
+  | _ -> Rejected Unhandled
+
+step : World -> Action -> Decision World Note Unit
+let step world action =
+  match (action, world.turn) with
+  | (Propose, None) -> propose world
+  // a turn of another writer that leaves the state as it is
+  | (Overtake, _) when world.revision == 0 -> Accepted { ...world; revision = 1 } []
+  | (Stored, Some turn) when turn.revision == world.revision ->
+    Accepted
+      { ...world; saved = turn.next; outbox = turn.commands; revision = 2; turn = None }
+      []
+  | (Conflict, Some turn) when turn.revision != world.revision ->
+    Accepted { ...world; turn = None } []
+  | (Crash, Some _) -> Accepted { ...world; turn = None } []
+  | (Dispatch, _) -> dispatch world
+  | (Answer, _) -> answer world
+  | _ -> Rejected Unhandled
+
+after : Upload.Event -> Upload.State -> Upload.State
+let after event state =
+  match Upload.step state event with
+  | Accepted next _ -> next
+  | Rejected _ -> state
+
+durable :
+  System World Action Note Unit { phase : Phase; revision : Int; waiting : Int; committed : Int }
+let durable =
+  System.make {
+    initial = {
+      saved = Upload.initial |> after (Upload.Append { count = 2 }) |> after Upload.Seal
+      revision = 0
+      outbox = []
+      turn = None
+      committed = 0
+    }
+    step
+    observe = fun world -> {
+      phase = phase_of world
+      revision = world.revision
+      waiting =
+        match world.outbox with
+        | [] -> 0
+        | [_] -> 1
+        | _ -> 2
+      committed = world.committed
+    }
+    done = fun world -> phase_of world == Published
+  }

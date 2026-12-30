@@ -65,6 +65,7 @@ semver = "1.0.28"
 sha2 = "0.10.9"
 signal-hook = "0.4.6"
 tar = "0.4.44"
+toml = "1.1.8"
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["env-filter", "fmt"] }
 ureq = "2.12.1"

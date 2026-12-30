@@ -79,12 +79,14 @@ impl Machine {
 
 /// The term that the code at `at` gives, when it is a value. One of too many
 /// parts inside each other would end the stack of whoever walks over it.
-fn known(term: Term, at: Place) -> Result<Term, Unsupported> {
+pub fn known(term: Term, at: Place) -> Result<Term, Unsupported> {
     if term.is_value() && term.is_flat() {
         return Ok(term);
     }
     let what = if term.is_value() {
         "a value of too many parts inside each other"
+    } else if term.holds_function() {
+        "a function as a part of a value"
     } else {
         "an operator whose result the backends may give differently"
     };

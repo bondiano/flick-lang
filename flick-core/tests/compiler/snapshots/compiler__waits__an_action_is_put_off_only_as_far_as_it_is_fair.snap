@@ -1,0 +1,24 @@
+---
+source: flick-core/tests/compiler/waits.rs
+expression: "said.join(\"\\n\")"
+---
+
+  sent: [] then [] for ever; 
+weak Send Turns.First
+  sent: [] then [] for ever; Send Turns.First NotAfter(0)
+weak Flip, weak Send Turns.First
+  sent: [] then [Flip, Flip] for ever; Flip Taken(1), Send Turns.First NotAfter(0)
+weak Flip, strong Send Turns.First
+  sent: VerifiedFinite
+weak Flip, strong Send _
+  sent: [Flip, Send Second] then [Flip, Flip, Send Second] for ever; Flip Taken(3), Send _ Taken(5)
+weak Flip, strong Turns.Send _
+  sent: [Flip, Send Second] then [Flip, Flip, Send Second] for ever; Flip Taken(3), Turns.Send _ Taken(5)
+weak Report
+  sent: [] then [Report] for ever; Report Taken(1)
+strong Report
+  sent: [] then [Report] for ever; Report Taken(1)
+weak Rest
+  sent: [] then [] for ever; Rest NotAfter(0)
+strong Rest
+  sent: [] then [] for ever; Rest Never

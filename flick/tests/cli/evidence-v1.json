@@ -1,0 +1,918 @@
+{
+ "format": "flick-evidence",
+ "version": 1,
+ "tool": {
+  "name": "flick",
+  "version": "0.5.0"
+ },
+ "unread": [
+  {
+   "module": "App.Other",
+   "spec": "Rules",
+   "why": "cannot check a machine that has no `machine` block"
+  }
+ ],
+ "records": [
+  {
+   "claim": {
+    "machine": {
+     "module": "App.Door",
+     "name": "State",
+     "digest": "abababababababababababababababababababababababababababababababab"
+    },
+    "system": null,
+    "property": {
+     "module": "App.Rules",
+     "spec": "Rules",
+     "name": "condition 1",
+     "form": "every-state",
+     "digest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+    },
+    "fairness": [],
+    "semantics": 1,
+    "assumptions": [
+     "any-completion-any-time"
+    ]
+   },
+   "evidence": {
+    "kind": "finite-graph",
+    "graph": {
+     "inputs": 2,
+     "states": 3,
+     "steps": 4,
+     "depth": 2,
+     "digest": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+    }
+   },
+   "at": {
+    "file": "src/App/Rules.fl",
+    "line": 9,
+    "column": 3
+   }
+  },
+  {
+   "claim": {
+    "machine": {
+     "module": "App.Door",
+     "name": "State",
+     "digest": "abababababababababababababababababababababababababababababababab"
+    },
+    "system": null,
+    "property": {
+     "module": "App.Rules",
+     "spec": "Rules",
+     "name": "condition 2",
+     "form": "every-step",
+     "digest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+    },
+    "fairness": [],
+    "semantics": 1,
+    "assumptions": [
+     "any-completion-any-time"
+    ]
+   },
+   "evidence": {
+    "kind": "bounded-search",
+    "graph": {
+     "inputs": 2,
+     "states": 3,
+     "steps": 4,
+     "depth": 2,
+     "digest": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+    },
+    "max-depth": 2,
+    "sampled": [
+     {
+      "field": "Hit.force",
+      "values": [
+       {
+        "lit": {
+         "Int": 1
+        }
+       },
+       {
+        "lit": {
+         "BigInt": "20"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "at": {
+    "file": "src/App/Rules.fl",
+    "line": 9,
+    "column": 3
+   }
+  },
+  {
+   "claim": {
+    "machine": {
+     "module": "App.Door",
+     "name": "State",
+     "digest": "abababababababababababababababababababababababababababababababab"
+    },
+    "system": null,
+    "property": {
+     "module": "App.Rules",
+     "spec": "Rules",
+     "name": "condition 3",
+     "form": "every-state",
+     "digest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+    },
+    "fairness": [],
+    "semantics": 1,
+    "assumptions": [
+     "any-completion-any-time"
+    ]
+   },
+   "evidence": {
+    "kind": "counterexample",
+    "steps": []
+   },
+   "at": {
+    "file": "src/App/Rules.fl",
+    "line": 9,
+    "column": 3
+   }
+  },
+  {
+   "claim": {
+    "machine": {
+     "module": "App.Door",
+     "name": "State",
+     "digest": "abababababababababababababababababababababababababababababababab"
+    },
+    "system": {
+     "module": "App.House",
+     "name": "house",
+     "digest": null
+    },
+    "property": {
+     "module": "App.Rules",
+     "spec": "Rules",
+     "name": "condition 4",
+     "form": "leads-to",
+     "digest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+    },
+    "fairness": [
+     {
+      "action": "Push",
+      "strong": false,
+      "digest": "1212121212121212121212121212121212121212121212121212121212121212"
+     },
+     {
+      "action": "Rung",
+      "strong": true,
+      "digest": "1212121212121212121212121212121212121212121212121212121212121212"
+     },
+     {
+      "action": "Close",
+      "strong": false,
+      "digest": "1212121212121212121212121212121212121212121212121212121212121212"
+     }
+    ],
+    "semantics": 1,
+    "assumptions": [
+     "actions-tell-all"
+    ]
+   },
+   "evidence": {
+    "kind": "lasso",
+    "steps": [
+     {
+      "occurrence": 1,
+      "channel": "event",
+      "transition": "Closed+Push",
+      "input": {
+       "con": [
+        {
+         "module": "App.Door",
+         "type": "Event",
+         "name": "Push"
+        },
+        []
+       ]
+      },
+      "before": {
+       "state": "0000000000000000000000000000000000000000000000000000000000000000",
+       "shown": {
+        "record": [
+         [
+          "opened",
+          {
+           "lit": {
+            "Int": 0
+           }
+          }
+         ],
+         [
+          "phase",
+          {
+           "con": [
+            {
+             "module": "App.Door",
+             "type": "Phase",
+             "name": "Closed"
+            },
+            []
+           ]
+          }
+         ]
+        ]
+       }
+      },
+      "after": {
+       "state": "1111111111111111111111111111111111111111111111111111111111111111",
+       "shown": {
+        "record": [
+         [
+          "opened",
+          {
+           "lit": {
+            "Int": 1
+           }
+          }
+         ],
+         [
+          "phase",
+          {
+           "con": [
+            {
+             "module": "App.Door",
+             "type": "Phase",
+             "name": "Open"
+            },
+            []
+           ]
+          }
+         ]
+        ]
+       }
+      },
+      "commands": [
+       {
+        "con": [
+         {
+          "module": "App.Door",
+          "type": "Command",
+          "name": "Ring"
+         },
+         [
+          {
+           "tuple": [
+            {
+             "lit": {
+              "String": "bell"
+             }
+            },
+            {
+             "lit": "Unit"
+            }
+           ]
+          },
+          {
+           "list": [
+            {
+             "lit": {
+              "Float": 0.5
+             }
+            },
+            {
+             "lit": {
+              "Float": "NaN"
+             }
+            }
+           ]
+          }
+         ]
+        ]
+       }
+      ]
+     },
+     {
+      "occurrence": 2,
+      "channel": "completion",
+      "transition": "Open+Rung",
+      "input": {
+       "con": [
+        {
+         "module": "App.Door",
+         "type": "Completion",
+         "name": "Rung"
+        },
+        [
+         {
+          "lit": {
+           "Bool": true
+          }
+         }
+        ]
+       ]
+      },
+      "before": {
+       "state": "1111111111111111111111111111111111111111111111111111111111111111",
+       "shown": {
+        "record": [
+         [
+          "opened",
+          {
+           "lit": {
+            "Int": 1
+           }
+          }
+         ],
+         [
+          "phase",
+          {
+           "con": [
+            {
+             "module": "App.Door",
+             "type": "Phase",
+             "name": "Open"
+            },
+            []
+           ]
+          }
+         ]
+        ]
+       }
+      },
+      "after": {
+       "state": "1111111111111111111111111111111111111111111111111111111111111111",
+       "shown": {
+        "record": [
+         [
+          "opened",
+          {
+           "lit": {
+            "Int": 1
+           }
+          }
+         ],
+         [
+          "phase",
+          {
+           "con": [
+            {
+             "module": "App.Door",
+             "type": "Phase",
+             "name": "Open"
+            },
+            []
+           ]
+          }
+         ]
+        ]
+       }
+      },
+      "commands": []
+     }
+    ],
+    "again": 2,
+    "fairness": [
+     {
+      "action": "Push",
+      "how": {
+       "not-after": 1
+      }
+     },
+     {
+      "action": "Rung",
+      "how": {
+       "taken": 2
+      }
+     },
+     {
+      "action": "Close",
+      "how": "never"
+     }
+    ]
+   },
+   "at": {
+    "file": "src/App/Rules.fl",
+    "line": 9,
+    "column": 3
+   }
+  },
+  {
+   "claim": {
+    "machine": {
+     "module": "App.Door",
+     "name": "State",
+     "digest": "abababababababababababababababababababababababababababababababab"
+    },
+    "system": null,
+    "property": {
+     "module": "App.Rules",
+     "spec": "Rules",
+     "name": "condition 5",
+     "form": "eventually",
+     "digest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+    },
+    "fairness": [],
+    "semantics": 1,
+    "assumptions": [
+     "any-completion-any-time"
+    ]
+   },
+   "evidence": {
+    "kind": "lasso",
+    "steps": [
+     {
+      "occurrence": 1,
+      "channel": "event",
+      "transition": "Closed+Push",
+      "input": {
+       "con": [
+        {
+         "module": "App.Door",
+         "type": "Event",
+         "name": "Push"
+        },
+        []
+       ]
+      },
+      "before": {
+       "state": "0000000000000000000000000000000000000000000000000000000000000000",
+       "shown": {
+        "record": [
+         [
+          "opened",
+          {
+           "lit": {
+            "Int": 0
+           }
+          }
+         ],
+         [
+          "phase",
+          {
+           "con": [
+            {
+             "module": "App.Door",
+             "type": "Phase",
+             "name": "Closed"
+            },
+            []
+           ]
+          }
+         ]
+        ]
+       }
+      },
+      "after": {
+       "state": "1111111111111111111111111111111111111111111111111111111111111111",
+       "shown": {
+        "record": [
+         [
+          "opened",
+          {
+           "lit": {
+            "Int": 1
+           }
+          }
+         ],
+         [
+          "phase",
+          {
+           "con": [
+            {
+             "module": "App.Door",
+             "type": "Phase",
+             "name": "Open"
+            },
+            []
+           ]
+          }
+         ]
+        ]
+       }
+      },
+      "commands": [
+       {
+        "con": [
+         {
+          "module": "App.Door",
+          "type": "Command",
+          "name": "Ring"
+         },
+         [
+          {
+           "tuple": [
+            {
+             "lit": {
+              "String": "bell"
+             }
+            },
+            {
+             "lit": "Unit"
+            }
+           ]
+          },
+          {
+           "list": [
+            {
+             "lit": {
+              "Float": 0.5
+             }
+            },
+            {
+             "lit": {
+              "Float": "NaN"
+             }
+            }
+           ]
+          }
+         ]
+        ]
+       }
+      ]
+     }
+    ],
+    "again": null,
+    "fairness": []
+   },
+   "at": {
+    "file": "src/App/Rules.fl",
+    "line": 9,
+    "column": 3
+   }
+  },
+  {
+   "claim": {
+    "machine": {
+     "module": "App.Door",
+     "name": "State",
+     "digest": "abababababababababababababababababababababababababababababababab"
+    },
+    "system": null,
+    "property": {
+     "module": "App.Rules",
+     "spec": "Rules",
+     "name": "condition 6",
+     "form": "leads-to",
+     "digest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+    },
+    "fairness": [],
+    "semantics": 1,
+    "assumptions": [
+     "any-completion-any-time"
+    ]
+   },
+   "evidence": {
+    "kind": "vacuous",
+    "graph": {
+     "inputs": 2,
+     "states": 3,
+     "steps": 4,
+     "depth": 2,
+     "digest": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+    }
+   },
+   "at": {
+    "file": "src/App/Rules.fl",
+    "line": 9,
+    "column": 3
+   }
+  },
+  {
+   "claim": {
+    "machine": {
+     "module": "App.Door",
+     "name": "State",
+     "digest": "abababababababababababababababababababababababababababababababab"
+    },
+    "system": null,
+    "property": {
+     "module": "App.Rules",
+     "spec": "Rules",
+     "name": "run.trace",
+     "form": "recorded-run",
+     "digest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+    },
+    "fairness": [],
+    "semantics": 1,
+    "assumptions": [
+     "adapter-tells-all"
+    ]
+   },
+   "evidence": {
+    "kind": "trace",
+    "adapter": {
+     "name": "my-door",
+     "version": "1"
+    },
+    "seen": {
+     "turns": 2,
+     "rejected": 0,
+     "commands": 1,
+     "sent": 1,
+     "late": 0,
+     "redacted": 1,
+     "open": [
+      "ring-1"
+     ]
+    }
+   },
+   "at": null
+  },
+  {
+   "claim": {
+    "machine": {
+     "module": "App.Door",
+     "name": "State",
+     "digest": "abababababababababababababababababababababababababababababababab"
+    },
+    "system": null,
+    "property": {
+     "module": "App.Rules",
+     "spec": "Rules",
+     "name": "run.trace",
+     "form": "recorded-run",
+     "digest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+    },
+    "fairness": [],
+    "semantics": 1,
+    "assumptions": [
+     "adapter-tells-all"
+    ]
+   },
+   "evidence": {
+    "kind": "partial-trace",
+    "adapter": {
+     "name": "my-door",
+     "version": "1"
+    },
+    "seen": {
+     "turns": 2,
+     "rejected": 0,
+     "commands": 1,
+     "sent": 1,
+     "late": 0,
+     "redacted": 1,
+     "open": [
+      "ring-1"
+     ]
+    },
+    "line": 4,
+    "why": "the file has no end"
+   },
+   "at": null
+  },
+  {
+   "claim": {
+    "machine": {
+     "module": "App.Door",
+     "name": "State",
+     "digest": "abababababababababababababababababababababababababababababababab"
+    },
+    "system": null,
+    "property": {
+     "module": "App.Rules",
+     "spec": "Rules",
+     "name": "run.trace",
+     "form": "recorded-run",
+     "digest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+    },
+    "fairness": [],
+    "semantics": 1,
+    "assumptions": [
+     "adapter-tells-all"
+    ]
+   },
+   "evidence": {
+    "kind": "divergence",
+    "adapter": {
+     "name": "my-door",
+     "version": "1"
+    },
+    "seen": {
+     "turns": 2,
+     "rejected": 0,
+     "commands": 1,
+     "sent": 1,
+     "late": 0,
+     "redacted": 1,
+     "open": [
+      "ring-1"
+     ]
+    },
+    "difference": {
+     "line": 3,
+     "turn": 2,
+     "transition": null,
+     "what": "the outcome",
+     "recorded": "Rung",
+     "expected": "refused as Unhandled"
+    },
+    "steps": [
+     {
+      "occurrence": 1,
+      "channel": "event",
+      "transition": "Closed+Push",
+      "input": {
+       "con": [
+        {
+         "module": "App.Door",
+         "type": "Event",
+         "name": "Push"
+        },
+        []
+       ]
+      },
+      "before": {
+       "state": "0000000000000000000000000000000000000000000000000000000000000000",
+       "shown": {
+        "record": [
+         [
+          "opened",
+          {
+           "lit": {
+            "Int": 0
+           }
+          }
+         ],
+         [
+          "phase",
+          {
+           "con": [
+            {
+             "module": "App.Door",
+             "type": "Phase",
+             "name": "Closed"
+            },
+            []
+           ]
+          }
+         ]
+        ]
+       }
+      },
+      "after": {
+       "state": "1111111111111111111111111111111111111111111111111111111111111111",
+       "shown": {
+        "record": [
+         [
+          "opened",
+          {
+           "lit": {
+            "Int": 1
+           }
+          }
+         ],
+         [
+          "phase",
+          {
+           "con": [
+            {
+             "module": "App.Door",
+             "type": "Phase",
+             "name": "Open"
+            },
+            []
+           ]
+          }
+         ]
+        ]
+       }
+      },
+      "commands": [
+       {
+        "con": [
+         {
+          "module": "App.Door",
+          "type": "Command",
+          "name": "Ring"
+         },
+         [
+          {
+           "tuple": [
+            {
+             "lit": {
+              "String": "bell"
+             }
+            },
+            {
+             "lit": "Unit"
+            }
+           ]
+          },
+          {
+           "list": [
+            {
+             "lit": {
+              "Float": 0.5
+             }
+            },
+            {
+             "lit": {
+              "Float": "NaN"
+             }
+            }
+           ]
+          }
+         ]
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "at": null
+  },
+  {
+   "claim": {
+    "machine": {
+     "module": "App.Door",
+     "name": "State",
+     "digest": "abababababababababababababababababababababababababababababababab"
+    },
+    "system": null,
+    "property": {
+     "module": "App.Rules",
+     "spec": "Rules",
+     "name": "condition 10",
+     "form": "no-deadlock",
+     "digest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+    },
+    "fairness": [],
+    "semantics": 1,
+    "assumptions": [
+     "any-completion-any-time"
+    ]
+   },
+   "evidence": {
+    "kind": "inconclusive",
+    "why": "the search ended at `max_states`, 3"
+   },
+   "at": {
+    "file": "src/App/Rules.fl",
+    "line": 9,
+    "column": 3
+   }
+  },
+  {
+   "claim": {
+    "machine": {
+     "module": "App.Door",
+     "name": "State",
+     "digest": "abababababababababababababababababababababababababababababababab"
+    },
+    "system": null,
+    "property": {
+     "module": "App.Rules",
+     "spec": "Rules",
+     "name": "condition 11",
+     "form": "every-state",
+     "digest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+    },
+    "fairness": [],
+    "semantics": 1,
+    "assumptions": [
+     "any-completion-any-time"
+    ]
+   },
+   "evidence": {
+    "kind": "unsupported",
+    "what": "`List.any`, a function that calls itself"
+   },
+   "at": {
+    "file": "src/App/Rules.fl",
+    "line": 9,
+    "column": 3
+   }
+  },
+  {
+   "claim": {
+    "machine": {
+     "module": "App.Door",
+     "name": "State",
+     "digest": "abababababababababababababababababababababababababababababababab"
+    },
+    "system": null,
+    "property": {
+     "module": "App.Rules",
+     "spec": "Rules",
+     "name": "condition 12",
+     "form": "every-state",
+     "digest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+    },
+    "fairness": [],
+    "semantics": 1,
+    "assumptions": [
+     "any-completion-any-time"
+    ]
+   },
+   "evidence": {
+    "kind": "error",
+    "why": "`max_depth` is less than zero"
+   },
+   "at": {
+    "file": "src/App/Rules.fl",
+    "line": 9,
+    "column": 3
+   }
+  }
+ ]
+}

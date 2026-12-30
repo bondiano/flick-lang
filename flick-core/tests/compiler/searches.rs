@@ -4,7 +4,7 @@
 use std::fmt::Write as _;
 
 use flick_core::source::SourceMap;
-use flick_explore::{Evidence, Finding, Spec, search};
+use flick_explore::{Evidence, Explored, Finding, Rule, Spec, search};
 use flick_spec::{Machine, Reader};
 
 use crate::specs::{line, read, upload};
@@ -16,29 +16,45 @@ fn searched(machine: &str, rules: &str) -> String {
     read(machine, rules, findings)
 }
 
-fn findings(
+pub fn findings(
     machine: &Machine,
     reader: &mut Reader<'_>,
     spec: &Spec,
     sources: &SourceMap,
 ) -> String {
-    let found = search(machine, reader, spec);
+    let model = Explored::of(machine, spec);
+    let found = search(model, reader, spec);
     let mut out = String::new();
     for (i, (property, finding)) in spec.properties.iter().zip(&found.findings).enumerate() {
         let text = match finding {
             Finding::Counterexample(way) => {
                 // the same decisions once more, and not without the last
-                let evidence = Evidence::new(machine, spec, &found, i);
-                assert_eq!(evidence.replays(machine, reader, property), Some(true));
-                if let Evidence::Counterexample { mut steps } = evidence
+                let evidence = Evidence::new(model, reader, spec, &found, i);
+                let leads = !matches!(property.rule, Rule::GoesOn);
+                let replays = evidence.replays(model, reader, spec, property);
+                assert_eq!(replays, leads.then_some(true));
+                if leads
+                    && let Evidence::Counterexample { mut steps } = evidence
                     && steps.pop().is_some()
                 {
                     let shorter = Evidence::Counterexample { steps };
-                    assert_eq!(shorter.replays(machine, reader, property), Some(false));
+                    assert_eq!(shorter.replays(model, reader, spec, property), Some(false));
                 }
                 way.iter().fold("does not hold".to_owned(), |text, step| {
                     format!("{text}\n  {step}")
                 })
+            }
+            Finding::Waits(wait) => {
+                let evidence = Evidence::new(model, reader, spec, &found, i);
+                let replays = evidence.replays(model, reader, spec, property);
+                assert_eq!(replays, Some(true));
+                let steps = (wait.way.iter()).map(|step| step.input.to_string());
+                let (steps, again) = (steps.collect::<Vec<_>>(), wait.again);
+                let fair: Vec<_> = (wait.fair.iter())
+                    .map(|met| format!("{} {:?}", met.action, met.how))
+                    .collect();
+                let (once, over) = (steps[..again].join(", "), steps[again..].join(", "));
+                format!("[{once}] then [{over}] for ever; {}", fair.join(", "))
             }
             Finding::Inconclusive(why) => format!("inconclusive: {why}"),
             Finding::Error(why) => format!("error: {why}"),
@@ -53,9 +69,14 @@ fn findings(
         };
         writeln!(out, "{}: {text}", property.name).expect("text");
     }
+    let reached = &found.reached;
     let extent = format!(
         "{} inputs, {} states, {} steps, {} deep, {:?}",
-        found.inputs, found.states, found.steps, found.depth, found.stop
+        reached.inputs.len(),
+        reached.states.len(),
+        reached.steps.len(),
+        reached.depth,
+        found.stop
     );
     out + &extent
 }

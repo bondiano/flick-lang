@@ -6,6 +6,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use super::spec_policy::described;
 use crate::common::{example, flick_in};
 
 /// What the program prints when it is told the digest of the machine.
@@ -61,7 +62,9 @@ fn a_recorded_run_is_checked_against_the_machine() {
 fn the_check_of_a_run_is_evidence_that_can_be_repeated() {
     let dir = example("traced-upload", "examples/traced-upload-again");
     let run = record(&dir, &digest(&dir));
-    fs::write(dir.join("run.json"), check(&dir, &run, &["--json"], 0)).expect("write");
+    let kept = check(&dir, &run, &["--json"], 0);
+    described(&kept);
+    fs::write(dir.join("run.json"), kept).expect("write");
     let replay = || flick_in(&dir, &["spec", "replay", "run.json"]);
     let same = replay();
     assert!(same.status.success(), "{same:?}");

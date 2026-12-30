@@ -4,8 +4,11 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use flick_ir::{Module, TypeDecl, TypeRef};
-use flick_spec::{LABEL, Machine, Reader, SEMANTICS, SPEC_LABEL, Unsupported, declared, machine};
+use flick_ir::{Expr, ExprKind, ItemKind, Module, TypeDecl, TypeRef};
+use flick_spec::{
+    LABEL, Machine, Reader, SEMANTICS, SPEC_LABEL, SYSTEM_LABEL, Unsupported, declared, machine,
+    reached,
+};
 use sha2::{Digest, Sha256};
 
 use super::builtins::builtin_bundle_of;
@@ -46,6 +49,17 @@ pub struct FoundSpec {
     pub state: TypeRef,
     /// Changes with what the spec asks, like the digest of a machine.
     pub digest: Option<String>,
+    /// The system that the machine is checked in.
+    pub system: Option<FoundSystem>,
+}
+
+/// A value of a module that is a machine with the parts around it.
+#[derive(Debug, Clone)]
+pub struct FoundSystem {
+    pub value: Marked,
+    pub digest: Option<String>,
+    /// The modules whose code it calls, itself or through others.
+    pub uses: BTreeSet<String>,
 }
 
 /// The machines of `modules`, in the order of the modules.
@@ -128,13 +142,35 @@ impl<'a> Descriptions<'a> {
         let module = |value: &Marked| self.modules.iter().position(|m| m.ir.name == value.code);
         named.sort_by_cached_key(|value| (module(value), types(value).map(|(_, span)| span.start)));
         let addresses = self.addresses(&named);
+        let systems = self.systems(&reader);
         (named.into_iter().zip(addresses))
             .filter_map(|(value, code)| {
+                let within = |system: &&FoundSystem| {
+                    let body = body(&reader, &value.code, &value.name);
+                    body.is_some_and(|body| names(body, &system.value.code, &system.value.name))
+                };
                 Some(FoundSpec {
                     state: types(&value)?.0.first()?.clone(),
                     digest: code.and_then(|code| digest(&[], &code)),
+                    system: systems.iter().find(within).cloned(),
                     value,
                 })
+            })
+            .collect()
+    }
+
+    fn systems(&self, reader: &Reader<'_>) -> Vec<FoundSystem> {
+        let named: Vec<Marked> = marked(self.modules, SYSTEM_LABEL).collect();
+        let addresses = self.addresses(&named);
+        (named.into_iter().zip(addresses))
+            .map(|(value, code)| {
+                let types = declared(reader, &value.code, &value.name).map(|(types, _)| types);
+                let types: Vec<&TypeRef> = types.iter().flatten().collect();
+                FoundSystem {
+                    digest: code.and_then(|code| digest(&reached(reader, &types), &code)),
+                    uses: uses(reader, &value),
+                    value,
+                }
             })
             .collect()
     }
@@ -169,6 +205,39 @@ impl<'a> Descriptions<'a> {
         let modules = (self.modules.iter()).map(|m| (m.ir.name.clone(), of(m)));
         builtins.chain(modules).collect()
     }
+}
+
+fn body<'a>(reader: &Reader<'a>, module: &str, name: &str) -> Option<&'a Expr> {
+    (reader.module(module)?.items.iter()).find_map(|item| match &item.kind {
+        ItemKind::Value { name: n, body, .. } if n == name => Some(body),
+        _ => None,
+    })
+}
+
+/// Whether the code names this value of a module.
+fn names(body: &Expr, of: &str, value: &str) -> bool {
+    body.any_node(&mut |e| {
+        matches!(&e.kind, ExprKind::Global { module, name, .. } if module == of && name == value)
+    })
+}
+
+/// The modules whose code the value calls, itself or through others.
+fn uses(reader: &Reader<'_>, value: &Marked) -> BTreeSet<String> {
+    let mut known = BTreeSet::from([(value.code.clone(), value.name.clone())]);
+    let mut waiting: Vec<_> = known.iter().cloned().collect();
+    while let Some((module, name)) = waiting.pop() {
+        let Some(body) = body(reader, &module, &name) else {
+            continue;
+        };
+        body.walk_preorder(&mut |e| {
+            if let ExprKind::Global { module, name, .. } = &e.kind
+                && known.insert((module.clone(), name.clone()))
+            {
+                waiting.push((module.clone(), name.clone()));
+            }
+        });
+    }
+    known.into_iter().map(|(module, _)| module).collect()
 }
 
 /// The origin of the modules beside a machine. A package has no name of its

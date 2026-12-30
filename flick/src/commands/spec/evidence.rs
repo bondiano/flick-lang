@@ -3,15 +3,15 @@
 use std::fs;
 use std::path::Path;
 
-use flick_core::project::FoundSpec;
+use flick_core::project::{FoundSpec, Marked};
 use flick_explore::{
-    At, Claim, Evidence, Form, Property, Record, Report as File, Search, Spec, Subject, Tool,
-    Unread, search,
+    At, Claim, Evidence, Explored, Form, Property, Record, Report as File, Search, Spec, Subject,
+    Tool, Unread, search,
 };
 use flick_spec::{Machine, Place, Reader};
 
-use super::{Report, meets, named};
-use crate::args::Required;
+use super::policy::Policy;
+use super::{Report, named, whole};
 
 /// Reads a file. An error says why there is nothing in it to replay.
 pub fn read(file: &Path) -> Result<File, String> {
@@ -36,7 +36,8 @@ pub fn print(records: Vec<Record>, unread: Vec<Unread>) {
 /// The spec of a claim as the project has it now, with what a search finds.
 struct Known<'a> {
     machine: &'a Machine,
-    of: [Subject; 2],
+    machines: (Subject, Option<Subject>),
+    of: Subject,
     spec: Spec,
     found: Option<Search>,
 }
@@ -53,25 +54,23 @@ impl Report<'_> {
     fn known(&self, reader: &mut Reader<'_>, spec: &FoundSpec) -> Result<Known<'_>, String> {
         let read = self.read(reader, spec);
         let (found, machine, read) = read.map_err(|why| self.say(&why, &Place::default()))?;
-        let of = [
-            subject(
-                &found.value.module,
-                &found.value.name,
-                found.digest.as_ref(),
-            ),
-            subject(&spec.value.module, &spec.value.name, spec.digest.as_ref()),
-        ];
+        let of = |value: &Marked, digest| subject(&value.module, &value.name, digest);
+        let system = spec.system.as_ref();
         Ok(Known {
             machine,
-            of,
+            machines: (
+                of(&found.value, found.digest.as_ref()),
+                system.map(|system| of(&system.value, system.digest.as_ref())),
+            ),
+            of: of(&spec.value, spec.digest.as_ref()),
             spec: read,
             found: None,
         })
     }
 
-    /// Prints a record of each property. Whether all of them are what
-    /// `required` asks for.
-    pub fn record(&self, required: Required) -> bool {
+    /// Prints a record of each property. Whether all of them are what `policy`
+    /// asks for.
+    pub fn record(&self, mut policy: Policy) -> bool {
         let mut reader = self.code.reader();
         let mut records = Vec::new();
         let mut unread = Vec::new();
@@ -91,21 +90,27 @@ impl Report<'_> {
                     continue;
                 }
             };
-            let found = search(known.machine, &mut reader, &known.spec);
-            good &= found
-                .findings
-                .iter()
-                .all(|finding| meets(required, finding));
+            let model = Explored::of(known.machine, &known.spec);
+            let found = search(model, &mut reader, &known.spec);
             for (i, property) in known.spec.properties.iter().enumerate() {
+                let evidence = Evidence::new(model, &mut reader, &known.spec, &found, i);
+                if let Some(why) = policy.lacks(whole(spec), &property.name, &evidence) {
+                    eprintln!("{}: {}: {why}", known.of.name, property.name);
+                    good = false;
+                }
                 records.push(Record {
                     claim: known.claim(property, &mut reader),
-                    evidence: Evidence::new(known.machine, &known.spec, &found, i),
+                    evidence,
                     at: self.at(&property.at),
                 });
             }
         }
         print(records, unread);
-        good
+        let unchecked = policy.unchecked(self.specs.iter().map(whole));
+        for name in &unchecked {
+            eprintln!("{name}: not checked");
+        }
+        good && unchecked.is_empty()
     }
 
     fn at(&self, place: &Place) -> Option<At> {
@@ -120,12 +125,13 @@ impl Report<'_> {
     }
 
     /// Whether each record of `file` is about the machine and the property
-    /// that the project has now, and the same check gives the same evidence.
-    pub fn replay(&self, file: &File) -> bool {
+    /// that the project has now, the same check gives the same evidence, and
+    /// that is what `policy` asks for.
+    pub fn replay(&self, file: &File, mut policy: Policy) -> bool {
         let mut reader = self.code.reader();
         let known = self.specs.iter().map(|spec| self.known(&mut reader, spec));
         let mut known: Vec<Result<Known<'_>, String>> = known.collect();
-        let [mut same, mut other] = [0, 0];
+        let [mut same, mut other, mut lacking] = [0, 0, 0];
         for record in &file.records {
             let claim = &record.claim.property;
             let of = (self.specs.iter())
@@ -136,13 +142,20 @@ impl Report<'_> {
                 Some(Err(why)) => Err(why.clone()),
                 Some(Ok(now)) => now.replay(record, &mut reader),
             };
-            match answer {
-                Ok(()) => same += 1,
-                Err(_) => other += 1,
-            }
-            let word = if answer.is_ok() { "same" } else { "FAIL" };
+            let lacks = policy.lacks([&claim.module, &claim.spec], &claim.name, &record.evidence);
+            let (word, why) = match answer {
+                Ok(()) => {
+                    same += 1;
+                    lacking += usize::from(lacks.is_some());
+                    ("same", lacks)
+                }
+                Err(why) => {
+                    other += 1;
+                    ("FAIL", Some(why))
+                }
+            };
             println!("{word}  {}: {}", claim.spec, claim.name);
-            if let Err(why) = answer {
+            if let Some(why) = why {
                 println!("      {why}");
             }
         }
@@ -150,34 +163,46 @@ impl Report<'_> {
             other += 1;
             println!("FAIL  {spec} in {module}\n      nothing was checked: {why}");
         }
-        println!("\n{same} the same, {other} not");
-        other == 0 && same > 0
+        let unchecked = policy.unchecked(self.specs.iter().map(whole));
+        for name in &unchecked {
+            println!("none  {name}");
+        }
+        lacking += unchecked.len();
+        print!("\n{same} the same, {other} not");
+        match lacking {
+            0 => println!(),
+            n => println!("; {n} not enough to pass"),
+        }
+        other == 0 && lacking == 0 && same > 0
     }
 }
 
 impl Known<'_> {
     fn claim(&self, property: &Property, reader: &mut Reader<'_>) -> Claim {
-        let [machine, spec] = &self.of;
-        Claim::new(machine.clone(), spec, property, reader)
+        let of = (&self.of, &self.spec);
+        Claim::new(self.machines.clone(), of, property, reader)
     }
 
     /// Checks one record again. An error says what is not as it was.
     fn replay(&mut self, record: &Record, reader: &mut Reader<'_>) -> Result<(), String> {
         let name = &record.claim.property.name;
         let i = (self.spec.properties.iter())
-            .position(|property| property.name == *name)
-            .ok_or_else(|| "the spec has no such invariant".to_owned())?;
+            .position(|property| {
+                property.name == *name && property.rule.form() == record.claim.property.form
+            })
+            .ok_or_else(|| "the spec has no such condition".to_owned())?;
         let property = &self.spec.properties[i];
         if let Some(what) = record.claim.changed(&self.claim(property, reader)) {
             return Err(format!("{what} is not the one that was checked"));
         }
-        if let Some(leads) = record.evidence.replays(self.machine, reader, property) {
-            let why = "its steps do not lead to where the invariant does not hold";
+        let spec = &self.spec;
+        let model = Explored::of(self.machine, spec);
+        if let Some(leads) = record.evidence.replays(model, reader, spec, property) {
+            let why = "its steps do not lead to where the condition does not hold";
             return if leads { Ok(()) } else { Err(why.into()) };
         }
-        let spec = &self.spec;
-        let found = (self.found).get_or_insert_with(|| search(self.machine, reader, spec));
-        if Evidence::new(self.machine, spec, found, i) == record.evidence {
+        let found = (self.found).get_or_insert_with(|| search(model, reader, spec));
+        if Evidence::new(model, reader, spec, found, i) == record.evidence {
             Ok(())
         } else {
             Err("the same search finds something else".into())

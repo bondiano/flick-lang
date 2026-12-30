@@ -22,6 +22,12 @@ const FOR: Word = (
 
 const CLAUSES: &[Word] = &[
     (
+        "adapter",
+        "adapter Module.system",
+        "adapter ${0:Client.system}",
+        "The system that the machine is checked in, a `Machine.System`: the machine, those it talks to and what is between them.",
+    ),
+    (
         "scenario",
         "scenario \"name\" { start … }",
         "scenario \"${1:name}\" {\n  start\n  $0\n}",
@@ -32,6 +38,18 @@ const CLAUSES: &[Word] = &[
         "invariant \"name\" on state = condition",
         "invariant \"${1:name}\" on ${2:state} = ${0:condition}",
         "What holds in every state. With `on before, event, after` it holds for every step, and a fourth name gets the commands of the step.",
+    ),
+    (
+        "temporal",
+        "temporal \"name\" = P leads_to Q",
+        "temporal \"${1:name}\" = phase ${2:From} leads_to phase ${0:To}",
+        "What holds of every run: `always P`, `eventually P`, or `P leads_to Q`, where a state like `Q` comes after each one like `P`. A run may stop anywhere, unless `fairness` says that something still happens.",
+    ),
+    (
+        "fairness",
+        "fairness weak Action",
+        "fairness weak ${0:Action}",
+        "An action that no run puts off for ever. `Send _` is any `Send`, and `Send 1` is this one.",
     ),
     (
         "explore",
@@ -54,6 +72,58 @@ const BOUNDED: &[Word] = &[(
     "bounded {\n  $0\n}",
     "The search ends at the limits in the braces.",
 )];
+
+const FORMS: &[Word] = &[
+    (
+        "always",
+        "always P",
+        "always ${0:condition}",
+        "Every state is like this.",
+    ),
+    (
+        "eventually",
+        "eventually P",
+        "eventually ${0:condition}",
+        "Every run comes to a state like this.",
+    ),
+    PHASE,
+];
+
+/// What may stand where a condition does.
+const PHASE: Word = (
+    "phase",
+    "phase State",
+    "phase ${0:State}",
+    "The machine is in this state.",
+);
+const JOINED: &[Word] = &[
+    (
+        "leads_to",
+        "P leads_to Q",
+        "leads_to ${0:condition}",
+        "After each state like the first, every run comes to one like the second, at once or later.",
+    ),
+    (
+        "or",
+        "phase A or phase B",
+        "or ${0:condition}",
+        "A state is like one of them.",
+    ),
+];
+const FAIR: &[Word] = &[
+    (
+        "weak",
+        "fairness weak Action",
+        "weak ${0:Action}",
+        "A run takes it when from some state on it can always be taken.",
+    ),
+    (
+        "strong",
+        "fairness strong Action",
+        "strong ${0:Action}",
+        "A run takes it when it can be taken again and again, also if not all the time.",
+    ),
+];
 
 const STEPS: &[Word] = &[
     (
@@ -169,6 +239,19 @@ const LIMITS: &[Word] = &[
     ),
 ];
 
+/// The words that may go on after a part of a formula: `after` where it can
+/// end.
+fn side(part: &[&str], after: &'static [Word]) -> &'static [Word] {
+    match part.last() {
+        None | Some(&("always" | "eventually" | "leads_to" | "or")) => from_ref(&PHASE),
+        Some(&"phase") => &[],
+        Some(word) => {
+            let ends = |c: char| c.is_alphanumeric() || matches!(c, '_' | '"' | ')' | ']' | '}');
+            if word.ends_with(ends) { after } else { &[] }
+        }
+    }
+}
+
 /// What stands between one pair of brackets, up to some place.
 #[derive(Default)]
 struct Level<'b> {
@@ -204,9 +287,18 @@ impl<'b> Place<'b> {
         let around: Vec<&[&str]> = outer.iter().map(|level| &level.line[..]).collect();
         match (&around[..], line) {
             ([], [_]) => from_ref(&FOR),
-            ([_], []) => CLAUSES,
+            // `adapter` is the first clause
+            ([_], []) => &CLAUSES[usize::from(last.column.is_some())..],
             ([_], ["invariant", _]) => ON,
             ([_], ["explore"]) => BOUNDED,
+            ([_], ["fairness"]) => FAIR,
+            ([_], ["temporal", _, "="]) => FORMS,
+            ([_], ["temporal", _, "=", formula @ ..]) => {
+                let whole = ["always", "eventually", "leads_to"];
+                let ended = whole.iter().any(|word| formula.contains(word));
+                side(formula, if ended { &JOINED[1..] } else { JOINED })
+            }
+            ([_, ["temporal", _, "=", ..], ..], side_of) => side(side_of, &JOINED[1..]),
             ([_, ["scenario", ..]], []) => STEPS,
             ([_, ["scenario", ..]], ["expect"]) => EXPECTED,
             ([_, ["scenario", ..]], ["send" | "complete", .., "expect"]) => &REFUSED[1..],

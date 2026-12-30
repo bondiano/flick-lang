@@ -4,8 +4,9 @@
 use std::slice::from_ref;
 
 use flick_ir::{IrType, Lit, TypeInterner, TypeRef};
-use flick_spec::{Channel, Con, Machine, Place, Term};
+use flick_spec::{Channel, Con, Place, Term};
 
+use crate::explored::{Explored, Types};
 use crate::spec::Domain;
 
 /// More values than this are not tried for one type or one input.
@@ -39,18 +40,16 @@ pub struct Given {
 
 /// Every input that the spec's domains and the types give. The order is that
 /// of the declarations and of the values in a domain.
-pub fn inputs(machine: &Machine, domains: &[Domain]) -> Inputs {
+pub fn inputs(model: Explored<'_>, domains: &[Domain]) -> Inputs {
     let mut found = Inputs::default();
-    for (channel, ty) in [
-        (Channel::Event, &machine.event),
-        (Channel::Completion, &machine.completion),
-    ] {
-        let Some(made) = made(machine, ty) else {
-            // an input of `Never` cannot come
-            if let IrType::Named { name, .. } = &**ty
-                && name != "Never"
-            {
-                found.missing.push(name.clone());
+    let known = model.types();
+    for (channel, ty) in model.inputs() {
+        // a type of the host, as `Int`, is declared without constructors
+        let Some(made) = made(known, ty).filter(|made| !made.is_empty()) else {
+            match &**ty {
+                _ if is_never(ty) => {}
+                IrType::Named { name, .. } => found.missing.push(name.clone()),
+                _ => found.missing.push(ty.to_string()),
             }
             continue;
         };
@@ -61,7 +60,7 @@ pub fn inputs(machine: &Machine, domains: &[Domain]) -> Inputs {
             };
             let missing = found.missing.len();
             let values: Vec<_> = (fields.iter())
-                .map(|field| found.values(machine, domains, &con.name, field))
+                .map(|field| found.values(known, domains, &con.name, field))
                 .collect();
             if found.missing.len() > missing || found.crowded.contains(&con.name) {
                 continue;
@@ -79,24 +78,39 @@ pub fn inputs(machine: &Machine, domains: &[Domain]) -> Inputs {
 }
 
 impl Inputs {
+    /// Whether every input with this constructor is among them.
+    pub fn has_all(&self, con: &str) -> bool {
+        let part = self.given.iter().filter(|given| !given.complete);
+        let mut open = (part.map(|given| &given.field))
+            .chain(&self.missing)
+            .chain(&self.crowded);
+        !open.any(|field| field.split('.').next() == Some(con))
+    }
+
+    /// Whether every input like those that `is` holds for is among them.
+    pub fn has_all_like(&self, is: &[bool]) -> bool {
+        let mut like = self.all.iter().zip(is).filter(|(_, is)| **is);
+        like.all(|((_, input), _)| matches!(input, Term::Con(con, _) if self.has_all(&con.name)))
+    }
+
     /// The values of one field of the constructor `input`: a record whose
     /// fields the spec may give one by one, or all of a type.
     fn values(
         &mut self,
-        machine: &Machine,
+        known: &Types,
         domains: &[Domain],
         input: &str,
         ty: &TypeRef,
     ) -> Vec<Term> {
         let IrType::Record { fields, tail: None } = &**ty else {
-            return all(machine, ty, &mut Vec::new()).unwrap_or_else(|| {
+            return all(known, ty, &mut Vec::new()).unwrap_or_else(|| {
                 self.missing.push(input.to_owned());
                 Vec::new()
             });
         };
         let mut values = Vec::new();
         for (label, ty) in fields {
-            let whole = all(machine, ty, &mut Vec::new());
+            let whole = all(known, ty, &mut Vec::new());
             let given = (domains.iter()).find(|d| d.input == input && d.field == *label);
             let name = format!("{input}.{label}");
             values.push(match (given, whole) {
@@ -133,12 +147,11 @@ impl Inputs {
 /// The constructors of a type with the types of their fields, or without them
 /// where one proves something of its type. None where the type has no
 /// constructors to list.
-pub fn made(machine: &Machine, ty: &TypeRef) -> Option<Vec<(Con, Option<Vec<TypeRef>>)>> {
+pub fn made(known: &Types, ty: &TypeRef) -> Option<Vec<(Con, Option<Vec<TypeRef>>)>> {
     let IrType::Named { module, name, args } = &**ty else {
         return None;
     };
-    let (_, declared) =
-        (machine.types.iter()).find(|(home, decl)| home == module && decl.name == *name)?;
+    let (_, declared) = (known.iter()).find(|(home, decl)| home == module && decl.name == *name)?;
     if declared.alias.is_some() || declared.params.len() != args.len() {
         return None;
     }
@@ -171,7 +184,7 @@ pub fn made(machine: &Machine, ty: &TypeRef) -> Option<Vec<(Con, Option<Vec<Type
 
 /// Whether a term from a file is a value of the type. A type that this does
 /// not know has none.
-pub fn fits(machine: &Machine, ty: &TypeRef, term: &Term) -> bool {
+pub fn fits(known: &Types, ty: &TypeRef, term: &Term) -> bool {
     match (&**ty, term) {
         (IrType::Named { module, name, .. }, Term::Lit(lit)) => {
             module == "Prelude" && *name == literal(lit)
@@ -180,28 +193,33 @@ pub fn fits(machine: &Machine, ty: &TypeRef, term: &Term) -> bool {
             module == "Prelude"
                 && name == "List"
                 && args.len() == 1
-                && items.iter().all(|item| fits(machine, &args[0], item))
+                && items.iter().all(|item| fits(known, &args[0], item))
         }
         (IrType::Named { .. }, Term::Con(con, fields)) => {
-            let made = made(machine, ty).unwrap_or_default().into_iter();
+            let made = made(known, ty).unwrap_or_default().into_iter();
             let mut of = made.filter(|(made, _)| made == con);
             of.next().and_then(|(_, types)| types).is_some_and(|types| {
                 let mut each = types.iter().zip(fields);
-                types.len() == fields.len() && each.all(|(ty, field)| fits(machine, ty, field))
+                types.len() == fields.len() && each.all(|(ty, field)| fits(known, ty, field))
             })
         }
         (IrType::Tuple(types), Term::Tuple(items)) => {
             let mut each = types.iter().zip(items);
-            types.len() == items.len() && each.all(|(ty, item)| fits(machine, ty, item))
+            types.len() == items.len() && each.all(|(ty, item)| fits(known, ty, item))
         }
         (IrType::Record { fields, tail: None }, Term::Record(given)) => {
             let value = |label: &str| given.iter().find(|(given, _)| given == label);
             fields.len() == given.len()
                 && (fields.iter())
-                    .all(|(label, ty)| value(label).is_some_and(|(_, v)| fits(machine, ty, v)))
+                    .all(|(label, ty)| value(label).is_some_and(|(_, v)| fits(known, ty, v)))
         }
         _ => false,
     }
+}
+
+/// The type of what cannot come.
+fn is_never(ty: &TypeRef) -> bool {
+    matches!(&**ty, IrType::Named { module, name, .. } if module == "Prelude" && name == "Never")
 }
 
 /// The type of a literal, by its name in `Prelude`.
@@ -230,7 +248,7 @@ const fn literal(lit: &Lit) -> &'static str {
 /// A type may hide its constructors to keep a promise about its values. They
 /// are listed all the same: a search that finds nothing wrong with more
 /// values than there are is still right.
-fn all(machine: &Machine, ty: &TypeRef, within: &mut Vec<TypeRef>) -> Option<Vec<Term>> {
+fn all(known: &Types, ty: &TypeRef, within: &mut Vec<TypeRef>) -> Option<Vec<Term>> {
     match &**ty {
         IrType::Named { module, name, .. } if module == "Prelude" && name == "Bool" => {
             Some([false, true].map(Term::bool).into())
@@ -238,29 +256,28 @@ fn all(machine: &Machine, ty: &TypeRef, within: &mut Vec<TypeRef>) -> Option<Vec
         IrType::Named { module, name, .. } if module == "Prelude" && name == "Unit" => {
             Some(vec![Term::Lit(Lit::Unit)])
         }
+        _ if is_never(ty) => Some(Vec::new()),
         IrType::Tuple(items) if items.is_empty() => Some(vec![Term::Lit(Lit::Unit)]),
         IrType::Tuple(items) => {
-            let values: Option<Vec<_>> = items
-                .iter()
-                .map(|item| all(machine, item, within))
-                .collect();
+            let values: Option<Vec<_>> =
+                items.iter().map(|item| all(known, item, within)).collect();
             Some(products(values?)?.into_iter().map(Term::Tuple).collect())
         }
         IrType::Record { fields, tail: None } => {
             let values: Option<Vec<_>> = fields
                 .iter()
-                .map(|(_, field)| all(machine, field, within))
+                .map(|(_, field)| all(known, field, within))
                 .collect();
             records(fields, values?)
         }
         IrType::Named { .. } if within.len() < NESTED && !within.contains(ty) => {
-            let made = made(machine, ty).filter(|made| !made.is_empty())?;
+            let made = made(known, ty).filter(|made| !made.is_empty())?;
             within.push(ty.clone());
             let mut found = Vec::new();
             for (con, fields) in made {
                 let values: Option<Vec<_>> = fields?
                     .iter()
-                    .map(|field| all(machine, field, within))
+                    .map(|field| all(known, field, within))
                     .collect();
                 let of = products(values?)?;
                 found.extend(of.into_iter().map(|fields| Term::Con(con.clone(), fields)));

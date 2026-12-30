@@ -8,18 +8,20 @@
 //! The file says only what its writer, the adapter, put there: that all of it
 //! agrees says nothing of another run.
 
+mod file;
+
 use std::collections::BTreeMap;
 
 use flick_ir::TypeRef;
-use flick_spec::{Channel, Decision, Machine, Term};
+use flick_spec::{Channel, Decision, Machine, Reader, Term};
 use serde::{Deserialize, Serialize};
 
 use crate::awaited::Awaited;
-use crate::record::{Evidence, Tool, steps};
+use crate::explored::Explored;
+use crate::record::{Evidence, Tool};
 use crate::scenario::{Answer, Occurrence};
+use crate::steps::walk;
 use crate::value::{alike, refusal, shown};
-
-mod file;
 
 pub use file::{Decided, FORMAT, Input, Line, Model, Said, Start, Trace, VERSION};
 
@@ -122,7 +124,8 @@ pub fn check(machine: &Machine, trace: &Trace) -> Checked {
         seen: Seen::default(),
         occurrences: Vec::new(),
     };
-    let ended = in_order(&trace.lines)
+    let ended = trace
+        .in_order()
         .and_then(|()| (trace.lines.iter()).try_for_each(|(n, line)| checker.line(*n, line)));
     let last = trace.lines.last().map_or(1, |(number, _)| *number);
     let incomplete = |why: String| Verdict::Incomplete { line: last, why };
@@ -170,40 +173,13 @@ impl Checked {
                     adapter,
                     seen,
                     difference: difference.clone(),
-                    steps: steps(machine, &way).unwrap_or_default(),
+                    steps: walk(Explored::Machine(machine), &mut Reader::new([]), &way)
+                        .map_or_else(Vec::new, |walk| walk.steps),
                 }
             }
             Verdict::Broken { .. } => return None,
         })
     }
-}
-
-/// The turns of one run have numbers that grow, and nothing is after its end.
-fn in_order(lines: &[(usize, Line)]) -> Result<(), Verdict> {
-    let mut last = 0;
-    let mut ended = false;
-    for (before, (line, of)) in lines.iter().enumerate() {
-        let broken = |why: String| Err(Verdict::Broken { line: *line, why });
-        if ended {
-            return broken("there is more after the end".into());
-        }
-        match of {
-            Line::Turn { turn, .. } if *turn <= last => {
-                return broken(format!("turn {turn} comes after turn {last}"));
-            }
-            Line::Turn { turn, .. } => last = *turn,
-            Line::End { lines: all, .. } if *all < before => {
-                return broken(format!("the file ends after {all} lines, but has {before}"));
-            }
-            // the last turns may be among the lines that are not there
-            Line::End { turns, lines } if *turns < last || *turns > last && *lines == before => {
-                return broken(format!("the file ends after {turns} turns, but has {last}"));
-            }
-            Line::End { .. } => ended = true,
-            _ => {}
-        }
-    }
-    Ok(())
 }
 
 impl Checker<'_> {

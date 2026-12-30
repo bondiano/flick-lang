@@ -406,7 +406,7 @@ fn unread(term: &Term) -> Outcome {
 }
 
 /// The declarations of `types` and of the types their values hold.
-fn reached(reader: &Reader<'_>, types: &[&TypeRef]) -> Vec<(String, TypeDecl)> {
+pub fn reached(reader: &Reader<'_>, types: &[&TypeRef]) -> Vec<(String, TypeDecl)> {
     let mut seen = BTreeSet::new();
     let mut found = Vec::new();
     let mut waiting: Vec<TypeRef> = types.iter().rev().map(|&ty| ty.clone()).collect();

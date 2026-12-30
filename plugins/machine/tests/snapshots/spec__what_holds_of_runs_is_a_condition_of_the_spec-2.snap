@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: "said.collect::<Vec<_>>().join(\"\\n\")"
+---
+let Rules$spec = (Machine.Spec.of_system (Door.model, House.empty) [] ([(Machine.Spec.LeadsTo "shut" [(Machine.Spec.In Door.Open)] [(Machine.Spec.In Door.Closed), (Machine.Spec.Such (Machine.Spec.of_state (Machine.Spec.model_of House.empty) (fun state -> (state.opened > 1)))), (Machine.Spec.In Door.Broken), (Machine.Spec.Such (Machine.Spec.of_state (Machine.Spec.model_of House.empty) (fun _ -> true)))]), (Machine.Spec.Eventually "end" [(Machine.Spec.Such (Machine.Spec.of_state (Machine.Spec.model_of House.empty) (fun state -> ((state.opened > (1 + 2))))))]), (Machine.Spec.Always "few" [(Machine.Spec.Such (Machine.Spec.of_state (Machine.Spec.model_of House.empty) (fun state -> (state.opened < 9))))])], [(Machine.Spec.Weak "Knock _" (fun Spec$given -> (match Spec$given with | (Machine.Spec.Event (House.Knock _)) -> true | _ -> false))), (Machine.Spec.Strong "House.Knock 2" (fun Spec$given -> (match Spec$given with | (Machine.Spec.Event (House.Knock 2)) -> true | _ -> false)))]) (Machine.Spec.Search { depth = None; states = None; domains = () }))

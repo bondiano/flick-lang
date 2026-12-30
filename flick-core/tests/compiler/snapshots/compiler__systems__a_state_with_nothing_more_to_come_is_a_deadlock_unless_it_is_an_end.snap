@@ -1,0 +1,35 @@
+---
+source: flick-core/tests/compiler/systems.rs
+expression: "said.join(\"\\n\\n\")"
+---
+both switches are the end
+no deadlock: VerifiedFinite
+3 inputs, 4 states, 8 steps, 2 deep, Finished
+
+no state is the end
+no deadlock: does not hold
+  Left: Writing { left = false; right = false } -> Writing { left = true; right = false }
+  Right: Writing { left = true; right = false } -> Writing { left = true; right = true }
+3 inputs, 4 states, 8 steps, 2 deep, Finished
+
+it starts with nothing to do
+no deadlock: does not hold
+  Left: Writing { left = false; right = false } -> Writing { left = true; right = false }
+3 inputs, 2 states, 5 steps, 1 deep, Finished
+
+not all states got an action
+no deadlock: CheckedWithinBounds
+3 inputs, 3 states, 3 steps, 1 deep, Depth
+
+an action has values that were not tried
+no deadlock: inconclusive: nothing says which values to try for `Dim.by`: `event_domain` gives them to a field of a record
+3 inputs, 4 states, 8 steps, 2 deep, Finished
+
+an action has some of its values
+no deadlock: CheckedWithinBounds
+4 inputs, 4 states, 8 steps, 2 deep, Finished
+
+the end depends on code of the host
+no deadlock: unsupported: `List.Core.length`, code of the host
+  at `spec Rules for Upload {`
+3 inputs, 4 states, 8 steps, 2 deep, Finished

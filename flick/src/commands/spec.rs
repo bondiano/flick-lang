@@ -2,6 +2,7 @@
 //! is read as `flick inspect --emit machine` reads it, and nothing is built.
 
 mod evidence;
+mod policy;
 mod trace;
 
 use std::process::ExitCode;
@@ -11,12 +12,14 @@ use flick_core::ir::IrType;
 use flick_core::project::{Compilation, Descriptions, FoundMachine, FoundSpec, TargetOverride};
 use flick_core::source::SourceMap;
 use flick_explore::{
-    Finding, Occurrence, Property, Run, Search, Shown, Spec, Verdict, run, search, spec as read,
+    Evidence, Explored, Fair, Finding, How, Occurrence, Property, Rule, Run, Search, Shown, Spec,
+    Stop, Verdict, Wait, run, search, spec as read,
 };
-use flick_spec::{Machine, Place, Reader, Unsupported, declared, same_model};
+use flick_spec::{Channel, Machine, Place, Reader, Unsupported, declared, same_model};
 
+use self::policy::Policy;
 use super::inspect::compile_on;
-use crate::args::{GlobalArguments, Required, SpecCommand};
+use crate::args::{GlobalArguments, SpecCommand};
 use crate::command::Outcome;
 use crate::sources::FsHost;
 
@@ -47,31 +50,37 @@ pub fn spec(command: &SpecCommand, global: &GlobalArguments) -> Result<ExitCode,
             sources,
         });
     }
-    let of_file = match command {
-        SpecCommand::Trace(options) => Some(report.trace(&options.file, options.json)),
-        SpecCommand::Replay { file } => Some(evidence::read(file).map(|file| report.replay(&file))),
-        _ => None,
-    };
     let good = match command {
-        SpecCommand::Trace(_) | SpecCommand::Replay { .. } => match of_file.transpose() {
-            Ok(good) => good.unwrap_or(false),
-            Err(why) => {
-                return Err(Outcome {
-                    diagnostics: vec![Diagnostic::new(codes::P018, Severity::Error, why)],
-                    sources,
-                });
+        SpecCommand::Check(_) | SpecCommand::Test(_) if report.specs.is_empty() => Ok(no_specs()),
+        SpecCommand::Check(_) => Ok(report.check()),
+        SpecCommand::Test(_) => Ok(report.test()),
+        SpecCommand::Verify(options) => Policy::read(&options.needs).map(|policy| {
+            if options.json {
+                report.record(policy)
+            } else {
+                report.verify(policy)
             }
-        },
-        SpecCommand::Verify(options) if options.json => report.record(options.require),
-        _ if report.specs.is_empty() => {
-            println!("no specs: no module has a `spec` block");
-            true
+        }),
+        SpecCommand::Trace(options) => report.trace(&options.file, options.json),
+        SpecCommand::Replay { file, needs } => {
+            Policy::read(needs).and_then(|policy| Ok(report.replay(&evidence::read(file)?, policy)))
         }
-        SpecCommand::Check(_) => report.check(),
-        SpecCommand::Test(_) => report.test(),
-        SpecCommand::Verify(options) => report.verify(options.require),
+    };
+    let good = match good {
+        Ok(good) => good,
+        Err(why) => {
+            return Err(Outcome {
+                diagnostics: vec![Diagnostic::new(codes::P018, Severity::Error, why)],
+                sources,
+            });
+        }
     };
     Ok(ExitCode::from(u8::from(!good)))
+}
+
+fn no_specs() -> bool {
+    println!("no specs: no module has a `spec` block");
+    true
 }
 
 struct Report<'a> {
@@ -87,8 +96,40 @@ fn named(name: &str) -> &str {
     name.split('$').next().unwrap_or(name)
 }
 
+/// The module and the name of a spec.
+fn whole(spec: &FoundSpec) -> [&str; 2] {
+    [&spec.value.module, named(&spec.value.name)]
+}
+
 fn title(spec: &FoundSpec) -> String {
     format!("{} in {}", named(&spec.value.name), spec.value.module)
+}
+
+/// The rules of a block say nothing of a machine that shows or does
+/// something else, or takes other completions.
+fn of_block(
+    reader: &mut Reader<'_>,
+    spec: &FoundSpec,
+    found: &FoundMachine,
+    machine: &Machine,
+) -> Result<(), String> {
+    let [own, of_block] = [&spec.value, &found.value].map(|v| (&*v.code, &*v.name));
+    if !same_model(reader, own, of_block) {
+        return Err(format!(
+            "a machine made from the `machine` block of `{}`: only the one that the block gives has rules to read",
+            found.value.module
+        ));
+    }
+    let types = declared(reader, own.0, own.1);
+    match types.as_ref().and_then(|(types, _)| types.get(3)) {
+        Some(of) if matches!(**of, IrType::Named { .. }) && *of != machine.completion => {
+            Err(format!(
+                "completions of the type `{of}`: those of the machine have the type `{}`",
+                machine.completion
+            ))
+        }
+        _ => Ok(()),
+    }
 }
 
 impl<'a> Report<'a> {
@@ -140,28 +181,24 @@ impl<'a> Report<'a> {
             })
             .ok_or_else(|| refused("a machine that has no `machine` block".into()))?;
         let machine = open(found)?;
-        // the rules of the block say nothing of a machine that shows or does
-        // something else
-        let [own, of_block] = [&spec.value, &found.value].map(|v| (&*v.code, &*v.name));
-        if !same_model(reader, own, of_block) {
-            return Err(refused(format!(
-                "a machine made from the `machine` block of `{}`: only the one that the block gives has rules to read",
-                found.value.module
-            )));
+        let known = read(reader, &spec.value.code, &spec.value.name)?;
+        match &spec.system {
+            Some(system) if !system.uses.contains(&found.value.code) => {
+                let [name, of] = [&system.value.name, &found.value.module];
+                return Err(refused(format!(
+                    "the machine of {of} in `{name}`, which never calls it"
+                )));
+            }
+            // its digest would be of nothing
+            None if known.system.is_some() => {
+                return Err(refused(
+                    "a system that is no value of a module with the type `System`: give it a name and a signature".into(),
+                ));
+            }
+            Some(_) => {}
+            None => of_block(reader, spec, found, machine).map_err(refused)?,
         }
-        let types = declared(reader, &spec.value.code, &spec.value.name);
-        let completion = types.as_ref().and_then(|(types, _)| types.get(2));
-        if let Some(of) = completion
-            && matches!(**of, IrType::Named { .. })
-            && *of != machine.completion
-        {
-            return Err(refused(format!(
-                "completions of the type `{of}`: those of the machine have the type `{}`",
-                machine.completion
-            )));
-        }
-        let spec = read(reader, &spec.value.code, &spec.value.name)?;
-        Ok((found, machine, spec))
+        Ok((found, machine, known))
     }
 
     /// Whether every rule of the machines can be checked.
@@ -223,7 +260,7 @@ impl<'a> Report<'a> {
                 }
             };
             for scenario in &spec.scenarios {
-                let ran = run(machine, &mut reader, scenario);
+                let ran = run(Explored::of(machine, &spec), &mut reader, scenario);
                 if ran.verdict == Verdict::Passed {
                     passed += 1;
                     println!("  ok    {}", scenario.name);
@@ -251,13 +288,17 @@ impl<'a> Report<'a> {
         steps(&ran.occurrences);
     }
 
-    /// Whether every property of the specs passes as `required` asks.
-    fn verify(&self, required: Required) -> bool {
+    /// Whether every property of the specs has the evidence that `policy`
+    /// asks for.
+    fn verify(&self, mut policy: Policy) -> bool {
+        if self.specs.is_empty() {
+            no_specs();
+        }
         let mut reader = self.code.reader();
         let [mut passed, mut failed] = [0, 0];
-        for spec in &self.specs {
-            println!("{}", title(spec));
-            let (_, machine, spec) = match self.read(&mut reader, spec) {
+        for of in &self.specs {
+            println!("{}", title(of));
+            let (_, machine, spec) = match self.read(&mut reader, of) {
                 Ok(read) => read,
                 Err(why) => {
                     println!("  {}", self.say(&why, &Place::default()));
@@ -266,21 +307,34 @@ impl<'a> Report<'a> {
                 }
             };
             if spec.properties.is_empty() {
-                println!("  no `invariant` to check");
+                println!("  no `invariant` or `temporal` to check");
                 continue;
             }
-            let found = search(machine, &mut reader, &spec);
-            for (property, finding) in spec.properties.iter().zip(&found.findings) {
+            let model = Explored::of(machine, &spec);
+            let found = search(model, &mut reader, &spec);
+            for (i, (property, finding)) in spec.properties.iter().zip(&found.findings).enumerate()
+            {
                 self.finding(property, finding);
-                *(if meets(required, finding) {
-                    &mut passed
-                } else {
-                    &mut failed
-                }) += 1;
+                let evidence = Evidence::new(model, &mut reader, &spec, &found, i);
+                let lacks = policy.lacks(whole(of), &property.name, &evidence);
+                match &lacks {
+                    None => passed += 1,
+                    Some(_) => failed += 1,
+                }
+                if let Some(why) = lacks.filter(|_| finding.is_good()) {
+                    println!("        {why}");
+                }
             }
-            extent(&found);
+            extent(&found, &spec);
         }
-        println!("\n{passed} passed, {failed} failed");
+        let unchecked = policy.unchecked(self.specs.iter().map(whole));
+        for name in &unchecked {
+            println!("missing   {name}");
+        }
+        failed += unchecked.len();
+        if !self.specs.is_empty() || failed > 0 {
+            println!("\n{passed} passed, {failed} failed");
+        }
         failed == 0
     }
 
@@ -291,21 +345,38 @@ impl<'a> Report<'a> {
             Finding::Inconclusive(why) => ("unknown", Some(why.clone())),
             Finding::Unsupported(why) => ("unknown", Some(self.say(why, &property.at))),
             Finding::Error(why) => ("error", Some(why.clone())),
+            Finding::Vacuous => {
+                let why = "no state that was reached is one that it starts in";
+                ("vacuous", Some(why.to_owned()))
+            }
+            Finding::Waits(_) => {
+                let what = "a run never comes there";
+                ("FAIL", Some(format!("{}{what}", self.place(&property.at))))
+            }
             Finding::Counterexample(way) => {
                 let place = self.place(&property.at);
                 let last = way.last().map_or_else(
                     || "in the first state".into(),
                     |last| format!("in `{}`", Shown(&last.after)),
                 );
-                ("FAIL", Some(format!("{place}does not hold {last}")))
+                let what = match property.rule {
+                    Rule::GoesOn => "no action leads on",
+                    _ => "does not hold",
+                };
+                ("FAIL", Some(format!("{place}{what} {last}")))
             }
         };
         println!("  {word:<8}  {}", property.name);
         if let Some(why) = why {
             println!("        {why}");
         }
-        if let Finding::Counterexample(way) = finding {
-            steps(way);
+        match finding {
+            Finding::Counterexample(way) => steps(way),
+            Finding::Waits(wait) => {
+                steps(&wait.way);
+                goes_on(wait);
+            }
+            _ => {}
         }
     }
 
@@ -346,26 +417,42 @@ fn open(found: &FoundMachine) -> Result<&Machine, Unsupported> {
     }
 }
 
-/// Whether a finding is what `--require` asks for.
-const fn meets(required: Required, finding: &Finding) -> bool {
-    match required {
-        Required::Bounded => finding.is_good(),
-        Required::Finite => finding.is_complete(),
-    }
-}
-
 fn steps(way: &[Occurrence]) {
     for (i, step) in way.iter().enumerate() {
         println!("        {}. {step}", i + 1);
     }
 }
 
-/// How far a search went, and what it did not try.
-fn extent(found: &Search) {
+/// What a run does for ever, and why it puts off nothing that is fair.
+fn goes_on(wait: &Wait) {
+    let last = wait.way.len();
+    match wait.again + 1 {
+        n if n > last => println!("        and nothing more happens"),
+        n if n == last => println!("        and {n} again and again"),
+        n => println!("        and {n} to {last} again and again"),
+    }
+    for fair in &wait.fair {
+        let action = &fair.action;
+        match fair.how {
+            How::Taken(step) => println!("        `{action}` is step {step}"),
+            How::NotAfter(0) => println!("        `{action}` cannot happen at the start"),
+            How::NotAfter(step) => println!("        `{action}` cannot happen after {step}"),
+            How::Never => println!("        `{action}` cannot happen in any of these states"),
+        }
+    }
+}
+
+/// How far a search went, what it did not try and what it takes as given.
+fn extent(found: &Search, spec: &Spec) {
     println!(
         "  {} states, {} steps, the furthest state {} from the start",
-        found.states, found.steps, found.depth
+        found.reached.states.len(),
+        found.reached.steps.len(),
+        found.reached.depth
     );
+    if found.stop == Stop::Depth {
+        println!("  the search ended there, at `max_depth`");
+    }
     for given in found.given.iter().filter(|given| !given.complete) {
         if given.values.is_empty() {
             println!("  `{}` had no value", given.field);
@@ -374,4 +461,19 @@ fn extent(found: &Search) {
         let values: Vec<_> = given.values.iter().map(ToString::to_string).collect();
         println!("  `{}` was only {}", given.field, values.join(", "));
     }
+    let mut inputs = found.reached.inputs.iter();
+    if spec.system.is_some() {
+        println!("  assumed: nothing happens but the actions of the system");
+    } else if inputs.any(|(channel, _)| *channel == Channel::Completion) {
+        println!("  assumed: any outcome of any command may come in any state");
+    }
+    if !spec.fairness.is_empty() {
+        let fair = spec.fairness.iter().map(fairness).collect::<Vec<_>>();
+        println!("  assumed: {}", fair.join(", "));
+    }
+}
+
+fn fairness(fair: &Fair) -> String {
+    let how = if fair.strong { "strong" } else { "weak" };
+    format!("`fairness {how} {}`", fair.name)
 }

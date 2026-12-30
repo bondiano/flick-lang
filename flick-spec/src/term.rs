@@ -392,6 +392,10 @@ impl Term {
         }
     }
 
+    pub(crate) fn holds_function(&self) -> bool {
+        matches!(self, Term::Function(_)) || self.children().into_iter().any(Term::holds_function)
+    }
+
     /// How many terms it is made of.
     pub(crate) fn size(&self) -> usize {
         1 + self.children().into_iter().map(Term::size).sum::<usize>()
