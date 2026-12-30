@@ -1,0 +1,9 @@
+---
+source: flick-core/tests/compiler/searches.rs
+expression: "searched(&upload(), &missing)"
+---
+byte budget: inconclusive: nothing says which values to try for `Append.count`: `event_domain` gives them to a field of a record
+bytes never go down: inconclusive: nothing says which values to try for `Append.count`: `event_domain` gives them to a field of a record
+only sealed bytes are published: inconclusive: nothing says which values to try for `Append.count`: `event_domain` gives them to a field of a record
+all bytes are committed: inconclusive: nothing says which values to try for `Append.count`: `event_domain` gives them to a field of a record
+9 inputs, 2 states, 2 steps, 1 deep, Finished

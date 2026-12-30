@@ -6,15 +6,15 @@ use std::fmt::Write as _;
 
 use flick_core::project::{Compilation, Descriptions};
 use flick_core::source::SourceMap;
-use flick_explore::{Verdict, run, spec};
+use flick_explore::{Spec, Verdict, run, spec};
 use flick_ir::Lit;
-use flick_spec::{Channel, Con, Decision, Machine, Place, Term};
+use flick_spec::{Channel, Con, Decision, Machine, Place, Reader, Term};
 
 use crate::machines::compiled;
 
 /// The `Upload` of `tests/run/machine/upload.fl`, which runs on every backend
 /// against an oracle, as a module.
-fn upload() -> String {
+pub fn upload() -> String {
     let fixture = include_str!("../../../tests/run/machine/upload.fl");
     let from = fixture.find("machine Upload {").expect("the block");
     let to = from + fixture[from..].find("\n}\n").expect("its end") + 3;
@@ -124,8 +124,13 @@ fn a_decision_on_values_is_that_of_the_program() {
     assert_eq!(states.len(), 26);
 }
 
-/// Each scenario of the module `App.Rules` with what it came to.
-fn results(machine: &str, rules: &str) -> String {
+/// What `ask` finds of the machine of `App.Upload` and the spec of
+/// `App.Rules`.
+pub fn read<T>(
+    machine: &str,
+    rules: &str,
+    ask: impl FnOnce(&Machine, &mut Reader<'_>, &Spec, &SourceMap) -> T,
+) -> T {
     let mut sources = SourceMap::default();
     let rules = format!(
         "module App.Rules exposing (..)
@@ -145,21 +150,33 @@ import Machine.Spec exposing (plugin spec)
     };
     let mut reader = code.reader();
     let spec = spec(&mut reader, &found.value.code, &found.value.name).expect("a spec");
-    let line = |at: &Place| {
-        let span = at.0.expect("a place");
-        let source = sources.get(span.file);
-        let line = source.line_col(span.start).0 as usize;
-        source
-            .text
-            .lines()
-            .nth(line)
-            .expect("a line")
-            .trim()
-            .to_owned()
-    };
+    ask(&machine, &mut reader, &spec, &sources)
+}
+
+/// The line of the source at a place.
+pub fn line(sources: &SourceMap, at: &Place) -> String {
+    let span = at.0.expect("a place");
+    let source = sources.get(span.file);
+    let line = source.line_col(span.start).0 as usize;
+    let line = source.text.lines().nth(line).expect("a line");
+    line.trim().to_owned()
+}
+
+/// Each scenario of the module `App.Rules` with what it came to.
+fn results(machine: &str, rules: &str) -> String {
+    read(machine, rules, scenarios)
+}
+
+fn scenarios(
+    machine: &Machine,
+    reader: &mut Reader<'_>,
+    spec: &Spec,
+    sources: &SourceMap,
+) -> String {
+    let line = |at: &Place| line(sources, at);
     let mut out = String::new();
     for scenario in &spec.scenarios {
-        let ran = run(&machine, &mut reader, scenario);
+        let ran = run(machine, reader, scenario);
         let text = match &ran.verdict {
             Verdict::Passed => "passed".to_owned(),
             Verdict::Failed { what, at } => format!("{what}\n  at `{}`", line(at)),

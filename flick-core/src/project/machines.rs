@@ -152,7 +152,7 @@ impl<'a> Descriptions<'a> {
                     module: value.code.clone(),
                     name: value.name.clone(),
                 };
-                addresses[&value.package.as_deref()].get(&id).cloned()
+                addresses[&value.package.as_deref()].get(&id).copied()
             })
             .collect()
     }

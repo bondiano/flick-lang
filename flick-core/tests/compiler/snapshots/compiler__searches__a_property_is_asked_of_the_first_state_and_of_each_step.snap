@@ -1,0 +1,11 @@
+---
+source: flick-core/tests/compiler/searches.rs
+expression: found
+---
+open at first: does not hold
+pushed only once: does not hold
+  Push { hard = false }: Closed { locked = false; opened = 0 } -> Open { locked = false; opened = 1 }
+  Pull: Open { locked = false; opened = 1 } -> Closed { locked = false; opened = 1 }
+  Push { hard = false }: Closed { locked = false; opened = 1 } -> Open { locked = false; opened = 1 }
+a refused input is no step: VerifiedFinite
+9 inputs, 5 states, 9 steps, 3 deep, Finished

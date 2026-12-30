@@ -35,7 +35,7 @@ pub enum Verdict {
 
 /// One input the machine was given. The same input in the same state is
 /// another occurrence each time.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Occurrence {
     pub channel: Channel,
     pub input: Term,
@@ -133,7 +133,7 @@ impl Runner<'_, '_, '_> {
                             format!("the condition does not hold in `{}`", Shown(&self.shown));
                         Err(Verdict::Failed { what, at })
                     }
-                    None => Err(undecided(&holds, at)),
+                    None => Err(Verdict::Unsupported(undecided(&holds, at))),
                 }
             }
         }
@@ -203,7 +203,7 @@ impl Runner<'_, '_, '_> {
             return Err(Verdict::Error { what, at });
         };
         let (Term::Con(command, _), Term::Con(outcome, _)) = (&handle.command, completion) else {
-            return Err(undecided(completion, at));
+            return Err(Verdict::Unsupported(undecided(completion, at)));
         };
         let of = command.name.clone();
         if self.machine.settles.get(&outcome.name) != Some(&of) {
@@ -307,18 +307,18 @@ fn value(term: &Term, at: Place) -> Result<(), Verdict> {
     if term.is_value() {
         Ok(())
     } else {
-        Err(undecided(term, at))
+        Err(Verdict::Unsupported(undecided(term, at)))
     }
 }
 
 /// Why `term` is no value; its own place, or else `at`.
-fn undecided(term: &Term, at: Place) -> Verdict {
+pub fn undecided(term: &Term, at: Place) -> Unsupported {
     let why = term.unknown().cloned().unwrap_or_else(|| Unsupported {
         what: "an operator whose result the backends may give differently".into(),
         at,
     });
-    Verdict::Unsupported(match why.at.0 {
+    match why.at.0 {
         Some(_) => why,
         None => Unsupported { at, ..why },
-    })
+    }
 }

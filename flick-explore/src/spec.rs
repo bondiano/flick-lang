@@ -48,6 +48,8 @@ pub enum Expected {
 pub struct Property {
     pub name: String,
     pub at: Place,
+    /// The module of the library that a spec is written with.
+    pub module: String,
     pub rule: Rule,
 }
 
@@ -138,6 +140,7 @@ fn property(term: Term) -> Result<Property, Unsupported> {
     Ok(Property {
         name: text(name)?,
         at: con.at,
+        module: con.module,
         rule: match con.name.as_str() {
             "Always" => Rule::Always(holds),
             _ => Rule::Each(holds),

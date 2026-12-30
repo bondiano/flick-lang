@@ -6,11 +6,13 @@ use std::process::ExitCode;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::project::{Compilation, Descriptions, FoundMachine, FoundSpec, TargetOverride};
 use flick_core::source::SourceMap;
-use flick_explore::{Run, Spec, Verdict, run, spec as read};
+use flick_explore::{
+    Finding, Occurrence, Property, Run, Search, Shown, Spec, Verdict, run, search, spec as read,
+};
 use flick_spec::{Machine, Place, Reader, Unsupported, declared};
 
 use super::inspect::compile_on;
-use crate::args::{GlobalArguments, SpecCommand};
+use crate::args::{GlobalArguments, Required, SpecCommand};
 use crate::command::Outcome;
 use crate::sources::FsHost;
 
@@ -31,6 +33,7 @@ pub fn spec(command: &SpecCommand, global: &GlobalArguments) -> Result<ExitCode,
     )?;
     let names = match command {
         SpecCommand::Check(options) | SpecCommand::Test(options) => &options.names,
+        SpecCommand::Verify(options) => &options.specs.names,
     };
     let report = Report::new(&compilation, &sources, names);
     if let Some(unknown) = report.unknown(names) {
@@ -46,6 +49,7 @@ pub fn spec(command: &SpecCommand, global: &GlobalArguments) -> Result<ExitCode,
     let good = match command {
         SpecCommand::Check(_) => report.check(),
         SpecCommand::Test(_) => report.test(),
+        SpecCommand::Verify(options) => report.verify(options.require),
     };
     Ok(ExitCode::from(u8::from(!good)))
 }
@@ -61,6 +65,10 @@ struct Report<'a> {
 /// The name in the source of the value a block gives.
 fn named(name: &str) -> &str {
     name.split('$').next().unwrap_or(name)
+}
+
+fn title(spec: &FoundSpec) -> String {
+    format!("{} in {}", named(&spec.value.name), spec.value.module)
 }
 
 impl<'a> Report<'a> {
@@ -125,7 +133,7 @@ impl<'a> Report<'a> {
         let mut reader = self.code.reader();
         let mut good = true;
         for spec in &self.specs {
-            println!("{}", self.title(spec));
+            println!("{}", title(spec));
             let unsupported = match self.read(&mut reader, spec) {
                 Ok((machine, spec)) => {
                     let count = |n: usize, what: &str| match n {
@@ -169,7 +177,7 @@ impl<'a> Report<'a> {
         let mut reader = self.code.reader();
         let [mut passed, mut failed] = [0, 0];
         for spec in &self.specs {
-            println!("{}", self.title(spec));
+            println!("{}", title(spec));
             let (machine, spec) = match self.read(&mut reader, spec) {
                 Ok(read) => read,
                 Err(why) => {
@@ -204,13 +212,65 @@ impl<'a> Report<'a> {
             Verdict::Unsupported(why) => self.say(why, scenario),
         };
         println!("        {why}");
-        for (i, occurrence) in ran.occurrences.iter().enumerate() {
-            println!("        {}. {occurrence}", i + 1);
-        }
+        steps(&ran.occurrences);
     }
 
-    fn title(&self, spec: &FoundSpec) -> String {
-        format!("{} in {}", named(&spec.value.name), spec.value.module)
+    /// Whether every property of the specs passes as `required` asks.
+    fn verify(&self, required: Required) -> bool {
+        let mut reader = self.code.reader();
+        let [mut passed, mut failed] = [0, 0];
+        for spec in &self.specs {
+            println!("{}", title(spec));
+            let (machine, spec) = match self.read(&mut reader, spec) {
+                Ok(read) => read,
+                Err(why) => {
+                    println!("  {}", self.say(&why, &Place::default()));
+                    failed += 1;
+                    continue;
+                }
+            };
+            if spec.properties.is_empty() {
+                println!("  no `invariant` to check");
+                continue;
+            }
+            let found = search(machine, &mut reader, &spec);
+            for (property, finding) in spec.properties.iter().zip(&found.findings) {
+                self.finding(property, finding);
+                let good = match required {
+                    Required::Bounded => finding.is_good(),
+                    Required::Finite => finding.is_complete(),
+                };
+                *(if good { &mut passed } else { &mut failed }) += 1;
+            }
+            extent(&found);
+        }
+        println!("\n{passed} passed, {failed} failed");
+        failed == 0
+    }
+
+    fn finding(&self, property: &Property, finding: &Finding) {
+        let (word, why) = match finding {
+            Finding::VerifiedFinite => ("verified", None),
+            Finding::CheckedWithinBounds => ("bounded", None),
+            Finding::Inconclusive(why) => ("unknown", Some(why.clone())),
+            Finding::Unsupported(why) => ("unknown", Some(self.say(why, &property.at))),
+            Finding::Error(why) => ("error", Some(why.clone())),
+            Finding::Counterexample(way) => {
+                let place = self.place(&property.at);
+                let last = way.last().map_or_else(
+                    || "in the first state".into(),
+                    |last| format!("in `{}`", Shown(&last.after)),
+                );
+                ("FAIL", Some(format!("{place}does not hold {last}")))
+            }
+        };
+        println!("  {word:<8}  {}", property.name);
+        if let Some(why) = why {
+            println!("        {why}");
+        }
+        if let Finding::Counterexample(way) = finding {
+            steps(way);
+        }
     }
 
     fn say(&self, why: &Unsupported, or: &Place) -> String {
@@ -226,5 +286,23 @@ impl<'a> Report<'a> {
         let source = self.sources.get(span.file);
         let (line, column) = source.line_col(span.start);
         format!("{}:{}:{}: ", source.path, line + 1, column + 1)
+    }
+}
+
+fn steps(way: &[Occurrence]) {
+    for (i, step) in way.iter().enumerate() {
+        println!("        {}. {step}", i + 1);
+    }
+}
+
+/// How far a search went, and what it did not try.
+fn extent(found: &Search) {
+    println!(
+        "  {} states, {} steps, the furthest state {} from the start",
+        found.states, found.steps, found.depth
+    );
+    for given in found.given.iter().filter(|given| !given.complete) {
+        let values: Vec<_> = given.values.iter().map(ToString::to_string).collect();
+        println!("  `{}` was only {}", given.field, values.join(", "));
     }
 }

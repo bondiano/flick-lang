@@ -4,7 +4,8 @@ title: "Specs of state machines"
 
 A `spec` block says what a [state machine](../machine/) must do, apart from the
 rules that make it do so. `flick spec test` runs its scenarios against those
-rules. It reads the rules from the checked code, so it neither builds the
+rules, and `flick spec verify` searches for a state that breaks an `invariant`.
+It reads the rules from the checked code, so it neither builds the
 program nor runs a command.
 
 Import the head from `Machine.Spec` and the module of the machine. A name after
@@ -34,6 +35,16 @@ spec UploadRules for Upload {
     send Publish expect rejected Unhandled
     expect phase Uncertain
     expect state.bytes == 2
+  }
+
+  invariant "byte budget" on state = state.bytes >= 0 && state.bytes <= 4
+
+  invariant "bytes never go down" on before, event, after =
+    after.bytes >= before.bytes
+
+  explore bounded {
+    max_depth 12
+    event_domain Append.count = [1, 2]
   }
 }
 ```
@@ -71,6 +82,62 @@ accepts a result and waits for no other, the command is settled. A second result
 is a late one, and the scenario refuses it before the machine sees it, as
 `expect rejected` can check.
 
+## Invariants
+
+`invariant "name" on state = condition` holds in the first state and in every
+state after it. `invariant "name" on before, event, after = condition` holds of
+every accepted input. A fourth name gets the commands of that step, and `event`
+is `Machine.Spec.Event e` or `Machine.Spec.Completion c`:
+
+```flick
+invariant "all bytes are committed" on before, event, after, commands =
+  match commands with
+    | [Upload.Audit, Upload.Commit bytes] -> bytes == after.bytes
+    | _ -> true
+```
+
+`flick spec verify` starts in the initial state and gives the machine every
+input in every state it reaches, the nearest states first. It keeps apart two
+states that `observe` shows alike. A completion is tried in every state, even
+where the machine has asked for no such command. When an invariant does not
+hold, the inputs that lead there are as few as can be:
+
+```text
+UploadRules in App.UploadRules
+  bounded   byte budget
+  FAIL      bytes never go down
+        src/App/UploadRules.fl:28:3: does not hold in `Writing { bytes = 0 }`
+        1. Append { count = 1 }: Writing { bytes = 0 } -> Writing { bytes = 1 }
+        2. Append { count = 1 }: Writing { bytes = 1 } -> Writing { bytes = 0 }
+  20 states, 51 steps, the furthest state 5 from the start
+  `Append.count` was only 1, 2
+
+1 passed, 1 failed
+```
+
+| Answer | Means |
+| - | - |
+| `verified` | it holds: every input was tried in every state that can be reached |
+| `bounded` | it holds up to `max_depth` and for the values of `event_domain`; nothing is known beyond them |
+| `FAIL` | it does not hold, and the steps show where |
+| `unknown` | the search was not complete, or came to code that [cannot be checked](#what-cannot-be-checked) |
+| `error` | a limit makes no sense, as `max_states 0` |
+
+`verified` and `bounded` pass. With `--require finite` only `verified` does.
+
+`explore bounded` says how far to search:
+
+| Line | Without it |
+| - | - |
+| `max_depth 12` | the search ends when no state is left |
+| `max_states 5000` | 10000 states; with more, the answer is `unknown` |
+| `event_domain Append.count = [1, 2]` | every value of the type, when there are at most 1000 |
+
+A search finds all the values of `Bool`, `Unit` and of tuples, records and types
+made of them, unless a type holds itself. A number, a string or a list needs
+`event_domain`, which names a field of an event or a completion. A payload
+without field names has no such name, so give it one: `Failed { code : Int }`.
+
 ## Numbers
 
 The machine computes as the program does: its `Int` wraps at its limits. A
@@ -83,6 +150,7 @@ the machine has added past the largest `Int`.
 | Command | Does |
 | - | - |
 | `flick spec test [names]` | runs the scenarios of the specs named, or of all in the project |
+| `flick spec verify [names]` | searches for a state or a step that breaks an invariant |
 | `flick spec check [names]` | lists the code of the machines that cannot be checked, and runs nothing |
 
 A scenario that does not pass shows its line and every input before it:
@@ -113,8 +181,10 @@ machine. Completion does not offer the names of the machine.
 
 Some code has no [description](../machine/#reading-the-rules): a recursive
 function, a function of a class, a foreign one and what the library builds on
-them, as `List.any`. A scenario that needs such code does not pass. It says
-`cannot check`, with the call. Neither command runs that code to find out.
+them, as `List.any`. A scenario or an invariant that needs such code does not
+pass. It says `cannot check`, with the call. No command runs that code to find
+out. A rule with such code leaves every invariant `unknown`, unless the search
+finds that it does not hold.
 
 A function with a `@native` clause is read by its body in Flick. That the
 clause does the same is a [promise](../ffi/) of

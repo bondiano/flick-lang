@@ -37,6 +37,7 @@ spec Once for Door {
     send Push
     send Push expect rejected GuardFailed
   }
+  invariant \"one visit\" on state = state.visits <= 1
 }
 
 spec Knocking for Door {
@@ -44,6 +45,10 @@ spec Knocking for Door {
     start
     send Push
     send Knock
+  }
+  invariant \"no visit\" on state = state.visits == 0
+  explore bounded {
+    max_depth 1
   }
 }
 ";
@@ -95,8 +100,9 @@ fn spec_checks_a_machine_of_a_package() {
         1,
         &["`shop` keeps to itself", "publish model"],
     );
+    let door = shop.join("src/Shop/Door.fl");
     let open = DOOR.replace("otherwise reject", "otherwise reject\n  publish model");
-    fs::write(shop.join("src/Shop/Door.fl"), open).expect("write");
+    fs::write(&door, &open).expect("write");
     run(
         &app,
         &["spec", "test", "Once"],
@@ -130,4 +136,31 @@ fn spec_checks_a_machine_of_a_package() {
         &["no spec is named `Nope`", "`Once`, `Knocking`"],
     );
     run(&shop, &["spec", "check"], 0, &["no specs"]);
+
+    // a rule that cannot be checked keeps a search from an answer
+    let verify = ["spec", "verify", "Once"];
+    let unknown = ["unknown   one visit", "Door.fl:", "cannot check `List."];
+    run(&app, &verify, 1, &unknown);
+    let known = open.replace("List.any (== data.visits) [1]", "data.visits == 1");
+    fs::write(&door, known).expect("write");
+    let states = "3 states, 3 steps, the furthest state 2 from the start";
+    run(&app, &verify, 0, &["verified  one visit", states]);
+    let broken = [
+        "FAIL      no visit",
+        "Rules.fl:",
+        "does not hold in `Open { visits = 1 }`",
+        "1. Push: Closed { visits = 0 } -> Open { visits = 1 }",
+    ];
+    run(&app, &["spec", "verify"], 1, &broken);
+    // what a limit cuts off is not verified
+    let rules = RULES.replace(
+        "no visit\" on state = state.visits == 0",
+        "few visits\" on state = state.visits < 9",
+    );
+    assert_ne!(rules, RULES);
+    fs::write(app.join("src/App/Rules.fl"), rules).expect("write");
+    let bounded = ["bounded   few visits", "2 passed, 0 failed"];
+    run(&app, &["spec", "verify"], 0, &bounded);
+    let finite = ["spec", "verify", "--require", "finite"];
+    run(&app, &finite, 1, &["1 passed, 1 failed"]);
 }
