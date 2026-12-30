@@ -10,6 +10,7 @@ use flick_core::project::memory::{Entry, Fit, Known, Measured, Profile, Use};
 use serde::Serialize;
 
 use crate::artifact::Artifact;
+use crate::static_areas::{self, StaticArea, StaticAreas};
 
 mod parts;
 #[cfg(test)]
@@ -40,6 +41,7 @@ pub struct Program {
     /// `null` when the build made no single file for it.
     pub artifact: Option<Built>,
     pub figures: Vec<Figure>,
+    pub allocations: Allocations,
     pub regions: Vec<Region>,
     pub overruns: Vec<Overrun>,
 }
@@ -50,6 +52,19 @@ pub struct Built {
     pub stage: Stage,
     pub bytes: u64,
     pub sha256: String,
+    /// The compiler that made the file and its settings, when the file says
+    /// them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub toolchain: Option<String>,
+}
+
+/// How many objects a run of the program put on the heap.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Allocations {
+    /// `null` when no run of this very file counted them.
+    pub count: Option<u64>,
+    pub basis: Basis,
+    pub source: String,
 }
 
 /// The step of a build a file comes from, and so what its size says.
@@ -133,6 +148,8 @@ pub struct Input<'a> {
     pub profile: Option<&'a Profile>,
     /// The heap limit of the virtual machine, in counted bytes.
     pub heap_limit: Option<u64>,
+    /// The static areas each entry of a linked executable reserves.
+    pub static_areas: &'a StaticAreas,
 }
 
 impl Report {
@@ -236,20 +253,33 @@ fn program(
     file: Option<&Artifact>,
 ) -> Program {
     let mut known = Known::new();
+    let mut areas = None;
     let mut figures;
     let stage = file.and_then(parts::stage);
     match file.zip(stage) {
         None | Some((_, Stage::GeneratedSource)) => figures = parts::sources(input.artifacts),
-        Some((file, stage)) => figures = parts::figures(file, stage, &mut known),
+        Some((file, stage)) => {
+            figures = parts::figures(file, stage, &mut known);
+            if stage == Stage::LinkedBinary {
+                let name = entry.map(|(name, _)| name.as_str());
+                areas = name.and_then(|name| input.static_areas.get(name));
+                if let Some(bytes) = areas.and_then(|areas| static_areas::total(areas)) {
+                    known.insert(Use::Static, bytes);
+                }
+            }
+        }
     }
-    if input.profile.is_some() || stage == Some(Stage::VmImage) {
-        uses(input, &known, &mut figures);
+    let planned = input.profile.is_some() || stage == Some(Stage::VmImage);
+    if planned || areas.is_some() {
+        let all = |it: &Use| planned || *it == Use::Static;
+        uses(input, &known, areas.map(Vec::as_slice), all, &mut figures);
     }
     let sha256 = file.map(|file| sha256(&file.contents));
+    let mut allocations = Allocations::unknown("only a run shows how many there are".into());
     if let Some((profile, sha256)) = input.profile.zip(sha256.as_deref())
         && let Some(measured) = &profile.measured
     {
-        peaks(input.target, sha256, profile, measured, &mut figures);
+        allocations = ran(input.target, sha256, profile, measured, &mut figures);
     }
     if stage.is_some_and(|stage| stage != Stage::VmImage) {
         figures.push(Figure::unknown(
@@ -286,8 +316,10 @@ fn program(
                 stage,
                 bytes: file.contents.len() as u64,
                 sha256,
+                toolchain: parts::toolchain(&file.contents, stage),
             }),
         figures,
+        allocations,
         regions: (fits.into_iter())
             .map(|fit| Region {
                 unassigned: fit.unassigned(),
@@ -299,7 +331,13 @@ fn program(
 }
 
 /// What each use of the target's memory takes.
-fn uses(input: &Input<'_>, known: &Known, figures: &mut Vec<Figure>) {
+fn uses(
+    input: &Input<'_>,
+    known: &Known,
+    areas: Option<&[StaticArea]>,
+    shown: impl Fn(&Use) -> bool,
+    figures: &mut Vec<Figure>,
+) {
     if let Some(limit) = input.heap_limit {
         figures.push(Figure {
             name: "counted heap".into(),
@@ -310,7 +348,7 @@ fn uses(input: &Input<'_>, known: &Known, figures: &mut Vec<Figure>) {
                 .into(),
         });
     }
-    for it in Use::ALL {
+    for it in Use::ALL.into_iter().filter(shown) {
         let limit = (input.profile).and_then(|profile| profile.limits.get(&it));
         let figure = if let Some(&bytes) = known.get(&it) {
             Figure {
@@ -318,7 +356,10 @@ fn uses(input: &Input<'_>, known: &Known, figures: &mut Vec<Figure>) {
                 of: Quantity::TargetMemory,
                 bytes: Some(bytes),
                 basis: Basis::Exact,
-                source: "the built file".into(),
+                source: match areas.filter(|_| it == Use::Static) {
+                    Some(areas) => static_areas::listed(areas),
+                    None => "the built file".into(),
+                },
             }
         } else if let Some(&bytes) = limit {
             Figure {
@@ -339,29 +380,50 @@ fn uses(input: &Input<'_>, known: &Known, figures: &mut Vec<Figure>) {
     }
 }
 
-/// The peaks of a run, when it ran the file `sha256` names.
-fn peaks(
+/// What a run showed, when it ran the file `sha256` names.
+fn ran(
     target: &str,
     sha256: &str,
     profile: &Profile,
     measured: &Measured,
     figures: &mut Vec<Figure>,
-) {
+) -> Allocations {
     if let Some(what) = measured.differs(target, sha256, profile.firmware.as_ref()) {
-        figures.push(Figure::unknown(
-            "peaks",
-            Quantity::TargetMemory,
-            format!("`{}` was measured with another {what}", measured.path),
-        ));
-        return;
+        let why = format!("`{}` was measured with another {what}", measured.path);
+        figures.push(Figure::unknown("peaks", Quantity::TargetMemory, &why));
+        return Allocations::unknown(why);
     }
-    figures.extend(measured.run.peaks.iter().map(|(it, &bytes)| Figure {
-        name: format!("{} at most", it.name()),
+    let source = format!("`{}`", measured.path);
+    let run = &measured.run;
+    let peaks = (run.peaks.iter()).map(|(it, &bytes)| (format!("{} at most", it.name()), bytes));
+    let retained = run
+        .retained
+        .map(|bytes| ("heap after the run".into(), bytes));
+    figures.extend(peaks.chain(retained).map(|(name, bytes)| Figure {
+        name,
         of: Quantity::TargetMemory,
         bytes: Some(bytes),
         basis: Basis::Measured,
-        source: format!("`{}`", measured.path),
+        source: source.clone(),
     }));
+    match run.allocations {
+        Some(count) => Allocations {
+            count: Some(count),
+            basis: Basis::Measured,
+            source,
+        },
+        None => Allocations::unknown(format!("{source} does not count them")),
+    }
+}
+
+impl Allocations {
+    fn unknown(why: String) -> Self {
+        Self {
+            count: None,
+            basis: Basis::Unknown,
+            source: why,
+        }
+    }
 }
 
 impl Figure {

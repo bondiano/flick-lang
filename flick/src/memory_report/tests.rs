@@ -34,8 +34,11 @@ fn input<'a>(entries: &'a [(String, String)], artifacts: &'a [Artifact]) -> Inpu
         artifacts,
         profile: None,
         heap_limit: None,
+        static_areas: &NO_AREAS,
     }
 }
+
+static NO_AREAS: StaticAreas = StaticAreas::new();
 
 fn bytes(report: &Report, name: &str) -> Option<u64> {
     let mut figures = report.programs[0].figures.iter();
@@ -226,7 +229,13 @@ fn a_report_reads_the_same_as_text_and_as_json() {
     assert_eq!(
         keys(program),
         [
-            "artifact", "entry", "figures", "module", "overruns", "regions"
+            "allocations",
+            "artifact",
+            "entry",
+            "figures",
+            "module",
+            "overruns",
+            "regions"
         ]
     );
     assert_eq!(program["artifact"]["stage"], "web-assembly");
@@ -259,4 +268,143 @@ fn a_peak_of_another_file_is_not_shown() {
         peaks.source,
         "`peaks.json` was measured with another artifact"
     );
+}
+
+/// An executable with the build information Go puts in one.
+fn go_program(settings: &str) -> Vec<u8> {
+    let module = format!("0123456789abcdefpath\tflick.app\n{settings}0123456789abcdef");
+    let mut program = vec![0; 48];
+    program.extend(b"\xff Go buildinf:\x08\x02");
+    program.resize(80, 0);
+    for text in ["go1.27.5", &module] {
+        let length = text.len();
+        assert!(length > 127 || text == "go1.27.5", "two bytes of length");
+        if length > 127 {
+            program.push(u8::try_from(length % 128).expect("seven bits") | 0x80);
+            program.push(u8::try_from(length / 128).expect("a short text"));
+        } else {
+            program.push(u8::try_from(length).expect("a short text"));
+        }
+        program.extend(text.as_bytes());
+    }
+    program
+}
+
+const SETTINGS: &str = "build\t-trimpath=true\nbuild\tDefaultGODEBUG=containermaxprocs=0,cryptocustomrand=1\nbuild\tCGO_ENABLED=0\nbuild\tGOARCH=amd64\n";
+
+fn go_report(measured: &str, artifacts: &[Artifact], areas: &StaticAreas) -> Report {
+    let mut sources = SourceMap::default();
+    let text = "schema-version = 1\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n[target.go.memory]\nversion = 1\nmeasured = \"peaks.json\"\n[target.go.memory.regions.ram]\nsize = 100\n[target.go.memory.uses]\nstatic = \"ram\"\n";
+    let file = sources.add("flick.toml".to_owned(), text.to_owned());
+    let config = config::parse(text, file).unwrap_or_else(|d| panic!("{}", d.message));
+    let host = Files(measured.to_owned());
+    let profile = Profile::resolve(&host, &mut sources, Path::new(""), &config.memory["go"])
+        .unwrap_or_else(|problems| panic!("{problems:?}"));
+    Report::new(&Input {
+        target: "go",
+        profile: Some(&profile),
+        static_areas: areas,
+        runners: &[("main".to_owned(), "flick-main".to_owned())],
+        ..input(&[("main".to_owned(), "App.Main".to_owned())], artifacts)
+    })
+}
+
+fn areas(sizes: &[(&str, Option<u64>)]) -> StaticAreas {
+    let areas = sizes.iter().map(|&(name, bytes)| (name.to_owned(), bytes));
+    StaticAreas::from([("main".to_owned(), areas.collect())])
+}
+
+#[test]
+fn a_go_program_says_its_compiler_and_its_static_areas() {
+    let artifacts = [file(
+        "flick-main",
+        ArtifactKind::Executable,
+        go_program(SETTINGS),
+    )];
+    let entries = [("main".to_owned(), "App.Main".to_owned())];
+    let areas = areas(&[("App.Main.first", Some(35)), ("App.Main.second", Some(96))]);
+    let report = Report::new(&Input {
+        static_areas: &areas,
+        runners: &[("main".to_owned(), "flick-main".to_owned())],
+        ..input(&entries, &artifacts)
+    });
+    let built = report.programs[0].artifact.as_ref().expect("a file");
+    assert_eq!(
+        built.toolchain.as_deref(),
+        Some("go1.27.5 -trimpath=true CGO_ENABLED=0 GOARCH=amd64")
+    );
+    assert_eq!(bytes(&report, "static"), Some(131));
+    let text = report.to_string();
+    for line in [
+        "  Built by go1.27.5 -trimpath=true CGO_ENABLED=0 GOARCH=amd64\n",
+        "    static                               131  `App.Main.first` 35, `App.Main.second` 96\n",
+        "    allocations                            ?  unknown: only a run shows how many there are\n",
+    ] {
+        assert!(text.contains(line), "{text}");
+    }
+    assert_eq!(report.programs[0].allocations.count, None);
+
+    let mut damaged = go_program(SETTINGS);
+    damaged.truncate(100);
+    let artifacts = [file("flick-main", ArtifactKind::Executable, damaged)];
+    let report = Report::new(&Input {
+        runners: &[("main".to_owned(), "flick-main".to_owned())],
+        ..input(&entries, &artifacts)
+    });
+    let built = report.programs[0].artifact.as_ref().expect("a file");
+    assert_eq!(built.toolchain, None);
+}
+
+#[test]
+fn static_areas_have_to_fit_the_region_of_a_linked_program() {
+    let artifacts = [file(
+        "flick-main",
+        ArtifactKind::Executable,
+        go_program(SETTINGS),
+    )];
+    let run = r#"{ "schema": 1, "target": "go", "artifact": "none", "peaks": {} }"#;
+    let fits = |bytes| {
+        let report = go_report(
+            run,
+            &artifacts,
+            &areas(&[("A.a", Some(40)), ("A.b", bytes)]),
+        );
+        let region = &report.programs[0].regions[0];
+        (region.unassigned, report.problems().len())
+    };
+    assert_eq!(fits(Some(60)), (Some(0), 0));
+    assert_eq!(fits(Some(61)), (None, 1));
+    assert_eq!(fits(None), (None, 0));
+}
+
+/// The numbers of a run say nothing about a file another compiler, or the same
+/// one with another setting, made of the same source.
+#[test]
+fn what_a_run_counted_is_that_of_one_compiler_and_its_settings() {
+    let built = go_program(SETTINGS);
+    let run = format!(
+        r#"{{ "schema": 1, "target": "go", "artifact": "{}", "peaks": {{ "buffers": 4096 }}, "allocations": 12, "retained": 700 }}"#,
+        sha256(&built)
+    );
+    let report = |contents| {
+        let artifacts = [file("flick-main", ArtifactKind::Executable, contents)];
+        go_report(&run, &artifacts, &areas(&[]))
+    };
+    let same = report(built);
+    assert_eq!(bytes(&same, "static"), Some(0));
+    assert_eq!(bytes(&same, "buffers at most"), Some(4096));
+    assert_eq!(bytes(&same, "heap after the run"), Some(700));
+    assert_eq!(same.programs[0].allocations.count, Some(12));
+    assert_eq!(same.programs[0].allocations.basis, Basis::Measured);
+    for settings in [
+        SETTINGS.replace("CGO_ENABLED=0", "CGO_ENABLED=1"),
+        SETTINGS.replace("-trimpath=true", "-gcflags=-N"),
+    ] {
+        let other = report(go_program(&settings));
+        assert_eq!(bytes(&other, "peaks"), None);
+        assert_eq!(
+            other.programs[0].allocations,
+            Allocations::unknown("`peaks.json` was measured with another artifact".into())
+        );
+    }
 }

@@ -42,6 +42,7 @@ mod revision;
 mod saved;
 mod session;
 mod sources;
+mod static_areas;
 mod stdlib;
 mod timings;
 mod toolchain;

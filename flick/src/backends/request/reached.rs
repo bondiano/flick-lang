@@ -3,17 +3,19 @@
 //! the whole program at every call; an application emits no other item, so
 //! its request leaves them out.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use flick_backend::BuildRequest;
 use flick_backend_support::opt::CALLED_BY_REWRITES;
 use flick_backend_support::reach::{self, Key};
+use flick_core::project::Compiled;
 use flick_ir::{Item, ItemKind, Module};
 
 use super::Prepared;
 use super::program::PreparedProgram;
 use crate::backends::options::{OFFICIAL_JS, OFFICIAL_NATIVE};
 use crate::commands::build::BuildPlan;
+use crate::static_areas::{self, StaticAreas};
 
 impl Prepared {
     /// Leaves the items of built-in modules no root reaches out of the
@@ -24,6 +26,27 @@ impl Prepared {
         if output.cacheable && emits_only_reached(&self.request, output) {
             self.drop_unreached_items();
         }
+    }
+
+    /// The static areas each entry reaches: a program that is linked holds no
+    /// other one.
+    pub(in crate::backends) fn static_areas(&self, compiled: &[Compiled]) -> StaticAreas {
+        let declared: Vec<_> = static_areas::declared(compiled).collect();
+        let modules: Vec<&Module> = self.program.modules().map(|(module, _)| module).collect();
+        let index = if declared.is_empty() {
+            HashMap::new()
+        } else {
+            reach::index(&modules)
+        };
+        let entries = self.request.entries.iter().map(|entry| {
+            let main = (entry.symbol.module.clone(), entry.symbol.name.clone());
+            let kept = reach::reachable(&modules, &index, &[main]).0;
+            let areas = (declared.iter())
+                .filter(|(name, _)| index.get(name).is_some_and(|at| kept.contains(at)))
+                .map(|((module, name), bytes)| (format!("{module}.{name}"), *bytes));
+            (entry.name.clone(), areas.collect())
+        });
+        entries.collect()
     }
 
     pub(super) fn drop_unreached_items(&mut self) {
