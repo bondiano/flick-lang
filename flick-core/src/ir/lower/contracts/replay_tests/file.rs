@@ -10,6 +10,11 @@ use crate::logic::contract::{ContractSummary, PathCert, Term, VerifiedContracts}
 use crate::logic::{Data, Def};
 
 impl Project<'_> {
+    /// The number of the function with this name.
+    fn known(&self, names: &Names) -> impl Fn(&str) -> usize {
+        move |name| names.function_id(&self.function(name).spec)
+    }
+
     pub(super) fn data(&self) -> Data {
         let mut data = Data::new();
         for f in &self.functions {
@@ -37,14 +42,14 @@ fn session(names: &Names, shop: &Project, certs: &[(&str, PathCert)]) -> String 
         .map(|(name, cert)| {
             let f = shop.function(name);
             let answer = shop.check(name, cert.clone(), &verified);
-            let mut shown = names.answer(shop, answer.clone());
+            let mut shown = names.answer(&shop.known(names), answer.clone());
             if answer.is_ok() {
                 verified.insert_verified(ContractSummary::from_spec(&f.spec, &f.data));
                 if f.proof.is_ok() && shop.vacuous(name) {
                     ".ok .vacuous".clone_into(&mut shown);
                 }
             }
-            format!("({}, {shown})", names.function_id(f))
+            format!("({}, {shown})", names.function_id(&f.spec))
         })
         .collect();
     format!("[{}]", answers.join(",\n      "))
@@ -87,7 +92,7 @@ pub(super) fn replay(projects: &[Project], forgeries: &[Forgery], broken: &[Brok
              ({}, .ok c) ∉ session {program} maxIndex fuel [] certs :=\n  \
              session_never {theorem}_false rfl\n",
             list(&b.args, |v| names.value(shop, v)),
-            names.function_id(f)
+            names.function_id(&f.spec)
         );
     }
     format!("{}{out}\nend Flick.Contract.Gen\n", header(&names))
@@ -124,7 +129,7 @@ fn whole_project(names: &Names, shop: &Project) -> String {
             f.spec.module,
             f.spec.name,
             f.spec.name,
-            names.function(f)
+            names.function(&f.spec, &f.body)
         );
     }
     let _ = write!(
@@ -138,7 +143,7 @@ fn whole_project(names: &Names, shop: &Project) -> String {
         )),
         list(&shop.functions, |f| format!(
             "({}, {})",
-            names.function_id(f),
+            names.function_id(&f.spec),
             f.spec.name
         )),
     );
@@ -150,12 +155,12 @@ fn whole_project(names: &Names, shop: &Project) -> String {
             out,
             "\ndef {}_cert : Cert :=\n  {}\n",
             f.spec.name,
-            names.cert(shop, &cert)
+            names.cert(&shop.known(names), &cert)
         );
         certs.push((f.spec.name.as_str(), cert));
     }
     let pairs = list(&proved, |f| {
-        format!("({}, {}_cert)", names.function_id(f), f.spec.name)
+        format!("({}, {}_cert)", names.function_id(&f.spec), f.spec.name)
     });
     let _ = write!(
         out,
@@ -174,7 +179,7 @@ fn whole_project(names: &Names, shop: &Project) -> String {
             out,
             "\ntheorem {name}_meets : Meets shop {name} :=\n  \
              session_meets (f := {}) (c := .{coverage}) accepted (by decide) rfl\n",
-            names.function_id(f)
+            names.function_id(&f.spec)
         );
     }
     out
@@ -192,7 +197,9 @@ fn refused(names: &Names, shop: &Project, forgeries: &[Forgery]) -> String {
     } in forgeries
     {
         let f = shop.function(function);
-        let known = shop.before(f).map(|g| names.function_id(g).to_string());
+        let known = shop
+            .before(f)
+            .map(|g| names.function_id(&g.spec).to_string());
         let answer = shop.check(function, cert.clone(), &f.verified);
         assert!(answer.is_err(), "the kernel accepts `{name}`");
         let _ = write!(
@@ -200,9 +207,9 @@ fn refused(names: &Names, shop: &Project, forgeries: &[Forgery]) -> String {
             "\n/-- `{function}`: {why}. -/\ndef {name} : Cert :=\n  {}\n\n\
              theorem {name}_refused :\n    \
              checkFn (shop.known maxIndex [{}]) fuel {function} {name} =\n      {} := by\n  decide +kernel\n",
-            names.cert(shop, cert),
+            names.cert(&shop.known(names), cert),
             known.collect::<Vec<_>>().join(", "),
-            names.answer(shop, answer)
+            names.answer(&shop.known(names), answer)
         );
     }
     out
@@ -213,8 +220,8 @@ fn circle(names: &Names, shop: &Project) -> String {
     let first = shop.cert_assuming("ping", "pong");
     let second = shop.cert_assuming("pong", "ping");
     let (a, b) = (
-        names.function_id(shop.function("ping")),
-        names.function_id(shop.function("pong")),
+        names.function_id(&shop.function("ping").spec),
+        names.function_id(&shop.function("pong").spec),
     );
     let answers = session(
         names,
@@ -233,8 +240,8 @@ fn circle(names: &Names, shop: &Project) -> String {
          checkFn (shop.known maxIndex [{b}]) fuel ping ping_cert = .ok .reached := by\n  decide +kernel\n\n\
          theorem pong_from_ping :\n    \
          checkFn (shop.known maxIndex [{a}]) fuel pong pong_cert = .ok .reached := by\n  decide +kernel\n",
-        names.cert(shop, &first),
-        names.cert(shop, &second),
+        names.cert(&shop.known(names), &first),
+        names.cert(&shop.known(names), &second),
     )
 }
 
@@ -253,10 +260,13 @@ fn changed_project(
     let mut out = String::new();
     let mut fns = Vec::new();
     for f in &changed.functions {
-        let shown = names.function(f);
+        let shown = names.function(&f.spec, &f.body);
         let function = &f.spec.name;
-        if shown != names.function(shop.function(function)) {
-            fns.push(format!("({}, {name}.{function})", names.function_id(f)));
+        if shown != names.function(&shop.function(function).spec, &shop.function(function).body) {
+            fns.push(format!(
+                "({}, {name}.{function})",
+                names.function_id(&f.spec)
+            ));
             let _ = write!(out, "\ndef {name}.{function} : Fn where\n{shown}");
         }
     }
@@ -279,7 +289,9 @@ fn changed_project(
     let mut shown: Vec<String> = old.iter().map(|(f, _)| format!("{f}_cert")).collect();
     let theorem = |what: &str, certs: &[(&str, PathCert)], shown: &[String]| {
         let pairs: Vec<String> = (certs.iter().zip(shown))
-            .map(|((f, _), cert)| format!("({}, {cert})", names.function_id(shop.function(f))))
+            .map(|((f, _), cert)| {
+                format!("({}, {cert})", names.function_id(&shop.function(f).spec))
+            })
             .collect();
         format!(
             "\ntheorem {name}_{what} :\n    session {name} maxIndex fuel [] [{}] =\n      {} := by\n  \
@@ -298,7 +310,7 @@ fn changed_project(
             let _ = write!(
                 out,
                 "\ndef {shown} : Cert :=\n  {}\n",
-                names.cert(changed, cert)
+                names.cert(&changed.known(names), cert)
             );
         }
     }

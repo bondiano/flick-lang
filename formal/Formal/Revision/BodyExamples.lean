@@ -93,9 +93,6 @@ def proves (old new : Revised) (cert : Cert) : Bool := accepts (statement 9 old 
 def keeps (R : Revised) (cert : Cert) : Bool :=
   (checkFn (R.program.known 9 []) 40 R.fn cert).isOk
 
-theorem ok_of_isOk {ε α : Type} : {x : Except ε α} → x.isOk = true → ∃ a, x = .ok a
-  | .ok a, _ => ⟨a, rfl⟩
-
 theorem session_of_keeps {R : Revised} {cert : Cert} (hf : R.program.fn? 1 = some R.fn)
     (h : keeps R cert = true) : ∃ c, (1, .ok c) ∈ session R.program 9 40 [] [(1, cert)] := by
   obtain ⟨c, hc⟩ := ok_of_isOk h

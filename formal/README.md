@@ -623,8 +623,15 @@ signature and golden certificates.
   revision. `BodyExamples.lean` and `ContractExamples.lean` have accepted and refused pairs, and
   two that show why the clauses have to be admitted. That the functions have one type, that names
   do not clash and that types not shared get names of their own are hypotheses (`Comparable`,
-  `Separate`), which the compiler checks or brings about itself. Nothing here is replayed from the
-  compiler, and nothing is said of a witness. A term does not carry the types of
+  `Separate`), which the compiler checks or brings about itself. `Pair.compared` (`Replayed.lean`)
+  has no such hypothesis: it is about a pair as the compiler has it, for which `Pair.check`
+  decides them (`Replay.lean`) and `Pair.accepts` runs the checker on the certificates that the
+  compiler found. `Pair.asks_sound`: the seven questions of the model are then those that the
+  compiler asked, up to the names that a term binds itself.
+  `FormalCert/Gen/Revision.lean`, which `just formal-proofs` writes from five pairs that the
+  compiler lowers and compares, has this of each, and refuses a statement with the sides swapped,
+  one without a clause, and a certificate of another obligation; a test of `flick-core` fails when
+  it is stale. Nothing is said of a witness. A term does not carry the types of
   its parts, which the compiler compares too. There is one body for each name: the clauses of
   `@native`, and which of them a target takes, are outside the model, and in the standard
   library the compiler compares them all, so more than the model and never less. Host files,

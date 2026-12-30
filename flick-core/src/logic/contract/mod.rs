@@ -485,6 +485,8 @@ impl ContractFailure {
     }
 }
 
+#[cfg(all(test, feature = "native-project"))]
+pub(crate) mod asked;
 #[cfg(test)]
 pub(crate) mod lean;
 #[cfg(test)]
