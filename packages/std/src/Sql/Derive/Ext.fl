@@ -175,12 +175,19 @@ render_splice_expr : SpliceFlag flag => SpliceProxy flag -> List Part -> x -> Li
 let render_splice_expr flag when_value x =
   if is_spliced flag then expr_parts (Sql.Derive.erase x) else when_value
 
+/// Target table alias, table index, and SQLite `via` column names for a
+/// polymorphic fragment splice (`sql expr on row` / `sql order on row`).
+type alias BoundTarget = { alias : String; table : Int; via_cols : List String }
+
 /// Dispatches runtime rendering for `$(e)` in expression position bound to a
 /// single target table alias (supports polymorphic `sql expr on row`).
 render_splice_expr_bound :
-  SpliceFlag flag => SpliceProxy flag -> String -> Int -> List String -> List Part -> x -> List Part
-let render_splice_expr_bound flag alias table via_cols when_value x =
-  if is_spliced flag then expr_parts_bound alias table via_cols (Sql.Derive.erase x) else when_value
+  SpliceFlag flag => SpliceProxy flag -> BoundTarget -> List Part -> x -> List Part
+let render_splice_expr_bound flag target when_value x =
+  if is_spliced flag then
+    expr_parts_bound target.alias target.table target.via_cols (Sql.Derive.erase x)
+  else
+    when_value
 
 /// Dispatches runtime rendering for `order_by $(e)`: splices a concrete
 /// `Sql.Order` (`IsSpliced`) or a concrete `Sql.Expr` (`IsPlain`).
@@ -194,12 +201,12 @@ let render_order_splice flag x =
 /// Dispatches runtime rendering for `order_by $(e)` bound to a target table
 /// alias (supports polymorphic `sql order on row` and `sql expr on row`).
 render_order_splice_bound :
-  SpliceFlag flag => SpliceProxy flag -> String -> Int -> List String -> x -> List (List Part)
-let render_order_splice_bound flag alias table via_cols x =
+  SpliceFlag flag => SpliceProxy flag -> BoundTarget -> x -> List (List Part)
+let render_order_splice_bound flag target x =
   if is_spliced flag then
-    Sql.Derive.order_items_bound alias table via_cols (Sql.Derive.erase x)
+    Sql.Derive.order_items_bound target.alias target.table target.via_cols (Sql.Derive.erase x)
   else
-    [expr_parts_bound alias table via_cols (Sql.Derive.erase x)]
+    [expr_parts_bound target.alias target.table target.via_cols (Sql.Derive.erase x)]
 
 /// Disjoint typing check for `$(e)` in expression position: splices `Sql.Expr` or
 /// binds a plain Flick value (including `via` codec types without `Sql.Param`).

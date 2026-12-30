@@ -65,6 +65,14 @@ impl Emit<'_, '_, '_> {
         self.concat_lists(chunks)
     }
 
+    fn bound_target_record(&mut self, b: &BoundTarget) -> NodeId {
+        let alias = self.text(&b.alias);
+        let table = u32::try_from(b.table).expect("a query reads fewer than 2^32 tables");
+        let table = self.b.expr(Expr::Number(f64::from(table)));
+        let via_cols = self.via_lookup(b.table);
+        self.record(&[("alias", alias), ("table", table), ("via_cols", via_cols)])
+    }
+
     #[inline(never)]
     fn order_splice_call(&mut self, capture: usize, bound: Option<&BoundTarget>) -> NodeId {
         self.b.at(self.cx.captures[capture].span);
@@ -72,11 +80,8 @@ impl Emit<'_, '_, '_> {
         let flag = self.ext("is_order_of", &[cap_flag]);
         let cap = self.numbered("c", capture);
         let res = if let Some(b) = bound {
-            let alias = self.text(&b.alias);
-            let table = u32::try_from(b.table).expect("a query reads fewer than 2^32 tables");
-            let table = self.b.expr(Expr::Number(f64::from(table)));
-            let via = self.via_lookup(b.table);
-            self.ext("render_order_splice_bound", &[flag, alias, table, via, cap])
+            let target = self.bound_target_record(b);
+            self.ext("render_order_splice_bound", &[flag, target, cap])
         } else {
             self.ext("render_order_splice", &[flag, cap])
         };
@@ -310,13 +315,10 @@ impl Emit<'_, '_, '_> {
         let flag = self.ext("is_expr_of", &[cap_flag]);
         let cap = self.numbered("c", capture);
         let res = if let Some(b) = bound {
-            let alias = self.text(&b.alias);
-            let table = u32::try_from(b.table).expect("a query reads fewer than 2^32 tables");
-            let table = self.b.expr(Expr::Number(f64::from(table)));
-            let via = self.via_lookup(b.table);
+            let target = self.bound_target_record(b);
             self.ext(
                 "render_splice_expr_bound",
-                &[flag, alias, table, via, value_parts, cap],
+                &[flag, target, value_parts, cap],
             )
         } else {
             self.ext("render_splice_expr", &[flag, value_parts, cap])
