@@ -602,14 +602,27 @@ signature and golden certificates.
   by its contract for the other. `Den.unique` (`Symbolic.lean`): the same symbolic result is the
   same value. `Examples.lean` has pairs that fail one obligation alone, found by evaluation, and
   `Bools.lean` compares two bodies at every `Bool`. The arithmetic of a clause is a parameter of
-  every statement, so none depends on how an assumed clause is read. The theorems start from the
-  obligations: the checker of their certificates does not exist yet, and nothing here is replayed
-  from the compiler. A term does not carry the types of its parts, which the compiler compares
-  too. There is one body for each name: the clauses of `@native`, and which of them a target
-  takes, are outside the model, and in the standard library the compiler compares them all, so
-  more than the model and never less. Host files, modules with parameters, the shared standard
-  library, that `canonical_body` forgets only names, places and what changes no value, as
-  `@inline`, and the match of the Rust code with the model are trusted.
+  these statements, so none depends on how an assumed clause is read.
+  `sameBody_of_accepted` (`Body.lean`) is about certificates: if the checker of
+  `Formal/Contract/` accepts the contract of the function in each revision and the statement
+  that both bodies give the same value, and the new contract allows what the old one did, then
+  the new body has the value of the old one at all arguments the old contract allows. It holds
+  for clauses over the integers and for clauses with a value only where each result is an `Int`
+  (`Allows.exact`, `Reading.lean`), and not for clauses that wrap. The model makes the statement
+  as the compiler does: definitions put in place, types that are not shared named apart, each
+  type parameter taken as `Int` (`Close.lean`, `Statement.lean`). `RunWith.carry` (`Carry.lean`)
+  shows that this keeps a run, `Image.same` (`Apart.lean`) that `Int`s are enough, and
+  `session_admitted` (`Formal/Contract/Strict.lean`) that an accepted clause means the same with
+  its definitions in place. `BodyExamples.lean` has accepted and refused pairs, and one that
+  shows why the clauses have to be admitted. Open: that a certificate shows the obligations on
+  the contracts, and a clause that calls a method a user wrote, whose arithmetic the model reads
+  over the integers where the program wraps. Nothing here is replayed from the compiler. A term
+  does not carry the types of its parts, which the compiler compares too. There is one body for
+  each name: the clauses of `@native`, and which of them a target takes, are outside the model,
+  and in the standard library the compiler compares them all, so more than the model and never
+  less. Host files, modules with parameters, the shared standard library, that `canonical_body`
+  forgets only names, places and what changes no value, as `@inline`, and the match of the Rust
+  code with the model are trusted.
 - **Early return from a Result function** (`Formal/Elab/Conversions.lean`).
   `typ_returnResult` types the two-arm core match after a pure error method
   has been selected, or with equal error types. `returnResult_ok` and

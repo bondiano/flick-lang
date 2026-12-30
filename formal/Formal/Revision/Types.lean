@@ -5,7 +5,8 @@ import Formal.Revision.Code
 
 A type parameter may have another name in each revision. The type of a function is compared
 without those names (`Ty.erase`), and a data type by its declaration with a number for each of
-its parameters (`Decl.place`). The same values are then of the type (`HasTy.same`).
+its parameters (`Decl.place`). The order of its constructors does not count, since they are found by
+name (`Decl.Same`). The same values are then of the type (`HasTy.same`).
 -/
 
 namespace Flick.Contract
@@ -53,9 +54,19 @@ end
 def Decl.place (d : Decl) : Nat × List (Name × List Ty) :=
   (d.params.length, d.ctors.map fun c => (c.1, Ty.places d.params c.2))
 
+/-- As many parameters and the same constructors with the same fields, in any order. -/
+def Decl.Same (d e : Decl) : Prop :=
+  d.params.length = e.params.length ∧ ∀ c, c ∈ d.place.2 ↔ c ∈ e.place.2
+
+theorem Decl.Same.of_place {d e : Decl} (h : d.place = e.place) : d.Same e :=
+  ⟨congrArg Prod.fst h, fun _ => by rw [h]⟩
+
+theorem Decl.Same.symm {d e : Decl} (h : d.Same e) : e.Same d :=
+  ⟨h.1.symm, fun c => (h.2 c).symm⟩
+
 /-- `T` holds data types that both programs declare the same way, and all that these name. -/
 structure SameTypes (P Q : Program) (T : Name → Prop) : Prop where
-  decl : ∀ d, T d → (P.decl? d).map Decl.place = (Q.decl? d).map Decl.place
+  decl : ∀ d, T d → Option.Rel Decl.Same (P.decl? d) (Q.decl? d)
   fields : ∀ d decl, T d → P.decl? d = some decl → ∀ c ∈ decl.ctors, ∀ e ∈ Ty.datasAll c.2, T e
 
 variable {P Q : Program} {T : Name → Prop}
@@ -90,22 +101,32 @@ theorem Ty.datasAll_places (ps : List Name) : (ts : List Ty) →
 end
 
 /-- A constructor of the one declaration is in the other, with the same fields. -/
-theorem Decl.ctor_same {d e : Decl} (h : d.place = e.place) {k : Name} {ts : List Ty}
+theorem Decl.ctor_same {d e : Decl} (h : d.Same e) {k : Name} {ts : List Ty}
     (hk : (k, ts) ∈ d.ctors) : d.params.length = e.params.length ∧
       ∃ us, (k, us) ∈ e.ctors ∧ Ty.places d.params ts = Ty.places e.params us := by
-  simp only [Decl.place, Prod.mk.injEq] at h
-  have := h.2 ▸
-    List.mem_map_of_mem (f := fun c : Name × List Ty => (c.1, Ty.places d.params c.2)) hk
+  have := (h.2 _).mp
+    (List.mem_map_of_mem (f := fun c : Name × List Ty => (c.1, Ty.places d.params c.2)) hk)
   obtain ⟨⟨k', us⟩, hmem, heq⟩ := List.mem_map.mp this
   simp only [Prod.mk.injEq] at heq
   exact ⟨h.1, us, heq.1 ▸ hmem, heq.2.symm⟩
 
+theorem _root_.Option.Rel.right {r : α → β → Prop} {a : Option α} {b : Option β}
+    (h : Option.Rel r a b) {y : β} (hb : b = some y) : ∃ x, a = some x ∧ r x y := by
+  subst hb; cases h with | some h => exact ⟨_, rfl, h⟩
+
+theorem _root_.Option.Rel.left {r : α → β → Prop} {a : Option α} {b : Option β}
+    (h : Option.Rel r a b) {x : α} (ha : a = some x) : ∃ y, b = some y ∧ r x y := by
+  subst ha; cases h with | some h => exact ⟨_, rfl, h⟩
+
 theorem SameTypes.symm (h : SameTypes P Q T) : SameTypes Q P T where
-  decl d hd := (h.decl d hd).symm
-  fields d decl hd hdecl c hc e he := by
+  decl d hd := by
     have := h.decl d hd
-    rw [hdecl] at this
-    obtain ⟨old, hold, hsame⟩ := Option.map_eq_some_iff.mp this
+    revert this
+    cases P.decl? d <;> cases Q.decl? d <;> intro this <;> cases this
+    · exact .none
+    · next this => exact .some this.symm
+  fields d decl hd hdecl c hc e he := by
+    obtain ⟨old, hold, hsame⟩ := (h.decl d hd).right hdecl
     obtain ⟨-, us, hus, heq⟩ := Decl.ctor_same hsame.symm (k := c.1) (ts := c.2) hc
     refine h.fields d old hd hold _ hus e ?_
     rwa [← Ty.datasAll_places old.params, ← heq, Ty.datasAll_places]
@@ -207,10 +228,8 @@ theorem HasTy.same (hT : SameTypes P Q T) : (v : Val) → (t : Ty) → {u : Ty} 
     obtain ⟨rfl, he⟩ := he
     simp only [HasTy, Ty.datas, List.mem_cons] at h hd ⊢
     obtain ⟨decl, k, ts, hdecl, hk, hc, hvs⟩ := h
-    have hsame := hT.decl d (hd d (.inl rfl))
-    rw [hdecl] at hsame
-    obtain ⟨decl', hdecl', hsame⟩ := Option.map_eq_some_iff.mp hsame.symm
-    obtain ⟨hl, us, hk', hp⟩ := Decl.ctor_same hsame.symm hk
+    obtain ⟨decl', hdecl', hsame⟩ := (hT.decl d (hd d (.inl rfl))).left hdecl
+    obtain ⟨hl, us, hk', hp⟩ := Decl.ctor_same hsame hk
     refine ⟨decl', k, us, hdecl', hk', ?_,
       HasTys.same hT vs _ (Ty.insts_same hl he ts hp) (fun e h => ?_) hvs⟩
     · have := congrArg List.length hp

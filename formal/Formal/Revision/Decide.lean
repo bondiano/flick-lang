@@ -140,12 +140,12 @@ theorem Unchanged.of_closed {S : Key → Prop}
       exact .inr ⟨g, g', hp, hq, Spec.same_sound hs (fun d hd => hr _ hd) (fun d hd => hr _ hd)⟩
     · simp at hrs
   · rcases htype d hd with ⟨hp, hq⟩ | ⟨_, _, hp, hq, hs, -⟩
-    · rw [hp, hq]
-    · rw [hp, hq]; exact congrArg some hs
+    · rw [hp, hq]; exact .none
+    · rw [hp, hq]; exact .some (.of_place hs)
   · rcases htype d hd with ⟨hp, -⟩ | ⟨old', new, hp, -, hs, hr⟩
     · simp [hp] at hold
     · obtain rfl := Option.some.inj (hold.symm.trans hp)
-      obtain ⟨-, us, hus, heq⟩ := Decl.ctor_same hs (k := c.1) (ts := c.2) hc
+      obtain ⟨-, us, hus, heq⟩ := Decl.ctor_same (.of_place hs) (k := c.1) (ts := c.2) hc
       exact hr _ hus e (by rwa [← Ty.datasAll_places new.params, ← heq, Ty.datasAll_places])
 
 /-- **A function that the search accepts is unchanged.** -/
