@@ -228,3 +228,31 @@ Imported by `Formal.Axioms`.
 /-- info: 'Flick.Contract.Examples.unchecked_refused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.Contract.Examples.unchecked_refused
+
+/-- info: 'Flick.Contract.Separate.apart_new' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Separate.apart_new
+
+/-- info: 'Flick.Contract.Separate.apart_old' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Separate.apart_old
+
+/-- info: 'Flick.Contract.Examples.unnamed_old' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Examples.unnamed_old
+
+/-- info: 'Flick.Contract.Examples.unnamed_new' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Examples.unnamed_new
+
+/-- info: 'Flick.Contract.Examples.generic_shown' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Examples.generic_shown
+
+/-- info: 'Flick.Contract.Examples.reordered_compared' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Examples.reordered_compared
+
+/-- info: 'Flick.Contract.Examples.ignoring_shown' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Examples.ignoring_shown

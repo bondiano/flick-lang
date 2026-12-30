@@ -18,16 +18,16 @@ open Flick.FixedWidth Flick.Refine Flick.Omega
 def Accepts (S : Program) (s : Fn) : Prop :=
   ∃ maxIndex fuel cert c, checkFn (S.known maxIndex []) fuel s cert = .ok c
 
-/-- One is accepted with the definitions of `P` in place, with `data` for its data types, and with
-the contracts of its functions that were accepted before. -/
-def AcceptsIn (P : Program) (data : List (Name × Decl)) (s : Fn) : Prop :=
+/-- One is accepted with the definitions of `P` in place, with the data types that the clauses
+`assumed` bring, and with the contracts of the functions of `P` that were accepted before. -/
+def AcceptsIn (P : Program) (assumed : List Claim) (s : Fn) : Prop :=
   ∃ maxIndex fuel certs verified cert c,
     (∀ f ∈ verified, ∃ c, (f, .ok c) ∈ session P maxIndex fuel [] certs) ∧
-    checkFn ((P.withData data).known maxIndex verified) fuel s cert = .ok c
+    checkFn ((P.assuming assumed).known maxIndex verified) fuel s cert = .ok c
 
 /-- **own**: the function is accepted in its own revision. If it has no contract there, it is a
 definition of the program, and `R.fn` has no clauses. -/
-def Revised.Kept (R : Revised) : Prop := AcceptsIn R.program R.program.data R.fn
+def Revised.Kept (R : Revised) : Prop := AcceptsIn R.program [] R.fn
 
 /-- The clauses of both contracts are the same, and so is all that they reach. -/
 def SameClausesOf (old new : Revised) : Prop :=
@@ -39,17 +39,18 @@ variable {old new : Revised}
 theorem Accepts.meets {S : Program} {s : Fn} : Accepts S s → Meets S s
   | ⟨_, _, _, _, h⟩ => checkFn_sound (known_of Rules.program_sound (by simp)) h
 
-theorem AcceptsIn.admitted {P : Program} {data : List (Name × Decl)} {T : Name → Prop} {s : Fn}
-    (hT : Widens P data T) : AcceptsIn P data s → Admitted (P.withData data) s.toSpec
-  | ⟨_, _, _, _, _, _, hver, h⟩ =>
-    checkFn_admitted (known_withData hT Rules.strict_sound hver) h
+theorem AcceptsIn.admitted {R : Revised} {assumed : List Claim} {s : Fn} (h : R.Apart assumed) :
+    AcceptsIn R.program assumed s → Admitted (R.program.assuming assumed) s.toSpec
+  | ⟨_, _, _, _, _, _, hver, hok⟩ =>
+    checkFn_admitted (known_withData h.widens Rules.strict_sound hver) hok
 
 theorem Revised.Kept.own {R : Revised} : R.Kept → Own .exact R.program R.fn
-  | ⟨_, _, _, _, _, _, hver, h⟩ =>
-    own_exact.mpr (checkFn_sound (known_of_session Rules.program_sound hver) h)
+  | ⟨_, _, _, _, _, _, hver, h⟩ => own_exact.mpr
+    (checkFn_sound (known_of_session Rules.program_sound hver) (R.program.assuming_nil ▸ h))
 
 theorem Revised.Kept.admitted {R : Revised} : R.Kept → Admitted R.program R.fn.toSpec
-  | ⟨_, _, _, _, _, _, hver, h⟩ => checkFn_admitted (known_of_session Rules.strict_sound hver) h
+  | ⟨_, _, _, _, _, _, hver, h⟩ =>
+    checkFn_admitted (known_of_session Rules.strict_sound hver) (R.program.assuming_nil ▸ h)
 
 /-- What a session accepts is kept. -/
 theorem Revised.kept_of_session {R : Revised} {maxIndex fuel : Nat} {f : Name} {c : Coverage}
@@ -58,7 +59,7 @@ theorem Revised.kept_of_session {R : Revised} {maxIndex fuel : Nat} {f : Name} {
   obtain ⟨verified, g, cert, hg, hok, hver⟩ := session_known h
   obtain rfl := Option.some.inj (hf.symm.trans hg)
   exact ⟨maxIndex, fuel, certs, verified, cert, c,
-    fun f hf => (hver f hf).resolve_left List.not_mem_nil, hok⟩
+    fun f hf => (hver f hf).resolve_left List.not_mem_nil, R.program.assuming_nil.symm ▸ hok⟩
 
 /-- The ways to show **domain**. -/
 inductive DomainShown (old new : Revised) : Prop
@@ -72,13 +73,11 @@ it, for any result. -/
 inductive GuaranteeShown (old new : Revised) : Prop
   | same : SameClausesOf old new → GuaranteeShown old new
   | nothing : old.fn.ensures = [] → GuaranteeShown old new
-  | accepted {data data' : List (Name × Decl)} {T T' : Name → Prop} {S : Program} {s : Fn} :
-      Widens old.program data T → (∀ d ∈ Ty.datasAll old.withResult, T d) →
-      Widens new.program data' T' → (∀ d ∈ Ty.datasAll new.withResult, T' d) →
-      AcceptsIn new.program data' (new.givesUnder (resultName old new) old.needs) →
-      AcceptsIn old.program data (old.givesUnder (resultName old new)
-        (old.needs ++ new.gives (resultName old new))) →
-      guaranteeStatement old new = some (S, s) → Accepts S s → GuaranteeShown old new
+  | accepted {r : Name} {S : Program} {s : Fn} : old.Free r → new.Free r →
+      AcceptsIn new.program old.needs (new.givesUnder r old.needs) →
+      AcceptsIn old.program (old.needs ++ new.gives r)
+        (old.givesUnder r (old.needs ++ new.gives r)) →
+      guaranteeStatement r old new = some (S, s) → Accepts S s → GuaranteeShown old new
 
 /-- An accepted statement of **body**. -/
 def BodyAccepted (old new : Revised) : Prop :=
@@ -96,8 +95,8 @@ theorem DomainShown.domain (hT : Comparable old new) (hold : old.Kept) (hnew : n
 /-- **guarantee is shown**, for clauses over the integers and values without functions. Only the
 first way asks that of the values: a clause of the same code may call a function that it is given,
 and the code of that one is of its own revision. -/
-theorem GuaranteeShown.promises (hT : Comparable old new) (hold : old.Kept)
-    (h : GuaranteeShown old new) {vals : List Val} {v : Val}
+theorem GuaranteeShown.promises (hT : Comparable old new) (hsep : Separate old new)
+    (hold : old.Kept) (h : GuaranteeShown old new) {vals : List Val} {v : Val}
     (hplain : SameClausesOf old new → Val.plainAll vals ∧ v.plain)
     (hallows : Allows .exact old.program old.fn.toSpec vals)
     (hv : HasTy old.program v old.fn.result)
@@ -109,9 +108,9 @@ theorem GuaranteeShown.promises (hT : Comparable old new) (hold : old.Kept)
     obtain ⟨_, _, h, hc⟩ := hs
     exact (h.promises hc hvals hv' hallows.1).mpr hp
   | nothing h => exact promises_free h
-  | accepted hdata hd hdata' hd' hadm' hadm hst hs =>
-    exact guarantee_of_statement hT hd hd' hdata hdata' hold.admitted (hadm'.admitted hdata')
-      (hadm.admitted hdata) hst hs.meets vals v hallows hv hp
+  | accepted hr hr' hadm' hadm hst hs =>
+    exact guarantee_of_statement hT hsep hr hr' hold.admitted (hadm'.admitted (hsep.apart_new hT))
+      (hadm.admitted (hsep.apart_old hT)) hst hs.meets vals v hallows hv hp
 
 /-- **body is shown**, once **domain** is. -/
 theorem BodyAccepted.sameBody (hT : Comparable old new) (hold : old.Kept)
@@ -127,7 +126,8 @@ theorem BodyAccepted.sameBody (hT : Comparable old new) (hold : old.Kept)
 at all arguments that the old contract allows, the new one allows them, both bodies have one and
 the same value, and it has what both contracts promise. And of every value that has what the new
 contract promises, the old one promises no more. A clause is read over the integers. -/
-theorem compared (hT : Comparable old new) (hold : old.Kept) (hnew : new.Kept)
+theorem compared (hT : Comparable old new) (hsep : Separate old new) (hold : old.Kept)
+    (hnew : new.Kept)
     (hdomain : DomainShown old new) (hguarantee : GuaranteeShown old new)
     (hbody : BodyAccepted old new) {vals : List Val}
     (h : Allows .exact old.program old.fn.toSpec vals) :
@@ -140,11 +140,12 @@ theorem compared (hT : Comparable old new) (hold : old.Kept) (hnew : new.Kept)
       Promises .exact old.program old.fn.toSpec vals v :=
   have hd := hdomain.domain hT hold hnew
   ⟨hd vals h, preserved hold.own hnew.own hd (hbody.sameBody hT hold hnew hd) h,
-    fun _ hplain => hguarantee.promises hT hold hplain h⟩
+    fun _ hplain => hguarantee.promises hT hsep hold hplain h⟩
 
 /-- **What it shows without body.** Whatever the new body returns, it keeps the old promise. So a
 caller that relies on the old contract alone stays right, though the value may be another one. -/
-theorem compared_contracts (hT : Comparable old new) (hold : old.Kept) (hnew : new.Kept)
+theorem compared_contracts (hT : Comparable old new) (hsep : Separate old new) (hold : old.Kept)
+    (hnew : new.Kept)
     (hdomain : DomainShown old new) (hguarantee : GuaranteeShown old new) {vals : List Val}
     (h : Allows .exact old.program old.fn.toSpec vals) :
     ∃ v, Yields new.program new.fn vals v ∧ HasTy old.program v old.fn.result ∧
@@ -155,6 +156,6 @@ theorem compared_contracts (hT : Comparable old new) (hold : old.Kept) (hnew : n
     HasTy.same hT.sameTypes.symm v _ hT.result.symm (fun d hd => .named (by
       rw [← Ty.datas_erase, ← hT.result, Ty.datas_erase] at hd
       simp only [Revised.types, Ty.datasAll, List.mem_append]; exact .inl hd)) hty
-  exact ⟨v, hv, hty, fun hplain => hguarantee.promises hT hold hplain h hty hp⟩
+  exact ⟨v, hv, hty, fun hplain => hguarantee.promises hT hsep hold hplain h hty hp⟩
 
 end Flick.Contract

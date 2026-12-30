@@ -4,10 +4,12 @@ import Formal.Revision.Examples
 /-!
 # What the statement about two bodies accepts
 
-`swapped`: from the certificates alone to the same value, at arguments of any type. The rest are
-pairs that no certificate can prove, each with one thing changed: the sides are swapped, the
-assumption is dropped, a branch is changed. `detour` is refused though both bodies return the same
-value, for the statement also asks that each result on the way is an `Int`.
+`swapped`: from the certificates alone to the same value, at arguments of any type. `kept_apart`
+and `unnamed_old` are about what differs in the term that is checked: the order of constructors,
+and a parameter without a name. The rest are pairs that no certificate can prove, each with one
+thing changed: the sides are swapped, the assumption is dropped, a branch is changed. `detour` is
+refused though both bodies return the same value, for the statement also asks that each result on
+the way is an `Int`.
 
 `helper_wraps` is a pair that differs and whose statement is accepted. The clause names a helper
 that adds, and the helper wraps in the program and does not once it is in place. So the statement
@@ -30,6 +32,8 @@ def side (g : Fn) (defs : List (Def × Term) := []) : Revised where
 theorem comparable {old new : Revised} (hr : old.fn.result.erase = new.fn.result.erase)
     (hp : Ty.erases (old.fn.params.map (·.2)) = Ty.erases (new.fn.params.map (·.2)))
     (hn : old.names.Nodup) (hn' : new.names.Nodup)
+    (ha : old.Asked := by exact .of_names rfl (by decide))
+    (ha' : new.Asked := by exact .of_names rfl (by decide))
     (hd : old.program.data = [] ∧ new.program.data = [] := by exact ⟨rfl, rfl⟩)
     (hs : old.ren = id ∧ old.clauseRen = id ∧ new.ren = id ∧ new.clauseRen = id := by
       exact ⟨rfl, rfl, rfl, rfl⟩) : Comparable old new where
@@ -38,6 +42,8 @@ theorem comparable {old new : Revised} (hr : old.fn.result.erase = new.fn.result
   decl d _ := by simp only [Program.decl?, hd, List.lookup_nil]; exact .none
   names := hn
   names' := hn'
+  asked := ha
+  asked' := ha'
   distinct _ _ h := by simp [hd, Program.decl?] at h
   distinct' _ _ h := by simp [hd, Program.decl?] at h
   apart _ _ h := by simpa [hs] using h
@@ -192,34 +198,81 @@ theorem options_same : Decl.Same { params := [0], ctors := options }
     { params := [0], ctors := options.reverse } :=
   ⟨rfl, by simp [Decl.place, options, or_comm]⟩
 
+/-- Two functions of the type `Option a -> Option a`. The new revision declares `Some` first. -/
+theorem options_comparable {rs es rs' es' : List Term} {t t' : Term} {box box' : List Ty} :
+    Comparable (typed { same with requires := rs, ensures := es, body := t } options box 208)
+      (typed { same with requires := rs', ensures := es', body := t' } options.reverse box' 108)
+    where
+  result := rfl
+  params := rfl
+  decl d h := by rw [reached_option rfl h]; exact .some options_same
+  names := show [0].Nodup by decide
+  names' := show [0].Nodup by decide
+  asked := .of_names rfl (show [0].Nodup by decide)
+  asked' := .of_names rfl (show [0].Nodup by decide)
+  distinct := types_distinct (.inl rfl)
+  distinct' := types_distinct (.inr rfl)
+  apart := swapName_inj
+  apartClauses := swapName_inj
+  apart' := swapName_inj
+  apartClauses' := swapName_inj
+  shared d h := by rw [reached_option rfl h]; rfl
+  sharedClauses d h := by rw [reached_option rfl h.param]; rfl
+  shared' d h := by rw [reached_option rfl h]; rfl
+  sharedClauses' d h := by rw [reached_option rfl h.param]; rfl
+
 /-- **A type of one revision alone is no other one of the same name**, and an `Option` of any
 values comes out as it went in, though the new revision declares `Some` first. -/
 theorem kept_apart (ha : a = .exact ∨ a = .ranged) :
     SameBody a (typed same options [.int, .int] 208).program
       (typed boxed options.reverse [.data 7 [.int]] 108).program same boxed :=
   of_proves (c₁ := .leaf .trivial) (c₂ := .cases [(2, .leaf .trivial), (1, .leaf .trivial)])
-    (c₃ := .cases [(1, .leaf .trivial), (2, .leaf .trivial)])
-    { result := rfl
-      params := rfl
-      decl := fun d h => by rw [reached_option rfl h]; exact .some options_same
-      names := by decide
-      names' := by decide
-      distinct := types_distinct (.inl rfl)
-      distinct' := types_distinct (.inr rfl)
-      apart := swapName_inj
-      apartClauses := swapName_inj
-      apart' := swapName_inj
-      apartClauses' := swapName_inj
-      shared := fun d h => by rw [reached_option rfl h]; rfl
-      sharedClauses := fun d h => by rw [reached_option rfl h.param]; rfl
-      shared' := fun d h => by rw [reached_option rfl h]; rfl
-      sharedClauses' := fun d h => by rw [reached_option rfl h.param]; rfl }
+    (c₃ := .cases [(2, .leaf .trivial), (1, .leaf .trivial)]) options_comparable
     rfl rfl (by decide +kernel) (by decide +kernel)
-    (fun vals h => (allows_free rfl).mpr (HasTys.same (T := (· = 7)) ⟨fun d h => by
-        rw [h]; exact .some options_same,
-      fun d decl h hdecl c hc e he => by
-        exact reached_option (g := same) (box := [.int, .int]) (n := 208) rfl
-          (.field (.named (by rw [h]; decide)) hdecl hc he)⟩ vals _ rfl (by decide) h.1))
+    (fun vals h => (allows_free rfl).mpr (HasTys.same options_comparable.sameTypes vals _ rfl
+      (fun d hd => by obtain rfl := List.mem_singleton.mp hd; exact .named (by decide)) h.1))
+    (by decide +kernel) ha
+
+/-- The statement declares `Option` as the new revision does. So a certificate has the cases in
+that order and not in the old one. -/
+theorem order_of_new : proves (typed same options [.int, .int] 208)
+    (typed boxed options.reverse [.data 7 [.int]] 108)
+    (.cases [(1, .leaf .trivial), (2, .leaf .trivial)]) = false := by decide +kernel
+
+/-- `fn n y -> if n <= 0 then (y, y) else (y, y)` -/
+def twice : Fn where
+  params := [(0, .int), (1, .rigid 3)]
+  result := .tuple [.rigid 3, .rigid 3]
+  requires := []
+  ensures := []
+  body := .ite (.cmp .le (.var 0) (.int 0)) (pair (.var 1) (.var 1)) (pair (.var 1) (.var 1))
+
+/-- `fn _ y -> (y, y)`. In Rust `_` is `$unused0` in the terms, 90 here. -/
+def twice' : Fn :=
+  { twice with params := [(90, .int), (1, .rigid 3)], body := pair (.var 1) (.var 1) }
+
+/-- And it is `_0` in a statement over the parameters of this function, 70 here. -/
+def unnamed : Revised := { side twice' with asked := [70, 1] }
+
+theorem unnamed_asked : unnamed.Asked := ⟨rfl, by decide, by decide⟩
+
+/-- **A parameter without a name in one revision**, the old one, -/
+theorem unnamed_old (ha : a = .exact ∨ a = .ranged) :
+    SameBody a unnamed.program (side twice).program twice' twice :=
+  of_proves (old := unnamed) (new := side twice) (c₁ := .leaf .trivial)
+    (c₂ := .branch (.leaf .trivial) (.leaf .trivial))
+    (c₃ := .branch (.leaf .trivial) (.leaf .trivial))
+    (comparable rfl rfl (by decide) (by decide) (ha := unnamed_asked)) rfl rfl
+    (by decide +kernel) (by decide +kernel) (domain_free (g := twice') rfl rfl rfl)
+    (by decide +kernel) ha
+
+/-- **or the new one.** -/
+theorem unnamed_new (ha : a = .exact ∨ a = .ranged) :
+    SameBody a (side twice).program unnamed.program twice twice' :=
+  of_proves (old := side twice) (new := unnamed) (c₁ := .branch (.leaf .trivial) (.leaf .trivial))
+    (c₂ := .leaf .trivial) (c₃ := .branch (.leaf .trivial) (.leaf .trivial))
+    (comparable rfl rfl (by decide) (by decide) (ha' := unnamed_asked)) rfl rfl
+    (by decide +kernel) (by decide +kernel) (domain_free (g' := twice') rfl rfl rfl)
     (by decide +kernel) ha
 
 /-! ## Refused -/

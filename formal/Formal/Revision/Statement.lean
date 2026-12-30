@@ -1,4 +1,5 @@
 import Formal.Revision.Close
+import Formal.Revision.Equal
 
 /-!
 # The statement about two bodies
@@ -6,7 +7,8 @@ import Formal.Revision.Close
 `equality.rs`: that two bodies give the same value is shown as the contract of one more function,
 which the ordinary checker proves. It has the parameters of the old function and its `require`
 clauses, its result is a `Bool`, and the contract promises `true`. Its body compares both closed
-bodies. Each type parameter is `Int` in it.
+bodies. Each type parameter is `Int` in it, and a data type that both revisions declare is declared
+as in the new one.
 -/
 
 namespace Flick.Contract
@@ -21,6 +23,9 @@ structure Revised where
   ren : Name → Name
   /-- The same for the clauses. There only those in the types of the parameters stay. -/
   clauseRen : Name → Name
+  /-- The names of its parameters in a statement that is over them. One that the source does not
+  name has another there (`Revised.Asked`). -/
+  asked : List Name := fn.params.map (·.1)
 
 /-- The term with its definitions in place. -/
 def Revised.close (R : Revised) (r : Name → Name) (t : Term) : Term :=
@@ -28,9 +33,28 @@ def Revised.close (R : Revised) (r : Name → Name) (t : Term) : Term :=
 
 def Revised.names (R : Revised) : List Name := R.fn.params.map (·.1)
 
-/-- The body over the parameters `xs`. Where its own have other names it is applied to them. -/
-def applied (xs ys : List Name) (body : Term) : Term :=
-  if ys = xs then body else xs.foldl (fun f x => .app f (.var x) false) (lams ys body)
+/-- The parameters of a closed term of the function. -/
+def Revised.params (R : Revised) : List (Name × Ty) := R.fn.params.map fun p => (p.1, p.2.atInt)
+
+theorem Revised.params_names (R : Revised) : R.params.map (·.1) = R.names := by
+  simp [params, names]
+
+theorem Ty.atInts_length : (ts : List Ty) → (Ty.atInts ts).length = ts.length
+  | [] => rfl
+  | _ :: ts => by simp [Ty.atInts, Ty.atInts_length ts]
+
+/-- Whether the parameters have the same names and types. -/
+def sameParams (ps qs : List (Name × Ty)) : Bool :=
+  ps.map (·.1) == qs.map (·.1) && Ty.beqs (ps.map (·.2)) (qs.map (·.2))
+
+theorem sameParams_names {ps qs : List (Name × Ty)} (h : sameParams ps qs = true) :
+    ps.map (·.1) = qs.map (·.1) := by
+  simp only [sameParams, Bool.and_eq_true, beq_iff_eq] at h; exact h.1
+
+/-- The body over the parameters `ps`. Where its own are others it is applied to them. -/
+def applied (ps qs : List (Name × Ty)) (body : Term) : Term :=
+  if sameParams qs ps then body
+  else (ps.map (·.1)).foldl (fun f x => .app f (.var x) false) (lams (qs.map (·.1)) body)
 
 /-- A name after all of these. In Rust a `$` in front keeps a name apart. -/
 def above (names : List Name) : Nat := names.foldr max 0 + 1
@@ -43,21 +67,23 @@ def equalBodies (S : Program) (fuel : Nat) (ty : Ty) (old new : Term) (b : Nat) 
   | ty => (equalTerm S fuel ty (.var b) (.var (b + 1)) (b + 2)).map fun equal =>
       .bind b old (.bind (b + 1) new equal)
 
+/-- What declares data types in the statement: the new body, the clauses assumed, the old body. -/
+def bodyParts (old new : Revised) : List ((Name → Name) × Program) :=
+  (new.ren, new.program) :: (old.fn.requires.map (fun _ => (old.clauseRen, old.program)) ++
+    [(old.ren, old.program)])
+
 /-- The statement, or `none` where the type of the result has no equality or a name is left
-open. -/
+open. It is over the parameters of the old function. -/
 def statement (fuel : Nat) (old new : Revised) : Option (Program × Fn) :=
-  let S := merged old.program new.program old.ren old.clauseRen new.ren
+  let S := declaring (bodyParts old new)
+  let params := old.asked.zip (Ty.atInts (old.fn.params.map (·.2)))
   let body := old.close old.ren old.fn.body
   let body' := new.close new.ren new.fn.body
   let requires := old.fn.requires.map (old.close old.clauseRen)
   if (body :: body' :: requires).all (·.refs.isEmpty) then
-    (equalBodies S fuel old.fn.result.atInt body (applied old.names new.names body')
-      (above (old.names ++ new.names))).map fun equal =>
-        (S, { params := old.fn.params.map fun p => (p.1, p.2.atInt)
-              result := .bool
-              requires
-              ensures := [.lam 0 (.var 0)]
-              body := equal })
+    (equalBodies S fuel old.fn.result.atInt body (applied params new.params body')
+      (above (old.asked ++ new.names))).map fun equal =>
+        (S, { params, result := .bool, requires, ensures := [.lam 0 (.var 0)], body := equal })
   else none
 
 variable {P Q S : Program} {a : Arith}

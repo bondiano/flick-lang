@@ -614,14 +614,17 @@ signature and golden certificates.
   `domain_of_statement` (`Contracts.lean`), `guarantee_of_statement` (`Guarantee.lean`) and
   `sameBody_of_statement` (`Body.lean`), with `domain_of_same` (`SameContract.lean`) for clauses
   that did not change. The model makes the statements as the compiler does: definitions put in
-  place, types that are not shared named apart, each type parameter taken as `Int` (`Close.lean`,
+  place, types that are not shared named apart, each type parameter taken as `Int`, and the
+  parameters and data types of the revision that the compiler takes them from (`Close.lean`,
   `Claim.lean`, `Statement.lean`). `RunWith.carry` (`Carry.lean`) shows that this keeps a run and
   `Image.same` (`Apart.lean`) that `Int`s are enough. A clause means the same with its definitions
   in place only where the checker admits it: `session_admitted` (`Formal/Contract/Strict.lean`)
   for a contract alone, `Admitted.decided` (`Premise.lean`) for a clause under those of the other
   revision. `BodyExamples.lean` and `ContractExamples.lean` have accepted and refused pairs, and
-  two that show why the clauses have to be admitted. Nothing here is replayed from the compiler,
-  and nothing is said of a witness. A term does not carry the types of
+  two that show why the clauses have to be admitted. That the functions have one type, that names
+  do not clash and that types not shared get names of their own are hypotheses (`Comparable`,
+  `Separate`), which the compiler checks or brings about itself. Nothing here is replayed from the
+  compiler, and nothing is said of a witness. A term does not carry the types of
   its parts, which the compiler compares too. There is one body for each name: the clauses of
   `@native`, and which of them a target takes, are outside the model, and in the standard
   library the compiler compares them all, so more than the model and never less. Host files,

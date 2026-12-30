@@ -6,7 +6,9 @@ import Formal.Revision.Claim
 A clause of the new contract may have a value only where the old contract allows the arguments. So
 the checker is asked again, and is given the clauses of the other revision to assume. `premised` is
 that contract: in front are the clauses assumed, closed, for the program has not their
-definitions, and then those to admit as they are written. `Admitted.decided` is what it shows.
+definitions, and then those to admit as they are written. `Admitted.decided` is what it shows. The
+checker also has the data types of the clauses assumed. That these do not get in the way of the
+program's own is `Revised.Apart.widens`.
 -/
 
 namespace Flick.Contract
@@ -109,7 +111,8 @@ theorem session_known {maxIndex fuel : Nat} {f : Name} {c : Coverage} :
 
 /-- An accepted contract is met. -/
 theorem session_meetsWith (hρ : ρ.Sound) {maxIndex fuel : Nat} {certs : List (Name × Cert)}
-    {verified : List Name} (h : ∀ f ∈ verified, ∃ c, (f, .ok c) ∈ session P maxIndex fuel [] certs) :
+    {verified : List Name}
+    (h : ∀ f ∈ verified, ∃ c, (f, .ok c) ∈ session P maxIndex fuel [] certs) :
     ∀ f ∈ verified, ∀ g, P.fn? f = some g → MeetsWith ρ P g := fun f hf g hg => by
   obtain ⟨c, hc⟩ := h f hf
   obtain ⟨K, hK, g', cert, hg', hok⟩ := session_checked hρ (by simp) hc
@@ -118,7 +121,8 @@ theorem session_meetsWith (hρ : ρ.Sound) {maxIndex fuel : Nat} {certs : List (
 
 /-- So those that a session has accepted may be used in the next check, -/
 theorem known_of_session (hρ : ρ.Sound) {maxIndex fuel : Nat} {certs : List (Name × Cert)}
-    {verified : List Name} (h : ∀ f ∈ verified, ∃ c, (f, .ok c) ∈ session P maxIndex fuel [] certs) :
+    {verified : List Name}
+    (h : ∀ f ∈ verified, ∃ c, (f, .ok c) ∈ session P maxIndex fuel [] certs) :
     (P.known maxIndex verified).Of ρ P := known_of hρ (session_meetsWith hρ h)
 
 /-- and where more data types are declared. -/
@@ -128,60 +132,97 @@ theorem known_withData (hT : Widens P data T) (hρ : ρ.Sound) {maxIndex fuel : 
     ((P.withData data).known maxIndex verified).Of ρ (P.withData data) :=
   known_of hρ fun f hf g hg => (session_meetsWith hρ h f hf g hg).withData hT hg
 
+/-! ## The data types that assumed clauses bring -/
+
+/-- The program with the data types that clauses assumed have in a statement. Its own count
+first. -/
+def Program.assuming (P : Program) (assumed : List Claim) : Program :=
+  P.withData (P.data ++ joined (assumed.map Claim.part))
+
+theorem Program.assuming_nil (P : Program) : P.assuming [] = P := by
+  simp [assuming, withData, joined]
+
+/-- The revision has the name `d` for a data type, in a declaration or in the type of a
+function. -/
+inductive Revised.Names (R : Revised) (d : Name) : Prop
+  | field {e : Name} {decl : Decl} {c : Name × List Ty} : R.program.decl? e = some decl →
+      c ∈ decl.ctors → d ∈ Ty.datasAll c.2 → R.Names d
+  | fn {f : Name} {g : Fn} : R.program.fn? f = some g →
+      d ∈ Ty.datasAll (g.params.map (·.2)) ++ g.result.datas → R.Names d
+  | own : d ∈ Ty.datasAll (R.fn.params.map (·.2)) ++ R.fn.result.datas → R.Names d
+
+/-- The clauses assumed bring no data type that the revision names and does not declare. -/
+def Revised.Apart (R : Revised) (assumed : List Claim) : Prop :=
+  ∀ d, R.Names d → R.program.decl? d = none → (joined (assumed.map Claim.part)).lookup d = none
+
+/-- **So all that the revision names is declared as it was.** -/
+theorem Revised.Apart.widens {R : Revised} {assumed : List Claim} (h : R.Apart assumed) :
+    Widens R.program (R.program.data ++ joined (assumed.map Claim.part)) fun d =>
+      R.program.decl? d = none → (joined (assumed.map Claim.part)).lookup d = none where
+  same := {
+    decl := fun d hd => by
+      have : (R.program.assuming assumed).decl? d =
+          (R.program.decl? d).or ((joined (assumed.map Claim.part)).lookup d) :=
+        List.lookup_append
+      change Option.Rel _ _ ((R.program.assuming assumed).decl? d)
+      cases hP : R.program.decl? d with
+      | none => rw [this, hP, hd hP]; exact .none
+      | some decl => rw [this, hP]; exact .some (.of_place rfl)
+    fields := fun _ _ _ hdecl _ hc e he => h e (.field hdecl hc he) }
+  types _ _ hf d hd := h d (.fn hf hd)
+
 /-! ## The contract that admits clauses -/
 
 /-- The clauses `own`, to be admitted where those of `assumed` are true. -/
-def premised (xs : List Name) (ts : List Ty) (assumed : List Claim) (own : List Term) : Fn where
-  params := xs.zip ts
+def premised (ps : List (Name × Ty)) (assumed : List Claim) (own : List Term) : Fn where
+  params := ps
   result := .bool
-  requires := assumed.map (·.closed xs) ++ own
+  requires := assumed.map (·.closed ps) ++ own
   ensures := []
   body := .bool true
 
 /-- **Each of the clauses is decided** at the stand-ins, where the clauses assumed and those in
 front of it are true. -/
-theorem Admitted.decided {R : Revised} {xs : List Name} {ts : List Ty} {assumed : List Claim}
+theorem Admitted.decided {R : Revised} {ps qs : List (Name × Ty)} {assumed : List Claim}
     {own : List Term} {m : (Val → Val) → List Val} {ren : Name → Name}
-    (h : Admitted (R.program.withData data) (premised xs ts assumed own).toSpec)
-    (hxs : xs.Nodup) (hlen : xs.length = ts.length)
-    (hty : HasTys (R.program.withData data) (m .standIn) ts)
-    (hnames : ∀ c ∈ assumed, c.names.length ≤ xs.length) (hfit : ∀ c ∈ assumed, c.Fits m)
+    (h : Admitted (R.program.withData data) (premised ps assumed own).toSpec)
+    (hxs : (ps.map (·.1)).Nodup) (hqs : qs.map (·.1) = ps.map (·.1))
+    (hty : HasTys (R.program.withData data) (m .standIn) (ps.map (·.2)))
+    (hnames : ∀ c ∈ assumed, c.params.length ≤ ps.length) (hfit : ∀ c ∈ assumed, c.Fits m)
     (hassumed : ∀ c ∈ assumed, c.Holds .strict (m .standIn))
     {before : List Claim} {c : Claim} {after : List Claim}
-    (heq : own.map (Claim.mk R ren xs) = before ++ c :: after)
+    (heq : own.map (Claim.mk R ren qs) = before ++ c :: after)
     (hbefore : ∀ q ∈ before, q.Holds .strict (m .standIn)) : c.Decided (m .standIn) := by
   obtain ⟨before, rest, rfl, rfl, hrest⟩ := List.map_eq_append_iff.mp heq
   obtain ⟨r, after, rfl, rfl, rfl⟩ := List.map_eq_cons_iff.mp hrest
-  have hfst : (premised xs ts assumed (before ++ r :: after)).params.map (·.1) = xs := by
-    simp [premised, List.map_fst_zip, hlen]
-  have hsnd : (premised xs ts assumed (before ++ r :: after)).params.map (·.2) = ts := by
-    simp [premised, List.map_snd_zip, hlen]
-  obtain ⟨b, hb⟩ := h (m .standIn) (by rwa [hsnd]) (assumed.map (·.closed xs) ++ before) r after
+  obtain ⟨b, hb⟩ := h (m .standIn) hty (assumed.map (·.closed ps) ++ before) r after
     (by simp [premised]) (by
-      rw [hfst]
       intro q hq
       rcases List.mem_append.mp hq with hq | hq
       · obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hq
-        exact (hfit c hc).closed (hassumed c hc) (hnames c hc) (hlen.trans hty.length.symm)
+        exact (hfit c hc).closed (hassumed c hc) (hnames c hc) (by simpa using hty.length.symm)
           (bindAll_lookup hxs)
-      · exact (hbefore _ (List.mem_map_of_mem hq)).withData)
-  rw [hfst] at hb
-  exact ⟨b, hb.of_withData⟩
+      · have := (hbefore _ (List.mem_map_of_mem hq)).withData (data := data)
+        simp only [Claim.names, hqs] at this
+        exact this)
+  refine ⟨b, ?_⟩
+  simp only [Claim.names, hqs]
+  exact hb.of_withData
 
 /-- The `require` clauses of a function are decided at arguments of the parameters' types. -/
 theorem Admitted.decided_alone {R : Revised} {vs : List Val} {ren : Name → Name}
     (h : Admitted R.program R.fn.toSpec)
     (hty : HasTys R.program (vs.take R.names.length) (R.fn.params.map (·.2)))
     {before : List Claim} {c : Claim} {after : List Claim}
-    (heq : R.fn.requires.map (Claim.mk R ren R.names) = before ++ c :: after)
+    (heq : R.fn.requires.map (Claim.mk R ren R.params) = before ++ c :: after)
     (hbefore : ∀ q ∈ before, q.Holds .strict vs) : c.Decided vs := by
   obtain ⟨before, rest, hreq, rfl, hrest⟩ := List.map_eq_append_iff.mp heq
   obtain ⟨r, after, rfl, rfl, rfl⟩ := List.map_eq_cons_iff.mp hrest
   obtain ⟨b, hb⟩ := h _ hty before r after hreq fun q hq => by
     have := hbefore _ (List.mem_map_of_mem hq)
-    simp only [Claim.Holds] at this
+    simp only [Claim.Holds, Claim.names, R.params_names] at this
     rw [bindAll_take] at this
     exact this
-  exact ⟨b, by simp only; rw [bindAll_take]; exact hb⟩
+  exact ⟨b, by simp only [Claim.names, R.params_names]; rw [bindAll_take]; exact hb⟩
 
 end Flick.Contract

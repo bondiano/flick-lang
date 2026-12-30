@@ -70,15 +70,20 @@ theorem Images.zip {P : Program} {C : Change} {code : Arith} {x : Name} {v : Val
 
 /-! ## Claims -/
 
-/-- A clause of one revision over parameters with the names `names`. -/
+/-- A clause of one revision over the parameters `params`, and maybe the result as one more. -/
 structure Claim where
   side : Revised
   /-- The names of its data types in the statement. -/
   ren : Name → Name
-  names : List Name
+  params : List (Name × Ty)
   term : Term
 
 namespace Claim
+
+/-- What declares its data types in a statement. -/
+def part (c : Claim) : (Name → Name) × Program := (c.ren, c.side.program)
+
+def names (c : Claim) : List Name := c.params.map (·.1)
 
 /-- The clause is true of the arguments. -/
 def Holds (ρ : Rules) (c : Claim) (vals : List Val) : Prop :=
@@ -88,9 +93,11 @@ def Holds (ρ : Rules) (c : Claim) (vals : List Val) : Prop :=
 def Decided (c : Claim) (vals : List Val) : Prop :=
   ∃ b, RunWith .strict c.side.program (.term .exact (bindAll c.names vals []) c.term) (.bool b)
 
-/-- The clause in the statement, whose parameters are `xs`. -/
-def closed (c : Claim) (xs : List Name) : Term :=
-  applied (xs.take c.names.length) c.names (c.side.close c.ren c.term)
+/-- The clause over the parameters `ps`, of which it may have the first ones alone. -/
+def closed (c : Claim) (ps : List (Name × Ty)) : Term :=
+  applied (ps.take c.params.length) c.params (c.side.close c.ren c.term)
+
+theorem names_length (c : Claim) : c.names.length = c.params.length := by simp [names]
 
 /-- What a claim needs of the arguments of a statement: `m` has a place for each part of them that
 the checker does not look into. -/
@@ -117,18 +124,19 @@ theorem Fits.program (h : c.Fits m)
 theorem Fits.closed (h : c.Fits m)
     (hb : RunWith .strict c.side.program (.term .exact (bindAll c.names (m .standIn) []) c.term)
       (.bool b))
-    {ρ : Rules} {stand : Val → Val} {xs : List Name} {env : ValEnv}
-    (hlen : c.names.length ≤ xs.length) (hlen' : xs.length = (m stand).length)
-    (henv : ∀ p ∈ xs.zip (m stand), env.lookup p.1 = some p.2) :
-    RunWith ρ S (.term .exact env (c.closed xs)) (.bool b) := by
+    {ρ : Rules} {stand : Val → Val} {ps : List (Name × Ty)} {env : ValEnv}
+    (hlen : c.params.length ≤ ps.length) (hlen' : ps.length = (m stand).length)
+    (henv : ∀ p ∈ (ps.map (·.1)).zip (m stand), env.lookup p.1 = some p.2) :
+    RunWith ρ S (.term .exact env (c.closed ps)) (.bool b) := by
   rw [bindAll_take] at hb
   have hi := h.image (C := .closed c.ren .exact stand) (code := .ranged) (.inr rfl)
-  have henv' : ∀ p ∈ (xs.take c.names.length).zip ((m stand).take c.names.length),
-      env.lookup p.1 = some p.2 := fun p hp => henv p (mem_zip_take _ hp)
+  have henv' : ∀ p ∈ ((ps.take c.params.length).map (·.1)).zip ((m stand).take c.names.length),
+      env.lookup p.1 = some p.2 := fun p hp => henv p (mem_zip_take c.params.length
+        (by rwa [names_length, List.map_take] at hp))
   unfold Claim.closed applied
   split
   · next heq =>
-    rw [← heq] at henv'
+    rw [← sameParams_names heq] at henv'
     obtain ⟨w, hw, hi⟩ := Revised.closed_run (S := S) (ρ' := ρ) (stand := stand) (env' := env)
       h.inj (.inr rfl) (fun _ => .inr rfl) h.refs hb fun x _ v hv => by
         obtain ⟨w, hw, hv⟩ := Images.zip _ hi (lookup_bindAll hv)
@@ -139,34 +147,33 @@ theorem Fits.closed (h : c.Fits m)
       h.inj (.inr rfl) (fun _ => .inr rfl) h.refs hb (.bindAll _ hi .nil)
     rw [hi'.bool_eq] at hw
     refine apps_run _ _ ((m stand).take c.names.length) ?_ ?_ henv' (fun _ h => h) hw <;>
-      simp only [List.length_take] <;> omega
+      simp only [List.length_map, List.length_take, names_length] <;> omega
 
 end Claim
 
 /-! ## The statement -/
 
-/-- That the clauses `shown` are true where the clauses `assumed` are, for parameters `xs` of the
-types `ts`: a contract that a function returning `true` has to keep. -/
-def question (xs : List Name) (ts : List Ty) (assumed shown : List Claim) : Fn where
-  params := xs.zip ts
+/-- That the clauses `shown` are true where the clauses `assumed` are, for the parameters `ps`: a
+contract that a function returning `true` has to keep. -/
+def question (ps : List (Name × Ty)) (assumed shown : List Claim) : Fn where
+  params := ps
   result := .bool
-  requires := assumed.map (·.closed xs)
-  ensures := shown.map fun c => .lam (above xs) (c.closed xs)
+  requires := assumed.map (·.closed ps)
+  ensures := shown.map fun c => .lam (above (ps.map (·.1))) (c.closed ps)
   body := .bool true
 
 /-- **The clauses follow.** Each is decided at the stand-ins where those in front of it are true
 of them. -/
-theorem claims_follow {xs : List Name} {ts : List Ty} {assumed shown : List Claim}
-    {m : (Val → Val) → List Val} (hS : Meets S (question xs ts assumed shown))
-    (hxs : xs.Nodup) (hlen : xs.length = ts.length)
-    (hnames : ∀ c ∈ assumed ++ shown, c.names.length ≤ xs.length)
-    (hints : HasTys S (m fun _ => .int 0) ts)
+theorem claims_follow {ps : List (Name × Ty)} {assumed shown : List Claim}
+    {m : (Val → Val) → List Val} (hS : Meets S (question ps assumed shown))
+    (hxs : (ps.map (·.1)).Nodup) (hnames : ∀ c ∈ assumed ++ shown, c.params.length ≤ ps.length)
+    (hints : HasTys S (m fun _ => .int 0) (ps.map (·.2)))
     (hfit : ∀ c ∈ assumed ++ shown, c.Fits m)
     (hdecided : ∀ before c after, assumed ++ shown = before ++ c :: after →
       (∀ q ∈ before, q.Holds .strict (m .standIn)) → c.Decided (m .standIn))
     (h : ∀ c ∈ assumed, c.Holds .program (m id)) :
     ∀ c ∈ shown, c.Holds .program (m id) := by
-  have hl : xs.length = (m fun _ => .int 0).length := hlen.trans hints.length.symm
+  have hl : ps.length = (m fun _ => .int 0).length := by simpa using hints.length.symm
   have hassumed : ∀ c ∈ assumed, c.Holds .strict (m .standIn) :=
     forall_of_before _ fun before c after heq hbefore => by
       obtain ⟨b, hb⟩ := hdecided before c (after ++ shown) (by simp [heq]) hbefore
@@ -174,17 +181,11 @@ theorem claims_follow {xs : List Name} {ts : List Ty} {assumed shown : List Clai
       have := ((hfit c (List.mem_append_left _ hmem)).program hb).det (h c hmem)
       cases this
       exact hb
-  have hfst : (question xs ts assumed shown).params.map (·.1) = xs := by
-    simp [question, List.map_fst_zip, hlen]
-  have hsnd : (question xs ts assumed shown).params.map (·.2) = ts := by
-    simp [question, List.map_snd_zip, hlen]
-  obtain ⟨u, hu, -, hens⟩ := hS (m fun _ => .int 0) (by rwa [hsnd]) (by
-    rw [hfst]
+  obtain ⟨u, hu, -, hens⟩ := hS (m fun _ => .int 0) hints (by
     intro r hr
     obtain ⟨c, hc, rfl⟩ := List.mem_map.mp hr
     have hc' := List.mem_append_left shown hc
     exact (hfit c hc').closed (hassumed c hc) (hnames c hc') hl (bindAll_lookup hxs))
-  rw [hfst] at hens
   have hall : ∀ c ∈ assumed ++ shown, c.Holds .strict (m .standIn) :=
     forall_of_before _ fun before c after heq hbefore => by
       obtain ⟨b, hb⟩ := hdecided before c after heq hbefore
@@ -196,7 +197,7 @@ theorem claims_follow {xs : List Name} {ts : List Ty} {assumed shown : List Clai
         cases happ with | beta happ =>
         have := happ.det ((hfit c hmem).closed (S := S) (ρ := .program) hb (hnames c hmem) hl
           fun p hp => by
-            rw [List.lookup_cons, show (p.1 == above xs) = false by
+            rw [List.lookup_cons, show (p.1 == above (ps.map (·.1))) = false by
               simpa using Nat.ne_of_lt (lt_above (List.of_mem_zip hp).1)]
             exact bindAll_lookup hxs p hp)
         cases this
