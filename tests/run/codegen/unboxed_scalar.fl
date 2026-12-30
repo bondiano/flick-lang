@@ -1,0 +1,112 @@
+// An `unboxed type` over a scalar is that scalar at run time, but it keeps its
+// own instances, also inside tuples, records, options, lists and maps.
+module App.Main exposing (main)
+
+import EqHash
+import HashMap
+import HashSet
+import Host
+import List
+import Platform
+
+unboxed type Meters = Meters Int
+  deriving Eq, Ord, Show, Hash
+
+unboxed type Backwards = Backwards Int
+  deriving Eq, Hash
+
+instance Ord Backwards =
+  let compare a b =
+    match (a, b) with
+    | (Backwards x, Backwards y) -> compare y x
+
+instance Show Backwards =
+  let show b =
+    match b with
+    | Backwards x -> "<" ++ show x ++ ">"
+
+// equal when a clock shows the same hour
+unboxed type Hour = Hour Int
+  deriving Show
+
+instance Eq Hour =
+  let eq a b =
+    match (a, b) with
+    | (Hour x, Hour y) -> x % 12 == y % 12
+
+instance Hash Hour =
+  let hash h =
+    match h with
+    | Hour x -> x % 12
+
+unboxed type Flag = Flag Bool
+  deriving Eq, Show
+
+unboxed type Ratio = Ratio Float
+  deriving Eq, Show
+
+unboxed type Small = Small UInt8
+  deriving Eq, Ord, Show
+
+unboxed type Name = Name String
+  deriving Eq, Ord, Show, Hash
+
+unboxed type Wrapped = Wrapped Meters
+  deriving Eq, Show
+
+type Shape = Line Meters | Box { side : Backwards; name : Name }
+  deriving Eq, Show
+
+@inline never
+twice : Meters -> Meters
+let twice m =
+  match m with
+  | Meters x -> Meters (x * 2)
+
+@inline never
+longest : List Meters -> Option Meters
+let longest xs = List.fold_left (fun best x ->
+  match best with
+  | Some b when b >= x -> best
+  | _ -> Some x
+) None xs
+
+@inline never
+same : Eq a => a -> a -> Bool
+let same = (==)
+
+@inline never
+unwrap : Option Backwards -> Int
+let unwrap b =
+  match b with
+  | Some (Backwards 300) -> 0 - 300
+  | Some (Backwards x) -> x
+  | None -> 0
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let say = Platform.stdout_line
+  say (show (twice (Meters 700), Backwards 700, Flag true, Ratio 0.5, Small 200u8, Name "n"))
+  say (show [Meters 1000, twice (Meters 1000)])
+  say (show (Some (Backwards 5), Some (Flag false), Some (Small 1u8), Some (Wrapped (Meters 9))))
+  say (show { a = Backwards 1; b = Meters 2; c = Some (Name "x") })
+  say (show [Line (Meters 3), Box { side = Backwards 4; name = Name "box" }])
+  say (show (longest [Meters 3, Meters 900, Meters 12]))
+  say (show (List.sort [Backwards 1, Backwards 3, Backwards 2]))
+  say (show (List.sort [(Backwards 1, 1), (Backwards 3, 2), (Backwards 2, 3)]))
+  say (show (compare (Backwards 1) (Backwards 2), compare (Meters 1) (Meters 2), Backwards 1 < Backwards 2))
+  say (show (Some (Backwards 1) < Some (Backwards 2), (Backwards 1, 0) < (Backwards 2, 0)))
+  say (show (same (Meters 1000) (Meters 1000), same (Some (Ratio 0.0)) (Some (Ratio (-0.0))), same (Flag true) (Flag false)))
+  say (show (unwrap (Some (Backwards 300)), unwrap (Some (Backwards 7)), unwrap None))
+  let sizes = HashMap.from_list EqHash.canonical [(Meters 1, Backwards 10), (Meters 1000, Backwards 20)]
+  say (show (HashMap.lookup (Meters 1000) sizes, HashMap.lookup (Meters 2) sizes, HashMap.lookup (Meters 1) sizes))
+  say (show (HashSet.member (Name "b") (HashSet.from_list EqHash.canonical [Name "a", Name "b"])))
+  say (show (List.map twice [Meters 1, Meters 500]))
+  say (show (List.filter (> Backwards 2) [Backwards 1, Backwards 2, Backwards 3]))
+  let one = Hour 1
+  say (show (one == Hour 13, one != Hour 13, [one] == [Hour 13], Some one == Some (Hour 13)))
+  say (show ((one, 1) == (Hour 13, 1), { at = one } == { at = Hour 13 }, same (Some one) None))
+  say (show (List.contains (Hour 13) [Hour 2, one], List.dedupe [one, Hour 13, Hour 2]))
+  let shifts = HashMap.from_list EqHash.canonical [(one, "a"), (Hour 2, "b"), (Hour 13, "c")]
+  say (show (HashMap.lookup (Hour 25) shifts, HashMap.size shifts))
+  say (show (HashSet.size (HashSet.from_list EqHash.canonical [one, Hour 13, Hour 25, Hour 3])))

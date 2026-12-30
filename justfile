@@ -292,6 +292,10 @@ feature-test-vm:
 go-test:
     cd runtime-go && go vet ./... && go test ./...
 
+# Run the Go runtime's tests of arenas and pools under the race detector, which needs a C compiler
+go-race:
+    cd runtime-go && CGO_ENABLED=1 go test -race ./flickrt -run 'Arena|BufferPool'
+
 # Regenerate the Go runtime's tables and test data from Node and Effect
 # (tools/go-*); `just go-oracles check` also fails when one differs from git
 go-oracles mode="":

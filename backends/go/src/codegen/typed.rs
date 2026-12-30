@@ -378,6 +378,7 @@ impl<'a> Gen<'a> {
             .or_else(|| self.trie_call_result_ty(e, head, given))
             .or_else(|| self.hashring_call_result_ty(e, head, given))
             .or_else(|| self.array_call_result_ty(e, head, given))
+            .or_else(|| self.slot_call_result_ty(head, given))
         {
             return Some(lt);
         }
