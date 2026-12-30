@@ -135,7 +135,7 @@ impl Code<'_> {
     pub fn paths(&mut self) -> Vec<NodeId> {
         self.b.at(self.block.whole());
         let mut decls = vec![self.path_type()];
-        let mut fields = Vec::new();
+        let mut requests = Vec::new();
         let machine = self.machine;
         for state in &machine.states {
             let from = self.text(state.name);
@@ -150,13 +150,36 @@ impl Code<'_> {
             for (event, to) in accepted {
                 let name = self.text(event.name);
                 let value = self.path(event, &from, &to);
-                let label = format!("{}_{}", snake(&from), snake(&name));
-                fields.push(Field { label, value });
+                requests.push((snake(&from), snake(&name), value));
             }
         }
-        if fields.is_empty() {
+        if requests.is_empty() {
             return Vec::new();
         }
+        // `Foo + BarBaz` and `FooBar + Baz`
+        let same = |label: &str| {
+            let labels = (requests.iter()).filter(|(from, event, _)| {
+                label
+                    .strip_prefix(from.as_str())
+                    .and_then(|l| l.strip_prefix('_'))
+                    == Some(event)
+            });
+            labels.count() > 1
+        };
+        let fields = (requests.iter())
+            .map(|(from, event, value)| {
+                let label = format!("{from}_{event}");
+                let label = if same(&label) {
+                    format!("{from}__{event}")
+                } else {
+                    label
+                };
+                Field {
+                    label,
+                    value: *value,
+                }
+            })
+            .collect();
         let body = self.b.expr(Expr::Record(fields));
         let held = self.defined("paths", Vec::new(), body);
         decls.push(self.b.doc(PATHS, held));

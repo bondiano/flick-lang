@@ -161,8 +161,9 @@ model.
 ## Paths
 
 `paths` has a request for each rule that accepts an event, named by its state
-and its event. Its type says where it leads, and `Machine.then_` joins only
-requests that meet:
+and its event. Two that would have one name, as `Foo + BarBaz` and
+`FooBar + Baz`, are `foo__bar_baz` and `foo_bar__baz`. The type of a request
+says where it leads, and `Machine.then_` joins only requests that meet:
 
 ```flick
 module App.Upload exposing (publication, walked)

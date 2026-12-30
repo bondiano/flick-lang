@@ -46,6 +46,17 @@ fn a_machine_whose_rules_read_no_data_binds_none() {
 }
 
 #[test]
+fn requests_of_one_name_are_told_apart() {
+    let code = expand(
+        "  initial Foo\n  state Foo | FooBar\n  event BarBaz | Baz\n  on Foo + BarBaz -> FooBar\n  on FooBar + Baz -> Foo\n  on Foo + Baz -> stay\n  otherwise reject",
+    )
+    .expect("a machine");
+    for name in ["foo__bar_baz =", "foo_bar__baz =", "foo_baz ="] {
+        assert!(code.contains(name), "`{name}` in {code}");
+    }
+}
+
+#[test]
 fn a_string_with_code_in_it_is_one_value() {
     let code = expand(&door(
         "  on Closed + Hit force -> Broken \"by \\{show force} N\" { opened = 0 }\n  on Open + Hit force when \"\\{show force} -> x\" != \"\" -> stay",
