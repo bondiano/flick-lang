@@ -17,7 +17,7 @@ use flick_plugin_machine::MachinePlugin;
 use flick_spec::Outcome;
 
 /// The files of a project in memory, over the packages on disk.
-pub struct Files(BTreeMap<PathBuf, String>);
+pub struct Files(pub BTreeMap<PathBuf, String>);
 
 impl Host for Files {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {

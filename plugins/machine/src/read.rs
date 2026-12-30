@@ -242,6 +242,9 @@ fn data(part: Part<'_>, compiler: &mut dyn Compiler) -> Read<Data> {
     let Some(inner) = part.braced() else {
         return refuse("expected a record type, as `{ bytes : Int }`", ty);
     };
+    if inner.tokens.is_empty() {
+        return refuse("`data` has no fields: leave the clause out", ty);
+    }
     let mut fields = Vec::new();
     for item in inner.items(":") {
         let label = item.tokens[0];

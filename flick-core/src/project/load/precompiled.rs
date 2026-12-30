@@ -4,9 +4,7 @@
 //! and checking their sources again.
 
 #[cfg(feature = "native-project")]
-use std::collections::BTreeMap;
-#[cfg(feature = "native-project")]
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 #[cfg(feature = "native-project")]
 use std::hash::{DefaultHasher, Hash, Hasher};
 #[cfg(feature = "native-project")]
@@ -30,11 +28,11 @@ use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::iface::IFACE_VERSION;
 use crate::ir;
 #[cfg(feature = "native-project")]
-use crate::project::Project;
-#[cfg(feature = "native-project")]
 use crate::project::cache::Key;
 #[cfg(feature = "native-project")]
 use crate::project::packages::{Library, Packages};
+#[cfg(feature = "native-project")]
+use crate::project::{Host, Project};
 use crate::resolve::Interface;
 #[cfg(feature = "native-project")]
 use crate::source::Span;
@@ -101,6 +99,10 @@ pub(super) struct Precompiled {
     /// The saved modules the run used, in the order it took them.
     #[cfg(feature = "native-project")]
     used: Vec<String>,
+    /// The packages whose plugin blocks tell the blocks of other modules
+    /// something, which a saved module would no longer do.
+    #[cfg(feature = "native-project")]
+    pub(super) telling: BTreeSet<String>,
 }
 
 impl Precompiled {
@@ -118,11 +120,12 @@ impl Precompiled {
 
     /// The libraries of `packages` with their keys and saved modules. A
     /// library's key covers the compiler, what checking reads of the
-    /// configuration of the project, its sources and the keys of the
-    /// libraries it depends on. A `--rt` build
+    /// configuration of the project, its sources, the plugins its blocks may
+    /// be of and the keys of the libraries it depends on. A `--rt` build
     /// keeps the configuration of the project, so the mode counts on its own.
     #[cfg(feature = "native-project")]
     pub(super) fn new(
+        host: &dyn Host,
         packages: &Packages,
         project: &Project,
         cache: &PackageCache,
@@ -132,11 +135,16 @@ impl Precompiled {
             .libraries()
             .map(|(name, dir, library)| (name, (dir, library)))
             .collect();
-        let config = format!("{:?} {stages_by_class}", project.config.checked());
+        let config = format!(
+            "{:?} {stages_by_class} {}",
+            project.config.checked(),
+            project.config.sql_dialect
+        );
+        let plugins = plugin_parts(host, packages, project);
         let mut keys: HashMap<String, Option<String>> = HashMap::new();
         let mut out = Precompiled::default();
         for &name in libraries.keys() {
-            if let Some(key) = key_of(name, &libraries, &config, cache, &mut keys) {
+            if let Some(key) = key_of(name, &libraries, &config, &plugins, cache, &mut keys) {
                 let dir = libraries[name].0.to_path_buf();
                 out.packages.insert(name.to_owned(), (key, dir));
             }
@@ -196,14 +204,11 @@ impl Precompiled {
         &self,
         compiled: &[Compiled],
         sources: &SourceMap,
-        expanded: &[&str],
+        unsaved: &[&str],
     ) -> Vec<Fresh> {
         let mut by_package: BTreeMap<&str, BTreeMap<String, CachedModule>> = BTreeMap::new();
         for c in compiled {
-            // shortcut: a package with a written plugin block, or a derive of
-            // a plugin outside the compiler, is checked each time; its key
-            // would also need that plugin and what it read
-            let Some(package) = c.package.as_deref().filter(|p| !expanded.contains(p)) else {
+            let Some(package) = c.package.as_deref().filter(|p| !unsaved.contains(p)) else {
                 continue;
             };
             let Some((_, dir)) = self.packages.get(package) else {
@@ -235,6 +240,25 @@ impl Precompiled {
     }
 }
 
+/// What the blocks of each package with a plugin depend on besides their
+/// text: its component and what of it the project turns off.
+#[cfg(feature = "native-project")]
+fn plugin_parts<'p>(
+    host: &dyn Host,
+    packages: &'p Packages,
+    project: &Project,
+) -> HashMap<&'p str, Vec<u8>> {
+    (packages.plugin_candidates())
+        .filter_map(|(name, component)| {
+            let mut parts = host.read(component?).unwrap_or_default();
+            if let Some(grants) = project.config.plugins.get(name) {
+                parts.extend(format!("{:?}", grants.disable).bytes());
+            }
+            Some((name, parts))
+        })
+        .collect()
+}
+
 /// The key of library `name`, once for each library; `None` when its
 /// sources or a library it depends on cannot be identified.
 #[cfg(feature = "native-project")]
@@ -242,6 +266,7 @@ fn key_of(
     name: &str,
     libraries: &HashMap<&str, (&Path, &Library)>,
     config: &str,
+    plugins: &HashMap<&str, Vec<u8>>,
     cache: &PackageCache,
     keys: &mut HashMap<String, Option<String>>,
 ) -> Option<String> {
@@ -266,9 +291,14 @@ fn key_of(
         "sources",
         (cache.identity)(dir, library.checksum.as_deref())?,
     );
+    for declared in library.declares.iter().map(String::as_str).chain([name]) {
+        if let Some(plugin) = plugins.get(declared) {
+            key.add(format!("plugin {declared}"), plugin.clone());
+        }
+    }
     let mut locked = library.origin.is_some() && library.checksum.is_some();
     for dependency in &library.dependencies {
-        let found = key_of(dependency, libraries, config, cache, keys)?;
+        let found = key_of(dependency, libraries, config, plugins, cache, keys)?;
         locked &= found.starts_with("locked-v1-");
         key.add(format!("dependency {dependency}"), found);
     }
@@ -383,17 +413,21 @@ impl Loader<'_> {
         #[cfg(feature = "native-project")]
         {
             let fresh = if save {
-                // Packages with plugin blocks or `@native` overrides depend on
-                // plugins or the active target environment, so they are skipped
-                // from the environment-independent package cache.
-                let expanded: Vec<&str> = (self.modules.iter())
-                    .filter(|m| !m.derives_alone() || has_native_override(&m.parse.tree))
+                // A saved module tells plugins nothing, its key has no file
+                // of another language, nor the target `@native` depends on.
+                let unsaved: Vec<&str> = (self.modules.iter())
                     .filter_map(|m| match &m.root {
-                        super::Root::Package(name) => Some(name.as_str()),
+                        Root::Package(name) => Some((m, name)),
                         _ => None,
                     })
+                    .filter(|(m, name)| {
+                        m.loader.is_some()
+                            || self.precompiled.telling.contains(*name)
+                            || has_native_override(&m.parse.tree)
+                    })
+                    .map(|(_, name)| name.as_str())
                     .collect();
-                self.precompiled.fresh(compiled, self.sources, &expanded)
+                self.precompiled.fresh(compiled, self.sources, &unsaved)
             } else {
                 Vec::new()
             };

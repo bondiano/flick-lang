@@ -13,8 +13,6 @@ use flick_plugin::DeriveTarget;
 use super::super::{Loaded, Loader, Root};
 use super::{Found, GroupStates, Plugins, Results};
 use crate::diagnostics::Diagnostic;
-#[cfg(feature = "native-project")]
-use crate::plugin::blocks_under;
 use crate::plugin::derive::{Derived, builtin_derived, derived_classes, named, target_in};
 use crate::plugin::render::Rendered;
 use crate::plugin::source::BlockSource;
@@ -26,21 +24,6 @@ use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::{parse_with_catalog, std_head_catalog_arc};
 use crate::types::{self, is_type};
 use call::Call;
-
-impl Loaded {
-    /// Whether the code of the module is its own text and, at most, what
-    /// the compiler's own plugin derives from its declarations: a function
-    /// of the sources and the compiler, which the key of a package holds.
-    #[cfg(feature = "native-project")]
-    pub(in crate::project::load) fn derives_alone(&self) -> bool {
-        let Some(expansion) = &self.expansion else {
-            return true;
-        };
-        let mut written = Vec::new();
-        blocks_under(&self.parse.tree, &mut written);
-        written.is_empty() && self.loader.is_none() && expansion.only_of(first_party::PACKAGE)
-    }
-}
 
 impl Loader<'_> {
     /// The derive blocks of every loaded module, with the code their plugins

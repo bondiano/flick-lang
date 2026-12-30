@@ -94,6 +94,9 @@ fn a_clause_is_refused_where_it_is_wrong() {
         "  data { at : Int; by : Int }\n  initial Off { at = 1 }\n  state Off\n  event Toggle\n  otherwise reject"
     ));
     insta::assert_snapshot!(errors(&door("  publish graph")));
+    insta::assert_snapshot!(errors(
+        "  data {}\n  initial Off\n  state Off\n  event Toggle\n  otherwise reject"
+    ));
 }
 
 fn formatted(source: &str) -> String {
