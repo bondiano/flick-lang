@@ -164,7 +164,7 @@ break programs.
   code reads and changes the fields in the list: a pass that changes a field of
   each row and sums them up is twice as fast, and a loop that reads a field of an
   item found by `List.at` 1.7 times. Sorting 10,000 rows by a field is 1.5 times
-  faster, and they take 0.8 MB instead of 1.2. `List.set` with a new record is 1.2
+  faster, and they take 0.8 MB instead of 1.2. `List.set` with a new record is 1.25
   times slower, and interpreted code that goes through such a list up to 1.2 times.
 - On the VM, native code calls a function that `List.fold_left`, `List.map` and
   the like are given directly when it is known there, with both arguments at
