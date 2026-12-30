@@ -223,8 +223,7 @@ impl<'b> Part<'b> {
                     && word.kind == TokenKind::Ident
                     && starts_line(self.block, word.span.start)
                 {
-                    let message = format!("a machine has no clause `{}`", self.text(*word));
-                    return refuse(message, word.span);
+                    return refuse(crate::read::no_clause(self.text(*word)), word.span);
                 }
                 types.push(field.parsed("a type", |start, end| compiler.parse_type(start, end))?);
                 fields = more;

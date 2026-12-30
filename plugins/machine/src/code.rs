@@ -24,22 +24,24 @@
 
 use flick_plugin::{
     Arena, Arm, Block, Builder, Case as Constructor, Decl, Expr, Field, NodeId, Pat, Span, Token,
-    TokenKind, Ty,
+    Ty,
 };
 
 use crate::part::{Case, Update};
-use crate::read::{Machine, Next, Outcome, Rule};
+use crate::read::{Ask, Machine, Next, Outcome, Rule};
 
 pub const MAKE: &str = "State$Make";
-const STATE: &str = "State$state";
+pub const STATE: &str = "State$state";
 pub const PHASE: &str = "State$phase";
-const INPUT: &str = "State$input";
-const DATA: &str = "State$data";
+pub const INPUT: &str = "State$input";
+pub const DATA: &str = "State$data";
 /// The function, the type and the constructors of a machine with completions.
 const DECIDE: &str = "State$decide";
-const EITHER: &str = "State$Input";
-const ASKED: &str = "State$Asked";
-const DONE: &str = "State$Done";
+pub const EITHER: &str = "State$Input";
+pub const ASKED: &str = "State$Asked";
+pub const DONE: &str = "State$Done";
+/// An internal event, which only the machine itself gives.
+pub const TOLD: &str = "State$Told";
 
 /// Writes the code of a block that declares `declared`.
 pub struct Code<'a, D = Machine> {
@@ -54,37 +56,22 @@ pub fn arena(block: &Block, machine: &Machine) -> Arena {
         declared: machine,
         b: Builder::new(block.whole()),
     };
-    let phases: Vec<&Case> = machine.states.iter().chain(&machine.terminal).collect();
-    let mut decls = vec![
-        code.union("Phase", &phases, "The states of the machine."),
-        code.union(
-            "Event",
-            &machine.events.iter().collect::<Vec<_>>(),
-            "What a caller may ask of the machine.",
-        ),
-        code.union(
-            "Command",
-            &machine.commands.iter().collect::<Vec<_>>(),
-            "The work an accepted input asks for, as data.",
-        ),
-        code.union(
-            "Reason",
-            &machine.reasons.iter().collect::<Vec<_>>(),
-            "Why a rule refuses an input.",
-        ),
-        code.state(),
-        code.view(),
-    ];
+    if machine.is_chart() {
+        let decls = code.chart();
+        let root = code.b.group(decls);
+        return code.b.finish(root);
+    }
+    let states = machine.states.iter().map(|state| &state.case);
+    let phases: Vec<&Case> = states.chain(&machine.terminal).collect();
+    let mut decls = vec![code.union("Phase", &phases, "The states of the machine.")];
+    decls.extend(code.vocabulary());
     decls.extend(code.initial());
     decls.extend(code.observe());
     let rules = code.rules();
     if machine.completions.is_empty() {
         decls.extend(code.decision("step", "Event", rules, STEP));
     } else {
-        let completions: Vec<&Case> = (machine.completions.iter())
-            .flat_map(|c| &c.cases)
-            .collect();
-        decls.push(code.union("Completion", &completions, COMPLETION));
+        decls.push(code.completion());
         decls.push(code.either());
         decls.extend(code.decision(DECIDE, EITHER, rules, ""));
         for (name, input, wrap, about) in [
@@ -98,15 +85,15 @@ pub fn arena(block: &Block, machine: &Machine) -> Arena {
         }
     }
     decls.extend(code.model());
-    decls.extend(code.checked());
+    decls.extend(code.checked(true));
     decls.extend(code.paths());
     let root = code.b.group(decls);
     code.b.finish(root)
 }
 
-const STEP: &str = "Decides an event. A refused one leaves the state as it was.";
+pub const STEP: &str = "Decides an event. A refused one leaves the state as it was.";
 const COMPLETION: &str = "What became of a command: only what ran it may say so.";
-const COMPLETE: &str =
+pub const COMPLETE: &str =
     "Decides what became of a command. Export it only to what runs the commands.";
 
 impl<D> Code<'_, D> {
@@ -150,14 +137,38 @@ impl<D> Code<'_, D> {
 }
 
 impl Code<'_> {
+    /// The types of the machine but `Phase` and `Completion`.
+    pub fn vocabulary(&mut self) -> [NodeId; 5] {
+        let machine = self.declared;
+        [
+            self.union(
+                "Event",
+                &machine.events.iter().collect::<Vec<_>>(),
+                "What a caller may ask of the machine.",
+            ),
+            self.union(
+                "Command",
+                &machine.commands.iter().collect::<Vec<_>>(),
+                "The work an accepted input asks for, as data.",
+            ),
+            self.union(
+                "Reason",
+                &machine.reasons.iter().collect::<Vec<_>>(),
+                "Why a rule refuses an input.",
+            ),
+            self.state(),
+            self.view(),
+        ]
+    }
+
+    pub fn completion(&mut self) -> NodeId {
+        let all = self.declared.completions.iter().flat_map(|c| &c.cases);
+        self.union("Completion", &all.collect::<Vec<_>>(), COMPLETION)
+    }
+
     /// `type name = cases`, or no value at all when there are none.
-    fn union(&mut self, name: &str, cases: &[&Case], about: &str) -> NodeId {
-        let whole = self.block.whole();
-        // an editor goes to the clause from a name that it declares
-        let at = Span {
-            start: cases.first().map_or(whole.start, |c| c.name.span.start),
-            end: cases.last().map_or(whole.end, |c| c.name.span.end),
-        };
+    pub fn union(&mut self, name: &str, cases: &[&Case], about: &str) -> NodeId {
+        let at = self.around_all(cases.iter().map(|case| case.name.span));
         self.b.at(at);
         if cases.is_empty() {
             let ty = self.ty("Never");
@@ -182,7 +193,18 @@ impl Code<'_> {
         self.b.doc(about, decl)
     }
 
-    fn adt(&mut self, at: Span, name: &str, cases: Vec<Constructor>) -> NodeId {
+    /// From the first of the names to the last, in any order: an editor goes
+    /// to their clause from a type that it declares.
+    pub fn around_all(&self, names: impl Iterator<Item = Span>) -> Span {
+        names
+            .reduce(|all, one| Span {
+                start: all.start.min(one.start),
+                end: all.end.max(one.end),
+            })
+            .unwrap_or_else(|| self.block.whole())
+    }
+
+    pub fn adt(&mut self, at: Span, name: &str, cases: Vec<Constructor>) -> NodeId {
         self.b.at(at).decl(Decl::Adt {
             name: name.into(),
             params: Vec::new(),
@@ -211,11 +233,11 @@ impl Code<'_> {
     }
 
     /// `State$Make phase data`.
-    fn made(&mut self, phase: NodeId, data: Option<NodeId>) -> NodeId {
+    pub fn made(&mut self, phase: NodeId, data: Option<NodeId>) -> NodeId {
         self.call(MAKE, [phase].into_iter().chain(data).collect())
     }
 
-    fn fields(&mut self, updates: &[Update]) -> Vec<Field> {
+    pub fn fields(&mut self, updates: &[Update]) -> Vec<Field> {
         (updates.iter())
             .map(|update| Field {
                 label: self.text(update.label),
@@ -225,36 +247,79 @@ impl Code<'_> {
     }
 
     fn initial(&mut self) -> [NodeId; 2] {
+        let phase = self.hole(self.declared.initial.phase);
+        self.starting("initial", phase)
+    }
+
+    /// `name : State`, the first state, in `phase`.
+    pub fn starting(&mut self, name: &str, phase: NodeId) -> [NodeId; 2] {
         let machine = self.declared;
         let ty = self.b.at(self.block.whole()).ty(Ty::Name("State".into()));
         let signature = self.b.decl(Decl::Signature {
-            name: "initial".into(),
+            name: name.into(),
             ty,
         });
-        let phase = self.hole(machine.initial.phase);
         let data = machine.data.is_some().then(|| {
             let fields = self.fields(&machine.initial.updates);
             self.b.expr(Expr::Record(fields))
         });
         let body = self.made(phase, data);
-        let held = self.defined("initial", Vec::new(), body);
+        let held = self.defined(name, Vec::new(), body);
         [
             signature,
             self.b.doc("The state a machine starts in.", held),
         ]
     }
 
-    /// `type State$Input = State$Asked Event | State$Done Completion`.
-    fn either(&mut self) -> NodeId {
-        let cases = [(ASKED, "Event"), (DONE, "Completion")].map(|(name, ty)| Constructor {
-            name: name.into(),
-            fields: vec![self.ty(ty)],
-        });
-        self.adt(self.block.whole(), EITHER, cases.into())
+    /// `type State$Input = State$Asked Event | State$Done Completion`, with
+    /// `State$Told Internal` where the machine has such.
+    pub fn either(&mut self) -> NodeId {
+        let machine = self.declared;
+        let kinds = [
+            (ASKED, "Event", true),
+            (DONE, "Completion", !machine.completions.is_empty()),
+            (TOLD, "Internal", !machine.internal.is_empty()),
+        ];
+        let cases = (kinds.into_iter().filter(|(.., is)| *is))
+            .map(|(name, ty, _)| Constructor {
+                name: name.into(),
+                fields: vec![self.ty(ty)],
+            })
+            .collect();
+        self.adt(self.block.whole(), EITHER, cases)
+    }
+
+    /// The pattern of the input of a rule.
+    pub fn input(&mut self, rule: &Rule) -> NodeId {
+        let machine = self.declared;
+        let input = self.b.at(rule.input.1).pat(Pat::Hole(rule.input.1));
+        if machine.completions.is_empty() && machine.internal.is_empty() {
+            return input;
+        }
+        let name = self.text(rule.input.0);
+        let is = |cases: &[Case]| cases.iter().any(|c| self.text(c.name) == name);
+        let kind = if is(&machine.events) {
+            ASKED
+        } else if is(&machine.internal) {
+            TOLD
+        } else {
+            DONE
+        };
+        self.b.pat(Pat::Con {
+            name: kind.into(),
+            arguments: vec![input],
+        })
+    }
+
+    /// How many inputs the machine takes.
+    pub fn inputs(&self) -> usize {
+        let machine = self.declared;
+        let completions = machine.completions.iter().map(|c| c.cases.len());
+        machine.events.len() + machine.internal.len() + completions.sum::<usize>()
     }
 
     /// The pattern `State$Make phase data`.
-    fn taken(&mut self) -> NodeId {
+    pub fn taken(&mut self) -> NodeId {
         let mut arguments = vec![self.var(PHASE)];
         if self.declared.data.is_some() {
             arguments.push(self.var(DATA));
@@ -265,7 +330,7 @@ impl Code<'_> {
         })
     }
 
-    fn observe(&mut self) -> [NodeId; 2] {
+    pub fn observe(&mut self) -> [NodeId; 2] {
         self.b.at(self.block.whole());
         let mut fields = vec![Field {
             label: "phase".into(),
@@ -315,7 +380,7 @@ impl Code<'_> {
         [signature, self.b.doc(about, held)]
     }
 
-    fn matched(&mut self, scrutinee: NodeId, pattern: NodeId, body: NodeId) -> NodeId {
+    pub fn matched(&mut self, scrutinee: NodeId, pattern: NodeId, body: NodeId) -> NodeId {
         let arms = vec![Arm {
             pattern,
             guard: None,
@@ -354,16 +419,8 @@ impl Code<'_> {
         let machine = self.declared;
         let mut arms = Vec::new();
         for rule in &machine.rules {
-            let phase = self.b.at(rule.phase.1).pat(Pat::Hole(rule.phase.1));
-            let mut input = self.b.at(rule.input.1).pat(Pat::Hole(rule.input.1));
-            if !machine.completions.is_empty() {
-                let name = self.text(rule.input.0);
-                let asked = machine.events.iter().any(|c| self.text(c.name) == name);
-                input = self.b.pat(Pat::Con {
-                    name: if asked { ASKED } else { DONE }.into(),
-                    arguments: vec![input],
-                });
-            }
+            let phase = self.of_leaf(rule);
+            let input = self.input(rule);
             let pattern = self.b.at(rule.whole).pat(Pat::Tuple(vec![phase, input]));
             let body = self.ruled(rule);
             arms.push(Arm {
@@ -390,10 +447,8 @@ impl Code<'_> {
             });
         }
         // an arm nothing reaches would be a warning in code the user did not write
-        let completions = machine.completions.iter().map(|c| c.cases.len());
-        let inputs = machine.events.len() + completions.sum::<usize>();
-        let covered = machine.rules.len() == machine.states.len() * inputs
-            && machine.rules.iter().all(|rule| self.is_total(rule));
+        let covered = machine.rules.len() == machine.states.len() * self.inputs()
+            && machine.rules.iter().all(|rule| rule.is_total(self.block));
         if !covered {
             arms.push(Arm {
                 pattern: self.b.pat(Pat::Wildcard),
@@ -404,21 +459,21 @@ impl Code<'_> {
         arms
     }
 
-    /// Whether the patterns of `rule` match every value of their pair: they
-    /// hold no constructor and no constant past the names of the pair.
-    fn is_total(&self, rule: &Rule) -> bool {
-        [rule.phase, rule.input].iter().all(|(name, pattern)| {
-            (self.block.tokens.iter())
-                .filter(|t| t.span.start > name.span.start && t.span.end <= pattern.end)
-                .all(|t| match t.kind {
-                    TokenKind::Ident => true,
-                    TokenKind::Punct => !matches!(self.block.text_of(t.span), "[" | "]" | "::"),
-                    _ => false,
-                })
-        })
+    /// The pattern of the state of a rule that holds no others.
+    pub fn of_leaf(&mut self, rule: &Rule) -> NodeId {
+        if let Some(pattern) = rule.pattern {
+            return self.b.at(pattern).pat(Pat::Hole(pattern));
+        }
+        self.b.at(rule.whole);
+        let name = self.text(rule.phase);
+        let states = self.declared.states.iter().map(|state| &state.case);
+        let fields = (states.filter(|case| self.text(case.name) == name)).map(|c| c.fields.len());
+        let arguments = (0..fields.sum()).map(|_| self.b.pat(Pat::Wildcard));
+        let arguments = arguments.collect();
+        self.b.pat(Pat::Con { name, arguments })
     }
 
-    fn refused(&mut self, why: &str) -> NodeId {
+    pub fn refused(&mut self, why: &str) -> NodeId {
         let why = self.name(why);
         self.call("Machine.Rejected", vec![why])
     }
@@ -431,10 +486,9 @@ impl Code<'_> {
                 let denied = self.call("Machine.Denied", vec![reason]);
                 self.call("Machine.Rejected", vec![denied])
             }
-            Outcome::Accept { next, emits } => {
+            Outcome::Accept { next, asks } => {
                 let next = self.next(rule, next);
-                let emits = emits.iter().map(|&(_, span)| self.hole(span)).collect();
-                let commands = self.b.at(rule.whole).expr(Expr::Items(emits));
+                let commands = self.asked(rule.whole, asks, false);
                 self.call("Machine.Accepted", vec![next, commands])
             }
         };
@@ -451,6 +505,13 @@ impl Code<'_> {
         })
     }
 
+    /// The commands of `asks`, or the events they raise.
+    pub fn asked(&mut self, at: Span, asks: &[Ask], raised: bool) -> NodeId {
+        let asks = asks.iter().filter(|ask| ask.raised.is_some() == raised);
+        let items = asks.map(|ask| self.hole(ask.value)).collect();
+        self.b.at(at).expr(Expr::Items(items))
+    }
+
     /// The next state: the very one the rule got when nothing changes.
     fn next(&mut self, rule: &Rule, next: &Next) -> NodeId {
         let (phase, updates) = match next {
@@ -458,7 +519,7 @@ impl Code<'_> {
                 return self.b.at(rule.whole).expr(Expr::Name(STATE.into()));
             }
             Next::Stay(updates) => (self.name(PHASE), updates),
-            Next::Phase(target) => (self.hole(target.phase), &target.updates),
+            Next::Phase(target) | Next::Again(target) => (self.hole(target.phase), &target.updates),
         };
         let fields = self.fields(updates);
         self.b.at(rule.whole);

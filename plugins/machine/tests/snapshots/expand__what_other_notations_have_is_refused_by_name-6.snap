@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: "errors(&open(inside, \"\"))"
+---
+refused `onDone`: a state inside another cannot be a last one: `raise` an internal event instead of `onDone`

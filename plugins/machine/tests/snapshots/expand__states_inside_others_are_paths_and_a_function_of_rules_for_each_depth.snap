@@ -1,0 +1,53 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: "expand(EDITOR).expect(\"a machine\")"
+---
+/// The states of the machine.
+type Phase = Open Open | Closed
+/// The states in `Open`.
+type Open = Dirty
+/// What a caller may ask of the machine.
+type Event = Close ({ force : Bool }) | Refresh
+/// The work an accepted input asks for, as data.
+type Command = Stop | Flush | Start | Saved | Notified
+/// Why a rule refuses an input.
+type alias Reason = Never
+/// A state with its data. `initial` and an accepted input make one.
+type State = State$Make Phase
+/// What `observe` gives of a state.
+type alias View = { phase : Phase }
+/// What the machine tells itself.
+type Internal = Save | Notify
+type State$Input = State$Asked Event | State$Told Internal
+let State$inOpen = (Open Dirty)
+let State$enterDirty = [Start]
+let State$leaveDirty = [Stop]
+State$rules1 : (State -> (State$Input -> (Machine.Move State Internal Command Reason)))
+let State$rules1 State$state State$input = (match State$state with | (State$Make State$phase) -> (match (State$phase, State$input) with | ((Open _), (State$Asked (Close { force = _ }))) -> (Machine.Moved (Machine.Accepted State$state []) [Save, Notify]) | ((Open _), (State$Told Save)) -> (Machine.Moved (Machine.Accepted State$state [Saved]) []) | ((Open _), (State$Told Notify)) -> (Machine.Moved (Machine.Accepted State$state [Notified]) []) | (Closed, _) -> (Machine.Moved (Machine.Rejected Machine.Terminal) []) | _ -> (Machine.Passed (Machine.Rejected Machine.Unhandled))))
+State$rules2 : (State -> (State$Input -> (Machine.Move State Internal Command Reason)))
+let State$rules2 State$state State$input = (match State$state with | (State$Make State$phase) -> (match (State$phase, State$input) with | ((Open Dirty), (State$Asked (Close { force }))) -> (if force then (Machine.Moved (Machine.Accepted (State$Make Closed) State$leaveDirty) []) else (Machine.Passed (Machine.Rejected Machine.GuardFailed))) | ((Open Dirty), (State$Asked Refresh)) -> (Machine.Moved (Machine.Accepted (State$Make (Open Dirty)) (State$leaveDirty ++ [Flush] ++ State$enterDirty)) []) | _ -> (Machine.Passed (Machine.Rejected Machine.Unhandled))))
+State$select : (State -> (State$Input -> (Machine.Move State Internal Command Reason)))
+let State$select State$state State$input = (match (State$rules2 State$state State$input) with | (Machine.Passed State$why2) -> (match (State$rules1 State$state State$input) with | (Machine.Passed State$why) -> (Machine.Passed (Machine.passed_on State$why2 State$why)) | State$move -> State$move) | State$move -> State$move)
+let State$inside = { queue = 2; microsteps = 3; tell = (fun State$state State$input -> (State$select State$state (State$Told State$input))) }
+let State$settled State$move = (Machine.settle State$inside State$move)
+State$first : State
+/// The state a machine starts in.
+let State$first = (State$Make State$inOpen)
+State$start : (Machine.Move State Internal Command Reason)
+let State$start = (Machine.Moved (Machine.Accepted State$first State$enterDirty) [])
+start : { state : State; commands : (List Command) }
+/// The state a machine starts in, with the commands it asks for then.
+let start = (Machine.started State$first (State$settled State$start))
+observe : (State -> View)
+/// What others may see of a state.
+let observe (State$Make State$phase) = { phase = State$phase }
+step : (State -> (Event -> (Machine.Decision State Command Reason)))
+/// Decides an event. A refused one leaves the state as it was.
+let step State$state State$input = (Machine.sure (State$settled (State$select State$state (State$Asked State$input))))
+model : (Machine.Model State Event Command Reason View)
+/// The machine for code that takes any.
+let model = (Machine.make_started { start = start; step = step; observe = observe })
+State$machine : (Machine.Checked State Event Never Command Reason View)
+let State$machine = (Machine.checked { model = model; publish = false })
+State$chart : (Machine.Chart State Event Never Internal Command Reason)
+let State$chart = (Machine.chart { start = State$start; ask = (fun State$state State$input -> (State$select State$state (State$Asked State$input))); report = (fun _ _ -> (Machine.Passed (Machine.Rejected Machine.Unhandled))); inside = State$inside })

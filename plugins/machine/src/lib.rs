@@ -1,6 +1,7 @@
 //! The plugin of the `machine` package: `machine Name { … }` blocks. A block
-//! declares the states, events and rules of a flat state machine, and gives
-//! ordinary types and the pure function `step` of the module it stands in. A
+//! declares the states, events and rules of a state machine, its states also
+//! inside one another, and gives ordinary types and the pure function `step`
+//! of the module it stands in. A
 //! `spec Name for Machine { … }` block says what a machine must do, and gives
 //! one value for `flick spec`.
 
@@ -9,12 +10,14 @@ use flick_plugin::{
     Plugin, PluginMetadata,
 };
 
+mod chart;
 mod code;
 mod editor;
 mod layout;
 mod part;
 mod protocol;
 mod read;
+mod settle;
 mod spec;
 
 /// What an editor shows on the head.

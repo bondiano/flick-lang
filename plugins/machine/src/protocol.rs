@@ -42,9 +42,16 @@ impl Code<'_> {
 
     /// The functions of the machine as one value.
     pub fn model(&mut self) -> [NodeId; 2] {
+        self.model_of(false, true)
+    }
+
+    /// The same for one that `starts` with commands, and one that is not
+    /// `sure` to decide every input.
+    pub fn model_of(&mut self, starts: bool, sure: bool) -> [NodeId; 2] {
         self.b.at(self.block.whole());
         let function = self.ty("Machine.Model");
-        let arguments = ["State", "Event", "Command", "Reason", "View"].map(|n| self.ty(n));
+        let mut arguments = ["State", "Event", "Command", "Reason", "View"].map(|n| self.ty(n));
+        arguments[3] = self.reason(sure);
         let ty = self.b.ty(Ty::Apply {
             function,
             arguments: arguments.into(),
@@ -53,12 +60,22 @@ impl Code<'_> {
             name: "model".into(),
             ty,
         });
-        let parts = ["initial", "step", "observe"].map(|name| Field {
-            label: name.into(),
-            value: self.name(name),
+        let (make, first) = if starts {
+            ("Machine.make_started", "start")
+        } else {
+            ("Machine.make", "initial")
+        };
+        let parts = [
+            (first, self.name(first)),
+            ("step", self.deciding("step", sure)),
+            ("observe", self.name("observe")),
+        ];
+        let parts = parts.map(|(label, value)| Field {
+            label: label.into(),
+            value,
         });
         let parts = self.b.expr(Expr::Record(parts.into()));
-        let body = self.call("Machine.make", vec![parts]);
+        let body = self.call(make, vec![parts]);
         let held = self.defined("model", Vec::new(), body);
         [
             signature,
@@ -67,14 +84,15 @@ impl Code<'_> {
     }
 
     /// The machine with what its module may keep to itself.
-    pub fn checked(&mut self) -> [NodeId; 2] {
+    pub fn checked(&mut self, sure: bool) -> [NodeId; 2] {
         self.b.at(self.block.whole());
         let machine = self.declared;
         let settled = !machine.completions.is_empty();
         let completion = if settled { "Completion" } else { "Never" };
         let function = self.ty("Machine.Checked");
-        let arguments =
+        let mut arguments =
             ["State", "Event", completion, "Command", "Reason", "View"].map(|n| self.ty(n));
+        arguments[4] = self.reason(sure);
         let ty = self.b.ty(Ty::Apply {
             function,
             arguments: arguments.into(),
@@ -85,7 +103,7 @@ impl Code<'_> {
         });
         let mut parts = vec![("model", self.name("model"))];
         if settled {
-            parts.push(("complete", self.name("complete")));
+            parts.push(("complete", self.deciding("complete", sure)));
             parts.push(("settles", self.settles()));
         }
         parts.push(("publish", self.b.expr(Expr::Boolean(machine.publish))));
@@ -137,10 +155,10 @@ impl Code<'_> {
         let mut decls = vec![self.path_type()];
         let mut requests = Vec::new();
         let machine = self.declared;
-        for state in &machine.states {
+        for state in machine.states.iter().map(|state| &state.case) {
             let from = self.text(state.name);
             let accepted: Vec<(&Case, String)> = (machine.rules.iter())
-                .filter(|rule| self.text(rule.phase.0) == from)
+                .filter(|rule| self.text(rule.phase) == from)
                 .filter_map(|rule| self.accepted(machine, rule))
                 .collect();
             if accepted.is_empty() {
@@ -195,8 +213,8 @@ impl Code<'_> {
             Outcome::Reject(_) => return None,
         };
         let to = match next {
-            Next::Stay(_) => rule.phase.0,
-            Next::Phase(target) => target.name,
+            Next::Stay(_) => rule.phase,
+            Next::Phase(target) | Next::Again(target) => target.name,
         };
         Some((event, self.text(to)))
     }

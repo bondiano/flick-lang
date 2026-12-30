@@ -6,7 +6,7 @@
 use flick_plugin::{Block, Hole, HoleKind, Piece, Span};
 
 use crate::part::{Case, Update, starts_line};
-use crate::read::{Machine, Next, Outcome, Rule};
+use crate::read::{Ask, Machine, Next, Outcome, Rule};
 
 pub struct Layout<'a> {
     pub block: &'a Block,
@@ -19,46 +19,111 @@ pub fn pieces(block: &Block, machine: &Machine) -> Vec<Piece> {
         out: Vec::new(),
     };
     layout.text(block.text_of(machine.name.span));
-    layout.text(" {");
-    layout.out.push(Piece::Indent);
-    let mut completions = machine.completions.iter();
-    let mut rules = machine.rules.iter();
-    let mut after = None;
-    for &(word, clause) in &machine.clauses {
-        layout.line(clause, &mut after);
-        layout.text(word);
-        match word {
-            "data" => {
-                let ty = machine.data.iter().map(|data| data.ty);
-                ty.for_each(|ty| layout.hole(HoleKind::Ty, ty));
-            }
-            "initial" => {
-                layout.hole(HoleKind::Expr, machine.initial.phase);
-                layout.updates(&machine.initial.updates);
-            }
-            "state" => layout.cases(&machine.states),
-            "terminal" => layout.cases(&machine.terminal),
-            "event" => layout.cases(&machine.events),
-            "command" => layout.cases(&machine.commands),
-            "reason" => layout.cases(&machine.reasons),
-            "completion" => {
-                for completion in completions.by_ref().take(1) {
-                    layout.text(" ");
-                    layout.text(block.text_of(completion.command.span));
-                    layout.text(" =");
-                    layout.cases(&completion.cases);
-                }
-            }
-            "on" => (rules.by_ref().take(1)).for_each(|rule| layout.rule(rule)),
-            "publish" => layout.text(" model"),
-            _ => layout.text(" reject"),
-        }
-    }
-    layout.out.extend([Piece::Dedent, Piece::Line]);
+    layout.clauses(machine, None, &machine.clauses);
     layout.out
 }
 
+fn within(clause: Span, inner: Span) -> bool {
+    clause.start <= inner.start && inner.end <= clause.end
+}
+
 impl Layout<'_> {
+    /// The clauses of the machine, or of the state `parent`, in braces.
+    fn clauses(
+        &mut self,
+        machine: &Machine,
+        parent: Option<usize>,
+        clauses: &[(&'static str, Span)],
+    ) {
+        let block = self.block;
+        let body = parent.and_then(|i| machine.states[i].body.as_ref());
+        self.text(" {");
+        self.out.push(Piece::Indent);
+        let mut after = None;
+        for &(word, clause) in clauses {
+            self.line(clause, &mut after);
+            self.text(word);
+            match word {
+                "data" => {
+                    let ty = machine.data.iter().map(|data| data.ty);
+                    ty.for_each(|ty| self.hole(HoleKind::Ty, ty));
+                }
+                "limits" => {
+                    (machine.limits.iter()).for_each(|(_, given)| self.updates(given));
+                }
+                "initial" => {
+                    let own = body.and_then(|body| body.initial.as_ref());
+                    let initial = own.unwrap_or(&machine.initial);
+                    self.hole(HoleKind::Expr, initial.phase);
+                    self.updates(&initial.updates);
+                }
+                "state" => self.states(machine, parent, clause),
+                "terminal" => self.cases(&machine.terminal),
+                "event" => self.cases(&machine.events),
+                "internal" => self.cases(&machine.internal),
+                "command" => self.cases(&machine.commands),
+                "reason" => self.cases(&machine.reasons),
+                "completion" => {
+                    let own = machine.completions.iter();
+                    for completion in own.filter(|c| within(clause, c.command.span)) {
+                        self.text(" ");
+                        self.text(block.text_of(completion.command.span));
+                        self.text(" =");
+                        self.cases(&completion.cases);
+                    }
+                }
+                "on" => {
+                    let own = machine.rules.iter().filter(|rule| rule.whole == clause);
+                    own.for_each(|rule| self.rule(rule));
+                }
+                "entry" | "exit" => {
+                    let asks = body.map(|b| if word == "entry" { &b.entry } else { &b.exit });
+                    let mut deeper = false;
+                    asks.into_iter()
+                        .flatten()
+                        .for_each(|ask| self.ask(ask, &mut deeper));
+                    if deeper {
+                        self.out.push(Piece::Dedent);
+                    }
+                }
+                "publish" => self.text(" model"),
+                _ => self.text(" reject"),
+            }
+        }
+        self.out.extend([Piece::Dedent, Piece::Line]);
+        if parent.is_some() {
+            self.text("}");
+        }
+    }
+
+    /// The states of one clause, those with a body followed by it.
+    fn states(&mut self, machine: &Machine, parent: Option<usize>, clause: Span) {
+        let mut deeper = false;
+        for place in machine.inside(parent) {
+            let state = &machine.states[place];
+            if !within(clause, state.case.name.span) {
+                continue;
+            }
+            self.case(&state.case, &mut deeper);
+            if let Some(body) = &state.body {
+                self.clauses(machine, Some(place), &body.clauses);
+            }
+        }
+        if deeper {
+            self.out.push(Piece::Dedent);
+        }
+    }
+
+    fn ask(&mut self, ask: &Ask, deeper: &mut bool) {
+        let word = if ask.raised.is_some() {
+            "raise"
+        } else {
+            "emit"
+        };
+        self.part(ask.at, word, deeper);
+        self.hole(HoleKind::Expr, ask.value);
+    }
+
     pub fn text(&mut self, text: &str) {
         self.out.push(Piece::Text(text.to_owned()));
     }
@@ -110,19 +175,23 @@ impl Layout<'_> {
     fn cases(&mut self, cases: &[Case]) {
         let mut deeper = false;
         for case in cases {
-            let start = case.name.span.start;
-            if let Some(bar) = self.before(start).strip_suffix('|') {
-                let bar = u32::try_from(bar.len()).unwrap_or(start);
-                self.part(bar, "|", &mut deeper);
-            }
-            self.text(" ");
-            self.text(self.block.text_of(case.name.span));
-            for field in &case.fields {
-                self.hole(HoleKind::Ty, *field);
-            }
+            self.case(case, &mut deeper);
         }
         if deeper {
             self.out.push(Piece::Dedent);
+        }
+    }
+
+    fn case(&mut self, case: &Case, deeper: &mut bool) {
+        let start = case.name.span.start;
+        if let Some(bar) = self.before(start).strip_suffix('|') {
+            let bar = u32::try_from(bar.len()).unwrap_or(start);
+            self.part(bar, "|", deeper);
+        }
+        self.text(" ");
+        self.text(self.block.text_of(case.name.span));
+        for field in &case.fields {
+            self.hole(HoleKind::Ty, *field);
         }
     }
 
@@ -162,8 +231,10 @@ impl Layout<'_> {
     }
 
     fn rule(&mut self, rule: &Rule) {
-        self.hole(HoleKind::Pat, rule.phase.1);
-        self.text(" +");
+        if let Some(pattern) = rule.pattern {
+            self.hole(HoleKind::Pat, pattern);
+            self.text(" +");
+        }
         self.hole(HoleKind::Pat, rule.input.1);
         if let Some(guard) = rule.guard {
             self.text(" when");
@@ -176,20 +247,22 @@ impl Layout<'_> {
                 self.text(" reject");
                 self.hole(HoleKind::Expr, *reason);
             }
-            Outcome::Accept { next, emits } => {
+            Outcome::Accept { next, asks } => {
                 match next {
                     Next::Stay(updates) => {
                         self.text(" stay");
                         self.updates(updates);
                     }
-                    Next::Phase(target) => {
+                    Next::Phase(target) | Next::Again(target) => {
+                        if matches!(next, Next::Again(_)) {
+                            self.text(" reenter");
+                        }
                         self.hole(HoleKind::Expr, target.phase);
                         self.updates(&target.updates);
                     }
                 }
-                for &(word, command) in emits {
-                    self.part(word, "emit", &mut deeper);
-                    self.hole(HoleKind::Expr, command);
+                for ask in asks {
+                    self.ask(ask, &mut deeper);
                 }
             }
         }

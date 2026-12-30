@@ -2,21 +2,34 @@
 /// a `Model` for code that takes any machine, and a `Path` of requests from
 /// one of its states to another. Nothing here runs an effect.
 module Machine exposing (
+  Chart,
   Checked,
   Decision(..),
+  Fault(..),
   Model,
+  Move(..),
   Path,
   Refusal(..),
+  Stopped(..),
   Walk(..),
+  chart,
   checked,
   checked_completions,
+  decided,
   initial,
   make,
+  make_started,
   map_command,
   map_view,
   observe,
+  or_stopped,
+  passed_on,
   request,
+  settle,
+  start,
+  started,
   step,
+  sure,
   then_,
   walk,
 )
@@ -32,11 +45,13 @@ type Decision state command reason = Accepted state (List command) | Rejected (R
 type Refusal reason = Unhandled | GuardFailed | Terminal | Denied reason
   deriving Show
 
-/// A machine: where it starts, how it decides an event and what it shows of
-/// a state. A `machine` block gives its own as `model`.
+/// A machine: where it starts and what it asks for then, how it decides an
+/// event and what it shows of a state. A `machine` block gives its own as
+/// `model`.
 type Model state event command reason view =
   | Model {
     initial : state
+    asked : List command
     step : state -> event -> Decision state command reason
     observe : state -> view
   }
@@ -50,9 +65,32 @@ make :
     observe : state -> view
   } ->
   Model state event command reason view
-let make parts = Model parts
+let make parts =
+  Model { initial = parts.initial; asked = []; step = parts.step; observe = parts.observe }
 
-/// The state the machine starts in.
+/// A machine that asks for commands when it starts.
+make_started :
+  {
+    start : { state : state; commands : List command }
+    step : state -> event -> Decision state command reason
+    observe : state -> view
+  } ->
+  Model state event command reason view
+let make_started parts =
+  Model {
+    initial = parts.start.state
+    asked = parts.start.commands
+    step = parts.step
+    observe = parts.observe
+  }
+
+/// The state the machine starts in, with the commands it asks for then.
+start :
+  Model state event command reason view -> { state : state; commands : List command }
+let start (Model model) = { state = model.initial; commands = model.asked }
+
+/// The state the machine starts in. A machine whose states ask for commands
+/// when they are entered has those of its start in `start`.
 initial : Model state event command reason view -> state
 let initial (Model model) = model.initial
 
@@ -73,7 +111,12 @@ let map_command change (Model model) =
     match model.step state event with
     | Accepted next commands -> Accepted next (List.map change commands)
     | Rejected refusal -> Rejected refusal
-  Model { initial = model.initial; step = decide; observe = model.observe }
+  Model {
+    initial = model.initial
+    asked = List.map change model.asked
+    step = decide
+    observe = model.observe
+  }
 
 /// The machine that shows less of a state, or shows it another way. Its
 /// decisions still read the whole state.
@@ -81,7 +124,7 @@ map_view :
   (view -> other) -> Model state event command reason view -> Model state event command reason other
 let map_view change (Model model) =
   let seen state = change (model.observe state)
-  Model { initial = model.initial; step = model.step; observe = seen }
+  Model { initial = model.initial; asked = model.asked; step = model.step; observe = seen }
 
 /// A machine as the tools that check one read it. A block keeps one in its
 /// module: `complete` decides what became of a command, `settles` names the
@@ -166,3 +209,134 @@ let walk (Model model) (Path path) state =
       | Accepted next commands -> go next (List.append asked commands) rest
       | Rejected refusal -> Stopped at asked refusal
   if path.starts state then go state [] path.events else Elsewhere
+
+/// Why an input came to no answer in a machine with internal events: more of
+/// them wait than its `limits` leave room for, the machine refuses one, or
+/// more rules would run than the `limits` let. The caller keeps the state it
+/// has, and no command counts.
+type Fault = QueueFull | EventRefused | StepsExceeded
+  deriving Show
+
+/// Why the `model` of a machine that may end in a `Fault` refuses an input:
+/// that fault, or a reason of the machine's own.
+type Stopped reason = Unsettled Fault | Because reason
+  deriving Show
+
+/// What the rules of a state make of an input: a decision with the internal
+/// events it raises, or a refusal for want of a rule, after which the state
+/// around has its say. The code of a block is written with it.
+type Move state event command reason =
+  | Moved (Decision state command reason) (List event)
+  | Passed (Decision state command reason)
+
+/// The decision of a machine without internal events.
+decided : Move state event command reason -> Decision state command reason
+let decided = fun
+  | Moved decision _ -> decision
+  | Passed refusal -> refusal
+
+/// What to say when neither a state nor the one around it has a rule that
+/// takes an input: that a condition failed, where one did.
+passed_on :
+  Decision state command reason ->
+  Decision state command reason ->
+  Decision state command reason
+let passed_on inner outer =
+  match inner with
+  | Rejected GuardFailed -> inner
+  | _ -> outer
+
+/// The rules of a machine for its internal events, with its `limits`.
+type alias Inside state event command reason = {
+  queue : Int
+  microsteps : Int
+  tell : state -> event -> Move state event command reason
+}
+
+/// Gives the machine the internal events a decision raised, and those that
+/// these raise, in their order, until none waits.
+settle :
+  Inside state event command reason ->
+  Move state event command reason ->
+  Result Fault (Decision state command reason)
+let settle inside = fun
+  | Passed refusal -> Ok refusal
+  | Moved decision [] -> Ok decision
+  | Moved (Accepted next commands) raised ->
+    drain inside (inside.microsteps - 1) next commands raised
+  | Moved refused _ -> Ok refused
+
+drain :
+  Inside state event command reason ->
+  Int ->
+  state ->
+  List command ->
+  List event ->
+  Result Fault (Decision state command reason)
+let rec drain inside left state asked waiting =
+  match waiting with
+  | [] -> Ok (Accepted state asked)
+  | [event, ...rest] ->
+    if crowded inside.queue waiting then Err QueueFull
+    else if left == 0 then Err StepsExceeded
+    else
+      match inside.tell state event with
+      | Moved (Accepted next commands) raised ->
+        drain inside (left - 1) next (asked ++ commands) (rest ++ raised)
+      | _ -> Err EventRefused
+
+/// Whether more events wait than there is room for.
+crowded : Int -> List event -> Bool
+let rec crowded room = fun
+  | [] -> false
+  | [_, ...rest] -> room == 0 || crowded (room - 1) rest
+
+/// The decision of a machine whose block has shown that every input settles,
+/// so that no input ends in a `Fault`.
+sure : Result Fault (Decision state command reason) -> Decision state command reason
+let sure = fun
+  | Ok decision -> decision
+  | Err _ -> Rejected Unhandled
+
+/// The decision for code that takes any machine, with a `Fault` as a reason.
+or_stopped :
+  Result Fault (Decision state command reason) -> Decision state command (Stopped reason)
+let or_stopped = fun
+  | Ok (Accepted next commands) -> Accepted next commands
+  | Ok (Rejected (Denied reason)) -> Rejected (Denied (Because reason))
+  | Ok (Rejected Unhandled) -> Rejected Unhandled
+  | Ok (Rejected GuardFailed) -> Rejected GuardFailed
+  | Ok (Rejected Terminal) -> Rejected Terminal
+  | Err fault -> Rejected (Denied (Unsettled fault))
+
+/// The start of a machine that asks for work when it starts. Its block has
+/// shown that the start settles, so `first` is never the answer.
+started :
+  state ->
+  Result Fault (Decision state command reason) ->
+  { state : state; commands : List command }
+let started first = fun
+  | Ok (Accepted state commands) -> { state; commands }
+  | _ -> { state = first; commands = [] }
+
+/// The single rules of a machine with internal events, for the tools that
+/// show each step inside a decision. A program has no use for it.
+@label chart
+type Chart state event completion internal command reason =
+  | Chart {
+    start : Move state internal command reason
+    ask : state -> event -> Move state internal command reason
+    report : state -> completion -> Move state internal command reason
+    inside : Inside state internal command reason
+  }
+
+/// What a block with internal events keeps in its module for these tools.
+chart :
+  {
+    start : Move state internal command reason
+    ask : state -> event -> Move state internal command reason
+    report : state -> completion -> Move state internal command reason
+    inside : Inside state internal command reason
+  } ->
+  Chart state event completion internal command reason
+let chart parts = Chart parts
