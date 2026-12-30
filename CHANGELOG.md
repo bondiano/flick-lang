@@ -7,9 +7,9 @@ break programs.
 ## Unreleased
 
 - On Go a [local array](docs/src/content/docs/reference/regions.md#local-arrays)
-  of numbers or `Bool` keeps them in a slice of their own type: 1024 `UInt8`
-  take 1 KB instead of 16 KB. Reads and writes with a known element type
-  allocate nothing: 16,384 of them take 0.02 ms instead of 2.4 to 5 ms.
+  keeps numbers and `Bool` in their own width: 1024 `UInt8` take 1 KB, not 16,
+  and 16,384 reads or writes 0.02 ms, not 2.4 to 5. A release build for JS does
+  so for 40 or more numbers of up to 4 bytes: 1 KB, not 8.
 - Release builds for the VM copy a generic function for each instance, so
   native code sorts a list of records or tuples itself: 200,000 pairs take
   0.1 s instead of 6.0 s. Debug builds, the REPL and the browser still pass
@@ -80,11 +80,10 @@ break programs.
   still type-check, and `flick prove` checks them when proving the caller.
 - The new official package `machine` declares
   [state machines](docs/src/content/docs/reference/machine.md). A `machine`
-  block with states, events and one rule for a pair gives types and a pure
-  `step`: the next state and the commands of an event, or why it is refused.
-  `model` is the machine for code that takes any, and `paths` has its requests
-  with the states they lead between: joining two that do not meet is a type
-  error.
+  block with states, events and rules gives types and a pure `step`: the next
+  state and the commands of an event, or why it is refused.
+  `flick inspect --emit machine` prints the rules. `.iface` files, now
+  version 60, carry the graph, and the rules after `publish model`.
 - `flick diff` reads the revision with the `std` and the other packages that
   its own `flick.toml` and lock name, not with the working tree's, and shows
   its errors as `v1.2.0:src/App.fl`. It runs no checkout hook, adds no git

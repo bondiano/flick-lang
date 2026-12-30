@@ -5,7 +5,7 @@ name = "machine"
 version = "0.5.0"
 flick = ">=0.5, <0.6"
 plugin = "plugin/component.wasm"
-plugin-sha256 = "86ac6f2920e118a5c0b03dd8ae260e329e87374511823a2c3fe53026f59b6a7c"
+plugin-sha256 = "56bd05de46ea998151bde9b375db6de8462d37e97907dba8b8a6fd9473b7d009"
 
 [project]
 kind = "lib"

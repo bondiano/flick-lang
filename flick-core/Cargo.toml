@@ -20,7 +20,7 @@ ide = []
 native-js = ["dep:flick-backend-js"]
 # projects on disk: manifests, installed packages, published artifacts,
 # source maps and the docs of the built-in sources
-native-project = ["native-js", "dep:ciborium", "dep:flick-backend-go", "dep:toml", "dep:semver", "dep:sha2", "flick-backend-js/source-maps", "flick-backend-support/native-project", "flick-ffi/native-project"]
+native-project = ["native-js", "dep:ciborium", "dep:flick-backend-go", "dep:toml", "dep:semver", "dep:sha2", "dep:flick-spec", "flick-backend-js/source-maps", "flick-backend-support/native-project", "flick-ffi/native-project"]
 # verification of function contracts in `PureTotalV2`, which `flick prove`
 # is the only caller of; off in browser builds
 contracts = []
@@ -65,6 +65,7 @@ flick-plugin-refined = { path = "../plugins/refined" }
 flick-plugin-sql = { path = "../plugins/sql" }
 flick-plugin-test = { path = "../plugins/test" }
 flick-pretty = { path = "../flick-pretty" }
+flick-spec = { path = "../flick-spec", optional = true }
 flick-syntax = { path = "../flick-syntax" }
 fln-literals = { workspace = true }
 semver = { version = "1.0.26", optional = true }

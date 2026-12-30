@@ -11,6 +11,7 @@
 //! step : State -> Event -> Machine.Decision State Command Reason
 //! complete : State -> Completion -> Machine.Decision State Command Reason
 //! model : Machine.Model State Event Command Reason View
+//! let State$machine = Machine.checked_completions { model; complete; … }
 //! type Path start finish = Machine.Path State Event start finish
 //! let paths = { writing_seal = (… : Path "Writing" "Sealed"); … }
 //! ```
@@ -96,6 +97,7 @@ pub fn arena(block: &Block, machine: &Machine) -> Arena {
         }
     }
     decls.extend(code.model());
+    decls.extend(code.checked());
     decls.extend(code.paths());
     let root = code.b.group(decls);
     code.b.finish(root)

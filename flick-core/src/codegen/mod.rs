@@ -11,7 +11,7 @@ pub mod ts;
 pub use flick_backend_js::codegen::{
     BUILTIN_DIR, EffectBridge, Known, Labels, Options, Output, Resolved, SyncForeigns, TypeDecls,
     Worker, collect_sync_foreigns, direct_methods, exported_worker, exported_worker_for, ident,
-    instance_export, js, module_path, prefix_key, qualified_id, relative, tag,
+    instance_export, js, module_path, prefix_key, program_layouts, qualified_id, relative, tag,
 };
 #[cfg(feature = "native-js")]
 pub(crate) use flick_backend_js::codegen::{RuntimeLayout, js_parts};

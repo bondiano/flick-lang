@@ -2,11 +2,14 @@
 /// a `Model` for code that takes any machine, and a `Path` of requests from
 /// one of its states to another. Nothing here runs an effect.
 module Machine exposing (
+  Checked,
   Decision(..),
   Model,
   Path,
   Refusal(..),
   Walk(..),
+  checked,
+  checked_completions,
   initial,
   make,
   map_command,
@@ -79,6 +82,45 @@ map_view :
 let map_view change (Model model) =
   let seen state = change (model.observe state)
   Model { initial = model.initial; step = model.step; observe = seen }
+
+/// A machine as the tools that check one read it. A block keeps one in its
+/// module: `complete` decides what became of a command, `settles` names the
+/// command a completion is of, and `publish` lets other packages read the
+/// rules. A program has no use for it.
+@label machine
+type Checked state event completion command reason view =
+  | Checked {
+    model : Model state event command reason view
+    complete : state -> completion -> Decision state command reason
+    settles : completion -> String
+    publish : Bool
+  }
+
+/// The machine of a block without completions, for the tools that check one.
+checked :
+  {
+    model : Model state event command reason view
+    publish : Bool
+  } ->
+  Checked state event Never command reason view
+let checked parts =
+  Checked {
+    model = parts.model
+    complete = fun _ _ -> Rejected Unhandled
+    settles = fun _ -> ""
+    publish = parts.publish
+  }
+
+/// The machine of a block with completions, for the tools that check one.
+checked_completions :
+  {
+    model : Model state event command reason view
+    complete : state -> completion -> Decision state command reason
+    settles : completion -> String
+    publish : Bool
+  } ->
+  Checked state event completion command reason view
+let checked_completions parts = Checked parts
 
 /// Events that lead from the state named `start` to the one named `finish`
 /// when the machine accepts each of them. It is a plan: it holds no state,

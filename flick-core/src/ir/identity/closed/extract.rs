@@ -187,8 +187,8 @@ impl Resolver<'_> {
     }
 }
 
-pub(super) fn extract_from_modules_with_origins(
-    modules: &[Module],
+pub(super) fn extract_from_modules_with_origins<'a>(
+    modules: impl IntoIterator<Item = &'a Module>,
     origins: &BTreeMap<String, String>,
 ) -> ExtractedGraph {
     let valid_provenance: BTreeMap<String, ModuleIdentity> = origins

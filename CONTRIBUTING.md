@@ -49,6 +49,7 @@ errors and time-zone names differently.
 | [`flick-diagnostics`](./flick-diagnostics/) | Source files, spans and diagnostics: codes, explanations, fixes and their renderings |
 | [`flick-syntax`](./flick-syntax/) | The lexer and parser: a lossless concrete tree and its AST view |
 | [`flick-ir`](./flick-ir/) | Portable typed IR (`0.28.0`), ownership/memory IR, binary/JSON codecs and structural validator |
+| [`flick-spec`](./flick-spec/) | State machines read from the typed IR: terms, rules and graph, for tools that draw or check them |
 | [`flick-ffi`](./flick-ffi/) | Bindings generated from `.d.ts` declarations and the check of reviewed bindings |
 | [`flick-pretty`](./flick-pretty/) | Wadler-style layout pretty printer shared by the formatter and code generators |
 | [`flick-plugin`](./flick-plugin/) | Authoring SDK and `flick:plugin@0.7.0` WIT world for compiler and IDE plugins |
