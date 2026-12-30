@@ -929,10 +929,28 @@ The rest is known from three sources, and each holds for something else:
 | one run of one file | how many objects it allocated, how large the heap grew, what it still held at the end | that file and the path the run took |
 | nothing | whether a value is on the stack of the system, the most memory of all possible runs, when the collector gives memory back | |
 
-`flick build --memory-report` shows the first, the compiler and its settings,
-and [a run](../cli/#memory-profile-and-report) of the very file it has built.
-Another version of Go or another setting makes another file, so such a run is
-not shown for it.
+[`flick build --memory-report`](../cli/#memory-profile-and-report) shows the
+first, the compiler with its settings, and a run of the very file it has built.
+A program writes what its run took to the file `FLICK_MEMORY` names, and
+`flick.toml` names that file:
+
+```sh
+flick build --target go
+FLICK_MEMORY=run.json dist/flick-main
+```
+
+```toml
+[target.go.memory]
+version = 1
+measured = "run.json"
+```
+
+`heap` is what Go took from the system for its heap, `buffers` the budgets of
+the arenas that were open together and `static` the static areas; both are in the
+Go heap as well. `allocations` counts the objects from the start of `main` to
+its end. A program that is killed writes nothing. Another version of Go or
+another setting makes another file, and the report does not show the run for it.
+Neither a build nor Go code from `--sources-only` needs a run.
 
 Some shapes of code that take memory from the heap and some that do not, counted by
 the Go runtime for one round of a loop with Go 1.27.5 on Linux x86-64:
