@@ -85,10 +85,10 @@ line that does not pass ends the scenario.
 `as first` names a command, and `complete first` reports what became of it. The
 result must be one that `completion` declares for that command. The command is
 settled once the machine has accepted a result of it and waits for no other.
-It is settled as well when the machine asks for the same command again after it
-accepted a result or stopped waiting for one. A result of a settled command is a
-late one, and the scenario refuses it before the machine sees it, as
-`expect rejected` can check.
+A step that asks for the same command again settles it too, if that very step
+accepted a result of it, or if the state before took none. A result of a settled
+command is a late one, and the scenario refuses it before the machine sees it,
+as `expect rejected` can check.
 
 ## Invariants
 
