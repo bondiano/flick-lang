@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use super::Refusal;
-use super::layout::unparen;
+use super::layout::{preorder, unparen};
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -106,27 +106,27 @@ impl Checker<'_> {
     }
 
     fn check_no_suspension<'n>(&self, node: &'n Node) -> Result<(), Refusal<'n>> {
-        if matches!(node.kind, K::TaskExpr | K::LazyExpr) {
-            return Err((
-                node,
-                "a host stack buffer cannot cross a `task` or `lazy` suspension boundary".into(),
-            ));
-        }
-        if node.kind == K::PrefixExpr && node.child_tokens().any(|t| t.kind == K::AwaitKw) {
-            return Err((
-                node,
-                "a host stack buffer cannot stay live across `await` suspension".into(),
-            ));
-        }
-        if self.typing.suspends.contains(&node.range()) || self.is_concurrent_call(node) {
-            return Err((
-                node,
-                "a host stack buffer cannot stay live across an async, fiber, or suspending effect boundary"
-                    .into(),
-            ));
-        }
-        for child in node.nodes() {
-            self.check_no_suspension(child)?;
+        for node in preorder(node) {
+            if matches!(node.kind, K::TaskExpr | K::LazyExpr) {
+                return Err((
+                    node,
+                    "a host stack buffer cannot cross a `task` or `lazy` suspension boundary"
+                        .into(),
+                ));
+            }
+            if node.kind == K::PrefixExpr && node.child_tokens().any(|t| t.kind == K::AwaitKw) {
+                return Err((
+                    node,
+                    "a host stack buffer cannot stay live across `await` suspension".into(),
+                ));
+            }
+            if self.typing.suspends.contains(&node.range()) || self.is_concurrent_call(node) {
+                return Err((
+                    node,
+                    "a host stack buffer cannot stay live across an async, fiber, or suspending effect boundary"
+                        .into(),
+                ));
+            }
         }
         Ok(())
     }
@@ -138,45 +138,49 @@ impl Checker<'_> {
         enclosing_fn: &str,
         foreign_names: &HashSet<String>,
     ) -> Result<(), Refusal<'n>> {
-        if matches!(node.kind, K::FunExpr | K::ClauseFunExpr) {
-            if mentions_ident(node, handle, self.text) {
-                return Err((
-                    node,
-                    format!(
-                        "closure cannot capture host stack buffer `{handle}`; pass values copied out instead"
-                    ),
-                ));
+        let mut pending = vec![node];
+        while let Some(node) = pending.pop() {
+            if matches!(node.kind, K::FunExpr | K::ClauseFunExpr) {
+                if mentions_ident(node, handle, self.text) {
+                    return Err((
+                        node,
+                        format!(
+                            "closure cannot capture host stack buffer `{handle}`; pass values copied out instead"
+                        ),
+                    ));
+                }
+                continue;
             }
-            return Ok(());
-        }
-        if node.kind == K::AppExpr {
-            let children: Vec<&Node> = node.nodes().collect();
-            if let Some((head, args)) = children.split_first() {
-                let passes_handle = args.iter().any(|a| mentions_ident(a, handle, self.text));
-                if passes_handle
-                    && let Some(Ref::Value { module, name }) = self.typing.names.get(&head.range())
-                {
-                    if module == &self.env.module && name == enclosing_fn {
-                        return Err((
-                            node,
-                            format!(
-                                "host stack buffer `{handle}` cannot be passed across a recursive or frame-invalidating tail call to `{name}`"
-                            ),
-                        ));
-                    }
-                    if self.is_foreign_or_transfer(module, name, foreign_names) {
-                        return Err((
-                            node,
-                            format!(
-                                "host stack buffer `{handle}` cannot be passed to foreign or transfer operation `{module}.{name}`"
-                            ),
-                        ));
+            if node.kind == K::AppExpr {
+                let children: Vec<&Node> = node.nodes().collect();
+                if let Some((head, args)) = children.split_first() {
+                    let passes_handle = args.iter().any(|a| mentions_ident(a, handle, self.text));
+                    if passes_handle
+                        && let Some(Ref::Value { module, name }) =
+                            self.typing.names.get(&head.range())
+                    {
+                        if module == &self.env.module && name == enclosing_fn {
+                            return Err((
+                                node,
+                                format!(
+                                    "host stack buffer `{handle}` cannot be passed across a recursive or frame-invalidating tail call to `{name}`"
+                                ),
+                            ));
+                        }
+                        if self.is_foreign_or_transfer(module, name, foreign_names) {
+                            return Err((
+                                node,
+                                format!(
+                                    "host stack buffer `{handle}` cannot be passed to foreign or transfer operation `{module}.{name}`"
+                                ),
+                            ));
+                        }
                     }
                 }
             }
-        }
-        for child in node.nodes() {
-            self.check_handle_uses(child, handle, enclosing_fn, foreign_names)?;
+            let below = pending.len();
+            pending.extend(node.nodes());
+            pending[below..].reverse();
         }
         Ok(())
     }
@@ -247,11 +251,8 @@ fn first_ident_text(node: &Node, text: &str) -> Option<String> {
 }
 
 fn mentions_ident(node: &Node, target: &str, text: &str) -> bool {
-    if node
-        .child_tokens()
-        .any(|t| t.kind == K::Ident && t.text(text) == target)
-    {
-        return true;
-    }
-    node.nodes().any(|c| mentions_ident(c, target, text))
+    preorder(node).any(|n| {
+        n.child_tokens()
+            .any(|t| t.kind == K::Ident && t.text(text) == target)
+    })
 }
