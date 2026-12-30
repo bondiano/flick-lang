@@ -71,14 +71,14 @@ fn the_check_of_a_run_is_evidence_that_can_be_repeated() {
 
     // a run does not stand for a spec
     let file = fs::read_to_string(dir.join("run.json")).expect("read");
-    let posed = file.replace("\"spec\": \"Upload\"", "\"spec\": \"UploadRules\"");
+    let posed = file.replace("\"spec\": \"State\"", "\"spec\": \"UploadRules\"");
     assert_ne!(posed, file);
     fs::write(dir.join("run.json"), posed).expect("write");
     let out = replay();
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let said = String::from_utf8_lossy(&out.stdout);
     assert!(
-        said.contains("the run is of `Upload` in Shop.Upload"),
+        said.contains("the run is of `State` in Shop.Upload"),
         "{said}"
     );
     fs::write(dir.join("run.json"), file).expect("write");
