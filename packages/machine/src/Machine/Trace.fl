@@ -36,14 +36,14 @@ type Decided = Took { view : Said; commands : List Said } | Refused Said
 /// written before a command runs: the turn that asked for it, its place among
 /// the commands from 1, and a name for this try that no other has. `Late` is
 /// an outcome of an attempt that has one already. `Gap` says why something is
-/// missing here, and `End` how many turns there were. A file without `End`
-/// was cut off.
+/// missing here, and `End` how many turns and lines there were, without the
+/// first line and its own. A file without `End` was cut off.
 type Line =
   | Turn { turn : Int; input : Input; decided : Decided }
   | Sent { turn : Int; command : Int; attempt : String }
   | Late { attempt : String; outcome : Said }
   | Gap String
-  | End Int
+  | End { turns : Int; lines : Int }
   deriving Schema
 
 /// The first line of a file. `machine` is the module with the block and the

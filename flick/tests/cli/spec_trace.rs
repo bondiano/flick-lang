@@ -50,6 +50,8 @@ fn a_recorded_run_is_checked_against_the_machine() {
 
     let old = check(&dir, &record(&dir, "before"), &[], 1);
     assert!(old.contains("stale     run.trace"), "{old}");
+    let old = check(&dir, &record(&dir, "before"), &["--json"], 1);
+    assert!(old.contains("\"kind\": \"inconclusive\""), "{old}");
 
     let nothing = check(&dir, "", &[], 2);
     assert!(nothing.contains("the file is empty"), "{nothing}");
@@ -63,6 +65,17 @@ fn the_check_of_a_run_is_evidence_that_can_be_repeated() {
     let replay = || flick_in(&dir, &["spec", "replay", "run.json"]);
     let same = replay();
     assert!(same.status.success(), "{same:?}");
+
+    // a run does not stand for a spec
+    let file = fs::read_to_string(dir.join("run.json")).expect("read");
+    let posed = file.replace("\"spec\": \"Upload\"", "\"spec\": \"UploadRules\"");
+    assert_ne!(posed, file);
+    fs::write(dir.join("run.json"), posed).expect("write");
+    let out = replay();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("the run is of `Upload` in Shop.Upload"), "{said}");
+    fs::write(dir.join("run.json"), file).expect("write");
 
     fs::write(dir.join("run.trace"), run.replace("rename-1", "rename-9")).expect("write");
     let other = replay();

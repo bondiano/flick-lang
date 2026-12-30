@@ -29,7 +29,17 @@ pub struct Report {
     pub version: u32,
     /// What made the file.
     pub tool: Tool,
+    /// The specs that nothing was checked of.
+    pub unread: Vec<Unread>,
     pub records: Vec<Record>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Unread {
+    pub module: String,
+    pub spec: String,
+    pub why: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -451,6 +461,7 @@ impl Report {
             format: FORMAT.to_owned(),
             version: VERSION,
             tool,
+            unread: Vec::new(),
             records,
         }
     }

@@ -6,7 +6,7 @@ use std::path::Path;
 use flick_core::project::FoundSpec;
 use flick_explore::{
     At, Claim, Evidence, Form, Property, Record, Report as File, Search, Spec, Subject, Tool,
-    search,
+    Unread, search,
 };
 use flick_spec::{Machine, Place, Reader};
 
@@ -21,12 +21,15 @@ pub fn read(file: &Path) -> Result<File, String> {
 }
 
 /// Prints a file of these records.
-pub fn print(records: Vec<Record>) {
+pub fn print(records: Vec<Record>, unread: Vec<Unread>) {
     let tool = Tool {
         name: "flick".into(),
         version: env!("CARGO_PKG_VERSION").into(),
     };
-    let file = File::new(tool, records);
+    let file = File {
+        unread,
+        ..File::new(tool, records)
+    };
     println!("{}", serde_json::to_string_pretty(&file).expect("JSON"));
 }
 
@@ -71,12 +74,19 @@ impl Report<'_> {
     pub fn record(&self, required: Required) -> bool {
         let mut reader = self.code.reader();
         let mut records = Vec::new();
+        let mut unread = Vec::new();
         let mut good = true;
         for spec in &self.specs {
             let known = match self.known(&mut reader, spec) {
                 Ok(known) => known,
                 Err(why) => {
-                    eprintln!("{}: {why}", named(&spec.value.name));
+                    let spec_name = named(&spec.value.name).to_owned();
+                    eprintln!("{spec_name}: {why}");
+                    unread.push(Unread {
+                        module: spec.value.module.clone(),
+                        spec: spec_name,
+                        why,
+                    });
                     good = false;
                     continue;
                 }
@@ -94,7 +104,7 @@ impl Report<'_> {
                 });
             }
         }
-        print(records);
+        print(records, unread);
         good
     }
 
@@ -135,6 +145,10 @@ impl Report<'_> {
             if let Err(why) = answer {
                 println!("      {why}");
             }
+        }
+        for Unread { module, spec, why } in &file.unread {
+            other += 1;
+            println!("FAIL  {spec} in {module}\n      nothing was checked: {why}");
         }
         println!("\n{same} the same, {other} not");
         other == 0 && same > 0

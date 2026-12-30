@@ -17,87 +17,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::record::{Evidence, Tool, steps};
 use crate::scenario::{Answer, Occurrence, awaits};
-use crate::value::{refusal, shown};
+use crate::value::{alike, refusal, shown};
 
-pub const FORMAT: &str = "flick-machine-trace";
-pub const VERSION: u32 = 1;
+mod file;
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Start {
-    /// Always [`FORMAT`].
-    pub format: String,
-    /// Always [`VERSION`]: a reader of another one refuses the file.
-    pub version: u32,
-    /// The machine that the program was written against.
-    pub machine: Model,
-    /// The code that wrote the file.
-    pub adapter: Tool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Model {
-    /// The module with the block.
-    pub name: String,
-    /// What `flick inspect --emit machine` gave as its digest.
-    pub digest: String,
-}
-
-/// A value, or why the adapter left it out.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(tag = "_tag", content = "_0", deny_unknown_fields)]
-pub enum Said {
-    Shown(String),
-    Redacted(String),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(tag = "_tag", content = "_0", deny_unknown_fields)]
-pub enum Line {
-    /// An input that the program decided on, by a number that grows by one.
-    Turn {
-        turn: usize,
-        input: Input,
-        decided: Decided,
-    },
-    /// The program began to run a command of an earlier turn.
-    Sent {
-        turn: usize,
-        /// Its place in what the turn asked for, from 1.
-        command: usize,
-        /// The name of this try, which no other has.
-        attempt: String,
-    },
-    /// An outcome came for an attempt that has one, and went no further.
-    Late { attempt: String, outcome: Said },
-    /// Something happened here that the file does not say, for this reason.
-    Gap(String),
-    /// The program stopped recording after so many turns. Without it, the file
-    /// was cut off.
-    End(usize),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(tag = "_tag", content = "_0", deny_unknown_fields)]
-pub enum Input {
-    Event(Said),
-    Outcome { attempt: String, was: Said },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(tag = "_tag", content = "_0", deny_unknown_fields)]
-pub enum Decided {
-    Took { view: Said, commands: Vec<Said> },
-    Refused(Said),
-}
-
-/// A file, with the number of each line.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Trace {
-    pub start: Start,
-    pub lines: Vec<(usize, Line)>,
-}
+pub use file::{Decided, FORMAT, Input, Line, Model, Said, Start, Trace, VERSION};
 
 /// What a trace came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,6 +80,9 @@ pub struct Seen {
 /// One try to run a command.
 struct Attempt {
     command: String,
+    /// Whether the machine has taken an outcome of it.
+    heard: bool,
+    /// Whether that was the last one it can have.
     settled: bool,
 }
 
@@ -164,6 +91,8 @@ struct Checker<'m> {
     state: Term,
     view: Term,
     turn: usize,
+    /// How many lines came before the end.
+    lines: usize,
     /// The rule that decided the input of this line.
     transition: Option<String>,
     /// The commands of each accepted turn, and whether each was sent.
@@ -171,39 +100,6 @@ struct Checker<'m> {
     attempts: BTreeMap<String, Attempt>,
     seen: Seen,
     occurrences: Vec<Occurrence>,
-}
-
-impl Trace {
-    /// Reads a file. An error says why it is no trace of this version. A last
-    /// line that was cut off is as one that was never written.
-    pub fn read(text: &str) -> Result<Trace, String> {
-        let mut lines = text
-            .split_inclusive('\n')
-            .zip(1..)
-            .filter(|(line, _)| !line.trim().is_empty());
-        let (first, _) = lines.next().ok_or("the file is empty")?;
-        let given: serde_json::Value =
-            serde_json::from_str(first).map_err(|_| format!("no `{FORMAT}` file"))?;
-        if given.get("format").and_then(|it| it.as_str()) != Some(FORMAT) {
-            return Err(format!("no `{FORMAT}` file"));
-        }
-        let version = given.get("version").cloned().unwrap_or_default();
-        if version.as_u64() != Some(VERSION.into()) {
-            return Err(format!(
-                "version {version}; this tool reads version {VERSION}"
-            ));
-        }
-        let start = serde_json::from_str(first).map_err(|e| format!("line 1: {e}"))?;
-        let mut read = Vec::new();
-        for (line, number) in lines {
-            match serde_json::from_str(line) {
-                Ok(line) => read.push((number, line)),
-                Err(e) if e.is_eof() && !line.ends_with('\n') => {}
-                Err(e) => return Err(format!("line {number}: {e}")),
-            }
-        }
-        Ok(Trace { start, lines: read })
-    }
 }
 
 /// Decides every input of `trace` again, up to the first line that is not as
@@ -215,6 +111,7 @@ pub fn check(machine: &Machine, trace: &Trace) -> Checked {
         state: machine.initial.clone(),
         view: view.unwrap_or(Term::Record(Vec::new())),
         turn: 0,
+        lines: 0,
         transition: None,
         asked: BTreeMap::new(),
         attempts: BTreeMap::new(),
@@ -227,7 +124,7 @@ pub fn check(machine: &Machine, trace: &Trace) -> Checked {
     let incomplete = |why: String| Verdict::Incomplete { line: last, why };
     let verdict = match (ended, trace.lines.last()) {
         (Err(verdict), _) => verdict,
-        (Ok(()), Some((_, Line::End(_)))) => match checker.seen.redacted {
+        (Ok(()), Some((_, Line::End { .. }))) => match checker.seen.redacted {
             0 => Verdict::Conforms,
             n => incomplete(format!("the adapter left out {n} of the values")),
         },
@@ -273,7 +170,7 @@ impl Checked {
 fn in_order(lines: &[(usize, Line)]) -> Result<(), Verdict> {
     let mut last = 0;
     let mut ended = false;
-    for (line, of) in lines {
+    for (before, (line, of)) in lines.iter().enumerate() {
         let broken = |why: String| Err(Verdict::Broken { line: *line, why });
         if ended {
             return broken("there is more after the end".into());
@@ -283,10 +180,13 @@ fn in_order(lines: &[(usize, Line)]) -> Result<(), Verdict> {
                 return broken(format!("turn {turn} comes after turn {last}"));
             }
             Line::Turn { turn, .. } => last = *turn,
-            Line::End(turns) if *turns != last => {
+            Line::End { turns, .. } if *turns != last => {
                 return broken(format!("the file ends after {turns} turns, but has {last}"));
             }
-            Line::End(_) => ended = true,
+            Line::End { lines: all, .. } if *all < before => {
+                return broken(format!("the file ends after {all} lines, but has {before}"));
+            }
+            Line::End { .. } => ended = true,
             _ => {}
         }
     }
@@ -307,6 +207,9 @@ impl Checker<'_> {
 
     fn line(&mut self, number: usize, line: &Line) -> Result<(), Verdict> {
         self.transition = None;
+        if !matches!(line, Line::End { .. }) {
+            self.lines += 1;
+        }
         match line {
             Line::Turn { turn, .. } if *turn != self.turn + 1 => Err(Verdict::Incomplete {
                 line: number,
@@ -320,7 +223,8 @@ impl Checker<'_> {
             } => self.sent(number, *turn, *command, attempt),
             Line::Late { attempt, outcome } => {
                 let outcome = self.outcome(number, attempt, outcome)?;
-                if !self.attempts.get(attempt).is_some_and(|one| one.settled) {
+                self.told_apart(number, attempt)?;
+                if !self.attempts[attempt].settled {
                     let recorded = format!("`{outcome}` came late for attempt {attempt}");
                     let expected = "the attempt still waits for its outcome";
                     return Err(self.differs(number, "an outcome", &recorded, expected));
@@ -332,7 +236,14 @@ impl Checker<'_> {
                 line: number,
                 why: why.clone(),
             }),
-            Line::End(_) => Ok(()),
+            Line::End { lines, .. } if *lines != self.lines => Err(Verdict::Incomplete {
+                line: number,
+                why: format!(
+                    "the program wrote {lines} lines before it, and the file has {}",
+                    self.lines
+                ),
+            }),
+            Line::End { .. } => Ok(()),
         }
     }
 
@@ -351,6 +262,26 @@ impl Checker<'_> {
         }
         let why = format!("`{outcome}` is no outcome of `{}`", attempt.command);
         Err(Verdict::Broken { line, why })
+    }
+
+    /// A second outcome of an attempt may be one more, or the first of another
+    /// attempt under a wrong name. The rules know only commands, so they tell
+    /// the two apart when no other attempt of the command waits.
+    fn told_apart(&self, line: usize, name: &str) -> Result<(), Verdict> {
+        let one = &self.attempts[name];
+        let mut others = self.attempts.iter();
+        let waits = |(_, other): &(&String, &Attempt)| {
+            other.command == one.command && !other.heard && !other.settled
+        };
+        match others.find(waits) {
+            Some((other, _)) if one.heard && !one.settled => Err(Verdict::Incomplete {
+                line,
+                why: format!(
+                    "attempt {name} has an outcome and attempt {other} of the same command has none, so the rules do not say whether another one of {name} is late"
+                ),
+            }),
+            _ => Ok(()),
+        }
     }
 
     fn input(&self, line: usize, ty: &TypeRef, said: &Said) -> Result<Term, Verdict> {
@@ -380,6 +311,7 @@ impl Checker<'_> {
                     let expected = "the attempt has its outcome, so this one is late";
                     return Err(self.differs(line, "an outcome", &recorded, expected));
                 }
+                self.told_apart(line, of)?;
                 (Channel::Completion, outcome, Some(of))
             }
         };
@@ -434,9 +366,16 @@ impl Checker<'_> {
             (Answer::Stale, Decided::Took { .. }) => unreachable!("no decision is stale"),
         }
         (self.state, self.view) = (state, view);
-        if let (Some(of), Answer::Accepted(_)) = (of, &answer) {
-            let attempt = self.attempts.get_mut(of).expect("found above");
-            attempt.settled = !awaits(self.machine, &self.view, &attempt.command);
+        if let Answer::Accepted(commands) = &answer {
+            if let Some(attempt) = of.and_then(|of| self.attempts.get_mut(of)) {
+                // a machine that asks for the command again waits for the new one
+                let again = |command: &Term| matches!(command, Term::Con(con, _) if con.name == attempt.command);
+                attempt.heard = true;
+                attempt.settled |= commands.iter().any(again);
+            }
+            for attempt in self.attempts.values_mut().filter(|one| one.heard) {
+                attempt.settled |= !awaits(self.machine, &self.view, &attempt.command);
+            }
         }
         Ok(())
     }
@@ -452,7 +391,8 @@ impl Checker<'_> {
     ) -> Result<(), Verdict> {
         match said {
             Said::Redacted(_) => self.seen.redacted += 1,
-            Said::Shown(text) if shown(self.machine, ty, text).as_ref() == Some(expected) => {}
+            Said::Shown(text)
+                if shown(self.machine, ty, text).is_some_and(|seen| alike(&seen, expected)) => {}
             Said::Shown(text) => {
                 return Err(self.differs(line, what, text, &expected.to_string()));
             }
@@ -465,9 +405,15 @@ impl Checker<'_> {
             self.seen.redacted += 1;
             return Ok(());
         };
-        let same = matches!((refusal(self.machine, text), why),
-            (Some((name, reason)), Term::Con(con, given))
-                if name == con.name && reason.as_ref() == given.first());
+        let same = match (refusal(self.machine, text), why) {
+            (Some((name, reason)), Term::Con(con, given)) if name == con.name => {
+                match (&reason, &given[..]) {
+                    (Some(reason), [given]) => alike(reason, given),
+                    (reason, given) => reason.is_none() && given.is_empty(),
+                }
+            }
+            _ => false,
+        };
         if same {
             Ok(())
         } else {
@@ -513,8 +459,12 @@ impl Checker<'_> {
         // no outcome is due for a command that has none
         let settled = !self.machine.settles.values().any(|of| *of == command);
         self.seen.sent += 1;
-        self.attempts
-            .insert(name.to_owned(), Attempt { command, settled });
+        let attempt = Attempt {
+            command,
+            heard: false,
+            settled,
+        };
+        self.attempts.insert(name.to_owned(), attempt);
         Ok(())
     }
 }

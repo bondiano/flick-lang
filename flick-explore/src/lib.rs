@@ -14,7 +14,7 @@ mod value;
 pub use inputs::Given;
 pub use record::{
     Assumption, At, Claim, Evidence, Form, Graph, Moment, Record, Report, Sample, Statement,
-    Step as Taken, Subject, Tool, digest,
+    Step as Taken, Subject, Tool, Unread, digest,
 };
 pub use scenario::{Answer, Occurrence, Run, Verdict, run};
 pub use search::{Finding, Search, Stop, search};

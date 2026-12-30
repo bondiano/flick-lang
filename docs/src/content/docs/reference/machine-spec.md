@@ -201,9 +201,10 @@ without `--json`. A record has two parts:
 No field says that a check passed, since a file can say anything.
 `flick spec replay found.json` compares the claims with the project as it is
 and then does the checks again: it runs the steps of a counterexample, and
-repeats a search. A record is `same`, or the command says what is not. A file of
-another version, with an unknown field or with parts that contradict one another
-is refused with exit code 2.
+repeats a search. A record is `same`, or the command says what is not. A spec
+that could not be read is in the file under `unread`, and `replay` does not pass
+such a file. A file of another version, with an unknown field or with parts that
+contradict one another is refused with exit code 2.
 
 A search takes it that any outcome of any command may come in any state, as
 `any-completion-any-time` says. A counterexample may need an outcome that never
@@ -248,7 +249,7 @@ Each is one JSON object, which any other language can write too:
 ```json
 {"format":"flick-machine-trace","version":1,"machine":{"name":"Shop.Upload","digest":"ba939b1a…"},"adapter":{"name":"my-uploader","version":"1"}}
 {"_tag":"Turn","_0":{"turn":1,"input":{"_tag":"Event","_0":{"_tag":"Shown","_0":"Append { count = 2 }"}},"decided":{"_tag":"Took","_0":{"view":{"_tag":"Shown","_0":"{ phase = Writing; bytes = 2 }"},"commands":[]}}}}
-{"_tag":"End","_0":1}
+{"_tag":"End","_0":{"turns":1,"lines":1}}
 ```
 
 | Line | Written when |
@@ -257,7 +258,7 @@ Each is one JSON object, which any other language can write too:
 | `Sent` | a command is about to run. `attempt` is a name that no other try has |
 | `Late` | an outcome came for an attempt that has one already. The machine does not get it |
 | `Gap` | something is missing here, and why |
-| `End` | the record is whole. It has the number of turns |
+| `End` | the record is whole. It has the number of turns, and of the lines between the first one and this |
 
 Values are written as `show` writes them. `Redacted "why"` in place of
 `Shown` leaves one out. Take them from what the program knows where it decides.
@@ -270,7 +271,7 @@ What it finds out later is another outcome of the same attempt.
 | - | - |
 | `conforms` | the machine decides each turn as the program did, and each attempt is of a command it asked for |
 | `FAIL` | the first line where they differ, the rule for it, and the inputs up to there |
-| `partial` | no difference up to the named line, but the record does not say all: it has a gap, a value left out or no end |
+| `partial` | no difference up to the named line, but the record does not say all: it has a gap, a value left out, fewer lines than were written or no end. Or an attempt has a second outcome while another attempt of the same command waits for its first |
 | `stale` | the digest is of another machine, so nothing was compared |
 
 ```text
@@ -294,9 +295,10 @@ again from its file, so keep it where it was.
 
 The answer is about this run, as the program told it. It does not cover other
 runs, or what the program did and left out. `Sent` does not show that a command
-had an effect. The command lists the attempts without a recorded outcome. A
-record starts in the first state of the machine, and it does not tell whether
-the program stored a state after it decided.
+had an effect. The command lists the attempts that no recorded outcome
+settles. It does not compare the order of the `Sent` lines with that of the
+commands. A record starts in the first state of the machine, and it does not tell
+whether the program stored a state after it decided.
 
 [`examples/traced-upload`](https://github.com/bondiano/flick-lang/tree/main/examples/traced-upload)
 records a real upload: a rename that times out, a look at the disk, a second

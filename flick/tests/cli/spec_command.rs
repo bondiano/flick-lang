@@ -293,6 +293,17 @@ fn spec_reads_the_rules_only_of_the_machine_it_names() {
     run(&app, &["spec", "check", "Wrapped"], 1, &made);
     let mixed = ["completions of the type `App.Other.Completion`"];
     run(&app, &["spec", "verify", "Mixed"], 1, &mixed);
+    // a file tells of the specs that nothing was checked of
+    let out = flick_in(&app, &["spec", "verify", "--json", "Own", "Mixed"]);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    fs::write(app.join("found.json"), &out.stdout).expect("write");
+    let other = [
+        "same  Own: one try",
+        "FAIL  Mixed in App.Rules",
+        "nothing was checked: cannot check completions",
+        "1 the same, 1 not",
+    ];
+    run(&app, &["spec", "replay", "found.json"], 1, &other);
 
     // the value of the block under another name is the same machine
     let part = PART
