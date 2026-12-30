@@ -240,6 +240,7 @@ fn needs_upfront_builtins(cmd: &Commands) -> bool {
             | Commands::Build(_)
             | Commands::Check(_)
             | Commands::Prove(_)
+            | Commands::Spec(_)
             | Commands::Test(_)
             | Commands::Install(_)
             | Commands::Add(_)
@@ -310,6 +311,9 @@ fn dispatch(args: CommandArguments) -> ExitCode {
             }
         }
         Commands::Prove(options) => prove(&options, global),
+        Commands::Spec(command) => {
+            commands::spec(&command, global).unwrap_or_else(|outcome| report(outcome, global))
+        }
         Commands::Build(options) => {
             let watching = options.watch;
             let command = BuildCommand::new(

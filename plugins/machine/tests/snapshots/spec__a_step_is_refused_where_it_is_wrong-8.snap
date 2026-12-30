@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: "errors(&steps(\"    expect rejected\"))"
+---
+refused `expect rejected`: `expect rejected` stands on the line of its `send` or `complete`

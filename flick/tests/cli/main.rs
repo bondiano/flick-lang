@@ -100,6 +100,7 @@ pub mod rt_stages;
 pub mod schema_export;
 pub mod schema_export_parity;
 pub mod source_packages;
+pub mod spec_command;
 pub mod std_bindings;
 pub mod std_providers;
 pub mod std_resolver;

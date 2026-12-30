@@ -1,0 +1,16 @@
+[package]
+name = "flick-explore"
+description = "Runs a machine by its description: the scenarios of a spec, with each decision and what was expected"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+flick-ir = { path = "../flick-ir" }
+flick-spec = { path = "../flick-spec" }

@@ -1,2 +1,3 @@
 # Modules of machine, in dependency order; imports name their source dependencies.
 Machine
+Machine.Spec

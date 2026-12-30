@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use flick_plugin::{Block, Compiler, Diagnostic, Span, Token, TokenKind};
 
-use crate::part::{Case, Part, Read, Target, Update, known, refuse, starts_line};
+use crate::part::{Case, Part, Read, Target, Update, known, refuse};
 
 /// The words that start a clause.
 pub const CLAUSES: [&str; 11] = [
@@ -185,36 +185,12 @@ pub fn read(block: &Block, compiler: &mut dyn Compiler) -> Read<Machine> {
     Ok(machine)
 }
 
-/// What stands before the first clause of the body, and the clauses: each word
-/// and the tokens after it.
+/// What stands before the first clause of the body, and the clauses.
 pub fn clauses(block: &Block) -> (Part<'_>, Vec<(&'static str, Part<'_>)>) {
-    let all = Part {
-        block,
-        tokens: block.body().rest(),
-        word: block.whole(),
-    };
-    let word = |tokens: &[Token], i: usize| {
-        let token = tokens[i];
-        let next = tokens.get(i + 1).map(|t| block.text_of(t.span));
-        (CLAUSES.into_iter())
-            .find(|w| *w == block.text_of(token.span))
-            .filter(|w| starts_line(block, token.span.start) && (*w != "data" || next == Some("{")))
-    };
-    let (stray, mut rest) = all.split(|i, _| word(all.tokens, i).is_some());
-    let mut clauses = Vec::new();
-    while let [first, ..] = rest.tokens
-        && let Some(clause) = word(rest.tokens, 0)
-    {
-        let tokens = rest.tokens;
-        let (own, from) = rest.split(|i, _| i > 0 && word(tokens, i).is_some());
-        let part = Part {
-            word: first.span,
-            ..own.with(&own.tokens[1..])
-        };
-        clauses.push((clause, part));
-        rest = from;
-    }
-    (stray, clauses)
+    Part::body(block).clauses(|word, next| {
+        let clause = CLAUSES.into_iter().find(|clause| *clause == word)?;
+        (clause != "data" || next == Some("{")).then_some(clause)
+    })
 }
 
 /// `otherwise reject`.

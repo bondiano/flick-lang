@@ -1192,6 +1192,7 @@ dependencies = [
  "flick-backend-js",
  "flick-backend-support",
  "flick-core",
+ "flick-explore",
  "flick-ir",
  "flick-model",
  "flick-plugin",
@@ -1343,6 +1344,7 @@ dependencies = [
  "flick-backend-js",
  "flick-backend-support",
  "flick-diagnostics",
+ "flick-explore",
  "flick-ffi",
  "flick-ir",
  "flick-plugin",
@@ -1407,6 +1409,14 @@ name = "flick-example-typed-dsl"
 version = "0.1.0"
 dependencies = [
  "flick-plugin",
+]
+
+[[package]]
+name = "flick-explore"
+version = "0.1.0"
+dependencies = [
+ "flick-ir",
+ "flick-spec",
 ]
 
 [[package]]
@@ -1546,6 +1556,7 @@ version = "0.1.0"
 dependencies = [
  "flick-backend-support",
  "flick-ir",
+ "fln-literals",
  "serde",
 ]
 

@@ -1,0 +1,9 @@
+---
+source: plugins/machine/src/spec/editor/tests.rs
+expression: "shown(\"^scenario \\\"one\\\" { start }\")"
+---
+```flick
+scenario "name" { start … }
+```
+
+Inputs for the machine in order, and what is expected after them. `flick spec test` runs it.

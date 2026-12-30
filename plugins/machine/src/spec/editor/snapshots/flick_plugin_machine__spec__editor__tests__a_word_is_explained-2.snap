@@ -1,0 +1,9 @@
+---
+source: plugins/machine/src/spec/editor/tests.rs
+expression: "shown(\"scenario \\\"one\\\" {\\n    send Push expect ^rejected\\n  }\")"
+---
+```flick
+send event expect rejected reason
+```
+
+The machine refuses the input. Without a reason after it, any will do.

@@ -39,6 +39,44 @@ pub struct Part<'b> {
 }
 
 impl<'b> Part<'b> {
+    /// Everything in the braces of the block.
+    pub fn body(block: &'b Block) -> Self {
+        Part {
+            block,
+            tokens: block.body().rest(),
+            word: block.whole(),
+        }
+    }
+
+    /// What stands before the first clause, and the clauses: each word and
+    /// the tokens after it. A clause starts with a word that starts a line
+    /// outside brackets and that `known` answers for, with the token after it.
+    pub fn clauses(
+        self,
+        known: impl Fn(&str, Option<&str>) -> Option<&'static str>,
+    ) -> (Self, Vec<(&'static str, Self)>) {
+        let word = |tokens: &[Token], i: usize| {
+            let next = tokens.get(i + 1).map(|t| self.text(*t));
+            known(self.text(tokens[i]), next)
+                .filter(|_| starts_line(self.block, tokens[i].span.start))
+        };
+        let (stray, mut rest) = self.split(|i, _| word(self.tokens, i).is_some());
+        let mut clauses = Vec::new();
+        while let [first, ..] = rest.tokens
+            && let Some(clause) = word(rest.tokens, 0)
+        {
+            let tokens = rest.tokens;
+            let (own, from) = rest.split(|i, _| i > 0 && word(tokens, i).is_some());
+            let part = Part {
+                word: first.span,
+                ..own.with(&own.tokens[1..])
+            };
+            clauses.push((clause, part));
+            rest = from;
+        }
+        (stray, clauses)
+    }
+
     pub fn text(self, token: Token) -> &'b str {
         self.block.text_of(token.span)
     }
@@ -106,7 +144,7 @@ impl<'b> Part<'b> {
 
     /// The first word or bracketed group, with what is written against it,
     /// as `data.bytes`, and the rest.
-    fn atom(self) -> (Self, Self) {
+    pub fn atom(self) -> (Self, Self) {
         let (mut depth, mut end) = (0_usize, None);
         let taken = self.tokens.iter().take_while(|token| {
             if depth == 0 && end.is_some_and(|end| end != token.span.start) {
@@ -272,13 +310,19 @@ impl<'b> Part<'b> {
 
 /// How many brackets are open after the token `text`; the code in a string, `"a \{b} c"`, is in brackets as well.
 fn nested(depth: usize, text: &str) -> usize {
-    match text {
-        "(" | "[" | "{" => depth + 1,
-        ")" | "]" | "}" => depth.saturating_sub(1),
-        _ if text.starts_with('"') && text.ends_with("\\{") => depth + 1,
-        _ if text.starts_with('}') && text.ends_with('"') => depth.saturating_sub(1),
-        _ => depth,
+    if opens(text) {
+        depth + 1
+    } else {
+        depth.saturating_sub(usize::from(closes(text)))
     }
+}
+
+pub fn opens(text: &str) -> bool {
+    matches!(text, "(" | "[" | "{") || text.starts_with('"') && text.ends_with("\\{")
+}
+
+pub fn closes(text: &str) -> bool {
+    matches!(text, ")" | "]" | "}") || text.starts_with('}') && text.ends_with('"')
 }
 
 /// Whether what starts at `offset` is the first of its line, or of the block.

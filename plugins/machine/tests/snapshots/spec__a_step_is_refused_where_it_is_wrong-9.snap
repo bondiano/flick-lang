@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: "errors(&steps(\"    complete bell Rung\"))"
+---
+refused `bell`: no command is named `bell` before this: write `as bell` after one in `expect commands`

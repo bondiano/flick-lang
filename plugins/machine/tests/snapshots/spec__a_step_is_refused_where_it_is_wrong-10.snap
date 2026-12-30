@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: "errors(&steps(\"    expect commands Ring\"))"
+---
+refused `Ring`: expected the commands in `[ … ]`

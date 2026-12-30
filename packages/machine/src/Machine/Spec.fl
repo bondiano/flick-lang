@@ -1,0 +1,88 @@
+/// What a machine must do, written apart from its rules: scenarios with what
+/// they expect, conditions that hold in every state and at every step, and
+/// how far to search for a state that breaks one. A `spec` block keeps this
+/// as one value for `flick spec`. A program has no use for it, and nothing
+/// here runs a machine.
+module Machine.Spec exposing (
+  Asked(..),
+  Checked,
+  Domain,
+  Expected(..),
+  Input(..),
+  Property(..),
+  Scenario(..),
+  Search(..),
+  Step(..),
+  domain,
+  of_model,
+)
+
+import Machine
+
+/// What a step takes in: a request of a caller, or what became of a command.
+type Input event completion = Event event | Completion completion
+
+/// What the machine makes of an input. `Refused` is for any reason.
+type Expected reason = Taken | Refused | Unhandled | GuardFailed | Terminal | Denied reason
+
+/// A command a scenario expects, with the name it gives it. The name is empty
+/// where the scenario needs none.
+type Asked command = Asked command String
+
+/// One line of a scenario.
+type Step event completion command reason view phase =
+  /// The machine takes the event, or refuses it as expected.
+  | Send event (Expected reason)
+  /// What became of the command with this name.
+  | Complete String completion (Expected reason)
+  /// The commands of the last step, in their order.
+  | Commands (List (Asked command))
+  | Phase phase
+  | Holds (view -> Bool)
+
+/// Steps from the state the machine starts in.
+type Scenario event completion command reason view phase =
+  | Scenario String (List (Step event completion command reason view phase))
+
+/// A condition by its name.
+type Property event completion command view =
+  /// It holds in the first state and in every state after it.
+  | Always String (view -> Bool)
+  /// It holds of every accepted input, with the state before it, the state
+  /// after it and the commands.
+  | Each String (view -> Input event completion -> view -> List command -> Bool)
+
+/// The values a search tries for a field of an input.
+type Domain field = Domain String String (List field)
+
+/// How far to search. `domains` is a pair of a `Domain` and the rest.
+type Search domains =
+  | Search {
+    depth : Option Int
+    states : Option Int
+    domains : domains
+  }
+
+/// A spec as `flick spec` reads it.
+@label spec
+type Checked state event completion command reason view phase domains =
+  | Checked {
+    model : Machine.Model state event command reason view
+    scenarios : List (Scenario event completion command reason view phase)
+    properties : List (Property event completion command view)
+    search : Search domains
+  }
+
+/// The spec of a machine.
+of_model :
+  Machine.Model state event command reason { phase : phase | data } ->
+  List (Scenario event completion command reason { phase : phase | data } phase) ->
+  List (Property event completion command { phase : phase | data }) ->
+  Search domains ->
+  Checked state event completion command reason { phase : phase | data } phase domains
+let of_model model scenarios properties search = Checked { model; scenarios; properties; search }
+
+/// The values of the field `field` of the input `input`. `typed` ties them to
+/// the type of the field and is never called.
+domain : String -> String -> List field -> (given -> (input, field)) -> Domain field
+let domain input field values _typed = Domain input field values

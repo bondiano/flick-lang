@@ -1,0 +1,9 @@
+---
+source: flick-core/tests/compiler/searches/values.rs
+expression: "searched(counter, rules)"
+---
+none: does not hold
+  Go: Counting { n = 0 } -> Counting { n = 1 }
+unknown at first: unsupported: `List.Core.any`, which has `List.Core.length`, code of the host
+  at `if state.n == 0 then List.any (== state.n) [0] else state.n < 9`
+1 inputs, 3 states, 2 steps, 2 deep, Finished

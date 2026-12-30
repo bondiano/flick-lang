@@ -1,0 +1,9 @@
+---
+source: flick-core/tests/compiler/searches.rs
+expression: "searched(hidden, rules)"
+---
+never broken: does not hold
+  Go: Idle -> Idle
+  Go: Idle -> Idle
+  Go: Idle -> Broken
+1 inputs, 4 states, 3 steps, 3 deep, Settled

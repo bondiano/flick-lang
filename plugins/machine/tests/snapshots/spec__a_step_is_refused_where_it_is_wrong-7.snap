@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: "errors(&steps(\"    send Push expect rejected Broken\"))"
+---
+refused `Broken`: expected `Unhandled`, `GuardFailed`, `Terminal` or `(Denied reason)`

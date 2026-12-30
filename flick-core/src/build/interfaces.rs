@@ -52,7 +52,7 @@ pub fn published_interfaces<'a>(
     #[cfg(feature = "native-project")]
     {
         for found in machines(modules) {
-            if let Some(published) = published_interfaces.get_mut(found.module.as_str()) {
+            if let Some(published) = published_interfaces.get_mut(found.value.module.as_str()) {
                 published
                     .machines
                     .extend(published_machine(&found, published));

@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: "errors(\"  invariant \\\"a\\\" = true\")"
+---
+refused `=`: expected `on state`, or `on before, event, after, commands`

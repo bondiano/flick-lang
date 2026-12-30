@@ -1,0 +1,14 @@
+---
+source: flick-core/tests/compiler/searches.rs
+expression: found
+---
+byte budget: CheckedWithinBounds
+bytes never go down: CheckedWithinBounds
+only sealed bytes are published: does not hold
+  Append { count = 1 }: Writing { bytes = 0 } -> Writing { bytes = 1 }
+  Seal: Writing { bytes = 1 } -> Sealed { bytes = 1 }
+  Publish: Sealed { bytes = 1 } -> Publishing { bytes = 1 }, emits [Audit, Commit 1]
+  Cancel: Publishing { bytes = 1 } -> Uncertain { bytes = 1 }
+  Publish: Uncertain { bytes = 1 } -> Publishing { bytes = 1 }, emits [Audit, Commit 1]
+all bytes are committed: CheckedWithinBounds
+11 inputs, 26 states, 69 steps, 5 deep, Finished
