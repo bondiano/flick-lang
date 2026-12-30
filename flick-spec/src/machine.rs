@@ -154,7 +154,8 @@ pub fn machine(
         Some((module, name)) => {
             let (types, at) = declared(reader, module, name)
                 .ok_or_else(|| missing("rules of a type that is not known", Some(at)))?;
-            let parts = reader.global(module, name, at).part_of_one();
+            let chart = reader.global(module, name, at);
+            let parts = chart.part_of_one().part_of_one();
             let named = |ty: &TypeRef, input: &str| {
                 let mut all = constructors(reader, ty).into_iter();
                 all.any(|(con, _)| con.name == input)

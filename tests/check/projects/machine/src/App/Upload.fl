@@ -1,5 +1,5 @@
 /// A machine whose results of commands and whose states are its own.
-module App.Upload exposing (Command(..), Event(..), Path, Phase(..), State, View, model, paths)
+module App.Upload exposing (Command(..), Event(..), Path, Phase(..), State, View, chart, model, paths)
 
 import Machine exposing (plugin machine)
 

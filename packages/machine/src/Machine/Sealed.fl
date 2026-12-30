@@ -1,0 +1,5 @@
+/// A value that only the modules of this package can open or make: this module
+/// is private to it, and the public type `Machine.Chart` holds one.
+private module Machine.Sealed exposing (Sealed(..))
+
+type Sealed a = Sealed a

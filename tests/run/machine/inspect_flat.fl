@@ -1,0 +1,68 @@
+/// `Machine.Inspect` over a machine without states inside others: a rule for
+/// other values, a condition, a completion, and a terminal state.
+module Main exposing (main)
+
+import Host
+import List
+import Machine exposing (Decision(..), Refusal(..), plugin machine)
+import Machine.Inspect as Inspect
+import Option
+import Platform
+
+machine Fetch {
+  data { tries : Int }
+  initial Idle { tries = 0 }
+  state Idle | Loading
+  terminal Loaded String
+  event Load Int | Cancel
+  command Get
+  completion Get = Arrived String | Lost
+  reason TooLate
+  on Idle + Load 1 -> Loading { tries = 1 } emit Get
+  on Loading + Load n when n > 1 -> stay
+  on Loading + Arrived text when text != "" -> Loaded text
+  on Loading + Lost when data.tries < 2 -> stay { tries = data.tries + 1 } emit Get
+  on Loading + Cancel -> reject TooLate
+  otherwise reject
+}
+
+decision : Decision State Command Reason -> String
+let decision = fun
+  | Accepted next commands ->
+    "tries \{show (observe next).tries}, \{show (List.length commands)} commands"
+  | Rejected Unhandled -> "unhandled"
+  | Rejected GuardFailed -> "guard failed"
+  | Rejected Terminal -> "terminal"
+  | Rejected (Denied TooLate) -> "too late"
+
+told :
+  Inspect.Explained State Command Reason View -> Decision State Command Reason ->{Host.Console} Unit
+let told why answer =
+  let looked one = "\{one.state} \{Option.with_default "-" one.rule} \{show one.answer}"
+  let step one = "\{one.input}: \{String.join ", " (List.map looked one.looked)} | in \{one.active}"
+  let said =
+    match why.decided with
+    | Ok decided -> decision decided
+    | Err fault -> show fault
+  let same = if said == decision answer then "as step" else "not as step"
+  Platform.stdout_line "\{String.join "; " (List.map step why.steps)}, \{said}, \{same}"
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let ask state event = told (Inspect.explain chart state event) (step state event)
+  let report state done = told (Inspect.explain_outcome chart state done) (complete state done)
+  ask initial (Load 1)
+  ask initial (Load 2)
+  ask initial Cancel
+  match step initial (Load 1) with
+  | Accepted loading _ ->
+    ask loading (Load 1)
+    ask loading (Load 2)
+    ask loading Cancel
+    report loading Lost
+    report loading (Arrived "")
+    report loading (Arrived "text")
+    match complete loading (Arrived "text") with
+    | Accepted loaded _ -> report loaded Lost
+    | Rejected _ -> Platform.stdout_line "wrong"
+  | Rejected _ -> Platform.stdout_line "wrong"

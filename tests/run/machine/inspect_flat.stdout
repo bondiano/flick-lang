@@ -1,0 +1,10 @@
+Load: Idle Idle+Load Taken | in Loading, tries 1, 1 commands, as step
+Load: Idle Idle+Load OtherValue | in Idle, unhandled, as step
+Cancel: Idle - NoRule | in Idle, unhandled, as step
+Load: Loading Loading+Load ConditionFailed | in Loading, guard failed, as step
+Load: Loading Loading+Load Taken | in Loading, tries 1, 0 commands, as step
+Cancel: Loading Loading+Cancel Refused | in Loading, too late, as step
+Lost: Loading Loading+Lost Taken | in Loading, tries 2, 1 commands, as step
+Arrived: Loading Loading+Arrived ConditionFailed | in Loading, guard failed, as step
+Arrived: Loading Loading+Arrived Taken | in Loaded, tries 1, 0 commands, as step
+Lost: Loaded - NoRule | in Loaded, terminal, as step

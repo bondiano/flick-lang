@@ -146,6 +146,18 @@ fn code_that_breaks_stays_inside_its_clause() {
     expand(&body(&once)).expect("the same machine");
 }
 
+/// The value after the `if` would go on below at the indent of its branches,
+/// where the reading of a clause ends.
+#[test]
+fn a_block_that_would_not_read_back_stays_as_written() {
+    let long = "data.opened + 1000000 + data.opened + 1000000 + data.opened + 1000000";
+    let more = format!(
+        "  on Closed + Push when if data.opened > 1 then {long} > 1 else {long} > 2 -> Open {{ opened = {long} + {long} }}"
+    );
+    let source = format!("{HEADER}machine Door {{\n{}\n}}\n", door(&more));
+    assert_eq!(formatted(&source), source);
+}
+
 /// The editor of the profile: work on entering and leaving a state, a rule
 /// that falls through to the state around, and two internal events.
 const EDITOR: &str = "  limits { queue = 2; microsteps = 3 }

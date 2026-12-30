@@ -92,6 +92,7 @@ refuses the largest `Int`, while `data.bytes + count <= 4` accepts it.
 | `step : State -> Event -> Decision State Command Reason` | the decision on an event |
 | `model` | the machine [as a value](#a-machine-as-a-value) |
 | `Path`, `paths` | [requests](#paths) from one state to another; without a rule that accepts an event there are none |
+| `chart` | the rules one by one, for [`explain`](#why-a-decision); no other module can call them |
 
 Expose `State` without `(..)`, as above. Another module then cannot make a
 state the rules do not lead to, and reads one through `observe`.
@@ -465,7 +466,7 @@ calls a foreign function.
 
 The [interface](../iface/) of a package carries the graph and the digest. A
 state inside another, a command, a completion or a reason that the module does
-not expose appears without its name, as `_1`: export `Open(..)` beside
+not expose appears without its name, as `_1`, its place among the others: export `Open(..)` beside
 `Phase(..)` to show `Open.Dirty`. The rules stay in the package, because they
 show the code of guards. Write `publish model` in the block to let other
 packages read them:
@@ -519,8 +520,9 @@ has the active states from the inside out:
 | `NotAsked` | a state inside had decided |
 
 `decided` is the decision or the `Fault`. `explain_outcome` does the same for
-the result of a command. Each condition runs once, as it does in `step`. A
-program that does not use `chart` does not have it in its code.
+the result of a command. Each condition runs once, as it does in `step`. The JS
+of the module has the code of `chart` marked as pure, so a bundler drops it from
+a program that does not use it.
 
 ## In an editor
 

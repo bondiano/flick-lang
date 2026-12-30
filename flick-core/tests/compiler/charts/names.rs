@@ -99,6 +99,58 @@ fn an_interface_tells_the_states_inside_that_the_module_exports() {
     }
 }
 
+/// An id says no channel, so the hidden inputs of all of them are counted
+/// together.
+#[test]
+fn hidden_inputs_of_two_kinds_have_ids_of_their_own() {
+    let source = door(
+        "Phase(..), Open(..)",
+        "",
+        "  initial Open
+  state Open {
+    initial Clean
+    state Clean | Dirty
+  }
+  event Edit
+  command Save
+  completion Save = Saved | Failed
+  internal Mark
+  limits { queue = 1; microsteps = 2 }
+  on Clean + Edit -> stay emit Save raise Mark
+  on Clean + Saved -> Dirty
+  on Clean + Failed -> stay
+  on Clean + Mark -> Dirty
+  otherwise reject",
+    );
+    let interface = interface(&[("Door", &source)], "App.Door");
+    let graph = &interface.machines[0].graph;
+    let ids = |all: Vec<&String>| all.into_iter().cloned().collect::<Vec<_>>();
+    let expected = ["_1", "_2", "_3", "_4"].map(|input| format!("Open.Clean+{input}"));
+    assert_eq!(
+        ids(graph.rules.iter().map(|rule| &rule.id).collect()),
+        expected
+    );
+    let inputs = [&graph.events, &graph.completions, &graph.internal];
+    let inputs = inputs.into_iter().flatten().map(|one| &one.name);
+    assert_eq!(ids(inputs.collect()), ["_1", "_2", "_3", "_4"]);
+}
+
+/// A machine may start in a state it never leaves.
+#[test]
+fn a_terminal_state_may_be_the_first() {
+    let found = read(&door(
+        "..",
+        "",
+        "  initial Closed\n  terminal Closed\n  state Open\n  event Push\n  on Open + Push -> Closed\n  otherwise reject",
+    ));
+    let graph = found.machine.expect("a description").graph(&|_| true);
+    let states = graph.states.iter();
+    let states: Vec<_> = states
+        .map(|state| (&*state.name, state.initial, state.terminal))
+        .collect();
+    assert_eq!(states, [("Open", false, false), ("Closed", true, true)]);
+}
+
 /// A state may hold a type with its own name, which is no state inside it.
 #[test]
 fn a_state_with_a_value_of_its_name_holds_no_states() {

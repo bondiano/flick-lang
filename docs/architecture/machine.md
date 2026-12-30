@@ -30,7 +30,7 @@ user's view. This page records why it is so and what is missing.
 | Code without a description | `Unsupported`, with its place: recursion, functions of a class, foreign functions, a function as a part of a value. It stays in the rule even where the answer does not need it, because the program runs it and it may stop. The rule stays in the graph with both answers, and no tool may count it as proven. | #926 |
 | `@native` clauses | A description reads the body in Flick, which [defines the meaning](../src/content/docs/reference/ffi.md) of the function; that a clause does the same is the promise of who wrote it. In a compilation where a clause for the target replaces the body, the function is code of the host. | #926 |
 | Digest | A hash of the code the machine reaches and of the types of its values, with `semantics`, the version of what a description means. `publish model` changes it too. Absent when that code has a foreign function, which has no address of its own. | #925 |
-| Interface | The graph and the digest, with names the module does not export as `_1`. The rules only after `publish model`: they show the code of guards. Neither is part of the fingerprint, so a changed guard rebuilds no importer. | #925 |
+| Interface | The graph and the digest, with names the module does not export as `_1`, the place in the block; events, completions and internal events are counted as one list, as an id of a transition names its input alone. The rules only after `publish model`: they show the code of guards. Neither is part of the fingerprint, so a changed guard rebuilds no importer. | #925 |
 | Arithmetic | That of Flick's `Int`, which wraps. The block adds no checks. The fixture compares by subtraction and covers both limits. | [numeric policy](../backends/numeric-policy.md) |
 
 ## Expansion
@@ -75,7 +75,7 @@ out of a terminal state, an unknown state, event or field, a missing clause.
 | Where the graph has its rules from | `chart`, a value of the block marked `@label chart`: its states and rules by their names, and the functions of each depth that `step` calls. A name in it stands where the source has it, so its place is that of the rule. A machine made by hand has none, and its graph has states and transitions alone. | #2446 |
 | Version of the graph | `graph.version`, apart from `semantics`: that says what `model` means, this how the graph is written. | #2446 |
 | Source map | Beside the graph, never in it or in an interface: the graph says the same after a change of layout. It has the SHA-256 of its text, and in another text its places say nothing. | #2446 |
-| Why a decision | `Machine.Inspect.explain` asks the functions in `chart`, each once, and is no second reading of the rules. `chart` has code only in a program that uses it. | #2446 |
+| Why a decision | `Machine.Inspect.explain` asks the functions in `chart`, each once, and is no second reading of the rules. The parts of a `chart` are sealed: its rules answer with a state, and a module that has only the type `State` must not make one the rules never lead to. The JS of `chart` is marked pure, so a bundler drops it from a program that does not use it. | #2446 |
 | A long chain | The step as one term may be too large to read when its length depends on data. The rule is then `Unsupported` in the graph; a search still follows it by the single rules. | #2419 |
 | A path in the graph | Which states hold others is read from `chart`, not guessed from the types: `state Failed Failed` of a flat machine, where the module has a `type Failed`, holds a value. | #2446 |
 | Names that a block may not give to such a state | Those of the types of the block, and `Never`. | #2419 |
@@ -235,7 +235,7 @@ of 11):
 | JS of the module, release | 3.8 kB | 1.2 kB |
 | the program bundled by rolldown, without the runtime | 342 bytes | 303 bytes |
 
-The rest of the module's JS is `model`, `paths` and `State$machine`. Each is
+The rest of the module's JS is `model`, `paths`, `chart` and `State$machine`. Each is
 marked pure, so a bundler drops those that nothing uses. No tool that checks
 a machine is part of a build.
 

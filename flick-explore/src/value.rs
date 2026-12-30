@@ -108,12 +108,12 @@ pub fn refusal(machine: &Machine, text: &str) -> Option<String> {
     let why = value.as_constructor()?;
     match &why.args[..] {
         [] => Some(why.name.clone()),
-        [reason] => {
+        [reason] if why.name == DENIED => {
             let of = |ty: &TypeRef| typed(machine, ty, reason);
             let reason = of(machine.own_reason()).or_else(|| of(&machine.reason))?;
             Some(match stopped(&reason) {
                 Some(plain) => plain,
-                None => denied(&why.name, &reason),
+                None => denied(&reason),
             })
         }
         _ => None,
@@ -123,11 +123,11 @@ pub fn refusal(machine: &Machine, text: &str) -> Option<String> {
 /// A refusal as `try_step` gives it. In `model`, which any code may take, a
 /// reason of the machine is in a `Because` and a fault in an `Unsettled`.
 pub fn refused(why: &Term) -> String {
-    let Term::Con(con, held) = why else {
+    let Term::Con(_, held) = why else {
         return why.to_string();
     };
     match &held[..] {
-        [reason] => stopped(reason).unwrap_or_else(|| denied(&con.name, reason)),
+        [reason] => stopped(reason).unwrap_or_else(|| denied(reason)),
         _ => why.to_string(),
     }
 }
@@ -136,18 +136,21 @@ fn stopped(reason: &Term) -> Option<String> {
     match reason {
         Term::Con(con, held) if con.module == "Machine" && con.ty == "Stopped" => match &held[..] {
             [fault] if con.name == "Unsettled" => Some(fault.to_string()),
-            [reason] => Some(denied("Denied", reason)),
+            [reason] => Some(denied(reason)),
             _ => None,
         },
         _ => None,
     }
 }
 
-fn denied(name: &str, reason: &Term) -> String {
+/// The refusal that holds a reason of the machine.
+const DENIED: &str = "Denied";
+
+fn denied(reason: &Term) -> String {
     let con = Con {
         module: String::new(),
         ty: String::new(),
-        name: name.to_owned(),
+        name: DENIED.to_owned(),
         at: Place::default(),
     };
     Term::Con(con, vec![reason.clone()]).to_string()

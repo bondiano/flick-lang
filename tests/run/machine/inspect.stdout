@@ -2,9 +2,16 @@ Close false
   Close: Open.Dirty Open.Dirty+Close ConditionFailed, Open Open+Close Taken | in Open.Dirty, 0 commands, raised [Save, Notify], waiting [Save, Notify]
   Save: Open.Dirty - NoRule, Open Open+Save Taken | in Open.Dirty, 1 commands, raised [], waiting [Notify]
   Notify: Open.Dirty - NoRule, Open Open+Notify Taken | in Open.Dirty, 1 commands, raised [], waiting []
+  left 2, 2 commands, as step; left 2 -> 2
 Close true
   Close: Open.Dirty Open.Dirty+Close Taken, Open Open+Close NotAsked | in Closed, 1 commands, raised [], waiting []
+  left 2, 1 commands, as step; left 2 -> 2
+Refresh
+  Refresh: Open.Dirty Open.Dirty+Refresh Taken, Open - NotAsked | in Open.Dirty, 3 commands, raised [], waiting []
+  left 1, 3 commands, as step; left 2 -> 1
 Cancel
   Cancel: Open.Dirty Open.Dirty+Cancel Refused, Open Open+Cancel NotAsked | in Open.Dirty, 0 commands, raised [], waiting []
+  pending, as step; left 2 -> 2
 Refresh when closed
   Refresh: Closed - NoRule | in Closed, 0 commands, raised [], waiting []
+  terminal, as step; left 2 -> 2

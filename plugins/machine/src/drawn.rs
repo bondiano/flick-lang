@@ -115,7 +115,9 @@ impl Code<'_> {
             items.push(self.placed(state.case.name, self.path_name(i), initial, false, work));
         }
         for case in &machine.terminal {
-            items.push(self.placed(case.name, self.text(case.name), false, true, [&[], &[]]));
+            let name = self.text(case.name);
+            let initial = self.text(machine.initial.name) == name;
+            items.push(self.placed(case.name, name, initial, true, [&[], &[]]));
         }
         self.b.at(self.block.whole()).expr(Expr::Items(items))
     }

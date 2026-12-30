@@ -16,6 +16,7 @@ import Machine exposing (
   crowded,
   passed_on,
 )
+import Machine.Sealed exposing (Sealed(..))
 import Option
 
 /// What one state made of an input.
@@ -60,7 +61,7 @@ explain :
   event ->
   Explained state command reason view
 let explain chart state event =
-  let (Chart own) = chart
+  let (Chart (Sealed own)) = chart
   first chart state (own.event event) (_.ask state event)
 
 /// The same for what became of a command, as `complete` decides it.
@@ -70,7 +71,7 @@ explain_outcome :
   completion ->
   Explained state command reason view
 let explain_outcome chart state completion =
-  let (Chart own) = chart
+  let (Chart (Sealed own)) = chart
   first chart state (own.completion completion) (_.report state completion)
 
 /// Asks the rules of each depth.
@@ -90,7 +91,7 @@ first :
   Ask state event completion internal command reason ->
   Explained state command reason view
 let first chart state input ask =
-  let (Chart own) = chart
+  let (Chart (Sealed own)) = chart
   let found = look chart state input ask
   let (steps, decided) =
     match found.move with
@@ -115,7 +116,7 @@ go_on :
   List (Step command) ->
   (List (Step command), Result Fault (Decision state command reason))
 let rec go_on chart left state asked waiting steps =
-  let (Chart own) = chart
+  let (Chart (Sealed own)) = chart
   match waiting with
   | [] -> (steps, Ok (Accepted state asked))
   | [event, ...rest] ->
@@ -131,7 +132,7 @@ let rec go_on chart left state asked waiting steps =
         let after = rest ++ raised
         let step = taken chart input found.looked next commands raised after
         go_on chart (left - 1) next (asked ++ commands) after (steps ++ [step])
-      | _ -> (steps ++ [refusal chart state input found.looked waiting], Err EventRefused)
+      | _ -> (steps ++ [refusal chart state input found.looked rest], Err EventRefused)
 
 taken :
   Chart state event completion internal command reason view ->
@@ -142,7 +143,7 @@ taken :
   List internal ->
   List internal ->
   Step command
-let taken (Chart own) input looked state commands raised waiting = {
+let taken (Chart (Sealed own)) input looked state commands raised waiting = {
   input
   looked
   active = innermost (own.active state)
@@ -173,7 +174,7 @@ look :
   String ->
   Ask state event completion internal command reason ->
   Found state internal command reason
-let look (Chart own) state input ask =
+let look (Chart (Sealed own)) state input ask =
   let rule_of name =
     List.find (fun (Rule rule) -> rule.state == name && rule.input == input) own.rules
   let looked name answer = {
