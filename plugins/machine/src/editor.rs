@@ -370,21 +370,20 @@ pub fn hover(block: &Block, offset: u32) -> Option<Hover> {
     if !docs.is_empty() {
         markdown = format!("{markdown}\n\n{docs}");
     }
-    let mut leads = String::new();
-    for edge in outline.edges() {
-        let to = edge
-            .to
-            .map_or_else(|| "refused".into(), |to| format!("`{to}`"));
-        match named.clause {
-            "state" if edge.from == word => leads += &format!("\n- `{}` → {to}", edge.input),
-            "event" | "completion" if edge.input == word => {
-                leads += &format!("\n- in `{}` → {to}", edge.from);
+    let leads: Vec<String> = (outline.edges())
+        .filter_map(|edge| {
+            let to = (edge.to).map_or_else(|| "refused".into(), |to| format!("`{to}`"));
+            match named.clause {
+                "state" if edge.from == word => Some(format!("- `{}` → {to}", edge.input)),
+                "event" | "completion" if edge.input == word => {
+                    Some(format!("- in `{}` → {to}", edge.from))
+                }
+                _ => None,
             }
-            _ => {}
-        }
-    }
+        })
+        .collect();
     if !leads.is_empty() {
-        markdown = format!("{markdown}\n{leads}");
+        markdown = format!("{markdown}\n\n{}", leads.join("\n"));
     }
     Some(shown(markdown))
 }

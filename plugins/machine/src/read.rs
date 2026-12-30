@@ -162,10 +162,7 @@ pub fn read(block: &Block, compiler: &mut dyn Compiler) -> Read<Machine> {
         let message = "the machine has no `otherwise reject`, which refuses what no rule accepts";
         return refuse(message, name.span);
     };
-    match otherwise.after("reject") {
-        Some(rest) => rest.end("`otherwise reject`")?,
-        None => return refuse("expected `reject` after `otherwise`", otherwise.here()),
-    }
+    rejecting(*otherwise)?;
     let publish = of("publish").next().map(|(_, part)| published(*part));
     let clauses = (clauses.iter())
         .map(|(word, part)| (*word, part.whole()))
@@ -218,6 +215,14 @@ pub fn clauses(block: &Block) -> (Part<'_>, Vec<(&'static str, Part<'_>)>) {
         rest = from;
     }
     (stray, clauses)
+}
+
+/// `otherwise reject`.
+fn rejecting(part: Part<'_>) -> Read<()> {
+    match part.after("reject") {
+        Some(rest) => rest.end("`otherwise reject`"),
+        None => refuse("expected `reject` after `otherwise`", part.here()),
+    }
 }
 
 /// `publish model`.

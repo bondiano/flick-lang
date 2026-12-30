@@ -11,13 +11,13 @@ use flick_core::build::published_interfaces;
 use flick_core::diagnostics::Severity;
 use flick_core::iface::{Interface, fingerprint, read as parse, write};
 use flick_core::plugin::{Expander, Native};
-use flick_core::project::{self, FoundMachine, Host, machines};
+use flick_core::project::{self, FoundMachine, Host, Project, machines};
 use flick_core::source::SourceMap;
 use flick_plugin_machine::MachinePlugin;
 use flick_spec::Outcome;
 
 /// The files of a project in memory, over the packages on disk.
-struct Files(BTreeMap<PathBuf, String>);
+pub struct Files(BTreeMap<PathBuf, String>);
 
 impl Host for Files {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
@@ -48,9 +48,11 @@ const MANIFEST: &str = concat!(
     "\"\n"
 );
 
-/// The machine of `App.Door` with the interface a build writes, and the place
-/// of the first code no term says as `line:column`.
-fn read(files_of: &[(&str, &str)]) -> (FoundMachine, Interface, Option<String>) {
+/// The project of `App` modules, its files and the paths of the modules.
+pub fn project_of(
+    files_of: &[(&str, &str)],
+    sources: &mut SourceMap,
+) -> (Files, Project, Vec<PathBuf>) {
     let root = Path::new("/project");
     let modules = (files_of.iter()).map(|(module, text)| {
         (
@@ -61,10 +63,17 @@ fn read(files_of: &[(&str, &str)]) -> (FoundMachine, Interface, Option<String>) 
     let mut host = Files(modules.collect());
     let roots: Vec<PathBuf> = host.0.keys().cloned().collect();
     host.0.insert(root.join("flick.toml"), MANIFEST.to_owned());
-    let mut sources = SourceMap::default();
-    let project = project::discover(&host, &mut sources, root, None)
+    let project = project::discover(&host, sources, root, None)
         .expect("a valid manifest")
         .expect("a project");
+    (host, project, roots)
+}
+
+/// The machine of `App.Door` with the interface a build writes, and the place
+/// of the first code no term says as `line:column`.
+fn read(files_of: &[(&str, &str)]) -> (FoundMachine, Interface, Option<String>) {
+    let mut sources = SourceMap::default();
+    let (host, project, roots) = project_of(files_of, &mut sources);
     let (diagnostics, compilation) = project::compile(&host, &mut sources, Some(&project), &roots);
     assert!(
         diagnostics.iter().all(|d| d.severity != Severity::Error),

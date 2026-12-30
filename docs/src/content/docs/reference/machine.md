@@ -288,6 +288,13 @@ machine Door {
 }
 ```
 
+## In an editor
+
+In a block, completion offers its clauses, and in a rule the states, events,
+commands and reasons that may stand there. After `data.` it offers the fields.
+The hover of a state lists its rules and where they lead, and that of an event
+the states that have a rule for it.
+
 ## Not in the block
 
 States are flat: no state inside another, no entry or exit work, no timers and
