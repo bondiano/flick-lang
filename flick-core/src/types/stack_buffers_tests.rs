@@ -5,6 +5,7 @@ use crate::diagnostics::{Code, Diagnostic, Severity, codes};
 use crate::ir::builtins::builtin_modules;
 use crate::ir::lang_items;
 use crate::ir::tests::lower_text;
+use crate::source::SourceMap;
 use flick_ir::{
     Expr, ExprKind, HOST_STACK_CAPABILITY, MemoryPlace, MemoryProperty, Program, StorageOp,
 };
@@ -295,5 +296,33 @@ let mismatch () =
     assert!(
         error_codes(&diags).contains(&codes::T003),
         "expected FLICK-T003 separating VmFrame from HostStack, got {diags:?}"
+    );
+}
+
+#[test]
+fn long_operator_chains_check_with_and_without_a_stack_buffer() {
+    let chain = " + 1".repeat(2500);
+    let src = format!(
+        r"module StackTest exposing (plain, buffered)
+
+import Arena
+import Buffer exposing (Size)
+import Buffer.Stack as Stack
+
+plain : Int
+let plain = 1{chain}
+
+buffered : Unit -> Int
+let buffered () =
+  Stack.with_buffer {{ element = Arena.i32; align = 16; capacity = Buffer.one }} 1 (fun buf ->
+    Option.with_default 0 (Stack.get buf 0){chain}
+  )
+"
+    );
+    let mut sources = SourceMap::default();
+    let file = sources.add("StackTest.fl", src.as_str());
+    assert_eq!(
+        error_codes(&crate::check(&sources, file)),
+        Vec::<Code>::new()
     );
 }
