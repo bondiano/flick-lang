@@ -969,9 +969,9 @@ JS cannot tell the element types apart at run time, so in release the worker
 one argument more, the typed array for it: `make$2(n, 0, Uint8Array)`. A
 caller of any type passes on its own, and a call without the argument, as
 through the curried function, makes an ordinary array. V8 reads and writes the
-two alike up to four kinds of array in one program. With more, the shared
-code of `Local.Array` sees too many kinds and an access can take two to three
-times as long.
+two at about the same speed up to four kinds of array in one program. With
+more, the shared code of `Local.Array` sees too many kinds: a read can take
+1.5 times as long and a write four times.
 
 A module the host adds to every program as a
 built-in is marked `builtin`: of its items, only those the program runs
