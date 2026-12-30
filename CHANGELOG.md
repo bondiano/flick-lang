@@ -77,14 +77,10 @@ break programs.
   still type-check, and `flick prove` checks them when proving the caller.
 - The new official package `machine` declares
   [state machines](docs/src/content/docs/reference/machine.md). A `machine`
-  block with states, events and one rule for a pair gives types and a pure
-  `step`: the next state and the commands of an event, or why it is refused.
-  `model` is the machine for code that takes any, and `paths` has its requests
-  with the states they lead between: joining two that do not meet is a type
-  error. `flick inspect --emit machine` prints
-  [the rules](docs/src/content/docs/reference/machine.md#reading-the-rules) as
-  the compiler reads them. `.iface` files, now version 60, carry the graph of a
-  machine, and its rules when the block says `publish model`.
+  block with states, events and rules gives types and a pure `step`: the next
+  state and the commands of an event, or why it is refused.
+  `flick inspect --emit machine` prints the rules. `.iface` files, now
+  version 60, carry the graph, and the rules after `publish model`.
 - `flick diff` reads the revision with the `std` and the other packages that
   its own `flick.toml` and lock name, not with the working tree's, and shows
   its errors as `v1.2.0:src/App.fl`. It runs no checkout hook, adds no git
