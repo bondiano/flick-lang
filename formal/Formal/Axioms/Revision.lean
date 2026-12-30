@@ -281,3 +281,31 @@ Imported by `Formal.Axioms`.
 /-- info: 'Flick.Contract.Pair.compared' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.Contract.Pair.compared
+
+/-- info: 'Flick.Contract.Inhabited.of_allowed' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Inhabited.of_allowed
+
+/-- info: 'Flick.Contract.not_inhabited_of_vacuous' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.not_inhabited_of_vacuous
+
+/-- info: 'Flick.Contract.not_inhabited_of_never' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.not_inhabited_of_never
+
+/-- info: 'Flick.Contract.says_nothing' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.Contract.says_nothing
+
+/-- info: 'Flick.Contract.Examples.consume_inhabited' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Examples.consume_inhabited
+
+/-- info: 'Flick.Contract.Examples.nobody_vacuous' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Examples.nobody_vacuous
+
+/-- info: 'Flick.Contract.Examples.nobody_never' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Examples.nobody_never

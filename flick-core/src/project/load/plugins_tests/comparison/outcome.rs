@@ -81,6 +81,37 @@ fn a_pair_without_clauses_is_compared_on_every_input() {
 }
 
 #[test]
+fn helpers_that_swap_their_bodies_change_what_calls_them() {
+    let main = |a: &str, b: &str, calls: &str| {
+        let helpers = [function("a", a), function("b", b)].concat();
+        format!("{helpers}{}", function("f", &format!("{calls} n")))
+    };
+    let (kept, cut) = ("n", "if n < 7 then n else 7");
+    let old = main(kept, cut, "a");
+    // `f` is the same text, and so are the names it reaches
+    let swapped = of(&old, &main(cut, kept, "a"));
+    let refuted = Some([Proved, Proved, Proved, Refuted]);
+    assert_eq!(said(&swapped), (Changed, Some(Reason::Body), refuted));
+    let Some(Witness { arguments, shows }) = &swapped.witness else {
+        panic!("{swapped:?}");
+    };
+    let [(name, Value::Int(n))] = &arguments[..] else {
+        panic!("{swapped:?}");
+    };
+    assert!(name == "n" && 7 < *n, "{swapped:?}");
+    let (baseline, candidate) = (gives(*n), gives(7));
+    let shown = Shows::Behavior {
+        baseline,
+        candidate,
+    };
+    assert_eq!(*shows, shown);
+
+    // where `f` follows the body to its new name, the value is the same
+    let followed = of(&old, &main(cut, kept, "b"));
+    assert_eq!(said(&followed), (Preserved, None, Some([Proved; 4])));
+}
+
+#[test]
 fn a_refuted_contract_stops_the_other_obligations() {
     let stopped = |own| Some([own, NotChecked, NotChecked, NotChecked]);
     let f = |clauses: &[&str], body: &str| contracted("f", clauses, body);

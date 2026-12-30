@@ -631,7 +631,11 @@ signature and golden certificates.
   `FormalCert/Gen/Revision.lean`, which `just formal-proofs` writes from five pairs that the
   compiler lowers and compares, has this of each, and refuses a statement with the sides swapped,
   one without a clause, and a certificate of another obligation; a test of `flick-core` fails when
-  it is stale. Nothing is said of a witness. A term does not carry the types of
+  it is stale. Whether the old contract allows any arguments is asked apart, for of one that allows
+  none `compared` says nothing (`says_nothing`, `Inhabited.lean`): `Inhabited.of_allowed` shows
+  that it does from arguments that meet the clauses, as `FormalCert/Revision.lean` has them for the
+  five pairs, and `not_inhabited_of_never` and `not_inhabited_of_vacuous` that it does not, from an
+  accepted certificate. Nothing is said of the other witnesses. A term does not carry the types of
   its parts, which the compiler compares too. There is one body for each name: the clauses of
   `@native`, and which of them a target takes, are outside the model, and in the standard
   library the compiler compares them all, so more than the model and never less. Host files,
