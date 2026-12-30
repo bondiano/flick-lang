@@ -12,6 +12,11 @@ break programs.
   instead of 6.0 s. Debug builds, the REPL and the browser still pass
   dictionaries. See
   [what runs as native code](docs/src/content/docs/handbook/vm-tiers.md#what-runs-as-native-code-and-what-stays-interpreted).
+- On the VM, `==` on constructors without fields, as in `color == Red`, no longer
+  makes texts of their names: it is 3 times faster interpreted and 8 times in
+  native code. Native code makes the object of a text or `BigInt` literal at most
+  twice in a call: a loop that puts records with a literal into a list takes 27 ns
+  for each instead of 47.
 - Native code of the VM runs the arms of operations declared without `control`
   itself: a loop that performs a million of them takes 0.36 s instead of 0.80 s,
   and 0.15 s instead of 1.28 s with the state in a `Ref`. It installs handlers
@@ -161,9 +166,9 @@ break programs.
   them is a `Ref`. 10,000 rows are 25 objects in all and were 20,025. Native
   code reads and changes the fields in the list: a pass that changes a field of
   each row and sums them up is twice as fast, and a loop that reads a field of an
-  item found by `List.at` 1.7 times. `List.set` with a new record and `List.sort`
-  of such a list are 1.2 times slower, and interpreted code that goes through one
-  up to 1.2 times.
+  item found by `List.at` 1.7 times. Sorting 10,000 rows by a field is 1.5 times
+  faster, and they take 0.8 MB instead of 1.2. `List.set` with a new record is 1.25
+  times slower, and interpreted code that goes through such a list up to 1.2 times.
 - On the VM, native code calls a function that `List.fold_left`, `List.map` and
   the like are given directly when it is known there, with both arguments at
   once in a fold. A fold over numbers is 2.9 times faster. A call with an `if`

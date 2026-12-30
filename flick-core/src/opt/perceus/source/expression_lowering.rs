@@ -122,11 +122,7 @@ impl Lower<'_> {
             }
             ExprKind::Binary(op, left, right) => {
                 let (left, right) = match (op, constructor(left), constructor(right)) {
-                    (BinOp::Same | BinOp::NotSame, Some(left), Some(right))
-                        if self.direct.active() =>
-                    {
-                        (left, right)
-                    }
+                    (BinOp::Same | BinOp::NotSame, Some(left), Some(right)) => (left, right),
                     _ => (&**left, &**right),
                 };
                 let left = self.expr(left, env, block)?;
@@ -411,8 +407,8 @@ impl Lower<'_> {
     }
 }
 
-/// The constructor without fields whose tag `operand` reads: a marked function
-/// compares the values, as the text of a tag takes memory. Only the comparison
+/// The constructor without fields whose tag `operand` reads. Memory IR compares
+/// the values, as the text of a tag takes memory. Only the comparison
 /// the compiler writes for constructors reads a tag without a type of its own;
 /// a field that a program calls `_tag` has one.
 fn constructor(operand: &Expr) -> Option<&Expr> {

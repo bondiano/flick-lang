@@ -69,8 +69,10 @@ pub(crate) const GL_LAST: u32 = 15;
 /// What runs in the place of the handler, and what it gets instead of a continuation.
 pub(crate) const GL_ANSWER: u32 = 16;
 pub(crate) const GL_ARGUMENT: u32 = 17;
+/// The number of the running call in the upper half.
+pub(crate) const GL_CALL: u32 = 18;
 /// The globals of the program, then the caches.
-pub(crate) const GL_CACHE_BASE: u32 = 18;
+pub(crate) const GL_CACHE_BASE: u32 = 19;
 
 pub(crate) const fn mem0(offset: u64, align: u32) -> MemArg {
     MemArg {

@@ -117,6 +117,7 @@ pub(super) fn globals(program_globals: usize, end: u32) -> GlobalSection {
     add(ValType::I32, &ConstExpr::i32_const(0)); // GL_LAST
     add(ValType::I64, &ConstExpr::i64_const(0)); // GL_ANSWER
     add(ValType::I64, &ConstExpr::i64_const(0)); // GL_ARGUMENT
+    add(ValType::I64, &ConstExpr::i64_const(0)); // GL_CALL
     for _ in 0..program_globals {
         add(
             ValType::I64,
