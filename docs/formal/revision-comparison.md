@@ -185,9 +185,15 @@ With `--diagnostics json` the same is one event of the stream on standard error:
 {
   "schema-version": 1,
   "type": "comparison",
+  "compiler": "0.5.0",
   "domain": "PureTotalV2",
   "baseline": { "revision": "v0.5.0", "commit": "0ee625f798c19b1f82dc078fc5f278df90a5c0ad" },
-  "candidate": { "dirty": true },
+  "candidate": {
+    "commit": "3b52d0ed9e898ad1810349c505a706b4506f6313",
+    "dirty": true,
+    "digest": "sha256:af043b9036e638a2c666ae8e0bdd4572936fc0e0de7eb5f5966bda52266cbde0"
+  },
+  "scope": { "project": ".", "paths": ["src/App/Inventory.fl"] },
   "outcome": "changed",
   "selected": 8,
   "counts": { "unchanged": 3, "preserved": 1, "changed": 2, "incomplete": 1, "added": 1 },
@@ -217,6 +223,11 @@ With `--diagnostics json` the same is one event of the stream on standard error:
 }
 ```
 
+- **What was compared.** Two reports are of the same comparison when `compiler`, `domain`, `baseline.commit`, `candidate.digest` and `scope` are the same. A reader that wants a report on a certain commit asks for its hash in `candidate.commit` and for `dirty` to be `false`.
+  - `candidate.commit` is the commit checked out in the working tree, and is missing where there is none. `dirty` says that the repository has a change which that commit lacks, also a file git does not track.
+  - `candidate.digest` is of the files the comparison read: the manifest, the lock file, all modules of the project, those they reach in the repository, and the files of the host that a binding names by a relative path. It is the same for the same files in another directory or commit. For the standard library it has the texts of its modules, and a package that Flick fetched stands in the lock file by its hash. A file that only a plugin reads (`fs-read`) is not in it.
+  - `scope.project` is the directory of the project from the top of the repository, `.` for the top itself, and `scope.paths` has the paths of the command from the project, none for the whole project.
+  - `domain` names the rules of the proofs: a certificate carries the name and the checker refuses another. A corrected rule may keep it, so `compiler`, the version of Flick, is needed beside it.
 - `unchanged` functions are counted and not listed.
 - The diagnostics of a revision with an error come before the report.
 - Arguments have the names of the working tree; those of `own` have the names of the revision that does not meet its contract.

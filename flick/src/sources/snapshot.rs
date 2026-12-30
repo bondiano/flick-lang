@@ -6,6 +6,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{PoisonError, RwLock};
 use std::{fs, io};
 
+use flick_core::project::store::store_dir;
+use sha2::{Digest, Sha256};
+
+use crate::command::slashed;
+use crate::{builtins, fetch, stdlib};
+
 #[derive(Default)]
 pub(super) struct Snapshot {
     reads: RwLock<BTreeMap<PathBuf, Observation>>,
@@ -50,6 +56,32 @@ impl Snapshot {
                 }
                 _ => false,
             })
+    }
+
+    /// A hash of the files read, each by its path from `top`. The library and
+    /// the packages of the run are elsewhere on each machine: the texts of the
+    /// built-in modules stand for one, the hashes of the lock file for others.
+    pub(super) fn digest(&self, top: &Path) -> String {
+        let (store, std) = (store_dir(), stdlib::std_dir());
+        let within = |path: &Path, dir: &Option<PathBuf>| {
+            dir.as_ref().is_some_and(|dir| path.starts_with(dir))
+        };
+        let mut hash = Sha256::new();
+        hash.update(builtins::implicit_hash());
+        let reads = self.reads.read().unwrap_or_else(PoisonError::into_inner);
+        for (path, read) in reads.iter() {
+            let Observation::Bytes(bytes) = read else {
+                continue;
+            };
+            let inside = path.strip_prefix(top).ok();
+            if within(path, &store) || inside.is_none() && within(path, &std) {
+                continue;
+            }
+            hash.update(slashed(inside.unwrap_or(path)));
+            hash.update([0]);
+            hash.update(Sha256::digest(bytes));
+        }
+        format!("sha256:{}", fetch::hex(&hash.finalize()))
     }
 }
 

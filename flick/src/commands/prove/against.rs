@@ -1,6 +1,7 @@
 //! `flick prove --against <rev>`: the functions of a commit beside those of
 //! the working tree, each checked as a project of its own.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -9,14 +10,14 @@ use flick_core::project::comparison::{Outcome as Compared, Revision, compare};
 use flick_core::project::{self, Definitions, Project};
 use flick_core::source::SourceMap;
 
-use super::comparison::Comparison;
+use super::comparison::{Candidate, Comparison, Scope};
 use crate::args::{DiagnosticsFormat, GlobalArguments};
 use crate::builtins;
 use crate::command::{Outcome, finish};
 use crate::commands::run::find_project;
 use crate::commands::select;
 use crate::report;
-use crate::revision::{Baseline, changed, working_tree};
+use crate::revision::{Baseline, changed, head, working_tree};
 use crate::sources::FsHost;
 
 /// A commit, read once, which each state of the working tree is compared with.
@@ -60,8 +61,20 @@ impl<'a> Against<'a> {
     fn compared(&self) -> Result<ExitCode, Outcome> {
         let project = project(self.global)?;
         let paths = self.selection(&project)?;
-        let dirty = changed(&project.root)?;
-        let new = working_tree(&project.root, load);
+        let depth = self.baseline.path().components().count();
+        let top = project.root.ancestors().nth(depth).unwrap_or(&project.root);
+        let state = Cell::new(None);
+        let new = working_tree(&project.root, |host, root| {
+            let loaded = load(host, root);
+            // before the files are looked at again, so that it is of the same
+            state.set(Some(changed(root).map(|dirty| Candidate {
+                commit: head(root),
+                dirty,
+                digest: host.digest(top),
+            })));
+            loaded
+        });
+        let candidate = state.take().expect("the working tree is read")?;
         #[cfg(feature = "wasm-backends")]
         let isolated = self.baseline.isolated(&project);
         #[cfg(not(feature = "wasm-backends"))]
@@ -69,14 +82,15 @@ impl<'a> Against<'a> {
 
         let sides = [&self.old, &new].map(|side| side.as_ref().ok());
         let selected = sides.map(|side| side.map_or_else(Vec::new, |s| s.selected(&paths)));
-        let [old, candidate] = [0, 1].map(|side| Revision {
+        let [old, new_revision] = [0, 1].map(|side| Revision {
             definitions: sides[side].map(|s| &s.definitions),
             selected: &selected[side],
         });
         let comparison = Comparison::new(
             (self.baseline.revision(), self.baseline.commit()),
-            dirty,
-            compare(old, candidate, isolated),
+            candidate,
+            Scope::new(self.baseline.path(), &paths),
+            compare(old, new_revision, isolated),
             sides.map(|side| side.map(|s| &s.sources)),
         );
         for broken in [&self.old, &new]

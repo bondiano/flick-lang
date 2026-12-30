@@ -98,6 +98,11 @@ impl Baseline {
         same_packages(&self.tree(), &self.path, &project.root, &manifests)
     }
 
+    /// The path of the project from the top of the repository.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// The files of the commit.
     fn tree(&self) -> PathBuf {
         self.scratch.path().join("tree")
@@ -215,6 +220,11 @@ fn same_packages(tree: &Path, path: &Path, root: &Path, manifests: &[String]) ->
             let old = tree.join(path);
             (locks(&old).iter().chain(&locks(new))).all(|name| same(&old, new, name))
         })
+}
+
+/// The commit that is checked out in the repository around `dir`, if any.
+pub fn head(dir: &Path) -> Option<String> {
+    commit_of(dir, "HEAD").ok()
 }
 
 /// Whether the repository around `dir` has a change its commit does not have,
