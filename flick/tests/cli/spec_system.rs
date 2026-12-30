@@ -85,7 +85,7 @@ spec Rules for Upload {
         "module Shop.Named exposing ()\n",
     )
     .expect("write");
-    let mut why_not = |idle: &str, why: &str| {
+    let why_not = |idle: &str, why: &str| {
         fs::write(dir.join("src/Shop/Idle.fl"), idle).expect("write");
         let said = spec(&dir, &["verify"], 1);
         assert!(said.contains(&format!("cannot check {why}")), "{said}");

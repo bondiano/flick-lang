@@ -105,6 +105,33 @@ fn title(spec: &FoundSpec) -> String {
     format!("{} in {}", named(&spec.value.name), spec.value.module)
 }
 
+/// The rules of a block say nothing of a machine that shows or does
+/// something else, or takes other completions.
+fn of_block(
+    reader: &mut Reader<'_>,
+    spec: &FoundSpec,
+    found: &FoundMachine,
+    machine: &Machine,
+) -> Result<(), String> {
+    let [own, of_block] = [&spec.value, &found.value].map(|v| (&*v.code, &*v.name));
+    if !same_model(reader, own, of_block) {
+        return Err(format!(
+            "a machine made from the `machine` block of `{}`: only the one that the block gives has rules to read",
+            found.value.module
+        ));
+    }
+    let types = declared(reader, own.0, own.1);
+    match types.as_ref().and_then(|(types, _)| types.get(3)) {
+        Some(of) if matches!(**of, IrType::Named { .. }) && *of != machine.completion => {
+            Err(format!(
+                "completions of the type `{of}`: those of the machine have the type `{}`",
+                machine.completion
+            ))
+        }
+        _ => Ok(()),
+    }
+}
+
 impl<'a> Report<'a> {
     fn new(compilation: &'a Compilation, sources: &'a SourceMap, names: &[String]) -> Self {
         let code = Descriptions::new(&compilation.modules);
@@ -169,39 +196,9 @@ impl<'a> Report<'a> {
                 ));
             }
             Some(_) => {}
-            None => self
-                .of_block(reader, spec, found, machine)
-                .map_err(refused)?,
+            None => of_block(reader, spec, found, machine).map_err(refused)?,
         }
         Ok((found, machine, known))
-    }
-
-    /// The rules of a block say nothing of a machine that shows or does
-    /// something else, or takes other completions.
-    fn of_block(
-        &self,
-        reader: &mut Reader<'_>,
-        spec: &FoundSpec,
-        found: &FoundMachine,
-        machine: &Machine,
-    ) -> Result<(), String> {
-        let [own, of_block] = [&spec.value, &found.value].map(|v| (&*v.code, &*v.name));
-        if !same_model(reader, own, of_block) {
-            return Err(format!(
-                "a machine made from the `machine` block of `{}`: only the one that the block gives has rules to read",
-                found.value.module
-            ));
-        }
-        let types = declared(reader, own.0, own.1);
-        match types.as_ref().and_then(|(types, _)| types.get(3)) {
-            Some(of) if matches!(**of, IrType::Named { .. }) && *of != machine.completion => {
-                Err(format!(
-                    "completions of the type `{of}`: those of the machine have the type `{}`",
-                    machine.completion
-                ))
-            }
-            _ => Ok(()),
-        }
     }
 
     /// Whether every rule of the machines can be checked.
