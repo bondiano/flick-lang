@@ -59,7 +59,7 @@ fn checked<T>(
     let found = search(Explored::Machine(machine), &mut reader, &spec);
     let records = (spec.properties.iter().enumerate())
         .map(|(i, property)| Record {
-            claim: Claim::new((about.clone(), None), &of, property, &mut reader),
+            claim: Claim::new((about.clone(), None), (&of, &spec), property, &mut reader),
             evidence: Evidence::new(Explored::Machine(machine), &mut reader, &spec, &found, i),
             at: None,
         })
@@ -210,8 +210,13 @@ fn replays(change: impl Fn(&mut Value)) -> bool {
         change(&mut file["records"][1]["evidence"]["steps"][0]);
         let report = Report::read(&file.to_string()).expect("a report");
         let evidence = &report.records[1].evidence;
-        (evidence.replays(Explored::Machine(machine), reader, &spec.properties[1]))
-            .expect("a counterexample")
+        (evidence.replays(
+            Explored::Machine(machine),
+            reader,
+            spec,
+            &spec.properties[1],
+        ))
+        .expect("a counterexample")
     })
 }
 
@@ -240,6 +245,7 @@ fn a_replay_shows_a_witness_that_is_not_true() {
         (report.records[1].evidence).replays(
             Explored::Machine(machine),
             reader,
+            spec,
             &spec.properties[0],
         )
     });

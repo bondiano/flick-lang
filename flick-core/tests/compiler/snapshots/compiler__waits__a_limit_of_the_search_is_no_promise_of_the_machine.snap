@@ -1,0 +1,14 @@
+---
+source: flick-core/tests/compiler/waits.rs
+expression: "said.join(\"\\n\")"
+---
+max_depth 1: opened: inconclusive: a run may go on after `max_depth`, and where it comes to is not known
+max_states 2: opened: inconclusive: the machine has more than 2 states: raise `max_states`
+max_depth 1: sent: [] then [] for ever; Send Turns.First Never
+max_depth 0: sent: [] then [] for ever; 
+max_depth 1: end: inconclusive: a run may go on after `max_depth`, and where it comes to is not known
+Dim _ of : sent: inconclusive: with the values that were tried a run never comes there, but another one may let what is fair happen
+Dim _ of Dim.by = [1]: sent: inconclusive: with the values that were tried a run never comes there, but another one may let what is fair happen
+Dim _ of Dim.by = [1, 7]: sent: CheckedWithinBounds
+Dim { by = 8 } of Dim.by = [1, 7]: sent: error: no input that was tried is `Dim { by = 8 }` of `fairness`
+Report of Dim.by = [1]: sent: [] then [Report] for ever; Report Taken(1)

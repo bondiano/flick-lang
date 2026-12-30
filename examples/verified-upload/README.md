@@ -6,8 +6,10 @@ itself does not know what arrives when: an answer can come late, twice or never.
 `Shop.Client` puts the machine among the parts it works with, as one system: the
 client, the one that stores the upload, and what is on its way between them. Each
 thing that may happen is an action. `Shop.Rules` says what must hold in whatever
-order they happen. The spec `FaultyClient` has the same rule for a client that
-does not look at which attempt an answer is of.
+order they happen, and that a client in doubt learns what became of its upload.
+The spec `FaultyClient` has the first rule for a client that does not look at
+which attempt an answer is of. `SilentStore` has the second one without the
+promise that somebody looks.
 
 Run this from the directory:
 
@@ -15,9 +17,9 @@ Run this from the directory:
 flick spec verify
 ```
 
-The first client keeps the rule in all of its 26 states. For the other one, the
-command shows the five actions that leave two commits open at once, and its exit
-code is 1.
+The first client keeps both rules in all of its 26 states. For the other one, the
+command shows the five actions that leave two commits open at once. Without the
+promise it shows a client that waits for ever. The exit code is 1.
 
 [Specs of state machines](https://flick-lang.dev/reference/machine-spec/#a-machine-among-others)
 describes systems and what a search of one shows.

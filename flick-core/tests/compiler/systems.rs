@@ -14,14 +14,14 @@ fn example(source: &str) -> String {
     source.replace("Shop.", "App.")
 }
 
-fn client() -> [(&'static str, String); 2] {
+pub fn client() -> [(&'static str, String); 2] {
     let upload = include_str!("../../../examples/verified-upload/src/Shop/Upload.fl");
     let client = include_str!("../../../examples/verified-upload/src/Shop/Client.fl");
     [("Upload", example(upload)), ("Client", example(client))]
 }
 
 /// What each scenario and each property of the rules comes to.
-fn checked(modules: &[(&str, String)], rules: &str) -> String {
+pub fn checked(modules: &[(&str, String)], rules: &str) -> String {
     let modules: Vec<_> = modules
         .iter()
         .map(|(name, text)| (*name, &**text))

@@ -18,8 +18,9 @@ use flick_spec::{Channel, Decision, Machine, Reader, Term};
 use serde::{Deserialize, Serialize};
 
 use crate::explored::Explored;
-use crate::record::{Evidence, Tool, steps};
+use crate::record::{Evidence, Tool};
 use crate::scenario::{Answer, Occurrence, awaits};
+use crate::steps::walk;
 use crate::value::{refusal, shown};
 
 pub use file::{Decided, FORMAT, Input, Line, Model, Said, Start, Trace, VERSION};
@@ -153,8 +154,8 @@ impl Checked {
                     adapter,
                     seen,
                     difference: difference.clone(),
-                    steps: steps(Explored::Machine(machine), &mut Reader::new([]), &way)
-                        .unwrap_or_default(),
+                    steps: walk(Explored::Machine(machine), &mut Reader::new([]), &way)
+                        .map_or_else(Vec::new, |walk| walk.steps),
                 }
             }
             Verdict::Broken { .. } => return None,

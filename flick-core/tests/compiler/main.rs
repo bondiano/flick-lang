@@ -38,3 +38,5 @@ pub mod systems;
 pub mod traces;
 pub mod vm_graphics;
 pub mod vm_graphics_commands;
+#[cfg(feature = "native-project")]
+pub mod waits;

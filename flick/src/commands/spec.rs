@@ -10,8 +10,8 @@ use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::project::{Compilation, Descriptions, FoundMachine, FoundSpec, TargetOverride};
 use flick_core::source::SourceMap;
 use flick_explore::{
-    Explored, Finding, Occurrence, Property, Rule, Run, Search, Shown, Spec, Verdict, run, search,
-    spec as read,
+    Explored, Finding, How, Occurrence, Property, Rule, Run, Search, Shown, Spec, Verdict, Wait,
+    run, search, spec as read,
 };
 use flick_spec::{Machine, Place, Reader, Unsupported, declared};
 
@@ -250,7 +250,7 @@ impl<'a> Report<'a> {
                 }
             };
             if spec.properties.is_empty() {
-                println!("  no `invariant` to check");
+                println!("  no `invariant` or `temporal` to check");
                 continue;
             }
             let found = search(Explored::of(machine, &spec), &mut reader, &spec);
@@ -275,6 +275,14 @@ impl<'a> Report<'a> {
             Finding::Inconclusive(why) => ("unknown", Some(why.clone())),
             Finding::Unsupported(why) => ("unknown", Some(self.say(why, &property.at))),
             Finding::Error(why) => ("error", Some(why.clone())),
+            Finding::Vacuous => {
+                let why = "no state that was reached is one that it starts in";
+                ("vacuous", Some(why.to_owned()))
+            }
+            Finding::Waits(_) => {
+                let what = "a run never comes there";
+                ("FAIL", Some(format!("{}{what}", self.place(&property.at))))
+            }
             Finding::Counterexample(way) => {
                 let place = self.place(&property.at);
                 let last = way.last().map_or_else(
@@ -292,8 +300,13 @@ impl<'a> Report<'a> {
         if let Some(why) = why {
             println!("        {why}");
         }
-        if let Finding::Counterexample(way) = finding {
-            steps(way);
+        match finding {
+            Finding::Counterexample(way) => steps(way),
+            Finding::Waits(wait) => {
+                steps(&wait.way);
+                goes_on(wait);
+            }
+            _ => {}
         }
     }
 
@@ -345,6 +358,25 @@ const fn meets(required: Required, finding: &Finding) -> bool {
 fn steps(way: &[Occurrence]) {
     for (i, step) in way.iter().enumerate() {
         println!("        {}. {step}", i + 1);
+    }
+}
+
+/// What a run does for ever, and why it puts off nothing that is fair.
+fn goes_on(wait: &Wait) {
+    let last = wait.way.len();
+    match wait.again + 1 {
+        n if n > last => println!("        and nothing more happens"),
+        n if n == last => println!("        and {n} again and again"),
+        n => println!("        and {n} to {last} again and again"),
+    }
+    for fair in &wait.fair {
+        let action = &fair.action;
+        match fair.how {
+            How::Taken(step) => println!("        `{action}` is step {step}"),
+            How::NotAfter(0) => println!("        `{action}` cannot happen at the start"),
+            How::NotAfter(step) => println!("        `{action}` cannot happen after {step}"),
+            How::Never => println!("        `{action}` cannot happen in any of these states"),
+        }
     }
 }
 

@@ -29,18 +29,30 @@ pub fn findings(
                 // the same decisions once more, and not without the last
                 let evidence = Evidence::new(model, reader, spec, &found, i);
                 let leads = !matches!(property.rule, Rule::GoesOn);
-                let replays = evidence.replays(model, reader, property);
+                let replays = evidence.replays(model, reader, spec, property);
                 assert_eq!(replays, leads.then_some(true));
                 if leads
                     && let Evidence::Counterexample { mut steps } = evidence
                     && steps.pop().is_some()
                 {
                     let shorter = Evidence::Counterexample { steps };
-                    assert_eq!(shorter.replays(model, reader, property), Some(false));
+                    assert_eq!(shorter.replays(model, reader, spec, property), Some(false));
                 }
                 way.iter().fold("does not hold".to_owned(), |text, step| {
                     format!("{text}\n  {step}")
                 })
+            }
+            Finding::Waits(wait) => {
+                let evidence = Evidence::new(model, reader, spec, &found, i);
+                let replays = evidence.replays(model, reader, spec, property);
+                assert_eq!(replays, Some(true));
+                let steps = (wait.way.iter()).map(|step| step.input.to_string());
+                let (steps, again) = (steps.collect::<Vec<_>>(), wait.again);
+                let fair: Vec<_> = (wait.fair.iter())
+                    .map(|met| format!("{} {:?}", met.action, met.how))
+                    .collect();
+                let (once, over) = (steps[..again].join(", "), steps[again..].join(", "));
+                format!("[{once}] then [{over}] for ever; {}", fair.join(", "))
             }
             Finding::Inconclusive(why) => format!("inconclusive: {why}"),
             Finding::Error(why) => format!("error: {why}"),

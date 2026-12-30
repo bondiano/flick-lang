@@ -60,6 +60,19 @@ pub fn inputs(model: Explored<'_>, domains: &[Domain]) -> Inputs {
 }
 
 impl Inputs {
+    /// Whether every input with this constructor is among them.
+    pub fn has_all(&self, con: &str) -> bool {
+        let part = self.given.iter().filter(|given| !given.complete);
+        let mut open = part.map(|given| &given.field).chain(&self.missing);
+        !open.any(|field| field.split('.').next() == Some(con))
+    }
+
+    /// Whether every input like those that `is` holds for is among them.
+    pub fn has_all_like(&self, is: &[bool]) -> bool {
+        let mut like = self.all.iter().zip(is).filter(|(_, is)| **is);
+        like.all(|((_, input), _)| matches!(input, Term::Con(con, _) if self.has_all(&con.name)))
+    }
+
     /// The values of one field of the constructor `input`: a record whose
     /// fields the spec may give one by one, or all of a type.
     fn values(

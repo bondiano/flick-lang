@@ -11,7 +11,8 @@ pub enum SpecCommand {
     Check(SpecArguments),
     /// Run the scenarios of the specs.
     Test(SpecArguments),
-    /// Search the states of the machines for one that breaks an `invariant`.
+    /// Search the machines for a state that breaks an `invariant` or a run that
+    /// breaks a `temporal` condition.
     Verify(VerifyArguments),
     /// Check what a program recorded of its own run against its machine.
     Trace(TraceArguments),
@@ -32,7 +33,7 @@ pub struct SpecArguments {
 pub struct VerifyArguments {
     #[command(flatten)]
     pub specs: SpecArguments,
-    /// What each `invariant` needs to pass.
+    /// What each condition needs to pass.
     #[arg(long, value_enum, default_value_t = Required::Bounded)]
     pub require: Required,
     /// Print what was found as JSON, for `flick spec replay` and other tools.

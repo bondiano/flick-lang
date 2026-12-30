@@ -2,4 +2,4 @@
 source: plugins/machine/tests/spec.rs
 expression: "errors(\"  invariant \\\"a\\\" on state = true\\n  invariant \\\"a\\\" on state = true\")"
 ---
-refused `"a"`: the spec already has invariant "a"
+refused `"a"`: the spec already has a condition "a"

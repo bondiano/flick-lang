@@ -1,0 +1,51 @@
+/// What a spec says of runs is checked against the types of its machine, and
+/// a mistake is shown where it stands.
+module App.Rules exposing (..)
+
+import App.Upload as Upload
+import Machine.Spec exposing (plugin spec)
+
+service Clock =
+  now : Unit -> Int
+
+spec Right for Upload {
+  temporal "sealed bytes are sent" =
+    phase Sealed leads_to (state.bytes == 0 or phase Publishing or phase Published)
+  fairness weak Publish
+  fairness strong Append { count = 1 }
+  explore bounded { event_domain Append.count = [1] }
+}
+
+spec Phases for Upload {
+  temporal "a state that is none" = eventually phase Publishd
+//                                                   ^^^^^^^^ FLICK-R004 does not export `Publishd`
+}
+
+spec Payload for Upload {
+  temporal "a field that is not shown" = always state.secret == 0
+//                                              ^^^^^^^^^^^^ FLICK-T003 has no field `secret`
+}
+
+spec Effects for Upload {
+  temporal "a condition that asks the time" = state.bytes > Clock.now () leads_to phase Sealed
+//                                                          ^^^^^^^^^^^^ FLICK-E001 requires service `Clock`
+}
+
+spec Name for Upload {
+  fairness weak Publsh
+//              ^^^^^^ FLICK-R004 does not export `Publsh`
+//              ^^^^^^ FLICK-T001 does not export constructor `Publsh`
+}
+
+/// `Append _` is any of them, and `Append { count = 1 }` is one.
+spec Values for Upload {
+  fairness weak Append
+//              ^^^^^^ FLICK-T018 takes 1 argument(s), but the pattern gives 0
+}
+
+/// An outcome comes when it comes: a system says who gives it.
+spec Outcome for Upload {
+  fairness strong Upload.Confirmed
+//                ^^^^^^^^^^^^^^^^ FLICK-R004 does not export `Confirmed`
+//                ^^^^^^^^^^^^^^^^ FLICK-T001 does not export constructor `Confirmed`
+}

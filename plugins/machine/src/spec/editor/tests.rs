@@ -92,17 +92,64 @@ fn a_line_is_offered_the_words_that_fit() {
 #[test]
 fn a_block_is_offered_its_clauses() {
     for (place, text, expected) in [
-        ("SCENARIO", "^", "explore invariant scenario"),
-        ("SCENARIO", "inv^", "explore invariant scenario"),
+        (
+            "SCENARIO",
+            "^",
+            "explore fairness invariant scenario temporal",
+        ),
+        (
+            "SCENARIO",
+            "inv^",
+            "explore fairness invariant scenario temporal",
+        ),
         // a system is named before anything else
         (
             "for Door {",
             "for Door {\n  ^",
-            "adapter explore invariant scenario",
+            "adapter explore fairness invariant scenario temporal",
         ),
         ("for Door {", "for Door {\n  adapter ^", ""),
         ("SCENARIO", "invariant \"one\" ^", "on"),
         ("SCENARIO", "explore ^", "bounded"),
+        ("SCENARIO", "temporal \"one\" ^", ""),
+        (
+            "SCENARIO",
+            "temporal \"one\" = ^",
+            "always eventually phase",
+        ),
+        ("SCENARIO", "temporal \"one\" = always ^", "phase"),
+        ("SCENARIO", "temporal \"one\" = phase ^", ""),
+        ("SCENARIO", "temporal \"one\" = phase Open ^", "leads_to or"),
+        ("SCENARIO", "temporal \"one\" = always phase Open ^", "or"),
+        // the user's own code, and what may follow it
+        ("SCENARIO", "temporal \"one\" = state.opened > ^", ""),
+        (
+            "SCENARIO",
+            "temporal \"one\" = state.opened > 1 ^",
+            "leads_to or",
+        ),
+        (
+            "SCENARIO",
+            "temporal \"one\" = phase Open leads_to\n    ^",
+            "phase",
+        ),
+        (
+            "SCENARIO",
+            "temporal \"one\" = phase Open leads_to phase Closed ^",
+            "or",
+        ),
+        (
+            "SCENARIO",
+            "temporal \"one\" = phase Open leads_to (^",
+            "phase",
+        ),
+        (
+            "SCENARIO",
+            "temporal \"one\" = phase Open leads_to (phase Closed ^",
+            "or",
+        ),
+        ("SCENARIO", "fairness ^", "strong weak"),
+        ("SCENARIO", "fairness weak ^", ""),
         ("SCENARIO", "scenario ^", ""),
         ("LIMIT", "^", "event_domain max_depth max_states"),
         ("LIMIT", "max_states ^", ""),
@@ -139,13 +186,16 @@ fn the_words_of_the_block_are_keywords() {
     complete first Heard expect rejected Unhandled
     expect state.phase == commands
     expect phase Closed^
-  }";
+  }
+  temporal \"two\" = state.opened > 1 leads_to (phase Closed or not state.always)
+  temporal \"three\" = eventually phase Open
+  fairness strong Push";
     let (block, _) = block("SCENARIO", scenario);
     let words: Vec<&str> = (highlight(&block).iter())
         .map(|h| block.text_of(h.span))
         .collect();
     assert_eq!(
         words.join(" "),
-        "for scenario start expect commands as scenario start send expect rejected Denied expect commands as complete expect rejected Unhandled expect expect phase invariant on explore bounded max_depth"
+        "for scenario start expect commands as scenario start send expect rejected Denied expect commands as complete expect rejected Unhandled expect expect phase temporal leads_to phase or temporal eventually phase fairness strong invariant on explore bounded max_depth"
     );
 }

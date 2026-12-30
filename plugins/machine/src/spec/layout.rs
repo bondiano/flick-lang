@@ -1,8 +1,9 @@
 //! The layout of a spec: a clause a line, a step a line, blank lines where
 //! they were.
 
-use flick_plugin::{Block, HoleKind, Piece};
+use flick_plugin::{Block, HoleKind, Piece, Span};
 
+use super::temporal::{Formula, Side, Way};
 use super::{Clause, Limit, Reason, Refused, Spec, Step, Value};
 use crate::layout::Layout;
 
@@ -51,14 +52,26 @@ pub fn pieces(block: &Block, spec: &Spec) -> Vec<Piece> {
                     layout.hole(HoleKind::Pat, *param);
                 }
                 layout.text(" =");
-                // a condition on a line of its own stays there
-                let start = block.text[..holds.start as usize].trim_end_matches([' ', '\t']);
-                if start.ends_with('\n') {
-                    layout.out.extend([Piece::Indent, Piece::Line]);
-                    layout.bare(HoleKind::Expr, *holds);
-                    layout.out.push(Piece::Dedent);
+                layout.after(*holds, |layout| layout.bare(HoleKind::Expr, *holds));
+            }
+            Clause::Temporal { name, formula } => {
+                layout.text("temporal");
+                layout.hole(HoleKind::Expr, *name);
+                layout.text(" =");
+                layout.formula(formula);
+            }
+            Clause::Fairness { strong, action } => {
+                layout.text(if *strong {
+                    "fairness strong "
                 } else {
-                    layout.hole(HoleKind::Expr, *holds);
+                    "fairness weak "
+                });
+                match action.con {
+                    Some(con) => layout.text(block.text_of(con.span)),
+                    None => layout.bare(HoleKind::Pat, action.whole),
+                }
+                for argument in &action.arguments {
+                    layout.hole(HoleKind::Pat, *argument);
                 }
             }
             Clause::Explore(limits) => {
@@ -82,6 +95,55 @@ impl Layout<'_> {
     fn closed(&mut self) {
         self.out.extend([Piece::Dedent, Piece::Line]);
         self.text("}");
+    }
+
+    /// What starts at `at`: after a space, or on a line of its own when it is
+    /// there.
+    fn after(&mut self, at: Span, write: impl FnOnce(&mut Self)) {
+        let start = self.block.text[..at.start as usize].trim_end_matches([' ', '\t']);
+        if start.ends_with('\n') {
+            self.out.extend([Piece::Indent, Piece::Line]);
+            write(self);
+            self.out.push(Piece::Dedent);
+        } else {
+            self.text(" ");
+            write(self);
+        }
+    }
+
+    fn formula(&mut self, formula: &Formula) {
+        match formula {
+            Formula::LeadsTo(from, to) => self.after(from.whole, |layout| {
+                layout.side(from);
+                layout.text(" leads_to");
+                layout.after(to.whole, |layout| layout.side(to));
+            }),
+            Formula::Always(side) | Formula::Eventually(side) => {
+                self.text(" ");
+                self.text(formula.sides().0);
+                self.after(side.whole, |layout| layout.side(side));
+            }
+        }
+    }
+
+    fn side(&mut self, side: &Side) {
+        for (i, way) in side.ways.iter().enumerate() {
+            if i > 0 {
+                self.text(" or ");
+            }
+            match way {
+                Way::Phase(phase) => {
+                    self.text("phase");
+                    self.value(phase);
+                }
+                Way::Such(holds, _) => self.bare(HoleKind::Expr, *holds),
+                Way::Any(side) => {
+                    self.text("(");
+                    self.side(side);
+                    self.text(")");
+                }
+            }
+        }
     }
 
     fn step(&mut self, step: &Step) {

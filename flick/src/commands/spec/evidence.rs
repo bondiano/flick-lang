@@ -143,7 +143,8 @@ impl Report<'_> {
 
 impl Known<'_> {
     fn claim(&self, property: &Property, reader: &mut Reader<'_>) -> Claim {
-        Claim::new(self.machines.clone(), &self.of, property, reader)
+        let of = (&self.of, &self.spec);
+        Claim::new(self.machines.clone(), of, property, reader)
     }
 
     /// Checks one record again. An error says what is not as it was.
@@ -153,15 +154,15 @@ impl Known<'_> {
             .position(|property| {
                 property.name == *name && property.rule.form() == record.claim.property.form
             })
-            .ok_or_else(|| "the spec has no such invariant".to_owned())?;
+            .ok_or_else(|| "the spec has no such condition".to_owned())?;
         let property = &self.spec.properties[i];
         if let Some(what) = record.claim.changed(&self.claim(property, reader)) {
             return Err(format!("{what} is not the one that was checked"));
         }
         let spec = &self.spec;
         let model = Explored::of(self.machine, spec);
-        if let Some(leads) = record.evidence.replays(model, reader, property) {
-            let why = "its steps do not lead to where the invariant does not hold";
+        if let Some(leads) = record.evidence.replays(model, reader, spec, property) {
+            let why = "its steps do not lead to where the condition does not hold";
             return if leads { Ok(()) } else { Err(why.into()) };
         }
         let found = (self.found).get_or_insert_with(|| search(model, reader, spec));

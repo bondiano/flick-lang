@@ -249,6 +249,87 @@ is a limit of the search, and the answer is then `unknown`.
 has a client that keeps its promise in 26 states, and one that takes an answer to
 an earlier attempt and breaks it after five actions.
 
+## What must happen in the end
+
+An invariant says that nothing bad happens. That something good happens at last
+is a `temporal` condition. It is of a whole run, which has no end: where the
+program does nothing more, the last state goes on for ever.
+
+```flick
+module App.LineEnds exposing (LineEnds)
+
+import App.Line as Line
+import App.Upload as Upload
+import Machine.Spec exposing (plugin spec)
+
+spec LineEnds for Upload {
+  adapter Line.line
+
+  temporal "an attempt ends" = phase Publishing leads_to phase Sealed
+  temporal "all attempts are made" = eventually state.issued == 2
+
+  fairness weak Publish
+  fairness weak Refused
+}
+```
+
+| Condition | Holds when |
+| - | - |
+| `always P` | every state is like `P`, as with an `invariant` |
+| `eventually P` | every run comes to a state like `P` |
+| `P leads_to Q` | after each state like `P` a run comes to one like `Q`, at once or later |
+
+`P` is `phase Sealed`, a condition on `state`, or several of them with `or`
+between them. The three do not stand in one another.
+
+### What is fair
+
+A program may stop anywhere: nobody clicks, and the server is silent. So a run
+may stop in any state, and little is certain to happen. A `fairness` clause is a
+promise that some action is not put off for ever:
+
+| Clause | The action happens when it can happen |
+| - | - |
+| `fairness weak Refused` | all the time from some state on |
+| `fairness strong Refused` | again and again, also with breaks |
+
+Without the second clause above, the answer may never come:
+
+```text
+LineEnds in App.LineEnds
+  FAIL      an attempt ends
+        src/App/LineEnds.fl:10:3: a run never comes there
+        1. Publish: Sealed { issued = 0 } -> Publishing { issued = 1 }, emits [Sent 1]
+        and nothing more happens
+        `Publish` cannot happen after 1
+```
+
+Each clause is a promise of its own. That an answer is delivered does not say that
+someone writes one. If both are actions, both need a clause.
+
+An action with values needs them in the clause. `fairness weak Send _` promises that
+some `Send` happens, and it may be the same one each time. `fairness weak Send 1`
+promises this one. A constructor among the values is one of your modules:
+`Send Wire.First`.
+
+An action happens when it changes the state or has commands. One that is taken
+and does neither is as if nothing happened, and one that is refused is no step of
+the run. A plain machine without `adapter` has only its events to name in a
+`fairness` clause. Results of commands belong to a system.
+
+### What was found
+
+The steps up to `and` happen once, and the rest is what goes on for ever:
+`nothing more happens`, or `3 to 5 again and again`. The lines after that say for
+each clause why the run keeps its promise.
+
+| Word | Means |
+| - | - |
+| `verified` | the search saw every run |
+| `bounded` | the same, with the values that `event_domain` gives |
+| `vacuous` | no state is like `P` of `P leads_to Q`, so the condition says nothing. It does not pass |
+| `unknown` | the search ended at `max_depth` or `max_states`, or it depends on a value that was not tried |
+
 ## Numbers
 
 The machine computes as the program does: its `Int` wraps at its limits. A
@@ -261,7 +342,7 @@ the machine has added past the largest `Int`.
 | Command | Does |
 | - | - |
 | `flick spec test [names]` | runs the scenarios of the specs named, or of all in the project |
-| `flick spec verify [names]` | searches for a state or a step that breaks an invariant |
+| `flick spec verify [names]` | searches for a state or a step that breaks an invariant, and for a run that breaks a `temporal` condition |
 | `flick spec trace <file>` | compares [what a program recorded](#comparing-a-recorded-run) with its machine |
 | `flick spec replay <file>` | checks that what `verify --json` or `trace --json` wrote is still so |
 | `flick spec check [names]` | lists the code of the machines that cannot be checked, and runs nothing |
@@ -285,14 +366,14 @@ project does not compile or has no such spec.
 
 ## Keeping what was found
 
-`flick spec verify --json > found.json` writes a record of each invariant, and
+`flick spec verify --json > found.json` writes a record of each condition, and
 `flick spec trace --json` one of a recorded run. The exit code is the one
 without `--json`. A record has two parts:
 
 - `claim` says what it is about: digests of the machine and of the condition,
   the version of their meaning, and what is assumed. Moving or renaming code
   keeps the digests. A change of a guard, of a helper or of the condition does
-  not.
+  not. For a `temporal` condition it has each `fairness` clause too.
 - `evidence` says what was done, by its `kind`:
 
 | Kind | Has |
@@ -300,6 +381,8 @@ without `--json`. A record has two parts:
 | `finite-graph` | the size and a digest of the states and steps, which are all there are |
 | `bounded-search` | the same, with `max-depth` where it ended the search, and the values that `sampled` fields got |
 | `counterexample` | each step with its number, input, transition, commands and the state before and after |
+| `lasso` | the steps of a run that breaks a `temporal` condition, `again` with the number of the first one that repeats, and why each `fairness` clause is kept |
+| `vacuous` | the size of the search that found no state where the condition starts |
 | `inconclusive`, `unsupported`, `error` | why nothing is known |
 | `trace`, `partial-trace`, `divergence` | what a [recorded run](#comparing-a-recorded-run) shows, with who recorded it |
 

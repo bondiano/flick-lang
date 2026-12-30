@@ -31,12 +31,12 @@ fn spec_verify_tries_every_order_of_the_actions_of_a_system() {
     fs::write(dir.join("found.json"), &found).expect("write");
     let replay = ["replay", "found.json"];
     let same = spec(&dir, &replay, 0);
-    assert!(same.contains("4 the same, 0 not"), "{same}");
+    assert!(same.contains("7 the same, 0 not"), "{same}");
     // the machine is as it was, and the client is not
     change(&dir, "world.issued == 3", "world.issued >= 3");
     let other = spec(&dir, &replay, 1);
     let why = "the system is not the one that was checked";
-    assert_eq!(other.matches(why).count(), 4, "{other}");
+    assert_eq!(other.matches(why).count(), 7, "{other}");
 }
 
 #[test]

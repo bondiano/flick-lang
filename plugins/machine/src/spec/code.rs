@@ -3,7 +3,7 @@
 //! ```text
 //! type alias UploadRules = Never
 //! let UploadRules$spec =
-//!   Machine.Spec.of_model Upload.model [scenarios] [properties] search
+//!   Machine.Spec.of_model Upload.model [scenarios] ([properties], [fairness]) search
 //! ```
 //!
 //! With `adapter Client.volatile` it is
@@ -11,11 +11,12 @@
 //!
 //! A constructor that the block writes by its own name is one of the module of
 //! the machine. An event, a command and a reason are of the module of the
-//! system, where there is one. The model comes first, so that the conditions
-//! after it know the types of what they get.
+//! system, where there is one. Each condition is tied to the model, which
+//! knows the types of what it gets.
 
-use flick_plugin::{Arena, Block, Builder, Decl, Expr, Field, NodeId, Pat, Span};
+use flick_plugin::{Arena, Arm, Block, Builder, Decl, Expr, Field, NodeId, Pat, Span};
 
+use super::temporal::{Formula, Side, Way};
 use super::{Clause, Limit, Reason, Refused, Spec, Step, Value};
 use crate::code::Code;
 
@@ -27,7 +28,7 @@ pub fn arena(block: &Block, spec: &Spec) -> Arena {
         declared: spec,
         b: Builder::new(block.whole()),
     };
-    let (mut scenarios, mut properties) = (Vec::new(), Vec::new());
+    let [mut scenarios, mut properties, mut fairness] = [Vec::new(), Vec::new(), Vec::new()];
     for (at, clause) in &spec.clauses {
         match clause {
             Clause::Scenario { name, steps } => {
@@ -42,14 +43,19 @@ pub fn arena(block: &Block, spec: &Spec) -> Arena {
                 params,
                 holds,
             } => properties.push(code.property(*at, *name, params, *holds)),
+            Clause::Temporal { name, formula } => {
+                properties.push(code.temporal(*at, *name, formula));
+            }
+            Clause::Fairness { strong, action } => fairness.push(code.fair(*at, *strong, action)),
             Clause::Adapter(_) | Clause::Explore(_) => {}
         }
     }
     let search = code.search();
     code.b.at(block.whole());
-    let model = code.name(&format!("{}.model", block.text_of(spec.machine)));
-    let [scenarios, properties] =
-        [scenarios, properties].map(|items| code.b.expr(Expr::Items(items)));
+    let model = code.model();
+    let [scenarios, properties, fairness] =
+        [scenarios, properties, fairness].map(|items| code.b.expr(Expr::Items(items)));
+    let properties = code.b.expr(Expr::Tuple(vec![properties, fairness]));
     let (of, subject) = match system(spec) {
         None => ("Machine.Spec.of_model", model),
         Some(named) => {
@@ -83,15 +89,20 @@ fn system(spec: &Spec) -> Option<Span> {
 }
 
 impl Code<'_, Spec> {
-    /// `name` of the module of the system, or of the machine without one.
     fn own(&mut self, name: &str) -> NodeId {
+        let name = self.of_own(name);
+        self.name(&name)
+    }
+
+    /// `name` of the module of the system, or of the machine without one.
+    fn of_own(&self, name: &str) -> String {
         let of = match system(self.declared) {
             None => Some(self.block.text_of(self.declared.machine)),
             Some(named) => (self.block.text_of(named).rsplit_once('.')).map(|(module, _)| module),
         };
         match of {
-            Some(module) => self.name(&format!("{module}.{name}")),
-            None => self.name(name),
+            Some(module) => format!("{module}.{name}"),
+            None => name.to_owned(),
         }
     }
 
@@ -152,21 +163,106 @@ impl Code<'_, Spec> {
                 ("Commands", vec![self.b.at(at).expr(Expr::Items(items))])
             }
             Step::Phase(phase) => ("Phase", vec![self.phase(phase)]),
-            Step::Holds(holds, state) => {
-                let param = match state {
-                    Some(state) => self.b.at(*state).pat(Pat::Hole(*state)),
-                    None => self.b.at(at).pat(Pat::Wildcard),
-                };
-                let body = self.hole(*holds);
-                let holds = self.b.at(at).expr(Expr::Lambda {
-                    params: vec![param],
-                    body,
-                });
-                ("Holds", vec![holds])
-            }
+            Step::Holds(holds, state) => ("Holds", vec![self.condition(at, *holds, *state)]),
         };
         self.b.at(at);
         Some(self.spec(name, arguments))
+    }
+
+    /// `fun state -> holds`, with the first `state` of the condition.
+    fn condition(&mut self, at: Span, holds: Span, state: Option<Span>) -> NodeId {
+        let param = match state {
+            Some(state) => self.b.at(state).pat(Pat::Hole(state)),
+            None => self.b.at(at).pat(Pat::Wildcard),
+        };
+        let body = self.hole(holds);
+        let params = vec![param];
+        let holds = self.b.at(at).expr(Expr::Lambda { params, body });
+        self.of("of_state", holds)
+    }
+
+    fn model(&mut self) -> NodeId {
+        let machine = self.block.text_of(self.declared.machine);
+        self.name(&format!("{machine}.model"))
+    }
+
+    /// A condition of the model, `of_state` or `of_step`.
+    fn of(&mut self, of: &str, holds: NodeId) -> NodeId {
+        let model = match system(self.declared) {
+            None => self.model(),
+            Some(named) => {
+                let system = self.name(self.block.text_of(named));
+                self.spec("model_of", vec![system])
+            }
+        };
+        self.spec(of, vec![model, holds])
+    }
+
+    fn temporal(&mut self, at: Span, name: Span, formula: &Formula) -> NodeId {
+        let of = match formula {
+            Formula::Always(_) => "Always",
+            Formula::Eventually(_) => "Eventually",
+            Formula::LeadsTo(..) => "LeadsTo",
+        };
+        let mut arguments = vec![self.hole(name)];
+        arguments.extend(formula.sides().1.into_iter().map(|side| self.side(side)));
+        self.b.at(at);
+        self.spec(of, arguments)
+    }
+
+    fn side(&mut self, side: &Side) -> NodeId {
+        let mut ways = Vec::new();
+        self.ways(side, &mut ways);
+        self.b.at(side.whole).expr(Expr::Items(ways))
+    }
+
+    fn ways(&mut self, side: &Side, all: &mut Vec<NodeId>) {
+        for way in &side.ways {
+            let (of, what) = match way {
+                Way::Phase(phase) => ("In", self.phase(phase)),
+                Way::Such(holds, state) => ("Such", self.condition(*holds, *holds, *state)),
+                Way::Any(side) => {
+                    self.ways(side, all);
+                    continue;
+                }
+            };
+            all.push(self.spec(of, vec![what]));
+        }
+    }
+
+    /// `Weak "Deliver _" (fun given -> match given with | Event (Client.Deliver _) -> true | _ -> false)`.
+    fn fair(&mut self, at: Span, strong: bool, action: &Value) -> NodeId {
+        let pattern = match action.con {
+            None => self.b.at(action.whole).pat(Pat::Hole(action.whole)),
+            Some(con) => {
+                let holes = action.arguments.iter();
+                let arguments = holes.map(|&hole| self.b.at(hole).pat(Pat::Hole(hole)));
+                let arguments = arguments.collect();
+                let name = self.of_own(self.block.text_of(con.span));
+                self.b.at(action.whole).pat(Pat::Con { name, arguments })
+            }
+        };
+        let event = self.b.pat(Pat::Con {
+            name: "Machine.Spec.Event".into(),
+            arguments: vec![pattern],
+        });
+        let rest = self.b.pat(Pat::Wildcard);
+        let arms = [(event, true), (rest, false)].map(|(pattern, body)| Arm {
+            pattern,
+            guard: None,
+            body: self.b.expr(Expr::Boolean(body)),
+        });
+        let scrutinee = self.name(GIVEN);
+        let body = self.b.expr(Expr::Match {
+            scrutinee,
+            arms: arms.into(),
+        });
+        let params = vec![self.var(GIVEN)];
+        let takes = self.b.expr(Expr::Lambda { params, body });
+        let words = self.block.text_of(action.whole).split_whitespace();
+        let name = words.collect::<Vec<_>>().join(" ");
+        let name = self.b.at(at).expr(Expr::Text(name));
+        self.spec(if strong { "Strong" } else { "Weak" }, vec![name, takes])
     }
 
     fn expected(&mut self, at: Span, refused: Option<&Refused>) -> NodeId {
@@ -196,7 +292,29 @@ impl Code<'_, Spec> {
         }
         let body = self.hole(holds);
         let holds = self.b.at(at).expr(Expr::Lambda { params, body });
-        self.spec(if always { "Always" } else { "Each" }, vec![name, holds])
+        if !always {
+            let function = self.of("of_step", holds);
+            let holds = self.around(function);
+            return self.spec("Each", vec![name, holds]);
+        }
+        let holds = self.of("of_state", holds);
+        let holds = self.spec("Such", vec![holds]);
+        let holds = self.b.expr(Expr::Items(vec![holds]));
+        self.spec("Always", vec![name, holds])
+    }
+
+    /// `fun a b c d -> function a b c d`. A machine without completions leaves
+    /// their type open. It stays general in a function that is written, but
+    /// not in one that a call gives.
+    fn around(&mut self, function: NodeId) -> NodeId {
+        let names = ["before", "input", "after", "commands"].map(|name| format!("Spec${name}"));
+        let arguments = names.iter().map(|name| self.name(name)).collect();
+        let body = self.b.expr(Expr::Apply {
+            function,
+            arguments,
+        });
+        let params = names.iter().map(|name| self.var(name)).collect();
+        self.b.expr(Expr::Lambda { params, body })
     }
 
     /// The name the user gives a value, or none when the condition does not

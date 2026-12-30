@@ -5,15 +5,19 @@
 
 use std::collections::HashMap;
 
-use flick_spec::{Channel, Con, Decision, Place, Reader, Term, Unsupported};
+use flick_spec::{Channel, Decision, Reader, Term, Unsupported};
 use sha2::{Digest, Sha256};
 
 use crate::explored::Explored;
-use crate::inputs::{Given, inputs};
+use crate::inputs::{Given, Inputs, inputs};
 use crate::record::digest;
 use crate::scenario::{Answer, Occurrence, undecided};
-use crate::spec::{Property, Rule, Spec};
+use crate::spec::{Property, Rule, Spec, given, is_like};
 use crate::text::Shown;
+
+mod waits;
+
+pub use waits::{How, Met, Wait, waits};
 
 /// The states a search visits when the spec does not say.
 const STATES: usize = 10_000;
@@ -83,8 +87,12 @@ pub enum Finding {
     Unsupported(Unsupported),
     /// The spec asks what no search can do.
     Error(String),
+    /// No state is one that it starts in, so it says nothing.
+    Vacuous,
     /// These inputs, one after another, lead to where it does not hold.
     Counterexample(Vec<Occurrence>),
+    /// This run never comes to where it has to.
+    Waits(Wait),
 }
 
 impl Finding {
@@ -119,8 +127,10 @@ struct Searcher<'m, 'r, 'a> {
     reader: &'r mut Reader<'a>,
     properties: &'m [Property],
     findings: Vec<Option<Finding>>,
-    inputs: Vec<(Channel, Term)>,
+    inputs: Inputs,
     nodes: Vec<Node>,
+    /// How many of them got every input.
+    given: usize,
     /// The nodes by the text of their state. States with one text are still
     /// compared.
     known: HashMap<String, Vec<usize>>,
@@ -145,11 +155,12 @@ pub fn search(model: Explored<'_>, reader: &mut Reader<'_>, spec: &Spec) -> Sear
         reader,
         properties: &spec.properties,
         findings: vec![None; spec.properties.len()],
-        inputs: inputs.all,
+        exhaustive: !sampled && inputs.missing.is_empty(),
+        inputs,
         nodes: Vec::new(),
+        given: 0,
         known: HashMap::new(),
         steps: Vec::new(),
-        exhaustive: !sampled && inputs.missing.is_empty(),
         graph: Sha256::new(),
         gap: None,
     };
@@ -166,7 +177,8 @@ pub fn search(model: Explored<'_>, reader: &mut Reader<'_>, spec: &Spec) -> Sear
                     Stop::Unstarted
                 }
             };
-            (stop, searcher.rest(stop, states, &inputs.missing, sampled))
+            searcher.wait(stop, spec);
+            (stop, searcher.rest(stop, states, sampled))
         }
     };
     let findings = searcher.findings.into_iter();
@@ -174,10 +186,10 @@ pub fn search(model: Explored<'_>, reader: &mut Reader<'_>, spec: &Spec) -> Sear
         findings: findings
             .map(|f| f.unwrap_or_else(|| rest.clone()))
             .collect(),
-        given: inputs.given,
+        given: searcher.inputs.given,
         stop,
         reached: Reached {
-            inputs: searcher.inputs,
+            inputs: searcher.inputs.all,
             depth: searcher.nodes.last().map_or(0, |node| node.depth),
             states: searcher.nodes.into_iter().map(|node| node.shown).collect(),
             steps: searcher.steps,
@@ -206,7 +218,7 @@ impl Searcher<'_, '_, '_> {
                 return Stop::Depth;
             }
             let mut goes_on = false;
-            for input in 0..self.inputs.len() {
+            for input in 0..self.inputs.all.len() {
                 if self.findings.iter().all(Option::is_some) {
                     return Stop::Settled;
                 }
@@ -219,6 +231,7 @@ impl Searcher<'_, '_, '_> {
                 self.ends(next);
             }
             next += 1;
+            self.given = next;
         }
         Stop::Finished
     }
@@ -226,7 +239,7 @@ impl Searcher<'_, '_, '_> {
     /// Gives the model an input in the state of a node. Gives the node where
     /// that leads: a refused input leaves the state.
     fn give(&mut self, node: usize, input: usize, states: usize) -> Result<usize, Stop> {
-        let (channel, given) = &self.inputs[input];
+        let (channel, given) = &self.inputs.all[input];
         let state = &self.nodes[node].state;
         let decided = self.model.decide(self.reader, *channel, state, given);
         let taken = decided.and_then(|decision| match decision {
@@ -321,9 +334,7 @@ impl Searcher<'_, '_, '_> {
                 continue;
             }
             let holds = match (&property.rule, edge) {
-                (Rule::Always(holds), _) if of_state => {
-                    self.reader.holds(holds, vec![shown.clone()])
-                }
+                (Rule::Always(ways), _) if of_state => is_like(self.reader, ways, shown),
                 (Rule::Each(holds), Some(edge)) if !of_state => {
                     let given = asked(property, &self.taken(shown, edge));
                     self.reader.holds(holds, given)
@@ -340,7 +351,7 @@ impl Searcher<'_, '_, '_> {
 
     /// A step to a state that shows `after`.
     fn taken(&self, after: &Term, edge: &Edge) -> Occurrence {
-        let (channel, input) = &self.inputs[edge.input];
+        let (channel, input) = &self.inputs.all[edge.input];
         Occurrence {
             channel: *channel,
             input: input.clone(),
@@ -365,7 +376,7 @@ impl Searcher<'_, '_, '_> {
     }
 
     /// What is known of the properties without a finding of their own.
-    fn rest(&mut self, stop: Stop, states: usize, missing: &[String], sampled: bool) -> Finding {
+    fn rest(&mut self, stop: Stop, states: usize, sampled: bool) -> Finding {
         if let Some(why) = self.gap.take() {
             return Finding::Unsupported(why);
         }
@@ -373,6 +384,7 @@ impl Searcher<'_, '_, '_> {
             let what = format!("the machine has more than {states} states: raise `max_states`");
             return Finding::Inconclusive(what);
         }
+        let missing = &self.inputs.missing;
         if !missing.is_empty() {
             let what = format!(
                 "nothing says which values to try for `{}`: `event_domain` gives them to a field of a record",
@@ -389,22 +401,13 @@ impl Searcher<'_, '_, '_> {
 
 /// What a property of a step gets of it.
 pub fn asked(property: &Property, step: &Occurrence) -> Vec<Term> {
-    let con = Con {
-        module: property.module.clone(),
-        ty: "Input".into(),
-        name: match step.channel {
-            Channel::Event => "Event".into(),
-            Channel::Completion => "Completion".into(),
-        },
-        at: Place::default(),
-    };
     let commands = match &step.answer {
         Answer::Accepted(commands) => commands.clone(),
         _ => Vec::new(),
     };
     vec![
         step.before.clone(),
-        Term::Con(con, vec![step.input.clone()]),
+        given(&property.module, step.channel, step.input.clone()),
         step.after.clone(),
         Term::List(commands),
     ]

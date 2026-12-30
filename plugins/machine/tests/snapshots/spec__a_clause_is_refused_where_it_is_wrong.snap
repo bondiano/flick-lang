@@ -2,4 +2,4 @@
 source: plugins/machine/tests/spec.rs
 expression: "errors(\"  scenarios \\\"one\\\" {}\")"
 ---
-refused `scenarios`: expected a clause of the spec: `adapter`, `scenario`, `invariant` or `explore`
+refused `scenarios`: expected a clause of the spec: `adapter`, `scenario`, `invariant`, `temporal`, `fairness` or `explore`
