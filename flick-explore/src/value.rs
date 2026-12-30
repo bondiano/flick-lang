@@ -135,12 +135,7 @@ fn typed(machine: &Machine, ty: &TypeRef, value: &Value) -> Option<Term> {
         (IrType::Named { module, name, .. }, Value::Constructor(value))
             if module == "Prelude" && value.args.is_empty() && word(&value.name).is_some() =>
         {
-            let float = word(&value.name)?;
-            match name.as_str() {
-                "Float" => Some(Term::Lit(Lit::Float(float))),
-                "Float32" => Some(Term::Lit(Lit::Float32(float as f32))),
-                _ => None,
-            }
+            literal(name, &Value::Float(word(&value.name)?.into())).map(Term::Lit)
         }
         (IrType::Named { .. }, Value::Constructor(value)) => {
             let mut made = made(machine, ty)?.into_iter();

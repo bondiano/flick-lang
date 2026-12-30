@@ -25,11 +25,11 @@ another count at the end
 fewer lines at the end
   broken at line 16: the file ends after 13 lines, but has 14
 a try that is missing
-  incomplete at line 15: of the 14 lines that the program wrote, 1 are missing
+  incomplete at line 15: the program wrote 14 lines before it, and the file has 13
 a late outcome that is missing
-  incomplete at line 15: of the 14 lines that the program wrote, 1 are missing
+  incomplete at line 15: the program wrote 14 lines before it, and the file has 13
 a gap that is missing
-  incomplete at line 16: of the 15 lines that the program wrote, 1 are missing
+  incomplete at line 16: the program wrote 15 lines before it, and the file has 14
 more after the end
   broken at line 17: there is more after the end
 one name for two attempts
