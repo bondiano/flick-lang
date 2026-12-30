@@ -21,7 +21,10 @@ fn compared(old: Files, new: Files) -> Verdict<Difference> {
     let [old, new] = [closed(&from, "baseline"), closed(&to, "candidate")]
         .map(|one| one.unwrap_or_else(|why| panic!("{why:?}")));
     let key = from.key("App.Main", "f").expect("declared");
-    let assumed = from.reading().required(&key, "baseline").expect("closed");
+    let assumed = from
+        .reading()
+        .required(&key, &[], "baseline")
+        .expect("closed");
     same_value(&old, &new, &assumed, &to.lang, Budgets::default())
 }
 
@@ -237,8 +240,8 @@ fn a_value_that_does_not_exist_equals_none() {
 }
 
 #[test]
-fn a_clause_is_assumed_over_the_integers_and_met_as_the_program_reads_it() {
-    // at the greatest `Int` the clause is true and has no value
+fn a_clause_is_assumed_and_met_over_the_integers() {
+    // at the greatest `Int` the program could not compute the sum
     let f = |body: &str| contracted("f", &["require (0 <= n + 1)"], body);
     let old = f("n");
     // it differs where the clause is false alone
@@ -246,21 +249,17 @@ fn a_clause_is_assumed_over_the_integers_and_met_as_the_program_reads_it() {
         main_of(&old, &f("if n < -1 then 0 else n")),
         Verdict::Proved
     );
-    // no input that the program allows shows it, and no fact excludes this one
-    let there = f("if n == 2147483647 then 0 else n");
-    assert_eq!(main_of(&old, &there), Verdict::Unproved);
-    let below = f("if n == 2147483646 then 0 else n");
-    assert_eq!(
-        differs(&main_of(&old, &below)),
-        witness(&["2147483646"], "2147483646", "0")
-    );
+    for n in ["2147483646", "2147483647"] {
+        let there = f(&format!("if n == {n} then 0 else n"));
+        assert_eq!(differs(&main_of(&old, &there)), witness(&[n], n, "0"));
+    }
 }
 
 /// Why what `f` requires cannot be assumed.
 fn not_assumed(rest: &str) -> ContractFailure {
     let found = defined(&[(MAIN, &main_with("f", rest))]);
     let key = found.key("App.Main", "f").expect("declared");
-    (found.reading().required(&key, "baseline")).expect_err(rest)
+    (found.reading().required(&key, &[], "baseline")).expect_err(rest)
 }
 
 #[test]

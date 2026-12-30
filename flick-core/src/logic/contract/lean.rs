@@ -1,7 +1,14 @@
 //! Certificates of arithmetic as Lean source, for the replays of `just formal-proofs`.
 
-use super::{LeafCert, RangeCert};
+use super::state::EvalMode;
+use super::{LangTypes, LeafCert, RangeCert};
+use crate::logic::Def;
 use crate::logic::omega::{Linear, Proof, Step};
+
+/// Whether a clause that names `def` keeps its own arithmetic there.
+pub(crate) fn is_operator(def: &Def, lang: &LangTypes) -> bool {
+    EvalMode::Spec.of_def(def, lang) == EvalMode::Spec
+}
 
 pub(crate) fn range(cert: &RangeCert) -> String {
     format!("⟨{}, {}⟩", leaf(&cert.lower), leaf(&cert.upper))

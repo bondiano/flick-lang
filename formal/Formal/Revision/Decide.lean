@@ -38,7 +38,7 @@ def Spec.reads (g : Spec) : List Key :=
 
 /-- The contracts of one name: both have none, or the same. -/
 def compareContracts (P Q : Program) : Def → Option (List Key)
-  | .method _ => some []
+  | .method _ | .operator _ => some []
   | .value f =>
     match P.fn? f, Q.fn? f with
     | none, none => some []

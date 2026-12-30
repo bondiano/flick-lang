@@ -93,6 +93,6 @@ def Program.code? (P : Program) : Def → Option Term
     match P.fn? f with
     | some g => some (lams (g.params.map (·.1)) g.body)
     | none => P.def? (.value f)
-  | .method f => P.def? (.method f)
+  | d => P.def? d
 
 end Flick.Contract

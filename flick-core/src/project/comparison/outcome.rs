@@ -3,7 +3,7 @@
 
 use flick_backend_support::reach::Key;
 
-use crate::logic::contract::{Breach, Difference, Value, Verdict};
+use crate::logic::contract::{Breach, Value, Verdict};
 use crate::source::Span;
 
 use super::pairs::{Own, Pairs};
@@ -71,8 +71,6 @@ words!(
         DependencyNotIsolated = "dependency-not-isolated",
         /// Of the comparison, not of a function.
         EmptySelection = "empty-selection",
-        /// `domain` and `guarantee` read clauses, which no part does yet.
-        ClausesNotCompared = "clauses-not-compared",
     }
 );
 
@@ -109,8 +107,19 @@ pub enum Gives {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Witness {
     pub arguments: Vec<(String, Value)>,
-    pub baseline: Gives,
-    pub candidate: Gives,
+    pub shows: Shows,
+}
+
+/// What is wrong at the arguments of a witness.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Shows {
+    /// What the function computes there.
+    Behavior { baseline: Gives, candidate: Gives },
+    /// Only the baseline allows them.
+    Input,
+    /// This result, which only the contract of the candidate allows there. It
+    /// is no value that the function computed.
+    Contract(Value),
 }
 
 /// What a revision reaches outside the fragment.
@@ -132,6 +141,8 @@ pub struct Compared {
     pub obligations: Option<Obligations>,
     pub witness: Option<Witness>,
     pub refusal: Option<Refusal>,
+    /// Arguments that only the candidate allows. Nothing is compared there.
+    pub wider: Option<Vec<(String, Value)>>,
 }
 
 /// Every selected function once, in the order of modules and names.
@@ -165,6 +176,7 @@ fn compared(function: &Function, pairs: Option<&Pairs>) -> Compared {
         obligations: None,
         witness: None,
         refusal: None,
+        wider: None,
     };
     let changed = |reason| settled(Outcome::Changed, Some(reason));
     let incomplete = |reason| settled(Outcome::Incomplete, Some(reason));
@@ -178,9 +190,12 @@ fn compared(function: &Function, pairs: Option<&Pairs>) -> Compared {
         (Standing::Added, [_, Some(new)], Some(pairs)) => {
             added(settled(Outcome::Added, None), new, pairs)
         }
-        (Standing::Affected, [Some(old), Some(new)], Some(pairs)) => {
-            pair(settled(Outcome::Preserved, None), old, new, pairs)
-        }
+        (Standing::Affected, [Some(old), Some(new)], Some(pairs)) => pair(
+            settled(Outcome::Preserved, None),
+            function,
+            [old, new],
+            pairs,
+        ),
         // without definitions of both there are no pairs
         (Standing::CandidateBroken | Standing::Added | Standing::Affected, ..) => {
             incomplete(Reason::CandidateBroken)
@@ -193,67 +208,97 @@ fn added(function: Compared, new: &Key, pairs: &Pairs) -> Compared {
     let Some(found) = pairs.of_added(new) else {
         return function;
     };
-    let own = status(&found);
-    if own == Status::Proved {
+    let own = Found::of(pairs, new, (Side::Candidate, found), |found| {
+        breach(pairs, Side::Candidate, new, found)
+    });
+    if own.status == Status::Proved {
         return function;
     }
     let obligations = Obligations {
-        own,
+        own: own.status,
         domain: Status::NotChecked,
         guarantee: Status::NotChecked,
         body: Status::NotChecked,
     };
-    let (witness, refusal) = failure(pairs, Side::Candidate, new, found);
     Compared {
         outcome: Outcome::Incomplete,
         reason: Some(reason(obligations)),
         obligations: Some(obligations),
-        witness,
-        refusal,
+        witness: own.witness,
+        refusal: own.refusal,
         ..function
     }
 }
 
-fn pair(function: Compared, old: &Key, new: &Key, pairs: &Pairs) -> Compared {
-    let own = pairs.own(old, new);
-    let (own_status, regressed) = match &own {
-        Own::Met => (Status::Proved, false),
-        Own::Empty => (Status::EmptyDomain, false),
-        Own::Baseline(found) => (status(found), false),
-        Own::Candidate { found, allowed } => (status(found), *allowed),
+fn pair(shown: Compared, function: &Function, [old, new]: [&Key; 2], pairs: &Pairs) -> Compared {
+    let (own, regressed) = match pairs.own(old, new) {
+        Own::Met => (Found::bare(Status::Proved), false),
+        Own::Empty => (Found::bare(Status::EmptyDomain), false),
+        Own::Baseline(found) => {
+            let witness = |found| breach(pairs, Side::Baseline, old, found);
+            (
+                Found::of(pairs, old, (Side::Baseline, found), witness),
+                false,
+            )
+        }
+        Own::Candidate { found, allowed } => {
+            let witness = |found| breach(pairs, Side::Candidate, new, found);
+            (
+                Found::of(pairs, new, (Side::Candidate, found), witness),
+                allowed,
+            )
+        }
     };
+    let own_status = own.status;
     let stopped = matches!(own_status, Status::Refuted | Status::EmptyDomain);
-    let body = (!stopped).then(|| pairs.body(old, new));
-    // an omitted clause is `true`, and no part reads the others yet
-    let clauses = if !stopped && pairs.without_contracts(old, new) {
-        Status::Proved
+    let mut wider = None;
+    let [domain, guarantee, body] = if stopped {
+        [(); 3].map(|()| Found::bare(Status::NotChecked))
     } else {
-        Status::NotChecked
+        let names = || pairs.parameters(Side::Candidate, new);
+        let key = |side| match side {
+            Side::Baseline => old,
+            Side::Candidate => new,
+        };
+        let allowed = pairs.allowed(old);
+        // the same clauses have the same value in both revisions, also where
+        // no proof can read them
+        let [domain, guarantee] = if function.same_contract {
+            [(); 2].map(|()| Found::bare(Status::Proved))
+        } else {
+            let more = pairs.wider(old, new);
+            wider = more.map(|input| names().into_iter().zip(input).collect());
+            let domain = pairs.domain(new, &allowed);
+            let guarantee = pairs.guarantee(old, new, &allowed);
+            [
+                Found::of(pairs, key(domain.0), domain, |input| Witness {
+                    arguments: names().into_iter().zip(input).collect(),
+                    shows: Shows::Input,
+                }),
+                Found::of(pairs, key(guarantee.0), guarantee, |mut input| {
+                    let result = input.pop().expect("the result is the last");
+                    Witness {
+                        arguments: names().into_iter().zip(input).collect(),
+                        shows: Shows::Contract(result),
+                    }
+                }),
+            ]
+        };
+        let body = pairs.body(old, new, &allowed);
+        let body = Found::of(pairs, key(body.0), body, |found| Witness {
+            arguments: names().into_iter().zip(found.input).collect(),
+            shows: Shows::Behavior {
+                baseline: Gives::Value(found.baseline),
+                candidate: found.candidate.map_or(Gives::Nothing, Gives::Value),
+            },
+        });
+        [domain, guarantee, body]
     };
     let obligations = Obligations {
         own: own_status,
-        domain: clauses,
-        guarantee: clauses,
-        body: (body.as_ref()).map_or(Status::NotChecked, |(_, found)| status(found)),
-    };
-    let own = match own {
-        Own::Met | Own::Empty => (None, None),
-        Own::Baseline(found) => failure(pairs, Side::Baseline, old, found),
-        Own::Candidate { found, .. } => failure(pairs, Side::Candidate, new, found),
-    };
-    let of_body = match body {
-        Some((_, Verdict::Refuted(found))) => (
-            Some(difference(pairs.parameters(Side::Candidate, new), found)),
-            None,
-        ),
-        Some((side, Verdict::Refused(refused))) => {
-            let key = match side {
-                Side::Baseline => old,
-                Side::Candidate => new,
-            };
-            (None, Some(pairs.refusal(side, key, refused)))
-        }
-        _ => (None, None),
+        domain: domain.status,
+        guarantee: guarantee.status,
+        body: body.status,
     };
     let all_proved = obligations.all().iter().all(|(_, s)| *s == Status::Proved);
     let reason = (!all_proved).then(|| reason(obligations));
@@ -264,13 +309,59 @@ fn pair(function: Compared, old: &Key, new: &Key, pairs: &Pairs) -> Compared {
         _ if obligations.all().iter().any(|(_, s)| *s == Status::Refuted) => Outcome::Changed,
         _ => Outcome::Incomplete,
     };
+    // a body that is refused is why its contract is
+    let refusal = (body.refusal.or(own.refusal))
+        .or(domain.refusal)
+        .or(guarantee.refusal);
+    let witness = (own.witness.or(domain.witness))
+        .or(guarantee.witness)
+        .or(body.witness);
     Compared {
         outcome,
         reason,
         obligations: Some(obligations),
-        witness: own.0.or(of_body.0),
-        refusal: (of_body.1.or(own.1)).filter(|_| reason == Some(Reason::OutsideFragment)),
-        ..function
+        witness,
+        refusal: refusal.filter(|_| reason == Some(Reason::OutsideFragment)),
+        wider,
+        ..shown
+    }
+}
+
+/// What a report says of one obligation.
+struct Found {
+    status: Status,
+    witness: Option<Witness>,
+    refusal: Option<Refusal>,
+}
+
+impl Found {
+    fn bare(status: Status) -> Self {
+        Self {
+            status,
+            witness: None,
+            refusal: None,
+        }
+    }
+
+    /// `key` is the function in the revision that a refusal is about.
+    fn of<W>(
+        pairs: &Pairs,
+        key: &Key,
+        (side, verdict): (Side, Verdict<W>),
+        witness: impl FnOnce(W) -> Witness,
+    ) -> Self {
+        let bare = Self::bare(status(&verdict));
+        match verdict {
+            Verdict::Refuted(found) => Self {
+                witness: Some(witness(found)),
+                ..bare
+            },
+            Verdict::Refused(refused) => Self {
+                refusal: Some(pairs.refusal(side, key, refused)),
+                ..bare
+            },
+            _ => bare,
+        }
     }
 }
 
@@ -285,8 +376,7 @@ fn status<W>(found: &Verdict<W>) -> Status {
     }
 }
 
-/// The first failure, if one of them is that, then the first that is open. One
-/// that only waits for another part comes last.
+/// The first failure, if one of them is that, then the first that is open.
 fn reason(obligations: Obligations) -> Reason {
     let all = obligations.all();
     let of = |wanted: fn(Status) -> bool| all.iter().find(|(_, status)| wanted(*status));
@@ -303,42 +393,23 @@ fn reason(obligations: Obligations) -> Reason {
         Some((_, Status::Refused)) => Reason::OutsideFragment,
         Some((_, Status::Exhausted)) => Reason::Exhausted,
         Some((_, Status::Invalid)) => Reason::InvalidCertificate,
-        Some(_) => Reason::Unproved,
-        None => Reason::ClausesNotCompared,
+        _ => Reason::Unproved,
     }
 }
 
-/// What a report shows of a function that `side` does not keep its contract.
-fn failure(
-    pairs: &Pairs,
-    side: Side,
-    key: &Key,
-    found: Verdict<Breach>,
-) -> (Option<Witness>, Option<Refusal>) {
-    match found {
-        Verdict::Refuted(Breach { input, value }) => {
-            let gives = value.map_or(Gives::Nothing, Gives::Value);
-            let (baseline, candidate) = match side {
-                Side::Baseline => (gives, Gives::Unknown),
-                Side::Candidate => (Gives::Unknown, gives),
-            };
-            let arguments = pairs.parameters(side, key).into_iter().zip(input);
-            let witness = Witness {
-                arguments: arguments.collect(),
-                baseline,
-                candidate,
-            };
-            (Some(witness), None)
-        }
-        Verdict::Refused(refused) => (None, Some(pairs.refusal(side, key, refused))),
-        _ => (None, None),
-    }
-}
-
-fn difference(parameters: Vec<String>, found: Difference) -> Witness {
+/// The arguments with which `side` does not keep its contract, and what comes
+/// of them.
+fn breach(pairs: &Pairs, side: Side, key: &Key, Breach { input, value }: Breach) -> Witness {
+    let gives = value.map_or(Gives::Nothing, Gives::Value);
+    let (baseline, candidate) = match side {
+        Side::Baseline => (gives, Gives::Unknown),
+        Side::Candidate => (Gives::Unknown, gives),
+    };
     Witness {
-        arguments: parameters.into_iter().zip(found.input).collect(),
-        baseline: Gives::Value(found.baseline),
-        candidate: found.candidate.map_or(Gives::Nothing, Gives::Value),
+        arguments: pairs.parameters(side, key).into_iter().zip(input).collect(),
+        shows: Shows::Behavior {
+            baseline,
+            candidate,
+        },
     }
 }

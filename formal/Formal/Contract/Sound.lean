@@ -110,12 +110,26 @@ theorem define_sound (hK : K.Of ρ P) (hev : EvalSound ρ P ev) {d : Def} {m : M
   · next t ht => exact (hev hm h .nil).imp fun o ho => ⟨t, ht, ho⟩
   · exact .fail
 
+/-- The code of a name, checked as that of a helper where a clause names it. -/
+theorem helper_sound (hK : K.Of ρ P) (hev : EvalSound ρ P ev) {d : Def} {m : Mode} {a : Arith}
+    {cert : Cert} (hm : m.Reads a) (h : At P W st) :
+    (define K ev d m.under st cert).Hits fun o => ∃ t, P.def? d = some t ∧
+      Gives ρ P W m.kind (.term (ρ.under a) [] t) o := by
+  have hkind : m.under.kind = m.kind := by cases m <;> rfl
+  rw [← hkind]
+  refine define_sound hK hev ?_ h
+  cases m
+  · exact hK.rules.under a hm
+  all_goals trivial
+
 theorem unfold_sound (hK : K.Of ρ P) (hev : EvalSound ρ P ev) {fuel : Nat} {d : Def} {m : Mode}
     {a : Arith} {venv : ValEnv} {cert : Cert} (hm : m.Reads a) (h : At P W st) :
     (unfold K ev fuel d m st cert).Hits (Gives ρ P W m.kind (.term a venv (.ref d))) := by
   unfold unfold
   split
   · exact (define_sound hK hev hm h).imp
+      fun o ⟨t, ht, ho⟩ => ho.mono (.refl W) fun _ h => .operator ht h
+  · exact (helper_sound hK hev hm h).imp
       fun o ⟨t, ht, ho⟩ => ho.mono (.refl W) fun _ h => .method ht h
   · next f =>
     split
@@ -132,15 +146,7 @@ theorem unfold_sound (hK : K.Of ρ P) (hev : EvalSound ρ P ev) {fuel : Nat} {d 
     · split
       · exact .fail
       · next hc =>
-        have hkind : (if m = .body then Mode.body else .helper).kind = m.kind := by
-          cases m <;> rfl
-        have hreads : (if m = .body then Mode.body else .helper).Reads (ρ.under a) := by
-          cases m
-          · exact hK.rules.under a hm
-          all_goals trivial
-        have := define_sound (ev := ev) hK hev (d := .value f) (cert := cert) hreads h
-        rw [hkind] at this
-        exact this.imp fun o ⟨t, ht, ho⟩ => ho.mono (.refl W) fun _ h =>
+        exact (helper_sound hK hev hm h).imp fun o ⟨t, ht, ho⟩ => ho.mono (.refl W) fun _ h =>
           .value (hK.contracted f (by simpa using hc)) ht h
 
 /-- One more step of the evaluator. -/
