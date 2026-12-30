@@ -70,7 +70,8 @@ pub use load::{Definitions, definitions, prove, prove_for, prove_with};
 pub use load::{ModuleStore, SavedModule, SidecarMetadataMode, SidecarOptions};
 #[cfg(feature = "native-project")]
 pub use machines::{
-    Descriptions, FoundMachine, FoundSpec, Marked, machines, published as published_machine,
+    Descriptions, FoundMachine, FoundSpec, FoundSystem, Marked, machines,
+    published as published_machine,
 };
 #[cfg(feature = "native-project")]
 pub use package_manifests::package_manifests;

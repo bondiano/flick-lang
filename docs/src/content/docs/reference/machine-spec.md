@@ -138,6 +138,117 @@ made of them, unless a type holds itself. A number, a string or a list needs
 `event_domain`, which names a field of an event or a completion. A payload
 without field names has no such name, so give it one: `Failed { code : Int }`.
 
+## A machine among others
+
+A machine decides one input at a time. What reaches it, and when, is up to the
+parts around it: an answer may come late, twice or never. `Machine.System` puts a
+machine and those parts together. Each thing that may happen next is an action,
+and `step` says what it does to all of them:
+
+```flick
+module App.Line exposing (Action(..), Note(..), line)
+
+import App.Upload as Upload exposing (Completion(..), Phase(..))
+import Machine exposing (Decision(..), Refusal(..))
+import Machine.System as System exposing (System)
+
+/// The client publishes, the answer to it arrives, or an old one does again.
+type Action = Publish | Refused | Repeated
+
+type Note = Sent Int | Stale Int
+
+type alias World = { client : Upload.State; issued : Int; copy : Bool }
+
+step : World -> Action -> Decision World Note Unit
+let step world action =
+  match action with
+  | Publish ->
+    match Upload.step world.client Upload.Publish with
+    | Accepted client _ when world.issued < 2 ->
+      Accepted { client; issued = world.issued + 1; copy = world.copy } [Sent (world.issued + 1)]
+    | _ -> Rejected Unhandled
+  | Refused ->
+    match Upload.complete world.client CommitRejected with
+    | Accepted client _ -> Accepted { ...world; client; copy = world.issued == 1 } []
+    | Rejected _ -> Rejected Unhandled
+  // the answer is of the first attempt, and the client looks at that
+  | Repeated when world.copy -> Accepted { ...world; copy = false } [Stale 1]
+  | Repeated -> Rejected Unhandled
+
+sealed : Upload.State
+let sealed =
+  match Upload.step Upload.initial (Upload.Append { count = 2 }) with
+  | Accepted full _ ->
+    match Upload.step full Upload.Seal with
+    | Accepted next _ -> next
+    | Rejected _ -> full
+  | Rejected _ -> Upload.initial
+
+line : System World Action Note Unit { phase : Phase; issued : Int }
+let line =
+  System.make {
+    initial = { client = sealed; issued = 0; copy = false }
+    step
+    observe = fun world -> {
+      phase = (Upload.observe world.client).phase
+      issued = world.issued
+    }
+    done = (_.issued == 2)
+  }
+```
+
+`step` calls the `step` and `complete` of the machine's own module, so the rules
+are not written twice. It refuses an action that cannot happen now. What else an
+action did, such as an answer that nobody wanted, goes into its commands. `done`
+holds in a state where nothing more has to happen.
+
+`adapter` names the system in a spec. It is the first clause:
+
+```flick
+module App.LineRules exposing (LineRules)
+
+import App.Line as Line
+import App.Upload as Upload
+import Machine.Spec exposing (plugin spec)
+
+spec LineRules for Upload {
+  adapter Line.line
+
+  scenario "a copy of the first answer" {
+    start
+    send Publish
+    send Refused
+    send Publish
+    send Repeated
+    expect commands [Stale 1]
+    expect phase Publishing
+  }
+
+  invariant "two attempts" on state = state.issued <= 2
+}
+```
+
+| In the spec | Is of |
+| - | - |
+| `send`, `expect commands`, `Denied reason`, `event_domain` | the system: its actions, commands and reasons |
+| `expect phase` | the machine. `observe` of the system shows its `phase` |
+| `state`, `before`, `after` | what the system shows |
+
+`complete` has no place there: an outcome of a command is an action of the
+system. `flick spec verify` gives each action in each state, so it tries every
+order in which they can happen, and checks one property more. `no deadlock` fails
+where `done` does not hold and no action leads to another state. An action that
+is taken but changes nothing does not count.
+
+A search says nothing of what the system leaves out. An action that you did not
+write, as the loss of a message, is not tried. A channel with room for two
+messages is a rule of the system: at its limit an action is refused. `max_states`
+is a limit of the search, and the answer is then `unknown`.
+
+[`examples/verified-upload`](https://github.com/bondiano/flick-lang/tree/main/examples/verified-upload)
+has a client that keeps its promise in 26 states, and one that takes an answer to
+an earlier attempt and breaks it after five actions.
+
 ## Numbers
 
 The machine computes as the program does: its `Int` wraps at its limits. A
@@ -201,7 +312,8 @@ is refused with exit code 2.
 
 A search takes it that any outcome of any command may come in any state, as
 `any-completion-any-time` says. A counterexample may need an outcome that never
-comes there.
+comes there. [In a system](#a-machine-among-others) only its actions happen, and
+the assumption is `actions-tell-all`.
 
 ## Comparing a recorded run
 

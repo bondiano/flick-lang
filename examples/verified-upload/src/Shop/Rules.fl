@@ -1,0 +1,33 @@
+/// What must hold of an upload whatever arrives, and in whatever order.
+module Shop.Rules exposing (FaultyClient, UploadSafety)
+
+import Machine.Spec exposing (plugin spec)
+import Shop.Client as Client
+import Shop.Upload as Upload
+
+spec UploadSafety for Upload {
+  adapter Client.volatile
+
+  scenario "a repeated refusal is of the first attempt" {
+    start
+    send Publish
+    expect commands [Sent 1]
+    send Reject
+    send Publish
+    send RepeatFirst
+    expect commands [Stale 1]
+    expect phase Publishing
+    send Publish expect rejected Unhandled
+    expect state.recipient.pending_count == 1
+  }
+
+  invariant "one outstanding commit" on state = state.recipient.pending_count <= 1
+}
+
+/// The same rule for a client that does not look at which attempt an answer is
+/// of. It does not hold.
+spec FaultyClient for Upload {
+  adapter Client.faulty
+
+  invariant "one outstanding commit" on state = state.recipient.pending_count <= 1
+}

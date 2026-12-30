@@ -3,10 +3,10 @@
 use std::fs;
 use std::path::Path;
 
-use flick_core::project::FoundSpec;
+use flick_core::project::{FoundSpec, Marked};
 use flick_explore::{
-    At, Claim, Evidence, Form, Property, Record, Report as File, Search, Spec, Subject, Tool,
-    search,
+    At, Claim, Evidence, Explored, Form, Property, Record, Report as File, Search, Spec, Subject,
+    Tool, search,
 };
 use flick_spec::{Machine, Place, Reader};
 
@@ -33,7 +33,8 @@ pub fn print(records: Vec<Record>) {
 /// The spec of a claim as the project has it now, with what a search finds.
 struct Known<'a> {
     machine: &'a Machine,
-    of: [Subject; 2],
+    machines: (Subject, Option<Subject>),
+    of: Subject,
     spec: Spec,
     found: Option<Search>,
 }
@@ -50,17 +51,15 @@ impl Report<'_> {
     fn known(&self, reader: &mut Reader<'_>, spec: &FoundSpec) -> Result<Known<'_>, String> {
         let read = self.read(reader, spec);
         let (found, machine, read) = read.map_err(|why| self.say(&why, &Place::default()))?;
-        let of = [
-            subject(
-                &found.value.module,
-                &found.value.name,
-                found.digest.as_ref(),
-            ),
-            subject(&spec.value.module, &spec.value.name, spec.digest.as_ref()),
-        ];
+        let of = |value: &Marked, digest| subject(&value.module, &value.name, digest);
+        let system = spec.system.as_ref();
         Ok(Known {
             machine,
-            of,
+            machines: (
+                of(&found.value, found.digest.as_ref()),
+                system.map(|system| of(&system.value, system.digest.as_ref())),
+            ),
+            of: of(&spec.value, spec.digest.as_ref()),
             spec: read,
             found: None,
         })
@@ -81,7 +80,8 @@ impl Report<'_> {
                     continue;
                 }
             };
-            let found = search(known.machine, &mut reader, &known.spec);
+            let model = Explored::of(known.machine, &known.spec);
+            let found = search(model, &mut reader, &known.spec);
             good &= found
                 .findings
                 .iter()
@@ -89,7 +89,7 @@ impl Report<'_> {
             for (i, property) in known.spec.properties.iter().enumerate() {
                 records.push(Record {
                     claim: known.claim(property, &mut reader),
-                    evidence: Evidence::new(known.machine, &known.spec, &found, i),
+                    evidence: Evidence::new(model, &mut reader, &known.spec, &found, i),
                     at: self.at(&property.at),
                 });
             }
@@ -143,27 +143,29 @@ impl Report<'_> {
 
 impl Known<'_> {
     fn claim(&self, property: &Property, reader: &mut Reader<'_>) -> Claim {
-        let [machine, spec] = &self.of;
-        Claim::new(machine.clone(), spec, property, reader)
+        Claim::new(self.machines.clone(), &self.of, property, reader)
     }
 
     /// Checks one record again. An error says what is not as it was.
     fn replay(&mut self, record: &Record, reader: &mut Reader<'_>) -> Result<(), String> {
         let name = &record.claim.property.name;
         let i = (self.spec.properties.iter())
-            .position(|property| property.name == *name)
+            .position(|property| {
+                property.name == *name && property.rule.form() == record.claim.property.form
+            })
             .ok_or_else(|| "the spec has no such invariant".to_owned())?;
         let property = &self.spec.properties[i];
         if let Some(what) = record.claim.changed(&self.claim(property, reader)) {
             return Err(format!("{what} is not the one that was checked"));
         }
-        if let Some(leads) = record.evidence.replays(self.machine, reader, property) {
+        let spec = &self.spec;
+        let model = Explored::of(self.machine, spec);
+        if let Some(leads) = record.evidence.replays(model, reader, property) {
             let why = "its steps do not lead to where the invariant does not hold";
             return if leads { Ok(()) } else { Err(why.into()) };
         }
-        let spec = &self.spec;
-        let found = (self.found).get_or_insert_with(|| search(self.machine, reader, spec));
-        if Evidence::new(self.machine, spec, found, i) == record.evidence {
+        let found = (self.found).get_or_insert_with(|| search(model, reader, spec));
+        if Evidence::new(model, reader, spec, found, i) == record.evidence {
             Ok(())
         } else {
             Err("the same search finds something else".into())

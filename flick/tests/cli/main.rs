@@ -101,6 +101,7 @@ pub mod schema_export;
 pub mod schema_export_parity;
 pub mod source_packages;
 pub mod spec_command;
+pub mod spec_system;
 pub mod spec_trace;
 pub mod std_bindings;
 pub mod std_providers;

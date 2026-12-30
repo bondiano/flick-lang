@@ -1,0 +1,10 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: formatted(&source).trim_start_matches(HEADER)
+---
+spec Rules for Door {
+  adapter House.empty
+
+  explore bounded {
+  }
+}

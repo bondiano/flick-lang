@@ -1,6 +1,6 @@
 ---
 title: "Спецификации автоматов"
-source_hash: "14380abd7d9c41d7"
+source_hash: "65bc55c82eaaa975"
 ---
 
 Блок `spec` говорит, что должен делать [автомат](../machine/), отдельно от
@@ -140,6 +140,117 @@ UploadRules in App.UploadRules
 `event_domain`: он называет поле события или результата команды. У данных без
 имён полей такого имени нет, поэтому дайте его: `Failed { code : Int }`.
 
+## Автомат среди других
+
+Автомат решает по одному входу за раз. Что и когда до него дойдёт, зависит от
+того, что его окружает: ответ может опоздать, прийти дважды или не прийти.
+`Machine.System` соединяет автомат с этими частями. Всё, что может случиться
+следующим, — действия, а `step` говорит, как действие меняет каждую часть:
+
+```flick
+module App.Line exposing (Action(..), Note(..), line)
+
+import App.Upload as Upload exposing (Completion(..), Phase(..))
+import Machine exposing (Decision(..), Refusal(..))
+import Machine.System as System exposing (System)
+
+/// The client publishes, the answer to it arrives, or an old one does again.
+type Action = Publish | Refused | Repeated
+
+type Note = Sent Int | Stale Int
+
+type alias World = { client : Upload.State; issued : Int; copy : Bool }
+
+step : World -> Action -> Decision World Note Unit
+let step world action =
+  match action with
+  | Publish ->
+    match Upload.step world.client Upload.Publish with
+    | Accepted client _ when world.issued < 2 ->
+      Accepted { client; issued = world.issued + 1; copy = world.copy } [Sent (world.issued + 1)]
+    | _ -> Rejected Unhandled
+  | Refused ->
+    match Upload.complete world.client CommitRejected with
+    | Accepted client _ -> Accepted { ...world; client; copy = world.issued == 1 } []
+    | Rejected _ -> Rejected Unhandled
+  // the answer is of the first attempt, and the client looks at that
+  | Repeated when world.copy -> Accepted { ...world; copy = false } [Stale 1]
+  | Repeated -> Rejected Unhandled
+
+sealed : Upload.State
+let sealed =
+  match Upload.step Upload.initial (Upload.Append { count = 2 }) with
+  | Accepted full _ ->
+    match Upload.step full Upload.Seal with
+    | Accepted next _ -> next
+    | Rejected _ -> full
+  | Rejected _ -> Upload.initial
+
+line : System World Action Note Unit { phase : Phase; issued : Int }
+let line =
+  System.make {
+    initial = { client = sealed; issued = 0; copy = false }
+    step
+    observe = fun world -> {
+      phase = (Upload.observe world.client).phase
+      issued = world.issued
+    }
+    done = (_.issued == 2)
+  }
+```
+
+`step` вызывает `step` и `complete` из модуля самого автомата, поэтому правила
+не пишутся второй раз. Действие, которое сейчас невозможно, он отклоняет. Что
+ещё сделало действие, например ответ, которого никто не ждал, попадает в его
+команды. `done` верно в состоянии, где больше ничего не должно случиться.
+
+Систему в спецификации называет `adapter`. Это первое предложение блока:
+
+```flick
+module App.LineRules exposing (LineRules)
+
+import App.Line as Line
+import App.Upload as Upload
+import Machine.Spec exposing (plugin spec)
+
+spec LineRules for Upload {
+  adapter Line.line
+
+  scenario "a copy of the first answer" {
+    start
+    send Publish
+    send Refused
+    send Publish
+    send Repeated
+    expect commands [Stale 1]
+    expect phase Publishing
+  }
+
+  invariant "two attempts" on state = state.issued <= 2
+}
+```
+
+| В спецификации | Откуда имена |
+| - | - |
+| `send`, `expect commands`, `Denied причина`, `event_domain` | из системы: её действия, команды и причины |
+| `expect phase` | из автомата. Его `phase` показывает `observe` системы |
+| `state`, `before`, `after` | то, что показывает система |
+
+`complete` здесь не пишут: результат команды — это действие системы. `flick spec
+verify` даёт каждое действие в каждом состоянии, то есть пробует любой порядок, в
+котором они могут случиться, и проверяет ещё одно свойство. `no deadlock`
+нарушено там, где `done` неверно и ни одно действие не ведёт в другое состояние.
+Принятое действие, которое ничего не меняет, не считается.
+
+Поиск ничего не говорит о том, чего в системе нет. Действие, которого вы не
+написали, например потеря сообщения, не проверяется. Канал на два сообщения —
+правило системы: когда он полон, действие отклоняется. `max_states` —
+ограничение поиска, и ответом тогда будет `unknown`.
+
+В [`examples/verified-upload`](https://github.com/bondiano/flick-lang/tree/main/examples/verified-upload)
+один клиент держит обещание во всех 26 состояниях, а другой принимает ответ на
+прошлую попытку и нарушает его после пяти действий.
+
 ## Числа
 
 Автомат считает так же, как программа: его `Int` переполняется по кругу. Условие
@@ -201,7 +312,9 @@ UploadRules in App.UploadRules
 
 Поиск исходит из того, что любой результат любой команды может прийти в любом
 состоянии: об этом говорит `any-completion-any-time`. Поэтому контрпримеру может
-быть нужен результат, который там никогда не приходит.
+быть нужен результат, который там никогда не приходит. В
+[системе](#автомат-среди-других) случаются только её действия, и допущение другое:
+`actions-tell-all`.
 
 ## Как сверить записанный прогон
 

@@ -15,13 +15,15 @@ mod graph;
 mod literal;
 mod machine;
 mod read;
+mod system;
 mod term;
 mod text;
 
 pub use decide::Decision;
 pub use graph::{Accepted, Completion, Graph, Phase, Transition};
-pub use machine::{Case, Channel, Machine, Outcome, Rule, declared, machine};
+pub use machine::{Case, Channel, Machine, Outcome, Rule, declared, machine, reached};
 pub use read::Reader;
+pub use system::System;
 pub use term::{Con, Given, Place, Term, Unsupported};
 
 /// The version of what the terms of a description mean. It changes when the
@@ -30,6 +32,9 @@ pub const SEMANTICS: u32 = 1;
 
 /// The kind of `@label` that marks the type of a machine.
 pub const LABEL: &str = "machine";
+
+/// The kind of `@label` that marks the type of a system.
+pub const SYSTEM_LABEL: &str = "system";
 
 /// The kind of `@label` that marks the type of a spec.
 pub const SPEC_LABEL: &str = "spec";

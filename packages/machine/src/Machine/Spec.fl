@@ -15,9 +15,11 @@ module Machine.Spec exposing (
   Step(..),
   domain,
   of_model,
+  of_system,
 )
 
 import Machine
+import Machine.System exposing (System(..))
 
 /// What a step takes in: a request of a caller, or what became of a command.
 type Input event completion = Event event | Completion completion
@@ -63,11 +65,14 @@ type Search domains =
     domains : domains
   }
 
-/// A spec as `flick spec` reads it.
+/// A spec as `flick spec` reads it. `machine` is the state of the machine it
+/// is for, and `state` that of the model it is checked on, which is a system
+/// when `done` is there.
 @label spec
-type Checked state event completion command reason view phase domains =
+type Checked machine state event completion command reason view phase domains =
   | Checked {
     model : Machine.Model state event command reason view
+    done : Option (state -> Bool)
     scenarios : List (Scenario event completion command reason view phase)
     properties : List (Property event completion command view)
     search : Search domains
@@ -79,8 +84,23 @@ of_model :
   List (Scenario event completion command reason { phase : phase | data } phase) ->
   List (Property event completion command { phase : phase | data }) ->
   Search domains ->
-  Checked state event completion command reason { phase : phase | data } phase domains
-let of_model model scenarios properties search = Checked { model; scenarios; properties; search }
+  Checked state state event completion command reason { phase : phase | data } phase domains
+let of_model model scenarios properties search =
+  Checked { model; done = None; scenarios; properties; search }
+
+/// The spec of a machine as a part of a system, which shows the phase of the
+/// machine.
+of_system :
+  (
+    Machine.Model machine event asked refusal { phase : phase | data },
+    System state action command reason { phase : phase | shown },
+  ) ->
+  List (Scenario action Never command reason { phase : phase | shown } phase) ->
+  List (Property action Never command { phase : phase | shown }) ->
+  Search domains ->
+  Checked machine state action Never command reason { phase : phase | shown } phase domains
+let of_system (_, System system) scenarios properties search =
+  Checked { model = system.model; done = Some system.done; scenarios; properties; search }
 
 /// The values of the field `field` of the input `input`. `typed` ties them to
 /// the type of the field and is never called.

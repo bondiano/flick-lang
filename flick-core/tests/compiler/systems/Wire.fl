@@ -1,0 +1,109 @@
+/// A client and the one that stores its upload, with room for two answers
+/// between them. Either of the two may arrive first, the oldest may arrive
+/// twice, and the client may stop waiting at any time.
+module App.Wire exposing (..)
+
+import App.Upload as Upload exposing (Completion(..), Phase(..))
+import Machine exposing (Decision(..), Refusal(..))
+import Machine.System as System exposing (System)
+
+type Packet = Packet Int Completion
+
+type Place = First | Second
+
+type Action = Publish | Refuse | Store | Repeat | Arrives Place | Cancel
+
+type Note = Stale Int
+
+type Why = Full
+
+type alias World = {
+  client : Upload.State
+  issued : Int
+  /// The attempt that has no answer yet.
+  open : Option Int
+  wire : List Packet
+  stored : Int
+}
+
+phase_of : World -> Phase
+let phase_of world = (Upload.observe world.client).phase
+
+put : Packet -> World -> Decision World Note Why
+let put packet world =
+  match world.wire with
+  | [] -> Accepted { ...world; wire = [packet] } []
+  | [one] -> Accepted { ...world; wire = [one, packet] } []
+  | _ -> Rejected (Denied Full)
+
+send : World -> Decision World Note Why
+let send world =
+  match Upload.step world.client Upload.Publish with
+  | Accepted client _ when world.issued < 2 ->
+    let issued = world.issued + 1
+    Accepted { ...world; client; issued; open = Some issued } []
+  | _ -> Rejected Unhandled
+
+/// What an answer says to a client that stopped waiting for it.
+later : Phase -> Completion -> Completion
+let later phase completion =
+  match (phase, completion) with
+  | (Uncertain, CommitConfirmed) -> ResolvedPublished
+  | (Uncertain, CommitRejected) -> ResolvedAbsent
+  | _ -> completion
+
+take : Packet -> World -> Decision World Note Why
+let take (Packet attempt completion) world =
+  match Upload.complete world.client (later (phase_of world) completion) with
+  | Accepted client _ when attempt == world.issued -> Accepted { ...world; client } []
+  | _ -> Accepted world [Stale attempt]
+
+step : World -> Action -> Decision World Note Why
+let step world action =
+  match (action, world.open, world.wire) with
+  | (Publish, _, _) -> send world
+  | (Refuse, Some attempt, _) -> put (Packet attempt CommitRejected) { ...world; open = None }
+  | (Store, Some attempt, _) ->
+    put (Packet attempt CommitConfirmed) { ...world; open = None; stored = world.stored + 1 }
+  | (Repeat, _, [oldest, ..._]) -> put oldest world
+  | (Arrives First, _, [one, ...rest]) -> take one { ...world; wire = rest }
+  | (Arrives Second, _, [first, one]) -> take one { ...world; wire = [first] }
+  | (Cancel, _, _) when phase_of world == Publishing ->
+    match Upload.step world.client Upload.Cancel with
+    | Accepted client _ -> Accepted { ...world; client } []
+    | Rejected _ -> Rejected Unhandled
+  | _ -> Rejected Unhandled
+
+after : Upload.Event -> Upload.State -> Upload.State
+let after event state =
+  match Upload.step state event with
+  | Accepted next _ -> next
+  | Rejected _ -> state
+
+wire : System World Action Note Why { phase : Phase; issued : Int; stored : Int; waiting : Int }
+let wire =
+  System.make {
+    initial = {
+      client = Upload.initial |> after (Upload.Append { count = 2 }) |> after Upload.Seal
+      issued = 0
+      open = None
+      wire = []
+      stored = 0
+    }
+    step
+    observe = fun world -> {
+      phase = phase_of world
+      issued = world.issued
+      stored = world.stored
+      waiting =
+        match world.wire with
+        | [] -> 0
+        | [_] -> 1
+        | _ -> 2
+    }
+    done = fun world ->
+      match phase_of world with
+      | Published -> true
+      | Sealed -> world.issued == 2
+      | _ -> false
+  }

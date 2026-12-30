@@ -1,0 +1,119 @@
+//! The file of a recorded run: its first line, the lines after it, and how it
+//! is read.
+
+use serde::Deserialize;
+
+use crate::record::Tool;
+
+pub const FORMAT: &str = "flick-machine-trace";
+pub const VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Start {
+    /// Always [`FORMAT`].
+    pub format: String,
+    /// Always [`VERSION`]: a reader of another one refuses the file.
+    pub version: u32,
+    /// The machine that the program was written against.
+    pub machine: Model,
+    /// The code that wrote the file.
+    pub adapter: Tool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Model {
+    /// The module with the block.
+    pub name: String,
+    /// What `flick inspect --emit machine` gave as its digest.
+    pub digest: String,
+}
+
+/// A value, or why the adapter left it out.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "_tag", content = "_0", deny_unknown_fields)]
+pub enum Said {
+    Shown(String),
+    Redacted(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "_tag", content = "_0", deny_unknown_fields)]
+pub enum Line {
+    /// An input that the program decided on, by a number that grows by one.
+    Turn {
+        turn: usize,
+        input: Input,
+        decided: Decided,
+    },
+    /// The program began to run a command of an earlier turn.
+    Sent {
+        turn: usize,
+        /// Its place in what the turn asked for, from 1.
+        command: usize,
+        /// The name of this try, which no other has.
+        attempt: String,
+    },
+    /// An outcome came for an attempt that has one, and went no further.
+    Late { attempt: String, outcome: Said },
+    /// Something happened here that the file does not say, for this reason.
+    Gap(String),
+    /// The program stopped recording after so many turns. Without it, the file
+    /// was cut off.
+    End(usize),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "_tag", content = "_0", deny_unknown_fields)]
+pub enum Input {
+    Event(Said),
+    Outcome { attempt: String, was: Said },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "_tag", content = "_0", deny_unknown_fields)]
+pub enum Decided {
+    Took { view: Said, commands: Vec<Said> },
+    Refused(Said),
+}
+
+/// A file, with the number of each line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Trace {
+    pub start: Start,
+    pub lines: Vec<(usize, Line)>,
+}
+
+impl Trace {
+    /// Reads a file. An error says why it is no trace of this version. A last
+    /// line that was cut off is as one that was never written.
+    pub fn read(text: &str) -> Result<Trace, String> {
+        let mut lines = text
+            .split_inclusive('\n')
+            .zip(1..)
+            .filter(|(line, _)| !line.trim().is_empty());
+        let (first, _) = lines.next().ok_or("the file is empty")?;
+        let given: serde_json::Value =
+            serde_json::from_str(first).map_err(|_| format!("no `{FORMAT}` file"))?;
+        if given.get("format").and_then(|it| it.as_str()) != Some(FORMAT) {
+            return Err(format!("no `{FORMAT}` file"));
+        }
+        let version = given.get("version").cloned().unwrap_or_default();
+        if version.as_u64() != Some(VERSION.into()) {
+            return Err(format!(
+                "version {version}; this tool reads version {VERSION}"
+            ));
+        }
+        let start = serde_json::from_str(first).map_err(|e| format!("line 1: {e}"))?;
+        let mut read = Vec::new();
+        for (line, number) in lines {
+            match serde_json::from_str(line) {
+                Ok(line) => read.push((number, line)),
+                Err(e) if e.is_eof() && !line.ends_with('\n') => {}
+                Err(e) => return Err(format!("line {number}: {e}")),
+            }
+        }
+        Ok(Trace { start, lines: read })
+    }
+}

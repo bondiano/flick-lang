@@ -1,11 +1,12 @@
 //! The parts of a spec, read from the value its block keeps.
 
 use flick_ir::Lit;
-use flick_spec::{Con, Place, Reader, Term, Unsupported};
+use flick_spec::{Con, Place, Reader, System, Term, Unsupported};
 
 /// What a machine must do, written apart from its rules.
-#[derive(Debug, Clone)]
 pub struct Spec {
+    /// The system that the machine is checked in as a part.
+    pub system: Option<System>,
     pub scenarios: Vec<Scenario>,
     pub properties: Vec<Property>,
     /// How many steps from the start a search goes at most.
@@ -59,6 +60,8 @@ pub enum Rule {
     Always(Term),
     /// It holds of every accepted input.
     Each(Term),
+    /// Some action leads on from each state where something has to happen.
+    GoesOn,
 }
 
 /// The values a search tries for a field of an input.
@@ -72,7 +75,7 @@ pub struct Domain {
 /// Reads the spec that `name` of `module` is. An error names the part that is
 /// computed in a way no term says.
 pub fn spec(reader: &mut Reader<'_>, module: &str, name: &str) -> Result<Spec, Unsupported> {
-    let Some((_, at)) = flick_spec::declared(reader, module, name) else {
+    let Some((types, at)) = flick_spec::declared(reader, module, name) else {
         return Err(unread("a spec whose type the program does not say", None));
     };
     reader.refresh();
@@ -85,9 +88,26 @@ pub fn spec(reader: &mut Reader<'_>, module: &str, name: &str) -> Result<Spec, U
         },
         _ => Ok(None),
     };
+    let mut properties = all(parts.clone().field("properties"), property)?;
+    let done = made(parts.clone().field("done"))?;
+    let system = match (&types[..], &done.1[..]) {
+        ([_, state, action, _, command, reason, view, ..], [done]) => {
+            properties.push(Property {
+                name: "no deadlock".into(),
+                at: Place(Some(at)),
+                module: String::new(),
+                rule: Rule::GoesOn,
+            });
+            let types = [state, action, command, reason, view];
+            let model = parts.clone().field("model").part_of_one();
+            Some(System::new(reader, types, &model, done.clone(), at))
+        }
+        _ => None,
+    };
     Ok(Spec {
-        scenarios: all(parts.clone().field("scenarios"), scenario)?,
-        properties: all(parts.field("properties"), property)?,
+        system,
+        scenarios: all(parts.field("scenarios"), scenario)?,
+        properties,
         depth: limit("depth")?,
         states: limit("states")?,
         domains: domains(search.clone().field("domains"))?,

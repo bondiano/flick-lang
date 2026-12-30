@@ -75,7 +75,7 @@ impl Machine {
 }
 
 /// The term, when it is a value.
-fn known(term: Term) -> Result<Term, Unsupported> {
+pub fn known(term: Term) -> Result<Term, Unsupported> {
     if term.is_value() {
         return Ok(term);
     }

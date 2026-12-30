@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: "errors(\"  adapter House.empty\\n  adapter House.full\")"
+---
+refused `adapter`: the one `adapter` stands before the other clauses

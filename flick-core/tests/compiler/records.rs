@@ -4,7 +4,7 @@
 use flick_core::project::Descriptions;
 use flick_core::source::SourceMap;
 use flick_explore::{
-    Claim, Evidence, Record, Report, Spec, Subject, Tool, search, spec as read_spec,
+    Claim, Evidence, Explored, Record, Report, Spec, Subject, Tool, search, spec as read_spec,
 };
 use flick_spec::{Machine, Reader};
 use serde_json::{Value, json};
@@ -56,11 +56,11 @@ fn checked<T>(
     let mut reader = code.reader();
     let value = &specs[0].value;
     let spec = read_spec(&mut reader, &value.code, &value.name).expect("a spec");
-    let found = search(machine, &mut reader, &spec);
+    let found = search(Explored::Machine(machine), &mut reader, &spec);
     let records = (spec.properties.iter().enumerate())
         .map(|(i, property)| Record {
-            claim: Claim::new(about.clone(), &of, property, &mut reader),
-            evidence: Evidence::new(machine, &spec, &found, i),
+            claim: Claim::new((about.clone(), None), &of, property, &mut reader),
+            evidence: Evidence::new(Explored::Machine(machine), &mut reader, &spec, &found, i),
             at: None,
         })
         .collect();
@@ -210,7 +210,8 @@ fn replays(change: impl Fn(&mut Value)) -> bool {
         change(&mut file["records"][1]["evidence"]["steps"][0]);
         let report = Report::read(&file.to_string()).expect("a report");
         let evidence = &report.records[1].evidence;
-        (evidence.replays(machine, reader, &spec.properties[1])).expect("a counterexample")
+        (evidence.replays(Explored::Machine(machine), reader, &spec.properties[1]))
+            .expect("a counterexample")
     })
 }
 
@@ -236,7 +237,11 @@ fn a_replay_shows_a_witness_that_is_not_true() {
     assert!(!replays(|step| step["transition"] = json!("Sealed+Append")));
     // the steps are true, but the property holds after them
     let other = checked(&upload(), RULES, |machine, reader, spec, report| {
-        (report.records[1].evidence).replays(machine, reader, &spec.properties[0])
+        (report.records[1].evidence).replays(
+            Explored::Machine(machine),
+            reader,
+            &spec.properties[0],
+        )
     });
     assert_eq!(other, Some(false));
 }

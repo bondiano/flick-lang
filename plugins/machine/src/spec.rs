@@ -12,7 +12,7 @@ pub mod editor;
 pub mod layout;
 
 /// The words that start a clause.
-const CLAUSES: [&str; 3] = ["scenario", "invariant", "explore"];
+const CLAUSES: [&str; 4] = ["adapter", "scenario", "invariant", "explore"];
 /// The words that start a line of a scenario.
 const STEPS: [&str; 4] = ["start", "send", "complete", "expect"];
 const LIMITS: [&str; 3] = ["max_depth", "max_states", "event_domain"];
@@ -26,6 +26,8 @@ pub struct Spec {
 }
 
 pub enum Clause {
+    /// The system that the machine is checked in: `Client.volatile`.
+    Adapter(Span),
     Scenario {
         name: Span,
         steps: Vec<(Span, Step)>,
@@ -119,14 +121,23 @@ pub fn read(block: &Block, compiler: &mut dyn Compiler) -> Read<Spec> {
     };
     let (stray, parts) = body.clauses(|word, _| found(&CLAUSES, word));
     if !stray.tokens.is_empty() {
-        let expected = "expected a clause of the spec: `scenario`, `invariant` or `explore`";
+        let expected =
+            "expected a clause of the spec: `adapter`, `scenario`, `invariant` or `explore`";
         return refuse(expected, stray.here());
     }
     let mut clauses = Vec::new();
     let mut names = BTreeSet::new();
     let mut explored = false;
-    for (word, part) in parts {
+    let adapted = parts.iter().any(|(word, _)| *word == "adapter");
+    for (i, (word, part)) in parts.into_iter().enumerate() {
         let clause = match word {
+            "adapter" if i > 0 => {
+                return refuse(
+                    "the one `adapter` stands before the other clauses",
+                    part.word,
+                );
+            }
+            "adapter" => adapter(part, compiler)?,
             "scenario" => scenario(part, compiler)?,
             "invariant" => invariant(part, compiler)?,
             _ if explored => return refuse("the spec already has `explore`", part.word),
@@ -141,6 +152,13 @@ pub fn read(block: &Block, compiler: &mut dyn Compiler) -> Read<Spec> {
             let message = format!("the spec already has {word} {}", block.text_of(*name));
             return refuse(message, *name);
         }
+        if let Clause::Scenario { steps, .. } = &clause
+            && adapted
+            && let Some((at, _)) = (steps.iter()).find(|(_, s)| matches!(s, Step::Complete(..)))
+        {
+            let message = "a system has no `complete`: what becomes of a command is one of its actions, which `send` gives";
+            return refuse(message, *at);
+        }
         clauses.push((part.whole(), clause));
     }
     Ok(Spec {
@@ -148,6 +166,21 @@ pub fn read(block: &Block, compiler: &mut dyn Compiler) -> Read<Spec> {
         machine,
         clauses,
     })
+}
+
+/// The name of a system, `Client.volatile`.
+fn adapter(part: Part<'_>, compiler: &mut dyn Compiler) -> Read<Clause> {
+    let named = |(i, token): (usize, &Token)| match token.kind {
+        TokenKind::Con => i % 2 == 0 && i + 1 < part.tokens.len(),
+        TokenKind::Ident => i % 2 == 0 && i + 1 == part.tokens.len(),
+        _ => i % 2 == 1 && part.text(*token) == ".",
+    };
+    if part.tokens.is_empty() || !part.tokens.iter().enumerate().all(named) {
+        let message = "expected the name of a system, as `adapter Client.volatile`";
+        return refuse(message, part.here());
+    }
+    let system = part.expr("the name of a system", compiler)?;
+    Ok(Clause::Adapter(system))
 }
 
 /// The name of a scenario or an invariant, a string without code in it.

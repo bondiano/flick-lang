@@ -6,8 +6,12 @@
 //!   Machine.Spec.of_model Upload.model [scenarios] [properties] search
 //! ```
 //!
-//! A constructor of the machine that the block writes by its own name is one
-//! of the machine's module. The model comes first, so that the conditions
+//! With `adapter Client.volatile` it is
+//! `Machine.Spec.of_system (Upload.model, Client.volatile) …`.
+//!
+//! A constructor that the block writes by its own name is one of the module of
+//! the machine. An event, a command and a reason are of the module of the
+//! system, where there is one. The model comes first, so that the conditions
 //! after it know the types of what they get.
 
 use flick_plugin::{Arena, Block, Builder, Decl, Expr, Field, NodeId, Pat, Span};
@@ -38,7 +42,7 @@ pub fn arena(block: &Block, spec: &Spec) -> Arena {
                 params,
                 holds,
             } => properties.push(code.property(*at, *name, params, *holds)),
-            Clause::Explore(_) => {}
+            Clause::Adapter(_) | Clause::Explore(_) => {}
         }
     }
     let search = code.search();
@@ -46,8 +50,16 @@ pub fn arena(block: &Block, spec: &Spec) -> Arena {
     let model = code.name(&format!("{}.model", block.text_of(spec.machine)));
     let [scenarios, properties] =
         [scenarios, properties].map(|items| code.b.expr(Expr::Items(items)));
-    let arguments = vec![model, scenarios, properties, search];
-    let body = code.call("Machine.Spec.of_model", arguments);
+    let (of, subject) = match system(spec) {
+        None => ("Machine.Spec.of_model", model),
+        Some(named) => {
+            let system = code.hole(named);
+            code.b.at(block.whole());
+            let both = code.b.expr(Expr::Tuple(vec![model, system]));
+            ("Machine.Spec.of_system", both)
+        }
+    };
+    let body = code.call(of, vec![subject, scenarios, properties, search]);
     let name = format!("{}$spec", code.text(spec.name));
     let value = code.defined(&name, Vec::new(), body);
     let ty = code.ty("Never");
@@ -62,21 +74,45 @@ pub fn arena(block: &Block, spec: &Spec) -> Arena {
     code.b.finish(root)
 }
 
+/// The name of the system, when the machine is checked in one.
+fn system(spec: &Spec) -> Option<Span> {
+    match spec.clauses.first() {
+        Some((_, Clause::Adapter(named))) => Some(*named),
+        _ => None,
+    }
+}
+
 impl Code<'_, Spec> {
-    /// `name` of the module of the machine.
+    /// `name` of the module of the system, or of the machine without one.
     fn own(&mut self, name: &str) -> NodeId {
+        let of = match system(self.declared) {
+            None => Some(self.block.text_of(self.declared.machine)),
+            Some(named) => (self.block.text_of(named).rsplit_once('.')).map(|(module, _)| module),
+        };
+        match of {
+            Some(module) => self.name(&format!("{module}.{name}")),
+            None => self.name(name),
+        }
+    }
+
+    /// A state of the machine.
+    fn phase(&mut self, value: &Value) -> NodeId {
         let module = self.block.text_of(self.declared.machine);
-        self.name(&format!("{module}.{name}"))
+        self.made(value, |code, con| code.name(&format!("{module}.{con}")))
     }
 
     fn value(&mut self, value: &Value) -> NodeId {
+        self.made(value, Self::own)
+    }
+
+    fn made(&mut self, value: &Value, name: impl FnOnce(&mut Self, &str) -> NodeId) -> NodeId {
         let Some(con) = value.con else {
             return self.hole(value.whole);
         };
         let arguments: Vec<_> = value.arguments.iter().map(|&a| self.hole(a)).collect();
         self.b.at(con.span);
         let con = self.text(con);
-        let function = self.own(&con);
+        let function = name(self, &con);
         if arguments.is_empty() {
             return function;
         }
@@ -115,7 +151,7 @@ impl Code<'_, Spec> {
                 }
                 ("Commands", vec![self.b.at(at).expr(Expr::Items(items))])
             }
-            Step::Phase(phase) => ("Phase", vec![self.value(phase)]),
+            Step::Phase(phase) => ("Phase", vec![self.phase(phase)]),
             Step::Holds(holds, state) => {
                 let param = match state {
                     Some(state) => self.b.at(*state).pat(Pat::Hole(*state)),

@@ -6,11 +6,12 @@
 //! evidence. A reader that did not make the file must still run it again on
 //! the machine and the spec, since a file can say anything.
 
-use flick_spec::{Channel, Decision, Given, Machine, Reader, SEMANTICS, Term};
+use flick_spec::{Channel, Decision, Given, Reader, SEMANTICS, Term};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::explored::Explored;
 use crate::inputs::fits;
 use crate::scenario::{Answer, Occurrence};
 use crate::search::{Finding, Search, Stop, asked};
@@ -53,6 +54,8 @@ pub struct Record {
 #[serde(deny_unknown_fields)]
 pub struct Claim {
     pub machine: Subject,
+    /// What the machine is checked in as a part, when it is not checked alone.
+    pub system: Option<Subject>,
     pub property: Statement,
     /// The version of what a description of a machine means.
     pub semantics: u32,
@@ -87,6 +90,8 @@ pub enum Form {
     EveryState,
     /// It holds of every accepted input.
     EveryStep,
+    /// Some action leads on from every state where something has to happen.
+    NoDeadlock,
     /// The machine decides every input of one recorded run as the program did.
     RecordedRun,
 }
@@ -97,6 +102,9 @@ pub enum Form {
 pub enum Assumption {
     /// Any outcome of any command may come in any state, once or more often.
     AnyCompletionAnyTime,
+    /// The actions of the system are all that its parts and what is around
+    /// them can do.
+    ActionsTellAll,
     /// The adapter wrote what the program did, in that order, and marked what
     /// it left out.
     AdapterTellsAll,
@@ -202,28 +210,30 @@ pub struct At {
 }
 
 impl Claim {
-    /// The claim that `property` holds of `machine`. `of` is its spec, with
-    /// the digest of all that the spec says.
+    /// The claim that `property` holds of a machine, which may be a part of a
+    /// system. `of` is its spec, with the digest of all that the spec says.
     pub fn new(
-        machine: Subject,
+        (machine, system): (Subject, Option<Subject>),
         of: &Subject,
         property: &Property,
         reader: &mut Reader<'_>,
     ) -> Claim {
+        let assumed = match system {
+            None => Assumption::AnyCompletionAnyTime,
+            Some(_) => Assumption::ActionsTellAll,
+        };
         Claim {
             machine,
+            system,
             property: Statement {
                 module: of.module.clone(),
                 spec: of.name.clone(),
                 name: property.name.clone(),
-                form: match property.rule {
-                    Rule::Always(_) => Form::EveryState,
-                    Rule::Each(_) => Form::EveryStep,
-                },
+                form: property.rule.form(),
                 digest: statement(property, reader).or_else(|| of.digest.clone()),
             },
             semantics: SEMANTICS,
-            assumptions: vec![Assumption::AnyCompletionAnyTime],
+            assumptions: vec![assumed],
         }
     }
 
@@ -239,6 +249,7 @@ impl Claim {
                 digest: Some(digest),
             },
             machine,
+            system: None,
             semantics: SEMANTICS,
             assumptions: vec![Assumption::AdapterTellsAll],
         }
@@ -248,10 +259,16 @@ impl Claim {
     /// finds a claim, and no part of what it says.
     pub fn changed(&self, now: &Claim) -> Option<&'static str> {
         let same = |a: &Option<String>, b: &Option<String>| a.is_some() && a == b;
+        let system = match (&self.system, &now.system) {
+            (Some(then), Some(now)) => same(&then.digest, &now.digest),
+            (then, now) => then.is_none() && now.is_none(),
+        };
         if self.semantics != now.semantics {
             Some("the meaning of a description")
         } else if !same(&self.machine.digest, &now.machine.digest) {
             Some("the machine")
+        } else if !system {
+            Some("the system")
         } else if !same(&self.property.digest, &now.property.digest)
             || self.property.form != now.property.form
         {
@@ -276,8 +293,21 @@ fn statement(property: &Property, reader: &mut Reader<'_>) -> Option<String> {
             let given = ["before", "event", "after", "commands"].map(part);
             reader.holds(holds, given.into())
         }
+        // the system says where it ends
+        Rule::GoesOn => return Some(digest(&property.rule.form())),
     };
     said.unknown().is_none().then(|| digest(&said))
+}
+
+impl Rule {
+    /// What it says of a machine.
+    pub const fn form(&self) -> Form {
+        match self {
+            Rule::Always(_) => Form::EveryState,
+            Rule::Each(_) => Form::EveryStep,
+            Rule::GoesOn => Form::NoDeadlock,
+        }
+    }
 }
 
 /// Of the JSON of a value, which is one for each value.
@@ -288,13 +318,19 @@ pub fn digest(value: &impl Serialize) -> String {
 
 impl Evidence {
     /// What `search` found of the property with this number.
-    pub fn new(machine: &Machine, spec: &Spec, search: &Search, property: usize) -> Evidence {
+    pub fn new(
+        model: Explored<'_>,
+        reader: &mut Reader<'_>,
+        spec: &Spec,
+        search: &Search,
+        property: usize,
+    ) -> Evidence {
         let graph = || Graph {
-            inputs: search.inputs,
-            states: search.states,
-            steps: search.steps,
-            depth: search.depth,
-            digest: search.graph.clone(),
+            inputs: search.reached.inputs.len(),
+            states: search.reached.states.len(),
+            steps: search.reached.steps.len(),
+            depth: search.reached.depth,
+            digest: search.reached.digest.clone(),
         };
         match &search.findings[property] {
             Finding::VerifiedFinite => Evidence::FiniteGraph { graph: graph() },
@@ -316,7 +352,7 @@ impl Evidence {
                 what: why.what.clone(),
             },
             Finding::Error(why) => Evidence::Error { why: why.clone() },
-            Finding::Counterexample(way) => match steps(machine, way) {
+            Finding::Counterexample(way) => match steps(model, reader, way) {
                 Some(steps) => Evidence::Counterexample { steps },
                 None => Evidence::Error {
                     why: "the steps of the search do not lead there again".into(),
@@ -356,25 +392,29 @@ impl Evidence {
     }
 
     /// Whether a counterexample still leads to where `property` does not
-    /// hold, by the same decisions. None for evidence of another kind.
+    /// hold, by the same decisions. None for evidence that only another search
+    /// can repeat: of another kind, or that nothing leads on from a state.
     pub fn replays(
         &self,
-        machine: &Machine,
+        model: Explored<'_>,
         reader: &mut Reader<'_>,
         property: &Property,
     ) -> Option<bool> {
         let Evidence::Counterexample { steps: known } = self else {
             return None;
         };
+        if matches!(property.rule, Rule::GoesOn) {
+            return None;
+        }
         let way: Vec<_> = known.iter().map(Step::given).collect();
-        if steps(machine, &way).is_none_or(|found| found != *known) {
+        if steps(model, reader, &way).is_none_or(|found| found != *known) {
             return Some(false);
         }
         let (holds, given) = match (&property.rule, way.last()) {
             (Rule::Always(holds), Some(last)) => (holds, vec![last.after.clone()]),
-            (Rule::Always(holds), None) => (holds, vec![machine.show(&machine.initial).ok()?]),
+            (Rule::Always(holds), None) => (holds, vec![model.show(reader, model.initial()).ok()?]),
             (Rule::Each(holds), Some(last)) => (holds, asked(property, last)),
-            (Rule::Each(_), None) => return Some(false),
+            (Rule::Each(_) | Rule::GoesOn, _) => return Some(false),
         };
         Some(reader.holds(holds, given).as_bool() == Some(false))
     }
@@ -400,29 +440,29 @@ impl Step {
     }
 }
 
-/// The steps that the machine makes of these inputs. None when it refuses
-/// one.
-pub fn steps(machine: &Machine, way: &[Occurrence]) -> Option<Vec<Step>> {
-    let moment = |state: &Term| {
+/// The steps that the model makes of these inputs. None when it refuses one.
+pub fn steps(
+    model: Explored<'_>,
+    reader: &mut Reader<'_>,
+    way: &[Occurrence],
+) -> Option<Vec<Step>> {
+    let moment = |state: &Term, reader: &mut Reader<'_>| {
         Some(Moment {
             state: digest(state),
-            shown: machine.show(state).ok()?,
+            shown: model.show(reader, state).ok()?,
         })
     };
-    let mut state = machine.initial.clone();
-    let mut before = moment(&state)?;
+    let mut state = model.initial().clone();
+    let mut before = moment(&state, reader)?;
     let mut made = Vec::new();
     for (given, occurrence) in way.iter().zip(1..) {
-        let ty = match given.channel {
-            Channel::Event => &machine.event,
-            Channel::Completion => &machine.completion,
-        };
-        if !fits(machine, ty, &given.input) {
+        let mut inputs = model.inputs().into_iter();
+        let (_, ty) = inputs.find(|(channel, _)| *channel == given.channel)?;
+        if !fits(model.types(), ty, &given.input) {
             return None;
         }
-        let rule = machine.rule(given.channel, &before.shown, &given.input)?;
-        let transition = format!("{}+{}", rule.phase, rule.input);
-        let decided = machine.decide(given.channel, &state, &given.input);
+        let transition = model.transition(given.channel, &before.shown, &given.input)?;
+        let decided = model.decide(reader, given.channel, &state, &given.input);
         let Ok(Decision::Accepted {
             state: next,
             commands,
@@ -430,7 +470,7 @@ pub fn steps(machine: &Machine, way: &[Occurrence]) -> Option<Vec<Step>> {
         else {
             return None;
         };
-        let after = moment(&next)?;
+        let after = moment(&next, reader)?;
         made.push(Step {
             occurrence,
             channel: given.channel,

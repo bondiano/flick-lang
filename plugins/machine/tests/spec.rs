@@ -54,6 +54,39 @@ fn a_spec_without_clauses_searches_without_limits() {
     insta::assert_snapshot!(code);
 }
 
+/// Events and commands are of the module of the system, states of that of the
+/// machine.
+#[test]
+fn a_spec_of_a_system_names_what_the_system_does() {
+    let body = "  adapter House.empty
+  scenario \"one\" {
+    start
+    send Knock 2
+    expect commands [Heard 2]
+    expect phase Open
+  }
+  explore bounded { event_domain Knock.times = [1] }";
+    insta::assert_snapshot!(expand(body).expect("a spec"));
+    // one of the module of the spec itself
+    let own = expand("  adapter empty\n  scenario \"one\" {\n    start\n    send Wait\n  }");
+    insta::assert_snapshot!(own.expect("a spec"));
+    let source = format!(
+        "{HEADER}spec Rules for Door {{\n  adapter   House.empty\n\n  explore bounded {{}}\n}}\n"
+    );
+    insta::assert_snapshot!(formatted(&source).trim_start_matches(HEADER));
+}
+
+#[test]
+fn an_adapter_is_refused_where_it_is_wrong() {
+    insta::assert_snapshot!(errors("  adapter"));
+    insta::assert_snapshot!(errors("  adapter House"));
+    insta::assert_snapshot!(errors("  adapter House.make 2"));
+    insta::assert_snapshot!(errors("  adapter House.empty\n  adapter House.full"));
+    insta::assert_snapshot!(errors(
+        "  adapter House.empty\n  scenario \"one\" {\n    start\n    expect commands [Heard 2 as knock]\n    complete knock Rung\n  }"
+    ));
+}
+
 #[test]
 fn a_step_is_refused_where_it_is_wrong() {
     insta::assert_snapshot!(errors("  scenario \"one\" {\n    send Push\n  }"));

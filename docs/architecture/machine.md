@@ -69,7 +69,10 @@ out of a terminal state, an unknown state, event or field, a missing clause.
 | A search | Breadth first from the initial state, each input in the order of the declarations, so a counterexample is a shortest one and the same each time. A condition of a state is asked once for each state, one of a step also for a step into a known state. | #926 |
 | States that are one | Equal terms of the whole state, not of what `observe` shows. The text of a state only finds the ones to compare. | #926 |
 | `verified` | No limit was met, no code was unknown, and every field had all values of its type. The values are listed for `Bool`, `Unit`, tuples, closed records and types that do not hold themselves. The constructors of a type that hides them are listed too: more values than there are cannot hide a fault. | #926 |
-| Completions in a search | Each in every state, with no regard to the commands that were asked for. What holds then, holds for those that do arrive; a counterexample may need an environment that never is. Models of an environment are not in a spec yet. | #926, #2426 |
+| Completions in a search | Each in every state, with no regard to the commands that were asked for. What holds then, holds for those that do arrive; a counterexample may need an environment that never is. | #926 |
+| A machine and what is around it | One value, `Machine.System`, that the package labels with `@label system`: a world, and a pure `step` over a closed type of actions. The author writes who may act and what may arrive, and calls the machine for its decisions, so no rule is written twice. The spec names it with `adapter`. It has no phases of its own to list rules by, so its code is read on the values of each state. | #2417 §3, #2426 |
+| What identifies a system | A digest of its own beside that of the machine. A system that calls no code of the machine is refused, since a finding would say nothing of it. | #2426, #2431 |
+| `no deadlock` | A state where `done` does not hold and every action is refused or leads back to it. With values that were not tried it stays `unknown`. | #2426 |
 | What a file establishes | Its kind of evidence, with no field for success. A reader checks the form and what contradicts itself; only a replay on the project shows that it is true. Inputs of a file are checked against their types before the machine gets them. | #2431 |
 | Identity of a property | A digest of the term that its condition gives for unknown values, so names and layout are no part of it and helpers are. A condition that no such term says, as one with a pattern of a list, has the digest of its whole spec. | #2431 |
 | A machine of a package | Only after `publish model`; the command names what is missing. | #925 |
@@ -146,7 +149,13 @@ name: it knows no such clause.
 - `examples/traced-upload`: an uploader with rules of its own, a real file, a
   rename that times out and its late answer. It records the same run on the VM,
   JS and Go.
+- `flick-core/tests/compiler/systems.rs`: the client of `examples/verified-upload`
+  against a transcription of the TLA+ module of #2429, state by state and step
+  by step, for the client that is right and the one that is not; a channel with
+  two orders, late and repeated answers and no room; a journal with a conflict;
+  states that are a deadlock and those that only look like one.
 - `flick/tests/cli/spec_command.rs`: the command on a machine of a package.
+- `flick/tests/cli/spec_system.rs`: the command on that example.
 - `flick/tests/cli/spec_trace.rs`: the record of that uploader, as it is, with a
   changed input, cut off, and for another machine.
 

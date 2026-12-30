@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: "errors(\"  adapter House.make 2\")"
+---
+refused `House`: expected the name of a system, as `adapter Client.volatile`

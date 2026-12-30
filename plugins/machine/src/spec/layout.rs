@@ -20,6 +20,10 @@ pub fn pieces(block: &Block, spec: &Spec) -> Vec<Piece> {
     for (at, clause) in &spec.clauses {
         layout.line(*at, &mut after);
         match clause {
+            Clause::Adapter(named) => {
+                layout.text("adapter ");
+                layout.text(block.text_of(*named));
+            }
             Clause::Scenario { name, steps } => {
                 layout.text("scenario");
                 layout.hole(HoleKind::Expr, *name);

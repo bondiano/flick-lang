@@ -1,0 +1,28 @@
+---
+source: flick-core/tests/compiler/systems.rs
+expression: both
+---
+another copy of the first refusal: passed
+  Publish: Sealed { answer = false; issued = 0; recipient = { pending_count = 0 }; repeated = false } -> Publishing { answer = false; issued = 1; recipient = { pending_count = 1 }; repeated = false }, emits [Sent 1]
+  Reject: Publishing { answer = false; issued = 1; recipient = { pending_count = 1 }; repeated = false } -> Sealed { answer = false; issued = 1; recipient = { pending_count = 0 }; repeated = true }
+  Publish: Sealed { answer = false; issued = 1; recipient = { pending_count = 0 }; repeated = true } -> Publishing { answer = false; issued = 2; recipient = { pending_count = 1 }; repeated = true }, emits [Sent 2]
+  RepeatFirst: Publishing { answer = false; issued = 2; recipient = { pending_count = 1 }; repeated = true } -> Publishing { answer = false; issued = 2; recipient = { pending_count = 1 }; repeated = false }, emits [Stale 1]
+  Publish: refused as Unhandled in Publishing { answer = false; issued = 2; recipient = { pending_count = 1 }; repeated = false }
+one outstanding commit: VerifiedFinite
+no deadlock: VerifiedFinite
+6 inputs, 26 states, 26 steps, 9 deep, Finished
+
+another copy of the first refusal: expected the commands `[Stale 1]`, but they are `[]`
+  at `expect commands [Stale 1]`
+  Publish: Sealed { answer = false; issued = 0; recipient = { pending_count = 0 }; repeated = false } -> Publishing { answer = false; issued = 1; recipient = { pending_count = 1 }; repeated = false }, emits [Sent 1]
+  Reject: Publishing { answer = false; issued = 1; recipient = { pending_count = 1 }; repeated = false } -> Sealed { answer = false; issued = 1; recipient = { pending_count = 0 }; repeated = true }
+  Publish: Sealed { answer = false; issued = 1; recipient = { pending_count = 0 }; repeated = true } -> Publishing { answer = false; issued = 2; recipient = { pending_count = 1 }; repeated = true }, emits [Sent 2]
+  RepeatFirst: Publishing { answer = false; issued = 2; recipient = { pending_count = 1 }; repeated = true } -> Sealed { answer = false; issued = 2; recipient = { pending_count = 1 }; repeated = false }
+one outstanding commit: does not hold
+  Publish: Sealed { answer = false; issued = 0; recipient = { pending_count = 0 }; repeated = false } -> Publishing { answer = false; issued = 1; recipient = { pending_count = 1 }; repeated = false }, emits [Sent 1]
+  Reject: Publishing { answer = false; issued = 1; recipient = { pending_count = 1 }; repeated = false } -> Sealed { answer = false; issued = 1; recipient = { pending_count = 0 }; repeated = true }
+  Publish: Sealed { answer = false; issued = 1; recipient = { pending_count = 0 }; repeated = true } -> Publishing { answer = false; issued = 2; recipient = { pending_count = 1 }; repeated = true }, emits [Sent 2]
+  RepeatFirst: Publishing { answer = false; issued = 2; recipient = { pending_count = 1 }; repeated = true } -> Sealed { answer = false; issued = 2; recipient = { pending_count = 1 }; repeated = false }
+  Publish: Sealed { answer = false; issued = 2; recipient = { pending_count = 1 }; repeated = false } -> Publishing { answer = false; issued = 3; recipient = { pending_count = 2 }; repeated = false }, emits [Sent 3]
+no deadlock: VerifiedFinite
+6 inputs, 23 states, 22 steps, 8 deep, Finished

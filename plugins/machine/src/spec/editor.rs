@@ -22,6 +22,12 @@ const FOR: Word = (
 
 const CLAUSES: &[Word] = &[
     (
+        "adapter",
+        "adapter Module.system",
+        "adapter ${0:Client.system}",
+        "The system that the machine is checked in, a `Machine.System`: the machine, those it talks to and what is between them.",
+    ),
+    (
         "scenario",
         "scenario \"name\" { start … }",
         "scenario \"${1:name}\" {\n  start\n  $0\n}",
@@ -204,7 +210,8 @@ impl<'b> Place<'b> {
         let around: Vec<&[&str]> = outer.iter().map(|level| &level.line[..]).collect();
         match (&around[..], line) {
             ([], [_]) => from_ref(&FOR),
-            ([_], []) => CLAUSES,
+            // `adapter` is the first clause
+            ([_], []) => &CLAUSES[usize::from(last.column.is_some())..],
             ([_], ["invariant", _]) => ON,
             ([_], ["explore"]) => BOUNDED,
             ([_, ["scenario", ..]], []) => STEPS,

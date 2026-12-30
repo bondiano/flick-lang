@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 
 use flick_core::project::{Compilation, Descriptions};
 use flick_core::source::SourceMap;
-use flick_explore::{Spec, Verdict, run, spec};
+use flick_explore::{Explored, Spec, Verdict, run, spec};
 use flick_ir::Lit;
 use flick_spec::{Channel, Con, Decision, Machine, Place, Reader, Term};
 
@@ -131,6 +131,15 @@ pub fn read<T>(
     rules: &str,
     ask: impl FnOnce(&Machine, &mut Reader<'_>, &Spec, &SourceMap) -> T,
 ) -> T {
+    read_with(&[("Upload", machine)], rules, ask)
+}
+
+/// The same with more modules of `App` than the one of the machine.
+pub fn read_with<T>(
+    modules: &[(&str, &str)],
+    rules: &str,
+    ask: impl FnOnce(&Machine, &mut Reader<'_>, &Spec, &SourceMap) -> T,
+) -> T {
     let mut sources = SourceMap::default();
     let rules = format!(
         "module App.Rules exposing (..)
@@ -141,7 +150,8 @@ import Machine.Spec exposing (plugin spec)
 
 {rules}"
     );
-    let compilation = compiled(&[("Upload", machine), ("Rules", &rules)], &mut sources);
+    let modules = [modules, &[("Rules", &*rules)]].concat();
+    let compilation = compiled(&modules, &mut sources);
     let code = Descriptions::new(&compilation.modules);
     let machine = machine_of(&compilation);
     let found = code.specs();
@@ -167,7 +177,7 @@ fn results(machine: &str, rules: &str) -> String {
     read(machine, rules, scenarios)
 }
 
-fn scenarios(
+pub fn scenarios(
     machine: &Machine,
     reader: &mut Reader<'_>,
     spec: &Spec,
@@ -176,7 +186,7 @@ fn scenarios(
     let line = |at: &Place| line(sources, at);
     let mut out = String::new();
     for scenario in &spec.scenarios {
-        let ran = run(machine, reader, scenario);
+        let ran = run(Explored::of(machine, spec), reader, scenario);
         let text = match &ran.verdict {
             Verdict::Passed => "passed".to_owned(),
             Verdict::Failed { what, at } => format!("{what}\n  at `{}`", line(at)),

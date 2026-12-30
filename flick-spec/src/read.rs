@@ -124,16 +124,20 @@ impl<'a> Reader<'a> {
             return condition.clone();
         };
         let at = body.span;
+        let given = given.into_iter().map(Term::unbounded).collect();
+        self.unbounded = true;
+        let answer = self.value(condition, given, at);
+        self.unbounded = false;
+        answer
+    }
+
+    /// What a function of the program gives for values, which is no function.
+    pub fn value(&mut self, function: &Term, given: Vec<Term>, at: Span) -> Term {
         self.refresh();
         let known = self.functions.len();
-        self.unbounded = true;
-        let answer = given
-            .into_iter()
-            .fold(condition.clone(), |condition, value| {
-                self.apply(condition, value.unbounded(), at)
-            });
-        self.unbounded = false;
-        // a search asks often, and an answer holds no function
+        let answer =
+            (given.into_iter()).fold(function.clone(), |f, value| self.apply(f, value, at));
+        // a search asks often
         self.functions.truncate(known);
         answer
     }

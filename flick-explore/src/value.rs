@@ -81,7 +81,7 @@ fn typed(machine: &Machine, ty: &TypeRef, value: &Value) -> Option<Term> {
                 .map(Term::List)
         }
         (IrType::Named { .. }, Value::Constructor(value)) => {
-            let mut made = made(machine, ty)?.into_iter();
+            let mut made = made(&machine.types, ty)?.into_iter();
             let (con, types) = made.find(|(con, _)| con.name == value.name)?;
             Some(Term::Con(con, all(&types, &value.args)?))
         }

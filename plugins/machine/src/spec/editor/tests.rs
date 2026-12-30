@@ -94,6 +94,13 @@ fn a_block_is_offered_its_clauses() {
     for (place, text, expected) in [
         ("SCENARIO", "^", "explore invariant scenario"),
         ("SCENARIO", "inv^", "explore invariant scenario"),
+        // a system is named before anything else
+        (
+            "for Door {",
+            "for Door {\n  ^",
+            "adapter explore invariant scenario",
+        ),
+        ("for Door {", "for Door {\n  adapter ^", ""),
         ("SCENARIO", "invariant \"one\" ^", "on"),
         ("SCENARIO", "explore ^", "bounded"),
         ("SCENARIO", "scenario ^", ""),

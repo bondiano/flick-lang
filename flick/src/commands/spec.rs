@@ -10,7 +10,8 @@ use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::project::{Compilation, Descriptions, FoundMachine, FoundSpec, TargetOverride};
 use flick_core::source::SourceMap;
 use flick_explore::{
-    Finding, Occurrence, Property, Run, Search, Shown, Spec, Verdict, run, search, spec as read,
+    Explored, Finding, Occurrence, Property, Rule, Run, Search, Shown, Spec, Verdict, run, search,
+    spec as read,
 };
 use flick_spec::{Machine, Place, Reader, Unsupported, declared};
 
@@ -139,6 +140,14 @@ impl<'a> Report<'a> {
             })
             .ok_or_else(|| refused("a machine that has no `machine` block".into()))?;
         let machine = open(found)?;
+        if let Some(system) = &spec.system
+            && !system.uses.contains(&found.value.code)
+        {
+            let [name, of] = [&system.value.name, &found.value.module];
+            return Err(refused(format!(
+                "the machine of {of} in `{name}`, which never calls it"
+            )));
+        }
         let spec = read(reader, &spec.value.code, &spec.value.name)?;
         Ok((found, machine, spec))
     }
@@ -198,7 +207,7 @@ impl<'a> Report<'a> {
                 }
             };
             for scenario in &spec.scenarios {
-                let ran = run(machine, &mut reader, scenario);
+                let ran = run(Explored::of(machine, &spec), &mut reader, scenario);
                 if ran.verdict == Verdict::Passed {
                     passed += 1;
                     println!("  ok    {}", scenario.name);
@@ -244,7 +253,7 @@ impl<'a> Report<'a> {
                 println!("  no `invariant` to check");
                 continue;
             }
-            let found = search(machine, &mut reader, &spec);
+            let found = search(Explored::of(machine, &spec), &mut reader, &spec);
             for (property, finding) in spec.properties.iter().zip(&found.findings) {
                 self.finding(property, finding);
                 *(if meets(required, finding) {
@@ -272,7 +281,11 @@ impl<'a> Report<'a> {
                     || "in the first state".into(),
                     |last| format!("in `{}`", Shown(&last.after)),
                 );
-                ("FAIL", Some(format!("{place}does not hold {last}")))
+                let what = match property.rule {
+                    Rule::GoesOn => "no action leads on",
+                    _ => "does not hold",
+                };
+                ("FAIL", Some(format!("{place}{what} {last}")))
             }
         };
         println!("  {word:<8}  {}", property.name);
@@ -339,7 +352,9 @@ fn steps(way: &[Occurrence]) {
 fn extent(found: &Search) {
     println!(
         "  {} states, {} steps, the furthest state {} from the start",
-        found.states, found.steps, found.depth
+        found.reached.states.len(),
+        found.reached.steps.len(),
+        found.reached.depth
     );
     for given in found.given.iter().filter(|given| !given.complete) {
         let values: Vec<_> = given.values.iter().map(ToString::to_string).collect();

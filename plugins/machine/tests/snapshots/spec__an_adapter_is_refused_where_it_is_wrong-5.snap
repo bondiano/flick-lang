@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: "errors(\"  adapter House.empty\\n  scenario \\\"one\\\" {\\n    start\\n    expect commands [Heard 2 as knock]\\n    complete knock Rung\\n  }\")"
+---
+refused `complete knock Rung`: a system has no `complete`: what becomes of a command is one of its actions, which `send` gives
