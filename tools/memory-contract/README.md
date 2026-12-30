@@ -50,6 +50,13 @@ prints ten lines, and each host's output is compared with `owners` in
   released neither. Both are free after its scope closes, and one is acquired
   and filled again.
 
+[Instances.fl](Instances.fl) claims a static area, counts its start in it and
+waits. [js.mjs](js.mjs) starts it in two workers of one Node process, stops the
+first while both hold the area and starts it again. Each of the three must find
+the area as the program reserved it. JavaScript needs this check because its
+runs can share a process; on the other hosts a run is a process or an instance
+of its own.
+
 [NoAlloc.fl](NoAlloc.fl) counts the same prefixes and writes to a buffer of four
 slots in functions marked `@no_alloc`. Direct Wasm and the Engine confirm them.
 The guest counter of direct Wasm is a separate check: each call must take as
@@ -137,7 +144,8 @@ A lease crosses to the host as one copy. The second is the test's: it clones the
 
 The Go runtime allocates once for a slot it lends, the lease with the `Some`
 around it, and not at all for a refusal. A release build of a loop adds nothing
-to either. On JavaScript a returned slot is lent again as the same object over the same block.
+to either. On JavaScript a pool lends each slot as a new lease over the one
+typed array of its block, and a refusal makes no object.
 Its engines count no single allocation, so how many small objects a turn makes
 there is not measured.
 
