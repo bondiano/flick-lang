@@ -960,8 +960,9 @@ replaces one and returns Unit, and `ArrayToList` copies the slots into a
 list. Each evaluates its operands once, in order, and takes an index its
 caller checked: `Local.Array` binds them as `foreign` functions of the
 reserved module `flick:storage` and fails with `IndexError` before an index
-outside the array reaches one. JS keeps a JavaScript array, Go a `[]Value`,
-and the VM a list in a cell. A module the host adds to every program as a
+outside the array reaches one. JS keeps a JavaScript array and the VM a list
+in a cell. Go keeps a slice of the elements' own type for numbers of a fixed
+width and `Bool`, such as `[]uint8`, and a `[]Value` for any other. A module the host adds to every program as a
 built-in is marked `builtin`: of its items, only those the program runs
 count toward the program's required capabilities. Once a module the program
 runs refers to it, its top-level values that are not functions, its

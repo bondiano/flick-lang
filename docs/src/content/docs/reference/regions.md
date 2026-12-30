@@ -238,10 +238,16 @@ let summed () = mut {
   (`FLICK-T003`).
 - The function of `initialize` is pure, so it cannot allocate local state;
   `make` the array, then `set` its elements.
-- JS keeps the elements in a JavaScript array and Go in a `[]Value`, so
-  `get`, `set` and `length` take constant time. Both VM tiers, Reference and
-  the Engine, keep them in a list in a cell for now: there `set` copies the
-  elements and takes time proportional to the length.
+- JS keeps the elements in a JavaScript array and Go in a slice, so `get`,
+  `set` and `length` take constant time. Go packs numbers of a fixed width
+  and `Bool` into a slice of their own type: a `UInt8` or a `Bool` takes one
+  byte, a `UInt16` two, an `Int` or a `Float32` four and a `Float` eight. Any
+  other element, `String`, `BigInt`, a record or an option among them, takes
+  the 16 bytes of a Go interface and what it points to. The type of the
+  elements decides, not the function that makes the array, and a fixed length
+  does not promise the stack. Both VM tiers, Reference and the Engine, keep
+  the elements in a list in a cell for now: there `set` copies them and takes
+  time proportional to the length.
 
 ## Scoped arenas
 

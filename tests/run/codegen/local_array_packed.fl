@@ -1,0 +1,192 @@
+// Local arrays of numbers and `Bool`, which a target may store without boxes:
+// every element keeps its width and sign, whichever of a function that knows
+// the element type and one that takes any wrote it.
+module App.Main exposing (main)
+
+import Buffer
+import Buffer.Local as LocalBuffer
+import Host
+import Platform
+import UInt8
+
+// Swaps the first and the last element of an array of any type
+@inline never
+swap_ends : Local.Array.Array s a ->{mut s} Unit
+let swap_ends a =
+  let last = Local.Array.length a - 1
+  match (a[0], a[last]) with
+  | (Some x, Some y) ->
+    ignore (Local.Array.try_set a 0 y)
+    ignore (Local.Array.try_set a last x)
+  | _ -> ()
+
+@inline never
+filled : Int -> a ->{mut s} Local.Array.Array s a
+let filled n x = Local.Array.make n x
+
+// The array through the generic function, an alias of it, and the snapshots
+// taken before and after a write
+@inline never
+generic : Show a => List a -> a -> String
+let generic xs x = mut {
+  let a = Local.Array.from_list xs
+  let alias = a
+  swap_ends a
+  let before = Local.Array.to_list alias
+  let wrote = [
+    Local.Array.try_set alias 1 x,
+    Local.Array.try_set a (-1) x,
+    Local.Array.try_set a 9 x,
+  ]
+  show before ++ " " ++ show wrote ++ " " ++ show (Local.Array.to_list a) ++ " " ++ show a[1]
+}
+
+bytes : Unit -> String
+let bytes () = mut {
+  let a = Local.Array.from_list [0u8, 127u8, 128u8, 255u8]
+  let alias = a
+  swap_ends a
+  let before = Local.Array.to_list a
+  let mut x = 250u8
+  let mut i = -1
+  let mut wrote = 0
+  while i < 6 do
+    if Local.Array.try_set a i x then wrote = wrote + 1
+    x = x + 3u8
+    i = i + 1
+  let mut sum = 0u8
+  let mut missing = 0
+  i = -2
+  while i < 6 do
+    match alias[i] with
+    | Some b -> sum = sum + b
+    | None -> missing = missing + 1
+    i = i + 1
+  show before ++ " " ++ show (wrote, sum, missing) ++ " " ++ show (Local.Array.to_list alias)
+}
+
+shorts : Unit -> String
+let shorts () = mut {
+  let a = filled 3 65535u16
+  swap_ends a
+  try
+    Local.Array.set a 1 (Local.Array.get a 0 + 2u16)
+    Local.Array.set a 2 32768u16
+    Local.Array.set a 3 7u16
+    "set"
+  with
+  | Local.Array.IndexError e ->
+    show e.index ++ "/" ++ show e.length ++ " " ++ show (Local.Array.to_list a)
+}
+
+ints : Unit -> String
+let ints () = mut {
+  let a = Local.Array.make 4 (-2147483648)
+  ignore (Local.Array.try_set a 1 2147483647)
+  ignore (Local.Array.try_set a 2 (-1))
+  swap_ends a
+  try
+    a[0] = Local.Array.get a 0 + 1
+    a[1] += 1
+    show (Local.Array.to_list a) ++ " " ++ show (Local.Array.get a (-1))
+  with
+  | Local.Array.IndexError e ->
+    show e.index ++ "/" ++ show e.length ++ " " ++ show (Local.Array.to_list a)
+}
+
+// A `Float32` slot rounds nothing twice and keeps the sign of zero
+singles : Unit -> String
+let singles () = mut {
+  let a = Local.Array.from_list [0.1f32, -0.0f32, 16777216.0f32, 0.0f32]
+  swap_ends a
+  let zero = 1.0f32 / Option.with_default 1.0f32 a[1]
+  let sum = Option.with_default 0.0f32 a[2] + 1.0f32
+  ignore (Local.Array.try_set a 0 (0.0f32 / 0.0f32))
+  show (zero, sum) ++ " " ++ show (Local.Array.to_list a)
+}
+
+doubles : Unit -> String
+let doubles () = mut {
+  let a = Local.Array.from_list [0.1, -0.0, 9007199254740992.0]
+  swap_ends a
+  show (1.0 / Option.with_default 1.0 a[1]) ++ " " ++ show (Local.Array.to_list a)
+}
+
+flags : Unit -> String
+let flags () = mut {
+  let a = Local.Array.make 3 false
+  ignore (Local.Array.try_set a 0 true)
+  swap_ends a
+  show (Local.Array.to_list a) ++ " " ++ show (a[2], a[3])
+}
+
+type alias Counter = { mut calls : UInt8 }
+
+counter : UInt8 ->{mut s} Local s Counter
+let counter n = { calls = n }
+
+next : Local s Counter ->{mut s} UInt8
+let next c =
+  c.calls = c.calls + 1u8
+  c.calls
+
+// `make` evaluates its element once, whatever the length
+once : Unit -> String
+let once () = mut {
+  let c = counter 0u8
+  let a = Local.Array.make 3 (next c)
+  let empty = Local.Array.make 0 (next c)
+  let below = Local.Array.make (-1) (next c)
+  swap_ends empty
+  let lengths = [Local.Array.length a, Local.Array.length empty, Local.Array.length below]
+  let refused = [Local.Array.try_set empty 0 9u8, Local.Array.try_set below 0 9u8]
+  show (c.calls, lengths, refused) ++ " " ++ show (Local.Array.to_list a, Local.Array.to_list empty)
+}
+
+// A snapshot and the source of an array are lists of their own
+snapshots : List UInt16 -> String
+let snapshots xs = mut {
+  let a = Local.Array.from_list xs
+  let first = Local.Array.to_list a
+  ignore (Local.Array.try_set a 0 1u16)
+  let second = Local.Array.to_list a
+  ignore (Local.Array.try_set a 1 2u16)
+  show [xs, first, second, Local.Array.to_list a]
+}
+
+buffer : Unit -> String
+let buffer () =
+  let four = Buffer.double (Buffer.double Buffer.one)
+  mut {
+    match LocalBuffer.make four 3 200u8 with
+    | None -> "no buffer"
+    | Some b ->
+      let before = LocalBuffer.freeze b
+      let wrote = [LocalBuffer.set b 0 255u8, LocalBuffer.set b 3 1u8, LocalBuffer.set b 4 1u8]
+      show (before, wrote, LocalBuffer.freeze b)
+  }
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  Platform.stdout_line (generic [0u8, 128u8, 255u8] 200u8)
+  Platform.stdout_line (generic [0u16, 32768u16, 65535u16] 40000u16)
+  Platform.stdout_line (generic [0u32, 2147483648u32, 4294967295u32] 7u32)
+  Platform.stdout_line (generic [0u64, 9223372036854775808u64, 18446744073709551615u64] 7u64)
+  Platform.stdout_line (generic [-128i8, 0i8, 127i8] (-1i8))
+  Platform.stdout_line (generic [-32768i16, 0i16, 32767i16] (-1i16))
+  Platform.stdout_line (generic [-2147483648, 0, 2147483647] (-1))
+  Platform.stdout_line (generic [-9223372036854775808i64, 0i64, 9223372036854775807i64] (-1i64))
+  Platform.stdout_line (generic [0.1f32, -0.0f32, 1.5f32] 0.3f32)
+  Platform.stdout_line (generic [0.1, -0.0, 1.5] 0.3)
+  Platform.stdout_line (generic [true, false, false] true)
+  Platform.stdout_line (generic ["a", "b", "c"] "d")
+  Platform.stdout_line (generic [Some 1, None, Some 3] (Some 2))
+  Platform.stdout_line (bytes ())
+  Platform.stdout_line (shorts ())
+  Platform.stdout_line (ints ())
+  Platform.stdout_line (singles ())
+  Platform.stdout_line (doubles ())
+  Platform.stdout_line (flags ())
+  Platform.stdout_line (once ())
+  Platform.stdout_line (snapshots [9u16, 8u16])
+  Platform.stdout_line (buffer ())
