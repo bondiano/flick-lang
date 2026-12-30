@@ -248,7 +248,7 @@ What stays trusted:
 
 - **The body** computes as the program does: `+`, `-` and negation wrap to signed 32 bits ([numeric policy](../backends/numeric-policy.md)).
 - **A clause** computes over the integers: `x + 1 > x` is true at every `x`. That a result is an `Int` is an obligation of the body, never of a clause. A definition that a clause names is a function of the program and would wrap, so arithmetic in it is refused (`FLICK-T082`), and so is arithmetic in a method of a known instance. Only the operators of `Int`, the methods of `Numeric Int`, are read as the clause is.
-- **A comparison of two revisions asks for more.** There a clause to be shown must also have a value, with every intermediate result an `Int` ([revision-comparison.md](revision-comparison.md) §3). One contract does not need that. `HoldsOf.wrapped` (`Contract/Ranged.lean`) joins the two readings: an `ensure` clause that has a value in that sense at the arguments and the result, and that the contract promises, is true as the program itself would compute it.
+- **A comparison of two revisions reads a clause the same way** ([revision-comparison.md](revision-comparison.md) §3). `HoldsOf.wrapped` (`Contract/Ranged.lean`) joins this reading with that of the program: an `ensure` clause whose every intermediate result is an `Int` at the arguments and the result, and that the contract promises, is true as the program itself would compute it.
 
 ### The checker
 

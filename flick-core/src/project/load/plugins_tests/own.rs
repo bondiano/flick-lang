@@ -70,6 +70,10 @@ fn a_breach_names_an_allowed_input_and_what_comes_of_it() {
     ));
     assert_eq!(wrong, breach(&[1, 1], Some(1)));
 
+    // the clause is over the integers, and the body is not
+    let next = contracted("f", &["require (0 <= n + 1 && n != -1)"], "n + 1");
+    assert_eq!(own(&next), breach(&[INT_MAX], None));
+
     let one = |body: &str| contracted("f", &["require (n == 3)", "ensure (fun r -> n <= r)"], body);
     assert_eq!(own(&one("n")), Verdict::Proved);
     assert_eq!(own(&one("n - 1")), breach(&[3], Some(2)));

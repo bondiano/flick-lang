@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use crate::logic::{Data, Program, Ty};
 
-use super::closed::bind;
+use super::closed::{bind, conjunction};
 use super::eval::display_param_name;
 use super::term::{LangTypes, Term, TermKind};
 use super::{
@@ -16,8 +16,7 @@ use super::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Domain {
     /// An argument for each parameter with which every `require` clause is
-    /// `true`, also when its arithmetic has to stay within `Int`: the
-    /// independent checker accepted it.
+    /// `true`: the independent checker accepted it.
     Inhabited(Vec<Value>),
     /// The independent checker accepted that no input meets the clauses.
     Empty,
@@ -54,18 +53,25 @@ pub fn domain(spec: &ContractSpec, context: Context) -> Result<Domain, ContractF
 /// Whether the independent checker accepts that every `require` clause is
 /// `true` for the arguments `input`.
 pub fn meets(spec: &ContractSpec, input: &[Value], context: Context) -> bool {
-    let at = |kind| Term::new(kind, spec.contract_span);
-    let clauses = (spec.requires.iter().rev()).fold(at(TermKind::BoolLit(true)), |rest, clause| {
-        at(TermKind::And(Rc::new(clause.0.clone()), Rc::new(rest)))
-    });
+    let clauses = spec.requires.iter().map(|(clause, _)| clause.clone());
+    let all = conjunction(clauses, spec.contract_span);
+    holds(spec, input, all, context)
+}
+
+/// The same of `clause`, over the parameters of `spec`. It is read as a clause
+/// of a contract: over the integers, where a function that it calls may not
+/// compute.
+pub(super) fn holds(spec: &ContractSpec, input: &[Value], clause: Term, context: Context) -> bool {
     let names = spec.params.iter().map(|(name, _)| name);
-    let bound = bind(names, input, clauses, spec.contract_span);
-    let closed = ContractSpec {
-        params: Vec::new(),
-        requires: Vec::new(),
-        ..promising_true(spec)
-    };
-    bound.is_some_and(|body| prove(&closed, &body, context).is_ok())
+    bind(names, input, clause, spec.contract_span).is_some_and(|clause| {
+        let closed = ContractSpec {
+            params: Vec::new(),
+            requires: Vec::new(),
+            ..promising(spec, [clause])
+        };
+        let body = Term::new(TermKind::BoolLit(true), spec.contract_span);
+        prove(&closed, &body, context).is_ok()
+    })
 }
 
 /// The arguments of a solver's assignment, which leaves out what no clause
@@ -86,16 +92,29 @@ pub(super) fn arguments(
 
 /// `spec` of a function that returns a `Bool` and promises that it is `true`.
 pub(super) fn promising_true(spec: &ContractSpec) -> ContractSpec {
-    let at = |kind| Term::new(kind, spec.contract_span);
-    let result: Rc<str> = "$result".into();
-    let itself = at(TermKind::Var(result.clone()));
-    let promise = at(TermKind::Lam(result, Rc::new(itself)));
+    let itself = Term::new(TermKind::Var(RESULT.into()), spec.contract_span);
+    promising(spec, [itself])
+}
+
+/// `spec` of a function that returns a `Bool` and promises `clauses`, which are
+/// over its parameters.
+pub(super) fn promising(
+    spec: &ContractSpec,
+    clauses: impl IntoIterator<Item = Term>,
+) -> ContractSpec {
+    let promise = |clause: Term| {
+        let span = clause.span;
+        let promise = TermKind::Lam(RESULT.into(), Rc::new(clause));
+        (Term::new(promise, span), span)
+    };
     ContractSpec {
         result_ty: Ty::Bool,
-        ensures: vec![(promise, spec.contract_span)],
+        ensures: clauses.into_iter().map(promise).collect(),
         ..spec.clone()
     }
 }
+
+const RESULT: &str = "$result";
 
 /// Whether the independent checker accepts that `body` keeps `spec`.
 pub fn prove(spec: &ContractSpec, body: &Term, context: Context) -> Result<(), ContractFailure> {
