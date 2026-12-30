@@ -63,6 +63,10 @@ fn named(name: &str) -> &str {
     name.split('$').next().unwrap_or(name)
 }
 
+fn title(spec: &FoundSpec) -> String {
+    format!("{} in {}", named(&spec.value.name), spec.value.module)
+}
+
 impl<'a> Report<'a> {
     fn new(compilation: &'a Compilation, sources: &'a SourceMap, names: &[String]) -> Self {
         let code = Descriptions::new(&compilation.modules);
@@ -125,7 +129,7 @@ impl<'a> Report<'a> {
         let mut reader = self.code.reader();
         let mut good = true;
         for spec in &self.specs {
-            println!("{}", self.title(spec));
+            println!("{}", title(spec));
             let unsupported = match self.read(&mut reader, spec) {
                 Ok((machine, spec)) => {
                     let count = |n: usize, what: &str| match n {
@@ -169,7 +173,7 @@ impl<'a> Report<'a> {
         let mut reader = self.code.reader();
         let [mut passed, mut failed] = [0, 0];
         for spec in &self.specs {
-            println!("{}", self.title(spec));
+            println!("{}", title(spec));
             let (machine, spec) = match self.read(&mut reader, spec) {
                 Ok(read) => read,
                 Err(why) => {
@@ -207,10 +211,6 @@ impl<'a> Report<'a> {
         for (i, occurrence) in ran.occurrences.iter().enumerate() {
             println!("        {}. {occurrence}", i + 1);
         }
-    }
-
-    fn title(&self, spec: &FoundSpec) -> String {
-        format!("{} in {}", named(&spec.value.name), spec.value.module)
     }
 
     fn say(&self, why: &Unsupported, or: &Place) -> String {
