@@ -63,7 +63,7 @@ test("a run writes what the runtime counted and what the engine holds, for this 
     writeFileSync(join(dir, "node_modules/other.js"), "");
     const path = join(dir, "run.json");
     const run = (turns: number, log = path): { status: number | null; stderr: string } =>
-      spawnSync(process.execPath, [join(dir, "flick-main.js"), `${turns}`], { env: { ...process.env, FLICK_MEMORY: log }, encoding: "utf8" });
+      spawnSync(process.execPath, ["--import", `${dist}rt/runner/memory.js`, join(dir, "flick-main.js"), `${turns}`], { env: { ...process.env, FLICK_MEMORY: log }, encoding: "utf8" });
     const logged = (turns: number): Record<string, unknown> => {
       const { status, stderr } = run(turns);
       assert.deepEqual([status, stderr], [0, ""]);

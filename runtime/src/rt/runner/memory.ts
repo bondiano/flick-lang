@@ -1,9 +1,10 @@
-// The memory log: with FLICK_MEMORY set to a file, a program on Node writes
-// there, when its main has ended, what the runtime counted (usage.ts) and
-// what the engine still holds, as one JSON object that
-// `flick build --memory-report` reads. The runners load this module only then.
-import { usage } from "../usage.ts";
-import { writeStderr } from "./cause.ts";
+// Preloaded with `node --import` to log what a run took: when the process
+// ends, the file `FLICK_MEMORY` names gets what the runtime counted (usage.ts)
+// and what the engine still holds, as one JSON object that
+// `flick build --memory-report` reads. A module of its own, so no built
+// program carries it.
+import { usage } from "../../usage.ts";
+import { takeEnv, writeStderr } from "../cause.ts";
 
 type Process = NodeJS.Process;
 
@@ -42,8 +43,7 @@ const held = (host: Process): { retained: number; backing: number } => {
   return { retained: heapUsed + arrayBuffers, backing: arrayBuffers };
 };
 
-export const writeMemoryLog = (path: string): void => {
-  const host = globalThis.process;
+const write = (host: Process, path: string): void => {
   const { static: areas, buffers, used, blocks, views, leases, copies } = usage;
   try {
     const fs = host.getBuiltinModule("node:fs");
@@ -63,3 +63,6 @@ export const writeMemoryLog = (path: string): void => {
     writeStderr(`error: the memory log was not written: ${error instanceof Error ? error.message : String(error)}\n`);
   }
 };
+
+const path = takeEnv("FLICK_MEMORY");
+if (path) globalThis.process.once("exit", () => { write(globalThis.process, path); });

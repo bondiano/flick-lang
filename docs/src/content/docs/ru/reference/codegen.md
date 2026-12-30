@@ -1,6 +1,6 @@
 ---
 title: "Генерация кода"
-source_hash: "a97ae142ffe30584"
+source_hash: "97ea68d62b08942d"
 ---
 
 `flick build` компилирует каждый модуль в ES-модуль (см. [Генерация TypeScript и граница FFI](../../spec/06-typescript-and-ffi/), [Архитектура компилятора](../../contributing/implementation-decisions/#архитектура-компилятора)).
@@ -606,12 +606,13 @@ Effect:
 
 ### Сколько взял запуск
 
-Когда `main` завершился, программа на Node записывает, сколько памяти взял
-запуск, в файл из переменной `FLICK_MEMORY`:
+Когда программа завершается, Node записывает, сколько памяти взял запуск, в файл
+из переменной `FLICK_MEMORY`. Код для этого загружается рядом с программой, в
+ней самой его нет:
 
 ```sh
 flick build --target js
-FLICK_MEMORY=run.json node dist/flick-main.js
+FLICK_MEMORY=run.json node --import @flick-lang/runtime/rt/runner/memory dist/flick-main.js
 ```
 
 ```toml

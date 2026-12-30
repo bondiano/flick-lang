@@ -573,12 +573,12 @@ and with the Effect one:
 
 ### What a run took
 
-A program on Node writes what its run took to the file `FLICK_MEMORY` names,
-when `main` has ended:
+Node writes what a run took to the file `FLICK_MEMORY` names when the program
+ends. The code for it is loaded beside the program, which carries none of it:
 
 ```sh
 flick build --target js
-FLICK_MEMORY=run.json node dist/flick-main.js
+FLICK_MEMORY=run.json node --import @flick-lang/runtime/rt/runner/memory dist/flick-main.js
 ```
 
 ```toml

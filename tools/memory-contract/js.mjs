@@ -64,7 +64,8 @@ export function jsHeap(profile, runtime, { app, env, build, run, reports }) {
   const file = target(profile);
   const log = join(app, "run.json");
   const logged = (name, count) => {
-    run(process.execPath, [file, name, `${count}`], { env: { ...env, FLICK_MEMORY: log } });
+    run(process.execPath, ["--import", "@flick-lang/runtime/rt/runner/memory", file, name, `${count}`],
+      { cwd: app, env: { ...env, FLICK_MEMORY: log } });
     return JSON.parse(readFileSync(log, "utf8"));
   };
   const heap = (name, count) =>
