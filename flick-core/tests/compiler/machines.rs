@@ -16,6 +16,8 @@ use flick_core::source::SourceMap;
 use flick_plugin_machine::MachinePlugin;
 use flick_spec::Outcome;
 
+mod hard;
+
 /// The files of a project in memory, over the packages on disk.
 pub struct Files(pub BTreeMap<PathBuf, String>);
 
@@ -69,17 +71,25 @@ pub fn project_of(
     (host, project, roots)
 }
 
-/// The machine of `App.Door` with the interface a build writes, and the place
-/// of the first code no term says as `line:column`.
-fn read(files_of: &[(&str, &str)]) -> (FoundMachine, Interface, Option<String>) {
+/// The machines of a project with the interfaces a build writes.
+fn compile(
+    files_of: &[(&str, &str)],
+) -> (Vec<FoundMachine>, BTreeMap<String, Interface>, SourceMap) {
     let mut sources = SourceMap::default();
     let (host, project, roots) = project_of(files_of, &mut sources);
     let (diagnostics, compilation) = project::compile(&host, &mut sources, Some(&project), &roots);
-    assert!(
-        diagnostics.iter().all(|d| d.severity != Severity::Error),
-        "{diagnostics:?}"
-    );
-    let found = machines(&compilation.modules).pop().expect("a machine");
+    let errors = diagnostics.iter().filter(|d| d.severity == Severity::Error);
+    assert_eq!(errors.map(|d| &*d.message).collect::<Vec<_>>(), [""; 0]);
+    let published = published_interfaces(&compilation, None, None, None).expect("interfaces");
+    let published = (published.into_iter()).map(|(name, face)| (name.to_owned(), face));
+    (machines(&compilation.modules), published.collect(), sources)
+}
+
+/// The machine of `App.Door` with its interface, and the place of the first
+/// code no term says as `line:column`.
+fn read(files_of: &[(&str, &str)]) -> (FoundMachine, Interface, Option<String>) {
+    let (mut found, mut published, sources) = compile(files_of);
+    let found = found.pop().expect("a machine");
     let place = (found.machine.as_ref().ok())
         .and_then(|machine| machine.unsupported())
         .and_then(|why| why.at.0)
@@ -87,7 +97,6 @@ fn read(files_of: &[(&str, &str)]) -> (FoundMachine, Interface, Option<String>) 
             let (line, column) = sources.get(span.file).line_col(span.start);
             format!("{}:{}", line + 1, column + 1)
         });
-    let mut published = published_interfaces(&compilation, None, None, None).expect("interfaces");
     let interface = published
         .remove("App.Door")
         .expect("the module of the machine");
@@ -175,16 +184,27 @@ fn a_description_has_the_rules_of_the_block() {
     let (found, _, place) = read(&[("Limits", LIMITS), ("Door", DOOR)]);
     assert_eq!(place, None);
     let all = rules(&found);
-    let mut decided = String::new();
-    for line in all.lines() {
-        if !line.ends_with("[] -> reject Unhandled") && !line.ends_with("[] -> reject Terminal") {
-            decided.push_str(line);
-            decided.push('\n');
-        }
-    }
-    assert_eq!(decided, RULES);
+    let (rest, decided): (Vec<&str>, Vec<&str>) =
+        (all.lines()).partition(|line| line.contains(" [] -> reject ") && !line.contains("Denied"));
+    assert_eq!(decided, RULES.lines().collect::<Vec<_>>());
     // a rule for each pair, also where nothing is accepted
-    assert_eq!(all.lines().count(), 2 + 3 * 6 + 2);
+    let refused = [
+        (
+            "Closed",
+            "Unhandled",
+            &["Enter", "Lock", "Heard", "Missed"][..],
+        ),
+        ("Open", "Unhandled", &["Unlock", "Leave", "Heard"]),
+        (
+            "Gone",
+            "Terminal",
+            &["Unlock", "Enter", "Lock", "Leave", "Heard", "Missed"],
+        ),
+    ];
+    let refused = refused.iter().flat_map(|(phase, why, inputs)| {
+        (inputs.iter()).map(move |input| format!("{phase} + {input} [] -> reject {why}"))
+    });
+    assert_eq!(rest, refused.collect::<Vec<_>>());
 }
 
 #[test]

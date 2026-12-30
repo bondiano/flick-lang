@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::literal;
 
+/// The product of the sizes of two terms that are still compared way by way.
+const LARGE: usize = 1_000_000;
+
 /// What a rule reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -175,16 +178,17 @@ impl Term {
         match (op, left.as_bool(), right.as_bool()) {
             (BinOp::And, Some(true), _) | (BinOp::Or, Some(false), _) => return right,
             (BinOp::And, _, Some(true)) | (BinOp::Or, _, Some(false)) => return left,
-            (BinOp::And, Some(false), _) | (BinOp::And, _, Some(false)) => {
-                return Term::bool(false);
-            }
-            (BinOp::Or, Some(true), _) | (BinOp::Or, _, Some(true)) => return Term::bool(true),
+            (BinOp::And, Some(false), _) => return Term::bool(false),
+            (BinOp::Or, Some(true), _) => return Term::bool(true),
+            // the program runs the left side whatever the right one is
+            (BinOp::And, _, Some(false)) if left.unknown().is_none() => return Term::bool(false),
+            (BinOp::Or, _, Some(true)) if left.unknown().is_none() => return Term::bool(true),
             _ => {}
         }
         match (op, left, right) {
-            (BinOp::Eq | BinOp::Same, left, right) => equal(op, left, right),
-            (BinOp::NotEq, left, right) => equal(BinOp::Eq, left, right).negated(),
-            (BinOp::NotSame, left, right) => equal(BinOp::Same, left, right).negated(),
+            (BinOp::Eq | BinOp::Same, left, right) => compared(op, left, right),
+            (BinOp::NotEq, left, right) => compared(BinOp::Eq, left, right).negated(),
+            (BinOp::NotSame, left, right) => compared(BinOp::Same, left, right).negated(),
             (BinOp::ListConcat, Term::List(mut left), Term::List(right)) => {
                 left.extend(right);
                 Term::List(left)
@@ -212,7 +216,7 @@ impl Term {
         if let Some(holds) = test.as_bool() {
             return if holds { yes } else { no };
         }
-        if yes == no {
+        if yes == no && test.unknown().is_none() {
             return yes;
         }
         match (yes.as_bool(), no.as_bool()) {
@@ -247,6 +251,58 @@ impl Term {
             }
             _ => None,
         })
+    }
+
+    /// The term where the first value that `condition` chooses is the one it
+    /// gives when it holds, or when it does not.
+    #[must_use]
+    pub fn branch(self, condition: &Term, holds: bool) -> Term {
+        // known code gives the same answer wherever it stands
+        if condition.unknown().is_none() {
+            return self.assume(condition, holds);
+        }
+        let mut found = false;
+        self.rebuilt(&mut |term| match term {
+            Term::If(test, yes, no) if !found && **test == *condition => {
+                found = true;
+                Some(if holds { yes } else { no }.as_ref().clone())
+            }
+            _ => None,
+        })
+    }
+
+    /// This term, given after the program computed `used`. Unknown code in
+    /// `used` may stop the program, so it stays in the term on each way that
+    /// runs it.
+    #[must_use]
+    pub fn after(self, used: &Term) -> Term {
+        let Some(why) = used.unknown() else {
+            return self;
+        };
+        // to tell the ways of large terms apart takes too long
+        if self.size().saturating_mul(used.size()) > LARGE {
+            return Term::Unsupported(why.clone());
+        }
+        self.after_unknown(used)
+    }
+
+    fn after_unknown(self, used: &Term) -> Term {
+        if used.unknown().is_none() {
+            return self;
+        }
+        match (self, used) {
+            (Term::If(test, yes, no), _) if test.unknown().is_none() => {
+                let [with, without] = [true, false].map(|holds| used.clone().assume(&test, holds));
+                let [yes, no] = [yes.after_unknown(&with), no.after_unknown(&without)];
+                Term::joined(*test, yes, no)
+            }
+            (term, _) if term.unknown().is_some() => term,
+            (term, Term::If(test, yes, no)) if test.unknown().is_none() => {
+                let [yes, no] = [term.clone().after_unknown(yes), term.after_unknown(no)];
+                Term::choose((**test).clone(), yes, no)
+            }
+            (_, used) => (used.unknown().cloned()).map_or(Term::bool(false), Term::Unsupported),
+        }
     }
 
     /// The term with the state or the input it is given.
@@ -337,6 +393,17 @@ fn held(op: BinOp, left: Term, right: Term) -> Term {
     match (left, right) {
         (unknown @ Term::Unsupported(_), _) | (_, unknown @ Term::Unsupported(_)) => unknown,
         (left, right) => Term::Binary(op, Box::new(left), Box::new(right)),
+    }
+}
+
+/// `equal`, but for unknown code that the answer does not need: the program
+/// runs it all the same.
+fn compared(op: BinOp, left: Term, right: Term) -> Term {
+    let unknown = left.unknown().or_else(|| right.unknown()).cloned();
+    let term = equal(op, left, right);
+    match unknown {
+        Some(why) if term.unknown().is_none() => Term::Unsupported(why),
+        _ => term,
     }
 }
 

@@ -28,8 +28,9 @@ user's view. This page records why it is so and what is missing.
 | Path names | `paths.writing_seal`: one record with a field for each rule that accepts an event. Two words in a name are never a keyword, as `error` or `import` would be. | |
 | Description | Read from the typed IR of `step` and `complete` by evaluating it on unknown inputs (`flick-spec`), not written by the plugin. What the plugin meant and what the program does cannot differ, and a guard may call any pure function of the project. | #925 |
 | Finding a machine | The package labels its type `Checked` with `@label machine`, and the block gives a value of it, `State$machine`. The compiler knows the label and no package by name. | #925 |
-| Code without a description | `Unsupported`, with its place: recursion, functions of a class, foreign functions. The rule stays in the graph with both answers, and no tool may count it as proven. | #926 |
-| Digest | A hash of the code the machine reaches, with `semantics`, the version of what a description means. Absent when that code has a foreign function, which has no address of its own. | #925 |
+| Code without a description | `Unsupported`, with its place: recursion, functions of a class, foreign functions, a function as a part of a value. It stays in the rule even where the answer does not need it, because the program runs it and it may stop. The rule stays in the graph with both answers, and no tool may count it as proven. | #926 |
+| `@native` clauses | A description reads the body in Flick, which [defines the meaning](../src/content/docs/reference/ffi.md) of the function; that a clause does the same is the promise of who wrote it. In a compilation where a clause for the target replaces the body, the function is code of the host. | #926 |
+| Digest | A hash of the code the machine reaches and of the types of its values, with `semantics`, the version of what a description means. `publish model` changes it too. Absent when that code has a foreign function, which has no address of its own. | #925 |
 | Interface | The graph and the digest, with names the module does not export as `_1`. The rules only after `publish model`: they show the code of guards. Neither is part of the fingerprint, so a changed guard rebuilds no importer. | #925 |
 | Arithmetic | That of Flick's `Int`, which wraps. The block adds no checks. The fixture compares by subtraction and covers both limits. | [numeric policy](../backends/numeric-policy.md) |
 
@@ -106,7 +107,7 @@ name: it knows no such clause.
   in a block and in a module that imports from it.
 - `flick-core/tests/compiler/machines.rs`: the rules read from a block, what
   changes a digest, what an interface keeps, and the place of code without a
-  description.
+  description. `machines/hard.rs` hides such code in each way a program can.
 
 ## Reference model and Lean
 
