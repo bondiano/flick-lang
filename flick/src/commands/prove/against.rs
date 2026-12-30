@@ -66,19 +66,21 @@ impl<'a> Against<'a> {
         let state = Cell::new(None);
         let new = working_tree(&project.root, |host, root| {
             let loaded = load(host, root);
+            #[cfg(feature = "wasm-backends")]
+            let isolated = self.baseline.isolated(&project, host);
+            #[cfg(not(feature = "wasm-backends"))]
+            let isolated = true;
             // before the files are looked at again, so that it is of the same
-            state.set(Some(changed(root).map(|dirty| Candidate {
+            let candidate = changed(root).map(|dirty| Candidate {
                 commit: head(root),
                 dirty,
                 digest: host.digest(top),
-            })));
+            });
+            state.set(Some((candidate, isolated)));
             loaded
         });
-        let candidate = state.take().expect("the working tree is read")?;
-        #[cfg(feature = "wasm-backends")]
-        let isolated = self.baseline.isolated(&project);
-        #[cfg(not(feature = "wasm-backends"))]
-        let isolated = true;
+        let (candidate, isolated) = state.take().expect("the working tree is read");
+        let candidate = candidate?;
 
         let sides = [&self.old, &new].map(|side| side.as_ref().ok());
         let selected = sides.map(|side| side.map_or_else(Vec::new, |s| s.selected(&paths)));

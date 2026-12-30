@@ -12,9 +12,9 @@ use std::{env, fs, io, thread};
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::implicit_packages::is_implicit_package;
 use flick_core::project::config::Dependency;
-#[cfg(feature = "wasm-backends")]
-use flick_core::project::lock::LOCK_FILE;
 use flick_core::project::{self, CONFIG_FILE, Project};
+#[cfg(feature = "wasm-backends")]
+use flick_core::project::{Host, lock::LOCK_FILE};
 use flick_core::source::SourceMap;
 use flick_core::world::{current_world, enter_world};
 
@@ -91,11 +91,12 @@ impl Baseline {
     }
 
     /// Whether the commit asks for the packages of the target's package
-    /// manager that the working tree has installed.
+    /// manager that the working tree has installed. `host` reads the latter.
     #[cfg(feature = "wasm-backends")]
-    pub fn isolated(&self, project: &Project) -> bool {
+    pub fn isolated(&self, project: &Project, host: &FsHost) -> bool {
         let manifests = backends::package_manifests(project);
-        same_packages(&self.tree(), &self.path, &project.root, &manifests)
+        let trees = [&*self.tree(), &project.root];
+        same_packages(trees, &self.path, host, &manifests)
     }
 
     /// The path of the project from the top of the repository.
@@ -200,10 +201,16 @@ impl Baseline {
 
 /// Whether the project at `path` of `tree` has the package manifests of the one
 /// at `root`, and every lock file: that of a workspace is in a directory above.
+/// `host` reads all of `root`, also after a difference: a digest is of them.
 #[cfg(feature = "wasm-backends")]
-fn same_packages(tree: &Path, path: &Path, root: &Path, manifests: &[String]) -> bool {
+fn same_packages(
+    [tree, root]: [&Path; 2],
+    path: &Path,
+    host: &FsHost,
+    manifests: &[String],
+) -> bool {
     let same = |old: &Path, new: &Path, name: &Path| {
-        fs::read(old.join(name)).ok() == fs::read(new.join(name)).ok()
+        host.read(&new.join(name)).ok() == fs::read(old.join(name)).ok()
     };
     // no backend says how its package manager names one
     let locks = |dir: &Path| -> Vec<PathBuf> {
@@ -215,11 +222,14 @@ fn same_packages(tree: &Path, path: &Path, root: &Path, manifests: &[String]) ->
     // as git does, which says what `path` is
     let root = &root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let own = tree.join(path);
-    manifests.iter().all(|name| same(&own, root, name.as_ref()))
-        && path.ancestors().zip(root.ancestors()).all(|(path, new)| {
-            let old = tree.join(path);
-            (locks(&old).iter().chain(&locks(new))).all(|name| same(&old, new, name))
-        })
+    let mut all = (manifests.iter()).fold(true, |all, name| same(&own, root, name.as_ref()) && all);
+    for (path, new) in path.ancestors().zip(root.ancestors()) {
+        let old = tree.join(path);
+        for name in locks(&old).iter().chain(&locks(new)) {
+            all &= same(&old, new, name);
+        }
+    }
+    all
 }
 
 /// The commit that is checked out in the repository around `dir`, if any.

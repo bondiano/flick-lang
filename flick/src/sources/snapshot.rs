@@ -66,6 +66,8 @@ impl Snapshot {
         let within = |path: &Path, dir: &Option<PathBuf>| {
             dir.as_ref().is_some_and(|dir| path.starts_with(dir))
         };
+        // the packages are looked for where the project really is
+        let real = top.canonicalize().unwrap_or_else(|_| top.to_owned());
         let mut hash = Sha256::new();
         hash.update(builtins::implicit_hash());
         let reads = self.reads.read().unwrap_or_else(PoisonError::into_inner);
@@ -73,7 +75,7 @@ impl Snapshot {
             let Observation::Bytes(bytes) = read else {
                 continue;
             };
-            let inside = path.strip_prefix(top).ok();
+            let inside = (path.strip_prefix(top).or_else(|_| path.strip_prefix(&real))).ok();
             if within(path, &store) || inside.is_none() && within(path, &std) {
                 continue;
             }

@@ -32,6 +32,8 @@ fn shop(name: &str) -> Repository {
             &format!("{LIB}\n[package]\nname = \"low\"\nversion = \"0.1.0\"\n"),
         ),
         ("apps/low/src/Low.fl", LOW),
+        ("apps/shop/package.json", "{}\n"),
+        ("pnpm-lock.yaml", "lockfileVersion: '9.0'\n"),
         ("README.md", "a shop\n"),
     ] {
         repository.write(path, text);
@@ -92,6 +94,8 @@ fn one_byte_of_what_is_read_gives_another_digest() {
         "apps/shop/src/App/Main.fl",
         "apps/shop/src/App/host.mjs",
         "apps/low/src/Low.fl",
+        "apps/shop/package.json",
+        "pnpm-lock.yaml",
     ] {
         let file = repository.dir.join(path);
         let mut text = fs::read_to_string(&file).expect("a file");
