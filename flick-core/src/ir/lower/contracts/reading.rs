@@ -18,6 +18,9 @@ use crate::logic::contract::{
 use crate::logic::{self, Data, Def, Program, Refused};
 use crate::source::{FileId, Span};
 
+#[cfg(all(test, feature = "native-project"))]
+pub(super) mod replayed;
+
 /// By the module and name the IR has each under.
 type Functions = BTreeMap<(String, String), CheckedContract>;
 

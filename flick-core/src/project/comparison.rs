@@ -20,6 +20,8 @@ pub use outcome::{
     Compared, Gives, Obligations, Outcome, Reason, Refusal, Shows, Side, Status, Witness, compare,
     overall,
 };
+#[cfg(test)]
+pub(crate) use pairs::replay::Taken;
 pub use pairs::{Own, Pairs};
 
 /// One revision of the project.

@@ -18,6 +18,7 @@ formal/FormalCert/Gen/Kept.lean linguist-generated=true
 formal/FormalCert/Gen/Induction.lean linguist-generated=true
 formal/FormalCert/Gen/Omega.lean linguist-generated=true
 formal/FormalCert/Gen/Contract.lean linguist-generated=true
+formal/FormalCert/Gen/Revision.lean linguist-generated=true
 # tools/rt-exports.mjs generates the native export manifests
 runtime/rt_exports.txt linguist-generated=true
 runtime/rt_export_files.txt linguist-generated=true

@@ -1,5 +1,6 @@
 import Formal.Revision.ContractExamples
 import Formal.Revision.Examples
+import Formal.Revision.Replayed
 import Formal.Revision.Symbolic
 import Formal.Revision.Unfolded
 
@@ -256,3 +257,27 @@ Imported by `Formal.Axioms`.
 /-- info: 'Flick.Contract.Examples.ignoring_shown' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.Contract.Examples.ignoring_shown
+
+/-- info: 'Flick.Contract.swaps_of_mem' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.swaps_of_mem
+
+/-- info: 'Flick.Contract.Source.checkNames_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Source.checkNames_sound
+
+/-- info: 'Flick.Contract.Pair.comparable' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Pair.comparable
+
+/-- info: 'Flick.Contract.Pair.separate' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Pair.separate
+
+/-- info: 'Flick.Contract.Pair.asks_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Pair.asks_sound
+
+/-- info: 'Flick.Contract.Pair.compared' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Contract.Pair.compared
