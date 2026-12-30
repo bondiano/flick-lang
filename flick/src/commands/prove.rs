@@ -12,6 +12,11 @@ use flick_core::syntax::{self, cst::Node, kind::SyntaxKind as K};
 
 use crate::sources::{self, FsHost};
 
+mod against;
+mod comparison;
+
+pub use against::Against;
+
 /// What `flick prove` verifies: `paths`, or the project's proof root together
 /// with any source/test files that declare contracts or proofs. `None` when
 /// the project has neither: there is nothing to prove.

@@ -76,16 +76,23 @@ impl Baseline {
         Ok(baseline)
     }
 
+    pub fn revision(&self) -> &str {
+        &self.revision
+    }
+
     /// The full hash.
-    #[expect(dead_code, reason = "the report of a comparison names it")]
     pub fn commit(&self) -> &str {
         &self.commit
+    }
+
+    /// The directory of the project, which the commit may lack.
+    pub fn root(&self) -> PathBuf {
+        self.tree().join(&self.path)
     }
 
     /// Whether the commit asks for the packages of the target's package
     /// manager that the working tree has installed.
     #[cfg(feature = "wasm-backends")]
-    #[expect(dead_code, reason = "a comparison asks")]
     pub fn isolated(&self, project: &Project) -> bool {
         let manifests = backends::package_manifests(project);
         same_packages(&self.tree(), &self.path, &project.root, &manifests)
@@ -100,7 +107,7 @@ impl Baseline {
     /// working tree's stand for them.
     #[cfg(feature = "wasm-backends")]
     fn link_packages(&self, project: &Project) {
-        let (from, to) = (&project.root, self.tree().join(&self.path));
+        let (from, to) = (&project.root, self.root());
         for dir in backends::package_dirs(project) {
             let installed = from.join(&dir);
             if installed.is_dir() {
@@ -115,9 +122,8 @@ impl Baseline {
         &self,
         load: impl FnOnce(&FsHost, &Path) -> Result<T, Outcome>,
     ) -> Result<T, Outcome> {
-        let tree = self.tree();
-        let root = tree.join(&self.path);
-        let host = FsHost::of_revision(tree, self.revision.clone());
+        let root = self.root();
+        let host = FsHost::of_revision(self.tree(), self.revision.clone());
         let manifest = self.path.join(CONFIG_FILE);
         if !root.join(CONFIG_FILE).is_file() {
             let message = format!("`{}` has no `{}`", self.revision, manifest.display());
@@ -213,10 +219,6 @@ fn same_packages(tree: &Path, path: &Path, root: &Path, manifests: &[String]) ->
 
 /// Whether the repository around `dir` has a change its commit does not have,
 /// also a file it does not track.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the report of a comparison says so")
-)]
 pub fn changed(dir: &Path) -> Result<bool, Diagnostic> {
     // would write what it learns of the files to the index
     let status = ["--no-optional-locks", "status", "--porcelain"];

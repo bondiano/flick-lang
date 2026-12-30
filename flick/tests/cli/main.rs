@@ -63,6 +63,7 @@ pub mod package_modules;
 pub mod package_ts;
 pub mod prelude_boundary;
 pub mod project_check;
+pub mod prove_against;
 pub mod prove_bundles;
 pub mod prove_command;
 pub mod prove_contracts;
@@ -91,6 +92,7 @@ pub mod repl_test_affected;
 pub mod repl_test_command;
 #[cfg(feature = "vm")]
 pub mod repl_watches;
+pub mod repository;
 pub mod rpc_cross;
 pub mod rpc_rt;
 pub mod rt_js_output;

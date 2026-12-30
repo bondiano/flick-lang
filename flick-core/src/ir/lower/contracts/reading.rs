@@ -4,8 +4,11 @@
 use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 
+use flick_ir::ItemKind;
+
 use super::{
-    CheckedContract, body_of, build_spec, check_admissible, check_params, hints, signature,
+    CheckedContract, LoweredContract, body_of, build_spec, check_admissible, check_params, hints,
+    signature,
 };
 use crate::logic::contract::{
     AdmittedV2, Breach, Budgets, Closed, Context, ContractFailure, ContractSpec, ContractSummary,
@@ -54,15 +57,30 @@ impl<'a> Reading<'a> {
         reading
     }
 
-    /// What the logic has of a function: one of the host is outside the domain.
+    /// What the logic has of a function. It has none of the host, and of a
+    /// built-in module only what others call.
     fn function(&self, key: &(String, String)) -> Result<&'a CheckedContract, ContractFailure> {
         let (module, name) = key;
         self.functions.get(key).ok_or_else(|| {
             let item = self.program.item(module, name);
             let span = item.map_or(Span::new(FileId::default(), 0, 0), |item| item.span);
-            let why = format!("`{name}` is foreign code, which the domain does not admit");
+            let why = match item.map(|item| &item.kind) {
+                Some(ItemKind::Value { .. }) => {
+                    format!("`{name}` is of the built-in `{module}`, and only a call of it is read")
+                }
+                _ => format!("`{name}` is foreign code, which the domain does not admit"),
+            };
             ContractFailure::Refused(Refused { span, why })
         })
+    }
+
+    /// The contract that a function declares, if it has one.
+    pub fn clauses(&self, key: &(String, String)) -> Option<&'a LoweredContract> {
+        let declared = |f: &&CheckedContract| f.info.contract.is_some();
+        self.functions
+            .get(key)
+            .filter(declared)
+            .map(|f| &f.contract)
     }
 
     /// Whether some input meets the `require` clauses of a function, whatever

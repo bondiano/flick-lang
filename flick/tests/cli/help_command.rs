@@ -99,6 +99,9 @@ fn help_lists_std_schema_export_as_contributed_and_not_core() {
         pack_help.contains("--out-dir") && pack_help.contains("--target"),
         "{pack_help}"
     );
+
+    let prove_help = stdout(&["prove", "--help"]);
+    assert!(prove_help.contains("--against <REV>"), "{prove_help}");
 }
 
 #[test]

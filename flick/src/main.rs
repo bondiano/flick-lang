@@ -10,10 +10,10 @@ use crate::args::{
     AgentArguments, AgentQuery, CheckArguments, CommandArguments, Commands, GlobalArguments,
     MigrateArguments, Migration, ProveArguments, StoreCommand,
 };
-use crate::command::{Command, Outcome, finish as report, run_command};
+use crate::command::{Outcome, finish as report, run_command};
 use crate::commands::{
-    AddLibraryCommand, BuildCommand, CheckCommand, FmtCommand, MigrateCommand, ScaffoldCommand,
-    Verb, Watcher,
+    AddLibraryCommand, Against, BuildCommand, CheckCommand, FmtCommand, MigrateCommand,
+    ScaffoldCommand, Verb, Watcher,
 };
 
 mod apart;
@@ -50,11 +50,11 @@ mod workspace;
 
 /// Runs `command` again after every change of the project's files, with its
 /// proof modules when `proofs`.
-fn watch(command: &impl Command, global: &GlobalArguments, proofs: bool) -> ExitCode {
+fn watch(run: impl Fn() -> ExitCode, global: &GlobalArguments, proofs: bool) -> ExitCode {
     let mut watcher = Watcher::of_project(global, proofs);
     loop {
         let before = watcher.settled();
-        let _ = run_command(command, global);
+        let _ = run();
         timings::report(global);
         // once a build has used a backend, a signal cancels it instead of ending `flick`
         while !child::interrupted() && !watcher.changed(&before) {
@@ -267,8 +267,15 @@ fn needs_upfront_builtins(cmd: &Commands) -> bool {
 
 /// Runs the command on its project.
 /// `flick prove`: verify proof modules and function contracts of the project,
-/// or of the paths given.
+/// or of the paths given, or compare its functions with those of a revision.
 fn prove(options: &ProveArguments, global: &GlobalArguments) -> ExitCode {
+    if let Some(revision) = &options.against {
+        return match Against::open(revision, &options.paths, global) {
+            Err(outcome) => report(outcome, global),
+            Ok(against) if options.watch => watch(|| against.run(), global, false),
+            Ok(against) => against.run(),
+        };
+    }
     let Some(paths) = commands::proof_paths(&options.paths, global.project.as_deref()) else {
         return ExitCode::SUCCESS;
     };
@@ -283,7 +290,7 @@ fn prove(options: &ProveArguments, global: &GlobalArguments) -> ExitCode {
     let watching = options.watch;
     let command = CheckCommand::prove(options, global.project.clone());
     if watching {
-        watch(&command, global, true)
+        watch(|| run_command(&command, global), global, true)
     } else {
         run_command(&command, global)
     }
@@ -297,7 +304,7 @@ fn dispatch(args: CommandArguments) -> ExitCode {
             let watching = options.watch;
             let command = CheckCommand::new(options, global.project.clone());
             if watching {
-                watch(&command, global, false)
+                watch(|| run_command(&command, global), global, false)
             } else {
                 run_command(&command, global)
             }
@@ -311,7 +318,7 @@ fn dispatch(args: CommandArguments) -> ExitCode {
                 Some(progress::Mode::for_cli(global)),
             );
             if watching {
-                watch(&command, global, false)
+                watch(|| run_command(&command, global), global, false)
             } else {
                 run_command(&command, global)
             }
