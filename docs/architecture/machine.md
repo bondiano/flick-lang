@@ -115,8 +115,11 @@ name: it knows no such clause.
   end, stop at a false guard with the state kept, and refuse another start. It
   runs on JS, Go, the VM, Flick's own runtime and the reference model with the
   same output.
+- `tests/run/machine/order.fl`: an order against the function one would write by
+  hand, and an adapter that runs the commands of any machine through a service,
+  with commands and views that no longer tell the cases apart.
 - `tests/check/fail/machine/`: duplicate and terminal rules, wrong payloads,
-  an effectful guard.
+  an effectful guard, an adapter that hides its service.
 - `tests/check/projects/machine/`: another module joins paths and reads a
   state. A reversed path, a false end, a made-up state, a completion sent as an
   event and a call of `complete` are errors.
@@ -136,6 +139,22 @@ name: it knows no such clause.
   claim stale and what does not; files a reader refuses; counterexamples that a
   replay shows to be false.
 - `flick/tests/cli/spec_command.rs`: the command on a machine of a package.
+
+## Cost
+
+The order of `tests/run/machine/order.fl` in a program with one `step`, against
+the same types and `match` written by hand, on 2026-12-30 (x86-64 Linux, median
+of 11):
+
+| | Block | By hand |
+| - | - | - |
+| `flick check` after a change of the module | 50 ms | 37 ms |
+| JS of the module, release | 3.8 kB | 1.2 kB |
+| the program bundled by rolldown, without the runtime | 342 bytes | 303 bytes |
+
+The rest of the module's JS is `model`, `paths` and `State$machine`. Each is
+marked pure, so a bundler drops those that nothing uses. No tool that checks
+a machine is part of a build.
 
 ## Reference model and Lean
 
