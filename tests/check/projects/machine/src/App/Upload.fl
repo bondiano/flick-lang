@@ -1,0 +1,22 @@
+/// A machine whose results of commands and whose states are its own.
+module App.Upload exposing (Command(..), Event(..), Path, Phase(..), State, View, model, paths)
+
+import Machine exposing (plugin machine)
+
+machine Upload {
+  data { bytes : Int }
+  initial Writing { bytes = 0 }
+  state Writing | Sealed | Publishing
+  terminal Published
+  event Append { count : Int } | Seal | Publish
+  command Commit Int
+  completion Commit = Confirmed | Refused
+
+  on Writing + Append { count } when count > 0 && count <= 4 - data.bytes
+    -> stay { bytes = data.bytes + count }
+  on Writing + Seal when data.bytes > 0 -> Sealed
+  on Sealed + Publish -> Publishing emit Commit data.bytes
+  on Publishing + Confirmed -> Published
+  on Publishing + Refused -> Sealed
+  otherwise reject
+}

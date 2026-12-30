@@ -69,6 +69,9 @@ break programs.
   [state machines](docs/src/content/docs/reference/machine.md). A `machine`
   block with states, events and one rule for a pair gives types and a pure
   `step`: the next state and the commands of an event, or why it is refused.
+  `model` is the machine for code that takes any, and `paths` has its requests
+  with the states they lead between: joining two that do not meet is a type
+  error.
 - `flick diff` reads the revision with the `std` and the other packages that
   its own `flick.toml` and lock name, not with the working tree's, and shows
   its errors as `v1.2.0:src/App.fl`. It runs no checkout hook, adds no git

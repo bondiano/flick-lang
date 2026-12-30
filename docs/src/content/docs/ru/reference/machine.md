@@ -1,6 +1,6 @@
 ---
 title: "Конечные автоматы"
-source_hash: "bf7beb5f23393e6f"
+source_hash: "62fdf927c7135fc4"
 ---
 
 Блок `machine` объявляет состояния, события, на которые они отвечают, и по
@@ -87,8 +87,11 @@ machine Door {
 | `Event`, `Command`, `Reason` | конструкторы своих предложений; без предложения — `Never` |
 | `State` | состояние с данными |
 | `initial : State` | откуда автомат начинает |
-| `observe` | запись из `phase` и полей `data` |
+| `View` | запись из `phase` и полей `data` |
+| `observe : State -> View` | что видно в состоянии снаружи |
 | `step : State -> Event -> Decision State Command Reason` | решение по событию |
+| `model` | автомат [как значение](#автомат-как-значение) |
+| `Path`, `paths` | [запросы](#пути) из одного состояния в другое; если ни одно правило не принимает событие, их нет |
 
 Открывайте `State` без `(..)`, как выше. Тогда другой модуль не создаст
 состояние, к которому не ведут правила, а прочитает его через `observe`.
@@ -113,6 +116,103 @@ type Refusal reason = Unhandled | GuardFailed | Terminal | Denied reason
 | `Unhandled` | для пары нет правила |
 | `GuardFailed` | условие правила ложно |
 | `Denied reason` | правило говорит `reject reason` |
+
+## Автомат как значение
+
+Код, который знает свой автомат, вызывает его `step`. Код для любого автомата
+принимает `Machine.Model`, и `model` — такое значение для блока:
+
+```flick
+module App.Lamp exposing (Task(..), in_app, toggled)
+
+import Machine exposing (Decision(..), plugin machine)
+
+machine Lamp {
+  initial Off
+  state Off | On
+  event Toggle
+  command Light Bool
+
+  on Off + Toggle -> On emit Light true
+  on On + Toggle -> Off emit Light false
+  otherwise reject
+}
+
+/// Состояние после `event` или прежнее: для любого автомата.
+sent : Machine.Model state event command reason view -> event -> state -> state
+let sent machine event state =
+  match Machine.step machine state event with
+  | Accepted next _ -> next
+  | Rejected _ -> state
+
+toggled : View
+let toggled = Machine.observe model (sent model Toggle (Machine.initial model))
+
+/// Работа программы, в которой есть лампа.
+type Task = Lit Command
+
+let in_app = model |> Machine.map_command Lit |> Machine.map_view .phase
+```
+
+`map_command` превращает команды части в варианты команд всей программы.
+`map_view` показывает в состоянии меньше, но решения по-прежнему читают его
+целиком. `Machine.make` собирает модель из функций, написанных вручную.
+Инструменты проверки читают правила блока, поэтому о такой модели они ничего не
+знают.
+
+## Пути
+
+В `paths` есть запрос для каждого правила, которое принимает событие. Имя
+запроса складывается из состояния и события, а тип говорит, куда он ведёт.
+`Machine.then_` соединяет только стыкующиеся запросы:
+
+```flick
+module App.Upload exposing (publication, walked)
+
+import Machine exposing (Walk(..), plugin machine)
+
+machine Upload {
+  data { bytes : Int }
+  initial Writing { bytes = 0 }
+  state Writing | Sealed
+  terminal Published
+  event Append { count : Int } | Seal | Publish
+
+  on Writing + Append { count } when count > 0 && count <= 4 - data.bytes
+    -> stay { bytes = data.bytes + count }
+  on Writing + Seal when data.bytes > 0 -> Sealed
+  on Sealed + Publish -> Published
+  otherwise reject
+}
+
+publication : Int -> Path "Writing" "Published"
+let publication count =
+  paths.writing_append { count }
+  |> Machine.then_ _ paths.writing_seal
+  |> Machine.then_ _ paths.sealed_publish
+
+walked : Int -> String
+let walked count =
+  match Machine.walk model (publication count) initial with
+  | Reached state _ -> "published \{show (observe state).bytes} bytes"
+  | Stopped state _ _ -> "stopped at \{show (observe state).bytes} bytes"
+  | Elsewhere -> "not in Writing"
+```
+
+`Machine.then_ paths.sealed_publish paths.writing_seal` не компилируется:
+`"Writing"` — не `"Published"`.
+
+Путь — это план, состояния в нём нет. Тип говорит, куда он приведёт, если все
+условия выполнятся, а проверяет это `walk`:
+
+| `Machine.walk` возвращает | Когда |
+| - | - |
+| `Reached state commands` | автомат принял все события |
+| `Stopped state commands refusal` | одно он отклонил: состояние в этот момент и команды, запрошенные до него |
+| `Elsewhere` | путь начинается не с этого состояния |
+
+`walk` не выполняет команд. Результатов команд в `paths` нет, поэтому путь не
+пройдёт через состояние, которое такого результата ждёт.
 
 ## Результаты команд
 

@@ -2,6 +2,8 @@
 
 use std::collections::HashSet;
 
+use flick_plugin::snake;
+
 use super::defs::Def;
 use super::uses::Reference;
 use super::{Decl, Interface, Module, Namespace};
@@ -9,7 +11,6 @@ use crate::diagnostics::{Diagnostic, Edit, Severity, codes};
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
-use crate::types::wire::snake;
 
 /// Warnings for the private `let`s of `module` that the declarations it
 /// exports, its types and its instances never reach, however indirectly;

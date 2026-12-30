@@ -15,3 +15,20 @@ pub fn literal_text(text: &str) -> String {
         text.split_whitespace().collect()
     }
 }
+
+/// The name of a value for the type or constructor `name`: `UpdateUser` →
+/// `update_user`.
+pub fn snake(name: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in name.chars().enumerate() {
+        if c.is_ascii_uppercase() {
+            if i > 0 {
+                out.push('_');
+            }
+            out.push(c.to_ascii_lowercase());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
