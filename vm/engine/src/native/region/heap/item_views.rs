@@ -33,9 +33,9 @@ pub(super) const ITEM_POINTER: i64 = FlatVal::ptr(0, NEW_OBJECT_GEN ^ 1).raw().c
 
 /// The longest function that is worth a second version: the others spend their time
 /// on something else than what they take.
-pub(super) const MOST_INSTRUCTIONS: usize = 24;
+pub(super) const MOST_INSTRUCTIONS: usize = 64;
 
-/// The item in the version of a function for one that stays in its list.
+/// An item in the version of a function for one that stays in its list.
 pub(in super::super) struct ItemInList {
     /// The slots that can hold it.
     pub(in super::super) slots: Vec<usize>,
@@ -48,19 +48,37 @@ pub(in super::super) struct ItemInList {
 /// objects, which it drops.
 #[derive(Clone, Default)]
 pub(in super::super) struct Takes {
-    /// The slots that can hold the item, when that stays in its list.
-    pub(in super::super) item: Option<Vec<usize>>,
+    /// The slots that can hold each of the items that stay in their list, which are its
+    /// last arguments.
+    pub(in super::super) items: Vec<Vec<usize>>,
     /// The slot of the closure, when that stays with the caller.
     pub(in super::super) closure: Option<usize>,
 }
 
-/// Which version of a function: its code, whether the item stays in its list and
+/// Which version of a function: its code, how many items stay in their list and
 /// whether the closure stays with the caller.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Kind {
     pub(super) code: usize,
-    pub(super) item: bool,
+    pub(super) items: usize,
     pub(super) closure: bool,
+}
+
+impl Kind {
+    /// The version of a comparer for two items of a list.
+    pub(super) const fn comparing(code: usize) -> Self {
+        Self {
+            code,
+            items: 2,
+            closure: false,
+        }
+    }
+
+    /// Whether code that gets a closure without knowing it can apply this one to an item
+    /// in a list.
+    pub(super) const fn is_applied(&self) -> bool {
+        self.items == 1 && !self.closure
+    }
 }
 
 /// Another version of a function.
@@ -87,10 +105,12 @@ pub(super) fn versions(plan: &HeapPlan) -> BTreeMap<Kind, Version> {
             if let Some(callee) = callee(&plan.bytecode, function, *op, args[0]) {
                 let function = &functions[callee.code];
                 // an item that is an object goes to the function itself then
-                let in_list = |item: Vec<_>| mode(*op, changes(function, &item)) != OBJECT;
+                let in_list =
+                    |items: Vec<Vec<_>>| mode(*op, changes(function, &items[0])) != OBJECT;
+                let stays = *op != Op::FoldRight && item_slots(function, 1).is_some_and(in_list);
                 kinds.insert(Kind {
                     code: callee.code,
-                    item: *op != Op::FoldRight && item_slots(function).is_some_and(in_list),
+                    items: usize::from(stays),
                     closure: callee.can_lend(function),
                 });
             } else {
@@ -104,24 +124,29 @@ pub(super) fn versions(plan: &HeapPlan) -> BTreeMap<Kind, Version> {
             codes().filter(|code| functions[*code].params.len() == 2 && elsewhere.contains(code));
         kinds.extend(closures.map(|code| Kind {
             code,
-            item: true,
+            items: 1,
             closure: false,
         }));
     }
+    kinds.extend(
+        (plan.comparers.iter())
+            .map(|comparer| Kind::comparing(comparer.direct))
+            .filter(|kind| {
+                let slots = item_slots(&functions[kind.code], kind.items);
+                let only_reads = |item: &Vec<_>| !changes(&functions[kind.code], item);
+                slots.is_some_and(|items| items.iter().all(only_reads))
+            }),
+    );
     kinds
         .into_iter()
-        .filter(|kind| (kind.item || kind.closure) && !plan.cut.at_start.contains(&kind.code))
+        .filter(|kind| (kind.items > 0 || kind.closure) && !plan.cut.at_start.contains(&kind.code))
         .filter_map(|kind| {
             let function = &functions[kind.code];
-            let item = if kind.item {
-                Some(item_slots(function)?)
-            } else {
-                None
-            };
+            let items = item_slots(function, kind.items)?;
             let version = Version {
-                changes: item.as_ref().is_some_and(|item| changes(function, item)),
+                changes: items.iter().any(|item| changes(function, item)),
                 takes: Takes {
-                    item,
+                    items,
                     closure: kind.closure.then_some(function.params[0]),
                 },
                 function: 0,
@@ -131,15 +156,23 @@ pub(super) fn versions(plan: &HeapPlan) -> BTreeMap<Kind, Version> {
         .collect()
 }
 
-/// The slots of `function` that hold the item it is applied to, `None` when it has
-/// to be an object.
-fn item_slots(function: &CompiledFunction) -> Option<Vec<usize>> {
-    let [_, .., item] = *function.params.as_slice() else {
-        return None;
-    };
-    if function.instructions.len() > MOST_INSTRUCTIONS {
+/// The slots of `function` that hold each of the last `items` arguments, `None` when
+/// one has to be an object.
+fn item_slots(function: &CompiledFunction, items: usize) -> Option<Vec<Vec<usize>>> {
+    if items == 0 {
+        return Some(Vec::new());
+    }
+    if function.params.len() < 2 || function.instructions.len() > MOST_INSTRUCTIONS {
         return None;
     }
+    let first = function.params.len().checked_sub(items)?;
+    (function.params[first..].iter())
+        .map(|&item| slots_of(function, item))
+        .collect()
+}
+
+/// The slots that hold the `item` of `function` when that can stay in its list.
+fn slots_of(function: &CompiledFunction, item: usize) -> Option<Vec<usize>> {
     let mut slots = vec![item];
     let mut known = 0;
     while known < slots.len() {
@@ -245,49 +278,49 @@ pub(super) fn emit_find_fields(em: &mut FnEmitter<'_, '_>, item: u32, place: u32
     );
 }
 
-/// Takes the argument of the function apart.
+/// Takes the arguments of the function apart.
 pub(in super::super) fn emit_start(em: &mut FnEmitter<'_, '_>) {
-    let Some(ItemInList { slots, place }) = &em.view else {
-        return;
-    };
-    let (item, place) = (em.slot(slots[0]), *place);
-    emit_find_fields(em, item, place);
-    push_ops(
-        em,
-        &[
-            I::LocalGet(item),
-            I::I64Const(0xffff_ffff),
-            I::I64And,
-            I::I64Const(ITEM_POINTER),
-            I::I64Or,
-            I::LocalSet(item),
-        ],
-    );
+    for at in 0..em.view.len() {
+        let ItemInList { slots, place } = &em.view[at];
+        let (item, place) = (em.slot(slots[0]), *place);
+        emit_find_fields(em, item, place);
+        push_ops(
+            em,
+            &[
+                I::LocalGet(item),
+                I::I64Const(0xffff_ffff),
+                I::I64And,
+                I::I64Const(ITEM_POINTER),
+                I::I64Or,
+                I::LocalSet(item),
+            ],
+        );
+    }
 }
 
 /// Emits `instr` if it uses an item that stays in its list.
 pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, instr: &Instr) -> bool {
-    let Some(view) = &em.view else {
+    let (Instr::Drop { src: object }
+    | Instr::Field { object, .. }
+    | Instr::FieldSlot { object, .. }
+    | Instr::Project { object, .. }
+    | Instr::ProjectOwned { object, .. }
+    | Instr::Update { object, .. }) = instr
+    else {
+        return false;
+    };
+    let Some(view) = em.view.iter().find(|view| view.slots.contains(object)) else {
         return false;
     };
     let place = view.place;
-    let is_item = |slot: &usize| view.slots.contains(slot);
     match instr {
-        Instr::Drop { src } if is_item(src) => {}
-        Instr::Field { object, .. }
-        | Instr::FieldSlot { object, .. }
-        | Instr::Project { object, .. }
-        | Instr::ProjectOwned { object, .. }
-            if is_item(object) =>
-        {
-            emit_read(em, instr, em.slot(*object), place);
-        }
+        Instr::Drop { .. } => {}
         Instr::Update {
             dst,
             object,
             labels,
             values,
-        } if is_item(object) => {
+        } => {
             let item = em.slot(*object);
             em.f.instruction(&I::LocalGet(item));
             emit_expect_object(em, OBJ_RECORD);
@@ -295,7 +328,7 @@ pub(super) fn emit_instr(em: &mut FnEmitter<'_, '_>, instr: &Instr) -> bool {
             em.f.instruction(&I::LocalGet(item));
             set_slot(em, *dst);
         }
-        _ => return false,
+        _ => emit_read(em, instr, em.slot(*object), place),
     }
     true
 }
@@ -337,7 +370,7 @@ pub(super) fn emit_read(em: &mut FnEmitter<'_, '_>, instr: &Instr, header: u32, 
 
 #[cfg(test)]
 mod tests {
-    use super::{changes, item_slots};
+    use super::{MOST_INSTRUCTIONS, changes, item_slots};
     use crate::opcode::{CompiledFunction, FunctionDebug, Instr};
 
     /// A function of a closure in the slot 0 and an item in the slot 1.
@@ -369,14 +402,42 @@ mod tests {
         let give = |value| Instr::Return { value };
 
         let reads = function(vec![read.clone(), Instr::Drop { src: 1 }, give(2)]);
-        assert_eq!(item_slots(&reads), Some(vec![1]));
+        assert_eq!(item_slots(&reads, 1), Some(vec![vec![1]]));
         assert!(!changes(&reads, &[1]));
 
         let replaces = function(vec![read, update, give(3)]);
-        assert_eq!(item_slots(&replaces), Some(vec![1, 3]));
+        assert_eq!(item_slots(&replaces, 1), Some(vec![vec![1, 3]]));
         assert!(changes(&replaces, &[1, 3]));
 
         let keeps = function(vec![Instr::Move { dst: 2, src: 1 }, give(2)]);
-        assert_eq!(item_slots(&keeps), None);
+        assert_eq!(item_slots(&keeps, 1), None);
+    }
+
+    #[test]
+    fn a_comparer_takes_two_items_from_their_list() {
+        let read = |dst, object| Instr::Project {
+            dst,
+            object,
+            field: 0,
+        };
+        let compared = function(vec![read(2, 0), read(3, 1), Instr::Return { value: 2 }]);
+        assert_eq!(item_slots(&compared, 2), Some(vec![vec![0], vec![1]]));
+
+        let gives = function(vec![read(2, 0), Instr::Return { value: 1 }]);
+        assert_eq!(item_slots(&gives, 2), Some(vec![vec![0], vec![1]]));
+        assert!(changes(&gives, &[1]));
+    }
+
+    #[test]
+    fn a_function_of_some_lines_has_a_version_for_items_in_lists() {
+        let read = Instr::Project {
+            dst: 2,
+            object: 1,
+            field: 0,
+        };
+        let long = function(vec![read.clone(); MOST_INSTRUCTIONS]);
+        assert!(MOST_INSTRUCTIONS >= 40 && item_slots(&long, 1).is_some());
+        let longer = function(vec![read; MOST_INSTRUCTIONS + 1]);
+        assert_eq!(item_slots(&longer, 1), None);
     }
 }

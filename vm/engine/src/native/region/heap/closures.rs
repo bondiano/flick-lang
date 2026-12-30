@@ -44,7 +44,7 @@ pub(super) fn closure_table(
         .collect();
     targets.resize(2 * functions, FN_NO_CODE);
     for (kind, version) in versions {
-        if !kind.closure && bytecode.functions[kind.code].params.len() == 2 {
+        if kind.is_applied() && bytecode.functions[kind.code].params.len() == 2 {
             targets[functions + kind.code] = version.function;
         }
     }

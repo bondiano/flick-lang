@@ -26,6 +26,8 @@ mod heap_generators;
 mod heap_items_in_lists;
 #[path = "native_regions_support/heap_known_closures.rs"]
 mod heap_known_closures;
+#[path = "native_regions_support/heap_list_costs.rs"]
+mod heap_list_costs;
 #[path = "native_regions_support/heap_lists.rs"]
 mod heap_lists;
 #[path = "native_regions_support/heap_loop_entries.rs"]

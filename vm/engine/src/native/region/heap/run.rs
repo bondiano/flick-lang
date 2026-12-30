@@ -16,6 +16,7 @@ use super::super::layout::{
 };
 use super::exits::Place;
 use super::left::{Left, LeftPart};
+use super::literals::{MOST_CALLS, take_literals};
 use super::module::encode;
 use super::select::HeapPlan;
 use crate::flat_list::take_items;
@@ -115,6 +116,8 @@ struct Loaded {
     /// The places in `HeapRegions::globals` of those that code needed without being
     /// given them. Every call gets them from then on.
     needed: Vec<usize>,
+    /// The calls so far. Their number tells the literals of a call from older ones.
+    calls: u32,
 }
 
 impl HeapRegions {
@@ -216,6 +219,7 @@ impl HeapRegions {
             && let Ok(loaded) = loaded.downcast::<Loaded>()
             && loaded.module == self.id
             && loaded.instance.is_over(heap)
+            && loaded.calls < MOST_CALLS
         {
             return Some(loaded);
         }
@@ -223,6 +227,7 @@ impl HeapRegions {
             module: self.id,
             instance: self.module.instantiate(heap)?,
             needed: Vec::new(),
+            calls: 0,
         }))
     }
 }
@@ -267,6 +272,7 @@ impl Loaded {
             hook_flags: call.hook_flags,
             stack_budget: call.stack_budget,
         };
+        self.calls += 1;
         let mut evaluated = Vec::new();
         let mut run = None;
         let entered = self.instance.enter(heap, &mut |region| {
@@ -285,9 +291,14 @@ impl Loaded {
             );
         });
         let mut kept = heap.take_kept_values();
+        let literals = take_literals(&mut kept);
         let items = if yields { kept.pop() } else { None };
         let items = items.map(|(_, [list, _])| list).filter(|&list| list != 0);
-        let items = items.map(FlatVal::from_raw);
+        let made = Made {
+            evaluated,
+            literals,
+            items: items.map(FlatVal::from_raw),
+        };
         let ended = match run {
             Some(Ended::Completed(..)) if makes && heap.has_taken_cell() => None,
             Some(Ended::Bailout) => None,
@@ -301,7 +312,7 @@ impl Loaded {
         let adopted = match (ended, left) {
             (Some(Ended::Completed(result, fuel, is_raised)), _) => {
                 let mut roots = vec![result];
-                adopt(heap, makes, &mut roots, items, &evaluated, call).map(|()| {
+                adopt(heap, makes, &mut roots, made, call).map(|()| {
                     if is_raised {
                         HeapRun::Raised(roots[0], fuel)
                     } else {
@@ -312,7 +323,7 @@ impl Loaded {
             (Some(Ended::Left(fuel)), Some(left)) => {
                 let mut roots = left.values();
                 let is_new: Vec<_> = roots.iter().map(|value| value.is_new_object()).collect();
-                adopt(heap, makes, &mut roots, items, &evaluated, call)
+                adopt(heap, makes, &mut roots, made, call)
                     .and_then(|()| {
                         let owned = roots.into_iter().zip(is_new);
                         left.into_frames(heap, owned, regions.first_loop)
@@ -420,20 +431,27 @@ fn enter(
     Some(ended)
 }
 
-/// Takes over what a call gave: the `roots`, which the caller owns then, the list of
-/// the `items` it yielded and the globals it `evaluated`. The call can make objects if
-/// `makes`.
+/// What a call made besides its result.
+struct Made {
+    evaluated: Vec<(usize, FlatVal)>,
+    literals: Vec<FlatVal>,
+    /// The list of the items it yielded.
+    items: Option<FlatVal>,
+}
+
+/// Takes over what a call gave: the `roots`, which the caller owns then, and what it
+/// `made`. The call can make objects if `makes`.
 fn adopt(
     heap: &mut FlatHeap,
     makes: bool,
     roots: &mut Vec<FlatVal>,
-    items: Option<FlatVal>,
-    evaluated: &[(usize, FlatVal)],
+    made: Made,
     call: &mut Call<'_>,
 ) -> Result<(), Error> {
     let count = roots.len();
-    roots.extend(evaluated.iter().map(|&(_, value)| value));
-    roots.extend(items);
+    roots.extend(made.evaluated.iter().map(|&(_, value)| value));
+    roots.extend(made.literals);
+    roots.extend(made.items);
     if makes {
         heap.adopt_new_objects(roots, call.refs)?;
     } else {
@@ -441,12 +459,15 @@ fn adopt(
             *root = heap.dup(*root)?;
         }
     }
-    if items.is_some()
+    if made.items.is_some()
         && let Some(list) = roots.pop()
     {
         *call.items = take_items(heap, list)?;
     }
-    for (&(id, _), value) in evaluated.iter().zip(roots.drain(count..)) {
+    for literal in roots.drain(count + made.evaluated.len()..) {
+        heap.drop_val(literal)?;
+    }
+    for ((id, _), value) in made.evaluated.into_iter().zip(roots.drain(count..)) {
         if matches!(call.globals[id], GlobalState::Empty) {
             call.globals[id] = GlobalState::Ready(value);
         } else {
