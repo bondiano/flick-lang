@@ -3,10 +3,13 @@
 use flick_plugin::Span;
 
 use super::expr::{FUNCTIONS, value};
+use super::expr_ext::like_expr;
+use super::null::Null;
 use super::parse::{E, Tok};
 use super::select;
 use super::text::{Piece, Sql};
-use super::{At, Cx, Form, Known, MISPLACED, NON_NULL, Outer, Phase, Scope, Val, W};
+use super::window::is_window_only_fn;
+use super::{At, CaptureRole, Cx, Form, Known, MISPLACED, NON_NULL, Outer, Phase, Scope, Val, W};
 use crate::dialect::Dialect;
 use crate::table::MALFORMED;
 
@@ -15,6 +18,18 @@ pub(super) fn aggregate_allowed(cx: &mut Cx, phase: Phase, span: Span) {
         let message =
             "an aggregate is computed per group: use it in `select`, `having` or `order_by`";
         cx.error(MISPLACED, span, message);
+    }
+}
+
+/// Whether `e` is a bare aggregate call (`count_all`, `count`, `sum`, `avg`, `min`, `max`).
+pub(super) fn is_aggregate_expr(e: &E) -> bool {
+    match unwrap_parens(e) {
+        E::Path(words, _) => words.len() == 1 && words[0].text == "count_all",
+        E::Apply(name, _, _) => matches!(
+            name.text.as_str(),
+            "count_all" | "count" | "sum" | "avg" | "min" | "max"
+        ),
+        _ => false,
     }
 }
 
@@ -37,17 +52,30 @@ fn null_test(cx: &mut Cx, scope: &Scope, name: &str, arg: &E, phase: Phase) -> V
             cx.require_poly_nullable(column);
             cx.checks
                 .push(W::At(Box::new(W::PolyNullable(column.clone())), arg.span()));
-        } else if let Some(At::Capture(k)) = v.at {
+        } else if let Some(At::Capture(k)) = v.at
+            && cx.captures[k].role == CaptureRole::Value
+        {
             cx.checks.push(W::At(
                 Box::new(W::Call("nullable_value", vec![W::Raw(cx.capture_raw(k))])),
                 arg.span(),
             ));
         } else if let Some(At::Param(i)) = v.at {
             cx.params[i].nullable = true;
-        } else if !v.null {
-            let what = cx.block.text_of(arg.span());
-            let message = format!("`{what}` is `NonNull` and cannot be SQL `NULL`");
-            cx.error(NON_NULL, arg.span(), message);
+        } else {
+            match &v.null {
+                Null::Nullable => {}
+                Null::Dynamic(_) => {
+                    cx.checks.push(W::At(
+                        Box::new(W::RequireNullable(v.null.clone())),
+                        arg.span(),
+                    ));
+                }
+                Null::NonNull => {
+                    let what = cx.block.text_of(arg.span());
+                    let message = format!("`{what}` is `NonNull` and cannot be SQL `NULL`");
+                    cx.error(NON_NULL, arg.span(), message);
+                }
+            }
         }
     }
     let test = if name == "is_null" {
@@ -58,7 +86,7 @@ fn null_test(cx: &mut Cx, scope: &Scope, name: &str, arg: &E, phase: Phase) -> V
     Val {
         sql: Sql::wrap("(", v.sql, test),
         w: W::Call("tested", vec![v.w]),
-        null: false,
+        null: Null::NonNull,
         form: None,
         at: None,
         known: Known::Kind("bool".into(), "Bool".into()),
@@ -74,9 +102,32 @@ pub(super) fn call(
     span: Span,
     phase: Phase,
 ) -> Val {
+    if is_window_only_fn(&name.text) {
+        cx.error(
+            MALFORMED,
+            span,
+            format!(
+                "`{}` is a window function and requires an `over (…)` clause",
+                name.text
+            ),
+        );
+        return Val::error();
+    }
+    if name.text == "count_all" {
+        if !matches!(args, [E::Unit(_)]) {
+            cx.error(MALFORMED, span, "`count_all` takes no arguments or `()`");
+            return Val::error();
+        }
+        aggregate_allowed(cx, phase, span);
+        let (counted, known) = cx.counted();
+        let mut v = Val::plain(Sql::text("COUNT(*)"), W::Call(counted, vec![W::Unit]));
+        v.agg = true;
+        v.known = known;
+        return v;
+    }
     let arity = match name.text.as_str() {
         "is_null" | "is_not_null" | "count" | "sum" | "avg" | "min" | "max" | "exists" => 1,
-        "is_not_distinct_from" | "coalesce" | "is_in" | "in_list" => 2,
+        "is_not_distinct_from" | "coalesce" | "is_in" | "in_list" | "like" | "ilike" => 2,
         _ => {
             let message = format!("`{}` is not a SQL function; known: {FUNCTIONS}", name.text);
             cx.error(MALFORMED, name.span, message);
@@ -98,12 +149,16 @@ pub(super) fn call(
         "in_list" => super::list::membership(cx, scope, args, phase),
         "exists" | "is_in" => membership(cx, scope, name, args, phase),
         "is_null" | "is_not_null" => null_test(cx, scope, &name.text, &args[0], phase),
+        "like" => like_expr(cx, scope, false, &args[0], &args[1], span, phase),
+        "ilike" => like_expr(cx, scope, true, &args[0], &args[1], span, phase),
         "is_not_distinct_from" | "coalesce" => {
             let a = value(cx, scope, &args[0], phase);
             let b = value(cx, scope, &args[1], phase);
             cx.adopt(&a, &b);
             let mut bare = a.bare.clone();
             bare.extend(b.bare.clone());
+            let mut expr_splices = a.expr_splices.clone();
+            expr_splices.extend(b.expr_splices.clone());
             let agg = a.agg || b.agg;
             if name.text == "coalesce" {
                 let known = if a.known == Known::Unknown {
@@ -117,9 +172,10 @@ pub(super) fn call(
                 Val {
                     sql,
                     w: W::Call("either", vec![a.w, b.w]),
-                    null: a.null && b.null,
+                    null: a.null.meet(b.null),
                     agg,
                     bare,
+                    expr_splices,
                     form: a.form.or(b.form),
                     at: None,
                     known,
@@ -131,9 +187,10 @@ pub(super) fn call(
                 Val {
                     sql,
                     w: W::Call("equal", vec![a.w, b.w]),
-                    null: false,
+                    null: Null::NonNull,
                     agg,
                     bare,
+                    expr_splices,
                     form: None,
                     at: None,
                     known: Known::Kind("bool".into(), "Bool".into()),
@@ -209,9 +266,10 @@ fn membership(cx: &mut Cx, scope: &Scope, word: &Tok, args: &[E], phase: Phase) 
             sql: text,
             w: W::Boolean(true),
             // the template's column may be `NULL`
-            null: true,
+            null: Null::Nullable,
             agg: v.agg,
             bare: v.bare,
+            expr_splices: v.expr_splices,
             form: None,
             at: None,
             known: Known::Kind("bool".into(), "Bool".into()),
@@ -227,7 +285,10 @@ fn membership(cx: &mut Cx, scope: &Scope, word: &Tok, args: &[E], phase: Phase) 
         let message = "the subquery of `is_in` selects exactly one result";
         cx.error(MALFORMED, args[1].span(), message);
     }
-    let null = v.null || sub.columns.iter().any(|c| c.null);
+    let null = sub
+        .columns
+        .iter()
+        .fold(v.null, |acc, c| acc.join(c.null.clone()));
     let mut sql = Sql::wrap("(", v.sql, " IN (");
     sql.append(sub.sql);
     sql.push("))");
@@ -237,6 +298,7 @@ fn membership(cx: &mut Cx, scope: &Scope, word: &Tok, args: &[E], phase: Phase) 
         null,
         agg: v.agg,
         bare: v.bare,
+        expr_splices: v.expr_splices,
         form: None,
         at: None,
         known: Known::Kind("bool".into(), "Bool".into()),
@@ -247,25 +309,58 @@ fn membership(cx: &mut Cx, scope: &Scope, word: &Tok, args: &[E], phase: Phase) 
 /// `count`; sums and averages cast to the type their result has.
 fn aggregate(cx: &mut Cx, scope: &Scope, name: &str, arg: &E, span: Span, phase: Phase) -> Val {
     aggregate_allowed(cx, phase, span);
-    let v = value(cx, scope, arg, Phase::Row);
+    let (mut val, cast) = aggregate_core(cx, scope, name, arg, span, Phase::Row, true);
+    if let Some((method, proxy)) = cast {
+        val.sql.0.push(Piece::Cast(method, proxy));
+    }
+    val
+}
+
+/// Shared aggregate elaboration returning `(Val, Option<(cast_method, proxy)>)`
+/// so `filter (where …)` and `over (…)` can place SQL clauses before PG casts.
+pub(super) fn aggregate_core(
+    cx: &mut Cx,
+    scope: &Scope,
+    name: &str,
+    arg: &E,
+    span: Span,
+    arg_phase: Phase,
+    as_aggregate: bool,
+) -> (Val, Option<(&'static str, usize)>) {
+    if cx.dialect == Dialect::Sqlite && matches!(name, "sum" | "avg") {
+        cx.unsupported(span, &format!("`{name}`"));
+        return (Val::error(), None);
+    }
+    let v = value(cx, scope, arg, arg_phase);
     let upper = name.to_uppercase();
     let sql = Sql::wrap(&format!("{upper}("), v.sql, ")");
-    let (sql, w, null, form, known) = match name {
+    let bare = if as_aggregate { Vec::new() } else { v.bare };
+    let expr_splices = if as_aggregate {
+        Vec::new()
+    } else {
+        v.expr_splices
+    };
+    let (w, null, form, known, cast) = match name {
         "count" => {
             let (counted, known) = cx.counted();
-            (sql, W::Call(counted, vec![v.w]), false, None, known)
+            (
+                W::Call(counted, vec![v.w]),
+                Null::NonNull,
+                None,
+                known,
+                None,
+            )
         }
-        "min" | "max" => (sql, v.w, true, v.form, v.known),
+        "min" | "max" => (v.w, Null::Nullable, v.form, v.known, None),
         _ => {
-            // a column without a codec says its type: SQL sums only numbers
             let known = match &v.known {
-                Known::Kind(kind, base) => {
+                Known::Kind(kind, flick_ty) => {
                     let Some(result) = numeric(name, kind) else {
                         let message = format!(
-                            "`{name}` takes `Float`, `BigInt` or `BigDecimal`, not `{base}`"
+                            "`{name}` takes `Float`, `BigInt` or `BigDecimal`, not `{flick_ty}`"
                         );
                         cx.error(MALFORMED, arg.span(), message);
-                        return Val::error();
+                        return (Val::error(), None);
                     };
                     Known::Kind(result.0.into(), result.1.into())
                 }
@@ -273,36 +368,38 @@ fn aggregate(cx: &mut Cx, scope: &Scope, name: &str, arg: &E, span: Span, phase:
             };
             let proxy = cx.proxies;
             cx.proxies += 1;
-            let mut sql = sql;
-            let cast = if name == "sum" {
+            let cast_name = if name == "sum" {
                 "sum_cast"
             } else {
                 "avg_cast"
             };
-            sql.0.push(Piece::Cast(cast, proxy));
             (
-                sql,
                 W::Num(
                     if name == "sum" { "sum" } else { "avg" },
                     proxy,
                     Box::new(v.w),
                 ),
-                true,
+                Null::Nullable,
                 None,
                 known,
+                Some((cast_name, proxy)),
             )
         }
     };
-    Val {
-        sql,
-        w,
-        null,
-        agg: true,
-        bare: Vec::new(),
-        form,
-        at: None,
-        known,
-    }
+    (
+        Val {
+            sql,
+            w,
+            null,
+            agg: as_aggregate,
+            bare,
+            expr_splices,
+            form,
+            at: None,
+            known,
+        },
+        cast,
+    )
 }
 
 /// The runtime kind and type of `sum` or `avg` over values of `kind`.

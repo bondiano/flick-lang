@@ -355,3 +355,24 @@ fn transaction_with_against_postgres() {
 fn transaction_with_against_postgres_on_go() {
     transaction_with("go");
 }
+
+/// `analytics.fl` on a fresh database: `Sql.Fn`, `Sql.Expr`, CTEs (template
+/// splice, inline, recursive), `case`, scalar subqueries, `distinct` /
+/// `distinct_on`, `like` / `ilike`, aggregate `filter (where ...)`, and
+/// window functions + frames.
+fn analytics(emit: &str) {
+    let (_container, url) = start();
+    run_program("analytics", emit, &url);
+}
+
+#[test]
+#[ignore = "needs Docker and the installed runtime"]
+fn analytics_against_postgres() {
+    analytics("js");
+}
+
+#[test]
+#[ignore = "needs Docker and Go"]
+fn analytics_against_postgres_on_go() {
+    analytics("go");
+}

@@ -184,7 +184,7 @@ fn shared_browser_and_sql_programs_compile_without_server_modules() {
     let sql = "module Main exposing (query)\n\
         import Sql\n\
         sql table Users \"users\" { id : bigint primary key as BigInt }\n\
-        query : Sql.Template Sql.Pg {} { id : BigInt }\n\
+        query : Sql.Template Sql.Pg Sql.ReadOnly {} { id : BigInt }\n\
         let query = sql {\n  from user in Users\n  select { id = user.id }\n}\n";
     for source in [browser, sql] {
         for release in [false, true] {

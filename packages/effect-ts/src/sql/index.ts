@@ -64,14 +64,16 @@ const frozen = <A extends object>(a: A): A => Object.freeze(a);
 export const sqlTable = (table: { name: string; columns: ReadonlyArray<Column> }): Table =>
   frozen({ name: table.name, columns: frozen(table.columns.map((c) => frozen({ ...c }))) });
 
-// a placeholder `$n`, or a quoted identifier, which may hold `$` itself
-const PLACEHOLDER = /"(?:[^"]|"")*"|\$(\d+)/g;
+// a placeholder `$n` or `?n`, or a quoted identifier, which may hold `$` or `?`
+const PLACEHOLDER = /"(?:[^"]|"")*"|([?$])(\d+)/g;
 
 const isTemplate = (value: unknown): value is Template =>
   typeof value === "object" && value !== null && "text" in value && "tables" in value && "params" in value;
 
-const renumber = (text: string, slot: (n: number) => string): string =>
-  text.replace(PLACEHOLDER, (whole, n: string | undefined) => (n === undefined ? whole : slot(Number(n))));
+const renumber = (text: string, slot: (mark: string, n: number) => string): string =>
+  text.replace(PLACEHOLDER, (whole, mark: string | undefined, n: string | undefined) =>
+    mark === undefined || n === undefined ? whole : slot(mark, Number(n)),
+  );
 
 /**
  * What a `sql { … }` block compiles to. A template of the program used as a
@@ -82,11 +84,11 @@ export const sqlTemplate = (template: Template): Template => {
   if (!template.params.some((p) => p.sql_kind === "template")) return frozen(template);
   const tables: Array<Table> = [...template.tables];
   const params: Array<Value> = [];
-  const texts: Array<string> = [];
+  const texts: Array<{ readonly raw: boolean; readonly text: string }> = [];
   for (const p of template.params) {
     if (p.sql_kind !== "template") {
       params.push(p);
-      texts.push(`$${params.length}`);
+      texts.push({ raw: false, text: String(params.length) });
       continue;
     }
     const sub = p.value;
@@ -94,9 +96,12 @@ export const sqlTemplate = (template: Template): Template => {
     const [base, shift] = [params.length, tables.length];
     tables.push(...sub.tables);
     for (const q of sub.params) params.push(q.table === undefined ? q : frozen({ ...q, table: q.table + shift }));
-    texts.push(renumber(sub.text, (n) => `$${base + n}`));
+    texts.push({ raw: true, text: renumber(sub.text, (mark, n) => `${mark}${base + n}`) });
   }
-  const text = renumber(template.text, (n) => texts[n - 1] ?? `$${n}`);
+  const text = renumber(template.text, (mark, n) => {
+    const entry = texts[n - 1];
+    return entry === undefined ? `${mark}${n}` : entry.raw ? entry.text : `${mark}${entry.text}`;
+  });
   return frozen({ ...template, text, tables: frozen(tables), params: frozen(params) });
 };
 

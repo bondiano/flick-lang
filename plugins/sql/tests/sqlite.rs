@@ -88,8 +88,16 @@ fn what_the_first_sqlite_subset_leaves_out_is_refused_where_it_is() {
             "Q014 `avg`: `avg` is not supported for SQLite",
         ),
         (
-            "let q = sql { from n in Notes; select n.body; union (sql { from m in Notes; select m.body }) }",
-            "Q014 `union`: `union` is not supported for SQLite",
+            "let q = sql { from n in Notes; distinct_on n.body; select n.body }",
+            "Q014 `distinct_on`: `distinct_on` is not supported for SQLite",
+        ),
+        (
+            "let q = sql { from n in Notes; where ilike n.body \"%x%\"; select n.body }",
+            "Q014 `ilike n.body \"%x%\"`: `ilike` is not supported for SQLite",
+        ),
+        (
+            "let q = sql { from n in Notes; where n.body ilike \"%x%\"; select n.body }",
+            "Q014 `n.body ilike \"%x%\"`: `ilike` is not supported for SQLite",
         ),
         (
             "let q t = sql { from n in Notes; where exists $(t); select n.body }",
@@ -196,4 +204,25 @@ fn sqlite_supports_scopes_orders_and_partial_updates() {
     ] {
         assert_eq!(last(q).expect_err(q), [expected], "{q}");
     }
+}
+
+#[test]
+fn sqlite_supports_union_cte_case_distinct_like_filter_and_windows() {
+    let union_q = last(
+        "let q = sql { from n in Notes; select n.body; union_all (sql { from m in Notes; select m.body }) }",
+    )
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(union_q.contains("UNION ALL SELECT"), "{union_q}");
+    assert!(!union_q.contains("(SELECT"), "{union_q}");
+
+    let rec = last(
+        "let q = sql {\n  with recursive seq as (sql {\n    from n in Notes\n    where n.id == 1i64\n    select { id = n.id }\n    union_all (sql {\n      from s in seq\n      where s.id < 3i64\n      select { id = s.id + 1i64 }\n    })\n  })\n  from s in seq\n  distinct\n  select { id = s.id; rn = row_number () over (order_by asc s.id rows between unbounded preceding and current row) }\n}",
+    )
+    .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(rec.contains("WITH RECURSIVE"), "{rec}");
+    assert!(rec.contains("SELECT DISTINCT"), "{rec}");
+    assert!(
+        rec.contains("ROW_NUMBER() OVER (ORDER BY \\\"s\\\".\\\"id\\\" ASC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)"),
+        "{rec}"
+    );
 }

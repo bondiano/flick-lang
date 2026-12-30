@@ -21,6 +21,27 @@ type Sqlite
 /// Whether a column or an expression may be SQL `NULL`.
 kind Nullability = NonNull | Nullable
 
+/// Maps a `Sql.Nullability` index to `a` (`NonNull`) or `Option a` (`Nullable`).
+type ValueOf : Nullability -> Type -> Type
+type let ValueOf n a =
+  match n with
+  | NonNull -> a
+  | Nullable -> Option a
+
+/// Combines two `Sql.Nullability` indices: `Nullable` if either side is `Nullable`.
+type JoinNull : Nullability -> Nullability -> Nullability
+type let JoinNull a b =
+  match a with
+  | Nullable -> Nullable
+  | NonNull -> b
+
+/// Intersects two `Sql.Nullability` indices (`coalesce`): `NonNull` if either side is `NonNull`.
+type MeetNull : Nullability -> Nullability -> Nullability
+type let MeetNull a b =
+  match a with
+  | NonNull -> NonNull
+  | Nullable -> b
+
 /// What an `INSERT` must give a column: a value, nothing when it has a
 /// default, and never a value when the database generates it.
 kind ColumnWrite = Required | Defaulted | Generated
@@ -85,6 +106,16 @@ type alias JoinScope d tags tables = Scoped d WithJoins tags tables
 
 /// A reusable checked SQL `ORDER BY` specification over `tables`.
 type Order d tables
+
+/// A typed SQL function or binary infix operator for dialect `d`, with explicit
+/// result nullability `n`, argument shape `args` (`Unit` for 0-ary, `a` for
+/// 1-ary, `(a, b, ...)` tuple for N-ary), and base result type `ret`.
+type Fn d (n : Nullability) args ret
+
+/// A reusable checked SQL expression over table aliases or target-table
+/// columns `tables`, for dialect `d`, with explicit nullability `n` and base
+/// value type `t`.
+type Expr d (tables : Type) (n : Nullability) t
 
 /// A three-state filter for a nullable column: skip the filter (`Any`),
 /// match SQL `NULL` (`IsNull`), or compare against a value (`Equal`).
@@ -174,6 +205,20 @@ foreign pure raw_command from "flick:sql" "sqlRawQuery"
 /// returning no rows): run through `Database.execute`.
 unsafe_execute : List Raw -> Query Pg WriteOnly {}
 let unsafe_execute pieces = raw_command pieces ()
+
+wrap_fn : { name : String; infix : Bool } -> Fn d n args ret
+foreign pure wrap_fn from "flick:rt" "identity"
+
+/// Declares a trusted SQL function `name(args...)` for dialect `d` with
+/// explicit result nullability `n`. Argument nullability is matched strictly
+/// (a nullable expression requires an `Option` slot or `coalesce`).
+unsafe_fn : forall (n : Nullability) d args ret. String -> Fn d n args ret
+let unsafe_fn name = wrap_fn { name; infix = false }
+
+/// Declares a trusted binary SQL infix operator `(a op b)` for dialect `d`
+/// with explicit result nullability `n`.
+unsafe_infix : forall (n : Nullability) d a b ret. String -> Fn d n (a, b) ret
+let unsafe_infix name = wrap_fn { name; infix = true }
 
 /// What a `sql table` block compiles to.
 make_table : a -> b

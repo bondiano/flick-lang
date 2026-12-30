@@ -4,22 +4,23 @@
 use flick_plugin::{Span, TokenKind};
 
 use super::expr::value;
+use super::null::{Null, NullAtom};
 use super::parse::{Clause, E, Tok};
 use super::select::condition;
 use super::text::{BoundTarget, Piece, Sql, quote};
 use super::{
-    CaptureRole, Cx, DYNAMIC_ORDER, Form, NO_TABLE, NON_NULL, Phase, ProvidedTables, Scope,
-    UNFILTERED_WRITE, Val, W,
+    AliasSource, CaptureRole, Cx, DYNAMIC_ORDER, Form, Known, NO_TABLE, NON_NULL, Phase,
+    ProvidedAlias, ProvidedTables, Scope, UNFILTERED_WRITE, Val, W,
 };
 use crate::table::MALFORMED;
 
 pub(super) enum OrderEntry {
-    Static(Val, &'static str, Span),
+    Static(Box<Val>, &'static str, Span),
     Dynamic(Piece),
 }
 
 /// Compute the `(ProvidedTables, Option<BoundTarget>)` that `scope` supplies
-/// to a spliced `Sql.Scope` or `Sql.Order`.
+/// to a spliced `Sql.Scope`, `Sql.Order`, or `Sql.Expr`.
 pub(super) fn target_tables(
     cx: &mut Cx,
     scope: &Scope,
@@ -40,28 +41,38 @@ pub(super) fn target_tables(
             );
             return None;
         };
+        let Some((table, var)) = a.table_var() else {
+            cx.error(
+                MALFORMED,
+                target.span,
+                format!("`{}` is a CTE, not a `sql table`", target.text),
+            );
+            return None;
+        };
         let bound = BoundTarget {
             alias: quote(&a.name),
-            table: a.table,
+            table,
         };
-        return Some((ProvidedTables::Columns(a.var), Some(bound)));
+        return Some((ProvidedTables::Columns(var), Some(bound)));
     }
     if scope.poly.is_some() && scope.aliases.is_empty() {
         return Some((ProvidedTables::Poly, None));
     }
-    if let [only] = &scope.aliases[..] {
+    if let [only] = &scope.aliases[..]
+        && let Some((table, var)) = only.table_var()
+    {
         let bound = BoundTarget {
             alias: quote(&only.name),
-            table: only.table,
+            table,
         };
         if is_write {
-            return Some((ProvidedTables::Columns(only.var), Some(bound)));
+            return Some((ProvidedTables::Columns(var), Some(bound)));
         }
         return Some((
             ProvidedTables::SingleTable {
-                var: only.var,
+                var,
                 alias: only.name.clone(),
-                table: only.table,
+                table,
             },
             Some(bound),
         ));
@@ -69,9 +80,40 @@ pub(super) fn target_tables(
     let aliases = scope
         .aliases
         .iter()
-        .map(|a| (a.name.clone(), a.var, a.table))
+        .map(|a| match a.source {
+            AliasSource::Table { table, var } => ProvidedAlias::Table(a.name.clone(), var, table),
+            AliasSource::Cte(cte_idx) => ProvidedAlias::Cte(a.name.clone(), cte_idx),
+        })
         .collect();
     Some((ProvidedTables::Aliases(aliases), None))
+}
+
+/// Strict `Sql.Expr`-only splice for `group_by $(dim)`, `partition_by $(dim)`,
+/// and `order_by asc|desc $(dim)`.
+pub(super) fn expr_only_splice(cx: &mut Cx, scope: &Scope, inner: Span, span: Span) -> Val {
+    let Some((provided, bound)) = target_tables(cx, scope, None, false) else {
+        return Val::error();
+    };
+    let text = cx.block.text_of(span).to_owned();
+    let k = cx.special_capture(CaptureRole::ExprOnly, text.clone(), span, inner);
+    cx.checks.push(W::At(
+        Box::new(W::UseExpr {
+            provided,
+            capture: k,
+        }),
+        span,
+    ));
+    Val {
+        sql: Sql(vec![Piece::ExprOnly { capture: k, bound }]),
+        w: W::ExprBase(k),
+        null: Null::Dynamic(vec![NullAtom::Expr(k)]),
+        agg: false,
+        bare: Vec::new(),
+        expr_splices: vec![(text, k, span)],
+        form: None,
+        at: None,
+        known: Known::Unknown,
+    }
 }
 
 /// Check the predicate even when the guard will be None. The guard is
@@ -170,7 +212,7 @@ fn filter_three(cx: &mut Cx, scope: &Scope, clause: &Clause) -> Sql {
             ));
         }
         Form::Table { .. } => {
-            if !col.null {
+            if !col.null.is_nullable() {
                 let what = cx.block.text_of(col_expr.span());
                 cx.error(
                     NON_NULL,
@@ -433,7 +475,7 @@ pub(super) fn order_entry(
             ));
             return OrderEntry::Dynamic(Piece::OrderItems { capture: k, bound });
         }
-        return OrderEntry::Static(Val::error(), "", *span);
+        return OrderEntry::Static(Box::new(Val::error()), "", *span);
     }
     if is_constant_order(cx, e, false) {
         cx.error(
@@ -441,23 +483,32 @@ pub(super) fn order_entry(
             e.span(),
             "a parameter, bare capture, or literal in `order_by` binds a constant, not a column; splice a checked `Sql.Order` with `order_by $(sort)` instead",
         );
-        return OrderEntry::Static(Val::error(), "", e.span());
+        return OrderEntry::Static(Box::new(Val::error()), "", e.span());
     }
     if let E::Apply(head, args, span) = e
         && let [arg] = &args[..]
         && (head.text == "asc" || head.text == "desc")
     {
+        let dir = if head.text == "asc" { " ASC" } else { " DESC" };
+        if let E::Capture {
+            inner,
+            span: cap_span,
+        } = arg
+            && cx.block.text_of(*cap_span).starts_with("$(")
+        {
+            let v = expr_only_splice(cx, scope, *inner, *cap_span);
+            return OrderEntry::Static(Box::new(v), dir, *span);
+        }
         if is_constant_order(cx, arg, true) {
             cx.error(
                 DYNAMIC_ORDER,
                 *span,
                 "a parameter, capture, or literal in `order_by` binds a constant, not a column; splice a checked `Sql.Order` with `order_by $(sort)` instead",
             );
-            return OrderEntry::Static(Val::error(), "", *span);
+            return OrderEntry::Static(Box::new(Val::error()), "", *span);
         }
         let v = value(cx, scope, arg, phase);
-        let dir = if head.text == "asc" { " ASC" } else { " DESC" };
-        return OrderEntry::Static(v, dir, *span);
+        return OrderEntry::Static(Box::new(v), dir, *span);
     }
-    OrderEntry::Static(value(cx, scope, e, phase), "", e.span())
+    OrderEntry::Static(Box::new(value(cx, scope, e, phase)), "", e.span())
 }

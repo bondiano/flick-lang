@@ -13,7 +13,7 @@ sql migration 1 \"people\" {
   create table people (id bigint primary key generated always as identity, name text not null);
 }
 
-names : Sql.Template Pg {} { name : String }
+names : Sql.Template Pg Sql.ReadOnly {} { name : String }
 let names = sql {
   from p in People
   select p.name

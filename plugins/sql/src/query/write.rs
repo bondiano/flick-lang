@@ -18,9 +18,8 @@ use crate::table::MALFORMED;
 
 /// `insert_into T values { … }`, `update T set { … } where …` and
 /// `delete_from T where …`, each with an optional `returning`.
-pub fn write(cx: &mut Cx, clauses: &[Clause]) -> Option<Query> {
-    let (word, head) = (clauses[0].word.text.as_str(), &clauses[0]);
-    let allowed: &[&str] = match word {
+fn write_allowed(word: &str) -> &'static [&'static str] {
+    match word {
         "insert_into" => &[
             "values",
             "on_conflict",
@@ -51,8 +50,13 @@ pub fn write(cx: &mut Cx, clauses: &[Clause]) -> Option<Query> {
             "use",
             "returning",
         ],
-    };
-    misplaced(cx, clauses, allowed, &format!("`{word}`"));
+    }
+}
+
+#[inline(never)]
+pub fn write(cx: &mut Cx, clauses: &[Clause]) -> Option<Query> {
+    let (word, head) = (clauses[0].word.text.as_str(), &clauses[0]);
+    misplaced(cx, clauses, write_allowed(word), &format!("`{word}`"));
     let table = head.items.first()?;
     let name = match table {
         E::Path(words, _) => (words.iter().rev())
@@ -61,7 +65,15 @@ pub fn write(cx: &mut Cx, clauses: &[Clause]) -> Option<Query> {
         _ => "t".to_owned(),
     };
     let alias = table_alias(cx, &name, table)?;
-    let sql_name = &cx.tables[alias.table].shown.sql;
+    let Some((table_idx, _)) = alias.table_var() else {
+        cx.error(
+            MALFORMED,
+            table.span(),
+            format!("`{word}` requires a `sql table`, not a CTE"),
+        );
+        return None;
+    };
+    let sql_name = &cx.tables[table_idx].shown.sql;
     let target = format!("{} AS {}", quote(sql_name), quote(&alias.name));
     let scope = Scope {
         aliases: vec![alias],
@@ -110,6 +122,7 @@ pub fn write(cx: &mut Cx, clauses: &[Clause]) -> Option<Query> {
         is_write: true,
         used_scopes,
         optional_update: None,
+        guaranteed_non_null_scalar: false,
     })
 }
 
@@ -193,6 +206,7 @@ fn update_statement(cx: &mut Cx, clauses: &[Clause], scope: &Scope, target: &str
                 sets,
                 suffix,
             }),
+            guaranteed_non_null_scalar: false,
         });
     }
     let mut sql = prefix;
@@ -208,6 +222,7 @@ fn update_statement(cx: &mut Cx, clauses: &[Clause], scope: &Scope, target: &str
         is_write: true,
         used_scopes,
         optional_update: None,
+        guaranteed_non_null_scalar: false,
     })
 }
 
@@ -250,8 +265,9 @@ fn conditional_field(
         end: value_of.span().end,
     };
     let name = label.text.clone();
+    let (table_idx, _) = alias.table_var().expect("write target is a table");
     let Some(col) = cx
-        .columns(alias.table)
+        .columns(table_idx)
         .iter()
         .find(|c| c.name == name)
         .cloned()
@@ -300,7 +316,7 @@ fn conditional_field(
         return None;
     };
     let form = Form::Table {
-        table: alias.table,
+        table: table_idx,
         column: name.clone(),
         via: col.via,
     };
@@ -362,8 +378,9 @@ pub(super) fn assignments(
             end: value_of.span().end,
         };
         let name = label.text.clone();
+        let (table_idx, _) = alias.table_var().expect("write target is a table");
         let Some(col) = cx
-            .columns(alias.table)
+            .columns(table_idx)
             .iter()
             .find(|c| c.name == name)
             .cloned()
@@ -387,7 +404,7 @@ pub(super) fn assignments(
         cx.checks
             .push(W::Call("equal", vec![column.w, v.w.clone()]));
         let form = Form::Table {
-            table: alias.table,
+            table: table_idx,
             column: name.clone(),
             via: col.via,
         };
@@ -408,7 +425,8 @@ pub(super) fn assignments(
 
 /// Every required column has a value.
 fn required(cx: &mut Cx, alias: &Alias, given: &[(String, Sql)], span: Span) {
-    let missing: Vec<String> = (cx.columns(alias.table).iter())
+    let (table_idx, _) = alias.table_var().expect("write target is a table");
+    let missing: Vec<String> = (cx.columns(table_idx).iter())
         .filter(|c| c.write == "Required" && !given.iter().any(|(g, _)| *g == c.name))
         .map(|c| format!("`{}`", c.name))
         .collect();

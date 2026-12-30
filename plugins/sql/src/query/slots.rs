@@ -47,6 +47,24 @@ impl Cx<'_> {
         self.captures.len() - 1
     }
 
+    /// A disjoint `$(e)` splice (`Sql.Expr` or plain value) with a proxy and fallback slot.
+    pub fn splice_expr_capture(&mut self, text: String, span: Span, inner: Span) -> usize {
+        let proxy = self.proxy();
+        let slot = self.slots.len();
+        self.captures.push(Capture {
+            role: CaptureRole::SpliceExpr,
+            guard: None,
+            text,
+            span,
+            inner,
+            slot,
+            form: None,
+            proxy,
+        });
+        self.slots.push(At::Capture(self.captures.len() - 1));
+        self.captures.len() - 1
+    }
+
     /// A use of the guard reads the already evaluated capture. Give it a
     /// slot of its own until the column has chosen its encoder.
     pub(super) fn reference(&mut self, span: Span, inner: Span) -> usize {
