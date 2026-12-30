@@ -143,6 +143,7 @@ theorem Run.ranged {P : Program} {j : Job} {v : Val} (b : Arith) (h : Run P j v)
   | const hg hnil _ ih => exact .const hg hnil ih
   | value hf ht _ ih => exact .value hf ht ih
   | method ht _ ih => exact .method ht ih
+  | operator ht _ ih => exact .operator ht ih
   | beta _ ih => exact .beta ih
   | fill h =>
     simp only [Job.as, Val.as, asAll_eq, List.map_append]

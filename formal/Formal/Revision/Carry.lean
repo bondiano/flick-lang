@@ -173,9 +173,20 @@ theorem RunWith.carry (hC : C.Fits ρ ρ' P Q) {j j' : Job} {v : Val} (h : RunWi
     cases hj with | term ha he hc =>
     cases hc with
     | keep hk =>
+      obtain ⟨rfl, hκ, -, hunder⟩ := hC.keep hk
+      obtain ⟨w, h, h'⟩ := ih (.term (hunder ha) .nil (.refl hk hκ _))
+      exact ⟨w, .method ht h, h'⟩
+    | unfold hk hd hc =>
+      simp only [Program.code?, ht, Option.some.injEq] at hd
+      subst hd
+      exact ih (.term (hC.unfold hk ha).2 .nil hc)
+  | operator ht _ ih =>
+    cases hj with | term ha he hc =>
+    cases hc with
+    | keep hk =>
       obtain ⟨rfl, hκ, -⟩ := hC.keep hk
       obtain ⟨w, h, h'⟩ := ih (.term ha .nil (.refl hk hκ _))
-      exact ⟨w, .method ht h, h'⟩
+      exact ⟨w, .operator ht h, h'⟩
     | unfold hk hd hc =>
       simp only [Program.code?, ht, Option.some.injEq] at hd
       subst hd
