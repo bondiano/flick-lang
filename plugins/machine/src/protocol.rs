@@ -60,27 +60,35 @@ impl Code<'_> {
             name: "model".into(),
             ty,
         });
-        let (make, first) = if starts {
-            ("Machine.make_started", "start")
+        let (make, mut parts) = if starts {
+            let first = [("initial", "state"), ("asked", "commands")];
+            let first = first.map(|(part, label)| (part, self.of_start(label)));
+            ("Machine.make_started", first.to_vec())
         } else {
-            ("Machine.make", "initial")
+            ("Machine.make", vec![("initial", self.name("initial"))])
         };
-        let parts = [
-            (first, self.name(first)),
-            ("step", self.deciding("step", sure)),
-            ("observe", self.name("observe")),
-        ];
-        let parts = parts.map(|(label, value)| Field {
+        parts.push(("step", self.deciding("step", sure)));
+        parts.push(("observe", self.name("observe")));
+        let parts = parts.into_iter().map(|(label, value)| Field {
             label: label.into(),
             value,
         });
-        let parts = self.b.expr(Expr::Record(parts.into()));
+        let parts = self.b.expr(Expr::Record(parts.collect()));
         let body = self.call(make, vec![parts]);
         let held = self.defined("model", Vec::new(), body);
         [
             signature,
             self.b.doc("The machine for code that takes any.", held),
         ]
+    }
+
+    /// `start.state` or `start.commands`.
+    fn of_start(&mut self, label: &str) -> NodeId {
+        let record = self.name("start");
+        self.b.expr(Expr::Get {
+            record,
+            label: label.into(),
+        })
     }
 
     /// The machine with what its module may keep to itself.

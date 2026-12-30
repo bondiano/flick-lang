@@ -134,9 +134,7 @@ pub fn machine(
     };
     reader.refresh();
     let parts = reader.global(module, name, at).part_of_one();
-    let model = parts.clone().field("model").part_of_one();
-    let [initial, asked, step, observe] =
-        ["initial", "asked", "step", "observe"].map(|label| model.clone().field(label));
+    let [initial, step, observe, asked] = parts.clone().field("model").model();
     let complete = parts.clone().field("complete");
     let observe = reader.apply(observe, Term::Given(Given::State), at);
     let phase = match observe.clone().field("phase") {
@@ -274,6 +272,17 @@ impl Term {
             Term::Con(_, mut fields) if fields.len() == 1 => fields.remove(0),
             other => other,
         }
+    }
+
+    /// The `initial`, `step` and `observe` of a `Model`, and what it asks for
+    /// when it starts.
+    #[must_use]
+    pub fn model(self) -> [Term; 4] {
+        let asks = !matches!(&self, Term::Con(con, _) if con.name == "Model");
+        let parts = self.part_of_one();
+        let [initial, step, observe, asked] =
+            ["initial", "step", "observe", "asked"].map(|label| parts.clone().field(label));
+        [initial, step, observe, if asks { asked } else { none() }]
     }
 }
 

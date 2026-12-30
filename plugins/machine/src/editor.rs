@@ -13,6 +13,9 @@ mod outline;
 mod tests;
 mod words;
 
+/// The clauses with what a rule may stand for.
+const INPUTS: [&str; 3] = ["event", "completion", "internal"];
+
 /// `member` is for what follows `name.`, whose `.` is not in the block.
 pub fn complete(block: &Block, offset: u32, member: bool) -> Vec<Completion> {
     let outline = Outline::new(block);
@@ -50,7 +53,6 @@ pub fn complete(block: &Block, offset: u32, member: bool) -> Vec<Completion> {
         return Vec::new();
     };
     let own = part.with(&written[written.len().min(first_after(&written, part.word))..]);
-    const INPUTS: [&str; 3] = ["event", "completion", "internal"];
     if own.tokens.is_empty() {
         return match (word, home) {
             ("on", Some(_)) => [outline.states_in(home, true), outline.of(&INPUTS)].concat(),

@@ -226,7 +226,7 @@ const WORK: &str = "
 import Machine exposing (plugin machine)
 
 count : Int -> Int
-let rec count n = if n <= 0 then 0 else count (n - 1)
+let rec count n = if n >= 3 then 0 else count (n + 1)
 
 machine Job {
   data { tries : Int }
@@ -319,7 +319,7 @@ fn spec_reads_the_rules_only_of_the_machine_it_names() {
 
     let slow = job("Job").replace(
         "Idle { tries = 0 }\n  state",
-        "Idle { tries = count 3 }\n  state",
+        "Idle { tries = count 0 }\n  state",
     );
     fs::write(app.join("src/App/Job.fl"), slow).expect("write");
     let first = ["Job.fl:", "a function that calls itself", "in `initial`"];

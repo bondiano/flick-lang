@@ -46,7 +46,7 @@ step : (State -> (Event -> (Machine.Decision State Command Reason)))
 let step State$state State$input = (Machine.sure (State$settled (State$select State$state (State$Asked State$input))))
 model : (Machine.Model State Event Command Reason View)
 /// The machine for code that takes any.
-let model = (Machine.make_started { start = start; step = step; observe = observe })
+let model = (Machine.make_started { initial = (start).state; asked = (start).commands; step = step; observe = observe })
 State$machine : (Machine.Checked State Event Never Command Reason View)
 let State$machine = (Machine.checked { model = model; publish = false })
 State$chart : (Machine.Chart State Event Never Internal Command Reason)

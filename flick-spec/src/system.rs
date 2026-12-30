@@ -30,12 +30,11 @@ impl System {
     pub fn new(
         reader: &Reader<'_>,
         types: [&TypeRef; 5],
-        model: &Term,
+        model: Term,
         done: Term,
         at: Span,
     ) -> Result<Self, Unsupported> {
-        let [initial, asked, step, observe] =
-            ["initial", "asked", "step", "observe"].map(|label| model.clone().field(label));
+        let [initial, step, observe, asked] = model.model();
         Ok(System {
             action: types[1].clone(),
             types: reached(reader, &types),

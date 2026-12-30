@@ -174,8 +174,8 @@ pub fn spec(
         ([_, state, action, _, command, reason, view, ..], [done]) => {
             properties.push(always("no deadlock", Rule::GoesOn));
             let types = [state, action, command, reason, view];
-            let model = parts.clone().field("model").part_of_one();
-            Some(System::new(reader, types, &model, done.clone(), at)?)
+            let model = parts.clone().field("model");
+            Some(System::new(reader, types, model, done.clone(), at)?)
         }
         _ => None,
     };

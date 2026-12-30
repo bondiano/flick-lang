@@ -45,11 +45,16 @@ type Decision state command reason = Accepted state (List command) | Rejected (R
 type Refusal reason = Unhandled | GuardFailed | Terminal | Denied reason
   deriving Show
 
-/// A machine: where it starts and what it asks for then, how it decides an
-/// event and what it shows of a state. A `machine` block gives its own as
-/// `model`.
+/// A machine: where it starts, how it decides an event and what it shows of a
+/// state. One that is `Started` also has the commands it asks for then. A
+/// `machine` block gives its own as `model`.
 type Model state event command reason view =
   | Model {
+    initial : state
+    step : state -> event -> Decision state command reason
+    observe : state -> view
+  }
+  | Started {
     initial : state
     asked : List command
     step : state -> event -> Decision state command reason
@@ -65,66 +70,69 @@ make :
     observe : state -> view
   } ->
   Model state event command reason view
-let make parts =
-  Model { initial = parts.initial; asked = []; step = parts.step; observe = parts.observe }
+let make parts = Model parts
 
-/// A machine that asks for commands when it starts.
+/// A machine that asks for the commands `asked` when it starts.
 make_started :
   {
-    start : { state : state; commands : List command }
+    initial : state
+    asked : List command
     step : state -> event -> Decision state command reason
     observe : state -> view
   } ->
   Model state event command reason view
-let make_started parts =
-  Model {
-    initial = parts.start.state
-    asked = parts.start.commands
-    step = parts.step
-    observe = parts.observe
-  }
+let make_started parts = Started parts
 
 /// The state the machine starts in, with the commands it asks for then.
-start :
-  Model state event command reason view -> { state : state; commands : List command }
-let start (Model model) = { state = model.initial; commands = model.asked }
+start : Model state event command reason view -> { state : state; commands : List command }
+let start = fun
+  | Model model -> { state = model.initial; commands = [] }
+  | Started model -> { state = model.initial; commands = model.asked }
 
 /// The state the machine starts in. A machine whose states ask for commands
 /// when they are entered has those of its start in `start`.
 initial : Model state event command reason view -> state
-let initial (Model model) = model.initial
+let initial = fun
+  | Model model -> model.initial
+  | Started model -> model.initial
 
 /// Decides an event, as the `step` of the machine's own module.
 step : Model state event command reason view -> state -> event -> Decision state command reason
-let step (Model model) = model.step
+let step = fun
+  | Model model -> model.step
+  | Started model -> model.step
 
 /// What the machine shows of a state.
 observe : Model state event command reason view -> state -> view
-let observe (Model model) = model.observe
+let observe = fun
+  | Model model -> model.observe
+  | Started model -> model.observe
 
 /// The machine with each of its commands changed: that of a part of a
 /// program, whose commands are cases of the program's own.
 map_command :
   (command -> other) -> Model state event command reason view -> Model state event other reason view
-let map_command change (Model model) =
+let map_command change machine =
   let decide state event =
-    match model.step state event with
+    match step machine state event with
     | Accepted next commands -> Accepted next (List.map change commands)
     | Rejected refusal -> Rejected refusal
-  Model {
-    initial = model.initial
-    asked = List.map change model.asked
+  let { state; commands } = start machine
+  Started {
+    initial = state
+    asked = List.map change commands
     step = decide
-    observe = model.observe
+    observe = observe machine
   }
 
 /// The machine that shows less of a state, or shows it another way. Its
 /// decisions still read the whole state.
 map_view :
   (view -> other) -> Model state event command reason view -> Model state event command reason other
-let map_view change (Model model) =
-  let seen state = change (model.observe state)
-  Model { initial = model.initial; asked = model.asked; step = model.step; observe = seen }
+let map_view change machine =
+  let seen state = change (observe machine state)
+  let { state; commands } = start machine
+  Started { initial = state; asked = commands; step = step machine; observe = seen }
 
 /// A machine as the tools that check one read it. A block keeps one in its
 /// module: `complete` decides what became of a command, `settles` names the
@@ -201,11 +209,11 @@ walk :
   Path state event start finish ->
   state ->
   Walk state command reason
-let walk (Model model) (Path path) state =
+let walk machine (Path path) state =
   let rec go at asked = fun
     | [] -> Reached at asked
     | [event, ...rest] ->
-      match model.step at event with
+      match step machine at event with
       | Accepted next commands -> go next (List.append asked commands) rest
       | Rejected refusal -> Stopped at asked refusal
   if path.starts state then go state [] path.events else Elsewhere
@@ -238,9 +246,7 @@ let decided = fun
 /// What to say when neither a state nor the one around it has a rule that
 /// takes an input: that a condition failed, where one did.
 passed_on :
-  Decision state command reason ->
-  Decision state command reason ->
-  Decision state command reason
+  Decision state command reason -> Decision state command reason -> Decision state command reason
 let passed_on inner outer =
   match inner with
   | Rejected GuardFailed -> inner
@@ -277,8 +283,10 @@ let rec drain inside left state asked waiting =
   match waiting with
   | [] -> Ok (Accepted state asked)
   | [event, ...rest] ->
-    if crowded inside.queue waiting then Err QueueFull
-    else if left == 0 then Err StepsExceeded
+    if crowded inside.queue waiting then
+      Err QueueFull
+    else if left == 0 then
+      Err StepsExceeded
     else
       match inside.tell state event with
       | Moved (Accepted next commands) raised ->
@@ -299,8 +307,7 @@ let sure = fun
   | Err _ -> Rejected Unhandled
 
 /// The decision for code that takes any machine, with a `Fault` as a reason.
-or_stopped :
-  Result Fault (Decision state command reason) -> Decision state command (Stopped reason)
+or_stopped : Result Fault (Decision state command reason) -> Decision state command (Stopped reason)
 let or_stopped = fun
   | Ok (Accepted next commands) -> Accepted next commands
   | Ok (Rejected (Denied reason)) -> Rejected (Denied (Because reason))
