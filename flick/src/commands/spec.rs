@@ -1,6 +1,9 @@
 //! `flick spec`: what the specs of the project say of its machines. The code
 //! is read as `flick inspect --emit machine` reads it, and nothing is built.
 
+mod evidence;
+mod trace;
+
 use std::process::ExitCode;
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
@@ -33,8 +36,9 @@ pub fn spec(command: &SpecCommand, global: &GlobalArguments) -> Result<ExitCode,
         Some(&bodies),
     )?;
     let names = match command {
-        SpecCommand::Check(options) | SpecCommand::Test(options) => &options.names,
+        SpecCommand::Check(options) | SpecCommand::Test(options) => &options.names[..],
         SpecCommand::Verify(options) => &options.specs.names,
+        SpecCommand::Trace(_) | SpecCommand::Replay { .. } => &[],
     };
     let report = Report::new(&compilation, &sources, names);
     if let Some(unknown) = report.unknown(names) {
@@ -43,11 +47,26 @@ pub fn spec(command: &SpecCommand, global: &GlobalArguments) -> Result<ExitCode,
             sources,
         });
     }
-    if report.specs.is_empty() {
-        println!("no specs: no module has a `spec` block");
-        return Ok(ExitCode::SUCCESS);
-    }
+    let of_file = match command {
+        SpecCommand::Trace(options) => Some(report.trace(&options.file, options.json)),
+        SpecCommand::Replay { file } => Some(evidence::read(file).map(|file| report.replay(&file))),
+        _ => None,
+    };
     let good = match command {
+        SpecCommand::Trace(_) | SpecCommand::Replay { .. } => match of_file.transpose() {
+            Ok(good) => good.unwrap_or(false),
+            Err(why) => {
+                return Err(Outcome {
+                    diagnostics: vec![Diagnostic::new(codes::P018, Severity::Error, why)],
+                    sources,
+                });
+            }
+        },
+        SpecCommand::Verify(options) if options.json => report.record(options.require),
+        _ if report.specs.is_empty() => {
+            println!("no specs: no module has a `spec` block");
+            true
+        }
         SpecCommand::Check(_) => report.check(),
         SpecCommand::Test(_) => report.test(),
         SpecCommand::Verify(options) => report.verify(options.require),
@@ -109,7 +128,7 @@ impl<'a> Report<'a> {
         &self,
         reader: &mut Reader<'_>,
         spec: &FoundSpec,
-    ) -> Result<(&Machine, Spec), Unsupported> {
+    ) -> Result<(&FoundMachine, &Machine, Spec), Unsupported> {
         let refused = |what: String| Unsupported {
             what,
             at: Place::default(),
@@ -120,7 +139,7 @@ impl<'a> Report<'a> {
                 types.is_some_and(|(types, _)| types.first() == Some(&spec.state))
             })
             .ok_or_else(|| refused("a machine that has no `machine` block".into()))?;
-        let machine = found.machine.as_ref().map_err(Clone::clone)?;
+        let machine = open(found)?;
         // the rules of the block say nothing of a machine that shows or does
         // something else
         let [own, of_block] = [&spec.value, &found.value].map(|v| (&*v.code, &*v.name));
@@ -141,12 +160,8 @@ impl<'a> Report<'a> {
                 machine.completion
             )));
         }
-        if let (Some(package), false) = (&found.value.package, machine.publish) {
-            return Err(refused(format!(
-                "a machine whose rules `{package}` keeps to itself: its block does not say `publish model`"
-            )));
-        }
-        Ok((machine, read(reader, &spec.value.code, &spec.value.name)?))
+        let spec = read(reader, &spec.value.code, &spec.value.name)?;
+        Ok((found, machine, spec))
     }
 
     /// Whether every rule of the machines can be checked.
@@ -156,11 +171,7 @@ impl<'a> Report<'a> {
         for spec in &self.specs {
             println!("{}", title(spec));
             let unsupported = match self.read(&mut reader, spec) {
-                Ok((machine, spec)) => {
-                    let count = |n: usize, what: &str| match n {
-                        1 => format!("1 {what}"),
-                        n => format!("{n} {what}s"),
-                    };
+                Ok((_, machine, spec)) => {
                     println!(
                         "  {}, {}, {}",
                         count(machine.rules.len(), "decision"),
@@ -203,7 +214,7 @@ impl<'a> Report<'a> {
         let [mut passed, mut failed] = [0, 0];
         for spec in &self.specs {
             println!("{}", title(spec));
-            let (machine, spec) = match self.read(&mut reader, spec) {
+            let (_, machine, spec) = match self.read(&mut reader, spec) {
                 Ok(read) => read,
                 Err(why) => {
                     println!("  {}", self.say(&why, &Place::default()));
@@ -246,7 +257,7 @@ impl<'a> Report<'a> {
         let [mut passed, mut failed] = [0, 0];
         for spec in &self.specs {
             println!("{}", title(spec));
-            let (machine, spec) = match self.read(&mut reader, spec) {
+            let (_, machine, spec) = match self.read(&mut reader, spec) {
                 Ok(read) => read,
                 Err(why) => {
                     println!("  {}", self.say(&why, &Place::default()));
@@ -261,11 +272,11 @@ impl<'a> Report<'a> {
             let found = search(machine, &mut reader, &spec);
             for (property, finding) in spec.properties.iter().zip(&found.findings) {
                 self.finding(property, finding);
-                let good = match required {
-                    Required::Bounded => finding.is_good(),
-                    Required::Finite => finding.is_complete(),
-                };
-                *(if good { &mut passed } else { &mut failed }) += 1;
+                *(if meets(required, finding) {
+                    &mut passed
+                } else {
+                    &mut failed
+                }) += 1;
             }
             extent(&found);
         }
@@ -311,6 +322,35 @@ impl<'a> Report<'a> {
         let source = self.sources.get(span.file);
         let (line, column) = source.line_col(span.start);
         format!("{}:{}:{}: ", source.path, line + 1, column + 1)
+    }
+}
+
+fn count(n: usize, what: &str) -> String {
+    match n {
+        1 => format!("1 {what}"),
+        n => format!("{n} {what}s"),
+    }
+}
+
+/// The rules of a machine, when this project may read them.
+fn open(found: &FoundMachine) -> Result<&Machine, Unsupported> {
+    let machine = found.machine.as_ref().map_err(Clone::clone)?;
+    match &found.value.package {
+        Some(package) if !machine.publish => Err(Unsupported {
+            what: format!(
+                "a machine whose rules `{package}` keeps to itself: its block does not say `publish model`"
+            ),
+            at: Place::default(),
+        }),
+        _ => Ok(machine),
+    }
+}
+
+/// Whether a finding is what `--require` asks for.
+const fn meets(required: Required, finding: &Finding) -> bool {
+    match required {
+        Required::Bounded => finding.is_good(),
+        Required::Finite => finding.is_complete(),
     }
 }
 

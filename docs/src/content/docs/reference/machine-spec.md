@@ -83,10 +83,12 @@ A refused input leaves the state as it was and asks for no command. The first
 line that does not pass ends the scenario.
 
 `as first` names a command, and `complete first` reports what became of it. The
-result must be one that `completion` declares for that command. Once the machine
-accepts a result and waits for no other, or asks for the command again, the
-command is settled. A second result is a late one, and the scenario refuses it
-before the machine sees it, as `expect rejected` can check.
+result must be one that `completion` declares for that command. The command is
+settled once the machine has accepted a result of it and waits for no other.
+It is settled as well when the machine asks for the same command again after it
+accepted a result or stopped waiting for one. A result of a settled command is a
+late one, and the scenario refuses it before the machine sees it, as
+`expect rejected` can check.
 
 ## Invariants
 
@@ -157,6 +159,8 @@ the machine has added past the largest `Int`.
 | - | - |
 | `flick spec test [names]` | runs the scenarios of the specs named, or of all in the project |
 | `flick spec verify [names]` | searches for a state or a step that breaks an invariant |
+| `flick spec trace <file>` | compares [what a program recorded](#comparing-a-recorded-run) with its machine |
+| `flick spec replay <file>` | checks that what `verify --json` or `trace --json` wrote is still so |
 | `flick spec check [names]` | lists the code of the machines that cannot be checked, and runs nothing |
 
 A scenario that does not pass shows its line and every input before it:
@@ -175,6 +179,132 @@ UploadRules in App.UploadRules
 
 The exit code is 0 when all passed, 1 when something did not, and 2 when the
 project does not compile or has no such spec.
+
+## Keeping what was found
+
+`flick spec verify --json > found.json` writes a record of each invariant, and
+`flick spec trace --json` one of a recorded run. The exit code is the one
+without `--json`. A record has two parts:
+
+- `claim` says what it is about: digests of the machine and of the condition,
+  the version of their meaning, and what is assumed. Moving or renaming code
+  keeps the digests. A change of a guard, of a helper or of the condition does
+  not.
+- `evidence` says what was done, by its `kind`:
+
+| Kind | Has |
+| - | - |
+| `finite-graph` | the size and a digest of the states and steps, which are all there are |
+| `bounded-search` | the same, with `max-depth` where it ended the search, and the values that `sampled` fields got |
+| `counterexample` | each step with its number, input, transition, commands and the state before and after |
+| `inconclusive`, `unsupported`, `error` | why nothing is known |
+| `trace`, `partial-trace`, `divergence` | what a [recorded run](#comparing-a-recorded-run) shows, with who recorded it |
+
+No field says that a check passed, since a file can say anything.
+`flick spec replay found.json` compares the claims with the project as it is
+and then does the checks again: it runs the steps of a counterexample, and
+repeats a search. A record is `same`, or the command says what is not. A spec
+that could not be read is in the file under `unread`, and `replay` does not pass
+such a file. A file of another version, with an unknown field or with parts that
+contradict one another is refused with exit code 2.
+
+A search takes it that any outcome of any command may come in any state, as
+`any-completion-any-time` says. A counterexample may need an outcome that never
+comes there.
+
+## Comparing a recorded run
+
+A program may follow the rules of a machine without calling its `step`: code
+older than the machine, or a service in another language. Such a program can
+record what it does, and `flick spec trace run.trace` compares the record with
+the machine. It runs none of the recorded commands.
+
+`Machine.Trace` writes the lines of a record:
+
+```flick
+module App.Recorder exposing (append, first, publish)
+
+import Machine.Trace as Trace exposing (Decided(..), Input(..), Line(..), Said(..))
+
+/// The digest is what `flick inspect --emit machine` gives.
+first : String -> String
+let first digest =
+  Trace.start { name = "Shop.Upload"; digest } { name = "my-uploader"; version = "1" }
+
+/// The uploader took these bytes and has `total` now.
+append : Int -> Int -> Int -> String
+let append turn count total =
+  Trace.line
+    (Turn {
+      turn
+      input = Event (Shown "Append { count = \{show count} }")
+      decided = Took { view = Shown "{ phase = Writing; bytes = \{show total} }"; commands = [] }
+    })
+
+/// It is about to run the second command of this turn.
+publish : Int -> String -> String
+let publish turn attempt = Trace.line (Sent { turn; command = 2; attempt })
+```
+
+Each is one JSON object, which any other language can write too:
+
+```json
+{"format":"flick-machine-trace","version":1,"machine":{"name":"Shop.Upload","digest":"ba939b1a…"},"adapter":{"name":"my-uploader","version":"1"}}
+{"_tag":"Turn","_0":{"turn":1,"input":{"_tag":"Event","_0":{"_tag":"Shown","_0":"Append { count = 2 }"}},"decided":{"_tag":"Took","_0":{"view":{"_tag":"Shown","_0":"{ phase = Writing; bytes = 2 }"},"commands":[]}}}}
+{"_tag":"End","_0":{"turns":1,"lines":1}}
+```
+
+| Line | Written when |
+| - | - |
+| `Turn` | the program has decided on an event or an outcome. It has what others may see of the new state and the commands in their order, or the reason of the refusal |
+| `Sent` | a command is about to run. `attempt` is a name that no other try has |
+| `Late` | an outcome came for an attempt that has one already. The machine does not get it |
+| `Gap` | something is missing here, and why |
+| `End` | the record is whole. It has the number of turns, and of the lines between the first one and this |
+
+Values are written as `show` writes them. `Redacted "why"` in place of
+`Shown` leaves one out. Take them from what the program knows where it decides.
+A program that calls `step` to fill in the record always agrees with it.
+
+A timeout is an outcome as well: the uploader records `Unknown` for the attempt.
+What it finds out later is another outcome of the same attempt.
+
+| Answer | Means |
+| - | - |
+| `conforms` | the machine decides each turn as the program did, and each attempt is of a command it asked for |
+| `FAIL` | the first line where they differ, the rule for it, and the inputs up to there |
+| `partial` | no difference up to the named line, but the record does not say all: it has a gap, a value left out, no turns, fewer lines than were written or no end. Or an attempt has a second outcome while the same command, asked for once more, waits for its first |
+| `stale` | the digest is of another machine, so nothing was compared |
+
+```text
+Shop.Upload as traced-upload 1 recorded it
+  FAIL      run.trace
+        line 5, turn 4: command 2
+        rule:     src/Shop/Upload.fl:30:3: Sealed+Publish
+        recorded: Commit 1
+        machine:  Commit 2
+        1. Append { count = 2 }: Writing { bytes = 0 } -> Writing { bytes = 2 }
+        2. Append { count = 3 }: refused as GuardFailed in Writing { bytes = 2 }
+        3. Seal: Writing { bytes = 2 } -> Sealed { bytes = 2 }
+        4. Publish: Sealed { bytes = 2 } -> Publishing { bytes = 2 }, emits [Audit, Commit 2]
+  4 turns, 1 rejected; 0 commands, 0 sent; 0 late
+```
+
+The exit code is 0 only for `conforms`. A file that is no record, or that
+contradicts itself, has the exit code 2. The steps of a difference are what a
+[scenario](#scenarios) sends, so it can become one. `replay` reads the record
+again from its file, so keep it where it was.
+
+The answer is about this run, as the program told it. It does not cover other
+runs, or what the program did and left out. `Sent` does not show that a command
+had an effect. The command lists the attempts that no recorded outcome
+settles. It does not compare the order of the `Sent` lines with that of the
+commands. A record starts in the first state of the machine, and it does not tell
+whether the program stored a state after it decided.
+
+[`examples/traced-upload`](https://github.com/bondiano/flick-lang/tree/main/examples/traced-upload)
+records a real upload: a rename that times out, a look at the disk, a second
+attempt and the late answer to the first.
 
 ## In an editor
 

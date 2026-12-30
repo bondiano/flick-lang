@@ -446,6 +446,7 @@ codegen/use_callbacks
 codegen/library_loops
 runtime/use_leases
 runtime/resource_report
+machine/order
 machine/upload
 ui/registry
 ui/store

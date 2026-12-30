@@ -27,7 +27,7 @@ an outcome of another command: error: `CommitConfirmed` is no outcome of `Audit`
   Append { count = 1 }: Writing { bytes = 0 } -> Writing { bytes = 1 }
   Seal: Writing { bytes = 1 } -> Sealed { bytes = 1 }
   Publish: Sealed { bytes = 1 } -> Publishing { bytes = 1 }, emits [Audit, Commit 1]
-a late outcome: `second` has its outcome already: `CommitConfirmed` is a late one
+a late outcome: `CommitConfirmed` is a late outcome of `second`: it has its outcome already
   at `complete second CommitConfirmed`
   Append { count = 1 }: Writing { bytes = 0 } -> Writing { bytes = 1 }
   Seal: Writing { bytes = 1 } -> Sealed { bytes = 1 }

@@ -1,0 +1,20 @@
+---
+source: flick-core/tests/compiler/traces.rs
+expression: read
+---
+Plain
+Number -3
+Named { count = 2; name = "a\"b, {\n😀" }
+Nested (Piece 1) (Some 2)
+Nested Whole None
+Mixed 1.0 (-2, "x")
+Mixed -0.5 (3, "\\")
+Mixed -1e-7 (-2, "-3, {")
+Many [Whole, Piece 2]
+Many []
+Big () 12345678901234567890n
+Odd NaN ["a\u{1b}b\u{8}c\u{c}d\t", "\\u001b", "-0"]
+Odd inf []
+Odd -inf []
+Odd -0.0 []
+Odd 1e21 []

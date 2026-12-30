@@ -1,6 +1,6 @@
 [package]
 name = "flick-explore"
-description = "Runs a machine by its description: the scenarios of a spec, with each decision and what was expected"
+description = "Checks a machine by its description: the scenarios of a spec, a search for a broken invariant, and a record of what was found"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
@@ -14,3 +14,7 @@ workspace = true
 [dependencies]
 flick-ir = { path = "../flick-ir" }
 flick-spec = { path = "../flick-spec" }
+fln = { workspace = true }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { workspace = true }
+sha2 = "0.10.9"

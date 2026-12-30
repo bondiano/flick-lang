@@ -1,0 +1,78 @@
+/// One upload in a real directory. The first rename hangs until the second one
+/// is asked for, so its answer comes to an uploader that no longer waits for
+/// it. Prints the record of the run, for `flick spec trace`. The argument is
+/// the digest of the machine.
+module Shop.Main exposing (main)
+
+import Deferred
+import Duration
+import Effect
+import FileSystem
+import Host
+import Layer
+import Machine.Trace as Trace
+import Platform
+import PlatformError
+import Result
+import Shop.Uploader as Uploader exposing (Store)
+
+renames : String -> String ->{Async, FileSystem.FileSystem} Bool
+let renames draft target =
+  try
+    FileSystem.rename draft target
+    true
+  with
+  | PlatformError.PlatformError _ -> false
+
+/// A disk that hangs until `free`. What waited for it then fails, as the
+/// place it was to go to is not there.
+disk : Deferred.Deferred none Unit -> Store.Impl
+let disk free = {
+  rename = fun draft target ->
+    if Deferred.is_done free then
+      // the answer to the first one is on its way already
+      Effect.sleep (Result.with_default Duration.zero (Duration.millis 100))
+      renames draft target
+    else
+      Deferred.await_ free
+      renames draft "\{target}/gone"
+}
+
+upload :
+  String ->{State, Host.Console, Async, FileSystem.FileSystem; PlatformError.PlatformError} Unit
+let upload dir =
+  let free : Deferred.Deferred none Unit = Deferred.make ()
+  let file = Uploader.make dir
+  provide (Layer.succeed Store (disk free)) {
+    scope s {
+      Uploader.append "ab" file
+      // three more would be too many
+      Uploader.append "cde" file
+      Uploader.seal file
+      Uploader.publish s 20 file
+      // nobody knows yet whether the first one took place
+      Uploader.publish s 20 file
+      Uploader.reconcile file
+      let _ = Deferred.succeed () free
+      Uploader.publish s 5000 file
+      Uploader.seal file
+      Uploader.finish file
+    }
+  }
+
+main : Unit ->{State, Host.Console, Host.Arguments, Async} Unit
+let main () =
+  let digest =
+    match Host.Arguments.args () with
+    | [given, ..._] -> given
+    | [] -> "unknown"
+  Platform.stdout_line
+    (Trace.start { name = "Shop.Upload"; digest } { name = "traced-upload"; version = "1" })
+  try
+    provide FileSystem.node {
+      scope {
+        upload (FileSystem.make_temp_directory_scoped { directory = None; prefix = Some "upload-" })
+      }
+    }
+  with
+  | PlatformError.PlatformError why -> Platform.stderr_line "the disk failed: \{show why}"

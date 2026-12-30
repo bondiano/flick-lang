@@ -1417,6 +1417,10 @@ version = "0.1.0"
 dependencies = [
  "flick-ir",
  "flick-spec",
+ "fln",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

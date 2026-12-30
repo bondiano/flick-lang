@@ -4,7 +4,7 @@
 use std::fmt::Write as _;
 
 use flick_core::source::SourceMap;
-use flick_explore::{Finding, Spec, replays, search};
+use flick_explore::{Evidence, Finding, Spec, search};
 use flick_spec::{Machine, Reader};
 
 use crate::specs::{line, read, upload};
@@ -24,13 +24,18 @@ fn findings(
 ) -> String {
     let found = search(machine, reader, spec);
     let mut out = String::new();
-    for (property, finding) in spec.properties.iter().zip(&found.findings) {
+    for (i, (property, finding)) in spec.properties.iter().zip(&found.findings).enumerate() {
         let text = match finding {
             Finding::Counterexample(way) => {
-                // the same decisions once more
-                assert!(replays(machine, reader, property, way));
-                let shorter = &way[..way.len().saturating_sub(1)];
-                assert!(way.is_empty() || !replays(machine, reader, property, shorter));
+                // the same decisions once more, and not without the last
+                let evidence = Evidence::new(machine, spec, &found, i);
+                assert_eq!(evidence.replays(machine, reader, property), Some(true));
+                if let Evidence::Counterexample { mut steps } = evidence
+                    && steps.pop().is_some()
+                {
+                    let shorter = Evidence::Counterexample { steps };
+                    assert_eq!(shorter.replays(machine, reader, property), Some(false));
+                }
                 way.iter().fold("does not hold".to_owned(), |text, step| {
                     format!("{text}\n  {step}")
                 })

@@ -1,0 +1,13 @@
+---
+source: flick/tests/cli/spec_trace.rs
+expression: "check(&dir, &more, &[], 1)"
+---
+Shop.Upload as traced-upload 1 recorded it
+  FAIL      run.trace
+        line 3, turn 2: the decision
+        rule:     src/Shop/Upload.fl:27:3: Writing+Append
+        recorded: rejected
+        machine:  accepted
+        1. Append { count = 2 }: Writing { bytes = 0 } -> Writing { bytes = 2 }
+        2. Append { count = 2 }: Writing { bytes = 2 } -> Writing { bytes = 4 }
+  2 turns, 0 rejected; 0 commands, 0 sent; 0 late
