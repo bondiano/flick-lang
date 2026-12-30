@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 
-use flick_ir::{Expr, InstanceInfo, Item, ItemKind};
+use flick_ir::{Expr, InstanceInfo, Item, ItemKind, TypeDecl};
 
 #[cfg(feature = "native-project")]
 use super::host_files::HostFiles;
@@ -13,7 +13,7 @@ use super::{Compilation, Mode, Project, TargetOverride, run_in, stages_by_class}
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::ir::{self, CheckedContract, ProofLookup, Reading, lang_types};
 use crate::logic::Program;
-use crate::logic::contract::LangTypes;
+use crate::logic::contract::{LangTypes, declaration};
 use crate::project::Host;
 use crate::project::builtins::{BuiltinModules, builtin_bundle_of};
 use crate::source::SourceMap;
@@ -143,6 +143,13 @@ impl Program for Definitions {
         match &self.find(ProofLookup::Instance, module, name)?.kind {
             ItemKind::Instance { info, methods } => Some((info, methods)),
             _ => None,
+        }
+    }
+
+    fn data(&self, module: &str, name: &str) -> Result<&TypeDecl, String> {
+        match self.home(module, name) {
+            Some((ir, name)) => declaration(Some(ir), &name),
+            None => declaration(None, name),
         }
     }
 

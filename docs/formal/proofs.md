@@ -311,7 +311,7 @@ Lean's checker gives each certificate the answer the Rust checker gave. The repl
 ### What stays trusted
 
 - **The Rust code.** That it does what the model does is compared on the replays, and no theorem relates them. Four readings are ours: names are numbers; a certificate names a callee with its module, which Rust leaves out and takes from the term; a coefficient is found by binary search in Rust and from the left in the model; and Rust undoes the changes of a branch where the model copies the state.
-- **What comes before the checker:** the parser, the type checker, the lowering to IR, the extraction of terms from it (`logic/contract/term/`), the types of the data, and which instance a method belongs to.
+- **What comes before the checker:** the parser, the type checker, the lowering to IR, the extraction of terms from it (`logic/contract/term/`), the types of the data, which the checker takes from the type of the function and, for those that only a helper names, from the IR (`logic/contract/state/declared.rs`), and which instance a method belongs to.
 - **What comes after:** the compiler and the runtimes that run the program.
 
 ### Limits

@@ -229,6 +229,47 @@ fn a_data_type_within_a_function_belongs_to_its_revision() {
 }
 
 #[test]
+fn a_type_that_only_a_field_names_belongs_to_its_revision() {
+    let main = main_with(
+        "f",
+        "import App.Low as Low\n\nf : Int -> Int\nlet f n = Low.least n\n",
+    );
+    let low = |inner: &str| {
+        format!(
+            "\
+module App.Low exposing (least)
+
+type Inner = {inner}
+
+type Outer = Plain Int | Held Inner
+
+outer : Int -> Outer
+let outer n = if n < 3 then Plain n else Plain 3
+
+least : Int -> Int
+let least n =
+  match outer n with
+  | Plain m -> m
+  | Held _ -> 0
+"
+        )
+    };
+    let [old, new] = ["Few Int | Many", "Many | Few Bool"].map(low);
+    let [old, new] = [
+        [(MAIN, &*main), (LOW, &*old)],
+        [(MAIN, &*main), (LOW, &*new)],
+    ];
+    assert_eq!(compared(&old, &new), Verdict::Proved);
+    for (files, revision) in [(&old, "baseline"), (&new, "candidate")] {
+        let closed = closed(&defined(files), revision).expect("in the domain");
+        let shown = format!("{closed:?}");
+        let own = format!("(\"{revision} App.Low\", \"Inner\")");
+        assert!(shown.contains(&own), "{shown}");
+        assert!(!shown.contains("\"App.Low\""), "{shown}");
+    }
+}
+
+#[test]
 fn a_value_that_does_not_exist_equals_none() {
     let left = bodies("Int -> Int", "n = n", "n = n + 1 - 1");
     let Verdict::Refuted(found) = left else {
