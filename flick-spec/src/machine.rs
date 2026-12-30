@@ -130,6 +130,14 @@ pub fn machine(reader: &mut Reader<'_>, module: &str, name: &str) -> Result<Mach
         }
     }
 
+    for input in [event, completion] {
+        let none = matches!(&**input, IrType::Named { name, .. } if name == "Never");
+        if constructors(reader, input).is_empty() && !none {
+            let what = "a type of events or completions without constructors of its own";
+            return Err(missing(what, Some(at)));
+        }
+    }
+
     let mut rules = Vec::new();
     for phase in &layout.phases {
         let from = layout.state(phase);
@@ -210,7 +218,7 @@ impl Machine {
 }
 
 impl Case {
-    fn unsupported(&self) -> Option<&Unsupported> {
+    pub(crate) fn unsupported(&self) -> Option<&Unsupported> {
         let when = self.when.iter().find_map(Term::unknown);
         when.or_else(|| match &self.outcome {
             Outcome::Accepted {
@@ -325,9 +333,13 @@ impl Layout {
                     match state.clone().part(&self.made.0, self.index) {
                         Term::If(test, ..) => {
                             for holds in [true, false] {
-                                let decision = Term::Con(con.clone(), fields.clone());
+                                let state = state.clone().branch(&test, holds);
+                                let commands = match test.unknown() {
+                                    Some(_) => commands.clone(),
+                                    None => commands.clone().assume(&test, holds),
+                                };
+                                let way = Term::Con(con.clone(), vec![state, commands]);
                                 let test = (*test).clone();
-                                let way = decision.assume(&test, holds);
                                 let test = if holds { test } else { test.negated() };
                                 self.cases(way, under(test), out);
                             }
@@ -358,8 +370,15 @@ impl Layout {
 }
 
 /// The term, when a file can hold it. Readers of JSON stop at 128 levels, and
-/// a rule of an interface stands at the 11th.
+/// a rule of an interface stands at the 11th. A function has no form there.
 fn kept(term: Term, at: Place) -> Term {
+    let term = term.rebuilt(&mut |term| match term {
+        Term::Function(_) => Some(Term::Unsupported(Unsupported {
+            what: "a function as a part of a value".into(),
+            at,
+        })),
+        _ => None,
+    });
     if term.levels() > 110 {
         return Term::Unsupported(Unsupported {
             what: "a value or a condition of too many nested steps".into(),

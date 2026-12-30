@@ -8,10 +8,11 @@ use std::ptr;
 use std::rc::Rc;
 
 use flick_ir::{
-    BinOp, Constructor, Expr, ExprKind, IrType, ItemKind, Module, Param, Span, Stage, Stmt,
-    TypeDecl,
+    Arith, BinOp, Constructor, Expr, ExprKind, IrType, ItemKind, Module, Num, Param, Pat, Span,
+    Stage, Stmt, TypeDecl,
 };
 
+use crate::literal;
 use crate::term::{Con, Place, Term};
 
 /// How much one decision may take: an expression is one, and a local as much
@@ -143,14 +144,14 @@ impl<'a> Reader<'a> {
                 }
                 let mut bound = Vec::new();
                 for (param, value) in params.iter().zip(&taken) {
-                    // the pattern of a parameter matches every value
-                    if self.pattern(&param.pat, value, &mut bound).is_err() {
+                    if !self.binds(&param.pat, value, &mut bound) {
                         return Term::unsupported(what("a parameter taken apart"), at);
                     }
                 }
                 self.running.push(body);
                 let term = self.expr(body, &with(&env, bound));
                 self.running.pop();
+                let term = taken.iter().fold(term, Term::after);
                 match term {
                     // the place in another file says nothing to who reads this one
                     Term::Unsupported(why)
@@ -201,13 +202,15 @@ impl<'a> Reader<'a> {
             },
             ExprKind::Global { module, name, .. } => self.global(module, name, e.span),
             ExprKind::Con(con) => self.constructor(con, e.span),
-            ExprKind::App { stage, .. } if *stage != Stage::Pure => {
-                Term::unsupported("a call with an effect", e.span)
-            }
-            ExprKind::App { func, arg, .. } => {
-                let function = self.expr(func, env);
-                let argument = self.expr(arg, env);
-                self.apply(function, argument, e.span)
+            ExprKind::App { .. } => {
+                let term = self.call(e, env);
+                let Term::Function(id) = term else {
+                    return term;
+                };
+                // unknown code among what it has taken has run by now
+                let mut taken = self.functions[id].taken.iter();
+                let unknown = taken.find_map(Term::unknown).cloned();
+                unknown.map_or(term, Term::Unsupported)
             }
             ExprKind::Lambda { params, body } => self.function(Function {
                 code: Code::Lambda(params, body, Rc::clone(env)),
@@ -225,7 +228,7 @@ impl<'a> Reader<'a> {
             }
             ExprKind::Match(value, arms) => {
                 let value = self.expr(value, env);
-                self.arms(&value, arms, env, e.span)
+                self.arms(&value, arms, env, e.span).after(&value)
             }
             ExprKind::Tuple(items) => Term::Tuple(self.all(items, env)),
             ExprKind::List(items) => Term::List(self.all(items, env)),
@@ -233,23 +236,43 @@ impl<'a> Reader<'a> {
             ExprKind::Update(base, fields) => {
                 let base = self.wide(base, env);
                 let fields = self.fields(fields, env);
-                overlaid(base, fields, e.span)
+                overlaid(base.clone(), fields, e.span).after(&base)
             }
             ExprKind::RecordOverlay(base, over) => {
                 let base = self.wide(base, env);
                 match self.wide(over, env) {
-                    Term::Record(fields) => overlaid(base, fields, e.span),
+                    Term::Record(fields) => overlaid(base.clone(), fields, e.span).after(&base),
                     unknown @ Term::Unsupported(_) => unknown,
                     _ => Term::unsupported("fields that one branch chooses", e.span),
                 }
             }
-            ExprKind::Field(record, field) => self.expr(record, env).field(&field.label),
+            ExprKind::Field(record, field) => {
+                let record = self.expr(record, env);
+                record.clone().field(&field.label).after(&record)
+            }
+            // how lowering compares two constructors without fields
+            ExprKind::Binary(op @ (BinOp::Same | BinOp::NotSame), left, right)
+                if let (Some(left), Some(right)) = (tagged(left), tagged(right)) =>
+            {
+                let (left, right) = (self.expr(left, env), self.expr(right, env));
+                Term::binary(*op, left, right)
+            }
             ExprKind::Binary(op, left, right) => {
                 let left = self.expr(left, env);
                 // the right side counts only where the left one asks for it
                 match (op, left.as_bool()) {
                     (BinOp::And, Some(false)) | (BinOp::Or, Some(true)) => left,
-                    _ => Term::binary(*op, left, self.expr(right, env)),
+                    _ => {
+                        let term = Term::binary(*op, left, self.expr(right, env));
+                        match &term {
+                            Term::Binary(BinOp::Arith(Arith::Pow, Num::BigInt), _, exponent)
+                                if !literal::is_natural(exponent) =>
+                            {
+                                Term::unsupported("a power that may be negative", e.span)
+                            }
+                            _ => term,
+                        }
+                    }
                 }
             }
             ExprKind::Not(value) => self.expr(value, env).negated(),
@@ -300,20 +323,39 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// A call, or its function when more arguments follow.
+    fn call(&mut self, e: &'a Expr, env: &Env) -> Term {
+        let ExprKind::App {
+            func, arg, stage, ..
+        } = &e.kind
+        else {
+            return self.expr(e, env);
+        };
+        if *stage != Stage::Pure {
+            return Term::unsupported("a call with an effect", e.span);
+        }
+        let function = self.within(1, func.span, |reader| reader.call(func, env));
+        let argument = self.expr(arg, env);
+        self.apply(function, argument, e.span)
+    }
+
     fn block(&mut self, stmts: &'a [Stmt], last: &'a Expr, env: &Env) -> Term {
         let mut env = Rc::clone(env);
+        // what is computed whether or not the result needs it
+        let mut used = Vec::new();
         for stmt in stmts {
             match stmt {
                 Stmt::Let { pat, value, .. } => {
                     let term = self.expr(value, &env);
                     let mut bound = Vec::new();
-                    if self.pattern(pat, &term, &mut bound).is_err() {
+                    if !self.binds(pat, &term, &mut bound) {
                         return Term::unsupported(
                             "a value one branch chooses, taken apart",
                             value.span,
                         );
                     }
                     env = with(&env, bound);
+                    used.push(term);
                 }
                 Stmt::Fun {
                     name, dicts, value, ..
@@ -327,11 +369,23 @@ impl<'a> Reader<'a> {
                 Stmt::Var { value, .. } | Stmt::Assign(_, value) => {
                     return Term::unsupported("a variable that changes", value.span);
                 }
-                // pure code whose value nobody takes
-                Stmt::Expr(_) => {}
+                Stmt::Expr(value) => used.push(self.expr(value, &env)),
             }
         }
-        self.expr(last, &env)
+        (used.iter().rev()).fold(self.expr(last, &env), Term::after)
+    }
+
+    /// Whether `value` surely has the form of `pat`, with what it binds.
+    fn binds(&self, pat: &Pat, value: &Term, bound: &mut Bound) -> bool {
+        (self.pattern(pat, value, bound)).is_ok_and(|test| test.as_bool() == Some(true))
+    }
+}
+
+/// The value whose tag the expression reads.
+fn tagged(e: &Expr) -> Option<&Expr> {
+    match &e.kind {
+        ExprKind::Field(value, field) if field.label == "_tag" => Some(value),
+        _ => None,
     }
 }
 

@@ -116,6 +116,9 @@ impl Machine {
                 unsupported: Vec::new(),
             };
             for case in &rule.cases {
+                if let Some(why) = case.unsupported() {
+                    push_new(&mut found.unsupported, why.what.clone());
+                }
                 match &case.outcome {
                     Outcome::Accepted {
                         phase,
@@ -143,9 +146,7 @@ impl Machine {
                         push_new(&mut found.rejected, why);
                     }
                     Outcome::Rejected(_) => push_new(&mut found.rejected, "_".to_owned()),
-                    Outcome::Unsupported(why) => {
-                        push_new(&mut found.unsupported, why.what.clone());
-                    }
+                    Outcome::Unsupported(_) => {}
                 }
             }
             if !found.accepted.is_empty() || !found.unsupported.is_empty() {

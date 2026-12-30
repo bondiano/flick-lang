@@ -5,6 +5,8 @@ use flick_backend_support::consteval::{self, Const, Op};
 use flick_backend_support::numeric::{Num, bigint_digits_value, int_arith};
 use flick_ir::{Arith, BinOp, Lit};
 
+use crate::term::Term;
+
 /// The result, unless no backend is certain to compute it.
 pub fn binary(op: BinOp, left: &Lit, right: &Lit) -> Option<Lit> {
     if let (BinOp::Arith(op, Num::Int), Lit::Int(left), Lit::Int(right)) = (op, left, right) {
@@ -21,6 +23,11 @@ pub fn negative(num: Num, value: &Lit) -> Option<Lit> {
         (Num::Int, Lit::Int(value)) => Some(Lit::Int(value.wrapping_neg())),
         _ => consteval::prefix(Op::Minus, constant(value)?).map(lit),
     }
+}
+
+/// Whether the term is a whole number that is not negative.
+pub fn is_natural(term: &Term) -> bool {
+    matches!(term, Term::Lit(Lit::BigInt(digits)) if !digits.starts_with('-'))
 }
 
 const fn token(op: BinOp) -> Option<Op> {
