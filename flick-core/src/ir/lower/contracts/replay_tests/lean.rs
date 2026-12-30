@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use flick_ir::Dict;
 
-use super::{Answer, Function, Project, Value};
+use super::{Answer, Function, Project, Value, lang_types};
 use crate::logic::contract::lean::{int, is_operator, leaf, list, range};
 use crate::logic::contract::{ContractFailure, IntBinOp, IntCmpOp, Pat, PathCert, Term, TermKind};
 use crate::logic::{Ctor, Data, Def, TUPLES, Ty};
@@ -172,7 +172,7 @@ impl Names {
                 else {
                     panic!("no name for the instance `{dict:?}`");
                 };
-                let kind = if is_operator(def) {
+                let kind = if is_operator(def, &lang_types()) {
                     "operator"
                 } else {
                     "method"
